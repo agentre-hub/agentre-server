@@ -764,13 +764,77 @@ describe("dispatchNewConversation（R15 派发 + R16 发起即保存）", () => 
   });
 });
 
-// 派发计划按账号默认顺序（sort_order）解析 —— 用户在总览页排的就是它，所以查询串
-// 里不该出现任何调用方标识（决策 14 之前这里带 client_id，那一层已整个删掉）。
+// 派发计划（GET /v1/workspace/dispatch-target）是按设备的判定；fetchDispatchPlan 的临时
+// 适配层把它映射回草稿页芯片还在用的执行目标档形状（任务 24 换成共享包的设备芯片）。
 describe("fetchDispatchPlan", () => {
-  it("查询串带上 Agent 与项目", async () => {
-    mockedApi.mockResolvedValue(availablePlan);
+  const reason = (code: string) => ({
+    code,
+    last_seen: 0,
+    runtime: "",
+    labels: [],
+    project: "",
+    provider: "",
+    engine: "",
+  });
+  const response = {
+    agent_sync_id: "agent-1",
+    found: true,
+    chosen_by: "account_order",
+    engine: { sync_id: "eng-1", name: "Claude Code", runtime: "claudecode" },
+    devices: [
+      {
+        device_id: 21,
+        device_fingerprint: "fp-a",
+        device_name: "公司 Mac mini",
+        kind: "agentred",
+        eligible: true,
+        chosen: true,
+        reason: reason(""),
+      },
+      {
+        device_id: 22,
+        device_fingerprint: "fp-b",
+        device_name: "家里",
+        kind: "desktop",
+        eligible: false,
+        chosen: false,
+        reason: reason("app_not_running"),
+      },
+      {
+        device_id: 23,
+        device_fingerprint: "fp-c",
+        device_name: "书房",
+        kind: "agentred",
+        eligible: false,
+        chosen: false,
+        reason: reason("no_project_path"),
+      },
+      {
+        device_id: 24,
+        device_fingerprint: "fp-d",
+        device_name: "实验室",
+        kind: "agentred",
+        eligible: false,
+        chosen: false,
+        reason: reason("label_missing"),
+      },
+    ],
+    chosen: {
+      device_fingerprint: "fp-a",
+      device_id: 21,
+      device_name: "公司 Mac mini",
+      kind: "agentred",
+      cwd: "/srv/agentre-server",
+      engine_sync_id: "eng-1",
+      runtime: "claudecode",
+    },
+    projects: [{ sync_id: "proj-1", name: "agentre", configured: true }],
+  };
 
-    const plan = await fetchDispatchPlan({
+  it("查询串带上成员与项目", async () => {
+    mockedApi.mockResolvedValue(response);
+
+    await fetchDispatchPlan({
       agentSyncId: "agent-1",
       projectSyncId: "proj-1",
     });
@@ -778,11 +842,10 @@ describe("fetchDispatchPlan", () => {
     expect(mockedApi).toHaveBeenCalledWith(
       "/v1/workspace/dispatch-target?agent_sync_id=agent-1&project_sync_id=proj-1",
     );
-    expect(plan).toBe(availablePlan);
   });
 
-  it("不带项目时只有 Agent —— 不挑项目是一条自由会话，不是缺参数", async () => {
-    mockedApi.mockResolvedValue(availablePlan);
+  it("不带项目时只有成员 —— 不挑项目是一条自由会话，不是缺参数", async () => {
+    mockedApi.mockResolvedValue(response);
 
     await fetchDispatchPlan({ agentSyncId: "agent-1" });
 
@@ -791,34 +854,109 @@ describe("fetchDispatchPlan", () => {
     );
   });
 
-  // 「在哪台机器上跑」挑完那一档之后，浏览器要的是**那一档**的指纹与 cwd。
-  // 档结构上没有这两样（只有 chosen 有），所以必须把选中的档报给服务端重算。
-  it("挑了执行档时把它带进查询串", async () => {
-    mockedApi.mockResolvedValue(availablePlan);
+  // 「在哪台机器上跑」挑了一台之后，那一档的锚点（设备指纹）作为手动指定的设备送回去，
+  // 服务端按它重算（cwd 只在选中的那台上）。
+  it("挑了设备时把它作为 device 带进查询串", async () => {
+    mockedApi.mockResolvedValue(response);
 
     await fetchDispatchPlan({
       agentSyncId: "agent-1",
       projectSyncId: "proj-1",
-      targetBackendSyncId: "b-b",
+      targetBackendSyncId: "fp-b",
     });
 
     expect(mockedApi).toHaveBeenCalledWith(
-      "/v1/workspace/dispatch-target?agent_sync_id=agent-1" +
-        "&project_sync_id=proj-1&target_backend_sync_id=b-b",
+      "/v1/workspace/dispatch-target?agent_sync_id=agent-1&project_sync_id=proj-1&device=fp-b",
     );
   });
 
-  it("挑了执行档但没挑项目：项目这一键缺席，执行档照常带上", async () => {
-    mockedApi.mockResolvedValue(availablePlan);
+  it("把按设备的计划映射成草稿页芯片的档：一台设备一档，锚点是指纹", async () => {
+    mockedApi.mockResolvedValue(response);
 
-    await fetchDispatchPlan({
-      agentSyncId: "agent-1",
-      targetBackendSyncId: "b-b",
+    const plan = await fetchDispatchPlan({ agentSyncId: "agent-1" });
+
+    expect(plan.agent_sync_id).toBe("agent-1");
+    expect(plan.tiers).toEqual([
+      {
+        rank: 1,
+        backend_sync_id: "fp-a",
+        device_id: 21,
+        device_name: "公司 Mac mini",
+        backend_type: "claudecode",
+        kind: "agentred",
+        availability: "available",
+        current: true,
+      },
+      {
+        rank: 2,
+        backend_sync_id: "fp-b",
+        device_id: 22,
+        device_name: "家里",
+        backend_type: "claudecode",
+        kind: "desktop",
+        availability: "offline",
+        current: false,
+      },
+      {
+        rank: 3,
+        backend_sync_id: "fp-c",
+        device_id: 23,
+        device_name: "书房",
+        backend_type: "claudecode",
+        kind: "agentred",
+        availability: "project_path_missing",
+        current: false,
+      },
+      {
+        rank: 4,
+        backend_sync_id: "fp-d",
+        device_id: 24,
+        device_name: "实验室",
+        backend_type: "claudecode",
+        kind: "agentred",
+        availability: "label_missing",
+        current: false,
+      },
+    ]);
+    expect(plan.projects).toEqual(response.projects);
+  });
+
+  // 发给执行端的引擎身份是引擎配置的同步标识：agentred 的引擎快照里只有引擎配置。
+  it("选中设备带引擎配置同步标识与运行时，派发把它作为 syncId 送给 agentred", async () => {
+    mockedApi.mockResolvedValue(response);
+
+    const plan = await fetchDispatchPlan({ agentSyncId: "agent-1" });
+
+    expect(plan.chosen).toEqual({
+      device_fingerprint: "fp-a",
+      device_id: 21,
+      device_name: "公司 Mac mini",
+      backend_sync_id: "eng-1",
+      backend_type: "claudecode",
+      kind: "agentred",
+      cwd: "/srv/agentre-server",
     });
 
-    expect(mockedApi).toHaveBeenCalledWith(
-      "/v1/workspace/dispatch-target?agent_sync_id=agent-1&target_backend_sync_id=b-b",
-    );
+    const client = fakeClient();
+    MockRelayClient.mockImplementation(function () {
+      return client;
+    } as never);
+    await dispatchNewConversation({
+      plan,
+      message: "hi",
+      sourceClient,
+    });
+    const p = client.request.mock.calls[0][1] as Record<string, unknown>;
+    expect(p.backend).toEqual({ type: "claudecode", syncId: "eng-1" });
+  });
+
+  it("没有设备通过：chosen 为 null，档逐台留着", async () => {
+    mockedApi.mockResolvedValue({ ...response, found: false, chosen: null });
+
+    const plan = await fetchDispatchPlan({ agentSyncId: "agent-1" });
+
+    expect(plan.chosen).toBeNull();
+    expect(plan.tiers).toHaveLength(4);
   });
 });
 

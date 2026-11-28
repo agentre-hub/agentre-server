@@ -1,4 +1,5 @@
-// http_golden_test.go 用**真实服务端**录 /v1/sync/* 的 HTTP 契约样本，并守它们的新鲜度。
+// http_golden_test.go 用**真实服务端**录 /v1/sync/* 等端点（引擎、设备情况、派发计划）的
+// HTTP 契约样本，并守它们的新鲜度。
 //
 // # 为什么要有它
 //
@@ -104,6 +105,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
@@ -629,7 +631,48 @@ func goldenExchanges() []exchange {
 			wantStatus: http.StatusOK,
 			wantCode:   0,
 		},
+
+		// 派发计划（agrctl 账号模式 agentre internal/pkg/ctlaccount 按它解，控制台也读它）：
+		// 共享派发函数对每台参与设备的判定。这一条手动指定了 agentred、换用了一份引擎配置、
+		// 带项目：agentred 通过（reason.code 为空串、labels 是 []），选中它并带上项目在它上面的
+		// cwd 与引擎配置同步标识；桌面端那台 Agentre 没开（app_not_running）；cli 设备不在列。
+		{
+			name:   "workspace-dispatch-target",
+			method: http.MethodGet,
+			path: "/v1/workspace/dispatch-target?agent_sync_id=agent-1&project_sync_id=" + projectSyncID +
+				"&device=" + agentFingerpr + "&engine_sync_id=profile-2",
+			arrange: func(m *syncMocks) {
+				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, gomock.Any()).Return([]*sync_entity.SyncObject{
+					{Kind: sync_entity.KindAgent, SyncID: "agent-1", Payload: `{"name":"Eva","engine":{"engine_profile_sync_id":"profile-1","exec_constraint":{"mode":"any"}}}`},
+					{Kind: syncwire.KindEngineProfile, SyncID: "profile-1", Payload: `{"type":"codex","name":"Codex","account_default":true}`},
+					{Kind: syncwire.KindEngineProfile, SyncID: "profile-2", Payload: `{"type":"claudecode","name":"Claude Code","provider_key":"anthropic-main"}`},
+					{Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main", Payload: `{"name":"Anthropic","api_key":"sk-engine-secret","reach":{"mode":"any"}}`},
+					{ID: 1, Kind: syncwire.KindDevicePref, SyncID: "pref-1", AgentredFingerprint: goldenFingerprint, Payload: `{"labels":["home"],"sort_order":0}`},
+					{ID: 2, Kind: syncwire.KindDevicePref, SyncID: "pref-2", AgentredFingerprint: agentFingerpr, Payload: `{"labels":[],"sort_order":1}`},
+					{Kind: sync_entity.KindProject, SyncID: projectSyncID, Payload: `{"name":"agentre"}`},
+					{Kind: sync_entity.KindProjectLocation, SyncID: locationSyncID, ScopeSyncID: projectSyncID, AgentredFingerprint: agentFingerpr, Payload: `{"path":"/srv/agentre"}`},
+				}, nil)
+				m.device.EXPECT().ListByUser(gomock.Any(), goldenUserID).Return([]*device_entity.Device{
+					{ID: goldenDeviceID, UserID: goldenUserID, Kind: device_entity.KindDesktop, Fingerprint: goldenFingerprint, Name: "mac", LastSeenAt: 1700000000000, Status: consts.ACTIVE},
+					{ID: 3, UserID: goldenUserID, Kind: device_entity.KindAgentred, Fingerprint: agentFingerpr, Name: "nuc", Status: consts.ACTIVE},
+					{ID: 4, UserID: goldenUserID, Kind: device_entity.KindCLI, Fingerprint: "fp-cli-01", Status: consts.ACTIVE},
+				}, nil)
+				m.facts.EXPECT().ListByUser(gomock.Any(), goldenUserID).Return([]*device_facts_entity.DeviceFacts{
+					{UserID: goldenUserID, DeviceID: 3, Report: goldenFactsReport, ReportedAt: goldenFactsReportedAt},
+				}, nil)
+				m.localPath.EXPECT().ListByDevice(gomock.Any(), goldenUserID, goldenDeviceID).Return(nil, nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
 	}
+}
+
+// goldenOnline 是录制用的在线态：只有那台 agentred 在线（桌面端那台的 Agentre 没开）。
+type goldenOnline struct{}
+
+func (goldenOnline) IsDaemonOnline(_ context.Context, _ int64, fingerprint string) (bool, error) {
+	return fingerprint == agentFingerpr, nil
 }
 
 // goldenFactsReport 是录制用的一份设备情况：每一类事实各一项，原生登录态与上次连接
@@ -699,6 +742,9 @@ func record(t *testing.T, ex exchange) []byte {
 	// 快照端点要先确认「这台设备归调用方且还能用」，判定归 device_svc.OwnedDevice；
 	// 它只走上面装好的 device_repo mock，配置与签名器都用不上。
 	device_svc.SetDefault(device_svc.New(device_svc.Config{}))
+	// 派发计划问设备在线态；录制用固定的那一份，样本才逐次可复现。
+	workspace_svc.SetOnlineChecker(goldenOnline{})
+	t.Cleanup(func() { workspace_svc.SetOnlineChecker(nil) })
 	// 没有 EXPECT 的调用会被 gomock 判失败：这些样本都不该碰到浏览器的执行目标排列。
 
 	// Push 外层有一个事务。gin 造出来的请求 ctx 里没有数据库实例，db.Ctx 会回落到默认

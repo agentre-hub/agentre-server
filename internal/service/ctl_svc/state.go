@@ -18,12 +18,12 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 )
 
-// readKinds 是一次读要取的全部同步组类型：五类资源本身，加上它们的关联行（执行目标、
-// 项目成员、项目路径、后端的每设备 CLI 覆盖）。
+// readKinds 是一次读要取的全部同步组类型：资源本身，加上它们的关联行（项目成员、项目
+// 路径）。ctl 的 backend 资源是引擎配置（协议抬到 CtlEngine 之前由 CtlBackend 承载）。
 var readKinds = []string{
-	sync_entity.KindDepartment, sync_entity.KindAgent, sync_entity.KindAgentExecTarget,
+	sync_entity.KindDepartment, sync_entity.KindAgent,
 	sync_entity.KindProject, sync_entity.KindProjectAgent, sync_entity.KindProjectLocation,
-	sync_entity.KindLLMProvider, sync_entity.KindAgentBackend, sync_entity.KindAgentBackendCLI,
+	sync_entity.KindLLMProvider, syncwire.KindEngineProfile,
 }
 
 // modelRef 是提供方载荷里的一个模型，连同它派生出来的 ctl id。
@@ -164,37 +164,6 @@ func (st *state) deviceName(fingerprint string) string {
 	return fingerprint
 }
 
-// resolveDevice 把后端的 device 字段解析成指纹：空串是发起请求的这台机器；否则先按
-// 指纹精确匹配，再按名字匹配，名字撞了就是歧义。
-func (st *state) resolveDevice(device string) (string, error) {
-	device = strings.TrimSpace(device)
-	if device == "" {
-		if fp := st.callerFingerprint(); fp != "" {
-			return fp, nil
-		}
-		return "", badRequest("backend device is required")
-	}
-	for _, d := range st.devices {
-		if d.Fingerprint == device {
-			return d.Fingerprint, nil
-		}
-	}
-	var hits []string
-	for _, d := range st.devices {
-		if st.deviceName(d.Fingerprint) == device || d.Name == device {
-			hits = append(hits, d.Fingerprint)
-		}
-	}
-	switch len(hits) {
-	case 1:
-		return hits[0], nil
-	case 0:
-		return "", &Error{Status: 404, Msg: "device " + device + " not found in this account"}
-	default:
-		return "", badRequest("device name %q is ambiguous; use the device fingerprint", device)
-	}
-}
-
 // ---- 读：五类资源的文档 ----
 
 func (st *state) list(kind agentrewire.CtlKind) ([]*agentrewire.CtlResource, error) {
@@ -221,7 +190,7 @@ func (st *state) list(kind agentrewire.CtlKind) ([]*agentrewire.CtlResource, err
 			out = append(out, &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Model{Model: st.modelDoc(&st.models[i])}})
 		}
 	case agentrewire.CtlKind_CTL_KIND_BACKEND:
-		for _, r := range st.byKind[sync_entity.KindAgentBackend] {
+		for _, r := range st.byKind[syncwire.KindEngineProfile] {
 			out = append(out, &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Backend{Backend: st.backendDoc(r)}})
 		}
 	default:
@@ -248,42 +217,22 @@ func (st *state) agentDoc(r *sync_entity.SyncObject) *agentrewire.CtlAgent {
 	_ = json.Unmarshal([]byte(r.Payload), &p)
 	return &agentrewire.CtlAgent{
 		Id: r.ID, Name: p.Name, Description: p.Description, DepartmentId: st.idOf(p.DepartmentSyncID),
-		BackendIds: st.agentBackendIDs(r.SyncID), Pinned: p.Pinned,
+		BackendIds: st.agentEngineIDs(p), Pinned: p.Pinned,
 		AvatarColor: p.AvatarColor, AvatarIcon: p.AvatarIcon, SystemBadge: p.SystemBadge,
 		SyncId: r.SyncID,
 	}
 }
 
-// execTargetsOf 是一个 Agent 的执行目标行，按链上次序（sort_order，平局按行 id）。
-func (st *state) execTargetsOf(agentSyncID string) []*sync_entity.SyncObject {
-	type target struct {
-		row   *sync_entity.SyncObject
-		order int
+// agentEngineIDs 是成员自己引用的引擎配置（至多一个）；跟随部门链、或引用的配置已不在时为空。
+func (st *state) agentEngineIDs(p syncwire.AgentPayload) []int64 {
+	if p.Engine == nil {
+		return nil
 	}
-	var ts []target
-	for _, r := range st.byKind[sync_entity.KindAgentExecTarget] {
-		var p syncwire.AgentExecTargetPayload
-		if json.Unmarshal([]byte(r.Payload), &p) != nil || p.AgentSyncID != agentSyncID {
-			continue
-		}
-		ts = append(ts, target{row: r, order: p.SortOrder})
+	row := st.bySync[p.Engine.EngineProfileSyncID]
+	if row == nil || row.Kind != syncwire.KindEngineProfile {
+		return nil
 	}
-	sort.SliceStable(ts, func(i, j int) bool { return ts[i].order < ts[j].order })
-	out := make([]*sync_entity.SyncObject, 0, len(ts))
-	for _, t := range ts {
-		out = append(out, t.row)
-	}
-	return out
-}
-
-func (st *state) agentBackendIDs(agentSyncID string) []int64 {
-	var out []int64
-	for _, r := range st.execTargetsOf(agentSyncID) {
-		if id := st.idOf(sync_entity.ExecTargetBackendSyncID(r.Payload)); id != 0 {
-			out = append(out, id)
-		}
-	}
-	return out
+	return []int64{row.ID}
 }
 
 func (st *state) departmentDoc(r *sync_entity.SyncObject) *agentrewire.CtlDepartment {
@@ -361,10 +310,10 @@ func (st *state) projectDoc(r *sync_entity.SyncObject) *agentrewire.CtlProject {
 	return doc
 }
 
-// backendRefs 数引用某个提供方（modelKey 为空）或某个模型的后端。
+// backendRefs 数引用某个提供方（modelKey 为空）或某个模型的引擎配置。
 func (st *state) backendRefs(providerSyncID, modelKey string) int32 {
 	var n int32
-	for _, r := range st.byKind[sync_entity.KindAgentBackend] {
+	for _, r := range st.byKind[syncwire.KindEngineProfile] {
 		var p syncwire.AgentBackendPayload
 		if json.Unmarshal([]byte(r.Payload), &p) != nil || p.ProviderKey != providerSyncID {
 			continue
@@ -399,24 +348,13 @@ func (st *state) modelDoc(m *modelRef) *agentrewire.CtlModel {
 	}
 }
 
-// overlayPath 是后端在它绑定那台机器上的 CLI 路径覆盖。
-func (st *state) overlayPath(backendSyncID, fingerprint string) string {
-	for _, r := range st.byKind[sync_entity.KindAgentBackendCLI] {
-		if r.ScopeSyncID == backendSyncID && r.AgentredFingerprint == fingerprint {
-			var o syncwire.AgentBackendCLIPayload
-			_ = json.Unmarshal([]byte(r.Payload), &o)
-			return o.CLIPath
-		}
-	}
-	return ""
-}
-
 // backendTypeOpenClaw 是 OpenClaw 后端的 type 字面量（同步契约里的 AgentBackendPayload.Type），
 // 与桌面端 agent_backend_entity.TypeOpenClaw 同值。
 const backendTypeOpenClaw = "openclaw"
 
-// backendDoc：OpenClaw token 住在绑定机器的钥匙串里，server 够不到，只能报 UNKNOWN；
-// 没有 token 概念的后端类型报 UNSPECIFIED（同桌面端 openClawTokenState 的口径）。
+// backendDoc 把一份引擎配置写成 ctl 的 backend 文档。引擎配置没有设备，也没有 CLI 路径（它按
+// 运行时与设备单独存），这两格因此为空。OpenClaw token 住在设备的钥匙串里，server 够不到，
+// 只能报 UNKNOWN；没有 token 概念的类型报 UNSPECIFIED（同桌面端 openClawTokenState 的口径）。
 func (st *state) backendDoc(r *sync_entity.SyncObject) *agentrewire.CtlBackend {
 	var doc map[string]json.RawMessage
 	_ = json.Unmarshal([]byte(r.Payload), &doc)
@@ -428,10 +366,8 @@ func (st *state) backendDoc(r *sync_entity.SyncObject) *agentrewire.CtlBackend {
 	backendType := str("type")
 	out := &agentrewire.CtlBackend{
 		Id: r.ID, Name: str("name"), Type: backendType, ProviderId: st.idOf(str("provider_key")),
-		Device: st.deviceName(r.AgentredFingerprint), CliPath: st.overlayPath(r.SyncID, r.AgentredFingerprint),
 		ReasoningEffort: str("reasoning_effort"), ConfigJson: compactObject(doc["config"]),
-		SyncId: r.SyncID, DeviceFingerprint: r.AgentredFingerprint,
-		TokenState: backendTokenState(backendType),
+		SyncId: r.SyncID, TokenState: backendTokenState(backendType),
 	}
 	if m := st.modelByKey(str("provider_key"), str("model_key")); m != nil {
 		out.ModelId = m.id

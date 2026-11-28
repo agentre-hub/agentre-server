@@ -77,7 +77,7 @@ func TestDefaultExecutor_GivenDepartmentRename_ThenSyncVersionAdvancesAndAccount
 		return nil
 	})
 
-	_, err := New(nil, nil).Handle(ctx, fromAgentred, write(&agentrewire.CtlWriteRequest{
+	_, err := New(nil, nil, nil).Handle(ctx, fromAgentred, write(&agentrewire.CtlWriteRequest{
 		Op: agentrewire.CtlOp_CTL_OP_UPDATE, Kind: agentrewire.CtlKind_CTL_KIND_DEPARTMENT, Id: 10,
 		Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Department{Department: &agentrewire.CtlDepartment{Name: "R&D"}}},
 		Fields:   []string{"name"},
@@ -88,8 +88,13 @@ func TestDefaultExecutor_GivenDepartmentRename_ThenSyncVersionAdvancesAndAccount
 
 func TestDefaultExecutor_GivenProviderRename_ThenEnginePathBumpsVersionAndSignals(t *testing.T) {
 	ctx, objects, states, rec := setupWiring(t)
-	provider := fixtureRows()[7]
-	require.Equal(t, "prov-1", provider.SyncID)
+	var provider *sync_entity.SyncObject
+	for _, r := range fixtureRows() {
+		if r.SyncID == "prov-1" {
+			provider = r
+		}
+	}
+	require.NotNil(t, provider)
 	objects.EXPECT().FindForUpdate(gomock.Any(), userID, "prov-1").Return(provider, nil)
 	states.EXPECT().NextVersion(gomock.Any(), userID, int64(1)).Return(int64(32), nil)
 	objects.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, row *sync_entity.SyncObject) error {
@@ -102,7 +107,7 @@ func TestDefaultExecutor_GivenProviderRename_ThenEnginePathBumpsVersionAndSignal
 		return nil
 	})
 
-	_, err := New(nil, nil).Handle(ctx, fromAgentred, write(&agentrewire.CtlWriteRequest{
+	_, err := New(nil, nil, nil).Handle(ctx, fromAgentred, write(&agentrewire.CtlWriteRequest{
 		Op: agentrewire.CtlOp_CTL_OP_UPDATE, Kind: agentrewire.CtlKind_CTL_KIND_PROVIDER, Id: 50,
 		Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Provider{Provider: &agentrewire.CtlProvider{Name: "or"}}},
 		Fields:   []string{"name"},

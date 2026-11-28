@@ -5,59 +5,173 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"sort"
+	"strings"
+	"time"
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
+	"github.com/agentre-hub/agentre/pkg/syncwire/dispatch"
 	"github.com/cago-frame/cago/pkg/i18n"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
+	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 )
 
-// indexProjectRows 从一批 sync_objects 行里建出项目名与「(指纹, 项目) → 路径」两查
-// 表，供 picker 与确认派发阶段用。
-func indexProjectRows(
-	rows []*sync_entity.SyncObject,
-) (projectName map[string]string, locationsByFP map[string]map[string]string) {
-	projectName = map[string]string{}
-	locationsByFP = map[string]map[string]string{}
+// 派发计划（规格 2026-11-25「派发规则」）：判哪台设备跑这条会话的是共享派发函数
+// dispatch.Evaluate，与桌面端同一份；这里只负责把账号里的数据拼成它的输入。
+//
+// 与桌面端的差别只在「调用方是谁」：控制台与 agrctl 账号模式没有「本机」，也就没有本机
+// 优先开关，排序就是账号设备顺序；派到 agentred 走账号中继，不要求本机配对。
+
+// dispatchKinds 是一次派发计划要读的同步对象。
+var dispatchKinds = []string{
+	sync_entity.KindAgent, sync_entity.KindDepartment, syncwire.KindEngineProfile,
+	sync_entity.KindLLMProvider, syncwire.KindDevicePref,
+	sync_entity.KindProject, sync_entity.KindProjectLocation,
+}
+
+// dispatchAccount 是一次派发计划读到的账号数据：存活的同步对象按类型与同步标识建好索引。
+type dispatchAccount struct {
+	bySync map[string]*sync_entity.SyncObject
+	byKind map[string][]*sync_entity.SyncObject
+	// locationsByFP 是 agentred 那一侧的「指纹 → 项目 sync_id → 路径」。
+	locationsByFP map[string]map[string]string
+}
+
+func indexDispatchRows(rows []*sync_entity.SyncObject) *dispatchAccount {
+	a := &dispatchAccount{
+		bySync: map[string]*sync_entity.SyncObject{}, byKind: map[string][]*sync_entity.SyncObject{},
+		locationsByFP: map[string]map[string]string{},
+	}
 	for _, row := range rows {
-		switch row.Kind {
-		case sync_entity.KindProject:
-			var pp syncwire.ProjectPayload
-			if json.Unmarshal([]byte(row.Payload), &pp) == nil {
-				projectName[row.SyncID] = pp.Name
-			}
-		case sync_entity.KindProjectLocation:
-			if row.IsDeleted() || row.AgentredFingerprint == "" {
-				continue
-			}
+		if row.IsDeleted() {
+			continue
+		}
+		a.bySync[row.SyncID] = row
+		a.byKind[row.Kind] = append(a.byKind[row.Kind], row)
+		if row.Kind == sync_entity.KindProjectLocation && row.AgentredFingerprint != "" {
 			var lp syncwire.ProjectLocationPayload
 			if json.Unmarshal([]byte(row.Payload), &lp) != nil {
 				continue
 			}
-			if locationsByFP[row.AgentredFingerprint] == nil {
-				locationsByFP[row.AgentredFingerprint] = map[string]string{}
+			if a.locationsByFP[row.AgentredFingerprint] == nil {
+				a.locationsByFP[row.AgentredFingerprint] = map[string]string{}
 			}
-			locationsByFP[row.AgentredFingerprint][row.ScopeSyncID] = lp.Path
+			a.locationsByFP[row.AgentredFingerprint][row.ScopeSyncID] = lp.Path
 		}
 	}
-	return projectName, locationsByFP
+	return a
 }
 
-// dispatchResolver 按「设备 + 项目」判一档能不能派活，并把一次派发计划里会被重复
-// 问到的两件事缓存住：设备在线态，以及桌面端配了哪些项目的路径。同一次计划里同一
-// 台机器会在多档上出现，不缓存就是同一个问题问好几遍。
-type dispatchResolver struct {
-	// targetPlacer 提供 ctx / userID / deviceByFP 与缓存的 isOnline：三处判定阶梯
-	// 与总览页同源，不在这里重写一遍。
-	*targetPlacer
-	// locationsByFP 是 agentred 那一侧的「指纹 → 项目 sync_id → 路径」查表，
-	// 建索引时已经一次算完，这里只读。
-	locationsByFP map[string]map[string]string
+// live 取一个存活的、类型对得上的对象。
+func (a *dispatchAccount) live(kind, syncID string) *sync_entity.SyncObject {
+	if syncID == "" {
+		return nil
+	}
+	row := a.bySync[syncID]
+	if row == nil || row.Kind != kind {
+		return nil
+	}
+	return row
+}
 
+// effectiveEngine 是成员生效的引擎配置：成员自己引用的存活配置 › 所在部门的成员默认引擎 ›
+// 上级部门 › 账号默认（与桌面端 agent_svc.EffectiveEngine 同一条规则）。引用指向已删的
+// 配置时跟随上一级。都没有时 nil。
+func (a *dispatchAccount) effectiveEngine(agent syncwire.AgentPayload) *sync_entity.SyncObject {
+	if agent.Engine != nil {
+		if p := a.live(syncwire.KindEngineProfile, agent.Engine.EngineProfileSyncID); p != nil {
+			return p
+		}
+	}
+	seen := map[string]bool{}
+	for dept := agent.DepartmentSyncID; dept != "" && !seen[dept]; {
+		seen[dept] = true
+		row := a.live(sync_entity.KindDepartment, dept)
+		if row == nil {
+			break
+		}
+		var dp syncwire.DepartmentPayload
+		if json.Unmarshal([]byte(row.Payload), &dp) != nil {
+			break
+		}
+		if dp.DefaultEngineProfileSyncID != nil {
+			if p := a.live(syncwire.KindEngineProfile, *dp.DefaultEngineProfileSyncID); p != nil {
+				return p
+			}
+		}
+		dept = dp.ParentSyncID
+	}
+	for _, row := range a.byKind[syncwire.KindEngineProfile] {
+		var pp syncwire.EngineProfilePayload
+		if json.Unmarshal([]byte(row.Payload), &pp) == nil && pp.AccountDefault {
+			return row
+		}
+	}
+	return nil
+}
+
+// devicePrefs 是账号设备顺序（按 sort_order，平局按行 id）与各设备的标签。
+func (a *dispatchAccount) devicePrefs() (order []string, labels map[string][]string) {
+	rows := slices.Clone(a.byKind[syncwire.KindDevicePref])
+	sortOrder := map[*sync_entity.SyncObject]int{}
+	labels = map[string][]string{}
+	for _, row := range rows {
+		var p syncwire.DevicePrefPayload
+		_ = json.Unmarshal([]byte(row.Payload), &p)
+		sortOrder[row] = p.SortOrder
+		labels[row.AgentredFingerprint] = p.Labels
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		if sortOrder[rows[i]] != sortOrder[rows[j]] {
+			return sortOrder[rows[i]] < sortOrder[rows[j]]
+		}
+		return rows[i].ID < rows[j].ID
+	})
+	for _, row := range rows {
+		if row.AgentredFingerprint != "" {
+			order = append(order, row.AgentredFingerprint)
+		}
+	}
+	return order, labels
+}
+
+// engineInput 把引擎配置换成判定用的那一份；供应商的名字与「谁能连到」一并填上。
+func (a *dispatchAccount) engineInput(row *sync_entity.SyncObject) (dispatch.EngineProfile, map[string]dispatch.ProviderReach) {
+	var pp syncwire.EngineProfilePayload
+	_ = json.Unmarshal([]byte(row.Payload), &pp)
+	engine := dispatch.EngineProfile{
+		SyncID: row.SyncID, Name: pp.Name, Runtime: pp.Type, ModelSource: dispatch.ModelNative,
+	}
+	key := strings.TrimSpace(pp.ProviderKey)
+	if key == "" {
+		return engine, nil
+	}
+	engine.ModelSource, engine.ProviderKey = dispatch.ModelProvider, key
+	prov := a.live(sync_entity.KindLLMProvider, key)
+	if prov == nil {
+		return engine, nil
+	}
+	var lp syncwire.LLMProviderPayload
+	if json.Unmarshal([]byte(prov.Payload), &lp) != nil {
+		return engine, nil
+	}
+	engine.ProviderName = lp.Name
+	if lp.Reach == nil || lp.Reach.Mode != "devices" {
+		return engine, nil
+	}
+	return engine, map[string]dispatch.ProviderReach{key: {Devices: slices.Clone(lp.Reach.Devices)}}
+}
+
+// dispatchResolver 缓存一次计划里会重复问到的事：设备在线态与桌面端配了哪些项目的路径。
+type dispatchResolver struct {
+	// targetPlacer 提供 ctx / userID / deviceByFP 与缓存的 isOnline，与总览页同源。
+	*targetPlacer
+	locationsByFP    map[string]map[string]string
 	desktopLocations map[int64]map[string]string
 }
 
@@ -97,183 +211,228 @@ func (r *dispatchResolver) locationsFor(dev *device_entity.Device) (map[string]s
 	return m, nil
 }
 
-// evaluateTier 判一档：算出它的可用性、机器身份，以及这一档选中时该用的 cwd。
+// candidate 把判定用的 Device 拼出来：在线态、标签、上报的情况与项目路径。
 //
-// 第二个返回值是**这一档**所选项目在那台机器上的绝对路径，按档算出、不跨档留存：
-// 两台机器上同一个项目的路径不同，留着上一轮的值会把 A 机的路径派到 B 机上去。
-func (r *dispatchResolver) evaluateTier(
-	t resolvedTarget, projectSyncID string,
-) (WebDispatchTier, string, error) {
-	tier := WebDispatchTier{Rank: t.Rank, BackendSyncID: t.BackendSyncID, BackendType: t.BackendType}
-	switch {
-	case t.DeviceUnspecified:
-		// 后端行没写运行设备：跳过，理由如实写在这一档上。
-		tier.Availability = AvailabilityNoDevice
-	case t.Fingerprint == "":
-		tier.Availability = AvailabilityUnpaired
-	default:
-		dev, ok := r.deviceByFP[t.Fingerprint]
-		if !ok {
-			tier.Availability = AvailabilityUnpaired
-			break
-		}
-		if dev.Kind == device_entity.KindCLI {
-			// agrctl 的 cli 设备是调用方不是执行机：不暴露它的身份，也永远不被选中。
-			tier.Availability = AvailabilityUnpaired
-			break
-		}
-		tier.DeviceID = dev.ID
-		tier.DeviceName = dev.EffectiveName()
-		tier.Kind = dev.Kind
-		if !dev.IsActive() || !r.isOnline(t.Fingerprint) {
-			tier.Availability = AvailabilityOffline
-			break
-		}
-		locations, lerr := r.locationsFor(dev)
-		if lerr != nil {
-			return WebDispatchTier{}, "", lerr
-		}
-		if projectSyncID != "" {
-			if _, configured := locations[projectSyncID]; !configured {
-				tier.Availability = AvailabilityProjectPathMissing
-				break
-			}
-		}
-		tier.Availability = AvailabilityAvailable
-		return tier, locations[projectSyncID], nil
+// 桌面端在账号中继上只登记 Agentre 进程：不在线就是那台电脑上的 Agentre 没开（与桌面端
+// 派发服务同一口径）。cli 等不跑会话的设备、已撤销的设备不参与。
+func (r *dispatchResolver) candidate(
+	dev *device_entity.Device, labels []string, facts *syncwire.DeviceFactsReport, projectSyncID string,
+) (dispatch.Device, bool, error) {
+	if !dev.IsActive() || (dev.Kind != device_entity.KindDesktop && dev.Kind != device_entity.KindAgentred) {
+		return dispatch.Device{}, false, nil
 	}
-	return tier, "", nil
+	d := dispatch.Device{Fingerprint: dev.Fingerprint, Kind: dispatch.DeviceKind(dev.Kind), Labels: labels}
+	if dev.LastSeenAt > 0 {
+		d.LastSeen = time.UnixMilli(dev.LastSeenAt)
+	}
+	online := r.isOnline(dev.Fingerprint)
+	if dev.Kind == device_entity.KindDesktop {
+		d.Online, d.AppRunning = true, online
+	} else {
+		d.Online = online
+	}
+	applyFacts(&d, facts)
+	if projectSyncID != "" {
+		locations, err := r.locationsFor(dev)
+		if err != nil {
+			return dispatch.Device{}, false, err
+		}
+		if _, ok := locations[projectSyncID]; ok {
+			d.ProjectPaths = map[string]bool{projectSyncID: true}
+		}
+	}
+	return d, true, nil
 }
 
-// projectPicker 列出选中的那一档机器上已配置的项目清单（按 sync_id 排序稳定）。
-func (r *dispatchResolver) projectPicker(
-	fingerprint string, projectName map[string]string,
-) ([]ProjectView, error) {
-	configured, err := r.locationsFor(r.deviceByFP[fingerprint])
+// applyFacts 把设备上报的情况摊进判定用的 Device；没有上报时运行时一项也没有（判没装）。
+func applyFacts(d *dispatch.Device, r *syncwire.DeviceFactsReport) {
+	if r == nil {
+		return
+	}
+	d.Runtimes = make(map[string]dispatch.RuntimeFact, len(r.Runtimes))
+	for _, rt := range r.Runtimes {
+		d.Runtimes[rt.Runtime] = dispatch.RuntimeFact{
+			Found: rt.Found, Version: rt.Version, BelowMinimum: rt.BelowMinimum,
+			NativeLogin: dispatch.NativeLogin(rt.NativeLogin),
+		}
+	}
+	d.ACPResolvable = make(map[string]bool, len(r.ACPEngines))
+	for _, e := range r.ACPEngines {
+		d.ACPResolvable[e.EngineSyncID] = e.Resolvable
+	}
+	d.Credentials = make(map[string]bool, len(r.ServiceEngines))
+	for _, e := range r.ServiceEngines {
+		d.Credentials[e.EngineSyncID] = e.CredentialPresent
+	}
+}
+
+// loadFacts 读账号下各设备最后一份上报；解不开的那一份当作没上报（判没装），不让一台设备的
+// 坏数据拖垮整份计划。
+func loadFacts(ctx context.Context, userID int64) (map[int64]*syncwire.DeviceFactsReport, error) {
+	rows, err := device_facts_repo.DeviceFacts().ListByUser(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
-	ids := slices.Sorted(maps.Keys(configured))
-	var out []ProjectView
-	for _, id := range ids {
-		if name := projectName[id]; name != "" {
-			out = append(out, ProjectView{SyncID: id, Name: name, Configured: true})
+	out := make(map[int64]*syncwire.DeviceFactsReport, len(rows))
+	for _, row := range rows {
+		if report, err := row.DecodeReport(); err == nil {
+			out[row.DeviceID] = report
 		}
 	}
 	return out, nil
 }
 
-// findAgentChain 在解析好的链里找这个 Agent。
-func findAgentChain(chains []agentChain, agentSyncID string) *agentChain {
-	for i := range chains {
-		if chains[i].SyncID == agentSyncID {
-			return &chains[i]
-		}
-	}
-	return nil
-}
-
-// targetOnChain 判这个后端标识是不是真在这条链上。
-//
-// 指定了档就先确认它真在这条链上。链被改过、浏览器手里那个标识过期时按找不到
-// 拒——不回落到自动挑：回落等于拿一个用户没挑过的目标去跑。
-func targetOnChain(targets []resolvedTarget, backendSyncID string) bool {
-	for _, t := range targets {
-		if t.BackendSyncID == backendSyncID {
-			return true
-		}
-	}
-	return false
-}
-
-// loadDispatchInputs 取一次派发计划要的两批原始数据：账号的同步行与设备清单。
-func loadDispatchInputs(
-	ctx context.Context, userID int64,
-) ([]*sync_entity.SyncObject, []*device_entity.Device, error) {
-	rows, err := sync_repo.SyncObject().ListByKinds(ctx, userID, []string{
-		sync_entity.KindAgent, sync_entity.KindAgentBackend, sync_entity.KindAgentExecTarget,
-		sync_entity.KindProject, sync_entity.KindProjectLocation,
-	})
+// projectPicker 列出选中设备上已配置的项目清单（按 sync_id 排序稳定）。
+func (r *dispatchResolver) projectPicker(
+	dev *device_entity.Device, a *dispatchAccount,
+) ([]ProjectView, error) {
+	configured, err := r.locationsFor(dev)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	devices, err := device_repo.Device().ListByUser(ctx, userID)
-	if err != nil {
-		return nil, nil, err
-	}
-	return rows, devices, nil
-}
-
-// planTiers 逐档评估，摆出全部档并挑出生效的那一档。
-func (r *dispatchResolver) planTiers(
-	targets []resolvedTarget, in WebDispatchPlanInput,
-) ([]WebDispatchTier, *WebDispatchChoice, error) {
-	var tiers []WebDispatchTier
-	var chosen *WebDispatchChoice
-	currentAssigned := false
-	for _, t := range targets {
-		tier, chosenCwd, err := r.evaluateTier(t, in.ProjectSyncID)
-		if err != nil {
-			return nil, nil, err
-		}
-		// 生效档：指定了就只认那一档，没指定才是「按序第一个可用」。
-		selected := tier.Availability == AvailabilityAvailable &&
-			(in.TargetBackendSyncID == "" && !currentAssigned ||
-				in.TargetBackendSyncID != "" && t.BackendSyncID == in.TargetBackendSyncID)
-		if selected {
-			tier.Current = true
-			currentAssigned = true
-			chosen = &WebDispatchChoice{
-				DeviceFingerprint: t.Fingerprint,
-				DeviceID:          tier.DeviceID,
-				DeviceName:        tier.DeviceName,
-				// 选中档的非敏感身份：浏览器把它带在 runtime.run 的 backend 上，
-				// daemon 再持设备 JWT 按它从 /v1/engine/snapshot 取整份 config。
-				BackendSyncID: t.BackendSyncID,
-				BackendType:   tier.BackendType,
-				Kind:          tier.Kind,
-				// 选中档的 cwd：所选项目在这台机器上的绝对路径（见 WebDispatchChoice.Cwd
-				// 注释，这是 R19 在主动派活场景下的唯一例外）。未选项目时留空。
-				Cwd: chosenCwd,
+	var out []ProjectView
+	for _, id := range slices.Sorted(maps.Keys(configured)) {
+		if row := a.live(sync_entity.KindProject, id); row != nil {
+			var pp syncwire.ProjectPayload
+			if json.Unmarshal([]byte(row.Payload), &pp) == nil && pp.Name != "" {
+				out = append(out, ProjectView{SyncID: id, Name: pp.Name, Configured: true})
 			}
 		}
-		tiers = append(tiers, tier)
 	}
-	return tiers, chosen, nil
+	return out, nil
 }
 
 func (s *workspaceSvc) WebDispatchPlan(
 	ctx context.Context, in WebDispatchPlanInput,
 ) (*WebDispatchPlan, error) {
-	rows, devices, err := loadDispatchInputs(ctx, in.UserID)
+	rows, err := sync_repo.SyncObject().ListByKinds(ctx, in.UserID, dispatchKinds)
 	if err != nil {
 		return nil, err
 	}
-	projectName, locationsByFP := indexProjectRows(rows)
-	resolver := newDispatchResolver(ctx, in.UserID, devices, locationsByFP)
-
-	chain := findAgentChain(buildAgentChains(rows), in.AgentSyncID)
-	if chain == nil {
+	account := indexDispatchRows(rows)
+	agentRow := account.live(sync_entity.KindAgent, in.AgentSyncID)
+	if agentRow == nil {
 		return nil, i18n.NewNotFoundError(ctx, code.NotFound)
 	}
-	// 顺序已经是最终顺序（sort_order 就是账号默认，浏览器排的也是它），直接走下面
-	// 那个「取第一个可用」的循环。
-	targets := chain.Targets
-	if in.TargetBackendSyncID != "" && !targetOnChain(targets, in.TargetBackendSyncID) {
-		return nil, i18n.NewNotFoundError(ctx, code.NotFound)
-	}
+	var agent syncwire.AgentPayload
+	_ = json.Unmarshal([]byte(agentRow.Payload), &agent)
 
-	tiers, chosen, err := resolver.planTiers(targets, in)
-	if err != nil {
-		return nil, err
-	}
-	plan := &WebDispatchPlan{AgentSyncID: in.AgentSyncID, Tiers: tiers, Chosen: chosen}
-	if plan.Chosen != nil {
-		projects, perr := resolver.projectPicker(plan.Chosen.DeviceFingerprint, projectName)
-		if perr != nil {
-			return nil, perr
+	engineRow := account.effectiveEngine(agent)
+	if in.EngineSyncID != "" {
+		// 本会话换用的配置必须存活；找不到不静默回到成员那份。
+		if engineRow = account.live(syncwire.KindEngineProfile, in.EngineSyncID); engineRow == nil {
+			return nil, i18n.NewNotFoundError(ctx, code.EngineProfileNotFound)
 		}
-		plan.Projects = projects
+	}
+	if engineRow == nil {
+		return nil, i18n.NewError(ctx, code.DispatchEngineProfileRequired)
+	}
+	engine, providers := account.engineInput(engineRow)
+
+	input := dispatch.Input{
+		Engine: engine, Providers: providers, ManualDevice: in.Device,
+		Constraint: constraintOf(agent.Engine),
+	}
+	if in.ProjectSyncID != "" {
+		project := account.live(sync_entity.KindProject, in.ProjectSyncID)
+		if project == nil {
+			return nil, i18n.NewNotFoundError(ctx, code.NotFound)
+		}
+		var pp syncwire.ProjectPayload
+		_ = json.Unmarshal([]byte(project.Payload), &pp)
+		input.ProjectID, input.ProjectName = in.ProjectSyncID, pp.Name
+		if pp.DefaultDeviceFingerprint != nil {
+			input.ProjectDefaultDevice = *pp.DefaultDeviceFingerprint
+		}
+	}
+
+	devices, err := device_repo.Device().ListByUser(ctx, in.UserID)
+	if err != nil {
+		return nil, err
+	}
+	facts, err := loadFacts(ctx, in.UserID)
+	if err != nil {
+		return nil, err
+	}
+	order, labels := account.devicePrefs()
+	input.AccountOrder = order
+	resolver := newDispatchResolver(ctx, in.UserID, devices, account.locationsByFP)
+	for _, dev := range devices {
+		d, ok, err := resolver.candidate(dev, labels[dev.Fingerprint], facts[dev.ID], in.ProjectSyncID)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			input.Devices = append(input.Devices, d)
+		}
+	}
+
+	res := dispatch.Evaluate(input)
+	return resolver.view(in, engine, res, account)
+}
+
+// view 把判定结果换成视图：每台设备的身份与原因，选中设备的 cwd 与可挑的项目。
+func (r *dispatchResolver) view(
+	in WebDispatchPlanInput, engine dispatch.EngineProfile, res dispatch.Result, a *dispatchAccount,
+) (*WebDispatchPlan, error) {
+	plan := &WebDispatchPlan{
+		AgentSyncID: in.AgentSyncID, Found: res.Found,
+		Engine:  DispatchEngineView{SyncID: engine.SyncID, Name: engine.Name, Runtime: engine.Runtime},
+		Devices: make([]DispatchDeviceView, 0, len(res.Devices)),
+	}
+	for _, d := range res.Devices {
+		dev := r.deviceByFP[d.Fingerprint]
+		plan.Devices = append(plan.Devices, DispatchDeviceView{
+			DeviceID: dev.ID, Fingerprint: d.Fingerprint, Name: dev.EffectiveName(), Kind: dev.Kind,
+			Eligible: d.Eligible, Chosen: res.Found && d.Fingerprint == res.Chosen,
+			Reason: reasonView(d.Reason),
+		})
+	}
+	if !res.Found {
+		return plan, nil
+	}
+	plan.ChosenBy = string(res.ChosenBy)
+	dev := r.deviceByFP[res.Chosen]
+	chosen := &WebDispatchChoice{
+		DeviceFingerprint: dev.Fingerprint, DeviceID: dev.ID, DeviceName: dev.EffectiveName(), Kind: dev.Kind,
+		EngineSyncID: engine.SyncID, Runtime: engine.Runtime,
+	}
+	locations, err := r.locationsFor(dev)
+	if err != nil {
+		return nil, err
+	}
+	if in.ProjectSyncID != "" {
+		// 选中设备的 cwd：所选项目在这台设备上的绝对路径（见 WebDispatchChoice.Cwd）。
+		chosen.Cwd = locations[in.ProjectSyncID]
+	}
+	plan.Chosen = chosen
+	if plan.Projects, err = r.projectPicker(dev, a); err != nil {
+		return nil, err
 	}
 	return plan, nil
+}
+
+func reasonView(r dispatch.Reason) DispatchReasonView {
+	v := DispatchReasonView{
+		Code: string(r.Code), Runtime: r.Runtime, Labels: r.Labels,
+		Project: r.Project, Provider: r.Provider, Engine: r.Engine,
+	}
+	if !r.LastSeen.IsZero() {
+		v.LastSeen = r.LastSeen.UnixMilli()
+	}
+	return v
+}
+
+func constraintOf(e *syncwire.AgentEnginePayload) dispatch.Constraint {
+	if e == nil {
+		return dispatch.Constraint{}
+	}
+	switch e.ExecConstraint.Mode {
+	case "labels":
+		return dispatch.Constraint{Kind: dispatch.ConstraintLabels, Labels: e.ExecConstraint.Labels}
+	case "devices":
+		return dispatch.Constraint{Kind: dispatch.ConstraintDevices, Devices: e.ExecConstraint.Devices}
+	default:
+		return dispatch.Constraint{}
+	}
 }

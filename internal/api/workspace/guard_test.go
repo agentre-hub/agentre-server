@@ -48,22 +48,26 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 			"Rank", "BackendSyncID", "DeviceUnspecified",
 			"DeviceID", "DeviceName", "BackendType", "Availability", "Current",
 		},
-		"DispatchTargetResponse": {"AgentSyncID", "Tiers", "Chosen", "Projects"},
-		"DispatchTierItem": {
-			"Rank", "BackendSyncID", "DeviceID", "DeviceName",
-			"BackendType", "Kind", "Availability", "Current",
+		"DispatchTargetResponse": {"AgentSyncID", "Found", "ChosenBy", "Engine", "Devices", "Chosen", "Projects"},
+		// 引擎配置只有「指向」：同步标识、名字与运行时类型，config 正文一个字都不下发。
+		"DispatchEngineItem": {"SyncID", "Name", "Runtime"},
+		// DeviceFingerprint 是**机器的身份**（与 GET /v1/devices 已下行的同一个值），
+		// 浏览器与 agrctl 拿它开 machine:<指纹> 通道。
+		"DispatchDeviceItem": {
+			"DeviceID", "DeviceFingerprint", "DeviceName", "Kind", "Eligible", "Chosen", "Reason",
 		},
+		// 原因的参数是界面要说出来的名字（运行时、标签、项目名、供应商名、引擎配置名）与上次
+		// 在线时刻，不是路径或凭据。
+		"DispatchReasonItem": {"Code", "LastSeen", "Runtime", "Labels", "Project", "Provider", "Engine"},
 		// Cwd 是 R19 红线在主动派活场景下的唯一显式例外：选中那台机器上的项目路径，
-		// 没有它 runtime.run 无处落脚。BackendSyncID 是选中后端的**非敏感身份**，
-		// 与档位行上的 BackendSyncID 同源；浏览器只把它带在 runtime.run 的 backend
-		// 上，ACP 启动身份与 config 正文一个字都不下发。
+		// 没有它 runtime.run 无处落脚。EngineSyncID 是这一轮引擎配置的**非敏感身份**；
+		// 执行端按它从账号引擎快照补全配置，ACP 启动身份与 config 正文一个字都不下发。
 		"DispatchChoiceItem": {
-			"DeviceFingerprint", "DeviceID", "DeviceName", "BackendSyncID", "BackendType", "Kind", "Cwd",
+			"DeviceFingerprint", "DeviceID", "DeviceName", "Kind", "Cwd", "EngineSyncID", "Runtime",
 		},
-		"DeviceDetailResponse":       {"DeviceID", "Kind", "RunnableAgents", "Projects"},
-		"RunnableAgentItem":          {"SyncID", "Name", "Rank"},
-		"ProjectItem":                {"SyncID", "Name", "Configured"},
-		"SetExecTargetOrderResponse": {},
+		"DeviceDetailResponse": {"DeviceID", "Kind", "RunnableAgents", "Projects"},
+		"RunnableAgentItem":    {"SyncID", "Name", "Rank"},
+		"ProjectItem":          {"SyncID", "Name", "Configured"},
 		// 组织面九个写端点共用的回执：只有标识与版本号。写通道同样不许把
 		// 「机器上的东西」当回执带回去——它一样是一个发往浏览器的载荷。
 		"OrgWriteResponse": {"SyncID", "Version"},
@@ -190,7 +194,6 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 		api.ListAgentsResponse{},
 		api.DispatchTargetResponse{},
 		api.DeviceDetailResponse{},
-		api.SetExecTargetOrderResponse{},
 		api.OrgWriteResponse{},
 		api.OrgChartResponse{},
 		api.OrgBackendsResponse{},
@@ -213,14 +216,14 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 	}
 }
 
-// 派发计划选中的那一档只带非敏感身份 backend_sync_id；ACP 启动身份（一段任意
-// argv）与后端 config 正文永不下发浏览器。这不是能靠调用方自觉的约定：字段一旦
-// 长在响应类型上，controllers 早晚会把存储载荷整体拷贝出来。
+// 派发计划选中的那台设备只带引擎配置的非敏感身份 engine_sync_id；ACP 启动身份（一段任意
+// argv）与配置正文永不下发浏览器。这不是能靠调用方自觉的约定：字段一旦长在响应类型上，
+// controllers 早晚会把存储载荷整体拷贝出来。
 func TestDispatchChoice_CarriesSyncIDButNoACPLaunchIdentity_Guard(t *testing.T) {
 	typ := reflect.TypeOf(api.DispatchChoiceItem{})
-	field, ok := typ.FieldByName("BackendSyncID")
-	if !ok || !strings.HasPrefix(field.Tag.Get("json"), "backend_sync_id") {
-		t.Fatal("派发选中的那一档必须带 backend_sync_id，浏览器据此带 runtime.run 的 syncId")
+	field, ok := typ.FieldByName("EngineSyncID")
+	if !ok || !strings.HasPrefix(field.Tag.Get("json"), "engine_sync_id") {
+		t.Fatal("派发选中的设备必须带 engine_sync_id，执行端据此从引擎快照取配置")
 	}
 	for _, name := range []string{"ACPCommand", "ACPArgs", "Config", "AcpCommand", "AcpArgs"} {
 		if _, ok := typ.FieldByName(name); ok {

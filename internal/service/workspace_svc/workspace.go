@@ -55,10 +55,6 @@ const (
 	// 那条读法）：它只可能是决策 14 的存量，如实标成「未指定设备」，派发跳过它并
 	// 把这个理由如实写在这一档上——不猜一台机器补上。
 	AvailabilityNoDevice = "no_device"
-	// AvailabilityProjectPathMissing 这一档的机器已配对且在线，但没配所选项目
-	// 的路径——那台机器跑不起这个项目（块 1 R15 的 BlockReasonExecTargetProjectPathMissing
-	// 在浏览器语境下的对应物）。
-	AvailabilityProjectPathMissing = "project_path_missing"
 )
 
 // ExecTargetView 是总览页 Agent 卡片里一条执行目标链上的一档。
@@ -248,27 +244,40 @@ type DeviceDetailView struct {
 	Projects       []ProjectView
 }
 
-// WebDispatchTier 是 R15 派发计划里执行目标链上的一档：从 web 给「某 Agent +
-// 某项目」派活时，这一档为什么能用 / 不能用。Availability 取值见常量。
-// Kind 是这一档指向的设备种类（device_entity.KindDesktop / KindAgentred）——R17
-// 发起前要按它如实说明 org/subagent/hook 在目标上是否可用。
-type WebDispatchTier struct {
-	Rank int
-	// BackendSyncID 是这一档跨机稳定且逐档唯一的标识，浏览器靠它表达排列
-	// （见 ExecTargetView.BackendSyncID）。
-	BackendSyncID string
-	DeviceID      int64
-	DeviceName    string
-	BackendType   string
-	Kind          string
-	Availability  string
-	// Current 标记按顺序取第一个可用的会落到这一档。至多一档为 true。
-	Current bool
+// DispatchEngineView 是派发计划用的引擎配置：同步标识、名字与运行时类型。
+type DispatchEngineView struct {
+	SyncID  string
+	Name    string
+	Runtime string
 }
 
-// WebDispatchChoice 是 R15 派发最终落到的那一档（第一档可用的 agentred）。
-// Cwd 是所选项目在那台机器上的绝对路径：屏幕 25 要呈现「将运行在 <机器> · <路径>」，
-// 派发 runtime.run 也要拿它当 RunParams.cwd。
+// DispatchReasonView 是共享派发函数对一台设备「为什么不能跑」的回答：稳定的原因码
+// （dispatch.ReasonCode）加与该码相关的参数，文案由各宿主自己写。LastSeen 是 Unix 毫秒。
+type DispatchReasonView struct {
+	Code     string
+	LastSeen int64
+	Runtime  string
+	Labels   []string
+	Project  string
+	Provider string
+	Engine   string
+}
+
+// DispatchDeviceView 是参与派发的一台设备（只有桌面端与 agentred）的判定结果。
+type DispatchDeviceView struct {
+	DeviceID    int64
+	Fingerprint string
+	Name        string
+	// Kind 是 device_entity.KindDesktop / KindAgentred。
+	Kind     string
+	Eligible bool
+	Chosen   bool
+	// Reason 在 Eligible 时为零值。
+	Reason DispatchReasonView
+}
+
+// WebDispatchChoice 是派发最终落到的那台设备。Cwd 是所选项目在那台设备上的绝对路径：
+// 屏幕 25 要呈现「将运行在 <机器> · <路径>」，派发 runtime.run 也要拿它当 cwd。
 //
 // R19（块 1 红线）说路径不出现在发往浏览器的任何响应里，那是针对总览 / 设备两屏
 // 的**被动读视图**；这里是一次**用户主动发起的派活**，路径是该动作本身的执行参数，
@@ -278,42 +287,45 @@ type WebDispatchChoice struct {
 	DeviceFingerprint string
 	DeviceID          int64
 	DeviceName        string
-	// BackendSyncID 是选中后端的**非敏感身份**（与档位行上的同源）。浏览器只把它
-	// 带在 runtime.run 的 backend 上，daemon 持设备 JWT 按它从 /v1/engine/snapshot
-	// 取整份 config。ACP 启动身份（acpCommand / acpArgs）是一段任意 argv，可能夹带
-	// 凭据，绝不经过浏览器。
-	BackendSyncID string
-	BackendType   string
-	// Kind 是选中目标设备种类（device_entity.KindDesktop / KindAgentred），R17
-	// 发起前据此说明三个内置工具是否可用。
+	// Kind 是选中设备种类（device_entity.KindDesktop / KindAgentred），R17 发起前据此
+	// 说明三个内置工具是否可用。
 	Kind string
 	Cwd  string
+	// EngineSyncID 是这一轮跑的引擎配置的同步标识：执行端按它从账号引擎快照补全整份配置
+	// （ACP 启动身份是一段任意 argv，可能夹带凭据，绝不经过浏览器）。
+	EngineSyncID string
+	// Runtime 是那份配置的运行时类型。
+	Runtime string
 }
 
-// WebDispatchPlan 是「从 web 给某 Agent + 某项目派活」的完整计划：有序逐档说明 +
-// 落到哪一档。Chosen 为 nil 表示全部档都不可用——调用方据此逐档渲染原因，不静默失败。
+// WebDispatchPlan 是「从控制台或 agrctl 账号模式给某成员（+ 某项目）派活」的完整计划：
+// 生效的引擎配置、每台参与设备的判定（按派发顺序）与选中的那台。Found 为假时 Chosen 为
+// nil——调用方据此逐台渲染原因，不静默失败。
 type WebDispatchPlan struct {
 	AgentSyncID string
-	Tiers       []WebDispatchTier
-	Chosen      *WebDispatchChoice
-	// Projects 是选中的那一档机器上已配置的项目（picker 阶段挑项目用）。
+	Found       bool
+	// ChosenBy 是选中设备因何排在前面（dispatch.Basis：manual / project_default /
+	// account_order）；Found 为假时为空。
+	ChosenBy string
+	Engine   DispatchEngineView
+	Devices  []DispatchDeviceView
+	Chosen   *WebDispatchChoice
+	// Projects 是选中设备上已配置路径的项目（picker 阶段挑项目用）。
 	Projects []ProjectView
 }
 
-// WebDispatchPlanInput 是「取派发计划」的入参。写成结构体而不是并排三个 string：
-// agent / project / target_backend 三个同步标识挨在一起，位置传参一旦写颠倒，
-// 编译器一句话都不会说，跑起来却会派到另一台机器上。
+// WebDispatchPlanInput 是「取派发计划」的入参。写成结构体而不是并排几个 string：
+// 几个同步标识挨在一起，位置传参一旦写颠倒，编译器一句话都不会说，跑起来却会派到
+// 另一台机器上。
 type WebDispatchPlanInput struct {
 	UserID      int64
 	AgentSyncID string
-	// ProjectSyncID 可空：不挑项目就是一条不钉项目的自由会话（桌面端
-	// resolvePeerProjectID 对空 cwd 返回 projectID = 0），此时不做项目路径判定。
+	// ProjectSyncID 可空：不挑项目就是一条不钉项目的自由会话，此时不做项目路径判定。
 	ProjectSyncID string
-	// TargetBackendSyncID 非空 = 用户在「在哪台机器上跑」里挑了具体一档（桌面端
-	// 那枚 chip 的「只影响这一次」）。Chosen 按这一档算，而不是取第一个可用的。
-	// 挑中的档跑不了时 Chosen 留空——**不回落**到自动挑的那一档：用户挑的是这台
-	// 机器，悄悄换一台去跑，上下文与文件全在另一台上。
-	TargetBackendSyncID string
+	// Device 是手动指定的设备指纹（排在最前；它跑不了时按共享派发函数的规则退回下一级）。
+	Device string
+	// EngineSyncID 是本会话换用的引擎配置；空 = 成员生效的那份。
+	EngineSyncID string
 }
 
 type WorkspaceSvc interface {
@@ -321,14 +333,10 @@ type WorkspaceSvc interface {
 	// 一行，逐档给出有序执行目标链与当前生效的那一档。顺序就是同步组里的
 	// sort_order —— 浏览器排的也是它，没有「这个浏览器自己那一份」（决策 14）。
 	ListAccountAgents(ctx context.Context, userID int64) ([]AgentView, error)
-	// WebDispatchPlan 是 R15 的派发计划：给定 Agent 与项目（可空），按序解析执行
-	// 目标链，跳过 device_id 为空的档（R15d），返回每档原因与选中的第一档可用
-	// agentred。全部不可用时 Chosen 为空，逐档原因由调用方渲染。
-	// 入参带 TargetBackendSyncID 时改按那一档算 Chosen（见 WebDispatchPlanInput）。
+	// WebDispatchPlan 是派发计划：给定成员与项目（可空），用共享派发函数（dispatch.Evaluate）
+	// 按成员生效的引擎配置、「在哪跑」约束、账号设备顺序与标签、设备情况与在线态判每台
+	// 设备，返回逐台原因与选中的那台。全部不通过时 Chosen 为空，逐台原因由调用方渲染。
 	WebDispatchPlan(ctx context.Context, in WebDispatchPlanInput) (*WebDispatchPlan, error)
-	// SetExecTargetOrder 把某个 Agent 的执行目标排成这个次序，改的是账号默认顺序。
-	// 写入范围由 UserID 圈定，它取自鉴权上下文而不是请求体。
-	SetExecTargetOrder(ctx context.Context, in SetExecTargetOrderInput) error
 	// DeviceDetail 是设备行展开时取的详情，deviceID 必须属于 userID 且未被撤销，
 	// 否则返回 NotFound——不区分「不存在」与「不属于你」，避免枚举探测。
 	DeviceDetail(ctx context.Context, userID, deviceID int64) (*DeviceDetailView, error)
@@ -361,16 +369,6 @@ type WorkspaceSvc interface {
 	// （项目同步标识, 指纹）先找存活的那一行，有就改、没有就建，因此同一台机器上
 	// 同一个项目永远只有一行。桌面端的指纹一律拒（决策 4）。
 	SetProjectLocation(ctx context.Context, in SetProjectLocationInput) (*OrgWriteResult, error)
-}
-
-// SetExecTargetOrderInput 是一次「把某个 Agent 的执行目标排成这个次序」。
-// UserID 来自调用方鉴权上下文，不由调用方填，跨账号因此写不进去。
-type SetExecTargetOrderInput struct {
-	UserID      int64
-	AgentSyncID string
-	// BackendSyncIDs 是排列本身。不校验它与当前执行目标集合是否一致：排列是收敛的
-	// 偏好，写入时以集合为准（指向已删 backend 的项忽略、未覆盖的档补到尾部）。
-	BackendSyncIDs []string
 }
 
 // DaemonOnlineChecker 是这个包需要的窄接口（ISP）：只问「这个指纹的 daemon 现在
@@ -456,7 +454,7 @@ type agentExecTargetPayload struct {
 }
 
 // execTargetSkillsPayload 单独解技能授权（R15e，详情里折在这一档行内），**不并进
-// 上面那个结构体**：排序那条路径（orderExecTargets）不关心技能，而 json.Unmarshal
+// 上面那个结构体**：排序那条路径（buildAgentChains）不关心技能，而 json.Unmarshal
 // 一旦在某个键上撞到类型不符就整个失败——把技能并进去，一档技能授权写成了别的形状
 // 就会让这一档从排序里整个消失。解不动时如实留空，其余字段照常。
 type execTargetSkillsPayload struct {
@@ -732,164 +730,6 @@ func (s *workspaceSvc) ListAccountAgents(ctx context.Context, userID int64) ([]A
 		out = append(out, view)
 	}
 	return out, nil
-}
-
-// SetExecTargetOrder 把某个 Agent 的执行目标排成这个次序。
-//
-// **浏览器排的就是账号默认顺序**（决策 14）：没有「这个浏览器自己那一份」，改的是
-// 同步组里各 agent_exec_target 行的 sort_order。因此一次重排会改变所有**从未调整过**
-// 的桌面端看到的顺序 —— 那是账号默认的定义，不是副作用；已经拖过一次的桌面端有本端
-// 覆盖，不受影响。
-//
-// 写入范围只由 UserID 圈定，它取自鉴权上下文而不是请求体，跨账号因此写不进去。
-func (s *workspaceSvc) SetExecTargetOrder(ctx context.Context, in SetExecTargetOrderInput) error {
-	rows, err := sync_repo.SyncObject().ListByKinds(ctx, in.UserID,
-		[]string{sync_entity.KindAgentExecTarget})
-	if err != nil {
-		return err
-	}
-	ordered := orderExecTargets(rows, in.AgentSyncID, in.BackendSyncIDs)
-	now := time.Now().UnixMilli()
-	written := 0
-	var lastVersion int64
-	// 整份新次序是**一个**事务。
-	//
-	// N 行写成 N 次独立提交时，第 k 行失败会留下一个谁也没要过的中间态：前面几行已按
-	// 新次序落库、后面几行还是旧值，于是两档拿到同一个 sort_order。而 ListByKinds 没有
-	// ORDER BY，并列之后谁在前由数据库那次返回顺序决定（见 withExecTargetTailSlot），
-	// 用户排在第一位的那台机器会被挤掉「当前生效」；浏览器同时收到一个错误，用户以为
-	// 什么都没发生。版本号同理取在事务里，理由见 WithOrgWriteTx。
-	if err := WithOrgWriteTx(ctx, in.UserID, func(ctx context.Context) error {
-		for i, row := range ordered {
-			payload, changed, err := withSortOrder(row.Payload, i)
-			if err != nil {
-				return err
-			}
-			// 位置没变的行不写。每一次 Save 都要烧掉一个版本号并向每台桌面端下推一次，
-			// 为没变的行付这个代价是纯浪费，还会让下行增量里全是空转。
-			if !changed {
-				continue
-			}
-			version, err := sync_repo.SyncState().NextVersion(ctx, in.UserID, 1)
-			if err != nil {
-				return err
-			}
-			row.Payload = payload
-			row.Version = version
-			// 重排也是一次服务端直写：来源记空串（决策 21，表示不是任何一台机器推上来的）。
-			// 留着上一台推它的机器指纹，冲突应答里的 OverwrittenOriginFingerprint 会指着
-			// 那台无辜的机器。
-			row.OriginFingerprint = ServerOriginFingerprint
-			row.SyncUpdatedAt = now
-			row.Updatetime = now
-			if err := sync_repo.SyncObject().Save(ctx, row); err != nil {
-				return err
-			}
-			written++
-			lastVersion = version
-		}
-		return nil
-	}); err != nil {
-		return err
-	}
-	logger.Ctx(ctx).Info("workspace_svc.SetExecTargetOrder: account exec target order updated",
-		zap.Int64("userId", in.UserID), zap.String("agentSyncId", in.AgentSyncID),
-		zap.Int("orderedCount", len(ordered)), zap.Int("writtenCount", written))
-	// 拖拽重排也是「服务端直写（web 组织面）」的一次写入：没有它，浏览器排完序，
-	// 另一台桌面端仍要等 30 秒轮询（规格「谁发信号」）。
-	BroadcastOrgWrite(ctx, in.UserID, lastVersion)
-	return nil
-}
-
-// orderExecTargets 把某个 Agent 的执行目标行排成调用方要的次序。
-//
-// 排列是**收敛的**而不是权威的：指向已经不存在的 backend 的项忽略（提交的那一刻
-// 别处可能刚删掉一档），集合里有、排列里没有的档按原 sort_order 补到队尾。
-//
-// **载荷里读不出 backend_sync_id 的行钉在原位。** 排列以 sync_id 表达，这样一档
-// 无从指代自己，也就没有参与排序的资格。浏览器侧同样把它钉住（execOrder.ts 的
-// reorderTargets 只在可移动的档之间换位、并把空 sync_id 滤出提交载荷），把它冲到
-// 队尾会让提交后的重新拉取里它凭空跳位置 —— 两端对同一次操作给出不同结果。
-// 注意这和「未覆盖补到队尾」不冲突：那条针对的是**能被指代却没被排到**的档。
-func orderExecTargets(
-	rows []*sync_entity.SyncObject, agentSyncID string, permutation []string,
-) []*sync_entity.SyncObject {
-	type row struct {
-		obj           *sync_entity.SyncObject
-		backendSyncID string
-		sortOrder     int
-	}
-	var mine []*row
-	for _, obj := range rows {
-		var tp agentExecTargetPayload
-		if json.Unmarshal([]byte(obj.Payload), &tp) != nil || tp.AgentSyncID != agentSyncID {
-			continue
-		}
-		mine = append(mine, &row{obj: obj, backendSyncID: tp.BackendSyncID, sortOrder: tp.SortOrder})
-	}
-	sort.SliceStable(mine, func(i, j int) bool { return mine[i].sortOrder < mine[j].sortOrder })
-
-	byBackend := make(map[string]*row, len(mine))
-	slots := make([]int, 0, len(mine)) // 可排的档占据的下标
-	for i, r := range mine {
-		if r.backendSyncID == "" {
-			continue
-		}
-		if _, dup := byBackend[r.backendSyncID]; !dup {
-			byBackend[r.backendSyncID] = r
-		}
-		slots = append(slots, i)
-	}
-
-	taken := map[*row]bool{}
-	ordered := make([]*row, 0, len(slots))
-	for _, backendSyncID := range permutation {
-		r := byBackend[backendSyncID]
-		if r == nil || taken[r] {
-			continue
-		}
-		taken[r] = true
-		ordered = append(ordered, r)
-	}
-	for _, r := range mine {
-		if r.backendSyncID != "" && !taken[r] {
-			ordered = append(ordered, r)
-		}
-	}
-
-	// 把重排后的档按原有的可排位置回填，钉住的档留在自己的下标上。
-	out := make([]*sync_entity.SyncObject, len(mine))
-	for i, r := range mine {
-		if r.backendSyncID == "" {
-			out[i] = r.obj
-		}
-	}
-	for n, i := range slots {
-		out[i] = ordered[n].obj
-	}
-	return out
-}
-
-// withSortOrder 就地改载荷里的 sort_order，返回新载荷与「到底变了没有」。
-//
-// **必须走 map 而不是 agentExecTargetPayload。** sync_objects 是整行
-// last-write-wins（前置规格决策 4 把字段级合并列为非目标），而那个结构体只声明了
-// 读路径用得上的三个键 —— 解进去再 marshal 回来会把 skills_json（R15e 的按档技能
-// 授权）静默抹掉。map 把没声明的键原样带过去。
-func withSortOrder(payload string, sortOrder int) (string, bool, error) {
-	var m map[string]any
-	if err := json.Unmarshal([]byte(payload), &m); err != nil {
-		return "", false, err
-	}
-	if cur, ok := m["sort_order"].(float64); ok && int(cur) == sortOrder {
-		return payload, false, nil
-	}
-	m["sort_order"] = sortOrder
-	next, err := json.Marshal(m)
-	if err != nil {
-		return "", false, err
-	}
-	return string(next), true, nil
 }
 
 // configuredProjects 回答「这台机器上哪些项目配了路径」。两类设备的路径存在不同的
@@ -1575,7 +1415,7 @@ func lockOrgRowForWrite(
 // 较小的那一行对这台设备永远不会再被投递——而浏览器与设备都收到了成功。
 //
 // 多行的写入还多一层收益：N 行一次全有或全无，中途失败不会留下半份
-// 新次序（SetExecTargetOrder）或删了一半的子树（DeleteOrgObject）。
+// 新次序或删了一半的子树（DeleteOrgObject）。
 //
 // 广播一律留在外面：通道不是权威，写入的权威性在数据库。放进事务里既会让一次 redis
 // 抖动回滚一次已经算数的写入，又会在提交之前就把信号喊出去——另一端赶来拉取时还看不到
@@ -1645,7 +1485,7 @@ func orgWriteBatchOf(ctx context.Context) *orgWriteBatch {
 }
 
 // WithOrgWriteBatch 把 fn 里的若干次完整写入（每一次本身就是一次 web 写：
-// CreateOrgObject、DeleteOrgObject、SetExecTargetOrder、engine_svc 的写……）并成
+// CreateOrgObject、DeleteOrgObject、engine_svc 的写……）并成
 // **一个**事务，提交之后只广播**一次**、带批内推进到的最高版本。
 //
 // 给 agrctl 用：一次 ctl 写入常常要落好几行（删 Agent 先摘负责人、上移下级；改执行目标
@@ -1790,7 +1630,7 @@ func checkSystemAgentPlacement(
 // 的位次。
 //
 // 不补的话载荷里根本没有这个键，读侧解出来就是 0 —— 与链头打平
-// （SetExecTargetOrder 写的是 0 基下标）。打平之后谁在前由 ListByKinds 的返回顺序
+// （sort_order 是 0 基下标）。打平之后谁在前由 ListByKinds 的返回顺序
 // 决定，而那条查询没有 ORDER BY：同一份数据两次读取可以给出不同的「当前生效」档，
 // 用户排在第一位的那台机器会被新加的一档挤掉。桌面端新建时同样取「下一个位次」
 // （agent_svc.nextSortOrder），两端因此是同一种语义。
@@ -1844,8 +1684,8 @@ func checkOrgWritableKind(ctx context.Context, kind string) error {
 // 必须走 map[string]any 往返，不能解进一个 Go 结构体：sync_objects 是整行
 // last-write-wins（前置规格决策 4 把字段级合并列为非目标），任何结构体都只声明得出
 // 这一侧当下认识的键，解进去再 marshal 回来就把别的键——桌面端新版本刚加的、
-// 本轮没人读的——静默抹掉了。这不是假想的失误：SetExecTargetOrder 就是照着读路径
-// 的结构体写写路径，差点把 skills_json 抹掉（见 withSortOrder）。
+// 本轮没人读的——静默抹掉了。这不是假想的失误：已删的执行目标重排写路径就是照着读路径
+// 的结构体写写路径，差点把 skills_json 抹掉。
 func WithOrgFields(payload string, fields map[string]any) (string, error) {
 	m := map[string]any{}
 	if strings.TrimSpace(payload) != "" {

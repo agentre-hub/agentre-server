@@ -101,4 +101,6 @@ var zhCN = map[int]string{
 	EngineLeaseDeviceNotAllowed:    "只有 agentred 设备可以申请供应商租约",
 	EngineLeaseProviderUnreachable: "这台设备不在该供应商的可连接范围内",
 	EngineLeaseNoCredential:        "该供应商没有配置 API key",
+
+	DispatchEngineProfileRequired: "这个成员没有可用的引擎配置：成员、所在部门与账号都没有设置引擎配置",
 }

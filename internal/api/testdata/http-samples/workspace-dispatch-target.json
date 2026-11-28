@@ -1,0 +1,75 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/v1/workspace/dispatch-target?agent_sync_id=agent-1&project_sync_id=01JZ7W2A8KZ4R5T6Y7U8I9O0P1&device=fp-agentred-01&engine_sync_id=profile-2"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "agent_sync_id": "agent-1",
+        "found": true,
+        "chosen_by": "manual",
+        "engine": {
+          "sync_id": "profile-2",
+          "name": "Claude Code",
+          "runtime": "claudecode"
+        },
+        "devices": [
+          {
+            "device_id": 3,
+            "device_fingerprint": "fp-agentred-01",
+            "device_name": "nuc",
+            "kind": "agentred",
+            "eligible": true,
+            "chosen": true,
+            "reason": {
+              "code": "",
+              "last_seen": 0,
+              "runtime": "",
+              "labels": [],
+              "project": "",
+              "provider": "",
+              "engine": ""
+            }
+          },
+          {
+            "device_id": 2,
+            "device_fingerprint": "fp-desktop-01",
+            "device_name": "mac",
+            "kind": "desktop",
+            "eligible": false,
+            "chosen": false,
+            "reason": {
+              "code": "app_not_running",
+              "last_seen": 0,
+              "runtime": "",
+              "labels": [],
+              "project": "",
+              "provider": "",
+              "engine": ""
+            }
+          }
+        ],
+        "chosen": {
+          "device_fingerprint": "fp-agentred-01",
+          "device_id": 3,
+          "device_name": "nuc",
+          "kind": "agentred",
+          "cwd": "/srv/agentre",
+          "engine_sync_id": "profile-2",
+          "runtime": "claudecode"
+        },
+        "projects": [
+          {
+            "sync_id": "01JZ7W2A8KZ4R5T6Y7U8I9O0P1",
+            "name": "agentre",
+            "configured": true
+          }
+        ]
+      }
+    }
+  }
+}

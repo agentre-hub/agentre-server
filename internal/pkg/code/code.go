@@ -225,3 +225,10 @@ const (
 	// 没有转发域就无法分配前缀，与某一台设备或映射无关。
 	PortForwardLinksUnavailable = 31200
 )
+
+// 派发 31300~31399（规格 2026-11-25「派发规则」）
+const (
+	// DispatchEngineProfileRequired 成员没有引用引擎配置、所在部门链上也没有成员默认引擎、
+	// 账号也没有默认引擎配置：没有可跑的引擎，派发无从判定。
+	DispatchEngineProfileRequired = 31300
+)

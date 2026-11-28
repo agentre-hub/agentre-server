@@ -842,27 +842,38 @@ describe("移动端对话页：会话地址", () => {
  * 说得出 Agent 与将在哪台机器上跑。
  */
 describe("移动端新对话草稿：一层头部", () => {
+  // GET /v1/workspace/dispatch-target 的应答形状（按设备的派发计划）。
   const plan = {
     agent_sync_id: "ag-1",
-    tiers: [
+    found: true,
+    chosen_by: "account_order",
+    engine: { sync_id: "eng-a", name: "Claude Code", runtime: "claudecode" },
+    devices: [
       {
-        rank: 1,
-        backend_sync_id: "b-a",
         device_id: 1,
+        device_fingerprint: "fp-1",
         device_name: "书房小主机",
-        backend_type: "claudecode",
         kind: "agentred",
-        availability: "available",
-        current: true,
+        eligible: true,
+        chosen: true,
+        reason: {
+          code: "",
+          last_seen: 0,
+          runtime: "",
+          labels: [],
+          project: "",
+          provider: "",
+          engine: "",
+        },
       },
     ],
     chosen: {
       device_fingerprint: "fp-1",
       device_id: 1,
       device_name: "书房小主机",
-      backend_sync_id: "b-a",
-      backend_type: "claudecode",
       kind: "agentred",
+      engine_sync_id: "eng-a",
+      runtime: "claudecode",
     },
     projects: [],
   };
@@ -989,27 +1000,38 @@ describe("草稿静默保留（C1）：新对话草稿与「换一个 Agent」",
       ],
     },
   ];
+  // GET /v1/workspace/dispatch-target 的应答形状（按设备的派发计划）。
   const plan = {
     agent_sync_id: "ag-1",
-    tiers: [
+    found: true,
+    chosen_by: "account_order",
+    engine: { sync_id: "eng-a", name: "Claude Code", runtime: "claudecode" },
+    devices: [
       {
-        rank: 1,
-        backend_sync_id: "b-a",
         device_id: 1,
+        device_fingerprint: "fp-1",
         device_name: "书房小主机",
-        backend_type: "claudecode",
         kind: "agentred",
-        availability: "available",
-        current: true,
+        eligible: true,
+        chosen: true,
+        reason: {
+          code: "",
+          last_seen: 0,
+          runtime: "",
+          labels: [],
+          project: "",
+          provider: "",
+          engine: "",
+        },
       },
     ],
     chosen: {
       device_fingerprint: "fp-1",
       device_id: 1,
       device_name: "书房小主机",
-      backend_sync_id: "b-a",
-      backend_type: "claudecode",
       kind: "agentred",
+      engine_sync_id: "eng-a",
+      runtime: "claudecode",
     },
     projects: [],
   };

@@ -340,10 +340,6 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		// 路径，所以与项目落脚点同理不进个人 token 那一组。
 		deviceCtr.ListFacts,
 		deviceCtr.FactsOf,
-		// 执行目标的派发顺序：把某个 Agent 的执行目标排成调用方要的次序，改的是
-		// 账号默认顺序（决策 14）。本组鉴权的是用户，写入范围因此完全由 JWT / 会话
-		// 里的账号圈定，请求体里没有任何身份字段。
-		workspaceCtr.SetExecTargetOrder,
 		// 组织面的读通道：索引与详情的全部材料（部门含空部门、Agent 的完整组织
 		// 字段、每档执行目标含技能），以及配一档时能挑哪些后端。后端那条**只有
 		// GET**——浏览器只能引用已有后端，见下面那段。
@@ -445,7 +441,8 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	// 名字、范围与到期；非个人 token 的调用方由 personal_token_svc.Self 判 403。
 	accountCallers.Bind(personalTokenCtr.Self)
 	accountCallers.Group("/", middleware.RequireScope(personal_token_entity.ScopeRead, personal_token_entity.ScopeChat)).Bind(
-		// R15：从 web 给「某 Agent + 某项目」取派发计划（哪台 agentred、逐档原因）。
+		// 派发计划：控制台与 agrctl 账号模式给「某成员 + 某项目」取派发计划（共享派发函数
+		// 对每台设备的判定与选中的那台）。
 		workspaceCtr.DispatchTarget,
 		// 账号里 agent 会话的只读端点（/v1/agent-sessions*）：索引读会话摘要（项目归属
 		// 就地判定，决策 12），详情页按游标翻转录；cwd 不出现在任一响应里（R19，见

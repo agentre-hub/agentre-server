@@ -3,7 +3,6 @@ package workspace_ctr_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -40,8 +39,6 @@ type stubWorkspaceSvc struct {
 	dispatchPlan   *workspace_svc.WebDispatchPlan
 	dispatchIn     []workspace_svc.WebDispatchPlanInput
 	dispatchInputs []string
-	orderInputs    []workspace_svc.SetExecTargetOrderInput
-	orderErr       error
 	projects       []workspace_svc.ProjectNodeView
 	machines       []workspace_svc.ProjectMachineView
 	machineInputs  []string
@@ -81,11 +78,6 @@ func (s *stubWorkspaceSvc) WebDispatchPlan(_ context.Context, in workspace_svc.W
 	s.dispatchInputs = append(s.dispatchInputs, in.AgentSyncID, in.ProjectSyncID)
 	s.dispatchIn = append(s.dispatchIn, in)
 	return s.dispatchPlan, nil
-}
-
-func (s *stubWorkspaceSvc) SetExecTargetOrder(_ context.Context, in workspace_svc.SetExecTargetOrderInput) error {
-	s.orderInputs = append(s.orderInputs, in)
-	return s.orderErr
 }
 
 func (s *stubWorkspaceSvc) DeviceDetail(_ context.Context, _ int64, deviceID int64) (*workspace_svc.DeviceDetailView, error) {
@@ -350,51 +342,38 @@ func TestDeviceDetail_WorksForBrowserSession_WithDeviceIDQuery(t *testing.T) {
 	assert.True(t, got.Projects[0].Configured)
 }
 
-// 「改在哪跑」：query 里的 target_backend_sync_id 必须原样转给 service。转丢了
-// 不会报错，只会静默回落成「按序第一个可用」——用户挑了 B 机，活派到了 A 机上。
-func TestDispatchTarget_ForwardsTargetBackendSyncID(t *testing.T) {
+// 派发计划端点：query 里的成员、项目、手动指定设备与换用的引擎配置原样转给 service，
+// 账号取自鉴权上下文。转丢了不会报错，只会静默回落——用户挑了 B 机，活派到了 A 机上。
+func TestDispatchTarget_ForwardsAgentProjectDeviceAndEngine(t *testing.T) {
 	stub := &stubWorkspaceSvc{dispatchPlan: &workspace_svc.WebDispatchPlan{AgentSyncID: "agent-1"}}
 	server := newWorkspaceTestServer(t, stub)
 	cookie := newSessionCookie(t, 7)
 
-	resp := get(t, server.URL+
-		"/v1/workspace/dispatch-target?agent_sync_id=agent-1&project_sync_id=proj-1&target_backend_sync_id=b-b",
-		cookie.Value)
+	resp := get(t, server.URL+"/v1/workspace/dispatch-target?agent_sync_id=agent-1&project_sync_id=proj-1"+
+		"&device=fp-b&engine_sync_id=eng-2", cookie.Value)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 
 	require.Len(t, stub.dispatchIn, 1)
-	assert.Equal(t, "agent-1", stub.dispatchIn[0].AgentSyncID)
-	assert.Equal(t, "proj-1", stub.dispatchIn[0].ProjectSyncID)
-	assert.Equal(t, "b-b", stub.dispatchIn[0].TargetBackendSyncID)
-	assert.Equal(t, int64(7), stub.dispatchIn[0].UserID, "账号取自鉴权上下文，不取请求体")
+	assert.Equal(t, workspace_svc.WebDispatchPlanInput{
+		UserID: 7, AgentSyncID: "agent-1", ProjectSyncID: "proj-1", Device: "fp-b", EngineSyncID: "eng-2",
+	}, stub.dispatchIn[0])
 }
 
-// 不带 target_backend_sync_id 时行为与从前一字不差：service 收到空串，
-// 由它按「第一个可用」挑。
-func TestDispatchTarget_WithoutTargetBackend_LeavesItEmpty(t *testing.T) {
-	stub := &stubWorkspaceSvc{dispatchPlan: &workspace_svc.WebDispatchPlan{AgentSyncID: "agent-1"}}
-	server := newWorkspaceTestServer(t, stub)
-	cookie := newSessionCookie(t, 7)
-
-	resp := get(t, server.URL+"/v1/workspace/dispatch-target?agent_sync_id=agent-1", cookie.Value)
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	require.Len(t, stub.dispatchIn, 1)
-	assert.Empty(t, stub.dispatchIn[0].TargetBackendSyncID)
-}
-
-// R15 派发计划端点：query 里的 agent_sync_id / project_sync_id 原样转给 service，
-// 逐档原因、选中档与项目清单透传回浏览器。
-func TestDispatchTarget_WorksForBrowserSession_WithAgentAndProject(t *testing.T) {
+// 应答就是 agrctl 账号模式（agentre internal/pkg/ctlaccount 的 dispatchPlan）读的形状：
+// found、engine、按派发顺序的 devices（每台带 reason，通过时码为空）与 chosen（含 cwd、
+// 引擎配置同步标识与运行时）；选中设备上已配置的项目一并带出。
+func TestDispatchTarget_RespondsWithEngineDevicesAndChosen(t *testing.T) {
 	stub := &stubWorkspaceSvc{dispatchPlan: &workspace_svc.WebDispatchPlan{
-		AgentSyncID: "agent-1",
-		Tiers: []workspace_svc.WebDispatchTier{
-			{Rank: 1, Availability: workspace_svc.AvailabilityNoDevice},
-			{Rank: 2, DeviceID: 21, DeviceName: "公司 Mac mini", BackendType: "codex",
-				Availability: workspace_svc.AvailabilityAvailable, Current: true},
+		AgentSyncID: "agent-1", Found: true, ChosenBy: "account_order",
+		Engine: workspace_svc.DispatchEngineView{SyncID: "eng-1", Name: "Claude", Runtime: "claudecode"},
+		Devices: []workspace_svc.DispatchDeviceView{
+			{DeviceID: 21, Fingerprint: "fp-a", Name: "公司 Mac mini", Kind: "agentred", Eligible: true, Chosen: true},
+			{DeviceID: 22, Fingerprint: "fp-b", Name: "家里", Kind: "desktop",
+				Reason: workspace_svc.DispatchReasonView{Code: "label_missing", Labels: []string{"gpu"}, LastSeen: 1700}},
 		},
 		Chosen: &workspace_svc.WebDispatchChoice{
-			DeviceFingerprint: "fp-online", DeviceID: 21, DeviceName: "公司 Mac mini",
-			BackendType: "codex", Cwd: "/srv/agentre-server",
+			DeviceFingerprint: "fp-a", DeviceID: 21, DeviceName: "公司 Mac mini", Kind: "agentred",
+			Cwd: "/srv/agentre-server", EngineSyncID: "eng-1", Runtime: "claudecode",
 		},
 		Projects: []workspace_svc.ProjectView{{SyncID: "proj-1", Name: "agentre-server", Configured: true}},
 	}}
@@ -402,68 +381,55 @@ func TestDispatchTarget_WorksForBrowserSession_WithAgentAndProject(t *testing.T)
 	cookie := newSessionCookie(t, 7)
 
 	resp := get(t, server.URL+"/v1/workspace/dispatch-target?agent_sync_id=agent-1&project_sync_id=proj-1", cookie.Value)
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	assert.Equal(t, []string{"agent-1", "proj-1"}, stub.dispatchInputs)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
 
-	var got struct {
-		AgentSyncID string `json:"agent_sync_id"`
-		Tiers       []struct {
-			Rank         int    `json:"rank"`
-			DeviceName   string `json:"device_name"`
-			Availability string `json:"availability"`
-			Current      bool   `json:"current"`
-		} `json:"tiers"`
-		Chosen *struct {
-			DeviceFingerprint string `json:"device_fingerprint"`
-			DeviceName        string `json:"device_name"`
-			Cwd               string `json:"cwd"`
-		} `json:"chosen"`
-		Projects []struct {
-			SyncID string `json:"sync_id"`
-			Name   string `json:"name"`
-		} `json:"projects"`
-	}
+	var got map[string]any
 	decodeEnvelope(t, resp, &got)
-	assert.Equal(t, "agent-1", got.AgentSyncID)
-	require.Len(t, got.Tiers, 2)
-	assert.Equal(t, "no_device", got.Tiers[0].Availability)
-	assert.True(t, got.Tiers[1].Current)
-	require.NotNil(t, got.Chosen)
-	assert.Equal(t, "fp-online", got.Chosen.DeviceFingerprint)
-	assert.Equal(t, "/srv/agentre-server", got.Chosen.Cwd)
-	require.Len(t, got.Projects, 1)
-	assert.Equal(t, "proj-1", got.Projects[0].SyncID)
+	assert.Equal(t, map[string]any{
+		"agent_sync_id": "agent-1", "found": true, "chosen_by": "account_order",
+		"engine": map[string]any{"sync_id": "eng-1", "name": "Claude", "runtime": "claudecode"},
+		"devices": []any{
+			map[string]any{"device_id": float64(21), "device_fingerprint": "fp-a", "device_name": "公司 Mac mini",
+				"kind": "agentred", "eligible": true, "chosen": true,
+				"reason": map[string]any{"code": "", "last_seen": float64(0), "runtime": "", "labels": []any{},
+					"project": "", "provider": "", "engine": ""}},
+			map[string]any{"device_id": float64(22), "device_fingerprint": "fp-b", "device_name": "家里",
+				"kind": "desktop", "eligible": false, "chosen": false,
+				"reason": map[string]any{"code": "label_missing", "last_seen": float64(1700), "runtime": "",
+					"labels": []any{"gpu"}, "project": "", "provider": "", "engine": ""}},
+		},
+		"chosen": map[string]any{"device_fingerprint": "fp-a", "device_id": float64(21),
+			"device_name": "公司 Mac mini", "kind": "agentred", "cwd": "/srv/agentre-server",
+			"engine_sync_id": "eng-1", "runtime": "claudecode"},
+		"projects": []any{map[string]any{"sync_id": "proj-1", "name": "agentre-server", "configured": true}},
+	}, got)
 }
 
-// 选中那一档的非敏感身份 backend_sync_id 必须原样透传：浏览器据此在 runtime.run 的
-// backend 上带 syncId，daemon 再持设备 JWT 按它从 /v1/engine/snapshot 取整份 config。
-// controller 漏掉这一格映射，acp 后端就在 agentred 上报「backend has no acpCommand
-// configured」，而 service 那一侧看起来一切正常。
-func TestDispatchTarget_CarriesChosenBackendSyncID(t *testing.T) {
-	stub := &stubWorkspaceSvc{dispatchPlan: &workspace_svc.WebDispatchPlan{
-		AgentSyncID: "agent-1",
-		Chosen: &workspace_svc.WebDispatchChoice{
-			DeviceFingerprint: "fp-acp", DeviceID: 41, DeviceName: "ACP 主机",
-			BackendSyncID: "b-acp",
-			BackendType:   "acp", Kind: "agentred", Cwd: "/srv/acp-project",
-		},
-	}}
+// 全部设备都不通过：chosen 是 null（不是缺席），devices 照常逐台给原因。
+func TestDispatchTarget_GivenNotFound_ThenChosenIsNull(t *testing.T) {
+	stub := &stubWorkspaceSvc{dispatchPlan: &workspace_svc.WebDispatchPlan{AgentSyncID: "agent-1"}}
 	server := newWorkspaceTestServer(t, stub)
 	cookie := newSessionCookie(t, 7)
 
 	resp := get(t, server.URL+"/v1/workspace/dispatch-target?agent_sync_id=agent-1", cookie.Value)
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-
-	var got struct {
-		Chosen *struct {
-			BackendType   string `json:"backend_type"`
-			BackendSyncID string `json:"backend_sync_id"`
-		} `json:"chosen"`
-	}
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var got map[string]any
 	decodeEnvelope(t, resp, &got)
-	require.NotNil(t, got.Chosen)
-	assert.Equal(t, "acp", got.Chosen.BackendType)
-	assert.Equal(t, "b-acp", got.Chosen.BackendSyncID)
+	assert.Contains(t, got, "chosen")
+	assert.Nil(t, got["chosen"])
+	assert.Equal(t, false, got["found"])
+	assert.Equal(t, []any{}, got["devices"])
+}
+
+// 执行目标的派发顺序端点已删：设备顺序住在 device_pref 里（设置 › 设备），不再有按
+// 成员排执行目标的那一层。
+func TestSetExecTargetOrder_RouteIsGone(t *testing.T) {
+	server := newWorkspaceTestServer(t, &stubWorkspaceSvc{})
+	cookie, csrf := newSessionCookieWithCSRF(t, 7)
+
+	resp := postJSON(t, server.URL+"/v1/workspace/exec-target-order", cookie.Value, csrf,
+		`{"agent_sync_id":"agent-1","backend_sync_ids":["b-c"]}`)
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 }
 
 // 未登录（无 cookie、无 device JWT）必须被拒绝——派发计划不是公开端点。
@@ -499,41 +465,7 @@ func TestDeviceDetail_PropagatesNotFoundFromService(t *testing.T) {
 	assert.Empty(t, envelope.Data)
 }
 
-// ── 执行目标顺序 ────────────────────────────────────────────────────
-
-// 逐档的 backend_sync_id 要透传——浏览器只能靠它指名要移动哪一档。调用方是哪个
-// 浏览器不再进入任何一条路径（决策 14：顺序是账号级的，没有按浏览器区分的那一层）。
-func TestDispatchTarget_CarriesBackendSyncIDPerTier(t *testing.T) {
-	stub := &stubWorkspaceSvc{dispatchPlan: &workspace_svc.WebDispatchPlan{
-		AgentSyncID: "agent-1",
-		Tiers: []workspace_svc.WebDispatchTier{
-			{Rank: 1, BackendSyncID: "b-c", DeviceID: 22, DeviceName: "机器 C",
-				Availability: workspace_svc.AvailabilityAvailable, Current: true},
-			{Rank: 2, BackendSyncID: "b-a", DeviceID: 20, DeviceName: "机器 A",
-				Availability: workspace_svc.AvailabilityOffline},
-		},
-	}}
-	server := newWorkspaceTestServer(t, stub)
-	cookie := newSessionCookie(t, 7)
-
-	resp := get(t, server.URL+"/v1/workspace/dispatch-target?agent_sync_id=agent-1", cookie.Value)
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	assert.Equal(t, []string{"agent-1", ""}, stub.dispatchInputs)
-
-	var got struct {
-		Tiers []struct {
-			BackendSyncID string `json:"backend_sync_id"`
-			Current       bool   `json:"current"`
-		} `json:"tiers"`
-	}
-	decodeEnvelope(t, resp, &got)
-	require.Len(t, got.Tiers, 2)
-	assert.Equal(t, "b-c", got.Tiers[0].BackendSyncID)
-	assert.True(t, got.Tiers[0].Current)
-	assert.Equal(t, "b-a", got.Tiers[1].BackendSyncID)
-}
-
-// 总览页的卡片链同理：逐档带 backend_sync_id。
+// 总览页的卡片链：逐档带 backend_sync_id。
 func TestListAgents_CarriesBackendSyncIDPerTier(t *testing.T) {
 	stub := &stubWorkspaceSvc{agents: []workspace_svc.AgentView{{
 		SyncID: "agent-1", Name: "后端 Agent", HasAvailableTarget: true,
@@ -559,82 +491,6 @@ func TestListAgents_CarriesBackendSyncIDPerTier(t *testing.T) {
 	require.Len(t, got.Agents, 1)
 	require.Len(t, got.Agents[0].ExecTargets, 1)
 	assert.Equal(t, "b-c", got.Agents[0].ExecTargets[0].BackendSyncID)
-}
-
-// 写端点：账号取自鉴权上下文，Agent 与排列取自请求体，原样转给 service。
-func TestSetExecTargetOrder_PassesAgentAndPermutation(t *testing.T) {
-	stub := &stubWorkspaceSvc{}
-	server := newWorkspaceTestServer(t, stub)
-	cookie, csrf := newSessionCookieWithCSRF(t, 7)
-
-	resp := postJSON(t, server.URL+"/v1/workspace/exec-target-order", cookie.Value, csrf,
-		`{"agent_sync_id":"agent-1","backend_sync_ids":["b-c","b-a"]}`)
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-
-	require.Len(t, stub.orderInputs, 1)
-	assert.Equal(t, int64(7), stub.orderInputs[0].UserID)
-	assert.Equal(t, "agent-1", stub.orderInputs[0].AgentSyncID)
-	assert.Equal(t, []string{"b-c", "b-a"}, stub.orderInputs[0].BackendSyncIDs)
-}
-
-// 保存失败（落库出错）必须以失败回到浏览器。这条端点的响应体是空的，成功与被吞掉的
-// 失败在正文上长得一模一样，所以只有「码不是 0」能把两者分开：断言落到**业务码**上，
-// 只断言「状态码不是 200」时，controller 把错误直接扔掉返回空成功一样能过。
-func TestSetExecTargetOrder_PropagatesServiceFailureInsteadOfEmptySuccess(t *testing.T) {
-	stub := &stubWorkspaceSvc{orderErr: errors.New("save exec target order failed")}
-	server := newWorkspaceTestServer(t, stub)
-	cookie, csrf := newSessionCookieWithCSRF(t, 7)
-
-	resp := postJSON(t, server.URL+"/v1/workspace/exec-target-order", cookie.Value, csrf,
-		`{"agent_sync_id":"agent-1","backend_sync_ids":["b-c"]}`)
-
-	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	var envelope struct {
-		Code int             `json:"code"`
-		Data json.RawMessage `json:"data"`
-	}
-	require.NoError(t, json.Unmarshal(body, &envelope))
-	assert.NotEqual(t, 0, envelope.Code, "吞掉错误返回空成功时正文与成功不可分辨")
-	assert.Empty(t, envelope.Data)
-	require.Len(t, stub.orderInputs, 1, "失败的这一次仍然应当走到 service")
-}
-
-// 未登录（无 cookie、无 device JWT）不得写任何人的顺序。
-func TestSetExecTargetOrder_RejectsUnauthenticated(t *testing.T) {
-	stub := &stubWorkspaceSvc{}
-	server := newWorkspaceTestServer(t, stub)
-
-	resp := postJSON(t, server.URL+"/v1/workspace/exec-target-order", "", "",
-		`{"agent_sync_id":"agent-1","backend_sync_ids":["b-c"]}`)
-
-	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
-	assert.Empty(t, stub.orderInputs)
-}
-
-// 排列的长度上限挡在绑定层：一个 Agent 挂 65 档执行目标已经远超任何真实配置，
-// 而写路径会拿这份排列去逐行读-改-写同步对象，长度不设限等于把写放大量交给调用方。
-// 超限的请求必须被拒，且一步都不许走到 service——只验 happy path 的话，把 max=64
-// 写在 dive 之后（于是它变成「每个元素最长 64」）也照样绿。
-func TestSetExecTargetOrder_RejectsOversizedPermutation(t *testing.T) {
-	stub := &stubWorkspaceSvc{}
-	server := newWorkspaceTestServer(t, stub)
-	cookie, csrf := newSessionCookieWithCSRF(t, 7)
-
-	ids := make([]string, 65)
-	for i := range ids {
-		ids[i] = strings.Repeat("b", 200)
-	}
-	body, err := json.Marshal(map[string]any{
-		"agent_sync_id": "agent-1", "backend_sync_ids": ids,
-	})
-	require.NoError(t, err)
-
-	resp := postJSON(t, server.URL+"/v1/workspace/exec-target-order", cookie.Value, csrf, string(body))
-
-	assert.NotEqual(t, http.StatusOK, resp.StatusCode)
-	assert.Empty(t, stub.orderInputs, "越界的排列不得走到 service")
 }
 
 // 会话索引的项目轴：项目树带父标识与颜色，浏览器据此把项目递归成组头。

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/agentre-hub/agentre/pkg/wire/agentrewire"
 	"github.com/cago-frame/cago/pkg/logger"
 	"github.com/cago-frame/cago/pkg/utils/httputils"
@@ -79,7 +80,7 @@ func (s *ctlSvc) write(
 		if err := checkAgentPlacement(op, w.cur, w.next, fields); err != nil {
 			return nil, err
 		}
-		if err := w.resolveBackendDevice(slices.Contains(fields, "device")); err != nil {
+		if err := w.checkAgentEngine(slices.Contains(fields, "backendIds")); err != nil {
 			return nil, err
 		}
 		// 后端 config 与 engine_svc 落库前同一道校验（桌面端收同步行的规则）：预览时就判，
@@ -128,6 +129,10 @@ func checkSupported(st *state, kind agentrewire.CtlKind, fields []string) error 
 		return unsupported("the OpenClaw token cannot be written through the server; " +
 			"set it on the machine the backend is bound to")
 	}
+	if kind == agentrewire.CtlKind_CTL_KIND_BACKEND && slices.Contains(fields, "device") {
+		return unsupported("an engine profile has no device; where it runs follows the device order " +
+			"and the member's device constraint (Settings › Devices)")
+	}
 	if kind == agentrewire.CtlKind_CTL_KIND_PROJECT && slices.Contains(fields, "path") &&
 		(st.caller == nil || st.caller.Kind != device_entity.KindAgentred) {
 		return unsupported("a desktop device's local project path cannot be set through the server; " +
@@ -159,23 +164,23 @@ type kindWrite struct {
 	cur    *agentrewire.CtlResource
 	next   *agentrewire.CtlResource
 	fields map[string]bool
-	// deviceFP 是后端 device 字段解析出的指纹（只解析一次，见 resolveBackendDevice）。
-	deviceFP string
 }
 
-// resolveBackendDevice 把后端文档里的 device 解析成账号里的一台设备，并写成它的名字，
-// 变更清单因此前后都是名字。create 没给 device 时是发起请求的这台机器。
-func (w *kindWrite) resolveBackendDevice(written bool) error {
-	b := w.next.GetBackend()
-	if b == nil || (!written && w.cur != nil) {
+// checkAgentEngine：成员只引用一份引擎配置（backend_ids 至多一个），且它得是账号里存活的
+// 引擎配置。预览时就判，审批卡不会为一条落不了地的写入出现。
+func (w *kindWrite) checkAgentEngine(written bool) error {
+	a := w.next.GetAgent()
+	if a == nil || !written {
 		return nil
 	}
-	fp, err := w.st.resolveDevice(b.GetDevice())
-	if err != nil {
-		return err
+	if len(a.GetBackendIds()) > 1 {
+		return badRequest("an agent uses one engine profile; pass a single backend id (or none to follow its department)")
 	}
-	// 文档里写成名字给变更清单看；落库用这次解析出的指纹——名字可能不唯一，不能再解析一遍。
-	w.deviceFP, b.Device = fp, w.st.deviceName(fp)
+	for _, id := range a.GetBackendIds() {
+		if _, err := w.syncOf(agentrewire.CtlKind_CTL_KIND_BACKEND, id); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -257,7 +262,7 @@ var syncKinds = map[agentrewire.CtlKind]string{
 	agentrewire.CtlKind_CTL_KIND_DEPARTMENT: sync_entity.KindDepartment,
 	agentrewire.CtlKind_CTL_KIND_PROJECT:    sync_entity.KindProject,
 	agentrewire.CtlKind_CTL_KIND_PROVIDER:   sync_entity.KindLLMProvider,
-	agentrewire.CtlKind_CTL_KIND_BACKEND:    sync_entity.KindAgentBackend,
+	agentrewire.CtlKind_CTL_KIND_BACKEND:    syncwire.KindEngineProfile,
 }
 
 // cascadeImpact 是级联删除一个部门会连带删除的子部门（不含它自己）与 Agent（子树部门

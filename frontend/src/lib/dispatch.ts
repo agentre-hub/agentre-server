@@ -2,11 +2,8 @@ import { rpcMethods } from "@agentre-hub/agentre-wire";
 /**
  * R15 / R16 的派发逻辑（从 web 发起新对话）。
  *
- * 与 Go 侧 workspace_svc.WebDispatchPlan 的视图对象同构：
- *   - 计划按序列出执行目标链每一档的原因（available / offline / unpaired /
- *     no_device / project_path_missing），Chosen 为 null = 全部档都不可用；
- *   - R15d 守卫：device_id 为空的「本机」档在浏览器语境下跳过，只在 agentred 里
- *     按顺序取第一档可用的；
+ *   - 计划由服务端的共享派发函数按设备判定（见 DispatchTargetResponse），chosen 为
+ *     null = 没有设备通过，界面逐台渲染原因，不静默失败；
  *   - R16：runtime.run 成功后立刻把这条对话保存进账号（POST /v1/saved-sessions），
  *     于是它不经手动保存就出现在「对话」页——发起即保存（2026-08-18-server-session-
  *     mirror 决策 2），镜像随即对它开始，account 持有的是完整的标题与转录。
@@ -28,20 +25,85 @@ import { machineTarget } from "@/lib/relayTarget";
 import { browserDisplayName, type RelayTicket } from "@/lib/relayTicket";
 import { encodeUserBlocks } from "@/lib/userBlocks";
 
+/**
+ * GET /v1/workspace/dispatch-target 的应答（Go 侧 api/workspace.DispatchTargetResponse）：
+ * 共享派发函数（agentre pkg/syncwire/dispatch）对每台参与设备的判定，按派发顺序。
+ * agrctl 的账号模式读的是同一个应答。
+ */
+export interface DispatchReason {
+  /** dispatch.ReasonCode；设备通过时为空串。 */
+  code: string;
+  /** 上次在线（Unix 毫秒），不知道为 0。 */
+  last_seen: number;
+  runtime: string;
+  labels: string[];
+  project: string;
+  provider: string;
+  engine: string;
+}
+
+export interface DispatchDevice {
+  device_id: number;
+  device_fingerprint: string;
+  device_name: string;
+  /** desktop / agentred。 */
+  kind: string;
+  eligible: boolean;
+  chosen: boolean;
+  reason: DispatchReason;
+}
+
+export interface DispatchTargetResponse {
+  agent_sync_id: string;
+  found: boolean;
+  /** manual / project_default / account_order；没选中时缺席。 */
+  chosen_by?: string;
+  engine: { sync_id: string; name: string; runtime: string };
+  devices: DispatchDevice[];
+  chosen: {
+    device_fingerprint: string;
+    device_id: number;
+    device_name: string;
+    kind: string;
+    cwd?: string;
+    /** 这一轮跑的引擎配置：执行端按它从账号引擎快照补全整份配置。 */
+    engine_sync_id: string;
+    runtime: string;
+  } | null;
+  projects: { sync_id: string; name: string; configured: boolean }[];
+}
+
+// ── 临时适配层（任务 24 用共享包的设备芯片整个替换）────────────────────────────
+//
+// 下面的 DispatchPlan / DispatchTier / DispatchChoice 是**旧的执行目标档**形状，草稿页
+// （newconv/DraftSession）的「在哪台机器上跑」那颗芯片还按它渲染。服务端已改为按设备判定，
+// fetchDispatchPlan 把新应答映射回这个形状，让现有界面照常工作到任务 24：
+//   - 一台设备一档，rank 是派发顺序（从 1 起）；
+//   - 档的 backend_sync_id 装的是**设备指纹**——芯片挑档就用它当锚点，挑中后作为
+//     ?device= 回传（targetBackendSyncId），它已不是任何后端的标识；
+//   - 原因码只映射得出旧的四种可用性（offline / unpaired / project_path_missing），
+//     其余码（没装运行时、缺标签、够不到供应商……）原样放进 availability：芯片把这一档
+//     置灰、但说不出原因；
+//   - backend_type 是引擎配置的运行时，chosen.backend_sync_id 是引擎配置同步标识。
+
 export type DispatchAvailability =
-  "available" | "offline" | "unpaired" | "no_device" | "project_path_missing";
+  | "available"
+  | "offline"
+  | "unpaired"
+  | "no_device"
+  | "project_path_missing"
+  | (string & {});
 
 export interface DispatchTier {
   rank: number;
   /**
-   * 这一档跨机稳定且逐档唯一的标识。「在哪台机器上跑」挑定的就是它——rank 是位置
-   * 性的（重排后就变了），device_id 也不唯一（一台机器可挂多个 backend）。
+   * 临时适配层：这一档设备的**指纹**（挑档的锚点，挑中后作为 ?device= 回传）。
    */
   backend_sync_id?: string;
   device_id?: number;
   device_name?: string;
   backend_type?: string;
-  /** 目标设备种类（desktop / agentred）；无设备的档（本机相对 / 未配对）没有它。 */
+  /** 目标设备种类（desktop / agentred）。 */
   kind?: string;
   availability: DispatchAvailability;
   current: boolean;
@@ -52,10 +114,9 @@ export interface DispatchChoice {
   device_id: number;
   device_name: string;
   /**
-   * 选中后端的**非敏感身份**（与档位行上的同源）。浏览器只把它带在 runtime.run
-   * 的 backend 上；daemon 持设备 JWT 从 /v1/engine/snapshot 按它取整份 config。
-   * ACP 启动身份（acpCommand / acpArgs）是一段任意 argv，可能夹带凭据，绝不经过
-   * 浏览器。
+   * 这一轮引擎配置的**非敏感身份**（engine_sync_id）。浏览器只把它带在 runtime.run 的
+   * backend 上；daemon 持设备凭据从 /v1/engine/snapshot 按它取整份配置。ACP 启动身份
+   * （acpCommand / acpArgs）是一段任意 argv，可能夹带凭据，绝不经过浏览器。
    */
   backend_sync_id?: string;
   backend_type: string;
@@ -71,35 +132,83 @@ export interface DispatchPlan {
   projects: { sync_id: string; name: string; configured: boolean }[];
 }
 
+/** 临时适配层：原因码 → 旧的可用性取值；映射不出的码原样留着（界面说不出原因）。 */
+function availabilityOf(device: DispatchDevice): DispatchAvailability {
+  if (device.eligible) return "available";
+  switch (device.reason.code) {
+    case "offline":
+    case "app_not_running":
+      return "offline";
+    case "not_paired":
+      return "unpaired";
+    case "no_project_path":
+      return "project_path_missing";
+    default:
+      return device.reason.code;
+  }
+}
+
+/** 临时适配层：把按设备的派发计划映射成草稿页芯片还在用的执行目标档形状。 */
+export function toLegacyDispatchPlan(
+  response: DispatchTargetResponse,
+): DispatchPlan {
+  const runtime = response.engine.runtime;
+  const chosen = response.chosen;
+  return {
+    agent_sync_id: response.agent_sync_id,
+    tiers: response.devices.map((device, index) => ({
+      rank: index + 1,
+      backend_sync_id: device.device_fingerprint,
+      device_id: device.device_id,
+      device_name: device.device_name,
+      backend_type: runtime,
+      kind: device.kind,
+      availability: availabilityOf(device),
+      current: device.chosen,
+    })),
+    chosen: chosen
+      ? {
+          device_fingerprint: chosen.device_fingerprint,
+          device_id: chosen.device_id,
+          device_name: chosen.device_name,
+          backend_sync_id: chosen.engine_sync_id,
+          backend_type: chosen.runtime,
+          kind: chosen.kind,
+          ...(chosen.cwd ? { cwd: chosen.cwd } : {}),
+        }
+      : null,
+    projects: response.projects,
+  };
+}
+
 export interface DispatchPlanQuery {
   agentSyncId: string;
   /** 空 = 不挑项目，一条不钉项目的自由会话（服务端据此不做项目路径判定）。 */
   projectSyncId?: string;
   /**
-   * 用户在「在哪台机器上跑」里挑定的那一档。空 = 由服务端按序取第一个可用的。
+   * 用户在「在哪台机器上跑」里挑定的那一档的锚点（临时适配层里就是设备指纹），作为
+   * ?device= 送给服务端。空 = 由服务端按派发顺序挑。
    *
-   * 挑档这件事只能由服务端重算：档结构（DispatchTier）上没有指纹也没有 cwd，
-   * 只有 chosen 有——R19 的例外只开给选中的那一档。浏览器自己拼不出来。
+   * 挑设备只能由服务端重算：cwd 只在 chosen 上（R19 的例外只开给选中的那台）。
    */
   targetBackendSyncId?: string;
 }
 
-/** 取某 Agent（+ 可选项目 + 可选执行档）的派发计划。
+/** 取某成员（+ 可选项目 + 可选手动指定设备）的派发计划。
  *
- * 执行目标链按账号默认顺序（sort_order）解析 —— 用户在总览页排的就是它，所以
- * Chosen 与逐档原因天然跟着他排的顺序走，不需要任何调用方标识（决策 14）。
- *
- * 入参是结构体而不是并排三个 string：三个同步标识挨着传，写颠倒了 TypeScript
- * 一句话都不会说（都是 string），跑起来却会派到另一台机器上。 */
+ * 入参是结构体而不是并排三个 string：三个标识挨着传，写颠倒了 TypeScript 一句话都不会
+ * 说（都是 string），跑起来却会派到另一台机器上。 */
 export async function fetchDispatchPlan(
   input: DispatchPlanQuery,
 ): Promise<DispatchPlan> {
   const qs = new URLSearchParams({ agent_sync_id: input.agentSyncId });
   if (input.projectSyncId) qs.set("project_sync_id", input.projectSyncId);
-  if (input.targetBackendSyncId) {
-    qs.set("target_backend_sync_id", input.targetBackendSyncId);
-  }
-  return api<DispatchPlan>(`/v1/workspace/dispatch-target?${qs.toString()}`);
+  if (input.targetBackendSyncId) qs.set("device", input.targetBackendSyncId);
+  return toLegacyDispatchPlan(
+    await api<DispatchTargetResponse>(
+      `/v1/workspace/dispatch-target?${qs.toString()}`,
+    ),
+  );
 }
 
 /** 标题派生：首行 + 视觉截断（镜像桌面端 sessionTitleFromFirstMessage）。 */
@@ -292,10 +401,10 @@ export async function dispatchNewConversation(
     // （与下面档位 / 模型键那几行同一条规矩）。
     ...(userBlocks ? { userBlocks } : {}),
     // daemon 端按 {"type": ...} 解 backend（integration_test 的既有契约）。
-    // 云端（agentred）派发只多带一个**非敏感身份** syncId：daemon 持设备 JWT 从
-    // /v1/engine/snapshot 按它取整份后端 config（含 ACP 启动身份）。ACP 启动身份
-    // 是一段任意 argv，可能夹带凭据，绝不随浏览器数据过线。桌面端不走这条 config
-    // 快照通路，因此不多带这一格。
+    // 云端（agentred）派发只多带一个**非敏感身份** syncId——引擎配置的同步标识：
+    // agentred 在没有 engine_profile_sync_id 时按它从 /v1/engine/snapshot 取整份配置
+    // （含 ACP 启动身份）。ACP 启动身份是一段任意 argv，可能夹带凭据，绝不随浏览器
+    // 数据过线。桌面端不走这条快照通路，因此不多带这一格。
     backend: {
       type: choice.backend_type,
       ...(choice.kind === "agentred" && choice.backend_sync_id

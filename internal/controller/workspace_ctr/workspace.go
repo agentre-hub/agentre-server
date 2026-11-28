@@ -43,34 +43,40 @@ func (w *Workspace) ListAgents(c *gin.Context, req *api.ListAgentsRequest) (*api
 func (w *Workspace) DispatchTarget(c *gin.Context, req *api.DispatchTargetRequest) (*api.DispatchTargetResponse, error) {
 	plan, err := workspace_svc.Default().WebDispatchPlan(
 		c.Request.Context(), workspace_svc.WebDispatchPlanInput{
-			UserID: ginctx.UserID(c), AgentSyncID: req.AgentSyncID,
-			ProjectSyncID: req.ProjectSyncID, TargetBackendSyncID: req.TargetBackendSyncID,
+			UserID: ginctx.UserID(c), AgentSyncID: req.AgentSyncID, ProjectSyncID: req.ProjectSyncID,
+			Device: req.Device, EngineSyncID: req.EngineSyncID,
 		})
 	if err != nil {
 		return nil, err
 	}
 	resp := &api.DispatchTargetResponse{
-		AgentSyncID: plan.AgentSyncID,
-		Tiers:       make([]api.DispatchTierItem, 0, len(plan.Tiers)),
-		Projects:    make([]api.ProjectItem, 0, len(plan.Projects)),
+		AgentSyncID: plan.AgentSyncID, Found: plan.Found, ChosenBy: plan.ChosenBy,
+		Engine: api.DispatchEngineItem{
+			SyncID: plan.Engine.SyncID, Name: plan.Engine.Name, Runtime: plan.Engine.Runtime,
+		},
+		Devices:  make([]api.DispatchDeviceItem, 0, len(plan.Devices)),
+		Projects: make([]api.ProjectItem, 0, len(plan.Projects)),
 	}
-	for _, t := range plan.Tiers {
-		resp.Tiers = append(resp.Tiers, api.DispatchTierItem{
-			Rank: t.Rank, BackendSyncID: t.BackendSyncID,
-			DeviceID: t.DeviceID, DeviceName: t.DeviceName,
-			BackendType: t.BackendType, Kind: t.Kind,
-			Availability: t.Availability, Current: t.Current,
+	for _, d := range plan.Devices {
+		r := d.Reason
+		// labels 恒为数组：通过的设备与没缺标签的原因给 []，不给 null。
+		labels := r.Labels
+		if labels == nil {
+			labels = []string{}
+		}
+		resp.Devices = append(resp.Devices, api.DispatchDeviceItem{
+			DeviceID: d.DeviceID, DeviceFingerprint: d.Fingerprint, DeviceName: d.Name, Kind: d.Kind,
+			Eligible: d.Eligible, Chosen: d.Chosen,
+			Reason: api.DispatchReasonItem{
+				Code: r.Code, LastSeen: r.LastSeen, Runtime: r.Runtime, Labels: labels,
+				Project: r.Project, Provider: r.Provider, Engine: r.Engine,
+			},
 		})
 	}
-	if plan.Chosen != nil {
+	if ch := plan.Chosen; ch != nil {
 		resp.Chosen = &api.DispatchChoiceItem{
-			DeviceFingerprint: plan.Chosen.DeviceFingerprint,
-			DeviceID:          plan.Chosen.DeviceID,
-			DeviceName:        plan.Chosen.DeviceName,
-			BackendSyncID:     plan.Chosen.BackendSyncID,
-			BackendType:       plan.Chosen.BackendType,
-			Kind:              plan.Chosen.Kind,
-			Cwd:               plan.Chosen.Cwd,
+			DeviceFingerprint: ch.DeviceFingerprint, DeviceID: ch.DeviceID, DeviceName: ch.DeviceName,
+			Kind: ch.Kind, Cwd: ch.Cwd, EngineSyncID: ch.EngineSyncID, Runtime: ch.Runtime,
 		}
 	}
 	for _, p := range plan.Projects {
@@ -97,23 +103,6 @@ func (w *Workspace) DeviceDetail(c *gin.Context, req *api.DeviceDetailRequest) (
 		resp.Projects = append(resp.Projects, api.ProjectItem{SyncID: p.SyncID, Name: p.Name, Configured: p.Configured})
 	}
 	return resp, nil
-}
-
-// SetExecTargetOrder 把某个 Agent 的执行目标排成调用方要的次序（改的是账号默认
-// 顺序）。账号取自鉴权上下文；这里只做入参转换，service 报错原样透传——响应体是空
-// 的，吞掉错误就等于谎报成功。
-func (w *Workspace) SetExecTargetOrder(
-	c *gin.Context, req *api.SetExecTargetOrderRequest,
-) (*api.SetExecTargetOrderResponse, error) {
-	if err := workspace_svc.Default().SetExecTargetOrder(c.Request.Context(),
-		workspace_svc.SetExecTargetOrderInput{
-			UserID:         ginctx.UserID(c),
-			AgentSyncID:    req.AgentSyncID,
-			BackendSyncIDs: req.BackendSyncIDs,
-		}); err != nil {
-		return nil, err
-	}
-	return &api.SetExecTargetOrderResponse{}, nil
 }
 
 // ListProjectMachines 回「这个项目在每台机器上落在哪」（项目设置的「机器与路径」）。

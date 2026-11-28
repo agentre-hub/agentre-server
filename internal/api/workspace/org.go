@@ -104,8 +104,7 @@ type DeleteAgentRequest struct {
 // BackendSyncID 是**引用**：web 上挑的是账号里已有的后端，建不出新的（见包顶部）。
 // 服务端会核对它确实是一个存活的 agent_backend，引用不到就当场拒绝。
 //
-// 整条链的次序另有 POST /v1/workspace/exec-target-order 一次性表达（决策 14 的账号
-// 默认顺序）；这里的 SortOrder 只是新增一档时它落在第几位。
+// SortOrder 只是新增一档时它落在第几位（派发不再按执行目标链排，设备顺序在 device_pref）。
 type ExecTargetFields struct {
 	AgentSyncID   *string `json:"agent_sync_id" binding:"omitempty,max=255"`
 	BackendSyncID *string `json:"backend_sync_id" binding:"omitempty,max=255"`

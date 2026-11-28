@@ -61,21 +61,25 @@ type CtlSvc interface {
 }
 
 type ctlSvc struct {
-	org    OrgWriter
-	engine EngineWriter
-	newKey func() string
+	org      OrgWriter
+	engine   EngineWriter
+	profiles ProfileWriter
+	newKey   func() string
 	// writeBatch 把一次写入涉及的全部行并成一个事务、提交后广播一次
 	// （workspace_svc.WithOrgWriteBatch）。
 	writeBatch func(ctx context.Context, userID int64, fn func(context.Context) error) error
 }
 
-// New 构造执行者。org / engine 为 nil 时每次调用现取 workspace_svc / engine_svc 的
-// 默认单例（engine_svc 的默认值由 main 在 cago 启动前装配，构造期钉死会拿到旧的那份）。
-func New(org OrgWriter, engine EngineWriter) CtlSvc {
-	return &ctlSvc{org: org, engine: engine, newKey: newModelKey, writeBatch: workspace_svc.WithOrgWriteBatch}
+// New 构造执行者。org / engine / profiles 为 nil 时每次调用现取 workspace_svc / engine_svc
+// 的默认单例（engine_svc 的默认值由 main 在 cago 启动前装配，构造期钉死会拿到旧的那份）。
+func New(org OrgWriter, engine EngineWriter, profiles ProfileWriter) CtlSvc {
+	return &ctlSvc{
+		org: org, engine: engine, profiles: profiles,
+		newKey: newModelKey, writeBatch: workspace_svc.WithOrgWriteBatch,
+	}
 }
 
-var defaultSvc CtlSvc = New(nil, nil)
+var defaultSvc CtlSvc = New(nil, nil, nil)
 
 func Default() CtlSvc     { return defaultSvc }
 func SetDefault(s CtlSvc) { defaultSvc = s }
@@ -92,6 +96,13 @@ func (s *ctlSvc) engineWriter() EngineWriter {
 		return s.engine
 	}
 	return engine_svc.Default()
+}
+
+func (s *ctlSvc) profileWriter() ProfileWriter {
+	if s.profiles != nil {
+		return s.profiles
+	}
+	return engine_svc.Profiles()
 }
 
 // Error 是一次 ctl 请求的明确拒绝：Status 是 HTTP 状态，Msg 原样进 `{"error": …}`，

@@ -181,7 +181,7 @@ func assertOneCommitOneSignal(t *testing.T, st *memStore, rec *recordedBroadcast
 }
 
 func runWrite(ctx context.Context, req *agentrewire.CtlWriteRequest) error {
-	_, err := New(nil, nil).Handle(ctx, fromAgentred, write(req), false)
+	_, err := New(nil, nil, nil).Handle(ctx, fromAgentred, write(req), false)
 	return err
 }
 
@@ -217,8 +217,8 @@ func TestAtomicWrite_GivenAgentDelete_WhenLastRowFails_ThenEverythingRollsBackAn
 	assert.Empty(t, rec.versions)
 }
 
-// 改执行目标链：删掉不再要的档、补上新档，一个事务。
-func TestAtomicWrite_GivenAgentBackendsReplaced_ThenDropAndAddCommitOnceAndSignalOnce(t *testing.T) {
+// 换成员的引擎：只改成员那一行（执行设置在成员载荷里），一个事务。
+func TestAtomicWrite_GivenAgentEngineSwitched_ThenOnlyTheAgentRowCommitsOnceAndSignalsOnce(t *testing.T) {
 	ctx, st, rec := setupStore(t, fixtureRows())
 
 	require.NoError(t, runWrite(ctx, &agentrewire.CtlWriteRequest{
@@ -226,24 +226,23 @@ func TestAtomicWrite_GivenAgentBackendsReplaced_ThenDropAndAddCommitOnceAndSigna
 		Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Agent{Agent: &agentrewire.CtlAgent{BackendIds: []int64{41}}}},
 		Fields:   []string{"backendIds"},
 	}))
-	require.Len(t, st.writes, 2)
-	assert.Equal(t, "et-1", st.writes[0].syncID)
-	assertOneCommitOneSignal(t, st, rec, []string{"et-1", st.writes[1].syncID})
+	assertOneCommitOneSignal(t, st, rec, []string{"agent-1"})
+	assert.Contains(t, st.find("agent-1").Payload, `"engine_profile_sync_id":"be-2"`)
 }
 
-// 新建 Agent 连同执行目标链：Agent 行、两档执行目标，一个事务。
-func TestAtomicWrite_GivenAgentCreateWithBackends_ThenAgentAndExecTargetsCommitOnceAndSignalOnce(t *testing.T) {
+// 新建 Agent 连同引擎：只有 Agent 行，一个事务。
+func TestAtomicWrite_GivenAgentCreateWithEngine_ThenOneRowCommitsOnceAndSignalsOnce(t *testing.T) {
 	ctx, st, rec := setupStore(t, fixtureRows())
 
 	require.NoError(t, runWrite(ctx, &agentrewire.CtlWriteRequest{
 		Op: agentrewire.CtlOp_CTL_OP_CREATE, Kind: agentrewire.CtlKind_CTL_KIND_AGENT,
 		Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Agent{Agent: &agentrewire.CtlAgent{
-			Name: "Zed", DepartmentId: 10, BackendIds: []int64{41, 40},
+			Name: "Zed", DepartmentId: 10, BackendIds: []int64{41},
 		}}},
 		Fields: []string{"name", "departmentId", "backendIds"},
 	}))
-	require.Len(t, st.writes, 3)
-	assertOneCommitOneSignal(t, st, rec, []string{st.writes[0].syncID, st.writes[1].syncID, st.writes[2].syncID})
+	require.Len(t, st.writes, 1)
+	assertOneCommitOneSignal(t, st, rec, []string{st.writes[0].syncID})
 }
 
 // 级联删部门：子树里的 Agent（连同它们的执行目标与成员关系）、子部门、部门自己。
