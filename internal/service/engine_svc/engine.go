@@ -188,7 +188,11 @@ func (s *engineSvc) ListProviders(ctx context.Context, userID int64) ([]Provider
 	}
 	out := make([]ProviderView, 0, len(rows))
 	for _, row := range rows {
-		if p, ok := decodeProvider(row); ok {
+		p, ok, err := decodeOpenedProvider(ctx, userID, row)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
 			out = append(out, browserProvider(row.SyncID, p))
 		}
 	}
@@ -201,11 +205,16 @@ func (s *engineSvc) CreateProvider(ctx context.Context, in ProviderWriteInput) (
 	if !validProviderDoc(doc) || strings.TrimSpace(doc.str("api_key")) == "" {
 		return nil, i18n.NewError(ctx, code.InvalidParameter)
 	}
-	payload, err := doc.encode()
+	plain, err := doc.encode()
 	if err != nil {
 		return nil, err
 	}
 	key := workspace_svc.NewOrgSyncID(s.now())
+	// 加密在写入事务之外：没配密钥时一个号都不取、一行都不写。
+	payload, err := sealProviderPayload(ctx, in.UserID, key, plain)
+	if err != nil {
+		return nil, err
+	}
 	row := &sync_entity.SyncObject{UserID: in.UserID, Kind: sync_entity.KindLLMProvider, SyncID: key, Createtime: s.now(), Payload: payload}
 	if err := workspace_svc.SaveOrgRow(ctx, in.UserID, row); err != nil {
 		return nil, err
@@ -243,7 +252,9 @@ func (s *engineSvc) UpdateProvider(ctx context.Context, in ProviderWriteInput) (
 }
 
 func (s *engineSvc) DeleteProvider(ctx context.Context, userID int64, key string) error {
-	_, err := writeLockedProvider(ctx, userID, key, func(_ context.Context, row *sync_entity.SyncObject) error {
+	// 删除只落墓碑，用不着明文：不走 writeLockedProvider 的解开 / 加密，存着的密文原样
+	// 留在墓碑里——配置里的密钥打不开它时也删得掉。
+	_, err := writeLockedRow(ctx, userID, key, sync_entity.KindLLMProvider, code.EngineProviderNotFound, func(_ context.Context, row *sync_entity.SyncObject) error {
 		row.DeletedAt = s.now()
 		return nil
 	})
@@ -377,14 +388,33 @@ func writeLockedBackend(
 	return writeLockedRow(ctx, userID, id, sync_entity.KindAgentBackend, code.EngineBackendNotFound, mutate)
 }
 
-// writeLockedProvider 是供应商改与删共用的那一段，规矩与 writeLockedBackend 相同：
+// writeLockedProvider 是供应商改写共用的那一段，规矩与 writeLockedBackend 相同：
 // 读、改、写同在一个事务里，读带行锁（问题 7），单模型端点（provider_model.go）也
 // 走这一条骨架，只是 mutate 改的是 models 数组里的一个元素。
+//
+// mutate 看到的 row.Payload 是解开的明文形态，写回之前再整体加密（换一个 nonce）——
+// 迁移之前留下的明文 key 因此在下一次改写时变成密文。解不开就整体失败、不落库。
 func writeLockedProvider(
 	ctx context.Context, userID int64, key string,
 	mutate func(ctx context.Context, row *sync_entity.SyncObject) error,
 ) (*sync_entity.SyncObject, error) {
-	return writeLockedRow(ctx, userID, key, sync_entity.KindLLMProvider, code.EngineProviderNotFound, mutate)
+	return writeLockedRow(ctx, userID, key, sync_entity.KindLLMProvider, code.EngineProviderNotFound,
+		func(ctx context.Context, row *sync_entity.SyncObject) error {
+			plain, err := openProviderPayload(ctx, userID, row)
+			if err != nil {
+				return err
+			}
+			row.Payload = plain
+			if err := mutate(ctx, row); err != nil {
+				return err
+			}
+			sealed, err := sealProviderPayload(ctx, userID, row.SyncID, row.Payload)
+			if err != nil {
+				return err
+			}
+			row.Payload = sealed
+			return nil
+		})
 }
 
 // writeLockedRow 是账号级引擎对象改/删共用的骨架：读、改、写同在一个事务里，读带
@@ -529,7 +559,11 @@ func (s *engineSvc) Snapshot(ctx context.Context, userID int64, fingerprint stri
 	for _, row := range rows {
 		switch row.Kind {
 		case sync_entity.KindLLMProvider:
-			if p, ok := decodeProvider(row); ok {
+			p, ok, err := decodeOpenedProvider(ctx, userID, row)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
 				out.Providers = append(out.Providers, ProviderSnapshot{ProviderKey: row.SyncID, Name: p.Name, Type: p.Type, BaseURL: p.BaseURL, APIKey: p.APIKey, DefaultModelKey: p.DefaultModelKey, Models: viewModels(p.Models)})
 			}
 		case sync_entity.KindAgentBackendCLI:

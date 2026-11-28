@@ -14,6 +14,7 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
+	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo/mock_device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
@@ -94,7 +95,10 @@ func TestDefaultExecutor_GivenProviderRename_ThenEnginePathBumpsVersionAndSignal
 	objects.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, row *sync_entity.SyncObject) error {
 		assert.Equal(t, int64(32), row.Version)
 		assert.Contains(t, row.Payload, `"name":"or"`)
-		assert.Contains(t, row.Payload, plainAPIKey, "没写 api key 就保留原值")
+		stored, err := providerkey.OpenPayload(providerkey.Default(), providerkey.Ref{UserID: userID, SyncID: "prov-1"}, row.Payload)
+		require.NoError(t, err)
+		assert.Contains(t, stored, plainAPIKey, "没写 api key 就保留原值")
+		assert.NotContains(t, row.Payload, plainAPIKey, "落库的是密文")
 		return nil
 	})
 

@@ -15,6 +15,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/testutils"
 
 	"github.com/agentre-hub/agentre-server/internal/pkg/credstore"
+	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/passkey_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/portforward_svc"
@@ -408,4 +409,67 @@ func TestServerConfig_ConsoleOriginsAreThePublicOriginPlusConfiguredOnes(t *test
 	assert.Equal(t, []string{"http://localhost:5174"},
 		(&ServerConfig{WebAuthn: WebAuthnConfig{Origins: []string{"http://localhost:5174"}}}).ConsoleOrigins(),
 		"public_url 没配时只剩配置里那几条")
+}
+
+// 供应商 key 的加密密钥（规格 2026-11-25「凭据 › server」）：来自 server 配置、不进
+// 数据库。走真实 YAML 文件源把键名钉住；env 覆盖给 compose / k8s secret 那条路。
+const testProviderKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=" // base64("0123456789abcdef0123456789abcdef")
+
+func loadServerYAML(t *testing.T, serverYAML string) *ServerConfig {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("env: dev\ndebug: true\nsource: file\nserver:\n"+serverYAML), 0o600))
+	cfg, err := configs.NewConfig("agentre-server", configs.WithConfigFile(path))
+	require.NoError(t, err)
+	return LoadServerConfig(context.Background(), cfg)
+}
+
+// sealsLikeKey 判 got 这把 Cipher 与 key 是不是同一把：一把加的密文另一把打得开。
+func sealsLikeKey(t *testing.T, got *providerkey.Cipher, key string) {
+	t.Helper()
+	require.NotNil(t, got, "配了密钥就要装出 Cipher")
+	want, err := providerkey.ParseKey(key)
+	require.NoError(t, err)
+	ref := providerkey.Ref{UserID: 7, SyncID: "prov-1"}
+	sealed, err := got.Seal(ref, "sk-secret")
+	require.NoError(t, err)
+	opened, err := want.Open(ref, sealed)
+	require.NoError(t, err)
+	assert.Equal(t, "sk-secret", opened)
+}
+
+func TestLoadServerConfig_ProviderKeyEncryptionKeyIsConfigurable(t *testing.T) {
+	got := loadServerYAML(t, "  provider_key_encryption_key: \""+testProviderKey+"\"\n")
+
+	sealsLikeKey(t, got.ProviderKeys, testProviderKey)
+	assert.Empty(t, got.ProviderKeyEncryptionKey, "解析之后不再留着密钥原文")
+}
+
+func TestLoadServerConfig_ProviderKeyEncryptionKeyFromEnv(t *testing.T) {
+	t.Setenv("AGENTRE_SERVER_PROVIDER_KEY_ENCRYPTION_KEY", testProviderKey)
+
+	got := loadServerYAML(t, "  public_url: \"http://localhost:8443\"\n")
+
+	sealsLikeKey(t, got.ProviderKeys, testProviderKey)
+}
+
+// 没配密钥照常启动：没有任何 key 要加解密的部署（全新库、e2e）用不着它。真需要它的
+// 时候——库里有 key 要迁移、要写入一把 key、要读出一段密文——在那一刻报
+// providerkey.ErrNotConfigured，绝不退回明文存储。
+func TestLoadServerConfig_GivenNoProviderKeyEncryptionKey_ThenLoadsWithoutCipher(t *testing.T) {
+	got := loadServerYAML(t, "  public_url: \"http://localhost:8443\"\n")
+
+	assert.Nil(t, got.ProviderKeys)
+}
+
+func TestRegisterDefaults_InstallsProviderKeyCipher(t *testing.T) {
+	testutils.Redis(t)
+	providerkey.SetDefault(nil)
+	t.Cleanup(func() { providerkey.SetDefault(nil) })
+	keys, err := providerkey.ParseKey(testProviderKey)
+	require.NoError(t, err)
+
+	RegisterDefaults(&ServerConfig{ProviderKeys: keys})
+
+	assert.Same(t, keys, providerkey.Default(), "sync_svc、engine_svc 与升级迁移读的都是这一份")
 }

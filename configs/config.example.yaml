@@ -102,3 +102,9 @@ server:
   # public_url 同一层级——独立层级才能让通配证书只覆盖转发这一层。
   port_forward:
     base_domain: ""
+  # 供应商 API key 落库前的加密密钥：标准 base64 编码的 32 字节，用 `openssl rand -base64 32`
+  # 生成；env 覆盖 AGENTRE_SERVER_PROVIDER_KEY_ENCRYPTION_KEY。它只在配置里、不进数据库，
+  # 真实取值不要写进受版本控制的文件。留空照常启动，但库里一有 key 要加密或解密就报错
+  # （升级迁移遇到明文 key 会让启动失败），从不退回明文存储。配上之后不能换、不能丢：
+  # 已加密的 key 只有这一把打得开。
+  provider_key_encryption_key: ""

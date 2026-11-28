@@ -158,7 +158,7 @@ func TestUpdateProvider_ThenWritesExactlyTheSharedContractEncoding(t *testing.T)
 	require.NoError(t, err)
 	want := stored
 	want.Name = "Anthropic 主号"
-	assert.JSONEq(t, contractJSON(t, want), saved.Payload)
+	assert.JSONEq(t, contractJSON(t, want), opened(t, saved))
 
 	// 读侧照旧走 engine_svc 自己的 view 类型：上限「未填」在 REST 那一层仍然是
 	// 缺席（*int64 为 nil），填了的那一行如实带出来。
@@ -206,7 +206,7 @@ func TestCreateProvider_GivenModelsFromBrowser_ThenCarriesTheLimitsIntoTheContra
 			{ModelKey: "sonnet", ModelID: "claude-sonnet-4", Name: "Sonnet", Enabled: true, ContextWindow: 200000, MaxOutput: 8192},
 			{ModelKey: "haiku", ModelID: "claude-haiku-4", Name: "Haiku"},
 		},
-	}), saved.Payload)
+	}), opened(t, saved))
 }
 
 // 供应商同样改为按 JSON 键合并（问题 6，S3）：控制台不认识的顶层键与模型内部键
@@ -253,7 +253,7 @@ func TestUpdateProvider_GivenPayloadWithUnknownKeys_ThenOnlyTheTouchedKeyChanges
 
 	require.NoError(t, err)
 	storedDoc["name"] = "Anthropic 2"
-	assert.JSONEq(t, contractJSON(t, storedDoc), saved.Payload)
+	assert.JSONEq(t, contractJSON(t, storedDoc), opened(t, saved))
 }
 
 // 覆盖行的形状同样归契约（agent_backend_cli 只带 cli_path），编码不变，

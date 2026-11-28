@@ -85,3 +85,6 @@ server:
   # 缺省就是关掉这项能力，见 configs/config.example.yaml 的说明。
   port_forward:
     base_domain: ""
+  # 供应商 API key 落库前的加密密钥由 .env 的 PROVIDER_KEY_ENCRYPTION_KEY 注入
+  # （AGENTRE_SERVER_PROVIDER_KEY_ENCRYPTION_KEY），这里留空。说明见 configs/config.example.yaml。
+  provider_key_encryption_key: ""

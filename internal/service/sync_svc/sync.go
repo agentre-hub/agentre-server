@@ -20,6 +20,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/hashutil"
+	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
@@ -98,15 +99,28 @@ func (s *syncSvc) Push(ctx context.Context, in PushInput) (*PushOutput, error) {
 	// 所以它可以、也应该在事务外跑完:一来能据此算出这一批真正需要几个版本号,
 	// 拒掉的条目因此仍然一个号都不烧;二来日志不再压在事务里。
 	reasons := make([]string, len(in.Items))
+	items := append([]PushItem(nil), in.Items...)
 	var needs int64
-	for i, item := range in.Items {
+	for i, item := range items {
 		// 校验不通过只拒这一条：整批拒会把上行端的队列永久堵死，见
 		// PushRejectReasonKind 一族常量的注释。
 		reasons[i] = rejectReason(ctx, item)
-		if reasons[i] == "" {
-			needs++
+		if reasons[i] != "" {
+			continue
+		}
+		needs++
+		// 供应商 key 落库前加密（规格 2026-11-25「凭据 › server」），同样在事务外：
+		// 加密失败（没配加密密钥）整批失败、一个号都不烧、一行都不写——不退回明文存储，
+		// 也不把这一条当成坏载荷拒掉（那会让桌面端把它移出队列）。配上密钥后重推即成。
+		if item.Kind == sync_entity.KindLLMProvider {
+			sealed, err := sealProviderPayload(ctx, in.UserID, item)
+			if err != nil {
+				return nil, err
+			}
+			items[i].Payload = sealed
 		}
 	}
+	keys := &keyDelivery{userID: in.UserID, deviceID: in.DeviceID}
 
 	// 「最后修改来自哪台机器」落库的是**指纹**（决策 14）：数值设备主键是这个 server
 	// 的本地键，桌面端离线创建的行没有它，而工作区里其余跨机引用一律用指纹。凭据里
@@ -143,12 +157,12 @@ func (s *syncSvc) Push(ctx context.Context, in PushInput) (*PushOutput, error) {
 		}
 		// 锁已在手，同一个理由再压一次往返：已有行与自然键各一次批量读回，新对象攒到
 		// 最后一条多行 INSERT，锁的持有时间因此不随 item 数线性增长。见 pushView。
-		view, err := loadPushView(txCtx, in.UserID, in.Items, reasons)
+		view, err := loadPushView(txCtx, in.UserID, items, reasons)
 		if err != nil {
 			return err
 		}
 		out.Results = out.Results[:0]
-		for i, item := range in.Items {
+		for i, item := range items {
 			if reasons[i] != "" {
 				out.Results = append(out.Results, PushItemResult{
 					SyncID: item.SyncID, Kind: item.Kind,
@@ -156,7 +170,7 @@ func (s *syncSvc) Push(ctx context.Context, in PushInput) (*PushOutput, error) {
 				})
 				continue
 			}
-			res, err := s.applyItem(txCtx, in.UserID, originFingerprint, now, item, versions, view)
+			res, err := s.applyItem(txCtx, in.UserID, originFingerprint, now, item, versions, view, keys)
 			if err != nil {
 				return err
 			}
@@ -476,7 +490,7 @@ func (v *pushView) flush(ctx context.Context) error {
 
 func (s *syncSvc) applyItem(
 	ctx context.Context, userID int64, originFingerprint string, now int64,
-	item PushItem, versions *versionBlock, view *pushView,
+	item PushItem, versions *versionBlock, view *pushView, keys *keyDelivery,
 ) (*PushItemResult, error) {
 	existing := view.find(item.SyncID)
 	res := &PushItemResult{SyncID: item.SyncID, Kind: item.Kind, Status: PushStatusAccepted}
@@ -503,8 +517,13 @@ func (s *syncSvc) applyItem(
 			res.Status = PushStatusConflict
 			res.OverwrittenVersion = existing.Version
 			res.OverwrittenOriginFingerprint = existing.OriginFingerprint
-			// 被覆盖掉的正文只在 server 手上，随应答带回去，R5 才追得回来。
-			res.OverwrittenPayload = existing.Payload
+			// 被覆盖掉的正文只在 server 手上，随应答带回去，R5 才追得回来。供应商的
+			// 那一版按下行同一条规矩交出：桌面端拿明文，别的设备拿不到 key。
+			overwritten, err := keys.payload(ctx, existing)
+			if err != nil {
+				return nil, err
+			}
+			res.OverwrittenPayload = string(overwritten)
 		}
 	}
 
@@ -613,21 +632,11 @@ func (s *syncSvc) Pull(ctx context.Context, in PullInput) (*PullOutput, error) {
 		return nil, err
 	}
 	out := &PullOutput{Items: make([]PullItem, 0, len(rows)), NextCursor: in.Cursor}
-	// 设备 kind 只在这一页真有 llm_provider 行时才查（大多数增量页没有）。
-	var receivesKeys *bool
+	keys := &keyDelivery{userID: in.UserID, deviceID: in.DeviceID}
 	for _, row := range rows {
-		payload := []byte(row.Payload)
-		if row.Kind == sync_entity.KindLLMProvider {
-			if receivesKeys == nil {
-				ok, err := s.deviceReceivesKeys(ctx, in.DeviceID)
-				if err != nil {
-					return nil, err
-				}
-				receivesKeys = &ok
-			}
-			if !*receivesKeys {
-				payload = withoutAPIKeys(ctx, row.SyncID, payload)
-			}
+		payload, err := keys.payload(ctx, row)
+		if err != nil {
+			return nil, err
 		}
 		out.Items = append(out.Items, PullItem{
 			Kind:                row.Kind,
@@ -677,10 +686,56 @@ func (s *syncSvc) Pull(ctx context.Context, in PullInput) (*PullOutput, error) {
 	return out, nil
 }
 
+// sealProviderPayload 把一条上行的 llm_provider 载荷里的 key 加密（providerkey.SealPayload），
+// 密文绑定在（账号, 这个供应商）上。上行的值一律当明文。失败只记 kind 与同步标识。
+func sealProviderPayload(ctx context.Context, userID int64, item PushItem) ([]byte, error) {
+	sealed, err := providerkey.SealPayload(providerkey.Default(), providerkey.Ref{UserID: userID, SyncID: item.SyncID}, string(item.Payload))
+	if err != nil {
+		logger.Ctx(ctx).Error("sync_svc.sealProviderPayload: provider api key not stored",
+			zap.Int64("userId", userID), zap.String("syncId", item.SyncID), zap.Error(err))
+		return nil, err
+	}
+	return []byte(sealed), nil
+}
+
+// keyDelivery 决定一行同步对象以什么样子交给这台设备：llm_provider 存着的 key 是密文，
+// 桌面端拿到解开的明文，别的设备拿到去掉 key 的载荷；别的 kind 原样。设备 kind 只在
+// 真碰到 llm_provider 行时才查一次（大多数增量页没有）。
+type keyDelivery struct {
+	// userID 是这次读写的账号：行都是按它查出来的，密文也绑在它上面。
+	userID, deviceID int64
+	receives         *bool
+}
+
+func (d *keyDelivery) payload(ctx context.Context, row *sync_entity.SyncObject) ([]byte, error) {
+	if row.Kind != sync_entity.KindLLMProvider {
+		return []byte(row.Payload), nil
+	}
+	if d.receives == nil {
+		ok, err := deviceReceivesKeys(ctx, d.deviceID)
+		if err != nil {
+			return nil, err
+		}
+		d.receives = &ok
+	}
+	if !*d.receives {
+		return withoutAPIKeys(ctx, row.SyncID, []byte(row.Payload)), nil
+	}
+	// 打不开（配置里的密钥换了、密文被改过）就如实失败：绝不把一段密文当成 key 交给
+	// 桌面端，也不悄悄去掉 key 让它以为账号里这把 key 没了。
+	opened, err := providerkey.OpenPayload(providerkey.Default(), providerkey.Ref{UserID: d.userID, SyncID: row.SyncID}, row.Payload)
+	if err != nil {
+		logger.Ctx(ctx).Error("sync_svc.keyDelivery: provider api key cannot be opened",
+			zap.Int64("userId", d.userID), zap.String("syncId", row.SyncID), zap.Error(err))
+		return nil, err
+	}
+	return []byte(opened), nil
+}
+
 // deviceReceivesKeys 判这台设备拉取时能不能拿到供应商 key：账号同步只把 key 交给账号下
 // 的**桌面端**（规格 2026-11-25「凭据 › server」）。agentred 经租约按需拿 key，web / cli
 // 设备与查不到行的设备一律拿不到——判据缺席时按拿不到处置。
-func (s *syncSvc) deviceReceivesKeys(ctx context.Context, deviceID int64) (bool, error) {
+func deviceReceivesKeys(ctx context.Context, deviceID int64) (bool, error) {
 	if deviceID == 0 {
 		return false, nil
 	}

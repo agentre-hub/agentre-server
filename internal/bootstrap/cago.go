@@ -23,6 +23,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/api/auth"
 	"github.com/agentre-hub/agentre-server/internal/controller/portforward_ctr"
 	"github.com/agentre-hub/agentre-server/internal/pkg/credstore"
+	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
 	"github.com/agentre-hub/agentre-server/internal/pkg/session"
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
@@ -69,6 +70,21 @@ type ServerConfig struct {
 	// 请求方自己填的 XFF 就成了来源 IP，按 IP 的配额换个头就能重开一桶
 	// （internal/api/trustedproxy_test.go）。
 	TrustedProxies []string `yaml:"trusted_proxies"`
+	// ProviderKeyEncryptionKey 是供应商 API key 落库前的加密密钥（规格 2026-11-25
+	// 「凭据 › server」）：标准 base64 编码的 32 字节（`openssl rand -base64 32`），
+	// env 覆盖 AGENTRE_SERVER_PROVIDER_KEY_ENCRYPTION_KEY。它只在配置里，不进数据库。
+	//
+	// LoadServerConfig 把它解析进 ProviderKeys 之后清空原文，不让密钥原文跟着配置结构
+	// 四处传。取值不成形（不是 base64、不是 32 字节）时启动即失败。
+	//
+	// **没配不阻止启动**：没有任何 key 要加解密的部署用不着它。真用到时——库里还有明文
+	// key 要由升级迁移加密、写入一把非空 key、读出一段密文——在那一刻报
+	// providerkey.ErrNotConfigured：迁移失败让启动失败，写入与读出失败让那次请求失败，
+	// 从不退回明文存储。**配上之后不能换、不能丢**：已加密的 key 只有这一把打得开。
+	ProviderKeyEncryptionKey string `yaml:"provider_key_encryption_key"`
+	// ProviderKeys 由 ProviderKeyEncryptionKey 解析而来，不从配置读（没有 yaml tag）；
+	// 没配密钥时为 nil。
+	ProviderKeys *providerkey.Cipher
 }
 
 // ReleaseConfig 是控制台「最新发布是多少」这条链路的配置（规格
@@ -176,6 +192,13 @@ func LoadServerConfig(ctx context.Context, cfg *configs.Config) *ServerConfig {
 	setIfPresent("AGENTRE_SERVER_OAUTH_GITHUB_CLIENT_ID", &out.OAuth.Github.ClientID)
 	setIfPresent("AGENTRE_SERVER_OAUTH_GITHUB_CLIENT_SECRET", &out.OAuth.Github.ClientSecret)
 	setListIfPresent("AGENTRE_SERVER_TRUSTED_PROXIES", &out.TrustedProxies)
+	setIfPresent("AGENTRE_SERVER_PROVIDER_KEY_ENCRYPTION_KEY", &out.ProviderKeyEncryptionKey)
+	keys, err := providerkey.ParseKey(out.ProviderKeyEncryptionKey)
+	if err != nil {
+		// 错误里不带取值本身。
+		log.Fatalf("server.provider_key_encryption_key: %v", err)
+	}
+	out.ProviderKeys, out.ProviderKeyEncryptionKey = keys, ""
 	if out.Session.TTL == 0 {
 		out.Session.TTL = 14 * 24 * time.Hour
 	}
@@ -314,6 +337,11 @@ func RegisterDefaults(cfg *ServerConfig) {
 		ClientID: cfg.OAuth.Github.ClientID, ClientSecret: cfg.OAuth.Github.ClientSecret,
 		CallbackPath: auth.GithubCallbackPath, PublicURL: cfg.PublicURL,
 	}))
+
+	// 供应商 key 的加解密（sync_svc、engine_svc 与升级迁移）读的都是这一份；没配密钥
+	// 时装 nil，用到的那一刻报 providerkey.ErrNotConfigured。必须装在迁移之前——
+	// cmd/server/main.go 里 RegisterDefaults 那个组件排在迁移组件前面。
+	providerkey.SetDefault(cfg.ProviderKeys)
 
 	store := session.New(redis.Default(), int(cfg.Session.TTL/time.Second))
 	authSvc := auth_svc.New(redis.Default(), store)

@@ -109,8 +109,9 @@ func TestPush_GivenEngineProfileAndNewOptionalFields_ThenStoredVerbatim(t *testi
 			Payload: []byte(`{"name":"d","default_engine_profile_sync_id":"ep-1"}`)},
 		{Kind: syncwire.KindProject, SyncID: "proj-1", UpdatedAt: testNow,
 			Payload: []byte(`{"name":"p","default_device_fingerprint":"fp-a"}`)},
+		// 带 reach 的 llm_provider 不在此列：它的 api_key 落库前加密，见 provider_key_test.go。
 		{Kind: syncwire.KindLLMProvider, SyncID: "prov-1", UpdatedAt: testNow,
-			Payload: []byte(`{"name":"x","api_key":"sk-1","reach":{"mode":"devices","devices":["fp-a"]}}`)},
+			Payload: []byte(`{"name":"x","api_key":"","reach":{"mode":"devices","devices":["fp-a"]}}`)},
 	}
 	convey.Convey("新 kind 与新可选字段", t, func() {
 		ctx, m, svc := setupSyncTest(t)

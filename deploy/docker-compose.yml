@@ -17,6 +17,7 @@ services:
       AGENTRE_SERVER_REDIS_ADDR: "${REDIS_ADDR:-redis:6379}"
       AGENTRE_SERVER_TRUSTED_PROXIES: "${TRUSTED_PROXIES:-}"
       AGENTRE_SERVER_REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
+      AGENTRE_SERVER_PROVIDER_KEY_ENCRYPTION_KEY: "${PROVIDER_KEY_ENCRYPTION_KEY:-}"
     depends_on:
       mysql: { condition: service_healthy }
       redis: { condition: service_started }

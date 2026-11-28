@@ -78,3 +78,8 @@ server:
       - "http://localhost:18443"
       - "http://127.0.0.1:18443"
     max_per_account: 10
+  # Encryption key for provider API keys at rest: 32 bytes, standard base64
+  # (`openssl rand -base64 32`); env override AGENTRE_SERVER_PROVIDER_KEY_ENCRYPTION_KEY.
+  # The E2E suite never stores a provider key, so it may stay empty; anything that
+  # does store or read one then fails instead of falling back to plaintext.
+  provider_key_encryption_key: ""

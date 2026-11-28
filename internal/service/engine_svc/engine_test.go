@@ -535,7 +535,7 @@ func TestUpdateProvider_GivenEmptyAPIKey_ThenPreservesStoredCredential(t *testin
 		UserID: 7, ProviderKey: "anthropic-main", Name: stringPtr("Anthropic 2"), APIKey: stringPtr(""),
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "sk-old", payloadString(t, saved.Payload, "api_key"))
+	assert.Equal(t, "sk-old", payloadString(t, opened(t, saved), "api_key"))
 	assert.Equal(t, "Anthropic 2", got.Name)
 	assert.Equal(t, "-old", got.MaskedTail)
 }
@@ -566,7 +566,7 @@ func TestUpdateProvider_GivenMaskedAPIKeyPlaceholder_ThenPreservesStoredCredenti
 		UserID: 7, ProviderKey: "anthropic-main", Name: stringPtr("Anthropic 2"), APIKey: stringPtr("••••-old"),
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "sk-old", payloadString(t, saved.Payload, "api_key"))
+	assert.Equal(t, "sk-old", payloadString(t, opened(t, saved), "api_key"))
 	assert.Equal(t, "Anthropic 2", got.Name)
 }
 

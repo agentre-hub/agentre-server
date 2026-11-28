@@ -17,6 +17,8 @@ import (
 	"github.com/go-gormigrate/gormigrate/v2"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
+
+	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
 )
 
 // migrationLockName 是迁移串行化用的 MySQL named lock。锁名携应用名，
@@ -122,5 +124,6 @@ func migrationList() []*gormigrate.Migration {
 		migration202611250102(),
 		migration202611280101(),
 		migration202611280102(),
+		migration202611280103(providerkey.Default),
 	}
 }
