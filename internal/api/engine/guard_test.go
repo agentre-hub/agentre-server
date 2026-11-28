@@ -165,3 +165,27 @@ func TestCLIOverlayDTO_DeliberatelyCarriesThePath(t *testing.T) {
 		t.Error("the per-device status row must stay path-free; it only answers installed-or-not")
 	}
 }
+
+// 供应商租约（规格 2026-11-25「凭据 › agentred：按需租用」）是 server 上除账号同步之外
+// **唯一**交出 key 明文的出口，而且只给 agentred：路径与形状都归共享契约 syncwire（agentred
+// 的 leases 客户端按同一个常量与类型发、解），这一层不再抄一份。
+//
+// 请求体只有「哪个供应商、做什么用」，没有任何身份或凭据字段——哪台设备由凭据决定。应答
+// 是刻意携带 api_key 的那一个类型，正向钉住：它要是不带了，agentred 就租不到 key。
+func TestLease_IsTheSharedContractAndTheOnlyEngineResponseCarryingAKey(t *testing.T) {
+	field, ok := reflect.TypeOf(LeaseRequest{}).FieldByName("Meta")
+	if !ok || field.Tag.Get("path") != syncwire.PathProviderLease || field.Tag.Get("method") != "POST" {
+		t.Fatalf("the lease route must be POST %s, got %q %q", syncwire.PathProviderLease, field.Tag.Get("method"), field.Tag.Get("path"))
+	}
+	if reflect.TypeOf(LeaseResponse{}) != reflect.TypeOf(syncwire.LeaseResponse{}) {
+		t.Fatalf("the lease response must be the shared syncwire.LeaseResponse, got %s", reflect.TypeOf(LeaseResponse{}))
+	}
+	for _, f := range reachableFields(reflect.TypeOf(LeaseRequest{})) {
+		if namesCredential(f) || strings.Contains(strings.ToLower(f), "device") || strings.Contains(strings.ToLower(f), "fingerprint") {
+			t.Errorf("lease request field %s would let the body claim an identity or carry a credential", f)
+		}
+	}
+	if !slices.ContainsFunc(reachableFields(reflect.TypeOf(LeaseResponse{})), namesCredential) {
+		t.Error("the lease response must carry the api key: it is the agentred's only way to get one")
+	}
+}

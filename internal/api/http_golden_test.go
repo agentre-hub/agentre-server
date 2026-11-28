@@ -76,6 +76,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/cago-frame/cago/database/db"
@@ -539,6 +540,45 @@ func goldenExchanges() []exchange {
 			wantCode:   0,
 		},
 
+		// 供应商租约（syncwire.PathProviderLease，agentred 的 leases 客户端按它发、按
+		// syncwire.LeaseResponse 解）：哪台设备由凭据决定，库里那一行是本账号仍在用的 agentred、
+		// 在供应商「谁能连到」之内，于是拿到 key、端点与到期时刻（录制时钟钉死在
+		// goldenLeaseNow，到期 = 它 + 30 分钟）。key 是一眼假的字面量。
+		{
+			name:   "engine-lease-issued",
+			method: http.MethodPost,
+			path:   syncwire.PathProviderLease,
+			body:   `{"provider_key":"anthropic-main","purpose":"turn"}`,
+			arrange: func(m *syncMocks) {
+				m.device.EXPECT().Find(gomock.Any(), goldenDeviceID).Return(&device_entity.Device{
+					ID: goldenDeviceID, UserID: goldenUserID, Fingerprint: agentFingerpr,
+					Kind: device_entity.KindAgentred, Status: consts.ACTIVE,
+				}, nil)
+				m.object.EXPECT().Find(gomock.Any(), goldenUserID, "anthropic-main").Return(&sync_entity.SyncObject{
+					UserID: goldenUserID, Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main",
+					Payload: `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-golden-fake-lease-key","models":[],"reach":{"mode":"devices","devices":["` + agentFingerpr + `"]}}`,
+				}, nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+		// 拒绝的形状：凭据有效、但库里这台不是 agentred（桌面端经账号同步拿 key）——403 的错误
+		// 信封，没有 data、更没有 key。agentred 对任何非 2xx 一律按「拿不到租约」处理。
+		{
+			name:   "engine-lease-device-not-allowed",
+			method: http.MethodPost,
+			path:   syncwire.PathProviderLease,
+			body:   `{"provider_key":"anthropic-main","purpose":"turn"}`,
+			arrange: func(m *syncMocks) {
+				m.device.EXPECT().Find(gomock.Any(), goldenDeviceID).Return(&device_entity.Device{
+					ID: goldenDeviceID, UserID: goldenUserID, Fingerprint: goldenFingerprint,
+					Kind: device_entity.KindDesktop, Status: consts.ACTIVE,
+				}, nil)
+			},
+			wantStatus: http.StatusForbidden,
+			wantCode:   code.EngineLeaseDeviceNotAllowed,
+		},
+
 		// 设备情况上报（syncwire.PathDeviceFacts）：请求体就是一份 DeviceFactsReport，
 		// 哪台设备由凭据决定；应答是一个空 data 的成功信封。桌面端与 agentred 的上传器
 		// 只读 code。
@@ -600,6 +640,9 @@ const (
 	goldenFactsReportedAt = int64(1700000005000)
 )
 
+// goldenLeaseNow 是录租约那一刻的时钟（字面量）：租约的到期时刻是它 + 30 分钟。
+var goldenLeaseNow = time.UnixMilli(1700000000000)
+
 // firstSyncDevice 让 R6a 的窗口判定走「这台设备还没有同步状态」那条分支：首次登录的
 // 设备不算超窗口。与当前时刻无关，因此录制逐次可复现。
 func firstSyncDevice(m *syncMocks) {
@@ -649,6 +692,9 @@ func record(t *testing.T, ex exchange) []byte {
 	device_repo.RegisterDevice(m.device)
 	device_facts_repo.RegisterDeviceFacts(m.facts)
 	engine_svc.SetDefault(engine_svc.New())
+	// 租约的到期时刻进了响应体：时钟钉死，样本才逐次可复现。
+	engine_svc.SetLeases(engine_svc.NewLeaseSvc(func() time.Time { return goldenLeaseNow }))
+	t.Cleanup(func() { engine_svc.SetLeases(engine_svc.NewLeaseSvc(time.Now)) })
 	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default(), 86400)))
 	// 快照端点要先确认「这台设备归调用方且还能用」，判定归 device_svc.OwnedDevice；
 	// 它只走上面装好的 device_repo mock，配置与签名器都用不上。

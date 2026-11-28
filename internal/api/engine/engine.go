@@ -292,3 +292,17 @@ type SnapshotRequest struct {
 // 与「谁能连到」、全部引擎配置、调用方这台设备按运行时的 CLI 路径。**没有 key**——key 只经租约
 // 按需发放，见 guard_test.go。
 type SnapshotResponse = syncwire.EngineSnapshot
+
+// ── 供应商租约（agentred）────────────────────────────────────────────────────
+
+// LeaseRequest 是 agentred 申请（与续租）某个供应商的租约：请求体就是共享契约
+// syncwire.LeaseRequest（供应商与用途），哪台设备只由凭据决定。
+type LeaseRequest struct {
+	mux.Meta `path:"/v1/engine/leases" method:"POST"`
+	syncwire.LeaseRequest
+}
+
+// LeaseResponse 就是共享契约 syncwire.LeaseResponse：key、端点与到期时刻（Unix 毫秒）。它是
+// 这个包里**唯一**带 key 的应答，只发给本账号仍在用、且在供应商「谁能连到」之内的 agentred，
+// 见 guard_test.go。
+type LeaseResponse = syncwire.LeaseResponse

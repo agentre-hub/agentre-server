@@ -1823,3 +1823,47 @@ func TestRevoke_ChildListFailureSurfacesSoTheRevokeCanBeRetried(t *testing.T) {
 
 	require.Error(t, svc.Revoke(ctx, 10))
 }
+
+// 规格 2026-11-25「凭据 › agentred：按需租用」：设备被移除时，经账号通道通知那台 agentred
+// 立即丢弃内存里缓存的全部供应商 key（作用域 = 这台设备、全部供应商）。撤销本身已经让续租
+// 失败，但已缓存的租约还要等到期——这条信号把那段窗口关掉；被移除那台的连接多半已断，其它
+// 副本上还挂着的那条连接照样收得到。
+func TestRevoke_GivenAnAgentred_ThenRevokesAllItsLeases(t *testing.T) {
+	hubtest.Redis(t)
+	ctx, mD, mT, _, svc, _ := setupDeviceTest(t)
+	mD.EXPECT().ListActiveChildren(gomock.Any(), int64(42)).Return(nil, nil)
+	mT.EXPECT().RevokeChain(gomock.Any(), int64(42), gomock.Any()).Return(nil)
+	mD.EXPECT().Revoke(gomock.Any(), int64(42), gomock.Any()).Return(nil)
+	expectRevokedDeviceLookup(mD)
+	signals := recordExchangeSignals(t)
+
+	require.NoError(t, svc.Revoke(ctx, 42))
+
+	assert.Equal(t, []accountchan_svc.Frame{
+		{Type: accountchan_svc.FrameTypeLeaseRevoked, Devices: []string{"sha256:aaaa"}},
+	}, signals.frames)
+}
+
+// 桌面端不租 key（它经账号同步拿），查不到设备行就不知道是哪台：都不发吊销——绝不发一条
+// 空设备作用域的吊销，那是「账号下每一台」。
+func TestRevoke_GivenANonAgentredOrAnUnresolvableDevice_ThenRevokesNoLeases(t *testing.T) {
+	for name, d := range map[string]*device_entity.Device{
+		"desktop":        {ID: 42, UserID: 7, Fingerprint: "sha256:aaaa", Kind: device_entity.KindDesktop},
+		"unresolvable":   nil,
+		"no fingerprint": {ID: 42, UserID: 7, Kind: device_entity.KindAgentred},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hubtest.Redis(t)
+			ctx, mD, mT, _, svc, _ := setupDeviceTest(t)
+			mD.EXPECT().ListActiveChildren(gomock.Any(), int64(42)).Return(nil, nil)
+			mT.EXPECT().RevokeChain(gomock.Any(), int64(42), gomock.Any()).Return(nil)
+			mD.EXPECT().Revoke(gomock.Any(), int64(42), gomock.Any()).Return(nil)
+			mD.EXPECT().Find(gomock.Any(), int64(42)).Return(d, nil)
+			signals := recordExchangeSignals(t)
+
+			require.NoError(t, svc.Revoke(ctx, 42))
+
+			assert.Empty(t, signals.frames)
+		})
+	}
+}

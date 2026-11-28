@@ -97,4 +97,8 @@ var zhCN = map[int]string{
 
 	EngineProfileNotFound:                  "引擎配置不存在",
 	EngineProfileAccountDefaultUndeletable: "账号默认的引擎配置不能删除，请先把别的配置设为默认",
+
+	EngineLeaseDeviceNotAllowed:    "只有 agentred 设备可以申请供应商租约",
+	EngineLeaseProviderUnreachable: "这台设备不在该供应商的可连接范围内",
+	EngineLeaseNoCredential:        "该供应商没有配置 API key",
 }

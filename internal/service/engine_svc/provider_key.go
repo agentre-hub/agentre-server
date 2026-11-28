@@ -35,21 +35,31 @@ func NewProviderKeySource() ProviderKeySource { return New().(*engineSvc) }
 var _ ProviderKeySource = (*engineSvc)(nil)
 
 func (s *engineSvc) ProviderAPIKey(ctx context.Context, userID int64, providerKey string) (string, error) {
-	row, err := sync_repo.SyncObject().Find(ctx, userID, providerKey)
+	p, err := openedProvider(ctx, userID, providerKey)
 	if err != nil {
 		return "", err
 	}
+	return p.APIKey, nil
+}
+
+// openedProvider 读出账号下一个存活供应商的明文载荷（ProviderAPIKey 与租约共用）。查不到、
+// 已删除或不是供应商时报 EngineProviderNotFound。
+func openedProvider(ctx context.Context, userID int64, providerKey string) (syncwire.LLMProviderPayload, error) {
+	row, err := sync_repo.SyncObject().Find(ctx, userID, providerKey)
+	if err != nil {
+		return syncwire.LLMProviderPayload{}, err
+	}
 	if row == nil || row.IsDeleted() || row.Kind != sync_entity.KindLLMProvider {
-		return "", i18n.NewNotFoundError(ctx, code.EngineProviderNotFound)
+		return syncwire.LLMProviderPayload{}, i18n.NewNotFoundError(ctx, code.EngineProviderNotFound)
 	}
 	p, ok, err := decodeOpenedProvider(ctx, userID, row)
 	if err != nil {
-		return "", err
+		return syncwire.LLMProviderPayload{}, err
 	}
 	if !ok {
-		return "", i18n.NewError(ctx, code.InvalidParameter)
+		return syncwire.LLMProviderPayload{}, i18n.NewError(ctx, code.InvalidParameter)
 	}
-	return p.APIKey, nil
+	return p, nil
 }
 
 func providerRef(userID int64, providerKey string) providerkey.Ref {

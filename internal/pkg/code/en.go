@@ -89,4 +89,8 @@ var en = map[int]string{
 
 	EngineProfileNotFound:                  "engine profile not found",
 	EngineProfileAccountDefaultUndeletable: "the account default engine profile cannot be deleted; set another profile as the default first",
+
+	EngineLeaseDeviceNotAllowed:    "only an agentred device can request a provider lease",
+	EngineLeaseProviderUnreachable: "this device is not within the provider's reach",
+	EngineLeaseNoCredential:        "the provider has no API key configured",
 }

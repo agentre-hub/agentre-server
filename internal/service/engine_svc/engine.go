@@ -14,6 +14,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
+	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 )
 
@@ -184,9 +185,14 @@ func (s *engineSvc) CreateProvider(ctx context.Context, in ProviderWriteInput) (
 // 其它键（含服务端不认识的键）原样保留，models 数组同理，不带 Models 就不重编那个
 // 键，数组元素里服务端不认识的键跟着活下来。读、合并、写在同一个事务里并锁住该行
 // （writeLockedProvider，问题 7）。
+//
+// 改了 key 或端点时，已经发给 agentred 的租约随之作废（ProviderLeaseRevocation），吊销在
+// 写入提交之后发出。
 func (s *engineSvc) UpdateProvider(ctx context.Context, in ProviderWriteInput) (*ProviderView, error) {
 	var view ProviderView
+	var before, after syncwire.LLMProviderPayload
 	if _, err := writeLockedProvider(ctx, in.UserID, in.ProviderKey, func(ctx context.Context, row *sync_entity.SyncObject) error {
+		before, _ = decodeProvider(row)
 		doc, ok := parseProviderDoc(row.Payload)
 		if !ok {
 			return i18n.NewError(ctx, code.InvalidParameter)
@@ -200,11 +206,13 @@ func (s *engineSvc) UpdateProvider(ctx context.Context, in ProviderWriteInput) (
 			return err
 		}
 		row.Payload = payload
+		after, _ = decodeProvider(row)
 		view = doc.view(row.SyncID)
 		return nil
 	}); err != nil {
 		return nil, err
 	}
+	revokeProviderLeasesAfterCommit(ctx, in.UserID, in.ProviderKey, &before, &after)
 	return &view, nil
 }
 
@@ -215,7 +223,24 @@ func (s *engineSvc) DeleteProvider(ctx context.Context, userID int64, key string
 		row.DeletedAt = s.now()
 		return nil
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	// 供应商没了，账号下每一台 agentred 手里的这份租约都作废。
+	revokeProviderLeasesAfterCommit(ctx, userID, key, &syncwire.LLMProviderPayload{}, nil)
+	return nil
+}
+
+// revokeProviderLeasesAfterCommit 按 ProviderLeaseRevocation 的判据发吊销，时机在写入提交
+// 之后：在 agrctl 的外层批次里时等那一批提交，回滚就不发（workspace_svc.AfterOrgWriteCommit）。
+func revokeProviderLeasesAfterCommit(ctx context.Context, userID int64, providerKey string, before, after *syncwire.LLMProviderPayload) {
+	devices, revoke := ProviderLeaseRevocation(before, after)
+	if !revoke {
+		return
+	}
+	workspace_svc.AfterOrgWriteCommit(ctx, func(ctx context.Context) {
+		accountchan_svc.RevokeLeasesBestEffort(ctx, userID, devices, []string{providerKey})
+	})
 }
 
 func (s *engineSvc) ListBackends(ctx context.Context, userID int64) ([]BackendView, error) {

@@ -24,6 +24,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
 )
 
 // TombstoneWindow 是墓碑保留窗口，同时也是 R6a 的超窗口判据：距今超过它的设备
@@ -131,6 +132,7 @@ func (s *syncSvc) Push(ctx context.Context, in PushInput) (*PushOutput, error) {
 	}
 
 	out := &PushOutput{Results: make([]PushItemResult, 0, len(in.Items))}
+	var revocations []leaseRevocation
 	err = db.Ctx(ctx).Transaction(func(tx *gorm.DB) error {
 		txCtx := db.WithContextDB(ctx, tx)
 		// 整批的版本号一次取完,取在**外层事务里**、写入之前。
@@ -162,6 +164,7 @@ func (s *syncSvc) Push(ctx context.Context, in PushInput) (*PushOutput, error) {
 			return err
 		}
 		out.Results = out.Results[:0]
+		revocations = revocations[:0]
 		for i, item := range items {
 			if reasons[i] != "" {
 				out.Results = append(out.Results, PushItemResult{
@@ -170,11 +173,16 @@ func (s *syncSvc) Push(ctx context.Context, in PushInput) (*PushOutput, error) {
 				})
 				continue
 			}
+			before := view.find(item.SyncID)
 			res, err := s.applyItem(txCtx, in.UserID, originFingerprint, now, item, versions, view, keys)
 			if err != nil {
 				return err
 			}
 			out.Results = append(out.Results, *res)
+			// 比的是上行的明文（in.Items，加密之前那一份）与库里那一版解开后的明文。
+			if r, ok := providerLeaseRevocation(ctx, in.UserID, before, in.Items[i], res); ok {
+				revocations = append(revocations, r)
+			}
 		}
 		return view.flush(txCtx)
 	})
@@ -182,7 +190,53 @@ func (s *syncSvc) Push(ctx context.Context, in PushInput) (*PushOutput, error) {
 		return nil, err
 	}
 	accountchan_svc.BroadcastBestEffort(ctx, in.UserID, highestWrittenVersion(out.Results))
+	// 吊销同样在提交之后：提交之前发出去，agentred 立刻重新申请时拿到的还是旧 key。
+	for _, r := range revocations {
+		accountchan_svc.RevokeLeasesBestEffort(ctx, in.UserID, r.devices, []string{r.providerKey})
+	}
 	return out, nil
+}
+
+// leaseRevocation 是一条上行改写让哪些已发给 agentred 的供应商租约作废。
+type leaseRevocation struct {
+	providerKey string
+	devices     []string // nil = 账号下每一台
+}
+
+// providerLeaseRevocation 判一条落了库的 llm_provider 上行是否作废已发出的租约，判据归
+// engine_svc.ProviderLeaseRevocation（控制台写路径用同一份）。before 是库里此前那一版（密文，
+// 在这里解开）；item 是上行的明文。
+//
+// 库里那一版解不开（换了密钥）或上行的正文解不出时，说不清改没改 key：按改了处理、作废这个
+// 供应商在每一台上的租约——多吊销只是让 agentred 多申请一次。
+func providerLeaseRevocation(
+	ctx context.Context, userID int64, before *sync_entity.SyncObject, item PushItem, res *PushItemResult,
+) (leaseRevocation, bool) {
+	if item.Kind != sync_entity.KindLLMProvider || res.Status == PushStatusRejected ||
+		before == nil || before.IsDeleted() || before.Kind != sync_entity.KindLLMProvider {
+		return leaseRevocation{}, false
+	}
+	all := leaseRevocation{providerKey: item.SyncID}
+	plain, err := providerkey.OpenPayload(providerkey.Default(), providerkey.Ref{UserID: userID, SyncID: before.SyncID}, before.Payload)
+	if err != nil {
+		logger.Ctx(ctx).Warn("sync_svc.Push: stored provider cannot be opened, revoking its leases",
+			zap.Int64("userId", userID), zap.String("syncId", item.SyncID), zap.Error(err))
+		return all, true
+	}
+	var old syncwire.LLMProviderPayload
+	if json.Unmarshal([]byte(plain), &old) != nil {
+		return all, true
+	}
+	if item.DeletedAt > 0 {
+		devices, revoke := engine_svc.ProviderLeaseRevocation(&old, nil)
+		return leaseRevocation{providerKey: item.SyncID, devices: devices}, revoke
+	}
+	var next syncwire.LLMProviderPayload
+	if json.Unmarshal(item.Payload, &next) != nil {
+		return all, true
+	}
+	devices, revoke := engine_svc.ProviderLeaseRevocation(&old, &next)
+	return leaseRevocation{providerKey: item.SyncID, devices: devices}, revoke
 }
 
 // versionBlock 是一次 Push 预先从账号序列取走的一段版本号,在内存里按序发放。

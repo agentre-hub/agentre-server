@@ -186,6 +186,18 @@ const (
 	// EngineProfileAccountDefaultUndeletable 账号默认那一份引擎配置不能删：账号默认永远
 	// 有一份（与桌面端同一条规则），要先把别的配置设为默认。
 	EngineProfileAccountDefaultUndeletable = 30918
+	// EngineLease* 是供应商租约（POST /v1/engine/leases，规格 2026-11-25「凭据 › agentred：
+	// 按需租用」）的拒绝原因。设备查不到 / 不归你 / 已移除沿用 DeviceNotFound，供应商不在
+	// 沿用 EngineProviderNotFound；下面三条各自一个码，agentred 一律按「拿不到租约」处理，
+	// 码只用于日志与排查。
+	//
+	// EngineLeaseDeviceNotAllowed 申请方不是 agentred：只有 agentred 按需租 key（桌面端经
+	// 账号同步拿 key，web / cli 不跑会话）。
+	EngineLeaseDeviceNotAllowed = 30919
+	// EngineLeaseProviderUnreachable 这台设备不在这个供应商的「谁能连到」范围内。
+	EngineLeaseProviderUnreachable = 30920
+	// EngineLeaseNoCredential 这个供应商没有填 key，没有可发的凭据。
+	EngineLeaseNoCredential = 30921
 )
 
 // 导入本地会话 31000~31099

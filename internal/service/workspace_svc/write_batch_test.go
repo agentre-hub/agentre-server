@@ -2,6 +2,7 @@ package workspace_svc
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -73,3 +74,50 @@ func TestWithOrgWriteBatch_GivenNothingWritten_ThenNoSignal(t *testing.T) {
 	assert.Equal(t, []string{hubtest.TxBegin, hubtest.TxCommit}, txLog.Events())
 	assert.Empty(t, chans.recordedCalls())
 }
+
+// AfterOrgWriteCommit：提交之后才该发生的副作用（例如吊销 agentred 缓存的租约）。批外
+// 当场执行；批内留到外面那一批提交之后，回滚就一次都不执行——提交前就发出去的话，收到
+// 信号立刻重新申请的一方读到的还是旧值。
+func TestAfterOrgWriteCommit_GivenNoBatch_ThenRunsRightAway(t *testing.T) {
+	ctx, txLog, _, _ := setupBatchTest(t)
+	var ran []string
+
+	AfterOrgWriteCommit(ctx, func(ctx context.Context) { ran = append(ran, "after "+eventsOf(txLog)) })
+
+	assert.Equal(t, []string{"after []"}, ran)
+}
+
+func TestAfterOrgWriteCommit_GivenABatch_ThenRunsOnlyAfterTheBatchCommitsInOrder(t *testing.T) {
+	ctx, txLog, svc, _ := setupBatchTest(t)
+	var ran []string
+
+	err := WithOrgWriteBatch(ctx, 7, func(ctx context.Context) error {
+		if err := createDept(ctx, svc, 7); err != nil {
+			return err
+		}
+		AfterOrgWriteCommit(ctx, func(context.Context) { ran = append(ran, "first "+eventsOf(txLog)) })
+		return WithOrgWriteBatch(ctx, 7, func(ctx context.Context) error {
+			AfterOrgWriteCommit(ctx, func(context.Context) { ran = append(ran, "nested "+eventsOf(txLog)) })
+			return nil
+		})
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"first [BEGIN COMMIT]", "nested [BEGIN COMMIT]"}, ran)
+}
+
+func TestAfterOrgWriteCommit_GivenTheBatchRollsBack_ThenNeverRuns(t *testing.T) {
+	ctx, txLog, svc, _ := setupBatchTest(t)
+	ran := false
+
+	err := WithOrgWriteBatch(ctx, 7, func(ctx context.Context) error {
+		AfterOrgWriteCommit(ctx, func(context.Context) { ran = true })
+		return createDept(ctx, svc, 8)
+	})
+
+	require.Error(t, err)
+	assert.Equal(t, []string{hubtest.TxBegin, hubtest.TxRollback}, txLog.Events())
+	assert.False(t, ran)
+}
+
+func eventsOf(txLog *hubtest.TxLog) string { return fmt.Sprint(txLog.Events()) }

@@ -1633,6 +1633,8 @@ type orgWriteBatch struct {
 	userID  int64
 	mu      sync.Mutex
 	version int64
+	// afterCommit 是批内登记的提交后副作用（AfterOrgWriteCommit），按登记顺序在提交之后跑。
+	afterCommit []func(context.Context)
 }
 
 type orgWriteBatchKey struct{}
@@ -1666,7 +1668,23 @@ func WithOrgWriteBatch(ctx context.Context, userID int64, fn func(context.Contex
 	}
 	// 广播留在提交之后（理由见 WithOrgWriteTx）；批内一行都没写时版本号是 0，不广播。
 	accountchan_svc.BroadcastBestEffort(ctx, userID, b.version)
+	for _, fn := range b.afterCommit {
+		fn(ctx)
+	}
 	return nil
+}
+
+// AfterOrgWriteCommit 登记一件**提交之后**才该发生的副作用（例如吊销 agentred 缓存的租约）。
+// 与 BroadcastOrgWrite 同一套时机：不在 WithOrgWriteBatch 里时当场执行（调用方已经提交
+// 了自己的写入）；在一批里时留到那一批提交之后按登记顺序执行，回滚则一次都不执行。
+func AfterOrgWriteCommit(ctx context.Context, fn func(context.Context)) {
+	if b := orgWriteBatchOf(ctx); b != nil {
+		b.mu.Lock()
+		b.afterCommit = append(b.afterCommit, fn)
+		b.mu.Unlock()
+		return
+	}
+	fn(ctx)
 }
 
 // BroadcastOrgWrite 是服务端直写提交之后的那一次广播。在 WithOrgWriteBatch 里时

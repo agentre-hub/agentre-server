@@ -692,8 +692,9 @@ func (s *deviceSvc) MintCLIChild(ctx context.Context, in MintCLIChildInput) (*To
 }
 
 // purgeDeviceScopedData 让「只属于这台设备」的东西跟着它一起离开账号：它的 CLI 路径
-// 覆盖与它上面的项目路径（落墓碑，取值见 sync_svc.deviceScopedKinds），以及挂在它上面、
-// 此后永远执行不了的会话删除待办（直接清掉，会话镜像决策 7）。工作区不动——projects /
+// 覆盖与它上面的项目路径（落墓碑，取值见 sync_svc.deviceScopedKinds），挂在它上面、
+// 此后永远执行不了的会话删除待办（直接清掉，会话镜像决策 7），以及 agentred 手里缓存的
+// 供应商租约（经账号通道吊销）。工作区不动——projects /
 // agents / departments 一行也不碰，它们属于账号而不属于某台机器；账号里那些已保存的
 // 对话同样留着，只是变成只读。
 //
@@ -719,6 +720,12 @@ func (s *deviceSvc) purgeDeviceScopedData(ctx context.Context, deviceID int64) {
 	if err := deviceDataPurger.PurgeDeviceDeleteTodos(ctx, d.UserID, d.Fingerprint); err != nil {
 		logger.Ctx(ctx).Warn("device_svc.Revoke: purge pending session deletes failed",
 			zap.Int64("deviceId", deviceID), zap.Int64("userId", d.UserID), zap.Error(err))
+	}
+	// agentred 内存里缓存的供应商租约（规格 2026-11-25「凭据 › agentred：按需租用」）：撤销
+	// 之后续租已经会被拒，这条信号让它立即丢掉手里那份，不必等到期。只有 agentred 租 key；
+	// 没有指纹就不发——空设备作用域的意思是「账号下每一台」。
+	if d.Kind == device_entity.KindAgentred && d.Fingerprint != "" {
+		accountchan_svc.RevokeLeasesBestEffort(ctx, d.UserID, []string{d.Fingerprint}, nil)
 	}
 }
 

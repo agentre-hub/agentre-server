@@ -173,7 +173,8 @@ func TestCreateBackend_GivenCLIPath_ThenBackendAndOverlayEachCommitBeforeTheirBr
 	}, trace.recorded())
 }
 
-// delete 这一路（落墓碑）。
+// delete 这一路（落墓碑）。提交之后除了同步版本，还有第二帧——吊销 agentred 手里这个
+// 供应商的租约（lease_revoke_test.go 判它的内容），同样在提交之后。
 func TestDeleteProvider_ThenAllocatesAndTombstonesInOneTransactionAndBroadcastsAfterCommit(t *testing.T) {
 	ctx, trace, _, objects, states := setupEngineTxTest(t)
 	objects.EXPECT().FindForUpdate(gomock.Any(), int64(7), "anthropic-main").Return(&sync_entity.SyncObject{
@@ -182,7 +183,7 @@ func TestDeleteProvider_ThenAllocatesAndTombstonesInOneTransactionAndBroadcastsA
 	expectTracedWrite(trace, objects, states, 5, nil)
 
 	require.NoError(t, New().DeleteProvider(ctx, 7, "anthropic-main"))
-	assert.Equal(t, committedWriteTrace, trace.recorded())
+	assert.Equal(t, append(append([]string(nil), committedWriteTrace...), "Broadcast inTx=false [BEGIN COMMIT]"), trace.recorded())
 }
 
 // 落库失败时事务回滚，取走的号随之作废，也不广播——没有提交就没有可拉的变更。

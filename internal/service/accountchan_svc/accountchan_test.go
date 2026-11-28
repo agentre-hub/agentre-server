@@ -188,3 +188,57 @@ func TestSyncVersionSignalStillCarriesItsTypeAndDropsEmptyVersions(t *testing.T)
 
 	require.Equal(t, []Frame{{Type: FrameTypeSyncVersion, Version: 42}}, svc.recorded())
 }
+
+// 「立即丢弃已缓存租约」（规格 2026-11-25「凭据 › agentred：按需租用」）是一种带作用域的
+// 信号：哪几台设备（指纹，空 = 账号下每一台）、哪几个供应商（空 = 那台设备的全部租约）。
+// 种类名归共享契约（syncwire.AccountSignalLeaseRevoked），agentred 按它认。
+func TestLeaseRevokedFrameCarriesDeviceAndProviderScope(t *testing.T) {
+	require.Equal(t, "lease_revoked", FrameTypeLeaseRevoked)
+	frame := Frame{Type: FrameTypeLeaseRevoked, Devices: []string{"fp-a"}, ProviderKeys: []string{"p1"}}
+
+	payload, err := frame.Encode()
+	require.NoError(t, err)
+	require.JSONEq(t, `{"type":"lease_revoked","version":0,"devices":["fp-a"],"provider_keys":["p1"]}`, string(payload))
+	decoded, err := DecodeFrame(payload)
+	require.NoError(t, err)
+	require.Equal(t, frame, decoded)
+}
+
+// 发吊销的入口：设备与供应商各自去空白、去重；什么都不圈（两个都空）就是「账号下全部
+// 设备的全部租约」，照样发——那是一个合法作用域，不是「没有变化」。
+func TestRevokeLeasesBestEffortPublishesTheScope(t *testing.T) {
+	svc := recordBroadcasts(t)
+
+	RevokeLeasesBestEffort(context.Background(), 7, []string{"fp-a", " fp-a ", ""}, nil)
+	RevokeLeasesBestEffort(context.Background(), 7, nil, []string{"p1", "p2", "p1"})
+
+	require.Equal(t, []Frame{
+		{Type: FrameTypeLeaseRevoked, Devices: []string{"fp-a"}},
+		{Type: FrameTypeLeaseRevoked, ProviderKeys: []string{"p1", "p2"}},
+	}, svc.recorded())
+}
+
+// 吊销信号不能像版本号那样「取大的那条、丢掉另一条」：丢掉的那条就是一份没被丢弃的 key。
+// 压在信箱里的几条吊销合成一条并集——多吊销无害（agentred 下次要用时重新申请），少吊销
+// 才是泄露。「空 = 全部」在并集里吸收一切。
+func TestPendingLeaseRevocationsMergeIntoTheirUnion(t *testing.T) {
+	box := newSignalBox()
+
+	box.offer(Frame{Type: FrameTypeLeaseRevoked, Devices: []string{"fp-a"}, ProviderKeys: []string{"p1"}})
+	box.offer(Frame{Type: FrameTypeLeaseRevoked, Devices: []string{"fp-b"}, ProviderKeys: []string{"p2", "p1"}})
+
+	require.Equal(t, Frame{Type: FrameTypeLeaseRevoked, Devices: []string{"fp-a", "fp-b"}, ProviderKeys: []string{"p1", "p2"}},
+		receiveFrame(t, box.signals(), "两条吊销没有合成并集"))
+
+	box.offer(Frame{Type: FrameTypeLeaseRevoked, Devices: []string{"fp-a"}, ProviderKeys: []string{"p1"}})
+	box.offer(Frame{Type: FrameTypeLeaseRevoked, Devices: []string{"fp-b"}})
+	box.offer(Frame{Type: FrameTypeLeaseRevoked, ProviderKeys: []string{"p3"}})
+
+	require.Equal(t, Frame{Type: FrameTypeLeaseRevoked},
+		receiveFrame(t, box.signals(), "「空 = 全部」没有在并集里吸收别的作用域"))
+	select {
+	case frame := <-box.signals():
+		t.Fatalf("合并之后信箱里不该再有别的信号：%+v", frame)
+	case <-time.After(50 * time.Millisecond):
+	}
+}

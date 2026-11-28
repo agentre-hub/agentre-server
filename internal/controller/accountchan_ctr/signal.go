@@ -56,6 +56,10 @@ func encodeSignals(
 			logger.Ctx(ctx).Warn("encode account signal", zap.Error(err), zap.String("type", signal.Type))
 			continue
 		}
+		if payload == nil {
+			// 这一副本有意不发的种类（见 encodeNotification）。
+			continue
+		}
 		select {
 		case frames <- payload:
 		case <-ctx.Done():

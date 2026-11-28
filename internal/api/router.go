@@ -484,6 +484,10 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		syncCtr.PutAvatar,
 		syncCtr.GetAvatar,
 		engineCtr.Snapshot,
+		// 供应商租约（规格 2026-11-25「凭据 › agentred：按需租用」）：key 明文的出口，只给
+		// agentred。cli 设备与个人 token 在这一组上 403，浏览器会话进不来（只认 Bearer）；
+		// 桌面端与 web 设备由租约服务按库内设备类型拒。
+		engineCtr.Lease,
 	)
 	// 设备情况上报：设备用自己的 access token 报自己（哪台设备由凭据决定）。cli 设备与
 	// 个人 token 在路由组上 403（先于请求体绑定）——它们不跑会话，没有「这台设备上的
