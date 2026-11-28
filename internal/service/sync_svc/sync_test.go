@@ -94,6 +94,9 @@ type syncMocks struct {
 	localPath *mock_sync_repo.MockSyncLocalPathRepo
 	device    *mock_device_repo.MockDeviceRepo
 	sql       sqlmock.Sqlmock
+	// deviceKinds 改写某台设备的 kind（缺席 = 桌面端）；missingDevices 里的设备号查不到行。
+	deviceKinds    map[int64]string
+	missingDevices map[int64]bool
 }
 
 func setupSyncTest(t *testing.T) (context.Context, *syncMocks, *syncSvc) {
@@ -107,6 +110,9 @@ func setupSyncTest(t *testing.T) (context.Context, *syncMocks, *syncSvc) {
 		avatar:    mock_sync_repo.NewMockSyncAvatarRepo(ctrl),
 		localPath: mock_sync_repo.NewMockSyncLocalPathRepo(ctrl),
 		device:    mock_device_repo.NewMockDeviceRepo(ctrl),
+
+		deviceKinds:    map[int64]string{},
+		missingDevices: map[int64]bool{},
 	}
 	device_repo.RegisterDevice(m.device)
 	// 每一次 Push 都要把上行这台机器的**指纹**记进 origin_fingerprint（决策 14），
@@ -114,8 +120,15 @@ func setupSyncTest(t *testing.T) (context.Context, *syncMocks, *syncSvc) {
 	// 路径上的常量，不是任何一条用例的判据。
 	m.device.EXPECT().Find(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, id int64) (*device_entity.Device, error) {
+			if m.missingDevices[id] {
+				return nil, nil
+			}
+			kind, ok := m.deviceKinds[id]
+			if !ok {
+				kind = device_entity.KindDesktop
+			}
 			return &device_entity.Device{
-				ID: id, UserID: testUserID, Fingerprint: fmt.Sprintf("fp-%d", id),
+				ID: id, UserID: testUserID, Kind: kind, Fingerprint: fmt.Sprintf("fp-%d", id),
 			}, nil
 		}).AnyTimes()
 	sync_repo.RegisterSyncObject(m.object)

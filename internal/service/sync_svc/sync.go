@@ -2,7 +2,9 @@
 package sync_svc
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
 
+	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/hashutil"
@@ -238,14 +241,13 @@ func rejectReason(ctx context.Context, item PushItem) string {
 	if !syncwire.KindValid(item.Kind) || item.SyncID == "" {
 		return PushRejectReasonKind
 	}
-	// 路径记录的账号内自然键是（项目同步标识, 指纹）；没有项目同步标识就没有自然键，
-	// R4b 的合并也就无从谈起。
+	// 带自然键的 kind（路径记录的（项目同步标识, 指纹）等，见 hasNaturalKeyColumns）
+	// 缺了键列就没有自然键，R4b 的合并也就无从谈起。
 	//
 	// 墓碑不在此列：mergeLocationNaturalKey 对已删除的对象直接返回，删除本来就不参与
 	// 自然键合并；而桌面端的 buildPushItem 删除分支刻意不读本地行（行可能已经软删），
 	// 因此路径记录的墓碑上行本来就不带 project_sync_id。
-	if (item.Kind == sync_entity.KindProjectLocation || item.Kind == sync_entity.KindAgentBackendCLI) &&
-		(item.ScopeSyncID == "" || item.AgentredFingerprint == "") && item.DeletedAt == 0 {
+	if item.DeletedAt == 0 && !hasNaturalKeyColumns(item.Kind, item.ScopeSyncID, item.AgentredFingerprint) {
 		return PushRejectReasonKind
 	}
 	if err := syncwire.GuardPayload(item.Kind, item.Payload); err != nil {
@@ -309,8 +311,32 @@ type viewRow struct {
 }
 
 // hasNaturalKey 报告这个 kind 是否受 R4b 的账号内自然键约束。
+//
+// 名单与 sync_objects.live_natural_key 生成列里的 kind 名单逐字一致（迁移
+// 202611280101 改过它）：两边漏一个，要么撞键不合并、直接让整批 INSERT 撞唯一键，
+// 要么合并了库里却不拦。
 func hasNaturalKey(kind string) bool {
-	return kind == sync_entity.KindProjectLocation || kind == sync_entity.KindAgentBackendCLI
+	switch kind {
+	case sync_entity.KindProjectLocation, sync_entity.KindAgentBackendCLI,
+		syncwire.KindDevicePref, syncwire.KindDeviceCLIPath:
+		return true
+	}
+	return false
+}
+
+// hasNaturalKeyColumns 报告一条存活上行的自然键列是否齐全；不受自然键约束的 kind 恒为真。
+//
+//   - project_location（项目, 设备）、agent_backend_cli（后端, 设备）、
+//     device_cli_path（运行时类型, 设备）：ScopeSyncID 与 AgentredFingerprint 都要有；
+//   - device_pref 的自然键只有设备指纹，ScopeSyncID 恒空。
+func hasNaturalKeyColumns(kind, scopeSyncID, fingerprint string) bool {
+	switch kind {
+	case syncwire.KindDevicePref:
+		return fingerprint != ""
+	case sync_entity.KindProjectLocation, sync_entity.KindAgentBackendCLI, syncwire.KindDeviceCLIPath:
+		return scopeSyncID != "" && fingerprint != ""
+	}
+	return true
 }
 
 func naturalKeyOf(obj *sync_entity.SyncObject) sync_repo.NaturalKey {
@@ -587,13 +613,28 @@ func (s *syncSvc) Pull(ctx context.Context, in PullInput) (*PullOutput, error) {
 		return nil, err
 	}
 	out := &PullOutput{Items: make([]PullItem, 0, len(rows)), NextCursor: in.Cursor}
+	// 设备 kind 只在这一页真有 llm_provider 行时才查（大多数增量页没有）。
+	var receivesKeys *bool
 	for _, row := range rows {
+		payload := []byte(row.Payload)
+		if row.Kind == sync_entity.KindLLMProvider {
+			if receivesKeys == nil {
+				ok, err := s.deviceReceivesKeys(ctx, in.DeviceID)
+				if err != nil {
+					return nil, err
+				}
+				receivesKeys = &ok
+			}
+			if !*receivesKeys {
+				payload = withoutAPIKeys(ctx, row.SyncID, payload)
+			}
+		}
 		out.Items = append(out.Items, PullItem{
 			Kind:                row.Kind,
 			SyncID:              row.SyncID,
 			ScopeSyncID:         row.ScopeSyncID,
 			AgentredFingerprint: row.AgentredFingerprint,
-			Payload:             []byte(row.Payload),
+			Payload:             payload,
 			Version:             row.Version,
 			UpdatedAt:           row.SyncUpdatedAt,
 			OriginFingerprint:   row.OriginFingerprint,
@@ -634,6 +675,85 @@ func (s *syncSvc) Pull(ctx context.Context, in PullInput) (*PullOutput, error) {
 		}
 	}
 	return out, nil
+}
+
+// deviceReceivesKeys 判这台设备拉取时能不能拿到供应商 key：账号同步只把 key 交给账号下
+// 的**桌面端**（规格 2026-11-25「凭据 › server」）。agentred 经租约按需拿 key，web / cli
+// 设备与查不到行的设备一律拿不到——判据缺席时按拿不到处置。
+func (s *syncSvc) deviceReceivesKeys(ctx context.Context, deviceID int64) (bool, error) {
+	if deviceID == 0 {
+		return false, nil
+	}
+	row, err := device_repo.Device().Find(ctx, deviceID)
+	if err != nil {
+		return false, err
+	}
+	return row != nil && row.Kind == device_entity.KindDesktop, nil
+}
+
+// withoutAPIKeys 去掉载荷里每一层的 api_key（键名按守卫同一套归一化比较，apiKey /
+// api-key 一并去掉），其余键原样。墓碑也要过：server 侧落的墓碑保留着最后一版正文。
+//
+// 解不开的载荷不原样放行——那等于把 key 交出去——而是换成空对象并记一条告警（载荷
+// 内容不进日志）。落库前每一条都过了 GuardPayload，正常走不到这一支。
+func withoutAPIKeys(ctx context.Context, syncID string, payload []byte) []byte {
+	if len(bytes.TrimSpace(payload)) == 0 {
+		return payload
+	}
+	dec := json.NewDecoder(bytes.NewReader(payload))
+	dec.UseNumber()
+	var root any
+	if err := dec.Decode(&root); err != nil {
+		logger.Ctx(ctx).Warn("sync_svc.withoutAPIKeys: undecodable llm_provider payload withheld",
+			zap.String("syncId", syncID), zap.Error(err))
+		return []byte("{}")
+	}
+	if !stripAPIKeys(root) {
+		return payload
+	}
+	out, err := json.Marshal(root)
+	if err != nil {
+		logger.Ctx(ctx).Warn("sync_svc.withoutAPIKeys: re-encode failed, payload withheld",
+			zap.String("syncId", syncID), zap.Error(err))
+		return []byte("{}")
+	}
+	return out
+}
+
+// stripAPIKeys 就地删掉 node 里每一层的 api_key，报告删没删过。
+func stripAPIKeys(node any) bool {
+	stripped := false
+	switch t := node.(type) {
+	case map[string]any:
+		for key, value := range t {
+			if isAPIKeyName(key) {
+				delete(t, key)
+				stripped = true
+				continue
+			}
+			if stripAPIKeys(value) {
+				stripped = true
+			}
+		}
+	case []any:
+		for _, value := range t {
+			if stripAPIKeys(value) {
+				stripped = true
+			}
+		}
+	}
+	return stripped
+}
+
+// isAPIKeyName 与 syncwire.GuardPayload 的键名归一化同一口径：忽略大小写与 _ - 空格。
+func isAPIKeyName(key string) bool {
+	norm := strings.Map(func(r rune) rune {
+		if r == '_' || r == '-' || r == ' ' {
+			return -1
+		}
+		return r
+	}, strings.ToLower(key))
+	return norm == "apikey"
 }
 
 // ReportLocalPaths 收下上报组的整份快照。它按设备分命名空间，与同步组无关：
@@ -693,16 +813,22 @@ func (s *syncSvc) PurgeDeviceLocalPaths(ctx context.Context, deviceID int64) err
 	return sync_repo.SyncLocalPath().DeleteByDevice(ctx, deviceID)
 }
 
-// deviceScopedKinds 是「这台机器不在了就没有意义」的两类账号级对象：它的 CLI
-// 覆盖，以及它上面的项目路径。两者的 agentred_fingerprint 都是那台 daemon 的指纹，
-// 因此一条 WHERE 就能圈出来。
+// deviceScopedKinds 是「这台机器不在了就没有意义」的账号级对象：它的 CLI 覆盖（按后端
+// 的旧形态与按运行时类型的新形态），以及它上面的项目路径。它们的 agentred_fingerprint
+// 都是那台机器的指纹，因此一条 WHERE 就能圈出来。
 //
 // 其余对象一律不在此列：项目 / 部门 / Agent / llm_provider / 成员关系描述的是账号
 // 本身，一台机器离开账号不该让它们消失。**backend 身份与执行目标同样不在此列**，
 // 尽管一个 backend 现在明确带着它的运行设备（agentred_fingerprint）：后端是一份可以
 // 改指到另一台机器的配置，机器撤销之后它在控制台里如实标成「设备已撤销」等着用户
 // 改指（规格 2026-08-21「同步与身份」决策 8），替用户删掉才是丢东西。
-var deviceScopedKinds = []string{sync_entity.KindProjectLocation, sync_entity.KindAgentBackendCLI}
+//
+// device_cli_path 是按（运行时类型, 设备）存的 CLI 覆盖，与 agent_backend_cli 同理随设备走。
+// device_pref（设备的标签与顺序位次）不在此列：它是用户对这台设备的账号级偏好，
+// 设备重新配对回来时仍该认得它。
+var deviceScopedKinds = []string{
+	sync_entity.KindProjectLocation, sync_entity.KindAgentBackendCLI, syncwire.KindDeviceCLIPath,
+}
 
 // PurgeDeviceSyncObjects 把只属于某台机器的账号级同步对象落墓碑：控制台「解除授权」
 // 与机器上 `agentred logout` 共用这一条路径（两者都经 device_svc.Revoke 到这里）。
