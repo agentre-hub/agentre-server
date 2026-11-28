@@ -37,6 +37,8 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/user_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/session"
+	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo/mock_device_facts_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo/mock_device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_token_repo"
@@ -689,13 +691,18 @@ func TestRelayDaemonClosesWhenDeviceRevokedOnAnotherInstance(t *testing.T) {
 	tokens.EXPECT().RevokeChain(gomock.Any(), int64(10), gomock.Any()).Return(nil)
 	devices.EXPECT().Revoke(gomock.Any(), int64(10), gomock.Any()).DoAndReturn(
 		func(context.Context, int64, int64) error { revoked.Store(true); return nil })
+	// 撤销顺带删掉这台设备的情况上报。
+	facts := mock_device_facts_repo.NewMockDeviceFactsRepo(controller)
+	facts.EXPECT().DeleteByDevice(gomock.Any(), int64(10)).Return(nil)
 	device_repo.RegisterDevice(devices)
 	device_token_repo.RegisterDeviceToken(tokens)
+	device_facts_repo.RegisterDeviceFacts(facts)
 	device_svc.SetDefault(device_svc.New(device_svc.Config{AccessTTL: time.Hour}))
 	t.Cleanup(func() {
 		device_svc.SetDefault(nil)
 		device_repo.RegisterDevice(nil)
 		device_token_repo.RegisterDeviceToken(nil)
+		device_facts_repo.RegisterDeviceFacts(nil)
 	})
 
 	serverA := newRelayServer(t, newForwardingRelayStub())

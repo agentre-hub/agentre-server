@@ -90,9 +90,12 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/bootstrap"
 	"github.com/agentre-hub/agentre-server/internal/middleware/bearertest"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
+	"github.com/agentre-hub/agentre-server/internal/model/entity/device_facts_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/session"
+	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo/mock_device_facts_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo/mock_device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
@@ -142,6 +145,7 @@ type syncMocks struct {
 	avatar    *mock_sync_repo.MockSyncAvatarRepo
 	localPath *mock_sync_repo.MockSyncLocalPathRepo
 	device    *mock_device_repo.MockDeviceRepo
+	facts     *mock_device_facts_repo.MockDeviceFactsRepo
 }
 
 // authKind 决定这次请求带哪一份 Authorization。token 本身不进样本。
@@ -534,8 +538,67 @@ func goldenExchanges() []exchange {
 			wantStatus: http.StatusOK,
 			wantCode:   0,
 		},
+
+		// 设备情况上报（syncwire.PathDeviceFacts）：请求体就是一份 DeviceFactsReport，
+		// 哪台设备由凭据决定；应答是一个空 data 的成功信封。桌面端与 agentred 的上传器
+		// 只读 code。
+		{
+			name:   "device-facts-report-accepted",
+			method: http.MethodPost,
+			path:   syncwire.PathDeviceFacts,
+			body:   goldenFactsReport,
+			arrange: func(m *syncMocks) {
+				m.facts.EXPECT().Upsert(gomock.Any(), gomock.Any()).Return(nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+
+		// 读账号下全部设备的最后一次上报（syncwire.PathDeviceFactsList）：上报过的设备带
+		// reported_at（server 收到的时刻）与整份 report；没上报过的那台 reported=false、
+		// 没有 reported_at 键、report 是 null；cli 设备不在列。
+		{
+			name:   "device-facts-list-device",
+			method: http.MethodGet,
+			path:   syncwire.PathDeviceFactsList,
+			arrange: func(m *syncMocks) {
+				m.device.EXPECT().ListByUser(gomock.Any(), goldenUserID).Return([]*device_entity.Device{
+					{ID: goldenDeviceID, UserID: goldenUserID, Kind: device_entity.KindDesktop, Fingerprint: goldenFingerprint, Name: "mac", Status: consts.ACTIVE},
+					{ID: 3, UserID: goldenUserID, Kind: device_entity.KindAgentred, Fingerprint: agentFingerpr, Name: "nuc", Status: consts.ACTIVE},
+					{ID: 4, UserID: goldenUserID, Kind: device_entity.KindCLI, Fingerprint: "fp-cli-01", Status: consts.ACTIVE},
+				}, nil)
+				m.facts.EXPECT().ListByUser(gomock.Any(), goldenUserID).Return([]*device_facts_entity.DeviceFacts{
+					{UserID: goldenUserID, DeviceID: goldenDeviceID, Report: goldenFactsReport, ReportedAt: goldenFactsReportedAt},
+				}, nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+
+		// 读一台设备的最后一次上报（syncwire.PathDeviceFactsOf）：还没上报过。
+		{
+			name:   "device-facts-of-not-reported",
+			method: http.MethodGet,
+			path:   syncwire.PathDeviceFactsOf(3),
+			arrange: func(m *syncMocks) {
+				m.device.EXPECT().Find(gomock.Any(), int64(3)).Return(&device_entity.Device{
+					ID: 3, UserID: goldenUserID, Kind: device_entity.KindAgentred, Fingerprint: agentFingerpr, Status: consts.ACTIVE,
+				}, nil)
+				m.facts.EXPECT().FindByDevice(gomock.Any(), int64(3)).Return(nil, nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
 	}
 }
+
+// goldenFactsReport 是录制用的一份设备情况：每一类事实各一项，原生登录态与上次连接
+// 各取一个闭合词表里的值。goldenFactsReportedAt 是 server 收到它的时刻（字面量，
+// 不来自时钟）。
+const (
+	goldenFactsReport     = `{"collected_at":1700000000000,"runtimes":[{"runtime":"claudecode","found":true,"version":"2.1.3","path":"/usr/local/bin/claude","below_minimum":false,"native_login":"loggedIn"},{"runtime":"piagent","found":false,"below_minimum":false}],"acp_engines":[{"engine_sync_id":"profile-1","resolvable":true}],"service_engines":[{"engine_sync_id":"profile-3","runtime":"hermes","credential_present":true,"last_connection":"succeeded","last_connection_at":1699999999000}],"skill_packs":[{"runtime":"claudecode","pack_ids":["superpowers@claude-plugins-official"]}],"local_paths":[{"project_sync_id":"` + projectSyncID + `","path":"/work/p1"}]}`
+	goldenFactsReportedAt = int64(1700000005000)
+)
 
 // firstSyncDevice 让 R6a 的窗口判定走「这台设备还没有同步状态」那条分支：首次登录的
 // 设备不算超窗口。与当前时刻无关，因此录制逐次可复现。
@@ -577,12 +640,14 @@ func record(t *testing.T, ex exchange) []byte {
 		avatar:    mock_sync_repo.NewMockSyncAvatarRepo(ctrl),
 		localPath: mock_sync_repo.NewMockSyncLocalPathRepo(ctrl),
 		device:    mock_device_repo.NewMockDeviceRepo(ctrl),
+		facts:     mock_device_facts_repo.NewMockDeviceFactsRepo(ctrl),
 	}
 	sync_repo.RegisterSyncObject(m.object)
 	sync_repo.RegisterSyncState(m.state)
 	sync_repo.RegisterSyncAvatar(m.avatar)
 	sync_repo.RegisterSyncLocalPath(m.localPath)
 	device_repo.RegisterDevice(m.device)
+	device_facts_repo.RegisterDeviceFacts(m.facts)
 	engine_svc.SetDefault(engine_svc.New())
 	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default(), 86400)))
 	// 快照端点要先确认「这台设备归调用方且还能用」，判定归 device_svc.OwnedDevice；

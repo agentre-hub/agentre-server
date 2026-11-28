@@ -335,6 +335,11 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		// web 控制台两屏的只读端点（决策 13）：账号级 Agent 清单、设备展开详情。
 		workspaceCtr.ListAgents,
 		workspaceCtr.DeviceDetail,
+		// 设备情况（规格 2026-11-25「设备情况上报」）：账号下各设备最后一次上报。桌面端
+		// 用设备 access token、控制台用浏览器会话读同一份；情况里有可执行文件与项目的本机
+		// 路径，所以与项目落脚点同理不进个人 token 那一组。
+		deviceCtr.ListFacts,
+		deviceCtr.FactsOf,
 		// 执行目标的派发顺序：把某个 Agent 的执行目标排成调用方要的次序，改的是
 		// 账号默认顺序（决策 14）。本组鉴权的是用户，写入范围因此完全由 JWT / 会话
 		// 里的账号圈定，请求体里没有任何身份字段。
@@ -479,6 +484,13 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		syncCtr.PutAvatar,
 		syncCtr.GetAvatar,
 		engineCtr.Snapshot,
+	)
+	// 设备情况上报：设备用自己的 access token 报自己（哪台设备由凭据决定）。cli 设备与
+	// 个人 token 在路由组上 403（先于请求体绑定）——它们不跑会话，没有「这台设备上的
+	// 情况」；请求体上限挡在绑定之前，超限答 413。
+	g.Group("/", middleware.AccountBearerAuth(accountBearer), middleware.DenyCLIAndTokens(),
+		device_ctr.FactsReportBodyLimit()).Bind(
+		deviceCtr.ReportFacts,
 	)
 	// 桌面代签 agrctl 子设备：只认设备 access token，cli 设备与个人 token 在路由组上 403
 	// （先于请求体绑定）；agentred 等其余设备由服务层按库内 kind 拒。

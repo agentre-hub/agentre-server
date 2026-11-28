@@ -1,0 +1,80 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/v1/devices/facts"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "devices": [
+          {
+            "device_id": 2,
+            "fingerprint": "fp-desktop-01",
+            "name": "mac",
+            "kind": "desktop",
+            "reported": true,
+            "reported_at": 1700000005000,
+            "report": {
+              "collected_at": 1700000000000,
+              "runtimes": [
+                {
+                  "runtime": "claudecode",
+                  "found": true,
+                  "version": "2.1.3",
+                  "path": "/usr/local/bin/claude",
+                  "below_minimum": false,
+                  "native_login": "loggedIn"
+                },
+                {
+                  "runtime": "piagent",
+                  "found": false,
+                  "below_minimum": false
+                }
+              ],
+              "acp_engines": [
+                {
+                  "engine_sync_id": "profile-1",
+                  "resolvable": true
+                }
+              ],
+              "service_engines": [
+                {
+                  "engine_sync_id": "profile-3",
+                  "runtime": "hermes",
+                  "credential_present": true,
+                  "last_connection": "succeeded",
+                  "last_connection_at": 1699999999000
+                }
+              ],
+              "skill_packs": [
+                {
+                  "runtime": "claudecode",
+                  "pack_ids": [
+                    "superpowers@claude-plugins-official"
+                  ]
+                }
+              ],
+              "local_paths": [
+                {
+                  "project_sync_id": "01JZ7W2A8KZ4R5T6Y7U8I9O0P1",
+                  "path": "/work/p1"
+                }
+              ]
+            }
+          },
+          {
+            "device_id": 3,
+            "fingerprint": "fp-agentred-01",
+            "name": "nuc",
+            "kind": "agentred",
+            "reported": false,
+            "report": null
+          }
+        ]
+      }
+    }
+  }
+}

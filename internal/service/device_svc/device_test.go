@@ -26,6 +26,8 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_token_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/hashutil"
+	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo/mock_device_facts_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_flow_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_flow_repo/mock_device_flow_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
@@ -53,6 +55,10 @@ func setupDeviceTest(t *testing.T) (
 	device_repo.RegisterDevice(mD)
 	device_token_repo.RegisterDeviceToken(mT)
 	device_flow_repo.RegisterDeviceFlow(mF)
+	// 撤销会顺带删掉设备情况上报；这里给一份放任的替身，只有专测它的用例才换成严格的。
+	mFacts := mock_device_facts_repo.NewMockDeviceFactsRepo(ctrl)
+	mFacts.EXPECT().DeleteByDevice(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+	device_facts_repo.RegisterDeviceFacts(mFacts)
 
 	cfg := Config{
 		FlowTTL: 10 * time.Minute, PollInterval: 5 * time.Second,

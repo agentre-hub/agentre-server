@@ -24,6 +24,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/dberr"
 	"github.com/agentre-hub/agentre-server/internal/pkg/hashutil"
 	"github.com/agentre-hub/agentre-server/internal/pkg/usercode"
+	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_flow_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_token_repo"
@@ -601,6 +602,12 @@ func (s *deviceSvc) Revoke(ctx context.Context, deviceID int64) error {
 	// 工作区多端同步 R18：该设备上报的本机路径清单跟着一并消失。
 	if err := deviceDataPurger.PurgeDeviceLocalPaths(ctx, deviceID); err != nil {
 		logger.Ctx(ctx).Warn("device_svc.Revoke: purge reported local paths failed",
+			zap.Int64("deviceId", deviceID), zap.Error(err))
+	}
+	// 设备情况上报（规格 2026-11-25）同样按 device_id 归属：同一指纹重新配对会复用同一行
+	// devices，留着旧上报就会让刚回来的机器顶着撤销前的情况出现。
+	if err := device_facts_repo.DeviceFacts().DeleteByDevice(ctx, deviceID); err != nil {
+		logger.Ctx(ctx).Warn("device_svc.Revoke: delete device facts failed",
 			zap.Int64("deviceId", deviceID), zap.Error(err))
 	}
 	s.purgeDeviceScopedData(ctx, deviceID)
