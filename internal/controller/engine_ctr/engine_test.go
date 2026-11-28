@@ -80,21 +80,18 @@ func (s *stubEngineSvc) DeleteBackend(context.Context, int64, string) error { re
 func (s *stubEngineSvc) ListCLIOverlays(context.Context, int64) ([]engine_svc.CLIOverlayView, error) {
 	return []engine_svc.CLIOverlayView{}, nil
 }
-func (s *stubEngineSvc) Snapshot(_ context.Context, _ int64, fingerprint string) (*engine_svc.SnapshotView, error) {
+func (s *stubEngineSvc) Snapshot(_ context.Context, _ int64, fingerprint string) (*syncwire.EngineSnapshot, error) {
 	if fingerprint != "fp-1" {
 		return nil, assert.AnError
 	}
-	return &engine_svc.SnapshotView{
-		Providers:   []engine_svc.ProviderSnapshot{{ProviderKey: "anthropic-main", APIKey: "sk-secret", Models: []engine_svc.Model{}}},
-		CLIOverlays: []engine_svc.CLIOverlaySnapshot{{BackendSyncID: "backend-1", CLIPath: "/usr/local/bin/claude"}},
-		Backends: []engine_svc.BackendSnapshot{{
-			BackendSyncID: "b-acp", ProviderKey: "anthropic-main", ModelKey: "m-sonnet",
-			ReasoningEffort: "low", EnvJSON: `{"FOO":"bar"}`,
-			Config: syncwire.AgentBackendConfig{
-				ACPCommand: "/opt/acp/agent",
-				ACPArgs:    []string{"serve", "--stdio"},
-			},
-		}},
+	return &syncwire.EngineSnapshot{
+		Providers: []syncwire.SnapshotProvider{{ProviderKey: "anthropic-main", Name: "Anthropic", Models: []syncwire.LLMProviderModel{},
+			Reach: &syncwire.LLMProviderReach{Mode: "devices", Devices: []string{"fp-1"}}}},
+		EngineProfiles: []syncwire.SnapshotEngineProfile{{SyncID: "ep-acp", EngineProfilePayload: syncwire.EngineProfilePayload{
+			Type: "acp", Name: "ACP", ProviderKey: "anthropic-main", ModelKey: "m-sonnet", ReasoningEffort: "low", EnvJSON: `{"FOO":"bar"}`,
+			Config: syncwire.AgentBackendConfig{ACPCommand: "/opt/acp/agent", ACPArgs: []string{"serve", "--stdio"}}, AccountDefault: true,
+		}}},
+		CLIPaths: []syncwire.SnapshotCLIPath{{Runtime: "claudecode", CLIPath: "/usr/local/bin/claude"}},
 	}, nil
 }
 
@@ -167,45 +164,47 @@ func TestBrowserBackendCreate_CarriesDeviceFingerprintThroughToServiceAndRespons
 	assert.Contains(t, string(envelope.Data), `"device_fingerprint":"sha256:aaaa"`)
 }
 
-func TestDeviceSnapshot_ContainsCredentialAndOnlyCallersOverlay(t *testing.T) {
-	stub := &stubEngineSvc{}
-	server := newEngineServer(t, stub)
-	ctrl := gomock.NewController(t)
-	devices := mock_device_repo.NewMockDeviceRepo(ctrl)
-	device_repo.RegisterDevice(devices)
-	devices.EXPECT().Find(gomock.Any(), int64(2)).Return(&device_entity.Device{ID: 2, UserID: 7, Fingerprint: "fp-1", Status: consts.ACTIVE}, nil)
-	token := bearertest.Issue(device_svc.Principal{AccountID: 7, DeviceID: 2, Kind: device_entity.KindAgentred})
-	req, err := http.NewRequest(http.MethodGet, server.URL+"/v1/engine/snapshot", nil)
-	require.NoError(t, err)
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := http.DefaultClient.Do(req)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = resp.Body.Close() })
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	var envelope struct {
-		Data json.RawMessage `json:"data"`
+// 引擎快照的响应体就是共享契约 syncwire.EngineSnapshot（经 cago 信封）：agentred 与桌面端
+// 都按这个类型解。供应商只有元数据与「谁能连到」，引擎配置整份带 config（含 ACP 启动身份），
+// CLI 路径按运行时——不论哪种设备来拉，都没有 api_key 这个键。
+func TestDeviceSnapshot_IsTheSharedContractWithoutAnyKeyForEveryDeviceKind(t *testing.T) {
+	for _, kind := range []string{device_entity.KindAgentred, device_entity.KindDesktop} {
+		t.Run(kind, func(t *testing.T) {
+			stub := &stubEngineSvc{}
+			server := newEngineServer(t, stub)
+			ctrl := gomock.NewController(t)
+			devices := mock_device_repo.NewMockDeviceRepo(ctrl)
+			device_repo.RegisterDevice(devices)
+			devices.EXPECT().Find(gomock.Any(), int64(2)).Return(&device_entity.Device{ID: 2, UserID: 7, Fingerprint: "fp-1", Kind: kind, Status: consts.ACTIVE}, nil)
+			token := bearertest.Issue(device_svc.Principal{AccountID: 7, DeviceID: 2, Kind: kind})
+			req, err := http.NewRequest(http.MethodGet, server.URL+syncwire.PathEngineSnapshot, nil)
+			require.NoError(t, err)
+			req.Header.Set("Authorization", "Bearer "+token)
+			resp, err := http.DefaultClient.Do(req)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = resp.Body.Close() })
+			assert.Equal(t, http.StatusOK, resp.StatusCode)
+			var envelope struct {
+				Data json.RawMessage `json:"data"`
+			}
+			require.NoError(t, json.NewDecoder(resp.Body).Decode(&envelope))
+			assert.NotContains(t, string(envelope.Data), "api_key")
+
+			var snap syncwire.EngineSnapshot
+			require.NoError(t, json.Unmarshal(envelope.Data, &snap))
+			require.Len(t, snap.Providers, 1)
+			assert.Equal(t, &syncwire.LLMProviderReach{Mode: "devices", Devices: []string{"fp-1"}}, snap.Providers[0].Reach)
+			require.Len(t, snap.EngineProfiles, 1)
+			assert.Equal(t, "ep-acp", snap.EngineProfiles[0].SyncID)
+			assert.Equal(t, "/opt/acp/agent", snap.EngineProfiles[0].Config.ACPCommand)
+			assert.Equal(t, "m-sonnet", snap.EngineProfiles[0].ModelKey)
+			assert.True(t, snap.EngineProfiles[0].AccountDefault)
+			assert.Equal(t, []syncwire.SnapshotCLIPath{{Runtime: "claudecode", CLIPath: "/usr/local/bin/claude"}}, snap.CLIPaths)
+		})
 	}
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&envelope))
-	assert.Contains(t, string(envelope.Data), "sk-secret")
-	assert.Contains(t, string(envelope.Data), "/usr/local/bin/claude")
-	// 后端 config 快照走同一个带鉴权的设备 JWT；按 sync_id 寻址、整份嵌套 config。
-	assert.Contains(t, string(envelope.Data), `"backend_sync_id":"b-acp"`)
-	assert.Contains(t, string(envelope.Data), `"acpCommand":"/opt/acp/agent"`)
-	assert.Contains(t, string(envelope.Data), `"acpArgs":["serve","--stdio"]`)
-	// 后端绑定的供应商 / 固定模型 / 思考力度 / 透传环境变量随同一条后端下行：账号侧派发
-	// （控制台、agrctl）只带 {type, sync_id}，设备只能从这里知道这一轮跟随后端时跑什么。
-	var data struct {
-		Backends []map[string]any `json:"backends"`
-	}
-	require.NoError(t, json.Unmarshal(envelope.Data, &data))
-	require.Len(t, data.Backends, 1)
-	assert.Equal(t, "anthropic-main", data.Backends[0]["provider_key"])
-	assert.Equal(t, "m-sonnet", data.Backends[0]["model_key"])
-	assert.Equal(t, "low", data.Backends[0]["reasoning_effort"])
-	assert.Equal(t, `{"FOO":"bar"}`, data.Backends[0]["env_json"])
 }
 
-// 已撤销的设备不该再拉得到引擎快照——快照里带着明文 API key。这条判定曾在
+// 已撤销的设备不该再拉得到引擎快照——快照里带着 ACP 启动身份与本机路径。这条判定曾在
 // engine_ctr 漏掉：它只判「设备归不归你」，不判「设备还能不能用」，而
 // relay_svc 与 workspace_svc 的同一条判定都判了（device_entity.UsableBy）。
 func TestDeviceSnapshot_RevokedDeviceIsRejected(t *testing.T) {
@@ -228,7 +227,7 @@ func TestDeviceSnapshot_RevokedDeviceIsRejected(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
-	assert.NotContains(t, string(body), "sk-secret", "撤销的设备不能拿到明文凭据")
+	assert.NotContains(t, string(body), "ep-acp", "撤销的设备拿不到引擎配置")
 }
 
 // env 表整表往返：请求体里的 env_json 原样落进 BackendWriteInput.EnvJSON，

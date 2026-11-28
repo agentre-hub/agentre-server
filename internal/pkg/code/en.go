@@ -86,4 +86,7 @@ var en = map[int]string{
 	EngineOpenClawReasoningEffortNotAllowed: "an OpenClaw backend does not take a reasoning effort",
 	EngineOpenClawCLISettingsNotAllowed:     "an OpenClaw backend does not use sandbox, approval, permission mode, default model or model route settings",
 	EngineOpenClawForeignConfigNotAllowed:   "an OpenClaw backend cannot carry Hermes or ACP settings",
+
+	EngineProfileNotFound:                  "engine profile not found",
+	EngineProfileAccountDefaultUndeletable: "the account default engine profile cannot be deleted; set another profile as the default first",
 }

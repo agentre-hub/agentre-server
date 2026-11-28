@@ -183,36 +183,14 @@ func (e *Engine) ListCLIOverlays(c *gin.Context, _ *api.ListCLIOverlaysRequest) 
 	}
 	return &api.ListCLIOverlaysResponse{Overlays: out}, nil
 }
+
+// Snapshot 先确认「这台设备归调用方且还能用」，再交出这台设备的引擎快照（共享契约
+// syncwire.EngineSnapshot，不含 key）。
 func (e *Engine) Snapshot(c *gin.Context, _ *api.SnapshotRequest) (*api.SnapshotResponse, error) {
 	ctx := c.Request.Context()
 	d, err := device_svc.Default().OwnedDevice(ctx, ginctx.UserID(c), ginctx.DeviceID(c))
 	if err != nil {
 		return nil, err
 	}
-	snap, err := engine_svc.Default().Snapshot(ctx, ginctx.UserID(c), d.Fingerprint)
-	if err != nil {
-		return nil, err
-	}
-	out := &api.SnapshotResponse{
-		Providers:   make([]api.SnapshotProvider, 0, len(snap.Providers)),
-		CLIOverlays: make([]api.SnapshotCLIOverlay, 0, len(snap.CLIOverlays)),
-		Backends:    make([]api.SnapshotBackend, 0, len(snap.Backends)),
-	}
-	for _, p := range snap.Providers {
-		models := make([]api.Model, len(p.Models))
-		for i, m := range p.Models {
-			models[i] = api.Model{ModelKey: m.ModelKey, ModelID: m.ModelID, Name: m.Name, Enabled: m.Enabled, ContextWindow: m.ContextWindow, MaxOutput: m.MaxOutput}
-		}
-		out.Providers = append(out.Providers, api.SnapshotProvider{ProviderKey: p.ProviderKey, Name: p.Name, Type: p.Type, BaseURL: p.BaseURL, APIKey: p.APIKey, DefaultModelKey: p.DefaultModelKey, Models: models})
-	}
-	for _, o := range snap.CLIOverlays {
-		out.CLIOverlays = append(out.CLIOverlays, api.SnapshotCLIOverlay{BackendSyncID: o.BackendSyncID, CLIPath: o.CLIPath})
-	}
-	for _, b := range snap.Backends {
-		out.Backends = append(out.Backends, api.SnapshotBackend{
-			BackendSyncID: b.BackendSyncID, ProviderKey: b.ProviderKey, ModelKey: b.ModelKey,
-			ReasoningEffort: b.ReasoningEffort, EnvJSON: b.EnvJSON, Config: b.Config,
-		})
-	}
-	return out, nil
+	return engine_svc.Default().Snapshot(ctx, ginctx.UserID(c), d.Fingerprint)
 }

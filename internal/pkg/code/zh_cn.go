@@ -94,4 +94,7 @@ var zhCN = map[int]string{
 	EngineOpenClawReasoningEffortNotAllowed: "OpenClaw 后端不支持设置推理强度",
 	EngineOpenClawCLISettingsNotAllowed:     "OpenClaw 后端不使用沙箱、审批、权限模式、默认模型或模型路由设置",
 	EngineOpenClawForeignConfigNotAllowed:   "OpenClaw 后端不能带 Hermes 或 ACP 的配置",
+
+	EngineProfileNotFound:                  "引擎配置不存在",
+	EngineProfileAccountDefaultUndeletable: "账号默认的引擎配置不能删除，请先把别的配置设为默认",
 }

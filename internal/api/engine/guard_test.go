@@ -2,6 +2,7 @@ package engine
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,12 +14,16 @@ type forbiddenBrowserDTO struct {
 }
 
 // 浏览器 DTO 在类型层没有承接 API Key 或设备绝对路径的字段。控制器即使误把存储
-// 载荷整体复制进来，也没有地方可以序列化出去；设备快照是唯一刻意的例外。
+// 载荷整体复制进来，也没有地方可以序列化出去。CLI 路径的刻意例外（CLIOverlay、
+// DeviceCLIPath）各有正向断言；key 连设备快照里都没有（见下面的快照守卫）。
 func TestBrowserResponses_CannotCarryCredentialsOrCLIPaths(t *testing.T) {
 	browser := []reflect.Type{
 		reflect.TypeOf(Provider{}),
 		reflect.TypeOf(Backend{}),
 		reflect.TypeOf(CLIByDevice{}),
+		reflect.TypeOf(EngineProfile{}),
+		reflect.TypeOf(profileFields{}),
+		reflect.TypeOf(EngineProfileRef{}),
 	}
 	for _, typ := range browser {
 		if browserDTOCarriesForbiddenField(typ) {
@@ -45,9 +50,10 @@ func browserDTOCarriesForbiddenField(typ reflect.Type) bool {
 
 // ACP 启动身份（acpCommand / acpArgs）是一段任意 argv，可能夹带凭据，因此与
 // api_key / cli_path 同级：浏览器 DTO 的类型层不能有装得下它的字段。唯一的下发
-// 通路是带鉴权的设备 JWT 快照（见 TestSnapshotBackend_DeliberatelyCarriesTheConfig）。
+// 通路是带鉴权的设备 JWT 快照（引擎配置的 config 经 SnapshotEngineProfile 下行，见 TestSnapshotResponse_IsTheSharedContractAndCanCarryNoCredentialForAnyDevice）。
 func TestBrowserBackendDTO_CannotCarryACPLaunchIdentity(t *testing.T) {
-	for _, typ := range []reflect.Type{reflect.TypeOf(Backend{}), reflect.TypeOf(backendFields{})} {
+	for _, typ := range []reflect.Type{reflect.TypeOf(Backend{}), reflect.TypeOf(backendFields{}),
+		reflect.TypeOf(EngineProfile{}), reflect.TypeOf(profileFields{}), reflect.TypeOf(CreateEngineProfileRequest{})} {
 		for i := 0; i < typ.NumField(); i++ {
 			name := strings.ToLower(typ.Field(i).Name + " " + typ.Field(i).Tag.Get("json"))
 			if strings.Contains(name, "acp") || strings.Contains(name, "command") || strings.Contains(name, "args") {
@@ -57,35 +63,67 @@ func TestBrowserBackendDTO_CannotCarryACPLaunchIdentity(t *testing.T) {
 	}
 }
 
-func TestSnapshotResponse_ExplicitlyCarriesTheDeviceOnlyFields(t *testing.T) {
-	provider, ok := reflect.TypeOf(SnapshotProvider{}).FieldByName("APIKey")
-	if !ok || provider.Tag.Get("json") != "api_key" {
-		t.Fatal("device snapshot must contain plaintext api_key for the authenticated device")
+// 引擎快照就是共享契约 syncwire.EngineSnapshot 本身（规格 2026-11-25「凭据 › agentred：
+// 按需租用」）：不在这一层再抄一份形状，agentred 那一侧按同一个类型解。
+//
+// 它对**任何**设备都不带 key——桌面端、agentred 拉到的是同一个类型，类型层就没有装得下
+// key 的字段：从 SnapshotResponse 出发能走到的每一个结构体字段都过一遍凭据探测器。key 只经
+// 租约（LeaseResponse）按需发放，那不是这个端点。
+func TestSnapshotResponse_IsTheSharedContractAndCanCarryNoCredentialForAnyDevice(t *testing.T) {
+	if reflect.TypeOf(SnapshotResponse{}) != reflect.TypeOf(syncwire.EngineSnapshot{}) {
+		t.Fatalf("device snapshot must be the shared syncwire.EngineSnapshot, got %s", reflect.TypeOf(SnapshotResponse{}))
 	}
-	overlay, ok := reflect.TypeOf(SnapshotCLIOverlay{}).FieldByName("CLIPath")
-	if !ok || overlay.Tag.Get("json") != "cli_path" {
-		t.Fatal("device snapshot must contain the authenticated device's CLI overlay")
+	for _, field := range reachableFields(reflect.TypeOf(SnapshotResponse{})) {
+		if namesCredential(field) {
+			t.Errorf("snapshot field %s can carry a credential", field)
+		}
+	}
+	nested := reachableFields(reflect.TypeOf(struct{ Leak []*forbiddenBrowserDTO }{}))
+	if !slices.ContainsFunc(nested, namesCredential) {
+		t.Error("the credential detector did not reject a deliberately nested api_key")
 	}
 }
 
-// 后端 config 快照是整个服务端唯一允许把 ACP 启动身份下行的地方，且只给持设备
-// JWT 的调用方、只给分给这台机器的后端。形状按 sync_id 寻址、正文是共享契约的
-// 整份 AgentBackendConfig —— 不在这里再抄一份键表。
-func TestSnapshotBackend_DeliberatelyCarriesTheConfig(t *testing.T) {
-	config, ok := reflect.TypeOf(SnapshotBackend{}).FieldByName("Config")
-	if !ok || config.Tag.Get("json") != "config" {
-		t.Fatal("device snapshot must carry the full backend config by sync id")
+// reachableFields 交回从 typ 出发（穿过指针、切片、内嵌）能走到的每个字段，记成
+// "Owner.Field json-tag"。
+func reachableFields(typ reflect.Type) []string {
+	var out []string
+	seen := map[reflect.Type]bool{}
+	var walk func(reflect.Type)
+	walk = func(typ reflect.Type) {
+		for typ.Kind() == reflect.Pointer || typ.Kind() == reflect.Slice || typ.Kind() == reflect.Array || typ.Kind() == reflect.Map {
+			typ = typ.Elem()
+		}
+		if typ.Kind() != reflect.Struct || seen[typ] {
+			return
+		}
+		seen[typ] = true
+		for i := 0; i < typ.NumField(); i++ {
+			field := typ.Field(i)
+			out = append(out, typ.Name()+"."+field.Name+" "+field.Tag.Get("json"))
+			walk(field.Type)
+		}
 	}
-	if config.Type != reflect.TypeOf(syncwire.AgentBackendConfig{}) {
-		t.Fatalf("snapshot backend config must be the shared syncwire type, got %s", config.Type)
+	walk(typ)
+	return out
+}
+
+func namesCredential(field string) bool {
+	name := strings.ToLower(field)
+	for _, word := range []string{"apikey", "api_key", "secret", "token", "password", "credential"} {
+		if strings.Contains(name, word) {
+			return true
+		}
 	}
-	key, ok := reflect.TypeOf(SnapshotBackend{}).FieldByName("BackendSyncID")
-	if !ok || key.Tag.Get("json") != "backend_sync_id" {
-		t.Fatal("device snapshot backend entry must be addressed by backend_sync_id")
-	}
-	backends, ok := reflect.TypeOf(SnapshotResponse{}).FieldByName("Backends")
-	if !ok || backends.Tag.Get("json") != "backends" {
-		t.Fatal("device snapshot response must expose the backends array")
+	return false
+}
+
+// DeviceCLIPath 与 CLIOverlay 同理，**刻意**携带 cli_path：控制台要配「仅此设备的覆盖」，
+// 就得读得回配过的值。
+func TestDeviceCLIPathDTO_DeliberatelyCarriesThePath(t *testing.T) {
+	field, ok := reflect.TypeOf(DeviceCLIPath{}).FieldByName("CLIPath")
+	if !ok || field.Tag.Get("json") != "cli_path" {
+		t.Fatal("the browser device CLI path must carry cli_path so the console can read back what it configured")
 	}
 }
 
@@ -95,8 +133,8 @@ func TestSnapshotBackend_DeliberatelyCarriesTheConfig(t *testing.T) {
 // 既列不出来也改不了，两个入口对同一份配置给出两种能力。所以按「控制台与桌面端对齐」
 // 整表放行——读得到才编辑得动，编辑得动才不会在保存时把自己没见过的键抹掉。
 //
-// api_key 与 cli_path 没有跟着松：前者是服务端替用户保管的凭据（只在设备快照里
-// 出现），后者是那台机器上的绝对路径，浏览器两样都不需要知道。
+// api_key 与 cli_path 没有跟着松：前者是服务端替用户保管的凭据（只经账号同步给
+// 桌面端、经租约给 agentred），后者是那台机器上的绝对路径，浏览器两样都不需要知道。
 func TestBrowserBackendDTO_DeliberatelyCarriesTheEnvTable(t *testing.T) {
 	view, ok := reflect.TypeOf(Backend{}).FieldByName("EnvJSON")
 	if !ok || view.Tag.Get("json") != "env_json" {
@@ -115,8 +153,8 @@ func TestBrowserBackendDTO_DeliberatelyCarriesTheEnvTable(t *testing.T) {
 // 撞不上就没有第二条路。放开的是**读回自己配过的值**——不读回就编辑不了（打开是
 // 空框，一保存把填过的路径抹掉）。
 //
-// 松的只有这一个字段。api_key 仍在探测器里：那是服务端替用户保管的凭据，只在设备
-// 快照里出现；而 cli_path 是用户自己要填的配置。CLIByDevice 也仍在清单里——它是
+// 松的只有这一个字段。api_key 仍在探测器里：那是服务端替用户保管的凭据，只经账号同步
+// 给桌面端、经租约给 agentred；而 cli_path 是用户自己要填的配置。CLIByDevice 也仍在清单里——它是
 // 后端列表上的按机器状态，那里只需要「装没装」，不需要路径正文。
 func TestCLIOverlayDTO_DeliberatelyCarriesThePath(t *testing.T) {
 	field, ok := reflect.TypeOf(CLIOverlay{}).FieldByName("CLIPath")

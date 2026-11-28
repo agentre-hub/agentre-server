@@ -19,8 +19,8 @@ import (
 )
 
 // 规格 2026-11-25「凭据 › server」：供应商 key 以应用层加密后存储，加密密钥来自 server
-// 配置。控制台读写对调用方透明——视图上的掩码尾四位、快照里的 key（任务 20 之前）都
-// 来自解开的明文——而落进 sync_objects 的只有密文。
+// 配置。控制台读写对调用方透明——视图上的掩码尾四位、租约用的 ProviderAPIKey 都来自
+// 解开的明文（引擎快照不带 key，见 snapshot_test.go）——而落进 sync_objects 的只有密文。
 
 const (
 	testEncryptionKey  = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=" // base64("0123456789abcdef0123456789abcdef")
@@ -251,20 +251,6 @@ func TestUpdateProviderModel_GivenEncryptedKey_ThenKeyStaysEncryptedAndIntact(t 
 	assertStoredSealed(t, saved, "sk-secret")
 	assert.Equal(t, "sk-secret", payloadString(t, opened(t, saved), "api_key"))
 	assert.Equal(t, "cret", got.MaskedTail)
-}
-
-// 任务 20 之前快照仍带 key：对 agentred 透明，交出的是明文。
-func TestSnapshot_GivenEncryptedProviderKey_ThenCarriesThePlaintext(t *testing.T) {
-	objects, _ := providerMocks(t)
-	objects.EXPECT().ListByKinds(gomock.Any(), int64(7), gomock.Any()).Return([]*sync_entity.SyncObject{
-		{UserID: 7, Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main", Payload: sealedFor(t, 7, "anthropic-main", storedProviderPlain)},
-	}, nil)
-
-	got, err := New().Snapshot(context.Background(), 7, "fp-1")
-
-	require.NoError(t, err)
-	require.Len(t, got.Providers, 1)
-	assert.Equal(t, "sk-old", got.Providers[0].APIKey)
 }
 
 // ProviderAPIKey 是 server 上取一把 key 明文的那一处（任务 22 的租约从这里拿）。

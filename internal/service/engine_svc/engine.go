@@ -37,16 +37,6 @@ type ProviderView struct {
 	Models          []Model `json:"models"`
 }
 
-type ProviderSnapshot struct {
-	ProviderKey     string  `json:"provider_key"`
-	Name            string  `json:"name"`
-	Type            string  `json:"type"`
-	BaseURL         string  `json:"base_url"`
-	APIKey          string  `json:"api_key"`
-	DefaultModelKey string  `json:"default_model_key"`
-	Models          []Model `json:"models"`
-}
-
 type ProviderWriteInput struct {
 	UserID          int64
 	ProviderKey     string
@@ -112,39 +102,6 @@ type CLIOverlayView struct {
 	CLIPath string `json:"cli_path"`
 }
 
-type CLIOverlaySnapshot struct {
-	BackendSyncID string `json:"backend_sync_id"`
-	CLIPath       string `json:"cli_path"`
-}
-
-// BackendSnapshot 是设备 JWT 快照里的一条后端 config：按后端同步标识寻址，正文是
-// 共享契约的整份 AgentBackendConfig。
-//
-// ACP 启动身份（acpCommand / acpArgs）只在这里下行，且只给「这条后端分配到的
-// 机器」。它是整个服务端唯一携带这段任意 argv 的下行载荷，因此不经过浏览器形状的
-// DTO（见 internal/api/engine 的 guard_test.go）。形状对应 agentre daemon 那份
-// snapshotBackendConfig：字段名逐字一致，两端共用一个 config 键表。
-type BackendSnapshot struct {
-	BackendSyncID string `json:"backend_sync_id"`
-	// ProviderKey / ModelKey 是这条后端绑定的供应商与固定模型（缺席 = CLI 自身登录态 /
-	// 跟随供应商默认模型）。控制台与 agrctl 的派发只带 {type, sync_id}，设备上「跟随后端
-	// 配置」的一轮要跑哪家、哪个模型只能从这里知道。
-	ProviderKey string `json:"provider_key,omitempty"`
-	ModelKey    string `json:"model_key,omitempty"`
-	// ReasoningEffort / EnvJSON 是这条后端自己的思考力度与透传环境变量（缺席 = 走模型 / CLI
-	// 默认、不透传）。同理：没有会话级覆盖的派发要按它们跑，设备只能从这里知道。env_json 只发给
-	// 这条后端分配到的那台机器，与 config 同一道最小权限。
-	ReasoningEffort string                      `json:"reasoning_effort,omitempty"`
-	EnvJSON         string                      `json:"env_json,omitempty"`
-	Config          syncwire.AgentBackendConfig `json:"config"`
-}
-
-type SnapshotView struct {
-	Providers   []ProviderSnapshot   `json:"providers"`
-	CLIOverlays []CLIOverlaySnapshot `json:"cli_overlays"`
-	Backends    []BackendSnapshot    `json:"backends"`
-}
-
 type EngineSvc interface {
 	ListProviders(context.Context, int64) ([]ProviderView, error)
 	CreateProvider(context.Context, ProviderWriteInput) (*ProviderView, error)
@@ -158,7 +115,7 @@ type EngineSvc interface {
 	UpdateBackend(context.Context, BackendWriteInput) (*BackendView, error)
 	DeleteBackend(context.Context, int64, string) error
 	ListCLIOverlays(context.Context, int64) ([]CLIOverlayView, error)
-	Snapshot(context.Context, int64, string) (*SnapshotView, error)
+	Snapshot(context.Context, int64, string) (*syncwire.EngineSnapshot, error)
 }
 
 type engineSvc struct{ now func() int64 }
@@ -544,60 +501,66 @@ func (s *engineSvc) ListCLIOverlays(ctx context.Context, userID int64) ([]CLIOve
 	}
 	return out, nil
 }
-func (s *engineSvc) Snapshot(ctx context.Context, userID int64, fingerprint string) (*SnapshotView, error) {
+
+// Snapshot 交出 agentred 拉的账号引擎子集（共享契约 syncwire.EngineSnapshot）：供应商元数据
+// 与「谁能连到」、全部引擎配置、**这台设备**按运行时的 CLI 路径。
+//
+// 里面**没有 key**（规格 2026-11-25「凭据 › agentred：按需租用」）：key 只经租约按需发放、
+// 只放 agentred 的内存。所以这里读供应商载荷时不解开密文——只解出元数据，存着的 api_key
+// 从不进内存里的视图。连带的好处是快照不依赖加密密钥：没配、或配的密钥打不开存着的密文，
+// 设备照样拿得到引擎配置。
+//
+// 坏载荷与墓碑直接跳过，不泄也不 panic。ListByKinds 已在 SQL 里排除墓碑，这里再判一次
+// IsDeleted 是防御性的。
+func (s *engineSvc) Snapshot(ctx context.Context, userID int64, fingerprint string) (*syncwire.EngineSnapshot, error) {
 	rows, err := sync_repo.SyncObject().ListByKinds(ctx, userID, []string{
-		sync_entity.KindLLMProvider, sync_entity.KindAgentBackendCLI, sync_entity.KindAgentBackend,
+		sync_entity.KindLLMProvider, syncwire.KindEngineProfile, syncwire.KindDeviceCLIPath,
 	})
 	if err != nil {
 		return nil, err
 	}
-	out := &SnapshotView{
-		Providers:   []ProviderSnapshot{},
-		CLIOverlays: []CLIOverlaySnapshot{},
-		Backends:    []BackendSnapshot{},
+	out := &syncwire.EngineSnapshot{
+		Providers:      []syncwire.SnapshotProvider{},
+		EngineProfiles: []syncwire.SnapshotEngineProfile{},
+		CLIPaths:       []syncwire.SnapshotCLIPath{},
 	}
 	for _, row := range rows {
+		if row.IsDeleted() {
+			continue
+		}
 		switch row.Kind {
 		case sync_entity.KindLLMProvider:
-			p, ok, err := decodeOpenedProvider(ctx, userID, row)
-			if err != nil {
-				return nil, err
+			if p, ok := decodeProvider(row); ok {
+				out.Providers = append(out.Providers, snapshotProvider(row.SyncID, p))
 			}
-			if ok {
-				out.Providers = append(out.Providers, ProviderSnapshot{ProviderKey: row.SyncID, Name: p.Name, Type: p.Type, BaseURL: p.BaseURL, APIKey: p.APIKey, DefaultModelKey: p.DefaultModelKey, Models: viewModels(p.Models)})
+		case syncwire.KindEngineProfile:
+			var p syncwire.EngineProfilePayload
+			if json.Unmarshal([]byte(row.Payload), &p) == nil {
+				out.EngineProfiles = append(out.EngineProfiles, syncwire.SnapshotEngineProfile{SyncID: row.SyncID, EngineProfilePayload: p})
 			}
-		case sync_entity.KindAgentBackendCLI:
-			if row.AgentredFingerprint == fingerprint {
-				if o, ok := decodeOverlay(row); ok {
-					out.CLIOverlays = append(out.CLIOverlays, CLIOverlaySnapshot{BackendSyncID: row.ScopeSyncID, CLIPath: o.CLIPath})
-				}
-			}
-		case sync_entity.KindAgentBackend:
-			// 最小权限：只回这条后端**分配到的这台机器**，别的机器一条都不带。
-			// 坏载荷（解不动）、没写运行设备的存量行与墓碑行直接跳过，不泄也不
-			// panic。ListByKinds 已在 SQL 里排除墓碑，这里再判一次 IsDeleted 是
-			// 防御性的——将来这条读路若换了仓储，也不至于把一条已删后端连 config
-			// 一起发给设备。
-			if row.IsDeleted() {
+		case syncwire.KindDeviceCLIPath:
+			if row.AgentredFingerprint != fingerprint || row.ScopeSyncID == "" {
 				continue
 			}
-			if row.AgentredFingerprint == fingerprint {
-				doc, ok := parseBackendDoc(row.Payload)
-				if !ok {
-					continue
-				}
-				var config syncwire.AgentBackendConfig
-				if err := json.Unmarshal(doc.config(), &config); err != nil {
-					continue
-				}
-				out.Backends = append(out.Backends, BackendSnapshot{
-					BackendSyncID: row.SyncID, ProviderKey: doc.str("provider_key"), ModelKey: doc.str("model_key"),
-					ReasoningEffort: doc.str("reasoning_effort"), EnvJSON: doc.str("env_json"), Config: config,
-				})
+			var p syncwire.DeviceCLIPathPayload
+			if json.Unmarshal([]byte(row.Payload), &p) == nil {
+				out.CLIPaths = append(out.CLIPaths, syncwire.SnapshotCLIPath{Runtime: row.ScopeSyncID, CLIPath: p.CLIPath})
 			}
 		}
 	}
 	return out, nil
+}
+
+// snapshotProvider 只搬元数据：SnapshotProvider 在类型层就没有装 key 的字段。
+func snapshotProvider(key string, p syncwire.LLMProviderPayload) syncwire.SnapshotProvider {
+	models := p.Models
+	if models == nil {
+		models = []syncwire.LLMProviderModel{}
+	}
+	return syncwire.SnapshotProvider{
+		ProviderKey: key, Name: p.Name, Type: p.Type, BaseURL: p.BaseURL,
+		DefaultModelKey: p.DefaultModelKey, Models: models, Reach: p.Reach,
+	}
 }
 
 func validateBackendWrite(ctx context.Context, doc backendDoc, in BackendWriteInput) error {

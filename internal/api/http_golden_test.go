@@ -77,6 +77,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/cago-frame/cago/database/db"
 	"github.com/cago-frame/cago/database/redis"
 	"github.com/cago-frame/cago/pkg/consts"
@@ -508,9 +509,9 @@ func goldenExchanges() []exchange {
 			wantCode:   0,
 		},
 
-		// 引擎快照是唯一允许明文凭据、本机 CLI 路径与后端 config（含 ACP 启动身份）
-		// 下行的 HTTP 契约。样本同时钉住指纹过滤：另一台设备的覆盖与后端 config 绝不能
-		// 随本次响应泄漏。
+		// 引擎快照是共享契约 syncwire.EngineSnapshot（agentred 的 enginesnapshot 按它解）：
+		// 供应商只有元数据与「谁能连到」——存着的 api_key 绝不出现在响应里——引擎配置整份
+		// 带 config（含 ACP 启动身份），CLI 路径只有这台设备的（另一台的不随本次响应泄漏）。
 		{
 			name:   "engine-snapshot-device",
 			method: http.MethodGet,
@@ -521,16 +522,13 @@ func goldenExchanges() []exchange {
 					Status: consts.ACTIVE,
 				}, nil)
 				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, []string{
-					sync_entity.KindLLMProvider, sync_entity.KindAgentBackendCLI, sync_entity.KindAgentBackend,
+					sync_entity.KindLLMProvider, syncwire.KindEngineProfile, syncwire.KindDeviceCLIPath,
 				}).Return([]*sync_entity.SyncObject{
-					{Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main", Payload: `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-engine-secret","models":[]}`},
-					{Kind: sync_entity.KindAgentBackendCLI, ScopeSyncID: "backend-1", AgentredFingerprint: agentFingerpr, Payload: `{"cli_path":"/usr/local/bin/claude"}`},
-					{Kind: sync_entity.KindAgentBackendCLI, ScopeSyncID: "backend-1", AgentredFingerprint: "other-fingerprint", Payload: `{"cli_path":"/opt/claude"}`},
-					// 后端 config 快照只给这台机器：按 sync_id 寻址、正文是整份
-					// syncwire.AgentBackendConfig（这里带 ACP 启动身份）。另一台
-					// 机器的条目不能出现在同一份响应里。
-					{Kind: sync_entity.KindAgentBackend, SyncID: "backend-1", AgentredFingerprint: agentFingerpr, Payload: `{"type":"acp","name":"ACP","config":{"acpCommand":"/opt/acp/agent","acpArgs":["serve","--stdio"]}}`},
-					{Kind: sync_entity.KindAgentBackend, SyncID: "backend-other", AgentredFingerprint: "other-fingerprint", Payload: `{"type":"acp","name":"Other","config":{"acpCommand":"/opt/other"}}`},
+					{Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main", Payload: `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-engine-secret","default_model_key":"m1","models":[{"model_key":"m1","model_id":"claude-sonnet","name":"Sonnet","enabled":true}],"reach":{"mode":"devices","devices":["` + agentFingerpr + `"]}}`},
+					{Kind: syncwire.KindEngineProfile, SyncID: "profile-1", Payload: `{"type":"acp","name":"ACP","provider_key":"","model_key":"","env_json":"","reasoning_effort":"","config":{"acpCommand":"/opt/acp/agent","acpArgs":["serve","--stdio"]},"account_default":true}`},
+					{Kind: syncwire.KindEngineProfile, SyncID: "profile-2", Payload: `{"type":"claudecode","name":"Claude Code","provider_key":"anthropic-main","model_key":"m1","env_json":"","reasoning_effort":"high","config":{}}`},
+					{Kind: syncwire.KindDeviceCLIPath, SyncID: "cli-1", ScopeSyncID: "claudecode", AgentredFingerprint: agentFingerpr, Payload: `{"cli_path":"/usr/local/bin/claude"}`},
+					{Kind: syncwire.KindDeviceCLIPath, SyncID: "cli-2", ScopeSyncID: "claudecode", AgentredFingerprint: "other-fingerprint", Payload: `{"cli_path":"/opt/claude"}`},
 				}, nil)
 			},
 			wantStatus: http.StatusOK,

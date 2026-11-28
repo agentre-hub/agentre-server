@@ -278,6 +278,17 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		engineCtr.UpdateBackend,
 		engineCtr.DeleteBackend,
 		engineCtr.ListCLIOverlays,
+		// 引擎配置与每设备 CLI 路径（规格 2026-11-25 决策 2、设置 › 设备）：控制台自己的读写，
+		// 与供应商 / 后端同组——浏览器会话 + CSRF。
+		engineCtr.ListEngineProfiles,
+		engineCtr.GetEngineProfile,
+		engineCtr.CreateEngineProfile,
+		engineCtr.UpdateEngineProfile,
+		engineCtr.DeleteEngineProfile,
+		engineCtr.EngineProfileReferences,
+		engineCtr.SetAccountDefaultEngineProfile,
+		engineCtr.ListDeviceCLIPaths,
+		engineCtr.SetDeviceCLIPath,
 		// 账号活跃统计：总览一条读、设置一读一写。三条都是 web 控制台自己的端点
 		// ——桌面端不调它们（它那一侧是**上报**滚存，走的是设备 JWT 那条路），
 		// 所以只认浏览器会话，不进 SessionOrDeviceAuth 那组。
@@ -457,8 +468,9 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	deviceJWT := g.Group("/", middleware.DeviceJWT(bearer))
 	// 工作区多端同步：账号与设备一律取自令牌解析出的身份，不接受参数里的身份。
 	//
-	// cli 设备与个人 token 在路由组上就被拒（403，先于请求体绑定）：快照带提供方明文
-	// API key，同步是执行机的事，agrctl 与外部程序都不在此列（规格决策 15）。
+	// cli 设备与个人 token 在路由组上就被拒（403，先于请求体绑定）：同步下行带提供方明文
+	// API key（给桌面端），同步是执行机的事，agrctl 与外部程序都不在此列（规格决策 15）。
+	// 引擎快照本身不含 key（规格 2026-11-25），但带 ACP 启动身份与本机路径，同样只给执行机。
 	syncGroup := g.Group("/", middleware.AccountBearerAuth(accountBearer), middleware.DenyCLIAndTokens())
 	syncGroup.Bind(
 		syncCtr.Push,

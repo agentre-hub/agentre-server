@@ -181,6 +181,11 @@ const (
 	EngineOpenClawReasoningEffortNotAllowed = 30914
 	EngineOpenClawCLISettingsNotAllowed     = 30915
 	EngineOpenClawForeignConfigNotAllowed   = 30916
+	// EngineProfileNotFound 当前账号下没有这份引擎配置（或它已删除）。
+	EngineProfileNotFound = 30917
+	// EngineProfileAccountDefaultUndeletable 账号默认那一份引擎配置不能删：账号默认永远
+	// 有一份（与桌面端同一条规则），要先把别的配置设为默认。
+	EngineProfileAccountDefaultUndeletable = 30918
 )
 
 // 导入本地会话 31000~31099
