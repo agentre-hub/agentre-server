@@ -1,5 +1,5 @@
-ARG NODE_IMAGE=node:22-alpine
-ARG GO_IMAGE=golang:1.26-alpine
+ARG NODE_IMAGE=node:26-alpine
+ARG GO_IMAGE=golang:1.27-alpine
 ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian12
 
 FROM ${NODE_IMAGE} AS web

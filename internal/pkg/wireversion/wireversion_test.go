@@ -1,6 +1,9 @@
 package wireversion_test
 
 import (
+	"bytes"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -30,18 +33,27 @@ func pinnedWireVersion(t *testing.T) string {
 	raw, err := os.ReadFile(lockPath)
 	require.NoError(t, err)
 
-	var lock struct {
+	// pnpm 12 起 lockfile 是多文档 YAML：第一份只记 pnpm 自身的 packageManagerDependencies
+	// （@pnpm/exe.*），项目依赖在后面的文档里；yaml.Unmarshal 只读第一份，要按文档逐个解。
+	type lockDoc struct {
 		Packages map[string]struct {
 			Version string `yaml:"version"`
 		} `yaml:"packages"`
 	}
-	require.NoError(t, yaml.Unmarshal(raw, &lock))
-
-	const wirePackage = "@agentre-hub/agentre-wire@"
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	var pinned []string
-	for key, entry := range lock.Packages {
-		if len(key) > len(wirePackage) && key[:len(wirePackage)] == wirePackage {
-			pinned = append(pinned, entry.Version)
+	const wirePackage = "@agentre-hub/agentre-wire@"
+	for {
+		var lock lockDoc
+		err := dec.Decode(&lock)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		require.NoError(t, err)
+		for key, entry := range lock.Packages {
+			if len(key) > len(wirePackage) && key[:len(wirePackage)] == wirePackage {
+				pinned = append(pinned, entry.Version)
+			}
 		}
 	}
 	require.Len(t, pinned, 1, "锁文件里应当只钉住一个 @agentre-hub/agentre-wire")

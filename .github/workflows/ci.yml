@@ -11,8 +11,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  GO_VERSION: '1.26'
-  PNPM_VERSION: '10.33.0'
+  GO_VERSION: '1.27.4'
+  PNPM_VERSION: '12.23.0'
 
 jobs:
   lint-backend:
@@ -32,7 +32,7 @@ jobs:
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
-          version: v2.12.2
+          version: v2.15.0
           args: --timeout 10m
 
   lint-frontend:
