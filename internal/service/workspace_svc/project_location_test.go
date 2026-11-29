@@ -330,6 +330,9 @@ func TestDeleteOrgObject_GivenProjectLocation_ThenTombstoned(t *testing.T) {
 
 	mObj.EXPECT().FindForUpdate(gomock.Any(), int64(7), "pl-1").Return(
 		locationRow(5, "pl-1", "proj-1", "fp-1", "/srv/x"), nil)
+	// 项目的默认设备是别的机器：项目行不动。
+	mObj.EXPECT().FindForUpdate(gomock.Any(), int64(7), "proj-1").Return(
+		liveOrgRow(1, sync_entity.KindProject, "proj-1", `{"name":"Shop","default_device_fingerprint":"fp-2"}`), nil)
 	mState.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(403), nil)
 	var saved *sync_entity.SyncObject
 	mObj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
@@ -342,6 +345,36 @@ func TestDeleteOrgObject_GivenProjectLocation_ThenTombstoned(t *testing.T) {
 	assert.Positive(t, saved.DeletedAt)
 	assert.Equal(t, int64(403), saved.Version)
 	assert.Empty(t, saved.OriginFingerprint)
+}
+
+// 移除的是项目默认设备上的路径：默认设备一并清掉（与桌面端 RemoveByProjectAndDevice 同一条），
+// 项目行与路径墓碑同一个事务、排在墓碑之前取号，随同步下发。否则 server 留着一个指向
+// 没有路径的设备的默认值，而 checkProjectDefaultDevice 本身拒绝写出这种状态。
+func TestDeleteOrgObject_GivenTheDefaultDevicesLocation_ThenProjectDefaultCleared(t *testing.T) {
+	ctx, mObj, _, _, svc := setupWorkspaceTest(t)
+	mState := registerSyncStateMock(t)
+
+	mObj.EXPECT().FindForUpdate(gomock.Any(), int64(7), "pl-1").Return(
+		locationRow(5, "pl-1", "proj-1", "fp-1", "/srv/x"), nil)
+	mObj.EXPECT().FindForUpdate(gomock.Any(), int64(7), "proj-1").Return(
+		liveOrgRow(1, sync_entity.KindProject, "proj-1", `{"name":"Shop","default_device_fingerprint":"fp-1","future":1}`), nil)
+	next := int64(400)
+	mState.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).DoAndReturn(
+		func(context.Context, int64, int64) (int64, error) { next++; return next, nil }).Times(2)
+	var saved []*sync_entity.SyncObject
+	mObj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, o *sync_entity.SyncObject) error { saved = append(saved, o); return nil }).Times(2)
+
+	_, err := svc.DeleteOrgObject(ctx, OrgWriteInput{
+		UserID: 7, Kind: sync_entity.KindProjectLocation, SyncID: "pl-1"})
+	require.NoError(t, err)
+	require.Len(t, saved, 2)
+	assert.Equal(t, "proj-1", saved[0].SyncID)
+	assert.Equal(t, int64(401), saved[0].Version)
+	assert.Equal(t, "", payloadKey(t, saved[0].Payload, "default_device_fingerprint"))
+	assert.EqualValues(t, 1, payloadKey(t, saved[0].Payload, "future"), "别的键原样留下")
+	assert.Equal(t, "pl-1", saved[1].SyncID)
+	assert.Positive(t, saved[1].DeletedAt)
 }
 
 // 直接走通用建路的路径记录如果没带自然键，一样拒——SetProjectLocation 是唯一

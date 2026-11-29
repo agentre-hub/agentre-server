@@ -32,14 +32,14 @@ type LeaseInput struct {
 	Purpose     string
 }
 
-// LeaseSvc 向 agentred 发放供应商 key 的租约。它与 ProviderKeySource 同理不在 EngineSvc
+// LeaseSvc 向 agentred 发放供应商 key 的租约。它不在 EngineSvc
 // 里：浏览器与 agrctl 走的那些端点永远不该够得着明文。
 type LeaseSvc interface {
 	// Issue 在设备是本账号仍在用的 agentred、且在供应商「谁能连到」之内时，交出 key、端点与
 	// 到期时刻。拒绝的出口：设备查不到 / 不归你 / 已移除 → DeviceNotFound（404）；不是
 	// agentred → EngineLeaseDeviceNotAllowed（403）；供应商不在 → EngineProviderNotFound
-	// （404）；连不到 → EngineLeaseProviderUnreachable（403）；没填 key →
-	// EngineLeaseNoCredential（404）。
+	// （404）；连不到 → EngineLeaseProviderUnreachable（403）；已停用且用途是开一轮 →
+	// EngineLeaseProviderDisabled（403）；没填 key → EngineLeaseNoCredential（404）。
 	Issue(ctx context.Context, in LeaseInput) (*syncwire.LeaseResponse, error)
 }
 
@@ -59,7 +59,9 @@ func (s *leaseSvc) Issue(ctx context.Context, in LeaseInput) (*syncwire.LeaseRes
 	}
 	d, err := device_repo.Device().Find(ctx, in.DeviceID)
 	if err != nil {
-		return nil, err
+		logger.Ctx(ctx).Error("engine_svc.Issue: device lookup failed",
+			zap.Int64("userId", in.UserID), zap.Int64("deviceId", in.DeviceID), zap.Error(err))
+		return nil, i18n.NewInternalError(ctx, code.ServerError)
 	}
 	if !d.UsableBy(in.UserID) {
 		return nil, s.refuse(ctx, in, "device not usable", i18n.NewNotFoundError(ctx, code.DeviceNotFound))
@@ -73,6 +75,9 @@ func (s *leaseSvc) Issue(ctx context.Context, in LeaseInput) (*syncwire.LeaseRes
 	}
 	if !reachableFrom(p.Reach, d.Fingerprint) {
 		return nil, s.refuse(ctx, in, "device outside provider reach", i18n.NewForbiddenError(ctx, code.EngineLeaseProviderUnreachable))
+	}
+	if !p.Enabled && in.Purpose == syncwire.LeasePurposeTurn {
+		return nil, s.refuse(ctx, in, "provider disabled", i18n.NewForbiddenError(ctx, code.EngineLeaseProviderDisabled))
 	}
 	if strings.TrimSpace(p.APIKey) == "" {
 		return nil, s.refuse(ctx, in, "provider has no api key", i18n.NewNotFoundError(ctx, code.EngineLeaseNoCredential))

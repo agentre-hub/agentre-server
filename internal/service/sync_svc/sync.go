@@ -2,9 +2,9 @@
 package sync_svc
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,6 +25,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 )
 
 // TombstoneWindow 是墓碑保留窗口，同时也是 R6a 的超窗口判据：距今超过它的设备
@@ -799,69 +800,20 @@ func deviceReceivesKeys(ctx context.Context, deviceID int64) (bool, error) {
 	return row != nil && row.Kind == device_entity.KindDesktop, nil
 }
 
-// withoutAPIKeys 去掉载荷里每一层的 api_key（键名按守卫同一套归一化比较，apiKey /
-// api-key 一并去掉），其余键原样。墓碑也要过：server 侧落的墓碑保留着最后一版正文。
+// withoutAPIKeys 去掉载荷里每一层的 api_key（providerkey.StripPayload：键名按守卫同一套
+// 归一化比较，apiKey / api-key 一并去掉），其余键原样。墓碑也要过：server 侧落的墓碑保留着
+// 最后一版正文。
 //
 // 解不开的载荷不原样放行——那等于把 key 交出去——而是换成空对象并记一条告警（载荷
 // 内容不进日志）。落库前每一条都过了 GuardPayload，正常走不到这一支。
 func withoutAPIKeys(ctx context.Context, syncID string, payload []byte) []byte {
-	if len(bytes.TrimSpace(payload)) == 0 {
-		return payload
-	}
-	dec := json.NewDecoder(bytes.NewReader(payload))
-	dec.UseNumber()
-	var root any
-	if err := dec.Decode(&root); err != nil {
+	out, err := providerkey.StripPayload(string(payload))
+	if err != nil {
 		logger.Ctx(ctx).Warn("sync_svc.withoutAPIKeys: undecodable llm_provider payload withheld",
 			zap.String("syncId", syncID), zap.Error(err))
 		return []byte("{}")
 	}
-	if !stripAPIKeys(root) {
-		return payload
-	}
-	out, err := json.Marshal(root)
-	if err != nil {
-		logger.Ctx(ctx).Warn("sync_svc.withoutAPIKeys: re-encode failed, payload withheld",
-			zap.String("syncId", syncID), zap.Error(err))
-		return []byte("{}")
-	}
-	return out
-}
-
-// stripAPIKeys 就地删掉 node 里每一层的 api_key，报告删没删过。
-func stripAPIKeys(node any) bool {
-	stripped := false
-	switch t := node.(type) {
-	case map[string]any:
-		for key, value := range t {
-			if isAPIKeyName(key) {
-				delete(t, key)
-				stripped = true
-				continue
-			}
-			if stripAPIKeys(value) {
-				stripped = true
-			}
-		}
-	case []any:
-		for _, value := range t {
-			if stripAPIKeys(value) {
-				stripped = true
-			}
-		}
-	}
-	return stripped
-}
-
-// isAPIKeyName 与 syncwire.GuardPayload 的键名归一化同一口径：忽略大小写与 _ - 空格。
-func isAPIKeyName(key string) bool {
-	norm := strings.Map(func(r rune) rune {
-		if r == '_' || r == '-' || r == ' ' {
-			return -1
-		}
-		return r
-	}, strings.ToLower(key))
-	return norm == "apikey"
+	return []byte(out)
 }
 
 // ReportLocalPaths 收下上报组的整份快照。它按设备分命名空间，与同步组无关：
@@ -987,6 +939,21 @@ func (s *syncSvc) PurgeDeviceSyncObjects(ctx context.Context, userID int64, fing
 			tombstoned += int(n)
 		}
 		lastVersion = versions.last
+		// 路径没了，默认设备就不能还是它（workspace_svc.ClearProjectDefaultDevice）。
+		if !slices.ContainsFunc(rows, func(r *sync_entity.SyncObject) bool {
+			return r.Kind == sync_entity.KindProjectLocation
+		}) {
+			return nil
+		}
+		projects, err := sync_repo.SyncObject().ListByKinds(txCtx, userID, []string{sync_entity.KindProject})
+		if err != nil {
+			return err
+		}
+		last, err := workspace_svc.ClearProjectDefaultDevice(txCtx, userID, fingerprint, projects)
+		if err != nil {
+			return err
+		}
+		lastVersion = max(lastVersion, last)
 		return nil
 	})
 	if err != nil {

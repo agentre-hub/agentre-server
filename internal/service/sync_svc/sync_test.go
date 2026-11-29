@@ -1222,6 +1222,20 @@ func expectListByKinds(m *syncMocks, rows []*sync_entity.SyncObject) {
 	).AnyTimes()
 }
 
+// expectProjectsOnly 让撤销设备时那一次项目读取按真实语义回 fixture 里的存活项目，并钉住它只读项目。
+func expectProjectsOnly(m *syncMocks, rows []*sync_entity.SyncObject) {
+	m.object.EXPECT().ListByKinds(gomock.Any(), testUserID, []string{sync_entity.KindProject}).DoAndReturn(
+		func(_ context.Context, userID int64, _ []string) ([]*sync_entity.SyncObject, error) {
+			var out []*sync_entity.SyncObject
+			for _, row := range rows {
+				if row.UserID == userID && row.Kind == sync_entity.KindProject && !row.IsDeleted() {
+					out = append(out, row)
+				}
+			}
+			return out, nil
+		})
+}
+
 // 一台设备离开账号（控制台解除授权，或机器上 agentred logout）时，账号级同步数据里
 // **只属于这台设备**的两类行跟着消失：该指纹的 CLI 覆盖、它上面的项目路径。账号级
 // backend 身份与 llm_provider 必须继续存活。
@@ -1315,7 +1329,8 @@ func TestPurgeDeviceSyncObjects_GivenAccountBackendAndExecTarget_ThenLeavesThemA
 	convey.Convey("账号级 backend 身份与执行目标不随设备撤销而落墓碑", t, func() {
 		ctx, _, m, svc := setupSyncTxTest(t)
 		expectListLiveByFingerprint(m, accountIdentityFixture())
-		// ListByKinds 没有 EXPECT：设备撤销不扫描账号级 backend 或执行目标。
+		// 只读项目（清掉以它为默认设备的项目默认值）：设备撤销不扫描账号级引擎配置或成员。
+		expectProjectsOnly(m, accountIdentityFixture())
 
 		// 两行落墓碑一次取走两个号：[101, 102]。
 		m.state.EXPECT().NextVersion(gomock.Any(), testUserID, int64(2)).Return(int64(102), nil)
@@ -1343,7 +1358,8 @@ func TestPurgeDeviceSyncObjects_GivenAccountBackendsAndExecTargets_ThenBroadcast
 		ctx, _, m, svc := setupSyncTxTest(t)
 		stub := registerAccountChanStub(t)
 		expectListLiveByFingerprint(m, accountIdentityFixture())
-		// ListByKinds 没有 EXPECT：广播只覆盖本次设备局部对象的版本。
+		// 项目都不以它为默认设备：广播只覆盖本次设备局部对象的版本。
+		expectProjectsOnly(m, accountIdentityFixture())
 
 		// 两行落墓碑一次取走两个号：[101, 102]。
 		m.state.EXPECT().NextVersion(gomock.Any(), testUserID, int64(2)).Return(int64(102), nil)
@@ -1396,10 +1412,10 @@ func TestPurgeDeviceSyncObjects_GivenBroadcastFails_ThenPurgeStillSucceeds(t *te
 	})
 }
 
-// 设备撤销只处理路径与 CLI 覆盖：它不扫描账号级执行目标，避免把本机退出变成
-// 全账号对象的读取与连带删除。
-func TestPurgeDeviceSyncObjects_GivenOnlyLocationsScoped_ThenNoExecTargetLookupHappens(t *testing.T) {
-	convey.Convey("只有项目路径落墓碑时不查执行目标", t, func() {
+// 设备撤销只处理路径与 CLI 覆盖（外加清掉以它为默认设备的项目默认值）：它不扫描成员等
+// 账号级对象，避免把本机退出变成全账号对象的读取与连带删除。
+func TestPurgeDeviceSyncObjects_GivenOnlyLocationsScoped_ThenOnlyProjectsAreRead(t *testing.T) {
+	convey.Convey("只有项目路径落墓碑时只读项目", t, func() {
 		ctx, _, m, svc := setupSyncTxTest(t)
 		rows := []*sync_entity.SyncObject{
 			{ID: 4, UserID: testUserID, Kind: sync_entity.KindProjectLocation, SyncID: "l1",
@@ -1407,7 +1423,8 @@ func TestPurgeDeviceSyncObjects_GivenOnlyLocationsScoped_ThenNoExecTargetLookupH
 			memberEngineRow(8, "t1", "b1"),
 		}
 		expectListLiveByFingerprint(m, rows)
-		// ListByKinds 没有 EXPECT：一次都不该调。
+		// 只读项目，不读成员。
+		expectProjectsOnly(m, rows)
 
 		m.state.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).Return(int64(101), nil)
 		m.object.EXPECT().Tombstone(gomock.Any(), int64(4), int64(101), testNow).Return(int64(1), nil)
@@ -1433,6 +1450,7 @@ func TestPurgeDeviceSyncObjects_GivenThreeScopedRows_ThenOneAllocationAndAllTomb
 			AgentredFingerprint: testFingerprint, Version: 15,
 		})
 		expectListLiveByFingerprint(m, rows)
+		expectProjectsOnly(m, rows)
 
 		var steps []string
 		record := func(ctx context.Context, step string) {
@@ -2106,5 +2124,41 @@ func TestPush_GivenMemoryObject_ThenAcceptedAndStoredVerbatim(t *testing.T) {
 		assert.Equal(t, PushStatusAccepted, out.Results[0].Status)
 		assert.Equal(t, sync_entity.KindMemory, saved[0].Kind)
 		assert.Equal(t, payload, saved[0].Payload)
+	})
+}
+
+// 设备离开账号时它的项目路径落墓碑；项目的默认设备若正是它，就一并清掉并随同步下发
+// （与控制台删一条路径、桌面端移除路径同一条：默认设备必须在项目上有路径）。项目行与
+// 墓碑同一个事务，取号排在墓碑之后，广播带这次推进到的最高版本。
+func TestPurgeDeviceSyncObjects_GivenProjectDefaultIsTheDevice_ThenDefaultClearedInTheSameTransaction(t *testing.T) {
+	convey.Convey("被撤销设备是项目默认设备时，默认设备一并清掉", t, func() {
+		ctx, _, m, svc := setupSyncTxTest(t)
+		stub := registerAccountChanStub(t)
+		rows := []*sync_entity.SyncObject{
+			{ID: 1, UserID: testUserID, Kind: sync_entity.KindProject, SyncID: "p1",
+				Payload: fmt.Sprintf(`{"name":"Shop","default_device_fingerprint":%q,"future":1}`, testFingerprint)},
+			{ID: 2, UserID: testUserID, Kind: sync_entity.KindProject, SyncID: "p2",
+				Payload: `{"name":"Blog","default_device_fingerprint":"sha256:other"}`},
+			{ID: 4, UserID: testUserID, Kind: sync_entity.KindProjectLocation, SyncID: "l1",
+				ScopeSyncID: "p1", AgentredFingerprint: testFingerprint, Version: 11},
+		}
+		expectListLiveByFingerprint(m, rows)
+		expectListByKinds(m, rows)
+		m.state.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).Return(int64(101), nil)
+		m.object.EXPECT().Tombstone(gomock.Any(), int64(4), int64(101), testNow).Return(int64(1), nil)
+		m.state.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).Return(int64(102), nil)
+		var saved []*sync_entity.SyncObject
+		m.object.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, o *sync_entity.SyncObject) error { saved = append(saved, o); return nil })
+
+		assert.NoError(t, svc.PurgeDeviceSyncObjects(ctx, testUserID, testFingerprint))
+
+		if !assert.Len(t, saved, 1) {
+			return
+		}
+		assert.Equal(t, "p1", saved[0].SyncID)
+		assert.Equal(t, int64(102), saved[0].Version)
+		assert.JSONEq(t, `{"name":"Shop","default_device_fingerprint":"","future":1}`, saved[0].Payload)
+		assert.Equal(t, []accountChanCall{{accountID: testUserID, version: 102}}, stub.recordedCalls())
 	})
 }

@@ -43,8 +43,7 @@ type SyncObjectRepo interface {
 	// ListByKinds 取账号下这些类型里全部存活的行（墓碑不返回），不分页——
 	// web 控制台读账号级快照（总览页的 Agent 清单、设备展开的项目清单）要的是
 	// 当前状态的完整集合，不是同步用的增量游标。R6 的级联删除同样用它取回账号下
-	// 的存活执行目标，再在 Go 里按载荷里的 backend_sync_id 挑出引用者
-	// （见 sync_svc.tombstoneExecTargetsOf）。
+	// 的存活行，再在 Go 里按载荷里的引用挑出引用者（见 workspace_svc.tombstoneCascade）。
 	ListByKinds(ctx context.Context, userID int64, kinds []string) ([]*sync_entity.SyncObject, error)
 	// ListLiveByFingerprint 取账号下这些类型里、agentred_fingerprint 命中某台机器的
 	// 全部**存活**行：一台设备离开账号时，只属于它的那些行据此圈定并落墓碑。

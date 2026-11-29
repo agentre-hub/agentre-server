@@ -53,14 +53,18 @@ export function useOrgData(): UseOrgDataResult {
   const reload = React.useCallback(async () => {
     const sequence = ++reloadSequence.current;
     // 旁路三份各读各的：失败只让对应那一块空着，不拖累组织面。
-    void Promise.all([
-      api<{ profiles?: OrgEngineProfileItem[] }>("/v1/engine/profiles"),
-      api<{ providers?: EngineProvider[] }>("/v1/engine/providers"),
-    ])
-      .then(([profileRes, providerRes]) => {
-        if (sequence !== reloadSequence.current) return;
-        setEngineProfiles(profileRes.profiles ?? []);
-        setProviders(providerRes.providers ?? []);
+    void api<{ profiles?: OrgEngineProfileItem[] }>("/v1/engine/profiles")
+      .then((res) => {
+        if (sequence === reloadSequence.current) {
+          setEngineProfiles(res.profiles ?? []);
+        }
+      })
+      .catch(() => {});
+    void api<{ providers?: EngineProvider[] }>("/v1/engine/providers")
+      .then((res) => {
+        if (sequence === reloadSequence.current) {
+          setProviders(res.providers ?? []);
+        }
       })
       .catch(() => {});
     void agentRoster

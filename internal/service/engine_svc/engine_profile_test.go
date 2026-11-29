@@ -184,9 +184,11 @@ func TestCreateEngineProfile_GivenAnInvalidProfile_ThenRejectsWithoutWriting(t *
 		in   EngineProfileWriteInput
 		want int
 	}{
-		"no type":      {EngineProfileWriteInput{UserID: 7, Name: stringPtr("x")}, code.InvalidParameter},
-		"blank type":   {EngineProfileWriteInput{UserID: 7, Type: stringPtr("  ")}, code.InvalidParameter},
-		"builtin":      {EngineProfileWriteInput{UserID: 7, Type: stringPtr("builtin")}, code.EngineBuiltinForbidden},
+		"no type":    {EngineProfileWriteInput{UserID: 7, Name: stringPtr("x")}, code.InvalidParameter},
+		"blank type": {EngineProfileWriteInput{UserID: 7, Type: stringPtr("  ")}, code.InvalidParameter},
+		"builtin":    {EngineProfileWriteInput{UserID: 7, Type: stringPtr("builtin")}, code.EngineBuiltinForbidden},
+		// 不认识的运行时：存下来就会同步到每台设备，却没有一台跑得了它。
+		"unknown type": {EngineProfileWriteInput{UserID: 7, Type: stringPtr("nope")}, code.InvalidParameter},
 		"config array": {EngineProfileWriteInput{UserID: 7, Type: stringPtr("codex"), Config: json.RawMessage(`[]`)}, code.InvalidParameter},
 		"openclaw without gateway": {EngineProfileWriteInput{UserID: 7, Type: stringPtr("openclaw"), Config: json.RawMessage(`{}`)},
 			code.EngineOpenClawGatewayURLRequired},

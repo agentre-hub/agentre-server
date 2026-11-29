@@ -38,31 +38,16 @@ var dispatchKinds = []string{
 type dispatchAccount struct {
 	bySync map[string]*sync_entity.SyncObject
 	byKind map[string][]*sync_entity.SyncObject
-	// locationsByFP 是 agentred 那一侧的「指纹 → 项目 sync_id → 路径」。
-	locationsByFP map[string]map[string]string
 }
 
 func indexDispatchRows(rows []*sync_entity.SyncObject) *dispatchAccount {
-	a := &dispatchAccount{
-		bySync: map[string]*sync_entity.SyncObject{}, byKind: map[string][]*sync_entity.SyncObject{},
-		locationsByFP: map[string]map[string]string{},
-	}
+	a := &dispatchAccount{bySync: map[string]*sync_entity.SyncObject{}, byKind: map[string][]*sync_entity.SyncObject{}}
 	for _, row := range rows {
 		if row.IsDeleted() {
 			continue
 		}
 		a.bySync[row.SyncID] = row
 		a.byKind[row.Kind] = append(a.byKind[row.Kind], row)
-		if row.Kind == sync_entity.KindProjectLocation && row.AgentredFingerprint != "" {
-			var lp syncwire.ProjectLocationPayload
-			if json.Unmarshal([]byte(row.Payload), &lp) != nil {
-				continue
-			}
-			if a.locationsByFP[row.AgentredFingerprint] == nil {
-				a.locationsByFP[row.AgentredFingerprint] = map[string]string{}
-			}
-			a.locationsByFP[row.AgentredFingerprint][row.ScopeSyncID] = lp.Path
-		}
 	}
 	return a
 }
@@ -106,13 +91,7 @@ func (a *dispatchAccount) effectiveEngine(agent syncwire.AgentPayload) *sync_ent
 		}
 		dept = dp.ParentSyncID
 	}
-	for _, row := range a.byKind[syncwire.KindEngineProfile] {
-		var pp syncwire.EngineProfilePayload
-		if json.Unmarshal([]byte(row.Payload), &pp) == nil && pp.AccountDefault {
-			return row
-		}
-	}
-	return nil
+	return sync_entity.AccountDefaultEngineProfile(a.byKind[syncwire.KindEngineProfile])
 }
 
 // devicePrefs 是账号设备顺序（按 sort_order，平局按行 id）与各设备的标签。
@@ -167,47 +146,35 @@ func (a *dispatchAccount) engineInput(row *sync_entity.SyncObject) (dispatch.Eng
 	return engine, map[string]dispatch.ProviderReach{key: {Devices: slices.Clone(lp.Reach.Devices)}}
 }
 
-// dispatchResolver 缓存一次计划里会重复问到的事：设备在线态与桌面端配了哪些项目的路径。
+// dispatchResolver 缓存一次计划里会重复问到的事：设备在线态与各设备配了哪些项目的路径。
 type dispatchResolver struct {
 	// targetPlacer 提供 ctx / userID / deviceByFP 与缓存的 isOnline，与总览页同源。
 	*targetPlacer
-	locationsByFP    map[string]map[string]string
-	desktopLocations map[int64]map[string]string
+	rows      []*sync_entity.SyncObject
+	locations map[int64]map[string]string
 }
 
 func newDispatchResolver(
 	ctx context.Context, userID int64,
-	devices []*device_entity.Device, locationsByFP map[string]map[string]string,
+	devices []*device_entity.Device, rows []*sync_entity.SyncObject,
 ) *dispatchResolver {
 	return &dispatchResolver{
-		targetPlacer:     newTargetPlacer(ctx, userID, devices),
-		locationsByFP:    locationsByFP,
-		desktopLocations: map[int64]map[string]string{},
+		targetPlacer: newTargetPlacer(ctx, userID, devices),
+		rows:         rows,
+		locations:    map[int64]map[string]string{},
 	}
 }
 
-// locationsFor 取每个设备「配了哪些项目的路径」：agentred 的路径在同步组
-// project_location（跟着账号在桌面端之间流动，决策 7）；桌面端的本机路径不流动
-// （决策 6），只存在于上报组 device_local_paths（按上报设备分命名空间）。两者不能
-// 混用，按设备种类各取各的。
+// locationsFor 取每个设备「配了哪些项目的路径」（deviceProjectPaths），每台设备只问一次。
 func (r *dispatchResolver) locationsFor(dev *device_entity.Device) (map[string]string, error) {
-	if dev.Kind != device_entity.KindDesktop {
-		return r.locationsByFP[dev.Fingerprint], nil
-	}
-	if m, ok := r.desktopLocations[dev.ID]; ok {
+	if m, ok := r.locations[dev.ID]; ok {
 		return m, nil
 	}
-	rows, err := sync_repo.SyncLocalPath().ListByDevice(r.ctx, r.userID, dev.ID)
+	m, err := deviceProjectPaths(r.ctx, r.userID, dev, r.rows)
 	if err != nil {
 		return nil, err
 	}
-	m := make(map[string]string, len(rows))
-	for _, row := range rows {
-		if row.ProjectSyncID != "" {
-			m[row.ProjectSyncID] = row.Path
-		}
-	}
-	r.desktopLocations[dev.ID] = m
+	r.locations[dev.ID] = m
 	return m, nil
 }
 
@@ -368,7 +335,7 @@ func loadDispatchContext(ctx context.Context, userID int64, extraKinds []string)
 	order, labels := account.devicePrefs()
 	return &dispatchContext{
 		account: account, rows: rows, devices: devices, facts: facts, order: order, labels: labels,
-		resolver: newDispatchResolver(ctx, userID, devices, account.locationsByFP),
+		resolver: newDispatchResolver(ctx, userID, devices, rows),
 	}, nil
 }
 
@@ -456,18 +423,56 @@ func reasonView(r dispatch.Reason) DispatchReasonView {
 	return v
 }
 
+// constraintOf 读成员的「在哪跑」约束，与桌面端 agent_entity.GetExecConstraint 同一口径：
+// 规范化后不合法（labels / devices 清单为空、模式不认识）读作任意设备。
 func constraintOf(e *syncwire.AgentEnginePayload) dispatch.Constraint {
 	if e == nil {
 		return dispatch.Constraint{}
 	}
-	switch e.ExecConstraint.Mode {
+	c, ok := normalizeExecConstraint(e.ExecConstraint)
+	if !ok {
+		return dispatch.Constraint{}
+	}
+	switch c.Mode {
 	case "labels":
-		return dispatch.Constraint{Kind: dispatch.ConstraintLabels, Labels: e.ExecConstraint.Labels}
+		return dispatch.Constraint{Kind: dispatch.ConstraintLabels, Labels: c.Labels}
 	case "devices":
-		return dispatch.Constraint{Kind: dispatch.ConstraintDevices, Devices: e.ExecConstraint.Devices}
+		return dispatch.Constraint{Kind: dispatch.ConstraintDevices, Devices: c.Devices}
 	default:
 		return dispatch.Constraint{}
 	}
+}
+
+// normalizeExecConstraint 是桌面端 agent_entity.normalizeExecConstraint 的同一套规范化：标签 /
+// 设备去空白、去重；labels 模式至少一个标签，devices 模式至少一台设备；任意设备丢掉残留的
+// 清单。第二个返回值为 false 即不合法。
+func normalizeExecConstraint(c syncwire.ExecConstraintPayload) (syncwire.ExecConstraintPayload, bool) {
+	switch c.Mode {
+	case "", "any":
+		return syncwire.ExecConstraintPayload{Mode: "any"}, true
+	case "labels":
+		labels := dedupeTrimmed(c.Labels)
+		return syncwire.ExecConstraintPayload{Mode: "labels", Labels: labels}, len(labels) > 0
+	case "devices":
+		devices := dedupeTrimmed(c.Devices)
+		return syncwire.ExecConstraintPayload{Mode: "devices", Devices: devices}, len(devices) > 0
+	default:
+		return syncwire.ExecConstraintPayload{}, false
+	}
+}
+
+func dedupeTrimmed(in []string) []string {
+	var out []string
+	seen := make(map[string]bool, len(in))
+	for _, v := range in {
+		v = strings.TrimSpace(v)
+		if v == "" || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	return out
 }
 
 // EngineProfileDeviceView 是引擎配置编辑框「各设备上」的一行：派发判定加上那台设备上报的

@@ -30,11 +30,16 @@ var cliPathKey = sync_repo.NaturalKey{Kind: syncwire.KindDeviceCLIPath, ScopeSyn
 
 func expectDevice(t *testing.T, fingerprint string, status int) {
 	t.Helper()
+	expectDeviceOfKind(t, fingerprint, status, device_entity.KindAgentred)
+}
+
+func expectDeviceOfKind(t *testing.T, fingerprint string, status int, kind string) {
+	t.Helper()
 	devices := mock_device_repo.NewMockDeviceRepo(gomock.NewController(t))
 	device_repo.RegisterDevice(devices)
 	var d *device_entity.Device
 	if status != 0 {
-		d = &device_entity.Device{UserID: 7, Fingerprint: fingerprint, Status: status}
+		d = &device_entity.Device{UserID: 7, Fingerprint: fingerprint, Status: status, Kind: kind}
 	}
 	devices.EXPECT().FindByFingerprint(gomock.Any(), int64(7), fingerprint).Return(d, nil)
 }
@@ -161,6 +166,22 @@ func TestSetDeviceCLIPath_GivenADeviceNotActiveInTheAccount_ThenRejectsWithoutWr
 			_, err := NewProfiles().SetDeviceCLIPath(ctx, DeviceCLIPathWriteInput{UserID: 7, Runtime: "codex", Fingerprint: "fp-1", CLIPath: "/x"})
 
 			assert.Equal(t, code.EngineBackendDeviceNotFound, engineErrorCode(t, err))
+		})
+	}
+}
+
+// CLI 路径只对跑会话的设备（桌面端、agentred）有意义：cli / web 设备不跑 CLI，与设备偏好、
+// 供应商「谁能连到」同一条判据，拒绝且不落库。
+func TestSetDeviceCLIPath_GivenADeviceThatRunsNoSessions_ThenRejectsWithoutWriting(t *testing.T) {
+	for _, kind := range []string{device_entity.KindCLI, device_entity.KindWeb} {
+		t.Run(kind, func(t *testing.T) {
+			expectDeviceOfKind(t, "fp-1", consts.ACTIVE, kind)
+			providerMocks(t)
+			ctx, _ := hubtest.TxDatabase(t)
+
+			_, err := NewProfiles().SetDeviceCLIPath(ctx, DeviceCLIPathWriteInput{UserID: 7, Runtime: "codex", Fingerprint: "fp-1", CLIPath: "/x"})
+
+			assert.Equal(t, code.InvalidParameter, engineErrorCode(t, err))
 		})
 	}
 }

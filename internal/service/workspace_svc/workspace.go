@@ -526,8 +526,9 @@ func (s *workspaceSvc) ListAccountAgents(ctx context.Context, userID int64) ([]A
 	return out, nil
 }
 
-// configuredProjects 回答「这台机器上哪些项目配了路径」。两类设备的路径存在不同的
-// 地方，因为它们的流动性不同：
+// deviceProjectPaths 回答「这台机器上哪些项目配了路径」（项目同步标识 → 路径），是设备展开、
+// 项目默认设备校验与派发计划共用的唯一一份判据。两类设备的路径存在不同的地方，因为它们的
+// 流动性不同：
 //
 //   - agentred 的路径在**同步组**里（决策 7：它跟着账号在桌面端之间流动），是
 //     kind=project_location、agentred_fingerprint 等于这台机器指纹的那些行。
@@ -536,29 +537,36 @@ func (s *workspaceSvc) ListAccountAgents(ctx context.Context, userID int64) ([]A
 //
 // 两者不能混用：上报组只有桌面端会写（sync_svc.ReportLocalPaths 以上报设备为键），
 // agentred 从不上报，照它取到的清单不是「少几行」而是恒为空——决策 13 要求的
-// agentred 展开会永远空着。
+// agentred 展开会永远空着。路径为空的行不算配了路径（与 projectsWithARunnablePath 同一口径）。
 //
-// 返回值只有「这个项目同步标识配过路径」这个布尔，路径正文一步都不往外带（R19）。
-func configuredProjects(
+// 路径正文只给派发计划算 cwd；对外的视图只带「配过路径」这个布尔（R19）。
+func deviceProjectPaths(
 	ctx context.Context, userID int64, dev *device_entity.Device, rows []*sync_entity.SyncObject,
-) (map[string]bool, error) {
-	configured := map[string]bool{}
+) (map[string]string, error) {
+	paths := map[string]string{}
 	if dev.Kind == device_entity.KindAgentred {
 		for _, row := range rows {
-			if row.Kind == sync_entity.KindProjectLocation && row.AgentredFingerprint == dev.Fingerprint {
-				configured[row.ScopeSyncID] = true
+			if row.Kind != sync_entity.KindProjectLocation || row.IsDeleted() ||
+				row.AgentredFingerprint != dev.Fingerprint || row.ScopeSyncID == "" {
+				continue
+			}
+			var lp syncwire.ProjectLocationPayload
+			if json.Unmarshal([]byte(row.Payload), &lp) == nil && lp.Path != "" {
+				paths[row.ScopeSyncID] = lp.Path
 			}
 		}
-		return configured, nil
+		return paths, nil
 	}
 	localPaths, err := sync_repo.SyncLocalPath().ListByDevice(ctx, userID, dev.ID)
 	if err != nil {
 		return nil, err
 	}
 	for _, lp := range localPaths {
-		configured[lp.ProjectSyncID] = true
+		if lp.ProjectSyncID != "" && lp.Path != "" {
+			paths[lp.ProjectSyncID] = lp.Path
+		}
 	}
-	return configured, nil
+	return paths, nil
 }
 
 func (s *workspaceSvc) DeviceDetail(ctx context.Context, userID, deviceID int64) (*DeviceDetailView, error) {
@@ -585,7 +593,7 @@ func (s *workspaceSvc) DeviceDetail(ctx context.Context, userID, deviceID int64)
 		return nil, err
 	}
 
-	configured, err := configuredProjects(ctx, userID, dev, rows)
+	configured, err := deviceProjectPaths(ctx, userID, dev, rows)
 	if err != nil {
 		return nil, err
 	}
@@ -599,7 +607,7 @@ func (s *workspaceSvc) DeviceDetail(ctx context.Context, userID, deviceID int64)
 		if err := json.Unmarshal([]byte(row.Payload), &pp); err != nil {
 			continue
 		}
-		isConfigured := configured[row.SyncID]
+		_, isConfigured := configured[row.SyncID]
 		// agentred 展开只列「配了路径的项目」（决策 13 的呈现约定）；桌面端展开
 		// 两种状态都要出现，用户才看得出「未配置」是一个需要处理的显式状态（R10）。
 		if isAgentred && !isConfigured {
@@ -941,6 +949,9 @@ func (s *workspaceSvc) DeleteOrgObject(ctx context.Context, in OrgWriteInput) (*
 		if err := cascadeDepartmentDelete(ctx, in, row); err != nil {
 			return err
 		}
+		if err := clearDefaultWithLocation(ctx, in, row); err != nil {
+			return err
+		}
 		row.DeletedAt = time.Now().UnixMilli()
 		return nil
 	})
@@ -951,6 +962,56 @@ func (s *workspaceSvc) DeleteOrgObject(ctx context.Context, in OrgWriteInput) (*
 		zap.Int64("userId", in.UserID), zap.String("kind", in.Kind),
 		zap.String("syncId", row.SyncID), zap.Int64("version", row.Version))
 	return &OrgWriteResult{SyncID: row.SyncID, Version: row.Version}, nil
+}
+
+// clearDefaultWithLocation 删一条 agentred 路径时，项目的默认设备若正是这台机器就一并清掉
+// （与桌面端 project_location_svc.RemoveByProjectAndDevice 同一条）：默认设备必须在项目上有
+// 路径，checkProjectDefaultDevice 拒绝写出的状态删除时同样不能留下。项目行与墓碑同一个
+// 事务、排在墓碑之前取号。
+func clearDefaultWithLocation(ctx context.Context, in OrgWriteInput, row *sync_entity.SyncObject) error {
+	if in.Kind != sync_entity.KindProjectLocation || row.ScopeSyncID == "" || row.AgentredFingerprint == "" {
+		return nil
+	}
+	project, err := sync_repo.SyncObject().FindForUpdate(ctx, in.UserID, row.ScopeSyncID)
+	if err != nil {
+		return err
+	}
+	if project == nil || project.IsDeleted() || project.Kind != sync_entity.KindProject {
+		return nil
+	}
+	_, err = ClearProjectDefaultDevice(ctx, in.UserID, row.AgentredFingerprint, []*sync_entity.SyncObject{project})
+	return err
+}
+
+// ClearProjectDefaultDevice 把 projects 里默认设备是 fingerprint 的那些项目的默认设备清成空串
+// （只改这一个键，载荷里别的键原样留下），各取一个版本号。调用方已在组织写事务里；回这次
+// 推进到的最高版本，没有要改的项目时为 0。
+func ClearProjectDefaultDevice(
+	ctx context.Context, userID int64, fingerprint string, projects []*sync_entity.SyncObject,
+) (int64, error) {
+	var last int64
+	if fingerprint == "" {
+		return 0, nil
+	}
+	for _, project := range projects {
+		if project.IsDeleted() || project.Kind != sync_entity.KindProject ||
+			projectDefaultDevice([]*sync_entity.SyncObject{project}, project.SyncID) != fingerprint {
+			continue
+		}
+		payload, err := WithOrgFields(project.Payload, map[string]any{"default_device_fingerprint": ""})
+		if err != nil {
+			return 0, err
+		}
+		project.Payload = payload
+		if err := WriteOrgRow(ctx, userID, project); err != nil {
+			return 0, err
+		}
+		last = project.Version
+		logger.Ctx(ctx).Info("workspace_svc.ClearProjectDefaultDevice: default device lost its path",
+			zap.Int64("userId", userID), zap.String("projectSyncId", project.SyncID),
+			zap.String("fingerprint", fingerprint), zap.Int64("version", project.Version))
+	}
+	return last, nil
 }
 
 // cascadeAgentDelete 删 Agent 时把它的项目成员关系与记忆一并落墓碑，与主行同在
@@ -1290,6 +1351,9 @@ func checkExecutionReferences(ctx context.Context, in OrgWriteInput, selfSyncID 
 	case sync_entity.KindAgent:
 		if engine, ok := in.Fields[orgNestedEngineKey].(map[string]any); ok {
 			profileRef, _ = engine["engine_profile_sync_id"].(string)
+			if err := normalizeConstraintField(ctx, engine); err != nil {
+				return err
+			}
 		}
 	case sync_entity.KindDepartment:
 		profileRef, _ = in.Fields["default_engine_profile_sync_id"].(string)
@@ -1307,6 +1371,36 @@ func checkExecutionReferences(ctx context.Context, in OrgWriteInput, selfSyncID 
 	if row == nil || row.IsDeleted() || row.Kind != syncwire.KindEngineProfile {
 		return i18n.NewNotFoundError(ctx, code.OrgObjectNotFound)
 	}
+	return nil
+}
+
+// normalizeConstraintField 把写入的「在哪跑」约束换成规范化后的那一份（与桌面端
+// SetExecConstraint 同一条）；规范化后不合法时整次写入不动。请求没提到约束时不碰。
+func normalizeConstraintField(ctx context.Context, engine map[string]any) error {
+	raw, ok := engine["exec_constraint"]
+	if !ok {
+		return nil
+	}
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return err
+	}
+	var c syncwire.ExecConstraintPayload
+	if json.Unmarshal(b, &c) != nil {
+		return i18n.NewError(ctx, code.InvalidParameter)
+	}
+	normalized, ok := normalizeExecConstraint(c)
+	if !ok {
+		return i18n.NewError(ctx, code.InvalidParameter)
+	}
+	out := map[string]any{"mode": normalized.Mode}
+	if len(normalized.Labels) > 0 {
+		out["labels"] = normalized.Labels
+	}
+	if len(normalized.Devices) > 0 {
+		out["devices"] = normalized.Devices
+	}
+	engine["exec_constraint"] = out
 	return nil
 }
 
@@ -1330,11 +1424,11 @@ func checkProjectDefaultDevice(ctx context.Context, userID int64, projectSyncID,
 			return err
 		}
 	}
-	configured, err := configuredProjects(ctx, userID, dev, rows)
+	configured, err := deviceProjectPaths(ctx, userID, dev, rows)
 	if err != nil {
 		return err
 	}
-	if !configured[projectSyncID] {
+	if _, ok := configured[projectSyncID]; !ok {
 		return i18n.NewNotFoundError(ctx, code.OrgObjectNotFound)
 	}
 	return nil

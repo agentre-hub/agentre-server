@@ -342,3 +342,56 @@ func TestWebDispatchPlan_GivenRenamedDevice_ThenCarriesDisplayName(t *testing.T)
 }
 
 func ptrTo[T any](v T) *T { return &v }
+
+// 「在哪跑」约束与桌面端同一套规范化：去空白、去重；labels / devices 模式清单为空时读作
+// 任意设备（桌面端 agent_entity.GetExecConstraint）。不规范化时控制台判每台都不通过，
+// 桌面端却照跑。
+func TestWebDispatchPlan_GivenUnnormalizedConstraint_ThenReadLikeTheDesktop(t *testing.T) {
+	f := newDispatchFixture(t)
+	f.agent("agent-empty-devices", "", "eng-1", syncwire.ExecConstraintPayload{Mode: "devices", Devices: []string{}})
+	f.agent("agent-blank-labels", "", "eng-1", syncwire.ExecConstraintPayload{Mode: "labels", Labels: []string{" ", ""}})
+	f.agent("agent-padded-label", "", "eng-1", syncwire.ExecConstraintPayload{Mode: "labels", Labels: []string{" gpu", "gpu"}})
+	f.agent("agent-padded-device", "", "eng-1", syncwire.ExecConstraintPayload{Mode: "devices", Devices: []string{" fp-a "}})
+	f.profile("eng-1", "claudecode", "", true)
+	f.device(51, "fp-a", device_entity.KindAgentred, true, 0)
+	f.runtime(51, "claudecode")
+	f.pref("fp-a", 0, "gpu")
+
+	for _, agent := range []string{"agent-empty-devices", "agent-blank-labels", "agent-padded-label", "agent-padded-device"} {
+		plan := f.plan(WebDispatchPlanInput{AgentSyncID: agent})
+		assert.True(t, plan.Found, agent)
+		require.NotNil(t, plan.Chosen, agent)
+		assert.Equal(t, "fp-a", plan.Chosen.DeviceFingerprint, agent)
+	}
+}
+
+// 路径为空的项目位置不算配了路径（与 project_location.go 的徽标、桌面端派发同一判据）。
+func TestWebDispatchPlan_GivenEmptyProjectPath_ThenNoProjectPath(t *testing.T) {
+	f := newDispatchFixture(t)
+	f.agent("agent-1", "", "eng-1", syncwire.ExecConstraintPayload{})
+	f.profile("eng-1", "claudecode", "", true)
+	f.row(sync_entity.KindProject, "proj-1", syncwire.ProjectPayload{Name: "Shop"})
+	f.device(51, "fp-a", device_entity.KindAgentred, true, 0)
+	f.runtime(51, "claudecode")
+	f.location("proj-1", "fp-a", "")
+
+	plan := f.plan(WebDispatchPlanInput{AgentSyncID: "agent-1", ProjectSyncID: "proj-1"})
+	assert.False(t, plan.Found)
+	require.Len(t, plan.Devices, 1)
+	assert.Equal(t, DispatchReasonView{Code: "no_project_path", Project: "Shop"}, plan.Devices[0].Reason)
+}
+
+// 两台离线桌面端各自建了第一份配置并都带着账号默认推上来：不论读出的行序，都取同一份——
+// 版本号最大的那份（桌面端按版本序拉取，后到的 SetAccountDefault 胜出）。
+func TestWebDispatchPlan_GivenTwoFlaggedDefaults_ThenHighestVersionWinsRegardlessOfOrder(t *testing.T) {
+	for _, order := range [][]string{{"eng-old", "eng-new"}, {"eng-new", "eng-old"}} {
+		f := newDispatchFixture(t)
+		f.agent("agent-1", "", "", syncwire.ExecConstraintPayload{})
+		for _, id := range order {
+			f.profile(id, "claudecode", "", true)
+			f.rows[len(f.rows)-1].Version = map[string]int64{"eng-old": 5, "eng-new": 9}[id]
+		}
+		f.device(51, "fp-a", device_entity.KindAgentred, true, 0)
+		assert.Equal(t, "eng-new", f.plan(WebDispatchPlanInput{AgentSyncID: "agent-1"}).Engine.SyncID, order)
+	}
+}

@@ -185,7 +185,7 @@ const (
 	EngineProfileAccountDefaultUndeletable = 30918
 	// EngineLease* 是供应商租约（POST /v1/engine/leases，规格 2026-11-25「凭据 › agentred：
 	// 按需租用」）的拒绝原因。设备查不到 / 不归你 / 已移除沿用 DeviceNotFound，供应商不在
-	// 沿用 EngineProviderNotFound；下面三条各自一个码，agentred 一律按「拿不到租约」处理，
+	// 沿用 EngineProviderNotFound；下面四条各自一个码，agentred 一律按「拿不到租约」处理，
 	// 码只用于日志与排查。
 	//
 	// EngineLeaseDeviceNotAllowed 申请方不是 agentred：只有 agentred 按需租 key（桌面端经
@@ -195,6 +195,8 @@ const (
 	EngineLeaseProviderUnreachable = 30920
 	// EngineLeaseNoCredential 这个供应商没有填 key，没有可发的凭据。
 	EngineLeaseNoCredential = 30921
+	// EngineLeaseProviderDisabled 这个供应商已停用，不能用来开一轮（测试连接与发现模型照常发）。
+	EngineLeaseProviderDisabled = 30922
 )
 
 // 导入本地会话 31000~31099

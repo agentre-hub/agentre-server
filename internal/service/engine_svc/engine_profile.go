@@ -189,6 +189,10 @@ func (s *profileSvc) CreateEngineProfile(ctx context.Context, in EngineProfileWr
 	if err := validateProfile(ctx, doc); err != nil {
 		return nil, err
 	}
+	// 只有新建时核对运行时认不认识：类型不可改，桌面端新版本写来的未知类型照样能改别的键。
+	if _, ok := runtimeDisplayNames[doc.str("type")]; !ok {
+		return nil, i18n.NewError(ctx, code.InvalidParameter)
+	}
 	now := s.now()
 	row := &sync_entity.SyncObject{UserID: in.UserID, Kind: profileKind(), SyncID: workspace_svc.NewOrgSyncID(now), Createtime: now}
 	if err := workspace_svc.WithOrgWriteTx(ctx, in.UserID, func(ctx context.Context) error {
@@ -197,7 +201,7 @@ func (s *profileSvc) CreateEngineProfile(ctx context.Context, in EngineProfileWr
 		if err != nil {
 			return err
 		}
-		if accountDefaultOf(profiles) == nil {
+		if sync_entity.AccountDefaultEngineProfile(profiles) == nil {
 			doc[keyAccountDefault] = json.RawMessage("true")
 		}
 		payload, err := doc.encode()
@@ -447,19 +451,6 @@ func payloadName(payload string) string {
 	}
 	_ = json.Unmarshal([]byte(payload), &p)
 	return p.Name
-}
-
-// accountDefaultOf 交回 rows 里带账号默认标记的那一份存活配置；没有时 nil。
-func accountDefaultOf(rows []*sync_entity.SyncObject) *sync_entity.SyncObject {
-	for _, row := range rows {
-		if row.IsDeleted() || row.Kind != profileKind() {
-			continue
-		}
-		if doc, ok := parseBackendDoc(row.Payload); ok && doc.accountDefault() {
-			return row
-		}
-	}
-	return nil
 }
 
 // newProfileDoc 是新建引擎配置的起点：契约 EngineProfilePayload 零值编码出的键集（config 为

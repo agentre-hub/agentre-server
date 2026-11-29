@@ -19,31 +19,10 @@ import (
 // （sealProviderPayload）。中间的一切——providerDoc 的键合并、掩码尾四位、掩码占位符
 // 的识别——都只见明文，与加密之前一字不差。密文绑定在（账号, 供应商同步标识）上。
 
-// ProviderKeySource 交出账号下某个供应商存着的 key 明文。server 上只有两处正当需要
-// 明文：账号同步把 key 交给桌面端（sync_svc），以及向 agentred 发放的租约——后者从这里取。
-// 它不在 EngineSvc 里：浏览器与 agrctl 走的那些端点永远不该够得着明文。
-type ProviderKeySource interface {
-	// ProviderAPIKey 交出存活供应商的 key 明文（没填 key 时是空串）。查不到、已删除或
-	// 不是供应商时报 EngineProviderNotFound；配置里的密钥打不开时报
-	// providerkey.ErrUnopenable，没配密钥时报 providerkey.ErrNotConfigured。
-	ProviderAPIKey(ctx context.Context, userID int64, providerKey string) (string, error)
-}
-
-// NewProviderKeySource 构造 ProviderKeySource，读的是 providerkey.Default() 那把密钥。
-func NewProviderKeySource() ProviderKeySource { return New().(*engineSvc) }
-
-var _ ProviderKeySource = (*engineSvc)(nil)
-
-func (s *engineSvc) ProviderAPIKey(ctx context.Context, userID int64, providerKey string) (string, error) {
-	p, err := openedProvider(ctx, userID, providerKey)
-	if err != nil {
-		return "", err
-	}
-	return p.APIKey, nil
-}
-
-// openedProvider 读出账号下一个存活供应商的明文载荷（ProviderAPIKey 与租约共用）。查不到、
-// 已删除或不是供应商时报 EngineProviderNotFound。
+// openedProvider 读出账号下一个存活供应商的明文载荷。server 上只有两处正当需要明文：账号
+// 同步把 key 交给桌面端（sync_svc 经 providerkey 直接解开），以及向 agentred 发放的租约——
+// 后者从这里取。查不到、已删除或不是供应商时报 EngineProviderNotFound；配置里的密钥打不开
+// 时报 providerkey.ErrUnopenable，没配密钥时报 providerkey.ErrNotConfigured。
 func openedProvider(ctx context.Context, userID int64, providerKey string) (syncwire.LLMProviderPayload, error) {
 	row, err := sync_repo.SyncObject().Find(ctx, userID, providerKey)
 	if err != nil {

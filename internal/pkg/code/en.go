@@ -91,6 +91,7 @@ var en = map[int]string{
 	EngineLeaseDeviceNotAllowed:    "only an agentred device can request a provider lease",
 	EngineLeaseProviderUnreachable: "this device is not within the provider's reach",
 	EngineLeaseNoCredential:        "the provider has no API key configured",
+	EngineLeaseProviderDisabled:    "the provider is disabled and cannot be used for a turn",
 
 	DispatchEngineProfileRequired: "this member has no engine profile: neither the member, its departments nor the account set one",
 }

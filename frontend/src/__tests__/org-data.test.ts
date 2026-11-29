@@ -97,6 +97,26 @@ describe("useOrgData", () => {
     expect(result.current.engineProfiles).toEqual([]);
   });
 
+  it("Given only the providers endpoint fails, When the page loads, Then the engine profiles still arrive — each side read fails on its own", async () => {
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path === "/v1/workspace/org") return { departments: [], agents: [] };
+      if (path === "/v1/engine/profiles") {
+        return { profiles: [{ sync_id: "p-1", name: "Claude" }] };
+      }
+      if (path === "/v1/engine/providers") throw new Error("boom");
+      return { agents: [] };
+    });
+
+    const { result } = renderHook(() => useOrgData());
+
+    await waitFor(() =>
+      expect(result.current.engineProfiles).toEqual([
+        { sync_id: "p-1", name: "Claude" },
+      ]),
+    );
+    expect(result.current.providers).toEqual([]);
+  });
+
   it("Given the account channel is mounted, When the hook unmounts, Then the channel is stopped", async () => {
     mockedApi.mockResolvedValue({ departments: [], agents: [] });
 

@@ -328,6 +328,10 @@ func requireActiveAccountDevice(ctx context.Context, userID int64, fingerprint s
 	if !d.IsActive() {
 		return i18n.NewError(ctx, code.EngineBackendDeviceNotFound)
 	}
+	// 只有跑会话的设备（桌面端、agentred）有 CLI 可配：与设备偏好、「谁能连到」同一条判据。
+	if !isDispatchDevice(d) {
+		return i18n.NewError(ctx, code.InvalidParameter)
+	}
 	return nil
 }
 func decodeProvider(row *sync_entity.SyncObject) (syncwire.LLMProviderPayload, bool) {

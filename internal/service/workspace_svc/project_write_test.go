@@ -314,7 +314,7 @@ func TestDeleteOrgObject_GivenProjectWithSubtree_ThenDescendantsMembersAndLocati
 			AgentredFingerprint: "fp-1", Payload: mustJSON(t, map[string]any{"path": "/srv/x"})},
 	}, nil)
 
-	// 级联的每一行各吃一个版本号（同 sync_svc.tombstoneExecTargetsOf 的做法），
+	// 级联的每一行各吃一个版本号（tombstoneCascade 的做法），
 	// 主行最后落，因此它拿到的是最高的那一个。
 	var versions []int64
 	mState.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).DoAndReturn(

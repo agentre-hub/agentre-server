@@ -227,6 +227,60 @@ describe("devices page in account order", () => {
     await waitFor(() => expect(rowOrder()).toEqual(["fp-2", "fp-1"]));
   });
 
+  it("Given a prefs read already in flight, When a row is moved, Then that older read landing afterwards does not put the old order back", async () => {
+    const oldOrder = {
+      devices: [
+        {
+          device_id: 2,
+          fingerprint: "fp-2",
+          name: "builder",
+          kind: "agentred",
+          labels: [],
+        },
+        {
+          device_id: 1,
+          fingerprint: "fp-1",
+          name: "studio",
+          kind: "desktop",
+          labels: [],
+        },
+      ],
+    };
+    let prefsReads = 0;
+    let release: (v: unknown) => void = () => {};
+    serve({
+      "GET /v1/engine/device-prefs": () => {
+        prefsReads += 1;
+        if (prefsReads === 1) return oldOrder;
+        return new Promise((resolve) => {
+          release = resolve;
+        });
+      },
+    });
+    renderDevices();
+    await waitFor(() => expect(rowOrder()).toEqual(["fp-2", "fp-1"]));
+
+    // 改标签之后会重读设备偏好：这一次读停在半路。
+    const builder = screen.getByTestId("device-row-2");
+    fireEvent.click(
+      within(builder).getByRole("button", { name: "Expand builder" }),
+    );
+    const detail = await within(builder).findByTestId("device-facts-detail");
+    const labelInput = within(detail).getByRole("textbox", { name: /label/i });
+    fireEvent.change(labelInput, { target: { value: "gpu" } });
+    fireEvent.keyDown(labelInput, { key: "Enter" });
+    await waitFor(() => expect(prefsReads).toBe(2));
+
+    fireEvent.keyDown(screen.getByRole("button", { name: "Reorder studio" }), {
+      key: "ArrowUp",
+    });
+    await waitFor(() => expect(rowOrder()).toEqual(["fp-1", "fp-2"]));
+
+    release(oldOrder);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(rowOrder()).toEqual(["fp-1", "fp-2"]);
+  });
+
   it("expanding shows what the device reported and saves labels and CLI paths for that device", async () => {
     const calls = serve();
     renderDevices();

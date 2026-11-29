@@ -176,7 +176,7 @@ func withProjectMemberJoinedAt(kind string, fields map[string]any, nowMs int64) 
 // 入队，而这一条删除由浏览器发起，走不到那条路径：少了它，子项目会成为一批指向已删
 // 父项目的孤儿行，在每一台机器上照常显示。
 //
-// 版本号逐行取（同 sync_svc.tombstoneExecTargetsOf），主行最后落，因此主行拿到的是
+// 版本号逐行取（tombstoneCascade），主行最后落，因此主行拿到的是
 // 这次操作推进到的最高版本，一次广播就够。
 func cascadeProjectDelete(
 	ctx context.Context, in OrgWriteInput, root *sync_entity.SyncObject,

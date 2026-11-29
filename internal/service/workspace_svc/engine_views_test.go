@@ -263,3 +263,38 @@ func TestUpdateOrgObject_GivenProjectDefaultDevice_ThenItMustHoldAPathForTheProj
 		require.NoError(t, err)
 	})
 }
+
+// 「在哪跑」写入与桌面端 SetExecConstraint 同一套规范化：标签 / 设备去空白、去重；labels /
+// devices 模式规范化后清单为空即非法，原值不动。
+func TestUpdateOrgObject_GivenExecConstraint_ThenNormalizedAndEmptyListRejected(t *testing.T) {
+	ctx, mObj, _, _, svc := setupWorkspaceTest(t)
+	mState := registerSyncStateMock(t)
+	mObj.EXPECT().FindForUpdate(gomock.Any(), int64(7), "a-1").Return(liveOrgRow(1, sync_entity.KindAgent, "a-1",
+		`{"name":"前端","engine":{"exec_constraint":{"mode":"any"}}}`), nil).AnyTimes()
+	mState.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(5), nil)
+	var saved *sync_entity.SyncObject
+	mObj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, o *sync_entity.SyncObject) error { saved = o; return nil })
+
+	for _, constraint := range []map[string]any{
+		{"mode": "labels", "labels": []string{" ", ""}},
+		{"mode": "devices", "devices": []string{}},
+		{"mode": "devices"},
+	} {
+		_, err := svc.UpdateOrgObject(ctx, OrgWriteInput{
+			UserID: 7, Kind: sync_entity.KindAgent, SyncID: "a-1",
+			Fields: map[string]any{"engine": map[string]any{"exec_constraint": constraint}}})
+		assertCode(t, err, code.InvalidParameter)
+	}
+
+	_, err := svc.UpdateOrgObject(ctx, OrgWriteInput{
+		UserID: 7, Kind: sync_entity.KindAgent, SyncID: "a-1",
+		Fields: map[string]any{"engine": map[string]any{
+			"exec_constraint": map[string]any{"mode": "labels", "labels": []string{" gpu", "gpu", "a100 "}},
+		}}})
+	require.NoError(t, err)
+	require.NotNil(t, saved)
+	engine, ok := payloadKey(t, saved.Payload, "engine").(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, map[string]any{"mode": "labels", "labels": []any{"gpu", "a100"}}, engine["exec_constraint"])
+}

@@ -98,7 +98,7 @@ const EMPTY_MODEL_TARGET: ModelTarget = { providerKey: "", modelKey: "" };
  * 只是还没说话——旧弹层把「第一句」做成一次性的单行输入，发完还要跳一次页，
  * 用户打字的地方和之后一直用的地方是两个东西。
  *
- * 「将在 X 上运行」照搬桌面端空会话态那一行（chatPanel.execTarget）：一行小字
+ * 「将在 X 上运行」与桌面端空会话态同一行（共享的 NewSessionDeviceLine）：一行小字
  * 加一枚可点的 chip，落在标题下面，不占顶栏。
  *
  * 派发前不落任何东西：没有草稿会话、左栏也不多一行——它还不是一条会话。
@@ -644,8 +644,8 @@ export function DraftSession({
   /*
     meta 行：与详情那条同序（Agent → 项目），说得出哪几维就摆哪几维。桌面上机器不进
     这一行——它在下面那枚可点的 chip 上，而那枚 chip 是**选择器**，不是一段陈述（桌面
-    端空会话态同此：机器在 NewSessionExecTargetLine 上，不在头部）。移动端这一层就是
-    整屏唯一的头部，副行与详情同样说到机器（选中的那一档必然可用，即在线）。
+    端空会话态同此：机器在 NewSessionDeviceLine 上，不在头部）。移动端这一层就是
+    整屏唯一的头部，副行与详情同样说到机器（派发选中的设备必然可用，即在线）。
   */
   const phoneMeta: SessionHeaderMetaPart[] = [
     {

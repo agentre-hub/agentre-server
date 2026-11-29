@@ -49,33 +49,76 @@ func OpenPayload(c *Cipher, ref Ref, payload string) (string, error) {
 	return out, err
 }
 
+// StripPayload 删掉载荷里每一层键名是 api_key 的键（不论值是什么），其余键原样：给不该拿到
+// key 的设备下发 llm_provider 时用。没有可删的键时载荷逐字节原样交回。解不开的载荷报错，
+// 错误里不带载荷内容。
+func StripPayload(payload string) (string, error) {
+	return editPayload(payload, func(root any) (bool, error) { return stripAPIKeys(root), nil })
+}
+
 // rewriteAPIKeys 对每一个非空的 key 字符串调 fn；fn 交回的 changed 全为假时载荷原样
 // 交回。解不开的载荷报错，错误里不带载荷内容。
 func rewriteAPIKeys(payload string, fn func(string) (string, bool, error)) (string, bool, error) {
+	changed := false
+	out, err := editPayload(payload, func(root any) (bool, error) {
+		var err error
+		changed, err = walkAPIKeys(root, fn)
+		return changed, err
+	})
+	return out, changed, err
+}
+
+// editPayload 解开载荷、交给 edit 就地改；edit 报告没改时载荷原样交回，不重编码。
+func editPayload(payload string, edit func(root any) (bool, error)) (string, error) {
 	if len(bytes.TrimSpace([]byte(payload))) == 0 {
-		return payload, false, nil
+		return payload, nil
 	}
 	dec := json.NewDecoder(strings.NewReader(payload))
 	dec.UseNumber()
 	var root any
 	if err := dec.Decode(&root); err != nil {
-		return "", false, errDecodePayload
+		return "", errDecodePayload
 	}
-	changed, err := walkAPIKeys(root, fn)
+	changed, err := edit(root)
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
 	if !changed {
-		return payload, false, nil
+		return payload, nil
 	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	// 不转义 < > &：载荷里的 URL 与名称按原样存，与桌面端写下的字节一致。
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(root); err != nil {
-		return "", false, fmt.Errorf("providerkey: encode payload: %w", err)
+		return "", fmt.Errorf("providerkey: encode payload: %w", err)
 	}
-	return strings.TrimSuffix(buf.String(), "\n"), true, nil
+	return strings.TrimSuffix(buf.String(), "\n"), nil
+}
+
+// stripAPIKeys 就地删掉 node 里每一层的 api_key，报告删没删过。
+func stripAPIKeys(node any) bool {
+	stripped := false
+	switch t := node.(type) {
+	case map[string]any:
+		for key, value := range t {
+			if isAPIKeyName(key) {
+				delete(t, key)
+				stripped = true
+				continue
+			}
+			if stripAPIKeys(value) {
+				stripped = true
+			}
+		}
+	case []any:
+		for _, value := range t {
+			if stripAPIKeys(value) {
+				stripped = true
+			}
+		}
+	}
+	return stripped
 }
 
 func walkAPIKeys(node any, fn func(string) (string, bool, error)) (bool, error) {

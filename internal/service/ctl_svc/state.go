@@ -250,11 +250,8 @@ func (st *state) agentEngine(p syncwire.AgentPayload) (int64, bool) {
 		}
 		dept = dp.ParentSyncID
 	}
-	for _, row := range st.byKind[syncwire.KindEngineProfile] {
-		var pp syncwire.EngineProfilePayload
-		if json.Unmarshal([]byte(row.Payload), &pp) == nil && pp.AccountDefault {
-			return row.ID, true
-		}
+	if row := sync_entity.AccountDefaultEngineProfile(st.byKind[syncwire.KindEngineProfile]); row != nil {
+		return row.ID, true
 	}
 	return 0, true
 }

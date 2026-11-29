@@ -1330,13 +1330,27 @@ export default function Devices() {
   const focus = focusedDevice(searchParams);
   const focusApplied = useRef(false);
 
+  // 设备偏好与上报情况各一个序号：重叠的几次读（设备上下线、同步版本、写后重读）只认最后
+  // 发出的那一次；本页先在界面上改了顺序时也作废还在路上的偏好读，免得旧顺序落回来。
+  const prefsSeq = useRef(0);
+  const factsSeq = useRef(0);
   function loadDispatch() {
+    const prefsAt = ++prefsSeq.current;
     fetchDevicePrefs()
-      .then(setPrefs)
-      .catch(() => setPrefs(null));
+      .then((next) => {
+        if (prefsAt === prefsSeq.current) setPrefs(next);
+      })
+      .catch(() => {
+        if (prefsAt === prefsSeq.current) setPrefs(null);
+      });
+    const factsAt = ++factsSeq.current;
     fetchDeviceFacts()
-      .then(setFacts)
-      .catch(() => setFacts([]));
+      .then((next) => {
+        if (factsAt === factsSeq.current) setFacts(next);
+      })
+      .catch(() => {
+        if (factsAt === factsSeq.current) setFacts([]);
+      });
     api<{ profiles?: { sync_id: string; name: string }[] }>(
       "/v1/engine/profiles",
     )
@@ -1443,6 +1457,7 @@ export default function Devices() {
     if (next === dispatchFingerprints) return;
     const byFingerprint = new Map(prefs.map((p) => [p.fingerprint, p]));
     const moved = next.flatMap((fp) => byFingerprint.get(fp) ?? []);
+    prefsSeq.current += 1;
     setPrefs([...moved, ...prefs.filter((p) => !next.includes(p.fingerprint))]);
     saveDeviceOrder([...next]).catch(() => {
       toast.error(t("device.manage.reorderFailed"));

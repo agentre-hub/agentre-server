@@ -127,3 +127,20 @@ func TestSealPlaintextPayload_GivenPlaintextButNoKey_ThenFails(t *testing.T) {
 	_, _, err := SealPlaintextPayload(none, ref, plainProvider)
 	assert.ErrorIs(t, err, ErrNotConfigured)
 }
+
+// StripPayload 给不该拿到 key 的设备用：每一层的 api_key 键整个删掉（不论值的类型），别的键
+// 原样；没有可删的键时逐字节原样；解不开时报错且错误里没有载荷内容。
+func TestStripPayload(t *testing.T) {
+	out, err := StripPayload(`{"name":"x","api_key":"sk-1","nested":[{"apiKey":"sk-2","keep":1}],"Api-Key":null}`)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"name":"x","nested":[{"keep":1}]}`, out)
+
+	plain := `{"name":"x", "base_url":"https://a?b=1&c=2"}`
+	out, err = StripPayload(plain)
+	require.NoError(t, err)
+	assert.Equal(t, plain, out)
+
+	_, err = StripPayload(`{"api_key":"sk-secret"`)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "sk-secret")
+}

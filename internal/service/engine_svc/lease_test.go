@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,7 +69,7 @@ func leaseInput() LeaseInput {
 }
 
 func providerPlain(apiKey, reach string) string {
-	out := `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"` + apiKey + `","models":[]`
+	out := `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"` + apiKey + `","enabled":true,"models":[]`
 	if reach != "" {
 		out += `,"reach":` + reach
 	}
@@ -208,6 +209,44 @@ func TestIssueLease_GivenNoLiveProvider_ThenProviderNotFound(t *testing.T) {
 	status, c := leaseErrorStatus(t, err)
 	assert.Equal(t, http.StatusNotFound, status)
 	assert.Equal(t, code.EngineProviderNotFound, c)
+}
+
+// 供应商已停用：开一轮不能用它（与桌面端 session_provider 同一条，桌面端直连附带租约时同样
+// 跳过停用的供应商），轮次租约拒绝；测试连接与发现模型照常发——新建的供应商先测、先拉模型，
+// 有了默认模型才能启用。
+func TestIssueLease_GivenDisabledProvider_ThenTurnRefusedButTestAndDiscoverIssued(t *testing.T) {
+	disabled := strings.Replace(providerPlain("sk-live", ""), `"enabled":true`, `"enabled":false`, 1)
+	for _, purpose := range []string{syncwire.LeasePurposeTest, syncwire.LeasePurposeDiscover} {
+		f := newLeaseFixture(t)
+		f.device(agentredDevice())
+		f.provider(t, disabled)
+		in := leaseInput()
+		in.Purpose = purpose
+		got, err := leaseSvcAt(leaseNow).Issue(context.Background(), in)
+		require.NoError(t, err, purpose)
+		assert.Equal(t, "sk-live", got.APIKey, purpose)
+	}
+
+	f := newLeaseFixture(t)
+	f.device(agentredDevice())
+	f.provider(t, disabled)
+	_, err := leaseSvcAt(leaseNow).Issue(context.Background(), leaseInput())
+
+	status, c := leaseErrorStatus(t, err)
+	assert.Equal(t, http.StatusForbidden, status)
+	assert.Equal(t, code.EngineLeaseProviderDisabled, c)
+}
+
+// 读设备出错：不把仓储错误原样交出去，记一条带身份的日志、回服务端错误，也不去读供应商。
+func TestIssueLease_GivenDeviceLookupFails_ThenServerErrorWithoutReadingTheProvider(t *testing.T) {
+	f := newLeaseFixture(t)
+	f.devices.EXPECT().Find(gomock.Any(), int64(2)).Return(nil, errors.New("db down"))
+
+	_, err := leaseSvcAt(leaseNow).Issue(context.Background(), leaseInput())
+
+	status, c := leaseErrorStatus(t, err)
+	assert.Equal(t, http.StatusInternalServerError, status)
+	assert.Equal(t, code.ServerError, c)
 }
 
 // 供应商没填 key：发一份空 key 的租约没有意义（agentred 也认它无效），如实说没有凭据。

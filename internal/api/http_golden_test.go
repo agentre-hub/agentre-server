@@ -558,7 +558,7 @@ func goldenExchanges() []exchange {
 				}, nil)
 				m.object.EXPECT().Find(gomock.Any(), goldenUserID, "anthropic-main").Return(&sync_entity.SyncObject{
 					UserID: goldenUserID, Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main",
-					Payload: `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-golden-fake-lease-key","models":[],"reach":{"mode":"devices","devices":["` + agentFingerpr + `"]}}`,
+					Payload: `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-golden-fake-lease-key","enabled":true,"models":[],"reach":{"mode":"devices","devices":["` + agentFingerpr + `"]}}`,
 				}, nil)
 			},
 			wantStatus: http.StatusOK,

@@ -19,7 +19,7 @@ import (
 )
 
 // 规格 2026-11-25「凭据 › server」：供应商 key 以应用层加密后存储，加密密钥来自 server
-// 配置。控制台读写对调用方透明——视图上的掩码尾四位、租约用的 ProviderAPIKey 都来自
+// 配置。控制台读写对调用方透明——视图上的掩码尾四位、租约用的 openedProvider 都来自
 // 解开的明文（引擎快照不带 key，见 snapshot_test.go）——而落进 sync_objects 的只有密文。
 
 const (
@@ -253,20 +253,20 @@ func TestUpdateProviderModel_GivenEncryptedKey_ThenKeyStaysEncryptedAndIntact(t 
 	assert.Equal(t, "cret", got.MaskedTail)
 }
 
-// ProviderAPIKey 是 server 上取一把 key 明文的那一处（任务 22 的租约从这里拿）。
-func TestProviderAPIKey_GivenEncryptedKey_ThenReturnsThePlaintext(t *testing.T) {
+// openedProvider 是 server 上取一把 key 明文的那一处（租约从这里拿）。
+func TestOpenedProvider_GivenEncryptedKey_ThenReturnsThePlaintext(t *testing.T) {
 	objects, _ := providerMocks(t)
 	objects.EXPECT().Find(gomock.Any(), int64(7), "anthropic-main").Return(&sync_entity.SyncObject{
 		UserID: 7, Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main", Payload: sealedFor(t, 7, "anthropic-main", storedProviderPlain),
 	}, nil)
 
-	got, err := NewProviderKeySource().ProviderAPIKey(context.Background(), 7, "anthropic-main")
+	got, err := openedProvider(context.Background(), 7, "anthropic-main")
 
 	require.NoError(t, err)
-	assert.Equal(t, "sk-old", got)
+	assert.Equal(t, "sk-old", got.APIKey)
 }
 
-func TestProviderAPIKey_GivenNoSuchLiveProvider_ThenProviderNotFound(t *testing.T) {
+func TestOpenedProvider_GivenNoSuchLiveProvider_ThenProviderNotFound(t *testing.T) {
 	cases := map[string]*sync_entity.SyncObject{
 		"missing":        nil,
 		"tombstoned":     {UserID: 7, Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main", Payload: `{}`, DeletedAt: 1},
@@ -277,14 +277,14 @@ func TestProviderAPIKey_GivenNoSuchLiveProvider_ThenProviderNotFound(t *testing.
 			objects, _ := providerMocks(t)
 			objects.EXPECT().Find(gomock.Any(), int64(7), "anthropic-main").Return(row, nil)
 
-			_, err := NewProviderKeySource().ProviderAPIKey(context.Background(), 7, "anthropic-main")
+			_, err := openedProvider(context.Background(), 7, "anthropic-main")
 
 			assert.Equal(t, code.EngineProviderNotFound, engineErrorCode(t, err))
 		})
 	}
 }
 
-func TestProviderAPIKey_GivenCiphertextTheConfiguredKeyCannotOpen_ThenFails(t *testing.T) {
+func TestOpenedProvider_GivenCiphertextTheConfiguredKeyCannotOpen_ThenFails(t *testing.T) {
 	objects, _ := providerMocks(t)
 	foreign, err := providerkey.SealPayload(mustKeys(otherEncryptionKey), providerkey.Ref{UserID: 7, SyncID: "anthropic-main"}, storedProviderPlain)
 	require.NoError(t, err)
@@ -292,7 +292,7 @@ func TestProviderAPIKey_GivenCiphertextTheConfiguredKeyCannotOpen_ThenFails(t *t
 		UserID: 7, Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main", Payload: foreign,
 	}, nil)
 
-	_, err = NewProviderKeySource().ProviderAPIKey(context.Background(), 7, "anthropic-main")
+	_, err = openedProvider(context.Background(), 7, "anthropic-main")
 
 	assert.ErrorIs(t, err, providerkey.ErrUnopenable)
 }
