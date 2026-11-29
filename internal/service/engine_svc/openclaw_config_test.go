@@ -160,16 +160,6 @@ func TestNormalizeBackendConfig_GivenOpenClawWithForeignFields_ThenRejectedWithT
 	}
 }
 
-func TestCreateBackend_GivenOpenClawWithProvider_ThenRejectWithoutWriting(t *testing.T) {
-	ctx, _, _, _ := setupBackendWrite(t)
-	_, err := New().CreateBackend(ctx, BackendWriteInput{
-		UserID: 7, Name: stringPtr("claw"), Type: stringPtr("openclaw"), ProviderKey: stringPtr("prov-1"),
-		DeviceFingerprint: stringPtr("sha256:aaaa"), Config: openClawConfig("ws://127.0.0.1:18789"),
-	})
-	require.Error(t, err)
-	assert.Equal(t, code.EngineOpenClawProviderModelNotAllowed, engineErrorCode(t, err))
-}
-
 func TestNormalizeBackendConfig_GivenOtherBackendTypes_ThenConfigIsUntouched(t *testing.T) {
 	for _, typ := range []string{"claudecode", "codex", "hermes", ""} {
 		t.Run(typ, func(t *testing.T) {
@@ -181,54 +171,6 @@ func TestNormalizeBackendConfig_GivenOtherBackendTypes_ThenConfigIsUntouched(t *
 			assert.JSONEq(t, `{"sandbox":"workspace-write"}`, string(got))
 		})
 	}
-}
-
-// 实测：`agrctl create backend --type openclaw`（没给 --config）经 server 建出了 config {}
-// 的行，桌面端每 30 s 报一次落不了地。创建与更新都要在落库前拒绝：不取号、不写。
-func TestBackendWrites_GivenOpenClawWithoutGateway_ThenRejectWithoutWriting(t *testing.T) {
-	ctx, _, _, _ := setupBackendWrite(t) // 没有查设备、取号、落库的期望：config 先判
-
-	_, err := New().CreateBackend(ctx, BackendWriteInput{
-		UserID: 7, Name: stringPtr("claw-self"), Type: stringPtr("openclaw"),
-		DeviceFingerprint: stringPtr("sha256:aaaa"),
-	})
-	require.Error(t, err)
-	assert.Equal(t, code.EngineOpenClawGatewayURLRequired, engineErrorCode(t, err))
-
-	_, err = New().CreateBackend(ctx, BackendWriteInput{
-		UserID: 7, Name: stringPtr("claw-self"), Type: stringPtr("openclaw"),
-		DeviceFingerprint: stringPtr("sha256:aaaa"), Config: openClawConfig("ws://gateway.example.com:18789"),
-	})
-	require.Error(t, err)
-	assert.Equal(t, code.EngineOpenClawGatewayURLPlaintextRemote, engineErrorCode(t, err))
-}
-
-func TestUpdateBackend_GivenOpenClawWithUnsafeGateway_ThenRejectWithoutWriting(t *testing.T) {
-	ctx, _, objects, _ := setupBackendWrite(t)
-	expectLockedBackend(objects, `{"name":"claw","type":"openclaw","config":{"openclawGatewayUrl":"ws://127.0.0.1:18789","openclawSessionMode":"per-agentre-session"}}`)
-
-	_, err := New().UpdateBackend(ctx, BackendWriteInput{
-		UserID: 7, SyncID: "backend-1", DeviceFingerprint: stringPtr("sha256:aaaa"),
-		Config: openClawConfig("wss://gateway.example.com/openclaw?token=secret"),
-	})
-	require.Error(t, err)
-	assert.Equal(t, code.EngineOpenClawGatewayURLCredentials, engineErrorCode(t, err))
-}
-
-func TestCreateBackend_GivenValidOpenClaw_ThenNormalizedConfigIsStored(t *testing.T) {
-	ctx, ctrl, objects, states := setupBackendWrite(t)
-	registerActiveDevice(ctrl, 7, "sha256:aaaa")
-	saved := captureSave(objects, states)
-
-	got, err := New().CreateBackend(ctx, BackendWriteInput{
-		UserID: 7, Name: stringPtr("claw"), Type: stringPtr("openclaw"), DeviceFingerprint: stringPtr("sha256:aaaa"),
-		Config: json.RawMessage(`{"openclawGatewayUrl":" ws://LOCALHOST:18789/ ","openclawAgentId":"main"}`),
-	})
-
-	require.NoError(t, err)
-	want := `{"openclawGatewayUrl":"ws://localhost:18789/","openclawAgentId":"main","openclawSessionMode":"per-agentre-session"}`
-	assert.JSONEq(t, want, payloadRaw(t, saved.Payload, "config"))
-	assert.JSONEq(t, want, string(got.Config))
 }
 
 func rawKey(t *testing.T, config json.RawMessage, key string) string {

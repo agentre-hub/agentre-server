@@ -188,7 +188,8 @@ const response: IssueBoardResponse = {
       position: 1,
       project_sync_id: "",
       agent_sync_id: "agent-a",
-      agent_backend_sync_id: "backend-1",
+      engine_profile_sync_id: "profile-1",
+      device_fingerprint: "fp-nuc",
       llm_provider_key: "p",
       llm_model_key: "m",
       closed_at: 0,
@@ -260,7 +261,9 @@ describe("response → view model", () => {
     // 未归属在表单里说的是 null，不是 0。
     expect(value.projectId).toBeNull();
     expect(ids.syncIdOf(value.assigneeAgentId ?? 0)).toBe("agent-a");
-    expect(ids.syncIdOf(value.agentBackendId ?? 0)).toBe("backend-1");
+    // 引擎配置与设备两项（规格 2026-11-25「看板任务」）：都可空，空 = 跟随成员 / 按派发规则。
+    expect(ids.syncIdOf(value.engineProfileId ?? 0)).toBe("profile-1");
+    expect(value.deviceFingerprint).toBe("fp-nuc");
     expect(value.llmProviderKey).toBe("p");
     expect(value.llmModelKey).toBe("m");
     expect(value.labelIds.map((id) => ids.syncIdOf(id))).toEqual(["lab-bug"]);
@@ -276,7 +279,8 @@ describe("response → view model", () => {
         projectId: null,
         labelIds: [ids.idOf("lab-bug")],
         assigneeAgentId: ids.idOf("agent-a"),
-        agentBackendId: null,
+        engineProfileId: ids.idOf("profile-2"),
+        deviceFingerprint: "",
         llmProviderKey: "p",
         llmModelKey: "",
       },
@@ -289,7 +293,9 @@ describe("response → view model", () => {
       stage: "doing",
       project_sync_id: "",
       agent_sync_id: "agent-a",
-      agent_backend_sync_id: "",
+      engine_profile_sync_id: "profile-2",
+      // 空串 = 显式清掉手动设备（省略的意思是「这次没提到它」）。
+      device_fingerprint: "",
       llm_provider_key: "p",
       llm_model_key: "",
       label_sync_ids: ["lab-bug"],

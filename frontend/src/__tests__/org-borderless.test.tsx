@@ -31,28 +31,9 @@ const chart: OrgChartResponse = {
       name: "Alice",
       department_sync_id: "dept-eng",
       sort_order: 0,
-      exec_targets: [
-        {
-          sync_id: "et-1",
-          rank: 1,
-          backend_sync_id: "backend-1",
-          backend_name: "Claude Code",
-          backend_type: "claude_code",
-          device_unspecified: false,
-          availability: "available",
-          current: true,
-        },
-        {
-          sync_id: "et-2",
-          rank: 2,
-          backend_sync_id: "backend-2",
-          backend_name: "Codex",
-          backend_type: "codex",
-          device_unspecified: false,
-          availability: "available",
-          current: false,
-        },
-      ],
+      engine: null,
+      effective_engine: { sync_id: "", name: "", runtime: "" },
+      engine_follows: true,
     },
   ],
 };
@@ -91,7 +72,6 @@ beforeEach(async () => {
   mockedStartChannel.mockReturnValue({ stop: vi.fn() });
   mockedApi.mockImplementation(async (path: string) => {
     if (path === "/v1/workspace/org") return chart;
-    if (path === "/v1/workspace/org/backends") return { backends: [] };
     throw new Error(`unexpected request: ${path}`);
   });
 });

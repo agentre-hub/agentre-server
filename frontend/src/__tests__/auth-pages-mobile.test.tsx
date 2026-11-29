@@ -307,7 +307,7 @@ describe("设备重命名对话框（I23）", () => {
     });
     renderAt(<Devices />);
     const row = (await screen.findByText("mac-mini")).closest(
-      '[data-slot="card"]',
+      '[data-testid^="device-row-"]',
     ) as HTMLElement;
     fireEvent.pointerDown(
       within(row).getByRole("button", { name: "Actions for mac-mini" }),

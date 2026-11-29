@@ -23,10 +23,11 @@ func encodeNotification(signal accountchan_svc.Frame) ([]byte, error) {
 	case accountchan_svc.FrameTypeDevicePresence:
 		notification.Payload = &agentrewire.Notification_AccountDevicePresence{AccountDevicePresence: &agentrewire.AccountDevicePresence{}}
 	case accountchan_svc.FrameTypeLeaseRevoked:
-		// 这一版 pin 的 agentre-wire 还没有 Notification.account_lease_revoked：不发（交回
-		// nil，encodeSignals 跳过）、也不当成认不出的种类告警。抬钉时（任务 24）映射成
-		// AccountLeaseRevoked{provider_keys}，并只发给 Devices 圈到的那台 agentred 的连接。
-		return nil, nil
+		// 只带作用域里的供应商；圈哪几台设备由 encodeSignals 按连接过滤（addressedTo），
+		// 不上线——agentred 收到的就是「这几个供应商（空 = 全部）的租约作废了」。
+		notification.Payload = &agentrewire.Notification_AccountLeaseRevoked{AccountLeaseRevoked: &agentrewire.AccountLeaseRevoked{
+			ProviderKeys: signal.ProviderKeys,
+		}}
 	default:
 		return nil, fmt.Errorf("unknown account channel signal %q", signal.Type)
 	}

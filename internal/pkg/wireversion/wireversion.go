@@ -49,4 +49,8 @@ var Protocol = protocolversion.Protocol()
 // 0.9.0：规格 2026-11-25-agrctl-account-peer——agentred 拒绝在运行中的会话上再开一轮
 // （RUNTIME_RUN 回 CodeRuntimeSessionRunning），并自己在轮末补发残留插话；控制台随之不再
 // 在浏览器里补发。两边必须同版本切换，floor 随 pkg/wire 的 pin 一起抬。
-const MinSupported = "0.9.0"
+//
+// 0.10.0：规格 2026-11-25-decouple-member-engine-device——旧执行模型的 wire 字段删掉并保留编号
+// （RuntimeRunRequest.backend、CtlBackend、CTL_KIND_BACKEND、CtlAgent.backend_ids、LLM_UPSERT），
+// 开一轮只带引擎配置；跨代对端握手即拒，floor 随 pkg/wire 的 pin 一起抬。
+const MinSupported = "0.10.0"

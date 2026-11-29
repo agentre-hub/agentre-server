@@ -509,7 +509,7 @@ func goldenExchanges() []exchange {
 				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, []string{sync_entity.KindLLMProvider}).
 					Return([]*sync_entity.SyncObject{{
 						Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main",
-						Payload: `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-engine-secret","models":[]}`,
+						Payload: `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-engine-secret","models":[],"reach":{"mode":"devices","devices":["` + agentFingerpr + `"]}}`,
 					}}, nil)
 			},
 			wantStatus: http.StatusOK,
@@ -632,6 +632,27 @@ func goldenExchanges() []exchange {
 			wantCode:   0,
 		},
 
+		// 设置 › 设备（控制台）：账号设备顺序——有 device_pref 的按 sort_order、其余按创建顺序
+		// 接在后面——与各自的标签；cli 设备不在列，没有偏好的设备 labels 是 []。
+		{
+			name:   "engine-device-prefs-browser-list",
+			method: http.MethodGet,
+			path:   "/v1/engine/device-prefs",
+			auth:   authBrowser,
+			arrange: func(m *syncMocks) {
+				m.device.EXPECT().ListByUser(gomock.Any(), goldenUserID).Return([]*device_entity.Device{
+					{ID: goldenDeviceID, UserID: goldenUserID, Kind: device_entity.KindDesktop, Fingerprint: goldenFingerprint, Name: "mac", Status: consts.ACTIVE},
+					{ID: 3, UserID: goldenUserID, Kind: device_entity.KindAgentred, Fingerprint: agentFingerpr, Name: "nuc", Status: consts.ACTIVE},
+					{ID: 4, UserID: goldenUserID, Kind: device_entity.KindCLI, Fingerprint: "fp-cli-01", Status: consts.ACTIVE},
+				}, nil)
+				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, []string{syncwire.KindDevicePref}).Return([]*sync_entity.SyncObject{
+					{ID: 2, Kind: syncwire.KindDevicePref, SyncID: "pref-2", AgentredFingerprint: agentFingerpr, Payload: `{"labels":["gpu"],"sort_order":0}`},
+				}, nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+
 		// 派发计划（agrctl 账号模式 agentre internal/pkg/ctlaccount 按它解，控制台也读它）：
 		// 共享派发函数对每台参与设备的判定。这一条手动指定了 agentred、换用了一份引擎配置、
 		// 带项目：agentred 通过（reason.code 为空串、labels 是 []），选中它并带上项目在它上面的
@@ -679,7 +700,7 @@ func (goldenOnline) IsDaemonOnline(_ context.Context, _ int64, fingerprint strin
 // 各取一个闭合词表里的值。goldenFactsReportedAt 是 server 收到它的时刻（字面量，
 // 不来自时钟）。
 const (
-	goldenFactsReport     = `{"collected_at":1700000000000,"runtimes":[{"runtime":"claudecode","found":true,"version":"2.1.3","path":"/usr/local/bin/claude","below_minimum":false,"native_login":"loggedIn"},{"runtime":"piagent","found":false,"below_minimum":false}],"acp_engines":[{"engine_sync_id":"profile-1","resolvable":true}],"service_engines":[{"engine_sync_id":"profile-3","runtime":"hermes","credential_present":true,"last_connection":"succeeded","last_connection_at":1699999999000}],"skill_packs":[{"runtime":"claudecode","pack_ids":["superpowers@claude-plugins-official"]}],"local_paths":[{"project_sync_id":"` + projectSyncID + `","path":"/work/p1"}]}`
+	goldenFactsReport     = `{"collected_at":1700000000000,"runtimes":[{"runtime":"claudecode","found":true,"version":"2.1.3","path":"/usr/local/bin/claude","below_minimum":false,"native_login":"loggedIn","native_login_method":"claudeAccount"},{"runtime":"piagent","found":false,"below_minimum":false}],"acp_engines":[{"engine_sync_id":"profile-1","resolvable":true}],"service_engines":[{"engine_sync_id":"profile-3","runtime":"hermes","credential_present":true,"last_connection":"succeeded","last_connection_at":1699999999000}],"skill_packs":[{"runtime":"claudecode","pack_ids":["superpowers@claude-plugins-official"]}],"local_paths":[{"project_sync_id":"` + projectSyncID + `","path":"/work/p1"}]}`
 	goldenFactsReportedAt = int64(1700000005000)
 )
 

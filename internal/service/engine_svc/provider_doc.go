@@ -80,6 +80,12 @@ func (d providerDoc) apply(in ProviderWriteInput, create bool) {
 	if _, ok := d["models"]; !ok {
 		d["models"] = json.RawMessage(`[]`)
 	}
+	if in.Reach != nil {
+		reach := normalizedReach(*in.Reach)
+		if raw, err := json.Marshal(reach); err == nil {
+			d["reach"] = raw
+		}
+	}
 	if in.Enabled != nil {
 		d.setBool("enabled", in.Enabled)
 	} else if create {

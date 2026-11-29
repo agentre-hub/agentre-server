@@ -19,7 +19,7 @@ import (
 )
 
 // readKinds 是一次读要取的全部同步组类型：资源本身，加上它们的关联行（项目成员、项目
-// 路径）。ctl 的 backend 资源是引擎配置（协议抬到 CtlEngine 之前由 CtlBackend 承载）。
+// 路径）。
 var readKinds = []string{
 	sync_entity.KindDepartment, sync_entity.KindAgent,
 	sync_entity.KindProject, sync_entity.KindProjectAgent, sync_entity.KindProjectLocation,
@@ -189,9 +189,9 @@ func (st *state) list(kind agentrewire.CtlKind) ([]*agentrewire.CtlResource, err
 		for i := range st.models {
 			out = append(out, &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Model{Model: st.modelDoc(&st.models[i])}})
 		}
-	case agentrewire.CtlKind_CTL_KIND_BACKEND:
+	case agentrewire.CtlKind_CTL_KIND_ENGINE:
 		for _, r := range st.byKind[syncwire.KindEngineProfile] {
-			out = append(out, &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Backend{Backend: st.backendDoc(r)}})
+			out = append(out, &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Engine{Engine: st.engineDoc(r)}})
 		}
 	default:
 		return nil, badRequest("unknown resource kind %s", kind)
@@ -215,24 +215,58 @@ func (st *state) get(kind agentrewire.CtlKind, id int64) (*agentrewire.CtlResour
 func (st *state) agentDoc(r *sync_entity.SyncObject) *agentrewire.CtlAgent {
 	var p syncwire.AgentPayload
 	_ = json.Unmarshal([]byte(r.Payload), &p)
+	engineID, follows := st.agentEngine(p)
 	return &agentrewire.CtlAgent{
 		Id: r.ID, Name: p.Name, Description: p.Description, DepartmentId: st.idOf(p.DepartmentSyncID),
-		BackendIds: st.agentEngineIDs(p), Pinned: p.Pinned,
-		AvatarColor: p.AvatarColor, AvatarIcon: p.AvatarIcon, SystemBadge: p.SystemBadge,
-		SyncId: r.SyncID,
+		Pinned: p.Pinned, AvatarColor: p.AvatarColor, AvatarIcon: p.AvatarIcon, SystemBadge: p.SystemBadge,
+		SyncId: r.SyncID, EngineId: engineID, EngineFollows: follows,
 	}
 }
 
-// agentEngineIDs 是成员自己引用的引擎配置（至多一个）；跟随部门链、或引用的配置已不在时为空。
-func (st *state) agentEngineIDs(p syncwire.AgentPayload) []int64 {
-	if p.Engine == nil {
+// agentEngine 是成员生效的引擎配置（CtlEngine.id）与它是不是继承来的：成员自己引用的存活
+// 配置 › 所在部门的成员默认引擎 › 上级部门 › 账号默认（与桌面端 department_svc 的生效规则、
+// 控制台派发计划同一条链）。引用指向已删的配置时跟随上一级；哪一级都没有时为 0。
+func (st *state) agentEngine(p syncwire.AgentPayload) (int64, bool) {
+	if p.Engine != nil {
+		if row := st.liveProfile(p.Engine.EngineProfileSyncID); row != nil {
+			return row.ID, false
+		}
+	}
+	seen := map[string]bool{}
+	for dept := p.DepartmentSyncID; dept != "" && !seen[dept]; {
+		seen[dept] = true
+		row := st.bySync[dept]
+		if row == nil || row.Kind != sync_entity.KindDepartment {
+			break
+		}
+		var dp syncwire.DepartmentPayload
+		if json.Unmarshal([]byte(row.Payload), &dp) != nil {
+			break
+		}
+		if dp.DefaultEngineProfileSyncID != nil {
+			if profile := st.liveProfile(*dp.DefaultEngineProfileSyncID); profile != nil {
+				return profile.ID, true
+			}
+		}
+		dept = dp.ParentSyncID
+	}
+	for _, row := range st.byKind[syncwire.KindEngineProfile] {
+		var pp syncwire.EngineProfilePayload
+		if json.Unmarshal([]byte(row.Payload), &pp) == nil && pp.AccountDefault {
+			return row.ID, true
+		}
+	}
+	return 0, true
+}
+
+func (st *state) liveProfile(syncID string) *sync_entity.SyncObject {
+	if syncID == "" {
 		return nil
 	}
-	row := st.bySync[p.Engine.EngineProfileSyncID]
-	if row == nil || row.Kind != syncwire.KindEngineProfile {
-		return nil
+	if row := st.bySync[syncID]; row != nil && row.Kind == syncwire.KindEngineProfile {
+		return row
 	}
-	return []int64{row.ID}
+	return nil
 }
 
 func (st *state) departmentDoc(r *sync_entity.SyncObject) *agentrewire.CtlDepartment {
@@ -314,7 +348,7 @@ func (st *state) projectDoc(r *sync_entity.SyncObject) *agentrewire.CtlProject {
 func (st *state) backendRefs(providerSyncID, modelKey string) int32 {
 	var n int32
 	for _, r := range st.byKind[syncwire.KindEngineProfile] {
-		var p syncwire.AgentBackendPayload
+		var p syncwire.EngineProfilePayload
 		if json.Unmarshal([]byte(r.Payload), &p) != nil || p.ProviderKey != providerSyncID {
 			continue
 		}
@@ -348,14 +382,9 @@ func (st *state) modelDoc(m *modelRef) *agentrewire.CtlModel {
 	}
 }
 
-// backendTypeOpenClaw 是 OpenClaw 后端的 type 字面量（同步契约里的 AgentBackendPayload.Type），
-// 与桌面端 agent_backend_entity.TypeOpenClaw 同值。
-const backendTypeOpenClaw = "openclaw"
-
-// backendDoc 把一份引擎配置写成 ctl 的 backend 文档。引擎配置没有设备，也没有 CLI 路径（它按
-// 运行时与设备单独存），这两格因此为空。OpenClaw token 住在设备的钥匙串里，server 够不到，
-// 只能报 UNKNOWN；没有 token 概念的类型报 UNSPECIFIED（同桌面端 openClawTokenState 的口径）。
-func (st *state) backendDoc(r *sync_entity.SyncObject) *agentrewire.CtlBackend {
+// engineDoc 把一份引擎配置写成 ctl 的 engine 文档。引擎配置没有设备、按设备的 CLI 路径与
+// 任何凭据（与桌面端 engineDocFrom 同口径）。
+func (st *state) engineDoc(r *sync_entity.SyncObject) *agentrewire.CtlEngine {
 	var doc map[string]json.RawMessage
 	_ = json.Unmarshal([]byte(r.Payload), &doc)
 	str := func(key string) string {
@@ -363,11 +392,10 @@ func (st *state) backendDoc(r *sync_entity.SyncObject) *agentrewire.CtlBackend {
 		_ = json.Unmarshal(doc[key], &v)
 		return v
 	}
-	backendType := str("type")
-	out := &agentrewire.CtlBackend{
-		Id: r.ID, Name: str("name"), Type: backendType, ProviderId: st.idOf(str("provider_key")),
+	out := &agentrewire.CtlEngine{
+		Id: r.ID, Name: str("name"), Type: str("type"), ProviderId: st.idOf(str("provider_key")),
 		ReasoningEffort: str("reasoning_effort"), ConfigJson: compactObject(doc["config"]),
-		SyncId: r.SyncID, TokenState: backendTokenState(backendType),
+		SyncId: r.SyncID,
 	}
 	if m := st.modelByKey(str("provider_key"), str("model_key")); m != nil {
 		out.ModelId = m.id
@@ -379,17 +407,7 @@ func (st *state) backendDoc(r *sync_entity.SyncObject) *agentrewire.CtlBackend {
 	return out
 }
 
-// backendTokenState 报后端 token 的状态。OpenClaw token 存在绑定设备的钥匙串里，server
-// 端只有同步过来的文档，够不到那台设备，因此恒报 UNKNOWN；其它类型没有 token 概念，报
-// UNSPECIFIED。
-func backendTokenState(backendType string) agentrewire.CtlTokenState {
-	if backendType != backendTypeOpenClaw {
-		return agentrewire.CtlTokenState_CTL_TOKEN_STATE_UNSPECIFIED
-	}
-	return agentrewire.CtlTokenState_CTL_TOKEN_STATE_UNKNOWN
-}
-
-// compactObject 把后端 config 原文收成紧凑 JSON；不是对象（含缺席）读作 {}。
+// compactObject 把引擎配置的 config 原文收成紧凑 JSON；不是对象（含缺席）读作 {}。
 func compactObject(raw json.RawMessage) string {
 	var obj map[string]json.RawMessage
 	if json.Unmarshal(raw, &obj) != nil || obj == nil {
@@ -414,8 +432,8 @@ func resourceID(r *agentrewire.CtlResource) int64 {
 		return d.Provider.GetId()
 	case *agentrewire.CtlResource_Model:
 		return d.Model.GetId()
-	case *agentrewire.CtlResource_Backend:
-		return d.Backend.GetId()
+	case *agentrewire.CtlResource_Engine:
+		return d.Engine.GetId()
 	}
 	return 0
 }

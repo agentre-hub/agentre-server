@@ -25,6 +25,9 @@ type Provider struct {
 	DefaultModelKey string  `json:"default_model_key"`
 	Enabled         bool    `json:"enabled"`
 	Models          []Model `json:"models"`
+	// Reach 是「谁能连到」：mode any（任何设备）/ devices（只有 devices 里的设备指纹）；
+	// 缺席 = 任何设备。
+	Reach *syncwire.LLMProviderReach `json:"reach,omitempty"`
 }
 type providerFields struct {
 	Name            *string  `json:"name" binding:"omitempty,max=255"`
@@ -34,6 +37,8 @@ type providerFields struct {
 	DefaultModelKey *string  `json:"default_model_key" binding:"omitempty,max=255"`
 	Models          *[]Model `json:"models"`
 	Enabled         *bool    `json:"enabled"`
+	// Reach 缺席 = 不改；devices 只能是本账号存活的桌面端或 agentred（否则 400）。
+	Reach *syncwire.LLMProviderReach `json:"reach"`
 }
 type ListProvidersRequest struct {
 	mux.Meta `path:"/v1/engine/providers" method:"GET"`
@@ -91,82 +96,6 @@ type DeleteProviderModelRequest struct {
 	ProviderKey string `uri:"provider_key" binding:"required,max=255"`
 	ModelKey    string `uri:"model_key" binding:"required,max=255"`
 }
-type CLIByDevice struct {
-	Fingerprint string `json:"fingerprint"`
-	Status      string `json:"status"`
-}
-type Backend struct {
-	SyncID      string `json:"sync_id"`
-	Name        string `json:"name"`
-	Type        string `json:"type"`
-	ProviderKey string `json:"provider_key"`
-	ModelKey    string `json:"model_key"`
-	// EnvJSON 是这条后端的透传环境变量表（JSON 文本）。它**刻意**下发浏览器：控制台
-	// 与桌面端用同一个编辑器，读得到才编辑得动。api_key 与 cli_path 没有跟着松，
-	// 见 guard_test.go。
-	EnvJSON         string `json:"env_json"`
-	ReasoningEffort string `json:"reasoning_effort"`
-	// Config 是后端的单类型独占设置对象，键表归 syncwire.AgentBackendConfig
-	// （modelRoutes、sandbox、defaultPermissionMode 等 camelCase 键）。
-	// 旧平铺格式的行读作 {}。
-	Config      json.RawMessage `json:"config"`
-	RefCount    int             `json:"ref_count"`
-	CLIByDevice []CLIByDevice   `json:"cli_by_device"`
-	// DeviceFingerprint 是这个后端的运行设备指纹（决策 5：必填）。它是 sync_objects 既有列
-	// agentred_fingerprint 的镜像，不是 agent_backend 载荷里的一个键。
-	DeviceFingerprint string `json:"device_fingerprint"`
-}
-type backendFields struct {
-	Name        *string `json:"name" binding:"omitempty,max=255"`
-	Type        *string `json:"type" binding:"omitempty,max=64"`
-	ProviderKey *string `json:"provider_key" binding:"omitempty,max=255"`
-	ModelKey    *string `json:"model_key" binding:"omitempty,max=255"`
-	// Config 缺省即不改；带上就整体替换存着的 config。它必须是 JSON 对象，
-	// 其它取值（含 null）由服务层拒绝、不落库（engine_svc.checkBackendConfig）。
-	Config json.RawMessage `json:"config"`
-	// EnvJSON 缺省即不改：整表覆写只在浏览器显式送来这个字段时发生，
-	// 只换设备之类的 PATCH 不会顺手抹掉用户存着的表。
-	EnvJSON         *string `json:"env_json" binding:"omitempty,max=65535"`
-	ReasoningEffort *string `json:"reasoning_effort" binding:"omitempty,max=255"`
-	CLIPath         *string `json:"cli_path"`
-	// DeviceFingerprint 必填（决策 5）；required 校验落在服务层，好让 CLIPath / builtin 各自的
-	// 专属错误码优先命中，就地留空只在这里过 max 长度。
-	DeviceFingerprint *string `json:"device_fingerprint" binding:"omitempty,max=128"`
-}
-type ListBackendsRequest struct {
-	mux.Meta `path:"/v1/engine/backends" method:"GET"`
-}
-type ListBackendsResponse struct {
-	Backends []Backend `json:"backends"`
-}
-type CreateBackendRequest struct {
-	mux.Meta `path:"/v1/engine/backends" method:"POST"`
-	backendFields
-}
-type UpdateBackendRequest struct {
-	mux.Meta `path:"/v1/engine/backends/:sync_id" method:"PATCH"`
-	SyncID   string `uri:"sync_id" binding:"required,max=255"`
-	backendFields
-}
-type DeleteBackendRequest struct {
-	mux.Meta `path:"/v1/engine/backends/:sync_id" method:"DELETE"`
-	SyncID   string `uri:"sync_id" binding:"required,max=255"`
-}
-
-type CLIOverlay struct {
-	BackendSyncID string `json:"backend_sync_id"`
-	Fingerprint   string `json:"fingerprint"`
-	Status        string `json:"status"`
-	// CLIPath 是那台机器上的可执行文件绝对路径，**刻意**下发（唯一一个这样的浏览器
-	// DTO 字段，guard_test.go 钉着这一点）：控制台要配它，就得先读得回配过的值。
-	CLIPath string `json:"cli_path"`
-}
-type ListCLIOverlaysRequest struct {
-	mux.Meta `path:"/v1/engine/cli-overlays" method:"GET"`
-}
-type ListCLIOverlaysResponse struct {
-	Overlays []CLIOverlay `json:"overlays"`
-}
 
 // ── 引擎配置（规格 2026-11-25「组织成员与执行位置解耦」决策 2，设置 › 引擎配置）──────────
 //
@@ -180,7 +109,8 @@ type EngineProfile struct {
 	Type        string `json:"type"`
 	ProviderKey string `json:"provider_key"`
 	ModelKey    string `json:"model_key"`
-	// EnvJSON 与 Backend.EnvJSON 同理**刻意**下发：控制台与桌面端用同一个编辑器。
+	// EnvJSON 是透传环境变量表（JSON 文本），**刻意**下发：控制台与桌面端用同一个编辑器，读得到
+	// 才编辑得动。api_key 与 cli_path 没有跟着松，见 guard_test.go。
 	EnvJSON         string `json:"env_json"`
 	ReasoningEffort string `json:"reasoning_effort"`
 	// Config 是单类型独占设置对象，键表归 syncwire.AgentBackendConfig。
@@ -259,8 +189,8 @@ type SetAccountDefaultEngineProfileRequest struct {
 
 // ── 每设备 CLI 路径（设置 › 设备：仅此设备的覆盖，空 = 自动探测）──────────────────────
 
-// DeviceCLIPath 是（运行时, 设备）上的 CLI 路径。cli_path **刻意**下发（与 CLIOverlay 同理，
-// guard_test.go 钉着）：控制台要配它，就得读得回配过的值。
+// DeviceCLIPath 是（运行时, 设备）上的 CLI 路径。cli_path **刻意**下发（唯一这样的浏览器 DTO
+// 字段，guard_test.go 钉着）：控制台要配它，就得读得回配过的值。
 type DeviceCLIPath struct {
 	Runtime     string `json:"runtime"`
 	Fingerprint string `json:"fingerprint"`
@@ -280,6 +210,40 @@ type SetDeviceCLIPathRequest struct {
 	Runtime     string `json:"runtime" binding:"required,max=64"`
 	Fingerprint string `json:"fingerprint" binding:"required,max=128"`
 	CLIPath     string `json:"cli_path" binding:"max=4096"`
+}
+
+// ── 设备顺序与标签（设置 › 设备；控制台没有本机优先开关，设备顺序即账号顺序）─────────────
+
+// DevicePref 是账号设备顺序里的一台设备（只有存活的桌面端与 agentred）与它的标签。
+type DevicePref struct {
+	DeviceID    int64    `json:"device_id"`
+	Fingerprint string   `json:"fingerprint"`
+	Name        string   `json:"name"`
+	Kind        string   `json:"kind"`
+	Labels      []string `json:"labels"`
+}
+
+// DevicePrefsResponse 按账号设备顺序列出设备；两条写都交回写完之后的这一份。
+type DevicePrefsResponse struct {
+	Devices []DevicePref `json:"devices"`
+}
+
+type ListDevicePrefsRequest struct {
+	mux.Meta `path:"/v1/engine/device-prefs" method:"GET"`
+}
+
+// ReorderDevicesRequest 把账号设备顺序改成 fingerprints（拖动之后的新顺序）；没提到的设备按原来的
+// 相对次序接在后面，重复或不参与派发的指纹整个请求拒收。
+type ReorderDevicesRequest struct {
+	mux.Meta     `path:"/v1/engine/device-prefs/order" method:"PUT"`
+	Fingerprints []string `json:"fingerprints" binding:"required,max=200,dive,max=255"`
+}
+
+// SetDeviceLabelsRequest 整组替换一台设备的标签（空数组 = 清空）。
+type SetDeviceLabelsRequest struct {
+	mux.Meta    `path:"/v1/engine/device-prefs/labels" method:"PUT"`
+	Fingerprint string   `json:"fingerprint" binding:"required,max=255"`
+	Labels      []string `json:"labels" binding:"max=32,dive,max=255"`
 }
 
 // ── 设备快照 ────────────────────────────────────────────────────────────────

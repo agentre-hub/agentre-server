@@ -113,7 +113,7 @@
     "expand": "展开详情",
     "collapse": "收起详情",
     "runnableAgents": "能跑的 Agent",
-    "rankLabel": "第 {{rank}} 档",
+    "rankLabel": "第 {{rank}} 顺位",
     "projects": "项目",
     "configured": "已配置",
     "notConfigured": "未配置",
@@ -140,7 +140,9 @@
     "mobile": {
       "onlineSummary": "{{online}} / {{total}} 台在线",
       "upgradable": "可以升级"
-    }
+    },
+    "reorderFailed": "设备顺序没保存上，已恢复成服务器上的顺序。",
+    "rankDefault": "默认"
   },
   "upgrade": {
     "badge": "可升级 {{version}}",

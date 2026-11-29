@@ -102,27 +102,18 @@ const agents = [
     // Agent 自己选的图标键（共享包 org/icon-registry 的 key）。
     avatar_icon: "bot",
     project_sync_ids: ["proj-1"],
-    has_available_target: true,
-    exec_targets: [
-      { rank: 1, availability: "no_device", device_unspecified: true },
-      {
-        rank: 2,
-        device_name: "Study Mini",
-        availability: "available",
-        current: true,
-      },
-    ],
+    runnable: true,
+    engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
+    engine_follows: true,
   },
   {
     sync_id: "agent-2",
     name: "Docs Agent",
     avatar_color: "agent-11",
     project_sync_ids: ["proj-root"],
-    has_available_target: false,
-    exec_targets: [
-      { rank: 1, availability: "no_device", device_unspecified: true },
-      { rank: 2, device_name: "Office Mac mini", availability: "offline" },
-    ],
+    runnable: false,
+    engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
+    engine_follows: true,
   },
 ];
 
@@ -135,7 +126,7 @@ const presetAgents = [
   {
     ...agents[1],
     avatar_icon: "terminal",
-    has_available_target: true,
+    runnable: true,
     project_sync_ids: ["proj-1"],
   },
   {
@@ -165,52 +156,105 @@ const projects = [
   },
 ];
 
+function reason(code: string, extra: Record<string, unknown> = {}) {
+  return {
+    code,
+    last_seen: 0,
+    runtime: "",
+    labels: [],
+    project: "",
+    provider: "",
+    engine: "",
+    ...extra,
+  };
+}
+
+/** GET /v1/workspace/dispatch-target 的应答：按派发顺序逐台判定，选中 Study Mini。 */
 const availablePlan: DispatchPlan = {
   agent_sync_id: "agent-1",
-  tiers: [
-    { rank: 1, availability: "no_device", current: false },
+  found: true,
+  chosen_by: "account_order",
+  engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
+  devices: [
     {
-      rank: 2,
-      backend_sync_id: "b-a",
       device_id: 20,
+      device_fingerprint: "fp-a",
       device_name: "Study Mini",
-      backend_type: "claudecode",
       kind: "agentred",
-      availability: "available",
-      current: true,
+      eligible: true,
+      chosen: true,
+      reason: reason(""),
     },
     {
-      rank: 3,
-      backend_sync_id: "b-b",
       device_id: 21,
+      device_fingerprint: "fp-b",
       device_name: "MacBook Pro",
-      backend_type: "codex",
       kind: "agentred",
-      availability: "available",
-      current: false,
+      eligible: true,
+      chosen: false,
+      reason: reason(""),
     },
   ],
   chosen: {
     device_fingerprint: "fp-a",
     device_id: 20,
     device_name: "Study Mini",
-    backend_type: "claudecode",
     kind: "agentred",
+    engine_sync_id: "p-1",
+    runtime: "claudecode",
   },
   projects: [{ sync_id: "proj-1", name: "frontend", configured: true }],
 };
 
+/** 手动挑了 MacBook Pro 之后服务端重算的那一份。 */
+const pickedPlan: DispatchPlan = {
+  ...availablePlan,
+  chosen_by: "manual",
+  devices: availablePlan.devices.map((d) => ({
+    ...d,
+    chosen: d.device_fingerprint === "fp-b",
+  })),
+  chosen: {
+    device_fingerprint: "fp-b",
+    device_id: 21,
+    device_name: "MacBook Pro",
+    kind: "agentred",
+    engine_sync_id: "p-1",
+    runtime: "claudecode",
+  },
+};
+
 const allUnavailablePlan: DispatchPlan = {
   agent_sync_id: "agent-2",
-  tiers: [
-    { rank: 1, availability: "no_device", current: false },
-    { rank: 2, availability: "unpaired", current: false },
+  found: false,
+  engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
+  devices: [
     {
-      rank: 3,
+      device_id: 22,
+      device_fingerprint: "fp-c",
+      device_name: "Home desktop",
+      kind: "desktop",
+      eligible: false,
+      chosen: false,
+      reason: reason("not_paired"),
+    },
+    {
       device_id: 21,
+      device_fingerprint: "fp-d",
       device_name: "Office Mac mini",
-      availability: "offline",
-      current: false,
+      kind: "agentred",
+      eligible: false,
+      chosen: false,
+      reason: reason("offline"),
+    },
+    {
+      device_id: 23,
+      device_fingerprint: "fp-e",
+      device_name: "Lab box",
+      kind: "agentred",
+      eligible: false,
+      chosen: false,
+      reason: reason("runtime_missing", { runtime: "claudecode" }),
     },
   ],
   chosen: null,
@@ -473,14 +517,10 @@ describe("挑一个 Agent", () => {
 
     const blocked = await screen.findByTestId("agent-pick-agent-2");
     expect(blocked.hasAttribute("disabled")).toBe(true);
-    // 「本机」那一档在网页语境下永远跳过，拿它当理由等于什么都没说——
-    // 要给的是第一档**说得出原因**的。
-    expect(
-      screen.getByTestId("agent-pick-agent-2-target").textContent,
-    ).toContain("Office Mac mini");
-    expect(
-      screen.getByTestId("agent-pick-agent-2-target").textContent,
-    ).toContain("Offline");
+    // 名单只知道「此刻有没有设备能跑它」：原因说缺的是哪一环（逐台原因在派发计划里）。
+    expect(screen.getByTestId("agent-pick-agent-2-target").textContent).toBe(
+      "No device can run it right now",
+    );
 
     fireEvent.click(blocked);
     expect(screen.queryByTestId("draft-session")).toBeNull();
@@ -561,7 +601,7 @@ describe("一条还没发第一句的对话", () => {
     await openDraft();
 
     expect(
-      (await screen.findByTestId("draft-exec-target")).textContent,
+      (await screen.findByTestId("new-session-device-line")).textContent,
     ).toContain("Study Mini");
     // 还没发出去 = 还不是一条会话：列表里不该凭空多一行。
     //
@@ -990,7 +1030,7 @@ describe("一条还没发第一句的对话", () => {
     expect(readRecentAgents()).toEqual([]);
   });
 
-  it("计划取不到时不谎称「没有可用的执行目标」，并给一条重试", async () => {
+  it("计划取不到时不谎称「现在没有能跑的设备」，并给一条重试", async () => {
     stubReads();
     let calls = 0;
     mockFetchPlan.mockImplementation(async () => {
@@ -1002,11 +1042,11 @@ describe("一条还没发第一句的对话", () => {
     renderChat();
     await openDraft();
 
-    // 「这次没问到计划」和「问到了，一档都不可用」是两件事。此前 planError 落到
+    // 「这次没问到计划」和「问到了，一台都跑不了」是两件事。此前 planError 落到
     // 最后一支，输入框下沿写的是后者——一句此刻无从证实的话。
     const failed = await screen.findByTestId("draft-plan-failed");
     await waitFor(() =>
-      expect(screen.queryByText("No available execution target")).toBeNull(),
+      expect(screen.queryByText("No device can run it right now")).toBeNull(),
     );
 
     fireEvent.click(within(failed).getByRole("button", { name: "Retry" }));
@@ -1224,59 +1264,176 @@ describe("一条还没发第一句的对话", () => {
   });
 });
 
-describe("在哪台机器上跑", () => {
-  it("挑定一档后按那一档重取计划（指纹与 cwd 只在 chosen 上）", async () => {
+describe("在哪台设备上跑（共享包设备芯片）", () => {
+  it("弹层按派发顺序列设备，挑一台「只影响这一次」：作为 device 重取计划", async () => {
     stubReads();
-    mockFetchPlan.mockResolvedValue(availablePlan);
+    mockFetchPlan.mockImplementation(async (input) =>
+      input.device === "fp-b" ? pickedPlan : availablePlan,
+    );
     renderChat();
     await openDraft();
 
-    fireEvent.click(await screen.findByTestId("draft-exec-target-chip"));
-    fireEvent.click(await screen.findByTestId("draft-tier-3"));
+    fireEvent.click(await screen.findByTestId("new-session-device-chip"));
+    const picker = await screen.findByTestId("new-session-device-picker");
+    expect(picker.textContent).toContain("This session only");
+    fireEvent.click(within(picker).getByRole("radio", { name: /MacBook Pro/ }));
 
     await waitFor(() =>
       expect(mockFetchPlan).toHaveBeenCalledWith(
-        expect.objectContaining({
-          agentSyncId: "agent-1",
-          targetBackendSyncId: "b-b",
-        }),
+        expect.objectContaining({ agentSyncId: "agent-1", device: "fp-b" }),
       ),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("new-session-device-chip").textContent,
+      ).toContain("MacBook Pro"),
     );
   });
 
-  it("挑定的那一档跑不了时不回落到自动挑，给的是「交回自动挑」", async () => {
+  it("跑不了的设备在弹层里置灰、写原因、不可选", async () => {
     stubReads();
-    mockFetchPlan.mockImplementation(async (input) =>
-      input.targetBackendSyncId === "b-b"
-        ? { ...availablePlan, chosen: null }
-        : availablePlan,
-    );
+    mockFetchPlan.mockResolvedValue({
+      ...availablePlan,
+      devices: [
+        availablePlan.devices[0],
+        {
+          ...availablePlan.devices[1],
+          eligible: false,
+          reason: reason("label_missing", { labels: ["gpu"] }),
+        },
+      ],
+    });
     renderChat();
     await openDraft();
 
-    fireEvent.click(await screen.findByTestId("draft-exec-target-chip"));
-    fireEvent.click(await screen.findByTestId("draft-tier-3"));
-
-    expect(
-      await screen.findByTestId("draft-picked-target-unavailable"),
-    ).toBeTruthy();
-    // 没有悄悄换一台去跑：那一行不该又冒出来说「将在 Study Mini 上运行」。
-    expect(screen.queryByTestId("draft-exec-target")).toBeNull();
-
-    fireEvent.click(screen.getByTestId("draft-use-auto-target"));
-    expect(await screen.findByTestId("draft-exec-target")).toBeTruthy();
+    fireEvent.click(await screen.findByTestId("new-session-device-chip"));
+    const picker = await screen.findByTestId("new-session-device-picker");
+    const blocked = within(picker).getByRole("radio", { name: /MacBook Pro/ });
+    expect(blocked.hasAttribute("disabled")).toBe(true);
+    expect(blocked.textContent).toContain("Missing label gpu");
   });
 
-  it("一档都不可用时逐档给原因，而不是静默失败", async () => {
+  it("一台都跑不了时逐设备给原因，发送停用，「安装」打开设备页并展开那一台", async () => {
     stubReads();
     mockFetchPlan.mockResolvedValue(allUnavailablePlan);
     renderChat();
     await openDraft();
 
-    const block = await screen.findByTestId("draft-all-unavailable");
-    expect(block.textContent).toContain("Not paired");
+    const block = await screen.findByTestId("new-session-no-device");
+    expect(block.textContent).toContain("has no device that can run it");
+    expect(block.textContent).toContain("This computer isn't paired with it");
     expect(block.textContent).toContain("Offline");
-    expect(block.textContent).toContain("No device set");
+    fireEvent.click(within(block).getByRole("button", { name: "Install" }));
+    await waitFor(() => expect(currentPath()).toBe("/devices"));
+    expect(currentSearch()).toBe("?device=fp-e");
+  });
+
+  it("另一份引擎配置能跑时给「这次改用」，点了只改本会话：按它重取计划", async () => {
+    stubReads({
+      "/v1/engine/profiles": {
+        profiles: [
+          { sync_id: "p-1", name: "Claude work", type: "claudecode" },
+          { sync_id: "p-2", name: "Codex spare", type: "codex" },
+        ],
+      },
+      "/v1/engine/providers": { providers: [] },
+    });
+    mockFetchPlan.mockImplementation(async (input) =>
+      input.engineSyncId === "p-2"
+        ? {
+            ...availablePlan,
+            engine: { ...availablePlan.engine, sync_id: "p-2" },
+          }
+        : { ...allUnavailablePlan, agent_sync_id: "agent-1" },
+    );
+    renderChat();
+    await openDraft();
+
+    const use = await screen.findByRole("button", {
+      name: "Use “Codex spare” this time",
+    });
+    fireEvent.click(use);
+    await waitFor(() =>
+      expect(screen.queryByTestId("new-session-no-device")).toBeNull(),
+    );
+    expect(screen.getByTestId("new-session-device-chip").textContent).toContain(
+      "Study Mini",
+    );
+  });
+
+  it("绑定了项目时可「设为项目默认设备」：写在项目上，重取计划", async () => {
+    stubReads({
+      "/v1/workspace/org/projects/update": { sync_id: "proj-1", version: 2 },
+    });
+    mockFetchPlan.mockResolvedValue(availablePlan);
+    renderChat();
+    await openDraft();
+
+    fireEvent.click(await screen.findByTestId("draft-project-chip"));
+    fireEvent.click(await screen.findByTestId("draft-project-proj-1"));
+    await waitFor(() =>
+      expect(mockFetchPlan).toHaveBeenCalledWith(
+        expect.objectContaining({ projectSyncId: "proj-1" }),
+      ),
+    );
+    fireEvent.click(await screen.findByTestId("new-session-device-chip"));
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Make it the project default",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(mockedApi).toHaveBeenCalledWith(
+        "/v1/workspace/org/projects/update",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({
+            sync_id: "proj-1",
+            default_device_fingerprint: "fp-a",
+          }),
+        }),
+      ),
+    );
+  });
+});
+
+/**
+ * 模型胶囊顶部的「引擎配置」一节（规格 2026-11-25「会话」）：默认是成员生效的那份，可为
+ * 本会话换一份，换了就按它重算派发计划。
+ */
+describe("新会话换引擎配置", () => {
+  it("胶囊弹层列出全部引擎配置并标成员默认；换一份后按它重取计划", async () => {
+    stubReads({
+      "/v1/engine/profiles": {
+        profiles: [
+          { sync_id: "p-1", name: "Claude work", type: "claudecode" },
+          { sync_id: "p-2", name: "Codex spare", type: "codex" },
+        ],
+      },
+      "/v1/engine/providers": { providers: [] },
+    });
+    mockFetchPlan.mockResolvedValue(availablePlan);
+    renderChat();
+    await openDraft();
+    await awaitDraftComposer();
+
+    fireEvent.click(await screen.findByTestId("composer-model-target"));
+    const section = await screen.findByRole("radiogroup", {
+      name: "Engine profile",
+    });
+    const own = within(section).getByRole("radio", { name: /Claude work/ });
+    expect(own.getAttribute("aria-checked")).toBe("true");
+    expect(own.textContent).toContain("Member default");
+
+    fireEvent.click(
+      within(section).getByRole("radio", { name: /Codex spare/ }),
+    );
+    await waitFor(() =>
+      expect(mockFetchPlan).toHaveBeenCalledWith(
+        expect.objectContaining({ engineSyncId: "p-2" }),
+      ),
+    );
   });
 });
 
@@ -1325,7 +1482,7 @@ describe("在哪个项目里跑", () => {
     });
     renderChat();
     await openDraft();
-    await screen.findByTestId("draft-exec-target");
+    await screen.findByTestId("new-session-device-line");
     await awaitDraftComposer();
     const machineBefore = mockUseRelay.mock.calls.at(-1)?.[0];
 
@@ -1333,7 +1490,7 @@ describe("在哪个项目里跑", () => {
     fireEvent.click(await screen.findByTestId("draft-project-proj-1"));
     await waitFor(() => expect(calls).toBe(2));
 
-    expect(screen.queryByTestId("draft-exec-target")).toBeTruthy();
+    expect(screen.queryByTestId("new-session-device-line")).toBeTruthy();
     // chip 上已经是新挑的那个项目：它是本地选择，不必等计划回来。
     expect(screen.getByTestId("draft-project-chip").textContent).toContain(
       "frontend",
@@ -1429,10 +1586,9 @@ describe("挑一个 Agent：空的时候说什么", () => {
   const agent: NewConvAgent = {
     sync_id: "a-1",
     name: "Reviewer",
-    has_available_target: true,
-    exec_targets: [
-      { rank: 1, availability: "available", current: true, device_name: "box" },
-    ],
+    runnable: true,
+    engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
+    engine_follows: true,
   };
 
   function renderPane(agents: NewConvAgent[]) {
@@ -1866,10 +2022,10 @@ describe("移动端派发成功后的落地", () => {
  */
 describe("草稿页的权限档位与模型控件", () => {
   const engineReads = {
-    "/v1/engine/backends": {
-      backends: [
+    "/v1/engine/profiles": {
+      profiles: [
         {
-          sync_id: "b-a",
+          sync_id: "p-1",
           provider_key: "pk-1",
           model_key: "mk-1",
           // 空 = 管理员没在 Agent 后端上预设档位。这一格非空的用例各自就地覆盖，
@@ -2018,10 +2174,10 @@ describe("草稿页的权限档位与模型控件", () => {
   it("Given Agent 后端预设了 bypass, When 打开草稿, Then 起手值是账号侧那一档并随第一句过线", async () => {
     stubReads({
       ...engineReads,
-      "/v1/engine/backends": {
-        backends: [
+      "/v1/engine/profiles": {
+        profiles: [
           {
-            sync_id: "b-a",
+            sync_id: "p-1",
             provider_key: "pk-1",
             model_key: "mk-1",
             config: { defaultPermissionMode: "bypassPermissions" },
@@ -2058,10 +2214,10 @@ describe("草稿页的权限档位与模型控件", () => {
   it("Given 账号侧那一档不在这台机器的集合里, When 打开草稿, Then 退回执行端的默认档", async () => {
     stubReads({
       ...engineReads,
-      "/v1/engine/backends": {
-        backends: [
+      "/v1/engine/profiles": {
+        profiles: [
           {
-            sync_id: "b-a",
+            sync_id: "p-1",
             provider_key: "pk-1",
             model_key: "mk-1",
             config: { defaultPermissionMode: "bypassPermissions" },
@@ -2446,7 +2602,7 @@ describe("草稿页的权限档位与模型控件", () => {
     mockFetchPlan.mockResolvedValue(allUnavailablePlan);
     renderChat();
     await openDraft();
-    await screen.findByTestId("draft-all-unavailable");
+    await screen.findByTestId("new-session-no-device");
 
     expect(screen.queryByTestId("composer-model-target")).toBeNull();
     expect(
@@ -2488,7 +2644,7 @@ describe("草稿页的 CLI 自带模型", () => {
     ],
   };
   const cliBackend = {
-    sync_id: "b-a",
+    sync_id: "p-1",
     type: "claudecode",
     provider_key: "",
     model_key: "",
@@ -2536,9 +2692,9 @@ describe("草稿页的 CLI 自带模型", () => {
 
   beforeEach(() => {
     stubReads({
-      "/v1/engine/backends": { backends: [cliBackend] },
+      "/v1/engine/profiles": { profiles: [cliBackend] },
       "/v1/engine/providers": providers,
-      "/v1/engine/cli-overlays": { overlays: [] },
+      "/v1/engine/device-cli-paths": { cli_paths: [] },
     });
     vi.mocked(listCLIModelsOn).mockReset();
     vi.mocked(listCLIModelsOn).mockResolvedValue(cliCatalog);
@@ -2634,11 +2790,11 @@ describe("草稿页的 CLI 自带模型", () => {
 
   it("Given Agent 绑着供应商, When 发出第一句, Then 不交出 CLI 选择", async () => {
     stubReads({
-      "/v1/engine/backends": {
-        backends: [{ ...cliBackend, provider_key: "pk-1", model_key: "mk-1" }],
+      "/v1/engine/profiles": {
+        profiles: [{ ...cliBackend, provider_key: "pk-1", model_key: "mk-1" }],
       },
       "/v1/engine/providers": providers,
-      "/v1/engine/cli-overlays": { overlays: [] },
+      "/v1/engine/device-cli-paths": { cli_paths: [] },
     });
     renderChat();
     await openDraft();
@@ -2943,8 +3099,8 @@ describe("手机上的新对话", () => {
     return screen.findByTestId("draft-session");
   }
 
-  // 手机草稿页的三行事实替掉了桌面那一带，但计划的三种「走不下去」仍要有出路：
-  // 取不到计划给重试，挑定的那台跑不了给「交回自动挑」，一档都不可用逐档给原因。
+  // 手机草稿页的三行事实替掉了桌面那一带，但计划「走不下去」仍要有出路：取不到计划给
+  // 重试，一台都跑不了逐设备给原因（手动挑的那台跑不了时服务端自己退回下一级）。
   it("计划取不到：手机上也有「重试」，点了重取，失败说明随之消失", async () => {
     let calls = 0;
     mockFetchPlan.mockImplementation(async () => {
@@ -2965,39 +3121,35 @@ describe("手机上的新对话", () => {
     ).toBeTruthy();
   });
 
-  it("挑定的那台跑不了：手机上给「交回自动挑」，点了回到自动挑的那台", async () => {
+  it("手机上「运行在」那一行就是共享包的设备芯片：挑一台只影响这一次", async () => {
     mockFetchPlan.mockImplementation(async (input) =>
-      input.targetBackendSyncId === "b-b"
-        ? { ...availablePlan, chosen: null }
-        : availablePlan,
+      input.device === "fp-b" ? pickedPlan : availablePlan,
     );
     await openPhoneDraft();
 
-    fireEvent.click(await screen.findByTestId("draft-fact-target"));
-    fireEvent.click(await screen.findByTestId("draft-tier-3"));
-    expect(
-      await screen.findByTestId("draft-picked-target-unavailable"),
-    ).toBeTruthy();
+    const row = await screen.findByTestId("draft-fact-target");
+    fireEvent.click(await within(row).findByTestId("new-session-device-chip"));
+    const picker = await screen.findByTestId("new-session-device-picker");
+    fireEvent.click(within(picker).getByRole("radio", { name: /MacBook Pro/ }));
 
-    fireEvent.click(screen.getByTestId("draft-use-auto-target"));
     await waitFor(() =>
-      expect(
-        screen.queryByTestId("draft-picked-target-unavailable"),
-      ).toBeNull(),
+      expect(mockFetchPlan).toHaveBeenCalledWith(
+        expect.objectContaining({ device: "fp-b" }),
+      ),
     );
     expect(
       await within(screen.getByTestId("draft-fact-target")).findByText(
-        "Study Mini",
+        "MacBook Pro",
       ),
     ).toBeTruthy();
   });
 
-  it("一档都不可用：手机上也逐档给原因", async () => {
+  it("一台都跑不了：手机上也逐设备给原因", async () => {
     mockFetchPlan.mockResolvedValue(allUnavailablePlan);
     await openPhoneDraft();
 
-    const block = await screen.findByTestId("draft-all-unavailable");
-    expect(block.textContent).toContain("Not paired");
+    const block = await screen.findByTestId("new-session-no-device");
+    expect(block.textContent).toContain("This computer isn't paired with it");
     expect(block.textContent).toContain("Offline");
   });
 
@@ -3070,7 +3222,7 @@ describe("手机上的新对话", () => {
     expect(blocked.hasAttribute("disabled")).toBe(true);
     expect(
       within(sheet).getByTestId("agent-pick-agent-2-target").textContent,
-    ).toContain("Office Mac mini");
+    ).toBe("No device can run it right now");
     expect(within(sheet).getByTestId("agent-group-unavailable")).toBeTruthy();
     expect(within(sheet).getByTestId("sheet-from-project")).toBeTruthy();
   });
@@ -3288,7 +3440,7 @@ describe("手机上新对话各步骤进历史", () => {
   // 草稿页上的浮层（D1）：项目、运行在两行事实开出的选择弹层，系统返回先关它、停在草稿页。
   it.each([
     ["draft-fact-project", "draft-project-none"],
-    ["draft-fact-target", "draft-tier-3"],
+    ["new-session-device-chip", "new-session-device-picker"],
   ])(
     "草稿页上点 %s 开的选择弹层：系统返回只关弹层，草稿页还在",
     async (fact, inside) => {

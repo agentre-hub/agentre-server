@@ -24,7 +24,8 @@ import {
   SegmentedControlItem,
   Skeleton,
   cn,
-  orgBackendTypeLabel,
+  orgRuntimeLabel,
+  useUiTranslation,
 } from "@agentre-hub/agentre-ui";
 import AppShell, { IdentityUnstableStrip } from "@/components/AppShell";
 import { PhonePage, PhonePageHeader } from "@/components/PhonePageHeader";
@@ -57,33 +58,19 @@ import {
 /** 设置页的隐私页签：热力卡头与 scope 说明条都指到这里。 */
 const PRIVACY_SETTINGS_PATH = "/settings?tab=privacy";
 
-// 与 workspace_svc.AvailabilityXxx 的字符串常量一一对应。
-type Availability = "available" | "offline" | "unpaired" | "no_device";
-
 /**
- * `/v1/workspace/agents` 的一档执行目标。
- *
- * 总览只读**当前落到哪台**这一件事：逐档排序留在组织页（`OrgExecTargetSection`），
- * 一份能力两个入口只会各自漂。R19：path / cli_path / env_json 在这一层就没有对应
+ * `/v1/workspace/agents` 的一行：成员生效的引擎配置（成员 › 部门链 › 账号默认）与派发规则
+ * （不带项目）判下来此刻有没有设备能跑它。R19：path / cli_path / env_json 在这一层就没有对应
  * 字段，所以即使响应里混进来也无处渲染。
  */
-interface ExecTargetItem {
-  rank: number;
-  device_unspecified: boolean;
-  device_id?: number;
-  device_name?: string;
-  backend_type?: string;
-  availability: Availability;
-  current: boolean;
-}
-
 interface AgentItem {
   sync_id: string;
   name: string;
   avatar_color?: string;
   department_name?: string;
-  exec_targets: ExecTargetItem[];
-  has_available_target: boolean;
+  engine: { sync_id: string; name: string; runtime: string };
+  engine_follows: boolean;
+  runnable: boolean;
 }
 
 // ── 顶栏右侧的范围分段控件 ───────────────────────────────────────────────
@@ -847,7 +834,7 @@ function Highlight({
 /**
  * Agent 使用排行的一行。
  *
- * 「当前落到哪台」只在这一档**真的可用**时才画：一个说不出落到哪的落点标记，
+ * 「用哪份引擎配置」只在此刻真有设备能跑它时才画：一个跑不起来的落点标记，
  * 比不画更糟——它看上去像在保证下一条对话跑得起来。
  */
 function AgentRankRow({
@@ -863,13 +850,14 @@ function AgentRankRow({
   max: number;
 }) {
   const { t } = useTranslation();
-  const current = agent?.exec_targets?.find((tt) => tt.current);
+  const { t: uiT } = useUiTranslation();
+  // 只在此刻真有设备能跑它时写它用哪份引擎配置：一个跑不起来的落点比不画更糟。
   const landing =
-    agent?.has_available_target && current
+    agent?.runnable && agent.engine?.sync_id
       ? [
-          current.device_unspecified ? null : current.device_name,
-          current.backend_type
-            ? orgBackendTypeLabel(current.backend_type)
+          agent.engine.name,
+          agent.engine.runtime
+            ? orgRuntimeLabel(agent.engine.runtime, uiT)
             : null,
         ]
           .filter(Boolean)
@@ -945,6 +933,7 @@ function BackendsBody({
   modelLabel: (providerKey: string, modelKey: string) => string;
 }) {
   const { t } = useTranslation();
+  const { t: uiT } = useUiTranslation();
   const total = backends.reduce((sum, b) => sum + b.count, 0);
   const toneOf = (backend: string, index: number) =>
     backend === ""
@@ -981,7 +970,7 @@ function BackendsBody({
             />
             <span className="min-w-0 truncate text-xs text-foreground">
               {b.backend_type
-                ? orgBackendTypeLabel(b.backend_type)
+                ? orgRuntimeLabel(b.backend_type, uiT)
                 : t("overview.stats.backends.unreported")}
             </span>
             <span className="flex-1" />

@@ -17,6 +17,8 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
+	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo/mock_device_facts_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo/mock_device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
@@ -130,104 +132,6 @@ func mustJSON(t *testing.T, v any) string {
 	return string(b)
 }
 
-// 一个 Agent、三档执行目标：没写运行设备的后端（派发跳过，如实标「未指定设备」）→
-// 离线的 agentred → 在线的 agentred。要求顺序原样保留、离线档标不可用、第三档被选为
-// 「当前生效」。
-func TestListAccountAgents_GivenOrderedTargets_ThenFirstAvailableWithADeviceIsCurrent(t *testing.T) {
-	ctx, mObj, _, mDev, svc := setupWorkspaceTest(t)
-	SetOnlineChecker(fakeOnlineChecker{online: map[string]bool{"fp-online": true, "fp-offline": false}})
-
-	mObj.EXPECT().ListByKinds(ctx, int64(7), gomock.Any()).Return([]*sync_entity.SyncObject{
-		{Kind: sync_entity.KindAgent, SyncID: "agent-1",
-			Payload: mustJSON(t, map[string]any{"name": "前端 Agent", "avatar_color": "#3B6896", "department_sync_id": "dept-1"})},
-		{Kind: sync_entity.KindDepartment, SyncID: "dept-1", Payload: mustJSON(t, map[string]any{"name": "工程"})},
-		{Kind: sync_entity.KindAgentBackend, SyncID: "backend-local", AgentredFingerprint: "",
-			Payload: mustJSON(t, map[string]any{"type": "claude_code", "cli_path": "/usr/local/bin/claude"})},
-		{Kind: sync_entity.KindAgentBackend, SyncID: "backend-offline", AgentredFingerprint: "fp-offline",
-			Payload: mustJSON(t, map[string]any{"type": "claude_code"})},
-		{Kind: sync_entity.KindAgentBackend, SyncID: "backend-online", AgentredFingerprint: "fp-online",
-			Payload: mustJSON(t, map[string]any{"type": "codex", "env_json": `{"SECRET":"x"}`})},
-		{Kind: sync_entity.KindAgentExecTarget, SyncID: "t1",
-			Payload: mustJSON(t, map[string]any{"agent_sync_id": "agent-1", "backend_sync_id": "backend-local", "sort_order": 0})},
-		{Kind: sync_entity.KindAgentExecTarget, SyncID: "t2",
-			Payload: mustJSON(t, map[string]any{"agent_sync_id": "agent-1", "backend_sync_id": "backend-offline", "sort_order": 1})},
-		{Kind: sync_entity.KindAgentExecTarget, SyncID: "t3",
-			Payload: mustJSON(t, map[string]any{"agent_sync_id": "agent-1", "backend_sync_id": "backend-online", "sort_order": 2})},
-	}, nil)
-	mDev.EXPECT().ListByUser(ctx, int64(7)).Return([]*device_entity.Device{
-		{ID: 20, UserID: 7, Name: "书房小主机", Kind: device_entity.KindAgentred, Fingerprint: "fp-offline", Status: 1},
-		{ID: 21, UserID: 7, Name: "公司 Mac mini", Kind: device_entity.KindAgentred, Fingerprint: "fp-online", Status: 1},
-	}, nil)
-
-	got, err := svc.ListAccountAgents(ctx, 7)
-	require.NoError(t, err)
-	require.Len(t, got, 1)
-	agent := got[0]
-	assert.Equal(t, "前端 Agent", agent.Name)
-	assert.Equal(t, "工程", agent.DepartmentName)
-	require.Len(t, agent.ExecTargets, 3)
-
-	assert.True(t, agent.ExecTargets[0].DeviceUnspecified)
-	assert.Equal(t, AvailabilityNoDevice, agent.ExecTargets[0].Availability)
-	assert.False(t, agent.ExecTargets[0].Current)
-
-	assert.Equal(t, "书房小主机", agent.ExecTargets[1].DeviceName)
-	assert.Equal(t, AvailabilityOffline, agent.ExecTargets[1].Availability)
-	assert.False(t, agent.ExecTargets[1].Current)
-
-	assert.Equal(t, "公司 Mac mini", agent.ExecTargets[2].DeviceName)
-	assert.Equal(t, AvailabilityAvailable, agent.ExecTargets[2].Availability)
-	assert.True(t, agent.ExecTargets[2].Current)
-	assert.True(t, agent.HasAvailableTarget)
-}
-
-// 全部档都不可用（未配对/离线/未指定设备）时，Agent 级别的 has_available_target
-// 落 false——前端据此渲染「没有可用的执行机器」。
-func TestListAccountAgents_GivenAllTargetsUnavailable_ThenHasAvailableTargetFalse(t *testing.T) {
-	ctx, mObj, _, mDev, svc := setupWorkspaceTest(t)
-
-	mObj.EXPECT().ListByKinds(ctx, int64(7), gomock.Any()).Return([]*sync_entity.SyncObject{
-		{Kind: sync_entity.KindAgent, SyncID: "agent-1", Payload: mustJSON(t, map[string]any{"name": "测试 Agent"})},
-		{Kind: sync_entity.KindAgentBackend, SyncID: "backend-1", AgentredFingerprint: "fp-unknown",
-			Payload: mustJSON(t, map[string]any{"type": "claude_code"})},
-		{Kind: sync_entity.KindAgentExecTarget, SyncID: "t1",
-			Payload: mustJSON(t, map[string]any{"agent_sync_id": "agent-1", "backend_sync_id": "backend-1", "sort_order": 0})},
-	}, nil)
-	mDev.EXPECT().ListByUser(ctx, int64(7)).Return(nil, nil)
-
-	got, err := svc.ListAccountAgents(ctx, 7)
-	require.NoError(t, err)
-	require.Len(t, got, 1)
-	assert.False(t, got[0].HasAvailableTarget)
-	require.Len(t, got[0].ExecTargets, 1)
-	assert.Equal(t, AvailabilityUnpaired, got[0].ExecTargets[0].Availability)
-}
-
-// R19 守卫：即便存储的 backend 载荷里混着 cli_path / env_json，视图对象序列化后
-// 也绝不能带出这两个键或它们的值——因为 AgentView 一开始就没有能装下它们的字段。
-func TestListAccountAgents_NeverCarriesCLIPathOrEnvJSON(t *testing.T) {
-	ctx, mObj, _, mDev, svc := setupWorkspaceTest(t)
-
-	mObj.EXPECT().ListByKinds(ctx, int64(7), gomock.Any()).Return([]*sync_entity.SyncObject{
-		{Kind: sync_entity.KindAgent, SyncID: "agent-1", Payload: mustJSON(t, map[string]any{"name": "运维 Agent"})},
-		{Kind: sync_entity.KindAgentBackend, SyncID: "backend-1", AgentredFingerprint: "",
-			Payload: mustJSON(t, map[string]any{
-				"type": "claude_code", "cli_path": "/Users/alice/.local/bin/claude", "env_json": `{"OPENAI_API_KEY":"sk-super-secret"}`,
-			})},
-		{Kind: sync_entity.KindAgentExecTarget, SyncID: "t1",
-			Payload: mustJSON(t, map[string]any{"agent_sync_id": "agent-1", "backend_sync_id": "backend-1", "sort_order": 0})},
-	}, nil)
-	mDev.EXPECT().ListByUser(ctx, int64(7)).Return(nil, nil)
-
-	got, err := svc.ListAccountAgents(ctx, 7)
-	require.NoError(t, err)
-	out := mustJSON(t, got)
-	assert.NotContains(t, out, "/Users/alice")
-	assert.NotContains(t, out, "sk-super-secret")
-	assert.NotContains(t, out, "cli_path")
-	assert.NotContains(t, out, "env_json")
-}
-
 // 「从项目里挑一个 Agent」要的两样在 AgentView 上：Agent 自己的图标，以及它**直接
 // 加入**了哪些项目。成员关系存在同步组的 project_agent 里（桌面端 adapter_project 的
 // syncwire.ProjectAgentPayload），这一档 kind 必须拉——不拉它，浏览器就答不出
@@ -260,6 +164,7 @@ func TestListAccountAgents_GivenProjectMembership_ThenCarriesAvatarIconAndDirect
 			}, nil
 		})
 	mDev.EXPECT().ListByUser(ctx, int64(7)).Return(nil, nil)
+	registerNoFacts(t)
 
 	got, err := svc.ListAccountAgents(ctx, 7)
 	require.NoError(t, err)
@@ -276,62 +181,6 @@ func TestListAccountAgents_GivenProjectMembership_ThenCarriesAvatarIconAndDirect
 		"按 sync_id 排序，且删掉的那条不在内")
 	assert.Empty(t, byID["agent-2"].ProjectSyncIDs, "没加入任何项目就如实留空，不补占位")
 	assert.Empty(t, byID["agent-2"].AvatarIcon, "没选过图标就留空，不编一个默认值")
-}
-
-// agentred 展开：只列它自己在目标链里出现的 Agent（带档位），且项目清单只包含
-// 已配置的那些——未配置的项目不出现，符合「只显示是否配置」的呈现约定。
-//
-// 「已配置」的来源是同步组里 kind=project_location、指纹等于这台机器的那些行
-// （决策 13、决策 7）。上报组 device_local_paths 只有桌面端会写（R16），agentred
-// 从不上报，照那张表取出来的清单永远是空的——因此这里连问都不问它。
-func TestDeviceDetail_GivenAgentred_ThenListsRunnableAgentsWithRankAndConfiguredProjectsOnly(t *testing.T) {
-	ctx, mObj, _, mDev, svc := setupWorkspaceTest(t)
-
-	mDev.EXPECT().Find(ctx, int64(20)).Return(
-		&device_entity.Device{ID: 20, UserID: 7, Kind: device_entity.KindAgentred, Fingerprint: "fp-a", Status: 1}, nil)
-	var askedKinds []string
-	mObj.EXPECT().ListByKinds(ctx, int64(7), gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ int64, kinds []string) ([]*sync_entity.SyncObject, error) {
-			askedKinds = kinds
-			return []*sync_entity.SyncObject{
-				{Kind: sync_entity.KindProject, SyncID: "proj-1", Payload: mustJSON(t, map[string]any{"name": "agentre-server"})},
-				{Kind: sync_entity.KindProject, SyncID: "proj-2", Payload: mustJSON(t, map[string]any{"name": "agentre-hub"})},
-				// 这台机器上配了路径的项目。
-				{Kind: sync_entity.KindProjectLocation, SyncID: "loc-1", ScopeSyncID: "proj-1",
-					AgentredFingerprint: "fp-a", Payload: mustJSON(t, map[string]any{"path": "/srv/data/agentre-server"})},
-				// 另一台 agentred 上的路径记录：不属于这台机器，不算「已配置」。
-				{Kind: sync_entity.KindProjectLocation, SyncID: "loc-2", ScopeSyncID: "proj-2",
-					AgentredFingerprint: "fp-b", Payload: mustJSON(t, map[string]any{"path": "/srv/other/agentre-hub"})},
-				{Kind: sync_entity.KindAgent, SyncID: "agent-1", Payload: mustJSON(t, map[string]any{"name": "前端 Agent"})},
-				{Kind: sync_entity.KindAgent, SyncID: "agent-2", Payload: mustJSON(t, map[string]any{"name": "后端 Agent"})},
-				{Kind: sync_entity.KindAgentBackend, SyncID: "b-other", AgentredFingerprint: "fp-b",
-					Payload: mustJSON(t, map[string]any{"type": "claude_code"})},
-				{Kind: sync_entity.KindAgentBackend, SyncID: "b-mine", AgentredFingerprint: "fp-a",
-					Payload: mustJSON(t, map[string]any{"type": "claude_code"})},
-				{Kind: sync_entity.KindAgentExecTarget, SyncID: "t1",
-					Payload: mustJSON(t, map[string]any{"agent_sync_id": "agent-1", "backend_sync_id": "b-other", "sort_order": 0})},
-				{Kind: sync_entity.KindAgentExecTarget, SyncID: "t2",
-					Payload: mustJSON(t, map[string]any{"agent_sync_id": "agent-1", "backend_sync_id": "b-mine", "sort_order": 1})},
-			}, nil
-		})
-
-	got, err := svc.DeviceDetail(ctx, 7, 20)
-	require.NoError(t, err)
-	assert.Equal(t, device_entity.KindAgentred, got.Kind)
-	assert.Contains(t, askedKinds, sync_entity.KindProjectLocation)
-
-	require.Len(t, got.RunnableAgents, 1)
-	assert.Equal(t, "前端 Agent", got.RunnableAgents[0].Name)
-	assert.Equal(t, 2, got.RunnableAgents[0].Rank)
-
-	require.Len(t, got.Projects, 1)
-	assert.Equal(t, "agentre-server", got.Projects[0].Name)
-	assert.True(t, got.Projects[0].Configured)
-
-	// R19 守卫：路径记录的正文过了这一层，但视图里只剩项目名与「已配置」这个布尔。
-	out := mustJSON(t, got)
-	assert.NotContains(t, out, "/srv/data")
-	assert.NotContains(t, out, "path")
 }
 
 // 桌面端展开：不列 Agent（Agent 不按桌面端归属），项目清单列全部账号级项目，
@@ -500,18 +349,11 @@ func TestCreateOrgObject_GivenWritableKinds_ThenServerAllocatesIDVersionAndRecor
 	}{
 		{"部门", sync_entity.KindDepartment, map[string]any{"name": "工程"}},
 		{"Agent", sync_entity.KindAgent, map[string]any{"name": "前端 Agent", "prompt_json": `{"text":"你是"}`}},
-		{"执行目标", sync_entity.KindAgentExecTarget, map[string]any{
-			"agent_sync_id": "agent-1", "backend_sync_id": "b-1", "sort_order": 2}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, mObj, _, _, svc := setupWorkspaceTest(t)
 			mState := registerSyncStateMock(t)
-			if tc.kind == sync_entity.KindAgentExecTarget {
-				// 执行目标只能引用**已有**后端，因此这一档的 backend 要先核对存在。
-				mObj.EXPECT().Find(ctx, int64(7), "b-1").Return(
-					liveOrgRow(9, sync_entity.KindAgentBackend, "b-1", `{"type":"claude_code"}`), nil)
-			}
 			mState.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(101), nil)
 			var saved *sync_entity.SyncObject
 			mObj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
@@ -621,38 +463,11 @@ func TestUpdateOrgObject_GivenAgentRename_ThenPromptToolsAndUndeclaredKeysSurviv
 	assert.Empty(t, saved.OriginFingerprint)
 }
 
-// 改执行目标的技能授权不抹掉 sort_order（另一条写路径正在写的键）与未声明的键。
-func TestUpdateOrgObject_GivenExecTargetSkills_ThenSortOrderAndUndeclaredKeysSurvive(t *testing.T) {
-	ctx, mObj, _, _, svc := setupWorkspaceTest(t)
-	mState := registerSyncStateMock(t)
-
-	mObj.EXPECT().FindForUpdate(gomock.Any(), int64(7), "t-1").Return(liveOrgRow(3, sync_entity.KindAgentExecTarget, "t-1",
-		`{"agent_sync_id":"agent-1","backend_sync_id":"b-1","sort_order":2,"skills_json":"[]",`+
-			`"future_key_from_a_newer_desktop":"保留我"}`), nil)
-	mState.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(104), nil)
-	var saved *sync_entity.SyncObject
-	mObj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, o *sync_entity.SyncObject) error { saved = o; return nil })
-
-	_, err := svc.UpdateOrgObject(ctx, OrgWriteInput{
-		UserID: 7, Kind: sync_entity.KindAgentExecTarget, SyncID: "t-1",
-		Fields: map[string]any{"skills_json": `["org"]`}})
-	require.NoError(t, err)
-	require.NotNil(t, saved)
-
-	assert.Equal(t, `["org"]`, payloadKey(t, saved.Payload, "skills_json"))
-	assert.EqualValues(t, 2, payloadKey(t, saved.Payload, "sort_order"))
-	assert.Equal(t, "agent-1", payloadKey(t, saved.Payload, "agent_sync_id"))
-	assert.Equal(t, "b-1", payloadKey(t, saved.Payload, "backend_sync_id"))
-	assert.Equal(t, "保留我", payloadKey(t, saved.Payload, "future_key_from_a_newer_desktop"))
-	assert.Empty(t, saved.OriginFingerprint)
-}
-
 // 删：落墓碑而不是物理删除，墓碑本身也吃一个新版本号（删除要能被下行游标带走），
 // 来源同样记 0。
 func TestDeleteOrgObject_GivenWritableKinds_ThenTombstonedWithNewVersionAndServerSource(t *testing.T) {
 	for _, kind := range []string{
-		sync_entity.KindDepartment, sync_entity.KindAgent, sync_entity.KindAgentExecTarget,
+		sync_entity.KindDepartment, sync_entity.KindAgent,
 	} {
 		t.Run(kind, func(t *testing.T) {
 			ctx, mObj, _, _, svc := setupWorkspaceTest(t)
@@ -662,7 +477,7 @@ func TestDeleteOrgObject_GivenWritableKinds_ThenTombstonedWithNewVersionAndServe
 				liveOrgRow(4, kind, "row-1", `{"name":"要删掉的"}`), nil)
 			switch kind {
 			case sync_entity.KindAgent:
-				// 删 Agent 要查它名下的执行目标、项目成员关系与记忆（级联见专门的用例）。
+				// 删 Agent 要查它名下的项目成员关系与记忆（级联见专门的用例）。
 				mObj.EXPECT().ListByKinds(gomock.Any(), int64(7), agentCascadeKinds).Return(nil, nil)
 			case sync_entity.KindDepartment:
 				mObj.EXPECT().ListByKinds(gomock.Any(), int64(7), []string{sync_entity.KindMemory}).Return(nil, nil)
@@ -744,7 +559,7 @@ func TestOrgWrite_GivenRejectedBeforeWriting_ThenNoBroadcast(t *testing.T) {
 	stub := registerAccountChanStub(t)
 
 	_, err := svc.CreateOrgObject(ctx, OrgWriteInput{
-		UserID: 7, Kind: sync_entity.KindAgentBackend, Fields: map[string]any{"name": "x"}})
+		UserID: 7, Kind: "agent_backend", Fields: map[string]any{"name": "x"}})
 	require.Error(t, err)
 
 	assert.Empty(t, stub.recordedCalls())
@@ -783,7 +598,7 @@ func TestUpdateOrgObject_GivenBroadcastFails_ThenWriteStillSucceeds(t *testing.T
 // 是机器上的东西），因此不在这份清单里；它们自己的判据在 project_write_test.go 与
 // project_location_test.go。剩下的只有 backend 与「压根不是同步组的类型」两种。
 func TestOrgWrite_GivenNonWritableKind_ThenRefusedBeforeTouchingTheRepo(t *testing.T) {
-	for _, kind := range []string{sync_entity.KindAgentBackend, ""} {
+	for _, kind := range []string{"agent_backend", ""} {
 		t.Run("kind="+kind, func(t *testing.T) {
 			ctx, _, _, _, svc := setupWorkspaceTest(t)
 			in := OrgWriteInput{UserID: 7, Kind: kind, SyncID: "x-1",
@@ -862,39 +677,12 @@ func TestCreateOrgObject_GivenMissingRequiredField_ThenRejectedBeforeWriting(t *
 	cases := map[string]OrgWriteInput{
 		"部门没名字":      {UserID: 7, Kind: sync_entity.KindDepartment, Fields: map[string]any{"icon": "🏢"}},
 		"Agent 名字为空": {UserID: 7, Kind: sync_entity.KindAgent, Fields: map[string]any{"name": "  "}},
-		"执行目标没有 agent": {UserID: 7, Kind: sync_entity.KindAgentExecTarget,
-			Fields: map[string]any{"backend_sync_id": "b-1"}},
-		"执行目标没有 backend": {UserID: 7, Kind: sync_entity.KindAgentExecTarget,
-			Fields: map[string]any{"agent_sync_id": "agent-1"}},
 	}
 	for name, in := range cases {
 		t.Run(name, func(t *testing.T) {
 			ctx, _, _, _, svc := setupWorkspaceTest(t)
 			_, err := svc.CreateOrgObject(ctx, in)
 			assertWriteCode(t, err, code.InvalidParameter)
-		})
-	}
-}
-
-// 执行目标只能引用**已有**后端：引用一个账号里没有的（别人的、或已落墓碑的）
-// backend 时拒绝，不落下一档永远不可用的执行目标。
-func TestCreateOrgObject_GivenExecTargetReferencingUnknownBackend_ThenRejected(t *testing.T) {
-	tombstoned := liveOrgRow(9, sync_entity.KindAgentBackend, "b-gone", `{"type":"claude_code"}`)
-	tombstoned.DeletedAt = 1700000000000
-	cases := map[string]*sync_entity.SyncObject{
-		"账号里没有这一行":  nil,
-		"已落墓碑":      tombstoned,
-		"标识指向的不是后端": liveOrgRow(9, sync_entity.KindAgent, "b-gone", `{"name":"其实是个 Agent"}`),
-	}
-	for name, found := range cases {
-		t.Run(name, func(t *testing.T) {
-			ctx, mObj, _, _, svc := setupWorkspaceTest(t)
-			mObj.EXPECT().Find(ctx, int64(7), "b-gone").Return(found, nil)
-
-			_, err := svc.CreateOrgObject(ctx, OrgWriteInput{
-				UserID: 7, Kind: sync_entity.KindAgentExecTarget,
-				Fields: map[string]any{"agent_sync_id": "agent-1", "backend_sync_id": "b-gone"}})
-			assertWriteCode(t, err, code.OrgBackendNotFound)
 		})
 	}
 }
@@ -915,7 +703,7 @@ func orgRow(t *testing.T, kind, syncID string, payload map[string]any) *sync_ent
 // 无关——按「有 Agent 的部门」反推组头，空部门就会从界面上整个消失，用户也就再也
 // 拖不进去东西。父子关系同样必须读得到：组头按 parent 递归缩进。
 func TestOrgChart_GivenEmptyAndNestedDepartments_ThenAllOfThemAreReadableWithHierarchy(t *testing.T) {
-	ctx, mObj, _, mDev, svc := setupWorkspaceTest(t)
+	ctx, mObj, _, _, svc := setupWorkspaceTest(t)
 
 	mObj.EXPECT().ListByKinds(ctx, int64(7), gomock.Any()).Return([]*sync_entity.SyncObject{
 		orgRow(t, sync_entity.KindDepartment, "dept-eng", map[string]any{
@@ -932,7 +720,6 @@ func TestOrgChart_GivenEmptyAndNestedDepartments_ThenAllOfThemAreReadableWithHie
 			"name": "老王", "department_sync_id": "dept-eng",
 		}),
 	}, nil)
-	mDev.EXPECT().ListByUser(ctx, int64(7)).Return(nil, nil)
 
 	got, err := svc.OrgChart(ctx, 7)
 	require.NoError(t, err)
@@ -959,7 +746,7 @@ func TestOrgChart_GivenEmptyAndNestedDepartments_ThenAllOfThemAreReadableWithHie
 // 否则 server 那一面画不出同形的详情。归属二选一的两个键都要如实带出：
 // 界面靠它们把下拉停在正确的那一组上。
 func TestOrgChart_GivenAgent_ThenCarriesEveryFieldTheDetailEdits(t *testing.T) {
-	ctx, mObj, _, mDev, svc := setupWorkspaceTest(t)
+	ctx, mObj, _, _, svc := setupWorkspaceTest(t)
 
 	mObj.EXPECT().ListByKinds(ctx, int64(7), gomock.Any()).Return([]*sync_entity.SyncObject{
 		orgRow(t, sync_entity.KindAgent, "agent-1", map[string]any{
@@ -975,7 +762,6 @@ func TestOrgChart_GivenAgent_ThenCarriesEveryFieldTheDetailEdits(t *testing.T) {
 			"name": "系统 Agent", "system_badge": "default", "sort_order": 2,
 		}),
 	}, nil)
-	mDev.EXPECT().ListByUser(ctx, int64(7)).Return(nil, nil)
 
 	got, err := svc.OrgChart(ctx, 7)
 	require.NoError(t, err)
@@ -1001,184 +787,25 @@ func TestOrgChart_GivenAgent_ThenCarriesEveryFieldTheDetailEdits(t *testing.T) {
 	assert.Equal(t, "default", byID["agent-system"].SystemBadge, "系统 Agent 单独置顶一行")
 }
 
-// 执行目标一档一行：行上要有机器、后端与状态摘要，技能折在行内（规格「详情」）。
-// 每档还要带自己的同步标识——改技能授权与删掉这一档都按它定位，缺了它详情就只
-// 读得出来、改不动。
-func TestOrgChart_GivenExecTargets_ThenEachTierCarriesBackendStatusAndSkills(t *testing.T) {
-	ctx, mObj, _, mDev, svc := setupWorkspaceTest(t)
-	SetOnlineChecker(fakeOnlineChecker{online: map[string]bool{"fp-online": true}})
-
-	mObj.EXPECT().ListByKinds(ctx, int64(7), gomock.Any()).Return([]*sync_entity.SyncObject{
-		orgRow(t, sync_entity.KindAgent, "agent-1", map[string]any{"name": "前端 Agent"}),
-		{Kind: sync_entity.KindAgentBackend, SyncID: "backend-offline", AgentredFingerprint: "fp-offline",
-			Payload: mustJSON(t, map[string]any{"type": "claude_code", "name": "书房的 Claude"})},
-		{Kind: sync_entity.KindAgentBackend, SyncID: "backend-online", AgentredFingerprint: "fp-online",
-			Payload: mustJSON(t, map[string]any{"type": "codex", "name": "公司的 Codex"})},
-		orgRow(t, sync_entity.KindAgentExecTarget, "target-2", map[string]any{
-			"agent_sync_id": "agent-1", "backend_sync_id": "backend-online", "sort_order": 2,
-			"skills_json": `{"granted":["web-search"]}`,
-		}),
-		orgRow(t, sync_entity.KindAgentExecTarget, "target-1", map[string]any{
-			"agent_sync_id": "agent-1", "backend_sync_id": "backend-offline", "sort_order": 1,
-		}),
-	}, nil)
-	mDev.EXPECT().ListByUser(ctx, int64(7)).Return([]*device_entity.Device{
-		{ID: 20, UserID: 7, Name: "书房小主机", Kind: device_entity.KindAgentred, Fingerprint: "fp-offline", Status: 1},
-		{ID: 21, UserID: 7, Name: "公司 Mac mini", Kind: device_entity.KindAgentred, Fingerprint: "fp-online", Status: 1},
-	}, nil)
-
-	got, err := svc.OrgChart(ctx, 7)
-	require.NoError(t, err)
-	require.Len(t, got.Agents, 1)
-	targets := got.Agents[0].ExecTargets
-	require.Len(t, targets, 2)
-
-	assert.Equal(t, "target-1", targets[0].SyncID, "按 sort_order，且带自己的同步标识")
-	assert.Equal(t, 1, targets[0].Rank)
-	assert.Equal(t, "backend-offline", targets[0].BackendSyncID)
-	assert.Equal(t, "书房的 Claude", targets[0].BackendName)
-	assert.Equal(t, "claude_code", targets[0].BackendType)
-	assert.Equal(t, "书房小主机", targets[0].DeviceName)
-	assert.Equal(t, int64(20), targets[0].DeviceID)
-	assert.Equal(t, AvailabilityOffline, targets[0].Availability, "不可用的档留在列表里并给出原因")
-	assert.False(t, targets[0].Current)
-	assert.Empty(t, targets[0].SkillsJSON)
-
-	assert.Equal(t, "target-2", targets[1].SyncID)
-	assert.Equal(t, AvailabilityAvailable, targets[1].Availability)
-	assert.True(t, targets[1].Current, "当前生效的一档在视觉上与其余区分")
-	assert.Equal(t, `{"granted":["web-search"]}`, targets[1].SkillsJSON, "技能折在行内")
-}
-
-// 配一档执行目标时浏览器要挑一个后端：能挑的就是账号里**已有**的那些
-// （规格「后端是机器的，浏览器只能引用，不能创建或编辑」）。每一项要说清楚它在哪台
-// 机器上、此刻能不能用——否则用户挑完才发现那台机器根本不在了。
-func TestSelectableBackends_GivenBackendsAcrossMachines_ThenEachCarriesMachineAndStatus(t *testing.T) {
-	ctx, mObj, _, mDev, svc := setupWorkspaceTest(t)
-	SetOnlineChecker(fakeOnlineChecker{online: map[string]bool{"fp-online": true}})
-
-	mObj.EXPECT().ListByKinds(ctx, int64(7), gomock.Any()).Return([]*sync_entity.SyncObject{
-		{Kind: sync_entity.KindAgentBackend, SyncID: "backend-online", AgentredFingerprint: "fp-online",
-			Payload: mustJSON(t, map[string]any{"type": "codex", "name": "公司的 Codex"})},
-		{Kind: sync_entity.KindAgentBackend, SyncID: "backend-offline", AgentredFingerprint: "fp-offline",
-			Payload: mustJSON(t, map[string]any{"type": "claude_code", "name": "书房的 Claude"})},
-		{Kind: sync_entity.KindAgentBackend, SyncID: "backend-gone", AgentredFingerprint: "fp-unknown",
-			Payload: mustJSON(t, map[string]any{"type": "claude_code", "name": "已经离开账号的那台"})},
-		{Kind: sync_entity.KindAgentBackend, SyncID: "backend-local", AgentredFingerprint: "",
-			Payload: mustJSON(t, map[string]any{"type": "claude_code", "name": "没写运行设备的那个"})},
-	}, nil)
-	mDev.EXPECT().ListByUser(ctx, int64(7)).Return([]*device_entity.Device{
-		{ID: 20, UserID: 7, Name: "书房小主机", Kind: device_entity.KindAgentred, Fingerprint: "fp-offline", Status: 1},
-		{ID: 21, UserID: 7, Name: "公司 Mac mini", Kind: device_entity.KindAgentred, Fingerprint: "fp-online", Status: 1},
-	}, nil)
-
-	got, err := svc.SelectableBackends(ctx, 7)
-	require.NoError(t, err)
-	require.Len(t, got, 4, "不可用的档也留在清单里，隐藏了用户不知道为什么轮不到它")
-
-	byID := map[string]OrgBackendView{}
-	for _, b := range got {
-		byID[b.SyncID] = b
-	}
-	assert.Equal(t, "公司的 Codex", byID["backend-online"].Name)
-	assert.Equal(t, "codex", byID["backend-online"].BackendType)
-	assert.Equal(t, int64(21), byID["backend-online"].DeviceID)
-	assert.Equal(t, "公司 Mac mini", byID["backend-online"].DeviceName)
-	assert.Equal(t, AvailabilityAvailable, byID["backend-online"].Availability)
-
-	assert.Equal(t, AvailabilityOffline, byID["backend-offline"].Availability)
-	assert.Equal(t, "书房小主机", byID["backend-offline"].DeviceName)
-	assert.Equal(t, AvailabilityUnpaired, byID["backend-gone"].Availability)
-	assert.Empty(t, byID["backend-gone"].DeviceName)
-	assert.True(t, byID["backend-local"].DeviceUnspecified)
-	assert.Equal(t, AvailabilityNoDevice, byID["backend-local"].Availability)
-}
-
-// 判据这一侧的守卫（规格 2026-08-21「同步与身份」）：一个后端在哪台机器上、此刻
-// 能不能用，全部由它那一列 agentred_fingerprint 决定——在账号里且活跃且在线为可用，
-// 在账号里但不在线为离线，指纹在账号下找不到设备为「已撤销」（unpaired），
-// **空指纹为「未指定设备」**（AvailabilityNoDevice）。
-//
-// 这里断言的是**线上取值本身**而不是常量：浏览器按这几个字符串分支，改掉任何一个
-// 都是改契约，得让它在这里红一次。
-func TestSelectableBackends_GivenFingerprintVerdicts_ThenEmptyFingerprintIsNoDeviceNotSkippedForWeb(t *testing.T) {
-	ctx, mObj, _, mDev, svc := setupWorkspaceTest(t)
-	SetOnlineChecker(fakeOnlineChecker{online: map[string]bool{"fp-online": true}})
-
-	mObj.EXPECT().ListByKinds(ctx, int64(7), gomock.Any()).Return([]*sync_entity.SyncObject{
-		{Kind: sync_entity.KindAgentBackend, SyncID: "b-online", AgentredFingerprint: "fp-online",
-			Payload: mustJSON(t, map[string]any{"type": "codex", "name": "在线那台"})},
-		{Kind: sync_entity.KindAgentBackend, SyncID: "b-offline", AgentredFingerprint: "fp-offline",
-			Payload: mustJSON(t, map[string]any{"type": "claude_code", "name": "离线那台"})},
-		{Kind: sync_entity.KindAgentBackend, SyncID: "b-revoked", AgentredFingerprint: "fp-revoked",
-			Payload: mustJSON(t, map[string]any{"type": "claude_code", "name": "撤销掉的那台"})},
-		{Kind: sync_entity.KindAgentBackend, SyncID: "b-nodevice", AgentredFingerprint: "",
-			Payload: mustJSON(t, map[string]any{"type": "claude_code", "name": "没写设备的存量"})},
-	}, nil)
-	mDev.EXPECT().ListByUser(ctx, int64(7)).Return([]*device_entity.Device{
-		{ID: 20, UserID: 7, Name: "书房小主机", Kind: device_entity.KindAgentred, Fingerprint: "fp-offline", Status: 1},
-		{ID: 21, UserID: 7, Name: "公司 Mac mini", Kind: device_entity.KindAgentred, Fingerprint: "fp-online", Status: 1},
-	}, nil)
-
-	got, err := svc.SelectableBackends(ctx, 7)
-	require.NoError(t, err)
-	byID := map[string]OrgBackendView{}
-	for _, b := range got {
-		byID[b.SyncID] = b
-	}
-	require.Len(t, byID, 4)
-
-	assert.Equal(t, "available", byID["b-online"].Availability)
-	assert.Equal(t, "offline", byID["b-offline"].Availability)
-	assert.Equal(t, "unpaired", byID["b-revoked"].Availability,
-		"指纹在账号下找不到设备 = 已撤销，与执行目标那一侧同一条判据")
-	assert.Empty(t, byID["b-revoked"].DeviceName, "不知道是哪台机器，不编一个")
-
-	assert.Equal(t, "no_device", byID["b-nodevice"].Availability,
-		"空指纹是「未指定设备」，不是「跳过桌面端本机档」")
-	assert.NotEqual(t, "skipped_for_web", byID["b-nodevice"].Availability)
-	assert.Empty(t, byID["b-nodevice"].DeviceName)
-	assert.Zero(t, byID["b-nodevice"].DeviceID)
-}
-
 // R19 守卫（值这一侧）：即便后端载荷里就摆着 cli_path 与 env_json，组织面读侧
 // 序列化后也绝不能带出这两个键或它们的值——因为这几个视图类型一开始就没有能装下
 // 它们的字段。挑后端的那个清单是本轮最吃紧的一处：它是**专门**用来呈现后端的。
 func TestOrgReads_NeverCarryCLIPathOrEnvJSON(t *testing.T) {
-	backendRows := func() []*sync_entity.SyncObject {
-		return []*sync_entity.SyncObject{
-			orgRow(t, sync_entity.KindAgent, "agent-1", map[string]any{"name": "运维 Agent"}),
-			{Kind: sync_entity.KindAgentBackend, SyncID: "backend-1", AgentredFingerprint: "",
-				Payload: mustJSON(t, map[string]any{
-					"type": "claude_code", "name": "本机 Claude",
-					"cli_path": "/Users/alice/.local/bin/claude",
-					"env_json": `{"OPENAI_API_KEY":"sk-super-secret"}`,
-				})},
-			orgRow(t, sync_entity.KindAgentExecTarget, "target-1", map[string]any{
-				"agent_sync_id": "agent-1", "backend_sync_id": "backend-1", "sort_order": 0,
-			}),
-		}
-	}
+	ctx, mObj, _, _, svc := setupWorkspaceTest(t)
+	mObj.EXPECT().ListByKinds(ctx, int64(7), gomock.Any()).Return([]*sync_entity.SyncObject{
+		orgRow(t, sync_entity.KindAgent, "agent-1", map[string]any{"name": "运维 Agent",
+			"engine": map[string]any{"engine_profile_sync_id": "ep-1", "exec_constraint": map[string]any{"mode": "any"}}}),
+		{Kind: "engine_profile", SyncID: "ep-1", Payload: mustJSON(t, map[string]any{
+			"type": "claude_code", "name": "本机 Claude",
+			"cli_path": "/Users/alice/.local/bin/claude",
+			"env_json": `{"OPENAI_API_KEY":"sk-super-secret"}`,
+		})},
+	}, nil)
 
-	t.Run("OrgChart", func(t *testing.T) {
-		ctx, mObj, _, mDev, svc := setupWorkspaceTest(t)
-		mObj.EXPECT().ListByKinds(ctx, int64(7), gomock.Any()).Return(backendRows(), nil)
-		mDev.EXPECT().ListByUser(ctx, int64(7)).Return(nil, nil)
-
-		got, err := svc.OrgChart(ctx, 7)
-		require.NoError(t, err)
-		assertNoMachineLocalSecret(t, mustJSON(t, got))
-	})
-
-	t.Run("SelectableBackends", func(t *testing.T) {
-		ctx, mObj, _, mDev, svc := setupWorkspaceTest(t)
-		mObj.EXPECT().ListByKinds(ctx, int64(7), gomock.Any()).Return(backendRows(), nil)
-		mDev.EXPECT().ListByUser(ctx, int64(7)).Return(nil, nil)
-
-		got, err := svc.SelectableBackends(ctx, 7)
-		require.NoError(t, err)
-		assertNoMachineLocalSecret(t, mustJSON(t, got))
-	})
+	got, err := svc.OrgChart(ctx, 7)
+	require.NoError(t, err)
+	assert.Equal(t, "本机 Claude", got.Agents[0].EffectiveEngine.Name)
+	assertNoMachineLocalSecret(t, mustJSON(t, got))
 }
 
 func assertNoMachineLocalSecret(t *testing.T, out string) {
@@ -1198,7 +825,7 @@ func assertNoMachineLocalSecret(t *testing.T, out string) {
 // 故意违规的探针必须**被抓到**——只测前者的话，一个什么都发现不了的探测器同样绿。
 func TestOrgViews_HaveNoFieldThatCouldHoldAMachineLocalSecret(t *testing.T) {
 	for _, view := range []any{
-		OrgChartView{}, OrgDepartmentView{}, OrgAgentView{}, OrgExecTargetView{}, OrgBackendView{},
+		OrgChartView{}, OrgDepartmentView{}, OrgAgentView{},
 	} {
 		typ := reflect.TypeOf(view)
 		t.Run(typ.Name(), func(t *testing.T) {
@@ -1255,20 +882,19 @@ func TestOrgReads_GivenAnotherAccount_ThenNothingIsReadable(t *testing.T) {
 		return []*sync_entity.SyncObject{
 			orgRow(t, sync_entity.KindDepartment, "dept-1", map[string]any{"name": "工程"}),
 			orgRow(t, sync_entity.KindAgent, "agent-1", map[string]any{"name": "老王"}),
-			{Kind: sync_entity.KindAgentBackend, SyncID: "backend-1", AgentredFingerprint: "fp-1",
+			{Kind: "engine_profile", SyncID: "ep-1",
 				Payload: mustJSON(t, map[string]any{"type": "codex", "name": "公司的 Codex"})},
 		}
 	}
 
 	t.Run("OrgChart", func(t *testing.T) {
-		ctx, mObj, _, mDev, svc := setupWorkspaceTest(t)
+		ctx, mObj, _, _, svc := setupWorkspaceTest(t)
 		var asked []int64
 		mObj.EXPECT().ListByKinds(ctx, gomock.Any(), gomock.Any()).DoAndReturn(
 			func(_ context.Context, userID int64, kinds []string) ([]*sync_entity.SyncObject, error) {
 				asked = append(asked, userID)
 				return rowsOf(userID, kinds), nil
 			})
-		mDev.EXPECT().ListByUser(ctx, stranger).Return(nil, nil)
 
 		got, err := svc.OrgChart(ctx, stranger)
 		require.NoError(t, err)
@@ -1277,21 +903,6 @@ func TestOrgReads_GivenAnotherAccount_ThenNothingIsReadable(t *testing.T) {
 		assert.Empty(t, got.Agents)
 	})
 
-	t.Run("SelectableBackends", func(t *testing.T) {
-		ctx, mObj, _, mDev, svc := setupWorkspaceTest(t)
-		var asked []int64
-		mObj.EXPECT().ListByKinds(ctx, gomock.Any(), gomock.Any()).DoAndReturn(
-			func(_ context.Context, userID int64, kinds []string) ([]*sync_entity.SyncObject, error) {
-				asked = append(asked, userID)
-				return rowsOf(userID, kinds), nil
-			})
-		mDev.EXPECT().ListByUser(ctx, stranger).Return(nil, nil)
-
-		got, err := svc.SelectableBackends(ctx, stranger)
-		require.NoError(t, err)
-		assert.Equal(t, []int64{stranger}, asked)
-		assert.Empty(t, got)
-	})
 }
 
 // ── 系统 Agent 在 web 写通道上的不可变性（复核补） ────────────────────────────
@@ -1389,15 +1000,15 @@ func TestDeleteOrgObject_GivenOrdinaryAgent_ThenStillTombstoned(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// agentCascadeKinds 是删 Agent 时要一并查的两类子行：它的执行目标与它的项目成员关系。
-var agentCascadeKinds = []string{sync_entity.KindAgentExecTarget, sync_entity.KindProjectAgent, sync_entity.KindMemory}
+// agentCascadeKinds 是删 Agent 时要一并查的子行：它的项目成员关系与记忆。
+var agentCascadeKinds = []string{sync_entity.KindProjectAgent, sync_entity.KindMemory}
 
-// 删 Agent：它的执行目标与项目成员关系在同一个事务里一并落墓碑（与桌面端
-// agentAdapter 删 Agent 时的级联同一份清单）。别的 Agent 的行一条都不动。
+// 删 Agent：它的项目成员关系在同一个事务里一并落墓碑（与桌面端 agentAdapter 删 Agent
+// 时的级联同一份清单）。别的 Agent 的行一条都不动。
 //
 // 少了它，浏览器或 agrctl 删掉的 Agent 会在每一台机器上留下一批指向不存在 Agent 的
-// 执行目标与成员关系：派发链读到它们、项目成员列表里冒出一个没有名字的成员。
-func TestDeleteOrgObject_GivenAgentWithExecTargetsAndMemberships_ThenTheyAreTombstonedInTheSameTransaction(t *testing.T) {
+// 成员关系：项目成员列表里冒出一个没有名字的成员。
+func TestDeleteOrgObject_GivenAgentWithMemberships_ThenTheyAreTombstonedInTheSameTransaction(t *testing.T) {
 	ctx, txLog, mObj, _, _, svc := setupWorkspaceTxTest(t)
 	mState := registerSyncStateMock(t)
 	chanStub := registerAccountChanStub(t)
@@ -1405,12 +1016,6 @@ func TestDeleteOrgObject_GivenAgentWithExecTargetsAndMemberships_ThenTheyAreTomb
 	mObj.EXPECT().FindForUpdate(gomock.Any(), int64(7), "agent-1").Return(
 		liveOrgRow(1, sync_entity.KindAgent, "agent-1", `{"name":"张三"}`), nil)
 	mObj.EXPECT().ListByKinds(gomock.Any(), int64(7), agentCascadeKinds).Return([]*sync_entity.SyncObject{
-		{ID: 11, Kind: sync_entity.KindAgentExecTarget, SyncID: "et-1", Payload: mustJSON(t, map[string]any{
-			"agent_sync_id": "agent-1", "backend_sync_id": "b-1", "sort_order": 0})},
-		{ID: 12, Kind: sync_entity.KindAgentExecTarget, SyncID: "et-2", Payload: mustJSON(t, map[string]any{
-			"agent_sync_id": "agent-1", "backend_sync_id": "b-2", "sort_order": 1})},
-		{ID: 13, Kind: sync_entity.KindAgentExecTarget, SyncID: "et-3", Payload: mustJSON(t, map[string]any{
-			"agent_sync_id": "agent-2", "backend_sync_id": "b-1", "sort_order": 0})},
 		{ID: 21, Kind: sync_entity.KindProjectAgent, SyncID: "pa-1", Payload: mustJSON(t, map[string]any{
 			"project_sync_id": "proj-1", "agent_sync_id": "agent-1"})},
 		{ID: 22, Kind: sync_entity.KindProjectAgent, SyncID: "pa-2", Payload: mustJSON(t, map[string]any{
@@ -1438,8 +1043,8 @@ func TestDeleteOrgObject_GivenAgentWithExecTargetsAndMemberships_ThenTheyAreTomb
 	require.NotNil(t, saved)
 
 	assert.Positive(t, saved.DeletedAt, "主行落墓碑")
-	assert.ElementsMatch(t, []int64{11, 12, 21}, keysOfInt64(tombstoned),
-		"只有这个 Agent 的执行目标与成员关系跟着走；别的 Agent 的、载荷读不懂的都不动")
+	assert.ElementsMatch(t, []int64{21}, keysOfInt64(tombstoned),
+		"只有这个 Agent 的成员关系跟着走；别的 Agent 的、载荷读不懂的都不动")
 	assert.Equal(t, []string{hubtest.TxBegin, hubtest.TxCommit}, txLog.Events(), "级联与主行是一次删除")
 	assert.NotContains(t, tombstonedInTx, false, "级联的每一行都落在那个事务里")
 	for id, v := range tombstoned {
@@ -1459,8 +1064,8 @@ func TestDeleteOrgObject_GivenAgentCascadeFails_ThenRolledBackWithoutTouchingThe
 	mObj.EXPECT().FindForUpdate(gomock.Any(), int64(7), "agent-1").Return(
 		liveOrgRow(1, sync_entity.KindAgent, "agent-1", `{"name":"张三"}`), nil)
 	mObj.EXPECT().ListByKinds(gomock.Any(), int64(7), agentCascadeKinds).Return([]*sync_entity.SyncObject{
-		{ID: 11, Kind: sync_entity.KindAgentExecTarget, SyncID: "et-1", Payload: mustJSON(t, map[string]any{
-			"agent_sync_id": "agent-1", "backend_sync_id": "b-1"})},
+		{ID: 11, Kind: sync_entity.KindProjectAgent, SyncID: "pa-1", Payload: mustJSON(t, map[string]any{
+			"project_sync_id": "proj-1", "agent_sync_id": "agent-1"})},
 	}, nil)
 	mState.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(510), nil)
 	mObj.EXPECT().Tombstone(gomock.Any(), int64(11), int64(510), gomock.Any()).Return(int64(0), assert.AnError)
@@ -1478,145 +1083,6 @@ func keysOfInt64[V any](m map[int64]V) []int64 {
 		out = append(out, k)
 	}
 	return out
-}
-
-// ── 新建执行目标落在链尾（复核补） ────────────────────────────────────────────
-//
-// 请求没提 sort_order 时，此前落下去的载荷里根本没有这个键，读侧解出来就是 0 ——
-// 与链头（sort_order 是 0 基下标）打平。打平之后谁在前由 ListByKinds
-// 的返回顺序决定，而那条查询没有 ORDER BY：同一份数据两次读取可以给出不同的
-// 「当前生效」档，也就可能把用户排在第一位的那台机器挤掉。
-func TestCreateOrgObject_GivenExecTargetWithoutSortOrder_ThenItLandsAtTheTailOfTheChain(t *testing.T) {
-	ctx, mObj, _, _, svc := setupWorkspaceTest(t)
-	mState := registerSyncStateMock(t)
-
-	mObj.EXPECT().Find(ctx, int64(7), "b-new").Return(
-		liveOrgRow(9, sync_entity.KindAgentBackend, "b-new", `{"type":"claude_code"}`), nil)
-	mObj.EXPECT().ListByKinds(ctx, int64(7), []string{sync_entity.KindAgentExecTarget}).Return(
-		[]*sync_entity.SyncObject{
-			liveOrgRow(1, sync_entity.KindAgentExecTarget, "t-1",
-				`{"agent_sync_id":"agent-1","backend_sync_id":"b-1","sort_order":0}`),
-			liveOrgRow(2, sync_entity.KindAgentExecTarget, "t-2",
-				`{"agent_sync_id":"agent-1","backend_sync_id":"b-2","sort_order":1}`),
-			// 别的 Agent 的链不参与这次计数。
-			liveOrgRow(3, sync_entity.KindAgentExecTarget, "t-3",
-				`{"agent_sync_id":"agent-9","backend_sync_id":"b-3","sort_order":7}`),
-		}, nil)
-	mState.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(140), nil)
-	var saved *sync_entity.SyncObject
-	mObj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, o *sync_entity.SyncObject) error { saved = o; return nil })
-
-	_, err := svc.CreateOrgObject(ctx, OrgWriteInput{
-		UserID: 7, Kind: sync_entity.KindAgentExecTarget,
-		Fields: map[string]any{"agent_sync_id": "agent-1", "backend_sync_id": "b-new"}})
-	require.NoError(t, err)
-	require.NotNil(t, saved)
-
-	var got map[string]any
-	require.NoError(t, json.Unmarshal([]byte(saved.Payload), &got))
-	assert.InDelta(t, float64(2), got["sort_order"], 0, "接在 agent-1 那条链的末尾，不与链头打平")
-}
-
-// 链上一档都没有时从 0 开始，且不为此多问一次仓储以外的东西。
-func TestCreateOrgObject_GivenFirstExecTargetOfAnAgent_ThenSortOrderZero(t *testing.T) {
-	ctx, mObj, _, _, svc := setupWorkspaceTest(t)
-	mState := registerSyncStateMock(t)
-
-	mObj.EXPECT().Find(ctx, int64(7), "b-new").Return(
-		liveOrgRow(9, sync_entity.KindAgentBackend, "b-new", `{"type":"claude_code"}`), nil)
-	mObj.EXPECT().ListByKinds(ctx, int64(7), []string{sync_entity.KindAgentExecTarget}).Return(nil, nil)
-	mState.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(141), nil)
-	var saved *sync_entity.SyncObject
-	mObj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, o *sync_entity.SyncObject) error { saved = o; return nil })
-
-	_, err := svc.CreateOrgObject(ctx, OrgWriteInput{
-		UserID: 7, Kind: sync_entity.KindAgentExecTarget,
-		Fields: map[string]any{"agent_sync_id": "agent-1", "backend_sync_id": "b-new"}})
-	require.NoError(t, err)
-	require.NotNil(t, saved)
-
-	var got map[string]any
-	require.NoError(t, json.Unmarshal([]byte(saved.Payload), &got))
-	assert.InDelta(t, float64(0), got["sort_order"], 0)
-}
-
-// 请求显式给了 sort_order 就照给的写：0 是一个**有意的**值（插到队首），
-// 「没提到」与「显式传 0」在这条写通道上必须可分辨。
-func TestCreateOrgObject_GivenExplicitSortOrder_ThenItIsHonoured(t *testing.T) {
-	ctx, mObj, _, _, svc := setupWorkspaceTest(t)
-	mState := registerSyncStateMock(t)
-
-	mObj.EXPECT().Find(ctx, int64(7), "b-new").Return(
-		liveOrgRow(9, sync_entity.KindAgentBackend, "b-new", `{"type":"claude_code"}`), nil)
-	mState.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(142), nil)
-	var saved *sync_entity.SyncObject
-	mObj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, o *sync_entity.SyncObject) error { saved = o; return nil })
-
-	_, err := svc.CreateOrgObject(ctx, OrgWriteInput{
-		UserID: 7, Kind: sync_entity.KindAgentExecTarget,
-		Fields: map[string]any{
-			"agent_sync_id": "agent-1", "backend_sync_id": "b-new", "sort_order": 0}})
-	require.NoError(t, err)
-	require.NotNil(t, saved)
-
-	var got map[string]any
-	require.NoError(t, json.Unmarshal([]byte(saved.Payload), &got))
-	assert.InDelta(t, float64(0), got["sort_order"], 0)
-}
-
-// 每一档还要带上它所在那台机器的 agentred 指纹：浏览器的中继是点对点的
-// （`/v1/relay/client?daemon_fingerprint=…`），没有指纹就拨不到那台机器，也就
-// 问不出「这一档的后端上到底装了哪些技能包」。设备标识（device_id）在中继上
-// 指不到任何东西——中继认的是指纹。
-//
-// 没写运行设备的档与指向不存在后端的档不带指纹：前者没指到任何一台机器，后者根本
-// 不知道是哪台机器。两种都留空而不是编一个。
-func TestOrgChart_GivenExecTargets_ThenEachTierCarriesTheMachineFingerprintToDial(t *testing.T) {
-	ctx, mObj, _, mDev, svc := setupWorkspaceTest(t)
-	SetOnlineChecker(fakeOnlineChecker{online: map[string]bool{"fp-online": true}})
-
-	mObj.EXPECT().ListByKinds(ctx, int64(7), gomock.Any()).Return([]*sync_entity.SyncObject{
-		orgRow(t, sync_entity.KindAgent, "agent-1", map[string]any{"name": "前端 Agent"}),
-		{Kind: sync_entity.KindAgentBackend, SyncID: "backend-local", AgentredFingerprint: "",
-			Payload: mustJSON(t, map[string]any{"type": "claudecode", "name": "没写运行设备的那个"})},
-		{Kind: sync_entity.KindAgentBackend, SyncID: "backend-offline", AgentredFingerprint: "fp-offline",
-			Payload: mustJSON(t, map[string]any{"type": "claudecode", "name": "书房的 Claude"})},
-		{Kind: sync_entity.KindAgentBackend, SyncID: "backend-online", AgentredFingerprint: "fp-online",
-			Payload: mustJSON(t, map[string]any{"type": "codex", "name": "公司的 Codex"})},
-		orgRow(t, sync_entity.KindAgentExecTarget, "t-local", map[string]any{
-			"agent_sync_id": "agent-1", "backend_sync_id": "backend-local", "sort_order": 1}),
-		orgRow(t, sync_entity.KindAgentExecTarget, "t-offline", map[string]any{
-			"agent_sync_id": "agent-1", "backend_sync_id": "backend-offline", "sort_order": 2}),
-		orgRow(t, sync_entity.KindAgentExecTarget, "t-online", map[string]any{
-			"agent_sync_id": "agent-1", "backend_sync_id": "backend-online", "sort_order": 3}),
-		orgRow(t, sync_entity.KindAgentExecTarget, "t-gone", map[string]any{
-			"agent_sync_id": "agent-1", "backend_sync_id": "backend-deleted", "sort_order": 4}),
-	}, nil)
-	mDev.EXPECT().ListByUser(ctx, int64(7)).Return([]*device_entity.Device{
-		{ID: 20, UserID: 7, Name: "书房小主机", Kind: device_entity.KindAgentred, Fingerprint: "fp-offline", Status: 1},
-		{ID: 21, UserID: 7, Name: "公司 Mac mini", Kind: device_entity.KindAgentred, Fingerprint: "fp-online", Status: 1},
-	}, nil)
-
-	got, err := svc.OrgChart(ctx, 7)
-	require.NoError(t, err)
-	require.Len(t, got.Agents, 1)
-	byID := map[string]OrgExecTargetView{}
-	for _, tg := range got.Agents[0].ExecTargets {
-		byID[tg.SyncID] = tg
-	}
-	require.Len(t, byID, 4)
-
-	assert.Equal(t, "fp-online", byID["t-online"].DeviceFingerprint, "在线的档：拨得到，带指纹")
-	assert.Equal(t, "fp-offline", byID["t-offline"].DeviceFingerprint,
-		"离线只是此刻拨不通，指纹仍是这台机器的身份——不因为离线就抹掉")
-	assert.Empty(t, byID["t-local"].DeviceFingerprint, "没写运行设备的档指不到任何一台机器")
-	assert.True(t, byID["t-local"].DeviceUnspecified,
-		"后端行还在、只是没写设备：与「后端已不在」区分开，档上如实标「未指定设备」")
-	assert.Equal(t, AvailabilityNoDevice, byID["t-local"].Availability)
-	assert.Empty(t, byID["t-gone"].DeviceFingerprint, "后端已不在：不知道是哪台机器，不编一个")
 }
 
 // web 组织面的每一次写也要把「取版本号 + 落库」钉在同一个事务里。
@@ -1933,4 +1399,13 @@ func TestUpdateOrgObject_GivenAgentWithMemoryDisabled_ThenRenameKeepsMemoryEnabl
 	require.NoError(t, err)
 	assert.Contains(t, saved.Payload, `"memory_enabled":false`)
 	assert.Contains(t, saved.Payload, `"name":"李四"`)
+}
+
+// registerNoFacts 装一份「账号下没有任何设备上报」的设备情况仓储替身。
+func registerNoFacts(t *testing.T) {
+	t.Helper()
+	m := mock_device_facts_repo.NewMockDeviceFactsRepo(gomock.NewController(t))
+	m.EXPECT().ListByUser(gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
+	device_facts_repo.RegisterDeviceFacts(m)
+	t.Cleanup(func() { device_facts_repo.RegisterDeviceFacts(nil) })
 }

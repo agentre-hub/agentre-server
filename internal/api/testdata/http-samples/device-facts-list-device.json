@@ -26,7 +26,8 @@
                   "version": "2.1.3",
                   "path": "/usr/local/bin/claude",
                   "below_minimum": false,
-                  "native_login": "loggedIn"
+                  "native_login": "loggedIn",
+                  "native_login_method": "claudeAccount"
                 },
                 {
                   "runtime": "piagent",

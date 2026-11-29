@@ -93,14 +93,6 @@ func (w *kindWrite) agent(ctx context.Context) (int64, error) {
 			m["parent_agent_sync_id"] = ""
 		}
 	}
-	if w.fields["backendIds"] && (w.cur == nil || !equalIDs(cur.GetBackendIds(), next.GetBackendIds())) {
-		engine, err := w.agentEngine(next.GetBackendIds())
-		if err != nil {
-			return 0, err
-		}
-		m["engine"] = engine
-	}
-
 	if w.cur == nil {
 		res, err := w.org(ctx, "create", sync_entity.KindAgent, "", m)
 		if err != nil {
@@ -114,33 +106,6 @@ func (w *kindWrite) agent(ctx context.Context) (int64, error) {
 		}
 	}
 	return cur.GetId(), nil
-}
-
-// agentEngine 是写回成员载荷的执行设置：引擎配置引用换成 backendIDs 指的那一份（空 = 跟随
-// 部门链），「在哪跑」约束、技能授权与没声明的键原样保留。执行设置是载荷里的一整个对象，
-// 组织面写路径按顶层键覆盖，所以这里交出合并好的整份。新建的成员没有执行设置，约束取「任意」。
-func (w *kindWrite) agentEngine(backendIDs []int64) (map[string]any, error) {
-	engine := map[string]any{}
-	if w.cur != nil {
-		var p struct {
-			Engine map[string]any `json:"engine"`
-		}
-		if err := json.Unmarshal([]byte(w.st.byID[w.cur.GetAgent().GetId()].Payload), &p); err == nil && p.Engine != nil {
-			engine = p.Engine
-		}
-	}
-	if _, ok := engine["exec_constraint"]; !ok {
-		engine["exec_constraint"] = map[string]any{"mode": "any"}
-	}
-	delete(engine, "engine_profile_sync_id")
-	for _, id := range backendIDs {
-		sid, err := w.syncOf(agentrewire.CtlKind_CTL_KIND_BACKEND, id)
-		if err != nil {
-			return nil, err
-		}
-		engine["engine_profile_sync_id"] = sid
-	}
-	return engine, nil
 }
 
 // deleteAgent 与桌面端 agent_svc.Delete 同口径：先把它从部门负责人位置上摘掉、把它的
@@ -390,10 +355,10 @@ func (w *kindWrite) setPath(ctx context.Context, projectSync, path string) error
 
 // ---- providers ----
 
-// stillReferenced 是删除仍被后端引用的提供方 / 模型而没带 --force。
+// stillReferenced 是删除仍被引擎配置引用的提供方 / 模型而没带 --force。
 func stillReferenced(kind agentrewire.CtlKind, name string, refs int32) error {
 	return &Error{Status: http.StatusConflict, Msg: fmt.Sprintf(
-		"%s %s is used by %s; pass --force to delete it anyway", kindNames[kind], name, plural(int(refs), "backend"))}
+		"%s %s is used by %s; pass --force to delete it anyway", kindNames[kind], name, plural(int(refs), "engine profile"))}
 }
 
 func (w *kindWrite) provider(ctx context.Context) (int64, error) {
@@ -504,19 +469,18 @@ func (w *kindWrite) model(ctx context.Context) (int64, error) {
 	return id, nil
 }
 
-// ---- backends（引擎配置）----
+// ---- engines（引擎配置）----
 
-// backend 把 ctl 的 backend 写入落成引擎配置的写入（协议抬到 CtlEngine 之前，backend 资源由
-// 引擎配置承载）。设备与 token 两格已在 checkSupported 拒掉；删除连带让引用它的成员与部门
-// 跟随上一级（engine_svc 同一事务），账号默认那一份删不掉（服务层拒绝原样透出）。
-func (w *kindWrite) backend(ctx context.Context) (int64, error) {
+// engine 把 ctl 的 engine 写入落成引擎配置的写入。删除连带让引用它的成员与部门跟随上一级
+// （engine_svc 同一事务），账号默认那一份删不掉（服务层拒绝原样透出）。
+func (w *kindWrite) engine(ctx context.Context) (int64, error) {
 	profiles := w.s.profileWriter()
 	if w.op() == agentrewire.CtlOp_CTL_OP_DELETE {
-		b := w.cur.GetBackend()
+		b := w.cur.GetEngine()
 		_, err := profiles.DeleteEngineProfile(ctx, w.st.userID, w.st.byID[b.GetId()].SyncID)
 		return b.GetId(), err
 	}
-	cur, next := w.cur.GetBackend(), w.next.GetBackend()
+	cur, next := w.cur.GetEngine(), w.next.GetEngine()
 	in := engine_svc.EngineProfileWriteInput{UserID: w.st.userID}
 	if w.changed("name", cur.GetName() != next.GetName()) {
 		in.Name = ptr(next.GetName())
@@ -554,7 +518,7 @@ func (w *kindWrite) backend(ctx context.Context) (int64, error) {
 				return 0, notFound(agentrewire.CtlKind_CTL_KIND_MODEL, next.GetModelId())
 			}
 			if ref.provider.SyncID != providerSync {
-				return 0, badRequest("model %s does not belong to the backend's provider", ref.model.ModelID)
+				return 0, badRequest("model %s does not belong to the engine's provider", ref.model.ModelID)
 			}
 			modelKey = ref.key
 		}
@@ -590,18 +554,6 @@ func containsStr(list []string, v string) bool {
 		}
 	}
 	return false
-}
-
-func equalIDs(a, b []int64) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 func equalEnv(a, b map[string]string) bool {

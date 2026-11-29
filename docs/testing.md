@@ -171,7 +171,7 @@ They live next to what they guard.
 | --- | --- |
 | `internal/middleware/bearertest/isolation_test.go` | The test-only bearer resolver is not in `cmd/server`'s dependency graph |
 | `internal/model/entity/schema_test.go` | Every writable entity field has a column in the baseline DDL, and every baseline table is claimed by an entity |
-| `internal/api/http_golden_test.go` | The committed `/v1/sync/*` and `/v1/engine/*` response samples still match what the real server emits |
+| `internal/api/http_golden_test.go` | The committed `/v1/sync/*`, `/v1/engine/*`, device-facts and dispatch-target response samples still match what the real server emits |
 | `frontend/src/__tests__/eslint-guardrails.test.ts` | Colour-token, token-role, structural-line (divider-coloured edge, `divide-*`, field edge — a borderless fill is accepted), native-control, secure-context, Alert-slot and i18n rules fire, at error severity, over `src/` |
 | `frontend/src/__tests__/pwa-install.test.ts` | The manifest and `index.html` install metadata are complete; the colours `public/offline.html` and the `index.html` boot shell copy as custom properties equal the pinned package's `tokens.css`, their styles hold no other colour literal, and the manifest / `theme-color` colours are `--background` |
 | `frontend/src/__tests__/error-code-contract.test.ts` | `lib/errorCodes.ts` still matches the explicitly numbered Device Flow, passkey and account codes in `internal/pkg/code/code.go` |
@@ -201,10 +201,14 @@ repository — the desktop app hand-writes a mirror of these structs in
 `internal/api/http_golden_test.go` therefore pins this side of it: it drives the **real**
 server (real route tree, middleware, controller and service; only the repositories are
 mockgen mocks, with sqlmock behind the transaction) and records each response
-byte-for-byte into `internal/api/testdata/http-samples/`. The set includes both `/v1/sync/*`
-and the account-engine boundary: browser views must retain their masked credential shape,
-while the Device JWT snapshot deliberately carries the caller's plaintext credential and
-CLI overlay.
+byte-for-byte into `internal/api/testdata/http-samples/`. The set covers `/v1/sync/*`, the
+account-engine boundary, device facts and the dispatch plan: browser views keep their masked
+credential shape, the Device JWT engine snapshot carries provider metadata, engine profiles
+and the caller's own per-runtime CLI paths but **no key**, and the provider lease
+(`POST /v1/engine/leases`) is the one engine response that carries a plaintext key, issued
+only to an agentred. The console's device order and labels (`GET /v1/engine/device-prefs`),
+device facts (`/v1/devices/facts`) and `GET /v1/workspace/dispatch-target` are recorded
+too.
 
 Regenerate after any change to a request/response struct:
 

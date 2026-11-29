@@ -8,17 +8,12 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/cago-frame/cago/pkg/consts"
 	"github.com/cago-frame/cago/pkg/utils/httputils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
-	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
-	"github.com/agentre-hub/agentre-server/internal/pkg/code"
-	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
-	"github.com/agentre-hub/agentre-server/internal/repository/device_repo/mock_device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo/mock_sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
@@ -32,14 +27,6 @@ import (
 // TestUpdateBackend_ThenLocksTheAccountSeqBeforeTheObjectRow 与 committedWriteTrace。
 func allowSeqLock(states *mock_sync_repo.MockSyncStateRepo) {
 	states.EXPECT().LockAccountSeq(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
-}
-
-// 给后端写入路径的运行设备校验用。
-func registerActiveDevice(ctrl *gomock.Controller, userID int64, fingerprint string) {
-	devices := mock_device_repo.NewMockDeviceRepo(ctrl)
-	device_repo.RegisterDevice(devices)
-	devices.EXPECT().FindByFingerprint(gomock.Any(), userID, fingerprint).
-		Return(&device_entity.Device{UserID: userID, Fingerprint: fingerprint, Status: consts.ACTIVE}, nil)
 }
 
 // engineTxTrace 记下一次写操作里取号、落库与广播各自发生那一刻的事务状态：是否在事务
@@ -145,34 +132,6 @@ func TestCreateProvider_ThenAllocatesAndSavesInOneTransactionAndBroadcastsAfterC
 	assert.Equal(t, committedWriteTrace, trace.recorded())
 }
 
-// saveBackend 与 saveCLIOverlay 两路：后端行与覆盖行各是一次完整的写，各自一个事务、
-// 各自在提交后广播。
-func TestCreateBackend_GivenCLIPath_ThenBackendAndOverlayEachCommitBeforeTheirBroadcast(t *testing.T) {
-	ctx, trace, ctrl, objects, states := setupEngineTxTest(t)
-	registerActiveDevice(ctrl, 7, "sha256:aaaa")
-	objects.EXPECT().ListByKinds(gomock.Any(), int64(7), []string{sync_entity.KindAgentBackendCLI}).
-		Return([]*sync_entity.SyncObject{}, nil)
-	expectTracedWrite(trace, objects, states, 3, nil)
-	expectTracedWrite(trace, objects, states, 4, nil)
-
-	_, err := New().CreateBackend(ctx, BackendWriteInput{
-		UserID: 7, Name: stringPtr("Claude Code"), Type: stringPtr("claudecode"),
-		DeviceFingerprint: stringPtr("sha256:aaaa"), CLIPath: stringPtr("/usr/local/bin/claude"),
-	})
-
-	require.NoError(t, err)
-	assert.Equal(t, []string{
-		"LockAccountSeq inTx=true [BEGIN]",
-		"NextVersion inTx=true [BEGIN]",
-		"Save inTx=true [BEGIN]",
-		"Broadcast inTx=false [BEGIN COMMIT]",
-		"LockAccountSeq inTx=true [BEGIN COMMIT BEGIN]",
-		"NextVersion inTx=true [BEGIN COMMIT BEGIN]",
-		"Save inTx=true [BEGIN COMMIT BEGIN]",
-		"Broadcast inTx=false [BEGIN COMMIT BEGIN COMMIT]",
-	}, trace.recorded())
-}
-
 // delete 这一路（落墓碑）。提交之后除了同步版本，还有第二帧——吊销 agentred 手里这个
 // 供应商的租约（lease_revoke_test.go 判它的内容），同样在提交之后。
 func TestDeleteProvider_ThenAllocatesAndTombstonesInOneTransactionAndBroadcastsAfterCommit(t *testing.T) {
@@ -184,77 +143,6 @@ func TestDeleteProvider_ThenAllocatesAndTombstonesInOneTransactionAndBroadcastsA
 
 	require.NoError(t, New().DeleteProvider(ctx, 7, "anthropic-main"))
 	assert.Equal(t, append(append([]string(nil), committedWriteTrace...), "Broadcast inTx=false [BEGIN COMMIT]"), trace.recorded())
-}
-
-// 落库失败时事务回滚，取走的号随之作废，也不广播——没有提交就没有可拉的变更。
-func TestDeleteBackend_GivenSaveFails_ThenRollsBackWithoutBroadcast(t *testing.T) {
-	ctx, trace, _, objects, states := setupEngineTxTest(t)
-	objects.EXPECT().FindForUpdate(gomock.Any(), int64(7), "backend-1").Return(&sync_entity.SyncObject{
-		ID: 1, UserID: 7, Kind: sync_entity.KindAgentBackend, SyncID: "backend-1", Payload: `{}`,
-	}, nil)
-	objects.EXPECT().ListByKinds(gomock.Any(), int64(7), []string{sync_entity.KindAgentExecTarget}).Return(nil, nil)
-	expectTracedWrite(trace, objects, states, 5, assert.AnError)
-
-	err := New().DeleteBackend(ctx, 7, "backend-1")
-
-	require.ErrorIs(t, err, assert.AnError)
-	assert.Equal(t, []string{
-		"LockAccountSeq inTx=true [BEGIN]",
-		"NextVersion inTx=true [BEGIN]",
-		"Save inTx=true [BEGIN]",
-	}, trace.recorded())
-	assert.Equal(t, []string{hubtest.TxBegin, hubtest.TxRollback}, trace.txLog.Events())
-}
-
-// 删后端：引用它的执行目标在同一个事务里一并落墓碑（与桌面端 backendAdapter 删后端时的
-// 级联同一份清单）。Agent 本身与它的项目成员关系不动——后端只是 Agent 执行链上的一档。
-//
-// 少了它，浏览器或 agrctl 删掉的后端会在每一台机器上留下指向不存在后端的执行目标，
-// 派发链读到的是一档永远选不中的「未知后端」。
-func TestDeleteBackend_GivenExecTargetsReferencingIt_ThenTheyAreTombstonedInTheSameTransaction(t *testing.T) {
-	ctx, trace, _, objects, states := setupEngineTxTest(t)
-	objects.EXPECT().FindForUpdate(gomock.Any(), int64(7), "backend-1").Return(&sync_entity.SyncObject{
-		ID: 1, UserID: 7, Kind: sync_entity.KindAgentBackend, SyncID: "backend-1", Payload: `{}`,
-	}, nil)
-	objects.EXPECT().ListByKinds(gomock.Any(), int64(7), []string{sync_entity.KindAgentExecTarget}).
-		Return([]*sync_entity.SyncObject{
-			{ID: 11, Kind: sync_entity.KindAgentExecTarget, SyncID: "et-1",
-				Payload: `{"agent_sync_id":"agent-1","backend_sync_id":"backend-1","sort_order":0}`},
-			{ID: 12, Kind: sync_entity.KindAgentExecTarget, SyncID: "et-2",
-				Payload: `{"agent_sync_id":"agent-2","backend_sync_id":"backend-1","sort_order":1}`},
-			{ID: 13, Kind: sync_entity.KindAgentExecTarget, SyncID: "et-3",
-				Payload: `{"agent_sync_id":"agent-1","backend_sync_id":"backend-2","sort_order":1}`},
-			{ID: 14, Kind: sync_entity.KindAgentExecTarget, SyncID: "et-bad", Payload: `not json`},
-		}, nil)
-	var version int64 = 600
-	states.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).DoAndReturn(
-		func(context.Context, int64, int64) (int64, error) { version++; return version, nil }).AnyTimes()
-	tombstoned := map[int64]int64{}
-	var tombstonedInTx []bool
-	objects.EXPECT().Tombstone(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(ctx context.Context, id, version, _ int64) (int64, error) {
-			tombstoned[id] = version
-			tombstonedInTx = append(tombstonedInTx, hubtest.InTransaction(ctx))
-			return 1, nil
-		}).AnyTimes()
-	var saved *sync_entity.SyncObject
-	objects.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, o *sync_entity.SyncObject) error { saved = o; return nil })
-
-	require.NoError(t, New().DeleteBackend(ctx, 7, "backend-1"))
-	require.NotNil(t, saved)
-
-	assert.Positive(t, saved.DeletedAt, "后端主行落墓碑")
-	ids := make([]int64, 0, len(tombstoned))
-	for id, v := range tombstoned {
-		ids = append(ids, id)
-		assert.Less(t, v, saved.Version, "级联行的版本都早于主行 #%d", id)
-	}
-	assert.ElementsMatch(t, []int64{11, 12}, ids, "只有引用这个后端的执行目标跟着走")
-	assert.NotContains(t, tombstonedInTx, false, "级联的每一行都落在那个事务里")
-	assert.Equal(t, []string{hubtest.TxBegin, hubtest.TxCommit}, trace.txLog.Events())
-	assert.Equal(t, []string{"LockAccountSeq inTx=true [BEGIN]", "Broadcast inTx=false [BEGIN COMMIT]"},
-		trace.recorded(), "提交之后只推一次信号")
 }
 
 func TestCreateProvider_GivenNoAPIKey_ThenRejectsTheIncompleteProvider(t *testing.T) {
@@ -355,163 +243,6 @@ func TestCreateProvider_GivenNoRegisteredDevice_ThenPersistsTheAccountObject(t *
 	assert.Equal(t, workspace_svc.ServerOriginFingerprint, saved.OriginFingerprint)
 }
 
-func TestCreateBackend_GivenNoRegisteredDevice_ThenPersistsTheAccountIdentity(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	objects := mock_sync_repo.NewMockSyncObjectRepo(ctrl)
-	states := mock_sync_repo.NewMockSyncStateRepo(ctrl)
-	sync_repo.RegisterSyncObject(objects)
-	sync_repo.RegisterSyncState(states)
-	allowSeqLock(states)
-	registerActiveDevice(ctrl, 7, "fp-account")
-	states.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(3), nil)
-	var saved *sync_entity.SyncObject
-	objects.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, row *sync_entity.SyncObject) error {
-		saved = row
-		return nil
-	})
-
-	ctx, _ := hubtest.TxDatabase(t)
-	got, err := New().CreateBackend(ctx, BackendWriteInput{
-		UserID: 7, Name: stringPtr("Claude Code"), Type: stringPtr("claude"), DeviceFingerprint: stringPtr("fp-account"),
-	})
-
-	require.NoError(t, err)
-	assert.NotEmpty(t, got.SyncID)
-	assert.Equal(t, sync_entity.KindAgentBackend, saved.Kind)
-	assert.Equal(t, workspace_svc.ServerOriginFingerprint, saved.OriginFingerprint)
-}
-
-// 决策 5：运行设备必填，没有机器就没有这一套安装——服务端拒绝缺设备的写入。
-func TestCreateBackend_GivenNoDeviceID_ThenRejectsTheIncompleteBackend(t *testing.T) {
-	_, err := New().CreateBackend(context.Background(), BackendWriteInput{
-		UserID: 7, Name: stringPtr("Claude Code"), Type: stringPtr("claude"),
-	})
-	require.Error(t, err)
-	assert.Equal(t, code.InvalidParameter, engineErrorCode(t, err))
-}
-
-// 所选设备在编辑期间被撤销/在这个账号下根本不存在：保存时如实报「该设备已不在
-// 账号内」，而不是静默落一个指向撤销设备的取值——这条码要能跟「没填设备」的
-// InvalidParameter 分开，好让浏览器区分「请选设备」与「该设备已不在账号内」。
-func TestCreateBackend_GivenFingerprintNotInAccount_ThenReturnsTheDedicatedDeviceNotFoundCode(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	devices := mock_device_repo.NewMockDeviceRepo(ctrl)
-	device_repo.RegisterDevice(devices)
-	devices.EXPECT().FindByFingerprint(gomock.Any(), int64(7), "sha256:unknown").Return(nil, nil)
-
-	_, err := New().CreateBackend(context.Background(), BackendWriteInput{
-		UserID: 7, Name: stringPtr("Claude Code"), Type: stringPtr("claude"), DeviceFingerprint: stringPtr("sha256:unknown"),
-	})
-	require.Error(t, err)
-	got := engineErrorCode(t, err)
-	assert.Equal(t, code.EngineBackendDeviceNotFound, got)
-	assert.NotEqual(t, code.InvalidParameter, got)
-}
-
-// 撤销留下的是一台状态非活跃的设备行，不是查不到——两种情形都必须拒同一个码。
-func TestUpdateBackend_GivenRevokedDeviceFingerprint_ThenReturnsTheDedicatedDeviceNotFoundCode(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	objects := mock_sync_repo.NewMockSyncObjectRepo(ctrl)
-	sync_repo.RegisterSyncObject(objects)
-	objects.EXPECT().FindForUpdate(gomock.Any(), int64(7), "backend-1").Return(&sync_entity.SyncObject{
-		ID: 1, UserID: 7, Kind: sync_entity.KindAgentBackend, SyncID: "backend-1",
-		AgentredFingerprint: "sha256:aaaa",
-		Payload:             `{"name":"Claude Code","type":"claude"}`,
-	}, nil)
-	devices := mock_device_repo.NewMockDeviceRepo(ctrl)
-	device_repo.RegisterDevice(devices)
-	devices.EXPECT().FindByFingerprint(gomock.Any(), int64(7), "sha256:aaaa").
-		Return(&device_entity.Device{UserID: 7, Fingerprint: "sha256:aaaa", Status: consts.DELETE}, nil)
-
-	ctx, _ := hubtest.TxDatabase(t)
-	_, err := New().UpdateBackend(ctx, BackendWriteInput{
-		UserID: 7, SyncID: "backend-1", DeviceFingerprint: stringPtr("sha256:aaaa"),
-	})
-	require.Error(t, err)
-	assert.Equal(t, code.EngineBackendDeviceNotFound, engineErrorCode(t, err))
-}
-
-// 运行设备走既有列 sync_objects.agentred_fingerprint，不是 agent_backend 载荷里的一个键。
-func TestCreateBackend_GivenDeviceID_ThenWritesTheFingerprintColumnNotThePayload(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	objects := mock_sync_repo.NewMockSyncObjectRepo(ctrl)
-	states := mock_sync_repo.NewMockSyncStateRepo(ctrl)
-	sync_repo.RegisterSyncObject(objects)
-	sync_repo.RegisterSyncState(states)
-	allowSeqLock(states)
-	registerActiveDevice(ctrl, 7, "sha256:aaaa")
-	states.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(3), nil)
-	var saved *sync_entity.SyncObject
-	objects.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, row *sync_entity.SyncObject) error {
-		saved = row
-		return nil
-	})
-
-	ctx, _ := hubtest.TxDatabase(t)
-	got, err := New().CreateBackend(ctx, BackendWriteInput{
-		UserID: 7, Name: stringPtr("Claude Code"), Type: stringPtr("claude"), DeviceFingerprint: stringPtr("sha256:aaaa"),
-	})
-
-	require.NoError(t, err)
-	assert.Equal(t, "sha256:aaaa", saved.AgentredFingerprint)
-	// 指纹落在 sync_objects 的既有列上，不进 agent_backend 载荷。
-	assert.NotContains(t, saved.Payload, "device_fingerprint")
-	assert.Equal(t, "sha256:aaaa", got.DeviceFingerprint)
-}
-
-// 编辑既有后端换一台机器：指纹改写，其它字段不受影响。
-func TestUpdateBackend_GivenNewDeviceFingerprint_ThenRewritesFingerprintWithoutLosingOtherFields(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	objects := mock_sync_repo.NewMockSyncObjectRepo(ctrl)
-	states := mock_sync_repo.NewMockSyncStateRepo(ctrl)
-	sync_repo.RegisterSyncObject(objects)
-	sync_repo.RegisterSyncState(states)
-	allowSeqLock(states)
-	objects.EXPECT().FindForUpdate(gomock.Any(), int64(7), "backend-1").Return(&sync_entity.SyncObject{
-		ID: 1, UserID: 7, Kind: sync_entity.KindAgentBackend, SyncID: "backend-1",
-		AgentredFingerprint: "sha256:aaaa",
-		Payload:             `{"name":"Claude Code","type":"claude"}`,
-	}, nil)
-	registerActiveDevice(ctrl, 7, "sha256:bbbb")
-	states.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(4), nil)
-	var saved *sync_entity.SyncObject
-	objects.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, row *sync_entity.SyncObject) error {
-		saved = row
-		return nil
-	})
-
-	ctx, _ := hubtest.TxDatabase(t)
-	got, err := New().UpdateBackend(ctx, BackendWriteInput{
-		UserID: 7, SyncID: "backend-1", DeviceFingerprint: stringPtr("sha256:bbbb"),
-	})
-
-	require.NoError(t, err)
-	assert.Equal(t, "sha256:bbbb", saved.AgentredFingerprint)
-	assert.Equal(t, "sha256:bbbb", got.DeviceFingerprint)
-	assert.Equal(t, "Claude Code", got.Name)
-	assert.Equal(t, "claude", got.Type)
-}
-
-// 没登记设备的行（agent_backend 不受上行的指纹非空校验约束）：读回原样是空指纹，
-// 不被悄悄补一台机器。
-func TestListBackends_GivenRowWithoutDevice_ThenReadsBackEmptyDeviceID(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	objects := mock_sync_repo.NewMockSyncObjectRepo(ctrl)
-	sync_repo.RegisterSyncObject(objects)
-	objects.EXPECT().ListByKinds(gomock.Any(), int64(7), []string{
-		sync_entity.KindAgentBackend, sync_entity.KindAgentBackendCLI, sync_entity.KindAgentExecTarget,
-	}).Return([]*sync_entity.SyncObject{{
-		Kind: sync_entity.KindAgentBackend, SyncID: "backend-no-device",
-		Payload: `{"name":"No device","type":"claude"}`,
-	}}, nil)
-
-	got, err := New().ListBackends(context.Background(), 7)
-
-	require.NoError(t, err)
-	require.Len(t, got, 1)
-	assert.Empty(t, got[0].DeviceFingerprint)
-}
-
 func TestUpdateProvider_GivenEmptyAPIKey_ThenPreservesStoredCredential(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	objects := mock_sync_repo.NewMockSyncObjectRepo(ctrl)
@@ -571,25 +302,6 @@ func TestUpdateProvider_GivenMaskedAPIKeyPlaceholder_ThenPreservesStoredCredenti
 	assert.Equal(t, "Anthropic 2", got.Name)
 }
 
-func TestListBackends_GivenAdvancedAccountSettings_ThenReturnsThemForBrowserEdits(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	objects := mock_sync_repo.NewMockSyncObjectRepo(ctrl)
-	sync_repo.RegisterSyncObject(objects)
-	objects.EXPECT().ListByKinds(gomock.Any(), int64(7), []string{
-		sync_entity.KindAgentBackend, sync_entity.KindAgentBackendCLI, sync_entity.KindAgentExecTarget,
-	}).Return([]*sync_entity.SyncObject{{
-		Kind: sync_entity.KindAgentBackend, SyncID: "backend-1",
-		Payload: `{"name":"Codex","type":"codex","reasoning_effort":"high","config":{"modelRoutes":{"OPUS":{"providerKey":"openai-main","modelKey":"gpt-5"}},"sandbox":"workspace-write","approval":"on-request","defaultPermissionMode":"acceptEdits","defaultModel":"gpt-5"}}`,
-	}}, nil)
-
-	got, err := New().ListBackends(context.Background(), 7)
-
-	require.NoError(t, err)
-	require.Len(t, got, 1)
-	assert.Equal(t, "high", got[0].ReasoningEffort)
-	assert.JSONEq(t, `{"modelRoutes":{"OPUS":{"providerKey":"openai-main","modelKey":"gpt-5"}},"sandbox":"workspace-write","approval":"on-request","defaultPermissionMode":"acceptEdits","defaultModel":"gpt-5"}`, string(got[0].Config))
-}
-
 // 引擎拒绝原因要有稳定业务码：控制台据此既不把本机路径误报成普通表单错误，
 // 也不让将来改文案影响调用方。
 func TestUpdateProvider_GivenUnknownKey_ThenReturnsTheDedicatedProviderNotFoundCode(t *testing.T) {
@@ -601,24 +313,6 @@ func TestUpdateProvider_GivenUnknownKey_ThenReturnsTheDedicatedProviderNotFoundC
 	ctx, _ := hubtest.TxDatabase(t)
 	_, err := New().UpdateProvider(ctx, ProviderWriteInput{UserID: 7, ProviderKey: "missing"})
 	assert.Equal(t, 30900, engineErrorCode(t, err))
-}
-
-func TestUpdateBackend_GivenUnknownID_ThenReturnsTheDedicatedBackendNotFoundCode(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	objects := mock_sync_repo.NewMockSyncObjectRepo(ctrl)
-	sync_repo.RegisterSyncObject(objects)
-	objects.EXPECT().FindForUpdate(gomock.Any(), int64(7), "missing").Return(nil, nil)
-
-	ctx, _ := hubtest.TxDatabase(t)
-	_, err := New().UpdateBackend(ctx, BackendWriteInput{UserID: 7, SyncID: "missing"})
-	assert.Equal(t, 30901, engineErrorCode(t, err))
-}
-
-func TestCreateBackend_GivenBuiltinType_ThenReturnsTheDedicatedBuiltinForbiddenCode(t *testing.T) {
-	_, err := New().CreateBackend(context.Background(), BackendWriteInput{
-		UserID: 7, Name: stringPtr("Builtin"), Type: stringPtr("builtin"),
-	})
-	assert.Equal(t, 30903, engineErrorCode(t, err))
 }
 
 func engineErrorCode(t *testing.T, err error) int {
@@ -645,220 +339,9 @@ func payloadString(t *testing.T, payload, key string) string {
 // 这张表下发浏览器：不下发的话，控制台看不到用户在桌面端填过的透传环境变量，也就
 // 改不了。按「两个入口一份能力」整表放开。
 
-// 读侧：存量后端里填过的表原样读回，控制台据此渲染编辑器。
-func TestListBackends_GivenEnvJSON_ThenReturnsTheTableForBrowserEdits(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	objects := mock_sync_repo.NewMockSyncObjectRepo(ctrl)
-	sync_repo.RegisterSyncObject(objects)
-	objects.EXPECT().ListByKinds(gomock.Any(), int64(7), []string{
-		sync_entity.KindAgentBackend, sync_entity.KindAgentBackendCLI, sync_entity.KindAgentExecTarget,
-	}).Return([]*sync_entity.SyncObject{{
-		Kind: sync_entity.KindAgentBackend, SyncID: "backend-1",
-		Payload: `{"name":"CC","type":"claudecode","env_json":"{\"HTTPS_PROXY\":\"http://127.0.0.1:7890\"}"}`,
-	}}, nil)
-
-	got, err := New().ListBackends(context.Background(), 7)
-
-	require.NoError(t, err)
-	require.Len(t, got, 1)
-	assert.JSONEq(t, `{"HTTPS_PROXY":"http://127.0.0.1:7890"}`, got[0].EnvJSON)
-}
-
-// 写侧：给了就是整表覆写，和桌面端同一套语义——编辑器把读到的表读进 entries，
-// 保存时把 entries 序列化回来。删掉一个键，保存后它就该没了。
-func TestUpdateBackend_GivenEnvJSON_ThenReplacesTheWholeTable(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	objects := mock_sync_repo.NewMockSyncObjectRepo(ctrl)
-	states := mock_sync_repo.NewMockSyncStateRepo(ctrl)
-	sync_repo.RegisterSyncObject(objects)
-	sync_repo.RegisterSyncState(states)
-	allowSeqLock(states)
-	objects.EXPECT().FindForUpdate(gomock.Any(), int64(7), "backend-1").Return(&sync_entity.SyncObject{
-		ID: 1, UserID: 7, Kind: sync_entity.KindAgentBackend, SyncID: "backend-1",
-		AgentredFingerprint: "sha256:aaaa",
-		Payload:             `{"name":"CC","type":"claudecode","env_json":"{\"HTTPS_PROXY\":\"http://127.0.0.1:7890\",\"STALE\":\"1\"}"}`,
-	}, nil)
-	registerActiveDevice(ctrl, 7, "sha256:aaaa")
-	states.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(4), nil)
-	var saved *sync_entity.SyncObject
-	objects.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, row *sync_entity.SyncObject) error {
-		saved = row
-		return nil
-	})
-
-	ctx, _ := hubtest.TxDatabase(t)
-	got, err := New().UpdateBackend(ctx, BackendWriteInput{
-		UserID: 7, SyncID: "backend-1", DeviceFingerprint: stringPtr("sha256:aaaa"),
-		EnvJSON: stringPtr(`{"HTTPS_PROXY":"http://127.0.0.1:7890","IS_SANDBOX":"1"}`),
-	})
-
-	require.NoError(t, err)
-	assert.JSONEq(t, `{"HTTPS_PROXY":"http://127.0.0.1:7890","IS_SANDBOX":"1"}`, payloadString(t, saved.Payload, "env_json"))
-	assert.JSONEq(t, `{"HTTPS_PROXY":"http://127.0.0.1:7890","IS_SANDBOX":"1"}`, got.EnvJSON)
-}
-
-// **整表覆写的代价全在这一条上。** 不带这个字段的 PATCH（比如只换执行设备）不能把
-// 存着的表顺手抹掉——`applyBackend` 逐字段判 nil 就是为了这个，这里把它钉住。
-func TestUpdateBackend_GivenNoEnvJSON_ThenKeepsTheStoredTable(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	objects := mock_sync_repo.NewMockSyncObjectRepo(ctrl)
-	states := mock_sync_repo.NewMockSyncStateRepo(ctrl)
-	sync_repo.RegisterSyncObject(objects)
-	sync_repo.RegisterSyncState(states)
-	allowSeqLock(states)
-	objects.EXPECT().FindForUpdate(gomock.Any(), int64(7), "backend-1").Return(&sync_entity.SyncObject{
-		ID: 1, UserID: 7, Kind: sync_entity.KindAgentBackend, SyncID: "backend-1",
-		AgentredFingerprint: "sha256:aaaa",
-		Payload:             `{"name":"CC","type":"claudecode","env_json":"{\"MY_TOKEN\":\"s3cret\"}"}`,
-	}, nil)
-	registerActiveDevice(ctrl, 7, "sha256:bbbb")
-	states.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(4), nil)
-	var saved *sync_entity.SyncObject
-	objects.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, row *sync_entity.SyncObject) error {
-		saved = row
-		return nil
-	})
-
-	ctx, _ := hubtest.TxDatabase(t)
-	_, err := New().UpdateBackend(ctx, BackendWriteInput{
-		UserID: 7, SyncID: "backend-1", DeviceFingerprint: stringPtr("sha256:bbbb"),
-	})
-
-	require.NoError(t, err)
-	assert.JSONEq(t, `{"MY_TOKEN":"s3cret"}`, payloadString(t, saved.Payload, "env_json"))
-}
-
 // ── cli_path 的按设备覆盖（控制台与桌面端对齐）────────────────────────────────
 //
 // cli_path 不在 backend 载荷里，它是一条独立的 agent_backend_cli 同步对象，身份是
 // (backend 同步标识, 机器指纹)——同一条后端在不同机器上各有一个可执行文件路径。
 // 网页上建的后端要配得出路径，所以控制台写得进它：落在**这条后端绑定的那台设备**上
 // （决策 5 已要求运行设备必填）。
-
-// 新建：后端行之外再落一条覆盖行，身份是 (backend, 绑定设备)。
-func TestCreateBackend_GivenCLIPath_ThenWritesThePerDeviceOverlay(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	objects := mock_sync_repo.NewMockSyncObjectRepo(ctrl)
-	states := mock_sync_repo.NewMockSyncStateRepo(ctrl)
-	sync_repo.RegisterSyncObject(objects)
-	sync_repo.RegisterSyncState(states)
-	allowSeqLock(states)
-	registerActiveDevice(ctrl, 7, "sha256:aaaa")
-	// 覆盖行要先看这台机器上有没有既存的一条
-	objects.EXPECT().ListByKinds(gomock.Any(), int64(7), []string{sync_entity.KindAgentBackendCLI}).
-		Return([]*sync_entity.SyncObject{}, nil)
-	states.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(3), nil).Times(2)
-	var saved []*sync_entity.SyncObject
-	objects.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, row *sync_entity.SyncObject) error {
-		saved = append(saved, row)
-		return nil
-	}).Times(2)
-
-	ctx, _ := hubtest.TxDatabase(t)
-	_, err := New().CreateBackend(ctx, BackendWriteInput{
-		UserID: 7, Name: stringPtr("Claude Code"), Type: stringPtr("claudecode"),
-		DeviceFingerprint: stringPtr("sha256:aaaa"), CLIPath: stringPtr("/usr/local/bin/claude"),
-	})
-
-	require.NoError(t, err)
-	require.Len(t, saved, 2)
-	backendRow := saved[0]
-	overlay := saved[1]
-	assert.Equal(t, sync_entity.KindAgentBackend, backendRow.Kind)
-	// 路径不进 backend 载荷——它不是后端配置的一部分，而是那台机器上的东西
-	assert.NotContains(t, backendRow.Payload, "cli_path")
-	assert.Equal(t, sync_entity.KindAgentBackendCLI, overlay.Kind)
-	assert.Equal(t, backendRow.SyncID, overlay.ScopeSyncID)
-	assert.Equal(t, "sha256:aaaa", overlay.AgentredFingerprint)
-	assert.JSONEq(t, `{"cli_path":"/usr/local/bin/claude"}`, overlay.Payload)
-}
-
-// 编辑：改的是绑定设备上那一条，**别的机器上的覆盖一个字不动**。
-// 这是整件事最容易写错的地方：cli_path 按机器分身，拿 backend 同步标识当唯一键
-// 就会把用户在另一台机器上填的路径覆盖掉。
-func TestUpdateBackend_GivenCLIPath_ThenRewritesOnlyTheBoundDeviceOverlay(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	objects := mock_sync_repo.NewMockSyncObjectRepo(ctrl)
-	states := mock_sync_repo.NewMockSyncStateRepo(ctrl)
-	sync_repo.RegisterSyncObject(objects)
-	sync_repo.RegisterSyncState(states)
-	allowSeqLock(states)
-	objects.EXPECT().FindForUpdate(gomock.Any(), int64(7), "backend-1").Return(&sync_entity.SyncObject{
-		ID: 1, UserID: 7, Kind: sync_entity.KindAgentBackend, SyncID: "backend-1",
-		AgentredFingerprint: "sha256:aaaa",
-		Payload:             `{"name":"CC","type":"claudecode"}`,
-	}, nil)
-	registerActiveDevice(ctrl, 7, "sha256:aaaa")
-	objects.EXPECT().ListByKinds(gomock.Any(), int64(7), []string{sync_entity.KindAgentBackendCLI}).
-		Return([]*sync_entity.SyncObject{
-			{ID: 9, UserID: 7, Kind: sync_entity.KindAgentBackendCLI, SyncID: "overlay-a",
-				ScopeSyncID: "backend-1", AgentredFingerprint: "sha256:aaaa", Payload: `{"cli_path":"/old/claude"}`},
-			{ID: 10, UserID: 7, Kind: sync_entity.KindAgentBackendCLI, SyncID: "overlay-b",
-				ScopeSyncID: "backend-1", AgentredFingerprint: "sha256:bbbb", Payload: `{"cli_path":"/other/machine/claude"}`},
-		}, nil)
-	// 只加锁重读绑定设备上那一条；另一台机器上的覆盖行连读都不读
-	objects.EXPECT().FindForUpdate(gomock.Any(), int64(7), "overlay-a").Return(&sync_entity.SyncObject{
-		ID: 9, UserID: 7, Kind: sync_entity.KindAgentBackendCLI, SyncID: "overlay-a",
-		ScopeSyncID: "backend-1", AgentredFingerprint: "sha256:aaaa", Payload: `{"cli_path":"/old/claude"}`,
-	}, nil)
-	states.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(4), nil).Times(2)
-	var saved []*sync_entity.SyncObject
-	objects.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, row *sync_entity.SyncObject) error {
-		saved = append(saved, row)
-		return nil
-	}).Times(2)
-
-	ctx, _ := hubtest.TxDatabase(t)
-	_, err := New().UpdateBackend(ctx, BackendWriteInput{
-		UserID: 7, SyncID: "backend-1", DeviceFingerprint: stringPtr("sha256:aaaa"),
-		CLIPath: stringPtr("/opt/homebrew/bin/claude"),
-	})
-
-	require.NoError(t, err)
-	require.Len(t, saved, 2)
-	overlay := saved[1]
-	assert.Equal(t, "overlay-a", overlay.SyncID, "改的必须是绑定设备上那一条既存覆盖")
-	assert.JSONEq(t, `{"cli_path":"/opt/homebrew/bin/claude"}`, overlay.Payload)
-}
-
-// 不带 cli_path 的写（改名、换模型）不碰覆盖行——一次都不该多存。
-func TestUpdateBackend_GivenNoCLIPath_ThenLeavesTheOverlayAlone(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	objects := mock_sync_repo.NewMockSyncObjectRepo(ctrl)
-	states := mock_sync_repo.NewMockSyncStateRepo(ctrl)
-	sync_repo.RegisterSyncObject(objects)
-	sync_repo.RegisterSyncState(states)
-	allowSeqLock(states)
-	objects.EXPECT().FindForUpdate(gomock.Any(), int64(7), "backend-1").Return(&sync_entity.SyncObject{
-		ID: 1, UserID: 7, Kind: sync_entity.KindAgentBackend, SyncID: "backend-1",
-		AgentredFingerprint: "sha256:aaaa", Payload: `{"name":"CC","type":"claudecode"}`,
-	}, nil)
-	registerActiveDevice(ctrl, 7, "sha256:aaaa")
-	states.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(4), nil)
-	objects.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil).Times(1)
-
-	ctx, _ := hubtest.TxDatabase(t)
-	_, err := New().UpdateBackend(ctx, BackendWriteInput{
-		UserID: 7, SyncID: "backend-1", Name: stringPtr("CC 2"), DeviceFingerprint: stringPtr("sha256:aaaa"),
-	})
-
-	require.NoError(t, err)
-}
-
-// 读侧：路径随覆盖清单下发，控制台开编辑器时按 (backend, 绑定设备) 取回它。
-func TestListCLIOverlays_ThenReturnsThePathForBrowserEdits(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	objects := mock_sync_repo.NewMockSyncObjectRepo(ctrl)
-	sync_repo.RegisterSyncObject(objects)
-	objects.EXPECT().ListByKinds(gomock.Any(), int64(7), []string{sync_entity.KindAgentBackendCLI}).
-		Return([]*sync_entity.SyncObject{{
-			Kind: sync_entity.KindAgentBackendCLI, ScopeSyncID: "backend-1",
-			AgentredFingerprint: "sha256:aaaa", Payload: `{"cli_path":"/usr/local/bin/claude"}`,
-		}}, nil)
-
-	got, err := New().ListCLIOverlays(context.Background(), 7)
-
-	require.NoError(t, err)
-	require.Len(t, got, 1)
-	assert.Equal(t, "/usr/local/bin/claude", got[0].CLIPath)
-}

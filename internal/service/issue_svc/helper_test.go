@@ -11,6 +11,8 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
+	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/device_repo/mock_device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo/mock_sync_repo"
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
@@ -93,4 +95,14 @@ func assertWriteCode(t *testing.T, err error, want int) {
 	var he *httputils.Error
 	require.ErrorAs(t, err, &he)
 	assert.Equal(t, want, he.Code)
+}
+
+func registerDeviceMock(t *testing.T) *mock_device_repo.MockDeviceRepo {
+	t.Helper()
+	ctrl := gomock.NewController(t)
+	t.Cleanup(ctrl.Finish)
+	m := mock_device_repo.NewMockDeviceRepo(ctrl)
+	device_repo.RegisterDevice(m)
+	t.Cleanup(func() { device_repo.RegisterDevice(nil) })
+	return m
 }

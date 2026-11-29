@@ -5,12 +5,13 @@ import {
 import {
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
   type ReactNode,
 } from "react";
-import { Link, Navigate, useParams } from "react-router-dom";
+import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   ChevronDown,
@@ -25,6 +26,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import {
   Button,
+  DeviceListRow,
   DialogShell,
   DialogShellBody,
   DialogShellFooter,
@@ -37,7 +39,12 @@ import {
   Input,
   Skeleton,
   cn,
+  moveDeviceOrder,
+  type DeviceDetailPorts,
+  type DeviceListItemView,
+  type DeviceRowDragBinding,
 } from "@agentre-hub/agentre-ui";
+import { toast } from "sonner";
 import { Card } from "@/components/ui/card";
 import {
   CardLoadError,
@@ -47,6 +54,10 @@ import {
 import type { StatusTone } from "@/components/console";
 import { AddDeviceGuide } from "@/components/AddDeviceGuide";
 import { DevicePortForward } from "@/components/devices/DevicePortForward";
+import {
+  DeviceSortableList,
+  SortableDevice,
+} from "@/components/devices/DeviceSortable";
 import {
   DeviceUpgradePanel,
   DeviceVersionBadge,
@@ -68,7 +79,10 @@ import { useLatestRelease } from "@/hooks/use-latest-release";
 import { useMe } from "@/hooks/use-me";
 import { useRelayChannel } from "@/hooks/use-relay";
 import { machineTarget } from "@/lib/relayTarget";
-import { AccountChannelDevicePresence } from "@/lib/accountChannel";
+import {
+  AccountChannelDevicePresence,
+  AccountChannelSyncVersion,
+} from "@/lib/accountChannel";
 import { api } from "@/lib/api";
 import { DEVICE_KIND_ICONS, deviceKindLabel } from "@/lib/deviceKind";
 import {
@@ -80,10 +94,23 @@ import {
   type DeviceItem,
 } from "@/lib/devices";
 import { formatRelativeTime } from "@/lib/sessionView";
+import { deviceCLIPath } from "@/lib/cliModels";
+import { focusedDevice } from "@/lib/deviceFocus";
+import {
+  dispatchDeviceViews,
+  fetchDeviceFacts,
+  fetchDevicePrefs,
+  saveDeviceLabels,
+  saveDeviceOrder,
+  setDeviceCLIPath,
+  type DeviceFactsItem,
+  type DevicePref,
+} from "@/lib/devicePrefs";
 
 interface RunnableAgentItem {
   sync_id: string;
   name: string;
+  /** 这台在能跑它的设备里的位次（派发顺序，1 = 默认落到这台）。 */
   rank: number;
 }
 
@@ -98,6 +125,19 @@ interface DeviceDetail {
   kind: string;
   runnable_agents?: RunnableAgentItem[];
   projects: ProjectItem[];
+}
+
+/**
+ * 这台设备在能跑那名成员的设备里排第几（派发顺序，不带项目）：第一台就是不指定设备时
+ * 默认落到的那台。
+ */
+function rankText(
+  rank: number,
+  t: (key: string, opts?: Record<string, unknown>) => string,
+): string {
+  return rank === 1
+    ? t("device.manage.rankDefault")
+    : t("device.manage.rankLabel", { rank });
 }
 
 /** relay session.list 解析出的会话计数（含副行要的 running 数）。 */
@@ -390,7 +430,7 @@ function DeviceExpandDetail({
                 >
                   {a.name}
                   <span className="font-mono text-[9px] text-muted-foreground">
-                    {t("device.manage.rankLabel", { rank: a.rank })}
+                    {rankText(a.rank, t)}
                   </span>
                 </span>
               ))}
@@ -684,6 +724,119 @@ function DeviceRow({
         </div>
       )}
     </Card>
+  );
+}
+
+/**
+ * 参与派发的一台设备（桌面端或 agentred）：行本身归共享包（DeviceListRow——在线、类型、
+ * 名称、标签、版本、系统、运行时摘要，展开是这台设备上报的情况与标签 / CLI 路径两处可编辑
+ * 项），本站经插槽补上行菜单、版本徽标、升级、对话与端口转发。顺序即账号设备顺序，拖动柄
+ * 与方向键都改它（控制台没有本机优先开关）。
+ */
+function DispatchDeviceRow({
+  d,
+  view,
+  isExpanded,
+  onToggle,
+  onRename,
+  onRevoke,
+  detailState,
+  onRetryDetail,
+  latest,
+  onDevices,
+  ports,
+  drag,
+  onMoveUp,
+  onMoveDown,
+  now,
+  t,
+  locale,
+}: {
+  d: DeviceItem;
+  view: DeviceListItemView;
+  isExpanded: boolean;
+  onToggle: () => void;
+  onRename: () => void;
+  onRevoke: () => void;
+  detailState: { loading: boolean; error: unknown; data: DeviceDetail | null };
+  onRetryDetail: () => void;
+  latest: string;
+  onDevices: (devices: DeviceItem[]) => void;
+  ports: DeviceDetailPorts;
+  drag?: DeviceRowDragBinding;
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
+  now: number;
+  t: (key: string, opts?: Record<string, unknown>) => string;
+  locale: string;
+}) {
+  const sessionActive = isExpanded && d.online;
+  const counts = useSessionCounts(
+    sessionActive ? d.fingerprint : null,
+    sessionActive,
+  );
+  const isAgentred = d.kind === KIND_AGENTRED;
+  const versionState = deviceVersionState(d, latest);
+  // 版本位上画的是判定之后的说法（开发构建如实说是开发构建，决策 5）；桌面端原样显示自报版本。
+  const version = isAgentred ? deviceVersionText(versionState, t) : d.version;
+  const detail = detailState.data;
+  // 项目数与对话在跑数缺一就不渲染这一段 —— 不编数字。
+  const subRow =
+    detail && counts
+      ? t("device.manage.cardSummary", {
+          projects: detail.projects.length,
+          m: counts.running,
+        })
+      : null;
+  return (
+    <DeviceListRow
+      testId={`device-row-${d.id}`}
+      device={{ ...view, version: version || undefined }}
+      now={now}
+      expanded={isExpanded}
+      onExpandedChange={onToggle}
+      drag={drag}
+      onMoveUp={onMoveUp}
+      onMoveDown={onMoveDown}
+      meta={
+        <>
+          {isAgentred && (
+            <DeviceVersionBadge state={versionState} deviceID={d.id} />
+          )}
+          {subRow && <span>{subRow}</span>}
+        </>
+      }
+      menu={
+        isRevocable(d) ? (
+          <DeviceRowMenu
+            id={d.id}
+            name={view.name}
+            onRename={onRename}
+            onRevoke={onRevoke}
+          />
+        ) : null
+      }
+      detail={ports}
+      detailExtra={
+        <>
+          {isAgentred && (
+            <DeviceUpgradePanel
+              device={d}
+              state={versionState}
+              onDevices={onDevices}
+            />
+          )}
+          <DeviceExpandDetail
+            state={detailState}
+            device={d}
+            counts={counts}
+            t={t}
+            locale={locale}
+            onRetry={onRetryDetail}
+          />
+        </>
+      }
+    />
   );
 }
 
@@ -1020,7 +1173,7 @@ function MobileDeviceDetail({
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className="truncate text-foreground">{a.name}</span>
                     <span className="text-xs text-muted-foreground">
-                      {t("device.manage.rankLabel", { rank: a.rank })}
+                      {rankText(a.rank, t)}
                     </span>
                   </span>
                 </div>
@@ -1148,9 +1301,41 @@ export default function Devices() {
     >
   >({});
 
+  // 参与派发的设备（桌面端与 agentred）按账号设备顺序列，带标签与最后一份上报（规格
+  // 2026-11-25「设备页」）。顺序读不到（null）时退回设备清单的次序、不给排序——行照样能
+  // 看能管，只是这一次排不了。
+  const [prefs, setPrefs] = useState<DevicePref[] | null>(null);
+  const [facts, setFacts] = useState<DeviceFactsItem[]>([]);
+  const [profileNames, setProfileNames] = useState<Map<string, string>>(
+    () => new Map(),
+  );
+  const [now, setNow] = useState(() => Date.now());
+  const [searchParams] = useSearchParams();
+  const focus = focusedDevice(searchParams);
+  const focusApplied = useRef(false);
+
+  function loadDispatch() {
+    fetchDevicePrefs()
+      .then(setPrefs)
+      .catch(() => setPrefs(null));
+    fetchDeviceFacts()
+      .then(setFacts)
+      .catch(() => setFacts([]));
+    api<{ profiles?: { sync_id: string; name: string }[] }>(
+      "/v1/engine/profiles",
+    )
+      .then((res) =>
+        setProfileNames(
+          new Map((res.profiles ?? []).map((p) => [p.sync_id, p.name])),
+        ),
+      )
+      .catch(() => {});
+  }
+
   function applyList(list: DeviceItem[]) {
     setDevices(list);
     setLoadError(null);
+    setNow(Date.now());
   }
 
   const [retrying, setRetrying] = useState(false);
@@ -1163,19 +1348,6 @@ export default function Devices() {
       })
       .finally(() => setRetrying(false));
   }
-
-  useAliveEffect((alive) => {
-    fetchDevices()
-      .then((list) => {
-        if (alive()) applyList(list);
-      })
-      .catch((e: unknown) => {
-        if (alive()) setLoadError(e ?? new Error("device list load failed"));
-      })
-      .finally(() => {
-        if (alive()) setLoading(false);
-      });
-  }, []);
 
   // 列表此前只在挂载时取一次：一台机器上线要整页刷新或者切走再切回来才看得到。
   // 只订在线态那一类信号——组织架构改了、别人发了条消息，都与这一页无关。
@@ -1191,7 +1363,10 @@ export default function Devices() {
       .catch((e: unknown) => {
         setLoadError(e ?? new Error("device list load failed"));
       });
+    loadDispatch();
   });
+  // 设备顺序、标签与引擎配置都是同步对象：别的设备改了，这一页跟着重读（不重取设备清单）。
+  useAccountChannel([AccountChannelSyncVersion], loadDispatch);
 
   function toggleExpand(d: DeviceItem) {
     const collapsing = expanded.has(d.id);
@@ -1212,6 +1387,60 @@ export default function Devices() {
     const cached = details[d.id];
     if (cached && (cached.loading || !cached.error)) return;
     loadDetail(d);
+  }
+
+  const dispatchViews = useMemo(() => {
+    const source: DevicePref[] =
+      prefs ??
+      devices
+        .filter(
+          (d) =>
+            d.status === ACTIVE &&
+            (d.kind === KIND_AGENTRED || d.kind === KIND_DESKTOP),
+        )
+        .map((d) => ({
+          device_id: d.id,
+          fingerprint: d.fingerprint,
+          name: d.name,
+          kind: d.kind,
+          labels: [],
+        }));
+    return dispatchDeviceViews(source, devices, facts);
+  }, [prefs, devices, facts]);
+  const dispatchFingerprints = dispatchViews.map((v) => v.fingerprint);
+  // 不参与派发的登录（agrctl、浏览器、已撤销的设备）仍列在下面，只为能看能撤销。
+  const otherDevices = devices.filter(
+    (d) => !dispatchFingerprints.includes(d.fingerprint),
+  );
+
+  /** 把下标 from 那台挪到 to：先在界面上挪，再整份写回；写失败就重读、说一声。 */
+  function moveDevice(from: number, to: number) {
+    if (!prefs) return;
+    const next = moveDeviceOrder(dispatchFingerprints, from, to);
+    if (next === dispatchFingerprints) return;
+    const byFingerprint = new Map(prefs.map((p) => [p.fingerprint, p]));
+    const moved = next.flatMap((fp) => byFingerprint.get(fp) ?? []);
+    setPrefs([...moved, ...prefs.filter((p) => !next.includes(p.fingerprint))]);
+    saveDeviceOrder([...next]).catch(() => {
+      toast.error(t("device.manage.reorderFailed"));
+      loadDispatch();
+    });
+  }
+
+  function detailPorts(d: DeviceItem): DeviceDetailPorts {
+    return {
+      saveLabels: async (labels) => {
+        await saveDeviceLabels(d.fingerprint, labels);
+        loadDispatch();
+      },
+      cliPaths: {
+        get: (runtime) => deviceCLIPath(d.fingerprint, runtime),
+        set: (runtime, path) => setDeviceCLIPath(d.fingerprint, runtime, path),
+      },
+      engineName: (syncId) => profileNames.get(syncId),
+      projectName: (syncId) =>
+        details[d.id]?.data?.projects.find((p) => p.sync_id === syncId)?.name,
+    };
   }
 
   function loadDetail(d: DeviceItem) {
@@ -1237,6 +1466,32 @@ export default function Devices() {
         }));
       });
   }
+
+  // 「各设备上」「现在能跑在」等处点进来的那台：设备清单第一次到达时展开它（只做一次）。
+  function expandFocused(list: DeviceItem[]) {
+    if (focusApplied.current || !focus) return;
+    const target = list.find((d) => d.fingerprint === focus);
+    if (!target) return;
+    focusApplied.current = true;
+    setExpanded((prev) => new Set(prev).add(target.id));
+    loadDetail(target);
+  }
+
+  useAliveEffect((alive) => {
+    loadDispatch();
+    fetchDevices()
+      .then((list) => {
+        if (!alive()) return;
+        applyList(list);
+        expandFocused(list);
+      })
+      .catch((e: unknown) => {
+        if (alive()) setLoadError(e ?? new Error("device list load failed"));
+      })
+      .finally(() => {
+        if (alive()) setLoading(false);
+      });
+  }, []);
 
   /**
    * 提交改名。
@@ -1506,28 +1761,86 @@ export default function Devices() {
           {loading ? (
             <DeviceListSkeleton />
           ) : (
-            devices.map((d) => (
-              <DeviceRow
-                key={d.id}
-                d={d}
-                isExpanded={expanded.has(d.id)}
-                onToggle={() => toggleExpand(d)}
-                onRename={() => openRename(d)}
-                onRevoke={() => openRevoke(d)}
-                detailState={
-                  details[d.id] ?? {
-                    loading: true,
-                    error: null,
-                    data: null,
-                  }
+            <>
+              <DeviceSortableList
+                ids={dispatchFingerprints}
+                onMove={(fromId, toId) =>
+                  moveDevice(
+                    dispatchFingerprints.indexOf(fromId),
+                    dispatchFingerprints.indexOf(toId),
+                  )
                 }
-                onRetryDetail={() => loadDetail(d)}
-                latest={latest}
-                onDevices={applyList}
-                t={t}
-                locale={locale}
-              />
-            ))
+              >
+                {dispatchViews.map((view, index) => {
+                  const d = devices.find(
+                    (item) => item.fingerprint === view.fingerprint,
+                  );
+                  if (!d) return null;
+                  const reorderable = prefs !== null;
+                  return (
+                    <SortableDevice key={d.id} id={view.fingerprint}>
+                      {(drag) => (
+                        <DispatchDeviceRow
+                          d={d}
+                          view={view}
+                          isExpanded={expanded.has(d.id)}
+                          onToggle={() => toggleExpand(d)}
+                          onRename={() => openRename(d)}
+                          onRevoke={() => openRevoke(d)}
+                          detailState={
+                            details[d.id] ?? {
+                              loading: true,
+                              error: null,
+                              data: null,
+                            }
+                          }
+                          onRetryDetail={() => loadDetail(d)}
+                          latest={latest}
+                          onDevices={applyList}
+                          ports={detailPorts(d)}
+                          drag={reorderable ? drag : undefined}
+                          onMoveUp={
+                            reorderable && index > 0
+                              ? () => moveDevice(index, index - 1)
+                              : undefined
+                          }
+                          onMoveDown={
+                            reorderable && index < dispatchViews.length - 1
+                              ? () => moveDevice(index, index + 1)
+                              : undefined
+                          }
+                          now={now}
+                          t={t}
+                          locale={locale}
+                        />
+                      )}
+                    </SortableDevice>
+                  );
+                })}
+              </DeviceSortableList>
+              {otherDevices.map((d) => (
+                <DeviceRow
+                  key={d.id}
+                  d={d}
+                  isExpanded={expanded.has(d.id)}
+                  onToggle={() => toggleExpand(d)}
+                  onRename={() => openRename(d)}
+                  onRevoke={() => openRevoke(d)}
+                  detailState={
+                    details[d.id] ?? {
+                      loading: true,
+                      error: null,
+                      data: null,
+                    }
+                  }
+                  onRetryDetail={() => loadDetail(d)}
+                  latest={latest}
+                  onDevices={applyList}
+                  t={t}
+                  locale={locale}
+                />
+              ))}
+            </>
           )}
         </div>
       </div>

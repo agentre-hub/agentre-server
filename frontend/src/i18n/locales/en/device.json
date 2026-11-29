@@ -113,7 +113,7 @@
     "expand": "Show details",
     "collapse": "Hide details",
     "runnableAgents": "Agents that can run here",
-    "rankLabel": "Rank {{rank}}",
+    "rankLabel": "Choice {{rank}}",
     "projects": "Projects",
     "configured": "Configured",
     "notConfigured": "Not configured",
@@ -140,7 +140,9 @@
     "mobile": {
       "onlineSummary": "{{online}} / {{total}} online",
       "upgradable": "Upgrade available"
-    }
+    },
+    "reorderFailed": "The device order was not saved; it is back to the order on the server.",
+    "rankDefault": "Default"
   },
   "upgrade": {
     "badge": "Upgradable to {{version}}",

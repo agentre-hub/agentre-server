@@ -407,6 +407,91 @@ describe("本站的项目 ports", () => {
     );
   });
 
+  // 项目默认设备（规格 2026-11-25「项目」）：「设为默认」写在项目上，「取消」写空串；
+  // 默认那台在清单上带标记。
+  it("默认设备：清单带标记，设为默认 / 取消写在项目的 default_device_fingerprint 上", async () => {
+    restMocks.updateProject.mockResolvedValue({});
+    restMocks.fetchProjectMachines.mockResolvedValue([
+      {
+        deviceId: 1,
+        deviceName: "a",
+        kind: "agentred",
+        fingerprint: "fp-a",
+        online: true,
+        configured: true,
+        path: "/srv/a",
+        locationSyncId: "loc-1",
+        isDefault: true,
+      },
+      {
+        deviceId: 2,
+        deviceName: "b",
+        kind: "agentred",
+        fingerprint: "fp-b",
+        online: true,
+        configured: true,
+        path: "/srv/b",
+        locationSyncId: "loc-2",
+        isDefault: false,
+      },
+    ]);
+    const ports = createProjectSettingsPorts(createProjectFsPort());
+    const machines = await ports.listMachines("p1");
+    expect(machines.map((m) => m.isDefault)).toEqual([true, false]);
+
+    await ports.setDefaultMachine!("p1", machines[1]);
+    expect(restMocks.updateProject).toHaveBeenLastCalledWith("p1", {
+      default_device_fingerprint: "fp-b",
+    });
+    await ports.setDefaultMachine!("p1", null);
+    expect(restMocks.updateProject).toHaveBeenLastCalledWith("p1", {
+      default_device_fingerprint: "",
+    });
+  });
+
+  // 默认设备只能是有路径的设备：移除默认那台的路径时一并清掉默认（共享 port 的约定由宿主
+  // 兑现）。别的机器的路径移除不碰默认。
+  it("移除默认设备的路径时一并清掉默认，移除别的机器不动它", async () => {
+    restMocks.updateProject.mockResolvedValue({});
+    restMocks.deleteProjectLocation.mockResolvedValue({});
+    restMocks.fetchProjectMachines.mockResolvedValue([
+      {
+        deviceId: 1,
+        deviceName: "a",
+        kind: "agentred",
+        fingerprint: "fp-a",
+        online: true,
+        configured: true,
+        path: "/srv/a",
+        locationSyncId: "loc-1",
+        isDefault: true,
+      },
+      {
+        deviceId: 2,
+        deviceName: "b",
+        kind: "agentred",
+        fingerprint: "fp-b",
+        online: true,
+        configured: true,
+        path: "/srv/b",
+        locationSyncId: "loc-2",
+        isDefault: false,
+      },
+    ]);
+    const ports = createProjectSettingsPorts(createProjectFsPort());
+    const machines = await ports.listMachines("p1");
+
+    await ports.clearMachinePath("p1", machines[1]);
+    expect(restMocks.updateProject).not.toHaveBeenCalled();
+
+    const outcome = await ports.clearMachinePath("p1", machines[0]);
+    expect(outcome.ok).toBe(true);
+    expect(restMocks.deleteProjectLocation).toHaveBeenLastCalledWith("loc-1");
+    expect(restMocks.updateProject).toHaveBeenCalledWith("p1", {
+      default_device_fingerprint: "",
+    });
+  });
+
   it("拿不到那条同步对象的 id 就当场说不知道，不拿空串去打端点", async () => {
     const ports = createProjectSettingsPorts(createProjectFsPort());
     // 没先读过清单 —— 空串打过去只会换回一个 404，用户读到的是「这次改动没生效」，

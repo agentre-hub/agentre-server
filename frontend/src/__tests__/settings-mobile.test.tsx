@@ -11,7 +11,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Settings from "@/pages/Settings";
 import i18n from "@/i18n";
 import { api } from "@/lib/api";
-import { createBrowserEngineSettingsPorts } from "@/lib/enginePorts";
 import { ThemeProvider, TouchProvider } from "@agentre-hub/agentre-ui";
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -82,18 +81,17 @@ const provider = {
   ],
 };
 
-const backend = {
-  sync_id: "backend-1",
+const profile = {
+  sync_id: "profile-1",
   name: "My claude",
   type: "claudecode",
-  device_fingerprint: "agentred-b",
   provider_key: "",
   model_key: "",
   env_json: "{}",
   reasoning_effort: "",
   config: {},
-  ref_count: 0,
-  cli_by_device: [],
+  account_default: true,
+  agent_count: 0,
 };
 
 function Where() {
@@ -128,8 +126,9 @@ beforeEach(async () => {
     if (path.startsWith("/v1/agent-sessions?")) return { total: 0 };
     if (path === "/v1/devices") return { devices: [agentred] };
     if (path === "/v1/engine/providers") return { providers: [provider] };
-    if (path === "/v1/engine/backends") return { backends: [backend] };
-    if (path === "/v1/engine/cli-overlays") return { overlays: [] };
+    if (path === "/v1/engine/profiles") return { profiles: [profile] };
+    if (path.startsWith("/v1/workspace/engine-profile-availability?"))
+      return { devices: [] };
     throw new Error(`unexpected api call: ${path}`);
   });
 });
@@ -143,7 +142,7 @@ describe("Settings on a phone", () => {
     renderSettings();
     for (const name of [
       "LLM providers",
-      "Agent backends",
+      "Engine profiles",
       "Privacy",
       "Appearance",
       "Language",
@@ -233,7 +232,7 @@ describe("Settings on a phone", () => {
     }
   });
 
-  it("edits a backend on its own page rather than in a dialog", async () => {
+  it("edits an engine profile on its own page rather than in a dialog", async () => {
     renderSettings("/settings?section=backends");
     fireEvent.click(
       await screen.findByRole("button", { name: "Edit My claude" }),
@@ -241,13 +240,8 @@ describe("Settings on a phone", () => {
     await waitFor(() =>
       expect(screen.getByTestId("where").textContent).toContain("id="),
     );
-    const form = await screen.findByRole("form");
+    await screen.findByRole("form");
     expect(screen.queryByRole("dialog")).toBeNull();
-    // 规格「编辑后端」：设备显示备注名。
-    expect(
-      (await within(form).findAllByText(/Build box/)).length,
-    ).toBeGreaterThan(0);
-    expect(within(form).queryByText(/Builder/)).toBeNull();
   });
 
   it("switches language from the language page", async () => {
@@ -343,44 +337,13 @@ describe("Settings on desktop", () => {
   });
 });
 
-describe("engine ports device names", () => {
-  const messages = {
-    noOnlineAgentredReason: "",
-    builtinUnsupportedReason: "",
-    unsupportedBackendReason: "",
-    deviceRequiredReason: "",
-    deviceOfflineReason: "",
-    deviceUnknownReason: "",
-    credentialErrorReason: () => "",
-  };
-
-  it("by default (desktop) keeps the reported device name, as before", async () => {
-    const ports = createBrowserEngineSettingsPorts(messages);
-    const [listed] = await ports.listBackends();
-    expect(listed.deviceName).toBe("Builder");
-    const [device] = await ports.listAccountDevices!();
-    expect(device.name).toBe("Builder");
-  });
-
-  it("with remark names (phone) labels a backend's device and the picker with its nickname", async () => {
-    const ports = createBrowserEngineSettingsPorts(messages, {
-      remarkNames: true,
-    });
-    const [listed] = await ports.listBackends();
-    expect(listed.deviceName).toBe("Build box");
-    const [device] = await ports.listAccountDevices!();
-    expect(device.name).toBe("Build box");
-  });
-});
-
 describe("Settings 供应商（W9、F10、F22）", () => {
   it("供应商读失败：出读失败提示 + 重试，不出「还没有配置任何供应商」空态，不露原始报错", async () => {
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/v1/engine/providers")
         throw new Error("request timed out after 15000ms");
       if (path === "/v1/devices") return { devices: [agentred] };
-      if (path === "/v1/engine/backends") return { backends: [backend] };
-      if (path === "/v1/engine/cli-overlays") return { overlays: [] };
+      if (path === "/v1/engine/profiles") return { profiles: [profile] };
       if (path === "/v1/auth/me") return session;
       return {};
     });

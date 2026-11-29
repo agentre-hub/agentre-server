@@ -7,8 +7,8 @@
       "entry": "Filter",
       "entryAria": "Filter agents",
       "all": "All",
-      "backendLabel": "Backend: {{name}}",
-      "backendAria": "Filter by backend",
+      "engineLabel": "Engine profile: {{name}}",
+      "engineAria": "Filter by engine profile",
       "reportsToLabel": "Reports to: {{name}}",
       "reportsToAria": "Filter by reports-to",
       "clear": "Clear {{label}}",
@@ -34,7 +34,8 @@
   "detail": {
     "columns": {
       "identity": "Identity",
-      "behavior": "Behavior"
+      "behavior": "Behavior",
+      "execution": "Execution"
     },
     "fields": {
       "parentDepartment": "Parent department",
@@ -43,39 +44,32 @@
     },
     "systemPrompt": "System prompt",
     "systemPromptPlaceholder": "One instruction per line",
-    "execTargets": {
-      "title": "Execution targets",
-      "empty": "No execution targets yet — add one so this agent can be dispatched to.",
-      "addTarget": "Add execution target",
-      "noBackendsLeft": "Every available backend is already assigned to this agent.",
-      "skills": {
-        "empty": "No skill packs granted on this target.",
-        "remove": "Revoke {{id}}",
-        "offlineNote": "This machine is offline — the installable packs can't be listed right now; granted ones can still be revoked.",
-        "loading": "Asking this machine what it has installed…",
-        "unavailable": "This machine couldn't list the skill packs right now — its CLI wasn't found, or the scan failed. Granted packs can still be revoked.",
-        "unsupported": "This backend doesn't support skill packs — nothing to list, and asking again won't change that.",
-        "unreachable": "This machine couldn't be reached — the installable packs can't be listed. Granted packs can still be revoked.",
-        "catalogEmpty": "No skill packs are installed on this machine yet.",
-        "retry": "Ask again",
-        "needInstall": "Install it on that machine first.",
-        "group": {
-          "inherited": "On globally — inherited unless overridden here",
-          "enableable": "Installed, off globally",
-          "installable": "Not installed on this machine"
-        },
-        "state": {
-          "inherit": "Inherit",
-          "on": "On",
-          "off": "Off"
-        },
-        "stateFor": "Skill authorization for {{name}}",
-        "setInherit": "Inherit the global setting for {{name}}",
-        "setOn": "Force on {{name}}",
-        "setOff": "Force off {{name}}"
+    "skills": {
+      "noDevice": "No device can run this engine profile right now, so there is no catalog to add from; existing grants can still be removed.",
+      "loading": "Asking this machine what it has installed…",
+      "unavailable": "This machine couldn't list the skill packs right now — its CLI wasn't found, or the scan failed. Granted packs can still be revoked.",
+      "unsupported": "This runtime has no skill packs — there is nothing to list, and asking again will not change that.",
+      "unreachable": "This machine couldn't be reached — the installable packs can't be listed. Granted packs can still be revoked.",
+      "catalogEmpty": "No skill packs are installed on this machine yet.",
+      "retry": "Ask again",
+      "needInstall": "Install it on that machine first.",
+      "group": {
+        "inherited": "On globally — inherited unless overridden here",
+        "enableable": "Installed, off globally",
+        "installable": "Not installed on this machine"
       },
-      "moved": "Moved to position {{position}} of {{total}}.",
-      "orderFailed": "Could not save the new order. The list is unchanged."
+      "state": {
+        "inherit": "Inherit",
+        "on": "On",
+        "off": "Off"
+      },
+      "stateFor": "Skill authorization for {{name}}",
+      "setInherit": "Inherit the global setting for {{name}}",
+      "setOn": "Force on {{name}}",
+      "setOff": "Force off {{name}}",
+      "dialogTitle": "Manage skills · {{name}}",
+      "dialogSubtitle": "{{runtime}} · catalog from {{device}}",
+      "done": "Done"
     },
     "delete": {
       "agentTitle": "Delete {{name}}?",

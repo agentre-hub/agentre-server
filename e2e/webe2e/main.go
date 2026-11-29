@@ -82,6 +82,9 @@ func fixtureTables() []fixtureTable {
 		// port_forward_links（迁移 202609210101）也没有指向 users 的外键，同一个理由：
 		// 不在这里删一次，前缀行就永久留在专库里（本轮已实证一轮 run 留下 5 行残留）。
 		{"port_forward_links", `DELETE FROM port_forward_links WHERE user_id = ?`, `SELECT count(*) FROM port_forward_links WHERE user_id = ?`},
+		// device_facts（迁移 202611280104）同样没有外键：设备情况上报按 device_id 一台一行，
+		// 不在这里删，测试账号的设备删掉之后它的最后一份上报就永久留在专库里。
+		{"device_facts", `DELETE FROM device_facts WHERE user_id = ?`, `SELECT count(*) FROM device_facts WHERE user_id = ?`},
 		{"devices", `DELETE FROM devices WHERE user_id = ?`, `SELECT count(*) FROM devices WHERE user_id = ?`},
 		{"user_identities", `DELETE FROM user_identities WHERE user_id = ?`, `SELECT count(*) FROM user_identities WHERE user_id = ?`},
 		{"users", `DELETE FROM users WHERE id = ?`, `SELECT count(*) FROM users WHERE id = ?`},

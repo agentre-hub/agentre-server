@@ -9,13 +9,14 @@
     "newTask": "New task"
   },
   "exec": {
-    "machineAria": "Pick the machine to run on",
     "modelAria": "Pick the model",
-    "pickerTitle": "Where it runs",
-    "followAgent": "Follow the agent's binding",
-    "machineField": "Machine",
-    "followShort": "Follow agent",
-    "modelFollow": "Model · Follow agent"
+    "modelFollow": "Model · Follow agent",
+    "followMember": "Follow the member",
+    "engineAria": "Choose the engine profile this task uses",
+    "enginePickerTitle": "Which engine profile",
+    "deviceAuto": "Pick automatically",
+    "deviceAria": "Choose the device this task runs on",
+    "devicePickerTitle": "Which device to run on"
   },
   "loadFailedWhat": "The board didn't load",
   "unsaved": {

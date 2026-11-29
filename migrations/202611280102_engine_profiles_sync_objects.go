@@ -69,10 +69,23 @@ func newConvSyncID() string {
 	return ulid.MustNew(ulid.Timestamp(time.Now()), rand.Reader).String()
 }
 
+// 旧模型的三个 kind 与 agent_backend_cli 的载荷形状已随协议切换从 syncwire 删掉；本迁移读的
+// 是迁移那一刻的旧行，所以按当时的契约原样冻结在这里（值与 JSON 形状不变）。
+const (
+	convKindAgentBackend    = "agent_backend"
+	convKindAgentExecTarget = "agent_exec_target"
+	convKindAgentBackendCLI = "agent_backend_cli"
+)
+
+// convAgentBackendCLIPayload 是旧 kind=agent_backend_cli 的载荷（syncwire.AgentBackendCLIPayload 原样）。
+type convAgentBackendCLIPayload struct {
+	CLIPath string `json:"cli_path"`
+}
+
 // convKinds 是转换要读的 kind：后端、执行目标、成员、任务、两种 CLI 覆盖。
 var convKinds = []string{
-	syncwire.KindAgentBackend, syncwire.KindAgentExecTarget, syncwire.KindAgent,
-	syncwire.KindIssue, syncwire.KindAgentBackendCLI, syncwire.KindDeviceCLIPath,
+	convKindAgentBackend, convKindAgentExecTarget, syncwire.KindAgent,
+	syncwire.KindIssue, convKindAgentBackendCLI, syncwire.KindDeviceCLIPath,
 }
 
 // convObject 是转换读到的一行 sync_objects。只取要用的列，不依赖实体（实体会随后续
@@ -205,9 +218,9 @@ func planEngineProfileConversion(objs []convObject, newSyncID func() string) ([]
 	for _, o := range objs {
 		byKind[o.Kind] = append(byKind[o.Kind], o)
 	}
-	backends := make([]*convBackend, 0, len(byKind[syncwire.KindAgentBackend]))
+	backends := make([]*convBackend, 0, len(byKind[convKindAgentBackend]))
 	backendBySyncID := map[string]*convBackend{}
-	for _, o := range byKind[syncwire.KindAgentBackend] {
+	for _, o := range byKind[convKindAgentBackend] {
 		b := parseConvBackend(o)
 		backends = append(backends, b)
 		backendBySyncID[o.SyncID] = b
@@ -356,7 +369,7 @@ func planConvMembers(
 	byKind map[string][]convObject, backendBySyncID map[string]*convBackend, groupOf map[string]*convGroup,
 ) ([]convWrite, map[*convGroup]int, *convGroup, error) {
 	byAgent := map[string][]*convTarget{}
-	for _, o := range byKind[syncwire.KindAgentExecTarget] {
+	for _, o := range byKind[convKindAgentExecTarget] {
 		if o.DeletedAt != 0 {
 			continue
 		}
@@ -472,7 +485,7 @@ func planConvCLIPaths(
 		path    string
 	}
 	var cands []candidate
-	for _, o := range byKind[syncwire.KindAgentBackendCLI] {
+	for _, o := range byKind[convKindAgentBackendCLI] {
 		if o.DeletedAt != 0 {
 			continue
 		}
@@ -480,7 +493,7 @@ func planConvCLIPaths(
 		if b == nil || b.typ == "" {
 			continue
 		}
-		var p syncwire.AgentBackendCLIPayload
+		var p convAgentBackendCLIPayload
 		if err := json.Unmarshal([]byte(o.Payload), &p); err != nil {
 			continue
 		}

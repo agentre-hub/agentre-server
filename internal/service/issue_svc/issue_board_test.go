@@ -497,7 +497,7 @@ func TestIssueBoard_ThenExecutionAssignmentSurvivesTheReadPath(t *testing.T) {
 	ctx, mObj := setupBoardTest(t)
 	mObj.EXPECT().ListByKinds(ctx, boardUser, boardKinds).Return([]*sync_entity.SyncObject{
 		withPayload(t, issueRow(t, "i-1", "一", "todo", ""), map[string]any{
-			"agent_sync_id": "a-1", "agent_backend_sync_id": "b-1",
+			"agent_sync_id": "a-1", "engine_profile_sync_id": "ep-1", "device_fingerprint": "fp-a",
 			"llm_provider_key": "anthropic-main", "llm_model_key": "anthropic-opus-01"}),
 	}, nil)
 
@@ -507,7 +507,8 @@ func TestIssueBoard_ThenExecutionAssignmentSurvivesTheReadPath(t *testing.T) {
 	require.Len(t, view.Issues, 1)
 	got := view.Issues[0]
 	assert.Equal(t, "a-1", got.AgentSyncID)
-	assert.Equal(t, "b-1", got.AgentBackendSyncID)
+	assert.Equal(t, "ep-1", got.EngineProfileSyncID)
+	assert.Equal(t, "fp-a", got.DeviceFingerprint)
 	assert.Equal(t, "anthropic-main", got.LLMProviderKey)
 	assert.Equal(t, "anthropic-opus-01", got.LLMModelKey)
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo/mock_sync_repo"
@@ -128,8 +129,8 @@ func TestCreateIssue_GivenDanglingReferences_ThenRejected(t *testing.T) {
 			"title": "卡", "project_sync_id": "p-gone"}},
 		"Agent": {UserID: boardUser, Fields: map[string]any{
 			"title": "卡", "agent_sync_id": "a-gone"}},
-		"机器": {UserID: boardUser, Fields: map[string]any{
-			"title": "卡", "agent_backend_sync_id": "b-gone"}},
+		"引擎配置": {UserID: boardUser, Fields: map[string]any{
+			"title": "卡", "engine_profile_sync_id": "ep-gone"}},
 	}
 	for name, in := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -778,4 +779,41 @@ func TestBoardWrites_GivenRowTombstonedUnderTheLock_ThenRefusedAndRolledBack(t *
 			assert.Equal(t, []string{hubtest.TxBegin, hubtest.TxRollback}, txLog.Events())
 		})
 	}
+}
+
+// 任务的设备（规格 2026-11-25「看板任务」）是一台参与派发的设备：账号下存活的桌面端或
+// agentred。指不到、已撤销或是 cli 的指纹当场拒；空串是「不指定」，不核对。
+func TestCreateIssue_GivenDevice_ThenOnlyAnActiveDispatchDeviceIsAccepted(t *testing.T) {
+	for name, dev := range map[string]*device_entity.Device{
+		"不存在":    nil,
+		"已撤销":    {ID: 3, UserID: boardUser, Kind: device_entity.KindAgentred, Fingerprint: "fp-x", Status: 2},
+		"cli 设备": {ID: 3, UserID: boardUser, Kind: device_entity.KindCLI, Fingerprint: "fp-x", Status: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, mObj := setupBoardTest(t)
+			mDev := registerDeviceMock(t)
+			mObj.EXPECT().ListByKinds(ctx, boardUser, boardWriteKinds).Return(nil, nil)
+			mDev.EXPECT().FindByFingerprint(gomock.Any(), boardUser, "fp-x").Return(dev, nil)
+			_, err := IssueBoard().CreateIssue(ctx, IssueWriteInput{UserID: boardUser,
+				Fields: map[string]any{"title": "卡", "device_fingerprint": "fp-x"}})
+			assertWriteCode(t, err, code.OrgObjectNotFound)
+		})
+	}
+
+	t.Run("存活的 agentred", func(t *testing.T) {
+		ctx, mObj := setupBoardTest(t)
+		mDev := registerDeviceMock(t)
+		mState := registerSyncStateMock(t)
+		mObj.EXPECT().ListByKinds(gomock.Any(), boardUser, boardWriteKinds).Return(nil, nil)
+		mDev.EXPECT().FindByFingerprint(gomock.Any(), boardUser, "fp-a").Return(
+			&device_entity.Device{ID: 3, UserID: boardUser, Kind: device_entity.KindAgentred, Fingerprint: "fp-a", Status: 1}, nil)
+		mState.EXPECT().NextVersion(gomock.Any(), boardUser, int64(1)).Return(int64(9), nil)
+		var saved []*sync_entity.SyncObject
+		savedRows(mObj, &saved)
+		_, err := IssueBoard().CreateIssue(ctx, IssueWriteInput{UserID: boardUser,
+			Fields: map[string]any{"title": "卡", "device_fingerprint": "fp-a"}})
+		require.NoError(t, err)
+		require.Len(t, saved, 1)
+		assert.Equal(t, "fp-a", payloadKey(t, saved[0].Payload, "device_fingerprint"))
+	})
 }

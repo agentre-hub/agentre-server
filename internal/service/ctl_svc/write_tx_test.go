@@ -196,7 +196,7 @@ func TestAtomicWrite_GivenAgentDelete_ThenLeadClearMoveUpCascadeAndTombstoneComm
 	require.NoError(t, runWrite(ctx, &agentrewire.CtlWriteRequest{
 		Op: agentrewire.CtlOp_CTL_OP_DELETE, Kind: agentrewire.CtlKind_CTL_KIND_AGENT, Id: 20,
 	}))
-	assertOneCommitOneSignal(t, st, rec, []string{"dept-1", "agent-2", "et-1", "pa-1", "agent-1"})
+	assertOneCommitOneSignal(t, st, rec, []string{"dept-1", "agent-2", "pa-1", "agent-1"})
 }
 
 // 中途任一步失败：整体回滚，一行都不算落，也不广播。
@@ -217,34 +217,6 @@ func TestAtomicWrite_GivenAgentDelete_WhenLastRowFails_ThenEverythingRollsBackAn
 	assert.Empty(t, rec.versions)
 }
 
-// 换成员的引擎：只改成员那一行（执行设置在成员载荷里），一个事务。
-func TestAtomicWrite_GivenAgentEngineSwitched_ThenOnlyTheAgentRowCommitsOnceAndSignalsOnce(t *testing.T) {
-	ctx, st, rec := setupStore(t, fixtureRows())
-
-	require.NoError(t, runWrite(ctx, &agentrewire.CtlWriteRequest{
-		Op: agentrewire.CtlOp_CTL_OP_UPDATE, Kind: agentrewire.CtlKind_CTL_KIND_AGENT, Id: 20,
-		Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Agent{Agent: &agentrewire.CtlAgent{BackendIds: []int64{41}}}},
-		Fields:   []string{"backendIds"},
-	}))
-	assertOneCommitOneSignal(t, st, rec, []string{"agent-1"})
-	assert.Contains(t, st.find("agent-1").Payload, `"engine_profile_sync_id":"be-2"`)
-}
-
-// 新建 Agent 连同引擎：只有 Agent 行，一个事务。
-func TestAtomicWrite_GivenAgentCreateWithEngine_ThenOneRowCommitsOnceAndSignalsOnce(t *testing.T) {
-	ctx, st, rec := setupStore(t, fixtureRows())
-
-	require.NoError(t, runWrite(ctx, &agentrewire.CtlWriteRequest{
-		Op: agentrewire.CtlOp_CTL_OP_CREATE, Kind: agentrewire.CtlKind_CTL_KIND_AGENT,
-		Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Agent{Agent: &agentrewire.CtlAgent{
-			Name: "Zed", DepartmentId: 10, BackendIds: []int64{41},
-		}}},
-		Fields: []string{"name", "departmentId", "backendIds"},
-	}))
-	require.Len(t, st.writes, 1)
-	assertOneCommitOneSignal(t, st, rec, []string{st.writes[0].syncID})
-}
-
 // 级联删部门：子树里的 Agent（连同它们的执行目标与成员关系）、子部门、部门自己。
 func TestAtomicWrite_GivenDepartmentCascadeDelete_ThenSubtreeCommitsOnceAndSignalsOnce(t *testing.T) {
 	ctx, st, rec := setupStore(t, fixtureRows())
@@ -252,7 +224,7 @@ func TestAtomicWrite_GivenDepartmentCascadeDelete_ThenSubtreeCommitsOnceAndSigna
 	require.NoError(t, runWrite(ctx, &agentrewire.CtlWriteRequest{
 		Op: agentrewire.CtlOp_CTL_OP_DELETE, Kind: agentrewire.CtlKind_CTL_KIND_DEPARTMENT, Id: 10, Cascade: true,
 	}))
-	assertOneCommitOneSignal(t, st, rec, []string{"et-1", "pa-1", "agent-1", "dept-2", "dept-1"})
+	assertOneCommitOneSignal(t, st, rec, []string{"pa-1", "agent-1", "dept-2", "dept-1"})
 }
 
 // 不级联删顶层部门：子部门上移、Agent 挂到系统 Agent 下、部门落墓碑。

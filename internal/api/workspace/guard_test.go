@@ -40,13 +40,11 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 		// ProjectSyncIDs 是它直接加入的项目的**同步标识**——两样都是「指向」，
 		// 不是机器上的东西：图标名不指向任何文件，项目标识也不是路径（路径只在
 		// project_location 里，而那一份从不出现在这个响应上）。
+		// Engine 是生效引擎配置的「指向」（同步标识、名字、运行时类型），Runnable 是派发规则
+		// 判下来的一个布尔——config 正文与设备上的东西一个字都不下发。
 		"AgentItem": {
 			"SyncID", "Name", "AvatarColor", "AvatarIcon", "ProjectSyncIDs",
-			"DepartmentName", "ExecTargets", "HasAvailableTarget",
-		},
-		"ExecTargetItem": {
-			"Rank", "BackendSyncID", "DeviceUnspecified",
-			"DeviceID", "DeviceName", "BackendType", "Availability", "Current",
+			"DepartmentName", "Engine", "EngineFollows", "Runnable",
 		},
 		"DispatchTargetResponse": {"AgentSyncID", "Found", "ChosenBy", "Engine", "Devices", "Chosen", "Projects"},
 		// 引擎配置只有「指向」：同步标识、名字与运行时类型，config 正文一个字都不下发。
@@ -68,7 +66,7 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 		"DeviceDetailResponse": {"DeviceID", "Kind", "RunnableAgents", "Projects"},
 		"RunnableAgentItem":    {"SyncID", "Name", "Rank"},
 		"ProjectItem":          {"SyncID", "Name", "Configured"},
-		// 组织面九个写端点共用的回执：只有标识与版本号。写通道同样不许把
+		// 组织面写端点共用的回执：只有标识与版本号。写通道同样不许把
 		// 「机器上的东西」当回执带回去——它一样是一个发往浏览器的载荷。
 		"OrgWriteResponse": {"SyncID", "Version"},
 		// 会话索引的项目轴：项目树只回「指向」。
@@ -77,7 +75,9 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 		// 组头的 ＋ 要列成员。两者都只是「指向」——简介是项目数据本身，成员是一对同步
 		// 标识，路径一个字段都没多。
 		"ProjectNodeItem": {"SyncID", "Name", "Icon", "Color", "Description",
-			"ParentSyncID", "SortOrder", "Configured", "Members"},
+			"ParentSyncID", "SortOrder", "Configured", "Members",
+			// 项目默认设备是一个设备指纹（规格 2026-11-25「项目」），与 GET /v1/devices 同一个值。
+			"DefaultDeviceFingerprint"},
 		// 成员一项带的是**这条成员关系自己**的同步标识（删成员按它定位）与 Agent 的
 		// 同步标识，两个都是指向。
 		"ProjectMemberItem": {"SyncID", "AgentSyncID"},
@@ -85,10 +85,12 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 		// 口径）：项目设置的「机器与路径」那一节按项目逐条下发路径正文，理由是用户要
 		// 改的就是它，而改不了一个看不见的值。**两类机器都带**——桌面端那一行现在也
 		// 改得动，只是写不经服务端（浏览器经中继喊那台机器自己写）。Fingerprint 是
-		// **机器的身份**，与 OrgExecTargetItem 那一处同理，不是新开的口子。
+		// **机器的身份**，与 DispatchDeviceItem 那一处同理，不是新开的口子。
 		"ProjectMachinesResponse": {"Machines"},
 		"ProjectMachineItem": {"DeviceID", "DeviceName", "Kind", "Fingerprint",
-			"Online", "Configured", "Path", "LocationSyncID"},
+			"Online", "Configured", "Path", "LocationSyncID",
+			// 这台是不是项目默认设备：一个布尔。
+			"IsDefault"},
 		// 账号镜像的摘要：项目归属只回同步标识，cwd 到 service 边界就为止了；发起端
 		// 指纹与会话标识是身份键（决策 17），必须带出去，否则详情页发不出消息。
 		// DeviceFingerprint 是承载它的账号设备指纹：与 GET /v1/devices 已下行的
@@ -118,26 +120,17 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 		},
 		// 标记已读的响应只有落定的那个时刻。
 		"MarkSessionReadResponse": {"LastReadAt"},
-		// 组织面的读通道：索引与详情的全部材料，加上「配一档时能挑哪个后端」。
-		// 后端那一项是本轮这条红线最吃紧的一处——它专门用来呈现后端，而后端的同步
-		// 载荷里就摆着 cli_path 与 env_json；这份白名单因此逐字段登记它能带什么。
+		// 组织面的读通道：索引与详情的全部材料。成员的执行设置只有「指向」：引擎配置的
+		// 同步标识、「在哪跑」约束（标签与设备**指纹**——机器的身份，与 GET /v1/devices
+		// 已下行的同一个值）与技能授权（桌面端定义的 JSON，只搬运）。
 		"OrgChartResponse": {"Departments", "Agents"},
 		"OrgDepartmentItem": {"SyncID", "Name", "Description", "Icon", "AccentColor",
-			"ParentSyncID", "LeadAgentSyncID", "SortOrder"},
+			"ParentSyncID", "LeadAgentSyncID", "SortOrder", "DefaultEngineProfileSyncID"},
 		"OrgAgentItem": {"SyncID", "Name", "Description", "AvatarColor", "AvatarIcon",
 			"SystemBadge", "DepartmentSyncID", "ParentAgentSyncID", "SortOrder",
-			"PromptJSON", "ToolsJSON", "ExecTargets"},
-		// DeviceFingerprint 是**机器的身份**，不是「机器上的东西」：浏览器的中继
-		// 点对点，`/v1/relay/client?daemon_fingerprint=…` 认的就是它，没有它这一
-		// 档的技能目录问不出来。同一个值已经随 GET /v1/devices
-		// （device.ListDevicesItem.Fingerprint）与 DispatchChoiceItem 下行给同一个
-		// 浏览器会话——登记它不是新开口子，是把既有的暴露面写进白名单。
-		"OrgExecTargetItem": {"SyncID", "Rank", "BackendSyncID", "BackendName", "BackendType",
-			"DeviceID", "DeviceName", "DeviceFingerprint", "DeviceUnspecified",
-			"Availability", "Current", "SkillsJSON"},
-		"OrgBackendsResponse": {"Backends"},
-		"OrgBackendItem": {"SyncID", "Name", "BackendType", "DeviceID", "DeviceName",
-			"DeviceUnspecified", "Availability"},
+			"PromptJSON", "ToolsJSON", "Engine", "EffectiveEngine", "EngineFollows"},
+		"OrgAgentEngineItem": {"EngineProfileSyncID", "ExecConstraint", "SkillGrantsRuntime", "SkillGrantsJSON"},
+		"ExecConstraintItem": {"Mode", "Labels", "Devices"},
 		// 转录：原始帧本身（seq/method/params）不是「机器上的东西」，是对话内容
 		// 本身（决策 4）——渲染的保真度不留例外（决策 14），因此不受这份白名单约束
 		// 到 Params 内部；这里只守 TranscriptResponse/TranscriptFrameItem 自己的
@@ -150,13 +143,13 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 		"TranscriptResponse":  {"Frames", "Cursor", "HasMore", "OldestSeq", "HasBefore"},
 		"TranscriptFrameItem": {"Seq", "Method", "Params", "Createtime"},
 		// 看板（规格 2026-08-27）：卡片、标签目录与两套计数。整族只有「指向」——
-		// 标题、描述、阶段、位置，以及项目 / Agent / 机器的**同步标识**。
-		// AgentBackendSyncID 是那个标识本身，不是后端的正文：cli_path 与 env_json
+		// 标题、描述、阶段、位置，以及项目 / Agent / 引擎配置的**同步标识**与设备指纹。
+		// EngineProfileSyncID 是那个标识本身，不是配置的正文：cli_path 与 env_json
 		// 在这一族里同样一个字段都没有。
 		"IssueBoardResponse": {"Issues", "Labels", "StageCounts", "StageTotals",
 			"ProjectCounts"},
 		"IssueItem": {"SyncID", "Title", "Description", "Stage", "Position",
-			"ProjectSyncID", "AgentSyncID", "AgentBackendSyncID",
+			"ProjectSyncID", "AgentSyncID", "EngineProfileSyncID", "DeviceFingerprint",
 			"LLMProviderKey", "LLMModelKey", "ClosedAt", "CreatedAt", "UpdatedAt", "Labels"},
 		"LabelItem":             {"SyncID", "Name", "Tone", "UsageCount"},
 		"ProjectIssueCountItem": {"ProjectSyncID", "Count"},
@@ -196,7 +189,6 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 		api.DeviceDetailResponse{},
 		api.OrgWriteResponse{},
 		api.OrgChartResponse{},
-		api.OrgBackendsResponse{},
 		api.AccountProjectsResponse{},
 		api.ProjectMachinesResponse{},
 		api.IssueBoardResponse{},
@@ -284,17 +276,17 @@ func walkResponseStruct(
 	}
 }
 
-// 写方向的同一条红线（规格 2026-08-18「后端是机器的，浏览器只能引用，不能创建或编辑」）。
+// 写方向的同一条红线（规格 2026-08-18「后端是机器的，浏览器只能引用，不能创建或编辑」；
+// 2026-11-25 之后机器上的东西是 CLI 路径与环境变量，引擎配置本身走 /v1/engine/profiles）。
 //
 // 读方向由上面那条守卫钉住；这一条钉写方向：**浏览器连表达一次「建 / 改后端」的
 // 请求都做不到**。做法同样是结构性的——不是端点收到之后拒绝，而是契约里根本没有
-// 那个形状：没有以 backend 为对象的请求结构体，已有的九个里也没有任何一个字段能装下
+// 那个形状：没有以 backend 为对象的请求结构体，已有的这些里也没有任何一个字段能装下
 // cli_path 或 env_json。
 //
 // 禁词只有 cli / env 两个，不沿用响应侧那一份：系统提示词（PromptJSON）在写方向是
-// 合法的——web 组织面本来就管它。path 也不禁：backend_sync_id 是一个**引用**，
-// 执行目标就是靠它从已有后端里挑一个（BackendSyncID 里不含 path，这里禁的是字段名
-// 里的 cli / env）。
+// 合法的——web 组织面本来就管它。path 也不禁：项目路径那一条通道就是用来写它的，这里
+// 禁的是字段名里的 cli / env。
 func TestOrgWriteRequests_CannotExpressABackendOrAMachineLocalKey_Guard(t *testing.T) {
 	forbidden := []string{"cli", "env", "secret", "credential", "apikey", "token"}
 
@@ -303,30 +295,29 @@ func TestOrgWriteRequests_CannotExpressABackendOrAMachineLocalKey_Guard(t *testi
 		path   string
 		fields []string
 	}{
-		// 排序不在里面：规格只把「排序」给了执行目标，部门与 Agent 的次序浏览器不动。
+		// 排序不在里面：部门与 Agent 的次序浏览器不动。部门的成员默认引擎是引擎配置的
+		// 引用；成员的执行设置（Engine）同样只装引用、约束与技能授权。
 		{api.CreateDepartmentRequest{}, "/v1/workspace/org/departments",
-			[]string{"Name", "Description", "Icon", "AccentColor", "ParentSyncID", "LeadAgentSyncID"}},
+			[]string{"Name", "Description", "Icon", "AccentColor", "ParentSyncID", "LeadAgentSyncID",
+				"DefaultEngineProfileSyncID"}},
 		{api.UpdateDepartmentRequest{}, "/v1/workspace/org/departments/update",
-			[]string{"SyncID", "Name", "Description", "Icon", "AccentColor", "ParentSyncID", "LeadAgentSyncID"}},
+			[]string{"SyncID", "Name", "Description", "Icon", "AccentColor", "ParentSyncID", "LeadAgentSyncID",
+				"DefaultEngineProfileSyncID"}},
 		{api.DeleteDepartmentRequest{}, "/v1/workspace/org/departments/delete", []string{"SyncID"}},
 		{api.CreateAgentRequest{}, "/v1/workspace/org/agents",
 			[]string{"Name", "Description", "AvatarColor", "AvatarIcon", "DepartmentSyncID",
-				"ParentAgentSyncID", "PromptJSON", "ToolsJSON"}},
+				"ParentAgentSyncID", "PromptJSON", "ToolsJSON", "Engine"}},
 		{api.UpdateAgentRequest{}, "/v1/workspace/org/agents/update",
 			[]string{"SyncID", "Name", "Description", "AvatarColor", "AvatarIcon", "DepartmentSyncID",
-				"ParentAgentSyncID", "PromptJSON", "ToolsJSON"}},
+				"ParentAgentSyncID", "PromptJSON", "ToolsJSON", "Engine"}},
 		{api.DeleteAgentRequest{}, "/v1/workspace/org/agents/delete", []string{"SyncID"}},
-		{api.CreateExecTargetRequest{}, "/v1/workspace/org/exec-targets",
-			[]string{"AgentSyncID", "BackendSyncID", "SortOrder", "SkillsJSON"}},
-		{api.UpdateExecTargetRequest{}, "/v1/workspace/org/exec-targets/update",
-			[]string{"SyncID", "AgentSyncID", "BackendSyncID", "SortOrder", "SkillsJSON"}},
-		{api.DeleteExecTargetRequest{}, "/v1/workspace/org/exec-targets/delete", []string{"SyncID"}},
 		// 项目一族（规格 2026-08-20）。**这里没有 path**：项目的绝对路径不是项目
 		// 自己的字段，它按「项目 × agentred」逐条存在 project_location 上，另有入口。
+		// DefaultDeviceFingerprint 是默认设备的身份（规格 2026-11-25「项目」）。
 		{api.CreateProjectRequest{}, "/v1/workspace/org/projects",
-			[]string{"Name", "Description", "Icon", "Color", "ParentSyncID", "SortOrder"}},
+			[]string{"Name", "Description", "Icon", "Color", "ParentSyncID", "SortOrder", "DefaultDeviceFingerprint"}},
 		{api.UpdateProjectRequest{}, "/v1/workspace/org/projects/update",
-			[]string{"SyncID", "Name", "Description", "Icon", "Color", "ParentSyncID", "SortOrder"}},
+			[]string{"SyncID", "Name", "Description", "Icon", "Color", "ParentSyncID", "SortOrder", "DefaultDeviceFingerprint"}},
 		{api.DeleteProjectRequest{}, "/v1/workspace/org/projects/delete", []string{"SyncID"}},
 		// 成员关系没有改：它要么在、要么不在（桌面端 projectAgentAdapter.apply 同理
 		// ——「成员关系没有可改的内容」）。因此只有建与删两个端点。
@@ -345,14 +336,14 @@ func TestOrgWriteRequests_CannotExpressABackendOrAMachineLocalKey_Guard(t *testi
 		// 看板一族（规格 2026-08-27）。**这里没有 position、没有 closed_at、没有
 		// status**：位置由服务端在相邻两卡之间算（交给浏览器算，两个标签页同时拖就会
 		// 算出两个互相覆盖的值），关闭时刻完全由 stage 推导，标签的存活由建 / 删两条
-		// 路径决定。AgentBackendSyncID 是**引用**——浏览器挑的是账号里已有的后端，
-		// 建不出新的，与执行目标那一处同理。
+		// 路径决定。EngineProfileSyncID 是**引用**——浏览器挑的是账号里已有的引擎配置；
+		// DeviceFingerprint 是一台设备的身份，不是机器上的东西。
 		{api.CreateIssueRequest{}, "/v1/workspace/issues",
 			[]string{"Title", "Description", "Stage", "ProjectSyncID", "AgentSyncID",
-				"AgentBackendSyncID", "LLMProviderKey", "LLMModelKey", "LabelSyncIDs"}},
+				"EngineProfileSyncID", "DeviceFingerprint", "LLMProviderKey", "LLMModelKey", "LabelSyncIDs"}},
 		{api.UpdateIssueRequest{}, "/v1/workspace/issues/update",
 			[]string{"SyncID", "Title", "Description", "Stage", "ProjectSyncID", "AgentSyncID",
-				"AgentBackendSyncID", "LLMProviderKey", "LLMModelKey", "LabelSyncIDs"}},
+				"EngineProfileSyncID", "DeviceFingerprint", "LLMProviderKey", "LLMModelKey", "LabelSyncIDs"}},
 		{api.MoveIssueRequest{}, "/v1/workspace/issues/move",
 			[]string{"SyncID", "Stage", "AfterSyncID"}},
 		{api.DeleteIssueRequest{}, "/v1/workspace/issues/delete", []string{"SyncID"}},

@@ -50,8 +50,15 @@ type stubWorkspaceSvc struct {
 	orgErr         error
 	orgChart       *workspace_svc.OrgChartView
 	orgChartInputs []int64
-	backends       []workspace_svc.OrgBackendView
-	backendsInputs []int64
+	availability   []workspace_svc.EngineProfileDeviceView
+	availabilityIn []string
+}
+
+func (s *stubWorkspaceSvc) EngineProfileAvailability(
+	_ context.Context, userID int64, engineSyncID string,
+) ([]workspace_svc.EngineProfileDeviceView, error) {
+	s.availabilityIn = append(s.availabilityIn, fmt.Sprintf("%d:%s", userID, engineSyncID))
+	return s.availability, nil
 }
 
 func (s *stubWorkspaceSvc) OrgChart(_ context.Context, userID int64) (*workspace_svc.OrgChartView, error) {
@@ -60,13 +67,6 @@ func (s *stubWorkspaceSvc) OrgChart(_ context.Context, userID int64) (*workspace
 		return &workspace_svc.OrgChartView{}, nil
 	}
 	return s.orgChart, nil
-}
-
-func (s *stubWorkspaceSvc) SelectableBackends(
-	_ context.Context, userID int64,
-) ([]workspace_svc.OrgBackendView, error) {
-	s.backendsInputs = append(s.backendsInputs, userID)
-	return s.backends, nil
 }
 
 func (s *stubWorkspaceSvc) ListAccountAgents(_ context.Context, _ int64) ([]workspace_svc.AgentView, error) {
@@ -230,12 +230,8 @@ func TestListAgents_WorksForBrowserSession(t *testing.T) {
 	stub := &stubWorkspaceSvc{agents: []workspace_svc.AgentView{
 		{
 			SyncID: "agent-1", Name: "前端 Agent", DepartmentName: "工程",
-			HasAvailableTarget: true,
-			ExecTargets: []workspace_svc.ExecTargetView{
-				{Rank: 1, DeviceUnspecified: true, Availability: workspace_svc.AvailabilityNoDevice},
-				{Rank: 2, DeviceID: 20, DeviceName: "书房小主机", BackendType: "claude_code",
-					Availability: workspace_svc.AvailabilityAvailable, Current: true},
-			},
+			Engine:        workspace_svc.DispatchEngineView{SyncID: "ep-1", Name: "Claude", Runtime: "claude_code"},
+			EngineFollows: true, Runnable: true,
 		},
 	}}
 	server := newWorkspaceTestServer(t, stub)
@@ -247,28 +243,26 @@ func TestListAgents_WorksForBrowserSession(t *testing.T) {
 
 	var got struct {
 		Agents []struct {
-			SyncID             string `json:"sync_id"`
-			Name               string `json:"name"`
-			DepartmentName     string `json:"department_name"`
-			HasAvailableTarget bool   `json:"has_available_target"`
-			ExecTargets        []struct {
-				Rank              int    `json:"rank"`
-				DeviceUnspecified bool   `json:"device_unspecified"`
-				DeviceName        string `json:"device_name"`
-				Availability      string `json:"availability"`
-				Current           bool   `json:"current"`
-			} `json:"exec_targets"`
+			SyncID         string `json:"sync_id"`
+			Name           string `json:"name"`
+			DepartmentName string `json:"department_name"`
+			Engine         struct {
+				SyncID  string `json:"sync_id"`
+				Name    string `json:"name"`
+				Runtime string `json:"runtime"`
+			} `json:"engine"`
+			EngineFollows bool `json:"engine_follows"`
+			Runnable      bool `json:"runnable"`
 		} `json:"agents"`
 	}
 	decodeEnvelope(t, resp, &got)
 	require.Len(t, got.Agents, 1)
 	assert.Equal(t, "前端 Agent", got.Agents[0].Name)
-	assert.True(t, got.Agents[0].HasAvailableTarget)
-	require.Len(t, got.Agents[0].ExecTargets, 2)
-	assert.True(t, got.Agents[0].ExecTargets[0].DeviceUnspecified)
-	assert.Equal(t, "no_device", got.Agents[0].ExecTargets[0].Availability)
-	assert.True(t, got.Agents[0].ExecTargets[1].Current)
-	assert.Equal(t, "书房小主机", got.Agents[0].ExecTargets[1].DeviceName)
+	assert.Equal(t, "ep-1", got.Agents[0].Engine.SyncID)
+	assert.Equal(t, "Claude", got.Agents[0].Engine.Name)
+	assert.Equal(t, "claude_code", got.Agents[0].Engine.Runtime)
+	assert.True(t, got.Agents[0].EngineFollows)
+	assert.True(t, got.Agents[0].Runnable)
 }
 
 // 「从项目里挑一个 Agent」要的两样透传出去：Agent 图标与它直接加入的项目。
@@ -277,7 +271,7 @@ func TestListAgents_WorksForBrowserSession(t *testing.T) {
 func TestListAgents_CarriesAvatarIconAndDirectProjects(t *testing.T) {
 	stub := &stubWorkspaceSvc{agents: []workspace_svc.AgentView{
 		{SyncID: "agent-1", Name: "后端 Agent", AvatarColor: "agent-1", AvatarIcon: "server-cog",
-			ProjectSyncIDs: []string{"proj-a", "proj-b"}, HasAvailableTarget: true},
+			ProjectSyncIDs: []string{"proj-a", "proj-b"}, Runnable: true},
 		{SyncID: "agent-2", Name: "文档 Agent", AvatarColor: "agent-11"},
 	}}
 	server := newWorkspaceTestServer(t, stub)
@@ -421,14 +415,23 @@ func TestDispatchTarget_GivenNotFound_ThenChosenIsNull(t *testing.T) {
 	assert.Equal(t, []any{}, got["devices"])
 }
 
-// 执行目标的派发顺序端点已删：设备顺序住在 device_pref 里（设置 › 设备），不再有按
-// 成员排执行目标的那一层。
-func TestSetExecTargetOrder_RouteIsGone(t *testing.T) {
+// 执行目标整族端点已删：设备顺序住在 device_pref 里（设置 › 设备），成员的执行设置随
+// Agent 一起写（/v1/workspace/org/agents/update 的 engine），挑后端的清单也没了。
+func TestExecTargetRoutes_AreGone(t *testing.T) {
 	server := newWorkspaceTestServer(t, &stubWorkspaceSvc{})
 	cookie, csrf := newSessionCookieWithCSRF(t, 7)
 
-	resp := postJSON(t, server.URL+"/v1/workspace/exec-target-order", cookie.Value, csrf,
-		`{"agent_sync_id":"agent-1","backend_sync_ids":["b-c"]}`)
+	for _, path := range []string{
+		"/v1/workspace/exec-target-order",
+		"/v1/workspace/org/exec-targets",
+		"/v1/workspace/org/exec-targets/update",
+		"/v1/workspace/org/exec-targets/delete",
+	} {
+		resp := postJSON(t, server.URL+path, cookie.Value, csrf,
+			`{"agent_sync_id":"agent-1","backend_sync_id":"b-c"}`)
+		assert.Equal(t, http.StatusNotFound, resp.StatusCode, path)
+	}
+	resp := get(t, server.URL+"/v1/workspace/org/backends", cookie.Value)
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 }
 
@@ -463,34 +466,6 @@ func TestDeviceDetail_PropagatesNotFoundFromService(t *testing.T) {
 	require.NoError(t, json.Unmarshal(body, &envelope))
 	assert.Equal(t, code.DeviceNotFound, envelope.Code)
 	assert.Empty(t, envelope.Data)
-}
-
-// 总览页的卡片链：逐档带 backend_sync_id。
-func TestListAgents_CarriesBackendSyncIDPerTier(t *testing.T) {
-	stub := &stubWorkspaceSvc{agents: []workspace_svc.AgentView{{
-		SyncID: "agent-1", Name: "后端 Agent", HasAvailableTarget: true,
-		ExecTargets: []workspace_svc.ExecTargetView{
-			{Rank: 1, BackendSyncID: "b-c", DeviceName: "机器 C",
-				Availability: workspace_svc.AvailabilityAvailable, Current: true},
-		},
-	}}}
-	server := newWorkspaceTestServer(t, stub)
-	cookie := newSessionCookie(t, 7)
-
-	resp := get(t, server.URL+"/v1/workspace/agents", cookie.Value)
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-
-	var got struct {
-		Agents []struct {
-			ExecTargets []struct {
-				BackendSyncID string `json:"backend_sync_id"`
-			} `json:"exec_targets"`
-		} `json:"agents"`
-	}
-	decodeEnvelope(t, resp, &got)
-	require.Len(t, got.Agents, 1)
-	require.Len(t, got.Agents[0].ExecTargets, 1)
-	assert.Equal(t, "b-c", got.Agents[0].ExecTargets[0].BackendSyncID)
 }
 
 // 会话索引的项目轴：项目树带父标识与颜色，浏览器据此把项目递归成组头。
@@ -558,4 +533,45 @@ func TestListProjects_CarriesIconAndOmitsItWhenAbsent(t *testing.T) {
 	assert.Equal(t, "🚀", byID["proj-with-icon"])
 	assert.Empty(t, byID["proj-no-icon"])
 	assert.NotContains(t, string(body), `"icon":""`, "空图标不该伪造成一个空字符串键，omitempty 该把键整个省掉")
+}
+
+// 引擎配置编辑框「各设备上」：按账号设备顺序逐台给判定、原因与该运行时版本。
+func TestEngineProfileAvailability_RespondsWithDevicesInOrder(t *testing.T) {
+	stub := &stubWorkspaceSvc{availability: []workspace_svc.EngineProfileDeviceView{
+		{DispatchDeviceView: workspace_svc.DispatchDeviceView{
+			DeviceID: 21, Fingerprint: "fp-a", Name: "公司 Mac mini", Kind: "agentred", Eligible: true,
+		}, Version: "2.1.0"},
+		{DispatchDeviceView: workspace_svc.DispatchDeviceView{
+			DeviceID: 22, Fingerprint: "fp-b", Name: "家里", Kind: "desktop",
+			Reason: workspace_svc.DispatchReasonView{Code: "offline", LastSeen: 1700},
+		}},
+	}}
+	server := newWorkspaceTestServer(t, stub)
+	cookie := newSessionCookie(t, 7)
+
+	resp := get(t, server.URL+"/v1/workspace/engine-profile-availability?engine_sync_id=eng-1", cookie.Value)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, []string{"7:eng-1"}, stub.availabilityIn)
+
+	var got struct {
+		Devices []struct {
+			DeviceFingerprint string `json:"device_fingerprint"`
+			DeviceName        string `json:"device_name"`
+			Kind              string `json:"kind"`
+			Eligible          bool   `json:"eligible"`
+			Version           string `json:"version"`
+			Reason            struct {
+				Code     string `json:"code"`
+				LastSeen int64  `json:"last_seen"`
+			} `json:"reason"`
+		} `json:"devices"`
+	}
+	decodeEnvelope(t, resp, &got)
+	require.Len(t, got.Devices, 2)
+	assert.Equal(t, "fp-a", got.Devices[0].DeviceFingerprint)
+	assert.True(t, got.Devices[0].Eligible)
+	assert.Equal(t, "2.1.0", got.Devices[0].Version)
+	assert.Equal(t, "家里", got.Devices[1].DeviceName)
+	assert.Equal(t, "offline", got.Devices[1].Reason.Code)
+	assert.Equal(t, int64(1700), got.Devices[1].Reason.LastSeen)
 }

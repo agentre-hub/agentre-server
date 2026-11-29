@@ -14,7 +14,8 @@ func fullReport() *syncwire.DeviceFactsReport {
 	return &syncwire.DeviceFactsReport{
 		CollectedAt: 1700000000000,
 		Runtimes: []syncwire.RuntimeFact{
-			{Runtime: "claudecode", Found: true, Version: "2.1.3", Path: "/usr/local/bin/claude", NativeLogin: syncwire.NativeLoginLoggedIn},
+			{Runtime: "claudecode", Found: true, Version: "2.1.3", Path: "/usr/local/bin/claude", NativeLogin: syncwire.NativeLoginLoggedIn,
+				NativeLoginMethod: syncwire.NativeLoginMethodClaudeAccount},
 			{Runtime: "piagent"},
 		},
 		ACPEngines: []syncwire.ACPEngineFact{{EngineSyncID: "eng-acp", Resolvable: true}},
@@ -41,6 +42,8 @@ func TestNew_GivenAValidReport_ThenTheRowRoundTripsTheReportAndStampsTheReceiveT
 	back, err := row.DecodeReport()
 	require.NoError(t, err)
 	assert.Equal(t, fullReport(), back)
+	assert.Contains(t, row.Report, `"native_login_method":"claudeAccount"`,
+		"原生登录方式随契约结构一起落库，界面据它写「已登录 · <方式>」")
 }
 
 // 没上报过运行时的设备也是一份合法情况：空数组、空清单都收。
@@ -121,6 +124,15 @@ func TestNew_GivenFieldsAtAndOverTheirLimits(t *testing.T) {
 		_, err := New(7, 42, r, 1)
 		assert.NoError(t, err)
 		r.Runtimes[0].Version = strings.Repeat("v", MaxShortField+1)
+		_, err = New(7, 42, r, 1)
+		assert.ErrorIs(t, err, ErrReportInvalid)
+	})
+	t.Run("native login method is an open, length-limited vocabulary", func(t *testing.T) {
+		r := fullReport()
+		r.Runtimes[0].NativeLoginMethod = "someFutureMethod"
+		_, err := New(7, 42, r, 1)
+		assert.NoError(t, err, "登录方式只用于显示，新方式不该让整份上报被拒")
+		r.Runtimes[0].NativeLoginMethod = strings.Repeat("m", MaxShortField+1)
 		_, err = New(7, 42, r, 1)
 		assert.ErrorIs(t, err, ErrReportInvalid)
 	})

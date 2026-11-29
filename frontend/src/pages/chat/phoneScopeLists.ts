@@ -126,16 +126,15 @@ export function buildScopeUnassigned(
   return tally ? { ...tally.unassigned } : {};
 }
 
-/** 弹层吃的 Agent 身份：名单端点已经带着部门名与执行目标。 */
+/** 弹层吃的 Agent 身份：名单端点已经带着部门名与此刻能不能跑。 */
 export interface ScopeAgentSource {
   sync_id: string;
   name: string;
   avatar_color?: string;
   avatar_icon?: string;
   department_name?: string;
-  has_available_target: boolean;
-  /** 名单端点可能不带（缺席即没有）。 */
-  exec_targets?: { device_name?: string; current?: boolean }[];
+  /** 派发规则（不带项目）此刻有没有设备能跑它。 */
+  runnable: boolean;
 }
 
 /** Agent 按部门分组（首次出现的次序）；没有部门的排在最后，组名由宿主给。 */
@@ -147,8 +146,6 @@ export function buildScopeAgentGroups(
   const groups = new Map<string, ScopeAgentItem[]>();
   for (const agent of agents) {
     const dept = agent.department_name?.trim() ?? "";
-    const targets = agent.exec_targets ?? [];
-    const target = targets.find((t) => t.current) ?? targets[0];
     const own = tally?.agent.get(agent.sync_id);
     groups.set(dept, [
       ...(groups.get(dept) ?? []),
@@ -157,8 +154,7 @@ export function buildScopeAgentGroups(
         name: agent.name,
         color: agent.avatar_color,
         icon: agent.avatar_icon,
-        online: agent.has_available_target,
-        machineName: target?.device_name,
+        online: agent.runnable,
         count: tally ? (own?.count ?? 0) : undefined,
         needsYou: own?.needsYou,
       },

@@ -140,7 +140,7 @@ var kindNames = map[agentrewire.CtlKind]string{
 	agentrewire.CtlKind_CTL_KIND_PROJECT:    "project",
 	agentrewire.CtlKind_CTL_KIND_PROVIDER:   "provider",
 	agentrewire.CtlKind_CTL_KIND_MODEL:      "model",
-	agentrewire.CtlKind_CTL_KIND_BACKEND:    "backend",
+	agentrewire.CtlKind_CTL_KIND_ENGINE:     "engine",
 }
 
 // Handle 见接口注释。

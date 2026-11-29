@@ -14,16 +14,16 @@ export interface NewConvAgent {
   avatar_icon?: string;
   /** 直接加入的项目。缺席 = 它不属于任何项目（不是「后端没实现」，见后端注释）。 */
   project_sync_ids?: string[];
-  has_available_target: boolean;
-  exec_targets: {
-    rank: number;
-    device_name?: string;
-    /** 这一档跑的是哪个后端（claudecode / codex / …）。 */
-    backend_type?: string;
-    availability: string;
-    current?: boolean;
-    device_unspecified?: boolean;
-  }[];
+  department_name?: string;
+  /**
+   * 成员生效的引擎配置（成员 › 部门链 › 账号默认）；一份都没有时三个字段都是空串。
+   * 在哪台设备上跑不在名单里——那是派发计划（/v1/workspace/dispatch-target）的事。
+   */
+  engine: { sync_id: string; name: string; runtime: string };
+  /** 为真 = 成员自己没引用引擎配置，跟随部门链或账号默认。 */
+  engine_follows: boolean;
+  /** 派发规则（不带项目）判下来此刻有没有一台设备能跑它。 */
+  runnable: boolean;
 }
 
 /** `/v1/workspace/projects` 的一项：账号项目树的一个节点。 */
@@ -34,51 +34,21 @@ export interface NewConvProject {
   icon?: string;
   parent_sync_id?: string;
   sort_order?: number;
-}
-
-/** 逐档不可用的原因文案键；available 没有原因标签。 */
-export function availabilityReasonKey(availability: string): string | null {
-  switch (availability) {
-    case "no_device":
-      return "overview.noDevice";
-    case "offline":
-      return "overview.offline";
-    case "unpaired":
-      return "overview.unpaired";
-    case "project_path_missing":
-      return "chat.projectPathMissing";
-    default:
-      return null;
-  }
+  /** 项目默认设备的指纹（规格 2026-11-25「项目」）；空 / 缺席 = 没设。 */
+  default_device_fingerprint?: string;
 }
 
 /**
- * 行尾那句「当前落到 X」/ 不可用的原因。
- *
- * 可用时说的是**会派到哪**（而不是光一个机器名）：Agent 有一条执行目标链，
- * 「当前落到」这个说法在总览页已经用了同一句文案，两处说的是同一件事。
+ * 行尾那句：能跑时写它用哪份引擎配置；跑不了时说缺的是哪一环——一份引擎配置都解析
+ * 不到，还是有配置但此刻没有设备能跑（逐台原因在派发计划里）。
  */
 export function targetSummary(
   agent: NewConvAgent,
   t: (key: string, opts?: Record<string, unknown>) => string,
 ): string {
-  if (agent.has_available_target) {
-    const current = agent.exec_targets.find((x) => x.current);
-    const device = current?.device_unspecified
-      ? t("overview.thisDevice")
-      : (current?.device_name ?? "");
-    return t("overview.currentTarget", { device });
+  if (!agent.engine?.sync_id) return t("overview.noEngine");
+  if (agent.runnable) {
+    return t("overview.runsWithEngine", { engine: agent.engine.name });
   }
-  // 跑不了时给**第一档说得出原因的**那一条：本机相对引用在网页语境下永远跳过，
-  // 把它当理由等于每个 Agent 都写着「网页派活跳过」，什么都没说。
-  const blocking =
-    agent.exec_targets.find(
-      (x) => x.availability !== "available" && !x.device_unspecified,
-    ) ?? agent.exec_targets[0];
-  if (!blocking) return t("overview.noAvailableTarget");
-  const reason = availabilityReasonKey(blocking.availability);
-  if (!reason) return t("overview.noAvailableTarget");
-  return blocking.device_name
-    ? `${blocking.device_name} · ${t(reason)}`
-    : t(reason);
+  return t("overview.noRunnableDevice");
 }

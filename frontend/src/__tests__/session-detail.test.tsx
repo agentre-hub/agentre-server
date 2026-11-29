@@ -875,9 +875,9 @@ describe("会话详情页", () => {
         agentSyncId: "ag-1",
         userText: "把按钮改成蓝色",
         sourceDevice: "fp-web",
-        // daemon 端按 {"type": ...} 解 backend(integration_test 的既有契约);
-        // 这里发的必须与 wire 契约一致,否则 daemon 解出空 backend 报未注册。
-        backend: { type: "claudecode" },
+        // 运行时类型随引擎配置那一格过线(RuntimeRunRequest.engine_profile,协议
+        // 0.10.0 删掉了 backend);缺了它执行端直接拒收这一轮。
+        engineProfile: { type: "claudecode" },
       });
     });
   });
@@ -970,13 +970,13 @@ describe("会话详情页", () => {
             {
               sync_id: "ag-1",
               name: "Claude",
-              exec_targets: [{ backend_sync_id: "backend-1", current: true }],
+              engine: { sync_id: "backend-1", runtime: "claudecode" },
             },
           ],
         };
-      if (path === "/v1/engine/backends")
+      if (path === "/v1/engine/profiles")
         return {
-          backends: [
+          profiles: [
             {
               sync_id: "backend-1",
               provider_key: "anthropic",
@@ -1123,13 +1123,13 @@ describe("会话详情页", () => {
             {
               sync_id: "ag-1",
               name: "Claude",
-              exec_targets: [{ backend_sync_id: "backend-1", current: true }],
+              engine: { sync_id: "backend-1", runtime: "claudecode" },
             },
           ],
         };
-      if (path === "/v1/engine/backends")
+      if (path === "/v1/engine/profiles")
         return {
-          backends: [
+          profiles: [
             {
               sync_id: "backend-1",
               provider_key: "anthropic",
@@ -1226,13 +1226,13 @@ describe("会话详情页", () => {
             {
               sync_id: "ag-1",
               name: "Claude",
-              exec_targets: [{ backend_sync_id: "backend-1", current: true }],
+              engine: { sync_id: "backend-1", runtime: "claudecode" },
             },
           ],
         };
-      if (path === "/v1/engine/backends")
+      if (path === "/v1/engine/profiles")
         return {
-          backends: [
+          profiles: [
             {
               sync_id: "backend-1",
               provider_key: "anthropic",
@@ -4917,16 +4917,16 @@ describe("会话详情：输入框底栏窄屏不溢出（类名断言）", () =
             {
               sync_id: "ag-1",
               name: "后端 Agent",
-              exec_targets: [{ backend_sync_id: "backend-1", current: true }],
+              engine: { sync_id: "backend-1", runtime: "claudecode" },
             },
           ],
         };
       // 确知没绑供应商（空串）：底栏那颗模型 chip 因此摆出「跟随 Agent 绑定」那一档
       // （claudecode 走 CLI 自带模型段，脸上接着写 CLI 解析出的模型）——真实场景里
       // 压垮输入框的那一档。
-      if (path === "/v1/engine/backends")
+      if (path === "/v1/engine/profiles")
         return {
-          backends: [
+          profiles: [
             {
               sync_id: "backend-1",
               provider_key: "",
@@ -6376,7 +6376,7 @@ describe("会话详情：输入框", () => {
     mockedApi.mockImplementation(async (path) => {
       if (path === "/v1/devices") return { devices: [deviceRow] };
       if (path === "/v1/workspace/agents") return { agents: [] };
-      if (path === "/v1/engine/backends") return { backends: [] };
+      if (path === "/v1/engine/profiles") return { profiles: [] };
       if (path === "/v1/engine/providers")
         return {
           providers: [
@@ -6934,7 +6934,14 @@ describe("会话详情：/compact", () => {
   function runParams() {
     return fakeClient.request.mock.calls
       .filter((c) => c[0] === rpcMethods.runtimeRun)
-      .at(-1)?.[1] as { compact?: boolean; userText?: string } | undefined;
+      .at(-1)?.[1] as
+      | {
+          compact?: boolean;
+          userText?: string;
+          backend?: unknown;
+          engineProfile?: { type?: string };
+        }
+      | undefined;
   }
 
   it("codex：/compact 转成 runtime.run 的 compact 参数，不当普通消息发出去", async () => {
@@ -6946,6 +6953,9 @@ describe("会话详情：/compact", () => {
     await waitFor(() => expect(runParams()?.compact).toBe(true));
     // 压缩这一轮没有用户消息：把 `/compact` 也当正文送过去等于既压缩又多说一句。
     expect(runParams()?.userText).toBeFalsy();
+    // 运行时类型随引擎配置那一格过线（协议 0.10.0 删掉了 backend）。
+    expect(runParams()?.engineProfile).toEqual({ type: "codex" });
+    expect(runParams()?.backend).toBeUndefined();
   });
 
   it("claudecode：原样当正文送过去（CLI 自己认这条命令）", async () => {
@@ -6956,6 +6966,9 @@ describe("会话详情：/compact", () => {
 
     await waitFor(() => expect(runParams()?.userText).toBe("/compact"));
     expect(runParams()?.compact).toBeFalsy();
+    // 续一轮同样只带引擎配置的运行时类型；执行端按会话钉住的那份补全。
+    expect(runParams()?.engineProfile).toEqual({ type: "claudecode" });
+    expect(runParams()?.backend).toBeUndefined();
   });
 
   it("只拦**正好**是这条命令的那一行：带上下文的一句话照常当消息发", async () => {
@@ -9171,13 +9184,13 @@ describe("会话详情页 · 会话级思考力度", () => {
             {
               sync_id: "ag-1",
               name: "Claude",
-              exec_targets: [{ backend_sync_id: "backend-1", current: true }],
+              engine: { sync_id: "backend-1", runtime: "claudecode" },
             },
           ],
         };
-      if (path === "/v1/engine/backends")
+      if (path === "/v1/engine/profiles")
         return {
-          backends: [
+          profiles: [
             {
               sync_id: "backend-1",
               provider_key: "anthropic",

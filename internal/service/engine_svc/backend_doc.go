@@ -5,29 +5,17 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/cago-frame/cago/pkg/i18n"
 
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 )
 
-// backendDoc 是 agent_backend 载荷的顶层 JSON 键表。
+// backendDoc 是引擎配置载荷（syncwire.EngineProfilePayload）的顶层 JSON 键表。
 //
-// 控制台写后端时不把载荷解进 syncwire.AgentBackendPayload 再整体编码：那样结构体没
-// 声明的键（桌面端比本仓 pin 先加的键）每编辑一次就被抹掉一次（规格 backend-config-sync
-// 问题 6）。这里只按键改请求涉及的那几个，其余原文保留。
+// 控制台写引擎配置时不把载荷解进契约结构体再整体编码：那样结构体没声明的键（桌面端比本仓
+// pin 先加的键）每编辑一次就被抹掉一次（规格 backend-config-sync 问题 6）。这里只按键改
+// 请求涉及的那几个，其余原文保留。
 type backendDoc map[string]json.RawMessage
-
-// newBackendDoc 是新建后端的起点：契约的每个顶层键都在（空串、config 为 {}），
-// 与桌面端写出的键集一致。
-func newBackendDoc() backendDoc {
-	raw, err := json.Marshal(syncwire.AgentBackendPayload{})
-	if err != nil {
-		panic(err) // 零值结构体的编码不会失败
-	}
-	doc, _ := parseBackendDoc(string(raw))
-	return doc
-}
 
 // parseBackendDoc 解出存着的载荷；不是 JSON 对象时 ok=false。
 func parseBackendDoc(payload string) (backendDoc, bool) {
@@ -39,19 +27,6 @@ func parseBackendDoc(payload string) (backendDoc, bool) {
 		doc = backendDoc{}
 	}
 	return doc, true
-}
-
-func (d backendDoc) apply(in BackendWriteInput) {
-	d.setString("name", in.Name)
-	d.setString("type", in.Type)
-	d.setString("provider_key", in.ProviderKey)
-	d.setString("model_key", in.ModelKey)
-	// env_json 给了就是整表覆写（与桌面端同语义）；nil 表示这次不改。
-	d.setString("env_json", in.EnvJSON)
-	d.setString("reasoning_effort", in.ReasoningEffort)
-	if len(in.Config) > 0 {
-		d["config"] = in.Config
-	}
 }
 
 func (d backendDoc) setString(key string, v *string) {
@@ -87,15 +62,6 @@ func (d backendDoc) encode() (string, error) {
 		return "", err
 	}
 	return string(raw), nil
-}
-
-func (d backendDoc) view(syncID string) BackendView {
-	return BackendView{
-		SyncID: syncID, Name: d.str("name"), Type: d.str("type"),
-		ProviderKey: d.str("provider_key"), ModelKey: d.str("model_key"),
-		EnvJSON: d.str("env_json"), ReasoningEffort: d.str("reasoning_effort"),
-		Config: d.config(),
-	}
 }
 
 // normalizeConfig 按桌面端的规则校验并规范化存着的 config（NormalizeBackendConfig）。

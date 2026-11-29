@@ -7,6 +7,7 @@ import {
   resolveProviderPillState,
   type CliModelPickerState,
   type ModelTarget,
+  type PickerEngineSection,
   type PickerProvider,
   type ProviderPillState,
 } from "@agentre-hub/agentre-ui";
@@ -69,6 +70,7 @@ export default function SessionModelControl({
   deviceLabel,
   openOnMount,
   onSheetClosed,
+  engineSection,
 }: {
   backendType: string;
   catalog: PickerProvider[];
@@ -91,6 +93,11 @@ export default function SessionModelControl({
   openOnMount?: boolean;
   /** 选择器从开到关时回调（宿主据此收掉那只只为开它而挂的实例）。 */
   onSheetClosed?: () => void;
+  /**
+   * 弹层顶部的「引擎配置」一节（新会话为本会话换引擎配置）；缺席 = 不画这一节（会话
+   * 详情：引擎配置第一轮发出后就钉住了）。
+   */
+  engineSection?: PickerEngineSection;
 }) {
   const { t } = useTranslation();
   // 手机：底部 sheet，打开不聚焦搜索框（键盘不自动弹起）；系统返回先关它。
@@ -117,6 +124,7 @@ export default function SessionModelControl({
         openOnMount={openOnMount}
         scenario="chat"
         backendType={backendType}
+        engineSection={engineSection}
         cliModels={cliModels}
         deviceLabel={cliModels ? deviceLabel : undefined}
         specialIcon={

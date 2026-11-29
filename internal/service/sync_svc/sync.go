@@ -380,13 +380,12 @@ type viewRow struct {
 
 // hasNaturalKey 报告这个 kind 是否受 R4b 的账号内自然键约束。
 //
-// 名单与 sync_objects.live_natural_key 生成列里的 kind 名单逐字一致（迁移
-// 202611280101 改过它）：两边漏一个，要么撞键不合并、直接让整批 INSERT 撞唯一键，
-// 要么合并了库里却不拦。
+// 名单与 sync_objects.live_natural_key 生成列里仍可上行的 kind 逐字一致（迁移 202611280101
+// 改过它；那一列里的 agent_backend_cli 已从同步契约删掉、旧行由后续迁移清掉，不再可能上行）：
+// 两边漏一个，要么撞键不合并、直接让整批 INSERT 撞唯一键，要么合并了库里却不拦。
 func hasNaturalKey(kind string) bool {
 	switch kind {
-	case sync_entity.KindProjectLocation, sync_entity.KindAgentBackendCLI,
-		syncwire.KindDevicePref, syncwire.KindDeviceCLIPath:
+	case sync_entity.KindProjectLocation, syncwire.KindDevicePref, syncwire.KindDeviceCLIPath:
 		return true
 	}
 	return false
@@ -394,14 +393,14 @@ func hasNaturalKey(kind string) bool {
 
 // hasNaturalKeyColumns 报告一条存活上行的自然键列是否齐全；不受自然键约束的 kind 恒为真。
 //
-//   - project_location（项目, 设备）、agent_backend_cli（后端, 设备）、
-//     device_cli_path（运行时类型, 设备）：ScopeSyncID 与 AgentredFingerprint 都要有；
+//   - project_location（项目, 设备）、device_cli_path（运行时类型, 设备）：ScopeSyncID 与
+//     AgentredFingerprint 都要有；
 //   - device_pref 的自然键只有设备指纹，ScopeSyncID 恒空。
 func hasNaturalKeyColumns(kind, scopeSyncID, fingerprint string) bool {
 	switch kind {
 	case syncwire.KindDevicePref:
 		return fingerprint != ""
-	case sync_entity.KindProjectLocation, sync_entity.KindAgentBackendCLI, syncwire.KindDeviceCLIPath:
+	case sync_entity.KindProjectLocation, syncwire.KindDeviceCLIPath:
 		return scopeSyncID != "" && fingerprint != ""
 	}
 	return true
@@ -922,21 +921,17 @@ func (s *syncSvc) PurgeDeviceLocalPaths(ctx context.Context, deviceID int64) err
 	return sync_repo.SyncLocalPath().DeleteByDevice(ctx, deviceID)
 }
 
-// deviceScopedKinds 是「这台机器不在了就没有意义」的账号级对象：它的 CLI 覆盖（按后端
-// 的旧形态与按运行时类型的新形态），以及它上面的项目路径。它们的 agentred_fingerprint
+// deviceScopedKinds 是「这台机器不在了就没有意义」的账号级对象：它按（运行时类型, 设备）
+// 存的 CLI 覆盖（device_cli_path），以及它上面的项目路径。它们的 agentred_fingerprint
 // 都是那台机器的指纹，因此一条 WHERE 就能圈出来。
 //
-// 其余对象一律不在此列：项目 / 部门 / Agent / llm_provider / 成员关系描述的是账号
-// 本身，一台机器离开账号不该让它们消失。**backend 身份与执行目标同样不在此列**，
-// 尽管一个 backend 现在明确带着它的运行设备（agentred_fingerprint）：后端是一份可以
-// 改指到另一台机器的配置，机器撤销之后它在控制台里如实标成「设备已撤销」等着用户
-// 改指（规格 2026-08-21「同步与身份」决策 8），替用户删掉才是丢东西。
+// 其余对象一律不在此列：项目 / 部门 / Agent / 引擎配置 / llm_provider / 成员关系描述的是
+// 账号本身，一台机器离开账号不该让它们消失。
 //
-// device_cli_path 是按（运行时类型, 设备）存的 CLI 覆盖，与 agent_backend_cli 同理随设备走。
 // device_pref（设备的标签与顺序位次）不在此列：它是用户对这台设备的账号级偏好，
 // 设备重新配对回来时仍该认得它。
 var deviceScopedKinds = []string{
-	sync_entity.KindProjectLocation, sync_entity.KindAgentBackendCLI, syncwire.KindDeviceCLIPath,
+	sync_entity.KindProjectLocation, syncwire.KindDeviceCLIPath,
 }
 
 // PurgeDeviceSyncObjects 把只属于某台机器的账号级同步对象落墓碑：控制台「解除授权」

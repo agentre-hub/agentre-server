@@ -139,10 +139,8 @@ interface WorkspaceAgent {
   avatar_color?: string;
   /** 图标或预设的持久化 key（`avatar_icon` 原样）；解 key 那一步在共享包里。 */
   avatar_icon?: string;
-  exec_targets?: {
-    backend_sync_id?: string;
-    current?: boolean;
-  }[];
+  /** 成员生效的引擎配置（成员 › 部门链 › 账号默认）；一份都没有时 sync_id 为空串。 */
+  engine?: { sync_id: string; runtime: string };
 }
 
 /** 设备状态里的「还在账号里」。撤销的设备仍会出现在清单上，只是 status 不再是它。 */
@@ -1722,19 +1720,17 @@ export default function SessionDetailView({
   const sessionAgent = agents.find(
     (item) => item.sync_id === identity?.agentSyncId,
   );
-  const backendSyncID = sessionAgent?.exec_targets?.find(
-    (target) => target.current,
-  )?.backend_sync_id;
-  const engineBackend = engineBackends.find(
-    (backend) => backend.sync_id === backendSyncID,
-  );
+  const engineProfileSyncID = sessionAgent?.engine?.sync_id;
+  const engineBackend = engineProfileSyncID
+    ? engineBackends.find((backend) => backend.sync_id === engineProfileSyncID)
+    : undefined;
   /**
    * 起手值的归一化用共享包那一份（与草稿页、与桌面端 usePermissionMode 同一个
    * 实现）：用户这次选的 → 执行端报过的当前档 → 账号侧那一档的预设 → 执行端报的
    * 默认档，且账号侧那一档必须在这台机器报的集合里才算数。
    *
-   * 那道集合校验不是装饰：`engineBackend` 是 Agent **当前执行目标**上的那一行，
-   * 而这条对话跑在它当初派发到的那一档上，两者的后端种类可以不同（claudecode 四档
+   * 那道集合校验不是装饰：`engineBackend` 是 Agent **此刻生效**的那份引擎配置，
+   * 而这条对话跑在它当初钉住的那份上，两者的运行时可以不同（claudecode 四档
    * / codex 两档）。不校验的话，一条 codex 对话会顶着一颗 claudecode 才有的
    * Bypass，而这一档每一轮都随 runtime.run 过线（useSessionSend），执行端
    * ApplyRequested 会拿 ChatPermissionModeInvalid 把这一轮直接顶回来。

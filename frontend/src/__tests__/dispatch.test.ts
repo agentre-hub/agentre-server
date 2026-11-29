@@ -22,6 +22,8 @@ import {
   deriveTitle,
   dispatchNewConversation,
   fetchDispatchPlan,
+  toNewSessionPlanView,
+  type DispatchDevice,
   type DispatchPlan,
 } from "@/lib/dispatch";
 
@@ -48,138 +50,133 @@ const mockedApi = vi.mocked(api);
 const MockRelayClient = vi.mocked(RelayClient);
 const mockedTicket = vi.mocked(ensureRelayTicket);
 
-const availablePlan: DispatchPlan = {
-  agent_sync_id: "agent-1",
-  tiers: [
-    { rank: 1, availability: "no_device", current: false },
+/**
+ * 一份选中某台设备的派发计划（GET /v1/workspace/dispatch-target 的应答形状）。
+ * 选中的那台排在最前；`others` 是没通过的那些，各带原因码。
+ */
+function chosenPlan(input: {
+  fingerprint: string;
+  deviceId: number;
+  name: string;
+  kind: "agentred" | "desktop";
+  runtime: string;
+  cwd: string;
+  engineSyncId?: string;
+  others?: DispatchDevice[];
+}): DispatchPlan {
+  const engineSyncId = input.engineSyncId ?? "eng-1";
+  return {
+    agent_sync_id: "agent-1",
+    found: true,
+    chosen_by: "account_order",
+    engine: { sync_id: engineSyncId, name: "引擎", runtime: input.runtime },
+    devices: [
+      {
+        device_id: input.deviceId,
+        device_fingerprint: input.fingerprint,
+        device_name: input.name,
+        kind: input.kind,
+        eligible: true,
+        chosen: true,
+        reason: reason(""),
+      },
+      ...(input.others ?? []),
+    ],
+    chosen: {
+      device_fingerprint: input.fingerprint,
+      device_id: input.deviceId,
+      device_name: input.name,
+      kind: input.kind,
+      cwd: input.cwd,
+      engine_sync_id: engineSyncId,
+      runtime: input.runtime,
+    },
+    projects: [],
+  };
+}
+
+function reason(code: string) {
+  return {
+    code,
+    last_seen: 0,
+    runtime: "",
+    labels: [],
+    project: "",
+    provider: "",
+    engine: "",
+  };
+}
+
+const availablePlan = chosenPlan({
+  fingerprint: "fp-online",
+  deviceId: 21,
+  name: "公司 Mac mini",
+  kind: "agentred",
+  runtime: "codex",
+  cwd: "/srv/agentre-server",
+  others: [
     {
-      rank: 2,
       device_id: 20,
+      device_fingerprint: "fp-offline",
       device_name: "书房小主机",
-      backend_type: "claudecode",
-      availability: "offline",
-      current: false,
-    },
-    {
-      rank: 3,
-      device_id: 21,
-      device_name: "公司 Mac mini",
-      backend_type: "codex",
       kind: "agentred",
-      availability: "available",
-      current: true,
+      eligible: false,
+      chosen: false,
+      reason: reason("offline"),
     },
   ],
-  chosen: {
-    device_fingerprint: "fp-online",
-    device_id: 21,
-    device_name: "公司 Mac mini",
-    backend_type: "codex",
-    kind: "agentred",
-    cwd: "/srv/agentre-server",
-  },
-  projects: [],
-};
+});
 
-// R17：第一档可用的是桌面端时，派发计划选中它（kind=desktop），发起前界面据此
-// 说明 org/subagent/hook 可用（见 newconv/DraftSession）。逻辑层照常用 runtime.run
-// 把对话建到那台桌面端上，不注入 mcpServers。
-const desktopPlan: DispatchPlan = {
-  ...availablePlan,
-  tiers: [
-    {
-      rank: 1,
-      device_id: 30,
-      device_name: "家里 Mac mini",
-      backend_type: "claudecode",
-      kind: "desktop",
-      availability: "available",
-      current: true,
-    },
-  ],
-  chosen: {
-    device_fingerprint: "fp-desk",
-    device_id: 30,
-    device_name: "家里 Mac mini",
-    backend_sync_id: "be-desk",
-    backend_type: "claudecode",
-    kind: "desktop",
-    cwd: "/Users/wyz/agentre-server",
-  },
-};
+// R17：选中的是桌面端时（kind=desktop），发起前界面据此说明 org/subagent/hook 可用
+// （见 newconv/DraftSession）。逻辑层照常用 runtime.run 把对话建到那台桌面端上，不注入
+// mcpServers。
+const desktopPlan = chosenPlan({
+  fingerprint: "fp-desk",
+  deviceId: 30,
+  name: "家里 Mac mini",
+  kind: "desktop",
+  runtime: "claudecode",
+  cwd: "/Users/wyz/agentre-server",
+  engineSyncId: "eng-desk",
+});
 
-const agentredPiPlan: DispatchPlan = {
-  ...availablePlan,
-  tiers: [
-    {
-      rank: 1,
-      device_id: 40,
-      device_name: "Pi 主机",
-      backend_type: "piagent",
-      kind: "agentred",
-      availability: "available",
-      current: true,
-    },
-  ],
-  chosen: {
-    device_fingerprint: "fp-pi",
-    device_id: 40,
-    device_name: "Pi 主机",
-    backend_type: "piagent",
-    kind: "agentred",
-    cwd: "/srv/pi-project",
-  },
-};
+const agentredPiPlan = chosenPlan({
+  fingerprint: "fp-pi",
+  deviceId: 40,
+  name: "Pi 主机",
+  kind: "agentred",
+  runtime: "piagent",
+  cwd: "/srv/pi-project",
+});
 
-// 云端（agentred）派发只带后端的**非敏感身份**：type 与 backend sync_id。
+// 云端（agentred）派发只带引擎配置的**非敏感身份**：type 与 sync_id。
 //
-// ACP 启动身份（acpCommand / acpArgs）是后端 config 里的一段任意 argv，可能夹带
-// 凭据，因此**绝不**下发浏览器：浏览器只把 sync_id 带在 runtime.run 的 backend 上，
-// 由 daemon 持设备 JWT 拉 /v1/engine/snapshot 后按 sync_id 取整份 config。少了
-// sync_id，acp runtime 会在开轮前直接报「backend has no acpCommand configured」。
-const agentredSyncPlan: DispatchPlan = {
-  ...availablePlan,
-  tiers: [
-    {
-      rank: 1,
-      device_id: 41,
-      device_name: "ACP 主机",
-      backend_type: "acp",
-      kind: "agentred",
-      availability: "available",
-      current: true,
-      backend_sync_id: "be-acp",
-    },
-  ],
-  chosen: {
-    device_fingerprint: "fp-acp",
-    device_id: 41,
-    device_name: "ACP 主机",
-    backend_type: "acp",
-    kind: "agentred",
-    cwd: "/srv/acp-project",
-    backend_sync_id: "be-acp",
-  },
-};
+// ACP 启动身份（acpCommand / acpArgs）是引擎配置 config 里的一段任意 argv，可能夹带
+// 凭据，因此**绝不**下发浏览器：浏览器只把 sync_id 带在 runtime.run 的 engine_profile
+// 与 engine_profile_sync_id 上，由 daemon 从账号引擎快照按它取整份配置。
+const agentredSyncPlan = chosenPlan({
+  fingerprint: "fp-acp",
+  deviceId: 41,
+  name: "ACP 主机",
+  kind: "agentred",
+  runtime: "acp",
+  cwd: "/srv/acp-project",
+  engineSyncId: "eng-acp",
+});
 
 const allUnavailablePlan: DispatchPlan = {
   agent_sync_id: "agent-1",
-  tiers: [
-    { rank: 1, availability: "no_device", current: false },
-    { rank: 2, availability: "unpaired", current: false },
+  found: false,
+  engine: { sync_id: "eng-1", name: "引擎", runtime: "claudecode" },
+  devices: [
     {
-      rank: 3,
       device_id: 20,
+      device_fingerprint: "fp-offline",
       device_name: "书房小主机",
-      availability: "offline",
-      current: false,
-    },
-    {
-      rank: 4,
-      device_id: 21,
-      device_name: "公司 Mac mini",
-      availability: "project_path_missing",
-      current: false,
+      kind: "agentred",
+      eligible: false,
+      chosen: false,
+      reason: reason("offline"),
     },
   ],
   chosen: null,
@@ -313,7 +310,9 @@ describe("dispatchNewConversation（R15 派发 + R16 发起即保存）", () => 
     expect(p.cwd).toBe("/srv/agentre-server");
     expect(p.userText).toBe("讲讲这个项目");
     expect(p.title).toBe("讲讲这个项目");
-    expect(p.backend).toEqual({ type: "codex" });
+    expect(p.backend).toBeUndefined();
+    expect(p.engineProfile).toEqual({ type: "codex", syncId: "eng-1" });
+    expect(p.engineProfileSyncId).toBe("eng-1");
     expect(p.sourceDevice).toBe("fp-web");
     expect(p.sourceDeviceName).toBe("Chrome · macOS");
     // R17：不注入 mcpServers —— org / subagent / hook 用不了。
@@ -355,7 +354,7 @@ describe("dispatchNewConversation（R15 派发 + R16 发起即保存）", () => 
     expect(client.close).not.toHaveBeenCalled();
   });
 
-  it("云端派发只把 type 与 syncId 编进 runtime.run，浏览器数据里没有 ACP 启动身份", async () => {
+  it("云端派发只把引擎配置的 type 与 syncId 编进 runtime.run，浏览器数据里没有 ACP 启动身份", async () => {
     const client = fakeClient();
     MockRelayClient.mockImplementation(function () {
       return client;
@@ -371,40 +370,42 @@ describe("dispatchNewConversation（R15 派发 + R16 发起即保存）", () => 
     expect(method).toBe(rpcMethods.runtimeRun);
     const p = params as Record<string, unknown>;
     // 服务端派发计划里只有 sync_id，浏览器自己拼不出任何启动命令。
-    expect(p.backend).toEqual({ type: "acp", syncId: "be-acp" });
+    expect(p.engineProfile).toEqual({ type: "acp", syncId: "eng-acp" });
+    expect(p.engineProfileSyncId).toBe("eng-acp");
     const choice = agentredSyncPlan.chosen!;
     expect(choice).not.toHaveProperty("acp_command");
     expect(choice).not.toHaveProperty("acp_args");
 
-    // 真正过线的是这份 JS 对象编出来的 protobuf。确认 sync_id 确实落在 AgentBackend
-    // 的 sync_id 上，而不是在编码那一跳被静默丢掉——那会把这条用例变成只测了一个
-    // 没人看的对象。ACP 启动身份必须一个字都没有。
+    // 真正过线的是这份 JS 对象编出来的 protobuf。确认 sync_id 确实落在 EngineProfile
+    // 的 sync_id 与 engine_profile_sync_id 上，而不是在编码那一跳被静默丢掉——那会把
+    // 这条用例变成只测了一个没人看的对象。ACP 启动身份必须一个字都没有。
     const encoded = toBinary(
       rpcMethods.runtimeRun.request,
       create(rpcMethods.runtimeRun.request, p as never),
     );
     const decoded = fromBinary(rpcMethods.runtimeRun.request, encoded);
-    expect(decoded.backend?.syncId).toBe("be-acp");
-    expect(decoded.backend?.type).toBe("acp");
-    // 过线的 backend 只有身份：type + syncId。整份 config 正文一个键都没有过线，
+    expect(decoded.engineProfile?.syncId).toBe("eng-acp");
+    expect(decoded.engineProfile?.type).toBe("acp");
+    expect(decoded.engineProfileSyncId).toBe("eng-acp");
+    // 过线的引擎配置只有身份：type + syncId。整份 config 正文一个键都没有过线，
     // 包括 ACP 启动身份本身。
-    expect(decoded.backend?.name).toBe("");
-    expect(decoded.backend?.cliPath).toBe("");
-    expect(decoded.backend?.modelRoutes).toBe("");
-    expect(decoded.backend?.sandbox).toBe("");
-    expect(decoded.backend?.envJson).toBe("");
-    expect(decoded.backend?.acpCommand).toBe("");
-    expect(decoded.backend?.acpArgs).toEqual([]);
+    expect(decoded.engineProfile?.name).toBe("");
+    expect(decoded.engineProfile?.modelRoutes).toBe("");
+    expect(decoded.engineProfile?.sandbox).toBe("");
+    expect(decoded.engineProfile?.envJson).toBe("");
+    expect(decoded.engineProfile?.acpCommand).toBe("");
+    expect(decoded.engineProfile?.acpArgs).toEqual([]);
+    expect(decoded.cliPath).toBe("");
   });
 
-  it("全部档不可用时直接抛错，不发任何中继帧", async () => {
+  it("没有设备通过时直接抛错，不发任何中继帧", async () => {
     await expect(
       dispatchNewConversation({
         plan: allUnavailablePlan,
         message: "hi",
         sourceClient,
       }),
-    ).rejects.toThrow("no available exec target");
+    ).rejects.toThrow("no available device");
     expect(MockRelayClient).not.toHaveBeenCalled();
     expect(mockedApi).not.toHaveBeenCalled();
   });
@@ -436,7 +437,9 @@ describe("dispatchNewConversation（R15 派发 + R16 发起即保存）", () => 
     expect(p.cwd).toBe("/Users/wyz/agentre-server");
     expect(p.userText).toBe("帮我看看这个项目");
     expect(p.title).toBe("帮我看看这个项目");
-    expect(p.backend).toEqual({ type: "claudecode" });
+    expect(p.backend).toBeUndefined();
+    expect(p.engineProfile).toEqual({ type: "claudecode", syncId: "eng-desk" });
+    expect(p.engineProfileSyncId).toBe("eng-desk");
     expect(p.sourceDevice).toBe("fp-web");
     expect(p.sourceDeviceName).toBe("Chrome · macOS");
     expect(p.mcpServers).toBeUndefined();
@@ -854,109 +857,165 @@ describe("fetchDispatchPlan", () => {
     );
   });
 
-  // 「在哪台机器上跑」挑了一台之后，那一档的锚点（设备指纹）作为手动指定的设备送回去，
-  // 服务端按它重算（cwd 只在选中的那台上）。
-  it("挑了设备时把它作为 device 带进查询串", async () => {
+  // 「在哪台设备上跑」手动挑了一台、模型胶囊为这次换了一份引擎配置：两者都作为查询参数
+  // 送回去，由服务端的共享派发函数重算（cwd 只在选中的那台上）。
+  it("手动设备与换用的引擎配置带进查询串", async () => {
     mockedApi.mockResolvedValue(response);
 
     await fetchDispatchPlan({
       agentSyncId: "agent-1",
       projectSyncId: "proj-1",
-      targetBackendSyncId: "fp-b",
+      device: "fp-b",
+      engineSyncId: "eng-2",
     });
 
     expect(mockedApi).toHaveBeenCalledWith(
-      "/v1/workspace/dispatch-target?agent_sync_id=agent-1&project_sync_id=proj-1&device=fp-b",
+      "/v1/workspace/dispatch-target?agent_sync_id=agent-1&project_sync_id=proj-1&device=fp-b&engine_sync_id=eng-2",
     );
   });
 
-  it("把按设备的计划映射成草稿页芯片的档：一台设备一档，锚点是指纹", async () => {
+  it("应答原样交回，不再映射成执行目标档", async () => {
     mockedApi.mockResolvedValue(response);
 
     const plan = await fetchDispatchPlan({ agentSyncId: "agent-1" });
 
-    expect(plan.agent_sync_id).toBe("agent-1");
-    expect(plan.tiers).toEqual([
-      {
-        rank: 1,
-        backend_sync_id: "fp-a",
-        device_id: 21,
-        device_name: "公司 Mac mini",
-        backend_type: "claudecode",
-        kind: "agentred",
-        availability: "available",
-        current: true,
-      },
-      {
-        rank: 2,
-        backend_sync_id: "fp-b",
-        device_id: 22,
-        device_name: "家里",
-        backend_type: "claudecode",
-        kind: "desktop",
-        availability: "offline",
-        current: false,
-      },
-      {
-        rank: 3,
-        backend_sync_id: "fp-c",
-        device_id: 23,
-        device_name: "书房",
-        backend_type: "claudecode",
-        kind: "agentred",
-        availability: "project_path_missing",
-        current: false,
-      },
-      {
-        rank: 4,
-        backend_sync_id: "fp-d",
-        device_id: 24,
-        device_name: "实验室",
-        backend_type: "claudecode",
-        kind: "agentred",
-        availability: "label_missing",
-        current: false,
-      },
-    ]);
-    expect(plan.projects).toEqual(response.projects);
+    expect(plan).toEqual(response);
   });
 
-  // 发给执行端的引擎身份是引擎配置的同步标识：agentred 的引擎快照里只有引擎配置。
-  it("选中设备带引擎配置同步标识与运行时，派发把它作为 syncId 送给 agentred", async () => {
+  // 发给执行端的是引擎配置的身份：agentred 的引擎快照里只有引擎配置，桌面端按
+  // engine_profile_sync_id 复核这份配置。
+  it("派发把选中那份引擎配置的 sync_id 送给执行端", async () => {
     mockedApi.mockResolvedValue(response);
-
     const plan = await fetchDispatchPlan({ agentSyncId: "agent-1" });
-
-    expect(plan.chosen).toEqual({
-      device_fingerprint: "fp-a",
-      device_id: 21,
-      device_name: "公司 Mac mini",
-      backend_sync_id: "eng-1",
-      backend_type: "claudecode",
-      kind: "agentred",
-      cwd: "/srv/agentre-server",
-    });
 
     const client = fakeClient();
     MockRelayClient.mockImplementation(function () {
       return client;
     } as never);
-    await dispatchNewConversation({
-      plan,
-      message: "hi",
-      sourceClient,
-    });
+    await dispatchNewConversation({ plan, message: "hi", sourceClient });
     const p = client.request.mock.calls[0][1] as Record<string, unknown>;
-    expect(p.backend).toEqual({ type: "claudecode", syncId: "eng-1" });
+    expect(p.engineProfile).toEqual({ type: "claudecode", syncId: "eng-1" });
+    expect(p.engineProfileSyncId).toBe("eng-1");
+  });
+});
+
+/**
+ * 共享包「将在 [设备] 上运行」那一行的视图（NewSessionPlanView）：直接由派发计划翻过去，
+ * 设备顺序、原因码与参数一个不丢，路径只有选中的那台有（R19 的例外只开给它）。
+ */
+describe("toNewSessionPlanView", () => {
+  const plan: DispatchPlan = {
+    agent_sync_id: "agent-1",
+    found: true,
+    chosen_by: "project_default",
+    engine: { sync_id: "eng-1", name: "Claude Code", runtime: "claudecode" },
+    devices: [
+      {
+        device_id: 21,
+        device_fingerprint: "fp-a",
+        device_name: "公司 Mac mini",
+        kind: "agentred",
+        eligible: true,
+        chosen: true,
+        reason: reason(""),
+      },
+      {
+        device_id: 22,
+        device_fingerprint: "fp-b",
+        device_name: "家里",
+        kind: "desktop",
+        eligible: false,
+        chosen: false,
+        reason: { ...reason("offline"), last_seen: 1700000000000 },
+      },
+      {
+        device_id: 23,
+        device_fingerprint: "fp-c",
+        device_name: "实验室",
+        kind: "agentred",
+        eligible: false,
+        chosen: false,
+        reason: { ...reason("label_missing"), labels: ["gpu"] },
+      },
+    ],
+    chosen: {
+      device_fingerprint: "fp-a",
+      device_id: 21,
+      device_name: "公司 Mac mini",
+      kind: "agentred",
+      cwd: "/srv/agentre",
+      engine_sync_id: "eng-1",
+      runtime: "claudecode",
+    },
+    projects: [],
+  };
+
+  it("按派发顺序逐台给出判定，选中那台带项目路径", () => {
+    const view = toNewSessionPlanView(plan, { providerName: "Anthropic" });
+
+    expect(view).toEqual({
+      found: true,
+      chosen: "fp-a",
+      chosenBy: "project_default",
+      engine: { name: "Claude Code", providerName: "Anthropic" },
+      devices: [
+        {
+          fingerprint: "fp-a",
+          name: "公司 Mac mini",
+          kind: "agentred",
+          eligible: true,
+          chosen: true,
+          projectPath: "/srv/agentre",
+        },
+        {
+          fingerprint: "fp-b",
+          name: "家里",
+          kind: "desktop",
+          eligible: false,
+          chosen: false,
+          reason: {
+            code: "offline",
+            lastSeen: 1700000000000,
+            runtime: "",
+            labels: [],
+            project: "",
+            provider: "",
+            engine: "",
+          },
+        },
+        {
+          fingerprint: "fp-c",
+          name: "实验室",
+          kind: "agentred",
+          eligible: false,
+          chosen: false,
+          reason: {
+            code: "label_missing",
+            lastSeen: 0,
+            runtime: "",
+            labels: ["gpu"],
+            project: "",
+            provider: "",
+            engine: "",
+          },
+        },
+      ],
+    });
   });
 
-  it("没有设备通过：chosen 为 null，档逐台留着", async () => {
-    mockedApi.mockResolvedValue({ ...response, found: false, chosen: null });
+  it("没有设备通过：found 为假，chosen 为空串，原因逐台留着", () => {
+    const view = toNewSessionPlanView({ ...plan, found: false, chosen: null });
 
-    const plan = await fetchDispatchPlan({ agentSyncId: "agent-1" });
-
-    expect(plan.chosen).toBeNull();
-    expect(plan.tiers).toHaveLength(4);
+    expect(view.found).toBe(false);
+    expect(view.chosen).toBe("");
+    expect(view.chosenBy).toBe("");
+    expect(view.engine.providerName).toBeUndefined();
+    expect(view.devices.map((d) => d.projectPath)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(view.devices).toHaveLength(3);
   });
 });
 

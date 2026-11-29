@@ -64,7 +64,6 @@ var zhCN = map[int]string{
 	OrgKindNotWritable:            "该类型不支持在网页上创建或修改",
 	OrgObjectNotFound:             "对象不存在",
 	OrgObjectDeleted:              "该对象已被删除",
-	OrgBackendNotFound:            "引用的 Agent 后端不存在",
 	OrgSystemAgentImmutable:       "内置 Agent 不能删除，也不能修改归属",
 	OrgProjectParentCycle:         "父项目不能是这个项目自己或它的子项目",
 	OrgProjectMemberExists:        "该 Agent 已经是这个项目的成员",
@@ -78,7 +77,6 @@ var zhCN = map[int]string{
 	PortForwardLinksUnavailable: "这个部署此刻提供不了端口转发",
 
 	EngineProviderNotFound:      "供应商不存在",
-	EngineBackendNotFound:       "Agent 后端不存在",
 	EngineBuiltinForbidden:      "浏览器不能创建内置后端",
 	EngineBackendDeviceNotFound: "所选设备已不在账号内",
 

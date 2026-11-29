@@ -155,9 +155,9 @@ export function createBrowserSessionImportPorts(
       id: a.sync_id,
       name: a.name,
       color: a.avatar_color,
-      // Agent 的后端取「当前生效的那一档」——包按候选后端过滤，与另一个后端的
-      // 候选配不上的 agent 不会列出来。一档都没有的 agent 后端留空。
-      backend: agentBackend(a),
+      // Agent 的后端取生效引擎配置的运行时——包按候选后端过滤，与另一个后端的
+      // 候选配不上的 agent 不会列出来。一份配置都解析不到的 agent 后端留空。
+      backend: a.engine?.runtime ?? "",
     })),
 
     listCandidates: async (req): Promise<ImportCandidatesResult> => {
@@ -269,12 +269,4 @@ export function createBrowserSessionImportPorts(
 
     openSession: (sessionId) => deps.openSession(lastDeviceId, sessionId),
   };
-}
-
-/** 取一个 Agent 当前生效那一档的后端类型；一档都没有时留空。 */
-function agentBackend(agent: NewConvAgent): string {
-  const targets = agent.exec_targets ?? [];
-  const current = targets.find((t) => t.current && t.backend_type);
-  if (current?.backend_type) return current.backend_type;
-  return targets.find((t) => t.backend_type)?.backend_type ?? "";
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/agentre-hub/agentre/pkg/syncwire"
 
 	"github.com/agentre-hub/agentre-server/internal/api"
+	apiengine "github.com/agentre-hub/agentre-server/internal/api/engine"
 	"github.com/agentre-hub/agentre-server/internal/bootstrap"
 	"github.com/agentre-hub/agentre-server/internal/middleware/bearertest"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
@@ -35,7 +36,6 @@ import (
 
 type stubEngineSvc struct {
 	providerIn engine_svc.ProviderWriteInput
-	backendIn  engine_svc.BackendWriteInput
 }
 
 func (s *stubEngineSvc) ListProviders(context.Context, int64) ([]engine_svc.ProviderView, error) {
@@ -43,7 +43,7 @@ func (s *stubEngineSvc) ListProviders(context.Context, int64) ([]engine_svc.Prov
 }
 func (s *stubEngineSvc) CreateProvider(_ context.Context, in engine_svc.ProviderWriteInput) (*engine_svc.ProviderView, error) {
 	s.providerIn = in
-	return &engine_svc.ProviderView{ProviderKey: "anthropic-main", Name: "Anthropic", MaskedTail: "cret", Models: []engine_svc.Model{}}, nil
+	return &engine_svc.ProviderView{ProviderKey: "anthropic-main", Name: "Anthropic", MaskedTail: "cret", Models: []engine_svc.Model{}, Reach: in.Reach}, nil
 }
 func (s *stubEngineSvc) UpdateProvider(context.Context, engine_svc.ProviderWriteInput) (*engine_svc.ProviderView, error) {
 	return nil, nil
@@ -57,28 +57,6 @@ func (s *stubEngineSvc) UpdateProviderModel(context.Context, engine_svc.ModelWri
 }
 func (s *stubEngineSvc) DeleteProviderModel(context.Context, int64, string, string) (*engine_svc.ProviderView, error) {
 	return &engine_svc.ProviderView{Models: []engine_svc.Model{}}, nil
-}
-func (s *stubEngineSvc) ListBackends(context.Context, int64) ([]engine_svc.BackendView, error) {
-	return []engine_svc.BackendView{}, nil
-}
-func (s *stubEngineSvc) CreateBackend(_ context.Context, in engine_svc.BackendWriteInput) (*engine_svc.BackendView, error) {
-	s.backendIn = in
-	view := engine_svc.BackendView{SyncID: "backend-1"}
-	if in.DeviceFingerprint != nil {
-		view.DeviceFingerprint = *in.DeviceFingerprint
-	}
-	if in.EnvJSON != nil {
-		view.EnvJSON = *in.EnvJSON
-	}
-	view.Config = in.Config
-	return &view, nil
-}
-func (s *stubEngineSvc) UpdateBackend(context.Context, engine_svc.BackendWriteInput) (*engine_svc.BackendView, error) {
-	return nil, nil
-}
-func (s *stubEngineSvc) DeleteBackend(context.Context, int64, string) error { return nil }
-func (s *stubEngineSvc) ListCLIOverlays(context.Context, int64) ([]engine_svc.CLIOverlayView, error) {
-	return []engine_svc.CLIOverlayView{}, nil
 }
 func (s *stubEngineSvc) Snapshot(_ context.Context, _ int64, fingerprint string) (*syncwire.EngineSnapshot, error) {
 	if fingerprint != "fp-1" {
@@ -145,23 +123,22 @@ func TestBrowserProviderCreate_DoesNotReturnAPIKey(t *testing.T) {
 	assert.Equal(t, int64(7), stub.providerIn.UserID)
 }
 
-// device_fingerprint 是新契约字段：请求体里的它必须原样落进
-// engine_svc.BackendWriteInput.DeviceFingerprint，
-// 且响应体把服务层回填的运行设备如实带回浏览器。
-func TestBrowserBackendCreate_CarriesDeviceFingerprintThroughToServiceAndResponse(t *testing.T) {
+// 「谁能连到」原样进服务层、原样回给浏览器（缺席 = 不改，见 engine_svc.ProviderWriteInput）。
+func TestBrowserProviderCreate_PassesReachThroughBothWays(t *testing.T) {
 	stub := &stubEngineSvc{}
 	server := newEngineServer(t, stub)
 	sid, sess, err := auth_svc.Default().StartSession(context.Background(), 7)
 	require.NoError(t, err)
-	resp := postEngine(t, server.URL+"/v1/engine/backends", sid, sess.CSRFToken, `{"name":"Claude Code","type":"claude","device_fingerprint":"sha256:aaaa"}`)
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	require.NotNil(t, stub.backendIn.DeviceFingerprint)
-	assert.Equal(t, "sha256:aaaa", *stub.backendIn.DeviceFingerprint)
+	resp := postEngine(t, server.URL+"/v1/engine/providers", sid, sess.CSRFToken,
+		`{"name":"Anthropic","type":"anthropic","api_key":"sk-secret","reach":{"mode":"devices","devices":["fp-1"]}}`)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
 	var envelope struct {
-		Data json.RawMessage `json:"data"`
+		Data apiengine.Provider `json:"data"`
 	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&envelope))
-	assert.Contains(t, string(envelope.Data), `"device_fingerprint":"sha256:aaaa"`)
+	want := &syncwire.LLMProviderReach{Mode: "devices", Devices: []string{"fp-1"}}
+	assert.Equal(t, want, stub.providerIn.Reach)
+	assert.Equal(t, want, envelope.Data.Reach)
 }
 
 // 引擎快照的响应体就是共享契约 syncwire.EngineSnapshot（经 cago 信封）：agentred 与桌面端
@@ -228,69 +205,4 @@ func TestDeviceSnapshot_RevokedDeviceIsRejected(t *testing.T) {
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	assert.NotContains(t, string(body), "ep-acp", "撤销的设备拿不到引擎配置")
-}
-
-// env 表整表往返：请求体里的 env_json 原样落进 BackendWriteInput.EnvJSON，
-// 服务层回的那张表也如实带回浏览器——控制台的编辑器全靠这一条往返才编辑得动。
-func TestBrowserBackendCreate_CarriesTheEnvTableBothWays(t *testing.T) {
-	stub := &stubEngineSvc{}
-	server := newEngineServer(t, stub)
-	sid, sess, err := auth_svc.Default().StartSession(context.Background(), 7)
-	require.NoError(t, err)
-
-	resp := postEngine(t, server.URL+"/v1/engine/backends", sid, sess.CSRFToken,
-		`{"name":"CC","type":"claudecode","device_fingerprint":"sha256:aaaa","env_json":"{\"HTTPS_PROXY\":\"http://127.0.0.1:7890\"}"}`)
-
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	require.NotNil(t, stub.backendIn.EnvJSON)
-	assert.JSONEq(t, `{"HTTPS_PROXY":"http://127.0.0.1:7890"}`, *stub.backendIn.EnvJSON)
-	var envelope struct {
-		Data struct {
-			EnvJSON string `json:"env_json"`
-		} `json:"data"`
-	}
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&envelope))
-	assert.JSONEq(t, `{"HTTPS_PROXY":"http://127.0.0.1:7890"}`, envelope.Data.EnvJSON)
-}
-
-// config 对象往返：请求体里的 config 原文落进 BackendWriteInput.Config，响应以对象给出；
-// 九个平铺字段不再出现在浏览器视图里。
-func TestBrowserBackendCreate_CarriesTheConfigObjectBothWays(t *testing.T) {
-	stub := &stubEngineSvc{}
-	server := newEngineServer(t, stub)
-	sid, sess, err := auth_svc.Default().StartSession(context.Background(), 7)
-	require.NoError(t, err)
-
-	resp := postEngine(t, server.URL+"/v1/engine/backends", sid, sess.CSRFToken,
-		`{"name":"CC","type":"claudecode","device_fingerprint":"sha256:aaaa","config":{"defaultPermissionMode":"acceptEdits","futureKey":1}}`)
-
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	assert.JSONEq(t, `{"defaultPermissionMode":"acceptEdits","futureKey":1}`, string(stub.backendIn.Config))
-	var envelope struct {
-		Data map[string]json.RawMessage `json:"data"`
-	}
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&envelope))
-	assert.JSONEq(t, `{"defaultPermissionMode":"acceptEdits","futureKey":1}`, string(envelope.Data["config"]))
-	for _, flat := range []string{"model_routes", "sandbox", "approval", "default_permission_mode", "default_model",
-		"openclaw_gateway_url", "openclaw_agent_id", "openclaw_default_model", "openclaw_session_mode"} {
-		assert.NotContains(t, envelope.Data, flat)
-	}
-}
-
-// 缺省 config 到服务层是空（不改）；显式 null 与非对象则原样交给服务层判拒，
-// 不在绑定时被悄悄当成「缺省」。
-func TestBrowserBackendCreate_DistinguishesAbsentConfigFromNull(t *testing.T) {
-	stub := &stubEngineSvc{}
-	server := newEngineServer(t, stub)
-	sid, sess, err := auth_svc.Default().StartSession(context.Background(), 7)
-	require.NoError(t, err)
-
-	postEngine(t, server.URL+"/v1/engine/backends", sid, sess.CSRFToken, `{"name":"CC","type":"claudecode","device_fingerprint":"sha256:aaaa"}`)
-	assert.Empty(t, stub.backendIn.Config)
-
-	postEngine(t, server.URL+"/v1/engine/backends", sid, sess.CSRFToken, `{"name":"CC","type":"claudecode","device_fingerprint":"sha256:aaaa","config":null}`)
-	assert.Equal(t, "null", string(stub.backendIn.Config))
-
-	postEngine(t, server.URL+"/v1/engine/backends", sid, sess.CSRFToken, `{"name":"CC","type":"claudecode","device_fingerprint":"sha256:aaaa","config":"x"}`)
-	assert.Equal(t, `"x"`, string(stub.backendIn.Config))
 }

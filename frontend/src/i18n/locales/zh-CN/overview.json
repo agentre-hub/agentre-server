@@ -1,10 +1,8 @@
 {
-  "currentTarget": "当前落到 {{device}}",
-  "noAvailableTarget": "没有可用的执行目标",
-  "thisDevice": "本机",
-  "noDevice": "未指定设备",
-  "offline": "离线",
-  "unpaired": "未配对",
+  "runsWithEngine": "用「{{engine}}」",
+  "noEngine": "还没有引擎配置",
+  "noRunnableDevice": "现在没有能跑的设备",
+  "noAvailableTarget": "现在没有能跑的设备",
   "stats": {
     "pageTitle": "活跃统计",
     "range": {

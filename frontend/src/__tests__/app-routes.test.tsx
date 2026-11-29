@@ -55,7 +55,7 @@ function mockSignedIn() {
     if (path === "/v1/passkeys") return { passkeys: [] };
     if (path === "/v1/auth/sessions") return { sessions: [] };
     if (path === "/v1/engine/providers") return { providers: [] };
-    if (path === "/v1/engine/backends") return { backends: [] };
+    if (path === "/v1/engine/profiles") return { profiles: [] };
     if (path === "/v1/devices") return { devices: [] };
     throw new Error(`unexpected api call: ${path}`);
   });
@@ -206,7 +206,7 @@ describe("App shell wiring", () => {
         await screen.findByRole("heading", { level: 1, name: "Settings" }),
       ).toBeTruthy();
       expect(screen.getByRole("tab", { name: "LLM providers" })).toBeTruthy();
-      expect(screen.getByRole("tab", { name: "Agent backends" })).toBeTruthy();
+      expect(screen.getByRole("tab", { name: "Engine profiles" })).toBeTruthy();
     });
 
     it("adds the account-hosted key sync notice to the public privacy placeholder", async () => {

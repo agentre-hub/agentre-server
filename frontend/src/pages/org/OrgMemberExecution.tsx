@@ -1,0 +1,223 @@
+/**
+ * 成员详情「执行」栏的控制台宿主（规格 2026-11-25「成员详情『执行』栏」）：自上而下 引擎 /
+ * 技能 / 在哪跑 / 现在能跑在，四块呈现件都在共享包。这里只管取数与写：
+ *
+ *   · 引擎卡的选项来自 /v1/engine/profiles；「跟随」会落到哪份按部门链 › 账号默认算
+ *     （engine.ts）。
+ *   · 在哪跑的候选（标签、设备）来自账号设备顺序 /v1/engine/device-prefs——只有桌面端与
+ *     agentred，与派发的设备来源同一集合。
+ *   · 现在能跑在 = 派发计划（/v1/workspace/dispatch-target，不带项目）的逐台判定，服务端
+ *     跑的是共享派发函数，成员的约束已经算进去。
+ *   · 技能目录从第一台能跑它的设备问（派发顺序），见 OrgMemberSkills。
+ *
+ * 每一块改动立刻经 onSaveEngine 写回成员的 engine 子键（服务端只覆盖提到的子键），写完
+ * 页面重拉组织面，这一栏随 refreshKey 重读判定。控制台没有「这台电脑」：设备行点开的是
+ * 设备页（/devices?device=），「调整顺序」去设备页。
+ */
+import * as React from "react";
+import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router-dom";
+
+import {
+  OrgEngineField,
+  OrgExecConstraintField,
+  OrgMemberAvailability,
+  type OrgAvailabilityState,
+  type OrgEngineProfileOption,
+  type OrgExecConstraint,
+} from "@agentre-hub/agentre-ui";
+
+import { useAliveEffect } from "@/hooks/use-alive-effect";
+import { api } from "@/lib/api";
+import { devicePagePath } from "@/lib/deviceFocus";
+import { fetchDevicePrefs, type DevicePref } from "@/lib/devicePrefs";
+import type { DispatchTargetResponse } from "@/lib/dispatch";
+import type { EngineProvider } from "@/lib/engineCatalog";
+
+import {
+  buildEngineOptions,
+  memberAvailabilityView,
+  memberConstraintOf,
+  memberFollow,
+  memberInheritedSyncId,
+  type OrgEngineProfileItem,
+} from "./engine";
+import { engineProfileCreatePath } from "@/lib/engineProfileCreate";
+import { OrgMemberSkills } from "./OrgMemberSkills";
+import type {
+  AgentEngineFields,
+  OrgAgentItem,
+  OrgDepartmentItem,
+} from "./types";
+
+export interface OrgMemberExecutionProps {
+  agent: OrgAgentItem;
+  departmentBySync: ReadonlyMap<string, OrgDepartmentItem>;
+  engineProfiles: readonly OrgEngineProfileItem[];
+  providers: readonly EngineProvider[];
+  onSaveEngine: (fields: AgentEngineFields) => void;
+}
+
+interface MemberPlan {
+  /** 第一台能跑它的设备（技能目录从它问）；没有为空串。 */
+  sourceFingerprint: string;
+  sourceName: string;
+  runtime: string;
+}
+
+export function OrgMemberExecution({
+  agent,
+  departmentBySync,
+  engineProfiles,
+  providers,
+  onSaveEngine,
+}: OrgMemberExecutionProps) {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+
+  const engine = React.useMemo(
+    () => buildEngineOptions(engineProfiles, providers),
+    [engineProfiles, providers],
+  );
+  const effective = agent.effective_engine;
+  const optionOf = (syncId: string): OrgEngineProfileOption | null => {
+    const id = engine.idOf(syncId);
+    return id > 0 ? (engine.options[id - 1] ?? null) : null;
+  };
+  const value = engine.idOf(agent.engine?.engine_profile_sync_id);
+  // 清单还没到（或读失败）时，跟随那一项按服务端算好的生效配置画名字与运行时。
+  const inherited =
+    optionOf(memberInheritedSyncId(agent, departmentBySync, engineProfiles)) ??
+    (agent.engine_follows && effective?.sync_id
+      ? { id: 0, name: effective.name, runtime: effective.runtime }
+      : null);
+  const effectiveOption = effective?.sync_id
+    ? optionOf(effective.sync_id)
+    : null;
+
+  // 派发判定随「谁、用哪份、约束」变：组织面重拉后这几样任一变了就重读。
+  const refreshKey = [
+    agent.sync_id,
+    effective?.sync_id ?? "",
+    JSON.stringify(agent.engine?.exec_constraint ?? null),
+  ].join("|");
+  const [attempt, setAttempt] = React.useState(0);
+  const [availability, setAvailability] = React.useState<{
+    key: string;
+    state: OrgAvailabilityState;
+    plan: MemberPlan | null;
+  } | null>(null);
+  const answerKey = `${refreshKey}#${attempt}`;
+  useAliveEffect(
+    (alive) => {
+      const qs = new URLSearchParams({ agent_sync_id: agent.sync_id });
+      void api<DispatchTargetResponse>(
+        `/v1/workspace/dispatch-target?${qs.toString()}`,
+      )
+        .then((res) => {
+          if (!alive()) return;
+          const source = (res.devices ?? []).find((d) => d.eligible);
+          setAvailability({
+            key: answerKey,
+            state: {
+              kind: "ready",
+              devices: memberAvailabilityView(res.devices ?? []),
+            },
+            plan: {
+              sourceFingerprint: source?.device_fingerprint ?? "",
+              sourceName: source?.device_name ?? "",
+              runtime: res.engine?.runtime ?? "",
+            },
+          });
+        })
+        .catch(() => {
+          if (alive()) {
+            setAvailability({
+              key: answerKey,
+              state: { kind: "failed" },
+              plan: null,
+            });
+          }
+        });
+    },
+    [agent.sync_id, answerKey],
+  );
+  const settled = availability?.key === answerKey ? availability : null;
+  const availabilityState: OrgAvailabilityState = settled?.state ?? {
+    kind: "loading",
+  };
+
+  const [devices, setDevices] = React.useState<DevicePref[]>([]);
+  useAliveEffect((alive) => {
+    void fetchDevicePrefs()
+      .then((list) => {
+        if (alive()) setDevices(list);
+      })
+      // 设备清单只给约束提供候选；读不到就是没有候选。
+      .catch(() => {});
+  }, []);
+  const labelCandidates = React.useMemo(() => {
+    const seen = new Set<string>();
+    for (const d of devices) for (const l of d.labels ?? []) seen.add(l);
+    return [...seen];
+  }, [devices]);
+
+  const constraint = memberConstraintOf(agent);
+  const runtime = effective?.runtime ?? "";
+
+  const setConstraint = (next: OrgExecConstraint) =>
+    onSaveEngine({
+      exec_constraint: {
+        mode: next.mode,
+        labels: next.mode === "labels" ? next.labels : [],
+        devices: next.mode === "devices" ? next.devices : [],
+      },
+    });
+
+  return (
+    <section
+      aria-label={t("org.detail.columns.execution")}
+      data-slot="org-detail-col-execution"
+      className="flex min-w-0 flex-col gap-5"
+    >
+      <h3 className="font-mono text-2xs font-semibold uppercase tracking-wide text-muted-foreground">
+        {t("org.detail.columns.execution")}
+      </h3>
+      <OrgEngineField
+        scope="member"
+        value={value}
+        profiles={engine.options}
+        inherited={inherited}
+        follow={memberFollow(agent, departmentBySync)}
+        onChange={(id) =>
+          onSaveEngine({ engine_profile_sync_id: engine.syncOf(id) })
+        }
+        onCreateProfile={() => navigate(engineProfileCreatePath())}
+      />
+      <OrgMemberSkills
+        agent={agent}
+        runtime={runtime}
+        sourceFingerprint={settled?.plan?.sourceFingerprint ?? ""}
+        sourceName={settled?.plan?.sourceName ?? ""}
+        planSettled={settled !== null}
+        onSaveEngine={onSaveEngine}
+      />
+      <OrgExecConstraintField
+        value={constraint}
+        labelCandidates={labelCandidates}
+        devices={devices.map((d) => ({
+          fingerprint: d.fingerprint,
+          name: d.name,
+        }))}
+        onChange={setConstraint}
+      />
+      <OrgMemberAvailability
+        state={availabilityState}
+        providerName={effectiveOption?.providerName}
+        onOpenDevice={(fingerprint) => navigate(devicePagePath(fingerprint))}
+        onReorder={() => navigate("/devices")}
+        onRetry={() => setAttempt((n) => n + 1)}
+      />
+    </section>
+  );
+}

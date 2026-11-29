@@ -88,6 +88,35 @@ func (e *Engine) SetDeviceCLIPath(c *gin.Context, req *api.SetDeviceCLIPathReque
 	return &api.DeviceCLIPath{Runtime: item.Runtime, Fingerprint: item.Fingerprint, CLIPath: item.CLIPath}, nil
 }
 
+func (e *Engine) ListDevicePrefs(c *gin.Context, _ *api.ListDevicePrefsRequest) (*api.DevicePrefsResponse, error) {
+	return devicePrefsOrErr(engine_svc.Profiles().ListDevicePrefs(c.Request.Context(), ginctx.UserID(c)))
+}
+
+func (e *Engine) ReorderDevices(c *gin.Context, req *api.ReorderDevicesRequest) (*api.DevicePrefsResponse, error) {
+	return devicePrefsOrErr(engine_svc.Profiles().ReorderDevices(c.Request.Context(), ginctx.UserID(c), req.Fingerprints))
+}
+
+func (e *Engine) SetDeviceLabels(c *gin.Context, req *api.SetDeviceLabelsRequest) (*api.DevicePrefsResponse, error) {
+	return devicePrefsOrErr(engine_svc.Profiles().SetDeviceLabels(c.Request.Context(), ginctx.UserID(c), req.Fingerprint, req.Labels))
+}
+
+func devicePrefsOrErr(items []engine_svc.DevicePrefView, err error) (*api.DevicePrefsResponse, error) {
+	if err != nil {
+		return nil, err
+	}
+	out := &api.DevicePrefsResponse{Devices: make([]api.DevicePref, 0, len(items))}
+	for _, d := range items {
+		labels := d.Labels
+		if labels == nil {
+			labels = []string{}
+		}
+		out.Devices = append(out.Devices, api.DevicePref{
+			DeviceID: d.DeviceID, Fingerprint: d.Fingerprint, Name: d.Name, Kind: d.Kind, Labels: labels,
+		})
+	}
+	return out, nil
+}
+
 func engineProfileOrErr(item *engine_svc.EngineProfileView, err error) (*api.EngineProfile, error) {
 	if err != nil {
 		return nil, err

@@ -46,7 +46,9 @@ const chart: OrgChartResponse = {
         // 活下来，不能被丢或挪位。
         { key: "desktop-secret", enabled: true, note: "desktop-only" },
       ]),
-      exec_targets: [],
+      engine: null,
+      effective_engine: { sync_id: "", name: "", runtime: "" },
+      engine_follows: true,
     },
   ],
 };
@@ -55,7 +57,6 @@ function mockOrgApi() {
   mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
     if (path === "/v1/workspace/org" && (!init || init.method === undefined))
       return chart;
-    if (path === "/v1/workspace/org/backends") return { backends: [] };
     if (path === "/v1/workspace/org/agents/update" && init?.method === "POST")
       return { sync_id: "agent-alice", version: 2 };
     throw new Error(`unexpected request: ${path}`);

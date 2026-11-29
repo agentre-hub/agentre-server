@@ -41,38 +41,6 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
 )
 
-// 执行目标的可用性分类，供两屏共用同一套文案键。
-const (
-	// AvailabilityAvailable 这一档所在的机器已配对且在线，是可以被派活的一档。
-	AvailabilityAvailable = "available"
-	// AvailabilityOffline 机器已配对但当前不在线。
-	AvailabilityOffline = "offline"
-	// AvailabilityUnpaired 这一档指向的指纹在账号下找不到对应的设备
-	// （引用了一个尚未配对/已被撤销的 agentred，或它引用的 backend 行已消失）。
-	AvailabilityUnpaired = "unpaired"
-	// AvailabilityNoDevice 这一档指向的后端行没有写运行设备（agentred_fingerprint
-	// 为空）。空指纹**不是**「本机」相对引用（规格 2026-08-21「同步与身份」推翻了
-	// 那条读法）：它只可能是决策 14 的存量，如实标成「未指定设备」，派发跳过它并
-	// 把这个理由如实写在这一档上——不猜一台机器补上。
-	AvailabilityNoDevice = "no_device"
-)
-
-// ExecTargetView 是总览页 Agent 卡片里一条执行目标链上的一档。
-type ExecTargetView struct {
-	Rank int
-	// BackendSyncID 是这一档跨机稳定且逐档唯一的标识，浏览器靠它表达排列：
-	// Rank 是位置性的（重排后就变了），DeviceID 也不唯一（一台机器可挂多个 backend）。
-	BackendSyncID     string
-	DeviceUnspecified bool
-	DeviceID          int64
-	DeviceName        string
-	BackendType       string
-	Availability      string
-	// Current 标记「按顺序取第一个可用的」会落到哪一档（没写运行设备的档不参与
-	// 这个挑选：它没指到任何一台机器）。至多一档为 true。
-	Current bool
-}
-
 // AgentView 是总览页「Agent」卡片的一行。
 type AgentView struct {
 	SyncID         string
@@ -84,13 +52,17 @@ type AgentView struct {
 	// 按 sync_id 稳定排序。继承（子项目看得见父项目的成员）不在这一层算：项目树
 	// 整份都发给浏览器了（ProjectNodeView 带 ParentSyncID），在服务端再算一遍等于
 	// 把同一条规则实现两次，两处一旦分叉就没人说得清哪个对。
-	ProjectSyncIDs     []string
-	ExecTargets        []ExecTargetView
-	HasAvailableTarget bool
+	ProjectSyncIDs []string
+	// Engine 是成员生效的引擎配置（成员 › 部门链 › 账号默认）；账号里一份都没有时为零值。
+	Engine DispatchEngineView
+	// EngineFollows 为真 = 成员自己没引用（或引用的配置已删），跟随上一级。
+	EngineFollows bool
+	// Runnable 是派发规则（不带项目）判下来有没有一台设备能跑它。
+	Runnable bool
 }
 
-// RunnableAgentView 是 agentred 展开的「能跑的 Agent」一项：这台机器在该 Agent
-// 的执行目标链里排第几档。
+// RunnableAgentView 是 agentred 展开的「能跑的 Agent」一项：派发规则（不带项目）判这台机器
+// 能跑它；Rank 是这台机器在该成员能跑的设备里的位次（1 = 默认会落到它）。
 type RunnableAgentView struct {
 	SyncID string
 	Name   string
@@ -129,6 +101,8 @@ type ProjectNodeView struct {
 	// 两类设备都算数）。
 	// **路径正文一步都不往外带**：这里回的只是一个布尔。
 	Configured bool
+	// DefaultDeviceFingerprint 是项目的默认设备（规格 2026-11-25「项目」）；空 = 没设。
+	DefaultDeviceFingerprint string
 }
 
 // ---------- 组织面的读侧（规格 2026-08-18「server 端的组织管理面」）----------
@@ -151,6 +125,8 @@ type OrgDepartmentView struct {
 	// LeadAgentSyncID 是组头上标的负责人，为空即这个部门还没有负责人。
 	LeadAgentSyncID string
 	SortOrder       int
+	// DefaultEngineProfileSyncID 是部门的成员默认引擎，空串 = 跟随上级（顶层跟随账号默认）。
+	DefaultEngineProfileSyncID string
 }
 
 // OrgAgentView 是索引的一行，同时是详情要编辑的那一份字段集合（规格「详情」：
@@ -170,66 +146,18 @@ type OrgAgentView struct {
 	ParentAgentSyncID string
 	SortOrder         int
 	// PromptJSON / ToolsJSON 是详情「行为」栏的两份 JSON 字符串，原样搬运。
-	PromptJSON  string
-	ToolsJSON   string
-	ExecTargets []OrgExecTargetView
+	PromptJSON string
+	ToolsJSON  string
+	// Engine 是成员自己的执行设置（引擎配置引用、「在哪跑」约束、技能授权），原样搬运；
+	// 载荷里没有这个键（旧版本推上来的）时为 nil。
+	Engine *syncwire.AgentEnginePayload
+	// EffectiveEngine 是生效的引擎配置（成员 › 部门链 › 账号默认），EngineFollows 为真 =
+	// 跟随上一级。
+	EffectiveEngine DispatchEngineView
+	EngineFollows   bool
 }
 
-// OrgExecTargetView 是详情「执行」栏的一档（一档一行，技能折在行内）。
-type OrgExecTargetView struct {
-	// SyncID 是这一档自己的同步标识：改技能授权、删掉这一档都按它定位。
-	SyncID string
-	Rank   int
-	// BackendSyncID 是这一档引用的后端，配一档时挑的就是它。
-	BackendSyncID string
-	BackendName   string
-	BackendType   string
-	// DeviceID / DeviceName 是这个后端所在的机器；未配对与未指定设备时为空。
-	DeviceID   int64
-	DeviceName string
-	// DeviceFingerprint 是这一档所在那台机器的 agentred 指纹（sync_objects 的
-	// agentred_fingerprint 列，见 sync_entity.SyncObject）。浏览器的中继是点对点
-	// 的——`/v1/relay/client?daemon_fingerprint=…` 认的是指纹而不是 device_id——
-	// 少了它就拨不到这一档的机器，也就问不出那个后端上装了哪些技能包。
-	//
-	// 没写运行设备的档与「后端已不在」的档留空：前者本来就没指到任何一台机器，后者
-	// 根本不知道是哪台机器；两种都不编一个。离线**不**留空——离线只是此刻拨不通，
-	// 指纹仍是那台机器的身份。
-	//
-	// 这不是一处新开的暴露面：同一个值已经随 `GET /v1/devices`
-	// （device.ListDevicesItem.Fingerprint）与派发计划
-	// （workspace.DispatchChoiceItem.DeviceFingerprint）下行给同一个浏览器会话了。
-	DeviceFingerprint string
-	DeviceUnspecified bool
-	// Availability 与总览页同一套取值：不可用的档留在列表里并给出原因，不隐藏。
-	Availability string
-	// Current 标记「按顺序取第一个可用的」会落到哪一档，至多一档为 true。
-	Current bool
-	// SkillsJSON 是这一档的技能授权（R15e），原样搬运。
-	SkillsJSON string
-}
-
-// OrgBackendView 是「配一档执行目标时能挑哪个后端」清单里的一项。
-//
-// **这是本轮 R19 最吃紧的一处**：它是专门用来呈现后端的视图，而后端的同步载荷里
-// 就摆着 cli_path 与 env_json。浏览器要能挑，却不该知道那台机器上的可执行文件在哪、
-// 更不该知道用户往里塞了什么环境变量——因此这个类型只有「指向」与「在哪台机器上、
-// 此刻能不能用」，没有任何一个字段能装下那两个键。
-type OrgBackendView struct {
-	SyncID      string
-	Name        string
-	BackendType string
-	DeviceID    int64
-	DeviceName  string
-	// DeviceUnspecified 为真即这个后端行没写运行设备（agentred 指纹为空，决策 14 的
-	// 存量）：如实标出而不是从清单里抹掉，也不猜一台机器补上。判定就是
-	// `row.AgentredFingerprint == ""`，与 AvailabilityNoDevice 出自同一处。
-	DeviceUnspecified bool
-	Availability      string
-}
-
-// OrgChartView 是组织面一次读到的全部材料：部门（含空部门）与 Agent（含每档执行
-// 目标）。索引与详情画的是同一份数据，因此一次取回，不必为选中哪一行再问一次。
+// OrgChartView 是组织面一次读到的全部材料：部门（含空部门）与 Agent（含执行设置）。索引与详情画的是同一份数据，因此一次取回，不必为选中哪一行再问一次。
 type OrgChartView struct {
 	Departments []OrgDepartmentView
 	Agents      []OrgAgentView
@@ -330,13 +258,15 @@ type WebDispatchPlanInput struct {
 
 type WorkspaceSvc interface {
 	// ListAccountAgents 是总览页「我有哪些 Agent」的唯一数据源：账号下每个 Agent
-	// 一行，逐档给出有序执行目标链与当前生效的那一档。顺序就是同步组里的
-	// sort_order —— 浏览器排的也是它，没有「这个浏览器自己那一份」（决策 14）。
+	// 一行，带生效的引擎配置与派发规则（不带项目）判下来能不能跑。
 	ListAccountAgents(ctx context.Context, userID int64) ([]AgentView, error)
 	// WebDispatchPlan 是派发计划：给定成员与项目（可空），用共享派发函数（dispatch.Evaluate）
 	// 按成员生效的引擎配置、「在哪跑」约束、账号设备顺序与标签、设备情况与在线态判每台
 	// 设备，返回逐台原因与选中的那台。全部不通过时 Chosen 为空，逐台原因由调用方渲染。
 	WebDispatchPlan(ctx context.Context, in WebDispatchPlanInput) (*WebDispatchPlan, error)
+	// EngineProfileAvailability 是引擎配置编辑框「各设备上」：这份配置在每台参与派发的设备上
+	// 能不能跑（不带成员约束与项目），按账号设备顺序，带该运行时在那台设备上的版本。
+	EngineProfileAvailability(ctx context.Context, userID int64, engineSyncID string) ([]EngineProfileDeviceView, error)
 	// DeviceDetail 是设备行展开时取的详情，deviceID 必须属于 userID 且未被撤销，
 	// 否则返回 NotFound——不区分「不存在」与「不属于你」，避免枚举探测。
 	DeviceDetail(ctx context.Context, userID, deviceID int64) (*DeviceDetailView, error)
@@ -344,13 +274,10 @@ type WorkspaceSvc interface {
 	// 按 sort_order 排好。它与会话无关，因此可以取一次用很久。
 	AccountProjects(ctx context.Context, userID int64) ([]ProjectNodeView, error)
 	// OrgChart 是组织面索引与详情的唯一数据源：账号下的部门（**含一个 Agent 都
-	// 没有的空部门**）与 Agent（含完整组织字段与每档执行目标）。范围只由 userID
+	// 没有的空部门**）与 Agent（含完整组织字段与执行设置）。范围只由 userID
 	// 圈定，它取自鉴权上下文——别的账号的组织架构在这里一行都读不到。
 	OrgChart(ctx context.Context, userID int64) (*OrgChartView, error)
-	// SelectableBackends 是「配一档执行目标时能挑哪个后端」的清单：账号下存活的
-	// 后端，各自带所在机器与可用性。浏览器只能**引用**已有后端，建不出新的，
-	// 也读不到它的 cli_path / env_json（规格「后端是机器的」）。
-	SelectableBackends(ctx context.Context, userID int64) ([]OrgBackendView, error)
+
 	// CreateOrgObject / UpdateOrgObject / DeleteOrgObject 是浏览器发起的组织面
 	// 写入（规格 2026-08-18「server 端的组织管理面」）：server 直写 sync_objects，
 	// 沿用与设备上行完全一样的账号级语义，不需要桌面端在线。三者的写入范围都只由
@@ -434,54 +361,6 @@ type agentPayload struct {
 	ToolsJSON  string `json:"tools_json"`
 }
 
-// agentBackendPayload 是这个包从后端载荷里认识的键：类型与名字。
-//
-// **这里没有、也不会有 CLIPath、EnvJSON 或 config。** 前两者在同步载荷里就摆在
-// 旁边（agentre 侧 adapter_org.go），而 json.Unmarshal 对没有 tag 对应的键直接丢弃
-// ——它们因此在 service 边界之前就已经出局，不靠下游记得别填。config 里的
-// acpCommand / acpArgs 是一段任意 argv，可能夹带凭据，浏览器不需要它：选中的后端
-// 只带 backend_sync_id，daemon 持设备 JWT 从 /v1/engine/snapshot 按 sync_id 取整份
-// config。给它加一个 Config 字段，就是给这条红线开一个口子。
-type agentBackendPayload struct {
-	Type string `json:"type"`
-	Name string `json:"name"`
-}
-
-type agentExecTargetPayload struct {
-	AgentSyncID   string `json:"agent_sync_id"`
-	BackendSyncID string `json:"backend_sync_id"`
-	SortOrder     int    `json:"sort_order"`
-}
-
-// execTargetSkillsPayload 单独解技能授权（R15e，详情里折在这一档行内），**不并进
-// 上面那个结构体**：排序那条路径（buildAgentChains）不关心技能，而 json.Unmarshal
-// 一旦在某个键上撞到类型不符就整个失败——把技能并进去，一档技能授权写成了别的形状
-// 就会让这一档从排序里整个消失。解不动时如实留空，其余字段照常。
-type execTargetSkillsPayload struct {
-	SkillsJSON string `json:"skills_json"`
-}
-
-// resolvedTarget 是「Agent → 执行目标 → backend」这条链解析到指纹这一层的中间
-// 结果，ListAccountAgents 与 DeviceDetail 共用同一份解析，避免各写一遍
-// JSON 解析与分组逻辑（DRY）。
-type resolvedTarget struct {
-	// SyncID 是这一档自己的同步标识：组织面按它改技能授权、按它删掉这一档
-	// （BackendSyncID 指的是它引用的后端，不是它自己）。
-	SyncID string
-	Rank   int
-	// BackendSyncID 是这一档指向的 backend 同步标识：跨机稳定、逐档唯一，是排列
-	// 唯一能用的锚点，一路带到对外的档结构上。
-	BackendSyncID string
-	BackendName   string
-	BackendType   string
-	// SkillsJSON 是这一档的技能授权，详情里折在这一行内。
-	SkillsJSON string
-	// Fingerprint 为空有两种来路，靠 DeviceUnspecified 区分：backend 行还在但没写
-	// 运行设备（DeviceUnspecified 为真），或者 backend 行根本不在了（为假）。
-	Fingerprint       string
-	DeviceUnspecified bool
-}
-
 type agentChain struct {
 	SyncID            string
 	Name              string
@@ -494,98 +373,68 @@ type agentChain struct {
 	SortOrder         int
 	PromptJSON        string
 	ToolsJSON         string
-	Targets           []resolvedTarget
+	// Payload 是整份契约载荷，取执行设置与跟随链用。
+	Payload syncwire.AgentPayload
 }
 
-// buildAgentChains 从一批 sync_objects 行里挑出 kind=agent/agent_backend/
-// agent_exec_target 的行，解析并按 sort_order 分组、排序。调用方按需再解析
-// department，或再解析设备信息——这个函数只负责「Agent 有序执行目标链」这一层，
-// 不关心 department 是谁、指纹对应哪台设备（SRP）。
+// buildAgentChains 从一批 sync_objects 行里挑出存活的 kind=agent 行解析成 Web 视图要的
+// 字段，按名字排序。执行设置整份放在 Payload 里，生效配置由调用方按账号数据再算。
 func buildAgentChains(rows []*sync_entity.SyncObject) []agentChain {
-	var agents []*sync_entity.SyncObject
-	backendType := map[string]string{}
-	backendName := map[string]string{}
-	backendFingerprint := map[string]string{}
-	type targetEntry struct {
-		syncID      string
-		agentSyncID string
-		sortOrder   int
-		backendID   string
-		skillsJSON  string
-	}
-	var targetEntries []targetEntry
-
-	for _, row := range rows {
-		switch row.Kind {
-		case sync_entity.KindAgent:
-			agents = append(agents, row)
-		case sync_entity.KindAgentBackend:
-			var bp agentBackendPayload
-			if err := json.Unmarshal([]byte(row.Payload), &bp); err != nil {
-				continue
-			}
-			backendType[row.SyncID] = bp.Type
-			backendName[row.SyncID] = bp.Name
-			backendFingerprint[row.SyncID] = row.AgentredFingerprint
-		case sync_entity.KindAgentExecTarget:
-			var tp agentExecTargetPayload
-			if err := json.Unmarshal([]byte(row.Payload), &tp); err != nil {
-				continue
-			}
-			var sp execTargetSkillsPayload
-			// 解不动就是空技能，不影响这一档本身（见 execTargetSkillsPayload）。
-			_ = json.Unmarshal([]byte(row.Payload), &sp)
-			targetEntries = append(targetEntries, targetEntry{
-				syncID: row.SyncID, agentSyncID: tp.AgentSyncID, sortOrder: tp.SortOrder,
-				backendID: tp.BackendSyncID, skillsJSON: sp.SkillsJSON,
-			})
+	out := []agentChain{}
+	for _, a := range rows {
+		if a.Kind != sync_entity.KindAgent || a.IsDeleted() {
+			continue
 		}
-	}
-
-	targetsByAgent := map[string][]targetEntry{}
-	for _, te := range targetEntries {
-		targetsByAgent[te.agentSyncID] = append(targetsByAgent[te.agentSyncID], te)
-	}
-	for agentSyncID := range targetsByAgent {
-		list := targetsByAgent[agentSyncID]
-		sort.SliceStable(list, func(i, j int) bool { return list[i].sortOrder < list[j].sortOrder })
-		targetsByAgent[agentSyncID] = list
-	}
-
-	out := make([]agentChain, 0, len(agents))
-	for _, a := range agents {
 		var ap agentPayload
 		if err := json.Unmarshal([]byte(a.Payload), &ap); err != nil {
 			continue
 		}
-		chain := agentChain{
+		var full syncwire.AgentPayload
+		// 执行设置的形状不对时如实当作没有，不连累成员本身（同 agentPayload 的收窄）。
+		_ = json.Unmarshal([]byte(a.Payload), &full)
+		out = append(out, agentChain{
 			SyncID: a.SyncID, Name: ap.Name, Description: ap.Description,
 			AvatarColor: ap.AvatarColor, AvatarIcon: ap.AvatarIcon, SystemBadge: ap.SystemBadge,
 			DepartmentSyncID: ap.DepartmentSyncID, ParentAgentSyncID: ap.ParentAgentSyncID,
 			SortOrder: ap.SortOrder, PromptJSON: ap.PromptJSON, ToolsJSON: ap.ToolsJSON,
-		}
-		for i, te := range targetsByAgent[a.SyncID] {
-			fp, known := backendFingerprint[te.backendID]
-			rt := resolvedTarget{
-				SyncID: te.syncID, Rank: i + 1, BackendSyncID: te.backendID,
-				BackendName: backendName[te.backendID], BackendType: backendType[te.backendID],
-				SkillsJSON: te.skillsJSON,
-			}
-			// backend 行不存在（已删除/尚未同步到）时 known 为假：既不是「没写设备的后端」，
-			// 也不指向任何已知指纹，rt 上那几个字段保持零值，调用方把它当「未配对」处理。
-			if known {
-				if fp == "" {
-					rt.DeviceUnspecified = true
-				} else {
-					rt.Fingerprint = fp
-				}
-			}
-			chain.Targets = append(chain.Targets, rt)
-		}
-		out = append(out, chain)
+			Payload: full,
+		})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+// engineOf 是成员生效的引擎配置视图与是否跟随上一级。
+func (a *dispatchAccount) engineOf(agent syncwire.AgentPayload) (DispatchEngineView, bool) {
+	follows := agent.Engine == nil ||
+		a.live(syncwire.KindEngineProfile, agent.Engine.EngineProfileSyncID) == nil
+	row := a.effectiveEngine(agent)
+	if row == nil {
+		return DispatchEngineView{}, follows
+	}
+	var pp syncwire.EngineProfilePayload
+	_ = json.Unmarshal([]byte(row.Payload), &pp)
+	return DispatchEngineView{SyncID: row.SyncID, Name: pp.Name, Runtime: pp.Type}, follows
+}
+
+// eligibleDevices 是派发规则（不带项目）判这名成员能跑的设备指纹，按派发顺序；没有生效的
+// 引擎配置时为空。
+func (dc *dispatchContext) eligibleDevices(agent syncwire.AgentPayload) ([]string, error) {
+	row := dc.account.effectiveEngine(agent)
+	if row == nil {
+		return nil, nil
+	}
+	_, res, err := dc.evaluate(agent, row, "", "")
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, d := range res.Devices {
+		if d.Eligible {
+			out = append(out, d.Fingerprint)
+		}
+	}
+	return out, nil
 }
 
 func deviceFingerprintMap(devices []*device_entity.Device) map[string]*device_entity.Device {
@@ -596,16 +445,7 @@ func deviceFingerprintMap(devices []*device_entity.Device) map[string]*device_en
 	return out
 }
 
-// machinePlacement 是「这一档（或这个后端）落在哪台机器上、此刻能不能用」的答案。
-type machinePlacement struct {
-	DeviceID     int64
-	DeviceName   string
-	Availability string
-}
-
-// targetPlacer 按指纹判定机器与可用性，并把在线查询缓存起来。总览页的执行目标链、
-// 组织面的执行目标行与「能挑哪些后端」是同一条判定阶梯——各写一遍就是各自漂开一次
-// 的机会，而三处给同一台机器不同的状态，用户只会认为控制台在胡说。
+// targetPlacer 按指纹认设备，并把在线查询缓存起来（派发计划逐台判定时会重复问到）。
 type targetPlacer struct {
 	ctx        context.Context
 	userID     int64
@@ -632,42 +472,8 @@ func (p *targetPlacer) isOnline(fingerprint string) bool {
 	return v
 }
 
-// place 判一档，判据只有指纹（规格 2026-08-21「同步与身份」）：后端行没写运行设备
-// 就是「未指定设备」；指纹在账号下找不到对应设备就是未配对（机器已撤销 / 尚未配对）；
-// 其余按设备状态与在线态分可用与离线。
-//
-// deviceUnspecified 与「指纹为空」不是同一件事：backend 行不在了的档指纹同样为空，
-// 但那是「不知道是哪台机器」，按未配对处理。
-func (p *targetPlacer) place(fingerprint string, deviceUnspecified bool) machinePlacement {
-	if deviceUnspecified {
-		return machinePlacement{Availability: AvailabilityNoDevice}
-	}
-	if fingerprint == "" {
-		return machinePlacement{Availability: AvailabilityUnpaired}
-	}
-	dev, ok := p.deviceByFP[fingerprint]
-	if !ok {
-		return machinePlacement{Availability: AvailabilityUnpaired}
-	}
-	out := machinePlacement{
-		DeviceID: dev.ID, DeviceName: dev.EffectiveName(), Availability: AvailabilityOffline,
-	}
-	if dev.IsActive() && p.isOnline(fingerprint) {
-		out.Availability = AvailabilityAvailable
-	}
-	return out
-}
-
 func (s *workspaceSvc) ListAccountAgents(ctx context.Context, userID int64) ([]AgentView, error) {
-	rows, err := sync_repo.SyncObject().ListByKinds(ctx, userID, []string{
-		sync_entity.KindAgent, sync_entity.KindAgentBackend,
-		sync_entity.KindAgentExecTarget, sync_entity.KindDepartment,
-		sync_entity.KindProjectAgent,
-	})
-	if err != nil {
-		return nil, err
-	}
-	devices, err := device_repo.Device().ListByUser(ctx, userID)
+	dc, err := loadDispatchContext(ctx, userID, []string{sync_entity.KindProjectAgent})
 	if err != nil {
 		return nil, err
 	}
@@ -675,7 +481,7 @@ func (s *workspaceSvc) ListAccountAgents(ctx context.Context, userID int64) ([]A
 	// 「Agent → 它直接加入的项目」。已删除的成员关系不算数：退出项目之后它不该
 	// 还留在清单里。
 	projectsByAgent := map[string][]string{}
-	for _, row := range rows {
+	for _, row := range dc.rows {
 		switch row.Kind {
 		case sync_entity.KindDepartment:
 			var dp syncwire.DepartmentPayload
@@ -701,33 +507,21 @@ func (s *workspaceSvc) ListAccountAgents(ctx context.Context, userID int64) ([]A
 		sort.Strings(projectsByAgent[id])
 	}
 
-	placer := newTargetPlacer(ctx, userID, devices)
-	chains := buildAgentChains(rows)
+	chains := buildAgentChains(dc.rows)
 	out := make([]AgentView, 0, len(chains))
 	for _, chain := range chains {
-		view := AgentView{
+		engine, follows := dc.account.engineOf(chain.Payload)
+		eligible, err := dc.eligibleDevices(chain.Payload)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, AgentView{
 			SyncID: chain.SyncID, Name: chain.Name,
 			AvatarColor: chain.AvatarColor, AvatarIcon: chain.AvatarIcon,
 			DepartmentName: deptName[chain.DepartmentSyncID],
 			ProjectSyncIDs: projectsByAgent[chain.SyncID],
-		}
-		currentAssigned := false
-		for _, t := range chain.Targets {
-			placed := placer.place(t.Fingerprint, t.DeviceUnspecified)
-			et := ExecTargetView{
-				Rank: t.Rank, BackendSyncID: t.BackendSyncID,
-				BackendType: t.BackendType, DeviceUnspecified: t.DeviceUnspecified,
-				DeviceID: placed.DeviceID, DeviceName: placed.DeviceName,
-				Availability: placed.Availability,
-			}
-			if !currentAssigned && et.Availability == AvailabilityAvailable {
-				et.Current = true
-				currentAssigned = true
-			}
-			view.ExecTargets = append(view.ExecTargets, et)
-		}
-		view.HasAvailableTarget = currentAssigned
-		out = append(out, view)
+			Engine:         engine, EngineFollows: follows, Runnable: len(eligible) > 0,
+		})
 	}
 	return out, nil
 }
@@ -777,13 +571,17 @@ func (s *workspaceSvc) DeviceDetail(ctx context.Context, userID, deviceID int64)
 	}
 
 	isAgentred := dev.Kind == device_entity.KindAgentred
-	kinds := []string{sync_entity.KindProject}
+	var (
+		rows []*sync_entity.SyncObject
+		dc   *dispatchContext
+	)
 	if isAgentred {
-		kinds = append(kinds, sync_entity.KindProjectLocation,
-			sync_entity.KindAgent, sync_entity.KindAgentBackend, sync_entity.KindAgentExecTarget)
-	}
-	rows, err := sync_repo.SyncObject().ListByKinds(ctx, userID, kinds)
-	if err != nil {
+		// agentred 展开要判每名成员能不能在这台上跑：读整份派发材料（含项目与路径记录）。
+		if dc, err = loadDispatchContext(ctx, userID, nil); err != nil {
+			return nil, err
+		}
+		rows = dc.rows
+	} else if rows, err = sync_repo.SyncObject().ListByKinds(ctx, userID, []string{sync_entity.KindProject}); err != nil {
 		return nil, err
 	}
 
@@ -794,7 +592,7 @@ func (s *workspaceSvc) DeviceDetail(ctx context.Context, userID, deviceID int64)
 
 	view := &DeviceDetailView{DeviceID: dev.ID, Kind: dev.Kind}
 	for _, row := range rows {
-		if row.Kind != sync_entity.KindProject {
+		if row.Kind != sync_entity.KindProject || row.IsDeleted() {
 			continue
 		}
 		var pp syncwire.ProjectPayload
@@ -812,13 +610,13 @@ func (s *workspaceSvc) DeviceDetail(ctx context.Context, userID, deviceID int64)
 
 	if isAgentred {
 		for _, chain := range buildAgentChains(rows) {
-			for _, t := range chain.Targets {
-				if t.DeviceUnspecified || t.Fingerprint != dev.Fingerprint {
-					continue
-				}
+			eligible, err := dc.eligibleDevices(chain.Payload)
+			if err != nil {
+				return nil, err
+			}
+			if rank := slices.Index(eligible, dev.Fingerprint); rank >= 0 {
 				view.RunnableAgents = append(view.RunnableAgents,
-					RunnableAgentView{SyncID: chain.SyncID, Name: chain.Name, Rank: t.Rank})
-				break
+					RunnableAgentView{SyncID: chain.SyncID, Name: chain.Name, Rank: rank + 1})
 			}
 		}
 	}
@@ -855,6 +653,9 @@ func (s *workspaceSvc) AccountProjects(ctx context.Context, userID int64) ([]Pro
 			Description: pp.Description, ParentSyncID: pp.ParentSyncID, SortOrder: pp.SortOrder,
 			Members: members[row.SyncID], Configured: configured[row.SyncID],
 		})
+		if pp.DefaultDeviceFingerprint != nil {
+			out[len(out)-1].DefaultDeviceFingerprint = *pp.DefaultDeviceFingerprint
+		}
 	}
 	// 组头顺序要稳定：先 sort_order，再名字，最后同步标识兜底——否则同一批数据
 	// 两次请求可能排出两个样子（ListByKinds 没有 ORDER BY）。
@@ -895,11 +696,10 @@ func ProjectSyncIDByLocation(rows []*sync_entity.SyncObject) map[string]string {
 	return byLocation
 }
 
-// orgReadKinds 是画一次组织面要读的四类对象。department 单独取而不是从 Agent 反推：
-// 空部门也要摆组头。
+// orgReadKinds 是画一次组织面要读的对象：部门、Agent，以及算生效引擎配置要的引擎配置。
+// department 单独取而不是从 Agent 反推：空部门也要摆组头。
 var orgReadKinds = []string{
-	sync_entity.KindDepartment, sync_entity.KindAgent,
-	sync_entity.KindAgentBackend, sync_entity.KindAgentExecTarget,
+	sync_entity.KindDepartment, sync_entity.KindAgent, syncwire.KindEngineProfile,
 }
 
 // OrgChart 见接口注释。
@@ -908,104 +708,47 @@ func (s *workspaceSvc) OrgChart(ctx context.Context, userID int64) (*OrgChartVie
 	if err != nil {
 		return nil, err
 	}
-	devices, err := device_repo.Device().ListByUser(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	placer := newTargetPlacer(ctx, userID, devices)
+	account := indexDispatchRows(rows)
 
 	out := &OrgChartView{
 		Departments: make([]OrgDepartmentView, 0, len(rows)),
 		Agents:      make([]OrgAgentView, 0, len(rows)),
 	}
 	for _, row := range rows {
-		if row.Kind != sync_entity.KindDepartment {
+		if row.Kind != sync_entity.KindDepartment || row.IsDeleted() {
 			continue
 		}
 		var dp syncwire.DepartmentPayload
 		if err := json.Unmarshal([]byte(row.Payload), &dp); err != nil {
 			continue
 		}
-		out.Departments = append(out.Departments, OrgDepartmentView{
+		view := OrgDepartmentView{
 			SyncID: row.SyncID, Name: dp.Name, Description: dp.Description,
 			Icon: dp.Icon, AccentColor: dp.AccentColor, ParentSyncID: dp.ParentSyncID,
 			LeadAgentSyncID: dp.LeadAgentSyncID, SortOrder: dp.SortOrder,
-		})
+		}
+		if dp.DefaultEngineProfileSyncID != nil {
+			view.DefaultEngineProfileSyncID = *dp.DefaultEngineProfileSyncID
+		}
+		out.Departments = append(out.Departments, view)
 	}
 	sortByOrderThenName(out.Departments,
 		func(d OrgDepartmentView) (int, string) { return d.SortOrder, d.Name })
 
 	for _, chain := range buildAgentChains(rows) {
-		agent := OrgAgentView{
+		engine, follows := account.engineOf(chain.Payload)
+		out.Agents = append(out.Agents, OrgAgentView{
 			SyncID: chain.SyncID, Name: chain.Name, Description: chain.Description,
 			AvatarColor: chain.AvatarColor, AvatarIcon: chain.AvatarIcon,
 			SystemBadge: chain.SystemBadge, DepartmentSyncID: chain.DepartmentSyncID,
 			ParentAgentSyncID: chain.ParentAgentSyncID, SortOrder: chain.SortOrder,
 			PromptJSON: chain.PromptJSON, ToolsJSON: chain.ToolsJSON,
-			ExecTargets: make([]OrgExecTargetView, 0, len(chain.Targets)),
-		}
-		currentAssigned := false
-		for _, t := range chain.Targets {
-			placed := placer.place(t.Fingerprint, t.DeviceUnspecified)
-			target := OrgExecTargetView{
-				SyncID: t.SyncID, Rank: t.Rank, BackendSyncID: t.BackendSyncID,
-				BackendName: t.BackendName, BackendType: t.BackendType,
-				DeviceID: placed.DeviceID, DeviceName: placed.DeviceName,
-				DeviceFingerprint: t.Fingerprint,
-				DeviceUnspecified: t.DeviceUnspecified, Availability: placed.Availability,
-				SkillsJSON: t.SkillsJSON,
-			}
-			if !currentAssigned && target.Availability == AvailabilityAvailable {
-				target.Current = true
-				currentAssigned = true
-			}
-			agent.ExecTargets = append(agent.ExecTargets, target)
-		}
-		out.Agents = append(out.Agents, agent)
+			Engine: chain.Payload.Engine, EffectiveEngine: engine, EngineFollows: follows,
+		})
 	}
 	// sort_order 是**桶内**的次序（同部门 / 同上级），这里排的是整份清单：全序排完
 	// 再按部门分组，桶内的相对次序原样保留，而浏览器不必自己再排一次。
 	sortByOrderThenName(out.Agents, func(a OrgAgentView) (int, string) { return a.SortOrder, a.Name })
-	return out, nil
-}
-
-// SelectableBackends 见接口注释。
-func (s *workspaceSvc) SelectableBackends(ctx context.Context, userID int64) ([]OrgBackendView, error) {
-	rows, err := sync_repo.SyncObject().ListByKinds(
-		ctx, userID, []string{sync_entity.KindAgentBackend})
-	if err != nil {
-		return nil, err
-	}
-	devices, err := device_repo.Device().ListByUser(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	placer := newTargetPlacer(ctx, userID, devices)
-
-	out := make([]OrgBackendView, 0, len(rows))
-	for _, row := range rows {
-		var bp agentBackendPayload
-		if err := json.Unmarshal([]byte(row.Payload), &bp); err != nil {
-			continue
-		}
-		// 指纹为空 = 这个后端没写运行设备（决策 14 的存量），与执行目标那一侧同一
-		// 条判据；不猜一台机器补上。
-		deviceUnspecified := row.AgentredFingerprint == ""
-		placed := placer.place(row.AgentredFingerprint, deviceUnspecified)
-		out = append(out, OrgBackendView{
-			SyncID: row.SyncID, Name: bp.Name, BackendType: bp.Type,
-			DeviceID: placed.DeviceID, DeviceName: placed.DeviceName,
-			DeviceUnspecified: deviceUnspecified, Availability: placed.Availability,
-		})
-	}
-	// 按机器、再按后端名排：挑后端时同一台机器上的档挨在一起，顺序也不随
-	// 仓储的返回顺序抖动。
-	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].DeviceName != out[j].DeviceName {
-			return out[i].DeviceName < out[j].DeviceName
-		}
-		return out[i].Name < out[j].Name
-	})
 	return out, nil
 }
 
@@ -1041,12 +784,9 @@ func sortByOrderThenName[T any](items []T, key func(T) (int, string)) {
 // sync_svc.originDeviceOf）。
 const ServerOriginFingerprint = ""
 
-// orgWritableKinds 是 web 组织面能建 / 改 / 删的三类对象。
-//
-// **agent_backend 刻意不在其中。** 它是设备级对象，同步载荷里带着 cli_path 与
-// env_json（本机可执行文件路径与用户自填的透传环境变量）：浏览器无从知道那台机器上
-// 的可执行文件在哪，新建出来的档必然不可用。web 上能做的是从**已有**后端里挑一个
-// 去配执行目标（见 checkExecTargetBackend）。
+// orgWritableKinds 是 web 组织面能建 / 改 / 删的对象。成员的执行设置（引擎配置引用、「在哪
+// 跑」约束、技能授权）是 Agent 载荷里的 engine 对象，随 Agent 一起写；引擎配置本身走
+// /v1/engine/profiles（engine_svc），不在这条通道里。
 //
 // **project 与 project_agent 在这条通道里**（规格 2026-08-20 决策 2）：它们的载荷
 // 全是「指向」——名字、图标、颜色、简介、父项目、两端的同步标识，没有任何一件是
@@ -1054,11 +794,10 @@ const ServerOriginFingerprint = ""
 // 成立，那一类另有自己的入口（见 project.go）。项目自己的那几条判据在
 // checkProjectWrite。
 var orgWritableKinds = map[string]bool{
-	sync_entity.KindDepartment:      true,
-	sync_entity.KindAgent:           true,
-	sync_entity.KindAgentExecTarget: true,
-	sync_entity.KindProject:         true,
-	sync_entity.KindProjectAgent:    true,
+	sync_entity.KindDepartment:   true,
+	sync_entity.KindAgent:        true,
+	sync_entity.KindProject:      true,
+	sync_entity.KindProjectAgent: true,
 	// project_location 也在这条通道里，但**只从 SetProjectLocation 那个入口进来**
 	// （它要先解自然键、先挡住桌面端）。放行的是删除与那个入口内部的建 / 改；
 	// 建路上那两个自然键列缺一个就当场拒（见 CreateOrgObject）。
@@ -1070,7 +809,6 @@ var orgWritableKinds = map[string]bool{
 var orgCreateRequired = map[string][]string{
 	sync_entity.KindDepartment:      {"name"},
 	sync_entity.KindAgent:           {"name"},
-	sync_entity.KindAgentExecTarget: {"agent_sync_id", "backend_sync_id"},
 	sync_entity.KindProject:         {"name"},
 	sync_entity.KindProjectAgent:    {"project_sync_id", "agent_sync_id"},
 	sync_entity.KindProjectLocation: {"path"},
@@ -1110,31 +848,27 @@ func (s *workspaceSvc) CreateOrgObject(ctx context.Context, in OrgWriteInput) (*
 			return nil, i18n.NewError(ctx, code.InvalidParameter)
 		}
 	}
-	if err := s.checkExecTargetBackend(ctx, in); err != nil {
-		return nil, err
-	}
 	// 新建时还没有自己的同步标识，因此不可能指向自己——环只可能出现在改父项目那一侧。
 	if err := checkProjectWrite(ctx, in, ""); err != nil {
+		return nil, err
+	}
+	if err := checkExecutionReferences(ctx, in, ""); err != nil {
 		return nil, err
 	}
 	if err := checkLocationNaturalKey(ctx, in); err != nil {
 		return nil, err
 	}
-	fields, err := s.withExecTargetTailSlot(ctx, in)
-	if err != nil {
-		return nil, err
-	}
 	now := time.Now().UnixMilli()
-	fields = withProjectMemberJoinedAt(in.Kind, fields, now)
+	fields := withProjectMemberJoinedAt(in.Kind, in.Fields, now)
 
-	payload, err := json.Marshal(OrgFieldsOrEmpty(fields))
+	payload, err := WithOrgFields("", OrgFieldsOrEmpty(fields))
 	if err != nil {
 		return nil, err
 	}
 	obj := &sync_entity.SyncObject{
 		UserID: in.UserID, Kind: in.Kind, SyncID: NewOrgSyncID(now),
 		ScopeSyncID: in.ProjectSyncID, AgentredFingerprint: in.AgentredFingerprint,
-		Payload: string(payload), SyncUpdatedAt: now,
+		Payload: payload, SyncUpdatedAt: now,
 		OriginFingerprint: ServerOriginFingerprint, Createtime: now, Updatetime: now,
 	}
 	// 取号与落库同在一个事务里，否则版本号顺序不再是提交顺序（见 WithOrgWriteTx）。
@@ -1158,13 +892,13 @@ func (s *workspaceSvc) CreateOrgObject(ctx context.Context, in OrgWriteInput) (*
 // UpdateOrgObject 改一行：**只覆盖请求明确涉及的键**，载荷里其余的原值保留。
 func (s *workspaceSvc) UpdateOrgObject(ctx context.Context, in OrgWriteInput) (*OrgWriteResult, error) {
 	row, err := writeLockedOrgRow(ctx, in, func(ctx context.Context, row *sync_entity.SyncObject) error {
-		if err := s.checkExecTargetBackend(ctx, in); err != nil {
-			return err
-		}
 		if err := checkSystemAgentPlacement(ctx, row, in); err != nil {
 			return err
 		}
 		if err := checkProjectWrite(ctx, in, row.SyncID); err != nil {
+			return err
+		}
+		if err := checkExecutionReferences(ctx, in, row.SyncID); err != nil {
 			return err
 		}
 		payload, err := WithOrgFields(row.Payload, in.Fields)
@@ -1219,18 +953,18 @@ func (s *workspaceSvc) DeleteOrgObject(ctx context.Context, in OrgWriteInput) (*
 	return &OrgWriteResult{SyncID: row.SyncID, Version: row.Version}, nil
 }
 
-// cascadeAgentDelete 删 Agent 时把它的执行目标与项目成员关系一并落墓碑，与主行同在
+// cascadeAgentDelete 删 Agent 时把它的项目成员关系与记忆一并落墓碑，与主行同在
 // 一个事务里、排在主行之前（版本号的讲究见 tombstoneCascade）。
 //
 // 与桌面端 agentAdapter 删 Agent 时的级联是同一份清单；浏览器与 agrctl 的删除都走这里，
-// 走不到那条路径。少了它，每一台机器上都会留下指向已删 Agent 的执行目标与成员关系。
-// 载荷读不懂的行一律不动：宁可漏删一条，不能多删一条（同 ExecTargetBackendSyncID）。
+// 走不到那条路径。少了它，每一台机器上都会留下指向已删 Agent 的成员关系。
+// 载荷读不懂的行一律不动：宁可漏删一条，不能多删一条。
 func cascadeAgentDelete(ctx context.Context, in OrgWriteInput, root *sync_entity.SyncObject) error {
 	if in.Kind != sync_entity.KindAgent {
 		return nil
 	}
 	rows, err := sync_repo.SyncObject().ListByKinds(ctx, in.UserID, []string{
-		sync_entity.KindAgentExecTarget, sync_entity.KindProjectAgent, sync_entity.KindMemory})
+		sync_entity.KindProjectAgent, sync_entity.KindMemory})
 	if err != nil {
 		return err
 	}
@@ -1244,7 +978,7 @@ func cascadeAgentDelete(ctx context.Context, in OrgWriteInput, root *sync_entity
 		return err
 	}
 	if cascaded > 0 {
-		logger.Ctx(ctx).Info("workspace_svc.cascadeAgentDelete: exec targets and memberships tombstoned",
+		logger.Ctx(ctx).Info("workspace_svc.cascadeAgentDelete: memberships and memories tombstoned",
 			zap.Int64("userId", in.UserID), zap.String("syncId", root.SyncID),
 			zap.Int("cascadedCount", cascaded))
 	}
@@ -1301,7 +1035,7 @@ func cascadeDepartmentDelete(ctx context.Context, in OrgWriteInput, root *sync_e
 	return nil
 }
 
-// referencedAgentSyncID 取执行目标 / 项目成员关系载荷里引用的 Agent 同步标识，读不懂
+// referencedAgentSyncID 取项目成员关系载荷里引用的 Agent 同步标识，读不懂
 // 时返回空串（空串不会等于任何一个 Agent 的同步标识）。
 func referencedAgentSyncID(row *sync_entity.SyncObject) string {
 	var p struct {
@@ -1311,31 +1045,6 @@ func referencedAgentSyncID(row *sync_entity.SyncObject) string {
 		return ""
 	}
 	return p.AgentSyncID
-}
-
-// TombstoneExecTargetsOfBackend 把引用 backendSyncID 的执行目标全部落墓碑，给删后端
-// 用（engine_svc.DeleteBackend）。调用方必须已在后端主行的写入事务里、主行落墓碑之前
-// 调它（版本号的讲究见 tombstoneCascade）。
-//
-// 与桌面端 backendAdapter 删后端时的级联同一份清单：只动执行目标，Agent 本身与它的
-// 项目成员关系都留着——后端只是 Agent 执行链上的一档。
-func TombstoneExecTargetsOfBackend(ctx context.Context, userID int64, backendSyncID string) error {
-	rows, err := sync_repo.SyncObject().ListByKinds(ctx, userID, []string{sync_entity.KindAgentExecTarget})
-	if err != nil {
-		return err
-	}
-	cascaded, err := tombstoneCascade(ctx, userID, rows, func(row *sync_entity.SyncObject) bool {
-		return sync_entity.ExecTargetBackendSyncID(row.Payload) == backendSyncID
-	})
-	if err != nil {
-		return err
-	}
-	if cascaded > 0 {
-		logger.Ctx(ctx).Info("workspace_svc.TombstoneExecTargetsOfBackend: exec targets tombstoned",
-			zap.Int64("userId", userID), zap.String("backendSyncId", backendSyncID),
-			zap.Int("cascadedCount", cascaded))
-	}
-	return nil
 }
 
 // writeLockedOrgRow 是改与删共用的那一段：读、改、写同在一个事务里，读带行锁
@@ -1571,24 +1280,62 @@ func WriteOrgRow(ctx context.Context, userID int64, row *sync_entity.SyncObject)
 	return sync_repo.SyncObject().Save(ctx, row)
 }
 
-// checkExecTargetBackend 落实「执行目标只能引用**已有**后端」：浏览器建不出后端，
-// 也就只能从账号里已有的那些里挑一个。引用一个不存在 / 已落墓碑 / 根本不是后端的
-// 标识时当场拒绝——落下去只会是一档永远不可用的执行目标，而它在界面上与可用的档
-// 长得一模一样。请求没提到 backend_sync_id 时（例如只改技能授权）不做这次核对。
-func (s *workspaceSvc) checkExecTargetBackend(ctx context.Context, in OrgWriteInput) error {
-	if in.Kind != sync_entity.KindAgentExecTarget {
+// checkExecutionReferences 落实执行设置里那几个引用都指到账号里存活的对象（规格 2026-11-25
+// 「成员与部门」「项目」）：成员的引擎配置、部门的成员默认引擎必须是存活的引擎配置；项目的
+// 默认设备必须是在这个项目上有路径的桌面端或 agentred（新建的项目还没有路径，只能不设）。
+// 空串是「跟随上一级 / 取消默认」，不核对；请求没提到的键同样不核对。
+func checkExecutionReferences(ctx context.Context, in OrgWriteInput, selfSyncID string) error {
+	var profileRef string
+	switch in.Kind {
+	case sync_entity.KindAgent:
+		if engine, ok := in.Fields[orgNestedEngineKey].(map[string]any); ok {
+			profileRef, _ = engine["engine_profile_sync_id"].(string)
+		}
+	case sync_entity.KindDepartment:
+		profileRef, _ = in.Fields["default_engine_profile_sync_id"].(string)
+	case sync_entity.KindProject:
+		fp, _ := in.Fields["default_device_fingerprint"].(string)
+		return checkProjectDefaultDevice(ctx, in.UserID, selfSyncID, fp)
+	}
+	if profileRef == "" {
 		return nil
 	}
-	backendSyncID, _ := in.Fields["backend_sync_id"].(string)
-	if backendSyncID == "" {
-		return nil
-	}
-	backend, err := sync_repo.SyncObject().Find(ctx, in.UserID, backendSyncID)
+	row, err := sync_repo.SyncObject().Find(ctx, in.UserID, profileRef)
 	if err != nil {
 		return err
 	}
-	if backend == nil || backend.IsDeleted() || backend.Kind != sync_entity.KindAgentBackend {
-		return i18n.NewNotFoundError(ctx, code.OrgBackendNotFound)
+	if row == nil || row.IsDeleted() || row.Kind != syncwire.KindEngineProfile {
+		return i18n.NewNotFoundError(ctx, code.OrgObjectNotFound)
+	}
+	return nil
+}
+
+func checkProjectDefaultDevice(ctx context.Context, userID int64, projectSyncID, fp string) error {
+	if fp == "" {
+		return nil
+	}
+	if projectSyncID == "" {
+		return i18n.NewNotFoundError(ctx, code.OrgObjectNotFound)
+	}
+	dev, err := device_repo.Device().FindByFingerprint(ctx, userID, fp)
+	if err != nil {
+		return err
+	}
+	if !dev.IsActive() || (dev.Kind != device_entity.KindDesktop && dev.Kind != device_entity.KindAgentred) {
+		return i18n.NewNotFoundError(ctx, code.OrgObjectNotFound)
+	}
+	var rows []*sync_entity.SyncObject
+	if dev.Kind == device_entity.KindAgentred {
+		if rows, err = sync_repo.SyncObject().ListByKinds(ctx, userID, []string{sync_entity.KindProjectLocation}); err != nil {
+			return err
+		}
+	}
+	configured, err := configuredProjects(ctx, userID, dev, rows)
+	if err != nil {
+		return err
+	}
+	if !configured[projectSyncID] {
+		return i18n.NewNotFoundError(ctx, code.OrgObjectNotFound)
 	}
 	return nil
 }
@@ -1626,52 +1373,6 @@ func checkSystemAgentPlacement(
 	return nil
 }
 
-// withExecTargetTailSlot 给没写明 sort_order 的新执行目标补一个「接在这条链末尾」
-// 的位次。
-//
-// 不补的话载荷里根本没有这个键，读侧解出来就是 0 —— 与链头打平
-// （sort_order 是 0 基下标）。打平之后谁在前由 ListByKinds 的返回顺序
-// 决定，而那条查询没有 ORDER BY：同一份数据两次读取可以给出不同的「当前生效」档，
-// 用户排在第一位的那台机器会被新加的一档挤掉。桌面端新建时同样取「下一个位次」
-// （agent_svc.nextSortOrder），两端因此是同一种语义。
-//
-// **显式给了就照给的写**：0 是「插到队首」这个有意的值，不能与「没提到」混为一谈。
-//
-// 两个副本同时新建时可能算出同一个尾位次，那是两条**新**档之间的平局——比与链头
-// 打平轻得多（当前生效档不变），用户拖一下就分开了。要根除得给这条链上锁，代价
-// 与收益不成比例。
-func (s *workspaceSvc) withExecTargetTailSlot(
-	ctx context.Context, in OrgWriteInput,
-) (map[string]any, error) {
-	if in.Kind != sync_entity.KindAgentExecTarget {
-		return in.Fields, nil
-	}
-	if _, ok := in.Fields["sort_order"]; ok {
-		return in.Fields, nil
-	}
-	agentSyncID, _ := in.Fields["agent_sync_id"].(string)
-	rows, err := sync_repo.SyncObject().ListByKinds(
-		ctx, in.UserID, []string{sync_entity.KindAgentExecTarget})
-	if err != nil {
-		return nil, err
-	}
-	tail := -1
-	for _, row := range rows {
-		var tp agentExecTargetPayload
-		if json.Unmarshal([]byte(row.Payload), &tp) != nil || tp.AgentSyncID != agentSyncID {
-			continue
-		}
-		if tp.SortOrder > tail {
-			tail = tp.SortOrder
-		}
-	}
-	// 原 map 不就地改：调用方（controller）拼出来的那一份不该因为走了一趟 service
-	// 就多出一个它没写的键。
-	next := maps.Clone(in.Fields)
-	next["sort_order"] = tail + 1
-	return next, nil
-}
-
 func checkOrgWritableKind(ctx context.Context, kind string) error {
 	if !orgWritableKinds[kind] {
 		return i18n.NewError(ctx, code.OrgKindNotWritable)
@@ -1686,6 +1387,10 @@ func checkOrgWritableKind(ctx context.Context, kind string) error {
 // 这一侧当下认识的键，解进去再 marshal 回来就把别的键——桌面端新版本刚加的、
 // 本轮没人读的——静默抹掉了。这不是假想的失误：已删的执行目标重排写路径就是照着读路径
 // 的结构体写写路径，差点把 skills_json 抹掉。
+//
+// 例外只有成员的执行设置 engine：它是一个嵌套对象，浏览器每次只改其中一块（引擎卡、在哪跑、
+// 技能授权），所以按子键合进原对象，没提到的子键同样留下。新写出的 engine 补上「任意设备」
+// 约束，载荷形状因此始终合契约（syncwire.AgentEnginePayload.ExecConstraint 不可缺）。
 func WithOrgFields(payload string, fields map[string]any) (string, error) {
 	m := map[string]any{}
 	if strings.TrimSpace(payload) != "" {
@@ -1694,6 +1399,12 @@ func WithOrgFields(payload string, fields map[string]any) (string, error) {
 		}
 	}
 	for k, v := range fields {
+		if k == orgNestedEngineKey {
+			if sub, ok := v.(map[string]any); ok {
+				m[k] = mergeEngineFields(m[k], sub)
+				continue
+			}
+		}
 		m[k] = v
 	}
 	next, err := json.Marshal(m)
@@ -1701,6 +1412,21 @@ func WithOrgFields(payload string, fields map[string]any) (string, error) {
 		return "", err
 	}
 	return string(next), nil
+}
+
+// orgNestedEngineKey 是 Agent 载荷里按子键合并的执行设置键。
+const orgNestedEngineKey = "engine"
+
+func mergeEngineFields(existing any, sub map[string]any) map[string]any {
+	out := map[string]any{}
+	if cur, ok := existing.(map[string]any); ok {
+		maps.Copy(out, cur)
+	}
+	maps.Copy(out, sub)
+	if _, ok := out["exec_constraint"]; !ok {
+		out["exec_constraint"] = map[string]any{"mode": "any"}
+	}
+	return out
 }
 
 // OrgFieldsOrEmpty 保证新建的载荷是一个 JSON 对象：nil map marshal 出来是 null，

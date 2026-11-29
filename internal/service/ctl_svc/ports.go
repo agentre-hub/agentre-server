@@ -27,8 +27,7 @@ type EngineWriter interface {
 	DeleteProviderModel(ctx context.Context, userID int64, providerKey, modelKey string) (*engine_svc.ProviderView, error)
 }
 
-// ProfileWriter 是引擎配置的写路径（engine_svc.Profiles() 结构性满足它）。协议抬到 CtlEngine
-// 之前，ctl 的 backend 资源由引擎配置承载。
+// ProfileWriter 是引擎配置（ctl 的 engine 资源）的写路径（engine_svc.Profiles() 结构性满足它）。
 type ProfileWriter interface {
 	CreateEngineProfile(ctx context.Context, in engine_svc.EngineProfileWriteInput) (*engine_svc.EngineProfileView, error)
 	UpdateEngineProfile(ctx context.Context, in engine_svc.EngineProfileWriteInput) (*engine_svc.EngineProfileView, error)

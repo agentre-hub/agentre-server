@@ -125,9 +125,7 @@ const (
 	// OrgObjectDeleted 目标已是墓碑。删除不复活（R6），界面据此提供「按这份内容
 	// 新建」而不是让用户反复重试。
 	OrgObjectDeleted = 30802
-	// OrgBackendNotFound 执行目标引用的后端在当前账号下找不到（不存在、已落墓碑、
-	// 或那个标识指向的根本不是后端）。执行目标只能引用已有后端。
-	OrgBackendNotFound = 30803
+	// 30803 是已删的 OrgBackendNotFound（执行目标随旧执行模型取消），编号不复用。
 	// OrgSystemAgentImmutable 系统 Agent（载荷里 system_badge 非空的那一个）不能删，
 	// 也不能被写上归属。与桌面端 agent_svc 的 AgentSystemImmutable 是同一条判据：
 	// 那边判在服务端，这边也必须判在服务端——禁用按钮拦不住直接打端点的请求，而
@@ -154,8 +152,7 @@ const (
 const (
 	// EngineProviderNotFound 当前账号下没有这个供应商（或它已删除）。
 	EngineProviderNotFound = 30900
-	// EngineBackendNotFound 当前账号下没有这个后端身份（或它已删除）。
-	EngineBackendNotFound = 30901
+	// 30901 是已删的 EngineBackendNotFound（按设备的后端随旧执行模型取消），编号不复用。
 	// EngineBuiltinForbidden builtin 只有本机桌面端可创建，浏览器没有执行落点。
 	EngineBuiltinForbidden = 30903
 	// EngineBackendDeviceNotFound 写入的运行设备指纹在当前账号下不是一台活跃设备

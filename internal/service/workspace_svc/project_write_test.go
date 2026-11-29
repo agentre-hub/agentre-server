@@ -519,7 +519,7 @@ func TestCreateOrgObject_GivenProjectAndBroadcastFails_ThenWriteStillSucceeds(t 
 func TestOrgWrite_GivenBackendKind_ThenStillNotWritable(t *testing.T) {
 	ctx, _, _, _, svc := setupWorkspaceTest(t)
 	_, err := svc.CreateOrgObject(ctx, OrgWriteInput{
-		UserID: 7, Kind: sync_entity.KindAgentBackend, Fields: map[string]any{"name": "x"}})
+		UserID: 7, Kind: "agent_backend", Fields: map[string]any{"name": "x"}})
 	assertWriteCode(t, err, code.OrgKindNotWritable)
 }
 
@@ -581,4 +581,28 @@ func TestDeleteOrgObject_GivenProjectWithSubtree_ThenTheWholeCascadeIsOneTransac
 	assert.NotContains(t, tombstonedInTx, false, "级联的每一行都要落在那个事务里")
 	assert.True(t, savedInTx, "主行的墓碑也在同一个事务里")
 	assert.NotContains(t, allocatedInTx, false, "版本号也要取在事务里")
+}
+
+// 项目默认设备（规格 2026-11-25「项目」）：控制台的新会话芯片要标出「项目默认」、
+// 项目设置要给默认那台挂「默认」标记，读侧就得带上它。没设过的项目如实为空。
+func TestAccountProjects_GivenDefaultDeviceInPayload_ThenItIsCarried(t *testing.T) {
+	ctx, mObj, _, mDev, svc := setupWorkspaceTest(t)
+	mObj.EXPECT().ListByKinds(ctx, int64(7), []string{
+		sync_entity.KindProject, sync_entity.KindProjectAgent, sync_entity.KindProjectLocation,
+	}).Return(
+		[]*sync_entity.SyncObject{
+			orgRow(t, sync_entity.KindProject, "proj-1", map[string]any{
+				"name": "后端", "default_device_fingerprint": "fp-nuc"}),
+			orgRow(t, sync_entity.KindProject, "proj-2", map[string]any{"name": "前端"}),
+		}, nil)
+	mDev.EXPECT().ListByUser(ctx, int64(7)).Return(nil, nil)
+
+	got, err := svc.AccountProjects(ctx, 7)
+	require.NoError(t, err)
+	byID := map[string]ProjectNodeView{}
+	for _, p := range got {
+		byID[p.SyncID] = p
+	}
+	assert.Equal(t, "fp-nuc", byID["proj-1"].DefaultDeviceFingerprint)
+	assert.Empty(t, byID["proj-2"].DefaultDeviceFingerprint)
 }

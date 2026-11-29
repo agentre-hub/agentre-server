@@ -142,16 +142,9 @@ const agents = [
     sync_id: "ag-1",
     name: "后端 Agent",
     avatar_color: "#4f46e5",
-    has_available_target: true,
-    exec_targets: [
-      {
-        rank: 1,
-        device_name: "书房小主机",
-        availability: "available",
-        current: true,
-        device_unspecified: false,
-      },
-    ],
+    runnable: true,
+    engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
+    engine_follows: true,
   },
 ];
 const waitingMirrored = {
@@ -988,16 +981,9 @@ describe("草稿静默保留（C1）：新对话草稿与「换一个 Agent」",
       sync_id: "ag-2",
       name: "前端 Agent",
       avatar_color: "#0ea5e9",
-      has_available_target: true,
-      exec_targets: [
-        {
-          rank: 1,
-          device_name: "书房小主机",
-          availability: "available",
-          current: true,
-          device_unspecified: false,
-        },
-      ],
+      runnable: true,
+      engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
+      engine_follows: true,
     },
   ];
   // GET /v1/workspace/dispatch-target 的应答形状（按设备的派发计划）。
@@ -1580,10 +1566,9 @@ describe("手机首页：范围弹层", () => {
       sync_id: "ag-2",
       name: "运维 Agent",
       department_name: "平台部",
-      has_available_target: false,
-      exec_targets: [
-        { rank: 1, device_name: "公司 Mac mini", availability: "offline" },
-      ],
+      runnable: false,
+      engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
+      engine_follows: true,
     },
   ];
   const inProject = (row: object, project: string) => ({
@@ -1681,7 +1666,8 @@ describe("手机首页：范围弹层", () => {
     );
   });
 
-  it("Agent 档：按部门分组，带所在机器与在线点；选中换到这个 Agent", async () => {
+  // 名单里已经没有「落在哪台机器」（那是派发计划的事）：只按部门分组、带在线点。
+  it("Agent 档：按部门分组，带在线点；选中换到这个 Agent", async () => {
     stub();
     const sheet = await open();
 
@@ -1689,7 +1675,7 @@ describe("手机首页：范围弹层", () => {
     const item = within(sheet).getByTestId("scope-item-agent-ag-1");
     expect(within(sheet).getByText("研发部")).toBeTruthy();
     expect(within(sheet).getByText("平台部")).toBeTruthy();
-    expect(item.textContent).toContain("书房小主机");
+    expect(item.textContent).not.toContain("书房小主机");
     expect(item.textContent).toContain("3");
     expect(within(item).getByTestId("scope-online").dataset.online).toBe(
       "true",
@@ -1824,9 +1810,7 @@ describe("手机首页：范围弹层", () => {
 
   it("名单里的 Agent 没带执行目标也不崩：弹层照常列出，没有机器副标题", async () => {
     stubApi(rows, [agentred], {
-      agents: [
-        { sync_id: "ag-9", name: "裸 Agent", has_available_target: true },
-      ],
+      agents: [{ sync_id: "ag-9", name: "裸 Agent", runnable: true }],
     });
     const sheet = await open();
 

@@ -1,7 +1,7 @@
 /**
  * 详情主区，选中一行 Agent 时出现，三栏：身份 / 行为 / 执行（规格「详情」）。
- * 身份区、归属下拉、工具清单、执行目标行来自共享包；宿主负责三栏骨架、
- * 保存语义与系统提示词编辑器。
+ * 身份区、归属下拉、工具清单与「执行」栏的四块（OrgMemberExecution）来自共享包；宿主
+ * 负责三栏骨架、保存语义与系统提示词编辑器。
  *
  * 每一次字段编辑只提交这一个字段（AgentFields 全是指针语义：不传 = 不改，
  * 服务端只覆盖明确涉及的键）——不把整份表单状态囫囵提交回去，避免把用户没碰过的
@@ -48,8 +48,16 @@ import {
   OrgDetailHeader,
   useOrgSaveState,
 } from "./OrgDetailHeader";
-import { OrgExecTargetSection } from "./OrgExecTargetSection";
-import type { AgentFields, OrgAgentItem, OrgBackendItem } from "./types";
+import type { EngineProvider } from "@/lib/engineCatalog";
+
+import type { OrgEngineProfileItem } from "./engine";
+import { OrgMemberExecution } from "./OrgMemberExecution";
+import type {
+  AgentEngineFields,
+  AgentFields,
+  OrgAgentItem,
+  OrgDepartmentItem,
+} from "./types";
 
 /** 静态内置工具注册表（`agentre` 的 internal/pkg/agenttool.Keys()）：这一份是
  * 跨仓的固定 3 个 key，server 没有单独的读端点暴露它——它本来就不是账号可配置的
@@ -62,18 +70,16 @@ export interface OrgAgentDetailProps {
   agentModel: OrgAgentModel;
   agents: OrgAgentModel[];
   departments: OrgDepartmentModel[];
-  backends: OrgBackendItem[];
+  departmentBySync: ReadonlyMap<string, OrgDepartmentItem>;
+  engineProfiles: readonly OrgEngineProfileItem[];
+  providers: readonly EngineProvider[];
   maps: OrgIdMaps;
   onUpdate: (fields: AgentFields) => Promise<void>;
   onDelete: () => Promise<void>;
-  onCreateExecTarget: (backendSyncId: string) => void;
-  onRemoveExecTarget: (syncId: string) => void;
-  onChangeExecTargetSkills: (syncId: string, skillsJson: string) => void;
-  onReload: () => void;
   /** 移动端下钻回索引；桌面端不传（索引一直并排摆着，返回没有可去之处）。 */
   onBack?: () => void;
   onClose: () => void;
-  /** 移动端看这一屏时的失败提示（删除 / 执行目标增删失败），落在头部下方；
+  /** 移动端看这一屏时的失败提示（删除失败），落在头部下方；
    * 桌面端不传——那条错误只在索引底部出现，形态不变（宿主内部约定，见 Org.tsx）。 */
   alert?: React.ReactNode;
 }
@@ -102,6 +108,12 @@ export function OrgAgentDetail(props: OrgAgentDetailProps) {
     save.run(
       () => props.onUpdate(fields),
       Object.keys(fields).sort().join(","),
+    );
+  // 执行设置的子键各自记失败：引擎、约束、技能互不覆盖彼此的重试。
+  const saveEngine = (engine: AgentEngineFields) =>
+    save.run(
+      () => props.onUpdate({ engine }),
+      `engine.${Object.keys(engine).sort().join(",")}`,
     );
 
   const placement: OrgPlacement =
@@ -281,15 +293,12 @@ export function OrgAgentDetail(props: OrgAgentDetailProps) {
     />
   );
   const execSection = (
-    <OrgExecTargetSection
-      agentSyncId={agent.sync_id}
-      targets={agent.exec_targets}
-      backends={props.backends}
-      onCreate={props.onCreateExecTarget}
-      onRemove={props.onRemoveExecTarget}
-      onChangeSkills={props.onChangeExecTargetSkills}
-      onReordered={props.onReload}
-      touch={isMobile}
+    <OrgMemberExecution
+      agent={agent}
+      departmentBySync={props.departmentBySync}
+      engineProfiles={props.engineProfiles}
+      providers={props.providers}
+      onSaveEngine={saveEngine}
     />
   );
 
@@ -307,9 +316,8 @@ export function OrgAgentDetail(props: OrgAgentDetailProps) {
       {props.alert}
 
       {/*
-        relative：给这个滚动容器本身当定位祖先。执行目标区末尾的 sr-only 播报
-        （role=status，OrgExecTargetSection.tsx）是 position:absolute，没有定位
-        祖先时会以初始包含块（html 根）算 static position，把它摆到滚动内容深处
+        relative：给这个滚动容器本身当定位祖先。sr-only 播报（role=status）
+        是 position:absolute，没有定位祖先时会以初始包含块（html 根）算 static position，把它摆到滚动内容深处
         对应的文档坐标上，从而把 document 撑高、滚到底后手势会继续滚文档。这里
         补一层定位祖先，让它（以及任何将来出现在这个滚动区里的绝对定位后代）的
         包含块落回这个容器内部，不再外溢到 document。

@@ -117,7 +117,7 @@ func TestGetEngineProfile_GivenNoSuchLiveProfile_ThenEngineProfileNotFound(t *te
 	cases := map[string]*sync_entity.SyncObject{
 		"missing":          nil,
 		"tombstoned":       {Kind: syncwire.KindEngineProfile, SyncID: "ep-cc", DeletedAt: 1, Payload: `{}`},
-		"not a profile":    {Kind: sync_entity.KindAgentBackend, SyncID: "ep-cc", Payload: `{"type":"codex"}`},
+		"not a profile":    {Kind: sync_entity.KindAgent, SyncID: "ep-cc", Payload: `{"type":"codex"}`},
 		"unreadable shape": {Kind: syncwire.KindEngineProfile, SyncID: "ep-cc", Payload: `[]`},
 	}
 	for name, row := range cases {

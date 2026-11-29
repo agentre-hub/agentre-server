@@ -7,8 +7,7 @@
  * 组的折叠态也归这里：包的组头只画三角、把点击原样发回来，谁被收起来、收起来之后
  * 哪些行还渲染，都是宿主的事。
  *
- * 不带拖拽：web 组织面不排 Agent/部门顺序（规格「web 组织面能管的是」只把「排序」
- * 列给了执行目标），落点判据 / 拖拽绑定因此都不需要，移动端的等价物（详情的
+ * 不带拖拽：web 组织面不排 Agent/部门顺序，落点判据 / 拖拽绑定因此都不需要，移动端的等价物（详情的
  * 「归属」下拉）本就一直存在。
  */
 import * as React from "react";
@@ -21,7 +20,7 @@ import {
   MoreVertical,
   Plus,
   SearchX,
-  Server,
+  Cpu,
   SlidersHorizontal,
   X,
 } from "lucide-react";
@@ -41,7 +40,6 @@ import {
   OrgAgentRow,
   SearchInput,
   OrgGroupHeader,
-  orgBackendTypeLabel,
   type OrgAgentModel,
   type OrgDepartmentModel,
   type OrgIndexGroup,
@@ -50,17 +48,20 @@ import {
 
 import { InlineEmpty } from "@/components/console";
 import { useBackDismissOpen } from "@/hooks/use-back-dismiss";
-import { deviceDisplayName } from "@/lib/devices";
+import type { NewConvAgent } from "@/components/session/newconv/types";
 
-import { filterRowsByBackend, type OrgIdMaps } from "./adapter";
+import { filterRowsByEngine, type OrgIdMaps } from "./adapter";
+import type { OrgEngineProfileItem } from "./engine";
 import { orgNeedsSetupReasons } from "./needsSetup";
-import { useDeviceNames } from "./useDeviceNames";
-import type { OrgAgentItem, OrgBackendItem } from "./types";
+import type { OrgAgentItem } from "./types";
 
 export interface OrgIndexPanelProps {
   departments: OrgDepartmentModel[];
   agents: OrgAgentModel[];
-  backends: OrgBackendItem[];
+  /** 「按引擎配置」筛选的选项（/v1/engine/profiles）。 */
+  engineProfiles: readonly OrgEngineProfileItem[];
+  /** Agent 名单（runnable）：「待配置」的判据。 */
+  roster: readonly NewConvAgent[];
   agentBySync: Map<string, OrgAgentItem>;
   maps: OrgIdMaps;
   selection: OrgSelection;
@@ -77,10 +78,10 @@ export interface OrgIndexPanelProps {
 
 export function OrgIndexPanel(props: OrgIndexPanelProps) {
   const { t } = useTranslation();
-  const { departments, agents, backends, agentBySync, maps } = props;
+  const { departments, agents, engineProfiles, agentBySync, maps } = props;
 
   const [search, setSearch] = React.useState("");
-  const [backendSyncId, setBackendSyncId] = React.useState("");
+  const [engineSyncId, setEngineSyncId] = React.useState("");
   const [reportsToId, setReportsToId] = React.useState(0);
   // 收起哪些部门归宿主（共享包的组头只画三角、把点击原样发回来，见它的
   // onToggleExpanded 注释）。默认全展开：一进来就看见全貌，收起是用户做的减法。
@@ -98,34 +99,6 @@ export function OrgIndexPanel(props: OrgIndexPanelProps) {
   }, []);
 
   const [needsSetup, setNeedsSetup] = React.useState(false);
-  const deviceNames = useDeviceNames(props.isMobile);
-  // 两行档第二行的机器名：排第一的执行目标所在设备，备注名优先，取不到回落自报名。
-  const machineOf = (agentId: number): string | undefined => {
-    const target = agentBySync.get(maps.agentSyncOf(agentId))
-      ?.exec_targets?.[0];
-    if (!target) return undefined;
-    return (
-      (target.device_id ? deviceNames.get(target.device_id) : undefined) ??
-      (target.device_name
-        ? deviceDisplayName({ name: target.device_name })
-        : undefined)
-    );
-  };
-  // 手机筛选 chip 写「类型 · 机器名」：同一种后端装在几台机器上时，只写类型会出现几颗
-  // 一模一样的 chip（J2）。机器名与行的第二行同一口径（备注名优先、回落自报名）；
-  // 取不到机器名时不补后缀；一种类型只在一台机器上也照写机器名，与对比稿 B 栏一致
-  // （「Codex · 工作站」）。桌面的筛选菜单不变。
-  const backendLabel = (b: OrgBackendItem): string => {
-    if (!props.isMobile) return b.name ?? b.sync_id;
-    // 前半是后端的类型（用户可能给后端另起了名字，那不是「类型」）；类型缺席才回落名字。
-    const type = b.backend_type
-      ? orgBackendTypeLabel(b.backend_type)
-      : (b.name ?? b.sync_id);
-    const machine =
-      (b.device_id ? deviceNames.get(b.device_id) : undefined) ??
-      (b.device_name ? deviceDisplayName({ name: b.device_name }) : undefined);
-    return machine ? `${type} · ${machine}` : type;
-  };
   // 空态里的动作键：手机点按区 44px（J1），桌面保持原来的紧凑尺寸。
   const emptyActionClass = props.isMobile
     ? "h-11 px-4 text-sm"
@@ -135,8 +108,8 @@ export function OrgIndexPanel(props: OrgIndexPanelProps) {
     : undefined;
   // 不能对话的 Agent → 简短原因（行上的待配置点 + 可读名，以及「待配置」筛选的名单）。
   const needsSetupReasons = React.useMemo(
-    () => orgNeedsSetupReasons([...agentBySync.values()], maps, t),
-    [agentBySync, maps, t],
+    () => orgNeedsSetupReasons(props.roster, maps, t),
+    [props.roster, maps, t],
   );
   const needsSetupAgentIds = React.useMemo(
     () => [...needsSetupReasons.keys()],
@@ -161,16 +134,16 @@ export function OrgIndexPanel(props: OrgIndexPanelProps) {
   );
 
   const topRows = React.useMemo(
-    () => filterRowsByBackend(model.topRows, backendSyncId, agentBySync, maps),
-    [model.topRows, backendSyncId, agentBySync, maps],
+    () => filterRowsByEngine(model.topRows, engineSyncId, agentBySync, maps),
+    [model.topRows, engineSyncId, agentBySync, maps],
   );
   const matchedGroups = React.useMemo(
     () =>
       model.groups.map((group) => ({
         ...group,
-        rows: filterRowsByBackend(group.rows, backendSyncId, agentBySync, maps),
+        rows: filterRowsByEngine(group.rows, engineSyncId, agentBySync, maps),
       })),
-    [model.groups, backendSyncId, agentBySync, maps],
+    [model.groups, engineSyncId, agentBySync, maps],
   );
   // 收起一个部门连它的子部门一起收走：groups 是 DFS 前序 + depth，遇到收起的那一个
   // 就把后面所有更深的组跳掉——只收一层会让子部门浮在收起的父部门下面。与桌面端
@@ -193,8 +166,8 @@ export function OrgIndexPanel(props: OrgIndexPanelProps) {
     return visible;
   }, [matchedGroups, collapsed]);
 
-  const selectedBackend = backends.find((b) => b.sync_id === backendSyncId);
-  const backendName = selectedBackend ? backendLabel(selectedBackend) : "";
+  const engineName =
+    engineProfiles.find((p) => p.sync_id === engineSyncId)?.name ?? "";
   const reportsToName =
     reportsToOptions.find((a) => a.id === reportsToId)?.name ?? "";
 
@@ -202,11 +175,11 @@ export function OrgIndexPanel(props: OrgIndexPanelProps) {
     search.trim()
       ? { key: "search", label: search.trim(), clear: () => setSearch("") }
       : null,
-    backendSyncId
+    engineSyncId
       ? {
-          key: "backend",
-          label: t("org.index.filters.backendLabel", { name: backendName }),
-          clear: () => setBackendSyncId(""),
+          key: "engine",
+          label: t("org.index.filters.engineLabel", { name: engineName }),
+          clear: () => setEngineSyncId(""),
         }
       : null,
     reportsToId > 0
@@ -229,21 +202,21 @@ export function OrgIndexPanel(props: OrgIndexPanelProps) {
   const filterChips = conditions.filter((c) => c.key !== "search");
   const clearAll = () => {
     setSearch("");
-    setBackendSyncId("");
+    setEngineSyncId("");
     setReportsToId(0);
     setNeedsSetup(false);
   };
 
   const allFilterSections: FilterSection[] = [
     {
-      key: "backend",
-      heading: t("org.index.filters.backendAria"),
-      icon: <Server className="size-3.5" aria-hidden="true" />,
-      value: backendSyncId,
-      onValueChange: setBackendSyncId,
-      options: backends.map((b) => ({
-        value: b.sync_id,
-        label: b.name ?? b.sync_id,
+      key: "engine",
+      heading: t("org.index.filters.engineAria"),
+      icon: <Cpu className="size-3.5" aria-hidden="true" />,
+      value: engineSyncId,
+      onValueChange: setEngineSyncId,
+      options: engineProfiles.map((p) => ({
+        value: p.sync_id,
+        label: p.name || p.sync_id,
       })),
     },
     {
@@ -328,10 +301,10 @@ export function OrgIndexPanel(props: OrgIndexPanelProps) {
             data-testid="org-index-filter-chips"
           >
             <FilterChip
-              pressed={!needsSetup && !backendSyncId}
+              pressed={!needsSetup && !engineSyncId}
               onClick={() => {
                 setNeedsSetup(false);
-                setBackendSyncId("");
+                setEngineSyncId("");
               }}
             >
               {t("org.index.filters.all")}
@@ -342,17 +315,15 @@ export function OrgIndexPanel(props: OrgIndexPanelProps) {
             >
               {t("org.index.filters.needsSetup")}
             </FilterChip>
-            {backends.map((b) => (
+            {engineProfiles.map((p) => (
               <FilterChip
-                key={b.sync_id}
-                pressed={backendSyncId === b.sync_id}
+                key={p.sync_id}
+                pressed={engineSyncId === p.sync_id}
                 onClick={() =>
-                  setBackendSyncId((cur) =>
-                    cur === b.sync_id ? "" : b.sync_id,
-                  )
+                  setEngineSyncId((cur) => (cur === p.sync_id ? "" : p.sync_id))
                 }
               >
-                {backendLabel(b)}
+                {p.name || p.sync_id}
               </FilterChip>
             ))}
           </div>
@@ -421,7 +392,6 @@ export function OrgIndexPanel(props: OrgIndexPanelProps) {
                 onSelect={props.onSelect}
                 gap={needsSetupReasons.get(row.agent.id)}
                 {...rowDensity}
-                machine={props.isMobile ? machineOf(row.agent.id) : undefined}
               />
             ))}
             {groups.map((group) => (
@@ -460,9 +430,6 @@ export function OrgIndexPanel(props: OrgIndexPanelProps) {
                     onSelect={props.onSelect}
                     gap={needsSetupReasons.get(row.agent.id)}
                     {...rowDensity}
-                    machine={
-                      props.isMobile ? machineOf(row.agent.id) : undefined
-                    }
                   />
                 ))}
               </React.Fragment>

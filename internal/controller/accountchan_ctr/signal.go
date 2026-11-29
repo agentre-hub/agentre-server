@@ -8,6 +8,7 @@ package accountchan_ctr
 
 import (
 	"context"
+	"slices"
 
 	"github.com/cago-frame/cago/pkg/logger"
 	"go.uber.org/zap"
@@ -31,15 +32,18 @@ func New(svc accountchan_svc.AccountChanSvc) *Signals { return &Signals{svc: svc
 //
 // 交回的帧已经是线上字节：保留通道只运送，不解释内容。流关闭意味着这份订阅没了
 // （Redis 订阅彻底失败，或正在收尾），中继那侧据此只关掉那一条保留通道。
+//
+// daemonFingerprint 是这条连接所属机器的指纹（daemon 连接），客户端连接传空串：带作用域
+// 的信号（供应商租约吊销）只交给被点名的 daemon 连接，客户端连接永远收不到。
 func (s *Signals) SubscribeSignals(
-	ctx context.Context, accountID int64,
+	ctx context.Context, accountID int64, daemonFingerprint string,
 ) (<-chan []byte, func(), error) {
 	subscription, err := s.svc.Subscribe(ctx, accountID)
 	if err != nil {
 		return nil, nil, err
 	}
 	frames := make(chan []byte)
-	go encodeSignals(ctx, subscription, frames)
+	go encodeSignals(ctx, subscription, frames, daemonFingerprint)
 	return frames, subscription.Close, nil
 }
 
@@ -47,17 +51,16 @@ func (s *Signals) SubscribeSignals(
 // 认不出的信号种类（先发后收），为它掐掉整条信号路等于把一次可加的协议变更升级成
 // 一次故障。
 func encodeSignals(
-	ctx context.Context, subscription accountchan_svc.Subscription, frames chan<- []byte,
+	ctx context.Context, subscription accountchan_svc.Subscription, frames chan<- []byte, daemonFingerprint string,
 ) {
 	defer close(frames)
 	for signal := range subscription.Signals() {
+		if !addressedTo(signal, daemonFingerprint) {
+			continue
+		}
 		payload, err := encodeNotification(signal)
 		if err != nil {
 			logger.Ctx(ctx).Warn("encode account signal", zap.Error(err), zap.String("type", signal.Type))
-			continue
-		}
-		if payload == nil {
-			// 这一副本有意不发的种类（见 encodeNotification）。
 			continue
 		}
 		select {
@@ -66,4 +69,16 @@ func encodeSignals(
 			return
 		}
 	}
+}
+
+// addressedTo 判一条信号该不该交给这条连接：租约吊销只给 daemon 连接，且只给被点名的那几台
+// （Devices 为空 = 账号下每一台）；其余信号是账号级的，每条连接都收。
+func addressedTo(signal accountchan_svc.Frame, daemonFingerprint string) bool {
+	if signal.Type != accountchan_svc.FrameTypeLeaseRevoked {
+		return true
+	}
+	if daemonFingerprint == "" {
+		return false
+	}
+	return len(signal.Devices) == 0 || slices.Contains(signal.Devices, daemonFingerprint)
 }

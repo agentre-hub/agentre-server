@@ -114,20 +114,23 @@ type IssueLabelView struct {
 // IssueCardView 是板上的一张卡。执行归属三个字段本轮没有任何路径读，但必须往返得了
 // ——表单打开时那三颗 pill 要停在原来的位置上。
 type IssueCardView struct {
-	SyncID             string
-	Title              string
-	Description        string
-	Stage              string
-	Position           float64
-	ProjectSyncID      string
-	AgentSyncID        string
-	AgentBackendSyncID string
-	LLMProviderKey     string
-	LLMModelKey        string
-	ClosedAt           int64
-	CreatedAt          int64
-	UpdatedAt          int64
-	Labels             []IssueLabelView
+	SyncID        string
+	Title         string
+	Description   string
+	Stage         string
+	Position      float64
+	ProjectSyncID string
+	AgentSyncID   string
+	// EngineProfileSyncID 是任务指定的引擎配置（空 = 跟随执行 Agent 生效的那份）。
+	EngineProfileSyncID string
+	// DeviceFingerprint 是任务指定的设备（空 = 不指定，开会话时按派发规则选）。
+	DeviceFingerprint string
+	LLMProviderKey    string
+	LLMModelKey       string
+	ClosedAt          int64
+	CreatedAt         int64
+	UpdatedAt         int64
+	Labels            []IssueLabelView
 }
 
 // ProjectIssueCountView 是项目选择器每一项右侧的计数：该项目**及其子树**里未完成的
@@ -330,11 +333,18 @@ func toIssueCardView(row *sync_entity.SyncObject, labels []IssueLabelView) Issue
 		SyncID: row.SyncID, Title: p.Title, Description: p.Description,
 		Stage: normalizeStage(p.Stage), Position: p.Position,
 		ProjectSyncID: p.ProjectSyncID, AgentSyncID: p.AgentSyncID,
-		AgentBackendSyncID: p.AgentBackendSyncID,
-		LLMProviderKey:     p.LLMProviderKey, LLMModelKey: p.LLMModelKey,
+		EngineProfileSyncID: p.EngineProfileSyncID, DeviceFingerprint: derefString(p.DeviceFingerprint),
+		LLMProviderKey: p.LLMProviderKey, LLMModelKey: p.LLMModelKey,
 		ClosedAt: p.ClosedAt, CreatedAt: row.Createtime, UpdatedAt: row.SyncUpdatedAt,
 		Labels: labels,
 	}
+}
+
+func derefString(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return *v
 }
 
 // normalizeStage 空串与不认识的阶段一律归到第一列：迁移默认与旧行都可能是空串，

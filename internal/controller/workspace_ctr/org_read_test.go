@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -21,20 +22,20 @@ func TestOrgChart_ServesDepartmentsAndAgentsForBrowserSession(t *testing.T) {
 			{SyncID: "dept-empty", Name: "还没人的部门", SortOrder: 0},
 			{SyncID: "dept-eng", Name: "工程", AccentColor: "#3B6896",
 				LeadAgentSyncID: "agent-1", SortOrder: 1},
-			{SyncID: "dept-fe", Name: "前端", ParentSyncID: "dept-eng", SortOrder: 2},
+			{SyncID: "dept-fe", Name: "前端", ParentSyncID: "dept-eng", SortOrder: 2,
+				DefaultEngineProfileSyncID: "ep-2"},
 		},
 		Agents: []workspace_svc.OrgAgentView{{
 			SyncID: "agent-1", Name: "前端 Agent", Description: "管样式的",
 			AvatarColor: "#3B6896", AvatarIcon: "sparkles", SystemBadge: "default",
 			DepartmentSyncID: "dept-eng", SortOrder: 3,
 			PromptJSON: `{"text":"你是一个前端"}`, ToolsJSON: `{"granted":["org"]}`,
-			ExecTargets: []workspace_svc.OrgExecTargetView{{
-				SyncID: "target-1", Rank: 1, BackendSyncID: "backend-1",
-				BackendName: "公司的 Codex", BackendType: "codex",
-				DeviceID: 21, DeviceName: "公司 Mac mini", DeviceFingerprint: "fp-online",
-				Availability: workspace_svc.AvailabilityAvailable, Current: true,
-				SkillsJSON: `{"granted":["web-search"]}`,
-			}},
+			Engine: &syncwire.AgentEnginePayload{
+				EngineProfileSyncID: "ep-1",
+				ExecConstraint:      syncwire.ExecConstraintPayload{Mode: "devices", Devices: []string{"fp-online"}},
+				SkillGrantsRuntime:  "codex", SkillGrantsJSON: `{"granted":["web-search"]}`,
+			},
+			EffectiveEngine: workspace_svc.DispatchEngineView{SyncID: "ep-1", Name: "公司的 Codex", Runtime: "codex"},
 		}},
 	}}
 	server := newWorkspaceTestServer(t, stub)
@@ -52,6 +53,7 @@ func TestOrgChart_ServesDepartmentsAndAgentsForBrowserSession(t *testing.T) {
 			LeadAgentSyncID string `json:"lead_agent_sync_id"`
 			AccentColor     string `json:"accent_color"`
 			SortOrder       int    `json:"sort_order"`
+			DefaultEngine   string `json:"default_engine_profile_sync_id"`
 		} `json:"departments"`
 		Agents []struct {
 			SyncID            string `json:"sync_id"`
@@ -65,20 +67,21 @@ func TestOrgChart_ServesDepartmentsAndAgentsForBrowserSession(t *testing.T) {
 			SortOrder         int    `json:"sort_order"`
 			PromptJSON        string `json:"prompt_json"`
 			ToolsJSON         string `json:"tools_json"`
-			ExecTargets       []struct {
-				SyncID        string `json:"sync_id"`
-				Rank          int    `json:"rank"`
-				BackendSyncID string `json:"backend_sync_id"`
-				BackendName   string `json:"backend_name"`
-				BackendType   string `json:"backend_type"`
-				DeviceName    string `json:"device_name"`
-				// 中继是点对点的：浏览器要在 URL 上带 daemon_fingerprint 才能拨到
-				// 这一档所在的机器，问它「这个后端上装了哪些技能包」。
-				DeviceFingerprint string `json:"device_fingerprint"`
-				Availability      string `json:"availability"`
-				Current           bool   `json:"current"`
-				SkillsJSON        string `json:"skills_json"`
-			} `json:"exec_targets"`
+			Engine            *struct {
+				EngineProfileSyncID string `json:"engine_profile_sync_id"`
+				ExecConstraint      struct {
+					Mode    string   `json:"mode"`
+					Devices []string `json:"devices"`
+				} `json:"exec_constraint"`
+				SkillGrantsRuntime string `json:"skill_grants_runtime"`
+				SkillGrantsJSON    string `json:"skill_grants_json"`
+			} `json:"engine"`
+			EffectiveEngine struct {
+				SyncID  string `json:"sync_id"`
+				Name    string `json:"name"`
+				Runtime string `json:"runtime"`
+			} `json:"effective_engine"`
+			EngineFollows bool `json:"engine_follows"`
 		} `json:"agents"`
 	}
 	decodeEnvelope(t, resp, &got)
@@ -88,6 +91,8 @@ func TestOrgChart_ServesDepartmentsAndAgentsForBrowserSession(t *testing.T) {
 	assert.Equal(t, "agent-1", got.Departments[1].LeadAgentSyncID)
 	assert.Equal(t, "#3B6896", got.Departments[1].AccentColor)
 	assert.Equal(t, "dept-eng", got.Departments[2].ParentSyncID)
+	assert.Equal(t, "ep-2", got.Departments[2].DefaultEngine)
+	assert.Empty(t, got.Departments[0].DefaultEngine)
 
 	require.Len(t, got.Agents, 1)
 	agent := got.Agents[0]
@@ -101,55 +106,15 @@ func TestOrgChart_ServesDepartmentsAndAgentsForBrowserSession(t *testing.T) {
 	assert.Equal(t, `{"text":"你是一个前端"}`, agent.PromptJSON)
 	assert.Equal(t, `{"granted":["org"]}`, agent.ToolsJSON)
 
-	require.Len(t, agent.ExecTargets, 1)
-	assert.Equal(t, "target-1", agent.ExecTargets[0].SyncID)
-	assert.Equal(t, "公司的 Codex", agent.ExecTargets[0].BackendName)
-	assert.Equal(t, "codex", agent.ExecTargets[0].BackendType)
-	assert.Equal(t, "公司 Mac mini", agent.ExecTargets[0].DeviceName)
-	assert.Equal(t, "fp-online", agent.ExecTargets[0].DeviceFingerprint,
-		"浏览器据它经中继拨到这一档所在的机器")
-	assert.Equal(t, workspace_svc.AvailabilityAvailable, agent.ExecTargets[0].Availability)
-	assert.True(t, agent.ExecTargets[0].Current)
-	assert.Equal(t, `{"granted":["web-search"]}`, agent.ExecTargets[0].SkillsJSON)
-}
-
-// 配一档执行目标时能挑的后端：**只读**的一份清单，每项说清楚在哪台机器上、
-// 此刻能不能用。它是这条通道上唯一一个以后端为对象的端点，且只有 GET。
-func TestSelectableBackends_ServesTheBackendPickerAndIsReadOnly(t *testing.T) {
-	stub := &stubWorkspaceSvc{backends: []workspace_svc.OrgBackendView{
-		{SyncID: "backend-1", Name: "公司的 Codex", BackendType: "codex",
-			DeviceID: 21, DeviceName: "公司 Mac mini",
-			Availability: workspace_svc.AvailabilityAvailable},
-		{SyncID: "backend-2", Name: "没写运行设备的那个", BackendType: "claude_code",
-			DeviceUnspecified: true, Availability: workspace_svc.AvailabilityNoDevice},
-	}}
-	server := newWorkspaceTestServer(t, stub)
-	cookie := newSessionCookie(t, 7)
-
-	resp := get(t, server.URL+"/v1/workspace/org/backends", cookie.Value)
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	assert.Equal(t, []int64{7}, stub.backendsInputs)
-
-	var got struct {
-		Backends []struct {
-			SyncID            string `json:"sync_id"`
-			Name              string `json:"name"`
-			BackendType       string `json:"backend_type"`
-			DeviceID          int64  `json:"device_id"`
-			DeviceName        string `json:"device_name"`
-			DeviceUnspecified bool   `json:"device_unspecified"`
-			Availability      string `json:"availability"`
-		} `json:"backends"`
-	}
-	decodeEnvelope(t, resp, &got)
-	require.Len(t, got.Backends, 2)
-	assert.Equal(t, "公司的 Codex", got.Backends[0].Name)
-	assert.Equal(t, "codex", got.Backends[0].BackendType)
-	assert.Equal(t, int64(21), got.Backends[0].DeviceID)
-	assert.Equal(t, "公司 Mac mini", got.Backends[0].DeviceName)
-	assert.Equal(t, workspace_svc.AvailabilityAvailable, got.Backends[0].Availability)
-	assert.True(t, got.Backends[1].DeviceUnspecified)
-	assert.Equal(t, workspace_svc.AvailabilityNoDevice, got.Backends[1].Availability)
+	require.NotNil(t, agent.Engine)
+	assert.Equal(t, "ep-1", agent.Engine.EngineProfileSyncID)
+	assert.Equal(t, "devices", agent.Engine.ExecConstraint.Mode)
+	assert.Equal(t, []string{"fp-online"}, agent.Engine.ExecConstraint.Devices)
+	assert.Equal(t, "codex", agent.Engine.SkillGrantsRuntime)
+	assert.Equal(t, `{"granted":["web-search"]}`, agent.Engine.SkillGrantsJSON)
+	assert.Equal(t, "公司的 Codex", agent.EffectiveEngine.Name)
+	assert.Equal(t, "codex", agent.EffectiveEngine.Runtime)
+	assert.False(t, agent.EngineFollows)
 }
 
 // 未登录读不到任何人的组织架构：读的范围与写的一样，只由鉴权上下文里的账号圈定。
@@ -157,12 +122,11 @@ func TestOrgReads_RejectUnauthenticated(t *testing.T) {
 	stub := &stubWorkspaceSvc{}
 	server := newWorkspaceTestServer(t, stub)
 
-	for _, path := range []string{"/v1/workspace/org", "/v1/workspace/org/backends"} {
+	for _, path := range []string{"/v1/workspace/org"} {
 		t.Run(path, func(t *testing.T) {
 			resp := get(t, server.URL+path, "")
 			assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 		})
 	}
 	assert.Empty(t, stub.orgChartInputs)
-	assert.Empty(t, stub.backendsInputs)
 }

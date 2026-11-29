@@ -41,8 +41,9 @@ const board = {
       position: 1,
       project_sync_id: "proj-web",
       agent_sync_id: "agent-alice",
-      // 这一档在账号的后端清单里已经没有了（在别处删掉的）。
-      agent_backend_sync_id: "backend-9",
+      // 这份引擎配置在账号里已经没有了（在别处删掉的）。
+      engine_profile_sync_id: "profile-9",
+      device_fingerprint: "",
       closed_at: 0,
       created_at: 1_700_000_000_000,
       updated_at: 1_700_000_100_000,
@@ -90,29 +91,84 @@ const agents = [
     sync_id: "agent-alice",
     name: "Alice",
     avatar_color: "agent-3",
-    has_available_target: true,
-    exec_targets: [],
+    engine: {
+      sync_id: "profile-1",
+      name: "Claude Code",
+      runtime: "claudecode",
+    },
+    engine_follows: true,
+    runnable: true,
   },
 ];
 
-const backends = [
+/** 账号里的引擎配置（/v1/engine/profiles）：任务的「引擎配置」一项从这里挑。 */
+const profiles = [
   {
-    sync_id: "backend-1",
+    sync_id: "profile-1",
     name: "Claude Code",
-    backend_type: "claude_code",
-    device_name: "MacBook",
-    device_unspecified: false,
-    availability: "available",
+    type: "claudecode",
+    provider_key: "",
+    model_key: "",
+    reasoning_effort: "",
   },
   {
-    sync_id: "backend-2",
+    sync_id: "profile-2",
     name: "Codex",
-    backend_type: "codex",
-    device_name: "builder",
-    device_unspecified: false,
-    availability: "offline",
+    type: "codex",
+    provider_key: "",
+    model_key: "",
+    reasoning_effort: "",
   },
 ];
+
+function reason(code: string) {
+  return {
+    code,
+    last_seen: 0,
+    runtime: "",
+    labels: [],
+    project: "",
+    provider: "",
+    engine: "",
+  };
+}
+
+/** 派发计划（/v1/workspace/dispatch-target）：任务的「设备」一项的候选与能否运行。 */
+const dispatchPlan = {
+  agent_sync_id: "agent-alice",
+  found: true,
+  chosen_by: "account_order",
+  engine: { sync_id: "profile-1", name: "Claude Code", runtime: "claudecode" },
+  devices: [
+    {
+      device_id: 1,
+      device_fingerprint: "fp-mac",
+      device_name: "MacBook",
+      kind: "desktop",
+      eligible: true,
+      chosen: true,
+      reason: reason(""),
+    },
+    {
+      device_id: 2,
+      device_fingerprint: "fp-builder",
+      device_name: "builder",
+      kind: "agentred",
+      eligible: false,
+      chosen: false,
+      reason: reason("app_not_running"),
+    },
+  ],
+  chosen: {
+    device_fingerprint: "fp-mac",
+    device_id: 1,
+    device_name: "MacBook",
+    kind: "desktop",
+    engine_sync_id: "profile-1",
+    runtime: "claudecode",
+  },
+  projects: [],
+};
 
 /** 最近一次看板取数的 query string。 */
 function lastBoardQuery(): URLSearchParams {
@@ -137,9 +193,9 @@ function mockBoardApi(agentRows: unknown[] = agents) {
     if (path.startsWith("/v1/workspace/issues")) return board;
     if (path === "/v1/workspace/projects") return { projects };
     if (path === "/v1/workspace/agents") return { agents: agentRows };
-    if (path === "/v1/workspace/org/backends") return { backends };
+    if (path.startsWith("/v1/workspace/dispatch-target?")) return dispatchPlan;
     if (path === "/v1/engine/providers") return { providers: [] };
-    if (path === "/v1/engine/backends") return { backends: [] };
+    if (path === "/v1/engine/profiles") return { profiles };
     if (path === "/v1/devices") return { devices: [] };
     if (path === "/v1/auth/me")
       return {
@@ -432,7 +488,7 @@ describe("the task form writes what the browser is allowed to write", () => {
     });
   });
 
-  it("keeps none of the machine and model once the agent is cleared", async () => {
+  it("keeps none of the engine, device and model once the agent is cleared", async () => {
     mockBoardApi();
     await renderBoard();
 
@@ -442,12 +498,12 @@ describe("the task form writes what the browser is allowed to write", () => {
     });
     open(await screen.findByTestId("task-pill-agent"));
     fireEvent.click(await screen.findByRole("menuitem", { name: /Alice/ }));
-    open(await screen.findByTestId("board-exec-target-pill"));
-    fireEvent.click(
-      await screen.findByTestId("board-exec-target-row-backend-1"),
-    );
+    open(await screen.findByTestId("board-engine-pill"));
+    fireEvent.click(await screen.findByTestId("board-engine-row-profile-2"));
+    open(await screen.findByTestId("board-device-pill"));
+    fireEvent.click(await screen.findByTestId("board-device-row-fp-mac"));
 
-    // 再把 Agent 摘掉：那两颗 pill 随即变回禁用态，刚选的机器已经解释不通了。
+    // 再把 Agent 摘掉：后几颗 pill 随即变回禁用态，刚选的引擎配置与设备已经解释不通了。
     open(screen.getByTestId("task-pill-agent"));
     fireEvent.click(screen.getByTestId("task-agent-none"));
     fireEvent.click(screen.getByTestId("task-form-submit"));
@@ -455,51 +511,80 @@ describe("the task form writes what the browser is allowed to write", () => {
     await waitFor(() => {
       expect(lastWrite("/v1/workspace/issues")).toMatchObject({
         agent_sync_id: "",
-        agent_backend_sync_id: "",
+        engine_profile_sync_id: "",
+        device_fingerprint: "",
         llm_provider_key: "",
         llm_model_key: "",
       });
     });
   });
 
-  it("lists only the account's existing backends on the machine pill — the browser cannot create one", async () => {
+  // 引擎配置与设备两项（规格 2026-11-25「看板任务」）：都可空；设备候选与能否运行来自派发
+  // 函数，按任务的成员、项目与所选引擎配置算，跑不了的留在列表里写原因、不可选。
+  it("saves the picked engine profile and device; the device list comes from dispatch for that profile", async () => {
     mockBoardApi();
     await renderBoard();
 
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    fireEvent.change(await screen.findByTestId("task-title"), {
+      target: { value: "Run it there" },
+    });
     open(await screen.findByTestId("task-pill-agent"));
     fireEvent.click(await screen.findByRole("menuitem", { name: /Alice/ }));
 
-    open(await screen.findByTestId("board-exec-target-pill"));
-    const rows = await screen.findAllByTestId(/^board-exec-target-row-/);
+    open(await screen.findByTestId("board-engine-pill"));
+    const engineRows = await screen.findAllByTestId(/^board-engine-row-/);
+    // 「跟随成员」+ 账号里的两份引擎配置。
+    expect(engineRows).toHaveLength(profiles.length + 1);
+    fireEvent.click(screen.getByTestId("board-engine-row-profile-2"));
 
-    // 「跟随 Agent 绑定」+ 账号里已有的两个后端，再没有第四行可点。
-    expect(rows).toHaveLength(backends.length + 1);
-    expect(rows.some((row) => row.textContent?.includes("Claude Code"))).toBe(
-      true,
+    await waitFor(() =>
+      expect(
+        mockedApi.mock.calls.some(
+          ([path]) =>
+            String(path).startsWith("/v1/workspace/dispatch-target?") &&
+            String(path).includes("agent_sync_id=agent-alice") &&
+            String(path).includes("engine_sync_id=profile-2"),
+        ),
+      ).toBe(true),
     );
-    expect(screen.queryByTestId("board-exec-target-create")).toBeNull();
+    open(await screen.findByTestId("board-device-pill"));
+    const blocked = await screen.findByTestId("board-device-row-fp-builder");
+    expect(blocked.hasAttribute("disabled")).toBe(true);
+    expect(blocked.textContent).toContain(
+      "Agentre isn't running on that computer",
+    );
+    fireEvent.click(screen.getByTestId("board-device-row-fp-mac"));
+    fireEvent.click(screen.getByTestId("task-form-submit"));
+
+    await waitFor(() => {
+      expect(lastWrite("/v1/workspace/issues")).toMatchObject({
+        agent_sync_id: "agent-alice",
+        engine_profile_sync_id: "profile-2",
+        device_fingerprint: "fp-mac",
+      });
+    });
   });
 
-  // 钉住的那台机器在别处被删掉了：pill 早就画成「跟随 Agent 绑定」（清单里找不到
-  // 它），值却还是那个已经消失的标识，保存时服务端按引用核对直接拒，而界面上没有
-  // 任何一个字段能让用户改正。
-  it("drops a pin whose backend is gone from the account, so the save is not rejected on a dead reference", async () => {
+  // 钉住的那份引擎配置在别处被删掉了：pill 早就画成「跟随成员」（清单里找不到它），值却
+  // 还是那个已经消失的标识，保存时服务端按引用核对直接拒，而界面上没有任何一个字段能让
+  // 用户改正。
+  it("drops a pin whose engine profile is gone from the account, so the save is not rejected on a dead reference", async () => {
     mockBoardApi();
     await renderBoard();
 
-    // 这张卡钉着 backend-9，账号的后端清单里没有它。
     fireEvent.click(
       within(screen.getByTestId("board-column-todo")).getByText(
         "Fix the login redirect",
       ),
     );
     await screen.findByTestId("task-form");
+    await screen.findByTestId("board-engine-pill");
     fireEvent.click(screen.getByTestId("task-form-submit"));
 
     await waitFor(() => {
       expect(lastWrite("/v1/workspace/issues/update")).toMatchObject({
-        agent_backend_sync_id: "",
+        engine_profile_sync_id: "",
       });
     });
   });

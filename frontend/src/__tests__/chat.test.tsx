@@ -140,16 +140,9 @@ const agents = [
     name: "后端 Agent",
     avatar_color: "agent-3",
     avatar_icon: "bot",
-    has_available_target: true,
-    exec_targets: [
-      {
-        rank: 1,
-        device_name: "书房小主机",
-        availability: "available",
-        current: true,
-        device_unspecified: false,
-      },
-    ],
+    runnable: true,
+    engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
+    engine_follows: true,
   },
 ];
 
@@ -3199,8 +3192,9 @@ describe("对话页：项目设置弹窗", () => {
       name: "Docs Agent",
       avatar_color: "agent-7",
       avatar_icon: "bot",
-      has_available_target: true,
-      exec_targets: [],
+      runnable: true,
+      engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
+      engine_follows: true,
     },
     {
       sync_id: "ag-3",
@@ -3208,8 +3202,9 @@ describe("对话页：项目设置弹窗", () => {
       avatar_color: "agent-9",
       avatar_icon: "preset:nope",
       project_sync_ids: ["p-1"],
-      has_available_target: true,
-      exec_targets: [],
+      runnable: true,
+      engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
+      engine_follows: true,
     },
   ];
 

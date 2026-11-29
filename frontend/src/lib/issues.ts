@@ -39,7 +39,10 @@ export interface IssueItem {
   /** 空 = 未归属。 */
   project_sync_id?: string;
   agent_sync_id?: string;
-  agent_backend_sync_id?: string;
+  /** 任务点名的引擎配置；空 = 跟随成员生效的那份。 */
+  engine_profile_sync_id?: string;
+  /** 任务点名的设备指纹；空 = 按派发规则选。 */
+  device_fingerprint?: string;
   llm_provider_key?: string;
   llm_model_key?: string;
   closed_at: number;
@@ -73,7 +76,8 @@ export interface IssueFields {
   stage?: string;
   project_sync_id?: string;
   agent_sync_id?: string;
-  agent_backend_sync_id?: string;
+  engine_profile_sync_id?: string;
+  device_fingerprint?: string;
   llm_provider_key?: string;
   llm_model_key?: string;
   label_sync_ids?: string[];

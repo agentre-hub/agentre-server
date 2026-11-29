@@ -20,23 +20,15 @@ import type { NewConvAgent } from "@/components/session/newconv/types";
 
 function agent(
   sync_id: string,
-  has_available_target: boolean,
+  runnable: boolean,
   name = sync_id,
 ): NewConvAgent {
   return {
     sync_id,
     name,
-    has_available_target,
-    exec_targets: has_available_target
-      ? [
-          {
-            rank: 1,
-            availability: "available",
-            current: true,
-            device_name: "m1",
-          },
-        ]
-      : [{ rank: 1, availability: "offline", device_name: "m1" }],
+    engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
+    engine_follows: true,
+    runnable,
   };
 }
 

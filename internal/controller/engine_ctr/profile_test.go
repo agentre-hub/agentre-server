@@ -22,6 +22,9 @@ type stubProfileSvc struct {
 	userID    int64
 	syncID    string
 	cliPathIn engine_svc.DeviceCLIPathWriteInput
+	order     []string
+	labelsFP  string
+	labels    []string
 	err       error
 }
 
@@ -76,6 +79,25 @@ func (s *stubProfileSvc) ListDeviceCLIPaths(_ context.Context, userID int64) ([]
 func (s *stubProfileSvc) SetDeviceCLIPath(_ context.Context, in engine_svc.DeviceCLIPathWriteInput) (*engine_svc.DeviceCLIPathView, error) {
 	s.cliPathIn = in
 	return &engine_svc.DeviceCLIPathView{Runtime: in.Runtime, Fingerprint: in.Fingerprint, CLIPath: in.CLIPath}, nil
+}
+
+func (s *stubProfileSvc) prefs() []engine_svc.DevicePrefView {
+	return []engine_svc.DevicePrefView{
+		{DeviceID: 2, Fingerprint: "sha256:bbbb", Name: "box", Kind: "agentred", Labels: []string{"gpu"}},
+		{DeviceID: 1, Fingerprint: "sha256:aaaa", Name: "mac", Kind: "desktop", Labels: []string{}},
+	}
+}
+func (s *stubProfileSvc) ListDevicePrefs(_ context.Context, userID int64) ([]engine_svc.DevicePrefView, error) {
+	s.userID = userID
+	return s.prefs(), nil
+}
+func (s *stubProfileSvc) ReorderDevices(_ context.Context, userID int64, fingerprints []string) ([]engine_svc.DevicePrefView, error) {
+	s.userID, s.order = userID, fingerprints
+	return s.prefs(), s.err
+}
+func (s *stubProfileSvc) SetDeviceLabels(_ context.Context, userID int64, fingerprint string, labels []string) ([]engine_svc.DevicePrefView, error) {
+	s.userID, s.labelsFP, s.labels = userID, fingerprint, labels
+	return s.prefs(), s.err
 }
 
 var _ engine_svc.ProfileSvc = (*stubProfileSvc)(nil)
@@ -242,6 +264,36 @@ func TestDeviceCLIPaths_ThenListAndSetByRuntimeAndDevice(t *testing.T) {
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Equal(t, engine_svc.DeviceCLIPathWriteInput{UserID: 7, Runtime: "codex", Fingerprint: "sha256:aaaa", CLIPath: ""}, stub.cliPathIn)
 	assert.JSONEq(t, `{"runtime":"codex","fingerprint":"sha256:aaaa","cli_path":""}`, string(data))
+}
+
+// 设置 › 设备：设备顺序即账号顺序（控制台没有本机优先开关），标签整组替换；两条写都交回新的
+// 设备顺序，界面不必再读一次。
+func TestDevicePrefs_ThenListReorderAndSetLabels(t *testing.T) {
+	stub := &stubProfileSvc{}
+	do := profileServer(t, stub)
+	const want = `{"devices":[{"device_id":2,"fingerprint":"sha256:bbbb","name":"box","kind":"agentred","labels":["gpu"]},` +
+		`{"device_id":1,"fingerprint":"sha256:aaaa","name":"mac","kind":"desktop","labels":[]}]}`
+
+	resp, data := do(http.MethodGet, "/v1/engine/device-prefs", "")
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, int64(7), stub.userID)
+	assert.JSONEq(t, want, string(data))
+
+	resp, data = do(http.MethodPut, "/v1/engine/device-prefs/order", `{"fingerprints":["sha256:bbbb","sha256:aaaa"]}`)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, []string{"sha256:bbbb", "sha256:aaaa"}, stub.order)
+	assert.JSONEq(t, want, string(data))
+
+	resp, data = do(http.MethodPut, "/v1/engine/device-prefs/labels", `{"fingerprint":"sha256:bbbb","labels":["gpu"]}`)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, "sha256:bbbb", stub.labelsFP)
+	assert.Equal(t, []string{"gpu"}, stub.labels)
+	assert.JSONEq(t, want, string(data))
+
+	// 清空标签是一个合法写入：labels 给空数组。
+	resp, _ = do(http.MethodPut, "/v1/engine/device-prefs/labels", `{"fingerprint":"sha256:bbbb","labels":[]}`)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Empty(t, stub.labels)
 }
 
 // 引擎配置的读写只认浏览器会话：没有会话的请求进不来。

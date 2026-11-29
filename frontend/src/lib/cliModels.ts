@@ -40,25 +40,21 @@ export function resetCLIModelsCache(): void {
 }
 
 /**
- * 这条后端在 `fingerprint` 那台设备上配过的 CLI 可执行文件路径（per-device 覆盖）；
- * 没配就是空串，由 CLI 按 PATH 找。读不出来时**原样抛出**：把「读失败」当成「没配」
- * 会让目录问到 PATH 上随便哪一个 CLI，与桌面端 agent_backend_svc.ListCLIModels 同一条。
+ * `fingerprint` 那台设备上 `runtime` 这种运行时配过的 CLI 可执行文件路径（设置 › 设备：
+ * 仅此设备的覆盖）；没配就是空串，由 CLI 按 PATH 找。读不出来时**原样抛出**：把「读失败」
+ * 当成「没配」会让目录问到 PATH 上随便哪一个 CLI。
  */
-export async function cliOverlayPath(
+export async function deviceCLIPath(
   fingerprint: string,
-  backendSyncId: string,
+  runtime: string,
 ): Promise<string> {
   const response = await api<{
-    overlays?: {
-      backend_sync_id: string;
-      fingerprint: string;
-      cli_path: string;
-    }[];
-  }>("/v1/engine/cli-overlays");
-  const overlay = (response.overlays ?? []).find(
-    (o) => o.backend_sync_id === backendSyncId && o.fingerprint === fingerprint,
+    cli_paths?: { runtime: string; fingerprint: string; cli_path: string }[];
+  }>("/v1/engine/device-cli-paths");
+  const hit = (response.cli_paths ?? []).find(
+    (p) => p.runtime === runtime && p.fingerprint === fingerprint,
   );
-  return overlay?.cli_path ?? "";
+  return hit?.cli_path ?? "";
 }
 
 /**

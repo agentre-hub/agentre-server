@@ -56,7 +56,6 @@ var en = map[int]string{
 	OrgKindNotWritable:            "this kind cannot be created or edited from the web",
 	OrgObjectNotFound:             "object not found",
 	OrgObjectDeleted:              "this object has been deleted",
-	OrgBackendNotFound:            "the referenced agent backend does not exist",
 	OrgSystemAgentImmutable:       "the built-in agent cannot be deleted or moved",
 	OrgProjectParentCycle:         "the parent project cannot be the project itself or one of its descendants",
 	OrgProjectMemberExists:        "this agent is already a member of the project",
@@ -70,7 +69,6 @@ var en = map[int]string{
 	PortForwardLinksUnavailable: "this deployment does not offer port forwarding right now",
 
 	EngineProviderNotFound:      "provider not found",
-	EngineBackendNotFound:       "agent backend not found",
 	EngineBuiltinForbidden:      "builtin backends cannot be created from the browser",
 	EngineBackendDeviceNotFound: "the selected device is not an active device on this account",
 

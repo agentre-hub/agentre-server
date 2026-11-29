@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { agentRoster } from "@/lib/agents";
 import { api } from "@/lib/api";
 import * as accountChannel from "@/lib/accountChannel";
 import { useOrgData } from "@/pages/org/useOrgData";
@@ -34,6 +35,7 @@ describe("useOrgData", () => {
   beforeEach(() => {
     mockedApi.mockReset();
     mockedStartChannel.mockReset();
+    agentRoster.invalidate();
     stop = vi.fn<() => void>();
     mockedStartChannel.mockReturnValue({ stop });
   });
@@ -42,13 +44,21 @@ describe("useOrgData", () => {
     vi.restoreAllMocks();
   });
 
-  it("Given the page mounts, When data loads, Then it fetches both the org chart and the backend picker list", async () => {
+  it("Given the page mounts, When data loads, Then it fetches the org chart, the engine profiles, the providers and the agent roster — and never the retired backend picker", async () => {
+    const asked: string[] = [];
     mockedApi.mockImplementation(async (path: string) => {
+      asked.push(path);
       if (path === "/v1/workspace/org") {
         return { departments: [], agents: [] };
       }
-      if (path === "/v1/workspace/org/backends") {
-        return { backends: [] };
+      if (path === "/v1/engine/profiles") {
+        return { profiles: [{ sync_id: "p-1", name: "Claude" }] };
+      }
+      if (path === "/v1/engine/providers") {
+        return { providers: [{ provider_key: "k", name: "Anthropic" }] };
+      }
+      if (path === "/v1/workspace/agents") {
+        return { agents: [{ sync_id: "a-1", runnable: false }] };
       }
       throw new Error(`unexpected path ${path}`);
     });
@@ -57,12 +67,38 @@ describe("useOrgData", () => {
 
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.chart).toEqual({ departments: [], agents: [] });
-    expect(result.current.backends).toEqual([]);
+    await waitFor(() =>
+      expect(result.current.engineProfiles).toEqual([
+        { sync_id: "p-1", name: "Claude" },
+      ]),
+    );
+    expect(result.current.providers).toEqual([
+      { provider_key: "k", name: "Anthropic" },
+    ]);
+    await waitFor(() =>
+      expect(result.current.roster).toEqual([
+        { sync_id: "a-1", runnable: false },
+      ]),
+    );
     expect(result.current.error).toBeNull();
+    expect(asked).not.toContain("/v1/workspace/org/backends");
+  });
+
+  it("Given the engine endpoints fail, When the page loads, Then the org chart still renders — the engine card just has no options", async () => {
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path === "/v1/workspace/org") return { departments: [], agents: [] };
+      throw new Error("engine down");
+    });
+
+    const { result } = renderHook(() => useOrgData());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.error).toBeNull();
+    expect(result.current.chart).toEqual({ departments: [], agents: [] });
+    expect(result.current.engineProfiles).toEqual([]);
   });
 
   it("Given the account channel is mounted, When the hook unmounts, Then the channel is stopped", async () => {
-    mockedApi.mockResolvedValue({ departments: [], agents: [], backends: [] });
+    mockedApi.mockResolvedValue({ departments: [], agents: [] });
 
     const { unmount } = renderHook(() => useOrgData());
     await waitFor(() => expect(mockedStartChannel).toHaveBeenCalledTimes(1));
@@ -78,7 +114,7 @@ describe("useOrgData", () => {
         callCount += 1;
         return { departments: [], agents: [] };
       }
-      return { backends: [] };
+      return {};
     });
 
     renderHook(() => useOrgData());
@@ -103,9 +139,7 @@ describe("useOrgData", () => {
 
   it("Given the account channel never connects at all (mount throws / handle is inert), When the hook is used, Then the initial load still succeeds — nothing about the org face depends on the channel being up", async () => {
     mockedApi.mockImplementation(async (path: string) =>
-      path === "/v1/workspace/org"
-        ? { departments: [], agents: [] }
-        : { backends: [] },
+      path === "/v1/workspace/org" ? { departments: [], agents: [] } : {},
     );
     // 通道整个连不上的极端：mount 本身就抛。组织面必须照常能读到数据。
     mockedStartChannel.mockImplementation(() => {

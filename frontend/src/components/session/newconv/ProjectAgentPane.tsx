@@ -331,12 +331,12 @@ function MemberGroup({
             <button
               type="button"
               data-testid={`project-agent-${agent.sync_id}`}
-              disabled={!agent.has_available_target}
-              aria-disabled={!agent.has_available_target}
+              disabled={!agent.runnable}
+              aria-disabled={!agent.runnable}
               onClick={() => onPick(agent)}
               className={cn(
                 "flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left transition-colors",
-                agent.has_available_target
+                agent.runnable
                   ? "bg-field-fill hover:bg-field-fill-hover"
                   : "cursor-not-allowed bg-secondary",
               )}
@@ -352,7 +352,7 @@ function MemberGroup({
                   <span
                     className={cn(
                       "truncate text-aux font-semibold",
-                      agent.has_available_target
+                      agent.runnable
                         ? "text-foreground"
                         : "text-muted-foreground",
                     )}
@@ -368,7 +368,7 @@ function MemberGroup({
                 <span
                   className={cn(
                     "truncate text-2xs",
-                    agent.has_available_target
+                    agent.runnable
                       ? "text-muted-foreground"
                       : "text-status-waiting-text",
                   )}
@@ -376,7 +376,7 @@ function MemberGroup({
                   {targetSummary(agent, t)}
                 </span>
               </span>
-              {agent.has_available_target && (
+              {agent.runnable && (
                 <ChevronRight
                   aria-hidden="true"
                   className="size-4 shrink-0 text-decorative-foreground"

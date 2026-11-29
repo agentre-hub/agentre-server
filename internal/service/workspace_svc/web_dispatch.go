@@ -305,70 +305,103 @@ func (r *dispatchResolver) projectPicker(
 func (s *workspaceSvc) WebDispatchPlan(
 	ctx context.Context, in WebDispatchPlanInput,
 ) (*WebDispatchPlan, error) {
-	rows, err := sync_repo.SyncObject().ListByKinds(ctx, in.UserID, dispatchKinds)
+	dc, err := loadDispatchContext(ctx, in.UserID, nil)
 	if err != nil {
 		return nil, err
 	}
-	account := indexDispatchRows(rows)
-	agentRow := account.live(sync_entity.KindAgent, in.AgentSyncID)
+	agentRow := dc.account.live(sync_entity.KindAgent, in.AgentSyncID)
 	if agentRow == nil {
 		return nil, i18n.NewNotFoundError(ctx, code.NotFound)
 	}
 	var agent syncwire.AgentPayload
 	_ = json.Unmarshal([]byte(agentRow.Payload), &agent)
 
-	engineRow := account.effectiveEngine(agent)
+	engineRow := dc.account.effectiveEngine(agent)
 	if in.EngineSyncID != "" {
 		// 本会话换用的配置必须存活；找不到不静默回到成员那份。
-		if engineRow = account.live(syncwire.KindEngineProfile, in.EngineSyncID); engineRow == nil {
+		if engineRow = dc.account.live(syncwire.KindEngineProfile, in.EngineSyncID); engineRow == nil {
 			return nil, i18n.NewNotFoundError(ctx, code.EngineProfileNotFound)
 		}
 	}
 	if engineRow == nil {
 		return nil, i18n.NewError(ctx, code.DispatchEngineProfileRequired)
 	}
-	engine, providers := account.engineInput(engineRow)
-
-	input := dispatch.Input{
-		Engine: engine, Providers: providers, ManualDevice: in.Device,
-		Constraint: constraintOf(agent.Engine),
+	if in.ProjectSyncID != "" && dc.account.live(sync_entity.KindProject, in.ProjectSyncID) == nil {
+		return nil, i18n.NewNotFoundError(ctx, code.NotFound)
 	}
-	if in.ProjectSyncID != "" {
-		project := account.live(sync_entity.KindProject, in.ProjectSyncID)
-		if project == nil {
-			return nil, i18n.NewNotFoundError(ctx, code.NotFound)
-		}
+	engine, res, err := dc.evaluate(agent, engineRow, in.ProjectSyncID, in.Device)
+	if err != nil {
+		return nil, err
+	}
+	return dc.resolver.view(in, engine, res, dc.account)
+}
+
+// dispatchContext 是一次读够的账号派发材料：同步对象、设备、上报的情况与设备偏好。派发计划
+// 只判一名成员；总览与设备展开要对每名成员各判一次，共用这一份，不为每名成员重读一遍。
+type dispatchContext struct {
+	account  *dispatchAccount
+	rows     []*sync_entity.SyncObject
+	devices  []*device_entity.Device
+	facts    map[int64]*syncwire.DeviceFactsReport
+	order    []string
+	labels   map[string][]string
+	resolver *dispatchResolver
+}
+
+// loadDispatchContext 读派发要的全部数据；extraKinds 是调用方另要的同步对象（随 rows 一并返回，
+// 不参与判定）。
+func loadDispatchContext(ctx context.Context, userID int64, extraKinds []string) (*dispatchContext, error) {
+	kinds := append(slices.Clone(dispatchKinds), extraKinds...)
+	rows, err := sync_repo.SyncObject().ListByKinds(ctx, userID, kinds)
+	if err != nil {
+		return nil, err
+	}
+	devices, err := device_repo.Device().ListByUser(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	facts, err := loadFacts(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	account := indexDispatchRows(rows)
+	order, labels := account.devicePrefs()
+	return &dispatchContext{
+		account: account, rows: rows, devices: devices, facts: facts, order: order, labels: labels,
+		resolver: newDispatchResolver(ctx, userID, devices, account.locationsByFP),
+	}, nil
+}
+
+// evaluate 用共享派发函数判这名成员在 engineRow 这份配置下每台设备能不能跑。projectSyncID
+// 为空即不做项目路径判定；调用方先确认项目存活。
+func (dc *dispatchContext) evaluate(
+	agent syncwire.AgentPayload, engineRow *sync_entity.SyncObject, projectSyncID, manualDevice string,
+) (dispatch.EngineProfile, dispatch.Result, error) {
+	engine, providers := dc.account.engineInput(engineRow)
+	input := dispatch.Input{
+		Engine: engine, Providers: providers, ManualDevice: manualDevice,
+		Constraint: constraintOf(agent.Engine), AccountOrder: dc.order,
+	}
+	if projectSyncID != "" {
 		var pp syncwire.ProjectPayload
-		_ = json.Unmarshal([]byte(project.Payload), &pp)
-		input.ProjectID, input.ProjectName = in.ProjectSyncID, pp.Name
+		if project := dc.account.live(sync_entity.KindProject, projectSyncID); project != nil {
+			_ = json.Unmarshal([]byte(project.Payload), &pp)
+		}
+		input.ProjectID, input.ProjectName = projectSyncID, pp.Name
 		if pp.DefaultDeviceFingerprint != nil {
 			input.ProjectDefaultDevice = *pp.DefaultDeviceFingerprint
 		}
 	}
-
-	devices, err := device_repo.Device().ListByUser(ctx, in.UserID)
-	if err != nil {
-		return nil, err
-	}
-	facts, err := loadFacts(ctx, in.UserID)
-	if err != nil {
-		return nil, err
-	}
-	order, labels := account.devicePrefs()
-	input.AccountOrder = order
-	resolver := newDispatchResolver(ctx, in.UserID, devices, account.locationsByFP)
-	for _, dev := range devices {
-		d, ok, err := resolver.candidate(dev, labels[dev.Fingerprint], facts[dev.ID], in.ProjectSyncID)
+	for _, dev := range dc.devices {
+		d, ok, err := dc.resolver.candidate(dev, dc.labels[dev.Fingerprint], dc.facts[dev.ID], projectSyncID)
 		if err != nil {
-			return nil, err
+			return engine, dispatch.Result{}, err
 		}
 		if ok {
 			input.Devices = append(input.Devices, d)
 		}
 	}
-
-	res := dispatch.Evaluate(input)
-	return resolver.view(in, engine, res, account)
+	return engine, dispatch.Evaluate(input), nil
 }
 
 // view 把判定结果换成视图：每台设备的身份与原因，选中设备的 cwd 与可挑的项目。
@@ -435,4 +468,49 @@ func constraintOf(e *syncwire.AgentEnginePayload) dispatch.Constraint {
 	default:
 		return dispatch.Constraint{}
 	}
+}
+
+// EngineProfileDeviceView 是引擎配置编辑框「各设备上」的一行：派发判定加上那台设备上报的
+// 该运行时版本（没上报或没找到时为空）。
+type EngineProfileDeviceView struct {
+	DispatchDeviceView
+	Version string
+}
+
+// EngineProfileAvailability 用共享派发函数判一份引擎配置在每台参与派发的设备上能不能跑：
+// 不带成员约束、不带项目、不带手动设备，顺序即账号设备顺序（与桌面端 ListEngineProfileAvailability
+// 同一口径）。配置不存在（或已删）时是找不到。
+func (s *workspaceSvc) EngineProfileAvailability(
+	ctx context.Context, userID int64, engineSyncID string,
+) ([]EngineProfileDeviceView, error) {
+	dc, err := loadDispatchContext(ctx, userID, nil)
+	if err != nil {
+		return nil, err
+	}
+	engineRow := dc.account.live(syncwire.KindEngineProfile, engineSyncID)
+	if engineRow == nil {
+		return nil, i18n.NewNotFoundError(ctx, code.EngineProfileNotFound)
+	}
+	engine, res, err := dc.evaluate(syncwire.AgentPayload{}, engineRow, "", "")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]EngineProfileDeviceView, 0, len(res.Devices))
+	for _, d := range res.Devices {
+		dev := dc.resolver.deviceByFP[d.Fingerprint]
+		view := EngineProfileDeviceView{DispatchDeviceView: DispatchDeviceView{
+			DeviceID: dev.ID, Fingerprint: d.Fingerprint, Name: dev.EffectiveName(), Kind: dev.Kind,
+			Eligible: d.Eligible, Reason: reasonView(d.Reason),
+		}}
+		if report := dc.facts[dev.ID]; report != nil {
+			for _, rt := range report.Runtimes {
+				if rt.Runtime == engine.Runtime && rt.Found {
+					view.Version = rt.Version
+					break
+				}
+			}
+		}
+		out = append(out, view)
+	}
+	return out, nil
 }

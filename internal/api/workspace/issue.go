@@ -11,9 +11,8 @@ import "github.com/cago-frame/cago/server/mux"
 // 读一条、写七条。写那七条与组织面同形：建（`/…`）、改（`/…/update`）、删
 // （`/…/delete`），加上拖动自己那一条（`/v1/workspace/issues/move`）。
 //
-// **这里没有、也不会有 agent_backend 的建与改**（与 org.go 顶部同一条理由）：它是
-// 设备级对象，浏览器建出来的档必然不可用。机器那颗 pill 只能从已有后端里挑一个，
-// 引用它的是 IssueFields.AgentBackendSyncID 这个**同步标识**。
+// 任务的执行归属（规格 2026-11-25「看板任务」）是可选的引擎配置（引用已有配置的同步标识）
+// 与可选的设备（一台桌面端或 agentred 的指纹）。
 //
 // **指针 = 「这次请求没提到这个键」**，与组织面同一口径：服务端只覆盖明确涉及的键，
 // 载荷里其余的原值原样留下。省略与显式传 null 是同一件事，都不改。
@@ -63,12 +62,15 @@ type IssueItem struct {
 	Stage       string  `json:"stage"`
 	Position    float64 `json:"position"`
 	// ProjectSyncID 为空即未归属。
-	ProjectSyncID      string `json:"project_sync_id,omitempty"`
-	AgentSyncID        string `json:"agent_sync_id,omitempty"`
-	AgentBackendSyncID string `json:"agent_backend_sync_id,omitempty"`
-	LLMProviderKey     string `json:"llm_provider_key,omitempty"`
-	LLMModelKey        string `json:"llm_model_key,omitempty"`
-	ClosedAt           int64  `json:"closed_at"`
+	ProjectSyncID string `json:"project_sync_id,omitempty"`
+	AgentSyncID   string `json:"agent_sync_id,omitempty"`
+	// EngineProfileSyncID 为空 = 跟随执行 Agent 生效的引擎配置。
+	EngineProfileSyncID string `json:"engine_profile_sync_id,omitempty"`
+	// DeviceFingerprint 为空 = 不指定设备，开会话时按派发规则选。
+	DeviceFingerprint string `json:"device_fingerprint,omitempty"`
+	LLMProviderKey    string `json:"llm_provider_key,omitempty"`
+	LLMModelKey       string `json:"llm_model_key,omitempty"`
+	ClosedAt          int64  `json:"closed_at"`
 	// CreatedAt 是账号第一次见到这张卡的时刻（见 IssueBoardRequest 上的注释）。
 	CreatedAt int64       `json:"created_at"`
 	UpdatedAt int64       `json:"updated_at"`
@@ -108,12 +110,13 @@ type IssueFields struct {
 	Stage *string `json:"stage" binding:"omitempty,oneof=todo doing review done"`
 	// ProjectSyncID 为空串即未归属；不传则不动原来的归属。
 	ProjectSyncID *string `json:"project_sync_id" binding:"omitempty,max=255"`
-	// 执行归属的三个「指向」。AgentBackendSyncID 引用的是账号里**已有**的后端
-	// （浏览器建不出后端，见包顶部）。
-	AgentSyncID        *string `json:"agent_sync_id" binding:"omitempty,max=255"`
-	AgentBackendSyncID *string `json:"agent_backend_sync_id" binding:"omitempty,max=255"`
-	LLMProviderKey     *string `json:"llm_provider_key" binding:"omitempty,max=255"`
-	LLMModelKey        *string `json:"llm_model_key" binding:"omitempty,max=255"`
+	// 执行归属的「指向」：Agent、引擎配置（引用账号里已有的配置）与设备（桌面端或
+	// agentred 的指纹）；空串即不指定。
+	AgentSyncID         *string `json:"agent_sync_id" binding:"omitempty,max=255"`
+	EngineProfileSyncID *string `json:"engine_profile_sync_id" binding:"omitempty,max=255"`
+	DeviceFingerprint   *string `json:"device_fingerprint" binding:"omitempty,max=255"`
+	LLMProviderKey      *string `json:"llm_provider_key" binding:"omitempty,max=255"`
+	LLMModelKey         *string `json:"llm_model_key" binding:"omitempty,max=255"`
 	// LabelSyncIDs 不传即这次请求没提到标签，一行关联都不动；传空数组是「摘掉全部
 	// 标签」。两者是不同的意思，因此是指针。
 	LabelSyncIDs *[]string `json:"label_sync_ids" binding:"omitempty,max=50,dive,max=255"`

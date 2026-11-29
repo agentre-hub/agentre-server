@@ -6,9 +6,10 @@ import { useAliveEffect } from "@/hooks/use-alive-effect";
 import { api } from "@/lib/api";
 import {
   fetchSkillCommands,
-  parseSkillAuthorizations,
   type SkillAuthorization,
 } from "@/lib/skillCatalog";
+import { memberSkillGrantsOf } from "@/pages/org/engine";
+import type { OrgAgentItem } from "@/pages/org/types";
 
 /**
  * 输入框里那份 Skill 补全:问**这条会话跑的那台机器**「你此刻叫得动哪些 skill」。
@@ -16,8 +17,9 @@ import {
  * 它要拼齐三样来路不同的事实,这正是它存在的理由 —— 三样都不在同一个地方:
  *
  *   · **问哪台机器**:会话的目标设备指纹(中继按 `machine:<fp>` 寻址)。
- *   · **带哪份授权**:R15e「一档一块」的授权存在**组织架构库**里,那台机器上没有
- *     那个库。谁掌握谁报进去 —— 这是 `skills.commands` 协议注释点名的一条。
+ *   · **带哪份授权**:成员的技能授权存在**组织架构库**里(Agent 的
+ *     engine.skill_grants_json,按授权时的运行时认),那台机器上没有那个库。谁掌握谁
+ *     报进去 —— 这是 `skills.commands` 协议注释点名的一条。
  *   · **在哪个目录**:项目级 skill(`<cwd>/.claude/skills`)只在这一轮的 cwd 下
  *     才解析得出来,机器不该去猜。
  *
@@ -42,39 +44,18 @@ export interface SessionSkillCommandsInput {
   cwd?: string;
 }
 
-/** 组织读端点里这一档的那几格 —— 只声明本 hook 真的要读的字段。 */
-interface OrgExecTarget {
-  backend_type?: string;
-  device_fingerprint?: string;
-  skills_json?: string;
-}
-interface OrgAgent {
-  sync_id: string;
-  exec_targets?: OrgExecTarget[];
-}
-
 /**
- * 认出「这条会话落在的那一档」:同一个 Agent 名下可以有好几档,分布在不同机器上。
- *
- * 判据是**机器 + 后端类型**,不是 `current` 那一格:会话钉住的是它起轮时那一档,
- * 而 `current` 是此刻界面上选中的那一档,两者可以不是同一个。拿 `current` 去认,
- * 就会把别的机器上那一档的授权报到这台机器上来。
- *
- * 对不上时回空授权而不是回落到第一档:回落会把用户在别处授权、甚至显式关掉的包,
- * 注入到一个从没授权过它们的档上(与桌面端 `authorizedSkillsForTarget` 同一口径)。
+ * 成员对这种运行时的授权(组织读端点里 Agent 的 engine 对象)。授权是对另一种运行时做的
+ * 就当空授权:同一个包名在另一种 CLI 上不是同一件东西,把它报过去等于把用户在别处授权、
+ * 甚至显式关掉的包注入一个从没授权过它们的运行时(规则与组织页「技能」同一份)。
  */
-export function findTargetAuthorizations(
-  agents: OrgAgent[],
+export function findMemberAuthorizations(
+  agents: OrgAgentItem[],
   agentSyncId: string,
   backendType: string,
-  fingerprint: string,
 ): SkillAuthorization[] {
   const agent = agents.find((a) => a.sync_id === agentSyncId);
-  const target = agent?.exec_targets?.find(
-    (t) =>
-      t.device_fingerprint === fingerprint && t.backend_type === backendType,
-  );
-  return parseSkillAuthorizations(target?.skills_json);
+  return agent ? memberSkillGrantsOf(agent, backendType).grants : [];
 }
 
 export function useSessionSkillCommands({
@@ -95,13 +76,12 @@ export function useSessionSkillCommands({
       // 授权拿不到不是不问的理由:那台机器仍答得出它自己解析的那一半 skill,
       // 而那一半恰恰是日常打得最多的。空授权只是让插件那一半退回「继承全局」。
       const authorizations = agentSyncId
-        ? api<{ agents?: OrgAgent[] }>("/v1/workspace/org")
+        ? api<{ agents?: OrgAgentItem[] }>("/v1/workspace/org")
             .then((res) =>
-              findTargetAuthorizations(
+              findMemberAuthorizations(
                 res.agents ?? [],
                 agentSyncId,
                 backendType,
-                fingerprint,
               ),
             )
             .catch((): SkillAuthorization[] => [])

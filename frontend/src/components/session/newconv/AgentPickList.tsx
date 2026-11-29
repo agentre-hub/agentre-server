@@ -102,7 +102,7 @@ export function AgentPickList({
 
   const groups = useMemo(() => {
     // 分组与排序走共享包：桌面端命令面板的 `flattenAgents` 是同一条规则（判据是
-    // chattable 而不是 has_available_target，结论同名），此前两端各写了一份。
+    // chattable 而不是 runnable，结论同名），此前两端各写了一份。
     // 「最近用过」按记录顺序走、不重排成账号顺序——它的价值就是那个顺序；
     // 跑不了的不进这一组，也不隐藏。这些都由包那只函数负责，这里只摆标题。
     //
@@ -110,7 +110,7 @@ export function AgentPickList({
     const { recent, available, unavailable } = groupAgentsForPicking({
       agents,
       key: (a) => a.sync_id,
-      available: (a) => a.has_available_target,
+      available: (a) => a.runnable,
       recentKeys: recentIds,
     });
     return [
@@ -257,7 +257,7 @@ function AgentRow({
   onPick: (agent: NewConvAgent) => void;
 }) {
   const { t } = useTranslation();
-  const runnable = agent.has_available_target;
+  const runnable = agent.runnable;
   return (
     <button
       type="button"

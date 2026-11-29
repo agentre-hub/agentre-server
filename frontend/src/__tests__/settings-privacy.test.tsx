@@ -90,8 +90,7 @@ function serve(overrides: Record<string, unknown> = {}) {
     if (p.startsWith("/v1/agent-sessions")) return { total: 0 };
     if (p === "/v1/devices") return { devices: [agentred] };
     if (p === "/v1/engine/providers") return { providers: [] };
-    if (p === "/v1/engine/backends") return { backends: [] };
-    if (p === "/v1/engine/cli-overlays") return { overlays: [] };
+    if (p === "/v1/engine/profiles") return { profiles: [] };
     throw new Error(`unexpected api call: ${key}`);
   });
 }

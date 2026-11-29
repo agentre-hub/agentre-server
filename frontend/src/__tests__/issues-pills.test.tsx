@@ -6,37 +6,65 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useBackDismiss } from "@/hooks/use-back-dismiss";
 
 import i18n from "@/i18n";
-import { BoardExecTargetPill } from "@/pages/issues/ExecTargetPill";
+import { BoardDevicePill } from "@/pages/issues/DevicePill";
+import { BoardEnginePill } from "@/pages/issues/EnginePill";
 import { BoardModelPill } from "@/pages/issues/ModelPill";
 
+vi.mock("@/lib/dispatch", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  fetchDispatchPlan: vi.fn(async () => ({
+    agent_sync_id: "agent-1",
+    found: false,
+    engine: { sync_id: "", name: "", runtime: "" },
+    devices: [],
+    chosen: null,
+    projects: [],
+  })),
+}));
+
 /**
- * 审计第 13 项：看板任务页的机器、模型两颗 pill 跟随态原来都写「跟随 Agent 绑定」，
- * 一模一样，只能靠 aria-label 区分。改成各带字段名与图标：
- * 机器 =「Server 图标 · 机器（灰）· 跟随 Agent」，模型 =「Cpu 图标 · 模型 · 跟随 Agent」。
+ * 审计第 13 项：看板任务页的几颗执行 pill 跟随态原来写的是同一句，只能靠 aria-label 区分。
+ * 现在各说各的：引擎配置 =「跟随成员」，设备 =「自动选设备」，模型 =「Cpu 图标 · 模型 ·
+ * 跟随 Agent」。
  */
 beforeEach(async () => {
   await i18n.changeLanguage("zh-CN");
 });
 
 describe("看板任务的两颗 pill：跟随态分得清", () => {
-  it("机器 pill：Server 图标 + 灰色字段名「机器」+「跟随 Agent」", () => {
+  it("引擎配置 pill：没选时写「跟随成员」，灰字", () => {
     render(
-      <BoardExecTargetPill
+      <BoardEnginePill
         className=""
-        backends={[]}
-        backendsLoaded
+        profiles={[]}
+        profilesLoaded
         value=""
         onChange={vi.fn()}
       />,
       { wrapper: MemoryRouter },
     );
-    const pill = screen.getByTestId("board-exec-target-pill");
-    expect(pill.textContent).toBe("机器跟随 Agent");
-    expect(pill.querySelector("svg.lucide-server")).not.toBeNull();
-    const field = [...pill.querySelectorAll("span")].find(
-      (s) => s.textContent === "机器",
+    const pill = screen.getByTestId("board-engine-pill");
+    expect(pill.textContent).toBe("跟随成员");
+    expect(pill.querySelector("span")?.getAttribute("class")).toContain(
+      "text-muted-foreground",
     );
-    expect(field?.getAttribute("class")).toContain("text-muted-foreground");
+  });
+
+  it("设备 pill：没选时写「自动选设备」", () => {
+    render(
+      <BoardDevicePill
+        className=""
+        agentSyncId="agent-1"
+        projectSyncId=""
+        engineSyncId=""
+        value=""
+        onChange={vi.fn()}
+      />,
+      { wrapper: MemoryRouter },
+    );
+    expect(screen.getByTestId("board-device-pill").textContent).toBe(
+      "自动选设备",
+    );
   });
 
   it("模型 pill：Cpu 图标 +「模型 · 跟随 Agent」", () => {
@@ -106,27 +134,50 @@ describe("任务页上的选择器：系统返回先关选择器（D1）", () =>
   const back = () => fireEvent.click(screen.getByText("system-back"));
   const layer = () => screen.getByTestId("layer").textContent;
 
-  it("机器选择：返回只关弹层，任务页那一层还在", async () => {
-    renderOnPage(
-      <BoardExecTargetPill
-        className=""
-        backends={[]}
-        backendsLoaded
-        value=""
-        onChange={vi.fn()}
-      />,
-    );
-    await waitFor(() => expect(layer()).toBe("1"));
-    fireEvent.click(screen.getByTestId("board-exec-target-pill"));
-    await screen.findByTestId("board-exec-target-row-follow");
-    await waitFor(() => expect(layer()).toBe("2"));
-    back();
-    await waitFor(() =>
-      expect(screen.queryByTestId("board-exec-target-row-follow")).toBeNull(),
-    );
-    expect(layer()).toBe("1");
-    expect(screen.getByTestId("path").textContent).toBe("/issues");
-  });
+  it.each([
+    [
+      "引擎配置",
+      () => (
+        <BoardEnginePill
+          className=""
+          profiles={[]}
+          profilesLoaded
+          value=""
+          onChange={vi.fn()}
+        />
+      ),
+      "board-engine-pill",
+      "board-engine-row-follow",
+    ],
+    [
+      "设备",
+      () => (
+        <BoardDevicePill
+          className=""
+          agentSyncId="agent-1"
+          projectSyncId=""
+          engineSyncId=""
+          value=""
+          onChange={vi.fn()}
+        />
+      ),
+      "board-device-pill",
+      "board-device-row-auto",
+    ],
+  ])(
+    "%s选择：返回只关弹层，任务页那一层还在",
+    async (_name, pill, trigger, row) => {
+      renderOnPage(pill());
+      await waitFor(() => expect(layer()).toBe("1"));
+      fireEvent.click(screen.getByTestId(trigger));
+      await screen.findByTestId(row);
+      await waitFor(() => expect(layer()).toBe("2"));
+      back();
+      await waitFor(() => expect(screen.queryByTestId(row)).toBeNull());
+      expect(layer()).toBe("1");
+      expect(screen.getByTestId("path").textContent).toBe("/issues");
+    },
+  );
 
   it("模型选择：返回只关弹层，任务页那一层还在", async () => {
     renderOnPage(

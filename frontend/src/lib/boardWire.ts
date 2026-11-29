@@ -223,7 +223,7 @@ export function projectCountOf(
   );
 }
 
-/** 一条任务摊回表单要编辑的那些字段（含三个执行字段）。 */
+/** 一条任务摊回表单要编辑的那些字段（含执行归属：Agent、引擎配置、设备、模型）。 */
 export function toTaskFormValue(
   issue: IssueItem,
   ids: SyncIdRegistry,
@@ -237,7 +237,8 @@ export function toTaskFormValue(
     projectId: ids.idOf(issue.project_sync_id ?? "") || null,
     labelIds: (issue.labels ?? []).map((label) => ids.idOf(label.sync_id)),
     assigneeAgentId: ids.idOf(issue.agent_sync_id ?? "") || null,
-    agentBackendId: ids.idOf(issue.agent_backend_sync_id ?? "") || null,
+    engineProfileId: ids.idOf(issue.engine_profile_sync_id ?? "") || null,
+    deviceFingerprint: issue.device_fingerprint ?? "",
     llmProviderKey: issue.llm_provider_key ?? "",
     llmModelKey: issue.llm_model_key ?? "",
     updatedAt: issue.updated_at,
@@ -260,7 +261,8 @@ export function toIssueFields(
     stage: value.stage,
     project_sync_id: ids.syncIdOf(value.projectId ?? 0),
     agent_sync_id: ids.syncIdOf(value.assigneeAgentId ?? 0),
-    agent_backend_sync_id: ids.syncIdOf(value.agentBackendId ?? 0),
+    engine_profile_sync_id: ids.syncIdOf(value.engineProfileId ?? 0),
+    device_fingerprint: value.deviceFingerprint,
     llm_provider_key: value.llmProviderKey,
     llm_model_key: value.llmModelKey,
     label_sync_ids: value.labelIds.map((id) => ids.syncIdOf(id)),

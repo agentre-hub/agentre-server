@@ -126,5 +126,6 @@ func migrationList() []*gormigrate.Migration {
 		migration202611280102(),
 		migration202611280103(providerkey.Default),
 		migration202611280104(),
+		migration202611290101(),
 	}
 }

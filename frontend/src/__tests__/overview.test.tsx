@@ -73,33 +73,17 @@ const agents = [
     name: "Backend Agent",
     avatar_color: "#4f46e5",
     department_name: "Engineering",
-    has_available_target: true,
-    exec_targets: [
-      {
-        rank: 1,
-        device_unspecified: false,
-        device_id: 1,
-        device_name: "Home NUC",
-        backend_type: "claudecode",
-        availability: "available",
-        current: true,
-      },
-    ],
+    engine: { sync_id: "eng-1", name: "Main Claude", runtime: "claudecode" },
+    engine_follows: false,
+    runnable: true,
   },
   {
     sync_id: "ag-2",
     name: "QA Agent",
     avatar_color: "#0284c7",
-    has_available_target: false,
-    exec_targets: [
-      {
-        rank: 1,
-        device_unspecified: false,
-        backend_type: "codex",
-        availability: "unpaired",
-        current: false,
-      },
-    ],
+    engine: { sync_id: "eng-2", name: "Codex", runtime: "codex" },
+    engine_follows: true,
+    runnable: false,
   },
 ];
 
@@ -459,7 +443,7 @@ describe("overview: 活跃热力", () => {
 
 // ── 三张分布 ─────────────────────────────────────────────────────────────
 describe("overview: 分布卡", () => {
-  it("Agent 使用排行按条数排，行上写出当前落到哪台机器", async () => {
+  it("Agent 使用排行按条数排，能跑的行上写出它生效的引擎配置", async () => {
     serve();
     renderOverview();
 
@@ -473,11 +457,11 @@ describe("overview: 分布卡", () => {
     expect(within(first).getByText("Backend Agent")).toBeTruthy();
     expect(within(first).getByText("Engineering")).toBeTruthy();
     expect(within(first).getByText("42")).toBeTruthy();
-    // 「当前落到哪台」是总览留下的那一条；逐档排序留在组织页。
-    expect(within(first).getByText("Home NUC · Claude Code")).toBeTruthy();
+    // 能跑时写它生效的引擎配置与运行时；在哪跑由派发规则在发起时决定。
+    expect(within(first).getByText("Main Claude · Claude Code")).toBeTruthy();
   });
 
-  it("没有可用执行目标的 Agent 不编一个落点出来", async () => {
+  it("此刻没有设备能跑的 Agent 不编一个落点出来", async () => {
     serve();
     renderOverview();
 
@@ -560,14 +544,12 @@ describe("overview: 分布卡", () => {
         agents: [
           {
             ...agents[0],
-            exec_targets: [
-              {
-                ...agents[0].exec_targets[0],
-                path: "/Users/wyz/secret-project",
-                cli_path: "/usr/local/bin/claude",
-                env_json: '{"OPENAI_API_KEY":"sk-super-secret"}',
-              },
-            ],
+            engine: {
+              ...agents[0].engine,
+              path: "/Users/wyz/secret-project",
+              cli_path: "/usr/local/bin/claude",
+              env_json: '{"OPENAI_API_KEY":"sk-super-secret"}',
+            },
           },
         ],
       },

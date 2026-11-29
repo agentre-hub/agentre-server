@@ -469,7 +469,8 @@ export function useSessionSend({
         : {}),
       sourceDevice: relayTicket?.peerFingerprint,
       sourceDeviceName: browserDisplayName(),
-      backend: { type: summary?.backendType },
+      // 运行时类型随引擎配置那一格过线；执行端按会话钉住的那份引擎配置补全设置。
+      engineProfile: { type: summary?.backendType },
     };
     // 大消息（C4）：等应答的上限按体积放宽，并报上传进度。小消息照旧，请求形状不变。
     const bytes = payloadBytes(message);
@@ -642,7 +643,8 @@ export function useSessionSend({
       compact: true,
       sourceDevice: relayTicket?.peerFingerprint,
       sourceDeviceName: browserDisplayName(),
-      backend: { type: summary?.backendType },
+      // 运行时类型随引擎配置那一格过线；执行端按会话钉住的那份引擎配置补全设置。
+      engineProfile: { type: summary?.backendType },
     });
   }
 

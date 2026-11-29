@@ -86,6 +86,12 @@ type ProfileSvc interface {
 	ListDeviceCLIPaths(ctx context.Context, userID int64) ([]DeviceCLIPathView, error)
 	// SetDeviceCLIPath 设（运行时, 设备）上的 CLI 路径；空路径 = 自动探测 = 没有这一行。
 	SetDeviceCLIPath(ctx context.Context, in DeviceCLIPathWriteInput) (*DeviceCLIPathView, error)
+	// ListDevicePrefs 是账号设备顺序（只有存活的桌面端与 agentred）与各自的标签。
+	ListDevicePrefs(ctx context.Context, userID int64) ([]DevicePrefView, error)
+	// ReorderDevices 把账号设备顺序改成 fingerprints（没提到的接在后面），交回新顺序。
+	ReorderDevices(ctx context.Context, userID int64, fingerprints []string) ([]DevicePrefView, error)
+	// SetDeviceLabels 整组替换一台设备的标签，交回设备顺序。
+	SetDeviceLabels(ctx context.Context, userID int64, fingerprint string, labels []string) ([]DevicePrefView, error)
 }
 
 type profileSvc struct{ now func() int64 }

@@ -273,13 +273,8 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		engineCtr.CreateProviderModel,
 		engineCtr.UpdateProviderModel,
 		engineCtr.DeleteProviderModel,
-		engineCtr.ListBackends,
-		engineCtr.CreateBackend,
-		engineCtr.UpdateBackend,
-		engineCtr.DeleteBackend,
-		engineCtr.ListCLIOverlays,
-		// 引擎配置与每设备 CLI 路径（规格 2026-11-25 决策 2、设置 › 设备）：控制台自己的读写，
-		// 与供应商 / 后端同组——浏览器会话 + CSRF。
+		// 引擎配置、每设备 CLI 路径与设备顺序 / 标签（规格 2026-11-25 决策 2、设置 › 设备）：控制台自己的读写，
+		// 与供应商同组——浏览器会话 + CSRF。
 		engineCtr.ListEngineProfiles,
 		engineCtr.GetEngineProfile,
 		engineCtr.CreateEngineProfile,
@@ -289,6 +284,10 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		engineCtr.SetAccountDefaultEngineProfile,
 		engineCtr.ListDeviceCLIPaths,
 		engineCtr.SetDeviceCLIPath,
+		// 设备顺序与标签（设置 › 设备）：账号级 device_pref，与 CLI 路径同组。
+		engineCtr.ListDevicePrefs,
+		engineCtr.ReorderDevices,
+		engineCtr.SetDeviceLabels,
 		// 账号活跃统计：总览一条读、设置一读一写。三条都是 web 控制台自己的端点
 		// ——桌面端不调它们（它那一侧是**上报**滚存，走的是设备 JWT 那条路），
 		// 所以只认浏览器会话，不进 SessionOrDeviceAuth 那组。
@@ -335,36 +334,29 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		// web 控制台两屏的只读端点（决策 13）：账号级 Agent 清单、设备展开详情。
 		workspaceCtr.ListAgents,
 		workspaceCtr.DeviceDetail,
+		// 引擎配置编辑框「各设备上」：共享派发函数逐台判这份配置（规格 2026-11-25「引擎配置」）。
+		workspaceCtr.EngineProfileAvailability,
 		// 设备情况（规格 2026-11-25「设备情况上报」）：账号下各设备最后一次上报。桌面端
 		// 用设备 access token、控制台用浏览器会话读同一份；情况里有可执行文件与项目的本机
 		// 路径，所以与项目落脚点同理不进个人 token 那一组。
 		deviceCtr.ListFacts,
 		deviceCtr.FactsOf,
-		// 组织面的读通道：索引与详情的全部材料（部门含空部门、Agent 的完整组织
-		// 字段、每档执行目标含技能），以及配一档时能挑哪些后端。后端那条**只有
-		// GET**——浏览器只能引用已有后端，见下面那段。
+		// 组织面的读通道：索引与详情的全部材料（部门含空部门与成员默认引擎、Agent 的
+		// 完整组织字段与执行设置）。
 		workspaceCtr.OrgChart,
-		workspaceCtr.SelectableBackends,
-		// 组织面的写通道：浏览器建 / 改 / 删部门、Agent、执行目标，server 直写
+		// 组织面的写通道：浏览器建 / 改 / 删部门与 Agent（含成员的执行设置），server 直写
 		// sync_objects（规格 2026-08-18「server 端的组织管理面」）。与上面那条同理，
-		// 账号只由本组的鉴权圈定，请求体里没有任何身份字段。
-		//
-		// **这里没有、也不会有 agent_backend 的建与改**：它是设备级对象，载荷里带
-		// 本机可执行文件路径与透传环境变量，浏览器建出来的档必然不可用；web 上能做
-		// 的是从已有后端里挑一个去配执行目标。
+		// 账号只由本组的鉴权圈定，请求体里没有任何身份字段。引擎配置本身走
+		// /v1/engine/profiles。
 		workspaceCtr.CreateDepartment,
 		workspaceCtr.UpdateDepartment,
 		workspaceCtr.DeleteDepartment,
 		workspaceCtr.CreateAgent,
 		workspaceCtr.UpdateAgent,
 		workspaceCtr.DeleteAgent,
-		workspaceCtr.CreateExecTarget,
-		workspaceCtr.UpdateExecTarget,
-		workspaceCtr.DeleteExecTarget,
 		// 项目一族的写通道（规格 2026-08-20「项目在 web 上成为一件可管理的事」）：
-		// 浏览器建 / 改 / 删项目与项目成员，走的是上面那条同一条通道。加进来的理由
-		// 与排除 agent_backend 的理由是同一条判据的两面——项目与成员关系的载荷全是
-		// 「指向」，没有任何一件是机器上的东西。
+		// 浏览器建 / 改 / 删项目与项目成员，走的是上面那条同一条通道——项目与成员关系
+		// 的载荷全是「指向」，没有任何一件是机器上的东西。
 		//
 		// **路径不在这里**：项目在某台 agentred 上的绝对路径按「项目 × 指纹」逐条存在
 		// project_location 上，另有自己的入口。
@@ -386,10 +378,7 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		// 写七条，走的是上面那条同一条通道。任务、标签与两者的关联**不新增任何表**，
 		// 全部住在 sync_objects 里靠 kind 区分；六个筛选条件与项目子树计数在 Go 里算。
 		// 加进来的理由与项目一族同一条：载荷全是「指向」——标题、描述、阶段、位置，
-		// 以及项目 / Agent / 机器的同步标识，没有任何一件是机器上的东西。
-		//
-		// **这里同样没有 agent_backend 的建与改**：机器那颗 pill 只能从已有后端里挑
-		// 一个（web 与桌面端唯一的功能差别），引用它的是任务载荷里的一个同步标识。
+		// 以及项目 / Agent / 引擎配置的同步标识与设备指纹，没有任何一件是机器上的东西。
 		workspaceCtr.Board,
 		workspaceCtr.CreateIssue,
 		workspaceCtr.UpdateIssue,
@@ -500,7 +489,7 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	)
 	// agrctl 资源管理（规格 2026-09-22 agrctl-resource-management「server 执行者」）：
 	// 控制台派发到 agentred 的会话里，agent 调 agrctl，agentred 在会话里审批后转过来。
-	// **只认设备 access token**——浏览器会话进不来，所以不需要 CSRF；提供方与后端的写入
+	// **只认设备 access token**——浏览器会话进不来，所以不需要 CSRF；提供方与引擎配置的写入
 	// 因此能以设备身份执行，而浏览器那一组（SessionAuth + CSRF）原样不动。正文是
 	// protojson、错误是 {"error": …}，与桌面端的 /ctl/v1/resources 同形，不走 mux 信封。
 	ctlCtr := ctl_ctr.New(r.Ctl)

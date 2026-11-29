@@ -800,6 +800,7 @@ export default function Chat() {
         icon: p.icon,
         parent_sync_id: p.parentSyncId,
         sort_order: p.sortOrder,
+        default_device_fingerprint: p.defaultDeviceFingerprint,
       })),
     [projects],
   );
@@ -1298,6 +1299,14 @@ export default function Chat() {
           liveNewDraft.current = draft;
         }}
         onStarted={(session) => onDraftStarted(session, compose.agent)}
+        // 无处可跑里「添加路径」：打开这个项目的设置并聚焦「机器与路径」。
+        onOpenProjectPaths={(projectSyncId) =>
+          projectManagement
+            .handlers(projectSyncId)
+            ?.onOpenSettings?.(projectSyncId, "paths")
+        }
+        // 「设为项目默认设备」写的是项目：重取项目树，组头与项目设置跟着看得到。
+        onProjectsChanged={reloadProjects}
         // 返回回到列表：挑 Agent 是一层弹层、不是一屏，退回到它等于把人又拦在弹层里。
         // 用 transition 收：草稿里「接着最近的对话」先 onBack 再 push 地址，路由状态也是
         // transition 更新——同一批渲染里 compose 为空时地址已经是新的，草稿的记号退栈
@@ -1727,7 +1736,7 @@ export default function Chat() {
             dot: "waiting",
           }
         : phoneScope.kind === "agent"
-          ? presence(!!scopedAgent?.has_available_target)
+          ? presence(!!scopedAgent?.runnable)
           : scopedDevice
             ? presence(scopedDevice.online)
             : {

@@ -52,6 +52,8 @@ type ProjectMachineView struct {
 	// **桌面端恒为空**：它在同步组里没有这样一行，移除经中继喊那台机器自己去做
 	// （决策 6）——删不掉的东西不该长成能删的样子。
 	LocationSyncID string
+	// IsDefault 为真即这台是项目默认设备（项目载荷的 default_device_fingerprint）。
+	IsDefault bool
 }
 
 // SetProjectLocationInput 是一次「把这个项目在这台 agentred 上的路径设成这个」。
@@ -78,6 +80,7 @@ func (s *workspaceSvc) ProjectMachines(
 		// 不存在、别人的、已落墓碑共用一个码：区分开就等于给出一个跨账号的存在性探测器。
 		return nil, i18n.NewNotFoundError(ctx, code.OrgObjectNotFound)
 	}
+	defaultDevice := projectDefaultDevice(rows, projectSyncID)
 	// 这个项目在各台 agentred 上的落脚点，按指纹索引。
 	locationByFingerprint := map[string]*sync_entity.SyncObject{}
 	for _, row := range rows {
@@ -97,6 +100,7 @@ func (s *workspaceSvc) ProjectMachines(
 		view := ProjectMachineView{
 			DeviceID: dev.ID, DeviceName: dev.EffectiveName(), Kind: dev.Kind,
 			Fingerprint: dev.Fingerprint, Online: placer.isOnline(dev.Fingerprint),
+			IsDefault: defaultDevice != "" && dev.Fingerprint == defaultDevice,
 		}
 		if dev.Kind == device_entity.KindAgentred {
 			// agentred：路径在同步组里，逐条给正文。
@@ -267,6 +271,21 @@ func projectsWithARunnablePath(
 
 // hasLiveProject 判断这批行里有没有这个存活项目。ListByKinds 只回存活行，因此
 // 「在里面」就等于「存活且属于这个账号」。
+// projectDefaultDevice 取项目载荷上的默认设备指纹；没设或解不开为空串。
+func projectDefaultDevice(rows []*sync_entity.SyncObject, projectSyncID string) string {
+	for _, row := range rows {
+		if row.Kind != sync_entity.KindProject || row.SyncID != projectSyncID || row.IsDeleted() {
+			continue
+		}
+		var pp syncwire.ProjectPayload
+		if json.Unmarshal([]byte(row.Payload), &pp) != nil || pp.DefaultDeviceFingerprint == nil {
+			return ""
+		}
+		return *pp.DefaultDeviceFingerprint
+	}
+	return ""
+}
+
 func hasLiveProject(rows []*sync_entity.SyncObject, projectSyncID string) bool {
 	if projectSyncID == "" {
 		return false

@@ -8,25 +8,10 @@ import "github.com/cago-frame/cago/server/mux"
 
 // ---------- 总览页：账号级 Agent 清单 ----------
 
-// ListAgentsRequest 取总览页的账号级 Agent 清单。执行目标链按账号默认顺序
-// （sync_objects 里的 sort_order）返回 —— 浏览器排的也是它，没有按浏览器区分的
-// 那一层（决策 14），因此这里不需要任何调用方标识。
+// ListAgentsRequest 取总览页的账号级 Agent 清单：每名成员带生效的引擎配置与派发规则（不带
+// 项目）判下来能不能跑。请求里没有任何调用方标识，账号取自鉴权上下文。
 type ListAgentsRequest struct {
 	mux.Meta `path:"/v1/workspace/agents" method:"GET"`
-}
-
-type ExecTargetItem struct {
-	Rank int `json:"rank"`
-	// BackendSyncID 是这一档跨机稳定且逐档唯一的标识，浏览器靠它表达排列：rank 是
-	// 位置性的（重排后就变了），device_id 也不唯一（一台机器可挂多个 backend）。
-	BackendSyncID     string `json:"backend_sync_id,omitempty"`
-	DeviceUnspecified bool   `json:"device_unspecified"`
-	DeviceID          int64  `json:"device_id,omitempty"`
-	DeviceName        string `json:"device_name,omitempty"`
-	BackendType       string `json:"backend_type,omitempty"`
-	// Availability 是 available / offline / unpaired / no_device 之一。
-	Availability string `json:"availability"`
-	Current      bool   `json:"current"`
 }
 
 type AgentItem struct {
@@ -37,10 +22,14 @@ type AgentItem struct {
 	// ProjectSyncIDs 是这个 Agent 直接加入的项目。omitempty 是有意的：没加入任何
 	// 项目时这个键**缺席**，不发一个空数组——浏览器那侧要分得开「它不属于任何项目」
 	// 与「这一档还没实现」。继承由浏览器按项目树自己算（树在 /v1/workspace/projects）。
-	ProjectSyncIDs     []string         `json:"project_sync_ids,omitempty"`
-	DepartmentName     string           `json:"department_name,omitempty"`
-	ExecTargets        []ExecTargetItem `json:"exec_targets"`
-	HasAvailableTarget bool             `json:"has_available_target"`
+	ProjectSyncIDs []string `json:"project_sync_ids,omitempty"`
+	DepartmentName string   `json:"department_name,omitempty"`
+	// Engine 是成员生效的引擎配置（成员 › 部门链 › 账号默认）；一份都没有时三个字段都是空串。
+	Engine DispatchEngineItem `json:"engine"`
+	// EngineFollows 为真 = 成员自己没引用引擎配置，跟随部门链或账号默认。
+	EngineFollows bool `json:"engine_follows"`
+	// Runnable 是派发规则（不带项目）判下来此刻有没有一台设备能跑它。
+	Runnable bool `json:"runnable"`
 }
 
 type ListAgentsResponse struct {
@@ -127,6 +116,24 @@ type DispatchTargetResponse struct {
 	Projects []ProjectItem `json:"projects"`
 }
 
+// EngineProfileAvailabilityRequest 是引擎配置编辑框「各设备上」：这份配置在每台参与派发的设备上
+// 能不能跑（不带成员约束与项目，规格 2026-11-25「引擎配置」）。
+type EngineProfileAvailabilityRequest struct {
+	mux.Meta     `path:"/v1/workspace/engine-profile-availability" method:"GET"`
+	EngineSyncID string `form:"engine_sync_id" binding:"required,max=255"`
+}
+
+// EngineProfileDeviceItem 是一台设备的判定加上那台设备上报的该运行时版本（没上报为空）。
+type EngineProfileDeviceItem struct {
+	DispatchDeviceItem
+	Version string `json:"version"`
+}
+
+// EngineProfileAvailabilityResponse 按账号设备顺序列出每台设备。
+type EngineProfileAvailabilityResponse struct {
+	Devices []EngineProfileDeviceItem `json:"devices"`
+}
+
 // ---------- 设备展开 ----------
 
 type DeviceDetailRequest struct {
@@ -134,6 +141,8 @@ type DeviceDetailRequest struct {
 	DeviceID int64 `form:"device_id" binding:"required"`
 }
 
+// RunnableAgentItem 是派发规则（不带项目）判这台 agentred 能跑的成员；rank 是这台机器在该成员
+// 能跑的设备里的位次（1 = 不指定设备时默认落到它）。
 type RunnableAgentItem struct {
 	SyncID string `json:"sync_id"`
 	Name   string `json:"name"`
@@ -184,6 +193,9 @@ type ProjectNodeItem struct {
 	// 它问的是「在这个项目里开对话」，不是「挑一个 Agent」。继承来的成员不在其中
 	// ——那一档在桌面端就是只读的，删不掉的东西不该长成能删的样子。
 	Members []ProjectMemberItem `json:"members,omitempty"`
+	// DefaultDeviceFingerprint 是项目的默认设备指纹（规格 2026-11-25「项目」），没设时省略。
+	// 指纹与 GET /v1/devices、派发计划下行的是同一个值，不是新开的口子。
+	DefaultDeviceFingerprint string `json:"default_device_fingerprint,omitempty"`
 }
 
 // ProjectMemberItem 是项目的一个直接成员。SyncID 是**这条成员关系自己的**同步标识：
@@ -231,6 +243,8 @@ type ProjectMachineItem struct {
 	// **桌面端恒为空**：它在同步组里没有这样一行，移除得经中继喊那台机器自己去做
 	// （决策 6）——服务端删不掉的东西不该长成能在这里删的样子。
 	LocationSyncID string `json:"location_sync_id,omitempty"`
+	// IsDefault 为真即这台是项目默认设备（规格 2026-11-25「项目」）。
+	IsDefault bool `json:"is_default"`
 }
 
 type ProjectMachinesResponse struct {

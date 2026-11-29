@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/agentre-hub/agentre/pkg/syncwire"
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/assert"
 
@@ -374,12 +375,12 @@ func TestListByKinds_GivenKinds_ThenOnlyLiveRowsOfThoseKinds(t *testing.T) {
 	r := NewSyncObject()
 
 	mock.ExpectQuery(regexp.QuoteMeta(`AND kind IN (`)+`.*`+regexp.QuoteMeta(`) AND deleted_at=0`)).
-		WithArgs(int64(7), sync_entity.KindAgent, sync_entity.KindAgentBackend).
+		WithArgs(int64(7), sync_entity.KindAgent, syncwire.KindEngineProfile).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "kind", "sync_id"}).
 			AddRow(int64(1), sync_entity.KindAgent, "a1").
-			AddRow(int64(2), sync_entity.KindAgentBackend, "b1"))
+			AddRow(int64(2), syncwire.KindEngineProfile, "b1"))
 
-	got, err := r.ListByKinds(ctx, 7, []string{sync_entity.KindAgent, sync_entity.KindAgentBackend})
+	got, err := r.ListByKinds(ctx, 7, []string{sync_entity.KindAgent, syncwire.KindEngineProfile})
 	assert.NoError(t, err)
 	assert.Len(t, got, 2)
 	assert.NoError(t, mock.ExpectationsWereMet())
@@ -397,13 +398,13 @@ func TestListLiveByFingerprint_GivenFingerprint_ThenOnlyLiveRowsOfThoseKinds(t *
 		regexp.QuoteMeta(`AND kind IN (`)+`.*`+
 			regexp.QuoteMeta(`) AND agentred_fingerprint=? AND deleted_at=0`),
 	).
-		WithArgs(int64(7), sync_entity.KindAgentBackend, sync_entity.KindProjectLocation, "sha256:aaa").
+		WithArgs(int64(7), syncwire.KindEngineProfile, sync_entity.KindProjectLocation, "sha256:aaa").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "kind", "sync_id", "agentred_fingerprint"}).
-			AddRow(int64(3), sync_entity.KindAgentBackend, "b1", "sha256:aaa").
+			AddRow(int64(3), syncwire.KindEngineProfile, "b1", "sha256:aaa").
 			AddRow(int64(4), sync_entity.KindProjectLocation, "l1", "sha256:aaa"))
 
 	got, err := r.ListLiveByFingerprint(ctx, 7, "sha256:aaa",
-		[]string{sync_entity.KindAgentBackend, sync_entity.KindProjectLocation})
+		[]string{syncwire.KindEngineProfile, sync_entity.KindProjectLocation})
 	assert.NoError(t, err)
 	assert.Len(t, got, 2)
 	assert.NoError(t, mock.ExpectationsWereMet())
@@ -679,18 +680,18 @@ func TestFindLiveByNaturalKeys_GivenKeys_ThenOneRowConstructorQueryKeyedByNatura
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT * FROM `sync_objects` WHERE user_id=? AND "+
 		"(scope_sync_id, agentred_fingerprint, live_natural_key) IN ((?,?,?),(?,?,?))")).
 		WithArgs(int64(7), "proj-1", "fp-a", sync_entity.KindProjectLocation,
-			"backend-1", "fp-a", sync_entity.KindAgentBackendCLI).
+			"backend-1", "fp-a", syncwire.KindDeviceCLIPath).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "kind", "sync_id", "scope_sync_id", "agentred_fingerprint"}).
-			AddRow(int64(55), sync_entity.KindAgentBackendCLI, "cli-1", "backend-1", "fp-a"))
+			AddRow(int64(55), syncwire.KindDeviceCLIPath, "cli-1", "backend-1", "fp-a"))
 
 	got, err := r.FindLiveByNaturalKeys(ctx, 7, []NaturalKey{
 		{Kind: sync_entity.KindProjectLocation, ScopeSyncID: "proj-1", AgentredFingerprint: "fp-a"},
-		{Kind: sync_entity.KindAgentBackendCLI, ScopeSyncID: "backend-1", AgentredFingerprint: "fp-a"},
+		{Kind: syncwire.KindDeviceCLIPath, ScopeSyncID: "backend-1", AgentredFingerprint: "fp-a"},
 	})
 	assert.NoError(t, err)
 	assert.Len(t, got, 1)
 	assert.Equal(t, int64(55), got[NaturalKey{
-		Kind: sync_entity.KindAgentBackendCLI, ScopeSyncID: "backend-1", AgentredFingerprint: "fp-a",
+		Kind: syncwire.KindDeviceCLIPath, ScopeSyncID: "backend-1", AgentredFingerprint: "fp-a",
 	}].ID)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }

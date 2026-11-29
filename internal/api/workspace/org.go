@@ -10,17 +10,15 @@ import "github.com/cago-frame/cago/server/mux"
 // 每一族三个端点：建（`/…`）、改（`/…/update`）、删（`/…/delete`）。改与删都走 POST
 // 而不是 PUT/DELETE，与隔壁 /v1/saved-sessions 那一族保持同一种形状。
 //
-// **可写的只有部门、Agent、执行目标。** agent_backend 不在其中，而且这里连一个能
-// 写它的请求结构体都没有：它是设备级对象，载荷里带 cli_path 与 env_json（本机可执行
-// 文件路径与透传环境变量），浏览器无从知道那台机器上的可执行文件在哪，新建出来的档
-// 必然不可用。web 上能做的是**从已有后端里挑一个**去配执行目标——那正是
-// ExecTargetFields.BackendSyncID 这个引用。守卫见 guard_test.go。
+// **可写的是部门、Agent、项目与它们的关系。** 成员的执行设置（引擎配置引用、「在哪跑」
+// 约束、技能授权）是 Agent 的 engine 对象；引擎配置本身走 /v1/engine/profiles。这里的
+// 结构体都没有能装下 cli_path / env_json 的字段，守卫见 guard_test.go。
 //
 // **指针 = 「这次请求没提到这个键」。** 服务端据此只覆盖明确涉及的键，载荷里其余的
 // 原值原样留下（sync_objects 是整行 last-write-wins，把没提到的键一起写成零值就是
 // 静默的数据丢失）。省略与显式传 null 在这里是同一件事：都不改。
 
-// OrgWriteResponse 是九个写端点共用的回执：新建时的同步标识由 server 分配，
+// OrgWriteResponse 是组织面写端点共用的回执：新建时的同步标识由 server 分配，
 // 版本号是这次写入吃掉的那一个（浏览器可据此与实时通道推来的版本对齐）。
 type OrgWriteResponse struct {
 	SyncID  string `json:"sync_id"`
@@ -39,8 +37,9 @@ type DepartmentFields struct {
 	ParentSyncID *string `json:"parent_sync_id" binding:"omitempty,max=255"`
 	// LeadAgentSyncID 是部门负责人（组头上的 Lead），为空串即没有负责人。
 	LeadAgentSyncID *string `json:"lead_agent_sync_id" binding:"omitempty,max=255"`
-	// 排序不在其中：规格只把「排序」给了执行目标（「web 组织面能管的是」那一条），
-	// 部门与 Agent 的次序这一轮浏览器不动。
+	// DefaultEngineProfileSyncID 是部门的成员默认引擎（引用存活的引擎配置），空串 = 跟随上级。
+	DefaultEngineProfileSyncID *string `json:"default_engine_profile_sync_id" binding:"omitempty,max=255"`
+	// 排序不在其中：部门与 Agent 的次序这一轮浏览器不动。
 }
 
 // CreateDepartmentRequest 建一个部门。name 必填由 service 判（它同时是设备上行那条
@@ -79,6 +78,27 @@ type AgentFields struct {
 	// ——解析它就等于在两个仓库里各维护一份同一个结构。
 	PromptJSON *string `json:"prompt_json" binding:"omitempty,max=65535"`
 	ToolsJSON  *string `json:"tools_json" binding:"omitempty,max=65535"`
+	// Engine 是成员的执行设置；只写请求提到的子键，其余子键原样留下。
+	Engine *AgentEngineFields `json:"engine"`
+}
+
+// AgentEngineFields 是浏览器能写的执行设置子键（指针 = 这次没提到）。
+type AgentEngineFields struct {
+	// EngineProfileSyncID 引用一份存活的引擎配置；空串 = 跟随部门。
+	EngineProfileSyncID *string `json:"engine_profile_sync_id" binding:"omitempty,max=255"`
+	// ExecConstraint 是「在哪跑」：给了就整体替换。
+	ExecConstraint *ExecConstraintFields `json:"exec_constraint"`
+	// SkillGrantsRuntime / SkillGrantsJSON 是技能授权与授权时的运行时类型，桌面端定义、
+	// 这一侧只搬运。
+	SkillGrantsRuntime *string `json:"skill_grants_runtime" binding:"omitempty,max=64"`
+	SkillGrantsJSON    *string `json:"skill_grants_json" binding:"omitempty,max=65535"`
+}
+
+// ExecConstraintFields 是「在哪跑」约束：mode 取 any / labels / devices。
+type ExecConstraintFields struct {
+	Mode    string   `json:"mode" binding:"required,oneof=any labels devices"`
+	Labels  []string `json:"labels" binding:"omitempty,max=50,dive,max=64"`
+	Devices []string `json:"devices" binding:"omitempty,max=100,dive,max=255"`
 }
 
 type CreateAgentRequest struct {
@@ -97,41 +117,9 @@ type DeleteAgentRequest struct {
 	SyncID   string `json:"sync_id" binding:"required,max=255"`
 }
 
-// ---------- 执行目标 ----------
-
-// ExecTargetFields 是浏览器能写的执行目标键。
-//
-// BackendSyncID 是**引用**：web 上挑的是账号里已有的后端，建不出新的（见包顶部）。
-// 服务端会核对它确实是一个存活的 agent_backend，引用不到就当场拒绝。
-//
-// SortOrder 只是新增一档时它落在第几位（派发不再按执行目标链排，设备顺序在 device_pref）。
-type ExecTargetFields struct {
-	AgentSyncID   *string `json:"agent_sync_id" binding:"omitempty,max=255"`
-	BackendSyncID *string `json:"backend_sync_id" binding:"omitempty,max=255"`
-	SortOrder     *int    `json:"sort_order" binding:"omitempty,min=0,max=100000"`
-	// SkillsJSON 是这一档的技能授权（R15e），同样是桌面端定义的 JSON 字符串。
-	SkillsJSON *string `json:"skills_json" binding:"omitempty,max=65535"`
-}
-
-type CreateExecTargetRequest struct {
-	mux.Meta `path:"/v1/workspace/org/exec-targets" method:"POST"`
-	ExecTargetFields
-}
-
-type UpdateExecTargetRequest struct {
-	mux.Meta `path:"/v1/workspace/org/exec-targets/update" method:"POST"`
-	SyncID   string `json:"sync_id" binding:"required,max=255"`
-	ExecTargetFields
-}
-
-type DeleteExecTargetRequest struct {
-	mux.Meta `path:"/v1/workspace/org/exec-targets/delete" method:"POST"`
-	SyncID   string `json:"sync_id" binding:"required,max=255"`
-}
-
 // ---------- 项目（规格 2026-08-20「项目在 web 上成为一件可管理的事」）----------
 //
-// 项目一族与上面三族走的是同一条写通道、同一套指针语义、同一个回执。加进来的理由与
+// 项目一族与上面两族走的是同一条写通道、同一套指针语义、同一个回执。加进来的理由与
 // 排除 agent_backend 的理由是同一条判据的两面：这几个键**全是「指向」**——名字、
 // 图标、颜色、简介、父项目、排序，没有任何一件是机器上的东西。
 //
@@ -151,6 +139,9 @@ type ProjectFields struct {
 	// service 就地拒绝——环会让两端的项目树递归缩进永不终止。
 	ParentSyncID *string `json:"parent_sync_id" binding:"omitempty,max=255"`
 	SortOrder    *int    `json:"sort_order" binding:"omitempty,min=0,max=100000"`
+	// DefaultDeviceFingerprint 是项目的默认设备：必须是在这个项目上有路径的桌面端或
+	// agentred；空串 = 取消默认（规格 2026-11-25「项目」）。
+	DefaultDeviceFingerprint *string `json:"default_device_fingerprint" binding:"omitempty,max=255"`
 }
 
 // CreateProjectRequest 建一个项目。**路径不是必填**（决策 7）：在 web 上建项目的人

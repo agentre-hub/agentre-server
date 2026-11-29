@@ -1,10 +1,8 @@
 {
-  "currentTarget": "Currently running on {{device}}",
-  "noAvailableTarget": "No available execution target",
-  "thisDevice": "This device",
-  "noDevice": "No device set",
-  "offline": "Offline",
-  "unpaired": "Not paired",
+  "runsWithEngine": "Runs with {{engine}}",
+  "noEngine": "No engine profile yet",
+  "noRunnableDevice": "No device can run it right now",
+  "noAvailableTarget": "No device can run it right now",
   "stats": {
     "pageTitle": "Activity stats",
     "range": {

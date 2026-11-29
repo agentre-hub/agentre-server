@@ -36,6 +36,8 @@ export interface ProjectNode {
   /** 至少有一台 agentred 配了这个项目的路径。判据在服务端（决策 9）。 */
   configured: boolean;
   members: ProjectMember[];
+  /** 项目默认设备的指纹（规格 2026-11-25「项目」）；空 = 没设。 */
+  defaultDeviceFingerprint: string;
 }
 
 /**
@@ -55,6 +57,8 @@ export interface ProjectMachine {
   configured: boolean;
   path: string;
   locationSyncId: string;
+  /** 这台是项目默认设备。 */
+  isDefault: boolean;
 }
 
 /** 浏览器能写的项目键。不传即不改。 */
@@ -65,6 +69,11 @@ export interface ProjectFields {
   color?: string;
   parent_sync_id?: string;
   sort_order?: number;
+  /**
+   * 项目默认设备（规格 2026-11-25「项目」）：必须是这个项目上有路径的桌面端或 agentred；
+   * 空串 = 取消默认。
+   */
+  default_device_fingerprint?: string;
 }
 
 /**
@@ -91,6 +100,7 @@ export async function fetchProjects(): Promise<ProjectNode[]> {
       sort_order?: number;
       configured?: boolean;
       members?: { sync_id: string; agent_sync_id: string }[];
+      default_device_fingerprint?: string;
     }[];
   }>("/v1/workspace/projects");
   return (data.projects ?? []).map((p) => ({
@@ -106,6 +116,7 @@ export async function fetchProjects(): Promise<ProjectNode[]> {
       syncId: m.sync_id,
       agentSyncId: m.agent_sync_id,
     })),
+    defaultDeviceFingerprint: p.default_device_fingerprint ?? "",
   }));
 }
 
@@ -247,6 +258,7 @@ export async function fetchProjectMachines(
       configured?: boolean;
       path?: string;
       location_sync_id?: string;
+      is_default?: boolean;
     }[];
   }>(
     `/v1/workspace/projects/machines?project_sync_id=${encodeURIComponent(projectSyncId)}`,
@@ -260,6 +272,7 @@ export async function fetchProjectMachines(
     configured: m.configured === true,
     path: m.path ?? "",
     locationSyncId: m.location_sync_id ?? "",
+    isDefault: m.is_default === true,
   }));
 }
 

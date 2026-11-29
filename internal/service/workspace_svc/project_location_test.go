@@ -501,3 +501,34 @@ func TestAccountProjects_GivenDesktopReportedAnEmptyPath_ThenStillUnconfigured(t
 	require.Len(t, got, 1)
 	assert.False(t, got[0].Configured)
 }
+
+// 项目设置「机器与路径」给默认那台挂「默认」标记（规格 2026-11-25「项目」）：
+// 判据是项目载荷上的 default_device_fingerprint，别的机器一律不是默认。
+func TestProjectMachines_GivenProjectDefaultDevice_ThenOnlyThatMachineIsDefault(t *testing.T) {
+	ctx, mObj, _, mDev, svc := setupWorkspaceTest(t)
+	SetOnlineChecker(fakeOnlineChecker{online: map[string]bool{"fp-1": true}})
+
+	mObj.EXPECT().ListByKinds(ctx, int64(7),
+		[]string{sync_entity.KindProject, sync_entity.KindProjectLocation}).Return(
+		[]*sync_entity.SyncObject{
+			orgRow(t, sync_entity.KindProject, "proj-1", map[string]any{
+				"name": "后端", "default_device_fingerprint": "fp-2"}),
+			locationRow(5, "pl-1", "proj-1", "fp-1", "/srv/a"),
+			locationRow(6, "pl-2", "proj-1", "fp-2", "/srv/b"),
+		}, nil)
+	mDev.EXPECT().ListByUser(ctx, int64(7)).Return(
+		[]*device_entity.Device{
+			agentredDevice(1, "build-01", "fp-1"),
+			agentredDevice(2, "build-02", "fp-2"),
+		}, nil)
+
+	got, err := svc.ProjectMachines(ctx, 7, "proj-1")
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	byFP := map[string]ProjectMachineView{}
+	for _, m := range got {
+		byFP[m.Fingerprint] = m
+	}
+	assert.False(t, byFP["fp-1"].IsDefault)
+	assert.True(t, byFP["fp-2"].IsDefault)
+}

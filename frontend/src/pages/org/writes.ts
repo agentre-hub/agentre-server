@@ -1,5 +1,5 @@
 /**
- * 九个写端点（commit aee3a85）+ 既有的执行目标账号级排序端点。每一族三个：建
+ * 组织面的六个写端点（部门、Agent 各一族）。每一族三个：建
  * （POST `/…`）、改（POST `/…/update`）、删（POST `/…/delete`）——都是 POST，
  * 与隔壁 `/v1/saved-sessions` 那一族同一种形状。
  *
@@ -12,7 +12,6 @@ import { api } from "@/lib/api";
 import type {
   AgentFields,
   DepartmentFields,
-  ExecTargetFields,
   OrgAgentItem,
   OrgChartResponse,
   OrgDepartmentItem,
@@ -21,7 +20,7 @@ import type {
 
 /**
  * 组织面的每一个写都从这里过。共享的 Agent 名单（`@/lib/agents` 的 agentRoster）带着
- * 部门名与执行目标，三族写都让它过期——失败也作废：请求可能已经写进去了，只是应答
+ * 部门名、生效的引擎配置与能不能跑，两族写都让它过期——失败也作废：请求可能已经写进去了，只是应答
  * 没回来。
  */
 function post<T>(path: string, body: unknown): Promise<T> {
@@ -70,28 +69,6 @@ export function updateAgent(
 
 export function deleteAgent(syncId: string): Promise<OrgWriteResponse> {
   return post("/v1/workspace/org/agents/delete", { sync_id: syncId });
-}
-
-// ---------- 执行目标 ----------
-
-export function createExecTarget(
-  fields: ExecTargetFields,
-): Promise<OrgWriteResponse> {
-  return post("/v1/workspace/org/exec-targets", fields);
-}
-
-export function updateExecTarget(
-  syncId: string,
-  fields: ExecTargetFields,
-): Promise<OrgWriteResponse> {
-  return post("/v1/workspace/org/exec-targets/update", {
-    sync_id: syncId,
-    ...fields,
-  });
-}
-
-export function deleteExecTarget(syncId: string): Promise<OrgWriteResponse> {
-  return post("/v1/workspace/org/exec-targets/delete", { sync_id: syncId });
 }
 
 // ---------- 新建超时后认「刚提交的那条」（规格 F5）----------

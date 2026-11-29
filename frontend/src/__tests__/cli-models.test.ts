@@ -2,8 +2,11 @@ import { rpcMethods } from "@agentre-hub/agentre-wire";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "@/lib/api";
-import { listCLIModelsOn, resetCLIModelsCache } from "@/lib/cliModels";
-import { createBrowserEngineSettingsPorts } from "@/lib/enginePorts";
+import {
+  deviceCLIPath,
+  listCLIModelsOn,
+  resetCLIModelsCache,
+} from "@/lib/cliModels";
 import { relayClientPool } from "@/lib/relayClientPool";
 import { ensureRelayTicket } from "@/lib/relayTicket";
 
@@ -154,97 +157,23 @@ describe("listCLIModelsOn", () => {
   });
 });
 
-describe("ports.listCLIModels", () => {
-  function setup(online: boolean, deviceFp = "agentred-b") {
-    mockedApi.mockImplementation(async (path: string) => {
-      if (path === "/v1/devices")
-        return {
-          devices: [
-            {
-              id: 2,
-              name: "Builder",
-              kind: "agentred",
-              platform: "linux",
-              version: "1",
-              fingerprint: "agentred-b",
-              last_seen_at: 1,
-              status: 1,
-              online,
-              is_this_device: false,
-            },
-          ],
-        };
-      if (path === "/v1/engine/backends")
-        return {
-          backends: [
-            {
-              ...backend,
-              name: "Codex",
-              device_fingerprint: deviceFp,
-              provider_key: "",
-              model_key: "",
-              ref_count: 0,
-              cli_by_device: [],
-            },
-          ],
-        };
-      if (path === "/v1/engine/cli-overlays")
-        return {
-          overlays: [
-            {
-              backend_sync_id: "b-codex",
-              fingerprint: "agentred-b",
-              status: "path",
-              cli_path: "/custom/codex",
-            },
-          ],
-        };
-      if (path === "/v1/engine/providers") return { providers: [] };
-      throw new Error(`unexpected ${path}`);
+describe("deviceCLIPath", () => {
+  it("picks the override for that runtime on that device, and empty when none is set", async () => {
+    mockedApi.mockResolvedValue({
+      cli_paths: [
+        { runtime: "codex", fingerprint: "fp-other", cli_path: "/other/codex" },
+        { runtime: "claudecode", fingerprint: "fp-1", cli_path: "/x/claude" },
+        { runtime: "codex", fingerprint: "fp-1", cli_path: "/custom/codex" },
+      ],
     });
-    const ports = createBrowserEngineSettingsPorts({
-      noOnlineAgentredReason: "none",
-      builtinUnsupportedReason: "b",
-      unsupportedBackendReason: "u",
-      deviceRequiredReason: "pick a device",
-      deviceOfflineReason: "device offline",
-      deviceUnknownReason: "device unknown",
-      credentialErrorReason: () => "cred",
-    });
-    return ports;
-  }
 
-  it("lists models on the backend's execution device with the overlay cli path", async () => {
-    const ports = setup(true);
-    const [view] = await ports.listBackends();
-    const catalog = await ports.listCLIModels!({
-      backendId: view.id,
-      refresh: false,
-    });
-    expect(catalog.models[0].value).toBe("gpt-x");
-    expect(relay.request).toHaveBeenCalledWith(
-      rpcMethods.cliModelsList,
-      expect.objectContaining({
-        cliPath: "/custom/codex",
-        backendType: "codex",
-      }),
-    );
+    await expect(deviceCLIPath("fp-1", "codex")).resolves.toBe("/custom/codex");
+    await expect(deviceCLIPath("fp-1", "piagent")).resolves.toBe("");
+    expect(mockedApi).toHaveBeenCalledWith("/v1/engine/device-cli-paths");
   });
 
-  it("rejects with the offline reason when the device is offline", async () => {
-    const ports = setup(false);
-    const [view] = await ports.listBackends();
-    await expect(
-      ports.listCLIModels!({ backendId: view.id, refresh: false }),
-    ).rejects.toThrow("device offline");
-    expect(relay.request).not.toHaveBeenCalled();
-  });
-
-  it("rejects with the device-required reason when no device is bound", async () => {
-    const ports = setup(true, "");
-    const [view] = await ports.listBackends();
-    await expect(
-      ports.listCLIModels!({ backendId: view.id, refresh: false }),
-    ).rejects.toThrow("pick a device");
+  it("propagates a failed read instead of treating it as no override", async () => {
+    mockedApi.mockRejectedValue(new Error("read failed"));
+    await expect(deviceCLIPath("fp-1", "codex")).rejects.toThrow("read failed");
   });
 });

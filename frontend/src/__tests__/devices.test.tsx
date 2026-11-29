@@ -161,7 +161,7 @@ describe("device page design alignment", () => {
     // 撤销入口在每台可撤销设备的行级菜单里
     const nuc = screen
       .getByText("nuc-01")
-      .closest('[data-slot="card"]') as HTMLElement;
+      .closest('[data-testid^="device-row-"]') as HTMLElement;
     fireEvent.pointerDown(
       within(nuc).getByRole("button", { name: /^Actions for / }),
       { button: 0, ctrlKey: false },
@@ -174,7 +174,7 @@ describe("device page design alignment", () => {
     expect(within(dialog).getByText("Revoke nuc-01?")).toBeTruthy();
   });
 
-  it("设备卡结构：状态标记 + 设备图标 + 名 + 类型 chip；Meta 在副行", async () => {
+  it("参与派发的设备走共享设备行：在线点 + 名 + 副行写类型、版本与系统", async () => {
     mockedApi.mockImplementation(async (path) => {
       if (path === "/v1/devices") return listResponse;
       throw new Error("unexpected call: " + path);
@@ -185,12 +185,11 @@ describe("device page design alignment", () => {
 
     const nuc = screen
       .getByText("nuc-01")
-      .closest('[data-slot="card"]') as HTMLElement;
-    expect(within(nuc).getByText(/Compute node/)).toBeTruthy(); // 类型 chip
-    expect(within(nuc).getByText(/Online/)).toBeTruthy(); // 状态标记（StatusMark）
-    expect(within(nuc).getByTestId("device-icon-1")).toBeTruthy(); // 设备图标
-    expect(within(nuc).getByText(/linux/)).toBeTruthy(); // Meta platform
-    expect(within(nuc).getByText(/0\.4\.0/)).toBeTruthy(); // Meta version
+      .closest('[data-testid^="device-row-"]') as HTMLElement;
+    expect(within(nuc).getByLabelText("Online")).toBeTruthy(); // 在线点
+    expect(within(nuc).getByText("agentred")).toBeTruthy(); // 类型
+    expect(within(nuc).getByText("linux")).toBeTruthy(); // 系统
+    expect(within(nuc).getByText(/0\.4\.0/)).toBeTruthy(); // 版本
   });
 
   it("cli 设备（agrctl）：类型 chip 叫 agrctl，状态位写最近使用时间而不是在线/离线，没有展开", async () => {
@@ -259,7 +258,7 @@ describe("device page design alignment", () => {
 
     renderDevices();
     const row = (await screen.findByText("old-box")).closest(
-      '[data-slot="card"]',
+      '[data-testid^="device-row-"]',
     ) as HTMLElement;
 
     // 已撤销行没有行级更多菜单：没有「撤销」这种动作可做
@@ -289,11 +288,11 @@ describe("device page design alignment", () => {
 
     const nuc = screen
       .getByText("nuc-01")
-      .closest('[data-slot="card"]') as HTMLElement;
+      .closest('[data-testid^="device-row-"]') as HTMLElement;
     // 未展开：项目数/对话数都还没拿到 → 副行诚实省略
     expect(within(nuc).queryByText(/conversations running/i)).toBeNull();
 
-    fireEvent.click(within(nuc).getByRole("button", { name: /show details/i }));
+    fireEvent.click(within(nuc).getByRole("button", { name: /^expand /i }));
     // 展开后：1 个项目 · 2 个对话在跑（relay 3 会话中 2 条 running）
     await within(nuc).findByText("1 projects · 2 conversations running");
   });
@@ -318,16 +317,14 @@ describe("device page design alignment", () => {
 
     const laptop = screen
       .getByText("laptop")
-      .closest('[data-slot="card"]') as HTMLElement;
-    fireEvent.click(
-      within(laptop).getByRole("button", { name: /show details/i }),
-    );
+      .closest('[data-testid^="device-row-"]') as HTMLElement;
+    fireEvent.click(within(laptop).getByRole("button", { name: /^expand /i }));
     await within(laptop).findByText("agentre-server");
 
     expect(within(laptop).queryByText(/conversations running/i)).toBeNull();
   });
 
-  it("展开区两节：项目（含未配置路径小字）+ 能跑的 Agent（名 + 档位）", async () => {
+  it("展开区两节：项目（含未配置路径小字）+ 能跑的 Agent（名 + 这台的派发顺位）", async () => {
     mockedApi.mockImplementation(async (path) => {
       if (path === "/v1/devices") return listResponse;
       if (path === "/v1/workspace/device-detail?device_id=1") {
@@ -351,8 +348,8 @@ describe("device page design alignment", () => {
 
     const nuc = screen
       .getByText("nuc-01")
-      .closest('[data-slot="card"]') as HTMLElement;
-    fireEvent.click(within(nuc).getByRole("button", { name: /show details/i }));
+      .closest('[data-testid^="device-row-"]') as HTMLElement;
+    fireEvent.click(within(nuc).getByRole("button", { name: /^expand /i }));
 
     // 项目节
     expect(await within(nuc).findByText("Projects")).toBeTruthy();
@@ -362,7 +359,7 @@ describe("device page design alignment", () => {
     // 能跑的 Agent 节
     expect(within(nuc).getByText("Agents that can run here")).toBeTruthy();
     expect(within(nuc).getByText("Frontend Agent")).toBeTruthy();
-    expect(within(nuc).getByText("Rank 2")).toBeTruthy();
+    expect(within(nuc).getByText("Choice 2")).toBeTruthy();
   });
 
   it("移动端行式信息顺序：图标方框 + 名 + 类型 + 状态写成字，且无接单开关/负载条", async () => {
@@ -451,9 +448,9 @@ describe("设备页的非稳态", () => {
     renderDevices();
 
     const card = (await screen.findByText("nuc-01")).closest(
-      '[data-slot="card"]',
+      '[data-testid^="device-row-"]',
     ) as HTMLElement;
-    fireEvent.click(within(card).getByTestId("device-expand-1"));
+    fireEvent.click(within(card).getByRole("button", { name: /^expand /i }));
     await within(card).findByText(/could not load this device's details/i);
 
     // 「收起再展开」确实会重试（device-expand 那条用例守着），但界面上一个字都没
@@ -634,7 +631,11 @@ function mockConsole(opts: {
 }
 
 async function expandRow(id: number) {
-  fireEvent.click(screen.getByTestId(`device-expand-${id}`));
+  fireEvent.click(
+    within(screen.getByTestId(`device-row-${id}`)).getByRole("button", {
+      name: /^expand /i,
+    }),
+  );
   await screen.findByTestId(`device-upgrade-${id}`);
 }
 
@@ -644,7 +645,7 @@ describe("设备卡的版本与升级出口", () => {
     mockConsole({ devices: () => [{ ...AGENTRED_UPGRADABLE, version }] });
     renderDevices();
     await screen.findByText("build-box-02");
-    expect(screen.getByTestId("device-meta").textContent).toContain("0.5.2");
+    expect(screen.getByTestId("device-row-1").textContent).toContain("0.5.2");
 
     // 握手写回把 devices.version 刷新了（T8）：下一次列表重取，卡上就是新版本。
     version = "0.6.0";
@@ -652,7 +653,7 @@ describe("设备卡的版本与升级出口", () => {
       accountChannel.AccountChannelDevicePresence,
     );
     await screen.findByText(/0\.6\.0/);
-    expect(screen.getByTestId("device-meta").textContent).toContain("0.6.0");
+    expect(screen.getByTestId("device-row-1").textContent).toContain("0.6.0");
   });
 
   it("最新版已知且更新：副行出一枚弱徽标", async () => {
@@ -723,7 +724,7 @@ describe("设备卡的版本与升级出口", () => {
     await screen.findByText("build-box-02");
 
     expect(screen.queryByTestId("device-version-badge-1")).toBeNull();
-    expect(screen.getByTestId("device-meta").textContent).toContain(
+    expect(screen.getByTestId("device-row-1").textContent).toContain(
       "Development build",
     );
     await expandRow(1);
@@ -757,7 +758,7 @@ describe("设备卡的版本与升级出口", () => {
     await screen.findByText("build-box-02");
 
     expect(screen.queryByTestId("device-version-badge-1")).toBeNull();
-    expect(screen.getByTestId("device-meta").textContent).toContain("1.0.0");
+    expect(screen.getByTestId("device-row-1").textContent).toContain("1.0.0");
     expect(screen.queryByText("Development build")).toBeNull();
     await expandRow(1);
     expect(screen.queryByText(/Up to date/)).toBeNull();
@@ -809,7 +810,11 @@ describe("一键升级走完整条路", () => {
   async function renderAndExpand() {
     renderDevices();
     await advance(0);
-    fireEvent.click(screen.getByTestId("device-expand-1"));
+    fireEvent.click(
+      within(screen.getByTestId("device-row-1")).getByRole("button", {
+        name: /^expand /i,
+      }),
+    );
     await advance(0);
     expect(screen.getByTestId("device-upgrade-1")).toBeTruthy();
   }

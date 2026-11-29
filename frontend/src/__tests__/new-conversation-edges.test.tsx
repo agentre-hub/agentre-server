@@ -50,57 +50,81 @@ const runnable: NewConvAgent = {
   sync_id: "a-1",
   name: "Reviewer",
   project_sync_ids: ["p-1"],
-  has_available_target: true,
-  exec_targets: [
-    { rank: 1, availability: "available", current: true, device_name: "box" },
-  ],
+  runnable: true,
+  engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
+  engine_follows: true,
 };
 const blocked: NewConvAgent = {
   sync_id: "a-2",
   name: "Docs",
   project_sync_ids: ["p-1"],
-  has_available_target: false,
-  exec_targets: [{ rank: 1, availability: "offline", device_name: "mac" }],
+  runnable: false,
+  engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
+  engine_follows: true,
 };
 const projects: NewConvProject[] = [{ sync_id: "p-1", name: "frontend" }];
 
+function reason(code: string) {
+  return {
+    code,
+    last_seen: 0,
+    runtime: "",
+    labels: [],
+    project: "",
+    provider: "",
+    engine: "",
+  };
+}
+
 const planOk: DispatchPlan = {
   agent_sync_id: "a-1",
-  tiers: [
+  found: true,
+  chosen_by: "account_order",
+  engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
+  devices: [
     {
-      rank: 1,
-      backend_sync_id: "b-a",
       device_id: 1,
+      device_fingerprint: "fp",
       device_name: "box",
-      backend_type: "claudecode",
       kind: "agentred",
-      availability: "available",
-      current: true,
+      eligible: true,
+      chosen: true,
+      reason: reason(""),
     },
     {
-      rank: 2,
-      backend_sync_id: "b-b",
       device_id: 2,
+      device_fingerprint: "fp-2",
       device_name: "mac",
-      backend_type: "codex",
       kind: "agentred",
-      availability: "available",
-      current: false,
+      eligible: true,
+      chosen: false,
+      reason: reason(""),
     },
   ],
   chosen: {
     device_fingerprint: "fp",
     device_id: 1,
     device_name: "box",
-    backend_type: "claudecode",
     kind: "agentred",
+    engine_sync_id: "p-1",
+    runtime: "claudecode",
   },
   projects: [{ sync_id: "p-1", name: "frontend", configured: true }],
 };
 const planNone: DispatchPlan = {
   agent_sync_id: "a-2",
-  tiers: [
-    { rank: 1, availability: "offline", device_name: "mac", current: false },
+  found: false,
+  engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
+  devices: [
+    {
+      device_id: 2,
+      device_fingerprint: "fp-2",
+      device_name: "mac",
+      kind: "agentred",
+      eligible: false,
+      chosen: false,
+      reason: reason("offline"),
+    },
   ],
   chosen: null,
   projects: [],
@@ -220,7 +244,7 @@ describe("新建对话：草稿会话无结构线", () => {
         onStarted={vi.fn()}
       />,
     );
-    const chip = await screen.findByTestId("draft-exec-target-chip");
+    const chip = await screen.findByTestId("new-session-device-chip");
     fireEvent.click(chip);
     await waitFor(() => expect(document.body.textContent).toContain("mac"));
     expect(edgeClasses(document.body)).toEqual([]);
@@ -236,7 +260,7 @@ describe("新建对话：草稿会话无结构线", () => {
         onStarted={vi.fn()}
       />,
     );
-    const box = await screen.findByTestId("draft-all-unavailable");
+    const box = await screen.findByTestId("new-session-no-device");
     expect(edgeClasses(box)).toEqual([]);
     expect(edgeClasses(document.body)).toEqual([]);
     expect(box.className).toContain("bg-destructive-soft");
@@ -282,7 +306,7 @@ describe("新建对话：各面板直接落在内容页上，不自涂底色", (
         onStarted={vi.fn()}
       />,
     );
-    await screen.findByTestId("draft-exec-target-chip");
+    await screen.findByTestId("new-session-device-chip");
     expect(selfPaintedSurfaces(screen.getByTestId("draft-session"))).toEqual(
       [],
     );

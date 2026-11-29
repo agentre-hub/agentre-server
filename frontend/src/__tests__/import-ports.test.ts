@@ -28,16 +28,9 @@ const device: ImportMachine = { id: 11, name: "build box", online: true };
 const agent: NewConvAgent = {
   sync_id: "agent-1",
   name: "前端 Agent",
-  has_available_target: true,
-  exec_targets: [
-    { rank: 1, availability: "offline", backend_type: "codex" },
-    {
-      rank: 2,
-      availability: "available",
-      backend_type: "claudecode",
-      current: true,
-    },
-  ],
+  engine: { sync_id: "p-1", name: "Claude", runtime: "claudecode" },
+  engine_follows: true,
+  runnable: true,
 };
 
 function newPorts(opened: { deviceId: number; sessionId: string }[] = []) {
@@ -242,10 +235,25 @@ describe("能力开关", () => {
     expect(ports.pickDirectory).toBeUndefined();
   });
 
-  it("Agent 的后端取当前生效那一档：与候选后端配不上的 agent 由包自己滤掉", () => {
+  it("Agent 的后端取生效引擎配置的运行时：与候选后端配不上的 agent 由包自己滤掉", () => {
     expect(newPorts().agents[0]).toMatchObject({
       id: "agent-1",
       backend: "claudecode",
     });
+  });
+
+  it("一份引擎配置都解析不到的 agent 后端留空", () => {
+    const ports = createBrowserSessionImportPorts({
+      devices: [device],
+      agents: [
+        {
+          ...agent,
+          engine: { sync_id: "", name: "", runtime: "" },
+          runnable: false,
+        },
+      ],
+      openSession: () => {},
+    });
+    expect(ports.agents[0].backend).toBe("");
   });
 });

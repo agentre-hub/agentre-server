@@ -25,15 +25,8 @@ func (w *Workspace) ListAgents(c *gin.Context, req *api.ListAgentsRequest) (*api
 		item := api.AgentItem{
 			SyncID: a.SyncID, Name: a.Name, AvatarColor: a.AvatarColor,
 			AvatarIcon: a.AvatarIcon, ProjectSyncIDs: a.ProjectSyncIDs,
-			DepartmentName: a.DepartmentName, HasAvailableTarget: a.HasAvailableTarget,
-			ExecTargets: make([]api.ExecTargetItem, 0, len(a.ExecTargets)),
-		}
-		for _, t := range a.ExecTargets {
-			item.ExecTargets = append(item.ExecTargets, api.ExecTargetItem{
-				Rank: t.Rank, BackendSyncID: t.BackendSyncID, DeviceUnspecified: t.DeviceUnspecified,
-				DeviceID: t.DeviceID, DeviceName: t.DeviceName, BackendType: t.BackendType,
-				Availability: t.Availability, Current: t.Current,
-			})
+			DepartmentName: a.DepartmentName, Engine: engineItem(a.Engine),
+			EngineFollows: a.EngineFollows, Runnable: a.Runnable,
 		}
 		resp.Agents = append(resp.Agents, item)
 	}
@@ -51,27 +44,12 @@ func (w *Workspace) DispatchTarget(c *gin.Context, req *api.DispatchTargetReques
 	}
 	resp := &api.DispatchTargetResponse{
 		AgentSyncID: plan.AgentSyncID, Found: plan.Found, ChosenBy: plan.ChosenBy,
-		Engine: api.DispatchEngineItem{
-			SyncID: plan.Engine.SyncID, Name: plan.Engine.Name, Runtime: plan.Engine.Runtime,
-		},
+		Engine:   engineItem(plan.Engine),
 		Devices:  make([]api.DispatchDeviceItem, 0, len(plan.Devices)),
 		Projects: make([]api.ProjectItem, 0, len(plan.Projects)),
 	}
 	for _, d := range plan.Devices {
-		r := d.Reason
-		// labels 恒为数组：通过的设备与没缺标签的原因给 []，不给 null。
-		labels := r.Labels
-		if labels == nil {
-			labels = []string{}
-		}
-		resp.Devices = append(resp.Devices, api.DispatchDeviceItem{
-			DeviceID: d.DeviceID, DeviceFingerprint: d.Fingerprint, DeviceName: d.Name, Kind: d.Kind,
-			Eligible: d.Eligible, Chosen: d.Chosen,
-			Reason: api.DispatchReasonItem{
-				Code: r.Code, LastSeen: r.LastSeen, Runtime: r.Runtime, Labels: labels,
-				Project: r.Project, Provider: r.Provider, Engine: r.Engine,
-			},
-		})
+		resp.Devices = append(resp.Devices, dispatchDeviceItem(d))
 	}
 	if ch := plan.Chosen; ch != nil {
 		resp.Chosen = &api.DispatchChoiceItem{
@@ -82,6 +60,44 @@ func (w *Workspace) DispatchTarget(c *gin.Context, req *api.DispatchTargetReques
 	for _, p := range plan.Projects {
 		resp.Projects = append(resp.Projects,
 			api.ProjectItem{SyncID: p.SyncID, Name: p.Name, Configured: p.Configured})
+	}
+	return resp, nil
+}
+
+// dispatchDeviceItem 把一台设备的派发判定换成应答项；派发计划与引擎配置「各设备上」共用。
+func dispatchDeviceItem(d workspace_svc.DispatchDeviceView) api.DispatchDeviceItem {
+	r := d.Reason
+	// labels 恒为数组：通过的设备与没缺标签的原因给 []，不给 null。
+	labels := r.Labels
+	if labels == nil {
+		labels = []string{}
+	}
+	return api.DispatchDeviceItem{
+		DeviceID: d.DeviceID, DeviceFingerprint: d.Fingerprint, DeviceName: d.Name, Kind: d.Kind,
+		Eligible: d.Eligible, Chosen: d.Chosen,
+		Reason: api.DispatchReasonItem{
+			Code: r.Code, LastSeen: r.LastSeen, Runtime: r.Runtime, Labels: labels,
+			Project: r.Project, Provider: r.Provider, Engine: r.Engine,
+		},
+	}
+}
+
+// EngineProfileAvailability 是引擎配置编辑框「各设备上」：这份配置在每台参与派发的设备上能不能跑。
+func (w *Workspace) EngineProfileAvailability(
+	c *gin.Context, req *api.EngineProfileAvailabilityRequest,
+) (*api.EngineProfileAvailabilityResponse, error) {
+	devices, err := workspace_svc.Default().EngineProfileAvailability(
+		c.Request.Context(), ginctx.UserID(c), req.EngineSyncID)
+	if err != nil {
+		return nil, err
+	}
+	resp := &api.EngineProfileAvailabilityResponse{
+		Devices: make([]api.EngineProfileDeviceItem, 0, len(devices)),
+	}
+	for _, d := range devices {
+		resp.Devices = append(resp.Devices, api.EngineProfileDeviceItem{
+			DispatchDeviceItem: dispatchDeviceItem(d.DispatchDeviceView), Version: d.Version,
+		})
 	}
 	return resp, nil
 }
@@ -121,7 +137,7 @@ func (w *Workspace) ListProjectMachines(
 		resp.Machines = append(resp.Machines, api.ProjectMachineItem{
 			DeviceID: m.DeviceID, DeviceName: m.DeviceName, Kind: m.Kind,
 			Fingerprint: m.Fingerprint, Online: m.Online, Configured: m.Configured,
-			Path: m.Path, LocationSyncID: m.LocationSyncID,
+			Path: m.Path, LocationSyncID: m.LocationSyncID, IsDefault: m.IsDefault,
 		})
 	}
 	return resp, nil
@@ -138,7 +154,7 @@ func (w *Workspace) ListProjects(c *gin.Context, req *api.AccountProjectsRequest
 		item := api.ProjectNodeItem{
 			SyncID: p.SyncID, Name: p.Name, Icon: p.Icon, Color: p.Color,
 			Description: p.Description, ParentSyncID: p.ParentSyncID, SortOrder: p.SortOrder,
-			Configured: p.Configured,
+			Configured: p.Configured, DefaultDeviceFingerprint: p.DefaultDeviceFingerprint,
 		}
 		for _, m := range p.Members {
 			item.Members = append(item.Members,
@@ -147,4 +163,8 @@ func (w *Workspace) ListProjects(c *gin.Context, req *api.AccountProjectsRequest
 		resp.Projects = append(resp.Projects, item)
 	}
 	return resp, nil
+}
+
+func engineItem(e workspace_svc.DispatchEngineView) api.DispatchEngineItem {
+	return api.DispatchEngineItem{SyncID: e.SyncID, Name: e.Name, Runtime: e.Runtime}
 }

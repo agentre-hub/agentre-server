@@ -104,6 +104,7 @@ function toMachineView(m: ProjectMachine): ProjectMachineView {
     // 两类机器问的不是同一件事：agentred 问「同步组里有没有那一行」（删的就是它），
     // 桌面端在同步组里没有行，问的是「那台机器上配了没有」。
     removable: m.kind === "agentred" ? !!m.locationSyncId : m.configured,
+    isDefault: m.isDefault,
   };
 }
 
@@ -140,17 +141,38 @@ export function createProjectSettingsPorts(
       writeMachinePath(projectId, machine, path),
 
     clearMachinePath: async (projectId, machine) => {
+      const known = lastMachines.get(machine.id);
+      let outcome: ProjectWriteOutcome;
       if (machine.kind !== "agentred") {
-        return relay(() => clearLocalPathOnMachine(machine.id, projectId));
+        outcome = await relay(() =>
+          clearLocalPathOnMachine(machine.id, projectId),
+        );
+      } else {
+        const locationSyncId = known?.locationSyncId;
+        // 拿不到那条同步对象的 id 就**当场说不知道**，不拿空串去打端点 —— 那会换回
+        // 一个 404，用户读到的是「这次改动没生效」，而真实原因是这一层没接上。
+        if (!locationSyncId) {
+          return { ok: false, failure: { kind: "unknown", message: "" } };
+        }
+        outcome = await rest(() => deleteProjectLocation(locationSyncId));
       }
-      const locationSyncId = lastMachines.get(machine.id)?.locationSyncId;
-      // 拿不到那条同步对象的 id 就**当场说不知道**，不拿空串去打端点 —— 那会换回
-      // 一个 404，用户读到的是「这次改动没生效」，而真实原因是这一层没接上。
-      if (!locationSyncId) {
-        return { ok: false, failure: { kind: "unknown", message: "" } };
+      // 默认设备只能是有路径的设备：默认那台的路径没了，默认一并清掉（共享 port 的约定）。
+      if (outcome.ok && (machine.isDefault || known?.isDefault)) {
+        return rest(() =>
+          updateProject(projectId, { default_device_fingerprint: "" }),
+        );
       }
-      return rest(() => deleteProjectLocation(locationSyncId));
+      return outcome;
     },
+
+    // 「设为默认」/ 再点一次取消：写在项目的 default_device_fingerprint 上，派发时排在
+    // 账号设备顺序之前。服务端只认这个项目上有路径的桌面端或 agentred。
+    setDefaultMachine: (projectId, machine) =>
+      rest(() =>
+        updateProject(projectId, {
+          default_device_fingerprint: machine?.id ?? "",
+        }),
+      ),
 
     fs,
     // web 宿主没有「本机」，所以不挂原生目录对话框 —— 没有那个 port 就没有那条路。

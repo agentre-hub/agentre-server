@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/cago-frame/cago/pkg/utils/httputils"
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/smartystreets/goconvey/convey"
@@ -748,13 +749,31 @@ func TestPush_GivenPayloadWithCredential_ThenRejected(t *testing.T) {
 			captureCreateBatch(m, &saved)
 
 			item := projectItem("sync-b1", 0)
-			item.Kind = sync_entity.KindAgentBackend
+			item.Kind = syncwire.KindEngineProfile
 			item.Payload = []byte(`{"provider_key":"openai","device_id":"","agentred_fingerprint":"fp-a"}`)
 			_, err := svc.Push(ctx, PushInput{UserID: testUserID, DeviceID: testDeviceID, Items: []PushItem{item}})
 			assert.NoError(t, err)
 			assert.Len(t, saved, 1)
 		})
 	})
+}
+
+// 执行目标与按设备的后端已从同步契约里删掉（规格 2026-11-25「同步契约与协议」）：旧版本
+// 桌面端再推这三类对象，按不认识的 kind 单条拒，不落库。
+func TestPush_GivenRetiredKinds_ThenRejectedAsUnknownKind(t *testing.T) {
+	for _, kind := range []string{"agent_backend", "agent_exec_target", "agent_backend_cli"} {
+		convey.Convey("退役的 kind: "+kind, t, func() {
+			ctx, m, svc := setupSyncTest(t)
+			onlineDevice(m)
+			expectTx(m)
+			item := projectItem("sync-old", 0)
+			item.Kind, item.ScopeSyncID, item.AgentredFingerprint = kind, "scope-1", "fp-a"
+			out, err := svc.Push(ctx, PushInput{UserID: testUserID, DeviceID: testDeviceID, Items: []PushItem{item}})
+			assert.NoError(t, err)
+			assert.Equal(t, PushStatusRejected, out.Results[0].Status)
+			assert.Equal(t, PushRejectReasonKind, out.Results[0].Reason)
+		})
+	}
 }
 
 func TestPush_GivenUnknownKind_ThenRejected(t *testing.T) {
@@ -1145,11 +1164,11 @@ func deviceScopedFixture() []*sync_entity.SyncObject {
 	return []*sync_entity.SyncObject{
 		{ID: 1, UserID: testUserID, Kind: sync_entity.KindProject, SyncID: "p1", AgentredFingerprint: testFingerprint},
 		{ID: 2, UserID: testUserID, Kind: sync_entity.KindAgent, SyncID: "a1", AgentredFingerprint: testFingerprint},
-		{ID: 3, UserID: testUserID, Kind: sync_entity.KindAgentBackend, SyncID: "b1", AgentredFingerprint: testFingerprint, Version: 10},
+		{ID: 3, UserID: testUserID, Kind: syncwire.KindEngineProfile, SyncID: "b1", AgentredFingerprint: testFingerprint, Version: 10},
 		{ID: 4, UserID: testUserID, Kind: sync_entity.KindProjectLocation, SyncID: "l1", AgentredFingerprint: testFingerprint, Version: 11},
-		{ID: 5, UserID: testUserID, Kind: sync_entity.KindAgentBackend, SyncID: "b2", AgentredFingerprint: "sha256:bbbb", Version: 12},
-		{ID: 6, UserID: testUserID, Kind: sync_entity.KindAgentBackend, SyncID: "b3", Version: 13},
-		{ID: 7, UserID: testUserID, Kind: sync_entity.KindAgentBackendCLI, SyncID: "cli-1", ScopeSyncID: "b1", AgentredFingerprint: testFingerprint, Version: 14},
+		{ID: 5, UserID: testUserID, Kind: syncwire.KindEngineProfile, SyncID: "b2", AgentredFingerprint: "sha256:bbbb", Version: 12},
+		{ID: 6, UserID: testUserID, Kind: syncwire.KindEngineProfile, SyncID: "b3", Version: 13},
+		{ID: 7, UserID: testUserID, Kind: syncwire.KindDeviceCLIPath, SyncID: "cli-1", ScopeSyncID: "claudecode", AgentredFingerprint: testFingerprint, Version: 14},
 	}
 }
 
@@ -1174,14 +1193,12 @@ func expectListLiveByFingerprint(m *syncMocks, rows []*sync_entity.SyncObject) {
 	)
 }
 
-// execTargetRow 造一条存活的执行目标行。载荷里的 `backend_sync_id` 是它引用的那一档
-// backend——键名与桌面端 sync_svc/adapter_org.go 的 `json:"backend_sync_id"` 同源，
-// 服务端 workspace_svc 的展示路径也按这个键解析。
-func execTargetRow(id int64, syncID, agentSyncID, backendSyncID string) *sync_entity.SyncObject {
+// memberEngineRow 造一条存活的成员行，执行设置引用一份引擎配置（账号级对象）。
+func memberEngineRow(id int64, syncID, profileSyncID string) *sync_entity.SyncObject {
 	return &sync_entity.SyncObject{
-		ID: id, UserID: testUserID, Kind: sync_entity.KindAgentExecTarget, SyncID: syncID,
-		Payload: fmt.Sprintf(`{"agent_sync_id":%q,"backend_sync_id":%q,"sort_order":1}`,
-			agentSyncID, backendSyncID),
+		ID: id, UserID: testUserID, Kind: sync_entity.KindAgent, SyncID: syncID,
+		Payload: fmt.Sprintf(`{"name":"m","engine":{"engine_profile_sync_id":%q,"exec_constraint":{"mode":"any"}}}`,
+			profileSyncID),
 	}
 }
 
@@ -1286,9 +1303,9 @@ func accountIdentityFixture() []*sync_entity.SyncObject {
 	return append(deviceScopedFixture(),
 		&sync_entity.SyncObject{ID: 7, UserID: testUserID, Kind: sync_entity.KindDepartment,
 			SyncID: "d1", AgentredFingerprint: testFingerprint},
-		execTargetRow(8, "t1", "a1", "b1"),
-		execTargetRow(9, "t2", "a1", "b2"),
-		execTargetRow(10, "t3", "a1", "b3"),
+		memberEngineRow(8, "t1", "b1"),
+		memberEngineRow(9, "t2", "b2"),
+		memberEngineRow(10, "t3", "b3"),
 	)
 }
 
@@ -1379,38 +1396,6 @@ func TestPurgeDeviceSyncObjects_GivenBroadcastFails_ThenPurgeStillSucceeds(t *te
 	})
 }
 
-// 设备撤销绝不能按执行目标中的 backend_sync_id 扫描或删除账号级对象。否则一个本机
-// CLI 覆盖的墓碑会把整个账号的执行目标列表误删。
-func TestPurgeDeviceSyncObjects_GivenExecTargetsReferencingLiveBackends_ThenNoneAreSweptAlong(t *testing.T) {
-	convey.Convey("执行目标引用的是别的、仍然活着的 backend 时不许被带走", t, func() {
-		ctx, _, m, svc := setupSyncTxTest(t)
-		rows := append(deviceScopedFixture(),
-			execTargetRow(9, "t2", "a1", "b2"),
-			execTargetRow(10, "t3", "a1", "b3"),
-			&sync_entity.SyncObject{ID: 11, UserID: testUserID, Kind: sync_entity.KindAgentExecTarget,
-				SyncID: "t4", Payload: `{"agent_sync_id":"a1"`},
-		)
-		expectListLiveByFingerprint(m, rows)
-		expectListByKinds(m, rows)
-
-		// 两行落墓碑一次取走两个号：[101, 102]。
-		m.state.EXPECT().NextVersion(gomock.Any(), testUserID, int64(2)).Return(int64(102), nil)
-
-		type stone struct{ id, version int64 }
-		var stones []stone
-		m.object.EXPECT().Tombstone(gomock.Any(), gomock.Any(), gomock.Any(), testNow).DoAndReturn(
-			func(_ context.Context, id, version, _ int64) (int64, error) {
-				stones = append(stones, stone{id, version})
-				return 1, nil
-			},
-		).Times(2)
-
-		assert.NoError(t, svc.PurgeDeviceSyncObjects(ctx, testUserID, testFingerprint))
-
-		assert.Equal(t, []stone{{4, 101}, {7, 102}}, stones)
-	})
-}
-
 // 设备撤销只处理路径与 CLI 覆盖：它不扫描账号级执行目标，避免把本机退出变成
 // 全账号对象的读取与连带删除。
 func TestPurgeDeviceSyncObjects_GivenOnlyLocationsScoped_ThenNoExecTargetLookupHappens(t *testing.T) {
@@ -1419,7 +1404,7 @@ func TestPurgeDeviceSyncObjects_GivenOnlyLocationsScoped_ThenNoExecTargetLookupH
 		rows := []*sync_entity.SyncObject{
 			{ID: 4, UserID: testUserID, Kind: sync_entity.KindProjectLocation, SyncID: "l1",
 				AgentredFingerprint: testFingerprint, Version: 11},
-			execTargetRow(8, "t1", "a1", "b1"),
+			memberEngineRow(8, "t1", "b1"),
 		}
 		expectListLiveByFingerprint(m, rows)
 		// ListByKinds 没有 EXPECT：一次都不该调。
@@ -1643,7 +1628,7 @@ func newMemObjectRepo(rows ...*sync_entity.SyncObject) *memObjectRepo {
 }
 
 func isNaturalKind(kind string) bool {
-	return kind == sync_entity.KindProjectLocation || kind == sync_entity.KindAgentBackendCLI
+	return kind == sync_entity.KindProjectLocation || kind == syncwire.KindDeviceCLIPath
 }
 
 func (r *memObjectRepo) visible(userID int64, syncID string) *sync_entity.SyncObject {
@@ -1863,7 +1848,7 @@ func TestPush_GivenSameSyncIDTwiceInOneBatch_ThenSecondIsConflictAgainstTheFirst
 // R4b 合并在库里的结果：自然键上原来那行落墓碑（拿较小的号），本次上行以更大的号存活。
 // 两种带自然键的 kind 同一套规则。
 func TestPush_GivenNaturalKeyTakenByStoredRow_ThenStoredRowTombstonedAndIncomingLives(t *testing.T) {
-	for _, kind := range []string{sync_entity.KindProjectLocation, sync_entity.KindAgentBackendCLI} {
+	for _, kind := range []string{sync_entity.KindProjectLocation, syncwire.KindDeviceCLIPath} {
 		convey.Convey("自然键被库里另一行占着: "+kind, t, func() {
 			ctx, _, m, svc, store := setupPushStoreTest(t, &sync_entity.SyncObject{
 				ID: 55, UserID: testUserID, Kind: kind, SyncID: "old", ScopeSyncID: "scope-1",

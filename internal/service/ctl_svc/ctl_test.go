@@ -2,7 +2,6 @@ package ctl_svc
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"regexp"
@@ -38,17 +37,15 @@ const (
 )
 
 // fixture 是一个账号的同步组：两个部门（dept-2 挂在 dept-1 下）、一个 Agent（在 dept-1，
-// 引用引擎配置 be-1、只在带 gpu 标签的设备上跑）、两份引擎配置（ctl 的 backend 资源，
-// 协议抬到 CtlEngine 之前由它承载）、一个提供方（一个模型、是默认）、一个项目（成员
-// agent-1，agentred 上有路径），以及账号里那一个系统 Agent（不属于部门、没有上级）。
-// et-1 是迁移前遗留的执行目标行：ctl 不再读它，删 Agent 时照常连带落墓碑。
+// 引用引擎配置 be-1、只在带 gpu 标签的设备上跑）、两份引擎配置（ctl 的 engine 资源，be-1
+// 是账号默认）、一个提供方（一个模型、是默认）、一个项目（成员 agent-1，agentred 上有
+// 路径），以及账号里那一个系统 Agent（不属于部门、没有上级）。
 func fixtureRows() []*sync_entity.SyncObject {
 	return []*sync_entity.SyncObject{
 		{ID: 10, Kind: sync_entity.KindDepartment, SyncID: "dept-1", Payload: `{"name":"研发部"}`},
 		{ID: 11, Kind: sync_entity.KindDepartment, SyncID: "dept-2", Payload: `{"name":"平台","parent_sync_id":"dept-1"}`},
 		{ID: 20, Kind: sync_entity.KindAgent, SyncID: "agent-1", Payload: `{"name":"Eva","department_sync_id":"dept-1","pinned":true,` +
 			`"engine":{"engine_profile_sync_id":"be-1","exec_constraint":{"mode":"labels","labels":["gpu"]},"skill_grants_json":"[\"s1\"]"}}`},
-		{ID: 30, Kind: sync_entity.KindAgentExecTarget, SyncID: "et-1", Payload: `{"agent_sync_id":"agent-1","backend_sync_id":"be-1","sort_order":0}`},
 		{ID: 40, Kind: syncwire.KindEngineProfile, SyncID: "be-1",
 			Payload: `{"name":"claude-red","type":"claudecode","provider_key":"prov-1","model_key":"mk-1","env_json":"{\"A\":\"1\"}","config":{"sandbox":"workspace"},"account_default":true}`},
 		{ID: 41, Kind: syncwire.KindEngineProfile, SyncID: "be-2", Payload: `{"name":"codex-red","type":"codex"}`},
@@ -162,20 +159,61 @@ func TestGet_GivenProvider_ThenNoKeyCharactersAndOnlyAPIKeySet(t *testing.T) {
 	assert.NotContains(t, string(raw), "••")
 }
 
-// 成员的 backend_ids 是它自己引用的那份引擎配置（至多一个）；跟随部门链的成员没有。
-func TestGet_GivenAgent_ThenBackendIdsIsTheEngineProfileItReferences(t *testing.T) {
+// 成员的 engine_id 是它生效的引擎配置（与 CtlEngine.id 同一套 id）：自己引用的那份，否则沿
+// 部门链的成员默认引擎，再否则账号默认；engine_follows 说明是不是继承来的。
+func TestGet_GivenAgent_ThenEngineIDIsTheEffectiveEngineProfile(t *testing.T) {
 	h := setup(t)
 	resp, err := h.do(t, fromAgentred, get(agentrewire.CtlKind_CTL_KIND_AGENT, 20), false)
 	require.NoError(t, err)
 	a := resp.GetGet().GetResource().GetAgent()
 	assert.Equal(t, "Eva", a.GetName())
 	assert.Equal(t, int64(10), a.GetDepartmentId())
-	assert.Equal(t, []int64{40}, a.GetBackendIds())
+	assert.Equal(t, int64(40), a.GetEngineId())
+	assert.False(t, a.GetEngineFollows(), "成员自己指定了 be-1")
 	assert.True(t, a.GetPinned())
 
 	resp, err = h.do(t, fromAgentred, get(agentrewire.CtlKind_CTL_KIND_AGENT, 19), false)
 	require.NoError(t, err)
-	assert.Empty(t, resp.GetGet().GetResource().GetAgent().GetBackendIds())
+	sys := resp.GetGet().GetResource().GetAgent()
+	assert.Equal(t, int64(40), sys.GetEngineId(), "没有部门的成员跟随账号默认 be-1")
+	assert.True(t, sys.GetEngineFollows())
+}
+
+func TestGet_GivenAgentFollowingItsDepartmentChain_ThenEngineIDIsTheNearestDepartmentDefault(t *testing.T) {
+	rows := fixtureRows()
+	for _, r := range rows {
+		if r.SyncID == "dept-1" {
+			r.Payload = `{"name":"研发部","default_engine_profile_sync_id":"be-2"}`
+		}
+	}
+	rows = append(rows,
+		&sync_entity.SyncObject{ID: 21, Kind: sync_entity.KindAgent, SyncID: "agent-2",
+			Payload: `{"name":"Zed","department_sync_id":"dept-2","engine":{"engine_profile_sync_id":"be-gone","exec_constraint":{"mode":"any"}}}`})
+	h := setupWith(t, rows)
+	resp, err := h.do(t, fromAgentred, get(agentrewire.CtlKind_CTL_KIND_AGENT, 21), false)
+	require.NoError(t, err)
+	a := resp.GetGet().GetResource().GetAgent()
+	assert.Equal(t, int64(41), a.GetEngineId(), "引用的配置已不在：dept-2 没有默认，沿上级 dept-1 取 be-2")
+	assert.True(t, a.GetEngineFollows())
+
+	list, err := h.do(t, fromAgentred, list(agentrewire.CtlKind_CTL_KIND_ENGINE), false)
+	require.NoError(t, err)
+	ids := []int64{}
+	for _, it := range list.GetList().GetItems() {
+		ids = append(ids, it.GetEngine().GetId())
+	}
+	assert.Contains(t, ids, a.GetEngineId(), "engine_id 与 CtlEngine.id 是同一套 id")
+}
+
+// engine_id 是只读的：成员的引擎配置在组织页（或桌面端）改，ctl 写它是用法错误。
+func TestWrite_GivenAgentEngineID_ThenReadOnlyBadRequestAndNoWrite(t *testing.T) {
+	h := setup(t) // 写端口没有任何期望
+	_, err := h.do(t, fromAgentred, write(&agentrewire.CtlWriteRequest{
+		Op: agentrewire.CtlOp_CTL_OP_UPDATE, Kind: agentrewire.CtlKind_CTL_KIND_AGENT, Id: 20,
+		Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Agent{Agent: &agentrewire.CtlAgent{EngineId: 41}}},
+		Fields:   []string{"engineId"},
+	}), false)
+	assert.Equal(t, http.StatusBadRequest, statusOf(t, err))
 }
 
 func TestRead_GivenAgentProjectOrProvider_ThenSyncIDIsTheStoredSyncID(t *testing.T) {
@@ -228,7 +266,7 @@ func TestList_GivenModels_ThenIDIsDerivedStablyFromProviderAndKey(t *testing.T) 
 	assert.Equal(t, "openai/gpt-5.1", again.GetGet().GetResource().GetModel().GetModelId())
 }
 
-func TestGet_GivenProjectAndBackend_ThenCallerLocalValuesAreResolved(t *testing.T) {
+func TestGet_GivenProjectAndEngine_ThenCallerLocalValuesAreResolved(t *testing.T) {
 	h := setup(t)
 	resp, err := h.do(t, fromAgentred, get(agentrewire.CtlKind_CTL_KIND_PROJECT, 60), false)
 	require.NoError(t, err)
@@ -238,40 +276,21 @@ func TestGet_GivenProjectAndBackend_ThenCallerLocalValuesAreResolved(t *testing.
 	require.Len(t, p.GetLocations(), 1)
 	assert.Equal(t, "red-box", p.GetLocations()[0].GetDeviceName())
 
-	// backend 资源就是引擎配置：没有设备、也没有 CLI 路径（按运行时与设备单独存）。
-	resp, err = h.do(t, fromAgentred, get(agentrewire.CtlKind_CTL_KIND_BACKEND, 40), false)
+	// engine 资源就是引擎配置：没有设备、也没有 CLI 路径（按运行时与设备单独存）。
+	resp, err = h.do(t, fromAgentred, get(agentrewire.CtlKind_CTL_KIND_ENGINE, 40), false)
 	require.NoError(t, err)
-	b := resp.GetGet().GetResource().GetBackend()
+	b := resp.GetGet().GetResource().GetEngine()
 	assert.Equal(t, "claude-red", b.GetName())
 	assert.Equal(t, "claudecode", b.GetType())
-	assert.Empty(t, b.GetDevice())
-	assert.Empty(t, b.GetDeviceFingerprint())
-	assert.Empty(t, b.GetCliPath())
 	assert.Equal(t, int64(50), b.GetProviderId())
 	assert.Equal(t, modelID("prov-1", "mk-1"), b.GetModelId())
 	assert.Equal(t, map[string]string{"A": "1"}, b.GetEnv())
 	assert.JSONEq(t, `{"sandbox":"workspace"}`, b.GetConfigJson())
 	assert.Equal(t, "be-1", b.GetSyncId(), "同步标识原样给出，设备本地凭据按它存取")
-	assert.Equal(t, agentrewire.CtlTokenState_CTL_TOKEN_STATE_UNSPECIFIED, b.GetTokenState(), "claudecode 没有 token")
 
-	resp, err = h.do(t, fromAgentred, list(agentrewire.CtlKind_CTL_KIND_BACKEND), false)
+	resp, err = h.do(t, fromAgentred, list(agentrewire.CtlKind_CTL_KIND_ENGINE), false)
 	require.NoError(t, err)
 	require.Len(t, resp.GetList().GetItems(), 2, "列的是账号下的引擎配置")
-}
-
-func TestGet_GivenOpenClawBackend_ThenTokenStateIsUnknown(t *testing.T) {
-	rows := fixtureRows()
-	rows = append(rows, &sync_entity.SyncObject{
-		ID: 43, Kind: syncwire.KindEngineProfile, SyncID: "be-3",
-		Payload: `{"name":"claw-red","type":"openclaw"}`,
-	})
-	h := setupWith(t, rows)
-	resp, err := h.do(t, fromAgentred, get(agentrewire.CtlKind_CTL_KIND_BACKEND, 43), false)
-	require.NoError(t, err)
-	b := resp.GetGet().GetResource().GetBackend()
-	assert.Equal(t, agentrewire.CtlTokenState_CTL_TOKEN_STATE_UNKNOWN, b.GetTokenState(),
-		"server 不持有设备本地的 OpenClaw token，只能报未知")
-	assert.Equal(t, "be-3", b.GetSyncId())
 }
 
 func TestGet_GivenUnknownIDOrWrongKind_ThenNotFound(t *testing.T) {
@@ -349,94 +368,6 @@ func TestWrite_GivenDepartmentCreate_ThenOrgPathCreatesAndNewRowIDIsReturned(t *
 	assert.Equal(t, "研发部", fields[1].GetAfter(), "引用写成对方的名字")
 }
 
-// 换成员的引擎：写的是成员执行设置里的引擎配置引用，「在哪跑」约束与技能授权原样保留；
-// 不再有执行目标链。
-func TestWrite_GivenAgentEngineSwitched_ThenEngineReferenceIsWrittenKeepingConstraint(t *testing.T) {
-	h := setup(t)
-	h.org.EXPECT().UpdateOrgObject(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, in workspace_svc.OrgWriteInput) (*workspace_svc.OrgWriteResult, error) {
-			assert.Equal(t, sync_entity.KindAgent, in.Kind)
-			assert.Equal(t, "agent-1", in.SyncID)
-			raw, err := json.Marshal(in.Fields)
-			require.NoError(t, err)
-			assert.JSONEq(t, `{"engine":{"engine_profile_sync_id":"be-2","exec_constraint":{"mode":"labels","labels":["gpu"]},"skill_grants_json":"[\"s1\"]"}}`, string(raw))
-			return &workspace_svc.OrgWriteResult{SyncID: "agent-1"}, nil
-		})
-
-	resp, err := h.do(t, fromAgentred, write(&agentrewire.CtlWriteRequest{
-		Op: agentrewire.CtlOp_CTL_OP_UPDATE, Kind: agentrewire.CtlKind_CTL_KIND_AGENT, Id: 20,
-		Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Agent{Agent: &agentrewire.CtlAgent{BackendIds: []int64{41}}}},
-		Fields:   []string{"backendIds"},
-	}), false)
-	require.NoError(t, err)
-	f := resp.GetWrite().GetChanges()[0].GetFields()[0]
-	assert.Equal(t, "claude-red", f.GetBefore())
-	assert.Equal(t, "codex-red", f.GetAfter())
-}
-
-// 清空 backend_ids = 跟随部门链：引用去掉，约束照旧。
-func TestWrite_GivenAgentEngineCleared_ThenReferenceIsRemoved(t *testing.T) {
-	h := setup(t)
-	h.org.EXPECT().UpdateOrgObject(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, in workspace_svc.OrgWriteInput) (*workspace_svc.OrgWriteResult, error) {
-			raw, err := json.Marshal(in.Fields)
-			require.NoError(t, err)
-			assert.JSONEq(t, `{"engine":{"exec_constraint":{"mode":"labels","labels":["gpu"]},"skill_grants_json":"[\"s1\"]"}}`, string(raw))
-			return &workspace_svc.OrgWriteResult{SyncID: "agent-1"}, nil
-		})
-
-	_, err := h.do(t, fromAgentred, write(&agentrewire.CtlWriteRequest{
-		Op: agentrewire.CtlOp_CTL_OP_UPDATE, Kind: agentrewire.CtlKind_CTL_KIND_AGENT, Id: 20,
-		Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Agent{Agent: &agentrewire.CtlAgent{}}},
-		Fields:   []string{"backendIds"},
-	}), false)
-	require.NoError(t, err)
-}
-
-// 新建成员带一份引擎：执行设置随成员一起建，约束是「任意设备」。
-func TestWrite_GivenAgentCreateWithEngine_ThenEngineSettingsAreCreatedWithTheAgent(t *testing.T) {
-	h := setup(t)
-	h.org.EXPECT().CreateOrgObject(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, in workspace_svc.OrgWriteInput) (*workspace_svc.OrgWriteResult, error) {
-			raw, err := json.Marshal(in.Fields["engine"])
-			require.NoError(t, err)
-			assert.JSONEq(t, `{"engine_profile_sync_id":"be-2","exec_constraint":{"mode":"any"}}`, string(raw))
-			return &workspace_svc.OrgWriteResult{SyncID: "agent-new"}, nil
-		})
-	h.objects.EXPECT().Find(gomock.Any(), userID, "agent-new").Return(&sync_entity.SyncObject{ID: 99}, nil)
-
-	resp, err := h.do(t, fromAgentred, write(&agentrewire.CtlWriteRequest{
-		Op: agentrewire.CtlOp_CTL_OP_CREATE, Kind: agentrewire.CtlKind_CTL_KIND_AGENT,
-		Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Agent{Agent: &agentrewire.CtlAgent{
-			Name: "Zed", DepartmentId: 10, BackendIds: []int64{41},
-		}}},
-		Fields: []string{"name", "departmentId", "backendIds"},
-	}), false)
-	require.NoError(t, err)
-	assert.Equal(t, int64(99), resp.GetWrite().GetId())
-}
-
-// 成员只引用一份引擎配置：给两个是用法错误，预览时就拒、一行不写；指向不是引擎配置的
-// id 是找不到。
-func TestWrite_GivenAgentWithTwoEnginesOrUnknownEngine_ThenRejectedAndNoWrite(t *testing.T) {
-	h := setup(t) // 写端口没有任何期望
-	for _, preview := range []bool{true, false} {
-		_, err := h.do(t, fromAgentred, write(&agentrewire.CtlWriteRequest{
-			Op: agentrewire.CtlOp_CTL_OP_UPDATE, Kind: agentrewire.CtlKind_CTL_KIND_AGENT, Id: 20,
-			Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Agent{Agent: &agentrewire.CtlAgent{BackendIds: []int64{40, 41}}}},
-			Fields:   []string{"backendIds"},
-		}), preview)
-		assert.Equal(t, http.StatusBadRequest, statusOf(t, err))
-		assert.Contains(t, err.Error(), "one engine")
-	}
-	_, err := h.do(t, fromAgentred, write(&agentrewire.CtlWriteRequest{
-		Op: agentrewire.CtlOp_CTL_OP_UPDATE, Kind: agentrewire.CtlKind_CTL_KIND_AGENT, Id: 20,
-		Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Agent{Agent: &agentrewire.CtlAgent{BackendIds: []int64{50}}}},
-		Fields:   []string{"backendIds"},
-	}), false)
-	assert.Equal(t, http.StatusNotFound, statusOf(t, err))
-}
-
 func TestWrite_GivenAgentredCaller_WhenProjectPathSet_ThenLocationIsWrittenForThatMachine(t *testing.T) {
 	h := setup(t)
 	h.org.EXPECT().SetProjectLocation(gomock.Any(), workspace_svc.SetProjectLocationInput{
@@ -482,23 +413,8 @@ func TestWrite_GivenModelCreate_ThenServerGeneratesKeyAndReturnsDerivedID(t *tes
 	assert.Equal(t, "openrouter/anthropic/claude", resp.GetWrite().GetName())
 }
 
-// 引擎配置没有设备：写 backend 的 device 是明确的拒绝（设备顺序在设置 › 设备里改），
-// 预览时就拒、一行不写。
-func TestWrite_GivenBackendDevice_ThenUnsupportedAndNoWrite(t *testing.T) {
-	h := setup(t) // 写端口没有任何期望
-	for _, preview := range []bool{true, false} {
-		_, err := h.do(t, fromAgentred, write(&agentrewire.CtlWriteRequest{
-			Op: agentrewire.CtlOp_CTL_OP_UPDATE, Kind: agentrewire.CtlKind_CTL_KIND_BACKEND, Id: 40,
-			Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Backend{Backend: &agentrewire.CtlBackend{Device: "mac"}}},
-			Fields:   []string{"device"},
-		}), preview)
-		assert.Equal(t, http.StatusUnprocessableEntity, statusOf(t, err))
-		assert.Contains(t, err.Error(), "device")
-	}
-}
-
-// 新建 backend 就是新建一份引擎配置。
-func TestWrite_GivenBackendCreate_ThenEngineProfileIsCreated(t *testing.T) {
+// 新建 engine 就是新建一份引擎配置。
+func TestWrite_GivenEngineCreate_ThenEngineProfileIsCreated(t *testing.T) {
 	h := setup(t)
 	h.profiles.EXPECT().CreateEngineProfile(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, in engine_svc.EngineProfileWriteInput) (*engine_svc.EngineProfileView, error) {
@@ -510,15 +426,15 @@ func TestWrite_GivenBackendCreate_ThenEngineProfileIsCreated(t *testing.T) {
 	h.objects.EXPECT().Find(gomock.Any(), userID, "be-new").Return(&sync_entity.SyncObject{ID: 77}, nil)
 
 	resp, err := h.do(t, fromAgentred, write(&agentrewire.CtlWriteRequest{
-		Op: agentrewire.CtlOp_CTL_OP_CREATE, Kind: agentrewire.CtlKind_CTL_KIND_BACKEND,
-		Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Backend{Backend: &agentrewire.CtlBackend{Name: "codex-new", Type: "codex"}}},
+		Op: agentrewire.CtlOp_CTL_OP_CREATE, Kind: agentrewire.CtlKind_CTL_KIND_ENGINE,
+		Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Engine{Engine: &agentrewire.CtlEngine{Name: "codex-new", Type: "codex"}}},
 		Fields:   []string{"name", "type"},
 	}), false)
 	require.NoError(t, err)
 	assert.Equal(t, int64(77), resp.GetWrite().GetId())
 }
 
-func TestWrite_GivenBackendConfigPatch_ThenOnlyPatchedKeysChangeAndWholeConfigIsSent(t *testing.T) {
+func TestWrite_GivenEngineConfigPatch_ThenOnlyPatchedKeysChangeAndWholeConfigIsSent(t *testing.T) {
 	h := setup(t)
 	h.profiles.EXPECT().UpdateEngineProfile(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, in engine_svc.EngineProfileWriteInput) (*engine_svc.EngineProfileView, error) {
@@ -529,8 +445,8 @@ func TestWrite_GivenBackendConfigPatch_ThenOnlyPatchedKeysChangeAndWholeConfigIs
 		})
 
 	resp, err := h.do(t, fromAgentred, write(&agentrewire.CtlWriteRequest{
-		Op: agentrewire.CtlOp_CTL_OP_UPDATE, Kind: agentrewire.CtlKind_CTL_KIND_BACKEND, Id: 40,
-		Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Backend{Backend: &agentrewire.CtlBackend{ConfigJson: `{"approval":"never"}`}}},
+		Op: agentrewire.CtlOp_CTL_OP_UPDATE, Kind: agentrewire.CtlKind_CTL_KIND_ENGINE, Id: 40,
+		Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Engine{Engine: &agentrewire.CtlEngine{ConfigJson: `{"approval":"never"}`}}},
 		Fields:   []string{"configJson"},
 	}), false)
 	require.NoError(t, err)
@@ -637,16 +553,7 @@ func TestWrite_GivenAgentWithoutDepartment_ThenBadRequestInPreviewAndNoWrite(t *
 
 func TestWrite_GivenUnsupportedServerOps_ThenClearRejectionAndNoWrite(t *testing.T) {
 	h := setup(t) // 写端口没有任何期望
-	_, err := h.do(t, fromAgentred, write(&agentrewire.CtlWriteRequest{
-		Op: agentrewire.CtlOp_CTL_OP_UPDATE, Kind: agentrewire.CtlKind_CTL_KIND_BACKEND, Id: 40,
-		Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Backend{Backend: &agentrewire.CtlBackend{Token: "gw-secret"}}},
-		Fields:   []string{"token"},
-	}), false)
-	assert.Equal(t, http.StatusUnprocessableEntity, statusOf(t, err))
-	assert.Contains(t, err.Error(), "OpenClaw token")
-	assert.NotContains(t, err.Error(), "gw-secret")
-
-	_, err = h.do(t, Caller{UserID: userID, DeviceID: desktopID}, write(&agentrewire.CtlWriteRequest{
+	_, err := h.do(t, Caller{UserID: userID, DeviceID: desktopID}, write(&agentrewire.CtlWriteRequest{
 		Op: agentrewire.CtlOp_CTL_OP_UPDATE, Kind: agentrewire.CtlKind_CTL_KIND_PROJECT, Id: 60,
 		Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Project{Project: &agentrewire.CtlProject{Path: "/Users/me/agentre"}}},
 		Fields:   []string{"path"},
@@ -802,33 +709,10 @@ func TestWrite_GivenLeafProject_ThenDeleteGoesThrough(t *testing.T) {
 
 // ---- CLI 路径覆盖不在本 spec 内 ----
 
-func TestWrite_GivenBackendCLIPath_ThenReadOnlyBadRequestAndNoWrite(t *testing.T) {
-	h := setup(t) // 写端口没有任何期望
-	for _, op := range []agentrewire.CtlOp{agentrewire.CtlOp_CTL_OP_UPDATE, agentrewire.CtlOp_CTL_OP_CREATE} {
-		_, err := h.do(t, fromAgentred, write(&agentrewire.CtlWriteRequest{
-			Op: op, Kind: agentrewire.CtlKind_CTL_KIND_BACKEND, Id: 40,
-			Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Backend{Backend: &agentrewire.CtlBackend{
-				Name: "x", Type: "claudecode", CliPath: "/opt/claude",
-			}}},
-			Fields: []string{"name", "type", "cliPath"}[boolToInt(op == agentrewire.CtlOp_CTL_OP_UPDATE)*2:],
-		}), false)
-		require.Error(t, err, op.String())
-		assert.Equal(t, http.StatusBadRequest, statusOf(t, err), op.String())
-		assert.Contains(t, err.Error(), "cliPath", op.String())
-	}
-}
-
-func boolToInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
-
-// 实测：agentred 会话里 `agrctl create backend --type openclaw`（没给 --config）经 server
+// 实测：agentred 会话里 `agrctl create engine --type openclaw`（没给 --config）经 server
 // 建出了网关地址为空的行，桌面端永远收不下它。网关地址与桌面端同一规则，在预览（审批卡
 // 出现之前）就拒绝，写端口一次都不碰；拒绝带着说明原因的专属码。
-func TestWrite_GivenOpenClawBackendWithInvalidGateway_ThenRejectedInPreviewAndNoWrite(t *testing.T) {
+func TestWrite_GivenOpenClawEngineWithInvalidGateway_ThenRejectedInPreviewAndNoWrite(t *testing.T) {
 	rows := append(fixtureRows(), &sync_entity.SyncObject{
 		ID: 43, Kind: syncwire.KindEngineProfile, SyncID: "be-3",
 		Payload: `{"name":"claw-red","type":"openclaw","config":{"openclawGatewayUrl":"ws://127.0.0.1:18789","openclawSessionMode":"per-agentre-session"}}`,
@@ -840,51 +724,51 @@ func TestWrite_GivenOpenClawBackendWithInvalidGateway_ThenRejectedInPreviewAndNo
 		code int
 	}{
 		{"create without config", &agentrewire.CtlWriteRequest{
-			Op: agentrewire.CtlOp_CTL_OP_CREATE, Kind: agentrewire.CtlKind_CTL_KIND_BACKEND,
-			Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Backend{Backend: &agentrewire.CtlBackend{
+			Op: agentrewire.CtlOp_CTL_OP_CREATE, Kind: agentrewire.CtlKind_CTL_KIND_ENGINE,
+			Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Engine{Engine: &agentrewire.CtlEngine{
 				Name: "claw-self", Type: "openclaw",
 			}}},
 			Fields: []string{"name", "type"},
 		}, code.EngineOpenClawGatewayURLRequired},
 		{"create with plaintext remote gateway", &agentrewire.CtlWriteRequest{
-			Op: agentrewire.CtlOp_CTL_OP_CREATE, Kind: agentrewire.CtlKind_CTL_KIND_BACKEND,
-			Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Backend{Backend: &agentrewire.CtlBackend{
+			Op: agentrewire.CtlOp_CTL_OP_CREATE, Kind: agentrewire.CtlKind_CTL_KIND_ENGINE,
+			Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Engine{Engine: &agentrewire.CtlEngine{
 				Name: "claw-self", Type: "openclaw", ConfigJson: `{"openclawGatewayUrl":"ws://gateway.example.com:18789"}`,
 			}}},
 			Fields: []string{"name", "type", "configJson"},
 		}, code.EngineOpenClawGatewayURLPlaintextRemote},
 		{"update patching in a credentialed gateway", &agentrewire.CtlWriteRequest{
-			Op: agentrewire.CtlOp_CTL_OP_UPDATE, Kind: agentrewire.CtlKind_CTL_KIND_BACKEND, Id: 43,
-			Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Backend{Backend: &agentrewire.CtlBackend{
+			Op: agentrewire.CtlOp_CTL_OP_UPDATE, Kind: agentrewire.CtlKind_CTL_KIND_ENGINE, Id: 43,
+			Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Engine{Engine: &agentrewire.CtlEngine{
 				ConfigJson: `{"openclawGatewayUrl":"wss://gateway.example.com/?token=secret"}`,
 			}}},
 			Fields: []string{"configJson"},
 		}, code.EngineOpenClawGatewayURLCredentials},
 		{"create bound to a provider", &agentrewire.CtlWriteRequest{
-			Op: agentrewire.CtlOp_CTL_OP_CREATE, Kind: agentrewire.CtlKind_CTL_KIND_BACKEND,
-			Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Backend{Backend: &agentrewire.CtlBackend{
+			Op: agentrewire.CtlOp_CTL_OP_CREATE, Kind: agentrewire.CtlKind_CTL_KIND_ENGINE,
+			Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Engine{Engine: &agentrewire.CtlEngine{
 				Name: "claw-self", Type: "openclaw", ProviderId: 50,
 				ConfigJson: `{"openclawGatewayUrl":"ws://127.0.0.1:18789"}`,
 			}}},
 			Fields: []string{"name", "type", "providerId", "configJson"},
 		}, code.EngineOpenClawProviderModelNotAllowed},
 		{"update adding env", &agentrewire.CtlWriteRequest{
-			Op: agentrewire.CtlOp_CTL_OP_UPDATE, Kind: agentrewire.CtlKind_CTL_KIND_BACKEND, Id: 43,
-			Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Backend{Backend: &agentrewire.CtlBackend{
+			Op: agentrewire.CtlOp_CTL_OP_UPDATE, Kind: agentrewire.CtlKind_CTL_KIND_ENGINE, Id: 43,
+			Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Engine{Engine: &agentrewire.CtlEngine{
 				Env: map[string]string{"TOKEN": "secret"},
 			}}},
 			Fields: []string{"env"},
 		}, code.EngineOpenClawEnvNotAllowed},
 		{"update setting reasoning effort", &agentrewire.CtlWriteRequest{
-			Op: agentrewire.CtlOp_CTL_OP_UPDATE, Kind: agentrewire.CtlKind_CTL_KIND_BACKEND, Id: 43,
-			Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Backend{Backend: &agentrewire.CtlBackend{
+			Op: agentrewire.CtlOp_CTL_OP_UPDATE, Kind: agentrewire.CtlKind_CTL_KIND_ENGINE, Id: 43,
+			Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Engine{Engine: &agentrewire.CtlEngine{
 				ReasoningEffort: "high",
 			}}},
 			Fields: []string{"reasoningEffort"},
 		}, code.EngineOpenClawReasoningEffortNotAllowed},
 		{"update patching in a sandbox", &agentrewire.CtlWriteRequest{
-			Op: agentrewire.CtlOp_CTL_OP_UPDATE, Kind: agentrewire.CtlKind_CTL_KIND_BACKEND, Id: 43,
-			Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Backend{Backend: &agentrewire.CtlBackend{
+			Op: agentrewire.CtlOp_CTL_OP_UPDATE, Kind: agentrewire.CtlKind_CTL_KIND_ENGINE, Id: 43,
+			Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Engine{Engine: &agentrewire.CtlEngine{
 				ConfigJson: `{"sandbox":"workspace-write"}`,
 			}}},
 			Fields: []string{"configJson"},
@@ -909,7 +793,7 @@ func TestWrite_GivenOpenClawBackendWithInvalidGateway_ThenRejectedInPreviewAndNo
 
 // 已经落在 server 上、桌面端收不下的坏行（网关为空、还绑着供应商）仍然删得掉：删除不做
 // config 校验，否则用户没有任何办法清掉它。
-func TestWrite_GivenInvalidOpenClawBackendRow_ThenDeleteStillGoesThrough(t *testing.T) {
+func TestWrite_GivenInvalidOpenClawEngineRow_ThenDeleteStillGoesThrough(t *testing.T) {
 	rows := append(fixtureRows(), &sync_entity.SyncObject{
 		ID: 43, Kind: syncwire.KindEngineProfile, SyncID: "be-3",
 		Payload: `{"name":"claw-self","type":"openclaw","provider_key":"prov-1","env_json":"","config":{}}`,
@@ -918,7 +802,7 @@ func TestWrite_GivenInvalidOpenClawBackendRow_ThenDeleteStillGoesThrough(t *test
 	h.profiles.EXPECT().DeleteEngineProfile(gomock.Any(), userID, "be-3").Return(&engine_svc.EngineProfileReferences{}, nil)
 	for _, preview := range []bool{true, false} {
 		_, err := h.do(t, fromAgentred, write(&agentrewire.CtlWriteRequest{
-			Op: agentrewire.CtlOp_CTL_OP_DELETE, Kind: agentrewire.CtlKind_CTL_KIND_BACKEND, Id: 43,
+			Op: agentrewire.CtlOp_CTL_OP_DELETE, Kind: agentrewire.CtlKind_CTL_KIND_ENGINE, Id: 43,
 		}), preview)
 		require.NoError(t, err)
 	}

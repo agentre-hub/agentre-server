@@ -109,7 +109,7 @@ func TestCreateIssue_TakesAccountFromAuthContextAndIgnoresBodyIdentity(t *testin
 	base, stub, cookie, csrf := newBoardTestServer(t)
 
 	resp := postJSON(t, base+"/v1/workspace/issues", cookie.Value, csrf,
-		`{"title":"修网关超时","stage":"todo","agent_backend_sync_id":"b-1",
+		`{"title":"修网关超时","stage":"todo","engine_profile_sync_id":"ep-1","device_fingerprint":"fp-a",
 		  "label_sync_ids":["l-bug"],"user_id":9,"account_id":9}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -126,7 +126,7 @@ func TestCreateIssue_TakesAccountFromAuthContextAndIgnoresBodyIdentity(t *testin
 	assert.Equal(t, int64(7), stub.issueInputs[0].UserID, "账号来自会话，不是请求体")
 	assert.Empty(t, stub.issueInputs[0].SyncID, "新建的同步标识由 server 分配")
 	assert.Equal(t, map[string]any{
-		"title": "修网关超时", "stage": "todo", "agent_backend_sync_id": "b-1",
+		"title": "修网关超时", "stage": "todo", "engine_profile_sync_id": "ep-1", "device_fingerprint": "fp-a",
 	}, stub.issueInputs[0].Fields)
 	require.NotNil(t, stub.issueInputs[0].LabelSyncIDs)
 	assert.Equal(t, []string{"l-bug"}, *stub.issueInputs[0].LabelSyncIDs)
@@ -249,7 +249,7 @@ func TestBoard_RendersCardsLabelsAndBothCountRows(t *testing.T) {
 	stub.board = &issue_svc.IssueBoardView{
 		Issues: []issue_svc.IssueCardView{{
 			SyncID: "i-1", Title: "修网关超时", Stage: "todo", Position: 65536,
-			ProjectSyncID: "p-1", AgentBackendSyncID: "b-1", ClosedAt: 0,
+			ProjectSyncID: "p-1", EngineProfileSyncID: "ep-1", DeviceFingerprint: "fp-a", ClosedAt: 0,
 			Labels: []issue_svc.IssueLabelView{{SyncID: "l-bug", Name: "bug", Tone: "red"}},
 		}},
 		Labels:        []issue_svc.IssueLabelView{{SyncID: "l-bug", Name: "bug", Tone: "red", UsageCount: 3}},
@@ -263,10 +263,11 @@ func TestBoard_RendersCardsLabelsAndBothCountRows(t *testing.T) {
 
 	var got struct {
 		Issues []struct {
-			SyncID             string `json:"sync_id"`
-			Stage              string `json:"stage"`
-			AgentBackendSyncID string `json:"agent_backend_sync_id"`
-			Labels             []struct {
+			SyncID              string `json:"sync_id"`
+			Stage               string `json:"stage"`
+			EngineProfileSyncID string `json:"engine_profile_sync_id"`
+			DeviceFingerprint   string `json:"device_fingerprint"`
+			Labels              []struct {
 				SyncID string `json:"sync_id"`
 				Tone   string `json:"tone"`
 			} `json:"labels"`
@@ -286,7 +287,8 @@ func TestBoard_RendersCardsLabelsAndBothCountRows(t *testing.T) {
 
 	require.Len(t, got.Issues, 1)
 	assert.Equal(t, "i-1", got.Issues[0].SyncID)
-	assert.Equal(t, "b-1", got.Issues[0].AgentBackendSyncID)
+	assert.Equal(t, "ep-1", got.Issues[0].EngineProfileSyncID)
+	assert.Equal(t, "fp-a", got.Issues[0].DeviceFingerprint)
 	require.Len(t, got.Issues[0].Labels, 1)
 	assert.Equal(t, "red", got.Issues[0].Labels[0].Tone)
 	require.Len(t, got.Labels, 1)

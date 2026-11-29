@@ -5,6 +5,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+
+	agentrewire "github.com/agentre-hub/agentre/pkg/wire/agentrewire"
 
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
 )
@@ -19,25 +22,44 @@ func TestEncodeNotificationUsesSharedProtobufContract(t *testing.T) {
 	require.Equal(t, []byte{0x0a, 0x04, 0x0a, 0x02, 0x08, 0x2a}, payload)
 }
 
-// lease_revoked 在这一版 pin 的 agentre-wire 里还没有对应的 Notification（任务 24 抬钉时
-// 映射成 account_lease_revoked）：这一路**不发也不报错**，后面的信号照常编出来。
-func TestEncodeSignals_SkipsLeaseRevokedUntilTheWireCarriesIt(t *testing.T) {
-	payload, err := encodeNotification(accountchan_svc.Frame{Type: accountchan_svc.FrameTypeLeaseRevoked, Devices: []string{"fp-a"}})
-	require.NoError(t, err)
-	require.Nil(t, payload)
-
-	sub := &fakeSubscription{ch: make(chan accountchan_svc.Frame, 2)}
-	sub.ch <- accountchan_svc.Frame{Type: accountchan_svc.FrameTypeLeaseRevoked}
-	sub.ch <- accountchan_svc.Frame{Type: accountchan_svc.FrameTypeSyncVersion, Version: 42}
-	close(sub.ch)
-	frames := make(chan []byte, 2)
-	encodeSignals(context.Background(), sub, frames)
-
-	var got [][]byte
-	for f := range frames {
-		got = append(got, f)
+// lease_revoked 映射成 wire 的 Notification.account_lease_revoked{provider_keys}，且只发给被
+// 点名（或不点名 = 每一台）的 daemon 连接；客户端连接（指纹为空）永远收不到。
+func TestEncodeSignals_GivenLeaseRevoked_ThenOnlyTheTargetedDaemonConnectionGetsIt(t *testing.T) {
+	revoked := func(devices ...string) accountchan_svc.Frame {
+		return accountchan_svc.Frame{Type: accountchan_svc.FrameTypeLeaseRevoked, Devices: devices, ProviderKeys: []string{"openai"}}
 	}
-	require.Equal(t, [][]byte{{0x0a, 0x04, 0x0a, 0x02, 0x08, 0x2a}}, got)
+	want, err := proto.Marshal(&agentrewire.WireFrame{Body: &agentrewire.WireFrame_Notification{
+		Notification: &agentrewire.Notification{Payload: &agentrewire.Notification_AccountLeaseRevoked{
+			AccountLeaseRevoked: &agentrewire.AccountLeaseRevoked{ProviderKeys: []string{"openai"}}}}}})
+	require.NoError(t, err)
+	fence := []byte{0x0a, 0x04, 0x0a, 0x02, 0x08, 0x2a}
+
+	cases := []struct {
+		name        string
+		fingerprint string
+		frame       accountchan_svc.Frame
+		want        [][]byte
+	}{
+		{"点名这台", "fp-a", revoked("fp-b", "fp-a"), [][]byte{want, fence}},
+		{"不点名 = 每一台", "fp-a", revoked(), [][]byte{want, fence}},
+		{"点名别的机器", "fp-a", revoked("fp-b"), [][]byte{fence}},
+		{"客户端连接", "", revoked(), [][]byte{fence}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sub := &fakeSubscription{ch: make(chan accountchan_svc.Frame, 2)}
+			sub.ch <- tc.frame
+			sub.ch <- accountchan_svc.Frame{Type: accountchan_svc.FrameTypeSyncVersion, Version: 42}
+			close(sub.ch)
+			frames := make(chan []byte, 2)
+			encodeSignals(context.Background(), sub, frames, tc.fingerprint)
+			var got [][]byte
+			for f := range frames {
+				got = append(got, f)
+			}
+			require.Equal(t, tc.want, got)
+		})
+	}
 }
 
 type fakeSubscription struct{ ch chan accountchan_svc.Frame }

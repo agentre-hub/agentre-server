@@ -17,6 +17,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo/mock_device_facts_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/device_repo/mock_device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo/mock_sync_repo"
 )
 
@@ -29,6 +30,7 @@ type dispatchFixture struct {
 	ctx    context.Context
 	mObj   *mock_sync_repo.MockSyncObjectRepo
 	mPath  *mock_sync_repo.MockSyncLocalPathRepo
+	mDev   *mock_device_repo.MockDeviceRepo
 	svc    *workspaceSvc
 	rows   []*sync_entity.SyncObject
 	devs   []*device_entity.Device
@@ -42,7 +44,7 @@ func newDispatchFixture(t *testing.T) *dispatchFixture {
 	mFacts := mock_device_facts_repo.NewMockDeviceFactsRepo(gomock.NewController(t))
 	device_facts_repo.RegisterDeviceFacts(mFacts)
 	t.Cleanup(func() { device_facts_repo.RegisterDeviceFacts(nil) })
-	f := &dispatchFixture{t: t, ctx: ctx, mObj: mObj, mPath: mPath, svc: svc, online: map[string]bool{}}
+	f := &dispatchFixture{t: t, ctx: ctx, mObj: mObj, mPath: mPath, mDev: mDev, svc: svc, online: map[string]bool{}}
 	// 按请求的类型筛：漏读一类对象（比如 device_pref）的实现在这里拿不到那些行。
 	mObj.EXPECT().ListByKinds(gomock.Any(), int64(7), gomock.Any()).DoAndReturn(
 		func(_ context.Context, _ int64, kinds []string) ([]*sync_entity.SyncObject, error) {

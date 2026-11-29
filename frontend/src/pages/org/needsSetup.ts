@@ -1,37 +1,28 @@
 /**
- * 组织索引的「待配置」判据：一个 Agent 一条可用的执行目标都没有，就是不能对话。
+ * 组织索引的「待配置」判据：派发规则（不带项目）判下来此刻没有一台设备能跑它的成员。
  *
- * 数据与「新对话」选择器同源——`exec_targets[].availability` 是服务端同一个
- * placer 算的，所以「没有任何一档 available」等价于那边的 `has_available_target`
- * 为假；原因文案也直接复用 `targetSummary`，不另造一套。
+ * 数据与「新对话」选择器同源——都是 `/v1/workspace/agents` 的 `runnable`（服务端对每名
+ * 成员跑同一个共享派发函数）；原因文案也直接复用 `targetSummary`，不另造一套。名单里有、
+ * 组织面里没有的成员（刚删）不进表。
  */
 import type { OrgIdMaps } from "./adapter";
-import { targetSummary } from "@/components/session/newconv/types";
-import type { OrgAgentItem } from "./types";
+import {
+  targetSummary,
+  type NewConvAgent,
+} from "@/components/session/newconv/types";
 
-/** agentId（数字，与共享包模型同一套）→ 简短原因；能对话的 Agent 不在表里。 */
+/** agentId（数字，与共享包模型同一套）→ 简短原因；能跑的成员不在表里。 */
 export function orgNeedsSetupReasons(
-  agents: OrgAgentItem[],
+  roster: readonly NewConvAgent[],
   maps: OrgIdMaps,
   t: (key: string, opts?: Record<string, unknown>) => string,
 ): Map<number, string> {
   const reasons = new Map<number, string>();
-  for (const agent of agents) {
-    if (agent.exec_targets.some((x) => x.availability === "available")) {
-      continue;
-    }
-    reasons.set(
-      maps.agentIdOf(agent.sync_id),
-      targetSummary(
-        {
-          sync_id: agent.sync_id,
-          name: agent.name,
-          has_available_target: false,
-          exec_targets: agent.exec_targets,
-        },
-        t,
-      ),
-    );
+  for (const agent of roster) {
+    if (agent.runnable) continue;
+    const id = maps.agentIdOf(agent.sync_id);
+    if (id <= 0) continue;
+    reasons.set(id, targetSummary(agent, t));
   }
   return reasons;
 }

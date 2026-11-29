@@ -23,7 +23,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 
-import { cliOverlayPath, listCLIModelsOn } from "@/lib/cliModels";
+import { deviceCLIPath, listCLIModelsOn } from "@/lib/cliModels";
 import type { EngineBackend } from "@/lib/engineCatalog";
 import { RelayError, type RelayClient } from "@/lib/relayClient";
 
@@ -113,7 +113,7 @@ async function hotSwitchOnAgentred(
 }
 
 export interface UseSessionCLIModelOptions {
-  /** 这条会话所属 Agent 的后端行（`/v1/engine/backends`）；还不知道时 undefined。 */
+  /** 这条会话所属 Agent 生效的引擎配置（`/v1/engine/profiles`）；还不知道时 undefined。 */
   backend: EngineBackend | undefined;
   /** 会话的后端类型（执行端报的）。 */
   backendType: string;
@@ -243,8 +243,12 @@ export function useSessionCLIModel({
       if (!backend) return { models: [] };
       if (!carrierOnline)
         throw new Error(t("session.composerControls.cliModelsCarrierOffline"));
-      // 可执行文件路径是 per-device 覆盖：取承载机那一份（没配 = 空，按 PATH 找）。
-      const cliPath = await cliOverlayPath(carrierFp, backend.sync_id);
+      // 可执行文件路径是「设备 × 运行时」的覆盖：取承载机上这种运行时那一份（没配 = 空，
+      // 按 PATH 找）。
+      const cliPath = await deviceCLIPath(
+        carrierFp,
+        backend.type ?? backendType,
+      );
       return listCLIModelsOn(
         carrierFp,
         {

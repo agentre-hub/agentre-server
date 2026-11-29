@@ -162,6 +162,8 @@ func validateRuntime(rt syncwire.RuntimeFact) error {
 		{"runtimes.version", rt.Version, false, MaxShortField},
 		{"runtimes.minimum_version", rt.MinimumVersion, false, MaxShortField},
 		{"runtimes.path", rt.Path, false, MaxExecutablePathBytes},
+		// 登录方式只用于显示（「已登录 · <方式>」），是开放词表：新方式不该让整份上报被拒。
+		{"runtimes.native_login_method", rt.NativeLoginMethod, false, MaxShortField},
 	} {
 		if err := field(f.name, f.value, f.required, f.limit); err != nil {
 			return err

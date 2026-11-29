@@ -14,8 +14,10 @@ import (
 	"github.com/cago-frame/cago/pkg/logger"
 	"go.uber.org/zap"
 
+	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
+	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
@@ -30,13 +32,14 @@ import (
 // （boardWrite / workspace_svc.WithOrgWriteTx）。这里因此只写
 // 看板自己那几条判据：
 //
-//   - 三个引用（项目 / Agent / 机器）与标签必须都是账号里存活的对象；
+//   - 三个引用（项目 / Agent / 引擎配置）与标签必须都是账号里存活的对象，指定的设备必须是
+//     账号下存活的桌面端或 agentred；
 //   - stage 与 closed_at 联动——状态轴本轮消失，关闭时刻完全由阶段推导；
 //   - 新卡落在目标列末尾、拖动落在相邻两卡之间；
 //   - 删一张卡 / 一个标签时，它身上的关联行一并落墓碑。
 //
-// **这里没有、也不会有 agent_backend 的建与改**（与组织面同一条理由）：机器那颗 pill
-// 只能从账号里已有的后端中挑一个，写通道里连一个能表达它的形状都没有。
+// 任务的执行归属（规格 2026-11-25「看板任务」）是可选的引擎配置与可选的设备：前者引用账号
+// 里已有的引擎配置，后者是一台参与派发的设备的指纹。
 
 // issueTones 是设计系统的 8 档**颜色名**（不是用途名），取值与桌面端
 // issue_entity.Tones() 同源同序：颜色本身由两端共用的设计 token 管理，库里存的是名字。
@@ -48,7 +51,7 @@ var issueTones = []string{
 // boardWriteKinds 是写路径那一次取数的类型集合：三个引用要核对、标签要核对、
 // 同列的兄弟卡要算落点、关联行要按它级联。一次取回，不在写路径上散着查。
 var boardWriteKinds = []string{
-	sync_entity.KindProject, sync_entity.KindAgent, sync_entity.KindAgentBackend,
+	sync_entity.KindProject, sync_entity.KindAgent, syncwire.KindEngineProfile,
 	sync_entity.KindLabel, sync_entity.KindIssue, sync_entity.KindIssueLabel,
 }
 
@@ -92,7 +95,7 @@ func (s *issueBoardSvc) CreateIssue(ctx context.Context, in IssueWriteInput) (*w
 	if err != nil {
 		return nil, err
 	}
-	if err := checkIssueReferences(ctx, data, fields, in.LabelSyncIDs); err != nil {
+	if err := checkIssueReferences(ctx, in.UserID, data, fields, in.LabelSyncIDs); err != nil {
 		return nil, err
 	}
 	stage := normalizeStage(stringField(fields, "stage"))
@@ -139,7 +142,7 @@ func (s *issueBoardSvc) UpdateIssue(ctx context.Context, in IssueWriteInput) (*w
 		if err != nil {
 			return 0, err
 		}
-		if err := checkIssueReferences(ctx, data, fields, in.LabelSyncIDs); err != nil {
+		if err := checkIssueReferences(ctx, in.UserID, data, fields, in.LabelSyncIDs); err != nil {
 			return 0, err
 		}
 		if stage, ok := fields["stage"]; ok {
@@ -529,12 +532,12 @@ func checkIssueFields(ctx context.Context, fields map[string]any) error {
 // 指不到的一端在每一台机器上都解析不出引用，按 R2a 一直暂缓，用户只看到「这张卡
 // 同步不过去」；而它在界面上与一张正常的卡长得一模一样。请求没提到某个引用时不核对。
 func checkIssueReferences(
-	ctx context.Context, data *boardData, fields map[string]any, labelSyncIDs *[]string,
+	ctx context.Context, userID int64, data *boardData, fields map[string]any, labelSyncIDs *[]string,
 ) error {
 	live := map[string]map[string]bool{
-		sync_entity.KindProject:      {},
-		sync_entity.KindAgent:        {},
-		sync_entity.KindAgentBackend: {},
+		sync_entity.KindProject:    {},
+		sync_entity.KindAgent:      {},
+		syncwire.KindEngineProfile: {},
 	}
 	for _, row := range data.rows {
 		if set, ok := live[row.Kind]; ok && !row.IsDeleted() {
@@ -542,9 +545,9 @@ func checkIssueReferences(
 		}
 	}
 	for key, kind := range map[string]string{
-		"project_sync_id":       sync_entity.KindProject,
-		"agent_sync_id":         sync_entity.KindAgent,
-		"agent_backend_sync_id": sync_entity.KindAgentBackend,
+		"project_sync_id":        sync_entity.KindProject,
+		"agent_sync_id":          sync_entity.KindAgent,
+		"engine_profile_sync_id": syncwire.KindEngineProfile,
 	} {
 		raw, ok := fields[key]
 		if !ok {
@@ -555,6 +558,9 @@ func checkIssueReferences(
 			return i18n.NewNotFoundError(ctx, code.OrgObjectNotFound)
 		}
 	}
+	if err := checkIssueDevice(ctx, userID, fields); err != nil {
+		return err
+	}
 	if labelSyncIDs == nil {
 		return nil
 	}
@@ -562,6 +568,27 @@ func checkIssueReferences(
 		if _, ok := data.labels[id]; !ok {
 			return i18n.NewNotFoundError(ctx, code.OrgObjectNotFound)
 		}
+	}
+	return nil
+}
+
+// checkIssueDevice 核对任务指定的设备：只有账号下存活的桌面端或 agentred 参与派发（cli 等
+// 调用方设备不在任何选择执行设备的列表里）。没提到或为空串时不核对。
+func checkIssueDevice(ctx context.Context, userID int64, fields map[string]any) error {
+	raw, ok := fields["device_fingerprint"]
+	if !ok {
+		return nil
+	}
+	fp := toString(raw)
+	if fp == "" {
+		return nil
+	}
+	dev, err := device_repo.Device().FindByFingerprint(ctx, userID, fp)
+	if err != nil {
+		return err
+	}
+	if !dev.IsActive() || (dev.Kind != device_entity.KindDesktop && dev.Kind != device_entity.KindAgentred) {
+		return i18n.NewNotFoundError(ctx, code.OrgObjectNotFound)
 	}
 	return nil
 }
