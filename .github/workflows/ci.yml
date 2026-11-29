@@ -11,8 +11,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  GO_VERSION: '1.26'
-  PNPM_VERSION: '10.33.0'
+  GO_VERSION: '1.27.4'
+  PNPM_VERSION: '12.23.0'
 
 jobs:
   lint-backend:
