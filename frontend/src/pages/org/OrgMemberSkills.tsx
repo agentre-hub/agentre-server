@@ -8,7 +8,8 @@
  * 授权时的运行时（engine.skill_grants_runtime）——换到另一种运行时的配置时，那批授权
  * 显示为失效、可一键移除。
  *
- * 浏览器问得到的只有那一台设备装了什么，所以「<设备名> 未装」这一维（逐台比对）这里不画。
+ * 「<设备名> 未装」逐台比对的是 server 持久化的各设备最后一份上报（技能包按运行时），只看
+ * 派发判定里能跑这名成员的那几台；没上报过的设备不下结论（与桌面端同一判据）。
  *
  * 什么时候**不**拨号，都是「不做一次必然失败的往返」：
  *   · 运行时没有技能包（白名单之外）——共享件只写一行原因；
@@ -31,7 +32,10 @@ import {
   useUiTranslation,
 } from "@agentre-hub/agentre-ui";
 
+import { useAliveEffect } from "@/hooks/use-alive-effect";
 import { useBackDismiss } from "@/hooks/use-back-dismiss";
+import { fetchDeviceFacts, type DeviceFactsItem } from "@/lib/devicePrefs";
+import type { DispatchDevice } from "@/lib/dispatch";
 import {
   fetchSkillCatalog,
   serializeSkillAuthorizations,
@@ -42,7 +46,7 @@ import {
   type SkillTriState,
 } from "@/lib/skillCatalog";
 
-import { memberSkillGrantsOf } from "./engine";
+import { memberMissingSkillPacks, memberSkillGrantsOf } from "./engine";
 import type { AgentEngineFields, OrgAgentItem } from "./types";
 
 // 有技能包这一说的运行时（桌面端各运行时声明的 CapSkills）。白名单而不是黑名单：日后多一种
@@ -57,6 +61,8 @@ export interface OrgMemberSkillsProps {
   /** 第一台能跑它的设备指纹；空 = 现在没有。 */
   sourceFingerprint: string;
   sourceName: string;
+  /** 派发计划的逐台判定（按派发顺序）：只有能跑的那几台参与「未装」比对。 */
+  devices: readonly DispatchDevice[];
   /** 派发计划回来了没有：回来之前不下「没有设备」的结论。 */
   planSettled: boolean;
   onSaveEngine: (fields: AgentEngineFields) => void;
@@ -67,6 +73,7 @@ export function OrgMemberSkills({
   runtime,
   sourceFingerprint,
   sourceName,
+  devices,
   planSettled,
   onSaveEngine,
 }: OrgMemberSkillsProps) {
@@ -79,6 +86,7 @@ export function OrgMemberSkills({
   const supported = runtime === "" || RUNTIMES_WITH_SKILLS.has(runtime);
   const dialable = supported && runtime !== "" && sourceFingerprint !== "";
   const catalog = useSkillCatalog(dialable, sourceFingerprint, runtime, grants);
+  const facts = useDeviceFacts(supported && runtime !== "");
 
   const write = (next: SkillAuthorization[]) =>
     onSaveEngine({
@@ -94,7 +102,7 @@ export function OrgMemberSkills({
       count: p.skills?.length,
       globallyEnabled: p.installed !== false && p.globallyEnabled,
     })),
-    missing: [],
+    missing: memberMissingSkillPacks({ grants, runtime, devices, facts }),
   });
 
   const status: React.ReactNode =
@@ -388,4 +396,21 @@ function SkillPackRow({
       </div>
     </div>
   );
+}
+
+/** 各设备最后一份上报（只读技能包一项）；读不到就是不知道——不画「未装」。 */
+function useDeviceFacts(enabled: boolean): DeviceFactsItem[] {
+  const [facts, setFacts] = React.useState<DeviceFactsItem[]>([]);
+  useAliveEffect(
+    (alive) => {
+      if (!enabled) return;
+      void fetchDeviceFacts()
+        .then((list) => {
+          if (alive()) setFacts(list);
+        })
+        .catch(() => {});
+    },
+    [enabled],
+  );
+  return enabled ? facts : [];
 }

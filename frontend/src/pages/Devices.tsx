@@ -95,6 +95,7 @@ import {
 } from "@/lib/devices";
 import { formatRelativeTime } from "@/lib/sessionView";
 import { deviceCLIPath } from "@/lib/cliModels";
+import { createDeviceProjectPathPort } from "@/lib/projectPorts";
 import { focusedDevice } from "@/lib/deviceFocus";
 import {
   dispatchDeviceViews,
@@ -1440,6 +1441,8 @@ export default function Devices() {
       engineName: (syncId) => profileNames.get(syncId),
       projectName: (syncId) =>
         details[d.id]?.data?.projects.find((p) => p.sync_id === syncId)?.name,
+      // 与项目设置「机器与路径」同一份数据、同一条写法（agentred 服务端直写，桌面端经中继）。
+      projectPaths: createDeviceProjectPathPort(d),
     };
   }
 

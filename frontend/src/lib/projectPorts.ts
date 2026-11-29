@@ -140,30 +140,13 @@ export function createProjectSettingsPorts(
     setMachinePath: (projectId, machine, path) =>
       writeMachinePath(projectId, machine, path),
 
-    clearMachinePath: async (projectId, machine) => {
-      const known = lastMachines.get(machine.id);
-      let outcome: ProjectWriteOutcome;
-      if (machine.kind !== "agentred") {
-        outcome = await relay(() =>
-          clearLocalPathOnMachine(machine.id, projectId),
-        );
-      } else {
-        const locationSyncId = known?.locationSyncId;
-        // 拿不到那条同步对象的 id 就**当场说不知道**，不拿空串去打端点 —— 那会换回
-        // 一个 404，用户读到的是「这次改动没生效」，而真实原因是这一层没接上。
-        if (!locationSyncId) {
-          return { ok: false, failure: { kind: "unknown", message: "" } };
-        }
-        outcome = await rest(() => deleteProjectLocation(locationSyncId));
-      }
-      // 默认设备只能是有路径的设备：默认那台的路径没了，默认一并清掉（共享 port 的约定）。
-      if (outcome.ok && (machine.isDefault || known?.isDefault)) {
-        return rest(() =>
-          updateProject(projectId, { default_device_fingerprint: "" }),
-        );
-      }
-      return outcome;
-    },
+    clearMachinePath: (projectId, machine) =>
+      clearMachinePathWith(
+        projectId,
+        machine,
+        lastMachines.get(machine.id),
+        machine.isDefault === true,
+      ),
 
     // 「设为默认」/ 再点一次取消：写在项目的 default_device_fingerprint 上，派发时排在
     // 账号设备顺序之前。服务端只认这个项目上有路径的桌面端或 agentred。
@@ -212,6 +195,72 @@ function writeMachinePath(
   return machine.kind === "agentred"
     ? rest(() => setProjectLocation(projectId, machine.id, path))
     : relay(() => setLocalPathOnMachine(machine.id, projectId, path));
+}
+
+/**
+ * 清掉某台机器上这个项目的路径。`known` 是那台机器在项目机器清单里的那一行（删 agentred
+ * 的路径要它的 `locationSyncId`）。项目设置与设备页问的是同一件事，所以只写一份。
+ */
+async function clearMachinePathWith(
+  projectId: string,
+  machine: { id: string; kind: "agentred" | "desktop" },
+  known: ProjectMachine | undefined,
+  isDefault: boolean,
+): Promise<ProjectWriteOutcome> {
+  let outcome: ProjectWriteOutcome;
+  if (machine.kind !== "agentred") {
+    outcome = await relay(() => clearLocalPathOnMachine(machine.id, projectId));
+  } else {
+    const locationSyncId = known?.locationSyncId;
+    // 拿不到那条同步对象的 id 就**当场说不知道**，不拿空串去打端点 —— 那会换回
+    // 一个 404，用户读到的是「这次改动没生效」，而真实原因是这一层没接上。
+    if (!locationSyncId) {
+      return { ok: false, failure: { kind: "unknown", message: "" } };
+    }
+    outcome = await rest(() => deleteProjectLocation(locationSyncId));
+  }
+  // 默认设备只能是有路径的设备：默认那台的路径没了，默认一并清掉（共享 port 的约定）。
+  if (outcome.ok && (isDefault || known?.isDefault)) {
+    return rest(() =>
+      updateProject(projectId, { default_device_fingerprint: "" }),
+    );
+  }
+  return outcome;
+}
+
+/**
+ * 设备页展开里改「这台设备上某个项目的路径」（规格 2026-11-25「设备页」：与项目设置里同一份
+ * 数据）：写往哪去与项目设置同一条判据，空串 = 清掉（默认设备的路径没了一并清默认）。
+ * 失败时 reject，共享行据此原位提示。
+ */
+export function createDeviceProjectPathPort(device: {
+  fingerprint: string;
+  kind: string;
+}): { set: (projectSyncId: string, path: string) => Promise<void> } {
+  const machine = {
+    id: device.fingerprint,
+    kind:
+      device.kind === "agentred" ? ("agentred" as const) : ("desktop" as const),
+  };
+  return {
+    async set(projectSyncId, path) {
+      let outcome: ProjectWriteOutcome;
+      if (path !== "") {
+        outcome = await writeMachinePath(projectSyncId, machine, path);
+      } else {
+        const known = (await fetchProjectMachines(projectSyncId)).find(
+          (m) => m.fingerprint === device.fingerprint,
+        );
+        outcome = await clearMachinePathWith(
+          projectSyncId,
+          machine,
+          known,
+          false,
+        );
+      }
+      if (!outcome.ok) throw new Error(outcome.failure.message);
+    },
+  };
 }
 
 type ProjectCreateDraft = Parameters<ProjectCreatePorts["create"]>[0];

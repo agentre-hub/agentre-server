@@ -220,6 +220,9 @@ export default function Settings() {
         builtinUnsupportedReason: t("settings.errors.builtinUnsupported"),
         unsupportedBackendReason: t("settings.errors.unsupportedBackend"),
         noRunnableDeviceReason: t("settings.errors.noRunnableDevice"),
+        providerLeaseUnavailableReason: t(
+          "settings.errors.providerLeaseUnavailable",
+        ),
       }),
     [t],
   );

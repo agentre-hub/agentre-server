@@ -225,6 +225,7 @@ const {
   createProjectSettingsPorts,
   createProjectCreatePorts,
   createProjectDeletePorts,
+  createDeviceProjectPathPort,
 } = await import("@/lib/projectPorts");
 
 /**
@@ -489,6 +490,71 @@ describe("本站的项目 ports", () => {
     expect(restMocks.deleteProjectLocation).toHaveBeenLastCalledWith("loc-1");
     expect(restMocks.updateProject).toHaveBeenCalledWith("p1", {
       default_device_fingerprint: "",
+    });
+  });
+
+  describe("设备页改某个项目的路径（与项目设置同一份数据）", () => {
+    it("Given an agentred or a desktop row, When a path is typed, Then it is written the same way project settings write it", async () => {
+      restMocks.setProjectLocation.mockResolvedValue({});
+      restMocks.setLocalPathOnMachine.mockResolvedValue({});
+
+      await createDeviceProjectPathPort({
+        fingerprint: "fp-a",
+        kind: "agentred",
+      }).set("p1", "/srv/a");
+      expect(restMocks.setProjectLocation).toHaveBeenCalledWith(
+        "p1",
+        "fp-a",
+        "/srv/a",
+      );
+
+      await createDeviceProjectPathPort({
+        fingerprint: "fp-d",
+        kind: "desktop",
+      }).set("p1", "/home/w/a");
+      expect(restMocks.setLocalPathOnMachine).toHaveBeenCalledWith(
+        "fp-d",
+        "p1",
+        "/home/w/a",
+      );
+    });
+
+    it("Given the project default agentred, When its path is cleared, Then the location is deleted and the default cleared too", async () => {
+      restMocks.updateProject.mockResolvedValue({});
+      restMocks.deleteProjectLocation.mockResolvedValue({});
+      restMocks.fetchProjectMachines.mockResolvedValue([
+        {
+          deviceId: 1,
+          deviceName: "a",
+          kind: "agentred",
+          fingerprint: "fp-a",
+          online: true,
+          configured: true,
+          path: "/srv/a",
+          locationSyncId: "loc-1",
+          isDefault: true,
+        },
+      ]);
+
+      await createDeviceProjectPathPort({
+        fingerprint: "fp-a",
+        kind: "agentred",
+      }).set("p1", "");
+      expect(restMocks.fetchProjectMachines).toHaveBeenCalledWith("p1");
+      expect(restMocks.deleteProjectLocation).toHaveBeenCalledWith("loc-1");
+      expect(restMocks.updateProject).toHaveBeenCalledWith("p1", {
+        default_device_fingerprint: "",
+      });
+    });
+
+    it("Given the write fails, When saving, Then the promise rejects so the row shows its failure", async () => {
+      restMocks.setProjectLocation.mockRejectedValue(new Error("boom"));
+      await expect(
+        createDeviceProjectPathPort({
+          fingerprint: "fp-a",
+          kind: "agentred",
+        }).set("p1", "/srv/a"),
+      ).rejects.toBeInstanceOf(Error);
     });
   });
 

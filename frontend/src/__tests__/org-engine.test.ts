@@ -8,10 +8,12 @@ import {
   memberConstraintOf,
   memberFollow,
   memberInheritedSyncId,
+  memberMissingSkillPacks,
   memberSkillGrantsOf,
   type OrgEngineProfileItem,
 } from "@/pages/org/engine";
 import type { OrgAgentItem, OrgDepartmentItem } from "@/pages/org/types";
+import type { DispatchDevice } from "@/lib/dispatch";
 import type { EngineProvider } from "@/lib/engineCatalog";
 
 /**
@@ -341,5 +343,79 @@ describe("memberAvailabilityView", () => {
         },
       },
     ]);
+  });
+});
+
+describe("memberMissingSkillPacks", () => {
+  const dev = (
+    fp: string,
+    name: string,
+    eligible: boolean,
+  ): DispatchDevice => ({
+    device_id: 0,
+    device_fingerprint: fp,
+    device_name: name,
+    kind: "agentred",
+    eligible,
+    chosen: false,
+    reason: {
+      code: "",
+      last_seen: 0,
+      runtime: "",
+      labels: [],
+      project: "",
+      provider: "",
+      engine: "",
+    },
+  });
+  const facts = (
+    fp: string,
+    packs: { runtime: string; pack_ids: string[] }[] | null,
+  ) => ({
+    device_id: 0,
+    fingerprint: fp,
+    name: fp,
+    kind: "agentred",
+    reported: packs !== null,
+    reported_at: packs === null ? 0 : 1,
+    report:
+      packs === null
+        ? null
+        : ({ skill_packs: packs } as unknown as NonNullable<
+            Parameters<
+              typeof memberMissingSkillPacks
+            >[0]["facts"][number]["report"]
+          >),
+  });
+
+  it("Given a forced-on pack that one runnable device reports without it, When computed, Then that device is named for the pack", () => {
+    expect(
+      memberMissingSkillPacks({
+        grants: [
+          { id: "superpowers", enabled: true },
+          { id: "docs", enabled: false },
+        ],
+        runtime: "claudecode",
+        devices: [dev("fp-a", "build-a", true), dev("fp-b", "build-b", true)],
+        facts: [
+          facts("fp-a", [{ runtime: "claudecode", pack_ids: ["superpowers"] }]),
+          facts("fp-b", [{ runtime: "codex", pack_ids: ["superpowers"] }]),
+        ],
+      }),
+    ).toEqual([{ packId: "superpowers", deviceNames: ["build-b"] }]);
+  });
+
+  it("Given devices that cannot run the member or never reported, When computed, Then no conclusion is drawn about them", () => {
+    expect(
+      memberMissingSkillPacks({
+        grants: [{ id: "superpowers", enabled: true }],
+        runtime: "claudecode",
+        devices: [
+          dev("fp-a", "offline-box", false),
+          dev("fp-b", "fresh", true),
+        ],
+        facts: [facts("fp-a", []), facts("fp-b", null)],
+      }),
+    ).toEqual([]);
   });
 });

@@ -31,7 +31,7 @@ import { useAliveEffect } from "@/hooks/use-alive-effect";
 import { api } from "@/lib/api";
 import { devicePagePath } from "@/lib/deviceFocus";
 import { fetchDevicePrefs, type DevicePref } from "@/lib/devicePrefs";
-import type { DispatchTargetResponse } from "@/lib/dispatch";
+import type { DispatchDevice, DispatchTargetResponse } from "@/lib/dispatch";
 import type { EngineProvider } from "@/lib/engineCatalog";
 
 import {
@@ -58,11 +58,15 @@ export interface OrgMemberExecutionProps {
   onSaveEngine: (fields: AgentEngineFields) => void;
 }
 
+const NO_DEVICES: DispatchDevice[] = [];
+
 interface MemberPlan {
   /** 第一台能跑它的设备（技能目录从它问）；没有为空串。 */
   sourceFingerprint: string;
   sourceName: string;
   runtime: string;
+  /** 派发顺序里的逐台判定：技能一块据此标出哪台能跑的设备没装授权包。 */
+  devices: DispatchDevice[];
 }
 
 export function OrgMemberExecution({
@@ -127,6 +131,7 @@ export function OrgMemberExecution({
               sourceFingerprint: source?.device_fingerprint ?? "",
               sourceName: source?.device_name ?? "",
               runtime: res.engine?.runtime ?? "",
+              devices: res.devices ?? [],
             },
           });
         })
@@ -199,6 +204,7 @@ export function OrgMemberExecution({
         runtime={runtime}
         sourceFingerprint={settled?.plan?.sourceFingerprint ?? ""}
         sourceName={settled?.plan?.sourceName ?? ""}
+        devices={settled?.plan?.devices ?? NO_DEVICES}
         planSettled={settled !== null}
         onSaveEngine={onSaveEngine}
       />

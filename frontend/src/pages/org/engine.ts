@@ -15,6 +15,7 @@ import type {
   OrgExecConstraint,
 } from "@agentre-hub/agentre-ui";
 
+import type { DeviceFactsItem } from "@/lib/devicePrefs";
 import type { DispatchDevice } from "@/lib/dispatch";
 import type { EngineProvider } from "@/lib/engineCatalog";
 import { deviceStatusView } from "@/lib/enginePorts";
@@ -175,6 +176,45 @@ export function memberSkillGrantsOf(
     return { grants: [], invalid: all };
   }
   return { grants: all, invalid: [] };
+}
+
+/**
+ * 强制开的授权包在哪些「能跑这名成员、且上报过技能包」的设备上没装（规格「执行」栏 2：
+ * 「<设备名> 未装」）。设备装了什么取 server 持久化的最后一份上报；没上报过的设备不下结论，
+ * 跑不了的设备不派过去、也不提示——与桌面端 skill_svc.missingPacks 同一判据。
+ */
+export function memberMissingSkillPacks({
+  grants,
+  runtime,
+  devices,
+  facts,
+}: {
+  grants: readonly SkillAuthorization[];
+  runtime: string;
+  devices: readonly DispatchDevice[];
+  facts: readonly DeviceFactsItem[];
+}): { packId: string; deviceNames: string[] }[] {
+  const installed = new Map<string, readonly string[]>();
+  for (const f of facts) {
+    if (!f.reported || !f.report) continue;
+    const packs = (f.report.skill_packs ?? []).find(
+      (sp) => sp.runtime === runtime,
+    );
+    installed.set(f.fingerprint, packs?.pack_ids ?? []);
+  }
+  const out: { packId: string; deviceNames: string[] }[] = [];
+  for (const g of grants) {
+    if (!g.enabled) continue;
+    const deviceNames = devices
+      .filter((d) => {
+        if (!d.eligible) return false;
+        const packs = installed.get(d.device_fingerprint);
+        return packs !== undefined && !packs.includes(g.id);
+      })
+      .map((d) => d.device_name);
+    if (deviceNames.length > 0) out.push({ packId: g.id, deviceNames });
+  }
+  return out;
 }
 
 /** 派发计划（不带项目）的逐台判定 → 共享「现在能跑在」的设备视图，按派发顺序。 */

@@ -249,6 +249,68 @@ describe("devices page in account order", () => {
     );
   });
 
+  it("Given a reported project path, When it is edited on the device page, Then it is written as that project's location on this device", async () => {
+    const calls = serve({
+      "GET /v1/devices/facts": () => ({
+        devices: [
+          {
+            device_id: 2,
+            fingerprint: "fp-2",
+            name: "builder",
+            kind: "agentred",
+            reported: true,
+            reported_at: 1754000000000,
+            report: {
+              collected_at: 1754000000000,
+              runtimes: [],
+              acp_engines: null,
+              service_engines: null,
+              skill_packs: null,
+              local_paths: [{ project_sync_id: "p-1", path: "/srv/atlas" }],
+            },
+          },
+        ],
+      }),
+      "POST /v1/workspace/org/project-locations": () => ({}),
+    });
+    mockedApi.mockImplementation(
+      ((inner) => async (path: string, init?: RequestInit) =>
+        path.startsWith("/v1/workspace/device-detail?")
+          ? {
+              device_id: 2,
+              kind: "agentred",
+              projects: [{ sync_id: "p-1", name: "Atlas", configured: true }],
+            }
+          : inner(path, init))(mockedApi.getMockImplementation()!),
+    );
+    renderDevices();
+    await waitFor(() => expect(rowOrder()).toEqual(["fp-2", "fp-1"]));
+
+    const builder = screen.getByTestId("device-row-2");
+    fireEvent.click(
+      within(builder).getByRole("button", { name: "Expand builder" }),
+    );
+    const detail = await within(builder).findByTestId("device-facts-detail");
+    const input = await within(detail).findByLabelText("Atlas path");
+    fireEvent.change(input, { target: { value: "/srv/atlas-2" } });
+    fireEvent.blur(input);
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.path === "/v1/workspace/org/project-locations" &&
+            c.init?.method === "POST" &&
+            c.init?.body ===
+              JSON.stringify({
+                project_sync_id: "p-1",
+                device_fingerprint: "fp-2",
+                path: "/srv/atlas-2",
+              }),
+        ),
+      ).toBe(true),
+    );
+  });
+
   it("opens with the device named in the address already expanded", async () => {
     serve();
     renderDevices("/devices?device=fp-1");

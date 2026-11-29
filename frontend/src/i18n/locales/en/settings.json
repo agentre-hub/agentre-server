@@ -18,7 +18,8 @@
     "noOnlineAgentred": "No online compute node is available. Start or reconnect one of your devices and try again.",
     "builtinUnsupported": "Built-in engine profiles cannot be created in the browser console.",
     "unsupportedBackend": "Engine profiles of this runtime are not available in the browser console.",
-    "noRunnableDevice": "No device can run this engine profile right now. Check each device’s reason on the devices page."
+    "noRunnableDevice": "No device can run this engine profile right now. Check each device’s reason on the devices page.",
+    "providerLeaseUnavailable": "Credential lease expired and the account server is unreachable"
   },
   "privacy": {
     "activity": {

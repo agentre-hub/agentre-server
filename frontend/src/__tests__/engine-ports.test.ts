@@ -1,4 +1,7 @@
-import { rpcMethods } from "@agentre-hub/agentre-wire";
+import {
+  ErrCodeProviderLeaseUnavailable,
+  rpcMethods,
+} from "@agentre-hub/agentre-wire";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api, ApiTimeoutError, ApiUnavailableError } from "@/lib/api";
@@ -53,6 +56,8 @@ function ports() {
     builtinUnsupportedReason: "Built-in backends cannot be created here.",
     unsupportedBackendReason: "This backend type is unavailable here.",
     noRunnableDeviceReason: "No device can run this engine profile right now.",
+    providerLeaseUnavailableReason:
+      "Credential lease expired and the account server is unreachable.",
   });
 }
 
@@ -959,6 +964,48 @@ describe("browser engine settings ports · providers", () => {
     // （关连接的权力只在 relayClientPool 手里，见它的 release/空闲宽限）。
     expect(relayTargets()).toEqual(["agentred-b"]);
     expect(relay.close).not.toHaveBeenCalled();
+  });
+});
+
+describe("凭据租约拿不到", () => {
+  it("Given agentred answers the lease-unavailable RPC code, When testing or discovering, Then the console reports the spec's reason instead of the English wire text", async () => {
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path === "/v1/devices") return devicesResponse();
+      if (path === "/v1/engine/providers") return { providers: [] };
+      throw new Error(`unexpected api call: ${path}`);
+    });
+    const leaseError = Object.assign(
+      new Error(
+        "provider credential lease expired and the account server is unreachable",
+      ),
+      { code: ErrCodeProviderLeaseUnavailable },
+    );
+    relay.request.mockRejectedValue(leaseError);
+
+    const adapter = ports();
+    await expect(
+      adapter.testProvider!("anthropic-main"),
+    ).resolves.toMatchObject({
+      ok: false,
+      message:
+        "Credential lease expired and the account server is unreachable.",
+    });
+    await expect(adapter.discoverModels!("anthropic-main")).rejects.toThrow(
+      "Credential lease expired and the account server is unreachable.",
+    );
+  });
+
+  it("Given another relay failure, When testing, Then it propagates unchanged", async () => {
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path === "/v1/devices") return devicesResponse();
+      throw new Error(`unexpected api call: ${path}`);
+    });
+    relay.request.mockRejectedValue(
+      Object.assign(new Error("boom"), { code: -32603 }),
+    );
+    await expect(ports().testProvider!("anthropic-main")).rejects.toThrow(
+      "boom",
+    );
   });
 });
 

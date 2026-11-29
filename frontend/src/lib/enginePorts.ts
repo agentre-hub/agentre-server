@@ -1,4 +1,8 @@
-import { rpcMethods, type AnyRpcMethod } from "@agentre-hub/agentre-wire";
+import {
+  ErrCodeProviderLeaseUnavailable,
+  rpcMethods,
+  type AnyRpcMethod,
+} from "@agentre-hub/agentre-wire";
 import type {
   BackendType,
   BackendView,
@@ -171,6 +175,19 @@ export interface BrowserEngineSettingsMessages {
    * 一台都没有时就地说清楚，不随便挑一台在线的去问。
    */
   noRunnableDeviceReason: string;
+  /**
+   * agentred 拿不到这个供应商的凭据租约（ErrCodeProviderLeaseUnavailable）：供应商测试与
+   * 模型发现报规格「凭据」一节的同一句原因，不露线上的英文原文。
+   */
+  providerLeaseUnavailableReason: string;
+}
+
+function isProviderLeaseUnavailable(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    (err as { code?: unknown }).code === ErrCodeProviderLeaseUnavailable
+  );
 }
 
 class IdentityMap {
@@ -550,6 +567,24 @@ export function createBrowserEngineSettingsPorts(
     return relayCall<T>((await onlineAgentred()).fingerprint, method, params);
   }
 
+  // 测试连接的结果是「用户读得懂的一句话」：租约拿不到时同样作为一次失败的测试报回，
+  // 其它失败照旧抛出。
+  async function leaseAware(
+    pending: Promise<EngineRPCResult>,
+  ): Promise<EngineRPCResult> {
+    try {
+      return await pending;
+    } catch (err) {
+      if (isProviderLeaseUnavailable(err)) {
+        return {
+          ok: false,
+          message: messages.providerLeaseUnavailableReason,
+        } as EngineRPCResult;
+      }
+      throw err;
+    }
+  }
+
   async function relayCall<T>(
     fingerprint: string,
     method: AnyRpcMethod,
@@ -861,12 +896,11 @@ export function createBrowserEngineSettingsPorts(
     },
 
     async testProvider(providerKey, modelKey) {
-      const result = await relayRequest<EngineRPCResult>(
-        rpcMethods.engineTest,
-        {
+      const result = await leaseAware(
+        relayRequest<EngineRPCResult>(rpcMethods.engineTest, {
           providerKey,
           ...(modelKey ? { modelKey } : {}),
-        },
+        }),
       );
       return {
         ...result,
@@ -877,10 +911,20 @@ export function createBrowserEngineSettingsPorts(
     },
 
     async discoverModels(providerKey) {
-      const result = await relayRequest<EngineDiscoverResult>(
-        rpcMethods.engineDiscover,
-        { providerKey },
-      );
+      let result: EngineDiscoverResult;
+      try {
+        result = await relayRequest<EngineDiscoverResult>(
+          rpcMethods.engineDiscover,
+          { providerKey },
+        );
+      } catch (err) {
+        if (isProviderLeaseUnavailable(err)) {
+          throw new Error(messages.providerLeaseUnavailableReason, {
+            cause: err,
+          });
+        }
+        throw err;
+      }
       return (result.models ?? []).map((model) => ({
         id: model.modelId,
         name: model.name,
@@ -905,13 +949,15 @@ export function createBrowserEngineSettingsPorts(
       const modelKey =
         stringValue(input.llmModelKey) || profile?.model_key || "";
       const params = { providerKey, ...(modelKey ? { modelKey } : {}) };
-      const result = profile
-        ? await relayCall<EngineRPCResult>(
-            await runnableDevice(profile.sync_id),
-            rpcMethods.engineTest,
-            params,
-          )
-        : await relayRequest<EngineRPCResult>(rpcMethods.engineTest, params);
+      const result = await leaseAware(
+        profile
+          ? relayCall<EngineRPCResult>(
+              await runnableDevice(profile.sync_id),
+              rpcMethods.engineTest,
+              params,
+            )
+          : relayRequest<EngineRPCResult>(rpcMethods.engineTest, params),
+      );
       return {
         ...result,
         openClawAgents: [],
