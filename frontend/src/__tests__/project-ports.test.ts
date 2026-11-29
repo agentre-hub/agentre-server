@@ -226,6 +226,7 @@ const {
   createProjectCreatePorts,
   createProjectDeletePorts,
   createDeviceProjectPathPort,
+  fetchDeviceHeldPaths,
 } = await import("@/lib/projectPorts");
 
 /**
@@ -312,6 +313,8 @@ describe("本站的项目 ports", () => {
     });
     // web 宿主没有「本机」那一行。
     expect(machines.some((m) => m.isSelf)).toBe(false);
+    // 本站的行 id 就是指纹；「添加路径」直落到某台设备（focusDevice）对的是 fingerprint。
+    expect(machines.map((m) => m.fingerprint)).toEqual(["fp-a", "fp-d"]);
   });
 
   it("写路径：agentred 走服务端直写，桌面端经中继喊它自己写", async () => {
@@ -545,6 +548,76 @@ describe("本站的项目 ports", () => {
       expect(restMocks.updateProject).toHaveBeenCalledWith("p1", {
         default_device_fingerprint: "",
       });
+    });
+
+    it("Given held rows and the account's projects, When the port is built, Then both reach the shared detail and a write tells the page to reload", async () => {
+      restMocks.setProjectLocation.mockResolvedValue({});
+      const onWritten = vi.fn();
+      const rows = [{ project_sync_id: "p1", path: "/srv/a" }];
+      const projects = [
+        { syncId: "p1", name: "Atlas" },
+        { syncId: "p2", name: "Borealis" },
+      ];
+      const port = createDeviceProjectPathPort(
+        { fingerprint: "fp-a", kind: "agentred" },
+        { rows, projects, onWritten },
+      );
+      expect(port.rows).toEqual(rows);
+      expect(port.projects).toEqual(projects);
+
+      await port.set("p2", "/srv/b");
+      expect(restMocks.setProjectLocation).toHaveBeenCalledWith(
+        "p2",
+        "fp-a",
+        "/srv/b",
+      );
+      expect(onWritten).toHaveBeenCalledWith("p2");
+    });
+
+    it("Given an agentred, When its held paths are read, Then each configured project's path on that device is returned and projects without one are skipped", async () => {
+      restMocks.fetchProjectMachines.mockImplementation(async (pid: string) =>
+        pid === "p1"
+          ? [
+              {
+                deviceId: 1,
+                deviceName: "a",
+                kind: "agentred",
+                fingerprint: "fp-a",
+                online: true,
+                configured: true,
+                path: "/srv/a",
+                locationSyncId: "loc-1",
+              },
+              {
+                deviceId: 2,
+                deviceName: "b",
+                kind: "agentred",
+                fingerprint: "fp-b",
+                online: true,
+                configured: true,
+                path: "/srv/other",
+                locationSyncId: "loc-2",
+              },
+            ]
+          : pid === "p2"
+            ? [
+                {
+                  deviceId: 1,
+                  deviceName: "a",
+                  kind: "agentred",
+                  fingerprint: "fp-a",
+                  online: true,
+                  configured: false,
+                  path: "",
+                  locationSyncId: "",
+                },
+              ]
+            : Promise.reject(new Error("boom")),
+      );
+
+      expect(await fetchDeviceHeldPaths("fp-a", ["p1", "p2", "p3"])).toEqual([
+        { project_sync_id: "p1", path: "/srv/a" },
+      ]);
     });
 
     it("Given the write fails, When saving, Then the promise rejects so the row shows its failure", async () => {

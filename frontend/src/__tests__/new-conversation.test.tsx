@@ -1328,6 +1328,72 @@ describe("在哪台设备上跑（共享包设备芯片）", () => {
     expect(currentSearch()).toBe("?device=fp-e");
   });
 
+  it("Given a device that lacks the project's path, When Add path is clicked, Then project settings open on that device's path field", async () => {
+    stubReads();
+    const reads = mockedApi.getMockImplementation()!;
+    mockedApi.mockImplementation(async (path: string, init?: RequestInit) =>
+      path.startsWith("/v1/workspace/projects/machines?")
+        ? {
+            machines: [
+              {
+                device_id: 20,
+                device_name: "Study Mini",
+                kind: "agentred",
+                fingerprint: "fp-a",
+                online: true,
+                configured: true,
+                path: "/srv/frontend",
+                location_sync_id: "loc-a",
+              },
+              {
+                device_id: 21,
+                device_name: "Office Mac mini",
+                kind: "agentred",
+                fingerprint: "fp-d",
+                online: true,
+                configured: false,
+                path: "",
+                location_sync_id: "",
+              },
+            ],
+          }
+        : reads(path, init),
+    );
+    // 选了项目之后那台设备才因为「没有这个项目的路径」跑不了。
+    mockFetchPlan.mockImplementation(async (input) =>
+      input.projectSyncId === "proj-1"
+        ? {
+            ...allUnavailablePlan,
+            agent_sync_id: "agent-1",
+            devices: [
+              {
+                ...allUnavailablePlan.devices[1],
+                reason: reason("no_project_path", { project: "frontend" }),
+              },
+            ],
+          }
+        : availablePlan,
+    );
+    renderChat();
+    await openDraft();
+
+    fireEvent.click(await screen.findByTestId("draft-project-chip"));
+    fireEvent.click(await screen.findByTestId("draft-project-proj-1"));
+    const block = await screen.findByTestId("new-session-no-device");
+    fireEvent.click(within(block).getByRole("button", { name: "Add path" }));
+
+    // 项目设置开着、机器清单已读回（有路径的那台照常列着）。
+    await screen.findByTestId("project-path-row-fp-a");
+    // 那台设备没有路径、本来收在「＋」后面：直落到它，就地列出来并把光标放进路径框。
+    const row = screen.getByTestId("project-path-row-fp-d");
+    expect(row.getAttribute("data-focused")).toBe("true");
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByTestId("project-path-input-fp-d"),
+      ),
+    );
+  });
+
   it("另一份引擎配置能跑时给「这次改用」，点了只改本会话：按它重取计划", async () => {
     stubReads({
       "/v1/engine/profiles": {

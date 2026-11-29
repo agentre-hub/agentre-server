@@ -38,7 +38,7 @@ export interface ProjectManagementInput {
   onNewChat: (agent: NewConvAgent, projectSyncId: string) => void;
 }
 
-/** 「对话」页与项目管理那一族之间的全部契约，只有这三样。 */
+/** 「对话」页与项目管理那一族之间的全部契约。 */
 export interface ProjectManagement {
   /** 组头上那三样动作的材料与去处；交给 `SessionIndex`。 */
   handlers: (projectSyncId: string) => ProjectHeaderActionsProps | null;
@@ -46,6 +46,11 @@ export interface ProjectManagement {
   openCreate: () => void;
   /** 三个弹窗自己的那一份；整个交给 `<ProjectDialogs>`，页面不拆。 */
   dialogs: ProjectDialogsProps;
+  /** 打开项目设置并直落到某台设备的路径框（新会话「无处可跑」里的「添加路径」）。 */
+  openSettingsAtDevice: (
+    projectSyncId: string,
+    deviceFingerprint: string,
+  ) => void;
 }
 
 /**
@@ -76,6 +81,8 @@ export function useProjectManagement({
   const [settingsFor, setSettingsFor] = useState<{
     syncId: string;
     focus?: "members" | "paths";
+    /** 直落到的那台设备（指纹）。 */
+    focusDevice?: string;
   } | null>(null);
   const [deleteFor, setDeleteFor] = useState<ApiProject | null>(null);
   const [deleteMachines, setDeleteMachines] = useState<ProjectMachine[]>([]);
@@ -230,9 +237,16 @@ export function useProjectManagement({
 
   const openCreate = useCallback(() => openCreateFor(null), [openCreateFor]);
 
+  const openSettingsAtDevice = useCallback(
+    (projectSyncId: string, deviceFingerprint: string) =>
+      setSettingsFor({ syncId: projectSyncId, focusDevice: deviceFingerprint }),
+    [],
+  );
+
   return {
     handlers,
     openCreate,
+    openSettingsAtDevice,
     dialogs: {
       create: {
         parent: createParent,
@@ -249,6 +263,7 @@ export function useProjectManagement({
         project: settingsProject,
         parentOptions,
         focus: settingsFor?.focus,
+        focusDevice: settingsFor?.focusDevice,
         ports: settingsPorts,
         close: () => setSettingsFor(null),
         onChanged: reloadProjects,

@@ -139,10 +139,13 @@ export function DraftSession({
   /** 草稿每次变化都报上去，宿主换 Agent 时据此带走它。 */
   onDraftChange?: (draft: Draft) => void;
   /**
-   * 无处可跑里「添加路径」：打开这个项目的设置并聚焦「机器与路径」。缺席 = 这一处没有
-   * 项目设置可开，那颗按钮就不摆。
+   * 无处可跑里「添加路径」：打开这个项目的设置并直落到那台设备的路径框（设备指纹）。
+   * 缺席 = 这一处没有项目设置可开，那颗按钮就不摆。
    */
-  onOpenProjectPaths?: (projectSyncId: string) => void;
+  onOpenProjectPaths?: (
+    projectSyncId: string,
+    deviceFingerprint: string,
+  ) => void;
   /** 「设为项目默认设备」写成功后通知宿主重取项目树（默认设备在项目上）。 */
   onProjectsChanged?: () => void;
 }) {
@@ -493,7 +496,8 @@ export function DraftSession({
   ) => {
     switch (fix) {
       case "addPath":
-        if (projectSyncId) onOpenProjectPaths?.(projectSyncId);
+        if (projectSyncId)
+          onOpenProjectPaths?.(projectSyncId, device.fingerprint);
         return;
       case "login":
       case "install":

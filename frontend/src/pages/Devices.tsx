@@ -42,6 +42,8 @@ import {
   moveDeviceOrder,
   type DeviceDetailPorts,
   type DeviceListItemView,
+  type DeviceLocalPathDTO,
+  type DeviceProjectOptionView,
   type DeviceRowDragBinding,
 } from "@agentre-hub/agentre-ui";
 import { toast } from "sonner";
@@ -95,12 +97,17 @@ import {
 } from "@/lib/devices";
 import { formatRelativeTime } from "@/lib/sessionView";
 import { deviceCLIPath } from "@/lib/cliModels";
-import { createDeviceProjectPathPort } from "@/lib/projectPorts";
+import {
+  createDeviceProjectPathPort,
+  fetchDeviceHeldPaths,
+} from "@/lib/projectPorts";
+import { fetchProjects } from "@/lib/projects";
 import { focusedDevice } from "@/lib/deviceFocus";
 import {
   dispatchDeviceViews,
   fetchDeviceFacts,
   fetchDevicePrefs,
+  refreshDeviceFactsOnMachine,
   saveDeviceLabels,
   saveDeviceOrder,
   setDeviceCLIPath,
@@ -1310,6 +1317,14 @@ export default function Devices() {
   const [profileNames, setProfileNames] = useState<Map<string, string>>(
     () => new Map(),
   );
+  // 账号里的项目：「添加项目路径」的候选，也给新加的那一行认名字。
+  const [accountProjects, setAccountProjects] = useState<
+    DeviceProjectOptionView[]
+  >([]);
+  // agentred 的项目路径（项目位置同步对象）：它不上报路径，展开时按它配过的项目读回来。
+  const [heldPaths, setHeldPaths] = useState<
+    Record<number, DeviceLocalPathDTO[]>
+  >({});
   const [now, setNow] = useState(() => Date.now());
   const [searchParams] = useSearchParams();
   const focus = focusedDevice(searchParams);
@@ -1328,6 +1343,13 @@ export default function Devices() {
       .then((res) =>
         setProfileNames(
           new Map((res.profiles ?? []).map((p) => [p.sync_id, p.name])),
+        ),
+      )
+      .catch(() => {});
+    fetchProjects()
+      .then((projects) =>
+        setAccountProjects(
+          projects.map((p) => ({ syncId: p.syncId, name: p.name })),
         ),
       )
       .catch(() => {});
@@ -1429,6 +1451,8 @@ export default function Devices() {
   }
 
   function detailPorts(d: DeviceItem): DeviceDetailPorts {
+    const isAgentred = d.kind === KIND_AGENTRED;
+    const reachable = isOnline(d);
     return {
       saveLabels: async (labels) => {
         await saveDeviceLabels(d.fingerprint, labels);
@@ -1440,10 +1464,50 @@ export default function Devices() {
       },
       engineName: (syncId) => profileNames.get(syncId),
       projectName: (syncId) =>
-        details[d.id]?.data?.projects.find((p) => p.sync_id === syncId)?.name,
+        details[d.id]?.data?.projects.find((p) => p.sync_id === syncId)?.name ??
+        accountProjects.find((p) => p.syncId === syncId)?.name,
       // 与项目设置「机器与路径」同一份数据、同一条写法（agentred 服务端直写，桌面端经中继）。
-      projectPaths: createDeviceProjectPathPort(d),
+      // agentred 的路径不靠上报、由这一页读回来；桌面端的写要经中继喊它自己写，所以在线
+      // 才给「添加项目路径」。
+      projectPaths: createDeviceProjectPathPort(d, {
+        rows: isAgentred ? (heldPaths[d.id] ?? []) : undefined,
+        projects: isAgentred || reachable ? accountProjects : undefined,
+        onWritten: (projectSyncId) =>
+          isAgentred ? reloadDeviceProjects(d, projectSyncId) : loadDispatch(),
+      }),
+      // 「刷新」要那台机器此刻答得了话（agentred 与桌面端都答 device.facts）；答完它已把
+      // 新情况报给 server，这里重读一遍上报。
+      refresh: reachable
+        ? async () => {
+            await refreshDeviceFactsOnMachine(d.fingerprint);
+            loadDispatch();
+          }
+        : undefined,
     };
+  }
+
+  /** agentred 配过的项目（展开详情里那一份）→ 各自在这台上的路径。 */
+  function loadHeldPaths(d: DeviceItem, detail: DeviceDetail, also?: string) {
+    const ids = detail.projects
+      .filter((p) => p.configured)
+      .map((p) => p.sync_id);
+    if (also && !ids.includes(also)) ids.push(also);
+    void fetchDeviceHeldPaths(d.fingerprint, ids).then((rows) =>
+      setHeldPaths((prev) => ({ ...prev, [d.id]: rows })),
+    );
+  }
+
+  /** 写完一条路径：静默重读详情（不闪骨架）与这台的路径，新加的那个项目也算进去。 */
+  function reloadDeviceProjects(d: DeviceItem, projectSyncId: string) {
+    api<DeviceDetail>(`/v1/workspace/device-detail?device_id=${d.id}`)
+      .then((data) => {
+        setDetails((prev) => ({
+          ...prev,
+          [d.id]: { loading: false, error: null, data },
+        }));
+        loadHeldPaths(d, data, projectSyncId);
+      })
+      .catch(() => {});
   }
 
   function loadDetail(d: DeviceItem) {
@@ -1457,6 +1521,7 @@ export default function Devices() {
           ...prev,
           [d.id]: { loading: false, error: null, data },
         }));
+        if (d.kind === KIND_AGENTRED) loadHeldPaths(d, data);
       })
       .catch((e: unknown) => {
         setDetails((prev) => ({

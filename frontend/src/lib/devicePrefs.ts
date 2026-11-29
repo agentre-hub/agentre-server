@@ -7,8 +7,12 @@ import type {
   DeviceListItemView,
 } from "@agentre-hub/agentre-ui";
 
+import { rpcMethods } from "@agentre-hub/agentre-wire";
+
 import { api } from "@/lib/api";
 import { deviceDisplayName, type DeviceItem } from "@/lib/devices";
+import { withRelayClient } from "@/lib/relayClientPool";
+import { machineTarget } from "@/lib/relayTarget";
 
 /** GET /v1/engine/device-prefs 的一台：只有存活的桌面端与 agentred，按账号顺序。 */
 export interface DevicePref {
@@ -70,6 +74,19 @@ export async function setDeviceCLIPath(
 export async function fetchDeviceFacts(): Promise<DeviceFactsItem[]> {
   const res = await api<{ devices?: DeviceFactsItem[] }>("/v1/devices/facts");
   return res.devices ?? [];
+}
+
+/**
+ * 让那台设备立即重探（device.facts{refresh}，经中继按机器寻址；agentred 与桌面端都答它）。
+ * 登录了账号的那台在答话之前已把新情况报给 server，调用方随后重读 /v1/devices/facts 即可。
+ * 拨不通或对面报错都抛，设备行据此就地说「刷新失败」。
+ */
+export async function refreshDeviceFactsOnMachine(
+  fingerprint: string,
+): Promise<void> {
+  await withRelayClient(machineTarget(fingerprint), (client) =>
+    client.request(rpcMethods.deviceFacts, { refresh: true }),
+  );
 }
 
 /**

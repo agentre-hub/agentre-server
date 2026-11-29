@@ -39,6 +39,8 @@ export interface ProjectSettingsDialogState {
   project: ProjectSettingsView | null;
   parentOptions: ParentOption[];
   focus?: "members" | "paths";
+  /** 直落到某台设备（指纹，对机器清单行上的 fingerprint）。 */
+  focusDevice?: string;
   ports: ProjectSettingsPorts;
   close: () => void;
   onChanged: () => void;
@@ -102,6 +104,7 @@ export function ProjectDialogs({
           parentOptions={settings.parentOptions}
           ports={settings.ports}
           focus={settings.focus}
+          focusDevice={settings.focusDevice}
           devicesLink={
             <Link to="/devices" className="text-primary-text hover:underline">
               {t("project.settings.pathsGoDevices")}

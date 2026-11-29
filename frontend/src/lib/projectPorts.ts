@@ -10,6 +10,9 @@
  * 是它必须在线。这条判定只由「那台机器是哪一类」决定，与界面无关，因此归这里。
  */
 import type {
+  DeviceDetailPorts,
+  DeviceLocalPathDTO,
+  DeviceProjectOptionView,
   PickerMachine,
   ProjectCreatePorts,
   ProjectDeletePorts,
@@ -105,6 +108,8 @@ function toMachineView(m: ProjectMachine): ProjectMachineView {
     // 桌面端在同步组里没有行，问的是「那台机器上配了没有」。
     removable: m.kind === "agentred" ? !!m.locationSyncId : m.configured,
     isDefault: m.isDefault,
+    // 本站的行 id 本来就是指纹，这里照样给：「添加路径」直落到那台设备认的是它。
+    fingerprint: m.fingerprint,
   };
 }
 
@@ -229,20 +234,56 @@ async function clearMachinePathWith(
 }
 
 /**
+ * 这台 agentred 在各项目上的路径（项目位置同步对象，项目设置里同一份）。agentred 不上报
+ * 路径，设备页上它的路径只能从这里来；位置只能按项目读，所以逐个项目问一次、挑出这台的。
+ * 读不到的项目就少那一行，不拖垮整节。
+ */
+export async function fetchDeviceHeldPaths(
+  fingerprint: string,
+  projectSyncIds: readonly string[],
+): Promise<DeviceLocalPathDTO[]> {
+  const perProject = await Promise.all(
+    projectSyncIds.map(async (projectSyncId) => {
+      try {
+        const m = (await fetchProjectMachines(projectSyncId)).find(
+          (row) => row.fingerprint === fingerprint,
+        );
+        return m?.path
+          ? [{ project_sync_id: projectSyncId, path: m.path }]
+          : [];
+      } catch {
+        return [];
+      }
+    }),
+  );
+  return perProject.flat();
+}
+
+/**
  * 设备页展开里改「这台设备上某个项目的路径」（规格 2026-11-25「设备页」：与项目设置里同一份
  * 数据）：写往哪去与项目设置同一条判据，空串 = 清掉（默认设备的路径没了一并清默认）。
  * 失败时 reject，共享行据此原位提示。
+ *
+ * `rows` 是宿主自己持有的那份路径（agentred 的项目位置），`projects` 是能在这台设备上配
+ * 路径的项目（「添加项目路径」的候选），都原样交给共享详情；写成之后 `onWritten` 让页面
+ * 重读那一份。
  */
-export function createDeviceProjectPathPort(device: {
-  fingerprint: string;
-  kind: string;
-}): { set: (projectSyncId: string, path: string) => Promise<void> } {
+export function createDeviceProjectPathPort(
+  device: { fingerprint: string; kind: string },
+  extra: {
+    rows?: readonly DeviceLocalPathDTO[];
+    projects?: readonly DeviceProjectOptionView[];
+    onWritten?: (projectSyncId: string) => void;
+  } = {},
+): NonNullable<DeviceDetailPorts["projectPaths"]> {
   const machine = {
     id: device.fingerprint,
     kind:
       device.kind === "agentred" ? ("agentred" as const) : ("desktop" as const),
   };
   return {
+    rows: extra.rows,
+    projects: extra.projects,
     async set(projectSyncId, path) {
       let outcome: ProjectWriteOutcome;
       if (path !== "") {
@@ -259,6 +300,7 @@ export function createDeviceProjectPathPort(device: {
         );
       }
       if (!outcome.ok) throw new Error(outcome.failure.message);
+      extra.onWritten?.(projectSyncId);
     },
   };
 }

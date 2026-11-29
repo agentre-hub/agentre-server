@@ -8,7 +8,10 @@ import {
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { rpcMethods } from "@agentre-hub/agentre-wire";
+
 import { api } from "@/lib/api";
+import { machineTarget } from "@/lib/relayTarget";
 import { ThemeProvider } from "@agentre-hub/agentre-ui";
 import i18n from "@/i18n";
 import Devices from "@/pages/Devices";
@@ -19,6 +22,22 @@ vi.mock("@/lib/api", async (importOriginal) => {
 });
 
 const mockedApi = vi.mocked(api);
+
+// 「刷新」经中继喊那台机器自己重探（device.facts{refresh}）：借池子里的一条通道调一次。
+// request 第一个实参记的是那条通道的目标（展开时端口转发也借通道，按目标与方法分开认）。
+const relay = vi.hoisted(() => ({ request: vi.fn() }));
+vi.mock("@/lib/relayClientPool", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  withRelayClient: async (
+    target: string,
+    fn: (client: {
+      request: (method: unknown, params: unknown) => Promise<unknown>;
+    }) => Promise<unknown>,
+  ) =>
+    fn({
+      request: (method, params) => relay.request(target, method, params),
+    }),
+}));
 
 // 设备页（规格 2026-11-25「设备页」「控制台」）：参与派发的设备按账号设备顺序列，拖动柄与
 // 方向键改的就是账号顺序；展开看这台设备上报的情况，能改标签与仅此设备的 CLI 路径。控制台
@@ -121,6 +140,8 @@ function serve(overrides: Record<string, () => unknown> = {}): Call[] {
         return { profiles: [] };
       case "GET /v1/engine/device-cli-paths":
         return { cli_paths: [] };
+      case "GET /v1/workspace/projects":
+        return { projects: [] };
       case "PUT /v1/engine/device-prefs/order":
       case "PUT /v1/engine/device-prefs/labels":
       case "PUT /v1/engine/device-cli-paths":
@@ -128,6 +149,8 @@ function serve(overrides: Record<string, () => unknown> = {}): Call[] {
     }
     if (path.startsWith("/v1/workspace/device-detail?"))
       return { device_id: 0, kind: "agentred", projects: [] };
+    if (path.startsWith("/v1/workspace/projects/machines?"))
+      return { machines: [] };
     throw new Error(`unexpected api call: ${key}`);
   });
   return calls;
@@ -151,6 +174,7 @@ function rowOrder(): string[] {
 beforeEach(async () => {
   await i18n.changeLanguage("en");
   mockedApi.mockReset();
+  relay.request.mockReset();
 });
 
 describe("devices page in account order", () => {
@@ -308,6 +332,162 @@ describe("devices page in account order", () => {
               }),
         ),
       ).toBe(true),
+    );
+  });
+
+  it("Given an online device, When Refresh is clicked, Then that machine is asked over the relay to re-probe and the page re-reads the reported facts", async () => {
+    relay.request.mockResolvedValue({});
+    const calls = serve();
+    renderDevices();
+    await waitFor(() => expect(rowOrder()).toEqual(["fp-2", "fp-1"]));
+
+    const builder = screen.getByTestId("device-row-2");
+    fireEvent.click(
+      within(builder).getByRole("button", { name: "Expand builder" }),
+    );
+    const detail = await within(builder).findByTestId("device-facts-detail");
+    const factsReads = () =>
+      calls.filter((c) => c.path === "/v1/devices/facts").length;
+    const before = factsReads();
+
+    fireEvent.click(within(detail).getByRole("button", { name: "Refresh" }));
+
+    await waitFor(() => expect(factsReads()).toBeGreaterThan(before));
+    expect(relay.request).toHaveBeenCalledWith(
+      machineTarget("fp-2"),
+      rpcMethods.deviceFacts,
+      { refresh: true },
+    );
+  });
+
+  it("Given an online desktop, When Refresh is clicked, Then that desktop is asked the same way (it answers device.facts too)", async () => {
+    relay.request.mockResolvedValue({});
+    serve();
+    renderDevices();
+    await waitFor(() => expect(rowOrder()).toEqual(["fp-2", "fp-1"]));
+
+    const studio = screen.getByTestId("device-row-1");
+    fireEvent.click(
+      within(studio).getByRole("button", { name: "Expand studio" }),
+    );
+    const detail = await within(studio).findByTestId("device-facts-detail");
+    fireEvent.click(within(detail).getByRole("button", { name: "Refresh" }));
+
+    await waitFor(() =>
+      expect(relay.request).toHaveBeenCalledWith(
+        machineTarget("fp-1"),
+        rpcMethods.deviceFacts,
+        { refresh: true },
+      ),
+    );
+  });
+
+  it("Given an offline device, When it is expanded, Then there is no Refresh (nobody would answer)", async () => {
+    serve({
+      "GET /v1/devices": () => ({
+        devices: [
+          device(1, "studio", "desktop"),
+          device(2, "builder", "agentred", { online: false }),
+        ],
+      }),
+    });
+    renderDevices();
+    await waitFor(() => expect(rowOrder()).toEqual(["fp-2", "fp-1"]));
+
+    const builder = screen.getByTestId("device-row-2");
+    fireEvent.click(
+      within(builder).getByRole("button", { name: "Expand builder" }),
+    );
+    const detail = await within(builder).findByTestId("device-facts-detail");
+    expect(
+      within(detail).queryByRole("button", { name: "Refresh" }),
+    ).toBeNull();
+  });
+
+  it("Given an agentred, When expanded, Then its project paths come from the account's project locations and a project without one can be added", async () => {
+    const calls = serve({
+      "GET /v1/workspace/projects": () => ({
+        projects: [
+          { sync_id: "p-1", name: "Atlas" },
+          { sync_id: "p-2", name: "Borealis" },
+        ],
+      }),
+      "POST /v1/workspace/org/project-locations": () => ({}),
+    });
+    mockedApi.mockImplementation(
+      ((inner) => async (path: string, init?: RequestInit) => {
+        if (path.startsWith("/v1/workspace/device-detail?"))
+          return {
+            device_id: 2,
+            kind: "agentred",
+            projects: [{ sync_id: "p-1", name: "Atlas", configured: true }],
+          };
+        if (path.startsWith("/v1/workspace/projects/machines?")) {
+          calls.push({ path, init });
+          return path.endsWith("p-1")
+            ? {
+                machines: [
+                  {
+                    device_id: 2,
+                    device_name: "builder",
+                    kind: "agentred",
+                    fingerprint: "fp-2",
+                    online: true,
+                    configured: true,
+                    path: "/srv/atlas",
+                    location_sync_id: "loc-1",
+                  },
+                ],
+              }
+            : { machines: [] };
+        }
+        return inner(path, init);
+      })(mockedApi.getMockImplementation()!),
+    );
+    renderDevices();
+    await waitFor(() => expect(rowOrder()).toEqual(["fp-2", "fp-1"]));
+
+    const builder = screen.getByTestId("device-row-2");
+    fireEvent.click(
+      within(builder).getByRole("button", { name: "Expand builder" }),
+    );
+    const detail = await within(builder).findByTestId("device-facts-detail");
+    // agentred 不上报路径（上报里 local_paths 为空）：这一行来自账号里的项目位置。
+    expect(await within(detail).findByLabelText("Atlas path")).toHaveProperty(
+      "value",
+      "/srv/atlas",
+    );
+
+    fireEvent.keyDown(
+      within(detail).getByRole("combobox", { name: "Add a project path" }),
+      { key: "Enter" },
+    );
+    expect(screen.queryByRole("option", { name: "Atlas" })).toBeNull();
+    fireEvent.click(await screen.findByRole("option", { name: "Borealis" }));
+
+    const field = await within(detail).findByLabelText("Borealis path");
+    fireEvent.change(field, { target: { value: "/srv/borealis" } });
+    fireEvent.blur(field);
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.path === "/v1/workspace/org/project-locations" &&
+            c.init?.method === "POST" &&
+            c.init?.body ===
+              JSON.stringify({
+                project_sync_id: "p-2",
+                device_fingerprint: "fp-2",
+                path: "/srv/borealis",
+              }),
+        ),
+      ).toBe(true),
+    );
+    // 写完重读这台设备的项目位置，新加的那一行由服务端那一份说话。
+    await waitFor(() =>
+      expect(
+        calls.filter((c) => c.path.includes("projects/machines?")).length,
+      ).toBeGreaterThan(1),
     );
   });
 

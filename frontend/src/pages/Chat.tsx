@@ -1299,12 +1299,8 @@ export default function Chat() {
           liveNewDraft.current = draft;
         }}
         onStarted={(session) => onDraftStarted(session, compose.agent)}
-        // 无处可跑里「添加路径」：打开这个项目的设置并聚焦「机器与路径」。
-        onOpenProjectPaths={(projectSyncId) =>
-          projectManagement
-            .handlers(projectSyncId)
-            ?.onOpenSettings?.(projectSyncId, "paths")
-        }
+        // 无处可跑里「添加路径」：打开这个项目的设置并直落到那台设备的路径框。
+        onOpenProjectPaths={projectManagement.openSettingsAtDevice}
         // 「设为项目默认设备」写的是项目：重取项目树，组头与项目设置跟着看得到。
         onProjectsChanged={reloadProjects}
         // 返回回到列表：挑 Agent 是一层弹层、不是一屏，退回到它等于把人又拦在弹层里。
