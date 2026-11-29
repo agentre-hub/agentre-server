@@ -20,10 +20,6 @@ import (
 // 在剩三分之一时续租；续租就是再申请一次。
 const LeaseTTL = 30 * time.Minute
 
-// reachDevices 是 LLMProviderReach.Mode 里「只有列出的设备」那个取值；其余（含缺席）一律按
-// 任何设备——与桌面端 llm_provider_entity.Reach 同一判据。
-const reachDevices = "devices"
-
 // LeaseInput 是一次租约申请。哪台设备只取自凭据（DeviceID），不取自请求体。
 type LeaseInput struct {
 	UserID      int64
@@ -100,7 +96,7 @@ func (s *leaseSvc) refuse(ctx context.Context, in LeaseInput, reason string, err
 // reachableFrom 判这台设备（指纹）连不连得到供应商：没有「谁能连到」或不是「只有列出的
 // 设备」时任何设备都行，否则要在列表里。
 func reachableFrom(reach *syncwire.LLMProviderReach, fingerprint string) bool {
-	if reach == nil || reach.Mode != reachDevices {
+	if reach == nil || reach.Mode != syncwire.ReachDevices {
 		return true
 	}
 	return slices.Contains(reach.Devices, fingerprint)
@@ -122,10 +118,10 @@ func ProviderLeaseRevocation(before, after *syncwire.LLMProviderPayload) (device
 	if after == nil || after.APIKey != before.APIKey || after.BaseURL != before.BaseURL {
 		return nil, true
 	}
-	if after.Reach == nil || after.Reach.Mode != reachDevices {
+	if after.Reach == nil || after.Reach.Mode != syncwire.ReachDevices {
 		return nil, false
 	}
-	if before.Reach == nil || before.Reach.Mode != reachDevices {
+	if before.Reach == nil || before.Reach.Mode != syncwire.ReachDevices {
 		return nil, true
 	}
 	for _, fp := range before.Reach.Devices {

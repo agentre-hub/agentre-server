@@ -10,13 +10,7 @@
   },
   "exec": {
     "modelAria": "Pick the model",
-    "modelFollow": "Model · Follow agent",
-    "followMember": "Follow the member",
-    "engineAria": "Choose the engine profile this task uses",
-    "enginePickerTitle": "Which engine profile",
-    "deviceAuto": "Pick automatically",
-    "deviceAria": "Choose the device this task runs on",
-    "devicePickerTitle": "Which device to run on"
+    "modelFollow": "Model · Follow agent"
   },
   "loadFailedWhat": "The board didn't load",
   "unsaved": {

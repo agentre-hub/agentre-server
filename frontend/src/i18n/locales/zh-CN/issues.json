@@ -10,13 +10,7 @@
   },
   "exec": {
     "modelAria": "选择模型",
-    "modelFollow": "模型 · 跟随 Agent",
-    "followMember": "跟随成员",
-    "engineAria": "选择这条任务用的引擎配置",
-    "enginePickerTitle": "用哪份引擎配置",
-    "deviceAuto": "自动选设备",
-    "deviceAria": "选择这条任务在哪台设备上跑",
-    "devicePickerTitle": "在哪台设备上跑"
+    "modelFollow": "模型 · 跟随 Agent"
   },
   "loadFailedWhat": "看板没取回来",
   "unsaved": {

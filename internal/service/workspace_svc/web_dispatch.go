@@ -140,7 +140,7 @@ func (a *dispatchAccount) engineInput(row *sync_entity.SyncObject) (dispatch.Eng
 		return engine, nil
 	}
 	engine.ProviderName = lp.Name
-	if lp.Reach == nil || lp.Reach.Mode != "devices" {
+	if lp.Reach == nil || lp.Reach.Mode != syncwire.ReachDevices {
 		return engine, nil
 	}
 	return engine, map[string]dispatch.ProviderReach{key: {Devices: slices.Clone(lp.Reach.Devices)}}
@@ -198,7 +198,7 @@ func (r *dispatchResolver) candidate(
 	} else {
 		d.Online = online
 	}
-	applyFacts(&d, facts)
+	d = dispatch.DeviceFromFacts(d, facts)
 	if projectSyncID != "" {
 		locations, err := r.locationsFor(dev)
 		if err != nil {
@@ -209,28 +209,6 @@ func (r *dispatchResolver) candidate(
 		}
 	}
 	return d, true, nil
-}
-
-// applyFacts 把设备上报的情况摊进判定用的 Device；没有上报时运行时一项也没有（判没装）。
-func applyFacts(d *dispatch.Device, r *syncwire.DeviceFactsReport) {
-	if r == nil {
-		return
-	}
-	d.Runtimes = make(map[string]dispatch.RuntimeFact, len(r.Runtimes))
-	for _, rt := range r.Runtimes {
-		d.Runtimes[rt.Runtime] = dispatch.RuntimeFact{
-			Found: rt.Found, Version: rt.Version, BelowMinimum: rt.BelowMinimum,
-			NativeLogin: dispatch.NativeLogin(rt.NativeLogin),
-		}
-	}
-	d.ACPResolvable = make(map[string]bool, len(r.ACPEngines))
-	for _, e := range r.ACPEngines {
-		d.ACPResolvable[e.EngineSyncID] = e.Resolvable
-	}
-	d.Credentials = make(map[string]bool, len(r.ServiceEngines))
-	for _, e := range r.ServiceEngines {
-		d.Credentials[e.EngineSyncID] = e.CredentialPresent
-	}
 }
 
 // loadFacts 读账号下各设备最后一份上报；解不开的那一份当作没上报（判没装），不让一台设备的
@@ -385,7 +363,7 @@ func (r *dispatchResolver) view(
 		plan.Devices = append(plan.Devices, DispatchDeviceView{
 			DeviceID: dev.ID, Fingerprint: d.Fingerprint, Name: dev.EffectiveName(), Kind: dev.Kind,
 			Eligible: d.Eligible, Chosen: res.Found && d.Fingerprint == res.Chosen,
-			Reason: reasonView(d.Reason),
+			Reason: d.Reason.View(),
 		})
 	}
 	if !res.Found {
@@ -412,67 +390,13 @@ func (r *dispatchResolver) view(
 	return plan, nil
 }
 
-func reasonView(r dispatch.Reason) DispatchReasonView {
-	v := DispatchReasonView{
-		Code: string(r.Code), Runtime: r.Runtime, Labels: r.Labels,
-		Project: r.Project, Provider: r.Provider, Engine: r.Engine,
-	}
-	if !r.LastSeen.IsZero() {
-		v.LastSeen = r.LastSeen.UnixMilli()
-	}
-	return v
-}
-
-// constraintOf 读成员的「在哪跑」约束，与桌面端 agent_entity.GetExecConstraint 同一口径：
-// 规范化后不合法（labels / devices 清单为空、模式不认识）读作任意设备。
+// constraintOf 读成员的「在哪跑」约束（dispatch.ConstraintFrom，与桌面端同一口径）；成员没有
+// 执行设置时是任意设备。
 func constraintOf(e *syncwire.AgentEnginePayload) dispatch.Constraint {
 	if e == nil {
 		return dispatch.Constraint{}
 	}
-	c, ok := normalizeExecConstraint(e.ExecConstraint)
-	if !ok {
-		return dispatch.Constraint{}
-	}
-	switch c.Mode {
-	case "labels":
-		return dispatch.Constraint{Kind: dispatch.ConstraintLabels, Labels: c.Labels}
-	case "devices":
-		return dispatch.Constraint{Kind: dispatch.ConstraintDevices, Devices: c.Devices}
-	default:
-		return dispatch.Constraint{}
-	}
-}
-
-// normalizeExecConstraint 是桌面端 agent_entity.normalizeExecConstraint 的同一套规范化：标签 /
-// 设备去空白、去重；labels 模式至少一个标签，devices 模式至少一台设备；任意设备丢掉残留的
-// 清单。第二个返回值为 false 即不合法。
-func normalizeExecConstraint(c syncwire.ExecConstraintPayload) (syncwire.ExecConstraintPayload, bool) {
-	switch c.Mode {
-	case "", "any":
-		return syncwire.ExecConstraintPayload{Mode: "any"}, true
-	case "labels":
-		labels := dedupeTrimmed(c.Labels)
-		return syncwire.ExecConstraintPayload{Mode: "labels", Labels: labels}, len(labels) > 0
-	case "devices":
-		devices := dedupeTrimmed(c.Devices)
-		return syncwire.ExecConstraintPayload{Mode: "devices", Devices: devices}, len(devices) > 0
-	default:
-		return syncwire.ExecConstraintPayload{}, false
-	}
-}
-
-func dedupeTrimmed(in []string) []string {
-	var out []string
-	seen := make(map[string]bool, len(in))
-	for _, v := range in {
-		v = strings.TrimSpace(v)
-		if v == "" || seen[v] {
-			continue
-		}
-		seen[v] = true
-		out = append(out, v)
-	}
-	return out
+	return dispatch.ConstraintFrom(e.ExecConstraint)
 }
 
 // EngineProfileDeviceView 是引擎配置编辑框「各设备上」的一行：派发判定加上那台设备上报的
@@ -505,7 +429,7 @@ func (s *workspaceSvc) EngineProfileAvailability(
 		dev := dc.resolver.deviceByFP[d.Fingerprint]
 		view := EngineProfileDeviceView{DispatchDeviceView: DispatchDeviceView{
 			DeviceID: dev.ID, Fingerprint: d.Fingerprint, Name: dev.EffectiveName(), Kind: dev.Kind,
-			Eligible: d.Eligible, Reason: reasonView(d.Reason),
+			Eligible: d.Eligible, Reason: d.Reason.View(),
 		}}
 		if report := dc.facts[dev.ID]; report != nil {
 			for _, rt := range report.Runtimes {

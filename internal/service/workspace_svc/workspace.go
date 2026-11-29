@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
+	"github.com/agentre-hub/agentre/pkg/syncwire/dispatch"
 	"github.com/cago-frame/cago/database/db"
 	"github.com/cago-frame/cago/pkg/i18n"
 	"github.com/cago-frame/cago/pkg/logger"
@@ -181,15 +182,8 @@ type DispatchEngineView struct {
 
 // DispatchReasonView 是共享派发函数对一台设备「为什么不能跑」的回答：稳定的原因码
 // （dispatch.ReasonCode）加与该码相关的参数，文案由各宿主自己写。LastSeen 是 Unix 毫秒。
-type DispatchReasonView struct {
-	Code     string
-	LastSeen int64
-	Runtime  string
-	Labels   []string
-	Project  string
-	Provider string
-	Engine   string
-}
+// 就是共享的 dispatch.ReasonView；HTTP 形状由控制器逐字段映射，不随它的 JSON 标签走。
+type DispatchReasonView = dispatch.ReasonView
 
 // DispatchDeviceView 是参与派发的一台设备（只有桌面端与 agentred）的判定结果。
 type DispatchDeviceView struct {
@@ -1389,7 +1383,7 @@ func normalizeConstraintField(ctx context.Context, engine map[string]any) error 
 	if json.Unmarshal(b, &c) != nil {
 		return i18n.NewError(ctx, code.InvalidParameter)
 	}
-	normalized, ok := normalizeExecConstraint(c)
+	normalized, ok := c.Normalize()
 	if !ok {
 		return i18n.NewError(ctx, code.InvalidParameter)
 	}
@@ -1518,7 +1512,7 @@ func mergeEngineFields(existing any, sub map[string]any) map[string]any {
 	}
 	maps.Copy(out, sub)
 	if _, ok := out["exec_constraint"]; !ok {
-		out["exec_constraint"] = map[string]any{"mode": "any"}
+		out["exec_constraint"] = map[string]any{"mode": syncwire.ExecConstraintAny}
 	}
 	return out
 }

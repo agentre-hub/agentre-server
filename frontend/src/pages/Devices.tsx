@@ -27,6 +27,7 @@ import type { LucideIcon } from "lucide-react";
 import {
   Button,
   DeviceListRow,
+  DeviceSortableList,
   DialogShell,
   DialogShellBody,
   DialogShellFooter,
@@ -38,6 +39,7 @@ import {
   DropdownMenuTrigger,
   Input,
   Skeleton,
+  SortableDevice,
   cn,
   moveDeviceOrder,
   type DeviceDetailPorts,
@@ -56,10 +58,6 @@ import {
 import type { StatusTone } from "@/components/console";
 import { AddDeviceGuide } from "@/components/AddDeviceGuide";
 import { DevicePortForward } from "@/components/devices/DevicePortForward";
-import {
-  DeviceSortableList,
-  SortableDevice,
-} from "@/components/devices/DeviceSortable";
 import {
   DeviceUpgradePanel,
   DeviceVersionBadge,

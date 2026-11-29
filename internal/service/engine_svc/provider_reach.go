@@ -12,9 +12,6 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 )
 
-// reachAny 是 LLMProviderReach.Mode 里「任何设备」那个取值。
-const reachAny = "any"
-
 // validateProviderReach 判控制台写来的「谁能连到」：模式只认 any / devices；devices 列表里
 // 每一项都得是本账号存活的桌面端或 agentred（与设备顺序同一集合，isDispatchDevice），不得重复。
 // 校验在写入事务之外——不合法就一个版本号都不取。nil = 这次不改，不校验。
@@ -23,9 +20,9 @@ func validateProviderReach(ctx context.Context, userID int64, reach *syncwire.LL
 		return nil
 	}
 	switch reach.Mode {
-	case reachAny:
+	case syncwire.ReachAny:
 		return nil
-	case reachDevices:
+	case syncwire.ReachDevices:
 	default:
 		return i18n.NewError(ctx, code.InvalidParameter)
 	}
@@ -45,7 +42,7 @@ func validateProviderReach(ctx context.Context, userID int64, reach *syncwire.LL
 
 // normalizedReach 是落库形态：any 不带设备列表（桌面端同样只在 devices 模式下读它）。
 func normalizedReach(r syncwire.LLMProviderReach) syncwire.LLMProviderReach {
-	if r.Mode != reachDevices {
+	if r.Mode != syncwire.ReachDevices {
 		return syncwire.LLMProviderReach{Mode: r.Mode}
 	}
 	return syncwire.LLMProviderReach{Mode: r.Mode, Devices: slices.Clone(r.Devices)}
