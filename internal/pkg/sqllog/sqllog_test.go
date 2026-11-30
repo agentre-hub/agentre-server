@@ -44,6 +44,15 @@ func (widget) TableName() string { return "widgets" }
 // 断言的就是线上那一套级别与慢查询判断。
 func newDB(t *testing.T, level gormlogger.LogLevel, prepareStmt bool) (context.Context, *gorm.DB, sqlmock.Sqlmock, *observer.ObservedLogs) {
 	t.Helper()
+	return newDBConfig(t, gormlogger.Config{
+		SlowThreshold:             200 * time.Millisecond,
+		IgnoreRecordNotFoundError: true,
+		LogLevel:                  level,
+	}, prepareStmt)
+}
+
+func newDBConfig(t *testing.T, logCfg gormlogger.Config, prepareStmt bool) (context.Context, *gorm.DB, sqlmock.Sqlmock, *observer.ObservedLogs) {
+	t.Helper()
 	sqlDB, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherRegexp))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = sqlDB.Close() })
@@ -51,11 +60,7 @@ func newDB(t *testing.T, level gormlogger.LogLevel, prepareStmt bool) (context.C
 		Conn:                      sqlDB,
 		SkipInitializeWithVersion: true,
 	}), &gorm.Config{
-		Logger: db.NewLogger(db.MySQL, gormlogger.Config{
-			SlowThreshold:             200 * time.Millisecond,
-			IgnoreRecordNotFoundError: true,
-			LogLevel:                  level,
-		}),
+		Logger:      db.NewLogger(db.MySQL, logCfg),
 		PrepareStmt: prepareStmt,
 	})
 	require.NoError(t, err)
@@ -145,9 +150,10 @@ func TestSession_GivenAFailedInsert_ThenTheSpanRecordsPlaceholdersNotThePayload(
 	assertNoMarker(t, logs)
 }
 
-// 别的表照旧：这套机制只挂在 sync 那两张表的会话上，普通语句的参数仍拼进日志。
-func TestPlainSession_GivenAnotherTablesFailure_ThenItsValuesAreStillLogged(t *testing.T) {
-	ctx, _, mock, logs := newDB(t, gormlogger.Warn, false)
+// 装上全局保护后，别的表的语句同样只有占位符，也不带同步字段。
+func TestInstalledSession_GivenAnotherTablesFailure_ThenItsValuesAreNotLogged(t *testing.T) {
+	ctx, gormDB, mock, logs := newDB(t, gormlogger.Warn, false)
+	require.NoError(t, sqllog.Install(gormDB))
 
 	mock.ExpectBegin()
 	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO `widgets`")).WillReturnError(errors.New("boom"))
@@ -155,14 +161,20 @@ func TestPlainSession_GivenAnotherTablesFailure_ThenItsValuesAreStillLogged(t *t
 
 	require.Error(t, db.Ctx(ctx).Create(&widget{Name: marker}).Error)
 
-	require.NotEmpty(t, logs.All())
-	assert.Contains(t, logs.All()[0].Message, marker, "别的表不脱敏：参数照旧在语句里")
+	assertNoLeak(t, logs, marker)
+	entry := logs.All()[0]
+	assert.Contains(t, entry.Message, "widgets")
+	assert.Contains(t, entry.Message, "?")
+	assert.NotContains(t, entry.ContextMap(), "userId", "账号字段只属于同步语句")
+	assert.NotContains(t, entry.ContextMap(), "syncId", "同步标识只属于同步语句")
+	assert.NotContains(t, entry.ContextMap(), "table")
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
-// 同一个事务里先用过脱敏会话，别的表的日志也不变：会话是复制出来的，不改调用方那一份。
-func TestSession_GivenTheSameTransaction_ThenOtherTablesKeepTheirValues(t *testing.T) {
+// 同一个事务里先用过同步会话，别的表也只剩占位符，且不会被加上同步字段。
+func TestInstalledSession_GivenTheSameTransaction_ThenOtherTablesLoseValuesButGainNoSyncFields(t *testing.T) {
 	ctx, gormDB, mock, logs := newDB(t, gormlogger.Warn, false)
+	require.NoError(t, sqllog.Install(gormDB))
 
 	mock.ExpectBegin()
 	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO `sync_objects`")).WillReturnResult(sqlmock.NewResult(1, 1))
@@ -180,7 +192,8 @@ func TestSession_GivenTheSameTransaction_ThenOtherTablesKeepTheirValues(t *testi
 	}))
 
 	require.Len(t, logs.All(), 1)
-	assert.Contains(t, logs.All()[0].Message, marker, "别的表照旧打出参数")
+	assertNoLeak(t, logs, marker)
+	assert.Contains(t, logs.All()[0].Message, "widgets")
 	assert.NotContains(t, logs.All()[0].ContextMap(), "userId", "账号字段只属于那条同步语句")
 	assert.NoError(t, mock.ExpectationsWereMet())
 }

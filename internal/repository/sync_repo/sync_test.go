@@ -1112,7 +1112,8 @@ func TestSaveObject_GivenInsertFails_ThenTheLogNamesTheRowWithoutThePayload(t *t
 
 	assertNoPayload(t, logs)
 	entry := rowLog(t, logs)
-	assert.Contains(t, entry.Message, conflict.Message, "失败原因还在")
+	assert.Contains(t, entry.Message, "Duplicate entry '<redacted>' for key 'sync_objects.uk_sync_objects_identity'", "键名还在，重复值已清掉")
+	assert.NotContains(t, entry.Message, "7-agent-1")
 	assertStatementLog(t, entry, "sync_objects")
 	assert.Equal(t, int64(7), entry.ContextMap()["userId"])
 	assert.Equal(t, "agent-1", entry.ContextMap()["syncId"])
@@ -1139,7 +1140,8 @@ func TestCreateBatch_GivenInsertFails_ThenTheLogNamesTheKindWithoutThePayload(t 
 
 	assertNoPayload(t, logs)
 	entry := rowLog(t, logs)
-	assert.Contains(t, entry.Message, conflict.Message, "失败原因还在")
+	assert.Contains(t, entry.Message, "Duplicate entry '<redacted>' for key 'sync_objects.uk_sync_objects_identity'", "键名还在，重复值已清掉")
+	assert.NotContains(t, entry.Message, "7-p1")
 	assertStatementLog(t, entry, "sync_objects")
 	assert.Equal(t, int64(7), entry.ContextMap()["userId"])
 	assert.Equal(t, sync_entity.KindProject, entry.ContextMap()["kind"])

@@ -137,6 +137,9 @@ func main() {
 		Registry(cago.FuncComponent(metric.Metrics)).
 		// 连接池由 cago 的 db 组件自己读 db.maxOpenConns 等四项并写进 database/sql。
 		Registry(component.Database()).
+		// SQL 保护必须紧跟数据库打开：迁移是第一条语句，晚一步就会先把带值的语句打出去。
+		// 默认库与 dbs 里的每个库都装上，装不上就启动失败。
+		Registry(cago.FuncComponent(bootstrap.InstallSQLLogging)).
 		Registry(component.Redis()).
 		Registry(cago.FuncComponent(func(_ context.Context, _ *configs.Config) error {
 			bootstrap.RegisterDefaults(serverCfg)

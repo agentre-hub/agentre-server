@@ -186,16 +186,18 @@ err := db.Ctx(ctx).Transaction(func(tx *gorm.DB) error {
 
 A repository that reaches for `db.Default()` silently escapes the transaction.
 
-**Statements that carry a payload take their session from `internal/pkg/sqllog`.** The
-sync tables store content that must not be logged (`sync_objects.payload`: encrypted keys,
-prompts, environment variables; `sync_avatars.content`: avatar bytes), while gorm's logger
-and its OpenTelemetry plugin print the statement with every value on failure, above the
-slow threshold, or at `Info` in debug mode. `sqllog.Session(ctx, sqllog.Row{…})` returns a
-session whose dialector explains the statement with placeholders only and whose context
-carries `table`, `userId` and `syncId`/`kind`/`rowId`/`contentHash`, so the log still answers *which row*
-and *which statement* without the values. Statements, results, error values and locking are
-untouched — only the printed text changes. Other tables keep logging values; see
-[observability.md](observability.md#sql-statements-that-carry-a-payload).
+**SQL statements are logged with placeholders only, for every table.** gorm's logger and
+its OpenTelemetry plugin print the statement with every value on failure, above the slow
+threshold, or at `Info` in debug mode. `internal/pkg/sqllog` wraps the dialector's
+`Explain` for the default database and every `dbs` entry at startup, right after cago opens
+the database and before the migrations, so no per-repository work is needed. Statements,
+results, error values and locking are untouched — only the printed text changes; MySQL
+error text in the log is cleaned by error number, while the caller's error value stays the
+driver's. `sqllog.Session(ctx, sqllog.Row{…})` remains the entry point for
+`sync_objects` / `sync_avatars`: it adds `table`, `userId` and
+`syncId`/`kind`/`rowId`/`contentHash` to the log context, so the line still answers *which
+row* and *which statement* without the values. See
+[observability.md](observability.md#sql-statements).
 
 ### Column collations are part of the contract
 

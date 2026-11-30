@@ -42,3 +42,38 @@ func TestProviderKeyCheckRunsAfterMigrationsAndBeforeServing(t *testing.T) {
 		}
 	}
 }
+
+// SQL 日志保护必须在数据库打开之后、任何语句（包括迁移）之前装上：晚一步就可能先把
+// 带值的语句打出去；漏装则整套保护形同不存在，而各层单测都只看自己的会话，发现不了。
+func TestSQLLoggingIsInstalledAfterDatabaseAndBeforeAnyQuery(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(moduleRoot(t), "cmd", "server", "main.go"), nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := map[string]token.Pos{}
+	ast.Inspect(file, func(n ast.Node) bool {
+		if sel, ok := n.(*ast.SelectorExpr); ok {
+			if pkg, ok := sel.X.(*ast.Ident); ok {
+				at[pkg.Name+"."+sel.Sel.Name] = sel.Pos()
+			}
+		}
+		return true
+	})
+	order := []string{
+		"component.Database",          // cago 打开默认库与 dbs
+		"bootstrap.InstallSQLLogging", // 先装保护
+		"bootstrap.RegisterDefaults",  // 之后才允许装配会碰库的组件
+		"migrations.RunMigrations",
+		"engine_svc.EnsureProviderKeys",
+		"task.Task",
+		"mux.HTTP",
+	}
+	for i, name := range order {
+		if at[name] == token.NoPos {
+			t.Fatalf("cmd/server/main.go 没有用到 %s", name)
+		}
+		if i > 0 && at[name] <= at[order[i-1]] {
+			t.Errorf("%s 必须排在 %s 之后", name, order[i-1])
+		}
+	}
+}

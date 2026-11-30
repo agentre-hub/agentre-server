@@ -56,44 +56,83 @@ underlying request or secret. Raw protocol diagnostic frames may be emitted at `
 only when that diagnostic visibility is an explicit feature contract and the frame does
 not cross the server-sensitive-field boundary.
 
-### SQL statements that carry a payload
+### SQL statements
 
-`sync_objects.payload` holds encrypted provider keys, prompts and environment variables;
-`sync_avatars.content` holds avatar bytes. Neither may reach a log line or a span. Both
-places that would print them read their text from the same function: cago's gorm logger
-fills the statement with values on error, above the 200 ms slow threshold, and for every
-statement at `Info` in debug mode, and the gorm OpenTelemetry plugin records the same
-filled-in text as `db.query.text`. `Dialector.Explain` produces it for both.
+**No bound SQL value reaches a log line from gorm or a span's statement text.** (A value
+concatenated into the SQL string itself is not a bound value; never build SQL that way.)
+Without this layer, cago's gorm logger fills the statement with values on failure, above
+the 200 ms slow threshold, and for every statement at `Info` in debug mode; the gorm
+OpenTelemetry plugin records the same filled-in text as `db.query.text`. Both take it from
+`Dialector.Explain`.
 
-`internal/pkg/sqllog` therefore hands `internal/repository/sync_repo` a gorm session whose
-dialector returns the statement unchanged — placeholders only, values never interpolated —
-and whose context logger carries `table` plus `userId` and `syncId`/`kind`/`rowId`/
-`contentHash`. What stays in the log for a failed or slow statement: the error, the caller,
-the elapsed time, the table and the statement with `?` in place of every value; for a row
-write also the account and the object. The span keeps the same statement and the table
-(`db.collection.name`); the account and object are not span attributes, because they are
-added through the log context, not through the plugin's attribute list. These spans also
-lose `server.address`: the plugin reads it only from a plain `*mysql.Dialector`, and there
-is a single database. Every other table still logs its statement with values, exactly as
-before.
+`cmd/server/main.go` therefore installs `internal/pkg/sqllog` immediately after cago opens
+the database and before any other component, so it is in place before the migrations run.
+The install replaces the dialector's `Explain` with the statement unchanged — placeholders
+only, values never interpolated — and the logger's `ParamsFilter` with the same no-op.
+It covers the default database and every database configured under cago's `dbs`; if one
+cannot be wrapped (only the MySQL dialector is accepted), startup fails instead of running
+unprotected. Installing twice is harmless. `sqllog.Session` reuses the installed layer and
+panics if it cannot be installed: returning a session that only carries an error would
+still let gorm log the statement with its values.
+
+The logger repeats cago's `Trace` instead of calling it, because gorm finds the caller by
+stack depth and an extra frame would make every line point at this package.
+`install_test.go` compares the output with cago's, so a cago upgrade that changes it fails.
+
+Everything derived from that database is covered: `db.Ctx`, transactions and nested
+transactions (savepoints still work), prepared statements, `Debug()`/debug mode, and
+statements with or without tracing. What stays in a log line for a failed or slow
+statement: the real caller file and line, the elapsed time, the error, the table, and the
+statement with `?` in place of every value. `sync_repo` additionally uses
+`sqllog.Session` to put `table`, `userId` and `syncId`/`kind`/`rowId`/`contentHash` into
+the log context; those fields belong only to its two tables.
+
+Error text can carry values too. MySQL 1062 quotes the duplicate key value and 1366 quotes
+the start of the offending content (both seen on MySQL 8.4.13 and 9.7.4; 1406 and 3140 name
+only the column, row or position). When a column cannot be read, `database/sql` quotes the
+value it read. The installed logger therefore rebuilds the error text before it writes the
+log line or its `error` field, including when the error is wrapped:
+
+- Each known MySQL error number accepts exactly one complete message shape: 1062 keeps the
+  key name, 1366 and 1406 keep the column and row, 3140 keeps the column and position. A
+  message that does not match completely, or any other MySQL error number, keeps only its
+  number and SQLSTATE.
+- A `database/sql` scan error keeps the column index and name. gorm's "failed to set value"
+  error drops the value and everything after it.
+- Any other error (timeouts, connection and context errors, gorm's own errors) keeps its
+  text. A new library error that quotes data would need a rule in `sanitizeError`.
+- The error value returned to the caller is untouched: `errors.Is`, `errors.As` and
+  `*mysql.MySQLError.Number` see exactly what the driver returned.
 
 Rules that keep it true:
 
-- Statements against those two tables go through `sync_repo`'s session helpers
-  (`objectSession`, `batchObjectSession`, `objectRowSession`, `avatarSession`) and never
-  through a bare `db.Ctx(ctx)`. `internal/repository/sync_repo/guard_test.go` fails on a
-  violation, including SQL written by hand in another package. It cannot see a table name
-  built at run time, or a row passed to another function that writes it.
-- A new table holding content that must not be logged gets the same treatment at **its**
-  session entry point (`sqllog.Session`). Do not copy a value into a field "for debugging".
-- `zap.Error(err)` stays allowed here. MySQL's text for invalid JSON or data that is too
-  long names only the column and position, and for a duplicate key it gives the key values
-  (`user_id`/`sync_id`, or `scope_sync_id` / fingerprint / kind). The exception is error
-  1366 (`Incorrect string value`), which quotes a few bytes starting at the invalid one
-  (checked on MySQL 8.4.13 and 9.7.4). The JSON `payload` column did not raise it on
-  insert; `sync_avatars.content` does, so `sync_svc.PutAvatar` rejects invalid UTF-8
-  before the write. Error values are passed through untouched, so `errors.Is` and
-  `*mysql.MySQLError` checks keep working.
+- Statements still read the database through `db.Ctx(ctx)` (or a transaction in the
+  context). A hand-written statement that bypasses gorm — `sync_repo`'s
+  `ReplacePayload` uses `Statement.ConnPool` — also bypasses both logging and tracing,
+  so it cannot leak into either.
+- The sync tables keep their extra guard: statements against `sync_objects` /
+  `sync_avatars` must go through `sync_repo`'s session helpers (`objectSession`,
+  `batchObjectSession`, `objectRowSession`, `avatarSession`) and never through a bare
+  `db.Ctx(ctx)`. `internal/repository/sync_repo/guard_test.go` fails on a violation,
+  including SQL written by hand in another package. It cannot see a table name built at
+  run time, or a row passed to another function that writes it.
+- A new table needs no per-table work: the startup install already covers it. Do not copy
+  a value into a field "for debugging"; the sync fields above are identifiers, not content.
+
+**What is still not covered.**
+
+- **Trace error text.** The OpenTelemetry plugin records `tx.Error` itself as the span's
+  exception event and status message, so a span can still contain the value a MySQL or scan
+  error quotes, although its statement text cannot. This only matters when tracing is turned
+  on (the shipped configs use `trace.type: empty`). Treat the trace backend as holding
+  personal data before enabling it.
+- **Application logs.** Code that logs `zap.Error(err)` itself after a repository call gets
+  the untouched driver error and can print its text. When that error may concern personal
+  data or credentials, do not log its text.
+
+The span also loses `server.address`: the plugin reads it only from a plain
+`*mysql.Dialector`, and every database now uses the wrapper. That is acceptable for a
+single-database deployment.
 
 ## Metrics
 
