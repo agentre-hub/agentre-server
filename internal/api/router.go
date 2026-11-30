@@ -467,11 +467,21 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		syncCtr.Pull,
 		syncCtr.GetAvatar,
 		engineCtr.Snapshot,
-		// 供应商租约（规格 2026-11-25「凭据 › agentred：按需租用」）：key 明文的出口，只给
-		// agentred。cli 设备与个人 token 在这一组上 403，浏览器会话进不来（只认 Bearer）；
-		// 桌面端与 web 设备由租约服务按库内设备类型拒。
-		engineCtr.Lease,
 	)
+	// 供应商租约（规格 2026-11-25「凭据 › agentred：按需租用」）：key 明文的出口，只给
+	// agentred。cli 设备与个人 token 在这一组上 403，浏览器会话进不来（只认 Bearer）；
+	// 桌面端与 web 设备由租约服务按库内设备类型拒。
+	//
+	// 这条端点单独一组，因为它的全部应答都必须带 Cache-Control: no-store，包括鉴权失败；
+	// 同组的拉取、头像与快照不需要，不能把 no-store 装到整组上。顺序是 no-store → 鉴权 →
+	// cli/个人 token 规则 → 按设备限流 → 绑定与处理器：前一步拒绝的请求不会读正文，也不会
+	// 消耗这台设备的租约配额。
+	g.Group("/",
+		middleware.NoStore(),
+		middleware.AccountBearerAuth(accountBearer),
+		middleware.DenyCLIAndTokens(),
+		middleware.EngineLeasePerDeviceLimit(r.Cfg.RateLimit.EngineLeasePerDevicePerMin),
+	).Bind(engineCtr.Lease)
 	// 同步数据的写入（推送、本机路径上报、头像上传）只接受桌面端，其它设备 403；闸门在
 	// 绑定层之前，被拒的请求不读请求体（规格 2026-11-30「权限」）。拉取与头像读取不变。
 	syncGroup.Group("/", middleware.RequireDesktop()).Bind(

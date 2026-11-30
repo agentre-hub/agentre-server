@@ -88,7 +88,10 @@ func newEngineServer(t *testing.T, stub *stubEngineSvc) *httptest.Server {
 	t.Cleanup(func() { device_svc.SetDefault(nil) })
 	tm := muxtest.NewTestMux()
 	require.NoError(t, (&api.RouterDeps{
-		Bearer: bearertest.Resolver{}, Cfg: &bootstrap.ServerConfig{RateLimit: bootstrap.RLConfig{AuthorizePerIPPerMin: 100}}}).Router(context.Background(), tm.Router))
+		Bearer: bearertest.Resolver{}, Cfg: &bootstrap.ServerConfig{RateLimit: bootstrap.RLConfig{
+			AuthorizePerIPPerMin:       100,
+			EngineLeasePerDevicePerMin: 100,
+		}}}).Router(context.Background(), tm.Router))
 	server := httptest.NewServer(tm.IRouter.(*gin.Engine))
 	t.Cleanup(server.Close)
 	return server

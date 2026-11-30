@@ -192,6 +192,11 @@ type RLConfig struct {
 	// 按 IP 挡不住同账号从多个出口打；这道必须排在 DeviceJWT 之后，用的是它放进
 	// 上下文的账号。
 	CredentialsIntrospectPerAccountPerMin int64 `yaml:"credentials_introspect_per_account_per_min"`
+	// EngineLeasePerDevicePerMin：/v1/engine/leases 按**已认证的设备**限流，换令牌不重置，
+	// 同账号的几台设备各算各的。agentred 按供应商缓存租约，用同一供应商的会话共用一份，
+	// 所以用量只跟供应商个数走：一份 30 分钟、剩三分之一才续；重连后全部丢掉、按需重租，
+	// 60/分钟够一分钟内重租 60 个供应商，也把偷来的令牌压在平均每秒一次以内。
+	EngineLeasePerDevicePerMin int64 `yaml:"engine_lease_per_device_per_min"`
 }
 
 // LoadServerConfig 从 cfg 取 server.* + env 覆盖，返回最终配置。
@@ -252,6 +257,9 @@ func LoadServerConfig(ctx context.Context, cfg *configs.Config) *ServerConfig {
 	}
 	if out.RateLimit.CredentialsIntrospectPerAccountPerMin == 0 {
 		out.RateLimit.CredentialsIntrospectPerAccountPerMin = 300
+	}
+	if out.RateLimit.EngineLeasePerDevicePerMin == 0 {
+		out.RateLimit.EngineLeasePerDevicePerMin = 60
 	}
 	if out.AccountGate.CacheTTL <= 0 {
 		out.AccountGate.CacheTTL = user_svc.DefaultGateCacheTTL

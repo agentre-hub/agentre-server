@@ -68,6 +68,11 @@ server:
     # 核验一枚别人出示的凭据（/v1/credentials/introspect）：调用方已经出示了自己的
     # 设备 access token，按账号限流才挡得住同账号换出口接着刷。
     credentials_introspect_per_account_per_min: 300
+    # 供应商租约（/v1/engine/leases）按**已认证的设备**限流，键就是设备 id：换供应商、
+    # 用途或 access token 都不重置，同一账号的多台设备各有一份。agentred 按供应商缓存
+    # 租约，用同一供应商的会话共用一份；重连后全部丢掉、按需重租。60/分钟够一分钟内重租
+    # 60 个供应商，也把偷来的令牌压在平均每秒一次以内。
+    engine_lease_per_device_per_min: 60
   # 可信代理：只有这些地址转发来的 X-Forwarded-For 才算来源 IP，取 IP 或 CIDR。
   # **空 = 谁都不信**，来源 IP 一律取实际连上来的那一端。所有按 IP 的限流（设备流
   # authorize、GitHub OAuth 两端、通行密钥登录）和 /account 展示的登录 IP 都按这个

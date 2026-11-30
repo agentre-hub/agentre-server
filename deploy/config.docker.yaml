@@ -73,6 +73,9 @@ server:
     # 核验一枚别人出示的凭据（/v1/credentials/introspect）：调用方已经出示了自己的
     # 设备 access token，按账号限流才挡得住同账号换出口接着刷。
     credentials_introspect_per_account_per_min: 300
+    # 供应商租约（/v1/engine/leases）按已认证的设备限流。agentred 按供应商缓存租约（一份
+    # 30 分钟），60/分钟够一分钟内重租 60 个供应商，也挡得住用一枚令牌反复要 key。
+    engine_lease_per_device_per_min: 60
   # 判定结论按 user_id 缓存的时长，即「改库封禁后多久在所有入口失效」的上界。
   account_gate:
     cache_ttl: 60s

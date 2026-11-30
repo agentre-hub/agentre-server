@@ -242,7 +242,8 @@ func TestLoadServerConfig_WebAuthnIsConfigurable(t *testing.T) {
 			"    max_per_account: 3\n"+
 			"  rate_limit:\n    passkey_register_begin_per_ip_per_min: 7\n"+
 			"    passkey_register_begin_per_account_per_min: 5\n"+
-			"    credentials_introspect_per_account_per_min: 9\n"), 0o600))
+			"    credentials_introspect_per_account_per_min: 9\n"+
+			"    engine_lease_per_device_per_min: 11\n"), 0o600))
 	cfg, err := configs.NewConfig("agentre-server", configs.WithConfigFile(path))
 	assert.NoError(t, err)
 
@@ -255,6 +256,7 @@ func TestLoadServerConfig_WebAuthnIsConfigurable(t *testing.T) {
 	assert.Equal(t, int64(7), got.RateLimit.PasskeyRegisterBeginPerIPPerMin)
 	assert.Equal(t, int64(5), got.RateLimit.PasskeyRegisterBeginPerAccountPerMin)
 	assert.Equal(t, int64(9), got.RateLimit.CredentialsIntrospectPerAccountPerMin)
+	assert.Equal(t, int64(11), got.RateLimit.EngineLeasePerDevicePerMin)
 }
 
 // /v1/credentials/introspect 按调用方账号限速的缺省值（规格 2026-09-11，决策 17）：
@@ -269,6 +271,18 @@ func TestLoadServerConfig_CredentialsIntrospectPerAccountPerMinDefaultsToThreeHu
 	got := LoadServerConfig(context.Background(), cfg)
 
 	assert.Equal(t, int64(300), got.RateLimit.CredentialsIntrospectPerAccountPerMin)
+}
+
+// 租约按设备限流的缺省值（取值理由见 RLConfig.EngineLeasePerDevicePerMin）。
+func TestLoadServerConfig_EngineLeasePerDevicePerMinDefaultsToSixty(t *testing.T) {
+	cfg, err := configs.NewConfig("agentre-server", configs.WithSource(memory.NewSource(map[string]interface{}{
+		"server": map[string]interface{}{},
+	})))
+	assert.NoError(t, err)
+
+	got := LoadServerConfig(context.Background(), cfg)
+
+	assert.Equal(t, int64(60), got.RateLimit.EngineLeasePerDevicePerMin)
 }
 
 // release.cache_ttl 缺省时必须落到 release_svc.DefaultCacheTTL,而不是 0——0 会让

@@ -125,3 +125,23 @@ func PasskeyLoginBeginPerIPLimit(quota int64) gin.HandlerFunc {
 func CredentialsIntrospectPerAccountLimit(quota int64) gin.HandlerFunc {
 	return perKeyLimit("rl:credentials_introspect", quota, byAccount)
 }
+
+// EngineLeasePerDeviceLimit：/v1/engine/leases 按**已认证的设备**限流。
+//
+// 按 IP 会让同一出口后面的几台设备共用一份，按账号会让同账号的几台设备共用一份：一台
+// 被刷，其余的都拿不到租约。所以键只取鉴权放进上下文的设备 id：换供应商、用途或
+// access token 都不重开一桶。
+// 必须排在鉴权与 DenyCLIAndTokens 之后：前者给出设备 id，后者拒绝的请求根本不算数。
+func EngineLeasePerDeviceLimit(quota int64) gin.HandlerFunc {
+	return perKeyLimit("rl:engine_lease_device", quota, byDevice)
+}
+
+// byDevice 按已认证的设备归集；没有设备（理论上不会走到这里）就不限流，交给后面的
+// handler 按既有规则拒绝。
+func byDevice(c *gin.Context) (string, bool) {
+	deviceID := ginctx.DeviceID(c)
+	if deviceID == 0 {
+		return "", false
+	}
+	return strconv.FormatInt(deviceID, 10), true
+}
