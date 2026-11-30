@@ -87,11 +87,14 @@ func NewSyncObject() SyncObjectRepo       { return &objectRepo{} }
 type objectRepo struct{}
 
 func (r *objectRepo) Find(ctx context.Context, userID int64, syncID string) (*sync_entity.SyncObject, error) {
-	return dbutil.FindOne[sync_entity.SyncObject](db.Ctx(ctx).Where("user_id=? AND sync_id=?", userID, syncID))
+	return dbutil.FindOne[sync_entity.SyncObject](
+		objectSession(ctx, userID, syncID, "").Where("user_id=? AND sync_id=?", userID, syncID))
 }
 
 func (r *objectRepo) FindForUpdate(ctx context.Context, userID int64, syncID string) (*sync_entity.SyncObject, error) {
-	return dbutil.FindOne[sync_entity.SyncObject](db.Ctx(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).Where("user_id=? AND sync_id=?", userID, syncID))
+	return dbutil.FindOne[sync_entity.SyncObject](
+		objectSession(ctx, userID, syncID, "").
+			Clauses(clause.Locking{Strength: "UPDATE"}).Where("user_id=? AND sync_id=?", userID, syncID))
 }
 
 // FindLocationByNaturalKey 只看存活的那一行：墓碑不占（账号, 项目, 指纹），
@@ -99,7 +102,7 @@ func (r *objectRepo) FindForUpdate(ctx context.Context, userID int64, syncID str
 func (r *objectRepo) FindLocationByNaturalKey(
 	ctx context.Context, userID int64, projectSyncID, fingerprint string,
 ) (*sync_entity.SyncObject, error) {
-	return dbutil.FindOne[sync_entity.SyncObject](db.Ctx(ctx).Where(
+	return dbutil.FindOne[sync_entity.SyncObject](objectSession(ctx, userID, "", sync_entity.KindProjectLocation).Where(
 		"user_id=? AND kind=? AND scope_sync_id=? AND agentred_fingerprint=? AND deleted_at=0",
 		userID, sync_entity.KindProjectLocation, projectSyncID, fingerprint,
 	))
@@ -133,7 +136,7 @@ func (r *objectRepo) FindLocationByNaturalKey(
 // 给设备一句 Accepted 加一个库里根本不存在的版本号，这次上行就此消失，两端都以为写
 // 成功了。上抛最坏只是整批失败，客户端重推时会取到一个更大的版本号、走回 UPDATE。
 func (r *objectRepo) Save(ctx context.Context, obj *sync_entity.SyncObject) error {
-	updated := db.Ctx(ctx).Model(&sync_entity.SyncObject{}).
+	updated := objectSession(ctx, obj.UserID, obj.SyncID, obj.Kind).Model(&sync_entity.SyncObject{}).
 		Where("user_id=? AND sync_id=? AND version<?", obj.UserID, obj.SyncID, obj.Version).
 		Updates(map[string]interface{}{
 			"kind":                 obj.Kind,
@@ -153,7 +156,7 @@ func (r *objectRepo) Save(ctx context.Context, obj *sync_entity.SyncObject) erro
 		return nil
 	}
 
-	return db.Ctx(ctx).Create(obj).Error
+	return objectSession(ctx, obj.UserID, obj.SyncID, obj.Kind).Create(obj).Error
 }
 
 // FindMany 按块发 `sync_id IN`。sync_id 是 utf8mb4_0900_bin，库里的相等就是 Go 里的
@@ -162,7 +165,7 @@ func (r *objectRepo) FindMany(ctx context.Context, userID int64, syncIDs []strin
 	out := make(map[string]*sync_entity.SyncObject, len(syncIDs))
 	for start := 0; start < len(syncIDs); start += syncObjectBatchSize {
 		var rows []*sync_entity.SyncObject
-		if err := db.Ctx(ctx).Where("user_id=? AND sync_id IN ?", userID,
+		if err := objectSession(ctx, userID, "", "").Where("user_id=? AND sync_id IN ?", userID,
 			syncIDs[start:min(start+syncObjectBatchSize, len(syncIDs))]).Find(&rows).Error; err != nil {
 			return nil, err
 		}
@@ -188,7 +191,7 @@ func (r *objectRepo) FindLiveByNaturalKeys(
 			tuples = append(tuples, []interface{}{k.ScopeSyncID, k.AgentredFingerprint, k.Kind})
 		}
 		var rows []*sync_entity.SyncObject
-		if err := db.Ctx(ctx).Where(
+		if err := objectSession(ctx, userID, "", "").Where(
 			"user_id=? AND (scope_sync_id, agentred_fingerprint, live_natural_key) IN ?", userID, tuples,
 		).Find(&rows).Error; err != nil {
 			return nil, err
@@ -205,7 +208,7 @@ func (r *objectRepo) FindLiveByNaturalKeys(
 func (r *objectRepo) CreateBatch(ctx context.Context, objs []*sync_entity.SyncObject) error {
 	for start := 0; start < len(objs); start += syncObjectBatchSize {
 		chunk := objs[start:min(start+syncObjectBatchSize, len(objs))]
-		if err := db.Ctx(ctx).Create(&chunk).Error; err != nil {
+		if err := batchObjectSession(ctx, chunk).Create(&chunk).Error; err != nil {
 			return err
 		}
 	}
@@ -213,7 +216,7 @@ func (r *objectRepo) CreateBatch(ctx context.Context, objs []*sync_entity.SyncOb
 }
 
 func (r *objectRepo) Tombstone(ctx context.Context, id, version, nowMs int64) (int64, error) {
-	res := db.Ctx(ctx).Model(&sync_entity.SyncObject{}).
+	res := objectRowSession(ctx, id).Model(&sync_entity.SyncObject{}).
 		Where("id=? AND deleted_at=0", id).
 		Updates(map[string]interface{}{"deleted_at": nowMs, "version": version, "updatetime": nowMs})
 	return res.RowsAffected, res.Error
@@ -221,7 +224,7 @@ func (r *objectRepo) Tombstone(ctx context.Context, id, version, nowMs int64) (i
 
 func (r *objectRepo) ListSince(ctx context.Context, userID, cursor int64, limit int) ([]*sync_entity.SyncObject, error) {
 	var out []*sync_entity.SyncObject
-	if err := db.Ctx(ctx).Where("user_id=? AND version>?", userID, cursor).
+	if err := objectSession(ctx, userID, "", "").Where("user_id=? AND version>?", userID, cursor).
 		Order("version ASC").Limit(limit).Find(&out).Error; err != nil {
 		return nil, err
 	}
@@ -240,7 +243,7 @@ func (r *objectRepo) DeleteTombstonesBefore(ctx context.Context, cutoff int64) (
 
 func (r *objectRepo) ListByKinds(ctx context.Context, userID int64, kinds []string) ([]*sync_entity.SyncObject, error) {
 	var out []*sync_entity.SyncObject
-	if err := db.Ctx(ctx).Where("user_id=? AND kind IN ? AND deleted_at=0", userID, kinds).
+	if err := objectSession(ctx, userID, "", "").Where("user_id=? AND kind IN ? AND deleted_at=0", userID, kinds).
 		Find(&out).Error; err != nil {
 		return nil, err
 	}
@@ -251,7 +254,7 @@ func (r *objectRepo) ListLiveByFingerprint(
 	ctx context.Context, userID int64, fingerprint string, kinds []string,
 ) ([]*sync_entity.SyncObject, error) {
 	var out []*sync_entity.SyncObject
-	if err := db.Ctx(ctx).Where(
+	if err := objectSession(ctx, userID, "", "").Where(
 		"user_id=? AND kind IN ? AND agentred_fingerprint=? AND deleted_at=0",
 		userID, kinds, fingerprint,
 	).Order("id ASC").Find(&out).Error; err != nil {
@@ -264,7 +267,7 @@ func (r *objectRepo) ListAllByKindAfter(
 	ctx context.Context, kind string, afterID int64, limit int,
 ) ([]*sync_entity.SyncObject, error) {
 	var out []*sync_entity.SyncObject
-	if err := db.Ctx(ctx).Where("kind=? AND id>?", kind, afterID).
+	if err := objectSession(ctx, 0, "", kind).Where("kind=? AND id>?", kind, afterID).
 		Order("id ASC").Limit(limit).Find(&out).Error; err != nil {
 		return nil, err
 	}

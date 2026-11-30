@@ -56,6 +56,45 @@ underlying request or secret. Raw protocol diagnostic frames may be emitted at `
 only when that diagnostic visibility is an explicit feature contract and the frame does
 not cross the server-sensitive-field boundary.
 
+### SQL statements that carry a payload
+
+`sync_objects.payload` holds encrypted provider keys, prompts and environment variables;
+`sync_avatars.content` holds avatar bytes. Neither may reach a log line or a span. Both
+places that would print them read their text from the same function: cago's gorm logger
+fills the statement with values on error, above the 200 ms slow threshold, and for every
+statement at `Info` in debug mode, and the gorm OpenTelemetry plugin records the same
+filled-in text as `db.query.text`. `Dialector.Explain` produces it for both.
+
+`internal/pkg/sqllog` therefore hands `internal/repository/sync_repo` a gorm session whose
+dialector returns the statement unchanged — placeholders only, values never interpolated —
+and whose context logger carries `table` plus `userId` and `syncId`/`kind`/`rowId`/
+`contentHash`. What stays in the log for a failed or slow statement: the error, the caller,
+the elapsed time, the table and the statement with `?` in place of every value; for a row
+write also the account and the object. The span keeps the same statement and the table
+(`db.collection.name`); the account and object are not span attributes, because they are
+added through the log context, not through the plugin's attribute list. These spans also
+lose `server.address`: the plugin reads it only from a plain `*mysql.Dialector`, and there
+is a single database. Every other table still logs its statement with values, exactly as
+before.
+
+Rules that keep it true:
+
+- Statements against those two tables go through `sync_repo`'s session helpers
+  (`objectSession`, `batchObjectSession`, `objectRowSession`, `avatarSession`) and never
+  through a bare `db.Ctx(ctx)`. `internal/repository/sync_repo/guard_test.go` fails on a
+  violation, including SQL written by hand in another package. It cannot see a table name
+  built at run time, or a row passed to another function that writes it.
+- A new table holding content that must not be logged gets the same treatment at **its**
+  session entry point (`sqllog.Session`). Do not copy a value into a field "for debugging".
+- `zap.Error(err)` stays allowed here. MySQL's text for invalid JSON or data that is too
+  long names only the column and position, and for a duplicate key it gives the key values
+  (`user_id`/`sync_id`, or `scope_sync_id` / fingerprint / kind). The exception is error
+  1366 (`Incorrect string value`), which quotes a few bytes starting at the invalid one
+  (checked on MySQL 8.4.13 and 9.7.4). The JSON `payload` column did not raise it on
+  insert; `sync_avatars.content` does, so `sync_svc.PutAvatar` rejects invalid UTF-8
+  before the write. Error values are passed through untouched, so `errors.Is` and
+  `*mysql.MySQLError` checks keep working.
+
 ## Metrics
 
 `metric.Metrics` is registered in `cmd/server/main.go`. It installs a gin middleware and

@@ -20,7 +20,7 @@ model/entity/*_entity/   rich entities: Check(ctx), IsActive(), state transition
 
 Dependencies flow **downward only**. Two consequences that get violated first:
 
-- `internal/pkg/*` is a cross-cutting layer (credstore, session, usercode, wireversion, code).
+- `internal/pkg/*` is a cross-cutting layer (credstore, session, usercode, wireversion, code, sqllog).
   It may be imported by anything above it and must **never import service or repository**.
   If a `pkg` package needs business data, the dependency is backwards — pass the data in.
 - Service depends on the repository **interface**, never the struct. That is what makes
@@ -140,6 +140,9 @@ the shared code. Two consequences:
   broadcast only after the commit, one broadcast per batch with the highest version,
   `AfterCommit` callbacks only after a successful commit, rollback on any error. Moved
   code moves its comments; see the file for the reasoning.
+- **It never sees a payload in its logs.** It writes through `sync_repo`, whose session
+  strips values from the statement gorm prints (see
+  [Database access](#database-access)); no path here logs a payload directly.
 
 **Cross-service calls go through interfaces.** `engine_svc`, `workspace_svc` and
 `sync_svc` never call each other's package-level functions; a service that needs another
@@ -182,6 +185,17 @@ err := db.Ctx(ctx).Transaction(func(tx *gorm.DB) error {
 ```
 
 A repository that reaches for `db.Default()` silently escapes the transaction.
+
+**Statements that carry a payload take their session from `internal/pkg/sqllog`.** The
+sync tables store content that must not be logged (`sync_objects.payload`: encrypted keys,
+prompts, environment variables; `sync_avatars.content`: avatar bytes), while gorm's logger
+and its OpenTelemetry plugin print the statement with every value on failure, above the
+slow threshold, or at `Info` in debug mode. `sqllog.Session(ctx, sqllog.Row{…})` returns a
+session whose dialector explains the statement with placeholders only and whose context
+carries `table`, `userId` and `syncId`/`kind`/`rowId`/`contentHash`, so the log still answers *which row*
+and *which statement* without the values. Statements, results, error values and locking are
+untouched — only the printed text changes. Other tables keep logging values; see
+[observability.md](observability.md#sql-statements-that-carry-a-payload).
 
 ### Column collations are part of the contract
 

@@ -3,7 +3,6 @@ package sync_repo
 import (
 	"context"
 
-	"github.com/cago-frame/cago/database/db"
 	"gorm.io/gorm/clause"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
@@ -32,13 +31,13 @@ type avatarRepo struct{}
 
 func (r *avatarRepo) Find(ctx context.Context, userID int64, contentHash string) (*sync_entity.SyncAvatar, error) {
 	return dbutil.FindOne[sync_entity.SyncAvatar](
-		db.Ctx(ctx).Where("user_id=? AND content_hash=?", userID, contentHash))
+		avatarSession(ctx, userID, contentHash).Where("user_id=? AND content_hash=?", userID, contentHash))
 }
 
 // Save 走 DO NOTHING：主键就是内容哈希，同一份内容重复上传没有任何要更新的东西，
 // 覆盖只会白白改写 createtime。
 func (r *avatarRepo) Save(ctx context.Context, a *sync_entity.SyncAvatar) error {
-	return db.Ctx(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(a).Error
+	return avatarSession(ctx, a.UserID, a.ContentHash).Clauses(clause.OnConflict{DoNothing: true}).Create(a).Error
 }
 
 // deleteUnreferencedAvatarsSQL 是 R16a 的「无人引用即可回收」。
@@ -78,7 +77,7 @@ LIMIT ?`
 func (r *avatarRepo) DeleteUnreferencedBefore(ctx context.Context, cutoff int64) (int64, error) {
 	var total int64
 	for {
-		res := db.Ctx(ctx).Exec(deleteUnreferencedAvatarsSQL, cutoff, dbutil.CleanupBatchSize)
+		res := avatarSession(ctx, 0, "").Exec(deleteUnreferencedAvatarsSQL, cutoff, dbutil.CleanupBatchSize)
 		if res.Error != nil {
 			return total, res.Error
 		}

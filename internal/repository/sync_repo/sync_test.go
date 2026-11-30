@@ -1,11 +1,13 @@
 package sync_repo
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"regexp"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/agentre-hub/agentre/pkg/syncwire"
@@ -996,4 +998,263 @@ func TestReplacePayload_GivenUpdateFails_ThenReturnsTheErrorWithoutLoggingThePay
 	for _, entry := range logs.All() {
 		assert.NotContains(t, entry.Message, "ciphertext")
 	}
+}
+
+// ── 载荷与头像正文不进日志、不进 trace ──────────────────────────────────────────
+//
+// cago 的 gorm logger 在语句失败或超过慢查询阈值时把参数拼进 SQL 打出来。sync_objects 的
+// 载荷里有加密的 key、明文的 prompt 与环境变量，sync_avatars 里是头像正文：这些值一旦出现在日志里就被
+// 收走了，而失败原因、表名、账号与同步标识恰恰是排查要看的。下面每个用例都在载荷里放一段
+// 标记串，断言它既不在消息里、也不在任何字段里，同时那几项排查信息还在。
+
+// payloadMarker 只可能来自载荷或头像正文：它出现在日志里，就说明内容被记下来了。
+const payloadMarker = "PAYLOAD-MARKER-4c1f"
+
+// captureSQL 把 cago 真实的 gorm logger 接到一个可断言的 zap core 上：级别、慢查询阈值、
+// IgnoreRecordNotFound 都与生产同一套实现，测试断言的就是线上会打出来的那一条。
+func captureSQL(t *testing.T, level gormlogger.LogLevel, slow time.Duration) (context.Context, sqlmock.Sqlmock, *observer.ObservedLogs) {
+	t.Helper()
+	ctx, gormDB, mock := hubtest.Database(t)
+	core, logs := observer.New(zapcore.DebugLevel)
+	ctx = logger.WithContextLogger(ctx, zap.New(core))
+	ctx = db.WithContextDB(ctx, gormDB.Session(&gorm.Session{Logger: db.NewLogger(db.MySQL, gormlogger.Config{
+		SlowThreshold:             slow,
+		IgnoreRecordNotFoundError: true,
+		LogLevel:                  level,
+	})}))
+	return ctx, mock, logs
+}
+
+// assertNoPayload 断言标记串不在任何一条日志的正文或字段值里。
+func assertNoPayload(t *testing.T, logs *observer.ObservedLogs) {
+	t.Helper()
+	require.NotEmpty(t, logs.All(), "失败或变慢的语句必须留下日志")
+	for _, entry := range logs.All() {
+		assert.NotContains(t, entry.Message, payloadMarker)
+		for key, value := range entry.ContextMap() {
+			assert.NotContains(t, fmt.Sprint(value), payloadMarker, "字段 %s 里不许有载荷", key)
+		}
+	}
+}
+
+// rowLog 取带账号字段的那一条：语句的日志必须能回答「是哪个账号、哪个对象」。
+func rowLog(t *testing.T, logs *observer.ObservedLogs) observer.LoggedEntry {
+	t.Helper()
+	for _, entry := range logs.All() {
+		if _, ok := entry.ContextMap()["userId"]; ok {
+			return entry
+		}
+	}
+	t.Fatalf("没有带账号字段的日志：%v", logs.All())
+	return observer.LoggedEntry{}
+}
+
+// assertStatementLog 断言一条语句日志仍然带着调用方、耗时、表名与去掉参数的语句。
+// 失败原因由各用例自己断言（Info 级别那一档没有原因）。
+func assertStatementLog(t *testing.T, entry observer.LoggedEntry, table string) {
+	t.Helper()
+	assert.Regexp(t, `\.go:\d+`, entry.Message, "调用方还在")
+	assert.Regexp(t, `\[\d+\.\d+ms\]`, entry.Message, "耗时还在")
+	assert.Contains(t, entry.Message, table, "表名还在")
+	assert.Contains(t, entry.Message, "?", "语句里只留占位符")
+	assert.NotContains(t, entry.Message, "PAYLOAD-MARKER")
+	assert.Equal(t, table, entry.ContextMap()["table"])
+}
+
+func payload() string {
+	return `{"prompt":"` + payloadMarker + `","env":{"API_KEY":"` + payloadMarker + `"}}`
+}
+
+// 失败的条件 UPDATE：UPDATE 走的是事务，失败即回滚，日志里必须只剩占位符。
+func TestSaveObject_GivenUpdateFails_ThenTheLogNamesTheRowWithoutThePayload(t *testing.T) {
+	ctx, mock, logs := captureSQL(t, gormlogger.Warn, 200*time.Millisecond)
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE `sync_objects` SET")).WillReturnError(errors.New("lock wait timeout exceeded"))
+	mock.ExpectRollback()
+
+	err := NewSyncObject().Save(ctx, &sync_entity.SyncObject{
+		UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-1", Payload: payload(), Version: 9,
+	})
+	require.Error(t, err)
+
+	assertNoPayload(t, logs)
+	entry := rowLog(t, logs)
+	assert.Equal(t, zapcore.ErrorLevel, entry.Level)
+	assert.Contains(t, entry.Message, "lock wait timeout exceeded", "失败原因还在")
+	assertStatementLog(t, entry, "sync_objects")
+	assert.Equal(t, int64(7), entry.ContextMap()["userId"])
+	assert.Equal(t, "agent-1", entry.ContextMap()["syncId"])
+	assert.Contains(t, entry.Message, "payload`=?", "语句里只留占位符")
+	assert.NotContains(t, entry.Message, `{"prompt"`)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// UPDATE 没命中、INSERT 撞唯一键：第二条语句的日志同样不许带载荷。
+func TestSaveObject_GivenInsertFails_ThenTheLogNamesTheRowWithoutThePayload(t *testing.T) {
+	ctx, mock, logs := captureSQL(t, gormlogger.Warn, 200*time.Millisecond)
+	conflict := &mysqldriver.MySQLError{
+		Number:  1062,
+		Message: "Duplicate entry '7-agent-1' for key 'sync_objects.uk_sync_objects_identity'",
+	}
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE `sync_objects` SET")).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectCommit()
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO `sync_objects`")).WillReturnError(conflict)
+	mock.ExpectRollback()
+
+	err := NewSyncObject().Save(ctx, &sync_entity.SyncObject{
+		UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-1", Payload: payload(), Version: 9,
+	})
+	require.Error(t, err)
+
+	assertNoPayload(t, logs)
+	entry := rowLog(t, logs)
+	assert.Contains(t, entry.Message, conflict.Message, "失败原因还在")
+	assertStatementLog(t, entry, "sync_objects")
+	assert.Equal(t, int64(7), entry.ContextMap()["userId"])
+	assert.Equal(t, "agent-1", entry.ContextMap()["syncId"])
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// 批量新建一条多行 INSERT：一整批的载荷都在参数里。
+func TestCreateBatch_GivenInsertFails_ThenTheLogNamesTheKindWithoutThePayload(t *testing.T) {
+	ctx, mock, logs := captureSQL(t, gormlogger.Warn, 200*time.Millisecond)
+	conflict := &mysqldriver.MySQLError{
+		Number:  1062,
+		Message: "Duplicate entry '7-p1' for key 'sync_objects.uk_sync_objects_identity'",
+	}
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO `sync_objects`")).WillReturnError(conflict)
+	mock.ExpectRollback()
+
+	err := NewSyncObject().CreateBatch(ctx, []*sync_entity.SyncObject{
+		{UserID: 7, Kind: sync_entity.KindProject, SyncID: "p1", Payload: payload(), Version: 8},
+		{UserID: 7, Kind: sync_entity.KindProject, SyncID: "p2", Payload: payload(), Version: 9},
+	})
+	require.Error(t, err)
+
+	assertNoPayload(t, logs)
+	entry := rowLog(t, logs)
+	assert.Contains(t, entry.Message, conflict.Message, "失败原因还在")
+	assertStatementLog(t, entry, "sync_objects")
+	assert.Equal(t, int64(7), entry.ContextMap()["userId"])
+	assert.Equal(t, sync_entity.KindProject, entry.ContextMap()["kind"])
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// 慢写入（超过阈值而不是把阈值调低）：成功也要留一条 warn，且不带载荷。
+func TestSaveObject_GivenSlowUpdate_ThenTheSlowLogNamesTheRowWithoutThePayload(t *testing.T) {
+	ctx, mock, logs := captureSQL(t, gormlogger.Warn, 200*time.Millisecond)
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE `sync_objects` SET")).
+		WillDelayFor(250 * time.Millisecond).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	require.NoError(t, NewSyncObject().Save(ctx, &sync_entity.SyncObject{
+		UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-1", Payload: payload(), Version: 9,
+	}))
+
+	assertNoPayload(t, logs)
+	entry := rowLog(t, logs)
+	assert.Equal(t, zapcore.WarnLevel, entry.Level)
+	assert.Contains(t, entry.Message, "SLOW SQL")
+	assertStatementLog(t, entry, "sync_objects")
+	assert.Equal(t, "agent-1", entry.ContextMap()["syncId"])
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// 头像正文同上：sync_avatars 里那一列就是图片本身。
+func TestSaveAvatar_GivenInsertFails_ThenTheLogDropsTheContent(t *testing.T) {
+	ctx, mock, logs := captureSQL(t, gormlogger.Warn, 200*time.Millisecond)
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO `sync_avatars`")).WillReturnError(errors.New("data too long for column 'content'"))
+	mock.ExpectRollback()
+
+	err := NewSyncAvatar().Save(ctx, &sync_entity.SyncAvatar{
+		UserID: 7, ContentHash: "h1", ContentType: "image/png", Content: "data:image/png;base64," + payloadMarker,
+	})
+	require.Error(t, err)
+
+	assertNoPayload(t, logs)
+	entry := rowLog(t, logs)
+	assert.Contains(t, entry.Message, "data too long", "失败原因还在")
+	assertStatementLog(t, entry, "sync_avatars")
+	assert.Equal(t, int64(7), entry.ContextMap()["userId"])
+	assert.Equal(t, "h1", entry.ContextMap()["contentHash"])
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// debug 模式（LogLevel=Info）会把每一条语句都打出来，成功的那条也不例外。
+func TestSaveObject_GivenDebugMode_ThenEveryStatementIsLoggedWithoutThePayload(t *testing.T) {
+	ctx, mock, logs := captureSQL(t, gormlogger.Info, 200*time.Millisecond)
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE `sync_objects` SET")).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	require.NoError(t, NewSyncObject().Save(ctx, &sync_entity.SyncObject{
+		UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-1", Payload: payload(), Version: 9,
+	}))
+
+	assertNoPayload(t, logs)
+	entry := rowLog(t, logs)
+	assertStatementLog(t, entry, "sync_objects")
+	assert.Equal(t, "agent-1", entry.ContextMap()["syncId"])
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// 事务里（orgwrite.WithTx 与设备上行都是这条路径）：日志照样脱敏，事务语义不动。
+func TestSaveObject_GivenCallersTransaction_ThenTheLogDropsThePayload(t *testing.T) {
+	ctx, mock, logs := captureSQL(t, gormlogger.Warn, 200*time.Millisecond)
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE `sync_objects` SET")).WillReturnError(errors.New("deadlock found"))
+	mock.ExpectRollback()
+
+	err := db.Ctx(ctx).Transaction(func(tx *gorm.DB) error {
+		return NewSyncObject().Save(db.WithContextDB(ctx, tx), &sync_entity.SyncObject{
+			UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-1", Payload: payload(), Version: 9,
+		})
+	})
+	require.Error(t, err)
+
+	assertNoPayload(t, logs)
+	entry := rowLog(t, logs)
+	assert.Contains(t, entry.Message, "deadlock found", "失败原因还在")
+	assertStatementLog(t, entry, "sync_objects")
+	assert.Equal(t, "agent-1", entry.ContextMap()["syncId"])
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// 错误值原样上抛：调用方还要靠 errors.Is / *mysql.MySQLError 判它是撞了唯一键还是别的事。
+func TestSaveObject_GivenMySQLDuplicate_ThenTheErrorValueIsUnchanged(t *testing.T) {
+	ctx, mock, _ := captureSQL(t, gormlogger.Warn, 200*time.Millisecond)
+	conflict := &mysqldriver.MySQLError{
+		Number:  1062,
+		Message: "Duplicate entry '7-agent-1' for key 'sync_objects.uk_sync_objects_identity'",
+	}
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE `sync_objects` SET")).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectCommit()
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO `sync_objects`")).WillReturnError(conflict)
+	mock.ExpectRollback()
+
+	err := NewSyncObject().Save(ctx, &sync_entity.SyncObject{
+		UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-1", Payload: payload(), Version: 9,
+	})
+	assert.ErrorIs(t, err, conflict)
+	var mysqlErr *mysqldriver.MySQLError
+	require.ErrorAs(t, err, &mysqlErr)
+	assert.Equal(t, uint16(1062), mysqlErr.Number)
+	assert.Equal(t, conflict.Message, mysqlErr.Message)
+	assert.NoError(t, mock.ExpectationsWereMet())
 }

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cago-frame/cago/database/db"
 	"github.com/cago-frame/cago/pkg/i18n"
@@ -890,7 +891,8 @@ func (s *syncSvc) ReportLocalPaths(ctx context.Context, in LocalPathsInput) erro
 // PutAvatar 按内容哈希存一份头像正文，与设备无关：同一张图在多少台设备上出现，
 // server 上都只有一行。
 func (s *syncSvc) PutAvatar(ctx context.Context, in AvatarInput) error {
-	if in.Content == "" || int64(len(in.Content)) > MaxAvatarBytes {
+	// 无效 UTF-8 不能落库：MySQL 的 1366 报错会带出几个字节的原文，随错误进日志。
+	if in.Content == "" || int64(len(in.Content)) > MaxAvatarBytes || !utf8.ValidString(in.Content) {
 		return i18n.NewError(ctx, code.InvalidParameter)
 	}
 	hash := strings.ToLower(strings.TrimSpace(in.ContentHash))

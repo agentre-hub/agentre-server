@@ -52,11 +52,16 @@ IDs and its "`users` first, no `IF NOT EXISTS`" shape are asserted once in
 `migrations/migrations_test.go`: that is the one-off merge invariant, and nothing else can
 observe it without a database.)
 
-One guard reads source on purpose: `internal/model/entity/schema_test.go` parses the
+Two guards read source on purpose. `internal/model/entity/schema_test.go` parses the
 baseline DDL out of `migrations/*.go` and compares it with the entity structs. It restates
 no column of its own — both sides are the implementation, and what it asserts is that they
 agree (every writable field has a column, every table is claimed by an entity). That drift
 would otherwise surface only as a SQL error at runtime.
+`internal/repository/sync_repo/guard_test.go` reads the package (and the rest of
+`internal/`) to assert that statements against `sync_objects` / `sync_avatars` still take
+their gorm session from `internal/pkg/sqllog`: a copied `db.Ctx(ctx).Create(&row)` would
+print the payload, and no behavioural test can see the statement path somebody *did not*
+write. Both would otherwise be caught only in production.
 
 This rule is about the **subject under test**, not a blanket ban on comparing strings.
 Exact string assertions remain appropriate when the string is itself an observable contract,
@@ -177,6 +182,7 @@ They live next to what they guard.
 | `cmd/server/startup_order_test.go` | `main` runs the provider-key check after the migrations and before the scheduled tasks and the HTTP server |
 | `internal/middleware/bearertest/isolation_test.go` | The test-only bearer resolver is not in `cmd/server`'s dependency graph |
 | `internal/model/entity/schema_test.go` | Every writable entity field has a column in the baseline DDL, and every baseline table is claimed by an entity |
+| `internal/repository/sync_repo/guard_test.go` | Statements against `sync_objects` / `sync_avatars` still go through the payload-redacting session (`internal/pkg/sqllog`), in this package and anywhere else under `internal/` |
 | `internal/api/http_golden_test.go` | The committed `/v1/sync/*`, `/v1/engine/*`, device-facts and dispatch-target response samples still match what the real server emits |
 | `frontend/src/__tests__/eslint-guardrails.test.ts` | Colour-token, token-role, structural-line (divider-coloured edge, `divide-*`, field edge — a borderless fill is accepted), native-control, secure-context, Alert-slot and i18n rules fire, at error severity, over `src/` |
 | `frontend/src/__tests__/pwa-install.test.ts` | The manifest and `index.html` install metadata are complete; the colours `public/offline.html` and the `index.html` boot shell copy as custom properties equal the pinned package's `tokens.css`, their styles hold no other colour literal, and the manifest / `theme-color` colours are `--background` |

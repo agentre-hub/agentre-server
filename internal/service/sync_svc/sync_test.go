@@ -1155,6 +1155,16 @@ func TestPutAvatar_GivenContentOverTheCap_ThenRejected(t *testing.T) {
 	})
 }
 
+// 含无效 UTF-8 的正文在落库之前就拒绝：MySQL 的 1366 报错会带出几个字节的原文，随错误进日志。
+func TestPutAvatar_GivenInvalidUTF8_ThenRejectedBeforeTheDatabase(t *testing.T) {
+	ctx, _, svc := setupSyncTest(t) // 没有 Save 期望
+	content := "data:image/png;base64,\xffSECRET"
+
+	err := svc.PutAvatar(ctx, AvatarInput{UserID: testUserID, ContentHash: hashutil.SHA256Hex(content), Content: content})
+
+	assert.Equal(t, code.InvalidParameter, errCode(t, err))
+}
+
 func TestPutAvatar_GivenHashMismatch_ThenRejected(t *testing.T) {
 	convey.Convey("哈希与正文对不上", t, func() {
 		ctx, _, svc := setupSyncTest(t)
