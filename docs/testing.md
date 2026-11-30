@@ -174,6 +174,7 @@ They live next to what they guard.
 
 | Guard | Asserts |
 | --- | --- |
+| `cmd/server/startup_order_test.go` | `main` runs the provider-key check after the migrations and before the scheduled tasks and the HTTP server |
 | `internal/middleware/bearertest/isolation_test.go` | The test-only bearer resolver is not in `cmd/server`'s dependency graph |
 | `internal/model/entity/schema_test.go` | Every writable entity field has a column in the baseline DDL, and every baseline table is claimed by an entity |
 | `internal/api/http_golden_test.go` | The committed `/v1/sync/*`, `/v1/engine/*`, device-facts and dispatch-target response samples still match what the real server emits |

@@ -1,0 +1,153 @@
+package engine_svc
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/cago-frame/cago/pkg/logger"
+	"go.uber.org/zap"
+
+	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
+	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
+	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
+	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
+)
+
+// providerKeyScanBatch 是启动检查一页读多少行。每行带着整份载荷，页不宜大。
+const providerKeyScanBatch = 100
+
+// EnsureProviderKeys 是启动时对供应商 key 密文的检查与重新加密（规格 2026-11-30
+// 「加密密钥」）。它在迁移之后、对外服务之前跑一次，返回错误即启动失败：
+//
+//  1. 先把全部 llm_provider 行（墓碑也带着密文）查一遍，什么都不写。有一段密文的密钥
+//     没有配置（包括根本没配密钥）就失败。
+//  2. 有内容还在用旧密钥时，逐行换成当前密钥（resealProvider）。
+//  3. 换完再查一遍：没有任何一行用着旧密钥，才提示可以移除；否则逐行指出来。
+//
+// 不是密文的值与打不开的密文是数据损坏，不挡启动：原样保留，日志只有账号与供应商标识。
+//
+// 每一步都可以重复：多个副本同时启动、或上一次停在半路，后来的这次看到已经换过的行就
+// 什么都不做，只处理剩下的。
+func EnsureProviderKeys(ctx context.Context) error {
+	keys := providerkey.Default()
+	usesOld := false
+	if err := scanProviderKeys(ctx, keys, func(row *sync_entity.SyncObject, found providerkey.Inspection) error {
+		usesOld = usesOld || found.UsesOldKey
+		if found.Damaged {
+			logger.Ctx(ctx).Warn("engine_svc.EnsureProviderKeys: stored provider api key is damaged, left unchanged",
+				zap.Int64("userId", row.UserID), zap.String("syncId", row.SyncID))
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if !keys.HasOldKeys() {
+		return nil
+	}
+	if usesOld {
+		var err error
+		if usesOld, err = resealProviderKeys(ctx, keys); err != nil {
+			return err
+		}
+	}
+	if !usesOld {
+		logger.Ctx(ctx).Info("engine_svc.EnsureProviderKeys: old provider key encryption keys are no longer used and can be removed")
+	}
+	return nil
+}
+
+// resealProviderKeys 把用着旧密钥的内容换成当前密钥，再重新查一遍，交回还有没有内容用着
+// 旧密钥。重新查而不是数换了多少行：打不开的旧密文换不了，处理期间别的写入也可能又留下
+// 旧密钥的内容。
+func resealProviderKeys(ctx context.Context, keys *providerkey.Cipher) (usesOld bool, err error) {
+	resealed := 0
+	if err := scanProviderKeys(ctx, keys, func(row *sync_entity.SyncObject, found providerkey.Inspection) error {
+		if !found.UsesOldKey {
+			return nil
+		}
+		changed, err := resealProvider(ctx, keys, row.UserID, row.SyncID)
+		if changed {
+			resealed++
+		}
+		return err
+	}); err != nil {
+		return false, err
+	}
+	logger.Ctx(ctx).Info("engine_svc.EnsureProviderKeys: provider api keys re-encrypted with the current key",
+		zap.Int("providers", resealed))
+
+	err = scanProviderKeys(ctx, keys, func(row *sync_entity.SyncObject, found providerkey.Inspection) error {
+		if found.UsesOldKey {
+			usesOld = true
+			logger.Ctx(ctx).Warn("engine_svc.EnsureProviderKeys: old provider key encryption keys are still in use and must be kept",
+				zap.Int64("userId", row.UserID), zap.String("syncId", row.SyncID))
+		}
+		return nil
+	})
+	return usesOld, err
+}
+
+// scanProviderKeys 按主键一页一页读完全部 llm_provider 行（墓碑也算），逐行交给 visit。
+// 读到一段密文的密钥没有配置就停下报错：错误里有配置项与密钥编号，没有密钥或密文。
+func scanProviderKeys(
+	ctx context.Context, keys *providerkey.Cipher,
+	visit func(row *sync_entity.SyncObject, found providerkey.Inspection) error,
+) error {
+	var afterID int64
+	for {
+		rows, err := sync_repo.SyncObject().ListAllByKindAfter(ctx, sync_entity.KindLLMProvider, afterID, providerKeyScanBatch)
+		if err != nil {
+			return fmt.Errorf("engine_svc.EnsureProviderKeys: read stored providers: %w", err)
+		}
+		for _, row := range rows {
+			found := providerkey.InspectPayload(keys, providerRef(row.UserID, row.SyncID), row.Payload)
+			if found.MissingKeyID != "" {
+				return missingProviderKeyError(keys, found.MissingKeyID)
+			}
+			if err := visit(row, found); err != nil {
+				return err
+			}
+			afterID = row.ID
+		}
+		if len(rows) < providerKeyScanBatch {
+			return nil
+		}
+	}
+}
+
+func missingProviderKeyError(keys *providerkey.Cipher, keyID string) error {
+	const hint = "provider key encryption is misconfigured " +
+		"(server.provider_key_encryption_key, server.provider_key_encryption_old_keys)"
+	if keys == nil {
+		return fmt.Errorf("%s: the database holds encrypted provider api keys (key id %s): %w",
+			hint, keyID, providerkey.ErrNotConfigured)
+	}
+	return fmt.Errorf("%s: the database holds provider api keys encrypted with key id %s, which is not configured",
+		hint, keyID)
+}
+
+// resealProvider 把一行里用旧密钥加密的内容换成当前密钥，交回有没有换。
+//
+// 事务与加锁次序和别的服务端直写相同（先账号序列、后这一行，见
+// workspace_svc.WithOrgWriteTx），内容以锁住之后读到的为准：扫描之后被改过、删掉，或已被
+// 别的副本换过的行，按它现在的样子处理，绝不拿扫描时的内容覆盖。只写 payload 一列——不取
+// 版本号、不动更新时间、不广播，设备看不到任何变化。
+func resealProvider(ctx context.Context, keys *providerkey.Cipher, userID int64, syncID string) (bool, error) {
+	changed := false
+	err := workspace_svc.WithOrgWriteTx(ctx, userID, func(ctx context.Context) error {
+		row, err := sync_repo.SyncObject().FindForUpdate(ctx, userID, syncID)
+		if err != nil || row == nil || row.Kind != sync_entity.KindLLMProvider {
+			return err
+		}
+		payload, resealed, err := providerkey.ResealPayload(keys, providerRef(userID, syncID), row.Payload)
+		if err != nil || !resealed {
+			return err
+		}
+		changed = true
+		return sync_repo.SyncObject().ReplacePayload(ctx, row.ID, payload)
+	})
+	if err != nil {
+		return false, fmt.Errorf("engine_svc.EnsureProviderKeys: re-encrypt stored provider: %w", err)
+	}
+	return changed, nil
+}

@@ -20,6 +20,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
+	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo/mock_device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
@@ -49,12 +50,22 @@ func fixtureRows() []*sync_entity.SyncObject {
 		{ID: 40, Kind: syncwire.KindEngineProfile, SyncID: "be-1",
 			Payload: `{"name":"claude-red","type":"claudecode","provider_key":"prov-1","model_key":"mk-1","env_json":"{\"A\":\"1\"}","config":{"sandbox":"workspace"},"account_default":true}`},
 		{ID: 41, Kind: syncwire.KindEngineProfile, SyncID: "be-2", Payload: `{"name":"codex-red","type":"codex"}`},
-		{ID: 50, Kind: sync_entity.KindLLMProvider, SyncID: "prov-1", Payload: `{"name":"openrouter","type":"openai","base_url":"https://openrouter.ai/api","api_key":"` + plainAPIKey + `","default_model_key":"mk-1","enabled":true,"models":[{"model_key":"mk-1","model_id":"openai/gpt-5.1","name":"GPT","enabled":true,"context_window":400000}]}`},
+		{ID: 50, Kind: sync_entity.KindLLMProvider, SyncID: "prov-1", Payload: sealedProvider("prov-1", `{"name":"openrouter","type":"openai","base_url":"https://openrouter.ai/api","api_key":"`+plainAPIKey+`","default_model_key":"mk-1","enabled":true,"models":[{"model_key":"mk-1","model_id":"openai/gpt-5.1","name":"GPT","enabled":true,"context_window":400000}]}`)},
 		{ID: 60, Kind: sync_entity.KindProject, SyncID: "proj-1", Payload: `{"name":"agentre"}`},
 		{ID: 61, Kind: sync_entity.KindProjectAgent, SyncID: "pa-1", Payload: `{"project_sync_id":"proj-1","agent_sync_id":"agent-1"}`},
 		{ID: 62, Kind: sync_entity.KindProjectLocation, SyncID: "loc-1", ScopeSyncID: "proj-1", AgentredFingerprint: "fp-red", Payload: `{"path":"/srv/agentre"}`},
 		{ID: 19, Kind: sync_entity.KindAgent, SyncID: "agent-sys", Payload: `{"name":"CEO","system_badge":"ceo"}`},
 	}
+}
+
+// sealedProvider 把供应商载荷里的 key 换成落库的样子：用 TestMain 装的那把测试密钥加密，
+// 绑在这个账号与这个供应商上。
+func sealedProvider(syncID, payload string) string {
+	out, err := providerkey.SealPayload(providerkey.Default(), providerkey.Ref{UserID: userID, SyncID: syncID}, payload)
+	if err != nil {
+		panic("ctl_svc test: seal provider fixture: " + err.Error())
+	}
+	return out
 }
 
 type harness struct {

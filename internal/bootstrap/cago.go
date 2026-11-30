@@ -74,16 +74,24 @@ type ServerConfig struct {
 	// 「凭据 › server」）：标准 base64 编码的 32 字节（`openssl rand -base64 32`），
 	// env 覆盖 AGENTRE_SERVER_PROVIDER_KEY_ENCRYPTION_KEY。它只在配置里，不进数据库。
 	//
-	// LoadServerConfig 把它解析进 ProviderKeys 之后清空原文，不让密钥原文跟着配置结构
-	// 四处传。取值不成形（不是 base64、不是 32 字节）时启动即失败。
+	// LoadServerConfig 把它与旧密钥解析进 ProviderKeys 之后清空原文，不让密钥原文跟着
+	// 配置结构四处传。取值不成形（不是 base64、不是 32 字节），或只配了旧密钥时，启动
+	// 即失败。
 	//
-	// **没配不阻止启动**：没有任何 key 要加解密的部署用不着它。真用到时——库里还有明文
-	// key 要由升级迁移加密、写入一把非空 key、读出一段密文——在那一刻报
-	// providerkey.ErrNotConfigured：迁移失败让启动失败，写入与读出失败让那次请求失败，
-	// 从不退回明文存储。**配上之后不能换、不能丢**：已加密的 key 只有这一把打得开。
+	// **没配不阻止启动**：没有任何 key 要加解密的部署用不着它。但库里已有密文时，启动
+	// 检查（engine_svc.EnsureProviderKeys）会让启动失败；写入一把非空 key 时那次请求报
+	// providerkey.ErrNotConfigured，从不退回明文存储。**配上之后不能丢**，换密钥按
+	// ProviderKeyEncryptionOldKeys 轮换。
 	ProviderKeyEncryptionKey string `yaml:"provider_key_encryption_key"`
-	// ProviderKeys 由 ProviderKeyEncryptionKey 解析而来，不从配置读（没有 yaml tag）；
-	// 没配密钥时为 nil。
+	// ProviderKeyEncryptionOldKeys 是换密钥时留下的旧密钥（规格 2026-11-30
+	// 「加密密钥」）：一把或几把，逗号分隔，格式同上，env 覆盖
+	// AGENTRE_SERVER_PROVIDER_KEY_ENCRYPTION_OLD_KEYS。只用来解密；启动时旧密钥加密的
+	// 内容会换成当前密钥，日志提示可以移除之后才能从这里去掉。
+	//
+	// 是一个字符串而不是列表：把单个值写给列表字段时，yaml 的报错会带出它开头的几个
+	// 字符，而那条报错会进启动失败的日志。
+	ProviderKeyEncryptionOldKeys string `yaml:"provider_key_encryption_old_keys"`
+	// ProviderKeys 由上面两项解析而来，不从配置读（没有 yaml tag）；没配密钥时为 nil。
 	ProviderKeys *providerkey.Cipher
 }
 
@@ -193,12 +201,13 @@ func LoadServerConfig(ctx context.Context, cfg *configs.Config) *ServerConfig {
 	setIfPresent("AGENTRE_SERVER_OAUTH_GITHUB_CLIENT_SECRET", &out.OAuth.Github.ClientSecret)
 	setListIfPresent("AGENTRE_SERVER_TRUSTED_PROXIES", &out.TrustedProxies)
 	setIfPresent("AGENTRE_SERVER_PROVIDER_KEY_ENCRYPTION_KEY", &out.ProviderKeyEncryptionKey)
-	keys, err := providerkey.ParseKey(out.ProviderKeyEncryptionKey)
+	setIfPresent("AGENTRE_SERVER_PROVIDER_KEY_ENCRYPTION_OLD_KEYS", &out.ProviderKeyEncryptionOldKeys)
+	keys, err := providerkey.ParseKey(out.ProviderKeyEncryptionKey, strings.Split(out.ProviderKeyEncryptionOldKeys, ",")...)
 	if err != nil {
 		// 错误里不带取值本身。
-		log.Fatalf("server.provider_key_encryption_key: %v", err)
+		log.Fatalf("server.provider_key_encryption_key, server.provider_key_encryption_old_keys: %v", err)
 	}
-	out.ProviderKeys, out.ProviderKeyEncryptionKey = keys, ""
+	out.ProviderKeys, out.ProviderKeyEncryptionKey, out.ProviderKeyEncryptionOldKeys = keys, "", ""
 	if out.Session.TTL == 0 {
 		out.Session.TTL = 14 * 24 * time.Hour
 	}
@@ -338,9 +347,9 @@ func RegisterDefaults(cfg *ServerConfig) {
 		CallbackPath: auth.GithubCallbackPath, PublicURL: cfg.PublicURL,
 	}))
 
-	// 供应商 key 的加解密（sync_svc、engine_svc 与升级迁移）读的都是这一份；没配密钥
-	// 时装 nil，用到的那一刻报 providerkey.ErrNotConfigured。必须装在迁移之前——
-	// cmd/server/main.go 里 RegisterDefaults 那个组件排在迁移组件前面。
+	// 供应商 key 的加解密（sync_svc 与 engine_svc）读的都是这一份；没配密钥时装 nil，
+	// 用到的那一刻报 providerkey.ErrNotConfigured。必须装在启动检查
+	// （engine_svc.EnsureProviderKeys）之前，次序由 cmd/server/startup_order_test.go 守着。
 	providerkey.SetDefault(cfg.ProviderKeys)
 
 	store := session.New(redis.Default(), int(cfg.Session.TTL/time.Second))

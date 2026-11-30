@@ -45,8 +45,8 @@ func providerRef(userID int64, providerKey string) providerkey.Ref {
 	return providerkey.Ref{UserID: userID, SyncID: providerKey}
 }
 
-// openProviderPayload 交回这一行载荷的明文形态。迁移之前的明文原样交回。打不开时如实
-// 报错（不拿密文冒充 key），日志里只有账号与同步标识。
+// openProviderPayload 交回这一行载荷的明文形态。打不开时（含存着的不是密文）如实报错，
+// 不拿存着的值冒充 key，日志里只有账号与同步标识。
 func openProviderPayload(ctx context.Context, userID int64, row *sync_entity.SyncObject) (string, error) {
 	out, err := providerkey.OpenPayload(providerkey.Default(), providerRef(userID, row.SyncID), row.Payload)
 	if err != nil {

@@ -598,12 +598,35 @@ chosen device the engine profile itself (`RuntimeRunRequest.engine_profile` and
 member constraint and no project, for the settings page's "on each device" section.
 
 **Provider keys.** `llm_provider` payloads store the API key encrypted (AES-256-GCM, value
-prefix `enc:v1:`, bound to the account and the provider `sync_id`) with
-`server.provider_key_encryption_key`, which never enters the database. Sync pulls give the
-plaintext only to desktops; other devices get the payload without `api_key`. The engine
-snapshot carries provider metadata and "who can reach" (`reach`) but never a key. The console
-reads and writes `reach` on the provider (`mode` `any` or `devices`; listed devices must be
-the account's live desktops or agentreds).
+`enc:v1:<key id>:<base64>`, bound to the account and the provider `sync_id`) with
+`server.provider_key_encryption_key`, which never enters the database. The key id is a
+truncated HMAC of a fixed label under the key, so it identifies the key without revealing
+it. `server.provider_key_encryption_old_keys` (one comma-separated string) only decrypts.
+Sync pulls give the plaintext only to desktops; other devices get the payload without
+`api_key`. An empty value means "no key"; any other stored value that is not ciphertext is
+damaged data, so pulls, leases and console reads fail with `providerkey.ErrUnopenable`
+instead of using it. The engine snapshot carries provider metadata and "who can reach"
+(`reach`) but never a key. The console reads and writes `reach` on the provider (`mode`
+`any` or `devices`; listed devices must be the account's live desktops or agentreds).
+
+**Key check at startup.** `engine_svc.EnsureProviderKeys` runs once per start, after the
+migrations and before the scheduled tasks and the HTTP server
+(`cmd/server/startup_order_test.go` pins the order):
+
+1. It reads every `llm_provider` row of every account page by page, tombstones included,
+   and writes nothing. Ciphertext whose key is not configured fails startup. Damaged values
+   are left unchanged and logged by account and `sync_id` only.
+2. It re-encrypts old-key content with the current key, one transaction per row, in the
+   usual lock order (the account sequence, then the row with `FindForUpdate`). It works from
+   the locked row, never from the scanned copy, and updates only `payload`: no new version,
+   no timestamp, no broadcast.
+3. It scans again, and says the old keys can be removed only if nothing uses one.
+
+Every step can be repeated, so replicas may start together and an interrupted run continues
+on the next start. `SyncObjectRepo.ReplacePayload` is only for this kind of rewrite. The row
+lock is required: MySQL normalizes JSON, so comparing the old `payload` text in the `WHERE`
+does not work. The statement bypasses gorm, whose logging and tracing would record the
+ciphertext. Operator steps: [deploy/README.md](../deploy/README.md#更换加密密钥).
 
 **Leases.** An agentred gets a key only through `POST /v1/engine/leases`: same account, not
 revoked, inside the provider's reach, valid for `engine_svc.LeaseTTL` (30 minutes), re-checked

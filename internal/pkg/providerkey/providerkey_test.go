@@ -1,7 +1,10 @@
 package providerkey
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -114,18 +117,16 @@ func TestOpen_GivenTamperedCiphertext_ThenFails(t *testing.T) {
 	c := mustCipher(t, testKey('a'))
 	sealed, err := c.Seal(ref, "sk-secret")
 	require.NoError(t, err)
-	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(sealed, "enc:v1:"))
-	require.NoError(t, err)
-	raw[len(raw)-1] ^= 0x01
-	tampered := "enc:v1:" + base64.StdEncoding.EncodeToString(raw)
-
-	_, err = c.Open(ref, tampered)
+	_, err = c.Open(ref, tamper(t, sealed))
 	assert.ErrorIs(t, err, ErrUnopenable)
 }
 
 func TestOpen_GivenTruncatedOrGarbledEnvelope_ThenFails(t *testing.T) {
 	c := mustCipher(t, testKey('a'))
-	for _, stored := range []string{"enc:v1:", "enc:v1:AAAA", "enc:v1:!!!not-base64"} {
+	prefix := "enc:v1:" + keyIDOf(t, c) + ":"
+	for _, stored := range []string{
+		"enc:v1:", "enc:v1:AAAA", "enc:v1:!!!not-base64", prefix, prefix + "AAAA", prefix + "!!!not-base64",
+	} {
 		_, err := c.Open(ref, stored)
 		assert.ErrorIs(t, err, ErrUnopenable, stored)
 	}
@@ -143,16 +144,131 @@ func TestOpen_GivenCiphertextMovedToAnotherAccountOrProvider_ThenFails(t *testin
 	assert.ErrorIs(t, err, ErrUnopenable, "换了供应商")
 }
 
-// 升级迁移之前（以及滚动发布时旧副本刚写下）的明文照常读得出来：它没有信封，就是值本身。
-func TestOpen_GivenLegacyPlaintext_ThenReturnsItUnchanged(t *testing.T) {
-	opened, err := mustCipher(t, testKey('a')).Open(ref, "sk-legacy")
-	require.NoError(t, err)
-	assert.Equal(t, "sk-legacy", opened)
-
+// 没有信封的值不是本包写下的：一律当数据损坏，不当 key 交出去，错误里也不回显它。空值
+// 仍然是「没填 key」。
+func TestOpen_GivenValueThatIsNotCiphertext_ThenFailsWithoutEchoingIt(t *testing.T) {
 	var none *Cipher
-	opened, err = none.Open(ref, "sk-legacy")
+	for name, c := range map[string]*Cipher{"configured": mustCipher(t, testKey('a')), "not configured": none} {
+		t.Run(name, func(t *testing.T) {
+			opened, err := c.Open(ref, "sk-plaintext")
+			require.ErrorIs(t, err, ErrUnopenable)
+			assert.Empty(t, opened)
+			assert.NotContains(t, err.Error(), "sk-plaintext")
+
+			opened, err = c.Open(ref, "")
+			assert.NoError(t, err)
+			assert.Empty(t, opened)
+		})
+	}
+}
+
+// keyIDOf 从一段新密文的信封里取出当前密钥的编号。
+func keyIDOf(t *testing.T, c *Cipher) string {
+	t.Helper()
+	sealed, err := c.Seal(ref, "probe")
 	require.NoError(t, err)
-	assert.Equal(t, "sk-legacy", opened)
+	m := regexp.MustCompile(`^enc:v1:([0-9a-f]{16}):`).FindStringSubmatch(sealed)
+	require.Len(t, m, 2, "密文带着 16 位十六进制的密钥编号")
+	return m[1]
+}
+
+// tamper 翻转密文正文的最后一个字节，信封与密钥编号不动。
+func tamper(t *testing.T, sealed string) string {
+	t.Helper()
+	i := strings.LastIndex(sealed, ":") + 1
+	raw, err := base64.StdEncoding.DecodeString(sealed[i:])
+	require.NoError(t, err)
+	raw[len(raw)-1] ^= 0x01
+	return sealed[:i] + base64.StdEncoding.EncodeToString(raw)
+}
+
+// 密钥编号由密钥单向算出：同一把密钥总是同一个编号、不同密钥编号不同；它既不是密钥的
+// 片段，也不是密钥的裸哈希。
+func TestSeal_ThenCiphertextCarriesAOneWayKeyID(t *testing.T) {
+	a := keyIDOf(t, mustCipher(t, testKey('a')))
+
+	assert.Equal(t, a, keyIDOf(t, mustCipher(t, testKey('a'))))
+	assert.NotEqual(t, a, keyIDOf(t, mustCipher(t, testKey('b'))))
+	raw := []byte(strings.Repeat("a", 32))
+	plainHash := sha256.Sum256(raw)
+	assert.NotContains(t, hex.EncodeToString(raw), a)
+	assert.NotContains(t, hex.EncodeToString(plainHash[:]), a)
+}
+
+// 轮换：旧密钥只用来解密，新密文一律用当前密钥。
+func TestParseKey_GivenOldKeys_ThenOpensWithThemButSealsOnlyWithTheCurrentKey(t *testing.T) {
+	first, second, current := mustCipher(t, testKey('a')), mustCipher(t, testKey('b')), mustCipher(t, testKey('c'))
+	c, err := ParseKey(testKey('c'), testKey('a'), testKey('b'))
+	require.NoError(t, err)
+
+	for _, old := range []*Cipher{first, second} {
+		sealed, err := old.Seal(ref, "sk-secret")
+		require.NoError(t, err)
+		opened, err := c.Open(ref, sealed)
+		require.NoError(t, err)
+		assert.Equal(t, "sk-secret", opened)
+		_, err = c.Open(Ref{UserID: 8, SyncID: ref.SyncID}, sealed)
+		assert.ErrorIs(t, err, ErrUnopenable, "旧密文同样绑在它的账号上")
+	}
+	sealed, err := c.Seal(ref, "sk-secret")
+	require.NoError(t, err)
+	opened, err := current.Open(ref, sealed)
+	require.NoError(t, err)
+	assert.Equal(t, "sk-secret", opened)
+	_, err = first.Open(ref, sealed)
+	assert.ErrorIs(t, err, ErrUnopenable)
+}
+
+// 编号决定用哪把密钥：把一段密文的编号换成另一把已配置密钥的，仍然打不开。
+func TestOpen_GivenKeyIDSwappedToAnotherConfiguredKey_ThenFails(t *testing.T) {
+	a, b := mustCipher(t, testKey('a')), mustCipher(t, testKey('b'))
+	c, err := ParseKey(testKey('b'), testKey('a'))
+	require.NoError(t, err)
+	sealed, err := a.Seal(ref, "sk-secret")
+	require.NoError(t, err)
+
+	_, err = c.Open(ref, strings.Replace(sealed, keyIDOf(t, a), keyIDOf(t, b), 1))
+
+	assert.ErrorIs(t, err, ErrUnopenable)
+}
+
+func TestParseKey_GivenOldKeys_ThenHasOldKeysCountsOnlyKeysOtherThanTheCurrentOne(t *testing.T) {
+	var none *Cipher
+	assert.False(t, none.HasOldKeys())
+	for name, tc := range map[string]struct {
+		old  []string
+		want bool
+	}{
+		"none":             {nil, false},
+		"blank entries":    {[]string{"", "  "}, false},
+		"same as current":  {[]string{testKey('a')}, false},
+		"a different one":  {[]string{"", testKey('b')}, true},
+		"current plus old": {[]string{testKey('a'), testKey('b')}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, err := ParseKey(testKey('a'), tc.old...)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, c.HasOldKeys())
+		})
+	}
+}
+
+func TestParseKey_GivenMalformedOldKey_ThenRejectedWithoutEchoingIt(t *testing.T) {
+	c, err := ParseKey(testKey('a'), testKey('b'), "not-a-key")
+	require.ErrorIs(t, err, ErrInvalidKey)
+	assert.Nil(t, c)
+	assert.NotContains(t, err.Error(), "not-a-key")
+}
+
+// 只配旧密钥、没配当前密钥：没有一把能写新密文的密钥，是配置错误，不当成「没配」放过去。
+func TestParseKey_GivenOldKeysWithoutCurrentKey_ThenRejected(t *testing.T) {
+	c, err := ParseKey("", testKey('b'))
+	assert.ErrorIs(t, err, ErrCurrentKeyMissing)
+	assert.Nil(t, c)
+
+	c, err = ParseKey("", " ", "")
+	assert.NoError(t, err, "空条目等于没配旧密钥")
+	assert.Nil(t, c)
 }
 
 // 没配密钥：写不进非空 key、也读不出密文，绝不退回明文存储。

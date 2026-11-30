@@ -22,6 +22,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo/mock_device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo/mock_sync_repo"
+	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
 // 规格 2026-11-25「凭据 › agentred：按需租用」：agentred 用自己的设备凭据申请某个供应商的
@@ -275,6 +276,38 @@ func TestIssueLease_GivenCiphertextTheConfiguredKeyCannotOpen_ThenFails(t *testi
 
 	assert.Nil(t, got)
 	assert.ErrorIs(t, err, providerkey.ErrUnopenable)
+}
+
+// 存着的 key 不是密文：不把它当 key 租出去，错误与日志里也没有它。
+func TestIssueLease_GivenStoredKeyThatIsNotCiphertext_ThenFailsWithoutExposingIt(t *testing.T) {
+	f := newLeaseFixture(t)
+	f.device(agentredDevice())
+	f.objects.EXPECT().Find(gomock.Any(), int64(7), "anthropic-main").Return(&sync_entity.SyncObject{
+		UserID: 7, Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main", Payload: providerPlain("sk-lease-1", ""),
+	}, nil)
+	logs := hubtest.Logs(t)
+
+	got, err := leaseSvcAt(leaseNow).Issue(context.Background(), leaseInput())
+
+	assert.Nil(t, got)
+	require.ErrorIs(t, err, providerkey.ErrUnopenable)
+	assert.NotContains(t, err.Error(), "sk-lease-1")
+	assertNotLogged(t, logs, "sk-lease-1")
+}
+
+// 空 key 是「没填」，不是损坏：答的是没有凭据，而不是打不开。
+func TestIssueLease_GivenAnEmptyStoredKey_ThenNoCredentialRatherThanDamaged(t *testing.T) {
+	f := newLeaseFixture(t)
+	f.device(agentredDevice())
+	f.objects.EXPECT().Find(gomock.Any(), int64(7), "anthropic-main").Return(&sync_entity.SyncObject{
+		UserID: 7, Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main", Payload: providerPlain("", ""),
+	}, nil)
+
+	_, err := leaseSvcAt(leaseNow).Issue(context.Background(), leaseInput())
+
+	status, c := leaseErrorStatus(t, err)
+	assert.Equal(t, http.StatusNotFound, status)
+	assert.Equal(t, code.EngineLeaseNoCredential, c)
 }
 
 // 用途是闭合词表；词表外的在碰库之前就拒（绑定层同样会拒，这里不依赖它）。

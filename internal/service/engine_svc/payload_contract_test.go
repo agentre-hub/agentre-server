@@ -53,7 +53,7 @@ func TestUpdateProvider_ThenWritesExactlyTheSharedContractEncoding(t *testing.T)
 	allowSeqLock(states)
 	objects.EXPECT().FindForUpdate(gomock.Any(), int64(7), "anthropic-main").Return(&sync_entity.SyncObject{
 		ID: 1, UserID: 7, Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main",
-		Payload: contractJSON(t, stored),
+		Payload: sealedFor(t, 7, "anthropic-main", contractJSON(t, stored)),
 	}, nil)
 	states.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(4), nil)
 	var saved *sync_entity.SyncObject
@@ -149,7 +149,7 @@ func TestUpdateProvider_GivenPayloadWithUnknownKeys_ThenOnlyTheTouchedKeyChanges
 	allowSeqLock(states)
 	objects.EXPECT().FindForUpdate(gomock.Any(), int64(7), "anthropic-main").Return(&sync_entity.SyncObject{
 		ID: 1, UserID: 7, Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main",
-		Payload: contractJSON(t, storedDoc),
+		Payload: sealedFor(t, 7, "anthropic-main", contractJSON(t, storedDoc)),
 	}, nil)
 	states.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(4), nil)
 	var saved *sync_entity.SyncObject

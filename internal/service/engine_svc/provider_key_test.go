@@ -3,12 +3,14 @@ package engine_svc
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
@@ -182,21 +184,55 @@ func TestUpdateProvider_GivenEncryptedStoredKey_ThenKeepsItEncrypted(t *testing.
 	}
 }
 
-// 迁移之前（或滚动发布时旧副本刚写下）的明文：下一次写入时改存成密文。
-func TestUpdateProvider_GivenLegacyPlaintextStoredKey_ThenWritesItBackEncrypted(t *testing.T) {
-	objects, states := providerMocks(t)
-	objects.EXPECT().FindForUpdate(gomock.Any(), int64(7), "anthropic-main").Return(&sync_entity.SyncObject{
-		ID: 1, UserID: 7, Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main", Payload: storedProviderPlain,
-	}, nil)
-	var saved *sync_entity.SyncObject
-	captureProviderSave(objects, states, &saved)
+// 存着的 key 不是密文：按数据损坏处理，与打不开的密文一样。列表、改写都失败而不落库，
+// 租约不发放，错误里没有那串值。
+func TestProviderReads_GivenStoredKeyThatIsNotCiphertext_ThenFailWithoutExposingIt(t *testing.T) {
+	stored := func() *sync_entity.SyncObject {
+		return &sync_entity.SyncObject{
+			ID: 1, UserID: 7, Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main", Payload: storedProviderPlain,
+		}
+	}
+	for name, call := range map[string]func(ctx context.Context, objects *mock_sync_repo.MockSyncObjectRepo) error{
+		"list": func(ctx context.Context, objects *mock_sync_repo.MockSyncObjectRepo) error {
+			objects.EXPECT().ListByKinds(gomock.Any(), int64(7), gomock.Any()).Return([]*sync_entity.SyncObject{stored()}, nil)
+			out, err := New().ListProviders(ctx, 7)
+			assert.Nil(t, out)
+			return err
+		},
+		"update": func(ctx context.Context, objects *mock_sync_repo.MockSyncObjectRepo) error {
+			objects.EXPECT().FindForUpdate(gomock.Any(), int64(7), "anthropic-main").Return(stored(), nil)
+			out, err := New().UpdateProvider(ctx, ProviderWriteInput{UserID: 7, ProviderKey: "anthropic-main", Name: stringPtr("Anthropic 2")})
+			assert.Nil(t, out)
+			return err
+		},
+		"lease": func(ctx context.Context, objects *mock_sync_repo.MockSyncObjectRepo) error {
+			objects.EXPECT().Find(gomock.Any(), int64(7), "anthropic-main").Return(stored(), nil)
+			out, err := openedProvider(ctx, 7, "anthropic-main")
+			assert.Empty(t, out)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			objects, states := providerMocks(t)
+			allowSeqLock(states) // 没有 NextVersion / Save 的 EXPECT：一行都不写。
+			logs := hubtest.Logs(t)
+			ctx, _ := hubtest.TxDatabase(t)
 
-	ctx, _ := hubtest.TxDatabase(t)
-	_, err := New().UpdateProvider(ctx, ProviderWriteInput{UserID: 7, ProviderKey: "anthropic-main", Name: stringPtr("Anthropic 2")})
+			err := call(ctx, objects)
 
-	require.NoError(t, err)
-	assertStoredSealed(t, saved, "sk-old")
-	assert.Equal(t, "sk-old", payloadString(t, opened(t, saved), "api_key"))
+			require.ErrorIs(t, err, providerkey.ErrUnopenable)
+			assert.NotContains(t, err.Error(), "sk-old")
+			assertNotLogged(t, logs, "sk-old")
+		})
+	}
+}
+
+func assertNotLogged(t *testing.T, logs *observer.ObservedLogs, secret string) {
+	t.Helper()
+	require.NotZero(t, logs.Len(), "这次失败要留下日志")
+	for _, entry := range logs.All() {
+		assert.NotContains(t, entry.Message+fmt.Sprint(entry.ContextMap()), secret)
+	}
 }
 
 func TestUpdateProvider_GivenNewAPIKey_ThenStoresTheNewKeyEncrypted(t *testing.T) {

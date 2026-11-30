@@ -25,16 +25,71 @@ func SealPayload(c *Cipher, ref Ref, payload string) (string, error) {
 	return out, err
 }
 
-// OpenPayload 解开载荷里每一段密文；不是密文的值原样保留。
+// OpenPayload 解开载荷里每一把非空 key。有一把打不开——包括存着的不是密文——整份就报错，
+// 绝不把存着的值当 key 交出去。
 func OpenPayload(c *Cipher, ref Ref, payload string) (string, error) {
 	out, _, err := rewriteAPIKeys(payload, func(v string) (string, bool, error) {
-		if !IsSealed(v) {
-			return v, false, nil
-		}
 		opened, err := c.Open(ref, v)
 		return opened, true, err
 	})
 	return out, err
+}
+
+// Inspection 是 InspectPayload 对一份载荷的判定，各项针对载荷里任意一把 key。
+type Inspection struct {
+	// MissingKeyID 是某段密文要用、而没有配置的密钥编号；空串 = 没有这样的密文。
+	// 没配密钥时，任何一段带编号的密文都算。
+	MissingKeyID string
+	// UsesOldKey：还有密文的编号是旧密钥的，打不开的也算——移除旧密钥之后它就成了
+	// 「密钥没有配置」。
+	UsesOldKey bool
+	// Damaged：有值不是密文、信封残缺，或编号认得却打不开；载荷本身解不开也算。
+	Damaged bool
+}
+
+// InspectPayload 判定一份载荷里的 key 能不能由 c 打开、用的是哪把密钥。不改任何东西。
+func InspectPayload(c *Cipher, ref Ref, payload string) Inspection {
+	var out Inspection
+	_, _, err := rewriteAPIKeys(payload, func(v string) (string, bool, error) {
+		keyID, _, ok := splitEnvelope(v)
+		if !ok {
+			out.Damaged = true
+			return v, false, nil
+		}
+		if !c.hasKey(keyID) {
+			out.MissingKeyID = keyID
+			return v, false, nil
+		}
+		if keyID != c.currentID {
+			out.UsesOldKey = true
+		}
+		if _, err := c.Open(ref, v); err != nil {
+			out.Damaged = true
+		}
+		return v, false, nil
+	})
+	if err != nil {
+		out.Damaged = true
+	}
+	return out
+}
+
+// ResealPayload 把载荷里用旧密钥加密的 key 换成用当前密钥加密，交回有没有换过。别的值一律
+// 原样：当前密钥的、打不开的、不是密文的。没有可换的时载荷逐字节原样交回。
+func ResealPayload(c *Cipher, ref Ref, payload string) (string, bool, error) {
+	return rewriteAPIKeys(payload, func(v string) (string, bool, error) {
+		keyID, _, ok := splitEnvelope(v)
+		if !ok || !c.hasKey(keyID) || keyID == c.currentID {
+			return v, false, nil
+		}
+		plain, err := c.Open(ref, v)
+		if err != nil {
+			// 打不开的密文按数据损坏处理：原样保留，不挡住同一份载荷里其它的 key。
+			return v, false, nil
+		}
+		sealed, err := c.Seal(ref, plain)
+		return sealed, true, err
+	})
 }
 
 // StripPayload 删掉载荷里每一层键名是 api_key 的键（不论值是什么），其余键原样：给不该拿到

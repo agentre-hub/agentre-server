@@ -51,6 +51,15 @@ type SyncObjectRepo interface {
 	// fingerprint 由调用方保证非空（空串是「当前这台桌面端」的相对引用，见
 	// sync_svc.PurgeDeviceSyncObjects）。
 	ListLiveByFingerprint(ctx context.Context, userID int64, fingerprint string, kinds []string) ([]*sync_entity.SyncObject, error)
+	// ListAllByKindAfter 跨账号取这个类型里主键大于 afterID 的行，按主键升序、至多 limit
+	// 行，**墓碑也返回**——墓碑保留着最后一版载荷。调用方拿本页最后一行的 ID 当下一页的
+	// afterID，逐页扫完全表。它只服务启动期的供应商密钥检查，不是某个账号的读路径。
+	ListAllByKindAfter(ctx context.Context, kind string, afterID int64, limit int) ([]*sync_entity.SyncObject, error)
+	// ReplacePayload 只换这一行的载荷，version、updated_at、updatetime 都不动，于是不会
+	// 被任何设备当成一次修改。**只能用于内容不变、只换存储形态的改写**（换一把密钥重新
+	// 加密），并且必须在用 FindForUpdate 锁住这一行的同一个事务里调用：payload 是 JSON
+	// 列，MySQL 会把文本规范化，拿旧载荷的文本当 WHERE 条件挡不住并发改写。
+	ReplacePayload(ctx context.Context, id int64, payload string) error
 	// DeleteTombstonesBefore 真正删掉删除时间早于 cutoff 的墓碑行（决策 9），
 	// 返回删掉的行数。cutoff 由 service 按墓碑窗口算出：窗口内的墓碑必须留着，
 	// 它是尚未拉取的设备赖以知道「这行被删了」的唯一凭据。
@@ -249,4 +258,24 @@ func (r *objectRepo) ListLiveByFingerprint(
 		return nil, err
 	}
 	return out, nil
+}
+
+func (r *objectRepo) ListAllByKindAfter(
+	ctx context.Context, kind string, afterID int64, limit int,
+) ([]*sync_entity.SyncObject, error) {
+	var out []*sync_entity.SyncObject
+	if err := db.Ctx(ctx).Where("kind=? AND id>?", kind, afterID).
+		Order("id ASC").Limit(limit).Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ReplacePayload 直接走 ctx 里那条连接（调用方的事务），不经 gorm 的语句流水线：载荷里是
+// 密文，而那条流水线会把参数拼进 SQL——语句失败或超过慢查询阈值时写进日志，开了 trace
+// 还会写进 span。
+func (r *objectRepo) ReplacePayload(ctx context.Context, id int64, payload string) error {
+	_, err := db.Ctx(ctx).Statement.ConnPool.ExecContext(ctx,
+		"UPDATE sync_objects SET payload=? WHERE id=?", payload, id)
+	return err
 }

@@ -1,14 +1,24 @@
 package sync_repo
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"regexp"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/agentre-hub/agentre/pkg/syncwire"
+	"github.com/cago-frame/cago/database/db"
+	"github.com/cago-frame/cago/pkg/logger"
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+	"go.uber.org/zap/zaptest/observer"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/repository/dbutil"
@@ -871,4 +881,90 @@ func TestLockAccountSeq_GivenNoSeqRow_ThenNoError(t *testing.T) {
 
 	assert.NoError(t, r.LockAccountSeq(ctx, 7))
 	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// 启动时的密钥检查要看到每一个账号、每一行（墓碑也带着密文）：谓词里只有 kind 与主键
+// 游标，按主键升序、有上限地取。
+func TestListAllByKindAfter_ThenOneBoundedPageAcrossAccountsIncludingTombstones(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+	r := NewSyncObject()
+
+	mock.ExpectQuery("^"+regexp.QuoteMeta(
+		"SELECT * FROM `sync_objects` WHERE kind=? AND id>? ORDER BY id ASC LIMIT ?")+"$").
+		WithArgs("llm_provider", int64(40), 2).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "sync_id", "payload", "deleted_at"}).
+			AddRow(int64(41), int64(7), "prov-1", `{"a":1}`, int64(0)).
+			AddRow(int64(43), int64(8), "prov-2", `{"a":2}`, int64(1700)))
+
+	got, err := r.ListAllByKindAfter(ctx, "llm_provider", 40, 2)
+	assert.NoError(t, err)
+	if assert.Len(t, got, 2) {
+		assert.Equal(t, int64(7), got[0].UserID)
+		assert.Equal(t, int64(8), got[1].UserID)
+		assert.True(t, got[1].IsDeleted(), "墓碑也取回")
+	}
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestListAllByKindAfter_GivenQueryFails_ThenErrorPropagates(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+	boom := errors.New("connection refused")
+	mock.ExpectQuery(regexp.QuoteMeta("FROM `sync_objects`")).WillReturnError(boom)
+
+	_, err := NewSyncObject().ListAllByKindAfter(ctx, "llm_provider", 0, 2)
+	assert.ErrorIs(t, err, boom)
+}
+
+// 重新加密只换载荷的加密方式，不是一次同步写入：SET 里只能有 payload。version、
+// updated_at、updatetime 一个都不许跟着动，否则设备会把它当成一次新的修改。
+func TestReplacePayload_ThenSetsOnlyThePayloadOfThatRow(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+
+	mock.ExpectExec("^"+regexp.QuoteMeta("UPDATE sync_objects SET payload=? WHERE id=?")+"$").
+		WithArgs(`{"api_key":"x"}`, int64(41)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	assert.NoError(t, NewSyncObject().ReplacePayload(ctx, 41, `{"api_key":"x"}`))
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// 它要落在调用方那个事务里：锁住那一行的正是这个事务。
+func TestReplacePayload_GivenTransactionInContext_ThenRunsInsideIt(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+	boom := errors.New("roll back")
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE sync_objects")).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectRollback()
+
+	err := db.Ctx(ctx).Transaction(func(tx *gorm.DB) error {
+		require.IsType(t, &sql.Tx{}, tx.Statement.ConnPool)
+		if err := NewSyncObject().ReplacePayload(db.WithContextDB(ctx, tx), 41, `{}`); err != nil {
+			return err
+		}
+		return boom
+	})
+
+	assert.ErrorIs(t, err, boom)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// 载荷里是密文。cago 的 gorm 日志在语句失败或变慢时会把参数一起拼进 SQL 打出来，这条
+// 语句失败时，日志与错误里都不许有载荷。
+func TestReplacePayload_GivenUpdateFails_ThenReturnsTheErrorWithoutLoggingThePayload(t *testing.T) {
+	ctx, gormDB, mock := hubtest.Database(t)
+	core, logs := observer.New(zapcore.DebugLevel)
+	ctx = logger.WithContextLogger(ctx, zap.New(core))
+	ctx = db.WithContextDB(ctx, gormDB.Session(&gorm.Session{
+		Logger: db.NewLogger(db.MySQL, gormlogger.Config{LogLevel: gormlogger.Info}),
+	}))
+	boom := errors.New("lock wait timeout")
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE ")).WillReturnError(boom)
+
+	err := NewSyncObject().ReplacePayload(ctx, 41, `{"api_key":"enc:v1:ciphertext"}`)
+
+	require.ErrorIs(t, err, boom)
+	assert.NotContains(t, err.Error(), "ciphertext")
+	for _, entry := range logs.All() {
+		assert.NotContains(t, entry.Message, "ciphertext")
+	}
 }

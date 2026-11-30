@@ -146,6 +146,21 @@ func (mr *MockSyncObjectRepoMockRecorder) FindMany(ctx, userID, syncIDs any) *go
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindMany", reflect.TypeOf((*MockSyncObjectRepo)(nil).FindMany), ctx, userID, syncIDs)
 }
 
+// ListAllByKindAfter mocks base method.
+func (m *MockSyncObjectRepo) ListAllByKindAfter(ctx context.Context, kind string, afterID int64, limit int) ([]*sync_entity.SyncObject, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListAllByKindAfter", ctx, kind, afterID, limit)
+	ret0, _ := ret[0].([]*sync_entity.SyncObject)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListAllByKindAfter indicates an expected call of ListAllByKindAfter.
+func (mr *MockSyncObjectRepoMockRecorder) ListAllByKindAfter(ctx, kind, afterID, limit any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListAllByKindAfter", reflect.TypeOf((*MockSyncObjectRepo)(nil).ListAllByKindAfter), ctx, kind, afterID, limit)
+}
+
 // ListByKinds mocks base method.
 func (m *MockSyncObjectRepo) ListByKinds(ctx context.Context, userID int64, kinds []string) ([]*sync_entity.SyncObject, error) {
 	m.ctrl.T.Helper()
@@ -189,6 +204,20 @@ func (m *MockSyncObjectRepo) ListSince(ctx context.Context, userID, cursor int64
 func (mr *MockSyncObjectRepoMockRecorder) ListSince(ctx, userID, cursor, limit any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListSince", reflect.TypeOf((*MockSyncObjectRepo)(nil).ListSince), ctx, userID, cursor, limit)
+}
+
+// ReplacePayload mocks base method.
+func (m *MockSyncObjectRepo) ReplacePayload(ctx context.Context, id int64, payload string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReplacePayload", ctx, id, payload)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ReplacePayload indicates an expected call of ReplacePayload.
+func (mr *MockSyncObjectRepoMockRecorder) ReplacePayload(ctx, id, payload any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReplacePayload", reflect.TypeOf((*MockSyncObjectRepo)(nil).ReplacePayload), ctx, id, payload)
 }
 
 // Save mocks base method.

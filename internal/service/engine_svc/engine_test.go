@@ -190,7 +190,7 @@ func TestUpdateProvider_GivenBaseURLCleared_ThenSavesTheEmptyDefault(t *testing.
 
 	objects.EXPECT().FindForUpdate(gomock.Any(), int64(7), "anthropic-main").Return(&sync_entity.SyncObject{
 		ID: 1, UserID: 7, Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main",
-		Payload: `{"name":"Anthropic","type":"anthropic","base_url":"https://proxy.example.com","api_key":"sk-old"}`,
+		Payload: sealedFor(t, 7, "anthropic-main", `{"name":"Anthropic","type":"anthropic","base_url":"https://proxy.example.com","api_key":"sk-old"}`),
 	}, nil)
 	states.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(3), nil)
 	var saved *sync_entity.SyncObject
@@ -253,7 +253,7 @@ func TestUpdateProvider_GivenEmptyAPIKey_ThenPreservesStoredCredential(t *testin
 
 	objects.EXPECT().FindForUpdate(gomock.Any(), int64(7), "anthropic-main").Return(&sync_entity.SyncObject{
 		ID: 1, UserID: 7, Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main",
-		Payload: `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-old"}`,
+		Payload: sealedFor(t, 7, "anthropic-main", `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-old"}`),
 	}, nil)
 	states.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(3), nil)
 	var saved *sync_entity.SyncObject
@@ -284,7 +284,7 @@ func TestUpdateProvider_GivenMaskedAPIKeyPlaceholder_ThenPreservesStoredCredenti
 
 	objects.EXPECT().FindForUpdate(gomock.Any(), int64(7), "anthropic-main").Return(&sync_entity.SyncObject{
 		ID: 1, UserID: 7, Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main",
-		Payload: `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-old"}`,
+		Payload: sealedFor(t, 7, "anthropic-main", `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-old"}`),
 	}, nil)
 	states.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(3), nil)
 	var saved *sync_entity.SyncObject

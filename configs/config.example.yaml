@@ -104,7 +104,10 @@ server:
     base_domain: ""
   # 供应商 API key 落库前的加密密钥：标准 base64 编码的 32 字节，用 `openssl rand -base64 32`
   # 生成；env 覆盖 AGENTRE_SERVER_PROVIDER_KEY_ENCRYPTION_KEY。它只在配置里、不进数据库，
-  # 真实取值不要写进受版本控制的文件。留空照常启动，但库里一有 key 要加密或解密就报错
-  # （升级迁移遇到明文 key 会让启动失败），从不退回明文存储。配上之后不能换、不能丢：
-  # 已加密的 key 只有这一把打得开。
+  # 真实取值不要写进受版本控制的文件。留空时不能保存带 key 的供应商（从不退回明文存储）；
+  # 库里已有加密的 key 时，留空或换成别的密钥都会让启动失败。不能丢，换密钥的步骤见
+  # deploy/README.md。
   provider_key_encryption_key: ""
+  # 换密钥时留下的旧密钥：一把或几把，逗号分隔（是一个字符串，不是列表），格式同上；env 覆盖
+  # AGENTRE_SERVER_PROVIDER_KEY_ENCRYPTION_OLD_KEYS。只用来解密，日志提示可以移除之后才清空。
+  provider_key_encryption_old_keys: ""

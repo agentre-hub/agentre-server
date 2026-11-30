@@ -413,7 +413,11 @@ func TestServerConfig_ConsoleOriginsAreThePublicOriginPlusConfiguredOnes(t *test
 
 // 供应商 key 的加密密钥（规格 2026-11-25「凭据 › server」）：来自 server 配置、不进
 // 数据库。走真实 YAML 文件源把键名钉住；env 覆盖给 compose / k8s secret 那条路。
-const testProviderKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=" // base64("0123456789abcdef0123456789abcdef")
+const (
+	testProviderKey      = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=" // base64("0123456789abcdef0123456789abcdef")
+	testOldProviderKey   = "ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA=" // base64("fedcba9876543210fedcba9876543210")
+	testOlderProviderKey = "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=" // base64("a" * 32)
+)
 
 func loadServerYAML(t *testing.T, serverYAML string) *ServerConfig {
 	t.Helper()
@@ -453,8 +457,59 @@ func TestLoadServerConfig_ProviderKeyEncryptionKeyFromEnv(t *testing.T) {
 	sealsLikeKey(t, got.ProviderKeys, testProviderKey)
 }
 
-// 没配密钥照常启动：没有任何 key 要加解密的部署（全新库、e2e）用不着它。真需要它的
-// 时候——库里有 key 要迁移、要写入一把 key、要读出一段密文——在那一刻报
+// 轮换用的旧密钥：配置与 env 都是逗号分隔的一串，env 整份覆盖配置。它们只用来解密，新密文仍然
+// 只用当前密钥；解析之后同样不留原文。
+func TestLoadServerConfig_ProviderKeyEncryptionOldKeysAreConfigurable(t *testing.T) {
+	current := "  provider_key_encryption_key: \"" + testProviderKey + "\"\n"
+	for name, tc := range map[string]struct {
+		yaml, env string
+		opens     []string
+	}{
+		"one in yaml":       {current + "  provider_key_encryption_old_keys: \"" + testOldProviderKey + "\"\n", "", []string{testOldProviderKey}},
+		"several in yaml":   {current + "  provider_key_encryption_old_keys: \"" + testOldProviderKey + ", " + testOlderProviderKey + ",\"\n", "", []string{testOldProviderKey, testOlderProviderKey}},
+		"several in env":    {current, testOldProviderKey + "," + testOlderProviderKey, []string{testOldProviderKey, testOlderProviderKey}},
+		"env replaces yaml": {current + "  provider_key_encryption_old_keys: \"not-a-key\"\n", testOldProviderKey, []string{testOldProviderKey}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("AGENTRE_SERVER_PROVIDER_KEY_ENCRYPTION_OLD_KEYS", tc.env)
+
+			got := loadServerYAML(t, tc.yaml)
+
+			sealsLikeKey(t, got.ProviderKeys, testProviderKey)
+			assert.True(t, got.ProviderKeys.HasOldKeys())
+			ref := providerkey.Ref{UserID: 7, SyncID: "prov-1"}
+			for _, key := range tc.opens {
+				old, err := providerkey.ParseKey(key)
+				require.NoError(t, err)
+				sealed, err := old.Seal(ref, "sk-secret")
+				require.NoError(t, err)
+				opened, err := got.ProviderKeys.Open(ref, sealed)
+				require.NoError(t, err)
+				assert.Equal(t, "sk-secret", opened)
+			}
+			assert.Empty(t, got.ProviderKeyEncryptionKey)
+			assert.Empty(t, got.ProviderKeyEncryptionOldKeys, "解析之后不再留着密钥原文")
+		})
+	}
+}
+
+// 解析失败的原文会进启动失败的日志，yaml 的报错带着标量的开头几个字符。旧密钥因此是一个
+// 字符串而不是列表：写成单个值就是合法配置，误写成列表时报错里也没有任何取值。
+func TestServerConfig_GivenOldKeysWrittenAsAList_ThenTheErrorDoesNotEchoThem(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("env: dev\ndebug: true\nsource: file\nserver:\n"+
+		"  provider_key_encryption_old_keys: [\""+testOldProviderKey+"\"]\n"), 0o600))
+	cfg, err := configs.NewConfig("agentre-server", configs.WithConfigFile(path))
+	require.NoError(t, err)
+
+	err = cfg.Scan(context.Background(), "server", &ServerConfig{})
+
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), testOldProviderKey[:4])
+}
+
+// 没配密钥照常加载：没有任何 key 要加解密的部署（全新库、e2e）用不着它。真需要它的
+// 时候——启动检查看到库里有密文、要写入一把 key、要读出一段密文——在那一刻报
 // providerkey.ErrNotConfigured，绝不退回明文存储。
 func TestLoadServerConfig_GivenNoProviderKeyEncryptionKey_ThenLoadsWithoutCipher(t *testing.T) {
 	got := loadServerYAML(t, "  public_url: \"http://localhost:8443\"\n")
@@ -471,5 +526,5 @@ func TestRegisterDefaults_InstallsProviderKeyCipher(t *testing.T) {
 
 	RegisterDefaults(&ServerConfig{ProviderKeys: keys})
 
-	assert.Same(t, keys, providerkey.Default(), "sync_svc、engine_svc 与升级迁移读的都是这一份")
+	assert.Same(t, keys, providerkey.Default(), "sync_svc 与 engine_svc（含启动检查）读的都是这一份")
 }

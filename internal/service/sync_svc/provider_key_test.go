@@ -2,16 +2,19 @@ package sync_svc
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/smartystreets/goconvey/convey"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"go.uber.org/zap"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
+	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
 // 规格 2026-11-25「凭据 › server」：供应商 key 以应用层加密后存储，账号同步照旧把明文
@@ -142,6 +145,44 @@ func TestPull_GivenCiphertextTheConfiguredKeyCannotOpen_ThenFails(t *testing.T) 
 
 		assert.ErrorIs(t, err, providerkey.ErrUnopenable)
 	})
+}
+
+// 存着的 key 不是密文（存活行与墓碑一样）：下行如实失败，不把它当 key 交出去，错误与
+// 日志里也没有它。
+func TestPull_GivenStoredKeyThatIsNotCiphertext_ThenFailsWithoutExposingIt(t *testing.T) {
+	for _, deletedAt := range []int64{0, testNow} {
+		ctx, m, svc := setupSyncTest(t)
+		useProviderKeys(t, serverKey)
+		m.object.EXPECT().ListSince(gomock.Any(), testUserID, int64(0), DefaultPullLimit).Return([]*sync_entity.SyncObject{
+			{UserID: testUserID, Kind: sync_entity.KindLLMProvider, SyncID: "prov-1", Payload: keyedProvider, Version: 1, DeletedAt: deletedAt},
+		}, nil)
+		logs := hubtest.Logs(t)
+
+		out, err := svc.Pull(ctx, PullInput{UserID: testUserID, DeviceID: testDeviceID})
+
+		assert.Nil(t, out)
+		require.ErrorIs(t, err, providerkey.ErrUnopenable)
+		assert.NotContains(t, err.Error(), "sk-secret")
+		require.NotZero(t, logs.FilterField(zap.String("syncId", "prov-1")).Len(), "失败要指出是哪个供应商")
+		for _, entry := range logs.All() {
+			assert.NotContains(t, entry.Message+fmt.Sprint(entry.ContextMap()), "sk-secret")
+		}
+	}
+}
+
+// 空 key 是「没填」，不是损坏：没配加密密钥的 server 也照样原样下发。
+func TestPull_GivenEmptyAPIKey_ThenDeliveredVerbatimEvenWithoutEncryptionKey(t *testing.T) {
+	ctx, m, svc := setupSyncTest(t)
+	providerkey.SetDefault(nil)
+	payload := `{"name":"Ollama","api_key":""}`
+	m.object.EXPECT().ListSince(gomock.Any(), testUserID, int64(0), DefaultPullLimit).Return([]*sync_entity.SyncObject{
+		{UserID: testUserID, Kind: sync_entity.KindLLMProvider, SyncID: "prov-1", Payload: payload, Version: 1},
+	}, nil)
+
+	out, err := svc.Pull(ctx, PullInput{UserID: testUserID, DeviceID: testDeviceID})
+
+	require.NoError(t, err)
+	assert.Equal(t, payload, string(out.Items[0].Payload))
 }
 
 // 冲突应答带回的被覆盖正文同样只给桌面端明文（R5 追回要的是那把 key 本身），别的设备

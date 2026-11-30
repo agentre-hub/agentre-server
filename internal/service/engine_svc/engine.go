@@ -199,8 +199,8 @@ func revokeProviderLeasesAfterCommit(ctx context.Context, userID int64, provider
 // 读、改、写同在一个事务里，读带行锁（问题 7），单模型端点（provider_model.go）也
 // 走这一条骨架，只是 mutate 改的是 models 数组里的一个元素。
 //
-// mutate 看到的 row.Payload 是解开的明文形态，写回之前再整体加密（换一个 nonce）——
-// 迁移之前留下的明文 key 因此在下一次改写时变成密文。解不开就整体失败、不落库。
+// mutate 看到的 row.Payload 是解开的明文形态，写回之前再用当前密钥整体加密（换一个
+// nonce）。解不开就整体失败、不落库。
 func writeLockedProvider(
 	ctx context.Context, userID int64, key string,
 	mutate func(ctx context.Context, row *sync_entity.SyncObject) error,

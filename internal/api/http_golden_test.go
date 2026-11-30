@@ -95,6 +95,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_facts_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
+	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
 	"github.com/agentre-hub/agentre-server/internal/pkg/session"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo/mock_device_facts_repo"
@@ -202,6 +203,20 @@ type recordedResponse struct {
 	// Body 是服务端写回的原始字节。用 json.RawMessage 承接，MarshalIndent 只重排缩进、
 	// 不重排键序——录下来的键序就是服务端真实发出的键序（结构体按声明序，gin.H 按字典序）。
 	Body json.RawMessage `json:"body"`
+}
+
+// goldenEncryptionKey 是 base64("0123456789abcdef0123456789abcdef")，只给录制用：供应商
+// 那几行的 key 在库里是密文，真实 service 要解得开。密文每次都不同，但它进不了任何响应。
+const goldenEncryptionKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+
+// sealedGoldenProvider 把供应商载荷里的 key 换成落库的样子，绑在录制账号与这个供应商上。
+// 只在 arrange 里调用：那时 record 已经装好录制用的密钥。
+func sealedGoldenProvider(syncID, payload string) string {
+	out, err := providerkey.SealPayload(providerkey.Default(), providerkey.Ref{UserID: goldenUserID, SyncID: syncID}, payload)
+	if err != nil {
+		panic("seal golden provider fixture: " + err.Error())
+	}
+	return out
 }
 
 // goldenExchanges 列出全部要录的往返。
@@ -509,7 +524,7 @@ func goldenExchanges() []exchange {
 				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, []string{sync_entity.KindLLMProvider}).
 					Return([]*sync_entity.SyncObject{{
 						Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main",
-						Payload: `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-engine-secret","models":[],"reach":{"mode":"devices","devices":["` + agentFingerpr + `"]}}`,
+						Payload: sealedGoldenProvider("anthropic-main", `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-engine-secret","models":[],"reach":{"mode":"devices","devices":["`+agentFingerpr+`"]}}`),
 					}}, nil)
 			},
 			wantStatus: http.StatusOK,
@@ -531,7 +546,7 @@ func goldenExchanges() []exchange {
 				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, []string{
 					sync_entity.KindLLMProvider, syncwire.KindEngineProfile, syncwire.KindDeviceCLIPath,
 				}).Return([]*sync_entity.SyncObject{
-					{Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main", Payload: `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-engine-secret","default_model_key":"m1","models":[{"model_key":"m1","model_id":"claude-sonnet","name":"Sonnet","enabled":true}],"reach":{"mode":"devices","devices":["` + agentFingerpr + `"]}}`},
+					{Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main", Payload: sealedGoldenProvider("anthropic-main", `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-engine-secret","default_model_key":"m1","models":[{"model_key":"m1","model_id":"claude-sonnet","name":"Sonnet","enabled":true}],"reach":{"mode":"devices","devices":["`+agentFingerpr+`"]}}`)},
 					{Kind: syncwire.KindEngineProfile, SyncID: "profile-1", Payload: `{"type":"acp","name":"ACP","provider_key":"","model_key":"","env_json":"","reasoning_effort":"","config":{"acpCommand":"/opt/acp/agent","acpArgs":["serve","--stdio"]},"account_default":true}`},
 					{Kind: syncwire.KindEngineProfile, SyncID: "profile-2", Payload: `{"type":"claudecode","name":"Claude Code","provider_key":"anthropic-main","model_key":"m1","env_json":"","reasoning_effort":"high","config":{}}`},
 					{Kind: syncwire.KindDeviceCLIPath, SyncID: "cli-1", ScopeSyncID: "claudecode", AgentredFingerprint: agentFingerpr, Payload: `{"cli_path":"/usr/local/bin/claude"}`},
@@ -558,7 +573,7 @@ func goldenExchanges() []exchange {
 				}, nil)
 				m.object.EXPECT().Find(gomock.Any(), goldenUserID, "anthropic-main").Return(&sync_entity.SyncObject{
 					UserID: goldenUserID, Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main",
-					Payload: `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-golden-fake-lease-key","enabled":true,"models":[],"reach":{"mode":"devices","devices":["` + agentFingerpr + `"]}}`,
+					Payload: sealedGoldenProvider("anthropic-main", `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-golden-fake-lease-key","enabled":true,"models":[],"reach":{"mode":"devices","devices":["`+agentFingerpr+`"]}}`),
 				}, nil)
 			},
 			wantStatus: http.StatusOK,
@@ -667,7 +682,7 @@ func goldenExchanges() []exchange {
 					{Kind: sync_entity.KindAgent, SyncID: "agent-1", Payload: `{"name":"Eva","engine":{"engine_profile_sync_id":"profile-1","exec_constraint":{"mode":"any"}}}`},
 					{Kind: syncwire.KindEngineProfile, SyncID: "profile-1", Payload: `{"type":"codex","name":"Codex","account_default":true}`},
 					{Kind: syncwire.KindEngineProfile, SyncID: "profile-2", Payload: `{"type":"claudecode","name":"Claude Code","provider_key":"anthropic-main"}`},
-					{Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main", Payload: `{"name":"Anthropic","api_key":"sk-engine-secret","reach":{"mode":"any"}}`},
+					{Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main", Payload: sealedGoldenProvider("anthropic-main", `{"name":"Anthropic","api_key":"sk-engine-secret","reach":{"mode":"any"}}`)},
 					{ID: 1, Kind: syncwire.KindDevicePref, SyncID: "pref-1", AgentredFingerprint: goldenFingerprint, Payload: `{"labels":["home"],"sort_order":0}`},
 					{ID: 2, Kind: syncwire.KindDevicePref, SyncID: "pref-2", AgentredFingerprint: agentFingerpr, Payload: `{"labels":[],"sort_order":1}`},
 					{Kind: sync_entity.KindProject, SyncID: projectSyncID, Payload: `{"name":"agentre"}`},
@@ -755,6 +770,11 @@ func record(t *testing.T, ex exchange) []byte {
 	sync_repo.RegisterSyncLocalPath(m.localPath)
 	device_repo.RegisterDevice(m.device)
 	device_facts_repo.RegisterDeviceFacts(m.facts)
+	previousKeys := providerkey.Default()
+	t.Cleanup(func() { providerkey.SetDefault(previousKeys) })
+	keys, err := providerkey.ParseKey(goldenEncryptionKey)
+	require.NoError(t, err)
+	providerkey.SetDefault(keys)
 	engine_svc.SetDefault(engine_svc.New())
 	// 租约的到期时刻进了响应体：时钟钉死，样本才逐次可复现。
 	engine_svc.SetLeases(engine_svc.NewLeaseSvc(func() time.Time { return goldenLeaseNow }))

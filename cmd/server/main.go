@@ -146,6 +146,12 @@ func main() {
 		Registry(cago.FuncComponent(func(ctx context.Context, _ *configs.Config) error {
 			return migrations.RunMigrations(db.Default())
 		})).
+		// 供应商 key 的加密密钥检查与重新加密：表要先建好，检查没过之前不能对外服务，
+		// 所以夹在迁移与定时任务、mux 之间。密钥配错时启动失败，次序由
+		// startup_order_test.go 守着。
+		Registry(cago.FuncComponent(func(ctx context.Context, _ *configs.Config) error {
+			return engine_svc.EnsureProviderKeys(ctx)
+		})).
 		Registry(cago.FuncComponent(task.Task)).
 		// 常驻镜像自己不在 Start 里做事（那份常驻在 bootstrap.RegisterDefaults 里
 		// 就建好了），它在这里只为拿到 CloseHandle：进程退出时收工，手里每一份

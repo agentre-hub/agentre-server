@@ -13,6 +13,7 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
+	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
 )
 
 // 规格 2026-11-25「组织成员与执行位置解耦」带来的三种新 kind 与新可选字段。
@@ -177,9 +178,11 @@ func TestPurgeDeviceSyncObjects_GivenDeviceCLIPath_ThenTombstonedAlong(t *testin
 func TestPull_GivenLLMProvider_ThenAPIKeyOnlyForDesktopDevices(t *testing.T) {
 	provider := `{"name":"x","type":"anthropic","base_url":"https://a","api_key":"sk-secret","default_model_key":"m","enabled":true,"models":[],"reach":{"mode":"any"}}`
 	agent := `{"name":"a","api_key_hint":"keep"}`
+	stored, err := providerkey.SealPayload(useProviderKeys(t, serverKey), provRef, provider)
+	require.NoError(t, err)
 	rows := func() []*sync_entity.SyncObject {
 		return []*sync_entity.SyncObject{
-			{Kind: sync_entity.KindLLMProvider, SyncID: "prov-1", Payload: provider, Version: 1},
+			{Kind: sync_entity.KindLLMProvider, SyncID: "prov-1", Payload: stored, Version: 1},
 			{Kind: sync_entity.KindAgent, SyncID: "a1", Payload: agent, Version: 2},
 			{Kind: sync_entity.KindLLMProvider, SyncID: "prov-gone", Payload: `{}`, Version: 3, DeletedAt: testNow},
 		}
@@ -215,7 +218,7 @@ func TestPull_GivenLLMProvider_ThenAPIKeyOnlyForDesktopDevices(t *testing.T) {
 		out, err := svc.Pull(ctx, PullInput{UserID: testUserID, DeviceID: testDeviceID})
 
 		assert.NoError(t, err)
-		assert.Equal(t, provider, string(out.Items[0].Payload))
+		assert.JSONEq(t, provider, string(out.Items[0].Payload))
 	})
 	convey.Convey("设备行查不到：按非桌面端处置", t, func() {
 		ctx, m, svc := setupSyncTest(t)
