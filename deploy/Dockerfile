@@ -4,13 +4,17 @@ ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian12
 
 FROM ${NODE_IMAGE} AS web
 ARG NPM_REGISTRY=https://registry.npmjs.org
-ENV COREPACK_NPM_REGISTRY=${NPM_REGISTRY} \
-    npm_config_registry=${NPM_REGISTRY} \
+ENV npm_config_registry=${NPM_REGISTRY} \
     CI=true
 WORKDIR /src
-RUN corepack enable
+# 只先拷 pin 文件，pnpm 安装层不随前端源码变化
+COPY frontend/package.json ./frontend/package.json
+# Node 26 不再内置包管理器垫片,pnpm 版本只从 package.json 的 packageManager 取
+RUN PNPM_VERSION="$(sed -n 's/.*"packageManager": *"pnpm@\([^"]*\)".*/\1/p' frontend/package.json)" \
+ && test -n "${PNPM_VERSION}" \
+ && npm install -g --registry="${NPM_REGISTRY}" "pnpm@${PNPM_VERSION}"
 COPY frontend ./frontend
-RUN cd frontend && pnpm install --frozen-lockfile && pnpm build
+RUN cd frontend && pnpm install --frozen-lockfile --registry="${NPM_REGISTRY}" && pnpm build
 
 FROM ${GO_IMAGE} AS go
 ARG GOPROXY=https://proxy.golang.org,direct
