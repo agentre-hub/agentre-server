@@ -193,6 +193,11 @@ function renderOverview() {
   );
 }
 
+/** 等统计落地：四格摘要取到数才有；热力网格和卡片加载时就在，等它们等不到数据。 */
+function awaitStats() {
+  return screen.findByTestId("tile-conversations");
+}
+
 /** 把视口切到窄屏。AppShell / 热力卡都靠 useIsMobile 走另一套形态。 */
 function setViewport(mobile: boolean) {
   window.matchMedia = ((query: string) => ({
@@ -377,7 +382,7 @@ describe("overview: 活跃热力", () => {
     serve();
     renderOverview();
 
-    await screen.findByTestId("heatmap-grid");
+    await awaitStats();
     const columns = screen.getAllByTestId("heat-week");
     // 列数由左列**实测的宽度**定（heatmapColumnsFor，账在 heatmap-grid.test.ts）。
     // jsdom 没有布局、clientWidth 恒为 0，所以这里落在「还没量到」的兜底那一档；
@@ -405,7 +410,7 @@ describe("overview: 活跃热力", () => {
     serve();
     renderOverview();
 
-    await screen.findByTestId("heatmap-grid");
+    await awaitStats();
     expect(screen.getByText("Busiest day")).toBeTruthy();
     expect(screen.getByText("Average per active day")).toBeTruthy();
     // 带单位：稿子上是「11 条」「5.4 条」。一个光秃秃的 11 挨着「最活跃的一天」，
@@ -447,7 +452,7 @@ describe("overview: 分布卡", () => {
     serve();
     renderOverview();
 
-    await screen.findByText("Agent usage");
+    await screen.findByText("Backend Agent");
     const rows = screen.getAllByTestId("agent-rank-row");
     expect(rows.map((r) => r.getAttribute("data-sync-id"))).toEqual([
       "ag-1",
@@ -465,7 +470,7 @@ describe("overview: 分布卡", () => {
     serve();
     renderOverview();
 
-    await screen.findByText("Agent usage");
+    await screen.findByText("QA Agent");
     const qa = screen
       .getAllByTestId("agent-rank-row")
       .find((r) => r.getAttribute("data-sync-id") === "ag-2")!;
@@ -487,7 +492,7 @@ describe("overview: 分布卡", () => {
     renderOverview();
 
     const card = await screen.findByTestId("card-backends");
-    expect(within(card).getByText("Claude Code")).toBeTruthy();
+    expect(await within(card).findByText("Claude Code")).toBeTruthy();
     expect(within(card).getByText("Codex")).toBeTruthy();
     expect(within(card).getByText("Not reported")).toBeTruthy();
     // 两个空是两件不同的事，不能并成一行。
@@ -500,7 +505,7 @@ describe("overview: 分布卡", () => {
     renderOverview();
 
     const card = await screen.findByTestId("card-projects");
-    expect(within(card).getByText("agentre-server")).toBeTruthy();
+    expect(await within(card).findByText("agentre-server")).toBeTruthy();
     expect(within(card).getByText("No project")).toBeTruthy();
   });
 
@@ -971,7 +976,7 @@ describe("overview: 移动端", () => {
     serve();
     renderOverview();
 
-    await screen.findByTestId("heatmap-grid");
+    await awaitStats();
     const chevron = (id: string) =>
       screen.getByTestId(id).closest("a")?.querySelector("[data-tile-chevron]");
     expect(chevron("tile-conversations")).not.toBeNull();
@@ -1015,7 +1020,7 @@ describe("overview: 移动端", () => {
     serve();
     renderOverview();
 
-    await screen.findByTestId("heatmap-grid");
+    await awaitStats();
     expect(screen.getByTestId("heatmap-readout").textContent).toBe(
       "Tap a cell to see that day",
     );
@@ -1042,7 +1047,7 @@ describe("overview: 移动端", () => {
     serve();
     renderOverview();
 
-    await screen.findByTestId("heatmap-grid");
+    await awaitStats();
     const conv = screen.getByTestId("tile-conversations").closest("a");
     const online = screen.getByTestId("tile-online").closest("a");
     expect(conv?.getAttribute("href")).toBe("/chat");
@@ -1056,7 +1061,7 @@ describe("overview: 移动端", () => {
     serve();
     renderOverview();
 
-    await screen.findByTestId("heatmap-grid");
+    await awaitStats();
     expect(screen.getByTestId("tile-conversations").closest("a")).toBeNull();
     expect(screen.getByTestId("tile-online").closest("a")).toBeNull();
   });
@@ -1282,7 +1287,9 @@ describe("overview: 已删除的 Agent / 项目", () => {
     );
     expect(within(agentsCard).queryByText("ag-frontend")).toBeNull();
     const projectsCard = screen.getByTestId("card-projects");
-    expect(within(projectsCard).getByText("Deleted project")).toBeTruthy();
+    expect(
+      await within(projectsCard).findByText("Deleted project"),
+    ).toBeTruthy();
     expect(within(projectsCard).queryByText("pj-gone")).toBeNull();
   });
 
@@ -1301,7 +1308,9 @@ describe("overview: 已删除的 Agent / 项目", () => {
       expect(within(agentsCard).getByText("已删除的 Agent")).toBeTruthy(),
     );
     expect(
-      within(screen.getByTestId("card-projects")).getByText("已删除的项目"),
+      await within(screen.getByTestId("card-projects")).findByText(
+        "已删除的项目",
+      ),
     ).toBeTruthy();
   });
 

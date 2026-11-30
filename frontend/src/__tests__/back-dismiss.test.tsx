@@ -10,7 +10,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { useState } from "react";
+import { useLayoutEffect, useState, type ReactNode } from "react";
 import { vi } from "vitest";
 import {
   DropdownMenu,
@@ -32,6 +32,8 @@ import { ProjectDialogs } from "@/pages/chat/ProjectDialogs";
 import {
   BrowserRouter,
   MemoryRouter,
+  Router,
+  UNSAFE_createBrowserHistory,
   useLocation,
   useNavigate,
   useNavigationType,
@@ -632,11 +634,8 @@ describe("浏览器异步返回下：从一层浮层里开另一层", () => {
     fireEvent.click(screen.getByTestId("session-detail-menu-trigger"));
     await waitFor(() => expect(layerOf()).toBe(1));
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    // 记号由信息层直接让给 sheet，没有要等的：sheet 一露面就能按返回。
     await screen.findByTestId("confirm-sheet");
-    // 等两层的记号都安定下来：信息层退掉、sheet 那一层压上。
-    await waitFor(() => expect(layerOf()).toBeGreaterThanOrEqual(1));
-    await new Promise((r) => setTimeout(r, 30));
-    expect(screen.getByTestId("confirm-sheet")).toBeTruthy();
 
     browserBack();
     await waitFor(() =>
@@ -687,9 +686,9 @@ describe("浏览器异步返回下：从一层浮层里开另一层", () => {
     await waitFor(() => expect(layerOf()).toBe(1));
     fireEvent.click(screen.getByText("ask"));
     await screen.findByTestId("confirm-sheet");
-    await new Promise((r) => setTimeout(r, 30));
+    // 确认层压在菜单上面（第 2 层）；等菜单那一格真的退掉。
+    await waitFor(() => expect(layerOf()).toBe(1));
     expect(screen.getByTestId("confirm-sheet")).toBeTruthy();
-    expect(layerOf()).toBe(1);
 
     browserBack();
     await waitFor(() =>
@@ -699,4 +698,315 @@ describe("浏览器异步返回下：从一层浮层里开另一层", () => {
     browserBack();
     await waitFor(() => expect(winPath()).toBe("/prev"));
   });
+});
+
+/**
+ * BrowserRouter 用 transition 提交地址：记号已经压进历史、React 却还没提交新地址，页面
+ * 忙时这一段能拖很久，其间到的几次变化最后只提交最新的那一个。`HeldRouter` 用同一份
+ * 浏览器历史，把这一段固定住，不靠抢时间。
+ */
+describe("浏览器历史已经变了、地址还没提交", () => {
+  const winPath = () => window.location.pathname;
+  const layerOf = () =>
+    (window.history.state?.usr as Record<string, unknown> | undefined)
+      ?.agentreBackDismiss;
+  type Committed = Pick<
+    ReturnType<typeof UNSAFE_createBrowserHistory>,
+    "action" | "location"
+  >;
+  let held = false;
+  let commitLatest = () => {};
+
+  function HeldRouter({ children }: { children: ReactNode }) {
+    const [history] = useState(() =>
+      UNSAFE_createBrowserHistory({ v5Compat: true }),
+    );
+    const [committed, setCommitted] = useState<Committed>({
+      action: history.action,
+      location: history.location,
+    });
+    useLayoutEffect(() => {
+      commitLatest = () =>
+        setCommitted({ action: history.action, location: history.location });
+      return history.listen(() => {
+        if (!held) commitLatest();
+      });
+    }, [history]);
+    return (
+      <Router
+        location={committed.location}
+        navigationType={committed.action}
+        navigator={history}
+      >
+        {children}
+      </Router>
+    );
+  }
+  const holdLocation = () => {
+    held = true;
+  };
+  const commitLocation = () => {
+    held = false;
+    act(() => commitLatest());
+  };
+  /** 按一下系统返回，等浏览器真的退到位。 */
+  const browserBack = () =>
+    act(async () => {
+      const popped = new Promise((resolve) =>
+        window.addEventListener("popstate", resolve, { once: true }),
+      );
+      window.history.back();
+      await popped;
+    });
+
+  /** 一次点击里关 a 开 b；`order` 是两层的 effect 先后。 */
+  function Swap({ order }: { order: "close-first" | "open-first" }) {
+    const [a, setA] = useState(false);
+    const [b, setB] = useState(false);
+    const layerA = (
+      <Layer key="a" name="a" open={a} close={() => setA(false)} />
+    );
+    const layerB = (
+      <Layer key="b" name="b" open={b} close={() => setB(false)} />
+    );
+    return (
+      <>
+        <button onClick={() => setA(true)}>open-a</button>
+        <button
+          onClick={() => {
+            setA(false);
+            setB(true);
+          }}
+        >
+          swap
+        </button>
+        {order === "close-first" ? [layerA, layerB] : [layerB, layerA]}
+      </>
+    );
+  }
+  function Layer({
+    name,
+    open,
+    close,
+  }: {
+    name: string;
+    open: boolean;
+    close: () => void;
+  }) {
+    useBackDismiss(open, close);
+    return open ? <div data-testid={`overlay-${name}`} /> : null;
+  }
+  const renderSwap = (order: "close-first" | "open-first") =>
+    render(
+      <HeldRouter>
+        <Swap order={order} />
+      </HeldRouter>,
+    );
+
+  beforeEach(() => {
+    setViewport(true);
+    window.history.replaceState(null, "", "/prev");
+    window.history.pushState(null, "", "/chat");
+  });
+  afterEach(() => {
+    held = false;
+  });
+
+  it("刚打开就按返回：关掉这一层，停在原页", async () => {
+    render(
+      <HeldRouter>
+        <Overlay name="a" />
+      </HeldRouter>,
+    );
+    holdLocation();
+    fireEvent.click(screen.getByText("open-a"));
+    expect(layerOf()).toBe(1);
+
+    await browserBack();
+    commitLocation();
+
+    expect(screen.queryByTestId("overlay-a")).toBeNull();
+    expect(winPath()).toBe("/chat");
+    await browserBack();
+    expect(winPath()).toBe("/prev");
+  });
+
+  it("前一层的记号还在退，紧接着（另一次提交）又开一层：等退完再压，历史不多一格", async () => {
+    render(
+      <HeldRouter>
+        <Overlay name="a" />
+        <Overlay name="b" />
+      </HeldRouter>,
+    );
+    fireEvent.click(screen.getByText("open-a"));
+    const keyOfA = window.history.state?.key;
+    fireEvent.click(screen.getByText("close-a"));
+    fireEvent.click(screen.getByText("open-b"));
+    await waitFor(() => {
+      expect(layerOf()).toBe(1);
+      expect(window.history.state?.key).not.toBe(keyOfA);
+    });
+
+    await browserBack();
+
+    await waitFor(() => expect(screen.queryByTestId("overlay-b")).toBeNull());
+    expect(winPath()).toBe("/chat");
+    await browserBack();
+    expect(winPath()).toBe("/prev");
+  });
+
+  it("新的一层正在接过下面那层的记号时按返回：关掉新的一层，停在原页", async () => {
+    render(
+      <HeldRouter>
+        <Overlay name="a" />
+        <Overlay name="b" />
+      </HeldRouter>,
+    );
+    fireEvent.click(screen.getByText("open-a"));
+    await act(async () => {});
+    fireEvent.click(screen.getByText("open-b"));
+    await act(async () => {});
+    expect(layerOf()).toBe(2);
+    holdLocation();
+    const popped = new Promise((resolve) =>
+      window.addEventListener("popstate", resolve, { once: true }),
+    );
+    fireEvent.click(screen.getByText("close-a"));
+    await act(async () => {
+      await popped;
+    });
+    expect(layerOf()).toBe(1);
+
+    await browserBack();
+    commitLocation();
+
+    expect(screen.queryByTestId("overlay-b")).toBeNull();
+    expect(winPath()).toBe("/chat");
+    await browserBack();
+    expect(winPath()).toBe("/prev");
+  });
+
+  for (const landed of [true, false]) {
+    it(`换地址和换层落在同一次提交里（前一层的地址${landed ? "已" : "还没"}提交）：新的一层压自己的记号`, async () => {
+      function FollowSearch() {
+        const { search } = useLocation();
+        const navigate = useNavigate();
+        const [a, setA] = useState(false);
+        const [b, setB] = useState(true);
+        const onX = search === "?x=1";
+        return (
+          <>
+            <button onClick={() => setA(true)}>open-a</button>
+            <button onClick={() => navigate("/chat?x=1")}>go-x</button>
+            <Layer name="a" open={a && !onX} close={() => setA(false)} />
+            <Layer name="b" open={b && onX} close={() => setB(false)} />
+          </>
+        );
+      }
+      render(
+        <HeldRouter>
+          <FollowSearch />
+        </HeldRouter>,
+      );
+      if (!landed) holdLocation();
+      fireEvent.click(screen.getByText("open-a"));
+      await act(async () => {});
+      fireEvent.click(screen.getByText("go-x"));
+      commitLocation();
+      expect(screen.getByTestId("overlay-b")).toBeTruthy();
+      expect(layerOf()).toBe(1);
+
+      await browserBack();
+
+      await waitFor(() => expect(screen.queryByTestId("overlay-b")).toBeNull());
+      expect(window.location.search).toBe("?x=1");
+    });
+  }
+
+  it("浮层开着时页面 replace 了地址：收记号的那一退不算按返回，浮层留着", async () => {
+    function ReplaceSearch() {
+      const navigate = useNavigate();
+      return (
+        <button onClick={() => navigate("/chat?x=1", { replace: true })}>
+          replace-x
+        </button>
+      );
+    }
+    render(
+      <HeldRouter>
+        <Overlay name="a" />
+        <ReplaceSearch />
+      </HeldRouter>,
+    );
+    fireEvent.click(screen.getByText("open-a"));
+    await act(async () => {});
+    const popped = new Promise((resolve) =>
+      window.addEventListener("popstate", resolve, { once: true }),
+    );
+    fireEvent.click(screen.getByText("replace-x"));
+    await act(async () => {
+      await popped;
+    });
+    await waitFor(() => expect(layerOf()).toBe(1));
+    expect(window.location.search).toBe("?x=1");
+    expect(screen.getByTestId("overlay-a")).toBeTruthy();
+
+    await browserBack();
+
+    await waitFor(() => expect(screen.queryByTestId("overlay-a")).toBeNull());
+    expect(winPath()).toBe("/chat");
+  });
+
+  for (const order of ["close-first", "open-first"] as const) {
+    it(`已经按了返回、地址还没提交时又换层（${order}）：不会多退一格离开原页`, async () => {
+      renderSwap(order);
+      fireEvent.click(screen.getByText("open-a"));
+      await act(async () => {});
+      holdLocation();
+      await browserBack();
+      fireEvent.click(screen.getByText("swap"));
+      commitLocation();
+      // 多退的那一格是异步的：等一次真的往返，确认没有排着的返回。
+      await act(async () => {
+        const popped = new Promise((resolve) =>
+          window.addEventListener("popstate", resolve, { once: true }),
+        );
+        window.history.forward();
+        await popped;
+      });
+      expect(winPath()).toBe("/chat");
+    });
+  }
+
+  for (const order of ["close-first", "open-first"] as const) {
+    it(`一层换成另一层后马上按返回（${order}）：只关新的一层，停在原页`, async () => {
+      renderSwap(order);
+      fireEvent.click(screen.getByText("open-a"));
+      expect(layerOf()).toBe(1);
+      fireEvent.click(screen.getByText("swap"));
+
+      await browserBack();
+
+      await waitFor(() => expect(screen.queryByTestId("overlay-b")).toBeNull());
+      expect(winPath()).toBe("/chat");
+      await browserBack();
+      expect(winPath()).toBe("/prev");
+    });
+
+    it(`前一层的地址还没提交就换成另一层（${order}）：历史不多一格，一次返回就关`, async () => {
+      renderSwap(order);
+      holdLocation();
+      fireEvent.click(screen.getByText("open-a"));
+      fireEvent.click(screen.getByText("swap"));
+      commitLocation();
+      expect(screen.getByTestId("overlay-b")).toBeTruthy();
+
+      await browserBack();
+
+      await waitFor(() => expect(screen.queryByTestId("overlay-b")).toBeNull());
+      expect(winPath()).toBe("/chat");
+      await browserBack();
+      expect(winPath()).toBe("/prev");
+    });
+  }
 });

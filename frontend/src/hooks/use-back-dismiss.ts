@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   useLocation,
   useNavigate,
@@ -12,8 +18,8 @@ const BACK_DISMISS_STATE_KEY = "agentreBackDismiss";
 
 /**
  * 某一层从界面关掉、正在退它的记号：浏览器的 history.go 是异步的，退完之前地址还停在
- * 那条记号上。记着发起时那一条的 key；同一次提交里另一层要开（信息层 → 删除确认、
- * ••• 菜单 → 改名框），得等这一退落地再压，否则新压的记号会被这一退带走、多留一格。
+ * 那条记号上。记着发起时那一条的 key；这时另一层才要开（同一次提交里的直接让记号，
+ * 见 openingLayers），得等这一退落地再压，否则新压的记号会被这一退带走、多留一格。
  */
 let pendingPop: { key: string } | null = null;
 
@@ -39,11 +45,34 @@ type EntryRef = { current: Entry | null };
  */
 const liveEntries = new Set<EntryRef>();
 
+/**
+ * 这一次提交里正要开 / 正要关的层。一层换成另一层（信息层 → 删除确认）时记号直接让
+ * 过去，历史一格不动：先退再压的话，中间那一段按返回退不到新的这一层。两层谁的
+ * layout effect 先跑都有可能，先到的登记、后到的来配对；没配上的在随后的 effect 里清掉。
+ */
+const openingLayers = new Set<EntryRef>();
+const closingLayers = new Set<EntryRef>();
+
 /** 当前这一条历史上记着的浮层层数；没有记号按 0 算。 */
 export function backDismissLayerOf(state: unknown): number {
   if (typeof state !== "object" || state === null) return 0;
   const v = (state as Record<string, unknown>)[BACK_DISMISS_STATE_KEY];
   return typeof v === "number" ? v : 0;
+}
+
+/** 浏览器历史眼下那一条上的层数：location 还没提交时只有它说得准（react-router 把 state 放在 `usr`）。 */
+function browserLayer(): number {
+  const state = window.history.state as { usr?: unknown } | null;
+  return backDismissLayerOf(state?.usr);
+}
+
+/** 关的这一层眼下还占着它那条记号，可以原样让出去。没落地的那条 location 上看不到。 */
+function canHandOver(ref: EntryRef, here: Location): boolean {
+  const entry = ref.current;
+  if (!entry || entry.deferred || entry.adopt !== undefined || entry.collapse)
+    return false;
+  const now = entry.landed ? backDismissLayerOf(here.state) : browserLayer();
+  return now >= entry.level;
 }
 
 /**
@@ -70,8 +99,8 @@ export function useBackDismiss(open: boolean, close: () => void): void {
 
   const locationRef = useRef(location);
   const closeRef = useRef(close);
-  // 排在其它 effect 之前：它们读到的永远是本次渲染的 location 与 close。
-  useEffect(() => {
+  // 排在其它 effect 之前：它们（含 layout effect）读到的永远是本次渲染的 location 与 close。
+  useLayoutEffect(() => {
     locationRef.current = location;
     closeRef.current = close;
   });
@@ -81,6 +110,8 @@ export function useBackDismiss(open: boolean, close: () => void): void {
     liveEntries.add(entryRef);
     return () => {
       liveEntries.delete(entryRef);
+      openingLayers.delete(entryRef);
+      closingLayers.delete(entryRef);
     };
   }, []);
 
@@ -104,7 +135,33 @@ export function useBackDismiss(open: boolean, close: () => void): void {
   );
 
   const active = open && enabled;
+  useLayoutEffect(() => {
+    const here = locationRef.current;
+    if (active) {
+      if (entryRef.current) return;
+      const from = [...closingLayers].find((r) => canHandOver(r, here));
+      if (!from) {
+        openingLayers.add(entryRef);
+        return;
+      }
+      closingLayers.delete(from);
+      entryRef.current = from.current;
+      from.current = null;
+    } else if (canHandOver(entryRef, here)) {
+      const [to] = openingLayers;
+      if (!to) {
+        closingLayers.add(entryRef);
+        return;
+      }
+      openingLayers.delete(to);
+      to.current = entryRef.current;
+      entryRef.current = null;
+    }
+  }, [active]);
+
   useEffect(() => {
+    openingLayers.delete(entryRef);
+    closingLayers.delete(entryRef);
     if (active) {
       if (entryRef.current) return;
       if (pendingPop?.key === locationRef.current.key) {
@@ -134,6 +191,24 @@ export function useBackDismiss(open: boolean, close: () => void): void {
       void navigate(-1);
     }
   }, [active, navigate, push]);
+
+  // 记号压进历史到 location 提交之间隔着一次 transition，页面忙时能拖很久。这期间按
+  // 返回，记号退掉了而 location 从头到尾没变过，下面那段看不到；接手下面那层的记号时
+  // 同样可能跳过要等的那一格。这两种都直接认浏览器历史。
+  useEffect(() => {
+    if (!active) return;
+    const onPopState = () => {
+      const entry = entryRef.current;
+      if (!entry || entry.deferred || entry.collapse) return;
+      // 落了地又没在接手别人记号的，下面那段看得到。
+      if (entry.landed && entry.adopt === undefined) return;
+      if (browserLayer() >= (entry.adopt ?? entry.level)) return;
+      entryRef.current = null;
+      closeRef.current();
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [active]);
 
   // 记号落地后又掉下去：
   //   - 被返回键退掉 / 路由换走了：把浮层收起来；

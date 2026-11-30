@@ -8,14 +8,17 @@
  *     只重试一次；401 不重试（登出那一路照旧）。
  */
 import { act, render, renderHook } from "@testing-library/react";
+import { useLayoutEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { useTranscriptScrollback } from "@/components/session/useTranscriptScrollback";
 import * as accountChannel from "@/lib/accountChannel";
 import type { AccountChannelState } from "@/lib/accountChannel";
 import { useRetryOnRecovery } from "@/hooks/use-retry-on-recovery";
 import { useAccountChannelState } from "@/hooks/use-account-channel";
 import { ApiError } from "@/lib/api";
 import { noteRecovery, subscribeRecovery } from "@/lib/recoverySignal";
+import type { RelayClient } from "@/lib/relayClient";
 
 vi.mock("@/lib/accountChannel", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/accountChannel")>();
@@ -166,6 +169,63 @@ describe("useRetryOnRecovery", () => {
 
     goOnline();
     expect(retry).toHaveBeenCalledTimes(2);
+  });
+
+  /*
+    失败提示一上屏，用户就当这份读会自己恢复。被动 effect 比上屏晚，机器忙时能晚很多：
+    这里在提交的那一刻（layout effect）就发信号，正好落在两者之间。
+  */
+  it("失败刚上屏、被动 effect 还没跑时信号就到：照样重试", () => {
+    const retry = vi.fn();
+    const { rerender } = renderHook(
+      ({ failure }: { failure: unknown }) => {
+        useRetryOnRecovery(failure, retry);
+        useLayoutEffect(() => {
+          if (failure) window.dispatchEvent(new Event("online"));
+        }, [failure]);
+      },
+      { initialProps: { failure: null as unknown } },
+    );
+
+    rerender({ failure: new Error("offline") });
+
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  /*
+    网络回来时 `online` 往往先到，中继还没连上：这一次重试当场又失败，失败态在同一次
+    提交里清掉又写回来。真正能成的是随后通道连上的那一下，不能当成上一次还没答完。
+  */
+  it("往回读：第一条信号来时中继还没连上，连上后那条信号照样重试", async () => {
+    const pullBefore = vi
+      .fn()
+      .mockResolvedValue({ frames: [], hasBefore: false });
+    const clientRef = { current: null as RelayClient | null };
+    const originRef = { current: undefined };
+    const setEvents = vi.fn();
+    const { result } = renderHook(() =>
+      useTranscriptScrollback({
+        did: 1,
+        sid: "s1",
+        originProp: undefined,
+        events: [],
+        setEvents,
+        clientRef,
+        originRef,
+      }),
+    );
+    act(() => result.current.noteRelayHistory(5, true));
+    await act(async () => result.current.retryEarlier());
+    expect(result.current.earlier.failed).toBe(true);
+
+    await act(async () => goOnline());
+    expect(result.current.earlier.failed).toBe(true);
+
+    clientRef.current = { pullBefore } as unknown as RelayClient;
+    await act(async () => noteRecovery());
+
+    expect(pullBefore).toHaveBeenCalledTimes(1);
+    expect(result.current.earlier.failed).toBe(false);
   });
 
   it("401 不重试：登出那一路照旧（清空并去登录页）", () => {

@@ -297,6 +297,9 @@ async function sendInComposer(text: string) {
   );
   composerEditable().editor?.commands.setContent(`<p>${text}</p>`);
   fireEvent.keyDown(composerEditable(), { key: "Enter" });
+  // 发出后输入框要到下一帧才收回焦点。不等它落下就打开模型弹层，焦点一走弹层就关，
+  // 已经找到的那一项点下去什么都不会发生。
+  await waitFor(() => expect(document.activeElement).toBe(composerEditable()));
 }
 
 beforeEach(async () => {

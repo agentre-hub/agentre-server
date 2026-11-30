@@ -200,9 +200,10 @@ func TestPull_DoesNotRecordAFailedPull(t *testing.T) {
 // 少了这一句，第一次拉取照样把这台机器上全部历史搬上来，而没有任何地方会提示他。
 func TestPull_TheStoredFloorStopsAnUnwantedBackfill(t *testing.T) {
 	f := setup(t)
+	floor := day(0)
 	peer := &stubPeer{response: &agentrewire.ActivityRollupResponse{}}
 	f.settings.EXPECT().Get(gomock.Any(), testUserID).Return(user_entity.Settings{
-		UserID: testUserID, ActivityStatsEnabled: true, ActivityBackfillFrom: day(0),
+		UserID: testUserID, ActivityStatsEnabled: true, ActivityBackfillFrom: floor,
 	}, nil)
 	f.daily.EXPECT().LatestDay(gomock.Any(), testUserID, testFingerprint).Return("", nil)
 	stillEnabled(f)
@@ -212,7 +213,7 @@ func TestPull_TheStoredFloorStopsAnUnwantedBackfill(t *testing.T) {
 	require.NoError(t, Activity().Pull(f.ctx, testUserID, peer, testFingerprint))
 
 	require.Len(t, peer.requests, 1)
-	assert.Equal(t, day(0), peer.requests[0].GetSinceDay())
+	assert.Equal(t, floor, peer.requests[0].GetSinceDay())
 }
 
 // TestPull_ProgressWinsOverAnOlderFloor 守下界只是**下界**，不是起点。
@@ -222,11 +223,12 @@ func TestPull_TheStoredFloorStopsAnUnwantedBackfill(t *testing.T) {
 // "2006-01-02"，逐字节比较恰好就是日期序。
 func TestPull_ProgressWinsOverAnOlderFloor(t *testing.T) {
 	f := setup(t)
+	latest := day(2)
 	peer := &stubPeer{response: &agentrewire.ActivityRollupResponse{}}
 	f.settings.EXPECT().Get(gomock.Any(), testUserID).Return(user_entity.Settings{
 		UserID: testUserID, ActivityStatsEnabled: true, ActivityBackfillFrom: day(14),
 	}, nil)
-	f.daily.EXPECT().LatestDay(gomock.Any(), testUserID, testFingerprint).Return(day(2), nil)
+	f.daily.EXPECT().LatestDay(gomock.Any(), testUserID, testFingerprint).Return(latest, nil)
 	stillEnabled(f)
 	f.daily.EXPECT().ReplaceBucketsFrom(gomock.Any(), testUserID, testFingerprint, gomock.Any(), gomock.Any()).Return(nil)
 	f.settings.EXPECT().TouchActivityPull(gomock.Any(), testUserID, gomock.Any()).Return(nil)
@@ -234,7 +236,7 @@ func TestPull_ProgressWinsOverAnOlderFloor(t *testing.T) {
 	require.NoError(t, Activity().Pull(f.ctx, testUserID, peer, testFingerprint))
 
 	require.Len(t, peer.requests, 1)
-	assert.Equal(t, day(2), peer.requests[0].GetSinceDay())
+	assert.Equal(t, latest, peer.requests[0].GetSinceDay())
 }
 
 // TestPull_SwitchedOffDuringTheRoundTripWritesNothing 覆盖关闭确认弹层那句承诺的
@@ -287,18 +289,19 @@ func stillEnabled(f *fixture) {
 //     总数凭空多一条对话。
 func TestPull_ReplacesExactlyTheWindowItAskedFor(t *testing.T) {
 	f := setup(t)
+	latest := day(3)
 	peer := &stubPeer{response: &agentrewire.ActivityRollupResponse{}}
 	f.settings.EXPECT().Get(gomock.Any(), testUserID).
 		Return(user_entity.Settings{UserID: testUserID, ActivityStatsEnabled: true}, nil)
-	f.daily.EXPECT().LatestDay(gomock.Any(), testUserID, testFingerprint).Return(day(3), nil)
+	f.daily.EXPECT().LatestDay(gomock.Any(), testUserID, testFingerprint).Return(latest, nil)
 	stillEnabled(f)
 	f.daily.EXPECT().
-		ReplaceBucketsFrom(gomock.Any(), testUserID, testFingerprint, day(3), gomock.Any()).
+		ReplaceBucketsFrom(gomock.Any(), testUserID, testFingerprint, latest, gomock.Any()).
 		Return(nil)
 	f.settings.EXPECT().TouchActivityPull(gomock.Any(), testUserID, gomock.Any()).Return(nil)
 
 	require.NoError(t, Activity().Pull(f.ctx, testUserID, peer, testFingerprint))
 
 	require.Len(t, peer.requests, 1)
-	assert.Equal(t, day(3), peer.requests[0].GetSinceDay(), "问的与换的必须是同一段")
+	assert.Equal(t, latest, peer.requests[0].GetSinceDay(), "问的与换的必须是同一段")
 }

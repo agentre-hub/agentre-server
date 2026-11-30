@@ -77,6 +77,8 @@ export interface EarlierState {
    * 还在——用户会把这一片空白读成对话的开头。索引侧对同一件事早就是这么处理的。
    */
   failed: boolean;
+  /** 一共失败过几次。自动重试据它分清「还在等上一次」与「上一次又失败了」。 */
+  failures: number;
 }
 
 export interface TranscriptScrollbackParams {
@@ -92,6 +94,11 @@ export interface TranscriptScrollbackParams {
   /** 这条对话的发起端指纹，pullBefore 要原样带回。 */
   originRef: RefObject<string | undefined>;
   /** 首屏认出来的发起端指纹，往回问镜像时用它。 */
+}
+
+/** 往回读失败了一次。 */
+function earlierFailed(p: EarlierState): EarlierState {
+  return { ...p, loading: false, failed: true, failures: p.failures + 1 };
 }
 
 /** 详情视图从这一族拿到的东西。除此之外的滚动细节（pinRef / 前插补偿）不外泄。 */
@@ -150,6 +157,7 @@ export function useTranscriptScrollback({
     loading: false,
     capped: false,
     failed: false,
+    failures: 0,
   });
 
   // ── 滚动 ──────────────────────────────────────────────────────────────
@@ -268,7 +276,7 @@ export function useTranscriptScrollback({
       const c = clientRef.current;
       if (!c) {
         if (stillHere()) {
-          setEarlier((p) => ({ ...p, loading: false, failed: true }));
+          setEarlier(earlierFailed);
         }
         return;
       }
@@ -291,7 +299,7 @@ export function useTranscriptScrollback({
       // 失败同样属于那一条：换目标之后再把「往回读失败了」写上去，说的是另一条
       // 对话的事；那次重置也已经把前插补偿的存根清掉了。
       if (!stillHere()) return;
-      setEarlier((p) => ({ ...p, loading: false, failed: true }));
+      setEarlier(earlierFailed);
       restoreRef.current = null;
     } finally {
       // 门闩也是那一条的：切过去之后 B 可能已经自己开了一次，A 迟到的这一下会把
@@ -508,6 +516,7 @@ export function useTranscriptScrollback({
       loading: false,
       capped: false,
       failed: false,
+      failures: 0,
     });
   }, []);
 
@@ -544,8 +553,12 @@ export function useTranscriptScrollback({
   }, [loadEarlier]);
 
   // 网络恢复 / 回前台 / 通道重连时，往回读失败的那一页自己再读一次（规格 2026-11-25
-  // K3）。与手点「重试」同一个动作；没失败、或正在读时不动。
-  useRetryOnRecovery(earlier.failed && !earlier.loading, retryEarlier);
+  // K3）。与手点「重试」同一个动作；没失败、或正在读时不动。交的是第几次失败而不是
+  // 布尔：中继还没连上时重试当场又失败，布尔在两次提交之间没变过，看起来像还没答完。
+  useRetryOnRecovery(
+    earlier.failed && !earlier.loading && earlier.failures,
+    retryEarlier,
+  );
 
   return {
     scrollRef,

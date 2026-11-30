@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -166,39 +168,47 @@ func TestTransportInboundDataExtendsReadLiveness(t *testing.T) {
 	}
 }
 
+// 读期限与等待都走 synctest 的假时钟（连接在内存里，见 newPipeTransportHarness）：
+// 真实时间下 ping 离期限只有 20ms，机器忙时这点余量会被调度延迟吃掉。
 func TestTransportPeerPingRenewsAndExtendsReadLiveness(t *testing.T) {
-	cfg := timing{
-		heartbeatInterval: time.Hour,
-		readTimeout:       60 * time.Millisecond,
-		writeTimeout:      30 * time.Millisecond,
-	}
-	renewed := make(chan struct{}, 1)
-	harness := newTransportHarness(t, cfg, Hooks{OnPeerActivity: func() error {
-		select {
-		case renewed <- struct{}{}:
-		default:
+	synctest.Test(t, func(t *testing.T) {
+		cfg := timing{
+			heartbeatInterval: time.Hour,
+			readTimeout:       60 * time.Millisecond,
+			writeTimeout:      30 * time.Millisecond,
 		}
-		return nil
-	}}, false)
-	conn, _ := dialTransport(t, harness)
+		renewed := make(chan struct{}, 1)
+		harness, dialer := newPipeTransportHarness(t, cfg, Hooks{OnPeerActivity: func() error {
+			select {
+			case renewed <- struct{}{}:
+			default:
+			}
+			return nil
+		}})
+		conn, _, err := dialer.Dial("ws://relay.test", nil)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = conn.Close() })
+		receiveWithin(t, harness.peers, time.Second, "transport did not expose upgraded peer")
 
-	pongs := make(chan struct{}, 1)
-	conn.SetPongHandler(func(string) error {
-		select {
-		case pongs <- struct{}{}:
-		default:
-		}
-		return nil
+		pongs := make(chan struct{}, 1)
+		conn.SetPongHandler(func(string) error {
+			select {
+			case pongs <- struct{}{}:
+			default:
+			}
+			return nil
+		})
+		go drainConnection(conn)
+
+		time.Sleep(40 * time.Millisecond)
+		require.NoError(t, conn.WriteControl(websocket.PingMessage, []byte("route"), time.Now().Add(time.Second)))
+		receiveWithin(t, renewed, time.Second, "peer ping did not invoke renewal callback")
+		receiveWithin(t, pongs, time.Second, "peer ping did not receive a pong")
+		time.Sleep(40 * time.Millisecond)
+		require.NoError(t, conn.WriteMessage(websocket.BinaryMessage, []byte("request")),
+			"peer ping did not extend read liveness")
+		receiveWithin(t, harness.frames, time.Second, "peer ping did not extend read liveness")
 	})
-	go drainConnection(conn)
-
-	time.Sleep(40 * time.Millisecond)
-	require.NoError(t, conn.WriteControl(websocket.PingMessage, []byte("route"), time.Now().Add(time.Second)))
-	receiveWithin(t, renewed, time.Second, "peer ping did not invoke renewal callback")
-	receiveWithin(t, pongs, time.Second, "peer ping did not receive a pong")
-	time.Sleep(40 * time.Millisecond)
-	require.NoError(t, conn.WriteMessage(websocket.BinaryMessage, []byte("request")))
-	receiveWithin(t, harness.frames, time.Second, "peer ping did not extend read liveness")
 }
 
 func TestTransportUnresponsivePeerTimesOutAndCloses(t *testing.T) {
@@ -244,6 +254,42 @@ func newTransportHarness(
 	recordDeadlines bool,
 ) *transportHarness {
 	t.Helper()
+	harness, handler := newHarnessHandler(cfg, hooks)
+	server := httptest.NewUnstartedServer(handler)
+	if recordDeadlines {
+		deadlines := make(chan deadlineEvent, 64)
+		server.Listener = &deadlineRecordingListener{Listener: server.Listener, events: deadlines}
+		harness.deadlines = deadlines
+	}
+	server.Start()
+	harness.server = server
+	t.Cleanup(server.Close)
+	return harness
+}
+
+// newPipeTransportHarness 与 newTransportHarness 跑同一个处理器，只把真实 socket 换成
+// 内存连接：socket 上的等待不受 synctest 假时钟控制，net.Pipe 的等待与读期限都受。
+func newPipeTransportHarness(t *testing.T, cfg timing, hooks Hooks) (*transportHarness, *websocket.Dialer) {
+	t.Helper()
+	harness, handler := newHarnessHandler(cfg, hooks)
+	listener := &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: time.Second}
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		_ = server.Serve(listener)
+	}()
+	t.Cleanup(func() {
+		_ = server.Close()
+		<-served
+	})
+	return harness, &websocket.Dialer{
+		Subprotocols: []string{ProtobufSubprotocol},
+		NetDial:      func(string, string) (net.Conn, error) { return listener.dial() },
+	}
+}
+
+func newHarnessHandler(cfg timing, hooks Hooks) (*transportHarness, http.Handler) {
 	harness := &transportHarness{
 		peers:      make(chan Connection, 1),
 		frames:     make(chan receivedFrame, 16),
@@ -251,7 +297,7 @@ func newTransportHarness(
 	}
 	transport := newWithTiming(cfg, ReadLimit)
 	harness.transport = transport
-	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return harness, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		peer, err := transport.Upgrade(w, r, hooks)
 		if err != nil {
 			select {
@@ -273,17 +319,40 @@ func newTransportHarness(
 			}
 			harness.frames <- receivedFrame{messageType: messageType, data: data}
 		}
-	}))
-	if recordDeadlines {
-		deadlines := make(chan deadlineEvent, 64)
-		server.Listener = &deadlineRecordingListener{Listener: server.Listener, events: deadlines}
-		harness.deadlines = deadlines
-	}
-	server.Start()
-	harness.server = server
-	t.Cleanup(server.Close)
-	return harness
+	})
 }
+
+type pipeListener struct {
+	conns     chan net.Conn
+	closed    chan struct{}
+	closeOnce sync.Once
+}
+
+func (l *pipeListener) dial() (net.Conn, error) {
+	client, server := net.Pipe()
+	select {
+	case l.conns <- server:
+		return client, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *pipeListener) Accept() (net.Conn, error) {
+	select {
+	case conn := <-l.conns:
+		return conn, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *pipeListener) Close() error {
+	l.closeOnce.Do(func() { close(l.closed) })
+	return nil
+}
+
+func (l *pipeListener) Addr() net.Addr { return &net.TCPAddr{} }
 
 func dialTransport(t *testing.T, harness *transportHarness) (*websocket.Conn, Connection) {
 	t.Helper()
