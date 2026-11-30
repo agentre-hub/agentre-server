@@ -420,9 +420,11 @@ func TestListLiveByFingerprint_GivenFingerprint_ThenOnlyLiveRowsOfThoseKinds(t *
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
-// 上报组整份替换：先清掉这台设备的旧清单，再写新的，且两步在同一个事务里，
-// 否则中途失败会让服务端的清单空掉。
-func TestReplaceSnapshot_GivenItems_ThenDeletesThenInsertsInOneTransaction(t *testing.T) {
+// 上报组整份替换：先清掉这台设备的旧清单，再写新的。两步跟着**调用方**的那个事务走
+// ——中途失败会让服务端的清单空掉，而调用方还要在同一段事务里清默认设备。自己再开一个
+// 事务（gorm 会套成 SAVEPOINT）既不是另一个事务边界，也让「删了却写不进去」的那一半
+// 有可能留下。
+func TestReplaceSnapshot_GivenItems_ThenDeletesThenInsertsOnTheCallersTransaction(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	r := NewSyncLocalPath()
 
@@ -433,14 +435,16 @@ func TestReplaceSnapshot_GivenItems_ThenDeletesThenInsertsInOneTransaction(t *te
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 
-	err := r.ReplaceSnapshot(ctx, 7, 2, []*sync_entity.DeviceLocalPath{
-		{UserID: 7, DeviceID: 2, ProjectSyncID: "p1", Path: "/srv/p1"},
+	err := db.Ctx(ctx).Transaction(func(tx *gorm.DB) error {
+		return r.ReplaceSnapshot(db.WithContextDB(ctx, tx), 7, 2, []*sync_entity.DeviceLocalPath{
+			{UserID: 7, DeviceID: 2, ProjectSyncID: "p1", Path: "/srv/p1"},
+		})
 	})
 	assert.NoError(t, err)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
-func TestReplaceSnapshot_GivenEmptySnapshot_ThenOnlyDeletes(t *testing.T) {
+func TestReplaceSnapshot_GivenEmptySnapshot_ThenOnlyDeletesOnTheCallersTransaction(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	r := NewSyncLocalPath()
 
@@ -449,7 +453,32 @@ func TestReplaceSnapshot_GivenEmptySnapshot_ThenOnlyDeletes(t *testing.T) {
 		WillReturnResult(sqlmock.NewResult(0, 3))
 	mock.ExpectCommit()
 
-	assert.NoError(t, r.ReplaceSnapshot(ctx, 7, 2, nil))
+	err := db.Ctx(ctx).Transaction(func(tx *gorm.DB) error {
+		return r.ReplaceSnapshot(db.WithContextDB(ctx, tx), 7, 2, nil)
+	})
+	assert.NoError(t, err)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// 写新清单失败时错误原样上抛，由调用方回滚——已经删掉的那份旧清单随事务一起回来，
+// 不会留下「清单被清空、新的一行没写进去」的中间态。
+func TestReplaceSnapshot_GivenTheInsertFails_ThenTheErrorReachesTheCallerAndRollsBack(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+	r := NewSyncLocalPath()
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("DELETE FROM `device_local_paths`")).
+		WillReturnResult(sqlmock.NewResult(0, 3))
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO `device_local_paths`")).
+		WillReturnError(assert.AnError)
+	mock.ExpectRollback()
+
+	err := db.Ctx(ctx).Transaction(func(tx *gorm.DB) error {
+		return r.ReplaceSnapshot(db.WithContextDB(ctx, tx), 7, 2, []*sync_entity.DeviceLocalPath{
+			{UserID: 7, DeviceID: 2, ProjectSyncID: "p1", Path: "/srv/p1"},
+		})
+	})
+	assert.ErrorIs(t, err, assert.AnError)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 

@@ -106,6 +106,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/sync_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
@@ -421,8 +422,14 @@ func goldenExchanges() []exchange {
 			body: `{"items":[{"project_sync_id":"` + projectSyncID + `",` +
 				`"path":"/Users/someone/code/alpha"}]}`,
 			arrange: func(m *syncMocks) {
+				m.device.EXPECT().Find(gomock.Any(), goldenDeviceID).Return(&device_entity.Device{
+					ID: goldenDeviceID, UserID: goldenUserID, Fingerprint: goldenFingerprint,
+				}, nil)
+				m.state.EXPECT().LockAccountSeq(gomock.Any(), goldenUserID).Return(nil)
 				m.localPath.EXPECT().ReplaceSnapshot(
 					gomock.Any(), goldenUserID, goldenDeviceID, gomock.Any()).Return(nil)
+				m.object.EXPECT().ListByKinds(
+					gomock.Any(), goldenUserID, []string{sync_entity.KindProject}).Return(nil, nil)
 			},
 			wantStatus: http.StatusOK,
 			wantCode:   0,
@@ -745,6 +752,15 @@ func staleSyncDevice(m *syncMocks) {
 		&sync_entity.DeviceSyncState{UserID: goldenUserID, DeviceID: goldenDeviceID, LastSyncAt: 1}, nil)
 }
 
+// goldenDefaultClearer 与 bootstrap 的 projectDefaultClearer 一样，转给 workspace_svc。
+type goldenDefaultClearer struct{}
+
+func (goldenDefaultClearer) ClearProjectDefaultDevice(
+	ctx context.Context, userID int64, fingerprint string, projects []*sync_entity.SyncObject,
+) (int64, error) {
+	return workspace_svc.ClearProjectDefaultDevice(ctx, userID, fingerprint, projects)
+}
+
 // record 跑一次真实服务端，把这一次往返录成落盘字节。
 //
 // 落盘与守卫共用它：守卫比的就是生成器此刻会写出的东西。
@@ -786,6 +802,9 @@ func record(t *testing.T, ex exchange) []byte {
 	// 派发计划问设备在线态；录制用固定的那一份，样本才逐次可复现。
 	workspace_svc.SetOnlineChecker(goldenOnline{})
 	t.Cleanup(func() { workspace_svc.SetOnlineChecker(nil) })
+	// 本机路径上报会问「有没有默认设备要清」，与 bootstrap 接的是同一份实现。
+	sync_svc.SetProjectDefaultDeviceClearer(goldenDefaultClearer{})
+	t.Cleanup(func() { sync_svc.SetProjectDefaultDeviceClearer(nil) })
 	// 没有 EXPECT 的调用会被 gomock 判失败：这些样本都不该碰到浏览器的执行目标排列。
 
 	// Push 外层有一个事务。gin 造出来的请求 ctx 里没有数据库实例，db.Ctx 会回落到默认

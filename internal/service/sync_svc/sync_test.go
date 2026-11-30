@@ -116,9 +116,13 @@ type syncMocks struct {
 	localPath *mock_sync_repo.MockSyncLocalPathRepo
 	device    *mock_device_repo.MockDeviceRepo
 	sql       sqlmock.Sqlmock
-	// deviceKinds 改写某台设备的 kind（缺席 = 桌面端）；missingDevices 里的设备号查不到行。
-	deviceKinds    map[int64]string
-	missingDevices map[int64]bool
+	// deviceKinds 改写某台设备的 kind（缺席 = 桌面端）；missingDevices 里的设备号查不到行；
+	// deviceFingerprints 改写某台设备的指纹（缺席 = fp-<设备号>）；deviceErrors 里的设备号查
+	// 设备行时返回这个错误。
+	deviceKinds        map[int64]string
+	missingDevices     map[int64]bool
+	deviceFingerprints map[int64]string
+	deviceErrors       map[int64]error
 }
 
 func setupSyncTest(t *testing.T) (context.Context, *syncMocks, *syncSvc) {
@@ -133,8 +137,10 @@ func setupSyncTest(t *testing.T) (context.Context, *syncMocks, *syncSvc) {
 		localPath: mock_sync_repo.NewMockSyncLocalPathRepo(ctrl),
 		device:    mock_device_repo.NewMockDeviceRepo(ctrl),
 
-		deviceKinds:    map[int64]string{},
-		missingDevices: map[int64]bool{},
+		deviceKinds:        map[int64]string{},
+		missingDevices:     map[int64]bool{},
+		deviceFingerprints: map[int64]string{},
+		deviceErrors:       map[int64]error{},
 	}
 	device_repo.RegisterDevice(m.device)
 	// 每一次 Push 都要把上行这台机器的**指纹**记进 origin_fingerprint（决策 14），
@@ -142,6 +148,9 @@ func setupSyncTest(t *testing.T) (context.Context, *syncMocks, *syncSvc) {
 	// 路径上的常量，不是任何一条用例的判据。
 	m.device.EXPECT().Find(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, id int64) (*device_entity.Device, error) {
+			if err := m.deviceErrors[id]; err != nil {
+				return nil, err
+			}
 			if m.missingDevices[id] {
 				return nil, nil
 			}
@@ -149,8 +158,12 @@ func setupSyncTest(t *testing.T) (context.Context, *syncMocks, *syncSvc) {
 			if !ok {
 				kind = device_entity.KindDesktop
 			}
+			fingerprint, ok := m.deviceFingerprints[id]
+			if !ok {
+				fingerprint = fmt.Sprintf("fp-%d", id)
+			}
 			return &device_entity.Device{
-				ID: id, UserID: testUserID, Kind: kind, Fingerprint: fmt.Sprintf("fp-%d", id),
+				ID: id, UserID: testUserID, Kind: kind, Fingerprint: fingerprint,
 			}, nil
 		}).AnyTimes()
 	sync_repo.RegisterSyncObject(m.object)
@@ -1046,10 +1059,14 @@ func TestPull_GivenCursorAtSequenceHead_ThenWindowStillRefreshes(t *testing.T) {
 	})
 }
 
-// R16：上报组整份快照替换，且不碰同步组的任何一行。
+// R16：上报组整份快照替换，且不碰同步组的任何一行（项目行只读，默认设备与这次
+// 上报的项目都在，没有要清的东西）。
 func TestReportLocalPaths_GivenSnapshot_ThenReplacesDeviceScopedList(t *testing.T) {
 	convey.Convey("本机路径整份上报", t, func() {
 		ctx, m, svc := setupSyncTest(t)
+		expectTx(m)
+		expectAccountSeqLock(m)
+		m.object.EXPECT().ListByKinds(gomock.Any(), testUserID, []string{sync_entity.KindProject}).Return(nil, nil)
 		var got []*sync_entity.DeviceLocalPath
 		m.localPath.EXPECT().ReplaceSnapshot(gomock.Any(), testUserID, testDeviceID, gomock.Any()).DoAndReturn(
 			func(_ context.Context, _, _ int64, items []*sync_entity.DeviceLocalPath) error {
@@ -1072,6 +1089,9 @@ func TestReportLocalPaths_GivenSnapshot_ThenReplacesDeviceScopedList(t *testing.
 func TestReportLocalPaths_GivenEmptySnapshot_ThenClearsTheList(t *testing.T) {
 	convey.Convey("空快照 = 清空清单", t, func() {
 		ctx, m, svc := setupSyncTest(t)
+		expectTx(m)
+		expectAccountSeqLock(m)
+		m.object.EXPECT().ListByKinds(gomock.Any(), testUserID, []string{sync_entity.KindProject}).Return(nil, nil)
 		m.localPath.EXPECT().ReplaceSnapshot(gomock.Any(), testUserID, testDeviceID, gomock.Len(0)).Return(nil)
 		assert.NoError(t, svc.ReportLocalPaths(ctx, LocalPathsInput{UserID: testUserID, DeviceID: testDeviceID}))
 	})

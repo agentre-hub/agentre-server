@@ -22,6 +22,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/hashutil"
 	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
 )
@@ -816,9 +817,22 @@ func withoutAPIKeys(ctx context.Context, syncID string, payload []byte) []byte {
 
 // ReportLocalPaths 收下上报组的整份快照。它按设备分命名空间，与同步组无关：
 // 本机路径不在桌面端之间流动，删除靠「这次快照里没有它」生效。
+//
+// 这份快照同时是「这台机器上还有哪些项目的路径」的唯一判据（规格「数据与会话修正 ›
+// 项目默认设备」）：某个存活项目的默认设备正是这台机器、而这次快照里没有它，就在
+// **同一个事务**里把默认设备清成空串，随下行同步到其它设备。默认设备本身要求项目在
+// 那台设备上有路径（workspace_svc.checkProjectDefaultDevice），不清就会留下一个
+// 谁也写不出来的状态。路径为空的行等于「没配路径」——工作区视图（ProjectMachines、
+// deviceProjectPaths）与默认设备校验一律按 `Path != ""` 判，这里同一条。
+//
+// 指纹取自设备行，不取自请求：请求里没有指纹，也不该让一台设备声称自己是另一台。
+// 设备行查不到或指纹为空时只替换路径——没有指纹就指代不了任何一台具体机器（与
+// PurgeDeviceSyncObjects 的空指纹分支同理）。
 func (s *syncSvc) ReportLocalPaths(ctx context.Context, in LocalPathsInput) error {
 	now := s.now()
 	items := make([]*sync_entity.DeviceLocalPath, 0, len(in.Items))
+	// 这次真的报了路径的项目；空路径不算。
+	reported := make(map[string]bool, len(in.Items))
 	for _, it := range in.Items {
 		if it.ProjectSyncID == "" {
 			return i18n.NewError(ctx, code.InvalidParameter)
@@ -830,8 +844,47 @@ func (s *syncSvc) ReportLocalPaths(ctx context.Context, in LocalPathsInput) erro
 			Path:          it.Path,
 			Updatetime:    now,
 		})
+		if it.Path != "" {
+			reported[it.ProjectSyncID] = true
+		}
 	}
-	return sync_repo.SyncLocalPath().ReplaceSnapshot(ctx, in.UserID, in.DeviceID, items)
+	fingerprint, err := s.originFingerprintOf(ctx, in.DeviceID)
+	if err != nil {
+		return err
+	}
+	var version int64
+	// 与 Push 同一个次序（orgwrite.WithTx 先锁账号序列那一行）：路径行与项目行都排在
+	// 它之后。项目因此在锁**之后**读——读到的是最新默认设备，另一台机器或浏览器的
+	// 写入不可能在我们读与写之间插进来被旧副本覆盖。
+	if err := orgwrite.WithTx(ctx, in.UserID, func(txCtx context.Context) error {
+		if err := sync_repo.SyncLocalPath().ReplaceSnapshot(txCtx, in.UserID, in.DeviceID, items); err != nil {
+			return err
+		}
+		if fingerprint == "" {
+			return nil
+		}
+		projects, err := sync_repo.SyncObject().ListByKinds(txCtx, in.UserID,
+			[]string{sync_entity.KindProject})
+		if err != nil {
+			return err
+		}
+		// 只把这次快照里没有的项目交给清除入口：判据（存活、默认设备正是这个指纹、
+		// 只改那一个键）归 ProjectDefaultDeviceClearer，这里不复制一份。
+		missing := make([]*sync_entity.SyncObject, 0, len(projects))
+		for _, project := range projects {
+			if !reported[project.SyncID] {
+				missing = append(missing, project)
+			}
+		}
+		version, err = clearProjectDefaultDevice(txCtx, in.UserID, fingerprint, missing)
+		return err
+	}); err != nil {
+		return err
+	}
+	// 广播留在提交之后（理由见 orgwrite.WithTx）。没有要清的项目时 version 是 0：
+	// Broadcast 不发信号，这次上报也就不产生新版本号。
+	orgwrite.Broadcast(ctx, in.UserID, version)
+	return nil
 }
 
 // PutAvatar 按内容哈希存一份头像正文，与设备无关：同一张图在多少台设备上出现，
