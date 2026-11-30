@@ -2,7 +2,6 @@ package saved_session_svc
 
 import (
 	"context"
-	"errors"
 	"sort"
 
 	"github.com/cago-frame/cago/pkg/logger"
@@ -23,8 +22,6 @@ import (
 
 // 失败原因码：给前端据此用中文重说，不含任何机器原话（日志里才有错误细节）。
 const (
-	// CleanupReasonMachineProtocol 执行端违反已协商的协议（缺删除方法）；server 那份已删。
-	CleanupReasonMachineProtocol = "machine_protocol_violation"
 	// CleanupReasonInternal 这一条没删成（库或通道出错），重试是安全的。
 	CleanupReasonInternal = "delete_failed"
 )
@@ -245,14 +242,10 @@ func (s *savedSessionSvc) Cleanup(
 		}
 		res, err := s.deleteCopies(ctx, SessionRef{UserID: userID, ConversationID: id, CallerDeviceID: callerDeviceID})
 		if err != nil {
-			reason := CleanupReasonInternal
-			if errors.Is(err, ErrMachineProtocolViolation) {
-				reason = CleanupReasonMachineProtocol
-			}
 			logger.Ctx(ctx).Warn("saved_session_svc.Cleanup: delete failed",
 				zap.Int64("userId", userID), zap.String("conversationId", id),
-				zap.String("reason", reason), zap.Error(err))
-			out.Failed = append(out.Failed, CleanupFailure{ConversationID: id, Reason: reason})
+				zap.String("reason", CleanupReasonInternal), zap.Error(err))
+			out.Failed = append(out.Failed, CleanupFailure{ConversationID: id, Reason: CleanupReasonInternal})
 			continue
 		}
 		out.Deleted++

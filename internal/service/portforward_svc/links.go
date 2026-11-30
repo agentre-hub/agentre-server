@@ -39,7 +39,7 @@ type Link struct {
 const linkPrefixLength = 12
 
 // uniqueKeyPrefix / uniqueKeyDeviceMapping 是 port_forward_links 两个唯一键的名字
-// （migrations/202609210101_port_forward_links.go）。
+// （migrations/202612010102_device_baseline.go）。
 const (
 	uniqueKeyPrefix            = "uk_pfl_prefix"
 	uniqueKeyDeviceMapping     = "uk_pfl_device_mapping"

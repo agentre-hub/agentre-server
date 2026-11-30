@@ -9,6 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"github.com/agentre-hub/agentre/pkg/wire/rpcerror"
+
 	"github.com/agentre-hub/agentre-server/internal/model/entity/agent_session_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
@@ -190,8 +192,7 @@ func TestCleanup_RechecksEachAndDeletesThroughDelete(t *testing.T) {
 
 func TestCleanup_OneFailureDoesNotStopTheRest(t *testing.T) {
 	f := setupCleanupTest(t)
-	f.mirror.purgeErr = nil
-	f.peer.errByFP = map[string]error{"fp-agentred-1": ErrMachineProtocolViolation}
+	f.peer.errByFP = map[string]error{"fp-agentred-1": errors.New("write to relay failed")}
 	f.summary.EXPECT().ListSavedByConversationIDs(gomock.Any(), int64(7), []string{cvOld2, cvOld1}).Return(
 		[]*agent_session_entity.SessionSummary{
 			sum(cvOld2, "fp-agentred-1", "idle", false),
@@ -199,12 +200,34 @@ func TestCleanup_OneFailureDoesNotStopTheRest(t *testing.T) {
 		}, nil)
 	expectDeletableRow(f, cvOld2, "fp-agentred-1")
 	expectDeletableRow(f, cvOld1, "fp-desktop-1")
+	// cvOld2 的待办没记下来：这条删除没走完，算失败；cvOld1 照删不误。
+	f.todo.EXPECT().AddDeleteTodo(gomock.Any(), gomock.Any()).Return(errors.New("db down"))
 
 	got, err := f.svc.Cleanup(context.Background(), 7, 0, []string{cvOld2, cvOld1})
 
 	require.NoError(t, err)
 	assert.Equal(t, 1, got.Deleted)
-	assert.Equal(t, []CleanupFailure{{ConversationID: cvOld2, Reason: CleanupReasonMachineProtocol}}, got.Failed)
+	assert.Equal(t, []CleanupFailure{{ConversationID: cvOld2, Reason: CleanupReasonInternal}}, got.Failed)
+}
+
+// 执行端回了「方法不存在」（RPC -32601）：两端版本必须完全相同，这不是「对面太老」的
+// 永久失败，与其它「这一次没删成」同一条判据——留待办、计入 pending，下一轮再删。
+func TestCleanup_MethodNotFoundLeavesTheDeletePending(t *testing.T) {
+	f := setupCleanupTest(t)
+	f.peer.errByFP = map[string]error{"fp-agentred-1": &rpcerror.Error{
+		Code: rpcerror.CodeMethodNotFound, Message: "Method not found",
+	}}
+	f.summary.EXPECT().ListSavedByConversationIDs(gomock.Any(), int64(7), []string{cvOld2}).Return(
+		[]*agent_session_entity.SessionSummary{sum(cvOld2, "fp-agentred-1", "idle", false)}, nil)
+	expectDeletableRow(f, cvOld2, "fp-agentred-1")
+	f.todo.EXPECT().AddDeleteTodo(gomock.Any(), gomock.Any()).Return(nil)
+
+	got, err := f.svc.Cleanup(context.Background(), 7, 0, []string{cvOld2})
+
+	require.NoError(t, err)
+	assert.Empty(t, got.Failed, "「方法不存在」不是永久失败")
+	assert.Equal(t, 1, got.Deleted, "server 那一份照样删掉了")
+	assert.Equal(t, []CleanupPendingMachine{{Fingerprint: "fp-agentred-1", Name: "build box", Count: 1}}, got.Pending)
 }
 
 func TestCleanup_DeleteInternalError_ReasonIsGeneric(t *testing.T) {

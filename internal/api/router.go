@@ -510,7 +510,8 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	// 资源接口另认个人 token：范围依请求是读还是写而定，由 ctl 执行者按调用方形态检查
 	// （read / resources:write），agentred 转来的请求（设备身份）行为不变。
 	g.Group("/", middleware.AccountBearerAuth(accountBearer)).POST(ctl_ctr.ResourcesPath, ctlCtr.Resources)
-	deviceJWT.POST(ctl_ctr.SendPath, ctlCtr.Send)
+	// 没有 /v1/ctl/send：控制台会话里的 `agrctl send` 由会话所在的那台 agentred 执行
+	// （规格 2026-11-25 决策 12），server 从不派发，这条路径因此压根不绑路由。
 	// 核验一枚别人出示的凭据（S5）：调用方必须先出示自己的设备 access token
 	// （DeviceJWT 那组已经做到），再按调用方账号限流——挂在 DeviceJWT 之后，
 	// 这样限流键才能取到它放进上下文的账号。
@@ -526,23 +527,20 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	// 推 sync_version / mirror_changed / device_presence。
 	tokenBridged.GET("/v1/relay/client", relayCtr.Client)
 
-	// /fw/…（规格 2026-09-09-console-port-forward-host 的旧地址：
-	// /fw/<device_id>/<port>/<被转发应用自己的路径>）**直接删除，不留兼容期、不做
-	// 重定向**（规格 2026-09-21-port-forward-subdomain 决策 13）：首发按全新发布处理，
-	// 旧地址里带着设备号和端口，没有存量地址要兼容。
+	// 控制台主机上没有 /fw/… 这条路由（规格 2026-09-21-port-forward-subdomain 决策 13）：
+	// 转发在 <前缀>.<base_domain> 子域上，由本函数开头装上的 portForwardHost.Dispatch
+	// 按 Host 整条接走。
 	//
-	// 控制台主机上因此不再挂任何 /fw/ 路由。这里仍然显式注册一条通配、直接答 404 的
-	// 处理器，而不是干脆什么都不挂：什么都不挂的话 /fw/… 会落到 internal/web 的 SPA
-	// 兜底上，非 /v1/* 的未命中路径一律 200 + index.html（决策 10 那条「白屏而状态码
-	// 正常」的缺陷源头），/fw/ 曾经是一整段 API 表面，不该悄悄变成一张 SPA 页。显式
-	// 404 让它和其余未绑定的后端路径同一种答法。
+	// 这里仍然显式注册两条通配、直接答 404 的处理器，而不是干脆什么都不挂：什么都不挂
+	// 的话 /fw/… 会落到 internal/web 的 SPA 兜底上，非 /v1/* 的未命中路径一律
+	// 200 + index.html（决策 10 那条「白屏而状态码正常」的缺陷源头）。显式 404 让
+	// 它和其余未绑定的后端路径同一种答法。
 	//
-	// 转发本身改到 <前缀>.<base_domain> 这条子域上，由本函数开头装上的
-	// portForwardHost.Dispatch 按 Host 整条接走。/fw 与 /fw/*rest 两条都挂：gin 的路由树
-	// 里 /fw/*rest 不收裸的 /fw，而结尾斜杠的 301 已经关掉了。
-	legacyPortForward := func(c *gin.Context) { c.AbortWithStatus(http.StatusNotFound) }
-	g.Any("/fw", legacyPortForward)
-	g.Any("/fw/*rest", legacyPortForward)
+	// /fw 与 /fw/*rest 两条都挂：gin 的路由树里 /fw/*rest 不收裸的 /fw，而结尾斜杠的
+	// 301 已经关掉（Router 开头的 RedirectTrailingSlash = false）。
+	noSuchPath := func(c *gin.Context) { c.AbortWithStatus(http.StatusNotFound) }
+	g.Any("/fw", noSuchPath)
+	g.Any("/fw/*rest", noSuchPath)
 
 	// 转发登录第 2、3 步：控制台上签发一次性授权码。裸 gin 而不是 mux.Bind——它答的是
 	// 浏览器顶层导航的 302，不是 JSON；没登录时要跳登录页而不是 401，所以鉴权在控制器

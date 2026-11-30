@@ -801,8 +801,8 @@ func TestPush_GivenPayloadWithCredential_ThenRejected(t *testing.T) {
 	})
 }
 
-// 执行目标与按设备的后端已从同步契约里删掉（规格 2026-11-25「同步契约与协议」）：旧版本
-// 桌面端再推这三类对象，按不认识的 kind 单条拒，不落库。
+// 同步契约里没有这三类 kind（规格 2026-11-25「同步契约与协议」）：任何设备推上来都按
+// 不认识的 kind 单条拒，不落库，同批其它条目不受影响。
 func TestPush_GivenRetiredKinds_ThenRejectedAsUnknownKind(t *testing.T) {
 	for _, kind := range []string{"agent_backend", "agent_exec_target", "agent_backend_cli"} {
 		convey.Convey("退役的 kind: "+kind, t, func() {

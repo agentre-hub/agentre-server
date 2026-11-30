@@ -9,7 +9,6 @@ import (
 	"go.uber.org/zap"
 
 	agentrewire "github.com/agentre-hub/agentre/pkg/wire/agentrewire"
-	"github.com/agentre-hub/agentre/pkg/wire/rpcerror"
 
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
 )
@@ -213,15 +212,9 @@ func (s *Sessions) replayMachineDeletes(ctx context.Context, m agent_session_rep
 			continue
 		}
 		err := s.DeleteOnMachine(ctx, todo.UserID, todo.DeviceFingerprint, todo.ConversationID)
-		switch {
-		case err == nil:
-		case isMethodNotFound(err):
-			logger.Ctx(ctx).Error("mirror_svc.ReplayPendingDeletes: machine violated the negotiated protocol",
-				zap.Int64("userId", todo.UserID), zap.String("machineFingerprint", todo.DeviceFingerprint),
-				zap.String("conversationId", todo.ConversationID), zap.Error(err))
-			errs = append(errs, fmt.Errorf("conversation %s: protocol method missing: %w", todo.ConversationID, err))
-		default:
-			// 机器又走了，或这一次没删成：待办留着，下一轮再来。
+		if err != nil {
+			// 机器又走了，或这一次没删成（包括对端回了「方法不存在」）：待办留着，
+			// 下一轮再来 —— 用户的删除请求不能丢。
 			errs = append(errs, fmt.Errorf("conversation %s: %w", todo.ConversationID, err))
 			continue
 		}
@@ -234,11 +227,6 @@ func (s *Sessions) replayMachineDeletes(ctx context.Context, m agent_session_rep
 		cleared++
 	}
 	return cleared, errors.Join(errs...)
-}
-
-func isMethodNotFound(err error) bool {
-	var wireErr *rpcerror.Error
-	return errors.As(err, &wireErr) && wireErr.Code == rpcerror.CodeMethodNotFound
 }
 
 // PurgeMachineDeleteTodos 清掉挂在一台机器上的全部删除待办。设备被撤销之后那些

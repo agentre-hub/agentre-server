@@ -238,7 +238,7 @@ middleware groups are the authorization model:
 | Account caller (session, device or personal token) | `SessionOrAccountAuth(accountBearer)` + `RequireScope(…)` per sub-group; same CSRF rule as `SessionOrDeviceAuth` on the session branch | `GET /v1/personal-tokens/self` (no scope; `personal_token_svc.Self` answers 403 to every caller that is not a personal token, 404 if its row is gone — returns `{item, peer_fingerprint}` — the personal-token shape for the calling token, which `agrctl whoami` uses, plus the initiator fingerprint its sessions are recorded under, which `agrctl list sessions --mine` uses); `GET /v1/devices` (`read` or `chat`); `GET /v1/workspace/dispatch-target`, `GET /v1/agent-sessions`, `…/transcript`, `…/attention-count` (`read` or `chat`); `POST /v1/saved-sessions` (`chat`); `PATCH /v1/devices/:id`, `POST /v1/oauth/token/revoke`, `POST /v1/devices/upgrade` (`devices:write`). `RequireScope` only constrains personal tokens; sessions and devices (including `cli`) pass. Refusal is 403 with the exact text `token lacks scope <scope>` (in both `msg` and `error`). Upgrade is further refused (403) for desktop/agentred device tokens; a `cli` device may also revoke any device on the account |
 | Account Bearer, no executors | `AccountBearerAuth(accountBearer)` (+ `DenyCLIAndTokens()` on the sync group) | `/v1/sync/*`, `/v1/engine/snapshot`, `POST /v1/engine/leases` and `POST /v1/devices/facts`: `cli` devices and personal tokens get 403 before the body is bound; sync push, local-path reports and avatar uploads also refuse every non-desktop device (`RequireDesktop`) (leases are further limited to `agentred`, facts reports to `desktop` and `agentred`, by the service). `POST /v1/engine/leases` is its own group so every response, including 401/403/429, carries `Cache-Control: no-store`, and it is rate limited per authenticated device. `POST /v1/ctl/resources` (no deny): the personal-token scope (`read` or `chat` for list/get — the send flow resolves agent/project/provider through it — `resources:write` for writes, even previews) is checked by `ctl_svc` from the caller kind; device callers (agentred) behave as before |
 | Desktop-minted child (device Bearer, desktop only) | `AccountBearerAuth(accountBearer)` + `DenyCLIAndTokens()`; `device_svc.MintCLIChild` re-checks the caller row is an active `desktop` of that account | `POST /v1/devices/cli-children` body `{fingerprint, name}` → `{access_token, token_type, expires_in, refresh_token, refresh_expires_in, device_id}` (same shape as the Device Flow token response). Creates a `cli` device with its own fingerprint and `devices.parent_device_id` = the calling desktop; no browser approval. `cli` devices and personal tokens get 403 before the body is bound, other kinds (agentred, web) get 403 from the service; the child fingerprint may not equal the caller's or belong to any other device (409), the same fingerprint from the same desktop re-issues (old token chain dropped). Revoking a desktop (self-revoke or console) also revokes all its active child `cli` devices |
-| Device access token | `DeviceJWT(bearer)` | `/v1/relay/daemon`, `/v1/ctl/send` (no executor: answers 421 "handled by the agentred that owns the session" — a console-owned session's `agrctl send` is run by that agentred as an account peer; `{"error": …}` body, no mux envelope), `/v1/credentials/introspect` (+ per-account rate limit) |
+| Device access token | `DeviceJWT(bearer)` | `/v1/relay/daemon`, `/v1/credentials/introspect` (+ per-account rate limit) |
 | Relay client | `RelayClientJWT(credentials, tickets)` | `/v1/relay/client`; accepts native device access tokens, personal tokens, and browser session-derived short-lived relay tickets (opaque, recorded in Redis by `credstore`, one connection per ticket) |
 | Port-forward authorize | own session check in `portforward_ctr.Host.Authorize` (redirects to `/login` instead of 401; GET, so no CSRF) | `GET /v1/port-forwards/authorize` |
 | Forward host | `portforward_ctr.Host.Dispatch`, installed with `engine.Use` **before** every other route — forward session, not the console session | every request whose Host is under `server.port_forward.base_domain` |
@@ -288,8 +288,9 @@ claim.
 
 Cookie-authenticated writes clear CSRF in every console group: a Bearer caller carries no
 cookie and is exempt, a session caller is not. The forward host is not a console group at
-all — it never sees the console cookie — see the trust boundary described next. The old
-`/fw/*` path is gone; the console answers it with a plain 404.
+all — it never sees the console cookie — see the trust boundary described next. The console
+host has no `/fw/*` route; `router.go` answers it with a plain 404 so an API-shaped path never
+falls through to the SPA.
 
 CSRF token possession is not the only judge of a cookie-authenticated write: `middleware.CSRF`
 and the session branch of `SessionOrDeviceAuth` both also require `Sec-Fetch-Site` to be
@@ -346,8 +347,8 @@ it registers anything, so the dispatcher heads the chain of every console route 
 `SessionAuth`, CSRF and the SPA never run. A label that is not a well-formed prefix answers the
 same 404 as "not your device". `Router` also turns off gin's `RedirectTrailingSlash`, which
 gin applies before any middleware and would otherwise 301 a forwarded path that differs from a
-console route only by a trailing `/` (the console registers both `/fw` and `/fw/*rest` so the
-legacy path still answers 404). cago's own `GET /health` and `GET /metrics` are registered
+console route only by a trailing `/` (the console registers both `/fw` and `/fw/*rest` so
+paths under `/fw` still answer a plain 404 instead of the SPA). cago's own `GET /health` and `GET /metrics` are registered
 before `Router`, so they still answer on the forward host; a forwarded app's own paths with
 those names are unreachable, like `/__agentre/`.
 
@@ -612,11 +613,10 @@ field as optional and simply omits the line.
 Spec `2026-11-25-decouple-member-engine-device` split "who a member is" from "what runs it"
 and "where it runs". The server keeps the account-level half of that model in
 `sync_objects`, so desktops receive it through `/v1/sync/*` like any other kind; the console
-reads and writes it through its own browser-session routes. Agent backends, execution
-targets and per-backend CLI overlays no longer exist: their sync kinds are gone from the
-pinned `pkg/syncwire`, a push of them is rejected like any unknown kind, and their
-`/v1/engine/backends`, `/v1/engine/cli-overlays`, `/v1/workspace/org/backends` and
-`/v1/workspace/org/exec-targets` routes were removed.
+reads and writes it through its own browser-session routes. There is no separate "agent
+backend", "execution target" or per-backend CLI overlay object: those kinds are not in the
+pinned `pkg/syncwire`, so a push of one is rejected like any unknown kind, and no route
+creates or edits one.
 
 **Engine profiles** (kind `engine_profile`; `/v1/engine/profiles*`, `engine_svc`). One
 profile is the account default; it cannot be deleted until another one is made the default

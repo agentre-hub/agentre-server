@@ -311,8 +311,8 @@ func (f *redisForwarder) publishAndWait(ctx context.Context, target Route, peer 
 	defer release()
 	// Redis Stream fields 只承载 server-internal 路由 metadata；frame 以 base64 保持
 	// opaque bytes，不是 Agentre RPC envelope，也不在这里解析 Protobuf。
-	// ackto 告诉收件方把回执推回哪条队列;升级前的副本不认得它,收件方会据此回落
-	// 到写回执键(见 acknowledgeFrame)。
+	// ackto 告诉收件方把回执推回哪条队列——一条帧永远带着它，少了它的帧是坏帧，
+	// 收件方按投递失败处理（见 decodeFrame）。
 	if _, err := f.redis.XAdd(ctx, &goredis.XAddArgs{Stream: stream, Values: map[string]any{
 		"peer": string(peer), "channel": channelID, "type": strconv.Itoa(messageType),
 		"frame": base64.RawStdEncoding.EncodeToString(frame), "ack": ack, "ackto": f.instanceID,
@@ -602,7 +602,7 @@ func (f *redisForwarder) consumeOnce(ctx context.Context, stream string, onHealt
 					// "0"、又是同一条队头,">" 永远轮不到 —— 同一条 stream 上其它收件人
 					// (还连着的客户端通道)的帧从此一条也进不来。所以删掉并确认它、但**不**写
 					// 投递回执:发布方的 waitForAck 照常超时,如实收到转发失败。
-					if ackErr := f.acknowledgeFrame(ctx, stream, message.ID, "", ""); ackErr != nil {
+					if ackErr := f.dropFrame(ctx, stream, message.ID); ackErr != nil {
 						pending = true
 						break
 					}
@@ -620,21 +620,29 @@ func (f *redisForwarder) consumeOnce(ctx context.Context, stream string, onHealt
 	}
 }
 
-// acknowledgeFrame 删帧、确认组消费,并把投递回执交回发布方。
+// dropFrame 删帧并确认组消费，**不**写投递回执：本副本没把这一帧交给谁，发布方
+// 就该等满超时、如实收到失败。
+func (f *redisForwarder) dropFrame(ctx context.Context, stream, messageID string) error {
+	_, err := f.redis.TxPipelined(ctx, func(pipe goredis.Pipeliner) error {
+		pipe.XDel(ctx, stream, messageID)
+		pipe.XAck(ctx, stream, frameBusGroup, messageID)
+		return nil
+	})
+	return err
+}
+
+// acknowledgeFrame 删帧、确认组消费，并把投递回执交回发布方。
 //
 // ackTo 是发布方的实例 ID:推进它那条回执队列,发布方那个阻塞中的分发协程立刻醒来。
+// 两个参数都由 decodeFrame 保证非空——decodeFrame 不放进来坏帧。
 func (f *redisForwarder) acknowledgeFrame(ctx context.Context, stream, messageID, ack, ackTo string) error {
 	_, err := f.redis.TxPipelined(ctx, func(pipe goredis.Pipeliner) error {
 		pipe.XDel(ctx, stream, messageID)
 		pipe.XAck(ctx, stream, frameBusGroup, messageID)
-		switch {
-		case ack == "":
-		case ackTo != "":
-			queue := ackListKey(ackTo)
-			pipe.RPush(ctx, queue, ack)
-			// 发布方的副本要是刚好没了,这条队列靠 TTL 收口,不会无限长下去。
-			pipe.Expire(ctx, queue, f.ttl)
-		}
+		queue := ackListKey(ackTo)
+		pipe.RPush(ctx, queue, ack)
+		// 发布方的副本要是刚好没了,这条队列靠 TTL 收口,不会无限长下去。
+		pipe.Expire(ctx, queue, f.ttl)
 		return nil
 	})
 	return err
@@ -837,11 +845,6 @@ func decodeFrame(values map[string]any) (Peer, string, int, []byte, string, stri
 // 带上 ConnID 之后,换链路即判死:投不出去 → ErrForwardFailed → clientChannels.fail
 // 关掉那一条通道,客户端据此重开。常驻镜像一直是自己比 DaemonConnID 才躲开这件事
 // (mirror_svc.follower.keepalive),现在这条纪律落在总线里,每条通道都受它保护。
-//
-// 滚动升级期间新旧副本各算各的键,于是**跨副本**的那些通道在窗口里投不出去。这是
-// 有意接受的:它们会走同一条判死→重开的路自己回来,而且这条路上没有误投——旧键的
-// 失败模式恰恰相反,它一声不吭地把帧投给了另一条链路。所以这里不做过渡期的双读:
-// 那要留一段以后必须记得删的代码,换来的只是把一次「失败并重开」变成不失败。
 func streamKey(route Route) string {
 	return fmt.Sprintf("relay:frames:%d:%s:%s:%s", route.AccountID,
 		base64.RawURLEncoding.EncodeToString([]byte(route.Fingerprint)),

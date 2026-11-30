@@ -127,12 +127,6 @@ func unsupported(format string, a ...any) error {
 	return &Error{Status: http.StatusUnprocessableEntity, Msg: fmt.Sprintf(format, a...)}
 }
 
-// ErrSendHandledByAgentred 是 `agrctl send` 打到 server 上时的回答：控制台会话里的 send 由会话
-// 所在的 agentred 以账号对端身份执行（spec 2026-11-25 决策 12），server 从不派发。还在打这里的
-// 是旧版 agentred（421，agrctl 按执行失败退出）。
-var ErrSendHandledByAgentred = &Error{Status: http.StatusMisdirectedRequest, Msg: "send from a session is handled by the agentred that owns the session, " +
-	"not by the account server; upgrade that agentred"}
-
 // kindNames 是错误消息与变更清单里的资源名，与 agrctl 的资源名一致。
 var kindNames = map[agentrewire.CtlKind]string{
 	agentrewire.CtlKind_CTL_KIND_AGENT:      "agent",

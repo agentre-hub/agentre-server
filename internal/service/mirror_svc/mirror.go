@@ -780,8 +780,9 @@ func (m *Mirror) dropCursorAboveHighWater(ctx context.Context, ts *trackedSessio
 //
 // A pulled page needs no seq gate: it is the peer's own answer to "what comes
 // after this cursor", so its first row is the next thing to mirror whether or
-// not it is cursor+1 (an older peer that reclaimed a prefix leaves a hole that
-// no longer exists at the source, and rejecting the page for it would freeze
+// not it is cursor+1 (a frame position that is patched in place gets a new
+// number and the peer keeps only the newest, so the numbers it returns can
+// skip; rejecting the page for a hole the peer can never fill would freeze
 // the conversation instead of recovering it). Duplicates settle on the
 // frames' unique key, so a page that overlaps what is already stored costs a
 // no-op write, never a second row.

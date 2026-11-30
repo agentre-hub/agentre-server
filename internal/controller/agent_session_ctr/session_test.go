@@ -536,8 +536,8 @@ func TestAttentionCount_ZeroIsAnAnswerNotAnOmission(t *testing.T) {
 // 每一帧的发生时刻要出现在 HTTP 应答上。浏览器的转录是从帧现折的,除了这一列它没有
 // 别的时刻可读 —— 少了它,控制台上每条消息都不显示时间,而同一条对话在桌面端有。
 //
-// **没有 omitempty**:0 与「这一版服务端还不报」在线上必须分得开,前者读作
-// 「对端没报过」而如实不显示,后者是需要升级的信号。
+// **没有 omitempty**:0 与「字段不存在」在线上必须分得开,前者读作「对端没报过」而
+// 如实不显示,后者是契约少了一格。
 func TestTranscript_CarriesEachFramesCreatetime(t *testing.T) {
 	stub := &stubWorkspaceSvc{page: agent_session_svc.TranscriptPage{
 		Frames: []agent_session_svc.TranscriptFrameView{

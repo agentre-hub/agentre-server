@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
-	"github.com/agentre-hub/agentre/pkg/wire/rpcerror"
 
 	"github.com/cago-frame/cago/configs"
 	"github.com/cago-frame/cago/database/redis"
@@ -158,9 +157,8 @@ type DFConfig struct {
 }
 
 // TokenConfig 是不透明设备令牌的有效期配置（server.token；不透明凭据不靠密钥验签，
-// 见规格 2026-09-11-opaque-credentials-auto-direct）。键名之前是 server.jwt，随密钥
-// 一并删除的那次改名（task 13）：残留的旧 server.jwt 段会被 mapstructure.Decode 当成
-// 未知字段静默忽略，不会顶替这里的缺省值，也不会让启动失败。
+// 见规格 2026-09-11-opaque-credentials-auto-direct）。配置里本进程不认识的键被
+// mapstructure.Decode 静默忽略，不会顶替这里的缺省值，也不会让启动失败。
 type TokenConfig struct {
 	AccessTTL  time.Duration `yaml:"access_ttl"`
 	RefreshTTL time.Duration `yaml:"refresh_ttl"`
@@ -508,18 +506,16 @@ func (m sessionMirror) Purge(ctx context.Context, ref saved_session_svc.SessionR
 
 type machineSessionDeleter struct{ sessions *mirror_svc.Sessions }
 
-// DeleteOnMachine 把传输层失败翻译成 saved_session_svc 的业务判据。
+// DeleteOnMachine 把「联系不上」翻译成 saved_session_svc 的业务判据；其余错误原样上交，
+// 由调用方按普通失败留一条待办 —— 两端版本必须完全相同，对端回「方法不存在」不是旧版本，
+// 而是这一次没删成。
 func (d machineSessionDeleter) DeleteOnMachine(ctx context.Context, ref saved_session_svc.SessionRef) error {
 	// 拨的是承载它的那台机器。
 	err := d.sessions.DeleteOnMachine(ctx, ref.UserID, ref.MachineFingerprint, ref.ConversationID)
-	switch {
-	case errors.Is(err, mirror_svc.ErrMachineOffline):
+	if errors.Is(err, mirror_svc.ErrMachineOffline) {
 		return saved_session_svc.ErrMachineOffline
-	case isMethodNotFound(err):
-		return fmt.Errorf("%w: %v", saved_session_svc.ErrMachineProtocolViolation, err)
-	default:
-		return err
 	}
+	return err
 }
 
 // machineImports 把 sessionimport_svc 的消费侧接口接到 mirror_svc 的实现上。
@@ -541,11 +537,6 @@ func (m machineImports) WithPeer(
 	default:
 		return err
 	}
-}
-
-func isMethodNotFound(err error) bool {
-	var wireErr *rpcerror.Error
-	return errors.As(err, &wireErr) && wireErr.Code == rpcerror.CodeMethodNotFound
 }
 
 // providerLeaseRevoker 把 engine_svc.ProviderLeaseRevocation 接到 sync_svc 的窄接口上：

@@ -266,10 +266,10 @@ func TestDelete_RemovesSessionFromUserIndex(t *testing.T) {
 	assert.Empty(t, members)
 }
 
-// 升级前建立的会话不在索引里（那时还没有这个集合）：它们每被用到一次就自愈补进去。
-// 否则滚动发布之后，老用户在清单上看不见自己当前这一条，「登出其它全部」也撤不掉
-// 那些老会话——而丢了笔记本的人按的正是那个按钮。
-func TestGet_BackfillsIndexForSessionsCreatedBeforeTheIndexExisted(t *testing.T) {
+// 索引可能亏缺：集合键被淘汰、或某次 pipeline 写失败，都会留下「会话还活着、却不在
+// 索引里」的状态（索引是尽力而为的，写失败一律忽略）。每被用到一次就补回去，否则这样
+// 的会话在清单上看不见，「登出其它全部」也撤不掉它——而丢了笔记本的人按的正是那个按钮。
+func TestGet_BackfillsIndexWhenTheSessionIsMissingFromIt(t *testing.T) {
 	testutils.Redis(t)
 	ctx := context.Background()
 	store := New(redis.Default(), 14*24*3600)
@@ -277,7 +277,7 @@ func TestGet_BackfillsIndexForSessionsCreatedBeforeTheIndexExisted(t *testing.T)
 
 	sid, _, err := store.Create(ctx, uid, Client{UserAgent: "chrome", IP: "203.0.113.6"})
 	assert.NoError(t, err)
-	// 抹掉索引，模拟升级前留下的会话：session key 在，集合里没有它。
+	// 抹掉集合键，模拟它被淘汰 / 某次写失败之后的样子：session key 还在，集合里没有它。
 	assert.NoError(t, redis.Default().Del(ctx, "user_sessions:"+strconv.FormatInt(uid, 10)).Err())
 	list, err := store.ListByUser(ctx, uid)
 	assert.NoError(t, err)

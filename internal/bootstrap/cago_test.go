@@ -39,12 +39,11 @@ func TestLoadServerConfig_AccessTTLDefaultIsWithinBound(t *testing.T) {
 	assert.Equal(t, 30*24*time.Hour, got.Token.RefreshTTL)
 }
 
-// 不透明凭据不再靠密钥验签，令牌有效期从 server.jwt.{access_ttl,refresh_ttl} 搬到
-// server.token.{access_ttl,refresh_ttl}（task 13）。升级后的配置中心/配置文件仍可能
-// 残留旧的 server.jwt 段（含已经没有读者的 active_kid / keys）——mapstructure.Decode
-// 对不认识的键本就不报错，但这里钉住这一点：残留旧段不应让启动失败，也不应该悄悄
-// 顶替新位置的缺省值。
-func TestLoadServerConfig_LeftoverServerJWTBlockDoesNotBreakLoading(t *testing.T) {
+// 令牌有效期读的是 server.token.{access_ttl,refresh_ttl}。配置中心由部署方维护，里面
+// 出现本进程不认识的键是正常的（例如已经删除的 section）：mapstructure.Decode 对不
+// 认识的键本就不报错，但这里钉住这一点——不认识的段不应让启动失败，也不应该悄悄顶替
+// 新位置的缺省值。
+func TestLoadServerConfig_UnknownSectionDoesNotBreakLoading(t *testing.T) {
 	cfg, err := configs.NewConfig("agentre-server", configs.WithSource(memory.NewSource(map[string]interface{}{
 		"server": map[string]interface{}{
 			"jwt": map[string]interface{}{

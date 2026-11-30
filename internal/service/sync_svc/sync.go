@@ -381,9 +381,9 @@ type viewRow struct {
 
 // hasNaturalKey 报告这个 kind 是否受 R4b 的账号内自然键约束。
 //
-// 名单与 sync_objects.live_natural_key 生成列里仍可上行的 kind 逐字一致（迁移 202611280101
-// 改过它；那一列里的 agent_backend_cli 已从同步契约删掉、旧行由后续迁移清掉，不再可能上行）：
-// 两边漏一个，要么撞键不合并、直接让整批 INSERT 撞唯一键，要么合并了库里却不拦。
+// 名单与 sync_objects.live_natural_key 生成列里的 kind 完全相同
+// （migrations/202612010103_sync_baseline.go，natural_key_schema_test.go 核对）：两边漏一个，
+// 要么撞键不合并、直接让整批 INSERT 撞唯一键，要么合并了库里却不拦。
 func hasNaturalKey(kind string) bool {
 	switch kind {
 	case sync_entity.KindProjectLocation, syncwire.KindDevicePref, syncwire.KindDeviceCLIPath:

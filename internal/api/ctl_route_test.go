@@ -43,3 +43,23 @@ func TestRouter_CtlResourcesAcceptsOnlyDeviceBearer(t *testing.T) {
 	require.NotEqual(t, http.StatusNotFound, code, "设备令牌必须打得到这条路由")
 	require.NotEqual(t, http.StatusUnauthorized, code)
 }
+
+// `agrctl send` 不再经过 server：控制台会话里的 send 由会话所在的那台 agentred 执行
+// （规格 2026-11-25 决策 12）。/v1/ctl/send 因此是一条不存在的路由 —— 设备令牌也打不到
+// 它，答的是普通 404，不是 421、也不是资源接口。
+func TestRouter_CtlSendPathIsGone(t *testing.T) {
+	testMux := muxtest.NewTestMux()
+	require.NoError(t, (&RouterDeps{
+		Cfg: &bootstrap.ServerConfig{}, Bearer: bearertest.Resolver{},
+	}).Router(context.Background(), testMux.Router))
+	engine := testMux.IRouter.(*gin.Engine)
+
+	token := bearertest.Issue(device_svc.Principal{AccountID: 7, DeviceID: 3, Kind: device_entity.KindAgentred})
+	req := httptest.NewRequest(http.MethodPost, "/v1/ctl/send", strings.NewReader(`{"agent":"Eva","text":"hi"}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusNotFound, rec.Code, "send 不再是 server 的端点")
+	require.NotContains(t, rec.Body.String(), "<!doctype", "未命中不能落到 SPA 页上")
+}

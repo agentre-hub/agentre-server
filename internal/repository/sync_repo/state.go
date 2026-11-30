@@ -54,8 +54,8 @@ type stateRepo struct{}
 //
 // 推进先走一条只按 user_id 定位的普通 UPDATE，命中 0 行（这个账号还没有序列行）才落回
 // INSERT … ON DUPLICATE KEY UPDATE。建号会在同一个事务里预建那一行（见 EnsureSeq），
-// 缺行只剩绕过建号直接写 users 的来源，以及滚动发布时旧副本建出的号；
-// 两个这样的账号在重叠事务里各走一次回落仍会 ERROR 1213。不是一上来就 upsert，是因为锁的
+// 缺行只剩绕过建号、直接往 users 里写行的来源（测试夹具、手工补数据）；两个这样的账号
+// 在重叠事务里各走一次回落仍会 ERROR 1213。不是一上来就 upsert，是因为锁的
 // 范围：MySQL 9.7 实测（.dev-kit/artifacts/db-perf-fixes/nextversion-lock/），upsert
 // 命中已有行时除了那一行，还在主键的 supremum 伪记录上持一把 X 锁到提交，别的账号的
 // 取号都要等它——Push 把取号放在整批写入的事务里，一个账号的长事务于是串行化全站。

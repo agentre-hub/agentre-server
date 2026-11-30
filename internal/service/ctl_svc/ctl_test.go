@@ -636,11 +636,6 @@ func TestWrite_GivenUnsupportedServerOps_ThenClearRejectionAndNoWrite(t *testing
 
 }
 
-func TestSend_GivenServerPath_ThenTheAnswerNamesTheOwningAgentred(t *testing.T) {
-	assert.Equal(t, http.StatusMisdirectedRequest, statusOf(t, ErrSendHandledByAgentred))
-	assert.Contains(t, ErrSendHandledByAgentred.Error(), "handled by the agentred that owns the session")
-}
-
 func TestWrite_GivenReadOnlyField_ThenBadRequest(t *testing.T) {
 	h := setup(t)
 	_, err := h.do(t, fromAgentred, write(&agentrewire.CtlWriteRequest{

@@ -45,14 +45,17 @@ func TestRouter_ProviderModelEndpointsAreBound(t *testing.T) {
 	}
 }
 
-// S3：规格 2026-09-21-port-forward-subdomain 决策 13 把 /fw/ 整条路径直接删除，不留
-// 兼容期、不做重定向。控制台主机上 /fw/… 因此答一个普通 404——不落到 SPA 兜底的
-// 200 + index.html（那样会是一张白屏而状态码正常，决策 10 记过的同一类缺陷），也不
-// 先经过 SessionAuth（未登录本该 401，但这条地址已经不存在，不该先问「你是谁」）。
-func TestRouter_LegacyPortForwardPathAnswersOrdinary404(t *testing.T) {
+// S3：控制台主机上没有 /fw/… 这条路由（转发在子域上，规格 2026-09-21-port-forward-subdomain
+// 决策 13）。/fw/… 因此答一个普通 404——不落到 SPA 兜底的 200 + index.html（那样会是
+// 一张 HTML 而状态码正常，决策 10 记过的同一类缺陷），也不先经过 SessionAuth（这条
+// 地址不存在，不该先问「你是谁」）。
+func TestRouter_PortForwardPathOnTheConsoleHostAnswersOrdinary404(t *testing.T) {
 	testMux := muxtest.NewTestMux()
 	require.NoError(t, (&RouterDeps{Cfg: &bootstrap.ServerConfig{}}).Router(context.Background(), testMux.Router))
 	engine := testMux.IRouter.(*gin.Engine)
+	// 正式启动时 web.MountSPA 把未命中的路径都交给网页。不装上它的话，没绑的路径本来就
+	// 答 404，删掉 /fw 的路由这里也照样通过。
+	engine.NoRoute(func(c *gin.Context) { c.String(http.StatusOK, "<!doctype html>") })
 
 	for _, path := range []string{"/fw", "/fw/", "/fw/12/3000", "/fw/12/3000/assets/x.js"} {
 		recorder := httptest.NewRecorder()

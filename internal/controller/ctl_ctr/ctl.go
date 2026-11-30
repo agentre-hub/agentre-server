@@ -28,8 +28,6 @@ import (
 const (
 	// ResourcesPath 是资源读写；`?preview=1` 时写请求只回变更清单、不落库。
 	ResourcesPath = "/v1/ctl/resources"
-	// SendPath 接住旧版 agentred 转来的 `agrctl send`，答「由会话所在的 agentred 处理」。
-	SendPath = "/v1/ctl/send"
 	// maxBody 是请求正文上限：一次写入只是一份资源文档。
 	maxBody = 1 << 20
 )
@@ -75,11 +73,6 @@ func (c *Ctl) Resources(g *gin.Context) {
 		return
 	}
 	g.Data(http.StatusOK, "application/json", out)
-}
-
-// Send 处理 POST /v1/ctl/send：server 不派发，send 由会话所在的 agentred 执行。
-func (c *Ctl) Send(g *gin.Context) {
-	writeServiceErr(g, ctl_svc.ErrSendHandledByAgentred)
 }
 
 // writeServiceErr：执行者的明确拒绝与服务层的业务错误原样透出（agrctl 印给用户）；

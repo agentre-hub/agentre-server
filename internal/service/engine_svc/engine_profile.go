@@ -189,7 +189,7 @@ func (s *profileSvc) CreateEngineProfile(ctx context.Context, in EngineProfileWr
 	if err := validateProfile(ctx, doc); err != nil {
 		return nil, err
 	}
-	// 只有新建时核对运行时认不认识：类型不可改，桌面端新版本写来的未知类型照样能改别的键。
+	// 只有新建时核对运行时认不认识：类型不可改，改别的键不必再核对一次。
 	if _, ok := runtimeDisplayNames[doc.str("type")]; !ok {
 		return nil, i18n.NewError(ctx, code.InvalidParameter)
 	}

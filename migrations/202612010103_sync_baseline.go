@@ -2,9 +2,6 @@ package migrations
 
 // syncBaseline 是首发基线之一：同步领域（同步组、账号版本序列、设备同步时间、头像）。
 // 通用约定见 202612010101_account_baseline.go。
-//
-// sync_objects.live_natural_key 的 kind 名单曾由补丁迁移补进 device_pref 与 device_cli_path，
-// 这里直接写进建表语句。
 
 var syncBaseline = baseline{
 	id: "202612010103",
@@ -32,16 +29,17 @@ var syncBaseline = baseline{
 		// (user_id, scope_sync_id, agentred_fingerprint, kind) 部分唯一索引。
 		//
 		// 末尾放的是 **kind 本身而不是常数 1**，这样一条键就够了：
-		// ('project_location', proj, fp) 与 ('agent_backend_cli', proj, fp) 在键上是不同的
+		// ('project_location', scope, fp) 与 ('device_cli_path', scope, fp) 在键上是不同的
 		// 两点，不必各占一根生成列 + 一条索引（那种写法每多一种带自然键的 kind 就多一列
 		// 一键，而两条键的前三列完全相同）。
 		//
-		// **名单必须保持最小。** 只有四种 kind 的自然键列由写入侧强制非空：device_pref 要
-		// agentred_fingerprint；project_location、agent_backend_cli 与 device_cli_path 还要
+		// **名单必须保持最小。** 只有三种 kind 的自然键列由写入侧强制非空：device_pref 要
+		// agentred_fingerprint；project_location 与 device_cli_path 还要
 		// scope_sync_id（sync_svc 的 rejectReason 与 hasNaturalKeyColumns、workspace_svc 的
 		// checkLocationNaturalKey）。其余 kind 这两列恒为空串，放进名单会让该 kind 下所有
 		// 存活行退化成同一个键 (user_id, ”, ”, kind) 而互相顶掉——用户建第二个 Agent 就撞
-		// 唯一索引。名单与 sync_svc.hasNaturalKey 逐字一致。
+		// 唯一索引。名单与 sync_svc.hasNaturalKey 完全相同，由 sync_svc 的
+		// natural_key_schema_test.go 核对。
 		//
 		// 键里放的是三个真列而不是把它们拼成一个字符串：拼接需要一个分隔符，而在
 		// utf8mb4_0900_ai_ci 下 CHAR(0) 这类控制字符的排序权重为空、会被直接忽略，
@@ -84,8 +82,7 @@ var syncBaseline = baseline{
 		  -- 在同一条键上互不相撞。
 		  live_natural_key     varchar(32) COLLATE utf8mb4_0900_bin
 		    GENERATED ALWAYS AS (IF(deleted_at = 0 AND
-		    kind IN ('project_location', 'agent_backend_cli',
-		    'device_pref', 'device_cli_path'), kind, NULL)) STORED,
+		    kind IN ('project_location', 'device_pref', 'device_cli_path'), kind, NULL)) STORED,
 		  -- 头像哈希从 payload 里提出来单独成列，是为了让它有地方落索引：
 		  -- 回收语句的引用检查原本写成 JSON_EXTRACT(...) = content_hash，
 		  -- 那是个函数谓词，优化器定位不了任何索引（见上面的注释）。

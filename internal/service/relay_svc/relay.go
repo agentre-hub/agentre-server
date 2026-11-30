@@ -165,7 +165,8 @@ type RelaySvc interface {
 	// ErrDaemonOffline。拿着旧值的调用方据此知道对端换过链路，自己手里那条虚拟
 	// 通道已经作废，见 Route.ConnID。
 	//
-	// 旧格式的在线态键（滚动升级期间）交出空串：认不出换代，而不是误判成换过代。
+	// 在线态值写坏了（没有连接段）时报错而不是交出空串：空串会与调用方手里的空值
+	// 比成相等，一条已经作废的通道因此看不出换代。
 	DaemonConnID(ctx context.Context, accountID int64, fingerprint string) (string, error)
 	AttachDaemon(ctx context.Context, target Route, writer FrameWriter) (func(), error)
 	AttachClient(ctx context.Context, target Route, writer FrameWriter) (channelID string, detach func(), err error)
@@ -329,6 +330,10 @@ func (s *relaySvc) DaemonConnID(ctx context.Context, accountID int64, fingerprin
 		return "", fmt.Errorf("get relay daemon connection: %w", err)
 	}
 	_, connID := splitRouteValue(value)
+	if connID == "" {
+		// 坏值，不是「认不出换代」：当前写入方只会写「实例|连接」两段。
+		return "", fmt.Errorf("relay daemon presence is malformed")
+	}
 	return connID, nil
 }
 
@@ -427,16 +432,14 @@ func randomID() (string, error) {
 // （A-Z a-z 0-9 - _）里没有它，所以两段永远分得开。
 const routeValueSeparator = "|"
 
-// routeValue 是在线态键里存的东西：本副本的实例 id + daemon 的这条连接。
+// routeValue 是在线态键里存的东西：本副本的实例 id + daemon 的这条连接。两段都必须有，
+// 少一段的值读回来就是个坏值（见 DaemonConnID）。
 func routeValue(route Route) string {
-	if route.ConnID == "" {
-		return route.InstanceID
-	}
 	return route.InstanceID + routeValueSeparator + route.ConnID
 }
 
-// splitRouteValue 拆回实例与连接。旧格式（滚动升级期间还没被覆盖的键）只有实例一段，
-// 连接交回空串——调用方据此退回「认不出换代」，而不是把每一台机器都判成换过代。
+// splitRouteValue 拆回实例与连接。没有分隔符的值是坏值，连接交回空串——调用方据此
+// 把「认不出这条连接」当成事实，而不是把空串当成一个连接身份。
 func splitRouteValue(value string) (instanceID, connID string) {
 	instanceID, connID, _ = strings.Cut(value, routeValueSeparator)
 	return instanceID, connID

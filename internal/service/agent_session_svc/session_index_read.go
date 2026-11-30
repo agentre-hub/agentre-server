@@ -145,7 +145,7 @@ func parseIndexCursor(raw string) (agent_session_repo.SummaryCursor, error) {
 	if err != nil {
 		return agent_session_repo.SummaryCursor{}, fmt.Errorf("session index: malformed cursor %q: %w", raw, err)
 	}
-	// 非空游标一定来自一条真实行：旧数据允许最后活动时间为 0，但主键必须为正，
+	// 非空游标一定来自一条真实行：最后活动时间可以是 0（还没有消息的对话），但主键必须为正，
 	// 时间也不可能为负。接受 0.0 会把“坏游标”静默解释成第一页起点。
 	if u < 0 || i <= 0 {
 		return agent_session_repo.SummaryCursor{}, fmt.Errorf("session index: malformed cursor %q", raw)
