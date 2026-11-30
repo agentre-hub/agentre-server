@@ -100,6 +100,7 @@ var zhCN = map[int]string{
 	EngineLeaseProviderUnreachable: "这台设备不在该供应商的可连接范围内",
 	EngineLeaseNoCredential:        "该供应商没有配置 API key",
 	EngineLeaseProviderDisabled:    "该供应商已停用，不能用来开始对话",
+	EngineProviderEnabledOnCreate:  "创建供应商时不能直接启用；请先创建供应商、添加模型，然后再启用",
 
 	DispatchEngineProfileRequired: "这个成员没有可用的引擎配置：成员、所在部门与账号都没有设置引擎配置",
 }

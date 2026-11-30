@@ -103,6 +103,7 @@ func TestCreateProvider_GivenModelsFromBrowser_ThenCarriesTheLimitsIntoTheContra
 	_, err := New().CreateProvider(ctx, ProviderWriteInput{
 		UserID: 7, Name: stringPtr("Anthropic"), Type: stringPtr("anthropic"),
 		BaseURL: stringPtr("https://api.anthropic.com"), APIKey: stringPtr("sk-secret"),
+		DefaultModelKey: stringPtr("sonnet"),
 		Models: &[]Model{
 			{ModelKey: "sonnet", ModelID: "claude-sonnet-4", Name: "Sonnet", Enabled: true,
 				ContextWindow: int64Ptr(200000), MaxOutput: int64Ptr(8192)},
@@ -113,7 +114,7 @@ func TestCreateProvider_GivenModelsFromBrowser_ThenCarriesTheLimitsIntoTheContra
 	require.NoError(t, err)
 	assert.JSONEq(t, contractJSON(t, syncwire.LLMProviderPayload{
 		Name: "Anthropic", Type: "anthropic", BaseURL: "https://api.anthropic.com",
-		APIKey: "sk-secret", Enabled: true,
+		APIKey: "sk-secret", DefaultModelKey: "sonnet", Enabled: true,
 		Models: []syncwire.LLMProviderModel{
 			{ModelKey: "sonnet", ModelID: "claude-sonnet-4", Name: "Sonnet", Enabled: true, ContextWindow: 200000, MaxOutput: 8192},
 			{ModelKey: "haiku", ModelID: "claude-haiku-4", Name: "Haiku"},

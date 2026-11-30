@@ -197,6 +197,9 @@ const (
 	EngineLeaseNoCredential = 30921
 	// EngineLeaseProviderDisabled 这个供应商已停用，不能用来开一轮（测试连接与发现模型照常发）。
 	EngineLeaseProviderDisabled = 30922
+	// EngineProviderEnabledOnCreate 新建供应商时不能要求启用（enabled=true）：带了已启用的
+	// 默认模型会自动启用，没带就先加模型再启用。
+	EngineProviderEnabledOnCreate = 30923
 )
 
 // 导入本地会话 31000~31099

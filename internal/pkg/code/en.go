@@ -92,6 +92,7 @@ var en = map[int]string{
 	EngineLeaseProviderUnreachable: "this device is not within the provider's reach",
 	EngineLeaseNoCredential:        "the provider has no API key configured",
 	EngineLeaseProviderDisabled:    "the provider is disabled and cannot be used for a turn",
+	EngineProviderEnabledOnCreate:  "a provider cannot be enabled when it is created; create the provider, add a model, then enable it",
 
 	DispatchEngineProfileRequired: "this member has no engine profile: neither the member, its departments nor the account set one",
 }

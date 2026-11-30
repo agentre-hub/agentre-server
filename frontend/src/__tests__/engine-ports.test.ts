@@ -4,7 +4,7 @@ import {
 } from "@agentre-hub/agentre-wire";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { api, ApiTimeoutError, ApiUnavailableError } from "@/lib/api";
+import { api, ApiError, ApiTimeoutError, ApiUnavailableError } from "@/lib/api";
 import i18n from "@/i18n";
 import { relayClientPool } from "@/lib/relayClientPool";
 import { createBrowserEngineSettingsPorts } from "@/lib/enginePorts";
@@ -703,6 +703,67 @@ describe("browser engine settings ports · provider reach", () => {
 });
 
 describe("browser engine settings ports · providers", () => {
+  it("never sends enabled when creating a provider", async () => {
+    const calls: Array<{ path: string; init?: RequestInit }> = [];
+    mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
+      calls.push({ path, init });
+      if (path === "/v1/engine/providers") {
+        return {
+          provider_key: "anthropic-main",
+          name: "Anthropic",
+          type: "anthropic",
+          base_url: "",
+          masked_tail: "1234",
+          default_model_key: "sonnet",
+          enabled: false,
+          models: [],
+        };
+      }
+      throw new Error(`unexpected api call: ${path}`);
+    });
+
+    await ports().createProvider({
+      name: "Anthropic",
+      type: "anthropic",
+      apiKey: "sk-secret",
+      enabled: true,
+      // 共享表单的形状：模型只有 modelId，默认模型按 modelId 指定。
+      models: [{ modelId: "claude-sonnet-4", name: "Sonnet" }],
+      defaultModelId: "claude-sonnet-4",
+    } as never);
+
+    const post = calls.find((call) => call.init?.method === "POST");
+    expect(post?.path).toBe("/v1/engine/providers");
+    const body = JSON.parse(String(post?.init?.body));
+    expect(body).not.toHaveProperty("enabled");
+    expect(body).toMatchObject({
+      name: "Anthropic",
+      type: "anthropic",
+      api_key: "sk-secret",
+      // 服务端据此启用新建的供应商：默认模型键必须就是这批模型里已启用的那一个。
+      default_model_key: "claude-sonnet-4",
+      models: [{ model_key: "claude-sonnet-4", enabled: true }],
+    });
+  });
+
+  it("shows the server's refusal message when a create is rejected", async () => {
+    mockedApi.mockRejectedValue(
+      new ApiError(
+        30923,
+        "create the provider, add a model, then enable it",
+        400,
+      ),
+    );
+
+    await expect(
+      ports().createProvider({
+        name: "Anthropic",
+        type: "anthropic",
+        apiKey: "sk-secret",
+      } as never),
+    ).rejects.toThrow("create the provider, add a model, then enable it");
+  });
+
   it("does not send the masked credential back when editing a provider", async () => {
     const calls: Array<{ path: string; init?: RequestInit }> = [];
     mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {

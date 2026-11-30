@@ -234,7 +234,10 @@ function maskedKey(tail: string): string | undefined {
   return trimmed ? `••••${trimmed}` : undefined;
 }
 
-function providerBody(input: Record<string, unknown>): Record<string, unknown> {
+function providerBody(
+  input: Record<string, unknown>,
+  includeEnabled: boolean,
+): Record<string, unknown> {
   const models = Array.isArray(input.models)
     ? input.models.map((model) => modelBody(model as Record<string, unknown>))
     : undefined;
@@ -248,7 +251,8 @@ function providerBody(input: Record<string, unknown>): Record<string, unknown> {
     api_key: input.apiKey,
     default_model_key: defaultModelKey,
     models,
-    enabled: input.enabled,
+    // 新建时不能要求启用（服务端会拒绝）：带了已启用的默认模型，服务端会自动启用。
+    enabled: includeEnabled ? input.enabled : undefined,
   });
 }
 
@@ -704,14 +708,14 @@ export function createBrowserEngineSettingsPorts(
     async createProvider(input) {
       const created = await api<ProviderDTO>("/v1/engine/providers", {
         method: "POST",
-        body: JSON.stringify(providerBody(input)),
+        body: JSON.stringify(providerBody(input, false)),
       });
       return providerView(created);
     },
 
     async updateProvider(id, input) {
       const provider = await providerForID(id);
-      const body = providerBody(input);
+      const body = providerBody(input, true);
       if (input.apiKey === maskedKey(provider.masked_tail)) delete body.api_key;
       const updated = await patchProvider(provider, body);
       return providerView(updated);

@@ -104,11 +104,20 @@ func (s *engineSvc) ListProviders(ctx context.Context, userID int64) ([]Provider
 }
 
 func (s *engineSvc) CreateProvider(ctx context.Context, in ProviderWriteInput) (*ProviderView, error) {
+	// 新建时不接受「要求启用」，能不能启用由默认模型决定（见下）；判在这里，哪条入口都绕不过去。
+	if in.Enabled != nil && *in.Enabled {
+		return nil, i18n.NewError(ctx, code.EngineProviderEnabledOnCreate)
+	}
 	if err := validateProviderReach(ctx, in.UserID, in.Reach); err != nil {
 		return nil, err
 	}
 	doc := newProviderDoc()
-	doc.apply(in, true)
+	doc.apply(in)
+	// 不带 enabled 时，默认模型在这次请求里且已启用才启用（与桌面端相同），否则停用。
+	if in.Enabled == nil {
+		enabled := enabledByDefaultModel(in.Models, doc.str("default_model_key"))
+		doc.setBool("enabled", &enabled)
+	}
 	if !validProviderDoc(doc) || strings.TrimSpace(doc.str("api_key")) == "" {
 		return nil, i18n.NewError(ctx, code.InvalidParameter)
 	}
@@ -149,7 +158,7 @@ func (s *engineSvc) UpdateProvider(ctx context.Context, in ProviderWriteInput) (
 		if !ok {
 			return i18n.NewError(ctx, code.InvalidParameter)
 		}
-		doc.apply(in, false)
+		doc.apply(in)
 		if !validProviderDoc(doc) {
 			return i18n.NewError(ctx, code.InvalidParameter)
 		}

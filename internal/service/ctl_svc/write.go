@@ -80,6 +80,9 @@ func (s *ctlSvc) write(
 		if err := checkAgentPlacement(op, w.cur, w.next, fields); err != nil {
 			return nil, err
 		}
+		if err := checkProviderEnableOnCreate(op, req.GetResource(), w.next, fields); err != nil {
+			return nil, err
+		}
 		// 引擎配置的 config 与 engine_svc 落库前同一道校验（桌面端收同步行的规则）：预览时就判，
 		// 审批卡不会为一条桌面端永远落不了地的引擎配置出现。
 		if err := w.checkEngineConfig(ctx); err != nil {
@@ -143,6 +146,19 @@ func checkAgentPlacement(op agentrewire.CtlOp, cur, next *agentrewire.CtlResourc
 		return badRequest("an agent needs a department")
 	}
 	return nil
+}
+
+// checkProviderEnableOnCreate 在预览时就拒掉「创建供应商时要求启用」：ctl 新建的
+// 供应商还没有模型，启用了也用不了。只有请求字段里列了 enabled 且值为 true 才算；false 可以。
+func checkProviderEnableOnCreate(op agentrewire.CtlOp, req, next *agentrewire.CtlResource, fields []string) error {
+	if op != agentrewire.CtlOp_CTL_OP_CREATE || !slices.Contains(fields, "enabled") {
+		return nil
+	}
+	if !req.GetProvider().GetEnabled() {
+		return nil
+	}
+	name := next.GetProvider().GetName()
+	return badRequest("a provider cannot be enabled when it is created; create it, add a model, then run `agrctl update provider %q --enable`", name)
 }
 
 // kindWrite 是一次写入执行时的全部材料。

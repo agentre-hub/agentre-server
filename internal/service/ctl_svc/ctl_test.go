@@ -134,6 +134,7 @@ func statusOf(t *testing.T, err error) int {
 }
 
 func strp(s string) *string { return &s }
+func boolp(v bool) *bool    { return &v }
 
 // ---- 读 ----
 
@@ -354,6 +355,67 @@ func TestWrite_GivenPreview_ThenChangesAreComputedButNothingIsWritten(t *testing
 	resp, err := h.do(t, fromAgentred, updateProvider(), true)
 	require.NoError(t, err)
 	assert.Len(t, resp.GetWrite().GetChanges()[0].GetFields(), 2)
+}
+
+func createProvider(enabled *bool, fields []string) *agentrewire.CtlRequest {
+	p := &agentrewire.CtlProvider{Name: "new-provider", Type: "anthropic", ApiKey: "sk-new-0000000000000001"}
+	if enabled != nil {
+		p.Enabled = *enabled
+	}
+	return write(&agentrewire.CtlWriteRequest{
+		Op: agentrewire.CtlOp_CTL_OP_CREATE, Kind: agentrewire.CtlKind_CTL_KIND_PROVIDER,
+		Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Provider{Provider: p}},
+		Fields:   fields,
+	})
+}
+
+// 创建时要求启用：预览与执行都在审批和写入之前拒绝，并点名下一步。
+func TestWrite_GivenProviderCreateWithEnabled_ThenRefusedInPreviewAndExecuteWithoutWriting(t *testing.T) {
+	h := setup(t) // 写端口没有任何期望：拒绝必须发生在执行之前
+	for _, preview := range []bool{true, false} {
+		req := createProvider(boolp(true), []string{"name", "type", "apiKey", "enabled"})
+		req.GetWrite().GetResource().GetProvider().Name = "my provider"
+		_, err := h.do(t, fromAgentred, req, preview)
+		require.Error(t, err)
+		assert.Equal(t, http.StatusBadRequest, statusOf(t, err))
+		// 名称带空格时，照抄这条命令也要能用。
+		assert.Contains(t, err.Error(), `agrctl update provider "my provider" --enable`)
+	}
+}
+
+// enabled: false 是合法的：照常交给 engine_svc，由它落成停用。
+func TestWrite_GivenProviderCreateWithEnabledFalse_ThenCreatesIt(t *testing.T) {
+	h := setup(t)
+	h.engine.EXPECT().CreateProvider(gomock.Any(), engine_svc.ProviderWriteInput{
+		UserID: userID, Name: strp("new-provider"), Type: strp("anthropic"),
+		APIKey: strp("sk-new-0000000000000001"), Enabled: boolp(false),
+	}).Return(&engine_svc.ProviderView{ProviderKey: "prov-new"}, nil)
+	h.objects.EXPECT().Find(gomock.Any(), userID, "prov-new").Return(&sync_entity.SyncObject{ID: 99, SyncID: "prov-new"}, nil)
+
+	_, err := h.do(t, fromAgentred, createProvider(boolp(false), []string{"name", "type", "apiKey", "enabled"}), false)
+	require.NoError(t, err)
+}
+
+// 更新时 --enable 照旧：把已停用的供应商重新启用。
+func TestWrite_GivenProviderUpdateEnabled_ThenEngineGetsEnabledTrue(t *testing.T) {
+	rows := fixtureRows()
+	for _, row := range rows {
+		if row.SyncID == "prov-1" {
+			row.Payload = sealedProvider("prov-1", `{"name":"openrouter","type":"openai","base_url":"https://openrouter.ai/api","api_key":"`+plainAPIKey+`","default_model_key":"mk-1","enabled":false,"models":[{"model_key":"mk-1","model_id":"openai/gpt-5.1","name":"GPT","enabled":true}]}`)
+		}
+	}
+	h := setupWith(t, rows)
+	h.engine.EXPECT().UpdateProvider(gomock.Any(), engine_svc.ProviderWriteInput{
+		UserID: userID, ProviderKey: "prov-1", Enabled: boolp(true),
+	}).Return(&engine_svc.ProviderView{}, nil)
+
+	resp, err := h.do(t, fromAgentred, write(&agentrewire.CtlWriteRequest{
+		Op: agentrewire.CtlOp_CTL_OP_UPDATE, Kind: agentrewire.CtlKind_CTL_KIND_PROVIDER, Id: 50,
+		Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Provider{Provider: &agentrewire.CtlProvider{Enabled: true}}},
+		Fields:   []string{"enabled"},
+	}), false)
+	require.NoError(t, err)
+	assert.Equal(t, "true", resp.GetWrite().GetChanges()[0].GetFields()[0].GetAfter())
 }
 
 func TestWrite_GivenDepartmentCreate_ThenOrgPathCreatesAndNewRowIDIsReturned(t *testing.T) {

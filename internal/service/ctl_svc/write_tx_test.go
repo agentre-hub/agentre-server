@@ -2,11 +2,13 @@ package ctl_svc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"sync"
 	"testing"
 
+	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/agentre-hub/agentre/pkg/wire/agentrewire"
 	"github.com/cago-frame/cago/pkg/consts"
 	"github.com/stretchr/testify/assert"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
+	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo/mock_device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
@@ -290,4 +293,31 @@ func TestAtomicWrite_GivenModelCreateAsDefault_ThenModelAndDefaultCommitOnceAndS
 		Fields: []string{"providerId", "modelId", "isDefault"},
 	}))
 	assertOneCommitOneSignal(t, st, rec, []string{"prov-1", "prov-1"})
+}
+
+// ctl 新建供应商不带 enabled：没有模型，按规则落成停用。
+func TestAtomicWrite_GivenProviderCreateWithoutEnabled_ThenCreatedDisabled(t *testing.T) {
+	ctx, st, rec := setupStore(t, fixtureRows())
+
+	require.NoError(t, runWrite(ctx, &agentrewire.CtlWriteRequest{
+		Op: agentrewire.CtlOp_CTL_OP_CREATE, Kind: agentrewire.CtlKind_CTL_KIND_PROVIDER,
+		Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Provider{Provider: &agentrewire.CtlProvider{
+			Name: "new-provider", Type: "anthropic", ApiKey: "sk-new-0000000000000001",
+		}}},
+		Fields: []string{"name", "type", "apiKey"},
+	}))
+
+	assertOneCommitOneSignal(t, st, rec, []string{st.writes[0].syncID})
+	var created *sync_entity.SyncObject
+	for _, row := range st.rows {
+		if row.Kind == sync_entity.KindLLMProvider && row.SyncID != "prov-1" {
+			created = row
+		}
+	}
+	require.NotNil(t, created)
+	plain, err := providerkey.OpenPayload(providerkey.Default(), providerkey.Ref{UserID: userID, SyncID: created.SyncID}, created.Payload)
+	require.NoError(t, err)
+	var payload syncwire.LLMProviderPayload
+	require.NoError(t, json.Unmarshal([]byte(plain), &payload))
+	assert.False(t, payload.Enabled)
 }

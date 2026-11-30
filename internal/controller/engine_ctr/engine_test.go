@@ -26,9 +26,12 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/bootstrap"
 	"github.com/agentre-hub/agentre-server/internal/middleware/bearertest"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
+	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/session"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo/mock_device_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo/mock_sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
@@ -75,11 +78,11 @@ func (s *stubEngineSvc) Snapshot(_ context.Context, _ int64, fingerprint string)
 
 var _ engine_svc.EngineSvc = (*stubEngineSvc)(nil)
 
-func newEngineServer(t *testing.T, stub *stubEngineSvc) *httptest.Server {
+func newEngineServer(t *testing.T, svc engine_svc.EngineSvc) *httptest.Server {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	testutils.Redis(t)
-	engine_svc.SetDefault(stub)
+	engine_svc.SetDefault(svc)
 	t.Cleanup(func() { engine_svc.SetDefault(engine_svc.New()) })
 	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default(), 86400)))
 	// 快照端点要先确认「这台设备归调用方且还能用」，判定归 device_svc.OwnedDevice；
@@ -142,6 +145,29 @@ func TestBrowserProviderCreate_PassesReachThroughBothWays(t *testing.T) {
 	want := &syncwire.LLMProviderReach{Mode: "devices", Devices: []string{"fp-1"}}
 	assert.Equal(t, want, stub.providerIn.Reach)
 	assert.Equal(t, want, envelope.Data.Reach)
+}
+
+// 创建时要求启用：HTTP 端点原样把它拒成 400 + 专属业务码与说明，一行都不写。
+func TestBrowserProviderCreate_GivenEnabledTrue_ThenRefusedAndNothingWritten(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	objects := mock_sync_repo.NewMockSyncObjectRepo(ctrl)
+	states := mock_sync_repo.NewMockSyncStateRepo(ctrl)
+	sync_repo.RegisterSyncObject(objects)
+	sync_repo.RegisterSyncState(states) // 没有任何仓储期望：拒绝发生在事务、取号与加密之前
+
+	server := newEngineServer(t, engine_svc.New())
+	sid, sess, err := auth_svc.Default().StartSession(context.Background(), 7)
+	require.NoError(t, err)
+	resp := postEngine(t, server.URL+"/v1/engine/providers", sid, sess.CSRFToken,
+		`{"name":"Anthropic","type":"anthropic","api_key":"sk-secret","enabled":true}`)
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	var envelope struct {
+		Code int    `json:"code"`
+		Msg  string `json:"msg"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&envelope))
+	assert.Equal(t, code.EngineProviderEnabledOnCreate, envelope.Code)
+	assert.Contains(t, envelope.Msg, "添加模型")
 }
 
 // 引擎快照的响应体就是共享契约 syncwire.EngineSnapshot（经 cago 信封）：agentred 与桌面端

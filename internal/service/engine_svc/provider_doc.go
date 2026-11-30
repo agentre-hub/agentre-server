@@ -65,8 +65,9 @@ func (d providerDoc) setBool(key string, v *bool) {
 	d[key] = raw
 }
 
-// apply 按请求涉及的键改：与 backendDoc.apply 同一套「缺席即不改」约定。
-func (d providerDoc) apply(in ProviderWriteInput, create bool) {
+// apply 按请求涉及的键改：与 backendDoc.apply 同一套「缺席即不改」约定。新建时的
+// enabled 不在这里兜底，由 CreateProvider 按默认模型算。
+func (d providerDoc) apply(in ProviderWriteInput) {
 	d.setString("name", in.Name)
 	d.setString("type", in.Type)
 	d.setString("base_url", in.BaseURL)
@@ -88,10 +89,21 @@ func (d providerDoc) apply(in ProviderWriteInput, create bool) {
 	}
 	if in.Enabled != nil {
 		d.setBool("enabled", in.Enabled)
-	} else if create {
-		v := true
-		d.setBool("enabled", &v)
 	}
+}
+
+// enabledByDefaultModel 判新建时是否跟着默认模型一起启用：默认模型键必须就在这次请求
+// 的模型里，而且那一个模型是启用的。模型键按其余写路径同一套精确匹配。
+func enabledByDefaultModel(models *[]Model, defaultKey string) bool {
+	if models == nil || defaultKey == "" {
+		return false
+	}
+	for _, m := range *models {
+		if m.ModelKey == defaultKey {
+			return m.Enabled
+		}
+	}
+	return false
 }
 
 // applyAPIKey 保持既有语义（规格「供应商 API Key」）：空值或掩码回填值都不改存着的
