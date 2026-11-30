@@ -95,39 +95,6 @@ func TestOpenPayload_GivenWrongKey_ThenFails(t *testing.T) {
 	assert.ErrorIs(t, err, ErrUnopenable)
 }
 
-// 升级迁移用的那一版：已加密的值原样保留，只加密还是明文的——跑两遍与跑一遍结果相同。
-func TestSealPlaintextPayload_ThenIdempotent(t *testing.T) {
-	c := mustCipher(t, testKey('a'))
-
-	first, changed, err := SealPlaintextPayload(c, ref, plainProvider)
-	require.NoError(t, err)
-	assert.True(t, changed)
-	assert.NotContains(t, first, "sk-secret")
-
-	second, changed, err := SealPlaintextPayload(c, ref, first)
-	require.NoError(t, err)
-	assert.False(t, changed, "已经是密文的载荷不再改写")
-	assert.Equal(t, first, second)
-
-	opened, err := OpenPayload(c, ref, second)
-	require.NoError(t, err)
-	assert.JSONEq(t, plainProvider, opened)
-}
-
-func TestSealPlaintextPayload_GivenNothingToSeal_ThenUnchangedWithoutKey(t *testing.T) {
-	var none *Cipher
-	out, changed, err := SealPlaintextPayload(none, ref, `{"name":"x","api_key":""}`)
-	require.NoError(t, err)
-	assert.False(t, changed)
-	assert.Equal(t, `{"name":"x","api_key":""}`, out)
-}
-
-func TestSealPlaintextPayload_GivenPlaintextButNoKey_ThenFails(t *testing.T) {
-	var none *Cipher
-	_, _, err := SealPlaintextPayload(none, ref, plainProvider)
-	assert.ErrorIs(t, err, ErrNotConfigured)
-}
-
 // StripPayload 给不该拿到 key 的设备用：每一层的 api_key 键整个删掉（不论值的类型），别的键
 // 原样；没有可删的键时逐字节原样；解不开时报错且错误里没有载荷内容。
 func TestStripPayload(t *testing.T) {

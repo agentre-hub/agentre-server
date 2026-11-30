@@ -109,6 +109,16 @@ the **end**, and existing entries are never edited — someone's database has al
 run them. To correct an earlier migration, add a patch migration. Prefer native SQL
 for DDL.
 
+The first release starts from four baseline migrations, one per domain — account
+(`202612010101`), device (`202612010102`), sync (`202612010103`) and session
+(`202612010104`) — merged once from the twelve earlier time-ordered migrations; an empty
+database ends up with exactly the schema that chain produced. The merge was a one-time
+exception before the first release, so the baselines are frozen like any other migration.
+Their DDL is plain `CREATE TABLE` with no `IF NOT EXISTS`, and the very first statement
+creates `users`: a server started against a pre-baseline database therefore fails on that
+first statement and changes nothing. The code does not detect, convert or clear old
+databases.
+
 A patch migration's DDL states `ALGORITHM` and `LOCK` explicitly so MySQL cannot silently
 fall back to a blocking table copy. For generated columns, prefer `VIRTUAL`: adding it can
 use `ALGORITHM=INSTANT`, and its index can be added separately with

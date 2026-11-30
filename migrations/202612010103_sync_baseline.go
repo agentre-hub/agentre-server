@@ -1,0 +1,154 @@
+package migrations
+
+// syncBaseline 是首发基线之一：同步领域（同步组、账号版本序列、设备同步时间、头像）。
+// 通用约定见 202612010101_account_baseline.go。
+//
+// sync_objects.live_natural_key 的 kind 名单曾由补丁迁移补进 device_pref 与 device_cli_path，
+// 这里直接写进建表语句。
+
+var syncBaseline = baseline{
+	id: "202612010103",
+	tables: []string{
+		"sync_objects",
+		"sync_account_seqs",
+		"sync_device_states",
+		"sync_avatars",
+	},
+	sql: []string{
+		// ── sync_objects（工作区多端同步的同步组）──
+		//
+		// 同步组（sync_objects）与上报组（device_local_paths）语义不同，所以不是一张表：
+		// 同步组双向同步、有版本号与墓碑；上报组按设备分命名空间、整份快照替换，没有删除
+		// 时间也没有冲突元数据。
+		//
+		// sync_id / scope_sync_id / agentred_fingerprint / kind 都是客户端自带的不透明
+		// 标识，一律 utf8mb4_0900_bin 逐字节判等，同步的一切都建立在这个标识精确可比上。
+		// agentred_fingerprint 要能和 devices.fingerprint 比较，两列排序规则必须一致。
+		//
+		// uk_sync_objects_natural 是 agentred 路径的账号内自然键，只约束存活的行：墓碑不占
+		// 自然键，否则删掉再建就建不回来。live_natural_key（存活且属于带自然键的那几种 kind
+		// 时取 kind 本身、否则为 NULL）把墓碑摘出去，等价于 PG 那条带
+		// `WHERE kind IN (…) AND deleted_at = 0` 的
+		// (user_id, scope_sync_id, agentred_fingerprint, kind) 部分唯一索引。
+		//
+		// 末尾放的是 **kind 本身而不是常数 1**，这样一条键就够了：
+		// ('project_location', proj, fp) 与 ('agent_backend_cli', proj, fp) 在键上是不同的
+		// 两点，不必各占一根生成列 + 一条索引（那种写法每多一种带自然键的 kind 就多一列
+		// 一键，而两条键的前三列完全相同）。
+		//
+		// **名单必须保持最小。** 只有四种 kind 的自然键列由写入侧强制非空：device_pref 要
+		// agentred_fingerprint；project_location、agent_backend_cli 与 device_cli_path 还要
+		// scope_sync_id（sync_svc 的 rejectReason 与 hasNaturalKeyColumns、workspace_svc 的
+		// checkLocationNaturalKey）。其余 kind 这两列恒为空串，放进名单会让该 kind 下所有
+		// 存活行退化成同一个键 (user_id, ”, ”, kind) 而互相顶掉——用户建第二个 Agent 就撞
+		// 唯一索引。名单与 sync_svc.hasNaturalKey 逐字一致。
+		//
+		// 键里放的是三个真列而不是把它们拼成一个字符串：拼接需要一个分隔符，而在
+		// utf8mb4_0900_ai_ci 下 CHAR(0) 这类控制字符的排序权重为空、会被直接忽略，
+		// ('proj','Xdev') 与 ('projX','dev') 会拼成同一个键、误判成重复。放真列既没有这个
+		// 问题，又能让 objectRepo.FindLocationByNaturalKey 走
+		// (user_id, scope_sync_id, agentred_fingerprint) 这个最左前缀。
+		//
+		// idx_sync_objects_fingerprint 让指纹能直接 join 到 devices.fingerprint：web 控制台
+		// 不需要额外的映射表就能说出「这条配置属于哪台机器」。PG 那边它带一个「指纹非空」的
+		// 条件，MySQL 这里收全部行——多收的是空指纹那一批，不值得为此再加一个生成列。
+		//
+		// avatar_hash 是 payload 里那个头像哈希的生成列。R16a 的回收语句要回答「还有谁引用
+		// 着这份头像」，原本写成 JSON_UNQUOTE(JSON_EXTRACT(payload,'$.avatar_hash')) =
+		// content_hash——函数谓词落不到任何索引上，于是每一个候选头像行都要把该账号的全部
+		// sync_objects 读上来逐行解 JSON。提成列之后它才有地方落，idx_sync_objects_avatar
+		// 的前三列 (user_id, kind, deleted_at) 顺带也服务 objectRepo.ListByKinds。
+		`
+		CREATE TABLE sync_objects (
+		  id                   bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
+		  user_id              bigint NOT NULL,
+		  kind                 varchar(32) COLLATE utf8mb4_0900_bin NOT NULL,
+		  sync_id              varchar(255) COLLATE utf8mb4_0900_bin NOT NULL,
+		  scope_sync_id        varchar(255) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT '',
+		  agentred_fingerprint varchar(255) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT '',
+		  payload              json NOT NULL DEFAULT ('{}'),
+		  version              bigint NOT NULL,
+		  -- 客户端提交的最后修改时间。这张表是同步元数据的专表，前缀冗余
+		  -- （2026-08-27-schema-overhaul.md 决策 13）；实体那一侧的字段刻意不叫
+		  -- UpdatedAt，见 sync_entity.SyncObject 上的注释。
+		  updated_at           bigint NOT NULL DEFAULT 0,
+		  -- 最后一次修改来自哪台机器。存**指纹**而不是 devices.id：数值是这个
+		  -- server 的本地主键，桌面端离线创建的行没有它，而工作区里其余跨机引用
+		  -- 一律用指纹（决策 14）。空串 = 服务端直写（决策 21）。
+		  origin_fingerprint   varchar(128) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT '',
+		  deleted_at           bigint NOT NULL DEFAULT 0,
+		  createtime           bigint NOT NULL DEFAULT 0,
+		  updatetime           bigint NOT NULL DEFAULT 0,
+		  -- 存活自然键，只用来把墓碑和「不带自然键的那些 kind」从下面那条唯一键里
+		  -- 摘出去（见上面的注释）。放的是 kind 本身而不是常数 1，各 kind 因此
+		  -- 在同一条键上互不相撞。
+		  live_natural_key     varchar(32) COLLATE utf8mb4_0900_bin
+		    GENERATED ALWAYS AS (IF(deleted_at = 0 AND
+		    kind IN ('project_location', 'agent_backend_cli',
+		    'device_pref', 'device_cli_path'), kind, NULL)) STORED,
+		  -- 头像哈希从 payload 里提出来单独成列，是为了让它有地方落索引：
+		  -- 回收语句的引用检查原本写成 JSON_EXTRACT(...) = content_hash，
+		  -- 那是个函数谓词，优化器定位不了任何索引（见上面的注释）。
+		  -- 排序规则必须跟 sync_avatars.content_hash 一致，两列要直接比较；
+		  -- 不显式写的话它会继承 JSON 那一族的默认排序规则，而那一档是
+		  -- PAD SPACE，会忽略尾随空格。
+		  avatar_hash          varchar(64) COLLATE utf8mb4_0900_bin
+		    GENERATED ALWAYS AS
+		    (JSON_UNQUOTE(JSON_EXTRACT(payload, '$.avatar_hash'))) STORED,
+		  UNIQUE KEY uk_sync_objects_identity (user_id, sync_id),
+		  UNIQUE KEY uk_sync_objects_natural
+		    (user_id, scope_sync_id, agentred_fingerprint, live_natural_key),
+		  KEY idx_sync_objects_cursor (user_id, version),
+		  KEY idx_sync_objects_fingerprint (user_id, agentred_fingerprint),
+		  KEY idx_sync_objects_tombstone (deleted_at),
+		  -- 四列全是等值谓词，顺序对头像回收无所谓；把 deleted_at 放在
+		  -- avatar_hash 前面是为了让前三列同时当 ListByKinds
+		  -- （user_id + kind IN ? + deleted_at=0）的完整前缀用。
+		  KEY idx_sync_objects_avatar (user_id, kind, deleted_at, avatar_hash)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
+		// ── sync_account_seqs（账号级版本序列）──
+		//
+		// 一个账号一行，由建号在同一个事务里紧随 users 行预建（user_svc 的 EnsureSeq，
+		// 决策 20）：缺行的两个新账号并发首次取号，会在 NextVersion 的回落分支上各持一把
+		// 间隙锁、随后的 INSERT 互等而 ERROR 1213。这张表刻意没有实体，取号全部走原生 SQL
+		// （见 sync_entity 的注释与 internal/model/entity/schema_test.go 的白名单）。
+		`
+		CREATE TABLE sync_account_seqs (
+		  id          bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
+		  user_id     bigint NOT NULL,
+		  version_seq bigint NOT NULL DEFAULT 0,
+		  updatetime  bigint NOT NULL DEFAULT 0,
+		  UNIQUE KEY uk_sync_account_seqs_identity (user_id)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
+		// ── sync_device_states（每台设备最近一次成功同步的时间）──
+		`
+		CREATE TABLE sync_device_states (
+		  id           bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
+		  user_id      bigint NOT NULL,
+		  device_id    bigint NOT NULL,
+		  last_sync_at bigint NOT NULL DEFAULT 0,
+		  updatetime   bigint NOT NULL DEFAULT 0,
+		  UNIQUE KEY uk_sync_device_states_identity (user_id, device_id)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
+		// ── sync_avatars（按内容哈希存放的头像）──
+		//
+		// content 用 mediumtext 而不是 text：MySQL 的 text 上限是 65535 字节，而
+		// sync_svc.MaxAvatarBytes 允许 4 MiB，用 text 会让超过 64 KB 的头像直接写不进去
+		// （ER_DATA_TOO_LONG）。mediumtext 是 16 MiB，覆盖得住那个上限。
+		//
+		// **没有 byte_size 列**：配额校验在写入前对 in.Content 当场算
+		// （sync_svc.MaxAvatarBytes），回收按引用计数走（idx_sync_objects_avatar），两条路
+		// 都不看它；正文就在同一行上，长度随时算得出来。
+		`
+		CREATE TABLE sync_avatars (
+		  id           bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
+		  user_id      bigint NOT NULL,
+		  content_hash varchar(64) COLLATE utf8mb4_0900_bin NOT NULL,
+		  content_type varchar(255) NOT NULL DEFAULT '',
+		  content      mediumtext NOT NULL,
+		  createtime   bigint NOT NULL DEFAULT 0,
+		  UNIQUE KEY uk_sync_avatars_identity (user_id, content_hash),
+		  KEY idx_sync_avatars_createtime (createtime)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
+	},
+}

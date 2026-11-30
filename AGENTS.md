@@ -61,7 +61,12 @@ These are enforced mechanically. When a task conflicts with one, **stop and ask*
    their shared transaction through `db.Ctx` / `db.WithContextDB`.
 
 5. **Never modify an existing migration.** Append a new patch migration to the end of
-   `migrationList()`. Prefer native SQL for DDL.
+   `migrationList()`. Prefer native SQL for DDL. The four first-release baselines
+   (`202612010101`–`202612010104`: account, device, sync, session) were a one-time
+   pre-release merge of the earlier twelve migrations, so they are frozen like any
+   other migration; their plain `CREATE TABLE` statements (no `IF NOT EXISTS`, `users`
+   created first) are what makes a pre-baseline database fail on the first statement
+   without being changed.
 
 6. **Do not touch files unrelated to your task.** No drive-by renames, reformatting, or
    dead-code cleanup — it buries the real change and breaks `git bisect`. Flag what you
@@ -81,7 +86,7 @@ internal/
   pkg/                      cross-cutting: jwt, session, usercode, wireversion, code (i18n errors)
   task/crontab/             scheduled cleanup
   web/                      embed.FS SPA mount, /v1 passthrough
-migrations/                 gormigrate; append-only
+migrations/                 gormigrate; four frozen first-release baselines, then append-only
 frontend/                   React 19 + Vite + Tailwind + shadcn
 e2e/                        real server/MySQL/Redis smoke + `serve`/`drive` + gitignored scratch
 ```

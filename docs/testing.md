@@ -45,9 +45,12 @@ service unit tests still use mockgen; see [`../e2e/README.md`](../e2e/README.md)
 Do not write unit tests that read source, generated SQL, configuration text or another
 implementation artifact and then use `Contains`, regular expressions or snapshots to
 repeat facts already written there. In particular, do not duplicate migration table names,
-columns, types, defaults, indexes, collations, migration IDs or migration counts in a test.
-Those assertions do not exercise MySQL or user-visible behaviour; they only create a second
-copy of the implementation that must be edited in lockstep with the first.
+columns, types, defaults, indexes, collations or migration IDs in a test. Those assertions
+do not exercise MySQL or user-visible behaviour; they only create a second copy of the
+implementation that must be edited in lockstep with the first. (The first-release baseline
+IDs and its "`users` first, no `IF NOT EXISTS`" shape are asserted once in
+`migrations/migrations_test.go`: that is the one-off merge invariant, and nothing else can
+observe it without a database.)
 
 One guard reads source on purpose: `internal/model/entity/schema_test.go` parses the
 baseline DDL out of `migrations/*.go` and compares it with the entity structs. It restates
@@ -109,7 +112,9 @@ upgrade-compatibility coverage.
 Per [Assert behaviour, not implementation text](#assert-behaviour-not-implementation-text),
 no unit test duplicates schema details as string assertions; the one test that parses
 migration DDL, `internal/model/entity/schema_test.go`, only checks that entities and the
-baseline agree. `migrations/migrations_test.go` covers only the named-lock runner.
+baseline agree. `migrations/migrations_test.go` covers the named-lock runner and the
+first-release baseline's shape (four new IDs, no `IF NOT EXISTS`, `users` created by the
+first statement) — the latter is the one-off merge invariant, not a copy of the schema.
 Neither makes MySQL parse the DDL or exercise upgrades from representative historical
 rows. A green baseline E2E database therefore does not prove upgrade safety.
 
@@ -124,9 +129,9 @@ Write that check up under `e2e/scratch/<scenario>/` per [verification.md](verifi
 for migrations the evidence is the table list, not a screenshot, and nothing needs authoring.
 
 `migrations/migrations_test.go` covers the named-lock wrapper `withMigrationLock`: the
-`GET_LOCK` retry, execution only after acquisition, `RELEASE_LOCK`, and `NULL` handling.
-Those hermetic assertions still say nothing about whether MySQL accepts a migration or
-whether it preserves existing production-shaped data.
+`GET_LOCK` retry, execution only after acquisition, `RELEASE_LOCK`, and `NULL` handling,
+plus the baseline shape above. Those hermetic assertions still say nothing about whether
+MySQL accepts a migration or whether it preserves existing production-shaped data.
 
 ## The jsdom environment
 

@@ -25,19 +25,7 @@ func SealPayload(c *Cipher, ref Ref, payload string) (string, error) {
 	return out, err
 }
 
-// SealPlaintextPayload 只加密还是明文的 key，已是密文的原样保留；changed 报告有没有
-// 改写。用于升级迁移：跑两遍与跑一遍结果相同。
-func SealPlaintextPayload(c *Cipher, ref Ref, payload string) (out string, changed bool, err error) {
-	return rewriteAPIKeys(payload, func(v string) (string, bool, error) {
-		if IsSealed(v) {
-			return v, false, nil
-		}
-		sealed, err := c.Seal(ref, v)
-		return sealed, true, err
-	})
-}
-
-// OpenPayload 解开载荷里每一段密文；迁移之前的明文原样保留。
+// OpenPayload 解开载荷里每一段密文；不是密文的值原样保留。
 func OpenPayload(c *Cipher, ref Ref, payload string) (string, error) {
 	out, _, err := rewriteAPIKeys(payload, func(v string) (string, bool, error) {
 		if !IsSealed(v) {

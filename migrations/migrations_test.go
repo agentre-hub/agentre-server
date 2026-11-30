@@ -2,6 +2,7 @@ package migrations
 
 import (
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -141,24 +142,42 @@ func TestMigrationList_IDsAreUniqueAndStrictlyAscending(t *testing.T) {
 	}
 }
 
-// 清单的尾部依次是：agent_sessions 的 CLI 模型选择两列（每列一条 ALTER，schema 守卫才
-// 逐列看得见）、删除待办身份键换成 (user_id, conversation_id, device_fingerprint) 的
-// 补丁迁移、个人 token 表、devices.parent_device_id、设备级 kind 进存活自然键、把
-// 后端 / 执行目标转成引擎配置的 sync_objects 原地转换（后者的 device_cli_path 新行要靠
-// 前者的唯一键去重）、把供应商的明文 key 原地加密、设备情况表，以及协议切换后的旧模型收尾
-// （任务载荷的引用键改名、退役 kind 的残行清掉）。它们必须按这个顺序排在清单**最后**。
-func TestMigrationList_EndsWithRetiringTheOldExecutionModel(t *testing.T) {
-	list := migrationList()
-	require.NotEmpty(t, list)
-	require.GreaterOrEqual(t, len(list), 10)
-	assert.Equal(t, "202610270101", list[len(list)-10].ID)
-	assert.Equal(t, "202610270102", list[len(list)-9].ID)
-	assert.Equal(t, "202611130101", list[len(list)-8].ID)
-	assert.Equal(t, "202611250101", list[len(list)-7].ID)
-	assert.Equal(t, "202611250102", list[len(list)-6].ID)
-	assert.Equal(t, "202611280101", list[len(list)-5].ID)
-	assert.Equal(t, "202611280102", list[len(list)-4].ID)
-	assert.Equal(t, "202611280103", list[len(list)-3].ID)
-	assert.Equal(t, "202611280104", list[len(list)-2].ID)
-	assert.Equal(t, "202611290101", list[len(list)-1].ID)
+// 首发基线把 12 份迁移按领域合并成 4 份：账号、设备、同步、会话。编号必须全部是全新的
+// ——gormigrate 只跳过迁移记录里已有的 ID，沿用旧编号会让旧库「跳过」基线、然后在下一张
+// 表或下一条语句上失败得不明不白；新编号则让旧库在第一条 CREATE TABLE 上就失败。
+func TestMigrationList_IsTheFirstReleaseBaseline(t *testing.T) {
+	want := []string{"202612010101", "202612010102", "202612010103", "202612010104"}
+	var got []string
+	for _, m := range migrationList() {
+		got = append(got, m.ID)
+	}
+	require.GreaterOrEqual(t, len(got), len(want))
+	// 只固定开头四份：基线之后照常在末尾追加迁移。
+	assert.Equal(t, want, got[:len(want)], "清单必须以账号、设备、同步、会话四份基线开头")
+}
+
+// createTableUsers 匹配整个迁移链的第一条语句：建 users。
+var createTableUsers = regexp.MustCompile(`(?s)^\s*CREATE TABLE users \(`)
+
+// 基线只用 CREATE TABLE、不带 IF NOT EXISTS：表已存在时第一条语句就报错，迁移整体失败，
+// 旧库的表、数据和迁移记录都不变。带上 IF NOT EXISTS 会让旧库静默跳过这张表、在更后面的
+// 语句上才失败，失败点与原因都对不上。
+func TestBaselines_CreateTablesWithoutIfNotExists(t *testing.T) {
+	require.NotEmpty(t, baselines)
+	for _, b := range baselines {
+		require.NotEmptyf(t, b.sql, "%s 一条建表语句都没有", b.id)
+		for _, statement := range b.sql {
+			assert.NotContainsf(t, strings.ToUpper(statement), "IF NOT EXISTS",
+				"%s 的建表语句不能带 IF NOT EXISTS", b.id)
+		}
+	}
+}
+
+// 第一条语句建 users：现存库里一定已经有这张表，于是用旧库启动时会停在第一步，
+// 什么也不改（迁移既不识别也不转换旧库）。
+func TestBaselines_FirstStatementCreatesUsers(t *testing.T) {
+	require.NotEmpty(t, baselines)
+	first := baselines[0]
+	require.NotEmptyf(t, first.sql, "%s 一条建表语句都没有", first.id)
+	assert.Regexp(t, createTableUsers, first.sql[0], "整个链的第一条语句必须建 users")
 }
