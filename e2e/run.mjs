@@ -178,7 +178,16 @@ export function readRunnerConfig(configPath = defaultConfigPath) {
   assertKnownKeys(
     config,
     "db",
-    new Set(["driver", "dsn", "debug", "prepareStmt"]),
+    new Set([
+      "driver",
+      "dsn",
+      "debug",
+      "prepareStmt",
+      "maxOpenConns",
+      "maxIdleConns",
+      "connMaxLifetime",
+      "connMaxIdleTime",
+    ]),
   );
   assertKnownKeys(config, "redis", new Set(["addr", "password", "db"]));
   const redis = redisFromConfig(config);

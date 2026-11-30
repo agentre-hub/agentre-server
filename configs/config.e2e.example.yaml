@@ -42,6 +42,10 @@ trace:
   useSSL: false
 
 server:
+  # Read by the E2E runner, not by the server: the server derives the cookie's
+  # Secure flag from public_url, but the runner still requires this explicit
+  # acknowledgement for a loopback HTTP origin.
+  insecure_cookies: true
   public_url: "http://127.0.0.1:18443"
   session:
     ttl: 336h

@@ -170,8 +170,12 @@ not appear in filenames, reports, screenshots, traces, or committed fixtures.
 ## CI
 
 The CI E2E job starts job-local MySQL 9.7.2 and Redis 7 containers, waits for
-them, generates `configs/config.e2e.yaml`, then calls only `make e2e`. It uses
-no developer config, remote E2E environment, or internal-network secret.
+them, generates `configs/config.e2e.yaml` from the tracked
+`configs/config.e2e.example.yaml` template with only the loopback/HTTP/DSN
+addresses overridden by `e2e/render-ci-config.mjs`, then calls only `make e2e`.
+A runner guard compares the example and generated config by nested key, and runs
+the real config validator over both, so the template and CI cannot drift apart.
+It uses no developer config, remote E2E environment, or internal-network secret.
 
 Failure artifacts are copied to a separate redacted directory before upload.
 Only screenshots/videos and sanitized per-run server logs are retained; traces,
