@@ -21,6 +21,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo/mock_device_facts_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo/mock_device_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo/mock_sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
@@ -72,7 +73,13 @@ func registerAccountChanStub(t *testing.T) *stubAccountChan {
 	t.Helper()
 	stub := &stubAccountChan{}
 	accountchan_svc.SetDefault(stub)
-	t.Cleanup(func() { accountchan_svc.SetDefault(nil) })
+	// sync_objects 直写的广播出口由 bootstrap 装（orgwrite 是更底层的包，不认识 service）；
+	// 单测不跑 bootstrap，这里把它接到同一个替身上，断言的仍是「提交之后广播了什么」。
+	orgwrite.SetBroadcaster(accountchan_svc.BroadcastBestEffort)
+	t.Cleanup(func() {
+		accountchan_svc.SetDefault(nil)
+		orgwrite.SetBroadcaster(nil)
+	})
 	return stub
 }
 
@@ -96,7 +103,7 @@ func setupWorkspaceTest(t *testing.T) (
 
 // setupWorkspaceTxTest 与 setupWorkspaceTest 只差一件东西：它还交回事务事件记录。
 //
-// 写路径把「取版本号 + 落库」钉在同一个事务里（WithOrgWriteTx），ctx 因此必须真的带着一个
+// 写路径把「取版本号 + 落库」钉在同一个事务里（orgwrite.WithTx），ctx 因此必须真的带着一个
 // 开得起事务的连接；hubtest.TxDatabase 提供的正是它——只认 BEGIN/COMMIT/ROLLBACK，
 // 任何一条真的 SQL 都会当场失败（这一层的数据访问一律走 mockgen 注入的仓储）。
 // 只有断言事务边界本身的用例需要那份记录，其余的走 setupWorkspaceTest。
@@ -114,7 +121,7 @@ func setupWorkspaceTxTest(t *testing.T) (
 	sync_repo.RegisterSyncLocalPath(mPath)
 	device_repo.RegisterDevice(mDev)
 	t.Cleanup(func() { SetOnlineChecker(nil) })
-	// 写入事务开头要锁账号序列（WithOrgWriteTx 的加锁次序），所以每个用例都得有一份
+	// 写入事务开头要锁账号序列（orgwrite.WithTx 的加锁次序），所以每个用例都得有一份
 	// 自己的序列仓储替身：不装的话拿到的是上一个用例留下、控制器早已收尾的陈旧 mock。
 	// 需要断言取号的用例另外调 registerSyncStateMock 换一份带期望的。
 	mState := mock_sync_repo.NewMockSyncStateRepo(ctrl)
@@ -236,7 +243,7 @@ func registerSyncStateMock(t *testing.T) *mock_sync_repo.MockSyncStateRepo {
 	t.Cleanup(ctrl.Finish)
 	m := mock_sync_repo.NewMockSyncStateRepo(ctrl)
 	sync_repo.RegisterSyncState(m)
-	// 写入事务开头的那次账号序列加锁（workspace_svc.WithOrgWriteTx 的加锁次序）：
+	// 写入事务开头的那次账号序列加锁（orgwrite.WithTx 的加锁次序）：
 	// 它只是次序，不是这些用例被测的行为，一律放行。
 	m.EXPECT().LockAccountSeq(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 	t.Cleanup(func() { sync_repo.RegisterSyncState(nil) })
@@ -1148,7 +1155,7 @@ func TestOrgWrite_ThenVersionIsAllocatedInsideTheWriteTransaction(t *testing.T) 
 // web 改一行时，「读 → 合并 → 写」必须落在同一个事务里、并且读要带行锁（问题 7）。
 //
 // 读在事务外时，设备在读与写之间推上来的那一版会被整行覆盖：合并是在旧副本上做的，
-// 而 WriteOrgRow 取到的新版本号更大，Save 的版本条件照样成立。替身因此给两份行：
+// 而 orgwrite.WriteRow 取到的新版本号更大，Save 的版本条件照样成立。替身因此给两份行：
 // 不加锁的 Find（如果还有人调）交回旧副本，加锁读交回设备刚推上来的那一版——合并
 // 只能建在后者之上，且加锁读必须发生在事务里。
 func TestUpdateOrgObject_GivenDevicePushBeforeTheWrite_ThenMergeBuildsOnTheLockedRow(t *testing.T) {

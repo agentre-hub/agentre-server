@@ -28,8 +28,29 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo/mock_sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
+
+// 单测不跑 bootstrap，这两个适配器与它里面那两个同形：把真实的实现接到 sync_svc 的窄
+// 接口上。换成一个自造的判据就等于把被测的判据（吊销哪些设备、清哪个项目的默认设备）
+// 换成另一个判据。
+type testLeaseRevoker struct{}
+
+func (testLeaseRevoker) ProviderLeaseRevocation(
+	before, after *syncwire.LLMProviderPayload,
+) ([]string, bool) {
+	return engine_svc.ProviderLeaseRevocation(before, after)
+}
+
+type testProjectDefaultClearer struct{}
+
+func (testProjectDefaultClearer) ClearProjectDefaultDevice(
+	ctx context.Context, userID int64, fingerprint string, projects []*sync_entity.SyncObject,
+) (int64, error) {
+	return workspace_svc.ClearProjectDefaultDevice(ctx, userID, fingerprint, projects)
+}
 
 // accountChanCall 是 stubAccountChan 记下的一次广播。
 type accountChanCall struct {
@@ -136,6 +157,15 @@ func setupSyncTest(t *testing.T) (context.Context, *syncMocks, *syncSvc) {
 	sync_repo.RegisterSyncState(m.state)
 	sync_repo.RegisterSyncAvatar(m.avatar)
 	sync_repo.RegisterSyncLocalPath(m.localPath)
+	// 上行这一侧要的两件别处的服务行为也在 bootstrap 里装配。单测接真实实现：两者都是
+	// 纯判定 / 纯写入，换成替身只会把被测的那条判据（吊销哪些设备、清哪个项目的默认设备）
+	// 换成另一个判据。import 只出现在测试里，生产代码仍只认 ports.go 的窄接口。
+	SetLeaseRevoker(testLeaseRevoker{})
+	SetProjectDefaultDeviceClearer(testProjectDefaultClearer{})
+	t.Cleanup(func() {
+		SetLeaseRevoker(nil)
+		SetProjectDefaultDeviceClearer(nil)
+	})
 	// 没有 EXPECT 的调用会被 gomock 判失败——「不该删排列」的那几条边界靠这一点成立。
 
 	ctx, _, sqlMock := hubtest.Database(t)

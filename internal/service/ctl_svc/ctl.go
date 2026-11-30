@@ -20,6 +20,7 @@ import (
 	"github.com/agentre-hub/agentre/pkg/wire/agentrewire"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/personal_token_entity"
+	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
@@ -65,8 +66,7 @@ type ctlSvc struct {
 	engine   EngineWriter
 	profiles ProfileWriter
 	newKey   func() string
-	// writeBatch 把一次写入涉及的全部行并成一个事务、提交后广播一次
-	// （workspace_svc.WithOrgWriteBatch）。
+	// writeBatch 把一次写入涉及的全部行并成一个事务、提交后广播一次（orgwrite.WithBatch）。
 	writeBatch func(ctx context.Context, userID int64, fn func(context.Context) error) error
 }
 
@@ -75,7 +75,7 @@ type ctlSvc struct {
 func New(org OrgWriter, engine EngineWriter, profiles ProfileWriter) CtlSvc {
 	return &ctlSvc{
 		org: org, engine: engine, profiles: profiles,
-		newKey: newModelKey, writeBatch: workspace_svc.WithOrgWriteBatch,
+		newKey: newModelKey, writeBatch: orgwrite.WithBatch,
 	}
 }
 

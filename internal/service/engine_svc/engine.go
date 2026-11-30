@@ -13,9 +13,9 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
-	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 )
 
 type Model struct {
@@ -116,14 +116,14 @@ func (s *engineSvc) CreateProvider(ctx context.Context, in ProviderWriteInput) (
 	if err != nil {
 		return nil, err
 	}
-	key := workspace_svc.NewOrgSyncID(s.now())
+	key := orgwrite.NewSyncID(s.now())
 	// 加密在写入事务之外：没配密钥时一个号都不取、一行都不写。
 	payload, err := sealProviderPayload(ctx, in.UserID, key, plain)
 	if err != nil {
 		return nil, err
 	}
 	row := &sync_entity.SyncObject{UserID: in.UserID, Kind: sync_entity.KindLLMProvider, SyncID: key, Createtime: s.now(), Payload: payload}
-	if err := workspace_svc.SaveOrgRow(ctx, in.UserID, row); err != nil {
+	if err := orgwrite.SaveRow(ctx, in.UserID, row); err != nil {
 		return nil, err
 	}
 	out := doc.view(key)
@@ -184,13 +184,13 @@ func (s *engineSvc) DeleteProvider(ctx context.Context, userID int64, key string
 }
 
 // revokeProviderLeasesAfterCommit 按 ProviderLeaseRevocation 的判据发吊销，时机在写入提交
-// 之后：在 agrctl 的外层批次里时等那一批提交，回滚就不发（workspace_svc.AfterOrgWriteCommit）。
+// 之后：在 agrctl 的外层批次里时等那一批提交，回滚就不发（orgwrite.AfterCommit）。
 func revokeProviderLeasesAfterCommit(ctx context.Context, userID int64, providerKey string, before, after *syncwire.LLMProviderPayload) {
 	devices, revoke := ProviderLeaseRevocation(before, after)
 	if !revoke {
 		return
 	}
-	workspace_svc.AfterOrgWriteCommit(ctx, func(ctx context.Context) {
+	orgwrite.AfterCommit(ctx, func(ctx context.Context) {
 		accountchan_svc.RevokeLeasesBestEffort(ctx, userID, devices, []string{providerKey})
 	})
 }
@@ -227,7 +227,7 @@ func writeLockedProvider(
 // writeLockedRow 是账号级引擎对象改/删共用的骨架：读、改、写同在一个事务里，读带
 // 行锁（FindForUpdate），提交之后广播。
 //
-// 读在事务外时，设备在读与写之间推上来的那一版会被旧副本整行覆盖——WriteOrgRow 取到
+// 读在事务外时，设备在读与写之间推上来的那一版会被旧副本整行覆盖——orgwrite.WriteRow 取到
 // 的版本号更大，落库照样成立（规格 backend-config-sync 问题 7）。mutate 返回错误即
 // 整体回滚、不烧版本号、不广播。
 func writeLockedRow(
@@ -235,7 +235,7 @@ func writeLockedRow(
 	mutate func(ctx context.Context, row *sync_entity.SyncObject) error,
 ) (*sync_entity.SyncObject, error) {
 	var locked *sync_entity.SyncObject
-	if err := workspace_svc.WithOrgWriteTx(ctx, userID, func(ctx context.Context) error {
+	if err := orgwrite.WithTx(ctx, userID, func(ctx context.Context) error {
 		row, err := sync_repo.SyncObject().FindForUpdate(ctx, userID, id)
 		if err != nil {
 			return err
@@ -247,11 +247,11 @@ func writeLockedRow(
 			return err
 		}
 		locked = row
-		return workspace_svc.WriteOrgRow(ctx, userID, row)
+		return orgwrite.WriteRow(ctx, userID, row)
 	}); err != nil {
 		return nil, err
 	}
-	workspace_svc.BroadcastOrgWrite(ctx, userID, locked.Version)
+	orgwrite.Broadcast(ctx, userID, locked.Version)
 	return locked, nil
 }
 

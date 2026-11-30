@@ -3,7 +3,7 @@
 //
 // 它按域从 workspace_svc 分出来（工作区规约「一个域一套包」）。写入走的仍是那一条
 // 「服务端直写 sync_objects」的通道——版本号、墓碑、来源指纹与广播都由
-// workspace_svc 那一格给出（SaveOrgRow 等），本包只写看板自己的判据。单向依赖，
+// workspace_svc 那一格给出（orgwrite.SaveRow 等），本包只写看板自己的判据。单向依赖，
 // workspace_svc 不认识本包。
 //
 // **不新增任何表。** 三类看板对象全部住在既有的 sync_objects 里，靠 kind 区分。

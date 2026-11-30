@@ -28,6 +28,10 @@ Dependencies flow **downward only**. Two consequences that get violated first:
   atomic workflow may orchestrate repository calls with `db.Ctx(...).Transaction` and
   `db.WithContextDB`.
 
+An atomic workflow shared by several services belongs **below** them, in one repository-layer
+package that none of them owns — see [The shared sync-object write
+channel](#the-shared-sync-object-write-channel).
+
 Prefer domain-owned `<domain>_entity`, `<domain>_repo` and `<domain>_svc` packages. Do not
 grow an unrelated domain merely to avoid adding the package that owns a new concept.
 
@@ -110,6 +114,42 @@ Services that need startup configuration expose `SetDefault(...)` (or another na
 setter such as `user_svc.SetGate`) and are wired in `bootstrap.RegisterDefaults`.
 `cmd/server/main.go` separately installs the configuration-free `engine_svc` default
 before cago starts.
+
+## The shared sync-object write channel
+
+Everything the server writes into `sync_objects` itself — the console's organization,
+project and issue-board pages, engine profiles, providers, device prefs, CLI paths, and
+`agrctl` — goes through one channel in **`internal/repository/orgwrite`**:
+
+```go
+orgwrite.WithTx(ctx, userID, func(ctx context.Context) error { … })   // one write
+orgwrite.WriteRow(ctx, userID, row)                                   // the row half
+orgwrite.WithBatch(ctx, userID, fn)                                   // many writes, one commit
+orgwrite.Broadcast(ctx, userID, version)                              // after the commit
+```
+
+It lives in the repository layer, **below every service**, because the callers are spread
+across `workspace_svc`, `engine_svc`, `issue_svc` and `ctl_svc` and none of them may own
+the shared code. Two consequences:
+
+- **It must not import a service package.** Its one outbound edge — the post-commit
+  broadcast — is a registered `orgwrite.Broadcaster` that `bootstrap.RegisterDefaults`
+  points at `accountchan_svc.BroadcastBestEffort`.
+- **The rules it enforces stay with it**: lock the account sequence row before any object
+  row, `WithBatch` joins the outer transaction, version allocation inside the transaction,
+  broadcast only after the commit, one broadcast per batch with the highest version,
+  `AfterCommit` callbacks only after a successful commit, rollback on any error. Moved
+  code moves its comments; see the file for the reasoning.
+
+**Cross-service calls go through interfaces.** `engine_svc`, `workspace_svc` and
+`sync_svc` never call each other's package-level functions; a service that needs another
+domain's behaviour declares a narrow port on its own side (see `sync_svc/ports.go`, or
+`workspace_svc.DaemonOnlineChecker`), and `bootstrap.RegisterDefaults` installs the
+implementation. Only type names may cross those three packages, which is what lets them
+pass each other's inputs and results. `internal/repository/orgwrite/guard_test.go` parses
+imports and selector use to enforce both halves, and `internal/bootstrap/cago_test.go`
+proves every port is actually installed — a missing registration fails the build's tests
+rather than silently skipping a write, a broadcast or a lease revocation.
 
 ## Rich entities
 

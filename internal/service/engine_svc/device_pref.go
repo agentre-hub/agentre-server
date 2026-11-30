@@ -14,8 +14,8 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
-	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 )
 
 // device_pref 是一台设备的账号级偏好（规格 2026-11-25「设备页」）：AgentredFingerprint 装设备
@@ -227,7 +227,7 @@ func (s *profileSvc) writeDevicePrefs(
 		final   *devicePrefState
 		version int64
 	)
-	if err := workspace_svc.WithOrgWriteTx(ctx, userID, func(ctx context.Context) error {
+	if err := orgwrite.WithTx(ctx, userID, func(ctx context.Context) error {
 		st, err := loadDevicePrefs(ctx, userID)
 		if err != nil {
 			return err
@@ -241,18 +241,18 @@ func (s *profileSvc) writeDevicePrefs(
 			if row == nil {
 				now := s.now()
 				row = &sync_entity.SyncObject{
-					UserID: userID, Kind: syncwire.KindDevicePref, SyncID: workspace_svc.NewOrgSyncID(now),
+					UserID: userID, Kind: syncwire.KindDevicePref, SyncID: orgwrite.NewSyncID(now),
 					AgentredFingerprint: w.fingerprint, Createtime: now, Payload: `{}`,
 				}
 			}
-			payload, err := workspace_svc.WithOrgFields(row.Payload, map[string]any{
+			payload, err := orgwrite.MergeFields(row.Payload, map[string]any{
 				"labels": w.pref.Labels, "sort_order": w.pref.SortOrder,
 			})
 			if err != nil {
 				return err
 			}
 			row.Payload = payload
-			if err := workspace_svc.WriteOrgRow(ctx, userID, row); err != nil {
+			if err := orgwrite.WriteRow(ctx, userID, row); err != nil {
 				return err
 			}
 			st.prefs[w.fingerprint] = row
@@ -264,7 +264,7 @@ func (s *profileSvc) writeDevicePrefs(
 		return err
 	}
 	if version > 0 {
-		workspace_svc.BroadcastOrgWrite(ctx, userID, version)
+		orgwrite.Broadcast(ctx, userID, version)
 	}
 	done(final)
 	return nil

@@ -15,31 +15,24 @@ package workspace_svc
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
-	"fmt"
-	"maps"
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/agentre-hub/agentre/pkg/syncwire/dispatch"
-	"github.com/cago-frame/cago/database/db"
 	"github.com/cago-frame/cago/pkg/i18n"
 	"github.com/cago-frame/cago/pkg/logger"
-	"github.com/oklog/ulid/v2"
 	"go.uber.org/zap"
-	"gorm.io/gorm"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
-	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
 )
 
 // AgentView 是总览页「Agent」卡片的一行。
@@ -772,19 +765,8 @@ func sortByOrderThenName[T any](items []T, key func(T) (int, string)) {
 // 这是 sync_objects 上的第四条写路径，也是第一条**不由设备推上来**的：浏览器 →
 // REST 端点 → server 直写。语义与设备上行完全一样（账号级单调序列分配版本号、
 // 删除落墓碑、下行游标照常把它带给每一台机器），只有来源不同，因此不需要桌面端在线。
-
-// ServerOriginFingerprint 是服务端直写这些行时记的来源标识（决策 21）：**空串**，
-// 因为这些行不来自任何一台机器。
-//
-// 空串空得出来：这一列建表时的缺省值就是空串，建表注释写明「空串 = 服务端直写」
-// （migrations/202609120101_initial_schema.go），而唯一读它的分支——SyncObject.Wins
-// 的平局判定——只在两行版本号相等时才看它，账号级单调序列保证了那永远不会发生。
-//
-// 它会经冲突应答回到桌面端（PushItemResult.OverwrittenOriginFingerprint /
-// MergedOriginFingerprint），桌面端据此向用户交代「你的改动被谁覆盖了」，那一侧必须
-// 把空串说成「服务端（浏览器）」而不是一台没名字的机器（agentre 的
-// sync_svc.originDeviceOf）。
-const ServerOriginFingerprint = ""
+// 事务、取号与提交后广播那几格住在更底层的 orgwrite（引擎配置、看板、agrctl 用的是同一份），
+// 这里只写组织面自己的判据。
 
 // orgWritableKinds 是 web 组织面能建 / 改 / 删的对象。成员的执行设置（引擎配置引用、「在哪
 // 跑」约束、技能授权）是 Agent 载荷里的 engine 对象，随 Agent 一起写；引擎配置本身走
@@ -863,18 +845,18 @@ func (s *workspaceSvc) CreateOrgObject(ctx context.Context, in OrgWriteInput) (*
 	now := time.Now().UnixMilli()
 	fields := withProjectMemberJoinedAt(in.Kind, in.Fields, now)
 
-	payload, err := WithOrgFields("", OrgFieldsOrEmpty(fields))
+	payload, err := orgwrite.MergeFields("", orgwrite.FieldsOrEmpty(fields))
 	if err != nil {
 		return nil, err
 	}
 	obj := &sync_entity.SyncObject{
-		UserID: in.UserID, Kind: in.Kind, SyncID: NewOrgSyncID(now),
+		UserID: in.UserID, Kind: in.Kind, SyncID: orgwrite.NewSyncID(now),
 		ScopeSyncID: in.ProjectSyncID, AgentredFingerprint: in.AgentredFingerprint,
 		Payload: payload, SyncUpdatedAt: now,
-		OriginFingerprint: ServerOriginFingerprint, Createtime: now, Updatetime: now,
+		OriginFingerprint: orgwrite.ServerOriginFingerprint, Createtime: now, Updatetime: now,
 	}
-	// 取号与落库同在一个事务里，否则版本号顺序不再是提交顺序（见 WithOrgWriteTx）。
-	if err := WithOrgWriteTx(ctx, in.UserID, func(ctx context.Context) error {
+	// 取号与落库同在一个事务里，否则版本号顺序不再是提交顺序（见 orgwrite.WithTx）。
+	if err := orgwrite.WithTx(ctx, in.UserID, func(ctx context.Context) error {
 		version, err := sync_repo.SyncState().NextVersion(ctx, in.UserID, 1)
 		if err != nil {
 			return err
@@ -887,7 +869,7 @@ func (s *workspaceSvc) CreateOrgObject(ctx context.Context, in OrgWriteInput) (*
 	logger.Ctx(ctx).Info("workspace_svc.CreateOrgObject: org object created from web",
 		zap.Int64("userId", in.UserID), zap.String("kind", in.Kind),
 		zap.String("syncId", obj.SyncID), zap.Int64("version", obj.Version))
-	BroadcastOrgWrite(ctx, in.UserID, obj.Version)
+	orgwrite.Broadcast(ctx, in.UserID, obj.Version)
 	return &OrgWriteResult{SyncID: obj.SyncID, Version: obj.Version}, nil
 }
 
@@ -903,7 +885,7 @@ func (s *workspaceSvc) UpdateOrgObject(ctx context.Context, in OrgWriteInput) (*
 		if err := checkExecutionReferences(ctx, in, row.SyncID); err != nil {
 			return err
 		}
-		payload, err := WithOrgFields(row.Payload, in.Fields)
+		payload, err := orgwrite.MergeFields(row.Payload, in.Fields)
 		if err != nil {
 			return err
 		}
@@ -916,7 +898,7 @@ func (s *workspaceSvc) UpdateOrgObject(ctx context.Context, in OrgWriteInput) (*
 	logger.Ctx(ctx).Info("workspace_svc.UpdateOrgObject: org object updated from web",
 		zap.Int64("userId", in.UserID), zap.String("kind", in.Kind),
 		zap.String("syncId", row.SyncID), zap.Int64("version", row.Version),
-		zap.Strings("fields", KeysOfOrgFields(in.Fields)))
+		zap.Strings("fields", orgwrite.KeysOf(in.Fields)))
 	return &OrgWriteResult{SyncID: row.SyncID, Version: row.Version}, nil
 }
 
@@ -992,12 +974,12 @@ func ClearProjectDefaultDevice(
 			projectDefaultDevice([]*sync_entity.SyncObject{project}, project.SyncID) != fingerprint {
 			continue
 		}
-		payload, err := WithOrgFields(project.Payload, map[string]any{"default_device_fingerprint": ""})
+		payload, err := orgwrite.MergeFields(project.Payload, map[string]any{"default_device_fingerprint": ""})
 		if err != nil {
 			return 0, err
 		}
 		project.Payload = payload
-		if err := WriteOrgRow(ctx, userID, project); err != nil {
+		if err := orgwrite.WriteRow(ctx, userID, project); err != nil {
 			return 0, err
 		}
 		last = project.Version
@@ -1106,7 +1088,7 @@ func referencedAgentSyncID(row *sync_entity.SyncObject) string {
 // （lockOrgRowForWrite），提交之后广播。
 //
 // 设备上行与这次写入因此串行，mutate 拿到的是库里此刻的最新行。读在事务外时，设备在
-// 读与写之间推上来的那一版会被旧副本整行覆盖——WriteOrgRow 取到的版本号更大，Save 的
+// 读与写之间推上来的那一版会被旧副本整行覆盖——orgwrite.WriteRow 取到的版本号更大，Save 的
 // 版本条件照样成立（规格 backend-config-sync 问题 7）。mutate 返回错误即整体回滚、
 // 不烧版本号、不广播。
 func writeLockedOrgRow(
@@ -1117,7 +1099,7 @@ func writeLockedOrgRow(
 		return nil, err
 	}
 	var row *sync_entity.SyncObject
-	if err := WithOrgWriteTx(ctx, in.UserID, func(ctx context.Context) error {
+	if err := orgwrite.WithTx(ctx, in.UserID, func(ctx context.Context) error {
 		locked, err := lockOrgRowForWrite(ctx, in)
 		if err != nil {
 			return err
@@ -1126,11 +1108,11 @@ func writeLockedOrgRow(
 			return err
 		}
 		row = locked
-		return WriteOrgRow(ctx, in.UserID, locked)
+		return orgwrite.WriteRow(ctx, in.UserID, locked)
 	}); err != nil {
 		return nil, err
 	}
-	BroadcastOrgWrite(ctx, in.UserID, row.Version)
+	orgwrite.Broadcast(ctx, in.UserID, row.Version)
 	return row, nil
 }
 
@@ -1152,7 +1134,7 @@ func checkOrgWriteTarget(ctx context.Context, in OrgWriteInput) error {
 //     按（账号, 同步标识）取，别的账号的行根本取不到，因此不需要额外的归属校验；
 //   - 行已是墓碑：删除不复活（R6），界面据此提供「按这份内容新建」。
 //
-// **只能在 WithOrgWriteTx 里调用**：锁持到提交，这次写入与设备上行才串行。
+// **只能在 orgwrite.WithTx 里调用**：锁持到提交，这次写入与设备上行才串行。
 func lockOrgRowForWrite(
 	ctx context.Context, in OrgWriteInput,
 ) (*sync_entity.SyncObject, error) {
@@ -1170,171 +1152,6 @@ func lockOrgRowForWrite(
 	return row, nil
 }
 
-// WithOrgWriteTx 把一段写入钉在一个事务里。**取版本号必须在其中**，这不是可选的。
-//
-// 版本号取自 sync_account_seqs 里该账号那一行，它的排他锁持到事务提交：取号在事务里，
-// 「谁先取到号」就等于「谁先提交」。下行只认这一个顺序——ListSince 按 version > cursor
-// 取，Pull 把游标推到本页见过的最高版本。取在事务外则两件事各自成序，两个副本各写一
-// 行时可以这样交错：先取到号（较小）的那个后提交，设备先拉到较大的那个、把游标推过去，
-// 较小的那一行对这台设备永远不会再被投递——而浏览器与设备都收到了成功。
-//
-// 多行的写入还多一层收益：N 行一次全有或全无，中途失败不会留下半份
-// 新次序或删了一半的子树（DeleteOrgObject）。
-//
-// 广播一律留在外面：通道不是权威，写入的权威性在数据库。放进事务里既会让一次 redis
-// 抖动回滚一次已经算数的写入，又会在提交之前就把信号喊出去——另一端赶来拉取时还看不到
-// 这一版。
-//
-// ── 加锁次序 ────────────────────────────────────────────────────────────────
-//
-// 事务一开头先锁住 sync_account_seqs 上这个账号那一行（LockAccountSeq），userID 因此
-// 是必填参数而不是 fn 自己的事。
-//
-// 这条通道里有一类写入要「读 → 合并 → 写」：先加锁读出存着的载荷（FindForUpdate），
-// 按键合并，再落库。它天然是「先拿 sync_objects 的行锁、再取版本号（sync_account_seqs
-// 的行锁）」。而设备上行（sync_svc.Push）是反过来的：整批的号一次取完（那一行的 X 锁
-// 持到提交），然后才写 sync_objects 的各行。两个次序相反的事务撞在一起就是一个环——
-// 各持一把、各等一把，InnoDB 判环回滚其中一条（ERROR 1213）。那不是数据损坏，但一次
-// 正常的浏览器保存与一次正常的设备上行撞上就会失败，而这条通道存在的意义正是让这两件
-// 事能同时发生。
-//
-// 所以次序在这里被钉死成与上行同向：**先序列、后行**。锁排在最前面还顺带让整段写入
-// 对同一个账号串行，「读到的就是写入时库里的最新值」因此不依赖各条写路径自己记得加锁。
-// 代价是同账号的服务端直写按事务串行——与上行本来就付的是同一份代价。
-//
-// 导出是因为这条规矩管的是「服务端直写 sync_objects」这条写通道，不是 workspace 这
-// 一个域：看板（issue_svc）走的是完全同一条通道，同一个账号级序列，同一个下行游标。
-// 它与 WriteOrgRow / SaveOrgRow / ServerOriginFingerprint 一起构成这条通道对外的那
-// 几格，住在一处，规矩才和它管的东西挨着（依赖方向不变：issue_svc → workspace_svc）。
-//
-// 在 WithOrgWriteBatch 里调用时不另开事务：fn 直接跑在那一批的事务里（账号序列那一行
-// 已经锁着），嵌套事务的行为因此无从谈起。
-func WithOrgWriteTx(ctx context.Context, userID int64, fn func(context.Context) error) error {
-	if b := orgWriteBatchOf(ctx); b != nil {
-		if b.userID != userID {
-			return fmt.Errorf("workspace_svc: account %d written inside a write batch of account %d", userID, b.userID)
-		}
-		return fn(ctx)
-	}
-	return withAccountSeqTx(ctx, userID, fn)
-}
-
-// withAccountSeqTx 开一个写入事务并先锁住账号序列那一行（理由见 WithOrgWriteTx）。
-func withAccountSeqTx(ctx context.Context, userID int64, fn func(context.Context) error) error {
-	return db.Ctx(ctx).Transaction(func(tx *gorm.DB) error {
-		txCtx := db.WithContextDB(ctx, tx)
-		// 锁住账号序列那一行，**在 fn 拿到任何 sync_objects 行锁之前**（见下面
-		// 「加锁次序」那一段）。取不到序列行时不是错误，见 LockAccountSeq。
-		if err := sync_repo.SyncState().LockAccountSeq(txCtx, userID); err != nil {
-			return err
-		}
-		return fn(txCtx)
-	})
-}
-
-// orgWriteBatch 是一批并成一个事务的写入：记下批内推进到的最高版本，提交后广播一次。
-type orgWriteBatch struct {
-	userID  int64
-	mu      sync.Mutex
-	version int64
-	// afterCommit 是批内登记的提交后副作用（AfterOrgWriteCommit），按登记顺序在提交之后跑。
-	afterCommit []func(context.Context)
-}
-
-type orgWriteBatchKey struct{}
-
-func orgWriteBatchOf(ctx context.Context) *orgWriteBatch {
-	b, _ := ctx.Value(orgWriteBatchKey{}).(*orgWriteBatch)
-	return b
-}
-
-// WithOrgWriteBatch 把 fn 里的若干次完整写入（每一次本身就是一次 web 写：
-// CreateOrgObject、DeleteOrgObject、engine_svc 的写……）并成
-// **一个**事务，提交之后只广播**一次**、带批内推进到的最高版本。
-//
-// 给 agrctl 用：一次 ctl 写入常常要落好几行（删 Agent 先摘负责人、上移下级；改执行目标
-// 链要删档、补档、重排；项目连成员带路径），逐次各自提交时中途失败会留下一个谁也没要
-// 过的中间态，而它照常同步到每一台机器上；逐次各自广播则让每台桌面端为同一次操作白拉
-// N 次。批内的写路径与 web 走的是同一套代码：它们的 WithOrgWriteTx 并进这一个事务，
-// 它们的 BroadcastOrgWrite 只记下版本号。
-//
-// fn 返回错误即整体回滚、不广播，因此批内任一步的错误都必须原样上抛。已经在一批里时
-// 直接并进外面那一批（广播归外面那一次）。
-func WithOrgWriteBatch(ctx context.Context, userID int64, fn func(context.Context) error) error {
-	if orgWriteBatchOf(ctx) != nil {
-		return WithOrgWriteTx(ctx, userID, fn)
-	}
-	b := &orgWriteBatch{userID: userID}
-	if err := withAccountSeqTx(ctx, userID, func(txCtx context.Context) error {
-		return fn(context.WithValue(txCtx, orgWriteBatchKey{}, b))
-	}); err != nil {
-		return err
-	}
-	// 广播留在提交之后（理由见 WithOrgWriteTx）；批内一行都没写时版本号是 0，不广播。
-	accountchan_svc.BroadcastBestEffort(ctx, userID, b.version)
-	for _, fn := range b.afterCommit {
-		fn(ctx)
-	}
-	return nil
-}
-
-// AfterOrgWriteCommit 登记一件**提交之后**才该发生的副作用（例如吊销 agentred 缓存的租约）。
-// 与 BroadcastOrgWrite 同一套时机：不在 WithOrgWriteBatch 里时当场执行（调用方已经提交
-// 了自己的写入）；在一批里时留到那一批提交之后按登记顺序执行，回滚则一次都不执行。
-func AfterOrgWriteCommit(ctx context.Context, fn func(context.Context)) {
-	if b := orgWriteBatchOf(ctx); b != nil {
-		b.mu.Lock()
-		b.afterCommit = append(b.afterCommit, fn)
-		b.mu.Unlock()
-		return
-	}
-	fn(ctx)
-}
-
-// BroadcastOrgWrite 是服务端直写提交之后的那一次广播。在 WithOrgWriteBatch 里时
-// 只记下版本号，由那一批提交之后统一广播一次。
-func BroadcastOrgWrite(ctx context.Context, userID, version int64) {
-	if b := orgWriteBatchOf(ctx); b != nil {
-		b.mu.Lock()
-		b.version = max(b.version, version)
-		b.mu.Unlock()
-		return
-	}
-	accountchan_svc.BroadcastBestEffort(ctx, userID, version)
-}
-
-// SaveOrgRow 落这一行并广播：新版本号 + 服务端来源。它不读行：要在原载荷上合并的
-// 写入必须在同一个事务里加锁读（组织面见 writeLockedOrgRow），否则读与写之间推上来
-// 的设备改动会被整行覆盖。
-func SaveOrgRow(ctx context.Context, userID int64, row *sync_entity.SyncObject) error {
-	if err := WithOrgWriteTx(ctx, userID, func(ctx context.Context) error {
-		return WriteOrgRow(ctx, userID, row)
-	}); err != nil {
-		return err
-	}
-	// 广播留在提交之后（理由见 WithOrgWriteTx）。
-	BroadcastOrgWrite(ctx, userID, row.Version)
-	return nil
-}
-
-// WriteOrgRow 是落库那一半：取一个新版本号、记下服务端来源、落库。
-//
-// **只能在事务里调用**（WithOrgWriteTx）——取号与落库分开就不再有「版本号顺序 == 提交顺序」。
-// 单独拆出来是为了让「级联 + 主行墓碑」那种多行写入能与自己的级联同处一个事务，而广播
-// 仍然发生在提交之后（见 DeleteOrgObject）。
-func WriteOrgRow(ctx context.Context, userID int64, row *sync_entity.SyncObject) error {
-	version, err := sync_repo.SyncState().NextVersion(ctx, userID, 1)
-	if err != nil {
-		return err
-	}
-	now := time.Now().UnixMilli()
-	row.Version = version
-	row.SyncUpdatedAt = now
-	row.Updatetime = now
-	row.OriginFingerprint = ServerOriginFingerprint
-	return sync_repo.SyncObject().Save(ctx, row)
-}
-
 // checkExecutionReferences 落实执行设置里那几个引用都指到账号里存活的对象（规格 2026-11-25
 // 「成员与部门」「项目」）：成员的引擎配置、部门的成员默认引擎必须是存活的引擎配置；项目的
 // 默认设备必须是在这个项目上有路径的桌面端或 agentred（新建的项目还没有路径，只能不设）。
@@ -1343,7 +1160,7 @@ func checkExecutionReferences(ctx context.Context, in OrgWriteInput, selfSyncID 
 	var profileRef string
 	switch in.Kind {
 	case sync_entity.KindAgent:
-		if engine, ok := in.Fields[orgNestedEngineKey].(map[string]any); ok {
+		if engine, ok := in.Fields[orgwrite.NestedEngineKey].(map[string]any); ok {
 			profileRef, _ = engine["engine_profile_sync_id"].(string)
 			if err := normalizeConstraintField(ctx, engine); err != nil {
 				return err
@@ -1466,74 +1283,4 @@ func checkOrgWritableKind(ctx context.Context, kind string) error {
 		return i18n.NewError(ctx, code.OrgKindNotWritable)
 	}
 	return nil
-}
-
-// WithOrgFields 把这次请求涉及的键合进原载荷，**其余的键原样留下**。
-//
-// 必须走 map[string]any 往返，不能解进一个 Go 结构体：sync_objects 是整行
-// last-write-wins（前置规格决策 4 把字段级合并列为非目标），任何结构体都只声明得出
-// 这一侧当下认识的键，解进去再 marshal 回来就把别的键——桌面端新版本刚加的、
-// 本轮没人读的——静默抹掉了。这不是假想的失误：已删的执行目标重排写路径就是照着读路径
-// 的结构体写写路径，差点把 skills_json 抹掉。
-//
-// 例外只有成员的执行设置 engine：它是一个嵌套对象，浏览器每次只改其中一块（引擎卡、在哪跑、
-// 技能授权），所以按子键合进原对象，没提到的子键同样留下。新写出的 engine 补上「任意设备」
-// 约束，载荷形状因此始终合契约（syncwire.AgentEnginePayload.ExecConstraint 不可缺）。
-func WithOrgFields(payload string, fields map[string]any) (string, error) {
-	m := map[string]any{}
-	if strings.TrimSpace(payload) != "" {
-		if err := json.Unmarshal([]byte(payload), &m); err != nil {
-			return "", err
-		}
-	}
-	for k, v := range fields {
-		if k == orgNestedEngineKey {
-			if sub, ok := v.(map[string]any); ok {
-				m[k] = mergeEngineFields(m[k], sub)
-				continue
-			}
-		}
-		m[k] = v
-	}
-	next, err := json.Marshal(m)
-	if err != nil {
-		return "", err
-	}
-	return string(next), nil
-}
-
-// orgNestedEngineKey 是 Agent 载荷里按子键合并的执行设置键。
-const orgNestedEngineKey = "engine"
-
-func mergeEngineFields(existing any, sub map[string]any) map[string]any {
-	out := map[string]any{}
-	if cur, ok := existing.(map[string]any); ok {
-		maps.Copy(out, cur)
-	}
-	maps.Copy(out, sub)
-	if _, ok := out["exec_constraint"]; !ok {
-		out["exec_constraint"] = map[string]any{"mode": syncwire.ExecConstraintAny}
-	}
-	return out
-}
-
-// OrgFieldsOrEmpty 保证新建的载荷是一个 JSON 对象：nil map marshal 出来是 null，
-// 而 sync_objects.payload 存的是对象（syncwire.GuardPayload 也只认对象）。
-func OrgFieldsOrEmpty(fields map[string]any) map[string]any {
-	if fields == nil {
-		return map[string]any{}
-	}
-	return fields
-}
-
-// KeysOfOrgFields 只把**键名**排序后交给日志。载荷正文一律不进日志（里面有系统
-// 提示词与简介），日志要回答的只是「这次改了哪几个键」。
-func KeysOfOrgFields(fields map[string]any) []string {
-	return slices.Sorted(maps.Keys(fields))
-}
-
-// NewOrgSyncID 给服务端直写的新行分配同步标识：与桌面端同一种形状（ULID，
-// 前置规格决策 3），单调时钟源 + 加密随机熵，两个副本同时新建也不会撞。
-func NewOrgSyncID(nowMs int64) string {
-	return ulid.MustNew(ulid.Timestamp(time.UnixMilli(nowMs)), rand.Reader).String()
 }

@@ -855,7 +855,7 @@ func TestFindForUpdate_GivenNoRow_ThenNilNil(t *testing.T) {
 }
 
 // LockAccountSeq 只为拿锁，不推进序列：加锁的次序是一条全局约束（见
-// workspace_svc.WithOrgWriteTx），服务端直写要先排到账号序列那一行上，再去锁
+// orgwrite.WithTx），服务端直写要先排到账号序列那一行上，再去锁
 // sync_objects 的行——与设备上行（先取整批版本号、再写行）同序。
 func TestLockAccountSeq_ThenLockingSelectOnTheAccountSeqRow(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)

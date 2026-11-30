@@ -10,8 +10,8 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
+	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
-	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 )
 
 // device_cli_path 是（运行时类型, 设备）上的一个可执行文件路径（规格 2026-11-25「设置 › 设备」：
@@ -70,8 +70,8 @@ func (s *profileSvc) SetDeviceCLIPath(ctx context.Context, in DeviceCLIPathWrite
 	}
 	key := sync_repo.NaturalKey{Kind: syncwire.KindDeviceCLIPath, ScopeSyncID: runtime, AgentredFingerprint: fingerprint}
 	var saved *sync_entity.SyncObject
-	if err := workspace_svc.WithOrgWriteTx(ctx, in.UserID, func(ctx context.Context) error {
-		// 账号序列在 WithOrgWriteTx 里已经锁着：同账号的上行与直写在此串行，读到的就是最新的那一行。
+	if err := orgwrite.WithTx(ctx, in.UserID, func(ctx context.Context) error {
+		// 账号序列在 orgwrite.WithTx 里已经锁着：同账号的上行与直写在此串行，读到的就是最新的那一行。
 		live, err := sync_repo.SyncObject().FindLiveByNaturalKeys(ctx, in.UserID, []sync_repo.NaturalKey{key})
 		if err != nil {
 			return err
@@ -86,7 +86,7 @@ func (s *profileSvc) SetDeviceCLIPath(ctx context.Context, in DeviceCLIPathWrite
 			if row == nil {
 				now := s.now()
 				row = &sync_entity.SyncObject{
-					UserID: in.UserID, Kind: syncwire.KindDeviceCLIPath, SyncID: workspace_svc.NewOrgSyncID(now),
+					UserID: in.UserID, Kind: syncwire.KindDeviceCLIPath, SyncID: orgwrite.NewSyncID(now),
 					ScopeSyncID: runtime, AgentredFingerprint: fingerprint, Createtime: now, Payload: `{}`,
 				}
 			}
@@ -101,12 +101,12 @@ func (s *profileSvc) SetDeviceCLIPath(ctx context.Context, in DeviceCLIPathWrite
 			}
 		}
 		saved = row
-		return workspace_svc.WriteOrgRow(ctx, in.UserID, row)
+		return orgwrite.WriteRow(ctx, in.UserID, row)
 	}); err != nil {
 		return nil, err
 	}
 	if saved != nil {
-		workspace_svc.BroadcastOrgWrite(ctx, in.UserID, saved.Version)
+		orgwrite.Broadcast(ctx, in.UserID, saved.Version)
 	}
 	return &DeviceCLIPathView{Runtime: runtime, Fingerprint: fingerprint, CLIPath: path}, nil
 }

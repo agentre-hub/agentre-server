@@ -24,8 +24,6 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
-	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
-	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 )
 
 // TombstoneWindow 是墓碑保留窗口，同时也是 R6a 的超窗口判据：距今超过它的设备
@@ -205,7 +203,7 @@ type leaseRevocation struct {
 }
 
 // providerLeaseRevocation 判一条落了库的 llm_provider 上行是否作废已发出的租约，判据归
-// engine_svc.ProviderLeaseRevocation（控制台写路径用同一份）。before 是库里此前那一版（密文，
+// LeaseRevoker（engine_svc 的实现，控制台写路径用同一份）。before 是库里此前那一版（密文，
 // 在这里解开）；item 是上行的明文。
 //
 // 库里那一版解不开（换了密钥）或上行的正文解不出时，说不清改没改 key：按改了处理、作废这个
@@ -229,14 +227,14 @@ func providerLeaseRevocation(
 		return all, true
 	}
 	if item.DeletedAt > 0 {
-		devices, revoke := engine_svc.ProviderLeaseRevocation(&old, nil)
+		devices, revoke := leaseRevocationOf(&old, nil)
 		return leaseRevocation{providerKey: item.SyncID, devices: devices}, revoke
 	}
 	var next syncwire.LLMProviderPayload
 	if json.Unmarshal(item.Payload, &next) != nil {
 		return all, true
 	}
-	devices, revoke := engine_svc.ProviderLeaseRevocation(&old, &next)
+	devices, revoke := leaseRevocationOf(&old, &next)
 	return leaseRevocation{providerKey: item.SyncID, devices: devices}, revoke
 }
 
@@ -329,7 +327,7 @@ func rejectReason(ctx context.Context, item PushItem) string {
 }
 
 // originFingerprintOf 把凭据里的设备号解成这台机器的指纹。设备行查不到时交回空串
-// ——那与「服务端直写」同义（workspace_svc.ServerOriginFingerprint），而这一列没有
+// ——那与「服务端直写」同义（orgwrite.ServerOriginFingerprint），而这一列没有
 // 任何判定读它（决策 14），不值得让一整批上行失败。
 func (s *syncSvc) originFingerprintOf(ctx context.Context, deviceID int64) (string, error) {
 	if deviceID == 0 {
@@ -939,7 +937,7 @@ func (s *syncSvc) PurgeDeviceSyncObjects(ctx context.Context, userID int64, fing
 			tombstoned += int(n)
 		}
 		lastVersion = versions.last
-		// 路径没了，默认设备就不能还是它（workspace_svc.ClearProjectDefaultDevice）。
+		// 路径没了，默认设备就不能还是它（ProjectDefaultDeviceClearer）。
 		if !slices.ContainsFunc(rows, func(r *sync_entity.SyncObject) bool {
 			return r.Kind == sync_entity.KindProjectLocation
 		}) {
@@ -949,7 +947,7 @@ func (s *syncSvc) PurgeDeviceSyncObjects(ctx context.Context, userID int64, fing
 		if err != nil {
 			return err
 		}
-		last, err := workspace_svc.ClearProjectDefaultDevice(txCtx, userID, fingerprint, projects)
+		last, err := clearProjectDefaultDevice(txCtx, userID, fingerprint, projects)
 		if err != nil {
 			return err
 		}

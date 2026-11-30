@@ -23,7 +23,7 @@ import (
 
 // setupBoardTest 装配看板这一族用得上的那一个仓储替身与事务连接。
 //
-// 写路径把「取版本号 + 落库」钉在同一个事务里（workspace_svc.SaveOrgRow），ctx 因此
+// 写路径把「取版本号 + 落库」钉在同一个事务里（orgwrite.SaveRow），ctx 因此
 // 必须真的带着一个开得起事务的连接；hubtest.TxDatabase 提供的正是它——只认
 // BEGIN/COMMIT/ROLLBACK，任何一条真的 SQL 都会当场失败（这一层的数据访问一律走
 // mockgen 注入的仓储）。
@@ -46,7 +46,7 @@ func setupBoardTxTest(t *testing.T) (
 	t.Cleanup(ctrl.Finish)
 	mObj := mock_sync_repo.NewMockSyncObjectRepo(ctrl)
 	sync_repo.RegisterSyncObject(mObj)
-	// 写入事务开头要锁账号序列（workspace_svc.WithOrgWriteTx 的加锁次序），所以每个
+	// 写入事务开头要锁账号序列（orgwrite.WithTx 的加锁次序），所以每个
 	// 用例都得有一份自己的序列仓储替身：不装的话拿到的是上一个用例留下、控制器早已
 	// 收尾的陈旧 mock。需要断言取号的用例另外调 registerSyncStateMock 换一份带期望的。
 	mState := mock_sync_repo.NewMockSyncStateRepo(ctrl)
@@ -63,7 +63,7 @@ func registerSyncStateMock(t *testing.T) *mock_sync_repo.MockSyncStateRepo {
 	t.Cleanup(ctrl.Finish)
 	m := mock_sync_repo.NewMockSyncStateRepo(ctrl)
 	sync_repo.RegisterSyncState(m)
-	// 写入事务开头的那次账号序列加锁（workspace_svc.WithOrgWriteTx 的加锁次序）：
+	// 写入事务开头的那次账号序列加锁（orgwrite.WithTx 的加锁次序）：
 	// 它只是次序，不是这些用例被测的行为，一律放行。
 	m.EXPECT().LockAccountSeq(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 	t.Cleanup(func() { sync_repo.RegisterSyncState(nil) })

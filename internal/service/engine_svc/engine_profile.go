@@ -13,8 +13,8 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
+	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
-	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 )
 
 // 引擎配置（kind=engine_profile，规格 2026-11-25「组织成员与执行位置解耦」决策 2）是去掉设备的
@@ -25,7 +25,7 @@ import (
 // 它）：新建时没填名称用运行时名；账号里第一份就是账号默认；账号默认不能删；删除时直接引用它
 // 的成员与部门在同一个事务里改为跟随上一级；设为默认时标记从上一份挪过来。
 //
-// 写路径与供应商 / 后端是同一条服务端直写通道（workspace_svc.WithOrgWriteTx：先锁账号序列、
+// 写路径与供应商 / 后端是同一条服务端直写通道（orgwrite.WithTx：先锁账号序列、
 // 取号与落库同一个事务、提交之后广播），载荷按 JSON 键合并（backendDoc），存着的未知键原样保留。
 
 // EngineProfileView 是控制台看到的一份引擎配置。
@@ -194,8 +194,8 @@ func (s *profileSvc) CreateEngineProfile(ctx context.Context, in EngineProfileWr
 		return nil, i18n.NewError(ctx, code.InvalidParameter)
 	}
 	now := s.now()
-	row := &sync_entity.SyncObject{UserID: in.UserID, Kind: profileKind(), SyncID: workspace_svc.NewOrgSyncID(now), Createtime: now}
-	if err := workspace_svc.WithOrgWriteTx(ctx, in.UserID, func(ctx context.Context) error {
+	row := &sync_entity.SyncObject{UserID: in.UserID, Kind: profileKind(), SyncID: orgwrite.NewSyncID(now), Createtime: now}
+	if err := orgwrite.WithTx(ctx, in.UserID, func(ctx context.Context) error {
 		// 账号默认永远有一份：第一份配置就是它（与桌面端同一条）。
 		profiles, err := sync_repo.SyncObject().ListByKinds(ctx, in.UserID, []string{profileKind()})
 		if err != nil {
@@ -209,11 +209,11 @@ func (s *profileSvc) CreateEngineProfile(ctx context.Context, in EngineProfileWr
 			return err
 		}
 		row.Payload = payload
-		return workspace_svc.WriteOrgRow(ctx, in.UserID, row)
+		return orgwrite.WriteRow(ctx, in.UserID, row)
 	}); err != nil {
 		return nil, err
 	}
-	workspace_svc.BroadcastOrgWrite(ctx, in.UserID, row.Version)
+	orgwrite.Broadcast(ctx, in.UserID, row.Version)
 	view := profileView(row.SyncID, doc)
 	return &view, nil
 }
@@ -286,7 +286,7 @@ func (s *profileSvc) EngineProfileReferences(ctx context.Context, userID int64, 
 func (s *profileSvc) SetAccountDefaultEngineProfile(ctx context.Context, userID int64, syncID string) (*EngineProfileView, error) {
 	var view EngineProfileView
 	var version int64
-	if err := workspace_svc.WithOrgWriteTx(ctx, userID, func(ctx context.Context) error {
+	if err := orgwrite.WithTx(ctx, userID, func(ctx context.Context) error {
 		target, err := sync_repo.SyncObject().FindForUpdate(ctx, userID, syncID)
 		if err != nil {
 			return err
@@ -314,7 +314,7 @@ func (s *profileSvc) SetAccountDefaultEngineProfile(ctx context.Context, userID 
 			if row.Payload, err = other.encode(); err != nil {
 				return err
 			}
-			if err := workspace_svc.WriteOrgRow(ctx, userID, row); err != nil {
+			if err := orgwrite.WriteRow(ctx, userID, row); err != nil {
 				return err
 			}
 			version = row.Version
@@ -324,7 +324,7 @@ func (s *profileSvc) SetAccountDefaultEngineProfile(ctx context.Context, userID 
 			if target.Payload, err = doc.encode(); err != nil {
 				return err
 			}
-			if err := workspace_svc.WriteOrgRow(ctx, userID, target); err != nil {
+			if err := orgwrite.WriteRow(ctx, userID, target); err != nil {
 				return err
 			}
 			version = target.Version
@@ -335,7 +335,7 @@ func (s *profileSvc) SetAccountDefaultEngineProfile(ctx context.Context, userID 
 		return nil, err
 	}
 	if version > 0 {
-		workspace_svc.BroadcastOrgWrite(ctx, userID, version)
+		orgwrite.Broadcast(ctx, userID, version)
 	}
 	return &view, nil
 }
@@ -416,7 +416,7 @@ func followUpward(ctx context.Context, userID int64, syncID string) (*EngineProf
 		if row.Payload, err = doc.encode(); err != nil {
 			return nil, err
 		}
-		if err := workspace_svc.WriteOrgRow(ctx, userID, row); err != nil {
+		if err := orgwrite.WriteRow(ctx, userID, row); err != nil {
 			return nil, err
 		}
 	}

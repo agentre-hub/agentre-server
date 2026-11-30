@@ -17,6 +17,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo/mock_device_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo/mock_sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
@@ -160,9 +161,21 @@ func setupStore(t *testing.T, rows []*sync_entity.SyncObject) (context.Context, 
 	devices.EXPECT().FindByFingerprint(gomock.Any(), userID, "fp-red").Return(red, nil).AnyTimes()
 
 	rec := &recordedBroadcast{}
-	accountchan_svc.SetDefault(rec)
-	t.Cleanup(func() { accountchan_svc.SetDefault(nil) })
+	installAccountChanStub(t, rec)
 	return ctx, st, rec
+}
+
+// installAccountChanStub 换上账号通道替身，并把 sync_objects 直写通道（orgwrite）的广播
+// 出口接到它上面：出口由 bootstrap 装（orgwrite 是更底层的包，不认识 service），单测不跑
+// bootstrap。断言的仍是「提交之后广播了什么」。
+func installAccountChanStub(t *testing.T, s accountchan_svc.AccountChanSvc) {
+	t.Helper()
+	accountchan_svc.SetDefault(s)
+	orgwrite.SetBroadcaster(accountchan_svc.BroadcastBestEffort)
+	t.Cleanup(func() {
+		accountchan_svc.SetDefault(nil)
+		orgwrite.SetBroadcaster(nil)
+	})
 }
 
 // assertOneCommitOneSignal：整次写入是一个事务（一次 BEGIN、一次 COMMIT），每一行都

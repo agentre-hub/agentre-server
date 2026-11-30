@@ -20,7 +20,6 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo/mock_sync_repo"
-	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
@@ -71,8 +70,7 @@ func setupKeyStore(t *testing.T, keys *providerkey.Cipher, rows ...*sync_entity.
 		row.ID, row.Kind = int64(i+1), sync_entity.KindLLMProvider
 		s.rows = append(s.rows, row)
 	}
-	accountchan_svc.SetDefault(s.trace)
-	t.Cleanup(func() { accountchan_svc.SetDefault(nil) })
+	installAccountChan(t, s.trace)
 
 	objects.EXPECT().ListAllByKindAfter(gomock.Any(), sync_entity.KindLLMProvider, gomock.Any(), gomock.Any()).
 		DoAndReturn(func(_ context.Context, _ string, afterID int64, limit int) ([]*sync_entity.SyncObject, error) {

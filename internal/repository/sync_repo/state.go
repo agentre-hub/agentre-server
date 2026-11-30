@@ -23,7 +23,7 @@ type SyncStateRepo interface {
 	EnsureSeq(ctx context.Context, userID int64) error
 	// LockAccountSeq 只锁账号序列那一行，不推进它。**只能在事务里调用**，锁持到提交。
 	//
-	// 它存在的唯一理由是**加锁次序**（详见 workspace_svc.WithOrgWriteTx）：设备上行
+	// 它存在的唯一理由是**加锁次序**（详见 orgwrite.WithTx）：设备上行
 	// 先取版本号（这一行的 X 锁）再写 sync_objects 的各行；服务端直写要在同一个次序上
 	// 排队，可它的「读 → 合并 → 写」必须先加锁读那一行才知道要写什么。先调它，这次
 	// 写入就在拿到任何 sync_objects 行锁之前已经排在序列这一行上，两条路径不构成环。

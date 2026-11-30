@@ -16,10 +16,12 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/pkg/credstore"
 	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
+	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/passkey_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/portforward_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/release_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/sync_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/user_svc"
 )
 
@@ -118,6 +120,27 @@ func TestRegisterDefaults_InstallsAccountGate(t *testing.T) {
 	RegisterDefaults(&ServerConfig{AccountGate: AccountGateConfig{CacheTTL: time.Minute}})
 
 	assert.NotNil(t, user_svc.Gate(), "RegisterDefaults 必须装配账号闸门")
+}
+
+// 组合根必须把三个 port 都接上：漏了广播出口，在线的每一端都退回 30 秒轮询；漏了租约
+// 判定或「清除项目默认设备」，上行那两条路会在第一次用到时 panic。这里让漏接在装配期
+// 就现形，而不是等到某一次推送。
+func TestRegisterDefaults_InstallsOrgWritePorts(t *testing.T) {
+	testutils.Redis(t)
+	orgwrite.SetBroadcaster(nil)
+	sync_svc.SetLeaseRevoker(nil)
+	sync_svc.SetProjectDefaultDeviceClearer(nil)
+	t.Cleanup(func() {
+		orgwrite.SetBroadcaster(nil)
+		sync_svc.SetLeaseRevoker(nil)
+		sync_svc.SetProjectDefaultDeviceClearer(nil)
+	})
+
+	RegisterDefaults(&ServerConfig{AccountGate: AccountGateConfig{CacheTTL: time.Minute}})
+
+	assert.True(t, orgwrite.BroadcasterInstalled(), "RegisterDefaults 必须装配 sync 版本信号的广播出口")
+	assert.True(t, sync_svc.LeaseRevokerInstalled(), "RegisterDefaults 必须装配租约判定")
+	assert.True(t, sync_svc.ProjectDefaultDeviceClearerInstalled(), "RegisterDefaults 必须装配清除项目默认设备")
 }
 
 // S6：服务启动不再需要任何密钥文件。配置里没有任何签名密钥，默认实例照常装配，

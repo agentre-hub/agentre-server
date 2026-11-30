@@ -12,8 +12,8 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
+	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
-	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
@@ -60,8 +60,7 @@ func (r *frameRecorder) revocations() []recordedFrame {
 func recordFrames(t *testing.T, txLog *hubtest.TxLog) *frameRecorder {
 	t.Helper()
 	rec := &frameRecorder{txLog: txLog}
-	accountchan_svc.SetDefault(rec)
-	t.Cleanup(func() { accountchan_svc.SetDefault(nil) })
+	installAccountChan(t, rec)
 	return rec
 }
 
@@ -125,12 +124,12 @@ func TestDeleteProvider_ThenRevokesThatProvidersLeasesAfterCommit(t *testing.T) 
 	assert.Equal(t, []recordedFrame{revokedProvider("anthropic-main", "[BEGIN COMMIT]")}, rec.revocations())
 }
 
-// agrctl 的写入并进一个外层批次（workspace_svc.WithOrgWriteBatch）：吊销要等那一批提交之后
+// agrctl 的写入并进一个外层批次（orgwrite.WithBatch）：吊销要等那一批提交之后
 // 才发——提交之前发出去，agentred 立刻重新申请时拿到的还是旧 key。回滚则一条都不发。
 func TestUpdateProvider_GivenAnOuterWriteBatch_ThenRevokesOnlyAfterTheBatchCommits(t *testing.T) {
 	ctx, rec := expectStoredProvider(t, storedProviderPlain)
 
-	err := workspace_svc.WithOrgWriteBatch(ctx, 7, func(ctx context.Context) error {
+	err := orgwrite.WithBatch(ctx, 7, func(ctx context.Context) error {
 		_, err := New().UpdateProvider(ctx, ProviderWriteInput{UserID: 7, ProviderKey: "anthropic-main", APIKey: stringPtr("sk-new-1234")})
 		return err
 	})
@@ -142,7 +141,7 @@ func TestUpdateProvider_GivenAnOuterWriteBatch_ThenRevokesOnlyAfterTheBatchCommi
 func TestDeleteProvider_GivenAnOuterWriteBatchThatRollsBack_ThenRevokesNothing(t *testing.T) {
 	ctx, rec := expectStoredProvider(t, storedProviderPlain)
 
-	err := workspace_svc.WithOrgWriteBatch(ctx, 7, func(ctx context.Context) error {
+	err := orgwrite.WithBatch(ctx, 7, func(ctx context.Context) error {
 		if err := New().DeleteProvider(ctx, 7, "anthropic-main"); err != nil {
 			return err
 		}

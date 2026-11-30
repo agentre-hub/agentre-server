@@ -14,19 +14,32 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
+	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo/mock_sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
-	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
 // registerActiveDevice 让 (userID, fingerprint) 在 device_repo 里解出一台账号内的活跃设备，
-// allowSeqLock 放行写入事务开头的那次账号序列加锁（workspace_svc.WithOrgWriteTx）。
+// allowSeqLock 放行写入事务开头的那次账号序列加锁（orgwrite.WithTx）。
 // 它只是加锁次序，不是被测行为；断言那一步真的排在行锁之前的是
 // TestUpdateBackend_ThenLocksTheAccountSeqBeforeTheObjectRow 与 committedWriteTrace。
 func allowSeqLock(states *mock_sync_repo.MockSyncStateRepo) {
 	states.EXPECT().LockAccountSeq(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+}
+
+// installAccountChan 换上账号通道替身，并把 sync_objects 直写通道（orgwrite）的广播出口
+// 接到它上面：出口由 bootstrap 装（orgwrite 是更底层的包，不认识 service），service 单测
+// 不跑 bootstrap。断言的仍是「提交之后广播了什么」。
+func installAccountChan(t *testing.T, s accountchan_svc.AccountChanSvc) {
+	t.Helper()
+	accountchan_svc.SetDefault(s)
+	orgwrite.SetBroadcaster(accountchan_svc.BroadcastBestEffort)
+	t.Cleanup(func() {
+		accountchan_svc.SetDefault(nil)
+		orgwrite.SetBroadcaster(nil)
+	})
 }
 
 // engineTxTrace 记下一次写操作里取号、落库与广播各自发生那一刻的事务状态：是否在事务
@@ -74,15 +87,14 @@ func setupEngineTxTest(t *testing.T) (
 	sync_repo.RegisterSyncState(states)
 	ctx, txLog := hubtest.TxDatabase(t)
 	trace := &engineTxTrace{txLog: txLog}
-	// 账号序列的加锁是每个写入事务的第一步（workspace_svc.WithOrgWriteTx），进同一份
+	// 账号序列的加锁是每个写入事务的第一步（orgwrite.WithTx），进同一份
 	// 时序；次数不限（一次用户操作可以开好几个写入事务，如后端行 + 覆盖行）。
 	states.EXPECT().LockAccountSeq(gomock.Any(), int64(7)).DoAndReturn(
 		func(ctx context.Context, _ int64) error {
 			trace.record(ctx, "LockAccountSeq")
 			return nil
 		}).AnyTimes()
-	accountchan_svc.SetDefault(trace)
-	t.Cleanup(func() { accountchan_svc.SetDefault(nil) })
+	installAccountChan(t, trace)
 	return ctx, trace, ctrl, objects, states
 }
 
@@ -110,7 +122,7 @@ func expectTracedWrite(trace *engineTxTrace, objects *mock_sync_repo.MockSyncObj
 // 取号与落库分开时，sync_account_seqs 那一行的锁在落库之前就放掉了：并发的一次 Push
 // 可以取到更大的号并先提交，在线设备把游标推过去，这一次编辑随后提交的较小版本对它们
 // 永远不再投递——服务端与浏览器都以为改成功了。广播先于提交则会让设备去拉一份还看不见
-// 的变更。与 workspace_svc.WithOrgWriteTx 是同一条不变量。
+// 的变更。与 orgwrite.WithTx 是同一条不变量。
 var committedWriteTrace = []string{
 	"LockAccountSeq inTx=true [BEGIN]",
 	"NextVersion inTx=true [BEGIN]",
@@ -240,7 +252,7 @@ func TestCreateProvider_GivenNoRegisteredDevice_ThenPersistsTheAccountObject(t *
 	require.NoError(t, err)
 	assert.NotEmpty(t, got.ProviderKey)
 	assert.Equal(t, sync_entity.KindLLMProvider, saved.Kind)
-	assert.Equal(t, workspace_svc.ServerOriginFingerprint, saved.OriginFingerprint)
+	assert.Equal(t, orgwrite.ServerOriginFingerprint, saved.OriginFingerprint)
 }
 
 func TestUpdateProvider_GivenEmptyAPIKey_ThenPreservesStoredCredential(t *testing.T) {

@@ -61,8 +61,7 @@ func setupWiring(t *testing.T) (context.Context, *mock_sync_repo.MockSyncObjectR
 	states.EXPECT().LockAccountSeq(gomock.Any(), userID).Return(nil).AnyTimes()
 	ctx, _ := hubtest.TxDatabase(t)
 	rec := &recordedBroadcast{}
-	accountchan_svc.SetDefault(rec)
-	t.Cleanup(func() { accountchan_svc.SetDefault(nil) })
+	installAccountChanStub(t, rec)
 	return ctx, objects, states, rec
 }
 

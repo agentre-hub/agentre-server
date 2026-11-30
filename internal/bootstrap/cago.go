@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/agentre-hub/agentre/pkg/wire/rpcerror"
 
 	"github.com/cago-frame/cago/configs"
@@ -22,15 +23,18 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/api/auth"
 	"github.com/agentre-hub/agentre-server/internal/controller/portforward_ctr"
+	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/credstore"
 	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
 	"github.com/agentre-hub/agentre-server/internal/pkg/session"
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/portforward_link_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/mirror_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/oauth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/passkey_svc"
@@ -422,6 +426,15 @@ func RegisterDefaults(cfg *ServerConfig) {
 	// 因此不像中继那样要一个进程内唯一的 InstanceID。
 	accountchan_svc.SetDefault(accountchan_svc.New(redis.Default()))
 
+	// sync_objects 直写通道（orgwrite）提交之后的那一次广播接到账号通道上。orgwrite 是
+	// 更底层的共用写入，不得 import service 包，出口因此由组合根装进来。
+	orgwrite.SetBroadcaster(accountchan_svc.BroadcastBestEffort)
+
+	// 上行这一侧要的两件别处的服务行为：接口在 sync_svc 里声明（消费侧），实现在各自的
+	// 域里。漏接一个都不会静默：租约判定与清除项目默认设备在没有实现时当场 panic。
+	sync_svc.SetLeaseRevoker(providerLeaseRevoker{})
+	sync_svc.SetProjectDefaultDeviceClearer(projectDefaultClearer{})
+
 	registerSessionMirror(relayConfig.InstanceID, cfg.PublicURL)
 }
 
@@ -527,6 +540,26 @@ func isMethodNotFound(err error) bool {
 	return errors.As(err, &wireErr) && wireErr.Code == rpcerror.CodeMethodNotFound
 }
 
+// providerLeaseRevoker 把 engine_svc.ProviderLeaseRevocation 接到 sync_svc 的窄接口上：
+// 判据只有一份，控制台写路径与设备上行因此不可能各自判出不同的结论。
+type providerLeaseRevoker struct{}
+
+func (providerLeaseRevoker) ProviderLeaseRevocation(
+	before, after *syncwire.LLMProviderPayload,
+) ([]string, bool) {
+	return engine_svc.ProviderLeaseRevocation(before, after)
+}
+
+// projectDefaultClearer 把 workspace_svc 的「清除项目默认设备」接到 sync_svc 的窄接口上：
+// 上行把某个项目的路径删掉时，默认设备不能还是那台机器，这一步必须与那次写入同处一个事务。
+type projectDefaultClearer struct{}
+
+func (projectDefaultClearer) ClearProjectDefaultDevice(
+	ctx context.Context, userID int64, fingerprint string, projects []*sync_entity.SyncObject,
+) (int64, error) {
+	return workspace_svc.ClearProjectDefaultDevice(ctx, userID, fingerprint, projects)
+}
+
 // revokePurger 是撤销一台设备时那几件连带清理的合体：本机路径清单与账号级同步对象
 // 在 sync_svc，挂在这台机器上、此后永远执行不了的会话删除待办在 mirror_svc。
 type revokePurger struct {
@@ -550,4 +583,6 @@ var (
 	_ saved_session_svc.SessionMirror         = sessionMirror{}
 	_ saved_session_svc.MachineSessionDeleter = machineSessionDeleter{}
 	_ device_svc.DeviceDataPurger             = revokePurger{}
+	_ sync_svc.LeaseRevoker                   = providerLeaseRevoker{}
+	_ sync_svc.ProjectDefaultDeviceClearer    = projectDefaultClearer{}
 )

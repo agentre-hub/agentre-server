@@ -478,7 +478,7 @@ func TestDeleteLabel_ThenTheLabelAndEveryLinkToItAreTombstoned(t *testing.T) {
 
 // ── 看板写入的事务边界 ──────────────────────────────────────────────────────
 //
-// 与组织面同一条理由（workspace_svc.WithOrgWriteTx 的注释）：版本号取自
+// 与组织面同一条理由（orgwrite.WithTx 的注释）：版本号取自
 // sync_account_seqs 里该账号那一行，它的排他锁持到事务提交，因此取号在事务里，
 // 「谁先取到号」才等于「谁先提交」。取在事务外则两件事各自成序——看板这一次先取到
 // 100 而后提交，组织面那一次取到 101 先提交，设备拉到 101 就把游标推过去了，

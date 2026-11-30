@@ -8,7 +8,7 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
-	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
+	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 )
 
 // ── 看板读路径（规格 2026-08-27-issues-board-project-scope「`agentre-server` 端」）──
@@ -62,7 +62,7 @@ func issueRow(t *testing.T, syncID, title, stage, projectSyncID string) *sync_en
 
 func withPayload(t *testing.T, row *sync_entity.SyncObject, fields map[string]any) *sync_entity.SyncObject {
 	t.Helper()
-	next, err := workspace_svc.WithOrgFields(row.Payload, fields)
+	next, err := orgwrite.MergeFields(row.Payload, fields)
 	require.NoError(t, err)
 	row.Payload = next
 	return row

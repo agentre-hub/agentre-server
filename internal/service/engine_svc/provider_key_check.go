@@ -9,8 +9,8 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
+	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
-	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 )
 
 // providerKeyScanBatch 是启动检查一页读多少行。每行带着整份载荷，页不宜大。
@@ -129,12 +129,12 @@ func missingProviderKeyError(keys *providerkey.Cipher, keyID string) error {
 // resealProvider 把一行里用旧密钥加密的内容换成当前密钥，交回有没有换。
 //
 // 事务与加锁次序和别的服务端直写相同（先账号序列、后这一行，见
-// workspace_svc.WithOrgWriteTx），内容以锁住之后读到的为准：扫描之后被改过、删掉，或已被
+// orgwrite.WithTx），内容以锁住之后读到的为准：扫描之后被改过、删掉，或已被
 // 别的副本换过的行，按它现在的样子处理，绝不拿扫描时的内容覆盖。只写 payload 一列——不取
 // 版本号、不动更新时间、不广播，设备看不到任何变化。
 func resealProvider(ctx context.Context, keys *providerkey.Cipher, userID int64, syncID string) (bool, error) {
 	changed := false
-	err := workspace_svc.WithOrgWriteTx(ctx, userID, func(ctx context.Context) error {
+	err := orgwrite.WithTx(ctx, userID, func(ctx context.Context) error {
 		row, err := sync_repo.SyncObject().FindForUpdate(ctx, userID, syncID)
 		if err != nil || row == nil || row.Kind != sync_entity.KindLLMProvider {
 			return err
