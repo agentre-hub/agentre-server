@@ -18,8 +18,7 @@ import (
 // 守卫：载荷与头像正文不进日志、不进 trace，靠的是 sync_objects / sync_avatars 的每条语句
 // 都经 session.go 取 gorm 会话（见 internal/pkg/sqllog）。按语法树检查，注释不算：
 //
-//  1. 本包里碰这两张表的文件不许自己取 gorm 会话。唯一的例外是
-//     db.Ctx(ctx).Statement.ConnPool：它走原生连接，不经过 gorm 的日志与 trace。
+//  1. 本包里碰这两张表的文件不许自己取 gorm 会话，没有例外。
 //  2. 别的包不许写针对这两张表的 SQL；引用这两个实体的文件里，db.Ctx 只能用来开事务。
 //
 // 它防的是照旧写法复制一条语句，不是语义证明：经别的函数转交实体或拼接表名仍查不出来。
@@ -85,7 +84,7 @@ func TestGuard_DetectsStatementsThatBypassTheRedactingSession(t *testing.T) {
 		{"本包：原生 SQL", true, "db.Ctx(ctx).Exec(\"UPDATE sync_objects SET payload=? WHERE id=1\", p)", 1},
 		{"本包：按实体写", true, "db.CtxWith(ctx, \"default\").Create(&sync_entity.SyncAvatar{Content: p})", 1},
 		{"本包：经脱敏会话", true, "objectSession(ctx, 1, \"\", \"\").Create(&sync_entity.SyncObject{Payload: p})", 0},
-		{"本包：原生连接", true, "db.Ctx(ctx).Statement.ConnPool.ExecContext(ctx, \"UPDATE sync_objects SET payload=?\", p)", 0},
+		{"本包：绕到原生连接", true, "db.Ctx(ctx).Statement.ConnPool.ExecContext(ctx, \"UPDATE sync_objects SET payload=?\", p)", 1},
 		{"本包：别的表", true, "db.Ctx(ctx).Exec(\"UPDATE sync_account_seqs SET version_seq=1\")", 0},
 	}
 	for _, tc := range cases {
@@ -124,10 +123,6 @@ func unprotectedStatements(t *testing.T, path, src string, inRepo bool) []string
 				usesEntity = true
 			}
 			if !inRepo && n.Sel.Name == "Transaction" && isDBSession(n.X) {
-				allowed++
-			}
-			if stmt, ok := n.X.(*ast.SelectorExpr); ok && inRepo &&
-				n.Sel.Name == "ConnPool" && stmt.Sel.Name == "Statement" && isDBSession(stmt.X) {
 				allowed++
 			}
 		}

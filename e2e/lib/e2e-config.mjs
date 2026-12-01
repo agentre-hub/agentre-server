@@ -58,11 +58,7 @@ function writePath(config, path, value) {
 }
 
 export function renderCIConfig(exampleText) {
-  const parsed = parseYaml(exampleText);
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("E2E example must be a YAML mapping");
-  }
-  const config = structuredClone(parsed);
+  const config = configMapping(exampleText, "E2E example");
   for (const [path, value] of Object.entries(CI_CONFIG_OVERRIDES)) {
     if (!readPath(config, path).found) {
       throw new Error(`CI override path ${path} is not in the example config`);

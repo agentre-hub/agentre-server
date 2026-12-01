@@ -4,7 +4,6 @@ package sync_repo
 import (
 	"context"
 
-	"github.com/cago-frame/cago/database/db"
 	"gorm.io/gorm/clause"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
@@ -274,11 +273,7 @@ func (r *objectRepo) ListAllByKindAfter(
 	return out, nil
 }
 
-// ReplacePayload 直接走 ctx 里那条连接（调用方的事务），不经 gorm 的语句流水线：载荷里是
-// 密文，而那条流水线会把参数拼进 SQL——语句失败或超过慢查询阈值时写进日志，开了 trace
-// 还会写进 span。
 func (r *objectRepo) ReplacePayload(ctx context.Context, id int64, payload string) error {
-	_, err := db.Ctx(ctx).Statement.ConnPool.ExecContext(ctx,
-		"UPDATE sync_objects SET payload=? WHERE id=?", payload, id)
-	return err
+	return objectRowSession(ctx, id).
+		Exec("UPDATE sync_objects SET payload=? WHERE id=?", payload, id).Error
 }
