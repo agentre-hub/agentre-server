@@ -2748,7 +2748,6 @@ describe("会话详情页:插话之后的排队队列", () => {
     mountWith((m) => {
       if (m === rpcMethods.runtimeSteer)
         return { queuedId: "q-remote-1", cancellable: true };
-      if (m === rpcMethods.runtimeDrainPending) return { steers: [] };
       throw new Error("unexpected: " + m);
     });
 
@@ -2773,23 +2772,21 @@ describe("会话详情页:插话之后的排队队列", () => {
 
     agentred 在一轮正常收尾时自己取走没送进去的插话，按原顺序合成下一轮开起来
     （autonomousTurn.started trigger=steer），并先发一帧预览 steer_consumed 清掉发起
-    方的排队标记（spec 2026-11-25-agrctl-account-peer，协议 0.9.0）。控制台此前在终态帧
-    之后自己 drainPending + runtime.run 接续：与 agentred 的补发同时存在就是同一条插话
-    送两次。所以浏览器这一边什么都不再问、不再开：已被补发的那几条由预览帧清掉标记，
+    方的排队标记（spec 2026-11-25-agrctl-account-peer）。控制台再自己 runtime.run 接续，
+    同一条插话就会送两次。所以浏览器这一边什么都不问、不开：已被补发的那几条由预览帧清掉标记，
     没被补发的（出错 / 中断收场、续跑开不起来）才摆丢弃横幅交还用户。
   */
-  /** 执行端对 steer / drainPending / run 的回答；任何一次 drainPending 或 run 都是错。 */
+  /** 执行端对 steer / run 的回答；任何一次 run 都是错。 */
   function steerOnly(m: AnyRpcMethod) {
     if (m === rpcMethods.runtimeSteer)
       return { queuedId: "q-remote-1", cancellable: true };
-    if (m === rpcMethods.runtimeDrainPending) return { steers: [] };
     if (m === rpcMethods.runtimeRun) return {};
     throw new Error("unexpected: " + m);
   }
 
   // Given 轮末还排着一条 / When agentred 补发（预览 steer_consumed）后一轮收场
   // Then 浏览器不问执行端、不自己开新一轮，也不摆丢弃横幅。
-  it("Given agentred 已补发残留 When 一轮正常收场 Then 浏览器不再 drain 也不 run", async () => {
+  it("Given agentred 已补发残留 When 一轮正常收场 Then 浏览器不再 run", async () => {
     mountWith(steerOnly);
 
     renderPage();
@@ -2801,7 +2798,6 @@ describe("会话详情页:插话之后的排队队列", () => {
     act(() => capturedOpts.onRunResultDone?.({} as never));
     await act(async () => {});
 
-    expect(callsOf(rpcMethods.runtimeDrainPending)).toHaveLength(0);
     expect(callsOf(rpcMethods.runtimeRun)).toHaveLength(0);
     expect(screen.queryByText("Queued · 1")).toBeNull();
     expect(
@@ -2810,8 +2806,8 @@ describe("会话详情页:插话之后的排队队列", () => {
   });
 
   // Given 轮末还排着一条、agentred 没有补发 / When 一轮正常收场
-  // Then 才是真的没人要了：摆丢弃横幅，浏览器仍不 drain 也不 run。
-  it("Given 轮末残留没被补发 When 一轮正常收场 Then 摆丢弃横幅且不 drain 不 run", async () => {
+  // Then 才是真的没人要了：摆丢弃横幅，浏览器仍不 run。
+  it("Given 轮末残留没被补发 When 一轮正常收场 Then 摆丢弃横幅且不 run", async () => {
     mountWith(steerOnly);
 
     renderPage();
@@ -2824,12 +2820,11 @@ describe("会话详情页:插话之后的排队队列", () => {
     expect(
       await screen.findByText("1 message(s) were not sent when the turn ended"),
     ).toBeTruthy();
-    expect(callsOf(rpcMethods.runtimeDrainPending)).toHaveLength(0);
     expect(callsOf(rpcMethods.runtimeRun)).toHaveLength(0);
   });
 
-  // Given 本地队列是空的 / When 一轮正常收场 / Then 浏览器什么都不问。
-  it("Given 本地队列为空 When 一轮正常收场 Then 不问执行端", async () => {
+  // Given 本地队列是空的 / When 一轮正常收场 / Then 浏览器不开新一轮。
+  it("Given 本地队列为空 When 一轮正常收场 Then 浏览器不 run", async () => {
     mountWith(steerOnly);
 
     renderPage();
@@ -2839,12 +2834,11 @@ describe("会话详情页:插话之后的排队队列", () => {
     act(() => capturedOpts.onRunResultDone?.({} as never));
     await act(async () => {});
 
-    expect(callsOf(rpcMethods.runtimeDrainPending)).toHaveLength(0);
     expect(callsOf(rpcMethods.runtimeRun)).toHaveLength(0);
   });
 
   // Given 这一轮是出错收场 / When 收尾 / Then 交还用户，浏览器不问也不接续。
-  it("Given 一轮出错收场 When 收尾 Then 摆丢弃横幅且不 drain 不 run", async () => {
+  it("Given 一轮出错收场 When 收尾 Then 摆丢弃横幅且不 run", async () => {
     mountWith(steerOnly);
 
     renderPage();
@@ -2857,7 +2851,6 @@ describe("会话详情页:插话之后的排队队列", () => {
     expect(
       await screen.findByText("1 message(s) were not sent when the turn ended"),
     ).toBeTruthy();
-    expect(callsOf(rpcMethods.runtimeDrainPending)).toHaveLength(0);
     expect(callsOf(rpcMethods.runtimeRun)).toHaveLength(0);
   });
 
