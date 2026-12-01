@@ -1237,7 +1237,7 @@ describe("一条还没发第一句的对话", () => {
     expect(mockDispatch).toHaveBeenCalledTimes(1);
   });
 
-  it("派发时那台机器的 agentred 太旧：出口是去设备页，不给重试", async () => {
+  it("派发时那台机器不认这个方法：两端不是同一版本，出口是去设备页，不给重试", async () => {
     stubReads();
     mockFetchPlan.mockResolvedValue(availablePlan);
     mockEnsureRelayTicket.mockResolvedValue(relayTicket);
@@ -1253,7 +1253,7 @@ describe("一条还没发第一句的对话", () => {
     fireEvent.click(send);
 
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("out of date");
+    expect(alert.textContent).toContain("Both sides must use the same version");
     expect(alert.textContent).not.toContain("method not found");
     expect(
       within(alert)

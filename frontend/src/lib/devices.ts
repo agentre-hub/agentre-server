@@ -35,7 +35,7 @@ export interface DeviceItem {
   is_this_device: boolean;
   /**
    * 上一次镜像握手是不是被那台机器判定协议版本不合而拒绝（server 按 (账号, 机器)
-   * 记的共享状态）。设备卡据此出「版本太旧」的强提示，而不是一句泛泛的连不上。
+   * 记的共享状态）。设备卡据此出「版本不一致」的强提示，而不是一句泛泛的连不上。
    */
   protocol_mismatch: boolean;
   /**

@@ -25,9 +25,8 @@ type Provider struct {
 	DefaultModelKey string  `json:"default_model_key"`
 	Enabled         bool    `json:"enabled"`
 	Models          []Model `json:"models"`
-	// Reach 是「谁能连到」：mode any（任何设备）/ devices（只有 devices 里的设备指纹）；
-	// 缺席 = 任何设备。
-	Reach *syncwire.LLMProviderReach `json:"reach,omitempty"`
+	// Reach 是「谁能连到」：mode any（任何设备）/ devices（只有 devices 里的设备指纹）。
+	Reach syncwire.LLMProviderReach `json:"reach"`
 }
 type providerFields struct {
 	Name            *string  `json:"name" binding:"omitempty,max=255"`
@@ -113,7 +112,7 @@ type EngineProfile struct {
 	// 才编辑得动。api_key 与 cli_path 没有跟着松，见 guard_test.go。
 	EnvJSON         string `json:"env_json"`
 	ReasoningEffort string `json:"reasoning_effort"`
-	// Config 是单类型独占设置对象，键表归 syncwire.AgentBackendConfig。
+	// Config 是单类型独占设置对象，键表归 syncwire.EngineProfileConfig。
 	Config         json.RawMessage `json:"config"`
 	AccountDefault bool            `json:"account_default"`
 	// AgentCount 是直接引用它的成员数（跟随部门 / 账号默认的不算）；只有列表填它，单读为 0。

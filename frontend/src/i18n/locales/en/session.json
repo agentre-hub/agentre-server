@@ -35,10 +35,9 @@
     },
     "protocolMismatch": {
       "title": "This machine and this console are on different versions",
-      "body": "It refused the connection, and one of the two has to be updated before it will work.",
-      "bodyMachineStale": "That machine only accepts up to {{machine}}, and this console is already on {{page}}. Upgrade agentred there to connect.",
-      "bodyPageStale": "That machine needs {{machine}}, and this console is still on {{page}}. It will connect once the console is updated.",
-      "bodyDetailed": "It refused the connection, and one of the two has to be updated before it will work. It said: {{detail}}"
+      "body": "It refused the connection. Both sides must use the same version.",
+      "bodyVersions": "This console uses {{page}}; agentred on that machine uses {{machine}}. Both sides must use the same version.",
+      "bodyDetailed": "It refused the connection. Both sides must use the same version. It said: {{detail}}"
     },
     "deviceRevoked": {
       "title": "This device was removed from the account",

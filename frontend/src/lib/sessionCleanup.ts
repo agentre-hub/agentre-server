@@ -79,8 +79,6 @@ export async function previewCleanup(
 
 /** 服务端失败原因码 → 文案键（写成字面量，才查得到「这个键有读者」）。 */
 const REASON_KEYS: Record<string, string> = {
-  machine_protocol_violation:
-    "settings.privacy.cleanup.reason.machine_protocol_violation",
   delete_failed: "settings.privacy.cleanup.reason.delete_failed",
 };
 

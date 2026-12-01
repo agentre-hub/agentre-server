@@ -227,10 +227,8 @@ func (st *state) agentDoc(r *sync_entity.SyncObject) *agentrewire.CtlAgent {
 // 配置 › 所在部门的成员默认引擎 › 上级部门 › 账号默认（与桌面端 department_svc 的生效规则、
 // 控制台派发计划同一条链）。引用指向已删的配置时跟随上一级；哪一级都没有时为 0。
 func (st *state) agentEngine(p syncwire.AgentPayload) (int64, bool) {
-	if p.Engine != nil {
-		if row := st.liveProfile(p.Engine.EngineProfileSyncID); row != nil {
-			return row.ID, false
-		}
+	if row := st.liveProfile(p.Engine.EngineProfileSyncID); row != nil {
+		return row.ID, false
 	}
 	seen := map[string]bool{}
 	for dept := p.DepartmentSyncID; dept != "" && !seen[dept]; {
@@ -243,10 +241,8 @@ func (st *state) agentEngine(p syncwire.AgentPayload) (int64, bool) {
 		if json.Unmarshal([]byte(row.Payload), &dp) != nil {
 			break
 		}
-		if dp.DefaultEngineProfileSyncID != nil {
-			if profile := st.liveProfile(*dp.DefaultEngineProfileSyncID); profile != nil {
-				return profile.ID, true
-			}
+		if profile := st.liveProfile(dp.DefaultEngineProfileSyncID); profile != nil {
+			return profile.ID, true
 		}
 		dept = dp.ParentSyncID
 	}

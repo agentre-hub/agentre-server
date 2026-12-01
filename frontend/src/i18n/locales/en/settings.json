@@ -70,7 +70,6 @@
       "deleted": "Deleted {{count}} conversations",
       "pending": "{{count}} on {{name}} will be deleted next time it comes online",
       "reason": {
-        "machine_protocol_violation": "The machine does not support deletion; the account copy was removed",
         "delete_failed": "This one could not be deleted; you can retry",
         "unknown": "This one could not be deleted; try again later"
       }

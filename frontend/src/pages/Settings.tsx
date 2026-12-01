@@ -1,7 +1,7 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
 import {
-  AgentBackendsPanel,
+  EngineProfilesPanel,
   LlmProvidersPanel,
   Alert,
   AlertDescription,
@@ -341,7 +341,7 @@ export default function Settings() {
               ? up({ section: "providers" })
               : go({ section: "providers", id: String(next) })
           }
-          onOpenAgentBackends={() => go({ section: "backends" })}
+          onOpenEngineProfiles={() => go({ section: "backends" })}
           renderHeader={phoneActions}
         />
       );
@@ -353,7 +353,7 @@ export default function Settings() {
             ? Number(rawId)
             : null;
       body = (
-        <AgentBackendsPanel
+        <EngineProfilesPanel
           ports={ports}
           refreshSignal={refreshSignal}
           onOpenDevice={openDevice}
@@ -475,11 +475,11 @@ export default function Settings() {
             <LlmProvidersPanel
               ports={ports}
               refreshSignal={refreshSignal}
-              onOpenAgentBackends={() => setSection("backends")}
+              onOpenEngineProfiles={() => setSection("backends")}
               renderHeader={renderHeader}
             />
           ) : (
-            <AgentBackendsPanel
+            <EngineProfilesPanel
               ports={ports}
               refreshSignal={refreshSignal}
               onOpenDevice={openDevice}

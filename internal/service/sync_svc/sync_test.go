@@ -283,7 +283,7 @@ func projectItem(syncID string, base int64) PushItem {
 		SyncID:      syncID,
 		BaseVersion: base,
 		UpdatedAt:   testNow,
-		Payload:     []byte(`{"name":"alpha"}`),
+		Payload:     []byte(`{"name":"alpha","default_device_fingerprint":""}`),
 	}
 }
 
@@ -435,7 +435,7 @@ func TestPush_GivenTombstonedRow_ThenRepeatedDeleteIsAccepted(t *testing.T) {
 		captureSave(m, &saved)
 
 		item := projectItem("sync-p1", 9)
-		item.DeletedAt = testNow
+		item.DeletedAt, item.Payload = testNow, nil
 		out, err := svc.Push(ctx, PushInput{UserID: testUserID, DeviceID: testDeviceID, Items: []PushItem{item}})
 
 		assert.NoError(t, err)
@@ -471,7 +471,7 @@ func TestPush_GivenTombstoneInstantOutsideRetentionWindow_ThenClampedToServerClo
 				captureCreateBatch(m, &saved)
 
 				item := projectItem("sync-p1", 0)
-				item.DeletedAt = tc.deletedAt
+				item.DeletedAt, item.Payload = tc.deletedAt, nil
 				out, err := svc.Push(ctx, PushInput{UserID: testUserID, DeviceID: testDeviceID, Items: []PushItem{item}})
 
 				assert.NoError(t, err)
@@ -727,14 +727,15 @@ func TestPush_GivenBothArrivalOrders_ThenLastArrivalWins(t *testing.T) {
 			return saved[1]
 		}
 
+		const projectA, projectB = `{"name":"A","default_device_fingerprint":""}`, `{"name":"B","default_device_fingerprint":""}`
 		convey.Convey("A 先到、B 后到 → B 胜", func() {
-			final := run(t, `{"name":"A"}`, `{"name":"B"}`)
-			assert.Equal(t, `{"name":"B"}`, final.Payload)
+			final := run(t, projectA, projectB)
+			assert.Equal(t, projectB, final.Payload)
 			assert.Equal(t, int64(2), final.Version)
 		})
 		convey.Convey("B 先到、A 后到 → A 胜", func() {
-			final := run(t, `{"name":"B"}`, `{"name":"A"}`)
-			assert.Equal(t, `{"name":"A"}`, final.Payload)
+			final := run(t, projectB, projectA)
+			assert.Equal(t, projectA, final.Payload)
 			assert.Equal(t, int64(2), final.Version)
 		})
 	})
@@ -749,7 +750,7 @@ func TestPush_GivenPayloadWithLocalAutoIncrementID_ThenRejected(t *testing.T) {
 		// 这一条不该落库：object / state 的写方法没有 EXPECT。
 
 		item := projectItem("sync-p1", 0)
-		item.Payload = []byte(`{"name":"alpha","agent_backend_id":12}`)
+		item.Payload = []byte(`{"name":"alpha","default_device_fingerprint":"","agent_backend_id":12}`)
 		out, err := svc.Push(ctx, PushInput{UserID: testUserID, DeviceID: testDeviceID, Items: []PushItem{item}})
 
 		assert.NoError(t, err)
@@ -767,7 +768,7 @@ func TestPush_GivenPayloadWithCredential_ThenRejected(t *testing.T) {
 			onlineDevice(m)
 			expectTx(m)
 			item := projectItem("sync-b1", 0)
-			item.Payload = []byte(`{"name":"b","api_key":"sk-xxx"}`)
+			item.Payload = []byte(`{"name":"b","default_device_fingerprint":"","api_key":"sk-xxx"}`)
 			out, err := svc.Push(ctx, PushInput{UserID: testUserID, DeviceID: testDeviceID, Items: []PushItem{item}})
 			assert.NoError(t, err)
 			assert.Equal(t, PushRejectReasonPayload, out.Results[0].Reason)
@@ -777,7 +778,7 @@ func TestPush_GivenPayloadWithCredential_ThenRejected(t *testing.T) {
 			onlineDevice(m)
 			expectTx(m)
 			item := projectItem("sync-b1", 0)
-			item.Payload = []byte(`{"provider":{"provider_key":"openai","api_key":"sk-xxx"}}`)
+			item.Payload = []byte(`{"default_device_fingerprint":"","provider":{"provider_key":"openai","api_key":"sk-xxx"}}`)
 			out, err := svc.Push(ctx, PushInput{UserID: testUserID, DeviceID: testDeviceID, Items: []PushItem{item}})
 			assert.NoError(t, err)
 			assert.Equal(t, PushRejectReasonPayload, out.Results[0].Reason)
@@ -1870,12 +1871,16 @@ func locationItem(kind, syncID string, base int64) PushItem {
 // 同一批里同一个同步标识出现两次：第二条面对的是第一条刚落下的那一版，基版本对不上
 // 就是冲突——与分两次 Push 推上来完全同形。库里最后是第二条的内容与版本，一行。
 func TestPush_GivenSameSyncIDTwiceInOneBatch_ThenSecondIsConflictAgainstTheFirst(t *testing.T) {
+	const (
+		firstProject  = `{"name":"first","default_device_fingerprint":""}`
+		secondProject = `{"name":"second","default_device_fingerprint":""}`
+	)
 	convey.Convey("同批同 sync_id", t, func() {
 		convey.Convey("server 从未见过这个同步标识", func() {
 			ctx, txLog, m, svc, store := setupPushStoreTest(t)
 			m.state.EXPECT().NextVersion(gomock.Any(), testUserID, int64(2)).Return(int64(5), nil)
 			first, second := projectItem("sync-dup", 0), projectItem("sync-dup", 0)
-			first.Payload, second.Payload = []byte(`{"name":"first"}`), []byte(`{"name":"second"}`)
+			first.Payload, second.Payload = []byte(firstProject), []byte(secondProject)
 
 			out, err := svc.Push(ctx, PushInput{UserID: testUserID, DeviceID: testDeviceID,
 				Items: []PushItem{first, second}})
@@ -1885,11 +1890,11 @@ func TestPush_GivenSameSyncIDTwiceInOneBatch_ThenSecondIsConflictAgainstTheFirst
 				{SyncID: "sync-dup", Kind: sync_entity.KindProject, Status: PushStatusAccepted, Version: 4},
 				{SyncID: "sync-dup", Kind: sync_entity.KindProject, Status: PushStatusConflict, Version: 5,
 					OverwrittenVersion: 4, OverwrittenOriginFingerprint: pushingFingerprint,
-					OverwrittenPayload: `{"name":"first"}`},
+					OverwrittenPayload: firstProject},
 			}, out.Results)
 			assert.Equal(t, []sync_entity.SyncObject{{
 				ID: 101, UserID: testUserID, Kind: sync_entity.KindProject, SyncID: "sync-dup",
-				Payload: `{"name":"second"}`, Version: 5, SyncUpdatedAt: testNow,
+				Payload: secondProject, Version: 5, SyncUpdatedAt: testNow,
 				OriginFingerprint: pushingFingerprint, Createtime: testNow, Updatetime: testNow,
 			}}, store.snapshot())
 			assert.Equal(t, []string{hubtest.TxBegin, hubtest.TxCommit}, txLog.Events())
@@ -1902,7 +1907,7 @@ func TestPush_GivenSameSyncIDTwiceInOneBatch_ThenSecondIsConflictAgainstTheFirst
 			})
 			m.state.EXPECT().NextVersion(gomock.Any(), testUserID, int64(2)).Return(int64(5), nil)
 			first, second := projectItem("sync-dup", 3), projectItem("sync-dup", 3)
-			first.Payload, second.Payload = []byte(`{"name":"first"}`), []byte(`{"name":"second"}`)
+			first.Payload, second.Payload = []byte(firstProject), []byte(secondProject)
 
 			out, err := svc.Push(ctx, PushInput{UserID: testUserID, DeviceID: testDeviceID,
 				Items: []PushItem{first, second}})
@@ -1913,10 +1918,10 @@ func TestPush_GivenSameSyncIDTwiceInOneBatch_ThenSecondIsConflictAgainstTheFirst
 			assert.Equal(t, PushStatusConflict, out.Results[1].Status)
 			assert.Equal(t, int64(5), out.Results[1].Version)
 			assert.Equal(t, int64(4), out.Results[1].OverwrittenVersion)
-			assert.Equal(t, `{"name":"first"}`, out.Results[1].OverwrittenPayload)
+			assert.Equal(t, firstProject, out.Results[1].OverwrittenPayload)
 			assert.Equal(t, []sync_entity.SyncObject{{
 				ID: 11, UserID: testUserID, Kind: sync_entity.KindProject, SyncID: "sync-dup",
-				Payload: `{"name":"second"}`, Version: 5, SyncUpdatedAt: testNow,
+				Payload: secondProject, Version: 5, SyncUpdatedAt: testNow,
 				OriginFingerprint: pushingFingerprint, Createtime: 111, Updatetime: testNow,
 			}}, store.snapshot())
 		})

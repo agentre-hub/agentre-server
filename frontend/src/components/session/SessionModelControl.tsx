@@ -1,5 +1,5 @@
 import {
-  AgentBackendLogo,
+  BackendLogo,
   LlmModelLogo,
   ModelTargetPicker,
   ProviderPillResolution,
@@ -136,10 +136,7 @@ export default function SessionModelControl({
                 className="size-3.5"
               />
             ) : (
-              <AgentBackendLogo
-                backendType={backendType}
-                className="size-3.5"
-              />
+              <BackendLogo backendType={backendType} className="size-3.5" />
             )
           ) : undefined
         }

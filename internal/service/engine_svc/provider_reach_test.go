@@ -17,7 +17,7 @@ import (
 
 // ── 供应商「谁能连到」（规格 2026-11-25 决策 14、凭据 › agentred：按需租用）──────────────
 //
-// 控制台读写同一份 llm_provider 载荷里的 reach：缺席 = 任何设备。收窄时已经发出的租约随之
+// 控制台读写同一份 llm_provider 载荷里的 reach。收窄时已经发出的租约随之
 // 作废（判据 ProviderLeaseRevocation，与桌面端同步上行同一份）；列表里只能是本账号存活的
 // 桌面端或 agentred——cli、web、已移除或别人的设备一律 400，不落库。
 
@@ -25,7 +25,7 @@ func reachPtr(mode string, devices ...string) *syncwire.LLMProviderReach {
 	return &syncwire.LLMProviderReach{Mode: mode, Devices: devices}
 }
 
-func storedReach(t *testing.T, payload string) *syncwire.LLMProviderReach {
+func storedReach(t *testing.T, payload string) syncwire.LLMProviderReach {
 	t.Helper()
 	var p syncwire.LLMProviderPayload
 	require.NoError(t, json.Unmarshal([]byte(payload), &p))
@@ -62,8 +62,8 @@ func TestUpdateProvider_GivenReachNarrowedFromAnyToDevices_ThenStoresItAndRevoke
 	})
 
 	require.NoError(t, err)
-	assert.Equal(t, reachPtr("devices", "fp-mac"), storedReach(t, openedPayload(t, *saved)))
-	assert.Equal(t, reachPtr("devices", "fp-mac"), view.Reach)
+	assert.Equal(t, *reachPtr("devices", "fp-mac"), storedReach(t, openedPayload(t, *saved)))
+	assert.Equal(t, *reachPtr("devices", "fp-mac"), view.Reach)
 	assert.Equal(t, []recordedFrame{revokedProvider("anthropic-main", "[BEGIN COMMIT]")}, rec.revocations())
 }
 
@@ -91,7 +91,7 @@ func TestUpdateProvider_GivenReachWidenedToAny_ThenStoresAnyWithoutDevicesAndRev
 	})
 
 	require.NoError(t, err)
-	assert.Equal(t, reachPtr("any"), storedReach(t, openedPayload(t, *saved)))
+	assert.Equal(t, *reachPtr("any"), storedReach(t, openedPayload(t, *saved)))
 	assert.Empty(t, rec.revocations())
 }
 
@@ -102,8 +102,8 @@ func TestUpdateProvider_GivenReachOmitted_ThenKeepsTheStoredReach(t *testing.T) 
 	view, err := New().UpdateProvider(ctx, ProviderWriteInput{UserID: 7, ProviderKey: "anthropic-main", Name: stringPtr("A2")})
 
 	require.NoError(t, err)
-	assert.Equal(t, reachPtr("devices", "fp-mac"), storedReach(t, openedPayload(t, *saved)))
-	assert.Equal(t, reachPtr("devices", "fp-mac"), view.Reach)
+	assert.Equal(t, *reachPtr("devices", "fp-mac"), storedReach(t, openedPayload(t, *saved)))
+	assert.Equal(t, *reachPtr("devices", "fp-mac"), view.Reach)
 }
 
 func TestUpdateProvider_GivenAnInvalidReach_ThenRejectsWithoutWriting(t *testing.T) {
@@ -128,7 +128,25 @@ func TestUpdateProvider_GivenAnInvalidReach_ThenRejectsWithoutWriting(t *testing
 	}
 }
 
-func TestListProviders_ThenCarriesReachAndAbsentMeansNoReach(t *testing.T) {
+// 没填「谁能连到」的新供应商是任何设备，存的是明确的 any：空模式是坏数据，没有一台设备连得到。
+func TestCreateProvider_GivenNoReach_ThenStoresAnyDevice(t *testing.T) {
+	objects, states := providerMocks(t)
+	saved := new(*sync_entity.SyncObject)
+	captureProviderSave(objects, states, saved)
+	ctx, _ := hubtest.TxDatabase(t)
+
+	view, err := New().CreateProvider(ctx, ProviderWriteInput{
+		UserID: 7, Name: stringPtr("A"), Type: stringPtr("anthropic"), APIKey: stringPtr("sk-secret"),
+	})
+
+	require.NoError(t, err)
+	plain := openedPayload(t, *saved)
+	require.NoError(t, syncwire.RequirePayloadFields(sync_entity.KindLLMProvider, []byte(plain)))
+	assert.Equal(t, *reachPtr("any"), storedReach(t, plain))
+	assert.Equal(t, *reachPtr("any"), view.Reach)
+}
+
+func TestListProviders_ThenCarriesTheStoredReach(t *testing.T) {
 	objects, _ := providerMocks(t)
 	objects.EXPECT().ListByKinds(gomock.Any(), int64(7), []string{sync_entity.KindLLMProvider}).Return([]*sync_entity.SyncObject{
 		{ID: 1, UserID: 7, Kind: sync_entity.KindLLMProvider, SyncID: "p-any", Payload: sealedFor(t, 7, "p-any", storedProviderPlain)},
@@ -140,6 +158,6 @@ func TestListProviders_ThenCarriesReachAndAbsentMeansNoReach(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Len(t, got, 2)
-	assert.Nil(t, got[0].Reach)
-	assert.Equal(t, reachPtr("devices", "fp-box"), got[1].Reach)
+	assert.Equal(t, *reachPtr("any"), got[0].Reach)
+	assert.Equal(t, *reachPtr("devices", "fp-box"), got[1].Reach)
 }

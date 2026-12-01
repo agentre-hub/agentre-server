@@ -351,15 +351,14 @@ export class RelayClient {
    * 请求体里**不再给对端身份**（决策 8：`AuthAccountRequest.device_fingerprint`
    * 已删）——身份必须来自被验证的凭据，而不是请求体里的一句自报。
    *
-   * protocolVersion 是握手的一部分而不是可选装饰:对端按 [min_supported, protocol]
-   * 两个窗口的交集判定,空版本被判成「对端太旧」(proto3 下缺字段与显式空串同为零值)。
+   * protocolVersion 是握手的一部分而不是可选装饰:对端要求两端版本
+   * 逐字相等,空版本同样被拒。
    * 版本取自 wire 包导出的常量,与本次编译进来的 schema 同源。
    */
   private async authenticate(): Promise<unknown> {
     return this.request(rpcMethods.authAccount, {
       credential: await this.opts.credential(),
       protocolVersion: PROTOCOL_VERSION,
-      minSupportedProtocolVersion: PROTOCOL_VERSION,
     });
   }
 

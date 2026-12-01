@@ -46,7 +46,11 @@ func (s *stubEngineSvc) ListProviders(context.Context, int64) ([]engine_svc.Prov
 }
 func (s *stubEngineSvc) CreateProvider(_ context.Context, in engine_svc.ProviderWriteInput) (*engine_svc.ProviderView, error) {
 	s.providerIn = in
-	return &engine_svc.ProviderView{ProviderKey: "anthropic-main", Name: "Anthropic", MaskedTail: "cret", Models: []engine_svc.Model{}, Reach: in.Reach}, nil
+	view := &engine_svc.ProviderView{ProviderKey: "anthropic-main", Name: "Anthropic", MaskedTail: "cret", Models: []engine_svc.Model{}}
+	if in.Reach != nil {
+		view.Reach = *in.Reach
+	}
+	return view, nil
 }
 func (s *stubEngineSvc) UpdateProvider(context.Context, engine_svc.ProviderWriteInput) (*engine_svc.ProviderView, error) {
 	return nil, nil
@@ -67,10 +71,10 @@ func (s *stubEngineSvc) Snapshot(_ context.Context, _ int64, fingerprint string)
 	}
 	return &syncwire.EngineSnapshot{
 		Providers: []syncwire.SnapshotProvider{{ProviderKey: "anthropic-main", Name: "Anthropic", Models: []syncwire.LLMProviderModel{},
-			Reach: &syncwire.LLMProviderReach{Mode: "devices", Devices: []string{"fp-1"}}}},
+			Reach: syncwire.LLMProviderReach{Mode: "devices", Devices: []string{"fp-1"}}}},
 		EngineProfiles: []syncwire.SnapshotEngineProfile{{SyncID: "ep-acp", EngineProfilePayload: syncwire.EngineProfilePayload{
 			Type: "acp", Name: "ACP", ProviderKey: "anthropic-main", ModelKey: "m-sonnet", ReasoningEffort: "low", EnvJSON: `{"FOO":"bar"}`,
-			Config: syncwire.AgentBackendConfig{ACPCommand: "/opt/acp/agent", ACPArgs: []string{"serve", "--stdio"}}, AccountDefault: true,
+			Config: syncwire.EngineProfileConfig{ACPCommand: "/opt/acp/agent", ACPArgs: []string{"serve", "--stdio"}}, AccountDefault: true,
 		}}},
 		CLIPaths: []syncwire.SnapshotCLIPath{{Runtime: "claudecode", CLIPath: "/usr/local/bin/claude"}},
 	}, nil
@@ -144,7 +148,7 @@ func TestBrowserProviderCreate_PassesReachThroughBothWays(t *testing.T) {
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&envelope))
 	want := &syncwire.LLMProviderReach{Mode: "devices", Devices: []string{"fp-1"}}
 	assert.Equal(t, want, stub.providerIn.Reach)
-	assert.Equal(t, want, envelope.Data.Reach)
+	assert.Equal(t, *want, envelope.Data.Reach)
 }
 
 // 创建时要求启用：HTTP 端点原样把它拒成 400 + 专属业务码与说明，一行都不写。
@@ -199,7 +203,7 @@ func TestDeviceSnapshot_IsTheSharedContractWithoutAnyKeyForEveryDeviceKind(t *te
 			var snap syncwire.EngineSnapshot
 			require.NoError(t, json.Unmarshal(envelope.Data, &snap))
 			require.Len(t, snap.Providers, 1)
-			assert.Equal(t, &syncwire.LLMProviderReach{Mode: "devices", Devices: []string{"fp-1"}}, snap.Providers[0].Reach)
+			assert.Equal(t, syncwire.LLMProviderReach{Mode: "devices", Devices: []string{"fp-1"}}, snap.Providers[0].Reach)
 			require.Len(t, snap.EngineProfiles, 1)
 			assert.Equal(t, "ep-acp", snap.EngineProfiles[0].SyncID)
 			assert.Equal(t, "/opt/acp/agent", snap.EngineProfiles[0].Config.ACPCommand)

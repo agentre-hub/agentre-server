@@ -119,6 +119,7 @@ func TestCreateProvider_GivenModelsFromBrowser_ThenCarriesTheLimitsIntoTheContra
 			{ModelKey: "sonnet", ModelID: "claude-sonnet-4", Name: "Sonnet", Enabled: true, ContextWindow: 200000, MaxOutput: 8192},
 			{ModelKey: "haiku", ModelID: "claude-haiku-4", Name: "Haiku"},
 		},
+		Reach: syncwire.LLMProviderReach{Mode: syncwire.ReachAny},
 	}), opened(t, saved))
 }
 

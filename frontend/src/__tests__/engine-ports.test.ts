@@ -1,3 +1,4 @@
+import type { EngineSettingsPorts } from "@agentre-hub/agentre-ui";
 import {
   ErrCodeProviderLeaseUnavailable,
   rpcMethods,
@@ -260,7 +261,7 @@ describe("browser engine settings ports · engine profiles", () => {
       }),
     });
 
-    const [first, second] = await ports().listBackends();
+    const [first, second] = await ports().listEngineProfiles();
 
     expect(first).toMatchObject({
       syncId: "eng-1",
@@ -305,7 +306,7 @@ describe("browser engine settings ports · engine profiles", () => {
     });
     const adapter = ports();
 
-    const created = await adapter.createBackend({
+    const created = await adapter.createEngineProfile({
       type: "codex",
       name: "Codex",
       llmProviderKey: "openai-main",
@@ -327,10 +328,10 @@ describe("browser engine settings ports · engine profiles", () => {
     });
 
     await expect(
-      adapter.createBackend({ type: "builtin", name: "Built-in" }),
+      adapter.createEngineProfile({ type: "builtin", name: "Built-in" }),
     ).rejects.toThrow("Built-in backends cannot be created here.");
     await expect(
-      adapter.createBackend({ type: "hermes", name: "Hermes" }),
+      adapter.createEngineProfile({ type: "hermes", name: "Hermes" }),
     ).rejects.toThrow("This backend type is unavailable here.");
     expect(
       calls.filter((c) => c.init?.method === "POST").map((c) => c.path),
@@ -347,9 +348,9 @@ describe("browser engine settings ports · engine profiles", () => {
         profileDTO({ sync_id: "eng-1", name: "New" }),
     });
     const adapter = ports();
-    const [listed] = await adapter.listBackends();
+    const [listed] = await adapter.listEngineProfiles();
 
-    await adapter.updateBackend(listed.id, {
+    await adapter.updateEngineProfile(listed.id, {
       type: "claudecode",
       name: "New",
       changedFields: ["name"],
@@ -359,7 +360,7 @@ describe("browser engine settings ports · engine profiles", () => {
     });
 
     calls.length = 0;
-    await adapter.updateBackend(listed.id, {
+    await adapter.updateEngineProfile(listed.id, {
       type: "claudecode",
       name: "New",
       defaultPermissionMode: "",
@@ -383,9 +384,9 @@ describe("browser engine settings ports · engine profiles", () => {
       }),
     });
     const adapter = ports();
-    const [listed] = await adapter.listBackends();
+    const [listed] = await adapter.listEngineProfiles();
 
-    await adapter.deleteBackend(listed.id);
+    await adapter.deleteEngineProfile(listed.id);
 
     expect(calls.at(-1)).toMatchObject({
       path: "/v1/engine/profiles/eng%2F1",
@@ -406,7 +407,7 @@ describe("browser engine settings ports · engine profiles", () => {
       "PUT /v1/engine/profiles/eng-1/account-default": () => ({}),
     });
     const adapter = ports();
-    const [listed] = await adapter.listBackends();
+    const [listed] = await adapter.listEngineProfiles();
 
     const refs = await adapter.engineProfiles.references(listed.id);
     expect(refs.agents.map((a) => a.name)).toEqual(["前端"]);
@@ -433,7 +434,7 @@ describe("browser engine settings ports · engine profiles", () => {
       [`GET ${AVAILABILITY_PATH}eng-1`]: () => availabilityResponse(),
     });
     const adapter = ports();
-    const [listed] = await adapter.listBackends();
+    const [listed] = await adapter.listEngineProfiles();
 
     const rows = await adapter.engineProfiles.deviceStatus(listed.id);
 
@@ -482,10 +483,14 @@ describe("browser engine settings ports · engine profiles", () => {
     });
     relay.request.mockResolvedValue({ ok: true, message: "ok" });
     const adapter = ports();
-    const [listed] = await adapter.listBackends();
+    const [listed] = await adapter.listEngineProfiles();
 
     await expect(
-      adapter.testBackend!({ id: listed.id, type: "claudecode", name: "x" }),
+      adapter.testEngineProfile!({
+        id: listed.id,
+        type: "claudecode",
+        name: "x",
+      }),
     ).resolves.toMatchObject({ ok: true });
     expect(relayTargets()).toEqual(["agentred-b"]);
     expect(relay.request).toHaveBeenCalledWith(rpcMethods.engineTest, {
@@ -501,7 +506,11 @@ describe("browser engine settings ports · engine profiles", () => {
       })),
     };
     await expect(
-      adapter.testBackend!({ id: listed.id, type: "claudecode", name: "x" }),
+      adapter.testEngineProfile!({
+        id: listed.id,
+        type: "claudecode",
+        name: "x",
+      }),
     ).rejects.toThrow("No device can run this engine profile right now.");
     expect(relay.request).not.toHaveBeenCalled();
   });
@@ -553,10 +562,10 @@ describe("browser engine settings ports · engine profiles", () => {
       ],
     });
     const adapter = ports();
-    const [listed] = await adapter.listBackends();
+    const [listed] = await adapter.listEngineProfiles();
 
     const catalog = await adapter.engineProfiles.listCLIModels!({
-      backendId: listed.id,
+      engineProfileId: listed.id,
       refresh: true,
     });
 
@@ -576,7 +585,7 @@ describe("browser engine settings ports · engine profiles", () => {
     availability = { devices: [] };
     await expect(
       adapter.engineProfiles.listCLIModels!({
-        backendId: listed.id,
+        engineProfileId: listed.id,
         refresh: true,
       }),
     ).rejects.toThrow("No device can run this engine profile right now.");
@@ -584,21 +593,20 @@ describe("browser engine settings ports · engine profiles", () => {
   });
 
   it("offers no device-local capabilities: a browser holds no credentials and has no PATH", () => {
-    const adapter = ports() as unknown as Record<string, unknown>;
+    const adapter = ports();
     expect(adapter.hasLocalDevice).toBeFalsy();
-    for (const name of [
-      "createOpenClawBackend",
-      "updateOpenClawBackend",
-      "testOpenClawBackend",
+    // 名字必须是端口上真有的：端口改了名而这里没跟上时，断言会一直成立却什么都没查。
+    const deviceLocal = [
+      "createOpenClawEngineProfile",
+      "updateOpenClawEngineProfile",
+      "testOpenClawEngineProfile",
       "listHermesAuthProviders",
-      "loginHermesBackend",
-      "logoutHermesBackend",
-      "backendCredentialStatus",
+      "loginHermes",
+      "logoutHermes",
+      "engineProfileCredentialStatus",
       "resolveBackendCLIPath",
-      "listAccountDevices",
-      "scanBackendResults",
-      "cliPath",
-    ]) {
+    ] as const satisfies readonly (keyof EngineSettingsPorts)[];
+    for (const name of deviceLocal) {
       expect(adapter[name], name).toBeUndefined();
     }
     expect(adapter.canEditEnvJSON).toBe(true);
@@ -606,7 +614,9 @@ describe("browser engine settings ports · engine profiles", () => {
 });
 
 describe("browser engine settings ports · provider reach", () => {
-  function providerDTO(reach?: { mode: string; devices?: string[] }) {
+  function providerDTO(
+    reach: { mode: string; devices?: string[] } = { mode: "any" },
+  ) {
     return {
       provider_key: "anthropic-main",
       name: "Anthropic",
@@ -616,12 +626,14 @@ describe("browser engine settings ports · provider reach", () => {
       default_model_key: "",
       enabled: true,
       models: [],
-      ...(reach ? { reach } : {}),
+      reach,
     };
   }
 
-  it("reads reach from the provider, absent meaning any device", async () => {
-    const stored: { reach?: { mode: string; devices?: string[] } } = {};
+  it("reads reach from the provider", async () => {
+    const stored: { reach: { mode: string; devices?: string[] } } = {
+      reach: { mode: "any" },
+    };
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/v1/engine/providers") {
         return { providers: [providerDTO(stored.reach)] };
@@ -642,6 +654,27 @@ describe("browser engine settings ports · provider reach", () => {
       devices: ["fp-box"],
     });
   });
+
+  // 空的或不认识的模式是坏数据，没有一台设备连得到（dispatch.Reachable）；界面也不能显示成
+  // 「任何设备」——那样用户以为在用，其实每台都被拒绝。
+  it.each(["", "everyone"])(
+    "shows an unknown mode (%j) as only these devices with none selected",
+    async (mode) => {
+      mockedApi.mockImplementation(async (path: string) => {
+        if (path === "/v1/engine/providers") {
+          return { providers: [providerDTO({ mode, devices: ["fp-box"] })] };
+        }
+        throw new Error(`unexpected api call: ${path}`);
+      });
+      const adapter = ports();
+      const [provider] = await adapter.listProviders();
+
+      expect(await adapter.providerReach!.get(provider.id)).toEqual({
+        mode: "devices",
+        devices: [],
+      });
+    },
+  );
 
   it("writes reach with a provider PATCH that carries nothing else and returns what the server stored", async () => {
     const calls: Array<{ path: string; init?: RequestInit }> = [];

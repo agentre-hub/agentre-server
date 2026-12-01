@@ -86,12 +86,12 @@ export default function SessionFilePreviewColumn({
   );
 
   /**
-   * Monaco 只在**这个标签真的要它渲染**时才装（图片与工具 diff 不经 Monaco）。
+   * Monaco 只在**这个标签真的要它渲染**时才装（图片不经 Monaco）。
    * 装载失败保持 null：内容容器留空，面板照常在，不把整栏炸掉。
    */
   const [monaco, setMonaco] = useState<MonacoNS | null>(null);
   const needsMonaco = previewNeedsMonaco(
-    activePath ? { path: activePath, sourceMode: "directory" } : null,
+    activePath ? { path: activePath } : null,
   );
   useEffect(() => {
     if (!needsMonaco) return;

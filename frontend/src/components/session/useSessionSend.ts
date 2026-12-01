@@ -1,4 +1,8 @@
-import { ErrCodeSessionRunning, rpcMethods } from "@agentre-hub/agentre-wire";
+import {
+  ErrCodeEngineProfileUnavailable,
+  ErrCodeSessionRunning,
+  rpcMethods,
+} from "@agentre-hub/agentre-wire";
 import type { SessionSummary } from "@agentre-hub/agentre-wire";
 import {
   useCallback,
@@ -801,7 +805,11 @@ export function useSessionSend({
             */
             err instanceof RelayError && err.code === ErrCodeSessionRunning
             ? { kind: "sessionRunning" }
-            : classifySendFailure(err);
+            : // 这台设备上没有这个会话的引擎配置（-32017）：开跑之前就拒了，什么都没发出去。
+              err instanceof RelayError &&
+                err.code === ErrCodeEngineProfileUnavailable
+              ? { kind: "engineProfileUnavailable" }
+              : classifySendFailure(err);
       const failed: FailedSend | undefined =
         failure.kind === "executionUnavailable"
           ? undefined

@@ -235,7 +235,7 @@ func goldenExchanges() []exchange {
 			method: http.MethodPost,
 			path:   "/v1/sync/push",
 			body: `{"items":[{"kind":"project","sync_id":"` + projectSyncID + `",` +
-				`"base_version":0,"updated_at":1700000000000,"payload":{"name":"Alpha"}}]}`,
+				`"base_version":0,"updated_at":1700000000000,"payload":{"name":"Alpha","default_device_fingerprint":""}}]}`,
 			arrange: func(m *syncMocks) {
 				firstSyncDevice(m)
 				m.object.EXPECT().FindMany(gomock.Any(), goldenUserID, []string{projectSyncID}).
@@ -254,13 +254,13 @@ func goldenExchanges() []exchange {
 			method: http.MethodPost,
 			path:   "/v1/sync/push",
 			body: `{"items":[{"kind":"project","sync_id":"` + projectSyncID + `",` +
-				`"base_version":8,"updated_at":1700000000000,"payload":{"name":"Alpha (本机改名)"}}]}`,
+				`"base_version":8,"updated_at":1700000000000,"payload":{"name":"Alpha (本机改名)","default_device_fingerprint":""}}]}`,
 			arrange: func(m *syncMocks) {
 				firstSyncDevice(m)
 				m.object.EXPECT().FindMany(gomock.Any(), goldenUserID, []string{projectSyncID}).
 					Return(map[string]*sync_entity.SyncObject{projectSyncID: {
 						ID: 31, UserID: goldenUserID, Kind: sync_entity.KindProject, SyncID: projectSyncID,
-						Payload: `{"name":"Alpha (另一端改名)"}`, Version: 11, OriginFingerprint: otherFingerprint,
+						Payload: `{"name":"Alpha (另一端改名)","default_device_fingerprint":""}`, Version: 11, OriginFingerprint: otherFingerprint,
 					}}, nil)
 				m.state.EXPECT().NextVersion(gomock.Any(), goldenUserID, int64(1)).Return(int64(12), nil)
 				m.object.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
@@ -288,7 +288,7 @@ func goldenExchanges() []exchange {
 			method: http.MethodPost,
 			path:   "/v1/sync/push",
 			body: `{"items":[{"kind":"agent","sync_id":"` + projectSyncID + `",` +
-				`"base_version":0,"updated_at":1700000000000,"payload":{"agent_backend_id":12}}]}`,
+				`"base_version":0,"updated_at":1700000000000,"payload":{"memory_enabled":true,"engine":{"exec_constraint":{"mode":"any"}},"agent_backend_id":12}}]}`,
 			arrange:    firstSyncDevice,
 			wantStatus: http.StatusOK,
 			wantCode:   0,
@@ -689,7 +689,7 @@ func goldenExchanges() []exchange {
 					{Kind: sync_entity.KindAgent, SyncID: "agent-1", Payload: `{"name":"Eva","engine":{"engine_profile_sync_id":"profile-1","exec_constraint":{"mode":"any"}}}`},
 					{Kind: syncwire.KindEngineProfile, SyncID: "profile-1", Payload: `{"type":"codex","name":"Codex","account_default":true}`},
 					{Kind: syncwire.KindEngineProfile, SyncID: "profile-2", Payload: `{"type":"claudecode","name":"Claude Code","provider_key":"anthropic-main"}`},
-					{Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main", Payload: sealedGoldenProvider("anthropic-main", `{"name":"Anthropic","api_key":"sk-engine-secret","reach":{"mode":"any"}}`)},
+					{Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main", Payload: sealedGoldenProvider("anthropic-main", `{"name":"Anthropic","api_key":"sk-engine-secret","enabled":true,"reach":{"mode":"any"}}`)},
 					{ID: 1, Kind: syncwire.KindDevicePref, SyncID: "pref-1", AgentredFingerprint: goldenFingerprint, Payload: `{"labels":["home"],"sort_order":0}`},
 					{ID: 2, Kind: syncwire.KindDevicePref, SyncID: "pref-2", AgentredFingerprint: agentFingerpr, Payload: `{"labels":[],"sort_order":1}`},
 					{Kind: sync_entity.KindProject, SyncID: projectSyncID, Payload: `{"name":"agentre"}`},

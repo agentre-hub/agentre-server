@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/cago-frame/cago/pkg/utils/httputils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -382,6 +383,49 @@ func TestCreateOrgObject_GivenWritableKinds_ThenServerAllocatesIDVersionAndRecor
 			for k, v := range tc.fields {
 				assert.EqualValues(t, v, payloadKey(t, saved.Payload, k))
 			}
+		})
+	}
+}
+
+// 新建的行必须带齐契约的必填字段，否则拉取的一端不会落库；没填的写成明确的默认值（不指定
+// 设备 / 引擎、任意设备、记忆默认开），请求里给了的以请求为准。
+func TestCreateOrgObject_ThenWritesEveryRequiredFieldWithAnExplicitDefault(t *testing.T) {
+	anyDevice := map[string]any{"exec_constraint": map[string]any{"mode": "any"}}
+	cases := []struct {
+		name, kind string
+		fields     map[string]any
+		want       map[string]any
+	}{
+		{"department", sync_entity.KindDepartment, map[string]any{"name": "工程"},
+			map[string]any{"name": "工程", "default_engine_profile_sync_id": ""}},
+		{"project", sync_entity.KindProject, map[string]any{"name": "Shop"},
+			map[string]any{"name": "Shop", "default_device_fingerprint": ""}},
+		{"agent", sync_entity.KindAgent, map[string]any{"name": "前端"},
+			map[string]any{"name": "前端", "memory_enabled": true, "engine": anyDevice}},
+		{"agent with skill grants only", sync_entity.KindAgent,
+			map[string]any{"name": "前端", "engine": map[string]any{"skill_grants_runtime": "codex"}},
+			map[string]any{"name": "前端", "memory_enabled": true, "engine": map[string]any{
+				"skill_grants_runtime": "codex", "exec_constraint": map[string]any{"mode": "any"}}}},
+		{"agent with a constraint", sync_entity.KindAgent,
+			map[string]any{"name": "前端", "engine": map[string]any{"exec_constraint": map[string]any{"mode": "labels", "labels": []string{"gpu"}}}},
+			map[string]any{"name": "前端", "memory_enabled": true, "engine": map[string]any{
+				"exec_constraint": map[string]any{"mode": "labels", "labels": []any{"gpu"}}}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, mObj, _, _, svc := setupWorkspaceTest(t)
+			registerSyncStateMock(t).EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(101), nil)
+			var saved *sync_entity.SyncObject
+			mObj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, o *sync_entity.SyncObject) error { saved = o; return nil })
+
+			_, err := svc.CreateOrgObject(ctx, OrgWriteInput{UserID: 7, Kind: tc.kind, Fields: tc.fields})
+
+			require.NoError(t, err)
+			require.NoError(t, syncwire.RequirePayloadFields(tc.kind, []byte(saved.Payload)))
+			var got map[string]any
+			require.NoError(t, json.Unmarshal([]byte(saved.Payload), &got))
+			assert.Equal(t, tc.want, got)
 		})
 	}
 }

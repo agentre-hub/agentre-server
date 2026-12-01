@@ -74,8 +74,8 @@ type OrgAgentItem struct {
 	// 写方向同样收得下（见 org.go 的 AgentFields）。
 	PromptJSON string `json:"prompt_json,omitempty"`
 	ToolsJSON  string `json:"tools_json,omitempty"`
-	// Engine 是成员自己的执行设置；载荷里没有（旧版本推上来的）时为 null。
-	Engine *OrgAgentEngineItem `json:"engine"`
+	// Engine 是成员自己的执行设置。
+	Engine OrgAgentEngineItem `json:"engine"`
 	// EffectiveEngine 是生效的引擎配置（成员 › 部门链 › 账号默认），EngineFollows 为真 =
 	// 跟随上一级。账号里一份配置都没有时 effective_engine 的字段都是空串。
 	EffectiveEngine DispatchEngineItem `json:"effective_engine"`

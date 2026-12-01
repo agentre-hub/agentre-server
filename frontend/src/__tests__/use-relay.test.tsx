@@ -148,7 +148,7 @@ describe("useRelayChannel 的连接状态", () => {
    */
   it("对端按协议版本拒了握手时把原话交出来,换目标时清掉", async () => {
     const detail =
-      'peer speaks wire protocol version "0.3.0", this build speaks "0.1.0"; both ends must run the same release';
+      'peer speaks wire protocol version "0.3.0", this build speaks "0.1.0"; both sides must use the same version';
     mockedEnsureRelayTicket.mockResolvedValue(TICKET);
     const { result, rerender } = renderHook(
       ({ target }: { target: string }) => useRelayChannel(target),

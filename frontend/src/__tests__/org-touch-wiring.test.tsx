@@ -34,7 +34,7 @@ const chart: OrgChartResponse = {
       sync_id: "agent-alice",
       name: "Alice",
       sort_order: 0,
-      engine: null,
+      engine: { exec_constraint: { mode: "any" } },
       effective_engine: { sync_id: "", name: "", runtime: "" },
       engine_follows: true,
     },

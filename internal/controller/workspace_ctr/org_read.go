@@ -44,11 +44,8 @@ func (w *Workspace) OrgChart(c *gin.Context, req *api.OrgChartRequest) (*api.Org
 	return resp, nil
 }
 
-func orgEngineItem(e *syncwire.AgentEnginePayload) *api.OrgAgentEngineItem {
-	if e == nil {
-		return nil
-	}
-	return &api.OrgAgentEngineItem{
+func orgEngineItem(e syncwire.AgentEnginePayload) api.OrgAgentEngineItem {
+	return api.OrgAgentEngineItem{
 		EngineProfileSyncID: e.EngineProfileSyncID,
 		ExecConstraint: api.ExecConstraintItem{
 			Mode: e.ExecConstraint.Mode, Labels: e.ExecConstraint.Labels, Devices: e.ExecConstraint.Devices,

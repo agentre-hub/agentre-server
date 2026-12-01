@@ -76,8 +76,7 @@ func WriteRow(ctx context.Context, userID int64, row *sync_entity.SyncObject) er
 // 的结构体写写路径，差点把 skills_json 抹掉。
 //
 // 例外只有成员的执行设置 engine：它是一个嵌套对象，浏览器每次只改其中一块（引擎卡、在哪跑、
-// 技能授权），所以按子键合进原对象，没提到的子键同样留下。新写出的 engine 补上「任意设备」
-// 约束，载荷形状因此始终合契约（syncwire.AgentEnginePayload.ExecConstraint 不可缺）。
+// 技能授权），所以按子键合进原对象，没提到的子键同样留下。
 func MergeFields(payload string, fields map[string]any) (string, error) {
 	m := map[string]any{}
 	if strings.TrimSpace(payload) != "" {
@@ -107,19 +106,23 @@ func mergeEngineFields(existing any, sub map[string]any) map[string]any {
 		maps.Copy(out, cur)
 	}
 	maps.Copy(out, sub)
-	if _, ok := out["exec_constraint"]; !ok {
-		out["exec_constraint"] = map[string]any{"mode": syncwire.ExecConstraintAny}
-	}
 	return out
 }
 
-// FieldsOrEmpty 保证新建的载荷是一个 JSON 对象：nil map marshal 出来是 null，
-// 而 sync_objects.payload 存的是对象（syncwire.GuardPayload 也只认对象）。
-func FieldsOrEmpty(fields map[string]any) map[string]any {
-	if fields == nil {
-		return map[string]any{}
-	}
-	return fields
+// newRowDefaults 是服务端新建的行里契约必填的那几个键（syncwire.RequirePayloadFields）的默认
+// 值：不指定设备 / 引擎、任意设备、记忆默认开（与桌面端新建成员一致）。键不在就是损坏的载荷，
+// 拉取的一端不会落库，所以请求没提到时也要写出明确的值。供应商的默认值在
+// engine_svc.newProviderDoc。
+var newRowDefaults = map[string]string{
+	syncwire.KindProject:    `{"default_device_fingerprint":""}`,
+	syncwire.KindDepartment: `{"default_engine_profile_sync_id":""}`,
+	syncwire.KindAgent:      `{"memory_enabled":true,"engine":{"exec_constraint":{"mode":"any"}}}`,
+	syncwire.KindIssue:      `{"device_fingerprint":""}`,
+}
+
+// NewPayload 拼出新建一行的载荷：必填键的默认值，加上这次请求涉及的键。
+func NewPayload(kind string, fields map[string]any) (string, error) {
+	return MergeFields(newRowDefaults[kind], fields)
 }
 
 // KeysOf 只把**键名**排序后交给日志。载荷正文一律不进日志（里面有系统

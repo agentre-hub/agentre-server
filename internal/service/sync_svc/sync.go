@@ -319,7 +319,12 @@ func rejectReason(ctx context.Context, item PushItem) string {
 	if item.DeletedAt == 0 && !hasNaturalKeyColumns(item.Kind, item.ScopeSyncID, item.AgentredFingerprint) {
 		return PushRejectReasonKind
 	}
-	if err := syncwire.GuardPayload(item.Kind, item.Payload); err != nil {
+	err := syncwire.GuardPayload(item.Kind, item.Payload)
+	// 守卫放行没有正文的条目（墓碑就不带）；不是墓碑的条目没有正文，就是必填字段全缺。
+	if err == nil && item.DeletedAt == 0 {
+		err = syncwire.RequirePayloadFields(item.Kind, item.Payload)
+	}
+	if err != nil {
 		// 载荷内容一律不进日志：里面有项目路径、prompt 与 EnvJSON。
 		logger.Ctx(ctx).Warn("sync payload rejected",
 			zap.String("kind", item.Kind), zap.String("syncId", item.SyncID), zap.Error(err))

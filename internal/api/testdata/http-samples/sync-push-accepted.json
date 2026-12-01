@@ -10,7 +10,8 @@
           "base_version": 0,
           "updated_at": 1700000000000,
           "payload": {
-            "name": "Alpha"
+            "name": "Alpha",
+            "default_device_fingerprint": ""
           }
         }
       ]

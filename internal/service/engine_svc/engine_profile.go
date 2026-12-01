@@ -37,7 +37,7 @@ type EngineProfileView struct {
 	ModelKey        string
 	EnvJSON         string
 	ReasoningEffort string
-	// Config 是存着的 config 对象原文（syncwire.AgentBackendConfig 的键表）；不是对象时读作 {}。
+	// Config 是存着的 config 对象原文（syncwire.EngineProfileConfig 的键表）；不是对象时读作 {}。
 	Config         json.RawMessage
 	AccountDefault bool
 	// AgentCount 是直接引用它的成员数（跟随部门或账号默认的不算）。只有列表填它。

@@ -210,7 +210,7 @@ func TestPush_GivenConflictOnEncryptedLLMProvider_ThenOverwrittenPayloadFollowsT
 			m.state.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).Return(int64(8), nil)
 			var saved []*sync_entity.SyncObject
 			captureSave(m, &saved)
-			item := providerPush(`{"name":"mine","type":"anthropic","api_key":"sk-mine"}`)
+			item := providerPush(`{"name":"mine","type":"anthropic","api_key":"sk-mine","reach":{"mode":"any"}}`)
 			item.BaseVersion = 3
 
 			out, err := svc.Push(ctx, PushInput{UserID: testUserID, DeviceID: testDeviceID, Items: []PushItem{item}})

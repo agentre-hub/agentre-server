@@ -146,9 +146,9 @@
   },
   "upgrade": {
     "badge": "可升级 {{version}}",
-    "blockedBadge": "版本太旧",
-    "blockedTitle": "版本太旧，连不上",
-    "blockedBody": "机器还在线，但升级之前看不到它的对话。",
+    "blockedBadge": "版本不一致",
+    "blockedTitle": "两端版本不一致",
+    "blockedBody": "机器还在线，但现在看不到它的对话。两端需要使用同一版本。",
     "availableTitle": "有新版本 {{version}}",
     "availableBody": "升级会重启 agentred：正在跑的对话会中断，已产生的内容保留。",
     "commandLabel": "到那台机器上执行",

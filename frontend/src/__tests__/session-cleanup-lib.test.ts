@@ -110,7 +110,6 @@ describe("executeCleanup", () => {
       deleted: 2,
       retained: 0,
       failed: [
-        { conversation_id: "c1", reason: "machine_protocol_violation" },
         { conversation_id: "c2", reason: "delete_failed" },
         { conversation_id: "c3", reason: "something_new" },
       ],
@@ -122,11 +121,9 @@ describe("executeCleanup", () => {
     expect(body(0)).toEqual({ conversation_ids: ["c1", "c2", "c3"] });
     expect(view.deleted).toBe(2);
     expect(view.pending).toEqual([{ label: "old", count: 3 }]);
-    expect(view.failed.map((f) => f.id)).toEqual(["c1", "c2", "c3"]);
+    expect(view.failed.map((f) => f.id)).toEqual(["c2", "c3"]);
     for (const f of view.failed) {
-      expect(f.reason).not.toMatch(
-        /machine_protocol_violation|delete_failed|something_new/,
-      );
+      expect(f.reason).not.toMatch(/delete_failed|something_new/);
       expect(f.reason).toMatch(/[一-鿿]/);
     }
   });

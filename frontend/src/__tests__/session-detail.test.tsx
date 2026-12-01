@@ -15,6 +15,7 @@ import {
   within,
 } from "@testing-library/react";
 import {
+  ErrCodeEngineProfileUnavailable,
   ErrCodeSessionRunning,
   rpcMethods,
   SessionLifecycleRunning,
@@ -875,8 +876,8 @@ describe("会话详情页", () => {
         agentSyncId: "ag-1",
         userText: "把按钮改成蓝色",
         sourceDevice: "fp-web",
-        // 运行时类型随引擎配置那一格过线(RuntimeRunRequest.engine_profile,协议
-        // 0.10.0 删掉了 backend);缺了它执行端直接拒收这一轮。
+        // 运行时类型随引擎配置那一格过线(RuntimeRunRequest.engine_profile);
+        // 缺了它执行端直接拒收这一轮。
         engineProfile: { type: "claudecode" },
       });
     });
@@ -2949,6 +2950,35 @@ describe("会话详情页:发送失败的三类诊断(缺口二)", () => {
     );
     expect(bubble.textContent).toContain("顺便把标题也改了");
     // 它不是执行目标不可用：写入没有被停用。
+    expect(composerDisabled()).toBe(false);
+  });
+
+  // Given agentred 对 runtime.run 回了「没有这个会话的引擎配置」专属码（-32017）
+  // When  用户发消息
+  // Then  不贴对端的英文原话：说清这台设备没有这份配置、请从桌面端继续，写入不停用。
+  it("Given run 回 -32017 When 发消息 Then 说没有引擎配置、请从桌面端继续的专属失败气泡", async () => {
+    const raw = "engine profile unavailable";
+    mount((m) => {
+      if (m === rpcMethods.runtimeRun)
+        throw new RelayError(ErrCodeEngineProfileUnavailable, raw, {
+          code: ErrCodeEngineProfileUnavailable,
+          message: raw,
+        });
+      throw new Error("unexpected: " + m);
+    });
+
+    await renderAndSend("顺便把标题也改了");
+
+    const bubble = await screen.findByTestId("send-failure");
+    expect(bubble.getAttribute("data-failure-kind")).toBe(
+      "engineProfileUnavailable",
+    );
+    expect(bubble.textContent).toContain(
+      "This device doesn't have this conversation's engine profile",
+    );
+    expect(bubble.textContent).toContain("Continue it from the desktop app");
+    expect(bubble.textContent).not.toContain(raw);
+    expect(bubble.textContent).toContain("顺便把标题也改了");
     expect(composerDisabled()).toBe(false);
   });
 
@@ -6953,7 +6983,7 @@ describe("会话详情：/compact", () => {
     await waitFor(() => expect(runParams()?.compact).toBe(true));
     // 压缩这一轮没有用户消息：把 `/compact` 也当正文送过去等于既压缩又多说一句。
     expect(runParams()?.userText).toBeFalsy();
-    // 运行时类型随引擎配置那一格过线（协议 0.10.0 删掉了 backend）。
+    // 运行时类型随引擎配置那一格过线。
     expect(runParams()?.engineProfile).toEqual({ type: "codex" });
     expect(runParams()?.backend).toBeUndefined();
   });

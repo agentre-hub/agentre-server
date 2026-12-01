@@ -36,7 +36,7 @@ function agent(partial: Partial<OrgAgentItem>): OrgAgentItem {
     sync_id: "agent-1",
     name: "Agent",
     sort_order: 0,
-    engine: null,
+    engine: { exec_constraint: { mode: "any" } },
     effective_engine: { sync_id: "", name: "", runtime: "" },
     engine_follows: true,
     ...partial,
@@ -167,15 +167,6 @@ describe("buildOrgModels：行尾写生效的引擎配置名", () => {
 
   it("Given no profile resolves at all, When built, Then no tail is fed", () => {
     const built = buildOrgModels({ departments: [], agents: [agent({})] });
-    expect(built.agents[0].engine).toBeNull();
-  });
-
-  it("Given a payload without effective_engine (older server), When built, Then no tail is fed instead of throwing", () => {
-    const withoutKey = { sync_id: "agent-1", name: "Agent", sort_order: 0 };
-    const built = buildOrgModels({
-      departments: [],
-      agents: [withoutKey as unknown as OrgAgentItem],
-    });
     expect(built.agents[0].engine).toBeNull();
   });
 });

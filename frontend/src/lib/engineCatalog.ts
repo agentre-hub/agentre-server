@@ -46,7 +46,7 @@ export interface EngineBackend {
   provider_key: string;
   model_key: string;
   /**
-   * 单类型独占设置对象（键表归 syncwire.AgentBackendConfig）。九个平铺字段已删
+   * 单类型独占设置对象（键表归 syncwire.EngineProfileConfig）。九个平铺字段已删
    * （S2）：默认权限模式等改从这里取，旧平铺格式的行服务端读作 {}。
    *
    * `defaultModel` 是 CLI 登录态下后端绑定的 CLI 模型（空 = 跟随 CLI 默认）——

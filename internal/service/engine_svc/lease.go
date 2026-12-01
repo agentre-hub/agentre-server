@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
+	"github.com/agentre-hub/agentre/pkg/syncwire/dispatch"
 	"github.com/cago-frame/cago/pkg/i18n"
 	"github.com/cago-frame/cago/pkg/logger"
 	"go.uber.org/zap"
@@ -69,7 +70,7 @@ func (s *leaseSvc) Issue(ctx context.Context, in LeaseInput) (*syncwire.LeaseRes
 	if err != nil {
 		return nil, err
 	}
-	if !reachableFrom(p.Reach, d.Fingerprint) {
+	if !dispatch.Reachable(p.Reach, d.Fingerprint) {
 		return nil, s.refuse(ctx, in, "device outside provider reach", i18n.NewForbiddenError(ctx, code.EngineLeaseProviderUnreachable))
 	}
 	if !p.Enabled && in.Purpose == syncwire.LeasePurposeTurn {
@@ -93,15 +94,6 @@ func (s *leaseSvc) refuse(ctx context.Context, in LeaseInput, reason string, err
 	return err
 }
 
-// reachableFrom 判这台设备（指纹）连不连得到供应商：没有「谁能连到」或不是「只有列出的
-// 设备」时任何设备都行，否则要在列表里。
-func reachableFrom(reach *syncwire.LLMProviderReach, fingerprint string) bool {
-	if reach == nil || reach.Mode != syncwire.ReachDevices {
-		return true
-	}
-	return slices.Contains(reach.Devices, fingerprint)
-}
-
 // ProviderLeaseRevocation 判一次供应商改写让哪些已发出的租约作废——控制台写路径与账号同步
 // 上行（sync_svc）共用这一份判据。after 为 nil 表示供应商被删除。
 //
@@ -110,7 +102,8 @@ func reachableFrom(reach *syncwire.LLMProviderReach, fingerprint string) bool {
 //   - 删除、改了 key 或端点（租约里带着这两样）→ 每一台；
 //   - 「谁能连到」由「任何设备」收窄成列表 → 每一台（被排除的是哪几台这里说不出——账号里的
 //     设备不在载荷上；多吊销的那几台下次申请时照常拿到）；
-//   - 列表里去掉了几台 → 就是那几台。
+//   - 列表里去掉了几台 → 就是那几台；
+//   - 改成空的或不认识的模式 → 每一台（没有一台设备连得到，见 dispatch.Reachable）。
 func ProviderLeaseRevocation(before, after *syncwire.LLMProviderPayload) (devices []string, revoke bool) {
 	if before == nil {
 		return nil, false
@@ -118,14 +111,14 @@ func ProviderLeaseRevocation(before, after *syncwire.LLMProviderPayload) (device
 	if after == nil || after.APIKey != before.APIKey || after.BaseURL != before.BaseURL {
 		return nil, true
 	}
-	if after.Reach == nil || after.Reach.Mode != syncwire.ReachDevices {
+	if after.Reach.Mode == syncwire.ReachAny {
 		return nil, false
 	}
-	if before.Reach == nil || before.Reach.Mode != syncwire.ReachDevices {
+	if after.Reach.Mode != syncwire.ReachDevices || before.Reach.Mode != syncwire.ReachDevices {
 		return nil, true
 	}
 	for _, fp := range before.Reach.Devices {
-		if !reachableFrom(after.Reach, fp) && !slices.Contains(devices, fp) {
+		if !dispatch.Reachable(after.Reach, fp) && !slices.Contains(devices, fp) {
 			devices = append(devices, fp)
 		}
 	}

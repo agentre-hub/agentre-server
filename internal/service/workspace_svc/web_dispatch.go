@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
-	"sort"
-	"strings"
 	"time"
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
@@ -68,10 +66,8 @@ func (a *dispatchAccount) live(kind, syncID string) *sync_entity.SyncObject {
 // 上级部门 › 账号默认（与桌面端 agent_svc.EffectiveEngine 同一条规则）。引用指向已删的
 // 配置时跟随上一级。都没有时 nil。
 func (a *dispatchAccount) effectiveEngine(agent syncwire.AgentPayload) *sync_entity.SyncObject {
-	if agent.Engine != nil {
-		if p := a.live(syncwire.KindEngineProfile, agent.Engine.EngineProfileSyncID); p != nil {
-			return p
-		}
+	if p := a.live(syncwire.KindEngineProfile, agent.Engine.EngineProfileSyncID); p != nil {
+		return p
 	}
 	seen := map[string]bool{}
 	for dept := agent.DepartmentSyncID; dept != "" && !seen[dept]; {
@@ -84,66 +80,41 @@ func (a *dispatchAccount) effectiveEngine(agent syncwire.AgentPayload) *sync_ent
 		if json.Unmarshal([]byte(row.Payload), &dp) != nil {
 			break
 		}
-		if dp.DefaultEngineProfileSyncID != nil {
-			if p := a.live(syncwire.KindEngineProfile, *dp.DefaultEngineProfileSyncID); p != nil {
-				return p
-			}
+		if p := a.live(syncwire.KindEngineProfile, dp.DefaultEngineProfileSyncID); p != nil {
+			return p
 		}
 		dept = dp.ParentSyncID
 	}
 	return sync_entity.AccountDefaultEngineProfile(a.byKind[syncwire.KindEngineProfile])
 }
 
-// devicePrefs 是账号设备顺序（按 sort_order，平局按行 id）与各设备的标签。
-func (a *dispatchAccount) devicePrefs() (order []string, labels map[string][]string) {
-	rows := slices.Clone(a.byKind[syncwire.KindDevicePref])
-	sortOrder := map[*sync_entity.SyncObject]int{}
+// devicePrefs 是各设备在账号设备顺序里的位次（排序归 dispatch.OrderDevices）与标签。
+func (a *dispatchAccount) devicePrefs() (order []dispatch.DevicePlace, labels map[string][]string) {
 	labels = map[string][]string{}
-	for _, row := range rows {
+	for _, row := range a.byKind[syncwire.KindDevicePref] {
 		var p syncwire.DevicePrefPayload
 		_ = json.Unmarshal([]byte(row.Payload), &p)
-		sortOrder[row] = p.SortOrder
+		order = append(order, dispatch.DevicePlace{Fingerprint: row.AgentredFingerprint, SortOrder: p.SortOrder})
 		labels[row.AgentredFingerprint] = p.Labels
-	}
-	sort.SliceStable(rows, func(i, j int) bool {
-		if sortOrder[rows[i]] != sortOrder[rows[j]] {
-			return sortOrder[rows[i]] < sortOrder[rows[j]]
-		}
-		return rows[i].ID < rows[j].ID
-	})
-	for _, row := range rows {
-		if row.AgentredFingerprint != "" {
-			order = append(order, row.AgentredFingerprint)
-		}
 	}
 	return order, labels
 }
 
-// engineInput 把引擎配置换成判定用的那一份；供应商的名字与「谁能连到」一并填上。
-func (a *dispatchAccount) engineInput(row *sync_entity.SyncObject) (dispatch.EngineProfile, map[string]dispatch.ProviderReach) {
+// engineInput 把引擎配置换成判定用的那一份，并查出它会用到的每一家供应商（主供应商与模型
+// 分级里的）；查不到或解不开的不放进去，共享规则就按找不到拒绝。
+func (a *dispatchAccount) engineInput(row *sync_entity.SyncObject) (dispatch.EngineProfile, map[string]dispatch.Provider) {
 	var pp syncwire.EngineProfilePayload
 	_ = json.Unmarshal([]byte(row.Payload), &pp)
-	engine := dispatch.EngineProfile{
-		SyncID: row.SyncID, Name: pp.Name, Runtime: pp.Type, ModelSource: dispatch.ModelNative,
+	engine := dispatch.EngineFrom(row.SyncID, pp)
+	providers := map[string]dispatch.Provider{}
+	for _, key := range engine.ProviderKeys {
+		row := a.live(sync_entity.KindLLMProvider, key)
+		var lp syncwire.LLMProviderPayload
+		if row != nil && json.Unmarshal([]byte(row.Payload), &lp) == nil {
+			providers[key] = dispatch.Provider{Found: true, Name: lp.Name, Enabled: lp.Enabled, Reach: lp.Reach}
+		}
 	}
-	key := strings.TrimSpace(pp.ProviderKey)
-	if key == "" {
-		return engine, nil
-	}
-	engine.ModelSource, engine.ProviderKey = dispatch.ModelProvider, key
-	prov := a.live(sync_entity.KindLLMProvider, key)
-	if prov == nil {
-		return engine, nil
-	}
-	var lp syncwire.LLMProviderPayload
-	if json.Unmarshal([]byte(prov.Payload), &lp) != nil {
-		return engine, nil
-	}
-	engine.ProviderName = lp.Name
-	if lp.Reach == nil || lp.Reach.Mode != syncwire.ReachDevices {
-		return engine, nil
-	}
-	return engine, map[string]dispatch.ProviderReach{key: {Devices: slices.Clone(lp.Reach.Devices)}}
+	return engine, providers
 }
 
 // dispatchResolver 缓存一次计划里会重复问到的事：设备在线态与各设备配了哪些项目的路径。
@@ -288,7 +259,7 @@ type dispatchContext struct {
 	rows     []*sync_entity.SyncObject
 	devices  []*device_entity.Device
 	facts    map[int64]*syncwire.DeviceFactsReport
-	order    []string
+	order    []dispatch.DevicePlace
 	labels   map[string][]string
 	resolver *dispatchResolver
 }
@@ -325,7 +296,7 @@ func (dc *dispatchContext) evaluate(
 	engine, providers := dc.account.engineInput(engineRow)
 	input := dispatch.Input{
 		Engine: engine, Providers: providers, ManualDevice: manualDevice,
-		Constraint: constraintOf(agent.Engine), AccountOrder: dc.order,
+		Constraint: dispatch.ConstraintFrom(agent.Engine.ExecConstraint), AccountOrder: dc.order,
 	}
 	if projectSyncID != "" {
 		var pp syncwire.ProjectPayload
@@ -333,9 +304,7 @@ func (dc *dispatchContext) evaluate(
 			_ = json.Unmarshal([]byte(project.Payload), &pp)
 		}
 		input.ProjectID, input.ProjectName = projectSyncID, pp.Name
-		if pp.DefaultDeviceFingerprint != nil {
-			input.ProjectDefaultDevice = *pp.DefaultDeviceFingerprint
-		}
+		input.ProjectDefaultDevice = pp.DefaultDeviceFingerprint
 	}
 	for _, dev := range dc.devices {
 		d, ok, err := dc.resolver.candidate(dev, dc.labels[dev.Fingerprint], dc.facts[dev.ID], projectSyncID)
@@ -388,15 +357,6 @@ func (r *dispatchResolver) view(
 		return nil, err
 	}
 	return plan, nil
-}
-
-// constraintOf 读成员的「在哪跑」约束（dispatch.ConstraintFrom，与桌面端同一口径）；成员没有
-// 执行设置时是任意设备。
-func constraintOf(e *syncwire.AgentEnginePayload) dispatch.Constraint {
-	if e == nil {
-		return dispatch.Constraint{}
-	}
-	return dispatch.ConstraintFrom(e.ExecConstraint)
 }
 
 // EngineProfileDeviceView 是引擎配置编辑框「各设备上」的一行：派发判定加上那台设备上报的

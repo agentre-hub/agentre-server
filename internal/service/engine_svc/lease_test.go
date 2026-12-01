@@ -70,11 +70,11 @@ func leaseInput() LeaseInput {
 }
 
 func providerPlain(apiKey, reach string) string {
-	out := `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"` + apiKey + `","enabled":true,"models":[]`
-	if reach != "" {
-		out += `,"reach":` + reach
+	if reach == "" {
+		reach = `{"mode":"any"}`
 	}
-	return out + `}`
+	return `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"` + apiKey +
+		`","enabled":true,"models":[],"reach":` + reach + `}`
 }
 
 func leaseErrorStatus(t *testing.T, err error) (int, int) {
@@ -86,9 +86,8 @@ func leaseErrorStatus(t *testing.T, err error) (int, int) {
 
 func TestIssueLease_GivenAnAgentredInReach_ThenReturnsKeyEndpointAndThirtyMinuteExpiry(t *testing.T) {
 	cases := map[string]string{
-		"reach absent (older peer)": "",
-		"any device":                `{"mode":"any"}`,
-		"listed device":             `{"mode":"devices","devices":["sha256:other","` + leaseFingerprint + `"]}`,
+		"any device":    `{"mode":"any"}`,
+		"listed device": `{"mode":"devices","devices":["sha256:other","` + leaseFingerprint + `"]}`,
 	}
 	for name, reach := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -184,6 +183,10 @@ func TestIssueLease_GivenDeviceOutsideTheProviderReach_ThenUnreachable(t *testin
 	for name, reach := range map[string]string{
 		"other devices only": `{"mode":"devices","devices":["sha256:other"]}`,
 		"empty device list":  `{"mode":"devices","devices":[]}`,
+		// 坏数据不是「任何设备」。
+		"empty mode":   `{"mode":""}`,
+		"unknown mode": `{"mode":"everyone","devices":["` + leaseFingerprint + `"]}`,
+		"null":         `null`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newLeaseFixture(t)
@@ -324,11 +327,11 @@ func TestIssueLease_GivenUnknownPurpose_ThenInvalidParameterWithoutLookups(t *te
 
 // 一次供应商改写让哪些租约作废（控制台与同步上行共用）：删除、换 key、换端点作废每一台的；
 // 「谁能连到」收窄作废失去它的那几台（由「任何设备」收窄时说不出是哪几台，作废每一台）；
-// 元数据编辑与放宽什么都不作废。
+// 元数据编辑与放宽什么都不作废；改成空的或不认识的模式时没有一台设备连得到，作废每一台。
 func TestProviderLeaseRevocation(t *testing.T) {
 	base := func() *syncwire.LLMProviderPayload {
 		return &syncwire.LLMProviderPayload{Name: "A", BaseURL: "https://api.example.com", APIKey: "sk-1",
-			Reach: &syncwire.LLMProviderReach{Mode: "devices", Devices: []string{"fp-a", "fp-b"}}}
+			Reach: syncwire.LLMProviderReach{Mode: "devices", Devices: []string{"fp-a", "fp-b"}}}
 	}
 	with := func(edit func(p *syncwire.LLMProviderPayload)) *syncwire.LLMProviderPayload {
 		p := base()
@@ -348,9 +351,16 @@ func TestProviderLeaseRevocation(t *testing.T) {
 			p.Name, p.Enabled, p.Models = "B", true, []syncwire.LLMProviderModel{{ModelKey: "m"}}
 		}), nil, false},
 		{"device dropped from the list", base(), with(func(p *syncwire.LLMProviderPayload) { p.Reach.Devices = []string{"fp-b", "fp-c"} }), []string{"fp-a"}, true},
-		{"list widened to any", base(), with(func(p *syncwire.LLMProviderPayload) { p.Reach = &syncwire.LLMProviderReach{Mode: "any"} }), nil, false},
-		{"reach key now absent", base(), with(func(p *syncwire.LLMProviderPayload) { p.Reach = nil }), nil, false},
-		{"any narrowed to a list", with(func(p *syncwire.LLMProviderPayload) { p.Reach = nil }), base(), nil, true},
+		{"list widened to any", base(), with(func(p *syncwire.LLMProviderPayload) { p.Reach = syncwire.LLMProviderReach{Mode: "any"} }), nil, false},
+		{"list changed to an unknown mode", base(), with(func(p *syncwire.LLMProviderPayload) { p.Reach.Mode = "everyone" }), nil, true},
+		{"any changed to an empty mode",
+			with(func(p *syncwire.LLMProviderPayload) { p.Reach = syncwire.LLMProviderReach{Mode: "any"} }),
+			with(func(p *syncwire.LLMProviderPayload) { p.Reach = syncwire.LLMProviderReach{} }), nil, true},
+		{"unknown mode changed to a list", with(func(p *syncwire.LLMProviderPayload) { p.Reach.Mode = "everyone" }), base(), nil, true},
+		{"unknown mode changed to any",
+			with(func(p *syncwire.LLMProviderPayload) { p.Reach.Mode = "everyone" }),
+			with(func(p *syncwire.LLMProviderPayload) { p.Reach = syncwire.LLMProviderReach{Mode: "any"} }), nil, false},
+		{"any narrowed to a list", with(func(p *syncwire.LLMProviderPayload) { p.Reach = syncwire.LLMProviderReach{Mode: "any"} }), base(), nil, true},
 		{"created", nil, base(), nil, false},
 	}
 	for _, tc := range cases {

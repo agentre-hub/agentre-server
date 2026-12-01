@@ -96,7 +96,7 @@ func TestPush_GivenAProviderWithANewKeyOrEndpoint_ThenRevokesItsLeasesOnEveryDev
 }
 
 func TestPush_GivenAProviderTombstone_ThenRevokesItsLeasesOnEveryDevice(t *testing.T) {
-	item := providerPush(`{}`)
+	item := providerPush("") // 墓碑不带正文
 	item.DeletedAt = testNow - 1000
 
 	frames, _ := pushOverStoredProvider(t, item)
@@ -150,7 +150,7 @@ func TestPush_GivenTheWriteFails_ThenRevokesNothing(t *testing.T) {
 	m.state.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).Return(int64(8), nil)
 	m.object.EXPECT().Save(gomock.Any(), gomock.Any()).Return(errors.New("db down"))
 	frames := recordSyncFrames(t)
-	item := providerPush(`{"name":"x","type":"anthropic","api_key":"sk-rotated"}`)
+	item := providerPush(`{"name":"x","type":"anthropic","api_key":"sk-rotated","reach":{"mode":"any"}}`)
 	item.BaseVersion = 7
 
 	_, err := svc.Push(ctx, PushInput{UserID: testUserID, DeviceID: testDeviceID, Items: []PushItem{item}})

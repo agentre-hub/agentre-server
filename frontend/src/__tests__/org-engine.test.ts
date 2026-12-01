@@ -45,7 +45,7 @@ function agent(over: Partial<OrgAgentItem>): OrgAgentItem {
     sync_id: "a-1",
     name: "Alice",
     sort_order: 0,
-    engine: null,
+    engine: { exec_constraint: { mode: "any" } },
     effective_engine: { sync_id: "", name: "", runtime: "" },
     engine_follows: true,
     ...over,

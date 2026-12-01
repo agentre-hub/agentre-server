@@ -77,7 +77,7 @@ func assertStoredSealed(t *testing.T, row *sync_entity.SyncObject, plain string)
 	assert.True(t, providerkey.IsSealed(stored), "存着的 api_key 是密文")
 }
 
-const storedProviderPlain = `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-old","default_model_key":"","enabled":true,"models":[]}`
+const storedProviderPlain = `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-old","default_model_key":"","enabled":true,"models":[],"reach":{"mode":"any"}}`
 
 func providerMocks(t *testing.T) (*mock_sync_repo.MockSyncObjectRepo, *mock_sync_repo.MockSyncStateRepo) {
 	t.Helper()

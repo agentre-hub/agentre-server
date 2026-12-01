@@ -266,10 +266,10 @@ export function useSessionCLIModel({
     },
     [backend, backendType, carrierFp, carrierOnline, t],
   );
-  // 共享 hook 认的是数字后端 id；本站按 sync_id 寻址，换后端时 listCLIModels 换引用
+  // 共享 hook 认的是数字引擎配置 id；本站按 sync_id 寻址，换配置时 listCLIModels 换引用
   // 就会重取，这里只需要一个非零的占位。
   const directory = useCLIModels({
-    backendId: enabled ? 1 : undefined,
+    engineProfileId: enabled ? 1 : undefined,
     enabled,
     listCLIModels,
   });
@@ -456,7 +456,7 @@ export function useSessionCLIModel({
   const pickerChoice = providerPinned ? undefined : toPickerChoice(choice);
   const boundChoice = launchChoice(FOLLOW_AGENT, backendDefault);
   const bound = cliModelResolution(directory.catalog, boundChoice);
-  const cliName = t(`agentBackends.backendType.${backendType}.shortLabel`, {
+  const cliName = t(`engineProfiles.backendType.${backendType}.shortLabel`, {
     ns: AGENTRE_UI_NAMESPACE,
   });
 

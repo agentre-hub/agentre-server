@@ -31,7 +31,7 @@ const chart: OrgChartResponse = {
       name: "Alice",
       department_sync_id: "dept-eng",
       sort_order: 0,
-      engine: null,
+      engine: { exec_constraint: { mode: "any" } },
       effective_engine: { sync_id: "", name: "", runtime: "" },
       engine_follows: true,
     },

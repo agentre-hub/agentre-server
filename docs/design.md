@@ -971,7 +971,7 @@ this with one column at a time (index → detail → back).
 `/settings` is the last desktop SideNav destination and is also linked from `UserMenu`;
 it is reachable from the mobile drawer's "More" section. The page has three sections —
 **LLM providers**, **Engine profiles** and **Privacy**. The first two are the shared
-`@agentre-hub/agentre-ui` engine panels (`LlmProvidersPanel`, `AgentBackendsPanel`); this host
+`@agentre-hub/agentre-ui` engine panels (`LlmProvidersPanel`, `EngineProfilesPanel`); this host
 supplies only the account shell, section navigation, sync notice and `EngineSettingsPorts`
 adapter. The phone's section list adds **Appearance** and **Language** as full-screen
 sections. The section is also addressable — `?tab=privacy` opens Privacy directly, which is
@@ -1189,8 +1189,9 @@ own header flow, or, on a phone page that draws its own 52px header, overlaid at
 edge next to the 「网络不稳定」 strip. It can be dismissed; the next return to the
 foreground shows it again, because the page is still the old build. Nothing reloads until
 the user taps 「重新加载」 (`reloadPage()`); drafts and unsent messages are restored by
-their own local stores. The protocol-mismatch banner, in the direction where this page is
-the stale end, offers the same 「重新加载」.
+their own local stores. The protocol-mismatch banner offers the same 「重新加载」 next to
+its link to the device page: it shows both versions and says both sides must use the same
+one, but never which side is older.
 
 **The offline page comes back by itself.** `offline.html` shows one language (the app's
 `agentre.lang`, else `navigator.language`), says 「网络恢复后会自动回来」, and probes

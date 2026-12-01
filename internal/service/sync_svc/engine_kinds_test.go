@@ -99,13 +99,13 @@ func TestPush_GivenDeviceScopedNaturalKeyTaken_ThenMerged(t *testing.T) {
 	}
 }
 
-// 引擎配置与带新可选字段的旧 kind：server 按原样存载荷，不解析也不改写。
-func TestPush_GivenEngineProfileAndNewOptionalFields_ThenStoredVerbatim(t *testing.T) {
+// 引擎配置与各 kind 的执行字段：server 按原样存载荷，不解析也不改写。
+func TestPush_GivenEngineProfileAndExecutionFields_ThenStoredVerbatim(t *testing.T) {
 	items := []PushItem{
 		{Kind: syncwire.KindEngineProfile, SyncID: "ep-1", UpdatedAt: testNow,
 			Payload: []byte(`{"type":"claudecode","name":"Claude","provider_key":"","model_key":"","env_json":"{}","reasoning_effort":"","config":{},"account_default":true}`)},
 		{Kind: syncwire.KindAgent, SyncID: "ag-1", UpdatedAt: testNow,
-			Payload: []byte(`{"name":"a","engine":{"engine_profile_sync_id":"ep-1","exec_constraint":{"mode":"devices","devices":["fp-a"]},"skill_grants_runtime":"claudecode","skill_grants_json":"[]"}}`)},
+			Payload: []byte(`{"name":"a","memory_enabled":true,"engine":{"engine_profile_sync_id":"ep-1","exec_constraint":{"mode":"devices","devices":["fp-a"]},"skill_grants_runtime":"claudecode","skill_grants_json":"[]"}}`)},
 		{Kind: syncwire.KindDepartment, SyncID: "dep-1", UpdatedAt: testNow,
 			Payload: []byte(`{"name":"d","default_engine_profile_sync_id":"ep-1"}`)},
 		{Kind: syncwire.KindProject, SyncID: "proj-1", UpdatedAt: testNow,
@@ -114,7 +114,7 @@ func TestPush_GivenEngineProfileAndNewOptionalFields_ThenStoredVerbatim(t *testi
 		{Kind: syncwire.KindLLMProvider, SyncID: "prov-1", UpdatedAt: testNow,
 			Payload: []byte(`{"name":"x","api_key":"","reach":{"mode":"devices","devices":["fp-a"]}}`)},
 	}
-	convey.Convey("新 kind 与新可选字段", t, func() {
+	convey.Convey("引擎配置与执行字段", t, func() {
 		ctx, m, svc := setupSyncTest(t)
 		onlineDevice(m)
 		expectTx(m)

@@ -36,8 +36,8 @@ type ProviderView struct {
 	DefaultModelKey string  `json:"default_model_key"`
 	Enabled         bool    `json:"enabled"`
 	Models          []Model `json:"models"`
-	// Reach 是「谁能连到」；nil = 载荷里没有（任何设备）。
-	Reach *syncwire.LLMProviderReach `json:"reach,omitempty"`
+	// Reach 是「谁能连到」，原样取自载荷。
+	Reach syncwire.LLMProviderReach `json:"reach"`
 }
 
 type ProviderWriteInput struct {

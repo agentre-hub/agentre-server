@@ -118,7 +118,7 @@ export function OrgIndexPanel(props: OrgIndexPanelProps) {
   const filters = React.useMemo(
     () => ({
       search,
-      backendId: 0,
+      engineProfileId: 0,
       reportsToId,
       needsSetupAgentIds: needsSetup ? needsSetupAgentIds : undefined,
     }),

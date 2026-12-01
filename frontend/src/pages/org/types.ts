@@ -59,8 +59,7 @@ export interface OrgAgentItem {
   sort_order: number;
   prompt_json?: string;
   tools_json?: string;
-  /** 载荷里没有（旧版本推上来的）时为 null。 */
-  engine: OrgAgentEngineItem | null;
+  engine: OrgAgentEngineItem;
   effective_engine: OrgEffectiveEngine;
   /** 为真 = 成员自己没引用引擎配置，跟随部门链或账号默认。 */
   engine_follows: boolean;

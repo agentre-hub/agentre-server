@@ -328,7 +328,7 @@ func lockBoardRow(
 func (s *issueBoardSvc) createBoardRow(
 	ctx context.Context, userID int64, kind string, fields map[string]any,
 ) (*workspace_svc.OrgWriteResult, error) {
-	payload, err := json.Marshal(orgwrite.FieldsOrEmpty(fields))
+	payload, err := orgwrite.NewPayload(kind, fields)
 	if err != nil {
 		return nil, err
 	}
@@ -339,7 +339,7 @@ func (s *issueBoardSvc) createBoardRow(
 	now := boardNow()
 	obj := &sync_entity.SyncObject{
 		UserID: userID, Kind: kind, SyncID: orgwrite.NewSyncID(now),
-		Payload: string(payload), Version: version, SyncUpdatedAt: now,
+		Payload: payload, Version: version, SyncUpdatedAt: now,
 		OriginFingerprint: orgwrite.ServerOriginFingerprint, Createtime: now, Updatetime: now,
 	}
 	if err := sync_repo.SyncObject().Save(ctx, obj); err != nil {

@@ -5,9 +5,9 @@ import {
 } from "@agentre-hub/agentre-wire";
 import type {
   BackendType,
-  BackendView,
   EngineDeviceStatusView,
   EngineID,
+  EngineProfileView,
   EngineSettingsPorts,
   ModelView,
   ProviderReachView,
@@ -31,8 +31,8 @@ type ProviderDTO = {
   default_model_key: string;
   enabled: boolean;
   models: ModelDTO[];
-  /** 「谁能连到」；缺席 = 任何设备。 */
-  reach?: ReachDTO;
+  /** 「谁能连到」。 */
+  reach: ReachDTO;
 };
 
 type ReachDTO = { mode: string; devices?: string[] | null };
@@ -47,9 +47,9 @@ type ModelDTO = {
 };
 
 /**
- * 引擎配置的单类型独占设置对象。键表归 syncwire.AgentBackendConfig：camelCase，但
- * openclaw 四个键在契约里是全小写前缀 `openclaw*`（不是共享包 BackendView /
- * BackendInput 上的 `openClaw*`），映射两侧时这一处大小写必须显式换。
+ * 引擎配置的单类型独占设置对象。键表归 syncwire.EngineProfileConfig：camelCase，但
+ * openclaw 四个键在契约里是全小写前缀 `openclaw*`（不是共享包 EngineProfileView /
+ * EngineProfileInput 上的 `openClaw*`），映射两侧时这一处大小写必须显式换。
  */
 type ProfileConfigDTO = {
   modelRoutes?: Record<string, { providerKey: string; modelKey: string }>;
@@ -312,7 +312,7 @@ function parseModelRoutes(
 }
 
 /**
- * 编辑器草稿的 config.* 字段 → syncwire.AgentBackendConfig 那张键表。整个对象
+ * 编辑器草稿的 config.* 字段 → syncwire.EngineProfileConfig 那张键表。整个对象
  * 一起发：config 是「带则整体替换」，缺一个键就是把它悄悄清空，所以哪怕只改了
  * 其中一格,也要把这个类型用得上的全部格子重新收一遍——共享编辑器 已经把
  * 用不上的格子清成 ""，不会有跨类型串值。空值键按契约省略，全空即 {}。
@@ -420,11 +420,16 @@ function numberValue(value: unknown): number | undefined {
   return typeof value === "number" ? value : undefined;
 }
 
-function reachView(reach: ReachDTO | undefined): ProviderReachView {
-  if (reach?.mode === "devices") {
-    return { mode: "devices", devices: [...(reach.devices ?? [])] };
-  }
-  return { mode: "any", devices: [] };
+/**
+ * 「谁能连到」→ 界面。空的或不认识的模式没有一台设备连得到，显示成「只有这些设备」且一台
+ * 都没选，不能当成「任何设备」（与桌面端同一口径）。
+ */
+function reachView(reach: ReachDTO): ProviderReachView {
+  if (reach.mode === "any") return { mode: "any", devices: [] };
+  return {
+    mode: "devices",
+    devices: reach.mode === "devices" ? [...(reach.devices ?? [])] : [],
+  };
 }
 
 /** Browser REST + browser→relay adapter for the shared engine panels. */
@@ -628,7 +633,7 @@ export function createBrowserEngineSettingsPorts(
   function profileView(
     profile: ProfileDTO,
     providers: ProviderDTO[],
-  ): BackendView {
+  ): EngineProfileView {
     profileDTOs.set(profile.sync_id, profile);
     const provider = providers.find(
       (item) => item.provider_key === profile.provider_key,
@@ -825,7 +830,7 @@ export function createBrowserEngineSettingsPorts(
       );
     },
 
-    async listBackends() {
+    async listEngineProfiles() {
       const [profiles, providers] = await Promise.all([
         fetchProfiles(),
         fetchProviders(),
@@ -833,7 +838,7 @@ export function createBrowserEngineSettingsPorts(
       return profiles.map((profile) => profileView(profile, providers));
     },
 
-    async createBackend(input) {
+    async createEngineProfile(input) {
       assertWritableType(stringValue(input.type));
       const created = await api<ProfileDTO>("/v1/engine/profiles", {
         method: "POST",
@@ -842,7 +847,7 @@ export function createBrowserEngineSettingsPorts(
       return profileView(created, await fetchProviders());
     },
 
-    async updateBackend(id, input) {
+    async updateEngineProfile(id, input) {
       const profile = await profileForID(id);
       const updated = await api<ProfileDTO>(profilePath(profile.sync_id), {
         method: "PATCH",
@@ -851,7 +856,7 @@ export function createBrowserEngineSettingsPorts(
       return profileView(updated, await fetchProviders());
     },
 
-    async deleteBackend(id) {
+    async deleteEngineProfile(id) {
       const key = profileIDs.key(id);
       await api(profilePath(key), { method: "DELETE" });
       profileDTOs.delete(key);
@@ -887,8 +892,8 @@ export function createBrowserEngineSettingsPorts(
 
       // 编辑器的 CLI 模型段：问第一台能跑这份配置的设备，带上那台设备对这种运行时配的
       // CLI 路径（没配为空 = CLI 按 PATH 找）。
-      async listCLIModels({ backendId, refresh }) {
-        const profile = await profileForID(backendId);
+      async listCLIModels({ engineProfileId, refresh }) {
+        const profile = await profileForID(engineProfileId);
         const fingerprint = await runnableDevice(profile.sync_id);
         return listCLIModelsOn(
           fingerprint,
@@ -940,7 +945,7 @@ export function createBrowserEngineSettingsPorts(
 
     // 测的是这份配置将来真正会跑的那台设备（派发顺序里第一台能跑的）；还没保存的草稿
     // 没有可判的配置，只能问一台在线的 agentred 供应商连不连得上。
-    async testBackend(input) {
+    async testEngineProfile(input) {
       const key =
         input.id === undefined ? undefined : profileIDs.find(input.id);
       const profile = key === undefined ? undefined : profileDTOs.get(key);
@@ -1002,7 +1007,7 @@ const WRITE_PORTS = [
   "updateModel",
   "deleteModel",
   "setDefaultModel",
-  "createBackend",
-  "updateBackend",
-  "deleteBackend",
+  "createEngineProfile",
+  "updateEngineProfile",
+  "deleteEngineProfile",
 ] as const satisfies readonly (keyof EngineSettingsPorts)[];

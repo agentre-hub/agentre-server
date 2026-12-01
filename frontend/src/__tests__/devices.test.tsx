@@ -775,10 +775,12 @@ describe("设备卡的版本与升级出口", () => {
     await screen.findByText("build-box-02");
 
     expect(screen.getByTestId("device-version-badge-1").textContent).toContain(
-      "Too old",
+      "Version mismatch",
     );
     await expandRow(1);
-    expect(screen.getByText("Too old to connect")).toBeTruthy();
+    expect(
+      screen.getByText("The two sides run different versions"),
+    ).toBeTruthy();
     expect(
       screen.getByTestId("device-upgrade-command-1").textContent,
     ).toContain("agentred update");

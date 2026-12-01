@@ -618,6 +618,13 @@ backend", "execution target" or per-backend CLI overlay object: those kinds are 
 pinned `pkg/syncwire`, so a push of one is rejected like any unknown kind, and no route
 creates or edits one.
 
+The contract marks some payload keys as required (`syncwire.RequirePayloadFields`): a missing
+key is damaged data, never a default, and "none" is written as an explicit empty value. A
+pushed item without one is rejected on its own and the rest of the batch continues; a
+tombstone carries no payload, so it is not checked. Rows the server creates itself get the
+explicit defaults from `orgwrite.NewPayload` (`engine_svc.newProviderDoc` for providers). Add
+a default there whenever the contract gains a required key for a kind this server creates.
+
 **Engine profiles** (kind `engine_profile`; `/v1/engine/profiles*`, `engine_svc`). One
 profile is the account default; it cannot be deleted until another one is made the default
 (`PUT /v1/engine/profiles/:sync_id/account-default`). Deleting a profile clears the members'
@@ -645,7 +652,9 @@ while the device is offline. Revoking a device deletes its facts.
 **Dispatch.** `workspace_svc.WebDispatchPlan` feeds the shared, zero-dependency
 `pkg/syncwire/dispatch` `Evaluate` — the same function the desktop and agrctl run — with the
 member's effective profile (or a per-session override), its constraint, the device prefs,
-the stored facts, presence, provider reach, project paths and the project's default device.
+the stored facts, presence, every provider the profile uses (main and model routes), project
+paths and the project's default device. `dispatch.Reachable` also decides provider leases: an
+empty or unknown `reach` mode is damaged data and reaches no device.
 `GET /v1/workspace/dispatch-target` returns that plan: the engine, every device with its
 verdict and reason code, the chosen device and how it was chosen. The console sends the
 chosen device the engine profile itself (`RuntimeRunRequest.engine_profile` and

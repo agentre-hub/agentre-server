@@ -274,10 +274,10 @@ func projectDefaultDevice(rows []*sync_entity.SyncObject, projectSyncID string) 
 			continue
 		}
 		var pp syncwire.ProjectPayload
-		if json.Unmarshal([]byte(row.Payload), &pp) != nil || pp.DefaultDeviceFingerprint == nil {
+		if json.Unmarshal([]byte(row.Payload), &pp) != nil {
 			return ""
 		}
-		return *pp.DefaultDeviceFingerprint
+		return pp.DefaultDeviceFingerprint
 	}
 	return ""
 }

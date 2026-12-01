@@ -142,9 +142,8 @@ type OrgAgentView struct {
 	// PromptJSON / ToolsJSON 是详情「行为」栏的两份 JSON 字符串，原样搬运。
 	PromptJSON string
 	ToolsJSON  string
-	// Engine 是成员自己的执行设置（引擎配置引用、「在哪跑」约束、技能授权），原样搬运；
-	// 载荷里没有这个键（旧版本推上来的）时为 nil。
-	Engine *syncwire.AgentEnginePayload
+	// Engine 是成员自己的执行设置（引擎配置引用、「在哪跑」约束、技能授权），原样搬运。
+	Engine syncwire.AgentEnginePayload
 	// EffectiveEngine 是生效的引擎配置（成员 › 部门链 › 账号默认），EngineFollows 为真 =
 	// 跟随上一级。
 	EffectiveEngine DispatchEngineView
@@ -393,8 +392,7 @@ func buildAgentChains(rows []*sync_entity.SyncObject) []agentChain {
 
 // engineOf 是成员生效的引擎配置视图与是否跟随上一级。
 func (a *dispatchAccount) engineOf(agent syncwire.AgentPayload) (DispatchEngineView, bool) {
-	follows := agent.Engine == nil ||
-		a.live(syncwire.KindEngineProfile, agent.Engine.EngineProfileSyncID) == nil
+	follows := a.live(syncwire.KindEngineProfile, agent.Engine.EngineProfileSyncID) == nil
 	row := a.effectiveEngine(agent)
 	if row == nil {
 		return DispatchEngineView{}, follows
@@ -647,10 +645,8 @@ func (s *workspaceSvc) AccountProjects(ctx context.Context, userID int64) ([]Pro
 			SyncID: row.SyncID, Name: pp.Name, Icon: pp.Icon, Color: pp.Color,
 			Description: pp.Description, ParentSyncID: pp.ParentSyncID, SortOrder: pp.SortOrder,
 			Members: members[row.SyncID], Configured: configured[row.SyncID],
+			DefaultDeviceFingerprint: pp.DefaultDeviceFingerprint,
 		})
-		if pp.DefaultDeviceFingerprint != nil {
-			out[len(out)-1].DefaultDeviceFingerprint = *pp.DefaultDeviceFingerprint
-		}
 	}
 	// 组头顺序要稳定：先 sort_order，再名字，最后同步标识兜底——否则同一批数据
 	// 两次请求可能排出两个样子（ListByKinds 没有 ORDER BY）。
@@ -717,15 +713,12 @@ func (s *workspaceSvc) OrgChart(ctx context.Context, userID int64) (*OrgChartVie
 		if err := json.Unmarshal([]byte(row.Payload), &dp); err != nil {
 			continue
 		}
-		view := OrgDepartmentView{
+		out.Departments = append(out.Departments, OrgDepartmentView{
 			SyncID: row.SyncID, Name: dp.Name, Description: dp.Description,
 			Icon: dp.Icon, AccentColor: dp.AccentColor, ParentSyncID: dp.ParentSyncID,
 			LeadAgentSyncID: dp.LeadAgentSyncID, SortOrder: dp.SortOrder,
-		}
-		if dp.DefaultEngineProfileSyncID != nil {
-			view.DefaultEngineProfileSyncID = *dp.DefaultEngineProfileSyncID
-		}
-		out.Departments = append(out.Departments, view)
+			DefaultEngineProfileSyncID: dp.DefaultEngineProfileSyncID,
+		})
 	}
 	sortByOrderThenName(out.Departments,
 		func(d OrgDepartmentView) (int, string) { return d.SortOrder, d.Name })
@@ -845,7 +838,7 @@ func (s *workspaceSvc) CreateOrgObject(ctx context.Context, in OrgWriteInput) (*
 	now := time.Now().UnixMilli()
 	fields := withProjectMemberJoinedAt(in.Kind, in.Fields, now)
 
-	payload, err := orgwrite.MergeFields("", orgwrite.FieldsOrEmpty(fields))
+	payload, err := orgwrite.NewPayload(in.Kind, fields)
 	if err != nil {
 		return nil, err
 	}

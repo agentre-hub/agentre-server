@@ -150,14 +150,14 @@ export function departmentFollow(
 
 const CONSTRAINT_MODES = new Set(["any", "labels", "devices"]);
 
-/** 成员「在哪跑」：没有执行设置、或读不懂的 mode，都按「任意设备」。 */
+/** 成员「在哪跑」：读不懂的 mode 按「任意设备」（与 dispatch.ConstraintFrom 同一口径）。 */
 export function memberConstraintOf(agent: OrgAgentItem): OrgExecConstraint {
-  const raw = agent.engine?.exec_constraint;
-  const mode = raw && CONSTRAINT_MODES.has(raw.mode) ? raw.mode : "any";
+  const raw = agent.engine.exec_constraint;
+  const mode = CONSTRAINT_MODES.has(raw.mode) ? raw.mode : "any";
   return {
     mode: mode as OrgExecConstraint["mode"],
-    labels: mode === "labels" ? (raw?.labels ?? []) : [],
-    devices: mode === "devices" ? (raw?.devices ?? []) : [],
+    labels: mode === "labels" ? (raw.labels ?? []) : [],
+    devices: mode === "devices" ? (raw.devices ?? []) : [],
   };
 }
 
@@ -170,8 +170,8 @@ export function memberSkillGrantsOf(
   agent: OrgAgentItem,
   runtime: string,
 ): { grants: SkillAuthorization[]; invalid: SkillAuthorization[] } {
-  const all = parseSkillAuthorizations(agent.engine?.skill_grants_json);
-  const grantedFor = agent.engine?.skill_grants_runtime ?? "";
+  const all = parseSkillAuthorizations(agent.engine.skill_grants_json);
+  const grantedFor = agent.engine.skill_grants_runtime ?? "";
   if (grantedFor && runtime && grantedFor !== runtime) {
     return { grants: [], invalid: all };
   }

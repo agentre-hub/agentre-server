@@ -30,7 +30,7 @@ func TestOrgChart_ServesDepartmentsAndAgentsForBrowserSession(t *testing.T) {
 			AvatarColor: "#3B6896", AvatarIcon: "sparkles", SystemBadge: "default",
 			DepartmentSyncID: "dept-eng", SortOrder: 3,
 			PromptJSON: `{"text":"你是一个前端"}`, ToolsJSON: `{"granted":["org"]}`,
-			Engine: &syncwire.AgentEnginePayload{
+			Engine: syncwire.AgentEnginePayload{
 				EngineProfileSyncID: "ep-1",
 				ExecConstraint:      syncwire.ExecConstraintPayload{Mode: "devices", Devices: []string{"fp-online"}},
 				SkillGrantsRuntime:  "codex", SkillGrantsJSON: `{"granted":["web-search"]}`,

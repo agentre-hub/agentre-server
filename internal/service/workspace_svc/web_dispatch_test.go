@@ -2,6 +2,7 @@ package workspace_svc
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"testing"
 
@@ -75,7 +76,7 @@ func (f *dispatchFixture) row(kind, syncID string, payload any) *sync_entity.Syn
 func (f *dispatchFixture) agent(syncID, dept, engine string, constraint syncwire.ExecConstraintPayload) {
 	f.row(sync_entity.KindAgent, syncID, syncwire.AgentPayload{
 		Name: "Member " + syncID, DepartmentSyncID: dept,
-		Engine: &syncwire.AgentEnginePayload{EngineProfileSyncID: engine, ExecConstraint: constraint},
+		Engine: syncwire.AgentEnginePayload{EngineProfileSyncID: engine, ExecConstraint: constraint},
 	})
 }
 
@@ -173,8 +174,8 @@ func TestWebDispatchPlan_GivenTwoEligibleAgentreds_ThenAccountOrderPicksAndEngin
 // 成员没引用配置：先看所在部门（及上级部门）的成员默认引擎，都没有再用账号默认。
 func TestWebDispatchPlan_GivenNoMemberEngine_ThenDepartmentChainThenAccountDefault(t *testing.T) {
 	f := newDispatchFixture(t)
-	f.row(sync_entity.KindDepartment, "dept-root", syncwire.DepartmentPayload{Name: "Root", DefaultEngineProfileSyncID: ptrTo("eng-dept")})
-	f.row(sync_entity.KindDepartment, "dept-child", syncwire.DepartmentPayload{Name: "Child", ParentSyncID: "dept-root", DefaultEngineProfileSyncID: ptrTo("")})
+	f.row(sync_entity.KindDepartment, "dept-root", syncwire.DepartmentPayload{Name: "Root", DefaultEngineProfileSyncID: "eng-dept"})
+	f.row(sync_entity.KindDepartment, "dept-child", syncwire.DepartmentPayload{Name: "Child", ParentSyncID: "dept-root", DefaultEngineProfileSyncID: ""})
 	f.agent("agent-1", "dept-child", "", syncwire.ExecConstraintPayload{})
 	f.agent("agent-2", "", "", syncwire.ExecConstraintPayload{})
 	// 成员引用的配置已删：跟随上一级，不卡在一份不存在的配置上。
@@ -253,13 +254,79 @@ func TestWebDispatchPlan_GivenManualDevice_ThenItWinsAndIneligibleFallsBack(t *t
 	assert.Equal(t, DispatchReasonView{Code: "offline", LastSeen: 1_700_000_000_000}, plan.Devices[0].Reason)
 }
 
+// 引擎配置会用到的每一家供应商（主供应商与模型分级里的）都要可用：存在、已启用、这台设备连
+// 得到；坏的「谁能连到」没有一台设备连得到（规格 2026-11-30「统一判断」）。
+func TestWebDispatchPlan_GivenAProviderTheEngineUsesIsUnusable_ThenTheDeviceIsRefusedWithTheReason(t *testing.T) {
+	reachable := syncwire.LLMProviderReach{Mode: "any"}
+	main := syncwire.LLMProviderPayload{Name: "Main", Enabled: true, Reach: reachable}
+	cases := map[string]struct {
+		main, routed *syncwire.LLMProviderPayload
+		want         DispatchReasonView
+	}{
+		"main provider missing": {nil, &main, DispatchReasonView{Code: "provider_not_found", Provider: "prov-main"}},
+		"main provider disabled": {&syncwire.LLMProviderPayload{Name: "Main", Reach: reachable}, &main,
+			DispatchReasonView{Code: "provider_disabled", Provider: "Main"}},
+		"main provider with an empty reach": {&syncwire.LLMProviderPayload{Name: "Main", Enabled: true}, &main,
+			DispatchReasonView{Code: "provider_unreachable", Provider: "Main"}},
+		"main provider with an unknown reach": {
+			&syncwire.LLMProviderPayload{Name: "Main", Enabled: true, Reach: syncwire.LLMProviderReach{Mode: "everyone", Devices: []string{"fp-a"}}}, &main,
+			DispatchReasonView{Code: "provider_unreachable", Provider: "Main"}},
+		"routed provider missing": {&main, nil, DispatchReasonView{Code: "provider_not_found", Provider: "prov-route"}},
+		"routed provider disabled": {&main, &syncwire.LLMProviderPayload{Name: "Route", Reach: reachable},
+			DispatchReasonView{Code: "provider_disabled", Provider: "Route"}},
+		"routed provider reaches other devices": {&main,
+			&syncwire.LLMProviderPayload{Name: "Route", Enabled: true, Reach: syncwire.LLMProviderReach{Mode: "devices", Devices: []string{"fp-z"}}},
+			DispatchReasonView{Code: "provider_unreachable", Provider: "Route"}},
+		"all usable": {&main, &main, DispatchReasonView{}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newDispatchFixture(t)
+			f.agent("agent-1", "", "eng-1", syncwire.ExecConstraintPayload{Mode: "any"})
+			f.row(syncwire.KindEngineProfile, "eng-1", syncwire.EngineProfilePayload{
+				Type: "claudecode", Name: "Engine", ProviderKey: "prov-main",
+				Config: syncwire.EngineProfileConfig{ModelRoutes: json.RawMessage(`{"OPUS":{"providerKey":"prov-route","modelKey":"m"}}`)},
+			})
+			if tc.main != nil {
+				f.row(sync_entity.KindLLMProvider, "prov-main", tc.main)
+			}
+			if tc.routed != nil {
+				f.row(sync_entity.KindLLMProvider, "prov-route", tc.routed)
+			}
+			f.device(51, "fp-a", device_entity.KindAgentred, true, 0)
+			f.runtime(51, "claudecode")
+
+			plan := f.plan(WebDispatchPlanInput{AgentSyncID: "agent-1"})
+
+			require.Len(t, plan.Devices, 1)
+			assert.Equal(t, tc.want, plan.Devices[0].Reason)
+			assert.Equal(t, tc.want.Code == "", plan.Found)
+		})
+	}
+}
+
+// 位次相同的设备按指纹排，与偏好写入的先后（行 id）无关——两端各自读出来的顺序因此相同。
+func TestWebDispatchPlan_GivenEqualPlaces_ThenFingerprintDecides(t *testing.T) {
+	f := newDispatchFixture(t)
+	f.agent("agent-1", "", "eng-1", syncwire.ExecConstraintPayload{Mode: "any"})
+	f.profile("eng-1", "claudecode", "", false)
+	f.device(51, "fp-b", device_entity.KindAgentred, true, 0)
+	f.device(52, "fp-a", device_entity.KindAgentred, true, 0)
+	f.runtime(51, "claudecode")
+	f.runtime(52, "claudecode")
+	f.pref("fp-b", 3)
+	f.pref("fp-a", 3)
+
+	assert.Equal(t, []string{"fp-a", "fp-b"}, deviceOrder(f.plan(WebDispatchPlanInput{AgentSyncID: "agent-1"})))
+}
+
 // 带项目时：项目默认设备优先；没有这个项目路径的设备不通过（原因带项目名），选中设备的
 // cwd 是项目在那台设备上的路径。
 func TestWebDispatchPlan_GivenProject_ThenDefaultDeviceFirstAndPathRequiredAndCwdCarried(t *testing.T) {
 	f := newDispatchFixture(t)
 	f.agent("agent-1", "", "eng-1", syncwire.ExecConstraintPayload{})
 	f.profile("eng-1", "claudecode", "", true)
-	f.row(sync_entity.KindProject, "proj-1", syncwire.ProjectPayload{Name: "Shop", DefaultDeviceFingerprint: ptrTo("fp-c")})
+	f.row(sync_entity.KindProject, "proj-1", syncwire.ProjectPayload{Name: "Shop", DefaultDeviceFingerprint: "fp-c"})
 	f.device(51, "fp-a", device_entity.KindAgentred, true, 0)
 	f.device(52, "fp-b", device_entity.KindAgentred, true, 0)
 	f.device(53, "fp-c", device_entity.KindAgentred, true, 0)
@@ -294,7 +361,7 @@ func TestWebDispatchPlan_GivenNoDeviceQualifies_ThenPerDeviceReasonsAndNotFound(
 	f.agent("agent-1", "", "eng-1", syncwire.ExecConstraintPayload{Mode: "labels", Labels: []string{"gpu"}})
 	f.profile("eng-1", "claudecode", "prov-1", true)
 	f.row(sync_entity.KindLLMProvider, "prov-1", syncwire.LLMProviderPayload{
-		Name: "Relay", Reach: &syncwire.LLMProviderReach{Mode: "devices", Devices: []string{"fp-a", "fp-c"}},
+		Name: "Relay", Enabled: true, Reach: syncwire.LLMProviderReach{Mode: "devices", Devices: []string{"fp-a", "fp-c"}},
 	})
 	f.device(51, "fp-a", device_entity.KindAgentred, true, 0) // 没上报
 	f.device(52, "fp-b", device_entity.KindAgentred, true, 0) // 上报了但够不到供应商
@@ -340,8 +407,6 @@ func TestWebDispatchPlan_GivenRenamedDevice_ThenCarriesDisplayName(t *testing.T)
 	assert.Equal(t, "verify-box", plan.Devices[0].Name)
 	assert.Equal(t, DispatchReasonView{Code: "offline"}, plan.Devices[0].Reason)
 }
-
-func ptrTo[T any](v T) *T { return &v }
 
 // 「在哪跑」约束与桌面端同一套规范化：去空白、去重；labels / devices 模式清单为空时读作
 // 任意设备（桌面端 agent_entity.GetExecConstraint）。不规范化时控制台判每台都不通过，

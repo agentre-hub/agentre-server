@@ -263,7 +263,10 @@ export async function pushAndPullSyncObject(
 ): Promise<{ syncID: string; version: number }> {
   const handoff = readHandoff();
   const syncID = `webe2e-project-${handoff.runID}`;
-  const payload = { name: `webe2e project ${handoff.runID}` };
+  const payload = {
+    name: `webe2e project ${handoff.runID}`,
+    default_device_fingerprint: "",
+  };
   const headers = { Authorization: `Bearer ${accessToken}` };
   const pushResponse = await page.request.post("/v1/sync/push", {
     headers,

@@ -18,10 +18,7 @@ import {
   StatusBanner,
   type StatusBannerTone,
 } from "@agentre-hub/agentre-ui";
-import {
-  readProtocolRejection,
-  type ProtocolRejection,
-} from "@/lib/protocolMismatch";
+import { readProtocolRejection } from "@/lib/protocolMismatch";
 import { useIsMobile } from "@/components/use-is-mobile";
 import { reloadPage } from "@/hooks/use-update-available";
 import { formatRelativeTime, type SessionViewStatus } from "@/lib/sessionView";
@@ -35,6 +32,7 @@ import { formatRelativeTime, type SessionViewStatus } from "@/lib/sessionView";
  *    它搬去了详情头部的进度条与芯片（决策 2）：每打开一条对话都要经过、几百毫秒
  *    后自己就好的状态，不该把转录顶下去，更不该是红的。
  *  - `blocking` 阻断可恢复——吸顶横幅，「一行结论 + 一行后果 + 至多一个出口」。
+ *    `protocolMismatch` 例外：判断不了该换哪一端，所以两端的出口各给一个。
  *  - `final` 终态只读——中性色。既成事实不是警报，红色会让人以为再试试也许能好。
  *
  * 外壳本身（三档 tone、容器查询下的动作换行、吸顶）已经抬进共享包的 `StatusBanner`
@@ -78,7 +76,7 @@ const SHAPE: Record<string, Shape> = {
   desktopAppNotRunning: { tone: "alarm", Icon: MonitorOff },
   pinnedAgentredUnavailable: { tone: "limited", Icon: TriangleAlert },
   // `alarm` 而不是 `limited`：这一档读也读不成（握手就没过），而且不会自己恢复——
-  // 得有人去更新两头里旧的那个。
+  // 两端得换成同一版本。
   protocolMismatch: { tone: "alarm", Icon: GitCompareArrows },
   deviceRevoked: { tone: "settled", Icon: Lock },
   loggedOut: { tone: "settled", Icon: LogIn },
@@ -109,9 +107,9 @@ export default function SessionStatusBanner({
   /**
    * 对端拒绝握手时它自己那句说明（`wireversion.Reject`）。
    *
-   * 读懂之后自己说，不原样贴：那句话里写着**两边各自的版本窗口**，是这一屏唯一说得出
-   * 「该去更新哪一头」的东西，但它是 Go 的 `fmt.Sprintf` 排版——中文界面上突然出现半句
-   * 英文源码日志，而真正的信息只有两个版本号。解析见 `lib/protocolMismatch`；认不出
+   * 读懂之后自己说，不原样贴：那句话里写着**两端各自的版本**，但它是 Go 的
+   * `fmt.Sprintf` 排版——中文界面上突然出现半句英文源码日志，而真正的信息只有两个
+   * 版本号。解析见 `lib/protocolMismatch`；认不出
    * 那句话时才退回原样呈现，取不到时退到通用说明——编一个版本号出来更坏。
    */
   protocolMismatchDetail?: string;
@@ -180,12 +178,6 @@ export default function SessionStatusBanner({
   if (!shape) return null;
   const { tone, Icon } = shape;
 
-  /** 认得出方向时才有；认不出（或不是这一档）就是 null。 */
-  const rejection: ProtocolRejection | null =
-    status === "protocolMismatch"
-      ? readProtocolRejection(protocolMismatchDetail)
-      : null;
-
   const title = NAMED_STATUSES.has(status)
     ? machineName
       ? t(`session.banner.${status}.title`, { machine: machineName })
@@ -235,14 +227,13 @@ export default function SessionStatusBanner({
             {t("session.banner.reconnect")}
           </Button>
         ) : null;
-      // 这三档的出口都是设备页。`protocolMismatch` 尤其不能给「重新连接」：重拨
-      // 一次只会被同样拒一次（客户端那一侧已经据此停掉重试了），要动的是那台机器
-      // 上的构建。
-      // 页面旧的那一头例外：要动的是这个控制台自己，用户在设备页什么都做不了——
-      // 出口是「重新加载」，与新版本提示条同一个动作（规格 2026-11-25 决策 B1）。
+      // 不能给「重新连接」：重拨一次只会被同样拒一次（客户端那一侧已经据此停掉重试
+      // 了），要换的是其中一端的构建。判断不了是哪一端，所以两个出口都给：「重新加载」
+      // 换上这个控制台的新构建，与新版本提示条同一个动作（规格 2026-11-25 决策 B1）；
+      // 设备页看得到那台机器的版本。
       case "protocolMismatch":
-        if (rejection?.stale === "page") {
-          return (
+        return (
+          <div className="flex w-full flex-col gap-2 @md:w-auto @md:flex-row">
             <Button
               variant="outline"
               size="sm"
@@ -252,9 +243,9 @@ export default function SessionStatusBanner({
               <RotateCw aria-hidden className="size-3.5" />
               {t("common.reload")}
             </Button>
-          );
-        }
-        return deviceLink();
+            {deviceLink()}
+          </div>
+        );
       case "desktopAppNotRunning":
       case "pinnedAgentredUnavailable":
         return deviceLink();
@@ -289,18 +280,14 @@ export default function SessionStatusBanner({
   }
 
   /**
-   * 协议版本这一档的正文：认得出方向就说清该动哪一头，认不出就带上对端原话，
-   * 两句都拿不到时交回 null，由通用正文接手。
+   * 协议版本这一档的正文：读得出两端版本就都摆出来，读不出就带上对端原话，
+   * 都拿不到时交回 null，由通用正文接手。
    */
   function protocolBody(): string | null {
     if (status !== "protocolMismatch") return null;
-    if (rejection) {
-      return t(
-        rejection.stale === "page"
-          ? "session.banner.protocolMismatch.bodyPageStale"
-          : "session.banner.protocolMismatch.bodyMachineStale",
-        { page: rejection.page, machine: rejection.machine },
-      );
+    const versions = readProtocolRejection(protocolMismatchDetail);
+    if (versions) {
+      return t("session.banner.protocolMismatch.bodyVersions", versions);
     }
     return protocolMismatchDetail
       ? t("session.banner.protocolMismatch.bodyDetailed", {

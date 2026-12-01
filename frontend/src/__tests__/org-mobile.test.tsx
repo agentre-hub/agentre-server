@@ -45,7 +45,7 @@ const chart: OrgChartResponse = {
       name: "Alice",
       department_sync_id: "dept-eng",
       sort_order: 0,
-      engine: null,
+      engine: { exec_constraint: { mode: "any" } },
       effective_engine: { sync_id: "", name: "", runtime: "" },
       engine_follows: true,
     },
@@ -330,7 +330,7 @@ describe("组织面手机形态：索引两行、摘要、chips", () => {
         name: "Alice",
         department_sync_id: "dept-eng",
         sort_order: 0,
-        engine: null,
+        engine: { exec_constraint: { mode: "any" } },
         effective_engine: {
           sync_id: "p-claude",
           name: "Claude work",
@@ -343,7 +343,7 @@ describe("组织面手机形态：索引两行、摘要、chips", () => {
         name: "Bob",
         department_sync_id: "dept-eng",
         sort_order: 1,
-        engine: null,
+        engine: { exec_constraint: { mode: "any" } },
         effective_engine: {
           sync_id: "p-codex",
           name: "Codex work",
@@ -921,7 +921,7 @@ describe("Agent / 部门新建超时：刷新看看（F5、W13 组织侧）", ()
       sync_id: "old-zed",
       name: "Zed",
       sort_order: 5,
-      engine: null,
+      engine: { exec_constraint: { mode: "any" } },
       effective_engine: { sync_id: "", name: "", runtime: "" },
       engine_follows: true,
     });
@@ -933,7 +933,7 @@ describe("Agent / 部门新建超时：刷新看看（F5、W13 组织侧）", ()
       sync_id: "made-zed",
       name: "Zed",
       sort_order: 6,
-      engine: null,
+      engine: { exec_constraint: { mode: "any" } },
       effective_engine: { sync_id: "", name: "", runtime: "" },
       engine_follows: true,
     });

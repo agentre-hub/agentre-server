@@ -71,11 +71,11 @@ export interface OrgModels {
 
 /**
  * 行尾写成员**生效**的引擎配置名（规格 2026-11-25「组织索引」：跟随部门 / 账号默认时同样
- * 写名字）。生效结果由服务端按成员 › 部门链 › 账号默认算好；解析不到任何一份（账号里一份
- * 配置都没有、或旧服务端的载荷里没有这个键）就不喂——包里「宿主没喂」即不写。
+ * 写名字）。生效结果由服务端按成员 › 部门链 › 账号默认算好；一份都解析不到就不喂——包里
+ * 「宿主没喂」即不写。
  */
 function effectiveEngineOf(a: OrgAgentItem): { name: string } | null {
-  const name = a.effective_engine?.sync_id ? a.effective_engine.name : "";
+  const name = a.effective_engine.sync_id ? a.effective_engine.name : "";
   return name ? { name } : null;
 }
 

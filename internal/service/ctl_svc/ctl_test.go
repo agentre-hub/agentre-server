@@ -50,7 +50,7 @@ func fixtureRows() []*sync_entity.SyncObject {
 		{ID: 40, Kind: syncwire.KindEngineProfile, SyncID: "be-1",
 			Payload: `{"name":"claude-red","type":"claudecode","provider_key":"prov-1","model_key":"mk-1","env_json":"{\"A\":\"1\"}","config":{"sandbox":"workspace"},"account_default":true}`},
 		{ID: 41, Kind: syncwire.KindEngineProfile, SyncID: "be-2", Payload: `{"name":"codex-red","type":"codex"}`},
-		{ID: 50, Kind: sync_entity.KindLLMProvider, SyncID: "prov-1", Payload: sealedProvider("prov-1", `{"name":"openrouter","type":"openai","base_url":"https://openrouter.ai/api","api_key":"`+plainAPIKey+`","default_model_key":"mk-1","enabled":true,"models":[{"model_key":"mk-1","model_id":"openai/gpt-5.1","name":"GPT","enabled":true,"context_window":400000}]}`)},
+		{ID: 50, Kind: sync_entity.KindLLMProvider, SyncID: "prov-1", Payload: sealedProvider("prov-1", `{"name":"openrouter","type":"openai","base_url":"https://openrouter.ai/api","api_key":"`+plainAPIKey+`","default_model_key":"mk-1","enabled":true,"models":[{"model_key":"mk-1","model_id":"openai/gpt-5.1","name":"GPT","enabled":true,"context_window":400000}],"reach":{"mode":"any"}}`)},
 		{ID: 60, Kind: sync_entity.KindProject, SyncID: "proj-1", Payload: `{"name":"agentre"}`},
 		{ID: 61, Kind: sync_entity.KindProjectAgent, SyncID: "pa-1", Payload: `{"project_sync_id":"proj-1","agent_sync_id":"agent-1"}`},
 		{ID: 62, Kind: sync_entity.KindProjectLocation, SyncID: "loc-1", ScopeSyncID: "proj-1", AgentredFingerprint: "fp-red", Payload: `{"path":"/srv/agentre"}`},
@@ -401,7 +401,7 @@ func TestWrite_GivenProviderUpdateEnabled_ThenEngineGetsEnabledTrue(t *testing.T
 	rows := fixtureRows()
 	for _, row := range rows {
 		if row.SyncID == "prov-1" {
-			row.Payload = sealedProvider("prov-1", `{"name":"openrouter","type":"openai","base_url":"https://openrouter.ai/api","api_key":"`+plainAPIKey+`","default_model_key":"mk-1","enabled":false,"models":[{"model_key":"mk-1","model_id":"openai/gpt-5.1","name":"GPT","enabled":true}]}`)
+			row.Payload = sealedProvider("prov-1", `{"name":"openrouter","type":"openai","base_url":"https://openrouter.ai/api","api_key":"`+plainAPIKey+`","default_model_key":"mk-1","enabled":false,"models":[{"model_key":"mk-1","model_id":"openai/gpt-5.1","name":"GPT","enabled":true}],"reach":{"mode":"any"}}`)
 		}
 	}
 	h := setupWith(t, rows)

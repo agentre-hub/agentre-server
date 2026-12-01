@@ -152,9 +152,8 @@ function encodeRpcErrorFrame(
 }
 
 describe("RelayClient Protobuf RPC boundary", () => {
-  // Given 对端（agentred / 桌面端）在 auth.account 上按精确匹配校验协议版本，且把
-  // 空版本一律判成「对端太旧」——proto3 里缺字段与显式空串同为零值；When 浏览器
-  // 建连；Then 握手必须自报本次编译进来的 wire 包版本。
+  // Given 对端（agentred / 桌面端）在 auth.account 上要求两端协议版本逐字相等，空版本
+  // 同样被拒——proto3 里缺字段与显式空串同为零值；When 浏览器建连；Then 握手必须自报本次编译进来的 wire 包版本。
   //
   // 这一条单独守：漏掉它，浏览器端整个连不上（auth.account 成功才置 connected），
   // 而其余用例都用假 socket 回一个 {ok:true}，永远发现不了握手里少了个字段。

@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -85,6 +86,8 @@ func TestCreateIssue_ThenServerAllocatesIDVersionAndWritesTheWirePayload(t *test
 	assert.EqualValues(t, 0, payloadKey(t, row.Payload, "closed_at"))
 	assert.NotContains(t, row.Payload, `"state"`,
 		"状态轴不进载荷：它完全由 stage 推导，两端各自算")
+	require.NoError(t, syncwire.RequirePayloadFields(syncwire.KindIssue, []byte(row.Payload)))
+	assert.Equal(t, "", payloadKey(t, row.Payload, "device_fingerprint"), "没指定设备也要写明确的空值")
 }
 
 // 建卡时挂上的标签各自是一行 issue_label，各吃一个版本号——关联本身也是一个

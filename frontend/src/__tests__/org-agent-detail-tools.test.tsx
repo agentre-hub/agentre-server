@@ -46,7 +46,7 @@ const chart: OrgChartResponse = {
         // 活下来，不能被丢或挪位。
         { key: "desktop-secret", enabled: true, note: "desktop-only" },
       ]),
-      engine: null,
+      engine: { exec_constraint: { mode: "any" } },
       effective_engine: { sync_id: "", name: "", runtime: "" },
       engine_follows: true,
     },

@@ -74,14 +74,11 @@ func dialMachine(
 	// ProtocolVersion 是握手的必填项:对端按**精确匹配**校验,并且把空版本判成
 	// 「对端太旧」(proto3 下缺字段与显式空串同为零值)。不带它 = 每一台机器都在
 	// auth.account 上被拒 = 一条会话都镜像不下来。
-	// MinSupportedProtocolVersion 与 ProtocolVersion 相等,不产生宽限窗口;带上它,
-	// daemon 收到的握手里这个字段就不是空串(spec「协议：版本窗口与自报版本」一节，决策 3)。
 	// 对端身份**不在请求体里**：它由对端核验凭据时从 server 的记录里取
 	// （2026-08-31-conversation-centric-addressing.md 决策 8）。本副本出示什么身份，因此
 	// 完全取决于 Supervisor.dial 为凭据记下了什么。
 	response, err := c.AuthAccount(ctx, &agentrewire.AuthAccountRequest{
 		Credential: credential, ProtocolVersion: wireversion.Protocol,
-		MinSupportedProtocolVersion: wireversion.MinSupported,
 	})
 	if err != nil {
 		c.Close()

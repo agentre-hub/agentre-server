@@ -42,7 +42,7 @@ func TestSnapshot_GivenAccountEngineObjects_ThenCarriesMetadataProfilesAndOnlyTh
 	sealed := sealedFor(t, 7, "anthropic-main", `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-secret","default_model_key":"m1","enabled":true,"models":[{"model_key":"m1","model_id":"claude-sonnet","name":"Sonnet","enabled":true,"context_window":200000}],"reach":{"mode":"devices","devices":["fp-1"]}}`)
 	expectSnapshotRows(t, []*sync_entity.SyncObject{
 		{UserID: 7, Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main", Payload: sealed},
-		{UserID: 7, Kind: sync_entity.KindLLMProvider, SyncID: "ollama", Payload: `{"name":"Ollama","type":"openai","base_url":"http://127.0.0.1:11434","api_key":"","models":[]}`},
+		{UserID: 7, Kind: sync_entity.KindLLMProvider, SyncID: "ollama", Payload: `{"name":"Ollama","type":"openai","base_url":"http://127.0.0.1:11434","api_key":"","models":[],"reach":{"mode":"any"}}`},
 		{UserID: 7, Kind: syncwire.KindEngineProfile, SyncID: "ep-acp",
 			Payload: `{"type":"acp","name":"ACP","provider_key":"","model_key":"","env_json":"","reasoning_effort":"","config":{"acpCommand":"/opt/acp/agent","acpArgs":["serve","--stdio"]}}`},
 		{UserID: 7, Kind: syncwire.KindEngineProfile, SyncID: "ep-cc",
@@ -63,9 +63,9 @@ func TestSnapshot_GivenAccountEngineObjects_ThenCarriesMetadataProfilesAndOnlyTh
 		ProviderKey: "anthropic-main", Name: "Anthropic", Type: "anthropic", BaseURL: "https://api.anthropic.com",
 		DefaultModelKey: "m1",
 		Models:          []syncwire.LLMProviderModel{{ModelKey: "m1", ModelID: "claude-sonnet", Name: "Sonnet", Enabled: true, ContextWindow: 200000}},
-		Reach:           &syncwire.LLMProviderReach{Mode: "devices", Devices: []string{"fp-1"}},
+		Reach:           syncwire.LLMProviderReach{Mode: "devices", Devices: []string{"fp-1"}},
 	}, got.Providers[0])
-	assert.Nil(t, got.Providers[1].Reach, "没写「谁能连到」的旧行如实缺席（接收端按任何设备）")
+	assert.Equal(t, syncwire.LLMProviderReach{Mode: "any"}, got.Providers[1].Reach)
 	assert.Equal(t, []syncwire.LLMProviderModel{}, got.Providers[1].Models)
 
 	require.Len(t, got.EngineProfiles, 2)
@@ -75,7 +75,7 @@ func TestSnapshot_GivenAccountEngineObjects_ThenCarriesMetadataProfilesAndOnlyTh
 	assert.Equal(t, syncwire.SnapshotEngineProfile{SyncID: "ep-cc", EngineProfilePayload: syncwire.EngineProfilePayload{
 		Type: "claudecode", Name: "Claude Code", ProviderKey: "anthropic-main", ModelKey: "m1",
 		EnvJSON: `{"HTTPS_PROXY":"http://127.0.0.1:7890"}`, ReasoningEffort: "high",
-		Config: syncwire.AgentBackendConfig{Sandbox: "workspace-write"}, AccountDefault: true,
+		Config: syncwire.EngineProfileConfig{Sandbox: "workspace-write"}, AccountDefault: true,
 	}}, got.EngineProfiles[1])
 
 	assert.Equal(t, []syncwire.SnapshotCLIPath{{Runtime: "claudecode", CLIPath: "/usr/local/bin/claude"}}, got.CLIPaths)

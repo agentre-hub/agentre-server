@@ -52,12 +52,16 @@ export interface FailedSend {
    * `sessionRunning` 是 agentred 明说的「会话运行中」（-32016）：这条会话上已经有一轮
    * 在跑，而它拒绝再开一轮、回落的插话也没被收下。同样是「一次请求都没落地」，重发是
    * 干净的 —— 等那一轮跑完。文案在 `console.sendFailure.sessionRunning`。
+   *
+   * `engineProfileUnavailable` 是 agentred 明说的「这台设备上没有这个会话的引擎配置」
+   * （-32017）：拒在任何动作之前，什么都没发出去。文案在 `console.sendFailure`。
    */
   kind:
     | Exclude<SendFailureKind, "executionUnavailable">
     | "notSent"
     | "imageWhileRunning"
-    | "sessionRunning";
+    | "sessionRunning"
+    | "engineProfileUnavailable";
   /** 对端自己的说明（仅 rejected 有），它已按自己的语言本地化过。 */
   detail?: string;
   /**
@@ -74,6 +78,23 @@ export interface FailedSend {
    */
   handedOffAt?: number;
 }
+
+/**
+ * agentred 用专属码说清原因的那两类，文案是控制台自己的口径；别的在 session 模块，按 kind
+ * 拼键名。这里写全键名，不拼：「无人引用」守卫要在源码里找得到它们。
+ */
+const CODED_COPY: Partial<
+  Record<FailedSend["kind"], { title: string; body: string }>
+> = {
+  sessionRunning: {
+    title: "console.sendFailure.sessionRunning.titleUnknown",
+    body: "console.sendFailure.sessionRunning.body",
+  },
+  engineProfileUnavailable: {
+    title: "console.sendFailure.engineProfileUnavailable.titleUnknown",
+    body: "console.sendFailure.engineProfileUnavailable.body",
+  },
+};
 
 export default function SendFailureBubble({
   failure,
@@ -119,19 +140,15 @@ export default function SendFailureBubble({
   // 只有 transport 那一类要先看一眼：另外几类都没走到对端，重发是干净的。
   const transport = failure.kind === "transport";
   // 「没走到对端」的那几类:说的是一件还能重来的事,不用惊叹号那副样子。
+  const coded = CODED_COPY[failure.kind];
   const neverLeft =
+    coded !== undefined ||
     failure.kind === "notSent" ||
-    failure.kind === "imageWhileRunning" ||
-    failure.kind === "sessionRunning";
-  // 前两类的文案在 session 模块；agentred 的「会话运行中」属控制台自己的口径。
-  const copyKey =
-    failure.kind === "sessionRunning"
-      ? "console.sendFailure.sessionRunning"
-      : `session.sendFailure.${failure.kind}`;
+    failure.kind === "imageWhileRunning";
   const Icon = transport || neverLeft ? CircleAlert : TriangleAlert;
 
   const title = neverLeft
-    ? t(`${copyKey}.titleUnknown`)
+    ? t(coded?.title ?? `session.sendFailure.${failure.kind}.titleUnknown`)
     : machineName
       ? t(`session.sendFailure.${failure.kind}.title`, { machine: machineName })
       : t(`session.sendFailure.${failure.kind}.titleUnknown`);
@@ -210,7 +227,7 @@ export default function SendFailureBubble({
           {transport ? (
             t("session.sendFailure.transport.body")
           ) : neverLeft ? (
-            t(`${copyKey}.body`)
+            t(coded?.body ?? `session.sendFailure.${failure.kind}.body`)
           ) : failure.detail ? (
             // 「它说：」标出这是**那台机器的原话**，不是本站的判断。对端已经按它
             // 自己的语言本地化过，原样转述，不替换成我们编的故事。

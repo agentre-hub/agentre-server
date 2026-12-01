@@ -333,18 +333,11 @@ func toIssueCardView(row *sync_entity.SyncObject, labels []IssueLabelView) Issue
 		SyncID: row.SyncID, Title: p.Title, Description: p.Description,
 		Stage: normalizeStage(p.Stage), Position: p.Position,
 		ProjectSyncID: p.ProjectSyncID, AgentSyncID: p.AgentSyncID,
-		EngineProfileSyncID: p.EngineProfileSyncID, DeviceFingerprint: derefString(p.DeviceFingerprint),
+		EngineProfileSyncID: p.EngineProfileSyncID, DeviceFingerprint: p.DeviceFingerprint,
 		LLMProviderKey: p.LLMProviderKey, LLMModelKey: p.LLMModelKey,
 		ClosedAt: p.ClosedAt, CreatedAt: row.Createtime, UpdatedAt: row.SyncUpdatedAt,
 		Labels: labels,
 	}
-}
-
-func derefString(v *string) string {
-	if v == nil {
-		return ""
-	}
-	return *v
 }
 
 // normalizeStage 空串与不认识的阶段一律归到第一列：迁移默认与旧行都可能是空串，

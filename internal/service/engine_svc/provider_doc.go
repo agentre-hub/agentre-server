@@ -15,11 +15,13 @@ import (
 type providerDoc map[string]json.RawMessage
 
 // newProviderDoc 是新建供应商的起点：契约的每个顶层键都在（空串 / false / 空数组），
-// 与 syncwire.LLMProviderPayload 零值编码出的键集一致。
+// 「谁能连到」是明确的任何设备——空模式是坏数据，没有一台设备连得到。
 func newProviderDoc() providerDoc {
-	raw, err := json.Marshal(syncwire.LLMProviderPayload{Models: []syncwire.LLMProviderModel{}})
+	raw, err := json.Marshal(syncwire.LLMProviderPayload{
+		Models: []syncwire.LLMProviderModel{}, Reach: syncwire.LLMProviderReach{Mode: syncwire.ReachAny},
+	})
 	if err != nil {
-		panic(err) // 零值结构体的编码不会失败
+		panic(err) // 这几个字段的编码不会失败
 	}
 	doc, _ := parseProviderDoc(string(raw))
 	return doc

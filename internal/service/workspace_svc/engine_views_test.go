@@ -24,7 +24,7 @@ func TestListAccountAgents_GivenMembers_ThenCarriesEffectiveEngineFollowsAndRunn
 	f.profile("p-claude", "claude_code", "", false)
 	f.profile("p-codex", "codex", "", true)
 	f.row(sync_entity.KindDepartment, "d-1", syncwire.DepartmentPayload{
-		Name: "工程", DefaultEngineProfileSyncID: ptrTo("p-codex")})
+		Name: "工程", DefaultEngineProfileSyncID: "p-codex"})
 	f.agent("a-own", "d-1", "p-claude", syncwire.ExecConstraintPayload{Mode: "any"})
 	f.agent("a-follow", "d-1", "", syncwire.ExecConstraintPayload{Mode: "any"})
 	f.device(20, "fp-a", device_entity.KindAgentred, true, 0)
@@ -89,14 +89,15 @@ func TestOrgChart_GivenMemberAndDepartmentEngine_ThenCarriesSettingsEffectiveEng
 	f := newDispatchFixture(t)
 	f.profile("p-claude", "claude_code", "", true)
 	f.row(sync_entity.KindDepartment, "d-1", syncwire.DepartmentPayload{
-		Name: "工程", DefaultEngineProfileSyncID: ptrTo("p-claude")})
+		Name: "工程", DefaultEngineProfileSyncID: "p-claude"})
 	f.row(sync_entity.KindAgent, "a-1", syncwire.AgentPayload{
 		Name: "前端", DepartmentSyncID: "d-1",
-		Engine: &syncwire.AgentEnginePayload{
+		Engine: syncwire.AgentEnginePayload{
 			ExecConstraint:     syncwire.ExecConstraintPayload{Mode: "labels", Labels: []string{"gpu"}},
 			SkillGrantsRuntime: "claude_code", SkillGrantsJSON: `{"x":"on"}`,
 		}})
-	f.row(sync_entity.KindAgent, "a-2", syncwire.AgentPayload{Name: "老成员"})
+	f.row(sync_entity.KindAgent, "a-2", syncwire.AgentPayload{
+		Name: "后端", Engine: syncwire.AgentEnginePayload{ExecConstraint: syncwire.ExecConstraintPayload{Mode: "any"}}})
 
 	got, err := f.svc.OrgChart(f.ctx, 7)
 	require.NoError(t, err)
@@ -108,7 +109,6 @@ func TestOrgChart_GivenMemberAndDepartmentEngine_ThenCarriesSettingsEffectiveEng
 		byID[a.SyncID] = a
 	}
 	a1 := byID["a-1"]
-	require.NotNil(t, a1.Engine)
 	assert.Empty(t, a1.Engine.EngineProfileSyncID)
 	assert.Equal(t, "labels", a1.Engine.ExecConstraint.Mode)
 	assert.Equal(t, []string{"gpu"}, a1.Engine.ExecConstraint.Labels)
@@ -118,7 +118,7 @@ func TestOrgChart_GivenMemberAndDepartmentEngine_ThenCarriesSettingsEffectiveEng
 	assert.True(t, a1.EngineFollows)
 
 	a2 := byID["a-2"]
-	assert.Nil(t, a2.Engine, "没有执行设置的旧载荷如实为空")
+	assert.Equal(t, "any", a2.Engine.ExecConstraint.Mode)
 	assert.Equal(t, "p-claude", a2.EffectiveEngine.SyncID, "跟随账号默认")
 }
 
@@ -148,29 +148,6 @@ func TestUpdateOrgObject_GivenPartialAgentEngine_ThenMergedIntoTheExistingSettin
 	assert.Equal(t, "claude_code", engine["skill_grants_runtime"])
 	assert.EqualValues(t, 1, engine["future_sub_key"])
 	assert.Equal(t, map[string]any{"mode": "devices", "devices": []any{"fp-a"}}, engine["exec_constraint"])
-}
-
-func TestUpdateOrgObject_GivenAgentWithoutEngine_ThenEngineWrittenFresh(t *testing.T) {
-	ctx, mObj, _, _, svc := setupWorkspaceTest(t)
-	mState := registerSyncStateMock(t)
-	mObj.EXPECT().FindForUpdate(gomock.Any(), int64(7), "a-1").Return(
-		liveOrgRow(1, sync_entity.KindAgent, "a-1", `{"name":"前端"}`), nil)
-	mObj.EXPECT().Find(gomock.Any(), int64(7), "p-2").Return(
-		liveOrgRow(2, syncwire.KindEngineProfile, "p-2", `{"type":"codex"}`), nil)
-	mState.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(5), nil)
-	var saved *sync_entity.SyncObject
-	mObj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, o *sync_entity.SyncObject) error { saved = o; return nil })
-
-	_, err := svc.UpdateOrgObject(ctx, OrgWriteInput{
-		UserID: 7, Kind: sync_entity.KindAgent, SyncID: "a-1",
-		Fields: map[string]any{"engine": map[string]any{"engine_profile_sync_id": "p-2"}}})
-	require.NoError(t, err)
-	engine, ok := payloadKey(t, saved.Payload, "engine").(map[string]any)
-	require.True(t, ok)
-	assert.Equal(t, "p-2", engine["engine_profile_sync_id"])
-	assert.Equal(t, map[string]any{"mode": "any"}, engine["exec_constraint"],
-		"新写出的执行设置必须带约束（桌面端按 any 读缺席，但载荷形状照契约补齐）")
 }
 
 // 执行目标这一类对象已经不存在：浏览器再也写不进它。

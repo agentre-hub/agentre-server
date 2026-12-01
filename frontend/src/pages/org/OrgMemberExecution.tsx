@@ -88,7 +88,7 @@ export function OrgMemberExecution({
     const id = engine.idOf(syncId);
     return id > 0 ? (engine.options[id - 1] ?? null) : null;
   };
-  const value = engine.idOf(agent.engine?.engine_profile_sync_id);
+  const value = engine.idOf(agent.engine.engine_profile_sync_id);
   // 清单还没到（或读失败）时，跟随那一项按服务端算好的生效配置画名字与运行时。
   const inherited =
     optionOf(memberInheritedSyncId(agent, departmentBySync, engineProfiles)) ??
@@ -103,7 +103,7 @@ export function OrgMemberExecution({
   const refreshKey = [
     agent.sync_id,
     effective?.sync_id ?? "",
-    JSON.stringify(agent.engine?.exec_constraint ?? null),
+    JSON.stringify(agent.engine.exec_constraint),
   ].join("|");
   const [attempt, setAttempt] = React.useState(0);
   const [availability, setAvailability] = React.useState<{
