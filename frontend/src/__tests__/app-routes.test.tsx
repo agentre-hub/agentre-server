@@ -214,7 +214,7 @@ describe("App shell wiring", () => {
       renderAt("/privacy");
       expect(
         await screen.findByText(
-          "API keys are hosted for your account and synced only to your own devices.",
+          "API keys are hosted for your account and stored encrypted. They are synced only to your own desktop apps; when a run uses agentred, the key is leased to it temporarily and kept only in memory.",
         ),
       ).toBeTruthy();
     });

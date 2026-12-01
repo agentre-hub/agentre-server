@@ -77,6 +77,9 @@
     "imageWhileRunning": {
       "titleUnknown": "图片插不进正在跑的这一轮",
       "body": "这一轮还在跑，中途只添得进文字。这条一帧都没发出去——等它跑完再发。"
+    },
+    "syncVersionMismatch": {
+      "titleUnknown": "这条消息没有发出去"
     }
   },
   "sendPending": {

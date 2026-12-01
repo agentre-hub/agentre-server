@@ -277,6 +277,23 @@ describe("overview: 摘要四格", () => {
     expect(within(tile).getByText("Office Mac mini is offline")).toBeTruthy();
   });
 
+  it("点名的离线机器用账号名：用户起过备注名时不写自报的主机名", async () => {
+    serve({
+      "/v1/devices": {
+        devices: [
+          { ...devices[0] },
+          { ...devices[1], display_name: "办公室的 Mac" },
+        ],
+      },
+    });
+    renderOverview();
+
+    await screen.findByText("Devices online");
+    const tile = screen.getByTestId("tile-online");
+    expect(within(tile).getByText("办公室的 Mac is offline")).toBeTruthy();
+    expect(within(tile).queryByText("Office Mac mini is offline")).toBeNull();
+  });
+
   it("agrctl 的 cli 设备离线也不算设备在线，副行不点它的名", async () => {
     serve({
       "/v1/devices": {

@@ -26,6 +26,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import {
   Button,
+  DeviceLabel,
   DeviceListRow,
   DeviceSortableList,
   DialogShell,
@@ -41,9 +42,12 @@ import {
   Skeleton,
   SortableDevice,
   cn,
+  deviceLabelText,
   moveDeviceOrder,
+  useUiTranslation,
   type DeviceDetailPorts,
   type DeviceListItemView,
+  type DeviceLabelParts,
   type DeviceLocalPathDTO,
   type DeviceProjectOptionView,
   type DeviceRowDragBinding,
@@ -87,6 +91,7 @@ import { api } from "@/lib/api";
 import { DEVICE_KIND_ICONS, deviceKindLabel } from "@/lib/deviceKind";
 import {
   deviceDisplayName,
+  deviceLabelLookup,
   fetchDevices,
   renameDevice,
   revokeDevice,
@@ -565,6 +570,7 @@ function DeviceIcon({
  */
 function DeviceRow({
   d,
+  label,
   isExpanded,
   onToggle,
   onRename,
@@ -574,9 +580,12 @@ function DeviceRow({
   latest,
   onDevices,
   t,
+  uiT,
   locale,
 }: {
   d: DeviceItem;
+  /** 整页名单算出的标签（同名设备靠它分开）。 */
+  label: DeviceLabelParts;
   isExpanded: boolean;
   onToggle: () => void;
   onRename: () => void;
@@ -588,6 +597,8 @@ function DeviceRow({
   /** 升级轮询取到的新清单：回填给页面，卡上的版本因此跟着变。 */
   onDevices: (devices: DeviceItem[]) => void;
   t: (key: string, opts?: Record<string, unknown>) => string;
+  /** 共享包的文案取词（设备标签那几个后缀）。 */
+  uiT: (key: string, opts?: Record<string, unknown>) => string;
   /** i18n.language。相对时刻要它，`t` 带不出来。 */
   locale: string;
 }) {
@@ -620,8 +631,6 @@ function DeviceRow({
   const versionText = isAgentred
     ? deviceVersionText(versionState, t)
     : d.version;
-  // 这一行到底叫什么：账号级备注名优先，没设过才是设备自报的主机名。
-  const name = deviceDisplayName(d);
   // 在线的行不说时间。在线徽标来自中继的 Redis 在线登记（30 秒 TTL），而
   // `last_seen_at` 是中继保持连接期间根本不刷新的库字段——两个事实无条件并排拼在
   // 一起，实测就成了「在线 · linux · 0.1.0 · 1小时前」这种自相矛盾的副行。在线这件事
@@ -658,9 +667,11 @@ function DeviceRow({
           testId={`device-icon-${d.id}`}
           className="size-[18px] shrink-0 text-muted-foreground"
         />
-        <span className="min-w-0 flex-1 truncate text-prose font-semibold">
-          {name}
-        </span>
+        <DeviceLabel
+          parts={label}
+          className="flex-1 text-prose font-semibold"
+          suffixClassName="font-normal text-muted-foreground"
+        />
         <span className="rounded-md bg-button-fill px-1.5 py-0.5 font-mono text-3xs font-medium text-muted-foreground">
           {deviceKindLabel(d.kind, t)}
         </span>
@@ -688,7 +699,7 @@ function DeviceRow({
         {revocable && (
           <DeviceRowMenu
             id={d.id}
-            name={name}
+            name={deviceLabelText(label, uiT)}
             onRename={onRename}
             onRevoke={onRevoke}
           />
@@ -742,6 +753,7 @@ function DeviceRow({
 function DispatchDeviceRow({
   d,
   view,
+  label,
   isExpanded,
   onToggle,
   onRename,
@@ -756,10 +768,13 @@ function DispatchDeviceRow({
   onMoveDown,
   now,
   t,
+  uiT,
   locale,
 }: {
   d: DeviceItem;
   view: DeviceListItemView;
+  /** 整份名单算出的标签。 */
+  label: DeviceLabelParts;
   isExpanded: boolean;
   onToggle: () => void;
   onRename: () => void;
@@ -774,6 +789,7 @@ function DispatchDeviceRow({
   onMoveDown?: () => void;
   now: number;
   t: (key: string, opts?: Record<string, unknown>) => string;
+  uiT: (key: string, opts?: Record<string, unknown>) => string;
   locale: string;
 }) {
   const sessionActive = isExpanded && d.online;
@@ -798,6 +814,7 @@ function DispatchDeviceRow({
     <DeviceListRow
       testId={`device-row-${d.id}`}
       device={{ ...view, version: version || undefined }}
+      label={label}
       now={now}
       expanded={isExpanded}
       onExpandedChange={onToggle}
@@ -816,7 +833,7 @@ function DispatchDeviceRow({
         isRevocable(d) ? (
           <DeviceRowMenu
             id={d.id}
-            name={view.name}
+            name={deviceLabelText(label, uiT)}
             onRename={onRename}
             onRevoke={onRevoke}
           />
@@ -861,11 +878,14 @@ function isOnline(d: DeviceItem): boolean {
  */
 function MobileDeviceRow({
   d,
+  label,
   latest,
   t,
   locale,
 }: {
   d: DeviceItem;
+  /** 整页名单算出的标签。 */
+  label: DeviceLabelParts;
   latest: string;
   t: (key: string, opts?: Record<string, unknown>) => string;
   locale: string;
@@ -906,14 +926,13 @@ function MobileDeviceRow({
         />
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span
+        <DeviceLabel
+          parts={label}
           className={cn(
-            "truncate text-sm font-medium",
+            "text-sm font-medium",
             isOnline(d) ? "text-foreground" : "text-muted-foreground",
           )}
-        >
-          {deviceDisplayName(d)}
-        </span>
+        />
         <span
           data-testid="device-meta"
           title={d.online ? undefined : lastActiveTitle(d.last_seen_at)}
@@ -1247,6 +1266,8 @@ function useUnstableStrip() {
 
 export default function Devices() {
   const { t, i18n } = useTranslation();
+  // 设备标签的后缀归共享包（agentreUi 命名空间）。
+  const { t: uiT } = useUiTranslation();
   const locale = i18n.language;
   const isMobile = useIsMobile();
   // 手机上点一行进入的那台（规格 2026-11-05 决策 15）；桌面宽度下不用它。
@@ -1280,6 +1301,14 @@ export default function Devices() {
     const id = requestAnimationFrame(() => renameInputRef.current?.focus());
     return () => cancelAnimationFrame(id);
   }, [renaming]);
+  /**
+   * 整页所有行（含下面那些不参与派发的登录）的标签。按**整份**设备清单算一次：
+   * 同名设备靠类型与指纹分开，cli / web 只有指纹那一截。
+   */
+  const deviceLabels = useMemo(() => deviceLabelLookup(devices), [devices]);
+  const labelOf = (d: DeviceItem): DeviceLabelParts => deviceLabels.partsOf(d);
+  const revokingLabel = revoking ? deviceLabelText(labelOf(revoking), uiT) : "";
+
   /**
    * 撤销确认里那一行事实：种类 · 平台 · 版本 · 最后在线。
    *
@@ -1708,7 +1737,7 @@ export default function Devices() {
         <ConfirmSheet
           open={!!revoking}
           title={t("device.manage.revokeConfirmTitleNamed", {
-            name: revoking ? deviceDisplayName(revoking) : "",
+            name: revokingLabel,
           })}
           description={t("device.manage.revokeConfirmBody")}
           error={revokeError}
@@ -1753,7 +1782,7 @@ export default function Devices() {
         */}
           <DialogShellHeader
             title={t("device.manage.revokeConfirmTitleNamed", {
-              name: revoking ? deviceDisplayName(revoking) : "",
+              name: revokingLabel,
             })}
             danger
             busy={submitting}
@@ -1864,6 +1893,7 @@ export default function Devices() {
                         <DispatchDeviceRow
                           d={d}
                           view={view}
+                          label={labelOf(d)}
                           isExpanded={expanded.has(d.id)}
                           onToggle={() => toggleExpand(d)}
                           onRename={() => openRename(d)}
@@ -1892,6 +1922,7 @@ export default function Devices() {
                           }
                           now={now}
                           t={t}
+                          uiT={uiT}
                           locale={locale}
                         />
                       )}
@@ -1903,6 +1934,7 @@ export default function Devices() {
                 <DeviceRow
                   key={d.id}
                   d={d}
+                  label={labelOf(d)}
                   isExpanded={expanded.has(d.id)}
                   onToggle={() => toggleExpand(d)}
                   onRename={() => openRename(d)}
@@ -1918,6 +1950,7 @@ export default function Devices() {
                   latest={latest}
                   onDevices={applyList}
                   t={t}
+                  uiT={uiT}
                   locale={locale}
                 />
               ))}
@@ -2032,6 +2065,7 @@ export default function Devices() {
                       <MobileDeviceRow
                         key={d.id}
                         d={d}
+                        label={labelOf(d)}
                         latest={latest}
                         t={t}
                         locale={locale}
@@ -2045,6 +2079,7 @@ export default function Devices() {
                       <MobileDeviceRow
                         key={d.id}
                         d={d}
+                        label={labelOf(d)}
                         latest={latest}
                         t={t}
                         locale={locale}

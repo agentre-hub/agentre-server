@@ -17,6 +17,7 @@ import {
 import {
   ErrCodeEngineProfileUnavailable,
   ErrCodeSessionRunning,
+  ErrCodeSyncVersionMismatch,
   rpcMethods,
   SessionLifecycleRunning,
   type AnyRpcMethod,
@@ -37,6 +38,7 @@ import i18n from "@/i18n";
 import { ThemeProvider } from "@agentre-hub/agentre-ui";
 import SessionDetailView from "@/components/session/SessionDetailView";
 import { edgeClasses } from "./helpers/edge-classes";
+import { syncVersionsDetails } from "./helpers/sync-versions";
 import { RELAY_TAIL_FRAMES } from "@/components/session/useTranscriptScrollback";
 import { writeReasoningEffortToOrigin } from "@/components/session/sessionMirror";
 import { resetLiveTurns, useLiveTurns } from "@/lib/liveSessions";
@@ -2873,9 +2875,12 @@ describe("会话详情页:插话之后的排队队列", () => {
 describe("会话详情页:发送失败的三类诊断(缺口二)", () => {
   const desktopRow = { ...deviceRow, kind: "desktop" };
 
-  function mount(onSend: (method: unknown) => unknown) {
+  function mount(
+    onSend: (method: unknown) => unknown,
+    device: Record<string, unknown> = desktopRow,
+  ) {
     mockedApi.mockImplementation(async (path) => {
-      if (path === "/v1/devices") return { devices: [desktopRow] };
+      if (path === "/v1/devices") return { devices: [device] };
       throw new Error("unexpected: " + path);
     });
     fakeClient.request.mockImplementation(async (method: unknown) => {
@@ -2979,6 +2984,58 @@ describe("会话详情页:发送失败的三类诊断(缺口二)", () => {
     expect(bubble.textContent).toContain("Continue it from the desktop app");
     expect(bubble.textContent).not.toContain(raw);
     expect(bubble.textContent).toContain("顺便把标题也改了");
+    expect(composerDisabled()).toBe(false);
+  });
+
+  // Given 目标设备起过账号级备注名
+  // When  一次发送失败要在气泡里点名那台机器
+  // Then  写的是账号名（用户自己起的那个），不是设备自报的主机名。
+  it("Given a renamed target device When a send fails Then the bubble uses the account name", async () => {
+    mount(
+      () => {
+        throw new RelayError(-1, "relay: 连接已断开");
+      },
+      { ...desktopRow, name: "studio-box", display_name: "办公室的 Mac" },
+    );
+
+    await renderAndSend("继续");
+
+    const bubble = await screen.findByTestId("send-failure");
+    expect(bubble.textContent).toContain("办公室的 Mac");
+    expect(bubble.textContent).not.toContain("studio-box");
+  });
+
+  // Given agentred 回 -32009（它和 server 的同步版本不一致）
+  // When  用户发消息
+  // Then  这条消息在送出之前就被拒：专属气泡、两端版本都写出来、写入不停用。
+  it("Given run 回 -32009 When 发消息 Then 同步版本不一致的专属失败气泡写出两端版本", async () => {
+    mount((m) => {
+      if (m === rpcMethods.runtimeRun)
+        throw new RelayError(
+          ErrCodeSyncVersionMismatch,
+          "sync version mismatch",
+          syncVersionsDetails({
+            server_version: "0.2.0",
+            agentred_version: "0.1.0",
+          }),
+        );
+      throw new Error("unexpected: " + m);
+    });
+
+    await renderAndSend("顺便把标题也改了");
+
+    const bubble = await screen.findByTestId("send-failure");
+    expect(bubble.getAttribute("data-failure-kind")).toBe(
+      "syncVersionMismatch",
+    );
+    expect(bubble.textContent).toContain(
+      "agentred and the server use different versions: the server uses 0.2.0, agentred uses 0.1.0. Both sides must use the same version.",
+    );
+    expect(bubble.textContent).toContain("顺便把标题也改了");
+    // 重发是干净的：它一帧都没发出去。
+    expect(
+      within(bubble).getByTestId("send-failure-retry").textContent,
+    ).toContain("Resend");
     expect(composerDisabled()).toBe(false);
   });
 
@@ -3733,6 +3790,41 @@ describe("会话详情：历史来自 server 镜像", () => {
     expect(banner.textContent).toMatch(/not queued/i);
     // 只读条不复述横幅那一整段：它只说「等谁」。
     expect(readonly.textContent).not.toMatch(/not queued/i);
+  });
+
+  it("设备起过备注名：离线时页头、横幅和只读条都用账号名，不写自报的主机名", async () => {
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path === "/v1/devices")
+        return {
+          devices: [
+            {
+              ...offlineDevice,
+              name: "studio-box",
+              display_name: "办公室的 Mac",
+            },
+          ],
+        };
+      if (path.startsWith("/v1/agent-sessions?"))
+        return {
+          total: 1,
+          items: [{ peer_fingerprint: "fp-1", conversation_id: "42" }],
+        };
+      if (path.startsWith("/v1/agent-sessions/transcript"))
+        return framePage([{ seq: 1, text: "离线转录" }]);
+      throw new Error("unexpected: " + path);
+    });
+
+    renderOfflinePage();
+    await screen.findByText(/离线转录/);
+
+    expect(
+      screen.getByTestId("session-compose-readonly").textContent,
+    ).toContain("办公室的 Mac");
+    expect(screen.getByRole("alert").textContent).toContain("办公室的 Mac");
+    expect(screen.getByTestId("session-detail-header").textContent).toContain(
+      "办公室的 Mac",
+    );
+    expect(document.body.textContent).not.toContain("studio-box");
   });
 
   /**

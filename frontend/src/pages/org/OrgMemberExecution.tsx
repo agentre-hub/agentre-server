@@ -209,6 +209,7 @@ export function OrgMemberExecution({
         devices={devices.map((d) => ({
           fingerprint: d.fingerprint,
           name: d.name,
+          kind: d.kind,
         }))}
         onChange={setConstraint}
       />

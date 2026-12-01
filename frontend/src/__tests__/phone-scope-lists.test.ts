@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
+import i18n from "@/i18n";
+import type { DeviceItem } from "@/lib/devices";
 import {
   buildScopeAgentGroups,
+  buildScopeMachines,
+  machineScopeLabel,
   phoneScopeOf,
 } from "@/pages/chat/phoneScopeLists";
 
@@ -39,5 +43,53 @@ describe("buildScopeAgentGroups", () => {
       ["a", true, undefined],
       ["b", false, undefined],
     ]);
+  });
+});
+
+/**
+ * 同名设备（规格 2026-11-30）：手机范围弹层的机器行程与页头标题用同一句话 ——
+ * 名字是账号名，后缀来自整份设备名单。
+ */
+function scopedDevice(over: Partial<DeviceItem> = {}): DeviceItem {
+  return {
+    id: 1,
+    name: "build-box",
+    display_name: "",
+    kind: "agentred",
+    platform: "linux",
+    version: "1.0.0",
+    fingerprint: "sha256:aaaaaa1111",
+    last_seen_at: 1,
+    status: 1,
+    online: true,
+    is_this_device: false,
+    protocol_mismatch: false,
+    daemon_commit: "",
+    daemon_build_known: false,
+    ...over,
+  };
+}
+
+const uiT = i18n.getFixedT("en", "agentreUi");
+
+describe("buildScopeMachines 的同名设备", () => {
+  it("Given two same-name agentreds, When the scope list is built, Then each name carries the kind and fingerprint", () => {
+    const devices = [
+      scopedDevice({ id: 1, fingerprint: "sha256:aaaaaa1111" }),
+      scopedDevice({ id: 2, fingerprint: "sha256:bbbbbb2222" }),
+    ];
+    expect(buildScopeMachines(devices, null, uiT).map((m) => m.name)).toEqual([
+      "build-box (agentred · aaaaaa)",
+      "build-box (agentred · bbbbbb)",
+    ]);
+    expect(machineScopeLabel(devices, 2, uiT)).toBe(
+      "build-box (agentred · bbbbbb)",
+    );
+  });
+
+  it("Given one machine with a unique name, When the scope list is built, Then the name has no suffix", () => {
+    const devices = [scopedDevice({ display_name: "办公室的 Mac" })];
+    expect(buildScopeMachines(devices, null, uiT)[0].name).toBe("办公室的 Mac");
+    expect(machineScopeLabel(devices, 1, uiT)).toBe("办公室的 Mac");
   });
 });

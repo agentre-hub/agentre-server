@@ -10,6 +10,7 @@ import i18n from "@/i18n";
 import { relayClientPool } from "@/lib/relayClientPool";
 import { createBrowserEngineSettingsPorts } from "@/lib/enginePorts";
 import { ensureRelayTicket } from "@/lib/relayTicket";
+import { syncVersionsDetails } from "./helpers/sync-versions";
 
 const relay = vi.hoisted(() => ({
   connect: vi.fn(),
@@ -1144,5 +1145,64 @@ describe("写失败的说法", () => {
     const err = await p.deleteProvider(provider.id).catch((e: unknown) => e);
     expect((err as Error).message).toContain("502");
     expect((err as Error).message).not.toMatch(/non-JSON|\/v1\//);
+  });
+});
+
+/**
+ * -32009（agentred 与 server 的同步版本不一致）：供应商测试与模型发现同一句话，
+ * 两端版本都写出来；读不出版本就只说版本不一致，不露线上的英文原文。
+ */
+describe("同步版本不一致（-32009）", () => {
+  function mismatched(details?: Uint8Array) {
+    return Object.assign(new Error("sync version mismatch"), {
+      code: -32009,
+      ...(details ? { raw: details } : {}),
+    });
+  }
+
+  it("Given both versions, When testing or discovering, Then both report the same sentence with both versions", async () => {
+    await i18n.changeLanguage("en");
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path === "/v1/devices") return devicesResponse();
+      if (path === "/v1/engine/providers") return { providers: [] };
+      throw new Error(`unexpected api call: ${path}`);
+    });
+    relay.request.mockRejectedValue(
+      mismatched(
+        syncVersionsDetails({
+          server_version: "0.2.0",
+          agentred_version: "0.1.0",
+        }),
+      ),
+    );
+    const sentence =
+      "agentred and the server use different versions: the server uses 0.2.0, agentred uses 0.1.0. Both sides must use the same version.";
+
+    const adapter = ports();
+    await expect(
+      adapter.testProvider!("anthropic-main"),
+    ).resolves.toMatchObject({ ok: false, message: sentence });
+    await expect(adapter.discoverModels!("anthropic-main")).rejects.toThrow(
+      sentence,
+    );
+  });
+
+  it("Given no readable versions, When testing, Then the sentence shows no empty version", async () => {
+    await i18n.changeLanguage("en");
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path === "/v1/devices") return devicesResponse();
+      if (path === "/v1/engine/providers") return { providers: [] };
+      throw new Error(`unexpected api call: ${path}`);
+    });
+    relay.request.mockRejectedValue(mismatched());
+
+    const adapter = ports();
+    await expect(
+      adapter.testProvider!("anthropic-main"),
+    ).resolves.toMatchObject({
+      ok: false,
+      message:
+        "agentred and the server use different versions. Both sides must use the same version.",
+    });
   });
 });

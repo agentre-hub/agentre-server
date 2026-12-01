@@ -688,9 +688,9 @@ describe("本站的项目 ports", () => {
       };
     }
 
-    it("机器清单取的是账号下的设备，翻成包认识的那四格", async () => {
+    it("机器清单取的是账号下的设备，翻成包认识的那几格（含类型与指纹，名字用账号名）", async () => {
       restMocks.fetchDevices.mockResolvedValue([
-        device({}),
+        device({ display_name: "build-box-renamed" }),
         device({
           id: 2,
           name: "laptop",
@@ -702,8 +702,20 @@ describe("本站的项目 ports", () => {
       const ports = createProjectCreatePorts(createProjectFsPort());
       expect(ports.machines).toBeDefined();
       await expect(ports.machines!.list()).resolves.toEqual([
-        { id: "fp-1", name: "build-box", kind: "agentred", online: true },
-        { id: "fp-2", name: "laptop", kind: "desktop", online: false },
+        {
+          id: "fp-1",
+          name: "build-box-renamed",
+          kind: "agentred",
+          online: true,
+          fingerprint: "fp-1",
+        },
+        {
+          id: "fp-2",
+          name: "laptop",
+          kind: "desktop",
+          online: false,
+          fingerprint: "fp-2",
+        },
       ]);
     });
 
@@ -720,7 +732,13 @@ describe("本站的项目 ports", () => {
       ]);
       const ports = createProjectCreatePorts(createProjectFsPort());
       await expect(ports.machines!.list()).resolves.toEqual([
-        { id: "fp-1", name: "build-box", kind: "agentred", online: true },
+        {
+          id: "fp-1",
+          name: "build-box",
+          kind: "agentred",
+          online: true,
+          fingerprint: "fp-1",
+        },
       ]);
     });
 

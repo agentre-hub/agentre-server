@@ -22,10 +22,10 @@ import {
   SessionRowSkeleton,
   useUiTranslation,
   type AgentInfo,
+  type DeviceLabelParts,
   type ImportDialogPrefill,
   type IndexGroupNode,
   type ImportOutcome,
-  type MachineInfo,
   type ProjectHeaderActionsProps,
   type ProjectNode,
   type SessionRowLinkRenderer,
@@ -47,7 +47,11 @@ import type {
   MirrorIndexRow,
 } from "@/pages/chat/chatRows";
 import type { NewConvAgent } from "@/components/session/newconv/types";
-import { INDEX_AXES, type IndexAxis } from "@/lib/sessionAxes";
+import {
+  INDEX_AXES,
+  type ChatMachineInfo,
+  type IndexAxis,
+} from "@/lib/sessionAxes";
 import { deviceIdOfGroupKey, scopeOfGroup } from "@/lib/sessionScope";
 import {
   formatRelativeTime,
@@ -179,6 +183,7 @@ function importPrefillOf(group: MirrorIndexGroup): ImportDialogPrefill {
 
 function GroupHeader({
   group,
+  machineLabel,
   state,
   note,
   count,
@@ -192,6 +197,8 @@ function GroupHeader({
   agentAvatarIcon,
 }: {
   group: MirrorIndexGroup;
+  /** 整份机器名单算出的名字；同名设备靠它分开。 */
+  machineLabel?: DeviceLabelParts;
   /** 这台机器的额外说明（最后在线）。 */
   note?: { lastSeenAt?: number };
   /** 这一组有几条。**已经答上来**的机器才给（含 0）——没答上来时它不成立。 */
@@ -383,6 +390,7 @@ function GroupHeader({
         {...common}
         actions={actions}
         machine={{ name: group.label, online: !group.offline }}
+        label={machineLabel}
       />
     ) : group.kind === "unassignedProject" ? (
       // 「随手对话」是一个正当的去处，不是分类失败的残留——所以它的字形是「对话」
@@ -484,7 +492,7 @@ export interface SessionIndexProps {
   rows: MirrorIndexRow[];
   projects: ProjectNode[];
   agents: SessionIndexAgent[];
-  machines: MachineInfo[];
+  machines: ChatMachineInfo[];
   /**
    * 机器轴上每台**在线**机器此刻的连接档位（设备标识 → 档位）。索引只拿它判断
    * 一件事：这台机器到底有没有交出清单——没交出的时候「这台机器上还没有对话」
@@ -699,6 +707,8 @@ export default function SessionIndex({
           id: m.deviceId,
           name: m.name,
           online: m.online,
+          ...(m.kind ? { kind: m.kind as "agentred" | "desktop" } : {}),
+          ...(m.fingerprint ? { fingerprint: m.fingerprint } : {}),
         })),
         agents: importAgents,
         openSession: (deviceId, conversationId) =>
@@ -1175,6 +1185,13 @@ export default function SessionIndex({
                       : ({ expanded, toggle }) => (
                           <GroupHeader
                             group={group}
+                            machineLabel={
+                              group.kind === "machine"
+                                ? machines.find(
+                                    (m) => m.deviceId === machineDeviceId,
+                                  )?.label
+                                : undefined
+                            }
                             state={machineState}
                             note={machineNotes?.[machineDeviceId]}
                             count={

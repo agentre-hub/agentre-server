@@ -1719,6 +1719,28 @@ describe("手机首页：范围弹层", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("同名设备：清单行和收到这台机器之后的页头标题都带后缀（规格 2026-11-30）", async () => {
+    stubApi(
+      rows,
+      [
+        { ...agentred, display_name: "书房" },
+        { ...offlineMachine, name: "书房", kind: "desktop" },
+      ],
+      { agents: agentRoster, projects: projectRoster },
+    );
+    mockUseRelay.mockReturnValue(connectedRelay());
+    const sheet = await open();
+
+    fireEvent.click(within(sheet).getByRole("tab", { name: "Machine" }));
+    expect(
+      within(sheet).getByTestId("scope-item-machine-2").textContent,
+    ).toContain("书房 (Desktop)");
+    fireEvent.click(within(sheet).getByTestId("scope-item-machine-1"));
+    expect(
+      await screen.findByRole("button", { name: /书房 \(agentred\)/ }),
+    ).toBeTruthy();
+  });
+
   it("「全部对话」清掉范围；弹层从当前范围所在的那一档打开", async () => {
     stub();
     const sheet = await open("/chat?axis=agent&agent=ag-1");

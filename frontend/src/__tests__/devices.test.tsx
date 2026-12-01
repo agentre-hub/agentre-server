@@ -1054,3 +1054,104 @@ describe("窄屏也要成立", () => {
     }
   });
 });
+
+/**
+ * 同名设备（规格 2026-11-30）：整页所有行（含下面那些不参与派发的登录）都用
+ * 整份名单算出的标签；撤销确认里也写标签，用户看得见自己点的是哪一台。
+ */
+describe("设备页的同名设备", () => {
+  function sameNameDevice(over: Record<string, unknown>) {
+    return {
+      name: "build-box",
+      display_name: "",
+      kind: "agentred",
+      platform: "linux",
+      version: "1.0.0",
+      fingerprint: "fp-1",
+      last_seen_at: 1754000000000,
+      status: 1,
+      online: true,
+      is_this_device: false,
+      protocol_mismatch: false,
+      daemon_commit: "",
+      daemon_build_known: false,
+      ...over,
+    };
+  }
+
+  const list = [
+    sameNameDevice({ id: 1, fingerprint: "sha256:aaaaaa1111" }),
+    sameNameDevice({ id: 2, fingerprint: "sha256:bbbbbb2222" }),
+    sameNameDevice({
+      id: 3,
+      kind: "cli",
+      fingerprint: "sha256:cccccc3333",
+      online: false,
+    }),
+    sameNameDevice({
+      id: 4,
+      kind: "cli",
+      fingerprint: "sha256:dddddd4444",
+      online: false,
+    }),
+  ];
+
+  it("Given same-name devices, When the page renders, Then every row carries its own label", async () => {
+    mockConsole({ devices: () => list });
+    renderDevices();
+    await screen.findByTestId("device-row-1");
+
+    expect(screen.getByTestId("device-row-1").textContent).toContain(
+      "build-box (agentred · aaaaaa)",
+    );
+    expect(screen.getByTestId("device-row-2").textContent).toContain(
+      "build-box (agentred · bbbbbb)",
+    );
+    // cli 没有类型词，只加指纹那一截。
+    expect(screen.getByTestId("device-row-3").textContent).toContain(
+      "build-box (cccccc)",
+    );
+    expect(screen.getByTestId("device-row-4").textContent).toContain(
+      "build-box (dddddd)",
+    );
+  });
+
+  it("Given a renamed device and no dispatch order yet, When the page renders, Then its row shows the account name", async () => {
+    mockConsole({
+      devices: () => [sameNameDevice({ id: 1, display_name: "书房" })],
+    });
+    renderDevices();
+
+    const row = await screen.findByTestId("device-row-1");
+    expect(row.textContent).toContain("书房");
+    expect(row.textContent).not.toContain("build-box");
+  });
+
+  it("Given a device menu, When revoking, Then the confirmation names the labelled device and the rename dialog keeps the plain name", async () => {
+    mockConsole({ devices: () => list });
+    renderDevices();
+    await screen.findByTestId("device-row-1");
+
+    const trigger = await screen.findByTestId("device-menu-1-trigger");
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    const menu = await screen.findByRole("menu");
+    fireEvent.click(within(menu).getByText("Revoke"));
+
+    expect(
+      await screen.findByText("Revoke build-box (agentred · aaaaaa)?"),
+    ).toBeTruthy();
+  });
+
+  it("Given the rename dialog, When opened, Then it keeps the plain account name", async () => {
+    mockConsole({ devices: () => list });
+    renderDevices();
+    await screen.findByTestId("device-row-1");
+
+    const trigger = await screen.findByTestId("device-menu-1-trigger");
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    const menu = await screen.findByRole("menu");
+    fireEvent.click(within(menu).getByText("Rename"));
+
+    expect(await screen.findByText("Rename build-box")).toBeTruthy();
+  });
+});

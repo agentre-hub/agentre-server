@@ -21,6 +21,11 @@ import { fetchDevices, type DeviceItem } from "@/lib/devices";
 import { fetchDevicePrefs } from "@/lib/devicePrefs";
 import { withRelayClient } from "@/lib/relayClientPool";
 import { machineTarget } from "@/lib/relayTarget";
+import {
+  isSyncVersionMismatch,
+  syncVersionMismatchText,
+  syncVersionsOf,
+} from "@/lib/syncVersionMismatch";
 
 type ProviderDTO = {
   provider_key: string;
@@ -576,7 +581,24 @@ export function createBrowserEngineSettingsPorts(
     return relayCall<T>((await onlineAgentred()).fingerprint, method, params);
   }
 
-  // 测试连接的结果是「用户读得懂的一句话」：租约拿不到时同样作为一次失败的测试报回，
+  /**
+   * 供应商测试与模型发现共用的失败映射：这两类是「用户读得懂的一句话」，认得的码
+   * 换成本站文案，其余原样抛出。
+   *
+   * - 租约拿不到（-32008）：账号服务够不着 / 还没发租约，等它恢复再试。
+   * - 同步版本不一致（-32009）：agentred 与 server 不是同一版本，换版本之前再试无效。
+   */
+  function providerFailureReason(err: unknown): string | null {
+    if (isProviderLeaseUnavailable(err)) {
+      return messages.providerLeaseUnavailableReason;
+    }
+    if (isSyncVersionMismatch(err)) {
+      return syncVersionMismatchText(syncVersionsOf(err));
+    }
+    return null;
+  }
+
+  // 测试连接的结果是「用户读得懂的一句话」：这两种失败同样作为一次失败的测试报回，
   // 其它失败照旧抛出。
   async function leaseAware(
     pending: Promise<EngineRPCResult>,
@@ -584,11 +606,9 @@ export function createBrowserEngineSettingsPorts(
     try {
       return await pending;
     } catch (err) {
-      if (isProviderLeaseUnavailable(err)) {
-        return {
-          ok: false,
-          message: messages.providerLeaseUnavailableReason,
-        } as EngineRPCResult;
+      const reason = providerFailureReason(err);
+      if (reason !== null) {
+        return { ok: false, message: reason } as EngineRPCResult;
       }
       throw err;
     }
@@ -927,11 +947,8 @@ export function createBrowserEngineSettingsPorts(
           { providerKey },
         );
       } catch (err) {
-        if (isProviderLeaseUnavailable(err)) {
-          throw new Error(messages.providerLeaseUnavailableReason, {
-            cause: err,
-          });
-        }
+        const reason = providerFailureReason(err);
+        if (reason !== null) throw new Error(reason, { cause: err });
         throw err;
       }
       return (result.models ?? []).map((model) => ({

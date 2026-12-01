@@ -110,6 +110,9 @@ export interface ImportMachine {
   id: number;
   name: string;
   online: boolean;
+  /** 同名设备靠这两格分开；宿主给不出时保持原来的名字。 */
+  kind?: string;
+  fingerprint?: string;
 }
 
 export interface SessionImportDeps {
@@ -147,6 +150,9 @@ export function createBrowserSessionImportPorts(
       id: String(d.id),
       name: d.name,
       online: d.online,
+      // 共享包按这两格把它列出来的同名设备分开。
+      ...(d.kind ? { kind: d.kind as "agentred" | "desktop" } : {}),
+      ...(d.fingerprint ? { fingerprint: d.fingerprint } : {}),
       // 浏览器不是任何一台机器：这份名单里没有「本机」那一档，对话框因此落到
       // 第一台（它自己的 `?? ports.devices[0]` 兜底）。
       local: false,

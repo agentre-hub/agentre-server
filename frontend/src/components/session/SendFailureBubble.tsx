@@ -11,6 +11,8 @@ import {
 import SendAttachments from "@/components/session/SendAttachments";
 import { useIsMobile } from "@/components/use-is-mobile";
 import type { SendFailureKind } from "@/lib/sessionView";
+import { syncVersionMismatchText } from "@/lib/syncVersionMismatch";
+import type { SyncVersions } from "@/lib/syncVersionMismatch";
 
 /**
  * 一条没发出去的消息（规格 2026-08-21 决策 7）。
@@ -55,13 +57,19 @@ export interface FailedSend {
    *
    * `engineProfileUnavailable` 是 agentred 明说的「这台设备上没有这个会话的引擎配置」
    * （-32017）：拒在任何动作之前，什么都没发出去。文案在 `console.sendFailure`。
+   *
+   * `syncVersionMismatch` 是 -32009：agentred 与 server 的同步契约版本不一致，
+   * 同样在送出之前就拒了。两端版本随失败一起存进发件箱。
    */
   kind:
     | Exclude<SendFailureKind, "executionUnavailable">
     | "notSent"
     | "imageWhileRunning"
     | "sessionRunning"
-    | "engineProfileUnavailable";
+    | "engineProfileUnavailable"
+    | "syncVersionMismatch";
+  /** -32009 的两端版本；读不出来就没有。 */
+  syncVersions?: SyncVersions;
   /** 对端自己的说明（仅 rejected 有），它已按自己的语言本地化过。 */
   detail?: string;
   /**
@@ -141,8 +149,11 @@ export default function SendFailureBubble({
   const transport = failure.kind === "transport";
   // 「没走到对端」的那几类:说的是一件还能重来的事,不用惊叹号那副样子。
   const coded = CODED_COPY[failure.kind];
+  // -32009 的正文要带两端版本，不是固定的一条 body。
+  const syncMismatch = failure.kind === "syncVersionMismatch";
   const neverLeft =
     coded !== undefined ||
+    syncMismatch ||
     failure.kind === "notSent" ||
     failure.kind === "imageWhileRunning";
   const Icon = transport || neverLeft ? CircleAlert : TriangleAlert;
@@ -226,6 +237,8 @@ export default function SendFailureBubble({
         <p className="mt-1.5 text-2xs leading-relaxed text-muted-foreground">
           {transport ? (
             t("session.sendFailure.transport.body")
+          ) : syncMismatch ? (
+            syncVersionMismatchText(failure.syncVersions ?? null)
           ) : neverLeft ? (
             t(coded?.body ?? `session.sendFailure.${failure.kind}.body`)
           ) : failure.detail ? (

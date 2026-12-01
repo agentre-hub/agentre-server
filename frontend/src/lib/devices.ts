@@ -1,4 +1,5 @@
 import { AccountChannelDevicePresence } from "@agentre-hub/agentre-wire";
+import { deviceLabels } from "@agentre-hub/agentre-ui";
 
 import { api } from "@/lib/api";
 import { createRoster } from "@/lib/rosterFetch";
@@ -97,6 +98,39 @@ export function deviceDisplayName(d: {
   display_name?: string;
 }): string {
   return d.display_name?.trim() || d.name;
+}
+
+/**
+ * 整份设备名单算出的标签（规格 2026-11-30「同名设备」）。
+ *
+ * 名称一律是账号名（备注名优先），后缀由**整份**名单决定。所以调用方要在收窄
+ * （范围、搜索、只看在线的）之前算好：收窄之后重算，同名设备的后缀就没了。
+ */
+export function deviceLabelLookup(devices: readonly DeviceItem[]) {
+  const partsOf = deviceLabels(devices, (d) => ({
+    name: deviceDisplayName(d),
+    kind: d.kind,
+    fingerprint: d.fingerprint,
+  }));
+  const byId = (id: number) => {
+    const device = devices.find((d) => d.id === id);
+    return device ? partsOf(device) : undefined;
+  };
+  const byFingerprint = (fingerprint: string) => {
+    const device = devices.find((d) => d.fingerprint === fingerprint);
+    return device ? partsOf(device) : undefined;
+  };
+  return { partsOf, byId, byFingerprint };
+}
+
+/**
+ * 能跑会话的那些机器的标签，从整份设备名单算。
+ *
+ * 只列机器的地方都用它：网页和 agrctl 的登录不在那些清单里，与它们同名不算同名。
+ * 设备页把它们也列出来，用的是 `deviceLabelLookup`。
+ */
+export function machineLabelLookup(devices: readonly DeviceItem[]) {
+  return deviceLabelLookup(devices.filter(runsSessions));
 }
 
 /**

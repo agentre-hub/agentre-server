@@ -5,11 +5,14 @@
  * 里的那一半：把「30d / 90d / 180d / all」换成截止毫秒、把 `all` 换成服务端要的空串，
  * 并把服务端交出的失败原因码用本站文案重说——界面上绝不出现原码。
  */
+import { deviceLabelText } from "@agentre-hub/agentre-ui";
+import { AGENTRE_UI_NAMESPACE } from "@agentre-hub/agentre-ui/i18n";
 import type {
   CleanupBefore,
   CleanupExecuteView,
   CleanupFilter,
   CleanupPreviewView,
+  DeviceLabelParts,
 } from "@agentre-hub/agentre-ui";
 
 import i18n from "@/i18n";
@@ -48,9 +51,32 @@ interface ExecutePayload {
   pending?: { fingerprint: string; name: string; count: number }[];
 }
 
+/** 按指纹取一台设备的标签。 */
+type LabelOf = (fingerprint: string) => DeviceLabelParts | undefined;
+
+/**
+ * 调用方从共享设备名单算出的标签；没有就沿用服务端给的名字。名单可能比响应晚到：
+ * 请求不等它，把响应变成界面上的行时才等。
+ */
+export type CleanupDeviceLabels = Promise<LabelOf | undefined>;
+
+/** 设备标签的后缀归共享包（agentreUi 命名空间）。 */
+const uiT = i18n.getFixedT(null, AGENTRE_UI_NAMESPACE);
+
+/** 有标签就用标签，没有就沿用服务端给的名字。 */
+function labelText(
+  labels: LabelOf | undefined,
+  fingerprint: string,
+  fallback: string,
+): string {
+  const parts = labels?.(fingerprint);
+  return parts ? deviceLabelText(parts, uiT) : fallback;
+}
+
 export async function previewCleanup(
   filter: CleanupFilter,
   now: number = Date.now(),
+  labels?: CleanupDeviceLabels,
 ): Promise<CleanupPreviewView> {
   const cutoff = cutoffOf(filter.before, now);
   const got = await api<PreviewPayload>("/v1/saved-sessions/cleanup/preview", {
@@ -62,6 +88,7 @@ export async function previewCleanup(
     }),
   });
   const ids = got.conversation_ids ?? [];
+  const labelOf = await labels;
   return {
     count: got.count,
     retained: got.retained,
@@ -70,7 +97,7 @@ export async function previewCleanup(
     // 控制台的确认框只按机器列（执行端与发起端桌面，由服务端算好）。
     copies: (got.machines ?? []).map((m) => ({
       kind: "machine" as const,
-      label: m.name,
+      label: labelText(labelOf, m.fingerprint, m.name),
       online: m.online,
       count: m.count,
     })),
@@ -97,11 +124,15 @@ function reasonText(code: string): string {
  */
 const EXECUTE_BATCH = 500;
 
-async function executeBatch(ids: string[]): Promise<CleanupExecuteView> {
+async function executeBatch(
+  ids: string[],
+  labels?: CleanupDeviceLabels,
+): Promise<CleanupExecuteView> {
   const got = await api<ExecutePayload>("/v1/saved-sessions/cleanup", {
     method: "POST",
     body: JSON.stringify({ conversation_ids: ids }),
   });
+  const labelOf = await labels;
   return {
     deleted: got.deleted,
     failed: (got.failed ?? []).map((f) => ({
@@ -109,7 +140,7 @@ async function executeBatch(ids: string[]): Promise<CleanupExecuteView> {
       reason: reasonText(f.reason),
     })),
     pending: (got.pending ?? []).map((p) => ({
-      label: p.name,
+      label: labelText(labelOf, p.fingerprint, p.name),
       count: p.count,
     })),
   };
@@ -121,13 +152,14 @@ async function executeBatch(ids: string[]): Promise<CleanupExecuteView> {
  */
 export async function executeCleanup(
   ids: string[],
+  labels?: CleanupDeviceLabels,
 ): Promise<CleanupExecuteView> {
   const out: CleanupExecuteView = { deleted: 0, failed: [], pending: [] };
   const pending = new Map<string, number>();
   for (let i = 0; i < ids.length; i += EXECUTE_BATCH) {
     let got: CleanupExecuteView;
     try {
-      got = await executeBatch(ids.slice(i, i + EXECUTE_BATCH));
+      got = await executeBatch(ids.slice(i, i + EXECUTE_BATCH), labels);
     } catch (err) {
       if (i === 0) throw err;
       const reason = reasonText("");

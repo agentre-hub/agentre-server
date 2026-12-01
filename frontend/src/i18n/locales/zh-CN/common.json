@@ -29,6 +29,8 @@
     "engineProfileUnavailable": "{{what}}，{{machine}} 上没有这个会话的引擎配置，请从桌面端继续。",
     "versionMismatch": "{{what}}，这个页面的协议版本是 {{pageVersion}}，{{machine}} 上的 agentred 是 {{machineVersion}}。两端需要使用同一版本。",
     "versionMismatchUnknown": "{{what}}，这个页面与 {{machine}} 上的 agentred 版本不一致。两端需要使用同一版本。",
+    "syncVersionMismatch": "{{what}}，agentred 与 server 版本不一致：server 使用 {{serverVersion}}，agentred 使用 {{agentredVersion}}。两端需要使用同一版本。",
+    "syncVersionMismatchUnknown": "{{what}}，agentred 与 server 版本不一致。两端需要使用同一版本。",
     "signedOut": "{{what}}，登录状态已失效，请重新登录。",
     "serviceUnavailable": "{{what}}，服务暂时不可用（{{status}}）。",
     "denied": "{{what}}，你没有权限这样做。",
@@ -38,6 +40,10 @@
     "copyDiagnostics": "复制诊断信息",
     "copied": "诊断信息已复制",
     "signIn": "重新登录"
+  },
+  "syncVersionMismatch": {
+    "known": "agentred 与 server 版本不一致：server 使用 {{serverVersion}}，agentred 使用 {{agentredVersion}}。两端需要使用同一版本。",
+    "unknown": "agentred 与 server 版本不一致。两端需要使用同一版本。"
   },
   "serverUnreachable": {
     "title": "连不上服务器",

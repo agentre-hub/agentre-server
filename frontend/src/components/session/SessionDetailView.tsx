@@ -66,6 +66,7 @@ import {
 import { useAliveEffect } from "@/hooks/use-alive-effect";
 import { useRelayChannel } from "@/hooks/use-relay";
 import { useRetryOnRecovery } from "@/hooks/use-retry-on-recovery";
+import { deviceDisplayName } from "@/lib/devices";
 import {
   TranscriptSessionId,
   appendFrames,
@@ -2250,7 +2251,7 @@ export default function SessionDetailView({
         resolutionLabel: cli.boundResolutionLabel,
         modelId: cli.boundModelId,
       }}
-      deviceLabel={device?.name}
+      deviceLabel={device ? deviceDisplayName(device) : undefined}
     />
   ) : null;
 
@@ -2443,7 +2444,7 @@ export default function SessionDetailView({
         }
       }
       displayTitle={displayTitle}
-      machineName={device?.name}
+      machineName={device ? deviceDisplayName(device) : undefined}
       machineOnline={machineOnline}
       status={status}
       // 「这一轮在不在跑」认 `running`（见上面它那处：attach 落定之后是 `turnActive`，
@@ -2508,7 +2509,7 @@ export default function SessionDetailView({
       earlier={scrollback.earlier}
       onLoadEarlier={scrollback.retryEarlier}
       status={status}
-      machineName={device?.name}
+      machineName={device ? deviceDisplayName(device) : undefined}
       machineLastSeenMs={device?.last_seen_at}
       protocolMismatchDetail={handshakeRejection ?? undefined}
       onReconnect={reconnect}
@@ -2550,7 +2551,7 @@ export default function SessionDetailView({
       targetFingerprint={device?.fingerprint}
       cwd={identity?.cwd}
       atBottom={scrollback.atBottom}
-      machineName={device?.name}
+      machineName={device ? deviceDisplayName(device) : undefined}
       machineLastSeenMs={device?.last_seen_at}
       backendType={summary?.backendType}
       agents={agents}
@@ -2634,7 +2635,7 @@ export default function SessionDetailView({
           sid={sid}
           cwd={summary?.cwd ?? ""}
           client={client}
-          deviceName={device?.name}
+          deviceName={device ? deviceDisplayName(device) : undefined}
           /*
            * 这枚点目前**只能**取账号侧那条设备记录，而它是慢节奏的。
            *

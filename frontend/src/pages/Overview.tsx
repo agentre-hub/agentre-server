@@ -45,7 +45,12 @@ import {
   AccountChannelSyncVersion,
 } from "@/lib/accountChannel";
 import { fetchAgents } from "@/lib/agents";
-import { fetchDevices, runsSessions, type DeviceItem } from "@/lib/devices";
+import {
+  deviceDisplayName,
+  fetchDevices,
+  runsSessions,
+  type DeviceItem,
+} from "@/lib/devices";
 import { useEngineCatalog } from "@/lib/engineCatalog";
 import { fetchProjects, type ProjectNode } from "@/lib/projects";
 import {
@@ -531,7 +536,7 @@ export default function Overview() {
                     sub={
                       firstOffline
                         ? t("overview.stats.tiles.onlineOffline", {
-                            device: firstOffline.name,
+                            device: deviceDisplayName(firstOffline),
                           })
                         : summary.devices_total === 0
                           ? t("overview.stats.tiles.onlineNone")

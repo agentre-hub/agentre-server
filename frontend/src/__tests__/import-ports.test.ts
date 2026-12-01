@@ -257,3 +257,51 @@ describe("能力开关", () => {
     expect(ports.agents[0].backend).toBe("");
   });
 });
+
+/**
+ * 同名设备（规格 2026-11-30）：共享包的导入选择器按它收到的那份名单自己算标签，
+ * 所以适配器必须把类型与指纹一起交过去 —— 少了任何一格，两台同名的机器在
+ * 选择器里就分不开。
+ */
+describe("设备选择器的同名设备", () => {
+  it("Given two same-name machines, When they feed the import picker, Then kind and fingerprint arrive so the shared rule can label them", () => {
+    const ports = createBrowserSessionImportPorts({
+      devices: [
+        {
+          id: 11,
+          name: "build box",
+          online: true,
+          kind: "desktop",
+          fingerprint: "sha256:aaaaaa1111",
+        },
+        {
+          id: 12,
+          name: "build box",
+          online: true,
+          kind: "agentred",
+          fingerprint: "sha256:bbbbbb2222",
+        },
+      ],
+      agents: [agent],
+      openSession: () => {},
+    });
+    expect(ports.devices).toEqual([
+      {
+        id: "11",
+        name: "build box",
+        online: true,
+        local: false,
+        kind: "desktop",
+        fingerprint: "sha256:aaaaaa1111",
+      },
+      {
+        id: "12",
+        name: "build box",
+        online: true,
+        local: false,
+        kind: "agentred",
+        fingerprint: "sha256:bbbbbb2222",
+      },
+    ]);
+  });
+});

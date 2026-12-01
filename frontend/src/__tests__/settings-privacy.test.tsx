@@ -863,3 +863,94 @@ describe("设置 · 隐私：手机上的确认与返回（D1、F3）", () => {
     expect(screen.getByTestId("where").textContent).toBe("/settings");
   });
 });
+
+/**
+ * 同名设备（规格 2026-11-30）：统计里的逐台行只有 device_id，类型与指纹从共享的
+ * 设备名单补；名单没到、取失败或里面没有这台时照旧只写名字。
+ */
+describe("设置 · 隐私 · 同名设备", () => {
+  const sameName = (over: Record<string, unknown>) => ({
+    ...agentred,
+    name: "build-box",
+    display_name: "",
+    ...over,
+  });
+
+  it("Given two same-name devices in the roster, When the activity rows render, Then each row shows its label", async () => {
+    const { deviceRoster } = await import("@/lib/devices");
+    deviceRoster.invalidate();
+    const devices = [
+      sameName({ id: 2, fingerprint: "sha256:aaaaaa1111" }),
+      sameName({ id: 3, fingerprint: "sha256:bbbbbb2222" }),
+    ];
+    serve({
+      "/v1/devices": { devices },
+      "/v1/stats/settings": settingsResponse({
+        devices: [
+          {
+            device_id: 2,
+            name: "build-box",
+            online: true,
+            reported_through: SERVER_TODAY,
+          },
+          { device_id: 3, name: "build-box", online: false },
+        ],
+      }),
+    });
+    renderSettings("/settings?tab=privacy");
+
+    const rows = await screen.findAllByTestId("privacy-device-row");
+    expect(rows[0].textContent).toContain("build-box (agentred · aaaaaa)");
+    expect(rows[1].textContent).toContain("build-box (agentred · bbbbbb)");
+  });
+
+  it("Given an agrctl sign-in with the same name, When the activity rows render, Then the machine keeps its plain name", async () => {
+    const { deviceRoster } = await import("@/lib/devices");
+    deviceRoster.invalidate();
+    serve({
+      "/v1/devices": {
+        devices: [
+          sameName({ id: 2, fingerprint: "sha256:aaaaaa1111" }),
+          sameName({ id: 4, kind: "desktop", fingerprint: "fp-desk" }),
+          sameName({ id: 5, name: "solo", fingerprint: "fp-solo" }),
+          sameName({
+            id: 6,
+            name: "solo",
+            kind: "cli",
+            fingerprint: "fp-cli",
+          }),
+        ],
+      },
+      "/v1/stats/settings": settingsResponse({
+        devices: [
+          { device_id: 2, name: "build-box", online: true },
+          { device_id: 5, name: "solo", online: true },
+        ],
+      }),
+    });
+    renderSettings("/settings?tab=privacy");
+
+    const rows = await screen.findAllByTestId("privacy-device-row");
+    await waitFor(() =>
+      expect(rows[0].textContent).toContain("build-box (agentred)"),
+    );
+    expect(rows[1].textContent).toContain("solo");
+    expect(rows[1].textContent).not.toContain("solo (");
+  });
+
+  it("Given the device roster fails, When the activity rows render, Then the page still shows the plain names", async () => {
+    const { deviceRoster } = await import("@/lib/devices");
+    deviceRoster.invalidate();
+    serve({
+      "/v1/devices": () => {
+        throw new Error("roster unavailable");
+      },
+    });
+    renderSettings("/settings?tab=privacy");
+
+    const rows = await screen.findAllByTestId("privacy-device-row");
+    expect(rows[0].textContent).toContain("mac-mini");
+    expect(rows[1].textContent).toContain("MacBook-Pro");
+    expect(screen.getByTestId("privacy-activity-panel")).toBeTruthy();
+  });
+});

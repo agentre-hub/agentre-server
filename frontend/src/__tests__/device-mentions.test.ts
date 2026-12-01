@@ -46,8 +46,18 @@ describe("toDeviceMentionItems", () => {
         }),
       ]),
     ).toEqual([
-      { fp: "sha256:lan", name: "linux-srv", online: true },
-      { fp: "sha256:nas", name: "NAS", online: false },
+      {
+        fp: "sha256:lan",
+        name: "linux-srv",
+        online: true,
+        displayParts: { name: "linux-srv", kind: "", fingerprint: "" },
+      },
+      {
+        fp: "sha256:nas",
+        name: "NAS",
+        online: false,
+        displayParts: { name: "NAS", kind: "", fingerprint: "" },
+      },
     ]);
   });
 
@@ -70,7 +80,14 @@ describe("toDeviceMentionItems", () => {
           online: false,
         }),
       ]),
-    ).toEqual([{ fp: "sha256:lan", name: "linux-srv", online: true }]);
+    ).toEqual([
+      {
+        fp: "sha256:lan",
+        name: "linux-srv",
+        online: true,
+        displayParts: { name: "linux-srv", kind: "", fingerprint: "" },
+      },
+    ]);
   });
 });
 
@@ -85,9 +102,61 @@ describe("useDeviceMentions", () => {
 
     await waitFor(() =>
       expect(result.current).toEqual([
-        { fp: "sha256:lan", name: "linux-srv", online: true },
+        {
+          fp: "sha256:lan",
+          name: "linux-srv",
+          online: true,
+          displayParts: { name: "linux-srv", kind: "", fingerprint: "" },
+        },
       ]),
     );
     expect(mockedApi).toHaveBeenCalledWith("/v1/devices");
+  });
+});
+
+/**
+ * 同名设备（规格 2026-11-30）：`@` 菜单里的名字是账号名，后缀由共享包按
+ * `displayParts` 画；插进正文的仍是名字本身（label），不加后缀。
+ */
+describe("toDeviceMentionItems 的同名设备", () => {
+  it("Given two same-name machines, When they feed the @ menu, Then each carries the label parts computed from the whole list", () => {
+    const items = toDeviceMentionItems([
+      device({ id: 1, kind: "desktop", fingerprint: "sha256:aaaaaa1111" }),
+      device({
+        id: 2,
+        kind: "agentred",
+        fingerprint: "sha256:bbbbbb2222",
+      }),
+    ]);
+    expect(items).toEqual([
+      {
+        fp: "sha256:aaaaaa1111",
+        name: "linux-srv",
+        online: true,
+        displayParts: {
+          name: "linux-srv",
+          kind: "desktop",
+          fingerprint: "",
+        },
+      },
+      {
+        fp: "sha256:bbbbbb2222",
+        name: "linux-srv",
+        online: true,
+        displayParts: {
+          name: "linux-srv",
+          kind: "agentred",
+          fingerprint: "",
+        },
+      },
+    ]);
+  });
+
+  it("Given the user renamed a device, When it feeds the @ menu, Then the account name is used in the text and in the label", () => {
+    const items = toDeviceMentionItems([
+      device({ display_name: "办公室的 Mac" }),
+    ]);
+    expect(items[0].name).toBe("办公室的 Mac");
+    expect(items[0].displayParts?.name).toBe("办公室的 Mac");
   });
 });

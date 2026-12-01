@@ -107,6 +107,7 @@ import {
   buildScopeMachines,
   buildScopeProjects,
   buildScopeUnassigned,
+  machineScopeLabel,
   phoneScopeOf,
   scopeValueOf,
   tallyRows,
@@ -1539,8 +1540,8 @@ export default function Chat() {
     [scopeTally],
   );
   const scopeMachines = useMemo(
-    () => buildScopeMachines(devices, scopeTally),
-    [devices, scopeTally],
+    () => buildScopeMachines(devices, scopeTally, uiT),
+    [devices, scopeTally, uiT],
   );
 
   const index = (
@@ -1662,7 +1663,11 @@ export default function Chat() {
           onOpenChange={(open) => {
             if (!open) sessionIndex.cancelDelete();
           }}
-          machineName={deleteTargetMachine?.name}
+          machineName={
+            deleteTargetMachine
+              ? deviceDisplayName(deleteTargetMachine)
+              : undefined
+          }
           machineOnline={deleteTargetMachine?.online}
           machineKind={deleteTargetMachine?.kind}
           pending={sessionIndex.deleting}
@@ -1693,7 +1698,7 @@ export default function Chat() {
         ? phoneScope.deviceId === null
           ? t("chat.phone.scopeMachines")
           : scopedDevice
-            ? deviceDisplayName(scopedDevice)
+            ? machineScopeLabel(devices, scopedDevice.id, uiT)
             : t("chat.noMachine")
         : phoneScope.kind === "project"
           ? (projects.find((p) => p.syncId === phoneScope.projectSyncId)
@@ -1997,7 +2002,11 @@ export default function Chat() {
         onOpenChange={(open) => {
           if (!open) sessionIndex.cancelDelete();
         }}
-        machineName={deleteTargetMachine?.name}
+        machineName={
+          deleteTargetMachine
+            ? deviceDisplayName(deleteTargetMachine)
+            : undefined
+        }
         machineOnline={deleteTargetMachine?.online}
         machineKind={deleteTargetMachine?.kind}
         pending={sessionIndex.deleting}

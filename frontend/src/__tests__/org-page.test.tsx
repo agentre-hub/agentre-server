@@ -224,12 +224,16 @@ function sideApi(path: string): unknown {
   return undefined;
 }
 
-function mockOrgApi(served: OrgChartResponse = chart) {
+function mockOrgApi(
+  served: OrgChartResponse = chart,
+  side: Record<string, unknown> = {},
+) {
   mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path in side) return side[path];
     if (path === "/v1/workspace/org" && (!init || init.method === undefined))
       return served;
-    const side = sideApi(path);
-    if (side !== undefined) return side;
+    const fallback = sideApi(path);
+    if (fallback !== undefined) return fallback;
     if (init?.method === "POST") {
       return { sync_id: "new-sync-id", version: 1 };
     }
@@ -1625,6 +1629,31 @@ describe("成员「执行」栏：引擎 / 技能 / 在哪跑 / 现在能跑在�
         },
       }),
     );
+  });
+
+  it("在哪跑：指定设备里同名的两台按类型分开", async () => {
+    mockOrgApi(chart, {
+      "/v1/engine/device-prefs": {
+        devices: devicePrefs.map((d) => ({ ...d, name: "Studio" })),
+      },
+    });
+    renderOrg();
+    await selectAlice();
+
+    const where = await screen.findByRole("region", { name: "Where it runs" });
+    fireEvent.click(
+      within(where).getByRole("tab", { name: "Specific devices" }),
+    );
+    expect(
+      await within(where).findByRole("button", {
+        name: /^Studio\s*\(agentred\)$/,
+      }),
+    ).toBeTruthy();
+    expect(
+      within(where).getByRole("button", {
+        name: /^Studio\s*\(Desktop\)$/,
+      }),
+    ).toBeTruthy();
   });
 
   it("现在能跑在：按派发计划逐台列出，第一台能跑的标默认，点一台去设备页并展开它", async () => {

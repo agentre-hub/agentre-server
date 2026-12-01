@@ -1,4 +1,6 @@
+import { deviceLabelText } from "@agentre-hub/agentre-ui";
 import type {
+  DeviceLabelTranslate,
   ScopeAgentGroup,
   ScopeAgentItem,
   ScopeListProjectNode,
@@ -9,7 +11,7 @@ import type {
 
 import { toAgentStatus } from "@/lib/attentionAdapter";
 import {
-  deviceDisplayName,
+  machineLabelLookup,
   runsSessions,
   type DeviceItem,
 } from "@/lib/devices";
@@ -171,17 +173,29 @@ export function buildScopeAgentGroups(
 export function buildScopeMachines(
   devices: readonly DeviceItem[],
   tally: ScopeTally | null,
+  t: DeviceLabelTranslate,
 ): ScopeMachineItem[] {
+  const labels = machineLabelLookup(devices);
   return devices.filter(runsSessions).map((device) => {
     const own = tally?.machine.get(String(device.id));
     return {
       id: String(device.id),
-      name: deviceDisplayName(device),
+      name: deviceLabelText(labels.partsOf(device), t),
       online: device.online,
       count: tally ? (own?.count ?? 0) : undefined,
       needsYou: own?.needsYou,
     };
   });
+}
+
+/** 页头标题里的机器名：与清单行同一句话。 */
+export function machineScopeLabel(
+  devices: readonly DeviceItem[],
+  deviceId: number,
+  t: DeviceLabelTranslate,
+): string {
+  const parts = machineLabelLookup(devices).byId(deviceId);
+  return parts ? deviceLabelText(parts, t) : "";
 }
 
 /** 当前范围 → 清单的选中项。 */

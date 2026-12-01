@@ -5,6 +5,7 @@ import { Check, MessagesSquare, X } from "lucide-react";
 import {
   Button,
   Checkbox,
+  DeviceLabel,
   DialogShell,
   DialogShellBody,
   DialogShellFooter,
@@ -13,6 +14,7 @@ import {
   Skeleton,
   Switch,
   cn,
+  type DeviceLabelParts,
 } from "@agentre-hub/agentre-ui";
 
 import { CardLoadError } from "@/components/console";
@@ -20,6 +22,7 @@ import { ConfirmSheet } from "@/components/console/ConfirmSheet";
 import { useIsMobile } from "@/components/use-is-mobile";
 import { useAliveEffect } from "@/hooks/use-alive-effect";
 import { useBackDismiss } from "@/hooks/use-back-dismiss";
+import { deviceRoster, machineLabelLookup } from "@/lib/devices";
 // 包里同名的那个 formatRelativeTime 收的是 t()，这里要的是按 locale 的 Intl 版本。
 import { formatRelativeTime } from "@/lib/sessionView";
 import {
@@ -94,6 +97,13 @@ export function ActivityStatsPanel({
   const [backfill, setBackfill] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  /**
+   * 逐台行的标签。响应里只有 device_id，类型与指纹要向共享的设备名单补；名单没
+   * 到、取失败或里面没有这台时照旧只写名字。
+   */
+  const [deviceLabels, setDeviceLabels] = useState<ReturnType<
+    typeof machineLabelLookup
+  > | null>(null);
   /** 每落地一次写回执就加一：在它之前发出的读，带回的是写之前的状态。 */
   const writeEpoch = useRef(0);
 
@@ -118,6 +128,16 @@ export function ActivityStatsPanel({
     },
     [reloadKey, refreshSignal],
   );
+
+  useAliveEffect((alive) => {
+    deviceRoster
+      .get()
+      .then((list) => {
+        if (alive()) setDeviceLabels(machineLabelLookup(list));
+      })
+      // 标签只是把同名设备分开；取不到就只写名字，不牵连这一页。
+      .catch(() => {});
+  }, []);
 
   const openConfirm = useCallback((next: "enable" | "disable") => {
     setSaveError(null);
@@ -213,6 +233,7 @@ export function ActivityStatsPanel({
               <DeviceReportRow
                 key={device.device_id}
                 device={device}
+                label={deviceLabels?.byId(device.device_id)}
                 today={settings.today}
               />
             ))}
@@ -302,9 +323,12 @@ export function ActivityStatsPanel({
  */
 function DeviceReportRow({
   device,
+  label,
   today,
 }: {
   device: StatsDeviceReport;
+  /** 整份设备名单算出的标签；没有就只写名字。 */
+  label?: DeviceLabelParts;
   today: string;
 }) {
   const { t } = useTranslation();
@@ -335,9 +359,10 @@ function DeviceReportRow({
           device.online ? "bg-status-running" : "bg-status-idle",
         )}
       />
-      <span className="min-w-0 truncate text-xs text-foreground">
-        {device.name}
-      </span>
+      <DeviceLabel
+        parts={label ?? { name: device.name, kind: "", fingerprint: "" }}
+        className="text-xs text-foreground"
+      />
       <span className="flex-1" />
       {status ? (
         <span className="shrink-0 text-xs text-muted-foreground">{status}</span>

@@ -38,13 +38,20 @@ vi.mock("@agentre-hub/agentre-ui", async (importOriginal) => {
   return {
     ...actual,
     ImportSessionDialog: ({
+      ports,
       onImported,
     }: {
+      ports: {
+        devices: { name: string; kind?: string; fingerprint?: string }[];
+      };
       onImported: (outcome: { sessionId: string }) => void;
     }) => (
       <button
         type="button"
         data-testid="fake-import-done"
+        data-devices={ports.devices
+          .map((d) => [d.name, d.kind, d.fingerprint].join("|"))
+          .join(",")}
         onClick={() => onImported({ sessionId: "imported-1" })}
       />
     ),
@@ -2658,5 +2665,76 @@ describe("统一会话索引：项目树", () => {
     expect(
       screen.queryByRole("button", { name: /^Toggle .* sessions$/ }),
     ).toBeNull();
+  });
+});
+
+/**
+ * 同名设备（规格 2026-11-30）：机器组头用**整份**名单算出的标签，所以收了范围
+ * 只剩一台时后缀仍在。共享的 MachineInfo 装不下这些格，控制台自己的机器行带着
+ * kind / fingerprint / label。
+ */
+describe("机器轴的组头：同名设备", () => {
+  const sameName = [
+    {
+      deviceId: 9,
+      name: "MacBook Pro",
+      online: true,
+      kind: "agentred",
+      fingerprint: "sha256:bbbbbb2222",
+      label: {
+        name: "MacBook Pro",
+        kind: "agentred" as const,
+        fingerprint: "",
+      },
+    },
+    {
+      deviceId: 10,
+      name: "MacBook Pro",
+      online: true,
+      kind: "desktop",
+      fingerprint: "sha256:aaaaaa1111",
+      label: {
+        name: "MacBook Pro",
+        kind: "desktop" as const,
+        fingerprint: "",
+      },
+    },
+  ];
+
+  function headerText(deviceId: number): string {
+    return (
+      within(screen.getByTestId(`group-device-${deviceId}`)).getByTestId(
+        "group-header",
+      ).textContent ?? ""
+    );
+  }
+
+  it("Given two machines share a name, When the machine axis renders, Then each group header adds its kind", () => {
+    renderIndex({ axis: "machine", rows: [], machines: sameName });
+
+    expect(headerText(9)).toContain("MacBook Pro (agentred)");
+    expect(headerText(10)).toContain("MacBook Pro (Desktop)");
+  });
+
+  it("Given two machines share a name, When the import dialog opens, Then it gets the kind and fingerprint that tell them apart", async () => {
+    renderIndex({ axis: "machine", rows: [], machines: sameName });
+
+    openMenu(await screen.findByTestId("import-menu-device-9-trigger"));
+    fireEvent.click(await screen.findByTestId("import-menu-device-9-item"));
+    expect(
+      (await screen.findByTestId("fake-import-done")).dataset.devices,
+    ).toBe(
+      "MacBook Pro|agentred|sha256:bbbbbb2222,MacBook Pro|desktop|sha256:aaaaaa1111",
+    );
+  });
+
+  it("Given the scope is narrowed to one machine, When its group renders, Then the suffix stays", () => {
+    renderIndex({
+      axis: "machine",
+      rows: [],
+      machines: sameName.filter((m) => m.deviceId === 10),
+    });
+
+    expect(headerText(10)).toContain("MacBook Pro (Desktop)");
   });
 });

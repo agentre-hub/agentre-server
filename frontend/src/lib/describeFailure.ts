@@ -16,6 +16,7 @@ import {
   ErrCodePairing,
   ErrCodeProtocolVersion,
   ErrCodeRemoteFSPermDenied,
+  ErrCodeSyncVersionMismatch,
   ErrCodeUnauthorized,
 } from "@agentre-hub/agentre-wire";
 
@@ -27,6 +28,7 @@ import {
   type ProtocolRejection,
 } from "@/lib/protocolMismatch";
 import { RelayError } from "@/lib/relayClient";
+import { syncVersionsOf, type SyncVersions } from "@/lib/syncVersionMismatch";
 
 export type FailureCategory =
   "offline" | "peerRefused" | "versionMismatch" | "permission" | "unknown";
@@ -70,6 +72,8 @@ type Reason =
   | "common.failure.engineProfileUnavailable"
   | "common.failure.versionMismatch"
   | "common.failure.versionMismatchUnknown"
+  | "common.failure.syncVersionMismatch"
+  | "common.failure.syncVersionMismatchUnknown"
   | "common.failure.signedOut"
   | "common.failure.serviceUnavailable"
   | "common.failure.denied"
@@ -81,6 +85,8 @@ type Verdict = {
   reason: Reason;
   /** 版本不一致时两端各自的协议版本；读不出来就没有。 */
   versions?: ProtocolRejection;
+  /** 同步契约版本不一致时两端各自的版本；读不出来就没有。 */
+  syncVersions?: SyncVersions;
 };
 
 const OFFLINE_NETWORK: Verdict = {
@@ -136,6 +142,8 @@ export function describeFailure(
       status: statusOf(err),
       pageVersion: verdict.versions?.page,
       machineVersion: verdict.versions?.machine,
+      serverVersion: verdict.syncVersions?.server,
+      agentredVersion: verdict.syncVersions?.agentred,
     }),
     diagnostic: diagnose(err),
   };
@@ -227,6 +235,10 @@ function classifyRelay(err: RelayError): Verdict {
       return OFFLINE_MACHINE;
     case ErrCodeProtocolVersion:
       return classifyProtocol(err.message);
+    // agentred 与 server 的同步契约版本不一致（-32009）：这个页面的协议版本不参与，
+    // 不能套用上面那句「这个页面 …… agentred」。
+    case ErrCodeSyncVersionMismatch:
+      return classifySyncVersions(err);
     // 那台机器不认这个方法：两端不是同一版本，但它没有报出版本号。
     case ErrCodeMethodNotFound:
       return VERSION_MISMATCH;
@@ -253,6 +265,20 @@ function classifyRelay(err: RelayError): Verdict {
         reason: "common.failure.refused",
       };
   }
+}
+
+function classifySyncVersions(err: RelayError): Verdict {
+  const syncVersions = syncVersionsOf(err);
+  return syncVersions
+    ? {
+        ...VERSION_MISMATCH,
+        reason: "common.failure.syncVersionMismatch",
+        syncVersions,
+      }
+    : {
+        ...VERSION_MISMATCH,
+        reason: "common.failure.syncVersionMismatchUnknown",
+      };
 }
 
 function classifyProtocol(detail: string): Verdict {

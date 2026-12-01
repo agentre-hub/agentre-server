@@ -1,6 +1,7 @@
 import {
   ErrCodeEngineProfileUnavailable,
   ErrCodeSessionRunning,
+  ErrCodeSyncVersionMismatch,
   rpcMethods,
 } from "@agentre-hub/agentre-wire";
 import type { SessionSummary } from "@agentre-hub/agentre-wire";
@@ -47,6 +48,7 @@ import {
   type RelayClient,
   type UploadProgress,
 } from "@/lib/relayClient";
+import { syncVersionsOf, type SyncVersions } from "@/lib/syncVersionMismatch";
 import { browserDisplayName, type RelayTicket } from "@/lib/relayTicket";
 
 import { classifySendFailure, type SessionViewStatus } from "@/lib/sessionView";
@@ -795,6 +797,7 @@ export function useSessionSend({
       const failure: {
         kind: FailedSend["kind"] | "executionUnavailable";
         detail?: string;
+        syncVersions?: SyncVersions | null;
       } =
         err instanceof ImagesCannotSteer
           ? { kind: "imageWhileRunning" }
@@ -809,7 +812,15 @@ export function useSessionSend({
               err instanceof RelayError &&
                 err.code === ErrCodeEngineProfileUnavailable
               ? { kind: "engineProfileUnavailable" }
-              : classifySendFailure(err);
+              : // agentred 与 server 的同步版本不一致（-32009）：同样在送出之前就拒了，
+                // 两端版本一并留在气泡与发件箱里。
+                err instanceof RelayError &&
+                  err.code === ErrCodeSyncVersionMismatch
+                ? {
+                    kind: "syncVersionMismatch",
+                    syncVersions: syncVersionsOf(err),
+                  }
+                : classifySendFailure(err);
       const failed: FailedSend | undefined =
         failure.kind === "executionUnavailable"
           ? undefined
@@ -819,6 +830,9 @@ export function useSessionSend({
               images: message.images,
               kind: failure.kind,
               detail: failure.detail,
+              ...(failure.syncVersions
+                ? { syncVersions: failure.syncVersions }
+                : {}),
               ...(failure.kind === "transport" ? { handedOffAt } : {}),
             };
       await settleOutbox(failed);
@@ -845,6 +859,7 @@ export function useSessionSend({
           failed.detail,
           outboxId,
           failed.handedOffAt,
+          failed.syncVersions,
         );
       }
     } finally {
@@ -909,6 +924,7 @@ export function useSessionSend({
     detail?: string,
     replacing?: string,
     handedOffAt?: number,
+    syncVersions?: SyncVersions,
   ): FailedSend {
     const next: FailedSend = {
       id: replacing ?? randomId(),
@@ -916,6 +932,7 @@ export function useSessionSend({
       images: message.images,
       kind,
       detail,
+      ...(syncVersions ? { syncVersions } : {}),
       ...(handedOffAt ? { handedOffAt } : {}),
     };
     // 这一条又挂回流里了：它不再算「已丢弃」。重发途中被收起（K4）或被丢弃的那条重发

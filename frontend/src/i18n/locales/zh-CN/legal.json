@@ -1,4 +1,4 @@
 {
   "comingSoon": "即将上线",
-  "privacyEngineKeys": "API Key 由服务端为该账号托管，并只同步到用户自己的设备。"
+  "privacyEngineKeys": "API Key 由服务端为该账号托管，加密保存；只同步到用户自己的桌面端，运行在 agentred 上时以租约形式临时交给它，只保存在内存里。"
 }

@@ -2150,6 +2150,23 @@ function stubDelete(over: Partial<{ mirror: unknown[]; devices: unknown[] }>) {
 }
 
 describe("对话页:删除一条对话", () => {
+  // 同名设备（规格 2026-11-30）：确认里点名的那台机器用账号名（备注名优先）。
+  it("设备起过备注名:确认里说的是账号名,不是自报的主机名", async () => {
+    stubDelete({
+      devices: [{ ...agentred, display_name: "办公室的 Mac" }],
+    });
+    renderChat();
+
+    await screen.findByText("重构登录页");
+    fireEvent.contextMenu(screen.getByText("重构登录页"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+
+    const body =
+      (await screen.findByTestId("delete-session-body")).textContent ?? "";
+    expect(body).toContain("办公室的 Mac");
+    expect(body).not.toContain("书房小主机");
+  });
+
   it("机器在线:右键 → 确认里说清两边一起清 → 真的删,行随即消失", async () => {
     const posted = stubDelete({});
     renderChat();

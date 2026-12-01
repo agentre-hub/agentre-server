@@ -14,8 +14,13 @@ import {
 
 import { useRelayChannel } from "@/hooks/use-relay";
 import { machineTarget } from "@/lib/relayTarget";
-import { runsSessions, type DeviceItem } from "@/lib/devices";
-import type { IndexAxis, MachineInfo } from "@/lib/sessionAxes";
+import {
+  deviceDisplayName,
+  machineLabelLookup,
+  runsSessions,
+  type DeviceItem,
+} from "@/lib/devices";
+import type { ChatMachineInfo, IndexAxis } from "@/lib/sessionAxes";
 import type { SessionFilter } from "@/lib/sessionView";
 
 /** 一台机器的解析状态。连不上与「还没连上」是两回事，不能共用一个转圈。 */
@@ -271,7 +276,7 @@ export interface MachineReachability {
   /** 指纹 → 设备。行的机器维、删除确认、保存都按指纹回查这一份。 */
   devicesByFp: Map<string, DeviceItem>;
   /** 可下钻的目标：能跑会话的机器（agentred / desktop）。 */
-  machines: MachineInfo[];
+  machines: ChatMachineInfo[];
   /** 机器轴上此刻要同时去问的那些机器；不在这一轴上时是空的。 */
   onlineMachines: DeviceItem[];
   /** 每台在线机器此刻的连接档位，按**设备标识**说话。 */
@@ -346,17 +351,30 @@ export function useMachineReachability({
   );
 
   /**
+   * 标签按**整份**能跑会话的设备算，先于 `machineScope` 收窄：收了范围的那一档
+   * 只剩一台机器，但它的名字里仍要留着「和谁同名」那半句。
+   */
+  const machineLabels = useMemo(() => machineLabelLookup(devices), [devices]);
+
+  /**
    * 可下钻的目标：能跑会话的机器（agentred / desktop）。收了范围就只剩那一台——
    * 组头由这一份摆出来，它不收窄的话，「这台机器的对话」落地仍会列出别的机器
    * （离线那些正是只靠组头存在的）。
    */
-  const machines = useMemo<MachineInfo[]>(
+  const machines = useMemo<ChatMachineInfo[]>(
     () =>
       devices
         .filter(runsSessions)
         .filter((d) => machineScope === null || d.id === machineScope)
-        .map((d) => ({ deviceId: d.id, name: d.name, online: d.online })),
-    [devices, machineScope],
+        .map((d) => ({
+          deviceId: d.id,
+          name: deviceDisplayName(d),
+          online: d.online,
+          kind: d.kind,
+          fingerprint: d.fingerprint,
+          label: machineLabels.partsOf(d),
+        })),
+    [devices, machineScope, machineLabels],
   );
 
   /**

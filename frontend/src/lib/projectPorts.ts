@@ -43,7 +43,7 @@ import {
   clearLocalPathOnMachine,
   setLocalPathOnMachine,
 } from "@/lib/projectLocalPath";
-import { fetchDevices, runsSessions } from "@/lib/devices";
+import { deviceDisplayName, fetchDevices, runsSessions } from "@/lib/devices";
 import { projectFailureText } from "@/lib/projectErrors";
 import type { DisposableProjectFsPort } from "@/lib/projectFsPort";
 
@@ -176,15 +176,17 @@ export function createProjectSettingsPorts(
  */
 function toPickerMachine(d: {
   name: string;
+  display_name?: string;
   kind: string;
   fingerprint: string;
   online: boolean;
 }): PickerMachine {
   return {
     id: d.fingerprint,
-    name: d.name,
+    name: deviceDisplayName(d),
     kind: d.kind === "agentred" ? "agentred" : "desktop",
     online: d.online,
+    fingerprint: d.fingerprint,
   };
 }
 

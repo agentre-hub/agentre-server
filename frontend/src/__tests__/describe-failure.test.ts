@@ -19,6 +19,7 @@ import { ApiError, ApiTimeoutError, ApiUnavailableError } from "@/lib/api";
 import { describeFailure } from "@/lib/describeFailure";
 import { DispatchConnectionError, DispatchRunError } from "@/lib/dispatch";
 import { RelayError } from "@/lib/relayClient";
+import { syncVersionsDetails } from "./helpers/sync-versions";
 
 const zh = i18n.getFixedT("zh-CN");
 const en = i18n.getFixedT("en");
@@ -288,5 +289,71 @@ describe("describeFailure · 两种语言", () => {
     });
     expect(f.message).toContain("那台机器");
     expect(f.message).not.toContain("{{");
+  });
+});
+
+/**
+ * agentred 与 server 的同步契约版本不一致（-32009）：说的是两端（不是这个页面），
+ * 两句都摆出来；版本读不出来就只说「版本不一致」。
+ */
+describe("describeFailure · 同步版本不一致", () => {
+  async function mismatch(details: Uint8Array) {
+    return new RelayError(-32009, "sync version mismatch", details);
+  }
+
+  it("Given both versions in the details, When classified, Then the message names both and goes to devices", async () => {
+    const f = describeFailure(
+      await mismatch(
+        syncVersionsDetails({
+          server_version: "0.2.0",
+          agentred_version: "0.1.0",
+        }),
+      ),
+      zhCtx,
+    );
+    expect(f.category).toBe("versionMismatch");
+    expect(f.exit).toBe("devices");
+    expect(f.message).toBe(
+      "看板没取回来，agentred 与 server 版本不一致：server 使用 0.2.0，agentred 使用 0.1.0。两端需要使用同一版本。",
+    );
+    expect(f.message).not.toContain("这个页面");
+  });
+
+  it("Given an empty server version, When classified, Then the sentence shows no empty version", async () => {
+    const f = describeFailure(
+      await mismatch(
+        syncVersionsDetails({ server_version: "", agentred_version: "0.1.0" }),
+      ),
+      enCtx,
+    );
+    expect(f.message).toBe(
+      "Couldn't load the board — agentred and the server use different versions. Both sides must use the same version.",
+    );
+  });
+
+  it("Given damaged or missing details, When classified, Then the versions stay unknown instead of failing", async () => {
+    for (const details of [new Uint8Array([0xff]), new Uint8Array()]) {
+      const f = describeFailure(await mismatch(details), enCtx);
+      expect(f.category).toBe("versionMismatch");
+      expect(f.message).toContain(
+        "agentred and the server use different versions",
+      );
+      expect(f.message).not.toContain("agentred uses");
+    }
+  });
+
+  it("Given another wire code carrying the same details, When classified, Then it is not a version mismatch", async () => {
+    const f = describeFailure(
+      new RelayError(
+        1 as never,
+        "x",
+        syncVersionsDetails({
+          server_version: "0.2.0",
+          agentred_version: "0.1.0",
+        }),
+      ),
+      zhCtx,
+    );
+    expect(f.category).not.toBe("versionMismatch");
   });
 });

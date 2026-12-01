@@ -1,13 +1,22 @@
 import { useState } from "react";
 
+import type { DeviceLabelParts } from "@agentre-hub/agentre-ui";
+
 import { useAliveEffect } from "@/hooks/use-alive-effect";
-import { fetchDevices, runsSessions, type DeviceItem } from "@/lib/devices";
+import {
+  deviceDisplayName,
+  fetchDevices,
+  machineLabelLookup,
+  runsSessions,
+  type DeviceItem,
+} from "@/lib/devices";
 
 /** 交给共享包 `buildMentionSources` 第三个入参的形状。 */
 export interface DeviceMentionItem {
   fp: string;
   name: string;
   online: boolean;
+  displayParts?: DeviceLabelParts;
 }
 
 /**
@@ -24,9 +33,16 @@ export interface DeviceMentionItem {
 export function toDeviceMentionItems(
   devices: DeviceItem[],
 ): DeviceMentionItem[] {
+  // 菜单里的名字是账号名，插进正文的也用它，后缀只出现在菜单行上。
+  const labels = machineLabelLookup(devices);
   return devices
     .filter((d) => d.fingerprint && runsSessions(d))
-    .map((d) => ({ fp: d.fingerprint, name: d.name, online: d.online }));
+    .map((d) => ({
+      fp: d.fingerprint,
+      name: deviceDisplayName(d),
+      online: d.online,
+      displayParts: labels.partsOf(d),
+    }));
 }
 
 /**

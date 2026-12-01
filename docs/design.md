@@ -348,8 +348,9 @@ deleted *and* on one written too wide, rather than just asserting the string is 
 
 `@/components/AuthLayout` is the frame for the auth screens — the login flow, the `/terms`
 `/privacy` `/status` placeholders (`@/pages/ComingSoon`) and 404. The privacy placeholder
-also states the served credential policy: API keys are account-hosted and synced only to
-the user's own devices. The signed-in console uses its own frame, `AppShell` (see
+also states the served credential policy: API keys are hosted for the account and stored
+encrypted, synced only to the user's own desktop apps, and leased to agentred for a run
+only in memory. The signed-in console uses its own frame, `AppShell` (see
 [The console](#the-console)). It is a vertical
 three-part layout — top bar, main, footer — on `flex min-h-screen flex-col bg-chrome`: the page background is the frame colour, the
 same family as the console's chrome.
