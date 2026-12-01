@@ -116,7 +116,7 @@ export default function SessionComposer({
   cwd?: string;
   agents: ComposerAgent[];
   disabled: boolean;
-  /** 发不出去时的如实说明（离线 / 设备已撤销 / 机器没升级）。 */
+  /** 发不出去时的如实说明（离线 / 设备已移除 / 机器没升级）。 */
   disabledReason?: string | null;
   /**
    * 发送 RPC 在途。包据此把提交键转成 spinner。

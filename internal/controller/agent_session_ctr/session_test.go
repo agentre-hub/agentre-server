@@ -564,3 +564,58 @@ func TestTranscript_CarriesEachFramesCreatetime(t *testing.T) {
 	assert.EqualValues(t, 1_700_000_000_111, got.Frames[0].Createtime)
 	assert.Zero(t, got.Frames[1].Createtime, "对端没报过就是 0,不补一个当下")
 }
+
+// 单条对话精确认领是唯一会带 removed_device 的读：列表、组骨架和别的端点都没有这一格。
+// 它在线上必须**缺席**而不是 null/空对象——前端按「有没有这一格」判断已移除。
+func TestSavedSessions_ConversationLookupCarriesRemovedDeviceOnlyWhenRemoved(t *testing.T) {
+	t.Run("已移除时带最后的名称", func(t *testing.T) {
+		stub := &stubWorkspaceSvc{index: agent_session_svc.SessionIndexPage{
+			Total: 1,
+			Items: []agent_session_svc.SavedSessionSummaryView{{
+				ConversationID:     testConversationID,
+				PeerFingerprint:    "fp-browser",
+				MachineFingerprint: "fp-removed",
+				RemovedDevice:      &agent_session_svc.SavedSessionRemovedDeviceView{Name: "build-box"},
+			}},
+		}}
+		server := newMirrorTestServer(t, stub)
+		cookie := newSessionCookie(t, 7)
+
+		resp := get(t, server.URL+"/v1/agent-sessions?conversation_id="+testConversationID, cookie.Value)
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+
+		var got struct {
+			Items []struct {
+				ConversationID string `json:"conversation_id"`
+				RemovedDevice  *struct {
+					Name string `json:"name"`
+				} `json:"removed_device"`
+			} `json:"items"`
+		}
+		decodeEnvelope(t, resp, &got)
+		require.Len(t, got.Items, 1)
+		require.NotNil(t, got.Items[0].RemovedDevice)
+		assert.Equal(t, "build-box", got.Items[0].RemovedDevice.Name)
+	})
+
+	t.Run("没移除时这一格整个不出现", func(t *testing.T) {
+		stub := &stubWorkspaceSvc{index: agent_session_svc.SessionIndexPage{
+			Total: 1,
+			Items: []agent_session_svc.SavedSessionSummaryView{{
+				ConversationID: testConversationID,
+			}},
+		}}
+		server := newMirrorTestServer(t, stub)
+		cookie := newSessionCookie(t, 7)
+
+		resp := get(t, server.URL+"/v1/agent-sessions?conversation_id="+testConversationID, cookie.Value)
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+
+		var got struct {
+			Items []map[string]json.RawMessage `json:"items"`
+		}
+		decodeEnvelope(t, resp, &got)
+		require.Len(t, got.Items, 1)
+		assert.NotContains(t, got.Items[0], "removed_device")
+	})
+}

@@ -39,10 +39,6 @@
       "bodyVersions": "This console uses {{page}}; agentred on that machine uses {{machine}}. Both sides must use the same version.",
       "bodyDetailed": "It refused the connection. Both sides must use the same version. It said: {{detail}}"
     },
-    "deviceRevoked": {
-      "title": "This device was removed from the account",
-      "body": "Permanently. History still reads; this conversation is read-only from now on."
-    },
     "loggedOut": {
       "title": "You are signed out",
       "body": "Sign in again to come back to this conversation."
@@ -98,7 +94,8 @@
   "breadcrumb": {
     "online": "Online",
     "offline": "Offline",
-    "back": "Back"
+    "back": "Back",
+    "removed": "Removed"
   },
   "filePreviewLayer": {
     "back": "Back to conversation",
@@ -166,5 +163,6 @@
     "failed": "Couldn't stop it",
     "failedWhat": "The stop didn't go through",
     "retry": "Retry"
-  }
+  },
+  "historyUnavailableRemoved": "This account has no history for this conversation, and its device was removed, so it can't be read."
 }

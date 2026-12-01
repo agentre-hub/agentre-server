@@ -28,6 +28,7 @@ import {
   opensAssistantMessage,
   recordRecentTarget,
   reduceSessionState,
+  removedMachineLabel,
   resolveProviderPillState,
   type ChatComposerHandle,
   type ModelTarget,
@@ -60,6 +61,7 @@ import SessionModelControl from "@/components/session/SessionModelControl";
 import SessionReasoningEffortControl from "@/components/session/SessionReasoningEffortControl";
 import { turnDoneFrames } from "@/components/session/turnDone";
 import {
+  DevicePresenceWatcher,
   useReconnectProbe,
   useSessionTargetDevice,
 } from "@/components/session/useSessionTargetDevice";
@@ -109,6 +111,7 @@ import {
   mirrorRowToSummary,
   fetchMirrorRow,
   type MirrorSessionItem,
+  type RemovedDevice,
   writeCLIModelToOrigin,
   writeModelTargetToOrigin,
   writeReasoningEffortToOrigin,
@@ -144,9 +147,6 @@ interface WorkspaceAgent {
   engine?: { sync_id: string; runtime: string };
 }
 
-/** 设备状态里的「还在账号里」。撤销的设备仍会出现在清单上，只是 status 不再是它。 */
-const DEVICE_ACTIVE = 1;
-
 /** 转录变了之后停手这么久才存回本机：实时帧一批批到，不是每帧都写一次 IndexedDB。 */
 const LOCAL_SAVE_DEBOUNCE_MS = 500;
 
@@ -174,8 +174,8 @@ function permissionRequestIds(frames: readonly SessionEventFrame[]): string[] {
 export type SessionDetailViewForm = "page" | "embedded";
 
 export interface SessionDetailViewProps {
-  /** 目标设备（agentred）在账号下的 id。 */
-  deviceId: number;
+  /** 目标设备（agentred）在账号下的 id；null = 已移除，没有可连的设备。 */
+  deviceId: number | null;
   /** 这条对话的身份，全局唯一（决策 1）。URL、索引行与镜像都拿它寻址。 */
   conversationId: string;
   /**
@@ -227,6 +227,8 @@ export interface SessionDetailViewProps {
    * `initialTitle` 只填得了标题那一格。
    */
   initialRow?: MirrorSessionItem;
+  /** 承载设备已从账号移除（只有按地址认出这一行时由 ResolvedSessionDetail 给）。 */
+  removedDevice?: RemovedDevice;
   /**
    * 这条对话的第一轮是**什么时候派发出去的**（`Date.now()`）。
    *
@@ -312,10 +314,12 @@ export default function SessionDetailView({
   initialUserText,
   initialAgent,
   initialRow,
+  removedDevice,
   onMarkedRead,
   onDelete,
 }: SessionDetailViewProps) {
-  const did = Number(deviceId);
+  // 没有设备时只剩占位：它只参与按目标重置和拼输入框的 key，不拿去寻址。
+  const did = deviceId ?? 0;
   const sid = conversationId;
   const originProp = peerFingerprint?.trim() || undefined;
   const { t } = useTranslation();
@@ -673,10 +677,19 @@ export default function SessionDetailView({
     setTurnEpoch(0);
   }
 
-  // 目标机器与它的可达性（device / deviceError / machineOnline / meValid）整片
-  // 归 useSessionTargetDevice；本组件只读它们。
-  const target = useSessionTargetDevice(did);
+  // 目标机器与它的可达性（device / deviceError / machineOnline / meValid / removed）
+  // 整片归 useSessionTargetDevice；本组件只读它们。
+  const target = useSessionTargetDevice(deviceId, sid);
   const { device, deviceError, machineOnline, meValid, retryDevice } = target;
+
+  // 已移除有两处来路：按地址打开时没有设备 id，由 ResolvedSessionDetail 从镜像行带下来；
+  // 有设备 id 的由上面那只 hook 现场判出来。
+  const removed = deviceId === null ? (removedDevice ?? null) : target.removed;
+  const removedLabel = removed
+    ? removedMachineLabel(removed.name, removed.fingerprint)
+    : null;
+  const machineName =
+    removedLabel?.text ?? (device ? deviceDisplayName(device) : undefined);
 
   /**
    * 这条通道声明的目标（决策 11 的入口分流）。
@@ -704,13 +717,17 @@ export default function SessionDetailView({
    * 不走客户端的游标去重，必须先落地）。这里提前的只是**把通道开出来**。
    */
   const savedInAccount = initialRow !== undefined || mirrorSummary !== null;
-  const relayTarget = savedInAccount
-    ? conversationTarget(sid)
-    : !history.settled
-      ? null
-      : device?.online
-        ? machineTarget(device.fingerprint)
-        : null;
+  // 已移除就没有中继目标：连过去只会被服务端以「目标不存在」关掉。设备回来后
+  // removed 清空，下面那条正常规则原样接回。
+  const relayTarget = removed
+    ? null
+    : savedInAccount
+      ? conversationTarget(sid)
+      : !history.settled
+        ? null
+        : device?.online
+          ? machineTarget(device.fingerprint)
+          : null;
 
   /**
    * 这条会话来了一帧 —— **两级帧共有**的那一半。
@@ -885,7 +902,7 @@ export default function SessionDetailView({
   });
 
   // 断线原因探测排在中继之后：它看的正是中继吐出来的 relayState。
-  useReconnectProbe(target.probe, did, relayState);
+  useReconnectProbe(target.probe, deviceId, relayState, relayTarget !== null);
 
   // 清单的答复属于**那一条**连接：断了就作废，重连回来装载那一遍从清单起整趟重走
   // （与从前清单、attach、补齐写在同一趟里时一样）。渲染期重置，理由同上面换目标
@@ -1537,10 +1554,10 @@ export default function SessionDetailView({
     // 说话——否则就是拿「连接断了 + 重新连接」去讲一件重拨一万次也不会变的事。
     protocolMismatch: handshakeRejection !== null,
     pinnedAgentredUnavailable,
-    // 被撤销的设备仍留在清单上（status 不再是 ACTIVE）：它与「机器离线」是两回事，
-    // 离线随时会结束，撤销是永久的（决策 7）。两者的分类在 deriveSessionViewStatus
-    // 里，这里只把事实喂进去。
-    deviceRevoked: device ? device.status !== DEVICE_ACTIVE : false,
+    // 设备已从账号移除：与「机器离线」是两回事。离线是等它回来；移除之后历史仍读，
+    // 上下文留在那台设备上，重新配对后还能继续。分类在 deriveSessionViewStatus 里，
+    // 这里只把事实喂进去。
+    deviceRevoked: removed !== null,
   });
 
   /*
@@ -2251,7 +2268,7 @@ export default function SessionDetailView({
         resolutionLabel: cli.boundResolutionLabel,
         modelId: cli.boundModelId,
       }}
-      deviceLabel={device ? deviceDisplayName(device) : undefined}
+      deviceLabel={machineName}
     />
   ) : null;
 
@@ -2444,7 +2461,8 @@ export default function SessionDetailView({
         }
       }
       displayTitle={displayTitle}
-      machineName={device ? deviceDisplayName(device) : undefined}
+      machineName={machineName}
+      machineRemoved={removedLabel}
       machineOnline={machineOnline}
       status={status}
       // 「这一轮在不在跑」认 `running`（见上面它那处：attach 落定之后是 `turnActive`，
@@ -2509,8 +2527,9 @@ export default function SessionDetailView({
       earlier={scrollback.earlier}
       onLoadEarlier={scrollback.retryEarlier}
       status={status}
-      machineName={device ? deviceDisplayName(device) : undefined}
+      machineName={machineName}
       machineLastSeenMs={device?.last_seen_at}
+      removedDevice={removed ?? undefined}
       protocolMismatchDetail={handshakeRejection ?? undefined}
       onReconnect={reconnect}
       relayState={relayState}
@@ -2551,7 +2570,7 @@ export default function SessionDetailView({
       targetFingerprint={device?.fingerprint}
       cwd={identity?.cwd}
       atBottom={scrollback.atBottom}
-      machineName={device ? deviceDisplayName(device) : undefined}
+      machineName={machineName}
       machineLastSeenMs={device?.last_seen_at}
       backendType={summary?.backendType}
       agents={agents}
@@ -2596,6 +2615,13 @@ export default function SessionDetailView({
       className="flex h-full min-h-0 flex-col"
     >
       {header}
+      {/*
+        等设备回来：已移除的等重新配对，离线的等上线。配对那次信号到的时候设备还没
+        连上，读到的是离线，所以离线时也要听，否则这一屏就停在「离线」上。
+      */}
+      {deviceId !== null && (removed || machineOnline === false) ? (
+        <DevicePresenceWatcher onSignal={target.refresh} />
+      ) : null}
       {/* 页头下的两条细条：连不上时的重试倒计时；手机沉浸页上壳不替我们摆
           「网络不稳定」（ownStrip），它跟在页头后面而不是压在转录顶上。 */}
       {isPage && immersive && identityStatus === "unstable" ? (
@@ -2635,7 +2661,8 @@ export default function SessionDetailView({
           sid={sid}
           cwd={summary?.cwd ?? ""}
           client={client}
-          deviceName={device ? deviceDisplayName(device) : undefined}
+          // 已移除时不给设备名：共享面板有名字就画在线点，灰点读出来是「离线」。
+          deviceName={removed ? undefined : machineName}
           /*
            * 这枚点目前**只能**取账号侧那条设备记录，而它是慢节奏的。
            *

@@ -1,5 +1,4 @@
 import {
-  Lock,
   LogIn,
   GitCompareArrows,
   MonitorOff,
@@ -15,9 +14,11 @@ import {
   Button,
   cn,
   MachineOfflineBanner,
+  MachineRemovedBanner,
   StatusBanner,
   type StatusBannerTone,
 } from "@agentre-hub/agentre-ui";
+import type { RemovedDevice } from "@/components/session/sessionMirror";
 import { readProtocolRejection } from "@/lib/protocolMismatch";
 import { useIsMobile } from "@/components/use-is-mobile";
 import { reloadPage } from "@/hooks/use-update-available";
@@ -78,7 +79,6 @@ const SHAPE: Record<string, Shape> = {
   // `alarm` 而不是 `limited`：这一档读也读不成（握手就没过），而且不会自己恢复——
   // 两端得换成同一版本。
   protocolMismatch: { tone: "alarm", Icon: GitCompareArrows },
-  deviceRevoked: { tone: "settled", Icon: Lock },
   loggedOut: { tone: "settled", Icon: LogIn },
 };
 
@@ -97,6 +97,7 @@ export default function SessionStatusBanner({
   machineName,
   machineLastSeenMs,
   protocolMismatchDetail,
+  removedDevice,
   onReconnect,
   onStartNew,
 }: {
@@ -113,6 +114,8 @@ export default function SessionStatusBanner({
    * 那句话时才退回原样呈现，取不到时退到通用说明——编一个版本号出来更坏。
    */
   protocolMismatchDetail?: string;
+  /** 设备已从账号移除时的最后称呼与指纹；`deviceRevoked` 那一档用它。 */
+  removedDevice?: RemovedDevice;
   /**
    * 「重新连接」。只有 `lost`（重试已经耗尽）用得上，而且**只在调用方接得住时
    * 才摆**——一个按下去什么都不会发生的按钮比没有按钮更坏。
@@ -169,6 +172,20 @@ export default function SessionStatusBanner({
               }
             : undefined
         }
+        onStartNew={onStartNew}
+      />
+    );
+  }
+
+  // 设备已移除整档住在共享包里：标题、正文、出口与两端的措辞都只有那一份。
+  if (status === "deviceRevoked") {
+    return (
+      <MachineRemovedBanner
+        sticky
+        data-session-status={status}
+        data-tier={tier}
+        machineName={removedDevice?.name}
+        fingerprint={removedDevice?.fingerprint ?? ""}
         onStartNew={onStartNew}
       />
     );
@@ -261,7 +278,6 @@ export default function SessionStatusBanner({
           </Button>
         );
       default:
-        // 设备已被移除是永久的：没有任何一个按钮能改变它，所以一个都不摆。
         return null;
     }
   }

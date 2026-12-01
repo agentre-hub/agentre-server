@@ -8,10 +8,10 @@
  *   - loggedOut —— 账号已登出
  *   - desktopAppNotRunning —— 目标桌面端存在，但 Agentre App 没运行
  *   - pinnedAgentredUnavailable —— 桌面端在场且历史可读，但新写入无法送到钉住的 agentred
- *   - deviceRevoked —— 设备已从账号撤销，会话永久只读
+ *   - deviceRevoked —— 承载设备已从账号移除，历史仍读、只读；重新配对后可以继续
  *
- * 优先级：账号登出 > 设备撤销 > 目标不可达 > 中继连接态 > 钉住的 agentred 不可写。
- * 账号没了其余全无意义；设备撤销时会话永久只读；目标不可达时
+ * 优先级：账号登出 > 设备已移除 > 目标不可达 > 中继连接态 > 钉住的 agentred 不可写。
+ * 账号没了其余全无意义；设备已移除时历史仍读、只读；目标不可达时
  * 中继必然连不上；钉住的 agentred 状态只在桌面中继仍连接时成立。
  */
 import { SessionLifecycle } from "@agentre-hub/agentre-ui";
@@ -66,7 +66,7 @@ export interface SessionViewInput {
   targetKind?: "agentred" | "desktop" | string;
   /** 桌面端仍可读历史，但该会话钉住的 agentred 当前不可用于新写入。 */
   pinnedAgentredUnavailable?: boolean;
-  /** 设备已从账号撤销，会话永久只读。 */
+  /** 承载设备已从账号移除：历史仍读、只读，重新配对后可以继续。 */
   deviceRevoked?: boolean;
   /**
    * 对端按协议版本拒绝了这条通道的握手（wire 的 `ErrCodeProtocolVersion`，

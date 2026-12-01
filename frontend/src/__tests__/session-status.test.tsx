@@ -270,9 +270,10 @@ describe("状态横幅:三档形态", () => {
     expect(onReconnect).toHaveBeenCalledOnce();
 
     // 没人接得住就不摆一个按下去什么都不会发生的按钮。
-    renderStatus("deviceRevoked");
+    document.body.innerHTML = "";
+    renderStatus("lost");
     expect(
-      within(bannerOf("deviceRevoked") as HTMLElement).queryByRole("button"),
+      within(bannerOf("lost") as HTMLElement).queryByRole("button"),
     ).toBeNull();
   });
 
@@ -418,6 +419,14 @@ describe("状态横幅:三档形态", () => {
     expect(deriveSessionViewStatus({ ...base, deviceRevoked: true })).toBe(
       "deviceRevoked",
     );
+    // 已移除排在离线前面：两者同时成立时不能说成离线。
+    expect(
+      deriveSessionViewStatus({
+        ...base,
+        deviceRevoked: true,
+        machineOnline: false,
+      }),
+    ).toBe("deviceRevoked");
     expect(deriveSessionViewStatus({ ...base, machineOnline: false })).toBe(
       "machineOffline",
     );
@@ -957,5 +966,40 @@ describe("formatRelativeTime 的格式化器复用", () => {
     expect(formatRelativeTime(ms, "en", now)).not.toBe(
       formatRelativeTime(ms, "zh-CN", now),
     );
+  });
+});
+
+describe("设备已移除的横幅（spec 2026-11-30）", () => {
+  const fp = `sha256:${"0123456789ab".padEnd(64, "c")}`;
+
+  it("标题是「<设备> 已移除」，正文按规格，出口只有「新建一个会话」", () => {
+    const onStartNew = vi.fn();
+    renderStatus("deviceRevoked", {
+      machineName: "build-box",
+      removedDevice: { fingerprint: fp, name: "build-box" },
+      onStartNew,
+    });
+    const root = bannerOf("deviceRevoked") as HTMLElement;
+    expect(root.textContent).toContain("build-box was removed");
+    expect(root.textContent).toContain("History is still readable");
+    expect(root.textContent).not.toMatch(/offline|last seen/i);
+    const action = within(root).getByTestId("status-banner-action");
+    fireEvent.click(
+      within(action).getByRole("button", {
+        name: uiText("sessionStatus.machineRemoved.startNew"),
+      }),
+    );
+    expect(onStartNew).toHaveBeenCalledOnce();
+  });
+
+  it("没有名字时用指纹前 12 位，悬停给完整指纹", () => {
+    renderStatus("deviceRevoked", {
+      removedDevice: { fingerprint: fp, name: "" },
+    });
+    const root = bannerOf("deviceRevoked") as HTMLElement;
+    expect(root.textContent).toContain("sha256:0123456789ab");
+    const titled = root.querySelector(`[title="${fp}"]`);
+    expect(titled).not.toBeNull();
+    expect(titled?.textContent).toContain("sha256:0123456789ab");
   });
 });

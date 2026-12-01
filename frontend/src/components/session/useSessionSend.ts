@@ -901,7 +901,7 @@ export function useSessionSend({
         await sendMessage(queued, undefined, queued);
         return;
       }
-      // 剩下的档（lost / 机器不在 / 设备撤销）：这条永远发不出去了，与其一直排着，
+      // 剩下的档（lost / 机器不在 / 设备已移除）：这条不会再发出去，与其一直排着，
       // 不如摆到用户眼前让他决定。它从来没走到对端，所以重发是干净的。
       const failure = queueFailedSend(queued, "notSent", undefined, queued.id);
       void outboxStore.failQueued(sid, failure);

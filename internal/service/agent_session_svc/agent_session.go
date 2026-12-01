@@ -50,6 +50,13 @@ type SavedSessionSummaryView struct {
 	// CLIModelMode / CLIModel 是 CLI 自带模型选择（空 = 跟随 Agent 绑定），镜像自发起端。
 	CLIModelMode string
 	CLIModel     string
+	// RemovedDevice 只在按 conversation_id 精确查这一行时给出：承载它的设备已从账号移除。
+	RemovedDevice *SavedSessionRemovedDeviceView
+}
+
+// SavedSessionRemovedDeviceView 是已移除设备的最后称呼。它只说名字，不给路径或凭据。
+type SavedSessionRemovedDeviceView struct {
+	Name string
 }
 
 // TranscriptQuery 是一次按游标翻转录的入参。UserID 来自调用方鉴权上下文，不由

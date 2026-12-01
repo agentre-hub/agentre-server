@@ -87,6 +87,14 @@ type SavedSessionItem struct {
 	// "cli-default" = CLI 自己的默认、"fixed" = 钉死 CLIModel。不透明模型 id，不是路径。
 	CLIModelMode string `json:"cli_model_mode,omitempty"`
 	CLIModel     string `json:"cli_model,omitempty"`
+	// RemovedDevice 只在按 conversation_id 精确查这一行时出现：承载这条对话的设备
+	// 已从账号移除。名字是设备最后的称呼，可能为空；此时控制台显示指纹前 12 位。
+	RemovedDevice *SavedSessionRemovedDevice `json:"removed_device,omitempty"`
+}
+
+// SavedSessionRemovedDevice 是已移除设备在契约上的唯一一格：最后的名称。
+type SavedSessionRemovedDevice struct {
+	Name string `json:"name"`
 }
 
 // SavedSessionGroup 是一个组：身份、它在**当前搜索与筛选下**的真数，以及先给的那

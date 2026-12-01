@@ -117,7 +117,11 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 			"AgentSyncID", "ProjectSyncID",
 			"BackendType", "LifecycleState", "WaitingForInput", "LastMessageAt",
 			"LastReadAt", "ProviderKey", "ModelKey", "CLIModelMode", "CLIModel",
+			// 已移除设备的最后称呼：只在按 conversation_id 精确查这一行时出现。
+			// 它只是名字，不带路径、凭据或设备上的任何别的东西。
+			"RemovedDevice",
 		},
+		"SavedSessionRemovedDevice": {"Name"},
 		// 标记已读的响应只有落定的那个时刻。
 		"MarkSessionReadResponse": {"LastReadAt"},
 		// 组织面的读通道：索引与详情的全部材料。成员的执行设置只有「指向」：引擎配置的

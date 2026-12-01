@@ -35,7 +35,7 @@ import {
 import { toast } from "sonner";
 
 import i18n from "@/i18n";
-import { ThemeProvider } from "@agentre-hub/agentre-ui";
+import { ThemeProvider, removedMachineLabel } from "@agentre-hub/agentre-ui";
 import SessionDetailView from "@/components/session/SessionDetailView";
 import { edgeClasses } from "./helpers/edge-classes";
 import { syncVersionsDetails } from "./helpers/sync-versions";
@@ -49,6 +49,12 @@ vi.mock("@/lib/api", async (importOriginal) => {
 });
 
 vi.mock("@/hooks/use-relay", () => ({ useRelayChannel: vi.fn() }));
+
+vi.mock("@/hooks/use-account-channel", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/hooks/use-account-channel")>();
+  return { ...actual, useAccountChannel: () => {} };
+});
 
 // 发起端那一台由 sessionMirror 向连接池另借一条通道写（承载端就是页面手上这条）。
 // 只桩这一个导出：这个文件的其余部分照旧走真实实现。
@@ -83,6 +89,7 @@ const summary = {
 };
 
 let capturedOpts: UseRelayChannelOptions = {};
+let capturedRelayTarget: string | null = null;
 
 const fakeClient = {
   request: vi.fn(),
@@ -155,6 +162,7 @@ beforeEach(async () => {
   mockedApi.mockReset();
   mockUseRelay.mockReset();
   capturedOpts = {};
+  capturedRelayTarget = null;
   mockWriteEffortToOrigin.mockReset();
   mockWriteEffortToOrigin.mockResolvedValue(undefined);
   fakeClient.request.mockReset();
@@ -3865,33 +3873,130 @@ describe("会话详情：历史来自 server 镜像", () => {
     );
   });
 
-  it("设备已撤销：转录照读，只读的理由与「机器离线」各说各的（决策 7）", async () => {
-    const revoked = { ...deviceRow, online: false, status: 0 };
+  /** 承载设备已移除：没有设备 id，详情按已移除状态打开。 */
+  function renderRemovedPage(name = "书房小主机", fingerprint = "fp-1") {
+    mockUseRelay.mockImplementation((target, opts) => {
+      capturedOpts = opts ?? {};
+      capturedRelayTarget = target;
+      return {
+        client: null,
+        relayState: "disconnected",
+        relayTicket: null,
+        relayTicketError: null,
+        handshakeRejection: null,
+        reconnect: vi.fn(),
+      };
+    });
+    return render(
+      <MemoryRouter initialEntries={["/chat/42"]}>
+        <ThemeProvider>
+          <Routes>
+            <Route
+              path="/chat/42"
+              element={
+                <SessionDetailView
+                  deviceId={null}
+                  conversationId="42"
+                  removedDevice={{ fingerprint, name }}
+                  // 账号里有这一行：没移除的话这里会按对话寻址开通道。
+                  initialRow={{
+                    conversation_id: "42",
+                    peer_fingerprint: "fp-web",
+                    device_fingerprint: fingerprint,
+                  }}
+                />
+              }
+            />
+            <Route path="/chat" element={<ChatStub />} />
+          </Routes>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+  }
+
+  it("设备已移除：转录照读，横幅说移除并给「新建一个会话」，不出现离线与最后在线", async () => {
     mockedApi.mockImplementation(async (path: string) => {
-      if (path === "/v1/devices") return { devices: [revoked] };
-      if (path.startsWith("/v1/agent-sessions?"))
-        return {
-          total: 1,
-          items: [{ peer_fingerprint: "fp-1", conversation_id: "42" }],
-        };
       if (path.startsWith("/v1/agent-sessions/transcript"))
-        return framePage([{ seq: 1, text: "撤销之后仍读得到" }]);
+        return framePage([{ seq: 1, text: "移除之后仍读得到" }]);
       throw new Error("unexpected: " + path);
     });
 
-    renderOfflinePage();
+    renderRemovedPage();
 
-    expect(await screen.findByText(/撤销之后仍读得到/)).toBeTruthy();
-    // 撤销是另一种只读态：横幅由 deriveSessionViewStatus 分类（本页只消费）。
-    expect(screen.getByRole("alert").getAttribute("data-session-status")).toBe(
-      "deviceRevoked",
+    expect(await screen.findByText(/移除之后仍读得到/)).toBeTruthy();
+    const banner = screen.getByRole("alert");
+    expect(banner.getAttribute("data-session-status")).toBe("deviceRevoked");
+    expect(banner.textContent).toContain("书房小主机");
+    expect(banner.textContent).toContain("was removed");
+    expect(banner.textContent).toContain("History is still readable");
+    expect(banner.textContent).not.toMatch(/offline|last seen|permanent/i);
+
+    // 页头两处（返回行与 meta 行）都写这个称呼与「已移除」，不写在线。
+    const header = screen.getByTestId("session-detail-header");
+    expect(header.textContent).toContain("书房小主机");
+    expect(header.textContent).toContain("Removed");
+    expect(header.textContent).not.toMatch(/\bonline\b|\boffline\b/i);
+
+    // 输入框换成只读条；不摆输入框，也不给设备页链接。
+    expect(screen.getByTestId("session-compose-readonly")).toBeTruthy();
+    expect(screen.queryByTestId("session-detail-composer")).toBeNull();
+    expect(
+      within(screen.getByTestId("session-compose-readonly")).queryByRole(
+        "link",
+      ),
+    ).toBeNull();
+    expect(document.querySelector('a[href="/devices/0"]')).toBeNull();
+    expect(screen.queryByTestId("session-file-preview")).toBeNull();
+    expect(capturedRelayTarget).toBeNull();
+
+    fireEvent.click(
+      within(banner).getByRole("button", {
+        name: i18n.t("sessionStatus.machineRemoved.startNew", {
+          ns: "agentreUi",
+        }),
+      }),
     );
-    // 「永久」这句由横幅说（决策 5）。输入框那一带换成只读条：一个永远灰着的
-    // 输入框是在暗示「也许待会儿能用」，而撤销是不可逆的。
-    expect(screen.getByRole("alert").textContent).toMatch(/permanent/i);
-    const readonly = screen.getByTestId("session-compose-readonly");
-    expect(screen.queryByTestId("session-detail-send")).toBeNull();
-    expect(readonly.textContent).not.toContain("书房小主机");
+    expect(await screen.findByTestId("chat-page")).toBeTruthy();
+    expect(screen.getByTestId("chat-search").textContent).toContain(
+      "compose=1",
+    );
+  });
+
+  it("已移除且没有名字：页头写指纹前 12 位，悬停给完整指纹", async () => {
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path.startsWith("/v1/agent-sessions/transcript"))
+        return framePage([]);
+      throw new Error("unexpected: " + path);
+    });
+    const fp = `sha256:${"0123456789ab".padEnd(64, "c")}`;
+    renderRemovedPage("", fp);
+
+    const label = removedMachineLabel("", fp);
+    expect(label.text).toBe("sha256:0123456789ab");
+    await waitFor(() =>
+      expect(screen.getAllByText(label.text).length).toBeGreaterThan(0),
+    );
+    // 页头有两处：返回行与 meta 行，各自都能悬停看到完整指纹。
+    const titled = screen
+      .getByTestId("session-detail-header")
+      .querySelectorAll(`[title="${fp}"]`);
+    expect([...titled].map((el) => el.textContent)).toEqual([
+      label.text,
+      label.text,
+    ]);
+  });
+
+  it("已移除时历史读不到：说的是设备已移除，不是机器不在线", async () => {
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path.startsWith("/v1/agent-sessions/transcript"))
+        return framePage([]);
+      throw new Error("unexpected: " + path);
+    });
+    renderRemovedPage();
+
+    const text = await screen.findByTestId("session-history-unavailable");
+    expect(text.textContent).toContain("device was removed");
+    expect(document.body.textContent).not.toMatch(/offline|last seen/i);
   });
 
   it("机器在线：历史先从镜像取、预置游标，中继才补齐（不重拉 server 已有的那段）", async () => {

@@ -52,6 +52,34 @@ export interface MirrorSessionItem {
   /** CLI 自带模型选择（空 = 跟随 Agent 绑定；"cli-default" | "fixed"）及其模型 id。 */
   cli_model_mode?: string;
   cli_model?: string;
+  /**
+   * 承载这条对话的设备已从账号移除。**只有按 conversation_id 精确查这一行时才有**：
+   * 列表、组骨架与别的读端都不带它。名字是设备最后的称呼，可能为空（控制台自己显示
+   * 指纹前 12 位）。
+   */
+  removed_device?: { name: string };
+}
+
+/** 已移除的设备：指纹是寻址与悬停用的那一格，name 是最后的称呼（可能为空）。 */
+export interface RemovedDevice {
+  fingerprint: string;
+  name: string;
+}
+
+/**
+ * 一行镜像 → 已移除设备。没有 removed_device 这一格时交回 undefined。
+ *
+ * 指纹取 row 上承载设备那一格：服务端只在设备确实已移除时才填 removed_device，
+ * 两者因此是同一个事实的两半。
+ */
+export function removedDeviceOf(
+  row: MirrorSessionItem,
+): RemovedDevice | undefined {
+  if (!row.removed_device) return undefined;
+  return {
+    fingerprint: row.device_fingerprint,
+    name: row.removed_device.name ?? "",
+  };
 }
 
 /**

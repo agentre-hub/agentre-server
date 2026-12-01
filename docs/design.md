@@ -788,7 +788,7 @@ The desktop form fills the shell's work area (`AppShell` gets `flush ownHeader` 
   (`AppShell immersive`, no TopBar, safe-area insets in `main`). The new-chat
   draft also renders immersive when accessed on mobile. The phone session header is one row
   — back · 1-line title · ⋯ — with a subtitle 「● status · Agent · machine」; there is no stop
-  button in it (stop, approvals and the offline read-only strip live in the bottom dock), and
+  button in it (stop, approvals and the read-only strip for an offline or removed device live in the bottom dock), and
   ⋯ opens the 「对话信息」 `DialogShell` (project, runs on, model, last active; copy id,
   delete). Loading / not-found / error states keep a back link through the header.
 
@@ -815,7 +815,11 @@ bottom 888).
   hosts compute what goes in each. Here the meta line is
   `Agent · project · relative time · machine online/offline`, with separators **between**
   parts that actually exist — a session with neither status nor activity time must not
-  leave a stray leading `·`. The agent part starts with a 14px `AgentAvatar` (`xs`)
+  leave a stray leading `·`. When the carrying device was removed from the account the
+  machine part shows the device's last name (or the first 12 fingerprint characters, full
+  fingerprint in `title`) and the neutral word `Removed` instead of online/offline; the
+  transcript still reads, the shared `MachineRemovedBanner` offers "Start a new conversation"
+  (mobile included), and the composer is the read-only strip — never offline wording. The agent part starts with a 14px `AgentAvatar` (`xs`)
   carrying the status dot as a corner badge, none when idle (the shared package's
   `SessionHeaderAgentMark`, used by the detail, the draft and the desktop header); when the agent can't be resolved the part keeps a plain
   status dot and falls back to the visible status text. A **Stop** button appears only while the turn is actually
