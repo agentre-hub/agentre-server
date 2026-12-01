@@ -2703,7 +2703,7 @@ describe("会话详情页:插话之后的排队队列", () => {
 
   // Given 一轮结束时还有没被取走的 / When 收尾 / Then 不静默清掉,摆出丢弃横幅,
   // 「恢复为草稿」把那段字放回输入框。
-  it("Given 轮末仍有残留 When 一轮结束 Then 给丢弃横幅且能恢复为草稿", async () => {
+  it("Given 轮末仍有残留 When 一轮出错收场 Then 给丢弃横幅且能恢复为草稿", async () => {
     mountWith((m) => {
       if (m === rpcMethods.runtimeSteer)
         return { queuedId: "q-remote-1", cancellable: true };
@@ -2715,7 +2715,7 @@ describe("会话详情页:插话之后的排队队列", () => {
     await send("先别动数据库");
     expect(await screen.findByText("Queued · 1")).toBeTruthy();
 
-    act(() => capturedOpts.onRunResultDone?.({} as never));
+    act(() => capturedOpts.onRunResultDone?.({ stopErrMsg: "boom" } as never));
 
     expect(
       await screen.findByText("1 message(s) were not sent when the turn ended"),
@@ -2744,7 +2744,7 @@ describe("会话详情页:插话之后的排队队列", () => {
     await send("先别动数据库");
     expect(await screen.findByText("Queued · 1")).toBeTruthy();
 
-    act(() => capturedOpts.onRunResultDone?.({} as never));
+    act(() => capturedOpts.onRunResultDone?.({ stopErrMsg: "boom" } as never));
     await screen.findByText("1 message(s) were not sent when the turn ended");
     await typeInComposer("还没写完");
 
@@ -2796,23 +2796,141 @@ describe("会话详情页:插话之后的排队队列", () => {
     ).toBeNull();
   });
 
-  // Given 轮末还排着一条、agentred 没有补发 / When 一轮正常收场
-  // Then 才是真的没人要了：摆丢弃横幅，浏览器仍不 drain 也不 run。
-  it("Given 轮末残留没被补发 When 一轮正常收场 Then 摆丢弃横幅且不 drain 不 run", async () => {
-    mountWith(steerOnly);
+  // Given 排着两条：一条还扣在执行端（撤得掉）、一条已经交给 CLI（撤不掉）/ When 一轮
+  // 正常收场 / Then 扣着的仍排着（执行端按批接着送），没被 CLI 消费的才交还用户；浏览器
+  // 仍不 drain 也不 run。
+  it("Given 一轮正常收场 When 还有残留 Then 撤得掉的仍排着，撤不掉的摆丢弃横幅", async () => {
+    let n = 0;
+    mountWith((m) => {
+      if (m === rpcMethods.runtimeSteer) {
+        n += 1;
+        return n === 1
+          ? { queuedId: "q-held", cancellable: true }
+          : { queuedId: "q-sent", cancellable: false };
+      }
+      throw new Error("unexpected: " + m);
+    });
 
     renderPage();
     await screen.findByText(/重构登录页/);
-    await send("先别动数据库");
-    expect(await screen.findByText("Queued · 1")).toBeTruthy();
+    await send("压缩完再做这个");
+    await send("已经交给 CLI");
+    expect(await screen.findByText("Queued · 2")).toBeTruthy();
+    await screen.findByRole("button", { name: "Delete this queued message" });
 
     act(() => capturedOpts.onRunResultDone?.({} as never));
 
     expect(
       await screen.findByText("1 message(s) were not sent when the turn ended"),
     ).toBeTruthy();
+    expect(screen.getByText("Queued · 1")).toBeTruthy();
     expect(callsOf(rpcMethods.runtimeDrainPending)).toHaveLength(0);
     expect(callsOf(rpcMethods.runtimeRun)).toHaveLength(0);
+
+    // 仍排着的那条随后被取走：chip 消失，没有进横幅。
+    pushConsumed([{ queuedId: "q-held", text: "压缩完再做这个" }]);
+    await waitFor(() => expect(screen.queryByText("Queued · 1")).toBeNull());
+    expect(
+      screen.getByText("1 message(s) were not sent when the turn ended"),
+    ).toBeTruthy();
+  });
+
+  // Given 一轮出错收场 / When 把没送达的交还用户 / Then 同时从执行端撤掉还扣着的那份：
+  // 它会留给下一轮，不撤的话用户领回去重发就送两遍。撤不掉的没有可撤的，不问。
+  it("Given 一轮出错收场 When 交还残留 Then 撤掉执行端还扣着的那份", async () => {
+    let n = 0;
+    mountWith((m) => {
+      if (m === rpcMethods.runtimeSteer) {
+        n += 1;
+        return n === 1
+          ? { queuedId: "q-held", cancellable: true }
+          : { queuedId: "q-sent", cancellable: false };
+      }
+      // 执行端说已经没有这一条：照样交还原文，不另报错。
+      if (m === rpcMethods.runtimeCancelSteer) throw noActiveTurnError();
+      throw new Error("unexpected: " + m);
+    });
+
+    renderPage();
+    await screen.findByText(/重构登录页/);
+    await send("还扣着的");
+    await send("已经交给 CLI");
+    expect(await screen.findByText("Queued · 2")).toBeTruthy();
+    await screen.findByRole("button", { name: "Delete this queued message" });
+
+    act(() => capturedOpts.onRunResultDone?.({ stopErrMsg: "boom" } as never));
+
+    expect(
+      await screen.findByText("2 message(s) were not sent when the turn ended"),
+    ).toBeTruthy();
+    await waitFor(() =>
+      expect(callsOf(rpcMethods.runtimeCancelSteer).map((c) => c[1])).toEqual([
+        {
+          conversationId: "42",
+          peerFingerprint: "fp-x",
+          queuedId: "q-held",
+        },
+      ]),
+    );
+  });
+
+  // Given 上一批没送达的还没处理 / When 又有一轮出错收场 / Then 两批都在：执行端那份已经
+  // 撤掉了，这里再丢掉新的一批，那段字就彻底没了。
+  it("Given 横幅里还有上一批 When 又一轮出错收场 Then 两批都留着", async () => {
+    let n = 0;
+    mountWith((m) => {
+      if (m === rpcMethods.runtimeSteer) {
+        n += 1;
+        return { queuedId: `q-${n}`, cancellable: true };
+      }
+      if (m === rpcMethods.runtimeRun) throw busyError();
+      if (m === rpcMethods.runtimeCancelSteer) return { removed: [] };
+      throw new Error("unexpected: " + m);
+    });
+
+    renderPage();
+    await screen.findByText(/重构登录页/);
+    await send("第一批");
+    expect(await screen.findByText("Queued · 1")).toBeTruthy();
+    act(() => capturedOpts.onRunResultDone?.({ stopErrMsg: "boom" } as never));
+    await screen.findByText("1 message(s) were not sent when the turn ended");
+
+    act(() => capturedOpts.onTurnStarted?.({ conversationId: "42" } as never));
+    await send("第二批");
+    expect(await screen.findByText("Queued · 1")).toBeTruthy();
+    act(() => capturedOpts.onRunResultDone?.({ stopErrMsg: "boom" } as never));
+
+    expect(
+      await screen.findByText("2 message(s) were not sent when the turn ended"),
+    ).toBeTruthy();
+    expect(screen.getByText("第一批")).toBeTruthy();
+    expect(screen.getByText("第二批")).toBeTruthy();
+  });
+
+  // Given 交还之后那条才被执行端取走 / When steer_consumed 到达 / Then 从横幅摘掉：它已经
+  // 进转录了，留着会让用户再发一遍。
+  it("Given 已摆进横幅 When steer_consumed 才到 Then 从横幅摘掉", async () => {
+    mountWith((m) => {
+      if (m === rpcMethods.runtimeSteer)
+        return { queuedId: "q-remote-1", cancellable: true };
+      if (m === rpcMethods.runtimeCancelSteer) return { removed: [] };
+      throw new Error("unexpected: " + m);
+    });
+
+    renderPage();
+    await screen.findByText(/重构登录页/);
+    await send("先别动数据库");
+    expect(await screen.findByText("Queued · 1")).toBeTruthy();
+    act(() => capturedOpts.onRunResultDone?.({ stopErrMsg: "boom" } as never));
+    await screen.findByText("1 message(s) were not sent when the turn ended");
+
+    pushConsumed([{ queuedId: "q-remote-1", text: "先别动数据库" }]);
+
+    await waitFor(() =>
+      expect(
+        screen.queryByText("1 message(s) were not sent when the turn ended"),
+      ).toBeNull(),
+    );
   });
 
   // Given 本地队列是空的 / When 一轮正常收场 / Then 浏览器什么都不问。
@@ -6882,7 +7000,14 @@ describe("会话详情：打开即标记已读", () => {
  * 消息发出去、什么也不做的命令。
  */
 describe("会话详情：/compact", () => {
-  function mountBackend(backendType: string) {
+  function mountBackend(
+    backendType: string,
+    opts: {
+      lifecycleState?: string;
+      run?: () => unknown;
+      steer?: () => unknown;
+    } = {},
+  ) {
     mockedApi.mockImplementation(async (path) => {
       if (path === "/v1/devices") return { devices: [deviceRow] };
       if (path === "/v1/workspace/agents") return { agents: [] };
@@ -6892,11 +7017,21 @@ describe("会话详情：/compact", () => {
     fakeClient.request.mockImplementation(async (method) => {
       if (method === rpcMethods.sessionList)
         return {
-          sessions: [{ ...summary, backendType }],
+          sessions: [
+            {
+              ...summary,
+              backendType,
+              ...(opts.lifecycleState
+                ? { lifecycleState: opts.lifecycleState }
+                : {}),
+            },
+          ],
         };
       if (method === rpcMethods.sessionPendingWaiters)
         return { toolPermissions: [], askUserQuestions: [] };
-      if (method === rpcMethods.runtimeRun) return {};
+      if (method === rpcMethods.runtimeRun) return opts.run?.() ?? {};
+      if (method === rpcMethods.runtimeSteer)
+        return opts.steer?.() ?? { queuedId: "q-compact", cancellable: true };
       throw new Error("unexpected: " + method);
     });
     fakeClient.catchUp.mockImplementation(async () => {
@@ -6946,6 +7081,95 @@ describe("会话详情：/compact", () => {
     await waitFor(() => expect(runParams()?.compact).toBe(true));
     // 压缩这一轮没有用户消息：把 `/compact` 也当正文送过去等于既压缩又多说一句。
     expect(runParams()?.userText).toBeFalsy();
+  });
+
+  function steerCalls() {
+    return fakeClient.request.mock.calls.filter(
+      (c) => c[0] === rpcMethods.runtimeSteer,
+    );
+  }
+
+  it("codex 正在跑一轮：/compact 排进队列，不直接发起压缩", async () => {
+    mountBackend("codex", { lifecycleState: "running" });
+    await screen.findByText("开场白");
+
+    await sendInComposer("/compact");
+
+    await waitFor(() => expect(steerCalls()).toHaveLength(1));
+    expect(steerCalls()[0][1]).toMatchObject({
+      conversationId: "42",
+      text: "/compact",
+    });
+    expect(runParams()).toBeUndefined();
+    expect(await screen.findByText("Queued · 1")).toBeTruthy();
+  });
+
+  it("codex：以为空闲、对端其实在跑，压缩被拒就改为排队", async () => {
+    mountBackend("codex", {
+      run: () => {
+        throw new RelayError(-32016, "session is running", {
+          code: -32016,
+          message: "session is running",
+        });
+      },
+    });
+    await screen.findByText("开场白");
+
+    await sendInComposer("/compact");
+
+    await waitFor(() => expect(steerCalls()).toHaveLength(1));
+    expect(runParams()?.compact).toBe(true);
+    expect(await screen.findByText("Queued · 1")).toBeTruthy();
+  });
+
+  it("codex：以为在跑、那一轮刚好结束，排队被拒就直接压缩，不当普通消息发", async () => {
+    mountBackend("codex", {
+      lifecycleState: "running",
+      steer: () => {
+        throw noActiveTurnError();
+      },
+    });
+    await screen.findByText("开场白");
+
+    await sendInComposer("/compact");
+
+    await waitFor(() => expect(runParams()?.compact).toBe(true));
+    expect(runParams()?.userText).toBeFalsy();
+    expect(screen.queryByText("Queued · 1")).toBeNull();
+  });
+
+  it("codex：失败的 /compact 重发成功后，那条失败气泡撤掉", async () => {
+    let failed = false;
+    mountBackend("codex", {
+      run: () => {
+        if (failed) return {};
+        failed = true;
+        throw busyError();
+      },
+      steer: () => {
+        throw noActiveTurnError();
+      },
+    });
+    await screen.findByText("开场白");
+    await sendInComposer("/compact");
+
+    fireEvent.click(await screen.findByTestId("send-failure-retry"));
+
+    await waitFor(() =>
+      expect(screen.queryByTestId("send-failure")).toBeNull(),
+    );
+    expect(runParams()?.compact).toBe(true);
+  });
+
+  it("codex 空闲：压缩没有用户消息，不摆一条「/compact」气泡", async () => {
+    mountBackend("codex", { run: () => new Promise(() => {}) });
+    await screen.findByText("开场白");
+
+    await sendInComposer("/compact");
+
+    await waitFor(() => expect(runParams()?.compact).toBe(true));
+    // 只看「发送中」那条：输入框的斜杠菜单里也有「/compact」这几个字。
+    expect(screen.queryByTestId("send-sending")).toBeNull();
   });
 
   it("claudecode：原样当正文送过去（CLI 自己认这条命令）", async () => {

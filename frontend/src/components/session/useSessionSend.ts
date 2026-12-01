@@ -529,11 +529,16 @@ export function useSessionSend({
    * 「选路 + 一次回落」——判定的那一瞬间轮次刚起或刚结束时，换另一条路再问一次，
    * 由对端自己裁决。对端拒绝一次是干净的空操作（run 在 acquireTurnGate 之前不落
    * 任何库，steer 在 Steer 之前不记任何来源），不会因此多出一条消息。
+   *
+   * `compact`：这一条是要走压缩调用的 `/compact`。选路与别的消息一样，只是「开新的
+   * 一轮」换成压缩；在跑时排进队列，执行端会让它在这一轮之后单独占一轮，排在它后面的
+   * 等它压完。
    */
   async function sendRouted(
     c: import("@/lib/relayClient").RelayClient,
     message: ChatComposerSubmit,
     stillHere: () => boolean,
+    compact: boolean,
   ): Promise<void> {
     const body = message.text;
     const running = turnActiveRef.current;
@@ -563,7 +568,7 @@ export function useSessionSend({
     const noteStarted = (openedTurn: boolean) => {
       if (!stillHere()) return;
       markTurnActive(true);
-      if (openedTurn) {
+      if (openedTurn && !compact) {
         setPendingAssistant(true);
         onOwnTurnStarted?.();
       }
@@ -576,8 +581,11 @@ export function useSessionSend({
       在**选路之后**才点亮：`running` 已经按此刻的 ref 读过了，这里改它不影响这一次
       的路由。失败时（被拒 / 没发出去 / 断开）一并撤回 —— 撤回的就是这里点亮的那
       一份，此前它是灭的（`running` 为假才走到这一支）。
+
+      压缩那一轮没有用户消息：摆出来的「/compact」等不到回声，会一直挂着。
      */
-    if (!running) {
+    const shownAtOnce = !running && !compact;
+    if (shownAtOnce) {
       setSendingMessage({
         ...message,
         afterSeq: transcriptSeq(),
@@ -592,14 +600,16 @@ export function useSessionSend({
       const upload = progress.sent < progress.total ? progress : undefined;
       setSendingMessage((prev) => prev && { ...prev, upload });
     };
+    const openTurn = () =>
+      compact ? compactTurn(c) : startTurn(c, message, onUpload);
     try {
-      await (running ? steerTurn(c, body) : startTurn(c, message, onUpload));
+      await (running ? steerTurn(c, body) : openTurn());
       noteStarted(!running);
-      if (!running && stillHere())
+      if (shownAtOnce && stillHere())
         setSendingMessage((prev) => prev && { ...prev, acknowledged: true });
       return;
     } catch (err) {
-      if (!running && stillHere()) {
+      if (shownAtOnce && stillHere()) {
         setSendingMessage(null);
         markTurnActive(false);
         setPendingAssistant(false);
@@ -613,7 +623,7 @@ export function useSessionSend({
       // 图悄悄摘掉再发一次,并把结果报成成功。
       if (hasImages) throw err;
       try {
-        await (running ? startTurn(c, message, onUpload) : steerTurn(c, body));
+        await (running ? openTurn() : steerTurn(c, body));
         noteStarted(running);
         return;
       } catch {
@@ -766,15 +776,7 @@ export function useSessionSend({
       outboxStore.settle(conversationId, outboxId, failure);
     if (stillHere()) setSending(true);
     try {
-      if (compact) {
-        await compactTurn(c);
-        await settleOutbox();
-        if (!stillHere()) return;
-        markTurnActive(true);
-        setPinnedAgentredUnavailable(false);
-        return;
-      }
-      await sendRouted(c, message, stillHere);
+      await sendRouted(c, message, stillHere, compact);
       await settleOutbox();
       if (!stillHere()) return;
       setPinnedAgentredUnavailable(false);

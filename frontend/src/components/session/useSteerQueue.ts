@@ -1,12 +1,12 @@
 import {
   adoptSteerHandle,
-  clearSteerQueue,
   consumeSteers,
   dropSteers,
   emptySteerQueue,
   enqueueSteer,
   markSteerNotCancellable,
   markSteerWithdrawing,
+  settleSteerTurn,
   type ConsumedSteerRef,
   type QueuedItem,
   type SteerQueueState,
@@ -42,7 +42,7 @@ export interface SteerQueue {
     localId: string,
     handle: { queuedId: string; cancellable: boolean },
   ) => void;
-  /** 后端取走了这几条（`steer_consumed`）。 */
+  /** 后端取走了这几条（`steer_consumed`）；已经挪进 dropped 的也一并摘掉。 */
   consume: (consumed: ConsumedSteerRef[]) => void;
   /** 撤回成功、或这条根本没发出去。 */
   drop: (ids: string[]) => void;
@@ -50,8 +50,11 @@ export interface SteerQueue {
   refuseCancel: (id: string, note?: string) => void;
   /** 「撤回到输入框」在途：挂上 / 摘掉这一条的撤回中标记。 */
   markWithdrawing: (id: string, withdrawing: boolean) => void;
-  /** 一轮结束：还剩的挪进 dropped 等用户处置，不静默清掉。 */
-  endTurn: () => void;
+  /**
+   * 一轮结束（`ok` = 正常结束）：没送达的挪进 dropped 等用户处置，不静默清掉。哪几条
+   * 算没送达由共享包判（`settleSteerTurn`）。
+   */
+  endTurn: (ok: boolean) => void;
   /** 用户把被丢弃的那几条领回去了（或选择丢弃）。 */
   clearDropped: () => void;
   /** 换了会话：整份重来。 */
@@ -99,13 +102,19 @@ export function useSteerQueue(): SteerQueue {
     [update],
   );
 
-  const consume = useCallback(
-    (consumed: ConsumedSteerRef[]) => {
-      if (consumed.length === 0) return;
-      update((queue) => consumeSteers(queue, consumed));
-    },
-    [update],
-  );
+  const consume = useCallback((consumed: ConsumedSteerRef[]) => {
+    if (consumed.length === 0) return;
+    const ids = new Set(consumed.map((c) => c.queuedId).filter(Boolean));
+    setState((prev) => {
+      const queue = consumeSteers(prev.queue, consumed);
+      const dropped = prev.dropped.some((q) => ids.has(q.id))
+        ? prev.dropped.filter((q) => !ids.has(q.id))
+        : prev.dropped;
+      return queue === prev.queue && dropped === prev.dropped
+        ? prev
+        : { queue, dropped };
+    });
+  }, []);
 
   const drop = useCallback(
     (ids: string[]) => {
@@ -130,14 +139,16 @@ export function useSteerQueue(): SteerQueue {
 
   /*
     轮末残留不静默清掉：用户刚敲完的那段字凭空消失、且无从补救，比多一条横幅糟得多
-    （规格决策 4）。已经有一份暂存着时不覆盖——那一份还等着用户处置。
+    （规格决策 4）。已经有一份暂存着时接在它后面：那一份还等着用户处置，而新的这批在
+    执行端那一份已经撤掉了（见 SessionDetailView 的收尾），这里不留就彻底没了。
   */
-  const endTurn = useCallback(() => {
+  const endTurn = useCallback((ok: boolean) => {
     setState((prev) => {
-      if (prev.queue.items.length === 0) return prev;
+      const { queue, undelivered } = settleSteerTurn(prev.queue, ok);
+      if (undelivered.length === 0) return prev;
       return {
-        queue: clearSteerQueue(prev.queue),
-        dropped: prev.dropped.length > 0 ? prev.dropped : prev.queue.items,
+        queue,
+        dropped: [...prev.dropped, ...undelivered],
       };
     });
   }, []);
@@ -191,8 +202,9 @@ export function consumedSteerRefs(event: unknown): ConsumedSteerRef[] {
  * （appendDraft：空行分隔、接在后面不覆盖）自动放回输入框，由一行说明告知（规格
  * 2026-11-05 对话页「排队与放回」）。
  *
- * - 每一批 `dropped`（按数组身份）放回一次；换会话时队列整份重置，dropped 随之清空，
- *   不会把上一条的字放进新会话的输入框。
+ * - `dropped` 里每一条（按编号）放回一次：后来又有一批没送到只放新的，其中一条后来才
+ *   被取走也不会把剩下的再放一遍。换会话时队列整份重置，dropped 随之清空，不会把上一条
+ *   的字放进新会话的输入框。
  * - 输入框不在树上（只读带、审批停靠）时 dropped 原样留着，等它回来再放；放回之后
  *   输入框被摘下又装回（那段字随旧的输入框一起没了）时重新放一次 —— 说明还写着
  *   「已放回」，输入框里就得真有。
@@ -219,18 +231,18 @@ export function usePutBackUndelivered({
   /** 接到输入框的 `onAppendEdited` 上；桌面（未启用）不接。 */
   onAppendEdited: (() => void) | undefined;
 } {
-  const putBack = useRef<QueuedItem[] | null>(null);
+  const putBack = useRef(new Set<string>());
   useEffect(() => {
     if (!enabled || !composerMounted) {
       // 输入框不在：下次装回来的是一只空的，那一批要重新放。
-      putBack.current = null;
+      putBack.current.clear();
       return;
     }
-    if (dropped.length === 0) return;
+    const fresh = dropped.filter((q) => !putBack.current.has(q.id));
     const handle = composerHandleRef?.current;
-    if (!handle || putBack.current === dropped) return;
-    putBack.current = dropped;
-    handle.appendDraft(dropped.map((q) => q.text).join("\n\n"));
+    if (fresh.length === 0 || !handle) return;
+    for (const q of fresh) putBack.current.add(q.id);
+    handle.appendDraft(fresh.map((q) => q.text).join("\n\n"));
   }, [enabled, composerMounted, dropped, composerHandleRef]);
 
   const shown = enabled && composerMounted && dropped.length > 0;
