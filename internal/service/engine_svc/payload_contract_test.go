@@ -18,7 +18,7 @@ import (
 
 // 这一组钉住控制台写出去的载荷与共享契约 syncwire 的关系。
 //
-// 后端（agent_backend）与供应商（llm_provider，规格 backend-config-sync 问题 6，S3）
+// 引擎配置（engine_profile）与供应商（llm_provider，规格 backend-config-sync 问题 6，S3）
 // 都改为**按 JSON 键合并**：只改请求涉及的键，存着的其它键——含本仓 pin 的契约还
 // 不认识的键——原样保留；供应商的 models 数组同理，不带 Models 的写入连那个键都不碰，
 // 数组里每个模型元素服务端不认识的键因此也原样活下来。这两组因此比的是 JSON 语义
@@ -125,7 +125,7 @@ func TestCreateProvider_GivenModelsFromBrowser_ThenCarriesTheLimitsIntoTheContra
 
 // 供应商同样改为按 JSON 键合并（问题 6，S3）：控制台不认识的顶层键与模型内部键
 // 原样保留，不因为 re-marshal 消失——数组里没被点名的模型更是原封不动地连同它
-// 未知的键一起搬运（与 TestUpdateBackend_GivenDesktopWrittenPayload... 同一套断言）。
+// 未知的键一起搬运（与引擎配置那一组同一套断言）。
 func TestUpdateProvider_GivenPayloadWithUnknownKeys_ThenOnlyTheTouchedKeyChanges(t *testing.T) {
 	stored := syncwire.LLMProviderPayload{
 		Name: "Anthropic", Type: "anthropic", BaseURL: "https://api.anthropic.com",

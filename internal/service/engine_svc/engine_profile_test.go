@@ -18,8 +18,8 @@ import (
 
 // ── 引擎配置（规格 2026-11-25「组织成员与执行位置解耦」决策 2、设置 › 引擎配置）────────
 //
-// 引擎配置是去掉设备的后端：账号级、按 sync_id 寻址、类型不可改，永远至多一份带「账号
-// 默认」标记。规则逐条对齐桌面端 agent_backend_svc/engine_profile.go：新建时没填名称用
+// 引擎配置是账号级的配置：按 sync_id 寻址、类型不可改，永远至多一份带「账号
+// 默认」标记。规则逐条对齐桌面端 engine_profile_svc/engine_profile.go：新建时没填名称用
 // 运行时名、账号里第一份就是账号默认；账号默认不能删；删除时直接引用它的成员与部门在同一
 // 个事务里改为跟随上一级。
 
@@ -177,8 +177,25 @@ func TestCreateEngineProfile_GivenAnAccountDefaultExists_ThenTheNewProfileIsNotT
 	assert.False(t, got.AccountDefault)
 }
 
+// Given OpenClaw 的 config 没写会话映射、网关地址带空白 When 新建 Then 存下来的是规范化
+// 之后的那一份，同步到桌面端不会被拒。
+func TestCreateEngineProfile_GivenOpenClawConfigNeedsNormalizing_ThenSavesTheNormalizedConfig(t *testing.T) {
+	ctx, _, objects, w := setupProfileWrite(t)
+	objects.EXPECT().ListByKinds(gomock.Any(), int64(7), []string{syncwire.KindEngineProfile}).Return(nil, nil)
+
+	_, err := NewProfiles().CreateEngineProfile(ctx, EngineProfileWriteInput{
+		UserID: 7, Type: stringPtr("openclaw"),
+		Config: json.RawMessage(`{"openclawGatewayUrl":" ws://127.0.0.1:18789 "}`),
+	})
+
+	require.NoError(t, err)
+	require.Len(t, w.saved, 1)
+	assert.JSONEq(t, `{"openclawGatewayUrl":"ws://127.0.0.1:18789","openclawSessionMode":"per-agentre-session"}`,
+		string(payloadKeys(t, w.saved[0].Payload)["config"]))
+}
+
 // 不完整或越界的新建一律不落库、不取号：没有类型、builtin（浏览器没有执行落点）、config
-// 不是对象、OpenClaw 网关地址不合规（与后端同一套桌面端规则）。
+// 不是对象、OpenClaw 网关地址不合规（与桌面端同一套规则）。
 func TestCreateEngineProfile_GivenAnInvalidProfile_ThenRejectsWithoutWriting(t *testing.T) {
 	cases := map[string]struct {
 		in   EngineProfileWriteInput

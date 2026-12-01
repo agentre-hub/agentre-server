@@ -1602,7 +1602,7 @@ describe("成员「执行」栏：引擎 / 技能 / 在哪跑 / 现在能跑在�
     );
 
     expect((await screen.findByTestId("location")).textContent).toBe(
-      "/settings?tab=backends&create=1",
+      "/settings?tab=engine-profiles&create=1",
     );
   });
 

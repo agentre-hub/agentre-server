@@ -239,7 +239,7 @@ export function OrgIndexPanel(props: OrgIndexPanelProps) {
       options: [{ value: "1", label: t("org.index.filters.needsSetup") }],
     },
   ];
-  // 手机上后端与待配置是搜索框下面的 chips（≥44px 命中区），筛选入口只留
+  // 手机上引擎配置与待配置是搜索框下面的 chips（≥44px 命中区），筛选入口只留
   // 「汇报给」这一维——它的选项是人名，多到放不成一排。
   const filterSections = props.isMobile
     ? allFilterSections.filter((section) => section.key === "reportsTo")

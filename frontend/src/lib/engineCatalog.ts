@@ -33,29 +33,28 @@ export interface EngineProvider {
 
 /**
  * GET /v1/engine/profiles 的一行：引擎配置绑定的供应商 / 模型 / 默认档位（规格 2026-11-25
- * 决策 2；按设备的旧后端端点已删）。字段名沿用旧后端行，读它的地方不必跟着改。
+ * 决策 2）。字段名与 syncwire.EngineProfilePayload 一致。
  */
-export interface EngineBackend {
+export interface EngineProfile {
   sync_id: string;
   /** 引擎配置名（模型胶囊「引擎配置」一节与「这次改用」那一句显示它）。 */
   name?: string;
-  /** 后端类型（claudecode / codex / piagent / …）。CLI 自带模型段按它判定出不出现。 */
+  /** 运行时类型（claudecode / codex / piagent / …）。CLI 自带模型段按它判定出不出现。 */
   type?: string;
-  /** 后端的环境变量 JSON；向承载机查询 CLI 模型目录时原样带过去。 */
+  /** 引擎配置的环境变量 JSON；向承载机查询 CLI 模型目录时原样带过去。 */
   env_json?: string;
   provider_key: string;
   model_key: string;
   /**
-   * 单类型独占设置对象（键表归 syncwire.EngineProfileConfig）。九个平铺字段已删
-   * （S2）：默认权限模式等改从这里取，旧平铺格式的行服务端读作 {}。
+   * 单类型独占设置对象（键表归 syncwire.EngineProfileConfig）；没有时服务端给 {}。
    *
-   * `defaultModel` 是 CLI 登录态下后端绑定的 CLI 模型（空 = 跟随 CLI 默认）——
+   * `defaultModel` 是 CLI 登录态下这份引擎配置绑定的 CLI 模型（空 = 跟随 CLI 默认）——
    * 会话「跟随 Agent 绑定」时这一轮跑的就是它。
    */
   config?: { defaultPermissionMode?: string; defaultModel?: string } | null;
   /**
-   * 这个后端配的思考力度（六档，空 = 没配）。会话没自己钉一档时，composer 那颗
-   * 力度控件用它兜底显示「→ 跟随后端配置 · <档位>」。
+   * 这份引擎配置的思考力度（六档，空 = 没配）。会话没自己钉一档时，composer 那颗
+   * 力度控件用它兜底显示「→ 跟随引擎配置 · <档位>」。
    */
   reasoning_effort: string;
 }
@@ -90,7 +89,7 @@ export function toPickerCatalog(providers: EngineProvider[]): PickerProvider[] {
 
 export interface EngineCatalogState {
   providers: EngineProvider[];
-  backends: EngineBackend[];
+  profiles: EngineProfile[];
   catalog: PickerProvider[];
   /**
    * 两份清单是否真的拉回来过：「拉过了」与「拉回来是空的」要分得开，没拉到之前不能判定
@@ -105,20 +104,20 @@ export interface EngineCatalogState {
  */
 export function useEngineCatalog(): EngineCatalogState {
   const [providers, setProviders] = useState<EngineProvider[]>([]);
-  const [backends, setBackends] = useState<EngineBackend[]>([]);
+  const [profiles, setProfiles] = useState<EngineProfile[]>([]);
   const [loaded, setLoaded] = useState(false);
   useAliveEffect((alive) => {
     void Promise.all([
       api<{ providers?: EngineProvider[] }>("/v1/engine/providers"),
-      api<{ profiles?: EngineBackend[] }>("/v1/engine/profiles"),
+      api<{ profiles?: EngineProfile[] }>("/v1/engine/profiles"),
     ])
       .then(([providerResult, profileResult]) => {
         if (!alive()) return;
         setProviders(providerResult.providers ?? []);
-        setBackends(profileResult.profiles ?? []);
+        setProfiles(profileResult.profiles ?? []);
         setLoaded(true);
       })
       .catch(() => {});
   }, []);
-  return { providers, backends, catalog: toPickerCatalog(providers), loaded };
+  return { providers, profiles, catalog: toPickerCatalog(providers), loaded };
 }

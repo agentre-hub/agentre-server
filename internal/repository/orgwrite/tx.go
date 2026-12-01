@@ -112,8 +112,8 @@ func batchOf(ctx context.Context) *orgWriteBatch {
 // workspace_svc.CreateOrgObject、DeleteOrgObject、engine_svc 的写……）并成
 // **一个**事务，提交之后只广播**一次**、带批内推进到的最高版本。
 //
-// 给 agrctl 用：一次 ctl 写入常常要落好几行（删 Agent 先摘负责人、上移下级；改执行目标
-// 链要删档、补档、重排；项目连成员带路径），逐次各自提交时中途失败会留下一个谁也没要
+// 给 agrctl 用：一次 ctl 写入常常要落好几行（删 Agent 先摘负责人、上移下级；删引擎配置
+// 连带让引用跟随上一级；项目连成员带路径），逐次各自提交时中途失败会留下一个谁也没要
 // 过的中间态，而它照常同步到每一台机器上；逐次各自广播则让每台桌面端为同一次操作白拉
 // N 次。批内的写路径与 web 走的是同一套代码：它们的 WithTx 并进这一个事务，
 // 它们的 Broadcast 只记下版本号。

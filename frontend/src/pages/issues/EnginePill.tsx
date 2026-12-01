@@ -1,5 +1,5 @@
 /**
- * 任务表单执行段的**引擎配置**那一颗（规格 2026-11-25「看板任务」，取代执行目标胶囊）：可选，
+ * 任务表单执行段的**引擎配置**那一颗（规格 2026-11-25「看板任务」）：可选，
  * 不选 = 跟随成员生效的那份；从任务开会话时它就是本会话的引擎配置。候选是账号里的引擎配置
  * （`/v1/engine/profiles`，与设置 › 引擎配置同一份）。
  *
@@ -14,12 +14,12 @@ import {
 } from "@agentre-hub/agentre-ui";
 
 import { useBackDismiss } from "@/hooks/use-back-dismiss";
-import type { EngineBackend } from "@/lib/engineCatalog";
+import type { EngineProfile } from "@/lib/engineCatalog";
 
 export interface BoardEnginePillProps {
   /** 共享包递过来的 pill 形状；一排触发器必须是同一串。 */
   className: string;
-  profiles: EngineBackend[];
+  profiles: EngineProfile[];
   /** 上面那份清单是否真的拉回来过；没拉到时不判死任何一份。 */
   profilesLoaded: boolean;
   /** 引擎配置同步标识；空串 = 跟随成员。 */

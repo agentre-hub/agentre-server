@@ -34,7 +34,7 @@ vi.mock("@/lib/relayClient", () => ({
 
 const mockedApi = vi.mocked(api);
 
-const backend = {
+const profile = {
   sync_id: "b-codex",
   type: "codex",
   env_json: '{"A":"1"}',
@@ -75,7 +75,7 @@ describe("listCLIModelsOn", () => {
   it("encodes the request and maps the response to a catalog", async () => {
     const catalog = await listCLIModelsOn(
       "fp-1",
-      backend,
+      profile,
       { refresh: false },
       "/opt/codex",
     );
@@ -104,7 +104,7 @@ describe("listCLIModelsOn", () => {
 
   it("serves repeat calls from cache and lets refresh bypass and replace it", async () => {
     const call = (refresh: boolean) =>
-      listCLIModelsOn("fp-1", backend, { refresh }, "");
+      listCLIModelsOn("fp-1", profile, { refresh }, "");
     await call(false);
     await call(false);
     expect(relay.request).toHaveBeenCalledTimes(1);
@@ -117,21 +117,21 @@ describe("listCLIModelsOn", () => {
     expect(relay.request).toHaveBeenCalledTimes(2);
   });
 
-  it("keys the cache by device and backend", async () => {
-    await listCLIModelsOn("fp-1", backend, { refresh: false }, "");
-    await listCLIModelsOn("fp-2", backend, { refresh: false }, "");
+  it("keys the cache by device and profile", async () => {
+    await listCLIModelsOn("fp-1", profile, { refresh: false }, "");
+    await listCLIModelsOn("fp-2", profile, { refresh: false }, "");
     expect(relay.request).toHaveBeenCalledTimes(2);
   });
 
-  // 规格「模型列表与解析的获取」：后端配置变化（CLI 路径、环境变量、绑定）使缓存失效。
+  // 规格「模型列表与解析的获取」：引擎配置变化（CLI 路径、环境变量、绑定）使缓存失效。
   it.each([
-    ["the CLI path", { ...backend }, "/other/codex"],
-    ["the environment", { ...backend, env_json: '{"A":"2"}' }, ""],
-    ["the binding", { ...backend, provider_key: "prov-1" }, ""],
+    ["the CLI path", { ...profile }, "/other/codex"],
+    ["the environment", { ...profile, env_json: '{"A":"2"}' }, ""],
+    ["the binding", { ...profile, provider_key: "prov-1" }, ""],
   ])(
     "Given a cached catalog, When %s changes, Then the next list asks the CLI again",
     async (_what, changed, cliPath) => {
-      await listCLIModelsOn("fp-1", backend, { refresh: false }, "");
+      await listCLIModelsOn("fp-1", profile, { refresh: false }, "");
       relay.request.mockResolvedValue({ ...wireResponse, models: [] });
 
       const next = await listCLIModelsOn(
@@ -149,10 +149,10 @@ describe("listCLIModelsOn", () => {
   it("passes relay errors through unchanged and does not cache them", async () => {
     relay.request.mockRejectedValueOnce(new Error("cli exploded"));
     await expect(
-      listCLIModelsOn("fp-1", backend, { refresh: false }, ""),
+      listCLIModelsOn("fp-1", profile, { refresh: false }, ""),
     ).rejects.toThrow("cli exploded");
     await expect(
-      listCLIModelsOn("fp-1", backend, { refresh: false }, ""),
+      listCLIModelsOn("fp-1", profile, { refresh: false }, ""),
     ).resolves.toBeTruthy();
   });
 });

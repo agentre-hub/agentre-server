@@ -67,8 +67,8 @@ type DeviceSvc interface {
 type DeviceDataPurger interface {
 	// PurgeDeviceLocalPaths 清掉该设备上报的本机路径清单（R18）。
 	PurgeDeviceLocalPaths(ctx context.Context, deviceID int64) error
-	// PurgeDeviceSyncObjects 把只属于这台机器的账号级同步对象（指向它的 agent
-	// backend、它上面的项目路径）落墓碑。
+	// PurgeDeviceSyncObjects 把只属于这台机器的账号级同步对象（它上面的项目路径、
+	// 按（运行时, 设备）存的 CLI 覆盖）落墓碑。
 	PurgeDeviceSyncObjects(ctx context.Context, userID int64, fingerprint string) error
 	// PurgeDeviceDeleteTodos 清掉挂在这台机器上、永远执行不了的会话删除待办
 	// （会话镜像决策 7）。删除一条对话时机器要是离线，server 那份当场清掉、给那台
@@ -698,9 +698,8 @@ func (s *deviceSvc) MintCLIChild(ctx context.Context, in MintCLIChildInput) (*To
 // agents / departments 一行也不碰，它们属于账号而不属于某台机器；账号里那些已保存的
 // 对话同样留着，只是变成只读。
 //
-// **指向它的 agent backend 也不在此列**，尽管后端现在明确带着自己的运行设备：那是一份
-// 可以改指到另一台机器的配置，撤销之后它在控制台里如实标成「设备已撤销」等着用户改指
-// （规格 2026-08-21 决策 8），替用户删掉才是丢东西。
+// **引擎配置也不在此列**：它不带设备（规格 2026-11-25 决策 2），撤销一台机器碰不到它，
+// 也就没有「改指到另一台机器」这回事。
 //
 // 这里要多读一次 devices：这两件事都按（账号, agentred 指纹）圈定，而 Revoke 的入参
 // 只有 deviceID，回答不了「哪个账号、哪台机器」。读不到就跳过——绝不能拿一个空指纹

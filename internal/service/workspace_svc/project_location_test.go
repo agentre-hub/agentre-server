@@ -16,9 +16,9 @@ import (
 
 // ── 项目 × 机器的路径（规格 2026-08-20「路径与 R19」「选目录时会看到什么」）────────
 //
-// 这是本轮唯一动到 R19 的地方，收窄成按对象的三条：镜像会话的 cwd 与 backend 的
-// cli_path / env_json 仍然永不下发，只有 project_location.path 在项目设置这一处
-// 逐条下发——**改不了一个看不见的值**。
+// 这是本轮唯一动到 R19 的地方，收窄成按对象的三条：镜像会话的 cwd 与引擎配置的
+// env_json 仍然不在这一屏下发（引擎设置另有 /v1/engine 下的端点），只有
+// project_location.path 在项目设置这一处逐条下发——**改不了一个看不见的值**。
 //
 // 两类设备的路径存在不同的地方，因此这一屏对它们的口径也不同（决策 4）：
 // agentred 的路径是账号级同步对象，可读可写；桌面端的本机路径只在上报组、整份快照
@@ -484,10 +484,9 @@ func TestAccountProjects_GivenNoAgentredAtAll_ThenEveryProjectIsUnconfigured(t *
 // ── 「未配置」角标与「网页真能不能派活」必须是同一个判据 ──────────────────────
 //
 // 决策 9 当初写的判据是「桌面端不参与，因为 web 派活时桌面端那一档本来就跳过」。
-// **那句依据是错的**：跳过的是 `DeviceUnspecified` 那一档（backend 行没写运行设备，
-// AvailabilityNoDevice），不是桌面端这一类设备。一台已配对、在线、上报过本机路径的
-// 桌面端，在 WebDispatchPlan 里拿到的是 AvailabilityAvailable，cwd 就取自上报组
-// （locationsFor）。
+// **那句依据是错的**：派发规则并不因为一台设备是桌面端就跳过它。一台已配对、在线、
+// 上报过本项目本机路径的桌面端，在 WebDispatchPlan 里同样是 eligible 的一档，cwd
+// 就取自上报组（locationsFor）。
 //
 // 于是同一个项目在同一个控制台里给出两句互相矛盾的话：项目设置里那台桌面端打着绿勾
 // 「已配置」，索引组头上却挂着「未配置」。下面两个测试把这条矛盾钉死。

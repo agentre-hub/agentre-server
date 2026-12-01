@@ -161,7 +161,7 @@ export function SaveButton({
  * 一个组头进入导入对话框时预填哪一维（规格 2026-08-26 板 E）。
  *
  * 机器组头**进入即锁定那台机器**：导的是那台机器磁盘上的会话，导完也在那台机器上
- * 接着跑。Agent 组头预选那个 Agent —— 它带出后端与模型，底部那一步只剩确认。
+ * 接着跑。Agent 组头预选那个 Agent —— 它带出引擎配置与模型，底部那一步只剩确认。
  * 随手对话那一组不预填任何一维。
  */
 function importPrefillOf(group: MirrorIndexGroup): ImportDialogPrefill {

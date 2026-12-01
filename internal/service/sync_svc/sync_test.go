@@ -1218,8 +1218,8 @@ func TestReclaimExpired_GivenTombstoneSweepFails_ThenAvatarSweepIsNotAttempted(t
 const testFingerprint = "sha256:aaaa"
 
 // deviceScopedFixture 是一张混着各种 kind 的账号级快照，其中 CLI 覆盖与项目路径
-// 属于要离开账号的那台机器。project / agent / backend 这几行**故意**也带上同一个
-// 指纹：真实账号级 backend 不以指纹为身份，写成这样是为了让「只碰覆盖与路径记录」
+// 属于要离开账号的那台机器。project / agent / 引擎配置这几行**故意**也带上同一个
+// 指纹：真实引擎配置不以指纹为身份，写成这样是为了让「只碰覆盖与路径记录」
 // 这条边界由 kind 本身而不是由数据的巧合来保证。
 func deviceScopedFixture() []*sync_entity.SyncObject {
 	return []*sync_entity.SyncObject{
@@ -1299,10 +1299,10 @@ func expectProjectsOnly(m *syncMocks, rows []*sync_entity.SyncObject) {
 
 // 一台设备离开账号（控制台解除授权，或机器上 agentred logout）时，账号级同步数据里
 // **只属于这台设备**的两类行跟着消失：该指纹的 CLI 覆盖、它上面的项目路径。账号级
-// backend 身份与 llm_provider 必须继续存活。
+// 引擎配置与 llm_provider 必须继续存活。
 //
 // 必须是墓碑，不能是硬删：这些对象每台桌面端都有一份副本，硬删的话它们永远学不到，
-// 那个 backend 会作为「永久不可用的一档」一直挂在执行目标列表里；更糟的是任一台桌面端
+// 那台机器上还留着旧的 CLI 覆盖、下游游标也指不到这次删除；更糟的是任一台桌面端
 // 一旦编辑它，就会被当成新对象重新推上来复活，直接违反 R6。
 func TestPurgeDeviceSyncObjects_GivenFingerprint_ThenTombstonesOnlyThatDevicesCLIOverlaysAndLocations(t *testing.T) {
 	convey.Convey("设备离开账号时，该指纹的 CLI 覆盖与项目路径落墓碑", t, func() {
@@ -1325,7 +1325,7 @@ func TestPurgeDeviceSyncObjects_GivenFingerprint_ThenTombstonesOnlyThatDevicesCL
 		assert.NoError(t, svc.PurgeDeviceSyncObjects(ctx, testUserID, testFingerprint))
 
 		// 只有路径记录(4) 与 CLI 覆盖(7) 被落墓碑：project(1) / agent(2) / 账号级
-		// backend(3) 一行不许动，另一台机器的 backend(5) 与本机档 backend(6) 同样不许动。
+		// 引擎配置(3) 一行不许动，另一台机器的引擎配置(5) 与不带指纹的引擎配置(6) 同样不许动。
 		assert.Equal(t, []stone{{4, 101}, {7, 102}}, stones)
 	})
 }
@@ -1372,7 +1372,7 @@ func TestPurgeDeviceSyncObjects_GivenNothingScopedToTheDevice_ThenNoVersionIsBur
 	})
 }
 
-// accountIdentityFixture 在设备局部行之外放入部门与执行目标。它们都与被撤销设备
+// accountIdentityFixture 在设备局部行之外放入部门与引用引擎配置的成员。它们都与被撤销设备
 // 同账号，因此撤销时不论载荷引用谁都绝不能被连带墓碑。
 func accountIdentityFixture() []*sync_entity.SyncObject {
 	return append(deviceScopedFixture(),
@@ -1384,10 +1384,10 @@ func accountIdentityFixture() []*sync_entity.SyncObject {
 	)
 }
 
-// backend 身份和执行目标都是账号级对象。即使它们的载荷提到撤销设备上的旧 backend，
+// 引擎配置与引用它的成员都是账号级对象。即使它们的载荷提到被撤销设备上的东西，
 // 设备撤销仍只能删除该设备的 CLI 覆盖与项目路径，不能级联到账号身份。
-func TestPurgeDeviceSyncObjects_GivenAccountBackendAndExecTarget_ThenLeavesThemAlive(t *testing.T) {
-	convey.Convey("账号级 backend 身份与执行目标不随设备撤销而落墓碑", t, func() {
+func TestPurgeDeviceSyncObjects_GivenAccountEngineProfiles_ThenLeavesThemAlive(t *testing.T) {
+	convey.Convey("账号级引擎配置与引用它的成员不随设备撤销而落墓碑", t, func() {
 		ctx, _, m, svc := setupSyncTxTest(t)
 		expectListLiveByFingerprint(m, accountIdentityFixture())
 		// 只读项目（清掉以它为默认设备的项目默认值）：设备撤销不扫描账号级引擎配置或成员。
@@ -1407,14 +1407,14 @@ func TestPurgeDeviceSyncObjects_GivenAccountBackendAndExecTarget_ThenLeavesThemA
 
 		assert.NoError(t, svc.PurgeDeviceSyncObjects(ctx, testUserID, testFingerprint))
 
-		// 后端身份 b1 与其执行目标 t1 都属于账号，撤销设备不得动它们；只有路径和
+		// 引擎配置 b1 与引用它的成员 t1 都属于账号，撤销设备不得动它们；只有路径和
 		// 该设备的 CLI 覆盖落墓碑。
 		assert.Equal(t, []stone{{4, 101}, {7, 102}}, stones)
 	})
 }
 
 // 落墓碑是「谁发信号」三处之一：广播必须取这批设备局部对象烧到的最高版本。
-func TestPurgeDeviceSyncObjects_GivenAccountBackendsAndExecTargets_ThenBroadcastsDeviceScopedHighestVersion(t *testing.T) {
+func TestPurgeDeviceSyncObjects_GivenAccountEngineProfiles_ThenBroadcastsDeviceScopedHighestVersion(t *testing.T) {
 	convey.Convey("只为设备局部对象的墓碑广播最高版本", t, func() {
 		ctx, _, m, svc := setupSyncTxTest(t)
 		stub := registerAccountChanStub(t)

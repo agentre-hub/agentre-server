@@ -30,7 +30,7 @@ import { backDismissLayerOf, useBackDismiss } from "@/hooks/use-back-dismiss";
 import { ApiTimeoutError } from "@/lib/api";
 import { localizeTransportFailure } from "@/lib/writeFailure";
 import type { SyncIdRegistry } from "@/lib/boardWire";
-import type { EngineBackend } from "@/lib/engineCatalog";
+import type { EngineProfile } from "@/lib/engineCatalog";
 
 import { BoardDevicePill } from "./DevicePill";
 import { BoardEnginePill } from "./EnginePill";
@@ -50,9 +50,9 @@ export interface TaskFormDialogProps {
   labels: LabelUsageView[];
   agentOptions: BoardAgentOption[];
   /** 账号里的引擎配置（各自绑的供应商 / 模型：「跟随」时模型脸上写的就是它）。 */
-  engineBackends: EngineBackend[];
+  engineProfiles: EngineProfile[];
   /** 上面那份清单是否真的拉回来过（空清单 ≠ 还没拉到）。 */
-  engineBackendsLoaded: boolean;
+  engineProfilesLoaded: boolean;
   catalog: PickerProvider[];
   ids: SyncIdRegistry;
   /** 手机：任务是整屏页而不是居中弹窗（规格「看板 · 任务详情」）。 */
@@ -156,8 +156,8 @@ function TaskForm({
   projects,
   labels,
   agentOptions,
-  engineBackends,
-  engineBackendsLoaded,
+  engineProfiles,
+  engineProfilesLoaded,
   catalog,
   ids,
   page = false,
@@ -290,7 +290,7 @@ function TaskForm({
     }
   };
 
-  const selectedProfile = engineBackends.find(
+  const selectedProfile = engineProfiles.find(
     (profile) => profile.sync_id === exec.engineProfileSyncId,
   );
 
@@ -303,16 +303,16 @@ function TaskForm({
     (ctx: ExecPillContext) => (
       <BoardEnginePill
         className={ctx.className}
-        profiles={engineBackends}
-        profilesLoaded={engineBackendsLoaded}
+        profiles={engineProfiles}
+        profilesLoaded={engineProfilesLoaded}
         value={exec.engineProfileSyncId}
         onChange={setEngineProfile}
         disabled={ctx.disabled}
       />
     ),
     [
-      engineBackends,
-      engineBackendsLoaded,
+      engineProfiles,
+      engineProfilesLoaded,
       exec.engineProfileSyncId,
       setEngineProfile,
     ],

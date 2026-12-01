@@ -350,7 +350,7 @@ export default function SessionDetailView({
   const [projectsError, setProjectsError] = useState<unknown>(null);
   /** 重取靠它换依赖：effect 只在回调里写状态。 */
   const [rosterRound, setRosterRound] = useState({ agents: 0, projects: 0 });
-  const { backends: engineBackends, catalog: pickerCatalog } =
+  const { profiles: engineProfiles, catalog: pickerCatalog } =
     useEngineCatalog();
   const [permissionMode, setPermissionMode] = useState("");
   /**
@@ -1739,15 +1739,15 @@ export default function SessionDetailView({
     (item) => item.sync_id === identity?.agentSyncId,
   );
   const engineProfileSyncID = sessionAgent?.engine?.sync_id;
-  const engineBackend = engineProfileSyncID
-    ? engineBackends.find((backend) => backend.sync_id === engineProfileSyncID)
+  const engineProfile = engineProfileSyncID
+    ? engineProfiles.find((profile) => profile.sync_id === engineProfileSyncID)
     : undefined;
   /**
    * 起手值的归一化用共享包那一份（与草稿页、与桌面端 usePermissionMode 同一个
    * 实现）：用户这次选的 → 执行端报过的当前档 → 账号侧那一档的预设 → 执行端报的
    * 默认档，且账号侧那一档必须在这台机器报的集合里才算数。
    *
-   * 那道集合校验不是装饰：`engineBackend` 是 Agent **此刻生效**的那份引擎配置，
+   * 那道集合校验不是装饰：`engineProfile` 是 Agent **此刻生效**的那份引擎配置，
    * 而这条对话跑在它当初钉住的那份上，两者的运行时可以不同（claudecode 四档
    * / codex 两档）。不校验的话，一条 codex 对话会顶着一颗 claudecode 才有的
    * Bypass，而这一档每一轮都随 runtime.run 过线（useSessionSend），执行端
@@ -1759,7 +1759,7 @@ export default function SessionDetailView({
         rawPermissionMode,
         permissionModeMeta.allowedModes,
         permissionModeMeta.defaultMode,
-        engineBackend?.config?.defaultPermissionMode,
+        engineProfile?.config?.defaultPermissionMode,
       )
     : rawPermissionMode;
 
@@ -1796,7 +1796,7 @@ export default function SessionDetailView({
    * 两者皆空 = **跟随 Agent 绑定**、provider 非空 + model 空 = 该供应商当前默认、
    * 两者都非空 = 固定模型。
    *
-   * 此前这里在用户没选时**静默回落**到 engineBackend 的 provider/model，界面上与
+   * 此前这里在用户没选时**静默回落**到 engineProfile 的 provider/model，界面上与
    * 「用户显式选了那个模型」完全一样——「继承」根本表达不出来。现在不回落：空就是
    * 空，而空是一个用户可以主动选回去的显式项。
    *
@@ -1909,7 +1909,7 @@ export default function SessionDetailView({
    */
   const persistedCLIModel = summary ?? mirrorSummary;
   const cli = useSessionCLIModel({
-    backend: engineBackend,
+    profile: engineProfile,
     backendType: identity?.backendType ?? "",
     carrierFp: device?.fingerprint,
     carrierOnline: machineOnline !== false,
@@ -2151,17 +2151,17 @@ export default function SessionDetailView({
   }
 
   /**
-   * 会话行上钉的力度（空串 = 跟随后端配置）。来路与模型目标那两格同一条：执行端
+   * 会话行上钉的力度（空串 = 跟随引擎配置）。来路与模型目标那两格同一条：执行端
    * 的会话摘要，那正是本页刚才双写过去的那一格。
    *
-   * 它**不是**「有效档位」：有效档位由控件自己合成（会话值优先、否则后端配置），
-   * 宿主这里不合成第二次。写入与回滚认的都是这一格 —— 会话行为空而后端配的是 high
+   * 它**不是**「有效档位」：有效档位由控件自己合成（会话值优先、否则引擎配置那一档），
+   * 宿主这里不合成第二次。写入与回滚认的都是这一格 —— 会话行为空而引擎配置配的是 high
    * 时，用户显式选 high 是一次真实写入，不是空操作。
    */
   const sessionReasoningEffort =
     reasoningEffort ?? identity?.reasoningEffort ?? "";
-  /** 后端配置的那一档，会话行为空时由控件用它兜底显示（空 = 后端也没配）。 */
-  const backendReasoningEffort = engineBackend?.reasoning_effort ?? "";
+  /** 引擎配置的那一档，会话行为空时由控件用它兜底显示（空 = 引擎配置也没配）。 */
+  const profileReasoningEffort = engineProfile?.reasoning_effort ?? "";
 
   /** 改这条会话的思考力度（双写见 writeSessionSetting）。 */
   function changeReasoningEffort(next: ReasoningEffortValue) {
@@ -2210,8 +2210,8 @@ export default function SessionDetailView({
    * 带来的是运行时上报的模型 ID，写展示名的话终态帧一到就跳字。
    */
   const modelPill = resolveProviderPillState({
-    boundProviderKey: engineBackend?.provider_key,
-    boundModelKey: engineBackend?.model_key,
+    boundProviderKey: engineProfile?.provider_key,
+    boundModelKey: engineProfile?.model_key,
     catalog: pickerCatalog,
     target: effectiveTarget,
   });
@@ -2235,7 +2235,7 @@ export default function SessionDetailView({
   const reasoningEffortControl = supportsReasoningEffort ? (
     <SessionReasoningEffortControl
       value={sessionReasoningEffort}
-      backendValue={backendReasoningEffort}
+      backendValue={profileReasoningEffort}
       onChange={changeReasoningEffort}
       note={reasoningEffortNote}
       errorText={reasoningEffortError}
@@ -2257,8 +2257,8 @@ export default function SessionDetailView({
     <SessionModelControl
       backendType={summary?.backendType ?? ""}
       catalog={pickerCatalog}
-      boundProviderKey={engineBackend?.provider_key}
-      boundModelKey={engineBackend?.model_key}
+      boundProviderKey={engineProfile?.provider_key}
+      boundModelKey={engineProfile?.model_key}
       target={effectiveTarget}
       onChange={changeModel}
       note={modelTargetNote}
@@ -2274,13 +2274,12 @@ export default function SessionDetailView({
 
   /**
    * 这条对话叫什么。派生走 lib/sessionView 的 sessionTitle —— 索引与总览都走那一处，
-   * 详情页不另立一套：没有标题的老会话在索引上退化为「工作目录 · 后端 · 状态」，
-   * 这里此前却写死 `#<会话号>`，同一条对话于是在列表里叫一个名字、点进去叫另一个。
+   * 详情页不另立一套：没有标题的会话叫「未命名对话」，这里此前却写死 `#<会话号>`，
+   * 同一条对话于是在列表里叫一个名字、点进去叫另一个。
    *
    * 摘要两条来路都还没落地时先用宿主给的那个名字（`initialTitle`：左栏那一行的
-   * 标题、或草稿刚派发出去的第一句）—— 那一刻连后端和状态都拿不出来，退化式会摆
-   * 成一行「— · — · 闲置」，而这个名字是现成的、也是对的。宿主也给不出时才退回
-   * `#<身份前 8 位>`：那一刻确实什么都还不知道，一个诚实的短号好过编一个名字。
+   * 标题、或草稿刚派发出去的第一句）—— 那一刻标题还没到，这个名字是现成的、也是对的。
+   * 宿主也给不出时才退回 `#<身份前 8 位>`：那一刻确实什么都还不知道，一个诚实的短号好过编一个名字。
    * 只摆前 8 位——整串 uuid 是 36 个字符，摆进标题里既认不出也放不下。
    */
   const displayTitle = identity

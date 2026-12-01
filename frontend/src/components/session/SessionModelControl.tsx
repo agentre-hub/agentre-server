@@ -49,7 +49,7 @@ function modelShortName(modelId: string): string | undefined {
  *
  * 四态的推导住在共享包（`resolveProviderPillState`）：它是 `ProviderPillTrigger`
  * 那两格的入参算法，本站与桌面端此前各算一份，已经漂成两套失效判定与两种模型脸。
- * 这里只负责把宿主手上的东西喂进去：目录来自账号侧 REST，绑定值来自 Agent 后端行。
+ * 这里只负责把宿主手上的东西喂进去：目录来自账号侧 REST，绑定值来自引擎配置行。
  *
  * CLI 自带模型段（规格 2026-10-26）由 `useSessionCLIModel` 算好递进来：段本身、
  * 段出现时 pill 的脸、「跟随 Agent 绑定」那一项的解析。接法与桌面端
@@ -81,7 +81,7 @@ export default function SessionModelControl({
   onChange: (next: ModelTarget) => void;
   /** 旁边那一行如实说明（另一台没跟上 / 写失败）。 */
   note?: string | null;
-  /** CLI 自带模型段；不出现（后端绑了供应商 / 不是 CLI 类型）时不传。 */
+  /** CLI 自带模型段；不出现（引擎配置绑了供应商 / 运行时不是 CLI 类型）时不传。 */
   cliModels?: CliModelPickerState;
   /** CLI 段出现且会话没钉供应商目标时 pill 的脸；不传就按供应商目标推导。 */
   cliPillState?: ProviderPillState;

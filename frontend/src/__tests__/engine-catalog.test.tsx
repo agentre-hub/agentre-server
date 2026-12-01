@@ -15,9 +15,9 @@ beforeEach(() => {
   mockedApi.mockReset();
 });
 
-// 账号侧的引擎目录：供应商 + 引擎配置（规格 2026-11-25 决策 2，旧的按设备后端端点已删）。
+// 账号侧的引擎目录：供应商 + 引擎配置（规格 2026-11-25 决策 2）。
 describe("useEngineCatalog", () => {
-  it("reads providers and engine profiles, never the removed backend endpoint", async () => {
+  it("reads providers and engine profiles, never the removed per-device endpoint", async () => {
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/v1/engine/providers")
         return {
@@ -55,8 +55,8 @@ describe("useEngineCatalog", () => {
     const { result } = renderHook(() => useEngineCatalog());
 
     await waitFor(() => expect(result.current.providers).toHaveLength(1));
-    expect(result.current.backends.map((b) => b.sync_id)).toEqual(["eng-1"]);
-    expect(result.current.backends[0].reasoning_effort).toBe("high");
+    expect(result.current.profiles.map((b) => b.sync_id)).toEqual(["eng-1"]);
+    expect(result.current.profiles[0].reasoning_effort).toBe("high");
     expect(result.current.catalog[0].providerKey).toBe("p1");
     expect(mockedApi).not.toHaveBeenCalledWith("/v1/engine/backends");
   });

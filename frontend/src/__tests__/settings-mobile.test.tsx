@@ -233,7 +233,7 @@ describe("Settings on a phone", () => {
   });
 
   it("edits an engine profile on its own page rather than in a dialog", async () => {
-    renderSettings("/settings?section=backends");
+    renderSettings("/settings?section=engine-profiles");
     fireEvent.click(
       await screen.findByRole("button", { name: "Edit My claude" }),
     );
@@ -242,6 +242,41 @@ describe("Settings on a phone", () => {
     );
     await screen.findByRole("form");
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  // 手机的一级参数 section 与桌面的 tab 同一个值（engine-profiles）；旧值 backends
+  // 没有别名，跟任何不认识的值一样停在分组列表上，不进任何一节。
+  it("opens engine profiles from ?section=engine-profiles and gives ?section=backends no alias", async () => {
+    const direct = renderSettings("/settings?section=engine-profiles");
+    expect(
+      await screen.findByRole("button", { name: "Edit My claude" }),
+    ).toBeTruthy();
+    direct.unmount();
+
+    renderSettings("/settings?section=backends");
+    expect(
+      await screen.findByRole("link", { name: "Engine profiles" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Edit My claude" })).toBeNull();
+  });
+
+  it("the empty provider list links to the engine profiles page", async () => {
+    const answer = mockedApi.getMockImplementation()!;
+    mockedApi.mockImplementation(async (path, ...rest) =>
+      path === "/v1/engine/providers"
+        ? { providers: [] }
+        : answer(path, ...rest),
+    );
+    renderSettings("/settings?section=providers");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Go to engine profiles" }),
+    );
+    expect(
+      await screen.findByRole("button", { name: "Edit My claude" }),
+    ).toBeTruthy();
+    expect(screen.getByTestId("where").textContent).toBe(
+      "?section=engine-profiles",
+    );
   });
 
   it("switches language from the language page", async () => {

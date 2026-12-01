@@ -662,8 +662,9 @@ func TestRevoke_PurgesReportedLocalPaths(t *testing.T) {
 }
 
 // TestRevoke_TombstonesDeviceScopedSyncObjects 一台设备离开账号时，账号级同步数据里
-// 只属于它的那两类行跟着消失（指向它的 backend、它上面的项目路径）。控制台「解除
-// 授权」与机器上 `agentred logout` 走的是同一条服务端路径，因此这一条同时覆盖两者。
+// 只属于它的那两类行跟着消失（它上面的项目路径、按（运行时, 设备）存的 CLI
+// 覆盖）。控制台「解除授权」与机器上 `agentred logout` 走的是同一条服务端路径，
+// 因此这一条同时覆盖两者。
 func TestRevoke_TombstonesDeviceScopedSyncObjects(t *testing.T) {
 	convey.Convey("撤销设备时把只属于它的账号级同步对象落墓碑", t, func() {
 		hubtest.Redis(t)
@@ -684,7 +685,7 @@ func TestRevoke_TombstonesDeviceScopedSyncObjects(t *testing.T) {
 
 	// 设备行查不到就没有账号与指纹可用——按（账号, 指纹）圈定的清理无从下手。
 	// 撤销本身已经生效，这里只能跳过并记日志，绝不能拿一个空指纹去清（那会命中
-	// 账号下每一个「本机」backend）。
+	// 账号下每一条不带指纹的项目路径与 CLI 覆盖）。
 	convey.Convey("设备行查不到时跳过账号级清理，撤销照常成功", t, func() {
 		hubtest.Redis(t)
 		ctx, mD, mT, _, svc, _ := setupDeviceTest(t)

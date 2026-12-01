@@ -2,12 +2,12 @@
   "title": "Settings",
   "tabs": {
     "providers": "LLM providers",
-    "backends": "Engine profiles",
+    "engine-profiles": "Engine profiles",
     "privacy": "Privacy"
   },
   "sections": {
     "providers": "LLM providers",
-    "backends": "Engine profiles",
+    "engine-profiles": "Engine profiles",
     "privacy": "Privacy",
     "appearance": "Appearance",
     "language": "Language"

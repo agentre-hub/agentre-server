@@ -2,12 +2,12 @@
   "title": "设置",
   "tabs": {
     "providers": "LLM 供应商",
-    "backends": "引擎配置",
+    "engine-profiles": "引擎配置",
     "privacy": "隐私"
   },
   "sections": {
     "providers": "LLM 供应商",
-    "backends": "引擎配置",
+    "engine-profiles": "引擎配置",
     "privacy": "隐私",
     "appearance": "外观",
     "language": "语言"

@@ -96,7 +96,7 @@ export async function fetchSkillCatalog(
   input: SkillCatalogInput,
 ): Promise<SkillCatalog> {
   if (!input.fingerprint) {
-    // 本机相对引用（浏览器语境下没有指代对象）与「后端已不在」的档都没有指纹：
+    // 本机相对引用（浏览器语境下没有指代对象）与「引擎配置已不在」的档都没有指纹：
     // 没有可拨的对象，就不该发出一次注定失败的连接。
     throw new Error("skill catalog: 这一档没有可拨的机器");
   }

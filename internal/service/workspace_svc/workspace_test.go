@@ -610,7 +610,7 @@ func TestOrgWrite_GivenRejectedBeforeWriting_ThenNoBroadcast(t *testing.T) {
 	stub := registerAccountChanStub(t)
 
 	_, err := svc.CreateOrgObject(ctx, OrgWriteInput{
-		UserID: 7, Kind: "agent_backend", Fields: map[string]any{"name": "x"}})
+		UserID: 7, Kind: syncwire.KindEngineProfile, Fields: map[string]any{"name": "x"}})
 	require.Error(t, err)
 
 	assert.Empty(t, stub.recordedCalls())
@@ -640,16 +640,17 @@ func TestUpdateOrgObject_GivenBroadcastFails_ThenWriteStillSucceeds(t *testing.T
 	assert.Equal(t, int64(204), got.Version, "写入照常落库，不因广播失败回滚")
 }
 
-// 后端在 web 上只读：agent_backend 带着 cli_path 与 env_json（本机可执行文件路径
-// 与透传环境变量），浏览器无从知道那台机器上的可执行文件在哪，建出来的档必然不可用。
-// 建 / 改 / 删三个动作都必须在碰仓储之前就拒掉（mock 是严格的：任何一次仓储调用
-// 都会让这条测试红）。
+// 组织面的写通道只放 orgWritableKinds 里那几类：引擎配置、设备上的 CLI 路径与供应商
+// 各有自己的端点（/v1/engine），在这里跟不认识的类型一样被拒。建 / 改 / 删三个动作
+// 都必须在碰仓储之前就拒掉（mock 是严格的：任何一次仓储调用都会让这条测试红）。
 //
 // 项目一族自 2026-08-20 那一轮起**在**这条通道里（它们的载荷全是「指向」，没有一件
 // 是机器上的东西），因此不在这份清单里；它们自己的判据在 project_write_test.go 与
-// project_location_test.go。剩下的只有 backend 与「压根不是同步组的类型」两种。
+// project_location_test.go。
 func TestOrgWrite_GivenNonWritableKind_ThenRefusedBeforeTouchingTheRepo(t *testing.T) {
-	for _, kind := range []string{"agent_backend", ""} {
+	for _, kind := range []string{
+		syncwire.KindEngineProfile, syncwire.KindDeviceCLIPath, sync_entity.KindLLMProvider, "unknown_kind", "",
+	} {
 		t.Run("kind="+kind, func(t *testing.T) {
 			ctx, _, _, _, svc := setupWorkspaceTest(t)
 			in := OrgWriteInput{UserID: 7, Kind: kind, SyncID: "x-1",

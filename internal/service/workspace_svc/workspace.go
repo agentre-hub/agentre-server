@@ -1,16 +1,14 @@
 // Package workspace_svc 编排 web 控制台两屏（总览页的账号级 Agent 清单、设备页
 // 展开）需要的只读视图。
 //
-// R19 是这里唯一的红线：项目在各设备上的绝对路径、agent_backends 的 CLIPath 与
-// EnvJSON 不出现在发往浏览器的任何响应里。落实方式不是「渲染时挑着不显示」，
-// 而是这个包里解析 sync_objects.payload 用的几个结构体本来就没有能装下它们的
-// 字段——json.Unmarshal 对无 tag 对应的键直接丢弃，这几类敏感字段因此在
-// service 边界之前就已经出局，不依赖调用方守规矩。
+// R19 是这里唯一的红线：项目在各设备上的绝对路径、镜像会话的 cwd、引擎配置的
+// env_json 与（运行时, 设备）上的 cli_path 不出现在这一屏的任何响应里（唯一的例外是
+// 派发选中那台机器上的 cwd）。落实方式不是「渲染时挑着不显示」，而是响应结构体本来就
+// 没有能装下它们的字段，由 internal/api/workspace 的字段白名单守卫钉住。载荷按 syncwire
+// 的契约类型解，引擎配置也是（派发判定要读供应商与 config）；解出来的 env_json 只停在
+// 这个包里，交给视图的只有同步标识、名字与运行时类型（engineView）。
 //
-// 字段集与共享契约本来就相同的那几类（项目、部门、成员关系、路径记录）直接消费
-// syncwire 的载荷类型；**刻意收窄的两个仍是本包自己的**——agentBackendPayload 与
-// agentPayload，见它们各自的注释。收窄就是那条红线的落实方式，换成完整的契约类型
-// 正好把口子打开。
+// **agentPayload 是本包自己的**：它是 web 端要展示的那几个键，见它自己的注释。
 package workspace_svc
 
 import (
@@ -1123,7 +1121,7 @@ func writeLockedOrgRow(
 }
 
 // checkOrgWriteTarget 把不必开事务就能判的两条拒绝放在事务之前：类型不在写通道里
-// （后端在 web 上只读）、请求没有指明要写哪一行。
+// （引擎配置走自己的端点）、请求没有指明要写哪一行。
 func checkOrgWriteTarget(ctx context.Context, in OrgWriteInput) error {
 	if err := checkOrgWritableKind(ctx, in.Kind); err != nil {
 		return err

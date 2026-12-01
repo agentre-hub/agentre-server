@@ -399,7 +399,7 @@ func TestListByKinds_GivenKinds_ThenOnlyLiveRowsOfThoseKinds(t *testing.T) {
 }
 
 // 一台设备离开账号时要落墓碑的那些行，靠 agentred_fingerprint 这一列圈出来
-// （它单独成列正是为了让 backend 与路径记录 join 得到 devices）。三个条件缺一不可：
+// （它单独成列正是为了让 CLI 覆盖与路径记录 join 得到 devices）。三个条件缺一不可：
 // kind 限定住只碰这两类、指纹限定住只碰这台机器、deleted_at=0 把已经生效的墓碑
 // 排除在外（再落一次只会白白多占一个版本号）。
 func TestListLiveByFingerprint_GivenFingerprint_ThenOnlyLiveRowsOfThoseKinds(t *testing.T) {
@@ -721,18 +721,18 @@ func TestFindLiveByNaturalKeys_GivenKeys_ThenOneRowConstructorQueryKeyedByNatura
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT * FROM `sync_objects` WHERE user_id=? AND "+
 		"(scope_sync_id, agentred_fingerprint, live_natural_key) IN ((?,?,?),(?,?,?))")).
 		WithArgs(int64(7), "proj-1", "fp-a", sync_entity.KindProjectLocation,
-			"backend-1", "fp-a", syncwire.KindDeviceCLIPath).
+			"claudecode", "fp-a", syncwire.KindDeviceCLIPath).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "kind", "sync_id", "scope_sync_id", "agentred_fingerprint"}).
-			AddRow(int64(55), syncwire.KindDeviceCLIPath, "cli-1", "backend-1", "fp-a"))
+			AddRow(int64(55), syncwire.KindDeviceCLIPath, "cli-1", "claudecode", "fp-a"))
 
 	got, err := r.FindLiveByNaturalKeys(ctx, 7, []NaturalKey{
 		{Kind: sync_entity.KindProjectLocation, ScopeSyncID: "proj-1", AgentredFingerprint: "fp-a"},
-		{Kind: syncwire.KindDeviceCLIPath, ScopeSyncID: "backend-1", AgentredFingerprint: "fp-a"},
+		{Kind: syncwire.KindDeviceCLIPath, ScopeSyncID: "claudecode", AgentredFingerprint: "fp-a"},
 	})
 	assert.NoError(t, err)
 	assert.Len(t, got, 1)
 	assert.Equal(t, int64(55), got[NaturalKey{
-		Kind: syncwire.KindDeviceCLIPath, ScopeSyncID: "backend-1", AgentredFingerprint: "fp-a",
+		Kind: syncwire.KindDeviceCLIPath, ScopeSyncID: "claudecode", AgentredFingerprint: "fp-a",
 	}].ID)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }

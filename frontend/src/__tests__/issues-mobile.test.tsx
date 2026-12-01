@@ -409,11 +409,11 @@ describe("任务整屏页的历史与未保存改动（D2、F4）", () => {
     expect(screen.queryByTestId("confirm-sheet")).toBeNull();
   });
 
-  /** 一条钉了机器的任务；账号的后端清单要等 `release()` 才到。 */
-  const openPinnedTaskWithLateBackends = async () => {
-    let releaseBackends: () => void = () => {};
-    const backendsArrived = new Promise<void>((resolve) => {
-      releaseBackends = resolve;
+  /** 一条钉了机器的任务；账号的引擎配置清单要等 `release()` 才到。 */
+  const openPinnedTaskWithLateProfiles = async () => {
+    let releaseProfiles: () => void = () => {};
+    const profilesArrived = new Promise<void>((resolve) => {
+      releaseProfiles = resolve;
     });
     await renderPhoneBoard();
     const base = mockedApi.getMockImplementation()!;
@@ -448,7 +448,7 @@ describe("任务整屏页的历史与未保存改动（D2、F4）", () => {
           ],
         };
       if (path === "/v1/engine/profiles") {
-        await backendsArrived;
+        await profilesArrived;
         return {
           profiles: [
             {
@@ -474,17 +474,17 @@ describe("任务整屏页的历史与未保存改动（D2、F4）", () => {
     );
     await screen.findByTestId("issue-board");
     await openFirstTask();
-    return releaseBackends;
+    return releaseProfiles;
   };
 
   it("没改动、只先碰了 ⋯：引擎配置清单晚到把 pill 从「跟随」换成配置名，✕ 仍直接关", async () => {
-    const releaseBackends = await openPinnedTaskWithLateBackends();
+    const releaseProfiles = await openPinnedTaskWithLateProfiles();
     const engine = screen.getByTestId("board-engine-pill");
     expect(engine.textContent).not.toContain("Claude Code");
 
     // 用户先点了 ⋯（又收起），什么都没改。
     fireEvent.pointerDown(screen.getByTestId("task-form-more"));
-    await act(async () => releaseBackends());
+    await act(async () => releaseProfiles());
     await waitFor(() =>
       expect(screen.getByTestId("board-engine-pill").textContent).toMatch(
         /Claude Code/,
@@ -497,8 +497,8 @@ describe("任务整屏页的历史与未保存改动（D2、F4）", () => {
   });
 
   it("碰了引擎配置 pill 并改成「跟随成员」：算改动，✕ 先问", async () => {
-    const releaseBackends = await openPinnedTaskWithLateBackends();
-    await act(async () => releaseBackends());
+    const releaseProfiles = await openPinnedTaskWithLateProfiles();
+    await act(async () => releaseProfiles());
     await waitFor(() =>
       expect(screen.getByTestId("board-engine-pill").textContent).toMatch(
         /Claude Code/,

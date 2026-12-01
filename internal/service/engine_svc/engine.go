@@ -79,7 +79,7 @@ func SetDefault(s EngineSvc) { defaultSvc = s }
 //
 // 写路径不解进结构体再整体 re-marshal：sync_objects 是整行 last-write-wins，结构体
 // 没声明的键每一次控制台编辑都会被静默抹掉。供应商、单个模型与引擎配置都按 JSON
-// 键合并（providerDoc / modelDoc / backendDoc），存着的其它键原样保留。
+// 键合并（providerDoc / modelDoc / engineProfileDoc），存着的其它键原样保留。
 //
 // 模型行是唯一一处还要转换的：契约的 LLMProviderModel 用 int（0 = 未知，带
 // omitempty），engine_svc 对外的 Model 用 *int64（REST 那一层 internal/api/engine.Model
@@ -139,7 +139,7 @@ func (s *engineSvc) CreateProvider(ctx context.Context, in ProviderWriteInput) (
 	return &out, nil
 }
 
-// UpdateProvider 只改请求涉及的载荷键：与 UpdateBackend 同一套道理（问题 6）——存着的
+// UpdateProvider 只改请求涉及的载荷键：与 UpdateEngineProfile 同一套道理（问题 6）——存着的
 // 其它键（含服务端不认识的键）原样保留，models 数组同理，不带 Models 就不重编那个
 // 键，数组元素里服务端不认识的键跟着活下来。读、合并、写在同一个事务里并锁住该行
 // （writeLockedProvider，问题 7）。
@@ -335,7 +335,7 @@ func requireActiveAccountDevice(ctx context.Context, userID int64, fingerprint s
 		return err
 	}
 	if !d.IsActive() {
-		return i18n.NewError(ctx, code.EngineBackendDeviceNotFound)
+		return i18n.NewError(ctx, code.EngineProfileDeviceNotFound)
 	}
 	// 只有跑会话的设备（桌面端、agentred）有 CLI 可配：与设备偏好、「谁能连到」同一条判据。
 	if !isDispatchDevice(d) {

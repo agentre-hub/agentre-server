@@ -979,9 +979,11 @@ it is reachable from the mobile drawer's "More" section. The page has three sect
 `@agentre-hub/agentre-ui` engine panels (`LlmProvidersPanel`, `EngineProfilesPanel`); this host
 supplies only the account shell, section navigation, sync notice and `EngineSettingsPorts`
 adapter. The phone's section list adds **Appearance** and **Language** as full-screen
-sections. The section is also addressable — `?tab=privacy` opens Privacy directly, which is
-what the two overview links point at; a deep link that lands on the default tab leaves the
-user two steps from the thing they just clicked towards.
+sections. The section is also addressable, and the value is the section id itself —
+`?tab=privacy` opens Privacy (what the two overview links point at) and
+`?tab=engine-profiles` opens Engine profiles; a deep link that lands on the default tab
+leaves the user two steps from the thing they just clicked towards. An unknown value
+opens the default tab.
 
 - Provider and engine-profile CRUD use `/v1/engine/providers` and `/v1/engine/profiles`.
   A provider's browser view model carries only `masked_tail` for its key — never the

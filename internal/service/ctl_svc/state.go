@@ -153,7 +153,7 @@ func (st *state) modelByKey(providerSyncID, key string) *modelRef {
 	return nil
 }
 
-// deviceName 是一台设备在变更清单与后端文档里的名字：用户起的备注名优先，其次是
+// deviceName 是一台设备在变更清单与引擎配置文档里的名字：用户起的备注名优先，其次是
 // 自报主机名；账号里查不到的指纹原样给出。
 func (st *state) deviceName(fingerprint string) string {
 	for _, d := range st.devices {
@@ -314,8 +314,8 @@ func (st *state) projectDoc(r *sync_entity.SyncObject) *agentrewire.CtlProject {
 	return doc
 }
 
-// backendRefs 数引用某个提供方（modelKey 为空）或某个模型的引擎配置。
-func (st *state) backendRefs(providerSyncID, modelKey string) int32 {
+// engineProfileRefs 数引用某个提供方（modelKey 为空）或某个模型的引擎配置。
+func (st *state) engineProfileRefs(providerSyncID, modelKey string) int32 {
 	var n int32
 	for _, r := range st.byKind[syncwire.KindEngineProfile] {
 		var p syncwire.EngineProfilePayload
@@ -336,7 +336,7 @@ func (st *state) providerDoc(r *sync_entity.SyncObject) *agentrewire.CtlProvider
 	return &agentrewire.CtlProvider{
 		Id: r.ID, Name: p.Name, Type: p.Type, BaseUrl: p.BaseURL, Enabled: p.Enabled,
 		ApiKey: "", ApiKeySet: p.APIKey != "", // 只写字段：响应里永不带 key，连掩码也不给。
-		DefaultModelKey: p.DefaultModelKey, BackendRefs: st.backendRefs(r.SyncID, ""),
+		DefaultModelKey: p.DefaultModelKey, BackendRefs: st.engineProfileRefs(r.SyncID, ""),
 		SyncId: r.SyncID,
 	}
 }
@@ -348,7 +348,7 @@ func (st *state) modelDoc(m *modelRef) *agentrewire.CtlModel {
 		Id: m.id, ProviderId: m.provider.ID, Key: m.key, ModelId: m.model.ModelID, Name: m.model.Name,
 		ContextWindow: int64(m.model.ContextWindow), MaxOutput: int64(m.model.MaxOutput),
 		Enabled: m.model.Enabled, IsDefault: p.DefaultModelKey == m.key,
-		BackendRefs: st.backendRefs(m.provider.SyncID, m.key),
+		BackendRefs: st.engineProfileRefs(m.provider.SyncID, m.key),
 	}
 }
 

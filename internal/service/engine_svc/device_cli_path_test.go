@@ -165,7 +165,7 @@ func TestSetDeviceCLIPath_GivenADeviceNotActiveInTheAccount_ThenRejectsWithoutWr
 
 			_, err := NewProfiles().SetDeviceCLIPath(ctx, DeviceCLIPathWriteInput{UserID: 7, Runtime: "codex", Fingerprint: "fp-1", CLIPath: "/x"})
 
-			assert.Equal(t, code.EngineBackendDeviceNotFound, engineErrorCode(t, err))
+			assert.Equal(t, code.EngineProfileDeviceNotFound, engineErrorCode(t, err))
 		})
 	}
 }

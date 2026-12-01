@@ -226,7 +226,7 @@ export interface SessionSendParams {
   effectiveTarget: ModelTarget;
   /**
    * 这条对话此刻的 CLI 自带模型选择（mode 空 = 跟随 Agent 绑定）。每一轮都随
-   * runtime.run 过线：agentred 按每一轮的请求取模型，不带就退回后端绑定值；桌面端
+   * runtime.run 过线：agentred 按每一轮的请求取模型，不带就退回引擎配置绑定值；桌面端
    * 承载已有会话时不认这两格，带上无害。
    */
   cliModel?: { mode: string; value: string };

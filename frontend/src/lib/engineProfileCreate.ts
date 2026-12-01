@@ -3,5 +3,5 @@
 export const ENGINE_CREATE_PARAM = "create";
 
 export function engineProfileCreatePath(): string {
-  return `/settings?${new URLSearchParams({ tab: "backends", [ENGINE_CREATE_PARAM]: "1" }).toString()}`;
+  return `/settings?${new URLSearchParams({ tab: "engine-profiles", [ENGINE_CREATE_PARAM]: "1" }).toString()}`;
 }

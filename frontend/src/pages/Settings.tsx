@@ -36,7 +36,7 @@ import { fetchDevices, type DeviceItem } from "@/lib/devices";
 import { createBrowserEngineSettingsPorts } from "@/lib/enginePorts";
 import { devicePagePath } from "@/lib/deviceFocus";
 
-const SECTIONS = ["providers", "backends", "privacy"] as const;
+const SECTIONS = ["providers", "engine-profiles", "privacy"] as const;
 type Section = (typeof SECTIONS)[number];
 
 function sectionFromParam(value: string | null): Section {
@@ -45,11 +45,11 @@ function sectionFromParam(value: string | null): Section {
     : "providers";
 }
 
-// 手机上的一级列表：每一行进入自己的整屏页（?section=）；供应商详情与后端编辑
+// 手机上的一级列表：每一行进入自己的整屏页（?section=）；供应商详情与引擎配置编辑
 // 再多一层（&id=），浏览器的返回键因此逐层退。
 const PHONE_SECTIONS = [
   "providers",
-  "backends",
+  "engine-profiles",
   "privacy",
   "appearance",
   "language",
@@ -64,7 +64,7 @@ function phoneSectionFromParams(params: URLSearchParams): PhoneSection | null {
 }
 
 const PHONE_GROUPS: readonly (readonly PhoneSection[])[] = [
-  ["providers", "backends", "privacy"],
+  ["providers", "engine-profiles", "privacy"],
   ["appearance", "language"],
 ];
 
@@ -271,8 +271,9 @@ export default function Settings() {
     ) : (
       t("settings.title")
     );
-    // 后端编辑页自带 ✕ / 标题 / 保存的页头，外壳这里不再叠一条。
-    const editorOwnsHeader = phoneSection === "backends" && rawId !== null;
+    // 引擎配置编辑页自带 ✕ / 标题 / 保存的页头，外壳这里不再叠一条。
+    const editorOwnsHeader =
+      phoneSection === "engine-profiles" && rawId !== null;
     const showOfflineNotice =
       syncedDevices === 0 && phoneSection === "providers";
     const phoneActions = (
@@ -341,7 +342,7 @@ export default function Settings() {
               ? up({ section: "providers" })
               : go({ section: "providers", id: String(next) })
           }
-          onOpenEngineProfiles={() => go({ section: "backends" })}
+          onOpenEngineProfiles={() => go({ section: "engine-profiles" })}
           renderHeader={phoneActions}
         />
       );
@@ -361,8 +362,8 @@ export default function Settings() {
           selectedId={target}
           onSelect={(next) =>
             next === null
-              ? up({ section: "backends" })
-              : go({ section: "backends", id: String(next) })
+              ? up({ section: "engine-profiles" })
+              : go({ section: "engine-profiles", id: String(next) })
           }
           onOpenLlmProviders={() => go({ section: "providers" })}
           renderHeader={phoneActions}
@@ -475,7 +476,7 @@ export default function Settings() {
             <LlmProvidersPanel
               ports={ports}
               refreshSignal={refreshSignal}
-              onOpenEngineProfiles={() => setSection("backends")}
+              onOpenEngineProfiles={() => setSection("engine-profiles")}
               renderHeader={renderHeader}
             />
           ) : (

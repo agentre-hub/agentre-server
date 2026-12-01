@@ -118,11 +118,11 @@ describe("Settings", () => {
 
     providers.focus();
     fireEvent.keyDown(providers, { key: "ArrowRight" });
-    const backends = screen.getByRole("tab", { name: "Engine profiles" });
+    const profiles = screen.getByRole("tab", { name: "Engine profiles" });
     await waitFor(() =>
-      expect(backends.getAttribute("aria-selected")).toBe("true"),
+      expect(profiles.getAttribute("aria-selected")).toBe("true"),
     );
-    expect(document.activeElement).toBe(backends);
+    expect(document.activeElement).toBe(profiles);
   });
 
   it("contains only the LLM provider and engine profile sections backed by shared panels", async () => {
@@ -132,13 +132,13 @@ describe("Settings", () => {
       await screen.findByRole("heading", { level: 1, name: "Settings" }),
     ).toBeTruthy();
     const providers = screen.getByRole("tab", { name: "LLM providers" });
-    const backends = screen.getByRole("tab", { name: "Engine profiles" });
+    const profiles = screen.getByRole("tab", { name: "Engine profiles" });
     expect(providers.getAttribute("aria-selected")).toBe("true");
     expect(await screen.findByText("Add First Provider")).toBeTruthy();
 
-    fireEvent.click(backends);
+    fireEvent.click(profiles);
     await waitFor(() =>
-      expect(backends.getAttribute("aria-selected")).toBe("true"),
+      expect(profiles.getAttribute("aria-selected")).toBe("true"),
     );
     expect(await screen.findByText("Add First Profile")).toBeTruthy();
 
@@ -336,7 +336,7 @@ describe("Settings", () => {
   // 组织页引擎选择弹层「新建引擎配置」落到这里：深链直接打开新建编辑框（选类型那一步），
   // 不让用户再点一次「新建」。
   it("opens the create editor straight away when linked with create=1", async () => {
-    renderSettings("/settings?tab=backends&create=1");
+    renderSettings("/settings?tab=engine-profiles&create=1");
 
     await waitFor(() =>
       expect(
@@ -346,12 +346,46 @@ describe("Settings", () => {
   });
 
   it("does not open the create editor on a plain engine-profiles link", async () => {
-    renderSettings("/settings?tab=backends");
+    renderSettings("/settings?tab=engine-profiles");
 
     expect(await screen.findByText("Add First Profile")).toBeTruthy();
     expect(
       document.querySelector('[data-backend-type="claudecode"]'),
     ).toBeNull();
+  });
+
+  // 引擎配置那一节在 URL 里是 engine-profiles：页面里唯一由两个词拼成的分段值，
+  // 页面内识别、URL 与 i18n 键三处同一个值。旧值 backends 没有别名，跟任何不认识的
+  // 值一样落回默认那一节（供应商）。
+  it("opens engine profiles from ?tab=engine-profiles and gives ?tab=backends no alias", async () => {
+    const direct = renderSettings("/settings?tab=engine-profiles");
+    const profiles = await screen.findByRole("tab", {
+      name: "Engine profiles",
+    });
+    await waitFor(() =>
+      expect(profiles.getAttribute("aria-selected")).toBe("true"),
+    );
+    direct.unmount();
+
+    renderSettings("/settings?tab=backends");
+    const providers = await screen.findByRole("tab", { name: "LLM providers" });
+    await waitFor(() =>
+      expect(providers.getAttribute("aria-selected")).toBe("true"),
+    );
+  });
+
+  it("the empty provider list links to the engine profiles section", async () => {
+    renderSettings();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Go to engine profiles" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen
+          .getByRole("tab", { name: "Engine profiles" })
+          .getAttribute("aria-selected"),
+      ).toBe("true"),
+    );
   });
 
   it("shows who can reach a provider with account device names and saves a narrowed reach through the provider PATCH", async () => {

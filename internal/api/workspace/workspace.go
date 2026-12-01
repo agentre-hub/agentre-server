@@ -220,9 +220,10 @@ type ProjectMachinesRequest struct {
 // ProjectMachineItem 是「机器与路径」那一节的一行。
 //
 // **这是 R19 唯一收窄的一处。** 它按对象收窄而不是按字段名：镜像会话的 cwd 与
-// agent_backends 的 cli_path / env_json 仍然永不下发，只有这里的 Path 例外，
-// 理由只有一条——用户要改的就是它，而**改不了一个看不见的值**。设备展开那一屏问的
-// 是「这台机器准备好了吗」，一个布尔就够，因此 ProjectItem 至今没有这个字段。
+// 引擎配置的 env_json 仍然不在这一屏下发（引擎设置另有 /v1/engine 下的端点），
+// 只有这里的 Path 例外，理由只有一条——用户要改的就是它，而**改不了一个看不见的
+// 值**。设备展开那一屏问的是「这台机器准备好了吗」，一个布尔就够，因此 ProjectItem
+// 至今没有这个字段。
 type ProjectMachineItem struct {
 	DeviceID   int64  `json:"device_id"`
 	DeviceName string `json:"device_name"`

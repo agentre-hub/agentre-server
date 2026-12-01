@@ -5,8 +5,8 @@ import { api } from "@/lib/api";
 import { withRelayClient } from "@/lib/relayClientPool";
 import { machineTarget } from "@/lib/relayTarget";
 
-/** 查询 CLI 自带模型列表所需的后端字段（同步后端 DTO 的子集）。 */
-export interface CLIModelsBackend {
+/** 查询 CLI 自带模型列表所需的引擎配置字段（同步载荷 EngineProfilePayload 的子集）。 */
+export interface CLIModelsProfile {
   sync_id: string;
   type: string;
   env_json: string;
@@ -31,7 +31,7 @@ type CLIModelsResponse = {
 
 // 仅内存，键 `fingerprint|sync_id`；不落盘。refresh 绕过并覆盖，失败不写入。
 // 每格同时记下问它时的配置（查询入参 + 绑定）：配置变了就当没命中，与桌面端
-// agent_backend_svc.ListCLIModels 按配置指纹失效同一条。
+// engine_profile_svc.ListEngineProfileCLIModels 按配置指纹失效同一条。
 const cache = new Map<string, { config: string; catalog: CliModelCatalog }>();
 
 /** 清空目录缓存（测试用）。 */
@@ -58,27 +58,27 @@ export async function deviceCLIPath(
 }
 
 /**
- * 经中继向 `fingerprint` 这台设备查询后端的 CLI 自带模型目录。
+ * 经中继向 `fingerprint` 这台设备查询这份引擎配置的 CLI 自带模型目录。
  * 设备在线与否由调用方先判；中继错误原样抛出。
  */
 export async function listCLIModelsOn(
   fingerprint: string,
-  backend: CLIModelsBackend,
+  profile: CLIModelsProfile,
   { refresh }: { refresh: boolean },
   cliPath: string,
 ): Promise<CliModelCatalog> {
-  const key = `${fingerprint}|${backend.sync_id}`;
+  const key = `${fingerprint}|${profile.sync_id}`;
   const request = {
-    backendType: backend.type,
+    backendType: profile.type,
     cliPath,
-    envJson: backend.env_json,
-    defaultPermissionMode: backend.config?.defaultPermissionMode ?? "",
-    reasoningEffort: backend.reasoning_effort,
+    envJson: profile.env_json,
+    defaultPermissionMode: profile.config?.defaultPermissionMode ?? "",
+    reasoningEffort: profile.reasoning_effort,
   };
   const config = JSON.stringify([
     request,
-    backend.provider_key ?? "",
-    backend.model_key ?? "",
+    profile.provider_key ?? "",
+    profile.model_key ?? "",
   ]);
   if (!refresh) {
     const hit = cache.get(key);

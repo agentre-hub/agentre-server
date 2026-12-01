@@ -78,8 +78,8 @@ var zhCN = map[int]string{
 	PortForwardLinksUnavailable: "这个部署此刻提供不了端口转发",
 
 	EngineProviderNotFound:      "供应商不存在",
-	EngineBuiltinForbidden:      "浏览器不能创建内置后端",
-	EngineBackendDeviceNotFound: "所选设备已不在账号内",
+	EngineBuiltinForbidden:      "浏览器不能创建内置引擎配置",
+	EngineProfileDeviceNotFound: "所选设备已不在账号内",
 
 	EngineOpenClawGatewayURLRequired:        "请填写 OpenClaw 网关地址",
 	EngineOpenClawGatewayURLInvalid:         "OpenClaw 网关地址不是有效的 URL",
@@ -88,11 +88,11 @@ var zhCN = map[int]string{
 	EngineOpenClawGatewayURLCredentials:     "OpenClaw 网关地址不能包含账号密码、查询参数或片段；令牌请单独设置",
 	EngineOpenClawGatewayURLPlaintextRemote: "非本机的 OpenClaw 网关必须使用 wss://，ws:// 只允许本机回环地址",
 	EngineOpenClawSessionModeInvalid:        "OpenClaw 会话模式只支持 per-agentre-session",
-	EngineOpenClawProviderModelNotAllowed:   "OpenClaw 后端不绑定供应商或模型，模型请在 OpenClaw 里配置",
-	EngineOpenClawEnvNotAllowed:             "OpenClaw 后端不支持自定义环境变量",
-	EngineOpenClawReasoningEffortNotAllowed: "OpenClaw 后端不支持设置推理强度",
-	EngineOpenClawCLISettingsNotAllowed:     "OpenClaw 后端不使用沙箱、审批、权限模式、默认模型或模型路由设置",
-	EngineOpenClawForeignConfigNotAllowed:   "OpenClaw 后端不能带 Hermes 或 ACP 的配置",
+	EngineOpenClawProviderModelNotAllowed:   "OpenClaw 引擎配置不绑定供应商或模型，模型请在 OpenClaw 里配置",
+	EngineOpenClawEnvNotAllowed:             "OpenClaw 引擎配置不支持自定义环境变量",
+	EngineOpenClawReasoningEffortNotAllowed: "OpenClaw 引擎配置不支持设置推理强度",
+	EngineOpenClawCLISettingsNotAllowed:     "OpenClaw 引擎配置不使用沙箱、审批、权限模式、默认模型或模型路由设置",
+	EngineOpenClawForeignConfigNotAllowed:   "OpenClaw 引擎配置不能带 Hermes 或 ACP 的配置",
 
 	EngineProfileNotFound:                  "引擎配置不存在",
 	EngineProfileAccountDefaultUndeletable: "账号默认的引擎配置不能删除，请先把别的配置设为默认",

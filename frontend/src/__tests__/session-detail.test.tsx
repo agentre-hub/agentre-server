@@ -1302,7 +1302,7 @@ describe("会话详情页", () => {
   }
 
   // 会话没钉目标 = 跟随 Agent 绑定，而且这句话要**写在脸上**。此前这里静默回落到
-  // 后端绑定值，界面上与「用户显式选了那个模型」一模一样。
+  // 引擎配置绑定值，界面上与「用户显式选了那个模型」一模一样。
   //
   // 脸上跟的是模型**展示名**（没填展示名才回落模型 ID）：推导归共享包之后两端同一份，
   // 包里触发器写的就是展示名。
@@ -9471,7 +9471,7 @@ describe("会话详情页 · 会话级思考力度", () => {
     renderPage();
 
     const pill = await screen.findByTestId("composer-reasoning-effort");
-    // 脸上写的是**有效**档位：会话没钉时就是后端配置的那一档。
+    // 脸上写的是**有效**档位：会话没钉时就是引擎配置的那一档。
     expect(pill.textContent).toContain("high");
     const gap = document.querySelector('[data-slot="composer-gap"]')!;
     const send = screen.getByTestId("session-detail-send");

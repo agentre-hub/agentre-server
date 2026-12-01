@@ -98,8 +98,8 @@ type DeleteProviderModelRequest struct {
 
 // ── 引擎配置（规格 2026-11-25「组织成员与执行位置解耦」决策 2，设置 › 引擎配置）──────────
 //
-// 引擎配置是去掉设备的后端：按 sync_id 寻址，类型只在新建时给、之后不可改（修改请求里就没有
-// type），永远至多一份带 account_default。
+// 引擎配置按 sync_id 寻址，类型只在新建时给、之后不可改（修改请求里就没有 type），
+// 永远至多一份带 account_default。
 
 // EngineProfile 是控制台看到的一份引擎配置。
 type EngineProfile struct {

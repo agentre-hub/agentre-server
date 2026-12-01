@@ -277,8 +277,8 @@ export function sessionStatusLabel(
 
 /**
  * 会话行与对话页头的标题。标题由首条消息派生，所以还没发出第一句的会话没有标题：
- * 叫「未命名对话」（规格 2026-11-25 H6）。工作目录永不下行到本端，此前拼出来的
- * 「— · 后端 · 状态」只剩噪音；其余入参保留，让调用方不必为这一档改形状。
+ * 叫「未命名对话」（规格 2026-11-25 H6）。工作目录永不下行到本端，此前拿它拼出来的
+ * 标题只剩噪音；其余入参保留，让调用方不必为这一档改形状。
  */
 export function sessionTitle(
   s: Pick<SessionSummary, "title" | "cwd" | "backendType" | "lifecycleState">,

@@ -7,7 +7,7 @@ import (
 	"github.com/agentre-hub/agentre/pkg/syncwire"
 )
 
-// providerDoc 是 llm_provider 载荷的顶层 JSON 键表，规矩与 backendDoc 相同（规格
+// providerDoc 是 llm_provider 载荷的顶层 JSON 键表，规矩与 engineProfileDoc 相同（规格
 // backend-config-sync 问题 6）：控制台写供应商时不整体解进 syncwire.LLMProviderPayload
 // 再整体编码，只改请求涉及的那几个键，其余（含服务端不认识的键）原样保留。models
 // 数组同理：不带 Models 就不碰那个键，数组里每个模型元素服务端不认识的键因此也
@@ -67,7 +67,7 @@ func (d providerDoc) setBool(key string, v *bool) {
 	d[key] = raw
 }
 
-// apply 按请求涉及的键改：与 backendDoc.apply 同一套「缺席即不改」约定。新建时的
+// apply 按请求涉及的键改：与 engineProfileDoc.apply 同一套「缺席即不改」约定。新建时的
 // enabled 不在这里兜底，由 CreateProvider 按默认模型算。
 func (d providerDoc) apply(in ProviderWriteInput) {
 	d.setString("name", in.Name)

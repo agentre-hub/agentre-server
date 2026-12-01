@@ -267,7 +267,7 @@ export function DraftSession({
    */
   const readyPlan = settled ? plan : null;
   const engineCatalog = useEngineCatalog();
-  const { backends, catalog } = engineCatalog;
+  const { profiles, catalog } = engineCatalog;
 
   /**
    * 开局就连上选中那台机器。
@@ -299,7 +299,7 @@ export function DraftSession({
   /** 这个后端支不支持会话级思考力度（执行端自报，openclaw 为假 → 整颗不摆）。 */
   const [supportsReasoningEffort, setSupportsReasoningEffort] = useState(false);
   /**
-   * 用户这一次选的思考力度；空 = 跟随后端配置。草稿态还没有会话行，所以它是**纯
+   * 用户这一次选的思考力度；空 = 跟随引擎配置。草稿态还没有会话行，所以它是**纯
    * 瞬态**的：随第一句一并过线（并由派发在 ack 之后补钉），发出前切走就随草稿消失。
    */
   const [reasoningEffort, setReasoningEffort] = useState("");
@@ -333,19 +333,19 @@ export function DraftSession({
    * 这次派发用的那份引擎配置（换用的那份，否则成员生效的那份）：模型的绑定值与档位的
    * 账号侧预设都在它上面。
    */
-  const engineBackend = useMemo(() => {
+  const engineProfile = useMemo(() => {
     const engine = plan?.engine.sync_id;
     if (!engine) return undefined;
-    return backends.find((b) => b.sync_id === engine);
-  }, [backends, plan]);
+    return profiles.find((b) => b.sync_id === engine);
+  }, [profiles, plan]);
   const { providers } = engineCatalog;
   const engineProviderName = useMemo(
     () =>
-      engineBackend?.provider_key
-        ? providers.find((p) => p.provider_key === engineBackend.provider_key)
+      engineProfile?.provider_key
+        ? providers.find((p) => p.provider_key === engineProfile.provider_key)
             ?.name
         : undefined,
-    [engineBackend, providers],
+    [engineProfile, providers],
   );
 
   /**
@@ -354,7 +354,7 @@ export function DraftSession({
    *
    * 账号侧压在执行端前面，是因为 claudecode 报的 DefaultMode 是 runtime 能力矩阵
    * 里写死的常量（恒为 acceptEdits），不是「这台机器的偏好」；排在它后面等于管理员
-   * 在 Agent 后端上配的档位永远够不着。而这一档会**显式**随第一句过线，执行端
+   * 在引擎配置上配的档位永远够不着。而这一档会**显式**随第一句过线，执行端
    * CreatePermissionMode 收到非空值就直接采信，连它自己那条 backend 兜底也跳过 ——
    * 于是会话真的按错的档起手，不只是这一屏显示错。
    */
@@ -363,26 +363,26 @@ export function DraftSession({
         permissionMode,
         permissionModeMeta.allowedModes,
         permissionModeMeta.defaultMode,
-        engineBackend?.config?.defaultPermissionMode,
+        engineProfile?.config?.defaultPermissionMode,
       )
     : permissionMode;
 
   /**
-   * 后端配置的那一档，用户没选时由控件用它兜底显示（「→ 跟随后端配置 · <档位>」）。
+   * 引擎配置的那一档，用户没选时由控件用它兜底显示（「→ 跟随引擎配置 · <档位>」）。
    */
-  const backendReasoningEffort = engineBackend?.reasoning_effort ?? "";
+  const profileReasoningEffort = engineProfile?.reasoning_effort ?? "";
 
   /** 两格皆空 = 跟随 Agent 绑定。 */
   const effectiveTarget = modelTarget ?? EMPTY_MODEL_TARGET;
 
   /**
    * 模型 pill 的 CLI 自带模型段（规格 2026-10-26）。草稿没有会话行，所以不传 persist：
-   * 选择只存本地，随第一句过线、由派发在 ack 之后补钉。本地状态按「机器 + 后端」归属，
+   * 选择只存本地，随第一句过线、由派发在 ack 之后补钉。本地状态按「机器 + 引擎配置」归属，
    * 换了执行目标就重来 —— 上一台机器的目录里挑的值在这一台上没有意义。
    * 与供应商目标互斥：这边选成了就清掉供应商目标，反之亦然（见 changeModelTarget）。
    */
   const cli = useSessionCLIModel({
-    backend: engineBackend,
+    profile: engineProfile,
     backendType: chosen?.runtime ?? "",
     carrierFp: chosen?.device_fingerprint,
     persisted: {},
@@ -430,7 +430,7 @@ export function DraftSession({
     (alive) => {
       if (!blockedEngine) return;
       void (async () => {
-        for (const profile of backends) {
+        for (const profile of profiles) {
           if (profile.sync_id === blockedEngine) continue;
           try {
             const next = await fetchDispatchPlan({
@@ -456,7 +456,7 @@ export function DraftSession({
         }
       })();
     },
-    [agent.sync_id, backends, blockedEngine, planKey, projectSyncId],
+    [agent.sync_id, profiles, blockedEngine, planKey, projectSyncId],
   );
   const alternativeEngine =
     alternative && alternative.key === planKey ? alternative.engine : null;
@@ -532,10 +532,10 @@ export function DraftSession({
    */
   const engineSection = useMemo<PickerEngineSection | undefined>(() => {
     const selected = plan?.engine.sync_id;
-    if (!selected || backends.length === 0) return undefined;
+    if (!selected || profiles.length === 0) return undefined;
     const memberDefault = agent.engine?.sync_id || undefined;
     return {
-      options: backends.map((b) => ({
+      options: profiles.map((b) => ({
         id: b.sync_id,
         name: b.name || b.sync_id,
         runtime: b.type ?? "",
@@ -552,7 +552,7 @@ export function DraftSession({
         setEngineSyncId(id === memberDefault ? null : id);
       },
     };
-  }, [agent.engine?.sync_id, backends, plan?.engine.sync_id, providers]);
+  }, [agent.engine?.sync_id, profiles, plan?.engine.sync_id, providers]);
 
   const start = useCallback(
     async (message: string, images?: ChatImageAttachment[]) => {
@@ -582,13 +582,13 @@ export function DraftSession({
               ? effectivePermissionMode
               : undefined,
           modelTarget: effectiveTarget,
-          // 不 enabled（后端绑了供应商 / 不是 CLI 后端）或已经选了供应商目标时不带：
+          // 不 enabled（引擎配置绑了供应商 / 运行时不是 CLI）或已经选了供应商目标时不带：
           // 执行端拒收两者并存的 run。
           cliModel:
             cli.enabled && effectiveTarget.providerKey === ""
               ? cli.choice
               : undefined,
-          // 空 = 跟随后端配置，那本来就是不主张：既不带过线也不去钉。闸门与档位
+          // 空 = 跟随引擎配置，那本来就是不主张：既不带过线也不去钉。闸门与档位
           // 那一行同一条：**执行端报了这项能力**才带。挑完一档又把执行目标换成
           // openclaw 时，选过的值还留在 state 里，而 openclaw 的会话上不允许有
           // 力度（entity 层的既有校验）。
@@ -818,8 +818,8 @@ export function DraftSession({
         backendType={chosen.runtime}
         catalog={catalog}
         engineSection={engineSection}
-        boundProviderKey={engineBackend?.provider_key}
-        boundModelKey={engineBackend?.model_key}
+        boundProviderKey={engineProfile?.provider_key}
+        boundModelKey={engineProfile?.model_key}
         target={effectiveTarget}
         onChange={changeModelTarget}
         cliModels={cli.cliModels}
@@ -844,8 +844,8 @@ export function DraftSession({
 
   /** 手机的三行事实：每一行都可点，选择语义与桌面那两枚 chip 同一份。 */
   const modelPill = resolveProviderPillState({
-    boundProviderKey: engineBackend?.provider_key,
-    boundModelKey: engineBackend?.model_key,
+    boundProviderKey: engineProfile?.provider_key,
+    boundModelKey: engineProfile?.model_key,
     catalog,
     target: effectiveTarget,
   });
@@ -1075,7 +1075,7 @@ export function DraftSession({
                 chosen && supportsReasoningEffort ? (
                   <SessionReasoningEffortControl
                     value={reasoningEffort}
-                    backendValue={backendReasoningEffort}
+                    backendValue={profileReasoningEffort}
                     onChange={setReasoningEffort}
                   />
                 ) : undefined

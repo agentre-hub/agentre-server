@@ -632,10 +632,9 @@ field as optional and simply omits the line.
 Spec `2026-11-25-decouple-member-engine-device` split "who a member is" from "what runs it"
 and "where it runs". The server keeps the account-level half of that model in
 `sync_objects`, so desktops receive it through `/v1/sync/*` like any other kind; the console
-reads and writes it through its own browser-session routes. There is no separate "agent
-backend", "execution target" or per-backend CLI overlay object: those kinds are not in the
-pinned `pkg/syncwire`, so a push of one is rejected like any unknown kind, and no route
-creates or edits one.
+reads and writes it through its own browser-session routes. There is no per-device engine
+object: that kind is not in the pinned `pkg/syncwire`, so a push of one is rejected like any
+unknown kind, and no route creates or edits one.
 
 The contract marks some payload keys as required (`syncwire.RequirePayloadFields`): a missing
 key is damaged data, never a default, and "none" is written as an explicit empty value. A

@@ -285,15 +285,15 @@ func walkResponseStruct(
 // 写方向的同一条红线（规格 2026-08-18「后端是机器的，浏览器只能引用，不能创建或编辑」；
 // 2026-11-25 之后机器上的东西是 CLI 路径与环境变量，引擎配置本身走 /v1/engine/profiles）。
 //
-// 读方向由上面那条守卫钉住；这一条钉写方向：**浏览器连表达一次「建 / 改后端」的
+// 读方向由上面那条守卫钉住；这一条钉写方向：**浏览器连表达一次「建 / 改引擎配置」的
 // 请求都做不到**。做法同样是结构性的——不是端点收到之后拒绝，而是契约里根本没有
-// 那个形状：没有以 backend 为对象的请求结构体，已有的这些里也没有任何一个字段能装下
+// 那个形状：没有以引擎配置为对象的请求结构体，已有的这些里也没有任何一个字段能装下
 // cli_path 或 env_json。
 //
 // 禁词只有 cli / env 两个，不沿用响应侧那一份：系统提示词（PromptJSON）在写方向是
 // 合法的——web 组织面本来就管它。path 也不禁：项目路径那一条通道就是用来写它的，这里
 // 禁的是字段名里的 cli / env。
-func TestOrgWriteRequests_CannotExpressABackendOrAMachineLocalKey_Guard(t *testing.T) {
+func TestOrgWriteRequests_CannotExpressAnEngineProfileOrAMachineLocalKey_Guard(t *testing.T) {
 	forbidden := []string{"cli", "env", "secret", "credential", "apikey", "token"}
 
 	cases := []struct {
@@ -367,9 +367,9 @@ func TestOrgWriteRequests_CannotExpressABackendOrAMachineLocalKey_Guard(t *testi
 				t.Fatalf("%s 没有 mux.Meta：它不是一个端点", typ.Name())
 			}
 			assert.Equal(t, tc.path, meta.Tag.Get("path"))
-			// 路径里出现 backend = 有人给后端开了一条 web 写端点。
-			assert.NotContains(t, strings.ToLower(tc.path), "backend",
-				"后端在 web 上只读：不该有以它为对象的写端点")
+			// 路径里出现 engine = 有人在组织面给引擎配置又开了一条写端点。
+			assert.NotContains(t, strings.ToLower(tc.path), "engine",
+				"引擎配置的写端点在 /v1/engine/profiles：组织面不该再有以它为对象的写端点")
 
 			got := leafFieldNames(typ)
 			assert.ElementsMatch(t, tc.fields, got,

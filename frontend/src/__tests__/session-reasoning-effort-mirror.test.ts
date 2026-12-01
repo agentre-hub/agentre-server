@@ -42,7 +42,7 @@ describe("writeReasoningEffortToOrigin", () => {
     });
   });
 
-  // 空串是**要写下去的值**（改回跟随后端配置），不是「不改」——不能在这里被当成
+  // 空串是**要写下去的值**（改回跟随引擎配置），不是「不改」——不能在这里被当成
   // 空值省掉。
   it("空串照样写下去", async () => {
     await writeReasoningEffortToOrigin("fp-origin", {

@@ -119,10 +119,9 @@ const (
 //
 // 浏览器直写 sync_objects 的那条路径（规格 2026-08-18「server 端的组织管理面」）。
 const (
-	// OrgKindNotWritable 这类对象不接受从 web 建 / 改 / 删。最要紧的一类是
-	// agent_backend：它是设备级对象，载荷里带本机可执行文件路径与透传环境变量，
-	// 浏览器无从知道那台机器上的可执行文件在哪，建出来的档必然不可用。web 上能
-	// 做的是从已有后端里挑一个去配执行目标。
+	// OrgKindNotWritable 这类对象不接受从 web 组织面建 / 改 / 删。这条通道只放
+	// 部门、成员、项目与项目成员、项目路径（orgWritableKinds）；引擎配置与供应商
+	// 各有自己的端点（/v1/engine/profiles、/v1/engine/providers）。
 	OrgKindNotWritable = 30800
 	// OrgObjectNotFound 这个同步标识在**当前账号**下不存在，或它的类型与端点不符。
 	// 两种情况共用一个码：区分开就等于给出一个跨账号的存在性探测器。
@@ -130,7 +129,6 @@ const (
 	// OrgObjectDeleted 目标已是墓碑。删除不复活（R6），界面据此提供「按这份内容
 	// 新建」而不是让用户反复重试。
 	OrgObjectDeleted = 30802
-	// 30803 是已删的 OrgBackendNotFound（执行目标随旧执行模型取消），编号不复用。
 	// OrgSystemAgentImmutable 系统 Agent（载荷里 system_badge 非空的那一个）不能删，
 	// 也不能被写上归属。与桌面端 agent_svc 的 AgentSystemImmutable 是同一条判据：
 	// 那边判在服务端，这边也必须判在服务端——禁用按钮拦不住直接打端点的请求，而
@@ -157,15 +155,14 @@ const (
 const (
 	// EngineProviderNotFound 当前账号下没有这个供应商（或它已删除）。
 	EngineProviderNotFound = 30900
-	// 30901 是已删的 EngineBackendNotFound（按设备的后端随旧执行模型取消），编号不复用。
 	// EngineBuiltinForbidden builtin 只有本机桌面端可创建，浏览器没有执行落点。
 	EngineBuiltinForbidden = 30903
-	// EngineBackendDeviceNotFound 写入的运行设备指纹在当前账号下不是一台活跃设备
+	// EngineProfileDeviceNotFound 写入的运行设备指纹在当前账号下不是一台活跃设备
 	// ——查不到，或已撤销/未激活。与「没填设备」的 InvalidParameter 分开：编辑期间
 	// 设备被撤销时，浏览器要能把它和「请选一台设备」区分开分别提示。
-	EngineBackendDeviceNotFound = 30904
-	// EngineOpenClawGatewayURL* 是 OpenClaw 后端网关地址的各条拒绝原因，与桌面端
-	// agent_backend_entity.NormalizeOpenClawGatewayURL 的哨兵错误一一对应：桌面端按
+	EngineProfileDeviceNotFound = 30904
+	// EngineOpenClawGatewayURL* 是 OpenClaw 引擎配置网关地址的各条拒绝原因，与桌面端
+	// engine_profile_entity.NormalizeOpenClawGatewayURL 的哨兵错误一一对应：桌面端按
 	// 同一规则收同步行，这里放过的地址在桌面端永远落不了地。分开编码，浏览器与 agrctl
 	// 才说得清错在哪。
 	EngineOpenClawGatewayURLRequired        = 30905
@@ -176,8 +173,8 @@ const (
 	EngineOpenClawGatewayURLPlaintextRemote = 30910
 	// EngineOpenClawSessionModeInvalid 会话模式只有 per-agentre-session 一种（空由服务端补上）。
 	EngineOpenClawSessionModeInvalid = 30911
-	// 以下是 OpenClaw 后端带了别的后端类型的字段（桌面端 openClawKind.ValidateExtra 与
-	// AgentBackend.Check 的 hasHermesConfig / hasACPConfig 拒收），按字段组分开编码。
+	// 以下是 OpenClaw 引擎配置带了别的运行时的字段（桌面端 openClawKind.ValidateExtra 与
+	// EngineProfile.checkSettings 的 hasHermesConfig / hasACPConfig 拒收），按字段组分开编码。
 	EngineOpenClawProviderModelNotAllowed   = 30912
 	EngineOpenClawEnvNotAllowed             = 30913
 	EngineOpenClawReasoningEffortNotAllowed = 30914

@@ -17,16 +17,16 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 )
 
-// 引擎配置（kind=engine_profile，规格 2026-11-25「组织成员与执行位置解耦」决策 2）是去掉设备的
-// 后端：账号级、按 sync_id 寻址、类型不可改，永远至多一份带「账号默认」标记。每设备的 CLI 路径
+// 引擎配置（kind=engine_profile，规格 2026-11-25「组织成员与执行位置解耦」决策 2）是账号级的配置：
+// 按 sync_id 寻址、类型不可改，永远至多一份带「账号默认」标记。每设备的 CLI 路径
 // 自成 device_cli_path（device_cli_path.go）。
 //
-// 规则逐条对齐桌面端 internal/service/agent_backend_svc/engine_profile.go（server 不能 import
+// 规则逐条对齐桌面端 internal/service/engine_profile_svc/engine_profile.go（server 不能 import
 // 它）：新建时没填名称用运行时名；账号里第一份就是账号默认；账号默认不能删；删除时直接引用它
 // 的成员与部门在同一个事务里改为跟随上一级；设为默认时标记从上一份挪过来。
 //
-// 写路径与供应商 / 后端是同一条服务端直写通道（orgwrite.WithTx：先锁账号序列、
-// 取号与落库同一个事务、提交之后广播），载荷按 JSON 键合并（backendDoc），存着的未知键原样保留。
+// 写路径与供应商是同一条服务端直写通道（orgwrite.WithTx：先锁账号序列、
+// 取号与落库同一个事务、提交之后广播），载荷按 JSON 键合并（engineProfileDoc），存着的未知键原样保留。
 
 // EngineProfileView 是控制台看到的一份引擎配置。
 type EngineProfileView struct {
@@ -119,7 +119,7 @@ const (
 )
 
 // runtimeDisplayNames 是运行时的产品名，新建时没填名称就用它（桌面端
-// agent_backend_entity.runtimeDisplayNames 同一张表；未知类型退回类型串本身）。
+// engine_profile_entity.runtimeDisplayNames 同一张表；未知类型退回类型串本身）。
 var runtimeDisplayNames = map[string]string{
 	"claudecode":  "Claude Code",
 	"codex":       "Codex",
@@ -154,7 +154,7 @@ func (s *profileSvc) ListEngineProfiles(ctx context.Context, userID int64) ([]En
 				counts[id]++
 			}
 		case profileKind():
-			if doc, ok := parseBackendDoc(row.Payload); ok {
+			if doc, ok := parseEngineProfileDoc(row.Payload); ok {
 				out = append(out, profileView(row.SyncID, doc))
 			}
 		}
@@ -175,7 +175,7 @@ func (s *profileSvc) GetEngineProfile(ctx context.Context, userID int64, syncID 
 }
 
 func (s *profileSvc) CreateEngineProfile(ctx context.Context, in EngineProfileWriteInput) (*EngineProfileView, error) {
-	if err := checkBackendConfig(ctx, in.Config); err != nil {
+	if err := checkEngineProfileConfig(ctx, in.Config); err != nil {
 		return nil, err
 	}
 	doc := newProfileDoc()
@@ -220,13 +220,13 @@ func (s *profileSvc) CreateEngineProfile(ctx context.Context, in EngineProfileWr
 
 // UpdateEngineProfile 只改请求涉及的键；类型与账号默认标记不经这里改。
 func (s *profileSvc) UpdateEngineProfile(ctx context.Context, in EngineProfileWriteInput) (*EngineProfileView, error) {
-	if err := checkBackendConfig(ctx, in.Config); err != nil {
+	if err := checkEngineProfileConfig(ctx, in.Config); err != nil {
 		return nil, err
 	}
 	var view EngineProfileView
 	if _, err := writeLockedRow(ctx, in.UserID, in.SyncID, profileKind(), code.EngineProfileNotFound,
 		func(ctx context.Context, row *sync_entity.SyncObject) error {
-			doc, ok := parseBackendDoc(row.Payload)
+			doc, ok := parseEngineProfileDoc(row.Payload)
 			if !ok {
 				return i18n.NewError(ctx, code.InvalidParameter)
 			}
@@ -251,7 +251,7 @@ func (s *profileSvc) DeleteEngineProfile(ctx context.Context, userID int64, sync
 	var refs *EngineProfileReferences
 	if _, err := writeLockedRow(ctx, userID, syncID, profileKind(), code.EngineProfileNotFound,
 		func(ctx context.Context, row *sync_entity.SyncObject) error {
-			if doc, ok := parseBackendDoc(row.Payload); ok && doc.accountDefault() {
+			if doc, ok := parseEngineProfileDoc(row.Payload); ok && doc.accountDefault() {
 				return i18n.NewError(ctx, code.EngineProfileAccountDefaultUndeletable)
 			}
 			// 引用与配置同生共死：只删了配置、引用还指着它，成员就会停在一份选不中的配置上。
@@ -294,7 +294,7 @@ func (s *profileSvc) SetAccountDefaultEngineProfile(ctx context.Context, userID 
 		if target == nil || target.IsDeleted() || target.Kind != profileKind() {
 			return profileNotFound(ctx)
 		}
-		doc, ok := parseBackendDoc(target.Payload)
+		doc, ok := parseEngineProfileDoc(target.Payload)
 		if !ok {
 			return i18n.NewError(ctx, code.InvalidParameter)
 		}
@@ -306,7 +306,7 @@ func (s *profileSvc) SetAccountDefaultEngineProfile(ctx context.Context, userID 
 			if row.SyncID == target.SyncID || row.IsDeleted() {
 				continue
 			}
-			other, ok := parseBackendDoc(row.Payload)
+			other, ok := parseEngineProfileDoc(row.Payload)
 			if !ok || !other.accountDefault() {
 				continue
 			}
@@ -342,7 +342,7 @@ func (s *profileSvc) SetAccountDefaultEngineProfile(ctx context.Context, userID 
 
 // findLiveProfile 读一份存活的引擎配置；查不到、已删、不是引擎配置或载荷不是对象都报
 // EngineProfileNotFound。
-func findLiveProfile(ctx context.Context, userID int64, syncID string) (*sync_entity.SyncObject, backendDoc, error) {
+func findLiveProfile(ctx context.Context, userID int64, syncID string) (*sync_entity.SyncObject, engineProfileDoc, error) {
 	row, err := sync_repo.SyncObject().Find(ctx, userID, syncID)
 	if err != nil {
 		return nil, nil, err
@@ -350,7 +350,7 @@ func findLiveProfile(ctx context.Context, userID int64, syncID string) (*sync_en
 	if row == nil || row.IsDeleted() || row.Kind != profileKind() {
 		return nil, nil, profileNotFound(ctx)
 	}
-	doc, ok := parseBackendDoc(row.Payload)
+	doc, ok := parseEngineProfileDoc(row.Payload)
 	if !ok {
 		return nil, nil, profileNotFound(ctx)
 	}
@@ -394,7 +394,7 @@ func followUpward(ctx context.Context, userID int64, syncID string) (*EngineProf
 		return nil, err
 	}
 	for _, row := range rows {
-		doc, ok := parseBackendDoc(row.Payload)
+		doc, ok := parseEngineProfileDoc(row.Payload)
 		if !ok {
 			continue
 		}
@@ -455,17 +455,17 @@ func payloadName(payload string) string {
 
 // newProfileDoc 是新建引擎配置的起点：契约 EngineProfilePayload 零值编码出的键集（config 为
 // {}、account_default 缺席），与桌面端写出的一致。
-func newProfileDoc() backendDoc {
+func newProfileDoc() engineProfileDoc {
 	raw, err := json.Marshal(syncwire.EngineProfilePayload{})
 	if err != nil {
 		panic(err) // 零值结构体的编码不会失败
 	}
-	doc, _ := parseBackendDoc(string(raw))
+	doc, _ := parseEngineProfileDoc(string(raw))
 	return doc
 }
 
 // applyProfile 按请求涉及的键改（类型除外）；字符串去掉首尾空白，与桌面端 applyEngineSettings 同。
-func applyProfile(doc backendDoc, in EngineProfileWriteInput) {
+func applyProfile(doc engineProfileDoc, in EngineProfileWriteInput) {
 	doc.setString("name", trimmed(in.Name))
 	doc.setString("provider_key", trimmed(in.ProviderKey))
 	doc.setString("model_key", trimmed(in.ModelKey))
@@ -476,9 +476,9 @@ func applyProfile(doc backendDoc, in EngineProfileWriteInput) {
 	}
 }
 
-// validateProfile 是引擎配置的保存校验：有类型、不是 builtin（浏览器没有执行落点，与后端
-// 同一条）、有名称，config 过桌面端同一套规范化（OpenClaw 网关地址等）。
-func validateProfile(ctx context.Context, doc backendDoc) error {
+// validateProfile 是引擎配置的保存校验：有类型、不是 builtin（浏览器没有执行落点）、
+// 有名称，config 过桌面端同一套规范化（OpenClaw 网关地址等）。
+func validateProfile(ctx context.Context, doc engineProfileDoc) error {
 	typ := doc.str("type")
 	if typ == "builtin" {
 		return i18n.NewError(ctx, code.EngineBuiltinForbidden)
@@ -489,7 +489,7 @@ func validateProfile(ctx context.Context, doc backendDoc) error {
 	return doc.normalizeConfig(ctx)
 }
 
-func profileView(syncID string, doc backendDoc) EngineProfileView {
+func profileView(syncID string, doc engineProfileDoc) EngineProfileView {
 	return EngineProfileView{
 		SyncID: syncID, Name: doc.str("name"), Type: doc.str("type"),
 		ProviderKey: doc.str("provider_key"), ModelKey: doc.str("model_key"),
@@ -499,7 +499,7 @@ func profileView(syncID string, doc backendDoc) EngineProfileView {
 }
 
 // accountDefault 读账号默认标记；缺席或不是布尔都读作 false。
-func (d backendDoc) accountDefault() bool {
+func (d engineProfileDoc) accountDefault() bool {
 	var v bool
 	_ = json.Unmarshal(d[keyAccountDefault], &v)
 	return v

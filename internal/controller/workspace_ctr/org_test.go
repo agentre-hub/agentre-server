@@ -139,19 +139,18 @@ func TestOrgWrite_RejectsUnauthenticatedAndCSRFLess(t *testing.T) {
 	assert.Empty(t, stub.orgInputs, "一次都不该走到 service")
 }
 
-// 后端在 web 上只读：这条通道里**没有**建后端或改后端的端点，路由上根本不存在。
-// 与 service 那一侧的 kind 白名单是两道独立的守卫——只有 service 那道时，
-// 新加一条路由就能悄悄把它绕过去。
-func TestOrgWrite_HasNoBackendEndpoint(t *testing.T) {
+// 引擎配置走 /v1/engine/profiles：这条组织面通道里**没有**建或改引擎配置的端点，
+// 路由上根本不存在。与 service 那一侧的 kind 白名单是两道独立的守卫——只有 service
+// 那道时，新加一条路由就能悄悄把它绕过去。
+func TestOrgWrite_HasNoEngineProfileEndpoint(t *testing.T) {
 	stub := &stubWorkspaceSvc{}
 	server := newWorkspaceTestServer(t, stub)
 	cookie, csrf := newSessionCookieWithCSRF(t, 7)
 
 	for _, path := range []string{
-		"/v1/workspace/org/backends",
-		"/v1/workspace/org/backends/update",
-		"/v1/workspace/org/backends/delete",
-		"/v1/workspace/org/agent-backends",
+		"/v1/workspace/org/engine-profiles",
+		"/v1/workspace/org/engine-profiles/update",
+		"/v1/workspace/org/engine-profiles/delete",
 	} {
 		t.Run(path, func(t *testing.T) {
 			resp := postJSON(t, server.URL+path, cookie.Value, csrf, `{"name":"claude","cli_path":"/x"}`)

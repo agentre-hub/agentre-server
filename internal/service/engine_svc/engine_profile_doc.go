@@ -10,26 +10,26 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 )
 
-// backendDoc 是引擎配置载荷（syncwire.EngineProfilePayload）的顶层 JSON 键表。
+// engineProfileDoc 是引擎配置载荷（syncwire.EngineProfilePayload）的顶层 JSON 键表。
 //
 // 控制台写引擎配置时不把载荷解进契约结构体再整体编码：那样结构体没声明的键（桌面端比本仓
 // pin 先加的键）每编辑一次就被抹掉一次（规格 backend-config-sync 问题 6）。这里只按键改
 // 请求涉及的那几个，其余原文保留。
-type backendDoc map[string]json.RawMessage
+type engineProfileDoc map[string]json.RawMessage
 
-// parseBackendDoc 解出存着的载荷；不是 JSON 对象时 ok=false。
-func parseBackendDoc(payload string) (backendDoc, bool) {
-	var doc backendDoc
+// parseEngineProfileDoc 解出存着的载荷；不是 JSON 对象时 ok=false。
+func parseEngineProfileDoc(payload string) (engineProfileDoc, bool) {
+	var doc engineProfileDoc
 	if err := json.Unmarshal([]byte(payload), &doc); err != nil {
 		return nil, false
 	}
 	if doc == nil {
-		doc = backendDoc{}
+		doc = engineProfileDoc{}
 	}
 	return doc, true
 }
 
-func (d backendDoc) setString(key string, v *string) {
+func (d engineProfileDoc) setString(key string, v *string) {
 	if v == nil {
 		return
 	}
@@ -41,22 +41,22 @@ func (d backendDoc) setString(key string, v *string) {
 }
 
 // str 读一个字符串键；缺席或不是字符串都读作空串。
-func (d backendDoc) str(key string) string {
+func (d engineProfileDoc) str(key string) string {
 	var v string
 	_ = json.Unmarshal(d[key], &v)
 	return v
 }
 
-// config 读出存着的 config 对象原文。旧平铺格式的行没有这个键，读作 {}；
-// 不是对象的取值同样读作 {}，不让一行坏数据挡住整张列表。
-func (d backendDoc) config() json.RawMessage {
+// config 读出存着的 config 对象原文。没有这个键、或取值不是对象，都读作 {}，
+// 不让一行坏数据挡住整张列表。
+func (d engineProfileDoc) config() json.RawMessage {
 	if raw := d["config"]; isJSONObject(raw) {
 		return raw
 	}
 	return json.RawMessage(`{}`)
 }
 
-func (d backendDoc) encode() (string, error) {
+func (d engineProfileDoc) encode() (string, error) {
 	raw, err := json.Marshal(d)
 	if err != nil {
 		return "", err
@@ -64,11 +64,11 @@ func (d backendDoc) encode() (string, error) {
 	return string(raw), nil
 }
 
-// normalizeConfig 按桌面端的规则校验并规范化存着的 config（NormalizeBackendConfig）。
-// 规范化没有改动时不碰 config 键，旧平铺格式的行因此不会凭空多出一个 config。
-func (d backendDoc) normalizeConfig(ctx context.Context) error {
+// normalizeConfig 按桌面端的规则校验并规范化存着的 config（NormalizeEngineProfileConfig）。
+// 规范化没有改动时不碰 config 键：没有 config 的行不会凭空多出一个。
+func (d engineProfileDoc) normalizeConfig(ctx context.Context) error {
 	current := d.config()
-	out, err := NormalizeBackendConfig(ctx, BackendFields{
+	out, err := NormalizeEngineProfileConfig(ctx, EngineProfileFields{
 		Type: d.str("type"), ProviderKey: d.str("provider_key"), ModelKey: d.str("model_key"),
 		EnvJSON: d.str("env_json"), ReasoningEffort: d.str("reasoning_effort"), Config: current,
 	})
@@ -81,9 +81,9 @@ func (d backendDoc) normalizeConfig(ctx context.Context) error {
 	return nil
 }
 
-// checkBackendConfig 拒绝不是 JSON 对象的 config（含 null）。缺席（空）表示不改，放行。
+// checkEngineProfileConfig 拒绝不是 JSON 对象的 config（含 null）。缺席（空）表示不改，放行。
 // 它在任何读写之前判，拒绝时不开事务、不落库。
-func checkBackendConfig(ctx context.Context, config json.RawMessage) error {
+func checkEngineProfileConfig(ctx context.Context, config json.RawMessage) error {
 	if len(config) == 0 || isJSONObject(config) {
 		return nil
 	}

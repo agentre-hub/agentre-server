@@ -37,7 +37,7 @@ type DeviceCLIPathWriteInput struct {
 	CLIPath     string
 }
 
-// cliRuntimes 是自带 CLI、因此有路径可配的运行时（桌面端 agent_backend_entity 各 kind 的
+// cliRuntimes 是自带 CLI、因此有路径可配的运行时（桌面端 engine_profile_entity 各 kind 的
 // AllowsCLIPath）。OpenClaw / Hermes / ACP / builtin 没有本机 CLI。
 var cliRuntimes = map[string]bool{"claudecode": true, "codex": true, "piagent": true, "antigravity": true}
 
@@ -90,10 +90,10 @@ func (s *profileSvc) SetDeviceCLIPath(ctx context.Context, in DeviceCLIPathWrite
 					ScopeSyncID: runtime, AgentredFingerprint: fingerprint, Createtime: now, Payload: `{}`,
 				}
 			}
-			doc, ok := parseBackendDoc(row.Payload)
+			doc, ok := parseEngineProfileDoc(row.Payload)
 			if !ok {
 				// 存着的正文不是 JSON 对象：没有可保留的键，按新正文写。
-				doc = backendDoc{}
+				doc = engineProfileDoc{}
 			}
 			doc.setString("cli_path", &path)
 			if row.Payload, err = doc.encode(); err != nil {

@@ -288,7 +288,7 @@ describe("browser engine settings ports · engine profiles", () => {
       modelRoutes: {},
       defaultPermissionMode: "",
     });
-    // 引擎配置没有设备：视图里不出现任何设备字段，也不去读设备表或旧后端端点。
+    // 引擎配置没有设备：视图里不出现任何设备字段，也不去读设备表或按设备的旧端点。
     expect(Object.keys(first)).not.toContain("deviceId");
     expect(calls.map((c) => c.path)).toEqual(
       expect.not.arrayContaining([

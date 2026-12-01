@@ -106,8 +106,8 @@ func (s *ctlSvc) write(
 	log := logger.Ctx(ctx).With(zap.Int64("userId", caller.UserID), zap.Int64("deviceId", caller.DeviceID),
 		zap.String("op", opName(op)), zap.String("kind", kindNames[kind]), zap.Int64("id", req.GetId()),
 		zap.Strings("fields", fields))
-	// 一次写入可能落好几行（删 Agent 连带摘负责人与上移下级、执行目标链、项目成员与路径、
-	// 模型连默认模型……）：全部在一个事务里，任一步失败整体回滚，提交后只广播一次。
+	// 一次写入可能落好几行（删 Agent 连带摘负责人与上移下级、删引擎配置连带让引用跟随上一级、
+	// 项目成员与路径、模型连默认模型……）：全部在一个事务里，任一步失败整体回滚，提交后只广播一次。
 	var id int64
 	err = s.writeBatch(ctx, st.userID, func(ctx context.Context) error {
 		written, execErr := w.execute(ctx)
@@ -171,14 +171,14 @@ type kindWrite struct {
 	fields map[string]bool
 }
 
-// checkEngineConfig 把预览里合并好的引擎配置文档交给 engine_svc.NormalizeBackendConfig。
+// checkEngineConfig 把预览里合并好的引擎配置文档交给 engine_svc.NormalizeEngineProfileConfig。
 // 文档按 id 引用提供方/模型，这里换回载荷里的同步标识再判。
 func (w *kindWrite) checkEngineConfig(ctx context.Context) error {
 	b := w.next.GetEngine()
 	if b == nil {
 		return nil
 	}
-	fields := engine_svc.BackendFields{
+	fields := engine_svc.EngineProfileFields{
 		Type: b.GetType(), ReasoningEffort: b.GetReasoningEffort(), Config: json.RawMessage(b.GetConfigJson()),
 	}
 	var err error
@@ -199,7 +199,7 @@ func (w *kindWrite) checkEngineConfig(ctx context.Context) error {
 		}
 		fields.EnvJSON = string(raw)
 	}
-	_, err = engine_svc.NormalizeBackendConfig(ctx, fields)
+	_, err = engine_svc.NormalizeEngineProfileConfig(ctx, fields)
 	return explainGatewayURLErr(err)
 }
 

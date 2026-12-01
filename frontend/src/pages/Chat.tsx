@@ -565,7 +565,7 @@ export default function Chat() {
       const modelNote = modelPinned
         ? undefined
         : t("session.composerControls.modelNotPinnedOnStart");
-      // 力度没钉住是同一件事的另一半：第一轮按所选档位跑了，后续轮次回到后端配置。
+      // 力度没钉住是同一件事的另一半：第一轮按所选档位跑了，后续轮次回到引擎配置。
       const effortNote = reasoningEffortPinned
         ? undefined
         : t("session.composerControls.effortNotPinnedOnStart");

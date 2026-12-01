@@ -344,7 +344,7 @@ function configBody(input: Record<string, unknown>): Record<string, unknown> {
     openclawAgentId: stringValue(input.openClawAgentId),
     openclawDefaultModel: stringValue(input.openClawDefaultModel),
     // 会话映射是桌面端 entity 的硬校验：不是 per-agentre-session 就整条判非法。
-    // 漏发它等于在账号里存下一条同步下去必被拒的后端。
+    // 漏发它等于在账号里存下一条同步下去必被拒的引擎配置。
     openclawSessionMode: stringValue(input.openClawSessionMode),
   };
   return Object.fromEntries(
@@ -353,14 +353,9 @@ function configBody(input: Record<string, unknown>): Record<string, unknown> {
 }
 
 /**
- * 新建：整份草稿已填好的字段照实发（规格「create 发全部已填字段」）；config
- * 只在这个类型确有独占设置时才带——扫描创建那条路只给 type/name/deviceId，
- * config 全空，服务端新建行本来就以 {} 起手（newBackendDoc），带一个全空对象
- * 上去不改变落库结果，纯属噪音。
-
-/**
  * 新建：整份草稿已填好的字段照实发；config 只在这个类型确有独占设置时才带——全空即缺席，
- * 服务端新建行本来就以 {} 起手。引擎配置没有设备与 CLI 路径（规格 2026-11-25 决策 2）。
+ * 服务端新建行本来就以 {} 起手（engine_svc.newProfileDoc）。引擎配置没有设备与 CLI 路径
+ * （规格 2026-11-25 决策 2）。
  */
 function createProfileBody(
   input: Record<string, unknown>,

@@ -1116,7 +1116,7 @@ describe("dispatchNewConversation：草稿页定下的档位与模型", () => {
   /**
    * 思考力度与模型目标同形（规格 2026-09-01「agentre-server 宿主」）：随第一句
    * 过线让这一轮就按它跑，ack 之后再补钉一次 —— 只过线不钉住的话，用户选的档位
-   * 第一轮生效、随后打开详情页却读回「跟随后端配置」。
+   * 第一轮生效、随后打开详情页却读回「跟随引擎配置」。
    */
   it("选了思考力度：随第一句过线，ack 之后补钉一次", async () => {
     const client = fakeClient();
@@ -1144,8 +1144,8 @@ describe("dispatchNewConversation：草稿页定下的档位与模型", () => {
     expect(out.reasoningEffortPinned).toBe(true);
   });
 
-  // 空 = 跟随后端配置，而「跟随」本来就是不主张：带一个空值过线会被执行端当成
-  // 「这条会话显式选了默认档」，把后端配置整个丢掉（硬不变量 6）。
+  // 空 = 跟随引擎配置，而「跟随」本来就是不主张：带一个空值过线会被执行端当成
+  // 「这条会话显式选了默认档」，把引擎配置整个丢掉（硬不变量 6）。
   it("没选思考力度时不带它过线，也不去钉", async () => {
     const client = fakeClient();
     MockRelayClient.mockImplementation(function () {
@@ -1192,7 +1192,7 @@ describe("dispatchNewConversation：草稿页定下的档位与模型", () => {
     });
 
     // 派发成功照旧（这条对话真的开起来了），但**如实回报**没钉住：详情页据此
-    // 说明「第一轮按它跑了，后续轮次回到跟随后端配置」。
+    // 说明「第一轮按它跑了，后续轮次回到跟随引擎配置」。
     expect(out.conversationId).toMatch(CONVERSATION_ID);
     expect(out.reasoningEffortPinned).toBe(false);
   });

@@ -23,8 +23,8 @@ import (
 
 // registerActiveDevice 让 (userID, fingerprint) 在 device_repo 里解出一台账号内的活跃设备，
 // allowSeqLock 放行写入事务开头的那次账号序列加锁（orgwrite.WithTx）。
-// 它只是加锁次序，不是被测行为；断言那一步真的排在行锁之前的是
-// TestUpdateBackend_ThenLocksTheAccountSeqBeforeTheObjectRow 与 committedWriteTrace。
+// 它只是加锁次序，不是被测行为；断言那一步真的排在行锁之前的是下面那几条 trace 断言
+// （committedWriteTrace）。
 func allowSeqLock(states *mock_sync_repo.MockSyncStateRepo) {
 	states.EXPECT().LockAccountSeq(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 }

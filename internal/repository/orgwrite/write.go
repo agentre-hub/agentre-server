@@ -72,8 +72,8 @@ func WriteRow(ctx context.Context, userID int64, row *sync_entity.SyncObject) er
 // 必须走 map[string]any 往返，不能解进一个 Go 结构体：sync_objects 是整行
 // last-write-wins（前置规格决策 4 把字段级合并列为非目标），任何结构体都只声明得出
 // 这一侧当下认识的键，解进去再 marshal 回来就把别的键——桌面端新版本刚加的、
-// 本轮没人读的——静默抹掉了。这不是假想的失误：已删的执行目标重排写路径就是照着读路径
-// 的结构体写写路径，差点把 skills_json 抹掉。
+// 本轮没人读的——静默抹掉了。这不是假想的失误：此前照着读路径的结构体写写路径，
+// 差点把 skills_json 抹掉。
 //
 // 例外只有成员的执行设置 engine：它是一个嵌套对象，浏览器每次只改其中一块（引擎卡、在哪跑、
 // 技能授权），所以按子键合进原对象，没提到的子键同样留下。

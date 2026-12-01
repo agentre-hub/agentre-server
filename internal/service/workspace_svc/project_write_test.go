@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -515,11 +516,11 @@ func TestCreateOrgObject_GivenProjectAndBroadcastFails_ThenWriteStillSucceeds(t 
 	require.Len(t, stub.recordedCalls(), 1)
 }
 
-// 项目一族现在在写通道里，别的类型不因此跟着进来：backend 仍然只读。
-func TestOrgWrite_GivenBackendKind_ThenStillNotWritable(t *testing.T) {
+// 项目一族现在在写通道里，别的类型不因此跟着进来：引擎配置仍然走自己的端点。
+func TestOrgWrite_GivenEngineProfileKind_ThenStillNotWritable(t *testing.T) {
 	ctx, _, _, _, svc := setupWorkspaceTest(t)
 	_, err := svc.CreateOrgObject(ctx, OrgWriteInput{
-		UserID: 7, Kind: "agent_backend", Fields: map[string]any{"name": "x"}})
+		UserID: 7, Kind: syncwire.KindEngineProfile, Fields: map[string]any{"name": "x"}})
 	assertWriteCode(t, err, code.OrgKindNotWritable)
 }
 

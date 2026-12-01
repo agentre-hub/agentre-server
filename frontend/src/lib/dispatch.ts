@@ -196,9 +196,9 @@ export interface DispatchedSession {
    */
   modelPinned: boolean;
   /**
-   * 这条对话钉住思考力度了没有。语义与上面那一格逐字同构：没选（跟随后端配置）时
+   * 这条对话钉住思考力度了没有。语义与上面那一格逐字同构：没选（跟随引擎配置）时
    * 恒为真；假只有一种含义 —— 用户选了一档、第一轮也确实按它跑了，但那台机器没能
-   * 把它记下来，于是后续轮次回到后端配置。不说出来的话，详情页会对着一条其实没钉
+   * 把它记下来，于是后续轮次回到引擎配置。不说出来的话，详情页会对着一条其实没钉
    * 住的对话显示「默认」，而用户明明选过。
    */
   reasoningEffortPinned: boolean;
@@ -246,8 +246,8 @@ export interface DispatchInput {
    */
   cliModel?: { mode: string; value: string };
   /**
-   * 这条对话选定的思考力度（六档，空 = 跟随后端配置）。空时既不带过线也不去钉:
-   * 带一个空值等于浏览器在主张「这条会话显式选了默认档」，执行端据此会把后端配置
+   * 这条对话选定的思考力度（六档，空 = 跟随引擎配置）。空时既不带过线也不去钉:
+   * 带一个空值等于浏览器在主张「这条会话显式选了默认档」，执行端据此会把引擎配置
    * 整个丢掉（规格 2026-09-01 硬不变量 6）。
    */
   reasoningEffort?: string;
@@ -261,8 +261,8 @@ export interface DispatchInput {
 }
 
 /**
- * 送过线的 runtime.run 参数：领域 RunParams 里的那些格，换掉已从协议上删掉的 backend，
- * 改带引擎配置的身份（RuntimeRunRequest.engine_profile，只有 type 与 sync_id）。
+ * 送过线的 runtime.run 参数：领域 RunParams 里的那些格，外加引擎配置的身份
+ * （RuntimeRunRequest.engine_profile，只有 type 与 sync_id）。
  */
 type DispatchRunParams = Partial<RunParams> &
   Pick<RunParams, "agentId" | "conversationId"> & {
@@ -571,7 +571,7 @@ async function pinCLIModelChoice(
  *
  * 与 pinModelTarget 同一条理由:`runtime.run` 上的力度只管**这一轮**（daemon 按轮
  * 取 run 参数），会话行那一格只有 `runtime.setSessionReasoningEffort` 一条写路。
- * 只过线不钉住，用户选的档位第一轮生效、随后打开详情页却读回「跟随后端配置」——
+ * 只过线不钉住，用户选的档位第一轮生效、随后打开详情页却读回「跟随引擎配置」——
  * 一句用户无法证伪的假话。
  *
  * 派发时选中的那一台既是发起端也是承载者，所以只写它一台，不做详情页那套「两台都
@@ -589,7 +589,7 @@ async function pinReasoningEffort(
     });
     return true;
   } catch {
-    // 钉不住:第一轮仍按所选档位跑了，后续轮次回到后端配置 —— 交回去让界面说。
+    // 钉不住:第一轮仍按所选档位跑了，后续轮次回到引擎配置 —— 交回去让界面说。
     return false;
   }
 }

@@ -56,8 +56,8 @@ type SyncSvc interface {
 	GetAvatar(ctx context.Context, userID int64, contentHash string) (*AvatarOutput, error)
 	// PurgeDeviceLocalPaths 删掉某台设备名下全部上报的本机路径记录（R18）。
 	PurgeDeviceLocalPaths(ctx context.Context, deviceID int64) error
-	// PurgeDeviceSyncObjects 把只属于某台机器的账号级同步对象落墓碑（R14/R18），
-	// 并按 R6 的级联把引用其中 backend 的执行目标列表项一并落墓碑。
+	// PurgeDeviceSyncObjects 把只属于某台机器的账号级同步对象（项目路径与 CLI 覆盖）
+	// 落墓碑（R14/R18）；有项目路径被落墓碑时，再清掉账号里指向这台设备的项目默认设备。
 	PurgeDeviceSyncObjects(ctx context.Context, userID int64, fingerprint string) error
 	// ReclaimExpired 回收超期墓碑与无人引用的头像正文（决策 9、R16a），
 	// 由定时任务周期性调用。
