@@ -2057,7 +2057,7 @@ export default function SessionDetailView({
     const origin = originRef.current;
     // 承载者：就是此刻这条连接。带上 origin 让它解出是哪条会话。
     const writes: Promise<unknown>[] = [writeCarrier(c, origin ?? null)];
-    // 发起端是另一台时再拨一条过去。够不着（离线 / 太老）就落在下面的「只成一台」。
+    // 发起端是另一台时再拨一条过去。够不着（离线等）就落在下面的「只成一台」。
     if (writeOrigin && origin && origin !== device?.fingerprint) {
       writes.push(writeOrigin(origin));
     }

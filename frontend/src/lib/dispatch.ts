@@ -79,7 +79,7 @@ export interface DispatchTargetResponse {
 
 /**
  * 派发计划就是服务端的应答本身：草稿页把它交给共享包的设备芯片（经
- * `toNewSessionPlanView`），派发时取 `chosen`。不再另造一层「执行目标档」形状。
+ * `toNewSessionPlanView`），派发时取 `chosen`。
  */
 export type DispatchPlan = DispatchTargetResponse;
 

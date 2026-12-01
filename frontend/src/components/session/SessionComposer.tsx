@@ -116,7 +116,7 @@ export default function SessionComposer({
   cwd?: string;
   agents: ComposerAgent[];
   disabled: boolean;
-  /** 发不出去时的如实说明（离线 / 设备已移除 / 机器没升级）。 */
+  /** 发不出去时的如实说明（离线 / 设备已移除 / 两端版本不一致）。 */
   disabledReason?: string | null;
   /**
    * 发送 RPC 在途。包据此把提交键转成 spinner。
@@ -155,7 +155,7 @@ export default function SessionComposer({
   /**
    * 执行端报出来的档位元数据。
    *   - `undefined` = 还没问到（连着但应答没回来），控件不摆；
-   *   - `null` = **问不出**（对端太老 / 机器答不上来），写一句说明为什么这里空着；
+   *   - `null` = **问不出**（机器答不上来），写一句说明为什么这里空着；
    *   - `allowedModes` 为空 = 这个后端没有权限门，控件同样不摆，且**不说话**。
    *
    * 三态在解码那一侧仍必须分开（拿空清单冒充「问不出」是句用户无法证伪的假话），

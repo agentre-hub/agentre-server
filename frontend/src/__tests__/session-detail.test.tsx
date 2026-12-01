@@ -2279,7 +2279,8 @@ describe("会话详情页:正在跑一轮时发消息走 steer(插话)", () => {
   // 而不是 runtime.run（run 会被 acquireTurnGate 直接拒掉）。
   it("Given 会话在跑 When 发消息 Then 走 runtime.steer 并带回 origin", async () => {
     mountWith({ ...runningSummary, peerFingerprint: "fp-desktop" }, (m) => {
-      if (m === rpcMethods.runtimeSteer) return {};
+      if (m === rpcMethods.runtimeSteer)
+        return { queuedId: "q-remote-1", cancellable: true };
       throw new Error("unexpected: " + m);
     });
 
@@ -2309,7 +2310,8 @@ describe("会话详情页:正在跑一轮时发消息走 steer(插话)", () => {
   // 桌面端目标不传也没事。这里仍然无条件带上——同一条发送路径不该按目标类型分叉。
   it("Given 会话在跑 When 插话 Then 带上 queuedId 供 agentred 归属来源", async () => {
     mountWith({ ...runningSummary, peerFingerprint: "fp-desktop" }, (m) => {
-      if (m === rpcMethods.runtimeSteer) return {};
+      if (m === rpcMethods.runtimeSteer)
+        return { queuedId: "q-remote-1", cancellable: true };
       throw new Error("unexpected: " + m);
     });
 
@@ -2360,7 +2362,8 @@ describe("会话详情页:正在跑一轮时发消息走 steer(插话)", () => {
   it("Given 自己刚开了一轮 When 再发一条 Then 走 steer(不看陈旧的 lifecycle 快照)", async () => {
     mountWith(summary, (m) => {
       if (m === rpcMethods.runtimeRun) return {};
-      if (m === rpcMethods.runtimeSteer) return {};
+      if (m === rpcMethods.runtimeSteer)
+        return { queuedId: "q-remote-1", cancellable: true };
       throw new Error("unexpected: " + m);
     });
 
@@ -2381,7 +2384,8 @@ describe("会话详情页:正在跑一轮时发消息走 steer(插话)", () => {
   it("Given 判定为空闲但轮次刚起 When run 被拒 Then 回落 steer 并排队成功", async () => {
     mountWith(summary, (m) => {
       if (m === rpcMethods.runtimeRun) throw busyError();
-      if (m === rpcMethods.runtimeSteer) return {};
+      if (m === rpcMethods.runtimeSteer)
+        return { queuedId: "q-remote-1", cancellable: true };
       throw new Error("unexpected: " + m);
     });
 
@@ -2691,13 +2695,11 @@ describe("会话详情页:插话之后的排队队列", () => {
     expect(composerText()).toBe("");
   });
 
-  // Given 对端还没升级（应答里没有句柄）/ When 排队 / Then chip 照画但撤不掉。
-  //
-  // 用户写的字在任何链路组合下都看得见；拿本地号去撤是撤不到任何东西的，所以那颗
-  // 键不摆（spec 决策 3）。
-  it("Given 老对端不回句柄 When 排队 Then chip 照画但没有撤回键", async () => {
+  // Given 执行端说这条撤不掉（runner 不支持撤回）/ When 排队 / Then chip 照画，不摆撤回键。
+  it("Given 应答说撤不掉 When 排队 Then chip 照画但没有撤回键", async () => {
     mountWith((m) => {
-      if (m === rpcMethods.runtimeSteer) return {};
+      if (m === rpcMethods.runtimeSteer)
+        return { queuedId: "q-remote-1", cancellable: false };
       throw new Error("unexpected: " + m);
     });
 

@@ -128,8 +128,7 @@ func (c *machineConn) AgentredSelfUpdate(
 
 // ── transcriptimport.*（导入本地会话，规格 2026-08-26）─────────────────────
 //
-// 不认识这一族的 agentred 回 -32601，业务层据此说「这台机器的协议错误」，而不是
-// 把它折成「这台机器上没有会话」。错误由业务层直接上交，这里只管把 typed 请求
+// 对端回的错误不折成「这台机器上没有会话」。错误由业务层直接上交，这里只管把 typed 请求
 // 送出去、把 typed 应答解回来。
 
 func (c *machineConn) TranscriptImportScan(ctx context.Context, request *agentrewire.TranscriptImportScanRequest) (*agentrewire.TranscriptImportScanResponse, error) {

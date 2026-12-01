@@ -155,18 +155,17 @@ describe("describeFailure · 两端版本不一致", () => {
     );
   });
 
-  it("那台机器不认这个方法（MethodNotFound）：两端不是同一版本，不说它旧", () => {
+  // 版本不同在握手时就拒绝了：握手过后回「方法不存在」不是版本问题。
+  it("那台机器不认这个方法（MethodNotFound）：按它拒绝了请求说，不当成版本不一致", () => {
     const f = describeFailure(
       new DispatchRunError(
         new RelayError(ErrCodeMethodNotFound, "method not found"),
       ),
       zhCtx,
     );
-    expect(f.category).toBe("versionMismatch");
-    expect(f.exit).toBe("devices");
-    expect(f.message).toBe(
-      "看板没取回来，这个页面与 build-box-01 上的 agentred 版本不一致。两端需要使用同一版本。",
-    );
+    expect(f.category).toBe("peerRefused");
+    expect(f.exit).toBe("none");
+    expect(f.message).toBe("看板没取回来，build-box-01 拒绝了这次请求。");
   });
 });
 

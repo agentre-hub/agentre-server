@@ -1830,7 +1830,7 @@ describe("手机首页：范围弹层", () => {
     ).toContain("1");
   });
 
-  it("名单里的 Agent 没带执行目标也不崩：弹层照常列出，没有机器副标题", async () => {
+  it("名单里的 Agent 没带引擎配置也不崩：弹层照常列出，没有机器副标题", async () => {
     stubApi(rows, [agentred], {
       agents: [{ sync_id: "ag-9", name: "裸 Agent", runnable: true }],
     });

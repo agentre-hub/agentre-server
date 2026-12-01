@@ -826,7 +826,6 @@ func record(t *testing.T, ex exchange) []byte {
 	// 本机路径上报会问「有没有默认设备要清」，与 bootstrap 接的是同一份实现。
 	sync_svc.SetProjectDefaultDeviceClearer(goldenDefaultClearer{})
 	t.Cleanup(func() { sync_svc.SetProjectDefaultDeviceClearer(nil) })
-	// 没有 EXPECT 的调用会被 gomock 判失败：这些样本都不该碰到浏览器的执行目标排列。
 
 	// Push 外层有一个事务。gin 造出来的请求 ctx 里没有数据库实例，db.Ctx 会回落到默认
 	// 库，所以这里把 sqlmock 装成默认库——真正的 SQL 全被 repo mock 挡掉了，落到

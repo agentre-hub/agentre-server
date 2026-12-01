@@ -208,9 +208,7 @@ func (f *fakeDaemonNet) ForwardClient(ctx context.Context, _ relay_svc.Route, ch
 	default:
 		result, callErr := f.dispatch(ctx, method, request.GetEncodedPayload())
 		if callErr != nil {
-			// 对端自己给出的错误码原样转回(老 daemon 对未知方法回 -32601);
-			// 一律折成 -32000 会让调用方分不出「这一次没删成」与「它这辈子都不认识
-			// 这个方法」。
+			// 对端自己给出的错误码原样转回(未知方法是 -32601),不折成 -32000。
 			var wireErr *rpcerror.Error
 			if errors.As(callErr, &wireErr) {
 				response.Body = &agentrewire.RpcFrame_Error{Error: &agentrewire.RpcError{

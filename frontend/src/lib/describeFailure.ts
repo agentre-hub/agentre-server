@@ -12,7 +12,6 @@ import {
   ErrCodeAccountServerUnreachable,
   ErrCodeEngineProfileUnavailable,
   ErrCodeInternal,
-  ErrCodeMethodNotFound,
   ErrCodePairing,
   ErrCodeProtocolVersion,
   ErrCodeRemoteFSPermDenied,
@@ -239,9 +238,6 @@ function classifyRelay(err: RelayError): Verdict {
     // 不能套用上面那句「这个页面 …… agentred」。
     case ErrCodeSyncVersionMismatch:
       return classifySyncVersions(err);
-    // 那台机器不认这个方法：两端不是同一版本，但它没有报出版本号。
-    case ErrCodeMethodNotFound:
-      return VERSION_MISMATCH;
     // 那台机器上没有这个会话的引擎配置（还没同步到、已删、或会话钉着另一份），再试一次
     // 不会换个答案。
     case ErrCodeEngineProfileUnavailable:

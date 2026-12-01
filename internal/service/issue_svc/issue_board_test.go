@@ -287,7 +287,7 @@ func TestIssueBoard_GivenTimeRanges_ThenEachNarrowsItsOwnAxis(t *testing.T) {
 	})
 }
 
-// 历史卡没记下关闭时刻（closed_at = 0）时，保留窗口退回最后修改时间——照字面比
+// 已完成的卡没记下关闭时刻（closed_at = 0）时，保留窗口退回最后修改时间——照字面比
 // 「0 >= 下界」的话，`sync_id` 早于关闭时刻这个键的每一张已完成的卡都会被静默吞掉。
 func TestIssueBoard_GivenADoneCardWithoutAClosedAt_ThenTheRetentionWindowFallsBackToUpdatedAt(t *testing.T) {
 	const day = int64(24 * 60 * 60 * 1000)
@@ -296,14 +296,14 @@ func TestIssueBoard_GivenADoneCardWithoutAClosedAt_ThenTheRetentionWindowFallsBa
 	freezeBoardNow(t, now)
 	mObj.EXPECT().ListByKinds(ctx, boardUser, boardKinds).Return([]*sync_entity.SyncObject{
 		// 两张都没有 closed_at，只有最后修改时间分得出新旧。
-		withTimes(issueRow(t, "i-legacy-new", "老卡刚动过", "done", ""), now-300*day, now-3*day),
-		withTimes(issueRow(t, "i-legacy-old", "老卡很久没动", "done", ""), now-300*day, now-90*day),
+		withTimes(issueRow(t, "i-noclose-new", "没记关闭时刻、刚动过", "done", ""), now-300*day, now-3*day),
+		withTimes(issueRow(t, "i-noclose-old", "没记关闭时刻、很久没动", "done", ""), now-300*day, now-90*day),
 	}, nil)
 
 	view, err := IssueBoard().Board(ctx, IssueBoardQuery{
 		UserID: boardUser, DoneWithinDays: 30})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"i-legacy-new"}, issueSyncIDs(view),
+	assert.Equal(t, []string{"i-noclose-new"}, issueSyncIDs(view),
 		"没有关闭时刻就按最后修改时间算，而不是当成 0 一律裁掉")
 }
 

@@ -24,8 +24,8 @@ import {
  * 标记，控制台的 meta 就永远是「模型 —、耗时 0.0s」。
  *
  * 零值一律**不出现**，不补进事件里：共享包把 0 读作「有这个数，值是 0」，
- * `durationMs: 0` 会画出一条「0.0s」——那是在替对端撒谎，而老 agentred 真实的
- * 意思是「我还答不出这个数」。判据取真值而不是 `!== undefined`：这条链路上
+ * `durationMs: 0` 会画出一条「0.0s」——那是在替对端撒谎，而对端真实的
+ * 意思是「没有这个数」。判据取真值而不是 `!== undefined`：这条链路上
  * 「零值 = 没有」是既定约定（Protobuf 的缺省字段解出 0，镜像投影按
  * `wireview.putNonzero` 省略零值、`durableToFrame` 又把它补回 0），
  * 两头都到不了 undefined。归约（落到哪条消息、用量怎么合并）归共享包。
@@ -35,7 +35,7 @@ import {
  * 的 error / done / context_window_updated 并不占持久帧的号；认得出「这几帧同出一源」
  * 的只有终态通知自己那一格 seq。带上它，`appendFrames` 那道按 seq 的闸门才管得住
  * 合成帧：同一批整批留下，重放那一批整批丢掉（见 transcriptFrame.appendFrames）。
- * 终态帧报不出 seq（0 / 缺省，老 agentred 或不完整上游）时照旧留空 —— 无从判断归属
+ * 终态帧报不出 seq（0 / 缺省，不完整上游）时照旧留空 —— 无从判断归属
  * 就一律收下，不误吞。
  */
 export function doneEventFrame(
@@ -160,8 +160,8 @@ function isTurnFailure(frame: RunResultDoneFrame): boolean {
 /**
  * 终态通知自己的持久 seq，作为派生帧的**来源 seq**。
  *
- * 0 / 缺省读作「这一份通知说不上自己是谁」（老 agentred 不上报 seq，或不完整上游
- * 拼出来的测试帧）：留空而不是补 0 —— 0 在 `appendFrames` 里也是「无号」，但留空
+ * 0 / 缺省读作「这一份通知说不上自己是谁」（不完整上游拼出来的帧）：
+ * 留空而不是补 0 —— 0 在 `appendFrames` 里也是「无号」，但留空
  * 更明确地表达「无从判断归属」，下游照单收下、不误吞。
  */
 function sourceSeq(frame: RunResultDoneFrame): number | undefined {

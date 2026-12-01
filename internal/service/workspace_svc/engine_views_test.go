@@ -15,9 +15,8 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo/mock_sync_repo"
 )
 
-// 执行目标删掉之后（规格 2026-11-25「成员与部门」），控制台读到的成员执行信息只剩新模型：
-// 成员生效的引擎配置（成员 › 部门链 › 账号默认）、是否跟随，以及派发规则（不带项目）判下来
-// 有没有一台设备能跑它。
+// 控制台读到的成员执行信息（规格 2026-11-25「成员与部门」）：成员生效的
+// 引擎配置（成员 › 部门链 › 账号默认）、是否跟随，以及派发规则（不带项目）判下来有没有一台设备能跑它。
 
 func TestListAccountAgents_GivenMembers_ThenCarriesEffectiveEngineFollowsAndRunnable(t *testing.T) {
 	f := newDispatchFixture(t)
@@ -148,14 +147,6 @@ func TestUpdateOrgObject_GivenPartialAgentEngine_ThenMergedIntoTheExistingSettin
 	assert.Equal(t, "claude_code", engine["skill_grants_runtime"])
 	assert.EqualValues(t, 1, engine["future_sub_key"])
 	assert.Equal(t, map[string]any{"mode": "devices", "devices": []any{"fp-a"}}, engine["exec_constraint"])
-}
-
-// 执行目标这一类对象已经不存在：浏览器再也写不进它。
-func TestOrgWrite_GivenRetiredExecTargetKind_ThenNotWritable(t *testing.T) {
-	ctx, _, _, _, svc := setupWorkspaceTest(t)
-	_, err := svc.CreateOrgObject(ctx, OrgWriteInput{UserID: 7, Kind: "agent_exec_target",
-		Fields: map[string]any{"agent_sync_id": "a-1", "backend_sync_id": "b-1"}})
-	assertWriteCode(t, err, code.OrgKindNotWritable)
 }
 
 // 成员引擎卡与部门「成员默认引擎」只能引用账号里存活的引擎配置；空串 = 跟随上一级，不核对。

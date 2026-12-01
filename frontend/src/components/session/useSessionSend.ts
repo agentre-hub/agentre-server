@@ -513,13 +513,8 @@ export function useSessionSend({
         ...(originRef.current ? { peerFingerprint: originRef.current } : {}),
         queuedId: localId,
         text: body,
-      })) as { queuedId?: string; cancellable?: boolean } | undefined;
-      // 空 queuedId = 对端还没升级到会回传句柄的那一版：这条留在降级档（撤不掉，
-      // 只能靠文本抵消消费），不按版本号猜。
-      steerQueue.adopt(localId, {
-        queuedId: result?.queuedId ?? "",
-        cancellable: result?.cancellable === true,
-      });
+      })) as { queuedId: string; cancellable: boolean };
+      steerQueue.adopt(localId, result);
     } catch (err) {
       // 这一条没排进去：chip 撤掉，那段字改由转录里的失败气泡承载。两处同时挂着
       // 同一句会读成发了两遍。

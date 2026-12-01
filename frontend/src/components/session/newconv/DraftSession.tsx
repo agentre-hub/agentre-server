@@ -247,7 +247,7 @@ export function DraftSession({
   /**
    * 屏幕上摆的那一份：重算期间**留着上一份**，只把这一带标成 busy。
    *
-   * 此前这里是 `settled ? plan : null`，而这一屏底下每一样都挂在它上面 —— 执行目标
+   * 此前这里是 `settled ? plan : null`，而这一屏底下每一样都挂在它上面 —— 设备
    * 那一行、项目 chip、模型 / 档位 / 力度三颗控件一起卸掉，`useRelayChannel` 的目标
    * 也跟着变 null，连着的那台机器白断一次再连回来。换项目根本不换机器，一次往返里
    * 整个右栏拆了重搭。
@@ -378,7 +378,7 @@ export function DraftSession({
   /**
    * 模型 pill 的 CLI 自带模型段（规格 2026-10-26）。草稿没有会话行，所以不传 persist：
    * 选择只存本地，随第一句过线、由派发在 ack 之后补钉。本地状态按「机器 + 引擎配置」归属，
-   * 换了执行目标就重来 —— 上一台机器的目录里挑的值在这一台上没有意义。
+   * 换了设备或引擎配置就重来 —— 上一台机器的目录里挑的值在这一台上没有意义。
    * 与供应商目标互斥：这边选成了就清掉供应商目标，反之亦然（见 changeModelTarget）。
    */
   const cli = useSessionCLIModel({
@@ -589,7 +589,7 @@ export function DraftSession({
               ? cli.choice
               : undefined,
           // 空 = 跟随引擎配置，那本来就是不主张：既不带过线也不去钉。闸门与档位
-          // 那一行同一条：**执行端报了这项能力**才带。挑完一档又把执行目标换成
+          // 那一行同一条：**执行端报了这项能力**才带。挑完一档又把引擎配置换成
           // openclaw 时，选过的值还留在 state 里，而 openclaw 的会话上不允许有
           // 力度（entity 层的既有校验）。
           reasoningEffort: supportsReasoningEffort ? reasoningEffort : "",

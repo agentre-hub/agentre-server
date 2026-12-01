@@ -347,7 +347,7 @@ export function toMachineRows(input: {
       ? {
           ...machineRow,
           projectSyncId: mirrorRow.projectSyncId,
-          // 老 daemon 的摘要可能不带最后活动时间；只有它没报告时才退回镜像。
+          // 摘要里的最后活动时间可能是 0（没有过消息）；只有这时才退回镜像。
           // 非零值属于 daemon 权威快照，不能被同步窗口里的镜像时间覆盖。
           updatedAt: machineRow.updatedAt || mirrorRow.updatedAt,
           lastReadAt: mirrorRow.lastReadAt,

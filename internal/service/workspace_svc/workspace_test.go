@@ -236,8 +236,6 @@ func TestDeviceDetail_GivenForeignOrMissingDevice_ThenNotFound(t *testing.T) {
 
 // ── R15 派发计划：从 web 给「某 Agent + 某项目」派活，落到哪台 agentred ────────
 
-// ── 每端自己的派发顺序：按调用方浏览器的排列重排执行目标链 ──────────────────
-
 func registerSyncStateMock(t *testing.T) *mock_sync_repo.MockSyncStateRepo {
 	t.Helper()
 	ctrl := gomock.NewController(t)
@@ -742,8 +740,7 @@ func TestCreateOrgObject_GivenMissingRequiredField_ThenRejectedBeforeWriting(t *
 // ── 浏览器读组织面（规格 2026-08-18「server 端的组织管理面」）─────────────────
 //
 // 写通道在上面，读侧在这里：浏览器仅凭会话就要读到索引与详情要画的全部材料。
-// 索引要部门（含空部门与父子关系）与 Agent 行，详情要 Agent 的完整组织字段、
-// 每档执行目标（含技能）以及「配一档时能挑哪些后端」。
+// 索引要部门（含空部门与父子关系）与 Agent 行，详情要 Agent 的完整组织字段。
 
 // orgRow 造一行存活的组织类同步对象。
 func orgRow(t *testing.T, kind, syncID string, payload map[string]any) *sync_entity.SyncObject {

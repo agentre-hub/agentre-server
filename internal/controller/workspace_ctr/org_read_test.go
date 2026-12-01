@@ -15,7 +15,7 @@ import (
 // 浏览器仅凭会话就要读到索引与详情的全部材料。
 
 // 索引与详情一次取回：空部门照常在场、父子关系读得到、Agent 带着详情要编辑的
-// 那一份完整字段、执行目标一档一行且技能折在行内。
+// 那一份完整字段。
 func TestOrgChart_ServesDepartmentsAndAgentsForBrowserSession(t *testing.T) {
 	stub := &stubWorkspaceSvc{orgChart: &workspace_svc.OrgChartView{
 		Departments: []workspace_svc.OrgDepartmentView{

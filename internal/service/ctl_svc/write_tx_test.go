@@ -27,7 +27,7 @@ import (
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
-// 一次 agrctl 写入涉及多行时（删 Agent 连带摘负责人、上移下级；改执行目标链；删部门的
+// 一次 agrctl 写入涉及多行时（删 Agent 连带摘负责人、上移下级；删部门的
 // 级联或上移；项目连成员带路径；模型连默认模型……），这些行要么一起落、要么一起不落，
 // 而且提交之后只广播一次、带这次推进到的最高版本。逐行各自提交会在中途失败时留下一个
 // 谁也没要过的中间态（它照常同步到每一台机器上），逐行广播则让每台桌面端为同一次操作
@@ -201,7 +201,7 @@ func runWrite(ctx context.Context, req *agentrewire.CtlWriteRequest) error {
 	return err
 }
 
-// 删 Agent：摘掉部门负责人、把直接下级挂到它原来的位置、它的执行目标与项目成员关系
+// 删 Agent：摘掉部门负责人、把直接下级挂到它原来的位置、它的项目成员关系
 // 落墓碑、它自己落墓碑——一个事务，一次广播。
 func TestAtomicWrite_GivenAgentDelete_ThenLeadClearMoveUpCascadeAndTombstoneCommitOnceAndSignalOnce(t *testing.T) {
 	rows := fixtureRows()
@@ -233,7 +233,7 @@ func TestAtomicWrite_GivenAgentDelete_WhenLastRowFails_ThenEverythingRollsBackAn
 	assert.Empty(t, rec.versions)
 }
 
-// 级联删部门：子树里的 Agent（连同它们的执行目标与成员关系）、子部门、部门自己。
+// 级联删部门：子树里的 Agent（连同它们的成员关系）、子部门、部门自己。
 func TestAtomicWrite_GivenDepartmentCascadeDelete_ThenSubtreeCommitsOnceAndSignalsOnce(t *testing.T) {
 	ctx, st, rec := setupStore(t, fixtureRows())
 

@@ -179,7 +179,7 @@ export function mirrorRowToSummary(row: MirrorSessionItem): SessionSummary {
  * 走 `machine:` 而不是 `conversation:`：目标就是「那一台」，而服务端按对话解析出的是
  * **承载**机器，正是这里要绕开的那一台。
  *
- * 够不着（那台离线、或它太老不认识这个方法）时**抛出**，由调用方折进「只写成一台」：
+ * 够不着（那台离线等）时**抛出**，由调用方折进「只写成一台」：
  * 这一次选择在承载者上确实生效了，回滚掉是在说一句假话。
  */
 export async function writeModelTargetToOrigin(

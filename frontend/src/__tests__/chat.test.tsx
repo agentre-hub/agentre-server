@@ -916,7 +916,7 @@ describe("对话页:机器轴", () => {
       });
     });
 
-    it("没有 carrierFingerprint（本机会话或旧桌面端）：记列出它的那台机器", async () => {
+    it("没有 carrierFingerprint（本机会话）：记列出它的那台机器", async () => {
       expect(await saveDesktopListed()).toEqual({
         device_fingerprint: "fp-desktop",
         peer_fingerprint: "fp-desktop",

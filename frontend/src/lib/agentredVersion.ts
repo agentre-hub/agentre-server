@@ -78,7 +78,7 @@ function comparePrerelease(a: string, b: string): number {
  * 就是拿不到，界面上不能借「没有徽标」冒充「已是最新」（决策 19）。
  */
 export type AgentredVersionState =
-  /** 还没读到版本（还没握过手，或者旧 daemon 不自报）：什么都不说。 */
+  /** 还没读到版本（还没握过手，或者没有自报）：什么都不说。 */
   | { kind: "unknown" }
   /** 短 commit 为空 = 非发布构建：如实显示，永不劝升（决策 5）。 */
   | { kind: "dev-build"; version: string }

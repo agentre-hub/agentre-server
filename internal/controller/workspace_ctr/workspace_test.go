@@ -415,26 +415,6 @@ func TestDispatchTarget_GivenNotFound_ThenChosenIsNull(t *testing.T) {
 	assert.Equal(t, []any{}, got["devices"])
 }
 
-// 执行目标整族端点已删：设备顺序住在 device_pref 里（设置 › 设备），成员的执行设置随
-// Agent 一起写（/v1/workspace/org/agents/update 的 engine），挑后端的清单也没了。
-func TestExecTargetRoutes_AreGone(t *testing.T) {
-	server := newWorkspaceTestServer(t, &stubWorkspaceSvc{})
-	cookie, csrf := newSessionCookieWithCSRF(t, 7)
-
-	for _, path := range []string{
-		"/v1/workspace/exec-target-order",
-		"/v1/workspace/org/exec-targets",
-		"/v1/workspace/org/exec-targets/update",
-		"/v1/workspace/org/exec-targets/delete",
-	} {
-		resp := postJSON(t, server.URL+path, cookie.Value, csrf,
-			`{"agent_sync_id":"agent-1","backend_sync_id":"b-c"}`)
-		assert.Equal(t, http.StatusNotFound, resp.StatusCode, path)
-	}
-	resp := get(t, server.URL+"/v1/workspace/org/backends", cookie.Value)
-	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
-}
-
 // 未登录（无 cookie、无 device JWT）必须被拒绝——派发计划不是公开端点。
 func TestDispatchTarget_RejectsUnauthenticated(t *testing.T) {
 	server := newWorkspaceTestServer(t, &stubWorkspaceSvc{})

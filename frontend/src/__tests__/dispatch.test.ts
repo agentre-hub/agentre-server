@@ -767,8 +767,7 @@ describe("dispatchNewConversation（R15 派发 + R16 发起即保存）", () => 
   });
 });
 
-// 派发计划（GET /v1/workspace/dispatch-target）是按设备的判定；fetchDispatchPlan 的临时
-// 适配层把它映射回草稿页芯片还在用的执行目标档形状（任务 24 换成共享包的设备芯片）。
+// 派发计划（GET /v1/workspace/dispatch-target）是按设备的判定，fetchDispatchPlan 原样交回。
 describe("fetchDispatchPlan", () => {
   const reason = (code: string) => ({
     code,
@@ -874,7 +873,7 @@ describe("fetchDispatchPlan", () => {
     );
   });
 
-  it("应答原样交回，不再映射成执行目标档", async () => {
+  it("应答原样交回", async () => {
     mockedApi.mockResolvedValue(response);
 
     const plan = await fetchDispatchPlan({ agentSyncId: "agent-1" });

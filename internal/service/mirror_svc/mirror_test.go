@@ -744,7 +744,7 @@ func TestSync_AsksThePeerOnlyForTheSavedConversations(t *testing.T) {
 }
 
 // Given 对端把会话标题等元数据一并交出;When 同步完成;
-// Then 摘要按「账号 + 发起端指纹 + 会话标识」落库,内容原样(老 daemon 缺的字段留空不猜)。
+// Then 摘要按「账号 + 发起端指纹 + 会话标识」落库,内容原样(没有的字段留空不猜)。
 func TestSync_StoresSummaryUnderOriginIdentity(t *testing.T) {
 	r := newRig(t)
 	r.relay.sessions = []*agentrewire.SessionSummary{runningSession(conv42, "写个爬虫")}

@@ -61,9 +61,7 @@ func TestUpdateDepartment_SendsOnlyTheKeysTheRequestMentioned(t *testing.T) {
 		"description / icon / parent_sync_id 一个都不该出现")
 }
 
-// 排序这件事规格只给了执行目标：「web 组织面能管的是：部门（建 / 改 / 删）、
-// Agent（建 / 改 / 删，含名称、简介、头像、配色、归属、系统提示词、工具授权）、
-// 执行目标（增删档、排序、每档的技能授权）」。部门与 Agent 的 sort_order 因此
+// web 组织面不给部门与 Agent 排序。它们的 sort_order 因此
 // 连表达都不该表达得出来——留着一个没有界面、没人要过的写口，只会让某天
 // 一次 curl 悄悄打乱另一端读到的次序。
 func TestUpdateDepartmentAndAgent_CannotExpressSortOrder(t *testing.T) {

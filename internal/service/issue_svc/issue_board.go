@@ -433,7 +433,7 @@ func (c issueConditions) keep(card IssueCardView) bool {
 		return false
 	}
 	if c.doneAfter > 0 && card.Stage == issueStageDone {
-		// 历史卡可能没记下关闭时刻，退回最后修改时间——否则保留窗口会静默吞掉它们。
+		// 没记下关闭时刻的（closed_at = 0）退回最后修改时间——否则保留窗口会静默吞掉它们。
 		closed := card.ClosedAt
 		if closed == 0 {
 			closed = card.UpdatedAt

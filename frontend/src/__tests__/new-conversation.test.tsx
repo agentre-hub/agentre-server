@@ -18,7 +18,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { rpcMethods } from "@agentre-hub/agentre-wire";
+import { ErrCodeProtocolVersion, rpcMethods } from "@agentre-hub/agentre-wire";
 import {
   MemoryRouter,
   Route,
@@ -1238,12 +1238,14 @@ describe("一条还没发第一句的对话", () => {
     expect(mockDispatch).toHaveBeenCalledTimes(1);
   });
 
-  it("派发时那台机器不认这个方法：两端不是同一版本，出口是去设备页，不给重试", async () => {
+  it("派发时两端协议版本不一致：出口是去设备页，不给重试", async () => {
     stubReads();
     mockFetchPlan.mockResolvedValue(availablePlan);
     mockEnsureRelayTicket.mockResolvedValue(relayTicket);
     mockDispatch.mockRejectedValue(
-      new DispatchRunError(new RelayError(-32601, "method not found")),
+      new DispatchRunError(
+        new RelayError(ErrCodeProtocolVersion, "protocol version mismatch"),
+      ),
     );
     renderChat();
     await openDraft();
@@ -1255,7 +1257,7 @@ describe("一条还没发第一句的对话", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Both sides must use the same version");
-    expect(alert.textContent).not.toContain("method not found");
+    expect(alert.textContent).not.toContain("protocol version mismatch");
     expect(
       within(alert)
         .getByRole("link", { name: "Go to devices" })

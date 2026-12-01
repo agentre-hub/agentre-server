@@ -71,7 +71,7 @@ describe("decodePermissionModeMeta", () => {
   // 权限门的机器悄悄放过（那一态界面是不说话的），用户连问都无从问起。
   it.each([
     ["空对象", {}],
-    ["permission_mode 没报（对端太老）", { capabilities: [] }],
+    ["permission_mode 没报", { capabilities: [] }],
     ["permissionMode 不是对象", { permissionMode: 1 }],
     ["allowedModes 缺席", { permissionMode: {} }],
     ["null", null],
@@ -107,7 +107,7 @@ describe("decodeReasoningEffortSupport", () => {
   });
 
   it.each([
-    ["整条没报（对端太老）", { capabilities: [] }],
+    ["整条没报", { capabilities: [] }],
     ["capabilities 不是数组", { capabilities: 1 }],
     ["空对象", {}],
     ["null", null],
@@ -157,7 +157,7 @@ describe("decodeAbortSupport", () => {
   });
 
   it.each([
-    ["整条没报（对端太老）", { capabilities: [] }],
+    ["整条没报", { capabilities: [] }],
     ["capabilities 不是数组", { capabilities: 1 }],
     ["空对象", {}],
     ["null", null],

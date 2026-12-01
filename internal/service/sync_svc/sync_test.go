@@ -802,24 +802,6 @@ func TestPush_GivenPayloadWithCredential_ThenRejected(t *testing.T) {
 	})
 }
 
-// 同步契约里没有这三类 kind（规格 2026-11-25「同步契约与协议」）：任何设备推上来都按
-// 不认识的 kind 单条拒，不落库，同批其它条目不受影响。
-func TestPush_GivenRetiredKinds_ThenRejectedAsUnknownKind(t *testing.T) {
-	for _, kind := range []string{"agent_backend", "agent_exec_target", "agent_backend_cli"} {
-		convey.Convey("退役的 kind: "+kind, t, func() {
-			ctx, m, svc := setupSyncTest(t)
-			onlineDevice(m)
-			expectTx(m)
-			item := projectItem("sync-old", 0)
-			item.Kind, item.ScopeSyncID, item.AgentredFingerprint = kind, "scope-1", "fp-a"
-			out, err := svc.Push(ctx, PushInput{UserID: testUserID, DeviceID: testDeviceID, Items: []PushItem{item}})
-			assert.NoError(t, err)
-			assert.Equal(t, PushStatusRejected, out.Results[0].Status)
-			assert.Equal(t, PushRejectReasonKind, out.Results[0].Reason)
-		})
-	}
-}
-
 func TestPush_GivenUnknownKind_ThenRejected(t *testing.T) {
 	convey.Convey("对象类型不属于同步组", t, func() {
 		ctx, m, svc := setupSyncTest(t)
@@ -829,6 +811,7 @@ func TestPush_GivenUnknownKind_ThenRejected(t *testing.T) {
 		item.Kind = "unknown_kind"
 		out, err := svc.Push(ctx, PushInput{UserID: testUserID, DeviceID: testDeviceID, Items: []PushItem{item}})
 		assert.NoError(t, err)
+		assert.Equal(t, PushStatusRejected, out.Results[0].Status)
 		assert.Equal(t, PushRejectReasonKind, out.Results[0].Reason)
 	})
 }
