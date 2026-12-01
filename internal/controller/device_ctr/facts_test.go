@@ -18,6 +18,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_facts_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
+	"github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
 // stubFactsSvc 记下每一次调用；err 非 nil 时三个方法都返回它。
@@ -137,6 +138,7 @@ func TestReportFacts_GivenABodyOverTheReportLimit_ThenRequestEntityTooLarge(t *t
 	require.Equal(t, int64(0), req.ContentLength, "a reader of unknown length goes out chunked")
 	req.Header.Set("Authorization", "Bearer "+deviceBearer(device_entity.KindDesktop))
 	req.Header.Set("Content-Type", "application/json")
+	testutils.SetSyncVersion(req)
 	chunked, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = chunked.Body.Close() })

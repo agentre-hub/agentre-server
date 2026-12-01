@@ -7,6 +7,8 @@
 // —— 前端照样编译，只是从此把一种失败认成另一种。
 package code
 
+import "github.com/agentre-hub/agentre/pkg/syncwire"
+
 // 通用 30000~30099
 const (
 	OperationFailed  = 30000
@@ -74,6 +76,9 @@ const (
 	// 「server 的历史没了、你的才是全的」，客户端必须把 server 不认识的本地行
 	// 重新上行，否则整个工作区静默留在本机、界面上还显示一切正常。
 	SyncCursorUnknown = 30505
+	// SyncVersionMismatch 请求头里的同步契约版本缺失或与 server 不同。两端必须使用同一
+	// 版本，文案不判断哪一端更旧。编号归共享契约所有，不在本仓另写一个数。
+	SyncVersionMismatch = syncwire.CodeVersionMismatch
 )
 
 // 通行密钥 30600~30699

@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -56,4 +57,34 @@ func TestAbort_StatusAndBusinessCodeAreIndependent(t *testing.T) {
 	_, body, _ := abortOnce(t, http.StatusUnauthorized, code.UserBanned)
 
 	assert.Equal(t, float64(code.UserBanned), body["code"])
+}
+
+// AbortWithData 是 Abort 带上 data 的那一版：426 要说清两端的同步版本，仍然
+// 是本文件这一种信封（code/msg/data），不是另一种形状。
+func TestAbortWithData_WritesTheGivenDataObject(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+
+	AbortWithData(c, http.StatusUpgradeRequired, code.SyncVersionMismatch, syncwire.VersionMismatch{
+		ServerVersion: syncwire.ContractVersion,
+		ClientVersion: "0.2.0",
+	})
+
+	assert.Equal(t, http.StatusUpgradeRequired, w.Code)
+	assert.True(t, c.IsAborted())
+	var body struct {
+		Code int                       `json:"code"`
+		Msg  string                    `json:"msg"`
+		Data *syncwire.VersionMismatch `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	assert.Equal(t, code.SyncVersionMismatch, body.Code)
+	assert.NotEmpty(t, body.Msg)
+	require.NotNil(t, body.Data, "data 必须是对象，不能是 null")
+	assert.Equal(t, syncwire.VersionMismatch{
+		ServerVersion: syncwire.ContractVersion,
+		ClientVersion: "0.2.0",
+	}, *body.Data)
 }

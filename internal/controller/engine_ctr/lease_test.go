@@ -23,6 +23,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
+	"github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
 // 供应商租约端点（POST /v1/engine/leases）：agentred 用自己的设备凭据申请；哪台设备、哪个
@@ -49,6 +50,7 @@ func postLease(t *testing.T, url, bearer, body string, browser ...string) *http.
 	req, err := http.NewRequest(http.MethodPost, url+syncwire.PathProviderLease, strings.NewReader(body))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
+	testutils.SetSyncVersion(req)
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}

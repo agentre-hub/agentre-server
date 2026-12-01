@@ -75,6 +75,7 @@ func post(t *testing.T, url, bearer, body string) *http.Response {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	testutils.SetSyncVersion(req)
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = resp.Body.Close() })

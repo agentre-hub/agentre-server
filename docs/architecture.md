@@ -236,12 +236,30 @@ middleware groups are the authorization model:
 | Browser session | `SessionAuth()` + `CSRF()` | logout and session management, passkey registration/management, device pending/approve/deny and relay ticket, `/v1/engine/*` browser CRUD (providers, engine profiles, device prefs, device CLI paths; see [Engine profiles, devices and dispatch](#engine-profiles-devices-and-dispatch)), `/v1/stats/*`, `/v1/port-forwards/links` |
 | Either credential | `SessionOrDeviceAuth(bearer)` — enforces CSRF on the session branch for unsafe methods | `/v1/auth/me`, workspace/organization/project APIs (including `GET /v1/workspace/engine-profile-availability`), `GET /v1/devices/facts` and `GET /v1/devices/:id/facts`, `/v1/agent-sessions/read`, `/v1/saved-sessions/{delete,cleanup,cleanup/preview}`, import APIs, personal-token management (`POST`/`GET /v1/personal-tokens`, `POST /v1/personal-tokens/:name/rotate`, `DELETE /v1/personal-tokens/:name`; `personal_token_svc` further limits these to a browser session or a `cli` device and answers 403 to every other caller) |
 | Account caller (session, device or personal token) | `SessionOrAccountAuth(accountBearer)` + `RequireScope(…)` per sub-group; same CSRF rule as `SessionOrDeviceAuth` on the session branch | `GET /v1/personal-tokens/self` (no scope; `personal_token_svc.Self` answers 403 to every caller that is not a personal token, 404 if its row is gone — returns `{item, peer_fingerprint}` — the personal-token shape for the calling token, which `agrctl whoami` uses, plus the initiator fingerprint its sessions are recorded under, which `agrctl list sessions --mine` uses); `GET /v1/devices` (`read` or `chat`); `GET /v1/workspace/dispatch-target`, `GET /v1/agent-sessions`, `…/transcript`, `…/attention-count` (`read` or `chat`); `POST /v1/saved-sessions` (`chat`); `PATCH /v1/devices/:id`, `POST /v1/oauth/token/revoke`, `POST /v1/devices/upgrade` (`devices:write`). `RequireScope` only constrains personal tokens; sessions and devices (including `cli`) pass. Refusal is 403 with the exact text `token lacks scope <scope>` (in both `msg` and `error`). Upgrade is further refused (403) for desktop/agentred device tokens; a `cli` device may also revoke any device on the account |
-| Account Bearer, no executors | `AccountBearerAuth(accountBearer)` (+ `DenyCLIAndTokens()` on the sync group) | `/v1/sync/*`, `/v1/engine/snapshot`, `POST /v1/engine/leases` and `POST /v1/devices/facts`: `cli` devices and personal tokens get 403 before the body is bound; sync push, local-path reports and avatar uploads also refuse every non-desktop device (`RequireDesktop`) (leases are further limited to `agentred`, facts reports to `desktop` and `agentred`, by the service). `POST /v1/engine/leases` is its own group so every response, including 401/403/429, carries `Cache-Control: no-store`, and it is rate limited per authenticated device. `POST /v1/ctl/resources` (no deny): the personal-token scope (`read` or `chat` for list/get — the send flow resolves agent/project/provider through it — `resources:write` for writes, even previews) is checked by `ctl_svc` from the caller kind; device callers (agentred) behave as before |
+| Account Bearer, no executors | `AccountBearerAuth(accountBearer)` (+ `DenyCLIAndTokens()` and `SyncVersion()` on the sync group) | `/v1/sync/*`, `/v1/engine/snapshot`, `POST /v1/engine/leases` and `POST /v1/devices/facts`: `cli` devices and personal tokens get 403 before the body is bound; sync push, local-path reports and avatar uploads also refuse every non-desktop device (`RequireDesktop`) (leases are further limited to `agentred`, facts reports to `desktop` and `agentred`, by the service). `POST /v1/engine/leases` is its own group so every response, including 401/403/429, carries `Cache-Control: no-store`, and it is rate limited per authenticated device. `POST /v1/ctl/resources` (no deny): the personal-token scope (`read` or `chat` for list/get — the send flow resolves agent/project/provider through it — `resources:write` for writes, even previews) is checked by `ctl_svc` from the caller kind; device callers (agentred) behave as before |
 | Desktop-minted child (device Bearer, desktop only) | `AccountBearerAuth(accountBearer)` + `DenyCLIAndTokens()`; `device_svc.MintCLIChild` re-checks the caller row is an active `desktop` of that account | `POST /v1/devices/cli-children` body `{fingerprint, name}` → `{access_token, token_type, expires_in, refresh_token, refresh_expires_in, device_id}` (same shape as the Device Flow token response). Creates a `cli` device with its own fingerprint and `devices.parent_device_id` = the calling desktop; no browser approval. `cli` devices and personal tokens get 403 before the body is bound, other kinds (agentred, web) get 403 from the service; the child fingerprint may not equal the caller's or belong to any other device (409), the same fingerprint from the same desktop re-issues (old token chain dropped). Revoking a desktop (self-revoke or console) also revokes all its active child `cli` devices |
 | Device access token | `DeviceJWT(bearer)` | `/v1/relay/daemon`, `/v1/credentials/introspect` (+ per-account rate limit) |
 | Relay client | `RelayClientJWT(credentials, tickets)` | `/v1/relay/client`; accepts native device access tokens, personal tokens, and browser session-derived short-lived relay tickets (opaque, recorded in Redis by `credstore`, one connection per ticket) |
 | Port-forward authorize | own session check in `portforward_ctr.Host.Authorize` (redirects to `/login` instead of 401; GET, so no CSRF) | `GET /v1/port-forwards/authorize` |
 | Forward host | `portforward_ctr.Host.Dispatch`, installed with `engine.Use` **before** every other route — forward session, not the console session | every request whose Host is under `server.port_forward.base_domain` |
+
+**Sync contract version.** Exactly eight endpoints require the
+`syncwire.HeaderContractVersion` header: `POST /v1/sync/push`, `GET /v1/sync/pull`,
+`POST /v1/sync/local-paths`, `POST` and `GET /v1/sync/avatars`, `GET /v1/engine/snapshot`,
+`POST /v1/engine/leases` and `POST /v1/devices/facts`. `middleware.SyncVersion()` compares
+the header with `syncwire.ContractVersion` through `syncwire.CheckVersion`; it never reads
+the body and does no trimming, prefix or semver matching. The order is auth →
+`DenyCLIAndTokens` → version → binding for the reads, auth → `DenyCLIAndTokens` →
+`RequireDesktop` → version → binding for the three uploads, and version before the per-device
+lease limit and the facts-report body limit. A missing, empty or different version therefore
+answers HTTP 426 with `syncwire.CodeVersionMismatch` and
+`{"code":…,"msg":…,"data":{"server_version":…,"client_version":…}}`; `client_version` is `""`
+when the header is absent. A version refusal on the lease endpoint still carries
+`Cache-Control: no-store` and consumes no quota, and an oversized facts report is refused
+with 426 before its body is read. `GET /v1/devices/facts`, `GET /v1/devices/:id/facts`, the
+console, login, token, `/v1/ctl/resources` and relay routes are not versioned.
+`GET /v1/healthz` always reports the server's version in `sync_version`
+(`syncwire.HealthzVersionField`), independently of database or Redis health.
 
 Device access tokens are opaque random strings. The server stores only their sha256 digest
 (`device_tokens.access_token_hash`), and every Bearer in the three groups that accept one goes
@@ -398,9 +416,10 @@ type HealthzRequest struct {
 	mux.Meta `path:"/v1/healthz" method:"GET"`
 }
 type HealthzResponse struct {
-	Status string `json:"status"`
-	DBPing bool   `json:"db_ping"`
-	Redis  bool   `json:"redis"`
+	Status      string `json:"status"`
+	DBPing      bool   `json:"db_ping"`
+	Redis       bool   `json:"redis"`
+	SyncVersion string `json:"sync_version"`
 }
 ```
 
@@ -409,7 +428,7 @@ Controllers stay this thin — no business logic, no direct repository access:
 ```go
 // internal/controller/healthz_ctr/healthz.go
 func (h *Healthz) Healthz(ctx context.Context, _ *api.HealthzRequest) (*api.HealthzResponse, error) {
-	resp := &api.HealthzResponse{Status: "ok"}
+	resp := &api.HealthzResponse{Status: "ok", SyncVersion: syncwire.ContractVersion}
 	// ...
 	return resp, nil
 }

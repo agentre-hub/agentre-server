@@ -462,8 +462,11 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	// cli 设备与个人 token 在路由组上就被拒（403，先于请求体绑定）：同步下行带提供方明文
 	// API key（给桌面端），同步是执行机的事，agrctl 与外部程序都不在此列（规格决策 15）。
 	// 引擎快照本身不含 key（规格 2026-11-25），但带 ACP 启动身份与本机路径，同样只给执行机。
+	//
+	// 受同步契约版本约束的端点一律是 鉴权 → cli/个人 token 规则 → 同步版本 → 绑定：
+	// 版本缺失或不同答 426，既不读正文，也不碰任何账号数据。
 	syncGroup := g.Group("/", middleware.AccountBearerAuth(accountBearer), middleware.DenyCLIAndTokens())
-	syncGroup.Bind(
+	syncGroup.Group("/", middleware.SyncVersion()).Bind(
 		syncCtr.Pull,
 		syncCtr.GetAvatar,
 		engineCtr.Snapshot,
@@ -474,26 +477,29 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	//
 	// 这条端点单独一组，因为它的全部应答都必须带 Cache-Control: no-store，包括鉴权失败；
 	// 同组的拉取、头像与快照不需要，不能把 no-store 装到整组上。顺序是 no-store → 鉴权 →
-	// cli/个人 token 规则 → 按设备限流 → 绑定与处理器：前一步拒绝的请求不会读正文，也不会
-	// 消耗这台设备的租约配额。
+	// cli/个人 token 规则 → 同步版本 → 按设备限流 → 绑定与处理器：前一步拒绝的请求不会读
+	// 正文，版本拒绝既不消耗这台设备的租约配额，也照样带着 no-store。
 	g.Group("/",
 		middleware.NoStore(),
 		middleware.AccountBearerAuth(accountBearer),
 		middleware.DenyCLIAndTokens(),
+		middleware.SyncVersion(),
 		middleware.EngineLeasePerDeviceLimit(r.Cfg.RateLimit.EngineLeasePerDevicePerMin),
 	).Bind(engineCtr.Lease)
 	// 同步数据的写入（推送、本机路径上报、头像上传）只接受桌面端，其它设备 403；闸门在
-	// 绑定层之前，被拒的请求不读请求体（规格 2026-11-30「权限」）。拉取与头像读取不变。
-	syncGroup.Group("/", middleware.RequireDesktop()).Bind(
+	// 绑定层之前，被拒的请求不读请求体（规格 2026-11-30「权限」）。顺序是 鉴权 →
+	// cli/个人 token 规则 → RequireDesktop → 同步版本 → 绑定。拉取与头像读取不变。
+	syncGroup.Group("/", middleware.RequireDesktop(), middleware.SyncVersion()).Bind(
 		syncCtr.Push,
 		syncCtr.ReportLocalPaths,
 		syncCtr.PutAvatar,
 	)
 	// 设备情况上报：设备用自己的 access token 报自己（哪台设备由凭据决定）。cli 设备与
 	// 个人 token 在路由组上 403（先于请求体绑定）——它们不跑会话，没有「这台设备上的
-	// 情况」；请求体上限挡在绑定之前，超限答 413。
+	// 情况」；顺序是 鉴权 → cli/个人 token 规则 → 同步版本 → 请求体上限 → 绑定，超限答
+	// 413，而版本不对时先答 426、正文一个字节都不读。
 	g.Group("/", middleware.AccountBearerAuth(accountBearer), middleware.DenyCLIAndTokens(),
-		device_ctr.FactsReportBodyLimit()).Bind(
+		middleware.SyncVersion(), device_ctr.FactsReportBodyLimit()).Bind(
 		deviceCtr.ReportFacts,
 	)
 	// 桌面代签 agrctl 子设备：只认设备 access token，cli 设备与个人 token 在路由组上 403

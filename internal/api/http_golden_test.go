@@ -179,6 +179,8 @@ type exchange struct {
 	// 少布置一个 mock 期望会让请求 500，这两行让它当场红，而不是把 500 录进样本。
 	wantStatus int
 	wantCode   int
+	// version 非空时代替要发的同步版本，用来录「版本不同」的那一条。
+	version string
 }
 
 // recorded 是一条样本的落盘形状。
@@ -708,6 +710,25 @@ func goldenExchanges() []exchange {
 			wantStatus: http.StatusOK,
 			wantCode:   0,
 		},
+		// 同步契约版本不同：426 + 专用业务码，data 写明两端版本。这条请求根本到不了
+		// service，所以 arrange 为空。
+		{
+			name:       "sync-pull-version-mismatch",
+			method:     http.MethodGet,
+			path:       "/v1/sync/pull?cursor=10&limit=3",
+			version:    "0.2.0",
+			wantStatus: http.StatusUpgradeRequired,
+			wantCode:   syncwire.CodeVersionMismatch,
+		},
+
+		// healthz：同步契约版本不依赖库或 Redis，二者都在时也必须原样报出。
+		{
+			name:       "healthz",
+			method:     http.MethodGet,
+			path:       "/v1/healthz",
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
 	}
 }
 
@@ -855,6 +876,10 @@ func record(t *testing.T, ex exchange) []byte {
 	}
 	if ex.body != "" {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	hubtest.SetSyncVersion(req)
+	if ex.version != "" {
+		req.Header.Set(syncwire.HeaderContractVersion, ex.version)
 	}
 	rec := httptest.NewRecorder()
 	testMux.IRouter.(*gin.Engine).ServeHTTP(rec, req)

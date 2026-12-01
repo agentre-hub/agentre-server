@@ -18,6 +18,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/sync_svc"
+	"github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
 // recordingBody 记下请求正文被读了几次：闸门必须在绑定层读正文之前拒掉这次请求。
@@ -107,6 +108,7 @@ func serveRecording(engine *gin.Engine, method, path, bearer, body string) (*htt
 	rec := newRecordingBody(body)
 	req := httptest.NewRequest(method, path, rec)
 	req.Header.Set("Content-Type", "application/json")
+	testutils.SetSyncVersion(req)
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}

@@ -89,6 +89,7 @@ func newPersonalTokenRouter(t *testing.T, tokens *fakePersonalTokens) *gin.Engin
 func serveWithBearer(engine *gin.Engine, method, path, bearer, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
+	testutils.SetSyncVersion(req)
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}

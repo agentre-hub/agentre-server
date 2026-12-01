@@ -112,6 +112,7 @@ func postEngine(t *testing.T, url, sessionID, csrf, body string) *http.Response 
 	// 真实浏览器给同源请求带这个头，加固层（middleware.originOK）据此放行。
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	req.Header.Set("Content-Type", "application/json")
+	testutils.SetSyncVersion(req)
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = resp.Body.Close() })
@@ -190,6 +191,7 @@ func TestDeviceSnapshot_IsTheSharedContractWithoutAnyKeyForEveryDeviceKind(t *te
 			req, err := http.NewRequest(http.MethodGet, server.URL+syncwire.PathEngineSnapshot, nil)
 			require.NoError(t, err)
 			req.Header.Set("Authorization", "Bearer "+token)
+			testutils.SetSyncVersion(req)
 			resp, err := http.DefaultClient.Do(req)
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = resp.Body.Close() })
@@ -230,6 +232,7 @@ func TestDeviceSnapshot_RevokedDeviceIsRejected(t *testing.T) {
 	req, err := http.NewRequest(http.MethodGet, server.URL+"/v1/engine/snapshot", nil)
 	require.NoError(t, err)
 	req.Header.Set("Authorization", "Bearer "+token)
+	testutils.SetSyncVersion(req)
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = resp.Body.Close() })

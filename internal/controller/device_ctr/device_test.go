@@ -217,6 +217,7 @@ func doRequest(t *testing.T, method, url, cookie, bearer, body string, csrf ...s
 	// （middleware.originOK）据此放行。专门测跨站拒绝的用例自己覆盖这个头。
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	req.Header.Set("Content-Type", "application/json")
+	testutils.SetSyncVersion(req)
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = resp.Body.Close() })

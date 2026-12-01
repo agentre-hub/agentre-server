@@ -49,6 +49,7 @@ var zhCN = map[int]string{
 	SyncAvatarHashMismatch: "头像内容与声明的哈希不符",
 	SyncAvatarNotFound:     "头像不存在",
 	SyncCursorUnknown:      "服务端不认识该同步游标，请先拉取全量快照",
+	SyncVersionMismatch:    "同步版本不一致，两端需要使用同一版本",
 
 	PasskeyLimitReached:       "通行密钥数量已达上限，请先删除一把再添加",
 	PasskeyChallengeInvalid:   "本次通行密钥操作已过期，请重新开始",

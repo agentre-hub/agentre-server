@@ -41,6 +41,7 @@ var en = map[int]string{
 	SyncAvatarHashMismatch: "avatar content does not match the declared hash",
 	SyncAvatarNotFound:     "avatar not found",
 	SyncCursorUnknown:      "unknown sync cursor, pull a full snapshot before syncing",
+	SyncVersionMismatch:    "sync versions differ; both sides must use the same version",
 
 	PasskeyLimitReached:       "passkey limit reached, delete one before adding another",
 	PasskeyChallengeInvalid:   "this passkey ceremony expired, start again",

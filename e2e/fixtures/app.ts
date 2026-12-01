@@ -262,12 +262,25 @@ export async function pushAndPullSyncObject(
   accessToken: string,
 ): Promise<{ syncID: string; version: number }> {
   const handoff = readHandoff();
+  const healthResponse = await page.request.get("/v1/healthz");
+  const health = expectSuccessfulEnvelope<{ sync_version: string }>(
+    healthResponse,
+    await healthResponse.json(),
+  );
+  const syncVersion = health.sync_version;
+  if (typeof syncVersion !== "string" || syncVersion.length === 0) {
+    throw new Error("healthz did not report a sync_version");
+  }
+
   const syncID = `webe2e-project-${handoff.runID}`;
   const payload = {
     name: `webe2e project ${handoff.runID}`,
     default_device_fingerprint: "",
   };
-  const headers = { Authorization: `Bearer ${accessToken}` };
+  const headers = {
+    Authorization: `Bearer ${accessToken}`,
+    "X-Agentre-Sync-Version": syncVersion,
+  };
   const pushResponse = await page.request.post("/v1/sync/push", {
     headers,
     data: {
