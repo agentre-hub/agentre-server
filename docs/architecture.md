@@ -639,9 +639,10 @@ CLI paths are per `(runtime, device)` (kind `device_cli_path`,
 **Device prefs** (kind `device_pref`, keyed by device fingerprint, payload
 `{labels, sort_order}`; `GET /v1/engine/device-prefs`, `PUT …/order`, `PUT …/labels`). Only
 live `desktop` and `agentred` devices take part; `cli` and `web` devices never appear.
-The list is the account device order: devices with a pref by `sort_order`, then the rest by
-creation. The console has no "this computer" and no local-first switch, so its order is
-exactly the account order.
+The list is the account device order, built by the shared `dispatch.OrderDevices`: devices
+with a pref by `sort_order`, ties by fingerprint, and the rest after them by fingerprint.
+The console has no "this computer" and no local-first switch, so its order is exactly the
+account order.
 
 **Device facts** (table `device_facts`, one row per device). A desktop or agentred reports
 what it can run with `POST /v1/devices/facts` using its own access token (4 MiB body cap,
@@ -649,13 +650,18 @@ validated values and lengths, the whole report replaces the previous one and the
 arrived). `GET /v1/devices/facts` and `GET /v1/devices/:id/facts` return the last report even
 while the device is offline. Revoking a device deletes its facts.
 
-**Dispatch.** `workspace_svc.WebDispatchPlan` feeds the shared, zero-dependency
-`pkg/syncwire/dispatch` `Evaluate` — the same function the desktop and agrctl run — with the
-member's effective profile (or a per-session override), its constraint, the device prefs,
-the stored facts, presence, every provider the profile uses (main and model routes), project
-paths and the project's default device. `dispatch.Reachable` also decides provider leases: an
-empty or unknown `reach` mode is damaged data and reaches no device.
-`GET /v1/workspace/dispatch-target` returns that plan: the engine, every device with its
+**Dispatch.** The effective profile is resolved only by the shared
+`dispatch.AccountEngines.Resolve` from one per-account lookup built in
+`sync_entity.BuildAccountEngines` (member › department chain › account default, where the
+account default is still chosen by `sync_entity.AccountDefaultEngineProfile`). The console
+reads the result and its `engine_source` from the org response instead of walking the chain
+itself. `workspace_svc.WebDispatchPlan` feeds the shared, zero-dependency
+`pkg/syncwire/dispatch` `Evaluate` — the same function the desktop and agrctl run — with that
+profile (or a per-session override), its constraint, the device prefs, the stored facts,
+presence, every provider the profile uses (main and model routes), project paths and the
+project's default device. `GET /v1/workspace/org` also returns the effective profile (with its
+source) and, for members and departments, `inherited_engine`: what "follow" would resolve to.
+`GET /v1/workspace/dispatch-target` returns the plan: the engine, every device with its
 verdict and reason code, the chosen device and how it was chosen. The console sends the
 chosen device the engine profile itself (`RuntimeRunRequest.engine_profile` and
 `engine_profile_sync_id`); the server builds no run request. `GET
@@ -694,11 +700,15 @@ does not work. The statement bypasses gorm, whose logging and tracing would reco
 ciphertext. Operator steps: [deploy/README.md](../deploy/README.md#更换加密密钥).
 
 **Leases.** An agentred gets a key only through `POST /v1/engine/leases`: same account, not
-revoked, inside the provider's reach, valid for `engine_svc.LeaseTTL` (30 minutes), re-checked
-on every renewal. Removing a device, deleting a provider, changing its key or endpoint, or
-narrowing its reach (`engine_svc.ProviderLeaseRevocation` decides which devices lose it; the
-same rule runs for console writes and desktop pushes) publishes a `lease_revoked` frame on
-the account channel after the write commits. `accountchan_ctr` turns it into
+revoked, valid for `engine_svc.LeaseTTL` (30 minutes), re-checked on every renewal. Existence,
+enabled and reach come from one shared `dispatch.CheckProvider` call — the same rule dispatch
+uses — so a turn lease is refused exactly when dispatch refuses the device because of the
+provider: disabled before unreachable, and an empty or unknown `reach` mode reaches no device.
+`test` and `discover` may still lease a disabled provider (they are how it gets enabled).
+Removing a device, deleting a provider, changing its key or endpoint, or narrowing its reach
+(`engine_svc.ProviderLeaseRevocation` decides which devices lose it; the same rule runs for
+console writes and desktop pushes) publishes a `lease_revoked` frame on the account channel
+after the write commits. `accountchan_ctr` turns it into
 `Notification.account_lease_revoked{provider_keys}` and delivers it only on the daemon
 connections whose fingerprint the frame names (all daemons when it names none); client
 connections never receive it.

@@ -36,7 +36,7 @@ import type { OrgIdMaps } from "./adapter";
 import {
   buildEngineOptions,
   departmentFollow,
-  departmentInheritedSyncId,
+  inheritedOption,
   type OrgEngineProfileItem,
 } from "./engine";
 import { engineProfileCreatePath } from "@/lib/engineProfileCreate";
@@ -52,7 +52,6 @@ export interface OrgDepartmentDetailProps {
   departmentModel: OrgDepartmentModel;
   agents: OrgAgentModel[];
   departments: OrgDepartmentModel[];
-  departmentBySync: ReadonlyMap<string, OrgDepartmentItem>;
   engineProfiles: readonly OrgEngineProfileItem[];
   providers: readonly EngineProvider[];
   maps: OrgIdMaps;
@@ -74,13 +73,6 @@ export function OrgDepartmentDetail(props: OrgDepartmentDetailProps) {
   const engine = React.useMemo(
     () => buildEngineOptions(props.engineProfiles, props.providers),
     [props.engineProfiles, props.providers],
-  );
-  const inheritedId = engine.idOf(
-    departmentInheritedSyncId(
-      department,
-      props.departmentBySync,
-      props.engineProfiles,
-    ),
   );
 
   const [deleteOpen, setDeleteOpen] = React.useState(false);
@@ -255,9 +247,7 @@ export function OrgDepartmentDetail(props: OrgDepartmentDetailProps) {
             scope="department"
             value={engine.idOf(department.default_engine_profile_sync_id)}
             profiles={engine.options}
-            inherited={
-              inheritedId > 0 ? (engine.options[inheritedId - 1] ?? null) : null
-            }
+            inherited={inheritedOption(engine, department.inherited_engine)}
             follow={departmentFollow(department)}
             onChange={(id) =>
               save({ default_engine_profile_sync_id: engine.syncOf(id) })

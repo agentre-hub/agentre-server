@@ -48,6 +48,8 @@ const chart: OrgChartResponse = {
       ]),
       engine: { exec_constraint: { mode: "any" } },
       effective_engine: { sync_id: "", name: "", runtime: "" },
+      engine_source: "",
+      inherited_engine: { sync_id: "", name: "", runtime: "" },
       engine_follows: true,
     },
   ],

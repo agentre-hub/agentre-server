@@ -66,15 +66,28 @@ func (s *leaseSvc) Issue(ctx context.Context, in LeaseInput) (*syncwire.LeaseRes
 	if d.Kind != device_entity.KindAgentred {
 		return nil, s.refuse(ctx, in, "device is not an agentred", i18n.NewForbiddenError(ctx, code.EngineLeaseDeviceNotAllowed))
 	}
+	// openedProvider 先判存在：不存在、已删除、不是供应商都回 EngineProviderNotFound，
+	// 损坏或打不开的载荷保持它自己的错误。打开之后供应商一定存在，所以下面 CheckProvider
+	// 的「存在」一项按 Found=true 参与，实际由这里先判掉。
 	p, err := openedProvider(ctx, in.UserID, in.ProviderKey)
 	if err != nil {
 		return nil, err
 	}
-	if !dispatch.Reachable(p.Reach, d.Fingerprint) {
-		return nil, s.refuse(ctx, in, "device outside provider reach", i18n.NewForbiddenError(ctx, code.EngineLeaseProviderUnreachable))
-	}
-	if !p.Enabled && in.Purpose == syncwire.LeasePurposeTurn {
+	// 存在、已启用与「谁能连到」用共享规则一次判完，与派发同一份、同一个顺序：停用先于
+	// 连不到；测试连接与发现模型跳过启用检查。
+	switch reason := dispatch.CheckProvider(in.ProviderKey, dispatch.Provider{
+		Found: true, Name: p.Name, Enabled: p.Enabled, Reach: p.Reach,
+	}, d.Fingerprint, in.Purpose); reason.Code {
+	case dispatch.ReasonNone:
+	case dispatch.ReasonProviderNotFound:
+		return nil, s.refuse(ctx, in, "provider not found", i18n.NewNotFoundError(ctx, code.EngineProviderNotFound))
+	case dispatch.ReasonProviderDisabled:
 		return nil, s.refuse(ctx, in, "provider disabled", i18n.NewForbiddenError(ctx, code.EngineLeaseProviderDisabled))
+	case dispatch.ReasonProviderUnreachable:
+		return nil, s.refuse(ctx, in, "device outside provider reach", i18n.NewForbiddenError(ctx, code.EngineLeaseProviderUnreachable))
+	default:
+		// 共享规则里其余的非空原因在租约这一侧都不该出现，但一律拒绝，绝不发 key。
+		return nil, s.refuse(ctx, in, "provider unavailable", i18n.NewForbiddenError(ctx, code.EngineLeaseProviderUnreachable))
 	}
 	if strings.TrimSpace(p.APIKey) == "" {
 		return nil, s.refuse(ctx, in, "provider has no api key", i18n.NewNotFoundError(ctx, code.EngineLeaseNoCredential))

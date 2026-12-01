@@ -29,6 +29,7 @@ func (w *Workspace) OrgChart(c *gin.Context, req *api.OrgChartRequest) (*api.Org
 			Icon: d.Icon, AccentColor: d.AccentColor, ParentSyncID: d.ParentSyncID,
 			LeadAgentSyncID: d.LeadAgentSyncID, SortOrder: d.SortOrder,
 			DefaultEngineProfileSyncID: d.DefaultEngineProfileSyncID,
+			InheritedEngine:            engineItem(d.InheritedEngine),
 		})
 	}
 	for _, a := range chart.Agents {
@@ -38,6 +39,7 @@ func (w *Workspace) OrgChart(c *gin.Context, req *api.OrgChartRequest) (*api.Org
 			DepartmentSyncID: a.DepartmentSyncID, ParentAgentSyncID: a.ParentAgentSyncID,
 			SortOrder: a.SortOrder, PromptJSON: a.PromptJSON, ToolsJSON: a.ToolsJSON,
 			Engine: orgEngineItem(a.Engine), EffectiveEngine: engineItem(a.EffectiveEngine),
+			EngineSource: a.EngineSource, InheritedEngine: engineItem(a.InheritedEngine),
 			EngineFollows: a.EngineFollows,
 		})
 	}

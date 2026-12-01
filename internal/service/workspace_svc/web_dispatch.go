@@ -34,12 +34,16 @@ var dispatchKinds = []string{
 
 // dispatchAccount 是一次派发计划读到的账号数据：存活的同步对象按类型与同步标识建好索引。
 type dispatchAccount struct {
-	bySync map[string]*sync_entity.SyncObject
-	byKind map[string][]*sync_entity.SyncObject
+	bySync  map[string]*sync_entity.SyncObject
+	byKind  map[string][]*sync_entity.SyncObject
+	engines sync_entity.AccountEngines
 }
 
 func indexDispatchRows(rows []*sync_entity.SyncObject) *dispatchAccount {
-	a := &dispatchAccount{bySync: map[string]*sync_entity.SyncObject{}, byKind: map[string][]*sync_entity.SyncObject{}}
+	a := &dispatchAccount{
+		bySync: map[string]*sync_entity.SyncObject{}, byKind: map[string][]*sync_entity.SyncObject{},
+		engines: sync_entity.BuildAccountEngines(rows),
+	}
 	for _, row := range rows {
 		if row.IsDeleted() {
 			continue
@@ -62,30 +66,23 @@ func (a *dispatchAccount) live(kind, syncID string) *sync_entity.SyncObject {
 	return row
 }
 
-// effectiveEngine 是成员生效的引擎配置：成员自己引用的存活配置 › 所在部门的成员默认引擎 ›
-// 上级部门 › 账号默认（与桌面端 agent_svc.EffectiveEngine 同一条规则）。引用指向已删的
-// 配置时跟随上一级。都没有时 nil。
-func (a *dispatchAccount) effectiveEngine(agent syncwire.AgentPayload) *sync_entity.SyncObject {
-	if p := a.live(syncwire.KindEngineProfile, agent.Engine.EngineProfileSyncID); p != nil {
-		return p
-	}
-	seen := map[string]bool{}
-	for dept := agent.DepartmentSyncID; dept != "" && !seen[dept]; {
-		seen[dept] = true
-		row := a.live(sync_entity.KindDepartment, dept)
-		if row == nil {
-			break
-		}
-		var dp syncwire.DepartmentPayload
-		if json.Unmarshal([]byte(row.Payload), &dp) != nil {
-			break
-		}
-		if p := a.live(syncwire.KindEngineProfile, dp.DefaultEngineProfileSyncID); p != nil {
-			return p
-		}
-		dept = dp.ParentSyncID
-	}
-	return sync_entity.AccountDefaultEngineProfile(a.byKind[syncwire.KindEngineProfile])
+// memberEngine 用共享规则解析一名成员生效的引擎配置与它的来源（成员 › 部门链 › 账号默认）；
+// 都没有时 Profile 为 nil。
+func (a *dispatchAccount) memberEngine(agent syncwire.AgentPayload) dispatch.EffectiveEngine[string, sync_entity.SyncObject] {
+	return a.engines.Resolve(dispatch.MemberRefs[string]{
+		Profile:    agent.Engine.EngineProfileSyncID,
+		Department: agent.DepartmentSyncID,
+	})
+}
+
+// departmentInherited 是部门「跟随上级」会落到的那份配置，没有时 nil。跟随就是它自己没设：
+// 仍从它自己走起，部门循环引用时才不会绕回来把它自己的设置当成上级的（与桌面端
+// department_svc 同一条规则）。
+func (a *dispatchAccount) departmentInherited(syncID string) *sync_entity.SyncObject {
+	own := a.engines.Departments[syncID]
+	a.engines.Departments[syncID] = dispatch.DepartmentRefs[string]{Parent: own.Parent}
+	defer func() { a.engines.Departments[syncID] = own }()
+	return a.engines.Resolve(dispatch.MemberRefs[string]{Department: syncID}).Profile
 }
 
 // devicePrefs 是各设备在账号设备顺序里的位次（排序归 dispatch.OrderDevices）与标签。
@@ -232,7 +229,7 @@ func (s *workspaceSvc) WebDispatchPlan(
 	var agent syncwire.AgentPayload
 	_ = json.Unmarshal([]byte(agentRow.Payload), &agent)
 
-	engineRow := dc.account.effectiveEngine(agent)
+	engineRow := dc.account.memberEngine(agent).Profile
 	if in.EngineSyncID != "" {
 		// 本会话换用的配置必须存活；找不到不静默回到成员那份。
 		if engineRow = dc.account.live(syncwire.KindEngineProfile, in.EngineSyncID); engineRow == nil {

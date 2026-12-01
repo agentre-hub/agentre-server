@@ -21,7 +21,7 @@ const COUNT_SEPARATOR = " · ";
 import { EmptyState, FailureNotice } from "@/components/console";
 import { describeFailure } from "@/lib/describeFailure";
 
-import { targetSummary, type NewConvAgent } from "./types";
+import { canPickAgent, targetSummary, type NewConvAgent } from "./types";
 
 /** 名单这一次没读回来：原值（给 describeFailure 分类）与重读的入口。 */
 export interface RosterLoadFailure {
@@ -63,8 +63,8 @@ export function RosterFailureLine({
  *
  * 三组，顺序固定：最近用过 → 可以开 → 现在开不了。
  *
- *   - 跑不了的**不隐藏也不可点**：藏起来会让人以为 Agent 丢了，可点则是把死路
- *     留到点完之后才说（旧弹层就是这样：选完才告诉你「现在选不了」）。
+ *   - 没有生效引擎配置的**不隐藏也不可点**：藏起来会让人以为 Agent 丢了，可点则是把
+ *     死路留到点完之后才说。有配置但此刻没有设备能跑的仍可挑，原因写在行尾。
  *   - 「最近用过」为空时整组不渲染，不摆一个空标题。
  */
 export function AgentPickList({
@@ -101,16 +101,16 @@ export function AgentPickList({
   const phone = useIsMobile();
 
   const groups = useMemo(() => {
-    // 分组与排序走共享包：桌面端命令面板的 `flattenAgents` 是同一条规则（判据是
-    // chattable 而不是 runnable，结论同名），此前两端各写了一份。
+    // 分组与排序走共享包：与桌面端命令面板的 `flattenAgents` 同一条规则（判据都是有没有
+    // 生效的引擎配置），此前两端各写了一份。
     // 「最近用过」按记录顺序走、不重排成账号顺序——它的价值就是那个顺序；
-    // 跑不了的不进这一组，也不隐藏。这些都由包那只函数负责，这里只摆标题。
+    // 挑不了的不进这一组，也不隐藏。这些都由包那只函数负责，这里只摆标题。
     //
     // 本站没有「置顶」，所以不传 pinned。
     const { recent, available, unavailable } = groupAgentsForPicking({
       agents,
       key: (a) => a.sync_id,
-      available: (a) => a.runnable,
+      available: (a) => canPickAgent(a),
       recentKeys: recentIds,
     });
     return [
@@ -257,18 +257,18 @@ function AgentRow({
   onPick: (agent: NewConvAgent) => void;
 }) {
   const { t } = useTranslation();
-  const runnable = agent.runnable;
+  const pickable = canPickAgent(agent);
   return (
     <button
       type="button"
       data-testid={`agent-pick-${agent.sync_id}`}
-      disabled={!runnable}
-      // 跑不了时禁用而不是移除：读屏用户也要读得到「它在，只是现在开不了，原因是…」。
-      aria-disabled={!runnable}
+      disabled={!pickable}
+      // 挑不了时禁用而不是移除：读屏用户也要读得到「它在，只是现在开不了，原因是…」。
+      aria-disabled={!pickable}
       onClick={() => onPick(agent)}
       className={cn(
         "flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left transition-colors",
-        runnable
+        pickable
           ? "bg-field-fill hover:bg-field-fill-hover"
           : "cursor-not-allowed bg-secondary",
       )}
@@ -283,7 +283,7 @@ function AgentRow({
         <span
           className={cn(
             "truncate text-aux font-semibold",
-            runnable ? "text-foreground" : "text-muted-foreground",
+            pickable ? "text-foreground" : "text-muted-foreground",
           )}
         >
           {agent.name}
@@ -292,13 +292,13 @@ function AgentRow({
           data-testid={`agent-pick-${agent.sync_id}-target`}
           className={cn(
             "truncate text-2xs",
-            runnable ? "text-muted-foreground" : "text-status-waiting-text",
+            pickable ? "text-muted-foreground" : "text-status-waiting-text",
           )}
         >
           {targetSummary(agent, t)}
         </span>
       </span>
-      {runnable && (
+      {pickable && (
         <ChevronRight
           aria-hidden="true"
           className="size-4 shrink-0 text-decorative-foreground"

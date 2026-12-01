@@ -33,6 +33,8 @@ type OrgDepartmentItem struct {
 	SortOrder       int    `json:"sort_order"`
 	// DefaultEngineProfileSyncID 是部门的成员默认引擎；缺席 = 跟随上级（顶层跟随账号默认）。
 	DefaultEngineProfileSyncID string `json:"default_engine_profile_sync_id,omitempty"`
+	// InheritedEngine 是「跟随上级」会落到的那份配置（跳过它自己）；没有时字段都是空串。
+	InheritedEngine DispatchEngineItem `json:"inherited_engine"`
 }
 
 // ExecConstraintItem 是成员「在哪跑」的约束：mode 取 any / labels / devices；labels 只在 labels
@@ -79,6 +81,10 @@ type OrgAgentItem struct {
 	// EffectiveEngine 是生效的引擎配置（成员 › 部门链 › 账号默认），EngineFollows 为真 =
 	// 跟随上一级。账号里一份配置都没有时 effective_engine 的字段都是空串。
 	EffectiveEngine DispatchEngineItem `json:"effective_engine"`
+	// EngineSource 是生效配置的来源：member / department / account_default，没有时为空串。
+	EngineSource string `json:"engine_source"`
+	// InheritedEngine 是「跟随」会落到的那份配置（不看成员自己的引用）；没有时字段都是空串。
+	InheritedEngine DispatchEngineItem `json:"inherited_engine"`
 	EngineFollows   bool               `json:"engine_follows"`
 }
 

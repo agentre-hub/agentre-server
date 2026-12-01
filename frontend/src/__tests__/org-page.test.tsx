@@ -47,8 +47,26 @@ const mockedStartChannel = vi.mocked(accountChannel.startAccountChannel);
  */
 const chart: OrgChartResponse = {
   departments: [
-    { sync_id: "dept-eng", name: "Engineering", sort_order: 0 },
-    { sync_id: "dept-empty", name: "Empty Dept", sort_order: 1 },
+    {
+      sync_id: "dept-eng",
+      name: "Engineering",
+      sort_order: 0,
+      inherited_engine: {
+        sync_id: "p-claude",
+        name: "Claude work",
+        runtime: "claudecode",
+      },
+    },
+    {
+      sync_id: "dept-empty",
+      name: "Empty Dept",
+      sort_order: 1,
+      inherited_engine: {
+        sync_id: "p-claude",
+        name: "Claude work",
+        runtime: "claudecode",
+      },
+    },
   ],
   agents: [
     {
@@ -58,6 +76,12 @@ const chart: OrgChartResponse = {
       sort_order: 0,
       engine: { exec_constraint: { mode: "any" } },
       effective_engine: { sync_id: "", name: "", runtime: "" },
+      engine_source: "",
+      inherited_engine: {
+        sync_id: "p-claude",
+        name: "Claude work",
+        runtime: "claudecode",
+      },
       engine_follows: true,
     },
     {
@@ -78,6 +102,12 @@ const chart: OrgChartResponse = {
         sync_id: "p-claude",
         name: "Claude work",
         runtime: "claudecode",
+      },
+      engine_source: "member",
+      inherited_engine: {
+        sync_id: "p-codex",
+        name: "Codex work",
+        runtime: "codex",
       },
       engine_follows: false,
     },
@@ -103,7 +133,7 @@ const engineProfiles = [
     type: "codex",
     provider_key: "",
     model_key: "",
-    reasoning_effort: "",
+    reasoning_effort: "high",
     account_default: false,
     agent_count: 0,
   },
@@ -194,10 +224,10 @@ function sideApi(path: string): unknown {
   return undefined;
 }
 
-function mockOrgApi() {
+function mockOrgApi(served: OrgChartResponse = chart) {
   mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
     if (path === "/v1/workspace/org" && (!init || init.method === undefined))
-      return chart;
+      return served;
     const side = sideApi(path);
     if (side !== undefined) return side;
     if (init?.method === "POST") {
@@ -438,6 +468,7 @@ describe("预设头像：存 preset key 就画预设图", () => {
         name: "Dev Team",
         icon: "preset:team-dev",
         sort_order: 0,
+        inherited_engine: { sync_id: "", name: "", runtime: "" },
       },
     ],
     agents: [
@@ -449,6 +480,8 @@ describe("预设头像：存 preset key 就画预设图", () => {
         sort_order: 0,
         engine: { exec_constraint: { mode: "any" } },
         effective_engine: { sync_id: "", name: "", runtime: "" },
+        engine_source: "",
+        inherited_engine: { sync_id: "", name: "", runtime: "" },
         engine_follows: true,
       },
     ],
@@ -1475,6 +1508,63 @@ describe("成员「执行」栏：引擎 / 技能 / 在哪跑 / 现在能跑在�
     );
   });
 
+  it("「跟随」会落到哪份只看服务端给的值；引擎清单里没有它时照样写出名字", async () => {
+    mockOrgApi({
+      ...chart,
+      agents: chart.agents.map((a) =>
+        a.sync_id === "agent-alice"
+          ? {
+              ...a,
+              inherited_engine: {
+                sync_id: "p-late",
+                name: "Late profile",
+                runtime: "codex",
+              },
+            }
+          : a,
+      ),
+    });
+    renderOrg();
+    await selectAlice();
+
+    const engine = await screen.findByRole("region", { name: "Engine" });
+    fireEvent.click(
+      within(engine).getByRole("button", { name: /Claude work/ }),
+    );
+    expect(
+      await screen.findByRole("menuitemradio", {
+        name: /Follows Engineering · Late profile/,
+      }),
+    ).toBeTruthy();
+  });
+
+  it("成员跟随时，卡上带出清单里那份配置的推理档", async () => {
+    const codex = { sync_id: "p-codex", name: "Codex work", runtime: "codex" };
+    mockOrgApi({
+      ...chart,
+      agents: chart.agents.map((a) =>
+        a.sync_id === "agent-alice"
+          ? {
+              ...a,
+              engine: { exec_constraint: { mode: "any" } },
+              effective_engine: codex,
+              inherited_engine: codex,
+              engine_source: "department" as const,
+              engine_follows: true,
+            }
+          : a,
+      ),
+    });
+    renderOrg();
+    await selectAlice();
+
+    const engine = await screen.findByRole("region", { name: "Engine" });
+    const card = await within(engine).findByRole("button", {
+      name: /Codex work.*Follows Engineering/,
+    });
+    await waitFor(() => expect(card.textContent).toContain("High · high"));
+  });
+
   it("挑另一份配置写它的 sync_id", async () => {
     renderOrg();
     await selectAlice();
@@ -1595,6 +1685,76 @@ describe("成员「执行」栏：引擎 / 技能 / 在哪跑 / 现在能跑在�
     );
   });
 
+  it("对另一种运行时做的授权移除后，记下的是当前运行时", async () => {
+    mockOrgApi({
+      ...chart,
+      agents: chart.agents.map((a) =>
+        a.sync_id === "agent-alice"
+          ? { ...a, engine: { ...a.engine, skill_grants_runtime: "codex" } }
+          : a,
+      ),
+    });
+    renderOrg();
+    await selectAlice();
+
+    const skills = screen.getByRole("region", { name: "Skills" });
+    fireEvent.click(
+      await within(skills).findByRole("button", {
+        name: "Remove stale grants",
+      }),
+    );
+    await waitFor(() =>
+      expect(lastUpdateBody("/v1/workspace/org/agents/update")).toEqual({
+        sync_id: "agent-alice",
+        engine: { skill_grants_runtime: "claudecode", skill_grants_json: "[]" },
+      }),
+    );
+  });
+
+  it("没有生效引擎配置时授权照常显示、不算失效；撤销其中一条仍记着原来的运行时", async () => {
+    mockOrgApi({
+      ...chart,
+      agents: chart.agents.map((a) =>
+        a.sync_id === "agent-alice"
+          ? {
+              ...a,
+              engine: {
+                ...a.engine,
+                skill_grants_json: JSON.stringify([
+                  { id: "skill-1", enabled: true },
+                  { id: "skill-2", enabled: true },
+                ]),
+              },
+              effective_engine: { sync_id: "", name: "", runtime: "" },
+              engine_source: "" as const,
+              inherited_engine: { sync_id: "", name: "", runtime: "" },
+              engine_follows: true,
+            }
+          : a,
+      ),
+    });
+    renderOrg();
+    await selectAlice();
+
+    const skills = screen.getByRole("region", { name: "Skills" });
+    await within(skills).findByRole("button", { name: /Remove skill-2/ });
+    expect(
+      within(skills).queryByRole("button", { name: "Remove stale grants" }),
+    ).toBeNull();
+    fireEvent.click(
+      within(skills).getByRole("button", { name: /Remove skill-1/ }),
+    );
+    await waitFor(() =>
+      expect(lastUpdateBody("/v1/workspace/org/agents/update")).toEqual({
+        sync_id: "agent-alice",
+        engine: {
+          skill_grants_runtime: "claudecode",
+          skill_grants_json: JSON.stringify([{ id: "skill-2", enabled: true }]),
+        },
+      }),
+    );
+  });
+
   it("运行时没有技能包时只写一行原因，不拨号", async () => {
     const piChart: OrgChartResponse = {
       ...chart,
@@ -1654,6 +1814,75 @@ describe("部门「成员默认引擎」", () => {
       }),
     );
   });
+
+  it("部门跟随时，卡上带出清单里那份配置的推理档", async () => {
+    mockOrgApi({
+      ...chart,
+      departments: chart.departments.map((d) =>
+        d.sync_id === "dept-empty"
+          ? {
+              ...d,
+              inherited_engine: {
+                sync_id: "p-codex",
+                name: "Codex work",
+                runtime: "codex",
+              },
+            }
+          : d,
+      ),
+    });
+    renderOrg();
+    const header = (await screen.findByText("Empty Dept")).closest(
+      '[data-slot="org-group-header"]',
+    ) as HTMLElement;
+    fireEvent.click(within(header).getByTestId(/^org-group-select-/));
+
+    const field = await screen.findByRole("region", {
+      name: "Default engine for members",
+    });
+    const card = await within(field).findByRole("button", {
+      name: /Codex work.*Follows account default/,
+    });
+    await waitFor(() => expect(card.textContent).toContain("High · high"));
+  });
+
+  it.each([
+    ["清单里有", "p-codex", "Codex work"],
+    ["清单里没有", "p-late", "Late profile"],
+  ])(
+    "「跟随上级」会落到哪份只看服务端给的值，不看部门自己的设置（%s）",
+    async (_, syncId, name) => {
+      mockOrgApi({
+        ...chart,
+        departments: chart.departments.map((d) =>
+          d.sync_id === "dept-empty"
+            ? {
+                ...d,
+                default_engine_profile_sync_id: "p-claude",
+                inherited_engine: { sync_id: syncId, name, runtime: "codex" },
+              }
+            : d,
+        ),
+      });
+      renderOrg();
+      const header = (await screen.findByText("Empty Dept")).closest(
+        '[data-slot="org-group-header"]',
+      ) as HTMLElement;
+      fireEvent.click(within(header).getByTestId(/^org-group-select-/));
+
+      const field = await screen.findByRole("region", {
+        name: "Default engine for members",
+      });
+      fireEvent.click(
+        await within(field).findByRole("button", { name: /Claude work/ }),
+      );
+      expect(
+        await screen.findByRole("menuitemradio", {
+          name: `Follows account default · ${name}`,
+        }),
+      ).toBeTruthy();
+    },
+  );
 });
 
 describe("引擎配置在这一页只能被选用、不能就地新建或编辑（R19）", () => {

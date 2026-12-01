@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -215,6 +216,18 @@ func TestGet_GivenAgentFollowingItsDepartmentChain_ThenEngineIDIsTheNearestDepar
 		ids = append(ids, it.GetEngine().GetId())
 	}
 	assert.Contains(t, ids, a.GetEngineId(), "engine_id 与 CtlEngine.id 是同一套 id")
+}
+
+func TestGet_GivenNoEngineProfileAnywhere_ThenAgentEngineIDIsZeroAndItFollows(t *testing.T) {
+	rows := slices.DeleteFunc(fixtureRows(), func(r *sync_entity.SyncObject) bool {
+		return r.Kind == syncwire.KindEngineProfile
+	})
+	h := setupWith(t, rows)
+	resp, err := h.do(t, fromAgentred, get(agentrewire.CtlKind_CTL_KIND_AGENT, 20), false)
+	require.NoError(t, err)
+	a := resp.GetGet().GetResource().GetAgent()
+	assert.Zero(t, a.GetEngineId())
+	assert.True(t, a.GetEngineFollows())
 }
 
 // engine_id 是只读的：成员的引擎配置在组织页（或桌面端）改，ctl 写它是用法错误。

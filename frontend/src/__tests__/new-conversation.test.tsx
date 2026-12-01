@@ -505,8 +505,9 @@ describe("挑 Agent：清单还在路上时不谎报「一个都没有」", () =
 });
 
 describe("挑一个 Agent", () => {
-  it("跑不了的 Agent 摆出来但点不动，且行尾说清楚为什么", async () => {
+  it("有生效配置但此刻没有设备能跑的 Agent 仍可挑，行尾说清楚为什么", async () => {
     stubReads();
+    mockFetchPlan.mockResolvedValue(allUnavailablePlan);
     renderChat();
 
     fireEvent.click(
@@ -516,14 +517,14 @@ describe("挑一个 Agent", () => {
     );
 
     const blocked = await screen.findByTestId("agent-pick-agent-2");
-    expect(blocked.hasAttribute("disabled")).toBe(true);
+    expect(blocked.hasAttribute("disabled")).toBe(false);
     // 名单只知道「此刻有没有设备能跑它」：原因说缺的是哪一环（逐台原因在派发计划里）。
     expect(screen.getByTestId("agent-pick-agent-2-target").textContent).toBe(
       "No device can run it right now",
     );
 
     fireEvent.click(blocked);
-    expect(screen.queryByTestId("draft-session")).toBeNull();
+    expect(await screen.findByTestId("draft-session")).toBeTruthy();
   });
 
   it("Agent 选过图标时清单里画的是那一枚，不是名字首字母", async () => {
@@ -3280,16 +3281,19 @@ describe("手机上的新对话", () => {
     ).toHaveLength(0);
   });
 
-  it("✎ 弹出的是共享包 DialogShell 的底部弹层，三段与「从项目里挑」都在，开不了的不可点且写明原因", async () => {
+  it("✎ 弹出的是共享包 DialogShell 的底部弹层，三段与「从项目里挑」都在，没有生效配置的不可点且写明原因", async () => {
     const sheet = await openPhoneSheet();
     expect(sheet.closest('[data-slot="dialog-shell-content"]')).not.toBeNull();
     expect(within(sheet).getByTestId("agent-group-available")).toBeTruthy();
+    // agent-2 有生效配置，只是此刻没有设备能跑：仍可挑，原因写在行尾。
     const blocked = within(sheet).getByTestId("agent-pick-agent-2");
-    expect(blocked.hasAttribute("disabled")).toBe(true);
+    expect(blocked.hasAttribute("disabled")).toBe(false);
     expect(
       within(sheet).getByTestId("agent-pick-agent-2-target").textContent,
     ).toBe("No device can run it right now");
-    expect(within(sheet).getByTestId("agent-group-unavailable")).toBeTruthy();
+    expect(
+      within(sheet).getByRole("button", { name: /Docs Agent/ }),
+    ).toBeTruthy();
     expect(within(sheet).getByTestId("sheet-from-project")).toBeTruthy();
   });
 

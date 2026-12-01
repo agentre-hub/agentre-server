@@ -39,6 +39,14 @@ export interface NewConvProject {
 }
 
 /**
+ * 能不能挑这名成员开新对话：只看有没有生效的引擎配置（规格 2026-11-25「派发 › 能否对话」）。
+ * 此刻有没有设备能跑由派发结果决定，不在这里挡住挑选。
+ */
+export function canPickAgent(agent: NewConvAgent): boolean {
+  return agent.engine.sync_id !== "";
+}
+
+/**
  * 行尾那句：能跑时写它用哪份引擎配置；跑不了时说缺的是哪一环——一份引擎配置都解析
  * 不到，还是有配置但此刻没有设备能跑（逐台原因在派发计划里）。
  */

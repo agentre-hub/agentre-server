@@ -90,7 +90,9 @@ export function OrgMemberSkills({
 
   const write = (next: SkillAuthorization[]) =>
     onSaveEngine({
-      skill_grants_runtime: runtime,
+      // 没有生效的配置时只能撤销：剩下的那些仍是对原来的运行时做的。
+      skill_grants_runtime:
+        runtime || (agent.engine.skill_grants_runtime ?? ""),
       skill_grants_json: serializeSkillAuthorizations(next),
     });
 

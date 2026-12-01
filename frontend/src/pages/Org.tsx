@@ -557,7 +557,6 @@ export default function Org() {
                 departmentModel={selectedDepartmentModel}
                 agents={models.agents}
                 departments={models.departments}
-                departmentBySync={models.departmentBySync}
                 engineProfiles={engineProfiles}
                 providers={providers}
                 maps={models.maps}

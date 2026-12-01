@@ -275,3 +275,93 @@ func TestUpdateOrgObject_GivenExecConstraint_ThenNormalizedAndEmptyListRejected(
 	require.True(t, ok)
 	assert.Equal(t, map[string]any{"mode": "labels", "labels": []any{"gpu", "a100"}}, engine["exec_constraint"])
 }
+
+// 组织面读到的来源与服务端算好的「跟随」结果：控制台不再自己沿部门链计算（规格 2026-11-25
+// 「派发 › 控制台和桌面端显示的生效引擎及其来源都由后端返回」）。
+func TestOrgChart_GivenEngineChains_ThenCarriesSourceAndWhatFollowingWouldLandOn(t *testing.T) {
+	f := newDispatchFixture(t)
+	f.profile("p-default", "claudecode", "", true)
+	f.profile("p-dept", "codex", "", false)
+	f.profile("p-child", "codex", "", false)
+	f.profile("p-own", "claudecode", "", false)
+	f.row(sync_entity.KindDepartment, "d-root", syncwire.DepartmentPayload{
+		Name: "Root", DefaultEngineProfileSyncID: "p-dept"})
+	f.row(sync_entity.KindDepartment, "d-child", syncwire.DepartmentPayload{
+		Name: "Child", ParentSyncID: "d-root", DefaultEngineProfileSyncID: "p-child"})
+	f.agent("a-own", "d-child", "p-own", syncwire.ExecConstraintPayload{Mode: "any"})
+	f.agent("a-follow", "d-child", "", syncwire.ExecConstraintPayload{Mode: "any"})
+	f.agent("a-default", "", "", syncwire.ExecConstraintPayload{Mode: "any"})
+	f.agent("a-gone", "d-child", "p-gone", syncwire.ExecConstraintPayload{Mode: "any"})
+
+	got, err := f.svc.OrgChart(f.ctx, 7)
+	require.NoError(t, err)
+
+	byID := map[string]OrgAgentView{}
+	for _, a := range got.Agents {
+		byID[a.SyncID] = a
+	}
+	own := byID["a-own"]
+	assert.Equal(t, "member", own.EngineSource)
+	assert.Equal(t, "p-own", own.EffectiveEngine.SyncID)
+	assert.Equal(t, "p-child", own.InheritedEngine.SyncID, "跟随部门会落到所在部门的默认")
+
+	follow := byID["a-follow"]
+	assert.Equal(t, "department", follow.EngineSource)
+	assert.Equal(t, "p-child", follow.EffectiveEngine.SyncID)
+	assert.Equal(t, "p-child", follow.InheritedEngine.SyncID)
+
+	def := byID["a-default"]
+	assert.Equal(t, "account_default", def.EngineSource)
+	assert.Equal(t, "p-default", def.InheritedEngine.SyncID)
+
+	gone := byID["a-gone"]
+	assert.Equal(t, "department", gone.EngineSource, "引用的配置已删：继续往上一级找")
+	assert.Equal(t, "p-child", gone.EffectiveEngine.SyncID)
+
+	byDept := map[string]OrgDepartmentView{}
+	for _, d := range got.Departments {
+		byDept[d.SyncID] = d
+	}
+	assert.Equal(t, "p-default", byDept["d-root"].InheritedEngine.SyncID, "顶层部门跟随账号默认")
+	assert.Equal(t, "p-dept", byDept["d-child"].InheritedEngine.SyncID, "跳过自己的默认，从上级部门开始")
+}
+
+func TestOrgChart_GivenNoEngineAnywhere_ThenSourceAndInheritedEngineAreEmpty(t *testing.T) {
+	f := newDispatchFixture(t)
+	f.row(sync_entity.KindDepartment, "d-1", syncwire.DepartmentPayload{Name: "Root"})
+	f.agent("a-1", "d-1", "", syncwire.ExecConstraintPayload{Mode: "any"})
+
+	got, err := f.svc.OrgChart(f.ctx, 7)
+	require.NoError(t, err)
+	require.Len(t, got.Agents, 1)
+	assert.Empty(t, got.Agents[0].EngineSource)
+	assert.Equal(t, DispatchEngineView{}, got.Agents[0].InheritedEngine)
+	require.Len(t, got.Departments, 1)
+	assert.Equal(t, DispatchEngineView{}, got.Departments[0].InheritedEngine)
+}
+
+// 部门循环引用时「跟随上级」不会绕回来把它自己的设置当成上级的（与桌面端 department_svc
+// 同一条规则）；部门自己的设置对别的部门仍然有效。
+func TestOrgChart_GivenDepartmentCycle_ThenFollowingNeverLandsOnTheDepartmentsOwnEngine(t *testing.T) {
+	f := newDispatchFixture(t)
+	f.profile("p-default", "claudecode", "", true)
+	f.profile("p-a", "codex", "", false)
+	f.row(sync_entity.KindDepartment, "d-a", syncwire.DepartmentPayload{
+		Name: "A", ParentSyncID: "d-b", DefaultEngineProfileSyncID: "p-a"})
+	f.row(sync_entity.KindDepartment, "d-b", syncwire.DepartmentPayload{Name: "B", ParentSyncID: "d-a"})
+	f.row(sync_entity.KindDepartment, "d-self", syncwire.DepartmentPayload{
+		Name: "Self", ParentSyncID: "d-self", DefaultEngineProfileSyncID: "p-a"})
+	f.agent("a-in-a", "d-a", "", syncwire.ExecConstraintPayload{Mode: "any"})
+
+	got, err := f.svc.OrgChart(f.ctx, 7)
+	require.NoError(t, err)
+	byDept := map[string]OrgDepartmentView{}
+	for _, d := range got.Departments {
+		byDept[d.SyncID] = d
+	}
+	assert.Equal(t, "p-default", byDept["d-a"].InheritedEngine.SyncID)
+	assert.Equal(t, "p-default", byDept["d-self"].InheritedEngine.SyncID)
+	assert.Equal(t, "p-a", byDept["d-b"].InheritedEngine.SyncID, "上级部门的设置照常继承")
+	require.Len(t, got.Agents, 1)
+	assert.Equal(t, "p-a", got.Agents[0].EffectiveEngine.SyncID, "算部门的继承不影响成员的结果")
+}

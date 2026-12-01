@@ -62,6 +62,13 @@ const blocked: NewConvAgent = {
   engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
   engine_follows: true,
 };
+const noEngine: NewConvAgent = {
+  ...blocked,
+  sync_id: "a-3",
+  name: "No engine",
+  engine: { sync_id: "", name: "", runtime: "" },
+  runnable: false,
+};
 const projects: NewConvProject[] = [{ sync_id: "p-1", name: "frontend" }];
 
 function reason(code: string) {
@@ -147,7 +154,7 @@ describe("新建对话：选择列表无边线，行落在填充上", () => {
     const { container } = wrap(
       <>
         <AgentPickList
-          agents={[runnable, blocked]}
+          agents={[runnable, blocked, noEngine]}
           recentIds={[]}
           onPick={() => {}}
         />
@@ -158,7 +165,11 @@ describe("新建对话：选择列表无边线，行落在填充上", () => {
     const row = screen.getByTestId("agent-pick-a-1");
     expect(row.className).toContain("bg-field-fill");
     expect(row.className).toContain("hover:bg-field-fill-hover");
+    // 有生效配置、只是此刻没有设备能跑：仍可挑。
     expect(screen.getByTestId("agent-pick-a-2").className).toContain(
+      "bg-field-fill",
+    );
+    expect(screen.getByTestId("agent-pick-a-3").className).toContain(
       "cursor-not-allowed",
     );
   });
@@ -204,6 +215,28 @@ describe("新建对话：选择列表无边线，行落在填充上", () => {
     expect(screen.getByTestId("project-agent-a-1").className).toContain(
       "bg-field-fill",
     );
+  });
+
+  it("从项目里挑：有生效配置但此刻没有设备能跑的仍可挑，没有生效配置的不可点", () => {
+    const onPick = vi.fn();
+    wrap(
+      <ProjectAgentPane
+        projects={projects}
+        agents={[runnable, blocked, noEngine]}
+        onPick={onPick}
+        onBack={vi.fn()}
+      />,
+    );
+    const row = screen.getByTestId("project-agent-a-2");
+    expect(row.className).toContain("bg-field-fill");
+    expect(row.textContent).toContain("No device can run it right now");
+    fireEvent.click(row);
+    expect(onPick).toHaveBeenCalledWith(blocked);
+
+    const bare = screen.getByTestId("project-agent-a-3");
+    expect(bare.className).toContain("cursor-not-allowed");
+    fireEvent.click(bare);
+    expect(onPick).toHaveBeenCalledTimes(1);
   });
 
   it("从项目里挑：窄屏横排的项目 chip 是填充，没有结构线", () => {

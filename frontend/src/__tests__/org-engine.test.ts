@@ -3,12 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   buildEngineOptions,
   departmentFollow,
-  departmentInheritedSyncId,
   memberAvailabilityView,
   memberConstraintOf,
   memberFollow,
-  memberInheritedSyncId,
   memberMissingSkillPacks,
+  inheritedOption,
   memberSkillGrantsOf,
   type OrgEngineProfileItem,
 } from "@/pages/org/engine";
@@ -37,7 +36,13 @@ function profile(over: Partial<OrgEngineProfileItem>): OrgEngineProfileItem {
 }
 
 function dept(over: Partial<OrgDepartmentItem>): OrgDepartmentItem {
-  return { sync_id: "d-1", name: "Dept", sort_order: 0, ...over };
+  return {
+    sync_id: "d-1",
+    name: "Dept",
+    sort_order: 0,
+    inherited_engine: { sync_id: "", name: "", runtime: "" },
+    ...over,
+  };
 }
 
 function agent(over: Partial<OrgAgentItem>): OrgAgentItem {
@@ -47,6 +52,8 @@ function agent(over: Partial<OrgAgentItem>): OrgAgentItem {
     sort_order: 0,
     engine: { exec_constraint: { mode: "any" } },
     effective_engine: { sync_id: "", name: "", runtime: "" },
+    engine_source: "",
+    inherited_engine: { sync_id: "", name: "", runtime: "" },
     engine_follows: true,
     ...over,
   };
@@ -107,100 +114,64 @@ describe("buildEngineOptions", () => {
   });
 });
 
-describe("inheritance chain", () => {
-  const profiles = [
-    profile({ sync_id: "p-default", account_default: true }),
-    profile({ sync_id: "p-eng" }),
-  ];
-  const departments = new Map(
+describe("inheritedOption", () => {
+  const engine = buildEngineOptions(
     [
-      dept({ sync_id: "d-root", default_engine_profile_sync_id: "p-eng" }),
-      dept({ sync_id: "d-child", parent_sync_id: "d-root" }),
-      dept({
-        sync_id: "d-stale",
-        default_engine_profile_sync_id: "p-deleted",
-      }),
-    ].map((d) => [d.sync_id, d]),
+      profile({ sync_id: "p-1" }),
+      profile({ sync_id: "p-2", name: "Listed", reasoning_effort: "high" }),
+    ],
+    [],
   );
 
-  it("Given a member in a child department, When resolving what following lands on, Then it walks up to the first department with a default", () => {
+  it("Given nothing to inherit, When resolved, Then there is no option", () => {
     expect(
-      memberInheritedSyncId(
-        agent({ department_sync_id: "d-child" }),
-        departments,
-        profiles,
-      ),
-    ).toBe("p-eng");
+      inheritedOption(engine, { sync_id: "", name: "", runtime: "" }),
+    ).toBeNull();
   });
 
-  it("Given a department default that points at a deleted profile, When resolving, Then the dead reference counts as unset and the account default wins", () => {
+  it("Given a profile in the loaded list, When resolved, Then the list entry with its details is used", () => {
     expect(
-      memberInheritedSyncId(
-        agent({ department_sync_id: "d-stale" }),
-        departments,
-        profiles,
-      ),
-    ).toBe("p-default");
+      inheritedOption(engine, {
+        sync_id: "p-2",
+        name: "Stale name",
+        runtime: "codex",
+      }),
+    ).toBe(engine.options[1]);
   });
 
-  it("Given a member without a department (reports to another member), When resolving, Then it follows the account default", () => {
+  it("Given a profile missing from the loaded list, When resolved, Then the response supplies its name and runtime", () => {
     expect(
-      memberInheritedSyncId(
-        agent({ parent_agent_sync_id: "a-boss" }),
-        departments,
-        profiles,
-      ),
-    ).toBe("p-default");
+      inheritedOption(engine, {
+        sync_id: "p-late",
+        name: "Late profile",
+        runtime: "codex",
+      }),
+    ).toEqual({ id: 0, name: "Late profile", runtime: "codex" });
+  });
+});
+
+describe("follow labels", () => {
+  const departments = new Map([
+    ["d-eng", dept({ sync_id: "d-eng", name: "Engineering" })],
+  ]);
+
+  it("Given a member in a department, When building its follow label, Then it names the department", () => {
+    expect(
+      memberFollow(agent({ department_sync_id: "d-eng" }), departments),
+    ).toEqual({ kind: "department", name: "Engineering" });
+  });
+
+  it("Given a member without a department, When building its follow label, Then it follows the account default", () => {
     expect(memberFollow(agent({}), departments)).toEqual({
       kind: "accountDefault",
     });
   });
 
-  it("Given a department, When resolving its inherited default, Then its own default is skipped and the parent chain decides", () => {
-    expect(
-      departmentInheritedSyncId(
-        dept({
-          sync_id: "d-child",
-          parent_sync_id: "d-root",
-          default_engine_profile_sync_id: "p-default",
-        }),
-        departments,
-        profiles,
-      ),
-    ).toBe("p-eng");
-    expect(
-      departmentInheritedSyncId(
-        dept({ sync_id: "d-root", default_engine_profile_sync_id: "p-eng" }),
-        departments,
-        profiles,
-      ),
-    ).toBe("p-default");
-    expect(departmentFollow(dept({ parent_sync_id: "d-root" }))).toEqual({
+  it("Given a department with or without a parent, When building its follow label, Then it names the parent or the account default", () => {
+    expect(departmentFollow(dept({ parent_sync_id: "d-eng" }))).toEqual({
       kind: "parentDepartment",
     });
     expect(departmentFollow(dept({}))).toEqual({ kind: "accountDefault" });
-  });
-
-  it("Given a department parent cycle, When resolving, Then it stops instead of looping and falls back to the account default", () => {
-    const cyclic = new Map(
-      [
-        dept({ sync_id: "x", parent_sync_id: "y" }),
-        dept({ sync_id: "y", parent_sync_id: "x" }),
-      ].map((d) => [d.sync_id, d]),
-    );
-    expect(
-      memberInheritedSyncId(
-        agent({ department_sync_id: "x" }),
-        cyclic,
-        profiles,
-      ),
-    ).toBe("p-default");
-  });
-
-  it("Given a member in a department, When building its follow label, Then it names the department", () => {
-    expect(
-      memberFollow(agent({ department_sync_id: "d-child" }), departments),
-    ).toEqual({ kind: "department", name: "Dept" });
   });
 });
 
@@ -261,6 +232,35 @@ describe("memberSkillGrantsOf", () => {
         "claudecode",
       ),
     ).toEqual({ grants: [], invalid: [{ id: "pk@1", enabled: false }] });
+  });
+
+  it("Given grants with no recorded runtime, When read, Then they are all invalid rather than assumed current", () => {
+    expect(
+      memberSkillGrantsOf(
+        agent({
+          engine: {
+            exec_constraint: { mode: "any" },
+            skill_grants_json: '[{"id":"pk@1","enabled":true}]',
+          },
+        }),
+        "claudecode",
+      ),
+    ).toEqual({ grants: [], invalid: [{ id: "pk@1", enabled: true }] });
+  });
+
+  it("Given no effective engine, When read, Then recorded grants are kept instead of reported invalid", () => {
+    expect(
+      memberSkillGrantsOf(
+        agent({
+          engine: {
+            exec_constraint: { mode: "any" },
+            skill_grants_runtime: "claudecode",
+            skill_grants_json: '[{"id":"pk@1","enabled":true}]',
+          },
+        }),
+        "",
+      ),
+    ).toEqual({ grants: [{ id: "pk@1", enabled: true }], invalid: [] });
   });
 
   it("Given malformed grant JSON, When read, Then it is treated as no grants", () => {

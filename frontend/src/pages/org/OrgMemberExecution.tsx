@@ -2,8 +2,8 @@
  * 成员详情「执行」栏的控制台宿主（规格 2026-11-25「成员详情『执行』栏」）：自上而下 引擎 /
  * 技能 / 在哪跑 / 现在能跑在，四块呈现件都在共享包。这里只管取数与写：
  *
- *   · 引擎卡的选项来自 /v1/engine/profiles；「跟随」会落到哪份按部门链 › 账号默认算
- *     （engine.ts）。
+ *   · 引擎卡的选项来自 /v1/engine/profiles；「跟随」会落到哪份取服务端算好的
+ *     inherited_engine。
  *   · 在哪跑的候选（标签、设备）来自账号设备顺序 /v1/engine/device-prefs——只有桌面端与
  *     agentred，与派发的设备来源同一集合。
  *   · 现在能跑在 = 派发计划（/v1/workspace/dispatch-target，不带项目）的逐台判定，服务端
@@ -36,10 +36,10 @@ import type { EngineProvider } from "@/lib/engineCatalog";
 
 import {
   buildEngineOptions,
+  inheritedOption,
   memberAvailabilityView,
   memberConstraintOf,
   memberFollow,
-  memberInheritedSyncId,
   type OrgEngineProfileItem,
 } from "./engine";
 import { engineProfileCreatePath } from "@/lib/engineProfileCreate";
@@ -89,12 +89,7 @@ export function OrgMemberExecution({
     return id > 0 ? (engine.options[id - 1] ?? null) : null;
   };
   const value = engine.idOf(agent.engine.engine_profile_sync_id);
-  // 清单还没到（或读失败）时，跟随那一项按服务端算好的生效配置画名字与运行时。
-  const inherited =
-    optionOf(memberInheritedSyncId(agent, departmentBySync, engineProfiles)) ??
-    (agent.engine_follows && effective?.sync_id
-      ? { id: 0, name: effective.name, runtime: effective.runtime }
-      : null);
+  const inherited = inheritedOption(engine, agent.inherited_engine);
   const effectiveOption = effective?.sync_id
     ? optionOf(effective.sync_id)
     : null;

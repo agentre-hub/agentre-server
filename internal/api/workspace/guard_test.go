@@ -125,10 +125,12 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 		// 已下行的同一个值）与技能授权（桌面端定义的 JSON，只搬运）。
 		"OrgChartResponse": {"Departments", "Agents"},
 		"OrgDepartmentItem": {"SyncID", "Name", "Description", "Icon", "AccentColor",
-			"ParentSyncID", "LeadAgentSyncID", "SortOrder", "DefaultEngineProfileSyncID"},
+			"ParentSyncID", "LeadAgentSyncID", "SortOrder", "DefaultEngineProfileSyncID",
+			"InheritedEngine"},
 		"OrgAgentItem": {"SyncID", "Name", "Description", "AvatarColor", "AvatarIcon",
 			"SystemBadge", "DepartmentSyncID", "ParentAgentSyncID", "SortOrder",
-			"PromptJSON", "ToolsJSON", "Engine", "EffectiveEngine", "EngineFollows"},
+			"PromptJSON", "ToolsJSON", "Engine", "EffectiveEngine", "EngineSource",
+			"InheritedEngine", "EngineFollows"},
 		"OrgAgentEngineItem": {"EngineProfileSyncID", "ExecConstraint", "SkillGrantsRuntime", "SkillGrantsJSON"},
 		"ExecConstraintItem": {"Mode", "Labels", "Devices"},
 		// 转录：原始帧本身（seq/method/params）不是「机器上的东西」，是对话内容

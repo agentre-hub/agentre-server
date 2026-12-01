@@ -23,7 +23,8 @@ func TestOrgChart_ServesDepartmentsAndAgentsForBrowserSession(t *testing.T) {
 			{SyncID: "dept-eng", Name: "工程", AccentColor: "#3B6896",
 				LeadAgentSyncID: "agent-1", SortOrder: 1},
 			{SyncID: "dept-fe", Name: "前端", ParentSyncID: "dept-eng", SortOrder: 2,
-				DefaultEngineProfileSyncID: "ep-2"},
+				DefaultEngineProfileSyncID: "ep-2",
+				InheritedEngine:            workspace_svc.DispatchEngineView{SyncID: "ep-3", Name: "上级的 Codex", Runtime: "codex"}},
 		},
 		Agents: []workspace_svc.OrgAgentView{{
 			SyncID: "agent-1", Name: "前端 Agent", Description: "管样式的",
@@ -36,6 +37,8 @@ func TestOrgChart_ServesDepartmentsAndAgentsForBrowserSession(t *testing.T) {
 				SkillGrantsRuntime:  "codex", SkillGrantsJSON: `{"granted":["web-search"]}`,
 			},
 			EffectiveEngine: workspace_svc.DispatchEngineView{SyncID: "ep-1", Name: "公司的 Codex", Runtime: "codex"},
+			EngineSource:    "member",
+			InheritedEngine: workspace_svc.DispatchEngineView{SyncID: "ep-2", Name: "部门的 Codex", Runtime: "codex"},
 		}},
 	}}
 	server := newWorkspaceTestServer(t, stub)
@@ -54,6 +57,11 @@ func TestOrgChart_ServesDepartmentsAndAgentsForBrowserSession(t *testing.T) {
 			AccentColor     string `json:"accent_color"`
 			SortOrder       int    `json:"sort_order"`
 			DefaultEngine   string `json:"default_engine_profile_sync_id"`
+			InheritedEngine struct {
+				SyncID  string `json:"sync_id"`
+				Name    string `json:"name"`
+				Runtime string `json:"runtime"`
+			} `json:"inherited_engine"`
 		} `json:"departments"`
 		Agents []struct {
 			SyncID            string `json:"sync_id"`
@@ -81,6 +89,12 @@ func TestOrgChart_ServesDepartmentsAndAgentsForBrowserSession(t *testing.T) {
 				Name    string `json:"name"`
 				Runtime string `json:"runtime"`
 			} `json:"effective_engine"`
+			EngineSource    string `json:"engine_source"`
+			InheritedEngine struct {
+				SyncID  string `json:"sync_id"`
+				Name    string `json:"name"`
+				Runtime string `json:"runtime"`
+			} `json:"inherited_engine"`
 			EngineFollows bool `json:"engine_follows"`
 		} `json:"agents"`
 	}
@@ -93,6 +107,9 @@ func TestOrgChart_ServesDepartmentsAndAgentsForBrowserSession(t *testing.T) {
 	assert.Equal(t, "dept-eng", got.Departments[2].ParentSyncID)
 	assert.Equal(t, "ep-2", got.Departments[2].DefaultEngine)
 	assert.Empty(t, got.Departments[0].DefaultEngine)
+	assert.Equal(t, "ep-3", got.Departments[2].InheritedEngine.SyncID)
+	assert.Equal(t, "上级的 Codex", got.Departments[2].InheritedEngine.Name)
+	assert.Empty(t, got.Departments[0].InheritedEngine.SyncID)
 
 	require.Len(t, got.Agents, 1)
 	agent := got.Agents[0]
@@ -114,6 +131,10 @@ func TestOrgChart_ServesDepartmentsAndAgentsForBrowserSession(t *testing.T) {
 	assert.Equal(t, `{"granted":["web-search"]}`, agent.Engine.SkillGrantsJSON)
 	assert.Equal(t, "公司的 Codex", agent.EffectiveEngine.Name)
 	assert.Equal(t, "codex", agent.EffectiveEngine.Runtime)
+	assert.Equal(t, "member", agent.EngineSource)
+	assert.Equal(t, "ep-2", agent.InheritedEngine.SyncID)
+	assert.Equal(t, "部门的 Codex", agent.InheritedEngine.Name)
+	assert.Equal(t, "codex", agent.InheritedEngine.Runtime)
 	assert.False(t, agent.EngineFollows)
 }
 

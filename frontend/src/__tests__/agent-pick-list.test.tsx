@@ -22,11 +22,14 @@ function agent(
   sync_id: string,
   runnable: boolean,
   name = sync_id,
+  hasEngine = true,
 ): NewConvAgent {
   return {
     sync_id,
     name,
-    engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
+    engine: hasEngine
+      ? { sync_id: "p-1", name: "Claude work", runtime: "claudecode" }
+      : { sync_id: "", name: "", runtime: "" },
     engine_follows: true,
     runnable,
   };
@@ -35,8 +38,11 @@ function agent(
 const AGENTS = [
   agent("a", true),
   agent("b", true),
+  // 有生效配置、此刻没有设备能跑：能挑，只是跑之前会说清原因。
   agent("c", false),
   agent("d", true),
+  // 一份生效配置都没有：挑不了。
+  agent("e", false, "e", false),
 ];
 
 describe("AgentPickList 的分组", () => {
@@ -63,25 +69,39 @@ describe("AgentPickList 的分组", () => {
     expect(screen.getAllByTestId("agent-pick-d")).toHaveLength(1);
   });
 
-  it("Given 现在开不了的, When 渲染, Then 它留在列表里但不可点", () => {
+  it("Given 没有生效配置的, When 渲染, Then 它留在列表里但不可点", () => {
     // 藏起来会让人以为 Agent 丢了；可点则是把死路留到点完之后才说。
     render(<AgentPickList agents={AGENTS} recentIds={[]} onPick={() => {}} />);
 
-    const unavailable = screen.getByTestId("agent-pick-c");
+    const unavailable = screen.getByTestId("agent-pick-e");
     expect(unavailable.hasAttribute("disabled")).toBe(true);
     const group = screen.getByTestId("agent-group-unavailable");
     expect(group).toBeTruthy();
   });
 
-  it("Given 最近用过但现在开不了的, When 渲染, Then 它落回「现在开不了」而不是排在最前", () => {
+  it("Given 最近用过但没有生效配置的, When 渲染, Then 它落回「现在开不了」而不是排在最前", () => {
     // 把一个点不动的 Agent 摆在最显眼的第一组，等于把死路放在最前面。
     render(
-      <AgentPickList agents={AGENTS} recentIds={["c"]} onPick={() => {}} />,
+      <AgentPickList agents={AGENTS} recentIds={["e"]} onPick={() => {}} />,
     );
 
     expect(screen.queryByTestId("agent-group-recent")).toBeNull();
     const group = screen
       .getByTestId("agent-group-unavailable")
+      .closest("section") as HTMLElement;
+    expect(within(group).getByTestId("agent-pick-e")).toBeTruthy();
+  });
+
+  it("Given 有生效配置但此刻没有设备能跑, When 渲染, Then 它仍可点、留在「可以开」并说明此刻没有设备", () => {
+    render(<AgentPickList agents={AGENTS} recentIds={[]} onPick={() => {}} />);
+
+    const row = screen.getByTestId("agent-pick-c");
+    expect(row.hasAttribute("disabled")).toBe(false);
+    expect(screen.getByTestId("agent-pick-c-target").textContent).toBe(
+      "No device can run it right now",
+    );
+    const group = screen
+      .getByTestId("agent-group-available")
       .closest("section") as HTMLElement;
     expect(within(group).getByTestId("agent-pick-c")).toBeTruthy();
   });

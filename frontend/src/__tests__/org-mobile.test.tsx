@@ -38,7 +38,14 @@ const mockedApi = vi.mocked(api);
 const mockedStartChannel = vi.mocked(accountChannel.startAccountChannel);
 
 const chart: OrgChartResponse = {
-  departments: [{ sync_id: "dept-eng", name: "Engineering", sort_order: 0 }],
+  departments: [
+    {
+      sync_id: "dept-eng",
+      name: "Engineering",
+      sort_order: 0,
+      inherited_engine: { sync_id: "", name: "", runtime: "" },
+    },
+  ],
   agents: [
     {
       sync_id: "agent-alice",
@@ -47,6 +54,8 @@ const chart: OrgChartResponse = {
       sort_order: 0,
       engine: { exec_constraint: { mode: "any" } },
       effective_engine: { sync_id: "", name: "", runtime: "" },
+      engine_source: "",
+      inherited_engine: { sync_id: "", name: "", runtime: "" },
       engine_follows: true,
     },
   ],
@@ -323,7 +332,14 @@ describe("组织面移动形态：详情列可滚、失败跟随当前屏、工�
  */
 describe("组织面手机形态：索引两行、摘要、chips", () => {
   const richChart: OrgChartResponse = {
-    departments: [{ sync_id: "dept-eng", name: "Engineering", sort_order: 0 }],
+    departments: [
+      {
+        sync_id: "dept-eng",
+        name: "Engineering",
+        sort_order: 0,
+        inherited_engine: { sync_id: "", name: "", runtime: "" },
+      },
+    ],
     agents: [
       {
         sync_id: "agent-alice",
@@ -336,6 +352,12 @@ describe("组织面手机形态：索引两行、摘要、chips", () => {
           name: "Claude work",
           runtime: "claudecode",
         },
+        engine_source: "department",
+        inherited_engine: {
+          sync_id: "p-claude",
+          name: "Claude work",
+          runtime: "claudecode",
+        },
         engine_follows: true,
       },
       {
@@ -344,11 +366,9 @@ describe("组织面手机形态：索引两行、摘要、chips", () => {
         department_sync_id: "dept-eng",
         sort_order: 1,
         engine: { exec_constraint: { mode: "any" } },
-        effective_engine: {
-          sync_id: "p-codex",
-          name: "Codex work",
-          runtime: "codex",
-        },
+        engine_source: "",
+        inherited_engine: { sync_id: "", name: "", runtime: "" },
+        effective_engine: { sync_id: "", name: "", runtime: "" },
         engine_follows: true,
       },
     ],
@@ -384,11 +404,7 @@ describe("组织面手机形态：索引两行、摘要、chips", () => {
             {
               sync_id: "agent-bob",
               name: "Bob",
-              engine: {
-                sync_id: "p-codex",
-                name: "Codex work",
-                runtime: "codex",
-              },
+              engine: { sync_id: "", name: "", runtime: "" },
               engine_follows: true,
               runnable: false,
             },
@@ -406,7 +422,7 @@ describe("组织面手机形态：索引两行、摘要、chips", () => {
 
     await waitFor(() =>
       expect(screen.getAllByTestId(/^org-row-second-/)[1].textContent).toBe(
-        "No device can run it right now",
+        "No engine profile yet",
       ),
     );
     const rows = screen.getAllByTestId(/^org-row-second-/);
@@ -475,10 +491,10 @@ describe("组织面手机形态：索引两行、摘要、chips", () => {
 
     const chips = screen.getByTestId("org-index-filter-chips");
     fireEvent.click(
-      await within(chips).findByRole("button", { name: "Codex work" }),
+      await within(chips).findByRole("button", { name: "Claude work" }),
     );
-    expect(screen.queryByText("Alice")).toBeNull();
-    expect(screen.getByText("Bob")).toBeTruthy();
+    expect(screen.getByText("Alice")).toBeTruthy();
+    expect(screen.queryByText("Bob")).toBeNull();
   });
 
   it("桌面不变：单行行、没有 chips、组头带动作", async () => {
@@ -923,6 +939,8 @@ describe("Agent / 部门新建超时：刷新看看（F5、W13 组织侧）", ()
       sort_order: 5,
       engine: { exec_constraint: { mode: "any" } },
       effective_engine: { sync_id: "", name: "", runtime: "" },
+      engine_source: "",
+      inherited_engine: { sync_id: "", name: "", runtime: "" },
       engine_follows: true,
     });
     await openCreate("New agent", "Zed");
@@ -935,6 +953,8 @@ describe("Agent / 部门新建超时：刷新看看（F5、W13 组织侧）", ()
       sort_order: 6,
       engine: { exec_constraint: { mode: "any" } },
       effective_engine: { sync_id: "", name: "", runtime: "" },
+      engine_source: "",
+      inherited_engine: { sync_id: "", name: "", runtime: "" },
       engine_follows: true,
     });
     fireEvent.click(
@@ -1020,6 +1040,7 @@ describe("Agent / 部门新建超时：刷新看看（F5、W13 组织侧）", ()
       sync_id: "made-dept",
       name: "Platform",
       sort_order: 3,
+      inherited_engine: { sync_id: "", name: "", runtime: "" },
     });
     fireEvent.click(
       within(alert).getByRole("button", { name: "Refresh to check" }),

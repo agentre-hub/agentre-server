@@ -121,6 +121,8 @@ type OrgDepartmentView struct {
 	SortOrder       int
 	// DefaultEngineProfileSyncID 是部门的成员默认引擎，空串 = 跟随上级（顶层跟随账号默认）。
 	DefaultEngineProfileSyncID string
+	// InheritedEngine 是「跟随上级」会落到的那份配置，不看它自己的设置。
+	InheritedEngine DispatchEngineView
 }
 
 // OrgAgentView 是索引的一行，同时是详情要编辑的那一份字段集合（规格「详情」：
@@ -147,6 +149,10 @@ type OrgAgentView struct {
 	// EffectiveEngine 是生效的引擎配置（成员 › 部门链 › 账号默认），EngineFollows 为真 =
 	// 跟随上一级。
 	EffectiveEngine DispatchEngineView
+	// EngineSource 是生效配置的来源（dispatch.EngineSource 的字符串值）；没有时为空串。
+	EngineSource string
+	// InheritedEngine 是「跟随」会落到的那份配置：从所在部门开始解析，不看成员自己的引用。
+	InheritedEngine DispatchEngineView
 	EngineFollows   bool
 }
 
@@ -390,22 +396,26 @@ func buildAgentChains(rows []*sync_entity.SyncObject) []agentChain {
 	return out
 }
 
-// engineOf 是成员生效的引擎配置视图与是否跟随上一级。
-func (a *dispatchAccount) engineOf(agent syncwire.AgentPayload) (DispatchEngineView, bool) {
-	follows := a.live(syncwire.KindEngineProfile, agent.Engine.EngineProfileSyncID) == nil
-	row := a.effectiveEngine(agent)
+// engineOf 是成员生效的引擎配置视图、它的来源与是否跟随上一级。
+func (a *dispatchAccount) engineOf(agent syncwire.AgentPayload) (DispatchEngineView, string, bool) {
+	eff := a.memberEngine(agent)
+	return engineView(eff.Profile), string(eff.Source), eff.Source != dispatch.EngineSourceMember
+}
+
+// engineView 把一行引擎配置换成视图；没有时是零值（三个字段都是空串）。
+func engineView(row *sync_entity.SyncObject) DispatchEngineView {
 	if row == nil {
-		return DispatchEngineView{}, follows
+		return DispatchEngineView{}
 	}
 	var pp syncwire.EngineProfilePayload
 	_ = json.Unmarshal([]byte(row.Payload), &pp)
-	return DispatchEngineView{SyncID: row.SyncID, Name: pp.Name, Runtime: pp.Type}, follows
+	return DispatchEngineView{SyncID: row.SyncID, Name: pp.Name, Runtime: pp.Type}
 }
 
 // eligibleDevices 是派发规则（不带项目）判这名成员能跑的设备指纹，按派发顺序；没有生效的
 // 引擎配置时为空。
 func (dc *dispatchContext) eligibleDevices(agent syncwire.AgentPayload) ([]string, error) {
-	row := dc.account.effectiveEngine(agent)
+	row := dc.account.memberEngine(agent).Profile
 	if row == nil {
 		return nil, nil
 	}
@@ -495,7 +505,7 @@ func (s *workspaceSvc) ListAccountAgents(ctx context.Context, userID int64) ([]A
 	chains := buildAgentChains(dc.rows)
 	out := make([]AgentView, 0, len(chains))
 	for _, chain := range chains {
-		engine, follows := dc.account.engineOf(chain.Payload)
+		engine, _, follows := dc.account.engineOf(chain.Payload)
 		eligible, err := dc.eligibleDevices(chain.Payload)
 		if err != nil {
 			return nil, err
@@ -718,20 +728,23 @@ func (s *workspaceSvc) OrgChart(ctx context.Context, userID int64) (*OrgChartVie
 			Icon: dp.Icon, AccentColor: dp.AccentColor, ParentSyncID: dp.ParentSyncID,
 			LeadAgentSyncID: dp.LeadAgentSyncID, SortOrder: dp.SortOrder,
 			DefaultEngineProfileSyncID: dp.DefaultEngineProfileSyncID,
+			InheritedEngine:            engineView(account.departmentInherited(row.SyncID)),
 		})
 	}
 	sortByOrderThenName(out.Departments,
 		func(d OrgDepartmentView) (int, string) { return d.SortOrder, d.Name })
 
 	for _, chain := range buildAgentChains(rows) {
-		engine, follows := account.engineOf(chain.Payload)
+		engine, source, follows := account.engineOf(chain.Payload)
+		inherited := account.engines.Resolve(dispatch.MemberRefs[string]{Department: chain.DepartmentSyncID})
 		out.Agents = append(out.Agents, OrgAgentView{
 			SyncID: chain.SyncID, Name: chain.Name, Description: chain.Description,
 			AvatarColor: chain.AvatarColor, AvatarIcon: chain.AvatarIcon,
 			SystemBadge: chain.SystemBadge, DepartmentSyncID: chain.DepartmentSyncID,
 			ParentAgentSyncID: chain.ParentAgentSyncID, SortOrder: chain.SortOrder,
 			PromptJSON: chain.PromptJSON, ToolsJSON: chain.ToolsJSON,
-			Engine: chain.Payload.Engine, EffectiveEngine: engine, EngineFollows: follows,
+			Engine: chain.Payload.Engine, EffectiveEngine: engine, EngineSource: source,
+			InheritedEngine: engineView(inherited.Profile), EngineFollows: follows,
 		})
 	}
 	// sort_order 是**桶内**的次序（同部门 / 同上级），这里排的是整份清单：全序排完

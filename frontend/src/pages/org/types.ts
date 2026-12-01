@@ -19,6 +19,8 @@ export interface OrgDepartmentItem {
   sort_order: number;
   /** 部门的成员默认引擎；缺席 = 跟随上级（顶层跟随账号默认）。 */
   default_engine_profile_sync_id?: string;
+  /** 「跟随上级」会落到的那份配置（跳过它自己）；没有时字段都是空串。 */
+  inherited_engine: OrgEffectiveEngine;
 }
 
 /** 成员「在哪跑」约束（Go 侧 ExecConstraintItem）：mode 取 any / labels / devices。 */
@@ -47,6 +49,9 @@ export interface OrgEffectiveEngine {
   runtime: string;
 }
 
+/** 生效配置来自哪一级；没有时为空串。与 dispatch.EngineSource 的取值一致。 */
+export type OrgEngineSource = "" | "member" | "department" | "account_default";
+
 export interface OrgAgentItem {
   sync_id: string;
   name: string;
@@ -61,6 +66,10 @@ export interface OrgAgentItem {
   tools_json?: string;
   engine: OrgAgentEngineItem;
   effective_engine: OrgEffectiveEngine;
+  /** 生效配置的来源：member / department / account_default，没有时为空串。 */
+  engine_source: OrgEngineSource;
+  /** 「跟随」会落到的那份配置（不看成员自己的引用）；没有时字段都是空串。 */
+  inherited_engine: OrgEffectiveEngine;
   /** 为真 = 成员自己没引用引擎配置，跟随部门链或账号默认。 */
   engine_follows: boolean;
 }

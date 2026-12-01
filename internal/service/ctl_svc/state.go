@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
+	"github.com/agentre-hub/agentre/pkg/syncwire/dispatch"
 	"github.com/agentre-hub/agentre/pkg/wire/agentrewire"
 	"github.com/google/uuid"
 
@@ -43,6 +44,7 @@ type state struct {
 	byID    map[int64]*sync_entity.SyncObject
 	bySync  map[string]*sync_entity.SyncObject
 	models  []modelRef
+	engines sync_entity.AccountEngines
 }
 
 // loadState 读一次账号快照。调用方设备必须属于这个账号且仍在用（鉴权已经判过，这里
@@ -80,6 +82,7 @@ func loadState(ctx context.Context, caller Caller) (*state, error) {
 	for _, kind := range readKinds {
 		sort.Slice(st.byKind[kind], func(i, j int) bool { return st.byKind[kind][i].ID < st.byKind[kind][j].ID })
 	}
+	st.engines = sync_entity.BuildAccountEngines(rows)
 	for _, p := range st.byKind[sync_entity.KindLLMProvider] {
 		var payload syncwire.LLMProviderPayload
 		if json.Unmarshal([]byte(p.Payload), &payload) != nil {
@@ -223,43 +226,17 @@ func (st *state) agentDoc(r *sync_entity.SyncObject) *agentrewire.CtlAgent {
 	}
 }
 
-// agentEngine 是成员生效的引擎配置（CtlEngine.id）与它是不是继承来的：成员自己引用的存活
-// 配置 › 所在部门的成员默认引擎 › 上级部门 › 账号默认（与桌面端 department_svc 的生效规则、
-// 控制台派发计划同一条链）。引用指向已删的配置时跟随上一级；哪一级都没有时为 0。
+// agentEngine 是成员生效的引擎配置（CtlEngine.id）与它是不是继承来的。生效规则只有一份
+// （dispatch.AccountEngines.Resolve）；哪一级都没有时为 0。
 func (st *state) agentEngine(p syncwire.AgentPayload) (int64, bool) {
-	if row := st.liveProfile(p.Engine.EngineProfileSyncID); row != nil {
-		return row.ID, false
+	eff := st.engines.Resolve(dispatch.MemberRefs[string]{
+		Profile:    p.Engine.EngineProfileSyncID,
+		Department: p.DepartmentSyncID,
+	})
+	if eff.Profile == nil {
+		return 0, true
 	}
-	seen := map[string]bool{}
-	for dept := p.DepartmentSyncID; dept != "" && !seen[dept]; {
-		seen[dept] = true
-		row := st.bySync[dept]
-		if row == nil || row.Kind != sync_entity.KindDepartment {
-			break
-		}
-		var dp syncwire.DepartmentPayload
-		if json.Unmarshal([]byte(row.Payload), &dp) != nil {
-			break
-		}
-		if profile := st.liveProfile(dp.DefaultEngineProfileSyncID); profile != nil {
-			return profile.ID, true
-		}
-		dept = dp.ParentSyncID
-	}
-	if row := sync_entity.AccountDefaultEngineProfile(st.byKind[syncwire.KindEngineProfile]); row != nil {
-		return row.ID, true
-	}
-	return 0, true
-}
-
-func (st *state) liveProfile(syncID string) *sync_entity.SyncObject {
-	if syncID == "" {
-		return nil
-	}
-	if row := st.bySync[syncID]; row != nil && row.Kind == syncwire.KindEngineProfile {
-		return row
-	}
-	return nil
+	return eff.Profile.ID, eff.Source != dispatch.EngineSourceMember
 }
 
 func (st *state) departmentDoc(r *sync_entity.SyncObject) *agentrewire.CtlDepartment {

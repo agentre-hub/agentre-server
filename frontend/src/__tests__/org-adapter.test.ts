@@ -27,6 +27,7 @@ function dept(partial: Partial<OrgDepartmentItem>): OrgDepartmentItem {
     sync_id: "dept-1",
     name: "Dept",
     sort_order: 0,
+    inherited_engine: { sync_id: "", name: "", runtime: "" },
     ...partial,
   };
 }
@@ -38,6 +39,8 @@ function agent(partial: Partial<OrgAgentItem>): OrgAgentItem {
     sort_order: 0,
     engine: { exec_constraint: { mode: "any" } },
     effective_engine: { sync_id: "", name: "", runtime: "" },
+    engine_source: "",
+    inherited_engine: { sync_id: "", name: "", runtime: "" },
     engine_follows: true,
     ...partial,
   };

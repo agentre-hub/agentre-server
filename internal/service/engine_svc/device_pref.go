@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
+	"github.com/agentre-hub/agentre/pkg/syncwire/dispatch"
 	"github.com/cago-frame/cago/pkg/i18n"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
@@ -23,9 +23,9 @@ import (
 // {labels, sort_order}。控制台没有「这台电脑」，也没有本机优先开关——设备顺序就是账号顺序，
 // 共享派发函数（workspace_svc 的派发计划）读的是同一份。
 //
-// 参与派发的只有存活的桌面端与 agentred；cli、web 等调用方设备不出现在设备顺序里。没有偏好
-// 行的设备按创建顺序排在有偏好的那些之后——与共享派发函数「不在顺序里的设备按输入顺序排在
-// 末尾」同一口径（输入顺序就是 device_repo.ListByUser 的顺序）。
+// 参与派发的只有存活的桌面端与 agentred；cli、web 等调用方设备不出现在设备顺序里。整份顺序
+// 交给共享规则 dispatch.OrderDevices：位次相同时按指纹，没有偏好行的设备按指纹排在有偏好的
+// 那些之后——与派发计划同一份。
 
 // DevicePrefView 是设备顺序里的一台设备与它的标签。
 type DevicePrefView struct {
@@ -92,24 +92,25 @@ func decodePref(row *sync_entity.SyncObject) syncwire.DevicePrefPayload {
 	return p
 }
 
-// ordered 是设备顺序：有偏好的按 sort_order（平局按行 id），其余按设备创建顺序接在后面。
+// ordered 是设备顺序，整份交给共享规则 dispatch.OrderDevices：位次小的在前，相同时按指纹，
+// 没有位次的排在最后、彼此也按指纹——与派发计划同一份顺序。
 func (st *devicePrefState) ordered() []*device_entity.Device {
-	out := slices.Clone(st.devices)
-	sort.SliceStable(out, func(i, j int) bool {
-		pi, pj := st.prefs[out[i].Fingerprint], st.prefs[out[j].Fingerprint]
-		switch {
-		case pi != nil && pj != nil:
-			oi, oj := decodePref(pi).SortOrder, decodePref(pj).SortOrder
-			if oi != oj {
-				return oi < oj
-			}
-			return pi.ID < pj.ID
-		case pi != nil || pj != nil:
-			return pi != nil
-		default:
-			return out[i].ID < out[j].ID
+	fingerprints := make([]string, 0, len(st.devices))
+	byFingerprint := make(map[string]*device_entity.Device, len(st.devices))
+	for _, d := range st.devices {
+		fingerprints = append(fingerprints, d.Fingerprint)
+		byFingerprint[d.Fingerprint] = d
+	}
+	places := make([]dispatch.DevicePlace, 0, len(st.prefs))
+	for fp, row := range st.prefs {
+		places = append(places, dispatch.DevicePlace{Fingerprint: fp, SortOrder: decodePref(row).SortOrder})
+	}
+	out := make([]*device_entity.Device, 0, len(st.devices))
+	for _, fp := range dispatch.OrderDevices(fingerprints, places, "") {
+		if d := byFingerprint[fp]; d != nil {
+			out = append(out, d)
 		}
-	})
+	}
 	return out
 }
 

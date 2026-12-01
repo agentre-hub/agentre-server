@@ -36,6 +36,8 @@ function orgRow(sync_id: string) {
     sort_order: 0,
     engine: { exec_constraint: { mode: "any" } },
     effective_engine: { sync_id: "", name: "", runtime: "" },
+    engine_source: "" as const,
+    inherited_engine: { sync_id: "", name: "", runtime: "" },
     engine_follows: true,
   };
 }
@@ -73,14 +75,9 @@ describe("orgNeedsSetupReasons", () => {
     [orgRow("ok"), orgRow("stuck"), orgRow("bare")],
   );
 
-  it("Given the roster, When building reasons, Then only members that cannot run right now are listed, keyed by the org numeric id", () => {
+  it("Given the roster, When building reasons, Then only members without an effective engine are listed, keyed by the org numeric id", () => {
     const reasons = orgNeedsSetupReasons(roster, maps, t);
-    expect([...reasons.keys()].sort()).toEqual(
-      [maps.agentIdOf("stuck"), maps.agentIdOf("bare")].sort(),
-    );
-    expect(reasons.get(maps.agentIdOf("stuck"))).toBe(
-      "t:overview.noRunnableDevice",
-    );
+    expect([...reasons.keys()].sort()).toEqual([maps.agentIdOf("bare")].sort());
     expect(reasons.get(maps.agentIdOf("bare"))).toBe("t:overview.noEngine");
   });
 

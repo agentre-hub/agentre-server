@@ -2,8 +2,8 @@
  * 组织面的取数：一次拿全 GET /v1/workspace/org（部门 + Agent，Agent 带执行设置与生效的
  * 引擎配置），外加「执行」栏与部门「成员默认引擎」要挑的引擎配置（/v1/engine/profiles）
  * 与它们绑定的供应商名（/v1/engine/providers），以及「待配置」要的 Agent 名单
- * （/v1/workspace/agents 的 runnable）。后三份是旁路：读不到只是引擎卡没有选项、索引
- * 没有待配置标记，组织面本身照常。外加账号级实时通道
+ * （/v1/workspace/agents 的 engine：一份生效配置都没有才算待配置）。后三份是旁路：读不到
+ * 只是引擎卡没有选项、索引没有待配置标记，组织面本身照常。外加账号级实时通道
  * （规格「账号级实时通道」）——收到 `sync_version` 推进、每一次建连/重连都重拉一次。
  *
  * **通道整个连不上时组织面必须照样正确**：初次加载走的是这里的 `reload()`，
@@ -29,7 +29,7 @@ export interface UseOrgDataResult {
   chart: OrgChartResponse | null;
   engineProfiles: OrgEngineProfileItem[];
   providers: EngineProvider[];
-  /** Agent 名单（runnable 给「待配置」）；没取到为空。 */
+  /** Agent 名单（有无生效配置给「待配置」）；没取到为空。 */
   roster: NewConvAgent[];
   loading: boolean;
   error: string | null;

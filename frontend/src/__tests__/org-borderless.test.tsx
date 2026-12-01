@@ -24,7 +24,14 @@ const mockedApi = vi.mocked(api);
 const mockedStartChannel = vi.mocked(accountChannel.startAccountChannel);
 
 const chart: OrgChartResponse = {
-  departments: [{ sync_id: "dept-eng", name: "Engineering", sort_order: 0 }],
+  departments: [
+    {
+      sync_id: "dept-eng",
+      name: "Engineering",
+      sort_order: 0,
+      inherited_engine: { sync_id: "", name: "", runtime: "" },
+    },
+  ],
   agents: [
     {
       sync_id: "agent-alice",
@@ -33,6 +40,8 @@ const chart: OrgChartResponse = {
       sort_order: 0,
       engine: { exec_constraint: { mode: "any" } },
       effective_engine: { sync_id: "", name: "", runtime: "" },
+      engine_source: "",
+      inherited_engine: { sync_id: "", name: "", runtime: "" },
       engine_follows: true,
     },
   ],

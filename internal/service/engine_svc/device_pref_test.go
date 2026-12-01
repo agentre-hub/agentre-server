@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
+	"github.com/agentre-hub/agentre/pkg/syncwire/dispatch"
 	"github.com/cago-frame/cago/pkg/consts"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,8 +23,8 @@ import (
 // 顺序即账号顺序）──────────────────────────────────────────────────────────────────
 //
 // 一台设备的账号级偏好是一行 device_pref：AgentredFingerprint 装设备指纹（自然键），正文是
-// {labels, sort_order}。参与派发的只有存活的桌面端与 agentred；没有偏好行的设备按创建顺序
-// 排在有偏好的那些之后（与共享派发函数「不在顺序里的设备按输入顺序排在末尾」同一口径）。
+// {labels, sort_order}。参与派发的只有存活的桌面端与 agentred；整份顺序交给共享规则
+// dispatch.OrderDevices：位次相同时按指纹，没有偏好行的按指纹排在有偏好的那些之后。
 
 func prefDevices(t *testing.T) {
 	t.Helper()
@@ -55,7 +56,7 @@ func fingerprintsOf(views []DevicePrefView) []string {
 	return out
 }
 
-func TestListDevicePrefs_ThenAccountOrderFirstThenTheRestByCreationAndOnlyDispatchDevices(t *testing.T) {
+func TestListDevicePrefs_ThenAccountOrderFirstThenTheRestByFingerprintAndOnlyDispatchDevices(t *testing.T) {
 	prefDevices(t)
 	objects, _ := providerMocks(t)
 	expectPrefs(objects,
@@ -109,7 +110,8 @@ func TestReorderDevices_GivenPartialOrBadOrders(t *testing.T) {
 		expectPrefs(objects)
 		got, err := NewProfiles().ReorderDevices(ctx, 7, []string{"fp-gpu"})
 		require.NoError(t, err)
-		assert.Equal(t, []string{"fp-gpu", "fp-mac", "fp-box"}, fingerprintsOf(got))
+		assert.Equal(t, []string{"fp-gpu", "fp-box", "fp-mac"}, fingerprintsOf(got),
+			"没提到的两台都没位次，按共享顺序的指纹排在后面")
 	})
 	for name, order := range map[string][]string{
 		"重复":   {"fp-box", "fp-box"},
@@ -149,7 +151,7 @@ func TestSetDeviceLabels(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, w.saved, 1)
 		assert.Equal(t, "fp-gpu", w.saved[0].AgentredFingerprint)
-		assert.JSONEq(t, `{"labels":["gpu"],"sort_order":2}`, w.saved[0].Payload, "fp-box、fp-mac 在前，它排第三")
+		assert.JSONEq(t, `{"labels":["gpu"],"sort_order":1}`, w.saved[0].Payload, "fp-box 有位次在前；它与 fp-mac 都没位次，按指纹它先")
 	})
 	t.Run("not a dispatch device", func(t *testing.T) {
 		prefDevices(t)
@@ -159,4 +161,35 @@ func TestSetDeviceLabels(t *testing.T) {
 		assert.Equal(t, code.InvalidParameter, engineErrorCode(t, err))
 		assert.Empty(t, w.saved)
 	})
+}
+
+// 设备顺序与共享派发函数同一份规则：位次相同的按指纹，没有位次的排在最后、彼此也按指纹
+// （不再按行 id 或创建顺序）。
+func TestDevicePrefOrdered_ThenMatchesTheSharedDispatchOrder(t *testing.T) {
+	devices := []*device_entity.Device{
+		{ID: 1, Fingerprint: "fp-b"},
+		{ID: 2, Fingerprint: "fp-a"},
+		{ID: 3, Fingerprint: "fp-n"},
+		{ID: 4, Fingerprint: "fp-m"},
+	}
+	st := &devicePrefState{
+		devices: devices,
+		prefs: map[string]*sync_entity.SyncObject{
+			"fp-b": prefRow(10, "fp-b", `{"sort_order":0}`),
+			"fp-a": prefRow(11, "fp-a", `{"sort_order":0}`),
+		},
+	}
+
+	var got []string
+	for _, d := range st.ordered() {
+		got = append(got, d.Fingerprint)
+	}
+	want := dispatch.OrderDevices(
+		[]string{"fp-b", "fp-a", "fp-n", "fp-m"},
+		[]dispatch.DevicePlace{{Fingerprint: "fp-b", SortOrder: 0}, {Fingerprint: "fp-a", SortOrder: 0}},
+		"",
+	)
+	assert.Equal(t, want, got)
+	assert.Equal(t, []string{"fp-a", "fp-b", "fp-m", "fp-n"}, got,
+		"同序按指纹；没有位次的按指纹接在后面")
 }

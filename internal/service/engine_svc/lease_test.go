@@ -2,6 +2,7 @@ package engine_svc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
+	"github.com/agentre-hub/agentre/pkg/syncwire/dispatch"
 	"github.com/cago-frame/cago/pkg/consts"
 	"github.com/cago-frame/cago/pkg/utils/httputils"
 	"github.com/stretchr/testify/assert"
@@ -368,6 +370,75 @@ func TestProviderLeaseRevocation(t *testing.T) {
 			devices, revoke := ProviderLeaseRevocation(tc.before, tc.after)
 			assert.Equal(t, tc.revoke, revoke)
 			assert.Equal(t, tc.devices, devices)
+		})
+	}
+}
+
+// 租约与派发对同一份供应商数据得出一致结论：派发因供应商拒绝时租约也拒绝，原因码对得上。
+func TestIssueLeaseAndDispatch_ThenAgreeOnProviderAvailability(t *testing.T) {
+	engine := dispatch.EngineProfile{
+		SyncID: "eng-1", Name: "Engine", Runtime: "claudecode",
+		ModelSource: dispatch.ModelProvider, ProviderKeys: []string{"anthropic-main"},
+	}
+	device := dispatch.Device{
+		Fingerprint: leaseFingerprint, Kind: dispatch.KindAgentred, Online: true,
+		Runtimes: map[string]dispatch.RuntimeFact{"claudecode": {Found: true, Version: "2.0.0"}},
+	}
+	disabled := strings.Replace(providerPlain("sk-lease-1", ""), `"enabled":true`, `"enabled":false`, 1)
+	disabledUnreachable := strings.Replace(disabled, `"reach":{"mode":"any"}`,
+		`"reach":{"mode":"devices","devices":["sha256:other"]}`, 1)
+
+	cases := []struct {
+		name     string
+		provider string // 空 = 这一行不存在
+		want     dispatch.ReasonCode
+		wantCode int
+	}{
+		{"usable", providerPlain("sk-lease-1", `{"mode":"any"}`), dispatch.ReasonNone, 0},
+		{"missing", "", dispatch.ReasonProviderNotFound, code.EngineProviderNotFound},
+		{"disabled", disabled, dispatch.ReasonProviderDisabled, code.EngineLeaseProviderDisabled},
+		{"other devices only", providerPlain("sk-lease-1", `{"mode":"devices","devices":["sha256:other"]}`),
+			dispatch.ReasonProviderUnreachable, code.EngineLeaseProviderUnreachable},
+		{"empty mode", providerPlain("sk-lease-1", `{"mode":""}`),
+			dispatch.ReasonProviderUnreachable, code.EngineLeaseProviderUnreachable},
+		{"unknown mode", providerPlain("sk-lease-1", `{"mode":"everyone","devices":["`+leaseFingerprint+`"]}`),
+			dispatch.ReasonProviderUnreachable, code.EngineLeaseProviderUnreachable},
+		{"disabled and unreachable", disabledUnreachable,
+			dispatch.ReasonProviderDisabled, code.EngineLeaseProviderDisabled},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			providers := map[string]dispatch.Provider{}
+			if tc.provider != "" {
+				var p syncwire.LLMProviderPayload
+				require.NoError(t, json.Unmarshal([]byte(tc.provider), &p))
+				providers["anthropic-main"] = dispatch.Provider{
+					Found: true, Name: p.Name, Enabled: p.Enabled, Reach: p.Reach,
+				}
+			}
+			plan := dispatch.Evaluate(dispatch.Input{
+				Devices: []dispatch.Device{device}, Engine: engine, Providers: providers,
+				Purpose: syncwire.LeasePurposeTurn,
+			})
+			require.Len(t, plan.Devices, 1)
+			assert.Equal(t, tc.want, plan.Devices[0].Reason.Code)
+
+			f := newLeaseFixture(t)
+			f.device(agentredDevice())
+			if tc.provider == "" {
+				f.objects.EXPECT().Find(gomock.Any(), int64(7), "anthropic-main").Return(nil, nil)
+			} else {
+				f.provider(t, tc.provider)
+			}
+			got, err := leaseSvcAt(leaseNow).Issue(context.Background(), leaseInput())
+			if tc.want == dispatch.ReasonNone {
+				require.NoError(t, err)
+				assert.Equal(t, "sk-lease-1", got.APIKey)
+				return
+			}
+			assert.Nil(t, got)
+			_, c := leaseErrorStatus(t, err)
+			assert.Equal(t, tc.wantCode, c, "租约拒绝的原因与派发一致")
 		})
 	}
 }

@@ -60,7 +60,7 @@ export interface OrgIndexPanelProps {
   agents: OrgAgentModel[];
   /** 「按引擎配置」筛选的选项（/v1/engine/profiles）。 */
   engineProfiles: readonly OrgEngineProfileItem[];
-  /** Agent 名单（runnable）：「待配置」的判据。 */
+  /** Agent 名单（有无生效配置）：「待配置」的判据。 */
   roster: readonly NewConvAgent[];
   agentBySync: Map<string, OrgAgentItem>;
   maps: OrgIdMaps;
