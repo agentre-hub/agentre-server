@@ -3814,6 +3814,31 @@ describe("对话页：会话地址", () => {
     await waitFor(() => expect(currentLocation()).toBe("/chat/42?axis=agent"));
   });
 
+  /**
+   * 承载设备已从账号移除（spec 2026-11-30）：镜像里还有这一条，/v1/devices 却认不出
+   * 它的机器。已保存的行凭会话号就有地址，点开照常 push，详情自己去认领那一条。
+   */
+  it("承载设备已移除的已保存行仍点得开：push 到 /chat/:id，带着范围、不带 device", async () => {
+    const gone = mirrored({
+      peer_fingerprint: "fp-gone",
+      device_fingerprint: "fp-gone",
+      removed_device: { name: "旧笔记本" },
+    });
+    stubApi({
+      devices: [agentred],
+      index: (params) =>
+        params.get("conversation_id")
+          ? { total: 1, items: [gone] }
+          : { total: 1, groups: [{ scope: "time", total: 1, items: [gone] }] },
+    });
+    renderChat("/chat?axis=agent");
+
+    const link = await screen.findByRole("link", { name: /重构登录页/ });
+    expect(link.getAttribute("href")).toBe("/chat/42?axis=agent");
+    fireEvent.click(link);
+    await waitFor(() => expect(currentLocation()).toBe("/chat/42?axis=agent"));
+  });
+
   it("没保存进账号的行带 device；打开后右栏连的就是那台机器", async () => {
     stubMachineWithStranger();
     renderChat("/chat?axis=machine");

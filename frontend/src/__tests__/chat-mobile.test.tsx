@@ -772,6 +772,21 @@ describe("移动端新建对话：顶部安全区", () => {
  * 整屏是那条会话的详情，返回回到进来时那份范围的列表。
  */
 describe("移动端对话页：会话地址", () => {
+  it("设备已移除的已保存行仍是链接：地址只凭会话号", async () => {
+    const deviceGone = {
+      ...waitingMirrored,
+      conversation_id: "46",
+      title: "设备没了",
+      device_fingerprint: "fp-gone",
+    };
+    stubApi([deviceGone], [agentred]);
+    renderChat();
+
+    const link = await screen.findByRole("link", { name: /设备没了/ });
+
+    expect(link.getAttribute("href")).toBe("/chat/46");
+  });
+
   it("点一行进 /chat/:id，整屏换成详情，返回键回到带着原范围的 /chat", async () => {
     stubApi([waitingMirrored]);
     renderChat("/chat?axis=agent");

@@ -472,11 +472,23 @@ function attentionModel(row: MirrorIndexGroupRow, href?: string) {
  */
 export type MachineConnectionState = "connecting" | "connected" | "unreachable";
 
-/** 编一条会话地址要的那几格：机器、身份、在不在账号里。 */
-export interface SessionPathTarget {
-  deviceId: number;
-  conversationId: string;
-  saved?: boolean;
+/**
+ * 编一条会话地址要的那几格：身份、在不在账号里、机器。已保存的凭会话号就认得出
+ * 承载机器（机器可能已从账号移除）；未保存的除了它所在的机器没有别处说得出它在哪。
+ */
+export type SessionPathTarget =
+  | { conversationId: string; saved?: true; deviceId?: number }
+  | { conversationId: string; saved: false; deviceId: number };
+
+/** 这一行编不编得出地址：认不出就是打不开——链接与点击都不该有。 */
+export function sessionPathTargetOf(
+  row: Pick<MirrorIndexRow, "conversationId" | "deviceId" | "saved">,
+): SessionPathTarget | undefined {
+  const { conversationId, deviceId, saved } = row;
+  if (saved !== false) return { conversationId, saved, deviceId };
+  return deviceId === undefined
+    ? undefined
+    : { conversationId, saved, deviceId };
 }
 
 /**
@@ -789,7 +801,7 @@ export default function SessionIndex({
       groups
         .filter((g) => !collapsed[g.key])
         .flatMap((g) => g.rows)
-        .filter((r) => r.deviceId !== undefined),
+        .filter((r) => sessionPathTargetOf(r) !== undefined),
     [groups, collapsed],
   );
   /**
@@ -805,10 +817,10 @@ export default function SessionIndex({
 
   const openRow = useCallback(
     (row: MirrorIndexGroupRow) => {
-      const deviceId = row.deviceId;
-      if (deviceId === undefined) return;
+      const target = sessionPathTargetOf(row);
+      if (target === undefined) return;
       if (onSelect) onSelect(row);
-      else navigate(sessionPath({ ...row, deviceId }));
+      else navigate(sessionPath(target));
     },
     [onSelect, navigate, sessionPath],
   );
@@ -843,6 +855,7 @@ export default function SessionIndex({
       const reason = attentionReasonOf(row);
       const pill = attentionPillText(reason);
       const agent = agentById.get(row.agentSyncId);
+      const target = sessionPathTargetOf(row);
       return {
         id: row.key,
         status: reasonToDisplayStatus(reason, toAgentStatus(row)),
@@ -850,10 +863,7 @@ export default function SessionIndex({
         trailingLabel: rowStatusLabel
           ? (pill ?? sessionStatusLabel(row, t))
           : undefined,
-        href:
-          row.deviceId === undefined
-            ? undefined
-            : sessionPath({ ...row, deviceId: row.deviceId }),
+        href: target === undefined ? undefined : sessionPath(target),
         leading: (
           <RowLeadingSlot axis={axis} agent={agent} project={row.project} />
         ),
@@ -1225,14 +1235,13 @@ export default function SessionIndex({
                   // 折叠态气泡冒整棵子树：收起父项目时子项目也不在屏幕上了。
                   collapsedAttentionSessions={subtreeRows
                     .filter((row) => attentionReasonOf(row) !== null)
-                    .map((row) =>
-                      attentionModel(
+                    .map((row) => {
+                      const target = sessionPathTargetOf(row);
+                      return attentionModel(
                         row,
-                        row.deviceId === undefined
-                          ? undefined
-                          : sessionPath({ ...row, deviceId: row.deviceId }),
-                      ),
-                    )}
+                        target === undefined ? undefined : sessionPath(target),
+                      );
+                    })}
                   renderLink={renderSessionLink}
                   onSessionSelect={
                     onSelect

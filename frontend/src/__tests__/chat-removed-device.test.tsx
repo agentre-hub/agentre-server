@@ -6,7 +6,13 @@
  * 这个文件不 mock SessionDetailView —— 要守的正是 Chat 与真实详情之间的接线
  * （chat.test.tsx 那份把详情换成探针，看不到「原地」这件事）。
  */
-import { act, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -227,6 +233,26 @@ describe("对话页：承载设备已移除", () => {
     expect(banner.getAttribute("data-session-status")).toBe("deviceRevoked");
     expect(await screen.findByText("历史还在")).toBeTruthy();
     expect(screen.queryByTestId("session-not-found")).toBeNull();
+  });
+
+  it("设备已移除的已保存行从索引点得开：地址只凭会话号，详情按那一条认领", async () => {
+    devices = [];
+    rowState = row({ removed_device: { name: "书房小主机" } });
+    renderChat("/chat");
+
+    const link = await screen.findByRole("link", { name: /重构登录页/ });
+    expect(link.getAttribute("href")).toBe(`/chat/${CID}`);
+
+    fireEvent.click(link);
+
+    const banner = await screen.findByRole("alert");
+    expect(banner.getAttribute("data-session-status")).toBe("deviceRevoked");
+    expect(await screen.findByText("历史还在")).toBeTruthy();
+    expect(
+      mockedApi.mock.calls.some(
+        ([path]) => path === `/v1/agent-sessions?conversation_id=${CID}`,
+      ),
+    ).toBe(true);
   });
 
   it("重新配对之后：已移除的那一屏回到正常连接，横幅撤掉", async () => {

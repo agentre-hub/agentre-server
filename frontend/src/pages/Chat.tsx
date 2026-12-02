@@ -134,7 +134,10 @@ import { ProjectDialogs } from "@/pages/chat/ProjectDialogs";
 import { useMachineReachability } from "@/pages/chat/useMachineReachability";
 import { useProjectManagement } from "@/pages/chat/useProjectManagement";
 import { useSessionIndex } from "@/pages/chat/useSessionIndex";
-import type { SessionPathTarget } from "@/components/session/SessionIndex";
+import {
+  sessionPathTargetOf,
+  type SessionPathTarget,
+} from "@/components/session/SessionIndex";
 import { INDEX_AXES, type IndexAxis } from "@/lib/sessionAxes";
 import {
   chatIndexAddress,
@@ -905,17 +908,18 @@ export default function Chat() {
   // 桌面点行 → push 到这条会话的地址，右栏跟着地址嵌入真实详情视图。
   const onSelect = useCallback(
     (row: MirrorIndexRow) => {
-      if (row.deviceId === undefined) return;
+      const target = sessionPathTargetOf(row);
+      if (target === undefined) return;
       // 开着「新对话」时右栏归它，选中的会话渲染不出来。点了左栏的一条就是要看
       // 那一条——不在这里收掉 compose，人会被困在挑 Agent 那一屏，除了真开一条
       // 对话没有别的出路。草稿本来就没落任何东西，收掉不会丢下什么。
       setCompose(null);
-      const target = sessionPath({ ...row, deviceId: row.deviceId });
+      const address = sessionPath(target);
       // 再点一次正开着的那条不多记一格历史：否则后退要按两下才离得开它。
       const current = locationRef.current;
       if (
         current.conversationId !== null &&
-        target ===
+        address ===
           sessionAddress(
             current.conversationId,
             current.deviceParam === null ? {} : { device: current.deviceParam },
@@ -924,7 +928,7 @@ export default function Chat() {
       ) {
         return;
       }
-      void nav(target);
+      void nav(address);
     },
     [nav, sessionPath],
   );
