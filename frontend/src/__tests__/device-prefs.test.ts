@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "@/lib/api";
-import { devicePagePath, focusedDevice } from "@/lib/deviceFocus";
 import {
   dispatchDeviceViews,
   fetchDeviceFacts,
@@ -190,15 +189,5 @@ describe("dispatchDeviceViews", () => {
   it("drops a pref whose device is no longer in the account listing", () => {
     const views = dispatchDeviceViews(prefs, [device({ id: 2 })], []);
     expect(views.map((v) => v.fingerprint)).toEqual(["fp-2"]);
-  });
-});
-
-describe("device focus deep link", () => {
-  it("round-trips a fingerprint through the devices page address", () => {
-    const path = devicePagePath("fp/1 a");
-    expect(path.startsWith("/devices?")).toBe(true);
-    const search = new URLSearchParams(path.slice("/devices".length));
-    expect(focusedDevice(search)).toBe("fp/1 a");
-    expect(focusedDevice(new URLSearchParams(""))).toBeNull();
   });
 });

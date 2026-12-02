@@ -269,24 +269,25 @@ describe("对话页：承载设备已移除", () => {
     expect(screen.getByText("历史还在")).toBeTruthy();
   }
 
-  it("重新配对后设备稍后才上线：从地址打开的那一屏也能继续", async () => {
-    devices = [];
-    rowState = row({ removed_device: { name: "书房小主机" } });
-    renderChat(`/chat/${CID}`);
-    await waitFor(() => expect(shownStatus()).toBe("deviceRevoked"));
-    await screen.findByText("历史还在");
-
-    await repairThenComeOnline();
-  });
-
-  it("重新配对后设备稍后才上线：开着时被移除的那一屏也能继续", async () => {
-    renderChat(`/chat/${CID}`);
-    await screen.findByText("历史还在");
-    devices = [];
-    rowState = row({ removed_device: { name: "书房小主机" } });
-    relay.state = "disconnected";
-    act(() => deliverDevicePresence());
-    await waitFor(() => expect(shownStatus()).toBe("deviceRevoked"));
+  it.each<{ how: string; opened: "address" | "live" }>([
+    { how: "从地址打开的那一屏", opened: "address" },
+    { how: "开着时被移除的那一屏", opened: "live" },
+  ])("重新配对后设备稍后才上线：$how 也能继续", async ({ opened }) => {
+    if (opened === "address") {
+      devices = [];
+      rowState = row({ removed_device: { name: "书房小主机" } });
+      renderChat(`/chat/${CID}`);
+      await waitFor(() => expect(shownStatus()).toBe("deviceRevoked"));
+      await screen.findByText("历史还在");
+    } else {
+      renderChat(`/chat/${CID}`);
+      await screen.findByText("历史还在");
+      devices = [];
+      rowState = row({ removed_device: { name: "书房小主机" } });
+      relay.state = "disconnected";
+      act(() => deliverDevicePresence());
+      await waitFor(() => expect(shownStatus()).toBe("deviceRevoked"));
+    }
 
     await repairThenComeOnline();
   });

@@ -279,26 +279,10 @@ describe("memberSkillGrantsOf", () => {
 });
 
 describe("memberAvailabilityView", () => {
-  it("Given dispatch devices, When mapped, Then eligible rows carry no reason and blocked rows carry the reason fields", () => {
+  // 逐行的映射由页面级 org-page.test.tsx 真跑；这里只守不可达那一行带着原因字段。
+  it("Given an unreachable device, When mapped, Then the row carries the reason fields", () => {
     expect(
       memberAvailabilityView([
-        {
-          device_id: 1,
-          device_fingerprint: "fp-a",
-          device_name: "box",
-          kind: "agentred",
-          eligible: true,
-          chosen: true,
-          reason: {
-            code: "",
-            last_seen: 0,
-            runtime: "",
-            labels: [],
-            project: "",
-            provider: "",
-            engine: "",
-          },
-        },
         {
           device_id: 2,
           device_fingerprint: "fp-b",
@@ -318,14 +302,6 @@ describe("memberAvailabilityView", () => {
         },
       ]),
     ).toEqual([
-      {
-        fingerprint: "fp-a",
-        name: "box",
-        kind: "agentred",
-        version: undefined,
-        eligible: true,
-        reason: undefined,
-      },
       {
         fingerprint: "fp-b",
         name: "mac",
