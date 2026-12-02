@@ -53,8 +53,8 @@ export interface SessionTargetDevice {
   /** 交给 useReconnectProbe 的把手，调用方只管原样传过去。 */
   probe: ProbeHandle;
   /**
-   * 账号说有设备上线或刚配对：静默再读一次名单，读不到就保持原样。共享名单在信号
-   * 分发之前已经作废，这里不再作废一遍。
+   * 账号说设备清单变了（有设备上线、刚配对或被移除）：静默再读一次名单，读不到就
+   * 保持原样。共享名单在信号分发之前已经作废，这里不再作废一遍。
    */
   refresh: () => void;
 }
@@ -275,7 +275,7 @@ export function useReconnectProbe(
 }
 
 /**
- * 账号设备信号的接收器：设备上线、重新配对时服务端发 AccountChannelDevicePresence。
+ * 账号设备信号的接收器：设备上线、重新配对或被移除时服务端发 AccountChannelDevicePresence。
  * 做成组件是为了按需挂上——只有「已移除」或「离线」在等设备回来时才订阅。
  */
 export function DevicePresenceWatcher({ onSignal }: { onSignal: () => void }) {
