@@ -12,13 +12,19 @@
  *   - 还没发出去时左栏不多出任何一行：它还不是一条会话。
  */
 import {
+  act,
   fireEvent,
   render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
-import { ErrCodeProtocolVersion, rpcMethods } from "@agentre-hub/agentre-wire";
+import {
+  AccountChannelDevicePresence,
+  AccountChannelSyncVersion,
+  ErrCodeProtocolVersion,
+  rpcMethods,
+} from "@agentre-hub/agentre-wire";
 import {
   MemoryRouter,
   Route,
@@ -36,6 +42,7 @@ import {
   vi,
 } from "vitest";
 
+import { startAccountChannel } from "@/lib/accountChannel";
 import { ApiError, ApiTimeoutError, api } from "@/lib/api";
 import { listCLIModelsOn } from "@/lib/cliModels";
 import {
@@ -1292,6 +1299,54 @@ describe("在哪台设备上跑（共享包设备芯片）", () => {
       ).toContain("MacBook Pro"),
     );
   });
+
+  it.each([
+    { how: "设备清单变了（移除）", signal: AccountChannelDevicePresence },
+    {
+      how: "同步对象变了（供应商、引擎配置）",
+      signal: AccountChannelSyncVersion,
+    },
+  ])(
+    "开着草稿时$how：不换入参也重取计划，那一行换成新的结论",
+    async ({ signal }) => {
+      stubReads();
+      let removed = false;
+      mockFetchPlan.mockImplementation(async () =>
+        removed
+          ? {
+              ...pickedPlan,
+              devices: pickedPlan.devices.filter(
+                (d) => d.device_fingerprint === "fp-b",
+              ),
+            }
+          : availablePlan,
+      );
+      renderChat();
+      await openDraft();
+      await waitFor(() =>
+        expect(
+          screen.getByTestId("new-session-device-chip").textContent,
+        ).toContain("Study Mini"),
+      );
+      const before = mockFetchPlan.mock.calls.length;
+
+      removed = true;
+      const onRefresh = vi
+        .mocked(startAccountChannel)
+        .mock.calls.at(-1)?.[0].onRefresh;
+      act(() => onRefresh?.(signal));
+
+      await waitFor(() =>
+        expect(
+          screen.getByTestId("new-session-device-chip").textContent,
+        ).toContain("MacBook Pro"),
+      );
+      expect(mockFetchPlan.mock.calls.length).toBe(before + 1);
+      expect(mockFetchPlan.mock.calls.at(-1)?.[0]).toEqual(
+        mockFetchPlan.mock.calls[before - 1]?.[0],
+      );
+    },
+  );
 
   it("跑不了的设备在弹层里置灰、写原因、不可选", async () => {
     stubReads();

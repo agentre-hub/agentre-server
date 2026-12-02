@@ -1,4 +1,8 @@
-import { rpcMethods } from "@agentre-hub/agentre-wire";
+import {
+  AccountChannelDevicePresence,
+  AccountChannelSyncVersion,
+  rpcMethods,
+} from "@agentre-hub/agentre-wire";
 import {
   AgentAvatar,
   MESSAGE_AVATAR_CLASS,
@@ -53,6 +57,7 @@ import Transcript from "@/components/session/Transcript";
 import { pendingUserMessage } from "@/components/session/transcriptFrame";
 import { useSessionCLIModel } from "@/components/session/useSessionCLIModel";
 import { useSessionComposerModule } from "@/components/session/useSessionComposerModule";
+import { useAccountChannel } from "@/hooks/use-account-channel";
 import { useAliveEffect } from "@/hooks/use-alive-effect";
 import { useBackDismiss } from "@/hooks/use-back-dismiss";
 import { useTriggerBackDismiss } from "@/hooks/use-trigger-back-dismiss";
@@ -223,6 +228,16 @@ export function DraftSession({
     plan?: DispatchPlan;
     error?: unknown;
   }>({ key: "" });
+  /**
+   * 账号里的设备清单（上线、配对、移除）或同步对象（供应商、引擎配置、项目路径）变了：
+   * 入参没变，结论可能已经变了，按同一组入参再取一次。不并进 planKey——重取期间手里
+   * 那份仍是这一组入参的答案，不把这一带打回「还在算」。
+   */
+  const [planRefresh, setPlanRefresh] = useState(0);
+  useAccountChannel(
+    [AccountChannelDevicePresence, AccountChannelSyncVersion],
+    () => setPlanRefresh((n) => n + 1),
+  );
 
   useAliveEffect(
     (alive) => {
@@ -240,7 +255,14 @@ export function DraftSession({
         }
       })();
     },
-    [agent.sync_id, planKey, projectSyncId, manualDevice, engineSyncId],
+    [
+      agent.sync_id,
+      planKey,
+      projectSyncId,
+      manualDevice,
+      engineSyncId,
+      planRefresh,
+    ],
   );
 
   const settled = planState.key === planKey;
