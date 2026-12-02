@@ -861,14 +861,35 @@ export default function SessionDetailView({
       // 自己带号，镜像与实时共用 appendFrames 这一道闸门与同一本 seq 账。
       setEvents((prev) => appendFrames(prev, turnDoneFrames(sid, frame)));
       /*
-        这一轮结束时还排着的那几条:agentred 在轮末自己取走并补发成下一轮(协议 0.9.0,
-        trigger=steer),并先发一帧预览 steer_consumed —— 那一帧已经把补发了的 chip
-        清掉(`consumeSteerFrame`)。所以到这里还剩下的就是 agentred 没有补发的
-        (出错 / 被中断收场、续跑开不起来),才是真的没人要了:摆丢弃横幅,原文交还
-        用户。浏览器**不再**问执行端 / 不再自己开一轮:与 agentred 的补发同时存在就是
-        同一条插话送两次。
+        这一轮结束时还排着的那几条:执行端在轮末自己按批取走并补发成下一轮(协议
+        0.9.0,trigger=steer),并先发一帧预览 steer_consumed —— 那一帧已经把这一批的
+        chip 清掉(`consumeSteerFrame`)。
+
+        正常结束时还剩下的不等于没人要:压缩命令自己占一轮,排在它后面的还扣在执行端、
+        等它压完,撤得掉的因此仍排着(`settleSteerTurn`)。出错 / 被中断收场才全部交还
+        用户。浏览器**不再**问执行端 / 不再自己开一轮:与执行端的补发同时存在就是同一条
+        插话送两次。
+
+        出错收场时执行端会把还扣着的留给下一轮,交还原文的同时就要撤掉那一份,不然用户
+        领回去重发就送两遍。撤不成不另报错:多半是已经没有了(停止时执行端自己清空);
+        撤的同时恰好被取走的,随后的 steer_consumed 会把它从横幅摘掉。
       */
-      steerQueue.endTurn();
+      const turnOk = !frame.stopErrMsg;
+      if (!turnOk) {
+        for (const item of steerQueue.items) {
+          if (!item.cancellable) continue;
+          void clientRef.current
+            ?.request(rpcMethods.runtimeCancelSteer, {
+              conversationId: sid,
+              ...(originRef.current
+                ? { peerFingerprint: originRef.current }
+                : {}),
+              queuedId: item.id,
+            })
+            .catch(() => {});
+        }
+      }
+      steerQueue.endTurn(turnOk);
       decisions.requestWaitersRefresh();
       // 这一轮落定了 → 摘要重取 + 已读补记（见下面那只 effect 的说明）。
       //

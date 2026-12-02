@@ -942,6 +942,7 @@ describe("移动端会话详情：轮末插话放回", () => {
         return { toolPermissions: [], askUserQuestions: [] };
       if (method === rpcMethods.runtimeSteer)
         return { queuedId: "q-1", cancellable: true };
+      if (method === rpcMethods.runtimeCancelSteer) return { removed: [] };
       if (method === rpcMethods.runtimeSubmitToolPermission) return {};
       if (method === rpcMethods.runtimeAbort) return {};
       throw new Error("unexpected: " + method);
@@ -966,6 +967,7 @@ describe("移动端会话详情：轮末插话放回", () => {
     text: string,
     draftBeforeEnd?: string,
     beforeEnd?: () => Promise<void>,
+    done: object = { stopErrMsg: "boom" },
   ) {
     await waitFor(() => expect(editorEl()?.editor).toBeTruthy());
     act(() => editorEl().editor?.commands.setContent(`<p>${text}</p>`));
@@ -977,7 +979,7 @@ describe("移动端会话详情：轮末插话放回", () => {
       );
     }
     await beforeEnd?.();
-    act(() => pageOpts.onRunResultDone?.({} as never));
+    act(() => pageOpts.onRunResultDone?.(done as never));
   }
 
   const NOTICE = "1 steer not delivered, put back in the input";
@@ -993,6 +995,55 @@ describe("移动端会话详情：轮末插话放回", () => {
     expect(
       screen.queryByRole("button", { name: "Restore as draft" }),
     ).toBeNull();
+  });
+
+  it("放回之后其中一条才被取走：剩下那条不再放回一遍", async () => {
+    mockMobileViewport();
+    stubSteer();
+    const base = fakeClient.request.getMockImplementation()!;
+    let n = 0;
+    fakeClient.request.mockImplementation(async (method: unknown, ...rest) => {
+      if (method === rpcMethods.runtimeSteer) {
+        n += 1;
+        return { queuedId: `q-${n}`, cancellable: true };
+      }
+      return base(method, ...rest);
+    });
+    renderPage();
+    await waitFor(() => expect(editorEl()?.editor).toBeTruthy());
+    act(() => editorEl().editor?.commands.setContent("<p>第一条</p>"));
+    fireEvent.click(await screen.findByTestId("session-detail-send"));
+    await screen.findByText("第一条");
+    await waitFor(() =>
+      expect(editorEl().getAttribute("contenteditable")).toBe("true"),
+    );
+    await steerAndEndTurn("第二条");
+    await waitFor(() => expect(paragraphs()).toEqual(["第一条", "", "第二条"]));
+
+    act(() =>
+      pageOpts.onPreviewEvent?.({
+        conversationId: CID,
+        event: {
+          kind: "steer_consumed",
+          steers: [{ queuedId: "q-1", text: "第一条" }],
+        },
+      } as never),
+    );
+
+    expect(await screen.findByText(NOTICE)).toBeTruthy();
+    expect(paragraphs()).toEqual(["第一条", "", "第二条"]);
+  });
+
+  it("一轮正常结束、那条还扣在执行端：仍排着，不放回输入框", async () => {
+    mockMobileViewport();
+    stubSteer();
+    renderPage();
+    await steerAndEndTurn("压缩完再做这个", undefined, undefined, {});
+
+    await act(async () => {});
+    expect(screen.queryByText(NOTICE)).toBeNull();
+    expect(paragraphs()).toEqual([""]);
+    expect(screen.getByText("压缩完再做这个")).toBeTruthy();
   });
 
   it("输入框已有草稿：空行分隔接在后面；「清掉」只移除这一段并收起说明", async () => {
