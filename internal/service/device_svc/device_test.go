@@ -1344,14 +1344,33 @@ func TestRefreshBizCode(t *testing.T) {
 
 // ── 换取 token 那一刻要出声 ────────────────────────────────────────────────
 
-// exchangeSignals 记下换取 token 时广播出去的每一帧。SetDefault 换掉包级入口。
-type exchangeSignals struct {
-	frames []accountchan_svc.Frame
+// heardFrame 是一次广播：发给哪个账号、发了哪一帧。
+type heardFrame struct {
+	accountID int64
+	frame     accountchan_svc.Frame
 }
 
-func (s *exchangeSignals) Broadcast(_ context.Context, _ int64, frame accountchan_svc.Frame) error {
-	s.frames = append(s.frames, frame)
-	return nil
+// exchangeSignals 记下换 token / 撤销设备时广播出去的每一帧。SetDefault 换掉包级入口。
+// err 非 nil 时模拟通道不可用。
+type exchangeSignals struct {
+	sent []heardFrame
+	err  error
+}
+
+func (s *exchangeSignals) Broadcast(_ context.Context, accountID int64, frame accountchan_svc.Frame) error {
+	s.sent = append(s.sent, heardFrame{accountID: accountID, frame: frame})
+	return s.err
+}
+
+// ofType 只挑某一类信号：同一次撤销里可能还有别的帧（例如 lease_revoked）。
+func (s *exchangeSignals) ofType(frameType string) []heardFrame {
+	var out []heardFrame
+	for _, h := range s.sent {
+		if h.frame.Type == frameType {
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 func (s *exchangeSignals) Subscribe(context.Context, int64) (accountchan_svc.Subscription, error) {
@@ -1399,9 +1418,9 @@ func TestExchangeToken_SignalsThatTheDeviceRowNowExists(t *testing.T) {
 	_, err := svc.ExchangeToken(ctx, "dc-x")
 
 	require.NoError(t, err)
-	require.Equal(t, []accountchan_svc.Frame{
-		{Type: accountchan_svc.FrameTypeDevicePresence},
-	}, signals.frames)
+	require.Equal(t, []heardFrame{
+		{accountID: 42, frame: accountchan_svc.Frame{Type: accountchan_svc.FrameTypeDevicePresence}},
+	}, signals.sent)
 }
 
 // S2：Bearer 按摘要查到它的账号、设备、类型与对端指纹。未知、已过期、所属设备已撤销
@@ -1840,9 +1859,9 @@ func TestRevoke_GivenAnAgentred_ThenRevokesAllItsLeases(t *testing.T) {
 
 	require.NoError(t, svc.Revoke(ctx, 42))
 
-	assert.Equal(t, []accountchan_svc.Frame{
-		{Type: accountchan_svc.FrameTypeLeaseRevoked, Devices: []string{"sha256:aaaa"}},
-	}, signals.frames)
+	assert.Equal(t, []heardFrame{
+		{accountID: 7, frame: accountchan_svc.Frame{Type: accountchan_svc.FrameTypeLeaseRevoked, Devices: []string{"sha256:aaaa"}}},
+	}, signals.ofType(accountchan_svc.FrameTypeLeaseRevoked))
 }
 
 // 桌面端不租 key（它经账号同步拿），查不到设备行就不知道是哪台：都不发吊销——绝不发一条
@@ -1864,7 +1883,98 @@ func TestRevoke_GivenANonAgentredOrAnUnresolvableDevice_ThenRevokesNoLeases(t *t
 
 			require.NoError(t, svc.Revoke(ctx, 42))
 
-			assert.Empty(t, signals.frames)
+			// 撤销本来就会发一条 device_presence，这里只关心吊销信号一条都不该有。
+			assert.Empty(t, signals.ofType(accountchan_svc.FrameTypeLeaseRevoked))
 		})
 	}
+}
+
+// 账号里的其它客户端（桌面、控制台、会话的设备选择）都只在这条 device_presence 上重读
+// 设备清单：移除一台设备后不发这一声，开着的页面就一直挂着那台已经不在账号里的机器。
+func TestRevoke_SignalsTheAccountThatTheDeviceListChanged(t *testing.T) {
+	for name, d := range map[string]*device_entity.Device{
+		"agentred": {ID: 42, UserID: 7, Kind: device_entity.KindAgentred, Fingerprint: "sha256:aaaa"},
+		"desktop":  {ID: 42, UserID: 7, Kind: device_entity.KindDesktop, Fingerprint: "sha256:bbbb"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hubtest.Redis(t)
+			ctx, mD, mT, _, svc, _ := setupDeviceTest(t)
+			mD.EXPECT().ListActiveChildren(gomock.Any(), int64(42)).Return(nil, nil)
+			mT.EXPECT().RevokeChain(gomock.Any(), int64(42), gomock.Any()).Return(nil)
+			mD.EXPECT().Revoke(gomock.Any(), int64(42), gomock.Any()).Return(nil)
+			mD.EXPECT().Find(gomock.Any(), int64(42)).Return(d, nil)
+			signals := recordExchangeSignals(t)
+
+			require.NoError(t, svc.Revoke(ctx, 42))
+
+			assert.Equal(t, []heardFrame{
+				{accountID: 7, frame: accountchan_svc.Frame{Type: accountchan_svc.FrameTypeDevicePresence}},
+			}, signals.ofType(accountchan_svc.FrameTypeDevicePresence))
+		})
+	}
+}
+
+// 移除一台设备时整条刷新链与它的 cli 子设备一起收回；信号只发一次——一条信号说的就是
+// 「这个账号的设备清单变了」，收件人据此重读整份列表。
+func TestRevoke_GivenChildCLIDevices_ThenSignalsOnlyOnce(t *testing.T) {
+	hubtest.Redis(t)
+	ctx, mD, mT, _, svc, _ := setupDeviceTest(t)
+	mD.EXPECT().Find(gomock.Any(), int64(10)).Return(activeDesktop(), nil)
+	mD.EXPECT().ListActiveChildren(gomock.Any(), int64(10)).Return([]*device_entity.Device{
+		{ID: 55, UserID: 7, Kind: device_entity.KindCLI, ParentDeviceID: 10},
+		{ID: 56, UserID: 7, Kind: device_entity.KindCLI, ParentDeviceID: 10},
+	}, nil)
+	for _, id := range []int64{10, 55, 56} {
+		mT.EXPECT().RevokeChain(gomock.Any(), id, gomock.Any()).Return(nil)
+		mD.EXPECT().Revoke(gomock.Any(), id, gomock.Any()).Return(nil)
+	}
+	signals := recordExchangeSignals(t)
+
+	require.NoError(t, svc.Revoke(ctx, 10))
+
+	assert.Equal(t, []heardFrame{
+		{accountID: 7, frame: accountchan_svc.Frame{Type: accountchan_svc.FrameTypeDevicePresence}},
+	}, signals.sent)
+}
+
+// 凭据那一步失败就是撤销失败：设备还在账号里，设备清单没变，一条信号也不该发。
+func TestRevoke_GivenTheCredentialRevokeFails_ThenSignalsNothing(t *testing.T) {
+	ctx, _, mT, _, svc, _ := setupDeviceTest(t)
+	mT.EXPECT().RevokeChain(gomock.Any(), int64(42), gomock.Any()).Return(errors.New("db down"))
+	signals := recordExchangeSignals(t)
+
+	require.Error(t, svc.Revoke(ctx, 42))
+
+	assert.Empty(t, signals.sent)
+}
+
+// 设备行读不到就不知道发给哪个账号：跳过，撤销本身已经生效。
+func TestRevoke_GivenTheDeviceRowCannotBeRead_ThenSignalsNothingAndStillSucceeds(t *testing.T) {
+	hubtest.Redis(t)
+	ctx, mD, mT, _, svc, _ := setupDeviceTest(t)
+	mD.EXPECT().ListActiveChildren(gomock.Any(), int64(42)).Return(nil, nil)
+	mT.EXPECT().RevokeChain(gomock.Any(), int64(42), gomock.Any()).Return(nil)
+	mD.EXPECT().Revoke(gomock.Any(), int64(42), gomock.Any()).Return(nil)
+	mD.EXPECT().Find(gomock.Any(), int64(42)).Return(nil, errors.New("db down"))
+	signals := recordExchangeSignals(t)
+
+	require.NoError(t, svc.Revoke(ctx, 42))
+
+	assert.Empty(t, signals.sent)
+}
+
+// 通道发不出去只记日志：撤销已经生效，不能因为一条提示信号回滚。
+func TestRevoke_GivenTheSignalFails_ThenTheRevokeStillSucceeds(t *testing.T) {
+	hubtest.Redis(t)
+	ctx, mD, mT, _, svc, _ := setupDeviceTest(t)
+	mD.EXPECT().Find(gomock.Any(), int64(10)).Return(activeDesktop(), nil)
+	mD.EXPECT().ListActiveChildren(gomock.Any(), int64(10)).Return(nil, nil)
+	mT.EXPECT().RevokeChain(gomock.Any(), int64(10), gomock.Any()).Return(nil)
+	mD.EXPECT().Revoke(gomock.Any(), int64(10), gomock.Any()).Return(nil)
+	signals := recordExchangeSignals(t)
+	signals.err = accountchan_svc.ErrChannelUnconfigured
+
+	require.NoError(t, svc.Revoke(ctx, 10))
+
+	assert.Len(t, signals.ofType(accountchan_svc.FrameTypeDevicePresence), 1)
 }

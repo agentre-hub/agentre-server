@@ -610,7 +610,13 @@ func (s *deviceSvc) Revoke(ctx context.Context, deviceID int64) error {
 		logger.Ctx(ctx).Warn("device_svc.Revoke: delete device facts failed",
 			zap.Int64("deviceId", deviceID), zap.Error(err))
 	}
-	s.purgeDeviceScopedData(ctx, deviceID)
+	// 账号级清理（按账号与指纹圈定）同样是从属后果，读不到设备行就跳过；它读出的那行设备
+	// 顺带用来发「设备清单变了」：账号里还连着的各端（桌面、控制台、会话的设备选择）都只在
+	// 这一声 device_presence 上重读整份列表，不发就一直挂着已经不在账号里的那台机器。发送
+	// 失败只记日志——撤销已经生效。
+	if d := s.purgeDeviceScopedData(ctx, deviceID); d != nil {
+		accountchan_svc.BroadcastSignalBestEffort(ctx, d.UserID, accountchan_svc.FrameTypeDevicePresence)
+	}
 	return nil
 }
 
@@ -704,12 +710,14 @@ func (s *deviceSvc) MintCLIChild(ctx context.Context, in MintCLIChildInput) (*To
 // 这里要多读一次 devices：这两件事都按（账号, agentred 指纹）圈定，而 Revoke 的入参
 // 只有 deviceID，回答不了「哪个账号、哪台机器」。读不到就跳过——绝不能拿一个空指纹
 // 去清，那会命中账号下每一行没写机器的同类对象。
-func (s *deviceSvc) purgeDeviceScopedData(ctx context.Context, deviceID int64) {
+//
+// 交回读到的设备行，调用方拿它的账号再发一声「设备清单变了」，不必重读。
+func (s *deviceSvc) purgeDeviceScopedData(ctx context.Context, deviceID int64) *device_entity.Device {
 	d, err := device_repo.Device().Find(ctx, deviceID)
 	if err != nil || d == nil {
 		logger.Ctx(ctx).Warn("device_svc.Revoke: cannot resolve the revoked device, skipping account-level purge",
 			zap.Int64("deviceId", deviceID), zap.Error(err))
-		return
+		return nil
 	}
 	if err := deviceDataPurger.PurgeDeviceSyncObjects(ctx, d.UserID, d.Fingerprint); err != nil {
 		logger.Ctx(ctx).Warn("device_svc.Revoke: purge device-scoped sync objects failed",
@@ -726,6 +734,7 @@ func (s *deviceSvc) purgeDeviceScopedData(ctx context.Context, deviceID int64) {
 	if d.Kind == device_entity.KindAgentred && d.Fingerprint != "" {
 		accountchan_svc.RevokeLeasesBestEffort(ctx, d.UserID, []string{d.Fingerprint}, nil)
 	}
+	return d
 }
 
 // DeviceView 是设备列表里的一行，**服务层自己的形状**。
