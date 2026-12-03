@@ -29,5 +29,40 @@
   "empty": {
     "title": "No matching accounts",
     "clear": "Clear filters"
+  },
+  "detail": {
+    "title": "Account details",
+    "close": "Close details",
+    "back": "Back to accounts",
+    "notFound": "Account not found",
+    "loadFailed": "Couldn't load this account",
+    "joined": "Joined {{date}}",
+    "sections": {
+      "login": "Sign-in methods",
+      "devices": "Devices",
+      "sessions": "Web sessions",
+      "tokens": "Personal tokens",
+      "data": "Data"
+    },
+    "github": "GitHub @{{login}}",
+    "passkeys": "Passkeys",
+    "passkeysValue": "{{count}} keys",
+    "noDevices": "No devices",
+    "noSessions": "No web sessions",
+    "noTokens": "No personal tokens",
+    "lastSeen": "Last seen {{when}}",
+    "createdAt": "Created {{when}}",
+    "activeAt": "Active {{when}}",
+    "lastUsed": "Last used {{when}}",
+    "neverUsed": "Never used",
+    "expiresAt": "Expires {{when}}",
+    "neverExpires": "Never expires",
+    "data": {
+      "sync": "Synced data",
+      "saved": "Saved conversations",
+      "savedValue": "{{count}} · {{size}}",
+      "providers": "Providers",
+      "providersValue": "{{count}}"
+    }
   }
 }

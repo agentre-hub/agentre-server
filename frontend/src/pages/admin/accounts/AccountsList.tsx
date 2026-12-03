@@ -30,9 +30,10 @@ import {
   formatRelativeTime,
   useAdminQuery,
 } from "@/components/admin";
-import { CardLoadError, InlineEmpty, StatusMark } from "@/components/console";
+import { CardLoadError, InlineEmpty } from "@/components/console";
 import { useIsMobile } from "@/components/use-is-mobile";
 
+import { AdminBadge, StatusBadge } from "./AccountBadges";
 import {
   fetchAccounts,
   type AccountLastOnline,
@@ -90,30 +91,6 @@ function LastOnline({ value }: { value: AccountLastOnline }) {
       className="text-muted-foreground"
     >
       {formatRelativeTime(value.at, i18n.language)}
-    </span>
-  );
-}
-
-function StatusCell({ status }: { status: "active" | "banned" }) {
-  const { t } = useTranslation();
-  return (
-    <StatusMark
-      tone={status === "banned" ? "error" : "running"}
-      label={t(
-        status === "banned"
-          ? "adminAccounts.status.banned"
-          : "adminAccounts.status.active",
-      )}
-    />
-  );
-}
-
-function RoleCell({ admin }: { admin: boolean }) {
-  const { t } = useTranslation();
-  if (!admin) return null;
-  return (
-    <span className="rounded-md bg-primary-soft px-1.5 py-0.5 text-2xs font-semibold text-primary-text">
-      {t("adminAccounts.role.admin")}
     </span>
   );
 }
@@ -280,10 +257,10 @@ export default function AccountsList({
                   />
                 </TableCell>
                 <TableCell className={TD}>
-                  <StatusCell status={a.status} />
+                  <StatusBadge status={a.status} />
                 </TableCell>
                 <TableCell className={TD}>
-                  <RoleCell admin={a.is_admin} />
+                  {a.is_admin ? <AdminBadge /> : null}
                 </TableCell>
                 <TableCell className={cn(TD, "text-right tabular-nums")}>
                   {a.device_count}
@@ -331,7 +308,7 @@ export default function AccountsList({
                 />
               </span>
               <span className="flex shrink-0 flex-col items-end gap-1">
-                <StatusCell status={a.status} />
+                <StatusBadge status={a.status} />
                 <span className="text-2xs text-muted-foreground">
                   <LastOnline value={a.last_online} />
                 </span>

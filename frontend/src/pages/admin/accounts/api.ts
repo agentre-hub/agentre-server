@@ -7,12 +7,14 @@ export interface AccountLastOnline {
   at: number | null;
 }
 
+export type AccountStatus = "active" | "banned";
+
 export interface AccountItem {
   id: number;
   name: string;
   email: string;
   avatar_url: string;
-  status: "active" | "banned";
+  status: AccountStatus;
   is_admin: boolean;
   self: boolean;
   device_count: number;
@@ -24,6 +26,67 @@ export interface AccountItem {
 export interface AccountsResponse {
   items: AccountItem[];
   total: number;
+}
+
+/** 详情头部的身份事实：与清单同一组字段，没有清单的计数与存储。 */
+export interface AccountProfile {
+  id: number;
+  name: string;
+  email: string;
+  avatar_url: string;
+  status: AccountStatus;
+  is_admin: boolean;
+  self: boolean;
+  created_at: number;
+}
+
+export interface AccountDevice {
+  id: number;
+  /** 生效的显示名（备注名 → 自报名 → 指纹缩写），与设备页同一回落。 */
+  name: string;
+  kind: string;
+  version: string;
+  online: boolean;
+  last_seen_at: number;
+}
+
+/** 网页登录只带 sid 的摘要，浏览器原文与来源 IP 供管理员识别。 */
+export interface AccountSession {
+  handle: string;
+  user_agent: string;
+  ip: string;
+  created_at: number;
+  last_active_at: number;
+  current: boolean;
+}
+
+export interface AccountToken {
+  id: number;
+  name: string;
+  created_at: number;
+  /** 0 = 从未使用。 */
+  last_used_at: number;
+  /** 0 = 不过期。 */
+  expires_at: number;
+}
+
+/** 账号占用的数据量：只有数字，没有正文、标题与供应商名称。 */
+export interface AccountData {
+  sync_bytes: number;
+  saved_sessions: number;
+  saved_session_bytes: number;
+  providers: number;
+}
+
+export interface AccountDetailResponse {
+  account: AccountProfile;
+  admin_count: number;
+  github_login: string;
+  passkey_count: number;
+  devices: AccountDevice[];
+  sessions: AccountSession[];
+  tokens: AccountToken[];
+  data: AccountData;
 }
 
 export interface AccountsQuery {
@@ -43,4 +106,9 @@ export function fetchAccounts(query: AccountsQuery): Promise<AccountsResponse> {
     page: query.page,
     page_size: query.pageSize,
   });
+}
+
+/** 一个账号的只读详情（task 34）。 */
+export function fetchAccountDetail(id: number): Promise<AccountDetailResponse> {
+  return adminGet<AccountDetailResponse>(`/accounts/${id}`);
 }

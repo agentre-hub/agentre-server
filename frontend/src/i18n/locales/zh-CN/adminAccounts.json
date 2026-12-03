@@ -29,5 +29,40 @@
   "empty": {
     "title": "没有匹配的账号",
     "clear": "清除筛选"
+  },
+  "detail": {
+    "title": "账号详情",
+    "close": "关闭详情",
+    "back": "返回账号列表",
+    "notFound": "账号不存在",
+    "loadFailed": "无法加载这个账号",
+    "joined": "{{date}} 注册",
+    "sections": {
+      "login": "登录方式",
+      "devices": "设备",
+      "sessions": "网页登录",
+      "tokens": "个人令牌",
+      "data": "数据"
+    },
+    "github": "GitHub @{{login}}",
+    "passkeys": "通行密钥",
+    "passkeysValue": "{{count}} 把",
+    "noDevices": "没有设备",
+    "noSessions": "没有网页登录",
+    "noTokens": "没有个人令牌",
+    "lastSeen": "最后在线 {{when}}",
+    "createdAt": "创建于 {{when}}",
+    "activeAt": "活跃于 {{when}}",
+    "lastUsed": "最后使用 {{when}}",
+    "neverUsed": "从未使用",
+    "expiresAt": "{{when}} 到期",
+    "neverExpires": "不过期",
+    "data": {
+      "sync": "同步数据",
+      "saved": "保存的对话",
+      "savedValue": "{{count}} 条 · {{size}}",
+      "providers": "供应商",
+      "providersValue": "{{count}} 个"
+    }
   }
 }
