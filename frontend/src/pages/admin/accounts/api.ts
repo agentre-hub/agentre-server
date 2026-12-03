@@ -145,3 +145,36 @@ export function unbanAccount(id: number): Promise<AccountStatusResponse> {
 export function signOutAllAccount(id: number): Promise<SignOutAllResponse> {
   return adminSend<SignOutAllResponse>("POST", `/accounts/${id}/sign-out-all`);
 }
+
+/** 授予/撤销管理员之后的角色（task 36）。 */
+export interface AccountRoleResponse {
+  is_admin: boolean;
+}
+
+/** 设为管理员（task 36）：已封禁的账号会被服务端拒绝。 */
+export function grantAdminAccount(id: number): Promise<AccountRoleResponse> {
+  return adminSend<AccountRoleResponse>("POST", `/accounts/${id}/grant-admin`);
+}
+
+/** 取消管理员（task 36）：最后一位管理员会被服务端拒绝。 */
+export function revokeAdminAccount(id: number): Promise<AccountRoleResponse> {
+  return adminSend<AccountRoleResponse>("POST", `/accounts/${id}/revoke-admin`);
+}
+
+/** 删除成功后的答复：永久删除，没有回滚。 */
+export interface DeleteAccountResponse {
+  deleted: boolean;
+}
+
+/**
+ * 永久删除一个账号（task 36）：确认邮箱放在正文里，服务端再比一次
+ * （不区分大小写、裁掉两侧空白）。
+ */
+export function deleteAccount(
+  id: number,
+  confirmEmail: string,
+): Promise<DeleteAccountResponse> {
+  return adminSend<DeleteAccountResponse>("DELETE", `/accounts/${id}`, {
+    confirm_email: confirmEmail,
+  });
+}

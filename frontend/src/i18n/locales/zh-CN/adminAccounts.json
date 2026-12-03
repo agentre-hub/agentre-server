@@ -41,6 +41,8 @@
     "unbanned": "已解封 {{name}}",
     "signedOut": "已结束 {{count}} 个网页登录",
     "signedOutOthers": "已结束 {{count}} 个其它网页登录",
+    "granted": "已把 {{name}} 设为管理员",
+    "revoked": "已取消 {{name}} 的管理员",
     "failed": "这次没有成功，请重试。"
   },
   "dialogs": {
@@ -58,11 +60,37 @@
     "signOutAllConfirm": "退出所有登录",
     "signOutOthersTitle": "退出你的其它登录？",
     "signOutOthersBody": "除了现在这个，其它网页登录全部结束。",
-    "signOutOthersConfirm": "退出其它登录"
+    "signOutOthersConfirm": "退出其它登录",
+    "makeAdminTitle": "把 {{name}} 设为管理员？",
+    "makeAdminBody": "可以查看所有账号的元数据、封禁和删除账号、修改服务设置。",
+    "makeAdminConfirm": "设为管理员",
+    "removeAdminTitle": "取消 {{name}} 的管理员？",
+    "removeAdminBody": "不能再进入管理后台。",
+    "removeAdminConfirm": "取消管理员",
+    "bannedTarget": "已封禁的账号不能设为管理员",
+    "confirmMismatch": "邮箱与这个账号不一致",
+    "deleted": "已删除 {{name}}",
+    "deleteTitle": "删除账号 {{name}}？",
+    "deleteBody": "无法恢复。以下内容会一起删除：",
+    "deleteItems": {
+      "devices": "设备 {{count}} 台",
+      "sync": "同步数据 {{size}}",
+      "saved": "保存的对话 {{count}} 条",
+      "providers": "供应商与 key {{count}} 个",
+      "passkeys": "通行密钥 {{count}} 把",
+      "tokens": "个人令牌 {{count}} 个"
+    },
+    "deleteTypeLabel": "输入 {{email}} 以确认",
+    "deleteConfirm": "删除账号"
   },
   "detail": {
     "title": "账号详情",
     "close": "关闭详情",
+    "more": "更多操作",
+    "makeAdmin": "设为管理员",
+    "removeAdmin": "取消管理员",
+    "delete": "删除账号",
+    "reasonLastAdmin": "至少要保留一位管理员",
     "back": "返回账号列表",
     "notFound": "账号不存在",
     "loadFailed": "无法加载这个账号",

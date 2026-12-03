@@ -1,6 +1,15 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Ban, LogOut, Undo2 } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import {
+  Ban,
+  LogOut,
+  MoreHorizontal,
+  ShieldCheck,
+  ShieldOff,
+  Trash2,
+  Undo2,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import {
@@ -10,51 +19,75 @@ import {
   DialogShellFooter,
   DialogShellHeader,
   DialogShellSubmit,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  Input,
   Label,
   Textarea,
   cn,
 } from "@agentre-hub/agentre-ui";
 
-import { DisabledReason } from "@/components/admin";
+import { DisabledReason, formatBytes } from "@/components/admin";
 import { ConfirmSheet } from "@/components/console/ConfirmSheet";
 import { useIsMobile } from "@/components/use-is-mobile";
 import { ApiError } from "@/lib/api";
+import { ADMIN_CODES } from "@/lib/errorCodes";
 
 import {
   banAccount,
+  deleteAccount,
+  grantAdminAccount,
+  revokeAdminAccount,
   signOutAllAccount,
   unbanAccount,
+  type AccountDetailResponse,
   type AccountProfile,
 } from "./api";
 
 /** 封禁原因的字符上限（与 internal/service/admin_svc/ban.go 同一条）。 */
 const MAX_BAN_REASON = 500;
 
-/** 服务端 code.AdminSelf / code.AdminTarget（internal/pkg/code/code.go）。 */
-const ADMIN_SELF = 31403;
-const ADMIN_TARGET = 31404;
-
-type ActionDialog = "ban" | "unban" | "signOutAll" | "signOutOthers";
+type ActionDialog =
+  | "ban"
+  | "unban"
+  | "signOutAll"
+  | "signOutOthers"
+  | "grantAdmin"
+  | "revokeAdmin"
+  | "delete";
 
 /**
- * 账号详情的动作条（task 35）：封禁 / 解封、退出所有登录。
+ * 账号详情的动作条（task 35）：封禁 / 解封、退出所有登录；⋯ 菜单（task 36）：
+ * 设为 / 取消管理员、删除账号。
  *
- * 不能做的两种情形就地写原因（规格「账号」）：自己「不能对自己操作」、别的管理员
- * 「先取消管理员」。封禁带可选原因，原因只进审计；成功之后详情与列表都由
- * `onChanged` 重新取。失败留在确认框里，关掉它才算放弃。
+ * 不能做的情形就地写原因（规格「账号」）：自己「不能对自己操作」、别的管理员
+ * 「先取消管理员」、最后一位管理员「至少要保留一位管理员」。封禁带可选原因，
+ * 原因只进审计；删除要原样输入该账号的邮箱。成功之后详情与列表都由
+ * `onChanged` 重新取；撤销自己的管理员之后不再是管理员，落回控制台。
+ * 失败留在确认框里，关掉它才算放弃。
  */
 export default function AccountActions({
-  account,
+  detail,
   onChanged,
+  onDeleted,
 }: {
-  account: AccountProfile;
+  detail: AccountDetailResponse;
   /** 写成功之后：详情重新取，列表那一行也重新取。 */
   onChanged: () => void;
+  /** 删除成功之后：回到账号列表并刷新它。 */
+  onDeleted: () => void;
 }) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
+  const navigate = useNavigate();
+  const account: AccountProfile = detail.account;
   const [dialog, setDialog] = useState<ActionDialog | null>(null);
   const [reason, setReason] = useState("");
+  /** 删除确认：要原样抄一遍的邮箱。 */
+  const [typedEmail, setTypedEmail] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -65,7 +98,11 @@ export default function AccountActions({
     : account.is_admin
       ? t("adminAccounts.actions.reasonAdmin")
       : null;
+  // 最后一位管理员不能取消自己，否则后台就再没人能进（规格决策 5）。
+  const lastAdmin = account.is_admin && detail.admin_count <= 1;
   const tall = isMobile ? "min-h-11 flex-1" : undefined;
+  const deleteEnabled =
+    typedEmail.trim().toLowerCase() === account.email.trim().toLowerCase();
 
   const open = (next: ActionDialog) => {
     setError(null);
@@ -76,28 +113,44 @@ export default function AccountActions({
     setDialog(null);
     setError(null);
     setReason("");
+    setTypedEmail("");
   };
 
   /** 服务端的业务码翻成本地文案；服务端那句中文不进界面。 */
   const messageOf = (cause: unknown): string => {
     if (cause instanceof ApiError) {
-      if (cause.code === ADMIN_SELF)
-        return t("adminAccounts.actions.reasonSelf");
-      if (cause.code === ADMIN_TARGET)
-        return t("adminAccounts.actions.reasonAdmin");
+      switch (cause.code) {
+        case ADMIN_CODES.AdminSelf:
+          return t("adminAccounts.actions.reasonSelf");
+        case ADMIN_CODES.AdminTarget:
+          return t("adminAccounts.actions.reasonAdmin");
+        case ADMIN_CODES.AdminLastAdmin:
+          return t("adminAccounts.detail.reasonLastAdmin");
+        case ADMIN_CODES.AdminBannedTarget:
+          return t("adminAccounts.dialogs.bannedTarget");
+        case ADMIN_CODES.AdminConfirmMismatch:
+          return t("adminAccounts.dialogs.confirmMismatch");
+      }
     }
     return t("adminAccounts.actions.failed");
   };
 
-  /** 一次写：成功后收尾（toast + 关框 + 刷新），失败留下原因并让框继续开着。 */
-  const run = async (request: () => Promise<void>) => {
+  /**
+   * 一次写：成功后收尾（toast + 关框 + 收尾动作），失败留下原因并让框继续开着。
+   * 收尾默认是刷新详情与列表；删除要回列表、撤销自己的管理员要离开后台。
+   */
+  const run = async (
+    request: () => Promise<void>,
+    after: () => void = onChanged,
+  ) => {
     setBusy(true);
     setError(null);
     try {
       await request();
       setDialog(null);
       setReason("");
-      onChanged();
+      setTypedEmail("");
+      after();
     } catch (cause) {
       setError(messageOf(cause));
     } finally {
@@ -133,6 +186,73 @@ export default function AccountActions({
         ),
       );
     });
+
+  const submitGrant = () =>
+    run(async () => {
+      await grantAdminAccount(account.id);
+      toast.success(t("adminAccounts.actions.granted", { name: account.name }));
+    });
+
+  // 撤销自己的管理员之后就不再是管理员：留在后台只会看到 403，直接回控制台。
+  const submitRevoke = () =>
+    run(
+      async () => {
+        await revokeAdminAccount(account.id);
+        toast.success(
+          t("adminAccounts.actions.revoked", { name: account.name }),
+        );
+      },
+      self ? () => navigate("/overview") : undefined,
+    );
+
+  const submitDelete = () =>
+    run(async () => {
+      await deleteAccount(account.id, typedEmail.trim());
+      toast.success(t("adminAccounts.dialogs.deleted", { name: account.name }));
+    }, onDeleted);
+
+  /**
+   * 删除框要列的六条数量（规格「删除账号」）。设备从详情的设备列表数，同步数据给
+   * 大小，其余给条数。
+   */
+  const deleteItems: Array<[string, string]> = [
+    [
+      "devices",
+      t("adminAccounts.dialogs.deleteItems.devices", {
+        count: detail.devices.length,
+      }),
+    ],
+    [
+      "sync",
+      t("adminAccounts.dialogs.deleteItems.sync", {
+        size: formatBytes(detail.data.sync_bytes),
+      }),
+    ],
+    [
+      "saved",
+      t("adminAccounts.dialogs.deleteItems.saved", {
+        count: detail.data.saved_sessions,
+      }),
+    ],
+    [
+      "providers",
+      t("adminAccounts.dialogs.deleteItems.providers", {
+        count: detail.data.providers,
+      }),
+    ],
+    [
+      "passkeys",
+      t("adminAccounts.dialogs.deleteItems.passkeys", {
+        count: detail.passkey_count,
+      }),
+    ],
+    [
+      "tokens",
+      t("adminAccounts.dialogs.deleteItems.tokens", {
+        count: detail.tokens.length,
+      }),
+    ],
+  ];
 
   const banButton = guard ? (
     <DisabledReason reason={guard} testId="account-ban-disabled-reason">
@@ -192,6 +312,73 @@ export default function AccountActions({
               : "adminAccounts.actions.signOutAll",
           )}
         </Button>
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="outline"
+              size="icon-sm"
+              className={isMobile ? "size-11" : undefined}
+              aria-label={t("adminAccounts.detail.more")}
+              data-testid="account-more"
+            >
+              <MoreHorizontal aria-hidden="true" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-60">
+            {account.is_admin ? (
+              // 原因行要读得清：共享菜单项禁用时整项 50% 透明，这里把透明度抵消掉，
+              // 只让标题变淡。
+              <DropdownMenuItem
+                disabled={lastAdmin}
+                onSelect={() => open("revokeAdmin")}
+                data-testid="account-remove-admin"
+                className="items-start data-[disabled]:opacity-100"
+              >
+                <ShieldOff className="mt-0.5" aria-hidden="true" />
+                <span className="flex min-w-0 flex-col">
+                  <span
+                    className={lastAdmin ? "text-muted-foreground" : undefined}
+                  >
+                    {t("adminAccounts.detail.removeAdmin")}
+                  </span>
+                  {lastAdmin ? (
+                    <span className="text-2xs text-muted-foreground">
+                      {t("adminAccounts.detail.reasonLastAdmin")}
+                    </span>
+                  ) : null}
+                </span>
+              </DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem
+                onSelect={() => open("grantAdmin")}
+                data-testid="account-make-admin"
+              >
+                <ShieldCheck aria-hidden="true" />
+                {t("adminAccounts.detail.makeAdmin")}
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              variant={guard ? "default" : "destructive"}
+              disabled={guard !== null}
+              onSelect={() => open("delete")}
+              data-testid="account-delete"
+              className="items-start data-[disabled]:opacity-100"
+            >
+              <Trash2 className="mt-0.5" aria-hidden="true" />
+              <span className="flex min-w-0 flex-col">
+                <span className={guard ? "text-muted-foreground" : undefined}>
+                  {t("adminAccounts.detail.delete")}
+                </span>
+                {guard ? (
+                  <span className="text-2xs text-muted-foreground">
+                    {guard}
+                  </span>
+                ) : null}
+              </span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
 
       <DialogShell
@@ -289,6 +476,105 @@ export default function AccountActions({
         onCancel={close}
         testId="account-sign-out-confirm"
       />
+
+      <ActionConfirm
+        open={dialog === "grantAdmin"}
+        title={t("adminAccounts.dialogs.makeAdminTitle", {
+          name: account.name,
+        })}
+        body={t("adminAccounts.dialogs.makeAdminBody")}
+        confirmLabel={t("adminAccounts.dialogs.makeAdminConfirm")}
+        busy={busy}
+        error={error}
+        onConfirm={submitGrant}
+        onCancel={close}
+        testId="account-grant-admin-confirm"
+      />
+
+      <ActionConfirm
+        open={dialog === "revokeAdmin"}
+        title={t("adminAccounts.dialogs.removeAdminTitle", {
+          name: account.name,
+        })}
+        body={t("adminAccounts.dialogs.removeAdminBody")}
+        confirmLabel={t("adminAccounts.dialogs.removeAdminConfirm")}
+        busy={busy}
+        error={error}
+        onConfirm={submitRevoke}
+        onCancel={close}
+        testId="account-revoke-admin-confirm"
+      />
+
+      {/*
+        删除框带输入字段，两端都用 DialogShell（手机 640px 以下它本身就是底部 sheet，
+        ConfirmSheet 放不下字段）。只有逐字抄对邮箱，红色按钮才可点。
+      */}
+      <DialogShell
+        open={dialog === "delete"}
+        onOpenChange={(next) => (next ? undefined : close())}
+        size="sm"
+        danger
+        busy={busy}
+      >
+        <DialogShellHeader
+          title={t("adminAccounts.dialogs.deleteTitle", {
+            name: account.name,
+          })}
+          danger
+          onClose={close}
+          busy={busy}
+        />
+        <DialogShellBody>
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-2">
+              <p className="text-aux leading-relaxed text-muted-foreground">
+                {t("adminAccounts.dialogs.deleteBody")}
+              </p>
+              <ul className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-foreground">
+                {deleteItems.map(([key, label]) => (
+                  <li key={key} className="flex items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className="size-1 shrink-0 rounded-full bg-destructive"
+                    />
+                    {label}
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="account-delete-email">
+                {t("adminAccounts.dialogs.deleteTypeLabel", {
+                  email: account.email,
+                })}
+              </Label>
+              <Input
+                id="account-delete-email"
+                value={typedEmail}
+                onChange={(event) => setTypedEmail(event.target.value)}
+                placeholder={account.email}
+                autoComplete="off"
+                spellCheck={false}
+                className="font-mono"
+              />
+            </div>
+          </div>
+        </DialogShellBody>
+        <DialogShellFooter error={error}>
+          <Button variant="outline" disabled={busy} onClick={close}>
+            {t("common.cancel")}
+          </Button>
+          <DialogShellSubmit
+            variant="destructive"
+            busy={busy}
+            disabled={!deleteEnabled}
+            onClick={submitDelete}
+            data-testid="account-delete-confirm"
+          >
+            {t("adminAccounts.dialogs.deleteConfirm")}
+          </DialogShellSubmit>
+        </DialogShellFooter>
+      </DialogShell>
     </>
   );
 }

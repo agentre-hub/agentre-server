@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   ACCOUNT_CODES,
+  ADMIN_CODES,
   DEVICE_FLOW_CODES,
   FAILURE_CODES,
   PASSKEY_CODES,
@@ -113,6 +114,24 @@ describe("账号错误码契约", () => {
     "%s 与 code.go 的显式编号一致",
     (name, value) => {
       expect(goCodes.get(name), driftHint(name, ACCOUNT_BASE)).toBe(value);
+    },
+  );
+});
+
+const ADMIN_BASE = 31400;
+const adminNames = segment(ADMIN_BASE);
+
+describe("管理后台错误码契约", () => {
+  it("code.go 里有管理后台段位", () => {
+    expect(adminNames[0]).toBe("AdminSettingsInvalid");
+  });
+
+  // 后台的账号动作要按码区分「对自己」「别的管理员」「最后一位管理员」「已封禁的
+  // 目标」与「确认邮箱不符」：这些拒绝服务端只给业务码，界面上的原因是前端翻的。
+  it.each(Object.entries(ADMIN_CODES))(
+    "%s 与 code.go 的显式编号一致",
+    (name, value) => {
+      expect(goCodes.get(name), driftHint(name, ADMIN_BASE)).toBe(value);
     },
   );
 });

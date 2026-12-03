@@ -31,7 +31,8 @@ const META_SEP = " · ";
 /**
  * 账号详情（task 34）：头部身份 + 登录方式 / 设备 / 网页登录 / 个人令牌 / 数据五节。
  *
- * 头部动作（封禁 / 解封、退出所有登录）由 `AccountActions` 接在动作条里（task 35）；
+ * 头部动作（封禁 / 解封、退出所有登录）由 `AccountActions` 接在动作条里（task 35），
+ * ⋯ 菜单（设为 / 取消管理员、删除账号）也在那里（task 36）；
  * 写成功之后详情自己重取，`onChanged` 把列表那一行也交给上层刷新。桌面是列表右侧的
  * 面板（`onClose` 给关闭 ✕），手机是独立页（返回由外壳的页头给）。
  */
@@ -59,6 +60,11 @@ export default function AccountDetail({
     reload();
     onChanged?.();
   }, [reload, onChanged]);
+  // 删除成功之后这个账号已经不存在：回到列表并让它重新取一次。
+  const deleted = useCallback(() => {
+    onChanged?.();
+    (onClose ?? onBack)?.();
+  }, [onChanged, onClose, onBack]);
 
   if (error instanceof ApiError && error.status === 404) {
     return (
@@ -135,13 +141,13 @@ export default function AccountDetail({
         ) : null}
       </header>
 
-      {/* 动作条：封禁 / 解封、退出所有登录（task 35）。 */}
+      {/* 动作条：封禁 / 解封、退出所有登录（task 35），⋯ 菜单（task 36）。 */}
       <div
         data-slot="account-detail-actions"
         data-testid="account-detail-actions"
         className="empty:hidden"
       >
-        <AccountActions account={account} onChanged={changed} />
+        <AccountActions detail={data} onChanged={changed} onDeleted={deleted} />
       </div>
 
       <Section title={t("adminAccounts.detail.sections.login")}>

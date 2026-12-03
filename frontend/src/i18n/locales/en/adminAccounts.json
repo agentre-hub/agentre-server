@@ -41,6 +41,8 @@
     "unbanned": "Unbanned {{name}}",
     "signedOut": "Ended {{count}} web sessions",
     "signedOutOthers": "Ended {{count}} other web sessions",
+    "granted": "{{name}} is now an admin",
+    "revoked": "{{name}} is no longer an admin",
     "failed": "That didn't go through. Try again."
   },
   "dialogs": {
@@ -58,11 +60,37 @@
     "signOutAllConfirm": "Sign out everywhere",
     "signOutOthersTitle": "Sign out your other sessions?",
     "signOutOthersBody": "Every web session except this one ends.",
-    "signOutOthersConfirm": "Sign out other sessions"
+    "signOutOthersConfirm": "Sign out other sessions",
+    "makeAdminTitle": "Make {{name}} an admin?",
+    "makeAdminBody": "They can see every account's metadata, ban and delete accounts, and change service settings.",
+    "makeAdminConfirm": "Make admin",
+    "removeAdminTitle": "Remove admin from {{name}}?",
+    "removeAdminBody": "They lose access to the admin console.",
+    "removeAdminConfirm": "Remove admin",
+    "bannedTarget": "A banned account can't be made an admin",
+    "confirmMismatch": "That email doesn't match this account",
+    "deleted": "Deleted {{name}}",
+    "deleteTitle": "Delete {{name}}?",
+    "deleteBody": "This can't be undone. These go with it:",
+    "deleteItems": {
+      "devices": "{{count}} devices",
+      "sync": "{{size}} of synced data",
+      "saved": "{{count}} saved conversations",
+      "providers": "{{count}} providers and keys",
+      "passkeys": "{{count}} passkeys",
+      "tokens": "{{count}} personal tokens"
+    },
+    "deleteTypeLabel": "Type {{email}} to confirm",
+    "deleteConfirm": "Delete account"
   },
   "detail": {
     "title": "Account details",
     "close": "Close details",
+    "more": "More actions",
+    "makeAdmin": "Make admin",
+    "removeAdmin": "Remove admin",
+    "delete": "Delete account",
+    "reasonLastAdmin": "At least one admin must remain",
     "back": "Back to accounts",
     "notFound": "Account not found",
     "loadFailed": "Couldn't load this account",
