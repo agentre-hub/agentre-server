@@ -60,6 +60,8 @@ var adminRoutes = []adminRoute{
 	{http.MethodPost, "/v1/admin/accounts/:id/sessions/:handle/end", audit_entity.ActionEndSession},
 	{http.MethodGet, "/v1/admin/port-forwards", ""},
 	{http.MethodDelete, "/v1/admin/port-forwards/:id", audit_entity.ActionCloseForward},
+	{http.MethodGet, "/v1/admin/tokens", ""},
+	{http.MethodPost, "/v1/admin/tokens/:id/revoke", audit_entity.ActionRevokeToken},
 	{http.MethodGet, "/v1/admin/audit", ""},
 	{http.MethodGet, "/v1/admin/settings", ""},
 	// 保存设置的审计由 setting_svc 在同一个事务里写：一次保存只改一个分节。

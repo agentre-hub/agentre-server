@@ -36,6 +36,10 @@ type AdminSvc interface {
 	// ClosePortForward 关闭一条端口转发链接：删除与审计同一事务，已打开的转发页随之
 	// 失效。
 	ClosePortForward(ctx context.Context, actor Actor, linkID int64) error
+	// Tokens 交出全站个人令牌清单的一页（规格 2026-12-03「连接」）。
+	Tokens(ctx context.Context, q TokenQuery) (TokenPage, error)
+	// RevokeToken 吊销一枚个人令牌：审计与删除同一事务，效果与所有者自己吊销相同。
+	RevokeToken(ctx context.Context, actor Actor, tokenID int64) error
 	// Ban 封禁账号：状态与审计同一事务，提交后立即断掉网页登录与全部设备令牌。
 	Ban(ctx context.Context, actor Actor, accountID int64, reason string) error
 	// Unban 解封账号：状态与审计同一事务，提交后清掉闸门缓存。

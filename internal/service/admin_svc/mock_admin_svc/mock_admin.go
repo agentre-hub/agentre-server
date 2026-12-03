@@ -216,6 +216,20 @@ func (mr *MockAdminSvcMockRecorder) RevokeDevice(ctx, actor, deviceID any) *gomo
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RevokeDevice", reflect.TypeOf((*MockAdminSvc)(nil).RevokeDevice), ctx, actor, deviceID)
 }
 
+// RevokeToken mocks base method.
+func (m *MockAdminSvc) RevokeToken(ctx context.Context, actor admin_svc.Actor, tokenID int64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RevokeToken", ctx, actor, tokenID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// RevokeToken indicates an expected call of RevokeToken.
+func (mr *MockAdminSvcMockRecorder) RevokeToken(ctx, actor, tokenID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RevokeToken", reflect.TypeOf((*MockAdminSvc)(nil).RevokeToken), ctx, actor, tokenID)
+}
+
 // SaveSettings mocks base method.
 func (m *MockAdminSvc) SaveSettings(ctx context.Context, actor setting_svc.Actor, section string, values json.RawMessage) (admin_svc.SettingsSave, error) {
 	m.ctrl.T.Helper()
@@ -258,6 +272,21 @@ func (m *MockAdminSvc) SignOutAll(ctx context.Context, actor admin_svc.Actor, cu
 func (mr *MockAdminSvcMockRecorder) SignOutAll(ctx, actor, currentSID, accountID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SignOutAll", reflect.TypeOf((*MockAdminSvc)(nil).SignOutAll), ctx, actor, currentSID, accountID)
+}
+
+// Tokens mocks base method.
+func (m *MockAdminSvc) Tokens(ctx context.Context, q admin_svc.TokenQuery) (admin_svc.TokenPage, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Tokens", ctx, q)
+	ret0, _ := ret[0].(admin_svc.TokenPage)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Tokens indicates an expected call of Tokens.
+func (mr *MockAdminSvcMockRecorder) Tokens(ctx, q any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Tokens", reflect.TypeOf((*MockAdminSvc)(nil).Tokens), ctx, q)
 }
 
 // Unban mocks base method.

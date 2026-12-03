@@ -123,6 +123,19 @@ func TestDeleteByName_IsScopedToTheAccount(t *testing.T) {
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
+func TestDeleteByID_ReportsWhetherTheRowWasThere(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("DELETE FROM `personal_tokens` WHERE id=?")).
+		WithArgs(int64(11)).
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectCommit()
+	deleted, err := NewPersonalToken().DeleteByID(ctx, 11)
+	require.NoError(t, err)
+	assert.False(t, deleted, "并发下可能已经是 0 行")
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
 func TestTouchLastUsed(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	mock.ExpectBegin()
