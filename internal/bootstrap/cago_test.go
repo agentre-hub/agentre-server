@@ -46,6 +46,9 @@ func TestServerConfig_HasNoCredentialTTLOrPasskeyCapKeys(t *testing.T) {
 	assert.NotContains(t, serverKeys, "device_flow", "设备授权码有效期与轮询间隔只在运行设置里")
 	assert.NotContains(t, serverKeys, "token", "设备令牌有效期只在运行设置里")
 	assert.NotContains(t, yamlKeys(WebAuthnConfig{}), "max_per_account", "每账号上限只在运行设置里")
+	// 规格 2026-12-03「设置」的版本检查三行（开关、来源地址、缓存时长）：三项都只在
+	// 后台改，配置文件里不该再有 release 这一节。
+	assert.NotContains(t, serverKeys, "release", "版本检查三项只在运行设置里")
 }
 
 // 已经删掉的键照旧写在 yaml 里：不能让启动失败（mapstructure 忽略不认识的键），也不该
@@ -308,41 +311,6 @@ func TestLoadServerConfig_EngineLeasePerDevicePerMinDefaultsToSixty(t *testing.T
 	assert.Equal(t, int64(60), got.RateLimit.EngineLeasePerDevicePerMin)
 }
 
-// release.cache_ttl 缺省时必须落到 release_svc.DefaultCacheTTL,而不是 0——0 会让
-// Redis 里的缓存值永不过期,一次拉取失败之后端点也就再也不会自然退回「不知道」。
-// enabled 缺省时必须是 false：cago 的 Scan 分不出「配置没写这个键」与「显式写了
-// false」,只能在两者中选一个安全的默认——未部署上游镜像的场景不该在没人要求的情况
-// 下就开始往外发请求。
-func TestLoadServerConfig_ReleaseHasSafeDefaults(t *testing.T) {
-	cfg, err := configs.NewConfig("agentre-server", configs.WithSource(memory.NewSource(map[string]interface{}{
-		"server": map[string]interface{}{},
-	})))
-	assert.NoError(t, err)
-
-	got := LoadServerConfig(context.Background(), cfg)
-
-	assert.False(t, got.Release.Enabled)
-	assert.Equal(t, release_svc.DefaultCacheTTL, got.Release.CacheTTL)
-	assert.Empty(t, got.Release.BaseURL)
-}
-
-// 走真实的 YAML 文件源：configs/*.yaml 里写的是 server.release.*,键名对不上的话运维
-// 打开开关也不生效。
-func TestLoadServerConfig_ReleaseIsConfigurable(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.yaml")
-	assert.NoError(t, os.WriteFile(path, []byte(
-		"env: dev\ndebug: true\nsource: file\nserver:\n  release:\n"+
-			"    enabled: true\n    base_url: \"https://mirror.example/latest\"\n    cache_ttl: 5m\n"), 0o600))
-	cfg, err := configs.NewConfig("agentre-server", configs.WithConfigFile(path))
-	assert.NoError(t, err)
-
-	got := LoadServerConfig(context.Background(), cfg)
-
-	assert.True(t, got.Release.Enabled)
-	assert.Equal(t, "https://mirror.example/latest", got.Release.BaseURL)
-	assert.Equal(t, 5*time.Minute, got.Release.CacheTTL)
-}
-
 // 生产上一定装配:漏了它,/v1/release/latest 会在 release_svc.Release() 上拿到 nil,
 // 控制器眼下会把它当「不知道」处理而不炸,但那样这条链路就从来没有真的跑起来过。
 func TestRegisterDefaults_InstallsReleaseService(t *testing.T) {
@@ -350,7 +318,7 @@ func TestRegisterDefaults_InstallsReleaseService(t *testing.T) {
 	release_svc.SetDefault(nil)
 	t.Cleanup(func() { release_svc.SetDefault(nil) })
 
-	RegisterDefaults(&ServerConfig{Release: ReleaseConfig{CacheTTL: time.Hour}})
+	RegisterDefaults(&ServerConfig{})
 
 	assert.NotNil(t, release_svc.Release(), "RegisterDefaults 必须装配 release 服务")
 }

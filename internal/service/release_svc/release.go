@@ -19,6 +19,8 @@ import (
 	"time"
 
 	goredis "github.com/redis/go-redis/v9"
+
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 )
 
 // cacheKey 是缓存在 Redis 里的唯一键。所有副本共享同一份：Pull 成功一次，所有副本的
@@ -47,31 +49,37 @@ type Upstream interface {
 	LatestVersion(ctx context.Context) (string, error)
 }
 
-// Config 是这个服务的启动期配置，由 bootstrap.LoadServerConfig 解析、
-// bootstrap.RegisterDefaults 装配。
-type Config struct {
-	// Enabled 为 false 时：Pull 直接返回、不发出任何上游请求；Latest 恒回
-	// found=false。这是决策 12 的「可配置关闭」——控制台常部署在内网，浏览器（这里
-	// 是服务端自己）未必连得到上游。
-	Enabled bool
-	// CacheTTL 是缓存值在 Redis 里的存活时间。拉取持续失败时，过期让端点从「上一次
-	// 的旧值」自然退回「不知道」，而不是无限期地回答一个可能早已过时的版本号。
-	CacheTTL time.Duration
+// releaseSettings 是 Pull 这一次要用的两个值：开不开、缓存多久。它们住在运行设置里
+// （规格 2026-12-03「设置」的版本检查三行），后台改完 10 秒内生效，因此每次拉取都
+// 重新取一份，不在构造时定死。来源地址不在这里——那是上游实现每次现读的事。
+type releaseSettings struct {
+	enabled  bool
+	cacheTTL time.Duration
+}
+
+func currentSettings() releaseSettings {
+	v := runtimesettings.Current()
+	// 0 会让 Redis 的 SET 变成永不过期，一次拉取失败之后旧答案就再也不会自然退回
+	// 「不知道」。库里存进来的坏行可能给出 0，这里按缺省值兜底。
+	ttl := v.ReleaseCacheTTL
+	if ttl <= 0 {
+		ttl = DefaultCacheTTL
+	}
+	return releaseSettings{enabled: v.ReleaseEnabled, cacheTTL: ttl}
 }
 
 // ReleaseSvc 是服务端「最新发布是什么」这件事的唯一出口。
 type ReleaseSvc interface {
-	// Pull 问一次上游并把结果写进共享缓存。配置关闭时直接返回 nil，不发出请求；
-	// 上游失败时把错误原样交回给调用方（crontab 记日志），且不覆盖已有缓存
+	// Pull 问一次上游并把结果写进共享缓存。运行设置里关着版本检查时直接返回 nil，
+	// 不发出请求；上游失败时把错误原样交回给调用方（crontab 记日志），且不覆盖已有缓存
 	// ——半成品答案不该顶掉上一次真正成功的结果。
 	Pull(ctx context.Context) error
-	// Latest 读缓存里的答案。found=false 涵盖三种情形——配置关闭、还没有一次成功
-	// 拉取、缓存已过期——调用方不需要也不能分辨是哪一种。
+	// Latest 读缓存里的答案。found=false 涵盖三种情形——运行设置里关着、还没有一次
+	// 成功拉取、缓存已过期——调用方不需要也不能分辨是哪一种。
 	Latest(ctx context.Context) (Latest, bool, error)
 }
 
 type releaseSvc struct {
-	cfg      Config
 	upstream Upstream
 	rc       *goredis.Client
 }
@@ -79,13 +87,9 @@ type releaseSvc struct {
 // New 构造 ReleaseSvc。rc 是共享缓存本身——不是给这个进程用的本地缓存，多个副本共用
 // 同一个 Redis 才是「缓存共享」这件事成立的原因。
 //
-// cfg.CacheTTL 为 0 时退回 DefaultCacheTTL——0 会让 Redis 的 SET 变成永不过期，一次
-// 拉取失败之后旧答案就再也不会自然退回「不知道」。
-func New(cfg Config, upstream Upstream, rc *goredis.Client) ReleaseSvc {
-	if cfg.CacheTTL <= 0 {
-		cfg.CacheTTL = DefaultCacheTTL
-	}
-	return &releaseSvc{cfg: cfg, upstream: upstream, rc: rc}
+// 开不开、问哪、缓存多久都不在这里传入：它们是运行设置，每次 Pull / Latest 现读。
+func New(upstream Upstream, rc *goredis.Client) ReleaseSvc {
+	return &releaseSvc{upstream: upstream, rc: rc}
 }
 
 var defaultRelease ReleaseSvc
@@ -98,7 +102,8 @@ func Release() ReleaseSvc { return defaultRelease }
 func SetDefault(s ReleaseSvc) { defaultRelease = s }
 
 func (s *releaseSvc) Pull(ctx context.Context) error {
-	if !s.cfg.Enabled {
+	settings := currentSettings()
+	if !settings.enabled {
 		return nil
 	}
 	version, err := s.upstream.LatestVersion(ctx)
@@ -110,14 +115,14 @@ func (s *releaseSvc) Pull(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("marshal latest release: %w", err)
 	}
-	if err := s.rc.Set(ctx, cacheKey, payload, s.cfg.CacheTTL).Err(); err != nil {
+	if err := s.rc.Set(ctx, cacheKey, payload, settings.cacheTTL).Err(); err != nil {
 		return fmt.Errorf("cache latest release: %w", err)
 	}
 	return nil
 }
 
 func (s *releaseSvc) Latest(ctx context.Context) (Latest, bool, error) {
-	if !s.cfg.Enabled {
+	if !runtimesettings.Current().ReleaseEnabled {
 		return Latest{}, false, nil
 	}
 	raw, err := s.rc.Get(ctx, cacheKey).Result()
