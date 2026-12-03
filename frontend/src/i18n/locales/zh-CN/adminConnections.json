@@ -1,3 +1,54 @@
 {
-  "title": "连接"
+  "title": "连接",
+  "tabs": {
+    "label": "连接列表",
+    "forwards": "端口转发",
+    "tokens": "个人令牌"
+  },
+  "forwards": {
+    "loadFailed": "加载端口转发失败",
+    "columns": {
+      "address": "地址",
+      "account": "账号",
+      "device": "设备",
+      "created": "创建于"
+    },
+    "close": "关闭",
+    "closeTitle": "关闭 {{address}}？",
+    "closeBody": "已打开的转发页会立刻失效。",
+    "closeConfirm": "关闭转发",
+    "closed": "已关闭 {{address}}",
+    "closeFailed": "关闭这条转发失败",
+    "empty": {
+      "title": "还没有端口转发",
+      "body": "有人打开转发页之后，链接会出现在这里。"
+    },
+    "disabled": {
+      "title": "端口转发未开启",
+      "body": "在「网络」设置里填好端口转发域名，才有转发页。",
+      "action": "去网络设置"
+    }
+  },
+  "tokens": {
+    "loadFailed": "加载个人令牌失败",
+    "columns": {
+      "name": "名称",
+      "account": "账号",
+      "created": "创建于",
+      "lastUsed": "最后使用",
+      "expires": "到期"
+    },
+    "neverUsed": "从未使用",
+    "neverExpires": "不过期",
+    "revoke": "撤销",
+    "revokeTitle": "撤销 {{name}}？",
+    "revokeBody": "正在用这枚令牌的东西会立刻失去访问权限，并且无法恢复。",
+    "revokeConfirm": "撤销令牌",
+    "revoked": "已撤销 {{name}}",
+    "revokeFailed": "撤销这枚令牌失败",
+    "empty": {
+      "title": "还没有个人令牌",
+      "body": "账号签发的令牌会出现在这里。"
+    }
+  }
 }

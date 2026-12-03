@@ -1,3 +1,54 @@
 {
-  "title": "Connections"
+  "title": "Connections",
+  "tabs": {
+    "label": "Connection lists",
+    "forwards": "Port forwarding",
+    "tokens": "Personal tokens"
+  },
+  "forwards": {
+    "loadFailed": "Could not load port forwards",
+    "columns": {
+      "address": "Address",
+      "account": "Account",
+      "device": "Device",
+      "created": "Created"
+    },
+    "close": "Close",
+    "closeTitle": "Close {{address}}?",
+    "closeBody": "The forwarded page stops working right away.",
+    "closeConfirm": "Close forwarding",
+    "closed": "Closed {{address}}",
+    "closeFailed": "Could not close this forward",
+    "empty": {
+      "title": "No port forwards",
+      "body": "A forwarded page appears here once someone opens one."
+    },
+    "disabled": {
+      "title": "Port forwarding is off",
+      "body": "Set a port-forward domain in the network settings to offer forwarded pages.",
+      "action": "Open network settings"
+    }
+  },
+  "tokens": {
+    "loadFailed": "Could not load personal tokens",
+    "columns": {
+      "name": "Name",
+      "account": "Account",
+      "created": "Created",
+      "lastUsed": "Last used",
+      "expires": "Expires"
+    },
+    "neverUsed": "Never used",
+    "neverExpires": "No expiry",
+    "revoke": "Revoke",
+    "revokeTitle": "Revoke {{name}}?",
+    "revokeBody": "Anything using this token loses access right away, and it cannot be restored.",
+    "revokeConfirm": "Revoke token",
+    "revoked": "Revoked {{name}}",
+    "revokeFailed": "Could not revoke this token",
+    "empty": {
+      "title": "No personal tokens",
+      "body": "Tokens issued by accounts appear here."
+    }
+  }
 }
