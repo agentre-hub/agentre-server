@@ -25,6 +25,13 @@ type PortForwardLinkRepo interface {
 	// 把 MySQL 的错误原样交回去，由 portforward_svc 按 dberr.IsDuplicateKey 分流
 	// 重试——仓储层不猜调用方想怎么处理冲突。
 	Create(ctx context.Context, link *portforward_link_entity.PortForwardLink) error
+	// ListAll 交出后台端口转发清单的一页与整张表的条数（创建时间倒序，账号与设备
+	// 在同一条 SQL 里 JOIN 出来）。见 admin.go。
+	ListAll(ctx context.Context, q AdminLinkQuery) ([]*AdminLink, int64, error)
+	// FindByID 按主键查一行，查不到返回 (nil, nil)。关闭链接时先读它取前缀。
+	FindByID(ctx context.Context, id int64) (*portforward_link_entity.PortForwardLink, error)
+	// DeleteByID 删掉一行，交回是否真的删到了（并发下可能已经是 0 行）。
+	DeleteByID(ctx context.Context, id int64) (bool, error)
 }
 
 var defaultRepo PortForwardLinkRepo

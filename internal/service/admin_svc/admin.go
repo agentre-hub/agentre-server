@@ -31,6 +31,11 @@ type AdminSvc interface {
 	// Devices 交出全站设备清单的一页，外加版本分布与最新发布（规格 2026-12-03
 	// 「设备」「概览 · 客户端版本」）。
 	Devices(ctx context.Context, q DeviceQuery) (DevicePage, error)
+	// PortForwards 交出全站端口转发链接的一页（规格 2026-12-03「连接」）。
+	PortForwards(ctx context.Context, q PortForwardQuery) (PortForwardPage, error)
+	// ClosePortForward 关闭一条端口转发链接：删除与审计同一事务，已打开的转发页随之
+	// 失效。
+	ClosePortForward(ctx context.Context, actor Actor, linkID int64) error
 	// Ban 封禁账号：状态与审计同一事务，提交后立即断掉网页登录与全部设备令牌。
 	Ban(ctx context.Context, actor Actor, accountID int64, reason string) error
 	// Unban 解封账号：状态与审计同一事务，提交后清掉闸门缓存。

@@ -102,6 +102,20 @@ func (mr *MockAdminSvcMockRecorder) Ban(ctx, actor, accountID, reason any) *gomo
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Ban", reflect.TypeOf((*MockAdminSvc)(nil).Ban), ctx, actor, accountID, reason)
 }
 
+// ClosePortForward mocks base method.
+func (m *MockAdminSvc) ClosePortForward(ctx context.Context, actor admin_svc.Actor, linkID int64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ClosePortForward", ctx, actor, linkID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ClosePortForward indicates an expected call of ClosePortForward.
+func (mr *MockAdminSvcMockRecorder) ClosePortForward(ctx, actor, linkID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClosePortForward", reflect.TypeOf((*MockAdminSvc)(nil).ClosePortForward), ctx, actor, linkID)
+}
+
 // DeleteAccount mocks base method.
 func (m *MockAdminSvc) DeleteAccount(ctx context.Context, actor admin_svc.Actor, accountID int64, confirmEmail string) error {
 	m.ctrl.T.Helper()
@@ -157,6 +171,21 @@ func (m *MockAdminSvc) GrantAdmin(ctx context.Context, actor admin_svc.Actor, ac
 func (mr *MockAdminSvcMockRecorder) GrantAdmin(ctx, actor, accountID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GrantAdmin", reflect.TypeOf((*MockAdminSvc)(nil).GrantAdmin), ctx, actor, accountID)
+}
+
+// PortForwards mocks base method.
+func (m *MockAdminSvc) PortForwards(ctx context.Context, q admin_svc.PortForwardQuery) (admin_svc.PortForwardPage, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PortForwards", ctx, q)
+	ret0, _ := ret[0].(admin_svc.PortForwardPage)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// PortForwards indicates an expected call of PortForwards.
+func (mr *MockAdminSvcMockRecorder) PortForwards(ctx, q any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PortForwards", reflect.TypeOf((*MockAdminSvc)(nil).PortForwards), ctx, q)
 }
 
 // RevokeAdmin mocks base method.
