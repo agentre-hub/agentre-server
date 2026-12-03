@@ -64,6 +64,10 @@ var deviceBaseline = baseline{
 		// ip 与 user_agent 只写不读（审计用，从不出现在任何 WHERE 里），显式排序规则对
 		// 它们没有意义，留表默认即可。
 		//
+		// access_expires_at 是这一行签发的 access token 失效的时刻（unix 毫秒）。签发时
+		// 按当时生效的访问令牌有效期算好写进来，判定只读它：之后把设置改大或改小，都只
+		// 影响之后新签发的令牌（规格 2026-12-03「设置」）。
+		//
 		// idx_dtokens_device_active 把 revoked_at 放进键里代替 PG 的
 		// `WHERE revoked_at = 0`，理由同 devices：一条复合索引就能服务查询，不必为此加
 		// 生成列——RevokeChain 的 `device_id=? AND revoked_at=0` 正是它。
@@ -81,6 +85,7 @@ var deviceBaseline = baseline{
 		  access_token_hash   varchar(64) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT '',
 		  refresh_token_hash  varchar(64) COLLATE utf8mb4_0900_bin NOT NULL,
 		  refresh_expires_at  bigint NOT NULL DEFAULT 0,
+		  access_expires_at   bigint NOT NULL DEFAULT 0,
 		  last_used_at        bigint NOT NULL DEFAULT 0,
 		  revoked_at          bigint NOT NULL DEFAULT 0,
 		  user_agent          varchar(512) NOT NULL DEFAULT '',

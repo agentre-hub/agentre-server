@@ -59,10 +59,13 @@ func TestBearerBranches_DecideDeviceTokensWithoutRedis(t *testing.T) {
 	})
 
 	now := time.Now().UnixMilli()
+	// 到期时刻落在每一行上（签发时生效的访问令牌有效期），判定只读它：没有这个值的行
+	// 等于一枚已经过期的令牌，"有效令牌照常放行"就成了空话。
+	expiresAt := now + time.Hour.Milliseconds()
 	tokens.EXPECT().FindByAccessHash(gomock.Any(), digestOf("live")).
-		Return(&device_token_entity.DeviceToken{ID: 1, DeviceID: 42, Createtime: now}, nil).AnyTimes()
+		Return(&device_token_entity.DeviceToken{ID: 1, DeviceID: 42, Createtime: now, AccessExpiresAt: expiresAt}, nil).AnyTimes()
 	tokens.EXPECT().FindByAccessHash(gomock.Any(), digestOf("revoked")).
-		Return(&device_token_entity.DeviceToken{ID: 2, DeviceID: 43, Createtime: now}, nil).AnyTimes()
+		Return(&device_token_entity.DeviceToken{ID: 2, DeviceID: 43, Createtime: now, AccessExpiresAt: expiresAt}, nil).AnyTimes()
 	tokens.EXPECT().FindByAccessHash(gomock.Any(), digestOf("unknown")).Return(nil, nil).AnyTimes()
 	devices.EXPECT().Find(gomock.Any(), int64(42)).Return(&device_entity.Device{
 		ID: 42, UserID: 7, Kind: device_entity.KindDesktop, Status: consts.ACTIVE,

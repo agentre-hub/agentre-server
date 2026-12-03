@@ -89,15 +89,16 @@ func TestCreate(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	r := NewDeviceToken()
 	mock.ExpectBegin()
-	// Bearer 校验整条链路都挂在 access token 的摘要真的被写进去上。一串 AnyArg 的期望
-	// 连列名都不看，删掉 AccessTokenHash 字段照样绿，所以这里把列名和那一列的值都钉死。
+	// Bearer 校验整条链路都挂在 access token 的摘要与它自己的到期时刻真的被写进去上。一串
+	// AnyArg 的期望连列名都不看，删掉 AccessTokenHash 字段照样绿，所以这里把列名、摘要与
+	// access_expires_at 的值都钉死。
 	mock.ExpectExec(regexp.QuoteMeta(
-		"INSERT INTO `device_tokens` (`device_id`,`refresh_token_hash`,`access_token_hash`")).
-		WithArgs(int64(42), "h", "digest-1", sqlmock.AnyArg(),
+		"INSERT INTO `device_tokens` (`device_id`,`refresh_token_hash`,`access_token_hash`,`refresh_expires_at`,`access_expires_at`")).
+		WithArgs(int64(42), "h", "digest-1", int64(1000), int64(2000),
 			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(99, 1))
 	mock.ExpectCommit()
-	e := &device_token_entity.DeviceToken{DeviceID: 42, RefreshTokenHash: "h", RefreshExpiresAt: 1000, AccessTokenHash: "digest-1"}
+	e := &device_token_entity.DeviceToken{DeviceID: 42, RefreshTokenHash: "h", RefreshExpiresAt: 1000, AccessTokenHash: "digest-1", AccessExpiresAt: 2000}
 	assert.NoError(t, r.Create(ctx, e))
 	assert.NoError(t, mock.ExpectationsWereMet())
 }

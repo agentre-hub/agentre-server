@@ -46,7 +46,7 @@ var ErrBearerInvalid = errors.New("bearer credential invalid")
 
 // ResolveBearer 按摘要解析一枚设备 access token。
 //
-// 有效 = 摘要存在、未过期（行 createtime + AccessTTL）、所属设备仍在用。行上的 revoked_at
+// 有效 = 摘要存在、行上的 access_expires_at 还没到、所属设备仍在用。行上的 revoked_at
 // 不看：Refresh 轮换时会置位它，而轮换出的旧令牌在过期前照常可用；让设备名下令牌立即失效
 // 的是 Revoke 落库的设备状态。
 //
@@ -60,10 +60,9 @@ func (s *deviceSvc) ResolveBearer(ctx context.Context, token string) (*Principal
 	if err != nil {
 		return nil, err
 	}
-	// 有效期取**此刻生效**的运行设置（规格 2026-12-03 决策 8）：行上没有单独的 access
-	// 到期列，判定窗口就是当下的这个值。
-	accessTTL := s.accessTTL()
-	if !row.AccessValidAt(s.now(), accessTTL) {
+	// 到期时刻是签发那一刻写进这一行的那一个（规格 2026-12-03「设置」：有效期类改动只影响
+	// 之后新签发的凭据）：此刻的运行设置改了，既不续命也不提前作废。
+	if !row.AccessValidAt(s.now()) {
 		return nil, ErrBearerInvalid
 	}
 	d, err := device_repo.Device().Find(ctx, row.DeviceID)
@@ -78,7 +77,7 @@ func (s *deviceSvc) ResolveBearer(ctx context.Context, token string) (*Principal
 		DeviceID:        d.ID,
 		Kind:            d.Kind,
 		PeerFingerprint: d.Fingerprint,
-		ExpiresAt:       row.AccessExpiresAt(accessTTL),
+		ExpiresAt:       row.AccessExpiresAt,
 		Handle:          strconv.FormatInt(row.ID, 10),
 	}, nil
 }

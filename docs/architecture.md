@@ -275,12 +275,14 @@ console, login, token, `/v1/ctl/resources` and relay routes are not versioned.
 Device access tokens are opaque random strings. The server stores only their sha256 digest
 (`device_tokens.access_token_hash`), and every Bearer in the three groups that accept one goes
 through the same `middleware.BearerResolver` — in production `device_svc.ResolveBearer`, which
-reads MySQL only. A token is valid while its digest exists, `createtime + AccessTTL` is still in
-the future and its device is active; the row's `revoked_at` is not consulted, so a token rotated
-out by a refresh keeps working until it expires. Revoking the device therefore invalidates all of
-its tokens at once, and `connguard` closes already-open relay connections on the next heartbeat by
-re-checking the device. Unknown, expired and revoked tokens all answer 401; a failure to resolve
-answers 500, and Redis being down changes neither verdict.
+reads MySQL only. A token is valid while its digest exists, its row's `access_expires_at` is
+still in the future and its device is active. That expiry is written on the row when the token is
+issued or rotated, from the access-token TTL in force at that moment, so changing the setting
+later neither extends nor shortens tokens already issued; the row's `revoked_at` is not
+consulted, so a token rotated out by a refresh keeps working until it expires. Revoking the
+device therefore invalidates all of its tokens at once, and `connguard` closes already-open relay
+connections on the next heartbeat by re-checking the device. Unknown, expired and revoked tokens
+all answer 401; a failure to resolve answers 500, and Redis being down changes neither verdict.
 
 Personal tokens are long-lived, scoped credentials for external tools. The plaintext is
 `agr_pat_` followed by 32 random bytes in unpadded base64url; it is returned once, by create or

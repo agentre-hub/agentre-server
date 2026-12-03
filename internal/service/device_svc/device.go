@@ -404,13 +404,15 @@ func (s *deviceSvc) issueTokenPair(
 		return nil, err
 	}
 	ip, ua := clientInfoFromCtx(ctx)
-	// 一次读到两个值：落库的 refresh 到期时刻与回给客户端的 expires_in 必须一致。
+	// 一次读到两个值：落库的两个到期时刻与回给客户端的 expires_in 必须一致。两者都记在行上，
+	// 之后改设置只影响之后新签发的令牌。
 	accessTTL, refreshTTL := s.accessTTL(), s.refreshTTL()
 	token := &device_token_entity.DeviceToken{
 		DeviceID:         d.ID,
 		RefreshTokenHash: hashutil.SHA256Hex(refreshPlain),
 		AccessTokenHash:  hashutil.SHA256Hex(access),
 		RefreshExpiresAt: nowMs + refreshTTL.Milliseconds(),
+		AccessExpiresAt:  nowMs + accessTTL.Milliseconds(),
 		UserAgent:        ua,
 		IP:               ip,
 		Createtime:       nowMs,
