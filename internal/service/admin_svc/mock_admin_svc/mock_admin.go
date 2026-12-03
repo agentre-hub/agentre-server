@@ -11,9 +11,11 @@ package mock_admin_svc
 
 import (
 	context "context"
+	json "encoding/json"
 	reflect "reflect"
 
 	admin_svc "github.com/agentre-hub/agentre-server/internal/service/admin_svc"
+	setting_svc "github.com/agentre-hub/agentre-server/internal/service/setting_svc"
 	gomock "go.uber.org/mock/gomock"
 )
 
@@ -54,4 +56,33 @@ func (m *MockAdminSvc) AuditList(ctx context.Context, q admin_svc.AuditQuery) (a
 func (mr *MockAdminSvcMockRecorder) AuditList(ctx, q any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AuditList", reflect.TypeOf((*MockAdminSvc)(nil).AuditList), ctx, q)
+}
+
+// SaveSettings mocks base method.
+func (m *MockAdminSvc) SaveSettings(ctx context.Context, actor setting_svc.Actor, section string, values json.RawMessage) (admin_svc.SettingsSave, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SaveSettings", ctx, actor, section, values)
+	ret0, _ := ret[0].(admin_svc.SettingsSave)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// SaveSettings indicates an expected call of SaveSettings.
+func (mr *MockAdminSvcMockRecorder) SaveSettings(ctx, actor, section, values any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SaveSettings", reflect.TypeOf((*MockAdminSvc)(nil).SaveSettings), ctx, actor, section, values)
+}
+
+// Settings mocks base method.
+func (m *MockAdminSvc) Settings(ctx context.Context) admin_svc.SettingsView {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Settings", ctx)
+	ret0, _ := ret[0].(admin_svc.SettingsView)
+	return ret0
+}
+
+// Settings indicates an expected call of Settings.
+func (mr *MockAdminSvcMockRecorder) Settings(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Settings", reflect.TypeOf((*MockAdminSvc)(nil).Settings), ctx)
 }

@@ -104,4 +104,6 @@ var zhCN = map[int]string{
 	EngineProviderEnabledOnCreate:  "创建供应商时不能直接启用；请先创建供应商、添加模型，然后再启用",
 
 	DispatchEngineProfileRequired: "这个成员没有可用的引擎配置：成员、所在部门与账号都没有设置引擎配置",
+
+	AdminSettingsInvalid: "设置没有通过校验，请按提示逐项修改",
 }

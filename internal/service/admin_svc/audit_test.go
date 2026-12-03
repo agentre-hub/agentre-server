@@ -44,7 +44,7 @@ func TestAuditList_MapsFiltersAndEntriesAndActors(t *testing.T) {
 		actors: []audit_svc.Actor{{ID: 7, Name: "Ada"}},
 	}
 
-	page, err := New(stub).AuditList(context.Background(), AuditQuery{
+	page, err := New(stub, nil).AuditList(context.Background(), AuditQuery{
 		ActorID: 7, Action: audit_svc.ActionBan, SinceMs: 1000, Q: " bob ", Page: 2, Size: 25,
 	})
 	require.NoError(t, err)
@@ -77,7 +77,7 @@ func TestAuditList_DefaultsPageAndCapsSize(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			stub := &stubAudit{}
-			_, err := New(stub).AuditList(context.Background(), AuditQuery{Page: c.page, Size: c.size})
+			_, err := New(stub, nil).AuditList(context.Background(), AuditQuery{Page: c.page, Size: c.size})
 			require.NoError(t, err)
 			assert.Equal(t, c.wantPage, stub.filter.Page)
 			assert.Equal(t, c.wantSz, stub.filter.Size)
@@ -87,18 +87,18 @@ func TestAuditList_DefaultsPageAndCapsSize(t *testing.T) {
 
 func TestAuditList_PropagatesErrors(t *testing.T) {
 	listErr := errors.New("db down")
-	_, err := New(&stubAudit{listErr: listErr}).AuditList(context.Background(), AuditQuery{})
+	_, err := New(&stubAudit{listErr: listErr}, nil).AuditList(context.Background(), AuditQuery{})
 	assert.ErrorIs(t, err, listErr)
 
 	actorsErr := errors.New("actors down")
-	_, err = New(&stubAudit{actorsErr: actorsErr}).AuditList(context.Background(), AuditQuery{})
+	_, err = New(&stubAudit{actorsErr: actorsErr}, nil).AuditList(context.Background(), AuditQuery{})
 	assert.ErrorIs(t, err, actorsErr)
 }
 
 // 没有记录时 Items/Actors 是空切片而不是 nil：前端对它们是直接 map 的，null 会让
 // 整页白屏。
 func TestAuditList_EmptyResultIsEmptySlices(t *testing.T) {
-	page, err := New(&stubAudit{}).AuditList(context.Background(), AuditQuery{})
+	page, err := New(&stubAudit{}, nil).AuditList(context.Background(), AuditQuery{})
 	require.NoError(t, err)
 	assert.NotNil(t, page.Items)
 	assert.NotNil(t, page.Actors)

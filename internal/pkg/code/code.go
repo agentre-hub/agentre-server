@@ -236,3 +236,10 @@ const (
 	// 账号也没有默认引擎配置：没有可跑的引擎，派发无从判定。
 	DispatchEngineProfileRequired = 31300
 )
+
+// 管理后台 31400~31499（规格 2026-12-03「管理员与入口」「设置」）
+const (
+	// AdminSettingsInvalid 保存的运行设置没通过校验：哪些字段不合法、为什么，在响应的
+	// data.errors 里逐条给出（一次保存只涉及一个分节）。
+	AdminSettingsInvalid = 31400
+)

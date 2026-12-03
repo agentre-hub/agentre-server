@@ -3,6 +3,7 @@ package api
 import (
 	"github.com/cago-frame/cago/server/mux"
 
+	apiadmin "github.com/agentre-hub/agentre-server/internal/api/admin"
 	"github.com/agentre-hub/agentre-server/internal/controller/admin_ctr"
 	"github.com/agentre-hub/agentre-server/internal/middleware"
 	"github.com/agentre-hub/agentre-server/internal/service/admin_svc"
@@ -16,11 +17,16 @@ import (
 // 必须同时进 internal/api/router_admin_test.go 的守卫表。
 func (r *RouterDeps) bindAdmin(g *mux.Router, consoleOrigins []string) {
 	admin := admin_ctr.New(admin_svc.Admin())
-	g.Group("/",
+	group := g.Group("/",
 		middleware.SessionAuth(),
 		middleware.CSRF(consoleOrigins),
 		middleware.RequireAdmin(),
-	).Bind(
-		admin.Audit,
 	)
+	group.Bind(
+		admin.Audit,
+		admin.Settings,
+	)
+	// 保存设置的 400 要在 data.errors 里逐字段给原因，mux 的错误信封没有 data，所以它是
+	// 一条自己写信封的裸处理器（与 /v1/ctl/resources 同类）。鉴权、CSRF 与审计都不变。
+	group.PUT(apiadmin.SettingsPath, admin.SaveSettings)
 }

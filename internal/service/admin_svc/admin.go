@@ -5,8 +5,10 @@ package admin_svc
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/agentre-hub/agentre-server/internal/service/audit_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/setting_svc"
 )
 
 //go:generate mockgen -source admin.go -destination mock_admin_svc/mock_admin.go
@@ -16,13 +18,20 @@ import (
 type AdminSvc interface {
 	// AuditList 交出审计日志的一页、过滤后的总数与筛选下拉的操作者。
 	AuditList(ctx context.Context, q AuditQuery) (AuditPage, error)
+	// Settings 交出运行设置每一节的当前值与代码缺省值。
+	Settings(ctx context.Context) SettingsView
+	// SaveSettings 保存一个分节；校验失败时交回字段错误（HTTP 400）而不是 error。
+	SaveSettings(
+		ctx context.Context, actor setting_svc.Actor, section string, values json.RawMessage,
+	) (SettingsSave, error)
 }
 
 type adminSvc struct {
-	audit audit_svc.AuditSvc
+	audit   audit_svc.AuditSvc
+	setting setting_svc.SettingSvc
 }
 
-var defaultAdmin AdminSvc = New(audit_svc.Audit())
+var defaultAdmin AdminSvc = New(audit_svc.Audit(), nil)
 
 // Admin 是服务单例。
 func Admin() AdminSvc { return defaultAdmin }
@@ -30,5 +39,17 @@ func Admin() AdminSvc { return defaultAdmin }
 // SetDefault 换掉默认实现，供控制器测试注入桩。
 func SetDefault(s AdminSvc) { defaultAdmin = s }
 
-// New 构造一个后台服务；审计读写交给注入的那一份。
-func New(audit audit_svc.AuditSvc) AdminSvc { return &adminSvc{audit: audit} }
+// New 构造一个后台服务；审计读写交给注入的那一份，设置读写交给 setting（nil 表示
+// 每次调用现取设置服务的单例）。
+func New(audit audit_svc.AuditSvc, setting setting_svc.SettingSvc) AdminSvc {
+	return &adminSvc{audit: audit, setting: setting}
+}
+
+// settingSvc 在未注入时取**调用时**的单例：组合根在包初始化之后才换上带着公开地址的
+// 那一份，初始化时抓住的旧值会让「端口转发域名不能等于公开地址」这条校验失效。
+func (s *adminSvc) settingSvc() setting_svc.SettingSvc {
+	if s.setting != nil {
+		return s.setting
+	}
+	return setting_svc.Setting()
+}

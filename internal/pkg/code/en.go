@@ -96,4 +96,6 @@ var en = map[int]string{
 	EngineProviderEnabledOnCreate:  "a provider cannot be enabled when it is created; create the provider, add a model, then enable it",
 
 	DispatchEngineProfileRequired: "this member has no engine profile: neither the member, its departments nor the account set one",
+
+	AdminSettingsInvalid: "the settings did not pass validation; fix the fields listed in the response",
 }
