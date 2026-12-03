@@ -689,6 +689,15 @@ func (s *fakeStore) DeleteFrames(ctx context.Context, userID int64, conversation
 	return nil
 }
 
+// SavedSessionBytesByUsers 只属于管理后台的账号用量（admin_svc 的账号清单），
+// 镜像器一个都不调；补这个方法只是让假库满足 DurableFrameRepo。真被调到时
+// 交出空结果，断言会当场对不上，而不是悄悄给出看起来合理的字节数。
+func (s *fakeStore) SavedSessionBytesByUsers(
+	_ context.Context, _ []int64,
+) (map[int64]int64, error) {
+	return map[int64]int64{}, nil
+}
+
 func (s *fakeStore) DeleteSummary(_ context.Context, userID int64, conversationID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
