@@ -315,27 +315,57 @@ describe("admin audit", () => {
     expect(where()).toContain("page=2");
   });
 
-  it("Given a settings change, When its row is expanded, Then every field shows its label (falling back to the field name) and before → after with durations in readable units", async () => {
+  it("Given a settings change, When its row is expanded, Then the section and every field show the settings page's labels and before → after with durations in readable units", async () => {
     mockedApi.mockResolvedValue(RESPONSE);
     renderAudit();
 
     const row = await screen.findByTestId("audit-row-11");
-    expect(within(row).getByText("auth")).toBeTruthy();
+    // 分节名与字段名都取自设置页的语言模块（adminSettings）。
+    expect(within(row).getByText("Sign-in & tokens")).toBeTruthy();
     const toggle = screen.getByTestId("audit-expand-11");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
 
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByText("session_ttl")).toBeTruthy();
+    expect(screen.getByText("Web session lifetime")).toBeTruthy();
     expect(screen.getByText("14 days")).toBeTruthy();
     expect(screen.getByText("30 days")).toBeTruthy();
-    expect(screen.getByText("poll_interval")).toBeTruthy();
+    expect(screen.getByText("Device polling interval")).toBeTruthy();
     expect(screen.getByText("5 seconds")).toBeTruthy();
     expect(screen.getByText("1 minute")).toBeTruthy();
+    expect(screen.queryByText("session_ttl")).toBeNull();
 
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByText("session_ttl")).toBeNull();
+    expect(screen.queryByText("Web session lifetime")).toBeNull();
+  });
+
+  it("Given a settings change whose section and field have no label, When its row is expanded, Then the raw names are shown instead of a missing translation", async () => {
+    mockedApi.mockResolvedValue({
+      ...RESPONSE,
+      items: [
+        {
+          id: 13,
+          created_at: AT,
+          actor: ACTOR_WEI,
+          action: "update_settings",
+          object: { type: "settings", id: "mystery", name: "mystery" },
+          ip: "198.51.100.9",
+          detail: {
+            section: "mystery",
+            changes: [{ field: "mystery_field", before: 1, after: 2 }],
+          },
+        },
+      ],
+      total: 1,
+    });
+    renderAudit();
+
+    const row = await screen.findByTestId("audit-row-13");
+    expect(within(row).getByText("mystery")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("audit-expand-13"));
+    expect(screen.getByText("mystery_field")).toBeTruthy();
   });
 
   it("Given a ban entry, When its row is expanded, Then the reason is shown verbatim, never translated", async () => {

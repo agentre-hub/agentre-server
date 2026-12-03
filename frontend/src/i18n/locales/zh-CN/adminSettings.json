@@ -1,3 +1,74 @@
 {
-  "title": "设置"
+  "title": "设置",
+  "sections": {
+    "registration": "注册",
+    "auth": "登录与令牌",
+    "rate_limit": "限流",
+    "network": "网络",
+    "release": "版本检查"
+  },
+  "fields": {
+    "registration_open": "允许新账号注册",
+    "allowed_email_domains": "只允许这些邮箱域名",
+    "session_ttl": "网页登录有效期",
+    "access_ttl": "设备访问令牌有效期",
+    "refresh_ttl": "设备刷新令牌有效期",
+    "device_code_ttl": "设备授权码有效期",
+    "poll_interval": "设备轮询间隔",
+    "passkey_max": "每个账号的通行密钥上限",
+    "authorize_per_ip": "设备授权",
+    "github_authorize_per_ip": "GitHub 登录",
+    "github_callback_per_ip": "GitHub 回调",
+    "passkey_register_per_ip": "通行密钥注册",
+    "passkey_register_per_account": "通行密钥注册",
+    "passkey_login_per_ip": "通行密钥登录",
+    "introspect_per_account": "凭据核验",
+    "engine_lease_per_device": "供应商租约",
+    "trusted_proxies": "可信代理",
+    "port_forward_domain": "端口转发域名",
+    "release_enabled": "检查新版本",
+    "release_base_url": "来源地址",
+    "release_cache_ttl": "缓存时长"
+  },
+  "defaultIs": "默认 {{value}}",
+  "reset": "恢复默认",
+  "on": "开",
+  "off": "关",
+  "units": {
+    "second": "秒",
+    "minute": "分钟",
+    "hour": "小时",
+    "day": "天",
+    "count": "把",
+    "perMinute": "次/分钟"
+  },
+  "values": {
+    "empty": "空",
+    "none": "无",
+    "anyDomain": "不限"
+  },
+  "tags": {
+    "add": "添加{{field}}"
+  },
+  "errors": {
+    "integer": "请输入整数",
+    "invalid": "这个值不合法",
+    "domain": "不是有效的域名",
+    "url": "需要 http(s) 地址",
+    "tooMany": "至多 {{max}} 个",
+    "outOfRange": "需要 {{min}}–{{max}}",
+    "mustBeLessThan": "必须短于{{field}}",
+    "trustAll": "不能信任所有地址",
+    "sameAsPublicHost": "不能等于公开地址的主机名",
+    "unknownSection": "不认识这个分节"
+  },
+  "saveBar": {
+    "dirty": "{{count}} 项未保存",
+    "invalid": "{{count}} 项需要修改",
+    "cancel": "取消",
+    "save": "保存"
+  },
+  "loadFailedWhat": "无法加载设置",
+  "saveFailedWhat": "无法保存设置",
+  "releaseBaseUrlHint": "留空使用 GitHub Releases"
 }
