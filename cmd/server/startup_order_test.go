@@ -48,6 +48,18 @@ func TestProviderKeyCheckRunsAfterMigrationsAndBeforeServing(t *testing.T) {
 	)
 }
 
+// 运行设置（setting_svc）从数据库读，因此必须在迁移之后；它要在对外服务之前装进
+// 进程内持有人并起刷新循环，漏接或排到 mux 之后，所有副本会带着代码缺省值服务，
+// 而管理后台的保存看上去成功、实际没有任何一处生效。
+func TestRuntimeSettingsLoadAfterMigrationsAndBeforeServing(t *testing.T) {
+	requireStartupOrder(t,
+		"migrations.RunMigrations",
+		"setting_svc.Setting", // Load + Refresh 循环
+		"task.Task",
+		"mux.HTTP",
+	)
+}
+
 // SQL 日志保护必须在数据库打开之后、任何语句（包括迁移）之前装上：晚一步就可能先把
 // 带值的语句打出去；漏装则整套保护形同不存在，而各层单测都只看自己的会话，发现不了。
 // RegisterDefaults 之后的次序见上一条。

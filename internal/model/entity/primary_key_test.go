@@ -17,6 +17,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_token_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/personal_token_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/portforward_link_entity"
+	"github.com/agentre-hub/agentre-server/internal/model/entity/setting_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/user_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/user_identity_entity"
@@ -40,6 +41,7 @@ func allEntities() []any {
 		&device_token_entity.DeviceToken{},
 		&personal_token_entity.PersonalToken{},
 		&portforward_link_entity.PortForwardLink{},
+		&setting_entity.Setting{},
 		&sync_entity.DeviceLocalPath{},
 		&sync_entity.DeviceSyncState{},
 		&sync_entity.SyncAvatar{},

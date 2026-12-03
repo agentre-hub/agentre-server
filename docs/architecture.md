@@ -482,6 +482,16 @@ whole fleet. Anything else — a `sync.Mutex`, a package-level cache, cago's in-
 If something must happen exactly once, or must see what every replica has done, it has to
 go through the database or Redis, not process memory.
 
+**Runtime settings across replicas.** Admin-editable runtime settings live in
+`server_settings` (one JSON row per section); anything never saved falls back to
+`runtimesettings.Defaults()`. After migrations and before HTTP, every replica loads the
+stored rows into the in-process `runtimesettings` holder. A save writes the section and its
+audit entry in one transaction, then bumps the Redis key `runtime_settings:version` and
+publishes on the `runtime_settings` channel; every replica reloads on a message and also
+compares the version key every 5 seconds, so a lost message or a Redis reconnect still
+converges inside the 10-second budget. A reload failure keeps the current values and
+retries on the next tick.
+
 **Check-then-write across replicas.** A read followed by a conditional write is not safe
 once two replicas can run it concurrently: both can read the same "not yet done" state and
 both proceed. Put the condition in the `UPDATE`'s `WHERE` clause instead, and check

@@ -39,6 +39,7 @@ var accountBaseline = baseline{
 		"webauthn_credentials",
 		"personal_tokens",
 		"user_settings",
+		"server_settings",
 		"agent_activity_daily",
 		"admin_audit_logs",
 	},
@@ -231,6 +232,23 @@ var accountBaseline = baseline{
 		  updatetime                bigint NOT NULL DEFAULT 0,
 		  UNIQUE KEY uk_user_settings_identity (user_id),
 		  KEY idx_user_settings_activity_enabled (activity_stats_enabled, user_id)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
+		// ── server_settings（管理后台改的运行设置）──
+		//
+		// 一个分节一行，value 是该分节的 JSON 原文；没有行 = 该分节取代码缺省值
+		// （runtimesettings.Defaults）。section 是固定的分节名，用 bin 判等，
+		// 「Network」与「network」不能变成同一行。updated_by 是最近一次保存的管理员。
+		//
+		// 改动与审计记录写在同一个事务里（规格 2026-12-03 决策 17），所以这里只需要
+		// 一行一节的唯一键，没有历史版本表：历史在 admin_audit_logs 的 detail 里。
+		`
+		CREATE TABLE server_settings (
+		  id         bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
+		  section    varchar(32) COLLATE utf8mb4_0900_bin NOT NULL,
+		  value      json NOT NULL,
+		  updated_by bigint NOT NULL DEFAULT 0,
+		  updatetime bigint NOT NULL DEFAULT 0,
+		  UNIQUE KEY uk_server_settings_section (section)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
 		// ── agent_activity_daily（活跃统计的日滚存）──
 		//

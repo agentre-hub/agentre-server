@@ -29,11 +29,14 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/device_token_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/personal_token_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/portforward_link_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/setting_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_identity_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/webauthn_credential_repo"
+	"github.com/agentre-hub/agentre-server/internal/service/audit_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/setting_svc"
 	"github.com/agentre-hub/agentre-server/internal/task"
 	"github.com/agentre-hub/agentre-server/internal/web"
 	"github.com/agentre-hub/agentre-server/migrations"
@@ -98,7 +101,9 @@ func main() {
 	activity_repo.RegisterDaily(activity_repo.NewDaily())
 	user_repo.RegisterSettings(user_repo.NewSettings())
 	audit_repo.RegisterAudit(audit_repo.NewAudit())
+	setting_repo.RegisterSetting(setting_repo.NewSetting())
 	engine_svc.SetDefault(engine_svc.New())
+	setting_svc.SetDefault(setting_svc.New(serverCfg.PublicURL, audit_svc.Audit()))
 
 	deps := &api.RouterDeps{Cfg: serverCfg}
 
@@ -157,6 +162,15 @@ func main() {
 		// startup_order_test.go 守着。
 		Registry(cago.FuncComponent(func(ctx context.Context, _ *configs.Config) error {
 			return engine_svc.EnsureProviderKeys(ctx)
+		})).
+		// 运行设置存库，因此必须排在迁移之后；装进进程内持有人并起刷新循环，
+		// 让所有副本在 10 秒内看到别处的保存（规格 2026-12-03 决策 9）。
+		Registry(cago.FuncComponent(func(ctx context.Context, _ *configs.Config) error {
+			if err := setting_svc.Setting().Load(ctx); err != nil {
+				return err
+			}
+			go setting_svc.Setting().Refresh(ctx)
+			return nil
 		})).
 		Registry(cago.FuncComponent(task.Task)).
 		// 常驻镜像自己不在 Start 里做事（那份常驻在 bootstrap.RegisterDefaults 里
