@@ -249,6 +249,21 @@ func (mr *MockSyncObjectRepoMockRecorder) Save(ctx, obj any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Save", reflect.TypeOf((*MockSyncObjectRepo)(nil).Save), ctx, obj)
 }
 
+// StorageBytesByAllUsers mocks base method.
+func (m *MockSyncObjectRepo) StorageBytesByAllUsers(ctx context.Context) (map[int64]int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "StorageBytesByAllUsers", ctx)
+	ret0, _ := ret[0].(map[int64]int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// StorageBytesByAllUsers indicates an expected call of StorageBytesByAllUsers.
+func (mr *MockSyncObjectRepoMockRecorder) StorageBytesByAllUsers(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "StorageBytesByAllUsers", reflect.TypeOf((*MockSyncObjectRepo)(nil).StorageBytesByAllUsers), ctx)
+}
+
 // StorageBytesByUsers mocks base method.
 func (m *MockSyncObjectRepo) StorageBytesByUsers(ctx context.Context, userIDs []int64) (map[int64]int64, error) {
 	m.ctrl.T.Helper()

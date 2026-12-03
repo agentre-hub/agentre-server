@@ -302,3 +302,18 @@ func (mr *MockAdminSvcMockRecorder) Unban(ctx, actor, accountID any) *gomock.Cal
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Unban", reflect.TypeOf((*MockAdminSvc)(nil).Unban), ctx, actor, accountID)
 }
+
+// Usage mocks base method.
+func (m *MockAdminSvc) Usage(ctx context.Context) (admin_svc.UsageView, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Usage", ctx)
+	ret0, _ := ret[0].(admin_svc.UsageView)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Usage indicates an expected call of Usage.
+func (mr *MockAdminSvcMockRecorder) Usage(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Usage", reflect.TypeOf((*MockAdminSvc)(nil).Usage), ctx)
+}

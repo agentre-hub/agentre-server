@@ -66,6 +66,9 @@ type SyncObjectRepo interface {
 	// StorageBytesByUsers 一次给出这些账号的同步数据占用（对象载荷 + 头像正文，
 	// 单位字节，按账号分组的查询）。口径定在这里，账号清单与用量页共用。
 	StorageBytesByUsers(ctx context.Context, userIDs []int64) (map[int64]int64, error)
+	// StorageBytesByAllUsers 一次给出全站每个账号的同步数据占用，口径同上，只是不传
+	// 账号名单。用量页的合计与排行都要跨账号读，不能按账号逐条查。
+	StorageBytesByAllUsers(ctx context.Context) (map[int64]int64, error)
 	// CountLiveByKind 数出账号名下某一类存活对象的行数，**不解载荷**：后台账号详情
 	// 只报「供应商个数」，把每一家的名字、地址和 key 读上来看一眼再丢掉，正是
 	// 2026-12-03 规格 Hard invariant 要避免的那种读。

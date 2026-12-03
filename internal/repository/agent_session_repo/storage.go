@@ -32,3 +32,46 @@ func (r *durableFrameRepo) SavedSessionBytesByUsers(
 	}
 	return out, nil
 }
+
+// 用量页的全站口径：保存名单 JOIN 帧之后按账号分组，不再传账号名单；
+// 条数是一条 COUNT，不把名单读回来。
+const savedSessionBytesAllUsersSQL = "SELECT f.user_id AS user_id, COALESCE(SUM(LENGTH(f.payload)),0) AS bytes " +
+	"FROM agent_session_durable_frames AS f " +
+	"JOIN agent_session_saves AS s ON s.user_id = f.user_id AND s.conversation_id = f.conversation_id " +
+	"GROUP BY f.user_id"
+
+const savedSessionCountAllSQL = "SELECT COUNT(*) FROM agent_session_saves"
+
+// UsageRepo 是后台用量页要的跨账号聚合读取。不并进 DurableFrameRepo：镜像器的手写
+// 替身显式实现了那个接口，加一个方法就得跟着改一遍；用量页只需要这一份窄能力。
+type UsageRepo interface {
+	// SavedSessionBytesByAllUsers 给出全站每个账号「保存的对话」占用的字节数。
+	SavedSessionBytesByAllUsers(ctx context.Context) (map[int64]int64, error)
+	// SavedSessionCountAll 数出全站保存名单的条数。
+	SavedSessionCountAll(ctx context.Context) (int64, error)
+}
+
+func (r *durableFrameRepo) SavedSessionBytesByAllUsers(
+	ctx context.Context,
+) (map[int64]int64, error) {
+	var rows []struct {
+		UserID int64 `gorm:"column:user_id"`
+		Bytes  int64 `gorm:"column:bytes"`
+	}
+	if err := db.Ctx(ctx).Raw(savedSessionBytesAllUsersSQL).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[int64]int64, len(rows))
+	for _, row := range rows {
+		out[row.UserID] = row.Bytes
+	}
+	return out, nil
+}
+
+func (r *durableFrameRepo) SavedSessionCountAll(ctx context.Context) (int64, error) {
+	var n int64
+	if err := db.Ctx(ctx).Raw(savedSessionCountAllSQL).Scan(&n).Error; err != nil {
+		return 0, err
+	}
+	return n, nil
+}

@@ -56,6 +56,8 @@ type AdminSvc interface {
 	GrantAdmin(ctx context.Context, actor Actor, accountID int64) error
 	// RevokeAdmin 撤销管理员身份；至少保留一位，最后一位被拒绝。
 	RevokeAdmin(ctx context.Context, actor Actor, accountID int64) error
+	// Usage 交出全站存储合计与占用最多的账号（按需计算，最多缓存 10 分钟）。
+	Usage(ctx context.Context) (UsageView, error)
 }
 
 type adminSvc struct {

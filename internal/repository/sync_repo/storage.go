@@ -14,6 +14,13 @@ const objectBytesByUsersSQL = "SELECT user_id, COALESCE(SUM(LENGTH(payload)),0) 
 const avatarBytesByUsersSQL = "SELECT user_id, COALESCE(SUM(LENGTH(content)),0) AS bytes " +
 	"FROM sync_avatars WHERE user_id IN ? GROUP BY user_id"
 
+// 用量页的全站口径：同两条聚合语句去掉账号名单，按账号分组读出全部账号。
+const objectBytesAllUsersSQL = "SELECT user_id, COALESCE(SUM(LENGTH(payload)),0) AS bytes " +
+	"FROM sync_objects GROUP BY user_id"
+
+const avatarBytesAllUsersSQL = "SELECT user_id, COALESCE(SUM(LENGTH(content)),0) AS bytes " +
+	"FROM sync_avatars GROUP BY user_id"
+
 // StorageBytesByUsers 一条 GROUP BY 读一页账号的对象载荷，再一条读头像正文，按账号
 // 相加。两条语句各自经脱敏会话取连接：载荷与头像正文不许进日志（见 session.go）。
 //
@@ -28,6 +35,23 @@ func (r *objectRepo) StorageBytesByUsers(ctx context.Context, userIDs []int64) (
 		return nil, err
 	}
 	avatars, err := sumBytesByUser(avatarSession(ctx, 0, "").Raw(avatarBytesByUsersSQL, userIDs))
+	if err != nil {
+		return nil, err
+	}
+	for userID, bytes := range avatars {
+		objects[userID] += bytes
+	}
+	return objects, nil
+}
+
+// StorageBytesByAllUsers 与 StorageBytesByUsers 同口径，只是不传账号名单：用量页的
+// 合计与排行都是全站读，一次 GROUP BY 比按账号逐条查省得多。
+func (r *objectRepo) StorageBytesByAllUsers(ctx context.Context) (map[int64]int64, error) {
+	objects, err := sumBytesByUser(objectSession(ctx, 0, "", "").Raw(objectBytesAllUsersSQL))
+	if err != nil {
+		return nil, err
+	}
+	avatars, err := sumBytesByUser(avatarSession(ctx, 0, "").Raw(avatarBytesAllUsersSQL))
 	if err != nil {
 		return nil, err
 	}

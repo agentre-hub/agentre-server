@@ -64,6 +64,7 @@ var adminRoutes = []adminRoute{
 	{http.MethodPost, "/v1/admin/tokens/:id/revoke", audit_entity.ActionRevokeToken},
 	{http.MethodGet, "/v1/admin/audit", ""},
 	{http.MethodGet, "/v1/admin/settings", ""},
+	{http.MethodGet, "/v1/admin/usage", ""},
 	// 保存设置的审计由 setting_svc 在同一个事务里写：一次保存只改一个分节。
 	{http.MethodPut, "/v1/admin/settings", audit_entity.ActionUpdateSettings},
 }
