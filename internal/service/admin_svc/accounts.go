@@ -9,7 +9,6 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_repo"
-	"github.com/agentre-hub/agentre-server/internal/service/relay_svc"
 )
 
 // AccountQuery 是后台账号清单的筛选条件与分页窗口。Page 从 1 开始；Size 为 0 取
@@ -170,15 +169,7 @@ func accountStatus(status int) string {
 // accountOnline 读一个账号的设备在线态：任一台在线即在线。读不出来按离线对待
 // （fail-open），与设备列表同一条习惯——在线态只是列表的增强列。
 func accountOnline(ctx context.Context, accountID int64, fingerprints []string) bool {
-	if len(fingerprints) == 0 {
-		return false
-	}
-	batch, ok := relay_svc.Default().(daemonPresenceBatch)
-	if !ok {
-		return false
-	}
-	online, _ := batch.DaemonsOnline(ctx, accountID, fingerprints)
-	for _, ok := range online {
+	for _, ok := range daemonsOnlineFlags(ctx, accountID, fingerprints) {
 		if ok {
 			return true
 		}

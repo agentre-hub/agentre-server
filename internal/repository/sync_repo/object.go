@@ -66,6 +66,10 @@ type SyncObjectRepo interface {
 	// StorageBytesByUsers 一次给出这些账号的同步数据占用（对象载荷 + 头像正文，
 	// 单位字节，按账号分组的查询）。口径定在这里，账号清单与用量页共用。
 	StorageBytesByUsers(ctx context.Context, userIDs []int64) (map[int64]int64, error)
+	// CountLiveByKind 数出账号名下某一类存活对象的行数，**不解载荷**：后台账号详情
+	// 只报「供应商个数」，把每一家的名字、地址和 key 读上来看一眼再丢掉，正是
+	// 2026-12-03 规格 Hard invariant 要避免的那种读。
+	CountLiveByKind(ctx context.Context, userID int64, kind string) (int64, error)
 }
 
 // NaturalKey 是带自然键的对象（路径记录、CLI 覆盖）在账号内的自然键，与
@@ -279,4 +283,15 @@ func (r *objectRepo) ListAllByKindAfter(
 func (r *objectRepo) ReplacePayload(ctx context.Context, id int64, payload string) error {
 	return objectRowSession(ctx, id).
 		Exec("UPDATE sync_objects SET payload=? WHERE id=?", payload, id).Error
+}
+
+// CountLiveByKind 只数行，SELECT 里没有 payload：计数与读正文是两件事，计数没有必要
+// 把账号的数据读上来。会话的账号记在日志行上，载荷不进日志。
+func (r *objectRepo) CountLiveByKind(ctx context.Context, userID int64, kind string) (int64, error) {
+	var n int64
+	if err := objectSession(ctx, userID, "", kind).Model(&sync_entity.SyncObject{}).
+		Where("user_id=? AND kind=? AND deleted_at=0", userID, kind).Count(&n).Error; err != nil {
+		return 0, err
+	}
+	return n, nil
 }

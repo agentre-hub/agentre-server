@@ -44,3 +44,77 @@ type AccountsResponse struct {
 	Items []AccountItem `json:"items"`
 	Total int64         `json:"total"`
 }
+
+// AccountDetailRequest 读一个账号的详情。
+type AccountDetailRequest struct {
+	mux.Meta `path:"/v1/admin/accounts/:id" method:"GET"`
+	ID       int64 `uri:"id" binding:"required,min=1"`
+}
+
+// AccountProfile 是详情头部的账号字段：与清单同一组身份事实，没有计数与存储
+// （它们在下方的 data 里，口径不同）。
+type AccountProfile struct {
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	Email     string `json:"email"`
+	AvatarURL string `json:"avatar_url"`
+	Status    string `json:"status"`
+	IsAdmin   bool   `json:"is_admin"`
+	Self      bool   `json:"self"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+// AccountDevice 是详情里的一台设备。name 是生效的显示名（备注名 → 自报名 → 指纹缩写），
+// 与设备页同一回落。
+type AccountDevice struct {
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	Kind       string `json:"kind"`
+	Version    string `json:"version"`
+	Online     bool   `json:"online"`
+	LastSeenAt int64  `json:"last_seen_at"`
+}
+
+// AccountSession 是一条网页登录。
+//
+// 只有 handle——它是 sid 的摘要（session.Handle），稳定且不可反推。sid 本身是 cookie
+// 里那枚凭据，同控制台的会话清单一样永不外发：拿到它的 XSS 能接管该账号全部登录。
+// current 只说明「这一条就是正在看后台的这次登录」。
+type AccountSession struct {
+	Handle       string `json:"handle"`
+	UserAgent    string `json:"user_agent"`
+	IP           string `json:"ip"`
+	CreatedAt    int64  `json:"created_at"`
+	LastActiveAt int64  `json:"last_active_at"`
+	Current      bool   `json:"current"`
+}
+
+// AccountToken 是一枚个人令牌的元数据。没有密钥、没有摘要、没有对端指纹。
+type AccountToken struct {
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	CreatedAt  int64  `json:"created_at"`
+	LastUsedAt int64  `json:"last_used_at"`
+	ExpiresAt  int64  `json:"expires_at"`
+}
+
+// AccountData 是账号占用的数据量：同步数据大小、保存的对话条数与大小、供应商个数。
+// 全是数字，没有正文、标题、供应商名称与地址（规格 2026-12-03 Hard invariant）。
+type AccountData struct {
+	SyncBytes         int64 `json:"sync_bytes"`
+	SavedSessions     int64 `json:"saved_sessions"`
+	SavedSessionBytes int64 `json:"saved_session_bytes"`
+	Providers         int64 `json:"providers"`
+}
+
+// AccountDetailResponse 是账号详情的答复。四个清单一律是切片而不是 nil。
+type AccountDetailResponse struct {
+	Account      AccountProfile   `json:"account"`
+	AdminCount   int64            `json:"admin_count"`
+	GithubLogin  string           `json:"github_login"`
+	PasskeyCount int64            `json:"passkey_count"`
+	Devices      []AccountDevice  `json:"devices"`
+	Sessions     []AccountSession `json:"sessions"`
+	Tokens       []AccountToken   `json:"tokens"`
+	Data         AccountData      `json:"data"`
+}

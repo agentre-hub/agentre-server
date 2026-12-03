@@ -24,6 +24,7 @@ func (r *RouterDeps) bindAdmin(g *mux.Router, consoleOrigins []string) {
 	)
 	group.Bind(
 		admin.Accounts,
+		admin.AccountDetail,
 		admin.Audit,
 		admin.Settings,
 	)

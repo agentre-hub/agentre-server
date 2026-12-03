@@ -42,6 +42,21 @@ func (m *MockSyncObjectRepo) EXPECT() *MockSyncObjectRepoMockRecorder {
 	return m.recorder
 }
 
+// CountLiveByKind mocks base method.
+func (m *MockSyncObjectRepo) CountLiveByKind(ctx context.Context, userID int64, kind string) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CountLiveByKind", ctx, userID, kind)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CountLiveByKind indicates an expected call of CountLiveByKind.
+func (mr *MockSyncObjectRepoMockRecorder) CountLiveByKind(ctx, userID, kind any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountLiveByKind", reflect.TypeOf((*MockSyncObjectRepo)(nil).CountLiveByKind), ctx, userID, kind)
+}
+
 // CreateBatch mocks base method.
 func (m *MockSyncObjectRepo) CreateBatch(ctx context.Context, objs []*sync_entity.SyncObject) error {
 	m.ctrl.T.Helper()

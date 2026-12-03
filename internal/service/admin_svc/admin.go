@@ -26,6 +26,8 @@ type AdminSvc interface {
 	) (SettingsSave, error)
 	// Accounts 交出后台账号清单的一页（搜索、状态/角色筛选、分页）。
 	Accounts(ctx context.Context, actorID int64, q AccountQuery) (AccountPage, error)
+	// AccountDetail 交出一个账号的详情（设备、网页登录、令牌、数据量与计数）。
+	AccountDetail(ctx context.Context, q AccountDetailQuery) (AccountDetail, error)
 }
 
 type adminSvc struct {

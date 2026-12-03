@@ -48,6 +48,7 @@ type adminRoute struct {
 
 var adminRoutes = []adminRoute{
 	{http.MethodGet, "/v1/admin/accounts", ""},
+	{http.MethodGet, "/v1/admin/accounts/:id", ""},
 	{http.MethodGet, "/v1/admin/audit", ""},
 	{http.MethodGet, "/v1/admin/settings", ""},
 	// 保存设置的审计由 setting_svc 在同一个事务里写：一次保存只改一个分节。

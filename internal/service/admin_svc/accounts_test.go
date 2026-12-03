@@ -15,10 +15,16 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo/mock_agent_session_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo/mock_device_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/personal_token_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/personal_token_repo/mock_personal_token_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo/mock_sync_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/user_identity_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/user_identity_repo/mock_user_identity_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_repo/mock_user_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/webauthn_credential_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/webauthn_credential_repo/mock_webauthn_credential_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/relay_svc"
 )
 
@@ -37,11 +43,15 @@ func (f *fakePresence) DaemonsOnline(_ context.Context, accountID int64, fingerp
 }
 
 type accountRepos struct {
-	users    *mock_user_repo.MockUserRepo
-	admins   *mock_user_repo.MockAdminRepo
-	devices  *mock_device_repo.MockDeviceRepo
-	syncs    *mock_sync_repo.MockSyncObjectRepo
-	durables *mock_agent_session_repo.MockDurableFrameRepo
+	users       *mock_user_repo.MockUserRepo
+	admins      *mock_user_repo.MockAdminRepo
+	devices     *mock_device_repo.MockDeviceRepo
+	syncs       *mock_sync_repo.MockSyncObjectRepo
+	durables    *mock_agent_session_repo.MockDurableFrameRepo
+	saves       *mock_agent_session_repo.MockSaveRepo
+	tokens      *mock_personal_token_repo.MockPersonalTokenRepo
+	credentials *mock_webauthn_credential_repo.MockWebAuthnCredentialRepo
+	identities  *mock_user_identity_repo.MockUserIdentityRepo
 }
 
 // accountFixture 装配账号清单用到的全部仓储桩，并在用例结束后还原单例。
@@ -50,23 +60,35 @@ func accountFixture(t *testing.T) *accountRepos {
 	ctrl := gomock.NewController(t)
 	t.Cleanup(ctrl.Finish)
 	r := &accountRepos{
-		users:    mock_user_repo.NewMockUserRepo(ctrl),
-		admins:   mock_user_repo.NewMockAdminRepo(ctrl),
-		devices:  mock_device_repo.NewMockDeviceRepo(ctrl),
-		syncs:    mock_sync_repo.NewMockSyncObjectRepo(ctrl),
-		durables: mock_agent_session_repo.NewMockDurableFrameRepo(ctrl),
+		users:       mock_user_repo.NewMockUserRepo(ctrl),
+		admins:      mock_user_repo.NewMockAdminRepo(ctrl),
+		devices:     mock_device_repo.NewMockDeviceRepo(ctrl),
+		syncs:       mock_sync_repo.NewMockSyncObjectRepo(ctrl),
+		durables:    mock_agent_session_repo.NewMockDurableFrameRepo(ctrl),
+		saves:       mock_agent_session_repo.NewMockSaveRepo(ctrl),
+		tokens:      mock_personal_token_repo.NewMockPersonalTokenRepo(ctrl),
+		credentials: mock_webauthn_credential_repo.NewMockWebAuthnCredentialRepo(ctrl),
+		identities:  mock_user_identity_repo.NewMockUserIdentityRepo(ctrl),
 	}
 	user_repo.RegisterUser(r.users)
 	user_repo.RegisterAdmin(r.admins)
 	device_repo.RegisterDevice(r.devices)
 	sync_repo.RegisterSyncObject(r.syncs)
 	agent_session_repo.RegisterDurableFrame(r.durables)
+	agent_session_repo.RegisterSave(r.saves)
+	personal_token_repo.RegisterPersonalToken(r.tokens)
+	webauthn_credential_repo.RegisterWebAuthnCredential(r.credentials)
+	user_identity_repo.RegisterUserIdentity(r.identities)
 	t.Cleanup(func() {
 		user_repo.RegisterUser(nil)
 		user_repo.RegisterAdmin(nil)
 		device_repo.RegisterDevice(nil)
 		sync_repo.RegisterSyncObject(nil)
 		agent_session_repo.RegisterDurableFrame(nil)
+		agent_session_repo.RegisterSave(nil)
+		personal_token_repo.RegisterPersonalToken(nil)
+		webauthn_credential_repo.RegisterWebAuthnCredential(nil)
+		user_identity_repo.RegisterUserIdentity(nil)
 		relay_svc.SetDefault(nil)
 	})
 	return r

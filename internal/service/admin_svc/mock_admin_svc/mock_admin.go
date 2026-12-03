@@ -43,6 +43,21 @@ func (m *MockAdminSvc) EXPECT() *MockAdminSvcMockRecorder {
 	return m.recorder
 }
 
+// AccountDetail mocks base method.
+func (m *MockAdminSvc) AccountDetail(ctx context.Context, q admin_svc.AccountDetailQuery) (admin_svc.AccountDetail, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "AccountDetail", ctx, q)
+	ret0, _ := ret[0].(admin_svc.AccountDetail)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// AccountDetail indicates an expected call of AccountDetail.
+func (mr *MockAdminSvcMockRecorder) AccountDetail(ctx, q any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AccountDetail", reflect.TypeOf((*MockAdminSvc)(nil).AccountDetail), ctx, q)
+}
+
 // Accounts mocks base method.
 func (m *MockAdminSvc) Accounts(ctx context.Context, actorID int64, q admin_svc.AccountQuery) (admin_svc.AccountPage, error) {
 	m.ctrl.T.Helper()

@@ -6,6 +6,7 @@ import (
 	api "github.com/agentre-hub/agentre-server/internal/api/admin"
 	"github.com/agentre-hub/agentre-server/internal/middleware"
 	"github.com/agentre-hub/agentre-server/internal/service/admin_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 )
 
 // Accounts 交出后台账号清单的一页（规格 2026-12-03「账号」）。self 由服务层按
@@ -42,6 +43,78 @@ func (a *Admin) Accounts(c *gin.Context, req *api.AccountsRequest) (*api.Account
 				At:     item.LastOnline.At,
 			},
 			CreatedAt: item.CreatedAt,
+		})
+	}
+	return resp, nil
+}
+
+// AccountDetail 交出一个账号的详情（规格 2026-12-03「账号」详情）。
+//
+// 这次请求自己的会话 sid 从 cookie 取：它只用来在清单里标出「当前这一条」，服务层
+// 立刻换成句柄，答复里没有 sid。读 cookie 只认这次部署的 CookieName()（https 下带
+// __Host- 前缀），与中间件同一个判据。
+func (a *Admin) AccountDetail(c *gin.Context, req *api.AccountDetailRequest) (*api.AccountDetailResponse, error) {
+	actor, _ := middleware.AdminActor(c.Request.Context())
+	current, _ := c.Cookie(auth_svc.Default().CookieName())
+	detail, err := a.svc.AccountDetail(c.Request.Context(), admin_svc.AccountDetailQuery{
+		ID:         req.ID,
+		ActorID:    actor.ID,
+		CurrentSID: current,
+	})
+	if err != nil {
+		return nil, err
+	}
+	resp := &api.AccountDetailResponse{
+		Account: api.AccountProfile{
+			ID:        detail.Account.ID,
+			Name:      detail.Account.Name,
+			Email:     detail.Account.Email,
+			AvatarURL: detail.Account.AvatarURL,
+			Status:    detail.Account.Status,
+			IsAdmin:   detail.Account.IsAdmin,
+			Self:      detail.Account.Self,
+			CreatedAt: detail.Account.CreatedAt,
+		},
+		AdminCount:   detail.AdminCount,
+		GithubLogin:  detail.GithubLogin,
+		PasskeyCount: detail.PasskeyCount,
+		Devices:      make([]api.AccountDevice, 0, len(detail.Devices)),
+		Sessions:     make([]api.AccountSession, 0, len(detail.Sessions)),
+		Tokens:       make([]api.AccountToken, 0, len(detail.Tokens)),
+		Data: api.AccountData{
+			SyncBytes:         detail.Data.SyncBytes,
+			SavedSessions:     detail.Data.SavedSessions,
+			SavedSessionBytes: detail.Data.SavedSessionBytes,
+			Providers:         detail.Data.Providers,
+		},
+	}
+	for _, d := range detail.Devices {
+		resp.Devices = append(resp.Devices, api.AccountDevice{
+			ID:         d.ID,
+			Name:       d.Name,
+			Kind:       d.Kind,
+			Version:    d.Version,
+			Online:     d.Online,
+			LastSeenAt: d.LastSeenAt,
+		})
+	}
+	for _, s := range detail.Sessions {
+		resp.Sessions = append(resp.Sessions, api.AccountSession{
+			Handle:       s.Handle,
+			UserAgent:    s.UserAgent,
+			IP:           s.IP,
+			CreatedAt:    s.CreatedAt,
+			LastActiveAt: s.LastActiveAt,
+			Current:      s.Current,
+		})
+	}
+	for _, t := range detail.Tokens {
+		resp.Tokens = append(resp.Tokens, api.AccountToken{
+			ID:         t.ID,
+			Name:       t.Name,
+			CreatedAt:  t.CreatedAt,
+			LastUsedAt: t.LastUsedAt,
+			ExpiresAt:  t.ExpiresAt,
 		})
 	}
 	return resp, nil
