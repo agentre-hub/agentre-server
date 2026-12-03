@@ -1,3 +1,33 @@
 {
-  "title": "Accounts"
+  "title": "Accounts",
+  "search": "Search name or email",
+  "loadFailed": "Couldn't load accounts",
+  "filters": {
+    "status": "Status",
+    "statusAll": "All statuses",
+    "role": "Role",
+    "roleAll": "All roles"
+  },
+  "status": {
+    "active": "Active",
+    "banned": "Banned"
+  },
+  "role": {
+    "admin": "Administrator"
+  },
+  "columns": {
+    "account": "Account",
+    "status": "Status",
+    "role": "Role",
+    "devices": "Devices",
+    "storage": "Storage",
+    "lastOnline": "Device last online",
+    "created": "Registered"
+  },
+  "online": "Online",
+  "noDevice": "—",
+  "empty": {
+    "title": "No matching accounts",
+    "clear": "Clear filters"
+  }
 }

@@ -1,3 +1,33 @@
 {
-  "title": "账号"
+  "title": "账号",
+  "search": "搜索名字或邮箱",
+  "loadFailed": "无法加载账号",
+  "filters": {
+    "status": "状态",
+    "statusAll": "全部状态",
+    "role": "角色",
+    "roleAll": "全部角色"
+  },
+  "status": {
+    "active": "正常",
+    "banned": "已封禁"
+  },
+  "role": {
+    "admin": "管理员"
+  },
+  "columns": {
+    "account": "账号",
+    "status": "状态",
+    "role": "角色",
+    "devices": "设备",
+    "storage": "存储",
+    "lastOnline": "设备最后在线",
+    "created": "注册时间"
+  },
+  "online": "在线",
+  "noDevice": "—",
+  "empty": {
+    "title": "没有匹配的账号",
+    "clear": "清除筛选"
+  }
 }
