@@ -30,6 +30,36 @@
     "title": "没有匹配的账号",
     "clear": "清除筛选"
   },
+  "actions": {
+    "ban": "封禁",
+    "unban": "解封",
+    "signOutAll": "退出所有登录",
+    "signOutOthers": "退出其它登录",
+    "reasonSelf": "不能对自己操作",
+    "reasonAdmin": "先取消管理员",
+    "banned": "已封禁 {{name}}",
+    "unbanned": "已解封 {{name}}",
+    "signedOut": "已结束 {{count}} 个网页登录",
+    "signedOutOthers": "已结束 {{count}} 个其它网页登录",
+    "failed": "这次没有成功，请重试。"
+  },
+  "dialogs": {
+    "banTitle": "封禁 {{name}}？",
+    "banBody": "立即退出所有登录，设备断开，不能再登录。",
+    "banReason": "原因（可选）",
+    "banReasonHint": "记在审计日志里",
+    "banReasonCount": "{{count}}/{{max}}",
+    "banConfirm": "封禁",
+    "unbanTitle": "解封 {{name}}？",
+    "unbanBody": "可以重新登录；设备需要在设备上重新登录。",
+    "unbanConfirm": "解封",
+    "signOutAllTitle": "让 {{name}} 退出所有登录？",
+    "signOutAllBody": "网页登录全部结束，设备需要重新登录。",
+    "signOutAllConfirm": "退出所有登录",
+    "signOutOthersTitle": "退出你的其它登录？",
+    "signOutOthersBody": "除了现在这个，其它网页登录全部结束。",
+    "signOutOthersConfirm": "退出其它登录"
+  },
   "detail": {
     "title": "账号详情",
     "close": "关闭详情",

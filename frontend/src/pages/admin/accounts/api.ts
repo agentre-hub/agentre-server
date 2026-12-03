@@ -1,4 +1,4 @@
-import { adminGet } from "@/lib/adminApi";
+import { adminGet, adminSend } from "@/lib/adminApi";
 
 /** 账号清单（task 17）的响应契约：页面自己的类型留在这里，不放进共享取数层。 */
 export interface AccountLastOnline {
@@ -111,4 +111,37 @@ export function fetchAccounts(query: AccountsQuery): Promise<AccountsResponse> {
 /** 一个账号的只读详情（task 34）。 */
 export function fetchAccountDetail(id: number): Promise<AccountDetailResponse> {
   return adminGet<AccountDetailResponse>(`/accounts/${id}`);
+}
+
+/** 封禁 / 解封之后的账号状态。 */
+export interface AccountStatusResponse {
+  status: AccountStatus;
+}
+
+/** 实际结束的网页登录条数（对自己的账号只算别的登录）。 */
+export interface SignOutAllResponse {
+  ended_sessions: number;
+}
+
+/** 封禁（task 35）：原因只进审计，省略就不带请求体。 */
+export function banAccount(
+  id: number,
+  reason: string,
+): Promise<AccountStatusResponse> {
+  const trimmed = reason.trim();
+  return adminSend<AccountStatusResponse>(
+    "POST",
+    `/accounts/${id}/ban`,
+    trimmed ? { reason: trimmed } : undefined,
+  );
+}
+
+/** 解封（task 35）：只恢复登录能力，设备仍需在设备上重新登录。 */
+export function unbanAccount(id: number): Promise<AccountStatusResponse> {
+  return adminSend<AccountStatusResponse>("POST", `/accounts/${id}/unban`);
+}
+
+/** 退出所有登录（task 35）：自己的账号由服务端保留当前这条会话。 */
+export function signOutAllAccount(id: number): Promise<SignOutAllResponse> {
+  return adminSend<SignOutAllResponse>("POST", `/accounts/${id}/sign-out-all`);
 }

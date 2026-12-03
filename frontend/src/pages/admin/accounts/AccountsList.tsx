@@ -120,9 +120,12 @@ function AccountsSkeleton() {
 /** 账号列表：筛选与页号都在地址栏，分页、空态、失败与窄宽度收列都由这里管。 */
 export default function AccountsList({
   selectedId,
+  refreshKey = 0,
 }: {
   /** 详情打开的那一个（桌面右侧面板）；此刻只用于高亮与收起次要列。 */
   selectedId: number | null;
+  /** 详情里的写操作成功后加一：这一行的事实（状态、设备数）跟着重新取。 */
+  refreshKey?: number;
 }) {
   const { t, i18n } = useTranslation();
   const isMobile = useIsMobile();
@@ -172,7 +175,7 @@ export default function AccountsList({
   );
   const { data, error, loading, reload } = useAdminQuery<AccountsResponse>(
     fetcher,
-    [fetcher],
+    [fetcher, refreshKey],
   );
 
   const search = params.toString() ? `?${params.toString()}` : "";

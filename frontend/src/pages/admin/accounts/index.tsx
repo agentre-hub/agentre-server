@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
@@ -10,7 +10,8 @@ import AccountsList from "./AccountsList";
 
 /**
  * 账号页：桌面是列表 + 右侧详情面板（关闭回到列表），手机是列表进详情逐层下钻。
- * 详情本任务只读；动作由后续任务接在详情留出的槽里。
+ * 详情里的动作（封禁 / 解封 / 退出登录）写成功后，详情重取自己那份，列表那一行也
+ * 跟着重取（`listVersion`）。
  */
 export default function Accounts() {
   const { t } = useTranslation();
@@ -18,6 +19,9 @@ export default function Accounts() {
   const isMobile = useIsMobile();
   const navigate = useNavigate();
   const [params] = useSearchParams();
+  // 详情的写操作成功后加一，列表据此重新取。
+  const [listVersion, setListVersion] = useState(0);
+  const refreshList = useCallback(() => setListVersion((n) => n + 1), []);
   const selectedId =
     id !== undefined && Number.isFinite(Number(id)) ? Number(id) : null;
   const search = params.toString() ? `?${params.toString()}` : "";
@@ -29,7 +33,7 @@ export default function Accounts() {
   if (isMobile && selectedId !== null) {
     return (
       <AdminShell title={t("adminAccounts.title")}>
-        <AccountDetail id={selectedId} onBack={close} />
+        <AccountDetail id={selectedId} onBack={close} onChanged={refreshList} />
       </AdminShell>
     );
   }
@@ -41,7 +45,7 @@ export default function Accounts() {
       ) : (
         <div className="mx-auto flex w-full max-w-[1200px] items-start gap-5">
           <div className="min-w-0 flex-1">
-            <AccountsList selectedId={selectedId} />
+            <AccountsList selectedId={selectedId} refreshKey={listVersion} />
           </div>
           <aside
             aria-label={t("adminAccounts.detail.title")}
@@ -52,6 +56,7 @@ export default function Accounts() {
               id={selectedId}
               onClose={close}
               onBack={close}
+              onChanged={refreshList}
             />
           </aside>
         </div>

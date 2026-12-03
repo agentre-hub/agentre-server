@@ -15,6 +15,7 @@ import { ApiError } from "@/lib/api";
 import { deviceKindLabel } from "@/lib/deviceKind";
 
 import { AdminBadge, StatusBadge } from "./AccountBadges";
+import AccountActions from "./AccountActions";
 import {
   fetchAccountDetail,
   type AccountData,
@@ -30,19 +31,23 @@ const META_SEP = " · ";
 /**
  * 账号详情（task 34）：头部身份 + 登录方式 / 设备 / 网页登录 / 个人令牌 / 数据五节。
  *
- * 本任务只读：头部与每行右侧都留了动作槽，动作由后续任务填进来。桌面是列表右侧的
+ * 头部动作（封禁 / 解封、退出所有登录）由 `AccountActions` 接在动作条里（task 35）；
+ * 写成功之后详情自己重取，`onChanged` 把列表那一行也交给上层刷新。桌面是列表右侧的
  * 面板（`onClose` 给关闭 ✕），手机是独立页（返回由外壳的页头给）。
  */
 export default function AccountDetail({
   id,
   onClose,
   onBack,
+  onChanged,
 }: {
   id: number;
   /** 桌面面板的关闭：回到列表并保留地址栏里的筛选。 */
   onClose?: () => void;
   /** 404 的出路：回到账号列表。 */
   onBack?: () => void;
+  /** 动作写成功之后：列表那一行也要重新取。 */
+  onChanged?: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const fetcher = useCallback(() => fetchAccountDetail(id), [id]);
@@ -50,6 +55,10 @@ export default function AccountDetail({
     fetcher,
     [fetcher],
   );
+  const changed = useCallback(() => {
+    reload();
+    onChanged?.();
+  }, [reload, onChanged]);
 
   if (error instanceof ApiError && error.status === 404) {
     return (
@@ -126,12 +135,14 @@ export default function AccountDetail({
         ) : null}
       </header>
 
-      {/* 动作条（封禁 / 退出登录 / 更多菜单）由后续任务填；本任务留空。 */}
+      {/* 动作条：封禁 / 解封、退出所有登录（task 35）。 */}
       <div
         data-slot="account-detail-actions"
         data-testid="account-detail-actions"
         className="empty:hidden"
-      />
+      >
+        <AccountActions account={account} onChanged={changed} />
+      </div>
 
       <Section title={t("adminAccounts.detail.sections.login")}>
         <ul className="flex flex-col">

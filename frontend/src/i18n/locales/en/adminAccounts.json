@@ -30,6 +30,36 @@
     "title": "No matching accounts",
     "clear": "Clear filters"
   },
+  "actions": {
+    "ban": "Ban",
+    "unban": "Unban",
+    "signOutAll": "Sign out everywhere",
+    "signOutOthers": "Sign out other sessions",
+    "reasonSelf": "Not on your own account",
+    "reasonAdmin": "Remove admin first",
+    "banned": "Banned {{name}}",
+    "unbanned": "Unbanned {{name}}",
+    "signedOut": "Ended {{count}} web sessions",
+    "signedOutOthers": "Ended {{count}} other web sessions",
+    "failed": "That didn't go through. Try again."
+  },
+  "dialogs": {
+    "banTitle": "Ban {{name}}?",
+    "banBody": "Signs them out everywhere, disconnects their devices and blocks sign-in.",
+    "banReason": "Reason (optional)",
+    "banReasonHint": "Recorded in the audit log",
+    "banReasonCount": "{{count}}/{{max}}",
+    "banConfirm": "Ban",
+    "unbanTitle": "Unban {{name}}?",
+    "unbanBody": "They can sign in again; their devices need to sign in again on the device.",
+    "unbanConfirm": "Unban",
+    "signOutAllTitle": "Sign {{name}} out everywhere?",
+    "signOutAllBody": "All web sessions end and devices need to sign in again.",
+    "signOutAllConfirm": "Sign out everywhere",
+    "signOutOthersTitle": "Sign out your other sessions?",
+    "signOutOthersBody": "Every web session except this one ends.",
+    "signOutOthersConfirm": "Sign out other sessions"
+  },
   "detail": {
     "title": "Account details",
     "close": "Close details",
