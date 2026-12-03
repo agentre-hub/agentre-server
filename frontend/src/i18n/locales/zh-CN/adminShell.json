@@ -1,5 +1,31 @@
 {
   "menu": "管理后台",
+  "brandBadge": "管理",
+  "backToConsole": "返回控制台",
+  "drawer": {
+    "title": "管理后台导航"
+  },
+  "nav": {
+    "overview": "概览",
+    "accounts": "账号",
+    "devices": "设备",
+    "connections": "连接",
+    "usage": "用量",
+    "settings": "设置",
+    "audit": "审计日志"
+  },
+  "pagination": {
+    "label": "分页",
+    "range": "第 {{from}}–{{to}} 个，共 {{total}} 个",
+    "prev": "上一页",
+    "next": "下一页"
+  },
+  "tagInput": {
+    "remove": "删除 {{value}}"
+  },
+  "common": {
+    "self": "· 你"
+  },
   "forbidden": {
     "title": "没有权限",
     "body": "管理后台只对管理员开放。",

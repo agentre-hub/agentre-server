@@ -1,12 +1,35 @@
+import { Navigate, Route, Routes } from "react-router-dom";
+
 import { useMe } from "@/hooks/use-me";
 import Forbidden from "./Forbidden";
+import Overview from "./Overview";
+import Accounts from "./accounts";
+import Devices from "./Devices";
+import Connections from "./Connections";
+import Usage from "./Usage";
+import Settings from "./settings";
+import Audit from "./Audit";
 
 /**
- * /admin/* 的入口：先按身份分流，非管理员只看到 403。管理外壳与各页由后续任务
- * 接在这里（规格「管理员与入口」）。
+ * /admin/* 的入口：先按身份分流，非管理员只看到 403。管理员落到七页的管理外壳里；
+ * `/admin` 本身没有内容，换成 `/admin/overview`（导航项的是前缀匹配，/admin 会在
+ * 每个子页上亮）。页面各自用一个固定的占位文件，后续任务只覆盖自己的那一份。
  */
 export default function AdminApp() {
   const { me } = useMe();
   if (!me?.is_admin) return <Forbidden />;
-  return <div data-testid="admin-root" />;
+  return (
+    <div data-testid="admin-root">
+      <Routes>
+        <Route path="/" element={<Navigate to="/admin/overview" replace />} />
+        <Route path="overview" element={<Overview />} />
+        <Route path="accounts/:id?" element={<Accounts />} />
+        <Route path="devices" element={<Devices />} />
+        <Route path="connections" element={<Connections />} />
+        <Route path="usage" element={<Usage />} />
+        <Route path="settings" element={<Settings />} />
+        <Route path="audit" element={<Audit />} />
+      </Routes>
+    </div>
+  );
 }

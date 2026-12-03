@@ -33,10 +33,23 @@ const TOP_LEVEL_PATHS = new Set([
   "/account",
 ]);
 
+/** 管理后台的七页：与控制台顶层页一样给 ☰；再深一层（账号详情）才是返回。 */
+const ADMIN_TOP_LEVEL_PATHS = new Set([
+  "/admin/overview",
+  "/admin/accounts",
+  "/admin/devices",
+  "/admin/connections",
+  "/admin/usage",
+  "/admin/settings",
+  "/admin/audit",
+]);
+
 function isTopLevelPath(pathname: string): boolean {
   const normalized =
     pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
-  return TOP_LEVEL_PATHS.has(normalized);
+  return (
+    TOP_LEVEL_PATHS.has(normalized) || ADMIN_TOP_LEVEL_PATHS.has(normalized)
+  );
 }
 
 /**
@@ -54,8 +67,13 @@ function deviceDrillDownOf(pathname: string, search: string): string | null {
 
 /** 没有可退的历史（直接打开深链、PWA 冷启动）时，返回落到它所属的顶层页。 */
 function parentOf(pathname: string): string {
-  const first = pathname.split("/").filter(Boolean)[0];
-  return first ? `/${first}` : "/";
+  const parts = pathname.split("/").filter(Boolean);
+  // 管理后台的上一层是它所在的列表，不是 /admin（那会再重定向回概览）。
+  if (parts[0] === "admin") {
+    if (parts.length <= 2) return "/admin/overview";
+    return `/${parts.slice(0, 2).join("/")}`;
+  }
+  return parts[0] ? `/${parts[0]}` : "/";
 }
 
 /**

@@ -1,5 +1,31 @@
 {
   "menu": "Admin console",
+  "brandBadge": "Admin",
+  "backToConsole": "Back to console",
+  "drawer": {
+    "title": "Admin navigation"
+  },
+  "nav": {
+    "overview": "Overview",
+    "accounts": "Accounts",
+    "devices": "Devices",
+    "connections": "Connections",
+    "usage": "Usage",
+    "settings": "Settings",
+    "audit": "Audit log"
+  },
+  "pagination": {
+    "label": "Pagination",
+    "range": "Items {{from}}–{{to}} of {{total}}",
+    "prev": "Previous page",
+    "next": "Next page"
+  },
+  "tagInput": {
+    "remove": "Remove {{value}}"
+  },
+  "common": {
+    "self": "· you"
+  },
   "forbidden": {
     "title": "No access",
     "body": "The admin console is for administrators only.",
