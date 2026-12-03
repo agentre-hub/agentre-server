@@ -22,4 +22,9 @@ services:
     ports: ["8443:8443"]
     volumes:
       - ./config.yaml:/app/configs/config.yaml:ro
+      # 没配加密密钥时服务端会自己生成 data/secret.key，具名卷保证重建容器后密钥还在
+      - server-data:/app/data
     # 不设 healthcheck：distroless 里没有 shell，任何 test 指令都恒定 unhealthy
+
+volumes:
+  server-data:

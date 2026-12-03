@@ -27,6 +27,12 @@ etcdConfig:
   # 由流水线从 secrets 传入
   password: ""
 
+# 服务端主加密密钥。留空时 chart 在首装生成一把存进 Secret 并注入成
+# AGENTRE_SERVER_ENCRYPTION_KEY，之后每次升级沿用同一把（uninstall 也不删）。
+# 已有自备 Secret（键名 encryption-key）时填它的名字，chart 不再建、也不管它的生命周期。
+encryptionKey:
+  existingSecret: ""
+
 podAnnotations: {}
 
 podSecurityContext: {}

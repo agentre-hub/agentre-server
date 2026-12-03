@@ -2,8 +2,14 @@
 #   docker build -f Dockerfile.bin -t <tag> bin
 # 与 Dockerfile 运行时 stage 的唯一差异是不带默认配置：dev 目标机挂本地那份，helm 挂 ConfigMap。
 ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian12
+# 上下文里没有可写目录可借，运行段又是 distroless、没有 shell，所以借一个带 shell 的
+# 临时阶段把 data/ 建好（属主由后面的 COPY --chown 落定），见 Dockerfile 里的说明。
+FROM busybox:stable AS datadir
+RUN mkdir -p /out/data && touch /out/data/.keep
+
 FROM ${RUNTIME_IMAGE}
 WORKDIR /app
+COPY --from=datadir --chown=65532:65532 /out/data /app/data
 COPY server /app/server
 EXPOSE 8443
 USER 65532:65532

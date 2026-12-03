@@ -18,11 +18,11 @@ docker compose -f deploy/docker-compose.yml up -d
 curl http://localhost:8443/v1/healthz
 ```
 
-健康检查应返回 `data.status=ok`、`data.db_ping=true`、`data.redis=true`。数据位于仓库根的 `data/mysql`、`data/redis`，删除即清空。Compose 使用 MySQL `9.7.2`；升级前备份并确认官方升级路径。MySQL `max_allowed_packet` 不要低于 `8 MiB`。
+健康检查应返回 `data.status=ok`、`data.db_ping=true`、`data.redis=true`。MySQL 与 Redis 的数据位于仓库根的 `data/mysql`、`data/redis`，删除即清空；服务端的 `data/`（自动生成的加密密钥就在里面）在具名卷 `server-data` 里。Compose 使用 MySQL `9.7.2`；升级前备份并确认官方升级路径。MySQL `max_allowed_packet` 不要低于 `8 MiB`。
 
 配置文件放在 `deploy/`：`.env` 负责镜像、端口、公开 URL、数据库、Redis、OAuth 等变量；`config.docker.yaml` 负责其余配置并挂载到 `/app/configs/config.yaml`。变量模板见 [`.env.example`](.env.example)。常用变量：`SERVER_IMAGE`、`SERVER_PUBLIC_URL`、`DB_DSN`、`REDIS_ADDR`、`REDIS_PASSWORD`、`GH_CLIENT_ID`、`GH_CLIENT_SECRET`、`TRUSTED_PROXIES`、`ENCRYPTION_KEY`、`ENCRYPTION_OLD_KEYS`。公开 URL 必须是浏览器实际访问地址；仅在前置反代时设置 `TRUSTED_PROXIES`。
 
-供应商 API key 在库里以 AES-256-GCM 加密存放，用的是由服务端主密钥 `server.encryption_key`（master key，env `AGENTRE_SERVER_ENCRYPTION_KEY`，`openssl rand -base64 32` 生成）按用途派生的子密钥；主密钥不进数据库。库里没有加密的 key 时可以不配，但保存带 key 的供应商会报错；取值不是 base64 编码的 32 字节、库里有密文却没配密钥、或密文用的密钥没有配置时，启动失败且不改数据。首次部署用空库，并提前设好、备份这把密钥（与数据库备份分开存放）；以后更换按[更换加密密钥](#更换加密密钥)进行。
+供应商 API key 在库里以 AES-256-GCM 加密存放，用的是由服务端主密钥 `server.encryption_key`（master key，env `AGENTRE_SERVER_ENCRYPTION_KEY`）按用途派生的子密钥；主密钥不进数据库。**不配也能用**：首次启动会自己生成一把写进 `data/secret.key`（权限 `0600`），显式配置优先。取值不是 base64 编码的 32 字节、数据库里有校验值而当前密钥对不上、或密文用的密钥没有配置（没放进 `encryption_old_keys`）时，启动失败且不改数据。密钥怎么存、怎么备份见[主密钥的存放](#主密钥的存放)；以后更换按[更换加密密钥](#更换加密密钥)进行。
 
 GitHub OAuth 回调地址：`<SERVER_PUBLIC_URL>/v1/auth/oauth/github/callback`。
 
@@ -40,6 +40,8 @@ curl http://localhost:8443/v1/healthz
 ```
 
 镜像默认读取 `/app/configs/config.yaml`；可用环境变量覆盖 `db.dsn`、`redis.*`、`server.public_url`、`server.oauth.github.*`、`server.trusted_proxies`、`server.encryption_key`、`server.encryption_old_keys`（env 为 `AGENTRE_SERVER_ENCRYPTION_OLD_KEYS`）。整份替换配置可挂载到该路径，或追加 `--config /path/to/config.yaml`。本地构建：`make docker`。
+
+不挂 `/app/data` 时自动生成的密钥在容器文件系统里，容器删除重建就跟丢了：补救办法见[主密钥的存放](#主密钥的存放)。
 
 ## Dev 目标机
 
@@ -66,15 +68,23 @@ helm upgrade --install agentre-server ./deploy/helm \
   --set-string etcdConfig.password='***'
 ```
 
-Chart 只部署 server。除 ConfigMap 中的 etcd 引导信息外，其余配置必须预先写入 `/config/<env>/agentre-server/`；缺键不会回退默认值。服务端主密钥（master key）同样在 etcd 的 `server` 段里：`encryption_key`，换主密钥期间再加 `encryption_old_keys`。用 `helm status`、`kubectl get pods` 和 `/v1/healthz` 验证。模板见 [`helm/values.yaml`](helm/values.yaml)。
+Chart 只部署 server。除 ConfigMap 中的 etcd 引导信息外，其余配置必须预先写入 `/config/<env>/agentre-server/`；缺键不会回退默认值。服务端主密钥由 chart 生成的 Secret 以 `AGENTRE_SERVER_ENCRYPTION_KEY` 注入（见[主密钥的存放](#主密钥的存放)），不需要写进 etcd。用 `helm status`、`kubectl get pods` 和 `/v1/healthz` 验证。模板见 [`helm/values.yaml`](helm/values.yaml)。
 
 路由用 Gateway API HTTPRoute（`templates/httproute.yaml`），挂到集群入口 Gateway `gateway/public`（Traefik，由 codfrm/k3s-deployment 的 `gateway/` 管理）。证书按 SNI 在网关上选，chart 不再引用证书 secret；HSTS `max-age=31536000; includeSubDomains` 由网关全局下发。端口转发子域挂在同一条路由上：`--set-string httpRoute.forwardHost='*.fw.agentrehub.com'`，并在 etcd 里配 `server.port_forward.base_domain`（与 host 去掉 `*.` 一致）；两者都不配则不提供转发。通配证书（DNS-01，放在 gateway 命名空间并加进 Gateway 的 certificateRefs）与通配 DNS 是部署前提，不由 chart 创建。dev 上的转发域是 `*.fw.agentre.docker.local`，由 docker.local 上的 AdGuard 解析，同样要在 etcd 的 dev 配置里写 `base_domain`。
+
+## 主密钥的存放
+
+不配显式的 `server.encryption_key` / `AGENTRE_SERVER_ENCRYPTION_KEY` 时，服务端首次启动自己生成一把写进工作目录下的 `data/secret.key`；显式配置优先。密钥丢了，库里所有加密的供应商 key 都打不开，所以**单独备份，别只跟着数据库一起备**。
+
+- **Compose：** 具名卷 `server-data` 挂到 `/app/data`，容器重建、升级镜像都还在。用 `docker run` 时也要挂这个目录（`-v agentre-data:/app/data`），否则容器重建就换了一把新密钥。
+- **Helm：** 首装生成 Secret（键名 `encryption-key`），升级时沿用已有的值，`helm uninstall` 也不删（`helm.sh/resource-policy: keep`）。集群里只有这一份，用 `kubectl -n <namespace> get secret <release>-agentre-server -o jsonpath='{.data.encryption-key}'` 导出来另存。要换成自备的 Secret 就把名字填进 `encryptionKey.existingSecret`；那把密钥原本写在 etcd 或本地文件里的，先搬进 Secret 再升级，否则 chart 会生成新的一把。
+- **单容器：** 不挂 `/app/data` 也不传 `AGENTRE_SERVER_ENCRYPTION_KEY` 时，密钥只活在容器里，`docker rm` 之后就没了。补救：挂一个卷（`-v agentre-data:/app/data`），或自己生成后显式传 `-e AGENTRE_SERVER_ENCRYPTION_KEY="$(openssl rand -base64 32)"` 并备份。
 
 ## 更换加密密钥
 
 每段密文都带着所用主密钥的编号（由主密钥单向算出，反推不出密钥）。新密文只用当前主密钥，旧主密钥只用来解密。不要滚动更换：还在用旧配置的副本打不开新密文，也会继续用原密钥写入。
 
-1. 用 `openssl rand -base64 32` 生成新主密钥并备份，原密钥的备份先留着。
+1. 用 `openssl rand -base64 32` 生成新主密钥并备份，原密钥的备份先留着（Helm 部署换掉 Secret 里的值，单机 Compose 改 `.env`）。
 2. 停掉全部副本并备份数据库（见[停机发布](#停机发布)）。
 3. 把原主密钥加进 `server.encryption_old_keys`（一个逗号分隔的字符串，不是列表），新主密钥填进 `server.encryption_key`。已有的旧密钥在出现第 5 步的提示之前也要留着。单机 Compose 对应 `.env` 的 `ENCRYPTION_OLD_KEYS` 与 `ENCRYPTION_KEY`。
 4. 启动。server 在迁移之后、对外服务之前先检查全部供应商（包括已删除、还没清理的），有一段密文的密钥没有配置就启动失败、什么都不改，错误里有 `provider key encryption is misconfigured` 与缺的密钥编号；检查通过后把旧密钥的内容换成当前密钥。这一步不改同步版本与更新时间，不触发同步；中断了再启动一次会接着做，多个副本同时启动也没有问题。

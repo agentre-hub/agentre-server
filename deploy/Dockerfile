@@ -30,9 +30,14 @@ RUN CGO_ENABLED=0 go build -ldflags "-s -w \
       -X github.com/agentre-hub/agentre-server/internal/buildinfo.Version=${VERSION} \
       -X github.com/agentre-hub/agentre-server/internal/buildinfo.Commit=${COMMIT}" \
       -o /out/server ./cmd/server
+# 运行段是 distroless、没有 shell，data/ 只能在这里建好再整目录 COPY 过去：没配加密密钥
+# 时服务端要往 data/secret.key 写一把。空目录 COPY 不会创建目标，所以放一个占位文件；
+# --chown 让 65532 能写（具名数据卷首次使用时从镜像目录继承属主）。
+RUN mkdir -p /out/data && touch /out/data/.keep
 
 FROM ${RUNTIME_IMAGE}
 WORKDIR /app
+COPY --from=go --chown=65532:65532 /out/data /app/data
 COPY --from=go /out/server /app/server
 # 默认配置直接用 compose 那份,它本来就是照容器写的。compose 仍把同一个文件挂到
 # 同一位置(改配置不用重打镜像),helm 用自己的 configmap,只有 docker run 吃这份。
