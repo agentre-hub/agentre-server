@@ -223,7 +223,7 @@ func TestRegisterDefaults_InstallsPortForwardPool(t *testing.T) {
 }
 
 // 转发登录同一个失败模式：没人装配时 DefaultForwardAuth() 是 nil，路由层据此把
-// 每一个转发请求都答成「此刻提供不了」——生产上配了 base_domain 也用不了。
+// 每一个转发请求都答成「此刻提供不了」——生产上转发域设了也用不了。
 func TestRegisterDefaults_InstallsPortForwardAuth(t *testing.T) {
 	testutils.Redis(t)
 	portforward_svc.SetDefaultForwardAuth(nil)

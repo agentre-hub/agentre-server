@@ -60,7 +60,7 @@ type RouterDeps struct {
 	PortForward portforward_ctr.Forwarder
 	// PortForwardLinks 是端口转发子域前缀的分配器（spec「地址与路由」的「分配
 	// 前缀」）。留给测试注入自己那份；为空时取 portforward_svc.DefaultLinks()——
-	// 与 PortForward 上面那份约定同形，只是这一份不会是 nil（没配 base_domain 的
+	// 与 PortForward 上面那份约定同形，只是这一份不会是 nil（转发域为空的部署也
 	// 部署仍然装配它，只是 Link 恒回「此刻提供不了端口转发」）。
 	PortForwardLinks portforward_ctr.LinkAllocator
 	// PortForwardPrefixes 按前缀反查链接、拼转发地址（转发子域的 Host 分发与
@@ -200,7 +200,7 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	// 端口转发子域链接（spec 2026-09-21-port-forward-subdomain「地址与路由」）：
 	// 归属判定复用 device_svc.Default()（与 portforward_ctr.New 那一份同一个
 	// DeviceLookup 口径），分配器留给测试注入；为空时取本进程那份
-	// （bootstrap.RegisterDefaults 总会装配它——没配 base_domain 的部署也装配，只是
+	// （bootstrap.RegisterDefaults 总会装配它——转发域为空的部署也装配，只是
 	// Link 恒回「此刻提供不了端口转发」，所以这里不需要 PortForward 那种「未装配即
 	// nil」的额外判空）。
 	portForwardLinks := r.PortForwardLinks
@@ -517,7 +517,7 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	tokenBridged.GET("/v1/relay/client", relayCtr.Client)
 
 	// 控制台主机上没有 /fw/… 这条路由（规格 2026-09-21-port-forward-subdomain 决策 13）：
-	// 转发在 <前缀>.<base_domain> 子域上，由本函数开头装上的 portForwardHost.Dispatch
+	// 转发在 <前缀>.<转发域> 子域上，由本函数开头装上的 portForwardHost.Dispatch
 	// 按 Host 整条接走。
 	//
 	// 这里仍然显式注册两条通配、直接答 404 的处理器，而不是干脆什么都不挂：什么都不挂
@@ -573,7 +573,6 @@ func (r *RouterDeps) portForwardHost() *portforward_ctr.Host {
 		portforward_ctr.New(device_svc.Default(), relaySvc, forwarder),
 		prefixes, sessions,
 		portforward_ctr.HostConfig{
-			BaseDomain:      r.Cfg.PortForward.BaseDomain,
 			PublicURL:       r.Cfg.PublicURL,
 			InsecureCookies: r.Cfg.InsecureCookies,
 		},

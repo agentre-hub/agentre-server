@@ -225,9 +225,9 @@ func TestCreateLink_ForBrowserSession_RejectsMissingDevice(t *testing.T) {
 	assert.Empty(t, h.links.calls)
 }
 
-// 没有配置 base_domain 的部署：分配器交回的错误原样透传，答复是「这个部署此刻提供
+// 转发域为空（这个部署不提供转发）：分配器交回的错误原样透传，答复是「这个部署此刻提供
 // 不了端口转发」而不是设备侧的 404。
-func TestCreateLink_GivenNoBaseDomain_ReturnsUnavailable(t *testing.T) {
+func TestCreateLink_GivenNoDomain_ReturnsUnavailable(t *testing.T) {
 	h := newLinksHarness(t)
 	h.devices.EXPECT().Find(gomock.Any(), linksDeviceID).Return(ownedDevice(), nil)
 	h.links.err = i18n.NewErrorWithStatus(
