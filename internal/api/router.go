@@ -306,6 +306,10 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		portForwardLinksCtr.Create,
 	)
 
+	// 管理后台（spec 2026-12-03「管理员与入口」）：浏览器会话 + CSRF + 管理员身份，
+	// 单独一组，不接受设备令牌与个人令牌（决策 7）。
+	r.bindAdmin(g, consoleOrigins)
+
 	// 通行密钥：注册与管理一律要求浏览器会话 + CSRF。设备 JWT 那条路径上没有
 	// 「当前是哪个浏览器」这个事实，而 challenge 正是按它归集的。
 	passkeyGroup := g.Group("/", middleware.SessionAuth(), middleware.CSRF(consoleOrigins))
