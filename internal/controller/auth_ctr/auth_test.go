@@ -3,6 +3,7 @@ package auth_ctr_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -294,6 +295,7 @@ func TestMe_FillsGithubLogin(t *testing.T) {
 	// 模拟 user_repo 与 user_identity_repo：Me 会分别查用户行与账号关联的 GitHub 身份。
 	userMock := mock_user_repo.NewMockUserRepo(ctrl)
 	identityMock := mock_user_identity_repo.NewMockUserIdentityRepo(ctrl)
+	adminMock := mock_user_repo.NewMockAdminRepo(ctrl)
 
 	uid := int64(7103)
 	const githubLogin = "testuser"
@@ -317,13 +319,17 @@ func TestMe_FillsGithubLogin(t *testing.T) {
 			ProviderLogin: githubLogin,
 		}, nil)
 
+	adminMock.EXPECT().IsAdmin(gomock.Any(), uid).Return(true, nil)
+
 	// 注册 mock 到 svc；用完摘掉——单例是包级的，留着会跨用例活下去，后面任何一个
 	// 用例碰到这两个 repo 都会撞上一个已经 Finish 掉的 ctrl。
 	user_repo.RegisterUser(userMock)
 	user_identity_repo.RegisterUserIdentity(identityMock)
+	user_repo.RegisterAdmin(adminMock)
 	t.Cleanup(func() {
 		user_repo.RegisterUser(nil)
 		user_identity_repo.RegisterUserIdentity(nil)
+		user_repo.RegisterAdmin(nil)
 	})
 
 	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default(), 86400)))
@@ -353,12 +359,14 @@ func TestMe_FillsGithubLogin(t *testing.T) {
 			DisplayName string `json:"display_name"`
 			AvatarURL   string `json:"avatar_url"`
 			GithubLogin string `json:"github_login"`
+			IsAdmin     bool   `json:"is_admin"`
 		} `json:"data"`
 	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&envelope))
 	assert.Equal(t, uid, envelope.Data.UserID)
 	// 这是 RED 测试：github_login 应该填充，但当前它是空的。
 	assert.Equal(t, githubLogin, envelope.Data.GithubLogin, "github_login 应该从 user_identities.provider_login 读出来")
+	assert.True(t, envelope.Data.IsAdmin, "/me 的管理员身份应该来自 user_admins")
 }
 
 // 没有 GitHub 身份关联时，github_login 返回空字符串。
@@ -371,6 +379,7 @@ func TestMe_ReturnsEmptyGithubLoginWithoutGithubIdentity(t *testing.T) {
 
 	userMock := mock_user_repo.NewMockUserRepo(ctrl)
 	identityMock := mock_user_identity_repo.NewMockUserIdentityRepo(ctrl)
+	adminMock := mock_user_repo.NewMockAdminRepo(ctrl)
 
 	uid := int64(7104)
 
@@ -388,11 +397,15 @@ func TestMe_ReturnsEmptyGithubLoginWithoutGithubIdentity(t *testing.T) {
 		FindByUserAndProvider(gomock.Any(), uid, user_identity_entity.ProviderGithub).
 		Return(nil, nil)
 
+	adminMock.EXPECT().IsAdmin(gomock.Any(), uid).Return(false, nil)
+
 	user_repo.RegisterUser(userMock)
 	user_identity_repo.RegisterUserIdentity(identityMock)
+	user_repo.RegisterAdmin(adminMock)
 	t.Cleanup(func() {
 		user_repo.RegisterUser(nil)
 		user_identity_repo.RegisterUserIdentity(nil)
+		user_repo.RegisterAdmin(nil)
 	})
 
 	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default(), 86400)))
@@ -416,10 +429,63 @@ func TestMe_ReturnsEmptyGithubLoginWithoutGithubIdentity(t *testing.T) {
 	var envelope struct {
 		Data struct {
 			GithubLogin string `json:"github_login"`
+			IsAdmin     bool   `json:"is_admin"`
 		} `json:"data"`
 	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&envelope))
 	assert.Equal(t, "", envelope.Data.GithubLogin)
+	assert.False(t, envelope.Data.IsAdmin)
+}
+
+// 查管理员身份失败时 /me 必须报错，不能悄悄当成非管理员：否则后台入口会在一次
+// 数据库抖动后对一个真管理员消失。
+func TestMe_IsAdminLookupErrorFails(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	testutils.Redis(t)
+
+	ctrl := gomock.NewController(t)
+	t.Cleanup(ctrl.Finish)
+
+	userMock := mock_user_repo.NewMockUserRepo(ctrl)
+	identityMock := mock_user_identity_repo.NewMockUserIdentityRepo(ctrl)
+	adminMock := mock_user_repo.NewMockAdminRepo(ctrl)
+
+	uid := int64(7105)
+	userMock.EXPECT().Find(gomock.Any(), uid).
+		Return(&user_entity.User{ID: uid, Email: "test@example.com", Status: 1}, nil)
+	identityMock.EXPECT().
+		FindByUserAndProvider(gomock.Any(), uid, user_identity_entity.ProviderGithub).
+		Return(nil, nil)
+	boom := errors.New("connection refused")
+	adminMock.EXPECT().IsAdmin(gomock.Any(), uid).Return(false, boom)
+
+	user_repo.RegisterUser(userMock)
+	user_identity_repo.RegisterUserIdentity(identityMock)
+	user_repo.RegisterAdmin(adminMock)
+	t.Cleanup(func() {
+		user_repo.RegisterUser(nil)
+		user_identity_repo.RegisterUserIdentity(nil)
+		user_repo.RegisterAdmin(nil)
+	})
+
+	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default(), 86400)))
+
+	testMux := muxtest.NewTestMux()
+	require.NoError(t, (&api.RouterDeps{Cfg: &bootstrap.ServerConfig{}}).
+		Router(context.Background(), testMux.Router))
+	server := httptest.NewServer(testMux.IRouter.(*gin.Engine))
+	t.Cleanup(server.Close)
+
+	sid, _ := startSession(t, uid)
+
+	req, err := http.NewRequest(http.MethodGet, server.URL+"/v1/auth/me", nil)
+	require.NoError(t, err)
+	req.AddCookie(&http.Cookie{Name: testCookieName, Value: sid})
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+
+	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
 }
 
 // GithubAuthorize 端点按 IP 限流，超限返回 429 并带 Retry-After。

@@ -41,6 +41,8 @@ type UserSvc interface {
 	// GithubLogin 返回这个账号绑定的 GitHub 登录名；没绑过是常态（通行密钥注册
 	// 的账号），回空串且不报错。
 	GithubLogin(ctx context.Context, userID int64) (string, error)
+	// IsAdmin 回答这个账号是否拥有管理员身份。
+	IsAdmin(ctx context.Context, userID int64) (bool, error)
 }
 
 type userSvc struct{}
@@ -60,6 +62,10 @@ func (s *userSvc) GithubLogin(ctx context.Context, userID int64) (string, error)
 		return "", err
 	}
 	return ident.ProviderLogin, nil
+}
+
+func (s *userSvc) IsAdmin(ctx context.Context, userID int64) (bool, error) {
+	return user_repo.Admin().IsAdmin(ctx, userID)
 }
 
 // FindOrCreateFromGithub 查找路径（provider_uid → email → 全新建号）本身不加锁，
@@ -127,6 +133,17 @@ func (s *userSvc) findOrCreateFromGithubOnce(ctx context.Context, p GithubProfil
 		txCtx := db.WithContextDB(ctx, tx)
 		if err := user_repo.User().Create(txCtx, newUser); err != nil {
 			return err
+		}
+		// 第一个建成的账号认领管理员席位；认领与授予和建号同一个事务，失败则整个
+		// 建号回滚。后续账号认领失败（席位已占）不授予。
+		claimed, err := user_repo.Admin().ClaimBootstrap(txCtx, newUser.ID)
+		if err != nil {
+			return err
+		}
+		if claimed {
+			if err := user_repo.Admin().Grant(txCtx, newUser.ID); err != nil {
+				return err
+			}
 		}
 		if err := sync_repo.SyncState().EnsureSeq(txCtx, newUser.ID); err != nil {
 			return err

@@ -34,6 +34,7 @@ type MeResponse struct {
 	DisplayName string `json:"display_name"`
 	AvatarURL   string `json:"avatar_url"`
 	GithubLogin string `json:"github_login"`
+	IsAdmin     bool   `json:"is_admin"`
 	CSRFToken   string `json:"csrf_token,omitempty"`
 	DeviceID    int64  `json:"device_id,omitempty"`
 }

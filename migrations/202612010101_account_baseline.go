@@ -33,6 +33,8 @@ var accountBaseline = baseline{
 	id: "202612010101",
 	tables: []string{
 		"users",
+		"user_admins",
+		"admin_bootstrap",
 		"user_identities",
 		"webauthn_credentials",
 		"personal_tokens",
@@ -73,6 +75,27 @@ var accountBaseline = baseline{
 		  updatetime      bigint NOT NULL DEFAULT 0,
 		  active_flag     tinyint GENERATED ALWAYS AS (IF(status = 1, 1, NULL)) STORED,
 		  UNIQUE KEY uk_users_email_active (email, active_flag)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
+		// ── user_admins（管理员）──
+		//
+		// user_id 是唯一自然键：一个账号至多一行管理员记录。行身份仍由自增 id 承担
+		// （与 user_settings 同一条约定），授予 / 撤销就是插入 / 删除。
+		`
+		CREATE TABLE user_admins (
+		  id         bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
+		  user_id    bigint NOT NULL,
+		  createtime bigint NOT NULL DEFAULT 0,
+		  UNIQUE KEY uk_user_admins_user (user_id)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
+		// ── admin_bootstrap（首个账号的认领）──
+		//
+		// 只有一行：id 恒为 1，唯一一次 INSERT IGNORE 决定「第一个建成的账号」是谁。
+		// 席位一旦落定就永远在，这个账号后来被撤销管理员也不会再让给下一个账号。
+		`
+		CREATE TABLE admin_bootstrap (
+		  id         tinyint NOT NULL AUTO_INCREMENT PRIMARY KEY,
+		  user_id    bigint NOT NULL,
+		  createtime bigint NOT NULL DEFAULT 0
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
 		// ── user_identities ──
 		//

@@ -33,15 +33,17 @@ func dupKeyErr(table, index string) *mysql.MySQLError {
 	}
 }
 
-func setupUserTest(t *testing.T) (context.Context, *mock_user_repo.MockUserRepo, *mock_user_identity_repo.MockUserIdentityRepo, sqlmock.Sqlmock) {
+func setupUserTest(t *testing.T) (context.Context, *mock_user_repo.MockUserRepo, *mock_user_repo.MockAdminRepo, *mock_user_identity_repo.MockUserIdentityRepo, sqlmock.Sqlmock) {
 	ctrl := gomock.NewController(t)
 	t.Cleanup(ctrl.Finish)
 	mU := mock_user_repo.NewMockUserRepo(ctrl)
+	mA := mock_user_repo.NewMockAdminRepo(ctrl)
 	mI := mock_user_identity_repo.NewMockUserIdentityRepo(ctrl)
 	user_repo.RegisterUser(mU)
+	user_repo.RegisterAdmin(mA)
 	user_identity_repo.RegisterUserIdentity(mI)
 	ctx, _, mock := hubtest.Database(t)
-	return ctx, mU, mI, mock
+	return ctx, mU, mA, mI, mock
 }
 
 // registerSyncStateMock 注册 seq 仓储替身：全新建号在事务里要预建账号的 seq 行。
@@ -60,24 +62,28 @@ func registerSyncStateMock(t *testing.T) *mock_sync_repo.MockSyncStateRepo {
 // 那份时序说得清。
 func setupUserTxTest(t *testing.T) (
 	context.Context, *hubtest.TxLog,
-	*mock_user_repo.MockUserRepo, *mock_user_identity_repo.MockUserIdentityRepo, *mock_sync_repo.MockSyncStateRepo,
+	*mock_user_repo.MockUserRepo, *mock_user_repo.MockAdminRepo,
+	*mock_user_identity_repo.MockUserIdentityRepo, *mock_sync_repo.MockSyncStateRepo,
 ) {
 	t.Helper()
 	ctrl := gomock.NewController(t)
 	t.Cleanup(ctrl.Finish)
 	mU := mock_user_repo.NewMockUserRepo(ctrl)
+	mA := mock_user_repo.NewMockAdminRepo(ctrl)
 	mI := mock_user_identity_repo.NewMockUserIdentityRepo(ctrl)
 	user_repo.RegisterUser(mU)
+	user_repo.RegisterAdmin(mA)
 	user_identity_repo.RegisterUserIdentity(mI)
 	mS := registerSyncStateMock(t)
 	ctx, txLog := hubtest.TxDatabase(t)
-	return ctx, txLog, mU, mI, mS
+	return ctx, txLog, mU, mA, mI, mS
 }
 
 func TestFindOrCreateFromGithub(t *testing.T) {
 	convey.Convey("FindOrCreateFromGithub", t, func() {
 		convey.Convey("provider_uid 命中 → 直接登录", func() {
-			ctx, mU, mI, _ := setupUserTest(t)
+			ctx, mU, mA, mI, _ := setupUserTest(t)
+			mA.EXPECT().ClaimBootstrap(gomock.Any(), gomock.Any()).Times(0)
 			mI.EXPECT().FindByProviderUID(gomock.Any(), "github", "12345").
 				Return(&user_identity_entity.UserIdentity{UserID: 7}, nil)
 			mU.EXPECT().FindIgnoreStatus(gomock.Any(), int64(7)).
@@ -93,7 +99,7 @@ func TestFindOrCreateFromGithub(t *testing.T) {
 			// 原样透传，auth_ctr.GithubCallback 随后对 (nil, nil) 里的 nil 解引用
 			// u.ID，必然空指针。这里钉住「不能是 (nil, nil)」这个可观察结果：账号行本身
 			// 存在但被封禁，闸门（user_entity.Check）判定后必须带一个可辨认的错误。
-			ctx, mU, mI, _ := setupUserTest(t)
+			ctx, mU, _, mI, _ := setupUserTest(t)
 			mI.EXPECT().FindByProviderUID(gomock.Any(), "github", "12345").
 				Return(&user_identity_entity.UserIdentity{UserID: 7}, nil)
 			mU.EXPECT().FindIgnoreStatus(gomock.Any(), int64(7)).
@@ -104,7 +110,8 @@ func TestFindOrCreateFromGithub(t *testing.T) {
 		})
 
 		convey.Convey("provider 未命中但 email 已存在 → 绑定新 identity", func() {
-			ctx, mU, mI, _ := setupUserTest(t)
+			ctx, mU, mA, mI, _ := setupUserTest(t)
+			mA.EXPECT().ClaimBootstrap(gomock.Any(), gomock.Any()).Times(0)
 			mI.EXPECT().FindByProviderUID(gomock.Any(), "github", "12345").Return(nil, nil)
 			mU.EXPECT().FindByEmail(gomock.Any(), "a@b.com").
 				Return(&user_entity.User{ID: 9, Status: consts.ACTIVE, Email: "a@b.com"}, nil)
@@ -115,12 +122,13 @@ func TestFindOrCreateFromGithub(t *testing.T) {
 		})
 
 		convey.Convey("全新用户 → 新建 user + identity", func() {
-			ctx, mU, mI, mock := setupUserTest(t)
+			ctx, mU, mA, mI, mock := setupUserTest(t)
 			mS := registerSyncStateMock(t)
 			mI.EXPECT().FindByProviderUID(gomock.Any(), "github", "12345").Return(nil, nil)
 			mU.EXPECT().FindByEmail(gomock.Any(), "a@b.com").Return(nil, nil)
 			mU.EXPECT().Create(gomock.Any(), gomock.Any()).
 				DoAndReturn(func(_ context.Context, u *user_entity.User) error { u.ID = 100; return nil })
+			mA.EXPECT().ClaimBootstrap(gomock.Any(), int64(100)).Return(false, nil)
 			mS.EXPECT().EnsureSeq(gomock.Any(), int64(100)).Return(nil)
 			mI.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)
 			mock.ExpectBegin()
@@ -134,18 +142,87 @@ func TestFindOrCreateFromGithub(t *testing.T) {
 			assert.NoError(t, mock.ExpectationsWereMet())
 		})
 
+		// 决策 4：第一个建成的账号就是管理员。认领席位与授予都在建号事务里，
+		// 建号失败时一起回滚。
+		convey.Convey("第一个账号 → 认领席位并在同一事务里授予管理员", func() {
+			ctx, txLog, mU, mA, mI, mS := setupUserTxTest(t)
+			mI.EXPECT().FindByProviderUID(gomock.Any(), "github", "12345").Return(nil, nil)
+			mU.EXPECT().FindByEmail(gomock.Any(), "a@b.com").Return(nil, nil)
+			gomock.InOrder(
+				mU.EXPECT().Create(gomock.Any(), gomock.Any()).
+					DoAndReturn(func(_ context.Context, u *user_entity.User) error { u.ID = 100; return nil }),
+				mA.EXPECT().ClaimBootstrap(gomock.Any(), int64(100)).
+					DoAndReturn(func(ctx context.Context, _ int64) (bool, error) {
+						assert.True(t, hubtest.InTransaction(ctx), "认领必须随建号事务提交或回滚")
+						return true, nil
+					}),
+				mA.EXPECT().Grant(gomock.Any(), int64(100)).
+					DoAndReturn(func(ctx context.Context, _ int64) error {
+						assert.True(t, hubtest.InTransaction(ctx), "授予必须随建号事务提交或回滚")
+						return nil
+					}),
+				mS.EXPECT().EnsureSeq(gomock.Any(), int64(100)).Return(nil),
+			)
+			mI.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)
+
+			u, err := User().FindOrCreateFromGithub(ctx, GithubProfile{GithubID: "12345", Email: "a@b.com"})
+
+			assert.NoError(t, err)
+			assert.Equal(t, int64(100), u.ID)
+			assert.Equal(t, []string{hubtest.TxBegin, hubtest.TxCommit}, txLog.Events())
+		})
+
+		// 席位已被第一个账号占用：后续账号认领失败，不再授予管理员。
+		convey.Convey("后续账号 → 认领失败不授予管理员", func() {
+			ctx, txLog, mU, mA, mI, mS := setupUserTxTest(t)
+			mI.EXPECT().FindByProviderUID(gomock.Any(), "github", "12345").Return(nil, nil)
+			mU.EXPECT().FindByEmail(gomock.Any(), "a@b.com").Return(nil, nil)
+			gomock.InOrder(
+				mU.EXPECT().Create(gomock.Any(), gomock.Any()).
+					DoAndReturn(func(_ context.Context, u *user_entity.User) error { u.ID = 101; return nil }),
+				mA.EXPECT().ClaimBootstrap(gomock.Any(), int64(101)).Return(false, nil),
+				mS.EXPECT().EnsureSeq(gomock.Any(), int64(101)).Return(nil),
+			)
+			mI.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)
+
+			u, err := User().FindOrCreateFromGithub(ctx, GithubProfile{GithubID: "12345", Email: "a@b.com"})
+
+			assert.NoError(t, err)
+			assert.Equal(t, int64(101), u.ID)
+			assert.Equal(t, []string{hubtest.TxBegin, hubtest.TxCommit}, txLog.Events())
+		})
+
+		// 边界：授予失败不能留下一个没有管理员记录却已认领席位的账号——整个建号回滚。
+		convey.Convey("授予管理员失败 → 建号整体回滚并报错", func() {
+			ctx, txLog, mU, mA, mI, _ := setupUserTxTest(t)
+			mI.EXPECT().FindByProviderUID(gomock.Any(), "github", "12345").Return(nil, nil)
+			mU.EXPECT().FindByEmail(gomock.Any(), "a@b.com").Return(nil, nil)
+			mU.EXPECT().Create(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, u *user_entity.User) error { u.ID = 100; return nil })
+			mA.EXPECT().ClaimBootstrap(gomock.Any(), int64(100)).Return(true, nil)
+			boom := errors.New("connection refused")
+			mA.EXPECT().Grant(gomock.Any(), int64(100)).Return(boom)
+
+			u, err := User().FindOrCreateFromGithub(ctx, GithubProfile{GithubID: "12345", Email: "a@b.com"})
+
+			assert.ErrorIs(t, err, boom)
+			assert.Nil(t, u)
+			assert.Equal(t, []string{hubtest.TxBegin, hubtest.TxRollback}, txLog.Events())
+		})
+
 		// 要求 18：新账号建好时它的 sync_account_seqs 行已经在了。两个都还没有 seq 行的
 		// 新账号在重叠事务里首次取号，NextVersion 的空 UPDATE 各持一把间隙锁、随后的
 		// INSERT 互等，其中一个 ERROR 1213（真库复现）。行由建号预建，首次取号就走命中
 		// 本行的普通 UPDATE。它必须落在建号的**同一个**事务里：否则建号回滚会留下孤儿
 		// seq 行，预建失败又会留下一个没有 seq 行的账号。
 		convey.Convey("全新用户 → seq 行紧随 user 行在同一个建号事务里预建", func() {
-			ctx, txLog, mU, mI, mS := setupUserTxTest(t)
+			ctx, txLog, mU, mA, mI, mS := setupUserTxTest(t)
 			mI.EXPECT().FindByProviderUID(gomock.Any(), "github", "12345").Return(nil, nil)
 			mU.EXPECT().FindByEmail(gomock.Any(), "a@b.com").Return(nil, nil)
 			gomock.InOrder(
 				mU.EXPECT().Create(gomock.Any(), gomock.Any()).
 					DoAndReturn(func(_ context.Context, u *user_entity.User) error { u.ID = 100; return nil }),
+				mA.EXPECT().ClaimBootstrap(gomock.Any(), int64(100)).Return(false, nil),
 				mS.EXPECT().EnsureSeq(gomock.Any(), int64(100)).
 					DoAndReturn(func(ctx context.Context, _ int64) error {
 						assert.True(t, hubtest.InTransaction(ctx), "seq 行必须随建号事务提交或回滚")
@@ -164,11 +241,12 @@ func TestFindOrCreateFromGithub(t *testing.T) {
 		// 边界：预建失败就不能留下一个没有 seq 行的账号——整个建号回滚、错误原样上抛
 		// （不是那两个可重查的唯一键，不重查），identity 也不再去建。
 		convey.Convey("预建 seq 行失败 → 建号整体回滚并报错", func() {
-			ctx, txLog, mU, mI, mS := setupUserTxTest(t)
+			ctx, txLog, mU, mA, mI, mS := setupUserTxTest(t)
 			mI.EXPECT().FindByProviderUID(gomock.Any(), "github", "12345").Return(nil, nil)
 			mU.EXPECT().FindByEmail(gomock.Any(), "a@b.com").Return(nil, nil)
 			mU.EXPECT().Create(gomock.Any(), gomock.Any()).
 				DoAndReturn(func(_ context.Context, u *user_entity.User) error { u.ID = 100; return nil })
+			mA.EXPECT().ClaimBootstrap(gomock.Any(), int64(100)).Return(false, nil)
 			boom := errors.New("connection refused")
 			mS.EXPECT().EnsureSeq(gomock.Any(), int64(100)).Return(boom)
 
@@ -184,7 +262,7 @@ func TestFindOrCreateFromGithub(t *testing.T) {
 		// 重查一次」：第二轮 FindByEmail 命中对方已提交的账号，直接绑定 identity，
 		// 而不是把 1062 原样上抛给 auth_ctr 变成一次 500。
 		convey.Convey("email 唯一键冲突（并发同邮箱首次登录）→ 重查一次后绑定到已存在账号", func() {
-			ctx, mU, mI, mock := setupUserTest(t)
+			ctx, mU, _, mI, mock := setupUserTest(t)
 			mI.EXPECT().FindByProviderUID(gomock.Any(), "github", "12345").Return(nil, nil).Times(2)
 			mU.EXPECT().FindByEmail(gomock.Any(), "a@b.com").Return(nil, nil)
 			mock.ExpectBegin()
@@ -206,7 +284,7 @@ func TestFindOrCreateFromGithub(t *testing.T) {
 		// uk_user_identities_provider_uid。重查回到路径 1：这次 FindByProviderUID
 		// 命中对方刚建好的 identity，直接按它登录。
 		convey.Convey("identity 唯一键冲突（并发同 GitHub identity 首次登录）→ 重查一次后命中对方的 identity", func() {
-			ctx, mU, mI, mock := setupUserTest(t)
+			ctx, mU, mA, mI, mock := setupUserTest(t)
 			mS := registerSyncStateMock(t)
 			gomock.InOrder(
 				mI.EXPECT().FindByProviderUID(gomock.Any(), "github", "12345").Return(nil, nil),
@@ -217,6 +295,7 @@ func TestFindOrCreateFromGithub(t *testing.T) {
 			mock.ExpectBegin()
 			mU.EXPECT().Create(gomock.Any(), gomock.Any()).
 				DoAndReturn(func(_ context.Context, u *user_entity.User) error { u.ID = 100; return nil })
+			mA.EXPECT().ClaimBootstrap(gomock.Any(), int64(100)).Return(false, nil)
 			mS.EXPECT().EnsureSeq(gomock.Any(), int64(100)).Return(nil)
 			mI.EXPECT().Create(gomock.Any(), gomock.Any()).
 				Return(dupKeyErr("user_identities", "uk_user_identities_provider_uid"))
@@ -233,7 +312,7 @@ func TestFindOrCreateFromGithub(t *testing.T) {
 
 		// 边界：非这两个唯一键上的错误照常上抛，不重查。
 		convey.Convey("建号失败但不是这两个唯一键 → 不重查，原样报错", func() {
-			ctx, mU, mI, mock := setupUserTest(t)
+			ctx, mU, _, mI, mock := setupUserTest(t)
 			mI.EXPECT().FindByProviderUID(gomock.Any(), "github", "12345").Return(nil, nil)
 			mU.EXPECT().FindByEmail(gomock.Any(), "a@b.com").Return(nil, nil)
 			mock.ExpectBegin()
@@ -250,7 +329,7 @@ func TestFindOrCreateFromGithub(t *testing.T) {
 
 		// 边界：重查一次后仍然撞键 → 不再重查，报错。
 		convey.Convey("重查一次后仍然撞键 → 不再重查，报错", func() {
-			ctx, mU, mI, mock := setupUserTest(t)
+			ctx, mU, _, mI, mock := setupUserTest(t)
 			mI.EXPECT().FindByProviderUID(gomock.Any(), "github", "12345").Return(nil, nil).Times(2)
 			mU.EXPECT().FindByEmail(gomock.Any(), "a@b.com").Return(nil, nil).Times(2)
 			mock.ExpectBegin()
@@ -274,7 +353,7 @@ func TestFindOrCreateFromGithub(t *testing.T) {
 // service 直接调 user_identity_repo（依赖方向是 controller → service → repository）。
 func TestGithubLogin(t *testing.T) {
 	t.Run("绑过就回它的登录名", func(t *testing.T) {
-		ctx, _, mI, _ := setupUserTest(t)
+		ctx, _, _, mI, _ := setupUserTest(t)
 		mI.EXPECT().FindByUserAndProvider(gomock.Any(), int64(7), user_identity_entity.ProviderGithub).
 			Return(&user_identity_entity.UserIdentity{UserID: 7, ProviderLogin: "octocat"}, nil)
 
@@ -287,7 +366,7 @@ func TestGithubLogin(t *testing.T) {
 	// 没绑 GitHub 是常态（通行密钥注册的账号），不是错误：/me 照常返回，
 	// github_login 留空。
 	t.Run("没绑过回空串且不报错", func(t *testing.T) {
-		ctx, _, mI, _ := setupUserTest(t)
+		ctx, _, _, mI, _ := setupUserTest(t)
 		mI.EXPECT().FindByUserAndProvider(gomock.Any(), int64(7), user_identity_entity.ProviderGithub).
 			Return(nil, nil)
 
@@ -300,7 +379,7 @@ func TestGithubLogin(t *testing.T) {
 	// 查库真出错时如实上抛，由调用方决定要不要吞。auth_ctr 的 /me 选择吞掉它——
 	// 一个附属字段读不到不该让整个 /me 挂掉——但那是调用方的决定，不是这里的。
 	t.Run("查库出错如实上抛", func(t *testing.T) {
-		ctx, _, mI, _ := setupUserTest(t)
+		ctx, _, _, mI, _ := setupUserTest(t)
 		boom := errors.New("connection refused")
 		mI.EXPECT().FindByUserAndProvider(gomock.Any(), int64(7), user_identity_entity.ProviderGithub).
 			Return(nil, boom)

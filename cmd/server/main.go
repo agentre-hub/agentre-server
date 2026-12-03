@@ -76,6 +76,7 @@ func main() {
 	serverCfg := bootstrap.LoadServerConfig(ctx, cfg)
 
 	user_repo.RegisterUser(user_repo.NewUser())
+	user_repo.RegisterAdmin(user_repo.NewAdmin())
 	user_identity_repo.RegisterUserIdentity(user_identity_repo.NewUserIdentity())
 	device_repo.RegisterDevice(device_repo.NewDevice())
 	device_facts_repo.RegisterDeviceFacts(device_facts_repo.NewDeviceFacts())

@@ -190,6 +190,13 @@ func (a *Auth) Me(c *gin.Context, _ *api.MeRequest) (*api.MeResponse, error) {
 		resp.GithubLogin = login
 	}
 
+	// 管理员身份是控制台入口的判据：查不到就按其它内部错误处理，不能悄悄当成非管理员。
+	isAdmin, err := user_svc.User().IsAdmin(ctx, userID)
+	if err != nil {
+		return nil, i18n.NewInternalError(ctx, code.ServerError)
+	}
+	resp.IsAdmin = isAdmin
+
 	resp.CSRFToken = ginctx.CSRFToken(c)
 	resp.DeviceID = ginctx.DeviceID(c)
 	return resp, nil

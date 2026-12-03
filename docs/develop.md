@@ -104,20 +104,20 @@ Add exemptions only in those files, with a reason.
 
 ## Migrations
 
-Append-only. `migrations/migrations.go` holds `migrationList()`; new entries go at
-the **end**, and existing entries are never edited — someone's database has already
-run them. To correct an earlier migration, add a patch migration. Prefer native SQL
-for DDL.
+A migration that has shipped is never edited. `migrations/migrations.go` holds
+`migrationList()`; new entries go at the **end**. To correct an earlier migration, add a
+patch migration. Prefer native SQL for DDL.
 
 The first release starts from four baseline migrations, one per domain — account
 (`202612010101`), device (`202612010102`), sync (`202612010103`) and session
 (`202612010104`) — merged once from the twelve earlier time-ordered migrations; an empty
-database ends up with exactly the schema that chain produced. The merge was a one-time
-exception before the first release, so the baselines are frozen like any other migration.
-Their DDL is plain `CREATE TABLE` with no `IF NOT EXISTS`, and the very first statement
-creates `users`: a server started against a pre-baseline database therefore fails on that
-first statement and changes nothing. The code does not detect, convert or clear old
-databases.
+database ends up with exactly the schema that chain produced. Until the first release is
+deployed the baselines may still be edited: the first version has one schema, so new
+tables and columns go into them. From the first deployed release on they are frozen like
+any other migration and every change is a patch migration. Their DDL is plain
+`CREATE TABLE` with no `IF NOT EXISTS`, and the very first statement creates `users`: a
+server started against a pre-baseline database therefore fails on that first statement
+and changes nothing. The code does not detect, convert or clear old databases.
 
 A patch migration's DDL states `ALGORITHM` and `LOCK` explicitly so MySQL cannot silently
 fall back to a blocking table copy. For generated columns, prefer `VIRTUAL`: adding it can

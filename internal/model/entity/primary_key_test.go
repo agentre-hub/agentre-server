@@ -42,6 +42,8 @@ func allEntities() []any {
 		&sync_entity.DeviceSyncState{},
 		&sync_entity.SyncAvatar{},
 		&sync_entity.SyncObject{},
+		&user_entity.Admin{},
+		&user_entity.AdminBootstrap{},
 		&user_entity.Settings{},
 		&user_entity.User{},
 		&user_identity_entity.UserIdentity{},
