@@ -108,4 +108,5 @@ var en = map[int]string{
 	AdminLastAdmin:       "at least one administrator must remain",
 	AdminBannedTarget:    "a banned account cannot be made an administrator",
 	AdminConfirmMismatch: "the confirm email does not match this account's email",
+	AdminCurrentSession:  "you cannot end the session you are currently using",
 }

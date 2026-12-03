@@ -295,6 +295,28 @@ func (s *Store) ListByUser(ctx context.Context, userID int64) ([]Info, error) {
 	return list, nil
 }
 
+// FindByHandle 在账号名下的会话清单里按对外句柄找回一条会话；找不到返回
+// (零值, false, nil)。sid 本身不外发，后台的「结束这一条」只能按句柄指明目标，
+// 由这里换回删除需要的 sid。
+//
+// 与 ListByUser 同一条理由：全程不滑动任何 TTL，否则看一眼后台就等于把名下所有
+// 登录一起续命。死成员照常由 ListByUser 回收。
+func (s *Store) FindByHandle(ctx context.Context, userID int64, handle string) (Info, bool, error) {
+	if handle == "" {
+		return Info{}, false, nil
+	}
+	list, err := s.ListByUser(ctx, userID)
+	if err != nil {
+		return Info{}, false, err
+	}
+	for _, info := range list {
+		if Handle(info.SID) == handle {
+			return info, true, nil
+		}
+	}
+	return Info{}, false, nil
+}
+
 // Delete 删除 session，并把它从账号的归集集合里摘掉。
 func (s *Store) Delete(ctx context.Context, sid string) error {
 	if sid == "" {

@@ -116,4 +116,5 @@ var zhCN = map[int]string{
 	AdminLastAdmin:       "至少要保留一位管理员",
 	AdminBannedTarget:    "已封禁的账号不能设为管理员",
 	AdminConfirmMismatch: "确认邮箱与这个账号的邮箱不一致",
+	AdminCurrentSession:  "不能结束自己正在使用的这条登录",
 }

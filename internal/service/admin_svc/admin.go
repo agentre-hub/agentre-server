@@ -34,6 +34,10 @@ type AdminSvc interface {
 	Unban(ctx context.Context, actor Actor, accountID int64) error
 	// SignOutAll 让账号退出所有登录；对自己的账号只结束别的网页登录（返回结束的条数）。
 	SignOutAll(ctx context.Context, actor Actor, currentSID string, accountID int64) (int, error)
+	// RevokeDevice 撤销一台设备：效果与所有者在控制台撤销相同，审计先写。
+	RevokeDevice(ctx context.Context, actor Actor, deviceID int64) error
+	// EndSession 结束一个账号的一条网页登录；管理员自己正在用的那一条被拒绝。
+	EndSession(ctx context.Context, actor Actor, currentSID string, accountID int64, handle string) error
 	// DeleteAccount 永久删除账号及其全部数据；确认邮箱必须与账号邮箱一致。
 	DeleteAccount(ctx context.Context, actor Actor, accountID int64, confirmEmail string) error
 	// GrantAdmin 授予管理员身份；已是管理员时是空操作（不开事务、不写审计）。

@@ -386,3 +386,50 @@ func TestGet_GivenTheTTLChangedAfterCreate_ThenTheSessionKeepsItsExpiryUntilItIs
 	assert.NoError(t, err)
 	assert.Equal(t, 12*time.Hour, mini.TTL("session:"+sid), "滑动时按当时生效的值重新签发")
 }
+
+// FindByHandle 是后台「结束这一条网页登录」的找回路径：按账号名下的句柄找回那一条
+// 会话，sid 本身不外发。与 ListByUser 同一个理由，找回不滑动任何 TTL——看一眼清单
+// 不该把名下所有登录一起续命。
+func TestFindByHandle_GivenTheAccountsSession_ThenReturnsItWithoutSlidingTTL(t *testing.T) {
+	mini := testutils.Redis(t)
+	ctx := context.Background()
+	store := New(redis.Default())
+	const uid = 4201
+
+	sid, _, err := store.Create(ctx, uid, Client{UserAgent: "Firefox/120", IP: "203.0.113.9"})
+	assert.NoError(t, err)
+	// 压短剩余寿命，好看出找回有没有顺手续期。
+	assert.NoError(t, redis.Default().Expire(ctx, "session:"+sid, time.Minute).Err())
+
+	info, ok, err := store.FindByHandle(ctx, uid, Handle(sid))
+	assert.NoError(t, err)
+	assert.True(t, ok)
+	assert.Equal(t, sid, info.SID)
+	assert.Equal(t, "Firefox/120", info.UserAgent)
+	assert.Equal(t, "203.0.113.9", info.IP)
+	assert.LessOrEqual(t, mini.TTL("session:"+sid), time.Minute, "找回会话不该滑动 TTL")
+}
+
+// 句柄只在它所属账号名下有效：别的账号拿同一个句柄找不到；未知句柄与空句柄都是
+// (零值, false, nil)，不是错误——「没有这一条」是调用方要处理的 404，不是读失败。
+func TestFindByHandle_GivenAnotherAccountOrAnUnknownHandle_ThenNotFound(t *testing.T) {
+	testutils.Redis(t)
+	ctx := context.Background()
+	store := New(redis.Default())
+	const uid = 4202
+
+	sid, _, err := store.Create(ctx, uid, Client{})
+	assert.NoError(t, err)
+
+	_, ok, err := store.FindByHandle(ctx, uid+1, Handle(sid))
+	assert.NoError(t, err)
+	assert.False(t, ok, "别的账号的句柄不该找得到")
+
+	_, ok, err = store.FindByHandle(ctx, uid, "ffffffffffffffff")
+	assert.NoError(t, err)
+	assert.False(t, ok)
+
+	_, ok, err = store.FindByHandle(ctx, uid, "")
+	assert.NoError(t, err)
+	assert.False(t, ok)
+}

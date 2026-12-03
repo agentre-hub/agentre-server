@@ -116,6 +116,20 @@ func (mr *MockAdminSvcMockRecorder) DeleteAccount(ctx, actor, accountID, confirm
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteAccount", reflect.TypeOf((*MockAdminSvc)(nil).DeleteAccount), ctx, actor, accountID, confirmEmail)
 }
 
+// EndSession mocks base method.
+func (m *MockAdminSvc) EndSession(ctx context.Context, actor admin_svc.Actor, currentSID string, accountID int64, handle string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "EndSession", ctx, actor, currentSID, accountID, handle)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// EndSession indicates an expected call of EndSession.
+func (mr *MockAdminSvcMockRecorder) EndSession(ctx, actor, currentSID, accountID, handle any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EndSession", reflect.TypeOf((*MockAdminSvc)(nil).EndSession), ctx, actor, currentSID, accountID, handle)
+}
+
 // GrantAdmin mocks base method.
 func (m *MockAdminSvc) GrantAdmin(ctx context.Context, actor admin_svc.Actor, accountID int64) error {
 	m.ctrl.T.Helper()
@@ -142,6 +156,20 @@ func (m *MockAdminSvc) RevokeAdmin(ctx context.Context, actor admin_svc.Actor, a
 func (mr *MockAdminSvcMockRecorder) RevokeAdmin(ctx, actor, accountID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RevokeAdmin", reflect.TypeOf((*MockAdminSvc)(nil).RevokeAdmin), ctx, actor, accountID)
+}
+
+// RevokeDevice mocks base method.
+func (m *MockAdminSvc) RevokeDevice(ctx context.Context, actor admin_svc.Actor, deviceID int64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RevokeDevice", ctx, actor, deviceID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// RevokeDevice indicates an expected call of RevokeDevice.
+func (mr *MockAdminSvcMockRecorder) RevokeDevice(ctx, actor, deviceID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RevokeDevice", reflect.TypeOf((*MockAdminSvc)(nil).RevokeDevice), ctx, actor, deviceID)
 }
 
 // SaveSettings mocks base method.

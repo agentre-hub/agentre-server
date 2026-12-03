@@ -261,4 +261,7 @@ const (
 	// AdminConfirmMismatch 删除账号时请求带的确认邮箱与该账号的邮箱不一致。删除不可
 	// 撤销，所以要管理员亲手抄一遍被删账号的邮箱（规格 2026-12-03「账号」）。
 	AdminConfirmMismatch = 31407
+	// AdminCurrentSession 管理员不能结束自己正在用的那一条网页登录：那等于当场把
+	// 自己登出后台，页面上也从不提供这一项。
+	AdminCurrentSession = 31408
 )
