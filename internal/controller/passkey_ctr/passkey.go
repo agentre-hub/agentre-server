@@ -76,7 +76,7 @@ func (p *Passkey) FinishLogin(c *gin.Context, req *api.FinishLoginRequest) (
 		// 与 GitHub 回调记同样的两样东西：UA 与 IP 只有这一刻取得到，之后
 		// /account 的会话清单全靠它们让用户认出自己的浏览器。
 		UserAgent: c.Request.UserAgent(),
-		IP:        c.ClientIP(),
+		IP:        ginctx.ClientIP(c),
 	})
 	if err != nil {
 		return nil, i18n.NewInternalError(ctx, code.ServerError)

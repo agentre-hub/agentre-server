@@ -4,11 +4,14 @@ package ginctx
 
 import (
 	"net/http"
+	"net/netip"
+	"strings"
 
 	"github.com/cago-frame/cago/pkg/i18n"
 	"github.com/gin-gonic/gin"
 
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 )
 
 const (
@@ -67,6 +70,84 @@ func Scopes(c *gin.Context) []string { return valueOf[[]string](c, KeyScopes) }
 
 // CSRFToken 取会话的 CSRF token；非会话分支为空串，正好是 csrfOK 的失败判据。
 func CSRFToken(c *gin.Context) string { return valueOf[string](c, KeyCSRFToken) }
+
+// ClientIP 交回这次请求的来源地址：按 IP 的限流、审计记录与会话清单共用这一个判定。
+//
+// X-Forwarded-For 只在请求确实来自运行设置里的可信代理时才作数（名单空 = 谁都不信）。
+// 采信时从右往左走并跳过可信的那几跳：最右边是最近一跳填的，左边那些它只是照抄请求方
+// 给的内容，所以第一个不可信的合法地址才是客户端。写坏的格子跳过；整条头都不可用就
+// 退回对端地址。
+//
+// 名单每次请求重算：它至多 50 项，比缓存一致性便宜，而且后台改完的下一次请求就生效。
+func ClientIP(c *gin.Context) string {
+	peer := c.RemoteIP()
+	peerAddr, err := netip.ParseAddr(peer)
+	if err != nil {
+		return peer
+	}
+	peerAddr = peerAddr.Unmap()
+	trusted := trustedPrefixes(runtimesettings.Current().TrustedProxies)
+	if !inPrefixes(trusted, peerAddr) {
+		return peer
+	}
+	for _, entry := range forwardedFor(c) {
+		addr, err := netip.ParseAddr(entry)
+		if err != nil {
+			continue
+		}
+		addr = addr.Unmap()
+		if inPrefixes(trusted, addr) {
+			continue
+		}
+		// 交出规范化后的地址：它同时是 Redis 里的限流键，同一个地址的两种写法
+		// 不该分成两个桶。
+		return addr.String()
+	}
+	return peer
+}
+
+// forwardedFor 把 X-Forwarded-For 的全部行按从右到左摊平。反代可能追加新的一行而不是
+// 扩写原行，两种写法的语义相同，最右边的格子最近。
+func forwardedFor(c *gin.Context) []string {
+	lines := c.Request.Header.Values("X-Forwarded-For")
+	entries := make([]string, 0, len(lines))
+	for i := len(lines) - 1; i >= 0; i-- {
+		items := strings.Split(lines[i], ",")
+		for j := len(items) - 1; j >= 0; j-- {
+			if item := strings.TrimSpace(items[j]); item != "" {
+				entries = append(entries, item)
+			}
+		}
+	}
+	return entries
+}
+
+// trustedPrefixes 把名单摊成前缀表；不像 IP 也不像 CIDR 的项在这里没有意义（设置保存时
+// 已经校验过），直接丢掉。
+func trustedPrefixes(list []string) []netip.Prefix {
+	out := make([]netip.Prefix, 0, len(list))
+	for _, item := range list {
+		item = strings.TrimSpace(item)
+		if prefix, err := netip.ParsePrefix(item); err == nil {
+			out = append(out, prefix.Masked())
+			continue
+		}
+		if addr, err := netip.ParseAddr(item); err == nil {
+			addr = addr.Unmap()
+			out = append(out, netip.PrefixFrom(addr, addr.BitLen()))
+		}
+	}
+	return out
+}
+
+func inPrefixes(prefixes []netip.Prefix, addr netip.Addr) bool {
+	for _, prefix := range prefixes {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
 
 func valueOf[T any](c *gin.Context, key string) T {
 	v, _ := c.Get(key)

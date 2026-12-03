@@ -80,7 +80,7 @@ func perKeyLimitWith(takerOf func(int64) periodTaker, quota quotaFunc,
 }
 
 // byIP 按来源 IP 归集，一律受管辖。
-func byIP(c *gin.Context) (string, bool) { return c.ClientIP(), true }
+func byIP(c *gin.Context) (string, bool) { return ginctx.ClientIP(c), true }
 
 // byAccount 按账号归集。账号 id 由 SessionAuth 放进上下文，因此挂了这道限流的
 // 分组必须排在它后面；取不到就不限流，让后面的 handler 去回 401。

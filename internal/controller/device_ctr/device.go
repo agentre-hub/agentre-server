@@ -66,7 +66,7 @@ func (d *Device) Authorize(ctx context.Context, req *api.DeviceAuthorizeRequest)
 }
 
 func (d *Device) Token(c *gin.Context, req *api.DeviceTokenRequest) (*api.DeviceTokenResponse, error) {
-	ctx := device_svc.WithClientInfo(c.Request.Context(), c.ClientIP(), c.GetHeader("User-Agent"))
+	ctx := device_svc.WithClientInfo(c.Request.Context(), ginctx.ClientIP(c), c.GetHeader("User-Agent"))
 	out, err := device_svc.Default().ExchangeToken(ctx, req.DeviceCode)
 	if err != nil {
 		return nil, oauthErrToHTTP(c, err)
@@ -109,7 +109,7 @@ func (d *Device) Deny(c *gin.Context, req *api.DeviceDenyRequest) (*api.DeviceDe
 }
 
 func (d *Device) Refresh(c *gin.Context, req *api.TokenRefreshRequest) (*api.TokenRefreshResponse, error) {
-	ctx := device_svc.WithClientInfo(c.Request.Context(), c.ClientIP(), c.GetHeader("User-Agent"))
+	ctx := device_svc.WithClientInfo(c.Request.Context(), ginctx.ClientIP(c), c.GetHeader("User-Agent"))
 	out, err := device_svc.Default().Refresh(ctx, req.RefreshToken)
 	if err != nil {
 		return nil, oauthErrToHTTP(c, err)
@@ -322,7 +322,7 @@ func (d *Device) Upgrade(c *gin.Context, req *api.DeviceUpgradeRequest) (*api.De
 // 路由组已经在绑定请求体之前拒掉 cli 设备与个人 token；其余不是桌面的设备（agentred 等）
 // 由服务层按调用设备的库内 kind 拒掉。账号与调用设备只取自令牌身份。
 func (d *Device) MintCLIChild(c *gin.Context, req *api.CLIChildDeviceRequest) (*api.CLIChildDeviceResponse, error) {
-	ctx := device_svc.WithClientInfo(c.Request.Context(), c.ClientIP(), c.GetHeader("User-Agent"))
+	ctx := device_svc.WithClientInfo(c.Request.Context(), ginctx.ClientIP(c), c.GetHeader("User-Agent"))
 	userID, err := ginctx.RequireUserID(c)
 	if err != nil {
 		return nil, err

@@ -46,7 +46,7 @@ func nextWithUserCode(next, userCode string) string {
 
 func (a *Auth) GithubAuthorize(c *gin.Context, req *api.GithubAuthorizeRequest) error {
 	state, err := auth_svc.Default().CreateOAuthState(c.Request.Context(), auth_svc.OAuthStatePayload{
-		Next: redirectpath.Local(req.Next), UserCode: req.UserCode, IP: c.ClientIP(),
+		Next: redirectpath.Local(req.Next), UserCode: req.UserCode, IP: ginctx.ClientIP(c),
 	})
 	if err != nil {
 		return i18n.NewInternalError(c.Request.Context(), code.OAuthExchangeFailed)
@@ -104,7 +104,7 @@ func (a *Auth) GithubCallback(c *gin.Context, req *api.GithubCallbackRequest) er
 	sid, _, err := auth_svc.Default().StartSession(ctx, u.ID, session.Client{
 		// UA 与 IP 只有这一刻取得到，之后会话清单全靠它们让用户认出自己的浏览器。
 		UserAgent: c.Request.UserAgent(),
-		IP:        c.ClientIP(),
+		IP:        ginctx.ClientIP(c),
 	})
 	if err != nil {
 		return i18n.NewInternalError(ctx, code.ServerError)

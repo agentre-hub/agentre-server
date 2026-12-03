@@ -21,8 +21,8 @@ import (
 const maxSettingsBody = 64 << 10
 
 // Settings 交出全部运行设置的当前值、缺省值与这次请求的来源（规格 2026-12-03「设置」）。
-// remote 用 c.RemoteIP() 而不是 c.ClientIP()：这一栏是给管理员填「可信代理」用的，要的是
-// 实际连上来的那一端，不是转发头里那个由请求方自己填的地址。
+// remote 用 c.RemoteIP() 而不是 ginctx.ClientIP：这一栏是给管理员填「可信代理」用的，
+// 要的是实际连上来的那一端，不是转发头里那个由请求方自己填的地址。
 func (a *Admin) Settings(c *gin.Context, _ *api.SettingsRequest) (*api.SettingsResponse, error) {
 	view := a.svc.Settings(c.Request.Context())
 	return &api.SettingsResponse{

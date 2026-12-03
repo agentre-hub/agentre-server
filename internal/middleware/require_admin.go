@@ -61,7 +61,7 @@ func RequireAdmin() gin.HandlerFunc {
 			ID:    u.ID,
 			Name:  u.DisplayName,
 			Email: u.Email,
-			IP:    c.ClientIP(),
+			IP:    ginctx.ClientIP(c),
 		}
 		c.Request = c.Request.WithContext(context.WithValue(ctx, adminActorKey{}, actor))
 		c.Next()

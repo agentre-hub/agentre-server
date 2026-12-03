@@ -107,39 +107,8 @@ func (r *RouterDeps) DrainRelays() int {
 	return r.drainer.Drain()
 }
 
-// trustProxies 决定 c.ClientIP() 相信谁 —— 也就是所有按 IP 归集的限流
-// （middleware.byIP：设备流 authorize、GitHub OAuth 的两端、通行密钥登录）和
-// /account 里展示的登录 IP，按谁算。
-//
-// **必须显式配**：gin 的缺省是信任全部代理（trustedProxies = 0.0.0.0/0 + ::/0，
-// ForwardedByClientIP 为真），于是来源 IP 取的是 X-Forwarded-For 最左边那一格 ——
-// 一个请求方自己填的值。那样每一道按 IP 的配额都只要换个头就能重开一桶，而
-// compose 那条部署路径上 8443 直接映射到宿主、前面没有反代，攻击者就是直连的那一端。
-//
-// 名单空 = 谁都不信，来源 IP 一律取实际连上来的那一端（ServerConfig.TrustedProxies
-// 上写了为什么这个默认值只能由部署方改）。反过来，只要声明了一跳，XFF 才重新作数，
-// 并且只对来自那一跳的请求作数。
-//
-// 名单写错时上交错误、让启动失败：安静退回缺省就等于「配了跟没配一样」，而运维会
-// 以为限流已经按真实客户端 IP 归集了。
-func trustProxies(root *mux.Router, trusted []string) error {
-	// cago 把引擎藏在 gin.IRouter 后面，而「信谁」是引擎上的一格设置，不是一个中间件。
-	engine, ok := root.IRouter.(*gin.Engine)
-	if !ok {
-		return fmt.Errorf("configure trusted proxies: router is %T, not *gin.Engine", root.IRouter)
-	}
-	engine.ForwardedByClientIP = len(trusted) > 0
-	if err := engine.SetTrustedProxies(trusted); err != nil {
-		return fmt.Errorf("configure trusted proxies: %w", err)
-	}
-	return nil
-}
-
 // Router 构造完整路由树。
 func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
-	if err := trustProxies(root, r.Cfg.TrustedProxies); err != nil {
-		return err
-	}
 	// 转发子域的 Host 分发必须是整棵树上**第一个**装上的东西（spec「按 Host 分发」）：
 	// gin 在注册路由时把当下的全局中间件拼进那条路由的处理链，Use 之后注册的每一条
 	// 控制台路由、以及 SPA 兜底（NoRoute，Use 会重建它的处理链）都先经过它；转发
@@ -155,6 +124,13 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	// 这两个路径因此到不了，与 /__agentre/ 同一类已知代价）。
 	portForwardHost := r.portForwardHost()
 	engine := root.IRouter.(*gin.Engine)
+	// 来源 IP 只有 ginctx.ClientIP 一个判定，它每次请求按运行设置里的可信代理名单
+	// 决定要不要采信 X-Forwarded-For。gin 自己那套装配期信任是反面缺省（信任全部
+	// 代理，于是 XFF 说谁就是谁），这里显式关掉：留着它只会让两处各说各话。
+	engine.ForwardedByClientIP = false
+	if err := engine.SetTrustedProxies(nil); err != nil {
+		return fmt.Errorf("configure engine: %w", err)
+	}
 	engine.RedirectTrailingSlash = false
 	engine.Use(portForwardHost.Dispatch)
 	// 错误消息的语言（agrctl 点名 en）：同样装在路由注册之前，每条路由的处理链都带上它。

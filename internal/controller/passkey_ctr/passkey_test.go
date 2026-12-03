@@ -104,27 +104,26 @@ func newServer(t *testing.T, stub *stubPasskeySvc, editLimits func(*runtimesetti
 }
 
 // newServerTrusting 是 newServer 的「声明了可信代理」版本：trustedProxies 原样进
-// server.trusted_proxies，也就是决定 c.ClientIP() 采不采信 X-Forwarded-For 的那一格。
-// 缺省（newServer）是谁都不信。
+// 运行设置的可信代理名单，也就是决定 ginctx.ClientIP 采不采信 X-Forwarded-For 的那
+// 一格。缺省（newServer）是谁都不信。
 func newServerTrusting(
 	t *testing.T, stub *stubPasskeySvc, editLimits func(*runtimesettings.RateLimit), trustedProxies []string,
 ) *httptest.Server {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	testutils.Redis(t)
-	// 限流配额从运行设置读（规格 2026-12-03 决策 9），并把原值装回去。
+	// 限流配额与可信代理都从运行设置读（规格 2026-12-03 决策 9），并把原值装回去。
 	prevSettings := runtimesettings.Current()
 	t.Cleanup(func() { runtimesettings.Set(prevSettings) })
 	v := runtimesettings.Defaults()
 	editLimits(&v.RateLimit)
+	v.TrustedProxies = trustedProxies
 	runtimesettings.Set(v)
 	passkey_svc.SetDefault(stub)
 	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default())))
 
 	testMux := muxtest.NewTestMux()
-	require.NoError(t, (&api.RouterDeps{
-		Cfg: &bootstrap.ServerConfig{TrustedProxies: trustedProxies},
-	}).Router(context.Background(), testMux.Router))
+	require.NoError(t, (&api.RouterDeps{Cfg: &bootstrap.ServerConfig{}}).Router(context.Background(), testMux.Router))
 	server := httptest.NewServer(testMux.IRouter.(*gin.Engine))
 	t.Cleanup(server.Close)
 	return server

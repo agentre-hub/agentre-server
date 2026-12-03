@@ -347,17 +347,20 @@ rather than taking it as a parameter, because browsers reject a `__Host-` `Set-C
 
 ### Who the client IP is
 
-Per-IP rate limits (`middleware.byIP`) and the login IP shown in `/account` both read
-`c.ClientIP()`, so "which IP is this request from" is an authorization-relevant fact.
-gin's default answer is unsafe — it trusts every proxy, which makes the leftmost
-`X-Forwarded-For` entry, a **request-controlled value**, the client IP. `Router` therefore
-configures it explicitly from `server.trusted_proxies`: empty (the default) trusts no
-proxy and uses the peer address, and a non-empty list makes `X-Forwarded-For` count only
-for requests arriving from those addresses. A malformed entry fails startup rather than
-falling back. Only the deployment topology knows the right value — see
-[deploy/README.md](../deploy/README.md), and note that an ingress or reverse proxy in
-front makes the list mandatory, because otherwise every user collapses into the proxy's
-one address.
+Per-IP rate limits (`middleware.byIP`), the audit log and the login IP shown in `/account`
+all read `ginctx.ClientIP`, the one place that answers "which IP is this request from". It
+believes `X-Forwarded-For` only when the request's peer address is in the trusted-proxy list
+of the admin console's network settings (`runtimesettings.Values.TrustedProxies`; empty, the
+default, trusts nobody and uses the peer address, and the list is re-read on every request, so
+a save applies to the next one). When
+the peer is trusted the helper walks `X-Forwarded-For` from right to left, skipping trusted
+hops, and returns the first untrusted valid address — a header sent by an untrusted peer, or
+a chain whose every entry is trusted, falls back to the peer address. gin's own proxy trust
+is switched off when the router is built (`ForwardedByClientIP = false`, no trusted
+proxies), so no other code path can believe that header, and the settings validator refuses
+entries that are neither an IP nor a CIDR. Only the deployment topology knows the right
+list: an ingress or reverse proxy in front makes it mandatory, because otherwise every user
+collapses into the proxy's one address.
 
 ### The port-forward trust boundary
 
