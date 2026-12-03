@@ -113,6 +113,7 @@ var zhCN = map[int]string{
 	AdminSelf:   "不能对自己的账号执行这个操作",
 	AdminTarget: "不能直接操作管理员账号，请先取消管理员",
 
-	AdminLastAdmin:    "至少要保留一位管理员",
-	AdminBannedTarget: "已封禁的账号不能设为管理员",
+	AdminLastAdmin:       "至少要保留一位管理员",
+	AdminBannedTarget:    "已封禁的账号不能设为管理员",
+	AdminConfirmMismatch: "确认邮箱与这个账号的邮箱不一致",
 }

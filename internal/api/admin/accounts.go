@@ -6,6 +6,12 @@ import "github.com/cago-frame/cago/server/mux"
 // AccountsPath 是后台账号清单的路径。
 const AccountsPath = "/v1/admin/accounts"
 
+// AccountPath 是单个账号的路径：GET 是详情，DELETE 是永久删除。
+//
+// 删除是一条自己写信封的裸 gin 处理器（见 router_admin.go）：mux 的绑定对 DELETE
+// 只读查询串、不读正文，而删除的确认邮箱按契约在 JSON 正文里。
+const AccountPath = "/v1/admin/accounts/:id"
+
 // 账号操作的路径。它们写在 Meta 里，控制器测试也要按同一份常量发请求。
 const (
 	BanAccountPath        = "/v1/admin/accounts/:id/ban"
@@ -58,6 +64,19 @@ type AccountsResponse struct {
 type AccountDetailRequest struct {
 	mux.Meta `path:"/v1/admin/accounts/:id" method:"GET"`
 	ID       int64 `uri:"id" binding:"required,min=1"`
+}
+
+// DeleteAccountRequest 永久删除一个账号（规格 2026-12-03「账号」删除账号）。
+//
+// ConfirmEmail 必须等于这个账号的邮箱（不区分大小写、两侧空白裁掉）：删除不可撤销，
+// 所以要管理员亲手抄一遍。它是正文而不是查询参数，比较与拒绝都在服务层。
+type DeleteAccountRequest struct {
+	ConfirmEmail string `json:"confirm_email"`
+}
+
+// DeleteAccountResponse 是删除成功后的答复。
+type DeleteAccountResponse struct {
+	Deleted bool `json:"deleted"`
 }
 
 // AccountProfile 是详情头部的账号字段：与清单同一组身份事实，没有计数与存储

@@ -1,10 +1,18 @@
 package admin_ctr
 
 import (
+	"encoding/json"
+	"net/http"
+	"strconv"
+
+	"github.com/cago-frame/cago/pkg/i18n"
+	"github.com/cago-frame/cago/pkg/logger"
+	"github.com/cago-frame/cago/pkg/utils/httputils"
 	"github.com/gin-gonic/gin"
 
 	api "github.com/agentre-hub/agentre-server/internal/api/admin"
 	"github.com/agentre-hub/agentre-server/internal/middleware"
+	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/service/admin_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 )
@@ -100,6 +108,42 @@ func (a *Admin) SignOutAll(c *gin.Context, req *api.SignOutAllAccountRequest) (
 		return nil, err
 	}
 	return &api.SignOutAllAccountResponse{EndedSessions: ended}, nil
+}
+
+// maxDeleteAccountBody 是一次删除请求的正文上限：正文里只有一个确认邮箱。
+const maxDeleteAccountBody = 4 << 10
+
+// DeleteAccount 永久删除一个账号及其全部数据（规格 2026-12-03「账号」删除账号）。
+//
+// 它是一条自己写信封的裸 gin 处理器：mux 的绑定对 DELETE 只读查询串、不读正文
+// （cago server/mux/binding.go），而确认邮箱按契约在 JSON 正文里。成功与拒绝的信封
+// 与其它后台端点一致：错误码原样透出，比较与拒绝都在服务层。
+func (a *Admin) DeleteAccount(c *gin.Context) {
+	ctx := c.Request.Context()
+	actor, ok := middleware.AdminActor(ctx)
+	if !ok {
+		// 路由组保证走到这里的请求都有操作者；没有就是装配错了，不能猜一个去写审计。
+		logger.Ctx(ctx).Error("admin_ctr.DeleteAccount: 请求上下文里没有管理员操作者")
+		_ = httputils.HandleError(c, i18n.NewInternalError(ctx, code.ServerError))
+		return
+	}
+	accountID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || accountID < 1 {
+		_ = httputils.HandleError(c, i18n.NewError(ctx, code.InvalidParameter))
+		return
+	}
+	var req api.DeleteAccountRequest
+	dec := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, maxDeleteAccountBody))
+	if err := dec.Decode(&req); err != nil {
+		// 正文整体解不开（含空正文）：当场拒绝，不拿一次注定失败的删除去打服务层。
+		_ = httputils.HandleError(c, i18n.NewError(ctx, code.InvalidParameter))
+		return
+	}
+	if err := a.svc.DeleteAccount(ctx, adminActor(actor), accountID, req.ConfirmEmail); err != nil {
+		_ = httputils.HandleError(c, err)
+		return
+	}
+	httputils.HandleResp(c, &api.DeleteAccountResponse{Deleted: true})
 }
 
 // AccountDetail 交出一个账号的详情（规格 2026-12-03「账号」详情）。

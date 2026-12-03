@@ -258,4 +258,7 @@ const (
 	// AdminBannedTarget 已封禁的账号不能设为管理员：封禁与管理员身份互相矛盾，
 	// 先解封再授予。
 	AdminBannedTarget = 31406
+	// AdminConfirmMismatch 删除账号时请求带的确认邮箱与该账号的邮箱不一致。删除不可
+	// 撤销，所以要管理员亲手抄一遍被删账号的邮箱（规格 2026-12-03「账号」）。
+	AdminConfirmMismatch = 31407
 )

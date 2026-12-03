@@ -102,6 +102,20 @@ func (mr *MockAdminSvcMockRecorder) Ban(ctx, actor, accountID, reason any) *gomo
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Ban", reflect.TypeOf((*MockAdminSvc)(nil).Ban), ctx, actor, accountID, reason)
 }
 
+// DeleteAccount mocks base method.
+func (m *MockAdminSvc) DeleteAccount(ctx context.Context, actor admin_svc.Actor, accountID int64, confirmEmail string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteAccount", ctx, actor, accountID, confirmEmail)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// DeleteAccount indicates an expected call of DeleteAccount.
+func (mr *MockAdminSvcMockRecorder) DeleteAccount(ctx, actor, accountID, confirmEmail any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteAccount", reflect.TypeOf((*MockAdminSvc)(nil).DeleteAccount), ctx, actor, accountID, confirmEmail)
+}
+
 // GrantAdmin mocks base method.
 func (m *MockAdminSvc) GrantAdmin(ctx context.Context, actor admin_svc.Actor, accountID int64) error {
 	m.ctrl.T.Helper()

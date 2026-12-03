@@ -21,6 +21,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/bootstrap"
 	"github.com/agentre-hub/agentre-server/internal/buildinfo"
 	"github.com/agentre-hub/agentre-server/internal/repository/activity_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/admin_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/audit_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo"
@@ -104,6 +105,7 @@ func main() {
 	user_repo.RegisterSettings(user_repo.NewSettings())
 	audit_repo.RegisterAudit(audit_repo.NewAudit())
 	setting_repo.RegisterSetting(setting_repo.NewSetting())
+	admin_repo.RegisterAccount(admin_repo.NewAccount())
 	engine_svc.SetDefault(engine_svc.New())
 	setting_svc.SetDefault(setting_svc.New(serverCfg.PublicURL, audit_svc.Audit()))
 

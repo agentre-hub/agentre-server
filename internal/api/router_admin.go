@@ -36,4 +36,7 @@ func (r *RouterDeps) bindAdmin(g *mux.Router, consoleOrigins []string) {
 	// 保存设置的 400 要在 data.errors 里逐字段给原因，mux 的错误信封没有 data，所以它是
 	// 一条自己写信封的裸处理器（与 /v1/ctl/resources 同类）。鉴权、CSRF 与审计都不变。
 	group.PUT(apiadmin.SettingsPath, admin.SaveSettings)
+	// 删除账号的确认邮箱在 JSON 正文里，而 mux 的绑定对 DELETE 只读查询串：同样是一条
+	// 自己写信封的裸处理器。鉴权、CSRF 与审计都不变。
+	group.DELETE(apiadmin.AccountPath, admin.DeleteAccount)
 }

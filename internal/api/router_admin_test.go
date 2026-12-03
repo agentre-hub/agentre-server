@@ -49,6 +49,7 @@ type adminRoute struct {
 var adminRoutes = []adminRoute{
 	{http.MethodGet, "/v1/admin/accounts", ""},
 	{http.MethodGet, "/v1/admin/accounts/:id", ""},
+	{http.MethodDelete, "/v1/admin/accounts/:id", audit_entity.ActionDeleteAccount},
 	{http.MethodPost, "/v1/admin/accounts/:id/ban", audit_entity.ActionBan},
 	{http.MethodPost, "/v1/admin/accounts/:id/unban", audit_entity.ActionUnban},
 	{http.MethodPost, "/v1/admin/accounts/:id/sign-out-all", audit_entity.ActionSignOutAll},
