@@ -70,6 +70,21 @@ func (mr *MockAdminRepoMockRecorder) Count(ctx any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Count", reflect.TypeOf((*MockAdminRepo)(nil).Count), ctx)
 }
 
+// CountForUpdate mocks base method.
+func (m *MockAdminRepo) CountForUpdate(ctx context.Context) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CountForUpdate", ctx)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CountForUpdate indicates an expected call of CountForUpdate.
+func (mr *MockAdminRepoMockRecorder) CountForUpdate(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountForUpdate", reflect.TypeOf((*MockAdminRepo)(nil).CountForUpdate), ctx)
+}
+
 // Grant mocks base method.
 func (m *MockAdminRepo) Grant(ctx context.Context, userID int64) error {
 	m.ctrl.T.Helper()

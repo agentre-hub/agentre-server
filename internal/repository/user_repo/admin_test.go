@@ -136,3 +136,19 @@ func TestAdminClaimBootstrap(t *testing.T) {
 		assert.False(t, claimed)
 	})
 }
+
+// 撤销管理员要在同一个事务里做一次加锁计数：两个并发撤销都读到「还有 2 位」时，
+// 各自删掉一位，最后一位管理员就被无声地删没了。FOR UPDATE 让后到的那一笔等前一笔
+// 提交后再读，读到的就是 1。
+func TestAdminCountForUpdate(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+	repo := NewAdmin()
+
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT COUNT(*) FROM user_admins FOR UPDATE")).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(int64(2)))
+
+	n, err := repo.CountForUpdate(ctx)
+	assert.NoError(t, err)
+	assert.Equal(t, int64(2), n)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}

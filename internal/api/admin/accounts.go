@@ -11,6 +11,8 @@ const (
 	BanAccountPath        = "/v1/admin/accounts/:id/ban"
 	UnbanAccountPath      = "/v1/admin/accounts/:id/unban"
 	SignOutAllAccountPath = "/v1/admin/accounts/:id/sign-out-all"
+	GrantAdminPath        = "/v1/admin/accounts/:id/grant-admin"
+	RevokeAdminPath       = "/v1/admin/accounts/:id/revoke-admin"
 )
 
 // AccountsRequest 读一页账号。q 按名字或邮箱搜索；status / role 是固定取值，空串
@@ -154,4 +156,21 @@ type SignOutAllAccountRequest struct {
 // SignOutAllAccountResponse 是实际结束的网页登录条数（对自己的账号只算别的登录）。
 type SignOutAllAccountResponse struct {
 	EndedSessions int `json:"ended_sessions"`
+}
+
+// GrantAdminAccountRequest 授予管理员身份（规格 2026-12-03「账号」、决策 5）。
+type GrantAdminAccountRequest struct {
+	mux.Meta `path:"/v1/admin/accounts/:id/grant-admin" method:"POST"`
+	ID       int64 `uri:"id" binding:"required,min=1"`
+}
+
+// RevokeAdminAccountRequest 撤销管理员身份；最后一位管理员会被拒。
+type RevokeAdminAccountRequest struct {
+	mux.Meta `path:"/v1/admin/accounts/:id/revoke-admin" method:"POST"`
+	ID       int64 `uri:"id" binding:"required,min=1"`
+}
+
+// AccountRoleResponse 是授予/撤销管理员之后该账号的角色。
+type AccountRoleResponse struct {
+	IsAdmin bool `json:"is_admin"`
 }

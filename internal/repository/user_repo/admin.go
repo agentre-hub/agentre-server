@@ -15,6 +15,10 @@ import (
 type AdminRepo interface {
 	IsAdmin(ctx context.Context, userID int64) (bool, error)
 	Count(ctx context.Context) (int64, error)
+	// CountForUpdate 在调用方的事务里对 user_admins 加锁计数。撤销管理员时用它：
+	// 两个并发撤销都在没有锁的读上看到「还有 2 位」，各自删掉一位，最后一位管理员
+	// 就被无声地删没了。FOR UPDATE 让后到的那一笔等前一笔提交后再读。
+	CountForUpdate(ctx context.Context) (int64, error)
 	// Grant 幂等：已经是管理员时再授予一次不算错误。
 	Grant(ctx context.Context, userID int64) error
 	Revoke(ctx context.Context, userID int64) error
@@ -45,6 +49,12 @@ func (a *adminRepo) IsAdmin(ctx context.Context, userID int64) (bool, error) {
 func (a *adminRepo) Count(ctx context.Context) (int64, error) {
 	var n int64
 	err := db.Ctx(ctx).Model(&user_entity.Admin{}).Count(&n).Error
+	return n, err
+}
+
+func (a *adminRepo) CountForUpdate(ctx context.Context) (int64, error) {
+	var n int64
+	err := db.Ctx(ctx).Raw("SELECT COUNT(*) FROM user_admins FOR UPDATE").Scan(&n).Error
 	return n, err
 }
 

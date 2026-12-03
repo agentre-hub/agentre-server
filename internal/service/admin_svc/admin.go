@@ -34,6 +34,10 @@ type AdminSvc interface {
 	Unban(ctx context.Context, actor Actor, accountID int64) error
 	// SignOutAll 让账号退出所有登录；对自己的账号只结束别的网页登录（返回结束的条数）。
 	SignOutAll(ctx context.Context, actor Actor, currentSID string, accountID int64) (int, error)
+	// GrantAdmin 授予管理员身份；已是管理员时是空操作（不开事务、不写审计）。
+	GrantAdmin(ctx context.Context, actor Actor, accountID int64) error
+	// RevokeAdmin 撤销管理员身份；至少保留一位，最后一位被拒绝。
+	RevokeAdmin(ctx context.Context, actor Actor, accountID int64) error
 }
 
 type adminSvc struct {

@@ -28,6 +28,8 @@ func (r *RouterDeps) bindAdmin(g *mux.Router, consoleOrigins []string) {
 		admin.BanAccount,
 		admin.UnbanAccount,
 		admin.SignOutAll,
+		admin.GrantAdmin,
+		admin.RevokeAdmin,
 		admin.Audit,
 		admin.Settings,
 	)

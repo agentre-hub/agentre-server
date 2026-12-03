@@ -102,6 +102,34 @@ func (mr *MockAdminSvcMockRecorder) Ban(ctx, actor, accountID, reason any) *gomo
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Ban", reflect.TypeOf((*MockAdminSvc)(nil).Ban), ctx, actor, accountID, reason)
 }
 
+// GrantAdmin mocks base method.
+func (m *MockAdminSvc) GrantAdmin(ctx context.Context, actor admin_svc.Actor, accountID int64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GrantAdmin", ctx, actor, accountID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// GrantAdmin indicates an expected call of GrantAdmin.
+func (mr *MockAdminSvcMockRecorder) GrantAdmin(ctx, actor, accountID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GrantAdmin", reflect.TypeOf((*MockAdminSvc)(nil).GrantAdmin), ctx, actor, accountID)
+}
+
+// RevokeAdmin mocks base method.
+func (m *MockAdminSvc) RevokeAdmin(ctx context.Context, actor admin_svc.Actor, accountID int64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RevokeAdmin", ctx, actor, accountID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// RevokeAdmin indicates an expected call of RevokeAdmin.
+func (mr *MockAdminSvcMockRecorder) RevokeAdmin(ctx, actor, accountID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RevokeAdmin", reflect.TypeOf((*MockAdminSvc)(nil).RevokeAdmin), ctx, actor, accountID)
+}
+
 // SaveSettings mocks base method.
 func (m *MockAdminSvc) SaveSettings(ctx context.Context, actor setting_svc.Actor, section string, values json.RawMessage) (admin_svc.SettingsSave, error) {
 	m.ctrl.T.Helper()

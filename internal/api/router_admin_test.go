@@ -52,6 +52,8 @@ var adminRoutes = []adminRoute{
 	{http.MethodPost, "/v1/admin/accounts/:id/ban", audit_entity.ActionBan},
 	{http.MethodPost, "/v1/admin/accounts/:id/unban", audit_entity.ActionUnban},
 	{http.MethodPost, "/v1/admin/accounts/:id/sign-out-all", audit_entity.ActionSignOutAll},
+	{http.MethodPost, "/v1/admin/accounts/:id/grant-admin", audit_entity.ActionGrantAdmin},
+	{http.MethodPost, "/v1/admin/accounts/:id/revoke-admin", audit_entity.ActionRevokeAdmin},
 	{http.MethodGet, "/v1/admin/audit", ""},
 	{http.MethodGet, "/v1/admin/settings", ""},
 	// 保存设置的审计由 setting_svc 在同一个事务里写：一次保存只改一个分节。

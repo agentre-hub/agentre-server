@@ -67,6 +67,24 @@ func (a *Admin) UnbanAccount(c *gin.Context, req *api.UnbanAccountRequest) (*api
 	return &api.AccountStatusResponse{Status: "active"}, nil
 }
 
+// GrantAdmin 授予管理员身份（规格 2026-12-03「账号」、决策 5）。
+func (a *Admin) GrantAdmin(c *gin.Context, req *api.GrantAdminAccountRequest) (*api.AccountRoleResponse, error) {
+	actor, _ := middleware.AdminActor(c.Request.Context())
+	if err := a.svc.GrantAdmin(c.Request.Context(), adminActor(actor), req.ID); err != nil {
+		return nil, err
+	}
+	return &api.AccountRoleResponse{IsAdmin: true}, nil
+}
+
+// RevokeAdmin 撤销管理员身份：至少保留一位，最后一位会被服务层拒绝（决策 5）。
+func (a *Admin) RevokeAdmin(c *gin.Context, req *api.RevokeAdminAccountRequest) (*api.AccountRoleResponse, error) {
+	actor, _ := middleware.AdminActor(c.Request.Context())
+	if err := a.svc.RevokeAdmin(c.Request.Context(), adminActor(actor), req.ID); err != nil {
+		return nil, err
+	}
+	return &api.AccountRoleResponse{IsAdmin: false}, nil
+}
+
 func adminActor(actor middleware.Actor) admin_svc.Actor {
 	return admin_svc.Actor{ID: actor.ID, Name: actor.Name, Email: actor.Email, IP: actor.IP}
 }

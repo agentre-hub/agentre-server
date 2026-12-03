@@ -252,4 +252,10 @@ const (
 	// AdminTarget 不能直接封禁/解封另一个管理员：先取消他的管理员身份，避免误伤与
 	// 管理员之间互相锁死（规格决策 5）。
 	AdminTarget = 31404
+	// AdminLastAdmin 要撤销的是最后一位管理员：至少保留一位，否则没人能再进后台
+	// （规格决策 5）。拒绝时整笔事务回滚，管理员身份不变。
+	AdminLastAdmin = 31405
+	// AdminBannedTarget 已封禁的账号不能设为管理员：封禁与管理员身份互相矛盾，
+	// 先解封再授予。
+	AdminBannedTarget = 31406
 )
