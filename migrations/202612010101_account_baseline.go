@@ -40,6 +40,7 @@ var accountBaseline = baseline{
 		"personal_tokens",
 		"user_settings",
 		"agent_activity_daily",
+		"admin_audit_logs",
 	},
 	sql: []string{
 		// ── users ──
@@ -276,6 +277,36 @@ var accountBaseline = baseline{
 		                     provider_key, model_key, project_sync_id), 256))) STORED NOT NULL,
 		  UNIQUE KEY uk_agent_activity_daily_identity (user_id, day, dims_hash),
 		  KEY idx_agent_activity_daily_machine (user_id, peer_fingerprint, day)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
+		// ── admin_audit_logs（管理操作审计）──
+		//
+		// 每一次管理员写操作一条，与被审计的改动同一个事务写入：写不进去整个操作失败
+		// （规格 2026-12-03 决策 17）。
+		//
+		// 刻意没有外键：操作者与对象的**当时**名字、邮箱、名称都抄在这张表里，账号被删之后
+		// 记录仍然读得懂；有外键的话删账号就会卡住，或者级联把审计删掉。
+		//
+		// detail 是 json 且可空：设置改动存该分节每项的改前/改后，封禁存原因，其它操作没有
+		// 详情就是 NULL。
+		//
+		// 三个索引正好对应清单的三种走法：只按时间倒序翻页、按操作者筛选、按操作类型筛选；
+		// 搜索对象名称/ID 是 LIKE，用不上索引，留在最后过滤。
+		`
+		CREATE TABLE admin_audit_logs (
+		  id          bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
+		  actor_id    bigint NOT NULL,
+		  actor_name  varchar(255) NOT NULL DEFAULT '',
+		  actor_email varchar(255) NOT NULL DEFAULT '',
+		  ip          varchar(64) NOT NULL DEFAULT '',
+		  action      varchar(32) NOT NULL,
+		  object_type varchar(32) NOT NULL DEFAULT '',
+		  object_id   varchar(64) NOT NULL DEFAULT '',
+		  object_name varchar(255) NOT NULL DEFAULT '',
+		  detail      json NULL,
+		  createtime  bigint NOT NULL DEFAULT 0,
+		  KEY idx_admin_audit_logs_createtime (createtime),
+		  KEY idx_admin_audit_logs_actor (actor_id, createtime),
+		  KEY idx_admin_audit_logs_action (action, createtime)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
 	},
 }

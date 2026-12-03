@@ -22,6 +22,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/buildinfo"
 	"github.com/agentre-hub/agentre-server/internal/repository/activity_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/audit_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_flow_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
@@ -96,6 +97,7 @@ func main() {
 	webauthn_credential_repo.RegisterWebAuthnCredential(webauthn_credential_repo.NewWebAuthnCredential())
 	activity_repo.RegisterDaily(activity_repo.NewDaily())
 	user_repo.RegisterSettings(user_repo.NewSettings())
+	audit_repo.RegisterAudit(audit_repo.NewAudit())
 	engine_svc.SetDefault(engine_svc.New())
 
 	deps := &api.RouterDeps{Cfg: serverCfg}

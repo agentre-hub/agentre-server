@@ -10,6 +10,7 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/activity_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/agent_session_entity"
+	"github.com/agentre-hub/agentre-server/internal/model/entity/audit_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_facts_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_flow_entity"
@@ -32,6 +33,7 @@ func allEntities() []any {
 		&agent_session_entity.DurableFrame{},
 		&agent_session_entity.SessionSave{},
 		&agent_session_entity.SessionSummary{},
+		&audit_entity.Entry{},
 		&device_entity.Device{},
 		&device_facts_entity.DeviceFacts{},
 		&device_flow_entity.DeviceFlowCode{},
