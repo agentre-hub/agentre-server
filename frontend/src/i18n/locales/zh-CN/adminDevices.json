@@ -1,3 +1,44 @@
 {
-  "title": "设备"
+  "title": "设备",
+  "search": "搜索设备或账号邮箱",
+  "loadFailed": "无法加载设备列表",
+  "filterTooWide": "符合条件的设备太多，请再加上设备类型或版本筛选。",
+  "outdated": "旧版本",
+  "now": "现在",
+  "kind": {
+    "desktop": "桌面端",
+    "agentred": "agentred"
+  },
+  "status": {
+    "online": "在线",
+    "offline": "离线"
+  },
+  "filters": {
+    "kind": "类型",
+    "kindAll": "全部类型",
+    "status": "状态",
+    "statusAll": "全部状态",
+    "version": "版本",
+    "versionAll": "全部版本"
+  },
+  "columns": {
+    "device": "设备",
+    "kind": "类型",
+    "version": "版本",
+    "owner": "所属账号",
+    "status": "状态",
+    "lastSeen": "最后在线",
+    "created": "注册时间"
+  },
+  "empty": {
+    "title": "没有符合条件的设备",
+    "clear": "清除筛选"
+  },
+  "rowActions": "{{name}} 的操作",
+  "revoke": "撤销设备",
+  "revokeTitle": "撤销 {{name}}？",
+  "revokeBody": "这台设备立即断开，{{owner}} 需要重新授权才能再连上。",
+  "revokeConfirm": "撤销设备",
+  "revoked": "已撤销 {{name}}",
+  "revokeFailed": "操作没有完成，请重试。"
 }
