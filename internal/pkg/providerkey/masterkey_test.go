@@ -3,6 +3,7 @@ package providerkey
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -108,4 +109,63 @@ func rawMasterSeal(t *testing.T, encoded string, r Ref, plaintext string) string
 	require.NoError(t, err)
 	sealed := aead.Seal(nonce, nonce, []byte(plaintext), r.additionalData())
 	return sealedPrefix + id + ":" + base64.StdEncoding.EncodeToString(sealed)
+}
+
+// 规格 2026-12-03「加密密钥 › 校验」：校验值由主密钥经 HKDF 派生出的「key-check」
+// 子密钥算出，单向、不可反推；库里只存它，不存密钥。
+func TestCheckValue_GivenAKey_ThenItIsAStableOneWayDigest(t *testing.T) {
+	raw, err := base64.StdEncoding.DecodeString(testKey('a'))
+	require.NoError(t, err)
+	subkey, err := hkdf.Key(sha256.New, raw, nil, "agentre-server/key-check", keySize)
+	require.NoError(t, err)
+	mac := hmac.New(sha256.New, subkey)
+	mac.Write([]byte("agentre-server/key-check"))
+
+	keys, err := ParseKeys(testKey('a'))
+	require.NoError(t, err)
+	got := keys.CheckValue()
+
+	assert.Equal(t, hex.EncodeToString(mac.Sum(nil)), got, "hex(HMAC-SHA256(子密钥, \"agentre-server/key-check\"))")
+	assert.Regexp(t, "^[0-9a-f]{64}$", got)
+	assert.Equal(t, got, keys.CheckValue(), "同一把密钥永远算出同一个值")
+	assert.NotEqual(t, got, checkValueOf(t, testKey('b')), "换密钥就换校验值")
+	assert.NotContains(t, got, base64.StdEncoding.EncodeToString(raw), "校验值里不含密钥原文")
+}
+
+// 当前密钥与旧密钥各自算出的校验值用来认出库里的值属于哪一把：两个都不是 = 不符，
+// 启动必须失败而不是改写或生成新密钥。
+func TestMatchCheck_GivenCurrentOldAndUnknownValues_ThenReportsWhichKeyItIs(t *testing.T) {
+	keys, err := ParseKeys(testKey('b'), testKey('a'))
+	require.NoError(t, err)
+	currentCheck := checkValueOf(t, testKey('b'))
+	oldCheck := checkValueOf(t, testKey('a'))
+
+	current, old := keys.MatchCheck(currentCheck)
+	assert.True(t, current, "当前密钥")
+	assert.False(t, old)
+
+	current, old = keys.MatchCheck(oldCheck)
+	assert.False(t, current)
+	assert.True(t, old, "旧密钥")
+
+	current, old = keys.MatchCheck(checkValueOf(t, testKey('c')))
+	assert.False(t, current, "没配置过的密钥")
+	assert.False(t, old)
+
+	current, old = keys.MatchCheck("")
+	assert.False(t, current, "空校验值不是任何一把密钥")
+	assert.False(t, old)
+
+	var none *Keys
+	assert.Empty(t, none.CheckValue())
+	current, old = none.MatchCheck(currentCheck)
+	assert.False(t, current)
+	assert.False(t, old)
+}
+
+func checkValueOf(t *testing.T, encoded string) string {
+	t.Helper()
+	keys, err := ParseKeys(encoded)
+	require.NoError(t, err)
+	return keys.CheckValue()
 }

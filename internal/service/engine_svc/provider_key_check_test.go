@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -16,8 +18,11 @@ import (
 	"go.uber.org/zap/zapcore"
 	"go.uber.org/zap/zaptest/observer"
 
+	"github.com/agentre-hub/agentre-server/internal/model/entity/keycheck_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
+	"github.com/agentre-hub/agentre-server/internal/repository/keycheck_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/keycheck_repo/mock_keycheck_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo/mock_sync_repo"
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
@@ -539,4 +544,179 @@ func TestEnsureProviderKeys_GivenTheScanFails_ThenFails(t *testing.T) {
 	objects.EXPECT().ListAllByKindAfter(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, boom)
 
 	assert.ErrorIs(t, EnsureProviderKeys(context.Background()), boom)
+}
+
+const mismatchMessage = "the encryption key does not match the one this database was created with; " +
+	"restore it or put the old one in server.encryption_old_keys"
+
+func masterCheckValue(t *testing.T, encoded string) string {
+	t.Helper()
+	keys, err := providerkey.ParseKeys(encoded)
+	require.NoError(t, err)
+	return keys.CheckValue()
+}
+
+// setupMasterKey 清空进程内的默认 Cipher 与来源，并把校验值仓储换成 mock。
+func setupMasterKey(t *testing.T) (*mock_keycheck_repo.MockKeyCheckRepo, context.Context) {
+	t.Helper()
+	repo := mock_keycheck_repo.NewMockKeyCheckRepo(gomock.NewController(t))
+	keycheck_repo.RegisterKeyCheck(repo)
+	providerkey.SetDefault(nil)
+	providerkey.SetDefaultSource(providerkey.Source{})
+	t.Cleanup(func() {
+		keycheck_repo.RegisterKeyCheck(nil)
+		providerkey.SetDefault(mustKeys(testEncryptionKey))
+		providerkey.SetDefaultSource(providerkey.Source{})
+	})
+	return repo, context.Background()
+}
+
+func readKeyFile(t *testing.T, dataDir string) *providerkey.Keys {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dataDir, "secret.key"))
+	require.NoError(t, err, "没配密钥且没有校验值时自动生成 data/secret.key")
+	keys, err := providerkey.ParseKeys(strings.TrimSpace(string(raw)))
+	require.NoError(t, err)
+	return keys
+}
+
+func assertCipherSealsWith(t *testing.T, key string) {
+	t.Helper()
+	installed := providerkey.Default()
+	require.NotNil(t, installed, "校验通过之后才装上供应商 key 的 Cipher")
+	want, err := providerkey.ParseKey(key)
+	require.NoError(t, err)
+	ref := providerkey.Ref{UserID: 7, SyncID: "prov-1"}
+	sealed, err := installed.Seal(ref, "sk-secret")
+	require.NoError(t, err)
+	opened, err := want.Open(ref, sealed)
+	require.NoError(t, err)
+	assert.Equal(t, "sk-secret", opened)
+}
+
+// 首次启动、哪里都没配密钥、库里也没有校验值：生成 data/secret.key，写入校验值，
+// 装上供应商 key 的 Cipher，来源是自动生成的密钥文件。
+func TestInstallMasterKey_GivenNothingConfiguredAndNoCheck_ThenGeneratesFileInsertsCheckAndInstallsCipher(t *testing.T) {
+	repo, ctx := setupMasterKey(t)
+	dataDir := t.TempDir()
+	repo.EXPECT().Get(ctx, keycheck_entity.PurposeMaster).Return(nil, nil)
+	var inserted *keycheck_entity.KeyCheck
+	repo.EXPECT().Insert(ctx, gomock.Any()).DoAndReturn(func(_ context.Context, row *keycheck_entity.KeyCheck) error {
+		inserted = row
+		return nil
+	})
+
+	require.NoError(t, InstallMasterKey(ctx, "", "", dataDir))
+
+	require.NotNil(t, inserted, "首次使用要把校验值写进库")
+	assert.Equal(t, keycheck_entity.PurposeMaster, inserted.Purpose)
+	keys := readKeyFile(t, dataDir)
+	assert.Equal(t, keys.CheckValue(), inserted.CheckValue)
+
+	source := providerkey.DefaultSource()
+	assert.Equal(t, providerkey.SourceFile, source.Kind)
+	assert.Equal(t, filepath.Join(dataDir, "secret.key"), source.Path)
+	assertCipherSealsWith(t, string(mustReadTrimmed(t, filepath.Join(dataDir, "secret.key"))))
+}
+
+// 配了密钥、库里还没有校验值：不生成文件，写入配置密钥算出的校验值，来源是部署配置。
+func TestInstallMasterKey_GivenConfiguredKeyAndNoCheck_ThenInsertsTheCheckAndUsesConfig(t *testing.T) {
+	repo, ctx := setupMasterKey(t)
+	dataDir := t.TempDir()
+	repo.EXPECT().Get(ctx, keycheck_entity.PurposeMaster).Return(nil, nil)
+	repo.EXPECT().Insert(ctx, gomock.Any()).DoAndReturn(func(_ context.Context, row *keycheck_entity.KeyCheck) error {
+		assert.Equal(t, masterCheckValue(t, testEncryptionKey), row.CheckValue)
+		return nil
+	})
+
+	require.NoError(t, InstallMasterKey(ctx, testEncryptionKey, "", dataDir))
+
+	assert.Equal(t, providerkey.Source{Kind: providerkey.SourceConfig}, providerkey.DefaultSource())
+	_, err := os.Stat(filepath.Join(dataDir, "secret.key"))
+	assert.ErrorIs(t, err, os.ErrNotExist, "显式配置优先，不生成密钥文件")
+	assertCipherSealsWith(t, testEncryptionKey)
+}
+
+// 库里的校验值与文件里的密钥一致：什么都不写，照常装上 Cipher。
+func TestInstallMasterKey_GivenMatchingFileKeyAndCheck_ThenWritesNothing(t *testing.T) {
+	repo, ctx := setupMasterKey(t)
+	dataDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "secret.key"), []byte(testEncryptionKey+"\n"), 0o600))
+	row := &keycheck_entity.KeyCheck{ID: 9, Purpose: keycheck_entity.PurposeMaster, CheckValue: masterCheckValue(t, testEncryptionKey)}
+	repo.EXPECT().Get(ctx, keycheck_entity.PurposeMaster).Return(row, nil)
+
+	require.NoError(t, InstallMasterKey(ctx, "", "", dataDir))
+
+	assert.Equal(t, masterCheckValue(t, testEncryptionKey), row.CheckValue, "发起比对时不改写手里的行")
+	assert.Equal(t, providerkey.SourceFile, providerkey.DefaultSource().Kind)
+	assertCipherSealsWith(t, testEncryptionKey)
+}
+
+// 库里的校验值与当前密钥不符：拒绝启动、一个字节都不写、也不装 Cipher。
+func TestInstallMasterKey_GivenADifferentKeyAndCheck_ThenFailsWithoutWritingOrInstalling(t *testing.T) {
+	repo, ctx := setupMasterKey(t)
+	dataDir := t.TempDir()
+	row := &keycheck_entity.KeyCheck{ID: 9, Purpose: keycheck_entity.PurposeMaster, CheckValue: masterCheckValue(t, otherEncryptionKey)}
+	repo.EXPECT().Get(ctx, keycheck_entity.PurposeMaster).Return(row, nil)
+
+	err := InstallMasterKey(ctx, testEncryptionKey, "", dataDir)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), mismatchMessage)
+	assert.Nil(t, providerkey.Default(), "校验不通过就不装 Cipher")
+	assert.Equal(t, providerkey.Source{}, providerkey.DefaultSource())
+	_, statErr := os.Stat(filepath.Join(dataDir, "secret.key"))
+	assert.ErrorIs(t, statErr, os.ErrNotExist)
+	assert.Equal(t, masterCheckValue(t, otherEncryptionKey), row.CheckValue, "库里的值原样保留")
+}
+
+// 库里有校验值而配置和文件都找不到密钥：拒绝启动，绝不生成新密钥。
+func TestInstallMasterKey_GivenACheckButNoKeyAnywhere_ThenRefusesAndGeneratesNothing(t *testing.T) {
+	repo, ctx := setupMasterKey(t)
+	dataDir := t.TempDir()
+	row := &keycheck_entity.KeyCheck{ID: 9, Purpose: keycheck_entity.PurposeMaster, CheckValue: masterCheckValue(t, otherEncryptionKey)}
+	repo.EXPECT().Get(ctx, keycheck_entity.PurposeMaster).Return(row, nil)
+
+	err := InstallMasterKey(ctx, "", "", dataDir)
+
+	require.ErrorIs(t, err, providerkey.ErrKeyMissing)
+	assert.Nil(t, providerkey.Default())
+	_, statErr := os.Stat(filepath.Join(dataDir, "secret.key"))
+	assert.ErrorIs(t, statErr, os.ErrNotExist, "已有校验值时绝不生成新密钥")
+}
+
+// 轮换：当前是新密钥、旧密钥配在 encryption_old_keys，库里的校验值属于旧密钥——
+// 把校验值换成新密钥算出的值，之后的密文只由新密钥写。
+func TestInstallMasterKey_GivenRotation_ThenUpdatesTheCheckToTheCurrentKey(t *testing.T) {
+	repo, ctx := setupMasterKey(t)
+	dataDir := t.TempDir()
+	row := &keycheck_entity.KeyCheck{ID: 9, Purpose: keycheck_entity.PurposeMaster, CheckValue: masterCheckValue(t, oldKey)}
+	repo.EXPECT().Get(ctx, keycheck_entity.PurposeMaster).Return(row, nil)
+	repo.EXPECT().Update(ctx, int64(9), masterCheckValue(t, newKey)).Return(nil)
+
+	require.NoError(t, InstallMasterKey(ctx, newKey, oldKey, dataDir))
+
+	assert.Equal(t, providerkey.Source{Kind: providerkey.SourceConfig}, providerkey.DefaultSource())
+	assertCipherSealsWith(t, newKey)
+}
+
+// 写校验值失败就不要装 Cipher：否则服务会带着一把「库里没记下」的密钥开始收请求。
+func TestInstallMasterKey_GivenTheCheckWriteFails_ThenFailsWithoutInstalling(t *testing.T) {
+	repo, ctx := setupMasterKey(t)
+	dataDir := t.TempDir()
+	repo.EXPECT().Get(ctx, keycheck_entity.PurposeMaster).Return(nil, nil)
+	boom := errors.New("connection lost")
+	repo.EXPECT().Insert(ctx, gomock.Any()).Return(boom)
+
+	err := InstallMasterKey(ctx, testEncryptionKey, "", dataDir)
+
+	assert.ErrorIs(t, err, boom)
+	assert.Nil(t, providerkey.Default())
+}
+
+func mustReadTrimmed(t *testing.T, path string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return []byte(strings.TrimSpace(string(raw)))
 }

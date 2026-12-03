@@ -27,6 +27,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/device_flow_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_token_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/keycheck_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/personal_token_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/portforward_link_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/setting_repo"
@@ -85,6 +86,7 @@ func main() {
 	device_repo.RegisterDevice(device_repo.NewDevice())
 	device_facts_repo.RegisterDeviceFacts(device_facts_repo.NewDeviceFacts())
 	device_token_repo.RegisterDeviceToken(device_token_repo.NewDeviceToken())
+	keycheck_repo.RegisterKeyCheck(keycheck_repo.NewKeyCheck())
 	personal_token_repo.RegisterPersonalToken(personal_token_repo.NewPersonalToken())
 	device_flow_repo.RegisterDeviceFlow(device_flow_repo.NewDeviceFlow())
 	portforward_link_repo.RegisterLink(portforward_link_repo.NewLink())
@@ -157,9 +159,14 @@ func main() {
 		Registry(cago.FuncComponent(func(ctx context.Context, _ *configs.Config) error {
 			return migrations.RunMigrations(db.Default())
 		})).
-		// 供应商 key 的加密密钥检查与重新加密：表要先建好，检查没过之前不能对外服务，
-		// 所以夹在迁移与定时任务、mux 之间。密钥配错时启动失败，次序由
-		// startup_order_test.go 守着。
+		// 主加密密钥：校验值表要先建好，而校验没过之前不能装 Cipher、也不能对外服务，
+		// 所以紧跟在迁移之后。配错密钥或缺钥而库里有校验值时启动失败，次序由
+		// startup_order_test.go 守着。data 目录相对工作目录，与 data/secret.key 同一处。
+		Registry(cago.FuncComponent(func(ctx context.Context, _ *configs.Config) error {
+			return engine_svc.InstallMasterKey(ctx, serverCfg.EncryptionKey, serverCfg.EncryptionOldKeys, "data")
+		})).
+		// 供应商 key 的加密密钥检查与重新加密：必须看到已经校验过的 Cipher，检查没过
+		// 之前不能对外服务。密钥配错时启动失败，次序由 startup_order_test.go 守着。
 		Registry(cago.FuncComponent(func(ctx context.Context, _ *configs.Config) error {
 			return engine_svc.EnsureProviderKeys(ctx)
 		})).

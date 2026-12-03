@@ -34,14 +34,17 @@ func requireStartupOrder(t *testing.T, order ...string) {
 	}
 }
 
-// 供应商密钥检查（engine_svc.EnsureProviderKeys）只有排在迁移之后、一切会读写供应商 key 的
-// 组件之前才有意义：排在迁移前，空库上没有表可查；漏掉或排在 mux 之后，配错密钥的 server
-// 会照常对外服务。漏接它不会让任何单测变红——各层都只测自己——所以在这里钉住 main() 里的
-// 注册次序（与 repository_wiring_test.go 同一个理由）。cago 按注册次序依次执行 Start。
-func TestProviderKeyCheckRunsAfterMigrationsAndBeforeServing(t *testing.T) {
+// 主加密密钥的校验（engine_svc.InstallMasterKey）与供应商密钥检查
+// （engine_svc.EnsureProviderKeys）只有排在迁移之后、一切会读写供应商 key 的组件之前才有
+// 意义：排在迁移前，空库上没有校验值表可查；校验步骤漏掉或排到检查之后，检查读到的就不
+// 是校验过的那份 Cipher；两者排在 mux 之后，配错密钥的 server 会照常对外服务。漏接不会让
+// 任何单测变红——各层都只测自己——所以在这里钉住 main() 里的注册次序（与
+// repository_wiring_test.go 同一个理由）。cago 按注册次序依次执行 Start。
+func TestMasterKeyInstallAndProviderKeyCheckRunAfterMigrationsAndBeforeServing(t *testing.T) {
 	requireStartupOrder(t,
-		"bootstrap.RegisterDefaults", // 装好加密密钥
+		"bootstrap.RegisterDefaults", // 启动期默认单例先装好
 		"migrations.RunMigrations",
+		"engine_svc.InstallMasterKey",
 		"engine_svc.EnsureProviderKeys",
 		"task.Task",
 		"mux.HTTP",

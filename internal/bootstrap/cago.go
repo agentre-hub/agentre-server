@@ -24,7 +24,6 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/controller/portforward_ctr"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/credstore"
-	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
 	"github.com/agentre-hub/agentre-server/internal/pkg/session"
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
@@ -58,19 +57,11 @@ type ServerConfig struct {
 	WebAuthn        WebAuthnConfig    `yaml:"webauthn"`
 	// EncryptionKey 是 server 的主加密密钥（规格 2026-12-03「加密密钥」）：标准 base64
 	// 编码的 32 字节（`openssl rand -base64 32`），env 覆盖
-	// AGENTRE_SERVER_ENCRYPTION_KEY。它只在配置里，不进数据库。
+	// AGENTRE_SERVER_ENCRYPTION_KEY。
 	//
-	// 每种用途（供应商 API key 是第一种）用 HKDF-SHA256 从它派生自己的子密钥，一段密文
-	// 只在派生它的用途下打得开。
-	//
-	// LoadServerConfig 把它与旧密钥解析进 EncryptionKeys 之后清空原文，不让密钥原文跟着
-	// 配置结构四处传。取值不成形（不是 base64、不是 32 字节），或只配了旧密钥时，启动
-	// 即失败。
-	//
-	// **没配不阻止启动**：没有任何 key 要加解密的部署用不着它。但库里已有密文时，启动
-	// 检查（engine_svc.EnsureProviderKeys）会让启动失败；写入一把非空 key 时那次请求报
-	// providerkey.ErrNotConfigured，从不退回明文存储。**配上之后不能丢**，换密钥按
-	// EncryptionOldKeys 轮换。
+	// 这里只留配置原文：解析、来源顺序（配置 → data/secret.key → 首次生成）与库里的
+	// 校验值只有迁移之后才定得下来，交给 engine_svc.InstallMasterKey 在启动时完成。
+	// 它只在配置里，不进数据库；**配上之后不能丢**，换密钥按 EncryptionOldKeys 轮换。
 	EncryptionKey string `yaml:"encryption_key"`
 	// EncryptionOldKeys 是换主密钥时留下的旧密钥（规格 2026-12-03「加密密钥」）：一把或
 	// 几把，逗号分隔，格式同上，env 覆盖 AGENTRE_SERVER_ENCRYPTION_OLD_KEYS。只用来
@@ -79,8 +70,6 @@ type ServerConfig struct {
 	// 是一个字符串而不是列表：把单个值写给列表字段时，yaml 的报错会带出它开头的几个
 	// 字符，而那条报错会进启动失败的日志。
 	EncryptionOldKeys string `yaml:"encryption_old_keys"`
-	// EncryptionKeys 由上面两项解析而来，不从配置读（没有 yaml tag）；没配密钥时为 nil。
-	EncryptionKeys *providerkey.Keys
 }
 
 // WebAuthnConfig 是通行密钥的 Relying Party 配置。
@@ -147,12 +136,6 @@ func LoadServerConfig(ctx context.Context, cfg *configs.Config) *ServerConfig {
 	setIfPresent("AGENTRE_SERVER_OAUTH_GITHUB_CLIENT_SECRET", &out.OAuth.Github.ClientSecret)
 	setIfPresent("AGENTRE_SERVER_ENCRYPTION_KEY", &out.EncryptionKey)
 	setIfPresent("AGENTRE_SERVER_ENCRYPTION_OLD_KEYS", &out.EncryptionOldKeys)
-	keys, err := providerkey.ParseKeys(out.EncryptionKey, strings.Split(out.EncryptionOldKeys, ",")...)
-	if err != nil {
-		// 错误里不带取值本身。
-		log.Fatalf("server.encryption_key, server.encryption_old_keys: %v", err)
-	}
-	out.EncryptionKeys, out.EncryptionKey, out.EncryptionOldKeys = keys, "", ""
 	if out.RateLimit.AuthorizePerIPPerMin == 0 {
 		out.RateLimit.AuthorizePerIPPerMin = 3
 	}
@@ -249,11 +232,6 @@ func RegisterDefaults(cfg *ServerConfig) {
 		ClientID: cfg.OAuth.Github.ClientID, ClientSecret: cfg.OAuth.Github.ClientSecret,
 		CallbackPath: auth.GithubCallbackPath, PublicURL: cfg.PublicURL,
 	}))
-
-	// 供应商 key 的加解密（sync_svc 与 engine_svc）读的都是这一份；没配密钥时装 nil，
-	// 用到的那一刻报 providerkey.ErrNotConfigured。必须装在启动检查
-	// （engine_svc.EnsureProviderKeys）之前，次序由 cmd/server/startup_order_test.go 守着。
-	providerkey.SetDefault(cfg.EncryptionKeys.Cipher(providerkey.PurposeProviderAPIKey))
 
 	store := session.New(redis.Default())
 	authSvc := auth_svc.New(redis.Default(), store)

@@ -40,6 +40,7 @@ var accountBaseline = baseline{
 		"personal_tokens",
 		"user_settings",
 		"server_settings",
+		"server_key_checks",
 		"agent_activity_daily",
 		"admin_audit_logs",
 	},
@@ -249,6 +250,24 @@ var accountBaseline = baseline{
 		  updated_by bigint NOT NULL DEFAULT 0,
 		  updatetime bigint NOT NULL DEFAULT 0,
 		  UNIQUE KEY uk_server_settings_section (section)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
+		// ── server_key_checks（加密密钥的校验值）──
+		//
+		// 一个加密用途一行，首次使用时写入由主密钥单向算出的校验值（规格 2026-12-03
+		// 「加密密钥」）。库里没有密钥本身，只有这个摘要：启动时拿当前密钥重新算一遍，
+		// 对不上就拒绝启动，避免拿错密钥把已有密文永久锁死。
+		//
+		// purpose 是固定字面量（目前只有 master），用 bin 判等，「Master」不能变成另一行。
+		// check_value 是 hex(HMAC-SHA256(子密钥, "agentre-server/key-check"))，64 个十六
+		// 进制字符；它同样不参与比较以外的用途，bin 判等。
+		`
+		CREATE TABLE server_key_checks (
+		  id          bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
+		  purpose     varchar(32) COLLATE utf8mb4_0900_bin NOT NULL,
+		  check_value varchar(64) COLLATE utf8mb4_0900_bin NOT NULL,
+		  createtime  bigint NOT NULL DEFAULT 0,
+		  updatetime  bigint NOT NULL DEFAULT 0,
+		  UNIQUE KEY uk_server_key_checks_purpose (purpose)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
 		// ── agent_activity_daily（活跃统计的日滚存）──
 		//

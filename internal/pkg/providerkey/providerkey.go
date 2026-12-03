@@ -52,6 +52,13 @@ const keyIDLabel = "agentre-server/provider-key/key-id"
 // hkdfInfoPrefix 是子密钥派生时的用途标签前缀：info = 前缀 + 用途名。
 const hkdfInfoPrefix = "agentre-server/"
 
+// keyCheckPurpose 是「密钥校验值」这一用途的标签：它只用来算校验值，不加密任何数据。
+const keyCheckPurpose Purpose = "key-check"
+
+// checkValueLabel 是校验值的摘要消息，与用途标签分开写：前者是 HMAC 的消息，后者是
+// HKDF 的 info，混用会让两个用途的取值能互相对上。
+const checkValueLabel = "agentre-server/key-check"
+
 // Purpose 是一类加密用途。同一把主密钥按用途派生不同子密钥，一段密文只在派生它的用途下
 // 打得开。
 type Purpose string
@@ -171,12 +178,55 @@ func keyID(master []byte) string {
 
 // purposeAEAD 按 HKDF-SHA256(master, salt=nil, info="agentre-server/"+purpose) 派生子密钥。
 func purposeAEAD(master []byte, purpose Purpose) cipher.AEAD {
+	return mustAEAD(deriveSubkey(master, purpose))
+}
+
+// deriveSubkey 派生 purpose 用途的 32 字节子密钥。
+func deriveSubkey(master []byte, purpose Purpose) []byte {
 	subkey, err := hkdf.Key(sha256.New, master, nil, hkdfInfoPrefix+string(purpose), keySize)
 	if err != nil {
 		// 输出长度是定值，HKDF 不会在这里失败。
 		panic(fmt.Sprintf("providerkey: derive %q subkey: %v", purpose, err))
 	}
-	return mustAEAD(subkey)
+	return subkey
+}
+
+// CheckValue 交回当前主密钥的校验值；没配主密钥时是空串。校验值是
+// hex(HMAC-SHA256(HKDF(master, "key-check"), "agentre-server/key-check"))，单向算不出密钥。
+func (k *Keys) CheckValue() string {
+	if k == nil {
+		return ""
+	}
+	master, ok := k.masters[k.currentID]
+	if !ok {
+		return ""
+	}
+	return checkValue(master)
+}
+
+// MatchCheck 判定库里的校验值 v 属于当前密钥还是某把旧密钥。两个都为 false = 不符：
+// 调用方必须拒绝启动，既不生成新密钥也不改写库里的值。
+func (k *Keys) MatchCheck(v string) (current bool, old bool) {
+	if k == nil || v == "" {
+		return false, false
+	}
+	for id, master := range k.masters {
+		if !hmac.Equal([]byte(checkValue(master)), []byte(v)) {
+			continue
+		}
+		if id == k.currentID {
+			return true, false
+		}
+		old = true
+	}
+	return false, old
+}
+
+// checkValue 由一把主密钥单向算出校验值。
+func checkValue(master []byte) string {
+	mac := hmac.New(sha256.New, deriveSubkey(master, keyCheckPurpose))
+	mac.Write([]byte(checkValueLabel))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 func mustAEAD(key []byte) cipher.AEAD {

@@ -389,25 +389,12 @@ func loadServerYAML(t *testing.T, serverYAML string) *ServerConfig {
 	return LoadServerConfig(context.Background(), cfg)
 }
 
-// sealsLikeKey 判 got 这套主密钥派生的供应商用途 Cipher 与 key 是不是同一把。
-func sealsLikeKey(t *testing.T, got *providerkey.Keys, key string) {
-	t.Helper()
-	require.NotNil(t, got, "配了密钥就要装出主密钥集")
-	want, err := providerkey.ParseKey(key)
-	require.NoError(t, err)
-	ref := providerkey.Ref{UserID: 7, SyncID: "prov-1"}
-	sealed, err := got.Cipher(providerkey.PurposeProviderAPIKey).Seal(ref, "sk-secret")
-	require.NoError(t, err)
-	opened, err := want.Open(ref, sealed)
-	require.NoError(t, err)
-	assert.Equal(t, "sk-secret", opened)
-}
-
-func TestLoadServerConfig_EncryptionKeyIsConfigurable(t *testing.T) {
+// 主密钥的解析与校验在迁移之后（engine_svc.InstallMasterKey），LoadServerConfig 只留
+// 原文：把键名与 env 覆盖钉住，别再把密钥提前解析或清空。
+func TestLoadServerConfig_KeepsEncryptionKeyRaw(t *testing.T) {
 	got := loadServerYAML(t, "  encryption_key: \""+testProviderKey+"\"\n")
 
-	sealsLikeKey(t, got.EncryptionKeys, testProviderKey)
-	assert.Empty(t, got.EncryptionKey, "解析之后不再留着密钥原文")
+	assert.Equal(t, testProviderKey, got.EncryptionKey)
 }
 
 func TestLoadServerConfig_EncryptionKeyFromEnv(t *testing.T) {
@@ -415,41 +402,31 @@ func TestLoadServerConfig_EncryptionKeyFromEnv(t *testing.T) {
 
 	got := loadServerYAML(t, "  public_url: \"http://localhost:8443\"\n")
 
-	sealsLikeKey(t, got.EncryptionKeys, testProviderKey)
+	assert.Equal(t, testProviderKey, got.EncryptionKey)
 }
 
-// 轮换用的旧密钥：配置与 env 都是逗号分隔的一串，env 整份覆盖配置。它们只用来解密，新密文仍然
-// 只用当前密钥；解析之后同样不留原文。
-func TestLoadServerConfig_EncryptionOldKeysAreConfigurable(t *testing.T) {
+// 轮换用的旧密钥：配置与 env 都是逗号分隔的一串，env 整份覆盖配置。原文原样留着，
+// 由迁移之后的安装步骤解析，出错也只在那里发生。
+func TestLoadServerConfig_KeepsEncryptionOldKeysRaw(t *testing.T) {
 	current := "  encryption_key: \"" + testProviderKey + "\"\n"
 	for name, tc := range map[string]struct {
-		yaml, env string
-		opens     []string
+		yaml, env, want string
 	}{
-		"one in yaml":       {current + "  encryption_old_keys: \"" + testOldProviderKey + "\"\n", "", []string{testOldProviderKey}},
-		"several in yaml":   {current + "  encryption_old_keys: \"" + testOldProviderKey + ", " + testOlderProviderKey + ",\"\n", "", []string{testOldProviderKey, testOlderProviderKey}},
-		"several in env":    {current, testOldProviderKey + "," + testOlderProviderKey, []string{testOldProviderKey, testOlderProviderKey}},
-		"env replaces yaml": {current + "  encryption_old_keys: \"not-a-key\"\n", testOldProviderKey, []string{testOldProviderKey}},
+		"one in yaml":       {current + "  encryption_old_keys: \"" + testOldProviderKey + "\"\n", "", testOldProviderKey},
+		"several in yaml":   {current + "  encryption_old_keys: \"" + testOldProviderKey + ", " + testOlderProviderKey + ",\"\n", "", testOldProviderKey + ", " + testOlderProviderKey + ","},
+		"several in env":    {current, testOldProviderKey + "," + testOlderProviderKey, testOldProviderKey + "," + testOlderProviderKey},
+		"env replaces yaml": {current + "  encryption_old_keys: \"not-a-key\"\n", testOldProviderKey, testOldProviderKey},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("AGENTRE_SERVER_ENCRYPTION_OLD_KEYS", tc.env)
 
 			got := loadServerYAML(t, tc.yaml)
 
-			sealsLikeKey(t, got.EncryptionKeys, testProviderKey)
-			assert.True(t, got.EncryptionKeys.HasOldKeys())
-			ref := providerkey.Ref{UserID: 7, SyncID: "prov-1"}
-			for _, key := range tc.opens {
-				old, err := providerkey.ParseKey(key)
-				require.NoError(t, err)
-				sealed, err := old.Seal(ref, "sk-secret")
-				require.NoError(t, err)
-				opened, err := got.EncryptionKeys.Cipher(providerkey.PurposeProviderAPIKey).Open(ref, sealed)
-				require.NoError(t, err)
-				assert.Equal(t, "sk-secret", opened)
-			}
-			assert.Empty(t, got.EncryptionKey)
-			assert.Empty(t, got.EncryptionOldKeys, "解析之后不再留着密钥原文")
+			assert.Equal(t, testProviderKey, got.EncryptionKey)
+			assert.Equal(t, tc.want, got.EncryptionOldKeys)
+			keys, err := providerkey.ParseKeys(got.EncryptionKey, strings.Split(got.EncryptionOldKeys, ",")...)
+			require.NoError(t, err)
+			assert.True(t, keys.HasOldKeys(), "原文交给安装步骤后仍然是一套能解开旧密文的密钥")
 		})
 	}
 }
@@ -482,7 +459,6 @@ func TestLoadServerConfig_GivenThePreviousEncryptionKeyNames_ThenTheyAreNotRead(
 	got := loadServerYAML(t, "  "+oldYAML+": \""+testProviderKey+"\"\n"+
 		"  "+oldOldYAML+": \""+testOldProviderKey+"\"\n")
 
-	assert.Nil(t, got.EncryptionKeys)
 	assert.Empty(t, got.EncryptionKey)
 	assert.Empty(t, got.EncryptionOldKeys)
 }
@@ -493,24 +469,19 @@ func TestLoadServerConfig_GivenThePreviousEncryptionKeyNames_ThenTheyAreNotRead(
 func TestLoadServerConfig_GivenNoEncryptionKey_ThenLoadsWithoutKeys(t *testing.T) {
 	got := loadServerYAML(t, "  public_url: \"http://localhost:8443\"\n")
 
-	assert.Nil(t, got.EncryptionKeys)
+	assert.Empty(t, got.EncryptionKey)
+	assert.Empty(t, got.EncryptionOldKeys)
 }
 
-func TestRegisterDefaults_InstallsProviderKeyCipher(t *testing.T) {
+// Cipher 必须等迁移之后的 engine_svc.InstallMasterKey 用库里的校验值确认过密钥才装；
+// 在 RegisterDefaults 里提前装，配错密钥的 server 会在启动检查之前就已经能加解密。
+func TestRegisterDefaults_DoesNotInstallProviderKeyCipher(t *testing.T) {
 	testutils.Redis(t)
 	providerkey.SetDefault(nil)
 	t.Cleanup(func() { providerkey.SetDefault(nil) })
-	keys, err := providerkey.ParseKeys(testProviderKey)
-	require.NoError(t, err)
 
-	RegisterDefaults(&ServerConfig{EncryptionKeys: keys})
+	RegisterDefaults(&ServerConfig{})
 
-	installed := providerkey.Default()
-	require.NotNil(t, installed, "sync_svc 与 engine_svc（含启动检查）读的都是这一份")
-	ref := providerkey.Ref{UserID: 7, SyncID: "prov-1"}
-	sealed, err := installed.Seal(ref, "sk-secret")
-	require.NoError(t, err)
-	opened, err := keys.Cipher(providerkey.PurposeProviderAPIKey).Open(ref, sealed)
-	require.NoError(t, err)
-	assert.Equal(t, "sk-secret", opened)
+	assert.Nil(t, providerkey.Default(),
+		"RegisterDefaults 不再装供应商 key 的 Cipher，交给 InstallMasterKey")
 }

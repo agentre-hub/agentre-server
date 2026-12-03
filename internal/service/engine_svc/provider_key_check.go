@@ -3,18 +3,67 @@ package engine_svc
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/cago-frame/cago/pkg/logger"
 	"go.uber.org/zap"
 
+	"github.com/agentre-hub/agentre-server/internal/model/entity/keycheck_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
+	"github.com/agentre-hub/agentre-server/internal/repository/keycheck_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 )
 
 // providerKeyScanBatch 是启动检查一页读多少行。每行带着整份载荷，页不宜大。
 const providerKeyScanBatch = 100
+
+// InstallMasterKey 是迁移之后、任何会读写密文的组件之前的那一步（规格 2026-12-03
+// 「加密密钥」）：按「配置 → data/secret.key → 都没有且库里没有校验值时生成」确定
+// 主密钥，用库里的校验值确认它还是这套库当初用的那一把，然后才装上供应商 key 的
+// Cipher。返回错误即启动失败：
+//
+//   - 校验值与当前密钥和任何旧密钥都不符：拒绝启动，一个字节都不改。
+//   - 库里有校验值而配置和文件都找不到密钥：拒绝启动，绝不生成新密钥。
+//
+// 库里有校验值但属于某把旧密钥 = 正常轮换：把校验值换成当前密钥算出的值，其余不动。
+// 错误与日志里都没有密钥或校验值本身。
+func InstallMasterKey(ctx context.Context, configured, oldKeys, dataDir string) error {
+	repo := keycheck_repo.KeyCheck()
+	row, err := repo.Get(ctx, keycheck_entity.PurposeMaster)
+	if err != nil {
+		return fmt.Errorf("engine_svc.InstallMasterKey: read the encryption key check value: %w", err)
+	}
+	keys, source, err := providerkey.Resolve(configured, strings.Split(oldKeys, ","), dataDir, row != nil)
+	if err != nil {
+		return fmt.Errorf("engine_svc.InstallMasterKey: resolve the encryption key: %w", err)
+	}
+	if row == nil {
+		if err := repo.Insert(ctx, &keycheck_entity.KeyCheck{
+			Purpose:    keycheck_entity.PurposeMaster,
+			CheckValue: keys.CheckValue(),
+		}); err != nil {
+			return fmt.Errorf("engine_svc.InstallMasterKey: store the encryption key check value: %w", err)
+		}
+	} else {
+		current, old := keys.MatchCheck(row.CheckValue)
+		switch {
+		case current:
+		case old:
+			if err := repo.Update(ctx, row.ID, keys.CheckValue()); err != nil {
+				return fmt.Errorf("engine_svc.InstallMasterKey: update the encryption key check value: %w", err)
+			}
+			logger.Ctx(ctx).Info("engine_svc.InstallMasterKey: encryption key rotated; the check value now matches the current key")
+		default:
+			return fmt.Errorf("engine_svc.InstallMasterKey: %s", "the encryption key does not match the one this database was created with; "+
+				"restore it or put the old one in server.encryption_old_keys")
+		}
+	}
+	providerkey.SetDefault(keys.Cipher(providerkey.PurposeProviderAPIKey))
+	providerkey.SetDefaultSource(source)
+	return nil
+}
 
 // EnsureProviderKeys 是启动时对供应商 key 密文的检查与重新加密（规格 2026-11-30
 // 「加密密钥」）。它在迁移之后、对外服务之前跑一次，返回错误即启动失败：
