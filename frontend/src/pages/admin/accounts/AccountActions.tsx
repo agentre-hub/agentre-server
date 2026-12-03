@@ -31,11 +31,11 @@ import {
 } from "@agentre-hub/agentre-ui";
 
 import { DisabledReason, formatBytes } from "@/components/admin";
-import { ConfirmSheet } from "@/components/console/ConfirmSheet";
 import { useIsMobile } from "@/components/use-is-mobile";
 import { ApiError } from "@/lib/api";
 import { ADMIN_CODES } from "@/lib/errorCodes";
 
+import ConfirmAction from "./ConfirmAction";
 import {
   banAccount,
   deleteAccount,
@@ -439,7 +439,7 @@ export default function AccountActions({
         </DialogShellFooter>
       </DialogShell>
 
-      <ActionConfirm
+      <ConfirmAction
         open={dialog === "unban"}
         title={t("adminAccounts.dialogs.unbanTitle", { name: account.name })}
         body={t("adminAccounts.dialogs.unbanBody")}
@@ -451,7 +451,7 @@ export default function AccountActions({
         testId="account-unban-confirm"
       />
 
-      <ActionConfirm
+      <ConfirmAction
         open={dialog === "signOutAll"}
         title={t("adminAccounts.dialogs.signOutAllTitle", {
           name: account.name,
@@ -465,7 +465,7 @@ export default function AccountActions({
         testId="account-sign-out-confirm"
       />
 
-      <ActionConfirm
+      <ConfirmAction
         open={dialog === "signOutOthers"}
         title={t("adminAccounts.dialogs.signOutOthersTitle")}
         body={t("adminAccounts.dialogs.signOutOthersBody")}
@@ -477,7 +477,7 @@ export default function AccountActions({
         testId="account-sign-out-confirm"
       />
 
-      <ActionConfirm
+      <ConfirmAction
         open={dialog === "grantAdmin"}
         title={t("adminAccounts.dialogs.makeAdminTitle", {
           name: account.name,
@@ -491,7 +491,7 @@ export default function AccountActions({
         testId="account-grant-admin-confirm"
       />
 
-      <ActionConfirm
+      <ConfirmAction
         open={dialog === "revokeAdmin"}
         title={t("adminAccounts.dialogs.removeAdminTitle", {
           name: account.name,
@@ -576,81 +576,5 @@ export default function AccountActions({
         </DialogShellFooter>
       </DialogShell>
     </>
-  );
-}
-
-/**
- * 一句后果的确认：桌面是 DialogShell 的小卡，手机是底部确认 sheet（design.md
- * 「Dialogs」）。封禁带字段，走它自己的 DialogShell，不经过这里。
- */
-function ActionConfirm({
-  open,
-  title,
-  body,
-  confirmLabel,
-  busy,
-  error,
-  onConfirm,
-  onCancel,
-  testId,
-}: {
-  open: boolean;
-  title: string;
-  body: string;
-  confirmLabel: string;
-  busy: boolean;
-  error: string | null;
-  onConfirm: () => void;
-  onCancel: () => void;
-  testId: string;
-}) {
-  const { t } = useTranslation();
-  const isMobile = useIsMobile();
-
-  if (isMobile) {
-    return (
-      <ConfirmSheet
-        open={open}
-        title={title}
-        description={body}
-        error={error}
-        onCancel={onCancel}
-        actions={[
-          {
-            label: confirmLabel,
-            disabled: busy,
-            onSelect: onConfirm,
-            testId,
-          },
-          {
-            label: t("common.cancel"),
-            variant: "secondary",
-            onSelect: onCancel,
-          },
-        ]}
-      />
-    );
-  }
-
-  return (
-    <DialogShell
-      open={open}
-      onOpenChange={(next) => (next ? undefined : onCancel())}
-      size="sm"
-      busy={busy}
-    >
-      <DialogShellHeader title={title} onClose={onCancel} busy={busy} />
-      <DialogShellBody>
-        <p className="text-aux leading-relaxed text-muted-foreground">{body}</p>
-      </DialogShellBody>
-      <DialogShellFooter error={error}>
-        <Button variant="outline" disabled={busy} onClick={onCancel}>
-          {t("common.cancel")}
-        </Button>
-        <DialogShellSubmit busy={busy} onClick={onConfirm} data-testid={testId}>
-          {confirmLabel}
-        </DialogShellSubmit>
-      </DialogShellFooter>
-    </DialogShell>
   );
 }

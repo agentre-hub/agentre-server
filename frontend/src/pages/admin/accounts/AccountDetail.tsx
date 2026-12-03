@@ -1,6 +1,7 @@
-import { useCallback, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Github, KeyRound, UserX, X } from "lucide-react";
+import { toast } from "sonner";
 
 import { Button, Skeleton, cn } from "@agentre-hub/agentre-ui";
 
@@ -11,13 +12,18 @@ import {
   useAdminQuery,
 } from "@/components/admin";
 import { CardLoadError, InlineEmpty } from "@/components/console";
+import { useIsMobile } from "@/components/use-is-mobile";
 import { ApiError } from "@/lib/api";
 import { deviceKindLabel } from "@/lib/deviceKind";
 
 import { AdminBadge, StatusBadge } from "./AccountBadges";
 import AccountActions from "./AccountActions";
+import ConfirmAction from "./ConfirmAction";
 import {
+  endAccountSession,
   fetchAccountDetail,
+  revokeAccountDevice,
+  revokeAccountToken,
   type AccountData,
   type AccountDevice,
   type AccountDetailResponse,
@@ -32,7 +38,8 @@ const META_SEP = " · ";
  * 账号详情（task 34）：头部身份 + 登录方式 / 设备 / 网页登录 / 个人令牌 / 数据五节。
  *
  * 头部动作（封禁 / 解封、退出所有登录）由 `AccountActions` 接在动作条里（task 35），
- * ⋯ 菜单（设为 / 取消管理员、删除账号）也在那里（task 36）；
+ * ⋯ 菜单（设为 / 取消管理员、删除账号）也在那里（task 36）；设备、网页登录、个人
+ * 令牌三节的每一行尾部各有一个逐条撤销（task 37，先确认再写）。
  * 写成功之后详情自己重取，`onChanged` 把列表那一行也交给上层刷新。桌面是列表右侧的
  * 面板（`onClose` 给关闭 ✕），手机是独立页（返回由外壳的页头给）。
  */
@@ -189,7 +196,7 @@ export default function AccountDetail({
         ) : (
           <ul className="flex flex-col">
             {data.devices.map((device) => (
-              <DeviceLine key={device.id} device={device} />
+              <DeviceLine key={device.id} device={device} onRevoked={changed} />
             ))}
           </ul>
         )}
@@ -204,7 +211,12 @@ export default function AccountDetail({
         ) : (
           <ul className="flex flex-col">
             {data.sessions.map((session) => (
-              <SessionLine key={session.handle} session={session} />
+              <SessionLine
+                key={session.handle}
+                accountId={account.id}
+                session={session}
+                onEnded={changed}
+              />
             ))}
           </ul>
         )}
@@ -219,7 +231,7 @@ export default function AccountDetail({
         ) : (
           <ul className="flex flex-col">
             {data.tokens.map((token) => (
-              <TokenLine key={token.id} token={token} />
+              <TokenLine key={token.id} token={token} onRevoked={changed} />
             ))}
           </ul>
         )}
@@ -278,16 +290,20 @@ function Section({
   );
 }
 
-/** 一行：正文 + 右侧动作槽（撤销设备 / 退出网页登录 / 撤销令牌，本任务为空）。 */
-function Line({ children }: { children: ReactNode }) {
+/** 一行：正文 + 右侧动作槽（撤销设备 / 退出网页登录 / 撤销令牌，task 37）。 */
+function Line({
+  children,
+  action,
+}: {
+  children: ReactNode;
+  action?: ReactNode;
+}) {
   return (
     <li className="flex min-h-9 min-w-0 items-center gap-3">
       <div className="flex min-w-0 flex-1 flex-col">{children}</div>
-      <span
-        data-slot="account-detail-row-action"
-        className="shrink-0"
-        aria-hidden="true"
-      />
+      <span data-slot="account-detail-row-action" className="shrink-0">
+        {action}
+      </span>
     </li>
   );
 }
@@ -296,10 +312,112 @@ function Empty({ children }: { children: ReactNode }) {
   return <p className="py-1.5 text-xs text-muted-foreground">{children}</p>;
 }
 
-function DeviceLine({ device }: { device: AccountDevice }) {
+/**
+ * 一行的尾部动作（task 37）：文字按钮 → 一句后果的确认 → 写 → 成功刷新详情并
+ * 弹 toast。失败的原因就在确认框里，关了它才算放弃。
+ */
+function RowRevoke({
+  label,
+  title,
+  body,
+  confirmLabel,
+  done,
+  request,
+  onDone,
+  testId,
+}: {
+  label: string;
+  title: string;
+  body: string;
+  confirmLabel: string;
+  /** 成功后的 toast。 */
+  done: string;
+  request: () => Promise<unknown>;
+  /** 写成功：详情与列表重新取。 */
+  onDone: () => void;
+  testId: string;
+}) {
+  const { t } = useTranslation();
+  const isMobile = useIsMobile();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const close = () => {
+    if (busy) return;
+    setOpen(false);
+    setError(null);
+  };
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await request();
+      setOpen(false);
+      toast.success(done);
+      onDone();
+    } catch {
+      setError(t("adminAccounts.detail.rowFailed"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <Button
+        variant="ghost"
+        size="xs"
+        className={isMobile ? "min-h-11" : undefined}
+        onClick={() => setOpen(true)}
+        data-testid={testId}
+      >
+        {label}
+      </Button>
+      <ConfirmAction
+        open={open}
+        title={title}
+        body={body}
+        confirmLabel={confirmLabel}
+        danger
+        busy={busy}
+        error={error}
+        onConfirm={submit}
+        onCancel={close}
+        testId={`${testId}-confirm`}
+      />
+    </>
+  );
+}
+
+function DeviceLine({
+  device,
+  onRevoked,
+}: {
+  device: AccountDevice;
+  onRevoked: () => void;
+}) {
   const { t, i18n } = useTranslation();
   return (
-    <Line>
+    <Line
+      action={
+        <RowRevoke
+          label={t("adminAccounts.detail.revoke")}
+          title={t("adminAccounts.detail.revokeDeviceTitle", {
+            name: device.name,
+          })}
+          body={t("adminAccounts.detail.revokeDeviceBody")}
+          confirmLabel={t("adminAccounts.detail.revokeDeviceConfirm")}
+          done={t("adminAccounts.detail.revokeDeviceDone", {
+            name: device.name,
+          })}
+          request={() => revokeAccountDevice(device.id)}
+          onDone={onRevoked}
+          testId={`account-device-revoke-${device.id}`}
+        />
+      }
+    >
       <div className="flex min-w-0 items-center gap-2">
         <span
           aria-hidden="true"
@@ -331,10 +449,41 @@ function DeviceLine({ device }: { device: AccountDevice }) {
   );
 }
 
-function SessionLine({ session }: { session: AccountSession }) {
+function SessionLine({
+  accountId,
+  session,
+  onEnded,
+}: {
+  accountId: number;
+  session: AccountSession;
+  onEnded: () => void;
+}) {
   const { t, i18n } = useTranslation();
   return (
-    <Line>
+    <Line
+      action={
+        // 管理员自己正在用的那一条服务端会拒绝，页面上从不提供：只标「当前」。
+        session.current ? (
+          <span
+            data-testid="account-session-current"
+            className="rounded-md bg-button-fill px-1.5 py-0.5 text-2xs font-medium text-muted-foreground"
+          >
+            {t("adminAccounts.detail.current")}
+          </span>
+        ) : (
+          <RowRevoke
+            label={t("adminAccounts.detail.signOut")}
+            title={t("adminAccounts.detail.endSessionTitle")}
+            body={t("adminAccounts.detail.endSessionBody")}
+            confirmLabel={t("adminAccounts.detail.endSessionConfirm")}
+            done={t("adminAccounts.detail.endSessionDone")}
+            request={() => endAccountSession(accountId, session.handle)}
+            onDone={onEnded}
+            testId={`account-session-end-${session.handle}`}
+          />
+        )
+      }
+    >
       <div
         title={session.user_agent}
         className="truncate font-mono text-2xs text-foreground"
@@ -360,10 +509,33 @@ function SessionLine({ session }: { session: AccountSession }) {
   );
 }
 
-function TokenLine({ token }: { token: AccountToken }) {
+function TokenLine({
+  token,
+  onRevoked,
+}: {
+  token: AccountToken;
+  onRevoked: () => void;
+}) {
   const { t, i18n } = useTranslation();
   return (
-    <Line>
+    <Line
+      action={
+        <RowRevoke
+          label={t("adminAccounts.detail.revoke")}
+          title={t("adminAccounts.detail.revokeTokenTitle", {
+            name: token.name,
+          })}
+          body={t("adminAccounts.detail.revokeTokenBody")}
+          confirmLabel={t("adminAccounts.detail.revokeTokenConfirm")}
+          done={t("adminAccounts.detail.revokeTokenDone", {
+            name: token.name,
+          })}
+          request={() => revokeAccountToken(token.id)}
+          onDone={onRevoked}
+          testId={`account-token-revoke-${token.id}`}
+        />
+      }
+    >
       <div className="truncate font-mono text-xs font-medium text-foreground">
         {token.name}
       </div>

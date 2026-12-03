@@ -161,6 +161,27 @@ export function revokeAdminAccount(id: number): Promise<AccountRoleResponse> {
   return adminSend<AccountRoleResponse>("POST", `/accounts/${id}/revoke-admin`);
 }
 
+/** 撤销一台设备（task 37）：效果与账号所有者在自己的控制台里撤销相同。 */
+export function revokeAccountDevice(id: number): Promise<{ revoked: boolean }> {
+  return adminSend<{ revoked: boolean }>("POST", `/devices/${id}/revoke`);
+}
+
+/** 结束一条网页登录（task 37）：管理员自己正在用的那条服务端会拒绝。 */
+export function endAccountSession(
+  accountId: number,
+  handle: string,
+): Promise<{ ended: boolean }> {
+  return adminSend<{ ended: boolean }>(
+    "POST",
+    `/accounts/${accountId}/sessions/${encodeURIComponent(handle)}/end`,
+  );
+}
+
+/** 撤销一个个人令牌（task 37）：已发给脚本的那份立即失去访问权限。 */
+export function revokeAccountToken(id: number): Promise<{ revoked: boolean }> {
+  return adminSend<{ revoked: boolean }>("POST", `/tokens/${id}/revoke`);
+}
+
 /** 删除成功后的答复：永久删除，没有回滚。 */
 export interface DeleteAccountResponse {
   deleted: boolean;
