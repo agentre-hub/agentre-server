@@ -39,6 +39,18 @@ type DeviceRepo interface {
 	// activity 定时任务按批读取账号名单时用它，不再为每个账号各发一条 SELECT。任一块
 	// 失败整批返回错误。
 	ListActiveByUsers(ctx context.Context, userIDs []int64) (map[int64][]*device_entity.Device, error)
+	// StatsByUsers 一次给出这些账号各自的在用设备数与最后在线时间（按账号分组的
+	// 一条查询）。账号清单不能为每一行各查一次。
+	StatsByUsers(ctx context.Context, userIDs []int64) (map[int64]DeviceStats, error)
+	// FingerprintsByUsers 一次给出这些账号各自在用设备的指纹，供账号清单按账号问
+	// 中继在线态。与 StatsByUsers 同一口径（status=ACTIVE）。
+	FingerprintsByUsers(ctx context.Context, userIDs []int64) (map[int64][]string, error)
+}
+
+// DeviceStats 是一个账号的设备聚合：在用设备数与最后在线时间（Unix 毫秒）。
+type DeviceStats struct {
+	Count         int64 `gorm:"column:device_count"`
+	MaxLastSeenAt int64 `gorm:"column:max_last_seen_at"`
 }
 
 var defaultRepo DeviceRepo
@@ -153,6 +165,51 @@ func (r *repo) ListActiveChildren(ctx context.Context, parentID int64) ([]*devic
 	if err := db.Ctx(ctx).Where("parent_device_id=? AND status=?", parentID, consts.ACTIVE).
 		Find(&out).Error; err != nil {
 		return nil, err
+	}
+	return out, nil
+}
+
+// StatsByUsers 一条 GROUP BY 读完一页账号的设备数与最后在线。已撤销的设备不算：
+// 它们既不该计进「有几台」，也不该把最后在线顶到撤销之前。
+func (r *repo) StatsByUsers(ctx context.Context, userIDs []int64) (map[int64]DeviceStats, error) {
+	if len(userIDs) == 0 {
+		return map[int64]DeviceStats{}, nil
+	}
+	var rows []struct {
+		UserID int64 `gorm:"column:user_id"`
+		DeviceStats
+	}
+	if err := db.Ctx(ctx).Model(&device_entity.Device{}).
+		Select("user_id, COUNT(*) AS device_count, MAX(last_seen_at) AS max_last_seen_at").
+		Where("user_id IN ? AND status=?", userIDs, consts.ACTIVE).
+		Group("user_id").Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[int64]DeviceStats, len(rows))
+	for _, row := range rows {
+		out[row.UserID] = row.DeviceStats
+	}
+	return out, nil
+}
+
+// FingerprintsByUsers 一条按账号取指纹，在线态由调用方按账号一次问中继。
+func (r *repo) FingerprintsByUsers(ctx context.Context, userIDs []int64) (map[int64][]string, error) {
+	if len(userIDs) == 0 {
+		return map[int64][]string{}, nil
+	}
+	var rows []struct {
+		UserID      int64  `gorm:"column:user_id"`
+		Fingerprint string `gorm:"column:fingerprint"`
+	}
+	if err := db.Ctx(ctx).Model(&device_entity.Device{}).
+		Select("user_id, fingerprint").
+		Where("user_id IN ? AND status=?", userIDs, consts.ACTIVE).
+		Order("last_seen_at DESC").Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[int64][]string, len(rows))
+	for _, row := range rows {
+		out[row.UserID] = append(out[row.UserID], row.Fingerprint)
 	}
 	return out, nil
 }

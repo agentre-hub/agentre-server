@@ -14,6 +14,7 @@ import (
 	reflect "reflect"
 
 	device_entity "github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
+	device_repo "github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	gomock "go.uber.org/mock/gomock"
 )
 
@@ -69,6 +70,21 @@ func (m *MockDeviceRepo) FindByFingerprint(ctx context.Context, userID int64, fi
 func (mr *MockDeviceRepoMockRecorder) FindByFingerprint(ctx, userID, fingerprint any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindByFingerprint", reflect.TypeOf((*MockDeviceRepo)(nil).FindByFingerprint), ctx, userID, fingerprint)
+}
+
+// FingerprintsByUsers mocks base method.
+func (m *MockDeviceRepo) FingerprintsByUsers(ctx context.Context, userIDs []int64) (map[int64][]string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FingerprintsByUsers", ctx, userIDs)
+	ret0, _ := ret[0].(map[int64][]string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FingerprintsByUsers indicates an expected call of FingerprintsByUsers.
+func (mr *MockDeviceRepoMockRecorder) FingerprintsByUsers(ctx, userIDs any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FingerprintsByUsers", reflect.TypeOf((*MockDeviceRepo)(nil).FingerprintsByUsers), ctx, userIDs)
 }
 
 // ListActiveByUsers mocks base method.
@@ -128,6 +144,21 @@ func (m *MockDeviceRepo) Revoke(ctx context.Context, id, nowMs int64) error {
 func (mr *MockDeviceRepoMockRecorder) Revoke(ctx, id, nowMs any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Revoke", reflect.TypeOf((*MockDeviceRepo)(nil).Revoke), ctx, id, nowMs)
+}
+
+// StatsByUsers mocks base method.
+func (m *MockDeviceRepo) StatsByUsers(ctx context.Context, userIDs []int64) (map[int64]device_repo.DeviceStats, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "StatsByUsers", ctx, userIDs)
+	ret0, _ := ret[0].(map[int64]device_repo.DeviceStats)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// StatsByUsers indicates an expected call of StatsByUsers.
+func (mr *MockDeviceRepoMockRecorder) StatsByUsers(ctx, userIDs any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "StatsByUsers", reflect.TypeOf((*MockDeviceRepo)(nil).StatsByUsers), ctx, userIDs)
 }
 
 // Touch mocks base method.

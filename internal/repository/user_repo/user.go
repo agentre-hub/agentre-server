@@ -3,9 +3,11 @@ package user_repo
 
 import (
 	"context"
+	"strings"
 
 	"github.com/cago-frame/cago/database/db"
 	"github.com/cago-frame/cago/pkg/consts"
+	"gorm.io/gorm"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/user_entity"
 	"github.com/agentre-hub/agentre-server/internal/repository/dbutil"
@@ -29,6 +31,21 @@ type UserRepo interface {
 	// SetWebAuthnHandleIfEmpty 只在该列仍为空时写入，返回是否由本次写入落定。
 	// 多副本同时首次注册通行密钥时，由数据库裁决谁先写成，竞败方拿 false 回头再读一次。
 	SetWebAuthnHandleIfEmpty(ctx context.Context, id int64, handle []byte) (bool, error)
+	// ListForAdmin 交出后台账号清单的一页与过滤后的总数（规格 2026-12-03「账号」）。
+	ListForAdmin(ctx context.Context, q ListQuery) ([]*user_entity.User, int64, error)
+}
+
+// ListQuery 是后台账号清单的筛选条件与分页窗口。零值表示不过滤；Offset/Limit 由
+// 服务层夹好，仓储按收到的值原样下推。
+type ListQuery struct {
+	// Q 按名字或邮箱模糊匹配（LIKE，通配符会被转义成字面量）。
+	Q string
+	// Status 是 users.status 的取值，0 表示不按状态过滤。
+	Status int
+	// AdminOnly 只看管理员。
+	AdminOnly bool
+	Offset    int
+	Limit     int
 }
 
 var defaultUser UserRepo
@@ -74,4 +91,51 @@ func (u *userRepo) SetWebAuthnHandleIfEmpty(ctx context.Context, id int64, handl
 		return false, res.Error
 	}
 	return res.RowsAffected > 0, nil
+}
+
+// ListForAdmin 按注册时间倒序交出后台账号清单的一页。计数与取行走同一段 WHERE
+// （scoped），因此 total 永远是「这批筛选条件下有多少账号」而不是本页条数。
+func (u *userRepo) ListForAdmin(ctx context.Context, q ListQuery) ([]*user_entity.User, int64, error) {
+	var total int64
+	if err := u.scoped(ctx, q).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	tx := u.scoped(ctx, q).Order("createtime DESC, id DESC")
+	if q.Limit > 0 {
+		tx = tx.Limit(q.Limit)
+	}
+	if q.Offset > 0 {
+		tx = tx.Offset(q.Offset)
+	}
+	var out []*user_entity.User
+	if err := tx.Find(&out).Error; err != nil {
+		return nil, 0, err
+	}
+	return out, total, nil
+}
+
+// scoped 把筛选条件拼成同一段 WHERE。
+func (u *userRepo) scoped(ctx context.Context, q ListQuery) *gorm.DB {
+	tx := db.Ctx(ctx).Model(&user_entity.User{})
+	if q.Q != "" {
+		// MySQL 的 LIKE 默认以反斜杠为转义符：先把用户输入里的 \ % _ 变成字面量，
+		// 搜索框里敲的 % 才是「百分号」而不是「匹配任何东西」。
+		pattern := "%" + escapeLike(q.Q) + "%"
+		tx = tx.Where("display_name LIKE ? OR email LIKE ?", pattern, pattern)
+	}
+	if q.Status != 0 {
+		tx = tx.Where("status=?", q.Status)
+	}
+	if q.AdminOnly {
+		// 只筛管理员，不 JOIN：user_admins 上 user_id 唯一，EXISTS 与内连接同义，
+		// 而它不会把 users 的行复制一份。
+		tx = tx.Where("EXISTS (SELECT 1 FROM user_admins WHERE user_admins.user_id = users.id)")
+	}
+	return tx
+}
+
+// escapeLike 转义 LIKE 里三个有特殊含义的字符；反斜杠必须先转，否则会把后面刚加上
+// 的转义符再转一遍。
+func escapeLike(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }

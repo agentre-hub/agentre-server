@@ -63,6 +63,9 @@ type SyncObjectRepo interface {
 	// 返回删掉的行数。cutoff 由 service 按墓碑窗口算出：窗口内的墓碑必须留着，
 	// 它是尚未拉取的设备赖以知道「这行被删了」的唯一凭据。
 	DeleteTombstonesBefore(ctx context.Context, cutoff int64) (int64, error)
+	// StorageBytesByUsers 一次给出这些账号的同步数据占用（对象载荷 + 头像正文，
+	// 单位字节，按账号分组的查询）。口径定在这里，账号清单与用量页共用。
+	StorageBytesByUsers(ctx context.Context, userIDs []int64) (map[int64]int64, error)
 }
 
 // NaturalKey 是带自然键的对象（路径记录、CLI 覆盖）在账号内的自然键，与

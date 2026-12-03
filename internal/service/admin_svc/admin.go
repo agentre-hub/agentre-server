@@ -24,6 +24,8 @@ type AdminSvc interface {
 	SaveSettings(
 		ctx context.Context, actor setting_svc.Actor, section string, values json.RawMessage,
 	) (SettingsSave, error)
+	// Accounts 交出后台账号清单的一页（搜索、状态/角色筛选、分页）。
+	Accounts(ctx context.Context, actorID int64, q AccountQuery) (AccountPage, error)
 }
 
 type adminSvc struct {

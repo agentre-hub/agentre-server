@@ -23,6 +23,7 @@ func (r *RouterDeps) bindAdmin(g *mux.Router, consoleOrigins []string) {
 		middleware.RequireAdmin(),
 	)
 	group.Bind(
+		admin.Accounts,
 		admin.Audit,
 		admin.Settings,
 	)

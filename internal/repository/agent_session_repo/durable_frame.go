@@ -49,6 +49,10 @@ type DurableFrameRepo interface {
 	// 整段先清干净——WriteFrames 是 DO NOTHING，不清就是旧帧原地胜出。
 	// 一条都没有时是 no-op 而不是错误：删除与复位都要幂等。
 	DeleteFrames(ctx context.Context, userID int64, conversationID string) error
+	// SavedSessionBytesByUsers 一次给出这些账号「保存的对话」占用的字节数：只数
+	// 进了保存名单（agent_session_saves）的对话的帧载荷，按账号分组。账号清单与
+	// 用量页共用这一份口径。
+	SavedSessionBytesByUsers(ctx context.Context, userIDs []int64) (map[int64]int64, error)
 }
 
 var defaultDurableFrame DurableFrameRepo
