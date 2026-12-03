@@ -106,4 +106,7 @@ var zhCN = map[int]string{
 	DispatchEngineProfileRequired: "这个成员没有可用的引擎配置：成员、所在部门与账号都没有设置引擎配置",
 
 	AdminSettingsInvalid: "设置没有通过校验，请按提示逐项修改",
+
+	RegistrationClosed:    "这个服务器暂不开放注册",
+	EmailDomainNotAllowed: "这个邮箱不能在这个服务器注册",
 }

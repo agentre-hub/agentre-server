@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -32,6 +33,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/user_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_repo/mock_user_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/oauth_svc"
 )
 
 const testCookieName = "server_session"
@@ -617,4 +619,103 @@ func TestUnderHTTPS_Logout_ClearsHostPrefixedCookieWithSecure(t *testing.T) {
 	setCookie := resp.Header.Get("Set-Cookie")
 	assert.Contains(t, setCookie, session.HostCookieName+"=")
 	assert.Contains(t, setCookie, "Secure")
+}
+
+// setRegistrationRules 把注册规则装进运行设置，用例结束装回原值。
+func setRegistrationRules(t *testing.T, open bool, domains ...string) {
+	t.Helper()
+	prev := runtimesettings.Current()
+	t.Cleanup(func() { runtimesettings.Set(prev) })
+	v := runtimesettings.Defaults()
+	v.RegistrationOpen = open
+	v.AllowedEmailDomains = domains
+	runtimesettings.Set(v)
+}
+
+// registerBrandNewAccountMocks 让 user_svc 走到「全新账号」那一步：identity 与邮箱都
+// 查不到。注册规则要在开事务之前挡住它，所以这里不给 Create 任何期望——真去建号
+// 就是 gomock 的意外调用。
+func registerBrandNewAccountMocks(t *testing.T, email string) {
+	t.Helper()
+	ctrl := gomock.NewController(t)
+	t.Cleanup(ctrl.Finish)
+	userMock := mock_user_repo.NewMockUserRepo(ctrl)
+	identityMock := mock_user_identity_repo.NewMockUserIdentityRepo(ctrl)
+	identityMock.EXPECT().
+		FindByProviderUID(gomock.Any(), user_identity_entity.ProviderGithub, gomock.Any()).
+		Return(nil, nil)
+	userMock.EXPECT().FindByEmail(gomock.Any(), email).Return(nil, nil)
+	user_repo.RegisterUser(userMock)
+	user_identity_repo.RegisterUserIdentity(identityMock)
+	t.Cleanup(func() {
+		user_repo.RegisterUser(nil)
+		user_identity_repo.RegisterUserIdentity(nil)
+	})
+}
+
+// fakeGithub 是 oauth_svc.GithubClient 的替身：回调这条路要走到「按资料建号」那一步，
+// 不替身就得真的连 GitHub。
+type fakeGithub struct{ profile oauth_svc.Profile }
+
+func (f fakeGithub) BuildAuthorizeURL(state string) string { return "/fake?state=" + state }
+func (f fakeGithub) ExchangeCode(context.Context, string) (string, error) {
+	return "access-token", nil
+}
+
+func (f fakeGithub) FetchProfile(context.Context, string) (*oauth_svc.Profile, error) {
+	p := f.profile
+	return &p, nil
+}
+
+// githubCallbackOnce 走一次完整的 GitHub 回调，返回不跟随重定向的响应。
+func githubCallbackOnce(t *testing.T, server *httptest.Server, profile oauth_svc.Profile) *http.Response {
+	t.Helper()
+	prev := oauth_svc.DefaultGithub()
+	oauth_svc.SetDefaultGithub(fakeGithub{profile: profile})
+	t.Cleanup(func() { oauth_svc.SetDefaultGithub(prev) })
+
+	state, err := auth_svc.Default().CreateOAuthState(context.Background(),
+		auth_svc.OAuthStatePayload{Next: "/"})
+	require.NoError(t, err)
+
+	client := &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	req, err := http.NewRequest(http.MethodGet,
+		server.URL+"/v1/auth/oauth/github/callback?code=c&state="+url.QueryEscape(state), nil)
+	require.NoError(t, err)
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	return resp
+}
+
+// 规格「设置」：注册关掉时，本来要新建账号的 GitHub 登录被拒，登录页显示
+// 「这个服务器暂不开放注册」。
+func TestGithubCallback_RegistrationClosed_RedirectsToLoginError(t *testing.T) {
+	server := newAuthTestServer(t)
+	setRegistrationRules(t, false)
+	registerBrandNewAccountMocks(t, "new@example.com")
+
+	resp := githubCallbackOnce(t, server, oauth_svc.Profile{
+		ID: 1, Login: "alice", Email: "new@example.com",
+	})
+
+	require.Equal(t, http.StatusFound, resp.StatusCode)
+	assert.Equal(t, "/login?err=registration_closed", resp.Header.Get("Location"))
+}
+
+// 规格「设置」：设了域名名单时，邮箱域名不在名单里的新账号被拒，登录页显示
+// 「这个邮箱不能在这个服务器注册」。
+func TestGithubCallback_EmailDomainNotAllowed_RedirectsToLoginError(t *testing.T) {
+	server := newAuthTestServer(t)
+	setRegistrationRules(t, true, "example.com")
+	registerBrandNewAccountMocks(t, "someone@other.test")
+
+	resp := githubCallbackOnce(t, server, oauth_svc.Profile{
+		ID: 2, Login: "bob", Email: "someone@other.test",
+	})
+
+	require.Equal(t, http.StatusFound, resp.StatusCode)
+	assert.Equal(t, "/login?err=email_domain_not_allowed", resp.Header.Get("Location"))
 }

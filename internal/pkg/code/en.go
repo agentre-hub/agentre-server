@@ -98,4 +98,7 @@ var en = map[int]string{
 	DispatchEngineProfileRequired: "this member has no engine profile: neither the member, its departments nor the account set one",
 
 	AdminSettingsInvalid: "the settings did not pass validation; fix the fields listed in the response",
+
+	RegistrationClosed:    "this server is not accepting new sign-ups",
+	EmailDomainNotAllowed: "this email address cannot sign up on this server",
 }

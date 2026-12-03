@@ -14,6 +14,8 @@
     "github_email_missing": "请在 GitHub 设置中将主邮箱设为已验证后重试。",
     "access_denied": "你取消了 GitHub 授权。",
     "user_banned": "该账号已被封禁，如有疑问请联系管理员。",
+    "registration_closed": "这个服务器暂不开放注册",
+    "email_domain_not_allowed": "这个邮箱不能在这个服务器注册",
     "passkey_cancelled": "验证已取消。可以再试一次，或改用 GitHub 登录。",
     "passkey_failed": "通行密钥登录没有成功，请再试一次，或改用 GitHub 登录。",
     "passkey_challenge_invalid": "这次验证已经过期，请重新点一次「用通行密钥登录」。",

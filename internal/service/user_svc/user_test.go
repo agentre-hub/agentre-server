@@ -7,6 +7,7 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/cago-frame/cago/pkg/consts"
+	"github.com/cago-frame/cago/pkg/utils/httputils"
 	"github.com/go-sql-driver/mysql"
 	"github.com/smartystreets/goconvey/convey"
 	"github.com/stretchr/testify/assert"
@@ -14,7 +15,9 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/user_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/user_identity_entity"
+	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/dberr"
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo/mock_sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_identity_repo"
@@ -77,6 +80,28 @@ func setupUserTxTest(t *testing.T) (
 	mS := registerSyncStateMock(t)
 	ctx, txLog := hubtest.TxDatabase(t)
 	return ctx, txLog, mU, mA, mI, mS
+}
+
+// setRegistration 换掉注册规则（规格 2026-12-03「设置」），用例结束装回原值：
+// 设置是进程内持有人，串用例会互相污染。
+func setRegistration(t *testing.T, open bool, domains ...string) {
+	t.Helper()
+	prev := runtimesettings.Current()
+	t.Cleanup(func() { runtimesettings.Set(prev) })
+	v := runtimesettings.Defaults()
+	v.RegistrationOpen = open
+	v.AllowedEmailDomains = domains
+	runtimesettings.Set(v)
+}
+
+// wantCode 断言 err 是成形错误且业务码就是 want（服务层的裁决以码的形式交给控制器）。
+func wantCode(t *testing.T, err error, want int) {
+	t.Helper()
+	var he *httputils.Error
+	if !assert.ErrorAs(t, err, &he) {
+		return
+	}
+	assert.Equal(t, want, he.Code)
 }
 
 func TestFindOrCreateFromGithub(t *testing.T) {
@@ -325,6 +350,105 @@ func TestFindOrCreateFromGithub(t *testing.T) {
 			assert.ErrorIs(t, err, boom)
 			assert.Nil(t, u)
 			assert.NoError(t, mock.ExpectationsWereMet())
+		})
+
+		// 规格「设置」：注册关掉时，只有「本来要新建账号」这条登录被拒。
+		convey.Convey("注册关闭 + 全新账号 → 拒绝建号，事务根本不打开", func() {
+			setRegistration(t, false)
+			ctx, txLog, mU, _, mI, _ := setupUserTxTest(t)
+			mI.EXPECT().FindByProviderUID(gomock.Any(), "github", "12345").Return(nil, nil)
+			mU.EXPECT().FindByEmail(gomock.Any(), "a@b.com").Return(nil, nil)
+
+			u, err := User().FindOrCreateFromGithub(ctx, GithubProfile{GithubID: "12345", Email: "a@b.com"})
+
+			assert.Nil(t, u)
+			wantCode(t, err, code.RegistrationClosed)
+			assert.Empty(t, txLog.Events(), "被注册规则挡住时不该开事务")
+		})
+
+		// 已有账号照常登录：注册规则只管新建账号。
+		convey.Convey("注册关闭 + identity 已存在 → 照常登录", func() {
+			setRegistration(t, false)
+			ctx, mU, _, mI, _ := setupUserTest(t)
+			mI.EXPECT().FindByProviderUID(gomock.Any(), "github", "12345").
+				Return(&user_identity_entity.UserIdentity{UserID: 7}, nil)
+			mU.EXPECT().FindIgnoreStatus(gomock.Any(), int64(7)).
+				Return(&user_entity.User{ID: 7, Status: consts.ACTIVE, Email: "a@b.com"}, nil)
+
+			u, err := User().FindOrCreateFromGithub(ctx, GithubProfile{GithubID: "12345", Email: "a@b.com"})
+
+			assert.NoError(t, err)
+			assert.Equal(t, int64(7), u.ID)
+		})
+
+		// 按邮箱绑定到已有账号同样不算新建账号。
+		convey.Convey("注册关闭 + 邮箱命中已有账号 → 照常绑定登录", func() {
+			setRegistration(t, false)
+			ctx, mU, _, mI, _ := setupUserTest(t)
+			mI.EXPECT().FindByProviderUID(gomock.Any(), "github", "12345").Return(nil, nil)
+			mU.EXPECT().FindByEmail(gomock.Any(), "a@b.com").
+				Return(&user_entity.User{ID: 9, Status: consts.ACTIVE, Email: "a@b.com"}, nil)
+			mI.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)
+
+			u, err := User().FindOrCreateFromGithub(ctx, GithubProfile{GithubID: "12345", Email: "a@b.com"})
+
+			assert.NoError(t, err)
+			assert.Equal(t, int64(9), u.ID)
+		})
+
+		// 域名名单不区分大小写、精确匹配（规格「设置」的注册那一节）。
+		convey.Convey("域名名单命中（大小写不同）→ 建号照常", func() {
+			setRegistration(t, true, "example.com")
+			ctx, txLog, mU, mA, mI, mS := setupUserTxTest(t)
+			mI.EXPECT().FindByProviderUID(gomock.Any(), "github", "12345").Return(nil, nil)
+			mU.EXPECT().FindByEmail(gomock.Any(), "Alice@Example.COM").Return(nil, nil)
+			gomock.InOrder(
+				mU.EXPECT().Create(gomock.Any(), gomock.Any()).
+					DoAndReturn(func(_ context.Context, u *user_entity.User) error { u.ID = 100; return nil }),
+				mA.EXPECT().ClaimBootstrap(gomock.Any(), int64(100)).Return(false, nil),
+				mS.EXPECT().EnsureSeq(gomock.Any(), int64(100)).Return(nil),
+			)
+			mI.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)
+
+			u, err := User().FindOrCreateFromGithub(ctx, GithubProfile{GithubID: "12345", Email: "Alice@Example.COM"})
+
+			assert.NoError(t, err)
+			assert.Equal(t, int64(100), u.ID)
+			assert.Equal(t, []string{hubtest.TxBegin, hubtest.TxCommit}, txLog.Events())
+		})
+
+		convey.Convey("域名不在名单里 → 拒绝建号，事务根本不打开", func() {
+			setRegistration(t, true, "example.com")
+			ctx, txLog, mU, _, mI, _ := setupUserTxTest(t)
+			mI.EXPECT().FindByProviderUID(gomock.Any(), "github", "12345").Return(nil, nil)
+			mU.EXPECT().FindByEmail(gomock.Any(), "a@other.com").Return(nil, nil)
+
+			u, err := User().FindOrCreateFromGithub(ctx, GithubProfile{GithubID: "12345", Email: "a@other.com"})
+
+			assert.Nil(t, u)
+			wantCode(t, err, code.EmailDomainNotAllowed)
+			assert.Empty(t, txLog.Events(), "被注册规则挡住时不该开事务")
+		})
+
+		// 名单为空 = 不限：任何邮箱都能建号。
+		convey.Convey("域名名单为空 → 任何邮箱都建号", func() {
+			setRegistration(t, true)
+			ctx, txLog, mU, mA, mI, mS := setupUserTxTest(t)
+			mI.EXPECT().FindByProviderUID(gomock.Any(), "github", "12345").Return(nil, nil)
+			mU.EXPECT().FindByEmail(gomock.Any(), "a@anywhere.test").Return(nil, nil)
+			gomock.InOrder(
+				mU.EXPECT().Create(gomock.Any(), gomock.Any()).
+					DoAndReturn(func(_ context.Context, u *user_entity.User) error { u.ID = 100; return nil }),
+				mA.EXPECT().ClaimBootstrap(gomock.Any(), int64(100)).Return(false, nil),
+				mS.EXPECT().EnsureSeq(gomock.Any(), int64(100)).Return(nil),
+			)
+			mI.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)
+
+			u, err := User().FindOrCreateFromGithub(ctx, GithubProfile{GithubID: "12345", Email: "a@anywhere.test"})
+
+			assert.NoError(t, err)
+			assert.Equal(t, int64(100), u.ID)
+			assert.Equal(t, []string{hubtest.TxBegin, hubtest.TxCommit}, txLog.Events())
 		})
 
 		// 边界：重查一次后仍然撞键 → 不再重查，报错。

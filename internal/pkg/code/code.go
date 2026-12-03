@@ -242,4 +242,9 @@ const (
 	// AdminSettingsInvalid 保存的运行设置没通过校验：哪些字段不合法、为什么，在响应的
 	// data.errors 里逐条给出（一次保存只涉及一个分节）。
 	AdminSettingsInvalid = 31400
+	// RegistrationClosed 注册关掉时，本来要新建账号的登录被拒（规格「设置 · 注册规则只
+	// 管新建账号」）。已有账号照常登录，所以它不是登录失败，只是这条新账号路不通。
+	RegistrationClosed = 31401
+	// EmailDomainNotAllowed 设了邮箱域名名单，新账号的邮箱域名不在名单里。
+	EmailDomainNotAllowed = 31402
 )
