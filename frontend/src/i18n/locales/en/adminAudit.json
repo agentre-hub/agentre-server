@@ -1,3 +1,52 @@
 {
-  "title": "Audit log"
+  "title": "Audit log",
+  "filter": {
+    "actor": "Operator",
+    "actorAll": "All operators",
+    "action": "Action",
+    "actionAll": "All actions",
+    "range": "Time range",
+    "search": "Search object",
+    "rangeValues": {
+      "7": "Last 7 days",
+      "30": "Last 30 days",
+      "90": "Last 90 days",
+      "all": "All time"
+    }
+  },
+  "columns": {
+    "time": "Time",
+    "actor": "Operator",
+    "action": "Action",
+    "object": "Object",
+    "ip": "IP"
+  },
+  "actions": {
+    "ban": "Ban",
+    "unban": "Unban",
+    "delete_account": "Delete account",
+    "grant_admin": "Grant admin",
+    "revoke_admin": "Revoke admin",
+    "sign_out_all": "Sign out everywhere",
+    "revoke_device": "Revoke device",
+    "end_session": "End session",
+    "revoke_token": "Revoke token",
+    "close_forward": "Close port forward",
+    "update_settings": "Update settings"
+  },
+  "detail": {
+    "reason": "Reason",
+    "empty": "Empty",
+    "on": "On",
+    "off": "Off",
+    "changeTo": "to",
+    "expand": "Show details",
+    "collapse": "Hide details",
+    "listSeparator": ", "
+  },
+  "empty": {
+    "title": "No entries",
+    "body": "Nothing matches these filters."
+  },
+  "loadFailed": "Couldn't load the audit log"
 }

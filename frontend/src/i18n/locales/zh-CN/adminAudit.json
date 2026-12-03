@@ -1,3 +1,52 @@
 {
-  "title": "审计日志"
+  "title": "审计日志",
+  "filter": {
+    "actor": "操作者",
+    "actorAll": "全部操作者",
+    "action": "操作",
+    "actionAll": "全部操作",
+    "range": "时间范围",
+    "search": "搜索对象",
+    "rangeValues": {
+      "7": "近 7 天",
+      "30": "近 30 天",
+      "90": "近 90 天",
+      "all": "全部时间"
+    }
+  },
+  "columns": {
+    "time": "时间",
+    "actor": "操作者",
+    "action": "操作",
+    "object": "对象",
+    "ip": "IP"
+  },
+  "actions": {
+    "ban": "封禁",
+    "unban": "解封",
+    "delete_account": "删除账号",
+    "grant_admin": "设为管理员",
+    "revoke_admin": "取消管理员",
+    "sign_out_all": "退出所有登录",
+    "revoke_device": "撤销设备",
+    "end_session": "退出单条网页登录",
+    "revoke_token": "撤销令牌",
+    "close_forward": "关闭端口转发",
+    "update_settings": "修改设置"
+  },
+  "detail": {
+    "reason": "原因",
+    "empty": "空",
+    "on": "开",
+    "off": "关",
+    "changeTo": "到",
+    "expand": "展开详情",
+    "collapse": "收起详情",
+    "listSeparator": "、"
+  },
+  "empty": {
+    "title": "没有记录",
+    "body": "没有符合当前筛选条件的记录。"
+  },
+  "loadFailed": "无法加载审计日志"
 }
