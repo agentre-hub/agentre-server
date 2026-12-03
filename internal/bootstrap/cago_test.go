@@ -7,7 +7,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/cago-frame/cago/configs"
 	"github.com/cago-frame/cago/configs/memory"
@@ -49,6 +48,7 @@ func TestServerConfig_HasNoCredentialTTLOrPasskeyCapKeys(t *testing.T) {
 	// 规格 2026-12-03「设置」的版本检查三行（开关、来源地址、缓存时长）：三项都只在
 	// 后台改，配置文件里不该再有 release 这一节。
 	assert.NotContains(t, serverKeys, "release", "版本检查三项只在运行设置里")
+	assert.NotContains(t, serverKeys, "account_gate", "闸门缓存时长是固定常量，不再是配置")
 }
 
 // 已经删掉的键照旧写在 yaml 里：不能让启动失败（mapstructure 忽略不认识的键），也不该
@@ -96,8 +96,7 @@ func TestLoadServerConfig_UnknownSectionDoesNotBreakLoading(t *testing.T) {
 
 	got := LoadServerConfig(context.Background(), cfg)
 
-	assert.Equal(t, time.Minute, got.AccountGate.CacheTTL,
-		"不认识的段被忽略，其余缺省值照常补齐")
+	assert.Empty(t, got.PublicURL, "不认识的段被忽略，其余缺省值照常补齐")
 }
 
 func TestLoadServerConfig_DoesNotReadRemovedHubRoot(t *testing.T) {
@@ -112,33 +111,6 @@ func TestLoadServerConfig_DoesNotReadRemovedHubRoot(t *testing.T) {
 	assert.Empty(t, got.PublicURL)
 }
 
-// 闸门缓存 TTL 决定「改库封禁后多久在所有入口失效」这个可观察上界，配置缺省时必须
-// 落到 60 秒，而不是 0——0 会让 Redis 里的判定结论永不过期，封禁就再也生效不了。
-func TestLoadServerConfig_AccountGateCacheTTLDefaultsToOneMinute(t *testing.T) {
-	cfg, err := configs.NewConfig("agentre-server", configs.WithSource(memory.NewSource(map[string]interface{}{
-		"server": map[string]interface{}{},
-	})))
-	assert.NoError(t, err)
-
-	got := LoadServerConfig(context.Background(), cfg)
-
-	assert.Equal(t, time.Minute, got.AccountGate.CacheTTL)
-}
-
-// 走真实的 YAML 文件源：configs/*.yaml 里写的是 server.account_gate.cache_ttl，
-// 键名对不上的话运维改了配置也不生效，而内存源（JSON 编解码）根本表达不出这个键。
-func TestLoadServerConfig_AccountGateCacheTTLIsConfigurable(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.yaml")
-	assert.NoError(t, os.WriteFile(path, []byte(
-		"env: dev\ndebug: true\nsource: file\nserver:\n  account_gate:\n    cache_ttl: 5s\n"), 0o600))
-	cfg, err := configs.NewConfig("agentre-server", configs.WithConfigFile(path))
-	assert.NoError(t, err)
-
-	got := LoadServerConfig(context.Background(), cfg)
-
-	assert.Equal(t, 5*time.Second, got.AccountGate.CacheTTL)
-}
-
 // 中间件与中继心跳在闸门未装配时按「不判定」处理（判定无从做起），因此「生产上一定
 // 装配」这件事必须由这里钉住：漏了它，四条鉴权路径会安静地退回封禁前的行为。
 func TestRegisterDefaults_InstallsAccountGate(t *testing.T) {
@@ -146,7 +118,7 @@ func TestRegisterDefaults_InstallsAccountGate(t *testing.T) {
 	user_svc.SetGate(nil)
 	t.Cleanup(func() { user_svc.SetGate(nil) })
 
-	RegisterDefaults(&ServerConfig{AccountGate: AccountGateConfig{CacheTTL: time.Minute}})
+	RegisterDefaults(&ServerConfig{})
 
 	assert.NotNil(t, user_svc.Gate(), "RegisterDefaults 必须装配账号闸门")
 }
@@ -165,7 +137,7 @@ func TestRegisterDefaults_InstallsOrgWritePorts(t *testing.T) {
 		sync_svc.SetProjectDefaultDeviceClearer(nil)
 	})
 
-	RegisterDefaults(&ServerConfig{AccountGate: AccountGateConfig{CacheTTL: time.Minute}})
+	RegisterDefaults(&ServerConfig{})
 
 	assert.True(t, orgwrite.BroadcasterInstalled(), "RegisterDefaults 必须装配 sync 版本信号的广播出口")
 	assert.True(t, sync_svc.LeaseRevokerInstalled(), "RegisterDefaults 必须装配租约判定")

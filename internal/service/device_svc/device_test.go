@@ -456,6 +456,28 @@ func TestExchangeToken_IssuesOpaqueAccessTokenStoredOnlyAsDigest(t *testing.T) {
 	assert.Equal(t, int(runtimesettings.Current().AccessTTL/time.Second), out.ExpiresIn, "有效期取签发时生效的设置")
 }
 
+// 封禁账号要把该账号每台设备名下的令牌都作废，但设备行本身留着：解封之后设备只需
+// 重新登录，不需要重新配对。时间取服务自己的时钟，交给仓储一次落到 revoked_at 与
+// access_expires_at 两列上。
+func TestRevokeAllTokens_RevokesEveryTokenOfTheAccount(t *testing.T) {
+	ctx, _, mT, _, svc, _ := setupDeviceTest(t)
+	mT.EXPECT().RevokeAllForUser(gomock.Any(), int64(7), gomock.Any()).
+		DoAndReturn(func(_ context.Context, userID, nowMs int64) error {
+			assert.Equal(t, int64(7), userID)
+			assert.Positive(t, nowMs)
+			return nil
+		})
+
+	require.NoError(t, svc.RevokeAllTokens(ctx, 7))
+}
+
+func TestRevokeAllTokens_RepositoryFailureSurfaces(t *testing.T) {
+	ctx, _, mT, _, svc, _ := setupDeviceTest(t)
+	mT.EXPECT().RevokeAllForUser(gomock.Any(), int64(7), gomock.Any()).Return(assert.AnError)
+
+	assert.ErrorIs(t, svc.RevokeAllTokens(ctx, 7), assert.AnError)
+}
+
 func TestRevoke(t *testing.T) {
 	convey.Convey("Revoke", t, func() {
 		// S4：撤销立即生效——该设备名下的 access token（含刷新轮换出的旧令牌）当场解析

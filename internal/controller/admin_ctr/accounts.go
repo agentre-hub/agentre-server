@@ -48,6 +48,29 @@ func (a *Admin) Accounts(c *gin.Context, req *api.AccountsRequest) (*api.Account
 	return resp, nil
 }
 
+// BanAccount 封禁一个账号（规格 2026-12-03「账号」、决策 15）。操作者只从
+// middleware.AdminActor 取；原因原样交给服务层裁剪、限长并写进审计。
+func (a *Admin) BanAccount(c *gin.Context, req *api.BanAccountRequest) (*api.AccountStatusResponse, error) {
+	actor, _ := middleware.AdminActor(c.Request.Context())
+	if err := a.svc.Ban(c.Request.Context(), adminActor(actor), req.ID, req.Reason); err != nil {
+		return nil, err
+	}
+	return &api.AccountStatusResponse{Status: "banned"}, nil
+}
+
+// UnbanAccount 解封一个账号：恢复登录能力，设备需要重新登录（决策 15）。
+func (a *Admin) UnbanAccount(c *gin.Context, req *api.UnbanAccountRequest) (*api.AccountStatusResponse, error) {
+	actor, _ := middleware.AdminActor(c.Request.Context())
+	if err := a.svc.Unban(c.Request.Context(), adminActor(actor), req.ID); err != nil {
+		return nil, err
+	}
+	return &api.AccountStatusResponse{Status: "active"}, nil
+}
+
+func adminActor(actor middleware.Actor) admin_svc.Actor {
+	return admin_svc.Actor{ID: actor.ID, Name: actor.Name, Email: actor.Email, IP: actor.IP}
+}
+
 // AccountDetail 交出一个账号的详情（规格 2026-12-03「账号」详情）。
 //
 // 这次请求自己的会话 sid 从 cookie 取：它只用来在清单里标出「当前这一条」，服务层

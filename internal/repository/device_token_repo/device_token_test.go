@@ -26,6 +26,25 @@ func TestRevokeChain(t *testing.T) {
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
+// 封禁一个账号要同时断掉两种凭据：refresh token 靠 revoked_at，已经签发的 access
+// token 只看 access_expires_at（revoked_at 不参与判定），所以这一次写入必须把两列
+// 都落到同一批行上——只写其中一列都会留下一半还能用的令牌。
+func TestRevokeAllForUser_RevokesBothCredentialKinds(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+	r := NewDeviceToken()
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta(
+		"UPDATE `device_tokens` SET `access_expires_at`=LEAST(access_expires_at, ?),`revoked_at`=? "+
+			"WHERE device_id IN (SELECT `id` FROM `devices` WHERE user_id=?)")).
+		WithArgs(int64(1700000000000), int64(1700000000000), int64(7)).
+		WillReturnResult(sqlmock.NewResult(0, 5))
+	mock.ExpectCommit()
+
+	assert.NoError(t, r.RevokeAllForUser(ctx, 7, 1700000000000))
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
 func TestDeleteByDevice(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	r := NewDeviceToken()

@@ -6,6 +6,12 @@ import "github.com/cago-frame/cago/server/mux"
 // AccountsPath 是后台账号清单的路径。
 const AccountsPath = "/v1/admin/accounts"
 
+// 账号封禁/解封的路径。它们写在 Meta 里，控制器测试也要按同一份常量发请求。
+const (
+	BanAccountPath   = "/v1/admin/accounts/:id/ban"
+	UnbanAccountPath = "/v1/admin/accounts/:id/unban"
+)
+
 // AccountsRequest 读一页账号。q 按名字或邮箱搜索；status / role 是固定取值，空串
 // 表示全部；分页缺省值由服务层补齐。
 type AccountsRequest struct {
@@ -117,4 +123,23 @@ type AccountDetailResponse struct {
 	Sessions     []AccountSession `json:"sessions"`
 	Tokens       []AccountToken   `json:"tokens"`
 	Data         AccountData      `json:"data"`
+}
+
+// BanAccountRequest 封禁一个账号。reason 只进审计（规格 2026-12-03「账号」），
+// 省略或空白都表示没有原因。
+type BanAccountRequest struct {
+	mux.Meta `path:"/v1/admin/accounts/:id/ban" method:"POST"`
+	ID       int64  `uri:"id" binding:"required,min=1"`
+	Reason   string `json:"reason"`
+}
+
+// UnbanAccountRequest 解封一个账号。
+type UnbanAccountRequest struct {
+	mux.Meta `path:"/v1/admin/accounts/:id/unban" method:"POST"`
+	ID       int64 `uri:"id" binding:"required,min=1"`
+}
+
+// AccountStatusResponse 是封禁/解封之后该账号的状态。
+type AccountStatusResponse struct {
+	Status string `json:"status"`
 }

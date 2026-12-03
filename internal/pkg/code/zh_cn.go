@@ -109,4 +109,7 @@ var zhCN = map[int]string{
 
 	RegistrationClosed:    "这个服务器暂不开放注册",
 	EmailDomainNotAllowed: "这个邮箱不能在这个服务器注册",
+
+	AdminSelf:   "不能对自己的账号执行这个操作",
+	AdminTarget: "不能直接操作管理员账号，请先取消管理员",
 }

@@ -33,6 +33,9 @@ type UserRepo interface {
 	SetWebAuthnHandleIfEmpty(ctx context.Context, id int64, handle []byte) (bool, error)
 	// ListForAdmin 交出后台账号清单的一页与过滤后的总数（规格 2026-12-03「账号」）。
 	ListForAdmin(ctx context.Context, q ListQuery) ([]*user_entity.User, int64, error)
+	// SetStatus 改账号状态（封禁/解封）。封禁的账号不在 Find 的结论里，所以这个写入口
+	// 不能顺带过滤状态，否则解封就再也写不回去。
+	SetStatus(ctx context.Context, id int64, status int) error
 }
 
 // ListQuery 是后台账号清单的筛选条件与分页窗口。零值表示不过滤；Offset/Limit 由
@@ -70,6 +73,10 @@ func (u *userRepo) FindIgnoreStatus(ctx context.Context, id int64) (*user_entity
 
 func (u *userRepo) FindByEmail(ctx context.Context, email string) (*user_entity.User, error) {
 	return dbutil.FindOne[user_entity.User](db.Ctx(ctx).Where("email=? AND status=?", email, consts.ACTIVE))
+}
+
+func (u *userRepo) SetStatus(ctx context.Context, id int64, status int) error {
+	return db.Ctx(ctx).Model(&user_entity.User{}).Where("id=?", id).Update("status", status).Error
 }
 
 func (u *userRepo) WebAuthnHandle(ctx context.Context, id int64) ([]byte, error) {

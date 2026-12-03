@@ -29,8 +29,15 @@ func setupGate(t *testing.T, ttl time.Duration) (*mock_user_repo.MockUserRepo, *
 	user_repo.RegisterUser(repo)
 	mini := miniredis.RunT(t)
 	client := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
-	t.Cleanup(func() { _ = client.Close() })
-	return repo, mini, NewGate(client, ttl)
+	gate := NewGate(client, ttl)
+	// 主动撤销（InvalidateGate）走的是已装配的那一份，与生产同一个入口。
+	prev := Gate()
+	SetGate(gate)
+	t.Cleanup(func() {
+		SetGate(prev)
+		_ = client.Close()
+	})
+	return repo, mini, gate
 }
 
 // errCode 取出闸门拒绝时用的业务码：中间件按它渲染 code/msg/data 信封。
@@ -104,6 +111,37 @@ func TestAccountGate_VerdictExpiresAfterConfiguredTTL(t *testing.T) {
 	err := gate.Check(ctx, 7)
 	require.Error(t, err, "TTL 过后必须重新查库，改库封禁才会生效")
 	assert.Equal(t, code.UserBanned, errCode(t, err))
+}
+
+// 封禁/解封必须能主动丢掉已经缓存的结论：否则「立即生效」要等满一个 TTL 才可观察，
+// 而 TTL 内四条鉴权路径都还拿着「可用」那一条。丢完之后下一次判定必须重新查库。
+func TestAccountGate_Invalidate_GivenACachedUsableVerdict_ThenTheNextCheckReReadsTheDatabase(t *testing.T) {
+	repo, _, gate := setupGate(t, time.Minute)
+	ctx := context.Background()
+	gomock.InOrder(
+		repo.EXPECT().FindIgnoreStatus(gomock.Any(), int64(7)).
+			Return(&user_entity.User{ID: 7, Status: consts.ACTIVE}, nil),
+		repo.EXPECT().FindIgnoreStatus(gomock.Any(), int64(7)).
+			Return(&user_entity.User{ID: 7, Status: consts.BAN}, nil),
+	)
+
+	require.NoError(t, gate.Check(ctx, 7))
+	require.NoError(t, gate.Check(ctx, 7), "TTL 内的第二次判定该走缓存")
+
+	require.NoError(t, InvalidateGate(ctx, 7))
+
+	err := gate.Check(ctx, 7)
+	require.Error(t, err, "缓存被丢掉之后必须重新查库，封禁才会立即生效")
+	assert.Equal(t, code.UserBanned, errCode(t, err))
+}
+
+// 缓存里本来就没有这个账号时撤销是空操作，不该把一次封禁报成失败。
+func TestAccountGate_Invalidate_IsANoOpWithoutACachedVerdict(t *testing.T) {
+	_, _, gate := setupGate(t, time.Minute)
+
+	require.NoError(t, InvalidateGate(context.Background(), 7))
+	require.NoError(t, InvalidateGate(context.Background(), 7))
+	assert.NotNil(t, gate)
 }
 
 // 读缓存失败回落查库：Redis 抖一下不该让封禁判定整个失效，也不该把请求全部拒掉。

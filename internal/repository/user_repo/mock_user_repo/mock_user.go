@@ -117,6 +117,20 @@ func (mr *MockUserRepoMockRecorder) ListForAdmin(ctx, q any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListForAdmin", reflect.TypeOf((*MockUserRepo)(nil).ListForAdmin), ctx, q)
 }
 
+// SetStatus mocks base method.
+func (m *MockUserRepo) SetStatus(ctx context.Context, id int64, status int) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetStatus", ctx, id, status)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// SetStatus indicates an expected call of SetStatus.
+func (mr *MockUserRepoMockRecorder) SetStatus(ctx, id, status any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetStatus", reflect.TypeOf((*MockUserRepo)(nil).SetStatus), ctx, id, status)
+}
+
 // SetWebAuthnHandleIfEmpty mocks base method.
 func (m *MockUserRepo) SetWebAuthnHandleIfEmpty(ctx context.Context, id int64, handle []byte) (bool, error) {
 	m.ctrl.T.Helper()

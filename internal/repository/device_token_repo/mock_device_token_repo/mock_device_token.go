@@ -128,6 +128,20 @@ func (mr *MockDeviceTokenRepoMockRecorder) Revoke(ctx, id, nowMs any) *gomock.Ca
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Revoke", reflect.TypeOf((*MockDeviceTokenRepo)(nil).Revoke), ctx, id, nowMs)
 }
 
+// RevokeAllForUser mocks base method.
+func (m *MockDeviceTokenRepo) RevokeAllForUser(ctx context.Context, userID, nowMs int64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RevokeAllForUser", ctx, userID, nowMs)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// RevokeAllForUser indicates an expected call of RevokeAllForUser.
+func (mr *MockDeviceTokenRepoMockRecorder) RevokeAllForUser(ctx, userID, nowMs any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RevokeAllForUser", reflect.TypeOf((*MockDeviceTokenRepo)(nil).RevokeAllForUser), ctx, userID, nowMs)
+}
+
 // RevokeChain mocks base method.
 func (m *MockDeviceTokenRepo) RevokeChain(ctx context.Context, deviceID, nowMs int64) error {
 	m.ctrl.T.Helper()

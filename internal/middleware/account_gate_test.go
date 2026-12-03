@@ -54,6 +54,81 @@ func installAccountGate(t *testing.T, status int) {
 	})
 }
 
+// installSwitchableGate 装一台能改判定的闸门：先用可用账号把「可用」缓存下来，再翻转
+// 账号状态并主动清缓存。封禁必须走这条路径——缓存不丢的话，TTL 内它还是放行的。
+func installSwitchableGate(t *testing.T, banned *bool) {
+	t.Helper()
+	ctrl := gomock.NewController(t)
+	t.Cleanup(ctrl.Finish)
+	repo := mock_user_repo.NewMockUserRepo(ctrl)
+	repo.EXPECT().FindIgnoreStatus(gomock.Any(), int64(7)).DoAndReturn(
+		func(context.Context, int64) (*user_entity.User, error) {
+			status := consts.ACTIVE
+			if *banned {
+				status = consts.BAN
+			}
+			return &user_entity.User{ID: 7, Status: status}, nil
+		}).AnyTimes()
+	user_repo.RegisterUser(repo)
+	mini := miniredis.RunT(t)
+	client := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
+	user_svc.SetGate(user_svc.NewGate(client, time.Minute))
+	t.Cleanup(func() {
+		user_svc.SetGate(nil)
+		user_repo.RegisterUser(nil)
+		_ = client.Close()
+	})
+}
+
+// 封禁立即生效：清掉缓存之后，同一个会话与同一枚设备令牌的下一次请求就必须被拒，
+// 不能等满一个缓存 TTL。
+func TestAccountGate_Invalidate_RejectsSessionAndBearerImmediately(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, branch := range []struct {
+		name   string
+		route  func() *gin.Engine
+		attach func(*http.Request)
+	}{
+		{"网页会话", func() *gin.Engine { return gatedRoute(middleware.SessionAuth()) },
+			func(req *http.Request) { req.AddCookie(sessionCookieFor(t, 7)) }},
+		{"设备令牌", func() *gin.Engine { return gatedRoute(middleware.DeviceJWT(bearertest.Resolver{})) },
+			func(req *http.Request) {
+				req.Header.Set("Authorization", "Bearer "+bearertest.Issue(device_svc.Principal{
+					AccountID: 7, DeviceID: 42, Kind: "desktop",
+				}))
+			}},
+	} {
+		branch := branch
+		t.Run(branch.name, func(t *testing.T) {
+			testutils.Redis(t)
+			banned := false
+			installSwitchableGate(t, &banned)
+			engine := branch.route()
+			attach := branch.attach
+			if branch.name == "网页会话" {
+				cookie := sessionCookieFor(t, 7)
+				attach = func(req *http.Request) { req.AddCookie(cookie) }
+			}
+
+			first := httptest.NewRequest(http.MethodGet, "/me", nil)
+			attach(first)
+			w := httptest.NewRecorder()
+			engine.ServeHTTP(w, first)
+			require.Equal(t, http.StatusOK, w.Code, "封禁前必须放行，并把这个结论缓存下来")
+
+			banned = true
+			require.NoError(t, user_svc.InvalidateGate(context.Background(), 7))
+
+			second := httptest.NewRequest(http.MethodGet, "/me", nil)
+			attach(second)
+			w = httptest.NewRecorder()
+			engine.ServeHTTP(w, second)
+			assert.Equal(t, http.StatusUnauthorized, w.Code)
+			assert.Contains(t, w.Body.String(), bannedCode())
+		})
+	}
+}
+
 func gatedRoute(handler gin.HandlerFunc) *gin.Engine {
 	r := gin.New()
 	r.GET("/me", handler, func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"ok": true}) })

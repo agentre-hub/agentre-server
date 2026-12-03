@@ -27,9 +27,9 @@ type AccountGate interface {
 	Check(ctx context.Context, userID int64) error
 }
 
-// DefaultGateCacheTTL 是判定结论的缓存时长，也就是「改库封禁后多久在所有入口失效」的
-// 可观察上界。产品里没有封禁动作（consts.BAN 全仓无写入点、只能改库），因此没有封禁
-// 事件可挂钩，主动撤销无从触发，只能靠这个短 TTL 收敛。
+// DefaultGateCacheTTL 是判定结论在 Redis 里的缓存时长。封禁/解封会主动丢掉这条结论
+// （见 InvalidateGate），这个 TTL 只兜住没有事件可挂的路径（别的进程直接改库），
+// 同时也是缓存能活多久的上界。
 const DefaultGateCacheTTL = time.Minute
 
 // gateVerdictUsable 是「账号可用」在缓存里的编码。其余取值都是 code.* 业务码本身。
@@ -49,6 +49,12 @@ func NewGate(rc *goredis.Client, ttl time.Duration) AccountGate {
 	return &accountGate{rc: rc, ttl: ttl}
 }
 
+// accountGateInvalidator 是闸门实现额外具备的主动撤销能力。不并进 AccountGate：只读
+// 判定（中继心跳等）不需要它，测试替身也不必为了一个不调用的方法写空实现。
+type accountGateInvalidator interface {
+	Invalidate(ctx context.Context, userID int64) error
+}
+
 var defaultGate AccountGate
 
 // Gate 返回已装配的闸门；未装配时为 nil，调用方自行决定如何处理。
@@ -60,6 +66,26 @@ func SetGate(g AccountGate) { defaultGate = g }
 // gateKey 是判定结论的缓存键。按 user_id 归集：判定只与账号有关，与它此刻用的是哪张
 // 凭据无关，因此同一个账号的全部入口共用同一条结论。
 func gateKey(userID int64) string { return "account_gate:" + strconv.FormatInt(userID, 10) }
+
+// Invalidate 丢掉这个账号已经缓存的判定结论。封禁/解封之后必须调用它，「立即生效」
+// 才不必等满一个 TTL；删不存在的键不算错误。
+func (g *accountGate) Invalidate(ctx context.Context, userID int64) error {
+	return g.rc.Del(ctx, gateKey(userID)).Err()
+}
+
+// InvalidateGate 丢掉当前装配的闸门里该账号的判定结论。闸门未装配（或替身不提供主动
+// 撤销）时是空操作：调用方是封禁的收尾，不该因为这里缺一份可选能力而整体失败。
+func InvalidateGate(ctx context.Context, userID int64) error {
+	g := defaultGate
+	if g == nil {
+		return nil
+	}
+	inv, ok := g.(accountGateInvalidator)
+	if !ok {
+		return nil
+	}
+	return inv.Invalidate(ctx, userID)
+}
 
 func (g *accountGate) Check(ctx context.Context, userID int64) error {
 	if userID == 0 {

@@ -247,4 +247,9 @@ const (
 	RegistrationClosed = 31401
 	// EmailDomainNotAllowed 设了邮箱域名名单，新账号的邮箱域名不在名单里。
 	EmailDomainNotAllowed = 31402
+	// AdminSelf 管理员不能对自己执行封禁/解封这类会锁死自己的操作。
+	AdminSelf = 31403
+	// AdminTarget 不能直接封禁/解封另一个管理员：先取消他的管理员身份，避免误伤与
+	// 管理员之间互相锁死（规格决策 5）。
+	AdminTarget = 31404
 )

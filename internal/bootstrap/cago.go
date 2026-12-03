@@ -51,10 +51,9 @@ type ServerConfig struct {
 	// InsecureCookies 由 PublicURL 的 scheme 推出，不从配置读（没有 yaml tag）：
 	// 「要不要给 cookie 带 Secure」和「浏览器用什么协议访问到我」是同一个事实。
 	InsecureCookies bool
-	OAuth           OAuthConfig       `yaml:"oauth"`
-	RateLimit       RLConfig          `yaml:"rate_limit"`
-	AccountGate     AccountGateConfig `yaml:"account_gate"`
-	WebAuthn        WebAuthnConfig    `yaml:"webauthn"`
+	OAuth           OAuthConfig    `yaml:"oauth"`
+	RateLimit       RLConfig       `yaml:"rate_limit"`
+	WebAuthn        WebAuthnConfig `yaml:"webauthn"`
 	// EncryptionKey 是 server 的主加密密钥（规格 2026-12-03「加密密钥」）：标准 base64
 	// 编码的 32 字节（`openssl rand -base64 32`），env 覆盖
 	// AGENTRE_SERVER_ENCRYPTION_KEY。
@@ -84,12 +83,6 @@ type WebAuthnConfig struct {
 	RPName string `yaml:"rp_name"`
 	// Origins 是允许的完整 origin 列表（scheme://host[:port]）。
 	Origins []string `yaml:"origins"`
-}
-
-// AccountGateConfig 是账号闸门的配置。CacheTTL 就是「改库封禁后多久在所有入口失效」
-// 的可观察上界：判定结论按它缓存在 Redis 里。
-type AccountGateConfig struct {
-	CacheTTL time.Duration `yaml:"cache_ttl"`
 }
 
 type OAuthConfig struct {
@@ -159,9 +152,6 @@ func LoadServerConfig(ctx context.Context, cfg *configs.Config) *ServerConfig {
 	}
 	if out.RateLimit.EngineLeasePerDevicePerMin == 0 {
 		out.RateLimit.EngineLeasePerDevicePerMin = 60
-	}
-	if out.AccountGate.CacheTTL <= 0 {
-		out.AccountGate.CacheTTL = user_svc.DefaultGateCacheTTL
 	}
 	out.InsecureCookies = insecureCookies(out.PublicURL)
 	applyWebAuthnDefaults(out)
@@ -242,8 +232,9 @@ func RegisterDefaults(cfg *ServerConfig) {
 	auth_svc.SetDefault(authSvc)
 
 	// 账号闸门：session / device JWT / relay 三条鉴权路径与中继心跳共用的那一处判定。
-	// 没有它，四条路径会退回「凭据有效就放行」，改库封禁只挡得住新的登录。
-	user_svc.SetGate(user_svc.NewGate(redis.Default(), cfg.AccountGate.CacheTTL))
+	// 没有它，四条路径会退回「凭据有效就放行」，改库封禁只挡得住新的登录。缓存时长
+	// 是固定常量；封禁/解封会主动清掉那一条结论，不再有 account_gate.cache_ttl 配置。
+	user_svc.SetGate(user_svc.NewGate(redis.Default(), user_svc.DefaultGateCacheTTL))
 
 	// 通行密钥：challenge 存 Redis（决策 14），begin 与 finish 因此可以落在不同副本上。
 	passkey_svc.SetDefault(passkey_svc.New(redis.Default(), passkey_svc.Config{

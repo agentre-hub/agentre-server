@@ -88,6 +88,20 @@ func (mr *MockAdminSvcMockRecorder) AuditList(ctx, q any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AuditList", reflect.TypeOf((*MockAdminSvc)(nil).AuditList), ctx, q)
 }
 
+// Ban mocks base method.
+func (m *MockAdminSvc) Ban(ctx context.Context, actor admin_svc.Actor, accountID int64, reason string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Ban", ctx, actor, accountID, reason)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// Ban indicates an expected call of Ban.
+func (mr *MockAdminSvcMockRecorder) Ban(ctx, actor, accountID, reason any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Ban", reflect.TypeOf((*MockAdminSvc)(nil).Ban), ctx, actor, accountID, reason)
+}
+
 // SaveSettings mocks base method.
 func (m *MockAdminSvc) SaveSettings(ctx context.Context, actor setting_svc.Actor, section string, values json.RawMessage) (admin_svc.SettingsSave, error) {
 	m.ctrl.T.Helper()
@@ -115,4 +129,18 @@ func (m *MockAdminSvc) Settings(ctx context.Context) admin_svc.SettingsView {
 func (mr *MockAdminSvcMockRecorder) Settings(ctx any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Settings", reflect.TypeOf((*MockAdminSvc)(nil).Settings), ctx)
+}
+
+// Unban mocks base method.
+func (m *MockAdminSvc) Unban(ctx context.Context, actor admin_svc.Actor, accountID int64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Unban", ctx, actor, accountID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// Unban indicates an expected call of Unban.
+func (mr *MockAdminSvcMockRecorder) Unban(ctx, actor, accountID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Unban", reflect.TypeOf((*MockAdminSvc)(nil).Unban), ctx, actor, accountID)
 }

@@ -117,6 +117,26 @@ var defaultSvc DeviceSvc
 func Default() DeviceSvc     { return defaultSvc }
 func SetDefault(s DeviceSvc) { defaultSvc = s }
 
+// tokenRevoker 是封禁需要的额外能力。不并进 DeviceSvc：设备端点用不到它，测试里那些
+// 只覆盖自己端点的小桩也不必为它写一个空实现。
+type tokenRevoker interface {
+	RevokeAllTokens(ctx context.Context, userID int64) error
+}
+
+// RevokeAllTokens 作废一个账号全部设备名下的令牌（封禁用）。设备行与设备状态都不动，
+// 解封之后那台机器重新登录即可。未装配时是空操作，由调用方决定是否把它当作失败。
+func RevokeAllTokens(ctx context.Context, userID int64) error {
+	s := defaultSvc
+	if s == nil {
+		return nil
+	}
+	r, ok := s.(tokenRevoker)
+	if !ok {
+		return nil
+	}
+	return r.RevokeAllTokens(ctx, userID)
+}
+
 // New 构造设备服务。
 func New(cfg Config) *deviceSvc {
 	return &deviceSvc{cfg: cfg, now: func() int64 { return time.Now().UnixMilli() }}
@@ -630,6 +650,12 @@ func (s *deviceSvc) Revoke(ctx context.Context, deviceID int64) error {
 		accountchan_svc.BroadcastSignalBestEffort(ctx, d.UserID, accountchan_svc.FrameTypeDevicePresence)
 	}
 	return nil
+}
+
+// RevokeAllTokens 撤销一个账号名下全部设备的凭据，但保留设备行（规格 2026-12-03
+// 决策 15：封禁立即作废全部设备令牌，解封后设备需要重新登录）。
+func (s *deviceSvc) RevokeAllTokens(ctx context.Context, userID int64) error {
+	return device_token_repo.DeviceToken().RevokeAllForUser(ctx, userID, s.now())
 }
 
 // revokeCredentials 撤销一台设备的凭据：整条刷新链与设备状态。

@@ -101,4 +101,7 @@ var en = map[int]string{
 
 	RegistrationClosed:    "this server is not accepting new sign-ups",
 	EmailDomainNotAllowed: "this email address cannot sign up on this server",
+
+	AdminSelf:   "you cannot perform this action on your own account",
+	AdminTarget: "you cannot act on an administrator; revoke the administrator role first",
 }
