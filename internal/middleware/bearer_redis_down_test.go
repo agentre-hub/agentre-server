@@ -41,7 +41,7 @@ func digestOf(token string) string {
 func TestBearerBranches_DecideDeviceTokensWithoutRedis(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	mini := testutils.Redis(t) // 这一台是全局默认，下面把它整个停掉
-	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default(), 86400)))
+	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default())))
 
 	ctrl := gomock.NewController(t)
 	tokens := mock_device_token_repo.NewMockDeviceTokenRepo(ctrl)
@@ -73,7 +73,7 @@ func TestBearerBranches_DecideDeviceTokensWithoutRedis(t *testing.T) {
 	users.EXPECT().FindIgnoreStatus(gomock.Any(), int64(7)).
 		Return(&user_entity.User{ID: 7, Status: consts.ACTIVE}, nil).MinTimes(1)
 
-	middlewares := bearerMiddlewares(device_svc.New(device_svc.Config{AccessTTL: time.Hour}))
+	middlewares := bearerMiddlewares(device_svc.New(device_svc.Config{}))
 	mini.Close()
 
 	for name, mw := range middlewares {

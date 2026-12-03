@@ -26,6 +26,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_token_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/hashutil"
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo/mock_device_facts_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_flow_repo"
@@ -60,11 +61,12 @@ func setupDeviceTest(t *testing.T) (
 	mFacts.EXPECT().DeleteByDevice(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 	device_facts_repo.RegisterDeviceFacts(mFacts)
 
-	cfg := Config{
-		FlowTTL: 10 * time.Minute, PollInterval: 5 * time.Second,
-		AccessTTL: time.Hour, RefreshTTL: 90 * 24 * time.Hour,
-		VerificationURI: "https://server/device",
-	}
+	// 用例里的有效期是一份固定的运行设置：下面 ResolveBearer 的几条边界按 1 小时算。
+	settings := runtimesettings.Defaults()
+	settings.AccessTTL, settings.RefreshTTL = time.Hour, 90*24*time.Hour
+	runtimesettings.Set(settings)
+	t.Cleanup(func() { runtimesettings.Set(runtimesettings.Defaults()) })
+	cfg := Config{VerificationURI: "https://server/device"}
 	ctx, _, mock := hubtest.Database(t)
 	return ctx, mD, mT, mF, New(cfg), mock
 }
@@ -451,7 +453,7 @@ func TestExchangeToken_IssuesOpaqueAccessTokenStoredOnlyAsDigest(t *testing.T) {
 	assert.GreaterOrEqual(t, len(out.AccessToken), 32, "随机串要有足够熵")
 	assert.Equal(t, hashutil.SHA256Hex(out.AccessToken), stored.AccessTokenHash, "库里只存摘要")
 	assert.NotEqual(t, out.AccessToken, stored.AccessTokenHash, "明文不能落库")
-	assert.Equal(t, int(svc.cfg.AccessTTL/time.Second), out.ExpiresIn, "有效期与今天一致")
+	assert.Equal(t, int(runtimesettings.Current().AccessTTL/time.Second), out.ExpiresIn, "有效期取签发时生效的设置")
 }
 
 func TestRevoke(t *testing.T) {
@@ -1977,4 +1979,135 @@ func TestRevoke_GivenTheSignalFails_ThenTheRevokeStillSucceeds(t *testing.T) {
 	require.NoError(t, svc.Revoke(ctx, 10))
 
 	assert.Len(t, signals.ofType(accountchan_svc.FrameTypeDevicePresence), 1)
+}
+
+// setDeviceAuthSettings 换一份只改凭据有效期的运行设置，用例结束后还原缺省值。
+func setDeviceAuthSettings(t *testing.T, mutate func(*runtimesettings.Values)) {
+	t.Helper()
+	v := runtimesettings.Defaults()
+	v.AccessTTL, v.RefreshTTL = time.Hour, 90*24*time.Hour
+	mutate(&v)
+	runtimesettings.Set(v)
+	t.Cleanup(func() { runtimesettings.Set(runtimesettings.Defaults()) })
+}
+
+// 规格 2026-12-03「设置 › 登录与令牌」：设备授权码有效期与轮询间隔取**开流程那一刻**
+// 的生效值（服务是先构造好的，证明值不是在构造期定死）；已经开出去的流程按它自己那一
+// 行上的 expires_at 到期，改设置不许回写。
+func TestAuthorize_GivenANewCodeTTLAndPollInterval_ThenTheFlowUsesThem(t *testing.T) {
+	ctx, _, _, mF, svc, _ := setupDeviceTest(t)
+
+	var issued *device_flow_entity.DeviceFlowCode
+	mF.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, c *device_flow_entity.DeviceFlowCode) error { issued = c; return nil })
+	before := time.Now().UnixMilli()
+	out, err := svc.Authorize(ctx, AuthorizeInput{DeviceKind: "agentred", Fingerprint: "fp-aaaaaaaa"})
+	require.NoError(t, err)
+	require.NotNil(t, issued)
+	assert.Equal(t, 5, out.Interval, "缺省仍是 5 秒")
+	assert.Equal(t, 600, out.ExpiresIn, "缺省仍是 10 分钟")
+	assert.InDelta(t, before+(10*time.Minute).Milliseconds(), issued.ExpiresAt, 5000)
+
+	setDeviceAuthSettings(t, func(v *runtimesettings.Values) {
+		v.DeviceCodeTTL, v.PollInterval = 7*time.Minute, 3*time.Second
+	})
+	var again *device_flow_entity.DeviceFlowCode
+	mF.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, c *device_flow_entity.DeviceFlowCode) error { again = c; return nil })
+	before = time.Now().UnixMilli()
+	out, err = svc.Authorize(ctx, AuthorizeInput{DeviceKind: "agentred", Fingerprint: "fp-bbbbbbbb"})
+	require.NoError(t, err)
+	assert.Equal(t, 3, out.Interval)
+	assert.Equal(t, 420, out.ExpiresIn)
+	assert.Equal(t, 3, again.IntervalSeconds)
+	assert.InDelta(t, before+(7*time.Minute).Milliseconds(), again.ExpiresAt, 5000)
+
+	// 先开出去那一条：仍然按它自己的 10 分钟算，不跟着新设置缩水。
+	mF.EXPECT().FindPendingByUserCode(gomock.Any(), issued.UserCode).Return(issued, nil)
+	pending, err := svc.Pending(ctx, issued.UserCode)
+	require.NoError(t, err)
+	assert.InDelta(t, 600, pending.ExpiresIn, 5)
+}
+
+// 签发时把刷新令牌的到期时刻按当时生效的有效期写进行；改设置只影响之后签发的行。
+func TestExchangeToken_GivenANewTokenTTL_ThenTheIssuedRowUsesThem(t *testing.T) {
+	ctx, mD, mT, mF, svc, mock := setupDeviceTest(t)
+	setDeviceAuthSettings(t, func(v *runtimesettings.Values) {
+		v.AccessTTL, v.RefreshTTL = 30*time.Minute, 7*24*time.Hour
+	})
+	mF.EXPECT().FindByDeviceCode(gomock.Any(), "dc-x").Return(
+		&device_flow_entity.DeviceFlowCode{
+			DeviceCode: "dc-x", IntervalSeconds: 5,
+			ExpiresAt:        time.Now().Add(time.Hour).UnixMilli(),
+			AuthorizedUserID: 7, ApprovedAt: time.Now().UnixMilli(),
+			DeviceKind: device_entity.KindAgentred, ClientFingerprint: "sha256:aaaa",
+		}, nil,
+	)
+	mF.EXPECT().UpdateLastPolledIfDue(gomock.Any(), "dc-x", gomock.Any(), gomock.Any()).Return(int64(1), nil)
+	mF.EXPECT().MarkConsumed(gomock.Any(), "dc-x", gomock.Any()).Return(int64(1), nil)
+	mD.EXPECT().FindByFingerprint(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil)
+	mD.EXPECT().Upsert(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, d *device_entity.Device) error { d.ID = 42; return nil })
+	var stored *device_token_entity.DeviceToken
+	mT.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, tok *device_token_entity.DeviceToken) error { stored = tok; return nil })
+	mock.ExpectBegin()
+	mock.ExpectCommit()
+
+	before := time.Now().UnixMilli()
+	out, err := svc.ExchangeToken(ctx, "dc-x")
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	assert.Equal(t, 1800, out.ExpiresIn)
+	assert.Equal(t, 604800, out.RefreshExpiresIn)
+	assert.InDelta(t, before+(7*24*time.Hour).Milliseconds(), stored.RefreshExpiresAt, 5000)
+}
+
+// 已经签发的刷新令牌按它自己那一行上的到期时刻算：把刷新有效期改短，不会把还在有效期
+// 里的旧令牌当场作废；只有轮换出来的新行按新值。
+func TestRefresh_GivenTheRefreshTTLChangedAfterIssue_ThenTheOldRowKeepsItsExpiry(t *testing.T) {
+	ctx, mD, mT, _, svc, mock := setupDeviceTest(t)
+	nowMs := time.Now().UnixMilli()
+	old := &device_token_entity.DeviceToken{
+		ID: 1, DeviceID: 42, RefreshExpiresAt: nowMs + (2 * time.Hour).Milliseconds(), Createtime: nowMs,
+	}
+	mT.EXPECT().FindByHash(gomock.Any(), hashutil.SHA256Hex("old")).Return(old, nil)
+	mD.EXPECT().Find(gomock.Any(), int64(42)).Return(
+		&device_entity.Device{ID: 42, UserID: 7, Kind: device_entity.KindAgentred, Status: consts.ACTIVE}, nil)
+	mT.EXPECT().Revoke(gomock.Any(), int64(1), gomock.Any()).Return(int64(1), nil)
+	var created *device_token_entity.DeviceToken
+	mT.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, tok *device_token_entity.DeviceToken) error { created = tok; return nil })
+	mD.EXPECT().Touch(gomock.Any(), int64(42), gomock.Any()).Return(nil)
+	mock.ExpectBegin()
+	mock.ExpectCommit()
+
+	setDeviceAuthSettings(t, func(v *runtimesettings.Values) { v.RefreshTTL = time.Hour })
+	before := time.Now().UnixMilli()
+	out, err := svc.Refresh(ctx, "old")
+	require.NoError(t, err)
+	require.NotNil(t, created)
+	assert.Equal(t, 3600, out.RefreshExpiresIn)
+	assert.InDelta(t, before+time.Hour.Milliseconds(), created.RefreshExpiresAt, 5000)
+	assert.Equal(t, nowMs+(2*time.Hour).Milliseconds(), old.RefreshExpiresAt, "旧行上的到期时刻不动")
+}
+
+// access token 的行上没有单独的到期列，判定用的是**那一刻生效**的访问令牌有效期：
+// 设置改小之后，比新窗口更老的令牌当场不再有效。
+func TestResolveBearer_GivenANewAccessTTL_ThenTheValidityWindowFollowsIt(t *testing.T) {
+	ctx, mD, mT, _, svc, _ := setupDeviceTest(t)
+	digest := hashutil.SHA256Hex("opaque-access-token")
+	nowMs := time.Now().UnixMilli()
+	mT.EXPECT().FindByAccessHash(gomock.Any(), digest).Return(
+		&device_token_entity.DeviceToken{ID: 11, DeviceID: 42, Createtime: nowMs - (2 * time.Minute).Milliseconds()}, nil,
+	).Times(2)
+	mD.EXPECT().Find(gomock.Any(), int64(42)).Return(
+		&device_entity.Device{ID: 42, UserID: 7, Kind: device_entity.KindAgentred, Status: consts.ACTIVE}, nil)
+
+	_, err := svc.ResolveBearer(ctx, "opaque-access-token")
+	require.NoError(t, err, "1 小时的窗口里，2 分钟前签发的令牌还有效")
+
+	setDeviceAuthSettings(t, func(v *runtimesettings.Values) { v.AccessTTL = time.Minute })
+	_, err = svc.ResolveBearer(ctx, "opaque-access-token")
+	assert.ErrorIs(t, err, ErrBearerInvalid)
 }

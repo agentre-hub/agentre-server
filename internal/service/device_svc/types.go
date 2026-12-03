@@ -1,15 +1,10 @@
 package device_svc
 
-import (
-	"time"
-)
-
-// Config 装载从 cfg.Scan("server", ...) 得到的运行时参数。
+// Config 是构造期固定的那部分参数。
+//
+// 有效期与轮询间隔**不在这里**（规格 2026-12-03 决策 8）：它们由管理后台改，签发/判定
+// 那一刻从 runtimesettings 取当时生效的值，构造期定死会让改完要重启才生效。
 type Config struct {
-	FlowTTL         time.Duration
-	PollInterval    time.Duration
-	AccessTTL       time.Duration
-	RefreshTTL      time.Duration
 	VerificationURI string // e.g. "https://server.agentre.dev/device"
 }
 

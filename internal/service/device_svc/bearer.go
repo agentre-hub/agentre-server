@@ -60,7 +60,10 @@ func (s *deviceSvc) ResolveBearer(ctx context.Context, token string) (*Principal
 	if err != nil {
 		return nil, err
 	}
-	if !row.AccessValidAt(s.now(), s.cfg.AccessTTL) {
+	// 有效期取**此刻生效**的运行设置（规格 2026-12-03 决策 8）：行上没有单独的 access
+	// 到期列，判定窗口就是当下的这个值。
+	accessTTL := s.accessTTL()
+	if !row.AccessValidAt(s.now(), accessTTL) {
 		return nil, ErrBearerInvalid
 	}
 	d, err := device_repo.Device().Find(ctx, row.DeviceID)
@@ -75,7 +78,7 @@ func (s *deviceSvc) ResolveBearer(ctx context.Context, token string) (*Principal
 		DeviceID:        d.ID,
 		Kind:            d.Kind,
 		PeerFingerprint: d.Fingerprint,
-		ExpiresAt:       row.AccessExpiresAt(s.cfg.AccessTTL),
+		ExpiresAt:       row.AccessExpiresAt(accessTTL),
 		Handle:          strconv.FormatInt(row.ID, 10),
 	}, nil
 }

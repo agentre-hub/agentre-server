@@ -52,9 +52,6 @@ type ServerConfig struct {
 	// InsecureCookies 由 PublicURL 的 scheme 推出，不从配置读（没有 yaml tag）：
 	// 「要不要给 cookie 带 Secure」和「浏览器用什么协议访问到我」是同一个事实。
 	InsecureCookies bool
-	Session         SessionConfig     `yaml:"session"`
-	DeviceFlow      DFConfig          `yaml:"device_flow"`
-	Token           TokenConfig       `yaml:"token"`
 	OAuth           OAuthConfig       `yaml:"oauth"`
 	RateLimit       RLConfig          `yaml:"rate_limit"`
 	AccountGate     AccountGateConfig `yaml:"account_gate"`
@@ -137,33 +134,12 @@ type WebAuthnConfig struct {
 	RPName string `yaml:"rp_name"`
 	// Origins 是允许的完整 origin 列表（scheme://host[:port]）。
 	Origins []string `yaml:"origins"`
-	// MaxPerAccount 是每账号的通行密钥数量上限。
-	MaxPerAccount int `yaml:"max_per_account"`
 }
 
 // AccountGateConfig 是账号闸门的配置。CacheTTL 就是「改库封禁后多久在所有入口失效」
 // 的可观察上界：判定结论按它缓存在 Redis 里。
 type AccountGateConfig struct {
 	CacheTTL time.Duration `yaml:"cache_ttl"`
-}
-
-type SessionConfig struct {
-	TTL time.Duration `yaml:"ttl"`
-}
-
-type DFConfig struct {
-	// FlowTTL 是整条设备流记录的寿命：user_code 与 device_code 共用同一个
-	// expires_at，它同时就是回给客户端的 RFC 8628 expires_in。
-	FlowTTL      time.Duration `yaml:"device_flow_ttl"`
-	PollInterval time.Duration `yaml:"poll_interval"`
-}
-
-// TokenConfig 是不透明设备令牌的有效期配置（server.token；不透明凭据不靠密钥验签，
-// 见规格 2026-09-11-opaque-credentials-auto-direct）。配置里本进程不认识的键被
-// mapstructure.Decode 静默忽略，不会顶替这里的缺省值，也不会让启动失败。
-type TokenConfig struct {
-	AccessTTL  time.Duration `yaml:"access_ttl"`
-	RefreshTTL time.Duration `yaml:"refresh_ttl"`
 }
 
 type OAuthConfig struct {
@@ -217,26 +193,6 @@ func LoadServerConfig(ctx context.Context, cfg *configs.Config) *ServerConfig {
 		log.Fatalf("server.encryption_key, server.encryption_old_keys: %v", err)
 	}
 	out.EncryptionKeys, out.EncryptionKey, out.EncryptionOldKeys = keys, "", ""
-	if out.Session.TTL == 0 {
-		out.Session.TTL = 14 * 24 * time.Hour
-	}
-	if out.DeviceFlow.FlowTTL == 0 {
-		out.DeviceFlow.FlowTTL = 10 * time.Minute
-	}
-	if out.DeviceFlow.PollInterval == 0 {
-		out.DeviceFlow.PollInterval = 5 * time.Second
-	}
-	if out.Token.AccessTTL == 0 {
-		// 这个值同时决定 refresh token 的**轮换频率**：客户端在过期前
-		// defaultRefreshMargin 续期，而每次续期都轮换一次 refresh token。取 15m 时
-		// 是每 13 分钟换一次身份，任何快照 / 还原 / 并发实例都会踩到「盘上那一份已
-		// 经作废」；取 2h 后降到每 118 分钟一次。代价是被盗 access token 的存活窗口
-		// 变长，由设备撤销即时生效兜底。
-		out.Token.AccessTTL = 2 * time.Hour
-	}
-	if out.Token.RefreshTTL == 0 {
-		out.Token.RefreshTTL = 30 * 24 * time.Hour
-	}
 	if out.RateLimit.AuthorizePerIPPerMin == 0 {
 		out.RateLimit.AuthorizePerIPPerMin = 3
 	}
@@ -322,9 +278,6 @@ func applyWebAuthnDefaults(out *ServerConfig) {
 	if len(out.WebAuthn.Origins) == 0 && public.Scheme != "" && public.Host != "" {
 		out.WebAuthn.Origins = []string{public.Scheme + "://" + public.Host}
 	}
-	if out.WebAuthn.MaxPerAccount <= 0 {
-		out.WebAuthn.MaxPerAccount = passkey_svc.DefaultMaxPerAccount
-	}
 }
 
 func setIfPresent(env string, dst *string) {
@@ -364,7 +317,7 @@ func RegisterDefaults(cfg *ServerConfig) {
 	// （engine_svc.EnsureProviderKeys）之前，次序由 cmd/server/startup_order_test.go 守着。
 	providerkey.SetDefault(cfg.EncryptionKeys.Cipher(providerkey.PurposeProviderAPIKey))
 
-	store := session.New(redis.Default(), int(cfg.Session.TTL/time.Second))
+	store := session.New(redis.Default())
 	authSvc := auth_svc.New(redis.Default(), store)
 	// https 下会话 cookie 换成 __Host- 前缀（session.HostCookieName），是
 	// InsecureCookies 的反面——同一个「浏览器用什么协议访问到我」的事实决定要不要
@@ -381,14 +334,9 @@ func RegisterDefaults(cfg *ServerConfig) {
 		RPID:          cfg.WebAuthn.RPID,
 		RPDisplayName: cfg.WebAuthn.RPName,
 		Origins:       cfg.WebAuthn.Origins,
-		MaxPerAccount: cfg.WebAuthn.MaxPerAccount,
 	}))
 
 	device_svc.SetDefault(device_svc.New(device_svc.Config{
-		FlowTTL:         cfg.DeviceFlow.FlowTTL,
-		PollInterval:    cfg.DeviceFlow.PollInterval,
-		AccessTTL:       cfg.Token.AccessTTL,
-		RefreshTTL:      cfg.Token.RefreshTTL,
 		VerificationURI: fmt.Sprintf("%s/device", strings.TrimRight(cfg.PublicURL, "/")),
 	}))
 
@@ -401,9 +349,9 @@ func RegisterDefaults(cfg *ServerConfig) {
 		portforward_link_repo.Link(),
 	))
 	// 转发登录（spec「转发登录」）：授权码与转发会话都在 Redis；转发会话依附控制台
-	// 会话，存活判据就是上面那份会话存储。寿命上限取控制台会话的 TTL——每次使用都还要
-	// 过「控制台会话还在」这一关，这个值只是兜底。
-	portforward_svc.SetDefaultForwardAuth(portforward_svc.NewForwardAuth(redis.Default(), store, cfg.Session.TTL))
+	// 会话，存活判据就是上面那份会话存储。寿命上限取换出那一刻生效的网页登录有效期
+	// ——每次使用都还要过「控制台会话还在」这一关，这个值只是兜底。
+	portforward_svc.SetDefaultForwardAuth(portforward_svc.NewForwardAuth(redis.Default(), store))
 
 	// 控制台的 latest 来源（决策 12）：Enabled=false 时 Pull 与 Latest 都恒回
 	// 「不关心/不知道」，装配与否不影响这一点——这里始终装配，只是配置决定它会不会

@@ -12,13 +12,14 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
 func TestCreate_ReturnsSidAndCsrf(t *testing.T) {
 	testutils.Redis(t)
 	ctx := context.Background()
-	store := New(redis.Default(), 14*24*3600)
+	store := New(redis.Default())
 
 	sid, sess, err := store.Create(ctx, 42, Client{})
 	assert.NoError(t, err)
@@ -30,7 +31,7 @@ func TestCreate_ReturnsSidAndCsrf(t *testing.T) {
 func TestGet_RoundTrip(t *testing.T) {
 	testutils.Redis(t)
 	ctx := context.Background()
-	store := New(redis.Default(), 14*24*3600)
+	store := New(redis.Default())
 
 	sid, created, err := store.Create(ctx, 7, Client{})
 	assert.NoError(t, err)
@@ -44,7 +45,7 @@ func TestGet_RoundTrip(t *testing.T) {
 func TestGet_Missing(t *testing.T) {
 	testutils.Redis(t)
 	ctx := context.Background()
-	store := New(redis.Default(), 14*24*3600)
+	store := New(redis.Default())
 	got, err := store.Get(ctx, "no-such-sid")
 	assert.NoError(t, err)
 	assert.Nil(t, got)
@@ -53,7 +54,7 @@ func TestGet_Missing(t *testing.T) {
 func TestDelete(t *testing.T) {
 	testutils.Redis(t)
 	ctx := context.Background()
-	store := New(redis.Default(), 14*24*3600)
+	store := New(redis.Default())
 
 	sid, _, err := store.Create(ctx, 1, Client{})
 	// 不吞这个错：吞掉的话 sid 是空串，Delete("") 返回 nil、Get("") 返回 nil，
@@ -70,7 +71,7 @@ func TestDelete(t *testing.T) {
 func TestExists_DoesNotSlideTTL(t *testing.T) {
 	testutils.Redis(t)
 	ctx := context.Background()
-	store := New(redis.Default(), 14*24*3600)
+	store := New(redis.Default())
 
 	sid, _, err := store.Create(ctx, 7, Client{})
 	assert.NoError(t, err)
@@ -99,7 +100,7 @@ func TestExists_DoesNotSlideTTL(t *testing.T) {
 func TestListByUser_ReportsClientOfEachLoginSession(t *testing.T) {
 	testutils.Redis(t)
 	ctx := context.Background()
-	store := New(redis.Default(), 14*24*3600)
+	store := New(redis.Default())
 	const uid = 4101
 	const ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/140.0.0.0"
 
@@ -128,7 +129,7 @@ func TestListByUser_ReportsClientOfEachLoginSession(t *testing.T) {
 func TestCreate_TruncatesIPToStorageWidth(t *testing.T) {
 	testutils.Redis(t)
 	ctx := context.Background()
-	store := New(redis.Default(), 14*24*3600)
+	store := New(redis.Default())
 	const uid = 4102
 
 	long := strings.Repeat("f", 60)
@@ -145,7 +146,7 @@ func TestCreate_TruncatesIPToStorageWidth(t *testing.T) {
 func TestCreate_TruncatesAnOversizedUserAgent(t *testing.T) {
 	testutils.Redis(t)
 	ctx := context.Background()
-	store := New(redis.Default(), 14*24*3600)
+	store := New(redis.Default())
 
 	long := strings.Repeat("A", 4096)
 	_, sess, err := store.Create(ctx, 4109, Client{UserAgent: long})
@@ -159,7 +160,7 @@ func TestCreate_TruncatesAnOversizedUserAgent(t *testing.T) {
 func TestCreate_TruncatedUserAgentStaysValidUTF8(t *testing.T) {
 	testutils.Redis(t)
 	ctx := context.Background()
-	store := New(redis.Default(), 14*24*3600)
+	store := New(redis.Default())
 
 	// 「中」是 3 字节，uaMaxLen 不是 3 的倍数时，按字节切必然切在半个字符上。
 	long := strings.Repeat("中", uaMaxLen)
@@ -175,7 +176,7 @@ func TestCreate_TruncatedUserAgentStaysValidUTF8(t *testing.T) {
 func TestListByUser_DropsDeadMembersWithoutSlidingTTL(t *testing.T) {
 	testutils.Redis(t)
 	ctx := context.Background()
-	store := New(redis.Default(), 14*24*3600)
+	store := New(redis.Default())
 	const uid = 4103
 
 	live, _, err := store.Create(ctx, uid, Client{UserAgent: "live", IP: "203.0.113.1"})
@@ -204,7 +205,9 @@ func TestListByUser_DropsDeadMembersWithoutSlidingTTL(t *testing.T) {
 func TestGet_RefreshesIndexTTLSoALongLivedSessionStaysListed(t *testing.T) {
 	mini := testutils.Redis(t)
 	ctx := context.Background()
-	store := New(redis.Default(), 3600)
+	// 1 小时有效期：两次 50 分钟的前进刚好越过签发时的到期时刻，能看出集合有没有跟着滑。
+	setSessionTTLSetting(t, time.Hour)
+	store := New(redis.Default())
 	const uid = 4104
 
 	sid, _, err := store.Create(ctx, uid, Client{UserAgent: "chrome", IP: "203.0.113.3"})
@@ -228,7 +231,7 @@ func TestGet_RefreshesIndexTTLSoALongLivedSessionStaysListed(t *testing.T) {
 func TestGet_RecordsLastActivity(t *testing.T) {
 	testutils.Redis(t)
 	ctx := context.Background()
-	store := New(redis.Default(), 14*24*3600)
+	store := New(redis.Default())
 	const uid = 4105
 
 	sid, created, err := store.Create(ctx, uid, Client{UserAgent: "chrome", IP: "203.0.113.4"})
@@ -251,7 +254,7 @@ func TestGet_RecordsLastActivity(t *testing.T) {
 func TestDelete_RemovesSessionFromUserIndex(t *testing.T) {
 	testutils.Redis(t)
 	ctx := context.Background()
-	store := New(redis.Default(), 14*24*3600)
+	store := New(redis.Default())
 	const uid = 4106
 
 	sid, _, err := store.Create(ctx, uid, Client{UserAgent: "chrome", IP: "203.0.113.5"})
@@ -272,7 +275,7 @@ func TestDelete_RemovesSessionFromUserIndex(t *testing.T) {
 func TestGet_BackfillsIndexWhenTheSessionIsMissingFromIt(t *testing.T) {
 	testutils.Redis(t)
 	ctx := context.Background()
-	store := New(redis.Default(), 14*24*3600)
+	store := New(redis.Default())
 	const uid = 4107
 
 	sid, _, err := store.Create(ctx, uid, Client{UserAgent: "chrome", IP: "203.0.113.6"})
@@ -327,7 +330,7 @@ func TestGet_DoesNotResurrectASessionDeletedMidRequest(t *testing.T) {
 	t.Cleanup(func() { _ = killer.Close() })
 	hooked := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
 	t.Cleanup(func() { _ = hooked.Close() })
-	store := New(hooked, 14*24*3600)
+	store := New(hooked)
 
 	sid, _, err := store.Create(ctx, uid, Client{UserAgent: "chrome", IP: "203.0.113.7"})
 	assert.NoError(t, err)
@@ -342,4 +345,44 @@ func TestGet_DoesNotResurrectASessionDeletedMidRequest(t *testing.T) {
 	list, err := store.ListByUser(ctx, uid)
 	assert.NoError(t, err)
 	assert.Empty(t, list, "它也不该再出现在清单里")
+}
+
+// setSessionTTLSetting 换一份只改网页登录有效期的运行设置，用例结束后还原缺省值。
+func setSessionTTLSetting(t *testing.T, ttl time.Duration) {
+	t.Helper()
+	v := runtimesettings.Defaults()
+	v.SessionTTL = ttl
+	runtimesettings.Set(v)
+	t.Cleanup(func() { runtimesettings.Set(runtimesettings.Defaults()) })
+}
+
+// 规格 2026-12-03「设置 › 登录与令牌」：网页登录有效期在**签发那一刻**从运行设置读，
+// 不再由构造期定死——改完之后新登录立刻按新值到期，不必重启。
+func TestCreate_GivenANewSessionTTL_ThenTheNewSessionUsesIt(t *testing.T) {
+	mini := testutils.Redis(t)
+	setSessionTTLSetting(t, 2*time.Hour)
+	store := New(redis.Default())
+
+	sid, _, err := store.Create(context.Background(), 7, Client{})
+	assert.NoError(t, err)
+	assert.Equal(t, 2*time.Hour, mini.TTL("session:"+sid))
+}
+
+// 改设置不回写已经存在的会话：签发时写进 Redis 的 TTL 不会因为一次 Set 而变。会话是
+// 滑动 TTL，所以它要到下一次被用到（Get 重新签发到期时刻）才改按新值计。
+func TestGet_GivenTheTTLChangedAfterCreate_ThenTheSessionKeepsItsExpiryUntilItIsUsed(t *testing.T) {
+	mini := testutils.Redis(t)
+	ctx := context.Background()
+	setSessionTTLSetting(t, time.Hour)
+	store := New(redis.Default())
+	sid, _, err := store.Create(ctx, 7, Client{})
+	assert.NoError(t, err)
+	assert.Equal(t, time.Hour, mini.TTL("session:"+sid))
+
+	setSessionTTLSetting(t, 12*time.Hour)
+	assert.Equal(t, time.Hour, mini.TTL("session:"+sid), "改设置不许回写已签发的会话")
+
+	_, err = store.Get(ctx, sid)
+	assert.NoError(t, err)
+	assert.Equal(t, 12*time.Hour, mini.TTL("session:"+sid), "滑动时按当时生效的值重新签发")
 }

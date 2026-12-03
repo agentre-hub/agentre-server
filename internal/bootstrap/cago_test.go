@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,18 +27,45 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/user_svc"
 )
 
-func TestLoadServerConfig_AccessTTLDefaultIsWithinBound(t *testing.T) {
-	cfg, err := configs.NewConfig("agentre-server", configs.WithSource(memory.NewSource(map[string]interface{}{
-		"server": map[string]interface{}{},
-	})))
-	assert.NoError(t, err)
+// 规格 2026-12-03 决策 8：有效期与每账号上限只由运行设置（后台）决定，配置文件里不再
+// 有这些键。字段留着就是一条「配了也不生效」的死路，这里按 yaml 键名钉死。
+func TestServerConfig_HasNoCredentialTTLOrPasskeyCapKeys(t *testing.T) {
+	yamlKeys := func(v any) []string {
+		typ := reflect.TypeOf(v)
+		keys := make([]string, 0, typ.NumField())
+		for i := 0; i < typ.NumField(); i++ {
+			if tag, ok := typ.Field(i).Tag.Lookup("yaml"); ok {
+				keys = append(keys, strings.Split(tag, ",")[0])
+			}
+		}
+		return keys
+	}
 
-	got := LoadServerConfig(context.Background(), cfg)
+	serverKeys := yamlKeys(ServerConfig{})
+	assert.NotContains(t, serverKeys, "session", "网页登录有效期只在运行设置里")
+	assert.NotContains(t, serverKeys, "device_flow", "设备授权码有效期与轮询间隔只在运行设置里")
+	assert.NotContains(t, serverKeys, "token", "设备令牌有效期只在运行设置里")
+	assert.NotContains(t, yamlKeys(WebAuthnConfig{}), "max_per_account", "每账号上限只在运行设置里")
+}
 
-	assert.Equal(t, 2*time.Hour, got.Token.AccessTTL)
-	assert.LessOrEqual(t, got.Token.AccessTTL, 2*time.Hour,
-		"access token 的有效期就是被盗凭据的存活窗口，上限 2h")
-	assert.Equal(t, 30*24*time.Hour, got.Token.RefreshTTL)
+// 已经删掉的键照旧写在 yaml 里：不能让启动失败（mapstructure 忽略不认识的键），也不该
+// 有任何作用——它们只由后台改，残留的取值只是没人读的死配置。
+func TestLoadServerConfig_IgnoresRemovedCredentialTTLKeys(t *testing.T) {
+	got := loadServerYAML(t, `  public_url: "https://server.agentre.dev"
+  session:
+    ttl: 999h
+  device_flow:
+    device_flow_ttl: 999h
+    poll_interval: 999h
+  token:
+    access_ttl: 999h
+    refresh_ttl: 999h
+  webauthn:
+    max_per_account: 99
+`)
+
+	assert.Equal(t, "https://server.agentre.dev", got.PublicURL)
+	assert.Equal(t, "server.agentre.dev", got.WebAuthn.RPID)
 }
 
 // 令牌有效期读的是 server.token.{access_ttl,refresh_ttl}。配置中心由部署方维护，里面
@@ -64,10 +93,8 @@ func TestLoadServerConfig_UnknownSectionDoesNotBreakLoading(t *testing.T) {
 
 	got := LoadServerConfig(context.Background(), cfg)
 
-	assert.Equal(t, 2*time.Hour, got.Token.AccessTTL,
-		"残留的 server.jwt.access_ttl 不应顶替 server.token 的缺省值")
-	assert.Equal(t, 30*24*time.Hour, got.Token.RefreshTTL,
-		"残留的 server.jwt.refresh_ttl 不应顶替 server.token 的缺省值")
+	assert.Equal(t, time.Minute, got.AccountGate.CacheTTL,
+		"不认识的段被忽略，其余缺省值照常补齐")
 }
 
 func TestLoadServerConfig_DoesNotReadRemovedHubRoot(t *testing.T) {
@@ -223,7 +250,6 @@ func TestLoadServerConfig_WebAuthnDefaultsDeriveFromPublicURL(t *testing.T) {
 	assert.Equal(t, "server.agentre.dev", got.WebAuthn.RPID, "RP ID 是主机名，不带 scheme 和端口")
 	assert.Equal(t, []string{"https://server.agentre.dev"}, got.WebAuthn.Origins)
 	assert.Equal(t, "Agentre", got.WebAuthn.RPName, "没配 rp_name 时，通行密钥弹窗里显示的是产品名")
-	assert.Positive(t, got.WebAuthn.MaxPerAccount)
 	assert.Positive(t, got.RateLimit.PasskeyRegisterBeginPerIPPerMin)
 	assert.Positive(t, got.RateLimit.PasskeyRegisterBeginPerAccountPerMin)
 	assert.Positive(t, got.RateLimit.CredentialsIntrospectPerAccountPerMin)
@@ -238,7 +264,6 @@ func TestLoadServerConfig_WebAuthnIsConfigurable(t *testing.T) {
 		"env: dev\ndebug: true\nsource: file\nserver:\n  public_url: \"https://server.agentre.dev\"\n"+
 			"  webauthn:\n    rp_id: \"localhost\"\n    rp_name: \"Agentre Dev\"\n"+
 			"    origins:\n      - \"http://localhost:5174\"\n      - \"http://localhost:8443\"\n"+
-			"    max_per_account: 3\n"+
 			"  rate_limit:\n    passkey_register_begin_per_ip_per_min: 7\n"+
 			"    passkey_register_begin_per_account_per_min: 5\n"+
 			"    credentials_introspect_per_account_per_min: 9\n"+
@@ -251,7 +276,6 @@ func TestLoadServerConfig_WebAuthnIsConfigurable(t *testing.T) {
 	assert.Equal(t, "localhost", got.WebAuthn.RPID)
 	assert.Equal(t, "Agentre Dev", got.WebAuthn.RPName)
 	assert.Equal(t, []string{"http://localhost:5174", "http://localhost:8443"}, got.WebAuthn.Origins)
-	assert.Equal(t, 3, got.WebAuthn.MaxPerAccount)
 	assert.Equal(t, int64(7), got.RateLimit.PasskeyRegisterBeginPerIPPerMin)
 	assert.Equal(t, int64(5), got.RateLimit.PasskeyRegisterBeginPerAccountPerMin)
 	assert.Equal(t, int64(9), got.RateLimit.CredentialsIntrospectPerAccountPerMin)
@@ -405,29 +429,6 @@ func TestLoadServerConfig_InsecureCookiesFollowPublicURLScheme(t *testing.T) {
 	// public_url 缺失或不是个 http(s) 地址时按安全的一侧兜底：宁可 cookie 带 Secure
 	// 让人当场看见登录不生效，也不要在一台不知道自己是谁的服务上悄悄发出裸 cookie。
 	assert.False(t, load(t, "  public_url: \"\"\n").InsecureCookies)
-}
-
-// device_flow_ttl 定的是整条设备流记录的寿命——user_code 与 device_code 共用同一个
-// expires_at（device_svc.Authorize 写、ExchangeToken 按它拒绝 device_code），
-// 也是回给客户端的 RFC 8628 expires_in。旧键名 user_code_ttl 只说了其中一半，
-// 调它的人会以为只在缩短用户码，因此已作废。
-func TestLoadServerConfig_DeviceFlowTTL(t *testing.T) {
-	load := func(t *testing.T, deviceFlowYAML string) *ServerConfig {
-		t.Helper()
-		path := filepath.Join(t.TempDir(), "config.yaml")
-		require.NoError(t, os.WriteFile(path, []byte(
-			"env: dev\ndebug: true\nsource: file\nserver:\n  device_flow:\n"+deviceFlowYAML), 0o600))
-		cfg, err := configs.NewConfig("agentre-server", configs.WithConfigFile(path))
-		require.NoError(t, err)
-		return LoadServerConfig(context.Background(), cfg)
-	}
-
-	t.Run("新键 device_flow_ttl 生效", func(t *testing.T) {
-		assert.Equal(t, 3*time.Minute, load(t, "    device_flow_ttl: 3m\n").DeviceFlow.FlowTTL)
-	})
-	t.Run("都不写落到 10 分钟", func(t *testing.T) {
-		assert.Equal(t, 10*time.Minute, load(t, "    poll_interval: 5s\n").DeviceFlow.FlowTTL)
-	})
 }
 
 // 写请求的来源校验（规格 2026-09-21-port-forward-subdomain「控制台加固」）缺

@@ -9,6 +9,8 @@ import (
 	"time"
 
 	goredis "github.com/redis/go-redis/v9"
+
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 )
 
 // 转发登录（规格 2026-09-21-port-forward-subdomain「转发登录」、决策 6）：控制台签发
@@ -45,15 +47,16 @@ type ForwardSession struct {
 
 // ForwardAuth 管授权码与转发会话。
 type ForwardAuth struct {
-	rc         *goredis.Client
-	sessions   ConsoleSessions
-	sessionTTL time.Duration
+	rc       *goredis.Client
+	sessions ConsoleSessions
 }
 
-// NewForwardAuth 构造。sessionTTL 是转发会话的寿命上限——它每次使用都还要过「控制台
-// 会话还在」这一关，所以这个值只是兜底，取控制台会话的 TTL 即可。
-func NewForwardAuth(rc *goredis.Client, sessions ConsoleSessions, sessionTTL time.Duration) *ForwardAuth {
-	return &ForwardAuth{rc: rc, sessions: sessions, sessionTTL: sessionTTL}
+// NewForwardAuth 构造。
+//
+// 转发会话的寿命上限不在构造期确定：每次换出时取当时生效的网页登录有效期
+// （runtimesettings）。它只是兜底——每个请求都还要过「控制台会话还在」这一关。
+func NewForwardAuth(rc *goredis.Client, sessions ConsoleSessions) *ForwardAuth {
+	return &ForwardAuth{rc: rc, sessions: sessions}
 }
 
 var defaultForwardAuth *ForwardAuth
@@ -100,7 +103,7 @@ func (a *ForwardAuth) Redeem(ctx context.Context, code, prefix string) (string, 
 	if err != nil {
 		return "", err
 	}
-	if err := a.rc.Set(ctx, sessionKey(token), body, a.sessionTTL).Err(); err != nil {
+	if err := a.rc.Set(ctx, sessionKey(token), body, runtimesettings.Current().SessionTTL).Err(); err != nil {
 		return "", err
 	}
 	return token, nil

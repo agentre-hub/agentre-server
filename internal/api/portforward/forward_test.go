@@ -145,7 +145,7 @@ func newHarness(t *testing.T, https bool) *harness {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	mini := testutils.Redis(t)
-	store := session.New(redis.Default(), 86400)
+	store := session.New(redis.Default())
 	authSvc := auth_svc.New(redis.Default(), store)
 	authSvc.SetSecureCookies(https)
 	auth_svc.SetDefault(authSvc)
@@ -166,7 +166,7 @@ func newHarness(t *testing.T, https bool) *harness {
 		mini: mini, devices: devices, links: linkRepo,
 		forwarder: &stubForwarder{handler: app}, presence: &stubPresence{online: true}, app: app,
 		https: https,
-		auth:  portforward_svc.NewForwardAuth(redis.Default(), store, time.Hour),
+		auth:  portforward_svc.NewForwardAuth(redis.Default(), store),
 	}
 	deps := &api.RouterDeps{
 		Cfg: &bootstrap.ServerConfig{

@@ -23,6 +23,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/dberr"
 	"github.com/agentre-hub/agentre-server/internal/pkg/hashutil"
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/pkg/usercode"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_flow_repo"
@@ -121,6 +122,11 @@ func New(cfg Config) *deviceSvc {
 	return &deviceSvc{cfg: cfg, now: func() int64 { return time.Now().UnixMilli() }}
 }
 
+// 有效期与轮询间隔在**用到的那一刻**从运行设置读（规格 2026-12-03 决策 8）：管理员改完
+// 立刻对新签发 / 新开的流程生效，已经签发的按它自己落库 / 落 Redis 的那个时刻到期。
+func (s *deviceSvc) accessTTL() time.Duration  { return runtimesettings.Current().AccessTTL }
+func (s *deviceSvc) refreshTTL() time.Duration { return runtimesettings.Current().RefreshTTL }
+
 func (s *deviceSvc) OwnedDevice(ctx context.Context, userID, deviceID int64) (*device_entity.Device, error) {
 	d, err := device_repo.Device().Find(ctx, deviceID)
 	if err != nil {
@@ -169,6 +175,8 @@ const maxUserCodeCollisions = 5
 
 func (s *deviceSvc) Authorize(ctx context.Context, in AuthorizeInput) (*AuthorizeOutput, error) {
 	now := s.now()
+	// 一次读到两个值：回给客户端的 interval / expires_in 与写进 flow 行的必须是同一份。
+	settings := runtimesettings.Current()
 	dc, err := randomBase32(32)
 	if err != nil {
 		return nil, err
@@ -185,8 +193,8 @@ func (s *deviceSvc) Authorize(ctx context.Context, in AuthorizeInput) (*Authoriz
 			ClientName:        in.Name,
 			Platform:          in.Platform,
 			Version:           in.Version,
-			IntervalSeconds:   int(s.cfg.PollInterval / time.Second),
-			ExpiresAt:         now + s.cfg.FlowTTL.Milliseconds(),
+			IntervalSeconds:   int(settings.PollInterval / time.Second),
+			ExpiresAt:         now + settings.DeviceCodeTTL.Milliseconds(),
 			Createtime:        now,
 		}
 		err := device_flow_repo.DeviceFlow().Create(ctx, flow)
@@ -218,8 +226,8 @@ func (s *deviceSvc) Authorize(ctx context.Context, in AuthorizeInput) (*Authoriz
 		UserCode:                uc,
 		VerificationURI:         base,
 		VerificationURIComplete: base + "?user_code=" + uc,
-		Interval:                int(s.cfg.PollInterval / time.Second),
-		ExpiresIn:               int(s.cfg.FlowTTL / time.Second),
+		Interval:                int(settings.PollInterval / time.Second),
+		ExpiresIn:               int(settings.DeviceCodeTTL / time.Second),
 	}, nil
 }
 
@@ -396,11 +404,13 @@ func (s *deviceSvc) issueTokenPair(
 		return nil, err
 	}
 	ip, ua := clientInfoFromCtx(ctx)
+	// 一次读到两个值：落库的 refresh 到期时刻与回给客户端的 expires_in 必须一致。
+	accessTTL, refreshTTL := s.accessTTL(), s.refreshTTL()
 	token := &device_token_entity.DeviceToken{
 		DeviceID:         d.ID,
 		RefreshTokenHash: hashutil.SHA256Hex(refreshPlain),
 		AccessTokenHash:  hashutil.SHA256Hex(access),
-		RefreshExpiresAt: nowMs + s.cfg.RefreshTTL.Milliseconds(),
+		RefreshExpiresAt: nowMs + refreshTTL.Milliseconds(),
 		UserAgent:        ua,
 		IP:               ip,
 		Createtime:       nowMs,
@@ -412,8 +422,8 @@ func (s *deviceSvc) issueTokenPair(
 	return &TokenOutput{
 		AccessToken:      access,
 		RefreshToken:     refreshPlain,
-		ExpiresIn:        int(s.cfg.AccessTTL / time.Second),
-		RefreshExpiresIn: int(s.cfg.RefreshTTL / time.Second),
+		ExpiresIn:        int(accessTTL / time.Second),
+		RefreshExpiresIn: int(refreshTTL / time.Second),
 		DeviceID:         d.ID,
 	}, nil
 }

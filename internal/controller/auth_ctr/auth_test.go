@@ -39,7 +39,7 @@ func newAuthTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	testutils.Redis(t)
-	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default(), 86400)))
+	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default())))
 
 	testMux := muxtest.NewTestMux()
 	require.NoError(t, (&api.RouterDeps{Cfg: &bootstrap.ServerConfig{}}).
@@ -56,7 +56,7 @@ func newAuthTestServerSecure(t *testing.T) *httptest.Server {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	testutils.Redis(t)
-	auth := auth_svc.New(redis.Default(), session.New(redis.Default(), 86400))
+	auth := auth_svc.New(redis.Default(), session.New(redis.Default()))
 	auth.SetSecureCookies(true)
 	auth_svc.SetDefault(auth)
 
@@ -332,7 +332,7 @@ func TestMe_FillsGithubLogin(t *testing.T) {
 		user_repo.RegisterAdmin(nil)
 	})
 
-	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default(), 86400)))
+	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default())))
 
 	testMux := muxtest.NewTestMux()
 	require.NoError(t, (&api.RouterDeps{Cfg: &bootstrap.ServerConfig{}}).
@@ -408,7 +408,7 @@ func TestMe_ReturnsEmptyGithubLoginWithoutGithubIdentity(t *testing.T) {
 		user_repo.RegisterAdmin(nil)
 	})
 
-	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default(), 86400)))
+	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default())))
 
 	testMux := muxtest.NewTestMux()
 	require.NoError(t, (&api.RouterDeps{Cfg: &bootstrap.ServerConfig{}}).
@@ -468,7 +468,7 @@ func TestMe_IsAdminLookupErrorFails(t *testing.T) {
 		user_repo.RegisterAdmin(nil)
 	})
 
-	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default(), 86400)))
+	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default())))
 
 	testMux := muxtest.NewTestMux()
 	require.NoError(t, (&api.RouterDeps{Cfg: &bootstrap.ServerConfig{}}).

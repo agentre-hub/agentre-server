@@ -68,7 +68,7 @@ type linksHarness struct {
 func newLinksHarness(t *testing.T) *linksHarness {
 	t.Helper()
 	testutils.Redis(t)
-	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default(), 86400)))
+	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default())))
 	device_svc.SetDefault(device_svc.New(device_svc.Config{}))
 
 	ctrl := gomock.NewController(t)

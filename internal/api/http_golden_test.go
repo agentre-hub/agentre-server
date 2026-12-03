@@ -816,7 +816,7 @@ func record(t *testing.T, ex exchange) []byte {
 	// 租约的到期时刻进了响应体：时钟钉死，样本才逐次可复现。
 	engine_svc.SetLeases(engine_svc.NewLeaseSvc(func() time.Time { return goldenLeaseNow }))
 	t.Cleanup(func() { engine_svc.SetLeases(engine_svc.NewLeaseSvc(time.Now)) })
-	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default(), 86400)))
+	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default())))
 	// 快照端点要先确认「这台设备归调用方且还能用」，判定归 device_svc.OwnedDevice；
 	// 它只走上面装好的 device_repo mock，配置与签名器都用不上。
 	device_svc.SetDefault(device_svc.New(device_svc.Config{}))

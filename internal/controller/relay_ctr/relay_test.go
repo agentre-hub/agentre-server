@@ -637,7 +637,7 @@ func TestRelayFramesCrossServerInstances(t *testing.T) {
 // 网络中断区分开：daemon 会退避重连，重连在 upgrade 处被拒才是正确结局。
 func TestRelayClientClosesWhenIssuingSessionEnds(t *testing.T) {
 	testutils.Redis(t)
-	auth := auth_svc.New(redis.Default(), session.New(redis.Default(), 86400))
+	auth := auth_svc.New(redis.Default(), session.New(redis.Default()))
 	auth_svc.SetDefault(auth)
 	ctx := context.Background()
 
@@ -697,7 +697,7 @@ func TestRelayDaemonClosesWhenDeviceRevokedOnAnotherInstance(t *testing.T) {
 	device_repo.RegisterDevice(devices)
 	device_token_repo.RegisterDeviceToken(tokens)
 	device_facts_repo.RegisterDeviceFacts(facts)
-	device_svc.SetDefault(device_svc.New(device_svc.Config{AccessTTL: time.Hour}))
+	device_svc.SetDefault(device_svc.New(device_svc.Config{}))
 	t.Cleanup(func() {
 		device_svc.SetDefault(nil)
 		device_repo.RegisterDevice(nil)
@@ -720,7 +720,7 @@ func TestRelayDaemonClosesWhenDeviceRevokedOnAnotherInstance(t *testing.T) {
 // 浏览器票据，所以要在 newRelayServer 之前调用。
 func installRelayAuth(t *testing.T) auth_svc.AuthSvc {
 	t.Helper()
-	auth := auth_svc.New(redis.Default(), session.New(redis.Default(), 86400))
+	auth := auth_svc.New(redis.Default(), session.New(redis.Default()))
 	auth_svc.SetDefault(auth)
 	return auth
 }

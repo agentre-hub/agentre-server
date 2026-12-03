@@ -5,8 +5,10 @@
 //	session:<sid>       -> JSON{user_id, csrf_token, created_at, user_agent, ip, last_active_at}
 //	user_sessions:<uid> -> SET{sid}，一个账号当前有哪些登录会话
 //
-// TTL：14 天滑动；每次 Get 重写 session key（顺带记下最后活动时间），并把归集集合的
-// TTL 一起推到同样的时刻——集合不能比它收录的会话先过期。
+// TTL：滑动，长度取 runtimesettings.Current().SessionTTL（规格 2026-12-03「设置 ›
+// 登录与令牌」）；每次 Get 重写 session key（顺带记下最后活动时间），并把归集集合的
+// TTL 一起推到同样的时刻——集合不能比它收录的会话先过期。改设置不回写已有会话：
+// 签发时写进去的 TTL 要到下一次滑动才按新值重签。
 package session
 
 import (
@@ -23,6 +25,8 @@ import (
 	"github.com/cago-frame/cago/pkg/logger"
 	goredis "github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
+
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 )
 
 // CookieName 是 http（dev）部署下浏览器 session cookie 的名字。
@@ -89,14 +93,19 @@ type Info struct {
 
 // Store 封装 Redis session 读写。cookie 名不是配置项，直接取包常量 CookieName。
 type Store struct {
-	rc  *goredis.Client
-	ttl time.Duration
+	rc *goredis.Client
 }
 
-// New 构造 store。ttlSeconds 是 session 滑动 TTL 秒数。
-func New(rc *goredis.Client, ttlSeconds int) *Store {
-	return &Store{rc: rc, ttl: time.Duration(ttlSeconds) * time.Second}
+// New 构造 store。
+//
+// TTL 不在构造期确定：每次写入（签发、滑动、归集集合的到期）都从运行设置取当时生效的
+// 值。改设置不回写已存在的会话，它要到下一次写入（滑动）才按新值重签。
+func New(rc *goredis.Client) *Store {
+	return &Store{rc: rc}
 }
+
+// ttl 是此刻生效的会话滑动 TTL。
+func ttl() time.Duration { return runtimesettings.Current().SessionTTL }
 
 func sessionKey(sid string) string { return "session:" + sid }
 
@@ -128,14 +137,14 @@ func (s *Store) Create(ctx context.Context, userID int64, client Client) (string
 		LastActiveAt: now,
 	}
 	body, _ := json.Marshal(sess)
-	if err := s.rc.Set(ctx, sessionKey(sid), body, s.ttl).Err(); err != nil {
+	if err := s.rc.Set(ctx, sessionKey(sid), body, ttl()).Err(); err != nil {
 		return "", nil, err
 	}
 	// 归集失败就让整次登录失败（fail-closed，与 auth_svc.IssueRelayTicket 同向）：进不了索引的
 	// 会话既不会出现在清单里，也永远不会被「登出其它全部」撤掉——那是一次用户自己
 	// 看不见、也关不掉的登录。宁可让他重登一次。
 	if err := s.index(ctx, userID, sid); err != nil {
-		// 已经写进去的 key 没人拿得到（sid 不返回），顺手删掉别让它占 14 天。
+		// 已经写进去的 key 没人拿得到（sid 不返回），顺手删掉别让它白占一份 TTL。
 		_ = s.rc.Del(ctx, sessionKey(sid)).Err()
 		return "", nil, err
 	}
@@ -148,7 +157,7 @@ func (s *Store) index(ctx context.Context, userID int64, sid string) error {
 	if err := s.rc.SAdd(ctx, key, sid).Err(); err != nil {
 		return err
 	}
-	return s.rc.Expire(ctx, key, s.ttl).Err()
+	return s.rc.Expire(ctx, key, ttl()).Err()
 }
 
 // Get 取 session，命中则刷新 TTL 并记下最后活动时间；未命中返 (nil, nil)。
@@ -175,12 +184,13 @@ func (s *Store) Get(ctx context.Context, sid string) (*Session, error) {
 	// 早一点到期，不该反过来把人从当前请求里踢出去。
 	sess.LastActiveAt = time.Now().UnixMilli()
 	body, _ := json.Marshal(sess)
+	slideTTL := ttl()
 	_, _ = s.rc.Pipelined(ctx, func(p goredis.Pipeliner) error {
 		// XX：只在 key 还在时写。少了它，另一个副本在这次请求读到载荷之后、写回之前
 		// 执行的登出就会被这条 SET 原地复活，「登出其它全部」变成撤不干净。
-		p.SetXX(ctx, sessionKey(sid), body, s.ttl)
+		p.SetXX(ctx, sessionKey(sid), body, slideTTL)
 		p.SAdd(ctx, userSessionsKey(sess.UserID), sid)
-		p.Expire(ctx, userSessionsKey(sess.UserID), s.ttl)
+		p.Expire(ctx, userSessionsKey(sess.UserID), slideTTL)
 		return nil
 	})
 	return sess, nil
