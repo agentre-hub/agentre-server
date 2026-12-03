@@ -202,6 +202,28 @@ export default function Settings() {
       : [];
   const invalidCount = dirtyFields.filter((field) => errors[field]).length;
 
+  // 可信代理下面那行是这次请求的实际来源（不是设置），帮管理员判断该填什么。
+  const requestNote: ReactNode = data
+    ? data.request.xff.trim() === ""
+      ? t("adminSettings.requestSeenNoXff", { remote: data.request.remote })
+      : t("adminSettings.requestSeen", {
+          remote: data.request.remote,
+          xff: data.request.xff,
+        })
+    : undefined;
+
+  // 控件下方的一行事实：空值的含义或这次请求的来源。
+  const fieldNote = (field: FieldKey, value: unknown): ReactNode => {
+    if (field === "trusted_proxies") return requestNote;
+    if (field === "port_forward_domain" && String(value).trim() === "") {
+      return t("adminSettings.portForwardDomainHint");
+    }
+    if (field === "release_base_url" && String(value).trim() === "") {
+      return t("adminSettings.releaseBaseUrlHint");
+    }
+    return undefined;
+  };
+
   const fieldProps = (field: FieldKey) => {
     const defaultValue = defaults
       ? (defaults[section] as Record<string, unknown>)[field]
@@ -267,6 +289,7 @@ export default function Settings() {
                 ? "adminSettings.values.anyDomain"
                 : "adminSettings.values.none",
             )}
+            note={fieldNote(field, value)}
             onChange={(next) => setField(field, next)}
           />
         );
@@ -277,11 +300,7 @@ export default function Settings() {
             {...common}
             value={value as string}
             onChange={(next) => setField(field, next)}
-            note={
-              field === "release_base_url" && (value as string).trim() === ""
-                ? t("adminSettings.releaseBaseUrlHint")
-                : undefined
-            }
+            note={fieldNote(field, value)}
           />
         );
     }

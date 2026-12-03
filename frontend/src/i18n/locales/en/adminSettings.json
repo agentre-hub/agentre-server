@@ -16,14 +16,14 @@
     "device_code_ttl": "Device code lifetime",
     "poll_interval": "Device polling interval",
     "passkey_max": "Passkeys per account",
-    "authorize_per_ip": "Device authorization",
-    "github_authorize_per_ip": "GitHub sign-in",
-    "github_callback_per_ip": "GitHub callback",
-    "passkey_register_per_ip": "Passkey registration",
-    "passkey_register_per_account": "Passkey registration",
-    "passkey_login_per_ip": "Passkey sign-in",
-    "introspect_per_account": "Credential check",
-    "engine_lease_per_device": "Provider lease",
+    "authorize_per_ip": "Device authorization (per IP)",
+    "github_authorize_per_ip": "GitHub sign-in (per IP)",
+    "github_callback_per_ip": "GitHub callback (per IP)",
+    "passkey_register_per_ip": "Passkey registration (per IP)",
+    "passkey_register_per_account": "Passkey registration (per account)",
+    "passkey_login_per_ip": "Passkey sign-in (per IP)",
+    "introspect_per_account": "Credential check (per account)",
+    "engine_lease_per_device": "Provider lease (per device)",
     "trusted_proxies": "Trusted proxies",
     "port_forward_domain": "Port forward domain",
     "release_enabled": "Check for new releases",
@@ -60,7 +60,8 @@
     "mustBeLessThan": "Must be shorter than {{field}}",
     "trustAll": "Can't trust every address",
     "sameAsPublicHost": "Can't be the public URL's host",
-    "unknownSection": "Unknown section"
+    "unknownSection": "Unknown section",
+    "cidr": "Not a valid IP or CIDR"
   },
   "saveBar": {
     "dirty": "{{count}} unsaved",
@@ -70,5 +71,8 @@
   },
   "loadFailedWhat": "Couldn't load settings",
   "saveFailedWhat": "Couldn't save settings",
-  "releaseBaseUrlHint": "Empty uses GitHub Releases"
+  "releaseBaseUrlHint": "Empty uses GitHub Releases",
+  "requestSeen": "This request came from {{remote}}, X-Forwarded-For: {{xff}}",
+  "requestSeenNoXff": "This request came from {{remote}}, no X-Forwarded-For",
+  "portForwardDomainHint": "Empty turns port forwarding off"
 }

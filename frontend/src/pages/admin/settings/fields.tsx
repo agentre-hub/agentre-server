@@ -232,11 +232,13 @@ export function TagListField({
   testId,
   validate,
   placeholder,
+  note,
 }: BaseFieldProps & {
   value: string[];
   onChange: (value: string[]) => void;
   validate: (value: string) => string | null;
   placeholder: string;
+  note?: ReactNode;
 }) {
   const { t } = useTranslation();
   return (
@@ -247,6 +249,7 @@ export function TagListField({
       dirty={dirty}
       onReset={onReset}
       error={error}
+      note={note}
       testId={testId}
     >
       <div className="w-full md:w-80">

@@ -16,14 +16,14 @@
     "device_code_ttl": "设备授权码有效期",
     "poll_interval": "设备轮询间隔",
     "passkey_max": "每个账号的通行密钥上限",
-    "authorize_per_ip": "设备授权",
-    "github_authorize_per_ip": "GitHub 登录",
-    "github_callback_per_ip": "GitHub 回调",
-    "passkey_register_per_ip": "通行密钥注册",
-    "passkey_register_per_account": "通行密钥注册",
-    "passkey_login_per_ip": "通行密钥登录",
-    "introspect_per_account": "凭据核验",
-    "engine_lease_per_device": "供应商租约",
+    "authorize_per_ip": "设备授权（每 IP）",
+    "github_authorize_per_ip": "GitHub 登录（每 IP）",
+    "github_callback_per_ip": "GitHub 回调（每 IP）",
+    "passkey_register_per_ip": "通行密钥注册（每 IP）",
+    "passkey_register_per_account": "通行密钥注册（每账号）",
+    "passkey_login_per_ip": "通行密钥登录（每 IP）",
+    "introspect_per_account": "凭据核验（每账号）",
+    "engine_lease_per_device": "供应商租约（每设备）",
     "trusted_proxies": "可信代理",
     "port_forward_domain": "端口转发域名",
     "release_enabled": "检查新版本",
@@ -60,7 +60,8 @@
     "mustBeLessThan": "必须短于{{field}}",
     "trustAll": "不能信任所有地址",
     "sameAsPublicHost": "不能等于公开地址的主机名",
-    "unknownSection": "不认识这个分节"
+    "unknownSection": "不认识这个分节",
+    "cidr": "不是有效的 IP 或 CIDR"
   },
   "saveBar": {
     "dirty": "{{count}} 项未保存",
@@ -70,5 +71,8 @@
   },
   "loadFailedWhat": "无法加载设置",
   "saveFailedWhat": "无法保存设置",
-  "releaseBaseUrlHint": "留空使用 GitHub Releases"
+  "releaseBaseUrlHint": "留空使用 GitHub Releases",
+  "requestSeen": "你这次的连接来自 {{remote}}，X-Forwarded-For: {{xff}}",
+  "requestSeenNoXff": "你这次的连接来自 {{remote}}，没有 X-Forwarded-For",
+  "portForwardDomainHint": "留空则不提供端口转发"
 }

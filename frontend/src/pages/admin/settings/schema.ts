@@ -189,12 +189,11 @@ export const SECTION_FIELDS: Record<Section, readonly FieldKey[]> = {
   release: ["release_enabled", "release_base_url", "release_cache_ttl"],
 };
 
-/** 这一版只画三个分节；限流与网络的分节留空，下一版接在同一个框架里。 */
 export const RENDERED_FIELDS: Record<Section, readonly FieldKey[]> = {
   registration: SECTION_FIELDS.registration,
   auth: SECTION_FIELDS.auth,
-  rate_limit: [],
-  network: [],
+  rate_limit: SECTION_FIELDS.rate_limit,
+  network: SECTION_FIELDS.network,
   release: SECTION_FIELDS.release,
 };
 
@@ -603,7 +602,7 @@ function validateProxy(value: string, t: Translate): string | null {
     return t("adminSettings.errors.trustAll");
   }
   if (IPV4.test(value) || IPV6.test(value)) return null;
-  return t("adminSettings.errors.invalid");
+  return t("adminSettings.errors.cidr");
 }
 
 export function tagError(
