@@ -105,8 +105,9 @@ var en = map[int]string{
 	AdminSelf:   "you cannot perform this action on your own account",
 	AdminTarget: "you cannot act on an administrator; revoke the administrator role first",
 
-	AdminLastAdmin:       "at least one administrator must remain",
-	AdminBannedTarget:    "a banned account cannot be made an administrator",
-	AdminConfirmMismatch: "the confirm email does not match this account's email",
-	AdminCurrentSession:  "you cannot end the session you are currently using",
+	AdminLastAdmin:           "at least one administrator must remain",
+	AdminBannedTarget:        "a banned account cannot be made an administrator",
+	AdminConfirmMismatch:     "the confirm email does not match this account's email",
+	AdminCurrentSession:      "you cannot end the session you are currently using",
+	AdminDeviceFilterTooWide: "too many devices match; narrow it down by kind or version",
 }

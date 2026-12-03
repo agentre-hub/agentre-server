@@ -264,4 +264,7 @@ const (
 	// AdminCurrentSession 管理员不能结束自己正在用的那一条网页登录：那等于当场把
 	// 自己登出后台，页面上也从不提供这一项。
 	AdminCurrentSession = 31408
+	// AdminDeviceFilterTooWide 设备清单带在线态筛选时命中的行数超过一次能读进内存的
+	// 上限。在线态在 Redis 里、SQL 筛不了，只能请管理员先加上别的筛选条件。
+	AdminDeviceFilterTooWide = 31409
 )

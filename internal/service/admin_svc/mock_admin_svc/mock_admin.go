@@ -116,6 +116,21 @@ func (mr *MockAdminSvcMockRecorder) DeleteAccount(ctx, actor, accountID, confirm
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteAccount", reflect.TypeOf((*MockAdminSvc)(nil).DeleteAccount), ctx, actor, accountID, confirmEmail)
 }
 
+// Devices mocks base method.
+func (m *MockAdminSvc) Devices(ctx context.Context, q admin_svc.DeviceQuery) (admin_svc.DevicePage, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Devices", ctx, q)
+	ret0, _ := ret[0].(admin_svc.DevicePage)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Devices indicates an expected call of Devices.
+func (mr *MockAdminSvcMockRecorder) Devices(ctx, q any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Devices", reflect.TypeOf((*MockAdminSvc)(nil).Devices), ctx, q)
+}
+
 // EndSession mocks base method.
 func (m *MockAdminSvc) EndSession(ctx context.Context, actor admin_svc.Actor, currentSID string, accountID int64, handle string) error {
 	m.ctrl.T.Helper()

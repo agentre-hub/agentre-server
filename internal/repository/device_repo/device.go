@@ -45,6 +45,14 @@ type DeviceRepo interface {
 	// FingerprintsByUsers 一次给出这些账号各自在用设备的指纹，供账号清单按账号问
 	// 中继在线态。与 StatsByUsers 同一口径（status=ACTIVE）。
 	FingerprintsByUsers(ctx context.Context, userIDs []int64) (map[int64][]string, error)
+	// ListForAdmin 交出后台设备清单的一页：只列用户认得的机器设备（desktop /
+	// agentred），带所属账号，最新在线在前（规格 2026-12-03「设备」）。
+	ListForAdmin(ctx context.Context, q AdminDeviceQuery) ([]*AdminDevice, error)
+	// CountForAdmin 与 ListForAdmin 同一段筛选条件下的总台数（不带分页窗口）。
+	CountForAdmin(ctx context.Context, q AdminDeviceQuery) (int64, error)
+	// VersionCountsForAdmin 交出全站在用机器设备按 (kind, version) 分组的台数，供
+	// 设备页与概览标出旧版本。
+	VersionCountsForAdmin(ctx context.Context) ([]AdminVersionCount, error)
 }
 
 // DeviceStats 是一个账号的设备聚合：在用设备数与最后在线时间（Unix 毫秒）。

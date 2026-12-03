@@ -42,6 +42,21 @@ func (m *MockDeviceRepo) EXPECT() *MockDeviceRepoMockRecorder {
 	return m.recorder
 }
 
+// CountForAdmin mocks base method.
+func (m *MockDeviceRepo) CountForAdmin(ctx context.Context, q device_repo.AdminDeviceQuery) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CountForAdmin", ctx, q)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CountForAdmin indicates an expected call of CountForAdmin.
+func (mr *MockDeviceRepoMockRecorder) CountForAdmin(ctx, q any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountForAdmin", reflect.TypeOf((*MockDeviceRepo)(nil).CountForAdmin), ctx, q)
+}
+
 // Find mocks base method.
 func (m *MockDeviceRepo) Find(ctx context.Context, id int64) (*device_entity.Device, error) {
 	m.ctrl.T.Helper()
@@ -130,6 +145,21 @@ func (m *MockDeviceRepo) ListByUser(ctx context.Context, userID int64) ([]*devic
 func (mr *MockDeviceRepoMockRecorder) ListByUser(ctx, userID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListByUser", reflect.TypeOf((*MockDeviceRepo)(nil).ListByUser), ctx, userID)
+}
+
+// ListForAdmin mocks base method.
+func (m *MockDeviceRepo) ListForAdmin(ctx context.Context, q device_repo.AdminDeviceQuery) ([]*device_repo.AdminDevice, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListForAdmin", ctx, q)
+	ret0, _ := ret[0].([]*device_repo.AdminDevice)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListForAdmin indicates an expected call of ListForAdmin.
+func (mr *MockDeviceRepoMockRecorder) ListForAdmin(ctx, q any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListForAdmin", reflect.TypeOf((*MockDeviceRepo)(nil).ListForAdmin), ctx, q)
 }
 
 // Revoke mocks base method.
@@ -229,4 +259,19 @@ func (m *MockDeviceRepo) Upsert(ctx context.Context, d *device_entity.Device) er
 func (mr *MockDeviceRepoMockRecorder) Upsert(ctx, d any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Upsert", reflect.TypeOf((*MockDeviceRepo)(nil).Upsert), ctx, d)
+}
+
+// VersionCountsForAdmin mocks base method.
+func (m *MockDeviceRepo) VersionCountsForAdmin(ctx context.Context) ([]device_repo.AdminVersionCount, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "VersionCountsForAdmin", ctx)
+	ret0, _ := ret[0].([]device_repo.AdminVersionCount)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// VersionCountsForAdmin indicates an expected call of VersionCountsForAdmin.
+func (mr *MockDeviceRepoMockRecorder) VersionCountsForAdmin(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "VersionCountsForAdmin", reflect.TypeOf((*MockDeviceRepo)(nil).VersionCountsForAdmin), ctx)
 }

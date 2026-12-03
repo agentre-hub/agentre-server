@@ -28,6 +28,9 @@ type AdminSvc interface {
 	Accounts(ctx context.Context, actorID int64, q AccountQuery) (AccountPage, error)
 	// AccountDetail 交出一个账号的详情（设备、网页登录、令牌、数据量与计数）。
 	AccountDetail(ctx context.Context, q AccountDetailQuery) (AccountDetail, error)
+	// Devices 交出全站设备清单的一页，外加版本分布与最新发布（规格 2026-12-03
+	// 「设备」「概览 · 客户端版本」）。
+	Devices(ctx context.Context, q DeviceQuery) (DevicePage, error)
 	// Ban 封禁账号：状态与审计同一事务，提交后立即断掉网页登录与全部设备令牌。
 	Ban(ctx context.Context, actor Actor, accountID int64, reason string) error
 	// Unban 解封账号：状态与审计同一事务，提交后清掉闸门缓存。

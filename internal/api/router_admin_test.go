@@ -55,6 +55,7 @@ var adminRoutes = []adminRoute{
 	{http.MethodPost, "/v1/admin/accounts/:id/sign-out-all", audit_entity.ActionSignOutAll},
 	{http.MethodPost, "/v1/admin/accounts/:id/grant-admin", audit_entity.ActionGrantAdmin},
 	{http.MethodPost, "/v1/admin/accounts/:id/revoke-admin", audit_entity.ActionRevokeAdmin},
+	{http.MethodGet, "/v1/admin/devices", ""},
 	{http.MethodPost, "/v1/admin/devices/:id/revoke", audit_entity.ActionRevokeDevice},
 	{http.MethodPost, "/v1/admin/accounts/:id/sessions/:handle/end", audit_entity.ActionEndSession},
 	{http.MethodGet, "/v1/admin/audit", ""},
