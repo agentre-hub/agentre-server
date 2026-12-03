@@ -73,29 +73,31 @@ type ServerConfig struct {
 	// 请求方自己填的 XFF 就成了来源 IP，按 IP 的配额换个头就能重开一桶
 	// （internal/api/trustedproxy_test.go）。
 	TrustedProxies []string `yaml:"trusted_proxies"`
-	// ProviderKeyEncryptionKey 是供应商 API key 落库前的加密密钥（规格 2026-11-25
-	// 「凭据 › server」）：标准 base64 编码的 32 字节（`openssl rand -base64 32`），
-	// env 覆盖 AGENTRE_SERVER_PROVIDER_KEY_ENCRYPTION_KEY。它只在配置里，不进数据库。
+	// EncryptionKey 是 server 的主加密密钥（规格 2026-12-03「加密密钥」）：标准 base64
+	// 编码的 32 字节（`openssl rand -base64 32`），env 覆盖
+	// AGENTRE_SERVER_ENCRYPTION_KEY。它只在配置里，不进数据库。
 	//
-	// LoadServerConfig 把它与旧密钥解析进 ProviderKeys 之后清空原文，不让密钥原文跟着
+	// 每种用途（供应商 API key 是第一种）用 HKDF-SHA256 从它派生自己的子密钥，一段密文
+	// 只在派生它的用途下打得开。
+	//
+	// LoadServerConfig 把它与旧密钥解析进 EncryptionKeys 之后清空原文，不让密钥原文跟着
 	// 配置结构四处传。取值不成形（不是 base64、不是 32 字节），或只配了旧密钥时，启动
 	// 即失败。
 	//
 	// **没配不阻止启动**：没有任何 key 要加解密的部署用不着它。但库里已有密文时，启动
 	// 检查（engine_svc.EnsureProviderKeys）会让启动失败；写入一把非空 key 时那次请求报
 	// providerkey.ErrNotConfigured，从不退回明文存储。**配上之后不能丢**，换密钥按
-	// ProviderKeyEncryptionOldKeys 轮换。
-	ProviderKeyEncryptionKey string `yaml:"provider_key_encryption_key"`
-	// ProviderKeyEncryptionOldKeys 是换密钥时留下的旧密钥（规格 2026-11-30
-	// 「加密密钥」）：一把或几把，逗号分隔，格式同上，env 覆盖
-	// AGENTRE_SERVER_PROVIDER_KEY_ENCRYPTION_OLD_KEYS。只用来解密；启动时旧密钥加密的
-	// 内容会换成当前密钥，日志提示可以移除之后才能从这里去掉。
+	// EncryptionOldKeys 轮换。
+	EncryptionKey string `yaml:"encryption_key"`
+	// EncryptionOldKeys 是换主密钥时留下的旧密钥（规格 2026-12-03「加密密钥」）：一把或
+	// 几把，逗号分隔，格式同上，env 覆盖 AGENTRE_SERVER_ENCRYPTION_OLD_KEYS。只用来
+	// 解密；启动时旧密钥加密的内容会换成当前密钥，日志提示可以移除之后才能从这里去掉。
 	//
 	// 是一个字符串而不是列表：把单个值写给列表字段时，yaml 的报错会带出它开头的几个
 	// 字符，而那条报错会进启动失败的日志。
-	ProviderKeyEncryptionOldKeys string `yaml:"provider_key_encryption_old_keys"`
-	// ProviderKeys 由上面两项解析而来，不从配置读（没有 yaml tag）；没配密钥时为 nil。
-	ProviderKeys *providerkey.Cipher
+	EncryptionOldKeys string `yaml:"encryption_old_keys"`
+	// EncryptionKeys 由上面两项解析而来，不从配置读（没有 yaml tag）；没配密钥时为 nil。
+	EncryptionKeys *providerkey.Keys
 }
 
 // ReleaseConfig 是控制台「最新发布是多少」这条链路的配置（规格
@@ -207,14 +209,14 @@ func LoadServerConfig(ctx context.Context, cfg *configs.Config) *ServerConfig {
 	setIfPresent("AGENTRE_SERVER_OAUTH_GITHUB_CLIENT_ID", &out.OAuth.Github.ClientID)
 	setIfPresent("AGENTRE_SERVER_OAUTH_GITHUB_CLIENT_SECRET", &out.OAuth.Github.ClientSecret)
 	setListIfPresent("AGENTRE_SERVER_TRUSTED_PROXIES", &out.TrustedProxies)
-	setIfPresent("AGENTRE_SERVER_PROVIDER_KEY_ENCRYPTION_KEY", &out.ProviderKeyEncryptionKey)
-	setIfPresent("AGENTRE_SERVER_PROVIDER_KEY_ENCRYPTION_OLD_KEYS", &out.ProviderKeyEncryptionOldKeys)
-	keys, err := providerkey.ParseKey(out.ProviderKeyEncryptionKey, strings.Split(out.ProviderKeyEncryptionOldKeys, ",")...)
+	setIfPresent("AGENTRE_SERVER_ENCRYPTION_KEY", &out.EncryptionKey)
+	setIfPresent("AGENTRE_SERVER_ENCRYPTION_OLD_KEYS", &out.EncryptionOldKeys)
+	keys, err := providerkey.ParseKeys(out.EncryptionKey, strings.Split(out.EncryptionOldKeys, ",")...)
 	if err != nil {
 		// 错误里不带取值本身。
-		log.Fatalf("server.provider_key_encryption_key, server.provider_key_encryption_old_keys: %v", err)
+		log.Fatalf("server.encryption_key, server.encryption_old_keys: %v", err)
 	}
-	out.ProviderKeys, out.ProviderKeyEncryptionKey, out.ProviderKeyEncryptionOldKeys = keys, "", ""
+	out.EncryptionKeys, out.EncryptionKey, out.EncryptionOldKeys = keys, "", ""
 	if out.Session.TTL == 0 {
 		out.Session.TTL = 14 * 24 * time.Hour
 	}
@@ -360,7 +362,7 @@ func RegisterDefaults(cfg *ServerConfig) {
 	// 供应商 key 的加解密（sync_svc 与 engine_svc）读的都是这一份；没配密钥时装 nil，
 	// 用到的那一刻报 providerkey.ErrNotConfigured。必须装在启动检查
 	// （engine_svc.EnsureProviderKeys）之前，次序由 cmd/server/startup_order_test.go 守着。
-	providerkey.SetDefault(cfg.ProviderKeys)
+	providerkey.SetDefault(cfg.EncryptionKeys.Cipher(providerkey.PurposeProviderAPIKey))
 
 	store := session.New(redis.Default(), int(cfg.Session.TTL/time.Second))
 	authSvc := auth_svc.New(redis.Default(), store)

@@ -1,12 +1,16 @@
-// Package providerkey 是供应商 API key 的应用层加密（规格 2026-11-25「组织成员与执行
-// 位置解耦」›「凭据 › server」、2026-11-30「首个版本基线」›「加密密钥」）：key 以
-// AES-256-GCM 加密后存进 sync_objects 的 llm_provider 载荷，加密密钥来自 server 配置
-// （server.provider_key_encryption_key 与 provider_key_encryption_old_keys），不进
-// 数据库——只拿到库的人读不出任何一把 key。
+// Package providerkey 持有 server 的主加密密钥，并按用途派生子密钥（规格 2026-11-25
+// 「组织成员与执行位置解耦」›「凭据 › server」、2026-12-03「加密密钥」）：主密钥来自
+// server 配置（server.encryption_key 与 encryption_old_keys），不进数据库——只拿到库
+// 的人读不出任何一把 key。
 //
-// 存着的值是 "enc:v1:" + 密钥编号 + ":" + base64(nonce || 密文)。编号由密钥单向算出，
-// 启动检查据此认出「这段密文要的密钥没配」，轮换据此认出还在用旧密钥的内容。新密文只用
-// 当前密钥，旧密钥只用来解密。没有信封的非空值不是本包写下的，按数据损坏处理。
+// 每种用途（目前是供应商 API key）用 HKDF-SHA256 从主密钥派生出自己的 32 字节子密钥，
+// 一段密文只在派生它的用途下打得开。密文以 AES-256-GCM 加密后存进 sync_objects 的
+// llm_provider 载荷。
+//
+// 存着的值是 "enc:v1:" + 密钥编号 + ":" + base64(nonce || 密文)。编号由主密钥单向算出
+// （与用途无关），启动检查据此认出「这段密文要的密钥没配」，轮换据此认出还在用旧主密钥
+// 的内容。新密文只用当前密钥，旧密钥只用来解密。没有信封的非空值不是本包写下的，按数据
+// 损坏处理。
 //
 // 密文绑定在它所属的（账号, 供应商同步标识）上（GCM 的附加数据）：把一段密文搬到另一个
 // 账号或另一个供应商名下就打不开。否则拿到库的人可以把别人的密文推进自己的账号，再借
@@ -19,6 +23,7 @@ package providerkey
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -40,15 +45,25 @@ const keySize = 32
 // keyIDBytes 是密钥编号的字节数，写进信封时是两倍长的小写十六进制。
 const keyIDBytes = 8
 
-// keyIDLabel 把「算编号」与「加密」这两种用途隔开：编号是以密钥为 HMAC 密钥对这个固定
+// keyIDLabel 把「算编号」与「加密」这两种用途隔开：编号是以主密钥为 HMAC 密钥对这个固定
 // 标签算出的摘要的前几字节，反推不出密钥。
 const keyIDLabel = "agentre-server/provider-key/key-id"
+
+// hkdfInfoPrefix 是子密钥派生时的用途标签前缀：info = 前缀 + 用途名。
+const hkdfInfoPrefix = "agentre-server/"
+
+// Purpose 是一类加密用途。同一把主密钥按用途派生不同子密钥，一段密文只在派生它的用途下
+// 打得开。
+type Purpose string
+
+// PurposeProviderAPIKey 是供应商 API key 落库前的加密用途。
+const PurposeProviderAPIKey Purpose = "provider-api-key"
 
 var (
 	// ErrNotConfigured：server 没配加密密钥，却要写入一把非空 key 或读出一段密文。
 	// 不退回明文存储。
 	ErrNotConfigured = errors.New("providerkey: encryption key is not configured")
-	// ErrInvalidKey：配置里的加密密钥不是 base64 编码的 32 字节。
+	// ErrInvalidKey：配置里的主密钥不是 base64 编码的 32 字节。
 	ErrInvalidKey = errors.New("providerkey: encryption key must be 32 bytes, standard base64-encoded")
 	// ErrCurrentKeyMissing：配了旧密钥却没配当前密钥——没有一把能写新密文的密钥。
 	ErrCurrentKeyMissing = errors.New("providerkey: old encryption keys are configured without a current key")
@@ -67,62 +82,114 @@ func (r Ref) additionalData() []byte {
 	return []byte("agentre-server/llm_provider/api_key\x00" + strconv.FormatInt(r.UserID, 10) + "\x00" + r.SyncID)
 }
 
-// Cipher 持有当前密钥与只用来解密的旧密钥。nil 表示 server 没配密钥：空值照常进出，
-// 非空的写入与密文的读出都报 ErrNotConfigured。
+// Cipher 持有某一种用途的子密钥（由主密钥派生）与只用来解密的旧密钥。nil 表示 server
+// 没配密钥：空值照常进出，非空的写入与密文的读出都报 ErrNotConfigured。
 type Cipher struct {
-	// currentID 是当前密钥的编号；aeads 里除它以外都是旧密钥。
+	// currentID 是当前主密钥的编号；aeads 里除它以外都是旧密钥派生的。
 	currentID string
 	aeads     map[string]cipher.AEAD
 }
 
-// ParseKey 从配置里的取值构造 Cipher：current 是当前密钥，old 是只用来解密的旧密钥，
+// Keys 是 server 的主密钥集：当前密钥用来写新密文，旧密钥只用来解密。nil 表示没配。
+type Keys struct {
+	currentID string
+	// masters 按编号存主密钥本身，当前的与旧的都在这里。
+	masters map[string][]byte
+}
+
+// ParseKeys 从配置里的取值构造主密钥集：current 是当前主密钥，old 是只用来解密的旧主密钥，
 // 都是标准 base64 编码的 32 字节（`openssl rand -base64 32`）。去掉首尾空白后为空的条目
 // = 没配；全都没配时返回 nil, nil。与当前密钥相同的旧密钥不算旧密钥。错误里不回显取值。
-func ParseKey(current string, old ...string) (*Cipher, error) {
-	c := &Cipher{aeads: make(map[string]cipher.AEAD, 1+len(old))}
+func ParseKeys(current string, old ...string) (*Keys, error) {
+	k := &Keys{masters: make(map[string][]byte, 1+len(old))}
 	for i, encoded := range append([]string{current}, old...) {
 		encoded = strings.TrimSpace(encoded)
 		if encoded == "" {
 			continue
 		}
-		id, aead, err := parseKey(encoded)
+		id, master, err := parseMaster(encoded)
 		if err != nil {
 			return nil, err
 		}
 		if i == 0 {
-			c.currentID = id
+			k.currentID = id
 		}
-		c.aeads[id] = aead
+		k.masters[id] = master
 	}
 	switch {
-	case len(c.aeads) == 0:
+	case len(k.masters) == 0:
 		return nil, nil
-	case c.currentID == "":
+	case k.currentID == "":
 		return nil, ErrCurrentKeyMissing
 	}
-	return c, nil
+	return k, nil
 }
 
-func parseKey(encoded string) (id string, aead cipher.AEAD, err error) {
-	key, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil || len(key) != keySize {
+// ParseKey 是 ParseKeys(...).Cipher(PurposeProviderAPIKey) 的简写，供只关心供应商 key
+// 用途的调用方使用。
+func ParseKey(current string, old ...string) (*Cipher, error) {
+	keys, err := ParseKeys(current, old...)
+	if err != nil {
+		return nil, err
+	}
+	return keys.Cipher(PurposeProviderAPIKey), nil
+}
+
+// Cipher 派生出 purpose 用途的子密钥，交回带 Seal/Open 的那份 Cipher。没配主密钥时是 nil。
+func (k *Keys) Cipher(purpose Purpose) *Cipher {
+	if k == nil {
+		return nil
+	}
+	c := &Cipher{currentID: k.currentID, aeads: make(map[string]cipher.AEAD, len(k.masters))}
+	for id, master := range k.masters {
+		c.aeads[id] = purposeAEAD(master, purpose)
+	}
+	return c
+}
+
+// HasOldKeys 报告除了当前主密钥之外还配没配旧主密钥。
+func (k *Keys) HasOldKeys() bool { return k != nil && len(k.masters) > 1 }
+
+// HasOldKeys 报告这份用途密钥里除了当前主密钥之外还配没配旧主密钥。
+func (c *Cipher) HasOldKeys() bool { return c != nil && len(c.aeads) > 1 }
+
+// parseMaster 解出一把主密钥与它的编号。
+func parseMaster(encoded string) (id string, master []byte, err error) {
+	master, err = base64.StdEncoding.DecodeString(encoded)
+	if err != nil || len(master) != keySize {
 		return "", nil, ErrInvalidKey
 	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return "", nil, fmt.Errorf("providerkey: new aes cipher: %w", err)
-	}
-	aead, err = cipher.NewGCM(block)
-	if err != nil {
-		return "", nil, fmt.Errorf("providerkey: new gcm: %w", err)
-	}
-	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte(keyIDLabel))
-	return hex.EncodeToString(mac.Sum(nil)[:keyIDBytes]), aead, nil
+	return keyID(master), master, nil
 }
 
-// HasOldKeys 报告除了当前密钥之外还配没配旧密钥。
-func (c *Cipher) HasOldKeys() bool { return c != nil && len(c.aeads) > 1 }
+// keyID 由主密钥单向算出编号；用途不影响编号，轮换据此认出是哪一把主密钥。
+func keyID(master []byte) string {
+	mac := hmac.New(sha256.New, master)
+	mac.Write([]byte(keyIDLabel))
+	return hex.EncodeToString(mac.Sum(nil)[:keyIDBytes])
+}
+
+// purposeAEAD 按 HKDF-SHA256(master, salt=nil, info="agentre-server/"+purpose) 派生子密钥。
+func purposeAEAD(master []byte, purpose Purpose) cipher.AEAD {
+	subkey, err := hkdf.Key(sha256.New, master, nil, hkdfInfoPrefix+string(purpose), keySize)
+	if err != nil {
+		// 输出长度是定值，HKDF 不会在这里失败。
+		panic(fmt.Sprintf("providerkey: derive %q subkey: %v", purpose, err))
+	}
+	return mustAEAD(subkey)
+}
+
+func mustAEAD(key []byte) cipher.AEAD {
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		panic(fmt.Sprintf("providerkey: new aes cipher: %v", err))
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		panic(fmt.Sprintf("providerkey: new gcm: %v", err))
+	}
+	return aead
+}
 
 // hasKey 报告 keyID 是不是一把配置了的密钥（当前的或旧的）。
 func (c *Cipher) hasKey(keyID string) bool {
@@ -203,7 +270,7 @@ func (c *Cipher) Open(ref Ref, stored string) (string, error) {
 var defaultCipher atomic.Pointer[Cipher]
 
 // SetDefault 装配进程内的那一份 Cipher，由 bootstrap.RegisterDefaults 按配置调用
-// （没配密钥时装 nil）。
+// （没配密钥时装 nil）。它是 PurposeProviderAPIKey 用途的 Cipher。
 func SetDefault(c *Cipher) { defaultCipher.Store(c) }
 
 // Default 交回 SetDefault 装的那一份；没装或没配密钥时是 nil。

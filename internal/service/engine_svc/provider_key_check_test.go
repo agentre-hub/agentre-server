@@ -263,8 +263,8 @@ func TestEnsureProviderKeys_GivenAKeyIsMissing_ThenFailsNamingTheConfigWithoutWr
 			if tc.want != nil {
 				assert.ErrorIs(t, err, tc.want)
 			}
-			assert.Contains(t, err.Error(), "server.provider_key_encryption_key")
-			assert.Contains(t, err.Error(), "server.provider_key_encryption_old_keys")
+			assert.Contains(t, err.Error(), "server.encryption_key")
+			assert.Contains(t, err.Error(), "server.encryption_old_keys")
 			for _, secret := range []string{oldKey, newKey, strangerKey, "sk-", "enc:v1:", tc.last.Payload} {
 				assert.NotContains(t, err.Error(), secret)
 			}
@@ -433,7 +433,7 @@ func TestEnsureProviderKeys_GivenAnUnknownKeyAppearsWhileReencrypting_ThenFails(
 	err := EnsureProviderKeys(s.ctx)
 
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "server.provider_key_encryption_key")
+	assert.Contains(t, err.Error(), "server.encryption_key")
 	assert.Equal(t, foreign, s.rows[0].Payload)
 	assert.Empty(t, s.messages(logRemovable))
 }

@@ -86,11 +86,12 @@ server:
       - "http://localhost:18443"
       - "http://127.0.0.1:18443"
     max_per_account: 10
-  # Encryption key for provider API keys at rest: 32 bytes, standard base64
-  # (`openssl rand -base64 32`); env override AGENTRE_SERVER_PROVIDER_KEY_ENCRYPTION_KEY.
-  # The E2E suite never stores a provider key, so it may stay empty; anything that
-  # does store or read one then fails instead of falling back to plaintext, and the
-  # server refuses to start on a database that already holds encrypted keys.
-  provider_key_encryption_key: ""
-  # Previous keys during a rotation: one comma-separated string, decrypt only.
-  provider_key_encryption_old_keys: ""
+  # Server master encryption key: provider API keys use a purpose subkey derived from it
+  # with HKDF. 32 bytes, standard base64 (`openssl rand -base64 32`); env override
+  # AGENTRE_SERVER_ENCRYPTION_KEY. The E2E suite never stores a provider key, so it may
+  # stay empty; anything that does store or read one then fails instead of falling back
+  # to plaintext, and the server refuses to start on a database that already holds
+  # encrypted keys.
+  encryption_key: ""
+  # Previous master keys during a rotation: one comma-separated string, decrypt only.
+  encryption_old_keys: ""

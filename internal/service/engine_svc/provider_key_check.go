@@ -117,7 +117,7 @@ func scanProviderKeys(
 
 func missingProviderKeyError(keys *providerkey.Cipher, keyID string) error {
 	const hint = "provider key encryption is misconfigured " +
-		"(server.provider_key_encryption_key, server.provider_key_encryption_old_keys)"
+		"(server.encryption_key, server.encryption_old_keys)"
 	if keys == nil {
 		return fmt.Errorf("%s: the database holds encrypted provider api keys (key id %s): %w",
 			hint, keyID, providerkey.ErrNotConfigured)

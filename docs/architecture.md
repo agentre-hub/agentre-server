@@ -687,10 +687,14 @@ chosen device the engine profile itself (`RuntimeRunRequest.engine_profile` and
 member constraint and no project, for the settings page's "on each device" section.
 
 **Provider keys.** `llm_provider` payloads store the API key encrypted (AES-256-GCM, value
-`enc:v1:<key id>:<base64>`, bound to the account and the provider `sync_id`) with
-`server.provider_key_encryption_key`, which never enters the database. The key id is a
-truncated HMAC of a fixed label under the key, so it identifies the key without revealing
-it. `server.provider_key_encryption_old_keys` (one comma-separated string) only decrypts.
+`enc:v1:<key id>:<base64>`, bound to the account and the provider `sync_id`) with the
+server's master encryption key (`server.encryption_key`), which never enters the database.
+Each purpose derives its own 32-byte subkey from the master with HKDF-SHA256 (`info =
+"agentre-server/" + purpose`); provider API keys are the `provider-api-key` purpose, so
+ciphertext sealed for one purpose cannot be opened under another. The key id is a truncated
+HMAC of a fixed label under the master key, so it identifies the master key without
+revealing it and is the same for every purpose. `server.encryption_old_keys` (one
+comma-separated string) only decrypts.
 Sync pulls give the plaintext only to desktops; other devices get the payload without
 `api_key`. An empty value means "no key"; any other stored value that is not ciphertext is
 damaged data, so pulls, leases and console reads fail with `providerkey.ErrUnopenable`
