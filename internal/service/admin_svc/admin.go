@@ -32,6 +32,8 @@ type AdminSvc interface {
 	Ban(ctx context.Context, actor Actor, accountID int64, reason string) error
 	// Unban 解封账号：状态与审计同一事务，提交后清掉闸门缓存。
 	Unban(ctx context.Context, actor Actor, accountID int64) error
+	// SignOutAll 让账号退出所有登录；对自己的账号只结束别的网页登录（返回结束的条数）。
+	SignOutAll(ctx context.Context, actor Actor, currentSID string, accountID int64) (int, error)
 }
 
 type adminSvc struct {

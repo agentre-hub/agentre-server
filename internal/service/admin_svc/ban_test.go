@@ -55,13 +55,14 @@ type banSessions struct {
 	auth_svc.AuthSvc
 	ended   []int64
 	current []string
+	count   int
 	err     error
 }
 
 func (s *banSessions) EndOtherSessions(_ context.Context, userID int64, currentSID string) (int, error) {
 	s.ended = append(s.ended, userID)
 	s.current = append(s.current, currentSID)
-	return 0, s.err
+	return s.count, s.err
 }
 
 type banDevices struct {

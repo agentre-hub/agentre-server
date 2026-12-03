@@ -71,6 +71,19 @@ func adminActor(actor middleware.Actor) admin_svc.Actor {
 	return admin_svc.Actor{ID: actor.ID, Name: actor.Name, Email: actor.Email, IP: actor.IP}
 }
 
+// SignOutAll 让一个账号退出所有登录（规格 2026-12-03「账号」）。对自己的账号是
+// 「退出其它登录」：这次请求自己的 sid 从 cookie 取，服务层只保留它，不会结束它。
+func (a *Admin) SignOutAll(c *gin.Context, req *api.SignOutAllAccountRequest) (
+	*api.SignOutAllAccountResponse, error) {
+	actor, _ := middleware.AdminActor(c.Request.Context())
+	current, _ := c.Cookie(auth_svc.Default().CookieName())
+	ended, err := a.svc.SignOutAll(c.Request.Context(), adminActor(actor), current, req.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &api.SignOutAllAccountResponse{EndedSessions: ended}, nil
+}
+
 // AccountDetail 交出一个账号的详情（规格 2026-12-03「账号」详情）。
 //
 // 这次请求自己的会话 sid 从 cookie 取：它只用来在清单里标出「当前这一条」，服务层

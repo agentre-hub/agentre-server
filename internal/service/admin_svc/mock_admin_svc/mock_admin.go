@@ -131,6 +131,21 @@ func (mr *MockAdminSvcMockRecorder) Settings(ctx any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Settings", reflect.TypeOf((*MockAdminSvc)(nil).Settings), ctx)
 }
 
+// SignOutAll mocks base method.
+func (m *MockAdminSvc) SignOutAll(ctx context.Context, actor admin_svc.Actor, currentSID string, accountID int64) (int, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SignOutAll", ctx, actor, currentSID, accountID)
+	ret0, _ := ret[0].(int)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// SignOutAll indicates an expected call of SignOutAll.
+func (mr *MockAdminSvcMockRecorder) SignOutAll(ctx, actor, currentSID, accountID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SignOutAll", reflect.TypeOf((*MockAdminSvc)(nil).SignOutAll), ctx, actor, currentSID, accountID)
+}
+
 // Unban mocks base method.
 func (m *MockAdminSvc) Unban(ctx context.Context, actor admin_svc.Actor, accountID int64) error {
 	m.ctrl.T.Helper()

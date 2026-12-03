@@ -6,10 +6,11 @@ import "github.com/cago-frame/cago/server/mux"
 // AccountsPath 是后台账号清单的路径。
 const AccountsPath = "/v1/admin/accounts"
 
-// 账号封禁/解封的路径。它们写在 Meta 里，控制器测试也要按同一份常量发请求。
+// 账号操作的路径。它们写在 Meta 里，控制器测试也要按同一份常量发请求。
 const (
-	BanAccountPath   = "/v1/admin/accounts/:id/ban"
-	UnbanAccountPath = "/v1/admin/accounts/:id/unban"
+	BanAccountPath        = "/v1/admin/accounts/:id/ban"
+	UnbanAccountPath      = "/v1/admin/accounts/:id/unban"
+	SignOutAllAccountPath = "/v1/admin/accounts/:id/sign-out-all"
 )
 
 // AccountsRequest 读一页账号。q 按名字或邮箱搜索；status / role 是固定取值，空串
@@ -142,4 +143,15 @@ type UnbanAccountRequest struct {
 // AccountStatusResponse 是封禁/解封之后该账号的状态。
 type AccountStatusResponse struct {
 	Status string `json:"status"`
+}
+
+// SignOutAllAccountRequest 让一个账号退出所有登录（规格 2026-12-03「账号」）。
+type SignOutAllAccountRequest struct {
+	mux.Meta `path:"/v1/admin/accounts/:id/sign-out-all" method:"POST"`
+	ID       int64 `uri:"id" binding:"required,min=1"`
+}
+
+// SignOutAllAccountResponse 是实际结束的网页登录条数（对自己的账号只算别的登录）。
+type SignOutAllAccountResponse struct {
+	EndedSessions int `json:"ended_sessions"`
 }
