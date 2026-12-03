@@ -277,6 +277,7 @@ describe("退出登录确认（F3）", () => {
     avatar_url: "",
     github_login: "dev",
     csrf_token: "t",
+    is_admin: false,
   };
   function openSignOut() {
     render(

@@ -4,6 +4,7 @@ import {
   RefreshCw,
   Settings as SettingsIcon,
   ShieldCheck,
+  UserCog,
 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -188,6 +189,18 @@ export function UserMenu({
               {t("appShell.userMenu.account")}
             </Link>
           </DropdownMenuItem>
+          {/* 管理后台只对管理员显示（规格「管理员与入口」）。 */}
+          {me.is_admin && (
+            <DropdownMenuItem asChild>
+              <Link to="/admin">
+                <UserCog
+                  className="size-4 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                {t("adminShell.menu")}
+              </Link>
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem asChild>
             <Link to="/settings">
               <SettingsIcon

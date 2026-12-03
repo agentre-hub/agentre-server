@@ -1,4 +1,5 @@
 import account from "./account.json";
+import adminShell from "./adminShell.json";
 import appShell from "./appShell.json";
 import authLayout from "./authLayout.json";
 import chat from "./chat.json";
@@ -27,6 +28,7 @@ import settings from "./settings.json";
  */
 export default {
   account,
+  adminShell,
   appShell,
   authLayout,
   chat,

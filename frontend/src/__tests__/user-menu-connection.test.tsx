@@ -40,6 +40,7 @@ const me = {
   avatar_url: "",
   github_login: "dev",
   csrf_token: "t",
+  is_admin: false,
 };
 
 /** 把一次状态变化送进共用的那条通道。 */

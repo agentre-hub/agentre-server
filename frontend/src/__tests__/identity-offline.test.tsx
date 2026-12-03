@@ -57,6 +57,7 @@ const ME: Me = {
   avatar_url: "",
   github_login: "one",
   csrf_token: "csrf-one",
+  is_admin: false,
 };
 
 const OTHER: Me = {
@@ -66,6 +67,7 @@ const OTHER: Me = {
   avatar_url: "",
   github_login: "two",
   csrf_token: "csrf-two",
+  is_admin: false,
 };
 
 /** /auth/me 依次怎么答；其余请求一律失败（外壳的锦上添花数据取不到就不画）。 */

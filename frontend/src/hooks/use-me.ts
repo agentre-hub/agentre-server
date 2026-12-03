@@ -22,6 +22,8 @@ export interface Me {
   avatar_url: string;
   github_login: string;
   csrf_token: string;
+  /** 管理员可进 /admin 管理后台（规格「管理员与入口」）。 */
+  is_admin: boolean;
 }
 
 /**

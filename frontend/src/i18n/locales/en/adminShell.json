@@ -1,0 +1,8 @@
+{
+  "menu": "Admin console",
+  "forbidden": {
+    "title": "No access",
+    "body": "The admin console is for administrators only.",
+    "action": "Back to console"
+  }
+}
