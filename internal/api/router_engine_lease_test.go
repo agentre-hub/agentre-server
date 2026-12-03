@@ -17,6 +17,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/bootstrap"
 	"github.com/agentre-hub/agentre-server/internal/middleware/bearertest"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
 	"github.com/agentre-hub/agentre-server/internal/testutils"
@@ -50,12 +51,13 @@ func newLeaseRouter(t *testing.T, quota int64, leases engine_svc.LeaseSvc) *gin.
 	prev := engine_svc.Leases()
 	engine_svc.SetLeases(leases)
 	t.Cleanup(func() { engine_svc.SetLeases(prev) })
+	setRateLimits(t, func(rl *runtimesettings.RateLimit) {
+		rl.AuthorizePerIP = 100
+		rl.EngineLeasePerDevice = quota
+	})
 	testMux := muxtest.NewTestMux()
 	require.NoError(t, (&RouterDeps{
-		Cfg: &bootstrap.ServerConfig{RateLimit: bootstrap.RLConfig{
-			AuthorizePerIPPerMin:       100,
-			EngineLeasePerDevicePerMin: quota,
-		}},
+		Cfg:    &bootstrap.ServerConfig{},
 		Bearer: bearertest.Resolver{},
 	}).Router(context.Background(), testMux.Router))
 	return testMux.IRouter.(*gin.Engine)

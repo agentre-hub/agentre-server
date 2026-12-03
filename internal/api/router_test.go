@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/cago-frame/cago/server/mux/muxtest"
@@ -11,6 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/agentre-hub/agentre-server/internal/bootstrap"
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
+	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
+	"github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
 // S6：凭据不再由签名密钥自证，公钥端点随之去除。
@@ -83,4 +87,62 @@ func TestRouter_PersonalTokenSelfEndpointIsBoundBehindAccountAuth(t *testing.T) 
 	testMux.IRouter.(*gin.Engine).ServeHTTP(recorder,
 		httptest.NewRequest(http.MethodGet, "/v1/personal-tokens/self", nil))
 	require.Equal(t, http.StatusUnauthorized, recorder.Code)
+}
+
+// 限流配额不是建路由时定死的：同一条 authorize 路由的配额来自运行设置，管理员在
+// 后台改过之后，**同一条路由**的下一次请求就按新值算（规格 2026-12-03 决策 9）。
+// 这里只建一次路由，中途只改运行设置。
+func TestRouter_AuthorizePerIPQuotaFollowsRuntimeSettings(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	testutils.Redis(t)
+	prevSettings := runtimesettings.Current()
+	t.Cleanup(func() { runtimesettings.Set(prevSettings) })
+	// authorize 的处理链要服务端实现；配额内放行的请求走它，这里只关心限流放不放行。
+	prevDevice := device_svc.Default()
+	device_svc.SetDefault(authorizeStub{})
+	t.Cleanup(func() { device_svc.SetDefault(prevDevice) })
+
+	setQuota := func(n int64) {
+		v := runtimesettings.Defaults()
+		v.RateLimit.AuthorizePerIP = n
+		runtimesettings.Set(v)
+	}
+	setQuota(2)
+
+	testMux := muxtest.NewTestMux()
+	require.NoError(t, (&RouterDeps{Cfg: &bootstrap.ServerConfig{}}).Router(context.Background(), testMux.Router))
+	engine := testMux.IRouter.(*gin.Engine)
+	authorize := func() int {
+		req := httptest.NewRequest(http.MethodPost, "/v1/oauth/device/authorize",
+			strings.NewReader(`{"device_kind":"desktop","fingerprint":"0123456789abcdef"}`))
+		req.Header.Set("Content-Type", "application/json")
+		recorder := httptest.NewRecorder()
+		engine.ServeHTTP(recorder, req)
+		return recorder.Code
+	}
+
+	require.Equal(t, http.StatusOK, authorize())
+	require.Equal(t, http.StatusOK, authorize())
+	require.Equal(t, http.StatusTooManyRequests, authorize(), "配额 2，第三次必须被限流")
+
+	setQuota(5)
+	require.Equal(t, http.StatusOK, authorize(), "配额改成 5 之后立刻放行，路由没有重建")
+}
+
+// setRateLimits 把限流配额装进运行设置（路由每请求从这里读，规格 2026-12-03
+// 决策 9），并把原值装回去——用例之间不互相污染。
+func setRateLimits(t *testing.T, edit func(*runtimesettings.RateLimit)) {
+	t.Helper()
+	prev := runtimesettings.Current()
+	t.Cleanup(func() { runtimesettings.Set(prev) })
+	v := runtimesettings.Defaults()
+	edit(&v.RateLimit)
+	runtimesettings.Set(v)
+}
+
+// authorizeStub 只实现 authorize 那一个方法，其余交给嵌入的接口（不会被调到）。
+type authorizeStub struct{ device_svc.DeviceSvc }
+
+func (authorizeStub) Authorize(context.Context, device_svc.AuthorizeInput) (*device_svc.AuthorizeOutput, error) {
+	return &device_svc.AuthorizeOutput{}, nil
 }

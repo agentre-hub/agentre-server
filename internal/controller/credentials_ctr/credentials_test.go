@@ -21,6 +21,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/middleware/bearertest"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/credstore"
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/pkg/session"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
@@ -37,15 +38,27 @@ func newIntrospectServer(t *testing.T, quota int64) *httptest.Server {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	testutils.Redis(t)
+	// 按账号的限流配额从运行设置读（规格 2026-12-03 决策 9），不再经 ServerConfig.RateLimit。
+	setIntrospectQuota(t, quota)
 	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default())))
 	testMux := muxtest.NewTestMux()
 	require.NoError(t, (&api.RouterDeps{
-		Cfg:    &bootstrap.ServerConfig{RateLimit: bootstrap.RLConfig{CredentialsIntrospectPerAccountPerMin: quota}},
+		Cfg:    &bootstrap.ServerConfig{},
 		Bearer: bearertest.Resolver{},
 	}).Router(context.Background(), testMux.Router))
 	server := httptest.NewServer(testMux.IRouter.(*gin.Engine))
 	t.Cleanup(server.Close)
 	return server
+}
+
+// setIntrospectQuota 把配额装进运行设置并把原值装回去——用例之间不互相污染。
+func setIntrospectQuota(t *testing.T, quota int64) {
+	t.Helper()
+	prev := runtimesettings.Current()
+	t.Cleanup(func() { runtimesettings.Set(prev) })
+	v := runtimesettings.Defaults()
+	v.RateLimit.IntrospectPerAccount = quota
+	runtimesettings.Set(v)
 }
 
 type introspectEnvelope struct {
@@ -312,10 +325,11 @@ func TestIntrospect_TicketAfterItsRelayConnect_StillIntrospects(t *testing.T) {
 func TestIntrospect_RedisDown_TicketAnswers503_DeviceTokenStillSucceeds(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	mini := testutils.Redis(t)
+	setIntrospectQuota(t, 100)
 	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default())))
 	testMux := muxtest.NewTestMux()
 	require.NoError(t, (&api.RouterDeps{
-		Cfg:    &bootstrap.ServerConfig{RateLimit: bootstrap.RLConfig{CredentialsIntrospectPerAccountPerMin: 100}},
+		Cfg:    &bootstrap.ServerConfig{},
 		Bearer: bearertest.Resolver{},
 	}).Router(context.Background(), testMux.Router))
 	server := httptest.NewServer(testMux.IRouter.(*gin.Engine))

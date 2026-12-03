@@ -21,6 +21,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_facts_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
@@ -130,11 +131,13 @@ func newVersionHarness(t *testing.T, leaseQuota int64) *versionHarness {
 	device_svc.SetDefault(scopeDevices{})
 	t.Cleanup(func() { device_svc.SetDefault(prevDevice) })
 
+	setRateLimits(t, func(rl *runtimesettings.RateLimit) {
+		rl.AuthorizePerIP = 100
+		rl.EngineLeasePerDevice = leaseQuota
+	})
 	testMux := muxtest.NewTestMux()
 	require.NoError(t, (&RouterDeps{
-		Cfg: &bootstrap.ServerConfig{RateLimit: bootstrap.RLConfig{
-			AuthorizePerIPPerMin: 100, EngineLeasePerDevicePerMin: leaseQuota,
-		}},
+		Cfg:             &bootstrap.ServerConfig{},
 		Bearer:          bearertest.Resolver{},
 		PersonalTokens:  &scopedPATs{},
 		MachineUpgrader: scopeUpgrader{},

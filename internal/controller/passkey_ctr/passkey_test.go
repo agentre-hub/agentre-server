@@ -20,6 +20,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/api"
 	"github.com/agentre-hub/agentre-server/internal/bootstrap"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/pkg/session"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/passkey_svc"
@@ -97,37 +98,44 @@ func (s *stubPasskeySvc) Delete(ctx context.Context, userID, id int64) error {
 	return i18n.NewNotFoundError(ctx, code.PasskeyNotFound)
 }
 
-func newServer(t *testing.T, stub *stubPasskeySvc, rl bootstrap.RLConfig) *httptest.Server {
+func newServer(t *testing.T, stub *stubPasskeySvc, editLimits func(*runtimesettings.RateLimit)) *httptest.Server {
 	t.Helper()
-	return newServerTrusting(t, stub, rl, nil)
+	return newServerTrusting(t, stub, editLimits, nil)
 }
 
 // newServerTrusting 是 newServer 的「声明了可信代理」版本：trustedProxies 原样进
 // server.trusted_proxies，也就是决定 c.ClientIP() 采不采信 X-Forwarded-For 的那一格。
 // 缺省（newServer）是谁都不信。
 func newServerTrusting(
-	t *testing.T, stub *stubPasskeySvc, rl bootstrap.RLConfig, trustedProxies []string,
+	t *testing.T, stub *stubPasskeySvc, editLimits func(*runtimesettings.RateLimit), trustedProxies []string,
 ) *httptest.Server {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	testutils.Redis(t)
+	// 限流配额从运行设置读（规格 2026-12-03 决策 9），并把原值装回去。
+	prevSettings := runtimesettings.Current()
+	t.Cleanup(func() { runtimesettings.Set(prevSettings) })
+	v := runtimesettings.Defaults()
+	editLimits(&v.RateLimit)
+	runtimesettings.Set(v)
 	passkey_svc.SetDefault(stub)
 	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default())))
 
 	testMux := muxtest.NewTestMux()
 	require.NoError(t, (&api.RouterDeps{
-		Cfg: &bootstrap.ServerConfig{RateLimit: rl, TrustedProxies: trustedProxies},
+		Cfg: &bootstrap.ServerConfig{TrustedProxies: trustedProxies},
 	}).Router(context.Background(), testMux.Router))
 	server := httptest.NewServer(testMux.IRouter.(*gin.Engine))
 	t.Cleanup(server.Close)
 	return server
 }
 
-func generousLimits() bootstrap.RLConfig {
-	return bootstrap.RLConfig{
-		PasskeyRegisterBeginPerIPPerMin:      1000,
-		PasskeyRegisterBeginPerAccountPerMin: 1000,
-		PasskeyLoginBeginPerIPPerMin:         1000,
+// generousLimits 把三道通行密钥限流都放宽——下面多数用例只关心别的行为。
+func generousLimits() func(*runtimesettings.RateLimit) {
+	return func(rl *runtimesettings.RateLimit) {
+		rl.PasskeyRegisterPerIP = 1000
+		rl.PasskeyRegisterPerAccount = 1000
+		rl.PasskeyLoginPerIP = 1000
 	}
 }
 
@@ -323,8 +331,8 @@ func TestDeletePasskey_RemovesOneAndAllowsEmptying(t *testing.T) {
 // begin 按 IP 限流，与设备流 / OAuth 各用各的计数前缀，超限 429 并带 Retry-After。
 func TestBeginRegistration_RateLimitedPerIP(t *testing.T) {
 	stub := newStubPasskeySvc()
-	server := newServer(t, stub, bootstrap.RLConfig{
-		PasskeyRegisterBeginPerIPPerMin: 1, PasskeyRegisterBeginPerAccountPerMin: 1000,
+	server := newServer(t, stub, func(rl *runtimesettings.RateLimit) {
+		rl.PasskeyRegisterPerIP = 1
 	})
 	sid, csrf := newSessionCookie(t, 77)
 	const clientIP = "192.0.2.77"
@@ -341,8 +349,8 @@ func TestBeginRegistration_RateLimitedPerIP(t *testing.T) {
 // begin 另外按账号限流：换 IP 也挡得住，否则一个账号可以从任意多个出口无限次开注册。
 func TestBeginRegistration_RateLimitedPerAccount(t *testing.T) {
 	stub := newStubPasskeySvc()
-	server := newServer(t, stub, bootstrap.RLConfig{
-		PasskeyRegisterBeginPerIPPerMin: 1000, PasskeyRegisterBeginPerAccountPerMin: 1,
+	server := newServer(t, stub, func(rl *runtimesettings.RateLimit) {
+		rl.PasskeyRegisterPerAccount = 1
 	})
 	sid, csrf := newSessionCookie(t, 78)
 
@@ -492,10 +500,8 @@ func TestFinishLogin_FailureKeepsItsOwnCodeAndSetsNoCookie(t *testing.T) {
 // 一次登录洪水会把注册一起锁死。
 func TestBeginLogin_RateLimitedPerIPWithItsOwnCounter(t *testing.T) {
 	stub := newStubPasskeySvc()
-	server := newServer(t, stub, bootstrap.RLConfig{
-		PasskeyLoginBeginPerIPPerMin:         1,
-		PasskeyRegisterBeginPerIPPerMin:      1000,
-		PasskeyRegisterBeginPerAccountPerMin: 1000,
+	server := newServer(t, stub, func(rl *runtimesettings.RateLimit) {
+		rl.PasskeyLoginPerIP = 1
 	})
 	const clientIP = "192.0.2.90"
 

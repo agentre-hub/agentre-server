@@ -33,6 +33,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/middleware"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/personal_token_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/credstore"
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/ctl_svc"
@@ -237,18 +238,20 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		healthzCtr.Healthz,
 	)
 
-	// GitHub OAuth 端点（各自按 IP 限流）
+	// GitHub OAuth 端点（各自按 IP 限流）。本文件的限流配额一律从运行设置每请求读
+	// （规格 2026-12-03 决策 9）：后台改过之后，同一套路由的下一次请求就按新值算，
+	// 不用重启也不用重建路由。计数前缀与窗口语义不变。
 	g.Group("/",
-		middleware.GithubAuthorizePerIPLimit(r.Cfg.RateLimit.GithubAuthorizePerIPPerMin),
+		middleware.GithubAuthorizePerIPLimit(func() int64 { return runtimesettings.Current().RateLimit.GithubAuthorizePerIP }),
 	).Bind(authCtr.GithubAuthorize)
 	g.Group("/",
-		middleware.GithubCallbackPerIPLimit(r.Cfg.RateLimit.GithubCallbackPerIPPerMin),
+		middleware.GithubCallbackPerIPLimit(func() int64 { return runtimesettings.Current().RateLimit.GithubCallbackPerIP }),
 	).Bind(authCtr.GithubCallback)
 
 	// device flow 端点（带 RFC 8628 错误注入 + 速率限制）
 	oauthEndpoints := g.Group("/", middleware.AttachOAuthErrorFields())
 	oauthEndpoints.Group("/",
-		middleware.AuthorizePerIPLimit(r.Cfg.RateLimit.AuthorizePerIPPerMin),
+		middleware.AuthorizePerIPLimit(func() int64 { return runtimesettings.Current().RateLimit.AuthorizePerIP }),
 	).Bind(deviceCtr.Authorize)
 	oauthEndpoints.Group("/").Bind(
 		deviceCtr.Token,
@@ -316,8 +319,8 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	// begin 单独再套两道限流：按 IP 挡匿名刷，按账号挡「换个出口接着刷」。
 	// 两个中间件都排在 SessionAuth 之后——按账号那道要用它放进上下文的 user_id。
 	passkeyGroup.Group("/",
-		middleware.PasskeyRegisterBeginPerIPLimit(r.Cfg.RateLimit.PasskeyRegisterBeginPerIPPerMin),
-		middleware.PasskeyRegisterBeginPerAccountLimit(r.Cfg.RateLimit.PasskeyRegisterBeginPerAccountPerMin),
+		middleware.PasskeyRegisterBeginPerIPLimit(func() int64 { return runtimesettings.Current().RateLimit.PasskeyRegisterPerIP }),
+		middleware.PasskeyRegisterBeginPerAccountLimit(func() int64 { return runtimesettings.Current().RateLimit.PasskeyRegisterPerAccount }),
 	).Bind(passkeyCtr.BeginRegistration)
 	passkeyGroup.Bind(
 		passkeyCtr.FinishRegistration,
@@ -328,7 +331,7 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	// 通行密钥登录：两个端点都公开——此刻还没有会话，请求里也没有任何标识
 	// （决策 10）。begin 按 IP 限流，计数前缀与注册那道分开。
 	g.Group("/",
-		middleware.PasskeyLoginBeginPerIPLimit(r.Cfg.RateLimit.PasskeyLoginBeginPerIPPerMin),
+		middleware.PasskeyLoginBeginPerIPLimit(func() int64 { return runtimesettings.Current().RateLimit.PasskeyLoginPerIP }),
 	).Bind(passkeyCtr.BeginLogin)
 	g.Group("/").Bind(passkeyCtr.FinishLogin)
 
@@ -488,7 +491,7 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		middleware.AccountBearerAuth(accountBearer),
 		middleware.DenyCLIAndTokens(),
 		middleware.SyncVersion(),
-		middleware.EngineLeasePerDeviceLimit(r.Cfg.RateLimit.EngineLeasePerDevicePerMin),
+		middleware.EngineLeasePerDeviceLimit(func() int64 { return runtimesettings.Current().RateLimit.EngineLeasePerDevice }),
 	).Bind(engineCtr.Lease)
 	// 同步数据的写入（推送、本机路径上报、头像上传）只接受桌面端，其它设备 403；闸门在
 	// 绑定层之前，被拒的请求不读请求体（规格 2026-11-30「权限」）。顺序是 鉴权 →
@@ -526,7 +529,7 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	// （DeviceJWT 那组已经做到），再按调用方账号限流——挂在 DeviceJWT 之后，
 	// 这样限流键才能取到它放进上下文的账号。
 	deviceJWT.Group("/",
-		middleware.CredentialsIntrospectPerAccountLimit(r.Cfg.RateLimit.CredentialsIntrospectPerAccountPerMin),
+		middleware.CredentialsIntrospectPerAccountLimit(func() int64 { return runtimesettings.Current().RateLimit.IntrospectPerAccount }),
 	).Bind(credentialsCtr.Introspect)
 	// websocket 不经过 mux 的 JSON 绑定，直接挂到 gin 路由。daemon 只接受设备
 	// access token；client 接受原生端设备 access token、个人 token 与浏览器短效 relay ticket。

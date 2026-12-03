@@ -25,6 +25,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/user_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/user_identity_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/credstore"
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/pkg/session"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_identity_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_identity_repo/mock_user_identity_repo"
@@ -488,6 +489,17 @@ func TestMe_IsAdminLookupErrorFails(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
 }
 
+// setRateLimits 把限流配额装进运行设置（路由每请求从这里读，规格 2026-12-03
+// 决策 9），并把原值装回去——用例之间不互相污染。
+func setRateLimits(t *testing.T, edit func(*runtimesettings.RateLimit)) {
+	t.Helper()
+	prev := runtimesettings.Current()
+	t.Cleanup(func() { runtimesettings.Set(prev) })
+	v := runtimesettings.Defaults()
+	edit(&v.RateLimit)
+	runtimesettings.Set(v)
+}
+
 // GithubAuthorize 端点按 IP 限流，超限返回 429 并带 Retry-After。
 func TestGithubAuthorize_RateLimitByIP(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -495,8 +507,9 @@ func TestGithubAuthorize_RateLimitByIP(t *testing.T) {
 
 	testMux := muxtest.NewTestMux()
 	const limit = 1 // 只允许 1 次，这样第二次直接超限
+	setRateLimits(t, func(rl *runtimesettings.RateLimit) { rl.GithubAuthorizePerIP = limit })
 	require.NoError(t, (&api.RouterDeps{
-		Cfg: &bootstrap.ServerConfig{RateLimit: bootstrap.RLConfig{GithubAuthorizePerIPPerMin: limit}},
+		Cfg: &bootstrap.ServerConfig{},
 	}).Router(context.Background(), testMux.Router))
 	server := httptest.NewServer(testMux.IRouter.(*gin.Engine))
 	t.Cleanup(server.Close)
@@ -530,8 +543,9 @@ func TestGithubCallback_RateLimitByIP(t *testing.T) {
 
 	testMux := muxtest.NewTestMux()
 	const limit = 1 // 只允许 1 次，这样第二次直接超限
+	setRateLimits(t, func(rl *runtimesettings.RateLimit) { rl.GithubCallbackPerIP = limit })
 	require.NoError(t, (&api.RouterDeps{
-		Cfg: &bootstrap.ServerConfig{RateLimit: bootstrap.RLConfig{GithubCallbackPerIPPerMin: limit}},
+		Cfg: &bootstrap.ServerConfig{},
 	}).Router(context.Background(), testMux.Router))
 	server := httptest.NewServer(testMux.IRouter.(*gin.Engine))
 	t.Cleanup(server.Close)

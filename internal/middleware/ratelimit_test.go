@@ -11,6 +11,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
+	"github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
 // stubTaker 顶替限流器，让这一层的判定逻辑不需要任何 Redis 就能测。
@@ -25,10 +28,18 @@ func (s *stubTaker) Take(context.Context, string) (func() error, error) {
 	return func() error { return nil }, s.err
 }
 
+// fixedTaker / fixedQuota 让那些只关心判定逻辑的用例不必在意配额从哪儿来。
+func fixedTaker(taker periodTaker) func(int64) periodTaker {
+	return func(int64) periodTaker { return taker }
+}
+
+func fixedQuota(n int64) func() int64 { return func() int64 { return n } }
+
 func runLimited(t *testing.T, taker periodTaker) *httptest.ResponseRecorder {
 	t.Helper()
 	r := gin.New()
-	r.GET("/x", perKeyLimitWith(taker, byIP), func(c *gin.Context) { c.String(http.StatusOK, "reached") })
+	r.GET("/x", perKeyLimitWith(fixedTaker(taker), fixedQuota(0), byIP),
+		func(c *gin.Context) { c.String(http.StatusOK, "reached") })
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/x", nil))
 	return w
@@ -76,11 +87,49 @@ func TestPerKeyLimit_NonRateLimitHTTPErrorFailsOpen(t *testing.T) {
 func TestPerKeyLimit_OutOfScopeRequestNeverConsultsTheLimiter(t *testing.T) {
 	taker := &stubTaker{}
 	r := gin.New()
-	r.GET("/x", perKeyLimitWith(taker, func(*gin.Context) (string, bool) { return "", false }),
+	r.GET("/x", perKeyLimitWith(fixedTaker(taker), fixedQuota(0), func(*gin.Context) (string, bool) { return "", false }),
 		func(c *gin.Context) { c.String(http.StatusOK, "reached") })
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/x", nil))
 
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Zero(t, taker.called, "不管辖就不该问限流器")
+}
+
+// 配额是**每请求**从运行设置读的，不是建中间件时定死的：一条已经挂到路由上的限流
+// 中间件，在同一个计数窗口中途换了配额就按新值算，不需要重建路由（规格 2026-12-03
+// 决策 9）。这条用例走的是生产那条链路——真的 cago PeriodLimit + 真的 Redis 计数。
+func TestPerKeyLimit_QuotaFollowsRuntimeSettingsWithoutRebuilding(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	testutils.Redis(t)
+	prev := runtimesettings.Current()
+	t.Cleanup(func() { runtimesettings.Set(prev) })
+
+	setQuota := func(n int64) {
+		v := runtimesettings.Defaults()
+		v.RateLimit.AuthorizePerIP = n
+		runtimesettings.Set(v)
+	}
+	setQuota(2)
+
+	r := gin.New()
+	r.GET("/x",
+		AuthorizePerIPLimit(func() int64 { return runtimesettings.Current().RateLimit.AuthorizePerIP }),
+		func(c *gin.Context) { c.String(http.StatusOK, "reached") })
+	call := func() int {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/x", nil))
+		return w.Code
+	}
+
+	require.Equal(t, http.StatusOK, call())
+	require.Equal(t, http.StatusOK, call())
+	require.Equal(t, http.StatusTooManyRequests, call(), "配额 2，同一窗口里的第三次必须被限流")
+
+	// 窗口没换、中间件没重建，只改了配额。
+	setQuota(5)
+	for i := 0; i < 3; i++ {
+		require.Equalf(t, http.StatusOK, call(), "配额改成 5 之后的第 %d 次仍应放行", i+1)
+	}
+	require.Equal(t, http.StatusTooManyRequests, call(), "改成 5 之后第六次仍要限流")
 }
