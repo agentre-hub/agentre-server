@@ -63,6 +63,16 @@ truncates that database. Startup output contains only a redacted host/port,
 database name, and Redis address/database; it does not print the DSN credentials
 or Redis password.
 
+Rate limits are runtime settings stored in the database (`server_settings`), not
+keys in this file. Before starting the formal server the runner runs the fixture
+tool's `settings` subcommand once: it first applies the server's own migrations
+(a fresh E2E database has no `server_settings` table yet, and migrations are
+idempotent), then writes the E2E headroom (the authorization, passkey,
+introspection, and provider-lease quotas the old `server.rate_limit` block
+carried) into the `rate_limit` section of the isolated E2E database and touches
+no other section. If that step fails the run stops instead of continuing on the
+production defaults.
+
 ## What the committed smoke covers
 
 The suite deliberately stays at these baseline categories:

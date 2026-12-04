@@ -22,8 +22,11 @@ import (
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
 
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	serversession "github.com/agentre-hub/agentre-server/internal/pkg/session"
+	"github.com/agentre-hub/agentre-server/internal/repository/setting_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
+	"github.com/agentre-hub/agentre-server/migrations"
 )
 
 func accountEmail(runID string) string { return "webe2e-" + runID + "@e2e.invalid" }
@@ -133,6 +136,8 @@ func main() {
 	switch os.Args[1] {
 	case "seed":
 		err = runSeed(os.Args[2:])
+	case "settings":
+		err = runSettings(os.Args[2:])
 	case "cleanup":
 		err = runCleanup(os.Args[2:])
 	case "oracle":
@@ -150,6 +155,7 @@ func main() {
 func usage() {
 	fmt.Fprint(os.Stderr, `webe2e — isolated real-storage E2E fixture
 
+  webe2e settings --dsn DSN --redis-addr HOST:PORT --run-id ID
   webe2e seed    --dsn DSN --redis-addr HOST:PORT [--redis-password PW --redis-db N] --run-id ID
   webe2e cleanup --dsn DSN --redis-addr HOST:PORT [--redis-password PW --redis-db N] --run-id ID
   webe2e oracle  --dsn DSN --run-id ID --user-id ID
@@ -279,6 +285,86 @@ func unseedAccount(ctx context.Context, gdb *gorm.DB, userID int64) error {
 		return err
 	}
 	return gdb.WithContext(ctx).Exec(`DELETE FROM users WHERE id = ?`, userID).Error
+}
+
+// settingsResult 是 settings 命令的 JSON 输出：写了哪个分节、写进去的原值。
+type settingsResult struct {
+	Section string          `json:"section"`
+	Values  json.RawMessage `json:"values"`
+}
+
+// e2eRateLimit 是原 configs/config.e2e.example.yaml 里 server.rate_limit 的余量。一轮 e2e
+// 从同一个回环地址连续做几次设备授权，生产缺省（3 次/分）会让它在几分钟内 429。
+func e2eRateLimit() runtimesettings.RateLimit {
+	return runtimesettings.RateLimit{
+		AuthorizePerIP:            30,
+		GithubAuthorizePerIP:      100,
+		GithubCallbackPerIP:       100,
+		PasskeyRegisterPerIP:      100,
+		PasskeyRegisterPerAccount: 100,
+		PasskeyLoginPerIP:         100,
+		IntrospectPerAccount:      300,
+		EngineLeasePerDevice:      300,
+	}
+}
+
+// migrate 是 server 启动时跑的同一处迁移入口（cmd/server/main.go 的 RunMigrations），
+// 做成变量是为了让单测能换掉它。
+var migrate = migrations.RunMigrations
+
+// runSettings 把 e2e 限流额度写进 rate_limit 分节。命令只用在专库上，且在正式 server
+// 启动前跑：设置由 server 启动时装载，写完只需一次。
+func runSettings(args []string) error {
+	st, err := openStores("settings", "id of the run these settings are prepared for", args)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = st.rc.Close() }()
+	out, err := applyRuntimeSettings(context.Background(), st.gdb)
+	if err != nil {
+		return err
+	}
+	return emit(out)
+}
+
+// applyRuntimeSettings 先跑一遍迁移再写 e2e 缺省的限流额度：全新的 e2e 专库（CI 里就是）
+// 还没有 server_settings 表，而 settings 命令排在 server 启动之前、只能自己先把表建好。
+// RunMigrations 走 gormigrate 的账本和 MySQL named lock，幂等、可并发，随后的 server
+// 启动或另一轮并发 run 再跑一遍都是安全的。值与后台保存走同一套 ApplySection /
+// Validate，写过的值再写一遍同样幂等。
+func applyRuntimeSettings(ctx context.Context, gdb *gorm.DB) (settingsResult, error) {
+	if err := migrate(gdb); err != nil {
+		return settingsResult{}, fmt.Errorf("migrate e2e database: %w", err)
+	}
+	return writeRateLimit(ctx, gdb, e2eRateLimit())
+}
+
+func writeRateLimit(ctx context.Context, gdb *gorm.DB, rl runtimesettings.RateLimit) (settingsResult, error) {
+	// 先按规范的限流分节形状编码，再解回来：字段名由 runtimesettings 一处定，这里不抄第二遍。
+	seedValue := runtimesettings.Defaults()
+	seedValue.RateLimit = rl
+	raw, err := runtimesettings.SectionJSON(seedValue, runtimesettings.SectionRateLimit)
+	if err != nil {
+		return settingsResult{}, fmt.Errorf("encode e2e rate limits: %w", err)
+	}
+	values, err := runtimesettings.ApplySection(runtimesettings.Defaults(), runtimesettings.SectionRateLimit, raw)
+	if err != nil {
+		return settingsResult{}, fmt.Errorf("apply e2e rate limits: %w", err)
+	}
+	if errs := runtimesettings.Validate(runtimesettings.SectionRateLimit, values, ""); len(errs) > 0 {
+		return settingsResult{}, fmt.Errorf("e2e rate limits are out of range: %+v", errs)
+	}
+	value, err := runtimesettings.SectionJSON(values, runtimesettings.SectionRateLimit)
+	if err != nil {
+		return settingsResult{}, fmt.Errorf("encode rate_limit section: %w", err)
+	}
+	// updated_by 0：这是测试夹具的一次写入，后台审计里没有对应的管理员操作。
+	if err := setting_repo.NewSetting().Upsert(
+		db.WithContextDB(ctx, gdb), runtimesettings.SectionRateLimit, value, 0,
+	); err != nil {
+		return settingsResult{}, fmt.Errorf("upsert rate_limit setting: %w", err)
+	}
+	return settingsResult{Section: runtimesettings.SectionRateLimit, Values: value}, nil
 }
 
 func randomToken() (string, error) {

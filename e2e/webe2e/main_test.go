@@ -7,10 +7,18 @@ import (
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"gorm.io/gorm"
 
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	serversession "github.com/agentre-hub/agentre-server/internal/pkg/session"
 	"github.com/agentre-hub/agentre-server/internal/testutils"
 )
+
+// settingsInsertSQL 是 setting_repo 写入一个分节的那条语句：settings 命令走同一个仓储，
+// 于是它不可能悄悄写进别的表或别的分节。
+const settingsInsertSQL = "INSERT INTO `server_settings` (`section`,`value`,`updated_by`,`updatetime`) " +
+	"VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE `value`=VALUES(`value`)," +
+	"`updated_by`=VALUES(`updated_by`),`updatetime`=VALUES(`updatetime`)"
 
 // The seeded account must be in the state production account creation leaves it in
 // (user_svc): the users row and its sync_account_seqs row, committed together. An
@@ -189,6 +197,117 @@ func TestOracleReportsStateWithoutSecretColumns(t *testing.T) {
 			t.Fatalf("oracle sync_objects does not report %s: %s", column, syncObjects.SQL)
 		}
 	}
+}
+
+// settings 命令把旧 e2e 配置里的限流余量写进 rate_limit 一个分节：一轮 e2e 从同一个
+// 回环地址做几次设备授权，生产缺省（3 次/分）会让它几分钟内 429。值必须与旧配置逐项一致。
+func TestSettingsCommandUpsertsOnlyTheRateLimitSectionWithE2EValues(t *testing.T) {
+	ctx, gdb, mock := testutils.Database(t)
+	stubMigrate(t, nil)
+	const want = `{"authorize_per_ip":30,"github_authorize_per_ip":100,"github_callback_per_ip":100,` +
+		`"passkey_register_per_ip":100,"passkey_register_per_account":100,"passkey_login_per_ip":100,` +
+		`"introspect_per_account":300,"engine_lease_per_device":300}`
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta(settingsInsertSQL)).
+		WithArgs("rate_limit", json.RawMessage(want), int64(0), sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
+
+	out, err := applyRuntimeSettings(ctx, gdb)
+	if err != nil {
+		t.Fatalf("applyRuntimeSettings: %v", err)
+	}
+	if out.Section != "rate_limit" {
+		t.Fatalf("settings section = %q, want rate_limit", out.Section)
+	}
+	if string(out.Values) != want {
+		t.Fatalf("settings values = %s, want %s", out.Values, want)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 超出范围的额度必须在写库前被拒绝：写进去的值是 server 每请求都在读的配额。
+func TestSettingsCommandRefusesOutOfRangeRateLimit(t *testing.T) {
+	ctx, gdb, mock := testutils.Database(t)
+	_, err := writeRateLimit(ctx, gdb, runtimesettings.RateLimit{AuthorizePerIP: 0})
+	if err == nil || !strings.Contains(err.Error(), "authorize_per_ip") {
+		t.Fatalf("writeRateLimit error = %v, want the out-of-range field named", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 写库失败要报出来：runner 据此在启动 server 前中止这一轮，而不是带着生产限流跑冒烟。
+func TestSettingsCommandSurfacesUpsertFailure(t *testing.T) {
+	ctx, gdb, mock := testutils.Database(t)
+	stubMigrate(t, nil)
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta(settingsInsertSQL)).WillReturnError(errSeedBoom)
+	mock.ExpectRollback()
+
+	if _, err := applyRuntimeSettings(ctx, gdb); err == nil {
+		t.Fatal("applyRuntimeSettings succeeded, want the upsert error")
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 新建的 e2e 专库（CI 里就是）还没有 server_settings 表：settings 命令必须先跑一遍
+// server 启动时跑的同一处迁移，再写限流分节。这里用一条哨兵语句卡住顺序——sqlmock
+// 的期望按序匹配，迁移要是排在写库之后，写库就会撞上这条哨兵。
+func TestSettingsCommandMigratesBeforeWritingTheSetting(t *testing.T) {
+	ctx, gdb, mock := testutils.Database(t)
+	var calls []string
+	stubMigrate(t, func(db *gorm.DB) error {
+		calls = append(calls, "migrate")
+		return db.Exec("SELECT 1").Error
+	})
+	mock.ExpectExec("SELECT 1").WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta(settingsInsertSQL)).
+		WithArgs("rate_limit", sqlmock.AnyArg(), int64(0), sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
+
+	if _, err := applyRuntimeSettings(ctx, gdb); err != nil {
+		t.Fatalf("applyRuntimeSettings: %v", err)
+	}
+	if len(calls) != 1 {
+		t.Fatalf("migrations ran %d times, want exactly once before the upsert", len(calls))
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 迁移失败就什么也不写：表结构没建好时写进去的限流值不会被读到，这一轮必须在启动
+// server 前中止。
+func TestSettingsCommandReturnsMigrateErrorWithoutUpserting(t *testing.T) {
+	ctx, gdb, mock := testutils.Database(t)
+	stubMigrate(t, func(*gorm.DB) error { return errSeedBoom })
+
+	if _, err := applyRuntimeSettings(ctx, gdb); err == nil || !strings.Contains(err.Error(), "migrate") {
+		t.Fatalf("applyRuntimeSettings error = %v, want the migrate error", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// stubMigrate 换掉迁移入口：单测在 sqlmock 上跑不了真迁移，也不该跑。fn 为 nil 表示
+// 迁移成功且什么也不做。
+func stubMigrate(t *testing.T, fn func(*gorm.DB) error) {
+	t.Helper()
+	if fn == nil {
+		fn = func(*gorm.DB) error { return nil }
+	}
+	original := migrate
+	migrate = fn
+	t.Cleanup(func() { migrate = original })
 }
 
 var errSeedBoom = sqlmock.ErrCancelled
