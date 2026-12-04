@@ -1,7 +1,6 @@
 package audit_entity
 
 import (
-	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -44,8 +43,7 @@ func TestActions_AreTheDeclaredOnes(t *testing.T) {
 }
 
 func TestEntry_DetailStaysRawJSON(t *testing.T) {
-	detail := json.RawMessage(`{"reason":"spam"}`)
-	e := &Entry{ActorID: 1, Action: ActionBan, Detail: detail}
+	e := &Entry{ActorID: 1, Action: ActionBan, Detail: `{"reason":"spam"}`}
 	require.NoError(t, e.Check())
-	assert.JSONEq(t, `{"reason":"spam"}`, string(e.Detail))
+	assert.JSONEq(t, `{"reason":"spam"}`, e.Detail)
 }

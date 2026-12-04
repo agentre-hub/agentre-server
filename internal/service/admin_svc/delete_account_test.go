@@ -186,7 +186,7 @@ func TestDeleteAccount_WritesTheAuditAndPurgesInOneTransactionThenEndsSessions(t
 	assert.Equal(t, audit_svc.ObjectAccount, entry.ObjectType)
 	assert.Equal(t, "9", entry.ObjectID)
 	assert.Equal(t, "bob@example.com", entry.ObjectName, "审计保留当时的邮箱作为对象名")
-	assert.Nil(t, entry.Detail)
+	assert.Empty(t, entry.Detail)
 
 	assert.Equal(t, []int64{9}, f.auth.ended, "删除之后必须结束该账号全部网页登录")
 	assert.Equal(t, []string{""}, f.auth.current, "currentSID 传空串才是「全部」")

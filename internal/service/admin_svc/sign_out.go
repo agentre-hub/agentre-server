@@ -46,7 +46,7 @@ func (s *adminSvc) SignOutAll(ctx context.Context, actor Actor, currentSID strin
 			ObjectType: audit_svc.ObjectAccount,
 			ObjectID:   strconv.FormatInt(target.ID, 10),
 			ObjectName: target.Email,
-			Detail:     detail,
+			Detail:     string(detail),
 		})
 	}); err != nil {
 		return 0, err

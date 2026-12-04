@@ -74,7 +74,7 @@ func TestGrantAdmin_WritesRoleAndAuditInOneTransaction(t *testing.T) {
 	assert.Equal(t, audit_svc.ObjectAccount, entry.ObjectType)
 	assert.Equal(t, "9", entry.ObjectID)
 	assert.Equal(t, "bob@example.com", entry.ObjectName)
-	assert.Nil(t, entry.Detail)
+	assert.Empty(t, entry.Detail)
 }
 
 // 已经是管理员时再授予一次是空操作：不开事务、不写审计、不动库。
@@ -160,7 +160,7 @@ func TestRevokeAdmin_GivenAnotherAdminExists_ThenItWritesRoleAndAudit(t *testing
 	assert.Equal(t, audit_svc.ObjectAccount, entry.ObjectType)
 	assert.Equal(t, "9", entry.ObjectID)
 	assert.Equal(t, "bob@example.com", entry.ObjectName)
-	assert.Nil(t, entry.Detail)
+	assert.Empty(t, entry.Detail)
 }
 
 // 撤销自己不是最后一位时是允许的（决策 5）：另有管理员就把自己降级。

@@ -3,7 +3,6 @@
 package audit_entity
 
 import (
-	"encoding/json"
 	"errors"
 	"slices"
 )
@@ -75,8 +74,11 @@ type Entry struct {
 	ObjectType string `gorm:"column:object_type;default:''"`
 	ObjectID   string `gorm:"column:object_id;default:''"`
 	ObjectName string `gorm:"column:object_name;default:''"`
-	// Detail 是操作相关的补充信息（设置改动的前后值、封禁原因），没有就是 NULL。
-	Detail json.RawMessage `gorm:"column:detail"`
+	// Detail 是操作相关的补充信息（设置改动的前后值、封禁原因）的 JSON 原文。空串时
+	// gorm 把这一列从 INSERT 里省掉，落 NULL。它是 json 列，所以是 string 而不是
+	// json.RawMessage：开着 interpolateParams 时驱动把 []byte 插值成 `_binary'…'`，
+	// MySQL 以 Error 3144 拒收。
+	Detail string `gorm:"column:detail;default:null"`
 	// Createtime 是写入时刻（unix 毫秒）。
 	Createtime int64 `gorm:"column:createtime;default:0"`
 }

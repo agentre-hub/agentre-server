@@ -39,20 +39,22 @@ func TestListAll_GivenRows_ThenTheyComeBackWithTheirRawJSON(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 2)
 	assert.Equal(t, "network", rows[0].Section)
-	assert.JSONEq(t, `{"port_forward_domain":"fw.example.com"}`, string(rows[0].Value))
+	assert.JSONEq(t, `{"port_forward_domain":"fw.example.com"}`, rows[0].Value)
 	assert.Equal(t, int64(7), rows[0].UpdatedBy)
 	assert.Equal(t, int64(2000), rows[1].Updatetime)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
 // Upsert 是一条按 section 唯一键原子裁决的 INSERT … ON DUPLICATE KEY UPDATE：一个分节一行，
-// 与审计记录一起写在调用方的事务里。
+// 与审计记录一起写在调用方的事务里。value 是 json 列，参数必须是 string：开着
+// interpolateParams 时 []byte 会被插值成 `_binary'…'`，MySQL 以 Error 3144 拒收
+// （sqlmock 按类型严格比对，[]byte 对不上）。
 func TestUpsert_GivenASection_ThenItReplacesTheRowInOneStatement(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 
 	mock.ExpectBegin()
 	mock.ExpectExec(regexp.QuoteMeta(insertSQL)).
-		WithArgs("network", json.RawMessage(`{"port_forward_domain":"fw.example.com"}`), int64(7), sqlmock.AnyArg()).
+		WithArgs("network", `{"port_forward_domain":"fw.example.com"}`, int64(7), sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()
 

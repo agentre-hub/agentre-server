@@ -208,7 +208,7 @@ func TestBan_WritesStatusAndAuditInOneTransactionThenRevokesEverything(t *testin
 	assert.Equal(t, audit_svc.ObjectAccount, entry.ObjectType)
 	assert.Equal(t, "9", entry.ObjectID)
 	assert.Equal(t, "bob@example.com", entry.ObjectName)
-	assert.JSONEq(t, `{"reason":"spam"}`, string(entry.Detail))
+	assert.JSONEq(t, `{"reason":"spam"}`, entry.Detail)
 
 	assert.Equal(t, []int64{9}, f.gate.invalidated, "封禁后必须清掉闸门缓存")
 	assert.Equal(t, []int64{9}, f.auth.ended, "封禁后必须结束该账号全部网页登录")
@@ -228,7 +228,7 @@ func TestBan_GivenNoReason_ThenTheAuditDetailIsNull(t *testing.T) {
 	require.NoError(t, f.svc().Ban(ctx, adminActor(), 9, "   "))
 
 	require.Len(t, f.audit.entries, 1)
-	assert.Nil(t, f.audit.entries[0].Detail)
+	assert.Empty(t, f.audit.entries[0].Detail)
 }
 
 // 再封一次已经封禁的账号不是错误：状态照写、审计照记、三件撤销再做一遍（幂等）。
@@ -312,7 +312,7 @@ func TestUnban_WritesStatusAndAuditThenInvalidatesTheGate(t *testing.T) {
 	assert.Equal(t, audit_svc.ObjectAccount, entry.ObjectType)
 	assert.Equal(t, "9", entry.ObjectID)
 	assert.Equal(t, "bob@example.com", entry.ObjectName)
-	assert.Nil(t, entry.Detail)
+	assert.Empty(t, entry.Detail)
 	assert.Equal(t, []int64{9}, f.gate.invalidated)
 	assert.Empty(t, f.auth.ended)
 	assert.Empty(t, f.devices.revoked)
@@ -330,6 +330,6 @@ func TestUnban_DoesNotWriteABanReason(t *testing.T) {
 	require.NoError(t, f.svc().Unban(ctx, adminActor(), 9))
 
 	require.Len(t, f.audit.entries, 1)
-	assert.Nil(t, f.audit.entries[0].Detail)
-	assert.False(t, json.Valid(f.audit.entries[0].Detail) && len(f.audit.entries[0].Detail) > 0)
+	assert.Empty(t, f.audit.entries[0].Detail)
+	assert.False(t, json.Valid([]byte(f.audit.entries[0].Detail)) && len(f.audit.entries[0].Detail) > 0)
 }

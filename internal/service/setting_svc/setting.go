@@ -88,7 +88,7 @@ func (s *settingSvc) Load(ctx context.Context) error {
 	}
 	values := runtimesettings.Defaults()
 	for _, row := range rows {
-		next, err := runtimesettings.ApplySection(values, row.Section, row.Value)
+		next, err := runtimesettings.ApplySection(values, row.Section, json.RawMessage(row.Value))
 		if err != nil {
 			// 一行坏掉只丢那一行：其余分节照常生效，启动不因为一条脏数据失败。
 			logger.Ctx(ctx).Warn("setting_svc.Load: stored runtime settings section skipped",
@@ -151,7 +151,7 @@ func (s *settingSvc) Save(
 			ObjectType: audit_svc.ObjectSettings,
 			ObjectID:   section,
 			ObjectName: section,
-			Detail:     detail,
+			Detail:     string(detail),
 		})
 	})
 	if err != nil {

@@ -80,6 +80,10 @@ func (s *adminSvc) AuditList(ctx context.Context, q AuditQuery) (AuditPage, erro
 		Actors: make([]AuditActor, 0, len(actors)),
 	}
 	for _, e := range entries {
+		var detail json.RawMessage
+		if e.Detail != "" {
+			detail = json.RawMessage(e.Detail)
+		}
 		out.Items = append(out.Items, AuditItem{
 			ID:         e.ID,
 			CreatedAt:  e.Createtime,
@@ -91,7 +95,7 @@ func (s *adminSvc) AuditList(ctx context.Context, q AuditQuery) (AuditPage, erro
 			ObjectID:   e.ObjectID,
 			ObjectName: e.ObjectName,
 			IP:         e.IP,
-			Detail:     e.Detail,
+			Detail:     detail,
 		})
 	}
 	for _, a := range actors {

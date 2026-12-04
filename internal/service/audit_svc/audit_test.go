@@ -2,7 +2,6 @@ package audit_svc
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -42,13 +41,13 @@ func TestRecord_WritesThroughTheCallersContext(t *testing.T) {
 	require.NoError(t, Audit().Record(ctx, Entry{
 		ActorID: 7, ActorName: "Ada", ActorEmail: "ada@example.com", IP: "203.0.113.9",
 		Action: ActionBan, ObjectType: ObjectAccount, ObjectID: "42", ObjectName: "bob@example.com",
-		Detail: json.RawMessage(`{"reason":"spam"}`),
+		Detail: `{"reason":"spam"}`,
 	}))
 	require.NotNil(t, got)
 	assert.NotZero(t, got.Createtime, "写入时刻由服务端定，调用方给不了也改不了")
 	assert.Equal(t, int64(7), got.ActorID)
 	assert.Equal(t, ActionBan, got.Action)
-	assert.JSONEq(t, `{"reason":"spam"}`, string(got.Detail))
+	assert.JSONEq(t, `{"reason":"spam"}`, got.Detail)
 }
 
 // 记不下就把仓储的错误原样交回去，让调用方的整个事务回滚（决策 17）。

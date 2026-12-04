@@ -125,7 +125,7 @@ func (s *adminSvc) setStatusAudited(
 			ObjectType: audit_svc.ObjectAccount,
 			ObjectID:   strconv.FormatInt(target.ID, 10),
 			ObjectName: target.Email,
-			Detail:     detail,
+			Detail:     string(detail),
 		})
 	})
 }

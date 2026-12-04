@@ -2,7 +2,6 @@ package audit_repo
 
 import (
 	"database/sql/driver"
-	"encoding/json"
 	"regexp"
 	"testing"
 
@@ -14,8 +13,13 @@ import (
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
+// detail 排在末尾：它带 default（NULL），gorm 把有默认值的列放到列表最后。
 const insertSQL = "INSERT INTO `admin_audit_logs` (`actor_id`,`actor_name`,`actor_email`,`ip`,`action`," +
-	"`object_type`,`object_id`,`object_name`,`detail`,`createtime`) VALUES (?,?,?,?,?,?,?,?,?,?)"
+	"`object_type`,`object_id`,`object_name`,`createtime`,`detail`) VALUES (?,?,?,?,?,?,?,?,?,?)"
+
+// insertWithoutDetailSQL 是没有详情时的写法：detail 整列不写，交给 schema 的 NULL。
+const insertWithoutDetailSQL = "INSERT INTO `admin_audit_logs` (`actor_id`,`actor_name`,`actor_email`,`ip`,`action`," +
+	"`object_type`,`object_id`,`object_name`,`createtime`) VALUES (?,?,?,?,?,?,?,?,?)"
 
 const countSQL = "SELECT count(*) FROM `admin_audit_logs`"
 
@@ -28,12 +32,14 @@ func auditRows() *sqlmock.Rows {
 	})
 }
 
+// detail 是 json 列，参数必须是 string：开着 interpolateParams 时 []byte 会被插值成
+// `_binary'…'`，MySQL 以 Error 3144 拒收（sqlmock 按类型严格比对，[]byte 对不上）。
 func TestCreate_WritesTheWholeRow(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	mock.ExpectBegin()
 	mock.ExpectExec(regexp.QuoteMeta(insertSQL)).
 		WithArgs(int64(7), "Ada", "ada@example.com", "203.0.113.9", "ban",
-			"account", "42", "bob@example.com", json.RawMessage(`{"reason":"spam"}`), int64(1_700_000_000_000)).
+			"account", "42", "bob@example.com", int64(1_700_000_000_000), `{"reason":"spam"}`).
 		WillReturnResult(sqlmock.NewResult(11, 1))
 	mock.ExpectCommit()
 
@@ -41,7 +47,7 @@ func TestCreate_WritesTheWholeRow(t *testing.T) {
 		ActorID: 7, ActorName: "Ada", ActorEmail: "ada@example.com", IP: "203.0.113.9",
 		Action: audit_entity.ActionBan, ObjectType: audit_entity.ObjectAccount,
 		ObjectID: "42", ObjectName: "bob@example.com",
-		Detail:     json.RawMessage(`{"reason":"spam"}`),
+		Detail:     `{"reason":"spam"}`,
 		Createtime: 1_700_000_000_000,
 	}
 	require.NoError(t, NewAudit().Create(ctx, e))
@@ -54,7 +60,7 @@ func TestCreate_PropagatesTheErrorUnchanged(t *testing.T) {
 	mock.ExpectBegin()
 	mock.ExpectExec(regexp.QuoteMeta(insertSQL)).
 		WithArgs(int64(7), "Ada", "ada@example.com", "203.0.113.9", "ban",
-			"account", "42", "bob@example.com", json.RawMessage(`{"reason":"spam"}`), int64(1)).
+			"account", "42", "bob@example.com", int64(1), `{"reason":"spam"}`).
 		WillReturnError(assert.AnError)
 	mock.ExpectRollback()
 
@@ -62,9 +68,28 @@ func TestCreate_PropagatesTheErrorUnchanged(t *testing.T) {
 		ActorID: 7, ActorName: "Ada", ActorEmail: "ada@example.com", IP: "203.0.113.9",
 		Action: audit_entity.ActionBan, ObjectType: audit_entity.ObjectAccount,
 		ObjectID: "42", ObjectName: "bob@example.com",
-		Detail: json.RawMessage(`{"reason":"spam"}`), Createtime: 1,
+		Detail: `{"reason":"spam"}`, Createtime: 1,
 	}
 	assert.ErrorIs(t, NewAudit().Create(ctx, e), assert.AnError)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// 没有详情的记录 detail 落 NULL：整列不写，而不是绑一个空串（空串不是合法 JSON）。
+func TestCreate_GivenNoDetail_ThenLeavesTheColumnNull(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta(insertWithoutDetailSQL)).
+		WithArgs(int64(7), "Ada", "ada@example.com", "", "grant_admin",
+			"account", "42", "bob@example.com", int64(1)).
+		WillReturnResult(sqlmock.NewResult(12, 1))
+	mock.ExpectCommit()
+
+	e := &audit_entity.Entry{
+		ActorID: 7, ActorName: "Ada", ActorEmail: "ada@example.com",
+		Action: audit_entity.ActionGrantAdmin, ObjectType: audit_entity.ObjectAccount,
+		ObjectID: "42", ObjectName: "bob@example.com", Createtime: 1,
+	}
+	require.NoError(t, NewAudit().Create(ctx, e))
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
@@ -86,8 +111,8 @@ func TestList_NoFilterOrdersNewestFirstAndPages(t *testing.T) {
 	require.Len(t, got, 2)
 	assert.Equal(t, int64(3), got[0].ID)
 	assert.Equal(t, "bob@example.com", got[0].ObjectName)
-	assert.JSONEq(t, `{"reason":"spam"}`, string(got[0].Detail))
-	assert.Nil(t, got[1].Detail)
+	assert.JSONEq(t, `{"reason":"spam"}`, got[0].Detail)
+	assert.Empty(t, got[1].Detail, "NULL 读回来是空串")
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 

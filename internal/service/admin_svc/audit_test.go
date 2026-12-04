@@ -38,7 +38,7 @@ func TestAuditList_MapsFiltersAndEntriesAndActors(t *testing.T) {
 			ID: 11, Createtime: 1700000000000, ActorID: 7, ActorName: "Ada",
 			ActorEmail: "ada@example.com", Action: audit_svc.ActionBan,
 			ObjectType: audit_svc.ObjectAccount, ObjectID: "42", ObjectName: "bob",
-			IP: "203.0.113.9", Detail: json.RawMessage(`{"reason":"spam"}`),
+			IP: "203.0.113.9", Detail: `{"reason":"spam"}`,
 		}},
 		total:  3,
 		actors: []audit_svc.Actor{{ID: 7, Name: "Ada"}},

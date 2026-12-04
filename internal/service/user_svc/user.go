@@ -192,9 +192,9 @@ func checkRegistrationRules(ctx context.Context, email string) error {
 
 func (s *userSvc) createIdentity(ctx context.Context, userID int64, p GithubProfile) error {
 	now := time.Now().UnixMilli()
-	raw := p.RawProfile
-	if len(raw) == 0 {
-		raw = []byte("{}")
+	raw := string(p.RawProfile)
+	if raw == "" {
+		raw = "{}"
 	}
 	return user_identity_repo.UserIdentity().Create(ctx, &user_identity_entity.UserIdentity{
 		UserID:        userID,

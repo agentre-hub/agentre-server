@@ -55,7 +55,7 @@ func sectionPatch(t *testing.T, cur runtimesettings.Values, section, patch strin
 }
 
 func stored(section string, raw json.RawMessage) *setting_entity.Setting {
-	return &setting_entity.Setting{Section: section, Value: raw}
+	return &setting_entity.Setting{Section: section, Value: string(raw)}
 }
 
 func TestLoad_GivenNoRows_ThenDefaults(t *testing.T) {
@@ -200,7 +200,7 @@ func TestSave_GivenAValidChange_ThenItWritesAndAuditsInOneTransaction(t *testing
 	assert.JSONEq(t, `{"section":"network","changes":[
 		{"field":"port_forward_domain","before":"","after":"fw.example.com"},
 		{"field":"trusted_proxies","before":[],"after":["10.0.0.0/8"]}
-	]}`, string(audit.entries[0].Detail))
+	]}`, audit.entries[0].Detail)
 
 	version, err := mini.Get(versionKey)
 	require.NoError(t, err)
@@ -223,7 +223,7 @@ func TestSave_GivenOneChangedField_ThenTheDetailListsOnlyThatField(t *testing.T)
 	require.Len(t, audit.entries, 1)
 	assert.JSONEq(t, `{"section":"auth","changes":[
 		{"field":"session_ttl","before":1209600,"after":86400}
-	]}`, string(audit.entries[0].Detail))
+	]}`, audit.entries[0].Detail)
 }
 
 func TestSave_GivenNothingChanged_ThenNothingIsWritten(t *testing.T) {

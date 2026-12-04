@@ -48,7 +48,7 @@ func (r *settingRepo) Upsert(ctx context.Context, section string, value json.Raw
 		DoUpdates: clause.AssignmentColumns([]string{"value", "updated_by", "updatetime"}),
 	}).Create(&setting_entity.Setting{
 		Section:    section,
-		Value:      value,
+		Value:      string(value),
 		UpdatedBy:  updatedBy,
 		Updatetime: now,
 	}).Error

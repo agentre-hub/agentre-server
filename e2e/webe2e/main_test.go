@@ -209,7 +209,7 @@ func TestSettingsCommandUpsertsOnlyTheRateLimitSectionWithE2EValues(t *testing.T
 		`"introspect_per_account":300,"engine_lease_per_device":300}`
 	mock.ExpectBegin()
 	mock.ExpectExec(regexp.QuoteMeta(settingsInsertSQL)).
-		WithArgs("rate_limit", json.RawMessage(want), int64(0), sqlmock.AnyArg()).
+		WithArgs("rate_limit", want, int64(0), sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()
 
