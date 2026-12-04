@@ -12,6 +12,7 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/repository/admin_repo"
+	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/audit_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/user_svc"
@@ -23,8 +24,9 @@ import (
 // 员抄错一个字母就不删。自己与别的管理员仍然拒绝——先撤销管理员身份。
 //
 // 审计与全部数据行在同一个事务里删（决策 17：记不下就不执行）。审计日志本身活过
-// 账号，保留当时的邮箱作为对象名。提交之后才结束它的网页登录、清掉闸门缓存：已经
-// 建好的中继连接靠 connguard 的逐次复查读闸门，闸门一清那条连接下一拍就断。
+// 账号，保留当时的邮箱作为对象名。提交之后才结束它的网页登录、清掉闸门缓存，最后叫
+// 每个副本立即复查这个账号已经建好的中继与端口转发连接（规格「断开其全部连接」）：
+// 它们读的是同一道闸门，闸门一清、信号一到就断，心跳复查只是兜底。
 func (s *adminSvc) DeleteAccount(ctx context.Context, actor Actor, accountID int64, confirmEmail string) error {
 	target, err := s.actionTarget(ctx, actor, accountID)
 	if err != nil {
@@ -66,5 +68,8 @@ func (s *adminSvc) DeleteAccount(ctx context.Context, actor Actor, accountID int
 			sideEffects = append(sideEffects, err)
 		}
 	}
+	// 排在清闸门缓存之后：各副本收到就去问闸门，必须问到删除之后的结论。发不出去只记录、
+	// 不交回管理员——已经建好的连接仍会在下一次心跳复查时断开。
+	accountchan_svc.RecheckConnectionsBestEffort(ctx, accountID)
 	return errors.Join(sideEffects...)
 }

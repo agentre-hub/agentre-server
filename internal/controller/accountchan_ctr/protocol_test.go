@@ -52,12 +52,39 @@ func TestEncodeSignals_GivenLeaseRevoked_ThenOnlyTheTargetedDaemonConnectionGets
 			sub.ch <- accountchan_svc.Frame{Type: accountchan_svc.FrameTypeSyncVersion, Version: 42}
 			close(sub.ch)
 			frames := make(chan []byte, 2)
-			encodeSignals(context.Background(), sub, frames, tc.fingerprint)
+			encodeSignals(context.Background(), sub, frames, make(chan struct{}, 1), tc.fingerprint)
 			var got [][]byte
 			for f := range frames {
 				got = append(got, f)
 			}
 			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// 「复查连接」是服务端内部的信号（封禁之后叫各副本立即重跑连接守卫）：它不上线——对端
+// 不认识它，也不该知道——而是变成这条连接上的一次复查请求，daemon 与客户端连接都收。
+// 同一批里连来几条也只需要复查一次：复查问的是此刻的判据，不是第几条信号。
+func TestEncodeSignals_GivenConnectionRecheck_ThenItRaisesARecheckAndIsNotForwarded(t *testing.T) {
+	fence := []byte{0x0a, 0x04, 0x0a, 0x02, 0x08, 0x2a}
+	for _, fingerprint := range []string{"fp-a", ""} {
+		t.Run("fingerprint="+fingerprint, func(t *testing.T) {
+			sub := &fakeSubscription{ch: make(chan accountchan_svc.Frame, 3)}
+			sub.ch <- accountchan_svc.Frame{Type: accountchan_svc.FrameTypeConnectionRecheck}
+			sub.ch <- accountchan_svc.Frame{Type: accountchan_svc.FrameTypeConnectionRecheck}
+			sub.ch <- accountchan_svc.Frame{Type: accountchan_svc.FrameTypeSyncVersion, Version: 42}
+			close(sub.ch)
+			frames := make(chan []byte, 3)
+			rechecks := make(chan struct{}, 1)
+
+			encodeSignals(context.Background(), sub, frames, rechecks, fingerprint)
+
+			var got [][]byte
+			for f := range frames {
+				got = append(got, f)
+			}
+			require.Equal(t, [][]byte{fence}, got, "复查信号不该上线")
+			require.Len(t, rechecks, 1, "复查信号要变成一次复查请求")
 		})
 	}
 }

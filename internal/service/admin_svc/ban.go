@@ -16,6 +16,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/user_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_repo"
+	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/audit_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
@@ -32,7 +33,8 @@ const maxBanReasonRunes = 500
 type Actor = setting_svc.Actor
 
 // Ban 封禁账号（规格 2026-12-03 决策 15）。状态变更与审计在同一个事务里，提交之后才
-// 做三件立即生效的收尾：清闸门缓存、结束全部网页登录、作废全部设备令牌。
+// 做三件立即生效的收尾：清闸门缓存、结束全部网页登录、作废全部设备令牌；最后叫每个
+// 副本立即复查这个账号已经建好的中继与端口转发连接。
 //
 // 对已经封禁的账号再封一次是幂等的：状态照写、审计照记、收尾再做一遍——管理员重试
 // 一次失败的收尾时，不该先解封再封禁。
@@ -67,6 +69,9 @@ func (s *adminSvc) Ban(ctx context.Context, actor Actor, accountID int64, reason
 	if err := device_svc.RevokeAllTokens(ctx, accountID); err != nil {
 		sideEffects = append(sideEffects, err)
 	}
+	// 排在清闸门缓存之后：各副本收到就去问闸门，必须问到封禁之后的结论。发不出去只记录、
+	// 不交回管理员——已经建好的连接仍会在下一次心跳复查时断开。
+	accountchan_svc.RecheckConnectionsBestEffort(ctx, accountID)
 	return errors.Join(sideEffects...)
 }
 

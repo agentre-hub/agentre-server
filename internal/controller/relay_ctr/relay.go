@@ -25,16 +25,22 @@ import (
 )
 
 // AccountSignals 是中继客户端连接上那条保留通道要的全部能力（ISP）：订阅一个账号，
-// 拿一条已经编好的线上帧流。中继因此不认识 accountchan_svc，也不解释信号内容。
+// 拿一条已经编好的线上帧流，外加一条复查请求流。中继因此不认识 accountchan_svc，也不
+// 解释信号内容。
 type AccountSignals interface {
-	// SubscribeSignals 订阅一个账号的信号，交回帧流与它的收尾。
+	// SubscribeSignals 订阅一个账号的信号，交回帧流、复查请求流与它的收尾。
+	//
+	// 复查请求来自封禁之类的撤销（规格 2026-12-03 决策 15）：收到就让这条连接当场重跑
+	// 连接守卫（relayws.Connection.Recheck），判据仍是 connguard 那一份，心跳复查照旧兜底。
 	//
 	// 它由 Client 在 upgrade **之前**调用：upgrade 成功之后发生的每一次广播都必然
 	// 落在这份订阅上，不留漏帧窗口（Hard invariant 5）。
 	//
 	// daemonFingerprint 是 daemon 连接所属机器的指纹，客户端连接传空串：带作用域的信号
 	// （供应商租约吊销）只落在被点名的 daemon 连接上。
-	SubscribeSignals(ctx context.Context, accountID int64, daemonFingerprint string) (<-chan []byte, func(), error)
+	SubscribeSignals(
+		ctx context.Context, accountID int64, daemonFingerprint string,
+	) (<-chan []byte, <-chan struct{}, func(), error)
 }
 
 type Relay struct {
@@ -79,7 +85,7 @@ func (r *Relay) Daemon(c *gin.Context) {
 	// 转发，为一个「尽力而为、可合并、可丢弃」的订阅拒绝整条连接不成立；agentred
 	// 该用哪台机器的信号权威仍在数据库，失去这一路只是退回下一次重连或
 	// 下一次成功的引擎快照拉取。
-	signals, stopSignals, signalErr := r.subscribeSignals(ctx, accountID, route.Fingerprint)
+	signals, rechecks, stopSignals, signalErr := r.subscribeSignals(ctx, accountID, route.Fingerprint)
 	if stopSignals != nil {
 		defer stopSignals()
 	}
@@ -116,6 +122,7 @@ func (r *Relay) Daemon(c *gin.Context) {
 		signalUnavailable(ctx, conn)
 	} else {
 		go pumpSignals(conn, signals)
+		go pumpRechecks(conn, rechecks)
 	}
 	detach, err := r.svc.AttachDaemon(ctx, route, conn)
 	if err != nil {
@@ -258,7 +265,7 @@ func (r *Relay) Client(c *gin.Context) {
 	// 订阅失败**不**挡住 upgrade：这条连接上还要跑别人的 RPC，为一个「尽力而为、
 	// 可合并、可丢弃」的订阅回一个 HTTP 错误等于杀掉全部 RPC。失败改由保留通道
 	// 自己收一帧通道级错误，客户端据此只把信号那一路退回 30 秒轮询。
-	signals, stopSignals, signalErr := r.subscribeSignals(ctx, accountID, "")
+	signals, rechecks, stopSignals, signalErr := r.subscribeSignals(ctx, accountID, "")
 	if stopSignals != nil {
 		defer stopSignals()
 	}
@@ -285,6 +292,7 @@ func (r *Relay) Client(c *gin.Context) {
 		signalUnavailable(ctx, conn)
 	} else {
 		go pumpSignals(conn, signals)
+		go pumpRechecks(conn, rechecks)
 	}
 	logger.Ctx(ctx).Info("relay client connected", peer()...)
 
@@ -322,11 +330,21 @@ func (r *Relay) Client(c *gin.Context) {
 // 那与 Redis 连不上对客户端是同一件事：信号那一路不可用，退回轮询。
 func (r *Relay) subscribeSignals(
 	ctx context.Context, accountID int64, daemonFingerprint string,
-) (<-chan []byte, func(), error) {
+) (<-chan []byte, <-chan struct{}, func(), error) {
 	if r.signals == nil {
-		return nil, nil, relay_svc.ErrRelayUnconfigured
+		return nil, nil, nil, relay_svc.ErrRelayUnconfigured
 	}
 	return r.signals.SubscribeSignals(ctx, accountID, daemonFingerprint)
+}
+
+// pumpRechecks 把账号的复查请求交给这条连接：每来一次就当场重跑一次连接守卫，判死时
+// 传输层以 1008 关闭，与心跳复查同一条路。流在订阅收尾时关闭，它随之退出。
+//
+// 订阅建不起来时没有这一路，已经建好的连接退回心跳复查（HeartbeatInterval 之内断开）。
+func pumpRechecks(conn relayws.Connection, rechecks <-chan struct{}) {
+	for range rechecks {
+		conn.Recheck()
+	}
 }
 
 func deviceClaims(c *gin.Context) (int64, int64, string, string) {

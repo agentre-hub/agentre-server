@@ -26,6 +26,9 @@ import (
 
 	"github.com/agentre-hub/agentre/pkg/wire/portforwardhost"
 	"github.com/agentre-hub/agentre/pkg/wire/protorpc"
+
+	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/user_svc"
 )
 
 // ErrStopped 是在已经收工的池上再要一条连接。进程正在退出，新拨一条只会留下一条
@@ -84,6 +87,13 @@ type Config struct {
 	//
 	// 代理按映射 id 缓存、跨请求共用，所以这个函数不得带任何一次请求的状态。
 	RenderFailure portforwardhost.FailureRenderer
+	// Signals 是账号级信号的来源：每条连接订阅它的账号，收到「复查连接」
+	// （accountchan_svc.FrameTypeConnectionRecheck）就用 Gate 判一次。nil 取
+	// accountchan_svc.Default()，用到时才取。
+	Signals accountchan_svc.AccountChanSvc
+	// Gate 是「这个账号还能不能用」的判据，与转发域上每一次请求过的是同一道账号闸门。
+	// nil 取 user_svc.Gate()，用到时才取；那也是 nil 时不判。
+	Gate user_svc.AccountGate
 }
 
 func (c Config) withDefaults() Config {
@@ -255,15 +265,7 @@ func (p *Pool) dial(ctx context.Context, entry *pooledConn) {
 	}
 	entry.conn, entry.release = conn, release
 	close(entry.ready)
-	// 连接断了就从池里摘掉，下一次请求重新拨（规格「连接与生命周期」）。在飞的请求
-	// 由 Proxy 自己收场——它盯着同一个 Done。
-	go func() {
-		select {
-		case <-conn.Done():
-			p.teardown(ctx, entry, "connection closed")
-		case <-entry.watch:
-		}
-	}()
+	go p.watch(ctx, entry)
 	// 收工可能在这次拨号落定之前就走过去了：Stop 只按调用方给的那份预算等，等不到就
 	// 放手（见 Stop）。那时这条连接已经不在池里，谁都不会再来收它——所以它落地之后
 	// 自己判一次，当场把自己收掉，否则它与中继上那条订阅要一直悬到进程被 SIGKILL。
@@ -273,6 +275,86 @@ func (p *Pool) dial(ctx context.Context, entry *pooledConn) {
 	if stopped {
 		p.teardown(ctx, entry, "stopped")
 	}
+}
+
+// accountSignalSubscribeTimeout 是一条连接订阅账号信号最多等多久。订阅与「连接自己断了」
+// 跑在同一个守望 goroutine 上，Redis 卡住时不能让它连断线都看不见。
+const accountSignalSubscribeTimeout = 5 * time.Second
+
+// watch 守着一条已经拨通的连接，直到它被收掉。两件事会让它整条收掉：
+//
+//   - 底下的连接自己断了：从池里摘掉，下一次请求重新拨（规格「连接与生命周期」）。在飞
+//     的请求由 Proxy 自己收场——它盯着同一个 Done。
+//   - 它的账号不能再用了（规格 2026-12-03 决策 15：封禁立即断开端口转发）。封禁提交后
+//     发一条「复查连接」信号，收到就用账号闸门判一次；判不过（闸门本身判不出来也算，
+//     它是 fail-closed）就收掉。连接上在飞的流——包括已经升级的 WebSocket——随
+//     Proxy.Close 与连接关闭一起结束；新请求在转发域上本来就逐次过闸门。
+//
+// 订阅建不起来只记一行：在飞的流只是失去「立即断开」，新请求照样过闸门。
+func (p *Pool) watch(ctx context.Context, entry *pooledConn) {
+	signals, stop := p.subscribeAccount(ctx, entry.key)
+	defer stop()
+	// 订阅确认之前发出的信号收不到，而封禁在发信号之前就清掉了闸门缓存：订上之后判
+	// 一次，补上「转发域判过闸门」与「这条连接订上信号」之间的那个窗口。
+	if !p.accountAllowed(ctx, entry.key) {
+		p.teardown(ctx, entry, "account no longer allowed")
+		return
+	}
+	for {
+		select {
+		case <-entry.conn.Done():
+			p.teardown(ctx, entry, "connection closed")
+			return
+		case <-entry.watch:
+			return
+		case frame, ok := <-signals:
+			if !ok {
+				// 订阅没了：只是不再有「立即断开」，连接照常守着。
+				signals = nil
+				continue
+			}
+			if frame.Type != accountchan_svc.FrameTypeConnectionRecheck {
+				continue
+			}
+			if !p.accountAllowed(ctx, entry.key) {
+				p.teardown(ctx, entry, "account no longer allowed")
+				return
+			}
+		}
+	}
+}
+
+// subscribeAccount 为一条连接订阅它账号的信号。订不上交回 nil（读它永远阻塞，即「没有
+// 信号」）与一个空收尾。
+func (p *Pool) subscribeAccount(ctx context.Context, key machineKey) (<-chan accountchan_svc.Frame, func()) {
+	svc := p.cfg.Signals
+	if svc == nil {
+		svc = accountchan_svc.Default()
+	}
+	subCtx, cancel := context.WithTimeout(ctx, accountSignalSubscribeTimeout)
+	defer cancel()
+	subscription, err := svc.Subscribe(subCtx, key.userID)
+	if err != nil {
+		logger.Ctx(ctx).Warn("port forward account signals unavailable",
+			zap.Int64("userId", key.userID), zap.String("machineFingerprint", key.fingerprint),
+			zap.Error(err))
+		return nil, func() {}
+	}
+	return subscription.Signals(), subscription.Close
+}
+
+// accountAllowed 问账号闸门这个账号此刻还能不能用。闸门未装配时不判。
+func (p *Pool) accountAllowed(ctx context.Context, key machineKey) bool {
+	gate := p.cfg.Gate
+	if gate == nil {
+		gate = user_svc.Gate()
+	}
+	if gate == nil || gate.Check(ctx, key.userID) == nil {
+		return true
+	}
+	logger.Ctx(ctx).Info("port forward connection closed: account no longer allowed",
+		zap.Int64("userId", key.userID), zap.String("machineFingerprint", key.fingerprint))
+	return false
 }
 
 // proxyFor 交出这条连接上这条映射的转发入口，没有就现开一个。连接已经没了时交出 nil。

@@ -1025,6 +1025,62 @@ func TestRelayDaemonClosesWhenAccountBannedAfterConnect(t *testing.T) {
 	requireRelayPeerAlive(t, keptDaemon, "封一个账号不能踢掉另一个账号的连接")
 }
 
+// 封禁要立即断开这个账号已经建好的中继连接，在**每个**副本上，而不是等各自的 15 秒心跳
+// （决策 15）。封禁提交后发一条「复查连接」信号，挂着这个账号连接的副本收到就当场重跑
+// 连接守卫——判据还是那一份，所以闸门仍放行时信号什么都不断。
+//
+// 两个副本共用一份 miniredis（账号通道的 Pub/Sub），信号从第三个客户端发出，就像封禁落在
+// 别的副本上。被断言断开的那两条**不发 ping**：断开只能来自信号，不能来自对端活动触发的
+// 复查。「判过就不断」用另两条同账号的连接作证——gorilla 的连接读超时一次就坏了，被
+// requireRelayPeerAlive 读过的连接不能再拿来等关闭帧。
+func TestRelay_GivenARecheckSignalAfterABan_ThenEveryReplicaClosesTheAccountsConnectionsAtOnce(t *testing.T) {
+	testutils.Redis(t)
+	ctx := context.Background()
+	banned := installRelayAccountGate(t, time.Minute)
+	auth := installRelayAuth(t)
+	ticket, witnessTicket := relayTicket(t, auth, 7), relayTicket(t, auth, 7)
+	mini := miniredis.RunT(t)
+	replicaA := newRelayServerWithAccountChan(t, newForwardingRelayStub(),
+		accountchan_svc.New(newRelayRedisClient(t, mini)))
+	replicaB := newRelayServerWithAccountChan(t, newForwardingRelayStub(),
+		accountchan_svc.New(newRelayRedisClient(t, mini)))
+	publisher := accountchan_svc.New(newRelayRedisClient(t, mini))
+	recheck := accountchan_svc.Frame{Type: accountchan_svc.FrameTypeConnectionRecheck}
+
+	bannedDaemon := dialRelayDaemon(t, replicaA, deviceToken(7, 9, device_entity.KindAgentred))
+	bannedClient := dialRelayClient(t, replicaB, ticket)
+	witnessDaemon := dialRelayDaemon(t, replicaA, deviceToken(7, 11, device_entity.KindAgentred))
+	witnessClient := dialRelayClient(t, replicaB, witnessTicket)
+	keptDaemon := dialRelayDaemon(t, replicaB, deviceToken(8, 10, device_entity.KindAgentred))
+
+	require.NoError(t, publisher.Broadcast(ctx, 7, recheck))
+	requireRelayPeerAlive(t, witnessDaemon, "闸门仍放行时，复查信号不该断开 daemon 连接")
+	requireRelayPeerAlive(t, witnessClient, "闸门仍放行时，复查信号不该断开 client 连接")
+
+	banned.ban()
+	require.NoError(t, publisher.Broadcast(ctx, 7, recheck))
+	require.NoError(t, publisher.Broadcast(ctx, 8, recheck))
+
+	requireRelayPeerRevokedBySignal(t, bannedDaemon, "封禁后副本 A 上的 daemon 连接必须随信号立即断开")
+	requireRelayPeerRevokedBySignal(t, bannedClient, "封禁后副本 B 上的 client 连接必须随信号立即断开")
+	requireRelayPeerAlive(t, keptDaemon, "另一个账号的连接复查之后照常活着")
+}
+
+// requireRelayPeerRevokedBySignal 不发 ping，只等服务端自己送来 1008 关闭帧。期限远短于
+// 15 秒心跳，于是等到的关闭只可能来自复查信号。
+func requireRelayPeerRevokedBySignal(t *testing.T, conn *websocket.Conn, failure string) {
+	t.Helper()
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+	for {
+		_, _, err := conn.ReadMessage()
+		if err == nil {
+			continue
+		}
+		require.True(t, websocket.IsCloseError(err, websocket.ClosePolicyViolation), "%s: %v", failure, err)
+		return
+	}
+}
+
 // relayAccountGate 是上面那个用例的封禁开关：ban() 之后既翻转库里的状态，也把闸门
 // 已缓存的「可用」结论快进到过期——否则封禁最多要等一个 TTL 才可观察，用例就得真的睡。
 type relayAccountGate struct {

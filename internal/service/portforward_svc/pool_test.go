@@ -17,6 +17,7 @@ import (
 	"github.com/agentre-hub/agentre/pkg/wire/portforwardhost"
 	"github.com/agentre-hub/agentre/pkg/wire/protorpc"
 
+	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
 	"github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
@@ -447,4 +448,165 @@ func TestPool_ConfiguredFailureRenderer_IsHandedToEveryProxy(t *testing.T) {
 	assert.NotEqual(t, portforwardhost.FailureKind(0), seen[0].Kind, "交出来的必须是一种失败")
 	assert.Equal(t, http.StatusTeapot, rec.Code, "状态码由宿主定")
 	assert.Equal(t, "宿主自己的那张页", rec.Body.String())
+}
+
+// ── 账号不能再用时，它已经打开的转发当场断开 ───────────────────────────────
+
+// recheckChan 是账号通道的替身：每一次订阅都交到用例手里，用例往里塞信号。
+type recheckChan struct {
+	accountchan_svc.AccountChanSvc
+	subscribed chan *recheckSub
+}
+
+func newRecheckChan() *recheckChan { return &recheckChan{subscribed: make(chan *recheckSub, 8)} }
+
+func (c *recheckChan) Subscribe(_ context.Context, accountID int64) (accountchan_svc.Subscription, error) {
+	sub := &recheckSub{accountID: accountID, ch: make(chan accountchan_svc.Frame, 8)}
+	c.subscribed <- sub
+	return sub, nil
+}
+
+// await 等到某个账号的连接订上信号为止。
+func (c *recheckChan) await(t *testing.T, accountID int64) *recheckSub {
+	t.Helper()
+	for {
+		select {
+		case sub := <-c.subscribed:
+			if sub.accountID == accountID {
+				return sub
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("账号 %d 的转发连接没有订阅账号信号", accountID)
+			return nil
+		}
+	}
+}
+
+type recheckSub struct {
+	accountID int64
+	ch        chan accountchan_svc.Frame
+	once      sync.Once
+}
+
+func (s *recheckSub) Signals() <-chan accountchan_svc.Frame { return s.ch }
+func (s *recheckSub) Close()                                { s.once.Do(func() { close(s.ch) }) }
+
+func (s *recheckSub) recheck() {
+	s.ch <- accountchan_svc.Frame{Type: accountchan_svc.FrameTypeConnectionRecheck}
+}
+
+// blockableGate 是账号闸门的替身：封了的账号判不过。
+type blockableGate struct {
+	mu     sync.Mutex
+	banned map[int64]bool
+	checks int
+}
+
+func (g *blockableGate) Check(_ context.Context, userID int64) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.checks++
+	if g.banned[userID] {
+		return errors.New("account is banned")
+	}
+	return nil
+}
+
+func (g *blockableGate) ban(userID int64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.banned == nil {
+		g.banned = map[int64]bool{}
+	}
+	g.banned[userID] = true
+}
+
+func (g *blockableGate) checked() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.checks
+}
+
+// Given 一个账号经由本副本打开着一条转发（请求还在飞）；When 它被封禁、各副本收到
+// 「复查连接」信号；Then 本副本用账号闸门判一次，判不过就把这条设备连接整条收掉——
+// 在飞的请求随之结束（升级过的 WebSocket 同理：它们都搬在这条连接上），不等任何一次
+// 新请求来过闸门（规格 2026-12-03 决策 15）。
+func TestPool_GivenTheAccountIsBannedAndARecheckArrives_ThenItsOpenConnectionCloses(t *testing.T) {
+	signals := newRecheckChan()
+	gate := &blockableGate{}
+	dialer := &stubDialer{callTimeout: 10 * time.Second}
+	pool := New(Config{IdleTimeout: time.Minute, Signals: signals, Gate: gate}, dialer)
+	t.Cleanup(func() { pool.Stop(context.Background()) })
+
+	handler, release, err := pool.Acquire(context.Background(), testUserID, testFP, 3000)
+	require.NoError(t, err)
+	defer release()
+	sub := signals.await(t, testUserID)
+	dial := dialer.at(0)
+
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	}()
+	require.Eventually(t, func() bool { return dial.deviceTransport.Pending() > 0 },
+		2*time.Second, 5*time.Millisecond, "请求没有发到设备上，造不出「在飞」")
+
+	gate.ban(testUserID)
+	sub.recheck()
+
+	require.Eventually(t, dial.isClosed, 2*time.Second, 5*time.Millisecond,
+		"封禁之后这个账号的转发连接必须随信号断开")
+	select {
+	case <-served:
+	case <-time.After(2 * time.Second):
+		t.Fatal("连接断开之后在飞的请求必须结束")
+	}
+}
+
+// 判据仍然放行时，信号什么都不断：它只是叫各副本「现在判一次」。别的账号的连接也不受
+// 这个账号的信号牵连。
+func TestPool_GivenARecheckWhileTheAccountIsStillAllowed_ThenTheConnectionStays(t *testing.T) {
+	signals := newRecheckChan()
+	gate := &blockableGate{}
+	dialer := &stubDialer{}
+	pool := New(Config{IdleTimeout: time.Minute, Signals: signals, Gate: gate}, dialer)
+	t.Cleanup(func() { pool.Stop(context.Background()) })
+
+	handler, release, err := pool.Acquire(context.Background(), testUserID, testFP, 3000)
+	require.NoError(t, err)
+	defer release()
+	sub := signals.await(t, testUserID)
+	before := gate.checked()
+
+	sub.recheck()
+
+	require.Eventually(t, func() bool { return gate.checked() > before }, 2*time.Second, 5*time.Millisecond,
+		"收到复查信号必须用账号闸门判一次")
+	require.False(t, dialer.at(0).isClosed(), "闸门仍放行时不该断开")
+	again, releaseAgain, err := pool.Acquire(context.Background(), testUserID, testFP, 3000)
+	require.NoError(t, err)
+	defer releaseAgain()
+	require.Equal(t, handler, again, "连接与 Proxy 原样留着")
+	require.Equal(t, 1, dialer.count())
+}
+
+// 订阅确认之前发出的信号收不到。封禁若恰好落在「转发域上的那次闸门判定」与「这条连接
+// 订上信号」之间，连接订上之后自己判一次，才不会留下一条再也没人来断的转发。
+func TestPool_GivenTheAccountIsBlockedBeforeTheConnectionSubscribes_ThenItClosesWithoutASignal(t *testing.T) {
+	signals := newRecheckChan()
+	gate := &blockableGate{}
+	gate.ban(testUserID)
+	dialer := &stubDialer{}
+	pool := New(Config{IdleTimeout: time.Minute, Signals: signals, Gate: gate}, dialer)
+	t.Cleanup(func() { pool.Stop(context.Background()) })
+
+	_, release, err := pool.Acquire(context.Background(), testUserID, testFP, 3000)
+	if err == nil {
+		defer release()
+	}
+	signals.await(t, testUserID)
+
+	require.Eventually(t, func() bool { return dialer.count() == 1 && dialer.at(0).isClosed() },
+		2*time.Second, 5*time.Millisecond, "订上信号之后判出账号已不能用，必须当场断开")
 }

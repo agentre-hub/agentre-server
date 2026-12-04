@@ -247,6 +247,45 @@ func TestTransportTerminatesRevokedCredentialOnItsOwnHeartbeat(t *testing.T) {
 	receiveWithin(t, harness.readErrors, time.Second, "revoked relay peer did not unblock the read loop")
 }
 
+// 封禁之类的撤销不该等下一个心跳才落到已经建好的连接上：控制器收到账号的「复查连接」
+// 信号就叫 Recheck，传输层当场跑一次与心跳同一个复查回调，判死就走同一条 1008 关闭路径。
+// 心跳设成一小时，于是这里看到的关闭只可能来自 Recheck。
+func TestTransportRecheckTerminatesRevokedCredentialWithoutWaitingForTheHeartbeat(t *testing.T) {
+	cfg := timing{heartbeatInterval: time.Hour, readTimeout: time.Hour, writeTimeout: time.Second}
+	harness := newTransportHarness(t, cfg, Hooks{
+		OnHeartbeat: func() error { return ErrCredentialRevoked },
+	}, false)
+	conn, peer := dialTransport(t, harness)
+
+	peer.Recheck()
+
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(2*time.Second)))
+	_, _, err := conn.ReadMessage()
+	require.True(t, websocket.IsCloseError(err, websocket.ClosePolicyViolation), "%v", err)
+	require.Contains(t, err.Error(), credentialRevokedReason)
+	receiveWithin(t, harness.readErrors, time.Second, "rechecked relay peer did not unblock the read loop")
+}
+
+// 复查通过时连接照常活着：信号只是叫它「现在判一次」，不是「断开」。
+func TestTransportRecheckKeepsTheConnectionWhenTheCheckStillPasses(t *testing.T) {
+	checked := make(chan struct{}, 4)
+	cfg := timing{heartbeatInterval: time.Hour, readTimeout: time.Hour, writeTimeout: time.Second}
+	harness := newTransportHarness(t, cfg, Hooks{
+		OnHeartbeat: func() error {
+			checked <- struct{}{}
+			return nil
+		},
+	}, false)
+	conn, peer := dialTransport(t, harness)
+
+	peer.Recheck()
+	receiveWithin(t, checked, 2*time.Second, "Recheck did not run the heartbeat check")
+
+	require.NoError(t, conn.WriteMessage(websocket.BinaryMessage, []byte("still here")))
+	frame := receiveWithin(t, harness.frames, 2*time.Second, "connection did not survive a passing recheck")
+	require.Equal(t, []byte("still here"), frame.data)
+}
+
 func newTransportHarness(
 	t *testing.T,
 	cfg timing,

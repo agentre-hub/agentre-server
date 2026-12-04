@@ -18,6 +18,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_repo/mock_user_repo"
+	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/audit_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
@@ -76,6 +77,28 @@ func (d *banDevices) RevokeAllTokens(_ context.Context, userID int64) error {
 	return d.err
 }
 
+// banSignals 是账号通道的替身：记下每一次广播，并记下广播那一刻闸门缓存是否已经清掉
+// ——各副本收到信号就去问闸门，问到的必须是封禁之后的结论。
+type banSignals struct {
+	accountchan_svc.AccountChanSvc
+	gate        *banGate
+	accounts    []int64
+	frames      []accountchan_svc.Frame
+	gateCleared []bool
+	err         error
+}
+
+func (s *banSignals) Broadcast(_ context.Context, accountID int64, frame accountchan_svc.Frame) error {
+	s.accounts = append(s.accounts, accountID)
+	s.frames = append(s.frames, frame)
+	cleared := false
+	for _, id := range s.gate.invalidated {
+		cleared = cleared || id == accountID
+	}
+	s.gateCleared = append(s.gateCleared, cleared)
+	return s.err
+}
+
 type banFixture struct {
 	users   *mock_user_repo.MockUserRepo
 	admins  *mock_user_repo.MockAdminRepo
@@ -83,6 +106,7 @@ type banFixture struct {
 	gate    *banGate
 	auth    *banSessions
 	devices *banDevices
+	signals *banSignals
 }
 
 func newBanFixture(t *testing.T) *banFixture {
@@ -97,13 +121,16 @@ func newBanFixture(t *testing.T) *banFixture {
 		auth:    &banSessions{},
 		devices: &banDevices{},
 	}
+	f.signals = &banSignals{gate: f.gate}
 	user_repo.RegisterUser(f.users)
 	user_repo.RegisterAdmin(f.admins)
 	prevGate, prevAuth, prevDevices := user_svc.Gate(), auth_svc.Default(), device_svc.Default()
 	user_svc.SetGate(f.gate)
 	auth_svc.SetDefault(f.auth)
 	device_svc.SetDefault(f.devices)
+	accountchan_svc.SetDefault(f.signals)
 	t.Cleanup(func() {
+		accountchan_svc.SetDefault(nil)
 		user_repo.RegisterUser(nil)
 		user_repo.RegisterAdmin(nil)
 		user_svc.SetGate(prevGate)
@@ -268,6 +295,44 @@ func TestBan_GivenTheAuditFails_ThenTheTransactionRollsBackAndNothingIsRevoked(t
 	assert.Empty(t, f.gate.invalidated, "回滚之后不能做任何「已封禁」的收尾")
 	assert.Empty(t, f.auth.ended)
 	assert.Empty(t, f.devices.revoked)
+	assert.Empty(t, f.signals.accounts, "回滚之后不能叫各副本去断这个账号的连接")
+}
+
+// 封禁提交之后叫每个副本立即复查这个账号已经建好的连接（中继、端口转发），不等下一次
+// 心跳（决策 15「断开它的中继与端口转发」）。信号必须排在清闸门缓存之后：各副本收到就去
+// 问闸门，先发信号的话问到的还是缓存里那条「可用」。
+func TestBan_GivenItCommits_ThenEveryReplicaIsToldToRecheckTheAccountsConnections(t *testing.T) {
+	f := newBanFixture(t)
+	ctx, _ := hubtest.TxDatabase(t)
+	f.users.EXPECT().FindIgnoreStatus(gomock.Any(), int64(9)).
+		Return(&user_entity.User{ID: 9, Email: "bob@example.com", Status: consts.ACTIVE}, nil)
+	f.admins.EXPECT().IsAdmin(gomock.Any(), int64(9)).Return(false, nil)
+	f.users.EXPECT().SetStatus(gomock.Any(), int64(9), consts.BAN).Return(nil)
+
+	require.NoError(t, f.svc().Ban(ctx, adminActor(), 9, "spam"))
+
+	assert.Equal(t, []int64{9}, f.signals.accounts)
+	assert.Equal(t, []accountchan_svc.Frame{{Type: accountchan_svc.FrameTypeConnectionRecheck}}, f.signals.frames)
+	assert.Equal(t, []bool{true}, f.signals.gateCleared, "信号必须排在清闸门缓存之后")
+}
+
+// 信号发不出去不让封禁失败：状态已经落库，各副本的心跳复查照样会在一个心跳内断开那些
+// 连接，这一路只是让它更快。
+func TestBan_GivenTheRecheckSignalCannotBePublished_ThenTheBanStillSucceeds(t *testing.T) {
+	f := newBanFixture(t)
+	f.signals.err = assert.AnError
+	ctx, _ := hubtest.TxDatabase(t)
+	f.users.EXPECT().FindIgnoreStatus(gomock.Any(), int64(9)).
+		Return(&user_entity.User{ID: 9, Email: "bob@example.com", Status: consts.ACTIVE}, nil)
+	f.admins.EXPECT().IsAdmin(gomock.Any(), int64(9)).Return(false, nil)
+	f.users.EXPECT().SetStatus(gomock.Any(), int64(9), consts.BAN).Return(nil)
+
+	require.NoError(t, f.svc().Ban(ctx, adminActor(), 9, "spam"))
+
+	assert.Equal(t, []int64{9}, f.signals.accounts, "尝试过发信号")
+	assert.Equal(t, []int64{9}, f.gate.invalidated)
+	assert.Equal(t, []int64{9}, f.auth.ended)
+	assert.Equal(t, []int64{9}, f.devices.revoked)
 }
 
 // 副作用失败要把错误交回管理员（状态已经是封禁，他重试即可），但三件都要尽力做完：

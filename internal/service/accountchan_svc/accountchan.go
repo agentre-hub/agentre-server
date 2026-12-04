@@ -102,6 +102,16 @@ func RevokeLeasesBestEffort(ctx context.Context, accountID int64, devices, provi
 	})
 }
 
+// RecheckConnectionsBestEffort 叫每个副本立即复查这个账号已经建好的连接
+// （FrameTypeConnectionRecheck）。
+//
+// 调用方在**撤销生效之后**调它（封禁：状态提交、闸门缓存清掉之后）：各副本收到就去问
+// 判据，先发出去的话问到的还是撤销之前的结论。失败只记录：心跳复查照样会在一个心跳内
+// 断开那些连接，这一路只是让它立即发生。
+func RecheckConnectionsBestEffort(ctx context.Context, accountID int64) {
+	broadcastBestEffort(ctx, accountID, Frame{Type: FrameTypeConnectionRecheck})
+}
+
 // broadcastBestEffort 落实两类信号共同的那一条规矩：**广播失败只记录、不回滚**
 // ——写入的权威性在数据库，不在通道（规格「失败处理」）。
 func broadcastBestEffort(ctx context.Context, accountID int64, frame Frame) {

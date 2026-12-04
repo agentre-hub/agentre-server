@@ -35,6 +35,14 @@ const (
 	// 它是唯一带作用域的信号（Devices / ProviderKeys），却同样**不带对象内容**：只说
 	// 「这些租约作废了」，agentred 下次要用时照常重新申请，那时 server 重新判发放条件。
 	FrameTypeLeaseRevoked = syncwire.AccountSignalLeaseRevoked
+	// FrameTypeConnectionRecheck：每个副本**立即**对这个账号已经建好的连接（中继 daemon /
+	// 客户端、端口转发）重跑一次「还能不能继续」的判定，不等下一次心跳（规格 2026-12-03
+	// 决策 15「封禁立即生效」）。
+	//
+	// 它是**服务端内部**的信号：不上线，对端不认识它也不该知道。判据不在信号里，收到的一方
+	// 照常问自己那一份（中继问 connguard，端口转发问账号闸门）——所以多发、重发都无害，
+	// 漏掉也只是退回心跳复查。
+	FrameTypeConnectionRecheck = "connection_recheck"
 )
 
 // Frame 是账号通道服务与 Redis Pub/Sub 之间的 server-internal 业务信号。跨副本

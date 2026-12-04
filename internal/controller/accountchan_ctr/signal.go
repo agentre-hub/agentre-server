@@ -35,26 +35,42 @@ func New(svc accountchan_svc.AccountChanSvc) *Signals { return &Signals{svc: svc
 //
 // daemonFingerprint 是这条连接所属机器的指纹（daemon 连接），客户端连接传空串：带作用域
 // 的信号（供应商租约吊销）只交给被点名的 daemon 连接，客户端连接永远收不到。
+//
+// 第二个返回值是这条连接的复查请求流：「复查连接」信号（封禁之后）不上线，而是在这里
+// 变成一次复查请求，中继那侧收到就当场重跑连接守卫。流与帧流同时关闭。
 func (s *Signals) SubscribeSignals(
 	ctx context.Context, accountID int64, daemonFingerprint string,
-) (<-chan []byte, func(), error) {
+) (<-chan []byte, <-chan struct{}, func(), error) {
 	subscription, err := s.svc.Subscribe(ctx, accountID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	frames := make(chan []byte)
-	go encodeSignals(ctx, subscription, frames, daemonFingerprint)
-	return frames, subscription.Close, nil
+	// 一格就够：复查问的是此刻的判据，还没被取走的那一次已经覆盖了后来的每一次。
+	rechecks := make(chan struct{}, 1)
+	go encodeSignals(ctx, subscription, frames, rechecks, daemonFingerprint)
+	return frames, rechecks, subscription.Close, nil
 }
 
 // encodeSignals 把信号逐条编成线上帧。编不出来的一条**丢掉但不断流**：那是本副本
 // 认不出的信号种类（先发后收），为它掐掉整条信号路等于把一次可加的协议变更升级成
 // 一次故障。
+//
+// 「复查连接」不编帧：它是服务端内部的信号，交给 rechecks（不阻塞，合并成一次）。
 func encodeSignals(
-	ctx context.Context, subscription accountchan_svc.Subscription, frames chan<- []byte, daemonFingerprint string,
+	ctx context.Context, subscription accountchan_svc.Subscription, frames chan<- []byte,
+	rechecks chan<- struct{}, daemonFingerprint string,
 ) {
 	defer close(frames)
+	defer close(rechecks)
 	for signal := range subscription.Signals() {
+		if signal.Type == accountchan_svc.FrameTypeConnectionRecheck {
+			select {
+			case rechecks <- struct{}{}:
+			default:
+			}
+			continue
+		}
 		if !addressedTo(signal, daemonFingerprint) {
 			continue
 		}
