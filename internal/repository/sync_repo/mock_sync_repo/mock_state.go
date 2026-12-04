@@ -114,6 +114,20 @@ func (mr *MockSyncStateRepoMockRecorder) NextVersion(ctx, userID, n any) *gomock
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "NextVersion", reflect.TypeOf((*MockSyncStateRepo)(nil).NextVersion), ctx, userID, n)
 }
 
+// PurgeAccount mocks base method.
+func (m *MockSyncStateRepo) PurgeAccount(ctx context.Context, userID int64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PurgeAccount", ctx, userID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// PurgeAccount indicates an expected call of PurgeAccount.
+func (mr *MockSyncStateRepoMockRecorder) PurgeAccount(ctx, userID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PurgeAccount", reflect.TypeOf((*MockSyncStateRepo)(nil).PurgeAccount), ctx, userID)
+}
+
 // TouchDeviceState mocks base method.
 func (m *MockSyncStateRepo) TouchDeviceState(ctx context.Context, userID, deviceID, nowMs int64) error {
 	m.ctrl.T.Helper()

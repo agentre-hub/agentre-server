@@ -39,6 +39,10 @@ type SyncStateRepo interface {
 	FindDeviceState(ctx context.Context, userID, deviceID int64) (*sync_entity.DeviceSyncState, error)
 	// TouchDeviceState 记下这台设备本次成功同步的时间。
 	TouchDeviceState(ctx context.Context, userID, deviceID, nowMs int64) error
+	// PurgeAccount 删掉一个账号名下的全部同步数据：同步对象、头像、设备同步状态、
+	// 账号序列与本机路径。不自开事务，跟着 ctx 里的事务走（删除账号与审计同一个事务）；
+	// 任何一条失败即返回，后面的表不再删。
+	PurgeAccount(ctx context.Context, userID int64) error
 }
 
 var defaultState SyncStateRepo
@@ -144,6 +148,12 @@ func (r *stateRepo) CurrentVersion(ctx context.Context, userID int64) (int64, er
 		return 0, err
 	}
 	return version, nil
+}
+
+// deleteAccountSeq 删掉账号的序列行。与本文件其余 sync_account_seqs 语句一样是原生
+// SQL（这张表没有 entity）；单行表，不必分批。
+func deleteAccountSeq(ctx context.Context, userID int64) error {
+	return db.Ctx(ctx).Exec("DELETE FROM sync_account_seqs WHERE user_id = ?", userID).Error
 }
 
 func (r *stateRepo) FindDeviceState(ctx context.Context, userID, deviceID int64) (*sync_entity.DeviceSyncState, error) {

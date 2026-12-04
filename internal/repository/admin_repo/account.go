@@ -6,8 +6,6 @@ package admin_repo
 import (
 	"context"
 
-	"github.com/cago-frame/cago/database/db"
-
 	"github.com/agentre-hub/agentre-server/internal/model/entity/activity_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/agent_session_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
@@ -16,11 +14,11 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_token_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/personal_token_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/portforward_link_entity"
-	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/user_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/user_identity_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/webauthn_credential_entity"
 	"github.com/agentre-hub/agentre-server/internal/repository/dbutil"
+	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 )
 
 //go:generate mockgen -source account.go -destination mock_admin_repo/mock_admin_repo.go
@@ -47,14 +45,14 @@ type repo struct{}
 
 // purgeStep 是按账号删除的一步。
 //
-// entity 为空表示这张表没有仓储实体（sync_account_seqs 只有 NextVersion 读它），
-// 用 sql 直删；其余走 dbutil.DeleteBatched，与本仓其它回收路径同一套语句形状——
-// 这几张表稳态几十万到几百万行。注意分批并不缩短整个事务持锁的时间（删除与审计
-// 同一个事务，锁要到提交才放），它管的是单条语句扫过的范围。
+// purge 不为空表示这一步交给别的仓储：同步数据（含 sync_objects / sync_avatars）的
+// 语句只能写在 sync_repo。其余走 dbutil.DeleteBatched，与本仓其它回收路径同一套语句
+// 形状——这几张表稳态几十万到几百万行。注意分批并不缩短整个事务持锁的时间（删除与
+// 审计同一个事务，锁要到提交才放），它管的是单条语句扫过的范围。
 type purgeStep struct {
 	entity any
 	where  string
-	sql    string
+	purge  func(ctx context.Context, userID int64) error
 }
 
 // purgeSteps 是删除顺序。硬要求只有两条：
@@ -71,15 +69,11 @@ var purgeSteps = []purgeStep{
 	{entity: &agent_session_entity.DeleteTodo{}, where: "user_id=?"},
 	{entity: &agent_session_entity.SessionSave{}, where: "user_id=?"},
 	{entity: &agent_session_entity.SessionSummary{}, where: "user_id=?"},
-	// 同步数据与头像
-	{entity: &sync_entity.SyncObject{}, where: "user_id=?"},
-	{entity: &sync_entity.SyncAvatar{}, where: "user_id=?"},
-	{entity: &sync_entity.DeviceSyncState{}, where: "user_id=?"},
-	{sql: "DELETE FROM `sync_account_seqs` WHERE user_id=?"},
+	// 同步数据、头像、账号序列与本机路径，由 sync_repo 删
+	{purge: func(ctx context.Context, userID int64) error { return sync_repo.SyncState().PurgeAccount(ctx, userID) }},
 	// 设备：令牌按设备 id 删（见上），设备本身在令牌之后
 	{entity: &device_token_entity.DeviceToken{}, where: "device_id IN (SELECT `id` FROM `devices` WHERE user_id=?)"},
 	{entity: &device_facts_entity.DeviceFacts{}, where: "user_id=?"},
-	{entity: &sync_entity.DeviceLocalPath{}, where: "user_id=?"},
 	{entity: &portforward_link_entity.PortForwardLink{}, where: "user_id=?"},
 	// device_flow_codes 的主键是 device_code，只有 authorized_user_id 记得账号
 	{entity: &device_flow_entity.DeviceFlowCode{}, where: "authorized_user_id=?"},
@@ -98,8 +92,8 @@ var purgeSteps = []purgeStep{
 // 任何一条删除失败都连带回滚审计与被删除的行。
 func (r *repo) PurgeAccount(ctx context.Context, userID int64) error {
 	for _, step := range purgeSteps {
-		if step.entity == nil {
-			if err := db.Ctx(ctx).Exec(step.sql, userID).Error; err != nil {
+		if step.purge != nil {
+			if err := step.purge(ctx, userID); err != nil {
 				return err
 			}
 			continue

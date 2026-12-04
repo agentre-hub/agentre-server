@@ -1,6 +1,7 @@
 package admin_repo
 
 import (
+	"context"
 	"database/sql/driver"
 	"errors"
 	"regexp"
@@ -13,6 +14,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentre-hub/agentre-server/internal/repository/dbutil"
+	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
@@ -40,17 +42,17 @@ var wantPurgeExecs = []struct {
 	{"DELETE FROM `agent_session_delete_todos` WHERE user_id=? LIMIT ?", purgeBatchArgs},
 	{"DELETE FROM `agent_session_saves` WHERE user_id=? LIMIT ?", purgeBatchArgs},
 	{"DELETE FROM `agent_sessions` WHERE user_id=? LIMIT ?", purgeBatchArgs},
-	// 同步数据与头像
+	// 同步数据、头像与本机路径：由 sync_repo 删（它的语句只能写在那里）。
 	{"DELETE FROM `sync_objects` WHERE user_id=? LIMIT ?", purgeBatchArgs},
 	{"DELETE FROM `sync_avatars` WHERE user_id=? LIMIT ?", purgeBatchArgs},
 	{"DELETE FROM `sync_device_states` WHERE user_id=? LIMIT ?", purgeBatchArgs},
 	// sync_account_seqs 没有仓储实体（只有 NextVersion 读它），单行表，直删。
-	{"DELETE FROM `sync_account_seqs` WHERE user_id=?", purgeUserArgs},
+	{"DELETE FROM sync_account_seqs WHERE user_id = ?", purgeUserArgs},
+	{"DELETE FROM `device_local_paths` WHERE user_id=? LIMIT ?", purgeBatchArgs},
 	// 设备：令牌没有 user_id 列，按它所属设备的 id 删；设备本身在令牌之后删。
 	{"DELETE FROM `device_tokens` WHERE device_id IN (SELECT `id` FROM `devices` WHERE user_id=?) LIMIT ?",
 		purgeBatchArgs},
 	{"DELETE FROM `device_facts` WHERE user_id=? LIMIT ?", purgeBatchArgs},
-	{"DELETE FROM `device_local_paths` WHERE user_id=? LIMIT ?", purgeBatchArgs},
 	{"DELETE FROM `port_forward_links` WHERE user_id=? LIMIT ?", purgeBatchArgs},
 	// device_flow_codes 按已授权的账号删：它的主键是 device_code，只有这一列记得账号。
 	{"DELETE FROM `device_flow_codes` WHERE authorized_user_id=? LIMIT ?", purgeBatchArgs},
@@ -66,9 +68,19 @@ var wantPurgeExecs = []struct {
 	{"DELETE FROM `users` WHERE id=? LIMIT ?", purgeBatchArgs},
 }
 
+// purgeDatabase 给 sqlmock 装上真的同步仓储：同步那几张表的语句也落在同一个 mock 上，
+// 整份清单的顺序才在一处钉得住。
+func purgeDatabase(t *testing.T) (context.Context, sqlmock.Sqlmock) {
+	t.Helper()
+	ctx, _, mock := hubtest.Database(t)
+	sync_repo.RegisterSyncState(sync_repo.NewSyncState())
+	t.Cleanup(func() { sync_repo.RegisterSyncState(nil) })
+	return ctx, mock
+}
+
 // 一表一条 DELETE，顺序是清单的顺序，跑在调用方给的那条事务里。
 func TestPurgeAccount_DeletesEveryTableInOrderInsideTheCallersTransaction(t *testing.T) {
-	ctx, _, mock := hubtest.Database(t)
+	ctx, mock := purgeDatabase(t)
 
 	mock.ExpectBegin()
 	for _, want := range wantPurgeExecs {
@@ -98,7 +110,7 @@ func TestPurgeAccount_LeavesTablesThatOutliveTheAccount(t *testing.T) {
 
 // 中途一条失败就带着错误回去：调用方的事务整体回滚，后面的表（尤其是 users）不会被删。
 func TestPurgeAccount_GivenADeleteFails_ThenItStopsAndReturnsTheError(t *testing.T) {
-	ctx, _, mock := hubtest.Database(t)
+	ctx, mock := purgeDatabase(t)
 	boom := errors.New("connection reset")
 
 	mock.ExpectBegin()
@@ -123,7 +135,7 @@ func TestPurgeAccount_GivenADeleteFails_ThenItStopsAndReturnsTheError(t *testing
 // 删满一批说明后面还有：分批的语义由 dbutil 保证，这里只钉住本仓储确实用了它
 // （删满 1000 行之后还会再来一轮），不是一条不分批的 DELETE。
 func TestPurgeAccount_GivenAFullBatch_ThenItDeletesTheNextBatchToo(t *testing.T) {
-	ctx, _, mock := hubtest.Database(t)
+	ctx, mock := purgeDatabase(t)
 
 	mock.ExpectBegin()
 	mock.ExpectExec(regexp.QuoteMeta(wantPurgeExecs[0].sql)).
