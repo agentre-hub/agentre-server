@@ -23,7 +23,8 @@ import i18n from "@/i18n";
 import Accounts from "@/pages/admin/accounts";
 import { ThemeProvider } from "@agentre-hub/agentre-ui";
 
-const { adminMe } = vi.hoisted(() => ({
+const { adminMe, refreshMe } = vi.hoisted(() => ({
+  refreshMe: vi.fn(),
   adminMe: {
     user_id: 1,
     email: "admin@agentre.dev",
@@ -46,6 +47,7 @@ vi.mock("@/hooks/use-me", () => ({
   abandonMe: () => {},
   invalidateMe: () => {},
   retryMe: () => {},
+  refreshMe,
 }));
 
 // 外壳的用户菜单订阅账号通道；这里不建真实 websocket。
@@ -239,6 +241,7 @@ async function openAccount(account: Profile, adminCount = 2) {
 
 beforeEach(async () => {
   await i18n.changeLanguage("en");
+  refreshMe.mockReset();
   reply = () => ({ status: 200, data: {} });
   installFetch();
 });
@@ -373,6 +376,19 @@ describe("admin account role and delete", () => {
     expect(writes).toEqual([
       { action: "revoke-admin", id: 1, body: undefined },
     ]);
+    // 身份已经变了：控制台用户菜单里的「管理后台」要随之消失，不能等到重新打开页面。
+    expect(refreshMe).toHaveBeenCalledTimes(1);
+  });
+
+  it("Given another admin's role is revoked, Then your own identity is not re-checked", async () => {
+    await openAccount(profile({ is_admin: true }));
+
+    fireEvent.click(within(openMoreMenu()).getByTestId("account-remove-admin"));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByTestId("account-revoke-admin-confirm"));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(refreshMe).not.toHaveBeenCalled();
   });
 
   it("Given the delete dialog, Then it lists what goes with the account and only an exact email enables the button", async () => {
@@ -447,8 +463,23 @@ describe("admin account role and delete", () => {
     expect(screen.getByRole("dialog")).toBeTruthy();
   });
 
-  it("Given a banned account, When the server refuses make-admin, Then the reason shows inline", async () => {
+  // 规格「账号」：不能做的操作显示为禁用并就地写原因。已封禁的账号不能设为管理员。
+  it("Given a banned account, Then make-admin is disabled with the unban-first reason", async () => {
     await openAccount(profile({ status: "banned" }));
+
+    const menu = openMoreMenu();
+    const make = within(menu).getByTestId("account-make-admin");
+    expect(make.getAttribute("aria-disabled")).toBe("true");
+    expect(make.className).toContain("data-[disabled]:opacity-100");
+    expect(within(make).getByText("Unban first")).toBeTruthy();
+
+    fireEvent.click(make);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  // 页面打开之后才被别的管理员封禁：按钮还可点，服务端拒绝的原因就地显示。
+  it("Given the account was banned meanwhile, When the server refuses make-admin, Then the reason shows inline", async () => {
+    await openAccount(profile());
 
     fireEvent.click(within(openMoreMenu()).getByTestId("account-make-admin"));
     const dialog = await screen.findByRole("dialog");

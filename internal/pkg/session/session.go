@@ -5,10 +5,10 @@
 //	session:<sid>       -> JSON{user_id, csrf_token, created_at, user_agent, ip, last_active_at}
 //	user_sessions:<uid> -> SET{sid}，一个账号当前有哪些登录会话
 //
-// TTL：滑动，长度取 runtimesettings.Current().SessionTTL（规格 2026-12-03「设置 ›
-// 登录与令牌」）；每次 Get 重写 session key（顺带记下最后活动时间），并把归集集合的
-// TTL 一起推到同样的时刻——集合不能比它收录的会话先过期。改设置不回写已有会话：
-// 签发时写进去的 TTL 要到下一次滑动才按新值重签。
+// TTL：滑动，长度是签发那一刻的 runtimesettings.Current().SessionTTL，记在载荷里
+// （规格 2026-12-03「设置」：有效期类改动只影响之后新签发的凭据，已签发的按签发时的
+// 有效期到期）。每次 Get 按这条会话自己的有效期重写 session key（顺带记下最后活动
+// 时间），并把归集集合的 TTL 推到至少同样远——集合不能比它收录的任何一条会话先过期。
 package session
 
 import (
@@ -71,6 +71,18 @@ type Session struct {
 	IP        string `json:"ip,omitempty"`
 	// LastActiveAt 是这次会话最后一次被读到的时刻（毫秒），也就是滑动 TTL 的那一刻。
 	LastActiveAt int64 `json:"last_active_at,omitempty"`
+	// LifetimeSeconds 是签发那一刻的网页登录有效期（秒）。之后改设置不影响它：滑动与
+	// cookie 的寿命都按这一个值。
+	LifetimeSeconds int64 `json:"lifetime_s,omitempty"`
+}
+
+// Lifetime 是这条会话签发时的有效期；载荷里没有记（字段出现之前写下的会话）时按此刻
+// 的设置。
+func (s *Session) Lifetime() time.Duration {
+	if s.LifetimeSeconds > 0 {
+		return time.Duration(s.LifetimeSeconds) * time.Second
+	}
+	return ttl()
 }
 
 // Client 是建立会话时的客户端信息，由 HTTP 层从请求头取。
@@ -98,8 +110,8 @@ type Store struct {
 
 // New 构造 store。
 //
-// TTL 不在构造期确定：每次写入（签发、滑动、归集集合的到期）都从运行设置取当时生效的
-// 值。改设置不回写已存在的会话，它要到下一次写入（滑动）才按新值重签。
+// TTL 不在构造期确定：签发时从运行设置取当时生效的值并记进载荷，之后这条会话的滑动
+// 一直按它。改设置只影响之后新签发的会话。
 func New(rc *goredis.Client) *Store {
 	return &Store{rc: rc}
 }
@@ -128,22 +140,24 @@ func (s *Store) Create(ctx context.Context, userID int64, client Client) (string
 		return "", nil, err
 	}
 	now := time.Now().UnixMilli()
+	lifetime := ttl()
 	sess := &Session{
-		UserID:       userID,
-		CSRFToken:    csrf,
-		CreatedAt:    now,
-		UserAgent:    truncate(client.UserAgent, uaMaxLen),
-		IP:           truncate(client.IP, ipMaxLen),
-		LastActiveAt: now,
+		UserID:          userID,
+		CSRFToken:       csrf,
+		CreatedAt:       now,
+		UserAgent:       truncate(client.UserAgent, uaMaxLen),
+		IP:              truncate(client.IP, ipMaxLen),
+		LastActiveAt:    now,
+		LifetimeSeconds: int64(lifetime / time.Second),
 	}
 	body, _ := json.Marshal(sess)
-	if err := s.rc.Set(ctx, sessionKey(sid), body, ttl()).Err(); err != nil {
+	if err := s.rc.Set(ctx, sessionKey(sid), body, sess.Lifetime()).Err(); err != nil {
 		return "", nil, err
 	}
 	// 归集失败就让整次登录失败（fail-closed，与 auth_svc.IssueRelayTicket 同向）：进不了索引的
 	// 会话既不会出现在清单里，也永远不会被「登出其它全部」撤掉——那是一次用户自己
 	// 看不见、也关不掉的登录。宁可让他重登一次。
-	if err := s.index(ctx, userID, sid); err != nil {
+	if err := s.index(ctx, userID, sid, sess.Lifetime()); err != nil {
 		// 已经写进去的 key 没人拿得到（sid 不返回），顺手删掉别让它白占一份 TTL。
 		_ = s.rc.Del(ctx, sessionKey(sid)).Err()
 		return "", nil, err
@@ -151,13 +165,25 @@ func (s *Store) Create(ctx context.Context, userID int64, client Client) (string
 	return sid, sess, nil
 }
 
-// index 把 sid 收进账号的归集集合，并把集合 TTL 推到与会话同样远。
-func (s *Store) index(ctx context.Context, userID int64, sid string) error {
+// index 把 sid 收进账号的归集集合，并把集合 TTL 推到至少与会话同样远。
+func (s *Store) index(ctx context.Context, userID int64, sid string, lifetime time.Duration) error {
 	key := userSessionsKey(userID)
 	if err := s.rc.SAdd(ctx, key, sid).Err(); err != nil {
 		return err
 	}
-	return s.rc.Expire(ctx, key, ttl()).Err()
+	_, err := s.rc.Pipelined(ctx, func(p goredis.Pipeliner) error {
+		extendIndex(ctx, p, key, lifetime)
+		return nil
+	})
+	return err
+}
+
+// extendIndex 只把集合的到期时刻往后推、从不往前拉：集合里的会话签发时的有效期各不
+// 相同（中途改过设置），一条短会话的写入不能让长会话先从索引里掉出去。NX 给还没有
+// 到期时刻的集合（刚 SADD 出来）设一个，GT 只在更远时覆盖（Redis 7.0+）。
+func extendIndex(ctx context.Context, p goredis.Pipeliner, key string, lifetime time.Duration) {
+	p.ExpireNX(ctx, key, lifetime)
+	p.ExpireGT(ctx, key, lifetime)
 }
 
 // Get 取 session，命中则刷新 TTL 并记下最后活动时间；未命中返 (nil, nil)。
@@ -184,13 +210,13 @@ func (s *Store) Get(ctx context.Context, sid string) (*Session, error) {
 	// 早一点到期，不该反过来把人从当前请求里踢出去。
 	sess.LastActiveAt = time.Now().UnixMilli()
 	body, _ := json.Marshal(sess)
-	slideTTL := ttl()
+	slideTTL := sess.Lifetime()
 	_, _ = s.rc.Pipelined(ctx, func(p goredis.Pipeliner) error {
 		// XX：只在 key 还在时写。少了它，另一个副本在这次请求读到载荷之后、写回之前
 		// 执行的登出就会被这条 SET 原地复活，「登出其它全部」变成撤不干净。
 		p.SetXX(ctx, sessionKey(sid), body, slideTTL)
 		p.SAdd(ctx, userSessionsKey(sess.UserID), sid)
-		p.Expire(ctx, userSessionsKey(sess.UserID), slideTTL)
+		extendIndex(ctx, p, userSessionsKey(sess.UserID), slideTTL)
 		return nil
 	})
 	return sess, nil

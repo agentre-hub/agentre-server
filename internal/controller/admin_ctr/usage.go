@@ -27,6 +27,7 @@ func (a *Admin) Usage(c *gin.Context, _ *api.UsageRequest) (*api.UsageResponse, 
 				ID: item.Account.ID, Name: item.Account.Name, Email: item.Account.Email,
 			},
 			SyncBytes:         item.SyncBytes,
+			SavedSessions:     item.SavedSessions,
 			SavedSessionBytes: item.SavedSessionBytes,
 			TotalBytes:        item.TotalBytes,
 		})

@@ -32,6 +32,7 @@ import {
 
 import { DisabledReason, formatBytes } from "@/components/admin";
 import { useIsMobile } from "@/components/use-is-mobile";
+import { refreshMe } from "@/hooks/use-me";
 import { ApiError } from "@/lib/api";
 import { ADMIN_CODES } from "@/lib/errorCodes";
 
@@ -64,9 +65,10 @@ type ActionDialog =
  * 设为 / 取消管理员、删除账号。
  *
  * 不能做的情形就地写原因（规格「账号」）：自己「不能对自己操作」、别的管理员
- * 「先取消管理员」、最后一位管理员「至少要保留一位管理员」。封禁带可选原因，
- * 原因只进审计；删除要原样输入该账号的邮箱。成功之后详情与列表都由
- * `onChanged` 重新取；撤销自己的管理员之后不再是管理员，落回控制台。
+ * 「先取消管理员」、最后一位管理员「至少要保留一位管理员」；已封禁的账号「先解封」
+ * 才能设为管理员，它的登录封禁时已全部结束。封禁带可选原因，原因只进审计；删除要
+ * 原样输入该账号的邮箱。成功之后详情与列表都由 `onChanged` 重新取；撤销自己的
+ * 管理员之后不再是管理员，重新核对身份并落回控制台。
  * 失败留在确认框里，关掉它才算放弃。
  */
 export default function AccountActions({
@@ -193,7 +195,8 @@ export default function AccountActions({
       toast.success(t("adminAccounts.actions.granted", { name: account.name }));
     });
 
-  // 撤销自己的管理员之后就不再是管理员：留在后台只会看到 403，直接回控制台。
+  // 撤销自己的管理员之后就不再是管理员：留在后台只会看到 403，直接回控制台；身份
+  // 重新核对一次，控制台用户菜单里的「管理后台」随之消失。
   const submitRevoke = () =>
     run(
       async () => {
@@ -202,7 +205,12 @@ export default function AccountActions({
           t("adminAccounts.actions.revoked", { name: account.name }),
         );
       },
-      self ? () => navigate("/overview") : undefined,
+      self
+        ? () => {
+            refreshMe();
+            navigate("/overview");
+          }
+        : undefined,
     );
 
   const submitDelete = () =>
@@ -254,6 +262,24 @@ export default function AccountActions({
     ],
   ];
 
+  const signOutButton = (
+    <Button
+      variant="outline"
+      size="sm"
+      className={tall}
+      disabled={banned}
+      onClick={() => open(self ? "signOutOthers" : "signOutAll")}
+      data-testid="account-sign-out"
+    >
+      <LogOut aria-hidden="true" />
+      {t(
+        self
+          ? "adminAccounts.actions.signOutOthers"
+          : "adminAccounts.actions.signOutAll",
+      )}
+    </Button>
+  );
+
   const banButton = guard ? (
     <DisabledReason reason={guard} testId="account-ban-disabled-reason">
       <Button
@@ -297,21 +323,16 @@ export default function AccountActions({
         ) : (
           banButton
         )}
-        <Button
-          variant="outline"
-          size="sm"
-          className={tall}
-          disabled={banned}
-          onClick={() => open(self ? "signOutOthers" : "signOutAll")}
-          data-testid="account-sign-out"
-        >
-          <LogOut aria-hidden="true" />
-          {t(
-            self
-              ? "adminAccounts.actions.signOutOthers"
-              : "adminAccounts.actions.signOutAll",
-          )}
-        </Button>
+        {banned ? (
+          <DisabledReason
+            reason={t("adminAccounts.actions.reasonSignedOutByBan")}
+            testId="account-sign-out-disabled-reason"
+          >
+            {signOutButton}
+          </DisabledReason>
+        ) : (
+          signOutButton
+        )}
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
             <Button
@@ -350,11 +371,24 @@ export default function AccountActions({
               </DropdownMenuItem>
             ) : (
               <DropdownMenuItem
+                disabled={banned}
                 onSelect={() => open("grantAdmin")}
                 data-testid="account-make-admin"
+                className="items-start data-[disabled]:opacity-100"
               >
-                <ShieldCheck aria-hidden="true" />
-                {t("adminAccounts.detail.makeAdmin")}
+                <ShieldCheck className="mt-0.5" aria-hidden="true" />
+                <span className="flex min-w-0 flex-col">
+                  <span
+                    className={banned ? "text-muted-foreground" : undefined}
+                  >
+                    {t("adminAccounts.detail.makeAdmin")}
+                  </span>
+                  {banned ? (
+                    <span className="text-2xs text-muted-foreground">
+                      {t("adminAccounts.actions.reasonBanned")}
+                    </span>
+                  ) : null}
+                </span>
               </DropdownMenuItem>
             )}
             <DropdownMenuSeparator />

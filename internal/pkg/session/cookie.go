@@ -3,17 +3,15 @@ package session
 import (
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
 
-// cookieMaxAge 是会话 cookie 的存活秒数（14 天）。
-//
-// 与 Store 的滑动 TTL 是两回事：这个数决定浏览器什么时候自己丢掉这张票，
-// 那个数决定 Redis 什么时候丢掉会话本身。
-const cookieMaxAge = 14 * 24 * 3600
-
-// SetCookie 下发会话 cookie。
+// SetCookie 下发会话 cookie。lifetime 是浏览器保留这张票的时长：控制台会话传它签发时
+// 的有效期（Session.Lifetime），否则设成比 14 天更长的网页登录有效期会在第 14 天被
+// 浏览器自己掐断（规格 2026-12-03「设置」）。它与 Store 的滑动 TTL 是两回事：这个数
+// 决定浏览器什么时候丢掉这张票，那个数决定 Redis 什么时候丢掉会话本身。
 //
 // 每条能建立会话的路径都调它，一个都不许自己抄一份：GitHub 回调与通行密钥登录
 // 各写一遍的代价是「同一个账号的两次登录发出的票不一样」——少一个 HttpOnly 就是
@@ -21,9 +19,9 @@ const cookieMaxAge = 14 * 24 * 3600
 // 东西报错，只会在某一条路径上安静地弱下去。
 //
 // insecure 只在开发态为真（本地 HTTP 调试），它取反就是 Secure。
-func SetCookie(c *gin.Context, name, value string, insecure bool) {
+func SetCookie(c *gin.Context, name, value string, lifetime time.Duration, insecure bool) {
 	c.SetSameSite(http.SameSiteLaxMode)
-	c.SetCookie(name, value, cookieMaxAge, "/", "", !insecure, true)
+	c.SetCookie(name, value, int(lifetime/time.Second), "/", "", !insecure, true)
 }
 
 // ClearCookie 让会话 cookie 当场过期。

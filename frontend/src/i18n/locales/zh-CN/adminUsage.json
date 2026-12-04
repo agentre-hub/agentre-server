@@ -13,6 +13,8 @@
     "account": "账号",
     "sync": "同步数据",
     "saved": "保存的对话",
+    "savedCount_one": "{{value}} 条",
+    "savedCount_other": "{{value}} 条",
     "total": "合计"
   },
   "empty": {

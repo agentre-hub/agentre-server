@@ -16,6 +16,7 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/portforward_link_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/redirectpath"
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/pkg/session"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/portforward_svc"
@@ -282,8 +283,9 @@ func (h *Host) callback(c *gin.Context, prefix string) {
 		return
 	}
 	// host-only（不带 Domain）、Path=/、HttpOnly、SameSite=Lax；https 下再加 Secure
-	// 与 __Host- 前缀——与控制台会话 cookie 同一个写法（session.SetCookie）。
-	session.SetCookie(c, h.forwardCookieName(), token, h.cfg.InsecureCookies)
+	// 与 __Host- 前缀——与控制台会话 cookie 同一个写法（session.SetCookie）。寿命与
+	// Redeem 刚写下的转发票一样，取网页登录有效期。
+	session.SetCookie(c, h.forwardCookieName(), token, runtimesettings.Current().SessionTTL, h.cfg.InsecureCookies)
 	redirect(c, redirectpath.Local(c.Query("return")))
 }
 

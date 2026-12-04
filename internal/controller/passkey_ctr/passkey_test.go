@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cago-frame/cago/database/redis"
 	"github.com/cago-frame/cago/pkg/i18n"
@@ -478,6 +479,32 @@ func TestFinishLogin_SessionCookieCarriesTheSameAttributesAsGithubLogin(t *testi
 	assert.True(t, ck.HttpOnly, "会话票必须 HttpOnly——否则一条 XSS 就能读走它")
 	assert.True(t, ck.Secure, "insecure_cookies 未开启时必须 Secure")
 	assert.Equal(t, http.SameSiteLaxMode, ck.SameSite)
+}
+
+// 会话 cookie 的寿命跟着签发那一刻的「网页登录有效期」（规格 2026-12-03「设置」）：
+// 固定 14 天的 cookie 会让设成 30 天的有效期在第 14 天被浏览器自己掐断。
+func TestFinishLogin_SessionCookieLivesAsLongAsTheSessionLifetimeSetting(t *testing.T) {
+	stub := newStubPasskeySvc()
+	stub.loginUserID = 90
+	server := newServer(t, stub, generousLimits())
+	v := runtimesettings.Current()
+	v.SessionTTL = 30 * 24 * time.Hour
+	runtimesettings.Set(v)
+
+	resp := do(t, server, request{
+		method: http.MethodPost, path: "/v1/passkeys/login/finish",
+		body: `{"credential":{"id":"abc","type":"public-key"}}`,
+	})
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	var ck *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == testCookieName {
+			ck = c
+		}
+	}
+	require.NotNil(t, ck, "登录成功必须下发会话 cookie")
+	assert.Equal(t, 30*24*3600, ck.MaxAge)
 }
 
 // 登录失败时 service 给的那个码原样出去，也绝不下发 cookie：前端要靠码分辨

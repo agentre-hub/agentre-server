@@ -368,9 +368,9 @@ func TestCreate_GivenANewSessionTTL_ThenTheNewSessionUsesIt(t *testing.T) {
 	assert.Equal(t, 2*time.Hour, mini.TTL("session:"+sid))
 }
 
-// 改设置不回写已经存在的会话：签发时写进 Redis 的 TTL 不会因为一次 Set 而变。会话是
-// 滑动 TTL，所以它要到下一次被用到（Get 重新签发到期时刻）才改按新值计。
-func TestGet_GivenTheTTLChangedAfterCreate_ThenTheSessionKeepsItsExpiryUntilItIsUsed(t *testing.T) {
+// 规格 2026-12-03「设置」：有效期类改动只影响之后新签发的凭据，已签发的按签发时的
+// 有效期到期。一次登录是在登录那一刻签发的；之后的滑动不是新签发，仍按它自己的有效期滑。
+func TestGet_GivenTheTTLChangedAfterCreate_ThenTheSessionKeepsItsIssuedLifetime(t *testing.T) {
 	mini := testutils.Redis(t)
 	ctx := context.Background()
 	setSessionTTLSetting(t, time.Hour)
@@ -384,7 +384,31 @@ func TestGet_GivenTheTTLChangedAfterCreate_ThenTheSessionKeepsItsExpiryUntilItIs
 
 	_, err = store.Get(ctx, sid)
 	assert.NoError(t, err)
-	assert.Equal(t, 12*time.Hour, mini.TTL("session:"+sid), "滑动时按当时生效的值重新签发")
+	assert.Equal(t, time.Hour, mini.TTL("session:"+sid), "滑动仍按签发时的有效期，不改按新值")
+}
+
+// 账号的归集集合收录着有效期不同的会话（改设置前后各签发了一条）时，集合的到期时刻
+// 不能被那条短的拉近：否则长的那条还活着就从清单与「登出其它全部」里消失。
+func TestCreate_GivenAShorterLifetimeLater_ThenTheIndexStillCoversTheLongerSession(t *testing.T) {
+	mini := testutils.Redis(t)
+	ctx := context.Background()
+	const uid = 4105
+	setSessionTTLSetting(t, 12*time.Hour)
+	store := New(redis.Default())
+	long, _, err := store.Create(ctx, uid, Client{})
+	assert.NoError(t, err)
+
+	setSessionTTLSetting(t, time.Hour)
+	_, _, err = store.Create(ctx, uid, Client{})
+	assert.NoError(t, err)
+	assert.Equal(t, 12*time.Hour, mini.TTL(userSessionsKey(uid)), "集合要活得和最长的那条会话一样久")
+
+	mini.FastForward(2 * time.Hour)
+	list, err := store.ListByUser(ctx, uid)
+	assert.NoError(t, err)
+	if assert.Len(t, list, 1, "短的那条过期了，长的那条还在清单上") {
+		assert.Equal(t, long, list[0].SID)
+	}
 }
 
 // FindByHandle 是后台「结束这一条网页登录」的找回路径：按账号名下的句柄找回那一条

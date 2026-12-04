@@ -56,12 +56,14 @@ const TOP = [
   {
     account: { id: 7, name: "Farah Haddad", email: "farah@example.org" },
     sync_bytes: 2.2 * GB,
+    saved_sessions: 1240,
     saved_session_bytes: 794 * MB,
     total_bytes: 2.2 * GB + 794 * MB,
   },
   {
     account: { id: 3, name: "Jamie Rivera", email: "jamie@example.org" },
     sync_bytes: 1020 * MB,
+    saved_sessions: 1,
     saved_session_bytes: 354 * MB,
     total_bytes: 1374 * MB,
   },
@@ -191,6 +193,8 @@ describe("admin usage", () => {
     const farah = rows[0];
     expect(within(farah).getByText("2.2 GB")).toBeTruthy();
     expect(within(farah).getByText("794 MB")).toBeTruthy();
+    // 保存的对话是条数与大小（规格「用量」），每行也带条数。
+    expect(within(farah).getByText("1,240 conversations")).toBeTruthy();
     expect(within(farah).getByText("3.0 GB")).toBeTruthy();
     expect(
       within(farah)
@@ -201,6 +205,7 @@ describe("admin usage", () => {
     const jamie = rows[1];
     expect(within(jamie).getByText("1020 MB")).toBeTruthy();
     expect(within(jamie).getByText("354 MB")).toBeTruthy();
+    expect(within(jamie).getByText("1 conversation")).toBeTruthy();
     expect(within(jamie).getByText("1.3 GB")).toBeTruthy();
     expect(
       within(jamie)
@@ -253,6 +258,7 @@ describe("admin usage", () => {
     expect(screen.queryByTestId("usage-top-table")).toBeNull();
     const row = within(list).getByTestId("usage-mobile-row-7");
     expect(within(row).getByText("3.0 GB")).toBeTruthy();
+    expect(within(row).getByText("1,240 conversations")).toBeTruthy();
     expect(
       within(row)
         .getByRole("link", { name: /Farah Haddad/ })

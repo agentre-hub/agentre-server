@@ -226,6 +226,15 @@ export function retryMe(): void {
 }
 
 /**
+ * 身份在服务端变了（撤掉了自己的管理员）：立即再核对一次，结果照常替换当前身份，
+ * 不等下次打开页面（规格 2026-12-03「管理员与入口」：非管理员看不到「管理后台」）。
+ */
+export function refreshMe(): void {
+  if (!started || signingOut || state.status === "signedOut") return;
+  check(round);
+}
+
+/**
  * 回到刚打开标签页的样子：丢掉内存里的身份、停掉重试与监听，下一个使用者重新走
  * 「读本地 → 核对」。不碰本地存储。与 `invalidateRosters(null)` 同一用途：
  * src/test/setup.ts 每条用例前调用一次。

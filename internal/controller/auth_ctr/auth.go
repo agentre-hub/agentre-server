@@ -101,7 +101,7 @@ func (a *Auth) GithubCallback(c *gin.Context, req *api.GithubCallbackRequest) er
 		}
 		return i18n.NewInternalError(ctx, code.ServerError)
 	}
-	sid, _, err := auth_svc.Default().StartSession(ctx, u.ID, session.Client{
+	sid, sess, err := auth_svc.Default().StartSession(ctx, u.ID, session.Client{
 		// UA 与 IP 只有这一刻取得到，之后会话清单全靠它们让用户认出自己的浏览器。
 		UserAgent: c.Request.UserAgent(),
 		IP:        ginctx.ClientIP(c),
@@ -109,7 +109,7 @@ func (a *Auth) GithubCallback(c *gin.Context, req *api.GithubCallbackRequest) er
 	if err != nil {
 		return i18n.NewInternalError(ctx, code.ServerError)
 	}
-	session.SetCookie(c, auth_svc.Default().CookieName(), sid, a.insecureCookies)
+	session.SetCookie(c, auth_svc.Default().CookieName(), sid, sess.Lifetime(), a.insecureCookies)
 
 	c.Redirect(http.StatusFound, nextWithUserCode(payload.Next, payload.UserCode))
 	return nil

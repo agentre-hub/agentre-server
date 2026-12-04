@@ -36,10 +36,14 @@ func (u *usageSync) StorageBytesByAllUsers(context.Context) (map[int64]int64, er
 // usageSession 同理，补用量页的两个跨账号读取。
 type usageSession struct {
 	*mock_agent_session_repo.MockDurableFrameRepo
-	bytes    map[int64]int64
-	count    int64
-	bytesErr error
-	countErr error
+	bytes     map[int64]int64
+	count     int64
+	counts    map[int64]int64
+	bytesErr  error
+	countErr  error
+	countsErr error
+	// countsAsked 记下排行那几个账号的条数是按哪些账号问的。
+	countsAsked []int64
 }
 
 func (u *usageSession) SavedSessionBytesByAllUsers(context.Context) (map[int64]int64, error) {
@@ -48,6 +52,11 @@ func (u *usageSession) SavedSessionBytesByAllUsers(context.Context) (map[int64]i
 
 func (u *usageSession) SavedSessionCountAll(context.Context) (int64, error) {
 	return u.count, u.countErr
+}
+
+func (u *usageSession) SavedSessionCountsByUsers(_ context.Context, ids []int64) (map[int64]int64, error) {
+	u.countsAsked = append([]int64(nil), ids...)
+	return u.counts, u.countsErr
 }
 
 type usageFixture struct {
@@ -116,6 +125,7 @@ func TestUsage_CacheMissComputesAndStores(t *testing.T) {
 	f.syncs.bytes = map[int64]int64{7: 1000, 9: 2000}
 	f.sessions.bytes = map[int64]int64{7: 500, 9: 700}
 	f.sessions.count = 3
+	f.sessions.counts = map[int64]int64{7: 1, 9: 2}
 	f.users.EXPECT().FindIgnoreStatus(gomock.Any(), int64(9)).
 		Return(&user_entity.User{ID: 9, DisplayName: "Bob", Email: "bob@example.com"}, nil)
 	f.users.EXPECT().FindIgnoreStatus(gomock.Any(), int64(7)).
@@ -135,8 +145,11 @@ func TestUsage_CacheMissComputesAndStores(t *testing.T) {
 	require.Len(t, got.Top, 2)
 	assert.Equal(t, int64(9), got.Top[0].Account.ID, "按合计降序")
 	assert.Equal(t, int64(2700), got.Top[0].TotalBytes)
+	assert.Equal(t, int64(2), got.Top[0].SavedSessions, "保存的对话是条数与大小，排行每行也有条数")
 	assert.Equal(t, int64(7), got.Top[1].Account.ID)
 	assert.Equal(t, int64(1500), got.Top[1].TotalBytes)
+	assert.Equal(t, int64(1), got.Top[1].SavedSessions)
+	assert.ElementsMatch(t, []int64{9, 7}, f.sessions.countsAsked, "条数只按排行里的账号问")
 
 	stored, err := f.mini.Get(usageCacheKey)
 	require.NoError(t, err, "现算的结果必须写回缓存")
@@ -192,4 +205,18 @@ func TestUsage_TopIsTwentyAccountsByTotalDescending(t *testing.T) {
 		assert.Equal(t, wantID, item.Account.ID, "第 %d 名应是 id=%d", i+1, wantID)
 		assert.Equal(t, wantID*110, item.TotalBytes)
 	}
+}
+
+// Given 排行那几个账号的条数读不出来；Then 整次计算失败（不缓存一份缺列的结果）。
+func TestUsage_SavedCountsFailureFailsTheComputation(t *testing.T) {
+	f := newUsageFixture(t)
+	f.syncs.bytes = map[int64]int64{7: 1000}
+	f.sessions.bytes = map[int64]int64{7: 500}
+	f.sessions.countsErr = fmt.Errorf("库读不出来")
+	f.users.EXPECT().FindIgnoreStatus(gomock.Any(), int64(7)).
+		Return(&user_entity.User{ID: 7, DisplayName: "Ada", Email: "ada@example.com"}, nil)
+
+	_, err := f.svc.Usage(context.Background())
+	require.Error(t, err)
+	assert.False(t, f.mini.Exists(usageCacheKey), "失败的计算不写缓存")
 }

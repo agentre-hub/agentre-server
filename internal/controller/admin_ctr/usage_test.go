@@ -41,6 +41,7 @@ func TestUsage_RendersTotalsAndTop(t *testing.T) {
 		Top: []admin_svc.UsageAccount{{
 			Account:           admin_svc.UsageIdentity{ID: 9, Name: "Bob", Email: "bob@example.com"},
 			SyncBytes:         2000,
+			SavedSessions:     2,
 			SavedSessionBytes: 700,
 			TotalBytes:        2700,
 		}},
@@ -63,6 +64,7 @@ func TestUsage_RendersTotalsAndTop(t *testing.T) {
 					Email string `json:"email"`
 				} `json:"account"`
 				SyncBytes         int64 `json:"sync_bytes"`
+				SavedSessions     int64 `json:"saved_sessions"`
 				SavedSessionBytes int64 `json:"saved_session_bytes"`
 				TotalBytes        int64 `json:"total_bytes"`
 			} `json:"top"`
@@ -80,6 +82,7 @@ func TestUsage_RendersTotalsAndTop(t *testing.T) {
 	assert.Equal(t, "Bob", top.Account.Name)
 	assert.Equal(t, "bob@example.com", top.Account.Email)
 	assert.Equal(t, int64(2000), top.SyncBytes)
+	assert.Equal(t, int64(2), top.SavedSessions)
 	assert.Equal(t, int64(700), top.SavedSessionBytes)
 	assert.Equal(t, int64(2700), top.TotalBytes)
 }

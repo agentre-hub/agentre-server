@@ -72,7 +72,7 @@ func (p *Passkey) FinishLogin(c *gin.Context, req *api.FinishLoginRequest) (
 	if err != nil {
 		return nil, err
 	}
-	sid, _, err := auth_svc.Default().StartSession(ctx, userID, session.Client{
+	sid, sess, err := auth_svc.Default().StartSession(ctx, userID, session.Client{
 		// 与 GitHub 回调记同样的两样东西：UA 与 IP 只有这一刻取得到，之后
 		// /account 的会话清单全靠它们让用户认出自己的浏览器。
 		UserAgent: c.Request.UserAgent(),
@@ -81,7 +81,7 @@ func (p *Passkey) FinishLogin(c *gin.Context, req *api.FinishLoginRequest) (
 	if err != nil {
 		return nil, i18n.NewInternalError(ctx, code.ServerError)
 	}
-	session.SetCookie(c, auth_svc.Default().CookieName(), sid, p.insecureCookies)
+	session.SetCookie(c, auth_svc.Default().CookieName(), sid, sess.Lifetime(), p.insecureCookies)
 	return &api.FinishLoginResponse{}, nil
 }
 

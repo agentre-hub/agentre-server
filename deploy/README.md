@@ -30,6 +30,8 @@ curl http://localhost:8443/v1/healthz
 
 GitHub OAuth 回调地址：`<SERVER_PUBLIC_URL>/v1/auth/oauth/github/callback`。
 
+**部署完立即自己登录一次。** 第一个建成的账号自动成为管理员（之后由管理员在后台授予别人）；公网部署时谁先登录谁就是管理员。管理员在控制台左下角的用户菜单里进入「管理后台」。
+
 ## 单容器
 
 已有数据库和 Redis 时可直接运行（数据库需预先创建，服务会执行迁移）：

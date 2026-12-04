@@ -27,6 +27,7 @@ import AdminShell from "./AdminShell";
 interface UsageTopItem {
   account: { id: number; name: string; email: string };
   sync_bytes: number;
+  saved_sessions: number;
   saved_session_bytes: number;
   total_bytes: number;
 }
@@ -115,6 +116,13 @@ export default function Usage() {
   const top = data?.top ?? [];
   const max = top[0]?.total_bytes ?? 0;
 
+  /** 一行「保存的对话」的条数（规格「用量」：保存的对话是条数与大小）。 */
+  const savedCount = (item: UsageTopItem) =>
+    t("adminUsage.top.savedCount", {
+      count: item.saved_sessions,
+      value: new Intl.NumberFormat(i18n.language).format(item.saved_sessions),
+    });
+
   function renderTiles(usage: UsageResponse) {
     const sync = splitBytes(usage.sync_bytes);
     const saved = splitBytes(usage.saved_session_bytes);
@@ -186,6 +194,9 @@ export default function Usage() {
               </TableCell>
               <TableCell className={cn(TD, "text-right tabular-nums")}>
                 {formatBytes(item.saved_session_bytes)}
+                <span className="ml-1.5 text-2xs text-muted-foreground">
+                  {savedCount(item)}
+                </span>
               </TableCell>
               <TableCell className={TD}>
                 <span className="flex items-center justify-end gap-3">
@@ -237,7 +248,8 @@ export default function Usage() {
                 {t("adminUsage.top.saved")}{" "}
                 <span className="tabular-nums text-foreground">
                   {formatBytes(item.saved_session_bytes)}
-                </span>
+                </span>{" "}
+                <span className="tabular-nums">{savedCount(item)}</span>
               </span>
             </div>
           </li>

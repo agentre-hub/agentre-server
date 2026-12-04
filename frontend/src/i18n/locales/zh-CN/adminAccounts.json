@@ -37,6 +37,8 @@
     "signOutOthers": "退出其它登录",
     "reasonSelf": "不能对自己操作",
     "reasonAdmin": "先取消管理员",
+    "reasonBanned": "先解封",
+    "reasonSignedOutByBan": "封禁时已全部退出",
     "banned": "已封禁 {{name}}",
     "unbanned": "已解封 {{name}}",
     "signedOut": "已结束 {{count}} 个网页登录",

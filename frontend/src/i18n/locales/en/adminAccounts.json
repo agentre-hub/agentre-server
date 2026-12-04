@@ -37,6 +37,8 @@
     "signOutOthers": "Sign out other sessions",
     "reasonSelf": "Not on your own account",
     "reasonAdmin": "Remove admin first",
+    "reasonBanned": "Unban first",
+    "reasonSignedOutByBan": "Already signed out by the ban",
     "banned": "Banned {{name}}",
     "unbanned": "Unbanned {{name}}",
     "signedOut": "Ended {{count}} web sessions",

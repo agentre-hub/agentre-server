@@ -114,3 +114,43 @@ func TestSavedSessionCountAll_QueryError(t *testing.T) {
 	assert.Zero(t, got)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
+
+// 「占用最多的账号」每一行的保存的对话条数（规格 2026-12-03「用量」：保存的对话是
+// 条数与大小）：只数排行里那几个账号的保存名单，按账号分组。
+const savedCountsByUsersSQL = "SELECT user_id, COUNT(*) AS n FROM agent_session_saves " +
+	"WHERE user_id IN (?,?) GROUP BY user_id"
+
+func TestSavedSessionCountsByUsers_CountsEachAccountsSavedNames(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+
+	mock.ExpectQuery(regexp.QuoteMeta(savedCountsByUsersSQL)).
+		WithArgs(int64(7), int64(9)).
+		WillReturnRows(sqlmock.NewRows([]string{"user_id", "n"}).
+			AddRow(int64(7), int64(3)).
+			AddRow(int64(9), int64(12)))
+
+	got, err := usageRepo().SavedSessionCountsByUsers(ctx, []int64{7, 9})
+	require.NoError(t, err)
+	assert.Equal(t, map[int64]int64{7: 3, 9: 12}, got)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestSavedSessionCountsByUsers_GivenNoAccounts_ThenNoQuery(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+
+	got, err := usageRepo().SavedSessionCountsByUsers(ctx, nil)
+	require.NoError(t, err)
+	assert.Empty(t, got)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestSavedSessionCountsByUsers_QueryError(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+	broken := errors.New("库读不出来")
+	mock.ExpectQuery(regexp.QuoteMeta(savedCountsByUsersSQL)).WillReturnError(broken)
+
+	got, err := usageRepo().SavedSessionCountsByUsers(ctx, []int64{7, 9})
+	assert.ErrorIs(t, err, broken)
+	assert.Nil(t, got)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}

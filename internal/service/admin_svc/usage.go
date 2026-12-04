@@ -37,11 +37,12 @@ type UsageIdentity struct {
 	Email string
 }
 
-// UsageAccount 是排行的一行：账号与它占用的两类字节。数字口径与账号清单相同
-// （同步数据 = 对象载荷 + 头像正文；保存的对话 = 已保存名单里的帧载荷）。
+// UsageAccount 是排行的一行：账号、它占用的两类字节与保存的对话条数。数字口径与账号
+// 清单相同（同步数据 = 对象载荷 + 头像正文；保存的对话 = 已保存名单里的帧载荷）。
 type UsageAccount struct {
 	Account           UsageIdentity
 	SyncBytes         int64
+	SavedSessions     int64
 	SavedSessionBytes int64
 	TotalBytes        int64
 }
@@ -138,6 +139,18 @@ func computeUsage(ctx context.Context) (UsageView, error) {
 	top, err := topUsageAccounts(ctx, syncBytes, savedBytes)
 	if err != nil {
 		return UsageView{}, err
+	}
+	// 保存的对话是「条数与大小」（规格「用量」）：条数只按排行里这至多 20 个账号问。
+	ids := make([]int64, len(top))
+	for i, item := range top {
+		ids[i] = item.Account.ID
+	}
+	counts, err := usageRepo.SavedSessionCountsByUsers(ctx, ids)
+	if err != nil {
+		return UsageView{}, err
+	}
+	for i := range top {
+		top[i].SavedSessions = counts[top[i].Account.ID]
 	}
 	view.Top = top
 	return view, nil

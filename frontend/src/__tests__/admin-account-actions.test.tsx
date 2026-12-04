@@ -298,6 +298,19 @@ describe("admin account actions", () => {
     expect(toastSuccess).toHaveBeenCalledWith("Banned Bob Stone");
   });
 
+  // 规格「账号」：不能做的操作显示为禁用并就地写原因。封禁已经结束了它的全部登录。
+  it("Given a banned account, Then sign-out is disabled with the reason that the ban already did it", async () => {
+    await openAccount(profile({ status: "banned" }));
+
+    const signOut = within(actionBar()).getByRole("button", {
+      name: "Sign out everywhere",
+    });
+    expect((signOut as HTMLButtonElement).disabled).toBe(true);
+    expect(
+      within(actionBar()).getByText("Already signed out by the ban"),
+    ).toBeTruthy();
+  });
+
   it("Given a banned account, When unban is confirmed, Then it is posted and the account refreshes to active", async () => {
     await openAccount(profile({ status: "banned" }));
     reply = () => {
