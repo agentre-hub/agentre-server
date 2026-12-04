@@ -104,7 +104,6 @@ func TestStats_CountsAccountsDevicesForwardsAndBanned(t *testing.T) {
 			gotSince = sinceMs
 			return user_repo.AdminUserCounts{Total: 120, New7d: 9, Banned: 4}, nil
 		})
-	after := time.Now().Add(-7 * 24 * time.Hour).UnixMilli()
 	r.devices.EXPECT().MachineFingerprints(gomock.Any()).Return(map[int64][]string{
 		7: {"fp-a", "fp-b"},
 		9: {"fp-c"},
@@ -113,6 +112,7 @@ func TestStats_CountsAccountsDevicesForwardsAndBanned(t *testing.T) {
 
 	got, err := Admin().Stats(context.Background())
 	require.NoError(t, err)
+	after := time.Now().Add(-7 * 24 * time.Hour).UnixMilli()
 	assert.Equal(t, OverviewStats{
 		Accounts: AccountCounts{Total: 120, New7d: 9},
 		Devices:  DeviceCounts{Online: 2, Total: 3},
