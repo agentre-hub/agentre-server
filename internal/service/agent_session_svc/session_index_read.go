@@ -23,6 +23,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 )
@@ -145,7 +146,7 @@ func parseIndexCursor(raw string) (agent_session_repo.SummaryCursor, error) {
 	if err != nil {
 		return agent_session_repo.SummaryCursor{}, fmt.Errorf("session index: malformed cursor %q: %w", raw, err)
 	}
-	// 非空游标一定来自一条真实行：旧数据允许最后活动时间为 0，但主键必须为正，
+	// 非空游标一定来自一条真实行：最后活动时间可以是 0（还没有消息的对话），但主键必须为正，
 	// 时间也不可能为负。接受 0.0 会把“坏游标”静默解释成第一页起点。
 	if u < 0 || i <= 0 {
 		return agent_session_repo.SummaryCursor{}, fmt.Errorf("session index: malformed cursor %q", raw)
@@ -436,6 +437,9 @@ func (s *sessionReadSvc) SessionIndex(ctx context.Context, in SessionIndexQuery)
 		if err != nil {
 			return SessionIndexPage{}, err
 		}
+		if err := s.markRemovedDevices(ctx, in.UserID, items); err != nil {
+			return SessionIndexPage{}, err
+		}
 		return SessionIndexPage{Items: items, Total: int64(len(items))}, nil
 	}
 
@@ -681,6 +685,36 @@ func (s *sessionReadSvc) viewsOf(
 		out = append(out, view)
 	}
 	return out, nil
+}
+
+// markRemovedDevices 只服务按 conversation_id 精确查那一行：承载它的设备若已不在账号的
+// 在用名单里，就带上它最后的称呼。列表、组骨架与角标不调用这里——那几处每次都问一遍
+// 设备，换来的只是一个没人看的格子。
+//
+// 找不到设备行、以及设备行已撤销，都算移除：与桌面端同一条判据。读失败照原样往上抛，
+// 不能让一次失败的读看起来像「已移除」或「没移除」。
+func (s *sessionReadSvc) markRemovedDevices(
+	ctx context.Context, userID int64, items []SavedSessionSummaryView,
+) error {
+	for i := range items {
+		fingerprint := items[i].MachineFingerprint
+		if fingerprint == "" {
+			continue
+		}
+		d, err := device_repo.Device().FindByFingerprint(ctx, userID, fingerprint)
+		if err != nil {
+			return err
+		}
+		if d.IsActive() {
+			continue
+		}
+		name := ""
+		if d != nil {
+			name = d.StoredName()
+		}
+		items[i].RemovedDevice = &SavedSessionRemovedDeviceView{Name: name}
+	}
+	return nil
 }
 
 // AttentionCounts 把两档的判据原样交给仓储去数。

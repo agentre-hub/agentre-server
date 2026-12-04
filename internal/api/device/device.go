@@ -176,7 +176,7 @@ type ListDevicesResponse struct {
 // RenameDeviceRequest 给一台设备设/改/清账号级备注名。
 //
 // 走 PATCH /v1/devices/:id 而不是 POST /v1/devices/:id/rename：本仓既有的「改一个已有
-// 资源的一个字段」都是这个形状（engine 的 providers/:provider_key、backends/:sync_id）。
+// 资源的一个字段」都是这个形状（engine 的 providers/:provider_key、profiles/:sync_id）。
 //
 // DisplayName 上**不挂** binding max：长度判定在实体层（device_entity.NormalizeDisplayName），
 // 判的是修剪之后的长度。挂在这里会让「恰好到上限 + 首尾各一个空格」被拒，而它修剪之后

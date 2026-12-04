@@ -78,8 +78,8 @@ func BroadcastBestEffort(ctx context.Context, accountID, version int64) {
 }
 
 // BroadcastSignalBestEffort 是**不带版本号**的那一类信号的入口（镜像会话变更、设备
-// 上下线）。这些变更不在 `sync_objects` 的版本序列上，没有版本号可带，也不需要：
-// 帧上的种类就是全部信息，收到的一端照常自己去拉。
+// 清单变化：上线、配对或移除）。这些变更不在 `sync_objects` 的版本序列上，没有版本号
+// 可带，也不需要：帧上的种类就是全部信息，收到的一端照常自己去拉。
 //
 // 不复用 BroadcastBestEffort：那一条会把 version<=0 直接丢掉，而且发出去的是
 // `sync_version`——桌面端收到会白跑一次同步对象的 Pull。
@@ -88,6 +88,28 @@ func BroadcastSignalBestEffort(ctx context.Context, accountID int64, frameType s
 		return
 	}
 	broadcastBestEffort(ctx, accountID, Frame{Type: frameType})
+}
+
+// RevokeLeasesBestEffort 通知 agentred 立即丢弃缓存的供应商租约。devices 是设备指纹，
+// 空 = 账号下每一台；providerKeys 空 = 那几台设备的全部租约。两个都空是一个合法作用域
+// （账号下全部租约），照样发。
+//
+// 调用方在**写入提交之后**调它：提交之前发出去，agentred 立刻重新申请时拿到的还是旧值。
+// 失败只记录（同 BroadcastBestEffort）：租约本身 30 分钟到期，续租时 server 重新判条件。
+func RevokeLeasesBestEffort(ctx context.Context, accountID int64, devices, providerKeys []string) {
+	broadcastBestEffort(ctx, accountID, Frame{
+		Type: FrameTypeLeaseRevoked, Devices: normalizeScope(devices), ProviderKeys: normalizeScope(providerKeys),
+	})
+}
+
+// RecheckConnectionsBestEffort 叫每个副本立即复查这个账号已经建好的连接
+// （FrameTypeConnectionRecheck）。
+//
+// 调用方在**撤销生效之后**调它（封禁：状态提交、闸门缓存清掉之后）：各副本收到就去问
+// 判据，先发出去的话问到的还是撤销之前的结论。失败只记录：心跳复查照样会在一个心跳内
+// 断开那些连接，这一路只是让它立即发生。
+func RecheckConnectionsBestEffort(ctx context.Context, accountID int64) {
+	broadcastBestEffort(ctx, accountID, Frame{Type: FrameTypeConnectionRecheck})
 }
 
 // broadcastBestEffort 落实两类信号共同的那一条规矩：**广播失败只记录、不回滚**
@@ -200,7 +222,8 @@ const signalBoxSlots = 8
 //
 // 合并只在**同种**之间发生，且取版本较大者而不是「后来的覆盖先来的」——Pub/Sub
 // 不保证顺序，取最大值才不会把游标往回带。跨种类不合并：种类之间彼此无关，而
-// 版本号在别的种类上没有意义，拿它去比等于随机丢一条。
+// 版本号在别的种类上没有意义，拿它去比等于随机丢一条。吊销租约那一种不比版本，
+// 取作用域的并集（Frame.merge）。
 //
 // offer 全程持锁地「把没读走的全取出来、按种类归并、再塞回去」。那些发送一定不会
 // 阻塞：取出来的最多 signalBoxSlots 条，加上新来的这一条最多也只是把某一格填满
@@ -224,8 +247,8 @@ func (b *signalBox) offer(frame Frame) {
 		return
 	}
 	held := b.drainLocked()
-	if pending, ok := held[frame.Type]; ok && pending.Version > frame.Version {
-		frame = pending
+	if pending, ok := held[frame.Type]; ok {
+		frame = pending.merge(frame)
 	}
 	held[frame.Type] = frame
 	for _, f := range held {
@@ -245,9 +268,10 @@ func (b *signalBox) drainLocked() map[string]Frame {
 	for {
 		select {
 		case f := <-b.out:
-			if pending, ok := held[f.Type]; !ok || f.Version > pending.Version {
-				held[f.Type] = f
+			if pending, ok := held[f.Type]; ok {
+				f = pending.merge(f)
 			}
+			held[f.Type] = f
 		default:
 			return held
 		}

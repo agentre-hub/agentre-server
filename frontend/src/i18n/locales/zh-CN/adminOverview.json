@@ -1,0 +1,49 @@
+{
+  "title": "概览",
+  "outdated": "旧版本",
+  "loadFailed": {
+    "stats": "无法加载概览统计",
+    "versions": "无法加载客户端版本",
+    "service": "无法加载服务状态",
+    "recent": "无法加载最近的管理操作"
+  },
+  "tiles": {
+    "accounts": "账号",
+    "accountsSub": "7 天新增 {{count}}",
+    "devices": "在线设备",
+    "forwards": "端口转发",
+    "banned": "已封禁"
+  },
+  "versions": {
+    "title": "客户端版本",
+    "latest": "最新 {{version}}",
+    "devices": "{{count}} 台",
+    "noDevices": "没有设备"
+  },
+  "service": {
+    "title": "服务",
+    "server": "服务端版本",
+    "latest": "最新发布",
+    "notChecked": "未检查",
+    "publicUrl": "公开地址",
+    "database": "数据库",
+    "redis": "Redis",
+    "ok": "正常",
+    "down": "连不上",
+    "keyEncryption": "加密密钥",
+    "configured": "已配置",
+    "notConfigured": "未配置",
+    "keySourceConfig": "来自部署配置",
+    "keySourceFile": "自动生成的密钥文件",
+    "keyBackup": "与数据库分开备份",
+    "copyPath": "复制路径",
+    "pathCopied": "已复制路径",
+    "oldKeys": "旧密钥",
+    "oldKeysValue": "{{count}} 把，可以移除",
+    "github": "GitHub 登录"
+  },
+  "recent": {
+    "title": "最近的管理操作",
+    "viewAll": "查看全部"
+  }
+}

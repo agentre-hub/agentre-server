@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -40,7 +41,11 @@ type fixture struct {
 func setup(t *testing.T) *fixture {
 	t.Helper()
 	ctrl := gomock.NewController(t)
-	ctx, _, dbMock := testutils.Database(t)
+	ctx, gormDB, dbMock := testutils.Database(t)
+	// 连接池自带一个后台 goroutine，不关的话 synctest 的 bubble 结束不了。
+	sqlDB, err := gormDB.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
 	f := &fixture{
 		ctx:      ctx,
 		settings: mock_user_repo.NewMockSettingsRepo(ctrl),
@@ -58,6 +63,9 @@ func setup(t *testing.T) *fixture {
 
 // day 交出「今天往前第 n 天」的日界，按服务端时区 —— 与服务算 today 的那一条同源。
 // 测试不能钉死一个字面日期：窗口是相对今天算的，写死的日期明天就落到窗口外面去了。
+//
+// 服务自己也读一次时钟：拿这里的日期与服务算出的「今天」比的用例要整条放进
+// synctest，时钟停住，两次读取之间才不会恰好跨过午夜。
 func day(n int) string {
 	_, loc := activitystats.ServerZone()
 	return time.Now().In(loc).AddDate(0, 0, -n).Format("2006-01-02")
@@ -92,24 +100,26 @@ func TestOverview_UnknownRangeIsAnError(t *testing.T) {
 // 关掉统计之后，仍然看见由上报数据画出来的图。这里没给 daily 写任何 EXPECT，
 // 任何一次调用都会当场红。
 func TestOverview_DisabledFallsBackToSavedSessionsWithoutTouchingRollups(t *testing.T) {
-	f := setup(t)
-	f.settings.EXPECT().Get(gomock.Any(), testUserID).
-		Return(user_entity.Settings{UserID: testUserID}, nil)
-	f.summary.EXPECT().ListSummaryStats(gomock.Any(), testUserID).Return(
-		[]agent_session_repo.SummaryStatsRow{
-			{LastMessageAt: atDay(0), AgentSyncID: "a1", BackendType: "claudecode"},
-			{LastMessageAt: atDay(1), AgentSyncID: "a1", BackendType: "claudecode"},
-		}, nil)
+	synctest.Test(t, func(t *testing.T) {
+		f := setup(t)
+		f.settings.EXPECT().Get(gomock.Any(), testUserID).
+			Return(user_entity.Settings{UserID: testUserID}, nil)
+		f.summary.EXPECT().ListSummaryStats(gomock.Any(), testUserID).Return(
+			[]agent_session_repo.SummaryStatsRow{
+				{LastMessageAt: atDay(0), AgentSyncID: "a1", BackendType: "claudecode"},
+				{LastMessageAt: atDay(1), AgentSyncID: "a1", BackendType: "claudecode"},
+			}, nil)
 
-	view, err := Activity().Overview(f.ctx, testUserID, "30d")
+		view, err := Activity().Overview(f.ctx, testUserID, "30d")
 
-	require.NoError(t, err)
-	assert.Equal(t, ScopeSaved, view.Scope)
-	assert.False(t, view.ActivityStatsEnabled)
-	assert.Equal(t, int64(2), view.Summary.Conversations)
-	assert.Equal(t, int64(2), view.Summary.ConversationsTotal)
-	assert.Equal(t, 2, view.Summary.ActiveDays)
-	assert.Equal(t, 2, view.Summary.StreakDays)
+		require.NoError(t, err)
+		assert.Equal(t, ScopeSaved, view.Scope)
+		assert.False(t, view.ActivityStatsEnabled)
+		assert.Equal(t, int64(2), view.Summary.Conversations)
+		assert.Equal(t, int64(2), view.Summary.ConversationsTotal)
+		assert.Equal(t, 2, view.Summary.ActiveDays)
+		assert.Equal(t, 2, view.Summary.StreakDays)
+	})
 }
 
 // TestOverview_SavedPathIgnoresSessionsThatNeverReportedATurn 覆盖 LastMessageAt == 0。
@@ -211,99 +221,103 @@ func sumProjects(items []ProjectCount) int64 {
 //     出现在热力图上，又必须不计进「18 / 30 天」那个活跃天数。
 //  2. 连续天数看的是**全部历史**而不是窗口，所以按天那一份是不设界地读回来的。
 func TestOverview_EnabledReadsRollupsAndKeepsTheHeatmapAtAYear(t *testing.T) {
-	f := setup(t)
-	today := day(0)
-	from, to, _, err := activitystats.Window("30d", today)
-	require.NoError(t, err)
-	allQ := activity_repo.DailyQuery{UserID: testUserID}
-	winQ := activity_repo.DailyQuery{UserID: testUserID, FromDay: from, ToDay: to}
+	synctest.Test(t, func(t *testing.T) {
+		f := setup(t)
+		today := day(0)
+		from, to, _, err := activitystats.Window("30d", today)
+		require.NoError(t, err)
+		allQ := activity_repo.DailyQuery{UserID: testUserID}
+		winQ := activity_repo.DailyQuery{UserID: testUserID, FromDay: from, ToDay: to}
 
-	f.settings.EXPECT().Get(gomock.Any(), testUserID).
-		Return(user_entity.Settings{UserID: testUserID, ActivityStatsEnabled: true}, nil)
-	f.daily.EXPECT().SumTotal(gomock.Any(), winQ).Return(int64(143), nil)
-	f.daily.EXPECT().SumTotal(gomock.Any(), allQ).Return(int64(486), nil)
-	f.daily.EXPECT().SumByDims(gomock.Any(), allQ, activity_repo.DimDay).Return([]activity_repo.DimSum{
-		{Day: day(0), Total: 11},
-		{Day: day(1), Total: 5},
-		{Day: day(100), Total: 1},
-		{Day: day(400), Total: 7},
-	}, nil)
-	f.daily.EXPECT().SumByDims(gomock.Any(), winQ, activity_repo.DimAgent).
-		Return([]activity_repo.DimSum{{AgentSyncID: "a1", Total: 42}}, nil)
-	f.daily.EXPECT().SumByDims(gomock.Any(), winQ, activity_repo.DimBackendType).
-		Return([]activity_repo.DimSum{{BackendType: "claudecode", Total: 90}}, nil)
-	f.daily.EXPECT().SumByDims(gomock.Any(), winQ, activity_repo.DimProvider, activity_repo.DimModel).
-		Return([]activity_repo.DimSum{
-			{ProviderKey: "anthropic", ModelKey: "claude-sonnet-5", Total: 60},
+		f.settings.EXPECT().Get(gomock.Any(), testUserID).
+			Return(user_entity.Settings{UserID: testUserID, ActivityStatsEnabled: true}, nil)
+		f.daily.EXPECT().SumTotal(gomock.Any(), winQ).Return(int64(143), nil)
+		f.daily.EXPECT().SumTotal(gomock.Any(), allQ).Return(int64(486), nil)
+		f.daily.EXPECT().SumByDims(gomock.Any(), allQ, activity_repo.DimDay).Return([]activity_repo.DimSum{
+			{Day: day(0), Total: 11},
+			{Day: day(1), Total: 5},
+			{Day: day(100), Total: 1},
+			{Day: day(400), Total: 7},
 		}, nil)
-	f.daily.EXPECT().SumByDims(gomock.Any(), winQ, activity_repo.DimProject).
-		Return([]activity_repo.DimSum{{ProjectSyncID: "p1", Total: 46}}, nil)
+		f.daily.EXPECT().SumByDims(gomock.Any(), winQ, activity_repo.DimAgent).
+			Return([]activity_repo.DimSum{{AgentSyncID: "a1", Total: 42}}, nil)
+		f.daily.EXPECT().SumByDims(gomock.Any(), winQ, activity_repo.DimBackendType).
+			Return([]activity_repo.DimSum{{BackendType: "claudecode", Total: 90}}, nil)
+		f.daily.EXPECT().SumByDims(gomock.Any(), winQ, activity_repo.DimProvider, activity_repo.DimModel).
+			Return([]activity_repo.DimSum{
+				{ProviderKey: "anthropic", ModelKey: "claude-sonnet-5", Total: 60},
+			}, nil)
+		f.daily.EXPECT().SumByDims(gomock.Any(), winQ, activity_repo.DimProject).
+			Return([]activity_repo.DimSum{{ProjectSyncID: "p1", Total: 46}}, nil)
 
-	view, err := Activity().Overview(f.ctx, testUserID, "30d")
+		view, err := Activity().Overview(f.ctx, testUserID, "30d")
 
-	require.NoError(t, err)
-	assert.Equal(t, ScopeFull, view.Scope)
-	assert.True(t, view.ActivityStatsEnabled)
-	zoneName, _ := activitystats.ServerZone()
-	assert.Equal(t, zoneName, view.TimeZone)
-	assert.NotEqual(t, "Local", view.TimeZone, "界面上要写出这个名字，写「Local」等于没写")
-	assert.Equal(t, int64(143), view.Summary.Conversations)
-	assert.Equal(t, int64(486), view.Summary.ConversationsTotal)
-	assert.Equal(t, 30, view.Summary.WindowDays)
-	assert.Equal(t, 2, view.Summary.ActiveDays, "d(100) 在一年里，但不在 30 天窗口里")
-	assert.Equal(t, 2, view.Summary.StreakDays)
-	assert.Equal(t, 2, view.Summary.LongestStreakDays)
+		require.NoError(t, err)
+		assert.Equal(t, ScopeFull, view.Scope)
+		assert.True(t, view.ActivityStatsEnabled)
+		zoneName, _ := activitystats.ServerZone()
+		assert.Equal(t, zoneName, view.TimeZone)
+		assert.NotEqual(t, "Local", view.TimeZone, "界面上要写出这个名字，写「Local」等于没写")
+		assert.Equal(t, int64(143), view.Summary.Conversations)
+		assert.Equal(t, int64(486), view.Summary.ConversationsTotal)
+		assert.Equal(t, 30, view.Summary.WindowDays)
+		assert.Equal(t, 2, view.Summary.ActiveDays, "d(100) 在一年里，但不在 30 天窗口里")
+		assert.Equal(t, 2, view.Summary.StreakDays)
+		assert.Equal(t, 2, view.Summary.LongestStreakDays)
 
-	yearFrom, yearTo := activitystats.YearWindow(today)
-	assert.Equal(t, yearFrom, view.Heatmap.From)
-	assert.Equal(t, yearTo, view.Heatmap.To)
-	assert.Equal(t, []DayCount{
-		{Day: day(100), Count: 1}, {Day: day(1), Count: 5}, {Day: day(0), Count: 11},
-	}, view.Heatmap.Days, "热力图按日期升序，且只有一年之内的那些天")
-	require.NotNil(t, view.Heatmap.BusiestDay)
-	assert.Equal(t, DayCount{Day: day(0), Count: 11}, *view.Heatmap.BusiestDay)
-	assert.InDelta(t, 5.7, view.Heatmap.AvgPerActiveDay, 0.001, "17 / 3 保留一位小数")
+		yearFrom, yearTo := activitystats.YearWindow(today)
+		assert.Equal(t, yearFrom, view.Heatmap.From)
+		assert.Equal(t, yearTo, view.Heatmap.To)
+		assert.Equal(t, []DayCount{
+			{Day: day(100), Count: 1}, {Day: day(1), Count: 5}, {Day: day(0), Count: 11},
+		}, view.Heatmap.Days, "热力图按日期升序，且只有一年之内的那些天")
+		require.NotNil(t, view.Heatmap.BusiestDay)
+		assert.Equal(t, DayCount{Day: day(0), Count: 11}, *view.Heatmap.BusiestDay)
+		assert.InDelta(t, 5.7, view.Heatmap.AvgPerActiveDay, 0.001, "17 / 3 保留一位小数")
 
-	assert.Equal(t, []AgentCount{{SyncID: "a1", Count: 42}}, view.Agents)
-	assert.Equal(t, []BackendCount{{BackendType: "claudecode", Count: 90}}, view.Backends)
-	assert.Equal(t, []ModelCount{
-		{ProviderKey: "anthropic", ModelKey: "claude-sonnet-5", Count: 60},
-	}, view.Models)
-	assert.Equal(t, []ProjectCount{{SyncID: "p1", Count: 46}}, view.Projects)
+		assert.Equal(t, []AgentCount{{SyncID: "a1", Count: 42}}, view.Agents)
+		assert.Equal(t, []BackendCount{{BackendType: "claudecode", Count: 90}}, view.Backends)
+		assert.Equal(t, []ModelCount{
+			{ProviderKey: "anthropic", ModelKey: "claude-sonnet-5", Count: 60},
+		}, view.Models)
+		assert.Equal(t, []ProjectCount{{SyncID: "p1", Count: 46}}, view.Projects)
+	})
 }
 
 // TestOverview_EnabledKeepsBlankDimensionsAsTheirOwnGroup 是空串成组在开关开着那条路
 // 上的同一条约束。两条路各自实现聚合，所以这条必须两边各钉一次。
 func TestOverview_EnabledKeepsBlankDimensionsAsTheirOwnGroup(t *testing.T) {
-	f := setup(t)
-	today := day(0)
-	from, to, _, err := activitystats.Window("7d", today)
-	require.NoError(t, err)
-	allQ := activity_repo.DailyQuery{UserID: testUserID}
-	winQ := activity_repo.DailyQuery{UserID: testUserID, FromDay: from, ToDay: to}
+	synctest.Test(t, func(t *testing.T) {
+		f := setup(t)
+		today := day(0)
+		from, to, _, err := activitystats.Window("7d", today)
+		require.NoError(t, err)
+		allQ := activity_repo.DailyQuery{UserID: testUserID}
+		winQ := activity_repo.DailyQuery{UserID: testUserID, FromDay: from, ToDay: to}
 
-	f.settings.EXPECT().Get(gomock.Any(), testUserID).
-		Return(user_entity.Settings{UserID: testUserID, ActivityStatsEnabled: true}, nil)
-	f.daily.EXPECT().SumTotal(gomock.Any(), winQ).Return(int64(3), nil)
-	f.daily.EXPECT().SumTotal(gomock.Any(), allQ).Return(int64(3), nil)
-	f.daily.EXPECT().SumByDims(gomock.Any(), allQ, activity_repo.DimDay).
-		Return([]activity_repo.DimSum{{Day: day(0), Total: 3}}, nil)
-	f.daily.EXPECT().SumByDims(gomock.Any(), winQ, activity_repo.DimAgent).
-		Return([]activity_repo.DimSum{{AgentSyncID: "", Total: 3}}, nil)
-	f.daily.EXPECT().SumByDims(gomock.Any(), winQ, activity_repo.DimBackendType).
-		Return([]activity_repo.DimSum{{BackendType: "", Total: 3}}, nil)
-	f.daily.EXPECT().SumByDims(gomock.Any(), winQ, activity_repo.DimProvider, activity_repo.DimModel).
-		Return([]activity_repo.DimSum{{ProviderKey: "", ModelKey: "", Total: 3}}, nil)
-	f.daily.EXPECT().SumByDims(gomock.Any(), winQ, activity_repo.DimProject).
-		Return([]activity_repo.DimSum{{ProjectSyncID: "", Total: 3}}, nil)
+		f.settings.EXPECT().Get(gomock.Any(), testUserID).
+			Return(user_entity.Settings{UserID: testUserID, ActivityStatsEnabled: true}, nil)
+		f.daily.EXPECT().SumTotal(gomock.Any(), winQ).Return(int64(3), nil)
+		f.daily.EXPECT().SumTotal(gomock.Any(), allQ).Return(int64(3), nil)
+		f.daily.EXPECT().SumByDims(gomock.Any(), allQ, activity_repo.DimDay).
+			Return([]activity_repo.DimSum{{Day: day(0), Total: 3}}, nil)
+		f.daily.EXPECT().SumByDims(gomock.Any(), winQ, activity_repo.DimAgent).
+			Return([]activity_repo.DimSum{{AgentSyncID: "", Total: 3}}, nil)
+		f.daily.EXPECT().SumByDims(gomock.Any(), winQ, activity_repo.DimBackendType).
+			Return([]activity_repo.DimSum{{BackendType: "", Total: 3}}, nil)
+		f.daily.EXPECT().SumByDims(gomock.Any(), winQ, activity_repo.DimProvider, activity_repo.DimModel).
+			Return([]activity_repo.DimSum{{ProviderKey: "", ModelKey: "", Total: 3}}, nil)
+		f.daily.EXPECT().SumByDims(gomock.Any(), winQ, activity_repo.DimProject).
+			Return([]activity_repo.DimSum{{ProjectSyncID: "", Total: 3}}, nil)
 
-	view, err := Activity().Overview(f.ctx, testUserID, "7d")
+		view, err := Activity().Overview(f.ctx, testUserID, "7d")
 
-	require.NoError(t, err)
-	assert.Equal(t, []AgentCount{{SyncID: "", Count: 3}}, view.Agents)
-	assert.Equal(t, []BackendCount{{BackendType: "", Count: 3}}, view.Backends)
-	assert.Equal(t, []ModelCount{{ProviderKey: "", ModelKey: "", Count: 3}}, view.Models)
-	assert.Equal(t, []ProjectCount{{SyncID: "", Count: 3}}, view.Projects)
+		require.NoError(t, err)
+		assert.Equal(t, []AgentCount{{SyncID: "", Count: 3}}, view.Agents)
+		assert.Equal(t, []BackendCount{{BackendType: "", Count: 3}}, view.Backends)
+		assert.Equal(t, []ModelCount{{ProviderKey: "", ModelKey: "", Count: 3}}, view.Models)
+		assert.Equal(t, []ProjectCount{{SyncID: "", Count: 3}}, view.Projects)
+	})
 }
 
 // TestOverview_DistributionsAreRankedDeterministically 覆盖次序。

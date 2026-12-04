@@ -16,6 +16,7 @@ import {
 import { toast, Toaster } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { agentRoster } from "@/lib/agents";
 import { api, ApiError, ApiTimeoutError, ApiUnavailableError } from "@/lib/api";
 import * as accountChannel from "@/lib/accountChannel";
 import i18n from "@/i18n";
@@ -37,14 +38,25 @@ const mockedApi = vi.mocked(api);
 const mockedStartChannel = vi.mocked(accountChannel.startAccountChannel);
 
 const chart: OrgChartResponse = {
-  departments: [{ sync_id: "dept-eng", name: "Engineering", sort_order: 0 }],
+  departments: [
+    {
+      sync_id: "dept-eng",
+      name: "Engineering",
+      sort_order: 0,
+      inherited_engine: { sync_id: "", name: "", runtime: "" },
+    },
+  ],
   agents: [
     {
       sync_id: "agent-alice",
       name: "Alice",
       department_sync_id: "dept-eng",
       sort_order: 0,
-      exec_targets: [],
+      engine: { exec_constraint: { mode: "any" } },
+      effective_engine: { sync_id: "", name: "", runtime: "" },
+      engine_source: "",
+      inherited_engine: { sync_id: "", name: "", runtime: "" },
+      engine_follows: true,
     },
   ],
 };
@@ -87,7 +99,6 @@ beforeEach(async () => {
   mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
     if (path === "/v1/workspace/org" && (!init || init.method === undefined))
       return chart;
-    if (path === "/v1/workspace/org/backends") return { backends: [] };
     if (init?.method === "POST") return { sync_id: "new-sync-id", version: 1 };
     throw new Error(`unexpected request: ${path}`);
   });
@@ -185,28 +196,11 @@ describe("组织面移动形态：详情列可滚、失败跟随当前屏、工�
     expect(screen.getByTestId("org-detail-col").className).toContain("min-h-0");
   });
 
-  it("执行目标区的 sr-only 播报不撑高文档：详情滚动容器是它的定位祖先", async () => {
-    // jsdom 量不了布局（滚到底继续滑文档会不会被推走），只能锚住成因：
-    // sr-only 播报是 position:absolute，没有定位祖先时会以初始包含块（html 根）
-    // 定位，把 static position 算到滚动内容深处，从而撑高 document。给详情
-    // 自己的滚动容器加 relative，播报的包含块就落回这个容器内部。
-    mockMobileViewport();
-    renderOrgAt("/org/agent/agent-alice");
-
-    await screen.findByTestId("org-detail-header");
-    const scroll = screen.getByTestId("org-detail-scroll");
-    expect(scroll.className).toContain("relative");
-
-    const announcer = screen.getByTestId("exec-target-announcer");
-    expect(scroll.contains(announcer)).toBe(true);
-  });
-
   it("删除失败：同索引页文案的提示出现在详情头下方且不重复；返回索引后只在索引底部出现一条", async () => {
     mockMobileViewport();
     mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
       if (path === "/v1/workspace/org" && (!init || init.method === undefined))
         return chart;
-      if (path === "/v1/workspace/org/backends") return { backends: [] };
       if (path === "/v1/workspace/org/agents/delete") {
         throw new Error("boom");
       }
@@ -338,68 +332,81 @@ describe("组织面移动形态：详情列可滚、失败跟随当前屏、工�
  */
 describe("组织面手机形态：索引两行、摘要、chips", () => {
   const richChart: OrgChartResponse = {
-    departments: [{ sync_id: "dept-eng", name: "Engineering", sort_order: 0 }],
+    departments: [
+      {
+        sync_id: "dept-eng",
+        name: "Engineering",
+        sort_order: 0,
+        inherited_engine: { sync_id: "", name: "", runtime: "" },
+      },
+    ],
     agents: [
       {
         sync_id: "agent-alice",
         name: "Alice",
         department_sync_id: "dept-eng",
         sort_order: 0,
-        exec_targets: [
-          {
-            sync_id: "t1",
-            rank: 1,
-            backend_sync_id: "b1",
-            backend_name: "Claude Code",
-            device_id: 7,
-            device_name: "mac-mini",
-            device_unspecified: false,
-            availability: "available",
-            current: true,
-          },
-        ],
+        engine: { exec_constraint: { mode: "any" } },
+        effective_engine: {
+          sync_id: "p-claude",
+          name: "Claude work",
+          runtime: "claudecode",
+        },
+        engine_source: "department",
+        inherited_engine: {
+          sync_id: "p-claude",
+          name: "Claude work",
+          runtime: "claudecode",
+        },
+        engine_follows: true,
       },
       {
         sync_id: "agent-bob",
         name: "Bob",
         department_sync_id: "dept-eng",
         sort_order: 1,
-        exec_targets: [
-          {
-            sync_id: "t2",
-            rank: 1,
-            backend_sync_id: "b2",
-            backend_name: "Codex",
-            device_id: 8,
-            device_name: "linux-box",
-            device_unspecified: false,
-            availability: "offline",
-            current: false,
-          },
-        ],
+        engine: { exec_constraint: { mode: "any" } },
+        engine_source: "",
+        inherited_engine: { sync_id: "", name: "", runtime: "" },
+        effective_engine: { sync_id: "", name: "", runtime: "" },
+        engine_follows: true,
       },
     ],
   };
 
   beforeEach(() => {
+    agentRoster.invalidate();
     mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
       if (path === "/v1/workspace/org" && (!init || init.method === undefined))
         return richChart;
-      if (path === "/v1/workspace/org/backends")
+      if (path === "/v1/engine/profiles")
         return {
-          backends: [
-            { sync_id: "b1", name: "Claude Code" },
-            { sync_id: "b2", name: "Codex" },
+          profiles: [
+            { sync_id: "p-claude", name: "Claude work", type: "claudecode" },
+            { sync_id: "p-codex", name: "Codex work", type: "codex" },
           ],
         };
-      if (path === "/v1/devices")
+      if (path === "/v1/engine/providers") return { providers: [] };
+      if (path === "/v1/workspace/agents")
         return {
-          devices: [
+          agents: [
             {
-              id: 7,
-              name: "mac-mini",
-              display_name: "Studio",
-              kind: "agentred",
+              sync_id: "agent-alice",
+              name: "Alice",
+              engine: {
+                sync_id: "p-claude",
+                name: "Claude work",
+                runtime: "claudecode",
+              },
+              engine_follows: true,
+              runnable: true,
+            },
+            {
+              sync_id: "agent-bob",
+              name: "Bob",
+              engine: { sync_id: "", name: "", runtime: "" },
+              engine_follows: true,
+              runnable: false,
             },
           ],
         };
@@ -408,20 +415,19 @@ describe("组织面手机形态：索引两行、摘要、chips", () => {
     });
   });
 
-  it("行是两行档：第二行写备注名 · 后端，待配置的第二行写原因", async () => {
+  it("行是两行档：第二行写生效的引擎配置名，待配置的第二行写原因", async () => {
     mockMobileViewport();
     renderOrgAt("/org");
     await screen.findByText("Alice");
 
     await waitFor(() =>
-      expect(screen.getAllByTestId(/^org-row-second-/)[0].textContent).toBe(
-        "Studio · Claude Code",
+      expect(screen.getAllByTestId(/^org-row-second-/)[1].textContent).toBe(
+        "No engine profile yet",
       ),
     );
     const rows = screen.getAllByTestId(/^org-row-second-/);
     expect(rows).toHaveLength(2);
-    // Bob 不能对话：原因可见地写在第二行，沿用 orgNeedsSetupReasons。
-    expect(rows[1].textContent).toContain("linux-box");
+    expect(rows[0].textContent).toBe("Claude work");
   });
 
   it("组头是摘要档：「N 人 ›」，点它选中这个部门", async () => {
@@ -478,15 +484,17 @@ describe("组织面手机形态：索引两行、摘要、chips", () => {
     expect(entry.className).toContain("before:-inset-y-1");
   });
 
-  it("后端 chip 单选过滤", async () => {
+  it("引擎配置 chip 单选过滤", async () => {
     mockMobileViewport();
     renderOrgAt("/org");
     await screen.findByText("Alice");
 
     const chips = screen.getByTestId("org-index-filter-chips");
-    fireEvent.click(within(chips).getByRole("button", { name: "Codex" }));
-    expect(screen.queryByText("Alice")).toBeNull();
-    expect(screen.getByText("Bob")).toBeTruthy();
+    fireEvent.click(
+      await within(chips).findByRole("button", { name: "Claude work" }),
+    );
+    expect(screen.getByText("Alice")).toBeTruthy();
+    expect(screen.queryByText("Bob")).toBeNull();
   });
 
   it("桌面不变：单行行、没有 chips、组头带动作", async () => {
@@ -784,7 +792,6 @@ describe("Agent 系统提示词与描述离开即存（F4、I12）", () => {
     mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
       if (path === "/v1/workspace/org" && (!init || init.method === undefined))
         return chart;
-      if (path === "/v1/workspace/org/backends") return { backends: [] };
       if (path === "/v1/workspace/org/agents/update") throw new Error("boom");
       throw new Error(`unexpected request: ${path}`);
     });
@@ -805,7 +812,6 @@ describe("Agent 系统提示词与描述离开即存（F4、I12）", () => {
     mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
       if (path === "/v1/workspace/org" && (!init || init.method === undefined))
         return chart;
-      if (path === "/v1/workspace/org/backends") return { backends: [] };
       if (path === "/v1/workspace/org/agents/update") {
         if (fail) throw new Error("boom");
         return { sync_id: "agent-alice", version: 2 };
@@ -862,126 +868,6 @@ describe("Agent 系统提示词与描述离开即存（F4、I12）", () => {
   });
 });
 
-describe("组织页筛选 chip 写「类型 · 机器名」（J2、F4）", () => {
-  const targetOf = (
-    id: string,
-    backend: string,
-    device: number,
-    name: string,
-  ) => ({
-    sync_id: id,
-    rank: 1,
-    backend_sync_id: backend,
-    backend_name: "Claude Code",
-    device_id: device,
-    device_name: name,
-    device_unspecified: false,
-    availability: "available" as const,
-    current: true,
-  });
-  const backendsRes = {
-    backends: [
-      {
-        sync_id: "b1",
-        name: "Claude Code",
-        backend_type: "claudecode",
-        device_id: 7,
-        device_name: "mac-mini",
-        device_unspecified: false,
-      },
-      {
-        sync_id: "b2",
-        name: "Claude Code",
-        backend_type: "claudecode",
-        device_id: 8,
-        device_name: "linux-box",
-        device_unspecified: false,
-      },
-      // 机器名未知：不凭空补后缀。
-      { sync_id: "b3", name: "Codex", backend_type: "codex" },
-    ],
-  };
-  const twoChart: OrgChartResponse = {
-    departments: [],
-    agents: [
-      {
-        sync_id: "a1",
-        name: "Alice",
-        sort_order: 0,
-        exec_targets: [targetOf("t1", "b1", 7, "mac-mini")],
-      },
-      {
-        sync_id: "a2",
-        name: "Bob",
-        sort_order: 1,
-        exec_targets: [targetOf("t2", "b2", 8, "linux-box")],
-      },
-    ],
-  };
-
-  beforeEach(() => {
-    mockedApi.mockImplementation(async (path: string) => {
-      if (path === "/v1/workspace/org") return twoChart;
-      if (path === "/v1/workspace/org/backends") return backendsRes;
-      if (path === "/v1/devices")
-        return {
-          devices: [
-            {
-              id: 7,
-              name: "mac-mini",
-              display_name: "Studio",
-              kind: "agentred",
-            },
-          ],
-        };
-      throw new Error(`unexpected request: ${path}`);
-    });
-  });
-
-  it("同类型的两个后端各是一颗 chip：备注名优先，其次自报名；机器名未知就只写类型", async () => {
-    mockMobileViewport();
-    renderOrgAt("/org");
-    await screen.findByText("Alice");
-    const chips = screen.getByTestId("org-index-filter-chips");
-    await within(chips).findByRole("button", { name: "Claude Code · Studio" });
-    expect(
-      within(chips).getByRole("button", { name: "Claude Code · linux-box" }),
-    ).toBeTruthy();
-    expect(within(chips).getByRole("button", { name: "Codex" })).toBeTruthy();
-    // 点哪一颗就只剩那台机器上的那个后端。
-    fireEvent.click(
-      within(chips).getByRole("button", { name: "Claude Code · linux-box" }),
-    );
-    expect(screen.queryByText("Alice")).toBeNull();
-    expect(screen.getByText("Bob")).toBeTruthy();
-  });
-
-  it("chip 前半写后端类型而不是用户给后端起的名字", async () => {
-    mockedApi.mockImplementation(async (path: string) => {
-      if (path === "/v1/workspace/org") return twoChart;
-      if (path === "/v1/workspace/org/backends")
-        return {
-          backends: [
-            { ...backendsRes.backends[0], name: "我的 Claude" },
-            backendsRes.backends[1],
-          ],
-        };
-      if (path === "/v1/devices") return { devices: [] };
-      throw new Error(`unexpected request: ${path}`);
-    });
-    mockMobileViewport();
-    renderOrgAt("/org");
-    await screen.findByText("Alice");
-    const chips = screen.getByTestId("org-index-filter-chips");
-    await within(chips).findByRole("button", {
-      name: "Claude Code · mac-mini",
-    });
-    expect(
-      within(chips).queryByRole("button", { name: /我的 Claude/ }),
-    ).toBeNull();
-  });
-});
-
 describe("Agent / 部门新建超时：刷新看看（F5、W13 组织侧）", () => {
   const timeout = () => new ApiTimeoutError("/v1/workspace/org/agents", 15000);
   let serverChart: OrgChartResponse;
@@ -1019,7 +905,6 @@ describe("Agent / 部门新建超时：刷新看看（F5、W13 组织侧）", ()
         if (orgGate) await orgGate;
         return serverChart;
       }
-      if (path === "/v1/workspace/org/backends") return { backends: [] };
       if (path === "/v1/devices") return { devices: [] };
       if (init?.method === "POST") {
         if (postFails) throw timeout();
@@ -1052,7 +937,11 @@ describe("Agent / 部门新建超时：刷新看看（F5、W13 组织侧）", ()
       sync_id: "old-zed",
       name: "Zed",
       sort_order: 5,
-      exec_targets: [],
+      engine: { exec_constraint: { mode: "any" } },
+      effective_engine: { sync_id: "", name: "", runtime: "" },
+      engine_source: "",
+      inherited_engine: { sync_id: "", name: "", runtime: "" },
+      engine_follows: true,
     });
     await openCreate("New agent", "Zed");
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
@@ -1062,7 +951,11 @@ describe("Agent / 部门新建超时：刷新看看（F5、W13 组织侧）", ()
       sync_id: "made-zed",
       name: "Zed",
       sort_order: 6,
-      exec_targets: [],
+      engine: { exec_constraint: { mode: "any" } },
+      effective_engine: { sync_id: "", name: "", runtime: "" },
+      engine_source: "",
+      inherited_engine: { sync_id: "", name: "", runtime: "" },
+      engine_follows: true,
     });
     fireEvent.click(
       within(alert).getByRole("button", { name: "Refresh to check" }),
@@ -1112,7 +1005,7 @@ describe("Agent / 部门新建超时：刷新看看（F5、W13 组织侧）", ()
       if (path === "/v1/workspace/org" && !init?.method)
         throw new ApiTimeoutError(path, 15000);
       if (init?.method === "POST") throw timeout();
-      return { backends: [], devices: [] };
+      return { devices: [] };
     });
     for (let round = 0; round < 2; round += 1) {
       fireEvent.pointerDown(
@@ -1147,6 +1040,7 @@ describe("Agent / 部门新建超时：刷新看看（F5、W13 组织侧）", ()
       sync_id: "made-dept",
       name: "Platform",
       sort_order: 3,
+      inherited_engine: { sync_id: "", name: "", runtime: "" },
     });
     fireEvent.click(
       within(alert).getByRole("button", { name: "Refresh to check" }),
@@ -1165,7 +1059,6 @@ describe("组织索引空态按钮手机 44px（J1、F18）", () => {
           departments: [],
           agents: [{ ...chart.agents[0], department_sync_id: undefined }],
         };
-      if (path === "/v1/workspace/org/backends") return { backends: [] };
       throw new Error(`unexpected request: ${path}`);
     });
     mockMobileViewport();
@@ -1191,7 +1084,6 @@ describe("组织页读失败统一呈现（G1、G2）", () => {
   function failOrgWith(err: unknown) {
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/v1/workspace/org") throw err;
-      if (path === "/v1/workspace/org/backends") return { backends: [] };
       throw new Error(`unexpected request: ${path}`);
     });
   }
@@ -1232,7 +1124,6 @@ describe("组织页读失败统一呈现（G1、G2）", () => {
     expect(retry.className).toContain("min-h-11");
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/v1/workspace/org") return chart;
-      if (path === "/v1/workspace/org/backends") return { backends: [] };
       throw new Error(`unexpected request: ${path}`);
     });
     fireEvent.click(retry);
@@ -1317,7 +1208,6 @@ describe("组织详情字段保存失败的说法（F5、G2）", () => {
   it("超时不露英文原文；手机上「重试」44px", async () => {
     mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
       if (path === "/v1/workspace/org" && !init?.method) return chart;
-      if (path === "/v1/workspace/org/backends") return { backends: [] };
       if (path.endsWith("/update")) throw new ApiTimeoutError(path, 15000);
       throw new Error(`unexpected request: ${path}`);
     });

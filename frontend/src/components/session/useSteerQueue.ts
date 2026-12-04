@@ -37,7 +37,7 @@ export interface SteerQueue {
   dropped: QueuedItem[];
   /** 提交那一刻先挂上去（本地句柄，还不可撤销）。 */
   enqueue: (localId: string, text: string) => void;
-  /** 应答回来了：换成执行端认的那个句柄。空句柄 = 对端还没升级，留在降级档。 */
+  /** 应答回来了：换成执行端认的那个句柄。 */
   adopt: (
     localId: string,
     handle: { queuedId: string; cancellable: boolean },

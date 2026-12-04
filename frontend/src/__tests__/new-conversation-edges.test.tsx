@@ -50,57 +50,88 @@ const runnable: NewConvAgent = {
   sync_id: "a-1",
   name: "Reviewer",
   project_sync_ids: ["p-1"],
-  has_available_target: true,
-  exec_targets: [
-    { rank: 1, availability: "available", current: true, device_name: "box" },
-  ],
+  runnable: true,
+  engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
+  engine_follows: true,
 };
 const blocked: NewConvAgent = {
   sync_id: "a-2",
   name: "Docs",
   project_sync_ids: ["p-1"],
-  has_available_target: false,
-  exec_targets: [{ rank: 1, availability: "offline", device_name: "mac" }],
+  runnable: false,
+  engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
+  engine_follows: true,
+};
+const noEngine: NewConvAgent = {
+  ...blocked,
+  sync_id: "a-3",
+  name: "No engine",
+  engine: { sync_id: "", name: "", runtime: "" },
+  runnable: false,
 };
 const projects: NewConvProject[] = [{ sync_id: "p-1", name: "frontend" }];
 
+function reason(code: string) {
+  return {
+    code,
+    last_seen: 0,
+    runtime: "",
+    labels: [],
+    project: "",
+    provider: "",
+    engine: "",
+  };
+}
+
 const planOk: DispatchPlan = {
   agent_sync_id: "a-1",
-  tiers: [
+  found: true,
+  chosen_by: "account_order",
+  engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
+  devices: [
     {
-      rank: 1,
-      backend_sync_id: "b-a",
       device_id: 1,
+      device_fingerprint: "fp",
       device_name: "box",
-      backend_type: "claudecode",
       kind: "agentred",
-      availability: "available",
-      current: true,
+      eligible: true,
+      chosen: true,
+      reason: reason(""),
     },
     {
-      rank: 2,
-      backend_sync_id: "b-b",
       device_id: 2,
+      device_fingerprint: "fp-2",
       device_name: "mac",
-      backend_type: "codex",
       kind: "agentred",
-      availability: "available",
-      current: false,
+      eligible: true,
+      chosen: false,
+      reason: reason(""),
     },
   ],
   chosen: {
     device_fingerprint: "fp",
     device_id: 1,
     device_name: "box",
-    backend_type: "claudecode",
     kind: "agentred",
+    engine_sync_id: "p-1",
+    runtime: "claudecode",
   },
   projects: [{ sync_id: "p-1", name: "frontend", configured: true }],
 };
 const planNone: DispatchPlan = {
   agent_sync_id: "a-2",
-  tiers: [
-    { rank: 1, availability: "offline", device_name: "mac", current: false },
+  found: false,
+  engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
+  devices: [
+    {
+      device_id: 2,
+      device_fingerprint: "fp-2",
+      device_name: "mac",
+      kind: "agentred",
+      eligible: false,
+      chosen: false,
+      reason: reason("offline"),
+    },
   ],
   chosen: null,
   projects: [],
@@ -123,7 +154,7 @@ describe("新建对话：选择列表无边线，行落在填充上", () => {
     const { container } = wrap(
       <>
         <AgentPickList
-          agents={[runnable, blocked]}
+          agents={[runnable, blocked, noEngine]}
           recentIds={[]}
           onPick={() => {}}
         />
@@ -134,7 +165,11 @@ describe("新建对话：选择列表无边线，行落在填充上", () => {
     const row = screen.getByTestId("agent-pick-a-1");
     expect(row.className).toContain("bg-field-fill");
     expect(row.className).toContain("hover:bg-field-fill-hover");
+    // 有生效配置、只是此刻没有设备能跑：仍可挑。
     expect(screen.getByTestId("agent-pick-a-2").className).toContain(
+      "bg-field-fill",
+    );
+    expect(screen.getByTestId("agent-pick-a-3").className).toContain(
       "cursor-not-allowed",
     );
   });
@@ -182,6 +217,28 @@ describe("新建对话：选择列表无边线，行落在填充上", () => {
     );
   });
 
+  it("从项目里挑：有生效配置但此刻没有设备能跑的仍可挑，没有生效配置的不可点", () => {
+    const onPick = vi.fn();
+    wrap(
+      <ProjectAgentPane
+        projects={projects}
+        agents={[runnable, blocked, noEngine]}
+        onPick={onPick}
+        onBack={vi.fn()}
+      />,
+    );
+    const row = screen.getByTestId("project-agent-a-2");
+    expect(row.className).toContain("bg-field-fill");
+    expect(row.textContent).toContain("No device can run it right now");
+    fireEvent.click(row);
+    expect(onPick).toHaveBeenCalledWith(blocked);
+
+    const bare = screen.getByTestId("project-agent-a-3");
+    expect(bare.className).toContain("cursor-not-allowed");
+    fireEvent.click(bare);
+    expect(onPick).toHaveBeenCalledTimes(1);
+  });
+
   it("从项目里挑：窄屏横排的项目 chip 是填充，没有结构线", () => {
     const { container } = wrap(
       <ProjectAgentPane
@@ -220,7 +277,7 @@ describe("新建对话：草稿会话无结构线", () => {
         onStarted={vi.fn()}
       />,
     );
-    const chip = await screen.findByTestId("draft-exec-target-chip");
+    const chip = await screen.findByTestId("new-session-device-chip");
     fireEvent.click(chip);
     await waitFor(() => expect(document.body.textContent).toContain("mac"));
     expect(edgeClasses(document.body)).toEqual([]);
@@ -236,7 +293,7 @@ describe("新建对话：草稿会话无结构线", () => {
         onStarted={vi.fn()}
       />,
     );
-    const box = await screen.findByTestId("draft-all-unavailable");
+    const box = await screen.findByTestId("new-session-no-device");
     expect(edgeClasses(box)).toEqual([]);
     expect(edgeClasses(document.body)).toEqual([]);
     expect(box.className).toContain("bg-destructive-soft");
@@ -282,7 +339,7 @@ describe("新建对话：各面板直接落在内容页上，不自涂底色", (
         onStarted={vi.fn()}
       />,
     );
-    await screen.findByTestId("draft-exec-target-chip");
+    await screen.findByTestId("new-session-device-chip");
     expect(selfPaintedSurfaces(screen.getByTestId("draft-session"))).toEqual(
       [],
     );

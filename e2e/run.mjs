@@ -178,7 +178,16 @@ export function readRunnerConfig(configPath = defaultConfigPath) {
   assertKnownKeys(
     config,
     "db",
-    new Set(["driver", "dsn", "debug", "prepareStmt"]),
+    new Set([
+      "driver",
+      "dsn",
+      "debug",
+      "prepareStmt",
+      "maxOpenConns",
+      "maxIdleConns",
+      "connMaxLifetime",
+      "connMaxIdleTime",
+    ]),
   );
   assertKnownKeys(config, "redis", new Set(["addr", "password", "db"]));
   const redis = redisFromConfig(config);
@@ -406,6 +415,41 @@ export function runTool(command, id, overrides = {}, execute = execFileSync) {
   }
 }
 
+/**
+ * 把 e2e 限流余量写进本轮数据库的 rate_limit 分节。限流现在是运行设置而不是配置键，
+ * 生产缺省（设备授权 3 次/分）跑不完一轮桌面 + 手机冒烟；写失败就让这一轮失败，不带着
+ * 生产限额继续。
+ */
+export function applyRunSettings(id, overrides = {}, execute = execFileSync) {
+  let result;
+  try {
+    result = runTool("settings", id, overrides, execute);
+  } catch (error) {
+    throw new Error(
+      `failed to write the E2E rate limits into the database before starting the server: ${redactSensitive(error.message)}`,
+    );
+  }
+  if (result?.section !== "rate_limit") {
+    throw new Error(
+      "fixture settings command did not confirm the rate_limit section",
+    );
+  }
+  return result;
+}
+
+/**
+ * 先写运行设置，再启动正式 server：设置只在进程启动时装载一次，写在启动之后对本次
+ * 运行无效，所以这个顺序由一处代码保证。launch / writeSettings 是测试注入缝。
+ */
+export function startServerWithSettings(
+  runID,
+  launch,
+  writeSettings = applyRunSettings,
+) {
+  writeSettings(runID);
+  return launch();
+}
+
 async function probeHealth(baseURL) {
   if (!baseURL) return false;
   try {
@@ -523,13 +567,12 @@ async function main() {
     );
   }
   const logFD = openSync(paths.serverLog, "a", 0o600);
-  serverProc = spawn(
-    join(root, "bin", "server"),
-    ["--config", config.configPath],
-    {
+  // 限流配额写库必须在 server 启动之前：启动时装载一次，之后再写对本次运行无效。
+  serverProc = startServerWithSettings(activeRunID, () =>
+    spawn(join(root, "bin", "server"), ["--config", config.configPath], {
       cwd: root,
       stdio: ["ignore", logFD, logFD],
-    },
+    }),
   );
   serverProc.once("error", (error) => {
     serverStartError = error;

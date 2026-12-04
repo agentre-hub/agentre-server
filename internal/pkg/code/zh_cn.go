@@ -49,6 +49,7 @@ var zhCN = map[int]string{
 	SyncAvatarHashMismatch: "头像内容与声明的哈希不符",
 	SyncAvatarNotFound:     "头像不存在",
 	SyncCursorUnknown:      "服务端不认识该同步游标，请先拉取全量快照",
+	SyncVersionMismatch:    "同步版本不一致，两端需要使用同一版本",
 
 	PasskeyLimitReached:       "通行密钥数量已达上限，请先删除一把再添加",
 	PasskeyChallengeInvalid:   "本次通行密钥操作已过期，请重新开始",
@@ -64,7 +65,6 @@ var zhCN = map[int]string{
 	OrgKindNotWritable:            "该类型不支持在网页上创建或修改",
 	OrgObjectNotFound:             "对象不存在",
 	OrgObjectDeleted:              "该对象已被删除",
-	OrgBackendNotFound:            "引用的 Agent 后端不存在",
 	OrgSystemAgentImmutable:       "内置 Agent 不能删除，也不能修改归属",
 	OrgProjectParentCycle:         "父项目不能是这个项目自己或它的子项目",
 	OrgProjectMemberExists:        "该 Agent 已经是这个项目的成员",
@@ -78,9 +78,8 @@ var zhCN = map[int]string{
 	PortForwardLinksUnavailable: "这个部署此刻提供不了端口转发",
 
 	EngineProviderNotFound:      "供应商不存在",
-	EngineBackendNotFound:       "Agent 后端不存在",
-	EngineBuiltinForbidden:      "浏览器不能创建内置后端",
-	EngineBackendDeviceNotFound: "所选设备已不在账号内",
+	EngineBuiltinForbidden:      "浏览器不能创建内置引擎配置",
+	EngineProfileDeviceNotFound: "所选设备已不在账号内",
 
 	EngineOpenClawGatewayURLRequired:        "请填写 OpenClaw 网关地址",
 	EngineOpenClawGatewayURLInvalid:         "OpenClaw 网关地址不是有效的 URL",
@@ -89,9 +88,34 @@ var zhCN = map[int]string{
 	EngineOpenClawGatewayURLCredentials:     "OpenClaw 网关地址不能包含账号密码、查询参数或片段；令牌请单独设置",
 	EngineOpenClawGatewayURLPlaintextRemote: "非本机的 OpenClaw 网关必须使用 wss://，ws:// 只允许本机回环地址",
 	EngineOpenClawSessionModeInvalid:        "OpenClaw 会话模式只支持 per-agentre-session",
-	EngineOpenClawProviderModelNotAllowed:   "OpenClaw 后端不绑定供应商或模型，模型请在 OpenClaw 里配置",
-	EngineOpenClawEnvNotAllowed:             "OpenClaw 后端不支持自定义环境变量",
-	EngineOpenClawReasoningEffortNotAllowed: "OpenClaw 后端不支持设置推理强度",
-	EngineOpenClawCLISettingsNotAllowed:     "OpenClaw 后端不使用沙箱、审批、权限模式、默认模型或模型路由设置",
-	EngineOpenClawForeignConfigNotAllowed:   "OpenClaw 后端不能带 Hermes 或 ACP 的配置",
+	EngineOpenClawProviderModelNotAllowed:   "OpenClaw 引擎配置不绑定供应商或模型，模型请在 OpenClaw 里配置",
+	EngineOpenClawEnvNotAllowed:             "OpenClaw 引擎配置不支持自定义环境变量",
+	EngineOpenClawReasoningEffortNotAllowed: "OpenClaw 引擎配置不支持设置推理强度",
+	EngineOpenClawCLISettingsNotAllowed:     "OpenClaw 引擎配置不使用沙箱、审批、权限模式、默认模型或模型路由设置",
+	EngineOpenClawForeignConfigNotAllowed:   "OpenClaw 引擎配置不能带 Hermes 或 ACP 的配置",
+
+	EngineProfileNotFound:                  "引擎配置不存在",
+	EngineProfileAccountDefaultUndeletable: "账号默认的引擎配置不能删除，请先把别的配置设为默认",
+
+	EngineLeaseDeviceNotAllowed:    "只有 agentred 设备可以申请供应商租约",
+	EngineLeaseProviderUnreachable: "这台设备不在该供应商的可连接范围内",
+	EngineLeaseNoCredential:        "该供应商没有配置 API key",
+	EngineLeaseProviderDisabled:    "该供应商已停用，不能用来开始对话",
+	EngineProviderEnabledOnCreate:  "创建供应商时不能直接启用；请先创建供应商、添加模型，然后再启用",
+
+	DispatchEngineProfileRequired: "这个成员没有可用的引擎配置：成员、所在部门与账号都没有设置引擎配置",
+
+	AdminSettingsInvalid: "设置没有通过校验，请按提示逐项修改",
+
+	RegistrationClosed:    "这个服务器暂不开放注册",
+	EmailDomainNotAllowed: "这个邮箱不能在这个服务器注册",
+
+	AdminSelf:   "不能对自己的账号执行这个操作",
+	AdminTarget: "不能直接操作管理员账号，请先取消管理员",
+
+	AdminLastAdmin:           "至少要保留一位管理员",
+	AdminBannedTarget:        "已封禁的账号不能设为管理员",
+	AdminConfirmMismatch:     "确认邮箱与这个账号的邮箱不一致",
+	AdminCurrentSession:      "不能结束自己正在使用的这条登录",
+	AdminDeviceFilterTooWide: "符合条件的设备太多，请再加上设备类型或版本筛选",
 }

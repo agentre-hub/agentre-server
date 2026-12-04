@@ -21,14 +21,14 @@ vi.mock("@/lib/api", async (importOriginal) => {
 
 const mockedApi = vi.mocked(api);
 
-const backends = [
+const profiles = [
   {
-    sync_id: "backend-1",
+    sync_id: "profile-1",
     name: "Claude Code",
-    backend_type: "claude_code",
-    device_name: "MacBook",
-    device_unspecified: false,
-    availability: "available",
+    type: "claudecode",
+    provider_key: "",
+    model_key: "",
+    reasoning_effort: "",
   },
 ];
 
@@ -52,14 +52,31 @@ beforeEach(async () => {
             sync_id: "agent-alice",
             name: "Alice",
             avatar_color: "agent-3",
-            has_available_target: true,
-            exec_targets: [],
+            engine: {
+              sync_id: "profile-1",
+              name: "Claude Code",
+              runtime: "claudecode",
+            },
+            engine_follows: true,
+            runnable: true,
           },
         ],
       };
-    if (path === "/v1/workspace/org/backends") return { backends };
     if (path === "/v1/engine/providers") return { providers: [] };
-    if (path === "/v1/engine/backends") return { backends: [] };
+    if (path === "/v1/engine/profiles") return { profiles };
+    if (path.startsWith("/v1/workspace/dispatch-target?"))
+      return {
+        agent_sync_id: "agent-alice",
+        found: false,
+        engine: {
+          sync_id: "profile-1",
+          name: "Claude Code",
+          runtime: "claudecode",
+        },
+        devices: [],
+        chosen: null,
+        projects: [],
+      };
     if (path === "/v1/devices") return { devices: [] };
     if (path === "/v1/auth/me")
       return {
@@ -103,14 +120,14 @@ describe("/issues is borderless", () => {
     expect(edgeClasses(page)).toEqual([]);
   });
 
-  it("the machine picker lists its rows with spacing, not rules", async () => {
+  it("the engine-profile picker lists its rows with spacing, not rules", async () => {
     await renderBoard();
     fireEvent.click(screen.getAllByRole("button", { name: "New task" })[0]);
-    // 机器 pill 在没选 Agent 时是禁用态；先选 Agent 再开。
+    // 引擎配置 pill 在没选 Agent 时是禁用态；先选 Agent 再开。
     open(await screen.findByTestId("task-pill-agent"));
     fireEvent.click(await screen.findByRole("menuitem", { name: /Alice/ }));
-    open(await screen.findByTestId("board-exec-target-pill"));
-    const row = await screen.findByTestId("board-exec-target-row-follow");
+    open(await screen.findByTestId("board-engine-pill"));
+    const row = await screen.findByTestId("board-engine-row-follow");
     const popover = row.parentElement!.parentElement as HTMLElement;
     expect(edgeClasses(popover)).toEqual([]);
   });

@@ -11,7 +11,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 )
 
-// 组织面的九个写端点（规格 2026-08-18「server 端的组织管理面」）。
+// 组织面的写端点（规格 2026-08-18「server 端的组织管理面」）。
 //
 // 这一层只做两件事：把「这次请求提到了哪些键」翻成 service 要的 map，以及从鉴权
 // 上下文里取账号。**账号不来自请求体**——请求结构体里根本没有那个字段，跨账号因此
@@ -22,7 +22,7 @@ import (
 
 type orgWriteFunc func(context.Context, workspace_svc.OrgWriteInput) (*workspace_svc.OrgWriteResult, error)
 
-// orgWrite 把一次写入交给 service 并把回执转成响应。错误原样透传：这九个端点的
+// orgWrite 把一次写入交给 service 并把回执转成响应。错误原样透传：这些端点的
 // 响应体只有标识与版本号，吞掉错误返回一个空回执与成功在正文上不可分辨。
 func orgWrite(
 	c *gin.Context, call orgWriteFunc, kind, syncID string, fields map[string]any,
@@ -59,6 +59,7 @@ func departmentFields(f api.DepartmentFields) map[string]any {
 	putString(m, "accent_color", f.AccentColor)
 	putString(m, "parent_sync_id", f.ParentSyncID)
 	putString(m, "lead_agent_sync_id", f.LeadAgentSyncID)
+	putString(m, "default_engine_profile_sync_id", f.DefaultEngineProfileSyncID)
 	return m
 }
 
@@ -72,6 +73,28 @@ func agentFields(f api.AgentFields) map[string]any {
 	putString(m, "parent_agent_sync_id", f.ParentAgentSyncID)
 	putString(m, "prompt_json", f.PromptJSON)
 	putString(m, "tools_json", f.ToolsJSON)
+	if f.Engine != nil {
+		m["engine"] = agentEngineFields(*f.Engine)
+	}
+	return m
+}
+
+// agentEngineFields 把执行设置里请求提到的子键交给 service，由它合进原来的 engine 对象。
+func agentEngineFields(f api.AgentEngineFields) map[string]any {
+	m := make(map[string]any, 4)
+	putString(m, "engine_profile_sync_id", f.EngineProfileSyncID)
+	putString(m, "skill_grants_runtime", f.SkillGrantsRuntime)
+	putString(m, "skill_grants_json", f.SkillGrantsJSON)
+	if c := f.ExecConstraint; c != nil {
+		constraint := map[string]any{"mode": c.Mode}
+		if len(c.Labels) > 0 {
+			constraint["labels"] = c.Labels
+		}
+		if len(c.Devices) > 0 {
+			constraint["devices"] = c.Devices
+		}
+		m["exec_constraint"] = constraint
+	}
 	return m
 }
 
@@ -83,15 +106,7 @@ func projectFields(f api.ProjectFields) map[string]any {
 	putString(m, "color", f.Color)
 	putString(m, "parent_sync_id", f.ParentSyncID)
 	putInt(m, "sort_order", f.SortOrder)
-	return m
-}
-
-func execTargetFields(f api.ExecTargetFields) map[string]any {
-	m := make(map[string]any, 4)
-	putString(m, "agent_sync_id", f.AgentSyncID)
-	putString(m, "backend_sync_id", f.BackendSyncID)
-	putInt(m, "sort_order", f.SortOrder)
-	putString(m, "skills_json", f.SkillsJSON)
+	putString(m, "default_device_fingerprint", f.DefaultDeviceFingerprint)
 	return m
 }
 
@@ -139,29 +154,6 @@ func (w *Workspace) DeleteAgent(
 ) (*api.OrgWriteResponse, error) {
 	return orgWrite(c, workspace_svc.Default().DeleteOrgObject,
 		sync_entity.KindAgent, req.SyncID, nil)
-}
-
-// ---------- 执行目标 ----------
-
-func (w *Workspace) CreateExecTarget(
-	c *gin.Context, req *api.CreateExecTargetRequest,
-) (*api.OrgWriteResponse, error) {
-	return orgWrite(c, workspace_svc.Default().CreateOrgObject,
-		sync_entity.KindAgentExecTarget, "", execTargetFields(req.ExecTargetFields))
-}
-
-func (w *Workspace) UpdateExecTarget(
-	c *gin.Context, req *api.UpdateExecTargetRequest,
-) (*api.OrgWriteResponse, error) {
-	return orgWrite(c, workspace_svc.Default().UpdateOrgObject,
-		sync_entity.KindAgentExecTarget, req.SyncID, execTargetFields(req.ExecTargetFields))
-}
-
-func (w *Workspace) DeleteExecTarget(
-	c *gin.Context, req *api.DeleteExecTargetRequest,
-) (*api.OrgWriteResponse, error) {
-	return orgWrite(c, workspace_svc.Default().DeleteOrgObject,
-		sync_entity.KindAgentExecTarget, req.SyncID, nil)
 }
 
 // ---------- 项目（规格 2026-08-20「项目在 web 上成为一件可管理的事」）----------

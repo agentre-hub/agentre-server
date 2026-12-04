@@ -24,8 +24,9 @@ function agent(id: string, projectIds?: string[]): NewConvAgent {
   return {
     sync_id: id,
     name: id,
-    has_available_target: true,
-    exec_targets: [],
+    runnable: true,
+    engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
+    engine_follows: true,
     ...(projectIds ? { project_sync_ids: projectIds } : {}),
   };
 }

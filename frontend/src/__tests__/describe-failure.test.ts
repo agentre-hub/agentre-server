@@ -6,6 +6,7 @@
  * 派发那两个错误类——只在没有结构化信号的地方（浏览器的 fetch TypeError）才看 message。
  */
 import {
+  ErrCodeEngineProfileUnavailable,
   ErrCodeMethodNotFound,
   ErrCodeProtocolVersion,
   ErrCodeUnauthorized,
@@ -17,8 +18,8 @@ import i18n from "@/i18n";
 import { ApiError, ApiTimeoutError, ApiUnavailableError } from "@/lib/api";
 import { describeFailure } from "@/lib/describeFailure";
 import { DispatchConnectionError, DispatchRunError } from "@/lib/dispatch";
-import { EXPECTED_REJECTION } from "@/lib/protocolMismatch";
 import { RelayError } from "@/lib/relayClient";
+import { syncVersionsDetails } from "./helpers/sync-versions";
 
 const zh = i18n.getFixedT("zh-CN");
 const en = i18n.getFixedT("en");
@@ -121,40 +122,50 @@ describe("describeFailure · 服务暂时不可用（G2）", () => {
   });
 });
 
-describe("describeFailure · 版本过旧", () => {
-  it("那台机器的 agentred 旧：出口是去设备页", () => {
-    const detail =
-      'peer speaks wire protocol version "4.5.6", this build speaks "1.2.3"; both ends must run the same release';
+describe("describeFailure · 两端版本不一致", () => {
+  it.each([
+    ["4.5.6", "1.2.3"],
+    ["1.2.3", "4.5.6"],
+  ])(
+    "两个版本都摆出来，只说要用同一版本，不判断谁旧（页面 %s / 机器 %s）",
+    (page, machine) => {
+      const detail = `peer speaks wire protocol version "${page}", this build speaks "${machine}"; both sides must use the same version`;
+      const f = describeFailure(
+        new RelayError(ErrCodeProtocolVersion, detail),
+        zhCtx,
+      );
+      expect(f.category).toBe("versionMismatch");
+      expect(f.exit).toBe("devices");
+      expect(f.message).toBe(
+        `看板没取回来，这个页面的协议版本是 ${page}，build-box-01 上的 agentred 是 ${machine}。两端需要使用同一版本。`,
+      );
+      expect(f.diagnostic).toContain(detail);
+    },
+  );
+
+  it("读不出版本号：照样只说两端需要使用同一版本", () => {
     const f = describeFailure(
-      new RelayError(ErrCodeProtocolVersion, detail),
-      zhCtx,
+      new RelayError(ErrCodeProtocolVersion, "protocol version mismatch"),
+      enCtx,
     );
-    expect(f.category).toBe("versionTooOld");
+    expect(f.category).toBe("versionMismatch");
     expect(f.exit).toBe("devices");
-    expect(f.message).toContain("build-box-01");
-    expectNoRaw(f.message, "peer speaks");
-    expect(f.diagnostic).toContain(detail);
-  });
-
-  it("这个页面旧：去设备页没用，出口是无（句子里说刷新页面）", () => {
-    const f = describeFailure(
-      new RelayError(ErrCodeProtocolVersion, EXPECTED_REJECTION.detail),
-      zhCtx,
+    expect(f.message).toBe(
+      "Couldn't load the board — this page and the agentred on build-box-01 run different versions. Both sides must use the same version.",
     );
-    expect(f.category).toBe("versionTooOld");
-    expect(f.exit).toBe("none");
-    expect(f.message).toContain("刷新");
   });
 
-  it("那台机器不认这个方法（MethodNotFound）= 它的 agentred 太旧", () => {
+  // 版本不同在握手时就拒绝了：握手过后回「方法不存在」不是版本问题。
+  it("那台机器不认这个方法（MethodNotFound）：按它拒绝了请求说，不当成版本不一致", () => {
     const f = describeFailure(
       new DispatchRunError(
         new RelayError(ErrCodeMethodNotFound, "method not found"),
       ),
       zhCtx,
     );
-    expect(f.category).toBe("versionTooOld");
-    expect(f.exit).toBe("devices");
+    expect(f.category).toBe("peerRefused");
+    expect(f.exit).toBe("none");
+    expect(f.message).toBe("看板没取回来，build-box-01 拒绝了这次请求。");
   });
 });
 
@@ -190,6 +201,26 @@ describe("describeFailure · 对端拒绝", () => {
     expect(f.exit).toBe("none");
     expect(f.message).toContain("build-box-01");
     expectNoRaw(f.message, "unsupported");
+  });
+});
+
+describe("describeFailure · 设备上没有引擎配置", () => {
+  it("agentred 回 -32017：说清这台设备没有这个会话的引擎配置，请从桌面端继续", () => {
+    const f = describeFailure(
+      new DispatchRunError(
+        new RelayError(
+          ErrCodeEngineProfileUnavailable,
+          "engine profile unavailable",
+        ),
+      ),
+      zhCtx,
+    );
+    expect(f.category).toBe("peerRefused");
+    expect(f.exit).toBe("none");
+    expect(f.message).toBe(
+      "看板没取回来，build-box-01 上没有这个会话的引擎配置，请从桌面端继续。",
+    );
+    expectNoRaw(f.message, "engine profile unavailable");
   });
 });
 
@@ -257,5 +288,71 @@ describe("describeFailure · 两种语言", () => {
     });
     expect(f.message).toContain("那台机器");
     expect(f.message).not.toContain("{{");
+  });
+});
+
+/**
+ * agentred 与 server 的同步契约版本不一致（-32009）：说的是两端（不是这个页面），
+ * 两句都摆出来；版本读不出来就只说「版本不一致」。
+ */
+describe("describeFailure · 同步版本不一致", () => {
+  async function mismatch(details: Uint8Array) {
+    return new RelayError(-32009, "sync version mismatch", details);
+  }
+
+  it("Given both versions in the details, When classified, Then the message names both and goes to devices", async () => {
+    const f = describeFailure(
+      await mismatch(
+        syncVersionsDetails({
+          server_version: "0.2.0",
+          agentred_version: "0.1.0",
+        }),
+      ),
+      zhCtx,
+    );
+    expect(f.category).toBe("versionMismatch");
+    expect(f.exit).toBe("devices");
+    expect(f.message).toBe(
+      "看板没取回来，agentred 与 server 版本不一致：server 使用 0.2.0，agentred 使用 0.1.0。两端需要使用同一版本。",
+    );
+    expect(f.message).not.toContain("这个页面");
+  });
+
+  it("Given an empty server version, When classified, Then the sentence shows no empty version", async () => {
+    const f = describeFailure(
+      await mismatch(
+        syncVersionsDetails({ server_version: "", agentred_version: "0.1.0" }),
+      ),
+      enCtx,
+    );
+    expect(f.message).toBe(
+      "Couldn't load the board — agentred and the server use different versions. Both sides must use the same version.",
+    );
+  });
+
+  it("Given damaged or missing details, When classified, Then the versions stay unknown instead of failing", async () => {
+    for (const details of [new Uint8Array([0xff]), new Uint8Array()]) {
+      const f = describeFailure(await mismatch(details), enCtx);
+      expect(f.category).toBe("versionMismatch");
+      expect(f.message).toContain(
+        "agentred and the server use different versions",
+      );
+      expect(f.message).not.toContain("agentred uses");
+    }
+  });
+
+  it("Given another wire code carrying the same details, When classified, Then it is not a version mismatch", async () => {
+    const f = describeFailure(
+      new RelayError(
+        1 as never,
+        "x",
+        syncVersionsDetails({
+          server_version: "0.2.0",
+          agentred_version: "0.1.0",
+        }),
+      ),
+      zhCtx,
+    );
+    expect(f.category).not.toBe("versionMismatch");
   });
 });

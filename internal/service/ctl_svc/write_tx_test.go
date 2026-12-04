@@ -2,11 +2,13 @@ package ctl_svc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"sync"
 	"testing"
 
+	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/agentre-hub/agentre/pkg/wire/agentrewire"
 	"github.com/cago-frame/cago/pkg/consts"
 	"github.com/stretchr/testify/assert"
@@ -15,15 +17,17 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
+	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo/mock_device_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo/mock_sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
-// 一次 agrctl 写入涉及多行时（删 Agent 连带摘负责人、上移下级；改执行目标链；删部门的
+// 一次 agrctl 写入涉及多行时（删 Agent 连带摘负责人、上移下级；删部门的
 // 级联或上移；项目连成员带路径；模型连默认模型……），这些行要么一起落、要么一起不落，
 // 而且提交之后只广播一次、带这次推进到的最高版本。逐行各自提交会在中途失败时留下一个
 // 谁也没要过的中间态（它照常同步到每一台机器上），逐行广播则让每台桌面端为同一次操作
@@ -160,9 +164,21 @@ func setupStore(t *testing.T, rows []*sync_entity.SyncObject) (context.Context, 
 	devices.EXPECT().FindByFingerprint(gomock.Any(), userID, "fp-red").Return(red, nil).AnyTimes()
 
 	rec := &recordedBroadcast{}
-	accountchan_svc.SetDefault(rec)
-	t.Cleanup(func() { accountchan_svc.SetDefault(nil) })
+	installAccountChanStub(t, rec)
 	return ctx, st, rec
+}
+
+// installAccountChanStub 换上账号通道替身，并把 sync_objects 直写通道（orgwrite）的广播
+// 出口接到它上面：出口由 bootstrap 装（orgwrite 是更底层的包，不认识 service），单测不跑
+// bootstrap。断言的仍是「提交之后广播了什么」。
+func installAccountChanStub(t *testing.T, s accountchan_svc.AccountChanSvc) {
+	t.Helper()
+	accountchan_svc.SetDefault(s)
+	orgwrite.SetBroadcaster(accountchan_svc.BroadcastBestEffort)
+	t.Cleanup(func() {
+		accountchan_svc.SetDefault(nil)
+		orgwrite.SetBroadcaster(nil)
+	})
 }
 
 // assertOneCommitOneSignal：整次写入是一个事务（一次 BEGIN、一次 COMMIT），每一行都
@@ -181,11 +197,11 @@ func assertOneCommitOneSignal(t *testing.T, st *memStore, rec *recordedBroadcast
 }
 
 func runWrite(ctx context.Context, req *agentrewire.CtlWriteRequest) error {
-	_, err := New(nil, nil).Handle(ctx, fromAgentred, write(req), false)
+	_, err := New(nil, nil, nil).Handle(ctx, fromAgentred, write(req), false)
 	return err
 }
 
-// 删 Agent：摘掉部门负责人、把直接下级挂到它原来的位置、它的执行目标与项目成员关系
+// 删 Agent：摘掉部门负责人、把直接下级挂到它原来的位置、它的项目成员关系
 // 落墓碑、它自己落墓碑——一个事务，一次广播。
 func TestAtomicWrite_GivenAgentDelete_ThenLeadClearMoveUpCascadeAndTombstoneCommitOnceAndSignalOnce(t *testing.T) {
 	rows := fixtureRows()
@@ -196,7 +212,7 @@ func TestAtomicWrite_GivenAgentDelete_ThenLeadClearMoveUpCascadeAndTombstoneComm
 	require.NoError(t, runWrite(ctx, &agentrewire.CtlWriteRequest{
 		Op: agentrewire.CtlOp_CTL_OP_DELETE, Kind: agentrewire.CtlKind_CTL_KIND_AGENT, Id: 20,
 	}))
-	assertOneCommitOneSignal(t, st, rec, []string{"dept-1", "agent-2", "et-1", "pa-1", "agent-1"})
+	assertOneCommitOneSignal(t, st, rec, []string{"dept-1", "agent-2", "pa-1", "agent-1"})
 }
 
 // 中途任一步失败：整体回滚，一行都不算落，也不广播。
@@ -217,43 +233,14 @@ func TestAtomicWrite_GivenAgentDelete_WhenLastRowFails_ThenEverythingRollsBackAn
 	assert.Empty(t, rec.versions)
 }
 
-// 改执行目标链：删掉不再要的档、补上新档，一个事务。
-func TestAtomicWrite_GivenAgentBackendsReplaced_ThenDropAndAddCommitOnceAndSignalOnce(t *testing.T) {
-	ctx, st, rec := setupStore(t, fixtureRows())
-
-	require.NoError(t, runWrite(ctx, &agentrewire.CtlWriteRequest{
-		Op: agentrewire.CtlOp_CTL_OP_UPDATE, Kind: agentrewire.CtlKind_CTL_KIND_AGENT, Id: 20,
-		Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Agent{Agent: &agentrewire.CtlAgent{BackendIds: []int64{41}}}},
-		Fields:   []string{"backendIds"},
-	}))
-	require.Len(t, st.writes, 2)
-	assert.Equal(t, "et-1", st.writes[0].syncID)
-	assertOneCommitOneSignal(t, st, rec, []string{"et-1", st.writes[1].syncID})
-}
-
-// 新建 Agent 连同执行目标链：Agent 行、两档执行目标，一个事务。
-func TestAtomicWrite_GivenAgentCreateWithBackends_ThenAgentAndExecTargetsCommitOnceAndSignalOnce(t *testing.T) {
-	ctx, st, rec := setupStore(t, fixtureRows())
-
-	require.NoError(t, runWrite(ctx, &agentrewire.CtlWriteRequest{
-		Op: agentrewire.CtlOp_CTL_OP_CREATE, Kind: agentrewire.CtlKind_CTL_KIND_AGENT,
-		Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Agent{Agent: &agentrewire.CtlAgent{
-			Name: "Zed", DepartmentId: 10, BackendIds: []int64{41, 40},
-		}}},
-		Fields: []string{"name", "departmentId", "backendIds"},
-	}))
-	require.Len(t, st.writes, 3)
-	assertOneCommitOneSignal(t, st, rec, []string{st.writes[0].syncID, st.writes[1].syncID, st.writes[2].syncID})
-}
-
-// 级联删部门：子树里的 Agent（连同它们的执行目标与成员关系）、子部门、部门自己。
+// 级联删部门：子树里的 Agent（连同它们的成员关系）、子部门、部门自己。
 func TestAtomicWrite_GivenDepartmentCascadeDelete_ThenSubtreeCommitsOnceAndSignalsOnce(t *testing.T) {
 	ctx, st, rec := setupStore(t, fixtureRows())
 
 	require.NoError(t, runWrite(ctx, &agentrewire.CtlWriteRequest{
 		Op: agentrewire.CtlOp_CTL_OP_DELETE, Kind: agentrewire.CtlKind_CTL_KIND_DEPARTMENT, Id: 10, Cascade: true,
 	}))
-	assertOneCommitOneSignal(t, st, rec, []string{"et-1", "pa-1", "agent-1", "dept-2", "dept-1"})
+	assertOneCommitOneSignal(t, st, rec, []string{"pa-1", "agent-1", "dept-2", "dept-1"})
 }
 
 // 不级联删顶层部门：子部门上移、Agent 挂到系统 Agent 下、部门落墓碑。
@@ -306,4 +293,31 @@ func TestAtomicWrite_GivenModelCreateAsDefault_ThenModelAndDefaultCommitOnceAndS
 		Fields: []string{"providerId", "modelId", "isDefault"},
 	}))
 	assertOneCommitOneSignal(t, st, rec, []string{"prov-1", "prov-1"})
+}
+
+// ctl 新建供应商不带 enabled：没有模型，按规则落成停用。
+func TestAtomicWrite_GivenProviderCreateWithoutEnabled_ThenCreatedDisabled(t *testing.T) {
+	ctx, st, rec := setupStore(t, fixtureRows())
+
+	require.NoError(t, runWrite(ctx, &agentrewire.CtlWriteRequest{
+		Op: agentrewire.CtlOp_CTL_OP_CREATE, Kind: agentrewire.CtlKind_CTL_KIND_PROVIDER,
+		Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Provider{Provider: &agentrewire.CtlProvider{
+			Name: "new-provider", Type: "anthropic", ApiKey: "sk-new-0000000000000001",
+		}}},
+		Fields: []string{"name", "type", "apiKey"},
+	}))
+
+	assertOneCommitOneSignal(t, st, rec, []string{st.writes[0].syncID})
+	var created *sync_entity.SyncObject
+	for _, row := range st.rows {
+		if row.Kind == sync_entity.KindLLMProvider && row.SyncID != "prov-1" {
+			created = row
+		}
+	}
+	require.NotNil(t, created)
+	plain, err := providerkey.OpenPayload(providerkey.Default(), providerkey.Ref{UserID: userID, SyncID: created.SyncID}, created.Payload)
+	require.NoError(t, err)
+	var payload syncwire.LLMProviderPayload
+	require.NoError(t, json.Unmarshal([]byte(plain), &payload))
+	assert.False(t, payload.Enabled)
 }

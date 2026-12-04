@@ -28,6 +28,7 @@ import {
 } from "@/components/session/useSessionDecisionPorts";
 import type { LiveTurnTiming } from "@/components/session/liveTurnTiming";
 import type { SessionSend } from "@/components/session/useSessionSend";
+import type { RemovedDevice } from "@/components/session/sessionMirror";
 import type { EarlierState } from "@/components/session/useTranscriptScrollback";
 import type { SessionViewStatus } from "@/lib/sessionView";
 
@@ -54,6 +55,8 @@ export interface SessionScrollBodyProps {
   status: SessionViewStatus;
   machineName: string | undefined;
   machineLastSeenMs: number | undefined;
+  /** 已从账号移除的那台设备的最后称呼与指纹；`deviceRevoked` 横幅用它。 */
+  removedDevice?: RemovedDevice;
   /** 对端拒绝握手时它自己那句说明，见 SessionStatusBanner。 */
   protocolMismatchDetail: string | undefined;
   onReconnect: () => void;
@@ -130,6 +133,7 @@ export default function SessionScrollBody({
   status,
   machineName,
   machineLastSeenMs,
+  removedDevice,
   protocolMismatchDetail,
   onReconnect,
   relayState,
@@ -216,7 +220,7 @@ export default function SessionScrollBody({
   /**
    * 账号里没有这一份，而承载它的机器还没把内容答出来 —— 在等，不是空。
    *
-   * 判据要的是「机器有希望答」：离线 / 撤销那几档由 historyUnavailable 承接，
+   * 判据要的是「机器有希望答」：离线 / 已移除那几档由 historyUnavailable 承接，
    * 那句说的是读不到，不是在读。
    */
   const readingFromMachine =
@@ -234,7 +238,7 @@ export default function SessionScrollBody({
   /**
    * 还没有内容、但**有理由认为它会来**：这一段摆骨架（决策 2）。
    *
-   * 读不到的那几档（离线 / 撤销）不在其中——它们由 `historyUnavailable` 那句如实
+   * 读不到的那几档（离线 / 已移除）不在其中——它们由 `historyUnavailable` 那句如实
    * 说明，摆骨架等于承诺一个不会到的东西。账号登出同理：那一屏只剩重新登录。
    */
   const awaitingTranscript =
@@ -267,6 +271,7 @@ export default function SessionScrollBody({
           status={status}
           machineName={machineName}
           machineLastSeenMs={machineLastSeenMs}
+          removedDevice={removedDevice}
           protocolMismatchDetail={protocolMismatchDetail}
           // 「lost」说的是「已经不再自动重试」——一句终局的话，那就必须配一个
           // 出路，否则用户只能刷新整页而界面没说。这里给的是重开一条连接
@@ -425,7 +430,9 @@ export default function SessionScrollBody({
             data-testid="session-history-unavailable"
             className="text-sm text-muted-foreground"
           >
-            {t("session.historyUnavailableOffline")}
+            {status === "deviceRevoked"
+              ? t("session.historyUnavailableRemoved")
+              : t("session.historyUnavailableOffline")}
           </p>
         )}
         {/*

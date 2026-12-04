@@ -1,0 +1,78 @@
+{
+  "title": "Settings",
+  "sections": {
+    "registration": "Sign-up",
+    "auth": "Sign-in & tokens",
+    "rate_limit": "Rate limits",
+    "network": "Network",
+    "release": "Release check"
+  },
+  "fields": {
+    "registration_open": "Allow new accounts",
+    "allowed_email_domains": "Only these email domains",
+    "session_ttl": "Web session lifetime",
+    "access_ttl": "Device access token lifetime",
+    "refresh_ttl": "Device refresh token lifetime",
+    "device_code_ttl": "Device code lifetime",
+    "poll_interval": "Device polling interval",
+    "passkey_max": "Passkeys per account",
+    "authorize_per_ip": "Device authorization (per IP)",
+    "github_authorize_per_ip": "GitHub sign-in (per IP)",
+    "github_callback_per_ip": "GitHub callback (per IP)",
+    "passkey_register_per_ip": "Passkey registration (per IP)",
+    "passkey_register_per_account": "Passkey registration (per account)",
+    "passkey_login_per_ip": "Passkey sign-in (per IP)",
+    "introspect_per_account": "Credential check (per account)",
+    "engine_lease_per_device": "Provider lease (per device)",
+    "trusted_proxies": "Trusted proxies",
+    "port_forward_domain": "Port forward domain",
+    "release_enabled": "Check for new releases",
+    "release_base_url": "Source URL",
+    "release_cache_ttl": "Cache for"
+  },
+  "defaultIs": "Default {{value}}",
+  "reset": "Reset",
+  "on": "On",
+  "off": "Off",
+  "units": {
+    "second": "seconds",
+    "minute": "minutes",
+    "hour": "hours",
+    "day": "days",
+    "count": "keys",
+    "perMinute": "/ min"
+  },
+  "values": {
+    "empty": "Empty",
+    "none": "None",
+    "anyDomain": "Any"
+  },
+  "tags": {
+    "add": "Add {{field}}"
+  },
+  "errors": {
+    "integer": "Whole numbers only",
+    "invalid": "Not a valid value",
+    "domain": "Not a valid domain",
+    "url": "Must be an http(s) URL",
+    "tooMany": "At most {{max}}",
+    "outOfRange": "Must be between {{min}} and {{max}}",
+    "mustBeLessThan": "Must be shorter than {{field}}",
+    "trustAll": "Can't trust every address",
+    "sameAsPublicHost": "Can't be the public URL's host or a parent domain of it",
+    "unknownSection": "Unknown section",
+    "cidr": "Not a valid IP or CIDR"
+  },
+  "saveBar": {
+    "dirty": "{{count}} unsaved",
+    "invalid": "{{count}} to fix",
+    "cancel": "Cancel",
+    "save": "Save"
+  },
+  "loadFailedWhat": "Couldn't load settings",
+  "saveFailedWhat": "Couldn't save settings",
+  "releaseBaseUrlHint": "Empty uses GitHub Releases",
+  "requestSeen": "This request came from {{remote}}, X-Forwarded-For: {{xff}}",
+  "requestSeenNoXff": "This request came from {{remote}}, no X-Forwarded-For",
+  "portForwardDomainHint": "Empty turns port forwarding off"
+}

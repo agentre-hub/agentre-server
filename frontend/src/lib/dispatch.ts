@@ -2,11 +2,8 @@ import { rpcMethods } from "@agentre-hub/agentre-wire";
 /**
  * R15 / R16 的派发逻辑（从 web 发起新对话）。
  *
- * 与 Go 侧 workspace_svc.WebDispatchPlan 的视图对象同构：
- *   - 计划按序列出执行目标链每一档的原因（available / offline / unpaired /
- *     no_device / project_path_missing），Chosen 为 null = 全部档都不可用；
- *   - R15d 守卫：device_id 为空的「本机」档在浏览器语境下跳过，只在 agentred 里
- *     按顺序取第一档可用的；
+ *   - 计划由服务端的共享派发函数按设备判定（见 DispatchTargetResponse），chosen 为
+ *     null = 没有设备通过，界面逐台渲染原因，不静默失败；
  *   - R16：runtime.run 成功后立刻把这条对话保存进账号（POST /v1/saved-sessions），
  *     于是它不经手动保存就出现在「对话」页——发起即保存（2026-08-18-server-session-
  *     mirror 决策 2），镜像随即对它开始，account 持有的是完整的标题与转录。
@@ -17,9 +14,13 @@ import { rpcMethods } from "@agentre-hub/agentre-wire";
  * 这是 R19 红线在主动派活场景下的唯一例外（见 workspace_svc.WebDispatchChoice）。
  */
 import { runAckFromProtobuf, type RunParams } from "@agentre-hub/agentre-wire";
-import type { ChatImageAttachment } from "@agentre-hub/agentre-ui";
+import type {
+  ChatImageAttachment,
+  NewSessionPlanView,
+} from "@agentre-hub/agentre-ui";
 
 import { api } from "@/lib/api";
+import { deviceStatusView } from "@/lib/enginePorts";
 import { randomId } from "@/lib/randomId";
 import { RelayClient, RelayError } from "@/lib/relayClient";
 import { newConversationId } from "@/lib/conversationId";
@@ -28,78 +29,118 @@ import { machineTarget } from "@/lib/relayTarget";
 import { browserDisplayName, type RelayTicket } from "@/lib/relayTicket";
 import { encodeUserBlocks } from "@/lib/userBlocks";
 
-export type DispatchAvailability =
-  "available" | "offline" | "unpaired" | "no_device" | "project_path_missing";
-
-export interface DispatchTier {
-  rank: number;
-  /**
-   * 这一档跨机稳定且逐档唯一的标识。「在哪台机器上跑」挑定的就是它——rank 是位置
-   * 性的（重排后就变了），device_id 也不唯一（一台机器可挂多个 backend）。
-   */
-  backend_sync_id?: string;
-  device_id?: number;
-  device_name?: string;
-  backend_type?: string;
-  /** 目标设备种类（desktop / agentred）；无设备的档（本机相对 / 未配对）没有它。 */
-  kind?: string;
-  availability: DispatchAvailability;
-  current: boolean;
+/**
+ * GET /v1/workspace/dispatch-target 的应答（Go 侧 api/workspace.DispatchTargetResponse）：
+ * 共享派发函数（agentre pkg/syncwire/dispatch）对每台参与设备的判定，按派发顺序。
+ * agrctl 的账号模式读的是同一个应答。
+ */
+export interface DispatchReason {
+  /** dispatch.ReasonCode；设备通过时为空串。 */
+  code: string;
+  /** 上次在线（Unix 毫秒），不知道为 0。 */
+  last_seen: number;
+  runtime: string;
+  labels: string[];
+  project: string;
+  provider: string;
+  engine: string;
 }
 
-export interface DispatchChoice {
-  device_fingerprint: string;
+export interface DispatchDevice {
   device_id: number;
+  device_fingerprint: string;
   device_name: string;
-  /**
-   * 选中后端的**非敏感身份**（与档位行上的同源）。浏览器只把它带在 runtime.run
-   * 的 backend 上；daemon 持设备 JWT 从 /v1/engine/snapshot 按它取整份 config。
-   * ACP 启动身份（acpCommand / acpArgs）是一段任意 argv，可能夹带凭据，绝不经过
-   * 浏览器。
-   */
-  backend_sync_id?: string;
-  backend_type: string;
-  /** 目标设备种类：desktop → org/subagent/hook 可用（R17），agentred → 不可用。 */
-  kind?: string;
-  cwd?: string;
+  /** desktop / agentred。 */
+  kind: string;
+  eligible: boolean;
+  chosen: boolean;
+  reason: DispatchReason;
 }
 
-export interface DispatchPlan {
+export interface DispatchTargetResponse {
   agent_sync_id: string;
-  tiers: DispatchTier[];
-  chosen: DispatchChoice | null;
+  found: boolean;
+  /** manual / project_default / account_order；没选中时缺席。 */
+  chosen_by?: string;
+  engine: { sync_id: string; name: string; runtime: string };
+  devices: DispatchDevice[];
+  chosen: {
+    device_fingerprint: string;
+    device_id: number;
+    device_name: string;
+    kind: string;
+    cwd?: string;
+    /** 这一轮跑的引擎配置：执行端按它从账号引擎快照补全整份配置。 */
+    engine_sync_id: string;
+    runtime: string;
+  } | null;
   projects: { sync_id: string; name: string; configured: boolean }[];
 }
+
+/**
+ * 派发计划就是服务端的应答本身：草稿页把它交给共享包的设备芯片（经
+ * `toNewSessionPlanView`），派发时取 `chosen`。
+ */
+export type DispatchPlan = DispatchTargetResponse;
 
 export interface DispatchPlanQuery {
   agentSyncId: string;
   /** 空 = 不挑项目，一条不钉项目的自由会话（服务端据此不做项目路径判定）。 */
   projectSyncId?: string;
   /**
-   * 用户在「在哪台机器上跑」里挑定的那一档。空 = 由服务端按序取第一个可用的。
+   * 「只影响这一次」手动指定的设备指纹，作为 ?device= 送给服务端。空 = 由服务端按派发
+   * 顺序挑。手动那台跑不了时服务端按共享派发函数的规则退回下一级（chosen_by 如实说明）。
    *
-   * 挑档这件事只能由服务端重算：档结构（DispatchTier）上没有指纹也没有 cwd，
-   * 只有 chosen 有——R19 的例外只开给选中的那一档。浏览器自己拼不出来。
+   * 挑设备只能由服务端重算：cwd 只在 chosen 上（R19 的例外只开给选中的那台）。
    */
-  targetBackendSyncId?: string;
+  device?: string;
+  /** 本会话换用的引擎配置（模型胶囊的「引擎配置」一节）；空 = 成员生效的那份。 */
+  engineSyncId?: string;
 }
 
-/** 取某 Agent（+ 可选项目 + 可选执行档）的派发计划。
+/** 取某成员（+ 可选项目 + 可选手动指定设备 + 可选换用的引擎配置）的派发计划。
  *
- * 执行目标链按账号默认顺序（sort_order）解析 —— 用户在总览页排的就是它，所以
- * Chosen 与逐档原因天然跟着他排的顺序走，不需要任何调用方标识（决策 14）。
- *
- * 入参是结构体而不是并排三个 string：三个同步标识挨着传，写颠倒了 TypeScript
- * 一句话都不会说（都是 string），跑起来却会派到另一台机器上。 */
+ * 入参是结构体而不是并排几个 string：几个标识挨着传，写颠倒了 TypeScript 一句话都不会
+ * 说（都是 string），跑起来却会派到另一台机器上。 */
 export async function fetchDispatchPlan(
   input: DispatchPlanQuery,
 ): Promise<DispatchPlan> {
   const qs = new URLSearchParams({ agent_sync_id: input.agentSyncId });
   if (input.projectSyncId) qs.set("project_sync_id", input.projectSyncId);
-  if (input.targetBackendSyncId) {
-    qs.set("target_backend_sync_id", input.targetBackendSyncId);
-  }
-  return api<DispatchPlan>(`/v1/workspace/dispatch-target?${qs.toString()}`);
+  if (input.device) qs.set("device", input.device);
+  if (input.engineSyncId) qs.set("engine_sync_id", input.engineSyncId);
+  return api<DispatchTargetResponse>(
+    `/v1/workspace/dispatch-target?${qs.toString()}`,
+  );
+}
+
+/**
+ * 派发计划 → 共享包「将在 [设备] 上运行」的视图。设备顺序与原因原样过去（文案由共享包按
+ * 原因码写）；项目路径只有选中的那台有——服务端也只给它（R19）。
+ * `providerName` 是这份引擎配置绑定的供应商名（空 = 原生登录），应答里没有，由调用方从
+ * 账号引擎目录翻出来。
+ */
+export function toNewSessionPlanView(
+  plan: DispatchPlan,
+  engine: { providerName?: string } = {},
+): NewSessionPlanView {
+  const chosen = plan.chosen;
+  return {
+    found: plan.found && chosen !== null,
+    chosen: chosen?.device_fingerprint ?? "",
+    chosenBy: chosen ? (plan.chosen_by ?? "") : "",
+    engine: {
+      name: plan.engine.name,
+      ...(engine.providerName ? { providerName: engine.providerName } : {}),
+    },
+    devices: plan.devices.map((device) => ({
+      ...deviceStatusView(device),
+      chosen: device.chosen,
+      ...(chosen && device.device_fingerprint === chosen.device_fingerprint
+        ? { projectPath: chosen.cwd || undefined }
+        : {}),
+    })),
+  };
 }
 
 /** 标题派生：首行 + 视觉截断（镜像桌面端 sessionTitleFromFirstMessage）。 */
@@ -155,9 +196,9 @@ export interface DispatchedSession {
    */
   modelPinned: boolean;
   /**
-   * 这条对话钉住思考力度了没有。语义与上面那一格逐字同构：没选（跟随后端配置）时
+   * 这条对话钉住思考力度了没有。语义与上面那一格逐字同构：没选（跟随引擎配置）时
    * 恒为真；假只有一种含义 —— 用户选了一档、第一轮也确实按它跑了，但那台机器没能
-   * 把它记下来，于是后续轮次回到后端配置。不说出来的话，详情页会对着一条其实没钉
+   * 把它记下来，于是后续轮次回到引擎配置。不说出来的话，详情页会对着一条其实没钉
    * 住的对话显示「默认」，而用户明明选过。
    */
   reasoningEffortPinned: boolean;
@@ -205,8 +246,8 @@ export interface DispatchInput {
    */
   cliModel?: { mode: string; value: string };
   /**
-   * 这条对话选定的思考力度（六档，空 = 跟随后端配置）。空时既不带过线也不去钉:
-   * 带一个空值等于浏览器在主张「这条会话显式选了默认档」，执行端据此会把后端配置
+   * 这条对话选定的思考力度（六档，空 = 跟随引擎配置）。空时既不带过线也不去钉:
+   * 带一个空值等于浏览器在主张「这条会话显式选了默认档」，执行端据此会把引擎配置
    * 整个丢掉（规格 2026-09-01 硬不变量 6）。
    */
   reasoningEffort?: string;
@@ -218,6 +259,15 @@ export interface DispatchInput {
    */
   images?: readonly ChatImageAttachment[];
 }
+
+/**
+ * 送过线的 runtime.run 参数：领域 RunParams 里的那些格，外加引擎配置的身份
+ * （RuntimeRunRequest.engine_profile，只有 type 与 sync_id）。
+ */
+type DispatchRunParams = Partial<RunParams> &
+  Pick<RunParams, "agentId" | "conversationId"> & {
+    engineProfile: { type: string; syncId: string };
+  };
 
 export class DispatchConnectionError extends Error {
   constructor(cause: unknown) {
@@ -261,7 +311,7 @@ export async function dispatchNewConversation(
   input: DispatchInput,
 ): Promise<DispatchedSession> {
   const choice = input.plan.chosen;
-  if (!choice) throw new Error("no available exec target");
+  if (!choice) throw new Error("no available device");
   const pinTarget =
     input.modelTarget && input.modelTarget.providerKey !== ""
       ? input.modelTarget
@@ -277,7 +327,7 @@ export async function dispatchNewConversation(
   // 同上：送过线的与交回去的是同一个值，不是各 trim 一次。
   const userText = input.message.trim();
   const userBlocks = encodeUserBlocks(input.images);
-  const params: RunParams = {
+  const params: DispatchRunParams = {
     // 号在**发起端**铸：不向 server 要，那会让新建对话需要联网 + 登录。
     conversationId: newConversationId(),
     title,
@@ -291,17 +341,12 @@ export async function dispatchNewConversation(
     // 贴了图才带这一维:空数组等于在主张「这一轮有附件」,而没贴图本来就是不主张
     // （与下面档位 / 模型键那几行同一条规矩）。
     ...(userBlocks ? { userBlocks } : {}),
-    // daemon 端按 {"type": ...} 解 backend（integration_test 的既有契约）。
-    // 云端（agentred）派发只多带一个**非敏感身份** syncId：daemon 持设备 JWT 从
-    // /v1/engine/snapshot 按它取整份后端 config（含 ACP 启动身份）。ACP 启动身份
-    // 是一段任意 argv，可能夹带凭据，绝不随浏览器数据过线。桌面端不走这条 config
-    // 快照通路，因此不多带这一格。
-    backend: {
-      type: choice.backend_type,
-      ...(choice.kind === "agentred" && choice.backend_sync_id
-        ? { syncId: choice.backend_sync_id }
-        : {}),
-    },
+    // 这一轮跑的引擎配置只带**非敏感身份**：运行时类型与同步标识。执行端按
+    // engine_profile_sync_id 从账号引擎快照（agentred）或本机同步来的那份（桌面端，复核
+    // 派发后照此钉住）补全整份配置。ACP 启动身份是一段任意 argv，可能夹带凭据，绝不随
+    // 浏览器数据过线。
+    engineProfile: { type: choice.runtime, syncId: choice.engine_sync_id },
+    engineProfileSyncId: choice.engine_sync_id,
     sourceDevice: input.sourceClient.peerFingerprint,
     sourceDeviceName: browserDisplayName(),
     // 档位与模型只在**用户真的定了**时才带：空串与省略在 daemon 上解出的值相同,
@@ -317,8 +362,8 @@ export async function dispatchNewConversation(
     ...(pinCLIModel
       ? { cliModelMode: pinCLIModel.mode, cliModel: pinCLIModel.value }
       : {}),
-    // 力度是**单列**过线的（RunParams.reasoningEffort），不是塞在 backend 负载里:
-    // 浏览器发的是空壳 backend，塞进去那条路上恒为空。
+    // 力度是**单列**过线的（RunParams.reasoningEffort），不是塞在引擎配置负载里:
+    // 浏览器发的是只有身份的空壳引擎配置，塞进去那条路上恒为空。
     ...(pinEffort ? { reasoningEffort: pinEffort } : {}),
     // R17：不注入 mcpServers —— org / subagent / hook 是真身在桌面端的内置工具，
     // web 发起的对话用不了它们（发起前已由界面说明）。
@@ -339,7 +384,7 @@ export async function dispatchNewConversation(
   }
   const client = input.client ?? borrowed!.client;
   try {
-    const requestRun = async (runParams: RunParams) => {
+    const requestRun = async (runParams: DispatchRunParams) => {
       try {
         return await client.request(rpcMethods.runtimeRun, {
           ...runParams,
@@ -356,7 +401,7 @@ export async function dispatchNewConversation(
       }
     };
     let ack;
-    if (choice.kind === "agentred" && choice.backend_type === "piagent") {
+    if (choice.kind === "agentred" && choice.runtime === "piagent") {
       const generationOwner = `web-pi-generation-${randomId()}`;
       const piParams = { ...params, permissionMode: generationOwner };
       try {
@@ -526,7 +571,7 @@ async function pinCLIModelChoice(
  *
  * 与 pinModelTarget 同一条理由:`runtime.run` 上的力度只管**这一轮**（daemon 按轮
  * 取 run 参数），会话行那一格只有 `runtime.setSessionReasoningEffort` 一条写路。
- * 只过线不钉住，用户选的档位第一轮生效、随后打开详情页却读回「跟随后端配置」——
+ * 只过线不钉住，用户选的档位第一轮生效、随后打开详情页却读回「跟随引擎配置」——
  * 一句用户无法证伪的假话。
  *
  * 派发时选中的那一台既是发起端也是承载者，所以只写它一台，不做详情页那套「两台都
@@ -544,7 +589,7 @@ async function pinReasoningEffort(
     });
     return true;
   } catch {
-    // 钉不住:第一轮仍按所选档位跑了，后续轮次回到后端配置 —— 交回去让界面说。
+    // 钉不住:第一轮仍按所选档位跑了，后续轮次回到引擎配置 —— 交回去让界面说。
     return false;
   }
 }

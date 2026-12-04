@@ -1,0 +1,33 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/v1/engine/device-prefs"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "devices": [
+          {
+            "device_id": 3,
+            "fingerprint": "fp-agentred-01",
+            "name": "nuc",
+            "kind": "agentred",
+            "labels": [
+              "gpu"
+            ]
+          },
+          {
+            "device_id": 2,
+            "fingerprint": "fp-desktop-01",
+            "name": "mac",
+            "kind": "desktop",
+            "labels": []
+          }
+        ]
+      }
+    }
+  }
+}

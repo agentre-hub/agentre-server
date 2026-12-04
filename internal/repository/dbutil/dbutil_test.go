@@ -98,3 +98,10 @@ func TestDeleteBatched_GivenBatchError_ThenReturnsPartialCountAndError(t *testin
 	assert.Equal(t, int64(0), n)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
+
+// 用户输入里的 \ % _ 都按字面量匹配：反斜杠先转，后加的转义符不会被再转一遍。
+func TestContainsPattern_EscapesLikeWildcardsLiterally(t *testing.T) {
+	assert.Equal(t, "%ada%", ContainsPattern("ada"))
+	assert.Equal(t, `%100\%\_a\\b%`, ContainsPattern(`100%_a\b`))
+	assert.Equal(t, "%%", ContainsPattern(""))
+}

@@ -18,7 +18,12 @@ import {
   type RosterLoadFailure,
 } from "./AgentPickList";
 import { membersOfProject } from "./projectMembers";
-import { targetSummary, type NewConvAgent, type NewConvProject } from "./types";
+import {
+  canPickAgent,
+  targetSummary,
+  type NewConvAgent,
+  type NewConvProject,
+} from "./types";
 
 /**
  * 「从项目里挑一个 Agent」：左边项目树，右边这个项目里的 Agent。
@@ -326,65 +331,66 @@ function MemberGroup({
         <span aria-hidden="true">{`${COUNT_SEPARATOR}${agents.length}`}</span>
       </h3>
       <ul className="flex flex-col gap-2">
-        {agents.map((agent) => (
-          <li key={agent.sync_id}>
-            <button
-              type="button"
-              data-testid={`project-agent-${agent.sync_id}`}
-              disabled={!agent.has_available_target}
-              aria-disabled={!agent.has_available_target}
-              onClick={() => onPick(agent)}
-              className={cn(
-                "flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left transition-colors",
-                agent.has_available_target
-                  ? "bg-field-fill hover:bg-field-fill-hover"
-                  : "cursor-not-allowed bg-secondary",
-              )}
-            >
-              <AgentAvatar
-                name={agent.name}
-                color={agent.avatar_color}
-                iconKey={agent.avatar_icon}
-                size="sm"
-              />
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="flex items-center gap-1.5">
+        {agents.map((agent) => {
+          const pickable = canPickAgent(agent);
+          return (
+            <li key={agent.sync_id}>
+              <button
+                type="button"
+                data-testid={`project-agent-${agent.sync_id}`}
+                disabled={!pickable}
+                aria-disabled={!pickable}
+                onClick={() => onPick(agent)}
+                className={cn(
+                  "flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left transition-colors",
+                  pickable
+                    ? "bg-field-fill hover:bg-field-fill-hover"
+                    : "cursor-not-allowed bg-secondary",
+                )}
+              >
+                <AgentAvatar
+                  name={agent.name}
+                  color={agent.avatar_color}
+                  iconKey={agent.avatar_icon}
+                  size="sm"
+                />
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="flex items-center gap-1.5">
+                    <span
+                      className={cn(
+                        "truncate text-aux font-semibold",
+                        pickable ? "text-foreground" : "text-muted-foreground",
+                      )}
+                    >
+                      {agent.name}
+                    </span>
+                    {tag && (
+                      <span className="rounded-sm bg-secondary px-1.5 py-0.5 text-3xs font-medium text-decorative-foreground">
+                        {tag}
+                      </span>
+                    )}
+                  </span>
                   <span
                     className={cn(
-                      "truncate text-aux font-semibold",
-                      agent.has_available_target
-                        ? "text-foreground"
-                        : "text-muted-foreground",
+                      "truncate text-2xs",
+                      pickable
+                        ? "text-muted-foreground"
+                        : "text-status-waiting-text",
                     )}
                   >
-                    {agent.name}
+                    {targetSummary(agent, t)}
                   </span>
-                  {tag && (
-                    <span className="rounded-sm bg-secondary px-1.5 py-0.5 text-3xs font-medium text-decorative-foreground">
-                      {tag}
-                    </span>
-                  )}
                 </span>
-                <span
-                  className={cn(
-                    "truncate text-2xs",
-                    agent.has_available_target
-                      ? "text-muted-foreground"
-                      : "text-status-waiting-text",
-                  )}
-                >
-                  {targetSummary(agent, t)}
-                </span>
-              </span>
-              {agent.has_available_target && (
-                <ChevronRight
-                  aria-hidden="true"
-                  className="size-4 shrink-0 text-decorative-foreground"
-                />
-              )}
-            </button>
-          </li>
-        ))}
+                {pickable && (
+                  <ChevronRight
+                    aria-hidden="true"
+                    className="size-4 shrink-0 text-decorative-foreground"
+                  />
+                )}
+              </button>
+            </li>
+          );
+        })}
       </ul>
     </section>
   );

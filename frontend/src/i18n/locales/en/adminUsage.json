@@ -1,0 +1,24 @@
+{
+  "title": "Usage",
+  "computedAt": "Computed at {{time}}",
+  "loadFailed": "Couldn't load usage",
+  "tiles": {
+    "sync": "Synced data",
+    "saved": "Saved conversations",
+    "savedCount": "{{value}} conversations",
+    "total": "Total"
+  },
+  "top": {
+    "title": "Largest accounts",
+    "account": "Account",
+    "sync": "Synced data",
+    "saved": "Saved conversations",
+    "savedCount_one": "{{value}} conversation",
+    "savedCount_other": "{{value}} conversations",
+    "total": "Total"
+  },
+  "empty": {
+    "title": "No stored data yet",
+    "body": "Accounts show up here once they sync data or save conversations."
+  }
+}

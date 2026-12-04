@@ -7,8 +7,11 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
+	agentrewire "github.com/agentre-hub/agentre/pkg/wire/agentrewire"
 	"github.com/agentre-hub/agentre/pkg/wire/relayenvelope"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
@@ -116,3 +119,51 @@ func (s *daemonForwardingRelayStub) ForwardClient(
 }
 
 var _ relay_svc.RelaySvc = (*daemonForwardingRelayStub)(nil)
+
+// 供应商租约吊销（规格 2026-11-25「凭据 › agentred：按需租用」）只落在**被点名的那台**
+// daemon 连接上，编码成 wire 的 Notification.account_lease_revoked{provider_keys}：别的
+// 机器收不到它（下一条同步信号先到），浏览器 / 桌面端的客户端连接也收不到。Devices 为空
+// 是「账号下每一台」。
+func TestRelayDaemon_GivenLeaseRevoked_ThenOnlyTheTargetedDaemonConnectionsReceiveIt(t *testing.T) {
+	harness := newSignalHarness(t)
+	alpha := harness.machine(t, 9, "fp-alpha", device_entity.KindAgentred)
+	beta := harness.machine(t, 10, "fp-beta", device_entity.KindAgentred)
+	link := harness.client(t)
+	ctx := context.Background()
+
+	require.NoError(t, harness.accountChan.Broadcast(ctx, 7, accountchan_svc.Frame{
+		Type: accountchan_svc.FrameTypeLeaseRevoked, Devices: []string{"fp-alpha"}, ProviderKeys: []string{"openai"}}))
+	_, payload := readDaemonEnvelope(t, alpha, "被点名的 agentred 没收到吊销")
+	require.Equal(t, []string{"openai"}, decodeLeaseRevoked(t, payload))
+
+	// 栅栏：一条同步信号随后发出，没被点名的连接收到的第一帧必须是它。
+	require.NoError(t, harness.accountChan.Broadcast(ctx, 7,
+		accountchan_svc.Frame{Type: accountchan_svc.FrameTypeSyncVersion, Version: 43}))
+	_, payload = readDaemonEnvelope(t, beta, "没被点名的 agentred 收不到随后的同步信号")
+	method, version := decodeAccountNotification(t, payload)
+	require.Equal(t, "account.sync_version", method, "吊销漏到了没被点名的 daemon 连接上")
+	require.Equal(t, int64(43), version)
+	method, _ = decodeAccountNotification(t, link.next(t, relay_svc.SignalChannelID, "客户端连接收不到同步信号"))
+	require.Equal(t, "account.sync_version", method, "吊销漏到了客户端连接上")
+	_, payload = readDaemonEnvelope(t, alpha, "被点名的 agentred 收不到随后的同步信号")
+	method, _ = decodeAccountNotification(t, payload)
+	require.Equal(t, "account.sync_version", method)
+
+	// 不点名设备 = 账号下每一台 daemon 都作废；provider_keys 为空 = 那台的全部租约。
+	require.NoError(t, harness.accountChan.Broadcast(ctx, 7,
+		accountchan_svc.Frame{Type: accountchan_svc.FrameTypeLeaseRevoked}))
+	for _, conn := range []*websocket.Conn{alpha, beta} {
+		_, payload = readDaemonEnvelope(t, conn, "账号级吊销没有落到每一台 daemon 上")
+		require.Empty(t, decodeLeaseRevoked(t, payload))
+	}
+}
+
+// decodeLeaseRevoked 把保留通道上的一帧解成租约吊销通知，交回它点名的供应商。
+func decodeLeaseRevoked(t *testing.T, payload []byte) []string {
+	t.Helper()
+	var envelope agentrewire.WireFrame
+	require.NoError(t, proto.Unmarshal(payload, &envelope))
+	revoked := envelope.GetNotification().GetAccountLeaseRevoked()
+	require.NotNil(t, revoked, "吊销必须编码成 wire 的 account_lease_revoked 通知")
+	return revoked.GetProviderKeys()
+}

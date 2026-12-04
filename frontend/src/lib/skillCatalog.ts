@@ -1,6 +1,6 @@
 import { rpcMethods } from "@agentre-hub/agentre-wire";
 /**
- * 技能目录：经中继问**一档执行目标所在的那台机器**「你上面装了哪些技能包」。
+ * 技能目录：经中继问**成员会派到的那台设备**「你上面装了哪些技能包」。
  *
  * 这一块替掉的是「手打 skill id」——浏览器此前没有任何办法知道那台机器上到底装了
  * 什么，只能让用户凭记忆敲一串 id 进去。桌面端一直是从本机实际装了什么里挑的
@@ -9,9 +9,9 @@ import { rpcMethods } from "@agentre-hub/agentre-wire";
  *
  * 两处协议上的刻意设计（`MethodSkillsCatalog` 的注释是单一事实源）：
  *
- *   · **授权集由调用方报进去**（`SkillCatalogParams.authorized`）。执行目标与它的
- *     技能授权（R15e「一档一块」）存在组织架构库里，agentred 上没有那个库——让它
- *     自己猜等于让它拿别的档、或者干脆拿空授权来答。谁掌握那一档的授权谁就说出来。
+ *   · **授权集由调用方报进去**（`SkillCatalogParams.authorized`）。成员的技能授权
+ *     存在组织架构库里，agentred 上没有那个库——让它自己猜等于让它拿空授权来答。
+ *     谁掌握授权谁就说出来。
  *
  *   · **`discovery` 三态必须分别表达**。`unavailable`（这台机器此刻答不出：CLI 找
  *     不到、枚举失败）与 `unsupported`（这种 backend 没有发现器，是稳定答案）都会
@@ -20,8 +20,8 @@ import { rpcMethods } from "@agentre-hub/agentre-wire";
  *
  * 目标是**逐通道**声明的（决策 10）：技能目录是机器作用域的操作，所以它开的通道
  * 声明 `machine:<fingerprint>`（见 `relayTarget.ts`；URL 上已经没有
- * `daemon_fingerprint` 了）。那个指纹随组织读端点的每一档下行
- * （`OrgExecTargetItem.device_fingerprint`）。
+ * `daemon_fingerprint` 了）。那个指纹是调用方选定的设备（组织面「技能」卡在能跑这名
+ * 成员的设备里挑的那一台）。
  */
 import type { SkillCommandSource } from "@agentre-hub/agentre-ui";
 import {
@@ -81,10 +81,10 @@ function normalizeDiscovery(raw: string): SkillDiscovery {
 }
 
 export interface SkillCatalogInput {
-  /** 这一档所在机器的 agentred 指纹（`OrgExecTargetItem.device_fingerprint`）。 */
+  /** 要问的那台设备的指纹。 */
   fingerprint: string;
   backendType: string;
-  /** 这一档已经授权的包，用来给目录的每一行盖上 `enabled`。 */
+  /** 已经授权的包，用来给目录的每一行盖上 `enabled`。 */
   authorized: SkillAuthorization[];
 }
 
@@ -96,7 +96,7 @@ export async function fetchSkillCatalog(
   input: SkillCatalogInput,
 ): Promise<SkillCatalog> {
   if (!input.fingerprint) {
-    // 本机相对引用（浏览器语境下没有指代对象）与「后端已不在」的档都没有指纹：
+    // 本机相对引用（浏览器语境下没有指代对象）与「引擎配置已不在」的档都没有指纹：
     // 没有可拨的对象，就不该发出一次注定失败的连接。
     throw new Error("skill catalog: 这一档没有可拨的机器");
   }
@@ -179,12 +179,12 @@ export function setSkillTriState(
  * 是会话的事实,那台机器不该去猜。授权集仍由调用方报进去(理由同目录)。
  */
 export interface SkillCommandsInput {
-  /** 这一档所在机器的 agentred 指纹。 */
+  /** 这一轮所在设备的指纹。 */
   fingerprint: string;
   backendType: string;
   /** 这一轮的工作目录。留空 = 只解析 user / system 两档作用域。 */
   cwd?: string;
-  /** 这一档已经授权的包。用来算生效集,也原样交给 CLI 决定挂哪些 plugin。 */
+  /** 已经授权的包。用来算生效集,也原样交给 CLI 决定挂哪些 plugin。 */
   authorized: SkillAuthorization[];
 }
 

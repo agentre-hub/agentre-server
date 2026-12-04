@@ -2,41 +2,24 @@
   "title": "设置",
   "tabs": {
     "providers": "LLM 供应商",
-    "backends": "Agent 后端",
+    "engine-profiles": "引擎配置",
     "privacy": "隐私"
   },
   "sections": {
     "providers": "LLM 供应商",
-    "backends": "Agent 后端",
+    "engine-profiles": "引擎配置",
     "privacy": "隐私",
     "appearance": "外观",
     "language": "语言"
   },
   "syncStatus": "账号配置 · 已同步 {{count}} 台设备",
   "offlineNotice": "配置会先保存在账号中，登记设备后自动同步。",
-  "backendsNoDevice": {
-    "title": "先登记一台设备",
-    "body": "Agent 后端要跑在你的某台机器上。先在这个账号里登记桌面端或 agentred，再回来把后端指到它。",
-    "action": "去设备页"
-  },
   "errors": {
     "noOnlineAgentred": "当前没有在线的计算节点。请启动或重新连接自己的设备后再试。",
-    "builtinUnsupported": "浏览器控制台不能新建内置后端。",
-    "unsupportedBackend": "浏览器控制台不支持此后端类型。",
-    "deviceRequired": "保存前先选定这个后端在哪台设备上运行。",
-    "deviceOffline": "那台设备当前离线，什么都没探到。",
-    "deviceUnknown": "那台设备已不在账号内，请改选一台。",
-    "credential": {
-      "HERMES_LOGIN_REQUIRED": "这个 Hermes 服务需要登录，请输入用户名与密码。",
-      "HERMES_LOGIN_EXPIRED": "你的 Hermes 登录已过期，请重新登录。",
-      "HERMES_INVALID_CREDENTIALS": "用户名或密码不对。",
-      "HERMES_RATE_LIMITED": "登录尝试次数过多，请稍后再试。",
-      "HERMES_PROVIDER_UNSUPPORTED": "这个提供方需要浏览器授权，暂不支持。",
-      "HERMES_PROVIDER_UNAVAILABLE": "身份提供方暂时不可用，请稍后再试。",
-      "HERMES_PROVIDER_NOT_FOUND": "服务端不认识这个认证提供方。",
-      "HERMES_UNREACHABLE": "连不上这个 Hermes 服务，请检查地址与网络。",
-      "unknown": "这个操作在绑定设备上失败了，请重试。"
-    }
+    "builtinUnsupported": "浏览器控制台不能新建内置引擎配置。",
+    "unsupportedBackend": "浏览器控制台不支持这种运行时的引擎配置。",
+    "noRunnableDevice": "现在没有能跑这份引擎配置的设备。到设备页看看每台设备的原因。",
+    "providerLeaseUnavailable": "凭据租约过期，账号服务器连不上"
   },
   "privacy": {
     "activity": {
@@ -87,7 +70,6 @@
       "deleted": "已删除 {{count}} 个对话",
       "pending": "{{name}} 上的 {{count}} 个会在它下次上线时删除",
       "reason": {
-        "machine_protocol_violation": "执行端不支持删除，账号里的这份已删除",
         "delete_failed": "这条没删成，可以重试",
         "unknown": "这条没删成，请稍后重试"
       }

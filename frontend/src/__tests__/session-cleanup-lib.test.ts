@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import i18n from "@/i18n";
 import { api } from "@/lib/api";
+import { deviceLabelLookup, type DeviceItem } from "@/lib/devices";
 import { executeCleanup, previewCleanup } from "@/lib/sessionCleanup";
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -110,7 +111,6 @@ describe("executeCleanup", () => {
       deleted: 2,
       retained: 0,
       failed: [
-        { conversation_id: "c1", reason: "machine_protocol_violation" },
         { conversation_id: "c2", reason: "delete_failed" },
         { conversation_id: "c3", reason: "something_new" },
       ],
@@ -122,11 +122,9 @@ describe("executeCleanup", () => {
     expect(body(0)).toEqual({ conversation_ids: ["c1", "c2", "c3"] });
     expect(view.deleted).toBe(2);
     expect(view.pending).toEqual([{ label: "old", count: 3 }]);
-    expect(view.failed.map((f) => f.id)).toEqual(["c1", "c2", "c3"]);
+    expect(view.failed.map((f) => f.id)).toEqual(["c2", "c3"]);
     for (const f of view.failed) {
-      expect(f.reason).not.toMatch(
-        /machine_protocol_violation|delete_failed|something_new/,
-      );
+      expect(f.reason).not.toMatch(/delete_failed|something_new/);
       expect(f.reason).toMatch(/[一-鿿]/);
     }
   });
@@ -179,5 +177,105 @@ describe("executeCleanup", () => {
   it("第一批就失败：整个报错，交给确认框的重试", async () => {
     mockedApi.mockRejectedValue(new Error("net"));
     await expect(executeCleanup(["c1"])).rejects.toThrow("net");
+  });
+});
+
+/**
+ * 同名设备（规格 2026-11-30）：预览的机器行与执行后的待办行都只有指纹，
+ * 标签由调用方从共享设备名单算出后交进来。
+ */
+describe("清理清单的同名设备", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("en");
+  });
+  const devices: DeviceItem[] = [
+    {
+      id: 1,
+      name: "build-box",
+      display_name: "",
+      kind: "agentred",
+      platform: "linux",
+      version: "1.0.0",
+      fingerprint: "sha256:aaaaaa1111",
+      last_seen_at: 1,
+      status: 1,
+      online: true,
+      is_this_device: false,
+      protocol_mismatch: false,
+      daemon_commit: "",
+      daemon_build_known: false,
+    },
+    {
+      id: 2,
+      name: "build-box",
+      display_name: "",
+      kind: "agentred",
+      platform: "linux",
+      version: "1.0.0",
+      fingerprint: "sha256:bbbbbb2222",
+      last_seen_at: 1,
+      status: 1,
+      online: false,
+      is_this_device: false,
+      protocol_mismatch: false,
+      daemon_commit: "",
+      daemon_build_known: false,
+    },
+  ];
+  const labels = Promise.resolve(deviceLabelLookup(devices).byFingerprint);
+
+  it("Given two same-name machines, When the cleanup preview is mapped, Then each copy carries its label", async () => {
+    mockedApi.mockResolvedValue({
+      count: 3,
+      retained: 0,
+      machines: [
+        {
+          fingerprint: "sha256:aaaaaa1111",
+          name: "build-box",
+          online: true,
+          count: 2,
+        },
+        {
+          fingerprint: "sha256:bbbbbb2222",
+          name: "build-box",
+          online: false,
+          count: 1,
+        },
+      ],
+      conversation_ids: ["c1", "c2", "c3"],
+    });
+    const view = await previewCleanup(
+      { before: "all", agentId: "all", projectId: "all" },
+      NOW,
+      labels,
+    );
+    expect(view.copies.map((c) => c.label)).toEqual([
+      "build-box (agentred · aaaaaa)",
+      "build-box (agentred · bbbbbb)",
+    ]);
+  });
+
+  it("Given two same-name machines, When the cleanup executes, Then the pending rows carry their labels", async () => {
+    mockedApi.mockResolvedValue({
+      deleted: 1,
+      retained: 0,
+      pending: [
+        {
+          fingerprint: "sha256:aaaaaa1111",
+          name: "build-box",
+          count: 2,
+        },
+        {
+          fingerprint: "sha256:bbbbbb2222",
+          name: "build-box",
+          count: 1,
+        },
+      ],
+    });
+    const view = await executeCleanup(["c1"], labels);
+    expect(view.pending).toEqual([
+      { label: "build-box (agentred · aaaaaa)", count: 2 },
+      { label: "build-box (agentred · bbbbbb)", count: 1 },
+    ]);
   });
 });

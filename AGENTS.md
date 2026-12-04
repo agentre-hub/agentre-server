@@ -60,8 +60,14 @@ These are enforced mechanically. When a task conflicts with one, **stop and ask*
    Service uses repository **interfaces** for data operations (mockgen) and may orchestrate
    their shared transaction through `db.Ctx` / `db.WithContextDB`.
 
-5. **Never modify an existing migration.** Append a new patch migration to the end of
-   `migrationList()`. Prefer native SQL for DDL.
+5. **Do not modify a migration that has shipped.** Append a new patch migration to the
+   end of `migrationList()`; prefer native SQL for DDL. The four first-release baselines
+   (`202612010101`–`202612010104`: account, device, sync, session) may still be edited
+   until the first release is deployed — the first version has one schema, so new tables
+   and columns go into them. From the first deployed release on they are frozen like any
+   other migration and every change is an appended patch. Their plain `CREATE TABLE`
+   statements (no `IF NOT EXISTS`, `users` created first) are what makes a pre-baseline
+   database fail on the first statement without being changed.
 
 6. **Do not touch files unrelated to your task.** No drive-by renames, reformatting, or
    dead-code cleanup — it buries the real change and breaks `git bisect`. Flag what you
@@ -81,7 +87,7 @@ internal/
   pkg/                      cross-cutting: jwt, session, usercode, wireversion, code (i18n errors)
   task/crontab/             scheduled cleanup
   web/                      embed.FS SPA mount, /v1 passthrough
-migrations/                 gormigrate; append-only
+migrations/                 gormigrate; four frozen first-release baselines, then append-only
 frontend/                   React 19 + Vite + Tailwind + shadcn
 e2e/                        real server/MySQL/Redis smoke + `serve`/`drive` + gitignored scratch
 ```

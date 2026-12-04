@@ -16,6 +16,7 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/portforward_link_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/redirectpath"
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/pkg/session"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/portforward_svc"
@@ -25,7 +26,7 @@ import (
 // 这个文件是端口转发子域的两端（规格 2026-09-21-port-forward-subdomain「地址与路由」
 // 「转发登录」）：
 //
-//   - Dispatch 装在整棵路由树最前面：Host 是 <前缀>.<base_domain> 的请求整条归它，
+//   - Dispatch 装在整棵路由树最前面：Host 是 <前缀>.<转发域> 的请求整条归它，
 //     不经过控制台的任何路由、SPA 兜底或 CSRF 中间件；
 //   - Authorize 是控制台 Host 上的 GET /v1/port-forwards/authorize，签发一次性授权码。
 
@@ -65,8 +66,6 @@ type ForwardSessions interface {
 
 // HostConfig 是转发子域的部署事实。
 type HostConfig struct {
-	// BaseDomain 空串 = 这个部署不提供转发，Dispatch 什么都不拦。
-	BaseDomain string
 	// PublicURL 是控制台的地址，转发域把未登录的导航送回它的 authorize。
 	PublicURL string
 	// InsecureCookies 与控制台会话 cookie 同一个判据（PublicURL 的 scheme）：为真时
@@ -84,10 +83,9 @@ type Host struct {
 	devicesURL string
 }
 
-// NewHost 装配。links / sessions 为 nil 时 BaseDomain 也必须为空（部署不提供转发）；
-// 否则 Dispatch 与 Authorize 答「此刻提供不了端口转发」。
+// NewHost 装配。links / sessions 为 nil 时 Dispatch 与 Authorize 答「此刻提供不了
+// 端口转发」；转发域本身每次请求都从运行设置读。
 func NewHost(fwd *PortForward, links PrefixResolver, sessions ForwardSessions, cfg HostConfig) *Host {
-	cfg.BaseDomain = strings.ToLower(strings.TrimSuffix(cfg.BaseDomain, "."))
 	return &Host{fwd: fwd, links: links, sessions: sessions, cfg: cfg, devicesURL: ConsoleDevicesURL(cfg.PublicURL)}
 }
 
@@ -126,11 +124,12 @@ func (h *Host) Dispatch(c *gin.Context) {
 	}
 }
 
-// forwardLabel 判 Host 是不是落在转发域上，是的话交回 base_domain 之前的那一段。
-// 端口忽略、大小写不敏感；base_domain 本身与多段标签也算落在转发域上（交回的标签
+// forwardLabel 判 Host 是不是落在转发域上，是的话交回转发域之前的那一段。
+// 端口忽略、大小写不敏感；转发域本身与多段标签也算落在转发域上（交回的标签
 // 形状不对，由调用方答 404）——它们不该掉回控制台。
 func (h *Host) forwardLabel(hostport string) (string, bool) {
-	if h.cfg.BaseDomain == "" {
+	domain := portforward_svc.PortForwardDomain()
+	if domain == "" {
 		return "", false
 	}
 	host := hostport
@@ -138,10 +137,10 @@ func (h *Host) forwardLabel(hostport string) (string, bool) {
 		host = hh
 	}
 	host = strings.TrimSuffix(strings.ToLower(host), ".")
-	if host == h.cfg.BaseDomain {
+	if host == domain {
 		return "", true
 	}
-	label, ok := strings.CutSuffix(host, "."+h.cfg.BaseDomain)
+	label, ok := strings.CutSuffix(host, "."+domain)
 	return label, ok
 }
 
@@ -284,8 +283,9 @@ func (h *Host) callback(c *gin.Context, prefix string) {
 		return
 	}
 	// host-only（不带 Domain）、Path=/、HttpOnly、SameSite=Lax；https 下再加 Secure
-	// 与 __Host- 前缀——与控制台会话 cookie 同一个写法（session.SetCookie）。
-	session.SetCookie(c, h.forwardCookieName(), token, h.cfg.InsecureCookies)
+	// 与 __Host- 前缀——与控制台会话 cookie 同一个写法（session.SetCookie）。寿命与
+	// Redeem 刚写下的转发票一样，取网页登录有效期。
+	session.SetCookie(c, h.forwardCookieName(), token, runtimesettings.Current().SessionTTL, h.cfg.InsecureCookies)
 	redirect(c, redirectpath.Local(c.Query("return")))
 }
 
@@ -304,7 +304,7 @@ func (h *Host) Authorize(c *gin.Context) {
 		redirect(c, "/login?"+url.Values{"next": {c.Request.URL.RequestURI()}}.Encode())
 		return
 	}
-	if h.links == nil || h.sessions == nil || h.cfg.BaseDomain == "" {
+	if h.links == nil || h.sessions == nil || portforward_svc.PortForwardDomain() == "" {
 		h.answer(c, failureUnavailable)
 		return
 	}

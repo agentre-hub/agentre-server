@@ -23,7 +23,7 @@ type SyncStateRepo interface {
 	EnsureSeq(ctx context.Context, userID int64) error
 	// LockAccountSeq 只锁账号序列那一行，不推进它。**只能在事务里调用**，锁持到提交。
 	//
-	// 它存在的唯一理由是**加锁次序**（详见 workspace_svc.WithOrgWriteTx）：设备上行
+	// 它存在的唯一理由是**加锁次序**（详见 orgwrite.WithTx）：设备上行
 	// 先取版本号（这一行的 X 锁）再写 sync_objects 的各行；服务端直写要在同一个次序上
 	// 排队，可它的「读 → 合并 → 写」必须先加锁读那一行才知道要写什么。先调它，这次
 	// 写入就在拿到任何 sync_objects 行锁之前已经排在序列这一行上，两条路径不构成环。
@@ -39,6 +39,10 @@ type SyncStateRepo interface {
 	FindDeviceState(ctx context.Context, userID, deviceID int64) (*sync_entity.DeviceSyncState, error)
 	// TouchDeviceState 记下这台设备本次成功同步的时间。
 	TouchDeviceState(ctx context.Context, userID, deviceID, nowMs int64) error
+	// PurgeAccount 删掉一个账号名下的全部同步数据：同步对象、头像、设备同步状态、
+	// 账号序列与本机路径。不自开事务，跟着 ctx 里的事务走（删除账号与审计同一个事务）；
+	// 任何一条失败即返回，后面的表不再删。
+	PurgeAccount(ctx context.Context, userID int64) error
 }
 
 var defaultState SyncStateRepo
@@ -54,8 +58,8 @@ type stateRepo struct{}
 //
 // 推进先走一条只按 user_id 定位的普通 UPDATE，命中 0 行（这个账号还没有序列行）才落回
 // INSERT … ON DUPLICATE KEY UPDATE。建号会在同一个事务里预建那一行（见 EnsureSeq），
-// 缺行只剩绕过建号直接写 users 的来源，以及滚动发布时旧副本建出的号；
-// 两个这样的账号在重叠事务里各走一次回落仍会 ERROR 1213。不是一上来就 upsert，是因为锁的
+// 缺行只剩绕过建号、直接往 users 里写行的来源（测试夹具、手工补数据）；两个这样的账号
+// 在重叠事务里各走一次回落仍会 ERROR 1213。不是一上来就 upsert，是因为锁的
 // 范围：MySQL 9.7 实测（.dev-kit/artifacts/db-perf-fixes/nextversion-lock/），upsert
 // 命中已有行时除了那一行，还在主键的 supremum 伪记录上持一把 X 锁到提交，别的账号的
 // 取号都要等它——Push 把取号放在整批写入的事务里，一个账号的长事务于是串行化全站。
@@ -144,6 +148,12 @@ func (r *stateRepo) CurrentVersion(ctx context.Context, userID int64) (int64, er
 		return 0, err
 	}
 	return version, nil
+}
+
+// deleteAccountSeq 删掉账号的序列行。与本文件其余 sync_account_seqs 语句一样是原生
+// SQL（这张表没有 entity）；单行表，不必分批。
+func deleteAccountSeq(ctx context.Context, userID int64) error {
+	return db.Ctx(ctx).Exec("DELETE FROM sync_account_seqs WHERE user_id = ?", userID).Error
 }
 
 func (r *stateRepo) FindDeviceState(ctx context.Context, userID, deviceID int64) (*sync_entity.DeviceSyncState, error) {

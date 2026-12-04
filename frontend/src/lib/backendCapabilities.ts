@@ -38,7 +38,7 @@ function stringArray(value: unknown): string[] {
 /**
  * 解 `runtime.capabilities` 的应答。
  *
- * 解不动（对端太老、字段缺失、形状不对）时返回 **null**，而不是一份空的档位集合：
+ * 解不动（字段缺失、形状不对）时返回 **null**，而不是一份空的档位集合：
  * 空集合在契约里是「这个后端没有权限门」这句**肯定**的话，界面据此静默地不摆控件；
  * 拿它冒充「此刻问不到」，一台答不上来的机器就会被当成一台本来就没有权限门的机器
  * 悄悄放过，用户连「这里为什么空着」都问不出来。这与 skillCatalog 的
@@ -49,7 +49,7 @@ export function decodePermissionModeMeta(
 ): PermissionModeMeta | null {
   if (typeof raw !== "object" || raw === null) return null;
   const meta = (raw as { permissionMode?: unknown }).permissionMode;
-  // 这一格是 optional message：对端没报（太老 / 这条路答不出来）时它压根不在，
+  // 这一格是 optional message：对端没报（这条路答不出来）时它压根不在，
   // 那就是「没答」。
   if (typeof meta !== "object" || meta === null) return null;
 
@@ -77,7 +77,7 @@ export function decodePermissionModeMeta(
  * `Capabilities.Set` 映射逐条铺开，所以 `enabled: false` 的条目**也在**里面 ——
  * 只认名字会把 openclaw 判成支持。
  *
- * 解不动（对端太老、形状不对、这一问失败）时按「不支持」处置，与上面档位那三态
+ * 解不动（形状不对、这一问失败）时按「不支持」处置，与上面档位那三态
  * 不同：档位空着要说一句「这台机器此刻列不出档位」，而力度控件本来就有「后端不支持
  * 就整颗不渲染」这条既定处置，此刻多摆一句说明只是在说一个用户改不了的事实。
  */
@@ -106,11 +106,11 @@ const ABORT_CAPABILITY = "abort";
  *   - `false` —— 执行端报出了一份能力集，里面的 abort 为假或压根没有。Go 侧的 Set
  *     只放这个 runtime 声明的那几项，桌面端也按 `caps.Has(CapAbort)` 判，所以这是一句
  *     肯定的「停不了」，停止键整颗不摆；
- *   - `null`  —— 解不动（对端太老、空能力集、形状不对）。停止键照旧摆着：把「问不到」
+ *   - `null`  —— 解不动（空能力集、形状不对）。停止键照旧摆着：把「问不到」
  *     当成「不支持」，一台答不上来的机器上正在跑的一轮就没地方停了。
  *
- * 空能力集算「不知道」而不是「不支持」：与力度那一格对同一形状的认定一致（对端太老，
- * 整条没报），而每个真实 runtime 都会报 abort。
+ * 空能力集算「不知道」而不是「不支持」：与力度那一格对同一形状的认定一致（整条没报），
+ * 而每个真实 runtime 都会报 abort。
  */
 export function decodeAbortSupport(raw: unknown): boolean | null {
   if (typeof raw !== "object" || raw === null) return null;

@@ -8,6 +8,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/service/release_svc"
 	"github.com/agentre-hub/agentre-server/internal/task/crontab"
 	"github.com/agentre-hub/agentre-server/internal/testutils"
@@ -37,9 +38,16 @@ func TestTask_PullLatestRelease_TwoReplicasProduceOneUpstreamFetch(t *testing.T)
 	t.Cleanup(func() { _ = client.Close() })
 	upstream := &countingUpstream{}
 	orig := release_svc.Release()
-	release_svc.SetDefault(release_svc.New(
-		release_svc.Config{Enabled: true, CacheTTL: time.Hour}, upstream, client))
+	release_svc.SetDefault(release_svc.New(upstream, client))
 	t.Cleanup(func() { release_svc.SetDefault(orig) })
+	// 版本检查的开关与缓存时长都在运行设置里（规格 2026-12-03「设置」），Pull 每次
+	// 现读，因此这里改运行设置而不是构造参数。
+	prev := runtimesettings.Current()
+	t.Cleanup(func() { runtimesettings.Set(prev) })
+	settings := prev
+	settings.ReleaseEnabled = true
+	settings.ReleaseCacheTTL = time.Hour
+	runtimesettings.Set(settings)
 
 	wrapped := withPeriodLock("pull_latest_release", time.Minute, crontab.PullLatestRelease)
 

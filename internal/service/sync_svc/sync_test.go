@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/cago-frame/cago/pkg/utils/httputils"
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/smartystreets/goconvey/convey"
@@ -27,8 +28,29 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo/mock_sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
+
+// 单测不跑 bootstrap，这两个适配器与它里面那两个同形：把真实的实现接到 sync_svc 的窄
+// 接口上。换成一个自造的判据就等于把被测的判据（吊销哪些设备、清哪个项目的默认设备）
+// 换成另一个判据。
+type testLeaseRevoker struct{}
+
+func (testLeaseRevoker) ProviderLeaseRevocation(
+	before, after *syncwire.LLMProviderPayload,
+) ([]string, bool) {
+	return engine_svc.ProviderLeaseRevocation(before, after)
+}
+
+type testProjectDefaultClearer struct{}
+
+func (testProjectDefaultClearer) ClearProjectDefaultDevice(
+	ctx context.Context, userID int64, fingerprint string, projects []*sync_entity.SyncObject,
+) (int64, error) {
+	return workspace_svc.ClearProjectDefaultDevice(ctx, userID, fingerprint, projects)
+}
 
 // accountChanCall 是 stubAccountChan 记下的一次广播。
 type accountChanCall struct {
@@ -94,6 +116,13 @@ type syncMocks struct {
 	localPath *mock_sync_repo.MockSyncLocalPathRepo
 	device    *mock_device_repo.MockDeviceRepo
 	sql       sqlmock.Sqlmock
+	// deviceKinds 改写某台设备的 kind（缺席 = 桌面端）；missingDevices 里的设备号查不到行；
+	// deviceFingerprints 改写某台设备的指纹（缺席 = fp-<设备号>）；deviceErrors 里的设备号查
+	// 设备行时返回这个错误。
+	deviceKinds        map[int64]string
+	missingDevices     map[int64]bool
+	deviceFingerprints map[int64]string
+	deviceErrors       map[int64]error
 }
 
 func setupSyncTest(t *testing.T) (context.Context, *syncMocks, *syncSvc) {
@@ -107,6 +136,11 @@ func setupSyncTest(t *testing.T) (context.Context, *syncMocks, *syncSvc) {
 		avatar:    mock_sync_repo.NewMockSyncAvatarRepo(ctrl),
 		localPath: mock_sync_repo.NewMockSyncLocalPathRepo(ctrl),
 		device:    mock_device_repo.NewMockDeviceRepo(ctrl),
+
+		deviceKinds:        map[int64]string{},
+		missingDevices:     map[int64]bool{},
+		deviceFingerprints: map[int64]string{},
+		deviceErrors:       map[int64]error{},
 	}
 	device_repo.RegisterDevice(m.device)
 	// 每一次 Push 都要把上行这台机器的**指纹**记进 origin_fingerprint（决策 14），
@@ -114,14 +148,37 @@ func setupSyncTest(t *testing.T) (context.Context, *syncMocks, *syncSvc) {
 	// 路径上的常量，不是任何一条用例的判据。
 	m.device.EXPECT().Find(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, id int64) (*device_entity.Device, error) {
+			if err := m.deviceErrors[id]; err != nil {
+				return nil, err
+			}
+			if m.missingDevices[id] {
+				return nil, nil
+			}
+			kind, ok := m.deviceKinds[id]
+			if !ok {
+				kind = device_entity.KindDesktop
+			}
+			fingerprint, ok := m.deviceFingerprints[id]
+			if !ok {
+				fingerprint = fmt.Sprintf("fp-%d", id)
+			}
 			return &device_entity.Device{
-				ID: id, UserID: testUserID, Fingerprint: fmt.Sprintf("fp-%d", id),
+				ID: id, UserID: testUserID, Kind: kind, Fingerprint: fingerprint,
 			}, nil
 		}).AnyTimes()
 	sync_repo.RegisterSyncObject(m.object)
 	sync_repo.RegisterSyncState(m.state)
 	sync_repo.RegisterSyncAvatar(m.avatar)
 	sync_repo.RegisterSyncLocalPath(m.localPath)
+	// 上行这一侧要的两件别处的服务行为也在 bootstrap 里装配。单测接真实实现：两者都是
+	// 纯判定 / 纯写入，换成替身只会把被测的那条判据（吊销哪些设备、清哪个项目的默认设备）
+	// 换成另一个判据。import 只出现在测试里，生产代码仍只认 ports.go 的窄接口。
+	SetLeaseRevoker(testLeaseRevoker{})
+	SetProjectDefaultDeviceClearer(testProjectDefaultClearer{})
+	t.Cleanup(func() {
+		SetLeaseRevoker(nil)
+		SetProjectDefaultDeviceClearer(nil)
+	})
 	// 没有 EXPECT 的调用会被 gomock 判失败——「不该删排列」的那几条边界靠这一点成立。
 
 	ctx, _, sqlMock := hubtest.Database(t)
@@ -226,7 +283,7 @@ func projectItem(syncID string, base int64) PushItem {
 		SyncID:      syncID,
 		BaseVersion: base,
 		UpdatedAt:   testNow,
-		Payload:     []byte(`{"name":"alpha"}`),
+		Payload:     []byte(`{"name":"alpha","default_device_fingerprint":""}`),
 	}
 }
 
@@ -378,7 +435,7 @@ func TestPush_GivenTombstonedRow_ThenRepeatedDeleteIsAccepted(t *testing.T) {
 		captureSave(m, &saved)
 
 		item := projectItem("sync-p1", 9)
-		item.DeletedAt = testNow
+		item.DeletedAt, item.Payload = testNow, nil
 		out, err := svc.Push(ctx, PushInput{UserID: testUserID, DeviceID: testDeviceID, Items: []PushItem{item}})
 
 		assert.NoError(t, err)
@@ -414,7 +471,7 @@ func TestPush_GivenTombstoneInstantOutsideRetentionWindow_ThenClampedToServerClo
 				captureCreateBatch(m, &saved)
 
 				item := projectItem("sync-p1", 0)
-				item.DeletedAt = tc.deletedAt
+				item.DeletedAt, item.Payload = tc.deletedAt, nil
 				out, err := svc.Push(ctx, PushInput{UserID: testUserID, DeviceID: testDeviceID, Items: []PushItem{item}})
 
 				assert.NoError(t, err)
@@ -670,14 +727,15 @@ func TestPush_GivenBothArrivalOrders_ThenLastArrivalWins(t *testing.T) {
 			return saved[1]
 		}
 
+		const projectA, projectB = `{"name":"A","default_device_fingerprint":""}`, `{"name":"B","default_device_fingerprint":""}`
 		convey.Convey("A 先到、B 后到 → B 胜", func() {
-			final := run(t, `{"name":"A"}`, `{"name":"B"}`)
-			assert.Equal(t, `{"name":"B"}`, final.Payload)
+			final := run(t, projectA, projectB)
+			assert.Equal(t, projectB, final.Payload)
 			assert.Equal(t, int64(2), final.Version)
 		})
 		convey.Convey("B 先到、A 后到 → A 胜", func() {
-			final := run(t, `{"name":"B"}`, `{"name":"A"}`)
-			assert.Equal(t, `{"name":"A"}`, final.Payload)
+			final := run(t, projectB, projectA)
+			assert.Equal(t, projectA, final.Payload)
 			assert.Equal(t, int64(2), final.Version)
 		})
 	})
@@ -692,7 +750,7 @@ func TestPush_GivenPayloadWithLocalAutoIncrementID_ThenRejected(t *testing.T) {
 		// 这一条不该落库：object / state 的写方法没有 EXPECT。
 
 		item := projectItem("sync-p1", 0)
-		item.Payload = []byte(`{"name":"alpha","agent_backend_id":12}`)
+		item.Payload = []byte(`{"name":"alpha","default_device_fingerprint":"","agent_backend_id":12}`)
 		out, err := svc.Push(ctx, PushInput{UserID: testUserID, DeviceID: testDeviceID, Items: []PushItem{item}})
 
 		assert.NoError(t, err)
@@ -710,7 +768,7 @@ func TestPush_GivenPayloadWithCredential_ThenRejected(t *testing.T) {
 			onlineDevice(m)
 			expectTx(m)
 			item := projectItem("sync-b1", 0)
-			item.Payload = []byte(`{"name":"b","api_key":"sk-xxx"}`)
+			item.Payload = []byte(`{"name":"b","default_device_fingerprint":"","api_key":"sk-xxx"}`)
 			out, err := svc.Push(ctx, PushInput{UserID: testUserID, DeviceID: testDeviceID, Items: []PushItem{item}})
 			assert.NoError(t, err)
 			assert.Equal(t, PushRejectReasonPayload, out.Results[0].Reason)
@@ -720,7 +778,7 @@ func TestPush_GivenPayloadWithCredential_ThenRejected(t *testing.T) {
 			onlineDevice(m)
 			expectTx(m)
 			item := projectItem("sync-b1", 0)
-			item.Payload = []byte(`{"provider":{"provider_key":"openai","api_key":"sk-xxx"}}`)
+			item.Payload = []byte(`{"default_device_fingerprint":"","provider":{"provider_key":"openai","api_key":"sk-xxx"}}`)
 			out, err := svc.Push(ctx, PushInput{UserID: testUserID, DeviceID: testDeviceID, Items: []PushItem{item}})
 			assert.NoError(t, err)
 			assert.Equal(t, PushRejectReasonPayload, out.Results[0].Reason)
@@ -735,7 +793,7 @@ func TestPush_GivenPayloadWithCredential_ThenRejected(t *testing.T) {
 			captureCreateBatch(m, &saved)
 
 			item := projectItem("sync-b1", 0)
-			item.Kind = sync_entity.KindAgentBackend
+			item.Kind = syncwire.KindEngineProfile
 			item.Payload = []byte(`{"provider_key":"openai","device_id":"","agentred_fingerprint":"fp-a"}`)
 			_, err := svc.Push(ctx, PushInput{UserID: testUserID, DeviceID: testDeviceID, Items: []PushItem{item}})
 			assert.NoError(t, err)
@@ -753,6 +811,7 @@ func TestPush_GivenUnknownKind_ThenRejected(t *testing.T) {
 		item.Kind = "unknown_kind"
 		out, err := svc.Push(ctx, PushInput{UserID: testUserID, DeviceID: testDeviceID, Items: []PushItem{item}})
 		assert.NoError(t, err)
+		assert.Equal(t, PushStatusRejected, out.Results[0].Status)
 		assert.Equal(t, PushRejectReasonKind, out.Results[0].Reason)
 	})
 }
@@ -984,10 +1043,14 @@ func TestPull_GivenCursorAtSequenceHead_ThenWindowStillRefreshes(t *testing.T) {
 	})
 }
 
-// R16：上报组整份快照替换，且不碰同步组的任何一行。
+// R16：上报组整份快照替换，且不碰同步组的任何一行（项目行只读，默认设备与这次
+// 上报的项目都在，没有要清的东西）。
 func TestReportLocalPaths_GivenSnapshot_ThenReplacesDeviceScopedList(t *testing.T) {
 	convey.Convey("本机路径整份上报", t, func() {
 		ctx, m, svc := setupSyncTest(t)
+		expectTx(m)
+		expectAccountSeqLock(m)
+		m.object.EXPECT().ListByKinds(gomock.Any(), testUserID, []string{sync_entity.KindProject}).Return(nil, nil)
 		var got []*sync_entity.DeviceLocalPath
 		m.localPath.EXPECT().ReplaceSnapshot(gomock.Any(), testUserID, testDeviceID, gomock.Any()).DoAndReturn(
 			func(_ context.Context, _, _ int64, items []*sync_entity.DeviceLocalPath) error {
@@ -1010,6 +1073,9 @@ func TestReportLocalPaths_GivenSnapshot_ThenReplacesDeviceScopedList(t *testing.
 func TestReportLocalPaths_GivenEmptySnapshot_ThenClearsTheList(t *testing.T) {
 	convey.Convey("空快照 = 清空清单", t, func() {
 		ctx, m, svc := setupSyncTest(t)
+		expectTx(m)
+		expectAccountSeqLock(m)
+		m.object.EXPECT().ListByKinds(gomock.Any(), testUserID, []string{sync_entity.KindProject}).Return(nil, nil)
 		m.localPath.EXPECT().ReplaceSnapshot(gomock.Any(), testUserID, testDeviceID, gomock.Len(0)).Return(nil)
 		assert.NoError(t, svc.ReportLocalPaths(ctx, LocalPathsInput{UserID: testUserID, DeviceID: testDeviceID}))
 	})
@@ -1073,6 +1139,16 @@ func TestPutAvatar_GivenContentOverTheCap_ThenRejected(t *testing.T) {
 	})
 }
 
+// 含无效 UTF-8 的正文在落库之前就拒绝：MySQL 的 1366 报错会带出几个字节的原文，随错误进日志。
+func TestPutAvatar_GivenInvalidUTF8_ThenRejectedBeforeTheDatabase(t *testing.T) {
+	ctx, _, svc := setupSyncTest(t) // 没有 Save 期望
+	content := "data:image/png;base64,\xffSECRET"
+
+	err := svc.PutAvatar(ctx, AvatarInput{UserID: testUserID, ContentHash: hashutil.SHA256Hex(content), Content: content})
+
+	assert.Equal(t, code.InvalidParameter, errCode(t, err))
+}
+
 func TestPutAvatar_GivenHashMismatch_ThenRejected(t *testing.T) {
 	convey.Convey("哈希与正文对不上", t, func() {
 		ctx, _, svc := setupSyncTest(t)
@@ -1125,18 +1201,18 @@ func TestReclaimExpired_GivenTombstoneSweepFails_ThenAvatarSweepIsNotAttempted(t
 const testFingerprint = "sha256:aaaa"
 
 // deviceScopedFixture 是一张混着各种 kind 的账号级快照，其中 CLI 覆盖与项目路径
-// 属于要离开账号的那台机器。project / agent / backend 这几行**故意**也带上同一个
-// 指纹：真实账号级 backend 不以指纹为身份，写成这样是为了让「只碰覆盖与路径记录」
+// 属于要离开账号的那台机器。project / agent / 引擎配置这几行**故意**也带上同一个
+// 指纹：真实引擎配置不以指纹为身份，写成这样是为了让「只碰覆盖与路径记录」
 // 这条边界由 kind 本身而不是由数据的巧合来保证。
 func deviceScopedFixture() []*sync_entity.SyncObject {
 	return []*sync_entity.SyncObject{
 		{ID: 1, UserID: testUserID, Kind: sync_entity.KindProject, SyncID: "p1", AgentredFingerprint: testFingerprint},
 		{ID: 2, UserID: testUserID, Kind: sync_entity.KindAgent, SyncID: "a1", AgentredFingerprint: testFingerprint},
-		{ID: 3, UserID: testUserID, Kind: sync_entity.KindAgentBackend, SyncID: "b1", AgentredFingerprint: testFingerprint, Version: 10},
+		{ID: 3, UserID: testUserID, Kind: syncwire.KindEngineProfile, SyncID: "b1", AgentredFingerprint: testFingerprint, Version: 10},
 		{ID: 4, UserID: testUserID, Kind: sync_entity.KindProjectLocation, SyncID: "l1", AgentredFingerprint: testFingerprint, Version: 11},
-		{ID: 5, UserID: testUserID, Kind: sync_entity.KindAgentBackend, SyncID: "b2", AgentredFingerprint: "sha256:bbbb", Version: 12},
-		{ID: 6, UserID: testUserID, Kind: sync_entity.KindAgentBackend, SyncID: "b3", Version: 13},
-		{ID: 7, UserID: testUserID, Kind: sync_entity.KindAgentBackendCLI, SyncID: "cli-1", ScopeSyncID: "b1", AgentredFingerprint: testFingerprint, Version: 14},
+		{ID: 5, UserID: testUserID, Kind: syncwire.KindEngineProfile, SyncID: "b2", AgentredFingerprint: "sha256:bbbb", Version: 12},
+		{ID: 6, UserID: testUserID, Kind: syncwire.KindEngineProfile, SyncID: "b3", Version: 13},
+		{ID: 7, UserID: testUserID, Kind: syncwire.KindDeviceCLIPath, SyncID: "cli-1", ScopeSyncID: "claudecode", AgentredFingerprint: testFingerprint, Version: 14},
 	}
 }
 
@@ -1161,14 +1237,12 @@ func expectListLiveByFingerprint(m *syncMocks, rows []*sync_entity.SyncObject) {
 	)
 }
 
-// execTargetRow 造一条存活的执行目标行。载荷里的 `backend_sync_id` 是它引用的那一档
-// backend——键名与桌面端 sync_svc/adapter_org.go 的 `json:"backend_sync_id"` 同源，
-// 服务端 workspace_svc 的展示路径也按这个键解析。
-func execTargetRow(id int64, syncID, agentSyncID, backendSyncID string) *sync_entity.SyncObject {
+// memberEngineRow 造一条存活的成员行，执行设置引用一份引擎配置（账号级对象）。
+func memberEngineRow(id int64, syncID, profileSyncID string) *sync_entity.SyncObject {
 	return &sync_entity.SyncObject{
-		ID: id, UserID: testUserID, Kind: sync_entity.KindAgentExecTarget, SyncID: syncID,
-		Payload: fmt.Sprintf(`{"agent_sync_id":%q,"backend_sync_id":%q,"sort_order":1}`,
-			agentSyncID, backendSyncID),
+		ID: id, UserID: testUserID, Kind: sync_entity.KindAgent, SyncID: syncID,
+		Payload: fmt.Sprintf(`{"name":"m","engine":{"engine_profile_sync_id":%q,"exec_constraint":{"mode":"any"}}}`,
+			profileSyncID),
 	}
 }
 
@@ -1192,12 +1266,26 @@ func expectListByKinds(m *syncMocks, rows []*sync_entity.SyncObject) {
 	).AnyTimes()
 }
 
+// expectProjectsOnly 让撤销设备时那一次项目读取按真实语义回 fixture 里的存活项目，并钉住它只读项目。
+func expectProjectsOnly(m *syncMocks, rows []*sync_entity.SyncObject) {
+	m.object.EXPECT().ListByKinds(gomock.Any(), testUserID, []string{sync_entity.KindProject}).DoAndReturn(
+		func(_ context.Context, userID int64, _ []string) ([]*sync_entity.SyncObject, error) {
+			var out []*sync_entity.SyncObject
+			for _, row := range rows {
+				if row.UserID == userID && row.Kind == sync_entity.KindProject && !row.IsDeleted() {
+					out = append(out, row)
+				}
+			}
+			return out, nil
+		})
+}
+
 // 一台设备离开账号（控制台解除授权，或机器上 agentred logout）时，账号级同步数据里
 // **只属于这台设备**的两类行跟着消失：该指纹的 CLI 覆盖、它上面的项目路径。账号级
-// backend 身份与 llm_provider 必须继续存活。
+// 引擎配置与 llm_provider 必须继续存活。
 //
 // 必须是墓碑，不能是硬删：这些对象每台桌面端都有一份副本，硬删的话它们永远学不到，
-// 那个 backend 会作为「永久不可用的一档」一直挂在执行目标列表里；更糟的是任一台桌面端
+// 那台机器上还留着旧的 CLI 覆盖、下游游标也指不到这次删除；更糟的是任一台桌面端
 // 一旦编辑它，就会被当成新对象重新推上来复活，直接违反 R6。
 func TestPurgeDeviceSyncObjects_GivenFingerprint_ThenTombstonesOnlyThatDevicesCLIOverlaysAndLocations(t *testing.T) {
 	convey.Convey("设备离开账号时，该指纹的 CLI 覆盖与项目路径落墓碑", t, func() {
@@ -1220,7 +1308,7 @@ func TestPurgeDeviceSyncObjects_GivenFingerprint_ThenTombstonesOnlyThatDevicesCL
 		assert.NoError(t, svc.PurgeDeviceSyncObjects(ctx, testUserID, testFingerprint))
 
 		// 只有路径记录(4) 与 CLI 覆盖(7) 被落墓碑：project(1) / agent(2) / 账号级
-		// backend(3) 一行不许动，另一台机器的 backend(5) 与本机档 backend(6) 同样不许动。
+		// 引擎配置(3) 一行不许动，另一台机器的引擎配置(5) 与不带指纹的引擎配置(6) 同样不许动。
 		assert.Equal(t, []stone{{4, 101}, {7, 102}}, stones)
 	})
 }
@@ -1267,25 +1355,26 @@ func TestPurgeDeviceSyncObjects_GivenNothingScopedToTheDevice_ThenNoVersionIsBur
 	})
 }
 
-// accountIdentityFixture 在设备局部行之外放入部门与执行目标。它们都与被撤销设备
+// accountIdentityFixture 在设备局部行之外放入部门与引用引擎配置的成员。它们都与被撤销设备
 // 同账号，因此撤销时不论载荷引用谁都绝不能被连带墓碑。
 func accountIdentityFixture() []*sync_entity.SyncObject {
 	return append(deviceScopedFixture(),
 		&sync_entity.SyncObject{ID: 7, UserID: testUserID, Kind: sync_entity.KindDepartment,
 			SyncID: "d1", AgentredFingerprint: testFingerprint},
-		execTargetRow(8, "t1", "a1", "b1"),
-		execTargetRow(9, "t2", "a1", "b2"),
-		execTargetRow(10, "t3", "a1", "b3"),
+		memberEngineRow(8, "t1", "b1"),
+		memberEngineRow(9, "t2", "b2"),
+		memberEngineRow(10, "t3", "b3"),
 	)
 }
 
-// backend 身份和执行目标都是账号级对象。即使它们的载荷提到撤销设备上的旧 backend，
+// 引擎配置与引用它的成员都是账号级对象。即使它们的载荷提到被撤销设备上的东西，
 // 设备撤销仍只能删除该设备的 CLI 覆盖与项目路径，不能级联到账号身份。
-func TestPurgeDeviceSyncObjects_GivenAccountBackendAndExecTarget_ThenLeavesThemAlive(t *testing.T) {
-	convey.Convey("账号级 backend 身份与执行目标不随设备撤销而落墓碑", t, func() {
+func TestPurgeDeviceSyncObjects_GivenAccountEngineProfiles_ThenLeavesThemAlive(t *testing.T) {
+	convey.Convey("账号级引擎配置与引用它的成员不随设备撤销而落墓碑", t, func() {
 		ctx, _, m, svc := setupSyncTxTest(t)
 		expectListLiveByFingerprint(m, accountIdentityFixture())
-		// ListByKinds 没有 EXPECT：设备撤销不扫描账号级 backend 或执行目标。
+		// 只读项目（清掉以它为默认设备的项目默认值）：设备撤销不扫描账号级引擎配置或成员。
+		expectProjectsOnly(m, accountIdentityFixture())
 
 		// 两行落墓碑一次取走两个号：[101, 102]。
 		m.state.EXPECT().NextVersion(gomock.Any(), testUserID, int64(2)).Return(int64(102), nil)
@@ -1301,19 +1390,20 @@ func TestPurgeDeviceSyncObjects_GivenAccountBackendAndExecTarget_ThenLeavesThemA
 
 		assert.NoError(t, svc.PurgeDeviceSyncObjects(ctx, testUserID, testFingerprint))
 
-		// 后端身份 b1 与其执行目标 t1 都属于账号，撤销设备不得动它们；只有路径和
+		// 引擎配置 b1 与引用它的成员 t1 都属于账号，撤销设备不得动它们；只有路径和
 		// 该设备的 CLI 覆盖落墓碑。
 		assert.Equal(t, []stone{{4, 101}, {7, 102}}, stones)
 	})
 }
 
 // 落墓碑是「谁发信号」三处之一：广播必须取这批设备局部对象烧到的最高版本。
-func TestPurgeDeviceSyncObjects_GivenAccountBackendsAndExecTargets_ThenBroadcastsDeviceScopedHighestVersion(t *testing.T) {
+func TestPurgeDeviceSyncObjects_GivenAccountEngineProfiles_ThenBroadcastsDeviceScopedHighestVersion(t *testing.T) {
 	convey.Convey("只为设备局部对象的墓碑广播最高版本", t, func() {
 		ctx, _, m, svc := setupSyncTxTest(t)
 		stub := registerAccountChanStub(t)
 		expectListLiveByFingerprint(m, accountIdentityFixture())
-		// ListByKinds 没有 EXPECT：广播只覆盖本次设备局部对象的版本。
+		// 项目都不以它为默认设备：广播只覆盖本次设备局部对象的版本。
+		expectProjectsOnly(m, accountIdentityFixture())
 
 		// 两行落墓碑一次取走两个号：[101, 102]。
 		m.state.EXPECT().NextVersion(gomock.Any(), testUserID, int64(2)).Return(int64(102), nil)
@@ -1366,50 +1456,19 @@ func TestPurgeDeviceSyncObjects_GivenBroadcastFails_ThenPurgeStillSucceeds(t *te
 	})
 }
 
-// 设备撤销绝不能按执行目标中的 backend_sync_id 扫描或删除账号级对象。否则一个本机
-// CLI 覆盖的墓碑会把整个账号的执行目标列表误删。
-func TestPurgeDeviceSyncObjects_GivenExecTargetsReferencingLiveBackends_ThenNoneAreSweptAlong(t *testing.T) {
-	convey.Convey("执行目标引用的是别的、仍然活着的 backend 时不许被带走", t, func() {
-		ctx, _, m, svc := setupSyncTxTest(t)
-		rows := append(deviceScopedFixture(),
-			execTargetRow(9, "t2", "a1", "b2"),
-			execTargetRow(10, "t3", "a1", "b3"),
-			&sync_entity.SyncObject{ID: 11, UserID: testUserID, Kind: sync_entity.KindAgentExecTarget,
-				SyncID: "t4", Payload: `{"agent_sync_id":"a1"`},
-		)
-		expectListLiveByFingerprint(m, rows)
-		expectListByKinds(m, rows)
-
-		// 两行落墓碑一次取走两个号：[101, 102]。
-		m.state.EXPECT().NextVersion(gomock.Any(), testUserID, int64(2)).Return(int64(102), nil)
-
-		type stone struct{ id, version int64 }
-		var stones []stone
-		m.object.EXPECT().Tombstone(gomock.Any(), gomock.Any(), gomock.Any(), testNow).DoAndReturn(
-			func(_ context.Context, id, version, _ int64) (int64, error) {
-				stones = append(stones, stone{id, version})
-				return 1, nil
-			},
-		).Times(2)
-
-		assert.NoError(t, svc.PurgeDeviceSyncObjects(ctx, testUserID, testFingerprint))
-
-		assert.Equal(t, []stone{{4, 101}, {7, 102}}, stones)
-	})
-}
-
-// 设备撤销只处理路径与 CLI 覆盖：它不扫描账号级执行目标，避免把本机退出变成
-// 全账号对象的读取与连带删除。
-func TestPurgeDeviceSyncObjects_GivenOnlyLocationsScoped_ThenNoExecTargetLookupHappens(t *testing.T) {
-	convey.Convey("只有项目路径落墓碑时不查执行目标", t, func() {
+// 设备撤销只处理路径与 CLI 覆盖（外加清掉以它为默认设备的项目默认值）：它不扫描成员等
+// 账号级对象，避免把本机退出变成全账号对象的读取与连带删除。
+func TestPurgeDeviceSyncObjects_GivenOnlyLocationsScoped_ThenOnlyProjectsAreRead(t *testing.T) {
+	convey.Convey("只有项目路径落墓碑时只读项目", t, func() {
 		ctx, _, m, svc := setupSyncTxTest(t)
 		rows := []*sync_entity.SyncObject{
 			{ID: 4, UserID: testUserID, Kind: sync_entity.KindProjectLocation, SyncID: "l1",
 				AgentredFingerprint: testFingerprint, Version: 11},
-			execTargetRow(8, "t1", "a1", "b1"),
+			memberEngineRow(8, "t1", "b1"),
 		}
 		expectListLiveByFingerprint(m, rows)
-		// ListByKinds 没有 EXPECT：一次都不该调。
+		// 只读项目，不读成员。
+		expectProjectsOnly(m, rows)
 
 		m.state.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).Return(int64(101), nil)
 		m.object.EXPECT().Tombstone(gomock.Any(), int64(4), int64(101), testNow).Return(int64(1), nil)
@@ -1435,6 +1494,7 @@ func TestPurgeDeviceSyncObjects_GivenThreeScopedRows_ThenOneAllocationAndAllTomb
 			AgentredFingerprint: testFingerprint, Version: 15,
 		})
 		expectListLiveByFingerprint(m, rows)
+		expectProjectsOnly(m, rows)
 
 		var steps []string
 		record := func(ctx context.Context, step string) {
@@ -1630,7 +1690,7 @@ func newMemObjectRepo(rows ...*sync_entity.SyncObject) *memObjectRepo {
 }
 
 func isNaturalKind(kind string) bool {
-	return kind == sync_entity.KindProjectLocation || kind == sync_entity.KindAgentBackendCLI
+	return kind == sync_entity.KindProjectLocation || kind == syncwire.KindDeviceCLIPath
 }
 
 func (r *memObjectRepo) visible(userID int64, syncID string) *sync_entity.SyncObject {
@@ -1794,12 +1854,16 @@ func locationItem(kind, syncID string, base int64) PushItem {
 // 同一批里同一个同步标识出现两次：第二条面对的是第一条刚落下的那一版，基版本对不上
 // 就是冲突——与分两次 Push 推上来完全同形。库里最后是第二条的内容与版本，一行。
 func TestPush_GivenSameSyncIDTwiceInOneBatch_ThenSecondIsConflictAgainstTheFirst(t *testing.T) {
+	const (
+		firstProject  = `{"name":"first","default_device_fingerprint":""}`
+		secondProject = `{"name":"second","default_device_fingerprint":""}`
+	)
 	convey.Convey("同批同 sync_id", t, func() {
 		convey.Convey("server 从未见过这个同步标识", func() {
 			ctx, txLog, m, svc, store := setupPushStoreTest(t)
 			m.state.EXPECT().NextVersion(gomock.Any(), testUserID, int64(2)).Return(int64(5), nil)
 			first, second := projectItem("sync-dup", 0), projectItem("sync-dup", 0)
-			first.Payload, second.Payload = []byte(`{"name":"first"}`), []byte(`{"name":"second"}`)
+			first.Payload, second.Payload = []byte(firstProject), []byte(secondProject)
 
 			out, err := svc.Push(ctx, PushInput{UserID: testUserID, DeviceID: testDeviceID,
 				Items: []PushItem{first, second}})
@@ -1809,11 +1873,11 @@ func TestPush_GivenSameSyncIDTwiceInOneBatch_ThenSecondIsConflictAgainstTheFirst
 				{SyncID: "sync-dup", Kind: sync_entity.KindProject, Status: PushStatusAccepted, Version: 4},
 				{SyncID: "sync-dup", Kind: sync_entity.KindProject, Status: PushStatusConflict, Version: 5,
 					OverwrittenVersion: 4, OverwrittenOriginFingerprint: pushingFingerprint,
-					OverwrittenPayload: `{"name":"first"}`},
+					OverwrittenPayload: firstProject},
 			}, out.Results)
 			assert.Equal(t, []sync_entity.SyncObject{{
 				ID: 101, UserID: testUserID, Kind: sync_entity.KindProject, SyncID: "sync-dup",
-				Payload: `{"name":"second"}`, Version: 5, SyncUpdatedAt: testNow,
+				Payload: secondProject, Version: 5, SyncUpdatedAt: testNow,
 				OriginFingerprint: pushingFingerprint, Createtime: testNow, Updatetime: testNow,
 			}}, store.snapshot())
 			assert.Equal(t, []string{hubtest.TxBegin, hubtest.TxCommit}, txLog.Events())
@@ -1826,7 +1890,7 @@ func TestPush_GivenSameSyncIDTwiceInOneBatch_ThenSecondIsConflictAgainstTheFirst
 			})
 			m.state.EXPECT().NextVersion(gomock.Any(), testUserID, int64(2)).Return(int64(5), nil)
 			first, second := projectItem("sync-dup", 3), projectItem("sync-dup", 3)
-			first.Payload, second.Payload = []byte(`{"name":"first"}`), []byte(`{"name":"second"}`)
+			first.Payload, second.Payload = []byte(firstProject), []byte(secondProject)
 
 			out, err := svc.Push(ctx, PushInput{UserID: testUserID, DeviceID: testDeviceID,
 				Items: []PushItem{first, second}})
@@ -1837,10 +1901,10 @@ func TestPush_GivenSameSyncIDTwiceInOneBatch_ThenSecondIsConflictAgainstTheFirst
 			assert.Equal(t, PushStatusConflict, out.Results[1].Status)
 			assert.Equal(t, int64(5), out.Results[1].Version)
 			assert.Equal(t, int64(4), out.Results[1].OverwrittenVersion)
-			assert.Equal(t, `{"name":"first"}`, out.Results[1].OverwrittenPayload)
+			assert.Equal(t, firstProject, out.Results[1].OverwrittenPayload)
 			assert.Equal(t, []sync_entity.SyncObject{{
 				ID: 11, UserID: testUserID, Kind: sync_entity.KindProject, SyncID: "sync-dup",
-				Payload: `{"name":"second"}`, Version: 5, SyncUpdatedAt: testNow,
+				Payload: secondProject, Version: 5, SyncUpdatedAt: testNow,
 				OriginFingerprint: pushingFingerprint, Createtime: 111, Updatetime: testNow,
 			}}, store.snapshot())
 		})
@@ -1850,7 +1914,7 @@ func TestPush_GivenSameSyncIDTwiceInOneBatch_ThenSecondIsConflictAgainstTheFirst
 // R4b 合并在库里的结果：自然键上原来那行落墓碑（拿较小的号），本次上行以更大的号存活。
 // 两种带自然键的 kind 同一套规则。
 func TestPush_GivenNaturalKeyTakenByStoredRow_ThenStoredRowTombstonedAndIncomingLives(t *testing.T) {
-	for _, kind := range []string{sync_entity.KindProjectLocation, sync_entity.KindAgentBackendCLI} {
+	for _, kind := range []string{sync_entity.KindProjectLocation, syncwire.KindDeviceCLIPath} {
 		convey.Convey("自然键被库里另一行占着: "+kind, t, func() {
 			ctx, _, m, svc, store := setupPushStoreTest(t, &sync_entity.SyncObject{
 				ID: 55, UserID: testUserID, Kind: kind, SyncID: "old", ScopeSyncID: "scope-1",
@@ -2108,5 +2172,41 @@ func TestPush_GivenMemoryObject_ThenAcceptedAndStoredVerbatim(t *testing.T) {
 		assert.Equal(t, PushStatusAccepted, out.Results[0].Status)
 		assert.Equal(t, sync_entity.KindMemory, saved[0].Kind)
 		assert.Equal(t, payload, saved[0].Payload)
+	})
+}
+
+// 设备离开账号时它的项目路径落墓碑；项目的默认设备若正是它，就一并清掉并随同步下发
+// （与控制台删一条路径、桌面端移除路径同一条：默认设备必须在项目上有路径）。项目行与
+// 墓碑同一个事务，取号排在墓碑之后，广播带这次推进到的最高版本。
+func TestPurgeDeviceSyncObjects_GivenProjectDefaultIsTheDevice_ThenDefaultClearedInTheSameTransaction(t *testing.T) {
+	convey.Convey("被撤销设备是项目默认设备时，默认设备一并清掉", t, func() {
+		ctx, _, m, svc := setupSyncTxTest(t)
+		stub := registerAccountChanStub(t)
+		rows := []*sync_entity.SyncObject{
+			{ID: 1, UserID: testUserID, Kind: sync_entity.KindProject, SyncID: "p1",
+				Payload: fmt.Sprintf(`{"name":"Shop","default_device_fingerprint":%q,"future":1}`, testFingerprint)},
+			{ID: 2, UserID: testUserID, Kind: sync_entity.KindProject, SyncID: "p2",
+				Payload: `{"name":"Blog","default_device_fingerprint":"sha256:other"}`},
+			{ID: 4, UserID: testUserID, Kind: sync_entity.KindProjectLocation, SyncID: "l1",
+				ScopeSyncID: "p1", AgentredFingerprint: testFingerprint, Version: 11},
+		}
+		expectListLiveByFingerprint(m, rows)
+		expectListByKinds(m, rows)
+		m.state.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).Return(int64(101), nil)
+		m.object.EXPECT().Tombstone(gomock.Any(), int64(4), int64(101), testNow).Return(int64(1), nil)
+		m.state.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).Return(int64(102), nil)
+		var saved []*sync_entity.SyncObject
+		m.object.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, o *sync_entity.SyncObject) error { saved = append(saved, o); return nil })
+
+		assert.NoError(t, svc.PurgeDeviceSyncObjects(ctx, testUserID, testFingerprint))
+
+		if !assert.Len(t, saved, 1) {
+			return
+		}
+		assert.Equal(t, "p1", saved[0].SyncID)
+		assert.Equal(t, int64(102), saved[0].Version)
+		assert.JSONEq(t, `{"name":"Shop","default_device_fingerprint":"","future":1}`, saved[0].Payload)
+		assert.Equal(t, []accountChanCall{{accountID: testUserID, version: 102}}, stub.recordedCalls())
 	})
 }

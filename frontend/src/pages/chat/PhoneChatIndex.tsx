@@ -43,6 +43,7 @@ import {
   IndexRefreshBar,
   LoadMore,
   SaveButton,
+  sessionPathTargetOf,
   type SessionIndexAgent,
   type SessionPathTarget,
 } from "@/components/session/SessionIndex";
@@ -460,10 +461,8 @@ export function PhoneChatIndex({
         <span>{subline.text || t("chat.phone.draftImageOnly")}</span>
       </>
     );
-    const href =
-      row.deviceId === undefined
-        ? undefined
-        : sessionPath({ ...row, deviceId: row.deviceId });
+    const target = sessionPathTargetOf(row);
+    const href = target === undefined ? undefined : sessionPath(target);
     const leaving = leavingKeys.has(row.key);
     const entering = swap.entering.has(row.key);
     return (

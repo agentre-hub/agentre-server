@@ -87,9 +87,6 @@ const (
 var (
 	// ErrMachineOffline 执行那条对话的机器现在联系不上：删除留一条待办，机器回来时补删。
 	ErrMachineOffline = errors.New("saved_session_svc: machine is offline")
-	// ErrMachineProtocolViolation 表示已通过版本握手的执行端缺少当前协议要求的方法。
-	// 这不是可通过重试恢复的传输失败，也不是需要兼容的旧版本。
-	ErrMachineProtocolViolation = errors.New("saved_session_svc: machine violated the negotiated protocol")
 )
 
 // SessionMirror 是保存 / 删除这一侧对「镜像」的全部需要（ISP：只有开始与清除两件
@@ -109,14 +106,13 @@ type SessionMirror interface {
 // agentred 上删的是会话行与它的全部转录，桌面端上删的是那台电脑自己那条对话
 // 本体，两种端一视同仁（决策 16）。
 //
-// 把 Protobuf RPC method-not-found 翻成 ErrMachineProtocolViolation
-// 是**实现方**的事：wire 上的
-// 错误码只该出现在会说 wire 的那一层（对照桌面端的 wire.SessionDeleteCallError），
-// 本层只认下面这两个判据。
+// wire 上的错误码只该出现在会说 wire 的那一层（对照桌面端的
+// wire.SessionDeleteCallError），本层只认下面两个判据——「方法不存在」也是「这一次没
+// 删成」，两端版本必须完全相同，它不代表对面太老。
 type MachineSessionDeleter interface {
 	// DeleteOnMachine 回 nil = 那一端已经没有这条会话了。这是**后置条件**而不是
-	// 「删了几行」，因此重复删除照样回 nil。联系不上回 ErrMachineOffline；对面太老、
-	// 违反已协商协议回 ErrMachineProtocolViolation；其余错误当成「这一次没删成」。
+	// 「删了几行」，因此重复删除照样回 nil。联系不上回 ErrMachineOffline；其余错误
+	// 都当成「这一次没删成」——留一条待办，下一轮再删。
 	DeleteOnMachine(ctx context.Context, ref SessionRef) error
 }
 
@@ -318,14 +314,14 @@ func (s *savedSessionSvc) notifyInitiator(
 	target.MachineFingerprint = initiator
 	target.PeerFingerprint = initiator
 	outcome, err := s.deleteOrQueue(ctx, target)
-	if err != nil && !errors.Is(err, ErrMachineProtocolViolation) {
+	if err != nil {
 		return "", "", err
 	}
 	return initiator, outcome, nil
 }
 
 // deleteOrQueue 通知 ref.MachineFingerprint 那台机器删除；联系不上或这次没删成就给它
-// 记一条待办。协议违约原样上交，不留待办。
+// 记一条待办。只有待办本身没记下来才算失败——那意味着执行端那一份会被静默地永远留着。
 func (s *savedSessionSvc) deleteOrQueue(ctx context.Context, ref SessionRef) (MachineDeleteOutcome, error) {
 	if ref.MachineFingerprint == "" {
 		// 没有机器可通知（没有名单行、也没有可用的执行端指纹：设备调用方已经删了自己
@@ -334,40 +330,32 @@ func (s *savedSessionSvc) deleteOrQueue(ctx context.Context, ref SessionRef) (Ma
 		return MachineDeleted, nil
 	}
 	err := machineDeleter.DeleteOnMachine(ctx, ref)
-	switch {
-	case err == nil:
+	if err == nil {
 		logger.Ctx(ctx).Info("saved_session_svc.Delete: both copies deleted",
 			zap.Int64("userId", ref.UserID),
 			zap.String("machineFingerprint", ref.MachineFingerprint),
 			zap.String("peerFingerprint", ref.Initiator()),
 			zap.String("conversationId", ref.ConversationID))
 		return MachineDeleted, nil
-	case errors.Is(err, ErrMachineProtocolViolation):
-		logger.Ctx(ctx).Error("saved_session_svc.Delete: machine violated the negotiated protocol",
-			zap.Int64("userId", ref.UserID),
-			zap.String("machineFingerprint", ref.MachineFingerprint),
-			zap.String("peerFingerprint", ref.Initiator()),
-			zap.String("conversationId", ref.ConversationID), zap.Error(err))
-		return "", err
-	default:
-		// 离线，或这一次没删成：都是「等它回来再删一遍就成了」，留一条待办。
-		now := time.Now().UnixMilli()
-		if addErr := agent_session_repo.DeleteTodo().AddDeleteTodo(ctx, &agent_session_entity.DeleteTodo{
-			UserID:            ref.UserID,
-			ConversationID:    ref.ConversationID,
-			DeviceFingerprint: ref.MachineFingerprint,
-			Createtime:        now,
-		}); addErr != nil {
-			// 待办没记下来，删除就没走完：如实报错，别让执行端那一份被静默地永远
-			// 留着。重试是安全的——两边都幂等。
-			return "", addErr
-		}
-		logger.Ctx(ctx).Info("saved_session_svc.Delete: server copy deleted, peer delete pending",
-			zap.Int64("userId", ref.UserID),
-			zap.String("machineFingerprint", ref.MachineFingerprint),
-			zap.String("peerFingerprint", ref.Initiator()),
-			zap.String("conversationId", ref.ConversationID),
-			zap.Error(err))
-		return MachineDeletePending, nil
 	}
+	// 离线，或这一次没删成（包括对端回「方法不存在」）：都是「等它回来再删一遍就成了」，
+	// 留一条待办。
+	now := time.Now().UnixMilli()
+	if addErr := agent_session_repo.DeleteTodo().AddDeleteTodo(ctx, &agent_session_entity.DeleteTodo{
+		UserID:            ref.UserID,
+		ConversationID:    ref.ConversationID,
+		DeviceFingerprint: ref.MachineFingerprint,
+		Createtime:        now,
+	}); addErr != nil {
+		// 待办没记下来，删除就没走完：如实报错，别让执行端那一份被静默地永远留着。
+		// 重试是安全的——两边都幂等。
+		return "", addErr
+	}
+	logger.Ctx(ctx).Info("saved_session_svc.Delete: server copy deleted, peer delete pending",
+		zap.Int64("userId", ref.UserID),
+		zap.String("machineFingerprint", ref.MachineFingerprint),
+		zap.String("peerFingerprint", ref.Initiator()),
+		zap.String("conversationId", ref.ConversationID),
+		zap.Error(err))
+	return MachineDeletePending, nil
 }

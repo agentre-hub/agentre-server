@@ -35,6 +35,8 @@ type Hooks struct {
 	// OnHeartbeat 在服务端每次心跳时调用，**不依赖对端配合**。凭据撤销的复查必须挂在
 	// 这条路径上：只挂在 OnPeerActivity 上的话，一个只发帧、从不回应 ping 的对端
 	// （读期限被自己的帧不断续上）就永远轮不到复查，撤销形同虚设。
+	//
+	// Connection.Recheck 跑的也是它：撤销信号到了就当场复查，心跳只是兜底。
 	OnHeartbeat func() error
 }
 
@@ -69,6 +71,10 @@ type Connection interface {
 	ReadMessage() (messageType int, data []byte, err error)
 	WriteMessage(messageType int, data []byte) error
 	Close() error
+	// Recheck 让这条连接**当场**跑一次 OnHeartbeat 的复查，不等下一个心跳：判死就走与
+	// 心跳同一条 1008 关闭路径，判过就什么都不做。不阻塞、可在任意 goroutine 调用，
+	// 连接已关时是空操作；连着叫几次在还没轮到之前合并成一次。
+	Recheck()
 }
 
 // Transport 将 HTTP 请求升级为受生命周期策略管理的 WebSocket 连接。
@@ -109,6 +115,10 @@ type connection struct {
 	done         chan struct{}
 	closeOnce    sync.Once
 	writeMu      sync.Mutex
+
+	// recheck 是 Recheck 交给心跳 goroutine 的请求，一格：复查与心跳因此在同一个
+	// goroutine 上串行跑，判死之后的收场也只有那一处。
+	recheck chan struct{}
 }
 
 // New 创建采用固定生产生命周期策略的 WebSocket 传输组件。
@@ -139,6 +149,7 @@ func (t *transport) Upgrade(w http.ResponseWriter, r *http.Request, hooks Hooks)
 		writeTimeout: t.timing.writeTimeout,
 		hooks:        hooks,
 		done:         make(chan struct{}),
+		recheck:      make(chan struct{}, 1),
 	}
 	conn.SetReadLimit(t.readLimit)
 	if err := peer.extendReadDeadline(); err != nil {
@@ -222,6 +233,13 @@ func (p *connection) WriteMessage(messageType int, data []byte) error {
 	return nil
 }
 
+func (p *connection) Recheck() {
+	select {
+	case p.recheck <- struct{}{}:
+	default:
+	}
+}
+
 func (p *connection) Close() error {
 	p.closeOnce.Do(func() {
 		close(p.done)
@@ -273,17 +291,30 @@ func (p *connection) heartbeat(interval time.Duration) {
 	for {
 		select {
 		case <-ticker.C:
-			if p.hooks.OnHeartbeat != nil {
-				if err := p.hooks.OnHeartbeat(); err != nil {
-					p.terminate(err)
-					return
-				}
+			if !p.heartbeatCheck() {
+				return
 			}
 			if err := p.writeControl(websocket.PingMessage, nil); err != nil {
+				return
+			}
+		case <-p.recheck:
+			if !p.heartbeatCheck() {
 				return
 			}
 		case <-p.done:
 			return
 		}
 	}
+}
+
+// heartbeatCheck 跑一次 OnHeartbeat 的复查，判死就断开并交回 false。
+func (p *connection) heartbeatCheck() bool {
+	if p.hooks.OnHeartbeat == nil {
+		return true
+	}
+	if err := p.hooks.OnHeartbeat(); err != nil {
+		p.terminate(err)
+		return false
+	}
+	return true
 }

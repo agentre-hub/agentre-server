@@ -65,7 +65,7 @@ const listResponse = {
 async function openRevokeDialog(deviceName: string) {
   const row = screen
     .getByText(deviceName)
-    .closest('[data-slot="card"]') as HTMLElement;
+    .closest('[data-testid^="device-row-"]') as HTMLElement;
   // Radix 的菜单开在 pointerdown 上，不是 click。
   fireEvent.pointerDown(
     within(row).getByRole("button", { name: `Actions for ${deviceName}` }),
@@ -93,20 +93,21 @@ describe("device management page", () => {
 
     expect(await screen.findByText("nuc-01")).toBeTruthy();
     expect(screen.getByText("laptop")).toBeTruthy();
-    expect(screen.getByText(/Compute node/)).toBeTruthy();
-    // 精确匹配「Desktop」类型 chip：TopBar 的 Fresh（Desktop connected）也含
-    // Desktop 子串，宽正则会把两个都捞回来（设计对齐后页面多了一个 Desktop 文本）。
-    expect(screen.getByText("Desktop")).toBeTruthy();
-    expect(screen.getByText(/linux/)).toBeTruthy();
-    expect(screen.getByText(/darwin/)).toBeTruthy();
-    // 在线态列来自 API 的 online 字段（真实中继在线态），不是 status 推算（R20）：
+    // 参与派发的两台走共享包的设备行：类型、系统写在副行。
+    const nucCard = screen
+      .getByText("nuc-01")
+      .closest('[data-testid^="device-row-"]') as HTMLElement;
+    const laptopCard = screen
+      .getByText("laptop")
+      .closest('[data-testid^="device-row-"]') as HTMLElement;
+    expect(within(nucCard).getByText("agentred")).toBeTruthy();
+    expect(within(nucCard).getByText("linux")).toBeTruthy();
+    expect(within(laptopCard).getByText("Desktop")).toBeTruthy();
+    expect(within(laptopCard).getByText("darwin")).toBeTruthy();
+    // 在线态来自 API 的 online 字段（真实中继在线态），不是 status 推算（R20）：
     // 逐行断言；desktop 离线要表达 App 未运行，而不是笼统的机器离线。
-    const nucCard = screen.getByText("nuc-01").closest('[data-slot="card"]');
-    const laptopCard = screen.getByText("laptop").closest('[data-slot="card"]');
-    expect(within(nucCard as HTMLElement).getByText(/Online/)).toBeTruthy();
-    expect(
-      within(laptopCard as HTMLElement).getByText(/Agentre is not running/),
-    ).toBeTruthy();
+    expect(within(nucCard).getByLabelText("Online")).toBeTruthy();
+    expect(within(laptopCard).getByText(/Agentre isn't running/)).toBeTruthy();
   });
 
   it("revoke confirmation carries the R4 delay note, then revokes and removes the device", async () => {
@@ -223,7 +224,7 @@ describe("device management page", () => {
 
     renderDevices();
     const row = (await screen.findByText("retired")).closest(
-      '[data-slot="card"]',
+      '[data-testid^="device-row-"]',
     ) as HTMLElement;
 
     // 已撤销行连行级菜单都不渲染（没有可做的动作）
@@ -258,76 +259,27 @@ describe("设备页:撤销要点名是哪一台", () => {
   });
 
   /**
-   * 「最后在线」用相对时刻，绝对时刻退到 title 上 —— 这是全站其余各处已经在用的
-   * 那一套（会话索引、状态横幅、总览、组织面详情头都是 formatRelativeTime +
-   * title）。此前这一页是裸的 `toLocaleString()`，一串机器格式的年月日时分秒挤在
-   * 一行 mono 小字里，读起来比「3 分钟前」慢得多，也和别处对不上。
-   *
-   * 断言挑的是**离线**那一行：在线的行副行里根本没有时间（见下面两条）。
+   * 「上次在线」只在它不在线时说，而且说相对时刻（共享设备行的说法）：在线徽标来自
+   * Redis 的在线登记，`last_seen_at` 却是中继保持连接期间不刷新的库字段——两者并排就成了
+   * 「在线 · 1 小时前」这种自相矛盾的副行。
    */
-  it("最后在线是相对时刻,绝对时刻退到 title 上", async () => {
+  it("离线的设备说上次在线的相对时刻，在线的设备不说时间", async () => {
     mockedApi.mockImplementation(async (path) => {
       if (path === "/v1/devices") return listResponse;
       throw new Error("unexpected call: " + path);
     });
     renderDevices();
-    const row = (await screen.findByText("laptop")).closest(
-      '[data-slot="card"]',
+    const laptop = (await screen.findByText("laptop")).closest(
+      '[data-testid^="device-row-"]',
     ) as HTMLElement;
+    const nuc = screen
+      .getByText("nuc-01")
+      .closest('[data-testid^="device-row-"]') as HTMLElement;
 
-    const meta = within(row).getByTestId("device-meta");
-    expect(meta.textContent).not.toMatch(/\d{4}/); // 不再出现年份
-    expect(meta.getAttribute("title")).toContain(
-      new Date(1753990000000).toLocaleString(),
-    );
-  });
-
-  /**
-   * 在线的行不显示时间。
-   *
-   * 在线徽标来自 Redis 的在线登记（30 秒 TTL），`last_seen_at` 却是中继保持连接期间
-   * 根本不刷新的库字段 —— 两者无条件并排拼在一起，实测就出现了「在线 · linux ·
-   * 0.1.0 · 1小时前」这种自己打自己脸的副行。在线这件事已经由徽标和状态点说完了，
-   * 「上次活跃」只在它不在线、也就是那个时刻真的是最后一次见到它的时候才有意义。
-   *
-   * 修的是呈现，不是 `last_seen_at` 的刷新策略：让中继每 30 秒回写一次库，等于给
-   * 每台设备加一条恒定写入，换来的只是一个此刻没人需要的精确值。
-   */
-  it("在线的设备副行不说时间，也不在 title 上挂一个过期的绝对时刻", async () => {
-    mockedApi.mockImplementation(async (path) => {
-      if (path === "/v1/devices") return listResponse;
-      throw new Error("unexpected call: " + path);
-    });
-    renderDevices();
-    const row = (await screen.findByText("nuc-01")).closest(
-      '[data-slot="card"]',
-    ) as HTMLElement;
-
-    // 在线徽标仍在（在线这件事没被删掉，只是不再由一个陈旧的时刻重复一遍）。
-    expect(within(row).getByText(/Online/)).toBeTruthy();
-    const meta = within(row).getByTestId("device-meta");
-    // 副行只剩平台与版本，一个字的时间都没有。
-    expect(meta.textContent).toBe("linux · 0.4.0");
-    // title 也不挂：那上面是同一个陈旧时刻的绝对形态，悬停一样会读到矛盾。
-    expect(meta.getAttribute("title")).toBeNull();
-  });
-
-  it("离线的设备副行才说上次活跃", async () => {
-    mockedApi.mockImplementation(async (path) => {
-      if (path === "/v1/devices") return listResponse;
-      throw new Error("unexpected call: " + path);
-    });
-    renderDevices();
-    const row = (await screen.findByText("laptop")).closest(
-      '[data-slot="card"]',
-    ) as HTMLElement;
-
-    const meta = within(row).getByTestId("device-meta");
-    // 平台 · 版本之后还有一段，那一段就是「上次活跃」；它的绝对形态挂在 title 上。
-    expect(meta.textContent).toMatch(/^darwin · 0\.3\.0 · .+/);
-    expect(meta.getAttribute("title")).toContain(
-      new Date(1753990000000).toLocaleString(),
-    );
+    const offline = within(laptop).getByText(/Last online/);
+    expect(offline.textContent).not.toMatch(/\d{4}/); // 不出现年份
+    expect(within(nuc).queryByText(/Last online/)).toBeNull();
+    expect(nuc.textContent).not.toMatch(/ago/);
   });
 
   it("每一行的菜单各自报出是哪台机器的菜单", async () => {

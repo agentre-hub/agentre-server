@@ -3,10 +3,14 @@
  * 负责人。上级部门候选按 `isValidOrgDepartmentDrop` 过滤掉自己与自己的后代——
  * 判据与拖拽的非法落点同一条（规格「详情」：置灰判据与拖拽非法落点同一条；这里
  * 没有拖拽，但成环这条硬约束不因为换了交互方式就不管）。
+ *
+ * 负责人下面是「成员默认引擎」（规格 2026-11-25「部门」）：与成员同一张共享引擎卡，第一项
+ * 跟随上级部门（顶层跟随账号默认）。
  */
 import * as React from "react";
 
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router-dom";
 
 import { useIsMobile } from "@/components/use-is-mobile";
 
@@ -16,6 +20,7 @@ import type { RowMenuItem } from "./OrgDetailHeader";
 import {
   IdentityFields,
   isValidOrgDepartmentDrop,
+  OrgEngineField,
   Select,
   SelectContent,
   SelectItem,
@@ -25,7 +30,16 @@ import {
   type OrgDepartmentModel,
 } from "@agentre-hub/agentre-ui";
 
+import type { EngineProvider } from "@/lib/engineCatalog";
+
 import type { OrgIdMaps } from "./adapter";
+import {
+  buildEngineOptions,
+  departmentFollow,
+  inheritedOption,
+  type OrgEngineProfileItem,
+} from "./engine";
+import { engineProfileCreatePath } from "@/lib/engineProfileCreate";
 import {
   OrgDetailChip,
   OrgDetailHeader,
@@ -38,6 +52,8 @@ export interface OrgDepartmentDetailProps {
   departmentModel: OrgDepartmentModel;
   agents: OrgAgentModel[];
   departments: OrgDepartmentModel[];
+  engineProfiles: readonly OrgEngineProfileItem[];
+  providers: readonly EngineProvider[];
   maps: OrgIdMaps;
   onUpdate: (fields: DepartmentFields) => Promise<void>;
   onDelete: () => Promise<void>;
@@ -53,6 +69,11 @@ export function OrgDepartmentDetail(props: OrgDepartmentDetailProps) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
   const { department, departmentModel } = props;
+  const navigate = useNavigate();
+  const engine = React.useMemo(
+    () => buildEngineOptions(props.engineProfiles, props.providers),
+    [props.engineProfiles, props.providers],
+  );
 
   const [deleteOpen, setDeleteOpen] = React.useState(false);
 
@@ -222,6 +243,17 @@ export function OrgDepartmentDetail(props: OrgDepartmentDetailProps) {
               </SelectContent>
             </Select>
           </div>
+          <OrgEngineField
+            scope="department"
+            value={engine.idOf(department.default_engine_profile_sync_id)}
+            profiles={engine.options}
+            inherited={inheritedOption(engine, department.inherited_engine)}
+            follow={departmentFollow(department)}
+            onChange={(id) =>
+              save({ default_engine_profile_sync_id: engine.syncOf(id) })
+            }
+            onCreateProfile={() => navigate(engineProfileCreatePath())}
+          />
         </div>
       </div>
 

@@ -1,0 +1,19 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/v1/healthz"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "status": "ok",
+        "db_ping": true,
+        "redis": true,
+        "sync_version": "0.1.0"
+      }
+    }
+  }
+}

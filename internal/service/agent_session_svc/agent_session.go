@@ -50,6 +50,13 @@ type SavedSessionSummaryView struct {
 	// CLIModelMode / CLIModel 是 CLI 自带模型选择（空 = 跟随 Agent 绑定），镜像自发起端。
 	CLIModelMode string
 	CLIModel     string
+	// RemovedDevice 只在按 conversation_id 精确查这一行时给出：承载它的设备已从账号移除。
+	RemovedDevice *SavedSessionRemovedDeviceView
+}
+
+// SavedSessionRemovedDeviceView 是已移除设备的最后称呼。它只说名字，不给路径或凭据。
+type SavedSessionRemovedDeviceView struct {
+	Name string
 }
 
 // TranscriptQuery 是一次按游标翻转录的入参。UserID 来自调用方鉴权上下文，不由
@@ -82,7 +89,7 @@ type TranscriptFrameView struct {
 	Method string
 	Params json.RawMessage
 	// Createtime 是这一帧**发生**的时刻（Unix 毫秒），由产生它的那一端报出、镜像原样
-	// 落库。0 = 那一端没报过（还没升级的对端），读作「不知道」，不是 1970。
+	// 落库。0 = 那一端没报过，读作「不知道」，不是 1970。
 	//
 	// 浏览器的转录是从帧现折出来的，除了这一格没有别的时刻可读（桌面端读的是自己
 	// 库里的 chat_messages.createtime），所以它必须一路下行到 HTTP view。

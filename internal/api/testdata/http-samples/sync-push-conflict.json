@@ -10,7 +10,8 @@
           "base_version": 8,
           "updated_at": 1700000000000,
           "payload": {
-            "name": "Alpha (本机改名)"
+            "name": "Alpha (本机改名)",
+            "default_device_fingerprint": ""
           }
         }
       ]
@@ -31,7 +32,8 @@
             "overwritten_version": 11,
             "overwritten_origin_fingerprint": "fp-desktop-02",
             "overwritten_payload": {
-              "name": "Alpha (另一端改名)"
+              "name": "Alpha (另一端改名)",
+              "default_device_fingerprint": ""
             }
           }
         ]

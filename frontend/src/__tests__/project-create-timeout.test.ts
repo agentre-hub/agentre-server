@@ -187,6 +187,7 @@ describe("新建弹窗的每个入口都在打开时取基线", () => {
             sortOrder: 0,
             configured: true,
             members: [],
+            defaultDeviceFingerprint: "",
           },
         ],
         agents: [],

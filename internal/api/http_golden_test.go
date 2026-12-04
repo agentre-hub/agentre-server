@@ -1,4 +1,5 @@
-// http_golden_test.go 用**真实服务端**录 /v1/sync/* 的 HTTP 契约样本，并守它们的新鲜度。
+// http_golden_test.go 用**真实服务端**录 /v1/sync/* 等端点（引擎、设备情况、派发计划）的
+// HTTP 契约样本，并守它们的新鲜度。
 //
 // # 为什么要有它
 //
@@ -76,7 +77,9 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/cago-frame/cago/database/db"
 	"github.com/cago-frame/cago/database/redis"
 	"github.com/cago-frame/cago/pkg/consts"
@@ -89,9 +92,13 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/bootstrap"
 	"github.com/agentre-hub/agentre-server/internal/middleware/bearertest"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
+	"github.com/agentre-hub/agentre-server/internal/model/entity/device_facts_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
+	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
 	"github.com/agentre-hub/agentre-server/internal/pkg/session"
+	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo/mock_device_facts_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo/mock_device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
@@ -99,6 +106,8 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/sync_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
@@ -141,6 +150,7 @@ type syncMocks struct {
 	avatar    *mock_sync_repo.MockSyncAvatarRepo
 	localPath *mock_sync_repo.MockSyncLocalPathRepo
 	device    *mock_device_repo.MockDeviceRepo
+	facts     *mock_device_facts_repo.MockDeviceFactsRepo
 }
 
 // authKind 决定这次请求带哪一份 Authorization。token 本身不进样本。
@@ -169,6 +179,8 @@ type exchange struct {
 	// 少布置一个 mock 期望会让请求 500，这两行让它当场红，而不是把 500 录进样本。
 	wantStatus int
 	wantCode   int
+	// version 非空时代替要发的同步版本，用来录「版本不同」的那一条。
+	version string
 }
 
 // recorded 是一条样本的落盘形状。
@@ -196,6 +208,20 @@ type recordedResponse struct {
 	Body json.RawMessage `json:"body"`
 }
 
+// goldenEncryptionKey 是 base64("0123456789abcdef0123456789abcdef")，只给录制用：供应商
+// 那几行的 key 在库里是密文，真实 service 要解得开。密文每次都不同，但它进不了任何响应。
+const goldenEncryptionKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+
+// sealedGoldenProvider 把供应商载荷里的 key 换成落库的样子，绑在录制账号与这个供应商上。
+// 只在 arrange 里调用：那时 record 已经装好录制用的密钥。
+func sealedGoldenProvider(syncID, payload string) string {
+	out, err := providerkey.SealPayload(providerkey.Default(), providerkey.Ref{UserID: goldenUserID, SyncID: syncID}, payload)
+	if err != nil {
+		panic("seal golden provider fixture: " + err.Error())
+	}
+	return out
+}
+
 // goldenExchanges 列出全部要录的往返。
 //
 // 第一刀只覆盖 /v1/sync/*：它的载荷最复杂、桌面端镜像得最多，也最容易漂。其余端点组
@@ -211,7 +237,7 @@ func goldenExchanges() []exchange {
 			method: http.MethodPost,
 			path:   "/v1/sync/push",
 			body: `{"items":[{"kind":"project","sync_id":"` + projectSyncID + `",` +
-				`"base_version":0,"updated_at":1700000000000,"payload":{"name":"Alpha"}}]}`,
+				`"base_version":0,"updated_at":1700000000000,"payload":{"name":"Alpha","default_device_fingerprint":""}}]}`,
 			arrange: func(m *syncMocks) {
 				firstSyncDevice(m)
 				m.object.EXPECT().FindMany(gomock.Any(), goldenUserID, []string{projectSyncID}).
@@ -230,13 +256,13 @@ func goldenExchanges() []exchange {
 			method: http.MethodPost,
 			path:   "/v1/sync/push",
 			body: `{"items":[{"kind":"project","sync_id":"` + projectSyncID + `",` +
-				`"base_version":8,"updated_at":1700000000000,"payload":{"name":"Alpha (本机改名)"}}]}`,
+				`"base_version":8,"updated_at":1700000000000,"payload":{"name":"Alpha (本机改名)","default_device_fingerprint":""}}]}`,
 			arrange: func(m *syncMocks) {
 				firstSyncDevice(m)
 				m.object.EXPECT().FindMany(gomock.Any(), goldenUserID, []string{projectSyncID}).
 					Return(map[string]*sync_entity.SyncObject{projectSyncID: {
 						ID: 31, UserID: goldenUserID, Kind: sync_entity.KindProject, SyncID: projectSyncID,
-						Payload: `{"name":"Alpha (另一端改名)"}`, Version: 11, OriginFingerprint: otherFingerprint,
+						Payload: `{"name":"Alpha (另一端改名)","default_device_fingerprint":""}`, Version: 11, OriginFingerprint: otherFingerprint,
 					}}, nil)
 				m.state.EXPECT().NextVersion(gomock.Any(), goldenUserID, int64(1)).Return(int64(12), nil)
 				m.object.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
@@ -264,7 +290,7 @@ func goldenExchanges() []exchange {
 			method: http.MethodPost,
 			path:   "/v1/sync/push",
 			body: `{"items":[{"kind":"agent","sync_id":"` + projectSyncID + `",` +
-				`"base_version":0,"updated_at":1700000000000,"payload":{"agent_backend_id":12}}]}`,
+				`"base_version":0,"updated_at":1700000000000,"payload":{"memory_enabled":true,"engine":{"exec_constraint":{"mode":"any"}},"agent_backend_id":12}}]}`,
 			arrange:    firstSyncDevice,
 			wantStatus: http.StatusOK,
 			wantCode:   0,
@@ -398,8 +424,14 @@ func goldenExchanges() []exchange {
 			body: `{"items":[{"project_sync_id":"` + projectSyncID + `",` +
 				`"path":"/Users/someone/code/alpha"}]}`,
 			arrange: func(m *syncMocks) {
+				m.device.EXPECT().Find(gomock.Any(), goldenDeviceID).Return(&device_entity.Device{
+					ID: goldenDeviceID, UserID: goldenUserID, Fingerprint: goldenFingerprint,
+				}, nil)
+				m.state.EXPECT().LockAccountSeq(gomock.Any(), goldenUserID).Return(nil)
 				m.localPath.EXPECT().ReplaceSnapshot(
 					gomock.Any(), goldenUserID, goldenDeviceID, gomock.Any()).Return(nil)
+				m.object.EXPECT().ListByKinds(
+					gomock.Any(), goldenUserID, []string{sync_entity.KindProject}).Return(nil, nil)
 			},
 			wantStatus: http.StatusOK,
 			wantCode:   0,
@@ -501,16 +533,16 @@ func goldenExchanges() []exchange {
 				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, []string{sync_entity.KindLLMProvider}).
 					Return([]*sync_entity.SyncObject{{
 						Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main",
-						Payload: `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-engine-secret","models":[]}`,
+						Payload: sealedGoldenProvider("anthropic-main", `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-engine-secret","models":[],"reach":{"mode":"devices","devices":["`+agentFingerpr+`"]}}`),
 					}}, nil)
 			},
 			wantStatus: http.StatusOK,
 			wantCode:   0,
 		},
 
-		// 引擎快照是唯一允许明文凭据、本机 CLI 路径与后端 config（含 ACP 启动身份）
-		// 下行的 HTTP 契约。样本同时钉住指纹过滤：另一台设备的覆盖与后端 config 绝不能
-		// 随本次响应泄漏。
+		// 引擎快照是共享契约 syncwire.EngineSnapshot（agentred 的 enginesnapshot 按它解）：
+		// 供应商只有元数据与「谁能连到」——存着的 api_key 绝不出现在响应里——引擎配置整份
+		// 带 config（含 ACP 启动身份），CLI 路径只有这台设备的（另一台的不随本次响应泄漏）。
 		{
 			name:   "engine-snapshot-device",
 			method: http.MethodGet,
@@ -521,23 +553,202 @@ func goldenExchanges() []exchange {
 					Status: consts.ACTIVE,
 				}, nil)
 				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, []string{
-					sync_entity.KindLLMProvider, sync_entity.KindAgentBackendCLI, sync_entity.KindAgentBackend,
+					sync_entity.KindLLMProvider, syncwire.KindEngineProfile, syncwire.KindDeviceCLIPath,
 				}).Return([]*sync_entity.SyncObject{
-					{Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main", Payload: `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-engine-secret","models":[]}`},
-					{Kind: sync_entity.KindAgentBackendCLI, ScopeSyncID: "backend-1", AgentredFingerprint: agentFingerpr, Payload: `{"cli_path":"/usr/local/bin/claude"}`},
-					{Kind: sync_entity.KindAgentBackendCLI, ScopeSyncID: "backend-1", AgentredFingerprint: "other-fingerprint", Payload: `{"cli_path":"/opt/claude"}`},
-					// 后端 config 快照只给这台机器：按 sync_id 寻址、正文是整份
-					// syncwire.AgentBackendConfig（这里带 ACP 启动身份）。另一台
-					// 机器的条目不能出现在同一份响应里。
-					{Kind: sync_entity.KindAgentBackend, SyncID: "backend-1", AgentredFingerprint: agentFingerpr, Payload: `{"type":"acp","name":"ACP","config":{"acpCommand":"/opt/acp/agent","acpArgs":["serve","--stdio"]}}`},
-					{Kind: sync_entity.KindAgentBackend, SyncID: "backend-other", AgentredFingerprint: "other-fingerprint", Payload: `{"type":"acp","name":"Other","config":{"acpCommand":"/opt/other"}}`},
+					{Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main", Payload: sealedGoldenProvider("anthropic-main", `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-engine-secret","default_model_key":"m1","models":[{"model_key":"m1","model_id":"claude-sonnet","name":"Sonnet","enabled":true}],"reach":{"mode":"devices","devices":["`+agentFingerpr+`"]}}`)},
+					{Kind: syncwire.KindEngineProfile, SyncID: "profile-1", Payload: `{"type":"acp","name":"ACP","provider_key":"","model_key":"","env_json":"","reasoning_effort":"","config":{"acpCommand":"/opt/acp/agent","acpArgs":["serve","--stdio"]},"account_default":true}`},
+					{Kind: syncwire.KindEngineProfile, SyncID: "profile-2", Payload: `{"type":"claudecode","name":"Claude Code","provider_key":"anthropic-main","model_key":"m1","env_json":"","reasoning_effort":"high","config":{}}`},
+					{Kind: syncwire.KindDeviceCLIPath, SyncID: "cli-1", ScopeSyncID: "claudecode", AgentredFingerprint: agentFingerpr, Payload: `{"cli_path":"/usr/local/bin/claude"}`},
+					{Kind: syncwire.KindDeviceCLIPath, SyncID: "cli-2", ScopeSyncID: "claudecode", AgentredFingerprint: "other-fingerprint", Payload: `{"cli_path":"/opt/claude"}`},
 				}, nil)
 			},
 			wantStatus: http.StatusOK,
 			wantCode:   0,
 		},
+
+		// 供应商租约（syncwire.PathProviderLease，agentred 的 leases 客户端按它发、按
+		// syncwire.LeaseResponse 解）：哪台设备由凭据决定，库里那一行是本账号仍在用的 agentred、
+		// 在供应商「谁能连到」之内，于是拿到 key、端点与到期时刻（录制时钟钉死在
+		// goldenLeaseNow，到期 = 它 + 30 分钟）。key 是一眼假的字面量。
+		{
+			name:   "engine-lease-issued",
+			method: http.MethodPost,
+			path:   syncwire.PathProviderLease,
+			body:   `{"provider_key":"anthropic-main","purpose":"turn"}`,
+			arrange: func(m *syncMocks) {
+				m.device.EXPECT().Find(gomock.Any(), goldenDeviceID).Return(&device_entity.Device{
+					ID: goldenDeviceID, UserID: goldenUserID, Fingerprint: agentFingerpr,
+					Kind: device_entity.KindAgentred, Status: consts.ACTIVE,
+				}, nil)
+				m.object.EXPECT().Find(gomock.Any(), goldenUserID, "anthropic-main").Return(&sync_entity.SyncObject{
+					UserID: goldenUserID, Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main",
+					Payload: sealedGoldenProvider("anthropic-main", `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-golden-fake-lease-key","enabled":true,"models":[],"reach":{"mode":"devices","devices":["`+agentFingerpr+`"]}}`),
+				}, nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+		// 拒绝的形状：凭据有效、但库里这台不是 agentred（桌面端经账号同步拿 key）——403 的错误
+		// 信封，没有 data、更没有 key。agentred 对任何非 2xx 一律按「拿不到租约」处理。
+		{
+			name:   "engine-lease-device-not-allowed",
+			method: http.MethodPost,
+			path:   syncwire.PathProviderLease,
+			body:   `{"provider_key":"anthropic-main","purpose":"turn"}`,
+			arrange: func(m *syncMocks) {
+				m.device.EXPECT().Find(gomock.Any(), goldenDeviceID).Return(&device_entity.Device{
+					ID: goldenDeviceID, UserID: goldenUserID, Fingerprint: goldenFingerprint,
+					Kind: device_entity.KindDesktop, Status: consts.ACTIVE,
+				}, nil)
+			},
+			wantStatus: http.StatusForbidden,
+			wantCode:   code.EngineLeaseDeviceNotAllowed,
+		},
+
+		// 设备情况上报（syncwire.PathDeviceFacts）：请求体就是一份 DeviceFactsReport，
+		// 哪台设备由凭据决定；应答是一个空 data 的成功信封。桌面端与 agentred 的上传器
+		// 只读 code。
+		{
+			name:   "device-facts-report-accepted",
+			method: http.MethodPost,
+			path:   syncwire.PathDeviceFacts,
+			body:   goldenFactsReport,
+			arrange: func(m *syncMocks) {
+				m.facts.EXPECT().Upsert(gomock.Any(), gomock.Any()).Return(nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+
+		// 读账号下全部设备的最后一次上报（syncwire.PathDeviceFactsList）：上报过的设备带
+		// reported_at（server 收到的时刻）与整份 report；没上报过的那台 reported=false、
+		// 没有 reported_at 键、report 是 null；cli 设备不在列。
+		{
+			name:   "device-facts-list-device",
+			method: http.MethodGet,
+			path:   syncwire.PathDeviceFactsList,
+			arrange: func(m *syncMocks) {
+				m.device.EXPECT().ListByUser(gomock.Any(), goldenUserID).Return([]*device_entity.Device{
+					{ID: goldenDeviceID, UserID: goldenUserID, Kind: device_entity.KindDesktop, Fingerprint: goldenFingerprint, Name: "mac", Status: consts.ACTIVE},
+					{ID: 3, UserID: goldenUserID, Kind: device_entity.KindAgentred, Fingerprint: agentFingerpr, Name: "nuc", Status: consts.ACTIVE},
+					{ID: 4, UserID: goldenUserID, Kind: device_entity.KindCLI, Fingerprint: "fp-cli-01", Status: consts.ACTIVE},
+				}, nil)
+				m.facts.EXPECT().ListByUser(gomock.Any(), goldenUserID).Return([]*device_facts_entity.DeviceFacts{
+					{UserID: goldenUserID, DeviceID: goldenDeviceID, Report: goldenFactsReport, ReportedAt: goldenFactsReportedAt},
+				}, nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+
+		// 读一台设备的最后一次上报（syncwire.PathDeviceFactsOf）：还没上报过。
+		{
+			name:   "device-facts-of-not-reported",
+			method: http.MethodGet,
+			path:   syncwire.PathDeviceFactsOf(3),
+			arrange: func(m *syncMocks) {
+				m.device.EXPECT().Find(gomock.Any(), int64(3)).Return(&device_entity.Device{
+					ID: 3, UserID: goldenUserID, Kind: device_entity.KindAgentred, Fingerprint: agentFingerpr, Status: consts.ACTIVE,
+				}, nil)
+				m.facts.EXPECT().FindByDevice(gomock.Any(), int64(3)).Return(nil, nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+
+		// 设置 › 设备（控制台）：账号设备顺序——有 device_pref 的按 sort_order、其余按创建顺序
+		// 接在后面——与各自的标签；cli 设备不在列，没有偏好的设备 labels 是 []。
+		{
+			name:   "engine-device-prefs-browser-list",
+			method: http.MethodGet,
+			path:   "/v1/engine/device-prefs",
+			auth:   authBrowser,
+			arrange: func(m *syncMocks) {
+				m.device.EXPECT().ListByUser(gomock.Any(), goldenUserID).Return([]*device_entity.Device{
+					{ID: goldenDeviceID, UserID: goldenUserID, Kind: device_entity.KindDesktop, Fingerprint: goldenFingerprint, Name: "mac", Status: consts.ACTIVE},
+					{ID: 3, UserID: goldenUserID, Kind: device_entity.KindAgentred, Fingerprint: agentFingerpr, Name: "nuc", Status: consts.ACTIVE},
+					{ID: 4, UserID: goldenUserID, Kind: device_entity.KindCLI, Fingerprint: "fp-cli-01", Status: consts.ACTIVE},
+				}, nil)
+				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, []string{syncwire.KindDevicePref}).Return([]*sync_entity.SyncObject{
+					{ID: 2, Kind: syncwire.KindDevicePref, SyncID: "pref-2", AgentredFingerprint: agentFingerpr, Payload: `{"labels":["gpu"],"sort_order":0}`},
+				}, nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+
+		// 派发计划（agrctl 账号模式 agentre internal/pkg/ctlaccount 按它解，控制台也读它）：
+		// 共享派发函数对每台参与设备的判定。这一条手动指定了 agentred、换用了一份引擎配置、
+		// 带项目：agentred 通过（reason.code 为空串、labels 是 []），选中它并带上项目在它上面的
+		// cwd 与引擎配置同步标识；桌面端那台 Agentre 没开（app_not_running）；cli 设备不在列。
+		{
+			name:   "workspace-dispatch-target",
+			method: http.MethodGet,
+			path: "/v1/workspace/dispatch-target?agent_sync_id=agent-1&project_sync_id=" + projectSyncID +
+				"&device=" + agentFingerpr + "&engine_sync_id=profile-2",
+			arrange: func(m *syncMocks) {
+				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, gomock.Any()).Return([]*sync_entity.SyncObject{
+					{Kind: sync_entity.KindAgent, SyncID: "agent-1", Payload: `{"name":"Eva","engine":{"engine_profile_sync_id":"profile-1","exec_constraint":{"mode":"any"}}}`},
+					{Kind: syncwire.KindEngineProfile, SyncID: "profile-1", Payload: `{"type":"codex","name":"Codex","account_default":true}`},
+					{Kind: syncwire.KindEngineProfile, SyncID: "profile-2", Payload: `{"type":"claudecode","name":"Claude Code","provider_key":"anthropic-main"}`},
+					{Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main", Payload: sealedGoldenProvider("anthropic-main", `{"name":"Anthropic","api_key":"sk-engine-secret","enabled":true,"reach":{"mode":"any"}}`)},
+					{ID: 1, Kind: syncwire.KindDevicePref, SyncID: "pref-1", AgentredFingerprint: goldenFingerprint, Payload: `{"labels":["home"],"sort_order":0}`},
+					{ID: 2, Kind: syncwire.KindDevicePref, SyncID: "pref-2", AgentredFingerprint: agentFingerpr, Payload: `{"labels":[],"sort_order":1}`},
+					{Kind: sync_entity.KindProject, SyncID: projectSyncID, Payload: `{"name":"agentre"}`},
+					{Kind: sync_entity.KindProjectLocation, SyncID: locationSyncID, ScopeSyncID: projectSyncID, AgentredFingerprint: agentFingerpr, Payload: `{"path":"/srv/agentre"}`},
+				}, nil)
+				m.device.EXPECT().ListByUser(gomock.Any(), goldenUserID).Return([]*device_entity.Device{
+					{ID: goldenDeviceID, UserID: goldenUserID, Kind: device_entity.KindDesktop, Fingerprint: goldenFingerprint, Name: "mac", LastSeenAt: 1700000000000, Status: consts.ACTIVE},
+					{ID: 3, UserID: goldenUserID, Kind: device_entity.KindAgentred, Fingerprint: agentFingerpr, Name: "nuc", Status: consts.ACTIVE},
+					{ID: 4, UserID: goldenUserID, Kind: device_entity.KindCLI, Fingerprint: "fp-cli-01", Status: consts.ACTIVE},
+				}, nil)
+				m.facts.EXPECT().ListByUser(gomock.Any(), goldenUserID).Return([]*device_facts_entity.DeviceFacts{
+					{UserID: goldenUserID, DeviceID: 3, Report: goldenFactsReport, ReportedAt: goldenFactsReportedAt},
+				}, nil)
+				m.localPath.EXPECT().ListByDevice(gomock.Any(), goldenUserID, goldenDeviceID).Return(nil, nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+		// 同步契约版本不同：426 + 专用业务码，data 写明两端版本。这条请求根本到不了
+		// service，所以 arrange 为空。
+		{
+			name:       "sync-pull-version-mismatch",
+			method:     http.MethodGet,
+			path:       "/v1/sync/pull?cursor=10&limit=3",
+			version:    "0.2.0",
+			wantStatus: http.StatusUpgradeRequired,
+			wantCode:   syncwire.CodeVersionMismatch,
+		},
+
+		// healthz：同步契约版本不依赖库或 Redis，二者都在时也必须原样报出。
+		{
+			name:       "healthz",
+			method:     http.MethodGet,
+			path:       "/v1/healthz",
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
 	}
 }
+
+// goldenOnline 是录制用的在线态：只有那台 agentred 在线（桌面端那台的 Agentre 没开）。
+type goldenOnline struct{}
+
+func (goldenOnline) IsDaemonOnline(_ context.Context, _ int64, fingerprint string) (bool, error) {
+	return fingerprint == agentFingerpr, nil
+}
+
+// goldenFactsReport 是录制用的一份设备情况：每一类事实各一项，原生登录态与上次连接
+// 各取一个闭合词表里的值。goldenFactsReportedAt 是 server 收到它的时刻（字面量，
+// 不来自时钟）。
+const (
+	goldenFactsReport     = `{"collected_at":1700000000000,"runtimes":[{"runtime":"claudecode","found":true,"version":"2.1.3","path":"/usr/local/bin/claude","below_minimum":false,"native_login":"loggedIn","native_login_method":"claudeAccount"},{"runtime":"piagent","found":false,"below_minimum":false}],"acp_engines":[{"engine_sync_id":"profile-1","resolvable":true}],"service_engines":[{"engine_sync_id":"profile-3","runtime":"hermes","credential_present":true,"last_connection":"succeeded","last_connection_at":1699999999000}],"skill_packs":[{"runtime":"claudecode","pack_ids":["superpowers@claude-plugins-official"]}],"local_paths":[{"project_sync_id":"` + projectSyncID + `","path":"/work/p1"}]}`
+	goldenFactsReportedAt = int64(1700000005000)
+)
+
+// goldenLeaseNow 是录租约那一刻的时钟（字面量）：租约的到期时刻是它 + 30 分钟。
+var goldenLeaseNow = time.UnixMilli(1700000000000)
 
 // firstSyncDevice 让 R6a 的窗口判定走「这台设备还没有同步状态」那条分支：首次登录的
 // 设备不算超窗口。与当前时刻无关，因此录制逐次可复现。
@@ -562,6 +773,15 @@ func staleSyncDevice(m *syncMocks) {
 		&sync_entity.DeviceSyncState{UserID: goldenUserID, DeviceID: goldenDeviceID, LastSyncAt: 1}, nil)
 }
 
+// goldenDefaultClearer 与 bootstrap 的 projectDefaultClearer 一样，转给 workspace_svc。
+type goldenDefaultClearer struct{}
+
+func (goldenDefaultClearer) ClearProjectDefaultDevice(
+	ctx context.Context, userID int64, fingerprint string, projects []*sync_entity.SyncObject,
+) (int64, error) {
+	return workspace_svc.ClearProjectDefaultDevice(ctx, userID, fingerprint, projects)
+}
+
 // record 跑一次真实服务端，把这一次往返录成落盘字节。
 //
 // 落盘与守卫共用它：守卫比的就是生成器此刻会写出的东西。
@@ -579,18 +799,33 @@ func record(t *testing.T, ex exchange) []byte {
 		avatar:    mock_sync_repo.NewMockSyncAvatarRepo(ctrl),
 		localPath: mock_sync_repo.NewMockSyncLocalPathRepo(ctrl),
 		device:    mock_device_repo.NewMockDeviceRepo(ctrl),
+		facts:     mock_device_facts_repo.NewMockDeviceFactsRepo(ctrl),
 	}
 	sync_repo.RegisterSyncObject(m.object)
 	sync_repo.RegisterSyncState(m.state)
 	sync_repo.RegisterSyncAvatar(m.avatar)
 	sync_repo.RegisterSyncLocalPath(m.localPath)
 	device_repo.RegisterDevice(m.device)
+	device_facts_repo.RegisterDeviceFacts(m.facts)
+	previousKeys := providerkey.Default()
+	t.Cleanup(func() { providerkey.SetDefault(previousKeys) })
+	keys, err := providerkey.ParseKey(goldenEncryptionKey)
+	require.NoError(t, err)
+	providerkey.SetDefault(keys)
 	engine_svc.SetDefault(engine_svc.New())
-	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default(), 86400)))
+	// 租约的到期时刻进了响应体：时钟钉死，样本才逐次可复现。
+	engine_svc.SetLeases(engine_svc.NewLeaseSvc(func() time.Time { return goldenLeaseNow }))
+	t.Cleanup(func() { engine_svc.SetLeases(engine_svc.NewLeaseSvc(time.Now)) })
+	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default())))
 	// 快照端点要先确认「这台设备归调用方且还能用」，判定归 device_svc.OwnedDevice；
 	// 它只走上面装好的 device_repo mock，配置与签名器都用不上。
 	device_svc.SetDefault(device_svc.New(device_svc.Config{}))
-	// 没有 EXPECT 的调用会被 gomock 判失败：这些样本都不该碰到浏览器的执行目标排列。
+	// 派发计划问设备在线态；录制用固定的那一份，样本才逐次可复现。
+	workspace_svc.SetOnlineChecker(goldenOnline{})
+	t.Cleanup(func() { workspace_svc.SetOnlineChecker(nil) })
+	// 本机路径上报会问「有没有默认设备要清」，与 bootstrap 接的是同一份实现。
+	sync_svc.SetProjectDefaultDeviceClearer(goldenDefaultClearer{})
+	t.Cleanup(func() { sync_svc.SetProjectDefaultDeviceClearer(nil) })
 
 	// Push 外层有一个事务。gin 造出来的请求 ctx 里没有数据库实例，db.Ctx 会回落到默认
 	// 库，所以这里把 sqlmock 装成默认库——真正的 SQL 全被 repo mock 挡掉了，落到
@@ -611,7 +846,7 @@ func record(t *testing.T, ex exchange) []byte {
 	testMux := muxtest.NewTestMux()
 	require.NoError(t, (&api.RouterDeps{
 		Bearer: bearertest.Resolver{},
-		Cfg:    &bootstrap.ServerConfig{RateLimit: bootstrap.RLConfig{AuthorizePerIPPerMin: 100}},
+		Cfg:    &bootstrap.ServerConfig{},
 	}).Router(context.Background(), testMux.Router))
 
 	token := bearertest.Issue(device_svc.Principal{
@@ -637,6 +872,10 @@ func record(t *testing.T, ex exchange) []byte {
 	}
 	if ex.body != "" {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	hubtest.SetSyncVersion(req)
+	if ex.version != "" {
+		req.Header.Set(syncwire.HeaderContractVersion, ex.version)
 	}
 	rec := httptest.NewRecorder()
 	testMux.IRouter.(*gin.Engine).ServeHTTP(rec, req)

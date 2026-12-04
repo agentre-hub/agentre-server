@@ -15,21 +15,24 @@ import (
 	"strings"
 	"time"
 
-	"github.com/agentre-hub/agentre/pkg/wire/rpcerror"
+	"github.com/agentre-hub/agentre/pkg/syncwire"
 
 	"github.com/cago-frame/cago/configs"
 	"github.com/cago-frame/cago/database/redis"
 
 	"github.com/agentre-hub/agentre-server/internal/api/auth"
 	"github.com/agentre-hub/agentre-server/internal/controller/portforward_ctr"
+	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/credstore"
 	"github.com/agentre-hub/agentre-server/internal/pkg/session"
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/portforward_link_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/mirror_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/oauth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/passkey_svc"
@@ -44,56 +47,30 @@ import (
 )
 
 type ServerConfig struct {
+	// 配置文件里只剩部署前就要知道的几项（规格 2026-12-03「配置文件」）：公开地址、
+	// GitHub OAuth、加密密钥，加上可选的通行密钥 RP 覆盖。限流、有效期、可信代理、
+	// 端口转发域这些运行设置都在管理后台改，这里没有对应字段。
 	PublicURL string `yaml:"public_url"`
 	// InsecureCookies 由 PublicURL 的 scheme 推出，不从配置读（没有 yaml tag）：
 	// 「要不要给 cookie 带 Secure」和「浏览器用什么协议访问到我」是同一个事实。
 	InsecureCookies bool
-	Session         SessionConfig     `yaml:"session"`
-	DeviceFlow      DFConfig          `yaml:"device_flow"`
-	Token           TokenConfig       `yaml:"token"`
-	OAuth           OAuthConfig       `yaml:"oauth"`
-	RateLimit       RLConfig          `yaml:"rate_limit"`
-	AccountGate     AccountGateConfig `yaml:"account_gate"`
-	WebAuthn        WebAuthnConfig    `yaml:"webauthn"`
-	Release         ReleaseConfig     `yaml:"release"`
-	// PortForward 是端口转发子域链接的配置（spec 2026-09-21-port-forward-subdomain
-	// 「地址与路由」）。
-	PortForward PortForwardConfig `yaml:"port_forward"`
-	// TrustedProxies 是「这些地址转发过来的 X-Forwarded-For 才算数」的名单，取 IP
-	// 或 CIDR。**缺省空 = 谁都不信**，来源 IP 一律取实际连上来的那一端
-	// （RemoteAddr）。
+	OAuth           OAuthConfig    `yaml:"oauth"`
+	WebAuthn        WebAuthnConfig `yaml:"webauthn"`
+	// EncryptionKey 是 server 的主加密密钥（规格 2026-12-03「加密密钥」）：标准 base64
+	// 编码的 32 字节（`openssl rand -base64 32`），env 覆盖
+	// AGENTRE_SERVER_ENCRYPTION_KEY。
 	//
-	// 它没有一个放之四海的正确值，只有部署拓扑知道：直接对外（compose 把 8443 映到
-	// 宿主）时空着才对；反代 / ingress 后面则必须填那一跳，否则所有按 IP 的限流会把
-	// 整个世界归到反代那一个 IP 上。而 gin 的缺省正好是反面 —— 它信任全部代理，于是
-	// 请求方自己填的 XFF 就成了来源 IP，按 IP 的配额换个头就能重开一桶
-	// （internal/api/trustedproxy_test.go）。
-	TrustedProxies []string `yaml:"trusted_proxies"`
-}
-
-// ReleaseConfig 是控制台「最新发布是多少」这条链路的配置（规格
-// 2026-09-03-client-upgrade-guidance 决策 12）：拉哪、多久缓存一次、要不要拉。
-type ReleaseConfig struct {
-	// Enabled 关闭时定时任务不发出任何上游请求，端点恒回「不知道」——内网部署的
-	// 浏览器（这里其实是服务端自己）未必连得到默认的上游。
-	Enabled bool `yaml:"enabled"`
-	// BaseURL 是上游发布信息的地址，空则退回 release_svc.DefaultBaseURL（GitHub
-	// releases/latest API）。内网部署把它指到自己的镜像，形状需与该 API 一致
-	// （decision 12：「内网部署可以指向自己的镜像」）。
-	BaseURL string `yaml:"base_url"`
-	// CacheTTL 是缓存值在 Redis 里的存活时间。拉取持续失败时，过期让端点从「上一次
-	// 的旧值」自然退回「不知道」。
-	CacheTTL time.Duration `yaml:"cache_ttl"`
-}
-
-// PortForwardConfig 决定这个部署要不要提供端口转发子域（spec「地址与路由」的
-// 「配置」一节）。
-type PortForwardConfig struct {
-	// BaseDomain 是转发域：生产是 fw.agentrehub.com，dev 是
-	// fw.agentre.docker.local。**空串 = 这个部署不提供端口转发**——不是留空回落到
-	// 某个缺省值，转发子域没有一个放之四海都对的默认值，只有部署拓扑知道。控制台
-	// 打开映射时据此报「这个部署此刻提供不了端口转发」。
-	BaseDomain string `yaml:"base_domain"`
+	// 这里只留配置原文：解析、来源顺序（配置 → data/secret.key → 首次生成）与库里的
+	// 校验值只有迁移之后才定得下来，交给 engine_svc.InstallMasterKey 在启动时完成。
+	// 它只在配置里，不进数据库；**配上之后不能丢**，换密钥按 EncryptionOldKeys 轮换。
+	EncryptionKey string `yaml:"encryption_key"`
+	// EncryptionOldKeys 是换主密钥时留下的旧密钥（规格 2026-12-03「加密密钥」）：一把或
+	// 几把，逗号分隔，格式同上，env 覆盖 AGENTRE_SERVER_ENCRYPTION_OLD_KEYS。只用来
+	// 解密；启动时旧密钥加密的内容会换成当前密钥，日志提示可以移除之后才能从这里去掉。
+	//
+	// 是一个字符串而不是列表：把单个值写给列表字段时，yaml 的报错会带出它开头的几个
+	// 字符，而那条报错会进启动失败的日志。
+	EncryptionOldKeys string `yaml:"encryption_old_keys"`
 }
 
 // WebAuthnConfig 是通行密钥的 Relying Party 配置。
@@ -108,34 +85,6 @@ type WebAuthnConfig struct {
 	RPName string `yaml:"rp_name"`
 	// Origins 是允许的完整 origin 列表（scheme://host[:port]）。
 	Origins []string `yaml:"origins"`
-	// MaxPerAccount 是每账号的通行密钥数量上限。
-	MaxPerAccount int `yaml:"max_per_account"`
-}
-
-// AccountGateConfig 是账号闸门的配置。CacheTTL 就是「改库封禁后多久在所有入口失效」
-// 的可观察上界：判定结论按它缓存在 Redis 里。
-type AccountGateConfig struct {
-	CacheTTL time.Duration `yaml:"cache_ttl"`
-}
-
-type SessionConfig struct {
-	TTL time.Duration `yaml:"ttl"`
-}
-
-type DFConfig struct {
-	// FlowTTL 是整条设备流记录的寿命：user_code 与 device_code 共用同一个
-	// expires_at，它同时就是回给客户端的 RFC 8628 expires_in。
-	FlowTTL      time.Duration `yaml:"device_flow_ttl"`
-	PollInterval time.Duration `yaml:"poll_interval"`
-}
-
-// TokenConfig 是不透明设备令牌的有效期配置（server.token；不透明凭据不靠密钥验签，
-// 见规格 2026-09-11-opaque-credentials-auto-direct）。键名之前是 server.jwt，随密钥
-// 一并删除的那次改名（task 13）：残留的旧 server.jwt 段会被 mapstructure.Decode 当成
-// 未知字段静默忽略，不会顶替这里的缺省值，也不会让启动失败。
-type TokenConfig struct {
-	AccessTTL  time.Duration `yaml:"access_ttl"`
-	RefreshTTL time.Duration `yaml:"refresh_ttl"`
 }
 
 type OAuthConfig struct {
@@ -147,23 +96,53 @@ type GithubOAuthConfig struct {
 	ClientSecret string `yaml:"client_secret"`
 }
 
-type RLConfig struct {
-	AuthorizePerIPPerMin       int64 `yaml:"authorize_per_ip_per_min"`
-	GithubAuthorizePerIPPerMin int64 `yaml:"github_authorize_per_ip_per_min"`
-	GithubCallbackPerIPPerMin  int64 `yaml:"github_callback_per_ip_per_min"`
-	// 通行密钥注册的 begin 端点：按 IP 与按账号各限一道。按 IP 挡匿名刷，按账号挡
-	// 「同一个账号换出口接着刷」——注册要求已登录，光靠 IP 拦不住。
-	PasskeyRegisterBeginPerIPPerMin      int64 `yaml:"passkey_register_begin_per_ip_per_min"`
-	PasskeyRegisterBeginPerAccountPerMin int64 `yaml:"passkey_register_begin_per_account_per_min"`
-	// 通行密钥登录的 begin 端点：只按 IP，因为此刻还没有账号可言（登录不要求任何
-	// 标识）。计数前缀与注册那道分开——共用一个计数器的话，一次登录洪水会把注册
-	// 一起锁死。
-	PasskeyLoginBeginPerIPPerMin int64 `yaml:"passkey_login_begin_per_ip_per_min"`
-	// CredentialsIntrospectPerAccountPerMin：/v1/credentials/introspect 按**调用方
-	// 账号**限流（规格 2026-09-11，S5）。调用方已经出示了自己的设备 access token，
-	// 按 IP 挡不住同账号从多个出口打；这道必须排在 DeviceJWT 之后，用的是它放进
-	// 上下文的账号。
-	CredentialsIntrospectPerAccountPerMin int64 `yaml:"credentials_introspect_per_account_per_min"`
+// movedServerKeys 是已经搬进管理后台的运行设置键（规格 2026-12-03「配置文件」）：
+// 它们只看库里存着的设置，配置文件里的值已经没人读了。字段删掉之后 mapstructure
+// 会静默忽略这些键，所以只能自己看原始配置才能告诉部署者它们没有生效。
+var movedServerKeys = []string{
+	"rate_limit",
+	"session",
+	"token",
+	"device_flow",
+	"webauthn.max_per_account",
+	"release",
+	"account_gate",
+	"trusted_proxies",
+	"port_forward",
+}
+
+// warnMovedServerKeys 打一条警告列出配置里仍写着的、已经搬进管理后台的键。
+// 启动照常：它们只是没人读的死配置，不是错误。
+func warnMovedServerKeys(ctx context.Context, cfg *configs.Config) {
+	// 没有 server 段时不能 Scan：文件源会把缺的键连零值写回配置文件。
+	ok, err := cfg.Has(ctx, "server")
+	if err != nil || !ok {
+		return
+	}
+	raw := map[string]any{}
+	if err := cfg.Scan(ctx, "server", &raw); err != nil {
+		return
+	}
+	var found []string
+	for _, key := range movedServerKeys {
+		name, field, nested := strings.Cut(key, ".")
+		value, present := raw[name]
+		if !present {
+			continue
+		}
+		if nested {
+			child, _ := value.(map[string]any)
+			if _, present := child[field]; !present {
+				continue
+			}
+		}
+		found = append(found, key)
+	}
+	if len(found) == 0 {
+		return
+	}
+	log.Printf("warn: server config keys moved to the admin console settings are ignored: %s",
+		strings.Join(found, ", "))
 }
 
 // LoadServerConfig 从 cfg 取 server.* + env 覆盖，返回最终配置。
@@ -175,54 +154,11 @@ func LoadServerConfig(ctx context.Context, cfg *configs.Config) *ServerConfig {
 	setIfPresent("AGENTRE_SERVER_PUBLIC_URL", &out.PublicURL)
 	setIfPresent("AGENTRE_SERVER_OAUTH_GITHUB_CLIENT_ID", &out.OAuth.Github.ClientID)
 	setIfPresent("AGENTRE_SERVER_OAUTH_GITHUB_CLIENT_SECRET", &out.OAuth.Github.ClientSecret)
-	setListIfPresent("AGENTRE_SERVER_TRUSTED_PROXIES", &out.TrustedProxies)
-	if out.Session.TTL == 0 {
-		out.Session.TTL = 14 * 24 * time.Hour
-	}
-	if out.DeviceFlow.FlowTTL == 0 {
-		out.DeviceFlow.FlowTTL = 10 * time.Minute
-	}
-	if out.DeviceFlow.PollInterval == 0 {
-		out.DeviceFlow.PollInterval = 5 * time.Second
-	}
-	if out.Token.AccessTTL == 0 {
-		// 这个值同时决定 refresh token 的**轮换频率**：客户端在过期前
-		// defaultRefreshMargin 续期，而每次续期都轮换一次 refresh token。取 15m 时
-		// 是每 13 分钟换一次身份，任何快照 / 还原 / 并发实例都会踩到「盘上那一份已
-		// 经作废」；取 2h 后降到每 118 分钟一次。代价是被盗 access token 的存活窗口
-		// 变长，由设备撤销即时生效兜底。
-		out.Token.AccessTTL = 2 * time.Hour
-	}
-	if out.Token.RefreshTTL == 0 {
-		out.Token.RefreshTTL = 30 * 24 * time.Hour
-	}
-	if out.RateLimit.AuthorizePerIPPerMin == 0 {
-		out.RateLimit.AuthorizePerIPPerMin = 3
-	}
-	if out.RateLimit.GithubAuthorizePerIPPerMin == 0 {
-		out.RateLimit.GithubAuthorizePerIPPerMin = 10
-	}
-	if out.RateLimit.GithubCallbackPerIPPerMin == 0 {
-		out.RateLimit.GithubCallbackPerIPPerMin = 10
-	}
-	if out.RateLimit.PasskeyRegisterBeginPerIPPerMin == 0 {
-		out.RateLimit.PasskeyRegisterBeginPerIPPerMin = 10
-	}
-	if out.RateLimit.PasskeyRegisterBeginPerAccountPerMin == 0 {
-		out.RateLimit.PasskeyRegisterBeginPerAccountPerMin = 10
-	}
-	if out.RateLimit.PasskeyLoginBeginPerIPPerMin == 0 {
-		out.RateLimit.PasskeyLoginBeginPerIPPerMin = 10
-	}
-	if out.RateLimit.CredentialsIntrospectPerAccountPerMin == 0 {
-		out.RateLimit.CredentialsIntrospectPerAccountPerMin = 300
-	}
-	if out.AccountGate.CacheTTL <= 0 {
-		out.AccountGate.CacheTTL = user_svc.DefaultGateCacheTTL
-	}
-	if out.Release.CacheTTL <= 0 {
-		out.Release.CacheTTL = release_svc.DefaultCacheTTL
-	}
+	setIfPresent("AGENTRE_SERVER_ENCRYPTION_KEY", &out.EncryptionKey)
+	setIfPresent("AGENTRE_SERVER_ENCRYPTION_OLD_KEYS", &out.EncryptionOldKeys)
+	// 运行设置（限流、有效期、可信代理、端口转发域……）只看库里的值；配置里残留的
+	// 旧键照常启动，但要告诉部署者它们没有生效。
+	warnMovedServerKeys(ctx, cfg)
 	out.InsecureCookies = insecureCookies(out.PublicURL)
 	applyWebAuthnDefaults(out)
 	return out
@@ -278,34 +214,12 @@ func applyWebAuthnDefaults(out *ServerConfig) {
 	if len(out.WebAuthn.Origins) == 0 && public.Scheme != "" && public.Host != "" {
 		out.WebAuthn.Origins = []string{public.Scheme + "://" + public.Host}
 	}
-	if out.WebAuthn.MaxPerAccount <= 0 {
-		out.WebAuthn.MaxPerAccount = passkey_svc.DefaultMaxPerAccount
-	}
 }
 
 func setIfPresent(env string, dst *string) {
 	if v := os.Getenv(env); v != "" {
 		*dst = v
 	}
-}
-
-// setListIfPresent 是 setIfPresent 的名单版：逗号分隔，覆盖整份而不是追加。
-//
-// compose 那条部署路径上配置文件是仓库里挂进去的，能按部署改的只有 AGENTRE_SERVER_*
-// 这一层，所以名单型的配置项也得有一格。空项丢掉：末尾一个逗号不该变成一个空字符串
-// 条目，那会让 gin 的 SetTrustedProxies 报错、进而让启动失败。
-func setListIfPresent(env string, dst *[]string) {
-	v := os.Getenv(env)
-	if v == "" {
-		return
-	}
-	out := make([]string, 0, strings.Count(v, ",")+1)
-	for _, item := range strings.Split(v, ",") {
-		if item = strings.TrimSpace(item); item != "" {
-			out = append(out, item)
-		}
-	}
-	*dst = out
 }
 
 // RegisterDefaults 初始化 service 默认单例（OAuth、auth、device）。
@@ -315,7 +229,7 @@ func RegisterDefaults(cfg *ServerConfig) {
 		CallbackPath: auth.GithubCallbackPath, PublicURL: cfg.PublicURL,
 	}))
 
-	store := session.New(redis.Default(), int(cfg.Session.TTL/time.Second))
+	store := session.New(redis.Default())
 	authSvc := auth_svc.New(redis.Default(), store)
 	// https 下会话 cookie 换成 __Host- 前缀（session.HostCookieName），是
 	// InsecureCookies 的反面——同一个「浏览器用什么协议访问到我」的事实决定要不要
@@ -324,46 +238,38 @@ func RegisterDefaults(cfg *ServerConfig) {
 	auth_svc.SetDefault(authSvc)
 
 	// 账号闸门：session / device JWT / relay 三条鉴权路径与中继心跳共用的那一处判定。
-	// 没有它，四条路径会退回「凭据有效就放行」，改库封禁只挡得住新的登录。
-	user_svc.SetGate(user_svc.NewGate(redis.Default(), cfg.AccountGate.CacheTTL))
+	// 没有它，四条路径会退回「凭据有效就放行」，改库封禁只挡得住新的登录。缓存时长
+	// 是固定常量；封禁/解封会主动清掉那一条结论，不再有 account_gate.cache_ttl 配置。
+	user_svc.SetGate(user_svc.NewGate(redis.Default(), user_svc.DefaultGateCacheTTL))
 
 	// 通行密钥：challenge 存 Redis（决策 14），begin 与 finish 因此可以落在不同副本上。
 	passkey_svc.SetDefault(passkey_svc.New(redis.Default(), passkey_svc.Config{
 		RPID:          cfg.WebAuthn.RPID,
 		RPDisplayName: cfg.WebAuthn.RPName,
 		Origins:       cfg.WebAuthn.Origins,
-		MaxPerAccount: cfg.WebAuthn.MaxPerAccount,
 	}))
 
 	device_svc.SetDefault(device_svc.New(device_svc.Config{
-		FlowTTL:         cfg.DeviceFlow.FlowTTL,
-		PollInterval:    cfg.DeviceFlow.PollInterval,
-		AccessTTL:       cfg.Token.AccessTTL,
-		RefreshTTL:      cfg.Token.RefreshTTL,
 		VerificationURI: fmt.Sprintf("%s/device", strings.TrimRight(cfg.PublicURL, "/")),
 	}))
 
 	// 端口转发子域链接（spec 2026-09-21-port-forward-subdomain「地址与路由」）：
-	// **总是**装配，即便 BaseDomain 是空串——没配的部署仍然需要这份实例存在，
-	// 只是 Link 恒回「此刻提供不了端口转发」，这样 router.go 就不必再对它做一次
-	// PortForward 那种「未装配即 nil」的额外判空。
+	// **总是**装配，转发域每次使用时从运行设置读——空串即「此刻提供不了端口转发」，
+	// 后台改了不用重启。这样 router.go 就不必再对它做一次 PortForward 那种「未装配
+	// 即 nil」的额外判空。
 	portforward_svc.SetDefaultLinks(portforward_svc.NewLinks(
-		portforward_svc.LinkConfig{BaseDomain: cfg.PortForward.BaseDomain, PublicURL: cfg.PublicURL},
+		portforward_svc.LinkConfig{PublicURL: cfg.PublicURL},
 		portforward_link_repo.Link(),
 	))
 	// 转发登录（spec「转发登录」）：授权码与转发会话都在 Redis；转发会话依附控制台
-	// 会话，存活判据就是上面那份会话存储。寿命上限取控制台会话的 TTL——每次使用都还要
-	// 过「控制台会话还在」这一关，这个值只是兜底。
-	portforward_svc.SetDefaultForwardAuth(portforward_svc.NewForwardAuth(redis.Default(), store, cfg.Session.TTL))
+	// 会话，存活判据就是上面那份会话存储。寿命上限取换出那一刻生效的网页登录有效期
+	// ——每次使用都还要过「控制台会话还在」这一关，这个值只是兜底。
+	portforward_svc.SetDefaultForwardAuth(portforward_svc.NewForwardAuth(redis.Default(), store))
 
-	// 控制台的 latest 来源（决策 12）：Enabled=false 时 Pull 与 Latest 都恒回
-	// 「不关心/不知道」，装配与否不影响这一点——这里始终装配，只是配置决定它会不会
-	// 真的发出请求。
-	release_svc.SetDefault(release_svc.New(
-		release_svc.Config{Enabled: cfg.Release.Enabled, CacheTTL: cfg.Release.CacheTTL},
-		release_svc.NewGithubUpstream(cfg.Release.BaseURL),
-		redis.Default(),
-	))
+	// 控制台的 latest 来源（决策 12）：开关、来源地址、缓存时长都是运行设置（规格
+	// 2026-12-03「设置」的版本检查三行），Pull 与 Latest 每次都现读，后台改完不用
+	// 重启。这里只装配「共享缓存 + 默认上游」这两样不随设置变的东西。
+	release_svc.SetDefault(release_svc.New(release_svc.NewGithubUpstream(), redis.Default()))
 
 	hostname, err := os.Hostname()
 	if err != nil {
@@ -384,6 +290,15 @@ func RegisterDefaults(cfg *ServerConfig) {
 	// 账号级实时通道：只需要 Redis。它不寻址到实例（广播是一对多的 Pub/Sub），
 	// 因此不像中继那样要一个进程内唯一的 InstanceID。
 	accountchan_svc.SetDefault(accountchan_svc.New(redis.Default()))
+
+	// sync_objects 直写通道（orgwrite）提交之后的那一次广播接到账号通道上。orgwrite 是
+	// 更底层的共用写入，不得 import service 包，出口因此由组合根装进来。
+	orgwrite.SetBroadcaster(accountchan_svc.BroadcastBestEffort)
+
+	// 上行这一侧要的两件别处的服务行为：接口在 sync_svc 里声明（消费侧），实现在各自的
+	// 域里。漏接一个都不会静默：租约判定与清除项目默认设备在没有实现时当场 panic。
+	sync_svc.SetLeaseRevoker(providerLeaseRevoker{})
+	sync_svc.SetProjectDefaultDeviceClearer(projectDefaultClearer{})
 
 	registerSessionMirror(relayConfig.InstanceID, cfg.PublicURL)
 }
@@ -450,18 +365,16 @@ func (m sessionMirror) Purge(ctx context.Context, ref saved_session_svc.SessionR
 
 type machineSessionDeleter struct{ sessions *mirror_svc.Sessions }
 
-// DeleteOnMachine 把传输层失败翻译成 saved_session_svc 的业务判据。
+// DeleteOnMachine 把「联系不上」翻译成 saved_session_svc 的业务判据；其余错误原样上交，
+// 由调用方按普通失败留一条待办 —— 两端版本必须完全相同，对端回「方法不存在」不是旧版本，
+// 而是这一次没删成。
 func (d machineSessionDeleter) DeleteOnMachine(ctx context.Context, ref saved_session_svc.SessionRef) error {
 	// 拨的是承载它的那台机器。
 	err := d.sessions.DeleteOnMachine(ctx, ref.UserID, ref.MachineFingerprint, ref.ConversationID)
-	switch {
-	case errors.Is(err, mirror_svc.ErrMachineOffline):
+	if errors.Is(err, mirror_svc.ErrMachineOffline) {
 		return saved_session_svc.ErrMachineOffline
-	case isMethodNotFound(err):
-		return fmt.Errorf("%w: %v", saved_session_svc.ErrMachineProtocolViolation, err)
-	default:
-		return err
 	}
+	return err
 }
 
 // machineImports 把 sessionimport_svc 的消费侧接口接到 mirror_svc 的实现上。
@@ -485,9 +398,24 @@ func (m machineImports) WithPeer(
 	}
 }
 
-func isMethodNotFound(err error) bool {
-	var wireErr *rpcerror.Error
-	return errors.As(err, &wireErr) && wireErr.Code == rpcerror.CodeMethodNotFound
+// providerLeaseRevoker 把 engine_svc.ProviderLeaseRevocation 接到 sync_svc 的窄接口上：
+// 判据只有一份，控制台写路径与设备上行因此不可能各自判出不同的结论。
+type providerLeaseRevoker struct{}
+
+func (providerLeaseRevoker) ProviderLeaseRevocation(
+	before, after *syncwire.LLMProviderPayload,
+) ([]string, bool) {
+	return engine_svc.ProviderLeaseRevocation(before, after)
+}
+
+// projectDefaultClearer 把 workspace_svc 的「清除项目默认设备」接到 sync_svc 的窄接口上：
+// 上行把某个项目的路径删掉时，默认设备不能还是那台机器，这一步必须与那次写入同处一个事务。
+type projectDefaultClearer struct{}
+
+func (projectDefaultClearer) ClearProjectDefaultDevice(
+	ctx context.Context, userID int64, fingerprint string, projects []*sync_entity.SyncObject,
+) (int64, error) {
+	return workspace_svc.ClearProjectDefaultDevice(ctx, userID, fingerprint, projects)
 }
 
 // revokePurger 是撤销一台设备时那几件连带清理的合体：本机路径清单与账号级同步对象
@@ -513,4 +441,6 @@ var (
 	_ saved_session_svc.SessionMirror         = sessionMirror{}
 	_ saved_session_svc.MachineSessionDeleter = machineSessionDeleter{}
 	_ device_svc.DeviceDataPurger             = revokePurger{}
+	_ sync_svc.LeaseRevoker                   = providerLeaseRevoker{}
+	_ sync_svc.ProjectDefaultDeviceClearer    = projectDefaultClearer{}
 )

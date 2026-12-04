@@ -107,6 +107,7 @@ import {
   buildScopeMachines,
   buildScopeProjects,
   buildScopeUnassigned,
+  machineScopeLabel,
   phoneScopeOf,
   scopeValueOf,
   tallyRows,
@@ -133,7 +134,10 @@ import { ProjectDialogs } from "@/pages/chat/ProjectDialogs";
 import { useMachineReachability } from "@/pages/chat/useMachineReachability";
 import { useProjectManagement } from "@/pages/chat/useProjectManagement";
 import { useSessionIndex } from "@/pages/chat/useSessionIndex";
-import type { SessionPathTarget } from "@/components/session/SessionIndex";
+import {
+  sessionPathTargetOf,
+  type SessionPathTarget,
+} from "@/components/session/SessionIndex";
 import { INDEX_AXES, type IndexAxis } from "@/lib/sessionAxes";
 import {
   chatIndexAddress,
@@ -564,7 +568,7 @@ export default function Chat() {
       const modelNote = modelPinned
         ? undefined
         : t("session.composerControls.modelNotPinnedOnStart");
-      // 力度没钉住是同一件事的另一半：第一轮按所选档位跑了，后续轮次回到后端配置。
+      // 力度没钉住是同一件事的另一半：第一轮按所选档位跑了，后续轮次回到引擎配置。
       const effortNote = reasoningEffortPinned
         ? undefined
         : t("session.composerControls.effortNotPinnedOnStart");
@@ -800,6 +804,7 @@ export default function Chat() {
         icon: p.icon,
         parent_sync_id: p.parentSyncId,
         sort_order: p.sortOrder,
+        default_device_fingerprint: p.defaultDeviceFingerprint,
       })),
     [projects],
   );
@@ -903,17 +908,18 @@ export default function Chat() {
   // 桌面点行 → push 到这条会话的地址，右栏跟着地址嵌入真实详情视图。
   const onSelect = useCallback(
     (row: MirrorIndexRow) => {
-      if (row.deviceId === undefined) return;
+      const target = sessionPathTargetOf(row);
+      if (target === undefined) return;
       // 开着「新对话」时右栏归它，选中的会话渲染不出来。点了左栏的一条就是要看
       // 那一条——不在这里收掉 compose，人会被困在挑 Agent 那一屏，除了真开一条
       // 对话没有别的出路。草稿本来就没落任何东西，收掉不会丢下什么。
       setCompose(null);
-      const target = sessionPath({ ...row, deviceId: row.deviceId });
+      const address = sessionPath(target);
       // 再点一次正开着的那条不多记一格历史：否则后退要按两下才离得开它。
       const current = locationRef.current;
       if (
         current.conversationId !== null &&
-        target ===
+        address ===
           sessionAddress(
             current.conversationId,
             current.deviceParam === null ? {} : { device: current.deviceParam },
@@ -922,7 +928,7 @@ export default function Chat() {
       ) {
         return;
       }
-      void nav(target);
+      void nav(address);
     },
     [nav, sessionPath],
   );
@@ -1298,6 +1304,10 @@ export default function Chat() {
           liveNewDraft.current = draft;
         }}
         onStarted={(session) => onDraftStarted(session, compose.agent)}
+        // 无处可跑里「添加路径」：打开这个项目的设置并直落到那台设备的路径框。
+        onOpenProjectPaths={projectManagement.openSettingsAtDevice}
+        // 「设为项目默认设备」写的是项目：重取项目树，组头与项目设置跟着看得到。
+        onProjectsChanged={reloadProjects}
         // 返回回到列表：挑 Agent 是一层弹层、不是一屏，退回到它等于把人又拦在弹层里。
         // 用 transition 收：草稿里「接着最近的对话」先 onBack 再 push 地址，路由状态也是
         // transition 更新——同一批渲染里 compose 为空时地址已经是新的，草稿的记号退栈
@@ -1534,8 +1544,8 @@ export default function Chat() {
     [scopeTally],
   );
   const scopeMachines = useMemo(
-    () => buildScopeMachines(devices, scopeTally),
-    [devices, scopeTally],
+    () => buildScopeMachines(devices, scopeTally, uiT),
+    [devices, scopeTally, uiT],
   );
 
   const index = (
@@ -1657,7 +1667,11 @@ export default function Chat() {
           onOpenChange={(open) => {
             if (!open) sessionIndex.cancelDelete();
           }}
-          machineName={deleteTargetMachine?.name}
+          machineName={
+            deleteTargetMachine
+              ? deviceDisplayName(deleteTargetMachine)
+              : undefined
+          }
           machineOnline={deleteTargetMachine?.online}
           machineKind={deleteTargetMachine?.kind}
           pending={sessionIndex.deleting}
@@ -1688,7 +1702,7 @@ export default function Chat() {
         ? phoneScope.deviceId === null
           ? t("chat.phone.scopeMachines")
           : scopedDevice
-            ? deviceDisplayName(scopedDevice)
+            ? machineScopeLabel(devices, scopedDevice.id, uiT)
             : t("chat.noMachine")
         : phoneScope.kind === "project"
           ? (projects.find((p) => p.syncId === phoneScope.projectSyncId)
@@ -1727,7 +1741,7 @@ export default function Chat() {
             dot: "waiting",
           }
         : phoneScope.kind === "agent"
-          ? presence(!!scopedAgent?.has_available_target)
+          ? presence(!!scopedAgent?.runnable)
           : scopedDevice
             ? presence(scopedDevice.online)
             : {
@@ -1992,7 +2006,11 @@ export default function Chat() {
         onOpenChange={(open) => {
           if (!open) sessionIndex.cancelDelete();
         }}
-        machineName={deleteTargetMachine?.name}
+        machineName={
+          deleteTargetMachine
+            ? deviceDisplayName(deleteTargetMachine)
+            : undefined
+        }
         machineOnline={deleteTargetMachine?.online}
         machineKind={deleteTargetMachine?.kind}
         pending={sessionIndex.deleting}

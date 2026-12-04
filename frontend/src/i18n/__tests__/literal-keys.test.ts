@@ -137,9 +137,9 @@ const DYNAMIC_KEY_PREFIXES = [
   "device.kind.",
   // pages/Login.tsx: t(`login.errors.${err}`)
   "login.errors.",
-  // pages/org/OrgExecTargetSection.tsx:
-  //   t(`org.detail.execTargets.skills.${catalog.status}`) / `.group.${group}` / `.state.${option}`
-  "org.detail.execTargets.skills.",
+  // pages/org/OrgMemberSkills.tsx:
+  //   t(`org.detail.skills.${catalog.status}`) / `.group.${group}` / `.state.${option}`
+  "org.detail.skills.",
   // pages/Overview.tsx: t(`overview.stats.range.${range}`)
   "overview.stats.range.",
   // components/session/SessionStatusBanner.tsx:

@@ -69,7 +69,7 @@ const listResponse = {
 async function openRenameDialog(rowName: string) {
   const row = screen
     .getByText(rowName)
-    .closest('[data-slot="card"]') as HTMLElement;
+    .closest('[data-testid^="device-row-"]') as HTMLElement;
   // Radix 的菜单开在 pointerdown 上，不是 click。
   fireEvent.pointerDown(
     within(row).getByRole("button", { name: `Actions for ${rowName}` }),
@@ -207,7 +207,7 @@ describe("设备备注名（账号级）", () => {
 
     renderDevices();
     const row = (await screen.findByText("主 checkout")).closest(
-      '[data-slot="card"]',
+      '[data-testid^="device-row-"]',
     ) as HTMLElement;
     fireEvent.pointerDown(
       within(row).getByRole("button", { name: "Actions for 主 checkout" }),

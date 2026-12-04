@@ -1,0 +1,44 @@
+{
+  "title": "Devices",
+  "search": "Search device or owner email",
+  "loadFailed": "Couldn't load devices",
+  "filterTooWide": "Too many devices match. Add a type or version filter to narrow it down.",
+  "outdated": "Outdated",
+  "now": "Now",
+  "kind": {
+    "desktop": "Desktop",
+    "agentred": "agentred"
+  },
+  "status": {
+    "online": "Online",
+    "offline": "Offline"
+  },
+  "filters": {
+    "kind": "Type",
+    "kindAll": "All types",
+    "status": "Status",
+    "statusAll": "All statuses",
+    "version": "Version",
+    "versionAll": "All versions"
+  },
+  "columns": {
+    "device": "Device",
+    "kind": "Type",
+    "version": "Version",
+    "owner": "Account",
+    "status": "Status",
+    "lastSeen": "Last online",
+    "created": "Registered"
+  },
+  "empty": {
+    "title": "No matching devices",
+    "clear": "Clear filters"
+  },
+  "rowActions": "Actions for {{name}}",
+  "revoke": "Revoke device",
+  "revokeTitle": "Revoke {{name}}?",
+  "revokeBody": "The device disconnects now; {{owner}} has to authorize it again to reconnect.",
+  "revokeConfirm": "Revoke device",
+  "revoked": "Revoked {{name}}",
+  "revokeFailed": "That didn't go through. Try again."
+}

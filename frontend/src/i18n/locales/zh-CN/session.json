@@ -6,7 +6,7 @@
     "modelSetFailed": "模型没改成：{{reason}}",
     "modelPartiallySynced": "另一台机器此刻没跟上，在那边打开可能看到旧值",
     "modelNotPinnedOnStart": "这条对话没能钉住你选的模型：第一轮按它跑了，后续轮次会回到跟随 Agent 绑定",
-    "effortNotPinnedOnStart": "这条对话没能钉住你选的思考力度：第一轮按它跑了，后续轮次会回到跟随后端配置",
+    "effortNotPinnedOnStart": "这条对话没能钉住你选的思考力度：第一轮按它跑了，后续轮次会回到跟随引擎配置",
     "effortSetFailed": "思考力度没改成：{{reason}}",
     "effortPartiallySynced": "另一台机器此刻没跟上，在那边打开可能看到旧值",
     "cliModelsCarrierOffline": "这台机器离线，暂时列不出它的 CLI 模型"
@@ -34,15 +34,10 @@
       "body": "这条对话钉在一台当前不可用的计算节点上，它恢复后即可继续。"
     },
     "protocolMismatch": {
-      "title": "这台机器和这个控制台的版本对不上",
-      "body": "它拒绝了连接，两边有一头更新之后才能连上。",
-      "bodyMachineStale": "这台机器只认到 {{machine}}，这个控制台已经是 {{page}}。在那台机器上升级 agentred 就能连上。",
-      "bodyPageStale": "这台机器要 {{machine}}，这个控制台还停在 {{page}}——它更新之后才能连上。",
-      "bodyDetailed": "它拒绝了连接，两边有一头更新之后才能连上。它说：{{detail}}"
-    },
-    "deviceRevoked": {
-      "title": "这台设备已从账号移除",
-      "body": "是永久的。历史照常读，这条对话此后只读。"
+      "title": "这台机器和这个控制台的版本不一致",
+      "body": "它拒绝了连接。两端需要使用同一版本。",
+      "bodyVersions": "这个控制台是 {{page}}，那台机器上的 agentred 是 {{machine}}。两端需要使用同一版本。",
+      "bodyDetailed": "它拒绝了连接。两端需要使用同一版本。它说：{{detail}}"
     },
     "loggedOut": {
       "title": "账号已登出",
@@ -78,6 +73,9 @@
     "imageWhileRunning": {
       "titleUnknown": "图片插不进正在跑的这一轮",
       "body": "这一轮还在跑，中途只添得进文字。这条一帧都没发出去——等它跑完再发。"
+    },
+    "syncVersionMismatch": {
+      "titleUnknown": "这条消息没有发出去"
     }
   },
   "sendPending": {
@@ -96,7 +94,8 @@
   "breadcrumb": {
     "online": "在线",
     "offline": "离线",
-    "back": "返回"
+    "back": "返回",
+    "removed": "已移除"
   },
   "filePreviewLayer": {
     "back": "返回会话",
@@ -164,5 +163,6 @@
     "failed": "没停下来",
     "failedWhat": "停止这一轮没成",
     "retry": "重试"
-  }
+  },
+  "historyUnavailableRemoved": "账号里没有这条对话的历史，它所在的设备已移除，读不到它。"
 }

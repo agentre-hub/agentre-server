@@ -35,8 +35,8 @@
 /e2e/node_modules/
 /e2e/test-results/
 /e2e/playwright-report/
-/e2e/playwright-web-report/
-/e2e/playwright-dual-report/
+# CI 失败时在这里落 test-results 与 runtime 证据（见 .github/workflows/ci.yml）
+/e2e/redacted-failure-evidence/
 
 # editor / tooling
 .idea/

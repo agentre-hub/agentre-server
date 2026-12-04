@@ -37,6 +37,8 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/user_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/session"
+	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo/mock_device_facts_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo/mock_device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_token_repo"
@@ -635,7 +637,7 @@ func TestRelayFramesCrossServerInstances(t *testing.T) {
 // 网络中断区分开：daemon 会退避重连，重连在 upgrade 处被拒才是正确结局。
 func TestRelayClientClosesWhenIssuingSessionEnds(t *testing.T) {
 	testutils.Redis(t)
-	auth := auth_svc.New(redis.Default(), session.New(redis.Default(), 86400))
+	auth := auth_svc.New(redis.Default(), session.New(redis.Default()))
 	auth_svc.SetDefault(auth)
 	ctx := context.Background()
 
@@ -689,13 +691,18 @@ func TestRelayDaemonClosesWhenDeviceRevokedOnAnotherInstance(t *testing.T) {
 	tokens.EXPECT().RevokeChain(gomock.Any(), int64(10), gomock.Any()).Return(nil)
 	devices.EXPECT().Revoke(gomock.Any(), int64(10), gomock.Any()).DoAndReturn(
 		func(context.Context, int64, int64) error { revoked.Store(true); return nil })
+	// 撤销顺带删掉这台设备的情况上报。
+	facts := mock_device_facts_repo.NewMockDeviceFactsRepo(controller)
+	facts.EXPECT().DeleteByDevice(gomock.Any(), int64(10)).Return(nil)
 	device_repo.RegisterDevice(devices)
 	device_token_repo.RegisterDeviceToken(tokens)
-	device_svc.SetDefault(device_svc.New(device_svc.Config{AccessTTL: time.Hour}))
+	device_facts_repo.RegisterDeviceFacts(facts)
+	device_svc.SetDefault(device_svc.New(device_svc.Config{}))
 	t.Cleanup(func() {
 		device_svc.SetDefault(nil)
 		device_repo.RegisterDevice(nil)
 		device_token_repo.RegisterDeviceToken(nil)
+		device_facts_repo.RegisterDeviceFacts(nil)
 	})
 
 	serverA := newRelayServer(t, newForwardingRelayStub())
@@ -713,7 +720,7 @@ func TestRelayDaemonClosesWhenDeviceRevokedOnAnotherInstance(t *testing.T) {
 // 浏览器票据，所以要在 newRelayServer 之前调用。
 func installRelayAuth(t *testing.T) auth_svc.AuthSvc {
 	t.Helper()
-	auth := auth_svc.New(redis.Default(), session.New(redis.Default(), 86400))
+	auth := auth_svc.New(redis.Default(), session.New(redis.Default()))
 	auth_svc.SetDefault(auth)
 	return auth
 }
@@ -1018,26 +1025,135 @@ func TestRelayDaemonClosesWhenAccountBannedAfterConnect(t *testing.T) {
 	requireRelayPeerAlive(t, keptDaemon, "封一个账号不能踢掉另一个账号的连接")
 }
 
+// 封禁要立即断开这个账号已经建好的中继连接，在**每个**副本上，而不是等各自的 15 秒心跳
+// （决策 15）。封禁提交后发一条「复查连接」信号，挂着这个账号连接的副本收到就当场重跑
+// 连接守卫——判据还是那一份，所以闸门仍放行时信号什么都不断。
+//
+// 两个副本共用一份 miniredis（账号通道的 Pub/Sub），信号从第三个客户端发出，就像封禁落在
+// 别的副本上。被断言断开的那两条**不发 ping**：断开只能来自信号，不能来自对端活动触发的
+// 复查。「判过就不断」用另两条同账号的连接作证——gorilla 的连接读超时一次就坏了，被
+// requireRelayPeerAlive 读过的连接不能再拿来等关闭帧。
+func TestRelay_GivenARecheckSignalAfterABan_ThenEveryReplicaClosesTheAccountsConnectionsAtOnce(t *testing.T) {
+	testutils.Redis(t)
+	ctx := context.Background()
+	banned := installRelayAccountGate(t, time.Minute)
+	auth := installRelayAuth(t)
+	ticket, witnessTicket := relayTicket(t, auth, 7), relayTicket(t, auth, 7)
+	mini := miniredis.RunT(t)
+	replicaA := newRelayServerWithAccountChan(t, newForwardingRelayStub(),
+		accountchan_svc.New(newRelayRedisClient(t, mini)))
+	replicaB := newRelayServerWithAccountChan(t, newForwardingRelayStub(),
+		accountchan_svc.New(newRelayRedisClient(t, mini)))
+	publisher := accountchan_svc.New(newRelayRedisClient(t, mini))
+	recheck := accountchan_svc.Frame{Type: accountchan_svc.FrameTypeConnectionRecheck}
+
+	bannedDaemon := dialRelayDaemon(t, replicaA, deviceToken(7, 9, device_entity.KindAgentred))
+	bannedClient := dialRelayClient(t, replicaB, ticket)
+	witnessDaemon := dialRelayDaemon(t, replicaA, deviceToken(7, 11, device_entity.KindAgentred))
+	witnessClient := dialRelayClient(t, replicaB, witnessTicket)
+	keptDaemon := dialRelayDaemon(t, replicaB, deviceToken(8, 10, device_entity.KindAgentred))
+
+	require.NoError(t, publisher.Broadcast(ctx, 7, recheck))
+	requireRelayPeerAlive(t, witnessDaemon, "闸门仍放行时，复查信号不该断开 daemon 连接")
+	requireRelayPeerAlive(t, witnessClient, "闸门仍放行时，复查信号不该断开 client 连接")
+	// 见证连接到此为止，先让服务端把它们收干净：否则下面那条封禁信号也会落到它们身上，
+	// 而那次复查没人等——负载一高它就晚于用例收尾，撞上闸门与仓储替身的复位。
+	closeRelayPeers(t, mini, 7, 2, witnessDaemon, witnessClient)
+
+	banned.ban()
+	require.NoError(t, publisher.Broadcast(ctx, 7, recheck))
+	require.NoError(t, publisher.Broadcast(ctx, 8, recheck))
+
+	requireRelayPeerRevokedBySignal(t, bannedDaemon, "封禁后副本 A 上的 daemon 连接必须随信号立即断开")
+	requireRelayPeerRevokedBySignal(t, bannedClient, "封禁后副本 B 上的 client 连接必须随信号立即断开")
+	// 闸门缓存在 ban() 里已经到期，账号 8 的复查必然查一次库：等到它，「复查之后照常活着」
+	// 才是复查真的跑过之后的结论。
+	banned.awaitLookup(t, 8)
+	requireRelayPeerAlive(t, keptDaemon, "另一个账号的连接复查之后照常活着")
+	closeRelayPeers(t, mini, 8, 0, keptDaemon)
+}
+
+// closeRelayPeers 从对端关掉这些连接，等服务端那侧的 handler 全部收完：账号信号的订阅是
+// handler 最后一步才退的，这个账号频道上的订阅数降到 remaining，就说明它们的复查都停了，
+// 不会再去碰闸门。频道名是 accountchan_svc 的 signalChannel。
+func closeRelayPeers(
+	t *testing.T, mini *miniredis.Miniredis, accountID int64, remaining int, conns ...*websocket.Conn,
+) {
+	t.Helper()
+	for _, conn := range conns {
+		require.NoError(t, conn.Close())
+	}
+	channel := "accountchan:signal:" + strconv.FormatInt(accountID, 10)
+	require.Eventually(t, func() bool { return mini.PubSubNumSub(channel)[channel] == remaining },
+		5*time.Second, 10*time.Millisecond, "对端关掉之后服务端没有收掉账号 %d 的连接", accountID)
+}
+
+// requireRelayPeerRevokedBySignal 不发 ping，只等服务端自己送来 1008 关闭帧。期限远短于
+// 15 秒心跳，于是等到的关闭只可能来自复查信号。
+func requireRelayPeerRevokedBySignal(t *testing.T, conn *websocket.Conn, failure string) {
+	t.Helper()
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+	for {
+		_, _, err := conn.ReadMessage()
+		if err == nil {
+			continue
+		}
+		require.True(t, websocket.IsCloseError(err, websocket.ClosePolicyViolation), "%s: %v", failure, err)
+		return
+	}
+}
+
 // relayAccountGate 是上面那个用例的封禁开关：ban() 之后既翻转库里的状态，也把闸门
 // 已缓存的「可用」结论快进到过期——否则封禁最多要等一个 TTL 才可观察，用例就得真的睡。
 type relayAccountGate struct {
 	banned *atomic.Bool
 	expire func()
+	// lookups 收到每一次查库的账号 id（闸门缓存没命中时才查）。
+	lookups chan int64
 }
 
+// ban 之后的查库只可能来自 ban 之后的复查：缓存已经到期，之前的查库记录清掉。
 func (g *relayAccountGate) ban() {
 	g.banned.Store(true)
 	g.expire()
+	for {
+		select {
+		case <-g.lookups:
+		default:
+			return
+		}
+	}
+}
+
+// awaitLookup 等到闸门为这个账号查一次库。
+func (g *relayAccountGate) awaitLookup(t *testing.T, accountID int64) {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case id := <-g.lookups:
+			if id == accountID {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("账号 %d 的复查没有去问闸门", accountID)
+		}
+	}
 }
 
 func installRelayAccountGate(t *testing.T, ttl time.Duration) *relayAccountGate {
 	t.Helper()
 	banned := &atomic.Bool{}
+	lookups := make(chan int64, 64)
 	ctrl := gomock.NewController(t)
 	t.Cleanup(ctrl.Finish)
 	repo := mock_user_repo.NewMockUserRepo(ctrl)
 	repo.EXPECT().FindIgnoreStatus(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, id int64) (*user_entity.User, error) {
+			select {
+			case lookups <- id:
+			default:
+			}
 			status := consts.ACTIVE
 			if id == 7 && banned.Load() {
 				status = consts.BAN
@@ -1053,7 +1169,9 @@ func installRelayAccountGate(t *testing.T, ttl time.Duration) *relayAccountGate 
 		user_svc.SetGate(nil)
 		user_repo.RegisterUser(nil)
 	})
-	return &relayAccountGate{banned: banned, expire: func() { mini.FastForward(ttl + time.Second) }}
+	return &relayAccountGate{
+		banned: banned, expire: func() { mini.FastForward(ttl + time.Second) }, lookups: lookups,
+	}
 }
 
 // daemon 读循环里的在线态续期必须节流。在线态 TTL 是 30 秒,而心跳的 pong 每 15 秒

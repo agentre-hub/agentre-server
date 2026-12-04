@@ -14,6 +14,7 @@ import (
 	reflect "reflect"
 
 	user_entity "github.com/agentre-hub/agentre-server/internal/model/entity/user_entity"
+	user_repo "github.com/agentre-hub/agentre-server/internal/repository/user_repo"
 	gomock "go.uber.org/mock/gomock"
 )
 
@@ -39,6 +40,21 @@ func NewMockUserRepo(ctrl *gomock.Controller) *MockUserRepo {
 // EXPECT returns an object that allows the caller to indicate expected use.
 func (m *MockUserRepo) EXPECT() *MockUserRepoMockRecorder {
 	return m.recorder
+}
+
+// CountsForAdmin mocks base method.
+func (m *MockUserRepo) CountsForAdmin(ctx context.Context, sinceMs int64) (user_repo.AdminUserCounts, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CountsForAdmin", ctx, sinceMs)
+	ret0, _ := ret[0].(user_repo.AdminUserCounts)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CountsForAdmin indicates an expected call of CountsForAdmin.
+func (mr *MockUserRepoMockRecorder) CountsForAdmin(ctx, sinceMs any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountsForAdmin", reflect.TypeOf((*MockUserRepo)(nil).CountsForAdmin), ctx, sinceMs)
 }
 
 // Create mocks base method.
@@ -98,6 +114,36 @@ func (m *MockUserRepo) FindIgnoreStatus(ctx context.Context, id int64) (*user_en
 func (mr *MockUserRepoMockRecorder) FindIgnoreStatus(ctx, id any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindIgnoreStatus", reflect.TypeOf((*MockUserRepo)(nil).FindIgnoreStatus), ctx, id)
+}
+
+// ListForAdmin mocks base method.
+func (m *MockUserRepo) ListForAdmin(ctx context.Context, q user_repo.ListQuery) ([]*user_entity.User, int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListForAdmin", ctx, q)
+	ret0, _ := ret[0].([]*user_entity.User)
+	ret1, _ := ret[1].(int64)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// ListForAdmin indicates an expected call of ListForAdmin.
+func (mr *MockUserRepoMockRecorder) ListForAdmin(ctx, q any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListForAdmin", reflect.TypeOf((*MockUserRepo)(nil).ListForAdmin), ctx, q)
+}
+
+// SetStatus mocks base method.
+func (m *MockUserRepo) SetStatus(ctx context.Context, id int64, status int) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetStatus", ctx, id, status)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// SetStatus indicates an expected call of SetStatus.
+func (mr *MockUserRepoMockRecorder) SetStatus(ctx, id, status any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetStatus", reflect.TypeOf((*MockUserRepo)(nil).SetStatus), ctx, id, status)
 }
 
 // SetWebAuthnHandleIfEmpty mocks base method.

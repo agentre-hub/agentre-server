@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
+  applyRunSettings,
   cleanupHasResidue,
   cleanupThenRemoveHandoff,
   installChildCompletion,
@@ -16,8 +17,62 @@ import {
   runtimePaths,
   runTool,
   serveEnvPayload,
+  startServerWithSettings,
   stopManagedChild,
 } from "../run.mjs";
+
+// 限流是运行设置（存库），不再是配置文件里的键：写在启动之前才算数，启动后再写对
+// 本轮已经装载过的设置无效。
+test("启动正式 server 前先把 e2e 限流写进库", () => {
+  const order: string[] = [];
+  const proc = startServerWithSettings(
+    "run-123",
+    () => {
+      order.push("spawn");
+      return { pid: 4242 };
+    },
+    (id: string) => {
+      order.push(`settings:${id}`);
+    },
+  );
+  expect(proc).toEqual({ pid: 4242 });
+  expect(order).toEqual(["settings:run-123", "spawn"]);
+});
+
+test("settings 子命令走 fixture 注入缝，失败时给出清楚的错误", () => {
+  let captured: { command: string; args: string[] } | undefined;
+  const result = applyRunSettings(
+    "run-123",
+    {
+      tool: "/tmp/webe2e",
+      dsn: "u:p@tcp(127.0.0.1:3306)/agentre_e2e",
+      redis: { addr: "127.0.0.1:6379", password: "", db: 9 },
+    },
+    (command, args) => {
+      captured = { command, args };
+      return '{"section":"rate_limit","values":{"authorize_per_ip":30}}';
+    },
+  );
+  expect(captured).toMatchObject({
+    command: "/tmp/webe2e",
+    args: ["settings", "--redis-db", "9", "--run-id", "run-123"],
+  });
+  expect(result.section).toBe("rate_limit");
+
+  expect(() =>
+    applyRunSettings(
+      "run-123",
+      {
+        tool: "/tmp/webe2e",
+        dsn: "u:p@tcp(127.0.0.1:3306)/agentre_e2e",
+        redis: { addr: "127.0.0.1:6379", password: "", db: 9 },
+      },
+      () => {
+        throw new Error("Table 'agentre_e2e.server_settings' doesn't exist");
+      },
+    ),
+  ).toThrow(/rate limits.*doesn't exist/);
+});
 
 test("默认跑 spec，--serve 只切换模式且不漏给 Playwright", () => {
   expect(parseRunnerArgs([])).toEqual({ mode: "spec", playwrightArgs: [] });

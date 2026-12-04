@@ -228,8 +228,8 @@ async function expandDevice(name: string): Promise<HTMLElement> {
   await screen.findByText(name);
   const card = screen
     .getByText(name)
-    .closest('[data-slot="card"]') as HTMLElement;
-  fireEvent.click(within(card).getByRole("button", { name: /show details/i }));
+    .closest('[data-testid^="device-row-"]') as HTMLElement;
+  fireEvent.click(within(card).getByRole("button", { name: /^expand /i }));
   return card;
 }
 

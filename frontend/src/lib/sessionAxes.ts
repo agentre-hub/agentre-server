@@ -10,6 +10,7 @@
  * server 控制台四档全给——这一条各端自己说了算，因此仍是宿主自己的一份，留在这里。
  */
 import type { IndexAxis } from "@agentre-hub/agentre-ui";
+import type { DeviceLabelParts, MachineInfo } from "@agentre-hub/agentre-ui";
 
 export type {
   IndexAxis,
@@ -19,6 +20,16 @@ export type {
   MachineInfo,
   ProjectNode,
 } from "@agentre-hub/agentre-ui";
+
+/**
+ * 控制台自己的机器行。共享的 `MachineInfo` 只带 deviceId / name / online（组要按它
+ * 排序、搜索），同名设备要用的类型、指纹与算好的标签留在这一份里。
+ */
+export interface ChatMachineInfo extends MachineInfo {
+  kind?: string;
+  fingerprint?: string;
+  label?: DeviceLabelParts;
+}
 
 /**
  * 四个轴，按选择器里摆的顺序。**只有这一份**：宿主要拿它校验 URL 上的 `?axis=`，

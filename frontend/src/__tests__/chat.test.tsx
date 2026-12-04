@@ -140,16 +140,9 @@ const agents = [
     name: "后端 Agent",
     avatar_color: "agent-3",
     avatar_icon: "bot",
-    has_available_target: true,
-    exec_targets: [
-      {
-        rank: 1,
-        device_name: "书房小主机",
-        availability: "available",
-        current: true,
-        device_unspecified: false,
-      },
-    ],
+    runnable: true,
+    engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
+    engine_follows: true,
   },
 ];
 
@@ -923,7 +916,7 @@ describe("对话页:机器轴", () => {
       });
     });
 
-    it("没有 carrierFingerprint（本机会话或旧桌面端）：记列出它的那台机器", async () => {
+    it("没有 carrierFingerprint（本机会话）：记列出它的那台机器", async () => {
       expect(await saveDesktopListed()).toEqual({
         device_fingerprint: "fp-desktop",
         peer_fingerprint: "fp-desktop",
@@ -2157,6 +2150,23 @@ function stubDelete(over: Partial<{ mirror: unknown[]; devices: unknown[] }>) {
 }
 
 describe("对话页:删除一条对话", () => {
+  // 同名设备（规格 2026-11-30）：确认里点名的那台机器用账号名（备注名优先）。
+  it("设备起过备注名:确认里说的是账号名,不是自报的主机名", async () => {
+    stubDelete({
+      devices: [{ ...agentred, display_name: "办公室的 Mac" }],
+    });
+    renderChat();
+
+    await screen.findByText("重构登录页");
+    fireEvent.contextMenu(screen.getByText("重构登录页"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+
+    const body =
+      (await screen.findByTestId("delete-session-body")).textContent ?? "";
+    expect(body).toContain("办公室的 Mac");
+    expect(body).not.toContain("书房小主机");
+  });
+
   it("机器在线:右键 → 确认里说清两边一起清 → 真的删,行随即消失", async () => {
     const posted = stubDelete({});
     renderChat();
@@ -3199,8 +3209,9 @@ describe("对话页：项目设置弹窗", () => {
       name: "Docs Agent",
       avatar_color: "agent-7",
       avatar_icon: "bot",
-      has_available_target: true,
-      exec_targets: [],
+      runnable: true,
+      engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
+      engine_follows: true,
     },
     {
       sync_id: "ag-3",
@@ -3208,8 +3219,9 @@ describe("对话页：项目设置弹窗", () => {
       avatar_color: "agent-9",
       avatar_icon: "preset:nope",
       project_sync_ids: ["p-1"],
-      has_available_target: true,
-      exec_targets: [],
+      runnable: true,
+      engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
+      engine_follows: true,
     },
   ];
 
@@ -3794,6 +3806,31 @@ describe("对话页：会话地址", () => {
 
   it("打开会话时保留左栏的范围参数", async () => {
     stubApi({ mirror: [mirrored()], devices: [agentred] });
+    renderChat("/chat?axis=agent");
+
+    const link = await screen.findByRole("link", { name: /重构登录页/ });
+    expect(link.getAttribute("href")).toBe("/chat/42?axis=agent");
+    fireEvent.click(link);
+    await waitFor(() => expect(currentLocation()).toBe("/chat/42?axis=agent"));
+  });
+
+  /**
+   * 承载设备已从账号移除（spec 2026-11-30）：镜像里还有这一条，/v1/devices 却认不出
+   * 它的机器。已保存的行凭会话号就有地址，点开照常 push，详情自己去认领那一条。
+   */
+  it("承载设备已移除的已保存行仍点得开：push 到 /chat/:id，带着范围、不带 device", async () => {
+    const gone = mirrored({
+      peer_fingerprint: "fp-gone",
+      device_fingerprint: "fp-gone",
+      removed_device: { name: "旧笔记本" },
+    });
+    stubApi({
+      devices: [agentred],
+      index: (params) =>
+        params.get("conversation_id")
+          ? { total: 1, items: [gone] }
+          : { total: 1, groups: [{ scope: "time", total: 1, items: [gone] }] },
+    });
     renderChat("/chat?axis=agent");
 
     const link = await screen.findByRole("link", { name: /重构登录页/ });

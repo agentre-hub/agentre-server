@@ -7,6 +7,8 @@
 // —— 前端照样编译，只是从此把一种失败认成另一种。
 package code
 
+import "github.com/agentre-hub/agentre/pkg/syncwire"
+
 // 通用 30000~30099
 const (
 	OperationFailed  = 30000
@@ -74,6 +76,9 @@ const (
 	// 「server 的历史没了、你的才是全的」，客户端必须把 server 不认识的本地行
 	// 重新上行，否则整个工作区静默留在本机、界面上还显示一切正常。
 	SyncCursorUnknown = 30505
+	// SyncVersionMismatch 请求头里的同步契约版本缺失或与 server 不同。两端必须使用同一
+	// 版本，文案不判断哪一端更旧。编号归共享契约所有，不在本仓另写一个数。
+	SyncVersionMismatch = syncwire.CodeVersionMismatch
 )
 
 // 通行密钥 30600~30699
@@ -114,10 +119,9 @@ const (
 //
 // 浏览器直写 sync_objects 的那条路径（规格 2026-08-18「server 端的组织管理面」）。
 const (
-	// OrgKindNotWritable 这类对象不接受从 web 建 / 改 / 删。最要紧的一类是
-	// agent_backend：它是设备级对象，载荷里带本机可执行文件路径与透传环境变量，
-	// 浏览器无从知道那台机器上的可执行文件在哪，建出来的档必然不可用。web 上能
-	// 做的是从已有后端里挑一个去配执行目标。
+	// OrgKindNotWritable 这类对象不接受从 web 组织面建 / 改 / 删。这条通道只放
+	// 部门、成员、项目与项目成员、项目路径（orgWritableKinds）；引擎配置与供应商
+	// 各有自己的端点（/v1/engine/profiles、/v1/engine/providers）。
 	OrgKindNotWritable = 30800
 	// OrgObjectNotFound 这个同步标识在**当前账号**下不存在，或它的类型与端点不符。
 	// 两种情况共用一个码：区分开就等于给出一个跨账号的存在性探测器。
@@ -125,9 +129,6 @@ const (
 	// OrgObjectDeleted 目标已是墓碑。删除不复活（R6），界面据此提供「按这份内容
 	// 新建」而不是让用户反复重试。
 	OrgObjectDeleted = 30802
-	// OrgBackendNotFound 执行目标引用的后端在当前账号下找不到（不存在、已落墓碑、
-	// 或那个标识指向的根本不是后端）。执行目标只能引用已有后端。
-	OrgBackendNotFound = 30803
 	// OrgSystemAgentImmutable 系统 Agent（载荷里 system_badge 非空的那一个）不能删，
 	// 也不能被写上归属。与桌面端 agent_svc 的 AgentSystemImmutable 是同一条判据：
 	// 那边判在服务端，这边也必须判在服务端——禁用按钮拦不住直接打端点的请求，而
@@ -154,16 +155,14 @@ const (
 const (
 	// EngineProviderNotFound 当前账号下没有这个供应商（或它已删除）。
 	EngineProviderNotFound = 30900
-	// EngineBackendNotFound 当前账号下没有这个后端身份（或它已删除）。
-	EngineBackendNotFound = 30901
 	// EngineBuiltinForbidden builtin 只有本机桌面端可创建，浏览器没有执行落点。
 	EngineBuiltinForbidden = 30903
-	// EngineBackendDeviceNotFound 写入的运行设备指纹在当前账号下不是一台活跃设备
+	// EngineProfileDeviceNotFound 写入的运行设备指纹在当前账号下不是一台活跃设备
 	// ——查不到，或已撤销/未激活。与「没填设备」的 InvalidParameter 分开：编辑期间
 	// 设备被撤销时，浏览器要能把它和「请选一台设备」区分开分别提示。
-	EngineBackendDeviceNotFound = 30904
-	// EngineOpenClawGatewayURL* 是 OpenClaw 后端网关地址的各条拒绝原因，与桌面端
-	// agent_backend_entity.NormalizeOpenClawGatewayURL 的哨兵错误一一对应：桌面端按
+	EngineProfileDeviceNotFound = 30904
+	// EngineOpenClawGatewayURL* 是 OpenClaw 引擎配置网关地址的各条拒绝原因，与桌面端
+	// engine_profile_entity.NormalizeOpenClawGatewayURL 的哨兵错误一一对应：桌面端按
 	// 同一规则收同步行，这里放过的地址在桌面端永远落不了地。分开编码，浏览器与 agrctl
 	// 才说得清错在哪。
 	EngineOpenClawGatewayURLRequired        = 30905
@@ -174,13 +173,35 @@ const (
 	EngineOpenClawGatewayURLPlaintextRemote = 30910
 	// EngineOpenClawSessionModeInvalid 会话模式只有 per-agentre-session 一种（空由服务端补上）。
 	EngineOpenClawSessionModeInvalid = 30911
-	// 以下是 OpenClaw 后端带了别的后端类型的字段（桌面端 openClawKind.ValidateExtra 与
-	// AgentBackend.Check 的 hasHermesConfig / hasACPConfig 拒收），按字段组分开编码。
+	// 以下是 OpenClaw 引擎配置带了别的运行时的字段（桌面端 openClawKind.ValidateExtra 与
+	// EngineProfile.checkSettings 的 hasHermesConfig / hasACPConfig 拒收），按字段组分开编码。
 	EngineOpenClawProviderModelNotAllowed   = 30912
 	EngineOpenClawEnvNotAllowed             = 30913
 	EngineOpenClawReasoningEffortNotAllowed = 30914
 	EngineOpenClawCLISettingsNotAllowed     = 30915
 	EngineOpenClawForeignConfigNotAllowed   = 30916
+	// EngineProfileNotFound 当前账号下没有这份引擎配置（或它已删除）。
+	EngineProfileNotFound = 30917
+	// EngineProfileAccountDefaultUndeletable 账号默认那一份引擎配置不能删：账号默认永远
+	// 有一份（与桌面端同一条规则），要先把别的配置设为默认。
+	EngineProfileAccountDefaultUndeletable = 30918
+	// EngineLease* 是供应商租约（POST /v1/engine/leases，规格 2026-11-25「凭据 › agentred：
+	// 按需租用」）的拒绝原因。设备查不到 / 不归你 / 已移除沿用 DeviceNotFound，供应商不在
+	// 沿用 EngineProviderNotFound；下面四条各自一个码，agentred 一律按「拿不到租约」处理，
+	// 码只用于日志与排查。
+	//
+	// EngineLeaseDeviceNotAllowed 申请方不是 agentred：只有 agentred 按需租 key（桌面端经
+	// 账号同步拿 key，web / cli 不跑会话）。
+	EngineLeaseDeviceNotAllowed = 30919
+	// EngineLeaseProviderUnreachable 这台设备不在这个供应商的「谁能连到」范围内。
+	EngineLeaseProviderUnreachable = 30920
+	// EngineLeaseNoCredential 这个供应商没有填 key，没有可发的凭据。
+	EngineLeaseNoCredential = 30921
+	// EngineLeaseProviderDisabled 这个供应商已停用，不能用来开一轮（测试连接与发现模型照常发）。
+	EngineLeaseProviderDisabled = 30922
+	// EngineProviderEnabledOnCreate 新建供应商时不能要求启用（enabled=true）：带了已启用的
+	// 默认模型会自动启用，没带就先加模型再启用。
+	EngineProviderEnabledOnCreate = 30923
 )
 
 // 导入本地会话 31000~31099
@@ -207,4 +228,43 @@ const (
 	// PortForwardLinksUnavailable 这个部署没有配置 port_forward.base_domain：
 	// 没有转发域就无法分配前缀，与某一台设备或映射无关。
 	PortForwardLinksUnavailable = 31200
+)
+
+// 派发 31300~31399（规格 2026-11-25「派发规则」）
+const (
+	// DispatchEngineProfileRequired 成员没有引用引擎配置、所在部门链上也没有成员默认引擎、
+	// 账号也没有默认引擎配置：没有可跑的引擎，派发无从判定。
+	DispatchEngineProfileRequired = 31300
+)
+
+// 管理后台 31400~31499（规格 2026-12-03「管理员与入口」「设置」）
+const (
+	// AdminSettingsInvalid 保存的运行设置没通过校验：哪些字段不合法、为什么，在响应的
+	// data.errors 里逐条给出（一次保存只涉及一个分节）。
+	AdminSettingsInvalid = 31400
+	// RegistrationClosed 注册关掉时，本来要新建账号的登录被拒（规格「设置 · 注册规则只
+	// 管新建账号」）。已有账号照常登录，所以它不是登录失败，只是这条新账号路不通。
+	RegistrationClosed = 31401
+	// EmailDomainNotAllowed 设了邮箱域名名单，新账号的邮箱域名不在名单里。
+	EmailDomainNotAllowed = 31402
+	// AdminSelf 管理员不能对自己执行封禁/解封这类会锁死自己的操作。
+	AdminSelf = 31403
+	// AdminTarget 不能直接封禁/解封另一个管理员：先取消他的管理员身份，避免误伤与
+	// 管理员之间互相锁死（规格决策 5）。
+	AdminTarget = 31404
+	// AdminLastAdmin 要撤销的是最后一位管理员：至少保留一位，否则没人能再进后台
+	// （规格决策 5）。拒绝时整笔事务回滚，管理员身份不变。
+	AdminLastAdmin = 31405
+	// AdminBannedTarget 已封禁的账号不能设为管理员：封禁与管理员身份互相矛盾，
+	// 先解封再授予。
+	AdminBannedTarget = 31406
+	// AdminConfirmMismatch 删除账号时请求带的确认邮箱与该账号的邮箱不一致。删除不可
+	// 撤销，所以要管理员亲手抄一遍被删账号的邮箱（规格 2026-12-03「账号」）。
+	AdminConfirmMismatch = 31407
+	// AdminCurrentSession 管理员不能结束自己正在用的那一条网页登录：那等于当场把
+	// 自己登出后台，页面上也从不提供这一项。
+	AdminCurrentSession = 31408
+	// AdminDeviceFilterTooWide 设备清单带在线态筛选时命中的行数超过一次能读进内存的
+	// 上限。在线态在 Redis 里、SQL 筛不了，只能请管理员先加上别的筛选条件。
+	AdminDeviceFilterTooWide = 31409
 )

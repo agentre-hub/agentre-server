@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
+	"github.com/agentre-hub/agentre/pkg/syncwire/dispatch"
 	"github.com/agentre-hub/agentre/pkg/wire/agentrewire"
 	"github.com/google/uuid"
 
@@ -18,12 +19,12 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 )
 
-// readKinds 是一次读要取的全部同步组类型：五类资源本身，加上它们的关联行（执行目标、
-// 项目成员、项目路径、后端的每设备 CLI 覆盖）。
+// readKinds 是一次读要取的全部同步组类型：资源本身，加上它们的关联行（项目成员、项目
+// 路径）。
 var readKinds = []string{
-	sync_entity.KindDepartment, sync_entity.KindAgent, sync_entity.KindAgentExecTarget,
+	sync_entity.KindDepartment, sync_entity.KindAgent,
 	sync_entity.KindProject, sync_entity.KindProjectAgent, sync_entity.KindProjectLocation,
-	sync_entity.KindLLMProvider, sync_entity.KindAgentBackend, sync_entity.KindAgentBackendCLI,
+	sync_entity.KindLLMProvider, syncwire.KindEngineProfile,
 }
 
 // modelRef 是提供方载荷里的一个模型，连同它派生出来的 ctl id。
@@ -43,6 +44,7 @@ type state struct {
 	byID    map[int64]*sync_entity.SyncObject
 	bySync  map[string]*sync_entity.SyncObject
 	models  []modelRef
+	engines sync_entity.AccountEngines
 }
 
 // loadState 读一次账号快照。调用方设备必须属于这个账号且仍在用（鉴权已经判过，这里
@@ -80,6 +82,7 @@ func loadState(ctx context.Context, caller Caller) (*state, error) {
 	for _, kind := range readKinds {
 		sort.Slice(st.byKind[kind], func(i, j int) bool { return st.byKind[kind][i].ID < st.byKind[kind][j].ID })
 	}
+	st.engines = sync_entity.BuildAccountEngines(rows)
 	for _, p := range st.byKind[sync_entity.KindLLMProvider] {
 		var payload syncwire.LLMProviderPayload
 		if json.Unmarshal([]byte(p.Payload), &payload) != nil {
@@ -150,7 +153,7 @@ func (st *state) modelByKey(providerSyncID, key string) *modelRef {
 	return nil
 }
 
-// deviceName 是一台设备在变更清单与后端文档里的名字：用户起的备注名优先，其次是
+// deviceName 是一台设备在变更清单与引擎配置文档里的名字：用户起的备注名优先，其次是
 // 自报主机名；账号里查不到的指纹原样给出。
 func (st *state) deviceName(fingerprint string) string {
 	for _, d := range st.devices {
@@ -162,37 +165,6 @@ func (st *state) deviceName(fingerprint string) string {
 		}
 	}
 	return fingerprint
-}
-
-// resolveDevice 把后端的 device 字段解析成指纹：空串是发起请求的这台机器；否则先按
-// 指纹精确匹配，再按名字匹配，名字撞了就是歧义。
-func (st *state) resolveDevice(device string) (string, error) {
-	device = strings.TrimSpace(device)
-	if device == "" {
-		if fp := st.callerFingerprint(); fp != "" {
-			return fp, nil
-		}
-		return "", badRequest("backend device is required")
-	}
-	for _, d := range st.devices {
-		if d.Fingerprint == device {
-			return d.Fingerprint, nil
-		}
-	}
-	var hits []string
-	for _, d := range st.devices {
-		if st.deviceName(d.Fingerprint) == device || d.Name == device {
-			hits = append(hits, d.Fingerprint)
-		}
-	}
-	switch len(hits) {
-	case 1:
-		return hits[0], nil
-	case 0:
-		return "", &Error{Status: 404, Msg: "device " + device + " not found in this account"}
-	default:
-		return "", badRequest("device name %q is ambiguous; use the device fingerprint", device)
-	}
 }
 
 // ---- 读：五类资源的文档 ----
@@ -220,9 +192,9 @@ func (st *state) list(kind agentrewire.CtlKind) ([]*agentrewire.CtlResource, err
 		for i := range st.models {
 			out = append(out, &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Model{Model: st.modelDoc(&st.models[i])}})
 		}
-	case agentrewire.CtlKind_CTL_KIND_BACKEND:
-		for _, r := range st.byKind[sync_entity.KindAgentBackend] {
-			out = append(out, &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Backend{Backend: st.backendDoc(r)}})
+	case agentrewire.CtlKind_CTL_KIND_ENGINE:
+		for _, r := range st.byKind[syncwire.KindEngineProfile] {
+			out = append(out, &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Engine{Engine: st.engineDoc(r)}})
 		}
 	default:
 		return nil, badRequest("unknown resource kind %s", kind)
@@ -246,44 +218,25 @@ func (st *state) get(kind agentrewire.CtlKind, id int64) (*agentrewire.CtlResour
 func (st *state) agentDoc(r *sync_entity.SyncObject) *agentrewire.CtlAgent {
 	var p syncwire.AgentPayload
 	_ = json.Unmarshal([]byte(r.Payload), &p)
+	engineID, follows := st.agentEngine(p)
 	return &agentrewire.CtlAgent{
 		Id: r.ID, Name: p.Name, Description: p.Description, DepartmentId: st.idOf(p.DepartmentSyncID),
-		BackendIds: st.agentBackendIDs(r.SyncID), Pinned: p.Pinned,
-		AvatarColor: p.AvatarColor, AvatarIcon: p.AvatarIcon, SystemBadge: p.SystemBadge,
-		SyncId: r.SyncID,
+		Pinned: p.Pinned, AvatarColor: p.AvatarColor, AvatarIcon: p.AvatarIcon, SystemBadge: p.SystemBadge,
+		SyncId: r.SyncID, EngineId: engineID, EngineFollows: follows,
 	}
 }
 
-// execTargetsOf 是一个 Agent 的执行目标行，按链上次序（sort_order，平局按行 id）。
-func (st *state) execTargetsOf(agentSyncID string) []*sync_entity.SyncObject {
-	type target struct {
-		row   *sync_entity.SyncObject
-		order int
+// agentEngine 是成员生效的引擎配置（CtlEngine.id）与它是不是继承来的。生效规则只有一份
+// （dispatch.AccountEngines.Resolve）；哪一级都没有时为 0。
+func (st *state) agentEngine(p syncwire.AgentPayload) (int64, bool) {
+	eff := st.engines.Resolve(dispatch.MemberRefs[string]{
+		Profile:    p.Engine.EngineProfileSyncID,
+		Department: p.DepartmentSyncID,
+	})
+	if eff.Profile == nil {
+		return 0, true
 	}
-	var ts []target
-	for _, r := range st.byKind[sync_entity.KindAgentExecTarget] {
-		var p syncwire.AgentExecTargetPayload
-		if json.Unmarshal([]byte(r.Payload), &p) != nil || p.AgentSyncID != agentSyncID {
-			continue
-		}
-		ts = append(ts, target{row: r, order: p.SortOrder})
-	}
-	sort.SliceStable(ts, func(i, j int) bool { return ts[i].order < ts[j].order })
-	out := make([]*sync_entity.SyncObject, 0, len(ts))
-	for _, t := range ts {
-		out = append(out, t.row)
-	}
-	return out
-}
-
-func (st *state) agentBackendIDs(agentSyncID string) []int64 {
-	var out []int64
-	for _, r := range st.execTargetsOf(agentSyncID) {
-		if id := st.idOf(sync_entity.ExecTargetBackendSyncID(r.Payload)); id != 0 {
-			out = append(out, id)
-		}
-	}
-	return out
+	return eff.Profile.ID, eff.Source != dispatch.EngineSourceMember
 }
 
 func (st *state) departmentDoc(r *sync_entity.SyncObject) *agentrewire.CtlDepartment {
@@ -361,11 +314,11 @@ func (st *state) projectDoc(r *sync_entity.SyncObject) *agentrewire.CtlProject {
 	return doc
 }
 
-// backendRefs 数引用某个提供方（modelKey 为空）或某个模型的后端。
-func (st *state) backendRefs(providerSyncID, modelKey string) int32 {
+// engineProfileRefs 数引用某个提供方（modelKey 为空）或某个模型的引擎配置。
+func (st *state) engineProfileRefs(providerSyncID, modelKey string) int32 {
 	var n int32
-	for _, r := range st.byKind[sync_entity.KindAgentBackend] {
-		var p syncwire.AgentBackendPayload
+	for _, r := range st.byKind[syncwire.KindEngineProfile] {
+		var p syncwire.EngineProfilePayload
 		if json.Unmarshal([]byte(r.Payload), &p) != nil || p.ProviderKey != providerSyncID {
 			continue
 		}
@@ -383,7 +336,7 @@ func (st *state) providerDoc(r *sync_entity.SyncObject) *agentrewire.CtlProvider
 	return &agentrewire.CtlProvider{
 		Id: r.ID, Name: p.Name, Type: p.Type, BaseUrl: p.BaseURL, Enabled: p.Enabled,
 		ApiKey: "", ApiKeySet: p.APIKey != "", // 只写字段：响应里永不带 key，连掩码也不给。
-		DefaultModelKey: p.DefaultModelKey, BackendRefs: st.backendRefs(r.SyncID, ""),
+		DefaultModelKey: p.DefaultModelKey, BackendRefs: st.engineProfileRefs(r.SyncID, ""),
 		SyncId: r.SyncID,
 	}
 }
@@ -395,29 +348,13 @@ func (st *state) modelDoc(m *modelRef) *agentrewire.CtlModel {
 		Id: m.id, ProviderId: m.provider.ID, Key: m.key, ModelId: m.model.ModelID, Name: m.model.Name,
 		ContextWindow: int64(m.model.ContextWindow), MaxOutput: int64(m.model.MaxOutput),
 		Enabled: m.model.Enabled, IsDefault: p.DefaultModelKey == m.key,
-		BackendRefs: st.backendRefs(m.provider.SyncID, m.key),
+		BackendRefs: st.engineProfileRefs(m.provider.SyncID, m.key),
 	}
 }
 
-// overlayPath 是后端在它绑定那台机器上的 CLI 路径覆盖。
-func (st *state) overlayPath(backendSyncID, fingerprint string) string {
-	for _, r := range st.byKind[sync_entity.KindAgentBackendCLI] {
-		if r.ScopeSyncID == backendSyncID && r.AgentredFingerprint == fingerprint {
-			var o syncwire.AgentBackendCLIPayload
-			_ = json.Unmarshal([]byte(r.Payload), &o)
-			return o.CLIPath
-		}
-	}
-	return ""
-}
-
-// backendTypeOpenClaw 是 OpenClaw 后端的 type 字面量（同步契约里的 AgentBackendPayload.Type），
-// 与桌面端 agent_backend_entity.TypeOpenClaw 同值。
-const backendTypeOpenClaw = "openclaw"
-
-// backendDoc：OpenClaw token 住在绑定机器的钥匙串里，server 够不到，只能报 UNKNOWN；
-// 没有 token 概念的后端类型报 UNSPECIFIED（同桌面端 openClawTokenState 的口径）。
-func (st *state) backendDoc(r *sync_entity.SyncObject) *agentrewire.CtlBackend {
+// engineDoc 把一份引擎配置写成 ctl 的 engine 文档。引擎配置没有设备、按设备的 CLI 路径与
+// 任何凭据（与桌面端 engineDocFrom 同口径）。
+func (st *state) engineDoc(r *sync_entity.SyncObject) *agentrewire.CtlEngine {
 	var doc map[string]json.RawMessage
 	_ = json.Unmarshal([]byte(r.Payload), &doc)
 	str := func(key string) string {
@@ -425,13 +362,10 @@ func (st *state) backendDoc(r *sync_entity.SyncObject) *agentrewire.CtlBackend {
 		_ = json.Unmarshal(doc[key], &v)
 		return v
 	}
-	backendType := str("type")
-	out := &agentrewire.CtlBackend{
-		Id: r.ID, Name: str("name"), Type: backendType, ProviderId: st.idOf(str("provider_key")),
-		Device: st.deviceName(r.AgentredFingerprint), CliPath: st.overlayPath(r.SyncID, r.AgentredFingerprint),
+	out := &agentrewire.CtlEngine{
+		Id: r.ID, Name: str("name"), Type: str("type"), ProviderId: st.idOf(str("provider_key")),
 		ReasoningEffort: str("reasoning_effort"), ConfigJson: compactObject(doc["config"]),
-		SyncId: r.SyncID, DeviceFingerprint: r.AgentredFingerprint,
-		TokenState: backendTokenState(backendType),
+		SyncId: r.SyncID,
 	}
 	if m := st.modelByKey(str("provider_key"), str("model_key")); m != nil {
 		out.ModelId = m.id
@@ -443,17 +377,7 @@ func (st *state) backendDoc(r *sync_entity.SyncObject) *agentrewire.CtlBackend {
 	return out
 }
 
-// backendTokenState 报后端 token 的状态。OpenClaw token 存在绑定设备的钥匙串里，server
-// 端只有同步过来的文档，够不到那台设备，因此恒报 UNKNOWN；其它类型没有 token 概念，报
-// UNSPECIFIED。
-func backendTokenState(backendType string) agentrewire.CtlTokenState {
-	if backendType != backendTypeOpenClaw {
-		return agentrewire.CtlTokenState_CTL_TOKEN_STATE_UNSPECIFIED
-	}
-	return agentrewire.CtlTokenState_CTL_TOKEN_STATE_UNKNOWN
-}
-
-// compactObject 把后端 config 原文收成紧凑 JSON；不是对象（含缺席）读作 {}。
+// compactObject 把引擎配置的 config 原文收成紧凑 JSON；不是对象（含缺席）读作 {}。
 func compactObject(raw json.RawMessage) string {
 	var obj map[string]json.RawMessage
 	if json.Unmarshal(raw, &obj) != nil || obj == nil {
@@ -478,8 +402,8 @@ func resourceID(r *agentrewire.CtlResource) int64 {
 		return d.Provider.GetId()
 	case *agentrewire.CtlResource_Model:
 		return d.Model.GetId()
-	case *agentrewire.CtlResource_Backend:
-		return d.Backend.GetId()
+	case *agentrewire.CtlResource_Engine:
+		return d.Engine.GetId()
 	}
 	return 0
 }

@@ -1,5 +1,5 @@
 import {
-  AgentBackendLogo,
+  BackendLogo,
   LlmModelLogo,
   ModelTargetPicker,
   ProviderPillResolution,
@@ -7,6 +7,7 @@ import {
   resolveProviderPillState,
   type CliModelPickerState,
   type ModelTarget,
+  type PickerEngineSection,
   type PickerProvider,
   type ProviderPillState,
 } from "@agentre-hub/agentre-ui";
@@ -48,7 +49,7 @@ function modelShortName(modelId: string): string | undefined {
  *
  * 四态的推导住在共享包（`resolveProviderPillState`）：它是 `ProviderPillTrigger`
  * 那两格的入参算法，本站与桌面端此前各算一份，已经漂成两套失效判定与两种模型脸。
- * 这里只负责把宿主手上的东西喂进去：目录来自账号侧 REST，绑定值来自 Agent 后端行。
+ * 这里只负责把宿主手上的东西喂进去：目录来自账号侧 REST，绑定值来自引擎配置行。
  *
  * CLI 自带模型段（规格 2026-10-26）由 `useSessionCLIModel` 算好递进来：段本身、
  * 段出现时 pill 的脸、「跟随 Agent 绑定」那一项的解析。接法与桌面端
@@ -69,6 +70,7 @@ export default function SessionModelControl({
   deviceLabel,
   openOnMount,
   onSheetClosed,
+  engineSection,
 }: {
   backendType: string;
   catalog: PickerProvider[];
@@ -79,7 +81,7 @@ export default function SessionModelControl({
   onChange: (next: ModelTarget) => void;
   /** 旁边那一行如实说明（另一台没跟上 / 写失败）。 */
   note?: string | null;
-  /** CLI 自带模型段；不出现（后端绑了供应商 / 不是 CLI 类型）时不传。 */
+  /** CLI 自带模型段；不出现（引擎配置绑了供应商 / 运行时不是 CLI 类型）时不传。 */
   cliModels?: CliModelPickerState;
   /** CLI 段出现且会话没钉供应商目标时 pill 的脸；不传就按供应商目标推导。 */
   cliPillState?: ProviderPillState;
@@ -91,6 +93,11 @@ export default function SessionModelControl({
   openOnMount?: boolean;
   /** 选择器从开到关时回调（宿主据此收掉那只只为开它而挂的实例）。 */
   onSheetClosed?: () => void;
+  /**
+   * 弹层顶部的「引擎配置」一节（新会话为本会话换引擎配置）；缺席 = 不画这一节（会话
+   * 详情：引擎配置第一轮发出后就钉住了）。
+   */
+  engineSection?: PickerEngineSection;
 }) {
   const { t } = useTranslation();
   // 手机：底部 sheet，打开不聚焦搜索框（键盘不自动弹起）；系统返回先关它。
@@ -117,6 +124,7 @@ export default function SessionModelControl({
         openOnMount={openOnMount}
         scenario="chat"
         backendType={backendType}
+        engineSection={engineSection}
         cliModels={cliModels}
         deviceLabel={cliModels ? deviceLabel : undefined}
         specialIcon={
@@ -128,10 +136,7 @@ export default function SessionModelControl({
                 className="size-3.5"
               />
             ) : (
-              <AgentBackendLogo
-                backendType={backendType}
-                className="size-3.5"
-              />
+              <BackendLogo backendType={backendType} className="size-3.5" />
             )
           ) : undefined
         }

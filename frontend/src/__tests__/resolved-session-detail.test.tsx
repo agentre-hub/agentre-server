@@ -7,7 +7,13 @@
  *   4. 都没有、或设备不在名单里 → 找不到。
  * 镜像读取失败与「没有这一行」是两件事：前者可重试，不得说成找不到。
  */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -21,21 +27,36 @@ vi.mock("@/lib/api", async (importOriginal) => {
   return { ...actual, api: vi.fn() };
 });
 
+let accountSignal: (() => void) | null = null;
+vi.mock("@/hooks/use-account-channel", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/hooks/use-account-channel")>();
+  return {
+    ...actual,
+    useAccountChannel: (_types: readonly string[], refresh: () => void) => {
+      accountSignal = refresh;
+    },
+  };
+});
+
 vi.mock("@/components/session/SessionDetailView", () => ({
   default: (props: {
-    deviceId: number;
+    deviceId: number | null;
     conversationId: string;
     peerFingerprint?: string;
     initialRow?: { conversation_id: string };
     initialTitle?: string;
+    removedDevice?: { fingerprint: string; name: string };
   }) => (
     <div
       data-testid="session-detail"
-      data-device-id={props.deviceId}
+      data-device-id={props.deviceId ?? ""}
       data-session-id={props.conversationId}
       data-peer-fingerprint={props.peerFingerprint ?? ""}
       data-initial-row={props.initialRow?.conversation_id ?? ""}
       data-initial-title={props.initialTitle ?? ""}
+      data-removed-name={props.removedDevice?.name ?? ""}
+      data-removed-fp={props.removedDevice?.fingerprint ?? ""}
     />
   ),
 }));
@@ -74,10 +95,10 @@ function mockApi(opts: {
   });
 }
 
-function renderResolved(
+function resolvedUi(
   props: Partial<React.ComponentProps<typeof ResolvedSessionDetail>> = {},
 ) {
-  return render(
+  return (
     <ThemeProvider>
       <MemoryRouter>
         <ResolvedSessionDetail
@@ -87,13 +108,20 @@ function renderResolved(
           {...props}
         />
       </MemoryRouter>
-    </ThemeProvider>,
+    </ThemeProvider>
   );
+}
+
+function renderResolved(
+  props: Partial<React.ComponentProps<typeof ResolvedSessionDetail>> = {},
+) {
+  return render(resolvedUi(props));
 }
 
 beforeEach(async () => {
   await i18n.changeLanguage("en");
   mockedApi.mockReset();
+  accountSignal = null;
 });
 
 describe("ResolvedSessionDetail", () => {
@@ -149,12 +177,136 @@ describe("ResolvedSessionDetail", () => {
     expect(screen.queryByTestId("session-detail")).toBeNull();
   });
 
-  it("镜像行的承载设备不在名单里时说找不到，不改用 ?device=", async () => {
+  it("镜像行没有说移除、承载设备却不在名单里：两次读对不上，给可重试的错误，不改用 ?device=", async () => {
     mockApi({ rows: [{ ...mirrorRow, device_fingerprint: "fp-gone" }] });
     renderResolved({ deviceParam: 1 });
 
-    expect(await screen.findByTestId("session-not-found")).toBeTruthy();
+    expect(await screen.findByTestId("session-resolve-error")).toBeTruthy();
+    expect(screen.queryByTestId("session-not-found")).toBeNull();
     expect(screen.queryByTestId("session-detail")).toBeNull();
+  });
+
+  it("镜像行说设备已移除：没有设备 id，按已移除状态打开详情，历史仍交给它", async () => {
+    mockApi({
+      rows: [
+        {
+          ...mirrorRow,
+          device_fingerprint: "fp-gone",
+          removed_device: { name: "build-box" },
+        },
+      ],
+    });
+    renderResolved({ deviceParam: 1 });
+
+    const detail = await screen.findByTestId("session-detail");
+    expect(detail.dataset.deviceId).toBe("");
+    expect(detail.dataset.removedName).toBe("build-box");
+    expect(detail.dataset.removedFp).toBe("fp-gone");
+    expect(detail.dataset.initialRow).toBe(CID);
+  });
+
+  it("镜像行说已移除、设备却仍在名单里：两读各自成立，照常按设备打开（详情自己再判）", async () => {
+    mockApi({
+      rows: [
+        {
+          ...mirrorRow,
+          device_fingerprint: "fp-laptop",
+          removed_device: { name: "build-box" },
+        },
+      ],
+    });
+    renderResolved();
+
+    const detail = await screen.findByTestId("session-detail");
+    expect(detail.dataset.deviceId).toBe("7");
+    expect(detail.dataset.removedName).toBe("");
+  });
+
+  it("已移除时收到设备信号：悄悄重认，设备回来后原地交回设备 id，不闪回空白", async () => {
+    mockApi({
+      rows: [
+        {
+          ...mirrorRow,
+          device_fingerprint: "fp-gone",
+          removed_device: { name: "build-box" },
+        },
+      ],
+    });
+    renderResolved();
+    const removedDetail = await screen.findByTestId("session-detail");
+    expect(removedDetail.dataset.deviceId).toBe("");
+    await waitFor(() => expect(accountSignal).not.toBeNull());
+
+    mockApi({ rows: [mirrorRow] });
+    act(() => accountSignal?.());
+
+    await waitFor(() =>
+      expect(screen.getByTestId("session-detail").dataset.deviceId).toBe("7"),
+    );
+    expect(screen.getByTestId("session-detail")).toBe(removedDetail);
+    expect(screen.queryByTestId("session-resolve-error")).toBeNull();
+  });
+
+  it("已移除时重认到的两次读对不上：保留原来那一屏，不换成错误", async () => {
+    mockApi({
+      rows: [
+        {
+          ...mirrorRow,
+          device_fingerprint: "fp-gone",
+          removed_device: { name: "build-box" },
+        },
+      ],
+    });
+    renderResolved();
+    const removedDetail = await screen.findByTestId("session-detail");
+    await waitFor(() => expect(accountSignal).not.toBeNull());
+
+    mockApi({ rows: [{ ...mirrorRow, device_fingerprint: "fp-gone" }] });
+    const before = mockedApi.mock.calls.length;
+    act(() => accountSignal?.());
+    await waitFor(() =>
+      expect(mockedApi.mock.calls.length).toBeGreaterThan(before),
+    );
+    await act(async () => {});
+    expect(screen.queryByTestId("session-detail")).toBe(removedDetail);
+    expect(screen.queryByTestId("session-resolve-error")).toBeNull();
+  });
+
+  it("认出之后宿主才递来种子（索引刚列出这一行）：同一个详情换 props，不重挂", async () => {
+    mockApi({ rows: [mirrorRow] });
+    const view = renderResolved();
+    const detail = await screen.findByTestId("session-detail");
+
+    view.rerender(
+      resolvedUi({ seed: { deviceId: 7, peerFingerprint: "fp-browser" } }),
+    );
+    expect(screen.getByTestId("session-detail")).toBe(detail);
+
+    // 种子又撤了（搜索、换轴让那一行暂时列不出来）：退回先前认出的结论，也不重挂。
+    view.rerender(resolvedUi());
+    expect(screen.getByTestId("session-detail")).toBe(detail);
+  });
+
+  it("已移除时信号后那一次重认失败：保留原来那一屏，不换成错误", async () => {
+    mockApi({
+      rows: [
+        {
+          ...mirrorRow,
+          device_fingerprint: "fp-gone",
+          removed_device: { name: "build-box" },
+        },
+      ],
+    });
+    renderResolved();
+    const removedDetail = await screen.findByTestId("session-detail");
+    await waitFor(() => expect(accountSignal).not.toBeNull());
+
+    mockApi({ rowsError: new ApiError(500, "boom", 500) });
+    act(() => accountSignal?.());
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.getByTestId("session-detail")).toBe(removedDetail);
+    expect(screen.queryByTestId("session-resolve-error")).toBeNull();
   });
 
   it("镜像读取失败时给可重试的错误，不说找不到；重试成功后打开详情", async () => {

@@ -36,7 +36,7 @@ func TestUpdateProviderModel_GivenDisable_ThenLeavesAConcurrentlyAddedModelUntou
 	allowSeqLock(states)
 	objects.EXPECT().FindForUpdate(gomock.Any(), int64(7), "anthropic-main").Return(&sync_entity.SyncObject{
 		ID: 1, UserID: 7, Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main",
-		Payload: twoModelProviderPayload(),
+		Payload: sealedFor(t, 7, "anthropic-main", twoModelProviderPayload()),
 	}, nil)
 	states.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(4), nil)
 	var saved *sync_entity.SyncObject
@@ -72,7 +72,7 @@ func TestCreateProviderModel_ThenAppendsWithoutTouchingExistingModels(t *testing
 	allowSeqLock(states)
 	objects.EXPECT().FindForUpdate(gomock.Any(), int64(7), "anthropic-main").Return(&sync_entity.SyncObject{
 		ID: 1, UserID: 7, Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main",
-		Payload: twoModelProviderPayload(),
+		Payload: sealedFor(t, 7, "anthropic-main", twoModelProviderPayload()),
 	}, nil)
 	states.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(4), nil)
 	var saved *sync_entity.SyncObject
@@ -106,7 +106,7 @@ func TestDeleteProviderModel_ThenRemovesOnlyThatEntry(t *testing.T) {
 	allowSeqLock(states)
 	objects.EXPECT().FindForUpdate(gomock.Any(), int64(7), "anthropic-main").Return(&sync_entity.SyncObject{
 		ID: 1, UserID: 7, Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main",
-		Payload: twoModelProviderPayload(),
+		Payload: sealedFor(t, 7, "anthropic-main", twoModelProviderPayload()),
 	}, nil)
 	states.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(4), nil)
 	var saved *sync_entity.SyncObject
@@ -132,7 +132,7 @@ func TestUpdateProviderModel_GivenUnknownModelKey_ThenReturnsNotFoundError(t *te
 	sync_repo.RegisterSyncObject(objects)
 	objects.EXPECT().FindForUpdate(gomock.Any(), int64(7), "anthropic-main").Return(&sync_entity.SyncObject{
 		ID: 1, UserID: 7, Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main",
-		Payload: twoModelProviderPayload(),
+		Payload: sealedFor(t, 7, "anthropic-main", twoModelProviderPayload()),
 	}, nil)
 
 	ctx, _ := hubtest.TxDatabase(t)
@@ -150,7 +150,7 @@ func TestDeleteProviderModel_GivenUnknownModelKey_ThenReturnsNotFoundError(t *te
 	sync_repo.RegisterSyncObject(objects)
 	objects.EXPECT().FindForUpdate(gomock.Any(), int64(7), "anthropic-main").Return(&sync_entity.SyncObject{
 		ID: 1, UserID: 7, Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main",
-		Payload: twoModelProviderPayload(),
+		Payload: sealedFor(t, 7, "anthropic-main", twoModelProviderPayload()),
 	}, nil)
 
 	ctx, _ := hubtest.TxDatabase(t)
@@ -172,9 +172,9 @@ func TestDeleteProviderModel_GivenTheLastModel_ThenModelsStaysAnEmptyArray(t *te
 	allowSeqLock(states)
 	objects.EXPECT().FindForUpdate(gomock.Any(), int64(7), "anthropic-main").Return(&sync_entity.SyncObject{
 		ID: 1, UserID: 7, Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main",
-		Payload: `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com",` +
-			`"api_key":"sk-secret","default_model_key":"m1","enabled":true,` +
-			`"models":[{"model_key":"m1","model_id":"claude-1","name":"Model 1","enabled":true}]}`,
+		Payload: sealedFor(t, 7, "anthropic-main", `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com",`+
+			`"api_key":"sk-secret","default_model_key":"m1","enabled":true,`+
+			`"models":[{"model_key":"m1","model_id":"claude-1","name":"Model 1","enabled":true}]}`),
 	}, nil)
 	states.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(4), nil)
 	var saved *sync_entity.SyncObject

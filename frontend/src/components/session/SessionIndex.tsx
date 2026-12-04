@@ -22,10 +22,10 @@ import {
   SessionRowSkeleton,
   useUiTranslation,
   type AgentInfo,
+  type DeviceLabelParts,
   type ImportDialogPrefill,
   type IndexGroupNode,
   type ImportOutcome,
-  type MachineInfo,
   type ProjectHeaderActionsProps,
   type ProjectNode,
   type SessionRowLinkRenderer,
@@ -47,7 +47,11 @@ import type {
   MirrorIndexRow,
 } from "@/pages/chat/chatRows";
 import type { NewConvAgent } from "@/components/session/newconv/types";
-import { INDEX_AXES, type IndexAxis } from "@/lib/sessionAxes";
+import {
+  INDEX_AXES,
+  type ChatMachineInfo,
+  type IndexAxis,
+} from "@/lib/sessionAxes";
 import { deviceIdOfGroupKey, scopeOfGroup } from "@/lib/sessionScope";
 import {
   formatRelativeTime,
@@ -157,7 +161,7 @@ export function SaveButton({
  * 一个组头进入导入对话框时预填哪一维（规格 2026-08-26 板 E）。
  *
  * 机器组头**进入即锁定那台机器**：导的是那台机器磁盘上的会话，导完也在那台机器上
- * 接着跑。Agent 组头预选那个 Agent —— 它带出后端与模型，底部那一步只剩确认。
+ * 接着跑。Agent 组头预选那个 Agent —— 它带出引擎配置与模型，底部那一步只剩确认。
  * 随手对话那一组不预填任何一维。
  */
 function importPrefillOf(group: MirrorIndexGroup): ImportDialogPrefill {
@@ -179,6 +183,7 @@ function importPrefillOf(group: MirrorIndexGroup): ImportDialogPrefill {
 
 function GroupHeader({
   group,
+  machineLabel,
   state,
   note,
   count,
@@ -192,6 +197,8 @@ function GroupHeader({
   agentAvatarIcon,
 }: {
   group: MirrorIndexGroup;
+  /** 整份机器名单算出的名字；同名设备靠它分开。 */
+  machineLabel?: DeviceLabelParts;
   /** 这台机器的额外说明（最后在线）。 */
   note?: { lastSeenAt?: number };
   /** 这一组有几条。**已经答上来**的机器才给（含 0）——没答上来时它不成立。 */
@@ -261,7 +268,7 @@ function GroupHeader({
    * 机器那一维的角标。**跟着名字走**，因为它们说的是这一组本身的事。
    *
    * 这几样是本站独有的产品决定（规格 2026-08-21 决策 6/11），包里的组头只留了插槽：
-   * 一台机器在线但答不上来、认得出但不在、认得出但版本太老，桌面端都没有对应的处境。
+   * 一台机器在线但答不上来、认得出但不在、认得出但版本不一致，桌面端都没有对应的处境。
    */
   const badges = (
     <>
@@ -383,6 +390,7 @@ function GroupHeader({
         {...common}
         actions={actions}
         machine={{ name: group.label, online: !group.offline }}
+        label={machineLabel}
       />
     ) : group.kind === "unassignedProject" ? (
       // 「随手对话」是一个正当的去处，不是分类失败的残留——所以它的字形是「对话」
@@ -464,11 +472,23 @@ function attentionModel(row: MirrorIndexGroupRow, href?: string) {
  */
 export type MachineConnectionState = "connecting" | "connected" | "unreachable";
 
-/** 编一条会话地址要的那几格：机器、身份、在不在账号里。 */
-export interface SessionPathTarget {
-  deviceId: number;
-  conversationId: string;
-  saved?: boolean;
+/**
+ * 编一条会话地址要的那几格：身份、在不在账号里、机器。已保存的凭会话号就认得出
+ * 承载机器（机器可能已从账号移除）；未保存的除了它所在的机器没有别处说得出它在哪。
+ */
+export type SessionPathTarget =
+  | { conversationId: string; saved?: true; deviceId?: number }
+  | { conversationId: string; saved: false; deviceId: number };
+
+/** 这一行编不编得出地址：认不出就是打不开——链接与点击都不该有。 */
+export function sessionPathTargetOf(
+  row: Pick<MirrorIndexRow, "conversationId" | "deviceId" | "saved">,
+): SessionPathTarget | undefined {
+  const { conversationId, deviceId, saved } = row;
+  if (saved !== false) return { conversationId, saved, deviceId };
+  return deviceId === undefined
+    ? undefined
+    : { conversationId, saved, deviceId };
 }
 
 /**
@@ -484,7 +504,7 @@ export interface SessionIndexProps {
   rows: MirrorIndexRow[];
   projects: ProjectNode[];
   agents: SessionIndexAgent[];
-  machines: MachineInfo[];
+  machines: ChatMachineInfo[];
   /**
    * 机器轴上每台**在线**机器此刻的连接档位（设备标识 → 档位）。索引只拿它判断
    * 一件事：这台机器到底有没有交出清单——没交出的时候「这台机器上还没有对话」
@@ -699,6 +719,8 @@ export default function SessionIndex({
           id: m.deviceId,
           name: m.name,
           online: m.online,
+          ...(m.kind ? { kind: m.kind as "agentred" | "desktop" } : {}),
+          ...(m.fingerprint ? { fingerprint: m.fingerprint } : {}),
         })),
         agents: importAgents,
         openSession: (deviceId, conversationId) =>
@@ -779,7 +801,7 @@ export default function SessionIndex({
       groups
         .filter((g) => !collapsed[g.key])
         .flatMap((g) => g.rows)
-        .filter((r) => r.deviceId !== undefined),
+        .filter((r) => sessionPathTargetOf(r) !== undefined),
     [groups, collapsed],
   );
   /**
@@ -795,10 +817,10 @@ export default function SessionIndex({
 
   const openRow = useCallback(
     (row: MirrorIndexGroupRow) => {
-      const deviceId = row.deviceId;
-      if (deviceId === undefined) return;
+      const target = sessionPathTargetOf(row);
+      if (target === undefined) return;
       if (onSelect) onSelect(row);
-      else navigate(sessionPath({ ...row, deviceId }));
+      else navigate(sessionPath(target));
     },
     [onSelect, navigate, sessionPath],
   );
@@ -833,6 +855,7 @@ export default function SessionIndex({
       const reason = attentionReasonOf(row);
       const pill = attentionPillText(reason);
       const agent = agentById.get(row.agentSyncId);
+      const target = sessionPathTargetOf(row);
       return {
         id: row.key,
         status: reasonToDisplayStatus(reason, toAgentStatus(row)),
@@ -840,10 +863,7 @@ export default function SessionIndex({
         trailingLabel: rowStatusLabel
           ? (pill ?? sessionStatusLabel(row, t))
           : undefined,
-        href:
-          row.deviceId === undefined
-            ? undefined
-            : sessionPath({ ...row, deviceId: row.deviceId }),
+        href: target === undefined ? undefined : sessionPath(target),
         leading: (
           <RowLeadingSlot axis={axis} agent={agent} project={row.project} />
         ),
@@ -1175,6 +1195,13 @@ export default function SessionIndex({
                       : ({ expanded, toggle }) => (
                           <GroupHeader
                             group={group}
+                            machineLabel={
+                              group.kind === "machine"
+                                ? machines.find(
+                                    (m) => m.deviceId === machineDeviceId,
+                                  )?.label
+                                : undefined
+                            }
                             state={machineState}
                             note={machineNotes?.[machineDeviceId]}
                             count={
@@ -1208,14 +1235,13 @@ export default function SessionIndex({
                   // 折叠态气泡冒整棵子树：收起父项目时子项目也不在屏幕上了。
                   collapsedAttentionSessions={subtreeRows
                     .filter((row) => attentionReasonOf(row) !== null)
-                    .map((row) =>
-                      attentionModel(
+                    .map((row) => {
+                      const target = sessionPathTargetOf(row);
+                      return attentionModel(
                         row,
-                        row.deviceId === undefined
-                          ? undefined
-                          : sessionPath({ ...row, deviceId: row.deviceId }),
-                      ),
-                    )}
+                        target === undefined ? undefined : sessionPath(target),
+                      );
+                    })}
                   renderLink={renderSessionLink}
                   onSessionSelect={
                     onSelect

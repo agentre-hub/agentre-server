@@ -39,7 +39,7 @@ func (w *Workspace) Board(c *gin.Context, req *api.IssueBoardRequest) (*api.Issu
 		resp.Issues = append(resp.Issues, api.IssueItem{
 			SyncID: it.SyncID, Title: it.Title, Description: it.Description,
 			Stage: it.Stage, Position: it.Position, ProjectSyncID: it.ProjectSyncID,
-			AgentSyncID: it.AgentSyncID, AgentBackendSyncID: it.AgentBackendSyncID,
+			AgentSyncID: it.AgentSyncID, EngineProfileSyncID: it.EngineProfileSyncID, DeviceFingerprint: it.DeviceFingerprint,
 			LLMProviderKey: it.LLMProviderKey, LLMModelKey: it.LLMModelKey,
 			ClosedAt: it.ClosedAt, CreatedAt: it.CreatedAt, UpdatedAt: it.UpdatedAt,
 			Labels: toLabelItems(it.Labels),
@@ -65,13 +65,14 @@ func toLabelItems(views []issue_svc.IssueLabelView) []api.LabelItem {
 // 才写进 map，没写进去的键 service 就不会覆盖。空串是一个**有意义**的值
 // （「取消项目归属」「清掉执行归属」），所以判的是 nil 而不是零值。
 func issueFields(f api.IssueFields) map[string]any {
-	m := make(map[string]any, 8)
+	m := make(map[string]any, 9)
 	putString(m, "title", f.Title)
 	putString(m, "description", f.Description)
 	putString(m, "stage", f.Stage)
 	putString(m, "project_sync_id", f.ProjectSyncID)
 	putString(m, "agent_sync_id", f.AgentSyncID)
-	putString(m, "agent_backend_sync_id", f.AgentBackendSyncID)
+	putString(m, "engine_profile_sync_id", f.EngineProfileSyncID)
+	putString(m, "device_fingerprint", f.DeviceFingerprint)
 	putString(m, "llm_provider_key", f.LLMProviderKey)
 	putString(m, "llm_model_key", f.LLMModelKey)
 	return m

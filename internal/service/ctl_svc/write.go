@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/agentre-hub/agentre/pkg/wire/agentrewire"
 	"github.com/cago-frame/cago/pkg/logger"
 	"github.com/cago-frame/cago/pkg/utils/httputils"
@@ -79,12 +80,12 @@ func (s *ctlSvc) write(
 		if err := checkAgentPlacement(op, w.cur, w.next, fields); err != nil {
 			return nil, err
 		}
-		if err := w.resolveBackendDevice(slices.Contains(fields, "device")); err != nil {
+		if err := checkProviderEnableOnCreate(op, req.GetResource(), w.next, fields); err != nil {
 			return nil, err
 		}
-		// 后端 config 与 engine_svc 落库前同一道校验（桌面端收同步行的规则）：预览时就判，
-		// 审批卡不会为一条桌面端永远落不了地的后端出现。
-		if err := w.checkBackendConfig(ctx); err != nil {
+		// 引擎配置的 config 与 engine_svc 落库前同一道校验（桌面端收同步行的规则）：预览时就判，
+		// 审批卡不会为一条桌面端永远落不了地的引擎配置出现。
+		if err := w.checkEngineConfig(ctx); err != nil {
 			return nil, err
 		}
 		if change.Fields, err = st.fieldChanges(kind, w.cur, w.next, fields); err != nil {
@@ -105,8 +106,8 @@ func (s *ctlSvc) write(
 	log := logger.Ctx(ctx).With(zap.Int64("userId", caller.UserID), zap.Int64("deviceId", caller.DeviceID),
 		zap.String("op", opName(op)), zap.String("kind", kindNames[kind]), zap.Int64("id", req.GetId()),
 		zap.Strings("fields", fields))
-	// 一次写入可能落好几行（删 Agent 连带摘负责人与上移下级、执行目标链、项目成员与路径、
-	// 模型连默认模型……）：全部在一个事务里，任一步失败整体回滚，提交后只广播一次。
+	// 一次写入可能落好几行（删 Agent 连带摘负责人与上移下级、删引擎配置连带让引用跟随上一级、
+	// 项目成员与路径、模型连默认模型……）：全部在一个事务里，任一步失败整体回滚，提交后只广播一次。
 	var id int64
 	err = s.writeBatch(ctx, st.userID, func(ctx context.Context) error {
 		written, execErr := w.execute(ctx)
@@ -124,10 +125,6 @@ func (s *ctlSvc) write(
 
 // checkSupported 挡住本 spec 在 server 路径上不做的写入（「server 执行者」）。
 func checkSupported(st *state, kind agentrewire.CtlKind, fields []string) error {
-	if kind == agentrewire.CtlKind_CTL_KIND_BACKEND && slices.Contains(fields, "token") {
-		return unsupported("the OpenClaw token cannot be written through the server; " +
-			"set it on the machine the backend is bound to")
-	}
 	if kind == agentrewire.CtlKind_CTL_KIND_PROJECT && slices.Contains(fields, "path") &&
 		(st.caller == nil || st.caller.Kind != device_entity.KindAgentred) {
 		return unsupported("a desktop device's local project path cannot be set through the server; " +
@@ -151,6 +148,19 @@ func checkAgentPlacement(op agentrewire.CtlOp, cur, next *agentrewire.CtlResourc
 	return nil
 }
 
+// checkProviderEnableOnCreate 在预览时就拒掉「创建供应商时要求启用」：ctl 新建的
+// 供应商还没有模型，启用了也用不了。只有请求字段里列了 enabled 且值为 true 才算；false 可以。
+func checkProviderEnableOnCreate(op agentrewire.CtlOp, req, next *agentrewire.CtlResource, fields []string) error {
+	if op != agentrewire.CtlOp_CTL_OP_CREATE || !slices.Contains(fields, "enabled") {
+		return nil
+	}
+	if !req.GetProvider().GetEnabled() {
+		return nil
+	}
+	name := next.GetProvider().GetName()
+	return badRequest("a provider cannot be enabled when it is created; create it, add a model, then run `agrctl update provider %q --enable`", name)
+}
+
 // kindWrite 是一次写入执行时的全部材料。
 type kindWrite struct {
 	s      *ctlSvc
@@ -159,34 +169,16 @@ type kindWrite struct {
 	cur    *agentrewire.CtlResource
 	next   *agentrewire.CtlResource
 	fields map[string]bool
-	// deviceFP 是后端 device 字段解析出的指纹（只解析一次，见 resolveBackendDevice）。
-	deviceFP string
 }
 
-// resolveBackendDevice 把后端文档里的 device 解析成账号里的一台设备，并写成它的名字，
-// 变更清单因此前后都是名字。create 没给 device 时是发起请求的这台机器。
-func (w *kindWrite) resolveBackendDevice(written bool) error {
-	b := w.next.GetBackend()
-	if b == nil || (!written && w.cur != nil) {
-		return nil
-	}
-	fp, err := w.st.resolveDevice(b.GetDevice())
-	if err != nil {
-		return err
-	}
-	// 文档里写成名字给变更清单看；落库用这次解析出的指纹——名字可能不唯一，不能再解析一遍。
-	w.deviceFP, b.Device = fp, w.st.deviceName(fp)
-	return nil
-}
-
-// checkBackendConfig 把预览里合并好的后端文档交给 engine_svc.NormalizeBackendConfig。
+// checkEngineConfig 把预览里合并好的引擎配置文档交给 engine_svc.NormalizeEngineProfileConfig。
 // 文档按 id 引用提供方/模型，这里换回载荷里的同步标识再判。
-func (w *kindWrite) checkBackendConfig(ctx context.Context) error {
-	b := w.next.GetBackend()
+func (w *kindWrite) checkEngineConfig(ctx context.Context) error {
+	b := w.next.GetEngine()
 	if b == nil {
 		return nil
 	}
-	fields := engine_svc.BackendFields{
+	fields := engine_svc.EngineProfileFields{
 		Type: b.GetType(), ReasoningEffort: b.GetReasoningEffort(), Config: json.RawMessage(b.GetConfigJson()),
 	}
 	var err error
@@ -207,12 +199,12 @@ func (w *kindWrite) checkBackendConfig(ctx context.Context) error {
 		}
 		fields.EnvJSON = string(raw)
 	}
-	_, err = engine_svc.NormalizeBackendConfig(ctx, fields)
+	_, err = engine_svc.NormalizeEngineProfileConfig(ctx, fields)
 	return explainGatewayURLErr(err)
 }
 
 // explainGatewayURLErr 给网关地址的拒绝补上 agrctl 该改的 --config 字段名（与桌面端
-// ctl_svc 的 explainBackendErr 同一口径）；控制台走 engine_svc，原文不带 agrctl 的参数。
+// ctl_svc 的 explainEngineErr 同一口径）；控制台走 engine_svc，原文不带 agrctl 的参数。
 func explainGatewayURLErr(err error) error {
 	var he *httputils.Error
 	if errors.As(err, &he) && he.Code >= code.EngineOpenClawGatewayURLRequired && he.Code <= code.EngineOpenClawGatewayURLPlaintextRemote {
@@ -234,7 +226,7 @@ func (w *kindWrite) execute(ctx context.Context) (int64, error) {
 	case agentrewire.CtlKind_CTL_KIND_MODEL:
 		return w.model(ctx)
 	default:
-		return w.backend(ctx)
+		return w.engine(ctx)
 	}
 }
 
@@ -257,7 +249,7 @@ var syncKinds = map[agentrewire.CtlKind]string{
 	agentrewire.CtlKind_CTL_KIND_DEPARTMENT: sync_entity.KindDepartment,
 	agentrewire.CtlKind_CTL_KIND_PROJECT:    sync_entity.KindProject,
 	agentrewire.CtlKind_CTL_KIND_PROVIDER:   sync_entity.KindLLMProvider,
-	agentrewire.CtlKind_CTL_KIND_BACKEND:    sync_entity.KindAgentBackend,
+	agentrewire.CtlKind_CTL_KIND_ENGINE:     syncwire.KindEngineProfile,
 }
 
 // cascadeImpact 是级联删除一个部门会连带删除的子部门（不含它自己）与 Agent（子树部门

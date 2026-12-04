@@ -70,25 +70,13 @@ export interface OrgModels {
 }
 
 /**
- * 行尾那枚机器名徽标读哪一档：**第一档（rank ①）**，不是 `current` 的那一档。
- *
- * 判据是与桌面端对齐。桌面端 `AgentItem.backend` 取的是 `a.AgentBackendID` 的摘要
- * （`department_svc/department.go:197`），而那个字段是 `ExecTargets[0]` 的镜像
- * （同包 `types.go:74` 的注释写死了这一条）——也就是 ①，与可用性无关。
- *
- * `current` 是另一件事：服务端把它定义为「按顺序取第一个**可用**的会落到哪一档」
- * （`workspace_svc/workspace.go:1266`），一档都不可用时**全为 false**。拿它当徽标
- * 来源，一个明明配了三档目标、只是机器都离线的 Agent 行尾就空成一片——而在包里，
- * 「宿主没喂」与「真的没有」长得一模一样，正是 `noExecTarget` 那段注释要避开的歧义。
- * 索引这一栏要回答的是「这个 Agent 归谁跑」，不是「此刻跑不跑得动」（后者在详情里
- * 逐档标 availability），所以取 ①。
- *
- * `exec_targets` 已按 rank 升序（服务端 `Rank: i + 1`，`workspace.go:599`），取 `[0]`
- * 即 ①。取不到机器名（后端行没名字）就不喂——宁可不画，也不画一个空徽标。
+ * 行尾写成员**生效**的引擎配置名（规格 2026-11-25「组织索引」：跟随部门 / 账号默认时同样
+ * 写名字）。生效结果由服务端按成员 › 部门链 › 账号默认算好；一份都解析不到就不喂——包里
+ * 「宿主没喂」即不写。
  */
-function primaryBackendOf(a: OrgAgentItem): { name: string } | undefined {
-  const name = a.exec_targets?.[0]?.backend_name;
-  return name ? { name } : undefined;
+function effectiveEngineOf(a: OrgAgentItem): { name: string } | null {
+  const name = a.effective_engine.sync_id ? a.effective_engine.name : "";
+  return name ? { name } : null;
 }
 
 /** 把一份 GET /v1/workspace/org 响应拍成共享包认得的模型（数字 id）+ 一份原始行索引。 */
@@ -136,35 +124,28 @@ export function buildOrgModels(chart: OrgChartResponse): OrgModels {
       ? agentBySync.get(a.parent_agent_sync_id)?.name
       : undefined,
     sortOrder: a.sort_order,
-    backend: primaryBackendOf(a),
-    // 「一档都没有」是宿主算的，不由包从 backend 缺席反推（共享包 types.ts 的
-    // noExecTarget 那段注释）。与桌面端逐字同一条：只在**真的收到了一个空列表**
-    // 时才说没有——响应里根本没这个键（旧服务端、被裁过的载荷）不是「没有」。
-    noExecTarget: Array.isArray(a.exec_targets) && a.exec_targets.length === 0,
+    engine: effectiveEngineOf(a),
   }));
 
   return { maps, departments, agents, agentBySync, departmentBySync };
 }
 
 /**
- * 索引工具条的「按后端」筛选留在宿主（包的 `ui/` 里没有 DropdownMenu），语义也因此
- * 不走共享包的单值 `OrgIndexFilters.backendId`——一个 Agent 现在可能挂着多档执行
- * 目标、指向不同后端，单值字段表达不了「任意一档匹配」。这里在 buildOrgIndex 的
- * 投影结果之上再筛一层：只砍 rows 的可见性，不碰 buildOrgIndex 已经算好的桶/树结构。
+ * 索引工具条的「按引擎配置」筛选：按成员**生效**的那份配置筛（跟随的也算），与行尾写的
+ * 名字同一口径。只砍 rows 的可见性，不碰 buildOrgIndex 已经算好的桶/树结构。
  */
-export function filterRowsByBackend(
+export function filterRowsByEngine(
   rows: OrgIndexRow[],
-  backendSyncId: string,
+  engineSyncId: string,
   agentBySync: Map<string, OrgAgentItem>,
   maps: OrgIdMaps,
 ): OrgIndexRow[] {
-  if (!backendSyncId) return rows;
-  return rows.filter((row) => {
-    const raw = agentBySync.get(maps.agentSyncOf(row.agent.id));
-    return (raw?.exec_targets ?? []).some(
-      (t) => t.backend_sync_id === backendSyncId,
-    );
-  });
+  if (!engineSyncId) return rows;
+  return rows.filter(
+    (row) =>
+      agentBySync.get(maps.agentSyncOf(row.agent.id))?.effective_engine
+        ?.sync_id === engineSyncId,
+  );
 }
 
 // ---------- prompt_json：桌面端的 string[]（按行拆分），这一侧只搬运/编辑，不建模型 ----------

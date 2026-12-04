@@ -70,11 +70,11 @@ func newTestServer(t *testing.T, stub *stubImportSvc) *httptest.Server {
 	testutils.Redis(t)
 	sessionimport_svc.SetDefault(stub)
 	t.Cleanup(func() { sessionimport_svc.SetDefault(nil) })
-	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default(), 86400)))
+	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default())))
 
 	testMux := muxtest.NewTestMux()
 	require.NoError(t, (&api.RouterDeps{
-		Cfg: &bootstrap.ServerConfig{RateLimit: bootstrap.RLConfig{AuthorizePerIPPerMin: 100}},
+		Cfg: &bootstrap.ServerConfig{},
 	}).Router(context.Background(), testMux.Router))
 	server := httptest.NewServer(testMux.IRouter.(*gin.Engine))
 	t.Cleanup(server.Close)

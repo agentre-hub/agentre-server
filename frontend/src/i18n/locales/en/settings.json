@@ -2,41 +2,24 @@
   "title": "Settings",
   "tabs": {
     "providers": "LLM providers",
-    "backends": "Agent backends",
+    "engine-profiles": "Engine profiles",
     "privacy": "Privacy"
   },
   "sections": {
     "providers": "LLM providers",
-    "backends": "Agent backends",
+    "engine-profiles": "Engine profiles",
     "privacy": "Privacy",
     "appearance": "Appearance",
     "language": "Language"
   },
   "syncStatus": "Account configuration · synced to {{count}} devices",
   "offlineNotice": "Configuration stays in your account and will sync after you register a device.",
-  "backendsNoDevice": {
-    "title": "Register a device first",
-    "body": "An Agent backend runs on one of your machines. Register a desktop app or an agentred in this account, then come back and point a backend at it.",
-    "action": "Go to devices"
-  },
   "errors": {
     "noOnlineAgentred": "No online compute node is available. Start or reconnect one of your devices and try again.",
-    "builtinUnsupported": "Built-in backends cannot be created in the browser console.",
-    "unsupportedBackend": "This backend type is not available in the browser console.",
-    "deviceRequired": "Pick the device this backend runs on before saving.",
-    "deviceOffline": "That device is offline right now, so nothing could be probed on it.",
-    "deviceUnknown": "That device is no longer in this account. Pick another one.",
-    "credential": {
-      "HERMES_LOGIN_REQUIRED": "This Hermes server requires signing in; enter a username and password.",
-      "HERMES_LOGIN_EXPIRED": "Your Hermes session expired; please sign in again.",
-      "HERMES_INVALID_CREDENTIALS": "Incorrect username or password.",
-      "HERMES_RATE_LIMITED": "Too many sign-in attempts; please try again later.",
-      "HERMES_PROVIDER_UNSUPPORTED": "This provider requires browser authorization, which is not supported yet.",
-      "HERMES_PROVIDER_UNAVAILABLE": "The identity provider is temporarily unavailable; try again later.",
-      "HERMES_PROVIDER_NOT_FOUND": "The server does not know this auth provider.",
-      "HERMES_UNREACHABLE": "Cannot reach the Hermes server; check the URL and network.",
-      "unknown": "That action failed on the bound device. Please try again."
-    }
+    "builtinUnsupported": "Built-in engine profiles cannot be created in the browser console.",
+    "unsupportedBackend": "Engine profiles of this runtime are not available in the browser console.",
+    "noRunnableDevice": "No device can run this engine profile right now. Check each device’s reason on the devices page.",
+    "providerLeaseUnavailable": "Credential lease expired and the account server is unreachable"
   },
   "privacy": {
     "activity": {
@@ -87,7 +70,6 @@
       "deleted": "Deleted {{count}} conversations",
       "pending": "{{count}} on {{name}} will be deleted next time it comes online",
       "reason": {
-        "machine_protocol_violation": "The machine does not support deletion; the account copy was removed",
         "delete_failed": "This one could not be deleted; you can retry",
         "unknown": "This one could not be deleted; try again later"
       }

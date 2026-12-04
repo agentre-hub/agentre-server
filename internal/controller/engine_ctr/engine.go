@@ -35,6 +35,7 @@ func (e *Engine) CreateProvider(c *gin.Context, req *api.CreateProviderRequest) 
 		DefaultModelKey: req.DefaultModelKey,
 		Models:          providerModels(req.Models),
 		Enabled:         req.Enabled,
+		Reach:           req.Reach,
 	})
 	if err != nil {
 		return nil, err
@@ -53,6 +54,7 @@ func (e *Engine) UpdateProvider(c *gin.Context, req *api.UpdateProviderRequest) 
 		DefaultModelKey: req.DefaultModelKey,
 		Models:          providerModels(req.Models),
 		Enabled:         req.Enabled,
+		Reach:           req.Reach,
 	})
 	if err != nil {
 		return nil, err
@@ -115,104 +117,29 @@ func provider(p engine_svc.ProviderView) api.Provider {
 	for i, m := range p.Models {
 		models[i] = api.Model{ModelKey: m.ModelKey, ModelID: m.ModelID, Name: m.Name, Enabled: m.Enabled, ContextWindow: m.ContextWindow, MaxOutput: m.MaxOutput}
 	}
-	return api.Provider{ProviderKey: p.ProviderKey, Name: p.Name, Type: p.Type, BaseURL: p.BaseURL, MaskedTail: p.MaskedTail, DefaultModelKey: p.DefaultModelKey, Enabled: p.Enabled, Models: models}
+	return api.Provider{ProviderKey: p.ProviderKey, Name: p.Name, Type: p.Type, BaseURL: p.BaseURL, MaskedTail: p.MaskedTail, DefaultModelKey: p.DefaultModelKey, Enabled: p.Enabled, Models: models, Reach: p.Reach}
 }
-func (e *Engine) ListBackends(c *gin.Context, _ *api.ListBackendsRequest) (*api.ListBackendsResponse, error) {
-	items, err := engine_svc.Default().ListBackends(c.Request.Context(), ginctx.UserID(c))
-	if err != nil {
-		return nil, err
-	}
-	out := make([]api.Backend, 0, len(items))
-	for _, b := range items {
-		out = append(out, backend(b))
-	}
-	return &api.ListBackendsResponse{Backends: out}, nil
-}
-func (e *Engine) CreateBackend(c *gin.Context, req *api.CreateBackendRequest) (*api.Backend, error) {
-	item, err := engine_svc.Default().CreateBackend(c.Request.Context(), engine_svc.BackendWriteInput{
-		UserID: ginctx.UserID(c), SyncID: "", Name: req.Name, Type: req.Type,
-		ProviderKey: req.ProviderKey, ModelKey: req.ModelKey, Config: req.Config,
-		ReasoningEffort: req.ReasoningEffort, EnvJSON: req.EnvJSON,
-		CLIPath: req.CLIPath, DeviceFingerprint: req.DeviceFingerprint,
-	})
-	if err != nil {
-		return nil, err
-	}
-	out := backend(*item)
-	return &out, nil
-}
-func (e *Engine) UpdateBackend(c *gin.Context, req *api.UpdateBackendRequest) (*api.Backend, error) {
-	item, err := engine_svc.Default().UpdateBackend(c.Request.Context(), engine_svc.BackendWriteInput{
-		UserID: ginctx.UserID(c), SyncID: req.SyncID, Name: req.Name, Type: req.Type,
-		ProviderKey: req.ProviderKey, ModelKey: req.ModelKey, Config: req.Config,
-		ReasoningEffort: req.ReasoningEffort, EnvJSON: req.EnvJSON,
-		CLIPath: req.CLIPath, DeviceFingerprint: req.DeviceFingerprint,
-	})
-	if err != nil {
-		return nil, err
-	}
-	out := backend(*item)
-	return &out, nil
-}
-func (e *Engine) DeleteBackend(c *gin.Context, req *api.DeleteBackendRequest) (*struct{}, error) {
-	if err := engine_svc.Default().DeleteBackend(c.Request.Context(), ginctx.UserID(c), req.SyncID); err != nil {
-		return nil, err
-	}
-	return &struct{}{}, nil
-}
-func backend(b engine_svc.BackendView) api.Backend {
-	cli := make([]api.CLIByDevice, len(b.CLIByDevice))
-	for i, c := range b.CLIByDevice {
-		cli[i] = api.CLIByDevice{Fingerprint: c.Fingerprint, Status: c.Status}
-	}
-	return api.Backend{
-		SyncID: b.SyncID, Name: b.Name, Type: b.Type, ProviderKey: b.ProviderKey, ModelKey: b.ModelKey,
-		EnvJSON: b.EnvJSON, ReasoningEffort: b.ReasoningEffort, Config: b.Config,
-		RefCount: b.RefCount, CLIByDevice: cli,
-		DeviceFingerprint: b.DeviceFingerprint,
-	}
-}
-func (e *Engine) ListCLIOverlays(c *gin.Context, _ *api.ListCLIOverlaysRequest) (*api.ListCLIOverlaysResponse, error) {
-	items, err := engine_svc.Default().ListCLIOverlays(c.Request.Context(), ginctx.UserID(c))
-	if err != nil {
-		return nil, err
-	}
-	out := make([]api.CLIOverlay, 0, len(items))
-	for _, o := range items {
-		out = append(out, api.CLIOverlay{BackendSyncID: o.BackendSyncID, Fingerprint: o.Fingerprint, Status: o.Status, CLIPath: o.CLIPath})
-	}
-	return &api.ListCLIOverlaysResponse{Overlays: out}, nil
-}
+
+// Snapshot 先确认「这台设备归调用方且还能用」，再交出这台设备的引擎快照（共享契约
+// syncwire.EngineSnapshot，不含 key）。
 func (e *Engine) Snapshot(c *gin.Context, _ *api.SnapshotRequest) (*api.SnapshotResponse, error) {
 	ctx := c.Request.Context()
 	d, err := device_svc.Default().OwnedDevice(ctx, ginctx.UserID(c), ginctx.DeviceID(c))
 	if err != nil {
 		return nil, err
 	}
-	snap, err := engine_svc.Default().Snapshot(ctx, ginctx.UserID(c), d.Fingerprint)
+	return engine_svc.Default().Snapshot(ctx, ginctx.UserID(c), d.Fingerprint)
+}
+
+// Lease 向调用方这台设备发一份供应商租约（规格 2026-11-25「凭据 › agentred：按需租用」）。
+// 账号与设备只取自凭据；路由组已经挡掉 cli 设备与个人 token，设备类型、归属、「谁能连到」
+// 由租约服务判。
+func (e *Engine) Lease(c *gin.Context, req *api.LeaseRequest) (*api.LeaseResponse, error) {
+	userID, err := ginctx.RequireUserID(c)
 	if err != nil {
 		return nil, err
 	}
-	out := &api.SnapshotResponse{
-		Providers:   make([]api.SnapshotProvider, 0, len(snap.Providers)),
-		CLIOverlays: make([]api.SnapshotCLIOverlay, 0, len(snap.CLIOverlays)),
-		Backends:    make([]api.SnapshotBackend, 0, len(snap.Backends)),
-	}
-	for _, p := range snap.Providers {
-		models := make([]api.Model, len(p.Models))
-		for i, m := range p.Models {
-			models[i] = api.Model{ModelKey: m.ModelKey, ModelID: m.ModelID, Name: m.Name, Enabled: m.Enabled, ContextWindow: m.ContextWindow, MaxOutput: m.MaxOutput}
-		}
-		out.Providers = append(out.Providers, api.SnapshotProvider{ProviderKey: p.ProviderKey, Name: p.Name, Type: p.Type, BaseURL: p.BaseURL, APIKey: p.APIKey, DefaultModelKey: p.DefaultModelKey, Models: models})
-	}
-	for _, o := range snap.CLIOverlays {
-		out.CLIOverlays = append(out.CLIOverlays, api.SnapshotCLIOverlay{BackendSyncID: o.BackendSyncID, CLIPath: o.CLIPath})
-	}
-	for _, b := range snap.Backends {
-		out.Backends = append(out.Backends, api.SnapshotBackend{
-			BackendSyncID: b.BackendSyncID, ProviderKey: b.ProviderKey, ModelKey: b.ModelKey,
-			ReasoningEffort: b.ReasoningEffort, EnvJSON: b.EnvJSON, Config: b.Config,
-		})
-	}
-	return out, nil
+	return engine_svc.Leases().Issue(c.Request.Context(), engine_svc.LeaseInput{
+		UserID: userID, DeviceID: ginctx.DeviceID(c), ProviderKey: req.ProviderKey, Purpose: req.Purpose,
+	})
 }

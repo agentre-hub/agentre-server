@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -56,7 +62,7 @@ function pathsCalled(): string[] {
   return mockedApi.mock.calls.map(([path]) => String(path));
 }
 
-// 一台真实登记的执行端设备：Agent 后端页要有它才提供新建入口（规格决策 10）。
+// 一台真实登记的执行端设备（供应商测试与引擎配置的「各设备上」会问它）。
 const session = {
   user_id: 1,
   email: "dev@agentre.dev",
@@ -79,9 +85,9 @@ const agentred = {
   is_this_device: false,
 };
 
-function renderSettings() {
+function renderSettings(path = "/settings") {
   return render(
-    <MemoryRouter initialEntries={["/settings"]}>
+    <MemoryRouter initialEntries={[path]}>
       <ThemeProvider>
         <Settings />
       </ThemeProvider>
@@ -97,8 +103,7 @@ beforeEach(async () => {
     if (path.startsWith("/v1/agent-sessions?")) return { total: 0 };
     if (path === "/v1/devices") return { devices: [agentred] };
     if (path === "/v1/engine/providers") return { providers: [] };
-    if (path === "/v1/engine/backends") return { backends: [] };
-    if (path === "/v1/engine/cli-overlays") return { overlays: [] };
+    if (path === "/v1/engine/profiles") return { profiles: [] };
     throw new Error(`unexpected api call: ${path}`);
   });
 });
@@ -113,29 +118,29 @@ describe("Settings", () => {
 
     providers.focus();
     fireEvent.keyDown(providers, { key: "ArrowRight" });
-    const backends = screen.getByRole("tab", { name: "Agent backends" });
+    const profiles = screen.getByRole("tab", { name: "Engine profiles" });
     await waitFor(() =>
-      expect(backends.getAttribute("aria-selected")).toBe("true"),
+      expect(profiles.getAttribute("aria-selected")).toBe("true"),
     );
-    expect(document.activeElement).toBe(backends);
+    expect(document.activeElement).toBe(profiles);
   });
 
-  it("contains only the LLM provider and Agent backend sections backed by shared panels", async () => {
+  it("contains only the LLM provider and engine profile sections backed by shared panels", async () => {
     renderSettings();
 
     expect(
       await screen.findByRole("heading", { level: 1, name: "Settings" }),
     ).toBeTruthy();
     const providers = screen.getByRole("tab", { name: "LLM providers" });
-    const backends = screen.getByRole("tab", { name: "Agent backends" });
+    const profiles = screen.getByRole("tab", { name: "Engine profiles" });
     expect(providers.getAttribute("aria-selected")).toBe("true");
     expect(await screen.findByText("Add First Provider")).toBeTruthy();
 
-    fireEvent.click(backends);
+    fireEvent.click(profiles);
     await waitFor(() =>
-      expect(backends.getAttribute("aria-selected")).toBe("true"),
+      expect(profiles.getAttribute("aria-selected")).toBe("true"),
     );
-    expect(await screen.findByText("Add First Backend")).toBeTruthy();
+    expect(await screen.findByText("Add First Profile")).toBeTruthy();
 
     expect(screen.queryByText(/Appearance/i)).toBeNull();
     expect(screen.queryByText(/Notifications/i)).toBeNull();
@@ -152,9 +157,11 @@ describe("Settings", () => {
   it("offers the same EnvJSON editor as the desktop in the console backend form", async () => {
     renderSettings();
 
-    fireEvent.click(await screen.findByRole("tab", { name: "Agent backends" }));
     fireEvent.click(
-      await screen.findByRole("button", { name: "Add First Backend" }),
+      await screen.findByRole("tab", { name: "Engine profiles" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Add First Profile" }),
     );
     const claudeCode = document.querySelector<HTMLButtonElement>(
       '[data-backend-type="claudecode"]',
@@ -171,9 +178,11 @@ describe("Settings", () => {
   it("does not expose Hermes until the browser host can persist and authenticate it", async () => {
     renderSettings();
 
-    fireEvent.click(await screen.findByRole("tab", { name: "Agent backends" }));
     fireEvent.click(
-      await screen.findByRole("button", { name: "Add First Backend" }),
+      await screen.findByRole("tab", { name: "Engine profiles" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Add First Profile" }),
     );
 
     await waitFor(() =>
@@ -201,22 +210,20 @@ describe("Settings", () => {
   it("does not offer an existing Hermes row for editing through incomplete browser ports", async () => {
     const base = mockedApi.getMockImplementation()!;
     mockedApi.mockImplementation(async (path, init) => {
-      if (path === "/v1/engine/backends") {
+      if (path === "/v1/engine/profiles") {
         return {
-          backends: [
+          profiles: [
             {
-              sync_id: "backend-hermes",
+              sync_id: "profile-hermes",
               name: "Hidden Hermes backend",
               type: "hermes",
-              device_fingerprint: "agentred-b",
               provider_key: "",
               model_key: "",
               env_json: "{}",
               reasoning_effort: "",
-              // 九个平铺字段已删（S2）：单类型独占设置整体收在 config 里。
               config: {},
-              ref_count: 0,
-              cli_by_device: [],
+              account_default: false,
+              agent_count: 0,
             },
           ],
         };
@@ -225,25 +232,24 @@ describe("Settings", () => {
     });
     renderSettings();
 
-    fireEvent.click(await screen.findByRole("tab", { name: "Agent backends" }));
+    fireEvent.click(
+      await screen.findByRole("tab", { name: "Engine profiles" }),
+    );
 
-    expect(await screen.findByText("Add First Backend")).toBeTruthy();
+    expect(await screen.findByText("Add First Profile")).toBeTruthy();
     expect(screen.queryByText("Hidden Hermes backend")).toBeNull();
   });
 
-  // CLI 路径配得了，Gateway token 仍然不给——两者此前一起被挡着，但它们不是一回事。
-  //
-  // 路径是**用户要填的配置**：不给这个框，网页上建的后端就只能靠 $PATH 撞运气，撞不上
-  // 没有第二条路。它按 (后端, 绑定设备) 存成一条覆盖，服务端存得下，也读得回。
-  //
-  // token 不一样，它进的是那台机器的本机安全存储，服务端根本没有落点。摆出来只会让人
-  // 白填一次、再打开发现是空的。
-  it("offers a CLI path field but still no Gateway token field", async () => {
+  // 引擎配置编辑框里既没有 CLI 路径（那是设备上的覆盖，在设备页按设备设），也没有 Gateway
+  // token（它只存在执行设备的本机安全存储里，浏览器既写不进也读不回）。
+  it("offers neither a CLI path field nor a Gateway token field in the profile editor", async () => {
     renderSettings();
 
-    fireEvent.click(await screen.findByRole("tab", { name: "Agent backends" }));
     fireEvent.click(
-      await screen.findByRole("button", { name: "Add First Backend" }),
+      await screen.findByRole("tab", { name: "Engine profiles" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Add First Profile" }),
     );
 
     fireEvent.click(
@@ -251,8 +257,9 @@ describe("Settings", () => {
         '[data-backend-type="claudecode"]',
       )!,
     );
-    expect(await screen.findByText("CLI Path")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Detect" })).toBeTruthy();
+    await screen.findByText("Advanced · Custom Environment Variables");
+    expect(screen.queryByText("CLI Path")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Detect" })).toBeNull();
 
     fireEvent.click(
       document.querySelector<HTMLButtonElement>(
@@ -308,42 +315,142 @@ describe("Settings", () => {
     ).toBeTruthy();
   });
 
-  it("sends the user to register a device instead of offering a backend nothing can run", async () => {
-    mockedApi.mockImplementation(async (path: string) => {
+  // 引擎配置不绑设备（规格 2026-11-25 决策 2）：账号里一台设备都没有也能先建好配置，
+  // 设备登记后再按派发规则决定在哪跑。
+  it("offers the create entry even before the account has any device", async () => {
+    const base = mockedApi.getMockImplementation()!;
+    mockedApi.mockImplementation(async (path, init) => {
+      if (path === "/v1/devices") return { devices: [] };
+      return base(path, init);
+    });
+    renderSettings();
+
+    fireEvent.click(
+      await screen.findByRole("tab", { name: "Engine profiles" }),
+    );
+
+    expect(await screen.findByText("Add First Profile")).toBeTruthy();
+    expect(screen.queryByText("Register a device first")).toBeNull();
+  });
+
+  // 组织页引擎选择弹层「新建引擎配置」落到这里：深链直接打开新建编辑框（选类型那一步），
+  // 不让用户再点一次「新建」。
+  it("opens the create editor straight away when linked with create=1", async () => {
+    renderSettings("/settings?tab=engine-profiles&create=1");
+
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-backend-type="claudecode"]'),
+      ).not.toBeNull(),
+    );
+  });
+
+  it("does not open the create editor on a plain engine-profiles link", async () => {
+    renderSettings("/settings?tab=engine-profiles");
+
+    expect(await screen.findByText("Add First Profile")).toBeTruthy();
+    expect(
+      document.querySelector('[data-backend-type="claudecode"]'),
+    ).toBeNull();
+  });
+
+  // 引擎配置那一节在 URL 里是 engine-profiles：页面里唯一由两个词拼成的分段值，
+  // 页面内识别、URL 与 i18n 键三处同一个值。旧值 backends 没有别名，跟任何不认识的
+  // 值一样落回默认那一节（供应商）。
+  it("opens engine profiles from ?tab=engine-profiles and gives ?tab=backends no alias", async () => {
+    const direct = renderSettings("/settings?tab=engine-profiles");
+    const profiles = await screen.findByRole("tab", {
+      name: "Engine profiles",
+    });
+    await waitFor(() =>
+      expect(profiles.getAttribute("aria-selected")).toBe("true"),
+    );
+    direct.unmount();
+
+    renderSettings("/settings?tab=backends");
+    const providers = await screen.findByRole("tab", { name: "LLM providers" });
+    await waitFor(() =>
+      expect(providers.getAttribute("aria-selected")).toBe("true"),
+    );
+  });
+
+  it("the empty provider list links to the engine profiles section", async () => {
+    renderSettings();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Go to engine profiles" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen
+          .getByRole("tab", { name: "Engine profiles" })
+          .getAttribute("aria-selected"),
+      ).toBe("true"),
+    );
+  });
+
+  it("shows who can reach a provider with account device names and saves a narrowed reach through the provider PATCH", async () => {
+    const calls: Array<{ path: string; init?: RequestInit }> = [];
+    const provider = (reach: { mode: string; devices?: string[] }) => ({
+      provider_key: "anthropic-main",
+      name: "Anthropic",
+      type: "anthropic",
+      base_url: "",
+      masked_tail: "1234",
+      default_model_key: "",
+      enabled: true,
+      models: [],
+      reach,
+    });
+    mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
+      calls.push({ path, init });
       if (path === "/v1/auth/me") return session;
       if (path.startsWith("/v1/agent-sessions?")) return { total: 0 };
-      if (path === "/v1/devices") return { devices: [] };
-      if (path === "/v1/engine/providers") return { providers: [] };
-      if (path === "/v1/engine/backends") return { backends: [] };
-      if (path === "/v1/engine/cli-overlays") return { overlays: [] };
+      if (path === "/v1/devices") return { devices: [agentred] };
+      if (path === "/v1/engine/providers") {
+        return {
+          providers: [provider({ mode: "devices", devices: ["fp-a", "fp-b"] })],
+        };
+      }
+      if (path === "/v1/engine/device-prefs") {
+        return {
+          devices: [
+            {
+              device_id: 2,
+              fingerprint: "fp-a",
+              name: "Builder",
+              kind: "agentred",
+              labels: [],
+            },
+            {
+              device_id: 3,
+              fingerprint: "fp-b",
+              name: "Studio",
+              kind: "desktop",
+              labels: [],
+            },
+          ],
+        };
+      }
+      if (path === "/v1/engine/providers/anthropic-main") {
+        return provider(JSON.parse(String(init?.body)).reach);
+      }
       throw new Error(`unexpected api call: ${path}`);
     });
     renderSettings();
 
-    fireEvent.click(await screen.findByRole("tab", { name: "Agent backends" }));
+    const group = await screen.findByRole("group", { name: "Who can reach" });
+    expect(await within(group).findByText("Studio")).toBeTruthy();
 
-    expect(await screen.findByText("Register a device first")).toBeTruthy();
-    expect(
-      screen.getByRole("link", { name: "Go to devices" }).getAttribute("href"),
-    ).toBe("/devices");
-    expect(screen.queryByText("Add First Backend")).toBeNull();
-    expect(screen.queryByTestId("agent-backend-create")).toBeNull();
-    // 这一组是填充块（与共享包分组同一个相对填充），不是 bg-raised——抬起色在浅色
-    // 下与内容页同为 #ffffff，落在内容页上等于没有底。
-    const group = screen.getByTestId("settings-backends-no-device")
-      .parentElement as HTMLElement;
-    expect(group.className).toMatch(/(^|\s)bg-field-fill(\s|$)/);
-    expect(group.className).not.toMatch(/(^|\s)bg-raised(\s|$)/);
-    expect(edgeClasses(group)).toEqual([]);
-  });
+    fireEvent.click(
+      within(group).getByRole("button", { name: "Remove Studio" }),
+    );
 
-  it("keeps the create entry once the account has a machine that can run a backend", async () => {
-    renderSettings();
-
-    fireEvent.click(await screen.findByRole("tab", { name: "Agent backends" }));
-
-    expect(await screen.findByText("Add First Backend")).toBeTruthy();
-    expect(screen.queryByText("Register a device first")).toBeNull();
+    await waitFor(() => {
+      const patch = calls.find((call) => call.init?.method === "PATCH");
+      expect(JSON.parse(String(patch?.init?.body))).toEqual({
+        reach: { mode: "devices", devices: ["fp-a"] },
+      });
+    });
   });
 
   it("shows the real no-online-agentred reason when a provider test cannot run", async () => {
@@ -412,22 +519,24 @@ describe("Settings: 跟着账号通道走", () => {
     );
   });
 
-  it("同步版本信号让后端面板重拉列表；设备上下线那一类不会", async () => {
+  it("同步版本信号让引擎配置面板重拉列表；设备上下线那一类不会", async () => {
     renderSettings();
-    fireEvent.click(await screen.findByRole("tab", { name: "Agent backends" }));
-    await screen.findByText("Add First Backend");
+    fireEvent.click(
+      await screen.findByRole("tab", { name: "Engine profiles" }),
+    );
+    await screen.findByText("Add First Profile");
     mockedApi.mockClear();
 
     deliver(accountChannel.AccountChannelDevicePresence);
     await waitFor(() => expect(pathsCalled().length).toBeGreaterThan(0));
-    expect(pathsCalled()).not.toContain("/v1/engine/backends");
+    expect(pathsCalled()).not.toContain("/v1/engine/profiles");
     mockedApi.mockClear();
 
     deliver(accountChannel.AccountChannelSyncVersion);
-    await waitFor(() => expect(pathsCalled()).toContain("/v1/engine/backends"));
+    await waitFor(() => expect(pathsCalled()).toContain("/v1/engine/profiles"));
   });
 
-  it("passes the CLI models port so a codex backend's editor lists relayed models", async () => {
+  it("passes the CLI models port so a codex profile's editor lists models relayed from a device that can run it", async () => {
     relay.request.mockResolvedValue({
       models: [
         {
@@ -443,30 +552,51 @@ describe("Settings: 跟着账号通道走", () => {
     });
     const base = mockedApi.getMockImplementation()!;
     mockedApi.mockImplementation(async (path, init) => {
-      if (path === "/v1/engine/backends") {
+      if (path === "/v1/engine/profiles") {
         return {
-          backends: [
+          profiles: [
             {
-              sync_id: "backend-codex",
+              sync_id: "profile-codex",
               name: "My codex",
               type: "codex",
-              device_fingerprint: "agentred-b",
               provider_key: "",
               model_key: "",
               env_json: "{}",
               reasoning_effort: "",
               config: {},
-              ref_count: 0,
-              cli_by_device: [],
+              account_default: true,
+              agent_count: 0,
             },
           ],
         };
       }
+      if (
+        path ===
+        "/v1/workspace/engine-profile-availability?engine_sync_id=profile-codex"
+      ) {
+        return {
+          devices: [
+            {
+              device_id: 2,
+              device_fingerprint: "agentred-b",
+              device_name: "Builder",
+              kind: "agentred",
+              eligible: true,
+              chosen: false,
+              version: "0.40.0",
+              reason: { code: "", last_seen: 0, labels: [] },
+            },
+          ],
+        };
+      }
+      if (path === "/v1/engine/device-cli-paths") return { cli_paths: [] };
       return base(path, init);
     });
     renderSettings();
 
-    fireEvent.click(await screen.findByRole("tab", { name: "Agent backends" }));
+    fireEvent.click(
+      await screen.findByRole("tab", { name: "Engine profiles" }),
+    );
     fireEvent.click(
       await screen.findByRole("button", { name: "Edit My codex" }),
     );

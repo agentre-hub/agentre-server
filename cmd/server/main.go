@@ -21,17 +21,24 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/bootstrap"
 	"github.com/agentre-hub/agentre-server/internal/buildinfo"
 	"github.com/agentre-hub/agentre-server/internal/repository/activity_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/admin_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/audit_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_flow_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_token_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/keycheck_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/personal_token_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/portforward_link_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/setting_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_identity_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/webauthn_credential_repo"
+	"github.com/agentre-hub/agentre-server/internal/service/audit_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/setting_svc"
 	"github.com/agentre-hub/agentre-server/internal/task"
 	"github.com/agentre-hub/agentre-server/internal/web"
 	"github.com/agentre-hub/agentre-server/migrations"
@@ -75,9 +82,12 @@ func main() {
 	serverCfg := bootstrap.LoadServerConfig(ctx, cfg)
 
 	user_repo.RegisterUser(user_repo.NewUser())
+	user_repo.RegisterAdmin(user_repo.NewAdmin())
 	user_identity_repo.RegisterUserIdentity(user_identity_repo.NewUserIdentity())
 	device_repo.RegisterDevice(device_repo.NewDevice())
+	device_facts_repo.RegisterDeviceFacts(device_facts_repo.NewDeviceFacts())
 	device_token_repo.RegisterDeviceToken(device_token_repo.NewDeviceToken())
+	keycheck_repo.RegisterKeyCheck(keycheck_repo.NewKeyCheck())
 	personal_token_repo.RegisterPersonalToken(personal_token_repo.NewPersonalToken())
 	device_flow_repo.RegisterDeviceFlow(device_flow_repo.NewDeviceFlow())
 	portforward_link_repo.RegisterLink(portforward_link_repo.NewLink())
@@ -93,7 +103,11 @@ func main() {
 	webauthn_credential_repo.RegisterWebAuthnCredential(webauthn_credential_repo.NewWebAuthnCredential())
 	activity_repo.RegisterDaily(activity_repo.NewDaily())
 	user_repo.RegisterSettings(user_repo.NewSettings())
+	audit_repo.RegisterAudit(audit_repo.NewAudit())
+	setting_repo.RegisterSetting(setting_repo.NewSetting())
+	admin_repo.RegisterAccount(admin_repo.NewAccount())
 	engine_svc.SetDefault(engine_svc.New())
+	setting_svc.SetDefault(setting_svc.New(serverCfg.PublicURL, audit_svc.Audit()))
 
 	deps := &api.RouterDeps{Cfg: serverCfg}
 
@@ -135,6 +149,9 @@ func main() {
 		Registry(cago.FuncComponent(metric.Metrics)).
 		// 连接池由 cago 的 db 组件自己读 db.maxOpenConns 等四项并写进 database/sql。
 		Registry(component.Database()).
+		// SQL 保护必须紧跟数据库打开：迁移是第一条语句，晚一步就会先把带值的语句打出去。
+		// 默认库与 dbs 里的每个库都装上，装不上就启动失败。
+		Registry(cago.FuncComponent(bootstrap.InstallSQLLogging)).
 		Registry(component.Redis()).
 		Registry(cago.FuncComponent(func(_ context.Context, _ *configs.Config) error {
 			bootstrap.RegisterDefaults(serverCfg)
@@ -143,6 +160,26 @@ func main() {
 		Registry(cron.Cron()).
 		Registry(cago.FuncComponent(func(ctx context.Context, _ *configs.Config) error {
 			return migrations.RunMigrations(db.Default())
+		})).
+		// 主加密密钥：校验值表要先建好，而校验没过之前不能装 Cipher、也不能对外服务，
+		// 所以紧跟在迁移之后。配错密钥或缺钥而库里有校验值时启动失败，次序由
+		// startup_order_test.go 守着。data 目录相对工作目录，与 data/secret.key 同一处。
+		Registry(cago.FuncComponent(func(ctx context.Context, _ *configs.Config) error {
+			return engine_svc.InstallMasterKey(ctx, serverCfg.EncryptionKey, serverCfg.EncryptionOldKeys, "data")
+		})).
+		// 供应商 key 的加密密钥检查与重新加密：必须看到已经校验过的 Cipher，检查没过
+		// 之前不能对外服务。密钥配错时启动失败，次序由 startup_order_test.go 守着。
+		Registry(cago.FuncComponent(func(ctx context.Context, _ *configs.Config) error {
+			return engine_svc.EnsureProviderKeys(ctx)
+		})).
+		// 运行设置存库，因此必须排在迁移之后；装进进程内持有人并起刷新循环，
+		// 让所有副本在 10 秒内看到别处的保存（规格 2026-12-03 决策 9）。
+		Registry(cago.FuncComponent(func(ctx context.Context, _ *configs.Config) error {
+			if err := setting_svc.Setting().Load(ctx); err != nil {
+				return err
+			}
+			go setting_svc.Setting().Refresh(ctx)
+			return nil
 		})).
 		Registry(cago.FuncComponent(task.Task)).
 		// 常驻镜像自己不在 Start 里做事（那份常驻在 bootstrap.RegisterDefaults 里

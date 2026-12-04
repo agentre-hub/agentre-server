@@ -27,6 +27,7 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/webauthn_credential_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/webauthn_credential_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/user_svc"
@@ -39,8 +40,6 @@ const (
 	// MaxNameLen 是密钥名字的长度上限（字符数），与 webauthn_credentials.name 的
 	// varchar(64) 对齐。
 	MaxNameLen = 64
-	// DefaultMaxPerAccount 是每账号的密钥数量上限缺省值。
-	DefaultMaxPerAccount = 10
 	// challengeTTL 是 challenge 的存活时长：够用户找出安全钥匙、插上、按一下，
 	// 又不至于让一个没做完的注册在 Redis 上挂一整天。不开成配置项——它不是运维要调的
 	// 旋钮，改大只会让废弃的 challenge 在 Redis 上待得更久。
@@ -75,11 +74,13 @@ var (
 // Config 是通行密钥的 Relying Party 配置。RPID 与 Origins 一律从配置来（决策 15）：
 // 开发态前端在 5174、后端在 8443，e2e 又是另一组端口，只按 PublicURL 推一个
 // origin 会让本地与 e2e 全部验不过。
+//
+// 每账号上限**不在这里**（规格 2026-12-03 决策 8）：它由后台改，每次判定从
+// runtimesettings 取当时生效的值。
 type Config struct {
 	RPID          string
 	RPDisplayName string
 	Origins       []string
-	MaxPerAccount int
 }
 
 // Passkey 是发给前端的一条密钥。只有名字与两个时间：公钥与凭证 ID 不经由任何清单
@@ -132,11 +133,8 @@ var defaultSvc PasskeySvc
 func Default() PasskeySvc     { return defaultSvc }
 func SetDefault(s PasskeySvc) { defaultSvc = s }
 
-// New 构造服务。缺省值就地补齐——0 上限等于谁都注册不了。
+// New 构造服务。
 func New(rc *goredis.Client, cfg Config) PasskeySvc {
-	if cfg.MaxPerAccount <= 0 {
-		cfg.MaxPerAccount = DefaultMaxPerAccount
-	}
 	s := &passkeySvc{rc: rc, cfg: cfg}
 	wa, err := webauthn.New(&webauthn.Config{
 		RPID:          cfg.RPID,
@@ -522,7 +520,7 @@ func (s *passkeySvc) checkCap(ctx context.Context, userID int64) error {
 			zap.Int64("userId", userID), zap.Error(err))
 		return i18n.NewInternalError(ctx, code.ServerError)
 	}
-	if n >= int64(s.cfg.MaxPerAccount) {
+	if n >= int64(runtimesettings.Current().PasskeyMax) {
 		return i18n.NewErrorWithStatus(ctx, http.StatusConflict, code.PasskeyLimitReached)
 	}
 	return nil

@@ -11,8 +11,17 @@ import {
 
 import { useAliveEffect } from "@/hooks/use-alive-effect";
 import { fetchAgents } from "@/lib/agents";
+import { deviceRoster, machineLabelLookup } from "@/lib/devices";
 import { fetchProjects } from "@/lib/projects";
 import { executeCleanup, previewCleanup } from "@/lib/sessionCleanup";
+
+/** 机器行的标签：响应里只有指纹，类型向共享的设备名单补；取不到就只写名字。 */
+function machineLabels() {
+  return deviceRoster.get().then(
+    (list) => machineLabelLookup(list).byFingerprint,
+    () => undefined,
+  );
+}
 
 /**
  * 设置 → 隐私 → 清理对话历史（控制台）。
@@ -49,8 +58,8 @@ export function SessionCleanupPanel({
 
   const ports = useMemo<SessionCleanupPorts>(
     () => ({
-      preview: previewCleanup,
-      execute: executeCleanup,
+      preview: (filter) => previewCleanup(filter, Date.now(), machineLabels()),
+      execute: (ids) => executeCleanup(ids, machineLabels()),
       agents,
       projects,
       onDone: (result: CleanupExecuteView) => {

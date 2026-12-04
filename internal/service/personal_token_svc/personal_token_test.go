@@ -337,6 +337,37 @@ func TestListAndDelete(t *testing.T) {
 	})
 }
 
+func TestRevokeByID(t *testing.T) {
+	ctx := context.Background()
+	Convey("RevokeByID", t, func() {
+		_, tokens, _ := setup(t)
+		row := &personal_token_entity.PersonalToken{ID: 11, UserID: 7, Name: "ci", TokenHash: "digest"}
+
+		Convey("when the row is there, then it is deleted by id and handed back", func() {
+			tokens.EXPECT().Find(gomock.Any(), int64(11)).Return(row, nil)
+			tokens.EXPECT().DeleteByID(gomock.Any(), int64(11)).Return(true, nil)
+			got, err := RevokeByID(ctx, 11)
+			So(err, ShouldBeNil)
+			So(got, ShouldResemble, row)
+		})
+
+		Convey("when the id is unknown, then it is a 404 and nothing is deleted", func() {
+			tokens.EXPECT().Find(gomock.Any(), int64(404)).Return(nil, nil)
+			_, err := RevokeByID(ctx, 404)
+			status, _ := httpError(err)
+			So(status, ShouldEqual, http.StatusNotFound)
+		})
+
+		Convey("when a concurrent revoke already deleted the row, then it is a 404", func() {
+			tokens.EXPECT().Find(gomock.Any(), int64(11)).Return(row, nil)
+			tokens.EXPECT().DeleteByID(gomock.Any(), int64(11)).Return(false, nil)
+			_, err := RevokeByID(ctx, 11)
+			status, _ := httpError(err)
+			So(status, ShouldEqual, http.StatusNotFound)
+		})
+	})
+}
+
 func TestResolveBearer(t *testing.T) {
 	ctx := context.Background()
 	const token = TokenPrefix + "secret"

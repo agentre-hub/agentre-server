@@ -99,7 +99,11 @@ describe("devices page is borderless", () => {
     mockConsole([device]);
     renderDevices();
     await screen.findByText("build-box-02");
-    fireEvent.click(screen.getByTestId("device-expand-1"));
+    fireEvent.click(
+      within(screen.getByTestId("device-row-1")).getByRole("button", {
+        name: /^expand /i,
+      }),
+    );
     await screen.findByTestId("device-upgrade-1");
     await screen.findByText("Frontend Agent");
 
@@ -110,7 +114,11 @@ describe("devices page is borderless", () => {
     mockConsole([{ ...device, protocol_mismatch: true }]);
     renderDevices();
     await screen.findByText("build-box-02");
-    fireEvent.click(screen.getByTestId("device-expand-1"));
+    fireEvent.click(
+      within(screen.getByTestId("device-row-1")).getByRole("button", {
+        name: /^expand /i,
+      }),
+    );
     await screen.findByTestId("device-upgrade-1");
 
     expect(edgeClasses(screen.getByTestId("device-upgrade-1"))).toEqual([]);
@@ -136,18 +144,22 @@ describe("devices page is borderless", () => {
     desktop's cards use — and every chip or icon box on it sits one fill above it.
     A chip painted the row's own surface has no edge and no step: it disappears.
   */
-  it("desktop row is the shared fill; its kind, agent and project chips sit one fill above it", async () => {
+  it("desktop row is the shared fill; its agent and project chips sit one fill above it", async () => {
     mockConsole([device]);
     renderDevices();
     await screen.findByText("build-box-02");
-    fireEvent.click(screen.getByTestId("device-expand-1"));
+    fireEvent.click(
+      within(screen.getByTestId("device-row-1")).getByRole("button", {
+        name: /^expand /i,
+      }),
+    );
     await screen.findByText("Frontend Agent");
 
     const row = screen.getByTestId("device-row-1");
     expect(row.className).toMatch(/(^|\s)bg-field-fill(\s|$)/);
     expect(row.className).not.toMatch(/(^|\s)bg-muted(\s|$)/);
+    // 类型写在共享行的副行里（不是 chip）；展开区本站那两节的 chip 仍高一级填充。
     for (const chip of [
-      within(row).getByText("Compute node"),
       within(row).getByText("Frontend Agent"),
       within(row).getByText("proj"),
     ]) {
@@ -185,14 +197,14 @@ describe("devices page is borderless", () => {
     }
   });
 
+  // 参与派发的设备行是共享包的 DeviceListRow（不是 card）；页面本身也不包一张 card——
+  // 剩下的 card 只能是不参与派发的那些登录（agrctl、浏览器）各自的行。
   it("the page is not wrapped in a card; only rows are cards", async () => {
     mockConsole([device]);
     const { container } = renderDevices();
     await screen.findByText("build-box-02");
-    const cards = container.querySelectorAll('[data-slot="card"]');
-    // 没有任何 card 时下面的循环一条都不断言；行确实是 card 这一半也要站住。
-    expect(cards.length).toBeGreaterThan(0);
-    for (const card of cards) {
+    expect(screen.getByTestId("device-row-1").dataset.slot).not.toBe("card");
+    for (const card of container.querySelectorAll('[data-slot="card"]')) {
       expect((card as HTMLElement).dataset.testid).toMatch(/^device-row-/);
     }
   });

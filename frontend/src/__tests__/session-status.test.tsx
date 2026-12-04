@@ -270,9 +270,10 @@ describe("状态横幅:三档形态", () => {
     expect(onReconnect).toHaveBeenCalledOnce();
 
     // 没人接得住就不摆一个按下去什么都不会发生的按钮。
-    renderStatus("deviceRevoked");
+    document.body.innerHTML = "";
+    renderStatus("lost");
     expect(
-      within(bannerOf("deviceRevoked") as HTMLElement).queryByRole("button"),
+      within(bannerOf("lost") as HTMLElement).queryByRole("button"),
     ).toBeNull();
   });
 
@@ -418,6 +419,14 @@ describe("状态横幅:三档形态", () => {
     expect(deriveSessionViewStatus({ ...base, deviceRevoked: true })).toBe(
       "deviceRevoked",
     );
+    // 已移除排在离线前面：两者同时成立时不能说成离线。
+    expect(
+      deriveSessionViewStatus({
+        ...base,
+        deviceRevoked: true,
+        machineOnline: false,
+      }),
+    ).toBe("deviceRevoked");
     expect(deriveSessionViewStatus({ ...base, machineOnline: false })).toBe(
       "machineOffline",
     );
@@ -485,53 +494,29 @@ describe("状态横幅:三档形态", () => {
   });
 
   /**
-   * daemon 回的那句话（`wireversion.Reject`）里写着**两端各自讲的协议版本**，它是这一屏
-   * 唯一说得出「该去更新哪一头」的东西——吞掉它，用户看到的就只剩一句「版本不一致」，
-   * 然后无从下手。
-   *
-   * 但它是 Go 的 `fmt.Sprintf` 排版，不是给人读的句子。所以横幅**读懂**它再自己说：
-   * 两个版本号照样在场，而「该动哪一头」由横幅明说，不再要用户自己去解析半句英文。
+   * daemon 回的那句话（`wireversion.Reject`）里写着**两端各自讲的协议版本**。横幅读懂它
+   * 再自己说：两个版本号都在场，并说两端需要使用同一版本；不判断哪一端更旧。
    */
-  it("协议版本横幅自己说人话:两个版本号都在,英文原话不在", () => {
-    const detail =
-      'peer speaks wire protocol version "0.5.0", this build speaks "0.4.0"; both ends must run the same release';
-    renderStatus("protocolMismatch", { protocolMismatchDetail: detail });
-    const text =
-      (bannerOf("protocolMismatch") as HTMLElement).textContent ?? "";
-    expect(text).toContain("0.5.0");
-    expect(text).toContain("0.4.0");
-    // 否定整句 detail,而不是某个固定前缀:前缀一改,这条断言就成了一句空话——
-    // 上一代正好这么失手过(横幅退回原样贴英文,而断言照样绿)。
-    expect(text).not.toContain(detail);
-  });
+  it.each([
+    ["0.5.0", "0.4.0"],
+    ["0.3.0", "0.4.0"],
+  ])(
+    "协议版本横幅摆出两端版本、只说要用同一版本（页面 %s / 机器 %s）",
+    (page, machine) => {
+      const detail = `peer speaks wire protocol version "${page}", this build speaks "${machine}"; both sides must use the same version`;
+      renderStatus("protocolMismatch", { protocolMismatchDetail: detail });
+      const text =
+        (bannerOf("protocolMismatch") as HTMLElement).textContent ?? "";
+      expect(text).toContain(
+        `This console uses ${page}; agentred on that machine uses ${machine}. Both sides must use the same version.`,
+      );
+      // 否定整句 detail,而不是某个固定前缀:前缀一改,这条断言就成了一句空话。
+      expect(text).not.toContain(detail);
+    },
+  );
 
   /**
-   * 方向不是装饰：机器旧要人去那台机器上升级 agentred，设备页是出口；页面旧要等这个
-   * 控制台自己更新，**用户在设备页什么都做不了**，于是那颗按钮不摆——「一个按下去
-   * 什么都不会发生的按钮比没有按钮更坏」在这一档同样成立。
-   */
-  it("机器旧才给设备页出口;页面旧时不摆一颗按不动的按钮", () => {
-    renderStatus("protocolMismatch", {
-      protocolMismatchDetail:
-        'peer speaks wire protocol version "0.5.0", this build speaks "0.4.0"; both ends must run the same release',
-    });
-    expect(
-      within(bannerOf("protocolMismatch") as HTMLElement).queryByRole("link"),
-    ).not.toBeNull();
-
-    document.body.innerHTML = "";
-    renderStatus("protocolMismatch", {
-      protocolMismatchDetail:
-        'peer speaks wire protocol version "0.3.0", this build speaks "0.4.0"; both ends must run the same release',
-    });
-    expect(
-      within(bannerOf("protocolMismatch") as HTMLElement).queryByRole("link"),
-    ).toBeNull();
-  });
-
-  /**
-   * 认不出那句话时退回原样呈现：宁可给一句英文，也不编一个版本号出来。出口照旧
-   * 留着——不知道该动哪一头的时候，设备页至少还说得出那台机器跑的是哪一版。
+   * 认不出那句话时退回原样呈现：宁可给一句英文，也不编一个版本号出来。出口照旧留着。
    */
   it("认不出对端那句话时原样带上它", () => {
     const detail = "protocol version mismatch";
@@ -981,5 +966,40 @@ describe("formatRelativeTime 的格式化器复用", () => {
     expect(formatRelativeTime(ms, "en", now)).not.toBe(
       formatRelativeTime(ms, "zh-CN", now),
     );
+  });
+});
+
+describe("设备已移除的横幅（spec 2026-11-30）", () => {
+  const fp = `sha256:${"0123456789ab".padEnd(64, "c")}`;
+
+  it("标题是「<设备> 已移除」，正文按规格，出口只有「新建一个会话」", () => {
+    const onStartNew = vi.fn();
+    renderStatus("deviceRevoked", {
+      machineName: "build-box",
+      removedDevice: { fingerprint: fp, name: "build-box" },
+      onStartNew,
+    });
+    const root = bannerOf("deviceRevoked") as HTMLElement;
+    expect(root.textContent).toContain("build-box was removed");
+    expect(root.textContent).toContain("History is still readable");
+    expect(root.textContent).not.toMatch(/offline|last seen/i);
+    const action = within(root).getByTestId("status-banner-action");
+    fireEvent.click(
+      within(action).getByRole("button", {
+        name: uiText("sessionStatus.machineRemoved.startNew"),
+      }),
+    );
+    expect(onStartNew).toHaveBeenCalledOnce();
+  });
+
+  it("没有名字时用指纹前 12 位，悬停给完整指纹", () => {
+    renderStatus("deviceRevoked", {
+      removedDevice: { fingerprint: fp, name: "" },
+    });
+    const root = bannerOf("deviceRevoked") as HTMLElement;
+    expect(root.textContent).toContain("sha256:0123456789ab");
+    const titled = root.querySelector(`[title="${fp}"]`);
+    expect(titled).not.toBeNull();
+    expect(titled?.textContent).toContain("sha256:0123456789ab");
   });
 });

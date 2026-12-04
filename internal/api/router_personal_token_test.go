@@ -74,10 +74,10 @@ func newPersonalTokenRouter(t *testing.T, tokens *fakePersonalTokens) *gin.Engin
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	testutils.Redis(t)
-	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default(), 86400)))
+	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default())))
 	testMux := muxtest.NewTestMux()
 	if err := (&RouterDeps{
-		Cfg:            &bootstrap.ServerConfig{RateLimit: bootstrap.RLConfig{CredentialsIntrospectPerAccountPerMin: 100}},
+		Cfg:            &bootstrap.ServerConfig{},
 		Bearer:         bearertest.Resolver{},
 		PersonalTokens: tokens,
 	}).Router(context.Background(), testMux.Router); err != nil {
@@ -89,6 +89,7 @@ func newPersonalTokenRouter(t *testing.T, tokens *fakePersonalTokens) *gin.Engin
 func serveWithBearer(engine *gin.Engine, method, path, bearer, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
+	testutils.SetSyncVersion(req)
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}

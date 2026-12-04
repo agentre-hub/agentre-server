@@ -51,7 +51,7 @@ func TestPush_GivenOnePoisonItem_ThenOnlyThatOneIsRejected(t *testing.T) {
 			captureCreateBatch(m, &saved)
 
 			bad := projectItem("sync-bad", 0)
-			bad.Payload = []byte(`{"name":"x","agent_backend_id":12}`)
+			bad.Payload = []byte(`{"name":"x","default_device_fingerprint":"","agent_backend_id":12}`)
 			out, err := svc.Push(ctx, PushInput{UserID: testUserID, DeviceID: testDeviceID,
 				Items: []PushItem{projectItem("sync-a", 0), bad}})
 

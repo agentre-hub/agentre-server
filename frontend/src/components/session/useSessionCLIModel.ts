@@ -23,8 +23,8 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 
-import { cliOverlayPath, listCLIModelsOn } from "@/lib/cliModels";
-import type { EngineBackend } from "@/lib/engineCatalog";
+import { deviceCLIPath, listCLIModelsOn } from "@/lib/cliModels";
+import type { EngineProfile } from "@/lib/engineCatalog";
 import { RelayError, type RelayClient } from "@/lib/relayClient";
 
 /** 承载机那一行里这里唯一要读的那一格。 */
@@ -56,22 +56,22 @@ function fromPickerChoice(choice?: CliModelChoice): SessionCLIModelValue {
 
 /**
  * 交给正在跑的 CLI 的那个值（桌面端 agentruntime.CLIModelChoiceValue 同一条）：
- * 固定 = 原样、跟随 CLI 默认 = 空（CLI 回到它自己的默认）、跟随 Agent = 后端绑定值。
+ * 固定 = 原样、跟随 CLI 默认 = 空（CLI 回到它自己的默认）、跟随 Agent = 引擎配置绑定值。
  */
-function hotSwitchValue(v: SessionCLIModelValue, backendDefault: string) {
+function hotSwitchValue(v: SessionCLIModelValue, profileDefault: string) {
   if (v.mode === "fixed") return v.value.trim();
   if (v.mode === "cli-default") return "";
-  return backendDefault.trim();
+  return profileDefault.trim();
 }
 
-/** 这个选择让 CLI 实际以什么启动：跟随 Agent 绑定落到后端绑定值（没绑 = CLI 默认）。 */
+/** 这个选择让 CLI 实际以什么启动：跟随 Agent 绑定落到引擎配置绑定值（没绑 = CLI 默认）。 */
 function launchChoice(
   v: SessionCLIModelValue,
-  backendDefault: string,
+  profileDefault: string,
 ): CliModelChoice {
   if (v.mode === "fixed") return { mode: "fixed", value: v.value };
-  if (v.mode === "" && backendDefault)
-    return { mode: "fixed", value: backendDefault };
+  if (v.mode === "" && profileDefault)
+    return { mode: "fixed", value: profileDefault };
   return { mode: "cli-default" };
 }
 
@@ -113,8 +113,8 @@ async function hotSwitchOnAgentred(
 }
 
 export interface UseSessionCLIModelOptions {
-  /** 这条会话所属 Agent 的后端行（`/v1/engine/backends`）；还不知道时 undefined。 */
-  backend: EngineBackend | undefined;
+  /** 这条会话所属 Agent 生效的引擎配置（`/v1/engine/profiles`）；还不知道时 undefined。 */
+  profile: EngineProfile | undefined;
   /** 会话的后端类型（执行端报的）。 */
   backendType: string;
   /** 承载这条会话的机器：列表与生效模型都问它。 */
@@ -158,7 +158,7 @@ export interface UseSessionCLIModelOptions {
 }
 
 export interface UseSessionCLIModelReturn {
-  /** CLI 段出不出现：后端是 CLI 类型且确知没绑 Agentre 供应商。 */
+  /** CLI 段出不出现：运行时是 CLI 类型且确知没绑 Agentre 供应商。 */
   enabled: boolean;
   /** 会话当前的选择（本地改过的优先，否则落库那一份）。runtime.run 带它过线。 */
   choice: SessionCLIModelValue;
@@ -168,7 +168,7 @@ export interface UseSessionCLIModelReturn {
   pillState?: ProviderPillState;
   /** 「跟随 Agent 绑定」那一项的解析副行（`<CLI 名> · <模型>`）。 */
   boundResolutionLabel: string;
-  /** 后端绑定值解析出的模型 ID（那一项的品牌标识用）。 */
+  /** 引擎配置绑定值解析出的模型 ID（那一项的品牌标识用）。 */
   boundModelId: string;
   /** 选一项（undefined = 回到跟随 Agent 绑定）。交回是否生效。 */
   choose: (choice?: CliModelChoice) => Promise<boolean>;
@@ -213,7 +213,7 @@ function freshState(key: string): LocalState {
  * 宿主的事——向承载机查目录、两处写、agentred 热切、挂起态。
  */
 export function useSessionCLIModel({
-  backend,
+  profile,
   backendType,
   carrierFp = "",
   carrierOnline = true,
@@ -233,39 +233,43 @@ export function useSessionCLIModel({
   const key = conversationId;
   const enabled =
     supportsCLIModel(backendType as BackendType) &&
-    !!backend &&
-    backend.provider_key === "" &&
+    !!profile &&
+    profile.provider_key === "" &&
     carrierFp !== "";
-  const backendDefault = backend?.config?.defaultModel ?? "";
+  const profileDefault = profile?.config?.defaultModel ?? "";
 
   const listCLIModels = useCallback(
     async ({ refresh }: { refresh: boolean }) => {
-      if (!backend) return { models: [] };
+      if (!profile) return { models: [] };
       if (!carrierOnline)
         throw new Error(t("session.composerControls.cliModelsCarrierOffline"));
-      // 可执行文件路径是 per-device 覆盖：取承载机那一份（没配 = 空，按 PATH 找）。
-      const cliPath = await cliOverlayPath(carrierFp, backend.sync_id);
+      // 可执行文件路径是「设备 × 运行时」的覆盖：取承载机上这种运行时那一份（没配 = 空，
+      // 按 PATH 找）。
+      const cliPath = await deviceCLIPath(
+        carrierFp,
+        profile.type ?? backendType,
+      );
       return listCLIModelsOn(
         carrierFp,
         {
-          sync_id: backend.sync_id,
-          type: backend.type ?? backendType,
-          env_json: backend.env_json ?? "",
-          reasoning_effort: backend.reasoning_effort ?? "",
-          config: backend.config ?? null,
-          provider_key: backend.provider_key,
-          model_key: backend.model_key,
+          sync_id: profile.sync_id,
+          type: profile.type ?? backendType,
+          env_json: profile.env_json ?? "",
+          reasoning_effort: profile.reasoning_effort ?? "",
+          config: profile.config ?? null,
+          provider_key: profile.provider_key,
+          model_key: profile.model_key,
         },
         { refresh },
         cliPath,
       );
     },
-    [backend, backendType, carrierFp, carrierOnline, t],
+    [profile, backendType, carrierFp, carrierOnline, t],
   );
-  // 共享 hook 认的是数字后端 id；本站按 sync_id 寻址，换后端时 listCLIModels 换引用
+  // 共享 hook 认的是数字引擎配置 id；本站按 sync_id 寻址，换配置时 listCLIModels 换引用
   // 就会重取，这里只需要一个非零的占位。
   const directory = useCLIModels({
-    backendId: enabled ? 1 : undefined,
+    engineProfileId: enabled ? 1 : undefined,
     enabled,
     listCLIModels,
   });
@@ -306,7 +310,7 @@ export function useSessionCLIModel({
     挂起时交的是 local.runningModelId：第一次挂起那一刻 faceModelId 的快照。
   */
   const followsCLIDefault =
-    choice.mode === "cli-default" || (choice.mode === "" && !backendDefault);
+    choice.mode === "cli-default" || (choice.mode === "" && !profileDefault);
   const reported =
     local.hideActual || actualModelSuperseded || !followsCLIDefault
       ? ""
@@ -321,7 +325,7 @@ export function useSessionCLIModel({
     : reported ||
       cliModelResolution(
         directory.catalog,
-        launchChoice(choice, backendDefault),
+        launchChoice(choice, profileDefault),
       ).modelId;
 
   // 落库应答回来时以那一刻的轮次状态为准：选的时候还空闲、应答之前一轮开跑了，
@@ -374,7 +378,7 @@ export function useSessionCLIModel({
             {
               conversationId: key,
               ...(peer ? { peerFingerprint: peer } : {}),
-              value: hotSwitchValue(next, backendDefault),
+              value: hotSwitchValue(next, profileDefault),
             },
           );
         } catch (err) {
@@ -402,7 +406,7 @@ export function useSessionCLIModel({
             {
               conversationId: key,
               ...(peer ? { peerFingerprint: peer } : {}),
-              value: hotSwitchValue(choice, backendDefault),
+              value: hotSwitchValue(choice, profileDefault),
             },
           ).catch(() => {});
         if (current === generation.current)
@@ -439,7 +443,7 @@ export function useSessionCLIModel({
       originRef,
       turnActive,
       carrier,
-      backendDefault,
+      profileDefault,
       onChosen,
     ],
   );
@@ -450,9 +454,9 @@ export function useSessionCLIModel({
   }, [key]);
 
   const pickerChoice = providerPinned ? undefined : toPickerChoice(choice);
-  const boundChoice = launchChoice(FOLLOW_AGENT, backendDefault);
+  const boundChoice = launchChoice(FOLLOW_AGENT, profileDefault);
   const bound = cliModelResolution(directory.catalog, boundChoice);
-  const cliName = t(`agentBackends.backendType.${backendType}.shortLabel`, {
+  const cliName = t(`engineProfiles.backendType.${backendType}.shortLabel`, {
     ns: AGENTRE_UI_NAMESPACE,
   });
 
@@ -470,7 +474,7 @@ export function useSessionCLIModel({
     catalog: directory.catalog,
     choice: pickerChoice,
     backendType,
-    boundValue: backendDefault,
+    boundValue: profileDefault,
     actualModelId: local.pending
       ? local.runningModelId
       : reported || cliDefaultModel,

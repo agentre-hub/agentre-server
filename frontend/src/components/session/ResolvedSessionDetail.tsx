@@ -10,8 +10,11 @@ import SessionDetailView, {
 import { SessionPageStateShell } from "@/components/session/SessionDetailHeader";
 import {
   readMirrorRow,
+  removedDeviceOf,
   type MirrorSessionItem,
+  type RemovedDevice,
 } from "@/components/session/sessionMirror";
+import { DevicePresenceWatcher } from "@/components/session/useSessionTargetDevice";
 import { useAliveEffect } from "@/hooks/use-alive-effect";
 import { fetchDevices } from "@/lib/devices";
 import { isConversationId } from "@/lib/sessionAddress";
@@ -36,8 +39,32 @@ export interface ResolvedSessionDetailProps extends Omit<
 type Resolution =
   | { kind: "pending" }
   | { kind: "found"; deviceId: number; row?: MirrorSessionItem }
+  | { kind: "removed"; removed: RemovedDevice; row?: MirrorSessionItem }
   | { kind: "notFound" }
   | { kind: "error" };
+
+/**
+ * 两次读都成功之后怎么落：承载者优先，其次才是 `?device=`。
+ *
+ * 行说设备已移除时不再找 `?device=`：设备没了，地址上那个号也不该把这一屏接到
+ * 另一台机器上。行没说移除、承载设备却不在名单里，是两次读对不上（刚移除或刚配对）——
+ * 给可重试的错误，而不是「找不到」或猜一台。
+ */
+function resolve(
+  row: MirrorSessionItem | undefined,
+  devices: Awaited<ReturnType<typeof fetchDevices>>,
+  deviceParam: number | null,
+): Resolution {
+  if (row) {
+    const host = devices.find((d) => d.fingerprint === row.device_fingerprint);
+    if (host) return { kind: "found", deviceId: host.id, row };
+    const removed = removedDeviceOf(row);
+    if (removed) return { kind: "removed", removed, row };
+    return { kind: "error" };
+  }
+  const device = devices.find((d) => d.id === deviceParam);
+  return device ? { kind: "found", deviceId: device.id } : { kind: "notFound" };
+}
 
 /**
  * 按地址打开一条会话：先认出它在哪台机器上，再交给 SessionDetailView
@@ -62,6 +89,8 @@ export default function ResolvedSessionDetail({
   });
   // 重试就是把同一趟再走一遍：计数进依赖，effect 重跑。
   const [attempt, setAttempt] = useState(0);
+  // 已移除时账号设备信号触发的静默重认；不回到 pending。
+  const [quietRound, setQuietRound] = useState(0);
   // 换一条会话（或重试）时回到 pending：不清的话，上一条的结论会在新目标的往返期间
   // 顶着。只换 `?device=` 不算——保存之后地址原地去掉它，已经开着的详情不该为此
   // 卸掉重认一遍；重认在后台照走，结论一样就原地不动。
@@ -72,6 +101,7 @@ export default function ResolvedSessionDetail({
   ) {
     setLastTarget({ conversationId, attempt });
     setResolution({ kind: "pending" });
+    setQuietRound(0);
   }
 
   const needsLookup = valid && seed === undefined;
@@ -86,20 +116,36 @@ export default function ResolvedSessionDetail({
             fetchDevices(),
           ]);
           if (!alive()) return;
-          const device = row
-            ? devices.find((d) => d.fingerprint === row.device_fingerprint)
-            : devices.find((d) => d.id === deviceParam);
-          setResolution(
-            device
-              ? { kind: "found", deviceId: device.id, row }
-              : { kind: "notFound" },
-          );
+          setResolution(resolve(row, devices, deviceParam));
         } catch {
           if (alive()) setResolution({ kind: "error" });
         }
       })();
     },
     [needsLookup, conversationId, deviceParam, attempt],
+  );
+
+  // 已移除之后只在账号的设备信号上再认一次：配对回来时服务端会发它。失败一律忽略，
+  // 不把已经打开的这一屏换成错误，也不退回空白。
+  useAliveEffect(
+    (alive) => {
+      if (quietRound === 0) return;
+      void (async () => {
+        try {
+          const [row, devices] = await Promise.all([
+            readMirrorRow(conversationId),
+            fetchDevices(),
+          ]);
+          const next = resolve(row, devices, deviceParam);
+          // 只认「设备回来了」和「仍已移除」；两次读对不上时保持原样，等下一次信号。
+          if (alive() && (next.kind === "found" || next.kind === "removed"))
+            setResolution(next);
+        } catch {
+          // 静默重认失败：保持原样。
+        }
+      })();
+    },
+    [quietRound, conversationId, deviceParam],
   );
 
   const wrap = (node: ReactNode) =>
@@ -165,13 +211,22 @@ export default function ResolvedSessionDetail({
     return wrap(<div aria-busy="true" className="min-h-0 flex-1" />);
   }
 
+  // 详情始终排在第一位：设备回来、宿主递来种子时都只换 props，不重挂。
   return (
-    <SessionDetailView
-      {...detailProps}
-      deviceId={resolution.deviceId}
-      conversationId={conversationId}
-      peerFingerprint={resolution.row?.peer_fingerprint}
-      initialRow={resolution.row}
-    />
+    <>
+      <SessionDetailView
+        {...detailProps}
+        deviceId={resolution.kind === "removed" ? null : resolution.deviceId}
+        conversationId={conversationId}
+        peerFingerprint={resolution.row?.peer_fingerprint}
+        initialRow={resolution.row}
+        removedDevice={
+          resolution.kind === "removed" ? resolution.removed : undefined
+        }
+      />
+      {resolution.kind === "removed" ? (
+        <DevicePresenceWatcher onSignal={() => setQuietRound((n) => n + 1)} />
+      ) : null}
+    </>
   );
 }

@@ -93,42 +93,19 @@ func (w *kindWrite) agent(ctx context.Context) (int64, error) {
 			m["parent_agent_sync_id"] = ""
 		}
 	}
-	var backends []string
-	if w.fields["backendIds"] {
-		for _, id := range next.GetBackendIds() {
-			sid, err := w.syncOf(agentrewire.CtlKind_CTL_KIND_BACKEND, id)
-			if err != nil {
-				return 0, err
-			}
-			backends = appendUnique(backends, sid)
-		}
-	}
-
-	var agentSync string
-	var id int64
 	if w.cur == nil {
 		res, err := w.org(ctx, "create", sync_entity.KindAgent, "", m)
 		if err != nil {
 			return 0, err
 		}
-		if id, err = w.rowIDOf(ctx, res.SyncID); err != nil {
+		return w.rowIDOf(ctx, res.SyncID)
+	}
+	if len(m) > 0 {
+		if _, err := w.org(ctx, "update", sync_entity.KindAgent, w.st.byID[cur.GetId()].SyncID, m); err != nil {
 			return 0, err
 		}
-		agentSync = res.SyncID
-	} else {
-		id, agentSync = cur.GetId(), w.st.byID[cur.GetId()].SyncID
-		if len(m) > 0 {
-			if _, err := w.org(ctx, "update", sync_entity.KindAgent, agentSync, m); err != nil {
-				return 0, err
-			}
-		}
 	}
-	if w.fields["backendIds"] && (w.cur == nil || !equalIDs(cur.GetBackendIds(), next.GetBackendIds())) {
-		if err := w.setExecTargets(ctx, agentSync, backends); err != nil {
-			return id, err
-		}
-	}
-	return id, nil
+	return cur.GetId(), nil
 }
 
 // deleteAgent 与桌面端 agent_svc.Delete 同口径：先把它从部门负责人位置上摘掉、把它的
@@ -157,38 +134,6 @@ func (w *kindWrite) deleteAgent(ctx context.Context) error {
 	}
 	_, err := w.org(ctx, "delete", sync_entity.KindAgent, row.SyncID, nil)
 	return err
-}
-
-// setExecTargets 把 Agent 的执行目标链改成 backends 这个次序：删掉不再要的档、补上
-// 新的档，再按顺序排一次。已有的档（连同它的技能授权）原样留着。
-func (w *kindWrite) setExecTargets(ctx context.Context, agentSync string, backends []string) error {
-	have := map[string]bool{}
-	for _, row := range w.st.execTargetsOf(agentSync) {
-		b := sync_entity.ExecTargetBackendSyncID(row.Payload)
-		if !containsStr(backends, b) {
-			if _, err := w.org(ctx, "delete", sync_entity.KindAgentExecTarget, row.SyncID, nil); err != nil {
-				return err
-			}
-			continue
-		}
-		have[b] = true
-	}
-	for i, b := range backends {
-		if have[b] {
-			continue
-		}
-		if _, err := w.org(ctx, "create", sync_entity.KindAgentExecTarget, "", map[string]any{
-			"agent_sync_id": agentSync, "backend_sync_id": b, "sort_order": i,
-		}); err != nil {
-			return err
-		}
-	}
-	if len(backends) == 0 {
-		return nil
-	}
-	return w.s.orgWriter().SetExecTargetOrder(ctx, workspace_svc.SetExecTargetOrderInput{
-		UserID: w.st.userID, AgentSyncID: agentSync, BackendSyncIDs: backends,
-	})
 }
 
 // ---- departments ----
@@ -410,10 +355,10 @@ func (w *kindWrite) setPath(ctx context.Context, projectSync, path string) error
 
 // ---- providers ----
 
-// stillReferenced 是删除仍被后端引用的提供方 / 模型而没带 --force。
+// stillReferenced 是删除仍被引擎配置引用的提供方 / 模型而没带 --force。
 func stillReferenced(kind agentrewire.CtlKind, name string, refs int32) error {
 	return &Error{Status: http.StatusConflict, Msg: fmt.Sprintf(
-		"%s %s is used by %s; pass --force to delete it anyway", kindNames[kind], name, plural(int(refs), "backend"))}
+		"%s %s is used by %s; pass --force to delete it anyway", kindNames[kind], name, plural(int(refs), "engine profile"))}
 }
 
 func (w *kindWrite) provider(ctx context.Context) (int64, error) {
@@ -524,16 +469,19 @@ func (w *kindWrite) model(ctx context.Context) (int64, error) {
 	return id, nil
 }
 
-// ---- backends ----
+// ---- engines（引擎配置）----
 
-func (w *kindWrite) backend(ctx context.Context) (int64, error) {
-	eng := w.s.engineWriter()
+// engine 把 ctl 的 engine 写入落成引擎配置的写入。删除连带让引用它的成员与部门跟随上一级
+// （engine_svc 同一事务），账号默认那一份删不掉（服务层拒绝原样透出）。
+func (w *kindWrite) engine(ctx context.Context) (int64, error) {
+	profiles := w.s.profileWriter()
 	if w.op() == agentrewire.CtlOp_CTL_OP_DELETE {
-		b := w.cur.GetBackend()
-		return b.GetId(), eng.DeleteBackend(ctx, w.st.userID, w.st.byID[b.GetId()].SyncID)
+		b := w.cur.GetEngine()
+		_, err := profiles.DeleteEngineProfile(ctx, w.st.userID, w.st.byID[b.GetId()].SyncID)
+		return b.GetId(), err
 	}
-	cur, next := w.cur.GetBackend(), w.next.GetBackend()
-	in := engine_svc.BackendWriteInput{UserID: w.st.userID}
+	cur, next := w.cur.GetEngine(), w.next.GetEngine()
+	in := engine_svc.EngineProfileWriteInput{UserID: w.st.userID}
 	if w.changed("name", cur.GetName() != next.GetName()) {
 		in.Name = ptr(next.GetName())
 	}
@@ -570,27 +518,21 @@ func (w *kindWrite) backend(ctx context.Context) (int64, error) {
 				return 0, notFound(agentrewire.CtlKind_CTL_KIND_MODEL, next.GetModelId())
 			}
 			if ref.provider.SyncID != providerSync {
-				return 0, badRequest("model %s does not belong to the backend's provider", ref.model.ModelID)
+				return 0, badRequest("model %s does not belong to the engine's provider", ref.model.ModelID)
 			}
 			modelKey = ref.key
 		}
 		in.ProviderKey, in.ModelKey = &providerSync, &modelKey
 	}
-	// 运行设备在 engine_svc 的每次写入里都是必填：没改就沿用它现在绑定的那台。
-	fp := w.deviceFP
-	if w.cur != nil && !w.fields["device"] {
-		fp = w.st.byID[cur.GetId()].AgentredFingerprint
-	}
-	in.DeviceFingerprint = &fp
 	if w.cur == nil {
-		view, err := eng.CreateBackend(ctx, in)
+		view, err := profiles.CreateEngineProfile(ctx, in)
 		if err != nil {
 			return 0, err
 		}
 		return w.rowIDOf(ctx, view.SyncID)
 	}
 	in.SyncID = w.st.byID[cur.GetId()].SyncID
-	_, err := eng.UpdateBackend(ctx, in)
+	_, err := profiles.UpdateEngineProfile(ctx, in)
 	return cur.GetId(), err
 }
 
@@ -612,18 +554,6 @@ func containsStr(list []string, v string) bool {
 		}
 	}
 	return false
-}
-
-func equalIDs(a, b []int64) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 func equalEnv(a, b map[string]string) bool {

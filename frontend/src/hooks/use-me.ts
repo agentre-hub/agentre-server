@@ -22,6 +22,8 @@ export interface Me {
   avatar_url: string;
   github_login: string;
   csrf_token: string;
+  /** 管理员可进 /admin 管理后台（规格「管理员与入口」）。 */
+  is_admin: boolean;
 }
 
 /**
@@ -220,6 +222,15 @@ export function abandonMe(): void {
 export function retryMe(): void {
   if (!started || state.inFlight) return;
   if (state.status !== "unstable" && state.status !== "unreachable") return;
+  check(round);
+}
+
+/**
+ * 身份在服务端变了（撤掉了自己的管理员）：立即再核对一次，结果照常替换当前身份，
+ * 不等下次打开页面（规格 2026-12-03「管理员与入口」：非管理员看不到「管理后台」）。
+ */
+export function refreshMe(): void {
+  if (!started || signingOut || state.status === "signedOut") return;
   check(round);
 }
 

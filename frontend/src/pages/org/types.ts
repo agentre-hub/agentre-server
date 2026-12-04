@@ -17,40 +17,40 @@ export interface OrgDepartmentItem {
   parent_sync_id?: string;
   lead_agent_sync_id?: string;
   sort_order: number;
+  /** 部门的成员默认引擎；缺席 = 跟随上级（顶层跟随账号默认）。 */
+  default_engine_profile_sync_id?: string;
+  /** 「跟随上级」会落到的那份配置（跳过它自己）；没有时字段都是空串。 */
+  inherited_engine: OrgEffectiveEngine;
+}
+
+/** 成员「在哪跑」约束（Go 侧 ExecConstraintItem）：mode 取 any / labels / devices。 */
+export interface OrgExecConstraintItem {
+  mode: string;
+  labels?: string[];
+  /** 设备指纹。 */
+  devices?: string[];
 }
 
 /**
- * 服务端 workspace_svc 的取值（AvailabilityAvailable 等常量）。
- *
- * `no_device` 是空指纹那一档「未指定设备」：空指纹不读成「本机」（规格 2026-08-21
- * 决策 14）。映射不到的取值沿用 OrgExecTargetSection 的 statusOf 兜底；`lib/execOrder.ts`
- * 的 isMovableTier 按 `no_device` 把这一档钉在原位。
+ * 成员自己的执行设置（Agent 同步载荷的 engine 对象）。engine_profile_sync_id 缺席 = 跟随
+ * 部门；技能授权的正文形状归桌面端所有，这一侧只搬运。
  */
-export type OrgExecTargetAvailability =
-  "available" | "offline" | "unpaired" | "no_device";
-
-export interface OrgExecTargetItem {
-  sync_id: string;
-  rank: number;
-  backend_sync_id?: string;
-  backend_name?: string;
-  backend_type?: string;
-  device_id?: number;
-  device_name?: string;
-  /**
-   * 这一档所在那台机器的 agentred 指纹。中继的目标是逐通道声明的（决策 10），
-   * 机器作用域的操作声明 `machine:<fingerprint>`（认指纹，不认 device_id），
-   * 技能选择器靠它开一条通道到那台机器问「这个后端上装了哪些技能包」。
-   *
-   * 本机相对引用与「后端已不在」的档没有它：浏览器语境下没有指代对象 / 不知道是
-   * 哪台机器（Go 侧 `OrgExecTargetItem.DeviceFingerprint` 的注释是事实源）。
-   */
-  device_fingerprint?: string;
-  device_unspecified: boolean;
-  availability: OrgExecTargetAvailability;
-  current: boolean;
-  skills_json?: string;
+export interface OrgAgentEngineItem {
+  engine_profile_sync_id?: string;
+  exec_constraint: OrgExecConstraintItem;
+  skill_grants_runtime?: string;
+  skill_grants_json?: string;
 }
+
+/** 生效的引擎配置（成员 › 部门链 › 账号默认）；一份都没有时三个字段都是空串。 */
+export interface OrgEffectiveEngine {
+  sync_id: string;
+  name: string;
+  runtime: string;
+}
+
+/** 生效配置来自哪一级；没有时为空串。与 dispatch.EngineSource 的取值一致。 */
+export type OrgEngineSource = "" | "member" | "department" | "account_default";
 
 export interface OrgAgentItem {
   sync_id: string;
@@ -64,7 +64,14 @@ export interface OrgAgentItem {
   sort_order: number;
   prompt_json?: string;
   tools_json?: string;
-  exec_targets: OrgExecTargetItem[];
+  engine: OrgAgentEngineItem;
+  effective_engine: OrgEffectiveEngine;
+  /** 生效配置的来源：member / department / account_default，没有时为空串。 */
+  engine_source: OrgEngineSource;
+  /** 「跟随」会落到的那份配置（不看成员自己的引用）；没有时字段都是空串。 */
+  inherited_engine: OrgEffectiveEngine;
+  /** 为真 = 成员自己没引用引擎配置，跟随部门链或账号默认。 */
+  engine_follows: boolean;
 }
 
 export interface OrgChartResponse {
@@ -72,26 +79,14 @@ export interface OrgChartResponse {
   agents: OrgAgentItem[];
 }
 
-// ---------- 读：GET /v1/workspace/org/backends ----------
-
-export interface OrgBackendItem {
-  sync_id: string;
-  name?: string;
-  backend_type?: string;
-  device_id?: number;
-  device_name?: string;
-  device_unspecified: boolean;
-  availability: OrgExecTargetAvailability;
-}
-
-// ---------- 写：九个 POST 共用的回执 ----------
+// ---------- 写：六个 POST 共用的回执 ----------
 
 export interface OrgWriteResponse {
   sync_id: string;
   version: number;
 }
 
-// ---------- 写：字段集合（与 DepartmentFields / AgentFields / ExecTargetFields 对应）----------
+// ---------- 写：字段集合（与 DepartmentFields / AgentFields 对应）----------
 //
 // 每个键都可选：不传 = 「这次请求没提到这个键」，服务端只覆盖明确涉及的键。
 // 空串是一个显式的值（例如 parent_sync_id: "" = 挂到根上），与「不传」不同。
@@ -103,7 +98,9 @@ export interface DepartmentFields {
   accent_color?: string;
   parent_sync_id?: string;
   lead_agent_sync_id?: string;
-  // 排序不在其中：规格只把「排序」给了执行目标，部门与 Agent 的次序这一轮浏览器
+  /** 成员默认引擎（引用存活的引擎配置）；空串 = 跟随上级。 */
+  default_engine_profile_sync_id?: string;
+  // 排序不在其中：部门与 Agent 的次序这一轮浏览器
   // 不动，服务端的 DepartmentFields / AgentFields 也没有这个键——镜像里留着它就是
   // 在宣称一个写不进去的能力。
 }
@@ -117,11 +114,15 @@ export interface AgentFields {
   parent_agent_sync_id?: string;
   prompt_json?: string;
   tools_json?: string;
+  engine?: AgentEngineFields;
 }
 
-export interface ExecTargetFields {
-  agent_sync_id?: string;
-  backend_sync_id?: string;
-  sort_order?: number;
-  skills_json?: string;
+/** 执行设置的子键（指针语义：不传 = 这次没提到，服务端只覆盖提到的子键）。 */
+export interface AgentEngineFields {
+  /** 空串 = 跟随部门。 */
+  engine_profile_sync_id?: string;
+  /** 给了就整体替换。 */
+  exec_constraint?: { mode: string; labels?: string[]; devices?: string[] };
+  skill_grants_runtime?: string;
+  skill_grants_json?: string;
 }

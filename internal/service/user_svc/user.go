@@ -3,15 +3,19 @@ package user_svc
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/cago-frame/cago/database/db"
 	"github.com/cago-frame/cago/pkg/consts"
+	"github.com/cago-frame/cago/pkg/i18n"
 	"gorm.io/gorm"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/user_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/user_identity_entity"
+	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/dberr"
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_identity_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_repo"
@@ -41,6 +45,8 @@ type UserSvc interface {
 	// GithubLogin 返回这个账号绑定的 GitHub 登录名；没绑过是常态（通行密钥注册
 	// 的账号），回空串且不报错。
 	GithubLogin(ctx context.Context, userID int64) (string, error)
+	// IsAdmin 回答这个账号是否拥有管理员身份。
+	IsAdmin(ctx context.Context, userID int64) (bool, error)
 }
 
 type userSvc struct{}
@@ -60,6 +66,10 @@ func (s *userSvc) GithubLogin(ctx context.Context, userID int64) (string, error)
 		return "", err
 	}
 	return ident.ProviderLogin, nil
+}
+
+func (s *userSvc) IsAdmin(ctx context.Context, userID int64) (bool, error) {
+	return user_repo.Admin().IsAdmin(ctx, userID)
 }
 
 // FindOrCreateFromGithub 查找路径（provider_uid → email → 全新建号）本身不加锁，
@@ -108,7 +118,15 @@ func (s *userSvc) findOrCreateFromGithubOnce(ctx context.Context, p GithubProfil
 		return existing, nil
 	}
 
-	// 路径 3：全新 user + 序列行 + identity（一个事务）。序列行紧随 user 行预建：
+	// 路径 3：全新 user + 序列行 + identity（一个事务）。
+	//
+	// 注册规则只管新建账号（规格 2026-12-03「设置」）：路径 1、2 都是已有账号登录，
+	// 不受注册开关与域名名单影响。判定必须在开事务之前——被挡住就什么也不该写。
+	if err := checkRegistrationRules(ctx, p.Email); err != nil {
+		return nil, err
+	}
+
+	// 序列行紧随 user 行预建：
 	// 缺行的两个新账号并发首次取号会在 NextVersion 的回落分支上死锁（决策 20）。
 	now := time.Now().UnixMilli()
 	display := p.DisplayName
@@ -128,6 +146,17 @@ func (s *userSvc) findOrCreateFromGithubOnce(ctx context.Context, p GithubProfil
 		if err := user_repo.User().Create(txCtx, newUser); err != nil {
 			return err
 		}
+		// 第一个建成的账号认领管理员席位；认领与授予和建号同一个事务，失败则整个
+		// 建号回滚。后续账号认领失败（席位已占）不授予。
+		claimed, err := user_repo.Admin().ClaimBootstrap(txCtx, newUser.ID)
+		if err != nil {
+			return err
+		}
+		if claimed {
+			if err := user_repo.Admin().Grant(txCtx, newUser.ID); err != nil {
+				return err
+			}
+		}
 		if err := sync_repo.SyncState().EnsureSeq(txCtx, newUser.ID); err != nil {
 			return err
 		}
@@ -139,11 +168,33 @@ func (s *userSvc) findOrCreateFromGithubOnce(ctx context.Context, p GithubProfil
 	return newUser, nil
 }
 
+// checkRegistrationRules 判定这条「全新账号」登录是否被注册规则挡住（规格「设置」）。
+// 域名名单不区分大小写、精确匹配；空名单表示不限。
+func checkRegistrationRules(ctx context.Context, email string) error {
+	v := runtimesettings.Current()
+	if !v.RegistrationOpen {
+		return i18n.NewError(ctx, code.RegistrationClosed)
+	}
+	if len(v.AllowedEmailDomains) == 0 {
+		return nil
+	}
+	domain := ""
+	if at := strings.LastIndex(email, "@"); at >= 0 {
+		domain = strings.ToLower(email[at+1:])
+	}
+	for _, allowed := range v.AllowedEmailDomains {
+		if domain != "" && strings.EqualFold(allowed, domain) {
+			return nil
+		}
+	}
+	return i18n.NewError(ctx, code.EmailDomainNotAllowed)
+}
+
 func (s *userSvc) createIdentity(ctx context.Context, userID int64, p GithubProfile) error {
 	now := time.Now().UnixMilli()
-	raw := p.RawProfile
-	if len(raw) == 0 {
-		raw = []byte("{}")
+	raw := string(p.RawProfile)
+	if raw == "" {
+		raw = "{}"
 	}
 	return user_identity_repo.UserIdentity().Create(ctx, &user_identity_entity.UserIdentity{
 		UserID:        userID,

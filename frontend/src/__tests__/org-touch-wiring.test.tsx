@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -11,9 +11,8 @@ import Org from "@/pages/Org";
 import type { OrgChartResponse } from "@/pages/org/types";
 
 /**
- * 审计第 10 项：Agent 详情里执行目标与工具的控件在手机上太小。共享包的
- * OrgExecTargetRow / OrgToolList 有 touch 档（柄与 ✕ 44×44、授权视觉 28px 点按区
- * 44px），宿主在手机上要把它打开；「添加执行目标」在本站，视觉 32px、点按区 44px。
+ * 审计第 10 项：Agent 详情里工具的控件在手机上太小。共享包的 OrgToolList 有 touch 档
+ * （✕ 44×44、授权视觉 28px 点按区 44px），宿主在手机上要把它打开。
  * 桌面不传 touch，保持原样。
  */
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -35,32 +34,11 @@ const chart: OrgChartResponse = {
       sync_id: "agent-alice",
       name: "Alice",
       sort_order: 0,
-      exec_targets: [
-        {
-          sync_id: "t1",
-          rank: 1,
-          backend_sync_id: "b1",
-          backend_name: "Claude Code",
-          backend_type: "claudecode",
-          device_id: 7,
-          device_name: "mac-mini",
-          device_unspecified: false,
-          availability: "available",
-          current: true,
-        },
-        {
-          sync_id: "t2",
-          rank: 2,
-          backend_sync_id: "b3",
-          backend_name: "Codex",
-          backend_type: "codex",
-          device_id: 8,
-          device_name: "linux-box",
-          device_unspecified: false,
-          availability: "available",
-          current: false,
-        },
-      ],
+      engine: { exec_constraint: { mode: "any" } },
+      effective_engine: { sync_id: "", name: "", runtime: "" },
+      engine_source: "",
+      inherited_engine: { sync_id: "", name: "", runtime: "" },
+      engine_follows: true,
     },
   ],
 };
@@ -101,8 +79,6 @@ beforeEach(async () => {
   mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
     if (path === "/v1/workspace/org" && (!init || init.method === undefined))
       return chart;
-    if (path === "/v1/workspace/org/backends")
-      return { backends: [{ sync_id: "b2", name: "Codex" }] };
     if (path === "/v1/devices") return { devices: [] };
     if (init?.method === "POST") return { sync_id: "new", version: 1 };
     throw new Error(`unexpected request: ${path}`);
@@ -111,50 +87,6 @@ beforeEach(async () => {
 
 afterEach(() => {
   window.matchMedia = originalMatchMedia;
-});
-
-describe("Agent 详情：执行目标与工具的触屏档", () => {
-  it("手机上不画拖拽柄，授权视觉 28px，「添加执行目标」视觉 32px、点按区 44px", async () => {
-    mockViewport(true);
-    renderAgent();
-    // 触屏没有拖拽也没有方向键（规格 J2）：整行不画柄。先等行画出来再断言缺席。
-    const grant = (
-      await screen.findAllByRole("button", { name: /^Grant / })
-    )[0];
-    expect(screen.queryAllByRole("button", { name: /Reorder target/ })).toEqual(
-      [],
-    );
-    expect(cls(grant)).toContain("h-7");
-    expect(cls(grant)).toContain("before:-inset-y-2");
-    const section = document.querySelector<HTMLElement>(
-      '[data-slot="org-detail-col-execution"]',
-    )!;
-    const add = within(section).getByRole("button", {
-      name: /Add execution target/,
-    });
-    expect(cls(add)).toContain("h-8");
-    expect(cls(add)).toContain("relative");
-    expect(cls(add)).toContain("before:-inset-y-1.5");
-  });
-
-  it("桌面不传 touch：柄不是 44px，「添加执行目标」仍是 28px", async () => {
-    mockViewport(false);
-    renderAgent();
-    const [handle] = await screen.findAllByRole("button", {
-      name: /Reorder target/,
-    });
-    expect(cls(handle)).not.toContain("size-11");
-    const grant = screen.getAllByRole("button", { name: /^Grant / })[0];
-    expect(cls(grant)).not.toContain("h-7");
-    const section = document.querySelector<HTMLElement>(
-      '[data-slot="org-detail-col-execution"]',
-    )!;
-    const add = within(section).getByRole("button", {
-      name: /Add execution target/,
-    });
-    expect(cls(add)).toContain("h-7");
-    expect(cls(add)).not.toContain("h-8");
-  });
 });
 
 describe("Agent / 部门详情：描述与系统提示词输入 16px（I3、F8）", () => {

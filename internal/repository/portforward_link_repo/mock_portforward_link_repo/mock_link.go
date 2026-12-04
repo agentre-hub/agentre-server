@@ -14,6 +14,7 @@ import (
 	reflect "reflect"
 
 	portforward_link_entity "github.com/agentre-hub/agentre-server/internal/model/entity/portforward_link_entity"
+	portforward_link_repo "github.com/agentre-hub/agentre-server/internal/repository/portforward_link_repo"
 	gomock "go.uber.org/mock/gomock"
 )
 
@@ -41,6 +42,21 @@ func (m *MockPortForwardLinkRepo) EXPECT() *MockPortForwardLinkRepoMockRecorder 
 	return m.recorder
 }
 
+// CountAll mocks base method.
+func (m *MockPortForwardLinkRepo) CountAll(ctx context.Context) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CountAll", ctx)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CountAll indicates an expected call of CountAll.
+func (mr *MockPortForwardLinkRepoMockRecorder) CountAll(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountAll", reflect.TypeOf((*MockPortForwardLinkRepo)(nil).CountAll), ctx)
+}
+
 // Create mocks base method.
 func (m *MockPortForwardLinkRepo) Create(ctx context.Context, link *portforward_link_entity.PortForwardLink) error {
 	m.ctrl.T.Helper()
@@ -53,6 +69,21 @@ func (m *MockPortForwardLinkRepo) Create(ctx context.Context, link *portforward_
 func (mr *MockPortForwardLinkRepoMockRecorder) Create(ctx, link any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Create", reflect.TypeOf((*MockPortForwardLinkRepo)(nil).Create), ctx, link)
+}
+
+// DeleteByID mocks base method.
+func (m *MockPortForwardLinkRepo) DeleteByID(ctx context.Context, id int64) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteByID", ctx, id)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DeleteByID indicates an expected call of DeleteByID.
+func (mr *MockPortForwardLinkRepoMockRecorder) DeleteByID(ctx, id any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteByID", reflect.TypeOf((*MockPortForwardLinkRepo)(nil).DeleteByID), ctx, id)
 }
 
 // FindByDeviceMapping mocks base method.
@@ -70,6 +101,21 @@ func (mr *MockPortForwardLinkRepoMockRecorder) FindByDeviceMapping(ctx, deviceID
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindByDeviceMapping", reflect.TypeOf((*MockPortForwardLinkRepo)(nil).FindByDeviceMapping), ctx, deviceID, mappingID)
 }
 
+// FindByID mocks base method.
+func (m *MockPortForwardLinkRepo) FindByID(ctx context.Context, id int64) (*portforward_link_entity.PortForwardLink, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FindByID", ctx, id)
+	ret0, _ := ret[0].(*portforward_link_entity.PortForwardLink)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FindByID indicates an expected call of FindByID.
+func (mr *MockPortForwardLinkRepoMockRecorder) FindByID(ctx, id any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindByID", reflect.TypeOf((*MockPortForwardLinkRepo)(nil).FindByID), ctx, id)
+}
+
 // FindByPrefix mocks base method.
 func (m *MockPortForwardLinkRepo) FindByPrefix(ctx context.Context, prefix string) (*portforward_link_entity.PortForwardLink, error) {
 	m.ctrl.T.Helper()
@@ -83,4 +129,20 @@ func (m *MockPortForwardLinkRepo) FindByPrefix(ctx context.Context, prefix strin
 func (mr *MockPortForwardLinkRepoMockRecorder) FindByPrefix(ctx, prefix any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindByPrefix", reflect.TypeOf((*MockPortForwardLinkRepo)(nil).FindByPrefix), ctx, prefix)
+}
+
+// ListAll mocks base method.
+func (m *MockPortForwardLinkRepo) ListAll(ctx context.Context, q portforward_link_repo.AdminLinkQuery) ([]*portforward_link_repo.AdminLink, int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListAll", ctx, q)
+	ret0, _ := ret[0].([]*portforward_link_repo.AdminLink)
+	ret1, _ := ret[1].(int64)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// ListAll indicates an expected call of ListAll.
+func (mr *MockPortForwardLinkRepoMockRecorder) ListAll(ctx, q any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListAll", reflect.TypeOf((*MockPortForwardLinkRepo)(nil).ListAll), ctx, q)
 }

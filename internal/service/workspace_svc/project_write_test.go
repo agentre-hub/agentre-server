@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -17,7 +18,7 @@ import (
 
 // ── 浏览器直写项目一族（规格 2026-08-20「项目在 web 上成为一件可管理的事」）──────
 //
-// 项目与成员关系走的是与部门 / Agent / 执行目标完全同一条写通道（决策 2）：同一套
+// 项目与成员关系走的是与部门 / Agent 完全同一条写通道（决策 2）：同一套
 // 「校验 → 载荷 → NextVersion → Save → 广播」。这些测试因此只钉项目**自己那几条**
 // 判据，共用语义（来源记空串、跨账号取不到、墓碑不复活、广播）由 workspace_test.go 里
 // 那批按 kind 遍历的测试覆盖。
@@ -314,7 +315,7 @@ func TestDeleteOrgObject_GivenProjectWithSubtree_ThenDescendantsMembersAndLocati
 			AgentredFingerprint: "fp-1", Payload: mustJSON(t, map[string]any{"path": "/srv/x"})},
 	}, nil)
 
-	// 级联的每一行各吃一个版本号（同 sync_svc.tombstoneExecTargetsOf 的做法），
+	// 级联的每一行各吃一个版本号（tombstoneCascade 的做法），
 	// 主行最后落，因此它拿到的是最高的那一个。
 	var versions []int64
 	mState.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).DoAndReturn(
@@ -515,11 +516,11 @@ func TestCreateOrgObject_GivenProjectAndBroadcastFails_ThenWriteStillSucceeds(t 
 	require.Len(t, stub.recordedCalls(), 1)
 }
 
-// 项目一族现在在写通道里，别的类型不因此跟着进来：backend 仍然只读。
-func TestOrgWrite_GivenBackendKind_ThenStillNotWritable(t *testing.T) {
+// 项目一族现在在写通道里，别的类型不因此跟着进来：引擎配置仍然走自己的端点。
+func TestOrgWrite_GivenEngineProfileKind_ThenStillNotWritable(t *testing.T) {
 	ctx, _, _, _, svc := setupWorkspaceTest(t)
 	_, err := svc.CreateOrgObject(ctx, OrgWriteInput{
-		UserID: 7, Kind: sync_entity.KindAgentBackend, Fields: map[string]any{"name": "x"}})
+		UserID: 7, Kind: syncwire.KindEngineProfile, Fields: map[string]any{"name": "x"}})
 	assertWriteCode(t, err, code.OrgKindNotWritable)
 }
 
@@ -581,4 +582,28 @@ func TestDeleteOrgObject_GivenProjectWithSubtree_ThenTheWholeCascadeIsOneTransac
 	assert.NotContains(t, tombstonedInTx, false, "级联的每一行都要落在那个事务里")
 	assert.True(t, savedInTx, "主行的墓碑也在同一个事务里")
 	assert.NotContains(t, allocatedInTx, false, "版本号也要取在事务里")
+}
+
+// 项目默认设备（规格 2026-11-25「项目」）：控制台的新会话芯片要标出「项目默认」、
+// 项目设置要给默认那台挂「默认」标记，读侧就得带上它。没设过的项目如实为空。
+func TestAccountProjects_GivenDefaultDeviceInPayload_ThenItIsCarried(t *testing.T) {
+	ctx, mObj, _, mDev, svc := setupWorkspaceTest(t)
+	mObj.EXPECT().ListByKinds(ctx, int64(7), []string{
+		sync_entity.KindProject, sync_entity.KindProjectAgent, sync_entity.KindProjectLocation,
+	}).Return(
+		[]*sync_entity.SyncObject{
+			orgRow(t, sync_entity.KindProject, "proj-1", map[string]any{
+				"name": "后端", "default_device_fingerprint": "fp-nuc"}),
+			orgRow(t, sync_entity.KindProject, "proj-2", map[string]any{"name": "前端"}),
+		}, nil)
+	mDev.EXPECT().ListByUser(ctx, int64(7)).Return(nil, nil)
+
+	got, err := svc.AccountProjects(ctx, 7)
+	require.NoError(t, err)
+	byID := map[string]ProjectNodeView{}
+	for _, p := range got {
+		byID[p.SyncID] = p
+	}
+	assert.Equal(t, "fp-nuc", byID["proj-1"].DefaultDeviceFingerprint)
+	assert.Empty(t, byID["proj-2"].DefaultDeviceFingerprint)
 }

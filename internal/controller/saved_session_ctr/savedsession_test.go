@@ -105,12 +105,12 @@ func newSavedSessionTestServer(t *testing.T, stub *stubSavedSessionSvc) *httptes
 	gin.SetMode(gin.TestMode)
 	testutils.Redis(t) // miniredis → session 存储 + 中继票据黑名单
 	saved_session_svc.SetDefault(stub)
-	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default(), 86400)))
+	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default())))
 
 	testMux := muxtest.NewTestMux()
 	require.NoError(t, (&api.RouterDeps{
 		Bearer: bearertest.Resolver{},
-		Cfg:    &bootstrap.ServerConfig{RateLimit: bootstrap.RLConfig{AuthorizePerIPPerMin: 100}},
+		Cfg:    &bootstrap.ServerConfig{},
 	}).Router(context.Background(), testMux.Router))
 	server := httptest.NewServer(testMux.IRouter.(*gin.Engine))
 	t.Cleanup(server.Close)

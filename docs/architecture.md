@@ -20,13 +20,17 @@ model/entity/*_entity/   rich entities: Check(ctx), IsActive(), state transition
 
 Dependencies flow **downward only**. Two consequences that get violated first:
 
-- `internal/pkg/*` is a cross-cutting layer (credstore, session, usercode, wireversion, code).
+- `internal/pkg/*` is a cross-cutting layer (credstore, session, usercode, wireversion, code, sqllog).
   It may be imported by anything above it and must **never import service or repository**.
   If a `pkg` package needs business data, the dependency is backwards — pass the data in.
 - Service depends on the repository **interface**, never the struct. That is what makes
   mockgen injection possible. CRUD stays behind those interfaces; services that own an
   atomic workflow may orchestrate repository calls with `db.Ctx(...).Transaction` and
   `db.WithContextDB`.
+
+An atomic workflow shared by several services belongs **below** them, in one repository-layer
+package that none of them owns — see [The shared sync-object write
+channel](#the-shared-sync-object-write-channel).
 
 Prefer domain-owned `<domain>_entity`, `<domain>_repo` and `<domain>_svc` packages. Do not
 grow an unrelated domain merely to avoid adding the package that owns a new concept.
@@ -111,6 +115,45 @@ setter such as `user_svc.SetGate`) and are wired in `bootstrap.RegisterDefaults`
 `cmd/server/main.go` separately installs the configuration-free `engine_svc` default
 before cago starts.
 
+## The shared sync-object write channel
+
+Everything the server writes into `sync_objects` itself — the console's organization,
+project and issue-board pages, engine profiles, providers, device prefs, CLI paths, and
+`agrctl` — goes through one channel in **`internal/repository/orgwrite`**:
+
+```go
+orgwrite.WithTx(ctx, userID, func(ctx context.Context) error { … })   // one write
+orgwrite.WriteRow(ctx, userID, row)                                   // the row half
+orgwrite.WithBatch(ctx, userID, fn)                                   // many writes, one commit
+orgwrite.Broadcast(ctx, userID, version)                              // after the commit
+```
+
+It lives in the repository layer, **below every service**, because the callers are spread
+across `workspace_svc`, `engine_svc`, `issue_svc` and `ctl_svc` and none of them may own
+the shared code. Two consequences:
+
+- **It must not import a service package.** Its one outbound edge — the post-commit
+  broadcast — is a registered `orgwrite.Broadcaster` that `bootstrap.RegisterDefaults`
+  points at `accountchan_svc.BroadcastBestEffort`.
+- **The rules it enforces stay with it**: lock the account sequence row before any object
+  row, `WithBatch` joins the outer transaction, version allocation inside the transaction,
+  broadcast only after the commit, one broadcast per batch with the highest version,
+  `AfterCommit` callbacks only after a successful commit, rollback on any error. Moved
+  code moves its comments; see the file for the reasoning.
+- **It never sees a payload in its logs.** It writes through `sync_repo`, whose session
+  strips values from the statement gorm prints (see
+  [Database access](#database-access)); no path here logs a payload directly.
+
+**Cross-service calls go through interfaces.** `engine_svc`, `workspace_svc` and
+`sync_svc` never call each other's package-level functions; a service that needs another
+domain's behaviour declares a narrow port on its own side (see `sync_svc/ports.go`, or
+`workspace_svc.DaemonOnlineChecker`), and `bootstrap.RegisterDefaults` installs the
+implementation. Only type names may cross those three packages, which is what lets them
+pass each other's inputs and results. `internal/repository/orgwrite/guard_test.go` parses
+imports and selector use to enforce both halves, and `internal/bootstrap/cago_test.go`
+proves every port is actually installed — a missing registration fails the build's tests
+rather than silently skipping a write, a broadcast or a lease revocation.
+
 ## Rich entities
 
 Business rules that concern **one entity** live on the entity, not in the service.
@@ -142,6 +185,19 @@ err := db.Ctx(ctx).Transaction(func(tx *gorm.DB) error {
 ```
 
 A repository that reaches for `db.Default()` silently escapes the transaction.
+
+**SQL statements are logged with placeholders only, for every table.** gorm's logger and
+its OpenTelemetry plugin print the statement with every value on failure, above the slow
+threshold, or at `Info` in debug mode. `internal/pkg/sqllog` wraps the dialector's
+`Explain` for the default database and every `dbs` entry at startup, right after cago opens
+the database and before the migrations, so no per-repository work is needed. Statements,
+results, error values and locking are untouched — only the printed text changes; MySQL
+error text in the log is cleaned by error number, while the caller's error value stays the
+driver's. `sqllog.Session(ctx, sqllog.Row{…})` remains the entry point for
+`sync_objects` / `sync_avatars`: it adds `table`, `userId` and
+`syncId`/`kind`/`rowId`/`contentHash` to the log context, so the line still answers *which
+row* and *which statement* without the values. See
+[observability.md](observability.md#sql-statements).
 
 ### Column collations are part of the contract
 
@@ -177,25 +233,56 @@ middleware groups are the authorization model:
 | --- | --- | --- |
 | Public | — (some endpoints add per-IP rate limits) | healthz, GitHub OAuth authorize/callback, passkey login |
 | Device flow | `AttachOAuthErrorFields()` (+ `AuthorizePerIPLimit`) | `authorize`, `token`, `refresh` |
-| Browser session | `SessionAuth()` + `CSRF()` | logout and session management, passkey registration/management, device pending/approve/deny and relay ticket, `/v1/engine/*` browser CRUD, `/v1/stats/*`, `/v1/port-forwards/links` |
-| Either credential | `SessionOrDeviceAuth(bearer)` — enforces CSRF on the session branch for unsafe methods | `/v1/auth/me`, workspace/organization/project APIs, `/v1/agent-sessions/read`, `/v1/saved-sessions/{delete,cleanup,cleanup/preview}`, import APIs, personal-token management (`POST`/`GET /v1/personal-tokens`, `POST /v1/personal-tokens/:name/rotate`, `DELETE /v1/personal-tokens/:name`; `personal_token_svc` further limits these to a browser session or a `cli` device and answers 403 to every other caller) |
+| Admin console | `SessionAuth()` + `CSRF()` + `RequireAdmin()` | every `/v1/admin/*` route (browser-session admin only; no device or personal token) |
+| Browser session | `SessionAuth()` + `CSRF()` | logout and session management, passkey registration/management, device pending/approve/deny and relay ticket, `/v1/engine/*` browser CRUD (providers, engine profiles, device prefs, device CLI paths; see [Engine profiles, devices and dispatch](#engine-profiles-devices-and-dispatch)), `/v1/stats/*`, `/v1/port-forwards/links` |
+| Either credential | `SessionOrDeviceAuth(bearer)` — enforces CSRF on the session branch for unsafe methods | `/v1/auth/me`, workspace/organization/project APIs (including `GET /v1/workspace/engine-profile-availability`), `GET /v1/devices/facts` and `GET /v1/devices/:id/facts`, `/v1/agent-sessions/read`, `/v1/saved-sessions/{delete,cleanup,cleanup/preview}`, import APIs, personal-token management (`POST`/`GET /v1/personal-tokens`, `POST /v1/personal-tokens/:name/rotate`, `DELETE /v1/personal-tokens/:name`; `personal_token_svc` further limits these to a browser session or a `cli` device and answers 403 to every other caller) |
 | Account caller (session, device or personal token) | `SessionOrAccountAuth(accountBearer)` + `RequireScope(…)` per sub-group; same CSRF rule as `SessionOrDeviceAuth` on the session branch | `GET /v1/personal-tokens/self` (no scope; `personal_token_svc.Self` answers 403 to every caller that is not a personal token, 404 if its row is gone — returns `{item, peer_fingerprint}` — the personal-token shape for the calling token, which `agrctl whoami` uses, plus the initiator fingerprint its sessions are recorded under, which `agrctl list sessions --mine` uses); `GET /v1/devices` (`read` or `chat`); `GET /v1/workspace/dispatch-target`, `GET /v1/agent-sessions`, `…/transcript`, `…/attention-count` (`read` or `chat`); `POST /v1/saved-sessions` (`chat`); `PATCH /v1/devices/:id`, `POST /v1/oauth/token/revoke`, `POST /v1/devices/upgrade` (`devices:write`). `RequireScope` only constrains personal tokens; sessions and devices (including `cli`) pass. Refusal is 403 with the exact text `token lacks scope <scope>` (in both `msg` and `error`). Upgrade is further refused (403) for desktop/agentred device tokens; a `cli` device may also revoke any device on the account |
-| Account Bearer, no executors | `AccountBearerAuth(accountBearer)` (+ `DenyCLIAndTokens()` on the sync group) | `/v1/sync/*` and `/v1/engine/snapshot`: `cli` devices and personal tokens get 403 before the body is bound. `POST /v1/ctl/resources` (no deny): the personal-token scope (`read` or `chat` for list/get — the send flow resolves agent/project/provider through it — `resources:write` for writes, even previews) is checked by `ctl_svc` from the caller kind; device callers (agentred) behave as before |
+| Account Bearer, no executors | `AccountBearerAuth(accountBearer)` (+ `DenyCLIAndTokens()` and `SyncVersion()` on the sync group) | `/v1/sync/*`, `/v1/engine/snapshot`, `POST /v1/engine/leases` and `POST /v1/devices/facts`: `cli` devices and personal tokens get 403 before the body is bound; sync push, local-path reports and avatar uploads also refuse every non-desktop device (`RequireDesktop`) (leases are further limited to `agentred`, facts reports to `desktop` and `agentred`, by the service). `POST /v1/engine/leases` is its own group so every response, including 401/403/429, carries `Cache-Control: no-store`, and it is rate limited per authenticated device. `POST /v1/ctl/resources` (no deny): the personal-token scope (`read` or `chat` for list/get — the send flow resolves agent/project/provider through it — `resources:write` for writes, even previews) is checked by `ctl_svc` from the caller kind; device callers (agentred) behave as before |
 | Desktop-minted child (device Bearer, desktop only) | `AccountBearerAuth(accountBearer)` + `DenyCLIAndTokens()`; `device_svc.MintCLIChild` re-checks the caller row is an active `desktop` of that account | `POST /v1/devices/cli-children` body `{fingerprint, name}` → `{access_token, token_type, expires_in, refresh_token, refresh_expires_in, device_id}` (same shape as the Device Flow token response). Creates a `cli` device with its own fingerprint and `devices.parent_device_id` = the calling desktop; no browser approval. `cli` devices and personal tokens get 403 before the body is bound, other kinds (agentred, web) get 403 from the service; the child fingerprint may not equal the caller's or belong to any other device (409), the same fingerprint from the same desktop re-issues (old token chain dropped). Revoking a desktop (self-revoke or console) also revokes all its active child `cli` devices |
-| Device access token | `DeviceJWT(bearer)` | `/v1/relay/daemon`, `/v1/ctl/send` (no executor: answers 421 "handled by the agentred that owns the session" — a console-owned session's `agrctl send` is run by that agentred as an account peer; `{"error": …}` body, no mux envelope), `/v1/credentials/introspect` (+ per-account rate limit) |
+| Device access token | `DeviceJWT(bearer)` | `/v1/relay/daemon`, `/v1/credentials/introspect` (+ per-account rate limit) |
 | Relay client | `RelayClientJWT(credentials, tickets)` | `/v1/relay/client`; accepts native device access tokens, personal tokens, and browser session-derived short-lived relay tickets (opaque, recorded in Redis by `credstore`, one connection per ticket) |
 | Port-forward authorize | own session check in `portforward_ctr.Host.Authorize` (redirects to `/login` instead of 401; GET, so no CSRF) | `GET /v1/port-forwards/authorize` |
-| Forward host | `portforward_ctr.Host.Dispatch`, installed with `engine.Use` **before** every other route — forward session, not the console session | every request whose Host is under `server.port_forward.base_domain` |
+| Forward host | `portforward_ctr.Host.Dispatch`, installed with `engine.Use` **before** every other route — forward session, not the console session | every request whose Host is under the port-forward domain from the admin console's network settings |
+
+**Admin console.** `internal/api/router.go` calls `internal/api/router_admin.go`, which mounts
+every `/v1/admin/*` route as its own group: `SessionAuth()` + `CSRF()` + `RequireAdmin()`. It
+never uses `SessionOrDeviceAuth` or another Bearer-accepting middleware, so a device access
+token or a personal token cannot become admin authority (decision 7); only a browser session
+of an admin whose account passes the gate reaches a handler, and writes also pass CSRF.
+`RequireAdmin` puts the acting admin (id, name, email and request IP) into the request context
+for the audit entry. `internal/api/router_admin_test.go` enumerates every registered
+`/v1/admin/*` route and fails when one is not declared in its table, or when a write row does
+not name the audit action it records.
+
+**Sync contract version.** Exactly eight endpoints require the
+`syncwire.HeaderContractVersion` header: `POST /v1/sync/push`, `GET /v1/sync/pull`,
+`POST /v1/sync/local-paths`, `POST` and `GET /v1/sync/avatars`, `GET /v1/engine/snapshot`,
+`POST /v1/engine/leases` and `POST /v1/devices/facts`. `middleware.SyncVersion()` compares
+the header with `syncwire.ContractVersion` through `syncwire.CheckVersion`; it never reads
+the body and does no trimming, prefix or semver matching. The order is auth →
+`DenyCLIAndTokens` → version → binding for the reads, auth → `DenyCLIAndTokens` →
+`RequireDesktop` → version → binding for the three uploads, and version before the per-device
+lease limit and the facts-report body limit. A missing, empty or different version therefore
+answers HTTP 426 with `syncwire.CodeVersionMismatch` and
+`{"code":…,"msg":…,"data":{"server_version":…,"client_version":…}}`; `client_version` is `""`
+when the header is absent. A version refusal on the lease endpoint still carries
+`Cache-Control: no-store` and consumes no quota, and an oversized facts report is refused
+with 426 before its body is read. `GET /v1/devices/facts`, `GET /v1/devices/:id/facts`, the
+console, login, token, `/v1/ctl/resources` and relay routes are not versioned.
+`GET /v1/healthz` always reports the server's version in `sync_version`
+(`syncwire.HealthzVersionField`), independently of database or Redis health.
 
 Device access tokens are opaque random strings. The server stores only their sha256 digest
 (`device_tokens.access_token_hash`), and every Bearer in the three groups that accept one goes
 through the same `middleware.BearerResolver` — in production `device_svc.ResolveBearer`, which
-reads MySQL only. A token is valid while its digest exists, `createtime + AccessTTL` is still in
-the future and its device is active; the row's `revoked_at` is not consulted, so a token rotated
-out by a refresh keeps working until it expires. Revoking the device therefore invalidates all of
-its tokens at once, and `connguard` closes already-open relay connections on the next heartbeat by
-re-checking the device. Unknown, expired and revoked tokens all answer 401; a failure to resolve
-answers 500, and Redis being down changes neither verdict.
+reads MySQL only. A token is valid while its digest exists, its row's `access_expires_at` is
+still in the future and its device is active. That expiry is written on the row when the token is
+issued or rotated, from the access-token TTL in force at that moment, so changing the setting
+later neither extends nor shortens tokens already issued; the row's `revoked_at` is not
+consulted, so a token rotated out by a refresh keeps working until it expires. Revoking the
+device therefore invalidates all of its tokens at once, and `connguard` closes already-open relay
+connections on the next heartbeat by re-checking the device. Unknown, expired and revoked tokens
+all answer 401; a failure to resolve answers 500, and Redis being down changes neither verdict.
 
 Personal tokens are long-lived, scoped credentials for external tools. The plaintext is
 `agr_pat_` followed by 32 random bytes in unpadded base64url; it is returned once, by create or
@@ -232,8 +319,9 @@ claim.
 
 Cookie-authenticated writes clear CSRF in every console group: a Bearer caller carries no
 cookie and is exempt, a session caller is not. The forward host is not a console group at
-all — it never sees the console cookie — see the trust boundary described next. The old
-`/fw/*` path is gone; the console answers it with a plain 404.
+all — it never sees the console cookie — see the trust boundary described next. The console
+host has no `/fw/*` route; `router.go` answers it with a plain 404 so an API-shaped path never
+falls through to the SPA.
 
 CSRF token possession is not the only judge of a cookie-authenticated write: `middleware.CSRF`
 and the session branch of `SessionOrDeviceAuth` both also require `Sec-Fetch-Site` to be
@@ -259,17 +347,20 @@ rather than taking it as a parameter, because browsers reject a `__Host-` `Set-C
 
 ### Who the client IP is
 
-Per-IP rate limits (`middleware.byIP`) and the login IP shown in `/account` both read
-`c.ClientIP()`, so "which IP is this request from" is an authorization-relevant fact.
-gin's default answer is unsafe — it trusts every proxy, which makes the leftmost
-`X-Forwarded-For` entry, a **request-controlled value**, the client IP. `Router` therefore
-configures it explicitly from `server.trusted_proxies`: empty (the default) trusts no
-proxy and uses the peer address, and a non-empty list makes `X-Forwarded-For` count only
-for requests arriving from those addresses. A malformed entry fails startup rather than
-falling back. Only the deployment topology knows the right value — see
-[deploy/README.md](../deploy/README.md), and note that an ingress or reverse proxy in
-front makes the list mandatory, because otherwise every user collapses into the proxy's
-one address.
+Per-IP rate limits (`middleware.byIP`), the audit log and the login IP shown in `/account`
+all read `ginctx.ClientIP`, the one place that answers "which IP is this request from". It
+believes `X-Forwarded-For` only when the request's peer address is in the trusted-proxy list
+of the admin console's network settings (`runtimesettings.Values.TrustedProxies`; empty, the
+default, trusts nobody and uses the peer address, and the list is re-read on every request, so
+a save applies to the next one). When
+the peer is trusted the helper walks `X-Forwarded-For` from right to left, skipping trusted
+hops, and returns the first untrusted valid address — a header sent by an untrusted peer, or
+a chain whose every entry is trusted, falls back to the peer address. gin's own proxy trust
+is switched off when the router is built (`ForwardedByClientIP = false`, no trusted
+proxies), so no other code path can believe that header, and the settings validator refuses
+entries that are neither an IP nor a CIDR. Only the deployment topology knows the right
+list: an ingress or reverse proxy in front makes it mandatory, because otherwise every user
+collapses into the proxy's one address.
 
 ### The port-forward trust boundary
 
@@ -290,8 +381,8 @@ it registers anything, so the dispatcher heads the chain of every console route 
 `SessionAuth`, CSRF and the SPA never run. A label that is not a well-formed prefix answers the
 same 404 as "not your device". `Router` also turns off gin's `RedirectTrailingSlash`, which
 gin applies before any middleware and would otherwise 301 a forwarded path that differs from a
-console route only by a trailing `/` (the console registers both `/fw` and `/fw/*rest` so the
-legacy path still answers 404). cago's own `GET /health` and `GET /metrics` are registered
+console route only by a trailing `/` (the console registers both `/fw` and `/fw/*rest` so
+paths under `/fw` still answer a plain 404 instead of the SPA). cago's own `GET /health` and `GET /metrics` are registered
 before `Router`, so they still answer on the forward host; a forwarded app's own paths with
 those names are unreachable, like `/__agentre/`.
 
@@ -341,9 +432,10 @@ type HealthzRequest struct {
 	mux.Meta `path:"/v1/healthz" method:"GET"`
 }
 type HealthzResponse struct {
-	Status string `json:"status"`
-	DBPing bool   `json:"db_ping"`
-	Redis  bool   `json:"redis"`
+	Status      string `json:"status"`
+	DBPing      bool   `json:"db_ping"`
+	Redis       bool   `json:"redis"`
+	SyncVersion string `json:"sync_version"`
 }
 ```
 
@@ -352,7 +444,7 @@ Controllers stay this thin — no business logic, no direct repository access:
 ```go
 // internal/controller/healthz_ctr/healthz.go
 func (h *Healthz) Healthz(ctx context.Context, _ *api.HealthzRequest) (*api.HealthzResponse, error) {
-	resp := &api.HealthzResponse{Status: "ok"}
+	resp := &api.HealthzResponse{Status: "ok", SyncVersion: syncwire.ContractVersion}
 	// ...
 	return resp, nil
 }
@@ -383,6 +475,20 @@ Registering `trace` or `metric` after `mux.HTTP` means their middleware never at
 and you get no spans and no metrics, with no error. `task.RelayDrain` is the deliberate
 exception: it has no HTTP middleware and must follow `mux.HTTP` for its shutdown ordering.
 
+### Deploy-time config vs runtime settings
+
+`bootstrap.LoadServerConfig` is the only reader of the config file's `server` section, and
+that section holds only what the server must know before any request can succeed:
+`public_url`, GitHub OAuth, the encryption keys and the optional WebAuthn RP overrides for
+local development. Rate limits, credential lifetimes, registration rules, trusted proxies,
+the port-forward domain and the release check are runtime settings owned by the admin
+console (see [Multi-instance safety](#multi-instance-safety)) and stored in the database.
+
+`ServerConfig` has no field for the moved keys, so mapstructure drops them silently. To keep
+that visible instead of mysterious, `LoadServerConfig` also scans the raw `server` section
+and logs one warning naming every moved key still present. Startup continues: a leftover key
+is dead configuration, not an error.
+
 ## Multi-instance safety
 
 The deployment runs multiple replicas by default: `deploy/helm/values.yaml` sets
@@ -394,6 +500,16 @@ whole fleet. Anything else — a `sync.Mutex`, a package-level cache, cago's in-
 `cron.Cron()` schedule — lives in one replica's memory and is invisible to its siblings.
 If something must happen exactly once, or must see what every replica has done, it has to
 go through the database or Redis, not process memory.
+
+**Runtime settings across replicas.** Admin-editable runtime settings live in
+`server_settings` (one JSON row per section); anything never saved falls back to
+`runtimesettings.Defaults()`. After migrations and before HTTP, every replica loads the
+stored rows into the in-process `runtimesettings` holder. A save writes the section and its
+audit entry in one transaction, then bumps the Redis key `runtime_settings:version` and
+publishes on the `runtime_settings` channel; every replica reloads on a message and also
+compares the version key every 5 seconds, so a lost message or a Redis reconnect still
+converges inside the 10-second budget. A reload failure keeps the current values and
+retries on the next tick.
 
 **Check-then-write across replicas.** A read followed by a conditional write is not safe
 once two replicas can run it concurrently: both can read the same "not yet done" state and
@@ -550,6 +666,129 @@ domain's fact, and `stats_ctr` joins it in. Per-machine backfill *progress* is n
 reported at all: `ReportedThrough` answers "reported through which day", which cannot be
 turned into "how many days remain" when the floor is "no floor". The frontend treats that
 field as optional and simply omits the line.
+
+## Engine profiles, devices and dispatch
+
+Spec `2026-11-25-decouple-member-engine-device` split "who a member is" from "what runs it"
+and "where it runs". The server keeps the account-level half of that model in
+`sync_objects`, so desktops receive it through `/v1/sync/*` like any other kind; the console
+reads and writes it through its own browser-session routes. There is no per-device engine
+object: that kind is not in the pinned `pkg/syncwire`, so a push of one is rejected like any
+unknown kind, and no route creates or edits one.
+
+The contract marks some payload keys as required (`syncwire.RequirePayloadFields`): a missing
+key is damaged data, never a default, and "none" is written as an explicit empty value. A
+pushed item without one is rejected on its own and the rest of the batch continues; a
+tombstone carries no payload, so it is not checked. Rows the server creates itself get the
+explicit defaults from `orgwrite.NewPayload` (`engine_svc.newProviderDoc` for providers). Add
+a default there whenever the contract gains a required key for a kind this server creates.
+
+**Engine profiles** (kind `engine_profile`; `/v1/engine/profiles*`, `engine_svc`). One
+profile is the account default; it cannot be deleted until another one is made the default
+(`PUT /v1/engine/profiles/:sync_id/account-default`). Deleting a profile clears the members'
+and departments' references to it in the same transaction, so they follow the next level up
+(member › department chain › account default); `GET …/references` lists who would be
+affected. A member's execution settings (`engine` on the org agent: profile reference,
+"where it runs" constraint, skill grants) and a department's
+`default_engine_profile_sync_id` are written through the org write endpoints.
+CLI paths are per `(runtime, device)` (kind `device_cli_path`,
+`GET`/`PUT /v1/engine/device-cli-paths`; an empty path means auto-detect).
+
+**Device prefs** (kind `device_pref`, keyed by device fingerprint, payload
+`{labels, sort_order}`; `GET /v1/engine/device-prefs`, `PUT …/order`, `PUT …/labels`). Only
+live `desktop` and `agentred` devices take part; `cli` and `web` devices never appear.
+The list is the account device order, built by the shared `dispatch.OrderDevices`: devices
+with a pref by `sort_order`, ties by fingerprint, and the rest after them by fingerprint.
+The console has no "this computer" and no local-first switch, so its order is exactly the
+account order.
+
+**Device facts** (table `device_facts`, one row per device). A desktop or agentred reports
+what it can run with `POST /v1/devices/facts` using its own access token (4 MiB body cap,
+validated values and lengths, the whole report replaces the previous one and the server records when it
+arrived). `GET /v1/devices/facts` and `GET /v1/devices/:id/facts` return the last report even
+while the device is offline. Revoking a device deletes its facts.
+
+**Dispatch.** The effective profile is resolved only by the shared
+`dispatch.AccountEngines.Resolve` from one per-account lookup built in
+`sync_entity.BuildAccountEngines` (member › department chain › account default, where the
+account default is still chosen by `sync_entity.AccountDefaultEngineProfile`). The console
+reads the result and its `engine_source` from the org response instead of walking the chain
+itself. `workspace_svc.WebDispatchPlan` feeds the shared, zero-dependency
+`pkg/syncwire/dispatch` `Evaluate` — the same function the desktop and agrctl run — with that
+profile (or a per-session override), its constraint, the device prefs, the stored facts,
+presence, every provider the profile uses (main and model routes), project paths and the
+project's default device. `GET /v1/workspace/org` also returns the effective profile (with its
+source) and, for members and departments, `inherited_engine`: what "follow" would resolve to.
+`GET /v1/workspace/dispatch-target` returns the plan: the engine, every device with its
+verdict and reason code, the chosen device and how it was chosen. The console sends the
+chosen device the engine profile itself (`RuntimeRunRequest.engine_profile` and
+`engine_profile_sync_id`); the server builds no run request. `GET
+/v1/workspace/engine-profile-availability` is the same evaluation for one profile with no
+member constraint and no project, for the settings page's "on each device" section.
+
+**Provider keys.** `llm_provider` payloads store the API key encrypted (AES-256-GCM, value
+`enc:v1:<key id>:<base64>`, bound to the account and the provider `sync_id`) with the
+server's master encryption key (`server.encryption_key`), which never enters the database.
+Each purpose derives its own 32-byte subkey from the master with HKDF-SHA256 (`info =
+"agentre-server/" + purpose`); provider API keys are the `provider-api-key` purpose, so
+ciphertext sealed for one purpose cannot be opened under another. The key id is a truncated
+HMAC of a fixed label under the master key, so it identifies the master key without
+revealing it and is the same for every purpose. `server.encryption_old_keys` (one
+comma-separated string) only decrypts.
+Sync pulls give the plaintext only to desktops; other devices get the payload without
+`api_key`. An empty value means "no key"; any other stored value that is not ciphertext is
+damaged data, so pulls, leases and console reads fail with `providerkey.ErrUnopenable`
+instead of using it. The engine snapshot carries provider metadata and "who can reach"
+(`reach`) but never a key. The console reads and writes `reach` on the provider (`mode`
+`any` or `devices`; listed devices must be the account's live desktops or agentreds).
+
+**Key check at startup.** `engine_svc.EnsureProviderKeys` runs once per start, after the
+migrations and before the scheduled tasks and the HTTP server
+(`cmd/server/startup_order_test.go` pins the order):
+
+1. It reads every `llm_provider` row of every account page by page, tombstones included,
+   and writes nothing. Ciphertext whose key is not configured fails startup. Damaged values
+   are left unchanged and logged by account and `sync_id` only.
+2. It re-encrypts old-key content with the current key, one transaction per row, in the
+   usual lock order (the account sequence, then the row with `FindForUpdate`). It works from
+   the locked row, never from the scanned copy, and updates only `payload`: no new version,
+   no timestamp, no broadcast.
+3. It scans again, and says the old keys can be removed only if nothing uses one.
+
+Every step can be repeated, so replicas may start together and an interrupted run continues
+on the next start. `SyncObjectRepo.ReplacePayload` is only for this kind of rewrite. The row
+lock is required: MySQL normalizes JSON, so comparing the old `payload` text in the `WHERE`
+does not work. The statement bypasses gorm, whose logging and tracing would record the
+ciphertext. Operator steps: [deploy/README.md](../deploy/README.md#更换加密密钥).
+
+**Leases.** An agentred gets a key only through `POST /v1/engine/leases`: same account, not
+revoked, valid for `engine_svc.LeaseTTL` (30 minutes), re-checked on every renewal. Existence,
+enabled and reach come from one shared `dispatch.CheckProvider` call — the same rule dispatch
+uses — so a turn lease is refused exactly when dispatch refuses the device because of the
+provider: disabled before unreachable, and an empty or unknown `reach` mode reaches no device.
+`test` and `discover` may still lease a disabled provider (they are how it gets enabled).
+Removing a device, deleting a provider, changing its key or endpoint, or narrowing its reach
+(`engine_svc.ProviderLeaseRevocation` decides which devices lose it; the same rule runs for
+console writes and desktop pushes) publishes a `lease_revoked` frame on the account channel
+after the write commits. `accountchan_ctr` turns it into
+`Notification.account_lease_revoked{provider_keys}` and delivers it only on the daemon
+connections whose fingerprint the frame names (all daemons when it names none); client
+connections never receive it.
+
+An online agentred drops the named keys as soon as it receives the frame. An offline one
+cannot be reached, so it may keep using them until its lease expires — at most 30 minutes.
+A key already handed to agentred cannot be recalled remotely; if it is suspected of leaking,
+replace it at the provider.
+
+The lease endpoint is rate limited per authenticated device
+(`server.rate_limit.engine_lease_per_device_per_min`, default 60 per minute, a Redis
+sliding window shared by all replicas). The key is the device id, never the IP, account or
+request data, so changing the token, provider or purpose does not reset it and two devices
+behind one IP do not share it. Over the limit the endpoint answers `429` with `Retry-After`
+and issues no key, and the refused request never reads its body or calls the lease service.
+With Redis unavailable the limiter fails open, like every other limit in this server. Every
+response from this endpoint — including 400, 401, 403, 429 and a recovered 500 — carries
+`Cache-Control: no-store`.
 
 ## How to add an X
 

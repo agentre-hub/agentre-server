@@ -1,0 +1,49 @@
+{
+  "title": "Overview",
+  "outdated": "Outdated",
+  "loadFailed": {
+    "stats": "Couldn't load the overview stats",
+    "versions": "Couldn't load the client versions",
+    "service": "Couldn't load the service status",
+    "recent": "Couldn't load recent admin actions"
+  },
+  "tiles": {
+    "accounts": "Accounts",
+    "accountsSub": "{{count}} new in 7 days",
+    "devices": "Online devices",
+    "forwards": "Port forwards",
+    "banned": "Banned"
+  },
+  "versions": {
+    "title": "Client versions",
+    "latest": "Latest {{version}}",
+    "devices": "{{count}} devices",
+    "noDevices": "No devices"
+  },
+  "service": {
+    "title": "Service",
+    "server": "Server version",
+    "latest": "Latest release",
+    "notChecked": "Not checked",
+    "publicUrl": "Public URL",
+    "database": "Database",
+    "redis": "Redis",
+    "ok": "OK",
+    "down": "Unreachable",
+    "keyEncryption": "Encryption key",
+    "configured": "Configured",
+    "notConfigured": "Not configured",
+    "keySourceConfig": "From deployment config",
+    "keySourceFile": "Auto-generated key file",
+    "keyBackup": "Back this up separately from the database:",
+    "copyPath": "Copy path",
+    "pathCopied": "Path copied",
+    "oldKeys": "Old keys",
+    "oldKeysValue": "{{count}} keys, can be removed",
+    "github": "GitHub sign-in"
+  },
+  "recent": {
+    "title": "Recent admin actions",
+    "viewAll": "View all"
+  }
+}

@@ -46,7 +46,7 @@ func nextWithUserCode(next, userCode string) string {
 
 func (a *Auth) GithubAuthorize(c *gin.Context, req *api.GithubAuthorizeRequest) error {
 	state, err := auth_svc.Default().CreateOAuthState(c.Request.Context(), auth_svc.OAuthStatePayload{
-		Next: redirectpath.Local(req.Next), UserCode: req.UserCode, IP: c.ClientIP(),
+		Next: redirectpath.Local(req.Next), UserCode: req.UserCode, IP: ginctx.ClientIP(c),
 	})
 	if err != nil {
 		return i18n.NewInternalError(c.Request.Context(), code.OAuthExchangeFailed)
@@ -101,15 +101,15 @@ func (a *Auth) GithubCallback(c *gin.Context, req *api.GithubCallbackRequest) er
 		}
 		return i18n.NewInternalError(ctx, code.ServerError)
 	}
-	sid, _, err := auth_svc.Default().StartSession(ctx, u.ID, session.Client{
+	sid, sess, err := auth_svc.Default().StartSession(ctx, u.ID, session.Client{
 		// UA 与 IP 只有这一刻取得到，之后会话清单全靠它们让用户认出自己的浏览器。
 		UserAgent: c.Request.UserAgent(),
-		IP:        c.ClientIP(),
+		IP:        ginctx.ClientIP(c),
 	})
 	if err != nil {
 		return i18n.NewInternalError(ctx, code.ServerError)
 	}
-	session.SetCookie(c, auth_svc.Default().CookieName(), sid, a.insecureCookies)
+	session.SetCookie(c, auth_svc.Default().CookieName(), sid, sess.Lifetime(), a.insecureCookies)
 
 	c.Redirect(http.StatusFound, nextWithUserCode(payload.Next, payload.UserCode))
 	return nil
@@ -190,20 +190,36 @@ func (a *Auth) Me(c *gin.Context, _ *api.MeRequest) (*api.MeResponse, error) {
 		resp.GithubLogin = login
 	}
 
+	// 管理员身份是控制台入口的判据：查不到就按其它内部错误处理，不能悄悄当成非管理员。
+	isAdmin, err := user_svc.User().IsAdmin(ctx, userID)
+	if err != nil {
+		return nil, i18n.NewInternalError(ctx, code.ServerError)
+	}
+	resp.IsAdmin = isAdmin
+
 	resp.CSRFToken = ginctx.CSRFToken(c)
 	resp.DeviceID = ginctx.DeviceID(c)
 	return resp, nil
 }
 
-// githubAccountErrRedirect 把 user_svc.FindOrCreateFromGithub 在「identity 存在、账号
-// 不可用」路径上返回的 user_entity.Check 错误映射成 /login?err= 重定向目标。只认得
-// UserBanned；其它错误（包括理论上的 UserNotFound——账号行本身缺失，当前没有账号删除
-// 功能所以不可达——以及真正的基础设施故障）都不在这里处理，ok 返回 false 交给调用方
-// 按 500 处理。
+// githubAccountErrRedirect 把 user_svc.FindOrCreateFromGithub 在「账号这条路自己的
+// 裁决」上返回的错误映射成 /login?err= 重定向目标：账号被封禁，以及这条登录本来要建
+// 一个新账号、却被注册规则挡住（规格 2026-12-03「设置 · 注册规则只管新建账号」）。
+// 其它错误（包括理论上的 UserNotFound——账号行本身缺失，当前没有账号删除功能所以
+// 不可达——以及真正的基础设施故障）都不在这里处理，ok 返回 false 交给调用方按 500
+// 处理。
 func githubAccountErrRedirect(err error) (string, bool) {
 	var he *httputils.Error
-	if !errors.As(err, &he) || he.Code != code.UserBanned {
+	if !errors.As(err, &he) {
 		return "", false
 	}
-	return "/login?err=user_banned", true
+	switch he.Code {
+	case code.UserBanned:
+		return "/login?err=user_banned", true
+	case code.RegistrationClosed:
+		return "/login?err=registration_closed", true
+	case code.EmailDomainNotAllowed:
+		return "/login?err=email_domain_not_allowed", true
+	}
+	return "", false
 }

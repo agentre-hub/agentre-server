@@ -230,21 +230,18 @@ describe("版本不符横幅的「重新加载」", () => {
     );
   }
 
-  it("页面旧的那一方向（控制台更新后即可连接）：给「重新加载」，按下 reload", () => {
+  // 判断不了该动哪一端，所以两个出口都在：重新加载换上这个控制台的新构建，设备页看得到
+  // 那台机器的版本。
+  it.each([
+    ["0.3.0", "0.4.0"],
+    ["0.5.0", "0.4.0"],
+  ])("页面 %s / 机器 %s：「重新加载」与设备页都给", (page, machine) => {
     renderBanner(
-      'peer speaks wire protocol version "0.3.0", this build speaks "0.4.0"; both ends must run the same release',
+      `peer speaks wire protocol version "${page}", this build speaks "${machine}"; both sides must use the same version`,
     );
 
+    expect(screen.getByRole("link").getAttribute("href")).toBe("/devices");
     fireEvent.click(screen.getByRole("button", { name: "重新加载" }));
     expect(reload).toHaveBeenCalledTimes(1);
-  });
-
-  it("机器旧：重新加载救不了，照旧只给设备页", () => {
-    renderBanner(
-      'peer speaks wire protocol version "0.5.0", this build speaks "0.4.0"; both ends must run the same release',
-    );
-
-    expect(screen.queryByRole("button", { name: "重新加载" })).toBeNull();
-    expect(screen.getByRole("link")).toBeTruthy();
   });
 });

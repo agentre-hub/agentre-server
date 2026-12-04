@@ -3,8 +3,11 @@ package sync_svc
 
 import (
 	"context"
+	"encoding/json"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cago-frame/cago/database/db"
 	"github.com/cago-frame/cago/pkg/i18n"
@@ -14,10 +17,13 @@ import (
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
 
+	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/hashutil"
+	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
 )
@@ -50,8 +56,8 @@ type SyncSvc interface {
 	GetAvatar(ctx context.Context, userID int64, contentHash string) (*AvatarOutput, error)
 	// PurgeDeviceLocalPaths 删掉某台设备名下全部上报的本机路径记录（R18）。
 	PurgeDeviceLocalPaths(ctx context.Context, deviceID int64) error
-	// PurgeDeviceSyncObjects 把只属于某台机器的账号级同步对象落墓碑（R14/R18），
-	// 并按 R6 的级联把引用其中 backend 的执行目标列表项一并落墓碑。
+	// PurgeDeviceSyncObjects 把只属于某台机器的账号级同步对象（项目路径与 CLI 覆盖）
+	// 落墓碑（R14/R18）；有项目路径被落墓碑时，再清掉账号里指向这台设备的项目默认设备。
 	PurgeDeviceSyncObjects(ctx context.Context, userID int64, fingerprint string) error
 	// ReclaimExpired 回收超期墓碑与无人引用的头像正文（决策 9、R16a），
 	// 由定时任务周期性调用。
@@ -95,15 +101,28 @@ func (s *syncSvc) Push(ctx context.Context, in PushInput) (*PushOutput, error) {
 	// 所以它可以、也应该在事务外跑完:一来能据此算出这一批真正需要几个版本号,
 	// 拒掉的条目因此仍然一个号都不烧;二来日志不再压在事务里。
 	reasons := make([]string, len(in.Items))
+	items := append([]PushItem(nil), in.Items...)
 	var needs int64
-	for i, item := range in.Items {
+	for i, item := range items {
 		// 校验不通过只拒这一条：整批拒会把上行端的队列永久堵死，见
 		// PushRejectReasonKind 一族常量的注释。
 		reasons[i] = rejectReason(ctx, item)
-		if reasons[i] == "" {
-			needs++
+		if reasons[i] != "" {
+			continue
+		}
+		needs++
+		// 供应商 key 落库前加密（规格 2026-11-25「凭据 › server」），同样在事务外：
+		// 加密失败（没配加密密钥）整批失败、一个号都不烧、一行都不写——不退回明文存储，
+		// 也不把这一条当成坏载荷拒掉（那会让桌面端把它移出队列）。配上密钥后重推即成。
+		if item.Kind == sync_entity.KindLLMProvider {
+			sealed, err := sealProviderPayload(ctx, in.UserID, item)
+			if err != nil {
+				return nil, err
+			}
+			items[i].Payload = sealed
 		}
 	}
+	keys := &keyDelivery{userID: in.UserID, deviceID: in.DeviceID}
 
 	// 「最后修改来自哪台机器」落库的是**指纹**（决策 14）：数值设备主键是这个 server
 	// 的本地键，桌面端离线创建的行没有它，而工作区里其余跨机引用一律用指纹。凭据里
@@ -114,6 +133,7 @@ func (s *syncSvc) Push(ctx context.Context, in PushInput) (*PushOutput, error) {
 	}
 
 	out := &PushOutput{Results: make([]PushItemResult, 0, len(in.Items))}
+	var revocations []leaseRevocation
 	err = db.Ctx(ctx).Transaction(func(tx *gorm.DB) error {
 		txCtx := db.WithContextDB(ctx, tx)
 		// 整批的版本号一次取完,取在**外层事务里**、写入之前。
@@ -140,12 +160,13 @@ func (s *syncSvc) Push(ctx context.Context, in PushInput) (*PushOutput, error) {
 		}
 		// 锁已在手，同一个理由再压一次往返：已有行与自然键各一次批量读回，新对象攒到
 		// 最后一条多行 INSERT，锁的持有时间因此不随 item 数线性增长。见 pushView。
-		view, err := loadPushView(txCtx, in.UserID, in.Items, reasons)
+		view, err := loadPushView(txCtx, in.UserID, items, reasons)
 		if err != nil {
 			return err
 		}
 		out.Results = out.Results[:0]
-		for i, item := range in.Items {
+		revocations = revocations[:0]
+		for i, item := range items {
 			if reasons[i] != "" {
 				out.Results = append(out.Results, PushItemResult{
 					SyncID: item.SyncID, Kind: item.Kind,
@@ -153,11 +174,16 @@ func (s *syncSvc) Push(ctx context.Context, in PushInput) (*PushOutput, error) {
 				})
 				continue
 			}
-			res, err := s.applyItem(txCtx, in.UserID, originFingerprint, now, item, versions, view)
+			before := view.find(item.SyncID)
+			res, err := s.applyItem(txCtx, in.UserID, originFingerprint, now, item, versions, view, keys)
 			if err != nil {
 				return err
 			}
 			out.Results = append(out.Results, *res)
+			// 比的是上行的明文（in.Items，加密之前那一份）与库里那一版解开后的明文。
+			if r, ok := providerLeaseRevocation(ctx, in.UserID, before, in.Items[i], res); ok {
+				revocations = append(revocations, r)
+			}
 		}
 		return view.flush(txCtx)
 	})
@@ -165,7 +191,53 @@ func (s *syncSvc) Push(ctx context.Context, in PushInput) (*PushOutput, error) {
 		return nil, err
 	}
 	accountchan_svc.BroadcastBestEffort(ctx, in.UserID, highestWrittenVersion(out.Results))
+	// 吊销同样在提交之后：提交之前发出去，agentred 立刻重新申请时拿到的还是旧 key。
+	for _, r := range revocations {
+		accountchan_svc.RevokeLeasesBestEffort(ctx, in.UserID, r.devices, []string{r.providerKey})
+	}
 	return out, nil
+}
+
+// leaseRevocation 是一条上行改写让哪些已发给 agentred 的供应商租约作废。
+type leaseRevocation struct {
+	providerKey string
+	devices     []string // nil = 账号下每一台
+}
+
+// providerLeaseRevocation 判一条落了库的 llm_provider 上行是否作废已发出的租约，判据归
+// LeaseRevoker（engine_svc 的实现，控制台写路径用同一份）。before 是库里此前那一版（密文，
+// 在这里解开）；item 是上行的明文。
+//
+// 库里那一版解不开（换了密钥）或上行的正文解不出时，说不清改没改 key：按改了处理、作废这个
+// 供应商在每一台上的租约——多吊销只是让 agentred 多申请一次。
+func providerLeaseRevocation(
+	ctx context.Context, userID int64, before *sync_entity.SyncObject, item PushItem, res *PushItemResult,
+) (leaseRevocation, bool) {
+	if item.Kind != sync_entity.KindLLMProvider || res.Status == PushStatusRejected ||
+		before == nil || before.IsDeleted() || before.Kind != sync_entity.KindLLMProvider {
+		return leaseRevocation{}, false
+	}
+	all := leaseRevocation{providerKey: item.SyncID}
+	plain, err := providerkey.OpenPayload(providerkey.Default(), providerkey.Ref{UserID: userID, SyncID: before.SyncID}, before.Payload)
+	if err != nil {
+		logger.Ctx(ctx).Warn("sync_svc.Push: stored provider cannot be opened, revoking its leases",
+			zap.Int64("userId", userID), zap.String("syncId", item.SyncID), zap.Error(err))
+		return all, true
+	}
+	var old syncwire.LLMProviderPayload
+	if json.Unmarshal([]byte(plain), &old) != nil {
+		return all, true
+	}
+	if item.DeletedAt > 0 {
+		devices, revoke := leaseRevocationOf(&old, nil)
+		return leaseRevocation{providerKey: item.SyncID, devices: devices}, revoke
+	}
+	var next syncwire.LLMProviderPayload
+	if json.Unmarshal(item.Payload, &next) != nil {
+		return all, true
+	}
+	devices, revoke := leaseRevocationOf(&old, &next)
+	return leaseRevocation{providerKey: item.SyncID, devices: devices}, revoke
 }
 
 // versionBlock 是一次 Push 预先从账号序列取走的一段版本号,在内存里按序发放。
@@ -238,17 +310,21 @@ func rejectReason(ctx context.Context, item PushItem) string {
 	if !syncwire.KindValid(item.Kind) || item.SyncID == "" {
 		return PushRejectReasonKind
 	}
-	// 路径记录的账号内自然键是（项目同步标识, 指纹）；没有项目同步标识就没有自然键，
-	// R4b 的合并也就无从谈起。
+	// 带自然键的 kind（路径记录的（项目同步标识, 指纹）等，见 hasNaturalKeyColumns）
+	// 缺了键列就没有自然键，R4b 的合并也就无从谈起。
 	//
 	// 墓碑不在此列：mergeLocationNaturalKey 对已删除的对象直接返回，删除本来就不参与
 	// 自然键合并；而桌面端的 buildPushItem 删除分支刻意不读本地行（行可能已经软删），
 	// 因此路径记录的墓碑上行本来就不带 project_sync_id。
-	if (item.Kind == sync_entity.KindProjectLocation || item.Kind == sync_entity.KindAgentBackendCLI) &&
-		(item.ScopeSyncID == "" || item.AgentredFingerprint == "") && item.DeletedAt == 0 {
+	if item.DeletedAt == 0 && !hasNaturalKeyColumns(item.Kind, item.ScopeSyncID, item.AgentredFingerprint) {
 		return PushRejectReasonKind
 	}
-	if err := syncwire.GuardPayload(item.Kind, item.Payload); err != nil {
+	err := syncwire.GuardPayload(item.Kind, item.Payload)
+	// 守卫放行没有正文的条目（墓碑就不带）；不是墓碑的条目没有正文，就是必填字段全缺。
+	if err == nil && item.DeletedAt == 0 {
+		err = syncwire.RequirePayloadFields(item.Kind, item.Payload)
+	}
+	if err != nil {
 		// 载荷内容一律不进日志：里面有项目路径、prompt 与 EnvJSON。
 		logger.Ctx(ctx).Warn("sync payload rejected",
 			zap.String("kind", item.Kind), zap.String("syncId", item.SyncID), zap.Error(err))
@@ -258,7 +334,7 @@ func rejectReason(ctx context.Context, item PushItem) string {
 }
 
 // originFingerprintOf 把凭据里的设备号解成这台机器的指纹。设备行查不到时交回空串
-// ——那与「服务端直写」同义（workspace_svc.ServerOriginFingerprint），而这一列没有
+// ——那与「服务端直写」同义（orgwrite.ServerOriginFingerprint），而这一列没有
 // 任何判定读它（决策 14），不值得让一整批上行失败。
 func (s *syncSvc) originFingerprintOf(ctx context.Context, deviceID int64) (string, error) {
 	if deviceID == 0 {
@@ -309,8 +385,31 @@ type viewRow struct {
 }
 
 // hasNaturalKey 报告这个 kind 是否受 R4b 的账号内自然键约束。
+//
+// 名单与 sync_objects.live_natural_key 生成列里的 kind 完全相同
+// （migrations/202612010103_sync_baseline.go，natural_key_schema_test.go 核对）：两边漏一个，
+// 要么撞键不合并、直接让整批 INSERT 撞唯一键，要么合并了库里却不拦。
 func hasNaturalKey(kind string) bool {
-	return kind == sync_entity.KindProjectLocation || kind == sync_entity.KindAgentBackendCLI
+	switch kind {
+	case sync_entity.KindProjectLocation, syncwire.KindDevicePref, syncwire.KindDeviceCLIPath:
+		return true
+	}
+	return false
+}
+
+// hasNaturalKeyColumns 报告一条存活上行的自然键列是否齐全；不受自然键约束的 kind 恒为真。
+//
+//   - project_location（项目, 设备）、device_cli_path（运行时类型, 设备）：ScopeSyncID 与
+//     AgentredFingerprint 都要有；
+//   - device_pref 的自然键只有设备指纹，ScopeSyncID 恒空。
+func hasNaturalKeyColumns(kind, scopeSyncID, fingerprint string) bool {
+	switch kind {
+	case syncwire.KindDevicePref:
+		return fingerprint != ""
+	case sync_entity.KindProjectLocation, syncwire.KindDeviceCLIPath:
+		return scopeSyncID != "" && fingerprint != ""
+	}
+	return true
 }
 
 func naturalKeyOf(obj *sync_entity.SyncObject) sync_repo.NaturalKey {
@@ -450,7 +549,7 @@ func (v *pushView) flush(ctx context.Context) error {
 
 func (s *syncSvc) applyItem(
 	ctx context.Context, userID int64, originFingerprint string, now int64,
-	item PushItem, versions *versionBlock, view *pushView,
+	item PushItem, versions *versionBlock, view *pushView, keys *keyDelivery,
 ) (*PushItemResult, error) {
 	existing := view.find(item.SyncID)
 	res := &PushItemResult{SyncID: item.SyncID, Kind: item.Kind, Status: PushStatusAccepted}
@@ -477,8 +576,13 @@ func (s *syncSvc) applyItem(
 			res.Status = PushStatusConflict
 			res.OverwrittenVersion = existing.Version
 			res.OverwrittenOriginFingerprint = existing.OriginFingerprint
-			// 被覆盖掉的正文只在 server 手上，随应答带回去，R5 才追得回来。
-			res.OverwrittenPayload = existing.Payload
+			// 被覆盖掉的正文只在 server 手上，随应答带回去，R5 才追得回来。供应商的
+			// 那一版按下行同一条规矩交出：桌面端拿明文，别的设备拿不到 key。
+			overwritten, err := keys.payload(ctx, existing)
+			if err != nil {
+				return nil, err
+			}
+			res.OverwrittenPayload = string(overwritten)
 		}
 	}
 
@@ -587,13 +691,18 @@ func (s *syncSvc) Pull(ctx context.Context, in PullInput) (*PullOutput, error) {
 		return nil, err
 	}
 	out := &PullOutput{Items: make([]PullItem, 0, len(rows)), NextCursor: in.Cursor}
+	keys := &keyDelivery{userID: in.UserID, deviceID: in.DeviceID}
 	for _, row := range rows {
+		payload, err := keys.payload(ctx, row)
+		if err != nil {
+			return nil, err
+		}
 		out.Items = append(out.Items, PullItem{
 			Kind:                row.Kind,
 			SyncID:              row.SyncID,
 			ScopeSyncID:         row.ScopeSyncID,
 			AgentredFingerprint: row.AgentredFingerprint,
-			Payload:             []byte(row.Payload),
+			Payload:             payload,
 			Version:             row.Version,
 			UpdatedAt:           row.SyncUpdatedAt,
 			OriginFingerprint:   row.OriginFingerprint,
@@ -636,11 +745,100 @@ func (s *syncSvc) Pull(ctx context.Context, in PullInput) (*PullOutput, error) {
 	return out, nil
 }
 
+// sealProviderPayload 把一条上行的 llm_provider 载荷里的 key 加密（providerkey.SealPayload），
+// 密文绑定在（账号, 这个供应商）上。上行的值一律当明文。失败只记 kind 与同步标识。
+func sealProviderPayload(ctx context.Context, userID int64, item PushItem) ([]byte, error) {
+	sealed, err := providerkey.SealPayload(providerkey.Default(), providerkey.Ref{UserID: userID, SyncID: item.SyncID}, string(item.Payload))
+	if err != nil {
+		logger.Ctx(ctx).Error("sync_svc.sealProviderPayload: provider api key not stored",
+			zap.Int64("userId", userID), zap.String("syncId", item.SyncID), zap.Error(err))
+		return nil, err
+	}
+	return []byte(sealed), nil
+}
+
+// keyDelivery 决定一行同步对象以什么样子交给这台设备：llm_provider 存着的 key 是密文，
+// 桌面端拿到解开的明文，别的设备拿到去掉 key 的载荷；别的 kind 原样。设备 kind 只在
+// 真碰到 llm_provider 行时才查一次（大多数增量页没有）。
+type keyDelivery struct {
+	// userID 是这次读写的账号：行都是按它查出来的，密文也绑在它上面。
+	userID, deviceID int64
+	receives         *bool
+}
+
+func (d *keyDelivery) payload(ctx context.Context, row *sync_entity.SyncObject) ([]byte, error) {
+	if row.Kind != sync_entity.KindLLMProvider {
+		return []byte(row.Payload), nil
+	}
+	if d.receives == nil {
+		ok, err := deviceReceivesKeys(ctx, d.deviceID)
+		if err != nil {
+			return nil, err
+		}
+		d.receives = &ok
+	}
+	if !*d.receives {
+		return withoutAPIKeys(ctx, row.SyncID, []byte(row.Payload)), nil
+	}
+	// 打不开（配置里的密钥换了、密文被改过）就如实失败：绝不把一段密文当成 key 交给
+	// 桌面端，也不悄悄去掉 key 让它以为账号里这把 key 没了。
+	opened, err := providerkey.OpenPayload(providerkey.Default(), providerkey.Ref{UserID: d.userID, SyncID: row.SyncID}, row.Payload)
+	if err != nil {
+		logger.Ctx(ctx).Error("sync_svc.keyDelivery: provider api key cannot be opened",
+			zap.Int64("userId", d.userID), zap.String("syncId", row.SyncID), zap.Error(err))
+		return nil, err
+	}
+	return []byte(opened), nil
+}
+
+// deviceReceivesKeys 判这台设备拉取时能不能拿到供应商 key：账号同步只把 key 交给账号下
+// 的**桌面端**（规格 2026-11-25「凭据 › server」）。agentred 经租约按需拿 key，web / cli
+// 设备与查不到行的设备一律拿不到——判据缺席时按拿不到处置。
+func deviceReceivesKeys(ctx context.Context, deviceID int64) (bool, error) {
+	if deviceID == 0 {
+		return false, nil
+	}
+	row, err := device_repo.Device().Find(ctx, deviceID)
+	if err != nil {
+		return false, err
+	}
+	return row != nil && row.Kind == device_entity.KindDesktop, nil
+}
+
+// withoutAPIKeys 去掉载荷里每一层的 api_key（providerkey.StripPayload：键名按守卫同一套
+// 归一化比较，apiKey / api-key 一并去掉），其余键原样。墓碑也要过：server 侧落的墓碑保留着
+// 最后一版正文。
+//
+// 解不开的载荷不原样放行——那等于把 key 交出去——而是换成空对象并记一条告警（载荷
+// 内容不进日志）。落库前每一条都过了 GuardPayload，正常走不到这一支。
+func withoutAPIKeys(ctx context.Context, syncID string, payload []byte) []byte {
+	out, err := providerkey.StripPayload(string(payload))
+	if err != nil {
+		logger.Ctx(ctx).Warn("sync_svc.withoutAPIKeys: undecodable llm_provider payload withheld",
+			zap.String("syncId", syncID), zap.Error(err))
+		return []byte("{}")
+	}
+	return []byte(out)
+}
+
 // ReportLocalPaths 收下上报组的整份快照。它按设备分命名空间，与同步组无关：
 // 本机路径不在桌面端之间流动，删除靠「这次快照里没有它」生效。
+//
+// 这份快照同时是「这台机器上还有哪些项目的路径」的唯一判据（规格「数据与会话修正 ›
+// 项目默认设备」）：某个存活项目的默认设备正是这台机器、而这次快照里没有它，就在
+// **同一个事务**里把默认设备清成空串，随下行同步到其它设备。默认设备本身要求项目在
+// 那台设备上有路径（workspace_svc.checkProjectDefaultDevice），不清就会留下一个
+// 谁也写不出来的状态。路径为空的行等于「没配路径」——工作区视图（ProjectMachines、
+// deviceProjectPaths）与默认设备校验一律按 `Path != ""` 判，这里同一条。
+//
+// 指纹取自设备行，不取自请求：请求里没有指纹，也不该让一台设备声称自己是另一台。
+// 设备行查不到或指纹为空时只替换路径——没有指纹就指代不了任何一台具体机器（与
+// PurgeDeviceSyncObjects 的空指纹分支同理）。
 func (s *syncSvc) ReportLocalPaths(ctx context.Context, in LocalPathsInput) error {
 	now := s.now()
 	items := make([]*sync_entity.DeviceLocalPath, 0, len(in.Items))
+	// 这次真的报了路径的项目；空路径不算。
+	reported := make(map[string]bool, len(in.Items))
 	for _, it := range in.Items {
 		if it.ProjectSyncID == "" {
 			return i18n.NewError(ctx, code.InvalidParameter)
@@ -652,14 +850,54 @@ func (s *syncSvc) ReportLocalPaths(ctx context.Context, in LocalPathsInput) erro
 			Path:          it.Path,
 			Updatetime:    now,
 		})
+		if it.Path != "" {
+			reported[it.ProjectSyncID] = true
+		}
 	}
-	return sync_repo.SyncLocalPath().ReplaceSnapshot(ctx, in.UserID, in.DeviceID, items)
+	fingerprint, err := s.originFingerprintOf(ctx, in.DeviceID)
+	if err != nil {
+		return err
+	}
+	var version int64
+	// 与 Push 同一个次序（orgwrite.WithTx 先锁账号序列那一行）：路径行与项目行都排在
+	// 它之后。项目因此在锁**之后**读——读到的是最新默认设备，另一台机器或浏览器的
+	// 写入不可能在我们读与写之间插进来被旧副本覆盖。
+	if err := orgwrite.WithTx(ctx, in.UserID, func(txCtx context.Context) error {
+		if err := sync_repo.SyncLocalPath().ReplaceSnapshot(txCtx, in.UserID, in.DeviceID, items); err != nil {
+			return err
+		}
+		if fingerprint == "" {
+			return nil
+		}
+		projects, err := sync_repo.SyncObject().ListByKinds(txCtx, in.UserID,
+			[]string{sync_entity.KindProject})
+		if err != nil {
+			return err
+		}
+		// 只把这次快照里没有的项目交给清除入口：判据（存活、默认设备正是这个指纹、
+		// 只改那一个键）归 ProjectDefaultDeviceClearer，这里不复制一份。
+		missing := make([]*sync_entity.SyncObject, 0, len(projects))
+		for _, project := range projects {
+			if !reported[project.SyncID] {
+				missing = append(missing, project)
+			}
+		}
+		version, err = clearProjectDefaultDevice(txCtx, in.UserID, fingerprint, missing)
+		return err
+	}); err != nil {
+		return err
+	}
+	// 广播留在提交之后（理由见 orgwrite.WithTx）。没有要清的项目时 version 是 0：
+	// Broadcast 不发信号，这次上报也就不产生新版本号。
+	orgwrite.Broadcast(ctx, in.UserID, version)
+	return nil
 }
 
 // PutAvatar 按内容哈希存一份头像正文，与设备无关：同一张图在多少台设备上出现，
 // server 上都只有一行。
 func (s *syncSvc) PutAvatar(ctx context.Context, in AvatarInput) error {
-	if in.Content == "" || int64(len(in.Content)) > MaxAvatarBytes {
+	// 无效 UTF-8 不能落库：MySQL 的 1366 报错会带出几个字节的原文，随错误进日志。
+	if in.Content == "" || int64(len(in.Content)) > MaxAvatarBytes || !utf8.ValidString(in.Content) {
 		return i18n.NewError(ctx, code.InvalidParameter)
 	}
 	hash := strings.ToLower(strings.TrimSpace(in.ContentHash))
@@ -693,16 +931,18 @@ func (s *syncSvc) PurgeDeviceLocalPaths(ctx context.Context, deviceID int64) err
 	return sync_repo.SyncLocalPath().DeleteByDevice(ctx, deviceID)
 }
 
-// deviceScopedKinds 是「这台机器不在了就没有意义」的两类账号级对象：它的 CLI
-// 覆盖，以及它上面的项目路径。两者的 agentred_fingerprint 都是那台 daemon 的指纹，
-// 因此一条 WHERE 就能圈出来。
+// deviceScopedKinds 是「这台机器不在了就没有意义」的账号级对象：它按（运行时类型, 设备）
+// 存的 CLI 覆盖（device_cli_path），以及它上面的项目路径。它们的 agentred_fingerprint
+// 都是那台机器的指纹，因此一条 WHERE 就能圈出来。
 //
-// 其余对象一律不在此列：项目 / 部门 / Agent / llm_provider / 成员关系描述的是账号
-// 本身，一台机器离开账号不该让它们消失。**backend 身份与执行目标同样不在此列**，
-// 尽管一个 backend 现在明确带着它的运行设备（agentred_fingerprint）：后端是一份可以
-// 改指到另一台机器的配置，机器撤销之后它在控制台里如实标成「设备已撤销」等着用户
-// 改指（规格 2026-08-21「同步与身份」决策 8），替用户删掉才是丢东西。
-var deviceScopedKinds = []string{sync_entity.KindProjectLocation, sync_entity.KindAgentBackendCLI}
+// 其余对象一律不在此列：项目 / 部门 / Agent / 引擎配置 / llm_provider / 成员关系描述的是
+// 账号本身，一台机器离开账号不该让它们消失。
+//
+// device_pref（设备的标签与顺序位次）不在此列：它是用户对这台设备的账号级偏好，
+// 设备重新配对回来时仍该认得它。
+var deviceScopedKinds = []string{
+	sync_entity.KindProjectLocation, syncwire.KindDeviceCLIPath,
+}
 
 // PurgeDeviceSyncObjects 把只属于某台机器的账号级同步对象落墓碑：控制台「解除授权」
 // 与机器上 `agentred logout` 共用这一条路径（两者都经 device_svc.Revoke 到这里）。
@@ -757,6 +997,21 @@ func (s *syncSvc) PurgeDeviceSyncObjects(ctx context.Context, userID int64, fing
 			tombstoned += int(n)
 		}
 		lastVersion = versions.last
+		// 路径没了，默认设备就不能还是它（ProjectDefaultDeviceClearer）。
+		if !slices.ContainsFunc(rows, func(r *sync_entity.SyncObject) bool {
+			return r.Kind == sync_entity.KindProjectLocation
+		}) {
+			return nil
+		}
+		projects, err := sync_repo.SyncObject().ListByKinds(txCtx, userID, []string{sync_entity.KindProject})
+		if err != nil {
+			return err
+		}
+		last, err := clearProjectDefaultDevice(txCtx, userID, fingerprint, projects)
+		if err != nil {
+			return err
+		}
+		lastVersion = max(lastVersion, last)
 		return nil
 	})
 	if err != nil {

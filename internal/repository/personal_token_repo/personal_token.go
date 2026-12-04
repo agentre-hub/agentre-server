@@ -23,6 +23,9 @@ type PersonalTokenRepo interface {
 	FindByName(ctx context.Context, userID int64, name string) (*personal_token_entity.PersonalToken, error)
 	// ListByUser 交出账号下全部 token，按创建先后排列。
 	ListByUser(ctx context.Context, userID int64) ([]*personal_token_entity.PersonalToken, error)
+	// ListForAdmin 交出后台个人令牌清单的一页与整张表的条数（创建时间倒序，账号在同
+	// 一条 SQL 里 JOIN 出来）。见 admin.go。
+	ListForAdmin(ctx context.Context, q AdminTokenQuery) ([]*AdminToken, int64, error)
 	// UpdateSecret 把一行换成 e 上的新密钥与期限（token_hash / lifetime_ms / expires_at /
 	// rotated_at），名字、范围与对端指纹不动。只在这一行的密钥仍是 prevHash 时写：并发的
 	// 另一次轮换先换掉了它，这一次就不落（受影响 0 行），免得交出一枚已经被覆盖的密钥。
@@ -30,6 +33,9 @@ type PersonalTokenRepo interface {
 	UpdateSecret(ctx context.Context, e *personal_token_entity.PersonalToken, prevHash string) (int64, error)
 	// DeleteByName 吊销（硬删）账号下的一枚 token，返回受影响行数。
 	DeleteByName(ctx context.Context, userID int64, name string) (int64, error)
+	// DeleteByID 按主键删掉一行，交回是否真的删到了（并发下可能已经是 0 行）。后台按
+	// 主键吊销用：同名 token 可能已经被重建，按名字删会删错那一枚。
+	DeleteByID(ctx context.Context, id int64) (bool, error)
 	// TouchLastUsed 记下最近使用时刻。
 	TouchLastUsed(ctx context.Context, id, nowMs int64) error
 }
@@ -88,6 +94,14 @@ func (r *repo) UpdateSecret(ctx context.Context, e *personal_token_entity.Person
 func (r *repo) DeleteByName(ctx context.Context, userID int64, name string) (int64, error) {
 	res := db.Ctx(ctx).Where("user_id=? AND name=?", userID, name).Delete(&personal_token_entity.PersonalToken{})
 	return res.RowsAffected, res.Error
+}
+
+func (r *repo) DeleteByID(ctx context.Context, id int64) (bool, error) {
+	res := db.Ctx(ctx).Where("id=?", id).Delete(&personal_token_entity.PersonalToken{})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
 }
 
 func (r *repo) TouchLastUsed(ctx context.Context, id, nowMs int64) error {

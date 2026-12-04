@@ -65,18 +65,20 @@ func TestCreate(t *testing.T) {
 	r := NewUserIdentity()
 
 	// raw_profile 排在末尾：它带 default，gorm 把有默认值的列放到列表最后。
+	// 它是 json 列，参数必须是 string：开着 interpolateParams 时 []byte 会被插值成
+	// `_binary'…'`，MySQL 以 Error 3144 拒收（sqlmock 按类型严格比对，[]byte 对不上）。
 	mock.ExpectBegin()
 	mock.ExpectExec(regexp.QuoteMeta(
 		"INSERT INTO `user_identities` (`user_id`,`provider`,`provider_uid`,`provider_login`,"+
 			"`email`,`createtime`,`updatetime`,`raw_profile`) VALUES (?,?,?,?,?,?,?,?)")).
 		WithArgs(int64(99), "github", "1", "", "a@b.com",
-			sqlmock.AnyArg(), sqlmock.AnyArg(), []byte(`{"login":"x"}`)).
+			sqlmock.AnyArg(), sqlmock.AnyArg(), `{"login":"x"}`).
 		WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()
 
 	e := &user_identity_entity.UserIdentity{
 		UserID: 99, Provider: "github", ProviderUID: "1", Email: "a@b.com",
-		RawProfile: []byte(`{"login":"x"}`),
+		RawProfile: `{"login":"x"}`,
 	}
 	assert.NoError(t, r.Create(ctx, e))
 	assert.NoError(t, mock.ExpectationsWereMet())

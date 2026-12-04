@@ -114,6 +114,18 @@ func NormalizeDisplayName(s string) (string, bool) {
 	return name, true
 }
 
+// StoredName 是这台设备自己带着的名字：用户设过的备注名优先，其次是设备自报名。
+// 两个都没有时是空串——界面上怎么称呼由 EffectiveName 决定，这一格不代替它。
+func (d *Device) StoredName() string {
+	if d == nil {
+		return ""
+	}
+	if name := strings.TrimSpace(d.DisplayName); name != "" {
+		return name
+	}
+	return strings.TrimSpace(d.Name)
+}
+
 // EffectiveName 是这台设备在界面上到底叫什么：用户设过备注名就用它，没设就回落到设备
 // 自报名，两个都没有时回落到指纹缩写。
 //
@@ -123,8 +135,8 @@ func (d *Device) EffectiveName() string {
 	if d == nil {
 		return ""
 	}
-	if name := strings.TrimSpace(d.DisplayName); name != "" {
+	if name := d.StoredName(); name != "" {
 		return name
 	}
-	return DisplayName(d.Name, d.Fingerprint)
+	return DisplayName("", d.Fingerprint)
 }

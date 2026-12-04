@@ -410,9 +410,9 @@ func TestDeleteOnMachine_MachineOffline_ReportsOffline(t *testing.T) {
 	require.ErrorIs(t, err, ErrMachineOffline)
 }
 
-// Given 执行端太老、根本不认识这个 typed RPC method;When 把删除传过去;
-// Then 报「不支持」——它必须与「这一次没删成」分开:后者等机器回来再删一遍就成了,
-// 前者重试多少次都是同一个结果,留待办等于对着一台永远答不了的机器重放。
+// Given 执行端对这个 typed RPC method 回了「方法不存在」;When 把删除传过去;
+// Then 对端的错误原样上交 —— 这一层不替调用方翻译 wire 错误码(两端版本必须完全相同,
+// 少一个方法不是「对面太老」,而是这一次没删成,由调用方按普通失败留待办)。
 func TestDeleteOnMachine_MethodNotFound_PreservesProtocolError(t *testing.T) {
 	rig := newResidentRig(t)
 	newFakeSaves()
@@ -531,10 +531,10 @@ func TestReplayPendingDeletes_MachineStillOffline_KeepsTodos(t *testing.T) {
 	assert.Equal(t, []agent_session_entity.DeleteTodo{todo(testUserID, testMachine, conv42)}, todos.pending())
 }
 
-// Given 执行端太老、这辈子都不认识 typed session.delete;When 巡检补做;
-// Then 待办勾掉、不再重放 —— 重试多少次都是同一个结果,留着只会对着一台永远答不了
-// 的机器重放到天荒地老(与 saved_session_svc 那一侧同一条判据)。
-func TestReplayPendingDeletes_MethodNotFound_DropsTodoAndReportsProtocolError(t *testing.T) {
+// Given 执行端对 typed session.delete 回了「方法不存在」(RPC -32601);When 巡检补做;
+// Then 待办**留着**、下一轮再来 —— 两端版本必须完全相同,所以这不是「对面太老」的
+// 永久失败,而是这一次没删成:与其它错误同一条判据,用户的删除请求不能丢。
+func TestReplayPendingDeletes_MethodNotFound_KeepsTodoForTheNextPass(t *testing.T) {
 	rig := newResidentRig(t)
 	newFakeSaves()
 	rig.peer.deleteErr = &rpcerror.Error{Code: rpcerror.CodeMethodNotFound, Message: "Method not found"}
@@ -544,12 +544,13 @@ func TestReplayPendingDeletes_MethodNotFound_DropsTodoAndReportsProtocolError(t 
 
 	err := NewSessions(a.sup).ReplayPendingDeletes(context.Background())
 
-	require.Error(t, err, "当前协议缺少必需方法是实现错误")
-	assert.Empty(t, todos.pending(), "协议实现错误不可通过定时重试恢复")
+	require.Error(t, err, "这一轮如实报错")
+	assert.Equal(t, []agent_session_entity.DeleteTodo{todo(testUserID, testMachine, conv42)}, todos.pending(),
+		"用户的删除请求不能被丢掉,下一轮还要再试")
 }
 
 // Given 这一次没删成(那一端报了个别的错);When 巡检补做;
-// Then 待办留着,下一轮再来 —— 这与「对面太老」必须分开。
+// Then 待办留着,下一轮再来 —— 与「方法不存在」同一条判据。
 func TestReplayPendingDeletes_PeerFailedThisTime_KeepsTodoForTheNextPass(t *testing.T) {
 	rig := newResidentRig(t)
 	newFakeSaves()

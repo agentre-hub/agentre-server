@@ -166,38 +166,43 @@ const agents = [
     name: "Backend Agent",
     avatar_color: "agent-1",
     project_sync_ids: [],
-    has_available_target: true,
-    exec_targets: [
-      {
-        rank: 1,
-        device_name: "Study Mini",
-        availability: "available",
-        current: true,
-      },
-    ],
+    runnable: true,
+    engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
+    engine_follows: true,
   },
 ];
 
 const plan = {
   agent_sync_id: "agent-1",
-  tiers: [
+  found: true,
+  chosen_by: "account_order",
+  engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
+  devices: [
     {
-      rank: 1,
-      backend_sync_id: "b-a",
       device_id: 20,
+      device_fingerprint: "fp-a",
       device_name: "Study Mini",
-      backend_type: "claudecode",
       kind: "agentred",
-      availability: "available",
-      current: true,
+      eligible: true,
+      chosen: true,
+      reason: {
+        code: "",
+        last_seen: 0,
+        runtime: "",
+        labels: [],
+        project: "",
+        provider: "",
+        engine: "",
+      },
     },
   ],
   chosen: {
     device_fingerprint: "fp-a",
     device_id: 20,
     device_name: "Study Mini",
-    backend_type: "claudecode",
     kind: "agentred",
+    engine_sync_id: "p-1",
+    runtime: "claudecode",
   },
   projects: [],
 };

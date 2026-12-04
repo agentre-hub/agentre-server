@@ -110,6 +110,9 @@ export interface ImportMachine {
   id: number;
   name: string;
   online: boolean;
+  /** 同名设备靠这两格分开；宿主给不出时保持原来的名字。 */
+  kind?: string;
+  fingerprint?: string;
 }
 
 export interface SessionImportDeps {
@@ -147,6 +150,9 @@ export function createBrowserSessionImportPorts(
       id: String(d.id),
       name: d.name,
       online: d.online,
+      // 共享包按这两格把它列出来的同名设备分开。
+      ...(d.kind ? { kind: d.kind as "agentred" | "desktop" } : {}),
+      ...(d.fingerprint ? { fingerprint: d.fingerprint } : {}),
       // 浏览器不是任何一台机器：这份名单里没有「本机」那一档，对话框因此落到
       // 第一台（它自己的 `?? ports.devices[0]` 兜底）。
       local: false,
@@ -155,9 +161,9 @@ export function createBrowserSessionImportPorts(
       id: a.sync_id,
       name: a.name,
       color: a.avatar_color,
-      // Agent 的后端取「当前生效的那一档」——包按候选后端过滤，与另一个后端的
-      // 候选配不上的 agent 不会列出来。一档都没有的 agent 后端留空。
-      backend: agentBackend(a),
+      // Agent 的后端取生效引擎配置的运行时——包按候选后端过滤，与另一个后端的
+      // 候选配不上的 agent 不会列出来。一份配置都解析不到的 agent 后端留空。
+      backend: a.engine?.runtime ?? "",
     })),
 
     listCandidates: async (req): Promise<ImportCandidatesResult> => {
@@ -269,12 +275,4 @@ export function createBrowserSessionImportPorts(
 
     openSession: (sessionId) => deps.openSession(lastDeviceId, sessionId),
   };
-}
-
-/** 取一个 Agent 当前生效那一档的后端类型；一档都没有时留空。 */
-function agentBackend(agent: NewConvAgent): string {
-  const targets = agent.exec_targets ?? [];
-  const current = targets.find((t) => t.current && t.backend_type);
-  if (current?.backend_type) return current.backend_type;
-  return targets.find((t) => t.backend_type)?.backend_type ?? "";
 }

@@ -47,6 +47,14 @@ spec:
             {{- toYaml .Values.securityContext | nindent 12 }}
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # 主密钥改成环境变量注入（显式配置优先）：没配就由 secret.yaml 首装生成并保留，
+          # 部署者不需要自己跑 openssl。
+          env:
+            - name: AGENTRE_SERVER_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "agentre-server.encryptionKeySecretName" . }}
+                  key: encryption-key
           ports:
             - name: http
               containerPort: {{ .Values.containerPort }}

@@ -15,8 +15,19 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/portforward_link_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/repository/portforward_link_repo/mock_portforward_link_repo"
 )
+
+// setPortForwardDomain 改一次运行设置里的转发域，用例结束时还原。
+func setPortForwardDomain(t *testing.T, domain string) {
+	t.Helper()
+	prev := runtimesettings.Current()
+	t.Cleanup(func() { runtimesettings.Set(prev) })
+	v := prev
+	v.PortForwardDomain = domain
+	runtimesettings.Set(v)
+}
 
 // bizError 取一个服务层错误上钉着的业务码与状态码（与 device_svc 测试同一个约定）。
 func bizError(t *testing.T, err error) *httputils.Error {
@@ -38,7 +49,8 @@ func newLinksForTest(t *testing.T, cfg LinkConfig) (*Links, *mock_portforward_li
 // 对同一个 (设备, 映射 id) 重复调用，拿到的永远是已经分配过的那个前缀（决策 2），
 // 不生成新的随机值——这是幂等分配的第一步。
 func TestLink_GivenAnExistingRow_ReturnsItsPrefixWithoutCreating(t *testing.T) {
-	l, repo := newLinksForTest(t, LinkConfig{BaseDomain: "fw.agentre.docker.local", PublicURL: "http://docker.local:8443"})
+	setPortForwardDomain(t, "fw.agentre.docker.local")
+	l, repo := newLinksForTest(t, LinkConfig{PublicURL: "http://docker.local:8443"})
 	repo.EXPECT().FindByDeviceMapping(gomock.Any(), int64(12), int64(3)).
 		Return(&portforward_link_entity.PortForwardLink{
 			Prefix: "abcdefghijkl", UserID: 7, DeviceID: 12, MappingID: 3,
@@ -53,7 +65,8 @@ func TestLink_GivenAnExistingRow_ReturnsItsPrefixWithoutCreating(t *testing.T) {
 
 // 首次调用：没有已有行，服务生成一个 12 位小写 base32 前缀并落库。
 func TestLink_GivenNoExistingRow_GeneratesA12CharLowercaseBase32Prefix(t *testing.T) {
-	l, repo := newLinksForTest(t, LinkConfig{BaseDomain: "fw.agentrehub.com", PublicURL: "https://app.agentrehub.com"})
+	setPortForwardDomain(t, "fw.agentrehub.com")
+	l, repo := newLinksForTest(t, LinkConfig{PublicURL: "https://app.agentrehub.com"})
 	repo.EXPECT().FindByDeviceMapping(gomock.Any(), int64(12), int64(3)).Return(nil, nil)
 	var created *portforward_link_entity.PortForwardLink
 	repo.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(
@@ -80,7 +93,8 @@ func TestLink_GivenNoExistingRow_GeneratesA12CharLowercaseBase32Prefix(t *testin
 // 「转发地址的 scheme 与端口跟 PublicURL 一致，所以 dev 上是
 // http://<前缀>.fw.agentre.docker.local:8443/」）。
 func TestLink_ForwardURL_FollowsPublicURLSchemeAndPort(t *testing.T) {
-	l, repo := newLinksForTest(t, LinkConfig{BaseDomain: "fw.agentre.docker.local", PublicURL: "http://docker.local:8443"})
+	setPortForwardDomain(t, "fw.agentre.docker.local")
+	l, repo := newLinksForTest(t, LinkConfig{PublicURL: "http://docker.local:8443"})
 	repo.EXPECT().FindByDeviceMapping(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil)
 	repo.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)
 
@@ -93,7 +107,8 @@ func TestLink_ForwardURL_FollowsPublicURLSchemeAndPort(t *testing.T) {
 // 并发的第一次分配：Create 撞在 (device_id, mapping_id) 唯一键上，说明另一个请求
 // 刚刚写完那一行，重新查一次拿到它、而不是把冲突当成错误上抛。
 func TestLink_GivenConcurrentFirstAllocation_ReturnsTheWinnersRow(t *testing.T) {
-	l, repo := newLinksForTest(t, LinkConfig{BaseDomain: "fw.agentrehub.com", PublicURL: "https://app.agentrehub.com"})
+	setPortForwardDomain(t, "fw.agentrehub.com")
+	l, repo := newLinksForTest(t, LinkConfig{PublicURL: "https://app.agentrehub.com"})
 	dup := &mysql.MySQLError{Number: 1062, Message: "Duplicate entry '12-3' for key 'port_forward_links.uk_pfl_device_mapping'"}
 	gomock.InOrder(
 		repo.EXPECT().FindByDeviceMapping(gomock.Any(), int64(12), int64(3)).Return(nil, nil),
@@ -111,7 +126,8 @@ func TestLink_GivenConcurrentFirstAllocation_ReturnsTheWinnersRow(t *testing.T) 
 // 随机前缀本身撞了 uk_pfl_prefix（全局唯一）：重新生成一个再试，而不是把碰撞当成
 // 错误上抛——碰撞是这个码空间下的常规事件，不是异常。
 func TestLink_GivenPrefixCollision_RetriesWithANewPrefix(t *testing.T) {
-	l, repo := newLinksForTest(t, LinkConfig{BaseDomain: "fw.agentrehub.com", PublicURL: "https://app.agentrehub.com"})
+	setPortForwardDomain(t, "fw.agentrehub.com")
+	l, repo := newLinksForTest(t, LinkConfig{PublicURL: "https://app.agentrehub.com"})
 	dup := &mysql.MySQLError{Number: 1062, Message: "Duplicate entry 'xxxxxxxxxxxx' for key 'port_forward_links.uk_pfl_prefix'"}
 	repo.EXPECT().FindByDeviceMapping(gomock.Any(), int64(12), int64(3)).Return(nil, nil)
 	first := repo.EXPECT().Create(gomock.Any(), gomock.Any()).Return(dup)
@@ -123,9 +139,10 @@ func TestLink_GivenPrefixCollision_RetriesWithANewPrefix(t *testing.T) {
 	assert.Len(t, got.Prefix, 12)
 }
 
-// 没配 base_domain 的部署不提供转发（spec「配置」），答复是「这个部署此刻提供不了
+// 转发域为空（运行设置里没配）的部署不提供转发（spec「配置」），答复是「这个部署此刻提供不了
 // 端口转发」——不查库、不生成前缀，与某一台设备或映射无关。
-func TestLink_GivenNoBaseDomain_ReturnsUnavailableWithoutTouchingTheRepo(t *testing.T) {
+func TestLink_GivenNoDomain_ReturnsUnavailableWithoutTouchingTheRepo(t *testing.T) {
+	setPortForwardDomain(t, "")
 	l, repo := newLinksForTest(t, LinkConfig{PublicURL: "https://app.agentrehub.com"})
 	repo.EXPECT().FindByDeviceMapping(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 	repo.EXPECT().Create(gomock.Any(), gomock.Any()).Times(0)
@@ -140,7 +157,8 @@ func TestLink_GivenNoBaseDomain_ReturnsUnavailableWithoutTouchingTheRepo(t *test
 
 // Host 分发按前缀反查那一行（S4）：查到交回，查不到交回 nil，不当成错误。
 func TestFindByPrefix_ReturnsTheRowOrNil(t *testing.T) {
-	l, repo := newLinksForTest(t, LinkConfig{BaseDomain: "fw.agentrehub.com", PublicURL: "https://app.agentrehub.com"})
+	setPortForwardDomain(t, "fw.agentrehub.com")
+	l, repo := newLinksForTest(t, LinkConfig{PublicURL: "https://app.agentrehub.com"})
 	row := &portforward_link_entity.PortForwardLink{Prefix: "abcdefghijkl", UserID: 7, DeviceID: 12, MappingID: 3}
 	repo.EXPECT().FindByPrefix(gomock.Any(), "abcdefghijkl").Return(row, nil)
 	repo.EXPECT().FindByPrefix(gomock.Any(), "mnopqrstuvwx").Return(nil, nil)
@@ -156,6 +174,19 @@ func TestFindByPrefix_ReturnsTheRowOrNil(t *testing.T) {
 
 // 授权回跳要拼的是同一个地址：ForwardURL 与分配结果里的 URL 是同一个串。
 func TestForwardURL_IsTheSameAddressTheLinkCarries(t *testing.T) {
-	l, _ := newLinksForTest(t, LinkConfig{BaseDomain: "fw.agentre.docker.local", PublicURL: "http://docker.local:8443"})
+	setPortForwardDomain(t, "fw.agentre.docker.local")
+	l, _ := newLinksForTest(t, LinkConfig{PublicURL: "http://docker.local:8443"})
 	assert.Equal(t, "http://abcdefghijkl.fw.agentre.docker.local:8443/", l.ForwardURL("abcdefghijkl"))
+}
+
+// 转发域每次使用都从运行设置取，后台改了下一次拼出的地址就跟着变；取值按小写、
+// 去掉结尾的点归一。
+func TestForwardURL_GivenDomainChanges_ReadsTheSettingOnEveryCall(t *testing.T) {
+	l, _ := newLinksForTest(t, LinkConfig{PublicURL: "http://docker.local:8443"})
+
+	setPortForwardDomain(t, "fw.old.example")
+	assert.Equal(t, "http://abcdefghijkl.fw.old.example:8443/", l.ForwardURL("abcdefghijkl"))
+
+	setPortForwardDomain(t, "FW.New.Example.")
+	assert.Equal(t, "http://abcdefghijkl.fw.new.example:8443/", l.ForwardURL("abcdefghijkl"))
 }

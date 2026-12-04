@@ -52,6 +52,34 @@ export interface MirrorSessionItem {
   /** CLI 自带模型选择（空 = 跟随 Agent 绑定；"cli-default" | "fixed"）及其模型 id。 */
   cli_model_mode?: string;
   cli_model?: string;
+  /**
+   * 承载这条对话的设备已从账号移除。**只有按 conversation_id 精确查这一行时才有**：
+   * 列表、组骨架与别的读端都不带它。名字是设备最后的称呼，可能为空（控制台自己显示
+   * 指纹前 12 位）。
+   */
+  removed_device?: { name: string };
+}
+
+/** 已移除的设备：指纹是寻址与悬停用的那一格，name 是最后的称呼（可能为空）。 */
+export interface RemovedDevice {
+  fingerprint: string;
+  name: string;
+}
+
+/**
+ * 一行镜像 → 已移除设备。没有 removed_device 这一格时交回 undefined。
+ *
+ * 指纹取 row 上承载设备那一格：服务端只在设备确实已移除时才填 removed_device，
+ * 两者因此是同一个事实的两半。
+ */
+export function removedDeviceOf(
+  row: MirrorSessionItem,
+): RemovedDevice | undefined {
+  if (!row.removed_device) return undefined;
+  return {
+    fingerprint: row.device_fingerprint,
+    name: row.removed_device.name ?? "",
+  };
 }
 
 /**
@@ -151,7 +179,7 @@ export function mirrorRowToSummary(row: MirrorSessionItem): SessionSummary {
  * 走 `machine:` 而不是 `conversation:`：目标就是「那一台」，而服务端按对话解析出的是
  * **承载**机器，正是这里要绕开的那一台。
  *
- * 够不着（那台离线、或它太老不认识这个方法）时**抛出**，由调用方折进「只写成一台」：
+ * 够不着（那台离线等）时**抛出**，由调用方折进「只写成一台」：
  * 这一次选择在承载者上确实生效了，回滚掉是在说一句假话。
  */
 export async function writeModelTargetToOrigin(
@@ -169,7 +197,7 @@ export async function writeModelTargetToOrigin(
  *
  * 与上面那一跳逐字同构，理由也同一条：两边各有一份自己的会话行，只写承载者的话，
  * 用户在发起端打开会看到旧档位。`reasoningEffort` 空串是**要写下去的值**（改回
- * 跟随后端配置），不是「不改」，所以这里不做任何空值省略。
+ * 跟随引擎配置），不是「不改」，所以这里不做任何空值省略。
  *
  * 够不着时**抛出**，由调用方折进「只写成一台」：承载者上那一次确实生效了，回滚掉
  * 是在说一句假话。

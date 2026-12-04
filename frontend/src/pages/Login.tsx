@@ -45,6 +45,8 @@ export const KNOWN_ERRORS = [
   "github_email_missing",
   "access_denied",
   "user_banned",
+  "registration_closed",
+  "email_domain_not_allowed",
 ] as const;
 
 /**

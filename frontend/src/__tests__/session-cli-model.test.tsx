@@ -131,13 +131,18 @@ function wire(s: Scenario = {}) {
           {
             sync_id: "ag-1",
             name: "Claude",
-            exec_targets: [{ backend_sync_id: "backend-1", current: true }],
+            engine: {
+              sync_id: "backend-1",
+              name: "Claude work",
+              runtime: "claudecode",
+            },
+            engine_follows: true,
           },
         ],
       };
-    if (path === "/v1/engine/backends")
+    if (path === "/v1/engine/profiles")
       return {
-        backends: [
+        profiles: [
           {
             sync_id: "backend-1",
             type: "claudecode",
@@ -153,12 +158,15 @@ function wire(s: Scenario = {}) {
           },
         ],
       };
-    if (path === "/v1/engine/cli-overlays") {
+    // CLI 路径是「设备 × 运行时」的覆盖（设置 › 设备），不再挂在后端上。
+    if (path === "/v1/engine/device-cli-paths") {
       if (s.overlaysFail) throw new Error("overlays unavailable");
       return {
-        overlays: [
+        cli_paths: [
+          { runtime: "codex", fingerprint: "fp-1", cli_path: "/opt/codex" },
+          { runtime: "claudecode", fingerprint: "fp-2", cli_path: "/x" },
           {
-            backend_sync_id: "backend-1",
+            runtime: "claudecode",
             fingerprint: "fp-1",
             cli_path: "/opt/claude",
           },
@@ -289,6 +297,9 @@ async function sendInComposer(text: string) {
   );
   composerEditable().editor?.commands.setContent(`<p>${text}</p>`);
   fireEvent.keyDown(composerEditable(), { key: "Enter" });
+  // 发出后输入框要到下一帧才收回焦点。不等它落下就打开模型弹层，焦点一走弹层就关，
+  // 已经找到的那一项点下去什么都不会发生。
+  await waitFor(() => expect(document.activeElement).toBe(composerEditable()));
 }
 
 beforeEach(async () => {

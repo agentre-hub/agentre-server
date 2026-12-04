@@ -344,6 +344,34 @@ func (s *personalTokenSvc) Delete(ctx context.Context, caller Caller, name strin
 	return nil
 }
 
+// RevokeByID 按主键吊销任意账号的一枚 token，交回被吊销的那一行（后台「连接 · 个人
+// 令牌」用它拼审计对象名）。
+//
+// 与所有者按名字吊销是同一个结果：删掉那一行之后 ResolveBearer 按摘要查不到它，中继
+// 连接心跳的 WatchRelayCredential 也随之判定撤销。按主键而不是按名字删，是因为后台只
+// 知道行 id：同名 token 可能已经被所有者重建，按名字删会删错那一枚。鉴权由调用方负责
+// （目前只有管理后台会调它）。
+func RevokeByID(ctx context.Context, id int64) (*personal_token_entity.PersonalToken, error) {
+	repo := personal_token_repo.PersonalToken()
+	row, err := repo.Find(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if row == nil {
+		return nil, i18n.NewNotFoundError(ctx, code.NotFound)
+	}
+	deleted, err := repo.DeleteByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if !deleted {
+		return nil, i18n.NewNotFoundError(ctx, code.NotFound)
+	}
+	logger.Ctx(ctx).Info("personal_token_svc.RevokeByID: 个人 token 已吊销",
+		zap.Int64("accountId", row.UserID), zap.String("tokenName", row.Name))
+	return row, nil
+}
+
 // ResolveBearer 按摘要解析一枚个人 token。
 //
 // 有效 = 带 TokenPrefix、摘要存在（删除即吊销，轮换换掉了旧摘要）、未到期。不带前缀的串

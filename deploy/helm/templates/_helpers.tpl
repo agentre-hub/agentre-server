@@ -40,3 +40,11 @@ app.kubernetes.io/part-of: agentre
 app.kubernetes.io/name: {{ include "agentre-server.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
+
+{{/*
+加密密钥 Secret 的名字：配了 encryptionKey.existingSecret 就用那个，否则用 chart 自建的。
+secret.yaml 建 Secret 与 deployment.yaml 注入环境变量都走这里，两处必须一致。
+*/}}
+{{- define "agentre-server.encryptionKeySecretName" -}}
+{{- default (include "agentre-server.fullname" .) .Values.encryptionKey.existingSecret }}
+{{- end }}

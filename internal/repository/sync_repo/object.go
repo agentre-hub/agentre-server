@@ -4,7 +4,6 @@ package sync_repo
 import (
 	"context"
 
-	"github.com/cago-frame/cago/database/db"
 	"gorm.io/gorm/clause"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
@@ -43,8 +42,7 @@ type SyncObjectRepo interface {
 	// ListByKinds 取账号下这些类型里全部存活的行（墓碑不返回），不分页——
 	// web 控制台读账号级快照（总览页的 Agent 清单、设备展开的项目清单）要的是
 	// 当前状态的完整集合，不是同步用的增量游标。R6 的级联删除同样用它取回账号下
-	// 的存活执行目标，再在 Go 里按载荷里的 backend_sync_id 挑出引用者
-	// （见 sync_svc.tombstoneExecTargetsOf）。
+	// 的存活行，再在 Go 里按载荷里的引用挑出引用者（见 workspace_svc.tombstoneCascade）。
 	ListByKinds(ctx context.Context, userID int64, kinds []string) ([]*sync_entity.SyncObject, error)
 	// ListLiveByFingerprint 取账号下这些类型里、agentred_fingerprint 命中某台机器的
 	// 全部**存活**行：一台设备离开账号时，只属于它的那些行据此圈定并落墓碑。
@@ -52,10 +50,29 @@ type SyncObjectRepo interface {
 	// fingerprint 由调用方保证非空（空串是「当前这台桌面端」的相对引用，见
 	// sync_svc.PurgeDeviceSyncObjects）。
 	ListLiveByFingerprint(ctx context.Context, userID int64, fingerprint string, kinds []string) ([]*sync_entity.SyncObject, error)
+	// ListAllByKindAfter 跨账号取这个类型里主键大于 afterID 的行，按主键升序、至多 limit
+	// 行，**墓碑也返回**——墓碑保留着最后一版载荷。调用方拿本页最后一行的 ID 当下一页的
+	// afterID，逐页扫完全表。它只服务启动期的供应商密钥检查，不是某个账号的读路径。
+	ListAllByKindAfter(ctx context.Context, kind string, afterID int64, limit int) ([]*sync_entity.SyncObject, error)
+	// ReplacePayload 只换这一行的载荷，version、updated_at、updatetime 都不动，于是不会
+	// 被任何设备当成一次修改。**只能用于内容不变、只换存储形态的改写**（换一把密钥重新
+	// 加密），并且必须在用 FindForUpdate 锁住这一行的同一个事务里调用：payload 是 JSON
+	// 列，MySQL 会把文本规范化，拿旧载荷的文本当 WHERE 条件挡不住并发改写。
+	ReplacePayload(ctx context.Context, id int64, payload string) error
 	// DeleteTombstonesBefore 真正删掉删除时间早于 cutoff 的墓碑行（决策 9），
 	// 返回删掉的行数。cutoff 由 service 按墓碑窗口算出：窗口内的墓碑必须留着，
 	// 它是尚未拉取的设备赖以知道「这行被删了」的唯一凭据。
 	DeleteTombstonesBefore(ctx context.Context, cutoff int64) (int64, error)
+	// StorageBytesByUsers 一次给出这些账号的同步数据占用（对象载荷 + 头像正文，
+	// 单位字节，按账号分组的查询）。口径定在这里，账号清单与用量页共用。
+	StorageBytesByUsers(ctx context.Context, userIDs []int64) (map[int64]int64, error)
+	// StorageBytesByAllUsers 一次给出全站每个账号的同步数据占用，口径同上，只是不传
+	// 账号名单。用量页的合计与排行都要跨账号读，不能按账号逐条查。
+	StorageBytesByAllUsers(ctx context.Context) (map[int64]int64, error)
+	// CountLiveByKind 数出账号名下某一类存活对象的行数，**不解载荷**：后台账号详情
+	// 只报「供应商个数」，把每一家的名字、地址和 key 读上来看一眼再丢掉，正是
+	// 2026-12-03 规格 Hard invariant 要避免的那种读。
+	CountLiveByKind(ctx context.Context, userID int64, kind string) (int64, error)
 }
 
 // NaturalKey 是带自然键的对象（路径记录、CLI 覆盖）在账号内的自然键，与
@@ -79,11 +96,14 @@ func NewSyncObject() SyncObjectRepo       { return &objectRepo{} }
 type objectRepo struct{}
 
 func (r *objectRepo) Find(ctx context.Context, userID int64, syncID string) (*sync_entity.SyncObject, error) {
-	return dbutil.FindOne[sync_entity.SyncObject](db.Ctx(ctx).Where("user_id=? AND sync_id=?", userID, syncID))
+	return dbutil.FindOne[sync_entity.SyncObject](
+		objectSession(ctx, userID, syncID, "").Where("user_id=? AND sync_id=?", userID, syncID))
 }
 
 func (r *objectRepo) FindForUpdate(ctx context.Context, userID int64, syncID string) (*sync_entity.SyncObject, error) {
-	return dbutil.FindOne[sync_entity.SyncObject](db.Ctx(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).Where("user_id=? AND sync_id=?", userID, syncID))
+	return dbutil.FindOne[sync_entity.SyncObject](
+		objectSession(ctx, userID, syncID, "").
+			Clauses(clause.Locking{Strength: "UPDATE"}).Where("user_id=? AND sync_id=?", userID, syncID))
 }
 
 // FindLocationByNaturalKey 只看存活的那一行：墓碑不占（账号, 项目, 指纹），
@@ -91,7 +111,7 @@ func (r *objectRepo) FindForUpdate(ctx context.Context, userID int64, syncID str
 func (r *objectRepo) FindLocationByNaturalKey(
 	ctx context.Context, userID int64, projectSyncID, fingerprint string,
 ) (*sync_entity.SyncObject, error) {
-	return dbutil.FindOne[sync_entity.SyncObject](db.Ctx(ctx).Where(
+	return dbutil.FindOne[sync_entity.SyncObject](objectSession(ctx, userID, "", sync_entity.KindProjectLocation).Where(
 		"user_id=? AND kind=? AND scope_sync_id=? AND agentred_fingerprint=? AND deleted_at=0",
 		userID, sync_entity.KindProjectLocation, projectSyncID, fingerprint,
 	))
@@ -125,7 +145,7 @@ func (r *objectRepo) FindLocationByNaturalKey(
 // 给设备一句 Accepted 加一个库里根本不存在的版本号，这次上行就此消失，两端都以为写
 // 成功了。上抛最坏只是整批失败，客户端重推时会取到一个更大的版本号、走回 UPDATE。
 func (r *objectRepo) Save(ctx context.Context, obj *sync_entity.SyncObject) error {
-	updated := db.Ctx(ctx).Model(&sync_entity.SyncObject{}).
+	updated := objectSession(ctx, obj.UserID, obj.SyncID, obj.Kind).Model(&sync_entity.SyncObject{}).
 		Where("user_id=? AND sync_id=? AND version<?", obj.UserID, obj.SyncID, obj.Version).
 		Updates(map[string]interface{}{
 			"kind":                 obj.Kind,
@@ -145,7 +165,7 @@ func (r *objectRepo) Save(ctx context.Context, obj *sync_entity.SyncObject) erro
 		return nil
 	}
 
-	return db.Ctx(ctx).Create(obj).Error
+	return objectSession(ctx, obj.UserID, obj.SyncID, obj.Kind).Create(obj).Error
 }
 
 // FindMany 按块发 `sync_id IN`。sync_id 是 utf8mb4_0900_bin，库里的相等就是 Go 里的
@@ -154,7 +174,7 @@ func (r *objectRepo) FindMany(ctx context.Context, userID int64, syncIDs []strin
 	out := make(map[string]*sync_entity.SyncObject, len(syncIDs))
 	for start := 0; start < len(syncIDs); start += syncObjectBatchSize {
 		var rows []*sync_entity.SyncObject
-		if err := db.Ctx(ctx).Where("user_id=? AND sync_id IN ?", userID,
+		if err := objectSession(ctx, userID, "", "").Where("user_id=? AND sync_id IN ?", userID,
 			syncIDs[start:min(start+syncObjectBatchSize, len(syncIDs))]).Find(&rows).Error; err != nil {
 			return nil, err
 		}
@@ -180,7 +200,7 @@ func (r *objectRepo) FindLiveByNaturalKeys(
 			tuples = append(tuples, []interface{}{k.ScopeSyncID, k.AgentredFingerprint, k.Kind})
 		}
 		var rows []*sync_entity.SyncObject
-		if err := db.Ctx(ctx).Where(
+		if err := objectSession(ctx, userID, "", "").Where(
 			"user_id=? AND (scope_sync_id, agentred_fingerprint, live_natural_key) IN ?", userID, tuples,
 		).Find(&rows).Error; err != nil {
 			return nil, err
@@ -197,7 +217,7 @@ func (r *objectRepo) FindLiveByNaturalKeys(
 func (r *objectRepo) CreateBatch(ctx context.Context, objs []*sync_entity.SyncObject) error {
 	for start := 0; start < len(objs); start += syncObjectBatchSize {
 		chunk := objs[start:min(start+syncObjectBatchSize, len(objs))]
-		if err := db.Ctx(ctx).Create(&chunk).Error; err != nil {
+		if err := batchObjectSession(ctx, chunk).Create(&chunk).Error; err != nil {
 			return err
 		}
 	}
@@ -205,7 +225,7 @@ func (r *objectRepo) CreateBatch(ctx context.Context, objs []*sync_entity.SyncOb
 }
 
 func (r *objectRepo) Tombstone(ctx context.Context, id, version, nowMs int64) (int64, error) {
-	res := db.Ctx(ctx).Model(&sync_entity.SyncObject{}).
+	res := objectRowSession(ctx, id).Model(&sync_entity.SyncObject{}).
 		Where("id=? AND deleted_at=0", id).
 		Updates(map[string]interface{}{"deleted_at": nowMs, "version": version, "updatetime": nowMs})
 	return res.RowsAffected, res.Error
@@ -213,7 +233,7 @@ func (r *objectRepo) Tombstone(ctx context.Context, id, version, nowMs int64) (i
 
 func (r *objectRepo) ListSince(ctx context.Context, userID, cursor int64, limit int) ([]*sync_entity.SyncObject, error) {
 	var out []*sync_entity.SyncObject
-	if err := db.Ctx(ctx).Where("user_id=? AND version>?", userID, cursor).
+	if err := objectSession(ctx, userID, "", "").Where("user_id=? AND version>?", userID, cursor).
 		Order("version ASC").Limit(limit).Find(&out).Error; err != nil {
 		return nil, err
 	}
@@ -232,7 +252,7 @@ func (r *objectRepo) DeleteTombstonesBefore(ctx context.Context, cutoff int64) (
 
 func (r *objectRepo) ListByKinds(ctx context.Context, userID int64, kinds []string) ([]*sync_entity.SyncObject, error) {
 	var out []*sync_entity.SyncObject
-	if err := db.Ctx(ctx).Where("user_id=? AND kind IN ? AND deleted_at=0", userID, kinds).
+	if err := objectSession(ctx, userID, "", "").Where("user_id=? AND kind IN ? AND deleted_at=0", userID, kinds).
 		Find(&out).Error; err != nil {
 		return nil, err
 	}
@@ -243,11 +263,38 @@ func (r *objectRepo) ListLiveByFingerprint(
 	ctx context.Context, userID int64, fingerprint string, kinds []string,
 ) ([]*sync_entity.SyncObject, error) {
 	var out []*sync_entity.SyncObject
-	if err := db.Ctx(ctx).Where(
+	if err := objectSession(ctx, userID, "", "").Where(
 		"user_id=? AND kind IN ? AND agentred_fingerprint=? AND deleted_at=0",
 		userID, kinds, fingerprint,
 	).Order("id ASC").Find(&out).Error; err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+func (r *objectRepo) ListAllByKindAfter(
+	ctx context.Context, kind string, afterID int64, limit int,
+) ([]*sync_entity.SyncObject, error) {
+	var out []*sync_entity.SyncObject
+	if err := objectSession(ctx, 0, "", kind).Where("kind=? AND id>?", kind, afterID).
+		Order("id ASC").Limit(limit).Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (r *objectRepo) ReplacePayload(ctx context.Context, id int64, payload string) error {
+	return objectRowSession(ctx, id).
+		Exec("UPDATE sync_objects SET payload=? WHERE id=?", payload, id).Error
+}
+
+// CountLiveByKind 只数行，SELECT 里没有 payload：计数与读正文是两件事，计数没有必要
+// 把账号的数据读上来。会话的账号记在日志行上，载荷不进日志。
+func (r *objectRepo) CountLiveByKind(ctx context.Context, userID int64, kind string) (int64, error) {
+	var n int64
+	if err := objectSession(ctx, userID, "", kind).Model(&sync_entity.SyncObject{}).
+		Where("user_id=? AND kind=? AND deleted_at=0", userID, kind).Count(&n).Error; err != nil {
+		return 0, err
+	}
+	return n, nil
 }

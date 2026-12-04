@@ -58,6 +58,11 @@ vi.mock("@/lib/api", async (importOriginal) => {
   return { ...actual, api: vi.fn() };
 });
 vi.mock("@/hooks/use-relay", () => ({ useRelayChannel: vi.fn() }));
+vi.mock("@/hooks/use-account-channel", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/hooks/use-account-channel")>();
+  return { ...actual, useAccountChannel: () => {} };
+});
 
 const mockedApi = vi.mocked(api);
 const mockUseRelay = vi.mocked(useRelayChannel);
@@ -137,6 +142,8 @@ function renderPage(
     backTo?: string;
     relayState?: "connected" | "connecting" | "reconnecting";
     onDelete?: () => void;
+    deviceId?: number | null;
+    removedDevice?: { fingerprint: string; name: string };
   } = {},
 ) {
   pageOpts = {};
@@ -160,11 +167,12 @@ function renderPage(
     <MemoryRouter initialEntries={[`/chat/${CID}`]}>
       <ThemeProvider>
         <SessionDetailView
-          deviceId={1}
+          deviceId={props.deviceId === undefined ? 1 : props.deviceId}
           conversationId={CID}
           form="page"
           backTo={props.backTo}
           onDelete={props.onDelete}
+          removedDevice={props.removedDevice}
         />
       </ThemeProvider>
     </MemoryRouter>,
@@ -1091,12 +1099,6 @@ describe("移动端会话详情：轮末插话放回", () => {
 
     // 没送到的那几条已经落进 dropped，输入框还被停靠占着。
     await act(async () => {});
-    // 浏览器不再问执行端取回插话（agentred 自己补发）：没被补发的就是已经落进 dropped 的。
-    expect(
-      fakeClient.request.mock.calls.some(
-        (c) => c[0] === rpcMethods.runtimeDrainPending,
-      ),
-    ).toBe(false);
     // 停靠占着输入框：没有输入框可放，说明不能谎称「已放回」。
     expect(screen.queryByText(NOTICE)).toBeNull();
     act(() =>
@@ -1180,12 +1182,6 @@ describe("移动端会话详情：轮末插话放回", () => {
       await screen.findByTestId("tool-permission-dock");
     });
     await act(async () => {});
-    // 浏览器不再问执行端取回插话（agentred 自己补发）：没被补发的就是已经落进 dropped 的。
-    expect(
-      fakeClient.request.mock.calls.some(
-        (c) => c[0] === rpcMethods.runtimeDrainPending,
-      ),
-    ).toBe(false);
 
     const other = "22222222-2222-7222-8222-222222222222";
     view.rerender(
@@ -2428,5 +2424,61 @@ describe("移动端：模型选择 sheet 与输入框（H2、H4）", () => {
       setKeyboard(null);
       expect(await composerStyle()).toBeNull();
     });
+  });
+});
+
+describe("移动端会话详情：设备已移除", () => {
+  function removedProps(name = "书房小主机") {
+    return { deviceId: null, removedDevice: { fingerprint: "fp-1", name } };
+  }
+
+  it("页头状态字是「已移除」，信息弹层的设备那一行是设备称呼，不出现离线字眼", async () => {
+    mockMobileViewport();
+    stubApi();
+    renderPage(removedProps());
+
+    const status = await screen.findByTestId("session-detail-status");
+    await waitFor(() => expect(status.textContent).toBe("Removed"));
+    expect(document.body.textContent).not.toMatch(/\boffline\b|last seen/i);
+
+    const band = await screen.findByTestId("session-detail-identity");
+    fireEvent.click(within(band).getByRole("button", { name: "More actions" }));
+    const sheet = await screen.findByRole("dialog", {
+      name: "Conversation info",
+    });
+    expect(within(sheet).getByText("书房小主机")).toBeTruthy();
+    expect(sheet.textContent).not.toMatch(/\boffline\b|last seen/i);
+  });
+
+  it("已移除：顶部横幅仍在手机上出现，只读条没有设备页链接，也没有输入框", async () => {
+    mockMobileViewport();
+    stubApi();
+    renderPage(removedProps());
+
+    const banner = await screen.findByRole("alert");
+    expect(banner.getAttribute("data-session-status")).toBe("deviceRevoked");
+    expect(banner.textContent).toContain("书房小主机");
+    expect(banner.textContent).toContain("was removed");
+
+    const readonly = await screen.findByTestId("session-compose-readonly");
+    expect(readonly.textContent).toContain("Read-only");
+    expect(within(readonly).queryByRole("link")).toBeNull();
+    expect(screen.queryByTestId("session-detail-composer")).toBeNull();
+  });
+
+  it("已移除且没有名字：页头与横幅都写指纹前 12 位，不写「在线」", async () => {
+    mockMobileViewport();
+    stubApi();
+    const fp = `sha256:${"0123456789ab".padEnd(64, "c")}`;
+    renderPage({
+      deviceId: null,
+      removedDevice: { fingerprint: fp, name: "" },
+    });
+
+    const status = await screen.findByTestId("session-detail-status");
+    await waitFor(() => expect(status.textContent).toBe("Removed"));
+    const banner = await screen.findByRole("alert");
+    expect(banner.textContent).toContain("sha256:0123456789ab");
+    expect(banner.textContent).not.toMatch(/\bonline\b/);
   });
 });

@@ -37,6 +37,9 @@ type AuthSvc interface {
 	EndSession(ctx context.Context, sid string) error
 	// ListSessions 列出该账号当前全部登录会话，最近活动的在前。
 	ListSessions(ctx context.Context, userID int64) ([]session.Info, error)
+	// FindSessionByHandle 在账号名下的登录清单里按对外句柄找回一条会话；找不到时
+	// ok 为 false。sid 本身不外发，后台结束单条登录只能按句柄指明目标。
+	FindSessionByHandle(ctx context.Context, userID int64, handle string) (session.Info, bool, error)
 	// EndOtherSessions 结束该账号除 currentSID 之外的全部会话，返回实际撤销的条数。
 	EndOtherSessions(ctx context.Context, userID int64, currentSID string) (int, error)
 	// IssueRelayTicket 用这次浏览器登录会话换一张中继票据，见实现处说明。
@@ -159,6 +162,13 @@ func (s *authSvc) EndSession(ctx context.Context, sid string) error {
 
 func (s *authSvc) ListSessions(ctx context.Context, userID int64) ([]session.Info, error) {
 	return s.store.ListByUser(ctx, userID)
+}
+
+// FindSessionByHandle 把句柄换回会话：后台的「结束这一条网页登录」按句柄指明目标，
+// sid 不出这个包。
+func (s *authSvc) FindSessionByHandle(ctx context.Context, userID int64, handle string) (
+	session.Info, bool, error) {
+	return s.store.FindByHandle(ctx, userID, handle)
 }
 
 // EndOtherSessions 结束该账号除当前会话外的全部登录，返回实际撤销的条数。

@@ -10,6 +10,9 @@
  * 是它必须在线。这条判定只由「那台机器是哪一类」决定，与界面无关，因此归这里。
  */
 import type {
+  DeviceDetailPorts,
+  DeviceLocalPathDTO,
+  DeviceProjectOptionView,
   PickerMachine,
   ProjectCreatePorts,
   ProjectDeletePorts,
@@ -40,7 +43,7 @@ import {
   clearLocalPathOnMachine,
   setLocalPathOnMachine,
 } from "@/lib/projectLocalPath";
-import { fetchDevices, runsSessions } from "@/lib/devices";
+import { deviceDisplayName, fetchDevices, runsSessions } from "@/lib/devices";
 import { projectFailureText } from "@/lib/projectErrors";
 import type { DisposableProjectFsPort } from "@/lib/projectFsPort";
 
@@ -104,6 +107,9 @@ function toMachineView(m: ProjectMachine): ProjectMachineView {
     // 两类机器问的不是同一件事：agentred 问「同步组里有没有那一行」（删的就是它），
     // 桌面端在同步组里没有行，问的是「那台机器上配了没有」。
     removable: m.kind === "agentred" ? !!m.locationSyncId : m.configured,
+    isDefault: m.isDefault,
+    // 本站的行 id 本来就是指纹，这里照样给：「添加路径」直落到那台设备认的是它。
+    fingerprint: m.fingerprint,
   };
 }
 
@@ -139,18 +145,22 @@ export function createProjectSettingsPorts(
     setMachinePath: (projectId, machine, path) =>
       writeMachinePath(projectId, machine, path),
 
-    clearMachinePath: async (projectId, machine) => {
-      if (machine.kind !== "agentred") {
-        return relay(() => clearLocalPathOnMachine(machine.id, projectId));
-      }
-      const locationSyncId = lastMachines.get(machine.id)?.locationSyncId;
-      // 拿不到那条同步对象的 id 就**当场说不知道**，不拿空串去打端点 —— 那会换回
-      // 一个 404，用户读到的是「这次改动没生效」，而真实原因是这一层没接上。
-      if (!locationSyncId) {
-        return { ok: false, failure: { kind: "unknown", message: "" } };
-      }
-      return rest(() => deleteProjectLocation(locationSyncId));
-    },
+    clearMachinePath: (projectId, machine) =>
+      clearMachinePathWith(
+        projectId,
+        machine,
+        lastMachines.get(machine.id),
+        machine.isDefault === true,
+      ),
+
+    // 「设为默认」/ 再点一次取消：写在项目的 default_device_fingerprint 上，派发时排在
+    // 账号设备顺序之前。服务端只认这个项目上有路径的桌面端或 agentred。
+    setDefaultMachine: (projectId, machine) =>
+      rest(() =>
+        updateProject(projectId, {
+          default_device_fingerprint: machine?.id ?? "",
+        }),
+      ),
 
     fs,
     // web 宿主没有「本机」，所以不挂原生目录对话框 —— 没有那个 port 就没有那条路。
@@ -166,15 +176,17 @@ export function createProjectSettingsPorts(
  */
 function toPickerMachine(d: {
   name: string;
+  display_name?: string;
   kind: string;
   fingerprint: string;
   online: boolean;
 }): PickerMachine {
   return {
     id: d.fingerprint,
-    name: d.name,
+    name: deviceDisplayName(d),
     kind: d.kind === "agentred" ? "agentred" : "desktop",
     online: d.online,
+    fingerprint: d.fingerprint,
   };
 }
 
@@ -190,6 +202,109 @@ function writeMachinePath(
   return machine.kind === "agentred"
     ? rest(() => setProjectLocation(projectId, machine.id, path))
     : relay(() => setLocalPathOnMachine(machine.id, projectId, path));
+}
+
+/**
+ * 清掉某台机器上这个项目的路径。`known` 是那台机器在项目机器清单里的那一行（删 agentred
+ * 的路径要它的 `locationSyncId`）。项目设置与设备页问的是同一件事，所以只写一份。
+ */
+async function clearMachinePathWith(
+  projectId: string,
+  machine: { id: string; kind: "agentred" | "desktop" },
+  known: ProjectMachine | undefined,
+  isDefault: boolean,
+): Promise<ProjectWriteOutcome> {
+  let outcome: ProjectWriteOutcome;
+  if (machine.kind !== "agentred") {
+    outcome = await relay(() => clearLocalPathOnMachine(machine.id, projectId));
+  } else {
+    const locationSyncId = known?.locationSyncId;
+    // 拿不到那条同步对象的 id 就**当场说不知道**，不拿空串去打端点 —— 那会换回
+    // 一个 404，用户读到的是「这次改动没生效」，而真实原因是这一层没接上。
+    if (!locationSyncId) {
+      return { ok: false, failure: { kind: "unknown", message: "" } };
+    }
+    outcome = await rest(() => deleteProjectLocation(locationSyncId));
+  }
+  // 默认设备只能是有路径的设备：默认那台的路径没了，默认一并清掉（共享 port 的约定）。
+  if (outcome.ok && (isDefault || known?.isDefault)) {
+    return rest(() =>
+      updateProject(projectId, { default_device_fingerprint: "" }),
+    );
+  }
+  return outcome;
+}
+
+/**
+ * 这台 agentred 在各项目上的路径（项目位置同步对象，项目设置里同一份）。agentred 不上报
+ * 路径，设备页上它的路径只能从这里来；位置只能按项目读，所以逐个项目问一次、挑出这台的。
+ * 读不到的项目就少那一行，不拖垮整节。
+ */
+export async function fetchDeviceHeldPaths(
+  fingerprint: string,
+  projectSyncIds: readonly string[],
+): Promise<DeviceLocalPathDTO[]> {
+  const perProject = await Promise.all(
+    projectSyncIds.map(async (projectSyncId) => {
+      try {
+        const m = (await fetchProjectMachines(projectSyncId)).find(
+          (row) => row.fingerprint === fingerprint,
+        );
+        return m?.path
+          ? [{ project_sync_id: projectSyncId, path: m.path }]
+          : [];
+      } catch {
+        return [];
+      }
+    }),
+  );
+  return perProject.flat();
+}
+
+/**
+ * 设备页展开里改「这台设备上某个项目的路径」（规格 2026-11-25「设备页」：与项目设置里同一份
+ * 数据）：写往哪去与项目设置同一条判据，空串 = 清掉（默认设备的路径没了一并清默认）。
+ * 失败时 reject，共享行据此原位提示。
+ *
+ * `rows` 是宿主自己持有的那份路径（agentred 的项目位置），`projects` 是能在这台设备上配
+ * 路径的项目（「添加项目路径」的候选），都原样交给共享详情；写成之后 `onWritten` 让页面
+ * 重读那一份。
+ */
+export function createDeviceProjectPathPort(
+  device: { fingerprint: string; kind: string },
+  extra: {
+    rows?: readonly DeviceLocalPathDTO[];
+    projects?: readonly DeviceProjectOptionView[];
+    onWritten?: (projectSyncId: string) => void;
+  } = {},
+): NonNullable<DeviceDetailPorts["projectPaths"]> {
+  const machine = {
+    id: device.fingerprint,
+    kind:
+      device.kind === "agentred" ? ("agentred" as const) : ("desktop" as const),
+  };
+  return {
+    rows: extra.rows,
+    projects: extra.projects,
+    async set(projectSyncId, path) {
+      let outcome: ProjectWriteOutcome;
+      if (path !== "") {
+        outcome = await writeMachinePath(projectSyncId, machine, path);
+      } else {
+        const known = (await fetchProjectMachines(projectSyncId)).find(
+          (m) => m.fingerprint === device.fingerprint,
+        );
+        outcome = await clearMachinePathWith(
+          projectSyncId,
+          machine,
+          known,
+          false,
+        );
+      }
+      if (!outcome.ok) throw new Error(outcome.failure.message);
+      extra.onWritten?.(projectSyncId);
+    },
+  };
 }
 
 type ProjectCreateDraft = Parameters<ProjectCreatePorts["create"]>[0];

@@ -73,33 +73,17 @@ const agents = [
     name: "Backend Agent",
     avatar_color: "#4f46e5",
     department_name: "Engineering",
-    has_available_target: true,
-    exec_targets: [
-      {
-        rank: 1,
-        device_unspecified: false,
-        device_id: 1,
-        device_name: "Home NUC",
-        backend_type: "claudecode",
-        availability: "available",
-        current: true,
-      },
-    ],
+    engine: { sync_id: "eng-1", name: "Main Claude", runtime: "claudecode" },
+    engine_follows: false,
+    runnable: true,
   },
   {
     sync_id: "ag-2",
     name: "QA Agent",
     avatar_color: "#0284c7",
-    has_available_target: false,
-    exec_targets: [
-      {
-        rank: 1,
-        device_unspecified: false,
-        backend_type: "codex",
-        availability: "unpaired",
-        current: false,
-      },
-    ],
+    engine: { sync_id: "eng-2", name: "Codex", runtime: "codex" },
+    engine_follows: true,
+    runnable: false,
   },
 ];
 
@@ -209,6 +193,11 @@ function renderOverview() {
   );
 }
 
+/** 等统计落地：四格摘要取到数才有；热力网格和卡片加载时就在，等它们等不到数据。 */
+function awaitStats() {
+  return screen.findByTestId("tile-conversations");
+}
+
 /** 把视口切到窄屏。AppShell / 热力卡都靠 useIsMobile 走另一套形态。 */
 function setViewport(mobile: boolean) {
   window.matchMedia = ((query: string) => ({
@@ -286,6 +275,23 @@ describe("overview: 摘要四格", () => {
     expect(within(tile).getByText("1")).toBeTruthy();
     expect(within(tile).getByText("/ 2")).toBeTruthy();
     expect(within(tile).getByText("Office Mac mini is offline")).toBeTruthy();
+  });
+
+  it("点名的离线机器用账号名：用户起过备注名时不写自报的主机名", async () => {
+    serve({
+      "/v1/devices": {
+        devices: [
+          { ...devices[0] },
+          { ...devices[1], display_name: "办公室的 Mac" },
+        ],
+      },
+    });
+    renderOverview();
+
+    await screen.findByText("Devices online");
+    const tile = screen.getByTestId("tile-online");
+    expect(within(tile).getByText("办公室的 Mac is offline")).toBeTruthy();
+    expect(within(tile).queryByText("Office Mac mini is offline")).toBeNull();
   });
 
   it("agrctl 的 cli 设备离线也不算设备在线，副行不点它的名", async () => {
@@ -393,7 +399,7 @@ describe("overview: 活跃热力", () => {
     serve();
     renderOverview();
 
-    await screen.findByTestId("heatmap-grid");
+    await awaitStats();
     const columns = screen.getAllByTestId("heat-week");
     // 列数由左列**实测的宽度**定（heatmapColumnsFor，账在 heatmap-grid.test.ts）。
     // jsdom 没有布局、clientWidth 恒为 0，所以这里落在「还没量到」的兜底那一档；
@@ -421,7 +427,7 @@ describe("overview: 活跃热力", () => {
     serve();
     renderOverview();
 
-    await screen.findByTestId("heatmap-grid");
+    await awaitStats();
     expect(screen.getByText("Busiest day")).toBeTruthy();
     expect(screen.getByText("Average per active day")).toBeTruthy();
     // 带单位：稿子上是「11 条」「5.4 条」。一个光秃秃的 11 挨着「最活跃的一天」，
@@ -459,11 +465,11 @@ describe("overview: 活跃热力", () => {
 
 // ── 三张分布 ─────────────────────────────────────────────────────────────
 describe("overview: 分布卡", () => {
-  it("Agent 使用排行按条数排，行上写出当前落到哪台机器", async () => {
+  it("Agent 使用排行按条数排，能跑的行上写出它生效的引擎配置", async () => {
     serve();
     renderOverview();
 
-    await screen.findByText("Agent usage");
+    await screen.findByText("Backend Agent");
     const rows = screen.getAllByTestId("agent-rank-row");
     expect(rows.map((r) => r.getAttribute("data-sync-id"))).toEqual([
       "ag-1",
@@ -473,15 +479,15 @@ describe("overview: 分布卡", () => {
     expect(within(first).getByText("Backend Agent")).toBeTruthy();
     expect(within(first).getByText("Engineering")).toBeTruthy();
     expect(within(first).getByText("42")).toBeTruthy();
-    // 「当前落到哪台」是总览留下的那一条；逐档排序留在组织页。
-    expect(within(first).getByText("Home NUC · Claude Code")).toBeTruthy();
+    // 能跑时写它生效的引擎配置与运行时；在哪跑由派发规则在发起时决定。
+    expect(within(first).getByText("Main Claude · Claude Code")).toBeTruthy();
   });
 
-  it("没有可用执行目标的 Agent 不编一个落点出来", async () => {
+  it("此刻没有设备能跑的 Agent 不编一个落点出来", async () => {
     serve();
     renderOverview();
 
-    await screen.findByText("Agent usage");
+    await screen.findByText("QA Agent");
     const qa = screen
       .getAllByTestId("agent-rank-row")
       .find((r) => r.getAttribute("data-sync-id") === "ag-2")!;
@@ -503,7 +509,7 @@ describe("overview: 分布卡", () => {
     renderOverview();
 
     const card = await screen.findByTestId("card-backends");
-    expect(within(card).getByText("Claude Code")).toBeTruthy();
+    expect(await within(card).findByText("Claude Code")).toBeTruthy();
     expect(within(card).getByText("Codex")).toBeTruthy();
     expect(within(card).getByText("Not reported")).toBeTruthy();
     // 两个空是两件不同的事，不能并成一行。
@@ -516,7 +522,7 @@ describe("overview: 分布卡", () => {
     renderOverview();
 
     const card = await screen.findByTestId("card-projects");
-    expect(within(card).getByText("agentre-server")).toBeTruthy();
+    expect(await within(card).findByText("agentre-server")).toBeTruthy();
     expect(within(card).getByText("No project")).toBeTruthy();
   });
 
@@ -560,14 +566,12 @@ describe("overview: 分布卡", () => {
         agents: [
           {
             ...agents[0],
-            exec_targets: [
-              {
-                ...agents[0].exec_targets[0],
-                path: "/Users/wyz/secret-project",
-                cli_path: "/usr/local/bin/claude",
-                env_json: '{"OPENAI_API_KEY":"sk-super-secret"}',
-              },
-            ],
+            engine: {
+              ...agents[0].engine,
+              path: "/Users/wyz/secret-project",
+              cli_path: "/usr/local/bin/claude",
+              env_json: '{"OPENAI_API_KEY":"sk-super-secret"}',
+            },
           },
         ],
       },
@@ -989,7 +993,7 @@ describe("overview: 移动端", () => {
     serve();
     renderOverview();
 
-    await screen.findByTestId("heatmap-grid");
+    await awaitStats();
     const chevron = (id: string) =>
       screen.getByTestId(id).closest("a")?.querySelector("[data-tile-chevron]");
     expect(chevron("tile-conversations")).not.toBeNull();
@@ -1033,7 +1037,7 @@ describe("overview: 移动端", () => {
     serve();
     renderOverview();
 
-    await screen.findByTestId("heatmap-grid");
+    await awaitStats();
     expect(screen.getByTestId("heatmap-readout").textContent).toBe(
       "Tap a cell to see that day",
     );
@@ -1060,7 +1064,7 @@ describe("overview: 移动端", () => {
     serve();
     renderOverview();
 
-    await screen.findByTestId("heatmap-grid");
+    await awaitStats();
     const conv = screen.getByTestId("tile-conversations").closest("a");
     const online = screen.getByTestId("tile-online").closest("a");
     expect(conv?.getAttribute("href")).toBe("/chat");
@@ -1074,7 +1078,7 @@ describe("overview: 移动端", () => {
     serve();
     renderOverview();
 
-    await screen.findByTestId("heatmap-grid");
+    await awaitStats();
     expect(screen.getByTestId("tile-conversations").closest("a")).toBeNull();
     expect(screen.getByTestId("tile-online").closest("a")).toBeNull();
   });
@@ -1300,7 +1304,9 @@ describe("overview: 已删除的 Agent / 项目", () => {
     );
     expect(within(agentsCard).queryByText("ag-frontend")).toBeNull();
     const projectsCard = screen.getByTestId("card-projects");
-    expect(within(projectsCard).getByText("Deleted project")).toBeTruthy();
+    expect(
+      await within(projectsCard).findByText("Deleted project"),
+    ).toBeTruthy();
     expect(within(projectsCard).queryByText("pj-gone")).toBeNull();
   });
 
@@ -1319,7 +1325,9 @@ describe("overview: 已删除的 Agent / 项目", () => {
       expect(within(agentsCard).getByText("已删除的 Agent")).toBeTruthy(),
     );
     expect(
-      within(screen.getByTestId("card-projects")).getByText("已删除的项目"),
+      await within(screen.getByTestId("card-projects")).findByText(
+        "已删除的项目",
+      ),
     ).toBeTruthy();
   });
 

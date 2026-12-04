@@ -5,7 +5,7 @@ import { useAliveEffect } from "@/hooks/use-alive-effect";
 import { api } from "@/lib/api";
 
 /**
- * 账号侧的引擎目录（供应商 + Agent 后端），以及把它翻成模型选择器认得的形状。
+ * 账号侧的引擎目录（供应商 + 引擎配置），以及把它翻成模型选择器认得的形状。
  *
  * 包里也有一对 `buildPickerCatalog` / `useModelTargetCatalog`，但那两个够不着这一
  * 端：它们经 `port-bridge` 依赖桌面端 Wails 生成的 `llm_provider_svc` DTO。本站的
@@ -31,28 +31,30 @@ export interface EngineProvider {
   }[];
 }
 
-/** GET /v1/engine/backends 的一行：Agent 后端绑定的供应商 / 模型 / 默认档位。 */
-export interface EngineBackend {
+/**
+ * GET /v1/engine/profiles 的一行：引擎配置绑定的供应商 / 模型 / 默认档位（规格 2026-11-25
+ * 决策 2）。字段名与 syncwire.EngineProfilePayload 一致。
+ */
+export interface EngineProfile {
   sync_id: string;
-  /** 后端类型（claudecode / codex / piagent / …）。CLI 自带模型段按它判定出不出现。 */
+  /** 引擎配置名（模型胶囊「引擎配置」一节与「这次改用」那一句显示它）。 */
+  name?: string;
+  /** 运行时类型（claudecode / codex / piagent / …）。CLI 自带模型段按它判定出不出现。 */
   type?: string;
-  /** 后端的环境变量 JSON；向承载机查询 CLI 模型目录时原样带过去。 */
+  /** 引擎配置的环境变量 JSON；向承载机查询 CLI 模型目录时原样带过去。 */
   env_json?: string;
-  /** 后端绑定的执行设备指纹。 */
-  device_fingerprint?: string;
   provider_key: string;
   model_key: string;
   /**
-   * 单类型独占设置对象（键表归 syncwire.AgentBackendConfig）。九个平铺字段已删
-   * （S2）：默认权限模式等改从这里取，旧平铺格式的行服务端读作 {}。
+   * 单类型独占设置对象（键表归 syncwire.EngineProfileConfig）；没有时服务端给 {}。
    *
-   * `defaultModel` 是 CLI 登录态下后端绑定的 CLI 模型（空 = 跟随 CLI 默认）——
+   * `defaultModel` 是 CLI 登录态下这份引擎配置绑定的 CLI 模型（空 = 跟随 CLI 默认）——
    * 会话「跟随 Agent 绑定」时这一轮跑的就是它。
    */
   config?: { defaultPermissionMode?: string; defaultModel?: string } | null;
   /**
-   * 这个后端配的思考力度（六档，空 = 没配）。会话没自己钉一档时，composer 那颗
-   * 力度控件用它兜底显示「→ 跟随后端配置 · <档位>」。
+   * 这份引擎配置的思考力度（六档，空 = 没配）。会话没自己钉一档时，composer 那颗
+   * 力度控件用它兜底显示「→ 跟随引擎配置 · <档位>」。
    */
   reasoning_effort: string;
 }
@@ -87,8 +89,13 @@ export function toPickerCatalog(providers: EngineProvider[]): PickerProvider[] {
 
 export interface EngineCatalogState {
   providers: EngineProvider[];
-  backends: EngineBackend[];
+  profiles: EngineProfile[];
   catalog: PickerProvider[];
+  /**
+   * 两份清单是否真的拉回来过：「拉过了」与「拉回来是空的」要分得开，没拉到之前不能判定
+   * 某个钉住的引擎配置已经不在账号里（看板任务的引擎配置 pill 据此清掉死指向）。
+   */
+  loaded: boolean;
 }
 
 /**
@@ -97,18 +104,20 @@ export interface EngineCatalogState {
  */
 export function useEngineCatalog(): EngineCatalogState {
   const [providers, setProviders] = useState<EngineProvider[]>([]);
-  const [backends, setBackends] = useState<EngineBackend[]>([]);
+  const [profiles, setProfiles] = useState<EngineProfile[]>([]);
+  const [loaded, setLoaded] = useState(false);
   useAliveEffect((alive) => {
     void Promise.all([
       api<{ providers?: EngineProvider[] }>("/v1/engine/providers"),
-      api<{ backends?: EngineBackend[] }>("/v1/engine/backends"),
+      api<{ profiles?: EngineProfile[] }>("/v1/engine/profiles"),
     ])
-      .then(([providerResult, backendResult]) => {
+      .then(([providerResult, profileResult]) => {
         if (!alive()) return;
         setProviders(providerResult.providers ?? []);
-        setBackends(backendResult.backends ?? []);
+        setProfiles(profileResult.profiles ?? []);
+        setLoaded(true);
       })
       .catch(() => {});
   }, []);
-  return { providers, backends, catalog: toPickerCatalog(providers) };
+  return { providers, profiles, catalog: toPickerCatalog(providers), loaded };
 }

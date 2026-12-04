@@ -14,6 +14,7 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
+	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo/mock_device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
@@ -60,8 +61,7 @@ func setupWiring(t *testing.T) (context.Context, *mock_sync_repo.MockSyncObjectR
 	states.EXPECT().LockAccountSeq(gomock.Any(), userID).Return(nil).AnyTimes()
 	ctx, _ := hubtest.TxDatabase(t)
 	rec := &recordedBroadcast{}
-	accountchan_svc.SetDefault(rec)
-	t.Cleanup(func() { accountchan_svc.SetDefault(nil) })
+	installAccountChanStub(t, rec)
 	return ctx, objects, states, rec
 }
 
@@ -76,7 +76,7 @@ func TestDefaultExecutor_GivenDepartmentRename_ThenSyncVersionAdvancesAndAccount
 		return nil
 	})
 
-	_, err := New(nil, nil).Handle(ctx, fromAgentred, write(&agentrewire.CtlWriteRequest{
+	_, err := New(nil, nil, nil).Handle(ctx, fromAgentred, write(&agentrewire.CtlWriteRequest{
 		Op: agentrewire.CtlOp_CTL_OP_UPDATE, Kind: agentrewire.CtlKind_CTL_KIND_DEPARTMENT, Id: 10,
 		Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Department{Department: &agentrewire.CtlDepartment{Name: "R&D"}}},
 		Fields:   []string{"name"},
@@ -87,18 +87,26 @@ func TestDefaultExecutor_GivenDepartmentRename_ThenSyncVersionAdvancesAndAccount
 
 func TestDefaultExecutor_GivenProviderRename_ThenEnginePathBumpsVersionAndSignals(t *testing.T) {
 	ctx, objects, states, rec := setupWiring(t)
-	provider := fixtureRows()[7]
-	require.Equal(t, "prov-1", provider.SyncID)
+	var provider *sync_entity.SyncObject
+	for _, r := range fixtureRows() {
+		if r.SyncID == "prov-1" {
+			provider = r
+		}
+	}
+	require.NotNil(t, provider)
 	objects.EXPECT().FindForUpdate(gomock.Any(), userID, "prov-1").Return(provider, nil)
 	states.EXPECT().NextVersion(gomock.Any(), userID, int64(1)).Return(int64(32), nil)
 	objects.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, row *sync_entity.SyncObject) error {
 		assert.Equal(t, int64(32), row.Version)
 		assert.Contains(t, row.Payload, `"name":"or"`)
-		assert.Contains(t, row.Payload, plainAPIKey, "没写 api key 就保留原值")
+		stored, err := providerkey.OpenPayload(providerkey.Default(), providerkey.Ref{UserID: userID, SyncID: "prov-1"}, row.Payload)
+		require.NoError(t, err)
+		assert.Contains(t, stored, plainAPIKey, "没写 api key 就保留原值")
+		assert.NotContains(t, row.Payload, plainAPIKey, "落库的是密文")
 		return nil
 	})
 
-	_, err := New(nil, nil).Handle(ctx, fromAgentred, write(&agentrewire.CtlWriteRequest{
+	_, err := New(nil, nil, nil).Handle(ctx, fromAgentred, write(&agentrewire.CtlWriteRequest{
 		Op: agentrewire.CtlOp_CTL_OP_UPDATE, Kind: agentrewire.CtlKind_CTL_KIND_PROVIDER, Id: 50,
 		Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Provider{Provider: &agentrewire.CtlProvider{Name: "or"}}},
 		Fields:   []string{"name"},

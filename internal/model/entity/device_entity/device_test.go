@@ -131,3 +131,24 @@ func TestRunsSessions(t *testing.T) {
 	assert.False(t, RunsSessions(KindWeb))
 	assert.False(t, RunsSessions(""))
 }
+
+// StoredName 是「这台设备自己带着的名字」：备注名优先，其次自报名，都没有时是空串。
+// 已移除设备的最后称呼用它——指纹缩写不是名字，控制台自己显示前 12 位。
+func TestStoredName(t *testing.T) {
+	t.Run("备注名优先，且去掉首尾空白", func(t *testing.T) {
+		d := &Device{DisplayName: "  办公室那台  ", Name: "build-box"}
+		assert.Equal(t, "办公室那台", d.StoredName())
+	})
+	t.Run("没有备注名时用自报名", func(t *testing.T) {
+		d := &Device{DisplayName: "  ", Name: "  build-box  "}
+		assert.Equal(t, "build-box", d.StoredName())
+	})
+	t.Run("两个都没有时是空串而不是指纹缩写", func(t *testing.T) {
+		d := &Device{Fingerprint: "sha256:b363ed8b7fdd0175e6d08ea8"}
+		assert.Equal(t, "", d.StoredName())
+	})
+	t.Run("nil 设备不 panic", func(t *testing.T) {
+		var missing *Device
+		assert.Equal(t, "", missing.StoredName())
+	})
+}

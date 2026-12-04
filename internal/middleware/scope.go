@@ -37,9 +37,10 @@ func RequireScope(scopes ...string) gin.HandlerFunc {
 	}
 }
 
-// DenyCLIAndTokens 拒绝 cli 设备与个人 token：它们是账号下的调用方，不是执行机，不能拿
-// 提供方明文密钥（/v1/engine/snapshot），也不参与工作区同步（/v1/sync/*）。判定在路由组
-// 上、先于请求体绑定，所以一份坏正文也只会得到 403。
+// DenyCLIAndTokens 拒绝 cli 设备与个人 token：它们是账号下的调用方，不是执行机，不拉引擎
+// 快照（/v1/engine/snapshot，只有元数据、不带 key）、不申请供应商租约（/v1/engine/leases，
+// key 明文的出口，只发给 agentred）、不上报设备情况，也不参与工作区同步（/v1/sync/*）。判定
+// 在路由组上、先于请求体绑定，所以一份坏正文也只会得到 403。
 func DenyCLIAndTokens() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		switch ginctx.DeviceKind(c) {

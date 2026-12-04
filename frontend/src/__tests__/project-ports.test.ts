@@ -225,6 +225,8 @@ const {
   createProjectSettingsPorts,
   createProjectCreatePorts,
   createProjectDeletePorts,
+  createDeviceProjectPathPort,
+  fetchDeviceHeldPaths,
 } = await import("@/lib/projectPorts");
 
 /**
@@ -311,6 +313,8 @@ describe("本站的项目 ports", () => {
     });
     // web 宿主没有「本机」那一行。
     expect(machines.some((m) => m.isSelf)).toBe(false);
+    // 本站的行 id 就是指纹；「添加路径」直落到某台设备（focusDevice）对的是 fingerprint。
+    expect(machines.map((m) => m.fingerprint)).toEqual(["fp-a", "fp-d"]);
   });
 
   it("写路径：agentred 走服务端直写，桌面端经中继喊它自己写", async () => {
@@ -407,6 +411,226 @@ describe("本站的项目 ports", () => {
     );
   });
 
+  // 项目默认设备（规格 2026-11-25「项目」）：「设为默认」写在项目上，「取消」写空串；
+  // 默认那台在清单上带标记。
+  it("默认设备：清单带标记，设为默认 / 取消写在项目的 default_device_fingerprint 上", async () => {
+    restMocks.updateProject.mockResolvedValue({});
+    restMocks.fetchProjectMachines.mockResolvedValue([
+      {
+        deviceId: 1,
+        deviceName: "a",
+        kind: "agentred",
+        fingerprint: "fp-a",
+        online: true,
+        configured: true,
+        path: "/srv/a",
+        locationSyncId: "loc-1",
+        isDefault: true,
+      },
+      {
+        deviceId: 2,
+        deviceName: "b",
+        kind: "agentred",
+        fingerprint: "fp-b",
+        online: true,
+        configured: true,
+        path: "/srv/b",
+        locationSyncId: "loc-2",
+        isDefault: false,
+      },
+    ]);
+    const ports = createProjectSettingsPorts(createProjectFsPort());
+    const machines = await ports.listMachines("p1");
+    expect(machines.map((m) => m.isDefault)).toEqual([true, false]);
+
+    await ports.setDefaultMachine!("p1", machines[1]);
+    expect(restMocks.updateProject).toHaveBeenLastCalledWith("p1", {
+      default_device_fingerprint: "fp-b",
+    });
+    await ports.setDefaultMachine!("p1", null);
+    expect(restMocks.updateProject).toHaveBeenLastCalledWith("p1", {
+      default_device_fingerprint: "",
+    });
+  });
+
+  // 默认设备只能是有路径的设备：移除默认那台的路径时一并清掉默认（共享 port 的约定由宿主
+  // 兑现）。别的机器的路径移除不碰默认。
+  it("移除默认设备的路径时一并清掉默认，移除别的机器不动它", async () => {
+    restMocks.updateProject.mockResolvedValue({});
+    restMocks.deleteProjectLocation.mockResolvedValue({});
+    restMocks.fetchProjectMachines.mockResolvedValue([
+      {
+        deviceId: 1,
+        deviceName: "a",
+        kind: "agentred",
+        fingerprint: "fp-a",
+        online: true,
+        configured: true,
+        path: "/srv/a",
+        locationSyncId: "loc-1",
+        isDefault: true,
+      },
+      {
+        deviceId: 2,
+        deviceName: "b",
+        kind: "agentred",
+        fingerprint: "fp-b",
+        online: true,
+        configured: true,
+        path: "/srv/b",
+        locationSyncId: "loc-2",
+        isDefault: false,
+      },
+    ]);
+    const ports = createProjectSettingsPorts(createProjectFsPort());
+    const machines = await ports.listMachines("p1");
+
+    await ports.clearMachinePath("p1", machines[1]);
+    expect(restMocks.updateProject).not.toHaveBeenCalled();
+
+    const outcome = await ports.clearMachinePath("p1", machines[0]);
+    expect(outcome.ok).toBe(true);
+    expect(restMocks.deleteProjectLocation).toHaveBeenLastCalledWith("loc-1");
+    expect(restMocks.updateProject).toHaveBeenCalledWith("p1", {
+      default_device_fingerprint: "",
+    });
+  });
+
+  describe("设备页改某个项目的路径（与项目设置同一份数据）", () => {
+    it("Given an agentred or a desktop row, When a path is typed, Then it is written the same way project settings write it", async () => {
+      restMocks.setProjectLocation.mockResolvedValue({});
+      restMocks.setLocalPathOnMachine.mockResolvedValue({});
+
+      await createDeviceProjectPathPort({
+        fingerprint: "fp-a",
+        kind: "agentred",
+      }).set("p1", "/srv/a");
+      expect(restMocks.setProjectLocation).toHaveBeenCalledWith(
+        "p1",
+        "fp-a",
+        "/srv/a",
+      );
+
+      await createDeviceProjectPathPort({
+        fingerprint: "fp-d",
+        kind: "desktop",
+      }).set("p1", "/home/w/a");
+      expect(restMocks.setLocalPathOnMachine).toHaveBeenCalledWith(
+        "fp-d",
+        "p1",
+        "/home/w/a",
+      );
+    });
+
+    it("Given the project default agentred, When its path is cleared, Then the location is deleted and the default cleared too", async () => {
+      restMocks.updateProject.mockResolvedValue({});
+      restMocks.deleteProjectLocation.mockResolvedValue({});
+      restMocks.fetchProjectMachines.mockResolvedValue([
+        {
+          deviceId: 1,
+          deviceName: "a",
+          kind: "agentred",
+          fingerprint: "fp-a",
+          online: true,
+          configured: true,
+          path: "/srv/a",
+          locationSyncId: "loc-1",
+          isDefault: true,
+        },
+      ]);
+
+      await createDeviceProjectPathPort({
+        fingerprint: "fp-a",
+        kind: "agentred",
+      }).set("p1", "");
+      expect(restMocks.fetchProjectMachines).toHaveBeenCalledWith("p1");
+      expect(restMocks.deleteProjectLocation).toHaveBeenCalledWith("loc-1");
+      expect(restMocks.updateProject).toHaveBeenCalledWith("p1", {
+        default_device_fingerprint: "",
+      });
+    });
+
+    it("Given held rows and the account's projects, When the port is built, Then both reach the shared detail and a write tells the page to reload", async () => {
+      restMocks.setProjectLocation.mockResolvedValue({});
+      const onWritten = vi.fn();
+      const rows = [{ project_sync_id: "p1", path: "/srv/a" }];
+      const projects = [
+        { syncId: "p1", name: "Atlas" },
+        { syncId: "p2", name: "Borealis" },
+      ];
+      const port = createDeviceProjectPathPort(
+        { fingerprint: "fp-a", kind: "agentred" },
+        { rows, projects, onWritten },
+      );
+      expect(port.rows).toEqual(rows);
+      expect(port.projects).toEqual(projects);
+
+      await port.set("p2", "/srv/b");
+      expect(restMocks.setProjectLocation).toHaveBeenCalledWith(
+        "p2",
+        "fp-a",
+        "/srv/b",
+      );
+      expect(onWritten).toHaveBeenCalledWith("p2");
+    });
+
+    it("Given an agentred, When its held paths are read, Then each configured project's path on that device is returned and projects without one are skipped", async () => {
+      restMocks.fetchProjectMachines.mockImplementation(async (pid: string) =>
+        pid === "p1"
+          ? [
+              {
+                deviceId: 1,
+                deviceName: "a",
+                kind: "agentred",
+                fingerprint: "fp-a",
+                online: true,
+                configured: true,
+                path: "/srv/a",
+                locationSyncId: "loc-1",
+              },
+              {
+                deviceId: 2,
+                deviceName: "b",
+                kind: "agentred",
+                fingerprint: "fp-b",
+                online: true,
+                configured: true,
+                path: "/srv/other",
+                locationSyncId: "loc-2",
+              },
+            ]
+          : pid === "p2"
+            ? [
+                {
+                  deviceId: 1,
+                  deviceName: "a",
+                  kind: "agentred",
+                  fingerprint: "fp-a",
+                  online: true,
+                  configured: false,
+                  path: "",
+                  locationSyncId: "",
+                },
+              ]
+            : Promise.reject(new Error("boom")),
+      );
+
+      expect(await fetchDeviceHeldPaths("fp-a", ["p1", "p2", "p3"])).toEqual([
+        { project_sync_id: "p1", path: "/srv/a" },
+      ]);
+    });
+
+    it("Given the write fails, When saving, Then the promise rejects so the row shows its failure", async () => {
+      restMocks.setProjectLocation.mockRejectedValue(new Error("boom"));
+      await expect(
+        createDeviceProjectPathPort({
+          fingerprint: "fp-a",
+          kind: "agentred",
+        }).set("p1", "/srv/a"),
+      ).rejects.toBeInstanceOf(Error);
+    });
+  });
+
   it("拿不到那条同步对象的 id 就当场说不知道，不拿空串去打端点", async () => {
     const ports = createProjectSettingsPorts(createProjectFsPort());
     // 没先读过清单 —— 空串打过去只会换回一个 404，用户读到的是「这次改动没生效」，
@@ -464,9 +688,9 @@ describe("本站的项目 ports", () => {
       };
     }
 
-    it("机器清单取的是账号下的设备，翻成包认识的那四格", async () => {
+    it("机器清单取的是账号下的设备，翻成包认识的那几格（含类型与指纹，名字用账号名）", async () => {
       restMocks.fetchDevices.mockResolvedValue([
-        device({}),
+        device({ display_name: "build-box-renamed" }),
         device({
           id: 2,
           name: "laptop",
@@ -478,8 +702,20 @@ describe("本站的项目 ports", () => {
       const ports = createProjectCreatePorts(createProjectFsPort());
       expect(ports.machines).toBeDefined();
       await expect(ports.machines!.list()).resolves.toEqual([
-        { id: "fp-1", name: "build-box", kind: "agentred", online: true },
-        { id: "fp-2", name: "laptop", kind: "desktop", online: false },
+        {
+          id: "fp-1",
+          name: "build-box-renamed",
+          kind: "agentred",
+          online: true,
+          fingerprint: "fp-1",
+        },
+        {
+          id: "fp-2",
+          name: "laptop",
+          kind: "desktop",
+          online: false,
+          fingerprint: "fp-2",
+        },
       ]);
     });
 
@@ -496,7 +732,13 @@ describe("本站的项目 ports", () => {
       ]);
       const ports = createProjectCreatePorts(createProjectFsPort());
       await expect(ports.machines!.list()).resolves.toEqual([
-        { id: "fp-1", name: "build-box", kind: "agentred", online: true },
+        {
+          id: "fp-1",
+          name: "build-box",
+          kind: "agentred",
+          online: true,
+          fingerprint: "fp-1",
+        },
       ]);
     });
 

@@ -19,7 +19,7 @@ import (
 
 // ── 浏览器直写项目一族（规格 2026-08-20「项目在 web 上成为一件可管理的事」）──────
 //
-// 项目与成员关系走的是与部门 / Agent / 执行目标**完全同一条**写通道（决策 2）：
+// 项目与成员关系走的是与部门 / Agent **完全同一条**写通道（决策 2）：
 // 同一套「校验 → 载荷 → NextVersion → Save → 广播」，只是多了三条项目自己的判据，
 // 都在这个文件里：
 //
@@ -176,7 +176,7 @@ func withProjectMemberJoinedAt(kind string, fields map[string]any, nowMs int64) 
 // 入队，而这一条删除由浏览器发起，走不到那条路径：少了它，子项目会成为一批指向已删
 // 父项目的孤儿行，在每一台机器上照常显示。
 //
-// 版本号逐行取（同 sync_svc.tombstoneExecTargetsOf），主行最后落，因此主行拿到的是
+// 版本号逐行取（tombstoneCascade），主行最后落，因此主行拿到的是
 // 这次操作推进到的最高版本，一次广播就够。
 func cascadeProjectDelete(
 	ctx context.Context, in OrgWriteInput, root *sync_entity.SyncObject,
@@ -209,7 +209,7 @@ func cascadeProjectDelete(
 
 // tombstoneCascade 把 rows 里 match 选中的每一行落墓碑，返回实际落下的行数。
 //
-// 它是级联删除共用的那一段，调用方必须已经在主行的写入事务里（WithOrgWriteTx）：
+// 它是级联删除共用的那一段，调用方必须已经在主行的写入事务里（orgwrite.WithTx）：
 // 版本号逐行取，且都早于主行随后取的那一个，
 // 主行因此拿到这次操作推进到的最高版本，提交之后一次广播就够。
 func tombstoneCascade(

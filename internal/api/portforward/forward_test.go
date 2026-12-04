@@ -27,6 +27,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/bootstrap"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/portforward_link_entity"
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/pkg/session"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo/mock_device_repo"
@@ -145,7 +146,7 @@ func newHarness(t *testing.T, https bool) *harness {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	mini := testutils.Redis(t)
-	store := session.New(redis.Default(), 86400)
+	store := session.New(redis.Default())
 	authSvc := auth_svc.New(redis.Default(), store)
 	authSvc.SetSecureCookies(https)
 	auth_svc.SetDefault(authSvc)
@@ -161,25 +162,28 @@ func newHarness(t *testing.T, https bool) *harness {
 	if https {
 		publicURL = "https://console.test"
 	}
+	prevSettings := runtimesettings.Current()
+	t.Cleanup(func() { runtimesettings.Set(prevSettings) })
+	settings := prevSettings
+	settings.PortForwardDomain = baseDomain
+	runtimesettings.Set(settings)
 	app := &recordingApp{}
 	h := &harness{
 		mini: mini, devices: devices, links: linkRepo,
 		forwarder: &stubForwarder{handler: app}, presence: &stubPresence{online: true}, app: app,
 		https: https,
-		auth:  portforward_svc.NewForwardAuth(redis.Default(), store, time.Hour),
+		auth:  portforward_svc.NewForwardAuth(redis.Default(), store),
 	}
 	deps := &api.RouterDeps{
 		Cfg: &bootstrap.ServerConfig{
 			PublicURL:       publicURL,
 			InsecureCookies: !https,
-			PortForward:     bootstrap.PortForwardConfig{BaseDomain: baseDomain},
-			RateLimit:       bootstrap.RLConfig{AuthorizePerIPPerMin: 100},
 		},
 		Relay:       h.presence,
 		Redis:       redis.Default(),
 		PortForward: h.forwarder,
 		PortForwardPrefixes: portforward_svc.NewLinks(
-			portforward_svc.LinkConfig{BaseDomain: baseDomain, PublicURL: publicURL}, linkRepo),
+			portforward_svc.LinkConfig{PublicURL: publicURL}, linkRepo),
 		PortForwardAuth: h.auth,
 	}
 	h.engine = newEngine(t, deps)

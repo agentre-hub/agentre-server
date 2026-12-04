@@ -191,9 +191,8 @@ describe("看板读失败（W21）", () => {
         throw new ApiUnavailableError(path, 502, "<html>");
       if (path === "/v1/workspace/projects") return { projects: [] };
       if (path === "/v1/workspace/agents") return { agents: [] };
-      if (path === "/v1/workspace/org/backends") return { backends: [] };
       if (path === "/v1/engine/providers") return { providers: [] };
-      if (path === "/v1/engine/backends") return { backends: [] };
+      if (path === "/v1/engine/profiles") return { profiles: [] };
       if (path === "/v1/devices") return { devices: [] };
       throw new Error("unexpected: " + path);
     });

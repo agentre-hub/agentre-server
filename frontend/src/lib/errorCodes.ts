@@ -69,6 +69,26 @@ export const ACCOUNT_CODES = {
 } as const;
 
 /**
+ * 管理后台段位（31400 起）里账号动作要分支的那几个。
+ *
+ * 这些拒绝服务端只给业务码，界面上写的原因由前端按码翻：对自己 / 别的管理员 /
+ * 最后一位管理员 / 已封禁的目标 / 确认邮箱不符。封禁、解封、设为与取消管理员、
+ * 删除账号都会回它们（`internal/service/admin_svc`）。
+ */
+export const ADMIN_CODES = {
+  /** 不能对自己执行会锁死自己的操作。 */
+  AdminSelf: 31403,
+  /** 不能直接动另一个管理员：先取消他的管理员身份。 */
+  AdminTarget: 31404,
+  /** 要撤销的是最后一位管理员：至少保留一位。 */
+  AdminLastAdmin: 31405,
+  /** 已封禁的账号不能设为管理员：先解封。 */
+  AdminBannedTarget: 31406,
+  /** 删除账号时带的确认邮箱与该账号的邮箱不一致。 */
+  AdminConfirmMismatch: 31407,
+} as const;
+
+/**
  * `describeFailure` 按码分类的那几个（规格 2026-11-05-ux-polish W5）。
  *
  * 散在两个段位里：通用段位（30000 起）的未登录 / 无权限，中继段位（30400 起）的

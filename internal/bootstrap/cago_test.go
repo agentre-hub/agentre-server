@@ -1,11 +1,14 @@
 package bootstrap
 
 import (
+	"bytes"
 	"context"
+	"log"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
-	"time"
 
 	"github.com/cago-frame/cago/configs"
 	"github.com/cago-frame/cago/configs/memory"
@@ -15,33 +18,164 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/testutils"
 
 	"github.com/agentre-hub/agentre-server/internal/pkg/credstore"
+	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
+	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/passkey_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/portforward_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/release_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/sync_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/user_svc"
 )
 
-func TestLoadServerConfig_AccessTTLDefaultIsWithinBound(t *testing.T) {
-	cfg, err := configs.NewConfig("agentre-server", configs.WithSource(memory.NewSource(map[string]interface{}{
-		"server": map[string]interface{}{},
-	})))
-	assert.NoError(t, err)
+// 规格 2026-12-03 决策 8：有效期与每账号上限只由运行设置（后台）决定，配置文件里不再
+// 有这些键。字段留着就是一条「配了也不生效」的死路，这里按 yaml 键名钉死。
+func TestServerConfig_HasNoCredentialTTLOrPasskeyCapKeys(t *testing.T) {
+	yamlKeys := func(v any) []string {
+		typ := reflect.TypeOf(v)
+		keys := make([]string, 0, typ.NumField())
+		for i := 0; i < typ.NumField(); i++ {
+			if tag, ok := typ.Field(i).Tag.Lookup("yaml"); ok {
+				keys = append(keys, strings.Split(tag, ",")[0])
+			}
+		}
+		return keys
+	}
 
-	got := LoadServerConfig(context.Background(), cfg)
-
-	assert.Equal(t, 2*time.Hour, got.Token.AccessTTL)
-	assert.LessOrEqual(t, got.Token.AccessTTL, 2*time.Hour,
-		"access token 的有效期就是被盗凭据的存活窗口，上限 2h")
-	assert.Equal(t, 30*24*time.Hour, got.Token.RefreshTTL)
+	serverKeys := yamlKeys(ServerConfig{})
+	assert.NotContains(t, serverKeys, "session", "网页登录有效期只在运行设置里")
+	assert.NotContains(t, serverKeys, "device_flow", "设备授权码有效期与轮询间隔只在运行设置里")
+	assert.NotContains(t, serverKeys, "token", "设备令牌有效期只在运行设置里")
+	assert.NotContains(t, yamlKeys(WebAuthnConfig{}), "max_per_account", "每账号上限只在运行设置里")
+	// 规格 2026-12-03「设置」的版本检查三行（开关、来源地址、缓存时长）：三项都只在
+	// 后台改，配置文件里不该再有 release 这一节。
+	assert.NotContains(t, serverKeys, "release", "版本检查三项只在运行设置里")
+	assert.NotContains(t, serverKeys, "account_gate", "闸门缓存时长是固定常量，不再是配置")
+	// 规格 2026-12-03「配置文件」：限流、可信代理、端口转发域都只在后台改，配置文件里
+	// 不该再有这些节。留着字段就是一条「配了也不生效」的死路。
+	assert.NotContains(t, serverKeys, "rate_limit", "八项限流只在运行设置里")
+	assert.NotContains(t, serverKeys, "trusted_proxies", "可信代理只在运行设置里")
+	assert.NotContains(t, serverKeys, "port_forward", "端口转发域名只在运行设置里")
 }
 
-// 不透明凭据不再靠密钥验签，令牌有效期从 server.jwt.{access_ttl,refresh_ttl} 搬到
-// server.token.{access_ttl,refresh_ttl}（task 13）。升级后的配置中心/配置文件仍可能
-// 残留旧的 server.jwt 段（含已经没有读者的 active_kid / keys）——mapstructure.Decode
-// 对不认识的键本就不报错，但这里钉住这一点：残留旧段不应让启动失败，也不应该悄悄
-// 顶替新位置的缺省值。
-func TestLoadServerConfig_LeftoverServerJWTBlockDoesNotBreakLoading(t *testing.T) {
+// captureLog 把标准库日志收进缓冲区：LoadServerConfig 跑在 component.Core() 之前，
+// 那时还没有 cago 的 logger，启动期只用得到 stdlib log。
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	return &buf
+}
+
+// 规格 2026-12-03「配置文件」：配置里仍写着已搬进后台的旧键时，启动照常，但只打一条
+// 警告，把这些键名一起列出来并说明它们改在管理后台设置——部署者才看得见自己填错了地方。
+func TestLoadServerConfig_WarnsOnceAboutKeysMovedToTheAdminConsole(t *testing.T) {
+	out := captureLog(t)
+
+	got := loadServerYAML(t, `  public_url: "https://server.agentre.dev"
+  session:
+    ttl: 999h
+  token:
+    access_ttl: 999h
+    refresh_ttl: 999h
+  device_flow:
+    device_flow_ttl: 999h
+    poll_interval: 1s
+  webauthn:
+    max_per_account: 99
+  rate_limit:
+    authorize_per_ip_per_min: 9
+  account_gate:
+    cache_ttl: 60s
+  trusted_proxies:
+    - "10.0.0.1"
+  release:
+    enabled: true
+    cache_ttl: 1h
+  port_forward:
+    base_domain: "fw.example.com"
+`)
+
+	// 启动照常：残留的键没有作用是件好事，不能因为旧配置就起不来。
+	assert.Equal(t, "https://server.agentre.dev", got.PublicURL)
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	require.Len(t, lines, 1, "一条警告列出全部搬走的键，不要每个键一条")
+	for _, key := range []string{
+		"rate_limit", "session", "token", "device_flow", "webauthn.max_per_account",
+		"release", "account_gate", "trusted_proxies", "port_forward",
+	} {
+		assert.Contains(t, lines[0], key, "警告要列出这个键名")
+	}
+	assert.Contains(t, lines[0], "admin console", "要说明这些键已改在管理后台设置")
+}
+
+// 精简后的配置（只剩部署时必须填的几项）不该有任何警告：警告是给仍然留着旧键的人看的，
+// 每次启动都响一声就等于没有警告。
+func TestLoadServerConfig_DoesNotWarnForASlimConfig(t *testing.T) {
+	out := captureLog(t)
+
+	got := loadServerYAML(t, `  public_url: "https://server.agentre.dev"
+  oauth:
+    github:
+      client_id: ""
+      client_secret: ""
+  webauthn:
+    rp_id: "localhost"
+    origins:
+      - "http://localhost:5174"
+`)
+
+	assert.Equal(t, "https://server.agentre.dev", got.PublicURL)
+	assert.Empty(t, out.String(), "只写部署期的键时不应有警告")
+}
+
+// 交给部署者的两份配置模板必须自己能起来：它们就是「配置文件只剩这些键」的样板，
+// 多一个已搬进后台的键、少一个必填的键，都要在这里现形。
+func TestSlimConfigFilesLoad(t *testing.T) {
+	for _, path := range []string{
+		"../../configs/config.example.yaml",
+		"../../deploy/config.docker.yaml",
+	} {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			cfg, err := configs.NewConfig("agentre-server", configs.WithConfigFile(path))
+			require.NoError(t, err)
+			out := captureLog(t)
+
+			got := LoadServerConfig(context.Background(), cfg)
+
+			assert.NotEmpty(t, got.PublicURL, "示例文件要留一个能看懂的公开地址")
+			assert.Empty(t, out.String(), "示例文件里不应再有搬进后台的键")
+		})
+	}
+}
+
+// 已经删掉的键照旧写在 yaml 里：不能让启动失败（mapstructure 忽略不认识的键），也不该
+// 有任何作用——它们只由后台改，残留的取值只是没人读的死配置。
+func TestLoadServerConfig_IgnoresRemovedCredentialTTLKeys(t *testing.T) {
+	got := loadServerYAML(t, `  public_url: "https://server.agentre.dev"
+  session:
+    ttl: 999h
+  device_flow:
+    device_flow_ttl: 999h
+    poll_interval: 999h
+  token:
+    access_ttl: 999h
+    refresh_ttl: 999h
+  webauthn:
+    max_per_account: 99
+`)
+
+	assert.Equal(t, "https://server.agentre.dev", got.PublicURL)
+	assert.Equal(t, "server.agentre.dev", got.WebAuthn.RPID)
+}
+
+// 令牌有效期读的是 server.token.{access_ttl,refresh_ttl}。配置中心由部署方维护，里面
+// 出现本进程不认识的键是正常的（例如已经删除的 section）：mapstructure.Decode 对不
+// 认识的键本就不报错，但这里钉住这一点——不认识的段不应让启动失败，也不应该悄悄顶替
+// 新位置的缺省值。
+func TestLoadServerConfig_UnknownSectionDoesNotBreakLoading(t *testing.T) {
 	cfg, err := configs.NewConfig("agentre-server", configs.WithSource(memory.NewSource(map[string]interface{}{
 		"server": map[string]interface{}{
 			"jwt": map[string]interface{}{
@@ -62,10 +196,7 @@ func TestLoadServerConfig_LeftoverServerJWTBlockDoesNotBreakLoading(t *testing.T
 
 	got := LoadServerConfig(context.Background(), cfg)
 
-	assert.Equal(t, 2*time.Hour, got.Token.AccessTTL,
-		"残留的 server.jwt.access_ttl 不应顶替 server.token 的缺省值")
-	assert.Equal(t, 30*24*time.Hour, got.Token.RefreshTTL,
-		"残留的 server.jwt.refresh_ttl 不应顶替 server.token 的缺省值")
+	assert.Empty(t, got.PublicURL, "不认识的段被忽略，其余缺省值照常补齐")
 }
 
 func TestLoadServerConfig_DoesNotReadRemovedHubRoot(t *testing.T) {
@@ -80,33 +211,6 @@ func TestLoadServerConfig_DoesNotReadRemovedHubRoot(t *testing.T) {
 	assert.Empty(t, got.PublicURL)
 }
 
-// 闸门缓存 TTL 决定「改库封禁后多久在所有入口失效」这个可观察上界，配置缺省时必须
-// 落到 60 秒，而不是 0——0 会让 Redis 里的判定结论永不过期，封禁就再也生效不了。
-func TestLoadServerConfig_AccountGateCacheTTLDefaultsToOneMinute(t *testing.T) {
-	cfg, err := configs.NewConfig("agentre-server", configs.WithSource(memory.NewSource(map[string]interface{}{
-		"server": map[string]interface{}{},
-	})))
-	assert.NoError(t, err)
-
-	got := LoadServerConfig(context.Background(), cfg)
-
-	assert.Equal(t, time.Minute, got.AccountGate.CacheTTL)
-}
-
-// 走真实的 YAML 文件源：configs/*.yaml 里写的是 server.account_gate.cache_ttl，
-// 键名对不上的话运维改了配置也不生效，而内存源（JSON 编解码）根本表达不出这个键。
-func TestLoadServerConfig_AccountGateCacheTTLIsConfigurable(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.yaml")
-	assert.NoError(t, os.WriteFile(path, []byte(
-		"env: dev\ndebug: true\nsource: file\nserver:\n  account_gate:\n    cache_ttl: 5s\n"), 0o600))
-	cfg, err := configs.NewConfig("agentre-server", configs.WithConfigFile(path))
-	assert.NoError(t, err)
-
-	got := LoadServerConfig(context.Background(), cfg)
-
-	assert.Equal(t, 5*time.Second, got.AccountGate.CacheTTL)
-}
-
 // 中间件与中继心跳在闸门未装配时按「不判定」处理（判定无从做起），因此「生产上一定
 // 装配」这件事必须由这里钉住：漏了它，四条鉴权路径会安静地退回封禁前的行为。
 func TestRegisterDefaults_InstallsAccountGate(t *testing.T) {
@@ -114,9 +218,30 @@ func TestRegisterDefaults_InstallsAccountGate(t *testing.T) {
 	user_svc.SetGate(nil)
 	t.Cleanup(func() { user_svc.SetGate(nil) })
 
-	RegisterDefaults(&ServerConfig{AccountGate: AccountGateConfig{CacheTTL: time.Minute}})
+	RegisterDefaults(&ServerConfig{})
 
 	assert.NotNil(t, user_svc.Gate(), "RegisterDefaults 必须装配账号闸门")
+}
+
+// 组合根必须把三个 port 都接上：漏了广播出口，在线的每一端都退回 30 秒轮询；漏了租约
+// 判定或「清除项目默认设备」，上行那两条路会在第一次用到时 panic。这里让漏接在装配期
+// 就现形，而不是等到某一次推送。
+func TestRegisterDefaults_InstallsOrgWritePorts(t *testing.T) {
+	testutils.Redis(t)
+	orgwrite.SetBroadcaster(nil)
+	sync_svc.SetLeaseRevoker(nil)
+	sync_svc.SetProjectDefaultDeviceClearer(nil)
+	t.Cleanup(func() {
+		orgwrite.SetBroadcaster(nil)
+		sync_svc.SetLeaseRevoker(nil)
+		sync_svc.SetProjectDefaultDeviceClearer(nil)
+	})
+
+	RegisterDefaults(&ServerConfig{})
+
+	assert.True(t, orgwrite.BroadcasterInstalled(), "RegisterDefaults 必须装配 sync 版本信号的广播出口")
+	assert.True(t, sync_svc.LeaseRevokerInstalled(), "RegisterDefaults 必须装配租约判定")
+	assert.True(t, sync_svc.ProjectDefaultDeviceClearerInstalled(), "RegisterDefaults 必须装配清除项目默认设备")
 }
 
 // S6：服务启动不再需要任何密钥文件。配置里没有任何签名密钥，默认实例照常装配，
@@ -173,7 +298,7 @@ func TestRegisterDefaults_InstallsPortForwardPool(t *testing.T) {
 }
 
 // 转发登录同一个失败模式：没人装配时 DefaultForwardAuth() 是 nil，路由层据此把
-// 每一个转发请求都答成「此刻提供不了」——生产上配了 base_domain 也用不了。
+// 每一个转发请求都答成「此刻提供不了」——生产上转发域设了也用不了。
 func TestRegisterDefaults_InstallsPortForwardAuth(t *testing.T) {
 	testutils.Redis(t)
 	portforward_svc.SetDefaultForwardAuth(nil)
@@ -187,8 +312,7 @@ func TestRegisterDefaults_InstallsPortForwardAuth(t *testing.T) {
 // RP ID 与允许的 origin 缺省由 public_url 推导：绝大多数部署前后端同域同端口，
 // 让它们多写一遍纯属找错。
 func TestLoadServerConfig_WebAuthnDefaultsDeriveFromPublicURL(t *testing.T) {
-	// 走文件源而不是内存源：内存源是 JSON 编解码，表达不出 public_url 这个 yaml 键
-	// （既有 account_gate 的用例已经记下这件事）。
+	// 走文件源而不是内存源：内存源是 JSON 编解码，表达不出 public_url 这个 yaml 键。
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	assert.NoError(t, os.WriteFile(path, []byte(
 		"env: dev\ndebug: true\nsource: file\nserver:\n  public_url: \"https://server.agentre.dev\"\n"), 0o600))
@@ -200,10 +324,6 @@ func TestLoadServerConfig_WebAuthnDefaultsDeriveFromPublicURL(t *testing.T) {
 	assert.Equal(t, "server.agentre.dev", got.WebAuthn.RPID, "RP ID 是主机名，不带 scheme 和端口")
 	assert.Equal(t, []string{"https://server.agentre.dev"}, got.WebAuthn.Origins)
 	assert.Equal(t, "Agentre", got.WebAuthn.RPName, "没配 rp_name 时，通行密钥弹窗里显示的是产品名")
-	assert.Positive(t, got.WebAuthn.MaxPerAccount)
-	assert.Positive(t, got.RateLimit.PasskeyRegisterBeginPerIPPerMin)
-	assert.Positive(t, got.RateLimit.PasskeyRegisterBeginPerAccountPerMin)
-	assert.Positive(t, got.RateLimit.CredentialsIntrospectPerAccountPerMin)
 }
 
 // 走真实 YAML 文件源，把键名钉住：开发态前端在 5174、后端在 8443，e2e 又是另一组
@@ -214,11 +334,7 @@ func TestLoadServerConfig_WebAuthnIsConfigurable(t *testing.T) {
 	assert.NoError(t, os.WriteFile(path, []byte(
 		"env: dev\ndebug: true\nsource: file\nserver:\n  public_url: \"https://server.agentre.dev\"\n"+
 			"  webauthn:\n    rp_id: \"localhost\"\n    rp_name: \"Agentre Dev\"\n"+
-			"    origins:\n      - \"http://localhost:5174\"\n      - \"http://localhost:8443\"\n"+
-			"    max_per_account: 3\n"+
-			"  rate_limit:\n    passkey_register_begin_per_ip_per_min: 7\n"+
-			"    passkey_register_begin_per_account_per_min: 5\n"+
-			"    credentials_introspect_per_account_per_min: 9\n"), 0o600))
+			"    origins:\n      - \"http://localhost:5174\"\n      - \"http://localhost:8443\"\n"), 0o600))
 	cfg, err := configs.NewConfig("agentre-server", configs.WithConfigFile(path))
 	assert.NoError(t, err)
 
@@ -227,103 +343,6 @@ func TestLoadServerConfig_WebAuthnIsConfigurable(t *testing.T) {
 	assert.Equal(t, "localhost", got.WebAuthn.RPID)
 	assert.Equal(t, "Agentre Dev", got.WebAuthn.RPName)
 	assert.Equal(t, []string{"http://localhost:5174", "http://localhost:8443"}, got.WebAuthn.Origins)
-	assert.Equal(t, 3, got.WebAuthn.MaxPerAccount)
-	assert.Equal(t, int64(7), got.RateLimit.PasskeyRegisterBeginPerIPPerMin)
-	assert.Equal(t, int64(5), got.RateLimit.PasskeyRegisterBeginPerAccountPerMin)
-	assert.Equal(t, int64(9), got.RateLimit.CredentialsIntrospectPerAccountPerMin)
-}
-
-// /v1/credentials/introspect 按调用方账号限速的缺省值（规格 2026-09-11，决策 17）：
-// 429 在接收方那侧被判「账号服务不可达」而不缓存，配额太紧会让正常握手在高并发下
-// 频繁把有效凭据误判成不可达。默认从 30/分钟提到 300/分钟。
-func TestLoadServerConfig_CredentialsIntrospectPerAccountPerMinDefaultsToThreeHundred(t *testing.T) {
-	cfg, err := configs.NewConfig("agentre-server", configs.WithSource(memory.NewSource(map[string]interface{}{
-		"server": map[string]interface{}{},
-	})))
-	assert.NoError(t, err)
-
-	got := LoadServerConfig(context.Background(), cfg)
-
-	assert.Equal(t, int64(300), got.RateLimit.CredentialsIntrospectPerAccountPerMin)
-}
-
-// release.cache_ttl 缺省时必须落到 release_svc.DefaultCacheTTL,而不是 0——0 会让
-// Redis 里的缓存值永不过期,一次拉取失败之后端点也就再也不会自然退回「不知道」。
-// enabled 缺省时必须是 false：cago 的 Scan 分不出「配置没写这个键」与「显式写了
-// false」,只能在两者中选一个安全的默认——未部署上游镜像的场景不该在没人要求的情况
-// 下就开始往外发请求。
-func TestLoadServerConfig_ReleaseHasSafeDefaults(t *testing.T) {
-	cfg, err := configs.NewConfig("agentre-server", configs.WithSource(memory.NewSource(map[string]interface{}{
-		"server": map[string]interface{}{},
-	})))
-	assert.NoError(t, err)
-
-	got := LoadServerConfig(context.Background(), cfg)
-
-	assert.False(t, got.Release.Enabled)
-	assert.Equal(t, release_svc.DefaultCacheTTL, got.Release.CacheTTL)
-	assert.Empty(t, got.Release.BaseURL)
-}
-
-// 走真实的 YAML 文件源：configs/*.yaml 里写的是 server.release.*,键名对不上的话运维
-// 打开开关也不生效。
-func TestLoadServerConfig_ReleaseIsConfigurable(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.yaml")
-	assert.NoError(t, os.WriteFile(path, []byte(
-		"env: dev\ndebug: true\nsource: file\nserver:\n  release:\n"+
-			"    enabled: true\n    base_url: \"https://mirror.example/latest\"\n    cache_ttl: 5m\n"), 0o600))
-	cfg, err := configs.NewConfig("agentre-server", configs.WithConfigFile(path))
-	assert.NoError(t, err)
-
-	got := LoadServerConfig(context.Background(), cfg)
-
-	assert.True(t, got.Release.Enabled)
-	assert.Equal(t, "https://mirror.example/latest", got.Release.BaseURL)
-	assert.Equal(t, 5*time.Minute, got.Release.CacheTTL)
-}
-
-// 缺省不信任任何代理：来源 IP 取实际连上来的那一端。gin 自己的缺省是反面（信任
-// 全部代理，于是 X-Forwarded-For 说谁就是谁），所以这个「空」必须是本仓明确要的，
-// 而不是「碰巧没配」——它是所有按 IP 限流的判据。
-func TestLoadServerConfig_TrustsNoProxyByDefault(t *testing.T) {
-	cfg, err := configs.NewConfig("agentre-server", configs.WithSource(memory.NewSource(map[string]interface{}{
-		"server": map[string]interface{}{},
-	})))
-	assert.NoError(t, err)
-
-	got := LoadServerConfig(context.Background(), cfg)
-
-	assert.Empty(t, got.TrustedProxies, "没有一个放之四海的可信代理，缺省只能是谁都不信")
-}
-
-// 走真实的 YAML 文件源：configs/*.yaml 里写的是 server.trusted_proxies，键名对不上的话
-// 运维填了反代那一跳也不生效——症状是所有按 IP 的限流都把整个世界归到反代那一个 IP 上。
-func TestLoadServerConfig_TrustedProxiesAreConfigurable(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.yaml")
-	assert.NoError(t, os.WriteFile(path, []byte(
-		"env: dev\ndebug: true\nsource: file\nserver:\n  trusted_proxies:\n"+
-			"    - \"10.42.0.0/16\"\n    - \"127.0.0.1\"\n"), 0o600))
-	cfg, err := configs.NewConfig("agentre-server", configs.WithConfigFile(path))
-	assert.NoError(t, err)
-
-	got := LoadServerConfig(context.Background(), cfg)
-
-	assert.Equal(t, []string{"10.42.0.0/16", "127.0.0.1"}, got.TrustedProxies)
-}
-
-// compose 那条部署路径只有 AGENTRE_SERVER_* 这一层旋钮可用（配置文件是仓库里挂进去
-// 的），所以「前面加了一层反代」必须能从环境变量说得出来。逗号分隔，顺手容忍空格。
-func TestLoadServerConfig_TrustedProxiesFromEnv(t *testing.T) {
-	t.Setenv("AGENTRE_SERVER_TRUSTED_PROXIES", " 10.42.0.0/16 , 172.18.0.1 ")
-	cfg, err := configs.NewConfig("agentre-server", configs.WithSource(memory.NewSource(map[string]interface{}{
-		"server": map[string]interface{}{"trusted_proxies": []interface{}{"127.0.0.1"}},
-	})))
-	assert.NoError(t, err)
-
-	got := LoadServerConfig(context.Background(), cfg)
-
-	assert.Equal(t, []string{"10.42.0.0/16", "172.18.0.1"}, got.TrustedProxies,
-		"环境变量覆盖整份名单，而不是追加")
 }
 
 // 生产上一定装配:漏了它,/v1/release/latest 会在 release_svc.Release() 上拿到 nil,
@@ -333,7 +352,7 @@ func TestRegisterDefaults_InstallsReleaseService(t *testing.T) {
 	release_svc.SetDefault(nil)
 	t.Cleanup(func() { release_svc.SetDefault(nil) })
 
-	RegisterDefaults(&ServerConfig{Release: ReleaseConfig{CacheTTL: time.Hour}})
+	RegisterDefaults(&ServerConfig{})
 
 	assert.NotNil(t, release_svc.Release(), "RegisterDefaults 必须装配 release 服务")
 }
@@ -370,29 +389,6 @@ func TestLoadServerConfig_InsecureCookiesFollowPublicURLScheme(t *testing.T) {
 	assert.False(t, load(t, "  public_url: \"\"\n").InsecureCookies)
 }
 
-// device_flow_ttl 定的是整条设备流记录的寿命——user_code 与 device_code 共用同一个
-// expires_at（device_svc.Authorize 写、ExchangeToken 按它拒绝 device_code），
-// 也是回给客户端的 RFC 8628 expires_in。旧键名 user_code_ttl 只说了其中一半，
-// 调它的人会以为只在缩短用户码，因此已作废。
-func TestLoadServerConfig_DeviceFlowTTL(t *testing.T) {
-	load := func(t *testing.T, deviceFlowYAML string) *ServerConfig {
-		t.Helper()
-		path := filepath.Join(t.TempDir(), "config.yaml")
-		require.NoError(t, os.WriteFile(path, []byte(
-			"env: dev\ndebug: true\nsource: file\nserver:\n  device_flow:\n"+deviceFlowYAML), 0o600))
-		cfg, err := configs.NewConfig("agentre-server", configs.WithConfigFile(path))
-		require.NoError(t, err)
-		return LoadServerConfig(context.Background(), cfg)
-	}
-
-	t.Run("新键 device_flow_ttl 生效", func(t *testing.T) {
-		assert.Equal(t, 3*time.Minute, load(t, "    device_flow_ttl: 3m\n").DeviceFlow.FlowTTL)
-	})
-	t.Run("都不写落到 10 分钟", func(t *testing.T) {
-		assert.Equal(t, 10*time.Minute, load(t, "    poll_interval: 5s\n").DeviceFlow.FlowTTL)
-	})
-}
-
 // 写请求的来源校验（规格 2026-09-21-port-forward-subdomain「控制台加固」）缺
 // Sec-Fetch-Site 时退回校验 Origin：「必须等于控制台自己的 origin 或已配置的
 // origins」。两者是并集——配了 webauthn.origins（开发态的 5174、e2e 端口）不能把
@@ -408,4 +404,118 @@ func TestServerConfig_ConsoleOriginsAreThePublicOriginPlusConfiguredOnes(t *test
 	assert.Equal(t, []string{"http://localhost:5174"},
 		(&ServerConfig{WebAuthn: WebAuthnConfig{Origins: []string{"http://localhost:5174"}}}).ConsoleOrigins(),
 		"public_url 没配时只剩配置里那几条")
+}
+
+// 供应商 key 的加密密钥（规格 2026-11-25「凭据 › server」）：来自 server 配置、不进
+// 数据库。走真实 YAML 文件源把键名钉住；env 覆盖给 compose / k8s secret 那条路。
+const (
+	testProviderKey      = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=" // base64("0123456789abcdef0123456789abcdef")
+	testOldProviderKey   = "ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA=" // base64("fedcba9876543210fedcba9876543210")
+	testOlderProviderKey = "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=" // base64("a" * 32)
+)
+
+func loadServerYAML(t *testing.T, serverYAML string) *ServerConfig {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("env: dev\ndebug: true\nsource: file\nserver:\n"+serverYAML), 0o600))
+	cfg, err := configs.NewConfig("agentre-server", configs.WithConfigFile(path))
+	require.NoError(t, err)
+	return LoadServerConfig(context.Background(), cfg)
+}
+
+// 主密钥的解析与校验在迁移之后（engine_svc.InstallMasterKey），LoadServerConfig 只留
+// 原文：把键名与 env 覆盖钉住，别再把密钥提前解析或清空。
+func TestLoadServerConfig_KeepsEncryptionKeyRaw(t *testing.T) {
+	got := loadServerYAML(t, "  encryption_key: \""+testProviderKey+"\"\n")
+
+	assert.Equal(t, testProviderKey, got.EncryptionKey)
+}
+
+func TestLoadServerConfig_EncryptionKeyFromEnv(t *testing.T) {
+	t.Setenv("AGENTRE_SERVER_ENCRYPTION_KEY", testProviderKey)
+
+	got := loadServerYAML(t, "  public_url: \"http://localhost:8443\"\n")
+
+	assert.Equal(t, testProviderKey, got.EncryptionKey)
+}
+
+// 轮换用的旧密钥：配置与 env 都是逗号分隔的一串，env 整份覆盖配置。原文原样留着，
+// 由迁移之后的安装步骤解析，出错也只在那里发生。
+func TestLoadServerConfig_KeepsEncryptionOldKeysRaw(t *testing.T) {
+	current := "  encryption_key: \"" + testProviderKey + "\"\n"
+	for name, tc := range map[string]struct {
+		yaml, env, want string
+	}{
+		"one in yaml":       {current + "  encryption_old_keys: \"" + testOldProviderKey + "\"\n", "", testOldProviderKey},
+		"several in yaml":   {current + "  encryption_old_keys: \"" + testOldProviderKey + ", " + testOlderProviderKey + ",\"\n", "", testOldProviderKey + ", " + testOlderProviderKey + ","},
+		"several in env":    {current, testOldProviderKey + "," + testOlderProviderKey, testOldProviderKey + "," + testOlderProviderKey},
+		"env replaces yaml": {current + "  encryption_old_keys: \"not-a-key\"\n", testOldProviderKey, testOldProviderKey},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("AGENTRE_SERVER_ENCRYPTION_OLD_KEYS", tc.env)
+
+			got := loadServerYAML(t, tc.yaml)
+
+			assert.Equal(t, testProviderKey, got.EncryptionKey)
+			assert.Equal(t, tc.want, got.EncryptionOldKeys)
+			keys, err := providerkey.ParseKeys(got.EncryptionKey, strings.Split(got.EncryptionOldKeys, ",")...)
+			require.NoError(t, err)
+			assert.True(t, keys.HasOldKeys(), "原文交给安装步骤后仍然是一套能解开旧密文的密钥")
+		})
+	}
+}
+
+// 解析失败的原文会进启动失败的日志，yaml 的报错带着标量的开头几个字符。旧密钥因此是一个
+// 字符串而不是列表：写成单个值就是合法配置，误写成列表时报错里也没有任何取值。
+func TestServerConfig_GivenOldKeysWrittenAsAList_ThenTheErrorDoesNotEchoThem(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("env: dev\ndebug: true\nsource: file\nserver:\n"+
+		"  encryption_old_keys: [\""+testOldProviderKey+"\"]\n"), 0o600))
+	cfg, err := configs.NewConfig("agentre-server", configs.WithConfigFile(path))
+	require.NoError(t, err)
+
+	err = cfg.Scan(context.Background(), "server", &ServerConfig{})
+
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), testOldProviderKey[:4])
+}
+
+// 改名后只认新名字：旧名字写进配置文件或 env 都不再被读取（也不报错）。旧名字写成分片
+// 拼接，免得旧配置名重新出现在仓库里（验收用 grep 守着）。
+func TestLoadServerConfig_GivenThePreviousEncryptionKeyNames_ThenTheyAreNotRead(t *testing.T) {
+	oldYAML := "provider_key_" + "encryption_key"
+	oldOldYAML := "provider_key_" + "encryption_old_keys"
+	oldEnv := "AGENTRE_SERVER_" + "PROVIDER_KEY_" + "ENCRYPTION_KEY"
+	oldOldEnv := "AGENTRE_SERVER_" + "PROVIDER_KEY_" + "ENCRYPTION_OLD_KEYS"
+	t.Setenv(oldEnv, testProviderKey)
+	t.Setenv(oldOldEnv, testOldProviderKey)
+
+	got := loadServerYAML(t, "  "+oldYAML+": \""+testProviderKey+"\"\n"+
+		"  "+oldOldYAML+": \""+testOldProviderKey+"\"\n")
+
+	assert.Empty(t, got.EncryptionKey)
+	assert.Empty(t, got.EncryptionOldKeys)
+}
+
+// 没配密钥照常加载：没有任何 key 要加解密的部署（全新库、e2e）用不着它。真需要它的
+// 时候——启动检查看到库里有密文、要写入一把 key、要读出一段密文——在那一刻报
+// providerkey.ErrNotConfigured，绝不退回明文存储。
+func TestLoadServerConfig_GivenNoEncryptionKey_ThenLoadsWithoutKeys(t *testing.T) {
+	got := loadServerYAML(t, "  public_url: \"http://localhost:8443\"\n")
+
+	assert.Empty(t, got.EncryptionKey)
+	assert.Empty(t, got.EncryptionOldKeys)
+}
+
+// Cipher 必须等迁移之后的 engine_svc.InstallMasterKey 用库里的校验值确认过密钥才装；
+// 在 RegisterDefaults 里提前装，配错密钥的 server 会在启动检查之前就已经能加解密。
+func TestRegisterDefaults_DoesNotInstallProviderKeyCipher(t *testing.T) {
+	testutils.Redis(t)
+	providerkey.SetDefault(nil)
+	t.Cleanup(func() { providerkey.SetDefault(nil) })
+
+	RegisterDefaults(&ServerConfig{})
+
+	assert.Nil(t, providerkey.Default(),
+		"RegisterDefaults 不再装供应商 key 的 Cipher，交给 InstallMasterKey")
 }

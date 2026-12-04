@@ -8,8 +8,8 @@
  * 同一条「浏览器直写 sync_objects」的路子；六个筛选条件与项目子树计数都在服务端算，
  * 这一页只负责把它们说出去、把回来的结果摊开。
  *
- * web 与桌面端**唯一**的功能差别在机器那颗 pill：只能从账号里已有的后端中挑一个，
- * 浏览器建不出 agent backend（见 `pages/issues/ExecTargetPill.tsx`）。
+ * web 与桌面端**唯一**的功能差别在机器那颗 pill：只能从账号里已有的设备中挑一个，
+ * 任务的引擎配置与设备两项由本站画（`pages/issues/EnginePill.tsx` / `DevicePill.tsx`）。
  */
 import * as React from "react";
 import { Plus } from "lucide-react";
@@ -46,7 +46,6 @@ import { useAliveEffect } from "@/hooks/use-alive-effect";
 import { useBackDismiss } from "@/hooks/use-back-dismiss";
 import { useMe } from "@/hooks/use-me";
 import { fetchAgents } from "@/lib/agents";
-import { api } from "@/lib/api";
 import { createSyncIdRegistry, scopeShowsGlyphs } from "@/lib/boardWire";
 import { FailureNotice, MobileNavButton } from "@/components/console";
 import {
@@ -56,7 +55,6 @@ import {
 import { describeFailure } from "@/lib/describeFailure";
 import { useEngineCatalog } from "@/lib/engineCatalog";
 import { fetchProjects, type ProjectNode } from "@/lib/projects";
-import type { OrgBackendItem } from "@/pages/org/types";
 
 import { TaskFormDialog } from "./issues/TaskFormDialog";
 import { useBoard } from "./issues/useBoard";
@@ -118,26 +116,20 @@ export default function Issues() {
 
   const [projects, setProjects] = React.useState<ProjectNode[]>([]);
   const [agents, setAgents] = React.useState<NewConvAgent[]>([]);
-  const [backends, setBackends] = React.useState<OrgBackendItem[]>([]);
-  // 「拉过了」与「拉回来是空的」要分得开：没拉到之前不能判定某个钉住的后端已经
-  // 不在账号里（见 ExecTargetPill 里那支重置 effect）。
-  const [backendsLoaded, setBackendsLoaded] = React.useState(false);
-  const { catalog, backends: engineBackends } = useEngineCatalog();
+  const {
+    catalog,
+    profiles: engineProfiles,
+    loaded: engineProfilesLoaded,
+  } = useEngineCatalog();
 
   // 三份账号级材料只在进页时取一次：它们不随筛选变，跟着每次搜索重拉一遍是白花的
   // 三次往返。取不到就空着——板本身照画，缺的是选择器里的候选。
   useAliveEffect((alive) => {
-    Promise.all([
-      fetchProjects(),
-      fetchAgents(),
-      api<{ backends?: OrgBackendItem[] }>("/v1/workspace/org/backends"),
-    ])
-      .then(([projectList, agentList, backendResult]) => {
+    Promise.all([fetchProjects(), fetchAgents()])
+      .then(([projectList, agentList]) => {
         if (!alive()) return;
         setProjects(projectList);
         setAgents(agentList);
-        setBackends(backendResult.backends ?? []);
-        setBackendsLoaded(true);
       })
       .catch(() => {});
   }, []);
@@ -416,9 +408,8 @@ export default function Issues() {
           projects={scopeProjects}
           labels={board.labels}
           agentOptions={agentOptions}
-          backends={backends}
-          backendsLoaded={backendsLoaded}
-          engineBackends={engineBackends}
+          engineProfiles={engineProfiles}
+          engineProfilesLoaded={engineProfilesLoaded}
           catalog={catalog}
           ids={ids}
           page={isMobile}

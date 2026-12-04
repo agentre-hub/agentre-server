@@ -20,16 +20,16 @@ const (
 	configKeyOpenClawSession  = "openclawSessionMode"
 )
 
-// NormalizeBackendConfig 按桌面端收同步行的同一规则校验并规范化 typ 这种后端的 config，
+// NormalizeEngineProfileConfig 按桌面端收同步行的同一规则校验并规范化 typ 这种运行时的 config，
 // 返回要落库的 config（其余键原样保留）。
 //
-// 桌面端的规则在 agentre 仓库 internal/model/entity/agent_backend_entity（agent_backend.go
+// 桌面端的规则在 agentre 仓库 internal/model/entity/engine_profile_entity（backend.go
 // 的 NormalizeOpenClawGatewayURL、kinds.go 的 openClawKind.ValidateExtra），server 无法
-// import；这里是它在 server 侧的唯一实现，用例表见 openclaw_config_test.go。它是后端写入
+// import；这里是它在 server 侧的唯一实现，用例表见 openclaw_config_test.go。它是引擎配置写入
 // 的边界：engine_svc 的创建/更新在落库前调它，ctl_svc 在预览时调它（审批卡出现之前就拒）。
 // 目前只有 openclaw 需要判，其它类型原样返回。
-// BackendFields 是一条后端里 NormalizeBackendConfig 要看的全部载荷键。
-type BackendFields struct {
+// EngineProfileFields 是一条引擎配置里 NormalizeEngineProfileConfig 要看的全部载荷键。
+type EngineProfileFields struct {
 	Type            string
 	ProviderKey     string
 	ModelKey        string
@@ -38,7 +38,7 @@ type BackendFields struct {
 	Config          json.RawMessage
 }
 
-func NormalizeBackendConfig(ctx context.Context, b BackendFields) (json.RawMessage, error) {
+func NormalizeEngineProfileConfig(ctx context.Context, b EngineProfileFields) (json.RawMessage, error) {
 	config := b.Config
 	if strings.TrimSpace(b.Type) != backendTypeOpenClaw {
 		return config, nil
@@ -58,7 +58,7 @@ func NormalizeBackendConfig(ctx context.Context, b BackendFields) (json.RawMessa
 	}
 	mode := strings.TrimSpace(configString(doc, configKeyOpenClawSession))
 	if mode == "" {
-		// 与桌面端 agent_backend_svc 创建时同口径：没给就是唯一的那一种。
+		// 与桌面端 engine_profile_svc 创建时同口径：没给就是唯一的那一种。
 		mode = openClawSessionPerAgentRE
 	}
 	if mode != openClawSessionPerAgentRE {
@@ -112,11 +112,11 @@ func normalizeOpenClawGatewayURL(raw string) (string, int) {
 	return u.String(), 0
 }
 
-// openClawForeignField 判 OpenClaw 后端是否带了别的后端类型的字段，返回对应的错误码
+// openClawForeignField 判 OpenClaw 引擎配置是否带了别的运行时的字段，返回对应的错误码
 // （0 表示没有）。与桌面端逐条对应：kinds.go openClawKind.ValidateExtra 拒绑定、环境变量、
-// 推理强度与 CLI 运行参数；agent_backend.go AgentBackend.Check 的 hasHermesConfig /
+// 推理强度与 CLI 运行参数；engine_profile.go EngineProfile.checkSettings 的 hasHermesConfig /
 // hasACPConfig 拒 hermes / acp 的独占配置。空白值与空对象按桌面端 isEmptyJSONObject 当作没配。
-func openClawForeignField(b BackendFields, config map[string]json.RawMessage) int {
+func openClawForeignField(b EngineProfileFields, config map[string]json.RawMessage) int {
 	switch {
 	case strings.TrimSpace(b.ProviderKey) != "" || strings.TrimSpace(b.ModelKey) != "":
 		return code.EngineOpenClawProviderModelNotAllowed

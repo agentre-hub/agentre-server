@@ -1,4 +1,12 @@
 import account from "./account.json";
+import adminAccounts from "./adminAccounts.json";
+import adminAudit from "./adminAudit.json";
+import adminConnections from "./adminConnections.json";
+import adminDevices from "./adminDevices.json";
+import adminOverview from "./adminOverview.json";
+import adminSettings from "./adminSettings.json";
+import adminShell from "./adminShell.json";
+import adminUsage from "./adminUsage.json";
 import appShell from "./appShell.json";
 import authLayout from "./authLayout.json";
 import chat from "./chat.json";
@@ -24,6 +32,14 @@ import settings from "./settings.json";
  */
 export default {
   account,
+  adminAccounts,
+  adminAudit,
+  adminConnections,
+  adminDevices,
+  adminOverview,
+  adminSettings,
+  adminShell,
+  adminUsage,
   appShell,
   authLayout,
   chat,

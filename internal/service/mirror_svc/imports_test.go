@@ -65,8 +65,8 @@ func TestImports_MachineOffline_ReportsOffline(t *testing.T) {
 	require.ErrorIs(t, err, ErrMachineOffline)
 }
 
-// Given 那台机器上的 agentred 还不认识 transcriptimport 这一族(回 -32601);
-// When 扫它;Then 报「不支持」——它必须与「这台机器上没有会话」分开:后者是问出来的
+// Given 那台机器对 transcriptimport 回「方法不存在」(-32601);
+// When 扫它;Then 原样交回这个错误——它必须与「这台机器上没有会话」分开:后者是问出来的
 // 空,前者是这台机器答不出,而两句话在界面上给用户的去处完全不同。
 func TestImports_MethodNotFound_PreservesProtocolError(t *testing.T) {
 	rig := newResidentRig(t)

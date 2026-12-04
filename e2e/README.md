@@ -63,6 +63,16 @@ truncates that database. Startup output contains only a redacted host/port,
 database name, and Redis address/database; it does not print the DSN credentials
 or Redis password.
 
+Rate limits are runtime settings stored in the database (`server_settings`), not
+keys in this file. Before starting the formal server the runner runs the fixture
+tool's `settings` subcommand once: it first applies the server's own migrations
+(a fresh E2E database has no `server_settings` table yet, and migrations are
+idempotent), then writes the E2E headroom (the authorization, passkey,
+introspection, and provider-lease quotas the old `server.rate_limit` block
+carried) into the `rate_limit` section of the isolated E2E database and touches
+no other section. If that step fails the run stops instead of continuing on the
+production defaults.
+
 ## What the committed smoke covers
 
 The suite deliberately stays at these baseline categories:
@@ -170,8 +180,12 @@ not appear in filenames, reports, screenshots, traces, or committed fixtures.
 ## CI
 
 The CI E2E job starts job-local MySQL 9.7.2 and Redis 7 containers, waits for
-them, generates `configs/config.e2e.yaml`, then calls only `make e2e`. It uses
-no developer config, remote E2E environment, or internal-network secret.
+them, generates `configs/config.e2e.yaml` from the tracked
+`configs/config.e2e.example.yaml` template with only the loopback/HTTP/DSN
+addresses overridden by `e2e/render-ci-config.mjs`, then calls only `make e2e`.
+A runner guard compares the example and generated config by nested key, and runs
+the real config validator over both, so the template and CI cannot drift apart.
+It uses no developer config, remote E2E environment, or internal-network secret.
 
 Failure artifacts are copied to a separate redacted directory before upload.
 Only screenshots/videos and sanitized per-run server logs are retained; traces,

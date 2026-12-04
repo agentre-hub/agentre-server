@@ -4,14 +4,13 @@ import "github.com/cago-frame/cago/server/mux"
 
 // ---------- 组织面的读通道（规格 2026-08-18「server 端的组织管理面」）----------
 //
-// 浏览器仅凭会话就要读到索引与详情要画的全部材料：部门（含空部门与父子关系）、
-// Agent 的完整组织字段、每档执行目标（含技能），以及配一档时能挑哪些后端。
+// 浏览器仅凭会话就要读到索引与详情要画的全部材料：部门（含空部门与父子关系、成员默认
+// 引擎）与 Agent 的完整组织字段（含执行设置与生效的引擎配置）。
 // 账号一律取自鉴权上下文，请求里没有任何身份字段——跨账号因此读不到。
 //
 // **这里的每一个结构体都没有能装下 cli_path / env_json 的字段。** 守法与写方向
 // 同源、与 AgentView 同源：不是序列化时过滤，而是类型上就没有那个字段。
-// 后端清单（OrgBackendItem）是这条红线上最吃紧的一处——它专门用来呈现后端，
-// 而后端的同步载荷里就摆着那两个键。守卫见 guard_test.go。
+// 守卫见 guard_test.go。
 
 // OrgChartRequest 一次取回组织面的全部材料。索引与详情画的是同一份数据，选中哪一行
 // 不需要再问一次；账号级实时通道推来版本推进时，重取的也是这一份。
@@ -32,40 +31,27 @@ type OrgDepartmentItem struct {
 	// LeadAgentSyncID 是组头上标的负责人。
 	LeadAgentSyncID string `json:"lead_agent_sync_id,omitempty"`
 	SortOrder       int    `json:"sort_order"`
+	// DefaultEngineProfileSyncID 是部门的成员默认引擎；缺席 = 跟随上级（顶层跟随账号默认）。
+	DefaultEngineProfileSyncID string `json:"default_engine_profile_sync_id,omitempty"`
+	// InheritedEngine 是「跟随上级」会落到的那份配置（跳过它自己）；没有时字段都是空串。
+	InheritedEngine DispatchEngineItem `json:"inherited_engine"`
 }
 
-// OrgExecTargetItem 是详情「执行」栏的一档（一档一行，技能折在行内）。
-type OrgExecTargetItem struct {
-	// SyncID 是这一档自己的同步标识：改技能授权、删掉这一档都按它定位
-	// （BackendSyncID 指的是它引用的后端，不是它自己）。
-	SyncID        string `json:"sync_id"`
-	Rank          int    `json:"rank"`
-	BackendSyncID string `json:"backend_sync_id,omitempty"`
-	BackendName   string `json:"backend_name,omitempty"`
-	BackendType   string `json:"backend_type,omitempty"`
-	DeviceID      int64  `json:"device_id,omitempty"`
-	DeviceName    string `json:"device_name,omitempty"`
-	// DeviceFingerprint 是这一档所在那台机器的 agentred 指纹。浏览器的中继是
-	// 点对点的（`/v1/relay/client?daemon_fingerprint=…` 认指纹，不认 device_id），
-	// 没有它就拨不到这一档去问「这个后端上装了哪些技能包」。
-	//
-	// 指纹是**机器的身份**，不是「机器上的东西」——它不是路径、不是凭据，R19 守的
-	// 是后者。同一个值已经随 `GET /v1/devices` 与派发计划（DispatchChoiceItem）
-	// 下行给同一个浏览器会话，这里不是新开的口子。
-	//
-	// 没写运行设备的档与「后端已不在」的档留空：前者没指到任何一台机器 / 后者不知道
-	// 是哪台机器，都不编一个。离线的档照带——离线只是此刻拨不通。
-	DeviceFingerprint string `json:"device_fingerprint,omitempty"`
-	// DeviceUnspecified 为真即这一档指向的后端行没写运行设备（决策 14 的存量）：如实
-	// 标出而不是从列表里抹掉——不可用的档留在列表里并给出原因。与同结构里
-	// Availability 的 no_device 取值出自同一个判定。
-	DeviceUnspecified bool `json:"device_unspecified"`
-	// Availability 与总览页同一套取值：available / offline / unpaired / no_device。
-	Availability string `json:"availability"`
-	// Current 标记当前生效的那一档，至多一档为 true。
-	Current bool `json:"current"`
-	// SkillsJSON 是这一档的技能授权（R15e），桌面端定义的 JSON 字符串，原样搬运。
-	SkillsJSON string `json:"skills_json,omitempty"`
+// ExecConstraintItem 是成员「在哪跑」的约束：mode 取 any / labels / devices；labels 只在 labels
+// 模式有值，devices（设备指纹）只在 devices 模式有值。
+type ExecConstraintItem struct {
+	Mode    string   `json:"mode"`
+	Labels  []string `json:"labels,omitempty"`
+	Devices []string `json:"devices,omitempty"`
+}
+
+// OrgAgentEngineItem 是成员自己的执行设置（Agent 同步载荷的 engine 对象原样搬运）。
+// engine_profile_sync_id 缺席 = 跟随部门；技能授权的正文形状归桌面端所有，这一侧只搬运。
+type OrgAgentEngineItem struct {
+	EngineProfileSyncID string             `json:"engine_profile_sync_id,omitempty"`
+	ExecConstraint      ExecConstraintItem `json:"exec_constraint"`
+	SkillGrantsRuntime  string             `json:"skill_grants_runtime,omitempty"`
+	SkillGrantsJSON     string             `json:"skill_grants_json,omitempty"`
 }
 
 // OrgAgentItem 是索引的一行，同时是详情要编辑的那一份字段集合（规格「详情」：
@@ -88,38 +74,21 @@ type OrgAgentItem struct {
 	// PromptJSON / ToolsJSON 是详情「行为」栏的两份 JSON 字符串（系统提示词与工具
 	// 授权），桌面端定义、这一侧只搬运不解析。它们是 web 组织面本来就管的字段——
 	// 写方向同样收得下（见 org.go 的 AgentFields）。
-	PromptJSON  string              `json:"prompt_json,omitempty"`
-	ToolsJSON   string              `json:"tools_json,omitempty"`
-	ExecTargets []OrgExecTargetItem `json:"exec_targets"`
+	PromptJSON string `json:"prompt_json,omitempty"`
+	ToolsJSON  string `json:"tools_json,omitempty"`
+	// Engine 是成员自己的执行设置。
+	Engine OrgAgentEngineItem `json:"engine"`
+	// EffectiveEngine 是生效的引擎配置（成员 › 部门链 › 账号默认），EngineFollows 为真 =
+	// 跟随上一级。账号里一份配置都没有时 effective_engine 的字段都是空串。
+	EffectiveEngine DispatchEngineItem `json:"effective_engine"`
+	// EngineSource 是生效配置的来源：member / department / account_default，没有时为空串。
+	EngineSource string `json:"engine_source"`
+	// InheritedEngine 是「跟随」会落到的那份配置（不看成员自己的引用）；没有时字段都是空串。
+	InheritedEngine DispatchEngineItem `json:"inherited_engine"`
+	EngineFollows   bool               `json:"engine_follows"`
 }
 
 type OrgChartResponse struct {
 	Departments []OrgDepartmentItem `json:"departments"`
 	Agents      []OrgAgentItem      `json:"agents"`
-}
-
-// OrgBackendsRequest 取「配一档执行目标时能挑哪个后端」的清单。
-//
-// **这条路径上只有 GET。** 后端是设备级对象，浏览器不能新建也不能编辑它，
-// 只能从已有的里挑一个去配执行目标（org.go 顶部与 guard_test.go 各守一道）。
-type OrgBackendsRequest struct {
-	mux.Meta `path:"/v1/workspace/org/backends" method:"GET"`
-}
-
-// OrgBackendItem 是后端清单里的一项：只有「指向」与「在哪台机器上、此刻能不能用」。
-//
-// 浏览器要能挑一个后端，却不该知道那台机器上的可执行文件在哪、更不该知道用户往里
-// 塞了什么环境变量——这个类型因此没有任何一个字段能装下 cli_path 或 env_json。
-type OrgBackendItem struct {
-	SyncID            string `json:"sync_id"`
-	Name              string `json:"name,omitempty"`
-	BackendType       string `json:"backend_type,omitempty"`
-	DeviceID          int64  `json:"device_id,omitempty"`
-	DeviceName        string `json:"device_name,omitempty"`
-	DeviceUnspecified bool   `json:"device_unspecified"`
-	Availability      string `json:"availability"`
-}
-
-type OrgBackendsResponse struct {
-	Backends []OrgBackendItem `json:"backends"`
 }

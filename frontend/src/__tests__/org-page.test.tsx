@@ -6,7 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { agentColorOrder } from "@agentre-hub/agentre-ui";
@@ -14,9 +14,11 @@ import { agentColorOrder } from "@agentre-hub/agentre-ui";
 import { api, ApiError } from "@/lib/api";
 import * as accountChannel from "@/lib/accountChannel";
 import i18n from "@/i18n";
+import { agentRoster } from "@/lib/agents";
 import { ThemeProvider } from "@agentre-hub/agentre-ui";
 import Org from "@/pages/Org";
 import type { OrgChartResponse } from "@/pages/org/types";
+import { fetchSkillCatalog } from "@/lib/skillCatalog";
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
@@ -28,18 +30,43 @@ vi.mock("@/lib/accountChannel", async (importOriginal) => {
   return { ...actual, startAccountChannel: vi.fn() };
 });
 
+// 技能目录经中继问一台设备：只替那一次拨号，解析授权的纯函数照旧。
+vi.mock("@/lib/skillCatalog", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/skillCatalog")>()),
+  fetchSkillCatalog: vi.fn(),
+}));
+
 const mockedApi = vi.mocked(api);
+const mockedSkillCatalog = vi.mocked(fetchSkillCatalog);
 const mockedStartChannel = vi.mocked(accountChannel.startAccountChannel);
 
 /**
  * server 组织面（任务 9，规格 2026-08-18「server 端的组织管理面」）：与桌面端
  * 同形的索引 + 详情，只是外壳换成 server 自己的 SideNav；浏览器仅凭自身就能建改删
- * 部门 / Agent / 执行目标，后端只能挑、不能新建也不能编辑。
+ * 部门 / Agent，成员的「执行」栏与部门「成员默认引擎」（规格 2026-11-25）用共享组件。
  */
 const chart: OrgChartResponse = {
   departments: [
-    { sync_id: "dept-eng", name: "Engineering", sort_order: 0 },
-    { sync_id: "dept-empty", name: "Empty Dept", sort_order: 1 },
+    {
+      sync_id: "dept-eng",
+      name: "Engineering",
+      sort_order: 0,
+      inherited_engine: {
+        sync_id: "p-claude",
+        name: "Claude work",
+        runtime: "claudecode",
+      },
+    },
+    {
+      sync_id: "dept-empty",
+      name: "Empty Dept",
+      sort_order: 1,
+      inherited_engine: {
+        sync_id: "p-claude",
+        name: "Claude work",
+        runtime: "claudecode",
+      },
+    },
   ],
   agents: [
     {
@@ -47,7 +74,15 @@ const chart: OrgChartResponse = {
       name: "CEO Agent",
       system_badge: "DEFAULT",
       sort_order: 0,
-      exec_targets: [],
+      engine: { exec_constraint: { mode: "any" } },
+      effective_engine: { sync_id: "", name: "", runtime: "" },
+      engine_source: "",
+      inherited_engine: {
+        sync_id: "p-claude",
+        name: "Claude work",
+        runtime: "claudecode",
+      },
+      engine_follows: true,
     },
     {
       sync_id: "agent-alice",
@@ -57,45 +92,148 @@ const chart: OrgChartResponse = {
       sort_order: 0,
       prompt_json: JSON.stringify(["You are Alice"]),
       tools_json: JSON.stringify([{ key: "org", enabled: true }]),
-      exec_targets: [
-        {
-          sync_id: "et-1",
-          rank: 1,
-          backend_sync_id: "backend-1",
-          backend_name: "Claude Code",
-          backend_type: "claude_code",
-          device_unspecified: false,
-          availability: "available",
-          current: true,
-          skills_json: JSON.stringify([{ id: "skill-1", enabled: true }]),
-        },
-      ],
+      engine: {
+        engine_profile_sync_id: "p-claude",
+        exec_constraint: { mode: "any" },
+        skill_grants_runtime: "claudecode",
+        skill_grants_json: JSON.stringify([{ id: "skill-1", enabled: true }]),
+      },
+      effective_engine: {
+        sync_id: "p-claude",
+        name: "Claude work",
+        runtime: "claudecode",
+      },
+      engine_source: "member",
+      inherited_engine: {
+        sync_id: "p-codex",
+        name: "Codex work",
+        runtime: "codex",
+      },
+      engine_follows: false,
     },
   ],
 };
+// 部门默认（Engineering → Codex work）：Alice 改成「跟随」会落到它。
+chart.departments[0].default_engine_profile_sync_id = "p-codex";
 
-const backends = [
+const engineProfiles = [
   {
-    sync_id: "backend-1",
-    name: "Claude Code",
-    backend_type: "claude_code",
-    device_unspecified: false,
-    availability: "available" as const,
+    sync_id: "p-claude",
+    name: "Claude work",
+    type: "claudecode",
+    provider_key: "",
+    model_key: "",
+    reasoning_effort: "",
+    account_default: true,
+    agent_count: 1,
   },
   {
-    sync_id: "backend-2",
-    name: "Codex",
-    backend_type: "codex",
-    device_unspecified: false,
-    availability: "offline" as const,
+    sync_id: "p-codex",
+    name: "Codex work",
+    type: "codex",
+    provider_key: "",
+    model_key: "",
+    reasoning_effort: "high",
+    account_default: false,
+    agent_count: 0,
   },
 ];
 
-function mockOrgApi() {
+/** Agent 名单（runnable 给「待配置」）：CEO 一份配置都解析不到，Alice 能跑。 */
+const roster = [
+  {
+    sync_id: "agent-ceo",
+    name: "CEO Agent",
+    engine: { sync_id: "", name: "", runtime: "" },
+    engine_follows: true,
+    runnable: false,
+  },
+  {
+    sync_id: "agent-alice",
+    name: "Alice",
+    engine: { sync_id: "p-claude", name: "Claude work", runtime: "claudecode" },
+    engine_follows: false,
+    runnable: true,
+  },
+];
+
+const devicePrefs = [
+  {
+    device_id: 2,
+    fingerprint: "fp-box",
+    name: "Build box",
+    kind: "agentred",
+    labels: ["gpu"],
+  },
+  {
+    device_id: 3,
+    fingerprint: "fp-mac",
+    name: "Mac",
+    kind: "desktop",
+    labels: [],
+  },
+];
+
+const noReason = {
+  code: "",
+  last_seen: 0,
+  runtime: "",
+  labels: [],
+  project: "",
+  provider: "",
+  engine: "",
+};
+
+/** 派发计划（不带项目）：Build box 能跑，Mac 离线。 */
+const alicePlan = {
+  agent_sync_id: "agent-alice",
+  found: true,
+  chosen_by: "account_order",
+  engine: { sync_id: "p-claude", name: "Claude work", runtime: "claudecode" },
+  devices: [
+    {
+      device_id: 2,
+      device_fingerprint: "fp-box",
+      device_name: "Build box",
+      kind: "agentred",
+      eligible: true,
+      chosen: true,
+      reason: noReason,
+    },
+    {
+      device_id: 3,
+      device_fingerprint: "fp-mac",
+      device_name: "Mac",
+      kind: "desktop",
+      eligible: false,
+      chosen: false,
+      reason: { ...noReason, code: "offline", last_seen: 0 },
+    },
+  ],
+  chosen: null,
+  projects: [],
+};
+
+/** 组织面旁路的几份读：引擎配置、供应商、名单、设备顺序、派发计划。不认的回 undefined。 */
+function sideApi(path: string): unknown {
+  if (path === "/v1/engine/profiles") return { profiles: engineProfiles };
+  if (path === "/v1/engine/providers") return { providers: [] };
+  if (path === "/v1/workspace/agents") return { agents: roster };
+  if (path === "/v1/engine/device-prefs") return { devices: devicePrefs };
+  if (path.startsWith("/v1/workspace/dispatch-target?")) return alicePlan;
+  return undefined;
+}
+
+function mockOrgApi(
+  served: OrgChartResponse = chart,
+  side: Record<string, unknown> = {},
+) {
   mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path in side) return side[path];
     if (path === "/v1/workspace/org" && (!init || init.method === undefined))
-      return chart;
-    if (path === "/v1/workspace/org/backends") return { backends };
+      return served;
+    const fallback = sideApi(path);
+    if (fallback !== undefined) return fallback;
     if (init?.method === "POST") {
       return { sync_id: "new-sync-id", version: 1 };
     }
@@ -118,12 +256,22 @@ async function selectAlice() {
  * 所以这里必须把那条路由摆上——只渲染 `<Org />` 的话 `useParams` 永远是空，任何
  * 「点一行然后看详情」的用例都选不中。路由形状与 App.tsx 逐字一致（可选段，一条）。
  */
+/** 离开组织页的落点：把地址原样印出来，断言跳到了哪。 */
+function LocationProbe() {
+  const location = useLocation();
+  return (
+    <p data-testid="location">{`${location.pathname}${location.search}`}</p>
+  );
+}
+
 function renderOrg() {
   return render(
     <MemoryRouter initialEntries={["/org"]}>
       <ThemeProvider>
         <Routes>
           <Route path="/org/:kind?/:syncId?" element={<Org />} />
+          <Route path="/settings" element={<LocationProbe />} />
+          <Route path="/devices" element={<LocationProbe />} />
         </Routes>
       </ThemeProvider>
     </MemoryRouter>,
@@ -135,6 +283,21 @@ beforeEach(async () => {
   mockedApi.mockReset();
   mockedStartChannel.mockReset();
   mockedStartChannel.mockReturnValue({ stop: vi.fn() });
+  agentRoster.invalidate();
+  mockedSkillCatalog.mockReset();
+  mockedSkillCatalog.mockResolvedValue({
+    packs: [
+      {
+        id: "skill-1",
+        name: "Skill One",
+        installed: true,
+        globallyEnabled: false,
+        enabled: true,
+        skills: [],
+      },
+    ],
+    discovery: "ok",
+  } as never);
   mockOrgApi();
 });
 
@@ -154,7 +317,8 @@ describe("组织页的非稳态", () => {
   it("深链接首屏：详情列摆骨架，不先画一次「没选中任何一行」", async () => {
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/v1/workspace/org") return new Promise(() => {});
-      if (path === "/v1/workspace/org/backends") return { backends };
+      const side = sideApi(path);
+      if (side !== undefined) return side;
       throw new Error(`unexpected request: ${path}`);
     });
     renderOrgAt("/org/agent/alice-sync");
@@ -177,7 +341,8 @@ describe("组织页的非稳态", () => {
         if (calls === 1) throw new Error("org unavailable");
         return chart;
       }
-      if (path === "/v1/workspace/org/backends") return { backends };
+      const side = sideApi(path);
+      if (side !== undefined) return side;
       throw new Error(`unexpected request: ${path}`);
     });
     renderOrgAt("/org");
@@ -216,12 +381,12 @@ describe("组织索引：与桌面端同形（共享组件搭成）", () => {
     fireEvent.keyDown(screen.getByTestId("org-filter-entry"), {
       key: "Enter",
     });
-    expect(await screen.findByText("Filter by backend")).toBeTruthy();
+    expect(await screen.findByText("Filter by engine profile")).toBeTruthy();
     expect(screen.getByText("Filter by reports-to")).toBeTruthy();
   });
 
   // A5：不能对话的 Agent 行带待配置点，可读名带原因；筛选里的「待配置」只留这些。
-  it("没有可用执行目标的 Agent 行有待配置点且可读名带原因，可聊的没有", async () => {
+  it("此刻没有设备能跑的 Agent 行有待配置点且可读名带原因，能跑的没有", async () => {
     renderOrg();
     const ceoRow = (await screen.findByText("CEO Agent")).closest(
       '[data-slot="org-index-row"]',
@@ -233,7 +398,7 @@ describe("组织索引：与桌面端同形（共享组件搭成）", () => {
     expect(ceoRow.querySelector("[data-gap-dot]")).toBeTruthy();
     expect(
       within(ceoRow).getByRole("button", {
-        name: "CEO Agent, No available execution target",
+        name: "CEO Agent, No engine profile yet",
       }),
     ).toBeTruthy();
     expect(aliceRow.querySelector("[data-gap-dot]")).toBeNull();
@@ -307,6 +472,7 @@ describe("预设头像：存 preset key 就画预设图", () => {
         name: "Dev Team",
         icon: "preset:team-dev",
         sort_order: 0,
+        inherited_engine: { sync_id: "", name: "", runtime: "" },
       },
     ],
     agents: [
@@ -316,7 +482,11 @@ describe("预设头像：存 preset key 就画预设图", () => {
         department_sync_id: "dept-dev",
         avatar_icon: "preset:agent-architect",
         sort_order: 0,
-        exec_targets: [],
+        engine: { exec_constraint: { mode: "any" } },
+        effective_engine: { sync_id: "", name: "", runtime: "" },
+        engine_source: "",
+        inherited_engine: { sync_id: "", name: "", runtime: "" },
+        engine_follows: true,
       },
     ],
   };
@@ -325,7 +495,8 @@ describe("预设头像：存 preset key 就画预设图", () => {
     mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
       if (path === "/v1/workspace/org" && (!init || init.method === undefined))
         return presetChart;
-      if (path === "/v1/workspace/org/backends") return { backends };
+      const side = sideApi(path);
+      if (side !== undefined) return side;
       if (init?.method === "POST") return { sync_id: "new", version: 1 };
       throw new Error(`unexpected request: ${path}`);
     });
@@ -418,21 +589,35 @@ describe("索引收敛：行尾徽标、收放、一行工具条、组头动作"
     return label.closest('[data-slot="org-group-header"]') as HTMLElement;
   }
 
-  it("行尾画出第一档执行目标的机器名（与桌面端 AgentItem.backend 同一档）", async () => {
+  it("行尾写成员生效的引擎配置名（规格 2026-11-25「组织索引」）", async () => {
     renderOrg();
     const aliceRow = (await screen.findByText("Alice")).closest(
       '[data-slot="org-index-row"]',
     ) as HTMLElement;
-    expect(within(aliceRow).getByText("Claude Code")).toBeTruthy();
+    expect(within(aliceRow).getByText("Claude work")).toBeTruthy();
   });
 
-  it("一档执行目标都没有的 Agent，行尾是「无目标」而不是空白", async () => {
+  it("一份引擎配置都解析不到的 Agent，行尾不写任何名字", async () => {
     renderOrg();
     const ceoRow = (await screen.findByText("CEO Agent")).closest(
       '[data-slot="org-index-row"]',
     ) as HTMLElement;
-    // 文案来自共享包自己的 namespace（org.index.noExecTarget = "No target"）。
-    expect(within(ceoRow).getByText("No target")).toBeTruthy();
+    expect(within(ceoRow).queryByText("Claude work")).toBeNull();
+    expect(within(ceoRow).queryByText("No target")).toBeNull();
+  });
+
+  it("「按引擎配置」筛选只留生效配置是它的成员", async () => {
+    renderOrg();
+    await screen.findByText("Alice");
+    fireEvent.keyDown(screen.getByTestId("org-filter-entry"), {
+      key: "Enter",
+    });
+    fireEvent.click(await screen.findByText("Codex work"));
+
+    await waitFor(() => expect(screen.queryByText("Alice")).toBeNull());
+    expect(
+      screen.getByRole("button", { name: /Clear Engine profile: Codex work/ }),
+    ).toBeTruthy();
   });
 
   it("组头能收放，收起后这个组的行不渲染", async () => {
@@ -629,7 +814,8 @@ describe.each([
       let fail = true;
       mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
         if (path === "/v1/workspace/org" && !init?.method) return chart;
-        if (path === "/v1/workspace/org/backends") return { backends };
+        const side = sideApi(path);
+        if (side !== undefined) return side;
         if (path.endsWith("/update")) {
           if (fail) throw new ApiError(1001, "name already taken", 400);
           return { sync_id: syncId, version: 2 };
@@ -1028,7 +1214,8 @@ describe("部门详情：图标与强调色是挑出来的，不是打出来的"
             accent_color: "agent-5",
           })),
         };
-      if (path === "/v1/workspace/org/backends") return { backends };
+      const side = sideApi(path);
+      if (side !== undefined) return side;
       throw new Error(`unexpected request: ${path}`);
     });
     await openEngineering();
@@ -1244,7 +1431,7 @@ describe.each([
   },
 );
 
-describe("浏览器仅凭自身建改删部门 / Agent / 执行目标", () => {
+describe("浏览器仅凭自身建改删部门 / Agent", () => {
   it("新建部门：只经浏览器发一个 POST，不需要桌面端在线", async () => {
     renderOrg();
     await screen.findByText("Empty Dept");
@@ -1295,189 +1482,444 @@ describe("浏览器仅凭自身建改删部门 / Agent / 执行目标", () => {
     const body = JSON.parse((call[1] as RequestInit).body as string);
     expect(body).toEqual({ sync_id: "agent-alice", name: "Alice 2" });
   });
-
-  it("增加一档执行目标：只能从已有后端里挑，写的是 backend_sync_id 引用", async () => {
-    renderOrg();
-    await selectAlice();
-    await screen.findByLabelText("Name", { selector: "input" });
-
-    fireEvent.keyDown(
-      screen.getByRole("button", { name: "Add execution target" }),
-      {
-        key: "Enter",
-      },
-    );
-    fireEvent.click(await screen.findByRole("menuitem", { name: /Codex/i }));
-
-    await waitFor(() =>
-      expect(mockedApi).toHaveBeenCalledWith(
-        "/v1/workspace/org/exec-targets",
-        expect.objectContaining({ method: "POST" }),
-      ),
-    );
-    const call = mockedApi.mock.calls.find(
-      (c) => c[0] === "/v1/workspace/org/exec-targets",
-    )!;
-    const body = JSON.parse((call[1] as RequestInit).body as string);
-    expect(body).toEqual({
-      agent_sync_id: "agent-alice",
-      backend_sync_id: "backend-2",
-    });
-  });
-
-  it("移除一档执行目标", async () => {
-    renderOrg();
-    await selectAlice();
-
-    // 「移除」按钮是共享包 OrgExecTargetRow 自带的（文案来自包自己的 agentreUi
-    // 命名空间，见 packages/agentre-ui/src/i18n/locales/en.json 的
-    // org.agent.execTargets.remove = "Remove"），宿主不重造一个。
-    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
-
-    await waitFor(() =>
-      expect(mockedApi).toHaveBeenCalledWith(
-        "/v1/workspace/org/exec-targets/delete",
-        expect.objectContaining({
-          method: "POST",
-          body: JSON.stringify({ sync_id: "et-1" }),
-        }),
-      ),
-    );
-  });
 });
 
-// 规格「详情」的两条逐档规则，与桌面端同一条判据：
-// 「不支持技能的一档不给展开入口，而不是展开后给一句空话」，以及
-// 「离线的一档仍可展开：已授权的技能列得出来也移除得掉，只是加不了新的」。
-describe("执行目标一档一行：展开入口与离线档的可为", () => {
-  function mockTwoTierChart() {
-    const twoTier: OrgChartResponse = {
+function lastUpdateBody(path: string): Record<string, unknown> {
+  const call = mockedApi.mock.calls.filter((c) => c[0] === path).at(-1)!;
+  return JSON.parse((call[1] as RequestInit).body as string);
+}
+
+describe("成员「执行」栏：引擎 / 技能 / 在哪跑 / 现在能跑在（共享组件）", () => {
+  it("引擎卡画成员引用的那份；挑「跟随」只提交 engine.engine_profile_sync_id 为空串", async () => {
+    renderOrg();
+    await selectAlice();
+
+    const engine = await screen.findByRole("region", { name: "Engine" });
+    const card = within(engine).getByRole("button", { name: /Claude work/ });
+    fireEvent.click(card);
+    // 跟随那一项写出跟随谁、会落到哪份：Engineering 的成员默认是 Codex work。
+    fireEvent.click(
+      await screen.findByRole("menuitemradio", {
+        name: /Follows Engineering · Codex work/,
+      }),
+    );
+
+    await waitFor(() =>
+      expect(lastUpdateBody("/v1/workspace/org/agents/update")).toEqual({
+        sync_id: "agent-alice",
+        engine: { engine_profile_sync_id: "" },
+      }),
+    );
+  });
+
+  it("「跟随」会落到哪份只看服务端给的值；引擎清单里没有它时照样写出名字", async () => {
+    mockOrgApi({
       ...chart,
       agents: chart.agents.map((a) =>
         a.sync_id === "agent-alice"
           ? {
               ...a,
-              exec_targets: [
-                {
-                  sync_id: "et-builtin",
-                  rank: 1,
-                  backend_sync_id: "backend-3",
-                  backend_name: "Built-in",
-                  backend_type: "builtin",
-                  device_unspecified: false,
-                  availability: "available",
-                  current: true,
-                },
-                {
-                  sync_id: "et-offline",
-                  rank: 2,
-                  backend_sync_id: "backend-2",
-                  backend_name: "Codex",
-                  backend_type: "codex",
-                  device_unspecified: false,
-                  availability: "offline",
-                  current: false,
-                  skills_json: JSON.stringify([
-                    { id: "skill-1", enabled: true },
-                  ]),
-                },
-                {
-                  sync_id: "et-piagent",
-                  rank: 3,
-                  backend_sync_id: "backend-4",
-                  backend_name: "Pi Agent",
-                  backend_type: "piagent",
-                  device_unspecified: false,
-                  availability: "available",
-                  current: false,
-                },
-              ],
+              inherited_engine: {
+                sync_id: "p-late",
+                name: "Late profile",
+                runtime: "codex",
+              },
+            }
+          : a,
+      ),
+    });
+    renderOrg();
+    await selectAlice();
+
+    const engine = await screen.findByRole("region", { name: "Engine" });
+    fireEvent.click(
+      within(engine).getByRole("button", { name: /Claude work/ }),
+    );
+    expect(
+      await screen.findByRole("menuitemradio", {
+        name: /Follows Engineering · Late profile/,
+      }),
+    ).toBeTruthy();
+  });
+
+  it("成员跟随时，卡上带出清单里那份配置的推理档", async () => {
+    const codex = { sync_id: "p-codex", name: "Codex work", runtime: "codex" };
+    mockOrgApi({
+      ...chart,
+      agents: chart.agents.map((a) =>
+        a.sync_id === "agent-alice"
+          ? {
+              ...a,
+              engine: { exec_constraint: { mode: "any" } },
+              effective_engine: codex,
+              inherited_engine: codex,
+              engine_source: "department" as const,
+              engine_follows: true,
+            }
+          : a,
+      ),
+    });
+    renderOrg();
+    await selectAlice();
+
+    const engine = await screen.findByRole("region", { name: "Engine" });
+    const card = await within(engine).findByRole("button", {
+      name: /Codex work.*Follows Engineering/,
+    });
+    await waitFor(() => expect(card.textContent).toContain("High · high"));
+  });
+
+  it("挑另一份配置写它的 sync_id", async () => {
+    renderOrg();
+    await selectAlice();
+
+    const engine = await screen.findByRole("region", { name: "Engine" });
+    fireEvent.click(
+      within(engine).getByRole("button", { name: /Claude work/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitemradio", { name: /^Codex work/ }),
+    );
+
+    await waitFor(() =>
+      expect(lastUpdateBody("/v1/workspace/org/agents/update")).toEqual({
+        sync_id: "agent-alice",
+        engine: { engine_profile_sync_id: "p-codex" },
+      }),
+    );
+  });
+
+  it("「新建引擎配置」去设置 › 引擎配置并打开新建", async () => {
+    renderOrg();
+    await selectAlice();
+
+    const engine = await screen.findByRole("region", { name: "Engine" });
+    fireEvent.click(
+      within(engine).getByRole("button", { name: /Claude work/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "New engine profile" }),
+    );
+
+    expect((await screen.findByTestId("location")).textContent).toBe(
+      "/settings?tab=engine-profiles&create=1",
+    );
+  });
+
+  it("在哪跑：带标签的候选来自账号设备的标签，挑一个整体写回约束", async () => {
+    renderOrg();
+    await selectAlice();
+
+    const where = await screen.findByRole("region", { name: "Where it runs" });
+    fireEvent.click(within(where).getByRole("tab", { name: "With labels" }));
+    // 还没挑标签：不写（不完整的约束不保存）。
+    expect(
+      mockedApi.mock.calls.some(
+        (c) => c[0] === "/v1/workspace/org/agents/update",
+      ),
+    ).toBe(false);
+    fireEvent.click(within(where).getByRole("button", { name: "Label" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "gpu" }));
+
+    await waitFor(() =>
+      expect(lastUpdateBody("/v1/workspace/org/agents/update")).toEqual({
+        sync_id: "agent-alice",
+        engine: {
+          exec_constraint: { mode: "labels", labels: ["gpu"], devices: [] },
+        },
+      }),
+    );
+  });
+
+  it("在哪跑：指定设备里同名的两台按类型分开", async () => {
+    mockOrgApi(chart, {
+      "/v1/engine/device-prefs": {
+        devices: devicePrefs.map((d) => ({ ...d, name: "Studio" })),
+      },
+    });
+    renderOrg();
+    await selectAlice();
+
+    const where = await screen.findByRole("region", { name: "Where it runs" });
+    fireEvent.click(
+      within(where).getByRole("tab", { name: "Specific devices" }),
+    );
+    expect(
+      await within(where).findByRole("button", {
+        name: /^Studio\s*\(agentred\)$/,
+      }),
+    ).toBeTruthy();
+    expect(
+      within(where).getByRole("button", {
+        name: /^Studio\s*\(Desktop\)$/,
+      }),
+    ).toBeTruthy();
+  });
+
+  it("现在能跑在：按派发计划逐台列出，第一台能跑的标默认，点一台去设备页并展开它", async () => {
+    renderOrg();
+    await selectAlice();
+
+    const avail = await screen.findByRole("region", { name: "Can run now on" });
+    await within(avail).findByText("Build box");
+    expect(within(avail).getByText("Default")).toBeTruthy();
+    expect(within(avail).getByText("Mac")).toBeTruthy();
+    // 派发计划问的是这名成员、不带项目。
+    expect(
+      mockedApi.mock.calls.some(
+        (c) =>
+          c[0] === "/v1/workspace/dispatch-target?agent_sync_id=agent-alice",
+      ),
+    ).toBe(true);
+
+    fireEvent.click(within(avail).getByText("Build box"));
+    expect((await screen.findByTestId("location")).textContent).toBe(
+      "/devices?device=fp-box",
+    );
+  });
+
+  it("「调整顺序」去设备页", async () => {
+    renderOrg();
+    await selectAlice();
+
+    const avail = await screen.findByRole("region", { name: "Can run now on" });
+    await within(avail).findByText("Build box");
+    fireEvent.click(within(avail).getByRole("button", { name: "Reorder" }));
+    expect((await screen.findByTestId("location")).textContent).toBe(
+      "/devices",
+    );
+  });
+
+  it("技能：目录从第一台能跑它的设备、按生效运行时问；撤销一条授权整份写回并记下运行时", async () => {
+    renderOrg();
+    await selectAlice();
+
+    await waitFor(() =>
+      expect(mockedSkillCatalog).toHaveBeenCalledWith({
+        fingerprint: "fp-box",
+        backendType: "claudecode",
+        authorized: [{ id: "skill-1", enabled: true }],
+      }),
+    );
+    const skills = screen.getByRole("region", { name: "Skills" });
+    fireEvent.click(
+      await within(skills).findByRole("button", { name: /Remove Skill One/ }),
+    );
+
+    await waitFor(() =>
+      expect(lastUpdateBody("/v1/workspace/org/agents/update")).toEqual({
+        sync_id: "agent-alice",
+        engine: { skill_grants_runtime: "claudecode", skill_grants_json: "[]" },
+      }),
+    );
+  });
+
+  it("对另一种运行时做的授权移除后，记下的是当前运行时", async () => {
+    mockOrgApi({
+      ...chart,
+      agents: chart.agents.map((a) =>
+        a.sync_id === "agent-alice"
+          ? { ...a, engine: { ...a.engine, skill_grants_runtime: "codex" } }
+          : a,
+      ),
+    });
+    renderOrg();
+    await selectAlice();
+
+    const skills = screen.getByRole("region", { name: "Skills" });
+    fireEvent.click(
+      await within(skills).findByRole("button", {
+        name: "Remove stale grants",
+      }),
+    );
+    await waitFor(() =>
+      expect(lastUpdateBody("/v1/workspace/org/agents/update")).toEqual({
+        sync_id: "agent-alice",
+        engine: { skill_grants_runtime: "claudecode", skill_grants_json: "[]" },
+      }),
+    );
+  });
+
+  it("没有生效引擎配置时授权照常显示、不算失效；撤销其中一条仍记着原来的运行时", async () => {
+    mockOrgApi({
+      ...chart,
+      agents: chart.agents.map((a) =>
+        a.sync_id === "agent-alice"
+          ? {
+              ...a,
+              engine: {
+                ...a.engine,
+                skill_grants_json: JSON.stringify([
+                  { id: "skill-1", enabled: true },
+                  { id: "skill-2", enabled: true },
+                ]),
+              },
+              effective_engine: { sync_id: "", name: "", runtime: "" },
+              engine_source: "" as const,
+              inherited_engine: { sync_id: "", name: "", runtime: "" },
+              engine_follows: true,
+            }
+          : a,
+      ),
+    });
+    renderOrg();
+    await selectAlice();
+
+    const skills = screen.getByRole("region", { name: "Skills" });
+    await within(skills).findByRole("button", { name: /Remove skill-2/ });
+    expect(
+      within(skills).queryByRole("button", { name: "Remove stale grants" }),
+    ).toBeNull();
+    fireEvent.click(
+      within(skills).getByRole("button", { name: /Remove skill-1/ }),
+    );
+    await waitFor(() =>
+      expect(lastUpdateBody("/v1/workspace/org/agents/update")).toEqual({
+        sync_id: "agent-alice",
+        engine: {
+          skill_grants_runtime: "claudecode",
+          skill_grants_json: JSON.stringify([{ id: "skill-2", enabled: true }]),
+        },
+      }),
+    );
+  });
+
+  it("运行时没有技能包时只写一行原因，不拨号", async () => {
+    const piChart: OrgChartResponse = {
+      ...chart,
+      agents: chart.agents.map((a) =>
+        a.sync_id === "agent-alice"
+          ? {
+              ...a,
+              effective_engine: {
+                sync_id: "p-pi",
+                name: "Pi",
+                runtime: "piagent",
+              },
             }
           : a,
       ),
     };
     mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
       if (path === "/v1/workspace/org" && (!init || init.method === undefined))
-        return twoTier;
-      if (path === "/v1/workspace/org/backends") return { backends };
+        return piChart;
+      const side = sideApi(path);
+      if (side !== undefined) return side;
       if (init?.method === "POST") return { sync_id: "new", version: 1 };
       throw new Error(`unexpected request: ${path}`);
     });
-  }
-
-  it("不支持技能的一档不给展开入口", async () => {
-    mockTwoTierChart();
     renderOrg();
     await selectAlice();
 
-    const builtinRow = await screen.findByTestId("exec-target-row-0");
     expect(
-      within(builtinRow).queryByRole("button", { name: /Skills/i }),
-    ).toBeNull();
-    // 支持的那一档照常有
-    const codexRow = screen.getByTestId("exec-target-row-1");
-    expect(
-      within(codexRow).getByRole("button", { name: /Skills/i }),
+      await screen.findByText(/Agentre does not grant skill packs per member/),
     ).toBeTruthy();
-  });
-
-  // 「不支持技能」的判据是 runtime 声不声明 CapSkills，不是「是不是 builtin」。
-  // 桌面端问的是 Go 侧的能力矩阵（GetBackendCapabilities），浏览器这一侧本轮没有
-  // 这个端点，只能钉一张表 —— 那张表必须是**声明了的那三种**的白名单：
-  // claudecode / codex / remote 声明，builtin / openclaw / piagent / fake 都没有
-  // （agentre 的 internal/pkg/agentruntime/runtimes/*/runtime.go）。写成「排除 builtin」
-  // 的黑名单，piagent 与 openclaw 就会拿到一个展开入口，展开后正是规格不要的那句空话。
-  it("不支持技能的判据是能力矩阵而不是「非 builtin」：piagent 一档同样没有展开入口", async () => {
-    mockTwoTierChart();
-    renderOrg();
-    await selectAlice();
-
-    const piagentRow = await screen.findByTestId("exec-target-row-2");
-    expect(within(piagentRow).getByText(/Pi Agent/)).toBeTruthy();
-    expect(
-      within(piagentRow).queryByRole("button", { name: /Skills/i }),
-    ).toBeNull();
-  });
-
-  it("离线的一档仍可展开：已授权的技能移除得掉，但加不了新的", async () => {
-    mockTwoTierChart();
-    renderOrg();
-    await selectAlice();
-
-    const codexRow = await screen.findByTestId("exec-target-row-1");
-    fireEvent.click(within(codexRow).getByRole("button", { name: /Skills/i }));
-
-    expect(within(codexRow).getByText("skill-1")).toBeTruthy();
-    expect(
-      within(codexRow).getByRole("button", { name: "Revoke skill-1" }),
-    ).not.toHaveProperty("disabled", true);
-    // 手打 skill id 已经换成目录：离线时不拨号、没有 Grant 入口，只给一句离线说明。
-    expect(
-      within(codexRow).queryByRole("button", { name: "Grant" }),
-    ).toBeNull();
-    expect(within(codexRow).queryByLabelText("Skill id")).toBeNull();
-    expect(within(codexRow).getByText(/machine is offline/i)).toBeTruthy();
+    expect(mockedSkillCatalog).not.toHaveBeenCalled();
   });
 });
 
-describe("后端可被选用但不可新建也不可编辑（R19）", () => {
-  it("整个页面没有任何新建/编辑后端的入口", async () => {
+describe("部门「成员默认引擎」", () => {
+  it("顶层部门的跟随写「跟随账号默认」，挑一份只提交 default_engine_profile_sync_id", async () => {
+    renderOrg();
+    const header = (await screen.findByText("Empty Dept")).closest(
+      '[data-slot="org-group-header"]',
+    ) as HTMLElement;
+    fireEvent.click(within(header).getByTestId(/^org-group-select-/));
+
+    const field = await screen.findByRole("region", {
+      name: "Default engine for members",
+    });
+    fireEvent.click(
+      within(field).getByRole("button", { name: /Follows account default/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitemradio", { name: /^Codex work/ }),
+    );
+
+    await waitFor(() =>
+      expect(lastUpdateBody("/v1/workspace/org/departments/update")).toEqual({
+        sync_id: "dept-empty",
+        default_engine_profile_sync_id: "p-codex",
+      }),
+    );
+  });
+
+  it("部门跟随时，卡上带出清单里那份配置的推理档", async () => {
+    mockOrgApi({
+      ...chart,
+      departments: chart.departments.map((d) =>
+        d.sync_id === "dept-empty"
+          ? {
+              ...d,
+              inherited_engine: {
+                sync_id: "p-codex",
+                name: "Codex work",
+                runtime: "codex",
+              },
+            }
+          : d,
+      ),
+    });
+    renderOrg();
+    const header = (await screen.findByText("Empty Dept")).closest(
+      '[data-slot="org-group-header"]',
+    ) as HTMLElement;
+    fireEvent.click(within(header).getByTestId(/^org-group-select-/));
+
+    const field = await screen.findByRole("region", {
+      name: "Default engine for members",
+    });
+    const card = await within(field).findByRole("button", {
+      name: /Codex work.*Follows account default/,
+    });
+    await waitFor(() => expect(card.textContent).toContain("High · high"));
+  });
+
+  it.each([
+    ["清单里有", "p-codex", "Codex work"],
+    ["清单里没有", "p-late", "Late profile"],
+  ])(
+    "「跟随上级」会落到哪份只看服务端给的值，不看部门自己的设置（%s）",
+    async (_, syncId, name) => {
+      mockOrgApi({
+        ...chart,
+        departments: chart.departments.map((d) =>
+          d.sync_id === "dept-empty"
+            ? {
+                ...d,
+                default_engine_profile_sync_id: "p-claude",
+                inherited_engine: { sync_id: syncId, name, runtime: "codex" },
+              }
+            : d,
+        ),
+      });
+      renderOrg();
+      const header = (await screen.findByText("Empty Dept")).closest(
+        '[data-slot="org-group-header"]',
+      ) as HTMLElement;
+      fireEvent.click(within(header).getByTestId(/^org-group-select-/));
+
+      const field = await screen.findByRole("region", {
+        name: "Default engine for members",
+      });
+      fireEvent.click(
+        await within(field).findByRole("button", { name: /Claude work/ }),
+      );
+      expect(
+        await screen.findByRole("menuitemradio", {
+          name: `Follows account default · ${name}`,
+        }),
+      ).toBeTruthy();
+    },
+  );
+});
+
+describe("引擎配置在这一页只能被选用、不能就地新建或编辑（R19）", () => {
+  it("整页没有编辑引擎配置的表单，也没有 cli_path / env_json", async () => {
     renderOrg();
     await selectAlice();
-    await screen.findByLabelText("Name", { selector: "input" });
-    fireEvent.keyDown(
-      screen.getByRole("button", { name: "Add execution target" }),
-      {
-        key: "Enter",
-      },
-    );
-    await screen.findByRole("menuitem", { name: /Codex/i });
+    await screen.findByRole("region", { name: "Engine" });
 
-    expect(screen.queryByRole("button", { name: /new backend/i })).toBeNull();
-    expect(screen.queryByRole("button", { name: /add backend/i })).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: /create backend/i }),
-    ).toBeNull();
     expect(screen.queryByRole("button", { name: /edit backend/i })).toBeNull();
     expect(screen.queryByText(/cli_path/i)).toBeNull();
     expect(screen.queryByText(/env_json/i)).toBeNull();
@@ -1527,7 +1969,8 @@ describe("详情头部：谁在编辑、改动落没落库（mockup 的 mhead）
     mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
       if (path === "/v1/workspace/org" && (!init || init.method === undefined))
         return led;
-      if (path === "/v1/workspace/org/backends") return { backends };
+      const side = sideApi(path);
+      if (side !== undefined) return side;
       if (init?.method === "POST") return { sync_id: "new", version: 1 };
       throw new Error(`unexpected request: ${path}`);
     });
@@ -1584,7 +2027,8 @@ describe("详情头部：谁在编辑、改动落没落库（mockup 的 mhead）
     mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
       if (path === "/v1/workspace/org" && (!init || init.method === undefined))
         return chart;
-      if (path === "/v1/workspace/org/backends") return { backends };
+      const side = sideApi(path);
+      if (side !== undefined) return side;
       if (path === "/v1/workspace/org/agents/update") {
         await gate;
         return { sync_id: "agent-alice", version: 2 };
@@ -1617,7 +2061,8 @@ describe("详情头部：谁在编辑、改动落没落库（mockup 的 mhead）
     mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
       if (path === "/v1/workspace/org" && (!init || init.method === undefined))
         return chart;
-      if (path === "/v1/workspace/org/backends") return { backends };
+      const side = sideApi(path);
+      if (side !== undefined) return side;
       if (path === "/v1/workspace/org/agents/update") {
         if (fail) throw new ApiError(1001, "name already taken", 400);
         return { sync_id: "agent-alice", version: 2 };

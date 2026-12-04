@@ -33,6 +33,9 @@ import { lazyPage, warmPages } from "./lib/lazyPage";
 // app-routes 的接线用例认预热这条线用的，路由本身只用它当 element。
 export const ChatPage = lazyPage(() => import("./pages/Chat"));
 
+/** 管理后台整棵子树切成分包：普通用户从不下它（规格「管理员与入口」）。 */
+export const AdminPage = lazyPage(() => import("./pages/admin/AdminApp"));
+
 /**
  * 设备下钻的会话列表页并入统一索引（规格 2026-08-17 决策 1）：它与索引渲染的是
  * 同一批会话，差别只是范围，而范围正是「轴」能表达的东西。因此这条旧地址重定向到
@@ -160,6 +163,15 @@ export default function App() {
             element={
               <RequireAuth>
                 <Settings />
+              </RequireAuth>
+            }
+          />
+          {/* 管理员入口在左下角用户菜单；非管理员直接进来由 AdminApp 画 403。 */}
+          <Route
+            path="/admin/*"
+            element={
+              <RequireAuth>
+                <AdminPage />
               </RequireAuth>
             }
           />

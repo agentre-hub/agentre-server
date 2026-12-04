@@ -90,8 +90,9 @@ const agents = [
     sync_id: "ag-1",
     name: "后端 Agent",
     avatar_color: "#4f46e5",
-    has_available_target: true,
-    exec_targets: [],
+    runnable: true,
+    engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
+    engine_follows: true,
   },
 ];
 const row = (id: string, title: string, extra: Record<string, unknown>) => ({

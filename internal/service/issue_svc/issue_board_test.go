@@ -8,7 +8,7 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
-	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
+	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 )
 
 // ── 看板读路径（规格 2026-08-27-issues-board-project-scope「`agentre-server` 端」）──
@@ -62,7 +62,7 @@ func issueRow(t *testing.T, syncID, title, stage, projectSyncID string) *sync_en
 
 func withPayload(t *testing.T, row *sync_entity.SyncObject, fields map[string]any) *sync_entity.SyncObject {
 	t.Helper()
-	next, err := workspace_svc.WithOrgFields(row.Payload, fields)
+	next, err := orgwrite.MergeFields(row.Payload, fields)
 	require.NoError(t, err)
 	row.Payload = next
 	return row
@@ -287,7 +287,7 @@ func TestIssueBoard_GivenTimeRanges_ThenEachNarrowsItsOwnAxis(t *testing.T) {
 	})
 }
 
-// 历史卡没记下关闭时刻（closed_at = 0）时，保留窗口退回最后修改时间——照字面比
+// 已完成的卡没记下关闭时刻（closed_at = 0）时，保留窗口退回最后修改时间——照字面比
 // 「0 >= 下界」的话，`sync_id` 早于关闭时刻这个键的每一张已完成的卡都会被静默吞掉。
 func TestIssueBoard_GivenADoneCardWithoutAClosedAt_ThenTheRetentionWindowFallsBackToUpdatedAt(t *testing.T) {
 	const day = int64(24 * 60 * 60 * 1000)
@@ -296,14 +296,14 @@ func TestIssueBoard_GivenADoneCardWithoutAClosedAt_ThenTheRetentionWindowFallsBa
 	freezeBoardNow(t, now)
 	mObj.EXPECT().ListByKinds(ctx, boardUser, boardKinds).Return([]*sync_entity.SyncObject{
 		// 两张都没有 closed_at，只有最后修改时间分得出新旧。
-		withTimes(issueRow(t, "i-legacy-new", "老卡刚动过", "done", ""), now-300*day, now-3*day),
-		withTimes(issueRow(t, "i-legacy-old", "老卡很久没动", "done", ""), now-300*day, now-90*day),
+		withTimes(issueRow(t, "i-noclose-new", "没记关闭时刻、刚动过", "done", ""), now-300*day, now-3*day),
+		withTimes(issueRow(t, "i-noclose-old", "没记关闭时刻、很久没动", "done", ""), now-300*day, now-90*day),
 	}, nil)
 
 	view, err := IssueBoard().Board(ctx, IssueBoardQuery{
 		UserID: boardUser, DoneWithinDays: 30})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"i-legacy-new"}, issueSyncIDs(view),
+	assert.Equal(t, []string{"i-noclose-new"}, issueSyncIDs(view),
 		"没有关闭时刻就按最后修改时间算，而不是当成 0 一律裁掉")
 }
 
@@ -497,7 +497,7 @@ func TestIssueBoard_ThenExecutionAssignmentSurvivesTheReadPath(t *testing.T) {
 	ctx, mObj := setupBoardTest(t)
 	mObj.EXPECT().ListByKinds(ctx, boardUser, boardKinds).Return([]*sync_entity.SyncObject{
 		withPayload(t, issueRow(t, "i-1", "一", "todo", ""), map[string]any{
-			"agent_sync_id": "a-1", "agent_backend_sync_id": "b-1",
+			"agent_sync_id": "a-1", "engine_profile_sync_id": "ep-1", "device_fingerprint": "fp-a",
 			"llm_provider_key": "anthropic-main", "llm_model_key": "anthropic-opus-01"}),
 	}, nil)
 
@@ -507,7 +507,8 @@ func TestIssueBoard_ThenExecutionAssignmentSurvivesTheReadPath(t *testing.T) {
 	require.Len(t, view.Issues, 1)
 	got := view.Issues[0]
 	assert.Equal(t, "a-1", got.AgentSyncID)
-	assert.Equal(t, "b-1", got.AgentBackendSyncID)
+	assert.Equal(t, "ep-1", got.EngineProfileSyncID)
+	assert.Equal(t, "fp-a", got.DeviceFingerprint)
 	assert.Equal(t, "anthropic-main", got.LLMProviderKey)
 	assert.Equal(t, "anthropic-opus-01", got.LLMModelKey)
 }

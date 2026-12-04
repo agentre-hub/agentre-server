@@ -7,7 +7,7 @@ import (
 	"github.com/agentre-hub/agentre/pkg/syncwire"
 )
 
-// providerDoc 是 llm_provider 载荷的顶层 JSON 键表，规矩与 backendDoc 相同（规格
+// providerDoc 是 llm_provider 载荷的顶层 JSON 键表，规矩与 engineProfileDoc 相同（规格
 // backend-config-sync 问题 6）：控制台写供应商时不整体解进 syncwire.LLMProviderPayload
 // 再整体编码，只改请求涉及的那几个键，其余（含服务端不认识的键）原样保留。models
 // 数组同理：不带 Models 就不碰那个键，数组里每个模型元素服务端不认识的键因此也
@@ -15,11 +15,13 @@ import (
 type providerDoc map[string]json.RawMessage
 
 // newProviderDoc 是新建供应商的起点：契约的每个顶层键都在（空串 / false / 空数组），
-// 与 syncwire.LLMProviderPayload 零值编码出的键集一致。
+// 「谁能连到」是明确的任何设备——空模式是坏数据，没有一台设备连得到。
 func newProviderDoc() providerDoc {
-	raw, err := json.Marshal(syncwire.LLMProviderPayload{Models: []syncwire.LLMProviderModel{}})
+	raw, err := json.Marshal(syncwire.LLMProviderPayload{
+		Models: []syncwire.LLMProviderModel{}, Reach: syncwire.LLMProviderReach{Mode: syncwire.ReachAny},
+	})
 	if err != nil {
-		panic(err) // 零值结构体的编码不会失败
+		panic(err) // 这几个字段的编码不会失败
 	}
 	doc, _ := parseProviderDoc(string(raw))
 	return doc
@@ -65,8 +67,9 @@ func (d providerDoc) setBool(key string, v *bool) {
 	d[key] = raw
 }
 
-// apply 按请求涉及的键改：与 backendDoc.apply 同一套「缺席即不改」约定。
-func (d providerDoc) apply(in ProviderWriteInput, create bool) {
+// apply 按请求涉及的键改：与 engineProfileDoc.apply 同一套「缺席即不改」约定。新建时的
+// enabled 不在这里兜底，由 CreateProvider 按默认模型算。
+func (d providerDoc) apply(in ProviderWriteInput) {
 	d.setString("name", in.Name)
 	d.setString("type", in.Type)
 	d.setString("base_url", in.BaseURL)
@@ -80,12 +83,29 @@ func (d providerDoc) apply(in ProviderWriteInput, create bool) {
 	if _, ok := d["models"]; !ok {
 		d["models"] = json.RawMessage(`[]`)
 	}
+	if in.Reach != nil {
+		reach := normalizedReach(*in.Reach)
+		if raw, err := json.Marshal(reach); err == nil {
+			d["reach"] = raw
+		}
+	}
 	if in.Enabled != nil {
 		d.setBool("enabled", in.Enabled)
-	} else if create {
-		v := true
-		d.setBool("enabled", &v)
 	}
+}
+
+// enabledByDefaultModel 判新建时是否跟着默认模型一起启用：默认模型键必须就在这次请求
+// 的模型里，而且那一个模型是启用的。模型键按其余写路径同一套精确匹配。
+func enabledByDefaultModel(models *[]Model, defaultKey string) bool {
+	if models == nil || defaultKey == "" {
+		return false
+	}
+	for _, m := range *models {
+		if m.ModelKey == defaultKey {
+			return m.Enabled
+		}
+	}
+	return false
 }
 
 // applyAPIKey 保持既有语义（规格「供应商 API Key」）：空值或掩码回填值都不改存着的

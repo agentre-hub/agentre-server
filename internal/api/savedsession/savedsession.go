@@ -51,10 +51,7 @@ type DeleteSessionRequest struct {
 type DeleteSessionResponse struct {
 	// MachineStatus 取两个值（saved_session_svc.MachineDeleteOutcome 的全集）：
 	//   deleted — 那台机器在线，它那一份也已经删了；
-	//   pending — 联系不上那台机器，已记下待办，它下次上线时补删。
-	//
-	// 执行端不认识删除方法**不在这里出档**：那是协议违约（ErrMachineProtocolViolation），
-	// 以错误上交，不折成一个正常应答里的状态值。
+	//   pending — 联系不上那台机器、或这一次没删成，已记下待办，它下次上线时补删。
 	MachineStatus string `json:"machine_status"`
 }
 
@@ -100,7 +97,7 @@ type CleanupRequest struct {
 
 type CleanupFailureView struct {
 	ConversationID string `json:"conversation_id"`
-	// Reason 是原因码（machine_protocol_violation / delete_failed），由前端用中文重说。
+	// Reason 是原因码（目前只有 delete_failed），由前端用中文重说。
 	Reason string `json:"reason"`
 }
 

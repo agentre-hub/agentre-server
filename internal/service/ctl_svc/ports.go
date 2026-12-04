@@ -14,11 +14,10 @@ type OrgWriter interface {
 	CreateOrgObject(ctx context.Context, in workspace_svc.OrgWriteInput) (*workspace_svc.OrgWriteResult, error)
 	UpdateOrgObject(ctx context.Context, in workspace_svc.OrgWriteInput) (*workspace_svc.OrgWriteResult, error)
 	DeleteOrgObject(ctx context.Context, in workspace_svc.OrgWriteInput) (*workspace_svc.OrgWriteResult, error)
-	SetExecTargetOrder(ctx context.Context, in workspace_svc.SetExecTargetOrderInput) error
 	SetProjectLocation(ctx context.Context, in workspace_svc.SetProjectLocationInput) (*workspace_svc.OrgWriteResult, error)
 }
 
-// EngineWriter 是提供方、模型与后端的写路径（engine_svc 结构性满足它）。
+// EngineWriter 是提供方与模型的写路径（engine_svc 结构性满足它）。
 type EngineWriter interface {
 	CreateProvider(ctx context.Context, in engine_svc.ProviderWriteInput) (*engine_svc.ProviderView, error)
 	UpdateProvider(ctx context.Context, in engine_svc.ProviderWriteInput) (*engine_svc.ProviderView, error)
@@ -26,7 +25,11 @@ type EngineWriter interface {
 	CreateProviderModel(ctx context.Context, in engine_svc.ModelWriteInput) (*engine_svc.ProviderView, error)
 	UpdateProviderModel(ctx context.Context, in engine_svc.ModelWriteInput) (*engine_svc.ProviderView, error)
 	DeleteProviderModel(ctx context.Context, userID int64, providerKey, modelKey string) (*engine_svc.ProviderView, error)
-	CreateBackend(ctx context.Context, in engine_svc.BackendWriteInput) (*engine_svc.BackendView, error)
-	UpdateBackend(ctx context.Context, in engine_svc.BackendWriteInput) (*engine_svc.BackendView, error)
-	DeleteBackend(ctx context.Context, userID int64, id string) error
+}
+
+// ProfileWriter 是引擎配置（ctl 的 engine 资源）的写路径（engine_svc.Profiles() 结构性满足它）。
+type ProfileWriter interface {
+	CreateEngineProfile(ctx context.Context, in engine_svc.EngineProfileWriteInput) (*engine_svc.EngineProfileView, error)
+	UpdateEngineProfile(ctx context.Context, in engine_svc.EngineProfileWriteInput) (*engine_svc.EngineProfileView, error)
+	DeleteEngineProfile(ctx context.Context, userID int64, syncID string) (*engine_svc.EngineProfileReferences, error)
 }

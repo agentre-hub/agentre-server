@@ -85,6 +85,21 @@ func (mr *MockDurableFrameRepoMockRecorder) ListFramesBySeq(ctx, userID, convers
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListFramesBySeq", reflect.TypeOf((*MockDurableFrameRepo)(nil).ListFramesBySeq), ctx, userID, conversationID, fromSeq, limit)
 }
 
+// SavedSessionBytesByUsers mocks base method.
+func (m *MockDurableFrameRepo) SavedSessionBytesByUsers(ctx context.Context, userIDs []int64) (map[int64]int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SavedSessionBytesByUsers", ctx, userIDs)
+	ret0, _ := ret[0].(map[int64]int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// SavedSessionBytesByUsers indicates an expected call of SavedSessionBytesByUsers.
+func (mr *MockDurableFrameRepoMockRecorder) SavedSessionBytesByUsers(ctx, userIDs any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SavedSessionBytesByUsers", reflect.TypeOf((*MockDurableFrameRepo)(nil).SavedSessionBytesByUsers), ctx, userIDs)
+}
+
 // WriteFrames mocks base method.
 func (m *MockDurableFrameRepo) WriteFrames(ctx context.Context, frames []*agent_session_entity.DurableFrame) error {
 	m.ctrl.T.Helper()

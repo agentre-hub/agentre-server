@@ -1,4 +1,8 @@
-import { rpcMethods } from "@agentre-hub/agentre-wire";
+import {
+  AccountChannelDevicePresence,
+  AccountChannelSyncVersion,
+  rpcMethods,
+} from "@agentre-hub/agentre-wire";
 import {
   AgentAvatar,
   MESSAGE_AVATAR_CLASS,
@@ -20,13 +24,18 @@ import {
   resolveProviderPillState,
   StatusDot,
   type SessionHeaderMetaPart,
+  NewSessionDeviceLine,
+  type NewSessionAlternativeEngine,
+  type NewSessionDeviceFix,
+  type NewSessionDeviceView,
+  type NewSessionPlanState,
+  type PickerEngineSection,
 } from "@agentre-hub/agentre-ui";
 import {
   ArrowLeft,
   ChevronLeft,
   ChevronDown,
   FolderTree,
-  Monitor,
   Sparkles,
 } from "lucide-react";
 import {
@@ -37,7 +46,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Trans, useTranslation } from "react-i18next";
+import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 
 import { FailureNotice } from "@/components/console";
@@ -48,8 +57,10 @@ import Transcript from "@/components/session/Transcript";
 import { pendingUserMessage } from "@/components/session/transcriptFrame";
 import { useSessionCLIModel } from "@/components/session/useSessionCLIModel";
 import { useSessionComposerModule } from "@/components/session/useSessionComposerModule";
+import { useAccountChannel } from "@/hooks/use-account-channel";
 import { useAliveEffect } from "@/hooks/use-alive-effect";
 import { useBackDismiss } from "@/hooks/use-back-dismiss";
+import { useTriggerBackDismiss } from "@/hooks/use-trigger-back-dismiss";
 import { useIsMobile } from "@/components/use-is-mobile";
 import { useRelayChannel } from "@/hooks/use-relay";
 import { machineTarget } from "@/lib/relayTarget";
@@ -66,20 +77,18 @@ import {
   DispatchTimeoutError,
   dispatchNewConversation,
   fetchDispatchPlan,
+  toNewSessionPlanView,
   type DispatchPlan,
-  type DispatchTier,
   type DispatchedSession,
 } from "@/lib/dispatch";
+import { devicePagePath } from "@/lib/deviceFocus";
+import { updateProject } from "@/lib/projects";
 import { rememberAgent } from "@/lib/recentAgents";
 import { toAgentStatus } from "@/lib/sessionView";
 import { ensureRelayTicket } from "@/lib/relayTicket";
 
 import { FactRow, PhoneDraftBody, useComposerHasDraft } from "./PhoneDraft";
-import {
-  availabilityReasonKey,
-  type NewConvAgent,
-  type NewConvProject,
-} from "./types";
+import type { NewConvAgent, NewConvProject } from "./types";
 
 /** meta 行各段之间的点：排版符号不是文案，不进 i18n（与 AgentPickList 的 COUNT_SEPARATOR 同理）。 */
 const META_SEPARATOR = "·";
@@ -94,7 +103,7 @@ const EMPTY_MODEL_TARGET: ModelTarget = { providerKey: "", modelKey: "" };
  * 只是还没说话——旧弹层把「第一句」做成一次性的单行输入，发完还要跳一次页，
  * 用户打字的地方和之后一直用的地方是两个东西。
  *
- * 「将在 X 上运行」照搬桌面端空会话态那一行（chatPanel.execTarget）：一行小字
+ * 「将在 X 上运行」与桌面端空会话态同一行（共享的 NewSessionDeviceLine）：一行小字
  * 加一枚可点的 chip，落在标题下面，不占顶栏。
  *
  * 派发前不落任何东西：没有草稿会话、左栏也不多一行——它还不是一条会话。
@@ -109,6 +118,8 @@ export function DraftSession({
   onChangeRecipient,
   initialDraft,
   onDraftChange,
+  onOpenProjectPaths,
+  onProjectsChanged,
 }: {
   agent: NewConvAgent;
   /** 账号里全部 Agent，供输入框的 @ 菜单用（第一句同样能提及别人）。 */
@@ -132,6 +143,16 @@ export function DraftSession({
   initialDraft?: Draft;
   /** 草稿每次变化都报上去，宿主换 Agent 时据此带走它。 */
   onDraftChange?: (draft: Draft) => void;
+  /**
+   * 无处可跑里「添加路径」：打开这个项目的设置并直落到那台设备的路径框（设备指纹）。
+   * 缺席 = 这一处没有项目设置可开，那颗按钮就不摆。
+   */
+  onOpenProjectPaths?: (
+    projectSyncId: string,
+    deviceFingerprint: string,
+  ) => void;
+  /** 「设为项目默认设备」写成功后通知宿主重取项目树（默认设备在项目上）。 */
+  onProjectsChanged?: () => void;
 }) {
   const { t } = useTranslation();
   /**
@@ -157,9 +178,13 @@ export function DraftSession({
   const [projectSyncId, setProjectSyncId] = useState<string | null>(
     initialProjectSyncId ?? null,
   );
-  const [targetBackendSyncId, setTargetBackendSyncId] = useState<string | null>(
-    null,
-  );
+  /**
+   * 「只影响这一次」手动指定的设备指纹；null = 由派发函数按顺序挑（手动 › 项目默认 ›
+   * 账号设备顺序）。手动那台之后跑不了时服务端退回下一级，不用这边清。
+   */
+  const [manualDevice, setManualDevice] = useState<string | null>(null);
+  /** 模型胶囊「引擎配置」一节为本会话换用的那份；null = 成员生效的那份。 */
+  const [engineSyncId, setEngineSyncId] = useState<string | null>(null);
   /**
    * 派发在飞时**用户刚交出去的那一条**:那句话,以及贴在上面的图。存的是内容而不是
    * 一个布尔，这一小段屏幕上要摆的正是它（见下面的 `DraftPending`），而输入框在
@@ -197,12 +222,22 @@ export function DraftSession({
    */
   const [modelSheetToken, setModelSheetToken] = useState(0);
   const [planAttempt, setPlanAttempt] = useState(0);
-  const planKey = `${agent.sync_id}|${projectSyncId ?? ""}|${targetBackendSyncId ?? ""}|${planAttempt}`;
+  const planKey = `${agent.sync_id}|${projectSyncId ?? ""}|${manualDevice ?? ""}|${engineSyncId ?? ""}|${planAttempt}`;
   const [planState, setPlanState] = useState<{
     key: string;
     plan?: DispatchPlan;
     error?: unknown;
   }>({ key: "" });
+  /**
+   * 账号里的设备清单（上线、配对、移除）或同步对象（供应商、引擎配置、项目路径）变了：
+   * 入参没变，结论可能已经变了，按同一组入参再取一次。不并进 planKey——重取期间手里
+   * 那份仍是这一组入参的答案，不把这一带打回「还在算」。
+   */
+  const [planRefresh, setPlanRefresh] = useState(0);
+  useAccountChannel(
+    [AccountChannelDevicePresence, AccountChannelSyncVersion],
+    () => setPlanRefresh((n) => n + 1),
+  );
 
   useAliveEffect(
     (alive) => {
@@ -211,7 +246,8 @@ export function DraftSession({
           const next = await fetchDispatchPlan({
             agentSyncId: agent.sync_id,
             projectSyncId: projectSyncId ?? undefined,
-            targetBackendSyncId: targetBackendSyncId ?? undefined,
+            device: manualDevice ?? undefined,
+            engineSyncId: engineSyncId ?? undefined,
           });
           if (alive()) setPlanState({ key: planKey, plan: next });
         } catch (e: unknown) {
@@ -219,14 +255,21 @@ export function DraftSession({
         }
       })();
     },
-    [agent.sync_id, planKey, projectSyncId, targetBackendSyncId],
+    [
+      agent.sync_id,
+      planKey,
+      projectSyncId,
+      manualDevice,
+      engineSyncId,
+      planRefresh,
+    ],
   );
 
   const settled = planState.key === planKey;
   /**
    * 屏幕上摆的那一份：重算期间**留着上一份**，只把这一带标成 busy。
    *
-   * 此前这里是 `settled ? plan : null`，而这一屏底下每一样都挂在它上面 —— 执行目标
+   * 此前这里是 `settled ? plan : null`，而这一屏底下每一样都挂在它上面 —— 设备
    * 那一行、项目 chip、模型 / 档位 / 力度三颗控件一起卸掉，`useRelayChannel` 的目标
    * 也跟着变 null，连着的那台机器白断一次再连回来。换项目根本不换机器，一次往返里
    * 整个右栏拆了重搭。
@@ -245,7 +288,8 @@ export function DraftSession({
    * 旧机器开一条对话，而用户刚刚亲手改掉了那一维。
    */
   const readyPlan = settled ? plan : null;
-  const { backends, catalog } = useEngineCatalog();
+  const engineCatalog = useEngineCatalog();
+  const { profiles, catalog } = engineCatalog;
 
   /**
    * 开局就连上选中那台机器。
@@ -277,19 +321,18 @@ export function DraftSession({
   /** 这个后端支不支持会话级思考力度（执行端自报，openclaw 为假 → 整颗不摆）。 */
   const [supportsReasoningEffort, setSupportsReasoningEffort] = useState(false);
   /**
-   * 用户这一次选的思考力度；空 = 跟随后端配置。草稿态还没有会话行，所以它是**纯
+   * 用户这一次选的思考力度；空 = 跟随引擎配置。草稿态还没有会话行，所以它是**纯
    * 瞬态**的：随第一句一并过线（并由派发在 ack 之后补钉），发出前切走就随草稿消失。
    */
   const [reasoningEffort, setReasoningEffort] = useState("");
 
-  const probeKey = `${chosen?.device_fingerprint ?? ""}|${chosen?.backend_type ?? ""}`;
+  const probeKey = `${chosen?.device_fingerprint ?? ""}|${chosen?.runtime ?? ""}`;
   useAliveEffect(
     (alive) => {
-      if (!client || relayState !== "connected" || !chosen?.backend_type)
-        return;
+      if (!client || relayState !== "connected" || !chosen?.runtime) return;
       void client
         .request(rpcMethods.runtimeCapabilities, {
-          backendType: chosen.backend_type,
+          backendType: chosen.runtime,
         })
         .then((raw) => {
           if (!alive()) return;
@@ -303,17 +346,29 @@ export function DraftSession({
           setPermissionModeMeta(null);
           setSupportsReasoningEffort(false);
         });
-      // probeKey 覆盖了 chosen 的两个字段：换机器 / 换后端都要重问。
+      // probeKey 覆盖了 chosen 的两个字段：换机器 / 换运行时都要重问。
     },
-    [client, relayState, chosen?.backend_type, probeKey],
+    [client, relayState, chosen?.runtime, probeKey],
   );
 
-  /** 选中那一档对应的 Agent 后端行：模型的绑定值与档位的账号侧预设都在它上面。 */
-  const engineBackend = useMemo(() => {
-    const currentTier = plan?.tiers.find((tier) => tier.current);
-    if (!currentTier?.backend_sync_id) return undefined;
-    return backends.find((b) => b.sync_id === currentTier.backend_sync_id);
-  }, [backends, plan]);
+  /**
+   * 这次派发用的那份引擎配置（换用的那份，否则成员生效的那份）：模型的绑定值与档位的
+   * 账号侧预设都在它上面。
+   */
+  const engineProfile = useMemo(() => {
+    const engine = plan?.engine.sync_id;
+    if (!engine) return undefined;
+    return profiles.find((b) => b.sync_id === engine);
+  }, [profiles, plan]);
+  const { providers } = engineCatalog;
+  const engineProviderName = useMemo(
+    () =>
+      engineProfile?.provider_key
+        ? providers.find((p) => p.provider_key === engineProfile.provider_key)
+            ?.name
+        : undefined,
+    [engineProfile, providers],
+  );
 
   /**
    * 起手值的归一化用共享包那一份：用户这次选的 → 账号侧那一档的预设 → 执行端报的
@@ -321,7 +376,7 @@ export function DraftSession({
    *
    * 账号侧压在执行端前面，是因为 claudecode 报的 DefaultMode 是 runtime 能力矩阵
    * 里写死的常量（恒为 acceptEdits），不是「这台机器的偏好」；排在它后面等于管理员
-   * 在 Agent 后端上配的档位永远够不着。而这一档会**显式**随第一句过线，执行端
+   * 在引擎配置上配的档位永远够不着。而这一档会**显式**随第一句过线，执行端
    * CreatePermissionMode 收到非空值就直接采信，连它自己那条 backend 兜底也跳过 ——
    * 于是会话真的按错的档起手，不只是这一屏显示错。
    */
@@ -330,27 +385,27 @@ export function DraftSession({
         permissionMode,
         permissionModeMeta.allowedModes,
         permissionModeMeta.defaultMode,
-        engineBackend?.config?.defaultPermissionMode,
+        engineProfile?.config?.defaultPermissionMode,
       )
     : permissionMode;
 
   /**
-   * 后端配置的那一档，用户没选时由控件用它兜底显示（「→ 跟随后端配置 · <档位>」）。
+   * 引擎配置的那一档，用户没选时由控件用它兜底显示（「→ 跟随引擎配置 · <档位>」）。
    */
-  const backendReasoningEffort = engineBackend?.reasoning_effort ?? "";
+  const profileReasoningEffort = engineProfile?.reasoning_effort ?? "";
 
   /** 两格皆空 = 跟随 Agent 绑定。 */
   const effectiveTarget = modelTarget ?? EMPTY_MODEL_TARGET;
 
   /**
    * 模型 pill 的 CLI 自带模型段（规格 2026-10-26）。草稿没有会话行，所以不传 persist：
-   * 选择只存本地，随第一句过线、由派发在 ack 之后补钉。本地状态按「机器 + 后端」归属，
-   * 换了执行目标就重来 —— 上一台机器的目录里挑的值在这一台上没有意义。
+   * 选择只存本地，随第一句过线、由派发在 ack 之后补钉。本地状态按「机器 + 引擎配置」归属，
+   * 换了设备或引擎配置就重来 —— 上一台机器的目录里挑的值在这一台上没有意义。
    * 与供应商目标互斥：这边选成了就清掉供应商目标，反之亦然（见 changeModelTarget）。
    */
   const cli = useSessionCLIModel({
-    backend: engineBackend,
-    backendType: chosen?.backend_type ?? "",
+    profile: engineProfile,
+    backendType: chosen?.runtime ?? "",
     carrierFp: chosen?.device_fingerprint,
     persisted: {},
     conversationId: probeKey,
@@ -365,10 +420,161 @@ export function DraftSession({
     cli.clear();
   }
 
-  const projectName = useMemo(
-    () => projects.find((p) => p.sync_id === projectSyncId)?.name ?? null,
+  const project = useMemo(
+    () => projects.find((p) => p.sync_id === projectSyncId) ?? null,
     [projects, projectSyncId],
   );
+  const projectName = project?.name ?? null;
+  /**
+   * 刚在弹层里「设为项目默认设备」的那一台：写成功后宿主重取项目树之前，这一屏先按它
+   * 标「项目默认」（项目树那一份回来时两者一致）。
+   */
+  const [defaultWritten, setDefaultWritten] = useState<{
+    project: string;
+    fingerprint: string;
+  } | null>(null);
+  const projectDefault =
+    defaultWritten && defaultWritten.project === projectSyncId
+      ? defaultWritten.fingerprint
+      : (project?.default_device_fingerprint ?? "");
+
+  /**
+   * 无处可跑时找一份**能跑的**引擎配置（按引擎配置列表顺序第一份），点「这次改用」只改
+   * 本会话。答案连同它算给的那一组入参一起存：入参一变就作废，不把上一组的建议摆出来。
+   */
+  const [alternative, setAlternative] = useState<{
+    key: string;
+    engine: NewSessionAlternativeEngine;
+  } | null>(null);
+  const blockedEngine =
+    readyPlan && !readyPlan.chosen ? readyPlan.engine.sync_id : "";
+  useAliveEffect(
+    (alive) => {
+      if (!blockedEngine) return;
+      void (async () => {
+        for (const profile of profiles) {
+          if (profile.sync_id === blockedEngine) continue;
+          try {
+            const next = await fetchDispatchPlan({
+              agentSyncId: agent.sync_id,
+              projectSyncId: projectSyncId ?? undefined,
+              engineSyncId: profile.sync_id,
+            });
+            if (!alive()) return;
+            if (next.chosen) {
+              setAlternative({
+                key: planKey,
+                engine: {
+                  id: profile.sync_id,
+                  name: profile.name || next.engine.name,
+                  runtime: profile.type ?? next.engine.runtime,
+                },
+              });
+              return;
+            }
+          } catch {
+            // 这一份算不出来就看下一份。
+          }
+        }
+      })();
+    },
+    [agent.sync_id, profiles, blockedEngine, planKey, projectSyncId],
+  );
+  const alternativeEngine =
+    alternative && alternative.key === planKey ? alternative.engine : null;
+
+  /** 共享包「将在 [设备] 上运行」/「无处可跑」的入参：派发计划直接翻过去。 */
+  const deviceState: NewSessionPlanState = planError
+    ? { kind: "failed" }
+    : plan
+      ? {
+          kind: "ready",
+          plan: toNewSessionPlanView(plan, {
+            providerName: engineProviderName,
+          }),
+        }
+      : { kind: "loading" };
+
+  const setProjectDefault = projectSyncId
+    ? (fingerprint: string) => {
+        const target = projectSyncId;
+        void updateProject(target, { default_device_fingerprint: fingerprint })
+          .then(() => {
+            setDefaultWritten({ project: target, fingerprint });
+            onProjectsChanged?.();
+            // 默认设备排在账号设备顺序之前：重算一次，chosen_by 跟着说「项目默认」。
+            setManualDevice(null);
+            setPlanAttempt((k) => k + 1);
+          })
+          .catch(() => {
+            // 写不上就不改标记：这一屏仍按项目树那一份说话，不装作已经设好了。
+          });
+      }
+    : undefined;
+
+  const fixDevice = (
+    device: NewSessionDeviceView,
+    fix: NewSessionDeviceFix,
+  ) => {
+    switch (fix) {
+      case "addPath":
+        if (projectSyncId)
+          onOpenProjectPaths?.(projectSyncId, device.fingerprint);
+        return;
+      case "login":
+      case "install":
+        void nav(devicePagePath(device.fingerprint));
+        return;
+      case "constraint":
+        void nav(`/org/agent/${agent.sync_id}`);
+        return;
+    }
+  };
+
+  /** 「只影响这一次」：手动挑的那台作为 ?device= 重算（cwd 只在 chosen 上）。 */
+  const deviceLineProps = {
+    state: deviceState,
+    agentName: agent.name,
+    projectName: projectName ?? undefined,
+    projectDefault,
+    onPickDevice: (fingerprint: string) => setManualDevice(fingerprint),
+    onSetProjectDefault: setProjectDefault,
+    onFix: fixDevice,
+    alternative: alternativeEngine,
+    onUseAlternative: (id: string) => {
+      setManualDevice(null);
+      setEngineSyncId(id === agent.engine?.sync_id ? null : id);
+    },
+    onRetry: () => setPlanAttempt((k) => k + 1),
+  };
+
+  /**
+   * 模型胶囊顶部的「引擎配置」一节（规格 2026-11-25「会话」）：默认是成员生效的那份，可为
+   * 本会话换一份；第一轮发出后这一屏就换成会话详情，那里不再给换。
+   */
+  const engineSection = useMemo<PickerEngineSection | undefined>(() => {
+    const selected = plan?.engine.sync_id;
+    if (!selected || profiles.length === 0) return undefined;
+    const memberDefault = agent.engine?.sync_id || undefined;
+    return {
+      options: profiles.map((b) => ({
+        id: b.sync_id,
+        name: b.name || b.sync_id,
+        runtime: b.type ?? "",
+        detail:
+          (b.provider_key &&
+            providers.find((p) => p.provider_key === b.provider_key)?.name) ||
+          undefined,
+      })),
+      selectedId: selected,
+      memberDefaultId: memberDefault,
+      onSelect: (id) => {
+        setManualDevice(null);
+        // 选回成员默认的那份 = 不再换用。
+        setEngineSyncId(id === memberDefault ? null : id);
+      },
+    };
+  }, [agent.engine?.sync_id, profiles, plan?.engine.sync_id, providers]);
 
   const start = useCallback(
     async (message: string, images?: ChatImageAttachment[]) => {
@@ -398,14 +604,14 @@ export function DraftSession({
               ? effectivePermissionMode
               : undefined,
           modelTarget: effectiveTarget,
-          // 不 enabled（后端绑了供应商 / 不是 CLI 后端）或已经选了供应商目标时不带：
+          // 不 enabled（引擎配置绑了供应商 / 运行时不是 CLI）或已经选了供应商目标时不带：
           // 执行端拒收两者并存的 run。
           cliModel:
             cli.enabled && effectiveTarget.providerKey === ""
               ? cli.choice
               : undefined,
-          // 空 = 跟随后端配置，那本来就是不主张：既不带过线也不去钉。闸门与档位
-          // 那一行同一条：**执行端报了这项能力**才带。挑完一档又把执行目标换成
+          // 空 = 跟随引擎配置，那本来就是不主张：既不带过线也不去钉。闸门与档位
+          // 那一行同一条：**执行端报了这项能力**才带。挑完一档又把引擎配置换成
           // openclaw 时，选过的值还留在 state 里，而 openclaw 的会话上不允许有
           // 力度（entity 层的既有校验）。
           reasoningEffort: supportsReasoningEffort ? reasoningEffort : "",
@@ -460,8 +666,8 @@ export function DraftSession({
   /*
     meta 行：与详情那条同序（Agent → 项目），说得出哪几维就摆哪几维。桌面上机器不进
     这一行——它在下面那枚可点的 chip 上，而那枚 chip 是**选择器**，不是一段陈述（桌面
-    端空会话态同此：机器在 NewSessionExecTargetLine 上，不在头部）。移动端这一层就是
-    整屏唯一的头部，副行与详情同样说到机器（选中的那一档必然可用，即在线）。
+    端空会话态同此：机器在 NewSessionDeviceLine 上，不在头部）。移动端这一层就是
+    整屏唯一的头部，副行与详情同样说到机器（派发选中的设备必然可用，即在线）。
   */
   const phoneMeta: SessionHeaderMetaPart[] = [
     {
@@ -611,18 +817,19 @@ export function DraftSession({
       </AlertDescription>
     </Alert>
   ) : null;
-  const targetUnavailable =
-    plan && !chosen ? (
-      targetBackendSyncId ? (
-        <PickedTargetUnavailable
-          plan={plan}
-          targetBackendSyncId={targetBackendSyncId}
-          onAuto={() => setTargetBackendSyncId(null)}
-        />
-      ) : (
-        <AllTargetsUnavailable agentName={agent.name} tiers={plan.tiers} />
-      )
-    ) : null;
+  /**
+   * 设备那一行（共享包）：有能跑的设备时是「将在 [设备] 上运行」，一台都不通过时是逐设备
+   * 原因与就地修复。手机上弹层开着时系统返回先关它（D1）。
+   */
+  const [deviceLineRoot, setDeviceLineRoot] = useState<HTMLElement | null>(
+    null,
+  );
+  useTriggerBackDismiss(deviceLineRoot, "new-session-device-chip", oneRow);
+  const deviceLine = (
+    <div ref={setDeviceLineRoot} data-testid="draft-device-line">
+      <NewSessionDeviceLine {...deviceLineProps} />
+    </div>
+  );
 
   const renderModelControl = (
     extra?: Partial<ComponentProps<typeof SessionModelControl>>,
@@ -630,10 +837,11 @@ export function DraftSession({
     chosen ? (
       <SessionModelControl
         {...extra}
-        backendType={chosen.backend_type}
+        backendType={chosen.runtime}
         catalog={catalog}
-        boundProviderKey={engineBackend?.provider_key}
-        boundModelKey={engineBackend?.model_key}
+        engineSection={engineSection}
+        boundProviderKey={engineProfile?.provider_key}
+        boundModelKey={engineProfile?.model_key}
         target={effectiveTarget}
         onChange={changeModelTarget}
         cliModels={cli.cliModels}
@@ -658,8 +866,8 @@ export function DraftSession({
 
   /** 手机的三行事实：每一行都可点，选择语义与桌面那两枚 chip 同一份。 */
   const modelPill = resolveProviderPillState({
-    boundProviderKey: engineBackend?.provider_key,
-    boundModelKey: engineBackend?.model_key,
+    boundProviderKey: engineProfile?.provider_key,
+    boundModelKey: engineProfile?.model_key,
     catalog,
     target: effectiveTarget,
   });
@@ -667,7 +875,7 @@ export function DraftSession({
     (effectiveTarget.providerKey ? undefined : cli.pillState?.modelLabel) ||
     modelPill.modelLabel ||
     modelPill.providerLabel ||
-    chosen?.backend_type ||
+    chosen?.runtime ||
     t("chat.draftModelDefault");
   const phoneFacts = (
     <>
@@ -695,45 +903,19 @@ export function DraftSession({
           value={projectName ?? t("chat.noProject")}
         />
       )}
-      {plan && chosen ? (
-        <ExecTargetPopover
-          plan={plan}
-          overridden={!!targetBackendSyncId}
-          onPick={(tier) =>
-            setTargetBackendSyncId(tier.backend_sync_id ?? null)
-          }
-          onAuto={() => setTargetBackendSyncId(null)}
-          trigger={
-            <FactRow
-              data-testid="draft-fact-target"
-              icon={<Monitor aria-hidden="true" className="size-4" />}
-              label={t("chat.draftFactTarget")}
-              value={
-                <>
-                  {/* 挑中的那台必然在线：绿点，与首页「在线」一致；机器名已在旁边。 */}
-                  <StatusDot
-                    status="running"
-                    size="xs"
-                    aria-hidden="true"
-                    aria-label={undefined}
-                  />
-                  <span className="truncate">{chosen.device_name}</span>
-                </>
-              }
-            />
-          }
-        />
-      ) : (
-        <FactRow
-          data-testid="draft-fact-target"
-          disabled
-          icon={<Monitor aria-hidden="true" className="size-4" />}
-          label={t("chat.draftFactTarget")}
-          value={t(
-            plan && settled ? "overview.noAvailableTarget" : "common.loading",
-          )}
-        />
-      )}
+      {/* 「运行在」那一行就是共享包的设备行：芯片与弹层同一份，触屏上照样点得开。 */}
+      <div
+        data-testid="draft-fact-target"
+        className="flex min-h-11 items-center justify-center"
+      >
+        {plan ? (
+          deviceLine
+        ) : (
+          <span className="text-xs text-muted-foreground">
+            {t("common.loading")}
+          </span>
+        )}
+      </div>
       <FactRow
         data-testid="draft-fact-model"
         disabled={!chosen}
@@ -816,7 +998,7 @@ export function DraftSession({
           }
           hasDraft={hasDraft}
           facts={phoneFacts}
-          notice={planFailed ?? targetUnavailable}
+          notice={planFailed}
           busy={!settled}
           onContinueRecent={goToList}
         />
@@ -847,25 +1029,18 @@ export function DraftSession({
               <p className="text-xs text-muted-foreground">
                 {t("common.loading")}
               </p>
-            ) : chosen ? (
-              <>
-                <ExecTargetLine
-                  plan={plan}
-                  overridden={!!targetBackendSyncId}
-                  onPick={(tier) =>
-                    setTargetBackendSyncId(tier.backend_sync_id ?? null)
-                  }
-                  onAuto={() => setTargetBackendSyncId(null)}
-                />
-                <ProjectChip
-                  plan={plan}
-                  projectSyncId={projectSyncId}
-                  projectName={projectName}
-                  onPick={setProjectSyncId}
-                />
-              </>
             ) : (
-              targetUnavailable
+              <>
+                {deviceLine}
+                {chosen ? (
+                  <ProjectChip
+                    plan={plan}
+                    projectSyncId={projectSyncId}
+                    projectName={projectName}
+                    onPick={setProjectSyncId}
+                  />
+                ) : null}
+              </>
             ))}
         </div>
       )}
@@ -890,7 +1065,7 @@ export function DraftSession({
               backendType 来自挑中的那一档：斜杠命令菜单要按它过滤。 */}
           {composerModule && (
             <composerModule.default
-              backendType={chosen?.backend_type}
+              backendType={chosen?.runtime}
               // Skill 补全按**这次挑出来的那一档**问：草稿页的机器还会变，换一台
               // 就该重问一次（三个值都进 hook 的依赖）。
               agentSyncId={plan?.agent_sync_id}
@@ -912,7 +1087,7 @@ export function DraftSession({
               // 问，此刻摆一颗禁用的 pill 是在暗示「有台机器只是暂时答不上来」。
               permissionModeMeta={chosen ? permissionModeMeta : undefined}
               permissionMode={effectivePermissionMode}
-              permissionRuntimeKey={chosen?.backend_type}
+              permissionRuntimeKey={chosen?.runtime}
               // 这条对话还没启动过 —— bypass 锁死规则的另一半在这里恒为假。
               permissionHasActiveSession={false}
               onPermissionModeChange={setPermissionMode}
@@ -922,7 +1097,7 @@ export function DraftSession({
                 chosen && supportsReasoningEffort ? (
                   <SessionReasoningEffortControl
                     value={reasoningEffort}
-                    backendValue={backendReasoningEffort}
+                    backendValue={profileReasoningEffort}
                     onChange={setReasoningEffort}
                   />
                 ) : undefined
@@ -1048,175 +1223,6 @@ function DraftPending({
   );
 }
 
-/**
- * 「在哪台机器上跑」的选择浮层。触发器由调用点给（桌面是一枚 chip，手机是一行事实），
- * 浮层内容与选择语义只此一份。
- */
-function ExecTargetPopover({
-  plan,
-  overridden,
-  onPick,
-  onAuto,
-  trigger,
-}: {
-  plan: DispatchPlan;
-  overridden: boolean;
-  onPick: (tier: DispatchTier) => void;
-  onAuto: () => void;
-  /**
-   * 触发器走 prop 而不是 children：它要被放进 `<Trans components>`，而 react-i18next 只认
-   * 「全是元素的数组」当作可原样保留的子节点，单个元素会被当成空译文丢掉。
-   */
-  trigger: ReactNode;
-}) {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  // 手机草稿页上是浮层：系统返回先关它、停在草稿页（D1）。
-  useBackDismiss(open, () => setOpen(false));
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-      <PopoverContent align="center" className="w-72 p-1">
-        <div className="px-2 pb-1.5 pt-1">
-          <p className="text-xs font-semibold text-foreground">
-            {t("chat.pickTargetTitle")}
-          </p>
-          <p className="text-[10.5px] text-muted-foreground">
-            {t("chat.pickTargetScope")}
-          </p>
-        </div>
-        <ul className="flex flex-col">
-          {plan.tiers.map((tier) => (
-            <li key={`${tier.rank}-${tier.backend_sync_id ?? ""}`}>
-              <TierOption
-                tier={tier}
-                onPick={() => {
-                  onPick(tier);
-                  setOpen(false);
-                }}
-              />
-            </li>
-          ))}
-        </ul>
-        {overridden && (
-          <button
-            type="button"
-            data-testid="draft-exec-target-auto"
-            className="mt-1 w-full px-2 py-1.5 text-left text-2xs text-primary-text hover:bg-accent"
-            onClick={() => {
-              onAuto();
-              setOpen(false);
-            }}
-          >
-            {t("chat.useAutoTarget")}
-          </button>
-        )}
-      </PopoverContent>
-    </Popover>
-  );
-}
-
-/** 「将在 [chip] 上运行」。chip 可点，打开「在哪台机器上跑」。 */
-function ExecTargetLine({
-  plan,
-  overridden,
-  onPick,
-  onAuto,
-}: {
-  plan: DispatchPlan;
-  overridden: boolean;
-  onPick: (tier: DispatchTier) => void;
-  onAuto: () => void;
-}) {
-  const { t } = useTranslation();
-  const chosen = plan.chosen;
-  if (!chosen) return null;
-  return (
-    <p
-      data-testid="draft-exec-target"
-      className="flex flex-wrap items-center justify-center gap-1.5 text-[11.5px] text-muted-foreground"
-    >
-      {/* 整句一个键 + <Trans>：拆成「前缀 + chip + 后缀」两个键，英文的后缀就是
-          空串（桌面端那边正是如此），而本仓库的 locale 守卫不许空翻译——更要紧的是
-          语序本来就不该由代码写死。 */}
-      <Trans
-        i18nKey="chat.willRunOn"
-        components={{
-          1: (
-            <ExecTargetPopover
-              plan={plan}
-              overridden={overridden}
-              onPick={onPick}
-              onAuto={onAuto}
-              trigger={
-                <button
-                  type="button"
-                  data-testid="draft-exec-target-chip"
-                  aria-label={t("chat.pickTargetAria", {
-                    label: chosen.device_name,
-                  })}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-status-running-bg px-2 py-1 text-[11.5px] font-medium text-status-running-text transition-colors hover:ring-1 hover:ring-status-running"
-                >
-                  <Monitor aria-hidden="true" className="size-3" />
-                  {chosen.device_name}
-                  {chosen.backend_type && (
-                    <span className="font-mono text-3xs font-normal text-muted-foreground">
-                      {chosen.backend_type}
-                    </span>
-                  )}
-                  <ChevronDown aria-hidden="true" className="size-3" />
-                </button>
-              }
-            />
-          ),
-        }}
-      />
-    </p>
-  );
-}
-
-function TierOption({
-  tier,
-  onPick,
-}: {
-  tier: DispatchTier;
-  onPick: () => void;
-}) {
-  const { t } = useTranslation();
-  const usable = tier.availability === "available" && !!tier.backend_sync_id;
-  const reason = availabilityReasonKey(tier.availability);
-  return (
-    <button
-      type="button"
-      data-testid={`draft-tier-${tier.rank}`}
-      disabled={!usable}
-      onClick={onPick}
-      className={cn(
-        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px]",
-        usable ? "hover:bg-accent" : "cursor-not-allowed opacity-60",
-        tier.current && "bg-sidebar-selected-bg",
-      )}
-    >
-      <span className="w-2 shrink-0 font-mono text-[9.5px] text-decorative-foreground">
-        {tier.rank}
-      </span>
-      <span className="truncate text-foreground">
-        {tier.device_name ?? t("overview.thisDevice")}
-      </span>
-      {tier.backend_type && (
-        <span className="font-mono text-3xs text-muted-foreground">
-          {tier.backend_type}
-        </span>
-      )}
-      {reason && (
-        <span className="ml-auto shrink-0 text-[10.5px] text-status-waiting-text">
-          {t(reason)}
-        </span>
-      )}
-    </button>
-  );
-}
-
 /** 「不指定项目 / <项目名>」。项目清单来自选中那台机器上已配好路径的那些。 */
 function ProjectChip({
   plan,
@@ -1301,83 +1307,5 @@ function ProjectChip({
         )}
       </PopoverContent>
     </Popover>
-  );
-}
-
-/** 挑定的那一档跑不了。不回落到自动挑——回落等于悄悄换一台机器。 */
-function PickedTargetUnavailable({
-  plan,
-  targetBackendSyncId,
-  onAuto,
-}: {
-  plan: DispatchPlan;
-  targetBackendSyncId: string;
-  onAuto: () => void;
-}) {
-  const { t } = useTranslation();
-  const tier = plan.tiers.find(
-    (x) => x.backend_sync_id === targetBackendSyncId,
-  );
-  const reason = tier ? availabilityReasonKey(tier.availability) : null;
-  return (
-    <div
-      data-testid="draft-picked-target-unavailable"
-      className="flex max-w-measure flex-col gap-1.5 rounded-md bg-status-waiting-bg px-3 py-2.5 text-left"
-    >
-      <p className="text-xs font-semibold text-status-waiting-text">
-        {t("chat.pickedTargetUnavailable", {
-          machine: tier?.device_name ?? "",
-        })}
-      </p>
-      {reason && <p className="text-2xs text-muted-foreground">{t(reason)}</p>}
-      <button
-        type="button"
-        data-testid="draft-use-auto-target"
-        className="self-start text-[11.5px] font-medium text-primary-text hover:underline"
-        onClick={onAuto}
-      >
-        {t("chat.useAutoTarget")}
-      </button>
-    </div>
-  );
-}
-
-/** 一档都不可用：逐档给原因，不静默失败（R15）。 */
-function AllTargetsUnavailable({
-  agentName,
-  tiers,
-}: {
-  agentName: string;
-  tiers: DispatchTier[];
-}) {
-  const { t } = useTranslation();
-  return (
-    <div
-      data-testid="draft-all-unavailable"
-      className="flex max-w-measure flex-col gap-1.5 rounded-md bg-destructive-soft px-3 py-2.5 text-left"
-    >
-      <p className="text-xs font-semibold text-foreground">
-        {t("chat.allUnavailableTitle", { agent: agentName })}
-      </p>
-      <ul className="flex flex-col gap-1">
-        {tiers.map((tier) => {
-          const reason = availabilityReasonKey(tier.availability);
-          return (
-            <li
-              key={`${tier.rank}-${tier.backend_sync_id ?? ""}`}
-              className="flex items-center gap-2 text-2xs text-muted-foreground"
-            >
-              <span className="font-mono text-3xs text-decorative-foreground">
-                {tier.rank}
-              </span>
-              <span className="text-foreground">
-                {tier.device_name ?? t("overview.thisDevice")}
-              </span>
-              {reason && <span className="ml-auto">{t(reason)}</span>}
-            </li>
-          );
-        })}
-      </ul>
-    </div>
   );
 }

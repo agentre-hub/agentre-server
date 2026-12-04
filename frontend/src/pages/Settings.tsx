@@ -1,20 +1,19 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
 import {
-  AgentBackendsPanel,
+  EngineProfilesPanel,
   LlmProvidersPanel,
   Alert,
   AlertDescription,
-  Button,
   SegmentedControl,
   SegmentedControlItem,
   cn,
   useTheme,
   type AppThemePreference,
 } from "@agentre-hub/agentre-ui";
-import { Check, ChevronLeft, ChevronRight, Cloud, Laptop } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Cloud } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import AppShell, { IdentityUnstableStrip } from "@/components/AppShell";
 import {
@@ -22,14 +21,11 @@ import {
   PhonePage,
   PhonePageHeader,
 } from "@/components/PhonePageHeader";
+import { ENGINE_CREATE_PARAM } from "@/lib/engineProfileCreate";
 import { ActivityStatsPanel } from "@/components/settings/ActivityStatsPanel";
 import { SessionCleanupPanel } from "@/components/settings/SessionCleanupPanel";
 import PageTitle from "@/components/PageTitle";
-import {
-  EmptyState,
-  MobileNavButton,
-  useMobileBack,
-} from "@/components/console";
+import { MobileNavButton, useMobileBack } from "@/components/console";
 import { useIsMobile } from "@/components/use-is-mobile";
 import { useAccountChannel } from "@/hooks/use-account-channel";
 import { LANGUAGE_LABELS, SUPPORTED_LANGUAGES } from "@/i18n";
@@ -37,12 +33,10 @@ import { useAliveEffect } from "@/hooks/use-alive-effect";
 import { useMe } from "@/hooks/use-me";
 import { AccountChannelSyncVersion } from "@/lib/accountChannel";
 import { fetchDevices, type DeviceItem } from "@/lib/devices";
-import {
-  createBrowserEngineSettingsPorts,
-  isExecutionDevice,
-} from "@/lib/enginePorts";
+import { createBrowserEngineSettingsPorts } from "@/lib/enginePorts";
+import { devicePagePath } from "@/lib/deviceFocus";
 
-const SECTIONS = ["providers", "backends", "privacy"] as const;
+const SECTIONS = ["providers", "engine-profiles", "privacy"] as const;
 type Section = (typeof SECTIONS)[number];
 
 function sectionFromParam(value: string | null): Section {
@@ -51,11 +45,11 @@ function sectionFromParam(value: string | null): Section {
     : "providers";
 }
 
-// 手机上的一级列表：每一行进入自己的整屏页（?section=）；供应商详情与后端编辑
+// 手机上的一级列表：每一行进入自己的整屏页（?section=）；供应商详情与引擎配置编辑
 // 再多一层（&id=），浏览器的返回键因此逐层退。
 const PHONE_SECTIONS = [
   "providers",
-  "backends",
+  "engine-profiles",
   "privacy",
   "appearance",
   "language",
@@ -70,7 +64,7 @@ function phoneSectionFromParams(params: URLSearchParams): PhoneSection | null {
 }
 
 const PHONE_GROUPS: readonly (readonly PhoneSection[])[] = [
-  ["providers", "backends", "privacy"],
+  ["providers", "engine-profiles", "privacy"],
   ["appearance", "language"],
 ];
 
@@ -180,13 +174,12 @@ export default function Settings() {
   // 落到默认页签上，等于把用户扔在离目标两步远的地方，而他刚刚已经点过一次了。
   const [searchParams, setSearchParams] = useSearchParams();
   const back = useMobileBack();
+  // 别处「新建引擎配置」的深链（组织页引擎选择弹层）：带着它进来就打开一次新建编辑框。
+  const createRequest = searchParams.get(ENGINE_CREATE_PARAM) ? 1 : undefined;
   const [section, setSection] = React.useState<Section>(() =>
     sectionFromParam(searchParams.get("tab")),
   );
-  // 能跑 Agent 后端的机器有几台。null = 还没读到 / 读失败——那是「不知道」，
-  // 不是「你没有设备」，此时照常把面板交出去，别拿一个猜测挡住整页。
-
-  // 两个计数只是标题下的一行说明：取不到就保持 null（那一行不渲染），不挡整页。
+  // 「已同步到 N 台设备」只是标题下的一行说明：取不到就保持 null（那一行不渲染），不挡整页。
   const [loadedDevices, setLoadedDevices] = React.useState<DeviceItem[] | null>(
     null,
   );
@@ -203,11 +196,8 @@ export default function Settings() {
         device.kind !== "browser" &&
         device.kind !== "cli",
     ).length ?? null;
-  const executionDevices =
-    loadedDevices?.filter((device) => isExecutionDevice(device.kind)).length ??
-    null;
 
-  // 供应商/后端是同步对象，其它设备写入会推账号通道的同步版本信号（Problem 9：
+  // 供应商 / 引擎配置是同步对象，其它设备写入会推账号通道的同步版本信号（Problem 9：
   // 页面停留期间不跟着刷新的话，浏览器缓存的陈旧状态会在下一次保存时把它们的
   // 改动撤回）。两个面板各自只在 refreshSignal 变化时重拉列表，且不打断正在
   // 打开的编辑弹窗（共享包 D5 已经测过这一半）；这里只需要把信号接上去。
@@ -223,51 +213,26 @@ export default function Settings() {
     [],
   );
 
-  const ports = React.useMemo(() => {
-    // Hermes 结构化失败码 → 可读句子。键集合与 agentre-ui 的
-    // agentBackends.hermes.errors.* 同源（同一份 wire 结果码），但这里必须自成
-    // 一份：那份翻译是共享包内部模块，不在 index.ts 的导出面上，而中继失败要
-    // 显示的文本必须在抛错那一刻就是成句的话（enginePorts.ts 的
-    // credentialErrorReason 文档写明了原因）。未知或空 code——中继/传输层失败，
-    // 或 OpenClaw token 写入这类完全没有 code 字段的失败——落到 unknown 兜底。
-    const credentialErrorMessages: Record<string, string> = {
-      HERMES_LOGIN_REQUIRED: t(
-        "settings.errors.credential.HERMES_LOGIN_REQUIRED",
-      ),
-      HERMES_LOGIN_EXPIRED: t(
-        "settings.errors.credential.HERMES_LOGIN_EXPIRED",
-      ),
-      HERMES_INVALID_CREDENTIALS: t(
-        "settings.errors.credential.HERMES_INVALID_CREDENTIALS",
-      ),
-      HERMES_RATE_LIMITED: t("settings.errors.credential.HERMES_RATE_LIMITED"),
-      HERMES_PROVIDER_UNSUPPORTED: t(
-        "settings.errors.credential.HERMES_PROVIDER_UNSUPPORTED",
-      ),
-      HERMES_PROVIDER_UNAVAILABLE: t(
-        "settings.errors.credential.HERMES_PROVIDER_UNAVAILABLE",
-      ),
-      HERMES_PROVIDER_NOT_FOUND: t(
-        "settings.errors.credential.HERMES_PROVIDER_NOT_FOUND",
-      ),
-      HERMES_UNREACHABLE: t("settings.errors.credential.HERMES_UNREACHABLE"),
-    };
-    return createBrowserEngineSettingsPorts(
-      {
+  const ports = React.useMemo(
+    () =>
+      createBrowserEngineSettingsPorts({
         noOnlineAgentredReason: t("settings.errors.noOnlineAgentred"),
         builtinUnsupportedReason: t("settings.errors.builtinUnsupported"),
         unsupportedBackendReason: t("settings.errors.unsupportedBackend"),
-        deviceRequiredReason: t("settings.errors.deviceRequired"),
-        deviceOfflineReason: t("settings.errors.deviceOffline"),
-        deviceUnknownReason: t("settings.errors.deviceUnknown"),
-        credentialErrorReason: (code) =>
-          credentialErrorMessages[code] ??
-          t("settings.errors.credential.unknown"),
-      },
-      // 手机设置页的设备一律写备注名（规格 2026-11-05「编辑后端」）；桌面不变。
-      { remarkNames: isMobile },
-    );
-  }, [t, isMobile]);
+        noRunnableDeviceReason: t("settings.errors.noRunnableDevice"),
+        providerLeaseUnavailableReason: t(
+          "settings.errors.providerLeaseUnavailable",
+        ),
+      }),
+    [t],
+  );
+
+  // 引擎配置编辑框「各设备上」里点一台设备：打开设备页并展开它（控制台的设备页在设置之外）。
+  const navigate = useNavigate();
+  const openDevice = React.useCallback(
+    (fingerprint: string) => navigate(devicePagePath(fingerprint)),
+    [navigate],
+  );
 
   const renderHeader = (actions: React.ReactNode) => (
     <div className="flex min-w-0 flex-wrap items-center gap-3">
@@ -306,8 +271,9 @@ export default function Settings() {
     ) : (
       t("settings.title")
     );
-    // 后端编辑页自带 ✕ / 标题 / 保存的页头，外壳这里不再叠一条。
-    const editorOwnsHeader = phoneSection === "backends" && rawId !== null;
+    // 引擎配置编辑页自带 ✕ / 标题 / 保存的页头，外壳这里不再叠一条。
+    const editorOwnsHeader =
+      phoneSection === "engine-profiles" && rawId !== null;
     const showOfflineNotice =
       syncedDevices === 0 && phoneSection === "providers";
     const phoneActions = (
@@ -376,27 +342,9 @@ export default function Settings() {
               ? up({ section: "providers" })
               : go({ section: "providers", id: String(next) })
           }
-          onOpenAgentBackends={() => go({ section: "backends" })}
+          onOpenEngineProfiles={() => go({ section: "engine-profiles" })}
           renderHeader={phoneActions}
         />
-      );
-    } else if (executionDevices === 0) {
-      body = (
-        <div className="rounded-lg bg-field-fill">
-          <EmptyState
-            icon={Laptop}
-            testId="settings-backends-no-device"
-            title={t("settings.backendsNoDevice.title")}
-            body={t("settings.backendsNoDevice.body")}
-            action={
-              <Button asChild size="sm">
-                <Link to="/devices">
-                  {t("settings.backendsNoDevice.action")}
-                </Link>
-              </Button>
-            }
-          />
-        </div>
       );
     } else {
       const target =
@@ -406,19 +354,20 @@ export default function Settings() {
             ? Number(rawId)
             : null;
       body = (
-        <AgentBackendsPanel
+        <EngineProfilesPanel
           ports={ports}
-          listCLIModels={ports.listCLIModels}
           refreshSignal={refreshSignal}
+          onOpenDevice={openDevice}
           layer={target === null ? "list" : "editor"}
           selectedId={target}
           onSelect={(next) =>
             next === null
-              ? up({ section: "backends" })
-              : go({ section: "backends", id: String(next) })
+              ? up({ section: "engine-profiles" })
+              : go({ section: "engine-profiles", id: String(next) })
           }
           onOpenLlmProviders={() => go({ section: "providers" })}
           renderHeader={phoneActions}
+          createRequest={createRequest}
         />
       );
     }
@@ -527,38 +476,17 @@ export default function Settings() {
             <LlmProvidersPanel
               ports={ports}
               refreshSignal={refreshSignal}
-              onOpenAgentBackends={() => setSection("backends")}
+              onOpenEngineProfiles={() => setSection("engine-profiles")}
               renderHeader={renderHeader}
             />
-          ) : executionDevices === 0 ? (
-            // 后端必须跑在一台机器上（规格决策 5/10）：账号里一台都没有时，
-            // 这一页不摆一个按了必然失败的「新建」，改指路去登记设备。
-            // LLM 供应商页与机器无关，不受此限。
-            <>
-              {renderHeader(null)}
-              <div className="rounded-lg bg-field-fill">
-                <EmptyState
-                  icon={Laptop}
-                  testId="settings-backends-no-device"
-                  title={t("settings.backendsNoDevice.title")}
-                  body={t("settings.backendsNoDevice.body")}
-                  action={
-                    <Button asChild size="sm">
-                      <Link to="/devices">
-                        {t("settings.backendsNoDevice.action")}
-                      </Link>
-                    </Button>
-                  }
-                />
-              </div>
-            </>
           ) : (
-            <AgentBackendsPanel
+            <EngineProfilesPanel
               ports={ports}
-              listCLIModels={ports.listCLIModels}
               refreshSignal={refreshSignal}
+              onOpenDevice={openDevice}
               onOpenLlmProviders={() => setSection("providers")}
               renderHeader={renderHeader}
+              createRequest={createRequest}
             />
           )}
         </section>

@@ -19,6 +19,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/user_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/webauthn_credential_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_repo/mock_user_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/webauthn_credential_repo"
@@ -39,8 +40,7 @@ func testConfig() Config {
 		RPDisplayName: "Agentre",
 		// 允许列表刻意有两项：开发态前端在 5174、后端在 8443，只按 PublicURL 推一个
 		// origin 的话本地与 e2e 全部验不过（决策 15）。
-		Origins:       []string{testOrigin, "http://127.0.0.1:5174"},
-		MaxPerAccount: 3,
+		Origins: []string{testOrigin, "http://127.0.0.1:5174"},
 	}
 }
 
@@ -64,6 +64,12 @@ func setup(t *testing.T) (*mock_user_repo.MockUserRepo,
 	})
 
 	mini := miniredis.RunT(t)
+	// 这批用例的上限边界是 3 把（TestBeginRegistration_RefusedAtTheCap 等）；上限现在
+	// 来自运行设置，用完还原缺省值。
+	settings := runtimesettings.Defaults()
+	settings.PasskeyMax = 3
+	runtimesettings.Set(settings)
+	t.Cleanup(func() { runtimesettings.Set(runtimesettings.Defaults()) })
 	return users, creds, mini, func() PasskeySvc {
 		rc := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
 		t.Cleanup(func() { _ = rc.Close() })
@@ -730,4 +736,27 @@ func TestFinishLogin_ZeroCounterAgainstAStoredBaselineIsNotARollback(t *testing.
 	userID, err := svc.FinishLogin(context.Background(), body)
 	require.NoError(t, err)
 	assert.Equal(t, testUserID, userID)
+}
+
+// setPasskeyCap 换一份只改每账号上限的运行设置，用例结束后还原缺省值。
+func setPasskeyCap(t *testing.T, n int) {
+	t.Helper()
+	v := runtimesettings.Defaults()
+	v.PasskeyMax = n
+	runtimesettings.Set(v)
+	t.Cleanup(func() { runtimesettings.Set(runtimesettings.Defaults()) })
+}
+
+// 规格 2026-12-03「设置 › 登录与令牌」：每账号上限在**每次判定那一刻**从运行设置读，
+// 不是在构造 WebAuthn 服务时定死——改完立刻生效，已经存在的密钥不会被追溯删除，上限
+// 只挡新的注册。
+func TestBeginRegistration_GivenTheCapChangedAfterConstruction_ThenTheNewCapApplies(t *testing.T) {
+	_, creds, _, newSvc := setup(t)
+	svc := newSvc()
+	// 上限改成 1：已经有 1 把密钥，下一次注册当场被拒——service 是改之前构造的。
+	creds.EXPECT().CountByUser(gomock.Any(), testUserID).Return(int64(1), nil)
+
+	setPasskeyCap(t, 1)
+	_, err := svc.BeginRegistration(context.Background(), testUserID, testSID)
+	assertCode(t, err, code.PasskeyLimitReached)
 }

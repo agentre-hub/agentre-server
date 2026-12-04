@@ -33,6 +33,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/middleware"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/personal_token_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/credstore"
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/ctl_svc"
@@ -59,7 +60,7 @@ type RouterDeps struct {
 	PortForward portforward_ctr.Forwarder
 	// PortForwardLinks 是端口转发子域前缀的分配器（spec「地址与路由」的「分配
 	// 前缀」）。留给测试注入自己那份；为空时取 portforward_svc.DefaultLinks()——
-	// 与 PortForward 上面那份约定同形，只是这一份不会是 nil（没配 base_domain 的
+	// 与 PortForward 上面那份约定同形，只是这一份不会是 nil（转发域为空的部署也
 	// 部署仍然装配它，只是 Link 恒回「此刻提供不了端口转发」）。
 	PortForwardLinks portforward_ctr.LinkAllocator
 	// PortForwardPrefixes 按前缀反查链接、拼转发地址（转发子域的 Host 分发与
@@ -106,39 +107,8 @@ func (r *RouterDeps) DrainRelays() int {
 	return r.drainer.Drain()
 }
 
-// trustProxies 决定 c.ClientIP() 相信谁 —— 也就是所有按 IP 归集的限流
-// （middleware.byIP：设备流 authorize、GitHub OAuth 的两端、通行密钥登录）和
-// /account 里展示的登录 IP，按谁算。
-//
-// **必须显式配**：gin 的缺省是信任全部代理（trustedProxies = 0.0.0.0/0 + ::/0，
-// ForwardedByClientIP 为真），于是来源 IP 取的是 X-Forwarded-For 最左边那一格 ——
-// 一个请求方自己填的值。那样每一道按 IP 的配额都只要换个头就能重开一桶，而
-// compose 那条部署路径上 8443 直接映射到宿主、前面没有反代，攻击者就是直连的那一端。
-//
-// 名单空 = 谁都不信，来源 IP 一律取实际连上来的那一端（ServerConfig.TrustedProxies
-// 上写了为什么这个默认值只能由部署方改）。反过来，只要声明了一跳，XFF 才重新作数，
-// 并且只对来自那一跳的请求作数。
-//
-// 名单写错时上交错误、让启动失败：安静退回缺省就等于「配了跟没配一样」，而运维会
-// 以为限流已经按真实客户端 IP 归集了。
-func trustProxies(root *mux.Router, trusted []string) error {
-	// cago 把引擎藏在 gin.IRouter 后面，而「信谁」是引擎上的一格设置，不是一个中间件。
-	engine, ok := root.IRouter.(*gin.Engine)
-	if !ok {
-		return fmt.Errorf("configure trusted proxies: router is %T, not *gin.Engine", root.IRouter)
-	}
-	engine.ForwardedByClientIP = len(trusted) > 0
-	if err := engine.SetTrustedProxies(trusted); err != nil {
-		return fmt.Errorf("configure trusted proxies: %w", err)
-	}
-	return nil
-}
-
 // Router 构造完整路由树。
 func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
-	if err := trustProxies(root, r.Cfg.TrustedProxies); err != nil {
-		return err
-	}
 	// 转发子域的 Host 分发必须是整棵树上**第一个**装上的东西（spec「按 Host 分发」）：
 	// gin 在注册路由时把当下的全局中间件拼进那条路由的处理链，Use 之后注册的每一条
 	// 控制台路由、以及 SPA 兜底（NoRoute，Use 会重建它的处理链）都先经过它；转发
@@ -154,6 +124,13 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	// 这两个路径因此到不了，与 /__agentre/ 同一类已知代价）。
 	portForwardHost := r.portForwardHost()
 	engine := root.IRouter.(*gin.Engine)
+	// 来源 IP 只有 ginctx.ClientIP 一个判定，它每次请求按运行设置里的可信代理名单
+	// 决定要不要采信 X-Forwarded-For。gin 自己那套装配期信任是反面缺省（信任全部
+	// 代理，于是 XFF 说谁就是谁），这里显式关掉：留着它只会让两处各说各话。
+	engine.ForwardedByClientIP = false
+	if err := engine.SetTrustedProxies(nil); err != nil {
+		return fmt.Errorf("configure engine: %w", err)
+	}
 	engine.RedirectTrailingSlash = false
 	engine.Use(portForwardHost.Dispatch)
 	// 错误消息的语言（agrctl 点名 en）：同样装在路由注册之前，每条路由的处理链都带上它。
@@ -223,7 +200,7 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	// 端口转发子域链接（spec 2026-09-21-port-forward-subdomain「地址与路由」）：
 	// 归属判定复用 device_svc.Default()（与 portforward_ctr.New 那一份同一个
 	// DeviceLookup 口径），分配器留给测试注入；为空时取本进程那份
-	// （bootstrap.RegisterDefaults 总会装配它——没配 base_domain 的部署也装配，只是
+	// （bootstrap.RegisterDefaults 总会装配它——转发域为空的部署也装配，只是
 	// Link 恒回「此刻提供不了端口转发」，所以这里不需要 PortForward 那种「未装配即
 	// nil」的额外判空）。
 	portForwardLinks := r.PortForwardLinks
@@ -237,18 +214,20 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		healthzCtr.Healthz,
 	)
 
-	// GitHub OAuth 端点（各自按 IP 限流）
+	// GitHub OAuth 端点（各自按 IP 限流）。本文件的限流配额一律从运行设置每请求读
+	// （规格 2026-12-03 决策 9）：后台改过之后，同一套路由的下一次请求就按新值算，
+	// 不用重启也不用重建路由。计数前缀与窗口语义不变。
 	g.Group("/",
-		middleware.GithubAuthorizePerIPLimit(r.Cfg.RateLimit.GithubAuthorizePerIPPerMin),
+		middleware.GithubAuthorizePerIPLimit(func() int64 { return runtimesettings.Current().RateLimit.GithubAuthorizePerIP }),
 	).Bind(authCtr.GithubAuthorize)
 	g.Group("/",
-		middleware.GithubCallbackPerIPLimit(r.Cfg.RateLimit.GithubCallbackPerIPPerMin),
+		middleware.GithubCallbackPerIPLimit(func() int64 { return runtimesettings.Current().RateLimit.GithubCallbackPerIP }),
 	).Bind(authCtr.GithubCallback)
 
 	// device flow 端点（带 RFC 8628 错误注入 + 速率限制）
 	oauthEndpoints := g.Group("/", middleware.AttachOAuthErrorFields())
 	oauthEndpoints.Group("/",
-		middleware.AuthorizePerIPLimit(r.Cfg.RateLimit.AuthorizePerIPPerMin),
+		middleware.AuthorizePerIPLimit(func() int64 { return runtimesettings.Current().RateLimit.AuthorizePerIP }),
 	).Bind(deviceCtr.Authorize)
 	oauthEndpoints.Group("/").Bind(
 		deviceCtr.Token,
@@ -273,11 +252,21 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		engineCtr.CreateProviderModel,
 		engineCtr.UpdateProviderModel,
 		engineCtr.DeleteProviderModel,
-		engineCtr.ListBackends,
-		engineCtr.CreateBackend,
-		engineCtr.UpdateBackend,
-		engineCtr.DeleteBackend,
-		engineCtr.ListCLIOverlays,
+		// 引擎配置、每设备 CLI 路径与设备顺序 / 标签（规格 2026-11-25 决策 2、设置 › 设备）：控制台自己的读写，
+		// 与供应商同组——浏览器会话 + CSRF。
+		engineCtr.ListEngineProfiles,
+		engineCtr.GetEngineProfile,
+		engineCtr.CreateEngineProfile,
+		engineCtr.UpdateEngineProfile,
+		engineCtr.DeleteEngineProfile,
+		engineCtr.EngineProfileReferences,
+		engineCtr.SetAccountDefaultEngineProfile,
+		engineCtr.ListDeviceCLIPaths,
+		engineCtr.SetDeviceCLIPath,
+		// 设备顺序与标签（设置 › 设备）：账号级 device_pref，与 CLI 路径同组。
+		engineCtr.ListDevicePrefs,
+		engineCtr.ReorderDevices,
+		engineCtr.SetDeviceLabels,
 		// 账号活跃统计：总览一条读、设置一读一写。三条都是 web 控制台自己的端点
 		// ——桌面端不调它们（它那一侧是**上报**滚存，走的是设备 JWT 那条路），
 		// 所以只认浏览器会话，不进 SessionOrDeviceAuth 那组。
@@ -296,14 +285,18 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		portForwardLinksCtr.Create,
 	)
 
+	// 管理后台（spec 2026-12-03「管理员与入口」）：浏览器会话 + CSRF + 管理员身份，
+	// 单独一组，不接受设备令牌与个人令牌（决策 7）。
+	r.bindAdmin(g, consoleOrigins)
+
 	// 通行密钥：注册与管理一律要求浏览器会话 + CSRF。设备 JWT 那条路径上没有
 	// 「当前是哪个浏览器」这个事实，而 challenge 正是按它归集的。
 	passkeyGroup := g.Group("/", middleware.SessionAuth(), middleware.CSRF(consoleOrigins))
 	// begin 单独再套两道限流：按 IP 挡匿名刷，按账号挡「换个出口接着刷」。
 	// 两个中间件都排在 SessionAuth 之后——按账号那道要用它放进上下文的 user_id。
 	passkeyGroup.Group("/",
-		middleware.PasskeyRegisterBeginPerIPLimit(r.Cfg.RateLimit.PasskeyRegisterBeginPerIPPerMin),
-		middleware.PasskeyRegisterBeginPerAccountLimit(r.Cfg.RateLimit.PasskeyRegisterBeginPerAccountPerMin),
+		middleware.PasskeyRegisterBeginPerIPLimit(func() int64 { return runtimesettings.Current().RateLimit.PasskeyRegisterPerIP }),
+		middleware.PasskeyRegisterBeginPerAccountLimit(func() int64 { return runtimesettings.Current().RateLimit.PasskeyRegisterPerAccount }),
 	).Bind(passkeyCtr.BeginRegistration)
 	passkeyGroup.Bind(
 		passkeyCtr.FinishRegistration,
@@ -314,7 +307,7 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	// 通行密钥登录：两个端点都公开——此刻还没有会话，请求里也没有任何标识
 	// （决策 10）。begin 按 IP 限流，计数前缀与注册那道分开。
 	g.Group("/",
-		middleware.PasskeyLoginBeginPerIPLimit(r.Cfg.RateLimit.PasskeyLoginBeginPerIPPerMin),
+		middleware.PasskeyLoginBeginPerIPLimit(func() int64 { return runtimesettings.Current().RateLimit.PasskeyLoginPerIP }),
 	).Bind(passkeyCtr.BeginLogin)
 	g.Group("/").Bind(passkeyCtr.FinishLogin)
 
@@ -324,35 +317,29 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		// web 控制台两屏的只读端点（决策 13）：账号级 Agent 清单、设备展开详情。
 		workspaceCtr.ListAgents,
 		workspaceCtr.DeviceDetail,
-		// 执行目标的派发顺序：把某个 Agent 的执行目标排成调用方要的次序，改的是
-		// 账号默认顺序（决策 14）。本组鉴权的是用户，写入范围因此完全由 JWT / 会话
-		// 里的账号圈定，请求体里没有任何身份字段。
-		workspaceCtr.SetExecTargetOrder,
-		// 组织面的读通道：索引与详情的全部材料（部门含空部门、Agent 的完整组织
-		// 字段、每档执行目标含技能），以及配一档时能挑哪些后端。后端那条**只有
-		// GET**——浏览器只能引用已有后端，见下面那段。
+		// 引擎配置编辑框「各设备上」：共享派发函数逐台判这份配置（规格 2026-11-25「引擎配置」）。
+		workspaceCtr.EngineProfileAvailability,
+		// 设备情况（规格 2026-11-25「设备情况上报」）：账号下各设备最后一次上报。桌面端
+		// 用设备 access token、控制台用浏览器会话读同一份；情况里有可执行文件与项目的本机
+		// 路径，所以与项目落脚点同理不进个人 token 那一组。
+		deviceCtr.ListFacts,
+		deviceCtr.FactsOf,
+		// 组织面的读通道：索引与详情的全部材料（部门含空部门与成员默认引擎、Agent 的
+		// 完整组织字段与执行设置）。
 		workspaceCtr.OrgChart,
-		workspaceCtr.SelectableBackends,
-		// 组织面的写通道：浏览器建 / 改 / 删部门、Agent、执行目标，server 直写
+		// 组织面的写通道：浏览器建 / 改 / 删部门与 Agent（含成员的执行设置），server 直写
 		// sync_objects（规格 2026-08-18「server 端的组织管理面」）。与上面那条同理，
-		// 账号只由本组的鉴权圈定，请求体里没有任何身份字段。
-		//
-		// **这里没有、也不会有 agent_backend 的建与改**：它是设备级对象，载荷里带
-		// 本机可执行文件路径与透传环境变量，浏览器建出来的档必然不可用；web 上能做
-		// 的是从已有后端里挑一个去配执行目标。
+		// 账号只由本组的鉴权圈定，请求体里没有任何身份字段。引擎配置本身走
+		// /v1/engine/profiles。
 		workspaceCtr.CreateDepartment,
 		workspaceCtr.UpdateDepartment,
 		workspaceCtr.DeleteDepartment,
 		workspaceCtr.CreateAgent,
 		workspaceCtr.UpdateAgent,
 		workspaceCtr.DeleteAgent,
-		workspaceCtr.CreateExecTarget,
-		workspaceCtr.UpdateExecTarget,
-		workspaceCtr.DeleteExecTarget,
 		// 项目一族的写通道（规格 2026-08-20「项目在 web 上成为一件可管理的事」）：
-		// 浏览器建 / 改 / 删项目与项目成员，走的是上面那条同一条通道。加进来的理由
-		// 与排除 agent_backend 的理由是同一条判据的两面——项目与成员关系的载荷全是
-		// 「指向」，没有任何一件是机器上的东西。
+		// 浏览器建 / 改 / 删项目与项目成员，走的是上面那条同一条通道——项目与成员关系
+		// 的载荷全是「指向」，没有任何一件是机器上的东西。
 		//
 		// **路径不在这里**：项目在某台 agentred 上的绝对路径按「项目 × 指纹」逐条存在
 		// project_location 上，另有自己的入口。
@@ -374,10 +361,7 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		// 写七条，走的是上面那条同一条通道。任务、标签与两者的关联**不新增任何表**，
 		// 全部住在 sync_objects 里靠 kind 区分；六个筛选条件与项目子树计数在 Go 里算。
 		// 加进来的理由与项目一族同一条：载荷全是「指向」——标题、描述、阶段、位置，
-		// 以及项目 / Agent / 机器的同步标识，没有任何一件是机器上的东西。
-		//
-		// **这里同样没有 agent_backend 的建与改**：机器那颗 pill 只能从已有后端里挑
-		// 一个（web 与桌面端唯一的功能差别），引用它的是任务载荷里的一个同步标识。
+		// 以及项目 / Agent / 引擎配置的同步标识与设备指纹，没有任何一件是机器上的东西。
 		workspaceCtr.Board,
 		workspaceCtr.CreateIssue,
 		workspaceCtr.UpdateIssue,
@@ -429,7 +413,8 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	// 名字、范围与到期；非个人 token 的调用方由 personal_token_svc.Self 判 403。
 	accountCallers.Bind(personalTokenCtr.Self)
 	accountCallers.Group("/", middleware.RequireScope(personal_token_entity.ScopeRead, personal_token_entity.ScopeChat)).Bind(
-		// R15：从 web 给「某 Agent + 某项目」取派发计划（哪台 agentred、逐档原因）。
+		// 派发计划：控制台与 agrctl 账号模式给「某成员 + 某项目」取派发计划（共享派发函数
+		// 对每台设备的判定与选中的那台）。
 		workspaceCtr.DispatchTarget,
 		// 账号里 agent 会话的只读端点（/v1/agent-sessions*）：索引读会话摘要（项目归属
 		// 就地判定，决策 12），详情页按游标翻转录；cwd 不出现在任一响应里（R19，见
@@ -457,16 +442,48 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	deviceJWT := g.Group("/", middleware.DeviceJWT(bearer))
 	// 工作区多端同步：账号与设备一律取自令牌解析出的身份，不接受参数里的身份。
 	//
-	// cli 设备与个人 token 在路由组上就被拒（403，先于请求体绑定）：快照带提供方明文
-	// API key，同步是执行机的事，agrctl 与外部程序都不在此列（规格决策 15）。
+	// cli 设备与个人 token 在路由组上就被拒（403，先于请求体绑定）：同步下行带提供方明文
+	// API key（给桌面端），同步是执行机的事，agrctl 与外部程序都不在此列（规格决策 15）。
+	// 引擎快照本身不含 key（规格 2026-11-25），但带 ACP 启动身份与本机路径，同样只给执行机。
+	//
+	// 受同步契约版本约束的端点一律是 鉴权 → cli/个人 token 规则 → 同步版本 → 绑定：
+	// 版本缺失或不同答 426，既不读正文，也不碰任何账号数据。
 	syncGroup := g.Group("/", middleware.AccountBearerAuth(accountBearer), middleware.DenyCLIAndTokens())
-	syncGroup.Bind(
-		syncCtr.Push,
+	syncGroup.Group("/", middleware.SyncVersion()).Bind(
 		syncCtr.Pull,
-		syncCtr.ReportLocalPaths,
-		syncCtr.PutAvatar,
 		syncCtr.GetAvatar,
 		engineCtr.Snapshot,
+	)
+	// 供应商租约（规格 2026-11-25「凭据 › agentred：按需租用」）：key 明文的出口，只给
+	// agentred。cli 设备与个人 token 在这一组上 403，浏览器会话进不来（只认 Bearer）；
+	// 桌面端与 web 设备由租约服务按库内设备类型拒。
+	//
+	// 这条端点单独一组，因为它的全部应答都必须带 Cache-Control: no-store，包括鉴权失败；
+	// 同组的拉取、头像与快照不需要，不能把 no-store 装到整组上。顺序是 no-store → 鉴权 →
+	// cli/个人 token 规则 → 同步版本 → 按设备限流 → 绑定与处理器：前一步拒绝的请求不会读
+	// 正文，版本拒绝既不消耗这台设备的租约配额，也照样带着 no-store。
+	g.Group("/",
+		middleware.NoStore(),
+		middleware.AccountBearerAuth(accountBearer),
+		middleware.DenyCLIAndTokens(),
+		middleware.SyncVersion(),
+		middleware.EngineLeasePerDeviceLimit(func() int64 { return runtimesettings.Current().RateLimit.EngineLeasePerDevice }),
+	).Bind(engineCtr.Lease)
+	// 同步数据的写入（推送、本机路径上报、头像上传）只接受桌面端，其它设备 403；闸门在
+	// 绑定层之前，被拒的请求不读请求体（规格 2026-11-30「权限」）。顺序是 鉴权 →
+	// cli/个人 token 规则 → RequireDesktop → 同步版本 → 绑定。拉取与头像读取不变。
+	syncGroup.Group("/", middleware.RequireDesktop(), middleware.SyncVersion()).Bind(
+		syncCtr.Push,
+		syncCtr.ReportLocalPaths,
+		syncCtr.PutAvatar,
+	)
+	// 设备情况上报：设备用自己的 access token 报自己（哪台设备由凭据决定）。cli 设备与
+	// 个人 token 在路由组上 403（先于请求体绑定）——它们不跑会话，没有「这台设备上的
+	// 情况」；顺序是 鉴权 → cli/个人 token 规则 → 同步版本 → 请求体上限 → 绑定，超限答
+	// 413，而版本不对时先答 426、正文一个字节都不读。
+	g.Group("/", middleware.AccountBearerAuth(accountBearer), middleware.DenyCLIAndTokens(),
+		middleware.SyncVersion(), device_ctr.FactsReportBodyLimit()).Bind(
+		deviceCtr.ReportFacts,
 	)
 	// 桌面代签 agrctl 子设备：只认设备 access token，cli 设备与个人 token 在路由组上 403
 	// （先于请求体绑定）；agentred 等其余设备由服务层按库内 kind 拒。
@@ -475,19 +492,20 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	)
 	// agrctl 资源管理（规格 2026-09-22 agrctl-resource-management「server 执行者」）：
 	// 控制台派发到 agentred 的会话里，agent 调 agrctl，agentred 在会话里审批后转过来。
-	// **只认设备 access token**——浏览器会话进不来，所以不需要 CSRF；提供方与后端的写入
+	// **只认设备 access token**——浏览器会话进不来，所以不需要 CSRF；提供方与引擎配置的写入
 	// 因此能以设备身份执行，而浏览器那一组（SessionAuth + CSRF）原样不动。正文是
 	// protojson、错误是 {"error": …}，与桌面端的 /ctl/v1/resources 同形，不走 mux 信封。
 	ctlCtr := ctl_ctr.New(r.Ctl)
 	// 资源接口另认个人 token：范围依请求是读还是写而定，由 ctl 执行者按调用方形态检查
 	// （read / resources:write），agentred 转来的请求（设备身份）行为不变。
 	g.Group("/", middleware.AccountBearerAuth(accountBearer)).POST(ctl_ctr.ResourcesPath, ctlCtr.Resources)
-	deviceJWT.POST(ctl_ctr.SendPath, ctlCtr.Send)
+	// 没有 /v1/ctl/send：控制台会话里的 `agrctl send` 由会话所在的那台 agentred 执行
+	// （规格 2026-11-25 决策 12），server 从不派发，这条路径因此压根不绑路由。
 	// 核验一枚别人出示的凭据（S5）：调用方必须先出示自己的设备 access token
 	// （DeviceJWT 那组已经做到），再按调用方账号限流——挂在 DeviceJWT 之后，
 	// 这样限流键才能取到它放进上下文的账号。
 	deviceJWT.Group("/",
-		middleware.CredentialsIntrospectPerAccountLimit(r.Cfg.RateLimit.CredentialsIntrospectPerAccountPerMin),
+		middleware.CredentialsIntrospectPerAccountLimit(func() int64 { return runtimesettings.Current().RateLimit.IntrospectPerAccount }),
 	).Bind(credentialsCtr.Introspect)
 	// websocket 不经过 mux 的 JSON 绑定，直接挂到 gin 路由。daemon 只接受设备
 	// access token；client 接受原生端设备 access token、个人 token 与浏览器短效 relay ticket。
@@ -498,23 +516,20 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	// 推 sync_version / mirror_changed / device_presence。
 	tokenBridged.GET("/v1/relay/client", relayCtr.Client)
 
-	// /fw/…（规格 2026-09-09-console-port-forward-host 的旧地址：
-	// /fw/<device_id>/<port>/<被转发应用自己的路径>）**直接删除，不留兼容期、不做
-	// 重定向**（规格 2026-09-21-port-forward-subdomain 决策 13）：首发按全新发布处理，
-	// 旧地址里带着设备号和端口，没有存量地址要兼容。
+	// 控制台主机上没有 /fw/… 这条路由（规格 2026-09-21-port-forward-subdomain 决策 13）：
+	// 转发在 <前缀>.<转发域> 子域上，由本函数开头装上的 portForwardHost.Dispatch
+	// 按 Host 整条接走。
 	//
-	// 控制台主机上因此不再挂任何 /fw/ 路由。这里仍然显式注册一条通配、直接答 404 的
-	// 处理器，而不是干脆什么都不挂：什么都不挂的话 /fw/… 会落到 internal/web 的 SPA
-	// 兜底上，非 /v1/* 的未命中路径一律 200 + index.html（决策 10 那条「白屏而状态码
-	// 正常」的缺陷源头），/fw/ 曾经是一整段 API 表面，不该悄悄变成一张 SPA 页。显式
-	// 404 让它和其余未绑定的后端路径同一种答法。
+	// 这里仍然显式注册两条通配、直接答 404 的处理器，而不是干脆什么都不挂：什么都不挂
+	// 的话 /fw/… 会落到 internal/web 的 SPA 兜底上，非 /v1/* 的未命中路径一律
+	// 200 + index.html（决策 10 那条「白屏而状态码正常」的缺陷源头）。显式 404 让
+	// 它和其余未绑定的后端路径同一种答法。
 	//
-	// 转发本身改到 <前缀>.<base_domain> 这条子域上，由本函数开头装上的
-	// portForwardHost.Dispatch 按 Host 整条接走。/fw 与 /fw/*rest 两条都挂：gin 的路由树
-	// 里 /fw/*rest 不收裸的 /fw，而结尾斜杠的 301 已经关掉了。
-	legacyPortForward := func(c *gin.Context) { c.AbortWithStatus(http.StatusNotFound) }
-	g.Any("/fw", legacyPortForward)
-	g.Any("/fw/*rest", legacyPortForward)
+	// /fw 与 /fw/*rest 两条都挂：gin 的路由树里 /fw/*rest 不收裸的 /fw，而结尾斜杠的
+	// 301 已经关掉（Router 开头的 RedirectTrailingSlash = false）。
+	noSuchPath := func(c *gin.Context) { c.AbortWithStatus(http.StatusNotFound) }
+	g.Any("/fw", noSuchPath)
+	g.Any("/fw/*rest", noSuchPath)
 
 	// 转发登录第 2、3 步：控制台上签发一次性授权码。裸 gin 而不是 mux.Bind——它答的是
 	// 浏览器顶层导航的 302，不是 JSON；没登录时要跳登录页而不是 401，所以鉴权在控制器
@@ -558,7 +573,6 @@ func (r *RouterDeps) portForwardHost() *portforward_ctr.Host {
 		portforward_ctr.New(device_svc.Default(), relaySvc, forwarder),
 		prefixes, sessions,
 		portforward_ctr.HostConfig{
-			BaseDomain:      r.Cfg.PortForward.BaseDomain,
 			PublicURL:       r.Cfg.PublicURL,
 			InsecureCookies: r.Cfg.InsecureCookies,
 		},

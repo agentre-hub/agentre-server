@@ -103,9 +103,8 @@ async function renderPhoneBoard() {
         ],
       };
     if (path === "/v1/workspace/agents") return { agents: [] };
-    if (path === "/v1/workspace/org/backends") return { backends: [] };
     if (path === "/v1/engine/providers") return { providers: [] };
-    if (path === "/v1/engine/backends") return { backends: [] };
+    if (path === "/v1/engine/profiles") return { profiles: [] };
     if (path === "/v1/devices") return { devices: [] };
     if (path === "/v1/auth/me")
       return {
@@ -410,11 +409,11 @@ describe("任务整屏页的历史与未保存改动（D2、F4）", () => {
     expect(screen.queryByTestId("confirm-sheet")).toBeNull();
   });
 
-  /** 一条钉了机器的任务；账号的后端清单要等 `release()` 才到。 */
-  const openPinnedTaskWithLateBackends = async () => {
-    let releaseBackends: () => void = () => {};
-    const backendsArrived = new Promise<void>((resolve) => {
-      releaseBackends = resolve;
+  /** 一条钉了机器的任务；账号的引擎配置清单要等 `release()` 才到。 */
+  const openPinnedTaskWithLateProfiles = async () => {
+    let releaseProfiles: () => void = () => {};
+    const profilesArrived = new Promise<void>((resolve) => {
+      releaseProfiles = resolve;
     });
     await renderPhoneBoard();
     const base = mockedApi.getMockImplementation()!;
@@ -426,7 +425,7 @@ describe("任务整屏页的历史与未保存改动（D2、F4）", () => {
             {
               ...board.issues[0],
               agent_sync_id: "agent-alice",
-              agent_backend_sync_id: "backend-1",
+              engine_profile_sync_id: "profile-1",
             },
             board.issues[1],
           ],
@@ -438,22 +437,27 @@ describe("任务整屏页的历史与未保存改动（D2、F4）", () => {
               sync_id: "agent-alice",
               name: "Alice",
               avatar_color: "agent-3",
-              has_available_target: true,
-              exec_targets: [],
+              engine: {
+                sync_id: "profile-1",
+                name: "Claude Code",
+                runtime: "claudecode",
+              },
+              engine_follows: true,
+              runnable: true,
             },
           ],
         };
-      if (path === "/v1/workspace/org/backends") {
-        await backendsArrived;
+      if (path === "/v1/engine/profiles") {
+        await profilesArrived;
         return {
-          backends: [
+          profiles: [
             {
-              sync_id: "backend-1",
+              sync_id: "profile-1",
               name: "Claude Code",
-              backend_type: "claude_code",
-              device_name: "MacBook",
-              device_unspecified: false,
-              availability: "available",
+              type: "claudecode",
+              provider_key: "",
+              model_key: "",
+              reasoning_effort: "",
             },
           ],
         };
@@ -470,20 +474,20 @@ describe("任务整屏页的历史与未保存改动（D2、F4）", () => {
     );
     await screen.findByTestId("issue-board");
     await openFirstTask();
-    return releaseBackends;
+    return releaseProfiles;
   };
 
-  it("没改动、只先碰了 ⋯：机器清单晚到把 pill 从「跟随」换成机器名，✕ 仍直接关", async () => {
-    const releaseBackends = await openPinnedTaskWithLateBackends();
-    const machine = screen.getByTestId("board-exec-target-pill");
-    expect(machine.textContent).not.toContain("MacBook");
+  it("没改动、只先碰了 ⋯：引擎配置清单晚到把 pill 从「跟随」换成配置名，✕ 仍直接关", async () => {
+    const releaseProfiles = await openPinnedTaskWithLateProfiles();
+    const engine = screen.getByTestId("board-engine-pill");
+    expect(engine.textContent).not.toContain("Claude Code");
 
     // 用户先点了 ⋯（又收起），什么都没改。
     fireEvent.pointerDown(screen.getByTestId("task-form-more"));
-    await act(async () => releaseBackends());
+    await act(async () => releaseProfiles());
     await waitFor(() =>
-      expect(screen.getByTestId("board-exec-target-pill").textContent).toMatch(
-        /MacBook|Claude Code/,
+      expect(screen.getByTestId("board-engine-pill").textContent).toMatch(
+        /Claude Code/,
       ),
     );
 
@@ -492,18 +496,18 @@ describe("任务整屏页的历史与未保存改动（D2、F4）", () => {
     expect(screen.queryByTestId("confirm-sheet")).toBeNull();
   });
 
-  it("碰了机器 pill 并改成「跟随 Agent」：算改动，✕ 先问", async () => {
-    const releaseBackends = await openPinnedTaskWithLateBackends();
-    await act(async () => releaseBackends());
+  it("碰了引擎配置 pill 并改成「跟随成员」：算改动，✕ 先问", async () => {
+    const releaseProfiles = await openPinnedTaskWithLateProfiles();
+    await act(async () => releaseProfiles());
     await waitFor(() =>
-      expect(screen.getByTestId("board-exec-target-pill").textContent).toMatch(
-        /MacBook|Claude Code/,
+      expect(screen.getByTestId("board-engine-pill").textContent).toMatch(
+        /Claude Code/,
       ),
     );
-    const machine = screen.getByTestId("board-exec-target-pill");
-    fireEvent.pointerDown(machine);
-    fireEvent.click(machine);
-    fireEvent.click(await screen.findByTestId("board-exec-target-row-follow"));
+    const engine = screen.getByTestId("board-engine-pill");
+    fireEvent.pointerDown(engine);
+    fireEvent.click(engine);
+    fireEvent.click(await screen.findByTestId("board-engine-row-follow"));
 
     fireEvent.click(screen.getByTestId("task-form-close"));
     expect(await screen.findByTestId("confirm-sheet")).toBeTruthy();

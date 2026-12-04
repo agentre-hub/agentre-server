@@ -247,7 +247,7 @@ describe("发送路径上的附件", () => {
       if (method === rpcMethods.runtimeRun) {
         throw new RelayError(-32001, "a turn is already running");
       }
-      return {};
+      return { queuedId: "q-1", cancellable: true };
     });
     const { result } = renderHook(() => useSend("connected"));
 

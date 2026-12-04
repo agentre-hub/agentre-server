@@ -25,7 +25,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import AppShell from "@/components/AppShell";
 import RequireAuth from "@/components/RequireAuth";
-import { useMe, type Me } from "@/hooks/use-me";
+import { refreshMe, useMe, type Me } from "@/hooks/use-me";
 import i18n from "@/i18n";
 import { api, ApiError, ApiTimeoutError } from "@/lib/api";
 import {
@@ -57,6 +57,7 @@ const ME: Me = {
   avatar_url: "",
   github_login: "one",
   csrf_token: "csrf-one",
+  is_admin: false,
 };
 
 const OTHER: Me = {
@@ -66,6 +67,7 @@ const OTHER: Me = {
   avatar_url: "",
   github_login: "two",
   csrf_token: "csrf-two",
+  is_admin: false,
 };
 
 /** /auth/me 依次怎么答；其余请求一律失败（外壳的锦上添花数据取不到就不画）。 */
@@ -498,6 +500,33 @@ describe("身份全局只取一次", () => {
     expect(await screen.findByText(`a:${ME.email}`)).toBeTruthy();
     expect(screen.getByText(`b:${ME.email}`)).toBeTruthy();
     expect(meCalls()).toBe(1);
+  });
+
+  function AdminProbe() {
+    const { me } = useMe();
+    return <span>{`admin:${String(me?.is_admin)}`}</span>;
+  }
+
+  // 规格 2026-12-03「管理员与入口」：非管理员看不到「管理后台」。撤掉自己的管理员之后
+  // 身份已经变了，不能等到下次打开页面才知道。
+  it("身份在服务端变了（撤掉了自己的管理员）：refreshMe 立即再核对一次并换上新身份", async () => {
+    answerMe(resolves({ ...ME, is_admin: true }), resolves(ME));
+
+    render(
+      <MemoryRouter>
+        <ThemeProvider>
+          <RequireAuth>
+            <AdminProbe />
+          </RequireAuth>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("admin:true")).toBeTruthy();
+
+    act(() => refreshMe());
+
+    expect(await screen.findByText("admin:false")).toBeTruthy();
+    expect(meCalls()).toBe(2);
   });
 });
 

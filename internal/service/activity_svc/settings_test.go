@@ -3,6 +3,7 @@ package activity_svc
 import (
 	"errors"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -128,11 +129,13 @@ func TestSetActivityStats_BackfillDecidesTheFloorWrittenAtEnableTime(t *testing.
 	})
 
 	t.Run("没勾回填就从今天起", func(t *testing.T) {
-		f := setup(t)
-		f.settings.EXPECT().
-			SetActivityStats(gomock.Any(), testUserID, true, day(0), gomock.Any()).Return(nil)
+		synctest.Test(t, func(t *testing.T) {
+			f := setup(t)
+			f.settings.EXPECT().
+				SetActivityStats(gomock.Any(), testUserID, true, day(0), gomock.Any()).Return(nil)
 
-		require.NoError(t, Activity().SetActivityStats(f.ctx, testUserID, true, false))
+			require.NoError(t, Activity().SetActivityStats(f.ctx, testUserID, true, false))
+		})
 	})
 }
 
@@ -143,13 +146,14 @@ func TestSetActivityStats_BackfillDecidesTheFloorWrittenAtEnableTime(t *testing.
 // 而一个空串在界面上会被渲染成一个空的日期占位 —— 那是编出来的状态。
 func TestReportedThrough_MapsEachMachineToTheDayItHasReported(t *testing.T) {
 	f := setup(t)
-	f.daily.EXPECT().LatestDay(gomock.Any(), testUserID, "fp-a").Return(day(1), nil)
+	yesterday := day(1)
+	f.daily.EXPECT().LatestDay(gomock.Any(), testUserID, "fp-a").Return(yesterday, nil)
 	f.daily.EXPECT().LatestDay(gomock.Any(), testUserID, "fp-b").Return("", nil)
 
 	got, err := Activity().ReportedThrough(f.ctx, testUserID, []string{"fp-a", "fp-b"})
 
 	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"fp-a": day(1)}, got)
+	assert.Equal(t, map[string]string{"fp-a": yesterday}, got)
 }
 
 // TestReportedThrough_NoMachinesTouchesNothing 守空输入：一条语句都不发。

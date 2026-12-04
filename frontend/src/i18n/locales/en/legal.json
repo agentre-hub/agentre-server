@@ -1,4 +1,4 @@
 {
   "comingSoon": "Coming soon",
-  "privacyEngineKeys": "API keys are hosted for your account and synced only to your own devices."
+  "privacyEngineKeys": "API keys are hosted for your account and stored encrypted. They are synced only to your own desktop apps; when a run uses agentred, the key is leased to it temporarily and kept only in memory."
 }

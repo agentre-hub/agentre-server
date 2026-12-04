@@ -105,9 +105,8 @@ async function renderBoard(phone: boolean) {
     }
     if (path === "/v1/workspace/projects") return { projects: [] };
     if (path === "/v1/workspace/agents") return { agents: [] };
-    if (path === "/v1/workspace/org/backends") return { backends: [] };
     if (path === "/v1/engine/providers") return { providers: [] };
-    if (path === "/v1/engine/backends") return { backends: [] };
+    if (path === "/v1/engine/profiles") return { profiles: [] };
     if (path === "/v1/devices") return { devices: [] };
     if (path === "/v1/auth/me")
       return {

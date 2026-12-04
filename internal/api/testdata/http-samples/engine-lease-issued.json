@@ -1,0 +1,23 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/v1/engine/leases",
+    "body": {
+      "provider_key": "anthropic-main",
+      "purpose": "turn"
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "provider_key": "anthropic-main",
+        "api_key": "sk-golden-fake-lease-key",
+        "base_url": "https://api.anthropic.com",
+        "expires_at": 1700001800000
+      }
+    }
+  }
+}

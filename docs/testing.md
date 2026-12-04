@@ -45,15 +45,25 @@ service unit tests still use mockgen; see [`../e2e/README.md`](../e2e/README.md)
 Do not write unit tests that read source, generated SQL, configuration text or another
 implementation artifact and then use `Contains`, regular expressions or snapshots to
 repeat facts already written there. In particular, do not duplicate migration table names,
-columns, types, defaults, indexes, collations, migration IDs or migration counts in a test.
-Those assertions do not exercise MySQL or user-visible behaviour; they only create a second
-copy of the implementation that must be edited in lockstep with the first.
+columns, types, defaults, indexes, collations or migration IDs in a test. Those assertions
+do not exercise MySQL or user-visible behaviour; they only create a second copy of the
+implementation that must be edited in lockstep with the first. (The first-release baseline
+IDs and its "`users` first, no `IF NOT EXISTS`" shape are asserted once in
+`migrations/migrations_test.go`: that is the one-off merge invariant, and nothing else can
+observe it without a database.)
 
-One guard reads source on purpose: `internal/model/entity/schema_test.go` parses the
+Two guards read source on purpose. `internal/model/entity/schema_test.go` parses the
 baseline DDL out of `migrations/*.go` and compares it with the entity structs. It restates
 no column of its own — both sides are the implementation, and what it asserts is that they
 agree (every writable field has a column, every table is claimed by an entity). That drift
 would otherwise surface only as a SQL error at runtime.
+`internal/repository/sync_repo/guard_test.go` reads the package (and the rest of
+`internal/`) to assert that statements against `sync_objects` / `sync_avatars` still take
+their gorm session from `internal/pkg/sqllog`, so their log lines keep the sync fields: a
+copied `db.Ctx(ctx).Create(&row)` would lose the table/account/object context, and no
+behavioural test can see the statement path somebody *did not* write. The global
+placeholder/error protection itself is pinned by `internal/pkg/sqllog`'s sqlmock tests and
+`cmd/server/startup_order_test.go`; both guards would otherwise be caught only in production.
 
 This rule is about the **subject under test**, not a blanket ban on comparing strings.
 Exact string assertions remain appropriate when the string is itself an observable contract,
@@ -109,7 +119,9 @@ upgrade-compatibility coverage.
 Per [Assert behaviour, not implementation text](#assert-behaviour-not-implementation-text),
 no unit test duplicates schema details as string assertions; the one test that parses
 migration DDL, `internal/model/entity/schema_test.go`, only checks that entities and the
-baseline agree. `migrations/migrations_test.go` covers only the named-lock runner.
+baseline agree. `migrations/migrations_test.go` covers the named-lock runner and the
+first-release baseline's shape (four new IDs, no `IF NOT EXISTS`, `users` created by the
+first statement) — the latter is the one-off merge invariant, not a copy of the schema.
 Neither makes MySQL parse the DDL or exercise upgrades from representative historical
 rows. A green baseline E2E database therefore does not prove upgrade safety.
 
@@ -124,9 +136,9 @@ Write that check up under `e2e/scratch/<scenario>/` per [verification.md](verifi
 for migrations the evidence is the table list, not a screenshot, and nothing needs authoring.
 
 `migrations/migrations_test.go` covers the named-lock wrapper `withMigrationLock`: the
-`GET_LOCK` retry, execution only after acquisition, `RELEASE_LOCK`, and `NULL` handling.
-Those hermetic assertions still say nothing about whether MySQL accepts a migration or
-whether it preserves existing production-shaped data.
+`GET_LOCK` retry, execution only after acquisition, `RELEASE_LOCK`, and `NULL` handling,
+plus the baseline shape above. Those hermetic assertions still say nothing about whether
+MySQL accepts a migration or whether it preserves existing production-shaped data.
 
 ## The jsdom environment
 
@@ -169,9 +181,14 @@ They live next to what they guard.
 
 | Guard | Asserts |
 | --- | --- |
+| `cmd/server/startup_order_test.go` | `main` installs SQL logging after the database opens and before the migrations, and runs the provider-key check after the migrations and before the scheduled tasks and the HTTP server |
 | `internal/middleware/bearertest/isolation_test.go` | The test-only bearer resolver is not in `cmd/server`'s dependency graph |
 | `internal/model/entity/schema_test.go` | Every writable entity field has a column in the baseline DDL, and every baseline table is claimed by an entity |
-| `internal/api/http_golden_test.go` | The committed `/v1/sync/*` and `/v1/engine/*` response samples still match what the real server emits |
+| `internal/service/sync_svc/natural_key_schema_test.go` | `hasNaturalKey` and the kinds listed in `sync_objects.live_natural_key` are the same set |
+| `internal/repository/sync_repo/guard_test.go` | Statements against `sync_objects` / `sync_avatars` still go through the sync session (`internal/pkg/sqllog`), in this package and anywhere else under `internal/` |
+| `internal/api/http_golden_test.go` | The committed `/v1/sync/*` (including the 426 version-mismatch envelope), `/v1/engine/*`, device-facts, dispatch-target and healthz response samples still match what the real server emits |
+| `deploy/dockerfile_test.go` | The Dockerfile's web stage never uses corepack and never pins a pnpm version of its own: it derives the pnpm version from `frontend/package.json`'s `packageManager`, and runs that derivation once to prove it yields the pinned version |
+| `e2e/gotest` | The `go test -json` wrapper `make test-backend` and `test-cover` run through: readable output while the tests run, and on failure a per-package / per-test summary appended after the log, while `go test`'s own exit code (a named signal when killed) still decides the result |
 | `frontend/src/__tests__/eslint-guardrails.test.ts` | Colour-token, token-role, structural-line (divider-coloured edge, `divide-*`, field edge — a borderless fill is accepted), native-control, secure-context, Alert-slot and i18n rules fire, at error severity, over `src/` |
 | `frontend/src/__tests__/pwa-install.test.ts` | The manifest and `index.html` install metadata are complete; the colours `public/offline.html` and the `index.html` boot shell copy as custom properties equal the pinned package's `tokens.css`, their styles hold no other colour literal, and the manifest / `theme-color` colours are `--background` |
 | `frontend/src/__tests__/error-code-contract.test.ts` | `lib/errorCodes.ts` still matches the explicitly numbered Device Flow, passkey and account codes in `internal/pkg/code/code.go` |
@@ -201,10 +218,15 @@ repository — the desktop app hand-writes a mirror of these structs in
 `internal/api/http_golden_test.go` therefore pins this side of it: it drives the **real**
 server (real route tree, middleware, controller and service; only the repositories are
 mockgen mocks, with sqlmock behind the transaction) and records each response
-byte-for-byte into `internal/api/testdata/http-samples/`. The set includes both `/v1/sync/*`
-and the account-engine boundary: browser views must retain their masked credential shape,
-while the Device JWT snapshot deliberately carries the caller's plaintext credential and
-CLI overlay.
+byte-for-byte into `internal/api/testdata/http-samples/`. The set covers `/v1/sync/*`
+(including the 426 version-mismatch envelope), the account-engine boundary, device facts, the
+dispatch plan and healthz's reported sync version: browser views keep their masked credential
+shape, the Device JWT engine snapshot carries provider metadata, engine profiles
+and the caller's own per-runtime CLI paths but **no key**, and the provider lease
+(`POST /v1/engine/leases`) is the one engine response that carries a plaintext key, issued
+only to an agentred. The console's device order and labels (`GET /v1/engine/device-prefs`),
+device facts (`/v1/devices/facts`) and `GET /v1/workspace/dispatch-target` are recorded
+too.
 
 Regenerate after any change to a request/response struct:
 

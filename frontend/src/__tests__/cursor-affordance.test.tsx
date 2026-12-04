@@ -146,10 +146,9 @@ const AGENT: NewConvAgent = {
   sync_id: "a1",
   name: "Nova",
   avatar_color: "#4f7cac",
-  has_available_target: true,
-  exec_targets: [
-    { rank: 1, device_name: "mac", availability: "available", current: true },
-  ],
+  runnable: true,
+  engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
+  engine_follows: true,
 };
 
 describe("挑 Agent 的那张卡", () => {

@@ -15,7 +15,9 @@ import {
   within,
 } from "@testing-library/react";
 import {
+  ErrCodeEngineProfileUnavailable,
   ErrCodeSessionRunning,
+  ErrCodeSyncVersionMismatch,
   rpcMethods,
   SessionLifecycleRunning,
   type AnyRpcMethod,
@@ -33,9 +35,10 @@ import {
 import { toast } from "sonner";
 
 import i18n from "@/i18n";
-import { ThemeProvider } from "@agentre-hub/agentre-ui";
+import { ThemeProvider, removedMachineLabel } from "@agentre-hub/agentre-ui";
 import SessionDetailView from "@/components/session/SessionDetailView";
 import { edgeClasses } from "./helpers/edge-classes";
+import { syncVersionsDetails } from "./helpers/sync-versions";
 import { RELAY_TAIL_FRAMES } from "@/components/session/useTranscriptScrollback";
 import { writeReasoningEffortToOrigin } from "@/components/session/sessionMirror";
 import { resetLiveTurns, useLiveTurns } from "@/lib/liveSessions";
@@ -46,6 +49,12 @@ vi.mock("@/lib/api", async (importOriginal) => {
 });
 
 vi.mock("@/hooks/use-relay", () => ({ useRelayChannel: vi.fn() }));
+
+vi.mock("@/hooks/use-account-channel", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/hooks/use-account-channel")>();
+  return { ...actual, useAccountChannel: () => {} };
+});
 
 // 发起端那一台由 sessionMirror 向连接池另借一条通道写（承载端就是页面手上这条）。
 // 只桩这一个导出：这个文件的其余部分照旧走真实实现。
@@ -80,6 +89,7 @@ const summary = {
 };
 
 let capturedOpts: UseRelayChannelOptions = {};
+let capturedRelayTarget: string | null = null;
 
 const fakeClient = {
   request: vi.fn(),
@@ -152,6 +162,7 @@ beforeEach(async () => {
   mockedApi.mockReset();
   mockUseRelay.mockReset();
   capturedOpts = {};
+  capturedRelayTarget = null;
   mockWriteEffortToOrigin.mockReset();
   mockWriteEffortToOrigin.mockResolvedValue(undefined);
   fakeClient.request.mockReset();
@@ -875,9 +886,9 @@ describe("会话详情页", () => {
         agentSyncId: "ag-1",
         userText: "把按钮改成蓝色",
         sourceDevice: "fp-web",
-        // daemon 端按 {"type": ...} 解 backend(integration_test 的既有契约);
-        // 这里发的必须与 wire 契约一致,否则 daemon 解出空 backend 报未注册。
-        backend: { type: "claudecode" },
+        // 运行时类型随引擎配置那一格过线(RuntimeRunRequest.engine_profile);
+        // 缺了它执行端直接拒收这一轮。
+        engineProfile: { type: "claudecode" },
       });
     });
   });
@@ -970,13 +981,13 @@ describe("会话详情页", () => {
             {
               sync_id: "ag-1",
               name: "Claude",
-              exec_targets: [{ backend_sync_id: "backend-1", current: true }],
+              engine: { sync_id: "backend-1", runtime: "claudecode" },
             },
           ],
         };
-      if (path === "/v1/engine/backends")
+      if (path === "/v1/engine/profiles")
         return {
-          backends: [
+          profiles: [
             {
               sync_id: "backend-1",
               provider_key: "anthropic",
@@ -1123,13 +1134,13 @@ describe("会话详情页", () => {
             {
               sync_id: "ag-1",
               name: "Claude",
-              exec_targets: [{ backend_sync_id: "backend-1", current: true }],
+              engine: { sync_id: "backend-1", runtime: "claudecode" },
             },
           ],
         };
-      if (path === "/v1/engine/backends")
+      if (path === "/v1/engine/profiles")
         return {
-          backends: [
+          profiles: [
             {
               sync_id: "backend-1",
               provider_key: "anthropic",
@@ -1226,13 +1237,13 @@ describe("会话详情页", () => {
             {
               sync_id: "ag-1",
               name: "Claude",
-              exec_targets: [{ backend_sync_id: "backend-1", current: true }],
+              engine: { sync_id: "backend-1", runtime: "claudecode" },
             },
           ],
         };
-      if (path === "/v1/engine/backends")
+      if (path === "/v1/engine/profiles")
         return {
-          backends: [
+          profiles: [
             {
               sync_id: "backend-1",
               provider_key: "anthropic",
@@ -1291,7 +1302,7 @@ describe("会话详情页", () => {
   }
 
   // 会话没钉目标 = 跟随 Agent 绑定，而且这句话要**写在脸上**。此前这里静默回落到
-  // 后端绑定值，界面上与「用户显式选了那个模型」一模一样。
+  // 引擎配置绑定值，界面上与「用户显式选了那个模型」一模一样。
   //
   // 脸上跟的是模型**展示名**（没填展示名才回落模型 ID）：推导归共享包之后两端同一份，
   // 包里触发器写的就是展示名。
@@ -2268,7 +2279,8 @@ describe("会话详情页:正在跑一轮时发消息走 steer(插话)", () => {
   // 而不是 runtime.run（run 会被 acquireTurnGate 直接拒掉）。
   it("Given 会话在跑 When 发消息 Then 走 runtime.steer 并带回 origin", async () => {
     mountWith({ ...runningSummary, peerFingerprint: "fp-desktop" }, (m) => {
-      if (m === rpcMethods.runtimeSteer) return {};
+      if (m === rpcMethods.runtimeSteer)
+        return { queuedId: "q-remote-1", cancellable: true };
       throw new Error("unexpected: " + m);
     });
 
@@ -2298,7 +2310,8 @@ describe("会话详情页:正在跑一轮时发消息走 steer(插话)", () => {
   // 桌面端目标不传也没事。这里仍然无条件带上——同一条发送路径不该按目标类型分叉。
   it("Given 会话在跑 When 插话 Then 带上 queuedId 供 agentred 归属来源", async () => {
     mountWith({ ...runningSummary, peerFingerprint: "fp-desktop" }, (m) => {
-      if (m === rpcMethods.runtimeSteer) return {};
+      if (m === rpcMethods.runtimeSteer)
+        return { queuedId: "q-remote-1", cancellable: true };
       throw new Error("unexpected: " + m);
     });
 
@@ -2349,7 +2362,8 @@ describe("会话详情页:正在跑一轮时发消息走 steer(插话)", () => {
   it("Given 自己刚开了一轮 When 再发一条 Then 走 steer(不看陈旧的 lifecycle 快照)", async () => {
     mountWith(summary, (m) => {
       if (m === rpcMethods.runtimeRun) return {};
-      if (m === rpcMethods.runtimeSteer) return {};
+      if (m === rpcMethods.runtimeSteer)
+        return { queuedId: "q-remote-1", cancellable: true };
       throw new Error("unexpected: " + m);
     });
 
@@ -2370,7 +2384,8 @@ describe("会话详情页:正在跑一轮时发消息走 steer(插话)", () => {
   it("Given 判定为空闲但轮次刚起 When run 被拒 Then 回落 steer 并排队成功", async () => {
     mountWith(summary, (m) => {
       if (m === rpcMethods.runtimeRun) throw busyError();
-      if (m === rpcMethods.runtimeSteer) return {};
+      if (m === rpcMethods.runtimeSteer)
+        return { queuedId: "q-remote-1", cancellable: true };
       throw new Error("unexpected: " + m);
     });
 
@@ -2680,13 +2695,11 @@ describe("会话详情页:插话之后的排队队列", () => {
     expect(composerText()).toBe("");
   });
 
-  // Given 对端还没升级（应答里没有句柄）/ When 排队 / Then chip 照画但撤不掉。
-  //
-  // 用户写的字在任何链路组合下都看得见；拿本地号去撤是撤不到任何东西的，所以那颗
-  // 键不摆（spec 决策 3）。
-  it("Given 老对端不回句柄 When 排队 Then chip 照画但没有撤回键", async () => {
+  // Given 执行端说这条撤不掉（runner 不支持撤回）/ When 排队 / Then chip 照画，不摆撤回键。
+  it("Given 应答说撤不掉 When 排队 Then chip 照画但没有撤回键", async () => {
     mountWith((m) => {
-      if (m === rpcMethods.runtimeSteer) return {};
+      if (m === rpcMethods.runtimeSteer)
+        return { queuedId: "q-remote-1", cancellable: false };
       throw new Error("unexpected: " + m);
     });
 
@@ -2735,7 +2748,6 @@ describe("会话详情页:插话之后的排队队列", () => {
     mountWith((m) => {
       if (m === rpcMethods.runtimeSteer)
         return { queuedId: "q-remote-1", cancellable: true };
-      if (m === rpcMethods.runtimeDrainPending) return { steers: [] };
       throw new Error("unexpected: " + m);
     });
 
@@ -2760,23 +2772,21 @@ describe("会话详情页:插话之后的排队队列", () => {
 
     agentred 在一轮正常收尾时自己取走没送进去的插话，按原顺序合成下一轮开起来
     （autonomousTurn.started trigger=steer），并先发一帧预览 steer_consumed 清掉发起
-    方的排队标记（spec 2026-11-25-agrctl-account-peer，协议 0.9.0）。控制台此前在终态帧
-    之后自己 drainPending + runtime.run 接续：与 agentred 的补发同时存在就是同一条插话
-    送两次。所以浏览器这一边什么都不再问、不再开：已被补发的那几条由预览帧清掉标记，
+    方的排队标记（spec 2026-11-25-agrctl-account-peer）。控制台再自己 runtime.run 接续，
+    同一条插话就会送两次。所以浏览器这一边什么都不问、不开：已被补发的那几条由预览帧清掉标记，
     没被补发的（出错 / 中断收场、续跑开不起来）才摆丢弃横幅交还用户。
   */
-  /** 执行端对 steer / drainPending / run 的回答；任何一次 drainPending 或 run 都是错。 */
+  /** 执行端对 steer / run 的回答；任何一次 run 都是错。 */
   function steerOnly(m: AnyRpcMethod) {
     if (m === rpcMethods.runtimeSteer)
       return { queuedId: "q-remote-1", cancellable: true };
-    if (m === rpcMethods.runtimeDrainPending) return { steers: [] };
     if (m === rpcMethods.runtimeRun) return {};
     throw new Error("unexpected: " + m);
   }
 
   // Given 轮末还排着一条 / When agentred 补发（预览 steer_consumed）后一轮收场
   // Then 浏览器不问执行端、不自己开新一轮，也不摆丢弃横幅。
-  it("Given agentred 已补发残留 When 一轮正常收场 Then 浏览器不再 drain 也不 run", async () => {
+  it("Given agentred 已补发残留 When 一轮正常收场 Then 浏览器不再 run", async () => {
     mountWith(steerOnly);
 
     renderPage();
@@ -2788,7 +2798,6 @@ describe("会话详情页:插话之后的排队队列", () => {
     act(() => capturedOpts.onRunResultDone?.({} as never));
     await act(async () => {});
 
-    expect(callsOf(rpcMethods.runtimeDrainPending)).toHaveLength(0);
     expect(callsOf(rpcMethods.runtimeRun)).toHaveLength(0);
     expect(screen.queryByText("Queued · 1")).toBeNull();
     expect(
@@ -2798,7 +2807,7 @@ describe("会话详情页:插话之后的排队队列", () => {
 
   // Given 排着两条：一条还扣在执行端（撤得掉）、一条已经交给 CLI（撤不掉）/ When 一轮
   // 正常收场 / Then 扣着的仍排着（执行端按批接着送），没被 CLI 消费的才交还用户；浏览器
-  // 仍不 drain 也不 run。
+  // 仍不 run。
   it("Given 一轮正常收场 When 还有残留 Then 撤得掉的仍排着，撤不掉的摆丢弃横幅", async () => {
     let n = 0;
     mountWith((m) => {
@@ -2824,7 +2833,6 @@ describe("会话详情页:插话之后的排队队列", () => {
       await screen.findByText("1 message(s) were not sent when the turn ended"),
     ).toBeTruthy();
     expect(screen.getByText("Queued · 1")).toBeTruthy();
-    expect(callsOf(rpcMethods.runtimeDrainPending)).toHaveLength(0);
     expect(callsOf(rpcMethods.runtimeRun)).toHaveLength(0);
 
     // 仍排着的那条随后被取走：chip 消失，没有进横幅。
@@ -2933,8 +2941,8 @@ describe("会话详情页:插话之后的排队队列", () => {
     );
   });
 
-  // Given 本地队列是空的 / When 一轮正常收场 / Then 浏览器什么都不问。
-  it("Given 本地队列为空 When 一轮正常收场 Then 不问执行端", async () => {
+  // Given 本地队列是空的 / When 一轮正常收场 / Then 浏览器不开新一轮。
+  it("Given 本地队列为空 When 一轮正常收场 Then 浏览器不 run", async () => {
     mountWith(steerOnly);
 
     renderPage();
@@ -2944,12 +2952,11 @@ describe("会话详情页:插话之后的排队队列", () => {
     act(() => capturedOpts.onRunResultDone?.({} as never));
     await act(async () => {});
 
-    expect(callsOf(rpcMethods.runtimeDrainPending)).toHaveLength(0);
     expect(callsOf(rpcMethods.runtimeRun)).toHaveLength(0);
   });
 
   // Given 这一轮是出错收场 / When 收尾 / Then 交还用户，浏览器不问也不接续。
-  it("Given 一轮出错收场 When 收尾 Then 摆丢弃横幅且不 drain 不 run", async () => {
+  it("Given 一轮出错收场 When 收尾 Then 摆丢弃横幅且不 run", async () => {
     mountWith(steerOnly);
 
     renderPage();
@@ -2962,7 +2969,6 @@ describe("会话详情页:插话之后的排队队列", () => {
     expect(
       await screen.findByText("1 message(s) were not sent when the turn ended"),
     ).toBeTruthy();
-    expect(callsOf(rpcMethods.runtimeDrainPending)).toHaveLength(0);
     expect(callsOf(rpcMethods.runtimeRun)).toHaveLength(0);
   });
 
@@ -2990,9 +2996,12 @@ describe("会话详情页:插话之后的排队队列", () => {
 describe("会话详情页:发送失败的三类诊断(缺口二)", () => {
   const desktopRow = { ...deviceRow, kind: "desktop" };
 
-  function mount(onSend: (method: unknown) => unknown) {
+  function mount(
+    onSend: (method: unknown) => unknown,
+    device: Record<string, unknown> = desktopRow,
+  ) {
     mockedApi.mockImplementation(async (path) => {
-      if (path === "/v1/devices") return { devices: [desktopRow] };
+      if (path === "/v1/devices") return { devices: [device] };
       throw new Error("unexpected: " + path);
     });
     fakeClient.request.mockImplementation(async (method: unknown) => {
@@ -3067,6 +3076,87 @@ describe("会话详情页:发送失败的三类诊断(缺口二)", () => {
     );
     expect(bubble.textContent).toContain("顺便把标题也改了");
     // 它不是执行目标不可用：写入没有被停用。
+    expect(composerDisabled()).toBe(false);
+  });
+
+  // Given agentred 对 runtime.run 回了「没有这个会话的引擎配置」专属码（-32017）
+  // When  用户发消息
+  // Then  不贴对端的英文原话：说清这台设备没有这份配置、请从桌面端继续，写入不停用。
+  it("Given run 回 -32017 When 发消息 Then 说没有引擎配置、请从桌面端继续的专属失败气泡", async () => {
+    const raw = "engine profile unavailable";
+    mount((m) => {
+      if (m === rpcMethods.runtimeRun)
+        throw new RelayError(ErrCodeEngineProfileUnavailable, raw, {
+          code: ErrCodeEngineProfileUnavailable,
+          message: raw,
+        });
+      throw new Error("unexpected: " + m);
+    });
+
+    await renderAndSend("顺便把标题也改了");
+
+    const bubble = await screen.findByTestId("send-failure");
+    expect(bubble.getAttribute("data-failure-kind")).toBe(
+      "engineProfileUnavailable",
+    );
+    expect(bubble.textContent).toContain(
+      "This device doesn't have this conversation's engine profile",
+    );
+    expect(bubble.textContent).toContain("Continue it from the desktop app");
+    expect(bubble.textContent).not.toContain(raw);
+    expect(bubble.textContent).toContain("顺便把标题也改了");
+    expect(composerDisabled()).toBe(false);
+  });
+
+  // Given 目标设备起过账号级备注名
+  // When  一次发送失败要在气泡里点名那台机器
+  // Then  写的是账号名（用户自己起的那个），不是设备自报的主机名。
+  it("Given a renamed target device When a send fails Then the bubble uses the account name", async () => {
+    mount(
+      () => {
+        throw new RelayError(-1, "relay: 连接已断开");
+      },
+      { ...desktopRow, name: "studio-box", display_name: "办公室的 Mac" },
+    );
+
+    await renderAndSend("继续");
+
+    const bubble = await screen.findByTestId("send-failure");
+    expect(bubble.textContent).toContain("办公室的 Mac");
+    expect(bubble.textContent).not.toContain("studio-box");
+  });
+
+  // Given agentred 回 -32009（它和 server 的同步版本不一致）
+  // When  用户发消息
+  // Then  这条消息在送出之前就被拒：专属气泡、两端版本都写出来、写入不停用。
+  it("Given run 回 -32009 When 发消息 Then 同步版本不一致的专属失败气泡写出两端版本", async () => {
+    mount((m) => {
+      if (m === rpcMethods.runtimeRun)
+        throw new RelayError(
+          ErrCodeSyncVersionMismatch,
+          "sync version mismatch",
+          syncVersionsDetails({
+            server_version: "0.2.0",
+            agentred_version: "0.1.0",
+          }),
+        );
+      throw new Error("unexpected: " + m);
+    });
+
+    await renderAndSend("顺便把标题也改了");
+
+    const bubble = await screen.findByTestId("send-failure");
+    expect(bubble.getAttribute("data-failure-kind")).toBe(
+      "syncVersionMismatch",
+    );
+    expect(bubble.textContent).toContain(
+      "agentred and the server use different versions: the server uses 0.2.0, agentred uses 0.1.0. Both sides must use the same version.",
+    );
+    expect(bubble.textContent).toContain("顺便把标题也改了");
+    // 重发是干净的：它一帧都没发出去。
+    expect(
+      within(bubble).getByTestId("send-failure-retry").textContent,
+    ).toContain("Resend");
     expect(composerDisabled()).toBe(false);
   });
 
@@ -3823,6 +3913,41 @@ describe("会话详情：历史来自 server 镜像", () => {
     expect(readonly.textContent).not.toMatch(/not queued/i);
   });
 
+  it("设备起过备注名：离线时页头、横幅和只读条都用账号名，不写自报的主机名", async () => {
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path === "/v1/devices")
+        return {
+          devices: [
+            {
+              ...offlineDevice,
+              name: "studio-box",
+              display_name: "办公室的 Mac",
+            },
+          ],
+        };
+      if (path.startsWith("/v1/agent-sessions?"))
+        return {
+          total: 1,
+          items: [{ peer_fingerprint: "fp-1", conversation_id: "42" }],
+        };
+      if (path.startsWith("/v1/agent-sessions/transcript"))
+        return framePage([{ seq: 1, text: "离线转录" }]);
+      throw new Error("unexpected: " + path);
+    });
+
+    renderOfflinePage();
+    await screen.findByText(/离线转录/);
+
+    expect(
+      screen.getByTestId("session-compose-readonly").textContent,
+    ).toContain("办公室的 Mac");
+    expect(screen.getByRole("alert").textContent).toContain("办公室的 Mac");
+    expect(screen.getByTestId("session-detail-header").textContent).toContain(
+      "办公室的 Mac",
+    );
+    expect(document.body.textContent).not.toContain("studio-box");
+  });
+
   /**
    * 「机器离线」这一档唯一的出口（两端统一）：那条对话钉在一台够不着的机器上、
    * 续轮不会改派，所以横幅给的是「另起一条」，而不是「查看设备」——后者不把人
@@ -3861,33 +3986,130 @@ describe("会话详情：历史来自 server 镜像", () => {
     );
   });
 
-  it("设备已撤销：转录照读，只读的理由与「机器离线」各说各的（决策 7）", async () => {
-    const revoked = { ...deviceRow, online: false, status: 0 };
+  /** 承载设备已移除：没有设备 id，详情按已移除状态打开。 */
+  function renderRemovedPage(name = "书房小主机", fingerprint = "fp-1") {
+    mockUseRelay.mockImplementation((target, opts) => {
+      capturedOpts = opts ?? {};
+      capturedRelayTarget = target;
+      return {
+        client: null,
+        relayState: "disconnected",
+        relayTicket: null,
+        relayTicketError: null,
+        handshakeRejection: null,
+        reconnect: vi.fn(),
+      };
+    });
+    return render(
+      <MemoryRouter initialEntries={["/chat/42"]}>
+        <ThemeProvider>
+          <Routes>
+            <Route
+              path="/chat/42"
+              element={
+                <SessionDetailView
+                  deviceId={null}
+                  conversationId="42"
+                  removedDevice={{ fingerprint, name }}
+                  // 账号里有这一行：没移除的话这里会按对话寻址开通道。
+                  initialRow={{
+                    conversation_id: "42",
+                    peer_fingerprint: "fp-web",
+                    device_fingerprint: fingerprint,
+                  }}
+                />
+              }
+            />
+            <Route path="/chat" element={<ChatStub />} />
+          </Routes>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+  }
+
+  it("设备已移除：转录照读，横幅说移除并给「新建一个会话」，不出现离线与最后在线", async () => {
     mockedApi.mockImplementation(async (path: string) => {
-      if (path === "/v1/devices") return { devices: [revoked] };
-      if (path.startsWith("/v1/agent-sessions?"))
-        return {
-          total: 1,
-          items: [{ peer_fingerprint: "fp-1", conversation_id: "42" }],
-        };
       if (path.startsWith("/v1/agent-sessions/transcript"))
-        return framePage([{ seq: 1, text: "撤销之后仍读得到" }]);
+        return framePage([{ seq: 1, text: "移除之后仍读得到" }]);
       throw new Error("unexpected: " + path);
     });
 
-    renderOfflinePage();
+    renderRemovedPage();
 
-    expect(await screen.findByText(/撤销之后仍读得到/)).toBeTruthy();
-    // 撤销是另一种只读态：横幅由 deriveSessionViewStatus 分类（本页只消费）。
-    expect(screen.getByRole("alert").getAttribute("data-session-status")).toBe(
-      "deviceRevoked",
+    expect(await screen.findByText(/移除之后仍读得到/)).toBeTruthy();
+    const banner = screen.getByRole("alert");
+    expect(banner.getAttribute("data-session-status")).toBe("deviceRevoked");
+    expect(banner.textContent).toContain("书房小主机");
+    expect(banner.textContent).toContain("was removed");
+    expect(banner.textContent).toContain("History is still readable");
+    expect(banner.textContent).not.toMatch(/offline|last seen|permanent/i);
+
+    // 页头两处（返回行与 meta 行）都写这个称呼与「已移除」，不写在线。
+    const header = screen.getByTestId("session-detail-header");
+    expect(header.textContent).toContain("书房小主机");
+    expect(header.textContent).toContain("Removed");
+    expect(header.textContent).not.toMatch(/\bonline\b|\boffline\b/i);
+
+    // 输入框换成只读条；不摆输入框，也不给设备页链接。
+    expect(screen.getByTestId("session-compose-readonly")).toBeTruthy();
+    expect(screen.queryByTestId("session-detail-composer")).toBeNull();
+    expect(
+      within(screen.getByTestId("session-compose-readonly")).queryByRole(
+        "link",
+      ),
+    ).toBeNull();
+    expect(document.querySelector('a[href="/devices/0"]')).toBeNull();
+    expect(screen.queryByTestId("session-file-preview")).toBeNull();
+    expect(capturedRelayTarget).toBeNull();
+
+    fireEvent.click(
+      within(banner).getByRole("button", {
+        name: i18n.t("sessionStatus.machineRemoved.startNew", {
+          ns: "agentreUi",
+        }),
+      }),
     );
-    // 「永久」这句由横幅说（决策 5）。输入框那一带换成只读条：一个永远灰着的
-    // 输入框是在暗示「也许待会儿能用」，而撤销是不可逆的。
-    expect(screen.getByRole("alert").textContent).toMatch(/permanent/i);
-    const readonly = screen.getByTestId("session-compose-readonly");
-    expect(screen.queryByTestId("session-detail-send")).toBeNull();
-    expect(readonly.textContent).not.toContain("书房小主机");
+    expect(await screen.findByTestId("chat-page")).toBeTruthy();
+    expect(screen.getByTestId("chat-search").textContent).toContain(
+      "compose=1",
+    );
+  });
+
+  it("已移除且没有名字：页头写指纹前 12 位，悬停给完整指纹", async () => {
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path.startsWith("/v1/agent-sessions/transcript"))
+        return framePage([]);
+      throw new Error("unexpected: " + path);
+    });
+    const fp = `sha256:${"0123456789ab".padEnd(64, "c")}`;
+    renderRemovedPage("", fp);
+
+    const label = removedMachineLabel("", fp);
+    expect(label.text).toBe("sha256:0123456789ab");
+    await waitFor(() =>
+      expect(screen.getAllByText(label.text).length).toBeGreaterThan(0),
+    );
+    // 页头有两处：返回行与 meta 行，各自都能悬停看到完整指纹。
+    const titled = screen
+      .getByTestId("session-detail-header")
+      .querySelectorAll(`[title="${fp}"]`);
+    expect([...titled].map((el) => el.textContent)).toEqual([
+      label.text,
+      label.text,
+    ]);
+  });
+
+  it("已移除时历史读不到：说的是设备已移除，不是机器不在线", async () => {
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path.startsWith("/v1/agent-sessions/transcript"))
+        return framePage([]);
+      throw new Error("unexpected: " + path);
+    });
+    renderRemovedPage();
+
+    const text = await screen.findByTestId("session-history-unavailable");
+    expect(text.textContent).toContain("device was removed");
+    expect(document.body.textContent).not.toMatch(/offline|last seen/i);
   });
 
   it("机器在线：历史先从镜像取、预置游标，中继才补齐（不重拉 server 已有的那段）", async () => {
@@ -5035,16 +5257,16 @@ describe("会话详情：输入框底栏窄屏不溢出（类名断言）", () =
             {
               sync_id: "ag-1",
               name: "后端 Agent",
-              exec_targets: [{ backend_sync_id: "backend-1", current: true }],
+              engine: { sync_id: "backend-1", runtime: "claudecode" },
             },
           ],
         };
       // 确知没绑供应商（空串）：底栏那颗模型 chip 因此摆出「跟随 Agent 绑定」那一档
       // （claudecode 走 CLI 自带模型段，脸上接着写 CLI 解析出的模型）——真实场景里
       // 压垮输入框的那一档。
-      if (path === "/v1/engine/backends")
+      if (path === "/v1/engine/profiles")
         return {
-          backends: [
+          profiles: [
             {
               sync_id: "backend-1",
               provider_key: "",
@@ -6494,7 +6716,7 @@ describe("会话详情：输入框", () => {
     mockedApi.mockImplementation(async (path) => {
       if (path === "/v1/devices") return { devices: [deviceRow] };
       if (path === "/v1/workspace/agents") return { agents: [] };
-      if (path === "/v1/engine/backends") return { backends: [] };
+      if (path === "/v1/engine/profiles") return { profiles: [] };
       if (path === "/v1/engine/providers")
         return {
           providers: [
@@ -7069,7 +7291,14 @@ describe("会话详情：/compact", () => {
   function runParams() {
     return fakeClient.request.mock.calls
       .filter((c) => c[0] === rpcMethods.runtimeRun)
-      .at(-1)?.[1] as { compact?: boolean; userText?: string } | undefined;
+      .at(-1)?.[1] as
+      | {
+          compact?: boolean;
+          userText?: string;
+          backend?: unknown;
+          engineProfile?: { type?: string };
+        }
+      | undefined;
   }
 
   it("codex：/compact 转成 runtime.run 的 compact 参数，不当普通消息发出去", async () => {
@@ -7081,6 +7310,9 @@ describe("会话详情：/compact", () => {
     await waitFor(() => expect(runParams()?.compact).toBe(true));
     // 压缩这一轮没有用户消息：把 `/compact` 也当正文送过去等于既压缩又多说一句。
     expect(runParams()?.userText).toBeFalsy();
+    // 运行时类型随引擎配置那一格过线。
+    expect(runParams()?.engineProfile).toEqual({ type: "codex" });
+    expect(runParams()?.backend).toBeUndefined();
   });
 
   function steerCalls() {
@@ -7180,6 +7412,9 @@ describe("会话详情：/compact", () => {
 
     await waitFor(() => expect(runParams()?.userText).toBe("/compact"));
     expect(runParams()?.compact).toBeFalsy();
+    // 续一轮同样只带引擎配置的运行时类型；执行端按会话钉住的那份补全。
+    expect(runParams()?.engineProfile).toEqual({ type: "claudecode" });
+    expect(runParams()?.backend).toBeUndefined();
   });
 
   it("只拦**正好**是这条命令的那一行：带上下文的一句话照常当消息发", async () => {
@@ -9395,13 +9630,13 @@ describe("会话详情页 · 会话级思考力度", () => {
             {
               sync_id: "ag-1",
               name: "Claude",
-              exec_targets: [{ backend_sync_id: "backend-1", current: true }],
+              engine: { sync_id: "backend-1", runtime: "claudecode" },
             },
           ],
         };
-      if (path === "/v1/engine/backends")
+      if (path === "/v1/engine/profiles")
         return {
-          backends: [
+          profiles: [
             {
               sync_id: "backend-1",
               provider_key: "anthropic",
@@ -9455,7 +9690,7 @@ describe("会话详情页 · 会话级思考力度", () => {
     renderPage();
 
     const pill = await screen.findByTestId("composer-reasoning-effort");
-    // 脸上写的是**有效**档位：会话没钉时就是后端配置的那一档。
+    // 脸上写的是**有效**档位：会话没钉时就是引擎配置的那一档。
     expect(pill.textContent).toContain("high");
     const gap = document.querySelector('[data-slot="composer-gap"]')!;
     const send = screen.getByTestId("session-detail-send");

@@ -1,11 +1,11 @@
 /**
  * 任务表单的宿主外壳。
  *
- * 壳本体是共享包的 `TaskFormShell`；留在这里的是它按定义要不到的两样东西——执行段的
- * 机器与模型两颗 pill（账号侧的后端清单与引擎目录），以及这两颗 pill 选出来的值：
- * 端口只负责画，所以三个执行字段里的后两个由这一层自己持有，提交时并回表单的值。
+ * 壳本体是共享包的 `TaskFormShell`；留在这里的是它按定义要不到的东西——执行段的
+ * 引擎配置、设备与模型三颗 pill（账号侧的引擎配置清单、派发函数与引擎目录），以及它们
+ * 选出来的值：端口只负责画，所以这几个执行字段由这一层自己持有，提交时并回表单的值。
  *
- * 后端在这一层一律用**同步标识**说话，只在交回共享呈现件与提交时才换成代号
+ * 引擎配置在这一层一律用**同步标识**说话，只在交回共享呈现件与提交时才换成代号
  * （见 `lib/boardWire.ts` 的 `SyncIdRegistry`）。
  */
 import * as React from "react";
@@ -30,15 +30,16 @@ import { backDismissLayerOf, useBackDismiss } from "@/hooks/use-back-dismiss";
 import { ApiTimeoutError } from "@/lib/api";
 import { localizeTransportFailure } from "@/lib/writeFailure";
 import type { SyncIdRegistry } from "@/lib/boardWire";
-import type { EngineBackend } from "@/lib/engineCatalog";
-import type { OrgBackendItem } from "@/pages/org/types";
+import type { EngineProfile } from "@/lib/engineCatalog";
 
-import { BoardExecTargetPill } from "./ExecTargetPill";
+import { BoardDevicePill } from "./DevicePill";
+import { BoardEnginePill } from "./EnginePill";
 import { BoardModelPill } from "./ModelPill";
 
-/** 两颗 pill 选出来的值；机器那一颗在这一层说的是同步标识。 */
+/** 三颗 pill 选出来的值；引擎配置那一颗在这一层说的是同步标识。 */
 interface ExecSelection {
-  agentBackendSyncId: string;
+  engineProfileSyncId: string;
+  deviceFingerprint: string;
   llmProviderKey: string;
   llmModelKey: string;
 }
@@ -48,12 +49,10 @@ export interface TaskFormDialogProps {
   projects: ScopeProjectNode[];
   labels: LabelUsageView[];
   agentOptions: BoardAgentOption[];
-  /** 账号里**已有**的后端；浏览器建不出后端，这一页也没有那个入口。 */
-  backends: OrgBackendItem[];
+  /** 账号里的引擎配置（各自绑的供应商 / 模型：「跟随」时模型脸上写的就是它）。 */
+  engineProfiles: EngineProfile[];
   /** 上面那份清单是否真的拉回来过（空清单 ≠ 还没拉到）。 */
-  backendsLoaded: boolean;
-  /** 后端各自绑的供应商 / 模型：「跟随 Agent 绑定」时脸上写的就是它。 */
-  engineBackends: EngineBackend[];
+  engineProfilesLoaded: boolean;
   catalog: PickerProvider[];
   ids: SyncIdRegistry;
   /** 手机：任务是整屏页而不是居中弹窗（规格「看板 · 任务详情」）。 */
@@ -157,9 +156,8 @@ function TaskForm({
   projects,
   labels,
   agentOptions,
-  backends,
-  backendsLoaded,
-  engineBackends,
+  engineProfiles,
+  engineProfilesLoaded,
   catalog,
   ids,
   page = false,
@@ -177,7 +175,8 @@ function TaskForm({
   const [moreOpen, setMoreOpen] = React.useState(false);
   useBackDismiss(moreOpen, () => setMoreOpen(false));
   const [exec, setExec] = React.useState<ExecSelection>(() => ({
-    agentBackendSyncId: ids.syncIdOf(value.agentBackendId ?? 0),
+    engineProfileSyncId: ids.syncIdOf(value.engineProfileId ?? 0),
+    deviceFingerprint: value.deviceFingerprint,
     llmProviderKey: value.llmProviderKey,
     llmModelKey: value.llmModelKey,
   }));
@@ -188,8 +187,8 @@ function TaskForm({
     可见文字——用户第一次碰到 pill 行（pointer / 键盘事件在捕获阶段先于它们的处理）时记
     一份基线，之后文字变了才算改过。只认 pill 行里的那一下：碰 ⋯ 或页面空白处不是改属性。
 
-    机器与模型两颗 pill 是这一层画的、值也在这一层（`exec`），直接比值，不读它们的字：
-    它们的字跟着异步到的后端清单与引擎目录变（「跟随」→ 机器名），那不是用户改的。
+    引擎配置、设备与模型三颗 pill 是这一层画的、值也在这一层（`exec`），直接比值，不读
+    它们的字：它们的字跟着异步到的清单与派发计划变（「自动」→ 设备名），那不是用户改的。
   */
   const rootRef = React.useRef<HTMLDivElement>(null);
   const pillsBaseline = React.useRef<string | null>(null);
@@ -206,7 +205,7 @@ function TaskForm({
     const copy = row.cloneNode(true) as Element;
     copy
       .querySelectorAll(
-        '[data-testid="board-exec-target-pill"],[data-testid="board-model-pill"]',
+        '[data-testid="board-engine-pill"],[data-testid="board-device-pill"],[data-testid="board-model-pill"]',
       )
       .forEach((pill) => pill.remove());
     return copy.textContent ?? "";
@@ -232,7 +231,8 @@ function TaskForm({
           value.description ||
         (pillsBaseline.current !== null &&
           (readPills() !== pillsBaseline.current ||
-            now.agentBackendSyncId !== before.agentBackendSyncId ||
+            now.engineProfileSyncId !== before.engineProfileSyncId ||
+            now.deviceFingerprint !== before.deviceFingerprint ||
             now.llmProviderKey !== before.llmProviderKey ||
             now.llmModelKey !== before.llmModelKey))
       );
@@ -290,27 +290,49 @@ function TaskForm({
     }
   };
 
-  const selectedBackend = backends.find(
-    (backend) => backend.sync_id === exec.agentBackendSyncId,
-  );
-  const boundBackend = engineBackends.find(
-    (backend) => backend.sync_id === exec.agentBackendSyncId,
+  const selectedProfile = engineProfiles.find(
+    (profile) => profile.sync_id === exec.engineProfileSyncId,
   );
 
-  const execTargetPort = React.useCallback(
+  const setEngineProfile = React.useCallback(
+    (engineProfileSyncId: string) =>
+      setExec((current) => ({ ...current, engineProfileSyncId })),
+    [],
+  );
+  const enginePort = React.useCallback(
     (ctx: ExecPillContext) => (
-      <BoardExecTargetPill
+      <BoardEnginePill
         className={ctx.className}
-        backends={backends}
-        backendsLoaded={backendsLoaded}
-        value={exec.agentBackendSyncId}
-        onChange={(agentBackendSyncId) =>
-          setExec((current) => ({ ...current, agentBackendSyncId }))
+        profiles={engineProfiles}
+        profilesLoaded={engineProfilesLoaded}
+        value={exec.engineProfileSyncId}
+        onChange={setEngineProfile}
+        disabled={ctx.disabled}
+      />
+    ),
+    [
+      engineProfiles,
+      engineProfilesLoaded,
+      exec.engineProfileSyncId,
+      setEngineProfile,
+    ],
+  );
+
+  const devicePort = React.useCallback(
+    (ctx: ExecPillContext) => (
+      <BoardDevicePill
+        className={ctx.className}
+        agentSyncId={ids.syncIdOf(ctx.agentId)}
+        projectSyncId={ids.syncIdOf(ctx.projectId ?? 0)}
+        engineSyncId={exec.engineProfileSyncId}
+        value={exec.deviceFingerprint}
+        onChange={(deviceFingerprint) =>
+          setExec((current) => ({ ...current, deviceFingerprint }))
         }
         disabled={ctx.disabled}
       />
     ),
-    [backends, backendsLoaded, exec.agentBackendSyncId],
+    [exec.deviceFingerprint, exec.engineProfileSyncId, ids],
   );
 
   const target = React.useMemo<ModelTarget>(
@@ -325,9 +347,9 @@ function TaskForm({
     (ctx: ExecPillContext) => (
       <BoardModelPill
         className={ctx.className}
-        backendType={selectedBackend?.backend_type ?? ""}
-        boundProviderKey={boundBackend?.provider_key}
-        boundModelKey={boundBackend?.model_key}
+        backendType={selectedProfile?.type ?? ""}
+        boundProviderKey={selectedProfile?.provider_key}
+        boundModelKey={selectedProfile?.model_key}
         catalog={catalog}
         target={target}
         onChange={(next) =>
@@ -340,7 +362,7 @@ function TaskForm({
         disabled={ctx.disabled}
       />
     ),
-    [boundBackend, catalog, selectedBackend, target],
+    [catalog, selectedProfile, target],
   );
 
   const shell = (
@@ -350,15 +372,16 @@ function TaskForm({
       projects={projects}
       labels={labels}
       agentOptions={agentOptions}
-      execTargetPort={execTargetPort}
+      enginePort={enginePort}
+      devicePort={devicePort}
       modelTargetPort={modelTargetPort}
       moreMenuOpen={moreOpen}
       onMoreMenuOpenChange={setMoreOpen}
       onClose={onClose}
       onDelete={value.id ? () => void onDelete(value.id as number) : undefined}
-      // 没有 Agent 时机器与模型两颗 pill 是禁用态、端口根本没被调用，此刻的
-      // exec 只可能是换 Agent 之前留下的：跟着存下去等于记了一件从没成立过
-      // 的事（读回来时那张卡说「没人负责，但它跑在那台机器上」）。
+      // 没有 Agent 时引擎配置、设备与模型几颗 pill 是禁用态、端口根本没被调用，
+      // 此刻的 exec 只可能是换 Agent 之前留下的：跟着存下去等于记了一件从没成立过
+      // 的事（读回来时那张卡说「没人负责，但它跑在那台设备上」）。
       onTimeoutRefresh={
         !value.id && onRefreshCreated ? () => void refreshCreated() : undefined
       }
@@ -367,13 +390,17 @@ function TaskForm({
           next.assigneeAgentId
             ? {
                 ...next,
-                agentBackendId: ids.idOf(exec.agentBackendSyncId) || null,
+                engineProfileId: exec.engineProfileSyncId
+                  ? ids.idOf(exec.engineProfileSyncId)
+                  : null,
+                deviceFingerprint: exec.deviceFingerprint,
                 llmProviderKey: exec.llmProviderKey,
                 llmModelKey: exec.llmModelKey,
               }
             : {
                 ...next,
-                agentBackendId: null,
+                engineProfileId: null,
+                deviceFingerprint: "",
                 llmProviderKey: "",
                 llmModelKey: "",
               },

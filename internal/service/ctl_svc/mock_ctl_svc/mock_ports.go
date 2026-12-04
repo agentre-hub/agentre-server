@@ -72,20 +72,6 @@ func (mr *MockOrgWriterMockRecorder) DeleteOrgObject(ctx, in any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteOrgObject", reflect.TypeOf((*MockOrgWriter)(nil).DeleteOrgObject), ctx, in)
 }
 
-// SetExecTargetOrder mocks base method.
-func (m *MockOrgWriter) SetExecTargetOrder(ctx context.Context, in workspace_svc.SetExecTargetOrderInput) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "SetExecTargetOrder", ctx, in)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// SetExecTargetOrder indicates an expected call of SetExecTargetOrder.
-func (mr *MockOrgWriterMockRecorder) SetExecTargetOrder(ctx, in any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetExecTargetOrder", reflect.TypeOf((*MockOrgWriter)(nil).SetExecTargetOrder), ctx, in)
-}
-
 // SetProjectLocation mocks base method.
 func (m *MockOrgWriter) SetProjectLocation(ctx context.Context, in workspace_svc.SetProjectLocationInput) (*workspace_svc.OrgWriteResult, error) {
 	m.ctrl.T.Helper()
@@ -140,21 +126,6 @@ func (m *MockEngineWriter) EXPECT() *MockEngineWriterMockRecorder {
 	return m.recorder
 }
 
-// CreateBackend mocks base method.
-func (m *MockEngineWriter) CreateBackend(ctx context.Context, in engine_svc.BackendWriteInput) (*engine_svc.BackendView, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CreateBackend", ctx, in)
-	ret0, _ := ret[0].(*engine_svc.BackendView)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// CreateBackend indicates an expected call of CreateBackend.
-func (mr *MockEngineWriterMockRecorder) CreateBackend(ctx, in any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateBackend", reflect.TypeOf((*MockEngineWriter)(nil).CreateBackend), ctx, in)
-}
-
 // CreateProvider mocks base method.
 func (m *MockEngineWriter) CreateProvider(ctx context.Context, in engine_svc.ProviderWriteInput) (*engine_svc.ProviderView, error) {
 	m.ctrl.T.Helper()
@@ -183,20 +154,6 @@ func (m *MockEngineWriter) CreateProviderModel(ctx context.Context, in engine_sv
 func (mr *MockEngineWriterMockRecorder) CreateProviderModel(ctx, in any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateProviderModel", reflect.TypeOf((*MockEngineWriter)(nil).CreateProviderModel), ctx, in)
-}
-
-// DeleteBackend mocks base method.
-func (m *MockEngineWriter) DeleteBackend(ctx context.Context, userID int64, id string) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "DeleteBackend", ctx, userID, id)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// DeleteBackend indicates an expected call of DeleteBackend.
-func (mr *MockEngineWriterMockRecorder) DeleteBackend(ctx, userID, id any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteBackend", reflect.TypeOf((*MockEngineWriter)(nil).DeleteBackend), ctx, userID, id)
 }
 
 // DeleteProvider mocks base method.
@@ -228,21 +185,6 @@ func (mr *MockEngineWriterMockRecorder) DeleteProviderModel(ctx, userID, provide
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteProviderModel", reflect.TypeOf((*MockEngineWriter)(nil).DeleteProviderModel), ctx, userID, providerKey, modelKey)
 }
 
-// UpdateBackend mocks base method.
-func (m *MockEngineWriter) UpdateBackend(ctx context.Context, in engine_svc.BackendWriteInput) (*engine_svc.BackendView, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "UpdateBackend", ctx, in)
-	ret0, _ := ret[0].(*engine_svc.BackendView)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// UpdateBackend indicates an expected call of UpdateBackend.
-func (mr *MockEngineWriterMockRecorder) UpdateBackend(ctx, in any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateBackend", reflect.TypeOf((*MockEngineWriter)(nil).UpdateBackend), ctx, in)
-}
-
 // UpdateProvider mocks base method.
 func (m *MockEngineWriter) UpdateProvider(ctx context.Context, in engine_svc.ProviderWriteInput) (*engine_svc.ProviderView, error) {
 	m.ctrl.T.Helper()
@@ -271,4 +213,73 @@ func (m *MockEngineWriter) UpdateProviderModel(ctx context.Context, in engine_sv
 func (mr *MockEngineWriterMockRecorder) UpdateProviderModel(ctx, in any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateProviderModel", reflect.TypeOf((*MockEngineWriter)(nil).UpdateProviderModel), ctx, in)
+}
+
+// MockProfileWriter is a mock of ProfileWriter interface.
+type MockProfileWriter struct {
+	ctrl     *gomock.Controller
+	recorder *MockProfileWriterMockRecorder
+	isgomock struct{}
+}
+
+// MockProfileWriterMockRecorder is the mock recorder for MockProfileWriter.
+type MockProfileWriterMockRecorder struct {
+	mock *MockProfileWriter
+}
+
+// NewMockProfileWriter creates a new mock instance.
+func NewMockProfileWriter(ctrl *gomock.Controller) *MockProfileWriter {
+	mock := &MockProfileWriter{ctrl: ctrl}
+	mock.recorder = &MockProfileWriterMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockProfileWriter) EXPECT() *MockProfileWriterMockRecorder {
+	return m.recorder
+}
+
+// CreateEngineProfile mocks base method.
+func (m *MockProfileWriter) CreateEngineProfile(ctx context.Context, in engine_svc.EngineProfileWriteInput) (*engine_svc.EngineProfileView, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CreateEngineProfile", ctx, in)
+	ret0, _ := ret[0].(*engine_svc.EngineProfileView)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CreateEngineProfile indicates an expected call of CreateEngineProfile.
+func (mr *MockProfileWriterMockRecorder) CreateEngineProfile(ctx, in any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateEngineProfile", reflect.TypeOf((*MockProfileWriter)(nil).CreateEngineProfile), ctx, in)
+}
+
+// DeleteEngineProfile mocks base method.
+func (m *MockProfileWriter) DeleteEngineProfile(ctx context.Context, userID int64, syncID string) (*engine_svc.EngineProfileReferences, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteEngineProfile", ctx, userID, syncID)
+	ret0, _ := ret[0].(*engine_svc.EngineProfileReferences)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DeleteEngineProfile indicates an expected call of DeleteEngineProfile.
+func (mr *MockProfileWriterMockRecorder) DeleteEngineProfile(ctx, userID, syncID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteEngineProfile", reflect.TypeOf((*MockProfileWriter)(nil).DeleteEngineProfile), ctx, userID, syncID)
+}
+
+// UpdateEngineProfile mocks base method.
+func (m *MockProfileWriter) UpdateEngineProfile(ctx context.Context, in engine_svc.EngineProfileWriteInput) (*engine_svc.EngineProfileView, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateEngineProfile", ctx, in)
+	ret0, _ := ret[0].(*engine_svc.EngineProfileView)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// UpdateEngineProfile indicates an expected call of UpdateEngineProfile.
+func (mr *MockProfileWriterMockRecorder) UpdateEngineProfile(ctx, in any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateEngineProfile", reflect.TypeOf((*MockProfileWriter)(nil).UpdateEngineProfile), ctx, in)
 }

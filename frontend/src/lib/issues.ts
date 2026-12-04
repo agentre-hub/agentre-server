@@ -5,7 +5,7 @@
  * 没有任何身份字段**。写那七条与 `pages/org/writes.ts` 同形——建（`/…`）、改
  * （`/…/update`）、删（`/…/delete`），外加拖动自己那一条。
  *
- * 线上说的是**同步标识**（任务、标签、项目、Agent、后端一律 `sync_id`），共享呈现
+ * 线上说的是**同步标识**（任务、标签、项目、Agent、引擎配置一律 `sync_id`），共享呈现
  * 件说的是数字 id；两者之间的换算全在 `boardWire.ts`，这里只照搬载荷形状，不做一层
  * 只会漂开的改名。
  */
@@ -39,7 +39,10 @@ export interface IssueItem {
   /** 空 = 未归属。 */
   project_sync_id?: string;
   agent_sync_id?: string;
-  agent_backend_sync_id?: string;
+  /** 任务点名的引擎配置；空 = 跟随成员生效的那份。 */
+  engine_profile_sync_id?: string;
+  /** 任务点名的设备指纹；空 = 按派发规则选。 */
+  device_fingerprint?: string;
   llm_provider_key?: string;
   llm_model_key?: string;
   closed_at: number;
@@ -73,7 +76,8 @@ export interface IssueFields {
   stage?: string;
   project_sync_id?: string;
   agent_sync_id?: string;
-  agent_backend_sync_id?: string;
+  engine_profile_sync_id?: string;
+  device_fingerprint?: string;
   llm_provider_key?: string;
   llm_model_key?: string;
   label_sync_ids?: string[];

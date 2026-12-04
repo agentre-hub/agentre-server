@@ -113,7 +113,7 @@
     "expand": "Show details",
     "collapse": "Hide details",
     "runnableAgents": "Agents that can run here",
-    "rankLabel": "Rank {{rank}}",
+    "rankLabel": "Choice {{rank}}",
     "projects": "Projects",
     "configured": "Configured",
     "notConfigured": "Not configured",
@@ -140,13 +140,15 @@
     "mobile": {
       "onlineSummary": "{{online}} / {{total}} online",
       "upgradable": "Upgrade available"
-    }
+    },
+    "reorderFailed": "The device order was not saved; it is back to the order on the server.",
+    "rankDefault": "Default"
   },
   "upgrade": {
     "badge": "Upgradable to {{version}}",
-    "blockedBadge": "Too old",
-    "blockedTitle": "Too old to connect",
-    "blockedBody": "This machine is online, but its conversations stay out of reach until agentred is upgraded there.",
+    "blockedBadge": "Version mismatch",
+    "blockedTitle": "The two sides run different versions",
+    "blockedBody": "This machine is online, but its conversations are out of reach. Both sides must use the same version.",
     "availableTitle": "New version {{version}}",
     "availableBody": "Upgrading restarts agentred: conversations running on it are interrupted, and what they already produced is kept.",
     "commandLabel": "Run on that machine",

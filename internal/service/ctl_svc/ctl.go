@@ -20,6 +20,7 @@ import (
 	"github.com/agentre-hub/agentre/pkg/wire/agentrewire"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/personal_token_entity"
+	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
@@ -61,21 +62,24 @@ type CtlSvc interface {
 }
 
 type ctlSvc struct {
-	org    OrgWriter
-	engine EngineWriter
-	newKey func() string
-	// writeBatch 把一次写入涉及的全部行并成一个事务、提交后广播一次
-	// （workspace_svc.WithOrgWriteBatch）。
+	org      OrgWriter
+	engine   EngineWriter
+	profiles ProfileWriter
+	newKey   func() string
+	// writeBatch 把一次写入涉及的全部行并成一个事务、提交后广播一次（orgwrite.WithBatch）。
 	writeBatch func(ctx context.Context, userID int64, fn func(context.Context) error) error
 }
 
-// New 构造执行者。org / engine 为 nil 时每次调用现取 workspace_svc / engine_svc 的
-// 默认单例（engine_svc 的默认值由 main 在 cago 启动前装配，构造期钉死会拿到旧的那份）。
-func New(org OrgWriter, engine EngineWriter) CtlSvc {
-	return &ctlSvc{org: org, engine: engine, newKey: newModelKey, writeBatch: workspace_svc.WithOrgWriteBatch}
+// New 构造执行者。org / engine / profiles 为 nil 时每次调用现取 workspace_svc / engine_svc
+// 的默认单例（engine_svc 的默认值由 main 在 cago 启动前装配，构造期钉死会拿到旧的那份）。
+func New(org OrgWriter, engine EngineWriter, profiles ProfileWriter) CtlSvc {
+	return &ctlSvc{
+		org: org, engine: engine, profiles: profiles,
+		newKey: newModelKey, writeBatch: orgwrite.WithBatch,
+	}
 }
 
-var defaultSvc CtlSvc = New(nil, nil)
+var defaultSvc CtlSvc = New(nil, nil, nil)
 
 func Default() CtlSvc     { return defaultSvc }
 func SetDefault(s CtlSvc) { defaultSvc = s }
@@ -92,6 +96,13 @@ func (s *ctlSvc) engineWriter() EngineWriter {
 		return s.engine
 	}
 	return engine_svc.Default()
+}
+
+func (s *ctlSvc) profileWriter() ProfileWriter {
+	if s.profiles != nil {
+		return s.profiles
+	}
+	return engine_svc.Profiles()
 }
 
 // Error 是一次 ctl 请求的明确拒绝：Status 是 HTTP 状态，Msg 原样进 `{"error": …}`，
@@ -116,12 +127,6 @@ func unsupported(format string, a ...any) error {
 	return &Error{Status: http.StatusUnprocessableEntity, Msg: fmt.Sprintf(format, a...)}
 }
 
-// ErrSendHandledByAgentred 是 `agrctl send` 打到 server 上时的回答：控制台会话里的 send 由会话
-// 所在的 agentred 以账号对端身份执行（spec 2026-11-25 决策 12），server 从不派发。还在打这里的
-// 是旧版 agentred（421，agrctl 按执行失败退出）。
-var ErrSendHandledByAgentred = &Error{Status: http.StatusMisdirectedRequest, Msg: "send from a session is handled by the agentred that owns the session, " +
-	"not by the account server; upgrade that agentred"}
-
 // kindNames 是错误消息与变更清单里的资源名，与 agrctl 的资源名一致。
 var kindNames = map[agentrewire.CtlKind]string{
 	agentrewire.CtlKind_CTL_KIND_AGENT:      "agent",
@@ -129,7 +134,7 @@ var kindNames = map[agentrewire.CtlKind]string{
 	agentrewire.CtlKind_CTL_KIND_PROJECT:    "project",
 	agentrewire.CtlKind_CTL_KIND_PROVIDER:   "provider",
 	agentrewire.CtlKind_CTL_KIND_MODEL:      "model",
-	agentrewire.CtlKind_CTL_KIND_BACKEND:    "backend",
+	agentrewire.CtlKind_CTL_KIND_ENGINE:     "engine",
 }
 
 // Handle 见接口注释。

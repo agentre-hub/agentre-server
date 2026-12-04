@@ -42,6 +42,21 @@ func (m *MockSyncObjectRepo) EXPECT() *MockSyncObjectRepoMockRecorder {
 	return m.recorder
 }
 
+// CountLiveByKind mocks base method.
+func (m *MockSyncObjectRepo) CountLiveByKind(ctx context.Context, userID int64, kind string) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CountLiveByKind", ctx, userID, kind)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CountLiveByKind indicates an expected call of CountLiveByKind.
+func (mr *MockSyncObjectRepoMockRecorder) CountLiveByKind(ctx, userID, kind any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountLiveByKind", reflect.TypeOf((*MockSyncObjectRepo)(nil).CountLiveByKind), ctx, userID, kind)
+}
+
 // CreateBatch mocks base method.
 func (m *MockSyncObjectRepo) CreateBatch(ctx context.Context, objs []*sync_entity.SyncObject) error {
 	m.ctrl.T.Helper()
@@ -146,6 +161,21 @@ func (mr *MockSyncObjectRepoMockRecorder) FindMany(ctx, userID, syncIDs any) *go
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindMany", reflect.TypeOf((*MockSyncObjectRepo)(nil).FindMany), ctx, userID, syncIDs)
 }
 
+// ListAllByKindAfter mocks base method.
+func (m *MockSyncObjectRepo) ListAllByKindAfter(ctx context.Context, kind string, afterID int64, limit int) ([]*sync_entity.SyncObject, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListAllByKindAfter", ctx, kind, afterID, limit)
+	ret0, _ := ret[0].([]*sync_entity.SyncObject)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListAllByKindAfter indicates an expected call of ListAllByKindAfter.
+func (mr *MockSyncObjectRepoMockRecorder) ListAllByKindAfter(ctx, kind, afterID, limit any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListAllByKindAfter", reflect.TypeOf((*MockSyncObjectRepo)(nil).ListAllByKindAfter), ctx, kind, afterID, limit)
+}
+
 // ListByKinds mocks base method.
 func (m *MockSyncObjectRepo) ListByKinds(ctx context.Context, userID int64, kinds []string) ([]*sync_entity.SyncObject, error) {
 	m.ctrl.T.Helper()
@@ -191,6 +221,20 @@ func (mr *MockSyncObjectRepoMockRecorder) ListSince(ctx, userID, cursor, limit a
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListSince", reflect.TypeOf((*MockSyncObjectRepo)(nil).ListSince), ctx, userID, cursor, limit)
 }
 
+// ReplacePayload mocks base method.
+func (m *MockSyncObjectRepo) ReplacePayload(ctx context.Context, id int64, payload string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReplacePayload", ctx, id, payload)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ReplacePayload indicates an expected call of ReplacePayload.
+func (mr *MockSyncObjectRepoMockRecorder) ReplacePayload(ctx, id, payload any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReplacePayload", reflect.TypeOf((*MockSyncObjectRepo)(nil).ReplacePayload), ctx, id, payload)
+}
+
 // Save mocks base method.
 func (m *MockSyncObjectRepo) Save(ctx context.Context, obj *sync_entity.SyncObject) error {
 	m.ctrl.T.Helper()
@@ -203,6 +247,36 @@ func (m *MockSyncObjectRepo) Save(ctx context.Context, obj *sync_entity.SyncObje
 func (mr *MockSyncObjectRepoMockRecorder) Save(ctx, obj any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Save", reflect.TypeOf((*MockSyncObjectRepo)(nil).Save), ctx, obj)
+}
+
+// StorageBytesByAllUsers mocks base method.
+func (m *MockSyncObjectRepo) StorageBytesByAllUsers(ctx context.Context) (map[int64]int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "StorageBytesByAllUsers", ctx)
+	ret0, _ := ret[0].(map[int64]int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// StorageBytesByAllUsers indicates an expected call of StorageBytesByAllUsers.
+func (mr *MockSyncObjectRepoMockRecorder) StorageBytesByAllUsers(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "StorageBytesByAllUsers", reflect.TypeOf((*MockSyncObjectRepo)(nil).StorageBytesByAllUsers), ctx)
+}
+
+// StorageBytesByUsers mocks base method.
+func (m *MockSyncObjectRepo) StorageBytesByUsers(ctx context.Context, userIDs []int64) (map[int64]int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "StorageBytesByUsers", ctx, userIDs)
+	ret0, _ := ret[0].(map[int64]int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// StorageBytesByUsers indicates an expected call of StorageBytesByUsers.
+func (mr *MockSyncObjectRepoMockRecorder) StorageBytesByUsers(ctx, userIDs any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "StorageBytesByUsers", reflect.TypeOf((*MockSyncObjectRepo)(nil).StorageBytesByUsers), ctx, userIDs)
 }
 
 // Tombstone mocks base method.

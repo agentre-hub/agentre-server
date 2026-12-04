@@ -23,7 +23,9 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/dberr"
 	"github.com/agentre-hub/agentre-server/internal/pkg/hashutil"
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/pkg/usercode"
+	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_flow_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_token_repo"
@@ -66,8 +68,8 @@ type DeviceSvc interface {
 type DeviceDataPurger interface {
 	// PurgeDeviceLocalPaths 清掉该设备上报的本机路径清单（R18）。
 	PurgeDeviceLocalPaths(ctx context.Context, deviceID int64) error
-	// PurgeDeviceSyncObjects 把只属于这台机器的账号级同步对象（指向它的 agent
-	// backend、它上面的项目路径）落墓碑。
+	// PurgeDeviceSyncObjects 把只属于这台机器的账号级同步对象（它上面的项目路径、
+	// 按（运行时, 设备）存的 CLI 覆盖）落墓碑。
 	PurgeDeviceSyncObjects(ctx context.Context, userID int64, fingerprint string) error
 	// PurgeDeviceDeleteTodos 清掉挂在这台机器上、永远执行不了的会话删除待办
 	// （会话镜像决策 7）。删除一条对话时机器要是离线，server 那份当场清掉、给那台
@@ -115,10 +117,35 @@ var defaultSvc DeviceSvc
 func Default() DeviceSvc     { return defaultSvc }
 func SetDefault(s DeviceSvc) { defaultSvc = s }
 
+// tokenRevoker 是封禁需要的额外能力。不并进 DeviceSvc：设备端点用不到它，测试里那些
+// 只覆盖自己端点的小桩也不必为它写一个空实现。
+type tokenRevoker interface {
+	RevokeAllTokens(ctx context.Context, userID int64) error
+}
+
+// RevokeAllTokens 作废一个账号全部设备名下的令牌（封禁用）。设备行与设备状态都不动，
+// 解封之后那台机器重新登录即可。未装配时是空操作，由调用方决定是否把它当作失败。
+func RevokeAllTokens(ctx context.Context, userID int64) error {
+	s := defaultSvc
+	if s == nil {
+		return nil
+	}
+	r, ok := s.(tokenRevoker)
+	if !ok {
+		return nil
+	}
+	return r.RevokeAllTokens(ctx, userID)
+}
+
 // New 构造设备服务。
 func New(cfg Config) *deviceSvc {
 	return &deviceSvc{cfg: cfg, now: func() int64 { return time.Now().UnixMilli() }}
 }
+
+// 有效期与轮询间隔在**用到的那一刻**从运行设置读（规格 2026-12-03 决策 8）：管理员改完
+// 立刻对新签发 / 新开的流程生效，已经签发的按它自己落库 / 落 Redis 的那个时刻到期。
+func (s *deviceSvc) accessTTL() time.Duration  { return runtimesettings.Current().AccessTTL }
+func (s *deviceSvc) refreshTTL() time.Duration { return runtimesettings.Current().RefreshTTL }
 
 func (s *deviceSvc) OwnedDevice(ctx context.Context, userID, deviceID int64) (*device_entity.Device, error) {
 	d, err := device_repo.Device().Find(ctx, deviceID)
@@ -157,7 +184,7 @@ func (s *deviceSvc) Rename(ctx context.Context, userID, deviceID int64, displayN
 	return d.EffectiveName(), nil
 }
 
-// uniqueKeyUserCodePending 是 user_code 唯一键的名字（migrations/202609120101_initial_schema.go）。
+// uniqueKeyUserCodePending 是 user_code 唯一键的名字（migrations/202612010102_device_baseline.go）。
 // pending_flag 是 MySQL 表达「部分唯一索引」的写法：生成列不能带表达式排除已过期、
 // 未结算的行（会撞 ERROR 3763），所以过期但还没被清理/结算的行仍会占着 user_code，
 // 重新生成的码撞见它是预期内的常规碰撞，不是异常。
@@ -168,6 +195,8 @@ const maxUserCodeCollisions = 5
 
 func (s *deviceSvc) Authorize(ctx context.Context, in AuthorizeInput) (*AuthorizeOutput, error) {
 	now := s.now()
+	// 一次读到两个值：回给客户端的 interval / expires_in 与写进 flow 行的必须是同一份。
+	settings := runtimesettings.Current()
 	dc, err := randomBase32(32)
 	if err != nil {
 		return nil, err
@@ -184,8 +213,8 @@ func (s *deviceSvc) Authorize(ctx context.Context, in AuthorizeInput) (*Authoriz
 			ClientName:        in.Name,
 			Platform:          in.Platform,
 			Version:           in.Version,
-			IntervalSeconds:   int(s.cfg.PollInterval / time.Second),
-			ExpiresAt:         now + s.cfg.FlowTTL.Milliseconds(),
+			IntervalSeconds:   int(settings.PollInterval / time.Second),
+			ExpiresAt:         now + settings.DeviceCodeTTL.Milliseconds(),
 			Createtime:        now,
 		}
 		err := device_flow_repo.DeviceFlow().Create(ctx, flow)
@@ -217,8 +246,8 @@ func (s *deviceSvc) Authorize(ctx context.Context, in AuthorizeInput) (*Authoriz
 		UserCode:                uc,
 		VerificationURI:         base,
 		VerificationURIComplete: base + "?user_code=" + uc,
-		Interval:                int(s.cfg.PollInterval / time.Second),
-		ExpiresIn:               int(s.cfg.FlowTTL / time.Second),
+		Interval:                int(settings.PollInterval / time.Second),
+		ExpiresIn:               int(settings.DeviceCodeTTL / time.Second),
 	}, nil
 }
 
@@ -395,11 +424,15 @@ func (s *deviceSvc) issueTokenPair(
 		return nil, err
 	}
 	ip, ua := clientInfoFromCtx(ctx)
+	// 一次读到两个值：落库的两个到期时刻与回给客户端的 expires_in 必须一致。两者都记在行上，
+	// 之后改设置只影响之后新签发的令牌。
+	accessTTL, refreshTTL := s.accessTTL(), s.refreshTTL()
 	token := &device_token_entity.DeviceToken{
 		DeviceID:         d.ID,
 		RefreshTokenHash: hashutil.SHA256Hex(refreshPlain),
 		AccessTokenHash:  hashutil.SHA256Hex(access),
-		RefreshExpiresAt: nowMs + s.cfg.RefreshTTL.Milliseconds(),
+		RefreshExpiresAt: nowMs + refreshTTL.Milliseconds(),
+		AccessExpiresAt:  nowMs + accessTTL.Milliseconds(),
 		UserAgent:        ua,
 		IP:               ip,
 		Createtime:       nowMs,
@@ -411,8 +444,8 @@ func (s *deviceSvc) issueTokenPair(
 	return &TokenOutput{
 		AccessToken:      access,
 		RefreshToken:     refreshPlain,
-		ExpiresIn:        int(s.cfg.AccessTTL / time.Second),
-		RefreshExpiresIn: int(s.cfg.RefreshTTL / time.Second),
+		ExpiresIn:        int(accessTTL / time.Second),
+		RefreshExpiresIn: int(refreshTTL / time.Second),
 		DeviceID:         d.ID,
 	}, nil
 }
@@ -603,8 +636,26 @@ func (s *deviceSvc) Revoke(ctx context.Context, deviceID int64) error {
 		logger.Ctx(ctx).Warn("device_svc.Revoke: purge reported local paths failed",
 			zap.Int64("deviceId", deviceID), zap.Error(err))
 	}
-	s.purgeDeviceScopedData(ctx, deviceID)
+	// 设备情况上报（规格 2026-11-25）同样按 device_id 归属：同一指纹重新配对会复用同一行
+	// devices，留着旧上报就会让刚回来的机器顶着撤销前的情况出现。
+	if err := device_facts_repo.DeviceFacts().DeleteByDevice(ctx, deviceID); err != nil {
+		logger.Ctx(ctx).Warn("device_svc.Revoke: delete device facts failed",
+			zap.Int64("deviceId", deviceID), zap.Error(err))
+	}
+	// 账号级清理（按账号与指纹圈定）同样是从属后果，读不到设备行就跳过；它读出的那行设备
+	// 顺带用来发「设备清单变了」：账号里还连着的各端（桌面、控制台、会话的设备选择）都只在
+	// 这一声 device_presence 上重读整份列表，不发就一直挂着已经不在账号里的那台机器。发送
+	// 失败只记日志——撤销已经生效。
+	if d := s.purgeDeviceScopedData(ctx, deviceID); d != nil {
+		accountchan_svc.BroadcastSignalBestEffort(ctx, d.UserID, accountchan_svc.FrameTypeDevicePresence)
+	}
 	return nil
+}
+
+// RevokeAllTokens 撤销一个账号名下全部设备的凭据，但保留设备行（规格 2026-12-03
+// 决策 15：封禁立即作废全部设备令牌，解封后设备需要重新登录）。
+func (s *deviceSvc) RevokeAllTokens(ctx context.Context, userID int64) error {
+	return device_token_repo.DeviceToken().RevokeAllForUser(ctx, userID, s.now())
 }
 
 // revokeCredentials 撤销一台设备的凭据：整条刷新链与设备状态。
@@ -685,24 +736,26 @@ func (s *deviceSvc) MintCLIChild(ctx context.Context, in MintCLIChildInput) (*To
 }
 
 // purgeDeviceScopedData 让「只属于这台设备」的东西跟着它一起离开账号：它的 CLI 路径
-// 覆盖与它上面的项目路径（落墓碑，取值见 sync_svc.deviceScopedKinds），以及挂在它上面、
-// 此后永远执行不了的会话删除待办（直接清掉，会话镜像决策 7）。工作区不动——projects /
+// 覆盖与它上面的项目路径（落墓碑，取值见 sync_svc.deviceScopedKinds），挂在它上面、
+// 此后永远执行不了的会话删除待办（直接清掉，会话镜像决策 7），以及 agentred 手里缓存的
+// 供应商租约（经账号通道吊销）。工作区不动——projects /
 // agents / departments 一行也不碰，它们属于账号而不属于某台机器；账号里那些已保存的
 // 对话同样留着，只是变成只读。
 //
-// **指向它的 agent backend 也不在此列**，尽管后端现在明确带着自己的运行设备：那是一份
-// 可以改指到另一台机器的配置，撤销之后它在控制台里如实标成「设备已撤销」等着用户改指
-// （规格 2026-08-21 决策 8），替用户删掉才是丢东西。
+// **引擎配置也不在此列**：它不带设备（规格 2026-11-25 决策 2），撤销一台机器碰不到它，
+// 也就没有「改指到另一台机器」这回事。
 //
 // 这里要多读一次 devices：这两件事都按（账号, agentred 指纹）圈定，而 Revoke 的入参
 // 只有 deviceID，回答不了「哪个账号、哪台机器」。读不到就跳过——绝不能拿一个空指纹
 // 去清，那会命中账号下每一行没写机器的同类对象。
-func (s *deviceSvc) purgeDeviceScopedData(ctx context.Context, deviceID int64) {
+//
+// 交回读到的设备行，调用方拿它的账号再发一声「设备清单变了」，不必重读。
+func (s *deviceSvc) purgeDeviceScopedData(ctx context.Context, deviceID int64) *device_entity.Device {
 	d, err := device_repo.Device().Find(ctx, deviceID)
 	if err != nil || d == nil {
 		logger.Ctx(ctx).Warn("device_svc.Revoke: cannot resolve the revoked device, skipping account-level purge",
 			zap.Int64("deviceId", deviceID), zap.Error(err))
-		return
+		return nil
 	}
 	if err := deviceDataPurger.PurgeDeviceSyncObjects(ctx, d.UserID, d.Fingerprint); err != nil {
 		logger.Ctx(ctx).Warn("device_svc.Revoke: purge device-scoped sync objects failed",
@@ -713,6 +766,13 @@ func (s *deviceSvc) purgeDeviceScopedData(ctx context.Context, deviceID int64) {
 		logger.Ctx(ctx).Warn("device_svc.Revoke: purge pending session deletes failed",
 			zap.Int64("deviceId", deviceID), zap.Int64("userId", d.UserID), zap.Error(err))
 	}
+	// agentred 内存里缓存的供应商租约（规格 2026-11-25「凭据 › agentred：按需租用」）：撤销
+	// 之后续租已经会被拒，这条信号让它立即丢掉手里那份，不必等到期。只有 agentred 租 key；
+	// 没有指纹就不发——空设备作用域的意思是「账号下每一台」。
+	if d.Kind == device_entity.KindAgentred && d.Fingerprint != "" {
+		accountchan_svc.RevokeLeasesBestEffort(ctx, d.UserID, []string{d.Fingerprint}, nil)
+	}
+	return d
 }
 
 // DeviceView 是设备列表里的一行，**服务层自己的形状**。

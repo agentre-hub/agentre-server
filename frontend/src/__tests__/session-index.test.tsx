@@ -21,7 +21,10 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import DeleteSessionDialog from "@/components/session/DeleteSessionDialog";
-import SessionIndex, { LoadMore } from "@/components/session/SessionIndex";
+import SessionIndex, {
+  LoadMore,
+  type SessionPathTarget,
+} from "@/components/session/SessionIndex";
 import { edgeClasses } from "./helpers/edge-classes";
 import { formatRelativeTime, matchesSessionFilter } from "@/lib/sessionView";
 import i18n from "@/i18n";
@@ -38,13 +41,20 @@ vi.mock("@agentre-hub/agentre-ui", async (importOriginal) => {
   return {
     ...actual,
     ImportSessionDialog: ({
+      ports,
       onImported,
     }: {
+      ports: {
+        devices: { name: string; kind?: string; fingerprint?: string }[];
+      };
       onImported: (outcome: { sessionId: string }) => void;
     }) => (
       <button
         type="button"
         data-testid="fake-import-done"
+        data-devices={ports.devices
+          .map((d) => [d.name, d.kind, d.fingerprint].join("|"))
+          .join(",")}
         onClick={() => onImported({ sessionId: "imported-1" })}
       />
     ),
@@ -140,11 +150,7 @@ function groupToggleFor(label: string): HTMLElement {
  * 宿主编会话地址的那一格（本站的真实实现在 Chat：lib/sessionAddress）。索引只管把
  * 整行交出去，未保存的行要带上机器——替身照这个形状编，断言才看得出交出来的是什么。
  */
-function fakeSessionPath(target: {
-  deviceId: number;
-  conversationId: string;
-  saved?: boolean;
-}): string {
+function fakeSessionPath(target: SessionPathTarget): string {
   return target.saved === false
     ? `/chat/${target.conversationId}?device=${target.deviceId}`
     : `/chat/${target.conversationId}`;
@@ -507,6 +513,74 @@ describe("统一会话索引", () => {
     expect(
       screen.getByRole("link", { name: /重构登录页/ }).getAttribute("href"),
     ).toBe("/chat/42?device=20");
+  });
+
+  /**
+   * 承载设备已从账号移除（spec 2026-11-30「会话所在设备已移除」）：账号镜像里仍有
+   * 这一条，GET /v1/devices 却认不出它的机器。已保存的行凭会话号就打得开。
+   */
+  it("设备不在名单里的已保存行仍是一条真链接：地址只凭会话号", () => {
+    renderIndex({
+      axis: "project",
+      rows: [
+        row({
+          key: "gone",
+          conversationId: "77",
+          deviceId: undefined,
+          title: "设备已移除的会话",
+        }),
+      ],
+    });
+
+    expect(
+      screen
+        .getByRole("link", { name: /设备已移除的会话/ })
+        .getAttribute("href"),
+    ).toBe("/chat/77");
+  });
+
+  it("设备不在名单里的已保存行点得开：整行交给宿主右栏", () => {
+    const onSelect = vi.fn();
+    renderIndex({
+      axis: "project",
+      rows: [
+        row({
+          key: "gone",
+          conversationId: "77",
+          deviceId: undefined,
+          title: "设备已移除的会话",
+        }),
+      ],
+      onSelect,
+    });
+
+    fireEvent.click(screen.getByRole("link", { name: /设备已移除的会话/ }));
+
+    expect(onSelect).toHaveBeenCalledOnce();
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({ key: "gone", conversationId: "77" }),
+    );
+  });
+
+  it("未保存且认不出机器的行仍打不开：没有链接，点了也不交给宿主", () => {
+    const onSelect = vi.fn();
+    renderIndex({
+      axis: "project",
+      rows: [
+        row({
+          key: "unknown",
+          conversationId: "78",
+          deviceId: undefined,
+          saved: false,
+          title: "机器不明的会话",
+        }),
+      ],
+      onSelect,
+    });
+
+    expect(screen.queryByRole("link", { name: /机器不明的会话/ })).toBeNull();
+    fireEvent.click(screen.getByText("机器不明的会话"));
+    expect(onSelect).not.toHaveBeenCalled();
   });
 
   /**
@@ -1452,6 +1526,33 @@ describe("统一会话索引：↑↓ 键盘导航 + Enter 打开", () => {
     expect(document.activeElement?.getAttribute("data-nav-target")).toBe("a");
   });
 
+  it("设备不在名单里的已保存行同样走得到、按得开", () => {
+    const onSelect = vi.fn();
+    renderIndex({
+      axis: "time",
+      rows: [
+        row({
+          key: "gone",
+          conversationId: "77",
+          deviceId: undefined,
+          title: "设备已移除的会话",
+        }),
+      ],
+      onSelect,
+    });
+    const nav = screen.getByTestId("session-index-nav");
+
+    fireEvent.keyDown(nav, { key: "ArrowDown" });
+    expect(document.activeElement?.getAttribute("data-nav-target")).toBe(
+      "gone",
+    );
+    fireEvent.keyDown(nav, { key: "Enter" });
+
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({ key: "gone", conversationId: "77" }),
+    );
+  });
+
   it("Enter 打开当前这条：桌面交给宿主的右栏（onSelect）", () => {
     const onSelect = vi.fn();
     renderIndex({ axis: "time", rows: [first, second], onSelect });
@@ -1629,6 +1730,33 @@ describe("统一会话索引：组的收放与「查看全部 N」", () => {
     );
     expect(bubble?.textContent).toContain("等你批");
     expect(bubble?.textContent).not.toContain("读过的闲会话");
+  });
+
+  it("设备不在名单里的已保存行在收起的 attention 气泡里仍是一条链接", () => {
+    const { container } = renderIndex({
+      axis: "project",
+      rows: [
+        row({
+          key: "gone",
+          conversationId: "77",
+          deviceId: undefined,
+          title: "设备已移除的会话",
+          waitingForInput: true,
+        }),
+      ],
+    });
+
+    fireEvent.click(groupToggleFor("agentre-server"));
+
+    const bubble = container.querySelector(
+      '[data-slot="agent-attention-bubble"]',
+    );
+    expect(bubble).not.toBeNull();
+    expect(
+      within(bubble as HTMLElement)
+        .getByRole("link", { name: /设备已移除的会话/ })
+        .getAttribute("href"),
+    ).toBe("/chat/77");
   });
 
   it("跑挂过的那条也冒出来——气泡认的是 attention 判定，不只是「等你按」", () => {
@@ -2658,5 +2786,76 @@ describe("统一会话索引：项目树", () => {
     expect(
       screen.queryByRole("button", { name: /^Toggle .* sessions$/ }),
     ).toBeNull();
+  });
+});
+
+/**
+ * 同名设备（规格 2026-11-30）：机器组头用**整份**名单算出的标签，所以收了范围
+ * 只剩一台时后缀仍在。共享的 MachineInfo 装不下这些格，控制台自己的机器行带着
+ * kind / fingerprint / label。
+ */
+describe("机器轴的组头：同名设备", () => {
+  const sameName = [
+    {
+      deviceId: 9,
+      name: "MacBook Pro",
+      online: true,
+      kind: "agentred",
+      fingerprint: "sha256:bbbbbb2222",
+      label: {
+        name: "MacBook Pro",
+        kind: "agentred" as const,
+        fingerprint: "",
+      },
+    },
+    {
+      deviceId: 10,
+      name: "MacBook Pro",
+      online: true,
+      kind: "desktop",
+      fingerprint: "sha256:aaaaaa1111",
+      label: {
+        name: "MacBook Pro",
+        kind: "desktop" as const,
+        fingerprint: "",
+      },
+    },
+  ];
+
+  function headerText(deviceId: number): string {
+    return (
+      within(screen.getByTestId(`group-device-${deviceId}`)).getByTestId(
+        "group-header",
+      ).textContent ?? ""
+    );
+  }
+
+  it("Given two machines share a name, When the machine axis renders, Then each group header adds its kind", () => {
+    renderIndex({ axis: "machine", rows: [], machines: sameName });
+
+    expect(headerText(9)).toContain("MacBook Pro (agentred)");
+    expect(headerText(10)).toContain("MacBook Pro (Desktop)");
+  });
+
+  it("Given two machines share a name, When the import dialog opens, Then it gets the kind and fingerprint that tell them apart", async () => {
+    renderIndex({ axis: "machine", rows: [], machines: sameName });
+
+    openMenu(await screen.findByTestId("import-menu-device-9-trigger"));
+    fireEvent.click(await screen.findByTestId("import-menu-device-9-item"));
+    expect(
+      (await screen.findByTestId("fake-import-done")).dataset.devices,
+    ).toBe(
+      "MacBook Pro|agentred|sha256:bbbbbb2222,MacBook Pro|desktop|sha256:aaaaaa1111",
+    );
+  });
+
+  it("Given the scope is narrowed to one machine, When its group renders, Then the suffix stays", () => {
+    renderIndex({
+      axis: "machine",
+      rows: [],
+      machines: sameName.filter((m) => m.deviceId === 10),
+    });
+
+    expect(headerText(10)).toContain("MacBook Pro (Desktop)");
   });
 });

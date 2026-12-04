@@ -218,6 +218,25 @@ describe("手机设备列表", () => {
     expect(screen.queryByTestId("device-expand-1")).toBeNull();
   });
 
+  it("同名设备：行上带类型后缀（规格 2026-11-30）", async () => {
+    mockConsole([
+      { ...workstation, display_name: "Studio" },
+      { ...laptop, name: "Studio" },
+      macMini,
+    ]);
+    renderAt("/devices");
+
+    expect((await screen.findByTestId("device-row-1")).textContent).toContain(
+      "Studio (agentred)",
+    );
+    expect(screen.getByTestId("device-row-3").textContent).toContain(
+      "Studio (Desktop)",
+    );
+    expect(screen.getByTestId("device-row-2").textContent).not.toContain(
+      "mac-mini (",
+    );
+  });
+
   it("页头：标题、「N / M 台在线」、＋ 打开添加设备", async () => {
     mockConsole();
     renderAt("/devices");
@@ -292,7 +311,7 @@ describe("手机设备详情页", () => {
       name: "Agents that can run here",
     });
     expect(await within(agents).findByText("Backend Agent")).toBeTruthy();
-    expect(within(agents).getByText("Rank 1")).toBeTruthy();
+    expect(within(agents).getByText("Default")).toBeTruthy();
 
     const projects = within(page).getByRole("region", { name: "Projects" });
     expect(within(projects).getByText("agentre-server")).toBeTruthy();
@@ -412,7 +431,8 @@ describe("手机设备详情页", () => {
     setMobile(false);
     mockConsole();
     renderAt("/devices/1");
-    expect(await screen.findByTestId("device-expand-1")).toBeTruthy();
+    const row = await screen.findByTestId("device-row-1");
+    expect(within(row).getByRole("button", { name: /^expand /i })).toBeTruthy();
     expect(screen.getByTestId("where").textContent).toBe("/devices");
     expect(screen.queryByTestId("device-detail-mobile")).toBeNull();
   });

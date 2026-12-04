@@ -16,6 +16,10 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/ginctx"
 )
 
+// quotaFunc 每次请求取一次当前配额。限流配额是后台可改的运行设置（规格 2026-12-03
+// 决策 9），因此它不能和中间件一样建一次就定死。
+type quotaFunc func() int64
+
 // perKeyLimit 是本文件全部限流中间件的**唯一**实现。
 //
 // 每个端点之间只有两处不同：Redis 里的计数前缀，以及「这一次算在谁头上」。把这
@@ -27,8 +31,12 @@ import (
 //
 // keyOf 返回的第二个值是「这次请求受不受这道限流管辖」——按账号那道在取不到
 // user_id 时不限流（交给后面的 handler 去回 401），按 IP 那道则一律管辖。
-func perKeyLimit(prefix string, quota int64, keyOf func(*gin.Context) (string, bool)) gin.HandlerFunc {
-	return perKeyLimitWith(limit.NewPeriodLimit(windowSeconds, quota, redis.Default(), prefix), keyOf)
+func perKeyLimit(prefix string, quota quotaFunc, keyOf func(*gin.Context) (string, bool)) gin.HandlerFunc {
+	return perKeyLimitWith(func(q int64) periodTaker {
+		// cago 的限流器把配额当构造参数，所以每请求造一个。它只是三个字段的不可变
+		// 结构体，一次分配而已。
+		return limit.NewPeriodLimit(windowSeconds, q, redis.Default(), prefix)
+	}, quota, keyOf)
 }
 
 // windowSeconds 是所有端点共用的计数窗口，也是 429 里 Retry-After 的取值来源。
@@ -40,16 +48,18 @@ type periodTaker interface {
 	Take(ctx context.Context, key string) (func() error, error)
 }
 
-func perKeyLimitWith(taker periodTaker, keyOf func(*gin.Context) (string, bool)) gin.HandlerFunc {
+func perKeyLimitWith(takerOf func(int64) periodTaker, quota quotaFunc,
+	keyOf func(*gin.Context) (string, bool)) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		key, subject := keyOf(c)
 		if !subject {
 			c.Next()
 			return
 		}
+		// 配额在这里读，不是构造时：改了运行设置，同一套路由的下一次请求就按新值算。
 		// Take 返回的 cancel 用来「撤销这次计数」，这里不需要：请求已经发生了，
 		// 就该算数。
-		_, err := taker.Take(c.Request.Context(), key)
+		_, err := takerOf(quota()).Take(c.Request.Context(), key)
 		if err == nil {
 			c.Next()
 			return
@@ -70,7 +80,7 @@ func perKeyLimitWith(taker periodTaker, keyOf func(*gin.Context) (string, bool))
 }
 
 // byIP 按来源 IP 归集，一律受管辖。
-func byIP(c *gin.Context) (string, bool) { return c.ClientIP(), true }
+func byIP(c *gin.Context) (string, bool) { return ginctx.ClientIP(c), true }
 
 // byAccount 按账号归集。账号 id 由 SessionAuth 放进上下文，因此挂了这道限流的
 // 分组必须排在它后面；取不到就不限流，让后面的 handler 去回 401。
@@ -82,24 +92,24 @@ func byAccount(c *gin.Context) (string, bool) {
 	return strconv.FormatInt(userID, 10), true
 }
 
-// AuthorizePerIPLimit：每 IP 每分钟最多 N 次（设备流）。
-func AuthorizePerIPLimit(quota int64) gin.HandlerFunc {
+// AuthorizePerIPLimit：每 IP 每分钟最多 quota() 次（设备流）。
+func AuthorizePerIPLimit(quota quotaFunc) gin.HandlerFunc {
 	return perKeyLimit("rl:authz", quota, byIP)
 }
 
 // GithubAuthorizePerIPLimit：GitHub OAuth authorize 端点的 IP 限流。与设备流 Authorize 用独立计数前缀。
-func GithubAuthorizePerIPLimit(quota int64) gin.HandlerFunc {
+func GithubAuthorizePerIPLimit(quota quotaFunc) gin.HandlerFunc {
 	return perKeyLimit("rl:github_authz", quota, byIP)
 }
 
 // GithubCallbackPerIPLimit：GitHub OAuth callback 端点的 IP 限流。与设备流 Authorize 用独立计数前缀。
-func GithubCallbackPerIPLimit(quota int64) gin.HandlerFunc {
+func GithubCallbackPerIPLimit(quota quotaFunc) gin.HandlerFunc {
 	return perKeyLimit("rl:github_callback", quota, byIP)
 }
 
 // PasskeyRegisterBeginPerIPLimit：通行密钥注册 begin 端点的 IP 限流。与设备流
 // Authorize、GitHub OAuth 各用独立计数前缀——一个端点被刷不该把另外几个一起锁死。
-func PasskeyRegisterBeginPerIPLimit(quota int64) gin.HandlerFunc {
+func PasskeyRegisterBeginPerIPLimit(quota quotaFunc) gin.HandlerFunc {
 	return perKeyLimit("rl:passkey_reg_begin_ip", quota, byIP)
 }
 
@@ -107,7 +117,7 @@ func PasskeyRegisterBeginPerIPLimit(quota int64) gin.HandlerFunc {
 //
 // 按 IP 限流挡不住这一路：注册要求已登录，一个账号完全可以从任意多个出口发起，
 // 每次都在 Redis 上留一条 challenge。它必须跑在 SessionAuth 之后。
-func PasskeyRegisterBeginPerAccountLimit(quota int64) gin.HandlerFunc {
+func PasskeyRegisterBeginPerAccountLimit(quota quotaFunc) gin.HandlerFunc {
 	return perKeyLimit("rl:passkey_reg_begin_acct", quota, byAccount)
 }
 
@@ -116,12 +126,32 @@ func PasskeyRegisterBeginPerAccountLimit(quota int64) gin.HandlerFunc {
 // 只有按 IP 这一道：登录不要求任何标识（决策 10），此刻还没有账号可以按。计数前缀
 // 与注册那道分开——共用一个计数器，一次登录洪水就会把注册一起锁死，而这两件事的
 // 发起方完全不同。
-func PasskeyLoginBeginPerIPLimit(quota int64) gin.HandlerFunc {
+func PasskeyLoginBeginPerIPLimit(quota quotaFunc) gin.HandlerFunc {
 	return perKeyLimit("rl:passkey_login_begin_ip", quota, byIP)
 }
 
 // CredentialsIntrospectPerAccountLimit：/v1/credentials/introspect 按调用方账号限流。
 // 必须排在 DeviceJWT 之后——byAccount 读的是它放进上下文的账号。
-func CredentialsIntrospectPerAccountLimit(quota int64) gin.HandlerFunc {
+func CredentialsIntrospectPerAccountLimit(quota quotaFunc) gin.HandlerFunc {
 	return perKeyLimit("rl:credentials_introspect", quota, byAccount)
+}
+
+// EngineLeasePerDeviceLimit：/v1/engine/leases 按**已认证的设备**限流。
+//
+// 按 IP 会让同一出口后面的几台设备共用一份，按账号会让同账号的几台设备共用一份：一台
+// 被刷，其余的都拿不到租约。所以键只取鉴权放进上下文的设备 id：换供应商、用途或
+// access token 都不重开一桶。
+// 必须排在鉴权与 DenyCLIAndTokens 之后：前者给出设备 id，后者拒绝的请求根本不算数。
+func EngineLeasePerDeviceLimit(quota quotaFunc) gin.HandlerFunc {
+	return perKeyLimit("rl:engine_lease_device", quota, byDevice)
+}
+
+// byDevice 按已认证的设备归集；没有设备（理论上不会走到这里）就不限流，交给后面的
+// handler 按既有规则拒绝。
+func byDevice(c *gin.Context) (string, bool) {
+	deviceID := ginctx.DeviceID(c)
+	if deviceID == 0 {
+		return "", false
+	}
+	return strconv.FormatInt(deviceID, 10), true
 }

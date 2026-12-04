@@ -3,9 +3,11 @@ package auth_ctr_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -24,12 +26,14 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/user_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/user_identity_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/credstore"
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/pkg/session"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_identity_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_identity_repo/mock_user_identity_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_repo/mock_user_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/oauth_svc"
 )
 
 const testCookieName = "server_session"
@@ -38,7 +42,7 @@ func newAuthTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	testutils.Redis(t)
-	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default(), 86400)))
+	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default())))
 
 	testMux := muxtest.NewTestMux()
 	require.NoError(t, (&api.RouterDeps{Cfg: &bootstrap.ServerConfig{}}).
@@ -55,7 +59,7 @@ func newAuthTestServerSecure(t *testing.T) *httptest.Server {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	testutils.Redis(t)
-	auth := auth_svc.New(redis.Default(), session.New(redis.Default(), 86400))
+	auth := auth_svc.New(redis.Default(), session.New(redis.Default()))
 	auth.SetSecureCookies(true)
 	auth_svc.SetDefault(auth)
 
@@ -294,6 +298,7 @@ func TestMe_FillsGithubLogin(t *testing.T) {
 	// 模拟 user_repo 与 user_identity_repo：Me 会分别查用户行与账号关联的 GitHub 身份。
 	userMock := mock_user_repo.NewMockUserRepo(ctrl)
 	identityMock := mock_user_identity_repo.NewMockUserIdentityRepo(ctrl)
+	adminMock := mock_user_repo.NewMockAdminRepo(ctrl)
 
 	uid := int64(7103)
 	const githubLogin = "testuser"
@@ -317,16 +322,20 @@ func TestMe_FillsGithubLogin(t *testing.T) {
 			ProviderLogin: githubLogin,
 		}, nil)
 
+	adminMock.EXPECT().IsAdmin(gomock.Any(), uid).Return(true, nil)
+
 	// 注册 mock 到 svc；用完摘掉——单例是包级的，留着会跨用例活下去，后面任何一个
 	// 用例碰到这两个 repo 都会撞上一个已经 Finish 掉的 ctrl。
 	user_repo.RegisterUser(userMock)
 	user_identity_repo.RegisterUserIdentity(identityMock)
+	user_repo.RegisterAdmin(adminMock)
 	t.Cleanup(func() {
 		user_repo.RegisterUser(nil)
 		user_identity_repo.RegisterUserIdentity(nil)
+		user_repo.RegisterAdmin(nil)
 	})
 
-	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default(), 86400)))
+	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default())))
 
 	testMux := muxtest.NewTestMux()
 	require.NoError(t, (&api.RouterDeps{Cfg: &bootstrap.ServerConfig{}}).
@@ -353,12 +362,14 @@ func TestMe_FillsGithubLogin(t *testing.T) {
 			DisplayName string `json:"display_name"`
 			AvatarURL   string `json:"avatar_url"`
 			GithubLogin string `json:"github_login"`
+			IsAdmin     bool   `json:"is_admin"`
 		} `json:"data"`
 	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&envelope))
 	assert.Equal(t, uid, envelope.Data.UserID)
 	// 这是 RED 测试：github_login 应该填充，但当前它是空的。
 	assert.Equal(t, githubLogin, envelope.Data.GithubLogin, "github_login 应该从 user_identities.provider_login 读出来")
+	assert.True(t, envelope.Data.IsAdmin, "/me 的管理员身份应该来自 user_admins")
 }
 
 // 没有 GitHub 身份关联时，github_login 返回空字符串。
@@ -371,6 +382,7 @@ func TestMe_ReturnsEmptyGithubLoginWithoutGithubIdentity(t *testing.T) {
 
 	userMock := mock_user_repo.NewMockUserRepo(ctrl)
 	identityMock := mock_user_identity_repo.NewMockUserIdentityRepo(ctrl)
+	adminMock := mock_user_repo.NewMockAdminRepo(ctrl)
 
 	uid := int64(7104)
 
@@ -388,14 +400,18 @@ func TestMe_ReturnsEmptyGithubLoginWithoutGithubIdentity(t *testing.T) {
 		FindByUserAndProvider(gomock.Any(), uid, user_identity_entity.ProviderGithub).
 		Return(nil, nil)
 
+	adminMock.EXPECT().IsAdmin(gomock.Any(), uid).Return(false, nil)
+
 	user_repo.RegisterUser(userMock)
 	user_identity_repo.RegisterUserIdentity(identityMock)
+	user_repo.RegisterAdmin(adminMock)
 	t.Cleanup(func() {
 		user_repo.RegisterUser(nil)
 		user_identity_repo.RegisterUserIdentity(nil)
+		user_repo.RegisterAdmin(nil)
 	})
 
-	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default(), 86400)))
+	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default())))
 
 	testMux := muxtest.NewTestMux()
 	require.NoError(t, (&api.RouterDeps{Cfg: &bootstrap.ServerConfig{}}).
@@ -416,10 +432,74 @@ func TestMe_ReturnsEmptyGithubLoginWithoutGithubIdentity(t *testing.T) {
 	var envelope struct {
 		Data struct {
 			GithubLogin string `json:"github_login"`
+			IsAdmin     bool   `json:"is_admin"`
 		} `json:"data"`
 	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&envelope))
 	assert.Equal(t, "", envelope.Data.GithubLogin)
+	assert.False(t, envelope.Data.IsAdmin)
+}
+
+// 查管理员身份失败时 /me 必须报错，不能悄悄当成非管理员：否则后台入口会在一次
+// 数据库抖动后对一个真管理员消失。
+func TestMe_IsAdminLookupErrorFails(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	testutils.Redis(t)
+
+	ctrl := gomock.NewController(t)
+	t.Cleanup(ctrl.Finish)
+
+	userMock := mock_user_repo.NewMockUserRepo(ctrl)
+	identityMock := mock_user_identity_repo.NewMockUserIdentityRepo(ctrl)
+	adminMock := mock_user_repo.NewMockAdminRepo(ctrl)
+
+	uid := int64(7105)
+	userMock.EXPECT().Find(gomock.Any(), uid).
+		Return(&user_entity.User{ID: uid, Email: "test@example.com", Status: 1}, nil)
+	identityMock.EXPECT().
+		FindByUserAndProvider(gomock.Any(), uid, user_identity_entity.ProviderGithub).
+		Return(nil, nil)
+	boom := errors.New("connection refused")
+	adminMock.EXPECT().IsAdmin(gomock.Any(), uid).Return(false, boom)
+
+	user_repo.RegisterUser(userMock)
+	user_identity_repo.RegisterUserIdentity(identityMock)
+	user_repo.RegisterAdmin(adminMock)
+	t.Cleanup(func() {
+		user_repo.RegisterUser(nil)
+		user_identity_repo.RegisterUserIdentity(nil)
+		user_repo.RegisterAdmin(nil)
+	})
+
+	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default())))
+
+	testMux := muxtest.NewTestMux()
+	require.NoError(t, (&api.RouterDeps{Cfg: &bootstrap.ServerConfig{}}).
+		Router(context.Background(), testMux.Router))
+	server := httptest.NewServer(testMux.IRouter.(*gin.Engine))
+	t.Cleanup(server.Close)
+
+	sid, _ := startSession(t, uid)
+
+	req, err := http.NewRequest(http.MethodGet, server.URL+"/v1/auth/me", nil)
+	require.NoError(t, err)
+	req.AddCookie(&http.Cookie{Name: testCookieName, Value: sid})
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+
+	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+}
+
+// setRateLimits 把限流配额装进运行设置（路由每请求从这里读，规格 2026-12-03
+// 决策 9），并把原值装回去——用例之间不互相污染。
+func setRateLimits(t *testing.T, edit func(*runtimesettings.RateLimit)) {
+	t.Helper()
+	prev := runtimesettings.Current()
+	t.Cleanup(func() { runtimesettings.Set(prev) })
+	v := runtimesettings.Defaults()
+	edit(&v.RateLimit)
+	runtimesettings.Set(v)
 }
 
 // GithubAuthorize 端点按 IP 限流，超限返回 429 并带 Retry-After。
@@ -429,8 +509,9 @@ func TestGithubAuthorize_RateLimitByIP(t *testing.T) {
 
 	testMux := muxtest.NewTestMux()
 	const limit = 1 // 只允许 1 次，这样第二次直接超限
+	setRateLimits(t, func(rl *runtimesettings.RateLimit) { rl.GithubAuthorizePerIP = limit })
 	require.NoError(t, (&api.RouterDeps{
-		Cfg: &bootstrap.ServerConfig{RateLimit: bootstrap.RLConfig{GithubAuthorizePerIPPerMin: limit}},
+		Cfg: &bootstrap.ServerConfig{},
 	}).Router(context.Background(), testMux.Router))
 	server := httptest.NewServer(testMux.IRouter.(*gin.Engine))
 	t.Cleanup(server.Close)
@@ -464,8 +545,9 @@ func TestGithubCallback_RateLimitByIP(t *testing.T) {
 
 	testMux := muxtest.NewTestMux()
 	const limit = 1 // 只允许 1 次，这样第二次直接超限
+	setRateLimits(t, func(rl *runtimesettings.RateLimit) { rl.GithubCallbackPerIP = limit })
 	require.NoError(t, (&api.RouterDeps{
-		Cfg: &bootstrap.ServerConfig{RateLimit: bootstrap.RLConfig{GithubCallbackPerIPPerMin: limit}},
+		Cfg: &bootstrap.ServerConfig{},
 	}).Router(context.Background(), testMux.Router))
 	server := httptest.NewServer(testMux.IRouter.(*gin.Engine))
 	t.Cleanup(server.Close)
@@ -537,4 +619,103 @@ func TestUnderHTTPS_Logout_ClearsHostPrefixedCookieWithSecure(t *testing.T) {
 	setCookie := resp.Header.Get("Set-Cookie")
 	assert.Contains(t, setCookie, session.HostCookieName+"=")
 	assert.Contains(t, setCookie, "Secure")
+}
+
+// setRegistrationRules 把注册规则装进运行设置，用例结束装回原值。
+func setRegistrationRules(t *testing.T, open bool, domains ...string) {
+	t.Helper()
+	prev := runtimesettings.Current()
+	t.Cleanup(func() { runtimesettings.Set(prev) })
+	v := runtimesettings.Defaults()
+	v.RegistrationOpen = open
+	v.AllowedEmailDomains = domains
+	runtimesettings.Set(v)
+}
+
+// registerBrandNewAccountMocks 让 user_svc 走到「全新账号」那一步：identity 与邮箱都
+// 查不到。注册规则要在开事务之前挡住它，所以这里不给 Create 任何期望——真去建号
+// 就是 gomock 的意外调用。
+func registerBrandNewAccountMocks(t *testing.T, email string) {
+	t.Helper()
+	ctrl := gomock.NewController(t)
+	t.Cleanup(ctrl.Finish)
+	userMock := mock_user_repo.NewMockUserRepo(ctrl)
+	identityMock := mock_user_identity_repo.NewMockUserIdentityRepo(ctrl)
+	identityMock.EXPECT().
+		FindByProviderUID(gomock.Any(), user_identity_entity.ProviderGithub, gomock.Any()).
+		Return(nil, nil)
+	userMock.EXPECT().FindByEmail(gomock.Any(), email).Return(nil, nil)
+	user_repo.RegisterUser(userMock)
+	user_identity_repo.RegisterUserIdentity(identityMock)
+	t.Cleanup(func() {
+		user_repo.RegisterUser(nil)
+		user_identity_repo.RegisterUserIdentity(nil)
+	})
+}
+
+// fakeGithub 是 oauth_svc.GithubClient 的替身：回调这条路要走到「按资料建号」那一步，
+// 不替身就得真的连 GitHub。
+type fakeGithub struct{ profile oauth_svc.Profile }
+
+func (f fakeGithub) BuildAuthorizeURL(state string) string { return "/fake?state=" + state }
+func (f fakeGithub) ExchangeCode(context.Context, string) (string, error) {
+	return "access-token", nil
+}
+
+func (f fakeGithub) FetchProfile(context.Context, string) (*oauth_svc.Profile, error) {
+	p := f.profile
+	return &p, nil
+}
+
+// githubCallbackOnce 走一次完整的 GitHub 回调，返回不跟随重定向的响应。
+func githubCallbackOnce(t *testing.T, server *httptest.Server, profile oauth_svc.Profile) *http.Response {
+	t.Helper()
+	prev := oauth_svc.DefaultGithub()
+	oauth_svc.SetDefaultGithub(fakeGithub{profile: profile})
+	t.Cleanup(func() { oauth_svc.SetDefaultGithub(prev) })
+
+	state, err := auth_svc.Default().CreateOAuthState(context.Background(),
+		auth_svc.OAuthStatePayload{Next: "/"})
+	require.NoError(t, err)
+
+	client := &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	req, err := http.NewRequest(http.MethodGet,
+		server.URL+"/v1/auth/oauth/github/callback?code=c&state="+url.QueryEscape(state), nil)
+	require.NoError(t, err)
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	return resp
+}
+
+// 规格「设置」：注册关掉时，本来要新建账号的 GitHub 登录被拒，登录页显示
+// 「这个服务器暂不开放注册」。
+func TestGithubCallback_RegistrationClosed_RedirectsToLoginError(t *testing.T) {
+	server := newAuthTestServer(t)
+	setRegistrationRules(t, false)
+	registerBrandNewAccountMocks(t, "new@example.com")
+
+	resp := githubCallbackOnce(t, server, oauth_svc.Profile{
+		ID: 1, Login: "alice", Email: "new@example.com",
+	})
+
+	require.Equal(t, http.StatusFound, resp.StatusCode)
+	assert.Equal(t, "/login?err=registration_closed", resp.Header.Get("Location"))
+}
+
+// 规格「设置」：设了域名名单时，邮箱域名不在名单里的新账号被拒，登录页显示
+// 「这个邮箱不能在这个服务器注册」。
+func TestGithubCallback_EmailDomainNotAllowed_RedirectsToLoginError(t *testing.T) {
+	server := newAuthTestServer(t)
+	setRegistrationRules(t, true, "example.com")
+	registerBrandNewAccountMocks(t, "someone@other.test")
+
+	resp := githubCallbackOnce(t, server, oauth_svc.Profile{
+		ID: 2, Login: "bob", Email: "someone@other.test",
+	})
+
+	require.Equal(t, http.StatusFound, resp.StatusCode)
+	assert.Equal(t, "/login?err=email_domain_not_allowed", resp.Header.Get("Location"))
 }

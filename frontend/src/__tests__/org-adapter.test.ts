@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildOrgModels,
-  filterRowsByBackend,
+  filterRowsByEngine,
   parsePromptJSON,
   parseToolsJSON,
   stringifyPromptJSON,
@@ -27,6 +27,7 @@ function dept(partial: Partial<OrgDepartmentItem>): OrgDepartmentItem {
     sync_id: "dept-1",
     name: "Dept",
     sort_order: 0,
+    inherited_engine: { sync_id: "", name: "", runtime: "" },
     ...partial,
   };
 }
@@ -36,7 +37,11 @@ function agent(partial: Partial<OrgAgentItem>): OrgAgentItem {
     sync_id: "agent-1",
     name: "Agent",
     sort_order: 0,
-    exec_targets: [],
+    engine: { exec_constraint: { mode: "any" } },
+    effective_engine: { sync_id: "", name: "", runtime: "" },
+    engine_source: "",
+    inherited_engine: { sync_id: "", name: "", runtime: "" },
+    engine_follows: true,
     ...partial,
   };
 }
@@ -120,150 +125,86 @@ describe("buildOrgModels", () => {
     expect(builtB.maps.agentSyncOf(builtB.agents[0].id)).toBe("agent-a");
   });
 
-  it("Given raw items, When looked up by sync_id, Then the raw OrgAgentItem/OrgDepartmentItem (with exec_targets) is recoverable for form submission", () => {
+  it("Given raw items, When looked up by sync_id, Then the raw OrgAgentItem/OrgDepartmentItem (with the engine object) is recoverable for form submission", () => {
     const chart: OrgChartResponse = {
       departments: [dept({ sync_id: "dept-a" })],
       agents: [
         agent({
           sync_id: "agent-a",
-          exec_targets: [
-            {
-              sync_id: "et-1",
-              rank: 1,
-              device_unspecified: false,
-              availability: "available",
-              current: true,
-            },
-          ],
+          engine: {
+            engine_profile_sync_id: "p-1",
+            exec_constraint: { mode: "any" },
+          },
         }),
       ],
     };
     const built = buildOrgModels(chart);
-    expect(built.agentBySync.get("agent-a")?.exec_targets).toHaveLength(1);
+    expect(
+      built.agentBySync.get("agent-a")?.engine?.engine_profile_sync_id,
+    ).toBe("p-1");
     expect(built.departmentBySync.get("dept-a")?.sync_id).toBe("dept-a");
   });
 });
 
 /**
- * 索引行尾那两维（共享包 `OrgAgentModel` 的 `backend` / `noExecTarget`）都是**宿主
- * 算的**：包只画，不判定。这一组钉住算法本身，页面那一层（org-page.test.tsx）钉的是
- * 画出来的样子。
+ * 索引行尾写成员**生效**的引擎配置名（规格 2026-11-25「组织索引」：跟随时同样显示名字）。
+ * 包只画 `OrgAgentModel.engine`，不判定；解析不到任何一份时不喂，行尾不写。
  */
-describe("buildOrgModels：行尾徽标读第一档，「无目标」只在真的没有时才说", () => {
-  function targets(
-    ...items: Array<{ name: string; availability: string; current: boolean }>
-  ) {
-    return items.map((it, index) => ({
-      sync_id: `et-${index + 1}`,
-      rank: index + 1,
-      backend_sync_id: `backend-${index + 1}`,
-      backend_name: it.name,
-      backend_type: "claude_code",
-      device_unspecified: false,
-      availability: it.availability as "available" | "offline",
-      current: it.current,
-    }));
-  }
-
-  it("Given the current tier is not the first, When built, Then the badge still reads the first tier (aligned with the desktop AgentItem.backend)", () => {
+describe("buildOrgModels：行尾写生效的引擎配置名", () => {
+  it("Given a member following its department, When built, Then the tail still names the effective profile", () => {
     const built = buildOrgModels({
       departments: [],
       agents: [
         agent({
-          exec_targets: targets(
-            { name: "Rank one", availability: "offline", current: false },
-            { name: "Rank two", availability: "available", current: true },
-          ),
+          engine_follows: true,
+          effective_engine: {
+            sync_id: "p-1",
+            name: "Claude work",
+            runtime: "claudecode",
+          },
         }),
       ],
     });
-
-    expect(built.agents[0].backend).toEqual({ name: "Rank one" });
-    expect(built.agents[0].noExecTarget).toBe(false);
+    expect(built.agents[0].engine).toEqual({ name: "Claude work" });
   });
 
-  it("Given no tier is available at all, When built, Then the badge is still drawn — nothing available is not the same as nothing configured", () => {
-    const built = buildOrgModels({
-      departments: [],
-      agents: [
-        agent({
-          exec_targets: targets({
-            name: "Rank one",
-            availability: "offline",
-            current: false,
-          }),
-        }),
-      ],
-    });
-
-    expect(built.agents[0].backend).toEqual({ name: "Rank one" });
-    expect(built.agents[0].noExecTarget).toBe(false);
-  });
-
-  it("Given an empty exec_targets list, When built, Then noExecTarget is true and no badge is fed", () => {
-    const built = buildOrgModels({
-      departments: [],
-      agents: [agent({ exec_targets: [] })],
-    });
-
-    expect(built.agents[0].noExecTarget).toBe(true);
-    expect(built.agents[0].backend).toBeUndefined();
-  });
-
-  it("Given the key is missing from the payload entirely, When built, Then noExecTarget is not claimed — absent is not empty", () => {
-    // 契约里 exec_targets 是必填，但载荷是网络来的：键缺席只说明这一份响应没提到
-    // 它（旧服务端 / 被裁过的载荷），与「这个 Agent 一档都没有」是两件事，而后者的
-    // 后果是「它起不了会话」。所以这里刻意绕过类型断言构造缺键的那一份。
-    const withoutKey = { sync_id: "agent-1", name: "Agent", sort_order: 0 };
-    const built = buildOrgModels({
-      departments: [],
-      agents: [withoutKey as unknown as OrgAgentItem],
-    });
-
-    expect(built.agents[0].noExecTarget).toBe(false);
-    expect(built.agents[0].backend).toBeUndefined();
+  it("Given no profile resolves at all, When built, Then no tail is fed", () => {
+    const built = buildOrgModels({ departments: [], agents: [agent({})] });
+    expect(built.agents[0].engine).toBeNull();
   });
 });
 
-describe("filterRowsByBackend", () => {
-  it("Given no backend filter (empty string), When filtering, Then every row passes through unchanged", () => {
-    const chart: OrgChartResponse = {
-      departments: [],
-      agents: [agent({ sync_id: "agent-a" })],
-    };
-    const built = buildOrgModels(chart);
-    const rows = [{ agent: built.agents[0] }] as never;
+describe("filterRowsByEngine", () => {
+  const chart: OrgChartResponse = {
+    departments: [],
+    agents: [
+      agent({
+        sync_id: "agent-a",
+        effective_engine: { sync_id: "p-1", name: "A", runtime: "codex" },
+      }),
+      agent({ sync_id: "agent-b" }),
+    ],
+  };
+  const built = buildOrgModels(chart);
+  const rows = built.agents.map((a) => ({ agent: a })) as never;
+
+  it("Given no engine filter, When filtering, Then every row passes through unchanged", () => {
     expect(
-      filterRowsByBackend(rows, "", built.agentBySync, built.maps),
-    ).toHaveLength(1);
+      filterRowsByEngine(rows, "", built.agentBySync, built.maps),
+    ).toHaveLength(2);
   });
 
-  it("Given a backend sync id, When an agent has an exec target pointing at it, Then its row passes", () => {
-    const chart: OrgChartResponse = {
-      departments: [],
-      agents: [
-        agent({
-          sync_id: "agent-a",
-          exec_targets: [
-            {
-              sync_id: "et-1",
-              rank: 1,
-              backend_sync_id: "backend-1",
-              device_unspecified: false,
-              availability: "available",
-              current: true,
-            },
-          ],
-        }),
-      ],
-    };
-    const built = buildOrgModels(chart);
-    const rows = [{ agent: built.agents[0] }] as never;
+  it("Given an engine profile sync id, When filtering, Then only members whose effective profile is it pass", () => {
+    const kept = filterRowsByEngine(
+      rows,
+      "p-1",
+      built.agentBySync,
+      built.maps,
+    ) as unknown as { agent: { name: string } }[];
+    expect(kept.map((r) => r.agent.name)).toEqual(["Agent"]);
+    expect(kept).toHaveLength(1);
     expect(
-      filterRowsByBackend(rows, "backend-1", built.agentBySync, built.maps),
-    ).toHaveLength(1);
-    expect(
-      filterRowsByBackend(rows, "backend-2", built.agentBySync, built.maps),
+      filterRowsByEngine(rows, "p-2", built.agentBySync, built.maps),
     ).toHaveLength(0);
   });
 });

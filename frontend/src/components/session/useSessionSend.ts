@@ -1,4 +1,9 @@
-import { ErrCodeSessionRunning, rpcMethods } from "@agentre-hub/agentre-wire";
+import {
+  ErrCodeEngineProfileUnavailable,
+  ErrCodeSessionRunning,
+  ErrCodeSyncVersionMismatch,
+  rpcMethods,
+} from "@agentre-hub/agentre-wire";
 import type { SessionSummary } from "@agentre-hub/agentre-wire";
 import {
   useCallback,
@@ -43,6 +48,7 @@ import {
   type RelayClient,
   type UploadProgress,
 } from "@/lib/relayClient";
+import { syncVersionsOf, type SyncVersions } from "@/lib/syncVersionMismatch";
 import { browserDisplayName, type RelayTicket } from "@/lib/relayTicket";
 
 import { classifySendFailure, type SessionViewStatus } from "@/lib/sessionView";
@@ -220,7 +226,7 @@ export interface SessionSendParams {
   effectiveTarget: ModelTarget;
   /**
    * 这条对话此刻的 CLI 自带模型选择（mode 空 = 跟随 Agent 绑定）。每一轮都随
-   * runtime.run 过线：agentred 按每一轮的请求取模型，不带就退回后端绑定值；桌面端
+   * runtime.run 过线：agentred 按每一轮的请求取模型，不带就退回引擎配置绑定值；桌面端
    * 承载已有会话时不认这两格，带上无害。
    */
   cliModel?: { mode: string; value: string };
@@ -469,7 +475,8 @@ export function useSessionSend({
         : {}),
       sourceDevice: relayTicket?.peerFingerprint,
       sourceDeviceName: browserDisplayName(),
-      backend: { type: summary?.backendType },
+      // 运行时类型随引擎配置那一格过线；执行端按会话钉住的那份引擎配置补全设置。
+      engineProfile: { type: summary?.backendType },
     };
     // 大消息（C4）：等应答的上限按体积放宽，并报上传进度。小消息照旧，请求形状不变。
     const bytes = payloadBytes(message);
@@ -506,13 +513,8 @@ export function useSessionSend({
         ...(originRef.current ? { peerFingerprint: originRef.current } : {}),
         queuedId: localId,
         text: body,
-      })) as { queuedId?: string; cancellable?: boolean } | undefined;
-      // 空 queuedId = 对端还没升级到会回传句柄的那一版：这条留在降级档（撤不掉，
-      // 只能靠文本抵消消费），不按版本号猜。
-      steerQueue.adopt(localId, {
-        queuedId: result?.queuedId ?? "",
-        cancellable: result?.cancellable === true,
-      });
+      })) as { queuedId: string; cancellable: boolean };
+      steerQueue.adopt(localId, result);
     } catch (err) {
       // 这一条没排进去：chip 撤掉，那段字改由转录里的失败气泡承载。两处同时挂着
       // 同一句会读成发了两遍。
@@ -652,7 +654,8 @@ export function useSessionSend({
       compact: true,
       sourceDevice: relayTicket?.peerFingerprint,
       sourceDeviceName: browserDisplayName(),
-      backend: { type: summary?.backendType },
+      // 运行时类型随引擎配置那一格过线；执行端按会话钉住的那份引擎配置补全设置。
+      engineProfile: { type: summary?.backendType },
     });
   }
 
@@ -791,6 +794,7 @@ export function useSessionSend({
       const failure: {
         kind: FailedSend["kind"] | "executionUnavailable";
         detail?: string;
+        syncVersions?: SyncVersions | null;
       } =
         err instanceof ImagesCannotSteer
           ? { kind: "imageWhileRunning" }
@@ -801,7 +805,19 @@ export function useSessionSend({
             */
             err instanceof RelayError && err.code === ErrCodeSessionRunning
             ? { kind: "sessionRunning" }
-            : classifySendFailure(err);
+            : // 这台设备上没有这个会话的引擎配置（-32017）：开跑之前就拒了，什么都没发出去。
+              err instanceof RelayError &&
+                err.code === ErrCodeEngineProfileUnavailable
+              ? { kind: "engineProfileUnavailable" }
+              : // agentred 与 server 的同步版本不一致（-32009）：同样在送出之前就拒了，
+                // 两端版本一并留在气泡与发件箱里。
+                err instanceof RelayError &&
+                  err.code === ErrCodeSyncVersionMismatch
+                ? {
+                    kind: "syncVersionMismatch",
+                    syncVersions: syncVersionsOf(err),
+                  }
+                : classifySendFailure(err);
       const failed: FailedSend | undefined =
         failure.kind === "executionUnavailable"
           ? undefined
@@ -811,6 +827,9 @@ export function useSessionSend({
               images: message.images,
               kind: failure.kind,
               detail: failure.detail,
+              ...(failure.syncVersions
+                ? { syncVersions: failure.syncVersions }
+                : {}),
               ...(failure.kind === "transport" ? { handedOffAt } : {}),
             };
       await settleOutbox(failed);
@@ -837,6 +856,7 @@ export function useSessionSend({
           failed.detail,
           outboxId,
           failed.handedOffAt,
+          failed.syncVersions,
         );
       }
     } finally {
@@ -878,7 +898,7 @@ export function useSessionSend({
         await sendMessage(queued, undefined, queued);
         return;
       }
-      // 剩下的档（lost / 机器不在 / 设备撤销）：这条永远发不出去了，与其一直排着，
+      // 剩下的档（lost / 机器不在 / 设备已移除）：这条不会再发出去，与其一直排着，
       // 不如摆到用户眼前让他决定。它从来没走到对端，所以重发是干净的。
       const failure = queueFailedSend(queued, "notSent", undefined, queued.id);
       void outboxStore.failQueued(sid, failure);
@@ -901,6 +921,7 @@ export function useSessionSend({
     detail?: string,
     replacing?: string,
     handedOffAt?: number,
+    syncVersions?: SyncVersions,
   ): FailedSend {
     const next: FailedSend = {
       id: replacing ?? randomId(),
@@ -908,6 +929,7 @@ export function useSessionSend({
       images: message.images,
       kind,
       detail,
+      ...(syncVersions ? { syncVersions } : {}),
       ...(handedOffAt ? { handedOffAt } : {}),
     };
     // 这一条又挂回流里了：它不再算「已丢弃」。重发途中被收起（K4）或被丢弃的那条重发

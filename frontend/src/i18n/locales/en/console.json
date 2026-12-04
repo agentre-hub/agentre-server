@@ -6,6 +6,10 @@
     "sessionRunning": {
       "titleUnknown": "That conversation is already running",
       "body": "A turn is already in progress on this conversation and it couldn't take this message. Nothing was sent — resend once it finishes."
+    },
+    "engineProfileUnavailable": {
+      "titleUnknown": "This device doesn't have this conversation's engine profile",
+      "body": "Continue it from the desktop app. Nothing was sent."
     }
   }
 }

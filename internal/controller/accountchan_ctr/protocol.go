@@ -22,6 +22,12 @@ func encodeNotification(signal accountchan_svc.Frame) ([]byte, error) {
 		notification.Payload = &agentrewire.Notification_AccountMirrorChanged{AccountMirrorChanged: &agentrewire.AccountMirrorChanged{}}
 	case accountchan_svc.FrameTypeDevicePresence:
 		notification.Payload = &agentrewire.Notification_AccountDevicePresence{AccountDevicePresence: &agentrewire.AccountDevicePresence{}}
+	case accountchan_svc.FrameTypeLeaseRevoked:
+		// 只带作用域里的供应商；圈哪几台设备由 encodeSignals 按连接过滤（addressedTo），
+		// 不上线——agentred 收到的就是「这几个供应商（空 = 全部）的租约作废了」。
+		notification.Payload = &agentrewire.Notification_AccountLeaseRevoked{AccountLeaseRevoked: &agentrewire.AccountLeaseRevoked{
+			ProviderKeys: signal.ProviderKeys,
+		}}
 	default:
 		return nil, fmt.Errorf("unknown account channel signal %q", signal.Type)
 	}

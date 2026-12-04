@@ -26,6 +26,9 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_token_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/hashutil"
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
+	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo/mock_device_facts_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_flow_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_flow_repo/mock_device_flow_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
@@ -53,12 +56,17 @@ func setupDeviceTest(t *testing.T) (
 	device_repo.RegisterDevice(mD)
 	device_token_repo.RegisterDeviceToken(mT)
 	device_flow_repo.RegisterDeviceFlow(mF)
+	// 撤销会顺带删掉设备情况上报；这里给一份放任的替身，只有专测它的用例才换成严格的。
+	mFacts := mock_device_facts_repo.NewMockDeviceFactsRepo(ctrl)
+	mFacts.EXPECT().DeleteByDevice(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+	device_facts_repo.RegisterDeviceFacts(mFacts)
 
-	cfg := Config{
-		FlowTTL: 10 * time.Minute, PollInterval: 5 * time.Second,
-		AccessTTL: time.Hour, RefreshTTL: 90 * 24 * time.Hour,
-		VerificationURI: "https://server/device",
-	}
+	// 用例里的有效期是一份固定的运行设置：下面 ResolveBearer 的几条边界按 1 小时算。
+	settings := runtimesettings.Defaults()
+	settings.AccessTTL, settings.RefreshTTL = time.Hour, 90*24*time.Hour
+	runtimesettings.Set(settings)
+	t.Cleanup(func() { runtimesettings.Set(runtimesettings.Defaults()) })
+	cfg := Config{VerificationURI: "https://server/device"}
 	ctx, _, mock := hubtest.Database(t)
 	return ctx, mD, mT, mF, New(cfg), mock
 }
@@ -445,7 +453,29 @@ func TestExchangeToken_IssuesOpaqueAccessTokenStoredOnlyAsDigest(t *testing.T) {
 	assert.GreaterOrEqual(t, len(out.AccessToken), 32, "随机串要有足够熵")
 	assert.Equal(t, hashutil.SHA256Hex(out.AccessToken), stored.AccessTokenHash, "库里只存摘要")
 	assert.NotEqual(t, out.AccessToken, stored.AccessTokenHash, "明文不能落库")
-	assert.Equal(t, int(svc.cfg.AccessTTL/time.Second), out.ExpiresIn, "有效期与今天一致")
+	assert.Equal(t, int(runtimesettings.Current().AccessTTL/time.Second), out.ExpiresIn, "有效期取签发时生效的设置")
+}
+
+// 封禁账号要把该账号每台设备名下的令牌都作废，但设备行本身留着：解封之后设备只需
+// 重新登录，不需要重新配对。时间取服务自己的时钟，交给仓储一次落到 revoked_at 与
+// access_expires_at 两列上。
+func TestRevokeAllTokens_RevokesEveryTokenOfTheAccount(t *testing.T) {
+	ctx, _, mT, _, svc, _ := setupDeviceTest(t)
+	mT.EXPECT().RevokeAllForUser(gomock.Any(), int64(7), gomock.Any()).
+		DoAndReturn(func(_ context.Context, userID, nowMs int64) error {
+			assert.Equal(t, int64(7), userID)
+			assert.Positive(t, nowMs)
+			return nil
+		})
+
+	require.NoError(t, svc.RevokeAllTokens(ctx, 7))
+}
+
+func TestRevokeAllTokens_RepositoryFailureSurfaces(t *testing.T) {
+	ctx, _, mT, _, svc, _ := setupDeviceTest(t)
+	mT.EXPECT().RevokeAllForUser(gomock.Any(), int64(7), gomock.Any()).Return(assert.AnError)
+
+	assert.ErrorIs(t, svc.RevokeAllTokens(ctx, 7), assert.AnError)
 }
 
 func TestRevoke(t *testing.T) {
@@ -463,8 +493,14 @@ func TestRevoke(t *testing.T) {
 				func(context.Context, int64) (*device_entity.Device, error) { snapshot := *dev; return &snapshot, nil },
 			).AnyTimes()
 			nowMs := time.Now().UnixMilli()
-			current := &device_token_entity.DeviceToken{ID: 2, DeviceID: 42, Createtime: nowMs}
-			rotated := &device_token_entity.DeviceToken{ID: 1, DeviceID: 42, Createtime: nowMs - 1000, RevokedAt: nowMs}
+			// 两枚都是签发时给了 2 小时的 access token，到此刻都还没到点。
+			expiresAt := nowMs + (2 * time.Hour).Milliseconds()
+			current := &device_token_entity.DeviceToken{
+				ID: 2, DeviceID: 42, Createtime: nowMs, AccessExpiresAt: expiresAt,
+			}
+			rotated := &device_token_entity.DeviceToken{
+				ID: 1, DeviceID: 42, Createtime: nowMs - 1000, AccessExpiresAt: expiresAt, RevokedAt: nowMs,
+			}
 			mT.EXPECT().FindByAccessHash(gomock.Any(), hashutil.SHA256Hex("current")).Return(current, nil).Times(2)
 			mT.EXPECT().FindByAccessHash(gomock.Any(), hashutil.SHA256Hex("rotated")).Return(rotated, nil).Times(2)
 			mT.EXPECT().RevokeChain(gomock.Any(), int64(42), gomock.Any()).Return(nil)
@@ -656,8 +692,9 @@ func TestRevoke_PurgesReportedLocalPaths(t *testing.T) {
 }
 
 // TestRevoke_TombstonesDeviceScopedSyncObjects 一台设备离开账号时，账号级同步数据里
-// 只属于它的那两类行跟着消失（指向它的 backend、它上面的项目路径）。控制台「解除
-// 授权」与机器上 `agentred logout` 走的是同一条服务端路径，因此这一条同时覆盖两者。
+// 只属于它的那两类行跟着消失（它上面的项目路径、按（运行时, 设备）存的 CLI
+// 覆盖）。控制台「解除授权」与机器上 `agentred logout` 走的是同一条服务端路径，
+// 因此这一条同时覆盖两者。
 func TestRevoke_TombstonesDeviceScopedSyncObjects(t *testing.T) {
 	convey.Convey("撤销设备时把只属于它的账号级同步对象落墓碑", t, func() {
 		hubtest.Redis(t)
@@ -678,7 +715,7 @@ func TestRevoke_TombstonesDeviceScopedSyncObjects(t *testing.T) {
 
 	// 设备行查不到就没有账号与指纹可用——按（账号, 指纹）圈定的清理无从下手。
 	// 撤销本身已经生效，这里只能跳过并记日志，绝不能拿一个空指纹去清（那会命中
-	// 账号下每一个「本机」backend）。
+	// 账号下每一条不带指纹的项目路径与 CLI 覆盖）。
 	convey.Convey("设备行查不到时跳过账号级清理，撤销照常成功", t, func() {
 		hubtest.Redis(t)
 		ctx, mD, mT, _, svc, _ := setupDeviceTest(t)
@@ -1337,14 +1374,33 @@ func TestRefreshBizCode(t *testing.T) {
 
 // ── 换取 token 那一刻要出声 ────────────────────────────────────────────────
 
-// exchangeSignals 记下换取 token 时广播出去的每一帧。SetDefault 换掉包级入口。
-type exchangeSignals struct {
-	frames []accountchan_svc.Frame
+// heardFrame 是一次广播：发给哪个账号、发了哪一帧。
+type heardFrame struct {
+	accountID int64
+	frame     accountchan_svc.Frame
 }
 
-func (s *exchangeSignals) Broadcast(_ context.Context, _ int64, frame accountchan_svc.Frame) error {
-	s.frames = append(s.frames, frame)
-	return nil
+// exchangeSignals 记下换 token / 撤销设备时广播出去的每一帧。SetDefault 换掉包级入口。
+// err 非 nil 时模拟通道不可用。
+type exchangeSignals struct {
+	sent []heardFrame
+	err  error
+}
+
+func (s *exchangeSignals) Broadcast(_ context.Context, accountID int64, frame accountchan_svc.Frame) error {
+	s.sent = append(s.sent, heardFrame{accountID: accountID, frame: frame})
+	return s.err
+}
+
+// ofType 只挑某一类信号：同一次撤销里可能还有别的帧（例如 lease_revoked）。
+func (s *exchangeSignals) ofType(frameType string) []heardFrame {
+	var out []heardFrame
+	for _, h := range s.sent {
+		if h.frame.Type == frameType {
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 func (s *exchangeSignals) Subscribe(context.Context, int64) (accountchan_svc.Subscription, error) {
@@ -1392,9 +1448,9 @@ func TestExchangeToken_SignalsThatTheDeviceRowNowExists(t *testing.T) {
 	_, err := svc.ExchangeToken(ctx, "dc-x")
 
 	require.NoError(t, err)
-	require.Equal(t, []accountchan_svc.Frame{
-		{Type: accountchan_svc.FrameTypeDevicePresence},
-	}, signals.frames)
+	require.Equal(t, []heardFrame{
+		{accountID: 42, frame: accountchan_svc.Frame{Type: accountchan_svc.FrameTypeDevicePresence}},
+	}, signals.sent)
 }
 
 // S2：Bearer 按摘要查到它的账号、设备、类型与对端指纹。未知、已过期、所属设备已撤销
@@ -1419,7 +1475,10 @@ func TestResolveBearer(t *testing.T) {
 	t.Run("有效令牌交出账号、设备、类型、对端指纹、过期时刻与凭据句柄", func(t *testing.T) {
 		ctx, mD, mT, svc := setup(t)
 		mT.EXPECT().FindByAccessHash(gomock.Any(), digest).Return(
-			&device_token_entity.DeviceToken{ID: 11, DeviceID: 42, AccessTokenHash: digest, Createtime: frozen - 1000}, nil)
+			&device_token_entity.DeviceToken{
+				ID: 11, DeviceID: 42, AccessTokenHash: digest, Createtime: frozen - 1000,
+				AccessExpiresAt: frozen - 1000 + time.Hour.Milliseconds(),
+			}, nil)
 		mD.EXPECT().Find(gomock.Any(), int64(42)).Return(activeDevice(), nil)
 
 		got, err := svc.ResolveBearer(ctx, token)
@@ -1434,7 +1493,8 @@ func TestResolveBearer(t *testing.T) {
 	t.Run("刷新轮换出的旧令牌在过期前仍有效：行上的 revoked_at 不参与判定", func(t *testing.T) {
 		ctx, mD, mT, svc := setup(t)
 		mT.EXPECT().FindByAccessHash(gomock.Any(), digest).Return(&device_token_entity.DeviceToken{
-			ID: 11, DeviceID: 42, Createtime: frozen - time.Hour.Milliseconds() + 1, RevokedAt: frozen - 500,
+			ID: 11, DeviceID: 42, Createtime: frozen - time.Hour.Milliseconds() + 1,
+			AccessExpiresAt: frozen + 1, RevokedAt: frozen - 500,
 		}, nil)
 		mD.EXPECT().Find(gomock.Any(), int64(42)).Return(activeDevice(), nil)
 
@@ -1455,7 +1515,7 @@ func TestResolveBearer(t *testing.T) {
 	t.Run("到点即过期", func(t *testing.T) {
 		ctx, _, mT, svc := setup(t)
 		mT.EXPECT().FindByAccessHash(gomock.Any(), digest).Return(
-			&device_token_entity.DeviceToken{ID: 11, DeviceID: 42, Createtime: frozen - time.Hour.Milliseconds()}, nil)
+			&device_token_entity.DeviceToken{ID: 11, DeviceID: 42, Createtime: frozen - time.Hour.Milliseconds(), AccessExpiresAt: frozen}, nil)
 
 		_, err := svc.ResolveBearer(ctx, token)
 
@@ -1465,7 +1525,7 @@ func TestResolveBearer(t *testing.T) {
 	t.Run("所属设备已撤销", func(t *testing.T) {
 		ctx, mD, mT, svc := setup(t)
 		mT.EXPECT().FindByAccessHash(gomock.Any(), digest).Return(
-			&device_token_entity.DeviceToken{ID: 11, DeviceID: 42, Createtime: frozen}, nil)
+			&device_token_entity.DeviceToken{ID: 11, DeviceID: 42, Createtime: frozen, AccessExpiresAt: frozen + time.Hour.Milliseconds()}, nil)
 		revoked := activeDevice()
 		revoked.Status = consts.DELETE
 		mD.EXPECT().Find(gomock.Any(), int64(42)).Return(revoked, nil)
@@ -1478,7 +1538,7 @@ func TestResolveBearer(t *testing.T) {
 	t.Run("设备行已不存在", func(t *testing.T) {
 		ctx, mD, mT, svc := setup(t)
 		mT.EXPECT().FindByAccessHash(gomock.Any(), digest).Return(
-			&device_token_entity.DeviceToken{ID: 11, DeviceID: 42, Createtime: frozen}, nil)
+			&device_token_entity.DeviceToken{ID: 11, DeviceID: 42, Createtime: frozen, AccessExpiresAt: frozen + time.Hour.Milliseconds()}, nil)
 		mD.EXPECT().Find(gomock.Any(), int64(42)).Return(nil, nil)
 
 		_, err := svc.ResolveBearer(ctx, token)
@@ -1816,4 +1876,295 @@ func TestRevoke_ChildListFailureSurfacesSoTheRevokeCanBeRetried(t *testing.T) {
 	mD.EXPECT().ListActiveChildren(gomock.Any(), int64(10)).Return(nil, errors.New("db down"))
 
 	require.Error(t, svc.Revoke(ctx, 10))
+}
+
+// 规格 2026-11-25「凭据 › agentred：按需租用」：设备被移除时，经账号通道通知那台 agentred
+// 立即丢弃内存里缓存的全部供应商 key（作用域 = 这台设备、全部供应商）。撤销本身已经让续租
+// 失败，但已缓存的租约还要等到期——这条信号把那段窗口关掉；被移除那台的连接多半已断，其它
+// 副本上还挂着的那条连接照样收得到。
+func TestRevoke_GivenAnAgentred_ThenRevokesAllItsLeases(t *testing.T) {
+	hubtest.Redis(t)
+	ctx, mD, mT, _, svc, _ := setupDeviceTest(t)
+	mD.EXPECT().ListActiveChildren(gomock.Any(), int64(42)).Return(nil, nil)
+	mT.EXPECT().RevokeChain(gomock.Any(), int64(42), gomock.Any()).Return(nil)
+	mD.EXPECT().Revoke(gomock.Any(), int64(42), gomock.Any()).Return(nil)
+	expectRevokedDeviceLookup(mD)
+	signals := recordExchangeSignals(t)
+
+	require.NoError(t, svc.Revoke(ctx, 42))
+
+	assert.Equal(t, []heardFrame{
+		{accountID: 7, frame: accountchan_svc.Frame{Type: accountchan_svc.FrameTypeLeaseRevoked, Devices: []string{"sha256:aaaa"}}},
+	}, signals.ofType(accountchan_svc.FrameTypeLeaseRevoked))
+}
+
+// 桌面端不租 key（它经账号同步拿），查不到设备行就不知道是哪台：都不发吊销——绝不发一条
+// 空设备作用域的吊销，那是「账号下每一台」。
+func TestRevoke_GivenANonAgentredOrAnUnresolvableDevice_ThenRevokesNoLeases(t *testing.T) {
+	for name, d := range map[string]*device_entity.Device{
+		"desktop":        {ID: 42, UserID: 7, Fingerprint: "sha256:aaaa", Kind: device_entity.KindDesktop},
+		"unresolvable":   nil,
+		"no fingerprint": {ID: 42, UserID: 7, Kind: device_entity.KindAgentred},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hubtest.Redis(t)
+			ctx, mD, mT, _, svc, _ := setupDeviceTest(t)
+			mD.EXPECT().ListActiveChildren(gomock.Any(), int64(42)).Return(nil, nil)
+			mT.EXPECT().RevokeChain(gomock.Any(), int64(42), gomock.Any()).Return(nil)
+			mD.EXPECT().Revoke(gomock.Any(), int64(42), gomock.Any()).Return(nil)
+			mD.EXPECT().Find(gomock.Any(), int64(42)).Return(d, nil)
+			signals := recordExchangeSignals(t)
+
+			require.NoError(t, svc.Revoke(ctx, 42))
+
+			// 撤销本来就会发一条 device_presence，这里只关心吊销信号一条都不该有。
+			assert.Empty(t, signals.ofType(accountchan_svc.FrameTypeLeaseRevoked))
+		})
+	}
+}
+
+// 账号里的其它客户端（桌面、控制台、会话的设备选择）都只在这条 device_presence 上重读
+// 设备清单：移除一台设备后不发这一声，开着的页面就一直挂着那台已经不在账号里的机器。
+func TestRevoke_SignalsTheAccountThatTheDeviceListChanged(t *testing.T) {
+	for name, d := range map[string]*device_entity.Device{
+		"agentred": {ID: 42, UserID: 7, Kind: device_entity.KindAgentred, Fingerprint: "sha256:aaaa"},
+		"desktop":  {ID: 42, UserID: 7, Kind: device_entity.KindDesktop, Fingerprint: "sha256:bbbb"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hubtest.Redis(t)
+			ctx, mD, mT, _, svc, _ := setupDeviceTest(t)
+			mD.EXPECT().ListActiveChildren(gomock.Any(), int64(42)).Return(nil, nil)
+			mT.EXPECT().RevokeChain(gomock.Any(), int64(42), gomock.Any()).Return(nil)
+			mD.EXPECT().Revoke(gomock.Any(), int64(42), gomock.Any()).Return(nil)
+			mD.EXPECT().Find(gomock.Any(), int64(42)).Return(d, nil)
+			signals := recordExchangeSignals(t)
+
+			require.NoError(t, svc.Revoke(ctx, 42))
+
+			assert.Equal(t, []heardFrame{
+				{accountID: 7, frame: accountchan_svc.Frame{Type: accountchan_svc.FrameTypeDevicePresence}},
+			}, signals.ofType(accountchan_svc.FrameTypeDevicePresence))
+		})
+	}
+}
+
+// 移除一台设备时整条刷新链与它的 cli 子设备一起收回；信号只发一次——一条信号说的就是
+// 「这个账号的设备清单变了」，收件人据此重读整份列表。
+func TestRevoke_GivenChildCLIDevices_ThenSignalsOnlyOnce(t *testing.T) {
+	hubtest.Redis(t)
+	ctx, mD, mT, _, svc, _ := setupDeviceTest(t)
+	mD.EXPECT().Find(gomock.Any(), int64(10)).Return(activeDesktop(), nil)
+	mD.EXPECT().ListActiveChildren(gomock.Any(), int64(10)).Return([]*device_entity.Device{
+		{ID: 55, UserID: 7, Kind: device_entity.KindCLI, ParentDeviceID: 10},
+		{ID: 56, UserID: 7, Kind: device_entity.KindCLI, ParentDeviceID: 10},
+	}, nil)
+	for _, id := range []int64{10, 55, 56} {
+		mT.EXPECT().RevokeChain(gomock.Any(), id, gomock.Any()).Return(nil)
+		mD.EXPECT().Revoke(gomock.Any(), id, gomock.Any()).Return(nil)
+	}
+	signals := recordExchangeSignals(t)
+
+	require.NoError(t, svc.Revoke(ctx, 10))
+
+	assert.Equal(t, []heardFrame{
+		{accountID: 7, frame: accountchan_svc.Frame{Type: accountchan_svc.FrameTypeDevicePresence}},
+	}, signals.sent)
+}
+
+// 凭据那一步失败就是撤销失败：设备还在账号里，设备清单没变，一条信号也不该发。
+func TestRevoke_GivenTheCredentialRevokeFails_ThenSignalsNothing(t *testing.T) {
+	ctx, _, mT, _, svc, _ := setupDeviceTest(t)
+	mT.EXPECT().RevokeChain(gomock.Any(), int64(42), gomock.Any()).Return(errors.New("db down"))
+	signals := recordExchangeSignals(t)
+
+	require.Error(t, svc.Revoke(ctx, 42))
+
+	assert.Empty(t, signals.sent)
+}
+
+// 设备行读不到就不知道发给哪个账号：跳过，撤销本身已经生效。
+func TestRevoke_GivenTheDeviceRowCannotBeRead_ThenSignalsNothingAndStillSucceeds(t *testing.T) {
+	hubtest.Redis(t)
+	ctx, mD, mT, _, svc, _ := setupDeviceTest(t)
+	mD.EXPECT().ListActiveChildren(gomock.Any(), int64(42)).Return(nil, nil)
+	mT.EXPECT().RevokeChain(gomock.Any(), int64(42), gomock.Any()).Return(nil)
+	mD.EXPECT().Revoke(gomock.Any(), int64(42), gomock.Any()).Return(nil)
+	mD.EXPECT().Find(gomock.Any(), int64(42)).Return(nil, errors.New("db down"))
+	signals := recordExchangeSignals(t)
+
+	require.NoError(t, svc.Revoke(ctx, 42))
+
+	assert.Empty(t, signals.sent)
+}
+
+// 通道发不出去只记日志：撤销已经生效，不能因为一条提示信号回滚。
+func TestRevoke_GivenTheSignalFails_ThenTheRevokeStillSucceeds(t *testing.T) {
+	hubtest.Redis(t)
+	ctx, mD, mT, _, svc, _ := setupDeviceTest(t)
+	mD.EXPECT().Find(gomock.Any(), int64(10)).Return(activeDesktop(), nil)
+	mD.EXPECT().ListActiveChildren(gomock.Any(), int64(10)).Return(nil, nil)
+	mT.EXPECT().RevokeChain(gomock.Any(), int64(10), gomock.Any()).Return(nil)
+	mD.EXPECT().Revoke(gomock.Any(), int64(10), gomock.Any()).Return(nil)
+	signals := recordExchangeSignals(t)
+	signals.err = accountchan_svc.ErrChannelUnconfigured
+
+	require.NoError(t, svc.Revoke(ctx, 10))
+
+	assert.Len(t, signals.ofType(accountchan_svc.FrameTypeDevicePresence), 1)
+}
+
+// setDeviceAuthSettings 换一份只改凭据有效期的运行设置，用例结束后还原缺省值。
+func setDeviceAuthSettings(t *testing.T, mutate func(*runtimesettings.Values)) {
+	t.Helper()
+	v := runtimesettings.Defaults()
+	v.AccessTTL, v.RefreshTTL = time.Hour, 90*24*time.Hour
+	mutate(&v)
+	runtimesettings.Set(v)
+	t.Cleanup(func() { runtimesettings.Set(runtimesettings.Defaults()) })
+}
+
+// 规格 2026-12-03「设置 › 登录与令牌」：设备授权码有效期与轮询间隔取**开流程那一刻**
+// 的生效值（服务是先构造好的，证明值不是在构造期定死）；已经开出去的流程按它自己那一
+// 行上的 expires_at 到期，改设置不许回写。
+func TestAuthorize_GivenANewCodeTTLAndPollInterval_ThenTheFlowUsesThem(t *testing.T) {
+	ctx, _, _, mF, svc, _ := setupDeviceTest(t)
+
+	var issued *device_flow_entity.DeviceFlowCode
+	mF.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, c *device_flow_entity.DeviceFlowCode) error { issued = c; return nil })
+	before := time.Now().UnixMilli()
+	out, err := svc.Authorize(ctx, AuthorizeInput{DeviceKind: "agentred", Fingerprint: "fp-aaaaaaaa"})
+	require.NoError(t, err)
+	require.NotNil(t, issued)
+	assert.Equal(t, 5, out.Interval, "缺省仍是 5 秒")
+	assert.Equal(t, 600, out.ExpiresIn, "缺省仍是 10 分钟")
+	assert.InDelta(t, before+(10*time.Minute).Milliseconds(), issued.ExpiresAt, 5000)
+
+	setDeviceAuthSettings(t, func(v *runtimesettings.Values) {
+		v.DeviceCodeTTL, v.PollInterval = 7*time.Minute, 3*time.Second
+	})
+	var again *device_flow_entity.DeviceFlowCode
+	mF.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, c *device_flow_entity.DeviceFlowCode) error { again = c; return nil })
+	before = time.Now().UnixMilli()
+	out, err = svc.Authorize(ctx, AuthorizeInput{DeviceKind: "agentred", Fingerprint: "fp-bbbbbbbb"})
+	require.NoError(t, err)
+	assert.Equal(t, 3, out.Interval)
+	assert.Equal(t, 420, out.ExpiresIn)
+	assert.Equal(t, 3, again.IntervalSeconds)
+	assert.InDelta(t, before+(7*time.Minute).Milliseconds(), again.ExpiresAt, 5000)
+
+	// 先开出去那一条：仍然按它自己的 10 分钟算，不跟着新设置缩水。
+	mF.EXPECT().FindPendingByUserCode(gomock.Any(), issued.UserCode).Return(issued, nil)
+	pending, err := svc.Pending(ctx, issued.UserCode)
+	require.NoError(t, err)
+	assert.InDelta(t, 600, pending.ExpiresIn, 5)
+}
+
+// 签发时把两枚令牌的到期时刻按当时生效的有效期写进行；改设置只影响之后签发的行。
+func TestExchangeToken_GivenANewTokenTTL_ThenTheIssuedRowUsesThem(t *testing.T) {
+	ctx, mD, mT, mF, svc, mock := setupDeviceTest(t)
+	setDeviceAuthSettings(t, func(v *runtimesettings.Values) {
+		v.AccessTTL, v.RefreshTTL = 30*time.Minute, 7*24*time.Hour
+	})
+	mF.EXPECT().FindByDeviceCode(gomock.Any(), "dc-x").Return(
+		&device_flow_entity.DeviceFlowCode{
+			DeviceCode: "dc-x", IntervalSeconds: 5,
+			ExpiresAt:        time.Now().Add(time.Hour).UnixMilli(),
+			AuthorizedUserID: 7, ApprovedAt: time.Now().UnixMilli(),
+			DeviceKind: device_entity.KindAgentred, ClientFingerprint: "sha256:aaaa",
+		}, nil,
+	)
+	mF.EXPECT().UpdateLastPolledIfDue(gomock.Any(), "dc-x", gomock.Any(), gomock.Any()).Return(int64(1), nil)
+	mF.EXPECT().MarkConsumed(gomock.Any(), "dc-x", gomock.Any()).Return(int64(1), nil)
+	mD.EXPECT().FindByFingerprint(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil)
+	mD.EXPECT().Upsert(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, d *device_entity.Device) error { d.ID = 42; return nil })
+	var stored *device_token_entity.DeviceToken
+	mT.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, tok *device_token_entity.DeviceToken) error { stored = tok; return nil })
+	mock.ExpectBegin()
+	mock.ExpectCommit()
+
+	before := time.Now().UnixMilli()
+	out, err := svc.ExchangeToken(ctx, "dc-x")
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	assert.Equal(t, 1800, out.ExpiresIn)
+	assert.Equal(t, 604800, out.RefreshExpiresIn)
+	assert.InDelta(t, before+(7*24*time.Hour).Milliseconds(), stored.RefreshExpiresAt, 5000)
+	assert.InDelta(t, before+(30*time.Minute).Milliseconds(), stored.AccessExpiresAt, 5000)
+}
+
+// 已经签发的刷新令牌按它自己那一行上的到期时刻算：把刷新有效期改短，不会把还在有效期
+// 里的旧令牌当场作废；只有轮换出来的新行按新值。轮换出的新 access token 同理。
+func TestRefresh_GivenTheRefreshTTLChangedAfterIssue_ThenTheOldRowKeepsItsExpiry(t *testing.T) {
+	ctx, mD, mT, _, svc, mock := setupDeviceTest(t)
+	nowMs := time.Now().UnixMilli()
+	old := &device_token_entity.DeviceToken{
+		ID: 1, DeviceID: 42, RefreshExpiresAt: nowMs + (2 * time.Hour).Milliseconds(), Createtime: nowMs,
+	}
+	mT.EXPECT().FindByHash(gomock.Any(), hashutil.SHA256Hex("old")).Return(old, nil)
+	mD.EXPECT().Find(gomock.Any(), int64(42)).Return(
+		&device_entity.Device{ID: 42, UserID: 7, Kind: device_entity.KindAgentred, Status: consts.ACTIVE}, nil)
+	mT.EXPECT().Revoke(gomock.Any(), int64(1), gomock.Any()).Return(int64(1), nil)
+	var created *device_token_entity.DeviceToken
+	mT.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, tok *device_token_entity.DeviceToken) error { created = tok; return nil })
+	mD.EXPECT().Touch(gomock.Any(), int64(42), gomock.Any()).Return(nil)
+	mock.ExpectBegin()
+	mock.ExpectCommit()
+
+	setDeviceAuthSettings(t, func(v *runtimesettings.Values) { v.RefreshTTL = time.Hour })
+	before := time.Now().UnixMilli()
+	out, err := svc.Refresh(ctx, "old")
+	require.NoError(t, err)
+	require.NotNil(t, created)
+	assert.Equal(t, 3600, out.RefreshExpiresIn)
+	assert.InDelta(t, before+time.Hour.Milliseconds(), created.RefreshExpiresAt, 5000)
+	assert.InDelta(t, before+time.Hour.Milliseconds(), created.AccessExpiresAt, 5000, "新 access token 的到期时刻取刷新那一刻的 AccessTTL")
+	assert.Equal(t, nowMs+(2*time.Hour).Milliseconds(), old.RefreshExpiresAt, "旧行上的到期时刻不动")
+}
+
+// 规格 2026-12-03「设置」：有效期类改动只影响之后新签发的凭据。access token 的到期时刻
+// 落在这枚令牌自己那一行上（签发时生效的 AccessTTL），之后改设置既不续命也不提前作废。
+func TestResolveBearer_GivenTheAccessTTLChangedAfterIssue_ThenTheTokenKeepsItsIssuedExpiry(t *testing.T) {
+	const frozen int64 = 1_700_000_000_000
+	ctx, mD, mT, _, svc, _ := setupDeviceTest(t)
+	svc.now = func() int64 { return frozen }
+
+	// 签发时 AccessTTL 是 2 小时：行上记下的就是那一刻定下的到期时刻。
+	issuedAt := frozen - (10 * time.Minute).Milliseconds()
+	live := func() *device_token_entity.DeviceToken {
+		return &device_token_entity.DeviceToken{
+			ID: 11, DeviceID: 42, Createtime: issuedAt,
+			AccessExpiresAt: issuedAt + (2 * time.Hour).Milliseconds(),
+		}
+	}
+	expiredAt := frozen - (3 * time.Hour).Milliseconds()
+	expired := &device_token_entity.DeviceToken{
+		ID: 12, DeviceID: 42, Createtime: expiredAt,
+		AccessExpiresAt: expiredAt + (2 * time.Hour).Milliseconds(),
+	}
+	liveDigest, expiredDigest := hashutil.SHA256Hex("live"), hashutil.SHA256Hex("expired")
+	mT.EXPECT().FindByAccessHash(gomock.Any(), liveDigest).Return(live(), nil).Times(2)
+	mT.EXPECT().FindByAccessHash(gomock.Any(), expiredDigest).Return(expired, nil)
+	mD.EXPECT().Find(gomock.Any(), int64(42)).Return(
+		&device_entity.Device{ID: 42, UserID: 7, Kind: device_entity.KindAgentred, Status: consts.ACTIVE}, nil).Times(2)
+
+	// 改大到 24 小时：有效令牌照常有效，过期时刻仍是签发时定下的那一个。
+	setDeviceAuthSettings(t, func(v *runtimesettings.Values) { v.AccessTTL = 24 * time.Hour })
+	got, err := svc.ResolveBearer(ctx, "live")
+	require.NoError(t, err)
+	assert.Equal(t, issuedAt+(2*time.Hour).Milliseconds(), got.ExpiresAt, "过期时刻取行上记下的值")
+
+	// 改小到 5 分钟：签发时给的 2 小时还没到，令牌不跟着缩水。
+	setDeviceAuthSettings(t, func(v *runtimesettings.Values) { v.AccessTTL = 5 * time.Minute })
+	_, err = svc.ResolveBearer(ctx, "live")
+	require.NoError(t, err, "签发时的 2 小时还没到")
+
+	// 反过来：改大到 24 小时也不能给已经过了签发时那 2 小时的令牌续命。
+	setDeviceAuthSettings(t, func(v *runtimesettings.Values) { v.AccessTTL = 24 * time.Hour })
+	_, err = svc.ResolveBearer(ctx, "expired")
+	assert.ErrorIs(t, err, ErrBearerInvalid)
 }

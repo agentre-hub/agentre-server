@@ -5,7 +5,9 @@ import (
 	"time"
 
 	"github.com/cago-frame/cago/database/db"
+	"gorm.io/gorm"
 
+	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_token_entity"
 	"github.com/agentre-hub/agentre-server/internal/repository/dbutil"
 )
@@ -20,6 +22,9 @@ type DeviceTokenRepo interface {
 	// Revoke 返回受影响行数，由 service 判读竞态结果。
 	Revoke(ctx context.Context, id, nowMs int64) (int64, error)
 	RevokeChain(ctx context.Context, deviceID, nowMs int64) error
+	// RevokeAllForUser 作废该账号全部设备名下的令牌：refresh 的 revoked_at 与 access 的
+	// access_expires_at 都要落，access 判定只看后者（封禁要立即断掉两种凭据）。
+	RevokeAllForUser(ctx context.Context, userID, nowMs int64) error
 	// DeleteByDevice 删掉一台设备名下的全部令牌行。
 	DeleteByDevice(ctx context.Context, deviceID int64) error
 	DeleteRevokedBefore(ctx context.Context, cutoffMs int64) error
@@ -61,6 +66,18 @@ func (r *repo) RevokeChain(ctx context.Context, deviceID, nowMs int64) error {
 	return db.Ctx(ctx).Model(&device_token_entity.DeviceToken{}).
 		Where("device_id=? AND revoked_at=0", deviceID).
 		Update("revoked_at", nowMs).Error
+}
+
+// RevokeAllForUser 按设备归属圈定一个账号的全部令牌行。access_expires_at 取
+// LEAST(原值, now)：已经过期的行不会被这一次写入延长，没过期的当场失效。
+func (r *repo) RevokeAllForUser(ctx context.Context, userID, nowMs int64) error {
+	devices := db.Ctx(ctx).Model(&device_entity.Device{}).Select("id").Where("user_id=?", userID)
+	return db.Ctx(ctx).Model(&device_token_entity.DeviceToken{}).
+		Where("device_id IN (?)", devices).
+		UpdateColumns(map[string]any{
+			"revoked_at":        nowMs,
+			"access_expires_at": gorm.Expr("LEAST(access_expires_at, ?)", nowMs),
+		}).Error
 }
 
 // DeleteByDevice 删掉一台设备名下的全部令牌行：重新激活一台已撤销的设备时，撤销前签发的

@@ -95,7 +95,7 @@ var contentColumnExceptions = map[string]string{
 	"sync_entity.SyncAvatar.Content":     "账号头像正文",
 	"sync_entity.SyncAvatar.ContentHash": "账号头像正文的哈希（主键）",
 	"sync_entity.SyncAvatar.ContentType": "账号头像的 MIME",
-	// 工作区同步对象（agent / 项目 / backend）的正文，不含对话。
+	// 工作区同步对象（agent / 项目 / 引擎配置）的正文，不含对话。
 	"sync_entity.SyncObject.Payload": "工作区同步对象正文",
 }
 

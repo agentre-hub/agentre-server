@@ -14,6 +14,7 @@ import (
 	reflect "reflect"
 
 	personal_token_entity "github.com/agentre-hub/agentre-server/internal/model/entity/personal_token_entity"
+	personal_token_repo "github.com/agentre-hub/agentre-server/internal/repository/personal_token_repo"
 	gomock "go.uber.org/mock/gomock"
 )
 
@@ -53,6 +54,21 @@ func (m *MockPersonalTokenRepo) Create(ctx context.Context, e *personal_token_en
 func (mr *MockPersonalTokenRepoMockRecorder) Create(ctx, e any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Create", reflect.TypeOf((*MockPersonalTokenRepo)(nil).Create), ctx, e)
+}
+
+// DeleteByID mocks base method.
+func (m *MockPersonalTokenRepo) DeleteByID(ctx context.Context, id int64) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteByID", ctx, id)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DeleteByID indicates an expected call of DeleteByID.
+func (mr *MockPersonalTokenRepoMockRecorder) DeleteByID(ctx, id any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteByID", reflect.TypeOf((*MockPersonalTokenRepo)(nil).DeleteByID), ctx, id)
 }
 
 // DeleteByName mocks base method.
@@ -128,6 +144,22 @@ func (m *MockPersonalTokenRepo) ListByUser(ctx context.Context, userID int64) ([
 func (mr *MockPersonalTokenRepoMockRecorder) ListByUser(ctx, userID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListByUser", reflect.TypeOf((*MockPersonalTokenRepo)(nil).ListByUser), ctx, userID)
+}
+
+// ListForAdmin mocks base method.
+func (m *MockPersonalTokenRepo) ListForAdmin(ctx context.Context, q personal_token_repo.AdminTokenQuery) ([]*personal_token_repo.AdminToken, int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListForAdmin", ctx, q)
+	ret0, _ := ret[0].([]*personal_token_repo.AdminToken)
+	ret1, _ := ret[1].(int64)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// ListForAdmin indicates an expected call of ListForAdmin.
+func (mr *MockPersonalTokenRepoMockRecorder) ListForAdmin(ctx, q any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListForAdmin", reflect.TypeOf((*MockPersonalTokenRepo)(nil).ListForAdmin), ctx, q)
 }
 
 // TouchLastUsed mocks base method.

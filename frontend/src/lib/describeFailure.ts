@@ -10,22 +10,27 @@
  */
 import {
   ErrCodeAccountServerUnreachable,
+  ErrCodeEngineProfileUnavailable,
   ErrCodeInternal,
-  ErrCodeMethodNotFound,
   ErrCodePairing,
   ErrCodeProtocolVersion,
   ErrCodeRemoteFSPermDenied,
+  ErrCodeSyncVersionMismatch,
   ErrCodeUnauthorized,
 } from "@agentre-hub/agentre-wire";
 
 import { ApiError, ApiTimeoutError, ApiUnavailableError } from "@/lib/api";
 import { DispatchConnectionError } from "@/lib/dispatch";
 import { FAILURE_CODES } from "@/lib/errorCodes";
-import { readProtocolRejection } from "@/lib/protocolMismatch";
+import {
+  readProtocolRejection,
+  type ProtocolRejection,
+} from "@/lib/protocolMismatch";
 import { RelayError } from "@/lib/relayClient";
+import { syncVersionsOf, type SyncVersions } from "@/lib/syncVersionMismatch";
 
 export type FailureCategory =
-  "offline" | "peerRefused" | "versionTooOld" | "permission" | "unknown";
+  "offline" | "peerRefused" | "versionMismatch" | "permission" | "unknown";
 
 export type FailureExit = "retry" | "devices" | "signIn" | "none";
 
@@ -63,15 +68,25 @@ type Reason =
   | "common.failure.network"
   | "common.failure.unreachable"
   | "common.failure.refused"
-  | "common.failure.machineOutdated"
-  | "common.failure.pageOutdated"
+  | "common.failure.engineProfileUnavailable"
   | "common.failure.versionMismatch"
+  | "common.failure.versionMismatchUnknown"
+  | "common.failure.syncVersionMismatch"
+  | "common.failure.syncVersionMismatchUnknown"
   | "common.failure.signedOut"
   | "common.failure.serviceUnavailable"
   | "common.failure.denied"
   | "common.failure.unknown";
 
-type Verdict = { category: FailureCategory; exit: FailureExit; reason: Reason };
+type Verdict = {
+  category: FailureCategory;
+  exit: FailureExit;
+  reason: Reason;
+  /** 版本不一致时两端各自的协议版本；读不出来就没有。 */
+  versions?: ProtocolRejection;
+  /** 同步契约版本不一致时两端各自的版本；读不出来就没有。 */
+  syncVersions?: SyncVersions;
+};
 
 const OFFLINE_NETWORK: Verdict = {
   category: "offline",
@@ -98,6 +113,12 @@ const DENIED: Verdict = {
   exit: "none",
   reason: "common.failure.denied",
 };
+/** 两端不是同一版本，但读不出版本号；出口是设备页，那里看得到那台机器的版本。 */
+const VERSION_MISMATCH: Verdict = {
+  category: "versionMismatch",
+  exit: "devices",
+  reason: "common.failure.versionMismatchUnknown",
+};
 const UNKNOWN: Verdict = {
   category: "unknown",
   exit: "retry",
@@ -118,6 +139,10 @@ export function describeFailure(
       what: context.what,
       machine,
       status: statusOf(err),
+      pageVersion: verdict.versions?.page,
+      machineVersion: verdict.versions?.machine,
+      serverVersion: verdict.syncVersions?.server,
+      agentredVersion: verdict.syncVersions?.agentred,
     }),
     diagnostic: diagnose(err),
   };
@@ -209,12 +234,17 @@ function classifyRelay(err: RelayError): Verdict {
       return OFFLINE_MACHINE;
     case ErrCodeProtocolVersion:
       return classifyProtocol(err.message);
-    // 那台机器不认这个方法：它的 agentred 比这个页面旧。
-    case ErrCodeMethodNotFound:
+    // agentred 与 server 的同步契约版本不一致（-32009）：这个页面的协议版本不参与，
+    // 不能套用上面那句「这个页面 …… agentred」。
+    case ErrCodeSyncVersionMismatch:
+      return classifySyncVersions(err);
+    // 那台机器上没有这个会话的引擎配置（还没同步到、已删、或会话钉着另一份），再试一次
+    // 不会换个答案。
+    case ErrCodeEngineProfileUnavailable:
       return {
-        category: "versionTooOld",
-        exit: "devices",
-        reason: "common.failure.machineOutdated",
+        category: "peerRefused",
+        exit: "none",
+        reason: "common.failure.engineProfileUnavailable",
       };
     case ErrCodeUnauthorized:
     case ErrCodePairing:
@@ -233,29 +263,29 @@ function classifyRelay(err: RelayError): Verdict {
   }
 }
 
+function classifySyncVersions(err: RelayError): Verdict {
+  const syncVersions = syncVersionsOf(err);
+  return syncVersions
+    ? {
+        ...VERSION_MISMATCH,
+        reason: "common.failure.syncVersionMismatch",
+        syncVersions,
+      }
+    : {
+        ...VERSION_MISMATCH,
+        reason: "common.failure.syncVersionMismatchUnknown",
+      };
+}
+
 function classifyProtocol(detail: string): Verdict {
-  const rejection = readProtocolRejection(detail);
-  // 页面旧：要刷新的是这一页，设备页帮不上。
-  if (rejection?.stale === "page") {
-    return {
-      category: "versionTooOld",
-      exit: "none",
-      reason: "common.failure.pageOutdated",
-    };
-  }
-  if (rejection?.stale === "machine") {
-    return {
-      category: "versionTooOld",
-      exit: "devices",
-      reason: "common.failure.machineOutdated",
-    };
-  }
-  // 句式认不出：说不准哪头旧，设备页上看得到两边的版本。
-  return {
-    category: "versionTooOld",
-    exit: "devices",
-    reason: "common.failure.versionMismatch",
-  };
+  const versions = readProtocolRejection(detail);
+  return versions
+    ? {
+        ...VERSION_MISMATCH,
+        reason: "common.failure.versionMismatch",
+        versions,
+      }
+    : VERSION_MISMATCH;
 }
 
 /** 沿 `cause` 链找第一个满足条件的错误。链可能成环，访问过的不再走。 */

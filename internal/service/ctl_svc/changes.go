@@ -23,11 +23,12 @@ const (
 	writeAlways = writeOnCreate | writeOnUpdate
 )
 
-// writableFields 是每类资源可写的字段及其时机；不在表里的是只读字段。后端的 cliPath
-// 只读：CLI 路径覆盖不在本 spec 内（Out of scope），继续在桌面端或控制台界面里改。
+// writableFields 是每类资源可写的字段及其时机；不在表里的是只读字段。成员的 engineId /
+// engineFollows 只读（生效的引擎配置在组织页或桌面端改）；引擎配置没有设备、按设备的 CLI
+// 路径与任何凭据，这些字段根本不在文档里。
 var writableFields = map[agentrewire.CtlKind]map[string]int{
 	agentrewire.CtlKind_CTL_KIND_AGENT: {
-		"name": writeAlways, "description": writeAlways, "departmentId": writeAlways, "backendIds": writeAlways,
+		"name": writeAlways, "description": writeAlways, "departmentId": writeAlways,
 		"pinned": writeAlways, "avatarColor": writeAlways, "avatarIcon": writeAlways,
 	},
 	agentrewire.CtlKind_CTL_KIND_DEPARTMENT: {
@@ -46,17 +47,16 @@ var writableFields = map[agentrewire.CtlKind]map[string]int{
 		"providerId": writeOnCreate, "modelId": writeAlways, "name": writeAlways, "contextWindow": writeAlways,
 		"maxOutput": writeAlways, "enabled": writeAlways, "isDefault": writeAlways,
 	},
-	agentrewire.CtlKind_CTL_KIND_BACKEND: {
-		"type": writeOnCreate, "name": writeAlways, "device": writeAlways,
-		"providerId": writeAlways, "modelId": writeAlways, "reasoningEffort": writeAlways, "env": writeAlways,
-		"configJson": writeAlways, "token": writeAlways,
+	agentrewire.CtlKind_CTL_KIND_ENGINE: {
+		"type": writeOnCreate, "name": writeAlways, "providerId": writeAlways, "modelId": writeAlways,
+		"reasoningEffort": writeAlways, "env": writeAlways, "configJson": writeAlways,
 	},
 }
 
 // refFields 是各类资源里引用其它资源的字段。
 var refFields = map[agentrewire.CtlKind]map[string]agentrewire.CtlKind{
 	agentrewire.CtlKind_CTL_KIND_AGENT: {
-		"departmentId": agentrewire.CtlKind_CTL_KIND_DEPARTMENT, "backendIds": agentrewire.CtlKind_CTL_KIND_BACKEND,
+		"departmentId": agentrewire.CtlKind_CTL_KIND_DEPARTMENT,
 	},
 	agentrewire.CtlKind_CTL_KIND_DEPARTMENT: {
 		"parentId": agentrewire.CtlKind_CTL_KIND_DEPARTMENT, "leadAgentId": agentrewire.CtlKind_CTL_KIND_AGENT,
@@ -65,12 +65,12 @@ var refFields = map[agentrewire.CtlKind]map[string]agentrewire.CtlKind{
 		"parentId": agentrewire.CtlKind_CTL_KIND_PROJECT, "memberAgentIds": agentrewire.CtlKind_CTL_KIND_AGENT,
 	},
 	agentrewire.CtlKind_CTL_KIND_MODEL: {"providerId": agentrewire.CtlKind_CTL_KIND_PROVIDER},
-	agentrewire.CtlKind_CTL_KIND_BACKEND: {
+	agentrewire.CtlKind_CTL_KIND_ENGINE: {
 		"providerId": agentrewire.CtlKind_CTL_KIND_PROVIDER, "modelId": agentrewire.CtlKind_CTL_KIND_MODEL,
 	},
 }
 
-var secretFields = map[string]bool{"apiKey": true, "token": true}
+var secretFields = map[string]bool{"apiKey": true}
 
 func docMessage(r *agentrewire.CtlResource) protoreflect.Message {
 	if r == nil {
@@ -161,9 +161,6 @@ func mergeDoc(kind agentrewire.CtlKind, op agentrewire.CtlOp, cur, req *agentrew
 	}
 	if p := next.GetProvider(); p != nil && !set["apiKey"] {
 		p.ApiKey = ""
-	}
-	if b := next.GetBackend(); b != nil && !set["token"] {
-		b.Token = ""
 	}
 	return next, nil
 }

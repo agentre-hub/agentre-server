@@ -9,6 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"github.com/agentre-hub/agentre/pkg/wire/rpcerror"
+
 	"github.com/agentre-hub/agentre-server/internal/model/entity/agent_session_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
@@ -52,7 +54,7 @@ func (s *stubMirror) Purge(_ context.Context, ref SessionRef) error {
 }
 
 // stubPeer 是执行端那一侧的假实现：err 决定这台机器怎么回话——nil 是删掉了，
-// ErrMachineOffline 是联系不上；协议方法缺失由 ErrMachineProtocolViolation 表达。
+// ErrMachineOffline 是联系不上，其余（包括对端回的「方法不存在」）都是这一次没删成。
 type stubPeer struct {
 	calls   *[]string
 	deleted []SessionRef
@@ -243,22 +245,22 @@ func TestDelete_PeerOffline_ServerCopyGoneNowAndTodoRecorded(t *testing.T) {
 	assert.Equal(t, []string{"mirror:purge", "account:remove", "peer:delete:fp-desktop-1", "todo:add"}, f.calls)
 }
 
-// 执行端太老、这辈子都不认识 runtime.session.delete（RPC method-not-found -32601）：如实降级
-// 成 unsupported，**不留待办**——留下就是对着一台永远答不了的机器重放到天荒地老。
-func TestDelete_PeerProtocolViolation_ReturnsErrorWithoutTodo(t *testing.T) {
+// 执行端回了「方法不存在」（RPC -32601）：两端版本必须完全相同，这不是「对面太老」的
+// 永久失败，与其它「这一次没删成」同一条判据——留待办，下一轮再删，用户的删除不能丢。
+func TestDelete_PeerMethodNotFound_LeavesTodo(t *testing.T) {
 	f := setupSavedSessionTest(t)
-	f.peer.err = ErrMachineProtocolViolation
+	f.peer.err = &rpcerror.Error{Code: rpcerror.CodeMethodNotFound, Message: "Method not found"}
 	f.follow.EXPECT().Delete(gomock.Any(), int64(7), conversationA).Return(nil)
+	f.todo.EXPECT().AddDeleteTodo(gomock.Any(), gomock.Any()).Return(nil)
 
 	outcome, err := f.svc.Delete(context.Background(), ref7())
-	require.ErrorIs(t, err, ErrMachineProtocolViolation)
-	assert.Empty(t, outcome)
-	// server 那份照样删干净了；没有 AddDeleteTodo（mock 未登记该调用，一旦调用即红）。
+	require.NoError(t, err)
+	assert.Equal(t, MachineDeletePending, outcome)
+	// server 那份照样删干净了。
 	assert.Equal(t, []SessionRef{ref7()}, f.mirror.purged)
 }
 
-// 执行端这一次没删成（在线但报错）：与「太老」分开——等它下次回来再删一遍就成了，
-// 因此照样留待办。
+// 执行端这一次没删成（在线但报错）：等它下次回来再删一遍就成了，因此照样留待办。
 func TestDelete_PeerFailedThisTime_LeavesTodo(t *testing.T) {
 	f := setupSavedSessionTest(t)
 	f.peer.err = errors.New("write to relay failed")

@@ -16,9 +16,9 @@ import (
 
 // ── 项目 × 机器的路径（规格 2026-08-20「路径与 R19」「选目录时会看到什么」）────────
 //
-// 这是本轮唯一动到 R19 的地方，收窄成按对象的三条：镜像会话的 cwd 与 backend 的
-// cli_path / env_json 仍然永不下发，只有 project_location.path 在项目设置这一处
-// 逐条下发——**改不了一个看不见的值**。
+// 这是本轮唯一动到 R19 的地方，收窄成按对象的三条：镜像会话的 cwd 与引擎配置的
+// env_json 仍然不在这一屏下发（引擎设置另有 /v1/engine 下的端点），只有
+// project_location.path 在项目设置这一处逐条下发——**改不了一个看不见的值**。
 //
 // 两类设备的路径存在不同的地方，因此这一屏对它们的口径也不同（决策 4）：
 // agentred 的路径是账号级同步对象，可读可写；桌面端的本机路径只在上报组、整份快照
@@ -330,6 +330,9 @@ func TestDeleteOrgObject_GivenProjectLocation_ThenTombstoned(t *testing.T) {
 
 	mObj.EXPECT().FindForUpdate(gomock.Any(), int64(7), "pl-1").Return(
 		locationRow(5, "pl-1", "proj-1", "fp-1", "/srv/x"), nil)
+	// 项目的默认设备是别的机器：项目行不动。
+	mObj.EXPECT().FindForUpdate(gomock.Any(), int64(7), "proj-1").Return(
+		liveOrgRow(1, sync_entity.KindProject, "proj-1", `{"name":"Shop","default_device_fingerprint":"fp-2"}`), nil)
 	mState.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(403), nil)
 	var saved *sync_entity.SyncObject
 	mObj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
@@ -342,6 +345,36 @@ func TestDeleteOrgObject_GivenProjectLocation_ThenTombstoned(t *testing.T) {
 	assert.Positive(t, saved.DeletedAt)
 	assert.Equal(t, int64(403), saved.Version)
 	assert.Empty(t, saved.OriginFingerprint)
+}
+
+// 移除的是项目默认设备上的路径：默认设备一并清掉（与桌面端 RemoveByProjectAndDevice 同一条），
+// 项目行与路径墓碑同一个事务、排在墓碑之前取号，随同步下发。否则 server 留着一个指向
+// 没有路径的设备的默认值，而 checkProjectDefaultDevice 本身拒绝写出这种状态。
+func TestDeleteOrgObject_GivenTheDefaultDevicesLocation_ThenProjectDefaultCleared(t *testing.T) {
+	ctx, mObj, _, _, svc := setupWorkspaceTest(t)
+	mState := registerSyncStateMock(t)
+
+	mObj.EXPECT().FindForUpdate(gomock.Any(), int64(7), "pl-1").Return(
+		locationRow(5, "pl-1", "proj-1", "fp-1", "/srv/x"), nil)
+	mObj.EXPECT().FindForUpdate(gomock.Any(), int64(7), "proj-1").Return(
+		liveOrgRow(1, sync_entity.KindProject, "proj-1", `{"name":"Shop","default_device_fingerprint":"fp-1","future":1}`), nil)
+	next := int64(400)
+	mState.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).DoAndReturn(
+		func(context.Context, int64, int64) (int64, error) { next++; return next, nil }).Times(2)
+	var saved []*sync_entity.SyncObject
+	mObj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, o *sync_entity.SyncObject) error { saved = append(saved, o); return nil }).Times(2)
+
+	_, err := svc.DeleteOrgObject(ctx, OrgWriteInput{
+		UserID: 7, Kind: sync_entity.KindProjectLocation, SyncID: "pl-1"})
+	require.NoError(t, err)
+	require.Len(t, saved, 2)
+	assert.Equal(t, "proj-1", saved[0].SyncID)
+	assert.Equal(t, int64(401), saved[0].Version)
+	assert.Equal(t, "", payloadKey(t, saved[0].Payload, "default_device_fingerprint"))
+	assert.EqualValues(t, 1, payloadKey(t, saved[0].Payload, "future"), "别的键原样留下")
+	assert.Equal(t, "pl-1", saved[1].SyncID)
+	assert.Positive(t, saved[1].DeletedAt)
 }
 
 // 直接走通用建路的路径记录如果没带自然键，一样拒——SetProjectLocation 是唯一
@@ -451,10 +484,9 @@ func TestAccountProjects_GivenNoAgentredAtAll_ThenEveryProjectIsUnconfigured(t *
 // ── 「未配置」角标与「网页真能不能派活」必须是同一个判据 ──────────────────────
 //
 // 决策 9 当初写的判据是「桌面端不参与，因为 web 派活时桌面端那一档本来就跳过」。
-// **那句依据是错的**：跳过的是 `DeviceUnspecified` 那一档（backend 行没写运行设备，
-// AvailabilityNoDevice），不是桌面端这一类设备。一台已配对、在线、上报过本机路径的
-// 桌面端，在 WebDispatchPlan 里拿到的是 AvailabilityAvailable，cwd 就取自上报组
-// （locationsFor）。
+// **那句依据是错的**：派发规则并不因为一台设备是桌面端就跳过它。一台已配对、在线、
+// 上报过本项目本机路径的桌面端，在 WebDispatchPlan 里同样是 eligible 的一档，cwd
+// 就取自上报组（locationsFor）。
 //
 // 于是同一个项目在同一个控制台里给出两句互相矛盾的话：项目设置里那台桌面端打着绿勾
 // 「已配置」，索引组头上却挂着「未配置」。下面两个测试把这条矛盾钉死。
@@ -500,4 +532,35 @@ func TestAccountProjects_GivenDesktopReportedAnEmptyPath_ThenStillUnconfigured(t
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.False(t, got[0].Configured)
+}
+
+// 项目设置「机器与路径」给默认那台挂「默认」标记（规格 2026-11-25「项目」）：
+// 判据是项目载荷上的 default_device_fingerprint，别的机器一律不是默认。
+func TestProjectMachines_GivenProjectDefaultDevice_ThenOnlyThatMachineIsDefault(t *testing.T) {
+	ctx, mObj, _, mDev, svc := setupWorkspaceTest(t)
+	SetOnlineChecker(fakeOnlineChecker{online: map[string]bool{"fp-1": true}})
+
+	mObj.EXPECT().ListByKinds(ctx, int64(7),
+		[]string{sync_entity.KindProject, sync_entity.KindProjectLocation}).Return(
+		[]*sync_entity.SyncObject{
+			orgRow(t, sync_entity.KindProject, "proj-1", map[string]any{
+				"name": "后端", "default_device_fingerprint": "fp-2"}),
+			locationRow(5, "pl-1", "proj-1", "fp-1", "/srv/a"),
+			locationRow(6, "pl-2", "proj-1", "fp-2", "/srv/b"),
+		}, nil)
+	mDev.EXPECT().ListByUser(ctx, int64(7)).Return(
+		[]*device_entity.Device{
+			agentredDevice(1, "build-01", "fp-1"),
+			agentredDevice(2, "build-02", "fp-2"),
+		}, nil)
+
+	got, err := svc.ProjectMachines(ctx, 7, "proj-1")
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	byFP := map[string]ProjectMachineView{}
+	for _, m := range got {
+		byFP[m.Fingerprint] = m
+	}
+	assert.False(t, byFP["fp-1"].IsDefault)
+	assert.True(t, byFP["fp-2"].IsDefault)
 }

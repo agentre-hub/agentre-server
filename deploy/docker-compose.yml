@@ -9,14 +9,18 @@ services:
     ports: ["${SERVER_PORT:-8443}:8443"]
     volumes:
       - ./config.docker.yaml:/app/configs/config.yaml:ro
+      # 没配 ENCRYPTION_KEY 时服务端会自己生成 data/secret.key，具名卷保证容器重建后
+      # 密钥还在（宿主目录做 bind mount 是 root 所有，65532 写不进去）。
+      - server-data:/app/data
     environment:
       AGENTRE_SERVER_PUBLIC_URL: "${SERVER_PUBLIC_URL:-http://localhost:8443}"
       AGENTRE_SERVER_OAUTH_GITHUB_CLIENT_ID: "${GH_CLIENT_ID:-}"
       AGENTRE_SERVER_OAUTH_GITHUB_CLIENT_SECRET: "${GH_CLIENT_SECRET:-}"
       AGENTRE_SERVER_DB_DSN: "${DB_DSN:-${DB_USER:-server}:${DB_PASSWORD:-server}@tcp(mysql:3306)/${DB_NAME:-server}?charset=utf8mb4&parseTime=True&loc=Local&interpolateParams=true&timeout=5s&readTimeout=60s&writeTimeout=60s}"
       AGENTRE_SERVER_REDIS_ADDR: "${REDIS_ADDR:-redis:6379}"
-      AGENTRE_SERVER_TRUSTED_PROXIES: "${TRUSTED_PROXIES:-}"
       AGENTRE_SERVER_REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
+      AGENTRE_SERVER_ENCRYPTION_KEY: "${ENCRYPTION_KEY:-}"
+      AGENTRE_SERVER_ENCRYPTION_OLD_KEYS: "${ENCRYPTION_OLD_KEYS:-}"
     depends_on:
       mysql: { condition: service_healthy }
       redis: { condition: service_started }
@@ -39,3 +43,6 @@ services:
     # :+ 而不是 :-：口令留空时这个参数整个不能出现，--requirepass "" 会真的要求 AUTH
     command: redis-server ${REDIS_PASSWORD:+--requirepass $REDIS_PASSWORD}
     volumes: ["../data/redis:/data"]
+
+volumes:
+  server-data:

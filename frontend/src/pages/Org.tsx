@@ -106,7 +106,16 @@ type SyncSelection = { kind: "agent" | "department"; syncId: string } | null;
 
 export default function Org() {
   const { t } = useTranslation();
-  const { chart, backends, loading, error, failure, reload } = useOrgData();
+  const {
+    chart,
+    engineProfiles,
+    providers,
+    roster,
+    loading,
+    error,
+    failure,
+    reload,
+  } = useOrgData();
   const isMobile = useIsMobile();
   const navigate = useNavigate();
   // ‹ = 回到上一处（D3）：有上一处退一步、没有则以替换回 /org；不 push，历史不变长。
@@ -425,7 +434,8 @@ export default function Org() {
         <OrgIndexPanel
           departments={models.departments}
           agents={models.agents}
-          backends={backends}
+          engineProfiles={engineProfiles}
+          roster={roster}
           agentBySync={models.agentBySync}
           maps={models.maps}
           selection={numericSelection}
@@ -519,7 +529,9 @@ export default function Org() {
                 agentModel={selectedAgentModel}
                 agents={models.agents}
                 departments={models.departments}
-                backends={backends}
+                departmentBySync={models.departmentBySync}
+                engineProfiles={engineProfiles}
+                providers={providers}
                 maps={models.maps}
                 onUpdate={(fields) =>
                   runFieldUpdate(async () => {
@@ -534,30 +546,6 @@ export default function Org() {
                     await reload();
                   })
                 }
-                onCreateExecTarget={(backendSyncId) => {
-                  void runMutation(async () => {
-                    await writes.createExecTarget({
-                      agent_sync_id: selectedAgent.sync_id,
-                      backend_sync_id: backendSyncId,
-                    });
-                    await reload();
-                  });
-                }}
-                onRemoveExecTarget={(syncId) => {
-                  void runMutation(async () => {
-                    await writes.deleteExecTarget(syncId);
-                    await reload();
-                  });
-                }}
-                onChangeExecTargetSkills={(syncId, skillsJson) => {
-                  void runMutation(async () => {
-                    await writes.updateExecTarget(syncId, {
-                      skills_json: skillsJson,
-                    });
-                    await reload();
-                  });
-                }}
-                onReload={() => void reload()}
                 onBack={isMobile ? () => back("/org") : undefined}
                 onClose={() => setSelection(null)}
                 alert={detailAlert}
@@ -569,6 +557,8 @@ export default function Org() {
                 departmentModel={selectedDepartmentModel}
                 agents={models.agents}
                 departments={models.departments}
+                engineProfiles={engineProfiles}
+                providers={providers}
                 maps={models.maps}
                 alert={detailAlert}
                 onUpdate={(fields) =>

@@ -2,8 +2,9 @@
  * 输入框里那份 Skill 补全（`useSessionSkillCommands`）。
  *
  * 它要拼齐三样事实，来路各不相同，这正是它存在的理由：
- *   · **问哪台机器** —— 这条会话跑在哪，指纹从组织读端点那一档下行；
- *   · **带哪份授权** —— R15e「一档一块」的授权存在组织架构库里，那台机器上没有；
+ *   · **问哪台机器** —— 这条会话跑在哪（会话的目标设备指纹）；
+ *   · **带哪份授权** —— 成员的技能授权存在组织架构库里（engine.skill_grants_json，
+ *     按授权时的运行时认），那台机器上没有；
  *   · **在哪个目录** —— 项目级 skill 只在这一轮的 cwd 下才解析得出来。
  *
  * 拼不齐就一条都不问：发一次注定答错的调用，代价是菜单里出现一批叫不动的名字。
@@ -27,27 +28,16 @@ vi.mock("@/lib/skillCatalog", async (importOriginal) => ({
 const mockedApi = vi.mocked(api);
 const mockedFetch = vi.mocked(fetchSkillCommands);
 
-/** 一份组织读端点的应答：一个 agent、两档执行目标(两台不同的机器)。 */
+/** 一份组织读端点的应答：一个 agent，授权是对 claudecode 做的。 */
 const ORG = {
   agents: [
     {
       sync_id: "agent-1",
-      exec_targets: [
-        {
-          sync_id: "t-other",
-          backend_type: "claudecode",
-          device_fingerprint: "fp-other",
-          skills_json: '[{"id":"other@pack","enabled":true}]',
-          current: false,
-        },
-        {
-          sync_id: "t-here",
-          backend_type: "claudecode",
-          device_fingerprint: "fp-here",
-          skills_json: '[{"id":"superpowers@official","enabled":true}]',
-          current: true,
-        },
-      ],
+      engine: {
+        exec_constraint: { mode: "any" },
+        skill_grants_runtime: "claudecode",
+        skill_grants_json: '[{"id":"superpowers@official","enabled":true}]',
+      },
     },
   ],
 };
@@ -60,7 +50,7 @@ beforeEach(() => {
 });
 
 describe("useSessionSkillCommands", () => {
-  it("按指纹认出这一档，把它的授权与这一轮的 cwd 一起报过去", async () => {
+  it("把成员对这种运行时的授权与这一轮的 cwd 一起报给会话所在的机器", async () => {
     mockedFetch.mockResolvedValue({
       commands: [{ name: "cago", description: "cago 框架" }],
       discovery: "ok",
@@ -84,12 +74,11 @@ describe("useSessionSkillCommands", () => {
       fingerprint: "fp-here",
       backendType: "claudecode",
       cwd: "/srv/project",
-      // 认的是**这台机器上那一档**的授权，不是排在最前的那一档。
       authorized: [{ id: "superpowers@official", enabled: true }],
     });
   });
 
-  it("这台机器上没有对得上的档时按空授权问 —— 机器仍答得出它自己的 skill", async () => {
+  it("授权是对另一种运行时做的时按空授权问 —— 机器仍答得出它自己的 skill", async () => {
     mockedFetch.mockResolvedValue({
       commands: [{ name: "init" }],
       discovery: "ok",
@@ -98,15 +87,15 @@ describe("useSessionSkillCommands", () => {
     const { result } = renderHook(() =>
       useSessionSkillCommands({
         agentSyncId: "agent-1",
-        backendType: "claudecode",
-        fingerprint: "fp-stranger",
+        backendType: "codex",
+        fingerprint: "fp-here",
         cwd: "",
       }),
     );
 
     await waitFor(() => expect(result.current).toHaveLength(1));
     expect(mockedFetch).toHaveBeenCalledWith(
-      expect.objectContaining({ fingerprint: "fp-stranger", authorized: [] }),
+      expect.objectContaining({ backendType: "codex", authorized: [] }),
     );
   });
 

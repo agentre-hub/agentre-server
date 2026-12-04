@@ -12,13 +12,14 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
 func TestCreate_ReturnsSidAndCsrf(t *testing.T) {
 	testutils.Redis(t)
 	ctx := context.Background()
-	store := New(redis.Default(), 14*24*3600)
+	store := New(redis.Default())
 
 	sid, sess, err := store.Create(ctx, 42, Client{})
 	assert.NoError(t, err)
@@ -30,7 +31,7 @@ func TestCreate_ReturnsSidAndCsrf(t *testing.T) {
 func TestGet_RoundTrip(t *testing.T) {
 	testutils.Redis(t)
 	ctx := context.Background()
-	store := New(redis.Default(), 14*24*3600)
+	store := New(redis.Default())
 
 	sid, created, err := store.Create(ctx, 7, Client{})
 	assert.NoError(t, err)
@@ -44,7 +45,7 @@ func TestGet_RoundTrip(t *testing.T) {
 func TestGet_Missing(t *testing.T) {
 	testutils.Redis(t)
 	ctx := context.Background()
-	store := New(redis.Default(), 14*24*3600)
+	store := New(redis.Default())
 	got, err := store.Get(ctx, "no-such-sid")
 	assert.NoError(t, err)
 	assert.Nil(t, got)
@@ -53,7 +54,7 @@ func TestGet_Missing(t *testing.T) {
 func TestDelete(t *testing.T) {
 	testutils.Redis(t)
 	ctx := context.Background()
-	store := New(redis.Default(), 14*24*3600)
+	store := New(redis.Default())
 
 	sid, _, err := store.Create(ctx, 1, Client{})
 	// 不吞这个错：吞掉的话 sid 是空串，Delete("") 返回 nil、Get("") 返回 nil，
@@ -70,7 +71,7 @@ func TestDelete(t *testing.T) {
 func TestExists_DoesNotSlideTTL(t *testing.T) {
 	testutils.Redis(t)
 	ctx := context.Background()
-	store := New(redis.Default(), 14*24*3600)
+	store := New(redis.Default())
 
 	sid, _, err := store.Create(ctx, 7, Client{})
 	assert.NoError(t, err)
@@ -99,7 +100,7 @@ func TestExists_DoesNotSlideTTL(t *testing.T) {
 func TestListByUser_ReportsClientOfEachLoginSession(t *testing.T) {
 	testutils.Redis(t)
 	ctx := context.Background()
-	store := New(redis.Default(), 14*24*3600)
+	store := New(redis.Default())
 	const uid = 4101
 	const ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/140.0.0.0"
 
@@ -128,7 +129,7 @@ func TestListByUser_ReportsClientOfEachLoginSession(t *testing.T) {
 func TestCreate_TruncatesIPToStorageWidth(t *testing.T) {
 	testutils.Redis(t)
 	ctx := context.Background()
-	store := New(redis.Default(), 14*24*3600)
+	store := New(redis.Default())
 	const uid = 4102
 
 	long := strings.Repeat("f", 60)
@@ -145,7 +146,7 @@ func TestCreate_TruncatesIPToStorageWidth(t *testing.T) {
 func TestCreate_TruncatesAnOversizedUserAgent(t *testing.T) {
 	testutils.Redis(t)
 	ctx := context.Background()
-	store := New(redis.Default(), 14*24*3600)
+	store := New(redis.Default())
 
 	long := strings.Repeat("A", 4096)
 	_, sess, err := store.Create(ctx, 4109, Client{UserAgent: long})
@@ -159,7 +160,7 @@ func TestCreate_TruncatesAnOversizedUserAgent(t *testing.T) {
 func TestCreate_TruncatedUserAgentStaysValidUTF8(t *testing.T) {
 	testutils.Redis(t)
 	ctx := context.Background()
-	store := New(redis.Default(), 14*24*3600)
+	store := New(redis.Default())
 
 	// 「中」是 3 字节，uaMaxLen 不是 3 的倍数时，按字节切必然切在半个字符上。
 	long := strings.Repeat("中", uaMaxLen)
@@ -175,7 +176,7 @@ func TestCreate_TruncatedUserAgentStaysValidUTF8(t *testing.T) {
 func TestListByUser_DropsDeadMembersWithoutSlidingTTL(t *testing.T) {
 	testutils.Redis(t)
 	ctx := context.Background()
-	store := New(redis.Default(), 14*24*3600)
+	store := New(redis.Default())
 	const uid = 4103
 
 	live, _, err := store.Create(ctx, uid, Client{UserAgent: "live", IP: "203.0.113.1"})
@@ -204,7 +205,9 @@ func TestListByUser_DropsDeadMembersWithoutSlidingTTL(t *testing.T) {
 func TestGet_RefreshesIndexTTLSoALongLivedSessionStaysListed(t *testing.T) {
 	mini := testutils.Redis(t)
 	ctx := context.Background()
-	store := New(redis.Default(), 3600)
+	// 1 小时有效期：两次 50 分钟的前进刚好越过签发时的到期时刻，能看出集合有没有跟着滑。
+	setSessionTTLSetting(t, time.Hour)
+	store := New(redis.Default())
 	const uid = 4104
 
 	sid, _, err := store.Create(ctx, uid, Client{UserAgent: "chrome", IP: "203.0.113.3"})
@@ -228,7 +231,7 @@ func TestGet_RefreshesIndexTTLSoALongLivedSessionStaysListed(t *testing.T) {
 func TestGet_RecordsLastActivity(t *testing.T) {
 	testutils.Redis(t)
 	ctx := context.Background()
-	store := New(redis.Default(), 14*24*3600)
+	store := New(redis.Default())
 	const uid = 4105
 
 	sid, created, err := store.Create(ctx, uid, Client{UserAgent: "chrome", IP: "203.0.113.4"})
@@ -251,7 +254,7 @@ func TestGet_RecordsLastActivity(t *testing.T) {
 func TestDelete_RemovesSessionFromUserIndex(t *testing.T) {
 	testutils.Redis(t)
 	ctx := context.Background()
-	store := New(redis.Default(), 14*24*3600)
+	store := New(redis.Default())
 	const uid = 4106
 
 	sid, _, err := store.Create(ctx, uid, Client{UserAgent: "chrome", IP: "203.0.113.5"})
@@ -266,18 +269,18 @@ func TestDelete_RemovesSessionFromUserIndex(t *testing.T) {
 	assert.Empty(t, members)
 }
 
-// 升级前建立的会话不在索引里（那时还没有这个集合）：它们每被用到一次就自愈补进去。
-// 否则滚动发布之后，老用户在清单上看不见自己当前这一条，「登出其它全部」也撤不掉
-// 那些老会话——而丢了笔记本的人按的正是那个按钮。
-func TestGet_BackfillsIndexForSessionsCreatedBeforeTheIndexExisted(t *testing.T) {
+// 索引可能亏缺：集合键被淘汰、或某次 pipeline 写失败，都会留下「会话还活着、却不在
+// 索引里」的状态（索引是尽力而为的，写失败一律忽略）。每被用到一次就补回去，否则这样
+// 的会话在清单上看不见，「登出其它全部」也撤不掉它——而丢了笔记本的人按的正是那个按钮。
+func TestGet_BackfillsIndexWhenTheSessionIsMissingFromIt(t *testing.T) {
 	testutils.Redis(t)
 	ctx := context.Background()
-	store := New(redis.Default(), 14*24*3600)
+	store := New(redis.Default())
 	const uid = 4107
 
 	sid, _, err := store.Create(ctx, uid, Client{UserAgent: "chrome", IP: "203.0.113.6"})
 	assert.NoError(t, err)
-	// 抹掉索引，模拟升级前留下的会话：session key 在，集合里没有它。
+	// 抹掉集合键，模拟它被淘汰 / 某次写失败之后的样子：session key 还在，集合里没有它。
 	assert.NoError(t, redis.Default().Del(ctx, "user_sessions:"+strconv.FormatInt(uid, 10)).Err())
 	list, err := store.ListByUser(ctx, uid)
 	assert.NoError(t, err)
@@ -327,7 +330,7 @@ func TestGet_DoesNotResurrectASessionDeletedMidRequest(t *testing.T) {
 	t.Cleanup(func() { _ = killer.Close() })
 	hooked := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
 	t.Cleanup(func() { _ = hooked.Close() })
-	store := New(hooked, 14*24*3600)
+	store := New(hooked)
 
 	sid, _, err := store.Create(ctx, uid, Client{UserAgent: "chrome", IP: "203.0.113.7"})
 	assert.NoError(t, err)
@@ -342,4 +345,115 @@ func TestGet_DoesNotResurrectASessionDeletedMidRequest(t *testing.T) {
 	list, err := store.ListByUser(ctx, uid)
 	assert.NoError(t, err)
 	assert.Empty(t, list, "它也不该再出现在清单里")
+}
+
+// setSessionTTLSetting 换一份只改网页登录有效期的运行设置，用例结束后还原缺省值。
+func setSessionTTLSetting(t *testing.T, ttl time.Duration) {
+	t.Helper()
+	v := runtimesettings.Defaults()
+	v.SessionTTL = ttl
+	runtimesettings.Set(v)
+	t.Cleanup(func() { runtimesettings.Set(runtimesettings.Defaults()) })
+}
+
+// 规格 2026-12-03「设置 › 登录与令牌」：网页登录有效期在**签发那一刻**从运行设置读，
+// 不再由构造期定死——改完之后新登录立刻按新值到期，不必重启。
+func TestCreate_GivenANewSessionTTL_ThenTheNewSessionUsesIt(t *testing.T) {
+	mini := testutils.Redis(t)
+	setSessionTTLSetting(t, 2*time.Hour)
+	store := New(redis.Default())
+
+	sid, _, err := store.Create(context.Background(), 7, Client{})
+	assert.NoError(t, err)
+	assert.Equal(t, 2*time.Hour, mini.TTL("session:"+sid))
+}
+
+// 规格 2026-12-03「设置」：有效期类改动只影响之后新签发的凭据，已签发的按签发时的
+// 有效期到期。一次登录是在登录那一刻签发的；之后的滑动不是新签发，仍按它自己的有效期滑。
+func TestGet_GivenTheTTLChangedAfterCreate_ThenTheSessionKeepsItsIssuedLifetime(t *testing.T) {
+	mini := testutils.Redis(t)
+	ctx := context.Background()
+	setSessionTTLSetting(t, time.Hour)
+	store := New(redis.Default())
+	sid, _, err := store.Create(ctx, 7, Client{})
+	assert.NoError(t, err)
+	assert.Equal(t, time.Hour, mini.TTL("session:"+sid))
+
+	setSessionTTLSetting(t, 12*time.Hour)
+	assert.Equal(t, time.Hour, mini.TTL("session:"+sid), "改设置不许回写已签发的会话")
+
+	_, err = store.Get(ctx, sid)
+	assert.NoError(t, err)
+	assert.Equal(t, time.Hour, mini.TTL("session:"+sid), "滑动仍按签发时的有效期，不改按新值")
+}
+
+// 账号的归集集合收录着有效期不同的会话（改设置前后各签发了一条）时，集合的到期时刻
+// 不能被那条短的拉近：否则长的那条还活着就从清单与「登出其它全部」里消失。
+func TestCreate_GivenAShorterLifetimeLater_ThenTheIndexStillCoversTheLongerSession(t *testing.T) {
+	mini := testutils.Redis(t)
+	ctx := context.Background()
+	const uid = 4105
+	setSessionTTLSetting(t, 12*time.Hour)
+	store := New(redis.Default())
+	long, _, err := store.Create(ctx, uid, Client{})
+	assert.NoError(t, err)
+
+	setSessionTTLSetting(t, time.Hour)
+	_, _, err = store.Create(ctx, uid, Client{})
+	assert.NoError(t, err)
+	assert.Equal(t, 12*time.Hour, mini.TTL(userSessionsKey(uid)), "集合要活得和最长的那条会话一样久")
+
+	mini.FastForward(2 * time.Hour)
+	list, err := store.ListByUser(ctx, uid)
+	assert.NoError(t, err)
+	if assert.Len(t, list, 1, "短的那条过期了，长的那条还在清单上") {
+		assert.Equal(t, long, list[0].SID)
+	}
+}
+
+// FindByHandle 是后台「结束这一条网页登录」的找回路径：按账号名下的句柄找回那一条
+// 会话，sid 本身不外发。与 ListByUser 同一个理由，找回不滑动任何 TTL——看一眼清单
+// 不该把名下所有登录一起续命。
+func TestFindByHandle_GivenTheAccountsSession_ThenReturnsItWithoutSlidingTTL(t *testing.T) {
+	mini := testutils.Redis(t)
+	ctx := context.Background()
+	store := New(redis.Default())
+	const uid = 4201
+
+	sid, _, err := store.Create(ctx, uid, Client{UserAgent: "Firefox/120", IP: "203.0.113.9"})
+	assert.NoError(t, err)
+	// 压短剩余寿命，好看出找回有没有顺手续期。
+	assert.NoError(t, redis.Default().Expire(ctx, "session:"+sid, time.Minute).Err())
+
+	info, ok, err := store.FindByHandle(ctx, uid, Handle(sid))
+	assert.NoError(t, err)
+	assert.True(t, ok)
+	assert.Equal(t, sid, info.SID)
+	assert.Equal(t, "Firefox/120", info.UserAgent)
+	assert.Equal(t, "203.0.113.9", info.IP)
+	assert.LessOrEqual(t, mini.TTL("session:"+sid), time.Minute, "找回会话不该滑动 TTL")
+}
+
+// 句柄只在它所属账号名下有效：别的账号拿同一个句柄找不到；未知句柄与空句柄都是
+// (零值, false, nil)，不是错误——「没有这一条」是调用方要处理的 404，不是读失败。
+func TestFindByHandle_GivenAnotherAccountOrAnUnknownHandle_ThenNotFound(t *testing.T) {
+	testutils.Redis(t)
+	ctx := context.Background()
+	store := New(redis.Default())
+	const uid = 4202
+
+	sid, _, err := store.Create(ctx, uid, Client{})
+	assert.NoError(t, err)
+
+	_, ok, err := store.FindByHandle(ctx, uid+1, Handle(sid))
+	assert.NoError(t, err)
+	assert.False(t, ok, "别的账号的句柄不该找得到")
+
+	_, ok, err = store.FindByHandle(ctx, uid, "ffffffffffffffff")
+	assert.NoError(t, err)
+	assert.False(t, ok)
+
+	_, ok, err = store.FindByHandle(ctx, uid, "")
+	assert.NoError(t, err)
+	assert.False(t, ok)
 }

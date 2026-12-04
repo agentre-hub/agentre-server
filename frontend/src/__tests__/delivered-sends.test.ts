@@ -122,7 +122,7 @@ describe("deliveredFailureIds", () => {
     ).toEqual([]);
   });
 
-  it("没记交出时刻的（旧记录）不猜", () => {
+  it("没记交出时刻的不猜", () => {
     expect(
       deliveredFailureIds(
         [{ id: "a", text: "部署一下", kind: "transport" }],

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/pkg/session"
 	"github.com/agentre-hub/agentre-server/internal/testutils"
 )
@@ -24,8 +25,8 @@ const (
 func newForwardAuthForTest(t *testing.T) (*ForwardAuth, *session.Store, func(time.Duration)) {
 	t.Helper()
 	mini := testutils.Redis(t)
-	store := session.New(redis.Default(), 86400)
-	return NewForwardAuth(redis.Default(), store, time.Hour), store, mini.FastForward
+	store := session.New(redis.Default())
+	return NewForwardAuth(redis.Default(), store), store, mini.FastForward
 }
 
 func consoleSession(t *testing.T, store *session.Store) string {
@@ -128,4 +129,35 @@ func TestForwardAuth_UnknownOrEmptyTokenResolvesToNothing(t *testing.T) {
 		require.NoError(t, err)
 		assert.Nil(t, got)
 	}
+}
+
+// setForwardSessionTTL 换一份只改网页登录有效期的运行设置，用例结束后还原缺省值。
+func setForwardSessionTTL(t *testing.T, ttl time.Duration) {
+	t.Helper()
+	v := runtimesettings.Defaults()
+	v.SessionTTL = ttl
+	runtimesettings.Set(v)
+	t.Cleanup(func() { runtimesettings.Set(runtimesettings.Defaults()) })
+}
+
+// 转发会话的寿命上限取**兑换那一刻**的网页登录有效期（规格 2026-12-03「设置 ›
+// 登录与令牌」）：改设置只影响之后新换出来的转发会话，已换出的按当时的到期时刻结束。
+func TestForwardAuth_GivenANewSessionTTL_ThenTheRedeemedSessionUsesIt(t *testing.T) {
+	a, store, _ := newForwardAuthForTest(t)
+	ctx := context.Background()
+	setForwardSessionTTL(t, 2*time.Hour)
+
+	code, err := a.IssueCode(ctx, faUserID, faPrefix, consoleSession(t, store))
+	require.NoError(t, err)
+	token, err := a.Redeem(ctx, code, faPrefix)
+	require.NoError(t, err)
+
+	ttl, err := redis.Default().TTL(ctx, sessionKey(token)).Result()
+	require.NoError(t, err)
+	assert.Equal(t, 2*time.Hour, ttl)
+
+	setForwardSessionTTL(t, 12*time.Hour)
+	ttl, err = redis.Default().TTL(ctx, sessionKey(token)).Result()
+	require.NoError(t, err)
+	assert.Equal(t, 2*time.Hour, ttl, "改设置不许回写已经换出的转发会话")
 }

@@ -348,8 +348,9 @@ deleted *and* on one written too wide, rather than just asserting the string is 
 
 `@/components/AuthLayout` is the frame for the auth screens — the login flow, the `/terms`
 `/privacy` `/status` placeholders (`@/pages/ComingSoon`) and 404. The privacy placeholder
-also states the served credential policy: API keys are account-hosted and synced only to
-the user's own devices. The signed-in console uses its own frame, `AppShell` (see
+also states the served credential policy: API keys are hosted for the account and stored
+encrypted, synced only to the user's own desktop apps, and leased to agentred for a run
+only in memory. The signed-in console uses its own frame, `AppShell` (see
 [The console](#the-console)). It is a vertical
 three-part layout — top bar, main, footer — on `flex min-h-screen flex-col bg-chrome`: the page background is the frame colour, the
 same family as the console's chrome.
@@ -593,7 +594,7 @@ Board, Agents & org, Devices (online/total); "More": Activity stats, Settings; a
 `AppControls` (theme and language, which therefore leave the TopBar). The current page is
 highlighted; picking any link closes the drawer. The badge and device counts reuse the data
 `AppShell` already fetches for the desktop SideNav. On a phone `/` redirects to `/chat`; on
-desktop it stays `/overview`. `MobileTabBar` is no longer rendered by the shell.
+desktop it stays `/overview`. There is no bottom tab bar.
 `app-shell.test.tsx`, `app-routes.test.tsx` and `mobile-nav-drawer.test.tsx` pin the split.
 
 **Main (the sheet).** The work area is `data-testid="app-sheet"`, holding `main`. On desktop
@@ -665,7 +666,7 @@ negative margin, is how they sit flush against the sheet's edges.
   sparser — it is never downgraded to an empty state.
 - **Bottom row**, `flex flex-col gap-4 lg:flex-row`. Left, the **Agent usage** ranking
   (name, department chip, the machine it currently lands on, count, bar). The per-tier
-  reordering is *not* here — it lives on the Org page (`OrgExecTargetSection`); the
+  reordering is *not* here — it lives on the Org page (`OrgMemberExecution`); the
   overview keeps only "where does it currently land", and only when that tier is really
   available. Right, `w-full shrink-0 lg:w-[300px]`: **Backends & models** (stacked share
   bar + legend + top models) and **Projects**.
@@ -787,7 +788,7 @@ The desktop form fills the shell's work area (`AppShell` gets `flush ownHeader` 
   (`AppShell immersive`, no TopBar, safe-area insets in `main`). The new-chat
   draft also renders immersive when accessed on mobile. The phone session header is one row
   — back · 1-line title · ⋯ — with a subtitle 「● status · Agent · machine」; there is no stop
-  button in it (stop, approvals and the offline read-only strip live in the bottom dock), and
+  button in it (stop, approvals and the read-only strip for an offline or removed device live in the bottom dock), and
   ⋯ opens the 「对话信息」 `DialogShell` (project, runs on, model, last active; copy id,
   delete). Loading / not-found / error states keep a back link through the header.
 
@@ -813,8 +814,12 @@ bottom 888).
   the first message. The band holds the title, a mono meta line, and a right-hand group;
   hosts compute what goes in each. Here the meta line is
   `Agent · project · relative time · machine online/offline`, with separators **between**
-  parts that actually exist — a legacy session with neither status nor activity time must
-  not leave a stray leading `·`. The agent part starts with a 14px `AgentAvatar` (`xs`)
+  parts that actually exist — a session with neither status nor activity time must not
+  leave a stray leading `·`. When the carrying device was removed from the account the
+  machine part shows the device's last name (or the first 12 fingerprint characters, full
+  fingerprint in `title`) and the neutral word `Removed` instead of online/offline; the
+  transcript still reads, the shared `MachineRemovedBanner` offers "Start a new conversation"
+  (mobile included), and the composer is the read-only strip — never offline wording. The agent part starts with a 14px `AgentAvatar` (`xs`)
   carrying the status dot as a corner badge, none when idle (the shared package's
   `SessionHeaderAgentMark`, used by the detail, the draft and the desktop header); when the agent can't be resolved the part keeps a plain
   status dot and falls back to the visible status text. A **Stop** button appears only while the turn is actually
@@ -953,10 +958,11 @@ this with one column at a time (index → detail → back).
 
 - **Mobile layout.** The detail column carries `min-h-0` (at every width — its parent is a
   `flex-col` on desktop too, now that the index lives in the shell), so its own
-  `overflow-y-auto` scrolls instead of the document. The agent detail's scroll region is also `relative`: the
-  execution-target section ends in an `sr-only` announcer, which is `position: absolute`, and
-  without a positioned ancestor inside the region it is placed against the root, stretches the
-  document, and a swipe past the region's end scrolls the page. A write-failure banner (same
+  `overflow-y-auto` scrolls instead of the document. The agent detail's scroll region is also
+  `relative`, so an absolutely positioned descendant is contained by it — an `sr-only`
+  `role="status"` announcer is `position: absolute`, and without a positioned ancestor inside
+  the region it is placed against the root, stretches the document, and a swipe past the
+  region's end scrolls the page. A write-failure banner (same
   copy as the index footer) renders once, in whichever pane is visible — under the detail header
   on mobile, at the index footer otherwise.
 - **Mobile toolbar (`+`).** The desktop toolbar "+" button opens a `CreateAgentDialog` directly.
@@ -968,25 +974,29 @@ this with one column at a time (index → detail → back).
 ### Settings
 
 `/settings` is the last desktop SideNav destination and is also linked from `UserMenu`;
-it is reachable from the mobile drawer's "More" section. The page has three
-sections: **LLM providers**, **Agent backends** and **Privacy**. The first two render the
-shared `@agentre-hub/agentre-ui` engine panels; this host supplies only the account shell,
-section navigation, sync notice and `EngineSettingsPorts` adapter. The section is also
-addressable — `?tab=privacy` opens Privacy directly, which is what the two overview links
-point at; a deep link that lands on the default tab leaves the user two steps from the
-thing they just clicked towards.
+it is reachable from the mobile drawer's "More" section. The page has three sections —
+**LLM providers**, **Engine profiles** and **Privacy**. The first two are the shared
+`@agentre-hub/agentre-ui` engine panels (`LlmProvidersPanel`, `EngineProfilesPanel`); this host
+supplies only the account shell, section navigation, sync notice and `EngineSettingsPorts`
+adapter. The phone's section list adds **Appearance** and **Language** as full-screen
+sections. The section is also addressable, and the value is the section id itself —
+`?tab=privacy` opens Privacy (what the two overview links point at) and
+`?tab=engine-profiles` opens Engine profiles; a deep link that lands on the default tab
+leaves the user two steps from the thing they just clicked towards. An unknown value
+opens the default tab.
 
-- Provider/backend CRUD uses `/v1/engine/providers`, `/v1/engine/backends`, and
-  `/v1/engine/cli-overlays`. Browser view models contain only `masked_tail` and CLI status;
-  the adapter whitelists those fields and never carries an `api_key` or `cli_path` value
-  into the panel.
-- Test, model discovery and CLI scan select an online `agentred` from `/v1/devices`, then
-  call `engine.test`, `engine.discover` or `engine.scan` through the existing browser relay
-  client. No server outbound probe exists. With no online `agentred`, the action fails with
-  a visible translated reason; saving account objects remains available.
-- `cliPath` and other desktop-only ports are omitted. Optional actions therefore follow the
-  shared-panel rule: no port means no affordance. With no registered execution device, an
-  honest alert says configuration remains in the account and will sync after registration.
+- Provider and engine-profile CRUD use `/v1/engine/providers` and `/v1/engine/profiles`.
+  A provider's browser view model carries only `masked_tail` for its key — never the
+  plaintext — and an update drops `api_key` when it still equals that mask. CLI paths are
+  not part of an engine profile: they are per-`(runtime, device)` overrides read from
+  `/v1/engine/device-cli-paths`.
+- Provider test, model discovery and the CLI model list select an online `agentred` from
+  `/v1/devices`, then call `engine.test`, `engine.discover` or `cliModelsList` through the
+  existing browser relay client (an engine profile's test asks the first device that can run
+  it). No server outbound probe exists. With no online `agentred`, the action fails with a
+  visible translated reason; saving account objects remains available.
+- With no registered execution device, an honest alert says configuration remains in the
+  account and will sync after registration; the panel never gains an action it cannot run.
 
 #### Privacy (board `I5Gb5y`)
 
@@ -1024,7 +1034,7 @@ session cards that render account session details.
 | Decision | What the code does | Why |
 | --- | --- | --- |
 | Formal UI vs design commentary | Only elements that serve a real task with real data and real actions enter the product; notes/callouts/rule lines/explainer cards are deleted from the contract | The boards mix product and review commentary; only the four-part test above separates them |
-| Shared console primitives | The repeated shapes (nav item, nav badge, bottom tab, status pill, metric, empty state, inline empty) are one implementation in `components/console/`; pages compose, never re-measure | A single contract stops per-page drift and lets pages be built in parallel |
+| Shared console primitives | The repeated shapes (nav item, nav badge, status pill, metric, empty state, inline empty) are one implementation in `components/console/`; pages compose, never re-measure | A single contract stops per-page drift and lets pages be built in parallel |
 | One index on both forms | Desktop and mobile render the same `SessionIndex` — same axes, same groups, same shared row; mobile only adds a localized status label at the row end | The shared dot's accessible name is an English status code, so a phone row needs one visible localized status; on the 320px desktop column the dot carries it and a second badge only narrows the row |
 | Mobile navigation is a left drawer of real destinations, not a mirror of desktop | Below `md` the SideNav is replaced by a ☰ drawer: Chat / Board / Agents & org / Devices, then Activity stats / Settings under "More", theme and language at the bottom (spec 2026-11-05) | Five bottom tabs took permanent screen height and had no "needs you" entry point; the drawer keeps every destination one tap away on a chat-first phone shell |
 | Honest empty states | `—` in tiles and data-less cards, and the shared `EmptyState` in data-less sections; a missing source renders the real layout, never a fabricated number | A made-up number reads as a product promise that has to be un-made later |
@@ -1186,8 +1196,9 @@ own header flow, or, on a phone page that draws its own 52px header, overlaid at
 edge next to the 「网络不稳定」 strip. It can be dismissed; the next return to the
 foreground shows it again, because the page is still the old build. Nothing reloads until
 the user taps 「重新加载」 (`reloadPage()`); drafts and unsent messages are restored by
-their own local stores. The protocol-mismatch banner, in the direction where this page is
-the stale end, offers the same 「重新加载」.
+their own local stores. The protocol-mismatch banner offers the same 「重新加载」 next to
+its link to the device page: it shows both versions and says both sides must use the same
+one, but never which side is older.
 
 **The offline page comes back by itself.** `offline.html` shows one language (the app's
 `agentre.lang`, else `navigator.language`), says 「网络恢复后会自动回来」, and probes
@@ -1557,7 +1568,7 @@ them with that, not with the range the user just clicked. Flipping the label fir
 window where four tiles read "Last 7 days" over 30-day numbers — legible and wrong, which
 is worse than a moment of skeleton. The same shape answers "is this round still in
 flight": compare the answer's key with the current one instead of keeping a `loading` flag
-that some path forgets to raise (`OrgExecTargetSection`'s skill catalogue and
+that some path forgets to raise (`OrgMemberSkills`'s catalogue and
 `DraftSession`'s dispatch plan are the other two).
 
 **An error is not a slow load, and it always has a way back.** Test the error branch
@@ -1597,7 +1608,7 @@ once connected" with the message, `DecisionPanel`, the composer's model and effo
 `SessionConnectionIndicator`, which adds `aria-live="polite"`). A failure uses
 `role="alert"` (`SendFailureBubble`, `DraftSession`, `Issues`, `Org`, `ChatIndexPanel`).
 When the change has no visible text of its own, add an `sr-only` announcer, as
-`DeviceApproval` and `OrgExecTargetSection` do.
+`DeviceApproval` does.
 
 **Fetching is announced once, by the container being filled.** `aria-busy` sits on that
 region — `ProjectAgentPane`'s nav and list, `SessionScrollBody`, `Chat`'s panes,

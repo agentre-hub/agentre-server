@@ -114,7 +114,7 @@ export interface NotificationHandlers {
    * 那一页都带),实时帧没有可带的,就是此刻。三条路只有这一层同时认得,所以分流在
    * 这里做,不让每个宿主各判一次。
    *
-   * 0 = 那一端还没升级到会报它。0 一路读作「不知道」,渲染成不显示时间;补一个当下
+   * 0 = 那一端没有报时刻。0 一路读作「不知道」,渲染成不显示时间;补一个当下
    * 会给一条两天前的对话盖上今天的时间。
    *
    * 参数**可选**:说不上时刻的调用方(测试替身、别的合成路径)就是不传,由读者当 0
@@ -351,15 +351,14 @@ export class RelayClient {
    * 请求体里**不再给对端身份**（决策 8：`AuthAccountRequest.device_fingerprint`
    * 已删）——身份必须来自被验证的凭据，而不是请求体里的一句自报。
    *
-   * protocolVersion 是握手的一部分而不是可选装饰:对端按 [min_supported, protocol]
-   * 两个窗口的交集判定,空版本被判成「对端太旧」(proto3 下缺字段与显式空串同为零值)。
+   * protocolVersion 是握手的一部分而不是可选装饰:对端要求两端版本
+   * 逐字相等,空版本同样被拒。
    * 版本取自 wire 包导出的常量,与本次编译进来的 schema 同源。
    */
   private async authenticate(): Promise<unknown> {
     return this.request(rpcMethods.authAccount, {
       credential: await this.opts.credential(),
       protocolVersion: PROTOCOL_VERSION,
-      minSupportedProtocolVersion: PROTOCOL_VERSION,
     });
   }
 

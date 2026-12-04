@@ -1,13 +1,26 @@
 package sync_repo
 
 import (
+	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"regexp"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/agentre-hub/agentre/pkg/syncwire"
+	"github.com/cago-frame/cago/database/db"
+	"github.com/cago-frame/cago/pkg/logger"
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+	"go.uber.org/zap/zaptest/observer"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/repository/dbutil"
@@ -374,19 +387,19 @@ func TestListByKinds_GivenKinds_ThenOnlyLiveRowsOfThoseKinds(t *testing.T) {
 	r := NewSyncObject()
 
 	mock.ExpectQuery(regexp.QuoteMeta(`AND kind IN (`)+`.*`+regexp.QuoteMeta(`) AND deleted_at=0`)).
-		WithArgs(int64(7), sync_entity.KindAgent, sync_entity.KindAgentBackend).
+		WithArgs(int64(7), sync_entity.KindAgent, syncwire.KindEngineProfile).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "kind", "sync_id"}).
 			AddRow(int64(1), sync_entity.KindAgent, "a1").
-			AddRow(int64(2), sync_entity.KindAgentBackend, "b1"))
+			AddRow(int64(2), syncwire.KindEngineProfile, "b1"))
 
-	got, err := r.ListByKinds(ctx, 7, []string{sync_entity.KindAgent, sync_entity.KindAgentBackend})
+	got, err := r.ListByKinds(ctx, 7, []string{sync_entity.KindAgent, syncwire.KindEngineProfile})
 	assert.NoError(t, err)
 	assert.Len(t, got, 2)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
 // 一台设备离开账号时要落墓碑的那些行，靠 agentred_fingerprint 这一列圈出来
-// （它单独成列正是为了让 backend 与路径记录 join 得到 devices）。三个条件缺一不可：
+// （它单独成列正是为了让 CLI 覆盖与路径记录 join 得到 devices）。三个条件缺一不可：
 // kind 限定住只碰这两类、指纹限定住只碰这台机器、deleted_at=0 把已经生效的墓碑
 // 排除在外（再落一次只会白白多占一个版本号）。
 func TestListLiveByFingerprint_GivenFingerprint_ThenOnlyLiveRowsOfThoseKinds(t *testing.T) {
@@ -397,21 +410,23 @@ func TestListLiveByFingerprint_GivenFingerprint_ThenOnlyLiveRowsOfThoseKinds(t *
 		regexp.QuoteMeta(`AND kind IN (`)+`.*`+
 			regexp.QuoteMeta(`) AND agentred_fingerprint=? AND deleted_at=0`),
 	).
-		WithArgs(int64(7), sync_entity.KindAgentBackend, sync_entity.KindProjectLocation, "sha256:aaa").
+		WithArgs(int64(7), syncwire.KindEngineProfile, sync_entity.KindProjectLocation, "sha256:aaa").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "kind", "sync_id", "agentred_fingerprint"}).
-			AddRow(int64(3), sync_entity.KindAgentBackend, "b1", "sha256:aaa").
+			AddRow(int64(3), syncwire.KindEngineProfile, "b1", "sha256:aaa").
 			AddRow(int64(4), sync_entity.KindProjectLocation, "l1", "sha256:aaa"))
 
 	got, err := r.ListLiveByFingerprint(ctx, 7, "sha256:aaa",
-		[]string{sync_entity.KindAgentBackend, sync_entity.KindProjectLocation})
+		[]string{syncwire.KindEngineProfile, sync_entity.KindProjectLocation})
 	assert.NoError(t, err)
 	assert.Len(t, got, 2)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
-// 上报组整份替换：先清掉这台设备的旧清单，再写新的，且两步在同一个事务里，
-// 否则中途失败会让服务端的清单空掉。
-func TestReplaceSnapshot_GivenItems_ThenDeletesThenInsertsInOneTransaction(t *testing.T) {
+// 上报组整份替换：先清掉这台设备的旧清单，再写新的。两步跟着**调用方**的那个事务走
+// ——中途失败会让服务端的清单空掉，而调用方还要在同一段事务里清默认设备。自己再开一个
+// 事务（gorm 会套成 SAVEPOINT）既不是另一个事务边界，也让「删了却写不进去」的那一半
+// 有可能留下。
+func TestReplaceSnapshot_GivenItems_ThenDeletesThenInsertsOnTheCallersTransaction(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	r := NewSyncLocalPath()
 
@@ -422,14 +437,16 @@ func TestReplaceSnapshot_GivenItems_ThenDeletesThenInsertsInOneTransaction(t *te
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 
-	err := r.ReplaceSnapshot(ctx, 7, 2, []*sync_entity.DeviceLocalPath{
-		{UserID: 7, DeviceID: 2, ProjectSyncID: "p1", Path: "/srv/p1"},
+	err := db.Ctx(ctx).Transaction(func(tx *gorm.DB) error {
+		return r.ReplaceSnapshot(db.WithContextDB(ctx, tx), 7, 2, []*sync_entity.DeviceLocalPath{
+			{UserID: 7, DeviceID: 2, ProjectSyncID: "p1", Path: "/srv/p1"},
+		})
 	})
 	assert.NoError(t, err)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
-func TestReplaceSnapshot_GivenEmptySnapshot_ThenOnlyDeletes(t *testing.T) {
+func TestReplaceSnapshot_GivenEmptySnapshot_ThenOnlyDeletesOnTheCallersTransaction(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	r := NewSyncLocalPath()
 
@@ -438,7 +455,32 @@ func TestReplaceSnapshot_GivenEmptySnapshot_ThenOnlyDeletes(t *testing.T) {
 		WillReturnResult(sqlmock.NewResult(0, 3))
 	mock.ExpectCommit()
 
-	assert.NoError(t, r.ReplaceSnapshot(ctx, 7, 2, nil))
+	err := db.Ctx(ctx).Transaction(func(tx *gorm.DB) error {
+		return r.ReplaceSnapshot(db.WithContextDB(ctx, tx), 7, 2, nil)
+	})
+	assert.NoError(t, err)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// 写新清单失败时错误原样上抛，由调用方回滚——已经删掉的那份旧清单随事务一起回来，
+// 不会留下「清单被清空、新的一行没写进去」的中间态。
+func TestReplaceSnapshot_GivenTheInsertFails_ThenTheErrorReachesTheCallerAndRollsBack(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+	r := NewSyncLocalPath()
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("DELETE FROM `device_local_paths`")).
+		WillReturnResult(sqlmock.NewResult(0, 3))
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO `device_local_paths`")).
+		WillReturnError(assert.AnError)
+	mock.ExpectRollback()
+
+	err := db.Ctx(ctx).Transaction(func(tx *gorm.DB) error {
+		return r.ReplaceSnapshot(db.WithContextDB(ctx, tx), 7, 2, []*sync_entity.DeviceLocalPath{
+			{UserID: 7, DeviceID: 2, ProjectSyncID: "p1", Path: "/srv/p1"},
+		})
+	})
+	assert.ErrorIs(t, err, assert.AnError)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
@@ -679,18 +721,18 @@ func TestFindLiveByNaturalKeys_GivenKeys_ThenOneRowConstructorQueryKeyedByNatura
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT * FROM `sync_objects` WHERE user_id=? AND "+
 		"(scope_sync_id, agentred_fingerprint, live_natural_key) IN ((?,?,?),(?,?,?))")).
 		WithArgs(int64(7), "proj-1", "fp-a", sync_entity.KindProjectLocation,
-			"backend-1", "fp-a", sync_entity.KindAgentBackendCLI).
+			"claudecode", "fp-a", syncwire.KindDeviceCLIPath).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "kind", "sync_id", "scope_sync_id", "agentred_fingerprint"}).
-			AddRow(int64(55), sync_entity.KindAgentBackendCLI, "cli-1", "backend-1", "fp-a"))
+			AddRow(int64(55), syncwire.KindDeviceCLIPath, "cli-1", "claudecode", "fp-a"))
 
 	got, err := r.FindLiveByNaturalKeys(ctx, 7, []NaturalKey{
 		{Kind: sync_entity.KindProjectLocation, ScopeSyncID: "proj-1", AgentredFingerprint: "fp-a"},
-		{Kind: sync_entity.KindAgentBackendCLI, ScopeSyncID: "backend-1", AgentredFingerprint: "fp-a"},
+		{Kind: syncwire.KindDeviceCLIPath, ScopeSyncID: "claudecode", AgentredFingerprint: "fp-a"},
 	})
 	assert.NoError(t, err)
 	assert.Len(t, got, 1)
 	assert.Equal(t, int64(55), got[NaturalKey{
-		Kind: sync_entity.KindAgentBackendCLI, ScopeSyncID: "backend-1", AgentredFingerprint: "fp-a",
+		Kind: syncwire.KindDeviceCLIPath, ScopeSyncID: "claudecode", AgentredFingerprint: "fp-a",
 	}].ID)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
@@ -844,7 +886,7 @@ func TestFindForUpdate_GivenNoRow_ThenNilNil(t *testing.T) {
 }
 
 // LockAccountSeq 只为拿锁，不推进序列：加锁的次序是一条全局约束（见
-// workspace_svc.WithOrgWriteTx），服务端直写要先排到账号序列那一行上，再去锁
+// orgwrite.WithTx），服务端直写要先排到账号序列那一行上，再去锁
 // sync_objects 的行——与设备上行（先取整批版本号、再写行）同序。
 func TestLockAccountSeq_ThenLockingSelectOnTheAccountSeqRow(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
@@ -869,5 +911,352 @@ func TestLockAccountSeq_GivenNoSeqRow_ThenNoError(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"version_seq"}))
 
 	assert.NoError(t, r.LockAccountSeq(ctx, 7))
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// 启动时的密钥检查要看到每一个账号、每一行（墓碑也带着密文）：谓词里只有 kind 与主键
+// 游标，按主键升序、有上限地取。
+func TestListAllByKindAfter_ThenOneBoundedPageAcrossAccountsIncludingTombstones(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+	r := NewSyncObject()
+
+	mock.ExpectQuery("^"+regexp.QuoteMeta(
+		"SELECT * FROM `sync_objects` WHERE kind=? AND id>? ORDER BY id ASC LIMIT ?")+"$").
+		WithArgs("llm_provider", int64(40), 2).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "sync_id", "payload", "deleted_at"}).
+			AddRow(int64(41), int64(7), "prov-1", `{"a":1}`, int64(0)).
+			AddRow(int64(43), int64(8), "prov-2", `{"a":2}`, int64(1700)))
+
+	got, err := r.ListAllByKindAfter(ctx, "llm_provider", 40, 2)
+	assert.NoError(t, err)
+	if assert.Len(t, got, 2) {
+		assert.Equal(t, int64(7), got[0].UserID)
+		assert.Equal(t, int64(8), got[1].UserID)
+		assert.True(t, got[1].IsDeleted(), "墓碑也取回")
+	}
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestListAllByKindAfter_GivenQueryFails_ThenErrorPropagates(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+	boom := errors.New("connection refused")
+	mock.ExpectQuery(regexp.QuoteMeta("FROM `sync_objects`")).WillReturnError(boom)
+
+	_, err := NewSyncObject().ListAllByKindAfter(ctx, "llm_provider", 0, 2)
+	assert.ErrorIs(t, err, boom)
+}
+
+// 重新加密只换载荷的加密方式，不是一次同步写入：SET 里只能有 payload。version、
+// updated_at、updatetime 一个都不许跟着动，否则设备会把它当成一次新的修改。
+func TestReplacePayload_ThenSetsOnlyThePayloadOfThatRow(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+
+	mock.ExpectExec("^"+regexp.QuoteMeta("UPDATE sync_objects SET payload=? WHERE id=?")+"$").
+		WithArgs(`{"api_key":"x"}`, int64(41)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	assert.NoError(t, NewSyncObject().ReplacePayload(ctx, 41, `{"api_key":"x"}`))
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// 它要落在调用方那个事务里：锁住那一行的正是这个事务。
+func TestReplacePayload_GivenTransactionInContext_ThenRunsInsideIt(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+	boom := errors.New("roll back")
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE sync_objects")).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectRollback()
+
+	err := db.Ctx(ctx).Transaction(func(tx *gorm.DB) error {
+		require.IsType(t, &sql.Tx{}, tx.Statement.ConnPool)
+		if err := NewSyncObject().ReplacePayload(db.WithContextDB(ctx, tx), 41, `{}`); err != nil {
+			return err
+		}
+		return boom
+	})
+
+	assert.ErrorIs(t, err, boom)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// 载荷里是密文。cago 的 gorm 日志在语句失败或变慢时会把参数一起拼进 SQL 打出来，这条
+// 语句失败时，日志与错误里都不许有载荷。
+func TestReplacePayload_GivenUpdateFails_ThenReturnsTheErrorWithoutLoggingThePayload(t *testing.T) {
+	ctx, gormDB, mock := hubtest.Database(t)
+	core, logs := observer.New(zapcore.DebugLevel)
+	ctx = logger.WithContextLogger(ctx, zap.New(core))
+	ctx = db.WithContextDB(ctx, gormDB.Session(&gorm.Session{
+		Logger: db.NewLogger(db.MySQL, gormlogger.Config{LogLevel: gormlogger.Info}),
+	}))
+	boom := errors.New("lock wait timeout")
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE ")).WillReturnError(boom)
+
+	err := NewSyncObject().ReplacePayload(ctx, 41, `{"api_key":"enc:v1:ciphertext"}`)
+
+	require.ErrorIs(t, err, boom)
+	assert.NotContains(t, err.Error(), "ciphertext")
+	for _, entry := range logs.All() {
+		assert.NotContains(t, entry.Message, "ciphertext")
+	}
+}
+
+// ── 载荷与头像正文不进日志、不进 trace ──────────────────────────────────────────
+//
+// cago 的 gorm logger 在语句失败或超过慢查询阈值时把参数拼进 SQL 打出来。sync_objects 的
+// 载荷里有加密的 key、明文的 prompt 与环境变量，sync_avatars 里是头像正文：这些值一旦出现在日志里就被
+// 收走了，而失败原因、表名、账号与同步标识恰恰是排查要看的。下面每个用例都在载荷里放一段
+// 标记串，断言它既不在消息里、也不在任何字段里，同时那几项排查信息还在。
+
+// payloadMarker 只可能来自载荷或头像正文：它出现在日志里，就说明内容被记下来了。
+const payloadMarker = "PAYLOAD-MARKER-4c1f"
+
+// captureSQL 把 cago 真实的 gorm logger 接到一个可断言的 zap core 上：级别、慢查询阈值、
+// IgnoreRecordNotFound 都与生产同一套实现，测试断言的就是线上会打出来的那一条。
+func captureSQL(t *testing.T, level gormlogger.LogLevel, slow time.Duration) (context.Context, sqlmock.Sqlmock, *observer.ObservedLogs) {
+	t.Helper()
+	ctx, gormDB, mock := hubtest.Database(t)
+	core, logs := observer.New(zapcore.DebugLevel)
+	ctx = logger.WithContextLogger(ctx, zap.New(core))
+	ctx = db.WithContextDB(ctx, gormDB.Session(&gorm.Session{Logger: db.NewLogger(db.MySQL, gormlogger.Config{
+		SlowThreshold:             slow,
+		IgnoreRecordNotFoundError: true,
+		LogLevel:                  level,
+	})}))
+	return ctx, mock, logs
+}
+
+// assertNoPayload 断言标记串不在任何一条日志的正文或字段值里。
+func assertNoPayload(t *testing.T, logs *observer.ObservedLogs) {
+	t.Helper()
+	require.NotEmpty(t, logs.All(), "失败或变慢的语句必须留下日志")
+	for _, entry := range logs.All() {
+		assert.NotContains(t, entry.Message, payloadMarker)
+		for key, value := range entry.ContextMap() {
+			assert.NotContains(t, fmt.Sprint(value), payloadMarker, "字段 %s 里不许有载荷", key)
+		}
+	}
+}
+
+// rowLog 取带账号字段的那一条：语句的日志必须能回答「是哪个账号、哪个对象」。
+func rowLog(t *testing.T, logs *observer.ObservedLogs) observer.LoggedEntry {
+	t.Helper()
+	for _, entry := range logs.All() {
+		if _, ok := entry.ContextMap()["userId"]; ok {
+			return entry
+		}
+	}
+	t.Fatalf("没有带账号字段的日志：%v", logs.All())
+	return observer.LoggedEntry{}
+}
+
+// assertStatementLog 断言一条语句日志仍然带着调用方、耗时、表名与去掉参数的语句。
+// 失败原因由各用例自己断言（Info 级别那一档没有原因）。
+func assertStatementLog(t *testing.T, entry observer.LoggedEntry, table string) {
+	t.Helper()
+	assert.Regexp(t, `\.go:\d+`, entry.Message, "调用方还在")
+	assert.Regexp(t, `\[\d+\.\d+ms\]`, entry.Message, "耗时还在")
+	assert.Contains(t, entry.Message, table, "表名还在")
+	assert.Contains(t, entry.Message, "?", "语句里只留占位符")
+	assert.NotContains(t, entry.Message, "PAYLOAD-MARKER")
+	assert.Equal(t, table, entry.ContextMap()["table"])
+}
+
+func payload() string {
+	return `{"prompt":"` + payloadMarker + `","env":{"API_KEY":"` + payloadMarker + `"}}`
+}
+
+// 失败的条件 UPDATE：UPDATE 走的是事务，失败即回滚，日志里必须只剩占位符。
+func TestSaveObject_GivenUpdateFails_ThenTheLogNamesTheRowWithoutThePayload(t *testing.T) {
+	ctx, mock, logs := captureSQL(t, gormlogger.Warn, 200*time.Millisecond)
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE `sync_objects` SET")).WillReturnError(errors.New("lock wait timeout exceeded"))
+	mock.ExpectRollback()
+
+	err := NewSyncObject().Save(ctx, &sync_entity.SyncObject{
+		UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-1", Payload: payload(), Version: 9,
+	})
+	require.Error(t, err)
+
+	assertNoPayload(t, logs)
+	entry := rowLog(t, logs)
+	assert.Equal(t, zapcore.ErrorLevel, entry.Level)
+	assert.Contains(t, entry.Message, "lock wait timeout exceeded", "失败原因还在")
+	assertStatementLog(t, entry, "sync_objects")
+	assert.Equal(t, int64(7), entry.ContextMap()["userId"])
+	assert.Equal(t, "agent-1", entry.ContextMap()["syncId"])
+	assert.Contains(t, entry.Message, "payload`=?", "语句里只留占位符")
+	assert.NotContains(t, entry.Message, `{"prompt"`)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// UPDATE 没命中、INSERT 撞唯一键：第二条语句的日志同样不许带载荷。
+func TestSaveObject_GivenInsertFails_ThenTheLogNamesTheRowWithoutThePayload(t *testing.T) {
+	ctx, mock, logs := captureSQL(t, gormlogger.Warn, 200*time.Millisecond)
+	conflict := &mysqldriver.MySQLError{
+		Number:  1062,
+		Message: "Duplicate entry '7-agent-1' for key 'sync_objects.uk_sync_objects_identity'",
+	}
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE `sync_objects` SET")).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectCommit()
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO `sync_objects`")).WillReturnError(conflict)
+	mock.ExpectRollback()
+
+	err := NewSyncObject().Save(ctx, &sync_entity.SyncObject{
+		UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-1", Payload: payload(), Version: 9,
+	})
+	require.Error(t, err)
+
+	assertNoPayload(t, logs)
+	entry := rowLog(t, logs)
+	assert.Contains(t, entry.Message, "Duplicate entry '<redacted>' for key 'sync_objects.uk_sync_objects_identity'", "键名还在，重复值已清掉")
+	assert.NotContains(t, entry.Message, "7-agent-1")
+	assertStatementLog(t, entry, "sync_objects")
+	assert.Equal(t, int64(7), entry.ContextMap()["userId"])
+	assert.Equal(t, "agent-1", entry.ContextMap()["syncId"])
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// 批量新建一条多行 INSERT：一整批的载荷都在参数里。
+func TestCreateBatch_GivenInsertFails_ThenTheLogNamesTheKindWithoutThePayload(t *testing.T) {
+	ctx, mock, logs := captureSQL(t, gormlogger.Warn, 200*time.Millisecond)
+	conflict := &mysqldriver.MySQLError{
+		Number:  1062,
+		Message: "Duplicate entry '7-p1' for key 'sync_objects.uk_sync_objects_identity'",
+	}
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO `sync_objects`")).WillReturnError(conflict)
+	mock.ExpectRollback()
+
+	err := NewSyncObject().CreateBatch(ctx, []*sync_entity.SyncObject{
+		{UserID: 7, Kind: sync_entity.KindProject, SyncID: "p1", Payload: payload(), Version: 8},
+		{UserID: 7, Kind: sync_entity.KindProject, SyncID: "p2", Payload: payload(), Version: 9},
+	})
+	require.Error(t, err)
+
+	assertNoPayload(t, logs)
+	entry := rowLog(t, logs)
+	assert.Contains(t, entry.Message, "Duplicate entry '<redacted>' for key 'sync_objects.uk_sync_objects_identity'", "键名还在，重复值已清掉")
+	assert.NotContains(t, entry.Message, "7-p1")
+	assertStatementLog(t, entry, "sync_objects")
+	assert.Equal(t, int64(7), entry.ContextMap()["userId"])
+	assert.Equal(t, sync_entity.KindProject, entry.ContextMap()["kind"])
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// 慢写入（超过阈值而不是把阈值调低）：成功也要留一条 warn，且不带载荷。
+func TestSaveObject_GivenSlowUpdate_ThenTheSlowLogNamesTheRowWithoutThePayload(t *testing.T) {
+	ctx, mock, logs := captureSQL(t, gormlogger.Warn, 200*time.Millisecond)
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE `sync_objects` SET")).
+		WillDelayFor(250 * time.Millisecond).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	require.NoError(t, NewSyncObject().Save(ctx, &sync_entity.SyncObject{
+		UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-1", Payload: payload(), Version: 9,
+	}))
+
+	assertNoPayload(t, logs)
+	entry := rowLog(t, logs)
+	assert.Equal(t, zapcore.WarnLevel, entry.Level)
+	assert.Contains(t, entry.Message, "SLOW SQL")
+	assertStatementLog(t, entry, "sync_objects")
+	assert.Equal(t, "agent-1", entry.ContextMap()["syncId"])
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// 头像正文同上：sync_avatars 里那一列就是图片本身。
+func TestSaveAvatar_GivenInsertFails_ThenTheLogDropsTheContent(t *testing.T) {
+	ctx, mock, logs := captureSQL(t, gormlogger.Warn, 200*time.Millisecond)
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO `sync_avatars`")).WillReturnError(errors.New("data too long for column 'content'"))
+	mock.ExpectRollback()
+
+	err := NewSyncAvatar().Save(ctx, &sync_entity.SyncAvatar{
+		UserID: 7, ContentHash: "h1", ContentType: "image/png", Content: "data:image/png;base64," + payloadMarker,
+	})
+	require.Error(t, err)
+
+	assertNoPayload(t, logs)
+	entry := rowLog(t, logs)
+	assert.Contains(t, entry.Message, "data too long", "失败原因还在")
+	assertStatementLog(t, entry, "sync_avatars")
+	assert.Equal(t, int64(7), entry.ContextMap()["userId"])
+	assert.Equal(t, "h1", entry.ContextMap()["contentHash"])
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// debug 模式（LogLevel=Info）会把每一条语句都打出来，成功的那条也不例外。
+func TestSaveObject_GivenDebugMode_ThenEveryStatementIsLoggedWithoutThePayload(t *testing.T) {
+	ctx, mock, logs := captureSQL(t, gormlogger.Info, 200*time.Millisecond)
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE `sync_objects` SET")).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	require.NoError(t, NewSyncObject().Save(ctx, &sync_entity.SyncObject{
+		UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-1", Payload: payload(), Version: 9,
+	}))
+
+	assertNoPayload(t, logs)
+	entry := rowLog(t, logs)
+	assertStatementLog(t, entry, "sync_objects")
+	assert.Equal(t, "agent-1", entry.ContextMap()["syncId"])
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// 事务里（orgwrite.WithTx 与设备上行都是这条路径）：日志照样脱敏，事务语义不动。
+func TestSaveObject_GivenCallersTransaction_ThenTheLogDropsThePayload(t *testing.T) {
+	ctx, mock, logs := captureSQL(t, gormlogger.Warn, 200*time.Millisecond)
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE `sync_objects` SET")).WillReturnError(errors.New("deadlock found"))
+	mock.ExpectRollback()
+
+	err := db.Ctx(ctx).Transaction(func(tx *gorm.DB) error {
+		return NewSyncObject().Save(db.WithContextDB(ctx, tx), &sync_entity.SyncObject{
+			UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-1", Payload: payload(), Version: 9,
+		})
+	})
+	require.Error(t, err)
+
+	assertNoPayload(t, logs)
+	entry := rowLog(t, logs)
+	assert.Contains(t, entry.Message, "deadlock found", "失败原因还在")
+	assertStatementLog(t, entry, "sync_objects")
+	assert.Equal(t, "agent-1", entry.ContextMap()["syncId"])
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// 错误值原样上抛：调用方还要靠 errors.Is / *mysql.MySQLError 判它是撞了唯一键还是别的事。
+func TestSaveObject_GivenMySQLDuplicate_ThenTheErrorValueIsUnchanged(t *testing.T) {
+	ctx, mock, _ := captureSQL(t, gormlogger.Warn, 200*time.Millisecond)
+	conflict := &mysqldriver.MySQLError{
+		Number:  1062,
+		Message: "Duplicate entry '7-agent-1' for key 'sync_objects.uk_sync_objects_identity'",
+	}
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE `sync_objects` SET")).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectCommit()
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO `sync_objects`")).WillReturnError(conflict)
+	mock.ExpectRollback()
+
+	err := NewSyncObject().Save(ctx, &sync_entity.SyncObject{
+		UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-1", Payload: payload(), Version: 9,
+	})
+	assert.ErrorIs(t, err, conflict)
+	var mysqlErr *mysqldriver.MySQLError
+	require.ErrorAs(t, err, &mysqlErr)
+	assert.Equal(t, uint16(1062), mysqlErr.Number)
+	assert.Equal(t, conflict.Message, mysqlErr.Message)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }

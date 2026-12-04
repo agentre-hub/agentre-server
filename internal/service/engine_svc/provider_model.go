@@ -16,7 +16,7 @@ import (
 // 通过请求体改名）；新增时 ModelKey 是待建模型的键，由请求体给出。
 //
 // 其余字段都是可选指针：nil 表示这次不改那个键，与 ProviderWriteInput /
-// BackendWriteInput 同一套「缺席即不改」的约定（规格问题 9：整页旧状态整体保存
+// EngineProfileWriteInput 同一套「缺席即不改」的约定（规格问题 9：整页旧状态整体保存
 // 的反面——单模型端点只送用户这次真正改动的那几个键）。
 type ModelWriteInput struct {
 	UserID        int64
@@ -30,7 +30,7 @@ type ModelWriteInput struct {
 }
 
 // modelDoc 是内嵌在供应商载荷 models 数组里单个模型的 JSON 键表，规矩与 providerDoc /
-// backendDoc 相同：只改请求涉及的键，本元素服务端不认识的键原样保留（规格
+// engineProfileDoc 相同：只改请求涉及的键，本元素服务端不认识的键原样保留（规格
 // 「模型开关」：只改一个模型，同一供应商的其它模型——含页面打开后其它设备新增或
 // 改动的——保持服务端当前值，因此数组里除目标元素外的每一项都不解码、不重编，
 // 原始字节直接搬运）。

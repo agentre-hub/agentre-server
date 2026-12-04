@@ -11,6 +11,8 @@ import {
 import SendAttachments from "@/components/session/SendAttachments";
 import { useIsMobile } from "@/components/use-is-mobile";
 import type { SendFailureKind } from "@/lib/sessionView";
+import { syncVersionMismatchText } from "@/lib/syncVersionMismatch";
+import type { SyncVersions } from "@/lib/syncVersionMismatch";
 
 /**
  * 一条没发出去的消息（规格 2026-08-21 决策 7）。
@@ -52,12 +54,22 @@ export interface FailedSend {
    * `sessionRunning` 是 agentred 明说的「会话运行中」（-32016）：这条会话上已经有一轮
    * 在跑，而它拒绝再开一轮、回落的插话也没被收下。同样是「一次请求都没落地」，重发是
    * 干净的 —— 等那一轮跑完。文案在 `console.sendFailure.sessionRunning`。
+   *
+   * `engineProfileUnavailable` 是 agentred 明说的「这台设备上没有这个会话的引擎配置」
+   * （-32017）：拒在任何动作之前，什么都没发出去。文案在 `console.sendFailure`。
+   *
+   * `syncVersionMismatch` 是 -32009：agentred 与 server 的同步契约版本不一致，
+   * 同样在送出之前就拒了。两端版本随失败一起存进发件箱。
    */
   kind:
     | Exclude<SendFailureKind, "executionUnavailable">
     | "notSent"
     | "imageWhileRunning"
-    | "sessionRunning";
+    | "sessionRunning"
+    | "engineProfileUnavailable"
+    | "syncVersionMismatch";
+  /** -32009 的两端版本；读不出来就没有。 */
+  syncVersions?: SyncVersions;
   /** 对端自己的说明（仅 rejected 有），它已按自己的语言本地化过。 */
   detail?: string;
   /**
@@ -70,10 +82,27 @@ export interface FailedSend {
   /**
    * 这条消息交给中继的那一刻（Unix 毫秒，本机钟）。只有 `transport` 带它：转录里出现
    * 内容一致、时间不早于它的用户消息时，这条「可能已送达」就收起（规格 2026-11-25
-   * K4，见 deliveredFailureIds）。没有这一格的（旧记录）一直留着。
+   * K4，见 deliveredFailureIds）。没有这一格的一直留着。
    */
   handedOffAt?: number;
 }
+
+/**
+ * agentred 用专属码说清原因的那两类，文案是控制台自己的口径；别的在 session 模块，按 kind
+ * 拼键名。这里写全键名，不拼：「无人引用」守卫要在源码里找得到它们。
+ */
+const CODED_COPY: Partial<
+  Record<FailedSend["kind"], { title: string; body: string }>
+> = {
+  sessionRunning: {
+    title: "console.sendFailure.sessionRunning.titleUnknown",
+    body: "console.sendFailure.sessionRunning.body",
+  },
+  engineProfileUnavailable: {
+    title: "console.sendFailure.engineProfileUnavailable.titleUnknown",
+    body: "console.sendFailure.engineProfileUnavailable.body",
+  },
+};
 
 export default function SendFailureBubble({
   failure,
@@ -119,19 +148,18 @@ export default function SendFailureBubble({
   // 只有 transport 那一类要先看一眼：另外几类都没走到对端，重发是干净的。
   const transport = failure.kind === "transport";
   // 「没走到对端」的那几类:说的是一件还能重来的事,不用惊叹号那副样子。
+  const coded = CODED_COPY[failure.kind];
+  // -32009 的正文要带两端版本，不是固定的一条 body。
+  const syncMismatch = failure.kind === "syncVersionMismatch";
   const neverLeft =
+    coded !== undefined ||
+    syncMismatch ||
     failure.kind === "notSent" ||
-    failure.kind === "imageWhileRunning" ||
-    failure.kind === "sessionRunning";
-  // 前两类的文案在 session 模块；agentred 的「会话运行中」属控制台自己的口径。
-  const copyKey =
-    failure.kind === "sessionRunning"
-      ? "console.sendFailure.sessionRunning"
-      : `session.sendFailure.${failure.kind}`;
+    failure.kind === "imageWhileRunning";
   const Icon = transport || neverLeft ? CircleAlert : TriangleAlert;
 
   const title = neverLeft
-    ? t(`${copyKey}.titleUnknown`)
+    ? t(coded?.title ?? `session.sendFailure.${failure.kind}.titleUnknown`)
     : machineName
       ? t(`session.sendFailure.${failure.kind}.title`, { machine: machineName })
       : t(`session.sendFailure.${failure.kind}.titleUnknown`);
@@ -209,8 +237,10 @@ export default function SendFailureBubble({
         <p className="mt-1.5 text-2xs leading-relaxed text-muted-foreground">
           {transport ? (
             t("session.sendFailure.transport.body")
+          ) : syncMismatch ? (
+            syncVersionMismatchText(failure.syncVersions ?? null)
           ) : neverLeft ? (
-            t(`${copyKey}.body`)
+            t(coded?.body ?? `session.sendFailure.${failure.kind}.body`)
           ) : failure.detail ? (
             // 「它说：」标出这是**那台机器的原话**，不是本站的判断。对端已经按它
             // 自己的语言本地化过，原样转述，不替换成我们编的故事。

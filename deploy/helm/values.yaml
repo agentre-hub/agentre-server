@@ -27,6 +27,12 @@ etcdConfig:
   # 由流水线从 secrets 传入
   password: ""
 
+# 服务端主加密密钥。留空时 chart 在首装生成一把存进 Secret 并注入成
+# AGENTRE_SERVER_ENCRYPTION_KEY，之后每次升级沿用同一把（uninstall 也不删）。
+# 已有自备 Secret（键名 encryption-key）时填它的名字，chart 不再建、也不管它的生命周期。
+encryptionKey:
+  existingSecret: ""
+
 podAnnotations: {}
 
 podSecurityContext: {}
@@ -64,7 +70,7 @@ httpRoute:
   # 标量不是列表：--set 打到列表下标会替换整个元素
   host: app.agentrehub.com
   # 端口转发子域（spec 2026-09-21-port-forward-subdomain 决策 4）：通配 host（通配证书和通配 DNS 是部署前提）。
-  # 与 etcd 里的 server.port_forward.base_domain 成对：host 是 "*." + base_domain。
+  # 与后台「设置 › 网络」里的端口转发域名成对：host 是 "*." + 该域名。
   # 置空则不挂转发域。例：forwardHost: "*.fw.agentrehub.com"
   forwardHost: ""
 

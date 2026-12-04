@@ -61,9 +61,7 @@ func TestUpdateDepartment_SendsOnlyTheKeysTheRequestMentioned(t *testing.T) {
 		"description / icon / parent_sync_id 一个都不该出现")
 }
 
-// 排序这件事规格只给了执行目标：「web 组织面能管的是：部门（建 / 改 / 删）、
-// Agent（建 / 改 / 删，含名称、简介、头像、配色、归属、系统提示词、工具授权）、
-// 执行目标（增删档、排序、每档的技能授权）」。部门与 Agent 的 sort_order 因此
+// web 组织面不给部门与 Agent 排序。它们的 sort_order 因此
 // 连表达都不该表达得出来——留着一个没有界面、没人要过的写口，只会让某天
 // 一次 curl 悄悄打乱另一端读到的次序。
 func TestUpdateDepartmentAndAgent_CannotExpressSortOrder(t *testing.T) {
@@ -100,23 +98,6 @@ func TestUpdateAgent_ExplicitEmptyStringIsSentThrough(t *testing.T) {
 	assert.Equal(t, map[string]any{"department_sync_id": ""}, stub.orgInputs[0].Fields)
 }
 
-// 删只带标识：不带任何键，服务端因此不会顺手改动正文。
-func TestDeleteExecTarget_PassesKindAndSyncIDOnly(t *testing.T) {
-	stub := &stubWorkspaceSvc{}
-	server := newWorkspaceTestServer(t, stub)
-	cookie, csrf := newSessionCookieWithCSRF(t, 7)
-
-	resp := postJSON(t, server.URL+"/v1/workspace/org/exec-targets/delete", cookie.Value, csrf,
-		`{"sync_id":"t-1"}`)
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-
-	require.Len(t, stub.orgInputs, 1)
-	assert.Equal(t, []string{"delete"}, stub.orgOps)
-	assert.Equal(t, sync_entity.KindAgentExecTarget, stub.orgInputs[0].Kind)
-	assert.Equal(t, "t-1", stub.orgInputs[0].SyncID)
-	assert.Empty(t, stub.orgInputs[0].Fields)
-}
-
 // service 的拒绝必须原样回到浏览器：这九个端点的成功回执只有标识与版本号，
 // 吞掉错误返回一个空回执与成功在正文上不可分辨。
 func TestOrgWrite_PropagatesServiceFailureInsteadOfEmptySuccess(t *testing.T) {
@@ -139,9 +120,6 @@ func TestOrgWrite_RejectsUnauthenticatedAndCSRFLess(t *testing.T) {
 		"/v1/workspace/org/agents",
 		"/v1/workspace/org/agents/update",
 		"/v1/workspace/org/agents/delete",
-		"/v1/workspace/org/exec-targets",
-		"/v1/workspace/org/exec-targets/update",
-		"/v1/workspace/org/exec-targets/delete",
 	}
 	stub := &stubWorkspaceSvc{}
 	server := newWorkspaceTestServer(t, stub)
@@ -159,19 +137,18 @@ func TestOrgWrite_RejectsUnauthenticatedAndCSRFLess(t *testing.T) {
 	assert.Empty(t, stub.orgInputs, "一次都不该走到 service")
 }
 
-// 后端在 web 上只读：这条通道里**没有**建后端或改后端的端点，路由上根本不存在。
-// 与 service 那一侧的 kind 白名单是两道独立的守卫——只有 service 那道时，
-// 新加一条路由就能悄悄把它绕过去。
-func TestOrgWrite_HasNoBackendEndpoint(t *testing.T) {
+// 引擎配置走 /v1/engine/profiles：这条组织面通道里**没有**建或改引擎配置的端点，
+// 路由上根本不存在。与 service 那一侧的 kind 白名单是两道独立的守卫——只有 service
+// 那道时，新加一条路由就能悄悄把它绕过去。
+func TestOrgWrite_HasNoEngineProfileEndpoint(t *testing.T) {
 	stub := &stubWorkspaceSvc{}
 	server := newWorkspaceTestServer(t, stub)
 	cookie, csrf := newSessionCookieWithCSRF(t, 7)
 
 	for _, path := range []string{
-		"/v1/workspace/org/backends",
-		"/v1/workspace/org/backends/update",
-		"/v1/workspace/org/backends/delete",
-		"/v1/workspace/org/agent-backends",
+		"/v1/workspace/org/engine-profiles",
+		"/v1/workspace/org/engine-profiles/update",
+		"/v1/workspace/org/engine-profiles/delete",
 	} {
 		t.Run(path, func(t *testing.T) {
 			resp := postJSON(t, server.URL+path, cookie.Value, csrf, `{"name":"claude","cli_path":"/x"}`)
@@ -179,4 +156,56 @@ func TestOrgWrite_HasNoBackendEndpoint(t *testing.T) {
 		})
 	}
 	assert.Empty(t, stub.orgInputs)
+}
+
+// 成员的执行设置按子键写：请求只提到「在哪跑」时，交给 service 的 engine 里只有那一块，
+// 引擎配置引用与技能授权由 service 原样留下（workspace_svc.WithOrgFields 的嵌套合并）。
+func TestUpdateAgent_GivenEngineSubset_ThenOnlyTheMentionedSubKeysAreSent(t *testing.T) {
+	stub := &stubWorkspaceSvc{}
+	server := newWorkspaceTestServer(t, stub)
+	cookie, csrf := newSessionCookieWithCSRF(t, 7)
+
+	resp := postJSON(t, server.URL+"/v1/workspace/org/agents/update", cookie.Value, csrf,
+		`{"sync_id":"agent-1","engine":{"exec_constraint":{"mode":"labels","labels":["gpu"]}}}`)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	resp = postJSON(t, server.URL+"/v1/workspace/org/agents/update", cookie.Value, csrf,
+		`{"sync_id":"agent-1","engine":{"engine_profile_sync_id":""}}`)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+
+	require.Len(t, stub.orgInputs, 2)
+	assert.Equal(t, map[string]any{"engine": map[string]any{
+		"exec_constraint": map[string]any{"mode": "labels", "labels": []string{"gpu"}},
+	}}, stub.orgInputs[0].Fields)
+	assert.Equal(t, map[string]any{"engine": map[string]any{"engine_profile_sync_id": ""}},
+		stub.orgInputs[1].Fields, "空串 = 跟随部门，照样送下去")
+}
+
+// 「在哪跑」只有三种模式；别的取值在绑定层就拒，走不到 service。
+func TestUpdateAgent_GivenUnknownConstraintMode_ThenRejected(t *testing.T) {
+	stub := &stubWorkspaceSvc{}
+	server := newWorkspaceTestServer(t, stub)
+	cookie, csrf := newSessionCookieWithCSRF(t, 7)
+
+	resp := postJSON(t, server.URL+"/v1/workspace/org/agents/update", cookie.Value, csrf,
+		`{"sync_id":"agent-1","engine":{"exec_constraint":{"mode":"anywhere"}}}`)
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	assert.Empty(t, stub.orgInputs)
+}
+
+// 部门的成员默认引擎与项目的默认设备各是一个可写的键（空串 = 跟随上级 / 取消默认）。
+func TestUpdateDepartmentAndProject_GivenDefaults_ThenSentAsTheirPayloadKeys(t *testing.T) {
+	stub := &stubWorkspaceSvc{}
+	server := newWorkspaceTestServer(t, stub)
+	cookie, csrf := newSessionCookieWithCSRF(t, 7)
+
+	resp := postJSON(t, server.URL+"/v1/workspace/org/departments/update", cookie.Value, csrf,
+		`{"sync_id":"dept-1","default_engine_profile_sync_id":"ep-1"}`)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	resp = postJSON(t, server.URL+"/v1/workspace/org/projects/update", cookie.Value, csrf,
+		`{"sync_id":"proj-1","default_device_fingerprint":""}`)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+
+	require.Len(t, stub.orgInputs, 2)
+	assert.Equal(t, map[string]any{"default_engine_profile_sync_id": "ep-1"}, stub.orgInputs[0].Fields)
+	assert.Equal(t, map[string]any{"default_device_fingerprint": ""}, stub.orgInputs[1].Fields)
 }

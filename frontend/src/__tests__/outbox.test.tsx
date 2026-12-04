@@ -22,7 +22,10 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { rpcMethods } from "@agentre-hub/agentre-wire";
+import {
+  ErrCodeSyncVersionMismatch,
+  rpcMethods,
+} from "@agentre-hub/agentre-wire";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -44,6 +47,7 @@ import {
 } from "@/lib/outbox";
 import { RelayError, RequestTimeoutMs } from "@/lib/relayClient";
 import { encodeUserBlocks } from "@/lib/userBlocks";
+import { syncVersionsDetails } from "./helpers/sync-versions";
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
@@ -767,6 +771,36 @@ describe("失败的那一条跟着对话走（C2、H8）", () => {
     );
     await settle();
     expect(await outboxStore.get(CID)).toBeUndefined();
+  });
+
+  it("同步版本不一致的失败：离开再回来，两端版本仍写在气泡里", async () => {
+    stubRun(() =>
+      Promise.reject(
+        new RelayError(
+          ErrCodeSyncVersionMismatch,
+          "sync version mismatch",
+          syncVersionsDetails({
+            server_version: "0.2.0",
+            agentred_version: "0.1.0",
+          }),
+        ),
+      ),
+    );
+    const first = mount();
+    await send("同步版本对不上");
+    await screen.findByTestId("send-failure");
+    await settle();
+    first.unmount();
+
+    // 回来时只剩发件箱里那条记录，版本要跟着它一起存下来。
+    mount();
+    const bubble = await screen.findByTestId("send-failure");
+    expect(bubble.getAttribute("data-failure-kind")).toBe(
+      "syncVersionMismatch",
+    );
+    expect(bubble.textContent).toContain("0.2.0");
+    expect(bubble.textContent).toContain("0.1.0");
+    expect(bubble.textContent).toContain("同步版本对不上");
   });
 
   it("手机上气泡里的按键（撤销、重发、复制文本、丢弃）点按区 44px", async () => {

@@ -6,6 +6,10 @@
     "sessionRunning": {
       "titleUnknown": "这条对话已经在运行中",
       "body": "这条对话上已经有一轮在运行,没能收下这条消息。消息没有发出去,等那一轮结束后再重发。"
+    },
+    "engineProfileUnavailable": {
+      "titleUnknown": "这台设备上没有这个会话的引擎配置",
+      "body": "请从桌面端继续。消息没有发出去。"
     }
   }
 }

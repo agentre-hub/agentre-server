@@ -398,12 +398,9 @@ func TestMachineConn_ActivityRollup_CarriesTheWindowAndZone(t *testing.T) {
 	assert.Equal(t, int32(3), buckets[0].GetSessionCount())
 }
 
-// Given 对端在 auth.account 上按精确匹配校验协议版本，proto3 下缺字段与显式空串同为
-// 零值——一个空的 min_supported_protocol_version 从今往后会被对端判成「这一跳不具备
-// 窗口能力」，只能继续保守推断（spec「协议：版本窗口与自报版本」一节，决策 3）；
-// When 本副本握手；Then 请求里带出的 min_supported_protocol_version 必须是
-// wireversion.MinSupported，而不是零值。
-func TestDialMachine_HandshakeAdvertisesTheMinSupportedProtocolVersion(t *testing.T) {
+// Given 对端在 auth.account 上要求两端协议版本逐字相等；When 本副本握手；Then 请求带的
+// 是本次构建的协议版本，不是零值。
+func TestDialMachine_WhenItHandshakes_ThenItSendsThisBuildsProtocolVersion(t *testing.T) {
 	dialer := newRecordingDialer()
 
 	done := make(chan struct{})
@@ -421,9 +418,7 @@ func TestDialMachine_HandshakeAdvertisesTheMinSupportedProtocolVersion(t *testin
 	require.NoError(t, proto.Unmarshal(frame.GetRequest().GetEncodedPayload(), request))
 
 	assert.Equal(t, wireversion.Protocol, request.GetProtocolVersion())
-	assert.Equal(t, wireversion.MinSupported, request.GetMinSupportedProtocolVersion())
-	assert.NotEmpty(t, request.GetMinSupportedProtocolVersion(),
-		"空版本会被对端判成「这一跳不具备窗口能力」")
+	assert.NotEmpty(t, request.GetProtocolVersion(), "空版本会被对端拒绝")
 
 	<-done
 }

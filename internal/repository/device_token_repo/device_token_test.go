@@ -26,6 +26,25 @@ func TestRevokeChain(t *testing.T) {
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
+// 封禁一个账号要同时断掉两种凭据：refresh token 靠 revoked_at，已经签发的 access
+// token 只看 access_expires_at（revoked_at 不参与判定），所以这一次写入必须把两列
+// 都落到同一批行上——只写其中一列都会留下一半还能用的令牌。
+func TestRevokeAllForUser_RevokesBothCredentialKinds(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+	r := NewDeviceToken()
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta(
+		"UPDATE `device_tokens` SET `access_expires_at`=LEAST(access_expires_at, ?),`revoked_at`=? "+
+			"WHERE device_id IN (SELECT `id` FROM `devices` WHERE user_id=?)")).
+		WithArgs(int64(1700000000000), int64(1700000000000), int64(7)).
+		WillReturnResult(sqlmock.NewResult(0, 5))
+	mock.ExpectCommit()
+
+	assert.NoError(t, r.RevokeAllForUser(ctx, 7, 1700000000000))
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
 func TestDeleteByDevice(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	r := NewDeviceToken()
@@ -89,15 +108,16 @@ func TestCreate(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	r := NewDeviceToken()
 	mock.ExpectBegin()
-	// Bearer 校验整条链路都挂在 access token 的摘要真的被写进去上。一串 AnyArg 的期望
-	// 连列名都不看，删掉 AccessTokenHash 字段照样绿，所以这里把列名和那一列的值都钉死。
+	// Bearer 校验整条链路都挂在 access token 的摘要与它自己的到期时刻真的被写进去上。一串
+	// AnyArg 的期望连列名都不看，删掉 AccessTokenHash 字段照样绿，所以这里把列名、摘要与
+	// access_expires_at 的值都钉死。
 	mock.ExpectExec(regexp.QuoteMeta(
-		"INSERT INTO `device_tokens` (`device_id`,`refresh_token_hash`,`access_token_hash`")).
-		WithArgs(int64(42), "h", "digest-1", sqlmock.AnyArg(),
+		"INSERT INTO `device_tokens` (`device_id`,`refresh_token_hash`,`access_token_hash`,`refresh_expires_at`,`access_expires_at`")).
+		WithArgs(int64(42), "h", "digest-1", int64(1000), int64(2000),
 			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(99, 1))
 	mock.ExpectCommit()
-	e := &device_token_entity.DeviceToken{DeviceID: 42, RefreshTokenHash: "h", RefreshExpiresAt: 1000, AccessTokenHash: "digest-1"}
+	e := &device_token_entity.DeviceToken{DeviceID: 42, RefreshTokenHash: "h", RefreshExpiresAt: 1000, AccessTokenHash: "digest-1", AccessExpiresAt: 2000}
 	assert.NoError(t, r.Create(ctx, e))
 	assert.NoError(t, mock.ExpectationsWereMet())
 }

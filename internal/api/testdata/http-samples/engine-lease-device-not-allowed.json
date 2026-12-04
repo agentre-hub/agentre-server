@@ -1,0 +1,17 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/v1/engine/leases",
+    "body": {
+      "provider_key": "anthropic-main",
+      "purpose": "turn"
+    }
+  },
+  "response": {
+    "status": 403,
+    "body": {
+      "code": 30919,
+      "msg": "只有 agentred 设备可以申请供应商租约"
+    }
+  }
+}

@@ -103,16 +103,15 @@ describe("device row expand", () => {
 
     const card = screen
       .getByText("study-nuc")
-      .closest('[data-slot="card"]') as HTMLElement;
-    fireEvent.click(
-      within(card).getByRole("button", { name: /show details/i }),
-    );
+      .closest('[data-testid^="device-row-"]') as HTMLElement;
+    fireEvent.click(within(card).getByRole("button", { name: /^expand /i }));
 
     expect(
       await within(card).findByText("Agents that can run here"),
     ).toBeTruthy();
     expect(within(card).getByText("Frontend Agent")).toBeTruthy();
-    expect(within(card).getByText("Rank 2")).toBeTruthy();
+    // rank = 这台在能跑它的设备里排第几（1 = 不指定设备时默认落到它）。
+    expect(within(card).getByText("Choice 2")).toBeTruthy();
     expect(within(card).getByText("agentre-server")).toBeTruthy();
   });
 
@@ -136,10 +135,8 @@ describe("device row expand", () => {
     await screen.findByText("study-nuc");
     const card = screen
       .getByText("study-nuc")
-      .closest('[data-slot="card"]') as HTMLElement;
-    fireEvent.click(
-      within(card).getByRole("button", { name: /show details/i }),
-    );
+      .closest('[data-testid^="device-row-"]') as HTMLElement;
+    fireEvent.click(within(card).getByRole("button", { name: /^expand /i }));
 
     // 3 条会话，其中 1 条等你处理。
     expect(await within(card).findByText("3 conversations")).toBeTruthy();
@@ -172,11 +169,9 @@ describe("device row expand", () => {
 
     renderDevices();
     const card = (await screen.findByText("laptop")).closest(
-      '[data-slot="card"]',
+      '[data-testid^="device-row-"]',
     ) as HTMLElement;
-    fireEvent.click(
-      within(card).getByRole("button", { name: /show details/i }),
-    );
+    fireEvent.click(within(card).getByRole("button", { name: /^expand /i }));
 
     expect(await within(card).findByText("Conversations")).toBeTruthy();
     expect(await within(card).findByText("3 conversations")).toBeTruthy();
@@ -202,14 +197,13 @@ describe("device row expand", () => {
 
     renderDevices();
     const card = (await screen.findByText("laptop")).closest(
-      '[data-slot="card"]',
+      '[data-testid^="device-row-"]',
     ) as HTMLElement;
-    expect(within(card).getByText(/Agentre is not running/)).toBeTruthy();
+    // 行上的状态是共享行的说法（桌面端：Agentre 没开，而不是「离线」）。
+    expect(within(card).getByText(/Agentre isn't running/)).toBeTruthy();
     expect(within(card).queryByText(/^Offline$/)).toBeNull();
 
-    fireEvent.click(
-      within(card).getByRole("button", { name: /show details/i }),
-    );
+    fireEvent.click(within(card).getByRole("button", { name: /^expand /i }));
     expect(
       await within(card).findByText(
         /Agentre is not running on this computer\. Open Agentre to view its conversations\./,
@@ -241,10 +235,8 @@ describe("device row expand", () => {
 
     const card = screen
       .getByText("laptop")
-      .closest('[data-slot="card"]') as HTMLElement;
-    fireEvent.click(
-      within(card).getByRole("button", { name: /show details/i }),
-    );
+      .closest('[data-testid^="device-row-"]') as HTMLElement;
+    fireEvent.click(within(card).getByRole("button", { name: /^expand /i }));
 
     expect(await within(card).findByText("agentre-server")).toBeTruthy();
     expect(within(card).getByText("agentre-hub")).toBeTruthy();
@@ -273,23 +265,17 @@ describe("device row expand", () => {
     await screen.findByText("study-nuc");
     const card = screen
       .getByText("study-nuc")
-      .closest('[data-slot="card"]') as HTMLElement;
+      .closest('[data-testid^="device-row-"]') as HTMLElement;
 
-    fireEvent.click(
-      within(card).getByRole("button", { name: /show details/i }),
-    );
+    fireEvent.click(within(card).getByRole("button", { name: /^expand /i }));
     await within(card).findByText("No agents can run on this device yet.");
 
-    fireEvent.click(
-      within(card).getByRole("button", { name: /hide details/i }),
-    );
+    fireEvent.click(within(card).getByRole("button", { name: /^collapse /i }));
     expect(
       within(card).queryByText("No agents can run on this device yet."),
     ).toBeNull();
 
-    fireEvent.click(
-      within(card).getByRole("button", { name: /show details/i }),
-    );
+    fireEvent.click(within(card).getByRole("button", { name: /^expand /i }));
     await within(card).findByText("No agents can run on this device yet.");
 
     expect(calls).toBe(1);
@@ -318,19 +304,13 @@ describe("device row expand", () => {
     await screen.findByText("study-nuc");
     const card = screen
       .getByText("study-nuc")
-      .closest('[data-slot="card"]') as HTMLElement;
+      .closest('[data-testid^="device-row-"]') as HTMLElement;
 
-    fireEvent.click(
-      within(card).getByRole("button", { name: /show details/i }),
-    );
+    fireEvent.click(within(card).getByRole("button", { name: /^expand /i }));
     await within(card).findByText(/could not load this device's details/i);
 
-    fireEvent.click(
-      within(card).getByRole("button", { name: /hide details/i }),
-    );
-    fireEvent.click(
-      within(card).getByRole("button", { name: /show details/i }),
-    );
+    fireEvent.click(within(card).getByRole("button", { name: /^collapse /i }));
+    fireEvent.click(within(card).getByRole("button", { name: /^expand /i }));
 
     await within(card).findByText("No agents can run on this device yet.");
     expect(calls).toBe(2);
@@ -363,10 +343,8 @@ describe("device row expand", () => {
     await screen.findByText("laptop");
     const card = screen
       .getByText("laptop")
-      .closest('[data-slot="card"]') as HTMLElement;
-    fireEvent.click(
-      within(card).getByRole("button", { name: /show details/i }),
-    );
+      .closest('[data-testid^="device-row-"]') as HTMLElement;
+    fireEvent.click(within(card).getByRole("button", { name: /^expand /i }));
     await within(card).findByText("agentre-server");
 
     expect(card.textContent ?? "").not.toContain("/Users/wyz");
@@ -409,7 +387,7 @@ describe("device row expand", () => {
 
       expect(row.getAttribute("href")).toBe("/devices/1");
       expect(
-        within(row).queryByRole("button", { name: /show details/i }),
+        within(row).queryByRole("button", { name: /^expand /i }),
       ).toBeNull();
       expect(screen.queryByTestId("device-expand-1")).toBeNull();
       // 行上不取详情：那是详情页的事。

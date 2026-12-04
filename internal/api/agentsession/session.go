@@ -87,6 +87,14 @@ type SavedSessionItem struct {
 	// "cli-default" = CLI 自己的默认、"fixed" = 钉死 CLIModel。不透明模型 id，不是路径。
 	CLIModelMode string `json:"cli_model_mode,omitempty"`
 	CLIModel     string `json:"cli_model,omitempty"`
+	// RemovedDevice 只在按 conversation_id 精确查这一行时出现：承载这条对话的设备
+	// 已从账号移除。名字是设备最后的称呼，可能为空；此时控制台显示指纹前 12 位。
+	RemovedDevice *SavedSessionRemovedDevice `json:"removed_device,omitempty"`
+}
+
+// SavedSessionRemovedDevice 是已移除设备在契约上的唯一一格：最后的名称。
+type SavedSessionRemovedDevice struct {
+	Name string `json:"name"`
 }
 
 // SavedSessionGroup 是一个组：身份、它在**当前搜索与筛选下**的真数，以及先给的那
@@ -162,10 +170,10 @@ type TranscriptFrameItem struct {
 	// 浏览器的转录是从帧现折的，每条消息头上那个 HH:mm 只有这一个来源——桌面端读的
 	// 是自己库里的 chat_messages.createtime，这一侧没有那张表。
 	//
-	// 0 = 那一端没报过（还没升级的对端）。**没有 omitempty**：省掉之后「报了 0」与
-	// 「这一版服务端还没有这个字段」在线上长得一模一样，而前端对这两件事该做的不是
-	// 同一件。0 读作「不知道」，时间戳如实不显示，绝不就地补一个当下——补齐是成批
-	// 到达的，那会把一条离线两天的对话整段盖上今天的时间。
+	// 0 = 那一端没报过。**没有 omitempty**：省掉之后「报了 0」与「这个字段不存在」在
+	// 线上长得一模一样，而读者对这两件事该做的不是同一件。0 读作「不知道」，时间戳
+	// 如实不显示，绝不就地补一个当下——补齐是成批到达的，那会把一条离线两天的对话
+	// 整段盖上今天的时间。
 	Createtime int64 `json:"createtime"`
 }
 

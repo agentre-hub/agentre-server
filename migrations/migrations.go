@@ -4,7 +4,12 @@
 //   - 迁移使用时间戳文件名（YYYYMMDDNNNN），按时间升序追加执行。
 //   - 每个迁移返回一个 *gormigrate.Migration，一次迁移只做一件事。
 //   - DDL 用原生 SQL，不依赖 GORM AutoMigrate。
-//   - 禁止改动既有迁移；修复请新增补丁迁移。
+//   - 已随版本发布的迁移不再改动；修复请新增补丁迁移。
+//
+// 首发把按时间堆叠的十二份迁移按领域合并成四份基线（账号 202612010101、设备 202612010102、
+// 同步 202612010103、会话 202612010104），空库跑完的结构与合并前那条完整迁移链一致。首个
+// 发布版本部署之前，基线仍可直接修改：首发只有一个 schema，新表、新列就写进基线。从首次
+// 部署的那个版本起，基线与其他迁移一样冻结，此后一律追加补丁迁移。
 package migrations
 
 import (
@@ -110,15 +115,53 @@ func releaseMigrationLock(ctx context.Context, conn *sql.Conn) {
 	}
 }
 
-// migrationList 按时间升序列出全部迁移。新增迁移取当天日期编号，追加在末尾。
-func migrationList() []*gormigrate.Migration {
-	return []*gormigrate.Migration{
-		migration202609120101(),
-		migration202609210101(),
-		migration202610270101(),
-		migration202610270102(),
-		migration202611130101(),
-		migration202611250101(),
-		migration202611250102(),
+// baseline 是一份按领域合并的首发基线：编号、它建的表（回滚按反序回收）与按顺序执行的
+// 建表语句。
+type baseline struct {
+	id     string
+	tables []string
+	sql    []string
+}
+
+// migration 把基线包成一条 gormigrate 迁移。语句逐条执行：MySQL 的 DDL 不是事务性的，
+// 停在第一条失败语句上，后面的都不会跑。
+func (b baseline) migration() *gormigrate.Migration {
+	return &gormigrate.Migration{
+		ID: b.id,
+		Migrate: func(tx *gorm.DB) error {
+			for _, statement := range b.sql {
+				if err := tx.Exec(statement).Error; err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+		Rollback: func(tx *gorm.DB) error {
+			for i := len(b.tables) - 1; i >= 0; i-- {
+				if err := tx.Exec("DROP TABLE IF EXISTS " + b.tables[i]).Error; err != nil {
+					return err
+				}
+			}
+			return nil
+		},
 	}
+}
+
+// baselines 按领域排：账号、设备、同步、会话。账号在最前是为了让整个链的第一条语句建
+// users——现存库里一定已经有这张表，旧库因此停在第一步、什么也不改。
+var baselines = []baseline{
+	accountBaseline,
+	deviceBaseline,
+	syncBaseline,
+	sessionBaseline,
+}
+
+// migrationList 按编号升序列出全部迁移。首发版本部署前四份基线仍可修改；此后新增迁移
+// 取当天日期编号，追加在末尾（见本文件开头的规范）。
+func migrationList() []*gormigrate.Migration {
+	list := make([]*gormigrate.Migration, 0, len(baselines))
+	for _, b := range baselines {
+		list = append(list, b.migration())
+	}
+	return list
 }

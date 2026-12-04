@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -78,40 +77,37 @@ func TestProtocol_GivenTheGoAndNpmPinsOfTheWireProtocol_WhenCompared_ThenBothDec
 		"go.mod 里 pkg/wire 的 pin 与 frontend/pnpm-lock.yaml 里 @agentre-hub/agentre-wire 的 pin 必须声明同一代协议")
 }
 
-// Given MinSupported 是本次构建自己的策略（「还接受多老的对端」），不是协议的属性，
-// 所以它是本包唯一还留着的字面量；When 与本次握手自报的 Protocol 对比；Then 两者逐字
-// 相等 —— 本轮窗口是一个点，不产生宽限（spec「协议：版本窗口与自报版本」决策 3）。
-//
-// 这条守卫不能删：本仓没有桌面仓 methodset_test.go 那条无条件断言
-// MinSupported == Protocol 的守恒律，删掉之后这个下限就无人看管，可以悄悄落后于
-// Protocol 而没人发难。要真的张开宽限窗口，请连同这条守卫一起有意改写。
-func TestMinSupported_GivenThisBuildsOwnFloor_WhenComparedToProtocol_ThenTheWindowIsASinglePoint(t *testing.T) {
-	t.Parallel()
-
-	require.Equal(t, wireversion.Protocol, wireversion.MinSupported,
-		"本轮 MinSupported 与 Protocol 相等，不产生宽限窗口（spec 决策 3）")
-}
-
-// Given Go 与 TypeScript 都消费同一份 wire 源码；When 两边各自钉不可变 revision；
-// Then revision 必须相同。go.work 会让本地 Go 测试直接使用兄弟仓源码，这条守卫专门
-// 防止独立 CI/构建下载到旧 Go module、前端却打包了更新的 TypeScript codec。
-func TestPins_GivenGoAndTypeScriptWireDependencies_WhenCompared_ThenTheyUseTheSameRevision(t *testing.T) {
+// Given 这个仓库从桌面端仓库取四份东西（Go 的 pkg/wire、pkg/syncwire 与 npm 的
+// agentre-wire、agentre-ui），各自钉不可变提交；When 对比 go.mod、package.json 与锁文件；
+// Then 四处是同一个提交，锁文件装的也是它。少对一处，同一次构建里就会混着两代契约。
+func TestPins_GivenTheFourSharedArtifacts_WhenCompared_ThenTheyUseTheSameCommit(t *testing.T) {
 	t.Parallel()
 
 	_, filename, _, ok := runtime.Caller(0)
 	require.True(t, ok, "resolve guard test path")
 	repoRoot := filepath.Clean(filepath.Join(filepath.Dir(filename), "..", "..", ".."))
+	read := func(parts ...string) string {
+		raw, err := os.ReadFile(filepath.Join(append([]string{repoRoot}, parts...)...))
+		require.NoError(t, err)
+		return string(raw)
+	}
 
-	manifest, err := os.ReadFile(filepath.Join(repoRoot, "frontend", "package.json"))
-	require.NoError(t, err)
-	goMod, err := os.ReadFile(filepath.Join(repoRoot, "go.mod"))
-	require.NoError(t, err)
+	manifest, lock, goMod := read("frontend", "package.json"), read("frontend", "pnpm-lock.yaml"), read("go.mod")
+	pinned := regexp.MustCompile(`"@agentre-hub/agentre-wire": "github:agentre-hub/agentre#([0-9a-f]{40})&path:`).FindStringSubmatch(manifest)
+	require.Len(t, pinned, 2, "frontend/package.json 必须把 agentre-wire 钉到完整提交")
+	commit := pinned[1]
 
-	tsMatch := regexp.MustCompile(`agentre-wire[^\n]*#([0-9a-f]{40})`).FindSubmatch(manifest)
-	require.Len(t, tsMatch, 2, "frontend/package.json 必须把 agentre-wire 钉到完整 commit")
-	goMatch := regexp.MustCompile(`agentre/pkg/wire v0\.0\.0-[0-9]{14}-([0-9a-f]{12})`).FindSubmatch(goMod)
-	require.Len(t, goMatch, 2, "go.mod 必须把 pkg/wire 钉到 Go pseudo-version")
+	require.Contains(t, manifest, `"@agentre-hub/agentre-ui": "github:agentre-hub/agentre#`+commit+`&path:`,
+		"agentre-ui 必须与 agentre-wire 钉到同一个提交")
+	for _, module := range []string{"wire", "syncwire"} {
+		match := regexp.MustCompile(`agentre/pkg/` + module + ` v0\.0\.0-[0-9]{14}-([0-9a-f]{12})\n`).FindStringSubmatch(goMod)
+		require.Len(t, match, 2, "go.mod 必须把 pkg/%s 钉到 pseudo-version", module)
+		require.Equal(t, commit[:12], match[1], "go.mod 的 pkg/%s 必须与前端两个包钉到同一个提交", module)
+	}
 
-	require.True(t, strings.HasPrefix(string(tsMatch[1]), string(goMatch[1])),
-		"Go pkg/wire 与 TypeScript agentre-wire 必须来自同一 commit")
+	resolved := regexp.MustCompile(`agentre-hub/agentre(?:/tar\.gz/|#|\.git#)([0-9a-f]{40})`).FindAllStringSubmatch(lock, -1)
+	require.NotEmpty(t, resolved, "锁文件里没有桌面端仓库的提交；守卫什么都没查")
+	for _, match := range resolved {
+		require.Equal(t, commit, match[1], "锁文件装的必须是钉住的那个提交")
+	}
 }

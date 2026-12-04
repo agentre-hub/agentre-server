@@ -46,9 +46,9 @@ import type { SessionViewStatus } from "@/lib/sessionView";
 /**
  * 输入框那一带换成**只读条**的三档（规格 2026-08-21 决策 4 / 5）。
  *
- * 判据是「等下去也不会变」：机器不在、App 没开、设备被撤销。摆一个永远灰着的
+ * 判据是「等下去也不会变」：机器不在、App 没开、设备已移除。摆一个永远灰着的
  * 输入框是在暗示「也许待会儿能用」，而这三档里前两档要等的是那台机器、第三档
- * 根本不会回来。
+ * 要等重新配对。
  *
  * `lost` 与 `pinnedAgentredUnavailable` **不**在其中：前者按一下「重新连接」就
  * 可能恢复，后者是这条会话暂时写不进去，输入框停用着就够了。
@@ -350,7 +350,7 @@ export default function SessionComposerBand({
             ) : (
               readonlyNote
             )}
-            {/* 手机上停在这一带的出口：去看那台机器（撤销那一档它不会回来，不摆）。 */}
+            {/* 手机上停在这一带的出口：去看那台机器（已移除那一档设备页也看不到它，不摆）。 */}
             {isMobile && status !== "deviceRevoked" ? (
               <Link
                 to={`/devices/${did}`}

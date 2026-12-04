@@ -57,6 +57,22 @@ func TestFindIgnoreStatus_NotFound(t *testing.T) {
 	assert.Nil(t, got)
 }
 
+// 封禁/解封都走这一条写：不能沿用 Find 的 status=ACTIVE 条件，否则被封禁的账号
+// 永远解不开。
+func TestSetStatus_WritesByIDWithoutAFilterOnTheOldStatus(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+	repo := NewUser()
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE `users` SET `status`=? WHERE id=?")).
+		WithArgs(2, int64(7)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	assert.NoError(t, repo.SetStatus(ctx, 7, 2))
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
 func TestFindByEmail_Found(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	repo := NewUser()

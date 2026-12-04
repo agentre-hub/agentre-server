@@ -3,8 +3,8 @@
 //
 // 它按域从 workspace_svc 分出来（工作区规约「一个域一套包」）。写入走的仍是那一条
 // 「服务端直写 sync_objects」的通道——版本号、墓碑、来源指纹与广播都由
-// workspace_svc 那一格给出（SaveOrgRow 等），本包只写看板自己的判据。单向依赖，
-// workspace_svc 不认识本包。
+// orgwrite 给出（orgwrite.SaveRow 等），本包只写看板自己的判据。单向依赖，orgwrite 与
+// workspace_svc 都不认识本包。
 //
 // **不新增任何表。** 三类看板对象全部住在既有的 sync_objects 里，靠 kind 区分。
 package issue_svc
@@ -114,20 +114,23 @@ type IssueLabelView struct {
 // IssueCardView 是板上的一张卡。执行归属三个字段本轮没有任何路径读，但必须往返得了
 // ——表单打开时那三颗 pill 要停在原来的位置上。
 type IssueCardView struct {
-	SyncID             string
-	Title              string
-	Description        string
-	Stage              string
-	Position           float64
-	ProjectSyncID      string
-	AgentSyncID        string
-	AgentBackendSyncID string
-	LLMProviderKey     string
-	LLMModelKey        string
-	ClosedAt           int64
-	CreatedAt          int64
-	UpdatedAt          int64
-	Labels             []IssueLabelView
+	SyncID        string
+	Title         string
+	Description   string
+	Stage         string
+	Position      float64
+	ProjectSyncID string
+	AgentSyncID   string
+	// EngineProfileSyncID 是任务指定的引擎配置（空 = 跟随执行 Agent 生效的那份）。
+	EngineProfileSyncID string
+	// DeviceFingerprint 是任务指定的设备（空 = 不指定，开会话时按派发规则选）。
+	DeviceFingerprint string
+	LLMProviderKey    string
+	LLMModelKey       string
+	ClosedAt          int64
+	CreatedAt         int64
+	UpdatedAt         int64
+	Labels            []IssueLabelView
 }
 
 // ProjectIssueCountView 是项目选择器每一项右侧的计数：该项目**及其子树**里未完成的
@@ -330,8 +333,8 @@ func toIssueCardView(row *sync_entity.SyncObject, labels []IssueLabelView) Issue
 		SyncID: row.SyncID, Title: p.Title, Description: p.Description,
 		Stage: normalizeStage(p.Stage), Position: p.Position,
 		ProjectSyncID: p.ProjectSyncID, AgentSyncID: p.AgentSyncID,
-		AgentBackendSyncID: p.AgentBackendSyncID,
-		LLMProviderKey:     p.LLMProviderKey, LLMModelKey: p.LLMModelKey,
+		EngineProfileSyncID: p.EngineProfileSyncID, DeviceFingerprint: p.DeviceFingerprint,
+		LLMProviderKey: p.LLMProviderKey, LLMModelKey: p.LLMModelKey,
 		ClosedAt: p.ClosedAt, CreatedAt: row.Createtime, UpdatedAt: row.SyncUpdatedAt,
 		Labels: labels,
 	}
@@ -430,7 +433,7 @@ func (c issueConditions) keep(card IssueCardView) bool {
 		return false
 	}
 	if c.doneAfter > 0 && card.Stage == issueStageDone {
-		// 历史卡可能没记下关闭时刻，退回最后修改时间——否则保留窗口会静默吞掉它们。
+		// 没记下关闭时刻的（closed_at = 0）退回最后修改时间——否则保留窗口会静默吞掉它们。
 		closed := card.ClosedAt
 		if closed == 0 {
 			closed = card.UpdatedAt

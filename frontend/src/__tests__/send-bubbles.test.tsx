@@ -299,3 +299,57 @@ describe("失败那一条的对齐与大图进度", () => {
     expect(screen.queryByTestId("send-upload-progress")).toBeNull();
   });
 });
+
+/*
+  -32009（agentred 与 server 的同步版本不一致）：发消息在送出之前就被拒，重发是
+  干净的；气泡把两端各自的版本都写出来，不判断哪一端更旧。
+*/
+describe("同步版本不一致的失败气泡", () => {
+  it("Given both versions, When the bubble renders, Then it shows them, keeps the text and offers resend", async () => {
+    const i18n = (await import("@/i18n")).default;
+    await i18n.changeLanguage("en");
+    render(
+      <SendFailureBubble
+        failure={{
+          id: "f1",
+          text: "rerun the migration",
+          kind: "syncVersionMismatch",
+          syncVersions: { server: "0.2.0", agentred: "0.1.0" },
+        }}
+        machineName="Studio"
+        onRetry={() => {}}
+        onDiscard={() => {}}
+      />,
+    );
+    const bubble = screen.getByTestId("send-failure");
+    expect(bubble.getAttribute("data-failure-kind")).toBe(
+      "syncVersionMismatch",
+    );
+    expect(bubble.textContent).toContain("This message was not sent");
+    expect(bubble.textContent).toContain(
+      "agentred and the server use different versions: the server uses 0.2.0, agentred uses 0.1.0. Both sides must use the same version.",
+    );
+    expect(bubble.textContent).toContain("rerun the migration");
+    expect(
+      within(bubble).getByTestId("send-failure-retry").textContent,
+    ).toContain("Resend");
+  });
+
+  it("Given no versions, When the bubble renders, Then it shows no empty version", async () => {
+    const i18n = (await import("@/i18n")).default;
+    await i18n.changeLanguage("en");
+    render(
+      <SendFailureBubble
+        failure={{ id: "f1", text: "x", kind: "syncVersionMismatch" }}
+        onRetry={() => {}}
+        onDiscard={() => {}}
+      />,
+    );
+    const bubble = screen.getByTestId("send-failure");
+    expect(bubble.textContent).toContain(
+      "agentred and the server use different versions. Both sides must use the same version.",
+    );
+    expect(bubble.textContent).not.toContain("the server uses");
+    expect(bubble.textContent).toContain("This message was not sent");
+  });
+});

@@ -1,8 +1,8 @@
 // Package sync_entity 维护工作区多端同步的账号级对象与两处账号维度状态。
 //
 // 分两组，语义不同：
-//   - 同步组 SyncObject：项目 / 部门 / Agent / backend / 执行目标 / 成员关系 /
-//     agentred 路径，以（账号, 同步标识）为身份，携带同步版本号、最后修改时间、
+//   - 同步组 SyncObject：项目 / 部门 / Agent / 引擎配置 / 设备偏好与 CLI 路径 / 成员关系 /
+//     agentred 路径 / 看板 / 记忆，以（账号, 同步标识）为身份，携带同步版本号、最后修改时间、
 //     最后修改来源与删除时间，双向同步。
 //   - 上报组 DeviceLocalPath：只有本机路径一类，按上报设备分命名空间，整份快照
 //     替换，因此不需要删除时间与冲突元数据。
@@ -22,12 +22,9 @@ const (
 	KindProject         = syncwire.KindProject
 	KindDepartment      = syncwire.KindDepartment
 	KindAgent           = syncwire.KindAgent
-	KindAgentBackend    = syncwire.KindAgentBackend
-	KindAgentExecTarget = syncwire.KindAgentExecTarget
 	KindProjectAgent    = syncwire.KindProjectAgent
 	KindProjectLocation = syncwire.KindProjectLocation
 	KindLLMProvider     = syncwire.KindLLMProvider
-	KindAgentBackendCLI = syncwire.KindAgentBackendCLI
 	// 看板三件（规格 2026-08-27-issues-board-project-scope「同步（跨仓）」）：
 	// 标签目录、任务本身，以及两者的关联。引用方向是 label ← issue_label → issue，
 	// 契约里 Kinds 的次序按「被引用者在前」排。
@@ -41,8 +38,8 @@ const (
 
 // SyncObject 是同步组的一行。
 //
-// AgentredFingerprint 单独成列（而不是埋在 payload 里）有两个用处：backend 与路径
-// 记录据此 join 到 devices，web 控制台不需要额外映射表；路径记录的账号内自然键
+// AgentredFingerprint 单独成列（而不是埋在 payload 里）有两个用处：设备级对象（路径、
+// 设备偏好、CLI 路径）据此 join 到 devices，web 控制台不需要额外映射表；路径记录的账号内自然键
 // （项目同步标识, 指纹）也建在它上面，R4b 的重复由数据库唯一约束一次性挡住。
 type SyncObject struct {
 	ID     int64  `gorm:"column:id;primaryKey;autoIncrement"`
@@ -50,8 +47,8 @@ type SyncObject struct {
 	Kind   string `gorm:"column:kind"`
 	SyncID string `gorm:"column:sync_id"`
 	// ScopeSyncID 是这一行自然键的第二段：它装什么取决于 kind。
-	// project_location 装项目的 sync_id, agent_backend_cli 装**后端**的 sync_id;
-	// 其余七种 kind 恒为空串。叫 project_sync_id 时它对后者是句假话。
+	// project_location 装项目的 sync_id, device_cli_path 装**运行时类型**;
+	// 其余 kind 恒为空串。叫 project_sync_id 时它对后者是句假话。
 	ScopeSyncID         string `gorm:"column:scope_sync_id;default:''"`
 	AgentredFingerprint string `gorm:"column:agentred_fingerprint;default:''"`
 	Payload             string `gorm:"column:payload"`

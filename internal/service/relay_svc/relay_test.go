@@ -2,7 +2,9 @@ package relay_svc
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
+	"maps"
 	"sync"
 	"testing"
 	"time"
@@ -382,6 +384,52 @@ func TestRedisForwarderMalformedFrameIsDeletedAndAcknowledgedWithoutDeliveryAck(
 	require.ErrorIs(t, client.Get(context.Background(), ack).Err(), goredis.Nil)
 }
 
+// Given 一条发给这台 daemon 的帧，只少了 ackto（投递回执的目的地）；When 消费到它；
+// Then 它按坏帧处理：删掉并确认组消费，但既不交给 daemon，也不写任何回执——发布方照常
+// 等满超时、如实收到转发失败。紧跟着的一条好帧照常送达并回执，证明这条路径本身是通的。
+func TestRedisForwarderFrameWithoutAcknowledgementDestinationIsNeverReportedAsDelivered(t *testing.T) {
+	mini := miniredis.RunT(t)
+	client := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
+	t.Cleanup(func() { require.NoError(t, client.Close()) })
+	config := Config{InstanceID: "server-b", OnlineTTL: time.Second}
+	forwarder := NewRedisForwarder(config, client)
+	route := Route{AccountID: 7, Fingerprint: "fp-daemon", InstanceID: config.InstanceID}
+	writer := &recordingFrameWriter{frames: make(chan recordedFrame, 2)}
+	detach, err := forwarder.(AttachmentForwarder).Attach(
+		context.Background(), route, PeerDaemon, "", writer)
+	require.NoError(t, err)
+	t.Cleanup(detach)
+
+	stream := streamKey(route)
+	add := func(frame, ack string, extra map[string]any) {
+		values := map[string]any{
+			"peer": string(PeerDaemon), "channel": "channel-1", "type": "2",
+			"frame": base64.RawStdEncoding.EncodeToString([]byte(frame)), "ack": ack,
+		}
+		maps.Copy(values, extra)
+		require.NoError(t, client.XAdd(context.Background(), &goredis.XAddArgs{Stream: stream, Values: values}).Err())
+	}
+	add("no destination", "ack-bad", nil)
+	add("good", "ack-good", map[string]any{"ackto": "server-a"})
+
+	select {
+	case received := <-writer.frames:
+		require.Contains(t, string(received.frame), "good", "坏帧不许交给 daemon")
+	case <-time.After(5 * time.Second):
+		t.Fatal("坏帧之后的好帧没有送达")
+	}
+	requireRelayStreamDrained(t, client, stream)
+	require.Empty(t, writer.frames)
+	// 全部回执键：只有好帧的那一条，推给它的发布方。
+	require.Eventually(t, func() bool { return mini.Exists(ackListKey("server-a")) }, time.Second, 10*time.Millisecond)
+	keys, err := client.Keys(context.Background(), "*ack*").Result()
+	require.NoError(t, err)
+	require.Equal(t, []string{ackListKey("server-a")}, keys)
+	acks, err := client.LRange(context.Background(), ackListKey("server-a"), 0, -1).Result()
+	require.NoError(t, err)
+	require.Equal(t, []string{"ack-good"}, acks)
+}
+
 func TestRedisForwarderRemoteMissingClientTargetReturnsForwardingErrorWithoutDeliveryAck(t *testing.T) {
 	mini := miniredis.RunT(t)
 	clientA := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
@@ -685,9 +733,8 @@ func (h *failFirstFrameAckTxHook) ProcessPipelineHook(next goredis.ProcessPipeli
 				hasDelete = true
 			case "xack":
 				hasGroupAck = true
-			// 投递回执有两种形状:推进发布方那条回执队列(同版本),或者写回执键
-			// (对面是升级前的副本)。两种都算,这个钩子关心的是「回执事务」本身。
-			case "rpush", "set":
+			// 投递回执就是推进发布方那条回执队列。这个钩子关心的是「回执事务」本身。
+			case "rpush":
 				hasDeliveryAck = true
 			}
 		}
@@ -979,6 +1026,19 @@ func TestDaemonConnID_OfflineMachineIsNotARelink(t *testing.T) {
 	_, err := svc.DaemonConnID(context.Background(), 7, "fp-daemon")
 
 	require.ErrorIs(t, err, ErrDaemonOffline)
+}
+
+// Given 在线态键里存着一个只有实例、没有连接段的值（写坏了，当前写入方只会写两段）；
+// When 问那条链路；Then 报错，而不是交出空串。空串不该被当成一个连接身份：调用方会
+// 在启动时把它记下来，之后每次比对都相等，一条已经作废的通道就此永远看不出换代。
+func TestDaemonConnID_GivenAMalformedPresenceValue_ThenItIsNoConnection(t *testing.T) {
+	svc, mini, _ := newRelayForTest(t, fakeForwarder{})
+	require.NoError(t, mini.Set(routeKey(7, "fp-daemon"), "server-a"))
+
+	_, err := svc.DaemonConnID(context.Background(), 7, "fp-daemon")
+
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrDaemonOffline, "在线态还在：这不是「机器不在线」")
 }
 
 func TestRenewDaemon_SaysNothing(t *testing.T) {

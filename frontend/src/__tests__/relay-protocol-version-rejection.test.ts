@@ -18,8 +18,7 @@ import { machineTarget } from "@/lib/relayTarget";
  * agentred 二进制不会自己变新**，按秒重试永远换不来别的答案。
  *
  * 这条线上真出过：`make agentred-deploy` 把 agentred 抬到新协议、而控制台还是上一次
- * 构建的 bundle 时，两边的版本窗口不再相交（本轮 wireversion 的
- * `MinSupported == Protocol`，窗口是个单点，差一个小版本就出局）。此前浏览器把这一
+ * 构建的 bundle 时，两边的协议版本不再相同（判据是逐字相等，差一个小版本就出局）。此前浏览器把这一
  * 拒绝折进 `reconnecting`——一个对页面承诺「会自己回来」的瞬态档——于是详情页头部
  * 那枚芯片永远转圈：不说原因（daemon 回的那句话把两边版本都写出来了）、不给出路
  * （「重新连接」按钮只属于 `lost` 那一档），而账号那条 socket 好得很，左下角还是绿的。
@@ -113,7 +112,7 @@ function encodeRpcErrorFrame(
  * `%q` 所以都带引号——照抄线上样子，别让下一个人从这里抄走一个不存在的输入。
  */
 const REJECTION =
-  'peer speaks wire protocol version "0.3.0", this build speaks "0.1.0"; both ends must run the same release';
+  'peer speaks wire protocol version "0.3.0", this build speaks "0.1.0"; both sides must use the same version';
 
 /** 用一帧 -32006 拒掉还没应答的那一次 auth.account。 */
 function rejectHandshake(connection: FakeConnection, code = -32006): void {

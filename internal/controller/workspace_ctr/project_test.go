@@ -361,3 +361,47 @@ func TestProjectLocationWrite_RejectsUnauthenticatedAndCSRFLess(t *testing.T) {
 	assert.Empty(t, stub.locationInputs, "一次都不该走到 service")
 	assert.Empty(t, stub.orgInputs, "一次都不该走到 service")
 }
+
+// 项目默认设备随项目树下行；没设过时省略。
+func TestListProjects_CarriesDefaultDevice(t *testing.T) {
+	stub := &stubWorkspaceSvc{projects: []workspace_svc.ProjectNodeView{
+		{SyncID: "proj-1", Name: "后端", DefaultDeviceFingerprint: "fp-nuc"},
+		{SyncID: "proj-2", Name: "前端"},
+	}}
+	server := newWorkspaceTestServer(t, stub)
+	cookie, _ := newSessionCookieWithCSRF(t, 7)
+
+	resp := get(t, server.URL+"/v1/workspace/projects", cookie.Value)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	var got struct {
+		Projects []map[string]any `json:"projects"`
+	}
+	decodeEnvelope(t, resp, &got)
+	require.Len(t, got.Projects, 2)
+	assert.Equal(t, "fp-nuc", got.Projects[0]["default_device_fingerprint"])
+	_, present := got.Projects[1]["default_device_fingerprint"]
+	assert.False(t, present)
+}
+
+// 「默认」标记随机器行下行。
+func TestListProjectMachines_CarriesDefaultMark(t *testing.T) {
+	stub := &stubWorkspaceSvc{machines: []workspace_svc.ProjectMachineView{
+		{DeviceID: 1, DeviceName: "build-01", Kind: "agentred", Fingerprint: "fp-1", IsDefault: true},
+		{DeviceID: 2, DeviceName: "build-02", Kind: "agentred", Fingerprint: "fp-2"},
+	}}
+	server := newWorkspaceTestServer(t, stub)
+	cookie, _ := newSessionCookieWithCSRF(t, 7)
+
+	resp := get(t, server.URL+"/v1/workspace/projects/machines?project_sync_id=proj-1", cookie.Value)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	var got struct {
+		Machines []struct {
+			Fingerprint string `json:"fingerprint"`
+			IsDefault   bool   `json:"is_default"`
+		} `json:"machines"`
+	}
+	decodeEnvelope(t, resp, &got)
+	require.Len(t, got.Machines, 2)
+	assert.True(t, got.Machines[0].IsDefault)
+	assert.False(t, got.Machines[1].IsDefault)
+}

@@ -744,7 +744,7 @@ func TestSync_AsksThePeerOnlyForTheSavedConversations(t *testing.T) {
 }
 
 // Given 对端把会话标题等元数据一并交出;When 同步完成;
-// Then 摘要按「账号 + 发起端指纹 + 会话标识」落库,内容原样(老 daemon 缺的字段留空不猜)。
+// Then 摘要按「账号 + 发起端指纹 + 会话标识」落库,内容原样(没有的字段留空不猜)。
 func TestSync_StoresSummaryUnderOriginIdentity(t *testing.T) {
 	r := newRig(t)
 	r.relay.sessions = []*agentrewire.SessionSummary{runningSession(conv42, "写个爬虫")}
@@ -785,7 +785,7 @@ func TestSync_StoresProjectReportedByPeer(t *testing.T) {
 	assert.Equal(t, "01KZN9FVVD69NY8M0VCEAABNMZ", got.ProjectSyncID)
 }
 
-// 没报项目的对端(agentred、以及升级前的桌面端)落的是空串,不是别的什么值 ——
+// 没报项目的对端(agentred 不报项目)落的是空串,不是别的什么值 ——
 // 服务端据这个空串决定「这条要拿 cwd 去跟项目路径比」。
 func TestSync_PeerThatNamesNoProject_StoresBlankNotGuess(t *testing.T) {
 	r := newRig(t)
@@ -1124,7 +1124,7 @@ func TestSync_StoresSessionCLIModelSelection(t *testing.T) {
 	assert.Empty(t, got.CLIModel)
 }
 
-// 对端没报这两格（跟随 Agent 绑定，或者这台机器太老不认识它们）→ 如实留空。
+// 对端没报这两格（会话没选模型、跟随 Agent 绑定）→ 如实留空。
 // 服务端不替它挑一个默认：那会把「跟随绑定」写成一个具体模型，而用户没有任何
 // 办法发现这一格是编出来的。
 func TestSync_UnreportedModelTargetStaysBlank(t *testing.T) {
@@ -1189,7 +1189,7 @@ func TestPullFrames_TakeThePeersReportedCreatetime(t *testing.T) {
 	assert.Equal(t, int64(1_700_000_009_222), r.frames[1].Createtime)
 }
 
-// 还没升级到会报时刻的对端交出 0。0 原样落库,**不就地补成当下** —— 那会给一条两天前
+// 对端没报发生时刻时交出 0。0 原样落库,**不就地补成当下** —— 那会给一条两天前
 // 的对话盖上今天的时间。下游读 0 为「不知道」,时间戳如实不显示。
 func TestPullFrames_UnreportedCreatetimeStaysZero(t *testing.T) {
 	r := newRig(t)

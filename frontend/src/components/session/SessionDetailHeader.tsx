@@ -85,6 +85,8 @@ export interface SessionDetailHeaderProps {
   project: ProjectGlyphInfo | null;
   displayTitle: string;
   machineName: string | undefined;
+  /** 设备已移除时 `removedMachineLabel` 的结果：文本给两处页头，title 给悬停。 */
+  machineRemoved?: { text: string; title?: string } | null;
   machineOnline: boolean | null | undefined;
   status: SessionViewStatus;
   /**
@@ -194,10 +196,12 @@ export function SessionBackLink({
 export function SessionMachineMeta({
   name,
   online,
+  removed,
   truncate,
 }: {
   name: string;
   online: boolean;
+  removed?: { text: string; title?: string } | null;
   truncate: boolean;
 }) {
   const { t } = useTranslation();
@@ -212,16 +216,28 @@ export function SessionMachineMeta({
         aria-hidden="true"
         className={cn("size-3", truncate && "shrink-0")}
       />
-      {truncate ? <span className="truncate">{name}</span> : name}
+      {truncate ? (
+        <span className="truncate" title={removed?.title}>
+          {name}
+        </span>
+      ) : (
+        <span title={removed?.title}>{name}</span>
+      )}
       <span
         className={cn(
           truncate && "shrink-0",
-          online ? "text-status-running-text" : "text-muted-foreground",
+          removed
+            ? "text-muted-foreground"
+            : online
+              ? "text-status-running-text"
+              : "text-muted-foreground",
         )}
       >
-        {online
-          ? t("session.breadcrumb.online")
-          : t("session.breadcrumb.offline")}
+        {removed
+          ? t("session.breadcrumb.removed")
+          : online
+            ? t("session.breadcrumb.online")
+            : t("session.breadcrumb.offline")}
       </span>
     </span>
   );
@@ -304,6 +320,8 @@ function phoneStatusWord(
   // 通道正在（重）连：此刻其余各维都观察不到，先说通道。
   if (status === "connecting" || status === "reconnecting")
     return t("session.phoneHeader.status.connecting");
+  // 设备已从账号移除：只写「已移除」，不提离线（那是等它上线，这一档不是）。
+  if (status === "deviceRevoked") return t("session.breadcrumb.removed");
   // 机器离线 / App 没开：页头只写「离线」（规格 H5，对比稿 v10 B）。「N 分钟前」是这条
   // 对话最后一次活动，与机器最后在线的时间不是一回事，并排写出来就是互相打架；
   // 最后在线交给底部只读带说。
@@ -564,6 +582,7 @@ function DesktopSessionHeader({
   project,
   displayTitle,
   machineName,
+  machineRemoved,
   machineOnline,
   status,
   running,
@@ -612,6 +631,7 @@ function DesktopSessionHeader({
           <SessionMachineMeta
             name={machineName}
             online={machineOnline !== false}
+            removed={machineRemoved}
             truncate={false}
           />
         ),
@@ -715,19 +735,26 @@ function DesktopSessionHeader({
           className="flex flex-wrap items-center gap-2 text-sm"
         >
           <SessionBackLink to={backTo} />
-          <span className="truncate font-semibold text-foreground">
+          <span
+            className="truncate font-semibold text-foreground"
+            title={machineRemoved?.title}
+          >
             {machineName ?? ""}
           </span>
           <span
             className={
-              machineOnline === false
-                ? "text-destructive-text"
-                : "text-status-waiting-text"
+              machineRemoved
+                ? "text-muted-foreground"
+                : machineOnline === false
+                  ? "text-destructive-text"
+                  : "text-status-waiting-text"
             }
           >
-            {machineOnline === false
-              ? t("session.breadcrumb.offline")
-              : t("session.breadcrumb.online")}
+            {machineRemoved
+              ? t("session.breadcrumb.removed")
+              : machineOnline === false
+                ? t("session.breadcrumb.offline")
+                : t("session.breadcrumb.online")}
           </span>
           <span className="flex-1" />
           {/* 这里曾经是「关注 / 取消关注」那个书签开关。它随决策 5 一起作废：

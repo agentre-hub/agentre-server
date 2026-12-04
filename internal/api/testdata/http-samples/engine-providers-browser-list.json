@@ -18,7 +18,13 @@
             "masked_tail": "cret",
             "default_model_key": "",
             "enabled": false,
-            "models": []
+            "models": [],
+            "reach": {
+              "mode": "devices",
+              "devices": [
+                "fp-agentred-01"
+              ]
+            }
           }
         ]
       }
