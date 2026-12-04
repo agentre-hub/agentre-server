@@ -37,6 +37,7 @@ import { useIsMobile } from "@/components/use-is-mobile";
 import { adminGet } from "@/lib/adminApi";
 
 import AdminShell from "./AdminShell";
+import { auditObjectLabel } from "./auditObject";
 
 /**
  * 审计日志（规格「审计日志」）：服务端筛选 + 分页，按时间倒序；带详情的行可以展开
@@ -134,13 +135,11 @@ interface SettingsChange {
 }
 
 interface AuditDetail {
-  section: string | null;
   reason: string | undefined;
   changes: SettingsChange[];
 }
 
 const EMPTY_DETAIL: AuditDetail = {
-  section: null,
   reason: undefined,
   changes: [],
 };
@@ -159,7 +158,6 @@ function readDetail(raw: unknown): AuditDetail {
       })
     : [];
   return {
-    section: typeof record.section === "string" ? record.section : null,
     reason: typeof record.reason === "string" ? record.reason : undefined,
     changes,
   };
@@ -315,12 +313,7 @@ function AuditRow({
   const detail = readDetail(item.detail);
   const expandable = hasDetail(detail);
   const labelKey = (ACTION_LABELS as Record<string, string>)[item.action];
-  const object =
-    item.action === "update_settings"
-      ? t(`adminSettings.sections.${detail.section ?? item.object.name}`, {
-          defaultValue: detail.section ?? item.object.name,
-        })
-      : item.object.name;
+  const object = auditObjectLabel(t, item);
 
   return (
     <>

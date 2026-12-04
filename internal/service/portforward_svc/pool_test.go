@@ -485,27 +485,46 @@ func (c *recheckChan) await(t *testing.T, accountID int64) *recheckSub {
 type recheckSub struct {
 	accountID int64
 	ch        chan accountchan_svc.Frame
-	once      sync.Once
+	mu        sync.Mutex
+	closed    bool
 }
 
 func (s *recheckSub) Signals() <-chan accountchan_svc.Frame { return s.ch }
-func (s *recheckSub) Close()                                { s.once.Do(func() { close(s.ch) }) }
 
-func (s *recheckSub) recheck() {
-	s.ch <- accountchan_svc.Frame{Type: accountchan_svc.FrameTypeConnectionRecheck}
+func (s *recheckSub) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.closed {
+		s.closed = true
+		close(s.ch)
+	}
 }
 
-// blockableGate 是账号闸门的替身：封了的账号判不过。
+// recheck 发一条「复查连接」。连接已经收掉（订阅已关）时什么都不发：信号本来就可以落空，
+// 用例由「闸门被问到几次」来判。
+func (s *recheckSub) recheck() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.closed {
+		s.ch <- accountchan_svc.Frame{Type: accountchan_svc.FrameTypeConnectionRecheck}
+	}
+}
+
+// blockableGate 是账号闸门的替身：封了的账号判不过；ctx 已经结束时也判不过——真闸门
+// 读缓存、查库都带着 ctx，ctx 一死两样都失败，而它是 fail-closed。
 type blockableGate struct {
 	mu     sync.Mutex
 	banned map[int64]bool
 	checks int
 }
 
-func (g *blockableGate) Check(_ context.Context, userID int64) error {
+func (g *blockableGate) Check(ctx context.Context, userID int64) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.checks++
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if g.banned[userID] {
 		return errors.New("account is banned")
 	}
@@ -525,6 +544,14 @@ func (g *blockableGate) checked() int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.checks
+}
+
+// awaitChecks 等到闸门至少被问过 n 次。守望 goroutine 逐条处理，判死就退出：第 n 次
+// 能来，说明前面每一次都判过而且没有收掉连接。
+func (g *blockableGate) awaitChecks(t *testing.T, n int) {
+	t.Helper()
+	require.Eventually(t, func() bool { return g.checked() >= n }, 2*time.Second, 5*time.Millisecond,
+		"账号闸门没有被问到第 %d 次", n)
 }
 
 // Given 一个账号经由本副本打开着一条转发（请求还在飞）；When 它被封禁、各副本收到
@@ -551,6 +578,8 @@ func TestPool_GivenTheAccountIsBannedAndARecheckArrives_ThenItsOpenConnectionClo
 	}()
 	require.Eventually(t, func() bool { return dial.deviceTransport.Pending() > 0 },
 		2*time.Second, 5*time.Millisecond, "请求没有发到设备上，造不出「在飞」")
+	// 订上之后那一次自查先判完，封禁才落下：断开只能来自信号，而不是那次自查。
+	gate.awaitChecks(t, 1)
 
 	gate.ban(testUserID)
 	sub.recheck()
@@ -577,12 +606,16 @@ func TestPool_GivenARecheckWhileTheAccountIsStillAllowed_ThenTheConnectionStays(
 	require.NoError(t, err)
 	defer release()
 	sub := signals.await(t, testUserID)
-	before := gate.checked()
+	// 订上之后那一次自查（第 1 次）跑在订阅返回之后，不先等它，下面那次「多判了一次」
+	// 可能就是它，信号根本没被处理过。
+	gate.awaitChecks(t, 1)
 
 	sub.recheck()
+	gate.awaitChecks(t, 2)
+	// 再来一次：第 3 次能被问到，说明第 2 次判过之后连接没有被收掉。
+	sub.recheck()
+	gate.awaitChecks(t, 3)
 
-	require.Eventually(t, func() bool { return gate.checked() > before }, 2*time.Second, 5*time.Millisecond,
-		"收到复查信号必须用账号闸门判一次")
 	require.False(t, dialer.at(0).isClosed(), "闸门仍放行时不该断开")
 	again, releaseAgain, err := pool.Acquire(context.Background(), testUserID, testFP, 3000)
 	require.NoError(t, err)
@@ -609,4 +642,75 @@ func TestPool_GivenTheAccountIsBlockedBeforeTheConnectionSubscribes_ThenItCloses
 
 	require.Eventually(t, func() bool { return dialer.count() == 1 && dialer.at(0).isClosed() },
 		2*time.Second, 5*time.Millisecond, "订上信号之后判出账号已不能用，必须当场断开")
+}
+
+// 拨号是第一位请求发起的，但这条连接活得比它久（池的全部意义）。那位请求在拨号落定
+// 之前就走了：连接照样留在池里给后来的请求用，守着它的那次自查与之后每一次复查都不能
+// 拿那位请求已经结束的 ctx 去问闸门——否则判不出来就按拒绝收掉，一条账号完好的连接被
+// 白白拆掉，同批等着它的请求全部拿到 ErrConnectionGone。
+func TestPool_GivenTheDialingRequestLeftEarly_ThenTheAccountChecksDoNotTearTheConnectionDown(t *testing.T) {
+	signals := newRecheckChan()
+	gate := &blockableGate{}
+	dialer := &stubDialer{gate: make(chan struct{}), entered: make(chan struct{}, 1)}
+	pool := New(Config{IdleTimeout: time.Minute, Signals: signals, Gate: gate}, dialer)
+	t.Cleanup(func() { pool.Stop(context.Background()) })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	acquired := make(chan struct{})
+	go func() {
+		defer close(acquired)
+		// 拨号跑在发起它的 Acquire 里：它落定时请求已经走了，交回的是取消还是那条
+		// 连接取决于调度，两样都不影响这里要钉的事。
+		if _, release, err := pool.Acquire(ctx, testUserID, testFP, 3000); err == nil {
+			release()
+		}
+	}()
+	<-dialer.entered
+	cancel()
+	close(dialer.gate)
+	<-acquired
+
+	sub := signals.await(t, testUserID)
+	gate.awaitChecks(t, 1)
+	sub.recheck()
+	gate.awaitChecks(t, 2)
+	sub.recheck()
+	gate.awaitChecks(t, 3)
+
+	require.False(t, dialer.at(0).isClosed(), "账号仍可用，连接不该因为拨它的那位请求走了而被收掉")
+	_, release, err := pool.Acquire(context.Background(), testUserID, testFP, 3000)
+	require.NoError(t, err)
+	defer release()
+	require.Equal(t, 1, dialer.count(), "后来的请求接着用同一条连接")
+}
+
+// 信号可以丢（发布失败、订阅建不起来、订阅中途断了）。那时已经打开的转发——尤其是一条
+// 引用永不归零、也就永远等不到静置回收的升级 WebSocket——仍要在一个复查周期内随封禁
+// 断开，与中继连接的心跳复查同一个兜底。
+func TestPool_GivenNoRecheckSignalCanArrive_ThenThePeriodicRecheckClosesABannedAccountsConnection(t *testing.T) {
+	gate := &blockableGate{}
+	dialer := &stubDialer{}
+	pool := New(Config{
+		IdleTimeout: time.Minute, Signals: unavailableSignals{}, Gate: gate,
+		RecheckInterval: 20 * time.Millisecond,
+	}, dialer)
+	t.Cleanup(func() { pool.Stop(context.Background()) })
+
+	_, release, err := pool.Acquire(context.Background(), testUserID, testFP, 3000)
+	require.NoError(t, err)
+	defer release()
+	gate.awaitChecks(t, 2)
+	require.False(t, dialer.at(0).isClosed(), "账号可用时周期复查不该断开")
+
+	gate.ban(testUserID)
+
+	require.Eventually(t, dialer.at(0).isClosed, 2*time.Second, 5*time.Millisecond,
+		"收不到信号时，封禁之后周期复查必须断开这条连接")
+}
+
+// unavailableSignals 是订不上的账号通道（Redis 不可用）。
+type unavailableSignals struct{ accountchan_svc.AccountChanSvc }
+
+func (unavailableSignals) Subscribe(context.Context, int64) (accountchan_svc.Subscription, error) {
+	return nil, errors.New("redis is unavailable")
 }

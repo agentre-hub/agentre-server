@@ -70,6 +70,12 @@ const (
 	// 又远短于用户的耐心」）。15 秒是给会话 RPC 选的，对上面那条慢上传偏紧；5 分钟
 	// （升级那个数）则会让一个已经走掉的标签页的上传在设备那侧悬好几分钟。
 	defaultCallTimeout = 60 * time.Second
+
+	// defaultRecheckInterval 是一条连接不等信号、自己再问一次账号闸门的间隔：「复查连接」
+	// 信号可以丢（发布失败、订阅建不起来或中途断了），丢了也要在这么久之内随封禁断开。
+	// 与中继连接的心跳复查（relayws.HeartbeatInterval）同值——两种已建连接对封禁的
+	// 最坏反应时间一样；闸门有缓存，每条连接每 15 秒一次的代价只是一次 Redis 读。
+	defaultRecheckInterval = 15 * time.Second
 )
 
 // Config 是连接池的运行期参数。两个都可注入：用例要把时间尺度压到毫秒。
@@ -94,6 +100,8 @@ type Config struct {
 	// Gate 是「这个账号还能不能用」的判据，与转发域上每一次请求过的是同一道账号闸门。
 	// nil 取 user_svc.Gate()，用到时才取；那也是 nil 时不判。
 	Gate user_svc.AccountGate
+	// RecheckInterval 见 defaultRecheckInterval。
+	RecheckInterval time.Duration
 }
 
 func (c Config) withDefaults() Config {
@@ -102,6 +110,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.CallTimeout <= 0 {
 		c.CallTimeout = defaultCallTimeout
+	}
+	if c.RecheckInterval <= 0 {
+		c.RecheckInterval = defaultRecheckInterval
 	}
 	return c
 }
@@ -248,8 +259,12 @@ func (p *Pool) dial(ctx context.Context, entry *pooledConn) {
 	// 直接把请求 ctx 递下去，第一个请求一结束整条池化连接就跟着死了——而池的全部
 	// 意义就是它活得比单次请求久。WithoutCancel 留下日志上下文、去掉取消与期限；
 	// 这条拨号不会因此无限期挂着，它的预算是 CallTimeout（落在连接上，见那个常量）。
+	//
+	// 守望 goroutine 也用它：它问闸门的每一次都在这次请求结束之后，拿请求 ctx 去问只会
+	// 判不出来——闸门是 fail-closed，判不出来就把一条账号完好的连接拆掉。
+	ctx = context.WithoutCancel(ctx)
 	conn, release, err := p.dialer.DialPortForward(
-		context.WithoutCancel(ctx), entry.key.userID, entry.key.fingerprint, p.cfg.CallTimeout)
+		ctx, entry.key.userID, entry.key.fingerprint, p.cfg.CallTimeout)
 	if err != nil {
 		// 失败不留痕：先从池里摘掉再放行等待者，晚到的取用因此重新拨，而不是一直
 		// 拿着这个失败答案。
@@ -290,10 +305,15 @@ const accountSignalSubscribeTimeout = 5 * time.Second
 //     它是 fail-closed）就收掉。连接上在飞的流——包括已经升级的 WebSocket——随
 //     Proxy.Close 与连接关闭一起结束；新请求在转发域上本来就逐次过闸门。
 //
-// 订阅建不起来只记一行：在飞的流只是失去「立即断开」，新请求照样过闸门。
+// 信号只管「立即」，兜底是每 RecheckInterval 一次的复查（同中继的心跳复查）：订阅建不
+// 起来、中途断了或那条信号没发出去，都只是退回到这个周期。
+//
+// ctx 是脱开了请求的那一个（见 dial）：闸门要在请求结束之后一直问下去。
 func (p *Pool) watch(ctx context.Context, entry *pooledConn) {
 	signals, stop := p.subscribeAccount(ctx, entry.key)
 	defer stop()
+	ticker := time.NewTicker(p.cfg.RecheckInterval)
+	defer ticker.Stop()
 	// 订阅确认之前发出的信号收不到，而封禁在发信号之前就清掉了闸门缓存：订上之后判
 	// 一次，补上「转发域判过闸门」与「这条连接订上信号」之间的那个窗口。
 	if !p.accountAllowed(ctx, entry.key) {
@@ -307,9 +327,14 @@ func (p *Pool) watch(ctx context.Context, entry *pooledConn) {
 			return
 		case <-entry.watch:
 			return
+		case <-ticker.C:
+			if !p.accountAllowed(ctx, entry.key) {
+				p.teardown(ctx, entry, "account no longer allowed")
+				return
+			}
 		case frame, ok := <-signals:
 			if !ok {
-				// 订阅没了：只是不再有「立即断开」，连接照常守着。
+				// 订阅没了：只是不再有「立即断开」，周期复查照常守着。
 				signals = nil
 				continue
 			}

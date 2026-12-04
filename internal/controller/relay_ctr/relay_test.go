@@ -1056,6 +1056,9 @@ func TestRelay_GivenARecheckSignalAfterABan_ThenEveryReplicaClosesTheAccountsCon
 	require.NoError(t, publisher.Broadcast(ctx, 7, recheck))
 	requireRelayPeerAlive(t, witnessDaemon, "闸门仍放行时，复查信号不该断开 daemon 连接")
 	requireRelayPeerAlive(t, witnessClient, "闸门仍放行时，复查信号不该断开 client 连接")
+	// 见证连接到此为止，先让服务端把它们收干净：否则下面那条封禁信号也会落到它们身上，
+	// 而那次复查没人等——负载一高它就晚于用例收尾，撞上闸门与仓储替身的复位。
+	closeRelayPeers(t, mini, 7, 2, witnessDaemon, witnessClient)
 
 	banned.ban()
 	require.NoError(t, publisher.Broadcast(ctx, 7, recheck))
@@ -1063,7 +1066,26 @@ func TestRelay_GivenARecheckSignalAfterABan_ThenEveryReplicaClosesTheAccountsCon
 
 	requireRelayPeerRevokedBySignal(t, bannedDaemon, "封禁后副本 A 上的 daemon 连接必须随信号立即断开")
 	requireRelayPeerRevokedBySignal(t, bannedClient, "封禁后副本 B 上的 client 连接必须随信号立即断开")
+	// 闸门缓存在 ban() 里已经到期，账号 8 的复查必然查一次库：等到它，「复查之后照常活着」
+	// 才是复查真的跑过之后的结论。
+	banned.awaitLookup(t, 8)
 	requireRelayPeerAlive(t, keptDaemon, "另一个账号的连接复查之后照常活着")
+	closeRelayPeers(t, mini, 8, 0, keptDaemon)
+}
+
+// closeRelayPeers 从对端关掉这些连接，等服务端那侧的 handler 全部收完：账号信号的订阅是
+// handler 最后一步才退的，这个账号频道上的订阅数降到 remaining，就说明它们的复查都停了，
+// 不会再去碰闸门。频道名是 accountchan_svc 的 signalChannel。
+func closeRelayPeers(
+	t *testing.T, mini *miniredis.Miniredis, accountID int64, remaining int, conns ...*websocket.Conn,
+) {
+	t.Helper()
+	for _, conn := range conns {
+		require.NoError(t, conn.Close())
+	}
+	channel := "accountchan:signal:" + strconv.FormatInt(accountID, 10)
+	require.Eventually(t, func() bool { return mini.PubSubNumSub(channel)[channel] == remaining },
+		5*time.Second, 10*time.Millisecond, "对端关掉之后服务端没有收掉账号 %d 的连接", accountID)
 }
 
 // requireRelayPeerRevokedBySignal 不发 ping，只等服务端自己送来 1008 关闭帧。期限远短于
@@ -1086,21 +1108,52 @@ func requireRelayPeerRevokedBySignal(t *testing.T, conn *websocket.Conn, failure
 type relayAccountGate struct {
 	banned *atomic.Bool
 	expire func()
+	// lookups 收到每一次查库的账号 id（闸门缓存没命中时才查）。
+	lookups chan int64
 }
 
+// ban 之后的查库只可能来自 ban 之后的复查：缓存已经到期，之前的查库记录清掉。
 func (g *relayAccountGate) ban() {
 	g.banned.Store(true)
 	g.expire()
+	for {
+		select {
+		case <-g.lookups:
+		default:
+			return
+		}
+	}
+}
+
+// awaitLookup 等到闸门为这个账号查一次库。
+func (g *relayAccountGate) awaitLookup(t *testing.T, accountID int64) {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case id := <-g.lookups:
+			if id == accountID {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("账号 %d 的复查没有去问闸门", accountID)
+		}
+	}
 }
 
 func installRelayAccountGate(t *testing.T, ttl time.Duration) *relayAccountGate {
 	t.Helper()
 	banned := &atomic.Bool{}
+	lookups := make(chan int64, 64)
 	ctrl := gomock.NewController(t)
 	t.Cleanup(ctrl.Finish)
 	repo := mock_user_repo.NewMockUserRepo(ctrl)
 	repo.EXPECT().FindIgnoreStatus(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, id int64) (*user_entity.User, error) {
+			select {
+			case lookups <- id:
+			default:
+			}
 			status := consts.ACTIVE
 			if id == 7 && banned.Load() {
 				status = consts.BAN
@@ -1116,7 +1169,9 @@ func installRelayAccountGate(t *testing.T, ttl time.Duration) *relayAccountGate 
 		user_svc.SetGate(nil)
 		user_repo.RegisterUser(nil)
 	})
-	return &relayAccountGate{banned: banned, expire: func() { mini.FastForward(ttl + time.Second) }}
+	return &relayAccountGate{
+		banned: banned, expire: func() { mini.FastForward(ttl + time.Second) }, lookups: lookups,
+	}
 }
 
 // daemon 读循环里的在线态续期必须节流。在线态 TTL 是 30 秒,而心跳的 pong 每 15 秒

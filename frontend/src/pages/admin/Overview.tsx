@@ -32,9 +32,9 @@ import {
   type OverviewService,
   type OverviewStats,
   type OverviewVersions,
-  type RecentAction,
   type RecentActionsResponse,
 } from "./overview/api";
+import { auditObjectLabel } from "./auditObject";
 
 /** 两段文案之间的分隔符；只在行内出现，不单独作为一句文案。 */
 const SEP = " · ";
@@ -111,19 +111,6 @@ function OutdatedTag() {
       {t("adminOverview.outdated")}
     </span>
   );
-}
-
-/**
- * 设置变更的对象名是设置分节 id（如 `network`）：显示设置页语言模块里的分节名，与
- * 审计页用同一套键，解不出来就原样显示 id。分节优先取详情里存下的那个。
- */
-function sectionName(item: RecentAction): string {
-  const detail = item.detail;
-  if (detail && typeof detail === "object" && !Array.isArray(detail)) {
-    const section = (detail as Record<string, unknown>).section;
-    if (typeof section === "string" && section !== "") return section;
-  }
-  return item.object.name;
 }
 
 function VersionGroup({
@@ -486,11 +473,7 @@ function RecentCard({
                 })}
                 <span className="text-muted-foreground">{SEP}</span>
                 <span className="text-muted-foreground">
-                  {item.action === "update_settings"
-                    ? t(`adminSettings.sections.${sectionName(item)}`, {
-                        defaultValue: sectionName(item),
-                      })
-                    : item.object.name}
+                  {auditObjectLabel(t, item)}
                 </span>
               </span>
             </li>
