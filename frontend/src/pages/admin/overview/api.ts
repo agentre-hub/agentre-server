@@ -51,6 +51,7 @@ export interface RecentAction {
   actor: { id: number; name: string; email: string };
   action: string;
   object: { type: string; id: string; name: string };
+  detail: unknown;
 }
 
 export interface RecentActionsResponse {

@@ -32,6 +32,7 @@ import {
   type OverviewService,
   type OverviewStats,
   type OverviewVersions,
+  type RecentAction,
   type RecentActionsResponse,
 } from "./overview/api";
 
@@ -112,6 +113,19 @@ function OutdatedTag() {
   );
 }
 
+/**
+ * 设置变更的对象名是设置分节 id（如 `network`）：显示设置页语言模块里的分节名，与
+ * 审计页用同一套键，解不出来就原样显示 id。分节优先取详情里存下的那个。
+ */
+function sectionName(item: RecentAction): string {
+  const detail = item.detail;
+  if (detail && typeof detail === "object" && !Array.isArray(detail)) {
+    const section = (detail as Record<string, unknown>).section;
+    if (typeof section === "string" && section !== "") return section;
+  }
+  return item.object.name;
+}
+
 function VersionGroup({
   kind,
   rows,
@@ -140,45 +154,54 @@ function VersionGroup({
           </span>
         ) : null}
       </div>
-      <ul className="flex flex-col gap-1.5">
-        {rows.map((row) => {
-          const order = known
-            ? compareVersions(row.version, latest.version)
-            : null;
-          const outdated = order !== null && order < 0;
-          return (
-            <li
-              key={row.version}
-              data-testid={`version-${kind}-${row.version}`}
-              className="flex min-w-0 items-center gap-2"
-            >
-              <span className="w-12 shrink-0 font-mono text-xs text-foreground">
-                {row.version}
-              </span>
-              <span className="w-14 shrink-0">
-                {outdated ? <OutdatedTag /> : null}
-              </span>
-              <span className="block h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
-                <span
-                  className={cn(
-                    "block h-full rounded-full",
-                    outdated ? "bg-status-waiting" : "bg-heat-3",
-                  )}
-                  style={{
-                    width: `${Math.max(
-                      3,
-                      Math.round((row.count / max) * 100),
-                    )}%`,
-                  }}
-                />
-              </span>
-              <span className="w-14 shrink-0 text-right text-xs text-foreground">
-                {t("adminOverview.versions.devices", { count: row.count })}
-              </span>
-            </li>
-          );
-        })}
-      </ul>
+      {rows.length === 0 ? (
+        <p
+          data-testid={`version-empty-${kind}`}
+          className="text-xs text-muted-foreground"
+        >
+          {t("adminOverview.versions.noDevices")}
+        </p>
+      ) : (
+        <ul className="flex flex-col gap-1.5">
+          {rows.map((row) => {
+            const order = known
+              ? compareVersions(row.version, latest.version)
+              : null;
+            const outdated = order !== null && order < 0;
+            return (
+              <li
+                key={row.version}
+                data-testid={`version-${kind}-${row.version}`}
+                className="flex min-w-0 items-center gap-2"
+              >
+                <span className="w-12 shrink-0 font-mono text-xs text-foreground">
+                  {row.version}
+                </span>
+                <span className="w-14 shrink-0">
+                  {outdated ? <OutdatedTag /> : null}
+                </span>
+                <span className="block h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
+                  <span
+                    className={cn(
+                      "block h-full rounded-full",
+                      outdated ? "bg-status-waiting" : "bg-heat-3",
+                    )}
+                    style={{
+                      width: `${Math.max(
+                        3,
+                        Math.round((row.count / max) * 100),
+                      )}%`,
+                    }}
+                  />
+                </span>
+                <span className="w-14 shrink-0 text-right text-xs text-foreground">
+                  {t("adminOverview.versions.devices", { count: row.count })}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }
@@ -463,7 +486,11 @@ function RecentCard({
                 })}
                 <span className="text-muted-foreground">{SEP}</span>
                 <span className="text-muted-foreground">
-                  {item.object.name}
+                  {item.action === "update_settings"
+                    ? t(`adminSettings.sections.${sectionName(item)}`, {
+                        defaultValue: sectionName(item),
+                      })
+                    : item.object.name}
                 </span>
               </span>
             </li>

@@ -17,7 +17,8 @@
   "versions": {
     "title": "客户端版本",
     "latest": "最新 {{version}}",
-    "devices": "{{count}} 台"
+    "devices": "{{count}} 台",
+    "noDevices": "没有设备"
   },
   "service": {
     "title": "服务",

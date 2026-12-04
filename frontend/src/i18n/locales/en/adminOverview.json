@@ -17,7 +17,8 @@
   "versions": {
     "title": "Client versions",
     "latest": "Latest {{version}}",
-    "devices": "{{count}} devices"
+    "devices": "{{count}} devices",
+    "noDevices": "No devices"
   },
   "service": {
     "title": "Service",

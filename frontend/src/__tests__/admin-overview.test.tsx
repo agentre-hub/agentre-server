@@ -376,6 +376,93 @@ describe("admin overview", () => {
     expect(statsCalls).toBe(2);
   });
 
+  it("Given a settings change among recent actions, Then the row names the section as the audit page does, not the raw id", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const path = requestPath(input);
+      if (path === "/v1/admin/audit")
+        return jsonResponse({
+          items: [
+            {
+              id: 20,
+              created_at: CREATED,
+              actor: { id: 7, name: "Ada Admin", email: "ada@example.com" },
+              action: "update_settings",
+              object: { type: "settings", id: "network", name: "network" },
+              ip: "203.0.113.7",
+              detail: {
+                section: "network",
+                changes: [
+                  {
+                    field: "port_forward_domain",
+                    before: "",
+                    after: "fw.example.com",
+                  },
+                ],
+              },
+            },
+          ],
+          total: 1,
+          actors: [{ id: 7, name: "Ada Admin" }],
+        });
+      const response = defaultResponse(input);
+      if (!response) throw new Error(`unexpected fetch ${path}`);
+      return response;
+    });
+    renderOverview();
+
+    const recent = await screen.findByTestId("overview-recent");
+    expect(await within(recent).findByText(/Network/)).toBeTruthy();
+    expect(within(recent).queryByText(/network/)).toBeNull();
+
+    await i18n.changeLanguage("zh-CN");
+    expect(await within(recent).findByText(/网络/)).toBeTruthy();
+    expect(within(recent).queryByText(/network/)).toBeNull();
+  });
+
+  it("Given a kind without devices, Then its column says there are none; with both kinds present it does not", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const path = requestPath(input);
+      if (path === "/v1/admin/overview/versions")
+        return jsonResponse({
+          ...VERSIONS,
+          groups: [{ kind: "agentred", version: "0.9.5", count: 4 }],
+        });
+      const response = defaultResponse(input);
+      if (!response) throw new Error(`unexpected fetch ${path}`);
+      return response;
+    });
+    renderOverview();
+
+    const desktop = await screen.findByTestId("version-group-desktop");
+    expect(
+      await within(desktop).findByTestId("version-empty-desktop"),
+    ).toBeTruthy();
+    expect(within(desktop).getByText("No devices")).toBeTruthy();
+    expect(
+      within(screen.getByTestId("version-group-agentred")).queryByTestId(
+        "version-empty-agentred",
+      ),
+    ).toBeNull();
+
+    await i18n.changeLanguage("zh-CN");
+    expect(await within(desktop).findByText("没有设备")).toBeTruthy();
+  });
+
+  it("Given both kinds have devices, Then neither column shows an empty line", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const response = defaultResponse(input);
+      if (!response) throw new Error(`unexpected fetch ${requestPath(input)}`);
+      return response;
+    });
+    renderOverview();
+
+    const versions = await screen.findByTestId("overview-versions");
+    await within(versions).findByTestId("version-group-desktop");
+    expect(within(versions).queryByTestId("version-empty-desktop")).toBeNull();
+    expect(within(versions).queryByTestId("version-empty-agentred")).toBeNull();
+    expect(within(versions).queryByText("No devices")).toBeNull();
+  });
+
   it("Given recent actions, Then five-request paging is used and view all links to the audit log", async () => {
     const urls: string[] = [];
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
