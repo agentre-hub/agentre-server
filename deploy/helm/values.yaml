@@ -70,7 +70,7 @@ httpRoute:
   # 标量不是列表：--set 打到列表下标会替换整个元素
   host: app.agentrehub.com
   # 端口转发子域（spec 2026-09-21-port-forward-subdomain 决策 4）：通配 host（通配证书和通配 DNS 是部署前提）。
-  # 与 etcd 里的 server.port_forward.base_domain 成对：host 是 "*." + base_domain。
+  # 与后台「设置 › 网络」里的端口转发域名成对：host 是 "*." + 该域名。
   # 置空则不挂转发域。例：forwardHost: "*.fw.agentrehub.com"
   forwardHost: ""
 

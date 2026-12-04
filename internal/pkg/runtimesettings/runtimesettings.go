@@ -46,26 +46,26 @@ type Values struct {
 	ReleaseCacheTTL     time.Duration
 }
 
-// 缺省值。搬家之前它们写在 internal/bootstrap/cago.go 的 LoadServerConfig 里（本包建好之后
-// 由设置服务接线，接线点在后面的任务）；下面的注释记的是每一项的原位置。
+// 缺省值。它们只在库里没存过这一项时生效：配置文件里没有对应的键（规格 2026-12-03
+// 「配置文件」），部署者改了也不会有任何效果。
 const (
-	// 网页登录有效期（Session.TTL，14 天）。
+	// 网页登录有效期：14 天。
 	defaultSessionTTL = 14 * 24 * time.Hour
-	// 设备访问令牌有效期（Token.AccessTTL，2 小时）。
+	// 设备访问令牌有效期：2 小时。
 	defaultAccessTTL = 2 * time.Hour
-	// 设备刷新令牌有效期（Token.RefreshTTL，30 天）。
+	// 设备刷新令牌有效期：30 天。
 	defaultRefreshTTL = 30 * 24 * time.Hour
-	// 设备授权码（整条设备流）有效期（DeviceFlow.FlowTTL，10 分钟）。
+	// 设备授权码（整条设备流）有效期：10 分钟。
 	defaultDeviceCodeTTL = 10 * time.Minute
-	// 设备流轮询间隔（DeviceFlow.PollInterval，5 秒）。
+	// 设备流轮询间隔：5 秒。
 	defaultPollInterval = 5 * time.Second
-	// 每账号通行密钥上限（passkey_svc.DefaultMaxPerAccount，10）。
+	// 每账号通行密钥上限：10。
 	defaultPasskeyMax = 10
-	// 版本检查的缓存时长（release_svc.DefaultCacheTTL，1 小时）。
+	// 版本检查的缓存时长：1 小时。
 	defaultReleaseCacheTTL = time.Hour
 )
 
-// 限流缺省值（RLConfig 的 init 段）。
+// 限流缺省值（每分钟）。
 const (
 	defaultAuthorizePerIP            = 3
 	defaultGithubAuthorizePerIP      = 10
@@ -73,8 +73,12 @@ const (
 	defaultPasskeyRegisterPerIP      = 10
 	defaultPasskeyRegisterPerAccount = 10
 	defaultPasskeyLoginPerIP         = 10
-	defaultIntrospectPerAccount      = 300
-	defaultEngineLeasePerDevice      = 60
+	// 核验凭据按调用方账号限流：429 会被接收方判成「账号服务不可达」，配额太紧会让
+	// 正常握手在高并发下把有效凭据误判成不可达。
+	defaultIntrospectPerAccount = 300
+	// 租约按已认证的设备限流：够一分钟内重租 60 个供应商，也把偷来的令牌压在平均
+	// 每秒一次以内。
+	defaultEngineLeasePerDevice = 60
 )
 
 // Defaults 是还没存过任何设置时的值：注册开着、名单为空、版本检查关、端口转发不提供。

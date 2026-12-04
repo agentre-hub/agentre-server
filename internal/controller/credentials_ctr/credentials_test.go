@@ -38,7 +38,7 @@ func newIntrospectServer(t *testing.T, quota int64) *httptest.Server {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	testutils.Redis(t)
-	// 按账号的限流配额从运行设置读（规格 2026-12-03 决策 9），不再经 ServerConfig.RateLimit。
+	// 按账号的限流配额从运行设置读（规格 2026-12-03 决策 9），配置文件里没有这项。
 	setIntrospectQuota(t, quota)
 	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default())))
 	testMux := muxtest.NewTestMux()

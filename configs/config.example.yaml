@@ -26,94 +26,23 @@ redis:
 
 logger:
   level: info
-  disableConsole: false
-  logFile:
-    enable: true
-    filename: ./runtime/logs/server.log
-    errorFilename: ./runtime/logs/server.err.log
 
-# type=empty 不上报 collector，但仍生成 trace_id/span_id 供日志关联；接上
-# collector 后改成 grpc/http 并填 endpoint。详见 docs/observability.md#traces
-trace:
-  type: empty
-  sample: 1
-  endpoint: ""
-  useSSL: false
-
-# 指标无需配置：注册 metric 组件即自动暴露 GET /metrics。详见 docs/observability.md#metrics
-
+# 文件里只剩部署前就要知道的几项。限流、有效期、可信代理、端口转发域名、版本检查
+# 这些运行设置在管理后台的「设置」里改，几秒内全部副本生效，不用重启。
 server:
+  # 浏览器和设备真正访问到的地址：cookie 的 Secure、通行密钥的 RP ID、CSRF 的来源、
+  # 端口转发地址都以它为准。改错会让写请求被 CSRF 挡住，已签发的通行密钥也会失效。
   public_url: "https://server.agentre.dev"
-  session:
-    ttl: 336h
-  device_flow:
-    device_flow_ttl: 10m
-    poll_interval: 5s
-  token:
-    access_ttl: 2h
-    refresh_ttl: 720h
+  # GitHub OAuth 应用；回调地址填 <public_url>/v1/auth/oauth/github/callback。
   oauth:
     github:
-      client_id:     ""
+      client_id: ""
       client_secret: ""
-  rate_limit:
-    authorize_per_ip_per_min: 3
-    github_authorize_per_ip_per_min: 10
-    github_callback_per_ip_per_min: 10
-    # 注册要求已登录，同一账号换个出口就绕开了 IP 那道，所以按 IP 和按账号各一道。
-    passkey_register_begin_per_ip_per_min: 10
-    passkey_register_begin_per_account_per_min: 10
-    # 登录时还没有账号可按，只能按 IP；计数前缀与注册分开，登录洪水锁不死注册。
-    passkey_login_begin_per_ip_per_min: 10
-    # 核验一枚别人出示的凭据（/v1/credentials/introspect）：调用方已经出示了自己的
-    # 设备 access token，按账号限流才挡得住同账号换出口接着刷。
-    credentials_introspect_per_account_per_min: 300
-    # 供应商租约（/v1/engine/leases）按**已认证的设备**限流，键就是设备 id：换供应商、
-    # 用途或 access token 都不重置，同一账号的多台设备各有一份。agentred 按供应商缓存
-    # 租约，用同一供应商的会话共用一份；重连后全部丢掉、按需重租。60/分钟够一分钟内重租
-    # 60 个供应商，也把偷来的令牌压在平均每秒一次以内。
-    engine_lease_per_device_per_min: 60
-  # 可信代理：只有这些地址转发来的 X-Forwarded-For 才算来源 IP，取 IP 或 CIDR。
-  # **空 = 谁都不信**，来源 IP 一律取实际连上来的那一端。所有按 IP 的限流（设备流
-  # authorize、GitHub OAuth 两端、通行密钥登录）和 /account 展示的登录 IP 都按这个
-  # 值算，所以它只能由部署拓扑决定：直接对外就空着；反代 / ingress 后面必须填那一跳
-  # 的地址或网段，否则整个世界会被归到反代那一个 IP 上。永远不要写 0.0.0.0/0——那就是
-  # gin 的缺省，等于让请求方自己声明自己的 IP。
-  trusted_proxies: []
-  # 判定结论按 user_id 缓存的时长，即「改库封禁后多久在所有入口失效」的上界。
-  account_gate:
-    cache_ttl: 60s
-  # rp_id 与 origins 留空则由 public_url 推导。前后端不同端口时（本地前端 5174、
-  # 后端 8443）必须显式列全浏览器真正发出的 origin，否则校验过不去；rp_id 只能是
-  # 有效域名，不带 scheme、不带端口。
-  webauthn:
-    rp_id: "server.agentre.dev"
-    rp_name: "Agentre"
-    origins:
-      - "https://server.agentre.dev"
-    # 每账号能注册多少把。超出时注册端点明确拒绝，不是静默忽略。
-    max_per_account: 10
-  # 控制台的 latest 来源：定时拉上游发布版本写进 Redis，/v1/release/latest 只读缓存。
-  # 缺省关闭——内网部署未必连得到上游，关掉时端点如实回「不知道」，不伪装成「已是最新」。
-  release:
-    enabled: false
-    # 留空则问 GitHub 的 releases/latest API；内网镜像的形状需与该 API 一致。
-    base_url: ""
-    # 过期让端点从旧值自然退回「不知道」，而不是无限期回答一个早已过时的版本号。
-    cache_ttl: 1h
-  # 端口转发子域：留空表示这个部署不提供转发，控制台打开映射时报「这个部署此刻
-  # 提供不了端口转发」。转发地址的 scheme 与端口跟 public_url 一致，只有 host 换成
-  # "<前缀>.<base_domain>"。生产填专属子域层级（如 fw.agentrehub.com），不要与
-  # public_url 同一层级——独立层级才能让通配证书只覆盖转发这一层。
-  port_forward:
-    base_domain: ""
-  # 服务端主加密密钥（master key）：标准 base64 编码的 32 字节，用 `openssl rand -base64 32`
-  # 生成；env 覆盖 AGENTRE_SERVER_ENCRYPTION_KEY。每种用途（目前是供应商 API key）用
-  # HKDF 从它派生自己的子密钥，不同用途的密文不能互换。它只在配置里、不进数据库，真实
-  # 取值不要写进受版本控制的文件。留空时不能保存带 key 的供应商（从不退回明文存储）；
-  # 库里已有加密的 key 时，留空或换成别的密钥都会让启动失败。不能丢，换密钥的步骤见
-  # deploy/README.md。
+  # 服务端主加密密钥（master key）：标准 base64 编码的 32 字节
+  # （`openssl rand -base64 32`），env 覆盖 AGENTRE_SERVER_ENCRYPTION_KEY。每种用途
+  # （目前是供应商 API key）用 HKDF 从它派生自己的子密钥。它只在配置里、不进数据库；
+  # 留空时首次启动自动生成并写到 data/secret.key（0600），**要与数据库分开备份**，
+  # 丢了就打不开库里加密的供应商 key。换密钥的步骤见 deploy/README.md。
   encryption_key: ""
-  # 换密钥时留下的旧主密钥：一把或几把，逗号分隔（是一个字符串，不是列表），格式同上；
-  # env 覆盖 AGENTRE_SERVER_ENCRYPTION_OLD_KEYS。只用来解密，日志提示可以移除之后才清空。
+  # 换密钥时留下的旧主密钥：逗号分隔的一个字符串（不是列表），只用来解密。
   encryption_old_keys: ""

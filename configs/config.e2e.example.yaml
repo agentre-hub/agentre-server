@@ -1,5 +1,9 @@
 # Copy to configs/config.e2e.yaml (gitignored). Keep source=file: the runner
 # inspects the exact config passed to `bin/server --config` before touching a database.
+#
+# Only deploy-time keys live here. Rate limits, credential TTLs, trusted proxies and
+# the port-forward domain are runtime settings changed in the admin console, so the
+# server no longer reads them from this file.
 env: test
 debug: false
 source: file
@@ -31,67 +35,28 @@ redis:
 
 logger:
   level: info
-  disableConsole: false
-  logFile:
-    enable: false
-
-trace:
-  type: empty
-  sample: 1
-  endpoint: ""
-  useSSL: false
 
 server:
+  public_url: "http://127.0.0.1:18443"
   # Read by the E2E runner, not by the server: the server derives the cookie's
   # Secure flag from public_url, but the runner still requires this explicit
   # acknowledgement for a loopback HTTP origin.
   insecure_cookies: true
-  public_url: "http://127.0.0.1:18443"
-  session:
-    ttl: 336h
-  device_flow:
-    device_flow_ttl: 10m
-    poll_interval: 1s
-  token:
-    access_ttl: 2h
-    refresh_ttl: 720h
   oauth:
     github:
       client_id: ""
       client_secret: ""
-  rate_limit:
-    authorize_per_ip_per_min: 30
-    github_authorize_per_ip_per_min: 100
-    github_callback_per_ip_per_min: 100
-    passkey_register_begin_per_ip_per_min: 100
-    passkey_register_begin_per_account_per_min: 100
-    passkey_login_begin_per_ip_per_min: 100
-    credentials_introspect_per_account_per_min: 300
-    # Provider leases (`POST /v1/engine/leases`) are limited per authenticated device.
-    # The E2E suite reconnects and tests providers repeatedly, so keep the same headroom
-    # as the other raised e2e limits.
-    engine_lease_per_device_per_min: 300
-  # How long a verdict stays cached per user_id — the observable upper bound for a
-  # ban applied straight in the database.
-  account_gate:
-    cache_ttl: 60s
   # Browsers refuse WebAuthn on an IP origin, so the browser must reach the server
   # through localhost even though public_url uses 127.0.0.1; both spellings are listed
-  # so switching either one does not silently break origin validation. rp_id is a bare
-  # domain: no scheme, no port.
+  # so switching either one does not silently break origin validation. These three are
+  # the local-development override kept out of the shipped examples.
   webauthn:
     rp_id: "localhost"
     rp_name: "Agentre E2E"
     origins:
       - "http://localhost:18443"
       - "http://127.0.0.1:18443"
-    max_per_account: 10
-  # Server master encryption key: provider API keys use a purpose subkey derived from it
-  # with HKDF. 32 bytes, standard base64 (`openssl rand -base64 32`); env override
-  # AGENTRE_SERVER_ENCRYPTION_KEY. The E2E suite never stores a provider key, so it may
-  # stay empty; anything that does store or read one then fails instead of falling back
-  # to plaintext, and the server refuses to start on a database that already holds
-  # encrypted keys.
+  # The E2E suite never stores a provider key, so the master key may stay empty; anything
+  # that does store or read one then fails instead of falling back to plaintext.
   encryption_key: ""
-  # Previous master keys during a rotation: one comma-separated string, decrypt only.
   encryption_old_keys: ""

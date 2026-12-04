@@ -178,7 +178,6 @@ func newHarness(t *testing.T, https bool) *harness {
 		Cfg: &bootstrap.ServerConfig{
 			PublicURL:       publicURL,
 			InsecureCookies: !https,
-			RateLimit:       bootstrap.RLConfig{AuthorizePerIPPerMin: 100},
 		},
 		Relay:       h.presence,
 		Redis:       redis.Default(),

@@ -27,68 +27,19 @@ redis:
 
 logger:
   level: info
-  disableConsole: false
-  logFile:
-    enable: false
 
-trace:
-  type: empty
-  sample: 1
-  endpoint: ""
-  useSSL: false
-
+# 文件里只剩部署前就要知道的几项。限流、有效期、可信代理（反代后面在这里填那一跳
+# 的地址）、端口转发域名、版本检查都在管理后台的「设置」里改，不用重启。
 server:
   # 走 http，所以 Cookie 不带 Secure、通行密钥的 rp_id 是 localhost——两者都由这一行
   # 推出来，换域名只改它（或 SERVER_PUBLIC_URL）。
   public_url: "http://localhost:8443"
-  # 可信代理：只有这些地址转发来的 X-Forwarded-For 才算来源 IP，取 IP 或 CIDR。
-  # **空 = 谁都不信**，来源 IP 一律取实际连上来的那一端。所有按 IP 的限流（设备流
-  # authorize、GitHub OAuth 两端、通行密钥登录）和 /account 展示的登录 IP 都按这个
-  # 值算，所以它只能由部署拓扑决定：直接对外就空着；反代 / ingress 后面必须填那一跳
-  # 的地址或网段，否则整个世界会被归到反代那一个 IP 上。永远不要写 0.0.0.0/0——那就是
-  # gin 的缺省，等于让请求方自己声明自己的 IP。
-  trusted_proxies: []
-  session:
-    ttl: 336h
-  device_flow:
-    device_flow_ttl: 10m
-    poll_interval: 5s
-  token:
-    access_ttl: 2h
-    refresh_ttl: 720h
   oauth:
     github:
       client_id: ""
       client_secret: ""
-  rate_limit:
-    authorize_per_ip_per_min: 3
-    # 计数前缀与设备流的 authorize 分开；authorize 每次都会往 Redis 写一条 state。
-    github_authorize_per_ip_per_min: 10
-    github_callback_per_ip_per_min: 10
-    # 注册要求已登录，同一账号换个出口就绕开了 IP 那道，所以按 IP 和按账号各一道。
-    passkey_register_begin_per_ip_per_min: 10
-    passkey_register_begin_per_account_per_min: 10
-    # 登录时还没有账号可按，只能按 IP；计数前缀与注册分开。
-    passkey_login_begin_per_ip_per_min: 10
-    # 核验一枚别人出示的凭据（/v1/credentials/introspect）：调用方已经出示了自己的
-    # 设备 access token，按账号限流才挡得住同账号换出口接着刷。
-    credentials_introspect_per_account_per_min: 300
-    # 供应商租约（/v1/engine/leases）按已认证的设备限流。agentred 按供应商缓存租约（一份
-    # 30 分钟），60/分钟够一分钟内重租 60 个供应商，也挡得住用一枚令牌反复要 key。
-    engine_lease_per_device_per_min: 60
-  # 判定结论按 user_id 缓存的时长，即「改库封禁后多久在所有入口失效」的上界。
-  account_gate:
-    cache_ttl: 60s
-  # rp_id 与 origins 留空，由 public_url 推导；换域名只改 SERVER_PUBLIC_URL。
-  # 要列多个 origin（前后端分端口之类）才显式写回来。
-  webauthn:
-    rp_name: "Agentre"
-    max_per_account: 10
-  # 留空表示这个部署不提供端口转发子域；单机 Compose 没有配套的通配 DNS/证书，
-  # 缺省就是关掉这项能力，见 configs/config.example.yaml 的说明。
-  port_forward:
-    base_domain: ""
-  # 服务端主加密密钥由 .env 的 ENCRYPTION_KEY 与 ENCRYPTION_OLD_KEYS 注入，这里留空。
-  # 说明见 configs/config.example.yaml。
+  # 主加密密钥由 .env 的 ENCRYPTION_KEY 与 ENCRYPTION_OLD_KEYS 注入，这里留空；
+  # 不配时首次启动自动生成到 data/secret.key（具名卷 server-data 里），说明见
+  # configs/config.example.yaml。
   encryption_key: ""
   encryption_old_keys: ""

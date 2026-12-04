@@ -242,7 +242,7 @@ middleware groups are the authorization model:
 | Device access token | `DeviceJWT(bearer)` | `/v1/relay/daemon`, `/v1/credentials/introspect` (+ per-account rate limit) |
 | Relay client | `RelayClientJWT(credentials, tickets)` | `/v1/relay/client`; accepts native device access tokens, personal tokens, and browser session-derived short-lived relay tickets (opaque, recorded in Redis by `credstore`, one connection per ticket) |
 | Port-forward authorize | own session check in `portforward_ctr.Host.Authorize` (redirects to `/login` instead of 401; GET, so no CSRF) | `GET /v1/port-forwards/authorize` |
-| Forward host | `portforward_ctr.Host.Dispatch`, installed with `engine.Use` **before** every other route — forward session, not the console session | every request whose Host is under `server.port_forward.base_domain` |
+| Forward host | `portforward_ctr.Host.Dispatch`, installed with `engine.Use` **before** every other route — forward session, not the console session | every request whose Host is under the port-forward domain from the admin console's network settings |
 
 **Admin console.** `internal/api/router.go` calls `internal/api/router_admin.go`, which mounts
 every `/v1/admin/*` route as its own group: `SessionAuth()` + `CSRF()` + `RequireAdmin()`. It
@@ -474,6 +474,20 @@ task.RelayDrain       → registered after mux deliberately, so reverse-order sh
 Registering `trace` or `metric` after `mux.HTTP` means their middleware never attaches
 and you get no spans and no metrics, with no error. `task.RelayDrain` is the deliberate
 exception: it has no HTTP middleware and must follow `mux.HTTP` for its shutdown ordering.
+
+### Deploy-time config vs runtime settings
+
+`bootstrap.LoadServerConfig` is the only reader of the config file's `server` section, and
+that section holds only what the server must know before any request can succeed:
+`public_url`, GitHub OAuth, the encryption keys and the optional WebAuthn RP overrides for
+local development. Rate limits, credential lifetimes, registration rules, trusted proxies,
+the port-forward domain and the release check are runtime settings owned by the admin
+console (see [Multi-instance safety](#multi-instance-safety)) and stored in the database.
+
+`ServerConfig` has no field for the moved keys, so mapstructure drops them silently. To keep
+that visible instead of mysterious, `LoadServerConfig` also scans the raw `server` section
+and logs one warning naming every moved key still present. Startup continues: a leftover key
+is dead configuration, not an error.
 
 ## Multi-instance safety
 

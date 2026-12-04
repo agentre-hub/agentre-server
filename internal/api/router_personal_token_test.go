@@ -77,7 +77,7 @@ func newPersonalTokenRouter(t *testing.T, tokens *fakePersonalTokens) *gin.Engin
 	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default())))
 	testMux := muxtest.NewTestMux()
 	if err := (&RouterDeps{
-		Cfg:            &bootstrap.ServerConfig{RateLimit: bootstrap.RLConfig{CredentialsIntrospectPerAccountPerMin: 100}},
+		Cfg:            &bootstrap.ServerConfig{},
 		Bearer:         bearertest.Resolver{},
 		PersonalTokens: tokens,
 	}).Router(context.Background(), testMux.Router); err != nil {

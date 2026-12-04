@@ -1,7 +1,9 @@
 package bootstrap
 
 import (
+	"bytes"
 	"context"
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -49,6 +51,104 @@ func TestServerConfig_HasNoCredentialTTLOrPasskeyCapKeys(t *testing.T) {
 	// 后台改，配置文件里不该再有 release 这一节。
 	assert.NotContains(t, serverKeys, "release", "版本检查三项只在运行设置里")
 	assert.NotContains(t, serverKeys, "account_gate", "闸门缓存时长是固定常量，不再是配置")
+	// 规格 2026-12-03「配置文件」：限流、可信代理、端口转发域都只在后台改，配置文件里
+	// 不该再有这些节。留着字段就是一条「配了也不生效」的死路。
+	assert.NotContains(t, serverKeys, "rate_limit", "八项限流只在运行设置里")
+	assert.NotContains(t, serverKeys, "trusted_proxies", "可信代理只在运行设置里")
+	assert.NotContains(t, serverKeys, "port_forward", "端口转发域名只在运行设置里")
+}
+
+// captureLog 把标准库日志收进缓冲区：LoadServerConfig 跑在 component.Core() 之前，
+// 那时还没有 cago 的 logger，启动期只用得到 stdlib log。
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	return &buf
+}
+
+// 规格 2026-12-03「配置文件」：配置里仍写着已搬进后台的旧键时，启动照常，但只打一条
+// 警告，把这些键名一起列出来并说明它们改在管理后台设置——部署者才看得见自己填错了地方。
+func TestLoadServerConfig_WarnsOnceAboutKeysMovedToTheAdminConsole(t *testing.T) {
+	out := captureLog(t)
+
+	got := loadServerYAML(t, `  public_url: "https://server.agentre.dev"
+  session:
+    ttl: 999h
+  token:
+    access_ttl: 999h
+    refresh_ttl: 999h
+  device_flow:
+    device_flow_ttl: 999h
+    poll_interval: 1s
+  webauthn:
+    max_per_account: 99
+  rate_limit:
+    authorize_per_ip_per_min: 9
+  account_gate:
+    cache_ttl: 60s
+  trusted_proxies:
+    - "10.0.0.1"
+  release:
+    enabled: true
+    cache_ttl: 1h
+  port_forward:
+    base_domain: "fw.example.com"
+`)
+
+	// 启动照常：残留的键没有作用是件好事，不能因为旧配置就起不来。
+	assert.Equal(t, "https://server.agentre.dev", got.PublicURL)
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	require.Len(t, lines, 1, "一条警告列出全部搬走的键，不要每个键一条")
+	for _, key := range []string{
+		"rate_limit", "session", "token", "device_flow", "webauthn.max_per_account",
+		"release", "account_gate", "trusted_proxies", "port_forward",
+	} {
+		assert.Contains(t, lines[0], key, "警告要列出这个键名")
+	}
+	assert.Contains(t, lines[0], "admin console", "要说明这些键已改在管理后台设置")
+}
+
+// 精简后的配置（只剩部署时必须填的几项）不该有任何警告：警告是给仍然留着旧键的人看的，
+// 每次启动都响一声就等于没有警告。
+func TestLoadServerConfig_DoesNotWarnForASlimConfig(t *testing.T) {
+	out := captureLog(t)
+
+	got := loadServerYAML(t, `  public_url: "https://server.agentre.dev"
+  oauth:
+    github:
+      client_id: ""
+      client_secret: ""
+  webauthn:
+    rp_id: "localhost"
+    origins:
+      - "http://localhost:5174"
+`)
+
+	assert.Equal(t, "https://server.agentre.dev", got.PublicURL)
+	assert.Empty(t, out.String(), "只写部署期的键时不应有警告")
+}
+
+// 交给部署者的两份配置模板必须自己能起来：它们就是「配置文件只剩这些键」的样板，
+// 多一个已搬进后台的键、少一个必填的键，都要在这里现形。
+func TestSlimConfigFilesLoad(t *testing.T) {
+	for _, path := range []string{
+		"../../configs/config.example.yaml",
+		"../../deploy/config.docker.yaml",
+	} {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			cfg, err := configs.NewConfig("agentre-server", configs.WithConfigFile(path))
+			require.NoError(t, err)
+			out := captureLog(t)
+
+			got := LoadServerConfig(context.Background(), cfg)
+
+			assert.NotEmpty(t, got.PublicURL, "示例文件要留一个能看懂的公开地址")
+			assert.Empty(t, out.String(), "示例文件里不应再有搬进后台的键")
+		})
+	}
 }
 
 // 已经删掉的键照旧写在 yaml 里：不能让启动失败（mapstructure 忽略不认识的键），也不该
@@ -212,8 +312,7 @@ func TestRegisterDefaults_InstallsPortForwardAuth(t *testing.T) {
 // RP ID 与允许的 origin 缺省由 public_url 推导：绝大多数部署前后端同域同端口，
 // 让它们多写一遍纯属找错。
 func TestLoadServerConfig_WebAuthnDefaultsDeriveFromPublicURL(t *testing.T) {
-	// 走文件源而不是内存源：内存源是 JSON 编解码，表达不出 public_url 这个 yaml 键
-	// （既有 account_gate 的用例已经记下这件事）。
+	// 走文件源而不是内存源：内存源是 JSON 编解码，表达不出 public_url 这个 yaml 键。
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	assert.NoError(t, os.WriteFile(path, []byte(
 		"env: dev\ndebug: true\nsource: file\nserver:\n  public_url: \"https://server.agentre.dev\"\n"), 0o600))
@@ -225,9 +324,6 @@ func TestLoadServerConfig_WebAuthnDefaultsDeriveFromPublicURL(t *testing.T) {
 	assert.Equal(t, "server.agentre.dev", got.WebAuthn.RPID, "RP ID 是主机名，不带 scheme 和端口")
 	assert.Equal(t, []string{"https://server.agentre.dev"}, got.WebAuthn.Origins)
 	assert.Equal(t, "Agentre", got.WebAuthn.RPName, "没配 rp_name 时，通行密钥弹窗里显示的是产品名")
-	assert.Positive(t, got.RateLimit.PasskeyRegisterBeginPerIPPerMin)
-	assert.Positive(t, got.RateLimit.PasskeyRegisterBeginPerAccountPerMin)
-	assert.Positive(t, got.RateLimit.CredentialsIntrospectPerAccountPerMin)
 }
 
 // 走真实 YAML 文件源，把键名钉住：开发态前端在 5174、后端在 8443，e2e 又是另一组
@@ -238,11 +334,7 @@ func TestLoadServerConfig_WebAuthnIsConfigurable(t *testing.T) {
 	assert.NoError(t, os.WriteFile(path, []byte(
 		"env: dev\ndebug: true\nsource: file\nserver:\n  public_url: \"https://server.agentre.dev\"\n"+
 			"  webauthn:\n    rp_id: \"localhost\"\n    rp_name: \"Agentre Dev\"\n"+
-			"    origins:\n      - \"http://localhost:5174\"\n      - \"http://localhost:8443\"\n"+
-			"  rate_limit:\n    passkey_register_begin_per_ip_per_min: 7\n"+
-			"    passkey_register_begin_per_account_per_min: 5\n"+
-			"    credentials_introspect_per_account_per_min: 9\n"+
-			"    engine_lease_per_device_per_min: 11\n"), 0o600))
+			"    origins:\n      - \"http://localhost:5174\"\n      - \"http://localhost:8443\"\n"), 0o600))
 	cfg, err := configs.NewConfig("agentre-server", configs.WithConfigFile(path))
 	assert.NoError(t, err)
 
@@ -251,36 +343,6 @@ func TestLoadServerConfig_WebAuthnIsConfigurable(t *testing.T) {
 	assert.Equal(t, "localhost", got.WebAuthn.RPID)
 	assert.Equal(t, "Agentre Dev", got.WebAuthn.RPName)
 	assert.Equal(t, []string{"http://localhost:5174", "http://localhost:8443"}, got.WebAuthn.Origins)
-	assert.Equal(t, int64(7), got.RateLimit.PasskeyRegisterBeginPerIPPerMin)
-	assert.Equal(t, int64(5), got.RateLimit.PasskeyRegisterBeginPerAccountPerMin)
-	assert.Equal(t, int64(9), got.RateLimit.CredentialsIntrospectPerAccountPerMin)
-	assert.Equal(t, int64(11), got.RateLimit.EngineLeasePerDevicePerMin)
-}
-
-// /v1/credentials/introspect 按调用方账号限速的缺省值（规格 2026-09-11，决策 17）：
-// 429 在接收方那侧被判「账号服务不可达」而不缓存，配额太紧会让正常握手在高并发下
-// 频繁把有效凭据误判成不可达。默认从 30/分钟提到 300/分钟。
-func TestLoadServerConfig_CredentialsIntrospectPerAccountPerMinDefaultsToThreeHundred(t *testing.T) {
-	cfg, err := configs.NewConfig("agentre-server", configs.WithSource(memory.NewSource(map[string]interface{}{
-		"server": map[string]interface{}{},
-	})))
-	assert.NoError(t, err)
-
-	got := LoadServerConfig(context.Background(), cfg)
-
-	assert.Equal(t, int64(300), got.RateLimit.CredentialsIntrospectPerAccountPerMin)
-}
-
-// 租约按设备限流的缺省值（取值理由见 RLConfig.EngineLeasePerDevicePerMin）。
-func TestLoadServerConfig_EngineLeasePerDevicePerMinDefaultsToSixty(t *testing.T) {
-	cfg, err := configs.NewConfig("agentre-server", configs.WithSource(memory.NewSource(map[string]interface{}{
-		"server": map[string]interface{}{},
-	})))
-	assert.NoError(t, err)
-
-	got := LoadServerConfig(context.Background(), cfg)
-
-	assert.Equal(t, int64(60), got.RateLimit.EngineLeasePerDevicePerMin)
 }
 
 // 生产上一定装配:漏了它,/v1/release/latest 会在 release_svc.Release() 上拿到 nil,

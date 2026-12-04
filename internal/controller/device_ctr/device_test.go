@@ -176,7 +176,7 @@ func newDeviceTestServer(t *testing.T, stub *stubDeviceSvc) *httptest.Server {
 	require.NoError(t, (&api.RouterDeps{
 		// 限流额度必须显式给：零值等于「每分钟 0 次」，/v1/oauth/device/authorize
 		// 上的 AuthorizePerIPLimit 会把每一个请求都挡成 429。
-		Cfg:    &bootstrap.ServerConfig{RateLimit: bootstrap.RLConfig{AuthorizePerIPPerMin: 100}},
+		Cfg:    &bootstrap.ServerConfig{},
 		Bearer: bearertest.Resolver{},
 	}).Router(context.Background(), testMux.Router))
 	server := httptest.NewServer(testMux.IRouter.(*gin.Engine))
@@ -499,7 +499,7 @@ func newUpgradeTestServer(
 
 	testMux := muxtest.NewTestMux()
 	require.NoError(t, (&api.RouterDeps{
-		Cfg:             &bootstrap.ServerConfig{RateLimit: bootstrap.RLConfig{AuthorizePerIPPerMin: 100}},
+		Cfg:             &bootstrap.ServerConfig{},
 		Bearer:          bearertest.Resolver{},
 		MachineUpgrader: upgrader,
 	}).Router(context.Background(), testMux.Router))

@@ -107,7 +107,7 @@ func serve(t *testing.T, act *stubActivity, dev *stubDevices) (*httptest.Server,
 
 	tm := muxtest.NewTestMux()
 	require.NoError(t, (&api.RouterDeps{
-		Cfg: &bootstrap.ServerConfig{RateLimit: bootstrap.RLConfig{AuthorizePerIPPerMin: 100}},
+		Cfg: &bootstrap.ServerConfig{},
 	}).Router(context.Background(), tm.Router))
 	server := httptest.NewServer(tm.IRouter.(*gin.Engine))
 	t.Cleanup(server.Close)

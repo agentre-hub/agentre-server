@@ -20,7 +20,11 @@ curl http://localhost:8443/v1/healthz
 
 健康检查应返回 `data.status=ok`、`data.db_ping=true`、`data.redis=true`。MySQL 与 Redis 的数据位于仓库根的 `data/mysql`、`data/redis`，删除即清空；服务端的 `data/`（自动生成的加密密钥就在里面）在具名卷 `server-data` 里。Compose 使用 MySQL `9.7.2`；升级前备份并确认官方升级路径。MySQL `max_allowed_packet` 不要低于 `8 MiB`。
 
-配置文件放在 `deploy/`：`.env` 负责镜像、端口、公开 URL、数据库、Redis、OAuth 等变量；`config.docker.yaml` 负责其余配置并挂载到 `/app/configs/config.yaml`。变量模板见 [`.env.example`](.env.example)。常用变量：`SERVER_IMAGE`、`SERVER_PUBLIC_URL`、`DB_DSN`、`REDIS_ADDR`、`REDIS_PASSWORD`、`GH_CLIENT_ID`、`GH_CLIENT_SECRET`、`TRUSTED_PROXIES`、`ENCRYPTION_KEY`、`ENCRYPTION_OLD_KEYS`。公开 URL 必须是浏览器实际访问地址；仅在前置反代时设置 `TRUSTED_PROXIES`。
+配置文件放在 `deploy/`：`.env` 负责镜像、端口、公开 URL、数据库、Redis、OAuth 等变量；`config.docker.yaml` 负责其余配置并挂载到 `/app/configs/config.yaml`。变量模板见 [`.env.example`](.env.example)。常用变量：`SERVER_IMAGE`、`SERVER_PUBLIC_URL`、`DB_DSN`、`REDIS_ADDR`、`REDIS_PASSWORD`、`GH_CLIENT_ID`、`GH_CLIENT_SECRET`、`ENCRYPTION_KEY`、`ENCRYPTION_OLD_KEYS`。公开 URL 必须是浏览器实际访问地址。
+
+配置文件里只剩部署前就要知道的几项：监听地址、数据库、Redis、日志级别、公开 URL、GitHub OAuth 与加密密钥。限流、有效期、注册规则、可信代理、端口转发域名这些运行设置不进配置文件——部署后由管理员在后台「设置」里改，几秒内全部副本生效，不用重启。反代后面部署时，在「设置 › 网络 › 可信代理」里填那一跳的地址或网段：只有这些地址转发来的 `X-Forwarded-For` 才算来源 IP，空表示谁都不信。
+
+配置文件里如果还留着这些已经搬走的键，启动照常，日志会打一条警告列出它们——那些值不再生效。
 
 供应商 API key 在库里以 AES-256-GCM 加密存放，用的是由服务端主密钥 `server.encryption_key`（master key，env `AGENTRE_SERVER_ENCRYPTION_KEY`）按用途派生的子密钥；主密钥不进数据库。**不配也能用**：首次启动会自己生成一把写进 `data/secret.key`（权限 `0600`），显式配置优先。取值不是 base64 编码的 32 字节、数据库里有校验值而当前密钥对不上、或密文用的密钥没有配置（没放进 `encryption_old_keys`）时，启动失败且不改数据。密钥怎么存、怎么备份见[主密钥的存放](#主密钥的存放)；以后更换按[更换加密密钥](#更换加密密钥)进行。
 
@@ -39,7 +43,7 @@ docker run -d --name agentre-server -p 8443:8443 \
 curl http://localhost:8443/v1/healthz
 ```
 
-镜像默认读取 `/app/configs/config.yaml`；可用环境变量覆盖 `db.dsn`、`redis.*`、`server.public_url`、`server.oauth.github.*`、`server.trusted_proxies`、`server.encryption_key`、`server.encryption_old_keys`（env 为 `AGENTRE_SERVER_ENCRYPTION_OLD_KEYS`）。整份替换配置可挂载到该路径，或追加 `--config /path/to/config.yaml`。本地构建：`make docker`。
+镜像默认读取 `/app/configs/config.yaml`；可用环境变量覆盖 `db.dsn`、`redis.*`、`server.public_url`、`server.oauth.github.*`、`server.encryption_key`、`server.encryption_old_keys`（env 为 `AGENTRE_SERVER_ENCRYPTION_OLD_KEYS`）。整份替换配置可挂载到该路径，或追加 `--config /path/to/config.yaml`。本地构建：`make docker`。
 
 不挂 `/app/data` 时自动生成的密钥在容器文件系统里，容器删除重建就跟丢了：补救办法见[主密钥的存放](#主密钥的存放)。
 
@@ -68,9 +72,9 @@ helm upgrade --install agentre-server ./deploy/helm \
   --set-string etcdConfig.password='***'
 ```
 
-Chart 只部署 server。除 ConfigMap 中的 etcd 引导信息外，其余配置必须预先写入 `/config/<env>/agentre-server/`；缺键不会回退默认值。服务端主密钥由 chart 生成的 Secret 以 `AGENTRE_SERVER_ENCRYPTION_KEY` 注入（见[主密钥的存放](#主密钥的存放)），不需要写进 etcd。用 `helm status`、`kubectl get pods` 和 `/v1/healthz` 验证。模板见 [`helm/values.yaml`](helm/values.yaml)。
+Chart 只部署 server。除 ConfigMap 中的 etcd 引导信息外，其余部署期配置必须预先写入 `/config/<env>/agentre-server/`；缺键不会回退默认值。运行设置（限流、有效期、可信代理、端口转发域名等）不写进 etcd，部署后由管理员在后台「设置」里改。服务端主密钥由 chart 生成的 Secret 以 `AGENTRE_SERVER_ENCRYPTION_KEY` 注入（见[主密钥的存放](#主密钥的存放)），不需要写进 etcd。用 `helm status`、`kubectl get pods` 和 `/v1/healthz` 验证。模板见 [`helm/values.yaml`](helm/values.yaml)。
 
-路由用 Gateway API HTTPRoute（`templates/httproute.yaml`），挂到集群入口 Gateway `gateway/public`（Traefik，由 codfrm/k3s-deployment 的 `gateway/` 管理）。证书按 SNI 在网关上选，chart 不再引用证书 secret；HSTS `max-age=31536000; includeSubDomains` 由网关全局下发。端口转发子域挂在同一条路由上：`--set-string httpRoute.forwardHost='*.fw.agentrehub.com'`，并在 etcd 里配 `server.port_forward.base_domain`（与 host 去掉 `*.` 一致）；两者都不配则不提供转发。通配证书（DNS-01，放在 gateway 命名空间并加进 Gateway 的 certificateRefs）与通配 DNS 是部署前提，不由 chart 创建。dev 上的转发域是 `*.fw.agentre.docker.local`，由 docker.local 上的 AdGuard 解析，同样要在 etcd 的 dev 配置里写 `base_domain`。
+路由用 Gateway API HTTPRoute（`templates/httproute.yaml`），挂到集群入口 Gateway `gateway/public`（Traefik，由 codfrm/k3s-deployment 的 `gateway/` 管理）。证书按 SNI 在网关上选，chart 不再引用证书 secret；HSTS `max-age=31536000; includeSubDomains` 由网关全局下发。端口转发子域挂在同一条路由上：`--set-string httpRoute.forwardHost='*.fw.agentrehub.com'`，并在后台「设置 › 网络」里填端口转发域名（与 host 去掉 `*.` 一致）；两者都不配则不提供转发。通配证书（DNS-01，放在 gateway 命名空间并加进 Gateway 的 certificateRefs）与通配 DNS 是部署前提，不由 chart 创建。dev 上的转发域是 `*.fw.agentre.docker.local`，由 docker.local 上的 AdGuard 解析，同样要在后台「设置 › 网络」里填这个域名。
 
 ## 主密钥的存放
 
@@ -130,4 +134,4 @@ kubectl describe pod <pod>
 kubectl logs <pod>
 ```
 
-`healthz` 不通过时检查 MySQL/Redis 地址、凭据及日志；`load config: context deadline exceeded` 检查 etcd 网络、端点和密码；`etcd ... not found` 检查配置键；登录失效时检查公开 URL、反代和 `TRUSTED_PROXIES`。E2E 见 [`../e2e/README.md`](../e2e/README.md)。
+`healthz` 不通过时检查 MySQL/Redis 地址、凭据及日志；`load config: context deadline exceeded` 检查 etcd 网络、端点和密码；`etcd ... not found` 检查配置键；登录失效时检查公开 URL、反代，以及后台「设置 › 网络」里的可信代理。E2E 见 [`../e2e/README.md`](../e2e/README.md)。

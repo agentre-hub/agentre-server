@@ -846,10 +846,7 @@ func record(t *testing.T, ex exchange) []byte {
 	testMux := muxtest.NewTestMux()
 	require.NoError(t, (&api.RouterDeps{
 		Bearer: bearertest.Resolver{},
-		Cfg: &bootstrap.ServerConfig{RateLimit: bootstrap.RLConfig{
-			AuthorizePerIPPerMin:       100,
-			EngineLeasePerDevicePerMin: 100,
-		}},
+		Cfg:    &bootstrap.ServerConfig{},
 	}).Router(context.Background(), testMux.Router))
 
 	token := bearertest.Issue(device_svc.Principal{

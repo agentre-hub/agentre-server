@@ -47,12 +47,14 @@ import (
 )
 
 type ServerConfig struct {
+	// 配置文件里只剩部署前就要知道的几项（规格 2026-12-03「配置文件」）：公开地址、
+	// GitHub OAuth、加密密钥，加上可选的通行密钥 RP 覆盖。限流、有效期、可信代理、
+	// 端口转发域这些运行设置都在管理后台改，这里没有对应字段。
 	PublicURL string `yaml:"public_url"`
 	// InsecureCookies 由 PublicURL 的 scheme 推出，不从配置读（没有 yaml tag）：
 	// 「要不要给 cookie 带 Secure」和「浏览器用什么协议访问到我」是同一个事实。
 	InsecureCookies bool
 	OAuth           OAuthConfig    `yaml:"oauth"`
-	RateLimit       RLConfig       `yaml:"rate_limit"`
 	WebAuthn        WebAuthnConfig `yaml:"webauthn"`
 	// EncryptionKey 是 server 的主加密密钥（规格 2026-12-03「加密密钥」）：标准 base64
 	// 编码的 32 字节（`openssl rand -base64 32`），env 覆盖
@@ -94,28 +96,53 @@ type GithubOAuthConfig struct {
 	ClientSecret string `yaml:"client_secret"`
 }
 
-type RLConfig struct {
-	AuthorizePerIPPerMin       int64 `yaml:"authorize_per_ip_per_min"`
-	GithubAuthorizePerIPPerMin int64 `yaml:"github_authorize_per_ip_per_min"`
-	GithubCallbackPerIPPerMin  int64 `yaml:"github_callback_per_ip_per_min"`
-	// 通行密钥注册的 begin 端点：按 IP 与按账号各限一道。按 IP 挡匿名刷，按账号挡
-	// 「同一个账号换出口接着刷」——注册要求已登录，光靠 IP 拦不住。
-	PasskeyRegisterBeginPerIPPerMin      int64 `yaml:"passkey_register_begin_per_ip_per_min"`
-	PasskeyRegisterBeginPerAccountPerMin int64 `yaml:"passkey_register_begin_per_account_per_min"`
-	// 通行密钥登录的 begin 端点：只按 IP，因为此刻还没有账号可言（登录不要求任何
-	// 标识）。计数前缀与注册那道分开——共用一个计数器的话，一次登录洪水会把注册
-	// 一起锁死。
-	PasskeyLoginBeginPerIPPerMin int64 `yaml:"passkey_login_begin_per_ip_per_min"`
-	// CredentialsIntrospectPerAccountPerMin：/v1/credentials/introspect 按**调用方
-	// 账号**限流（规格 2026-09-11，S5）。调用方已经出示了自己的设备 access token，
-	// 按 IP 挡不住同账号从多个出口打；这道必须排在 DeviceJWT 之后，用的是它放进
-	// 上下文的账号。
-	CredentialsIntrospectPerAccountPerMin int64 `yaml:"credentials_introspect_per_account_per_min"`
-	// EngineLeasePerDevicePerMin：/v1/engine/leases 按**已认证的设备**限流，换令牌不重置，
-	// 同账号的几台设备各算各的。agentred 按供应商缓存租约，用同一供应商的会话共用一份，
-	// 所以用量只跟供应商个数走：一份 30 分钟、剩三分之一才续；重连后全部丢掉、按需重租，
-	// 60/分钟够一分钟内重租 60 个供应商，也把偷来的令牌压在平均每秒一次以内。
-	EngineLeasePerDevicePerMin int64 `yaml:"engine_lease_per_device_per_min"`
+// movedServerKeys 是已经搬进管理后台的运行设置键（规格 2026-12-03「配置文件」）：
+// 它们只看库里存着的设置，配置文件里的值已经没人读了。字段删掉之后 mapstructure
+// 会静默忽略这些键，所以只能自己看原始配置才能告诉部署者它们没有生效。
+var movedServerKeys = []string{
+	"rate_limit",
+	"session",
+	"token",
+	"device_flow",
+	"webauthn.max_per_account",
+	"release",
+	"account_gate",
+	"trusted_proxies",
+	"port_forward",
+}
+
+// warnMovedServerKeys 打一条警告列出配置里仍写着的、已经搬进管理后台的键。
+// 启动照常：它们只是没人读的死配置，不是错误。
+func warnMovedServerKeys(ctx context.Context, cfg *configs.Config) {
+	// 没有 server 段时不能 Scan：文件源会把缺的键连零值写回配置文件。
+	ok, err := cfg.Has(ctx, "server")
+	if err != nil || !ok {
+		return
+	}
+	raw := map[string]any{}
+	if err := cfg.Scan(ctx, "server", &raw); err != nil {
+		return
+	}
+	var found []string
+	for _, key := range movedServerKeys {
+		name, field, nested := strings.Cut(key, ".")
+		value, present := raw[name]
+		if !present {
+			continue
+		}
+		if nested {
+			child, _ := value.(map[string]any)
+			if _, present := child[field]; !present {
+				continue
+			}
+		}
+		found = append(found, key)
+	}
+	if len(found) == 0 {
+		return
+	}
+	log.Printf("warn: server config keys moved to the admin console settings are ignored: %s",
+		strings.Join(found, ", "))
 }
 
 // LoadServerConfig 从 cfg 取 server.* + env 覆盖，返回最终配置。
@@ -129,30 +156,9 @@ func LoadServerConfig(ctx context.Context, cfg *configs.Config) *ServerConfig {
 	setIfPresent("AGENTRE_SERVER_OAUTH_GITHUB_CLIENT_SECRET", &out.OAuth.Github.ClientSecret)
 	setIfPresent("AGENTRE_SERVER_ENCRYPTION_KEY", &out.EncryptionKey)
 	setIfPresent("AGENTRE_SERVER_ENCRYPTION_OLD_KEYS", &out.EncryptionOldKeys)
-	if out.RateLimit.AuthorizePerIPPerMin == 0 {
-		out.RateLimit.AuthorizePerIPPerMin = 3
-	}
-	if out.RateLimit.GithubAuthorizePerIPPerMin == 0 {
-		out.RateLimit.GithubAuthorizePerIPPerMin = 10
-	}
-	if out.RateLimit.GithubCallbackPerIPPerMin == 0 {
-		out.RateLimit.GithubCallbackPerIPPerMin = 10
-	}
-	if out.RateLimit.PasskeyRegisterBeginPerIPPerMin == 0 {
-		out.RateLimit.PasskeyRegisterBeginPerIPPerMin = 10
-	}
-	if out.RateLimit.PasskeyRegisterBeginPerAccountPerMin == 0 {
-		out.RateLimit.PasskeyRegisterBeginPerAccountPerMin = 10
-	}
-	if out.RateLimit.PasskeyLoginBeginPerIPPerMin == 0 {
-		out.RateLimit.PasskeyLoginBeginPerIPPerMin = 10
-	}
-	if out.RateLimit.CredentialsIntrospectPerAccountPerMin == 0 {
-		out.RateLimit.CredentialsIntrospectPerAccountPerMin = 300
-	}
-	if out.RateLimit.EngineLeasePerDevicePerMin == 0 {
-		out.RateLimit.EngineLeasePerDevicePerMin = 60
-	}
+	// 运行设置（限流、有效期、可信代理、端口转发域……）只看库里的值；配置里残留的
+	// 旧键照常启动，但要告诉部署者它们没有生效。
+	warnMovedServerKeys(ctx, cfg)
 	out.InsecureCookies = insecureCookies(out.PublicURL)
 	applyWebAuthnDefaults(out)
 	return out

@@ -80,7 +80,7 @@ func newLinksHarness(t *testing.T) *linksHarness {
 
 	testMux := muxtest.NewTestMux()
 	require.NoError(t, (&api.RouterDeps{
-		Cfg:              &bootstrap.ServerConfig{RateLimit: bootstrap.RLConfig{AuthorizePerIPPerMin: 100}},
+		Cfg:              &bootstrap.ServerConfig{},
 		Bearer:           bearertest.Resolver{},
 		PortForwardLinks: links,
 	}).Router(context.Background(), testMux.Router))

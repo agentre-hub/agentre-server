@@ -34,6 +34,11 @@ The single exemption is startup: `cmd/server/main.go` and `internal/bootstrap/ca
 run before `component.Core()` has built the logger, so stdlib `log` is all they have. That
 window is declared in `.golangci.yml` under `linters.exclusions.rules`.
 
+Logs go to stdout; the shipped config files only set `logger.level`. Add `logger.logFile`
+(`enable: true`, `filename`, `errorFilename`) to `configs/config.yaml` when a deployment
+really needs files on disk — a read-only root filesystem or a container that only keeps
+stdout has nowhere to put them.
+
 ### Levels
 
 | Level | Use for |
@@ -124,7 +129,7 @@ Rules that keep it true:
 - **Trace error text.** The OpenTelemetry plugin records `tx.Error` itself as the span's
   exception event and status message, so a span can still contain the value a MySQL or scan
   error quotes, although its statement text cannot. This only matters when tracing is turned
-  on (the shipped configs use `trace.type: empty`). Treat the trace backend as holding
+  on (the shipped configs have no `trace` section, so it is off). Treat the trace backend as holding
   personal data before enabling it.
 - **Application logs.** Code that logs `zap.Error(err)` itself after a repository call gets
   the untouched driver error and can print its text. When that error may concern personal
@@ -155,7 +160,9 @@ After `component.Core()`, `trace.Trace` is registered before database, Redis, bu
 components and the mux in `cmd/server/main.go`. Order matters: later components and the
 mux middleware check `trace.Default()` when wiring tracing.
 
-Configured under `trace:` in `configs/config.yaml`:
+Configured under `trace:` in `configs/config.yaml`. The example files leave the section
+out, which means tracing is off and logs carry no `trace_id`/`span_id`; add it when you
+want that correlation, even without a collector:
 
 ```yaml
 trace:
@@ -164,9 +171,9 @@ trace:
   endpoint: ""
 ```
 
-`type: empty` is the default and the reason it is a good one: it generates **valid
-trace_id/span_id without exporting anywhere**. You get request correlation in logs
-locally without running a collector. `noop` generates nothing. Switch to `grpc`/`http`
+`type: empty` is the one to start with: it generates **valid trace_id/span_id without
+exporting anywhere**. You get request correlation in logs locally without running a
+collector. `noop` generates nothing. Switch to `grpc`/`http`
 and set `endpoint` once you have a collector; drop `sample` well below 1 under load.
 
 ### `trace.type` must be set explicitly

@@ -132,16 +132,42 @@ historical data. Verify migrations by hand before merging; see
 
 ## Configuration
 
+The config file (and the equivalent etcd keys) holds only what the server must know before
+it can serve a request:
+
+- `env`, `debug`, `source`
+- `http.address`
+- `db` — DSN and the four pool settings (`driver` kept)
+- `redis` — `addr`, `password`
+- `logger.level`
+- `server.public_url`, `server.oauth.github.client_id` / `client_secret`
+- optional `server.encryption_key` / `server.encryption_old_keys`
+- optional `webauthn.rp_id` / `rp_name` / `origins`, for local development only (front and
+  back end on different ports); the shipped examples do not carry them
+
+Everything else that can be tuned — rate limits, credential lifetimes, registration rules,
+trusted proxies, the port-forward domain, the release check — is a **runtime setting**: it
+lives in `server_settings` and is edited in the admin console (`/admin/settings`), never in
+the config file. There is one source of truth. A config file that still carries one of the
+moved keys (`rate_limit`, `session`, `token`, `device_flow`, `webauthn.max_per_account`,
+`release`, `account_gate`, `trusted_proxies`, `port_forward`) starts normally and logs one
+warning naming them; the values are ignored.
+
+The example files therefore also leave out `trace` and `logger.logFile`: add them only when
+you actually export traces or write files (see [observability.md](observability.md)).
+
 - `configs/config.example.yaml` is the committed template.
 - `configs/config.yaml` is **gitignored** — it is the default runtime file you copy and edit.
 - `--config <path>` selects an explicit file and fails without fallback when invalid.
 - `configs/config.e2e.example.yaml` is the placeholder E2E template;
-  `configs/config.e2e.yaml` is gitignored.
+  `configs/config.e2e.yaml` is gitignored. It keeps the WebAuthn overrides because the
+  browser reaches E2E over `localhost` while `public_url` uses `127.0.0.1`.
 - Secrets come from environment variables, injected by `bootstrap.LoadServerConfig`
   (cago's config source has no env override, so this is done by hand there).
   The `AGENTRE_SERVER_*` override names are listed in
   [`../deploy/README.md`](../deploy/README.md); `deploy/.env.example` lists the
-  compose-level names that map onto them.
+  compose-level names that map onto them. Only these overrides remain: DSN, Redis,
+  `public_url`, GitHub OAuth, the encryption key and the old keys.
 
 Never commit a real key, and never read config from disk anywhere but bootstrap.
 
