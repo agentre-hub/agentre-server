@@ -245,6 +245,20 @@ func (mr *MockAdminSvcMockRecorder) SaveSettings(ctx, actor, section, values any
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SaveSettings", reflect.TypeOf((*MockAdminSvc)(nil).SaveSettings), ctx, actor, section, values)
 }
 
+// Service mocks base method.
+func (m *MockAdminSvc) Service(ctx context.Context, env admin_svc.ServiceEnv) admin_svc.OverviewService {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Service", ctx, env)
+	ret0, _ := ret[0].(admin_svc.OverviewService)
+	return ret0
+}
+
+// Service indicates an expected call of Service.
+func (mr *MockAdminSvcMockRecorder) Service(ctx, env any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Service", reflect.TypeOf((*MockAdminSvc)(nil).Service), ctx, env)
+}
+
 // Settings mocks base method.
 func (m *MockAdminSvc) Settings(ctx context.Context) admin_svc.SettingsView {
 	m.ctrl.T.Helper()
@@ -272,6 +286,21 @@ func (m *MockAdminSvc) SignOutAll(ctx context.Context, actor admin_svc.Actor, cu
 func (mr *MockAdminSvcMockRecorder) SignOutAll(ctx, actor, currentSID, accountID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SignOutAll", reflect.TypeOf((*MockAdminSvc)(nil).SignOutAll), ctx, actor, currentSID, accountID)
+}
+
+// Stats mocks base method.
+func (m *MockAdminSvc) Stats(ctx context.Context) (admin_svc.OverviewStats, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Stats", ctx)
+	ret0, _ := ret[0].(admin_svc.OverviewStats)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Stats indicates an expected call of Stats.
+func (mr *MockAdminSvcMockRecorder) Stats(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Stats", reflect.TypeOf((*MockAdminSvc)(nil).Stats), ctx)
 }
 
 // Tokens mocks base method.
@@ -316,4 +345,19 @@ func (m *MockAdminSvc) Usage(ctx context.Context) (admin_svc.UsageView, error) {
 func (mr *MockAdminSvcMockRecorder) Usage(ctx any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Usage", reflect.TypeOf((*MockAdminSvc)(nil).Usage), ctx)
+}
+
+// Versions mocks base method.
+func (m *MockAdminSvc) Versions(ctx context.Context) (admin_svc.OverviewVersions, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Versions", ctx)
+	ret0, _ := ret[0].(admin_svc.OverviewVersions)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Versions indicates an expected call of Versions.
+func (mr *MockAdminSvcMockRecorder) Versions(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Versions", reflect.TypeOf((*MockAdminSvc)(nil).Versions), ctx)
 }

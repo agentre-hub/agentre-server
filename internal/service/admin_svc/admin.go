@@ -58,6 +58,12 @@ type AdminSvc interface {
 	RevokeAdmin(ctx context.Context, actor Actor, accountID int64) error
 	// Usage 交出全站存储合计与占用最多的账号（按需计算，最多缓存 10 分钟）。
 	Usage(ctx context.Context) (UsageView, error)
+	// Stats 交出概览的四个统计（规格 2026-12-03「概览」）。
+	Stats(ctx context.Context) (OverviewStats, error)
+	// Versions 交出概览的客户端版本分布与最新发布。
+	Versions(ctx context.Context) (OverviewVersions, error)
+	// Service 交出概览的服务状态；部署期事实（公开地址、GitHub 是否配好）由调用方传入。
+	Service(ctx context.Context, env ServiceEnv) OverviewService
 }
 
 type adminSvc struct {

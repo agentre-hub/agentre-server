@@ -235,22 +235,33 @@ func TestOpen_GivenKeyIDSwappedToAnotherConfiguredKey_ThenFails(t *testing.T) {
 func TestParseKey_GivenOldKeys_ThenHasOldKeysCountsOnlyKeysOtherThanTheCurrentOne(t *testing.T) {
 	var none *Cipher
 	assert.False(t, none.HasOldKeys())
+	assert.Equal(t, 0, none.OldKeyCount(), "没配密钥时没有旧密钥")
 	for name, tc := range map[string]struct {
 		old  []string
 		want bool
+		// count 是后台概览显示的「旧密钥 N 把」：只数除当前密钥之外的那几把。
+		count int
 	}{
-		"none":             {nil, false},
-		"blank entries":    {[]string{"", "  "}, false},
-		"same as current":  {[]string{testKey('a')}, false},
-		"a different one":  {[]string{"", testKey('b')}, true},
-		"current plus old": {[]string{testKey('a'), testKey('b')}, true},
+		"none":             {nil, false, 0},
+		"blank entries":    {[]string{"", "  "}, false, 0},
+		"same as current":  {[]string{testKey('a')}, false, 0},
+		"a different one":  {[]string{"", testKey('b')}, true, 1},
+		"current plus old": {[]string{testKey('a'), testKey('b')}, true, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, err := ParseKey(testKey('a'), tc.old...)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, c.HasOldKeys())
+			assert.Equal(t, tc.count, c.OldKeyCount())
 		})
 	}
+}
+
+// 两把旧密钥时计数是 2：轮换留下的旧钥可以一把一把移除，概览要的是把数。
+func TestOldKeyCount_GivenTwoOldKeys_ThenTwo(t *testing.T) {
+	c, err := ParseKey(testKey('a'), testKey('b'), testKey('c'))
+	require.NoError(t, err)
+	assert.Equal(t, 2, c.OldKeyCount())
 }
 
 func TestParseKey_GivenMalformedOldKey_ThenRejectedWithoutEchoingIt(t *testing.T) {

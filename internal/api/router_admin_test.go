@@ -65,6 +65,9 @@ var adminRoutes = []adminRoute{
 	{http.MethodGet, "/v1/admin/audit", ""},
 	{http.MethodGet, "/v1/admin/settings", ""},
 	{http.MethodGet, "/v1/admin/usage", ""},
+	{http.MethodGet, "/v1/admin/overview/stats", ""},
+	{http.MethodGet, "/v1/admin/overview/versions", ""},
+	{http.MethodGet, "/v1/admin/overview/service", ""},
 	// 保存设置的审计由 setting_svc 在同一个事务里写：一次保存只改一个分节。
 	{http.MethodPut, "/v1/admin/settings", audit_entity.ActionUpdateSettings},
 }

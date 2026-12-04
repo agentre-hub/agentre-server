@@ -17,6 +17,12 @@ import (
 // 必须同时进 internal/api/router_admin_test.go 的守卫表。
 func (r *RouterDeps) bindAdmin(g *mux.Router, consoleOrigins []string) {
 	admin := admin_ctr.New(admin_svc.Admin())
+	// 概览「服务」块要的两格部署期事实留在配置文件里（决策 10），在这里从 ServerConfig
+	// 交进控制器：公开地址，以及 GitHub 登录是否配好（只看两项都非空，值本身不出这一层）。
+	admin.SetServiceEnv(admin_svc.ServiceEnv{
+		PublicURL:        r.Cfg.PublicURL,
+		GithubConfigured: r.Cfg.OAuth.Github.ClientID != "" && r.Cfg.OAuth.Github.ClientSecret != "",
+	})
 	group := g.Group("/",
 		middleware.SessionAuth(),
 		middleware.CSRF(consoleOrigins),
@@ -40,6 +46,9 @@ func (r *RouterDeps) bindAdmin(g *mux.Router, consoleOrigins []string) {
 		admin.Audit,
 		admin.Settings,
 		admin.Usage,
+		admin.OverviewStats,
+		admin.OverviewVersions,
+		admin.OverviewService,
 	)
 	// 保存设置的 400 要在 data.errors 里逐字段给原因，mux 的错误信封没有 data，所以它是
 	// 一条自己写信封的裸处理器（与 /v1/ctl/resources 同类）。鉴权、CSRF 与审计都不变。

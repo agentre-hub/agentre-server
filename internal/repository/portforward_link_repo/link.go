@@ -32,6 +32,8 @@ type PortForwardLinkRepo interface {
 	FindByID(ctx context.Context, id int64) (*portforward_link_entity.PortForwardLink, error)
 	// DeleteByID 删掉一行，交回是否真的删到了（并发下可能已经是 0 行）。
 	DeleteByID(ctx context.Context, id int64) (bool, error)
+	// CountAll 交出全站链接条数（概览的「端口转发」一格）：不为一个数字把整张表读进内存。
+	CountAll(ctx context.Context) (int64, error)
 }
 
 var defaultRepo PortForwardLinkRepo

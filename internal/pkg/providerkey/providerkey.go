@@ -158,7 +158,16 @@ func (k *Keys) Cipher(purpose Purpose) *Cipher {
 func (k *Keys) HasOldKeys() bool { return k != nil && len(k.masters) > 1 }
 
 // HasOldKeys 报告这份用途密钥里除了当前主密钥之外还配没配旧主密钥。
-func (c *Cipher) HasOldKeys() bool { return c != nil && len(c.aeads) > 1 }
+func (c *Cipher) HasOldKeys() bool { return c.OldKeyCount() > 0 }
+
+// OldKeyCount 交出手里只用来解密的旧主密钥把数：0 表示只有当前密钥（或没配密钥）。
+// 后台概览据此显示「旧密钥 N 把，可以移除」，不暴露任何密钥内容。
+func (c *Cipher) OldKeyCount() int {
+	if c == nil || len(c.aeads) == 0 {
+		return 0
+	}
+	return len(c.aeads) - 1
+}
 
 // parseMaster 解出一把主密钥与它的编号。
 func parseMaster(encoded string) (id string, master []byte, err error) {

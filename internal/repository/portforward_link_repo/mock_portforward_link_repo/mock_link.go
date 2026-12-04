@@ -42,6 +42,21 @@ func (m *MockPortForwardLinkRepo) EXPECT() *MockPortForwardLinkRepoMockRecorder 
 	return m.recorder
 }
 
+// CountAll mocks base method.
+func (m *MockPortForwardLinkRepo) CountAll(ctx context.Context) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CountAll", ctx)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CountAll indicates an expected call of CountAll.
+func (mr *MockPortForwardLinkRepoMockRecorder) CountAll(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountAll", reflect.TypeOf((*MockPortForwardLinkRepo)(nil).CountAll), ctx)
+}
+
 // Create mocks base method.
 func (m *MockPortForwardLinkRepo) Create(ctx context.Context, link *portforward_link_entity.PortForwardLink) error {
 	m.ctrl.T.Helper()

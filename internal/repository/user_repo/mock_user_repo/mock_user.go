@@ -42,6 +42,21 @@ func (m *MockUserRepo) EXPECT() *MockUserRepoMockRecorder {
 	return m.recorder
 }
 
+// CountsForAdmin mocks base method.
+func (m *MockUserRepo) CountsForAdmin(ctx context.Context, sinceMs int64) (user_repo.AdminUserCounts, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CountsForAdmin", ctx, sinceMs)
+	ret0, _ := ret[0].(user_repo.AdminUserCounts)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CountsForAdmin indicates an expected call of CountsForAdmin.
+func (mr *MockUserRepoMockRecorder) CountsForAdmin(ctx, sinceMs any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountsForAdmin", reflect.TypeOf((*MockUserRepo)(nil).CountsForAdmin), ctx, sinceMs)
+}
+
 // Create mocks base method.
 func (m *MockUserRepo) Create(ctx context.Context, u *user_entity.User) error {
 	m.ctrl.T.Helper()

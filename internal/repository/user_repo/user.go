@@ -33,6 +33,9 @@ type UserRepo interface {
 	SetWebAuthnHandleIfEmpty(ctx context.Context, id int64, handle []byte) (bool, error)
 	// ListForAdmin 交出后台账号清单的一页与过滤后的总数（规格 2026-12-03「账号」）。
 	ListForAdmin(ctx context.Context, q ListQuery) ([]*user_entity.User, int64, error)
+	// CountsForAdmin 交出概览的账号三格：总数、sinceMs 之后注册的（createtime 是毫秒）
+	// 与已封禁数，一条查询读完。
+	CountsForAdmin(ctx context.Context, sinceMs int64) (AdminUserCounts, error)
 	// SetStatus 改账号状态（封禁/解封）。封禁的账号不在 Find 的结论里，所以这个写入口
 	// 不能顺带过滤状态，否则解封就再也写不回去。
 	SetStatus(ctx context.Context, id int64, status int) error
@@ -49,6 +52,13 @@ type ListQuery struct {
 	AdminOnly bool
 	Offset    int
 	Limit     int
+}
+
+// AdminUserCounts 是概览「账号」一格的三个数字（规格 2026-12-03「概览」）。
+type AdminUserCounts struct {
+	Total  int64 `gorm:"column:total"`
+	New7d  int64 `gorm:"column:new_7d"`
+	Banned int64 `gorm:"column:banned"`
 }
 
 var defaultUser UserRepo
@@ -119,6 +129,22 @@ func (u *userRepo) ListForAdmin(ctx context.Context, q ListQuery) ([]*user_entit
 		return nil, 0, err
 	}
 	return out, total, nil
+}
+
+// CountsForAdmin 一条查询读出概览的账号三格：总数、sinceMs 之后注册的、已封禁的。
+// createtime 是 Unix 毫秒，7 天边界由调用方算好传进来（仓储不认「7 天」这件事）。
+func (u *userRepo) CountsForAdmin(ctx context.Context, sinceMs int64) (AdminUserCounts, error) {
+	var out AdminUserCounts
+	err := db.Ctx(ctx).Raw(
+		"SELECT COUNT(*) AS total, "+
+			"COALESCE(SUM(createtime >= ?),0) AS new_7d, "+
+			"COALESCE(SUM(status = ?),0) AS banned FROM users",
+		sinceMs, consts.BAN,
+	).Scan(&out).Error
+	if err != nil {
+		return AdminUserCounts{}, err
+	}
+	return out, nil
 }
 
 // scoped 把筛选条件拼成同一段 WHERE。

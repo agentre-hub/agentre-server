@@ -1,6 +1,7 @@
 package portforward_link_repo
 
 import (
+	"errors"
 	"regexp"
 	"testing"
 
@@ -151,5 +152,31 @@ func TestDeleteByID_ThenThePrefixNoLongerResolves(t *testing.T) {
 	link, err := r.FindByPrefix(ctx, "abcdefghijkl")
 	require.NoError(t, err)
 	assert.Nil(t, link)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+const adminLinkCountAllSQL = "SELECT count(*) FROM `port_forward_links`"
+
+// 概览的「端口转发」一格只要条数：不为它把整张表读进内存。
+func TestCountAll_CountsEveryLink(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+
+	mock.ExpectQuery(regexp.QuoteMeta(adminLinkCountAllSQL)).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(int64(7)))
+
+	got, err := NewLink().CountAll(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(7), got)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestCountAll_QueryError(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+	broken := errors.New("库读不出来")
+	mock.ExpectQuery(regexp.QuoteMeta(adminLinkCountAllSQL)).WillReturnError(broken)
+
+	got, err := NewLink().CountAll(ctx)
+	assert.ErrorIs(t, err, broken)
+	assert.Equal(t, int64(0), got)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }

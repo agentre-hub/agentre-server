@@ -77,6 +77,15 @@ func (r *repo) ListAll(ctx context.Context, q AdminLinkQuery) ([]*AdminLink, int
 	return out, total, nil
 }
 
+// CountAll 只数条数：概览的「端口转发」一格不需要任何一行的内容。
+func (r *repo) CountAll(ctx context.Context) (int64, error) {
+	var total int64
+	if err := db.Ctx(ctx).Model(&portforward_link_entity.PortForwardLink{}).Count(&total).Error; err != nil {
+		return 0, err
+	}
+	return total, nil
+}
+
 // FindByID 按主键查一行，查不到返回 (nil, nil)。关闭链接时先用它取前缀（审计的对象名）。
 func (r *repo) FindByID(ctx context.Context, id int64) (*portforward_link_entity.PortForwardLink, error) {
 	return dbutil.FindOne[portforward_link_entity.PortForwardLink](db.Ctx(ctx).Where("id=?", id))

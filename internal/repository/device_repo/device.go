@@ -53,6 +53,9 @@ type DeviceRepo interface {
 	// VersionCountsForAdmin 交出全站在用机器设备按 (kind, version) 分组的台数，供
 	// 设备页与概览标出旧版本。
 	VersionCountsForAdmin(ctx context.Context) ([]AdminVersionCount, error)
+	// MachineFingerprints 一次交出全站在用机器设备的指纹，按账号分组。概览要数「在线
+	// 几台」，而在线态在中继（Redis）里、只能按账号一批一批问，所以先把这层分组做好。
+	MachineFingerprints(ctx context.Context) (map[int64][]string, error)
 }
 
 // DeviceStats 是一个账号的设备聚合：在用设备数与最后在线时间（Unix 毫秒）。

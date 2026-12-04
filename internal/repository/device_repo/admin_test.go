@@ -134,3 +134,34 @@ func TestVersionCountsForAdmin_QueryError(t *testing.T) {
 	assert.Nil(t, got)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
+
+const adminMachineFingerprintsSQL = "SELECT user_id, fingerprint FROM `devices` WHERE status=? AND kind IN (?,?)"
+
+// 概览要数全站「在线几台」：在线态在 Redis 里，只能按账号一批一批问中继，所以这里一次
+// 交出全站在用机器设备的指纹并按账号分组（与清单、版本分布同一口径）。
+func TestMachineFingerprints_GroupsEveryActiveMachineByAccount(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+
+	mock.ExpectQuery(regexp.QuoteMeta(adminMachineFingerprintsSQL)).
+		WithArgs(consts.ACTIVE, "desktop", "agentred").
+		WillReturnRows(sqlmock.NewRows([]string{"user_id", "fingerprint"}).
+			AddRow(int64(7), "fp-a").
+			AddRow(int64(7), "fp-b").
+			AddRow(int64(9), "fp-c"))
+
+	got, err := NewDevice().MachineFingerprints(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, map[int64][]string{7: {"fp-a", "fp-b"}, 9: {"fp-c"}}, got)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestMachineFingerprints_QueryError(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+	broken := errors.New("库读不出来")
+	mock.ExpectQuery(regexp.QuoteMeta(adminMachineFingerprintsSQL)).WillReturnError(broken)
+
+	got, err := NewDevice().MachineFingerprints(ctx)
+	assert.ErrorIs(t, err, broken)
+	assert.Nil(t, got)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}

@@ -162,6 +162,21 @@ func (mr *MockDeviceRepoMockRecorder) ListForAdmin(ctx, q any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListForAdmin", reflect.TypeOf((*MockDeviceRepo)(nil).ListForAdmin), ctx, q)
 }
 
+// MachineFingerprints mocks base method.
+func (m *MockDeviceRepo) MachineFingerprints(ctx context.Context) (map[int64][]string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "MachineFingerprints", ctx)
+	ret0, _ := ret[0].(map[int64][]string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// MachineFingerprints indicates an expected call of MachineFingerprints.
+func (mr *MockDeviceRepoMockRecorder) MachineFingerprints(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MachineFingerprints", reflect.TypeOf((*MockDeviceRepo)(nil).MachineFingerprints), ctx)
+}
+
 // Revoke mocks base method.
 func (m *MockDeviceRepo) Revoke(ctx context.Context, id, nowMs int64) error {
 	m.ctrl.T.Helper()

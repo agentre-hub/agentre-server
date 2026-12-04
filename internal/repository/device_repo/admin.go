@@ -120,6 +120,26 @@ func (r *repo) VersionCountsForAdmin(ctx context.Context) ([]AdminVersionCount, 
 	return out, nil
 }
 
+// MachineFingerprints 一条查询取出全站在用机器设备的 (账号, 指纹)。与 VersionCountsForAdmin
+// 同一口径：已撤销的设备与 cli 子设备都不算——它们不是用户升级、也不常驻中继的那台机器。
+func (r *repo) MachineFingerprints(ctx context.Context) (map[int64][]string, error) {
+	var rows []struct {
+		UserID      int64  `gorm:"column:user_id"`
+		Fingerprint string `gorm:"column:fingerprint"`
+	}
+	if err := db.Ctx(ctx).Model(&device_entity.Device{}).
+		Select("user_id, fingerprint").
+		Where("status=? AND kind IN ?", consts.ACTIVE, machineKinds).
+		Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[int64][]string, len(rows))
+	for _, row := range rows {
+		out[row.UserID] = append(out[row.UserID], row.Fingerprint)
+	}
+	return out, nil
+}
+
 // escapeLike 转义 LIKE 里三个有特殊含义的字符；反斜杠必须先转，否则会把后面刚加上
 // 的转义符再转一遍。
 func escapeLike(s string) string {
