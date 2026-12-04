@@ -6459,6 +6459,17 @@ describe("会话详情：头部", () => {
     );
   });
 
+  it("项目名过长时那一段可缩、截断，不把右侧的时间挤出页头", async () => {
+    stubHeaderWithProject();
+    renderEmbeddedDetail();
+
+    await screen.findByText("跑着呢");
+    // 共享包的段默认 shrink-0；里面带 truncate 的段要声明可缩，省略号才出得来。
+    const part = screen.getByTestId("session-detail-meta-project");
+    expect(part.className).toMatch(/(^|\s)min-w-0(\s|$)/);
+    expect(part.className).not.toMatch(/(^|\s)shrink-0(\s|$)/);
+  });
+
   it("转录里的头像也换成这个 Agent 的调色板色（此前是中性的 bg-muted）", async () => {
     stubHeader();
     const { container } = renderEmbeddedDetail();

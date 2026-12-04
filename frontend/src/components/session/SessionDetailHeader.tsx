@@ -408,9 +408,11 @@ function PhoneSessionHeader({
         });
   const connecting = connectingNow(status);
 
+  // 状态字与 Agent 名在窄屏上截断而不收起：两段都声明可缩（共享包的段默认 shrink-0）。
   const metaParts: SessionHeaderMetaPart[] = [
     {
       key: "status",
+      shrink: true,
       node: (
         <span
           role={connecting ? "status" : undefined}
@@ -447,6 +449,7 @@ function PhoneSessionHeader({
   if (agent?.name) {
     metaParts.push({
       key: "agent",
+      shrink: true,
       node: <span className="min-w-0 truncate">{agent.name}</span>,
     });
   }
@@ -678,6 +681,8 @@ function DesktopSessionHeader({
       // 机器之后收（决策 4）：项目在左栏索引的行上还说得出（RowSecondaryLine 的
       // project 那一段），断点与桌面端 chat-panel-header 的 topline 取同一个。
       hideAt: "@max-[420px]/header:hidden",
+      // 项目名是这一行里唯一截断的长名，只有它可缩（共享包的段默认 shrink-0）。
+      shrink: true,
       node: (
         <span className="inline-flex min-w-0 items-center gap-1">
           {/* 项目在索引里只有**一枚**字形（组头 24px、行首 14px、时间轴第二行
