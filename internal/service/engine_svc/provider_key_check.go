@@ -10,6 +10,7 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/keycheck_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
+	"github.com/agentre-hub/agentre-server/internal/pkg/dberr"
 	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
 	"github.com/agentre-hub/agentre-server/internal/repository/keycheck_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
@@ -28,6 +29,7 @@ const providerKeyScanBatch = 100
 //   - 库里有校验值而配置和文件都找不到密钥：拒绝启动，绝不生成新密钥。
 //
 // 库里有校验值但属于某把旧密钥 = 正常轮换：把校验值换成当前密钥算出的值，其余不动。
+// 两个副本同时首次启动时后写的那个撞唯一键，回读先写下的那一行再照上面比对。
 // 错误与日志里都没有密钥或校验值本身。
 func InstallMasterKey(ctx context.Context, configured, oldKeys, dataDir string) error {
 	repo := keycheck_repo.KeyCheck()
@@ -40,29 +42,57 @@ func InstallMasterKey(ctx context.Context, configured, oldKeys, dataDir string) 
 		return fmt.Errorf("engine_svc.InstallMasterKey: resolve the encryption key: %w", err)
 	}
 	if row == nil {
-		if err := repo.Insert(ctx, &keycheck_entity.KeyCheck{
+		err := repo.Insert(ctx, &keycheck_entity.KeyCheck{
 			Purpose:    keycheck_entity.PurposeMaster,
 			CheckValue: keys.CheckValue(),
-		}); err != nil {
+		})
+		switch {
+		case err == nil:
+		case dberr.IsDuplicateKey(err, keyCheckPurposeIndex):
+			// 另一个副本同时首次启动、先写下了校验值：回读它，照已有校验值的路径比对。
+			// 同一把密钥照常启动，不同的密钥照常拒绝。
+			if row, err = repo.Get(ctx, keycheck_entity.PurposeMaster); err != nil {
+				return fmt.Errorf("engine_svc.InstallMasterKey: read the encryption key check value: %w", err)
+			}
+			if row == nil {
+				return fmt.Errorf("engine_svc.InstallMasterKey: the encryption key check value vanished after a concurrent insert")
+			}
+		default:
 			return fmt.Errorf("engine_svc.InstallMasterKey: store the encryption key check value: %w", err)
 		}
-	} else {
-		current, old := keys.MatchCheck(row.CheckValue)
-		switch {
-		case current:
-		case old:
-			if err := repo.Update(ctx, row.ID, keys.CheckValue()); err != nil {
-				return fmt.Errorf("engine_svc.InstallMasterKey: update the encryption key check value: %w", err)
-			}
-			logger.Ctx(ctx).Info("engine_svc.InstallMasterKey: encryption key rotated; the check value now matches the current key")
-		default:
-			return fmt.Errorf("engine_svc.InstallMasterKey: %s", "the encryption key does not match the one this database was created with; "+
-				"restore it or put the old one in server.encryption_old_keys")
+	}
+	if row != nil {
+		if err := verifyCheckValue(ctx, repo, keys, row); err != nil {
+			return err
 		}
 	}
 	providerkey.SetDefault(keys.Cipher(providerkey.PurposeProviderAPIKey))
 	providerkey.SetDefaultSource(source)
 	return nil
+}
+
+// keyCheckPurposeIndex 是 server_key_checks 上「一个用途一行」的唯一键。
+const keyCheckPurposeIndex = "uk_server_key_checks_purpose"
+
+// verifyCheckValue 比对库里已有的校验值：属于当前密钥什么都不做；属于某把旧密钥是正常
+// 轮换，换成当前密钥算出的值；都不符就拒绝启动、一个字节都不改。
+func verifyCheckValue(
+	ctx context.Context, repo keycheck_repo.KeyCheckRepo, keys *providerkey.Keys, row *keycheck_entity.KeyCheck,
+) error {
+	current, old := keys.MatchCheck(row.CheckValue)
+	switch {
+	case current:
+		return nil
+	case old:
+		if err := repo.Update(ctx, row.ID, keys.CheckValue()); err != nil {
+			return fmt.Errorf("engine_svc.InstallMasterKey: update the encryption key check value: %w", err)
+		}
+		logger.Ctx(ctx).Info("engine_svc.InstallMasterKey: encryption key rotated; the check value now matches the current key")
+		return nil
+	default:
+		return fmt.Errorf("engine_svc.InstallMasterKey: %s", "the encryption key does not match the one this database was created with; "+
+			"restore it or put the old one in server.encryption_old_keys")
+	}
 }
 
 // EnsureProviderKeys 是启动时对供应商 key 密文的检查与重新加密（规格 2026-11-30

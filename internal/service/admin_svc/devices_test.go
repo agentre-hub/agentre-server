@@ -48,9 +48,10 @@ func adminDevice(id, userID int64, name, kind, version, fp string, lastSeen int6
 func TestDevices_MapsRowsOwnersAndOnline(t *testing.T) {
 	r := accountFixture(t)
 	setRelease(t, &fakeRelease{latest: release_svc.Latest{Version: "0.9.5"}, found: true})
-	relay_svc.SetDefault(&fakePresence{online: map[int64]map[string]bool{
+	presence := &fakePresence{online: map[int64]map[string]bool{
 		7: {"fp-a": true, "fp-b": false},
-	}})
+	}}
+	relay_svc.SetDefault(presence)
 
 	old := adminDevice(1, 7, "studio", "desktop", "0.9.4", "fp-a", 500)
 	old.DisplayName = "工位机"
@@ -94,6 +95,7 @@ func TestDevices_MapsRowsOwnersAndOnline(t *testing.T) {
 	assert.Equal(t, "Bob", page.Items[2].Owner.Name)
 	assert.Equal(t, "bob@example.com", page.Items[2].Owner.Email)
 	assert.False(t, page.Items[2].Online)
+	assert.Equal(t, 1, presence.calls, "一页里两个账号的机器一次问完")
 }
 
 // 在线态在 Redis 里，SQL 筛不了：带 status 筛选时把其余条件的行读进来（硬上限），

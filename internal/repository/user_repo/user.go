@@ -3,7 +3,6 @@ package user_repo
 
 import (
 	"context"
-	"strings"
 
 	"github.com/cago-frame/cago/database/db"
 	"github.com/cago-frame/cago/pkg/consts"
@@ -151,9 +150,7 @@ func (u *userRepo) CountsForAdmin(ctx context.Context, sinceMs int64) (AdminUser
 func (u *userRepo) scoped(ctx context.Context, q ListQuery) *gorm.DB {
 	tx := db.Ctx(ctx).Model(&user_entity.User{})
 	if q.Q != "" {
-		// MySQL 的 LIKE 默认以反斜杠为转义符：先把用户输入里的 \ % _ 变成字面量，
-		// 搜索框里敲的 % 才是「百分号」而不是「匹配任何东西」。
-		pattern := "%" + escapeLike(q.Q) + "%"
+		pattern := dbutil.ContainsPattern(q.Q)
 		tx = tx.Where("display_name LIKE ? OR email LIKE ?", pattern, pattern)
 	}
 	if q.Status != 0 {
@@ -165,10 +162,4 @@ func (u *userRepo) scoped(ctx context.Context, q ListQuery) *gorm.DB {
 		tx = tx.Where("EXISTS (SELECT 1 FROM user_admins WHERE user_admins.user_id = users.id)")
 	}
 	return tx
-}
-
-// escapeLike 转义 LIKE 里三个有特殊含义的字符；反斜杠必须先转，否则会把后面刚加上
-// 的转义符再转一遍。
-func escapeLike(s string) string {
-	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }

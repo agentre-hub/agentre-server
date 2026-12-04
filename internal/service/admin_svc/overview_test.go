@@ -92,10 +92,11 @@ func setEncryptionKeys(t *testing.T, current string, old ...string) *providerkey
 // 都来自各自的读，7 天边界是「现在 - 7×24 小时」的毫秒。
 func TestStats_CountsAccountsDevicesForwardsAndBanned(t *testing.T) {
 	r := overviewFixture(t)
-	relay_svc.SetDefault(&fakePresence{online: map[int64]map[string]bool{
+	presence := &fakePresence{online: map[int64]map[string]bool{
 		7: {"fp-a": true, "fp-b": false},
 		9: {"fp-c": true},
-	}})
+	}}
+	relay_svc.SetDefault(presence)
 
 	before := time.Now().Add(-7 * 24 * time.Hour).UnixMilli()
 	var gotSince int64
@@ -119,6 +120,7 @@ func TestStats_CountsAccountsDevicesForwardsAndBanned(t *testing.T) {
 		Forwards: 5,
 		Banned:   4,
 	}, got)
+	assert.Equal(t, 1, presence.calls, "全站在线态一次问完，往返次数与账号数无关")
 	assert.GreaterOrEqual(t, gotSince, before, "7 天边界不该比「现在 - 7 天」更早")
 	assert.LessOrEqual(t, gotSince, after, "7 天边界不该比「现在 - 7 天」更晚")
 }

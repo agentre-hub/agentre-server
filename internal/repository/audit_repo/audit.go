@@ -3,12 +3,12 @@ package audit_repo
 
 import (
 	"context"
-	"strings"
 
 	"github.com/cago-frame/cago/database/db"
 	"gorm.io/gorm"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/audit_entity"
+	"github.com/agentre-hub/agentre-server/internal/repository/dbutil"
 )
 
 //go:generate mockgen -source audit.go -destination mock_audit_repo/mock_audit.go
@@ -98,16 +98,8 @@ func (r *repo) scoped(ctx context.Context, q ListQuery) *gorm.DB {
 		tx = tx.Where("createtime >= ?", q.SinceMs)
 	}
 	if q.Q != "" {
-		// MySQL 的 LIKE 默认以反斜杠为转义符：先把用户输入里的 \ % _ 变成字面量，
-		// 搜索框里敲的 % 才是「百分号」而不是「匹配任何东西」。
-		pattern := "%" + escapeLike(q.Q) + "%"
+		pattern := dbutil.ContainsPattern(q.Q)
 		tx = tx.Where("object_name LIKE ? OR object_id LIKE ?", pattern, pattern)
 	}
 	return tx
-}
-
-// escapeLike 转义 LIKE 里三个有特殊含义的字符；反斜杠必须先转，否则会把后面刚加上
-// 的转义符再转一遍。
-func escapeLike(s string) string {
-	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }

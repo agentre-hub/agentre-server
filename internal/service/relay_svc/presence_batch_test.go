@@ -140,3 +140,46 @@ func TestDaemonsOnline_GivenNoMachines_ThenNoRoundTrip(t *testing.T) {
 	assert.Zero(t, commands)
 	assert.Zero(t, pipelines)
 }
+
+// Given 两个账号下各有机器（同一个指纹在两个账号下各登记一次，只有一处在线）；
+// When 一次问跨账号的整批；
+// Then 一个 pipeline 读完、没有单发命令，答案与入参逐格对应、与逐台 IsDaemonOnline 相同。
+// 概览数全站在线机器用它：往返次数与账号数无关。
+func TestDaemonsOnlineAcross_GivenMachinesOfSeveralAccounts_ThenOnePipelineAnswersEveryRef(t *testing.T) {
+	ctx := context.Background()
+	svc, _, trips := newPresenceRelay(t)
+	require.NoError(t, svc.RegisterDaemon(ctx, Route{AccountID: 7, Fingerprint: "fp-a", InstanceID: "server-a"}))
+	require.NoError(t, svc.RegisterDaemon(ctx, Route{AccountID: 9, Fingerprint: "fp-c", InstanceID: "server-a"}))
+	refs := []DaemonRef{
+		{AccountID: 7, Fingerprint: "fp-a"},
+		{AccountID: 9, Fingerprint: "fp-a"},
+		{AccountID: 9, Fingerprint: "fp-c"},
+		{AccountID: 11, Fingerprint: "fp-d"},
+	}
+	trips.reset()
+
+	got, err := svc.DaemonsOnlineAcross(ctx, refs)
+
+	require.NoError(t, err)
+	commands, pipelines := trips.counts()
+	assert.Zero(t, commands)
+	assert.Equal(t, 1, pipelines)
+	assert.Equal(t, []bool{true, false, true, false}, got)
+	for i, ref := range refs {
+		single, _ := svc.IsDaemonOnline(ctx, ref.AccountID, ref.Fingerprint)
+		assert.Equal(t, single, got[i], "第 %d 格与逐台读取不一致", i)
+	}
+}
+
+// Given 一台机器都没有；Then 跨账号的整批同样不发任何往返。
+func TestDaemonsOnlineAcross_GivenNoRefs_ThenNoRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	svc, _, trips := newPresenceRelay(t)
+
+	got, err := svc.DaemonsOnlineAcross(ctx, nil)
+
+	require.NoError(t, err)
+	assert.Empty(t, got)
+	commands, pipelines := trips.counts()
+	assert.Zero(t, commands+pipelines)
+}

@@ -59,7 +59,7 @@
     "outOfRange": "需要 {{min}}–{{max}}",
     "mustBeLessThan": "必须短于{{field}}",
     "trustAll": "不能信任所有地址",
-    "sameAsPublicHost": "不能等于公开地址的主机名",
+    "sameAsPublicHost": "不能等于公开地址的主机名，也不能是它的上级域名",
     "unknownSection": "不认识这个分节",
     "cidr": "不是有效的 IP 或 CIDR"
   },

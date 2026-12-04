@@ -13,7 +13,7 @@ import Audit from "./Audit";
 /**
  * /admin/* 的入口：先按身份分流，非管理员只看到 403。管理员落到七页的管理外壳里；
  * `/admin` 本身没有内容，换成 `/admin/overview`（导航项的是前缀匹配，/admin 会在
- * 每个子页上亮）。页面各自用一个固定的占位文件，后续任务只覆盖自己的那一份。
+ * 每个子页上亮）。
  */
 export default function AdminApp() {
   const { me } = useMe();

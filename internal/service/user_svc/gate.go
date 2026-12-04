@@ -67,13 +67,23 @@ func SetGate(g AccountGate) { defaultGate = g }
 // 凭据无关，因此同一个账号的全部入口共用同一条结论。
 func gateKey(userID int64) string { return "account_gate:" + strconv.FormatInt(userID, 10) }
 
-// Invalidate 丢掉这个账号已经缓存的判定结论。封禁/解封之后必须调用它，「立即生效」
-// 才不必等满一个 TTL；删不存在的键不算错误。
+// Invalidate 在封禁/解封/删除提交之后调用，「立即生效」才不必等满一个 TTL。
+//
+// 它不是单纯删键：一次在提交之前读了库的判定可能在删键之后才写缓存，把过时的结论又
+// 放回去。所以这里按已提交的状态重新判一次并**覆盖**写入，而判定那边只往空位里写
+// （见 cache）——晚到的旧结论写不进来。读库失败时退回删键，并把错误交回去让调用方重试。
 func (g *accountGate) Invalidate(ctx context.Context, userID int64) error {
-	return g.rc.Del(ctx, gateKey(userID)).Err()
+	u, err := user_repo.User().FindIgnoreStatus(ctx, userID)
+	if err != nil {
+		if delErr := g.rc.Del(ctx, gateKey(userID)).Err(); delErr != nil {
+			return errors.Join(err, delErr)
+		}
+		return err
+	}
+	return g.rc.Set(ctx, gateKey(userID), strconv.Itoa(verdictOf(ctx, u)), g.ttl).Err()
 }
 
-// InvalidateGate 丢掉当前装配的闸门里该账号的判定结论。闸门未装配（或替身不提供主动
+// InvalidateGate 让当前装配的闸门按已提交的状态重新判定该账号。闸门未装配（或替身不提供主动
 // 撤销）时是空操作：调用方是封禁的收尾，不该因为这里缺一份可选能力而整体失败。
 func InvalidateGate(ctx context.Context, userID int64) error {
 	g := defaultGate
@@ -135,8 +145,11 @@ func (g *accountGate) cached(ctx context.Context, userID int64) (int, bool) {
 
 // cache 写回判定结论。写失败只记 warn：后果仅仅是下一次判定还得查一次库，判定本身
 // 不受影响；查库失败的那条路径**不写缓存**，免得一次抖动把拒绝冻结一整个 TTL。
+//
+// 只往空位里写（NX）：这次判定读库到写缓存之间，封禁可能已经提交并由 Invalidate 写下
+// 新结论，晚到的旧结论不能盖掉它。
 func (g *accountGate) cache(ctx context.Context, userID int64, verdict int) {
-	if err := g.rc.Set(ctx, gateKey(userID), strconv.Itoa(verdict), g.ttl).Err(); err != nil {
+	if err := g.rc.SetNX(ctx, gateKey(userID), strconv.Itoa(verdict), g.ttl).Err(); err != nil {
 		logger.Ctx(ctx).Warn("user_svc.AccountGate: 写账号状态缓存失败，下次判定将再查一次库",
 			zap.Int64("userId", userID), zap.Error(err))
 	}

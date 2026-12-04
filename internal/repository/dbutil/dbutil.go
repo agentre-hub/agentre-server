@@ -3,10 +3,18 @@ package dbutil
 
 import (
 	"context"
+	"strings"
 
 	"github.com/cago-frame/cago/database/db"
 	"gorm.io/gorm"
 )
+
+// ContainsPattern 把一段用户输入变成「包含它」的 LIKE 模式：MySQL 的 LIKE 默认以反斜杠
+// 为转义符，先把输入里的 \ % _ 变成字面量（反斜杠必须先转，否则会把后面刚加上的转义符
+// 再转一遍），搜索框里敲的 % 才是「百分号」而不是「匹配任何东西」。
+func ContainsPattern(s string) string {
+	return "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s) + "%"
+}
 
 // FindOne 取一行，查不到返回 (nil, nil)。
 //

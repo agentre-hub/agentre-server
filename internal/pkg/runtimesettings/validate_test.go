@@ -286,6 +286,14 @@ func TestValidate_GivenPortForwardDomain_ThenRules(t *testing.T) {
 			func(v *Values) { v.PortForwardDomain = "app.example.com" }, "app.example.com", fieldErrors("port_forward_domain", CodeSameAsPublicHost)},
 		{"given the public host in another case when validated then same as public host", SectionNetwork,
 			func(v *Values) { v.PortForwardDomain = "app.example.com" }, "APP.Example.COM", fieldErrors("port_forward_domain", CodeSameAsPublicHost)},
+		// 公开地址落在转发域之下时，控制台自己的 Host 会被按转发子域整条接走（Dispatch 答 404），
+		// 连改回这项设置的后台也打不开。
+		{"given a parent domain of the public host when validated then same as public host", SectionNetwork,
+			func(v *Values) { v.PortForwardDomain = "example.com" }, "app.example.com", fieldErrors("port_forward_domain", CodeSameAsPublicHost)},
+		{"given a parent domain of the public host in another case when validated then same as public host", SectionNetwork,
+			func(v *Values) { v.PortForwardDomain = "Example.com" }, "APP.EXAMPLE.COM", fieldErrors("port_forward_domain", CodeSameAsPublicHost)},
+		{"given a domain that only shares a suffix string when validated then valid", SectionNetwork,
+			func(v *Values) { v.PortForwardDomain = "ample.com" }, "app.example.com", nil},
 	})
 }
 

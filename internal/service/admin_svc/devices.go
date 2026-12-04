@@ -8,6 +8,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
+	"github.com/agentre-hub/agentre-server/internal/service/relay_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/release_svc"
 )
 
@@ -133,22 +134,16 @@ func (s *adminSvc) Devices(ctx context.Context, q DeviceQuery) (DevicePage, erro
 	return out, nil
 }
 
-// adminDeviceItems 把仓储行映射成清单行，并按账号批量问一次中继在线态（与账号详情
-// 同一口径：一个账号一批指纹，往返次数与台数无关）。
+// adminDeviceItems 把仓储行映射成清单行，并一次问完全部行的中继在线态（往返次数与
+// 账号数、台数都无关）。
 func adminDeviceItems(ctx context.Context, rows []*device_repo.AdminDevice) []AdminDeviceItem {
-	byUser := make(map[int64][]string, len(rows))
-	for _, row := range rows {
-		byUser[row.UserID] = append(byUser[row.UserID], row.Fingerprint)
+	refs := make([]relay_svc.DaemonRef, len(rows))
+	for i, row := range rows {
+		refs[i] = relay_svc.DaemonRef{AccountID: row.UserID, Fingerprint: row.Fingerprint}
 	}
-	online := make(map[int64][]bool, len(byUser))
-	for userID, fingerprints := range byUser {
-		online[userID] = daemonsOnlineFlags(ctx, userID, fingerprints)
-	}
-	seen := make(map[int64]int, len(byUser))
+	online := daemonsOnline(ctx, refs)
 	out := make([]AdminDeviceItem, 0, len(rows))
-	for _, row := range rows {
-		i := seen[row.UserID]
-		seen[row.UserID] = i + 1
+	for i, row := range rows {
 		out = append(out, AdminDeviceItem{
 			ID: row.ID,
 			// 显示名只有一条回落规则（实体上的 EffectiveName），这里不重写一遍。
@@ -159,7 +154,7 @@ func adminDeviceItems(ctx context.Context, rows []*device_repo.AdminDevice) []Ad
 			Platform:   row.Platform,
 			Version:    row.Version,
 			Owner:      DeviceOwner{ID: row.UserID, Name: row.OwnerName, Email: row.OwnerEmail},
-			Online:     i < len(online[row.UserID]) && online[row.UserID][i],
+			Online:     online[i],
 			LastSeenAt: row.LastSeenAt,
 			CreatedAt:  row.Createtime,
 		})

@@ -5,10 +5,12 @@ import (
 
 	"github.com/cago-frame/cago/pkg/consts"
 
+	"github.com/agentre-hub/agentre-server/internal/model/entity/user_entity"
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_repo"
+	"github.com/agentre-hub/agentre-server/internal/service/relay_svc"
 )
 
 // AccountQuery 是后台账号清单的筛选条件与分页窗口。Page 从 1 开始；Size 为 0 取
@@ -50,15 +52,9 @@ type AccountPage struct {
 	Total int64
 }
 
-// daemonPresenceBatch 是账号清单对中继在线态的全部需要：一个账号一批指纹。与设备
-// 列表同一个窄接口，只有真实实现答得了批量。
-type daemonPresenceBatch interface {
-	DaemonsOnline(ctx context.Context, accountID int64, fingerprints []string) ([]bool, error)
-}
-
 // Accounts 交出后台账号清单的一页（规格 2026-12-03「账号」）。计数、字节与在线态都是
 // 按页批量读的：每页至多一次用户查询、一次管理员名单、两条设备聚合、两条存储聚合，
-// 外加每个有设备的账号一次在线态读取。
+// 外加一次在线态读取（整页的机器一批问完）。
 func (s *adminSvc) Accounts(ctx context.Context, actorID int64, q AccountQuery) (AccountPage, error) {
 	page, size := q.Page, q.Size
 	if page < 1 {
@@ -114,10 +110,11 @@ func (s *adminSvc) Accounts(ctx context.Context, actorID int64, q AccountQuery) 
 		return AccountPage{}, err
 	}
 
+	online := accountsOnline(ctx, users, fingerprints)
 	for _, u := range users {
 		st := stats[u.ID]
 		last := AccountLastOnline{}
-		if accountOnline(ctx, u.ID, fingerprints[u.ID]) {
+		if online[u.ID] {
 			last.Online = true
 		} else if st.Count > 0 {
 			at := st.MaxLastSeenAt
@@ -166,13 +163,22 @@ func accountStatus(status int) string {
 	return "active"
 }
 
-// accountOnline 读一个账号的设备在线态：任一台在线即在线。读不出来按离线对待
-// （fail-open），与设备列表同一条习惯——在线态只是列表的增强列。
-func accountOnline(ctx context.Context, accountID int64, fingerprints []string) bool {
-	for _, ok := range daemonsOnlineFlags(ctx, accountID, fingerprints) {
-		if ok {
-			return true
+// accountsOnline 一次问完这一页全部账号的机器，交回哪些账号有任一台在线。读不出来
+// 按离线对待（fail-open），与设备列表同一条习惯——在线态只是列表的增强列。
+func accountsOnline(
+	ctx context.Context, users []*user_entity.User, fingerprints map[int64][]string,
+) map[int64]bool {
+	var refs []relay_svc.DaemonRef
+	for _, u := range users {
+		for _, fp := range fingerprints[u.ID] {
+			refs = append(refs, relay_svc.DaemonRef{AccountID: u.ID, Fingerprint: fp})
 		}
 	}
-	return false
+	out := make(map[int64]bool, len(users))
+	for i, online := range daemonsOnline(ctx, refs) {
+		if online {
+			out[refs[i].AccountID] = true
+		}
+	}
+	return out
 }

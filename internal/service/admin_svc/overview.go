@@ -13,6 +13,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/portforward_link_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_repo"
+	"github.com/agentre-hub/agentre-server/internal/service/relay_svc"
 )
 
 // 后台概览（规格 2026-12-03「概览」）：四个统计、客户端版本分布、服务状态。三块各读
@@ -87,9 +88,8 @@ type OverviewService struct {
 }
 
 // Stats 交出概览的四个统计。在线设备 = 该机器在中继上的在线态，与控制台设备页同一判定。
-// 中继的在线登记是按（账号, 指纹）存的，没有「全站一次数完」的接口，所以这里按账号一批
-// 一批问（daemonsOnlineFlags，一次 pipeline 读完一个账号的那批）。中继未装配或读不出时
-// 答离线，不让整块失败。
+// 中继的在线登记是按（账号, 指纹）存的，这里把全站机器拼成一批、一次 pipeline 问完，
+// 往返次数与账号数无关。中继未装配或读不出时答离线，不让整块失败。
 func (s *adminSvc) Stats(ctx context.Context) (OverviewStats, error) {
 	sinceMs := time.Now().Add(-overviewNewAccountWindow).UnixMilli()
 	counts, err := user_repo.User().CountsForAdmin(ctx, sinceMs)
@@ -109,12 +109,16 @@ func (s *adminSvc) Stats(ctx context.Context) (OverviewStats, error) {
 		Forwards: forwards,
 		Banned:   counts.Banned,
 	}
+	var refs []relay_svc.DaemonRef
 	for userID, list := range fingerprints {
-		out.Devices.Total += int64(len(list))
-		for _, online := range daemonsOnlineFlags(ctx, userID, list) {
-			if online {
-				out.Devices.Online++
-			}
+		for _, fp := range list {
+			refs = append(refs, relay_svc.DaemonRef{AccountID: userID, Fingerprint: fp})
+		}
+	}
+	out.Devices.Total = int64(len(refs))
+	for _, online := range daemonsOnline(ctx, refs) {
+		if online {
+			out.Devices.Online++
 		}
 	}
 	return out, nil

@@ -166,11 +166,11 @@ func accountDevices(ctx context.Context, userID int64) ([]AccountDevice, error) 
 	if err != nil {
 		return nil, err
 	}
-	fingerprints := make([]string, len(rows))
+	refs := make([]relay_svc.DaemonRef, len(rows))
 	for i, d := range rows {
-		fingerprints[i] = d.Fingerprint
+		refs[i] = relay_svc.DaemonRef{AccountID: userID, Fingerprint: d.Fingerprint}
 	}
-	online := daemonsOnlineFlags(ctx, userID, fingerprints)
+	online := daemonsOnline(ctx, refs)
 	out := make([]AccountDevice, 0, len(rows))
 	for i, d := range rows {
 		out = append(out, AccountDevice{
@@ -254,20 +254,25 @@ func accountData(ctx context.Context, userID int64) (AccountData, error) {
 	}, nil
 }
 
-// daemonsOnlineFlags 与 device_svc.daemonsOnline 同一形状：一个账号一批指纹的在线态，
-// 与指纹逐格对应；答不了批量（未装配中继）或 Redis 抖动时每一格都是离线——在线态只是
-// 详情里的一列，不该拖垮整页。
-func daemonsOnlineFlags(ctx context.Context, userID int64, fingerprints []string) []bool {
-	if len(fingerprints) == 0 {
+// daemonPresence 是后台对中继在线态的全部需要：任意多个账号下的一批机器，一次往返
+// 问完。只有真实实现答得了批量，所以按窄接口取用。
+type daemonPresence interface {
+	DaemonsOnlineAcross(ctx context.Context, refs []relay_svc.DaemonRef) ([]bool, error)
+}
+
+// daemonsOnline 是后台各页唯一的在线态读取：与 refs 逐格对应；答不了批量（未装配中继）
+// 或 Redis 抖动时每一格都是离线——在线态只是一列，不该拖垮整页。
+func daemonsOnline(ctx context.Context, refs []relay_svc.DaemonRef) []bool {
+	if len(refs) == 0 {
 		return nil
 	}
-	batch, ok := relay_svc.Default().(daemonPresenceBatch)
+	batch, ok := relay_svc.Default().(daemonPresence)
 	if !ok {
-		return make([]bool, len(fingerprints))
+		return make([]bool, len(refs))
 	}
-	online, err := batch.DaemonsOnline(ctx, userID, fingerprints)
-	if err != nil || len(online) != len(fingerprints) {
-		return make([]bool, len(fingerprints))
+	online, err := batch.DaemonsOnlineAcross(ctx, refs)
+	if err != nil || len(online) != len(refs) {
+		return make([]bool, len(refs))
 	}
 	return online
 }

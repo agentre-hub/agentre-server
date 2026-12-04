@@ -157,12 +157,20 @@ func validateNetwork(v Values, publicHost string) []FieldError {
 	if v.PortForwardDomain != "" {
 		if !validDNSName(v.PortForwardDomain) {
 			errs = append(errs, FieldError{Field: "port_forward_domain", Code: CodeInvalid})
-		} else if strings.EqualFold(v.PortForwardDomain, strings.TrimSpace(publicHost)) {
-			// 端口转发子域不能与公开地址同名：同名会让转发子域顶掉控制台自己的域名。
+		} else if coversHost(v.PortForwardDomain, publicHost) {
+			// 端口转发域不能等于公开地址、也不能是它的上级域：转发分发按 Host 落在转发域
+			// 及其子域上的请求整条接走，控制台自己（连同改回这项设置的后台）就打不开了。
 			errs = append(errs, FieldError{Field: "port_forward_domain", Code: CodeSameAsPublicHost})
 		}
 	}
 	return errs
+}
+
+// coversHost 判 host 是否落在 domain 上：相等，或者是它的子域。大小写不敏感。
+func coversHost(domain, host string) bool {
+	domain = strings.ToLower(domain)
+	host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	return host != "" && (host == domain || strings.HasSuffix(host, "."+domain))
 }
 
 func validateRelease(v Values) []FieldError {

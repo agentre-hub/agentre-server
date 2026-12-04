@@ -28,16 +28,19 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/relay_svc"
 )
 
-// fakePresence 只实现账号清单要的那一格：一批指纹的在线态。
+// fakePresence 只实现后台要的那一格：跨账号一批机器的在线态。
 type fakePresence struct {
 	relay_svc.RelaySvc
 	online map[int64]map[string]bool
+	calls  int
 }
 
-func (f *fakePresence) DaemonsOnline(_ context.Context, accountID int64, fingerprints []string) ([]bool, error) {
-	out := make([]bool, len(fingerprints))
-	for i, fp := range fingerprints {
-		out[i] = f.online[accountID][fp]
+// DaemonsOnlineAcross 是跨账号的那一批；calls 数一共问了几次中继。
+func (f *fakePresence) DaemonsOnlineAcross(_ context.Context, refs []relay_svc.DaemonRef) ([]bool, error) {
+	f.calls++
+	out := make([]bool, len(refs))
+	for i, ref := range refs {
+		out[i] = f.online[ref.AccountID][ref.Fingerprint]
 	}
 	return out, nil
 }

@@ -14,7 +14,6 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/apierr"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
-	"github.com/agentre-hub/agentre-server/internal/service/setting_svc"
 )
 
 // maxSettingsBody 是一次保存的正文上限：最大的分节是八个限流配额，几 KB 绰绰有余。
@@ -53,9 +52,7 @@ func (a *Admin) SaveSettings(c *gin.Context) {
 		settingsInvalid(c, fieldErrs)
 		return
 	}
-	out, err := a.svc.SaveSettings(c.Request.Context(), setting_svc.Actor{
-		ID: actor.ID, Name: actor.Name, Email: actor.Email, IP: actor.IP,
-	}, req.Section, req.Values)
+	out, err := a.svc.SaveSettings(c.Request.Context(), adminActor(actor), req.Section, req.Values)
 	if err != nil {
 		logger.Ctx(c.Request.Context()).Error("保存运行设置失败",
 			zap.Int64("adminId", actor.ID), zap.String("section", req.Section), zap.Error(err))

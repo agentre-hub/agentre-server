@@ -59,7 +59,7 @@
     "outOfRange": "Must be between {{min}} and {{max}}",
     "mustBeLessThan": "Must be shorter than {{field}}",
     "trustAll": "Can't trust every address",
-    "sameAsPublicHost": "Can't be the public URL's host",
+    "sameAsPublicHost": "Can't be the public URL's host or a parent domain of it",
     "unknownSection": "Unknown section",
     "cidr": "Not a valid IP or CIDR"
   },

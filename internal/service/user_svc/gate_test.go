@@ -135,13 +135,57 @@ func TestAccountGate_Invalidate_GivenACachedUsableVerdict_ThenTheNextCheckReRead
 	assert.Equal(t, code.UserBanned, errCode(t, err))
 }
 
-// 缓存里本来就没有这个账号时撤销是空操作，不该把一次封禁报成失败。
-func TestAccountGate_Invalidate_IsANoOpWithoutACachedVerdict(t *testing.T) {
-	_, _, gate := setupGate(t, time.Minute)
+// 缓存里本来就没有这个账号时撤销照样成功，不该把一次封禁报成失败。
+func TestAccountGate_Invalidate_SucceedsWithoutACachedVerdict(t *testing.T) {
+	repo, _, gate := setupGate(t, time.Minute)
+	repo.EXPECT().FindIgnoreStatus(gomock.Any(), int64(7)).
+		Return(&user_entity.User{ID: 7, Status: consts.BAN}, nil).Times(2)
 
 	require.NoError(t, InvalidateGate(context.Background(), 7))
 	require.NoError(t, InvalidateGate(context.Background(), 7))
 	assert.NotNil(t, gate)
+}
+
+// 一次判定在封禁提交之前读到「可用」、却在撤销之后才把它写进缓存：这条过时的结论不能
+// 盖掉撤销，否则封禁要等满一个 TTL 才对个人令牌与已建立的中继连接生效。
+func TestAccountGate_Invalidate_GivenACheckStillCarryingThePreBanRow_ThenTheBanWins(t *testing.T) {
+	repo, _, gate := setupGate(t, time.Minute)
+	ctx := context.Background()
+	gomock.InOrder(
+		// 判定读库：此刻封禁还没提交。读完、写缓存之前，封禁提交并撤销了缓存。
+		repo.EXPECT().FindIgnoreStatus(gomock.Any(), int64(7)).
+			DoAndReturn(func(ctx context.Context, _ int64) (*user_entity.User, error) {
+				require.NoError(t, InvalidateGate(ctx, 7))
+				return &user_entity.User{ID: 7, Status: consts.ACTIVE}, nil
+			}),
+		// 撤销看到的是已提交的封禁。
+		repo.EXPECT().FindIgnoreStatus(gomock.Any(), int64(7)).
+			Return(&user_entity.User{ID: 7, Status: consts.BAN}, nil),
+	)
+
+	require.NoError(t, gate.Check(ctx, 7), "那次判定本身照它读到的行作答")
+
+	err := gate.Check(ctx, 7)
+	require.Error(t, err, "下一次判定必须看到封禁，而不是那条过时的「可用」")
+	assert.Equal(t, code.UserBanned, errCode(t, err))
+}
+
+// 撤销时读库失败：仍要丢掉旧结论，并把错误交回去让管理员重试。
+func TestAccountGate_Invalidate_GivenTheDatabaseFails_ThenDropsTheVerdictAndReportsTheError(t *testing.T) {
+	repo, mini, gate := setupGate(t, time.Minute)
+	ctx := context.Background()
+	boom := errors.New("dial tcp: connection refused")
+	gomock.InOrder(
+		repo.EXPECT().FindIgnoreStatus(gomock.Any(), int64(7)).
+			Return(&user_entity.User{ID: 7, Status: consts.ACTIVE}, nil),
+		repo.EXPECT().FindIgnoreStatus(gomock.Any(), int64(7)).Return(nil, boom),
+	)
+	require.NoError(t, gate.Check(ctx, 7))
+
+	err := InvalidateGate(ctx, 7)
+
+	assert.ErrorIs(t, err, boom)
+	assert.False(t, mini.Exists(gateKey(7)), "读不出新结论也要丢掉旧的那条")
 }
 
 // 读缓存失败回落查库：Redis 抖一下不该让封禁判定整个失效，也不该把请求全部拒掉。

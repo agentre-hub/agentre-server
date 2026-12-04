@@ -19,6 +19,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/audit_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/setting_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/user_svc"
 )
 
@@ -26,12 +27,9 @@ import (
 const maxBanReasonRunes = 500
 
 // Actor 是一次管理操作的操作者。审计里记的是当时的名字与邮箱，不是之后回查的值。
-type Actor struct {
-	ID    int64
-	Name  string
-	Email string
-	IP    string
-}
+// 它与保存设置的操作者是同一个类型（setting_svc 是后台写操作里唯一不经本包的那一条），
+// 控制器只做一次从请求上下文到它的转换。
+type Actor = setting_svc.Actor
 
 // Ban 封禁账号（规格 2026-12-03 决策 15）。状态变更与审计在同一个事务里，提交之后才
 // 做三件立即生效的收尾：清闸门缓存、结束全部网页登录、作废全部设备令牌。

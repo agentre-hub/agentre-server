@@ -301,14 +301,31 @@ func (s *relaySvc) IsDaemonOnline(ctx context.Context, accountID int64, fingerpr
 // 其余格照常作答，并交出第一个错误——与逐台读取时的 (false, err) 同一出口，要不要
 // fail-open 由调用方决定。
 func (s *relaySvc) DaemonsOnline(ctx context.Context, accountID int64, fingerprints []string) ([]bool, error) {
-	online := make([]bool, len(fingerprints))
-	if len(fingerprints) == 0 {
+	refs := make([]DaemonRef, len(fingerprints))
+	for i, fp := range fingerprints {
+		refs[i] = DaemonRef{AccountID: accountID, Fingerprint: fp}
+	}
+	return s.DaemonsOnlineAcross(ctx, refs)
+}
+
+// DaemonRef 指明一台机器：在线登记按（账号, 指纹）存。
+type DaemonRef struct {
+	AccountID   int64
+	Fingerprint string
+}
+
+// DaemonsOnlineAcross 是跨账号的批量形态：任意多个账号下的一批机器，一个 pipeline
+// 读完，往返次数与账号数、台数都无关（后台概览数全站在线机器用它）。答案、错误与
+// DaemonsOnline 同一约定，同样不进 RelaySvc 接口。
+func (s *relaySvc) DaemonsOnlineAcross(ctx context.Context, refs []DaemonRef) ([]bool, error) {
+	online := make([]bool, len(refs))
+	if len(refs) == 0 {
 		return online, nil
 	}
 	pipe := s.redis.Pipeline()
-	cmds := make([]*goredis.IntCmd, len(fingerprints))
-	for i, fp := range fingerprints {
-		cmds[i] = pipe.Exists(ctx, routeKey(accountID, fp))
+	cmds := make([]*goredis.IntCmd, len(refs))
+	for i, ref := range refs {
+		cmds[i] = pipe.Exists(ctx, routeKey(ref.AccountID, ref.Fingerprint))
 	}
 	// Exec 只交出第一个失败命令的错；每一格的答案落在各自的 cmd 上，逐格判。
 	_, execErr := pipe.Exec(ctx)

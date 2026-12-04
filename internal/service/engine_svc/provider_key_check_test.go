@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/cago-frame/cago/pkg/logger"
+	"github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -711,6 +712,47 @@ func TestInstallMasterKey_GivenTheCheckWriteFails_ThenFailsWithoutInstalling(t *
 	err := InstallMasterKey(ctx, testEncryptionKey, "", dataDir)
 
 	assert.ErrorIs(t, err, boom)
+	assert.Nil(t, providerkey.Default())
+}
+
+// dupCheckValue 是另一个副本先写下校验值时 Insert 撞上唯一键的那个错。
+func dupCheckValue() error {
+	return &mysql.MySQLError{Number: 1062,
+		Message: "Duplicate entry 'master' for key 'server_key_checks.uk_server_key_checks_purpose'"}
+}
+
+// 两个副本同时首次启动：都读到「没有校验值」，后写的那个撞上唯一键。它要回读别人刚写下的
+// 那一行再比对——同一把密钥就照常启动，而不是失败一次、等重启才好。
+func TestInstallMasterKey_GivenAnotherReplicaInsertedTheSameKeyFirst_ThenStartsNormally(t *testing.T) {
+	repo, ctx := setupMasterKey(t)
+	dataDir := t.TempDir()
+	winner := &keycheck_entity.KeyCheck{ID: 3, Purpose: keycheck_entity.PurposeMaster, CheckValue: masterCheckValue(t, testEncryptionKey)}
+	gomock.InOrder(
+		repo.EXPECT().Get(ctx, keycheck_entity.PurposeMaster).Return(nil, nil),
+		repo.EXPECT().Insert(ctx, gomock.Any()).Return(dupCheckValue()),
+		repo.EXPECT().Get(ctx, keycheck_entity.PurposeMaster).Return(winner, nil),
+	)
+
+	require.NoError(t, InstallMasterKey(ctx, testEncryptionKey, "", dataDir))
+
+	assertCipherSealsWith(t, testEncryptionKey)
+}
+
+// 撞键之后回读到的是另一把密钥的校验值（两个副本各自生成了密钥文件）：照常按不符拒绝启动。
+func TestInstallMasterKey_GivenAnotherReplicaInsertedADifferentKeyFirst_ThenRefuses(t *testing.T) {
+	repo, ctx := setupMasterKey(t)
+	dataDir := t.TempDir()
+	winner := &keycheck_entity.KeyCheck{ID: 3, Purpose: keycheck_entity.PurposeMaster, CheckValue: masterCheckValue(t, otherEncryptionKey)}
+	gomock.InOrder(
+		repo.EXPECT().Get(ctx, keycheck_entity.PurposeMaster).Return(nil, nil),
+		repo.EXPECT().Insert(ctx, gomock.Any()).Return(dupCheckValue()),
+		repo.EXPECT().Get(ctx, keycheck_entity.PurposeMaster).Return(winner, nil),
+	)
+
+	err := InstallMasterKey(ctx, testEncryptionKey, "", dataDir)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), mismatchMessage)
 	assert.Nil(t, providerkey.Default())
 }
 

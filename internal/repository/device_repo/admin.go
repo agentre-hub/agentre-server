@@ -2,13 +2,13 @@ package device_repo
 
 import (
 	"context"
-	"strings"
 
 	"github.com/cago-frame/cago/database/db"
 	"github.com/cago-frame/cago/pkg/consts"
 	"gorm.io/gorm"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
+	"github.com/agentre-hub/agentre-server/internal/repository/dbutil"
 )
 
 // AdminDeviceQuery 是后台设备清单的筛选条件与分页窗口（规格 2026-12-03「设备」）。
@@ -63,9 +63,7 @@ func adminScoped(ctx context.Context, q AdminDeviceQuery) *gorm.DB {
 		Joins("JOIN users ON users.id = devices.user_id").
 		Where("devices.status=? AND devices.kind IN ?", consts.ACTIVE, machineKinds)
 	if q.Q != "" {
-		// MySQL 的 LIKE 默认以反斜杠为转义符：先把用户输入里的 \ % _ 变成字面量，
-		// 搜索框里敲的 % 才是「百分号」而不是「匹配任何东西」。
-		pattern := "%" + escapeLike(q.Q) + "%"
+		pattern := dbutil.ContainsPattern(q.Q)
 		tx = tx.Where("(devices.name LIKE ? OR devices.display_name LIKE ? OR users.email LIKE ?)",
 			pattern, pattern, pattern)
 	}
@@ -138,10 +136,4 @@ func (r *repo) MachineFingerprints(ctx context.Context) (map[int64][]string, err
 		out[row.UserID] = append(out[row.UserID], row.Fingerprint)
 	}
 	return out, nil
-}
-
-// escapeLike 转义 LIKE 里三个有特殊含义的字符；反斜杠必须先转，否则会把后面刚加上
-// 的转义符再转一遍。
-func escapeLike(s string) string {
-	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
