@@ -727,6 +727,8 @@ export function DraftSession({
       key: "project",
       // 与详情那条同一个断点：项目在别处（下面那枚 chip、左栏的行上）还说得出。
       hideAt: "@max-[420px]/header:hidden",
+      // 长项目名截断而不挤掉邻段：声明可缩（共享包的段默认 shrink-0）。
+      shrink: true,
       node: <span className="truncate">{projectName}</span>,
     });
   }

@@ -351,6 +351,9 @@ describe("移动端会话详情：一层头部", () => {
     // 窄屏截断而不收起：两段都留在 DOM 里、读屏读得到。
     for (const part of meta.querySelectorAll("[data-part]")) {
       expect(part.className).not.toMatch(/hidden/);
+      // 截断要靠段本身可缩：共享包的段默认 shrink-0，这两段都要声明可缩。
+      expect(part.className).toMatch(/(^|\s)min-w-0(\s|$)/);
+      expect(part.className).not.toMatch(/(^|\s)shrink-0(\s|$)/);
     }
     // 机器名不进副行：三段按比例一起收缩时最长的机器名留得最多，状态与 Agent 名
     // 反被截成「空..」「Claude ...」。机器名在 ••• 的信息面板里。

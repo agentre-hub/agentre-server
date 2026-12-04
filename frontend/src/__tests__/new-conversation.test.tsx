@@ -2076,6 +2076,12 @@ describe("从项目组头的 ＋ 开对话", () => {
     expect(
       (await screen.findByTestId("draft-project-chip")).textContent,
     ).toContain("frontend");
+    // 页头 meta 里项目那一段是会截断的长名：共享包的段默认 shrink-0，这一段要声明
+    // 可缩，盒被压窄时省略号才出得来。
+    const projectPart = await screen.findByTestId("draft-header-meta-project");
+    expect(projectPart.textContent).toContain("frontend");
+    expect(projectPart.className).toMatch(/(^|\s)min-w-0(\s|$)/);
+    expect(projectPart.className).not.toMatch(/(^|\s)shrink-0(\s|$)/);
   });
 });
 
