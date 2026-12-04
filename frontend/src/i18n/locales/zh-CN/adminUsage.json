@@ -1,3 +1,22 @@
 {
-  "title": "用量"
+  "title": "用量",
+  "computedAt": "统计于 {{time}}",
+  "loadFailed": "无法加载用量",
+  "tiles": {
+    "sync": "同步数据",
+    "saved": "保存的对话",
+    "savedCount": "{{value}} 条",
+    "total": "合计"
+  },
+  "top": {
+    "title": "占用最多的账号",
+    "account": "账号",
+    "sync": "同步数据",
+    "saved": "保存的对话",
+    "total": "合计"
+  },
+  "empty": {
+    "title": "还没有存储的数据",
+    "body": "账号同步数据或保存对话后会出现在这里。"
+  }
 }
