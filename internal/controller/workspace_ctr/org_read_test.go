@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
+	"github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
 // 组织面读端点的 controller 层（规格 2026-08-18「server 端的组织管理面」）：
@@ -98,7 +99,7 @@ func TestOrgChart_ServesDepartmentsAndAgentsForBrowserSession(t *testing.T) {
 			EngineFollows bool `json:"engine_follows"`
 		} `json:"agents"`
 	}
-	decodeEnvelope(t, resp, &got)
+	testutils.DecodeEnvelope(t, resp, &got)
 
 	require.Len(t, got.Departments, 3, "空部门照常摆组头")
 	assert.Equal(t, "还没人的部门", got.Departments[0].Name)

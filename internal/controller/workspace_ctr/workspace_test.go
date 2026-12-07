@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/cago-frame/cago/database/redis"
@@ -178,26 +177,6 @@ func newSessionCookieWithCSRF(t *testing.T, userID int64) (*http.Cookie, string)
 	return &http.Cookie{Name: testCookieName, Value: sid}, sess.CSRFToken
 }
 
-// postJSON 发一次带 JSON 正文的写请求；cookie 为空即模拟未登录。
-func postJSON(t *testing.T, url, cookie, csrf, body string) *http.Response {
-	t.Helper()
-	req, err := http.NewRequest(http.MethodPost, url, strings.NewReader(body))
-	require.NoError(t, err)
-	if cookie != "" {
-		req.AddCookie(&http.Cookie{Name: testCookieName, Value: cookie})
-	}
-	if csrf != "" {
-		req.Header.Set("X-CSRF-Token", csrf)
-	}
-	// 真实浏览器给同源请求带这个头，加固层（middleware.originOK）据此放行。
-	req.Header.Set("Sec-Fetch-Site", "same-origin")
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = resp.Body.Close() })
-	return resp
-}
-
 func get(t *testing.T, url, cookie string) *http.Response {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodGet, url, nil)
@@ -209,19 +188,6 @@ func get(t *testing.T, url, cookie string) *http.Response {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = resp.Body.Close() })
 	return resp
-}
-
-func decodeEnvelope(t *testing.T, resp *http.Response, into any) {
-	t.Helper()
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	var envelope struct {
-		Code int             `json:"code"`
-		Data json.RawMessage `json:"data"`
-	}
-	require.NoError(t, json.Unmarshal(body, &envelope))
-	require.Equal(t, 0, envelope.Code, "response body: %s", body)
-	require.NoError(t, json.Unmarshal(envelope.Data, into))
 }
 
 // 浏览器 session 登录的 web 端要能拿到总览页的账号级 Agent 清单，逐档带可用性
@@ -255,7 +221,7 @@ func TestListAgents_WorksForBrowserSession(t *testing.T) {
 			Runnable      bool `json:"runnable"`
 		} `json:"agents"`
 	}
-	decodeEnvelope(t, resp, &got)
+	testutils.DecodeEnvelope(t, resp, &got)
 	require.Len(t, got.Agents, 1)
 	assert.Equal(t, "前端 Agent", got.Agents[0].Name)
 	assert.Equal(t, "ep-1", got.Agents[0].Engine.SyncID)
@@ -287,7 +253,7 @@ func TestListAgents_CarriesAvatarIconAndDirectProjects(t *testing.T) {
 			ProjectSyncIDs []string `json:"project_sync_ids"`
 		} `json:"agents"`
 	}
-	decodeEnvelope(t, resp, &got)
+	testutils.DecodeEnvelope(t, resp, &got)
 	require.Len(t, got.Agents, 2)
 	assert.Equal(t, "server-cog", got.Agents[0].AvatarIcon)
 	assert.Equal(t, []string{"proj-a", "proj-b"}, got.Agents[0].ProjectSyncIDs)
@@ -328,7 +294,7 @@ func TestDeviceDetail_WorksForBrowserSession_WithDeviceIDQuery(t *testing.T) {
 			Configured bool   `json:"configured"`
 		} `json:"projects"`
 	}
-	decodeEnvelope(t, resp, &got)
+	testutils.DecodeEnvelope(t, resp, &got)
 	assert.Equal(t, "agentred", got.Kind)
 	require.Len(t, got.RunnableAgents, 1)
 	assert.Equal(t, 2, got.RunnableAgents[0].Rank)
@@ -378,7 +344,7 @@ func TestDispatchTarget_RespondsWithEngineDevicesAndChosen(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
 	var got map[string]any
-	decodeEnvelope(t, resp, &got)
+	testutils.DecodeEnvelope(t, resp, &got)
 	assert.Equal(t, map[string]any{
 		"agent_sync_id": "agent-1", "found": true, "chosen_by": "account_order",
 		"engine": map[string]any{"sync_id": "eng-1", "name": "Claude", "runtime": "claudecode"},
@@ -408,7 +374,7 @@ func TestDispatchTarget_GivenNotFound_ThenChosenIsNull(t *testing.T) {
 	resp := get(t, server.URL+"/v1/workspace/dispatch-target?agent_sync_id=agent-1", cookie.Value)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	var got map[string]any
-	decodeEnvelope(t, resp, &got)
+	testutils.DecodeEnvelope(t, resp, &got)
 	assert.Contains(t, got, "chosen")
 	assert.Nil(t, got["chosen"])
 	assert.Equal(t, false, got["found"])
@@ -470,7 +436,7 @@ func TestListProjects_CarriesTreeShapeWithoutPaths(t *testing.T) {
 			SortOrder    int    `json:"sort_order"`
 		} `json:"projects"`
 	}
-	decodeEnvelope(t, resp, &got)
+	testutils.DecodeEnvelope(t, resp, &got)
 	require.Len(t, got.Projects, 2)
 	assert.Equal(t, "proj-parent", got.Projects[1].ParentSyncID)
 	assert.Equal(t, 2, got.Projects[1].SortOrder)
@@ -546,7 +512,7 @@ func TestEngineProfileAvailability_RespondsWithDevicesInOrder(t *testing.T) {
 			} `json:"reason"`
 		} `json:"devices"`
 	}
-	decodeEnvelope(t, resp, &got)
+	testutils.DecodeEnvelope(t, resp, &got)
 	require.Len(t, got.Devices, 2)
 	assert.Equal(t, "fp-a", got.Devices[0].DeviceFingerprint)
 	assert.True(t, got.Devices[0].Eligible)

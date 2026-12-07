@@ -9,6 +9,7 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
+	"github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
 // 项目一族写通道的 controller 层守卫（规格 2026-08-20「项目在 web 上成为一件可管理
@@ -21,7 +22,7 @@ func TestCreateProject_TakesAccountFromAuthContextAndIgnoresBodyIdentity(t *test
 	server := newWorkspaceTestServer(t, stub)
 	cookie, csrf := newSessionCookieWithCSRF(t, 7)
 
-	resp := postJSON(t, server.URL+"/v1/workspace/org/projects", cookie.Value, csrf,
+	resp := testutils.PostJSON(t, server.URL+"/v1/workspace/org/projects", cookie.Value, csrf,
 		`{"name":"agentre-server","description":"服务端","color":"agent-7","user_id":9,"account_id":9}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -43,7 +44,7 @@ func TestCreateProject_GivenOnlyAName_ThenNothingElseIsSentDown(t *testing.T) {
 	server := newWorkspaceTestServer(t, stub)
 	cookie, csrf := newSessionCookieWithCSRF(t, 7)
 
-	resp := postJSON(t, server.URL+"/v1/workspace/org/projects", cookie.Value, csrf,
+	resp := testutils.PostJSON(t, server.URL+"/v1/workspace/org/projects", cookie.Value, csrf,
 		`{"name":"新项目"}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -59,7 +60,7 @@ func TestUpdateProject_SendsOnlyTheKeysTheRequestMentioned(t *testing.T) {
 	server := newWorkspaceTestServer(t, stub)
 	cookie, csrf := newSessionCookieWithCSRF(t, 7)
 
-	resp := postJSON(t, server.URL+"/v1/workspace/org/projects/update", cookie.Value, csrf,
+	resp := testutils.PostJSON(t, server.URL+"/v1/workspace/org/projects/update", cookie.Value, csrf,
 		`{"sync_id":"proj-1","name":"agentre-server"}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -77,7 +78,7 @@ func TestUpdateProject_ExplicitEmptyParentIsSentThrough(t *testing.T) {
 	server := newWorkspaceTestServer(t, stub)
 	cookie, csrf := newSessionCookieWithCSRF(t, 7)
 
-	resp := postJSON(t, server.URL+"/v1/workspace/org/projects/update", cookie.Value, csrf,
+	resp := testutils.PostJSON(t, server.URL+"/v1/workspace/org/projects/update", cookie.Value, csrf,
 		`{"sync_id":"proj-1","parent_sync_id":""}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -90,7 +91,7 @@ func TestDeleteProject_PassesKindAndSyncIDOnly(t *testing.T) {
 	server := newWorkspaceTestServer(t, stub)
 	cookie, csrf := newSessionCookieWithCSRF(t, 7)
 
-	resp := postJSON(t, server.URL+"/v1/workspace/org/projects/delete", cookie.Value, csrf,
+	resp := testutils.PostJSON(t, server.URL+"/v1/workspace/org/projects/delete", cookie.Value, csrf,
 		`{"sync_id":"proj-1"}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -107,7 +108,7 @@ func TestCreateProjectMember_SendsBothEndsAndTakesAccountFromAuthContext(t *test
 	server := newWorkspaceTestServer(t, stub)
 	cookie, csrf := newSessionCookieWithCSRF(t, 7)
 
-	resp := postJSON(t, server.URL+"/v1/workspace/org/project-members", cookie.Value, csrf,
+	resp := testutils.PostJSON(t, server.URL+"/v1/workspace/org/project-members", cookie.Value, csrf,
 		`{"project_sync_id":"proj-1","agent_sync_id":"agent-1","user_id":9}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -131,7 +132,7 @@ func TestCreateProjectMember_GivenAMissingEnd_ThenRejectedBeforeService(t *testi
 			server := newWorkspaceTestServer(t, stub)
 			cookie, csrf := newSessionCookieWithCSRF(t, 7)
 
-			resp := postJSON(t, server.URL+"/v1/workspace/org/project-members", cookie.Value, csrf, body)
+			resp := testutils.PostJSON(t, server.URL+"/v1/workspace/org/project-members", cookie.Value, csrf, body)
 			assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 			assert.Empty(t, stub.orgInputs, "一步都不该走到 service")
 		})
@@ -145,7 +146,7 @@ func TestDeleteProjectMember_PassesTheMembershipSyncIDOnly(t *testing.T) {
 	server := newWorkspaceTestServer(t, stub)
 	cookie, csrf := newSessionCookieWithCSRF(t, 7)
 
-	resp := postJSON(t, server.URL+"/v1/workspace/org/project-members/delete", cookie.Value, csrf,
+	resp := testutils.PostJSON(t, server.URL+"/v1/workspace/org/project-members/delete", cookie.Value, csrf,
 		`{"sync_id":"pa-1"}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -172,10 +173,10 @@ func TestProjectWrite_RejectsUnauthenticatedAndCSRFLess(t *testing.T) {
 	for _, path := range paths {
 		t.Run(path, func(t *testing.T) {
 			body := `{"sync_id":"x-1","name":"x","project_sync_id":"p-1","agent_sync_id":"a-1"}`
-			anonymous := postJSON(t, server.URL+path, "", "", body)
+			anonymous := testutils.PostJSON(t, server.URL+path, "", "", body)
 			assert.Equal(t, http.StatusUnauthorized, anonymous.StatusCode)
 
-			noCSRF := postJSON(t, server.URL+path, cookie.Value, "", body)
+			noCSRF := testutils.PostJSON(t, server.URL+path, cookie.Value, "", body)
 			assert.Equal(t, http.StatusForbidden, noCSRF.StatusCode)
 		})
 	}
@@ -211,7 +212,7 @@ func TestListProjects_CarriesDescriptionAndMembers(t *testing.T) {
 			} `json:"members"`
 		} `json:"projects"`
 	}
-	decodeEnvelope(t, resp, &got)
+	testutils.DecodeEnvelope(t, resp, &got)
 	require.Len(t, got.Projects, 2)
 	assert.Equal(t, "服务端那一半", got.Projects[0].Description)
 	require.Len(t, got.Projects[0].Members, 2)
@@ -255,7 +256,7 @@ func TestListProjectMachines_CarriesPathsForBothKindsButOnlyAgentredCanBeDeleted
 			LocationSyncID string `json:"location_sync_id"`
 		} `json:"machines"`
 	}
-	decodeEnvelope(t, resp, &got)
+	testutils.DecodeEnvelope(t, resp, &got)
 	require.Len(t, got.Machines, 2)
 
 	assert.Equal(t, "/srv/agentre-server", got.Machines[0].Path)
@@ -292,7 +293,7 @@ func TestSetProjectLocation_PassesFingerprintAndPathAndTakesAccountFromAuthConte
 	server := newWorkspaceTestServer(t, stub)
 	cookie, csrf := newSessionCookieWithCSRF(t, 7)
 
-	resp := postJSON(t, server.URL+"/v1/workspace/org/project-locations", cookie.Value, csrf,
+	resp := testutils.PostJSON(t, server.URL+"/v1/workspace/org/project-locations", cookie.Value, csrf,
 		`{"project_sync_id":"proj-1","device_fingerprint":"fp-1","path":"/srv/agentre-server","user_id":9}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -315,7 +316,7 @@ func TestSetProjectLocation_GivenAMissingPiece_ThenRejectedBeforeService(t *test
 			server := newWorkspaceTestServer(t, stub)
 			cookie, csrf := newSessionCookieWithCSRF(t, 7)
 
-			resp := postJSON(t, server.URL+"/v1/workspace/org/project-locations", cookie.Value, csrf, body)
+			resp := testutils.PostJSON(t, server.URL+"/v1/workspace/org/project-locations", cookie.Value, csrf, body)
 			assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 			assert.Empty(t, stub.locationInputs, "一步都不该走到 service")
 		})
@@ -328,7 +329,7 @@ func TestDeleteProjectLocation_PassesKindAndSyncIDOnly(t *testing.T) {
 	server := newWorkspaceTestServer(t, stub)
 	cookie, csrf := newSessionCookieWithCSRF(t, 7)
 
-	resp := postJSON(t, server.URL+"/v1/workspace/org/project-locations/delete", cookie.Value, csrf,
+	resp := testutils.PostJSON(t, server.URL+"/v1/workspace/org/project-locations/delete", cookie.Value, csrf,
 		`{"sync_id":"pl-1"}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -351,10 +352,10 @@ func TestProjectLocationWrite_RejectsUnauthenticatedAndCSRFLess(t *testing.T) {
 	} {
 		t.Run(path, func(t *testing.T) {
 			body := `{"sync_id":"pl-1","project_sync_id":"proj-1","device_fingerprint":"fp-1","path":"/srv/x"}`
-			anonymous := postJSON(t, server.URL+path, "", "", body)
+			anonymous := testutils.PostJSON(t, server.URL+path, "", "", body)
 			assert.Equal(t, http.StatusUnauthorized, anonymous.StatusCode)
 
-			noCSRF := postJSON(t, server.URL+path, cookie.Value, "", body)
+			noCSRF := testutils.PostJSON(t, server.URL+path, cookie.Value, "", body)
 			assert.Equal(t, http.StatusForbidden, noCSRF.StatusCode)
 		})
 	}
@@ -376,7 +377,7 @@ func TestListProjects_CarriesDefaultDevice(t *testing.T) {
 	var got struct {
 		Projects []map[string]any `json:"projects"`
 	}
-	decodeEnvelope(t, resp, &got)
+	testutils.DecodeEnvelope(t, resp, &got)
 	require.Len(t, got.Projects, 2)
 	assert.Equal(t, "fp-nuc", got.Projects[0]["default_device_fingerprint"])
 	_, present := got.Projects[1]["default_device_fingerprint"]
@@ -400,7 +401,7 @@ func TestListProjectMachines_CarriesDefaultMark(t *testing.T) {
 			IsDefault   bool   `json:"is_default"`
 		} `json:"machines"`
 	}
-	decodeEnvelope(t, resp, &got)
+	testutils.DecodeEnvelope(t, resp, &got)
 	require.Len(t, got.Machines, 2)
 	assert.True(t, got.Machines[0].IsDefault)
 	assert.False(t, got.Machines[1].IsDefault)
