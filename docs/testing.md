@@ -260,3 +260,11 @@ make e2e                                         # see e2e/README.md
 `make test` uses the standard Go test runtime. Run `go test -race ./...` explicitly when
 changing concurrent state machines, session storage, relay fanout or connection lifecycles;
 it is a focused diagnostic rather than a default CI gate.
+
+### 模拟「Redis 不可用」时别付真实拨号退避
+
+停掉 miniredis 来验「连不上时怎么降级」的用例，客户端要带 `DialerRetryTimeout: time.Millisecond`
+（`testutils.Redis` 已经这样建）。go-redis 默认每次拨号之间等 100ms，一个命令按 `MaxRetries`
+重试四轮就是 400ms～1.7s；这批 fail-closed 用例曾占掉后端测试近一半的串行时间
+（middleware 15.3s、credstore 6.8s、credentials_ctr 5.2s、auth_svc 5.1s），把间隔压到 1ms
+之后合计不到 3 秒。要验的是降级结果，不是拨号间隔；重试次数保持默认，命令级重试路径照常出现。

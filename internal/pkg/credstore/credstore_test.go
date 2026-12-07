@@ -17,7 +17,9 @@ import (
 func newStore(t *testing.T) (*credstore.Store, *miniredis.Miniredis) {
 	t.Helper()
 	mini := miniredis.RunT(t)
-	client := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
+	// 与 testutils.Redis 同一个理由：用例会 Close 掉 miniredis 模拟 Redis 不可用，
+	// 拨号间隔留着默认 100ms 时一个命令要几百毫秒，整包被拖到 7 秒。
+	client := goredis.NewClient(&goredis.Options{Addr: mini.Addr(), DialerRetryTimeout: time.Millisecond})
 	t.Cleanup(func() { _ = client.Close() })
 	return credstore.New(client), mini
 }

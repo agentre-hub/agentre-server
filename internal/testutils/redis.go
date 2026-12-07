@@ -2,6 +2,7 @@ package testutils
 
 import (
 	"testing"
+	"time"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/cago-frame/cago/database/redis"
@@ -24,7 +25,12 @@ import (
 func Redis(t *testing.T) *miniredis.Miniredis {
 	t.Helper()
 	mini := miniredis.RunT(t)
-	client := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
+	// DialerRetryTimeout: 1ms —— 用例把 miniredis 停掉模拟「Redis 不可用」时，go-redis
+	// 每次拨号之间默认要等 100ms；一个命令按 MaxRetries 重试四轮就是 400ms~1.7s，一批
+	// fail-closed 用例把整个测试套拖慢几十秒。要验的是「连不上时怎么降级」，不是拨号
+	// 之间等多久，所以把间隔压到 1ms。重试次数（DialerRetries / MaxRetries）保持默认，
+	// 命令级重试路径照旧走。
+	client := goredis.NewClient(&goredis.Options{Addr: mini.Addr(), DialerRetryTimeout: time.Millisecond})
 	prev := redis.Default()
 	redis.SetDefault(client)
 	t.Cleanup(func() {
