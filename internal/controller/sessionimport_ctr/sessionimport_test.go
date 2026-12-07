@@ -3,10 +3,8 @@ package sessionimport_ctr_test
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/cago-frame/cago/database/redis"
@@ -101,38 +99,6 @@ func get(t *testing.T, url, cookie string) *http.Response {
 	return resp
 }
 
-func postJSON(t *testing.T, url, cookie, csrf, body string) *http.Response {
-	t.Helper()
-	req, err := http.NewRequest(http.MethodPost, url, strings.NewReader(body))
-	require.NoError(t, err)
-	if cookie != "" {
-		req.AddCookie(&http.Cookie{Name: testCookieName, Value: cookie})
-	}
-	if csrf != "" {
-		req.Header.Set("X-CSRF-Token", csrf)
-	}
-	// 真实浏览器给同源请求带这个头，加固层（middleware.originOK）据此放行。
-	req.Header.Set("Sec-Fetch-Site", "same-origin")
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = resp.Body.Close() })
-	return resp
-}
-
-func decodeEnvelope(t *testing.T, resp *http.Response, into any) {
-	t.Helper()
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	var envelope struct {
-		Code int             `json:"code"`
-		Data json.RawMessage `json:"data"`
-	}
-	require.NoError(t, json.Unmarshal(body, &envelope))
-	require.Equal(t, 0, envelope.Code, "response body: %s", body)
-	require.NoError(t, json.Unmarshal(envelope.Data, into))
-}
-
 // 浏览器登录后能列一台机器上的候选：两维筛选原样转给 service，账号取自鉴权上下文
 // 而不是请求参数。答不出的那一档随清单一起回去，不是一个错误码。
 func TestCandidates_ForwardsFiltersAndKeepsIssuesStructured(t *testing.T) {
@@ -173,7 +139,7 @@ func TestCandidates_ForwardsFiltersAndKeepsIssuesStructured(t *testing.T) {
 			Reason  string `json:"reason"`
 		} `json:"issues"`
 	}
-	decodeEnvelope(t, resp, &got)
+	testutils.DecodeEnvelope(t, resp, &got)
 	require.Len(t, got.Candidates, 1)
 	assert.Equal(t, "/repos/spider", got.Candidates[0].Cwd)
 	assert.Equal(t, "loc-1", got.Candidates[0].Locator)
@@ -221,7 +187,7 @@ func TestPreview_ReturnsFramesShapedLikeTheMirrorTranscript(t *testing.T) {
 		} `json:"frames"`
 		RemainingTurns int `json:"remaining_turns"`
 	}
-	decodeEnvelope(t, resp, &got)
+	testutils.DecodeEnvelope(t, resp, &got)
 	assert.Equal(t, "prov-1", got.Meta.ProviderSessionID)
 	require.Len(t, got.Meta.Gaps, 1)
 	require.Len(t, got.Frames, 1)
@@ -241,7 +207,7 @@ func TestRun_ForwardsTheMintedConversationIDAndReturnsTheStoredOne(t *testing.T)
 	server := newTestServer(t, stub)
 	cookie, csrf := newSession(t, 7)
 
-	resp := postJSON(t, server.URL+"/v1/session-import/run", cookie, csrf,
+	resp := testutils.PostJSON(t, server.URL+"/v1/session-import/run", cookie, csrf,
 		`{"device_id":11,"backend":"claudecode","locator":"loc-1","conversation_id":"`+
 			mintedConversationID+`","agent_sync_id":"agent-1"}`)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
@@ -256,7 +222,7 @@ func TestRun_ForwardsTheMintedConversationIDAndReturnsTheStoredOne(t *testing.T)
 		PeerFingerprint string `json:"peer_fingerprint"`
 		ImportedTurns   int    `json:"imported_turns"`
 	}
-	decodeEnvelope(t, resp, &got)
+	testutils.DecodeEnvelope(t, resp, &got)
 	assert.Equal(t, storedConversationID, got.ConversationID,
 		"交回的是库里那条的标识，不是这次送进去的那个")
 	assert.Equal(t, "sha256:aaaa", got.PeerFingerprint)
@@ -285,7 +251,7 @@ func TestRun_WithoutACanonicalConversationID_IsRejectedAtBinding(t *testing.T) {
 		`{"device_id":11,"backend":"claudecode","locator":"loc-1"}`,
 		`{"device_id":11,"backend":"claudecode","locator":"loc-1","conversation_id":"4242"}`,
 	} {
-		resp := postJSON(t, server.URL+"/v1/session-import/run", cookie, csrf, body)
+		resp := testutils.PostJSON(t, server.URL+"/v1/session-import/run", cookie, csrf, body)
 		assert.Equal(t, http.StatusBadRequest, resp.StatusCode, "body: %s", body)
 	}
 	assert.Empty(t, stub.importIn)

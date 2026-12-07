@@ -3,55 +3,14 @@ package admin_ctr_test
 import (
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
-	"github.com/cago-frame/cago/server/mux/muxtest"
-	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
-	apiadmin "github.com/agentre-hub/agentre-server/internal/api/admin"
-	"github.com/agentre-hub/agentre-server/internal/controller/admin_ctr"
-	"github.com/agentre-hub/agentre-server/internal/middleware"
-	"github.com/agentre-hub/agentre-server/internal/model/entity/user_entity"
-	"github.com/agentre-hub/agentre-server/internal/pkg/ginctx"
-	"github.com/agentre-hub/agentre-server/internal/repository/user_repo"
-	"github.com/agentre-hub/agentre-server/internal/repository/user_repo/mock_user_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/admin_svc"
 )
-
-// serveAccounts 装配真实的读路由，并让中间件把一个管理员放进请求上下文：self 的
-// 判定依据只能从 middleware.AdminActor 来。
-func serveAccounts(t *testing.T, svc admin_svc.AdminSvc, query string) *httptest.ResponseRecorder {
-	t.Helper()
-	ctrl := gomock.NewController(t)
-	t.Cleanup(ctrl.Finish)
-	users := mock_user_repo.NewMockUserRepo(ctrl)
-	admins := mock_user_repo.NewMockAdminRepo(ctrl)
-	user_repo.RegisterUser(users)
-	user_repo.RegisterAdmin(admins)
-	t.Cleanup(func() {
-		user_repo.RegisterUser(nil)
-		user_repo.RegisterAdmin(nil)
-	})
-	admins.EXPECT().IsAdmin(gomock.Any(), int64(7)).Return(true, nil).AnyTimes()
-	users.EXPECT().Find(gomock.Any(), int64(7)).
-		Return(&user_entity.User{ID: 7, DisplayName: "Ada", Email: "ada@example.com"}, nil).AnyTimes()
-
-	gin.SetMode(gin.TestMode)
-	tm := muxtest.NewTestMux()
-	tm.Group("/",
-		func(c *gin.Context) { ginctx.SetUserID(c, 7); c.Next() },
-		middleware.RequireAdmin(),
-	).Bind(admin_ctr.New(svc).Accounts)
-
-	req := httptest.NewRequest(http.MethodGet, apiadmin.AccountsPath+query, nil)
-	w := httptest.NewRecorder()
-	tm.IRouter.(*gin.Engine).ServeHTTP(w, req)
-	return w
-}
 
 // Given 服务层交回一页账号；Then 查询参数按契约解析，响应字段与 JSON 名字逐一对上，
 // 没有最后在线时间时 at 是显式的 null。

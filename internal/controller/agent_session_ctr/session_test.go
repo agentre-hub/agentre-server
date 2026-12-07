@@ -136,19 +136,6 @@ func get(t *testing.T, url, cookie string) *http.Response {
 	return resp
 }
 
-func decodeEnvelope(t *testing.T, resp *http.Response, into any) {
-	t.Helper()
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	var envelope struct {
-		Code int             `json:"code"`
-		Data json.RawMessage `json:"data"`
-	}
-	require.NoError(t, json.Unmarshal(body, &envelope))
-	require.Equal(t, 0, envelope.Code, "response body: %s", body)
-	require.NoError(t, json.Unmarshal(envelope.Data, into))
-}
-
 // 摘要必须带 conversation_id（身份）与两个指纹（来源 / 承载机器），少了它详情页
 // 既定位不到这条对话，也发不出消息。
 // 不带 scope 时给的是组骨架：每组带自己的真数，顶栏那个数是账号级的（决策 10）。
@@ -196,7 +183,7 @@ func TestSavedSessions_GroupSkeletonCarriesTotalsAndIdentity(t *testing.T) {
 			} `json:"items"`
 		} `json:"groups"`
 	}
-	decodeEnvelope(t, resp, &got)
+	testutils.DecodeEnvelope(t, resp, &got)
 	assert.EqualValues(t, 137, got.Total)
 	require.Len(t, got.Groups, 1)
 	group := got.Groups[0]
@@ -267,7 +254,7 @@ func TestSavedSessions_ScopedReadReturnsRowsAtTopLevel(t *testing.T) {
 			PeerFingerprint string `json:"peer_fingerprint"`
 		} `json:"items"`
 	}
-	decodeEnvelope(t, resp, &got)
+	testutils.DecodeEnvelope(t, resp, &got)
 	assert.Empty(t, got.Groups)
 	require.Len(t, got.Items, 1)
 	assert.Equal(t, "fp-a", got.Items[0].PeerFingerprint)
@@ -321,7 +308,7 @@ func TestTranscript_PagesByCursor(t *testing.T) {
 		Cursor  int64 `json:"cursor"`
 		HasMore bool  `json:"has_more"`
 	}
-	decodeEnvelope(t, resp, &got)
+	testutils.DecodeEnvelope(t, resp, &got)
 	require.Len(t, got.Frames, 1)
 	assert.EqualValues(t, 6, got.Frames[0].Seq)
 	assert.Equal(t, "session.notify", got.Frames[0].Method)
@@ -359,7 +346,7 @@ func TestTranscript_BackwardReadsTheTail(t *testing.T) {
 		HasBefore bool  `json:"has_before"`
 		HasMore   bool  `json:"has_more"`
 	}
-	decodeEnvelope(t, resp, &got)
+	testutils.DecodeEnvelope(t, resp, &got)
 	assert.EqualValues(t, 12, got.Cursor, "cursor 在两个方向上同义：这一页最新那条")
 	assert.EqualValues(t, 10, got.OldestSeq)
 	assert.True(t, got.HasBefore)
@@ -429,7 +416,7 @@ func TestMarkSessionRead_PassesIdentityThroughAndReturnsTheStampedTime(t *testin
 	var got struct {
 		LastReadAt int64 `json:"last_read_at"`
 	}
-	decodeEnvelope(t, resp, &got)
+	testutils.DecodeEnvelope(t, resp, &got)
 	assert.EqualValues(t, 1_700_000_000_123, got.LastReadAt)
 	assert.Equal(t, [2]string{"7", testConversationID}, stub.markReadInput)
 }
@@ -448,7 +435,7 @@ func TestMarkSessionRead_IgnoresAnyClientSuppliedTime(t *testing.T) {
 	var got struct {
 		LastReadAt int64 `json:"last_read_at"`
 	}
-	decodeEnvelope(t, resp, &got)
+	testutils.DecodeEnvelope(t, resp, &got)
 	assert.EqualValues(t, 42, got.LastReadAt)
 }
 
@@ -559,7 +546,7 @@ func TestTranscript_CarriesEachFramesCreatetime(t *testing.T) {
 			Createtime int64 `json:"createtime"`
 		} `json:"frames"`
 	}
-	decodeEnvelope(t, resp, &got)
+	testutils.DecodeEnvelope(t, resp, &got)
 	require.Len(t, got.Frames, 2)
 	assert.EqualValues(t, 1_700_000_000_111, got.Frames[0].Createtime)
 	assert.Zero(t, got.Frames[1].Createtime, "对端没报过就是 0,不补一个当下")
@@ -592,7 +579,7 @@ func TestSavedSessions_ConversationLookupCarriesRemovedDeviceOnlyWhenRemoved(t *
 				} `json:"removed_device"`
 			} `json:"items"`
 		}
-		decodeEnvelope(t, resp, &got)
+		testutils.DecodeEnvelope(t, resp, &got)
 		require.Len(t, got.Items, 1)
 		require.NotNil(t, got.Items[0].RemovedDevice)
 		assert.Equal(t, "build-box", got.Items[0].RemovedDevice.Name)
@@ -614,7 +601,7 @@ func TestSavedSessions_ConversationLookupCarriesRemovedDeviceOnlyWhenRemoved(t *
 		var got struct {
 			Items []map[string]json.RawMessage `json:"items"`
 		}
-		decodeEnvelope(t, resp, &got)
+		testutils.DecodeEnvelope(t, resp, &got)
 		require.Len(t, got.Items, 1)
 		assert.NotContains(t, got.Items[0], "removed_device")
 	})

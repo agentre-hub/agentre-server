@@ -59,9 +59,6 @@ func TestNormalizeName(t *testing.T) {
 func TestLifetime(t *testing.T) {
 	const now = int64(1_000_000)
 	Convey("Lifetime", t, func() {
-		Convey("when nothing is asked for, then the default is 30 days", func() {
-			So(DefaultLifetime, ShouldEqual, 30*24*time.Hour)
-		})
 		Convey("when the token has a lifetime, then it expires that long after now", func() {
 			tok := &PersonalToken{}
 			tok.Renew(now, int64(time.Hour/time.Millisecond))

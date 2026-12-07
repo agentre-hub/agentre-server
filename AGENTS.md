@@ -104,7 +104,3 @@ public, browser session (+ CSRF), device JWT, and `SessionOrDeviceAuth` for eith
   are gitignored, and secrets come from env via `bootstrap.LoadServerConfig`.
 - `make e2e` is the sole automated E2E route; [`e2e/README.md`](e2e/README.md)
   owns real dependencies, CI, isolation, cleanup, and `serve + drive + scratch`.
-
-## Related specs
-
-- Foundation design: [`../agentre-hub/docs/superpowers/specs/2026-06-16-hub-foundation-design.md`](../agentre-hub/docs/superpowers/specs/2026-06-16-hub-foundation-design.md)

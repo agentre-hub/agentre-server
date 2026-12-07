@@ -280,28 +280,6 @@ func TestSessionIndex_RejectsScopeFromAnotherAxis(t *testing.T) {
 	require.Error(t, err)
 }
 
-// 行上的项目归属仍然就地判定（决策 12），并且 cwd 一路只参与比较：View 上根本没有
-// 能装它的字段（R19，由 internal/api/workspace 的反射守卫在响应根上再守一道）。
-func TestSessionIndex_RowsCarryProjectAttributionWithoutCwd(t *testing.T) {
-	ctx, mSummary, _, mObj, svc := setupMirrorReadTest(t)
-
-	mObj.EXPECT().ListByKinds(ctx, int64(7), projectAffinityKinds).Return(
-		[]*sync_entity.SyncObject{
-			{Kind: sync_entity.KindProject, SyncID: "proj-1"},
-			{Kind: sync_entity.KindProjectLocation, ScopeSyncID: "proj-1",
-				AgentredFingerprint: "fp-a", Payload: mustJSON(t, map[string]any{"path": "/repo/x"})},
-		}, nil).AnyTimes()
-	mSummary.EXPECT().CountSummaries(ctx, gomock.Any()).Return(int64(1), nil)
-	mSummary.EXPECT().ListSummariesPage(ctx, gomock.Any()).Return([]*agent_session_entity.SessionSummary{
-		{PeerFingerprint: "fp-a", MachineFingerprint: "fp-a", Cwd: "/repo/x", Title: "t"},
-	}, nil)
-
-	page, err := svc.SessionIndex(ctx, SessionIndexQuery{UserID: 7, Axis: AxisTime, Scope: "time"})
-	require.NoError(t, err)
-	require.Len(t, page.Items, 1)
-	assert.Equal(t, "proj-1", page.Items[0].ProjectSyncID)
-}
-
 // Given 镜像行带着 CLI 自带模型选择；When 读索引；Then 两格原样进 View——网页详情页
 // 重开一条对话时，落库的那次选择只能从这里读回来。
 func TestSessionIndex_RowsCarryCLIModelSelection(t *testing.T) {
@@ -410,7 +388,9 @@ func TestSessionIndex_ReportedProjectThatNoLongerExists_FallsBackToUnassigned(t 
 }
 
 // agentred 那条路一步没变：它不报项目，服务端照旧拿 (指纹, cwd) 去比项目路径。
-// 两种判法在同一次读取里共存，不是后者替掉前者。
+// 两种判法在同一次读取里共存，不是后者替掉前者。项目归属就地判定（决策 12），
+// 且 cwd 只参与比较：View 上根本没有能装它的字段（R19，由 internal/api/workspace
+// 的反射守卫在响应根上再守一道）。
 func TestSessionIndex_RowFromAgentred_StillResolvedByLocation(t *testing.T) {
 	ctx, mSummary, _, mObj, svc := setupMirrorReadTest(t)
 

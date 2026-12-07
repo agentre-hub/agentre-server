@@ -356,9 +356,12 @@ describe("admin devices", () => {
       within(dialog).getByRole("button", { name: "Revoke device" }),
     );
 
+    // 同 admin-connections：对话框关闭与列表刷新是两个独立的异步结果，行消失要等刷新落地。
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByTestId("device-row-11")).toBeNull(),
+    );
     expect(gets).toBe(2);
-    expect(screen.queryByTestId("device-row-11")).toBeNull();
     expect(toastSuccess).toHaveBeenCalledWith("Revoked studio");
   });
 

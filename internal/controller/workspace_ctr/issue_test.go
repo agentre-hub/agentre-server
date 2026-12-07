@@ -10,6 +10,7 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/service/issue_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
+	"github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
 // 看板写通道的 controller 层守卫（规格 2026-08-27-issues-board-project-scope）。
@@ -108,7 +109,7 @@ func newBoardTestServer(t *testing.T) (string, *stubIssueBoardSvc, *http.Cookie,
 func TestCreateIssue_TakesAccountFromAuthContextAndIgnoresBodyIdentity(t *testing.T) {
 	base, stub, cookie, csrf := newBoardTestServer(t)
 
-	resp := postJSON(t, base+"/v1/workspace/issues", cookie.Value, csrf,
+	resp := testutils.PostJSON(t, base+"/v1/workspace/issues", cookie.Value, csrf,
 		`{"title":"修网关超时","stage":"todo","engine_profile_sync_id":"ep-1","device_fingerprint":"fp-a",
 		  "label_sync_ids":["l-bug"],"user_id":9,"account_id":9}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
@@ -117,7 +118,7 @@ func TestCreateIssue_TakesAccountFromAuthContextAndIgnoresBodyIdentity(t *testin
 		SyncID  string `json:"sync_id"`
 		Version int64  `json:"version"`
 	}
-	decodeEnvelope(t, resp, &got)
+	testutils.DecodeEnvelope(t, resp, &got)
 	assert.Equal(t, "written-1", got.SyncID)
 	assert.Equal(t, int64(42), got.Version)
 
@@ -137,10 +138,10 @@ func TestCreateIssue_TakesAccountFromAuthContextAndIgnoresBodyIdentity(t *testin
 func TestUpdateIssue_DistinguishesOmittedLabelsFromAnEmptySet(t *testing.T) {
 	base, stub, cookie, csrf := newBoardTestServer(t)
 
-	resp := postJSON(t, base+"/v1/workspace/issues/update", cookie.Value, csrf,
+	resp := testutils.PostJSON(t, base+"/v1/workspace/issues/update", cookie.Value, csrf,
 		`{"sync_id":"i-1","title":"新标题"}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	resp = postJSON(t, base+"/v1/workspace/issues/update", cookie.Value, csrf,
+	resp = testutils.PostJSON(t, base+"/v1/workspace/issues/update", cookie.Value, csrf,
 		`{"sync_id":"i-1","label_sync_ids":[]}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -157,7 +158,7 @@ func TestUpdateIssue_DistinguishesOmittedLabelsFromAnEmptySet(t *testing.T) {
 func TestUpdateIssue_ExplicitEmptyStringIsSentThrough(t *testing.T) {
 	base, stub, cookie, csrf := newBoardTestServer(t)
 
-	resp := postJSON(t, base+"/v1/workspace/issues/update", cookie.Value, csrf,
+	resp := testutils.PostJSON(t, base+"/v1/workspace/issues/update", cookie.Value, csrf,
 		`{"sync_id":"i-1","project_sync_id":"","agent_sync_id":""}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -171,7 +172,7 @@ func TestUpdateIssue_ExplicitEmptyStringIsSentThrough(t *testing.T) {
 func TestMoveIssue_CarriesStageAndAnchorOnly(t *testing.T) {
 	base, stub, cookie, csrf := newBoardTestServer(t)
 
-	resp := postJSON(t, base+"/v1/workspace/issues/move", cookie.Value, csrf,
+	resp := testutils.PostJSON(t, base+"/v1/workspace/issues/move", cookie.Value, csrf,
 		`{"sync_id":"i-1","stage":"doing","after_sync_id":"i-2","position":123}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -184,7 +185,7 @@ func TestMoveIssue_CarriesStageAndAnchorOnly(t *testing.T) {
 func TestMoveIssue_GivenUnknownStage_ThenRefusedAtTheContract(t *testing.T) {
 	base, stub, cookie, csrf := newBoardTestServer(t)
 
-	resp := postJSON(t, base+"/v1/workspace/issues/move", cookie.Value, csrf,
+	resp := testutils.PostJSON(t, base+"/v1/workspace/issues/move", cookie.Value, csrf,
 		`{"sync_id":"i-1","stage":"archived"}`)
 	assert.NotEqual(t, http.StatusOK, resp.StatusCode)
 	assert.Empty(t, stub.moveInputs)
@@ -194,10 +195,10 @@ func TestMoveIssue_GivenUnknownStage_ThenRefusedAtTheContract(t *testing.T) {
 func TestDeleteIssueAndLabel_TakeTheAccountFromTheSession(t *testing.T) {
 	base, stub, cookie, csrf := newBoardTestServer(t)
 
-	resp := postJSON(t, base+"/v1/workspace/issues/delete", cookie.Value, csrf,
+	resp := testutils.PostJSON(t, base+"/v1/workspace/issues/delete", cookie.Value, csrf,
 		`{"sync_id":"i-1"}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	resp = postJSON(t, base+"/v1/workspace/issues/labels/delete", cookie.Value, csrf,
+	resp = testutils.PostJSON(t, base+"/v1/workspace/issues/labels/delete", cookie.Value, csrf,
 		`{"sync_id":"l-1"}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -210,10 +211,10 @@ func TestDeleteIssueAndLabel_TakeTheAccountFromTheSession(t *testing.T) {
 func TestIssueLabelWrites_CarryNameAndToneOnly(t *testing.T) {
 	base, stub, cookie, csrf := newBoardTestServer(t)
 
-	resp := postJSON(t, base+"/v1/workspace/issues/labels", cookie.Value, csrf,
+	resp := testutils.PostJSON(t, base+"/v1/workspace/issues/labels", cookie.Value, csrf,
 		`{"name":"性能","tone":"violet","status":2}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	resp = postJSON(t, base+"/v1/workspace/issues/labels/update", cookie.Value, csrf,
+	resp = testutils.PostJSON(t, base+"/v1/workspace/issues/labels/update", cookie.Value, csrf,
 		`{"sync_id":"l-1","tone":"steel"}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -283,7 +284,7 @@ func TestBoard_RendersCardsLabelsAndBothCountRows(t *testing.T) {
 			Count         int64  `json:"count"`
 		} `json:"project_counts"`
 	}
-	decodeEnvelope(t, resp, &got)
+	testutils.DecodeEnvelope(t, resp, &got)
 
 	require.Len(t, got.Issues, 1)
 	assert.Equal(t, "i-1", got.Issues[0].SyncID)

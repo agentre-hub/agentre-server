@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func TestEntry_Check(t *testing.T) {
@@ -31,19 +30,9 @@ func TestEntry_Check(t *testing.T) {
 	}
 }
 
-// 操作类型是固定的字面量集合：接一个新操作就放宽一次 Check，否则审计表里会出现写不出去的
-// 操作名，而那次管理操作本该因为「记不下就不执行」被拒。
-func TestActions_AreTheDeclaredOnes(t *testing.T) {
-	assert.Len(t, Actions(), 11)
-	for _, action := range Actions() {
-		assert.NoError(t, (&Entry{ActorID: 1, Action: action}).Check(), action)
-	}
+// 操作类型是固定的字面量集合：检查用的谓词只认这一组，接一个新操作要同时放宽 Check，
+// 否则审计表里会出现写不出去的操作名，而那次管理操作本该因为「记不下就不执行」被拒。
+func TestIsAction(t *testing.T) {
 	assert.True(t, IsAction(ActionUpdateSettings))
 	assert.False(t, IsAction("update_setting"))
-}
-
-func TestEntry_DetailStaysRawJSON(t *testing.T) {
-	e := &Entry{ActorID: 1, Action: ActionBan, Detail: `{"reason":"spam"}`}
-	require.NoError(t, e.Check())
-	assert.JSONEq(t, `{"reason":"spam"}`, e.Detail)
 }

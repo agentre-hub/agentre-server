@@ -39,7 +39,7 @@ var (
 	ErrActorMissing = errors.New("audit actor missing")
 )
 
-// actions 是全部已知操作，也是 Actions 的固定次序。
+// actions 是全部已知操作，Check 与 IsAction 只认这一组。
 var actions = []string{
 	ActionBan,
 	ActionUnban,
@@ -53,9 +53,6 @@ var actions = []string{
 	ActionCloseForward,
 	ActionUpdateSettings,
 }
-
-// Actions 交回全部已知操作（副本，调用方改动不影响这里的次序）。
-func Actions() []string { return slices.Clone(actions) }
 
 // IsAction 报告操作类型是否已知。
 func IsAction(action string) bool { return slices.Contains(actions, action) }

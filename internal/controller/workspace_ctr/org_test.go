@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
+	"github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
 // 组织面写通道的 controller 层守卫（规格 2026-08-18「server 端的组织管理面」）。
@@ -20,7 +21,7 @@ func TestCreateAgent_TakesAccountFromAuthContextAndIgnoresBodyIdentity(t *testin
 	server := newWorkspaceTestServer(t, stub)
 	cookie, csrf := newSessionCookieWithCSRF(t, 7)
 
-	resp := postJSON(t, server.URL+"/v1/workspace/org/agents", cookie.Value, csrf,
+	resp := testutils.PostJSON(t, server.URL+"/v1/workspace/org/agents", cookie.Value, csrf,
 		`{"name":"前端 Agent","prompt_json":"{\"text\":\"你是\"}","user_id":9,"account_id":9}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -28,7 +29,7 @@ func TestCreateAgent_TakesAccountFromAuthContextAndIgnoresBodyIdentity(t *testin
 		SyncID  string `json:"sync_id"`
 		Version int64  `json:"version"`
 	}
-	decodeEnvelope(t, resp, &got)
+	testutils.DecodeEnvelope(t, resp, &got)
 	assert.Equal(t, "written-1", got.SyncID)
 	assert.Equal(t, int64(42), got.Version)
 
@@ -49,7 +50,7 @@ func TestUpdateDepartment_SendsOnlyTheKeysTheRequestMentioned(t *testing.T) {
 	server := newWorkspaceTestServer(t, stub)
 	cookie, csrf := newSessionCookieWithCSRF(t, 7)
 
-	resp := postJSON(t, server.URL+"/v1/workspace/org/departments/update", cookie.Value, csrf,
+	resp := testutils.PostJSON(t, server.URL+"/v1/workspace/org/departments/update", cookie.Value, csrf,
 		`{"sync_id":"dept-1","name":"平台工程"}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -69,10 +70,10 @@ func TestUpdateDepartmentAndAgent_CannotExpressSortOrder(t *testing.T) {
 	server := newWorkspaceTestServer(t, stub)
 	cookie, csrf := newSessionCookieWithCSRF(t, 7)
 
-	resp := postJSON(t, server.URL+"/v1/workspace/org/departments/update", cookie.Value, csrf,
+	resp := testutils.PostJSON(t, server.URL+"/v1/workspace/org/departments/update", cookie.Value, csrf,
 		`{"sync_id":"dept-1","name":"平台工程","sort_order":9}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	resp = postJSON(t, server.URL+"/v1/workspace/org/agents/update", cookie.Value, csrf,
+	resp = testutils.PostJSON(t, server.URL+"/v1/workspace/org/agents/update", cookie.Value, csrf,
 		`{"sync_id":"agent-1","name":"Eva","sort_order":9}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -90,7 +91,7 @@ func TestUpdateAgent_ExplicitEmptyStringIsSentThrough(t *testing.T) {
 	server := newWorkspaceTestServer(t, stub)
 	cookie, csrf := newSessionCookieWithCSRF(t, 7)
 
-	resp := postJSON(t, server.URL+"/v1/workspace/org/agents/update", cookie.Value, csrf,
+	resp := testutils.PostJSON(t, server.URL+"/v1/workspace/org/agents/update", cookie.Value, csrf,
 		`{"sync_id":"agent-1","department_sync_id":""}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -105,7 +106,7 @@ func TestOrgWrite_PropagatesServiceFailureInsteadOfEmptySuccess(t *testing.T) {
 	server := newWorkspaceTestServer(t, stub)
 	cookie, csrf := newSessionCookieWithCSRF(t, 7)
 
-	resp := postJSON(t, server.URL+"/v1/workspace/org/departments", cookie.Value, csrf,
+	resp := testutils.PostJSON(t, server.URL+"/v1/workspace/org/departments", cookie.Value, csrf,
 		`{"name":"工程"}`)
 	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
 	require.Len(t, stub.orgInputs, 1, "失败的这一次仍然应当走到 service")
@@ -127,10 +128,10 @@ func TestOrgWrite_RejectsUnauthenticatedAndCSRFLess(t *testing.T) {
 
 	for _, path := range paths {
 		t.Run(path, func(t *testing.T) {
-			anonymous := postJSON(t, server.URL+path, "", "", `{"sync_id":"x-1","name":"x"}`)
+			anonymous := testutils.PostJSON(t, server.URL+path, "", "", `{"sync_id":"x-1","name":"x"}`)
 			assert.Equal(t, http.StatusUnauthorized, anonymous.StatusCode)
 
-			noCSRF := postJSON(t, server.URL+path, cookie.Value, "", `{"sync_id":"x-1","name":"x"}`)
+			noCSRF := testutils.PostJSON(t, server.URL+path, cookie.Value, "", `{"sync_id":"x-1","name":"x"}`)
 			assert.Equal(t, http.StatusForbidden, noCSRF.StatusCode)
 		})
 	}
@@ -151,7 +152,7 @@ func TestOrgWrite_HasNoEngineProfileEndpoint(t *testing.T) {
 		"/v1/workspace/org/engine-profiles/delete",
 	} {
 		t.Run(path, func(t *testing.T) {
-			resp := postJSON(t, server.URL+path, cookie.Value, csrf, `{"name":"claude","cli_path":"/x"}`)
+			resp := testutils.PostJSON(t, server.URL+path, cookie.Value, csrf, `{"name":"claude","cli_path":"/x"}`)
 			assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 		})
 	}
@@ -165,10 +166,10 @@ func TestUpdateAgent_GivenEngineSubset_ThenOnlyTheMentionedSubKeysAreSent(t *tes
 	server := newWorkspaceTestServer(t, stub)
 	cookie, csrf := newSessionCookieWithCSRF(t, 7)
 
-	resp := postJSON(t, server.URL+"/v1/workspace/org/agents/update", cookie.Value, csrf,
+	resp := testutils.PostJSON(t, server.URL+"/v1/workspace/org/agents/update", cookie.Value, csrf,
 		`{"sync_id":"agent-1","engine":{"exec_constraint":{"mode":"labels","labels":["gpu"]}}}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	resp = postJSON(t, server.URL+"/v1/workspace/org/agents/update", cookie.Value, csrf,
+	resp = testutils.PostJSON(t, server.URL+"/v1/workspace/org/agents/update", cookie.Value, csrf,
 		`{"sync_id":"agent-1","engine":{"engine_profile_sync_id":""}}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -186,7 +187,7 @@ func TestUpdateAgent_GivenUnknownConstraintMode_ThenRejected(t *testing.T) {
 	server := newWorkspaceTestServer(t, stub)
 	cookie, csrf := newSessionCookieWithCSRF(t, 7)
 
-	resp := postJSON(t, server.URL+"/v1/workspace/org/agents/update", cookie.Value, csrf,
+	resp := testutils.PostJSON(t, server.URL+"/v1/workspace/org/agents/update", cookie.Value, csrf,
 		`{"sync_id":"agent-1","engine":{"exec_constraint":{"mode":"anywhere"}}}`)
 	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 	assert.Empty(t, stub.orgInputs)
@@ -198,10 +199,10 @@ func TestUpdateDepartmentAndProject_GivenDefaults_ThenSentAsTheirPayloadKeys(t *
 	server := newWorkspaceTestServer(t, stub)
 	cookie, csrf := newSessionCookieWithCSRF(t, 7)
 
-	resp := postJSON(t, server.URL+"/v1/workspace/org/departments/update", cookie.Value, csrf,
+	resp := testutils.PostJSON(t, server.URL+"/v1/workspace/org/departments/update", cookie.Value, csrf,
 		`{"sync_id":"dept-1","default_engine_profile_sync_id":"ep-1"}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	resp = postJSON(t, server.URL+"/v1/workspace/org/projects/update", cookie.Value, csrf,
+	resp = testutils.PostJSON(t, server.URL+"/v1/workspace/org/projects/update", cookie.Value, csrf,
 		`{"sync_id":"proj-1","default_device_fingerprint":""}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 

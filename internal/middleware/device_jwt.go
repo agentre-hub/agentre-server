@@ -17,28 +17,25 @@ import (
 // DeviceJWT 只放行设备 access token：按摘要解析出一台仍在用的设备，再过账号闸门。
 // 浏览器的中继票据与 server 自用凭据进不来。判定只读 MySQL，Redis 不可用不影响它。
 func DeviceJWT(tokens BearerResolver) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		token, _ := bearerToken(c)
-		p, status, businessCode, ok := devicePrincipal(c, tokens, token)
-		if !ok {
-			apierr.Abort(c, status, businessCode)
-			return
-		}
-		if accountBlocked(c, p.AccountID) {
-			return
-		}
-		setBearerPrincipal(c, p)
-		c.Next()
-	}
+	return bearerAuth(tokens, devicePrincipal)
 }
 
 // AccountBearerAuth 只认 Bearer，放行设备 access token 与个人 token（与 DeviceJWT 同一套
 // 解析、账号闸门与身份落点）。个人 token 在这里只是「进得来」：能不能到某条路由由
 // RequireScope / DenyCLIAndTokens 决定。
 func AccountBearerAuth(tokens BearerResolver) gin.HandlerFunc {
+	return bearerAuth(tokens, accountPrincipal)
+}
+
+// principalResolver 是「这个 token 能证明谁」的判定，两条 Bearer 中间件只在这里分叉。
+type principalResolver func(*gin.Context, BearerResolver, string) (*device_svc.Principal, int, int, bool)
+
+// bearerAuth 是两条 Bearer 中间件共用的骨架：取 token → 交给各自的 principal 判定 →
+// 账号闸门 → 把身份落到 ctx。
+func bearerAuth(tokens BearerResolver, principal principalResolver) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		token, _ := bearerToken(c)
-		p, status, businessCode, ok := accountPrincipal(c, tokens, token)
+		p, status, businessCode, ok := principal(c, tokens, token)
 		if !ok {
 			apierr.Abort(c, status, businessCode)
 			return
