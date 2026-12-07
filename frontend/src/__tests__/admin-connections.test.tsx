@@ -330,9 +330,11 @@ describe("admin connections", () => {
       within(dialog).getByRole("button", { name: "Close forwarding" }),
     );
 
+    // 对话框关闭与列表刷新是两个独立的异步结果：只等 dialog 消失不代表刷新后的渲染已落地，
+    // 负载高时 fetch 的 resolve 会晚于这条同步断言，行还在 DOM 里。
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId("forward-row-31")).toBeNull());
     expect(gets).toBe(2);
-    expect(screen.queryByTestId("forward-row-31")).toBeNull();
     expect(toastSuccess).toHaveBeenCalledWith("Closed studio.fw.example.com");
   });
 
@@ -375,9 +377,10 @@ describe("admin connections", () => {
       within(dialog).getByRole("button", { name: "Revoke token" }),
     );
 
+    // 同上：行消失要等刷新落地，不能拿 dialog 关闭当就绪信号。
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId("token-row-71")).toBeNull());
     expect(gets).toBe(2);
-    expect(screen.queryByTestId("token-row-71")).toBeNull();
     expect(toastSuccess).toHaveBeenCalledWith("Revoked ci-deploy");
   });
 
