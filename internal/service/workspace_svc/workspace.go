@@ -152,6 +152,15 @@ type OrgAgentView struct {
 	// InheritedEngine 是「跟随」会落到的那份配置：从所在部门开始解析，不看成员自己的引用。
 	InheritedEngine DispatchEngineView
 	EngineFollows   bool
+	// ModelOverrideApplicable / ReasoningEffortOverrideApplicable 报告存着的覆盖对生效的
+	// 引擎配置适不适用（共享规则 dispatch.ApplyMemberOverride 的回答）。不适用的覆盖保留
+	// 在成员上、运行时按引擎配置跑；没有覆盖时两者都是 false。
+	ModelOverrideApplicable           bool
+	ReasoningEffortOverrideApplicable bool
+	// EffectiveModel / EffectiveReasoningEffort 是成员这一层之后实际跑的值；没有生效的引擎
+	// 配置时是零值。
+	EffectiveModel           EffectiveModelView
+	EffectiveReasoningEffort string
 }
 
 // OrgChartView 是组织面一次读到的全部材料：部门（含空部门）与 Agent（含执行设置）。索引与详情画的是同一份数据，因此一次取回，不必为选中哪一行再问一次。
@@ -174,6 +183,15 @@ type DispatchEngineView struct {
 	SyncID  string
 	Name    string
 	Runtime string
+}
+
+// EffectiveModelView 是成员这一层之后实际跑的模型（规格 2026-12-10）：绑定供应商时看
+// ProviderKey + ModelKey（ModelKey 空 = 该供应商的默认模型），走 CLI 自身登录时看 CLIModel
+// （空 = CLI 默认）。
+type EffectiveModelView struct {
+	ProviderKey string
+	ModelKey    string
+	CLIModel    string
 }
 
 // DispatchReasonView 是共享派发函数对一台设备「为什么不能跑」的回答：稳定的原因码
@@ -735,6 +753,9 @@ func (s *workspaceSvc) OrgChart(ctx context.Context, userID int64) (*OrgChartVie
 	for _, chain := range buildAgentChains(rows) {
 		engine, source, follows := account.engineOf(chain.Payload)
 		inherited := account.engines.Resolve(dispatch.MemberRefs[string]{Department: chain.DepartmentSyncID})
+		// 存着的覆盖、它对**生效**引擎配置适不适用，以及成员这一层之后实际跑的值：判定只有
+		// 共享的 dispatch.ApplyMemberOverride 一份（与桌面端、agentred 同一份）。
+		member := account.memberModel(chain.Payload)
 		out.Agents = append(out.Agents, OrgAgentView{
 			SyncID: chain.SyncID, Name: chain.Name, Description: chain.Description,
 			AvatarColor: chain.AvatarColor, AvatarIcon: chain.AvatarIcon,
@@ -743,6 +764,12 @@ func (s *workspaceSvc) OrgChart(ctx context.Context, userID int64) (*OrgChartVie
 			PromptJSON: chain.PromptJSON, ToolsJSON: chain.ToolsJSON,
 			Engine: chain.Payload.Engine, EffectiveEngine: engine, EngineSource: source,
 			InheritedEngine: engineView(inherited.Profile), EngineFollows: follows,
+			ModelOverrideApplicable:           member.ModelOverridden,
+			ReasoningEffortOverrideApplicable: member.EffortOverridden,
+			EffectiveModel: EffectiveModelView{
+				ProviderKey: member.ProviderKey, ModelKey: member.ModelKey, CLIModel: member.CLIModel,
+			},
+			EffectiveReasoningEffort: member.ReasoningEffort,
 		})
 	}
 	// sort_order 是**桶内**的次序（同部门 / 同上级），这里排的是整份清单：全序排完
@@ -853,6 +880,9 @@ func (s *workspaceSvc) CreateOrgObject(ctx context.Context, in OrgWriteInput) (*
 	if err != nil {
 		return nil, err
 	}
+	if err := checkMemberOverride(ctx, in, payload); err != nil {
+		return nil, err
+	}
 	obj := &sync_entity.SyncObject{
 		UserID: in.UserID, Kind: in.Kind, SyncID: orgwrite.NewSyncID(now),
 		ScopeSyncID: in.ProjectSyncID, AgentredFingerprint: in.AgentredFingerprint,
@@ -891,6 +921,11 @@ func (s *workspaceSvc) UpdateOrgObject(ctx context.Context, in OrgWriteInput) (*
 		}
 		payload, err := orgwrite.MergeFields(row.Payload, in.Fields)
 		if err != nil {
+			return err
+		}
+		// 覆盖适不适用判的是**写完之后**的载荷：同一次请求里换了引擎，用户预期的是
+		// 「在这份上设」（见 checkMemberOverride）。
+		if err := checkMemberOverride(ctx, in, payload); err != nil {
 			return err
 		}
 		row.Payload = payload
@@ -1187,6 +1222,144 @@ func checkExecutionReferences(ctx context.Context, in OrgWriteInput, selfSyncID 
 		return i18n.NewNotFoundError(ctx, code.OrgObjectNotFound)
 	}
 	return nil
+}
+
+// ── 成员的模型 / 力度覆盖（规格 2026-12-10）────────────────────────────────
+//
+// 覆盖只能在生效引擎配置的**同一个模型来源**里选（绑供应商的就选那家供应商的模型，走
+// CLI 自身登录的就选那个 CLI 的模型）。判定一律走共享的 dispatch.ApplyMemberOverride：
+// 来源对不对得上、运行时支不支持覆盖只有那一份规则（桌面端、agentred、agrctl 同一份），
+// 这一侧只把它的拒绝翻成这条通道的错误码。
+
+const (
+	memberModelOverrideKey  = "model_override"
+	memberEffortOverrideKey = "reasoning_effort_override"
+)
+
+// memberOverrideKinds 是判覆盖适不适用要读的对象：算成员生效配置要引擎配置与部门行。
+var memberOverrideKinds = []string{syncwire.KindEngineProfile, sync_entity.KindDepartment}
+
+// checkMemberOverride 校验这次请求里的成员覆盖；payload 是**写完之后**的整份载荷。
+//
+// 为什么判写完后的：换引擎配置与设覆盖可以出现在同一次请求里（用户在表单上一起改），
+// 拿旧的那份判会把他刚选的组合拒掉。清除（显式 null / 空串）不判任何条件——清除不改
+// 数据来源。
+func checkMemberOverride(ctx context.Context, in OrgWriteInput, payload string) error {
+	if in.Kind != sync_entity.KindAgent {
+		return nil
+	}
+	engine, ok := in.Fields[orgwrite.NestedEngineKey].(map[string]any)
+	if !ok {
+		return nil
+	}
+	rawModel, modelSent := engine[memberModelOverrideKey]
+	rawEffort, effortSent := engine[memberEffortOverrideKey]
+	effort, _ := rawEffort.(string)
+	effort = strings.TrimSpace(effort)
+	// 只有真的落了值才需要判：清除（显式 null / 空串）不改数据来源，也没有可判的东西。
+	checkModel := modelSent && rawModel != nil
+	checkEffort := effortSent && effort != ""
+	if !checkModel && !checkEffort {
+		return nil
+	}
+	var agent syncwire.AgentPayload
+	if err := json.Unmarshal([]byte(payload), &agent); err != nil {
+		return i18n.NewError(ctx, code.InvalidParameter)
+	}
+	profile, err := memberOverrideProfile(ctx, in.UserID, agent)
+	if err != nil {
+		return err
+	}
+	// 没有生效的引擎配置时为零值：两项覆盖都落不下去，共享规则会拒（运行时不认识）。
+	var p dispatch.OverrideProfile
+	if profile != nil {
+		p = *profile
+	}
+	if checkModel {
+		m, err := decodeModelOverrideField(rawModel)
+		if err != nil {
+			return i18n.NewError(ctx, code.InvalidParameter)
+		}
+		if !dispatch.ApplyMemberOverride(syncwire.MemberOverride{Model: &m}, p).ModelOverridden {
+			return i18n.NewError(ctx, code.InvalidParameter)
+		}
+		if err := checkOverrideModelInProvider(ctx, in.UserID, m); err != nil {
+			return err
+		}
+	}
+	if checkEffort && !dispatch.ReasoningEffortSupported(p.Runtime) {
+		// 运行时不下发力度的（openclaw / hermes / acp）存了也永远不会生效，直接拒绝。
+		return i18n.NewError(ctx, code.InvalidParameter)
+	}
+	return nil
+}
+
+// memberOverrideProfile 是成员**生效**的引擎配置在覆盖判定里的那几项（成员 › 部门链 ›
+// 账号默认，与派发、组织面读侧同一份共享解析）；一级都没有或载荷解不开时 nil。
+func memberOverrideProfile(
+	ctx context.Context, userID int64, agent syncwire.AgentPayload,
+) (*dispatch.OverrideProfile, error) {
+	rows, err := sync_repo.SyncObject().ListByKinds(ctx, userID, memberOverrideKinds)
+	if err != nil {
+		return nil, err
+	}
+	profile := indexDispatchRows(rows).memberEngine(agent).Profile
+	if profile == nil {
+		return nil, nil
+	}
+	var pp syncwire.EngineProfilePayload
+	if json.Unmarshal([]byte(profile.Payload), &pp) != nil {
+		return nil, nil
+	}
+	out := dispatch.OverrideProfileFrom(pp)
+	return &out, nil
+}
+
+// decodeModelOverrideField 把请求里的覆盖解成契约类型（顺带去掉两端空白：覆盖会在两台
+// 机器上逐字比对来源，" prov-1" 与 "prov-1" 算不同供应商）。
+func decodeModelOverrideField(raw any) (syncwire.ModelOverride, error) {
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return syncwire.ModelOverride{}, err
+	}
+	var m syncwire.ModelOverride
+	if err := json.Unmarshal(b, &m); err != nil {
+		return syncwire.ModelOverride{}, err
+	}
+	m.Source = strings.TrimSpace(m.Source)
+	m.ProviderKey = strings.TrimSpace(m.ProviderKey)
+	m.ModelKey = strings.TrimSpace(m.ModelKey)
+	m.Runtime = strings.TrimSpace(m.Runtime)
+	m.CLIModel = strings.TrimSpace(m.CLIModel)
+	return m, nil
+}
+
+// checkOverrideModelInProvider 判固定的模型在该供应商下存在、并且是启用的（与桌面端的
+// 成员服务、会话模型选择对失效目标的处理同一条）。供应商的「默认模型」（ModelKey 空）每轮
+// 按供应商当前默认解析，CLI 来源的模型是自由文本，两者都不在这里查。
+func checkOverrideModelInProvider(ctx context.Context, userID int64, m syncwire.ModelOverride) error {
+	if m.Source != syncwire.ModelOverrideSourceProvider || m.ModelKey == "" {
+		return nil
+	}
+	row, err := sync_repo.SyncObject().Find(ctx, userID, m.ProviderKey)
+	if err != nil {
+		return err
+	}
+	var p syncwire.LLMProviderPayload
+	if row == nil || row.IsDeleted() || row.Kind != sync_entity.KindLLMProvider ||
+		json.Unmarshal([]byte(row.Payload), &p) != nil {
+		return i18n.NewError(ctx, code.InvalidParameter)
+	}
+	for _, model := range p.Models {
+		if model.ModelKey != m.ModelKey {
+			continue
+		}
+		if !model.Enabled {
+			return i18n.NewError(ctx, code.InvalidParameter)
+		}
+		return nil
+	}
+	return i18n.NewError(ctx, code.InvalidParameter)
 }
 
 // normalizeConstraintField 把写入的「在哪跑」约束换成规范化后的那一份（与桌面端

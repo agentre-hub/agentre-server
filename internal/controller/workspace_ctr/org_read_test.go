@@ -36,10 +36,20 @@ func TestOrgChart_ServesDepartmentsAndAgentsForBrowserSession(t *testing.T) {
 				EngineProfileSyncID: "ep-1",
 				ExecConstraint:      syncwire.ExecConstraintPayload{Mode: "devices", Devices: []string{"fp-online"}},
 				SkillGrantsRuntime:  "codex", SkillGrantsJSON: `{"granted":["web-search"]}`,
+				// 存着的模型 / 力度覆盖（规格 2026-12-10）。
+				MemberOverride: syncwire.MemberOverride{
+					Model:           &syncwire.ModelOverride{Source: "provider", ProviderKey: "prov-1", ModelKey: "mk-2"},
+					ReasoningEffort: "high",
+				},
 			},
 			EffectiveEngine: workspace_svc.DispatchEngineView{SyncID: "ep-1", Name: "公司的 Codex", Runtime: "codex"},
 			EngineSource:    "member",
 			InheritedEngine: workspace_svc.DispatchEngineView{SyncID: "ep-2", Name: "部门的 Codex", Runtime: "codex"},
+			// 两项都适用，生效值是覆盖的值。
+			ModelOverrideApplicable:           true,
+			ReasoningEffortOverrideApplicable: true,
+			EffectiveModel:                    workspace_svc.EffectiveModelView{ProviderKey: "prov-1", ModelKey: "mk-2"},
+			EffectiveReasoningEffort:          "high",
 		}},
 	}}
 	server := newWorkspaceTestServer(t, stub)
@@ -84,6 +94,15 @@ func TestOrgChart_ServesDepartmentsAndAgentsForBrowserSession(t *testing.T) {
 				} `json:"exec_constraint"`
 				SkillGrantsRuntime string `json:"skill_grants_runtime"`
 				SkillGrantsJSON    string `json:"skill_grants_json"`
+				// 存着的模型 / 力度覆盖（规格 2026-12-10）：引用全是字符串，不是数字 id。
+				ModelOverride *struct {
+					Source      string `json:"source"`
+					ProviderKey string `json:"provider_key"`
+					ModelKey    string `json:"model_key"`
+					Runtime     string `json:"runtime"`
+					CLIModel    string `json:"cli_model"`
+				} `json:"model_override"`
+				ReasoningEffortOverride string `json:"reasoning_effort_override"`
 			} `json:"engine"`
 			EffectiveEngine struct {
 				SyncID  string `json:"sync_id"`
@@ -97,6 +116,15 @@ func TestOrgChart_ServesDepartmentsAndAgentsForBrowserSession(t *testing.T) {
 				Runtime string `json:"runtime"`
 			} `json:"inherited_engine"`
 			EngineFollows bool `json:"engine_follows"`
+			// 覆盖适不适用于生效的引擎配置，以及成员这一层之后实际跑的值。
+			ModelOverrideApplicable           bool `json:"model_override_applicable"`
+			ReasoningEffortOverrideApplicable bool `json:"reasoning_effort_override_applicable"`
+			EffectiveModel                    struct {
+				ProviderKey string `json:"provider_key"`
+				ModelKey    string `json:"model_key"`
+				CLIModel    string `json:"cli_model"`
+			} `json:"effective_model"`
+			EffectiveReasoningEffort string `json:"effective_reasoning_effort"`
 		} `json:"agents"`
 	}
 	testutils.DecodeEnvelope(t, resp, &got)
@@ -133,6 +161,17 @@ func TestOrgChart_ServesDepartmentsAndAgentsForBrowserSession(t *testing.T) {
 	assert.Equal(t, "公司的 Codex", agent.EffectiveEngine.Name)
 	assert.Equal(t, "codex", agent.EffectiveEngine.Runtime)
 	assert.Equal(t, "member", agent.EngineSource)
+	require.NotNil(t, agent.Engine.ModelOverride, "存着的模型覆盖原样带出")
+	assert.Equal(t, "provider", agent.Engine.ModelOverride.Source)
+	assert.Equal(t, "prov-1", agent.Engine.ModelOverride.ProviderKey)
+	assert.Equal(t, "mk-2", agent.Engine.ModelOverride.ModelKey)
+	assert.Equal(t, "high", agent.Engine.ReasoningEffortOverride)
+	assert.True(t, agent.ModelOverrideApplicable)
+	assert.True(t, agent.ReasoningEffortOverrideApplicable)
+	assert.Equal(t, "prov-1", agent.EffectiveModel.ProviderKey)
+	assert.Equal(t, "mk-2", agent.EffectiveModel.ModelKey)
+	assert.Empty(t, agent.EffectiveModel.CLIModel, "绑供应商时不写 CLI 模型")
+	assert.Equal(t, "high", agent.EffectiveReasoningEffort)
 	assert.Equal(t, "ep-2", agent.InheritedEngine.SyncID)
 	assert.Equal(t, "部门的 Codex", agent.InheritedEngine.Name)
 	assert.Equal(t, "codex", agent.InheritedEngine.Runtime)

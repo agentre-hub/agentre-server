@@ -134,9 +134,21 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 		"OrgAgentItem": {"SyncID", "Name", "Description", "AvatarColor", "AvatarIcon",
 			"SystemBadge", "DepartmentSyncID", "ParentAgentSyncID", "SortOrder",
 			"PromptJSON", "ToolsJSON", "Engine", "EffectiveEngine", "EngineSource",
-			"InheritedEngine", "EngineFollows"},
-		"OrgAgentEngineItem": {"EngineProfileSyncID", "ExecConstraint", "SkillGrantsRuntime", "SkillGrantsJSON"},
-		"ExecConstraintItem": {"Mode", "Labels", "Devices"},
+			"InheritedEngine", "EngineFollows",
+			// 成员的模型 / 力度覆盖（规格 2026-12-10）：存着的覆盖适不适用于生效的引擎
+			// 配置，以及成员这一层之后实际跑的值。全是模型 / 力度的名字与布尔，没有
+			// 一个字段能装下机器上的东西。
+			"ModelOverrideApplicable", "ReasoningEffortOverrideApplicable",
+			"EffectiveModel", "EffectiveReasoningEffort"},
+		"OrgAgentEngineItem": {"EngineProfileSyncID", "ExecConstraint", "SkillGrantsRuntime", "SkillGrantsJSON",
+			"ModelOverride", "ReasoningEffortOverride"},
+		// 存着的模型覆盖（规格 2026-12-10）：它是在哪个模型来源上选的。引用全是字符串
+		// （供应商 key、模型 key、运行时类型、CLI 的模型值），不是数字 id，也不是路径。
+		"OrgAgentModelOverrideItem": {"Source", "ProviderKey", "ModelKey", "Runtime", "CLIModel"},
+		// 生效的模型三项：绑供应商时看前两项（模型 key 空 = 供应商默认），走 CLI 自身
+		// 登录时看最后一项（空 = CLI 默认）。
+		"OrgAgentEffectiveModelItem": {"ProviderKey", "ModelKey", "CLIModel"},
+		"ExecConstraintItem":         {"Mode", "Labels", "Devices"},
 		// 转录：原始帧本身（seq/method/params）不是「机器上的东西」，是对话内容
 		// 本身（决策 4）——渲染的保真度不留例外（决策 14），因此不受这份白名单约束
 		// 到 Params 内部；这里只守 TranscriptResponse/TranscriptFrameItem 自己的
@@ -177,11 +189,16 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 	//     模型 id，如 "fixed" / "claude-opus-4-7"），与 ProviderKey / ModelKey 同类：
 	//     不透明的选择标识，不是本机可执行文件路径（cli_path）也不是环境变量。名字里的
 	//     "cli" 指「CLI 后端的模型」，不是「机器上的 CLI」。
+	//   - OrgAgentModelOverrideItem.CLIModel 与 OrgAgentEffectiveModelItem.CLIModel 是
+	//     成员覆盖 / 生效值里那个 **CLI 模型名**（规格 2026-12-10），与上一条同一类：
+	//     它交给 CLI 自己认，不是那台机器上的可执行文件路径。
 	exempt := map[string]bool{
-		"OrgAgentItem.PromptJSON":       true,
-		"ProjectMachineItem.Path":       true,
-		"SavedSessionItem.CLIModelMode": true,
-		"SavedSessionItem.CLIModel":     true,
+		"OrgAgentItem.PromptJSON":             true,
+		"ProjectMachineItem.Path":             true,
+		"SavedSessionItem.CLIModelMode":       true,
+		"SavedSessionItem.CLIModel":           true,
+		"OrgAgentModelOverrideItem.CLIModel":  true,
+		"OrgAgentEffectiveModelItem.CLIModel": true,
 	}
 
 	seen := map[string]bool{}

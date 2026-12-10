@@ -75,6 +75,19 @@ func (a *dispatchAccount) memberEngine(agent syncwire.AgentPayload) dispatch.Eff
 	})
 }
 
+// memberModel 是成员这一层之后实际跑的值：哪一项用了成员的覆盖、这一轮实际跑什么。没有生效的
+// 引擎配置时是零值（两项都不适用、没有生效值）。规则本身只有共享的
+// dispatch.ApplyMemberOverride 一份，这里只把引擎配置载荷换成它的输入。
+func (a *dispatchAccount) memberModel(agent syncwire.AgentPayload) dispatch.MemberModel {
+	profile := a.memberEngine(agent).Profile
+	if profile == nil {
+		return dispatch.MemberModel{}
+	}
+	var pp syncwire.EngineProfilePayload
+	_ = json.Unmarshal([]byte(profile.Payload), &pp)
+	return dispatch.ApplyMemberOverride(agent.Engine.MemberOverride, dispatch.OverrideProfileFrom(pp))
+}
+
 // departmentInherited 是部门「跟随上级」会落到的那份配置，没有时 nil。跟随就是它自己没设：
 // 仍从它自己走起，部门循环引用时才不会绕回来把它自己的设置当成上级的（与桌面端
 // department_svc 同一条规则）。

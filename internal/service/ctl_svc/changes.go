@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/agentre-hub/agentre/pkg/wire/agentrewire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -24,12 +25,15 @@ const (
 )
 
 // writableFields 是每类资源可写的字段及其时机；不在表里的是只读字段。成员的 engineId /
-// engineFollows 只读（生效的引擎配置在组织页或桌面端改）；引擎配置没有设备、按设备的 CLI
-// 路径与任何凭据，这些字段根本不在文档里。
+// engineFollows 与那几项生效值只读（生效的引擎配置在组织页或桌面端改，生效值由它们算出来）；
+// 引擎配置没有设备、按设备的 CLI 路径与任何凭据，这些字段根本不在文档里。
 var writableFields = map[agentrewire.CtlKind]map[string]int{
 	agentrewire.CtlKind_CTL_KIND_AGENT: {
 		"name": writeAlways, "description": writeAlways, "departmentId": writeAlways,
 		"pinned": writeAlways, "avatarColor": writeAlways, "avatarIcon": writeAlways,
+		// 成员的模型 / 力度覆盖只在 update：新成员的生效引擎配置要等它落进部门之后才定
+		// （与桌面端执行者同一条）。
+		"modelOverride": writeOnUpdate, "reasoningEffortOverride": writeOnUpdate,
 	},
 	agentrewire.CtlKind_CTL_KIND_DEPARTMENT: {
 		"name": writeAlways, "description": writeAlways, "icon": writeAlways, "accentColor": writeAlways,
@@ -153,7 +157,9 @@ func mergeDoc(kind agentrewire.CtlKind, op agentrewire.CtlOp, cur, req *agentrew
 			continue
 		}
 		v := rm.Get(fd)
-		if (fd.IsList() && v.List().Len() == 0) || (fd.IsMap() && v.Map().Len() == 0) {
+		// 消息字段缺席即「没有」（成员的模型覆盖：缺席 = 跟随引擎配置）。
+		if (fd.IsList() && v.List().Len() == 0) || (fd.IsMap() && v.Map().Len() == 0) ||
+			(fd.Message() != nil && !fd.IsList() && !fd.IsMap() && !rm.Has(fd)) {
 			nm.Clear(fd)
 			continue
 		}
@@ -246,6 +252,13 @@ func (st *state) format(kind agentrewire.CtlKind, m protoreflect.Message, fd pro
 		}
 		return nonEmpty(strings.Join(names, ", "))
 	}
+	if kind == agentrewire.CtlKind_CTL_KIND_AGENT && name == "modelOverride" {
+		if !m.Has(fd) {
+			return nil
+		}
+		s := st.modelOverrideLabel(v.Message().Interface().(*agentrewire.CtlModelOverride))
+		return &s
+	}
 	if kind == agentrewire.CtlKind_CTL_KIND_PROVIDER && name == "defaultModelKey" {
 		for i := range st.models {
 			if st.models[i].key == v.String() {
@@ -278,6 +291,23 @@ func (st *state) format(kind agentrewire.CtlKind, m protoreflect.Message, fd pro
 	}
 	s := fmt.Sprint(v.Interface())
 	return &s
+}
+
+// modelOverrideLabel 把成员的模型覆盖写成 来源/值，取值的写法与 agrctl 的 flag 一致：
+// 供应商/ModelID、供应商/provider-default、运行时/CLI 模型、运行时/cli-default。
+func (st *state) modelOverrideLabel(o *agentrewire.CtlModelOverride) string {
+	if o.GetSource() == syncwire.ModelOverrideSourceCLI {
+		model := o.GetCliModel()
+		if model == "" {
+			model = "cli-default"
+		}
+		return o.GetRuntime() + "/" + model
+	}
+	model := "provider-default"
+	if o.GetModelId() != 0 {
+		model = st.refName(agentrewire.CtlKind_CTL_KIND_MODEL, o.GetModelId())
+	}
+	return st.refName(agentrewire.CtlKind_CTL_KIND_PROVIDER, o.GetProviderId()) + "/" + model
 }
 
 func nonEmpty(s string) *string {

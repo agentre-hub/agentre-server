@@ -40,18 +40,34 @@ func (w *Workspace) OrgChart(c *gin.Context, req *api.OrgChartRequest) (*api.Org
 			SortOrder: a.SortOrder, PromptJSON: a.PromptJSON, ToolsJSON: a.ToolsJSON,
 			Engine: orgEngineItem(a.Engine), EffectiveEngine: engineItem(a.EffectiveEngine),
 			EngineSource: a.EngineSource, InheritedEngine: engineItem(a.InheritedEngine),
-			EngineFollows: a.EngineFollows,
+			EngineFollows:                     a.EngineFollows,
+			ModelOverrideApplicable:           a.ModelOverrideApplicable,
+			ReasoningEffortOverrideApplicable: a.ReasoningEffortOverrideApplicable,
+			EffectiveModel: api.OrgAgentEffectiveModelItem{
+				ProviderKey: a.EffectiveModel.ProviderKey, ModelKey: a.EffectiveModel.ModelKey,
+				CLIModel: a.EffectiveModel.CLIModel,
+			},
+			EffectiveReasoningEffort: a.EffectiveReasoningEffort,
 		})
 	}
 	return resp, nil
 }
 
 func orgEngineItem(e syncwire.AgentEnginePayload) api.OrgAgentEngineItem {
-	return api.OrgAgentEngineItem{
+	item := api.OrgAgentEngineItem{
 		EngineProfileSyncID: e.EngineProfileSyncID,
 		ExecConstraint: api.ExecConstraintItem{
 			Mode: e.ExecConstraint.Mode, Labels: e.ExecConstraint.Labels, Devices: e.ExecConstraint.Devices,
 		},
 		SkillGrantsRuntime: e.SkillGrantsRuntime, SkillGrantsJSON: e.SkillGrantsJSON,
+		ReasoningEffortOverride: e.ReasoningEffort,
 	}
+	// 存着的模型覆盖原样带出（不适用的也带）：界面按适用与不适用两种样子画它。
+	if m := e.Model; m != nil {
+		item.ModelOverride = &api.OrgAgentModelOverrideItem{
+			Source: m.Source, ProviderKey: m.ProviderKey, ModelKey: m.ModelKey,
+			Runtime: m.Runtime, CLIModel: m.CLIModel,
+		}
+	}
+	return item
 }

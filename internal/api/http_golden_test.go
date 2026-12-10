@@ -119,6 +119,10 @@ const goldenDirRel = "internal/api/testdata/http-samples"
 // regenCmd 样本过期时重新生成的确切命令，原样出现在守卫的失败信息里。
 const regenCmd = "HTTP_GOLDEN_WRITE=1 go test ./internal/api/ -run TestWriteHTTPGoldenSamples"
 
+// otherContractVersion 是「另一端的另一个版本」：由当前契约版本推导，升版本时永远不会与它
+// 相等。写死一个字面量只会在下一次升版本时让 426 那条样本莫名其妙地变成两端同版本。
+const otherContractVersion = syncwire.ContractVersion + "-other"
+
 // 录制用的账号与设备。它们只经 device JWT 的 claims 进服务端，请求体里没有身份入口。
 const (
 	goldenUserID   = int64(7)
@@ -542,7 +546,8 @@ func goldenExchanges() []exchange {
 
 		// 引擎快照是共享契约 syncwire.EngineSnapshot（agentred 的 enginesnapshot 按它解）：
 		// 供应商只有元数据与「谁能连到」——存着的 api_key 绝不出现在响应里——引擎配置整份
-		// 带 config（含 ACP 启动身份），CLI 路径只有这台设备的（另一台的不随本次响应泄漏）。
+		// 带 config（含 ACP 启动身份），CLI 路径只有这台设备的（另一台的不随本次响应泄漏），
+		// 成员一节带每人**生效**的引擎配置与存着的覆盖（规格 2026-12-10）。
 		{
 			name:   "engine-snapshot-device",
 			method: http.MethodGet,
@@ -554,12 +559,15 @@ func goldenExchanges() []exchange {
 				}, nil)
 				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, []string{
 					sync_entity.KindLLMProvider, syncwire.KindEngineProfile, syncwire.KindDeviceCLIPath,
+					sync_entity.KindAgent, sync_entity.KindDepartment,
 				}).Return([]*sync_entity.SyncObject{
 					{Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main", Payload: sealedGoldenProvider("anthropic-main", `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-engine-secret","default_model_key":"m1","models":[{"model_key":"m1","model_id":"claude-sonnet","name":"Sonnet","enabled":true}],"reach":{"mode":"devices","devices":["`+agentFingerpr+`"]}}`)},
 					{Kind: syncwire.KindEngineProfile, SyncID: "profile-1", Payload: `{"type":"acp","name":"ACP","provider_key":"","model_key":"","env_json":"","reasoning_effort":"","config":{"acpCommand":"/opt/acp/agent","acpArgs":["serve","--stdio"]},"account_default":true}`},
 					{Kind: syncwire.KindEngineProfile, SyncID: "profile-2", Payload: `{"type":"claudecode","name":"Claude Code","provider_key":"anthropic-main","model_key":"m1","env_json":"","reasoning_effort":"high","config":{}}`},
 					{Kind: syncwire.KindDeviceCLIPath, SyncID: "cli-1", ScopeSyncID: "claudecode", AgentredFingerprint: agentFingerpr, Payload: `{"cli_path":"/usr/local/bin/claude"}`},
 					{Kind: syncwire.KindDeviceCLIPath, SyncID: "cli-2", ScopeSyncID: "claudecode", AgentredFingerprint: "other-fingerprint", Payload: `{"cli_path":"/opt/claude"}`},
+					{Kind: sync_entity.KindDepartment, SyncID: "dept-1", Payload: `{"name":"工程","default_engine_profile_sync_id":"profile-2"}`},
+					{Kind: sync_entity.KindAgent, SyncID: "agent-1", Payload: `{"name":"前端","department_sync_id":"dept-1","engine":{"exec_constraint":{"mode":"any"},"model_override":{"source":"provider","provider_key":"anthropic-main","model_key":"m1"},"reasoning_effort_override":"high"}}`},
 				}, nil)
 			},
 			wantStatus: http.StatusOK,
@@ -716,7 +724,7 @@ func goldenExchanges() []exchange {
 			name:       "sync-pull-version-mismatch",
 			method:     http.MethodGet,
 			path:       "/v1/sync/pull?cursor=10&limit=3",
-			version:    "0.2.0",
+			version:    otherContractVersion,
 			wantStatus: http.StatusUpgradeRequired,
 			wantCode:   syncwire.CodeVersionMismatch,
 		},

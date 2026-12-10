@@ -16,6 +16,10 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 )
 
+// otherContractVersion 是「另一端的另一个版本」：由当前契约版本推导，升版本时永远不会与它
+// 相等。写死一个字面量只会在下一次升版本时让这条用例莫名其妙地变绿（它曾经是 0.2.0）。
+const otherContractVersion = syncwire.ContractVersion + "-other"
+
 type countingBody struct {
 	rest  string
 	reads int
@@ -40,7 +44,7 @@ func TestSyncVersion_ComparesTheHeaderLiterallyAndNeverReadsTheBody(t *testing.T
 	}{
 		{"missing", nil, http.StatusUpgradeRequired},
 		{"empty", strPtr(""), http.StatusUpgradeRequired},
-		{"different", strPtr("0.2.0"), http.StatusUpgradeRequired},
+		{"different", strPtr(otherContractVersion), http.StatusUpgradeRequired},
 		{"prefix v", strPtr("v" + syncwire.ContractVersion), http.StatusUpgradeRequired},
 		{"trailing space", strPtr(syncwire.ContractVersion + " "), http.StatusUpgradeRequired},
 		{"matching", strPtr(syncwire.ContractVersion), http.StatusOK},

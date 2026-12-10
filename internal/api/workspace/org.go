@@ -1,6 +1,10 @@
 package workspace
 
-import "github.com/cago-frame/cago/server/mux"
+import (
+	"encoding/json"
+
+	"github.com/cago-frame/cago/server/mux"
+)
 
 // ---------- 组织面的写通道（规格 2026-08-18「server 端的组织管理面」）----------
 //
@@ -92,6 +96,51 @@ type AgentEngineFields struct {
 	// 这一侧只搬运。
 	SkillGrantsRuntime *string `json:"skill_grants_runtime" binding:"omitempty,max=64"`
 	SkillGrantsJSON    *string `json:"skill_grants_json" binding:"omitempty,max=65535"`
+	// ModelOverride 是成员的模型覆盖（规格 2026-12-10）：只能在生效引擎配置的同一个模型
+	// 来源里选。**显式 null = 清除覆盖**（回到跟随引擎配置），不发 = 不动。
+	ModelOverride Optional[ModelOverrideFields] `json:"model_override"`
+	// ReasoningEffortOverride 是成员的思考力度覆盖；空串（或 null）= 清除。
+	ReasoningEffortOverride Optional[string] `json:"reasoning_effort_override"`
+}
+
+// Optional 是一个请求键的两种状态：「这次没提到」与「提到了，值是 Value（nil = null）」。
+//
+// 组织面的其它字段用指针表达「没提到」，省略与显式 null 在那里是同一件事；成员的两项
+// 覆盖却必须分清——null 是「清除覆盖」这个正当动作（回到跟随引擎配置），不发才是
+// 「别动它」。指针做不到这一层区分，所以这两个键用自己的一套解码。
+type Optional[T any] struct {
+	// Set 为真 = 请求里出现了这个键。
+	Set bool
+	// Value 为 nil = 请求里写的是 null。
+	Value *T
+}
+
+func (o *Optional[T]) UnmarshalJSON(b []byte) error {
+	o.Set = true
+	if string(b) == "null" {
+		return nil
+	}
+	var v T
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	o.Value = &v
+	return nil
+}
+
+// ModelOverrideFields 是成员的模型覆盖：来源 + 该来源里的取值。
+//
+// 两个来源互斥，规则由共享的 pkg/syncwire/dispatch 判（这一侧不重写一遍）：绑定供应商的
+// 引擎配置只收 provider 来源，走 CLI 自身登录的只收 cli 来源。
+type ModelOverrideFields struct {
+	// Source 取 provider（绑供应商的引擎）或 cli（走 CLI 自身登录的引擎）。
+	Source string `json:"source" binding:"required,oneof=provider cli"`
+	// ProviderKey / ModelKey 是 provider 来源的供应商与它的模型（模型空 = 该供应商的默认模型）。
+	ProviderKey string `json:"provider_key" binding:"omitempty,max=128"`
+	ModelKey    string `json:"model_key" binding:"omitempty,max=128"`
+	// Runtime 是 cli 来源里选它时的运行时类型；CLIModel 是交给 CLI 的模型（空 = CLI 默认）。
+	Runtime  string `json:"runtime" binding:"omitempty,max=64"`
+	CLIModel string `json:"cli_model" binding:"omitempty,max=128"`
 }
 
 // ExecConstraintFields 是「在哪跑」约束：mode 取 any / labels / devices。
