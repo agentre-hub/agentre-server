@@ -89,28 +89,22 @@ func (a *dispatchAccount) memberModel(agent syncwire.AgentPayload) dispatch.Memb
 }
 
 // providerModelName 把供应商 + 模型 key（空 = 供应商默认模型）翻成人读型号名（供组织索引行尾
-// 显示）；查不到供应商或模型时返回空串，由前端回落。
+// 显示）。查不到固定模型时返回空串，由前端回落到 model_key；「该供应商默认」解析不到模型时
+// 回落到供应商名（再没有就是供应商 key）—— 与桌面端组织索引同一口径。
 func (a *dispatchAccount) providerModelName(providerKey, modelKey string) string {
 	if providerKey == "" {
 		return ""
 	}
-	row := a.live(sync_entity.KindLLMProvider, providerKey)
-	if row == nil {
-		return ""
-	}
 	var p syncwire.LLMProviderPayload
-	if json.Unmarshal([]byte(row.Payload), &p) != nil {
-		return ""
+	if row := a.live(sync_entity.KindLLMProvider, providerKey); row != nil {
+		_ = json.Unmarshal([]byte(row.Payload), &p)
 	}
 	target := modelKey
 	if target == "" {
 		target = p.DefaultModelKey
 	}
-	if target == "" {
-		return ""
-	}
 	for _, m := range p.Models {
-		if m.ModelKey != target {
+		if target == "" || m.ModelKey != target {
 			continue
 		}
 		if m.Name != "" {
@@ -118,7 +112,13 @@ func (a *dispatchAccount) providerModelName(providerKey, modelKey string) string
 		}
 		return m.ModelID
 	}
-	return ""
+	if modelKey != "" {
+		return ""
+	}
+	if p.Name != "" {
+		return p.Name
+	}
+	return providerKey
 }
 
 // departmentInherited 是部门「跟随上级」会落到的那份配置，没有时 nil。跟随就是它自己没设：

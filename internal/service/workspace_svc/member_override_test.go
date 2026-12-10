@@ -408,7 +408,7 @@ func TestOrgChart_GivenMemberOverrides_ThenCarriesStoredApplicableAndEffectiveVa
 }
 
 // Given 账号里有供应商清单 When 读组织面 Then 供应商来源的生效模型带出人读型号名（供索引行尾直接显示）：
-// 固定模型取模型名（无名回落 model_id），供应商默认取默认模型名。
+// 固定模型取模型名（无名回落 model_id），供应商默认取默认模型名，默认模型解析不到时取供应商名。
 func TestOrgChart_GivenProviderCatalog_ThenResolvesEffectiveModelName(t *testing.T) {
 	ctx, mObj, _, _, svc := setupWorkspaceTest(t)
 	rows := []*sync_entity.SyncObject{
@@ -444,6 +444,21 @@ func TestOrgChart_GivenProviderCatalog_ThenResolvesEffectiveModelName(t *testing
 				"model_override":         map[string]any{"source": "provider", "provider_key": "prov-1", "model_key": "mk-noname"},
 			},
 		}),
+		// 供应商没有可解析的默认模型：与桌面端组织索引一样回落到供应商名。
+		orgRow(t, sync_entity.KindLLMProvider, "prov-2", map[string]any{
+			"name": "Bare", "type": "anthropic", "enabled": true, "default_model_key": "",
+			"models": []any{},
+		}),
+		orgRow(t, syncwire.KindEngineProfile, "ep-bare", map[string]any{
+			"type": "claudecode", "name": "裸", "provider_key": "prov-2", "model_key": "",
+		}),
+		orgRow(t, sync_entity.KindAgent, "a-bare", map[string]any{
+			"name": "Dan",
+			"engine": map[string]any{
+				"engine_profile_sync_id": "ep-bare",
+				"model_override":         map[string]any{"source": "provider", "provider_key": "prov-2", "model_key": ""},
+			},
+		}),
 	}
 	mObj.EXPECT().ListByKinds(ctx, int64(7), orgReadKinds).Return(rows, nil)
 
@@ -457,4 +472,5 @@ func TestOrgChart_GivenProviderCatalog_ThenResolvesEffectiveModelName(t *testing
 	assert.Equal(t, "Sonnet 4.5", byID["a-fixed"].EffectiveModel.ModelName)
 	assert.Equal(t, "Opus 4.5", byID["a-default"].EffectiveModel.ModelName)
 	assert.Equal(t, "claude-haiku-4-5", byID["a-noname"].EffectiveModel.ModelName)
+	assert.Equal(t, "Bare", byID["a-bare"].EffectiveModel.ModelName)
 }
