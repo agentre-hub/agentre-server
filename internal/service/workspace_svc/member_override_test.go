@@ -250,6 +250,57 @@ func TestUpdateOrgObject_GivenEngineChangeAndOverrideTogether_ThenCheckedAgainst
 	assert.Equal(t, map[string]any{"source": "cli", "runtime": "claudecode", "cli_model": "opus"}, engine["model_override"])
 }
 
+// Given 成员存着一个供应商来源的模型覆盖与力度覆盖 When 控制台只换了引擎配置（没提覆盖）
+// Then 模型覆盖随新引擎的模型来源走（与桌面端 SetMemberEngine 同一条，规格决策 7）：新生效的
+// 那份对不上就清掉，对得上就留下；力度覆盖与来源无关，一律留下。
+func TestUpdateOrgObject_GivenEngineChangeOnly_ThenModelOverrideFollowsTheNewEnginesModelSource(t *testing.T) {
+	cases := map[string]struct {
+		engine    string
+		wantModel any
+	}{
+		"换到走 CLI 自身登录的配置：清掉": {engine: "ep-cli", wantModel: nil},
+		"换到同一家供应商的另一份配置：留下": {
+			engine:    "ep-provider-2",
+			wantModel: map[string]any{"source": "provider", "provider_key": "prov-1", "model_key": "mk-1"},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			ctx, mObj, _, _, svc := setupWorkspaceTest(t)
+			mState := registerSyncStateMock(t)
+
+			member := liveOrgRow(2, sync_entity.KindAgent, "agent-1", `{"name":"Eva","engine":{`+
+				`"engine_profile_sync_id":"ep-provider",`+
+				`"model_override":{"source":"provider","provider_key":"prov-1","model_key":"mk-1"},`+
+				`"reasoning_effort_override":"high"}}`)
+			account := append(overrideAccount(t), orgRow(t, syncwire.KindEngineProfile, "ep-provider-2", map[string]any{
+				"type": "codex", "name": "公司的 Codex", "provider_key": "prov-1"}))
+			mObj.EXPECT().FindForUpdate(gomock.Any(), int64(7), "agent-1").Return(member, nil)
+			mObj.EXPECT().ListByKinds(gomock.Any(), int64(7), memberOverrideKinds).Return(account, nil)
+			for _, row := range account {
+				if row.SyncID == tc.engine {
+					mObj.EXPECT().Find(gomock.Any(), int64(7), tc.engine).Return(row, nil)
+				}
+			}
+			mState.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(305), nil)
+			var saved *sync_entity.SyncObject
+			mObj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, o *sync_entity.SyncObject) error { saved = o; return nil })
+
+			_, err := svc.UpdateOrgObject(ctx, OrgWriteInput{
+				UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-1",
+				Fields: map[string]any{"engine": map[string]any{"engine_profile_sync_id": tc.engine}},
+			})
+			require.NoError(t, err)
+			require.NotNil(t, saved)
+			engine := payloadKey(t, saved.Payload, "engine").(map[string]any)
+			assert.Equal(t, tc.engine, engine["engine_profile_sync_id"])
+			assert.Equal(t, tc.wantModel, engine["model_override"])
+			assert.Equal(t, "high", engine["reasoning_effort_override"], "力度覆盖与来源无关")
+		})
+	}
+}
+
 // Given 成员上已经存着覆盖 When 显式传 null / 空串 Then 那个键从载荷里消失（回到跟随引擎
 // 配置），不判任何条件——清除不改数据来源。
 func TestUpdateOrgObject_GivenNullOrEmptyOverrides_ThenThoseKeysAreRemoved(t *testing.T) {

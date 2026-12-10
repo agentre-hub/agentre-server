@@ -465,6 +465,15 @@ func TestWebDispatchPlan_GivenTwoFlaggedDefaults_ThenHighestVersionWinsRegardles
 // 模型与力度；会话换用另一份配置、或成员覆盖对当前生效配置不适用时，回落到该引擎配置自己的值。
 func TestWebDispatchPlan_GivenMemberOverride_ThenFollowValuesReflectEffectiveOverride(t *testing.T) {
 	f := newDispatchFixture(t)
+	reachable := syncwire.LLMProviderReach{Mode: "any"}
+	f.row(sync_entity.KindLLMProvider, "prov-1", syncwire.LLMProviderPayload{
+		Name: "Main", Enabled: true, Reach: reachable, Models: []syncwire.LLMProviderModel{
+			{ModelKey: "mk-1", Enabled: true}, {ModelKey: "mk-2", Enabled: true}, {ModelKey: "mk-off", Enabled: false},
+		},
+	})
+	f.row(sync_entity.KindLLMProvider, "prov-2", syncwire.LLMProviderPayload{
+		Name: "Other", Enabled: true, Reach: reachable, Models: []syncwire.LLMProviderModel{{ModelKey: "mk-other", Enabled: true}},
+	})
 	f.row(syncwire.KindEngineProfile, "ep-prov", syncwire.EngineProfilePayload{
 		Type: "claudecode", Name: "标准", ProviderKey: "prov-1", ModelKey: "mk-1",
 		ReasoningEffort: "medium", AccountDefault: true,
@@ -512,6 +521,20 @@ func TestWebDispatchPlan_GivenMemberOverride_ThenFollowValuesReflectEffectiveOve
 			},
 		},
 	})
+	for _, gone := range []string{"mk-off", "mk-gone"} {
+		f.row(sync_entity.KindAgent, "agent-"+gone, syncwire.AgentPayload{
+			Name: "Dan",
+			Engine: syncwire.AgentEnginePayload{
+				EngineProfileSyncID: "ep-prov",
+				MemberOverride: syncwire.MemberOverride{
+					Model: &syncwire.ModelOverride{
+						Source: syncwire.ModelOverrideSourceProvider, ProviderKey: "prov-1", ModelKey: gone,
+					},
+					ReasoningEffort: "max",
+				},
+			},
+		})
+	}
 	f.device(51, "fp-a", device_entity.KindAgentred, true, 0)
 	f.runtime(51, "claudecode")
 
@@ -534,6 +557,14 @@ func TestWebDispatchPlan_GivenMemberOverride_ThenFollowValuesReflectEffectiveOve
 	stale := f.plan(WebDispatchPlanInput{AgentSyncID: "agent-stale"})
 	assert.Equal(t, EffectiveModelView{ProviderKey: "prov-1", ModelKey: "mk-1"}, stale.EffectiveModel)
 	assert.Equal(t, "max", stale.EffectiveReasoningEffort)
+
+	// 6. 覆盖的固定模型已停用 / 删除：agentred 跑这一轮时回落到引擎配置的模型（力度覆盖照用），
+	// 跟随显示的就是那个值。
+	for _, gone := range []string{"mk-off", "mk-gone"} {
+		p := f.plan(WebDispatchPlanInput{AgentSyncID: "agent-" + gone})
+		assert.Equal(t, EffectiveModelView{ProviderKey: "prov-1", ModelKey: "mk-1"}, p.EffectiveModel, gone)
+		assert.Equal(t, "max", p.EffectiveReasoningEffort, gone)
+	}
 
 	// 5. CLI 来源覆盖：带成员覆盖的 CLI 模型，力度跟随引擎配置。
 	cliPlan := f.plan(WebDispatchPlanInput{AgentSyncID: "agent-cli"})

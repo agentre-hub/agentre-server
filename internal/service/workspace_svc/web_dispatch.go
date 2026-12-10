@@ -88,6 +88,21 @@ func (a *dispatchAccount) memberModel(agent syncwire.AgentPayload) dispatch.Memb
 	return dispatch.ApplyMemberOverride(agent.Engine.MemberOverride, dispatch.OverrideProfileFrom(pp))
 }
 
+// overrideModelUsable 报告成员模型覆盖指向的目标还在不在：只有供应商来源的固定模型要查（供应商
+// 存活、目录里有它并且启用，与写入时的 checkOverrideModelInProvider 同一条）；供应商默认与 CLI
+// 来源没有可失效的目标。
+func (a *dispatchAccount) overrideModelUsable(o *syncwire.ModelOverride) bool {
+	if o == nil || o.Source != syncwire.ModelOverrideSourceProvider || o.ModelKey == "" {
+		return true
+	}
+	row := a.live(sync_entity.KindLLMProvider, o.ProviderKey)
+	if row == nil {
+		return false
+	}
+	var p syncwire.LLMProviderPayload
+	return json.Unmarshal([]byte(row.Payload), &p) == nil && providerHasEnabledModel(p, o.ModelKey)
+}
+
 // providerModelName 把供应商 + 模型 key（空 = 供应商默认模型）翻成人读型号名（供组织索引行尾
 // 显示）。查不到固定模型时返回空串，由前端回落到 model_key；「该供应商默认」解析不到模型时
 // 回落到供应商名（再没有就是供应商 key）—— 与桌面端组织索引同一口径。
@@ -305,7 +320,13 @@ func (s *workspaceSvc) WebDispatchPlan(
 	if memberRow != nil && dispatch.SessionUsesMemberEngine(engineRow.SyncID, memberRow.SyncID) {
 		override = agent.Engine.MemberOverride
 	}
-	resolved := dispatch.ApplyMemberOverride(override, dispatch.OverrideProfileFrom(pp))
+	profile := dispatch.OverrideProfileFrom(pp)
+	resolved := dispatch.ApplyMemberOverride(override, profile)
+	if resolved.ModelOverridden && !dc.account.overrideModelUsable(override.Model) {
+		// 覆盖的固定模型已停用 / 删除：agentred 跑这一轮时回落到引擎配置的模型（力度覆盖照用），
+		// 跟随显示与之一致。
+		resolved.ModelKey, resolved.CLIModel = profile.ModelKey, profile.CLIDefaultModel
+	}
 	plan.EffectiveModel = EffectiveModelView{
 		ProviderKey: resolved.ProviderKey, ModelKey: resolved.ModelKey, CLIModel: resolved.CLIModel,
 	}

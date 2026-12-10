@@ -937,6 +937,9 @@ func (s *workspaceSvc) UpdateOrgObject(ctx context.Context, in OrgWriteInput) (*
 		if err := checkMemberOverride(ctx, in, payload); err != nil {
 			return err
 		}
+		if payload, err = dropInapplicableModelOverride(ctx, in, payload); err != nil {
+			return err
+		}
 		row.Payload = payload
 		return nil
 	})
@@ -1303,6 +1306,40 @@ func checkMemberOverride(ctx context.Context, in OrgWriteInput, payload string) 
 	return nil
 }
 
+// dropInapplicableModelOverride 在这次请求换了成员的引擎配置、又没一起写模型覆盖时，清掉来源
+// 已对不上新生效配置的模型覆盖（与桌面端 agent_svc.SetMemberEngine 同一条，规格决策 7）：对得上
+// 就留下；力度覆盖与来源无关，一律留下。适不适用只问共享的 dispatch.ApplyMemberOverride；没有
+// 生效配置时无从比较，不在这里静默删数据。payload 是写完之后的整份载荷。
+func dropInapplicableModelOverride(ctx context.Context, in OrgWriteInput, payload string) (string, error) {
+	if in.Kind != sync_entity.KindAgent {
+		return payload, nil
+	}
+	engine, ok := in.Fields[orgwrite.NestedEngineKey].(map[string]any)
+	if !ok {
+		return payload, nil
+	}
+	if _, changed := engine["engine_profile_sync_id"]; !changed {
+		return payload, nil
+	}
+	if _, sent := engine[memberModelOverrideKey]; sent {
+		return payload, nil
+	}
+	var agent syncwire.AgentPayload
+	if json.Unmarshal([]byte(payload), &agent) != nil || agent.Engine.Model == nil {
+		return payload, nil
+	}
+	profile, err := memberOverrideProfile(ctx, in.UserID, agent)
+	if err != nil {
+		return "", err
+	}
+	if profile == nil || dispatch.ApplyMemberOverride(syncwire.MemberOverride{Model: agent.Engine.Model}, *profile).ModelOverridden {
+		return payload, nil
+	}
+	return orgwrite.MergeFields(payload, map[string]any{
+		orgwrite.NestedEngineKey: map[string]any{memberModelOverrideKey: nil},
+	})
+}
+
 // memberOverrideProfile 是成员**生效**的引擎配置在覆盖判定里的那几项（成员 › 部门链 ›
 // 账号默认，与派发、组织面读侧同一份共享解析）；一级都没有或载荷解不开时 nil。
 func memberOverrideProfile(
@@ -1356,19 +1393,21 @@ func checkOverrideModelInProvider(ctx context.Context, userID int64, m syncwire.
 	}
 	var p syncwire.LLMProviderPayload
 	if row == nil || row.IsDeleted() || row.Kind != sync_entity.KindLLMProvider ||
-		json.Unmarshal([]byte(row.Payload), &p) != nil {
+		json.Unmarshal([]byte(row.Payload), &p) != nil || !providerHasEnabledModel(p, m.ModelKey) {
 		return i18n.NewError(ctx, code.InvalidParameter)
 	}
+	return nil
+}
+
+// providerHasEnabledModel 报告供应商目录里有这个模型并且是启用的：成员覆盖的固定模型写入时
+// 据此拒绝，读侧据此判它是否已失效（失效时这一轮回落到跟随）。
+func providerHasEnabledModel(p syncwire.LLMProviderPayload, modelKey string) bool {
 	for _, model := range p.Models {
-		if model.ModelKey != m.ModelKey {
-			continue
+		if model.ModelKey == modelKey {
+			return model.Enabled
 		}
-		if !model.Enabled {
-			return i18n.NewError(ctx, code.InvalidParameter)
-		}
-		return nil
 	}
-	return i18n.NewError(ctx, code.InvalidParameter)
+	return false
 }
 
 // normalizeConstraintField 把写入的「在哪跑」约束换成规范化后的那一份（与桌面端
