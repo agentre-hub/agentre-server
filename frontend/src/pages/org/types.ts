@@ -31,6 +31,23 @@ export interface OrgExecConstraintItem {
   devices?: string[];
 }
 
+/** 存着的成员模型覆盖（规格 2026-12-10）：在哪个模型来源上选的。 */
+export interface OrgAgentModelOverrideItem {
+  source: string;
+  provider_key?: string;
+  model_key?: string;
+  runtime?: string;
+  cli_model?: string;
+}
+
+/** 成员这一层之后实际跑的模型：绑供应商看 provider_key + model_key（含人读 model_name），走 CLI 看 cli_model。 */
+export interface OrgAgentEffectiveModelItem {
+  provider_key?: string;
+  model_key?: string;
+  model_name?: string;
+  cli_model?: string;
+}
+
 /**
  * 成员自己的执行设置（Agent 同步载荷的 engine 对象）。engine_profile_sync_id 缺席 = 跟随
  * 部门；技能授权的正文形状归桌面端所有，这一侧只搬运。
@@ -40,6 +57,8 @@ export interface OrgAgentEngineItem {
   exec_constraint: OrgExecConstraintItem;
   skill_grants_runtime?: string;
   skill_grants_json?: string;
+  model_override?: OrgAgentModelOverrideItem | null;
+  reasoning_effort_override?: string;
 }
 
 /** 生效的引擎配置（成员 › 部门链 › 账号默认）；一份都没有时三个字段都是空串。 */
@@ -72,6 +91,12 @@ export interface OrgAgentItem {
   inherited_engine: OrgEffectiveEngine;
   /** 为真 = 成员自己没引用引擎配置，跟随部门链或账号默认。 */
   engine_follows: boolean;
+  /** 存着的覆盖对生效的引擎配置适不适用（不适用 = 警告态，运行时按引擎配置跑）。 */
+  model_override_applicable?: boolean;
+  reasoning_effort_override_applicable?: boolean;
+  /** 成员这一层之后实际跑的模型与力度。 */
+  effective_model?: OrgAgentEffectiveModelItem;
+  effective_reasoning_effort?: string;
 }
 
 export interface OrgChartResponse {
@@ -125,4 +150,8 @@ export interface AgentEngineFields {
   exec_constraint?: { mode: string; labels?: string[]; devices?: string[] };
   skill_grants_runtime?: string;
   skill_grants_json?: string;
+  /** 显式 null = 清除模型覆盖（回到跟随引擎配置）。 */
+  model_override?: OrgAgentModelOverrideItem | null;
+  /** 空串 = 清除力度覆盖（回到跟随引擎配置）。 */
+  reasoning_effort_override?: string;
 }

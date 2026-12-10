@@ -40,6 +40,7 @@ import {
   OrgAgentRow,
   SearchInput,
   OrgGroupHeader,
+  useUiTranslation,
   type OrgAgentModel,
   type OrgDepartmentModel,
   type OrgIndexGroup,
@@ -78,7 +79,25 @@ export interface OrgIndexPanelProps {
 
 export function OrgIndexPanel(props: OrgIndexPanelProps) {
   const { t } = useTranslation();
+  const { t: tUi } = useUiTranslation();
   const { departments, agents, engineProfiles, agentBySync, maps } = props;
+  // CLI 默认那一项没有型号名，用共享包的「CLI 默认」文案补齐行尾型号（规格 2026-12-10）。
+  const cliDefault = tUi("org.memberModel.cliDefault");
+  const indexAgents = React.useMemo(
+    () =>
+      agents.map((a) => {
+        if (!a.engine || a.engine.model) return a;
+        const raw = agentBySync.get(maps.agentSyncOf(a.id));
+        if (
+          raw?.model_override_applicable &&
+          raw.engine.model_override?.source === "cli"
+        ) {
+          return { ...a, engine: { ...a.engine, model: cliDefault } };
+        }
+        return a;
+      }),
+    [agents, agentBySync, maps, cliDefault],
+  );
 
   const [search, setSearch] = React.useState("");
   const [engineSyncId, setEngineSyncId] = React.useState("");
@@ -125,8 +144,8 @@ export function OrgIndexPanel(props: OrgIndexPanelProps) {
     [search, reportsToId, needsSetup, needsSetupAgentIds],
   );
   const model = React.useMemo(
-    () => buildOrgIndex({ agents, departments, filters }),
-    [agents, departments, filters],
+    () => buildOrgIndex({ agents: indexAgents, departments, filters }),
+    [indexAgents, departments, filters],
   );
   const reportsToOptions = React.useMemo(
     () => buildOrgReportsToOptions(agents, departments),

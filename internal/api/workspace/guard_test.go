@@ -46,7 +46,8 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 			"SyncID", "Name", "AvatarColor", "AvatarIcon", "ProjectSyncIDs",
 			"DepartmentName", "Engine", "EngineFollows", "Runnable",
 		},
-		"DispatchTargetResponse": {"AgentSyncID", "Found", "ChosenBy", "Engine", "Devices", "Chosen", "Projects"},
+		"DispatchTargetResponse": {"AgentSyncID", "Found", "ChosenBy", "Engine", "Devices", "Chosen", "Projects",
+			"EffectiveModel", "EffectiveReasoningEffort"},
 		// 引擎配置只有「指向」：同步标识、名字与运行时类型，config 正文一个字都不下发。
 		"DispatchEngineItem": {"SyncID", "Name", "Runtime"},
 		// DeviceFingerprint 是**机器的身份**（与 GET /v1/devices 已下行的同一个值），
@@ -147,7 +148,7 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 		"OrgAgentModelOverrideItem": {"Source", "ProviderKey", "ModelKey", "Runtime", "CLIModel"},
 		// 生效的模型三项：绑供应商时看前两项（模型 key 空 = 供应商默认），走 CLI 自身
 		// 登录时看最后一项（空 = CLI 默认）。
-		"OrgAgentEffectiveModelItem": {"ProviderKey", "ModelKey", "CLIModel"},
+		"OrgAgentEffectiveModelItem": {"ProviderKey", "ModelKey", "ModelName", "CLIModel"},
 		"ExecConstraintItem":         {"Mode", "Labels", "Devices"},
 		// 转录：原始帧本身（seq/method/params）不是「机器上的东西」，是对话内容
 		// 本身（决策 4）——渲染的保真度不留例外（决策 14），因此不受这份白名单约束

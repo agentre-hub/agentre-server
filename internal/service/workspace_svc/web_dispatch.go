@@ -88,6 +88,39 @@ func (a *dispatchAccount) memberModel(agent syncwire.AgentPayload) dispatch.Memb
 	return dispatch.ApplyMemberOverride(agent.Engine.MemberOverride, dispatch.OverrideProfileFrom(pp))
 }
 
+// providerModelName 把供应商 + 模型 key（空 = 供应商默认模型）翻成人读型号名（供组织索引行尾
+// 显示）；查不到供应商或模型时返回空串，由前端回落。
+func (a *dispatchAccount) providerModelName(providerKey, modelKey string) string {
+	if providerKey == "" {
+		return ""
+	}
+	row := a.live(sync_entity.KindLLMProvider, providerKey)
+	if row == nil {
+		return ""
+	}
+	var p syncwire.LLMProviderPayload
+	if json.Unmarshal([]byte(row.Payload), &p) != nil {
+		return ""
+	}
+	target := modelKey
+	if target == "" {
+		target = p.DefaultModelKey
+	}
+	if target == "" {
+		return ""
+	}
+	for _, m := range p.Models {
+		if m.ModelKey != target {
+			continue
+		}
+		if m.Name != "" {
+			return m.Name
+		}
+		return m.ModelID
+	}
+	return ""
+}
+
 // departmentInherited 是部门「跟随上级」会落到的那份配置，没有时 nil。跟随就是它自己没设：
 // 仍从它自己走起，部门循环引用时才不会绕回来把它自己的设置当成上级的（与桌面端
 // department_svc 同一条规则）。
@@ -242,7 +275,8 @@ func (s *workspaceSvc) WebDispatchPlan(
 	var agent syncwire.AgentPayload
 	_ = json.Unmarshal([]byte(agentRow.Payload), &agent)
 
-	engineRow := dc.account.memberEngine(agent).Profile
+	memberRow := dc.account.memberEngine(agent).Profile
+	engineRow := memberRow
 	if in.EngineSyncID != "" {
 		// 本会话换用的配置必须存活；找不到不静默回到成员那份。
 		if engineRow = dc.account.live(syncwire.KindEngineProfile, in.EngineSyncID); engineRow == nil {
@@ -259,7 +293,24 @@ func (s *workspaceSvc) WebDispatchPlan(
 	if err != nil {
 		return nil, err
 	}
-	return dc.resolver.view(in, engine, res, dc.account)
+	plan, err := dc.resolver.view(in, engine, res, dc.account)
+	if err != nil {
+		return nil, err
+	}
+	// 新会话「跟随 Agent」的模型与力度（规格 2026-12-10 决策 3/4）：用的是成员生效的那份引擎配置
+	// 时按共享规则叠上成员覆盖；会话换用另一份配置时按那份配置本身的值。
+	var pp syncwire.EngineProfilePayload
+	_ = json.Unmarshal([]byte(engineRow.Payload), &pp)
+	override := syncwire.MemberOverride{}
+	if memberRow != nil && dispatch.SessionUsesMemberEngine(engineRow.SyncID, memberRow.SyncID) {
+		override = agent.Engine.MemberOverride
+	}
+	resolved := dispatch.ApplyMemberOverride(override, dispatch.OverrideProfileFrom(pp))
+	plan.EffectiveModel = EffectiveModelView{
+		ProviderKey: resolved.ProviderKey, ModelKey: resolved.ModelKey, CLIModel: resolved.CLIModel,
+	}
+	plan.EffectiveReasoningEffort = resolved.ReasoningEffort
+	return plan, nil
 }
 
 // dispatchContext 是一次读够的账号派发材料：同步对象、设备、上报的情况与设备偏好。派发计划

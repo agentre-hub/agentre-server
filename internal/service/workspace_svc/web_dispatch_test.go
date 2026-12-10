@@ -460,3 +460,83 @@ func TestWebDispatchPlan_GivenTwoFlaggedDefaults_ThenHighestVersionWinsRegardles
 		assert.Equal(t, "eng-new", f.plan(WebDispatchPlanInput{AgentSyncID: "agent-1"}).Engine.SyncID, order)
 	}
 }
+
+// 成员覆盖的跟随值（规格 2026-12-10「会话」）：派发计划用的是成员生效的那份配置时，带上成员覆盖后的
+// 模型与力度；会话换用另一份配置、或成员覆盖对当前生效配置不适用时，回落到该引擎配置自己的值。
+func TestWebDispatchPlan_GivenMemberOverride_ThenFollowValuesReflectEffectiveOverride(t *testing.T) {
+	f := newDispatchFixture(t)
+	f.row(syncwire.KindEngineProfile, "ep-prov", syncwire.EngineProfilePayload{
+		Type: "claudecode", Name: "标准", ProviderKey: "prov-1", ModelKey: "mk-1",
+		ReasoningEffort: "medium", AccountDefault: true,
+	})
+	f.row(syncwire.KindEngineProfile, "ep-other", syncwire.EngineProfilePayload{
+		Type: "claudecode", Name: "备用", ProviderKey: "prov-2", ModelKey: "mk-other",
+		ReasoningEffort: "low",
+	})
+	f.row(syncwire.KindEngineProfile, "ep-cli", syncwire.EngineProfilePayload{
+		Type: "claudecode", Name: "本机 Claude", ReasoningEffort: "high",
+		Config: syncwire.EngineProfileConfig{DefaultModel: "sonnet"},
+	})
+	f.row(sync_entity.KindAgent, "agent-prov", syncwire.AgentPayload{
+		Name: "Alice",
+		Engine: syncwire.AgentEnginePayload{
+			EngineProfileSyncID: "ep-prov",
+			MemberOverride: syncwire.MemberOverride{
+				Model: &syncwire.ModelOverride{
+					Source: syncwire.ModelOverrideSourceProvider, ProviderKey: "prov-1", ModelKey: "mk-2",
+				},
+				ReasoningEffort: "xhigh",
+			},
+		},
+	})
+	f.row(sync_entity.KindAgent, "agent-stale", syncwire.AgentPayload{
+		Name: "Bob",
+		Engine: syncwire.AgentEnginePayload{
+			EngineProfileSyncID: "ep-prov",
+			MemberOverride: syncwire.MemberOverride{
+				Model: &syncwire.ModelOverride{
+					Source: syncwire.ModelOverrideSourceProvider, ProviderKey: "prov-2", ModelKey: "mk-other",
+				},
+				ReasoningEffort: "max",
+			},
+		},
+	})
+	f.row(sync_entity.KindAgent, "agent-cli", syncwire.AgentPayload{
+		Name: "Ken",
+		Engine: syncwire.AgentEnginePayload{
+			EngineProfileSyncID: "ep-cli",
+			MemberOverride: syncwire.MemberOverride{
+				Model: &syncwire.ModelOverride{
+					Source: syncwire.ModelOverrideSourceCLI, Runtime: "claudecode", CLIModel: "opus",
+				},
+			},
+		},
+	})
+	f.device(51, "fp-a", device_entity.KindAgentred, true, 0)
+	f.runtime(51, "claudecode")
+
+	// 1. 默认用成员生效配置：带上成员覆盖的模型与力度。
+	plan := f.plan(WebDispatchPlanInput{AgentSyncID: "agent-prov"})
+	assert.Equal(t, EffectiveModelView{ProviderKey: "prov-1", ModelKey: "mk-2"}, plan.EffectiveModel)
+	assert.Equal(t, "xhigh", plan.EffectiveReasoningEffort)
+
+	// 2. 显式点名同一份成员生效配置：同样带上成员覆盖。
+	same := f.plan(WebDispatchPlanInput{AgentSyncID: "agent-prov", EngineSyncID: "ep-prov"})
+	assert.Equal(t, EffectiveModelView{ProviderKey: "prov-1", ModelKey: "mk-2"}, same.EffectiveModel)
+	assert.Equal(t, "xhigh", same.EffectiveReasoningEffort)
+
+	// 3. 会话换用另一份配置：不用成员覆盖，按那份配置本身的值。
+	switched := f.plan(WebDispatchPlanInput{AgentSyncID: "agent-prov", EngineSyncID: "ep-other"})
+	assert.Equal(t, EffectiveModelView{ProviderKey: "prov-2", ModelKey: "mk-other"}, switched.EffectiveModel)
+	assert.Equal(t, "low", switched.EffectiveReasoningEffort)
+
+	// 4. 覆盖不适用：模型回到引擎配置自己的值，力度与来源无关仍生效。
+	stale := f.plan(WebDispatchPlanInput{AgentSyncID: "agent-stale"})
+	assert.Equal(t, EffectiveModelView{ProviderKey: "prov-1", ModelKey: "mk-1"}, stale.EffectiveModel)
+	assert.Equal(t, "max", stale.EffectiveReasoningEffort)
+
+	// 5. CLI 来源覆盖：带成员覆盖的 CLI 模型，力度跟随引擎配置。
+	cliPlan := f.plan(WebDispatchPlanInput{AgentSyncID: "agent-cli"})
+	assert.Equal(t, EffectiveModelView{CLIModel: "opus"}, cliPlan.EffectiveModel)
+	assert.Equal(t, "high", cliPlan.EffectiveReasoningEffort)
+}

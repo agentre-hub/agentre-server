@@ -187,10 +187,12 @@ type DispatchEngineView struct {
 
 // EffectiveModelView 是成员这一层之后实际跑的模型（规格 2026-12-10）：绑定供应商时看
 // ProviderKey + ModelKey（ModelKey 空 = 该供应商的默认模型），走 CLI 自身登录时看 CLIModel
-// （空 = CLI 默认）。
+// （空 = CLI 默认）。ModelName 是供应商模型的人读名（供组织索引行尾直接显示）；走 CLI 登录
+// 或目录里查不到时为空。
 type EffectiveModelView struct {
 	ProviderKey string
 	ModelKey    string
+	ModelName   string
 	CLIModel    string
 }
 
@@ -248,6 +250,10 @@ type WebDispatchPlan struct {
 	Chosen   *WebDispatchChoice
 	// Projects 是选中设备上已配置路径的项目（picker 阶段挑项目用）。
 	Projects []ProjectView
+	// EffectiveModel / EffectiveReasoningEffort 是新会话「跟随 Agent」实际跑的值
+	// （规格 2026-12-10）：用成员生效配置时叠上适用的成员覆盖，换用别的配置时是那份配置本身的值。
+	EffectiveModel           EffectiveModelView
+	EffectiveReasoningEffort string
 }
 
 // WebDispatchPlanInput 是「取派发计划」的入参。写成结构体而不是并排几个 string：
@@ -713,10 +719,11 @@ func ProjectSyncIDByLocation(rows []*sync_entity.SyncObject) map[string]string {
 	return byLocation
 }
 
-// orgReadKinds 是画一次组织面要读的对象：部门、Agent，以及算生效引擎配置要的引擎配置。
+// orgReadKinds 是画一次组织面要读的对象：部门、Agent、算生效引擎配置要的引擎配置，以及
+// 把供应商模型 key 翻成人读型号名要的供应商清单。
 // department 单独取而不是从 Agent 反推：空部门也要摆组头。
 var orgReadKinds = []string{
-	sync_entity.KindDepartment, sync_entity.KindAgent, syncwire.KindEngineProfile,
+	sync_entity.KindDepartment, sync_entity.KindAgent, syncwire.KindEngineProfile, sync_entity.KindLLMProvider,
 }
 
 // OrgChart 见接口注释。
@@ -767,7 +774,9 @@ func (s *workspaceSvc) OrgChart(ctx context.Context, userID int64) (*OrgChartVie
 			ModelOverrideApplicable:           member.ModelOverridden,
 			ReasoningEffortOverrideApplicable: member.EffortOverridden,
 			EffectiveModel: EffectiveModelView{
-				ProviderKey: member.ProviderKey, ModelKey: member.ModelKey, CLIModel: member.CLIModel,
+				ProviderKey: member.ProviderKey, ModelKey: member.ModelKey,
+				ModelName: account.providerModelName(member.ProviderKey, member.ModelKey),
+				CLIModel:  member.CLIModel,
 			},
 			EffectiveReasoningEffort: member.ReasoningEffort,
 		})

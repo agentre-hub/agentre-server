@@ -115,6 +115,11 @@ async function hotSwitchOnAgentred(
 export interface UseSessionCLIModelOptions {
   /** 这条会话所属 Agent 生效的引擎配置（`/v1/engine/profiles`）；还不知道时 undefined。 */
   profile: EngineProfile | undefined;
+  /**
+   * 跟随 Agent 时实际解析到的 CLI 模型值（新会话草稿带成员覆盖后的值，空串 = CLI 默认）；
+   * 不传时退回 `profile.config.defaultModel`。
+   */
+  boundCLIModel?: string;
   /** 会话的后端类型（执行端报的）。 */
   backendType: string;
   /** 承载这条会话的机器：列表与生效模型都问它。 */
@@ -214,6 +219,7 @@ function freshState(key: string): LocalState {
  */
 export function useSessionCLIModel({
   profile,
+  boundCLIModel,
   backendType,
   carrierFp = "",
   carrierOnline = true,
@@ -236,7 +242,7 @@ export function useSessionCLIModel({
     !!profile &&
     profile.provider_key === "" &&
     carrierFp !== "";
-  const profileDefault = profile?.config?.defaultModel ?? "";
+  const profileDefault = boundCLIModel ?? profile?.config?.defaultModel ?? "";
 
   const listCLIModels = useCallback(
     async ({ refresh }: { refresh: boolean }) => {

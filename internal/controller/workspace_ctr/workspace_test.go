@@ -335,7 +335,9 @@ func TestDispatchTarget_RespondsWithEngineDevicesAndChosen(t *testing.T) {
 			DeviceFingerprint: "fp-a", DeviceID: 21, DeviceName: "公司 Mac mini", Kind: "agentred",
 			Cwd: "/srv/agentre-server", EngineSyncID: "eng-1", Runtime: "claudecode",
 		},
-		Projects: []workspace_svc.ProjectView{{SyncID: "proj-1", Name: "agentre-server", Configured: true}},
+		Projects:                 []workspace_svc.ProjectView{{SyncID: "proj-1", Name: "agentre-server", Configured: true}},
+		EffectiveModel:           workspace_svc.EffectiveModelView{ProviderKey: "prov-1", ModelKey: "mk-2"},
+		EffectiveReasoningEffort: "high",
 	}}
 	server := newWorkspaceTestServer(t, stub)
 	cookie := newSessionCookie(t, 7)
@@ -361,7 +363,9 @@ func TestDispatchTarget_RespondsWithEngineDevicesAndChosen(t *testing.T) {
 		"chosen": map[string]any{"device_fingerprint": "fp-a", "device_id": float64(21),
 			"device_name": "公司 Mac mini", "kind": "agentred", "cwd": "/srv/agentre-server",
 			"engine_sync_id": "eng-1", "runtime": "claudecode"},
-		"projects": []any{map[string]any{"sync_id": "proj-1", "name": "agentre-server", "configured": true}},
+		"projects":                   []any{map[string]any{"sync_id": "proj-1", "name": "agentre-server", "configured": true}},
+		"effective_model":            map[string]any{"provider_key": "prov-1", "model_key": "mk-2"},
+		"effective_reasoning_effort": "high",
 	}, got)
 }
 

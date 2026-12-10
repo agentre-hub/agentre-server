@@ -114,6 +114,10 @@ type DispatchTargetResponse struct {
 	Chosen *DispatchChoiceItem `json:"chosen"`
 	// Projects 是选中设备上已配置路径的项目（picker 阶段挑项目用）。
 	Projects []ProjectItem `json:"projects"`
+	// EffectiveModel / EffectiveReasoningEffort 是新会话「跟随 Agent」实际跑的值
+	// （规格 2026-12-10）：用成员生效配置时叠上适用的成员覆盖，换用别的配置时是那份配置本身的值。
+	EffectiveModel           OrgAgentEffectiveModelItem `json:"effective_model"`
+	EffectiveReasoningEffort string                     `json:"effective_reasoning_effort,omitempty"`
 }
 
 // EngineProfileAvailabilityRequest 是引擎配置编辑框「各设备上」：这份配置在每台参与派发的设备上

@@ -406,3 +406,55 @@ func TestOrgChart_GivenMemberOverrides_ThenCarriesStoredApplicableAndEffectiveVa
 	assert.Equal(t, EffectiveModelView{ProviderKey: "prov-1", ModelKey: "mk-1"}, plain.EffectiveModel)
 	assert.Equal(t, "medium", plain.EffectiveReasoningEffort)
 }
+
+// Given 账号里有供应商清单 When 读组织面 Then 供应商来源的生效模型带出人读型号名（供索引行尾直接显示）：
+// 固定模型取模型名（无名回落 model_id），供应商默认取默认模型名。
+func TestOrgChart_GivenProviderCatalog_ThenResolvesEffectiveModelName(t *testing.T) {
+	ctx, mObj, _, _, svc := setupWorkspaceTest(t)
+	rows := []*sync_entity.SyncObject{
+		orgRow(t, sync_entity.KindLLMProvider, "prov-1", map[string]any{
+			"name": "Anthropic", "type": "anthropic", "enabled": true, "default_model_key": "mk-default",
+			"models": []any{
+				map[string]any{"model_key": "mk-default", "model_id": "claude-opus-4-5", "name": "Opus 4.5", "enabled": true},
+				map[string]any{"model_key": "mk-sonnet", "model_id": "claude-sonnet-4-5", "name": "Sonnet 4.5", "enabled": true},
+				map[string]any{"model_key": "mk-noname", "model_id": "claude-haiku-4-5", "name": "", "enabled": true},
+			},
+		}),
+		orgRow(t, syncwire.KindEngineProfile, "ep-provider", map[string]any{
+			"type": "claudecode", "name": "标准", "provider_key": "prov-1", "model_key": "mk-default",
+		}),
+		orgRow(t, sync_entity.KindAgent, "a-fixed", map[string]any{
+			"name": "Alice",
+			"engine": map[string]any{
+				"engine_profile_sync_id": "ep-provider",
+				"model_override":         map[string]any{"source": "provider", "provider_key": "prov-1", "model_key": "mk-sonnet"},
+			},
+		}),
+		orgRow(t, sync_entity.KindAgent, "a-default", map[string]any{
+			"name": "Bob",
+			"engine": map[string]any{
+				"engine_profile_sync_id": "ep-provider",
+				"model_override":         map[string]any{"source": "provider", "provider_key": "prov-1", "model_key": ""},
+			},
+		}),
+		orgRow(t, sync_entity.KindAgent, "a-noname", map[string]any{
+			"name": "Cara",
+			"engine": map[string]any{
+				"engine_profile_sync_id": "ep-provider",
+				"model_override":         map[string]any{"source": "provider", "provider_key": "prov-1", "model_key": "mk-noname"},
+			},
+		}),
+	}
+	mObj.EXPECT().ListByKinds(ctx, int64(7), orgReadKinds).Return(rows, nil)
+
+	got, err := svc.OrgChart(ctx, 7)
+	require.NoError(t, err)
+	byID := map[string]OrgAgentView{}
+	for _, a := range got.Agents {
+		byID[a.SyncID] = a
+	}
+
+	assert.Equal(t, "Sonnet 4.5", byID["a-fixed"].EffectiveModel.ModelName)
+	assert.Equal(t, "Opus 4.5", byID["a-default"].EffectiveModel.ModelName)
+	assert.Equal(t, "claude-haiku-4-5", byID["a-noname"].EffectiveModel.ModelName)
+}

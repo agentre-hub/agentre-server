@@ -69,10 +69,12 @@ type OrgAgentModelOverrideItem struct {
 }
 
 // OrgAgentEffectiveModelItem 是成员这一层之后实际跑的模型：绑供应商时看 provider_key +
-// model_key（model_key 空 = 供应商的默认模型），走 CLI 自身登录时看 cli_model（空 = CLI 默认）。
+// model_key（model_key 空 = 供应商的默认模型，model_name 是解析好的人读名），走 CLI 自身登录
+// 时看 cli_model（空 = CLI 默认）。
 type OrgAgentEffectiveModelItem struct {
 	ProviderKey string `json:"provider_key,omitempty"`
 	ModelKey    string `json:"model_key,omitempty"`
+	ModelName   string `json:"model_name,omitempty"`
 	CLIModel    string `json:"cli_model,omitempty"`
 }
 
