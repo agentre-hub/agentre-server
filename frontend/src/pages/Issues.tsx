@@ -408,6 +408,7 @@ export default function Issues() {
           projects={scopeProjects}
           labels={board.labels}
           agentOptions={agentOptions}
+          agents={agents}
           engineProfiles={engineProfiles}
           engineProfilesLoaded={engineProfilesLoaded}
           catalog={catalog}
