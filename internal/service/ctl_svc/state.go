@@ -17,6 +17,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
+	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 )
 
 // readKinds 是一次读要取的全部同步组类型：资源本身，加上它们的关联行（项目成员、项目
@@ -258,8 +259,9 @@ func (st *state) applyMemberOverride(
 	if json.Unmarshal([]byte(profile.Payload), &pp) != nil {
 		return
 	}
-	model := dispatch.ApplyMemberOverride(o, dispatch.OverrideProfileFrom(pp))
+	model := workspace_svc.ResolveMemberModel(o, dispatch.OverrideProfileFrom(pp), st.liveProvider)
 	doc.ModelOverrideApplicable = model.ModelOverridden
+	doc.ModelOverrideUnavailable = model.ModelTargetUnavailable
 	doc.ReasoningEffortOverrideApplicable = model.EffortOverridden
 	if model.ProviderKey == "" {
 		// 走 CLI 自身登录：这一轮交给 CLI 的模型（空 = CLI 默认）。
@@ -268,6 +270,14 @@ func (st *state) applyMemberOverride(
 		doc.EffectiveModelId = ref.id
 	}
 	doc.EffectiveReasoningEffort = model.ReasoningEffort
+}
+
+// liveProvider 取一家存活的 LLM 供应商行（没有时为 nil）。
+func (st *state) liveProvider(syncID string) *sync_entity.SyncObject {
+	if row := st.bySync[syncID]; row != nil && row.Kind == sync_entity.KindLLMProvider {
+		return row
+	}
+	return nil
 }
 
 // modelIDOf 把（供应商同步标识, 模型 key）换成 ctl 的模型 id；供应商默认（key 空）与查不到

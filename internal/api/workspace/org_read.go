@@ -115,6 +115,13 @@ type OrgAgentItem struct {
 	// 成员上，运行时按引擎配置跑。没有覆盖时两者都是 false。
 	ModelOverrideApplicable           bool `json:"model_override_applicable"`
 	ReasoningEffortOverrideApplicable bool `json:"reasoning_effort_override_applicable"`
+	// ModelOverrideUnavailable 为真 = 覆盖指向的固定模型已停用 / 删除（失效目标）：这一轮按
+	// 引擎配置的模型跑，model_override_applicable 此时为 false。
+	ModelOverrideUnavailable bool `json:"model_override_unavailable"`
+	// ModelOverrideSupported / ReasoningEffortOverrideSupported 报告生效配置的运行时支不支持
+	// 这两项覆盖（共享规则）；antigravity 支持模型覆盖、不下发思考力度。
+	ModelOverrideSupported           bool `json:"model_override_supported"`
+	ReasoningEffortOverrideSupported bool `json:"reasoning_effort_override_supported"`
 	// EffectiveModel / EffectiveReasoningEffort 是成员这一层之后实际跑的值；没有生效的引擎
 	// 配置时模型三项都是空串。
 	EffectiveModel           OrgAgentEffectiveModelItem `json:"effective_model"`

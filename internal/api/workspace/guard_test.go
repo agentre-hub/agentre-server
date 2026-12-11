@@ -140,6 +140,8 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 			// 配置，以及成员这一层之后实际跑的值。全是模型 / 力度的名字与布尔，没有
 			// 一个字段能装下机器上的东西。
 			"ModelOverrideApplicable", "ReasoningEffortOverrideApplicable",
+			// 失效目标与两项覆盖支不支持：布尔，由共享规则给出。
+			"ModelOverrideUnavailable", "ModelOverrideSupported", "ReasoningEffortOverrideSupported",
 			"EffectiveModel", "EffectiveReasoningEffort"},
 		"OrgAgentEngineItem": {"EngineProfileSyncID", "ExecConstraint", "SkillGrantsRuntime", "SkillGrantsJSON",
 			"ModelOverride", "ReasoningEffortOverride"},

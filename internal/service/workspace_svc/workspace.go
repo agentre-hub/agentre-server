@@ -157,6 +157,14 @@ type OrgAgentView struct {
 	// 在成员上、运行时按引擎配置跑；没有覆盖时两者都是 false。
 	ModelOverrideApplicable           bool
 	ReasoningEffortOverrideApplicable bool
+	// ModelOverrideUnavailable 报告覆盖来源对得上、但它指向的固定模型已停用 / 删除（失效目标）：
+	// 这一轮回落到引擎配置的模型，此时 ModelOverrideApplicable 为 false。
+	ModelOverrideUnavailable bool
+	// ModelOverrideSupported / ReasoningEffortOverrideSupported 报告生效配置的运行时支不支持
+	// 这两项覆盖（共享规则 dispatch.MemberOverrideSupported / ReasoningEffortSupported）；
+	// 没有生效配置时都是 false。
+	ModelOverrideSupported           bool
+	ReasoningEffortOverrideSupported bool
 	// EffectiveModel / EffectiveReasoningEffort 是成员这一层之后实际跑的值；没有生效的引擎
 	// 配置时是零值。
 	EffectiveModel           EffectiveModelView
@@ -762,7 +770,7 @@ func (s *workspaceSvc) OrgChart(ctx context.Context, userID int64) (*OrgChartVie
 		inherited := account.engines.Resolve(dispatch.MemberRefs[string]{Department: chain.DepartmentSyncID})
 		// 存着的覆盖、它对**生效**引擎配置适不适用，以及成员这一层之后实际跑的值：判定只有
 		// 共享的 dispatch.ApplyMemberOverride 一份（与桌面端、agentred 同一份）。
-		member := account.memberModel(chain.Payload)
+		member, runtime := account.memberModel(chain.Payload)
 		out.Agents = append(out.Agents, OrgAgentView{
 			SyncID: chain.SyncID, Name: chain.Name, Description: chain.Description,
 			AvatarColor: chain.AvatarColor, AvatarIcon: chain.AvatarIcon,
@@ -772,6 +780,9 @@ func (s *workspaceSvc) OrgChart(ctx context.Context, userID int64) (*OrgChartVie
 			Engine: chain.Payload.Engine, EffectiveEngine: engine, EngineSource: source,
 			InheritedEngine: engineView(inherited.Profile), EngineFollows: follows,
 			ModelOverrideApplicable:           member.ModelOverridden,
+			ModelOverrideUnavailable:          member.ModelTargetUnavailable,
+			ModelOverrideSupported:            dispatch.MemberOverrideSupported(runtime),
+			ReasoningEffortOverrideSupported:  dispatch.ReasoningEffortSupported(runtime),
 			ReasoningEffortOverrideApplicable: member.EffortOverridden,
 			EffectiveModel: EffectiveModelView{
 				ProviderKey: member.ProviderKey, ModelKey: member.ModelKey,

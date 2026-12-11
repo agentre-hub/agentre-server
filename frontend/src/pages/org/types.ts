@@ -94,6 +94,11 @@ export interface OrgAgentItem {
   /** 存着的覆盖对生效的引擎配置适不适用（不适用 = 警告态，运行时按引擎配置跑）。 */
   model_override_applicable?: boolean;
   reasoning_effort_override_applicable?: boolean;
+  /** 覆盖的固定模型已停用 / 删除（失效目标）：这一轮按引擎配置的模型跑，此时 model_override_applicable 为 false。 */
+  model_override_unavailable?: boolean;
+  /** 生效配置的运行时支不支持两项覆盖（共享派发规则）；antigravity 支持模型覆盖、不下发力度。 */
+  model_override_supported?: boolean;
+  reasoning_effort_override_supported?: boolean;
   /** 成员这一层之后实际跑的模型与力度。 */
   effective_model?: OrgAgentEffectiveModelItem;
   effective_reasoning_effort?: string;

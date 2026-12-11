@@ -92,6 +92,32 @@ func TestGet_GivenInapplicableMemberOverride_ThenMarkedNotApplicableAndEffective
 	assert.Equal(t, "max", a.GetEffectiveReasoningEffort())
 }
 
+// Given 覆盖的固定模型 mk-2 已被停用 When get agent Then 标为失效目标：不适用，生效模型是引擎配置的
+// 模型（与桌面端、控制台同一条规则），力度覆盖照用。
+func TestGet_GivenFixedModelDisabled_ThenModelOverrideUnavailableAndEngineModelIsEffective(t *testing.T) {
+	rows := agentWith(`{"name":"Eva","department_sync_id":"dept-1","engine":{` +
+		`"engine_profile_sync_id":"be-1","exec_constraint":{"mode":"any"},` +
+		`"model_override":{"source":"provider","provider_key":"prov-1","model_key":"mk-2"},` +
+		`"reasoning_effort_override":"high"}}`)
+	for _, r := range rows {
+		if r.SyncID == "prov-1" {
+			r.Payload = sealedProvider("prov-1", `{"name":"openrouter","type":"openai","base_url":"https://openrouter.ai/api","api_key":"`+plainAPIKey+`","default_model_key":"mk-1","enabled":true,"models":[{"model_key":"mk-1","model_id":"openai/gpt-5.1","name":"GPT","enabled":true},{"model_key":"mk-2","model_id":"openai/gpt-5.1-mini","name":"GPT mini","enabled":false}],"reach":{"mode":"any"}}`)
+		}
+	}
+	h := setupWith(t, rows)
+
+	resp, err := h.do(t, fromAgentred, get(agentrewire.CtlKind_CTL_KIND_AGENT, 20), false)
+	require.NoError(t, err)
+	a := resp.GetGet().GetResource().GetAgent()
+
+	require.NotNil(t, a.GetModelOverride(), "失效的覆盖仍然带出")
+	assert.True(t, a.GetModelOverrideUnavailable())
+	assert.False(t, a.GetModelOverrideApplicable())
+	assert.Equal(t, modelID("prov-1", "mk-1"), a.GetEffectiveModelId(), "现在跑的是引擎配置的模型")
+	assert.True(t, a.GetReasoningEffortOverrideApplicable())
+	assert.Equal(t, "high", a.GetEffectiveReasoningEffort())
+}
+
 func agentUpdate(doc *agentrewire.CtlAgent, fields ...string) *agentrewire.CtlRequest {
 	return write(&agentrewire.CtlWriteRequest{
 		Op: agentrewire.CtlOp_CTL_OP_UPDATE, Kind: agentrewire.CtlKind_CTL_KIND_AGENT, Id: 20,

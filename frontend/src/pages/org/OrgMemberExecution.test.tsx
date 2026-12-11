@@ -166,6 +166,9 @@ function makeAgent(overrides: Partial<OrgAgentItem> = {}): OrgAgentItem {
     engine_follows: false,
     model_override_applicable: false,
     reasoning_effort_override_applicable: false,
+    // 生效配置 claudecode：两项覆盖都支持（后端按共享派发规则算好）。
+    model_override_supported: true,
+    reasoning_effort_override_supported: true,
     effective_model: {
       provider_key: "prov-1",
       model_key: "mk-sonnet",
@@ -409,6 +412,53 @@ describe("OrgMemberExecution: 模型与力度两行（规格 2026-12-10）", () 
     expect(strip.textContent).toContain("Sonnet 4.5");
   });
 
+  it("失效目标：覆盖的固定模型已停用或删除时，模型行保留它并写「目标已失效」与现在跑的模型", () => {
+    const { container } = renderExec(
+      makeAgent({
+        engine: {
+          engine_profile_sync_id: "ep-prov",
+          exec_constraint: { mode: "any" },
+          model_override: {
+            source: "provider",
+            provider_key: "prov-1",
+            model_key: "mk-haiku",
+          },
+        },
+        model_override_applicable: false,
+        model_override_unavailable: true,
+      }),
+    );
+    const strip = container.querySelector(
+      '[data-slot="org-member-model-strip"]',
+    ) as HTMLElement;
+    expect(strip.textContent).toContain("目标已失效");
+    expect(strip.textContent).toContain("Sonnet 4.5");
+    expect(strip.textContent).not.toContain("不适用于当前引擎");
+  });
+
+  it("antigravity 上存着力度覆盖：力度行保留它并标为不适用，而不是整行隐藏", () => {
+    const { container } = renderExec(
+      makeAgent({
+        engine: {
+          engine_profile_sync_id: "ep-ag",
+          exec_constraint: { mode: "any" },
+          reasoning_effort_override: "high",
+        },
+        effective_engine: {
+          sync_id: "ep-ag",
+          name: "Antigravity",
+          runtime: "antigravity",
+        },
+        reasoning_effort_override_supported: false,
+      }),
+    );
+    const strip = container.querySelector(
+      '[data-slot="org-member-model-strip"]',
+    ) as HTMLElement;
+    expect(strip.textContent).toContain("high");
+    expect(strip.textContent).toContain("不适用于当前引擎");
+  });
+
   it("状态 5（不支持的运行时）：openclaw 不渲染两行；antigravity 只渲染模型行不渲染力度行", () => {
     const openclaw = renderExec(
       makeAgent({
@@ -421,6 +471,8 @@ describe("OrgMemberExecution: 模型与力度两行（规格 2026-12-10）", () 
           name: "OpenClaw",
           runtime: "openclaw",
         },
+        model_override_supported: false,
+        reasoning_effort_override_supported: false,
       }),
     );
     expect(
@@ -439,6 +491,7 @@ describe("OrgMemberExecution: 模型与力度两行（规格 2026-12-10）", () 
           name: "Antigravity",
           runtime: "antigravity",
         },
+        reasoning_effort_override_supported: false,
       }),
     );
     const strip = ag.container.querySelector(

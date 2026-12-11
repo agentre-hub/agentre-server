@@ -363,6 +363,13 @@ func TestUpdateOrgObject_GivenEffortTheRuntimeCannotTake_ThenRejectedBeforeWriti
 func TestOrgChart_GivenMemberOverrides_ThenCarriesStoredApplicableAndEffectiveValues(t *testing.T) {
 	ctx, mObj, _, _, svc := setupWorkspaceTest(t)
 	rows := []*sync_entity.SyncObject{
+		orgRow(t, sync_entity.KindLLMProvider, "prov-1", map[string]any{
+			"name": "openrouter", "type": "openai", "enabled": true, "default_model_key": "mk-1",
+			"models": []any{
+				map[string]any{"model_key": "mk-1", "model_id": "openai/gpt-5.1", "name": "GPT", "enabled": true},
+				map[string]any{"model_key": "mk-2", "model_id": "openai/gpt-5.1-mini", "name": "GPT mini", "enabled": true},
+			},
+		}),
 		orgRow(t, syncwire.KindEngineProfile, "ep-provider", map[string]any{
 			"type": "claudecode", "name": "公司的 Claude", "provider_key": "prov-1", "model_key": "mk-1",
 			"reasoning_effort": "medium"}),
@@ -430,13 +437,13 @@ func TestOrgChart_GivenMemberOverrides_ThenCarriesStoredApplicableAndEffectiveVa
 	assert.Equal(t, "high", member.Engine.ReasoningEffort)
 	assert.True(t, member.ModelOverrideApplicable)
 	assert.True(t, member.ReasoningEffortOverrideApplicable)
-	assert.Equal(t, EffectiveModelView{ProviderKey: "prov-1", ModelKey: "mk-2"}, member.EffectiveModel)
+	assert.Equal(t, EffectiveModelView{ProviderKey: "prov-1", ModelKey: "mk-2", ModelName: "GPT mini"}, member.EffectiveModel)
 	assert.Equal(t, "high", member.EffectiveReasoningEffort)
 
 	stale := byID["a-stale"]
 	assert.False(t, stale.ModelOverrideApplicable, "覆盖指向别的供应商：不适用")
 	assert.True(t, stale.ReasoningEffortOverrideApplicable, "力度与模型来源无关")
-	assert.Equal(t, EffectiveModelView{ProviderKey: "prov-1", ModelKey: "mk-1"}, stale.EffectiveModel,
+	assert.Equal(t, EffectiveModelView{ProviderKey: "prov-1", ModelKey: "mk-1", ModelName: "GPT"}, stale.EffectiveModel,
 		"不适用时运行按引擎配置的模型")
 	assert.Equal(t, "max", stale.EffectiveReasoningEffort)
 
@@ -454,7 +461,7 @@ func TestOrgChart_GivenMemberOverrides_ThenCarriesStoredApplicableAndEffectiveVa
 	plain := byID["a-plain"]
 	assert.Nil(t, plain.Engine.Model)
 	assert.False(t, plain.ModelOverrideApplicable)
-	assert.Equal(t, EffectiveModelView{ProviderKey: "prov-1", ModelKey: "mk-1"}, plain.EffectiveModel)
+	assert.Equal(t, EffectiveModelView{ProviderKey: "prov-1", ModelKey: "mk-1", ModelName: "GPT"}, plain.EffectiveModel)
 	assert.Equal(t, "medium", plain.EffectiveReasoningEffort)
 }
 
@@ -524,4 +531,93 @@ func TestOrgChart_GivenProviderCatalog_ThenResolvesEffectiveModelName(t *testing
 	assert.Equal(t, "Opus 4.5", byID["a-default"].EffectiveModel.ModelName)
 	assert.Equal(t, "claude-haiku-4-5", byID["a-noname"].EffectiveModel.ModelName)
 	assert.Equal(t, "Bare", byID["a-bare"].EffectiveModel.ModelName)
+}
+
+// Given 成员覆盖的固定模型已停用 / 已删 / 供应商已删 When 读组织面 Then 标为失效目标：不适用，
+// 生效模型是引擎配置的模型，力度覆盖照用（规格 2026-12-10 决策 8 与「不适用的判定」末段）。
+func TestOrgChart_GivenFixedModelDisabledOrDeleted_ThenUnavailableAndEngineModelEffective(t *testing.T) {
+	ctx, mObj, _, _, svc := setupWorkspaceTest(t)
+	member := func(name, providerKey, modelKey string) map[string]any {
+		return map[string]any{"name": name, "engine": map[string]any{
+			"engine_profile_sync_id":    "ep-provider",
+			"model_override":            map[string]any{"source": "provider", "provider_key": providerKey, "model_key": modelKey},
+			"reasoning_effort_override": "high",
+		}}
+	}
+	rows := append(overrideAccount(t),
+		orgRow(t, sync_entity.KindAgent, "a-disabled", member("Off", "prov-1", "mk-off")),
+		orgRow(t, sync_entity.KindAgent, "a-gone", member("Gone", "prov-1", "mk-gone")),
+		orgRow(t, sync_entity.KindAgent, "a-fine", member("Fine", "prov-1", "mk-1")),
+	)
+	rows = append(rows, orgRow(t, sync_entity.KindAgent, "a-deadprov", map[string]any{
+		"name": "Dead", "engine": map[string]any{
+			"engine_profile_sync_id": "ep-deadprov",
+			"model_override":         map[string]any{"source": "provider", "provider_key": "prov-dead", "model_key": "mk-1"},
+		}}),
+		orgRow(t, syncwire.KindEngineProfile, "ep-deadprov", map[string]any{
+			"type": "claudecode", "name": "死供应商", "provider_key": "prov-dead", "model_key": "mk-9"}))
+	mObj.EXPECT().ListByKinds(ctx, int64(7), orgReadKinds).Return(rows, nil)
+
+	got, err := svc.OrgChart(ctx, 7)
+	require.NoError(t, err)
+	byID := map[string]OrgAgentView{}
+	for _, a := range got.Agents {
+		byID[a.SyncID] = a
+	}
+
+	for _, id := range []string{"a-disabled", "a-gone"} {
+		a := byID[id]
+		assert.True(t, a.ModelOverrideUnavailable, id)
+		assert.False(t, a.ModelOverrideApplicable, id)
+		assert.Equal(t, "prov-1", a.EffectiveModel.ProviderKey, id)
+		assert.Equal(t, "mk-1", a.EffectiveModel.ModelKey, id+"：现在跑的是引擎配置的模型")
+		assert.True(t, a.ReasoningEffortOverrideApplicable, id+"：力度覆盖照用")
+		assert.Equal(t, "high", a.EffectiveReasoningEffort, id)
+	}
+	dead := byID["a-deadprov"]
+	assert.True(t, dead.ModelOverrideUnavailable, "供应商已删：固定模型同样失效")
+	assert.False(t, dead.ModelOverrideApplicable)
+	assert.Equal(t, "mk-9", dead.EffectiveModel.ModelKey)
+
+	fine := byID["a-fine"]
+	assert.False(t, fine.ModelOverrideUnavailable)
+	assert.True(t, fine.ModelOverrideApplicable)
+}
+
+// Given 三种运行时 When 读组织面 Then 模型 / 力度是否支持由共享规则给出：antigravity 支持模型覆盖、
+// 不下发力度；openclaw 两项都不支持；没有生效配置两项都不支持。
+func TestOrgChart_GivenRuntimes_ThenReportsWhichOverridesTheyAccept(t *testing.T) {
+	ctx, mObj, _, _, svc := setupWorkspaceTest(t)
+	agent := func(name, engine string) map[string]any {
+		return map[string]any{"name": name, "engine": map[string]any{
+			"engine_profile_sync_id":    engine,
+			"reasoning_effort_override": "high",
+		}}
+	}
+	rows := append(overrideAccount(t),
+		orgRow(t, syncwire.KindEngineProfile, "ep-anti", map[string]any{
+			"type": "antigravity", "name": "Anti", "provider_key": "prov-1", "model_key": "mk-1"}),
+		orgRow(t, sync_entity.KindAgent, "a-claude", agent("C", "ep-provider")),
+		orgRow(t, sync_entity.KindAgent, "a-anti", agent("A", "ep-anti")),
+		orgRow(t, sync_entity.KindAgent, "a-claw", agent("O", "ep-openclaw")),
+		orgRow(t, sync_entity.KindAgent, "a-none", map[string]any{"name": "N", "engine": map[string]any{
+			"engine_profile_sync_id": "ep-missing"}}),
+	)
+	mObj.EXPECT().ListByKinds(ctx, int64(7), orgReadKinds).Return(rows, nil)
+
+	got, err := svc.OrgChart(ctx, 7)
+	require.NoError(t, err)
+	byID := map[string]OrgAgentView{}
+	for _, a := range got.Agents {
+		byID[a.SyncID] = a
+	}
+	assert.True(t, byID["a-claude"].ModelOverrideSupported)
+	assert.True(t, byID["a-claude"].ReasoningEffortOverrideSupported)
+	assert.True(t, byID["a-anti"].ModelOverrideSupported)
+	assert.False(t, byID["a-anti"].ReasoningEffortOverrideSupported, "antigravity 不下发思考力度")
+	assert.False(t, byID["a-anti"].ReasoningEffortOverrideApplicable)
+	assert.False(t, byID["a-claw"].ModelOverrideSupported)
+	assert.False(t, byID["a-claw"].ReasoningEffortOverrideSupported)
+	assert.False(t, byID["a-none"].ModelOverrideSupported)
+	assert.False(t, byID["a-none"].ReasoningEffortOverrideSupported)
 }

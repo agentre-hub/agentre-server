@@ -238,8 +238,13 @@ export function OrgMemberExecution({
         />
         <OrgMemberModelStrip
           profile={effectiveProfile && memberModelProfile(effectiveProfile)}
+          modelOverrideSupported={agent.model_override_supported ?? false}
+          reasoningEffortOverrideSupported={
+            agent.reasoning_effort_override_supported ?? false
+          }
           modelOverride={modelOverride}
           modelOverrideApplicable={agent.model_override_applicable ?? false}
+          modelOverrideUnavailable={agent.model_override_unavailable ?? false}
           reasoningEffortOverride={agent.engine.reasoning_effort_override ?? ""}
           catalog={pickerCatalog}
           cliCatalog={cli.catalog}

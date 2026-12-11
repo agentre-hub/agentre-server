@@ -75,32 +75,47 @@ func (a *dispatchAccount) memberEngine(agent syncwire.AgentPayload) dispatch.Eff
 	})
 }
 
-// memberModel 是成员这一层之后实际跑的值：哪一项用了成员的覆盖、这一轮实际跑什么。没有生效的
-// 引擎配置时是零值（两项都不适用、没有生效值）。规则本身只有共享的
-// dispatch.ApplyMemberOverride 一份，这里只把引擎配置载荷换成它的输入。
-func (a *dispatchAccount) memberModel(agent syncwire.AgentPayload) dispatch.MemberModel {
+// memberModel 是成员这一层之后实际跑的值：哪一项用了成员的覆盖、这一轮实际跑什么，以及生效
+// 引擎配置的运行时（视图据它报告两项覆盖支不支持）。没有生效的引擎配置时是零值（两项都不
+// 适用、没有生效值、运行时为空）。规则本身只有共享的 dispatch 那一份，见 ResolveMemberModel。
+func (a *dispatchAccount) memberModel(agent syncwire.AgentPayload) (dispatch.MemberModel, string) {
 	profile := a.memberEngine(agent).Profile
 	if profile == nil {
-		return dispatch.MemberModel{}
+		return dispatch.MemberModel{}, ""
 	}
 	var pp syncwire.EngineProfilePayload
 	_ = json.Unmarshal([]byte(profile.Payload), &pp)
-	return dispatch.ApplyMemberOverride(agent.Engine.MemberOverride, dispatch.OverrideProfileFrom(pp))
+	op := dispatch.OverrideProfileFrom(pp)
+	return ResolveMemberModel(agent.Engine.MemberOverride, op, a.provider), op.Runtime
 }
 
-// overrideModelUsable 报告成员模型覆盖指向的目标还在不在：只有供应商来源的固定模型要查（供应商
-// 存活、目录里有它并且启用，与写入时的 checkOverrideModelInProvider 同一条）；供应商默认与 CLI
-// 来源没有可失效的目标。
-func (a *dispatchAccount) overrideModelUsable(o *syncwire.ModelOverride) bool {
-	if o == nil || o.Source != syncwire.ModelOverrideSourceProvider || o.ModelKey == "" {
-		return true
+// provider 取一家存活的 LLM 供应商行（没有时为 nil）。
+func (a *dispatchAccount) provider(key string) *sync_entity.SyncObject {
+	return a.live(sync_entity.KindLLMProvider, key)
+}
+
+// ResolveMemberModel 把成员覆盖落到一份引擎配置上，并按账号里的供应商目录核对覆盖指向的固定
+// 模型：已停用 / 删除（供应商或模型）时按共享规则标为失效目标，这一轮回落到引擎配置的模型，
+// 力度覆盖照用。控制台读接口、新会话「跟随」与账号模式 agrctl 共用这一处；provider 取一家
+// 存活的供应商行，没有时返回 nil。
+func ResolveMemberModel(
+	o syncwire.MemberOverride, p dispatch.OverrideProfile, provider func(key string) *sync_entity.SyncObject,
+) dispatch.MemberModel {
+	m := dispatch.ApplyMemberOverride(o, p)
+	if m.ModelOverridden && dispatch.HasModelTarget(o.Model) && !modelTargetUsable(provider(o.Model.ProviderKey), o.Model.ModelKey) {
+		return m.WithUnavailableModelTarget(p)
 	}
-	row := a.live(sync_entity.KindLLMProvider, o.ProviderKey)
+	return m
+}
+
+// modelTargetUsable 报告供应商行还在、目录里有这个模型并且启用（与写入时的
+// checkOverrideModelInProvider 同一条）。
+func modelTargetUsable(row *sync_entity.SyncObject, modelKey string) bool {
 	if row == nil {
 		return false
 	}
 	var p syncwire.LLMProviderPayload
-	return json.Unmarshal([]byte(row.Payload), &p) == nil && providerHasEnabledModel(p, o.ModelKey)
+	return json.Unmarshal([]byte(row.Payload), &p) == nil && providerHasEnabledModel(p, modelKey)
 }
 
 // providerModelName 把供应商 + 模型 key（空 = 供应商默认模型）翻成人读型号名（供组织索引行尾
@@ -320,13 +335,7 @@ func (s *workspaceSvc) WebDispatchPlan(
 	if memberRow != nil && dispatch.SessionUsesMemberEngine(engineRow.SyncID, memberRow.SyncID) {
 		override = agent.Engine.MemberOverride
 	}
-	profile := dispatch.OverrideProfileFrom(pp)
-	resolved := dispatch.ApplyMemberOverride(override, profile)
-	if resolved.ModelOverridden && !dc.account.overrideModelUsable(override.Model) {
-		// 覆盖的固定模型已停用 / 删除：agentred 跑这一轮时回落到引擎配置的模型（力度覆盖照用），
-		// 跟随显示与之一致。
-		resolved.ModelKey, resolved.CLIModel = profile.ModelKey, profile.CLIDefaultModel
-	}
+	resolved := ResolveMemberModel(override, dispatch.OverrideProfileFrom(pp), dc.account.provider)
 	plan.EffectiveModel = EffectiveModelView{
 		ProviderKey: resolved.ProviderKey, ModelKey: resolved.ModelKey, CLIModel: resolved.CLIModel,
 	}

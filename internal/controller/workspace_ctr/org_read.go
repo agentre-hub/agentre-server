@@ -43,6 +43,9 @@ func (w *Workspace) OrgChart(c *gin.Context, req *api.OrgChartRequest) (*api.Org
 			EngineFollows:                     a.EngineFollows,
 			ModelOverrideApplicable:           a.ModelOverrideApplicable,
 			ReasoningEffortOverrideApplicable: a.ReasoningEffortOverrideApplicable,
+			ModelOverrideUnavailable:          a.ModelOverrideUnavailable,
+			ModelOverrideSupported:            a.ModelOverrideSupported,
+			ReasoningEffortOverrideSupported:  a.ReasoningEffortOverrideSupported,
 			EffectiveModel: api.OrgAgentEffectiveModelItem{
 				ProviderKey: a.EffectiveModel.ProviderKey, ModelKey: a.EffectiveModel.ModelKey,
 				ModelName: a.EffectiveModel.ModelName, CLIModel: a.EffectiveModel.CLIModel,
