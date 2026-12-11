@@ -356,6 +356,24 @@ func TestUpdateOrgObject_GivenEffortTheRuntimeCannotTake_ThenRejectedBeforeWriti
 	}
 }
 
+// Given 引擎支持力度、但值不是 low / medium / high / xhigh / max When 控制台 / 账号模式写入
+// Then 30001 且什么都不写（不会同步到桌面、更不会变成 --effort banana）；合法档位照旧存下，
+// 空串清除。
+func TestUpdateOrgObject_GivenUnknownEffortLevel_ThenInvalidParameterAndNothingWritten(t *testing.T) {
+	for _, bad := range []string{"banana", "High", "extreme"} {
+		t.Run(bad, func(t *testing.T) {
+			ctx, mObj, _, _, svc := setupWorkspaceTest(t)
+			mObj.EXPECT().FindForUpdate(gomock.Any(), int64(7), "agent-1").Return(overrideMember(t, "ep-provider"), nil)
+
+			_, err := svc.UpdateOrgObject(ctx, OrgWriteInput{
+				UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-1",
+				Fields: map[string]any{"engine": map[string]any{"reasoning_effort_override": bad}},
+			})
+			assertWriteCode(t, err, code.InvalidParameter)
+		})
+	}
+}
+
 // ── 读：存着的覆盖、适不适用与生效值 ──────────────────────────────────────
 
 // Given 成员带着覆盖、生效的引擎配置各有不同 When 读组织面 Then 每一项都带着存着的覆盖、

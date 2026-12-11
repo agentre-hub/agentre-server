@@ -1291,6 +1291,10 @@ func checkMemberOverride(ctx context.Context, in OrgWriteInput, payload string) 
 	// 只有真的落了值才需要判：清除（显式 null / 空串）不改数据来源，也没有可判的东西。
 	checkModel := modelSent && rawModel != nil
 	checkEffort := effortSent && effort != ""
+	// 档位词表只有 syncwire 一份：不认识的档位会被同步到桌面、原样当 --effort 交给 CLI，所以先拒。
+	if checkEffort && !syncwire.ValidReasoningEffort(effort) {
+		return i18n.NewError(ctx, code.InvalidParameter)
+	}
 	if !checkModel && !checkEffort {
 		return nil
 	}
