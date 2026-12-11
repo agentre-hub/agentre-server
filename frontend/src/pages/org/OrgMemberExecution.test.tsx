@@ -388,6 +388,78 @@ describe("OrgMemberExecution: 模型与力度两行（规格 2026-12-10）", () 
     });
   });
 
+  // 手动刷新只作用于那一次：之后引擎配置一改（换环境、换力度…）重新取目录时照常走缓存，而不是
+  // 每次都强制在设备上重新起一遍 CLI。
+  it("CLI 目录：点过一次刷新后，配置变了再取目录时不再强制刷新", async () => {
+    const cliAgent = makeAgent({
+      engine: {
+        engine_profile_sync_id: "ep-cli",
+        exec_constraint: { mode: "any" },
+      },
+      effective_engine: {
+        sync_id: "ep-cli",
+        name: "本机 Claude",
+        runtime: "claudecode",
+      },
+      effective_model: { cli_model: "claude-sonnet-4-5" },
+      effective_reasoning_effort: "high",
+    });
+    const view = (profiles: OrgEngineProfileItem[]) => (
+      <ThemeProvider>
+        <MemoryRouter>
+          <OrgMemberExecution
+            agent={cliAgent}
+            departmentBySync={DEPT_MAP}
+            engineProfiles={profiles}
+            providers={PROVIDERS}
+            onSaveEngine={vi.fn()}
+          />
+        </MemoryRouter>
+      </ThemeProvider>
+    );
+    const { container, rerender } = render(view(PROFILES));
+    await waitFor(() =>
+      expect(mockedListCLIModelsOn).toHaveBeenLastCalledWith(
+        "fp-1",
+        expect.objectContaining({ sync_id: "ep-cli" }),
+        { refresh: false },
+        "",
+      ),
+    );
+
+    const strip = container.querySelector(
+      '[data-slot="org-member-model-strip"]',
+    ) as HTMLElement;
+    fireEvent.click(within(strip).getByRole("button", { name: "模型" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "刷新 CLI 模型" }),
+    );
+    await waitFor(() =>
+      expect(mockedListCLIModelsOn).toHaveBeenLastCalledWith(
+        "fp-1",
+        expect.objectContaining({ sync_id: "ep-cli" }),
+        { refresh: true },
+        "",
+      ),
+    );
+
+    rerender(
+      view(
+        PROFILES.map((p) =>
+          p.sync_id === "ep-cli" ? { ...p, env_json: '{"A":"1"}' } : p,
+        ),
+      ),
+    );
+    await waitFor(() =>
+      expect(mockedListCLIModelsOn).toHaveBeenLastCalledWith(
+        "fp-1",
+        expect.objectContaining({ sync_id: "ep-cli", env_json: '{"A":"1"}' }),
+        { refresh: false },
+        "",
+      ),
+    );
+  });
+
   it("状态 4（覆盖不适用）：模型选择器呈警告态，主行保留旧覆盖、副行提示当前实际运行的模型", () => {
     const { container } = renderExec(
       makeAgent({

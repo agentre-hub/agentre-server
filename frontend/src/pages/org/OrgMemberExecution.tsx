@@ -24,8 +24,8 @@ import {
   OrgMemberAvailability,
   OrgMemberModelStrip,
   supportsCLIModel,
+  useCLIModels,
   type BackendType,
-  type CliModelCatalog,
   type OrgAvailabilityState,
   type OrgEngineProfileOption,
   type OrgExecConstraint,
@@ -298,59 +298,41 @@ function useMemberCLIModels(
     supportsCLIModel(profile.type as BackendType) &&
     sourceFingerprint !== "";
 
-  const [refreshCount, setRefreshCount] = React.useState(0);
-  const [settled, setSettled] = React.useState<{
-    key: string;
-    catalog: CliModelCatalog;
-  } | null>(null);
-
-  const requestKey = enabled
-    ? `${sourceFingerprint}|${profile.sync_id}|${profile.type}|${profile.env_json ?? ""}|${profile.reasoning_effort ?? ""}|${profile.config?.defaultPermissionMode ?? ""}|${refreshCount}`
-    : "";
-
-  useAliveEffect(
-    (alive) => {
-      if (!enabled || !profile) return;
-      const refresh = refreshCount > 0;
-      void deviceCLIPath(sourceFingerprint, profile.type)
-        .then((cliPath) =>
-          listCLIModelsOn(
-            sourceFingerprint,
-            {
-              sync_id: profile.sync_id,
-              type: profile.type,
-              env_json: profile.env_json ?? "",
-              reasoning_effort: profile.reasoning_effort ?? "",
-              config: profile.config ?? null,
-              provider_key: profile.provider_key,
-              model_key: profile.model_key,
-            },
-            { refresh },
-            cliPath,
-          ),
-        )
-        .then((catalog) => {
-          if (alive()) setSettled({ key: requestKey, catalog });
-        })
-        .catch((err: unknown) => {
-          if (alive()) {
-            setSettled({
-              key: requestKey,
-              catalog: {
-                models: [],
-                error: err instanceof Error ? err.message : String(err),
-              },
-            });
-          }
-        });
+  // 取目录、换配置时清空、刷新只作用于那一次，都交给共享的 useCLIModels（与会话模型胶囊、
+  // 引擎配置编辑框同一个 hook）；这里只给出「在哪台设备上、按这份配置」取目录的那一步。配置
+  // 或设备一变，listCLIModels 换引用，hook 就按缓存重取一次。
+  const listCLIModels = React.useCallback(
+    async ({ refresh }: { refresh: boolean }) => {
+      if (!profile) return { models: [] };
+      const cliPath = await deviceCLIPath(sourceFingerprint, profile.type);
+      return listCLIModelsOn(
+        sourceFingerprint,
+        {
+          sync_id: profile.sync_id,
+          type: profile.type,
+          env_json: profile.env_json ?? "",
+          reasoning_effort: profile.reasoning_effort ?? "",
+          config: profile.config ?? null,
+          provider_key: profile.provider_key,
+          model_key: profile.model_key,
+        },
+        { refresh },
+        cliPath,
+      );
     },
-    [enabled, profile, sourceFingerprint, refreshCount, requestKey],
+    [profile, sourceFingerprint],
   );
+  // 共享 hook 认的是数字引擎配置 id；本站按 sync_id 寻址，换配置时 listCLIModels 换引用
+  // 就会重取，这里只需要一个非零的占位。
+  const directory = useCLIModels({
+    engineProfileId: enabled ? 1 : undefined,
+    enabled,
+    listCLIModels,
+  });
 
-  const current = settled?.key === requestKey ? settled.catalog : undefined;
   return {
-    catalog: enabled ? current : undefined,
-    loading: enabled && current === undefined,
-    refresh: () => setRefreshCount((n) => n + 1),
+    catalog: enabled ? directory.catalog : undefined,
+    loading: enabled && directory.loading,
+    refresh: directory.refresh,
   };
 }
