@@ -356,3 +356,54 @@ func TestOrgChart_GivenDepartmentCycle_ThenFollowingNeverLandsOnTheDepartmentsOw
 	require.Len(t, got.Agents, 1)
 	assert.Equal(t, "p-a", got.Agents[0].EffectiveEngine.SyncID, "算部门的继承不影响成员的结果")
 }
+
+// 控制台已有会话的「跟随」要和新会话、agentred 的这一轮同一口径（规格 2026-12-10 决策 3）：
+// 总览的成员清单带成员这一层之后实际跑的模型与力度，覆盖的固定模型失效时回落到引擎配置。
+func TestListAccountAgents_GivenMemberOverride_ThenCarriesEffectiveModelAndEffort(t *testing.T) {
+	f := newDispatchFixture(t)
+	reachable := syncwire.LLMProviderReach{Mode: "any"}
+	f.row(sync_entity.KindLLMProvider, "prov-1", syncwire.LLMProviderPayload{
+		Name: "Main", Enabled: true, Reach: reachable, Models: []syncwire.LLMProviderModel{
+			{ModelKey: "mk-1", Enabled: true}, {ModelKey: "mk-2", Enabled: true}, {ModelKey: "mk-off", Enabled: false},
+		},
+	})
+	f.row(syncwire.KindEngineProfile, "ep-prov", syncwire.EngineProfilePayload{
+		Type: "claudecode", Name: "标准", ProviderKey: "prov-1", ModelKey: "mk-1",
+		ReasoningEffort: "medium", AccountDefault: true,
+	})
+	f.row(syncwire.KindEngineProfile, "ep-cli", syncwire.EngineProfilePayload{
+		Type: "claudecode", Name: "本机 Claude", ReasoningEffort: "high",
+	})
+	member := func(id, ep string, m *syncwire.ModelOverride, effort string) {
+		f.row(sync_entity.KindAgent, id, syncwire.AgentPayload{
+			Name: id, Engine: syncwire.AgentEnginePayload{
+				EngineProfileSyncID: ep,
+				MemberOverride:      syncwire.MemberOverride{Model: m, ReasoningEffort: effort},
+			},
+		})
+	}
+	member("a-over", "ep-prov",
+		&syncwire.ModelOverride{Source: syncwire.ModelOverrideSourceProvider, ProviderKey: "prov-1", ModelKey: "mk-2"}, "low")
+	member("a-off", "ep-prov",
+		&syncwire.ModelOverride{Source: syncwire.ModelOverrideSourceProvider, ProviderKey: "prov-1", ModelKey: "mk-off"}, "low")
+	member("a-cli", "ep-cli",
+		&syncwire.ModelOverride{Source: syncwire.ModelOverrideSourceCLI, Runtime: "claudecode", CLIModel: "opus"}, "")
+	member("a-plain", "ep-prov", nil, "")
+
+	got, err := f.svc.ListAccountAgents(f.ctx, 7)
+	require.NoError(t, err)
+	byID := map[string]AgentView{}
+	for _, a := range got {
+		byID[a.SyncID] = a
+	}
+
+	assert.Equal(t, EffectiveModelView{ProviderKey: "prov-1", ModelKey: "mk-2"}, byID["a-over"].EffectiveModel)
+	assert.Equal(t, "low", byID["a-over"].EffectiveReasoningEffort)
+	assert.Equal(t, EffectiveModelView{ProviderKey: "prov-1", ModelKey: "mk-1"}, byID["a-off"].EffectiveModel,
+		"覆盖的固定模型已停用：回落到引擎配置的模型")
+	assert.Equal(t, "low", byID["a-off"].EffectiveReasoningEffort, "力度覆盖照用")
+	assert.Equal(t, EffectiveModelView{CLIModel: "opus"}, byID["a-cli"].EffectiveModel)
+	assert.Equal(t, "high", byID["a-cli"].EffectiveReasoningEffort, "没有力度覆盖：引擎配置的档位")
+	assert.Equal(t, EffectiveModelView{ProviderKey: "prov-1", ModelKey: "mk-1"}, byID["a-plain"].EffectiveModel)
+	assert.Equal(t, "medium", byID["a-plain"].EffectiveReasoningEffort)
+}

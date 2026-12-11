@@ -27,6 +27,11 @@ func (w *Workspace) ListAgents(c *gin.Context, req *api.ListAgentsRequest) (*api
 			AvatarIcon: a.AvatarIcon, ProjectSyncIDs: a.ProjectSyncIDs,
 			DepartmentName: a.DepartmentName, Engine: engineItem(a.Engine),
 			EngineFollows: a.EngineFollows, Runnable: a.Runnable,
+			EffectiveModel: api.OrgAgentEffectiveModelItem{
+				ProviderKey: a.EffectiveModel.ProviderKey, ModelKey: a.EffectiveModel.ModelKey,
+				ModelName: a.EffectiveModel.ModelName, CLIModel: a.EffectiveModel.CLIModel,
+			},
+			EffectiveReasoningEffort: a.EffectiveReasoningEffort,
 		}
 		resp.Agents = append(resp.Agents, item)
 	}

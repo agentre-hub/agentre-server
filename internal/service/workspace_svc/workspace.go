@@ -51,6 +51,10 @@ type AgentView struct {
 	EngineFollows bool
 	// Runnable 是派发规则（不带项目）判下来有没有一台设备能跑它。
 	Runnable bool
+	// EffectiveModel / EffectiveReasoningEffort 是成员这一层之后实际跑的值（覆盖的固定模型失效时
+	// 回落到引擎配置）：控制台已有会话的「跟随」只在会话用的就是成员生效的那份引擎配置时取它。
+	EffectiveModel           EffectiveModelView
+	EffectiveReasoningEffort string
 }
 
 // RunnableAgentView 是 agentred 展开的「能跑的 Agent」一项：派发规则（不带项目）判这台机器
@@ -540,12 +544,17 @@ func (s *workspaceSvc) ListAccountAgents(ctx context.Context, userID int64) ([]A
 		if err != nil {
 			return nil, err
 		}
+		member, _ := dc.account.memberModel(chain.Payload)
 		out = append(out, AgentView{
 			SyncID: chain.SyncID, Name: chain.Name,
 			AvatarColor: chain.AvatarColor, AvatarIcon: chain.AvatarIcon,
 			DepartmentName: deptName[chain.DepartmentSyncID],
 			ProjectSyncIDs: projectsByAgent[chain.SyncID],
 			Engine:         engine, EngineFollows: follows, Runnable: len(eligible) > 0,
+			EffectiveModel: EffectiveModelView{
+				ProviderKey: member.ProviderKey, ModelKey: member.ModelKey, CLIModel: member.CLIModel,
+			},
+			EffectiveReasoningEffort: member.ReasoningEffort,
 		})
 	}
 	return out, nil

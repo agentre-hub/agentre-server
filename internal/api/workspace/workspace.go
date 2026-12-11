@@ -30,6 +30,10 @@ type AgentItem struct {
 	EngineFollows bool `json:"engine_follows"`
 	// Runnable 是派发规则（不带项目）判下来此刻有没有一台设备能跑它。
 	Runnable bool `json:"runnable"`
+	// EffectiveModel / EffectiveReasoningEffort 是成员这一层之后实际跑的值（覆盖的固定模型失效时
+	// 回落到引擎配置）：已有会话的「跟随」在会话用的就是成员生效的那份配置时显示它。
+	EffectiveModel           OrgAgentEffectiveModelItem `json:"effective_model"`
+	EffectiveReasoningEffort string                     `json:"effective_reasoning_effort,omitempty"`
 }
 
 type ListAgentsResponse struct {

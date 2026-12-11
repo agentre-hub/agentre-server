@@ -45,6 +45,9 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 		"AgentItem": {
 			"SyncID", "Name", "AvatarColor", "AvatarIcon", "ProjectSyncIDs",
 			"DepartmentName", "Engine", "EngineFollows", "Runnable",
+			// 成员这一层之后实际跑的模型与力度（规格 2026-12-10）：模型 / 力度的名字，与读组织的
+			// 那两个同一类。
+			"EffectiveModel", "EffectiveReasoningEffort",
 		},
 		"DispatchTargetResponse": {"AgentSyncID", "Found", "ChosenBy", "Engine", "Devices", "Chosen", "Projects",
 			"EffectiveModel", "EffectiveReasoningEffort"},
