@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/agentre-hub/agentre/pkg/wire/agentrewire"
+	"github.com/agentre-hub/agentre/pkg/wire/ctldoc"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
@@ -148,6 +148,9 @@ func mergeDoc(kind agentrewire.CtlKind, op agentrewire.CtlOp, cur, req *agentrew
 			return nil, badRequest("%s field %q cannot be written by %s", kindNames[kind], f, opName(op))
 		}
 		set[f] = true
+		if kind == agentrewire.CtlKind_CTL_KIND_AGENT && ctldoc.MergeAgentOverride(next.GetAgent(), req.GetAgent(), f) {
+			continue
+		}
 		if f == "configJson" {
 			merged, err := mergeConfigJSON(nm.Get(fd).String(), rm.Get(fd).String())
 			if err != nil {
@@ -256,7 +259,7 @@ func (st *state) format(kind agentrewire.CtlKind, m protoreflect.Message, fd pro
 		if !m.Has(fd) {
 			return nil
 		}
-		s := st.modelOverrideLabel(v.Message().Interface().(*agentrewire.CtlModelOverride))
+		s := ctldoc.ModelOverrideLabel(v.Message().Interface().(*agentrewire.CtlModelOverride), st.refName)
 		return &s
 	}
 	if kind == agentrewire.CtlKind_CTL_KIND_PROVIDER && name == "defaultModelKey" {
@@ -291,23 +294,6 @@ func (st *state) format(kind agentrewire.CtlKind, m protoreflect.Message, fd pro
 	}
 	s := fmt.Sprint(v.Interface())
 	return &s
-}
-
-// modelOverrideLabel 把成员的模型覆盖写成 来源/值，取值的写法与 agrctl 的 flag 一致：
-// 供应商/ModelID、供应商/provider-default、运行时/CLI 模型、运行时/cli-default。
-func (st *state) modelOverrideLabel(o *agentrewire.CtlModelOverride) string {
-	if o.GetSource() == syncwire.ModelOverrideSourceCLI {
-		model := o.GetCliModel()
-		if model == "" {
-			model = "cli-default"
-		}
-		return o.GetRuntime() + "/" + model
-	}
-	model := "provider-default"
-	if o.GetModelId() != 0 {
-		model = st.refName(agentrewire.CtlKind_CTL_KIND_MODEL, o.GetModelId())
-	}
-	return st.refName(agentrewire.CtlKind_CTL_KIND_PROVIDER, o.GetProviderId()) + "/" + model
 }
 
 func nonEmpty(s string) *string {

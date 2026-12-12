@@ -160,4 +160,60 @@ describe("组织索引行尾型号（规格 2026-12-10）", () => {
     expect(danRow?.textContent).toContain("标准");
     expect(danRow?.textContent).not.toContain("Sonnet 4.5");
   });
+
+  it("适配层把行尾引擎交给共享行：CLI 默认 = 型号空串 + modelSource cli，供应商 / CLI 型号带 modelSource，无适用覆盖不带型号", () => {
+    const cliEngine = (cli_model: string) => ({
+      engine_profile_sync_id: "ep-cli",
+      exec_constraint: { mode: "any" as const },
+      model_override: {
+        source: "cli" as const,
+        runtime: "claudecode",
+        cli_model,
+      },
+    });
+    const models = buildOrgModels({
+      departments: [
+        {
+          sync_id: "dept-1",
+          name: "Engineering",
+          sort_order: 0,
+          inherited_engine: {
+            sync_id: "ep-1",
+            name: "标准",
+            runtime: "claudecode",
+          },
+        },
+      ],
+      agents: [
+        makeAgent({
+          sync_id: "a-def",
+          name: "Cara",
+          engine: cliEngine(""),
+          model_override_applicable: true,
+          effective_model: { cli_model: "" },
+        }),
+        makeAgent({
+          sync_id: "a-opus",
+          name: "Bob",
+          engine: cliEngine("opus"),
+          model_override_applicable: true,
+          effective_model: { cli_model: "opus" },
+        }),
+        makeAgent({ sync_id: "a-none", name: "Dan" }),
+      ],
+    });
+    const engineOf = (name: string) =>
+      models.agents.find((a) => a.name === name)?.engine;
+    expect(engineOf("Cara")).toEqual({
+      name: "标准",
+      model: "",
+      modelSource: "cli",
+    });
+    expect(engineOf("Bob")).toEqual({
+      name: "标准",
+      model: "opus",
+      modelSource: "cli",
+    });
+    expect(engineOf("Dan")).toEqual({ name: "标准" });
+  });
 });

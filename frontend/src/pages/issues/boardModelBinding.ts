@@ -1,3 +1,5 @@
+import { followsMemberEngine } from "@agentre-hub/agentre-ui";
+
 import type { EngineProfile } from "@/lib/engineCatalog";
 
 /** `/v1/workspace/agents` 一项里看板模型胶囊要用的那几格。 */
@@ -20,10 +22,10 @@ export function boardModelBinding(
   engineProfileSyncId: string,
   agent: BoardFollowAgent | undefined,
 ): { boundProviderKey?: string; boundModelKey?: string } {
-  const memberEngine = agent?.engine?.sync_id ?? "";
-  const usesMemberEngine =
-    memberEngine !== "" &&
-    (engineProfileSyncId === "" || engineProfileSyncId === memberEngine);
+  const usesMemberEngine = followsMemberEngine(
+    engineProfileSyncId,
+    agent?.engine?.sync_id,
+  );
   if (usesMemberEngine && agent?.effective_model) {
     return {
       boundProviderKey: agent.effective_model.provider_key ?? "",

@@ -241,3 +241,31 @@ func TestWrite_GivenMemberModelOverride_ThenChangeListNamesTheTarget(t *testing.
 	assert.Nil(t, fields[0].Before, "没有覆盖时 before 缺省")
 	assert.Equal(t, "openrouter/openai/gpt-5.1-mini", fields[0].GetAfter())
 }
+
+// CLI 来源与供应商默认的取值写法：运行时/CLI 模型、运行时/cli-default、供应商/provider-default；
+// 已有覆盖时 before 也按同一写法给出。
+func TestWrite_GivenCLIAndDefaultOverrides_ThenChangeListUsesTheAgrctlFlagSpelling(t *testing.T) {
+	cases := map[string]struct {
+		next *agentrewire.CtlModelOverride
+		want string
+	}{
+		"CLI 模型":    {&agentrewire.CtlModelOverride{Source: "cli", Runtime: "claudecode", CliModel: "opus"}, "claudecode/opus"},
+		"跟随 CLI 默认": {&agentrewire.CtlModelOverride{Source: "cli", Runtime: "codex"}, "codex/cli-default"},
+		"跟随供应商默认模型": {&agentrewire.CtlModelOverride{Source: "provider", ProviderId: 50}, "openrouter/provider-default"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			h := setupWith(t, agentWith(`{"name":"Eva","engine":{"engine_profile_sync_id":"be-1","exec_constraint":{"mode":"any"},`+
+				`"model_override":{"source":"cli","runtime":"claudecode","cli_model":"haiku"}}}`))
+			h.org.EXPECT().UpdateOrgObject(gomock.Any(), gomock.Any()).
+				Return(&workspace_svc.OrgWriteResult{SyncID: "agent-1", Version: 11}, nil)
+
+			resp, err := h.do(t, fromAgentred, agentUpdate(&agentrewire.CtlAgent{ModelOverride: tc.next}, "modelOverride"), false)
+			require.NoError(t, err)
+			fields := resp.GetWrite().GetChanges()[0].GetFields()
+			require.Len(t, fields, 1)
+			assert.Equal(t, tc.want, fields[0].GetAfter())
+			assert.Equal(t, "claudecode/haiku", fields[0].GetBefore())
+		})
+	}
+}

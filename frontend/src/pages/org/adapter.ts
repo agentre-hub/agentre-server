@@ -73,23 +73,31 @@ export interface OrgModels {
  * 行尾写成员**生效**的引擎配置名（规格 2026-11-25「组织索引」：跟随部门 / 账号默认时同样
  * 写名字）。生效结果由服务端按成员 › 部门链 › 账号默认算好；一份都解析不到就不喂——包里
  * 「宿主没喂」即不写。有适用的模型覆盖时（规格 2026-12-10）后接型号；CLI 默认（cli_model 为空）
- * 的文案由 OrgIndexPanel 用共享包 i18n 补上。
+ * 的文案由共享行按 modelSource 自己补。
  */
-function effectiveEngineOf(
-  a: OrgAgentItem,
-): { name: string; model?: string } | null {
+function effectiveEngineOf(a: OrgAgentItem): {
+  name: string;
+  model?: string;
+  modelSource?: "provider" | "cli";
+} | null {
   const name = a.effective_engine.sync_id ? a.effective_engine.name : "";
   if (!name) return null;
   const override = a.model_override_applicable ? a.engine.model_override : null;
   if (!override) return { name };
+  if (override.source === "cli") {
+    // 空串 = CLI 默认，「CLI 默认」文案由共享行按 modelSource 自己补。
+    return {
+      name,
+      model: a.effective_model?.cli_model ?? "",
+      modelSource: "cli",
+    };
+  }
   const model =
-    override.source === "cli"
-      ? a.effective_model?.cli_model || undefined
-      : a.effective_model?.model_name ||
-        a.effective_model?.model_key ||
-        override.model_key ||
-        undefined;
-  return model ? { name, model } : { name };
+    a.effective_model?.model_name ||
+    a.effective_model?.model_key ||
+    override.model_key ||
+    undefined;
+  return model ? { name, model, modelSource: "provider" } : { name };
 }
 
 /** 把一份 GET /v1/workspace/org 响应拍成共享包认得的模型（数字 id）+ 一份原始行索引。 */
