@@ -210,3 +210,64 @@ func TestUpdateDepartmentAndProject_GivenDefaults_ThenSentAsTheirPayloadKeys(t *
 	assert.Equal(t, map[string]any{"default_engine_profile_sync_id": "ep-1"}, stub.orgInputs[0].Fields)
 	assert.Equal(t, map[string]any{"default_device_fingerprint": ""}, stub.orgInputs[1].Fields)
 }
+
+// 成员的模型 / 力度覆盖（规格 2026-12-10）：两项与别的执行设置同在 engine 对象里。
+//
+// 与这条通道上的其它指针字段不同，这两个键必须分清「没提到」与「显式 null」：**不发 =
+// 别动它，null = 清除覆盖**（回到跟随引擎配置）。力度用空串表达同一个意思。
+func TestUpdateAgent_GivenMemberOverrides_ThenSentOnlyWhenMentioned(t *testing.T) {
+	cases := map[string]struct {
+		body string
+		want map[string]any
+	}{
+		"设两项": {
+			body: `{"sync_id":"agent-1","engine":{"model_override":{"source":"provider","provider_key":"prov-1","model_key":"mk-1"},"reasoning_effort_override":"high"}}`,
+			want: map[string]any{"engine": map[string]any{
+				"model_override":            map[string]any{"source": "provider", "provider_key": "prov-1", "model_key": "mk-1"},
+				"reasoning_effort_override": "high",
+			}},
+		},
+		"CLI 来源": {
+			body: `{"sync_id":"agent-1","engine":{"model_override":{"source":"cli","runtime":"claudecode","cli_model":"claude-opus-4-7"}}}`,
+			want: map[string]any{"engine": map[string]any{
+				"model_override": map[string]any{"source": "cli", "runtime": "claudecode", "cli_model": "claude-opus-4-7"},
+			}},
+		},
+		"清除两项": {
+			body: `{"sync_id":"agent-1","engine":{"model_override":null,"reasoning_effort_override":""}}`,
+			want: map[string]any{"engine": map[string]any{
+				"model_override":            nil,
+				"reasoning_effort_override": "",
+			}},
+		},
+		"没提到": {
+			body: `{"sync_id":"agent-1","name":"Eva"}`,
+			want: map[string]any{"name": "Eva"},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			stub := &stubWorkspaceSvc{}
+			server := newWorkspaceTestServer(t, stub)
+			cookie, csrf := newSessionCookieWithCSRF(t, 7)
+
+			resp := testutils.PostJSON(t, server.URL+"/v1/workspace/org/agents/update", cookie.Value, csrf, tc.body)
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+
+			require.Len(t, stub.orgInputs, 1)
+			assert.Equal(t, tc.want, stub.orgInputs[0].Fields)
+		})
+	}
+}
+
+// 覆盖的来源只有两种；别的取值在绑定层就拒，走不到 service。
+func TestUpdateAgent_GivenUnknownOverrideSource_ThenRejected(t *testing.T) {
+	stub := &stubWorkspaceSvc{}
+	server := newWorkspaceTestServer(t, stub)
+	cookie, csrf := newSessionCookieWithCSRF(t, 7)
+
+	resp := testutils.PostJSON(t, server.URL+"/v1/workspace/org/agents/update", cookie.Value, csrf,
+		`{"sync_id":"agent-1","engine":{"model_override":{"source":"gateway"}}}`)
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	assert.Empty(t, stub.orgInputs)
+}

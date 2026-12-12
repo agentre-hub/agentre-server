@@ -184,6 +184,10 @@ func serveVersion(engine *gin.Engine, method, path, token, body string, version 
 
 func versionStr(s string) *string { return &s }
 
+// otherContractVersion 是「另一端的另一个版本」：由当前契约版本推导，升版本时永远不会与它
+// 相等。写死一个字面量只会在下一次升版本时让这条用例莫名其妙地变绿（它曾经是 0.2.0）。
+const otherContractVersion = syncwire.ContractVersion + "-other"
+
 func TestRouter_SyncVersionIsRequiredOnTheEightContractEndpoints(t *testing.T) {
 	variants := []struct {
 		name   string
@@ -192,7 +196,7 @@ func TestRouter_SyncVersionIsRequiredOnTheEightContractEndpoints(t *testing.T) {
 	}{
 		{"missing", nil, false},
 		{"empty", versionStr(""), false},
-		{"different", versionStr("0.2.0"), false},
+		{"different", versionStr(otherContractVersion), false},
 		{"prefix v", versionStr("v" + syncwire.ContractVersion), false},
 		{"trailing space", versionStr(syncwire.ContractVersion + " "), false},
 		{"matching", versionStr(syncwire.ContractVersion), true},

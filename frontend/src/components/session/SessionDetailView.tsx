@@ -145,6 +145,16 @@ interface WorkspaceAgent {
   avatar_icon?: string;
   /** 成员生效的引擎配置（成员 › 部门链 › 账号默认）；一份都没有时 sync_id 为空串。 */
   engine?: { sync_id: string; runtime: string };
+  /**
+   * 成员这一层之后实际跑的模型 / 力度（成员覆盖 > 引擎配置，覆盖的固定模型失效时已回落）。
+   * 老服务端没有这两个键：缺席时退回引擎配置自身的值。
+   */
+  effective_model?: {
+    provider_key?: string;
+    model_key?: string;
+    cli_model?: string;
+  };
+  effective_reasoning_effort?: string;
 }
 
 /** 转录变了之后停手这么久才存回本机：实时帧一批批到，不是每帧都写一次 IndexedDB。 */
@@ -1764,6 +1774,19 @@ export default function SessionDetailView({
     ? engineProfiles.find((profile) => profile.sync_id === engineProfileSyncID)
     : undefined;
   /**
+   * 「跟随 Agent」实际跟的值（规格 2026-12-10 决策 3）：成员覆盖 > 引擎配置，与新会话草稿、
+   * agentred 这一轮同一口径。这里的引擎配置就是成员生效的那份（控制台看不到会话钉在另一份
+   * 配置上的情形：会话摘要里没有引擎钉，行为与以前相同）；服务端没带生效值时退回配置自身。
+   */
+  const memberModel = sessionAgent?.effective_model;
+  const boundProviderKey = memberModel
+    ? (memberModel.provider_key ?? "")
+    : engineProfile?.provider_key;
+  const boundModelKey = memberModel
+    ? (memberModel.model_key ?? "")
+    : engineProfile?.model_key;
+  const boundCLIModel = memberModel ? (memberModel.cli_model ?? "") : undefined;
+  /**
    * 起手值的归一化用共享包那一份（与草稿页、与桌面端 usePermissionMode 同一个
    * 实现）：用户这次选的 → 执行端报过的当前档 → 账号侧那一档的预设 → 执行端报的
    * 默认档，且账号侧那一档必须在这台机器报的集合里才算数。
@@ -1931,6 +1954,7 @@ export default function SessionDetailView({
   const persistedCLIModel = summary ?? mirrorSummary;
   const cli = useSessionCLIModel({
     profile: engineProfile,
+    boundCLIModel,
     backendType: identity?.backendType ?? "",
     carrierFp: device?.fingerprint,
     carrierOnline: machineOnline !== false,
@@ -2182,7 +2206,10 @@ export default function SessionDetailView({
   const sessionReasoningEffort =
     reasoningEffort ?? identity?.reasoningEffort ?? "";
   /** 引擎配置的那一档，会话行为空时由控件用它兜底显示（空 = 引擎配置也没配）。 */
-  const profileReasoningEffort = engineProfile?.reasoning_effort ?? "";
+  const profileReasoningEffort =
+    sessionAgent?.effective_reasoning_effort ??
+    engineProfile?.reasoning_effort ??
+    "";
 
   /** 改这条会话的思考力度（双写见 writeSessionSetting）。 */
   function changeReasoningEffort(next: ReasoningEffortValue) {
@@ -2231,8 +2258,8 @@ export default function SessionDetailView({
    * 带来的是运行时上报的模型 ID，写展示名的话终态帧一到就跳字。
    */
   const modelPill = resolveProviderPillState({
-    boundProviderKey: engineProfile?.provider_key,
-    boundModelKey: engineProfile?.model_key,
+    boundProviderKey,
+    boundModelKey,
     catalog: pickerCatalog,
     target: effectiveTarget,
   });
@@ -2278,8 +2305,8 @@ export default function SessionDetailView({
     <SessionModelControl
       backendType={summary?.backendType ?? ""}
       catalog={pickerCatalog}
-      boundProviderKey={engineProfile?.provider_key}
-      boundModelKey={engineProfile?.model_key}
+      boundProviderKey={boundProviderKey}
+      boundModelKey={boundModelKey}
       target={effectiveTarget}
       onChange={changeModel}
       note={modelTargetNote}

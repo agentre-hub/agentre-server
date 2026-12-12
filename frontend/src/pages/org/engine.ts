@@ -11,6 +11,8 @@ import type {
   OrgEngineFollow,
   OrgEngineProfileOption,
   OrgExecConstraint,
+  OrgMemberModelOverride,
+  OrgMemberModelProfile,
 } from "@agentre-hub/agentre-ui";
 
 import type { DeviceFactsItem } from "@/lib/devicePrefs";
@@ -40,6 +42,38 @@ export interface OrgEngineProfileItem {
   account_default: boolean;
   /** 直接引用它的成员数。 */
   agent_count: number;
+  /** 透传环境变量与单类型设置：CLI 登录来源查询 CLI 模型目录与显示配置默认模型用。 */
+  env_json?: string;
+  config?: { defaultPermissionMode?: string; defaultModel?: string } | null;
+}
+
+/** 生效引擎配置 → 卡下沿「模型」「力度」两行要的那几项。 */
+export function memberModelProfile(
+  p: OrgEngineProfileItem,
+): OrgMemberModelProfile {
+  return {
+    name: p.name,
+    runtime: p.type,
+    providerKey: p.provider_key,
+    modelKey: p.model_key,
+    cliModel: p.config?.defaultModel ?? "",
+    reasoningEffort: p.reasoning_effort,
+  };
+}
+
+/** 成员存着的模型覆盖（REST 下划线字段）→ 共享件认得的形状；未设时返回 null。 */
+export function memberModelOverrideOf(
+  agent: OrgAgentItem,
+): OrgMemberModelOverride | null {
+  const m = agent.engine.model_override;
+  if (!m) return null;
+  return {
+    source: m.source,
+    providerKey: m.provider_key ?? "",
+    modelKey: m.model_key ?? "",
+    runtime: m.runtime ?? "",
+    cliModel: m.cli_model ?? "",
+  };
 }
 
 export interface EngineOptions {

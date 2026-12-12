@@ -66,6 +66,18 @@
             "runtime": "claudecode",
             "cli_path": "/usr/local/bin/claude"
           }
+        ],
+        "members": [
+          {
+            "sync_id": "agent-1",
+            "engine_profile_sync_id": "profile-2",
+            "model_override": {
+              "source": "provider",
+              "provider_key": "anthropic-main",
+              "model_key": "m1"
+            },
+            "reasoning_effort_override": "high"
+          }
         ]
       }
     }

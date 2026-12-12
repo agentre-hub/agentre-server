@@ -68,7 +68,10 @@
             "name": "agentre",
             "configured": true
           }
-        ]
+        ],
+        "effective_model": {
+          "provider_key": "anthropic-main"
+        }
       }
     }
   }

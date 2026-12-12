@@ -52,6 +52,30 @@ type OrgAgentEngineItem struct {
 	ExecConstraint      ExecConstraintItem `json:"exec_constraint"`
 	SkillGrantsRuntime  string             `json:"skill_grants_runtime,omitempty"`
 	SkillGrantsJSON     string             `json:"skill_grants_json,omitempty"`
+	// ModelOverride 是存着的模型覆盖（规格 2026-12-10）；缺席 = 跟随引擎配置。
+	ModelOverride *OrgAgentModelOverrideItem `json:"model_override,omitempty"`
+	// ReasoningEffortOverride 是存着的力度覆盖；缺席 = 跟随引擎配置。
+	ReasoningEffortOverride string `json:"reasoning_effort_override,omitempty"`
+}
+
+// OrgAgentModelOverrideItem 是存着的模型覆盖：它是在哪个模型来源上选的。引用全是字符串
+// （供应商 / 模型 key、运行时类型、CLI 的模型值）——与同步载荷里的键一一对应。
+type OrgAgentModelOverrideItem struct {
+	Source      string `json:"source"`
+	ProviderKey string `json:"provider_key,omitempty"`
+	ModelKey    string `json:"model_key,omitempty"`
+	Runtime     string `json:"runtime,omitempty"`
+	CLIModel    string `json:"cli_model,omitempty"`
+}
+
+// OrgAgentEffectiveModelItem 是成员这一层之后实际跑的模型：绑供应商时看 provider_key +
+// model_key（model_key 空 = 供应商的默认模型，model_name 是解析好的人读名），走 CLI 自身登录
+// 时看 cli_model（空 = CLI 默认）。
+type OrgAgentEffectiveModelItem struct {
+	ProviderKey string `json:"provider_key,omitempty"`
+	ModelKey    string `json:"model_key,omitempty"`
+	ModelName   string `json:"model_name,omitempty"`
+	CLIModel    string `json:"cli_model,omitempty"`
 }
 
 // OrgAgentItem 是索引的一行，同时是详情要编辑的那一份字段集合（规格「详情」：
@@ -86,6 +110,22 @@ type OrgAgentItem struct {
 	// InheritedEngine 是「跟随」会落到的那份配置（不看成员自己的引用）；没有时字段都是空串。
 	InheritedEngine DispatchEngineItem `json:"inherited_engine"`
 	EngineFollows   bool               `json:"engine_follows"`
+	// ModelOverrideApplicable / ReasoningEffortOverrideApplicable 报告存着的覆盖对**生效**的
+	// 引擎配置适不适用（共享规则 dispatch.ApplyMemberOverride 的回答）：不适用的覆盖保留在
+	// 成员上，运行时按引擎配置跑。没有覆盖时两者都是 false。
+	ModelOverrideApplicable           bool `json:"model_override_applicable"`
+	ReasoningEffortOverrideApplicable bool `json:"reasoning_effort_override_applicable"`
+	// ModelOverrideUnavailable 为真 = 覆盖指向的固定模型已停用 / 删除（失效目标）：这一轮按
+	// 引擎配置的模型跑，model_override_applicable 此时为 false。
+	ModelOverrideUnavailable bool `json:"model_override_unavailable"`
+	// ModelOverrideSupported / ReasoningEffortOverrideSupported 报告生效配置的运行时支不支持
+	// 这两项覆盖（共享规则）；antigravity 支持模型覆盖、不下发思考力度。
+	ModelOverrideSupported           bool `json:"model_override_supported"`
+	ReasoningEffortOverrideSupported bool `json:"reasoning_effort_override_supported"`
+	// EffectiveModel / EffectiveReasoningEffort 是成员这一层之后实际跑的值；没有生效的引擎
+	// 配置时模型三项都是空串。
+	EffectiveModel           OrgAgentEffectiveModelItem `json:"effective_model"`
+	EffectiveReasoningEffort string                     `json:"effective_reasoning_effort,omitempty"`
 }
 
 type OrgChartResponse struct {

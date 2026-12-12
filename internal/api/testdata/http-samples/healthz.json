@@ -12,7 +12,7 @@
         "status": "ok",
         "db_ping": true,
         "redis": true,
-        "sync_version": "0.1.0"
+        "sync_version": "0.2.0"
       }
     }
   }

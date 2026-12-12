@@ -22,6 +22,8 @@ export interface NewConvAgent {
   engine: { sync_id: string; name: string; runtime: string };
   /** 为真 = 成员自己没引用引擎配置，跟随部门链或账号默认。 */
   engine_follows: boolean;
+  /** 成员这一层之后实际跑的模型（成员覆盖 > 引擎配置，规格 2026-12-10）；老服务端缺席。 */
+  effective_model?: { provider_key?: string; model_key?: string };
   /** 派发规则（不带项目）判下来此刻有没有一台设备能跑它。 */
   runnable: boolean;
 }
