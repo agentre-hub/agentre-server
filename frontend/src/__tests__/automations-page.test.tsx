@@ -1245,3 +1245,156 @@ describe("执行设备清单读不到时", () => {
     ).toBeTruthy();
   });
 });
+
+describe("并发与时序边界", () => {
+  it("重新生成 Webhook 地址在途时切走再切回，迟到的旧写响应不能覆盖最新的地址", async () => {
+    mockApi({
+      automations: [
+        automation({
+          sync_id: "auto-1",
+          name: "review",
+          webhook_enabled: true,
+        }),
+        automation({
+          sync_id: "auto-2",
+          name: "digest",
+          webhook_enabled: false,
+        }),
+      ],
+    });
+    const ok = mockedApi.getMockImplementation()!;
+    let releaseStaleRotate: ((value: unknown) => void) | null = null;
+    let openCount = 0;
+    mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/v1/automations/webhook/rotate") {
+        return new Promise((resolve) => {
+          releaseStaleRotate = resolve;
+        });
+      }
+      if (path === "/v1/automations/webhook") {
+        openCount += 1;
+        return {
+          url:
+            openCount === 1
+              ? "https://app.example/v1/automations/hook/tok123"
+              : "https://app.example/v1/automations/hook/tok789",
+          has_secret: false,
+        };
+      }
+      return ok(path, init);
+    });
+    await renderPage();
+    await screen.findByText("https://app.example/v1/automations/hook/tok123");
+
+    // 发起重新生成（挂起中）。
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Regenerate" }));
+    await waitFor(() => expect(releaseStaleRotate).not.toBeNull());
+
+    // 切去另一条再切回来：新一轮拉取拿到最新地址 tok789。
+    fireEvent.click(screen.getByText("digest"));
+    fireEvent.click(screen.getByText("review"));
+    expect(
+      await screen.findByText("https://app.example/v1/automations/hook/tok789"),
+    ).toBeTruthy();
+
+    // 切走前那次旧的 rotate 迟到返回 tok456：必须丢掉，不能把 tok789 盖回 tok456。
+    await act(async () => {
+      releaseStaleRotate?.({
+        url: "https://app.example/v1/automations/hook/tok456",
+        has_secret: false,
+      });
+    });
+    expect(
+      screen.getByText("https://app.example/v1/automations/hook/tok789"),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText("https://app.example/v1/automations/hook/tok456"),
+    ).toBeNull();
+  });
+
+  it("保存进行中时禁用立即运行，避免并发发出第二次新建请求", async () => {
+    mockApi({ automations: [] });
+    const ok = mockedApi.getMockImplementation()!;
+    let releaseCreate: ((value: unknown) => void) | null = null;
+    mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/v1/workspace/automations" && init?.method === "POST") {
+        return new Promise((resolve) => {
+          releaseCreate = resolve;
+        });
+      }
+      return ok(path, init);
+    });
+    await renderPage();
+    fireEvent.click(screen.getByTestId("automation-create"));
+    fireEvent.change(await nameInput(), { target: { value: "fresh" } });
+    fireEvent.change(await promptInput(), { target: { value: "hello" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(releaseCreate).not.toBeNull());
+
+    const runButton = screen.getByRole("button", {
+      name: "Save & Run",
+    }) as HTMLButtonElement;
+    expect(runButton.disabled).toBe(true);
+    fireEvent.click(runButton);
+    expect(writeCalls("/v1/workspace/automations")).toHaveLength(1);
+
+    await act(async () => {
+      releaseCreate?.({ sync_id: "auto-new", version: 2 });
+    });
+  });
+
+  it("立即运行在 HTTP 往返期间执行设备就已开跑时，守望仍能认出新记录并停止轮询", async () => {
+    vi.useFakeTimers();
+    const state = mockApi({ runs: [] });
+    const ok = mockedApi.getMockImplementation()!;
+    mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/v1/automations/run") {
+        // 请求发出后 10ms 执行设备就收信开跑（fired_at 落在往返途中），响应在 50ms 才回到浏览器。
+        const firedDuringRoundTrip = Date.now() + 10;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        state.runs = [
+          run({
+            run_uid: "run-fast",
+            status: "completed",
+            fired_at: firedDuringRoundTrip,
+          }),
+        ];
+        return {
+          event_id: "evt-fast",
+          device: { fingerprint: "fp-mac", name: "mac-mini", online: true },
+        };
+      }
+      return ok(path, init);
+    });
+
+    window.history.replaceState({}, "", "/automations");
+    render(<App />, { wrapper: ThemeProvider });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Run now" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    // 第一次轮询（5s）读到 run-fast（已收尾），应立刻停掉守望。
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_100);
+    });
+    const afterFirstPoll = mockedApi.mock.calls.filter(([p]) =>
+      String(p).startsWith("/v1/automations/runs?"),
+    ).length;
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(12_000);
+    });
+    expect(
+      mockedApi.mock.calls.filter(([p]) =>
+        String(p).startsWith("/v1/automations/runs?"),
+      ).length,
+    ).toBe(afterFirstPoll);
+  });
+});

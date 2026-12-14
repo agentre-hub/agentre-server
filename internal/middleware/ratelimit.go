@@ -165,11 +165,11 @@ func AutomationHookPerTokenLimit(quota quotaFunc) gin.HandlerFunc {
 	return perKeyLimit("rl:automation_hook_token", quota, byHookTokenDigest)
 }
 
-// byHookTokenDigest 按路径里的 token 摘要归集；拿不到 token 时不限流，交给入口按那个
+// byHookTokenDigest 按路径里的 token 摘要归集；拿不到或形状不对时不限流，交给入口按那个
 // 唯一的 404 答（形状都不对的 token 根本不必计数）。
 func byHookTokenDigest(c *gin.Context) (string, bool) {
 	token := c.Param("token")
-	if token == "" {
+	if !automation_entity.ValidWebhookToken(token) {
 		return "", false
 	}
 	return automation_entity.WebhookTokenDigest(token), true

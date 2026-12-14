@@ -194,20 +194,31 @@ func TestInboxDelete_GivenEventIDs_ThenDeletesThoseRows(t *testing.T) {
 }
 
 // Given 收件箱里还有事件 When Automations Then 一条去重查询交出 (账号, 自动化)，按账号与同步
-// 标识排好序：过期任务据此找出已删除自动化的遗留事件。
+// 标识排好序并支持游标翻页：过期任务据此找出已删除自动化的遗留事件。
 func TestInboxAutomations_GivenQueuedEvents_ThenDistinctOwners(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	mock.ExpectQuery(regexp.QuoteMeta(
-		"SELECT DISTINCT `user_id`,`automation_sync_id` FROM `automation_inbox_events`")).
+		"SELECT DISTINCT `user_id`,`automation_sync_id` FROM `automation_inbox_events` ORDER BY user_id, automation_sync_id LIMIT ?")).
 		WithArgs(500).
 		WillReturnRows(sqlmock.NewRows([]string{"user_id", "automation_sync_id"}).
 			AddRow(inboxUserID, inboxSyncID))
 
-	refs, err := NewInbox().Automations(ctx, 500)
+	refs, err := NewInbox().Automations(ctx, 0, "", 500)
 	require.NoError(t, err)
 	require.Len(t, refs, 1)
 	assert.Equal(t, inboxUserID, refs[0].UserID)
 	assert.Equal(t, inboxSyncID, refs[0].AutomationSyncID)
+
+	mock.ExpectQuery(regexp.QuoteMeta(
+		"SELECT DISTINCT `user_id`,`automation_sync_id` FROM `automation_inbox_events` WHERE (user_id>? OR (user_id=? AND automation_sync_id>?)) ORDER BY user_id, automation_sync_id LIMIT ?")).
+		WithArgs(inboxUserID, inboxUserID, inboxSyncID, 500).
+		WillReturnRows(sqlmock.NewRows([]string{"user_id", "automation_sync_id"}).
+			AddRow(inboxUserID, "01JAUTOMATION000000000002"))
+
+	next, err := NewInbox().Automations(ctx, inboxUserID, inboxSyncID, 500)
+	require.NoError(t, err)
+	require.Len(t, next, 1)
+	assert.Equal(t, "01JAUTOMATION000000000002", next[0].AutomationSyncID)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 

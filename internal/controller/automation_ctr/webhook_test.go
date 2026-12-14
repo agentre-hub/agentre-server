@@ -17,6 +17,7 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/api"
 	"github.com/agentre-hub/agentre-server/internal/bootstrap"
+	"github.com/agentre-hub/agentre-server/internal/controller/automation_ctr"
 	"github.com/agentre-hub/agentre-server/internal/middleware/bearertest"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/automation_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
@@ -276,4 +277,18 @@ func TestWebhookSecret_GivenARejectedSecret_ThenServiceErrorIsMapped(t *testing.
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Equal(t, code.AutomationWebhookSecretTooLong, envelope(t, rec).Code)
+}
+
+// Given 超过上限的请求头前段含非法字节 When 截断 Then 只按上限处的 rune 边界收尾，不把整条值抹空；
+// 合法多字节字符落在边界上时也不会切坏 UTF-8。
+func TestKeptWebhookHeaders_GivenInvalidLeadingByteAndMultibyteBoundary(t *testing.T) {
+	invalidPrefix := "\xff" + strings.Repeat("a", automation_entity.MaxWebhookHeaderValueBytes+10)
+	// 1022 个 ASCII + 1 个 3 字节汉字（总 1025 字节）：切在 1024 会劈开汉字，应退到 1022。
+	multibyte := strings.Repeat("a", automation_entity.MaxWebhookHeaderValueBytes-2) + "中"
+	kept := automation_ctr.KeptWebhookHeaders(http.Header{
+		"X-Invalid-Event":   {invalidPrefix},
+		"X-Multibyte-Event": {multibyte},
+	})
+	assert.Equal(t, "\xff"+strings.Repeat("a", automation_entity.MaxWebhookHeaderValueBytes-1), kept["X-Invalid-Event"])
+	assert.Equal(t, strings.Repeat("a", automation_entity.MaxWebhookHeaderValueBytes-2), kept["X-Multibyte-Event"])
 }

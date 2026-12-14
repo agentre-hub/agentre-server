@@ -292,7 +292,7 @@ func TestWebhookOpen_GivenNoPublicURL_ThenUnavailable(t *testing.T) {
 // 入口按旧地址查不到任何东西。
 func TestWebhookRotate_ThenTheOldAddressStopsMatching(t *testing.T) {
 	f := setupWebhookTest(t)
-	const rotated = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+	const rotated = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA"
 	svc := newWebhookSvc(func() int64 { return testNowMs }, func() (string, error) { return rotated, nil })
 	row := webhookRow(t, f.sealFor(t, testHookToken), "")
 	f.objects.EXPECT().Find(gomock.Any(), testUserID, automationSyncID).
@@ -547,4 +547,47 @@ func TestWebhookIngest_GivenAnUnknownTokenWithABigBody_ThenNotFoundWithoutReadin
 
 	assert.ErrorIs(t, err, ErrHookNotFound)
 	assert.Zero(t, body.read)
+}
+
+// Given 自动化开着 Webhook 但没有执行设备 When 带着超大正文或错签名打入口 Then 在读正文与验签
+// 之前就折成同一个 404，不通过 413 / 401 暴露这条 token 存在或设了密钥。
+func TestWebhookIngest_GivenNoExecutionDevice_ThenNotFoundBeforeReadingBodyOrCheckingSignature(t *testing.T) {
+	f := setupWebhookTest(t)
+	obj := webhookAutomation(true, true)
+	obj.Payload = `{"name":"review","enabled":true,"execution_device_fingerprint":"",` +
+		`"session_device_fingerprint":"","schedule_enabled":false,` +
+		`"schedule_timezone":"Asia/Shanghai","webhook_enabled":true,"source_enabled":false}`
+	row := webhookRow(t, f.sealFor(t, testHookToken), f.sealFor(t, "s3cr3t"))
+	f.hooks.EXPECT().FindByDigest(gomock.Any(), gomock.Any()).Return(row, nil).Times(2)
+	f.objects.EXPECT().Find(gomock.Any(), testUserID, automationSyncID).Return(obj, nil).Times(2)
+
+	big := &countingBody{reader: strings.NewReader(strings.Repeat("a", 4096))}
+	_, err := f.svc.Ingest(context.Background(), IngestHookInput{
+		Token: testHookToken, Body: big, ContentLength: syncwire.AutomationEventBodyLimit + 1,
+	})
+	assert.ErrorIs(t, err, ErrHookNotFound, "超大正文也不能变成 413")
+	assert.Zero(t, big.read)
+
+	_, err = f.svc.Ingest(context.Background(), IngestHookInput{
+		Token: testHookToken, Body: strings.NewReader(`{}`), ContentLength: 2, Signature: "sha256=deadbeef",
+	})
+	assert.ErrorIs(t, err, ErrHookNotFound, "错签名也不能变成 401")
+	assert.Empty(t, f.inbox.inputs)
+}
+
+// Given 签名密钥本来就是空的 When 再次清空 Then 幂等返回成功且不发无变化的 UPDATE
+// （MySQL 默认 RowsAffected 只计值变化的行，同毫秒重复清空会误判成 404）。
+func TestWebhookSetSecret_GivenAlreadyEmptySecret_ThenIdempotentWithoutNoopUpdate(t *testing.T) {
+	f := setupWebhookTest(t)
+	row := webhookRow(t, f.sealFor(t, testHookToken), "")
+	f.objects.EXPECT().Find(gomock.Any(), testUserID, automationSyncID).
+		Return(webhookAutomation(true, true), nil)
+	f.hooks.EXPECT().Find(gomock.Any(), testUserID, automationSyncID).Return(row, nil)
+
+	hook, err := f.svc.SetSecret(context.Background(), SetWebhookSecretInput{
+		UserID: testUserID, AutomationSyncID: automationSyncID, Secret: "",
+	})
+	require.NoError(t, err)
+	assert.False(t, hook.HasSecret)
+	assert.Equal(t, testWebhookURL+automation_entity.WebhookPathPrefix+testHookToken, hook.URL)
 }

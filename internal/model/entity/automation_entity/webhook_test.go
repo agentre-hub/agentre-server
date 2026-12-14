@@ -43,6 +43,9 @@ func TestValidWebhookToken_GivenMalformedValues_ThenFalse(t *testing.T) {
 		"padding":       valid[:len(valid)-1] + "=",
 		"standard b64":  base64.RawStdEncoding.EncodeToString(raw),
 		"whitespace":    valid[:len(valid)-1] + " ",
+		"newline":       valid + "\n",
+		"embedded crlf": valid[:10] + "\r\n" + valid[10:],
+		"non-canonical": valid[:len(valid)-1] + "B",
 		"control char":  valid[:len(valid)-1] + "\x00",
 		"way over size": strings.Repeat("A", MaxWebhookTokenBytes+1),
 	} {

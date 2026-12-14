@@ -57,18 +57,18 @@ func (mr *MockInboxRepoMockRecorder) Ack(ctx, userID, deviceFingerprint, eventID
 }
 
 // Automations mocks base method.
-func (m *MockInboxRepo) Automations(ctx context.Context, limit int) ([]*automation_repo.InboxAutomation, error) {
+func (m *MockInboxRepo) Automations(ctx context.Context, afterUserID int64, afterSyncID string, limit int) ([]*automation_repo.InboxAutomation, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Automations", ctx, limit)
+	ret := m.ctrl.Call(m, "Automations", ctx, afterUserID, afterSyncID, limit)
 	ret0, _ := ret[0].([]*automation_repo.InboxAutomation)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // Automations indicates an expected call of Automations.
-func (mr *MockInboxRepoMockRecorder) Automations(ctx, limit any) *gomock.Call {
+func (mr *MockInboxRepoMockRecorder) Automations(ctx, afterUserID, afterSyncID, limit any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Automations", reflect.TypeOf((*MockInboxRepo)(nil).Automations), ctx, limit)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Automations", reflect.TypeOf((*MockInboxRepo)(nil).Automations), ctx, afterUserID, afterSyncID, limit)
 }
 
 // Claim mocks base method.

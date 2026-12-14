@@ -1005,7 +1005,8 @@ share one transaction and the candidate rows are locked, a crash or a second rep
 either both effects or neither; a retry can never write a second record.
 
 The same job also runs a sweep before the expiry batches: it lists the automations that still
-have rows (one distinct query, at most `inboxAutomationScanLimit` owners per run) and deletes
+have rows (keyset-paginated distinct queries, `inboxAutomationScanLimit` owners per page, at
+most `maxExpireBatch` pages per run) and deletes
 every row whose automation is now tombstoned, missing or undecodable, **without** a record —
 nobody could open it. That is what makes "deleting an automation discards its queued events"
 true before the 24 hours are up; the claim path already ignores those events because it only

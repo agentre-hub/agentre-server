@@ -287,6 +287,11 @@ func (s *webhookSvc) SetSecret(ctx context.Context, in SetWebhookSecretInput) (*
 	if row == nil {
 		return nil, i18n.NewNotFoundError(ctx, code.NotFound)
 	}
+	// 签名密钥本来就是空时再次清空：幂等直接返回，不发无变化的 UPDATE（MySQL 默认
+	// RowsAffected 只计值变化的行，同毫秒重复清空会误判成 404）。
+	if in.Secret == "" && !row.HasSecret() {
+		return s.answer(ctx, cfg, cipher, row)
+	}
 	sealed, err := cipher.Seal(webhookRef(in.UserID, in.AutomationSyncID), in.Secret)
 	if err != nil {
 		return nil, err
@@ -427,8 +432,8 @@ func (s *webhookSvc) manageable(
 	return payload, nil
 }
 
-// accepting 判入口收不收这条自动化的请求：存活、启用、开着 Webhook 三件都成立才算。false
-// 由入口译成那个唯一的 404（不透露是哪种原因）。
+// accepting 判入口收不收这条自动化的请求：存活、启用、开着 Webhook 且已指定执行设备
+// 四件都成立才算。false 由入口译成那个唯一的 404（不透露是哪种原因）。
 func (s *webhookSvc) accepting(
 	ctx context.Context, userID int64, automationSyncID string,
 ) (bool, error) {
@@ -437,7 +442,8 @@ func (s *webhookSvc) accepting(
 		return false, err
 	}
 	payload, ok := automationPayload(obj)
-	return ok && payload.Enabled && payload.WebhookEnabled, nil
+	return ok && payload.Enabled && payload.WebhookEnabled &&
+		strings.TrimSpace(payload.ExecutionDeviceFingerprint) != "", nil
 }
 
 // answer 把一行投影成管理界面的那一份数据：地址由公网地址 + 契约路径 + 解出的 token

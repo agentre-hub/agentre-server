@@ -71,11 +71,11 @@ func expectInsert(mock sqlmock.Sqlmock, err error) {
 	mock.ExpectCommit()
 }
 
-// saveNew 布置「库里还没有这一条」的三步：版本守卫的 UPDATE 命中 0 行、查修订号没有行、
+// saveNew 布置「库里还没有这一条」的三步：版本守卫的 UPDATE 命中 0 行、查上报者没有行、
 // 普通 INSERT 落下。
 func saveNew(mock sqlmock.Sqlmock) {
 	expectUpdate(mock, 0)
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT revision FROM `automation_runs` WHERE user_id=? AND run_uid=?")).
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT device_fingerprint FROM `automation_runs` WHERE user_id=? AND run_uid=?")).
 		WithArgs(int64(7), "01JRUN0000000000000000001").
 		WillReturnError(sql.ErrNoRows)
 	expectInsert(mock, nil)
@@ -98,9 +98,9 @@ func TestSave_GivenANewRun_ThenInserted(t *testing.T) {
 func TestSave_GivenAnOlderRevision_ThenLeavesTheNewerRowAlone(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	expectUpdate(mock, 0)
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT revision FROM `automation_runs` WHERE user_id=? AND run_uid=?")).
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT device_fingerprint FROM `automation_runs` WHERE user_id=? AND run_uid=?")).
 		WithArgs(int64(7), "01JRUN0000000000000000001").
-		WillReturnRows(sqlmock.NewRows([]string{"revision"}).AddRow(int64(9)))
+		WillReturnRows(sqlmock.NewRows([]string{"device_fingerprint"}).AddRow("fp-exec"))
 
 	err := NewRun().Save(ctx, row(t, nil))
 	require.NoError(t, err)
@@ -111,8 +111,8 @@ func TestSave_GivenAnOlderRevision_ThenLeavesTheNewerRowAlone(t *testing.T) {
 func TestSave_GivenTheSameRevision_ThenIdempotent(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	expectUpdate(mock, 0)
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT revision FROM `automation_runs` WHERE user_id=? AND run_uid=?")).
-		WillReturnRows(sqlmock.NewRows([]string{"revision"}).AddRow(int64(2)))
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT device_fingerprint FROM `automation_runs` WHERE user_id=? AND run_uid=?")).
+		WillReturnRows(sqlmock.NewRows([]string{"device_fingerprint"}).AddRow("fp-exec"))
 
 	require.NoError(t, NewRun().Save(ctx, row(t, nil)))
 	assert.NoError(t, mock.ExpectationsWereMet())
@@ -132,7 +132,7 @@ func TestSave_GivenANewerRevision_ThenUpdatedInPlace(t *testing.T) {
 func TestSave_GivenAConcurrentInsertWonTheRace_ThenReChecksTheRevision(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	expectUpdate(mock, 0)
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT revision FROM `automation_runs` WHERE user_id=? AND run_uid=?")).
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT device_fingerprint FROM `automation_runs` WHERE user_id=? AND run_uid=?")).
 		WillReturnError(sql.ErrNoRows)
 	expectInsert(mock, &mysql.MySQLError{Number: 1062,
 		Message: "Duplicate entry '7-01JRUN0000000000000000001' for key 'automation_runs.uk_automation_runs_identity'"})
@@ -142,11 +142,39 @@ func TestSave_GivenAConcurrentInsertWonTheRace_ThenReChecksTheRevision(t *testin
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
+// Given 两个不同设备并发首次上报同一条 run_uid When 另一台设备先插进去 Then 本设备的 UPDATE
+// 必须带 device_fingerprint=? 守卫（不能抢占或覆盖别人的行），并交回 ErrRunOwnedByOther。
+func TestSave_GivenAnotherDeviceWonTheConcurrentInsert_ThenDoesNotOverwriteAndReturnsOwnedByOther(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+	// 第一轮：尚无此行，尝试 INSERT 撞上另一台设备刚刚插进去的唯一键。
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE `automation_runs` SET") + `.*WHERE user_id=\? AND run_uid=\? AND device_fingerprint=\? AND revision<\?`).
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectCommit()
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT device_fingerprint FROM `automation_runs` WHERE user_id=? AND run_uid=?")).
+		WithArgs(int64(7), "01JRUN0000000000000000001").
+		WillReturnError(sql.ErrNoRows)
+	expectInsert(mock, &mysql.MySQLError{Number: 1062,
+		Message: "Duplicate entry '7-01JRUN0000000000000000001' for key 'automation_runs.uk_automation_runs_identity'"})
+	// 第二轮：带 device_fingerprint=? 的 UPDATE 命中 0 行，读回上报者发现属于另一台设备。
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE `automation_runs` SET") + `.*WHERE user_id=\? AND run_uid=\? AND device_fingerprint=\? AND revision<\?`).
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectCommit()
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT device_fingerprint FROM `automation_runs` WHERE user_id=? AND run_uid=?")).
+		WithArgs(int64(7), "01JRUN0000000000000000001").
+		WillReturnRows(sqlmock.NewRows([]string{"device_fingerprint"}).AddRow("fp-other-desktop"))
+
+	err := NewRun().Save(ctx, row(t, nil))
+	require.ErrorIs(t, err, ErrRunOwnedByOther)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
 // Given INSERT 撞的是别的唯一键 When Save Then 原样上抛：那张错不是「并发落同一行」。
 func TestSave_GivenAnUnexpectedDuplicateKey_ThenPropagated(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	expectUpdate(mock, 0)
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT revision FROM `automation_runs` WHERE user_id=? AND run_uid=?")).
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT device_fingerprint FROM `automation_runs` WHERE user_id=? AND run_uid=?")).
 		WillReturnError(sql.ErrNoRows)
 	dup := &mysql.MySQLError{Number: 1062, Message: "Duplicate entry 'x' for key 'automation_runs.uk_something_else'"}
 	expectInsert(mock, dup)

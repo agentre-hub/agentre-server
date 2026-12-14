@@ -181,6 +181,7 @@ export function useAutomationsPage({
   );
 
   const [saving, setSaving] = React.useState(false);
+  const savingRef = React.useRef(false);
   const [busy, setBusy] = React.useState(false);
   const [running, setRunning] = React.useState(false);
   const [runWatch, setRunWatch] = React.useState<RunWatch | null>(null);
@@ -759,7 +760,8 @@ export function useAutomationsPage({
    * 时才说一句「已保存，但没能刷新」。
    */
   const save = React.useCallback(async (): Promise<string | null> => {
-    if (!draft) return null;
+    if (!draft || savingRef.current) return null;
+    savingRef.current = true;
     setSaving(true);
     setFieldErrors({});
     try {
@@ -804,6 +806,10 @@ export function useAutomationsPage({
         );
         void loadRuns(saved.sync_id);
         if (saved.webhook_enabled) void loadWebhook(saved.sync_id);
+        else {
+          webhookReqRef.current += 1;
+          setWebhookState({ status: "loading" });
+        }
       } else {
         // 草稿原样留着（它就是刚写下去的那一份），基线跟它对齐：不再显示「未保存」。
         setBaselineDraft(draft);
@@ -832,6 +838,7 @@ export function useAutomationsPage({
       setTab("settings");
       return null;
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }, [
@@ -859,18 +866,19 @@ export function useAutomationsPage({
         targetId = savedId;
       }
       if (targetId === null) return;
+      const requestedAt = Date.now();
       try {
         const result = await requestAutomationRun(targetId);
         const device = result.device?.name || t("automation.unknownDevice");
         if (result.device?.online) {
           toast.success(t("automation.toast.runSent", { device }));
           // 运行记录是追加型日志、不走同步：盯一阵，新的那一条出现就交给「未收尾」
-          // 的轮询（或者就此停下）。设备离线时没有东西可等。
-          const since = Date.now();
+          // 的轮询（或者就此停下）。设备离线时没有东西可等。since 取在发请求之前，
+          // 避免执行设备在 HTTP 往返途中就已经开跑、fired_at 略早于收到响应的时刻。
           setRunWatch({
             automationId: targetId,
-            since,
-            until: since + RUN_WATCH_MS,
+            since: requestedAt,
+            until: requestedAt + RUN_WATCH_MS,
           });
         } else {
           toast.info(t("automation.toast.runOffline"));
@@ -973,12 +981,15 @@ export function useAutomationsPage({
       successText: string,
       failureText: string,
     ) => {
+      const req = ++webhookReqRef.current;
       setWebhookState((prev) => ({ ...prev, busy: true }));
+      const stale = () =>
+        req !== webhookReqRef.current ||
+        selectedIdRef.current !== automationId ||
+        creatingRef.current;
       try {
         const hook = await request();
-        if (selectedIdRef.current !== automationId || creatingRef.current) {
-          return;
-        }
+        if (stale()) return;
         setWebhookState({
           status: "ready",
           url: hook.url,
@@ -986,9 +997,7 @@ export function useAutomationsPage({
         });
         toast.success(successText);
       } catch {
-        if (selectedIdRef.current !== automationId || creatingRef.current) {
-          return;
-        }
+        if (stale()) return;
         setWebhookState((prev) => ({ ...prev, busy: false }));
         toast.error(failureText);
       }
@@ -1089,7 +1098,11 @@ export function useAutomationsPage({
    * 按下去跑的是那个同步标识。
    */
   const canRunNow =
-    !running && !busy && draft !== null && draft.name.trim().length > 0;
+    !saving &&
+    !running &&
+    !busy &&
+    draft !== null &&
+    draft.name.trim().length > 0;
 
   const runsState = React.useMemo<AutomationRunsState>(
     () => ({

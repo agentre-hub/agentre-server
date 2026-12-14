@@ -36,9 +36,10 @@ type InboxRepo interface {
 	LockExpired(ctx context.Context, nowMs int64, limit int) ([]*automation_entity.InboxEvent, error)
 	// Delete 删掉这次处理过的事件。**只能在事务里调用**。
 	Delete(ctx context.Context, userID int64, eventIDs []string) error
-	// Automations 交出收件箱里还有事件的 (账号, 自动化)，至多 limit 条：过期任务据此找出
-	// 已经删除的自动化留下的孤儿事件。
-	Automations(ctx context.Context, limit int) ([]*InboxAutomation, error)
+	// Automations 按 (user_id, automation_sync_id) 升序分页交出收件箱里还有事件的
+	// (账号, 自动化)，至多 limit 条：过期任务据此找出已经删除的自动化留下的孤儿事件，
+	// 避免前 limit 条全是存活自动化时后面的已删除自动化永远扫不到。
+	Automations(ctx context.Context, afterUserID int64, afterSyncID string, limit int) ([]*InboxAutomation, error)
 	// DeleteByAutomation 删掉一条自动化的**全部**事件，交回删掉的行数。只用于自动化已经
 	// 删除（或载荷损坏）时的清场：这些事件不写运行记录。
 	DeleteByAutomation(ctx context.Context, userID int64, automationSyncID string) (int64, error)
@@ -191,13 +192,20 @@ func (r *inboxRepo) Delete(ctx context.Context, userID int64, eventIDs []string)
 	return nil
 }
 
-func (r *inboxRepo) Automations(ctx context.Context, limit int) ([]*InboxAutomation, error) {
+func (r *inboxRepo) Automations(
+	ctx context.Context, afterUserID int64, afterSyncID string, limit int,
+) ([]*InboxAutomation, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
 	var out []*InboxAutomation
-	if err := db.Ctx(ctx).Model(&automation_entity.InboxEvent{}).
-		Distinct("user_id", "automation_sync_id").
+	q := db.Ctx(ctx).Model(&automation_entity.InboxEvent{}).
+		Distinct("user_id", "automation_sync_id")
+	if afterUserID > 0 || afterSyncID != "" {
+		q = q.Where("(user_id>? OR (user_id=? AND automation_sync_id>?))",
+			afterUserID, afterUserID, afterSyncID)
+	}
+	if err := q.
 		Order("user_id, automation_sync_id").
 		Limit(limit).
 		Find(&out).Error; err != nil {

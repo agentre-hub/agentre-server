@@ -46,10 +46,6 @@ const (
 	TriggerWebhook  = "webhook"  // Webhook 收件箱
 )
 
-// ActiveRunStatuses 是「还没收尾」的三个状态。保留策略要让这些记录排在最后才被删：
-// 一次运行可能停在等你处理过夜，删掉它等于把用户手里的会话从列表里抹掉。
-var ActiveRunStatuses = []string{RunStatusQueued, RunStatusRunning, RunStatusWaiting}
-
 // 上限。正文类上限由共享契约定（syncwire），这里只补契约没管、而列本身装不下的两格。
 const (
 	// MaxRunItems 是一条记录里条目数的上限。一份上报正文上限是

@@ -200,7 +200,7 @@ func TestAutomationHookIngress_GivenAnUnknownAddress_ThenTheSameNotFoundBody(t *
 	bodies := make([]string, 0, 2)
 	for _, token := range []string{
 		"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-		"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+		"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA",
 	} {
 		w := httptest.NewRecorder()
 		engine.ServeHTTP(w, httptest.NewRequest(http.MethodPost,
@@ -247,9 +247,15 @@ func TestAutomationHookIngress_GivenTheQuotaIsUsedUp_ThenTooManyRequests(t *test
 	assert.Equal(t, "60", second.Header().Get("Retry-After"))
 	assert.Len(t, hooks.ingests, 1, "被限流的那一次不读正文、也不进服务层")
 
-	// 换一枚 token 走另一个桶：按 token 的配额不共享。
+	// 换一枚 token 走另一个桶：按 token 的配额不共享，但它自己的第二次请求同样受限。
+	const otherToken = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA"
 	other := httptest.NewRecorder()
 	engine.ServeHTTP(other, httptest.NewRequest(http.MethodPost,
-		automation_entity.WebhookPathPrefix+"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", strings.NewReader(`{}`)))
+		automation_entity.WebhookPathPrefix+otherToken, strings.NewReader(`{}`)))
 	assert.Equal(t, http.StatusAccepted, other.Code)
+
+	otherSecond := httptest.NewRecorder()
+	engine.ServeHTTP(otherSecond, httptest.NewRequest(http.MethodPost,
+		automation_entity.WebhookPathPrefix+otherToken, strings.NewReader(`{}`)))
+	assert.Equal(t, http.StatusTooManyRequests, otherSecond.Code)
 }

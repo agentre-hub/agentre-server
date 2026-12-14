@@ -117,9 +117,11 @@ func (s *ctlSvc) afterRead(ctx context.Context, userID int64, kind agentrewire.C
 	runs, err := runsSvc.List(ctx, automation_svc.ListRunsInput{
 		UserID: userID, AutomationSyncID: doc.GetSyncId(), Limit: automationRecentRuns,
 	})
-	if err != nil {
-		logger.Ctx(ctx).Warn("ctl_svc.afterRead: read recent runs failed",
-			zap.Int64("automationId", doc.GetId()), zap.Error(err))
+	if err != nil || runs == nil {
+		if err != nil {
+			logger.Ctx(ctx).Warn("ctl_svc.afterRead: read recent runs failed",
+				zap.Int64("automationId", doc.GetId()), zap.Error(err))
+		}
 		return
 	}
 	for _, run := range runs.Runs {

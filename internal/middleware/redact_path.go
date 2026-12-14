@@ -21,6 +21,7 @@ func RedactPathToken(prefix string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if path := c.Request.URL.Path; strings.HasPrefix(path, prefix) && path != redacted {
 			c.Request.URL.Path = redacted
+			c.Request.URL.RawPath = ""
 		}
 		c.Next()
 	}

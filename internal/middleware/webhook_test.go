@@ -34,11 +34,14 @@ func TestInstallBeforeRequestLog_ThenThePathIsRedactedBeforeTheLoggerRuns(t *tes
 
 	const token = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, automation_entity.WebhookPathPrefix+token, nil))
+	req := httptest.NewRequest(http.MethodPost, automation_entity.WebhookPathPrefix+token, nil)
+	req.URL.RawPath = automation_entity.WebhookPathPrefix + token
+	r.ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, automation_entity.WebhookPathPrefix+"<redacted>", logged, "日志里不能出现 token")
 	assert.NotContains(t, logged, token)
+	assert.Empty(t, req.URL.RawPath, "RawPath 也必须清空，不能残留原始凭证")
 	assert.Equal(t, token, param, "路由参数照旧是原值，处理器拿得到真 token")
 }
 
@@ -113,4 +116,10 @@ func TestByHookTokenDigest_ThenKeyedByDigest(t *testing.T) {
 	empty, subject := byHookTokenDigest(&gin.Context{})
 	assert.False(t, subject, "拿不到 token 时不限流，交给入口答那个唯一的 404")
 	assert.Empty(t, empty)
+
+	malformedCtx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	malformedCtx.Params = gin.Params{{Key: "token", Value: "not-a-valid-token"}}
+	badKey, badSubject := byHookTokenDigest(malformedCtx)
+	assert.False(t, badSubject, "形状不对的 token 不进按 token 限流桶")
+	assert.Empty(t, badKey)
 }

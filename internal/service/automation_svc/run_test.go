@@ -425,3 +425,18 @@ func TestReport_GivenASaveFailure_ThenPropagated(t *testing.T) {
 	_, err := f.svc.Report(context.Background(), reportInput(report("01JRUN1", nil)))
 	require.ErrorIs(t, err, boom)
 }
+
+// Given Reporter 检查时尚未落库、并发 Save 撞上另一台设备先插进去 When 上报 Then 交回 gone 而不是 500。
+func TestReport_GivenAConcurrentInsertByAnotherDevice_ThenGone(t *testing.T) {
+	f := setupRunTest(t)
+	f.expectReportingDesktop()
+	f.objects.EXPECT().FindMany(gomock.Any(), testUserID, []string{automationSyncID}).
+		Return(map[string]*sync_entity.SyncObject{automationSyncID: liveAutomation()}, nil)
+	f.expectRunNotStored("01JRUN1")
+	f.runs.EXPECT().Save(gomock.Any(), gomock.Any()).Return(automation_repo.ErrRunOwnedByOther)
+
+	result, err := f.svc.Report(context.Background(), reportInput(report("01JRUN1", nil)))
+	require.NoError(t, err)
+	assert.Empty(t, result.Accepted)
+	assert.Equal(t, []string{"01JRUN1"}, result.Gone)
+}

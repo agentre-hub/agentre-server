@@ -683,9 +683,6 @@ export function execDeviceOptions(
     }));
 }
 
-/** 执行设备下拉的候选：`/v1/devices` 的桌面端。 */
-export const AUTOMATION_INTERPRETERS = INTERPRETERS;
-
 /** 解释器候选（网页端无从探测执行设备，安装态一律未知 → 不置灰）。 */
 export function interpreterOptions() {
   return INTERPRETERS.map((key) => ({ key, path: "", installed: true }));

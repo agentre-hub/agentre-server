@@ -230,3 +230,78 @@ func TestDefinitionUpdate_GivenTwoSequentialUpdates_ThenBothFieldsSurvive(t *tes
 	assert.Equal(t, "renamed", p.Name)
 	assert.Equal(t, "new prompt", p.Prompt)
 }
+
+// Given 引用键带着首尾空白 When 新建 Then 落库的载荷也必须是修剪后的值，否则校验按修剪值
+// 放行、收件箱却按原值比较，设备永远匹配不到自己的自动化。
+func TestDefinitionCreate_GivenPaddedReferenceFields_ThenStoredTrimmed(t *testing.T) {
+	f := setupDefinitionTest(t)
+	f.expectRefRows(definitionAgentRow(), &sync_entity.SyncObject{
+		UserID: testUserID, Kind: sync_entity.KindProject, SyncID: "proj-1", Payload: `{"name":"P"}`,
+	}, &sync_entity.SyncObject{
+		UserID: testUserID, Kind: syncwire.KindEngineProfile, SyncID: "ep-1", Payload: `{"name":"E"}`,
+	}, definitionProviderRow(t))
+	f.expectRefDevices(map[string]*device_entity.Device{
+		executionFingerprint: desktopDevice(executionFingerprint),
+	})
+	f.states.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).Return(int64(43), nil)
+	var saved *sync_entity.SyncObject
+	f.objects.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, row *sync_entity.SyncObject) error {
+		saved = row
+		return nil
+	})
+
+	_, err := f.svc.Create(f.ctx, testUserID, map[string]any{
+		"name":                         "trimmed refs",
+		"agent_sync_id":                " agent-1 ",
+		"project_sync_id":              " proj-1 ",
+		"engine_profile_sync_id":       " ep-1 ",
+		"execution_device_fingerprint": " " + executionFingerprint + " ",
+		"session_device_fingerprint":   " " + executionFingerprint + " ",
+		"llm_provider_key":             " prov-1 ",
+		"llm_model_key":                " mk-1 ",
+		"prompt":                       "check",
+	})
+	require.NoError(t, err)
+	require.NotNil(t, saved)
+	var p syncwire.AutomationPayload
+	require.NoError(t, json.Unmarshal([]byte(saved.Payload), &p))
+	assert.Equal(t, "agent-1", p.AgentSyncID)
+	assert.Equal(t, "proj-1", p.ProjectSyncID)
+	assert.Equal(t, "ep-1", p.EngineProfileSyncID)
+	assert.Equal(t, executionFingerprint, p.ExecutionDeviceFingerprint)
+	assert.Equal(t, executionFingerprint, p.SessionDeviceFingerprint)
+	assert.Equal(t, "prov-1", p.LLMProviderKey)
+	assert.Equal(t, "mk-1", p.LLMModelKey)
+}
+
+// Given 自动化已绑定供应商与模型 When 只修改或清空供应商而不提模型 Then 残留模型不再属于新供应商，
+// 必须以 AutomationModelNotFound 拒绝，不能留下悬空/错配的 (provider, model) 组合。
+func TestDefinitionUpdate_GivenProviderChangedWithoutModel_ThenRejectsStaleModel(t *testing.T) {
+	otherProvider := &sync_entity.SyncObject{
+		UserID: testUserID, Kind: sync_entity.KindLLMProvider, SyncID: "prov-2",
+		Payload: `{"name":"Other","models":[{"model_key":"mk-other"}]}`,
+	}
+	for name, nextProvider := range map[string]string{
+		"cleared":  "",
+		"switched": "prov-2",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setupDefinitionTest(t)
+			current := definitionRow(automationSyncID, "daily review")
+			current.Payload = `{"name":"daily review","enabled":true,"execution_device_fingerprint":"` +
+				executionFingerprint + `","session_device_fingerprint":"","schedule_enabled":false,` +
+				`"schedule_timezone":"Asia/Shanghai","webhook_enabled":false,"source_enabled":false,` +
+				`"agent_sync_id":"agent-1","llm_provider_key":"prov-1","llm_model_key":"mk-1","prompt":"check"}`
+			f.expectRefRows(current, definitionProviderRow(t), otherProvider)
+			f.objects.EXPECT().FindForUpdate(gomock.Any(), testUserID, automationSyncID).Return(current, nil)
+
+			_, err := f.svc.Update(f.ctx, testUserID, automationSyncID, map[string]any{
+				"llm_provider_key": nextProvider,
+			})
+			var httpErr *httputils.Error
+			require.ErrorAs(t, err, &httpErr)
+			assert.Equal(t, http.StatusUnprocessableEntity, httpErr.Status)
+			assert.Equal(t, code.AutomationModelNotFound, httpErr.Code)
+		})
+	}
+}

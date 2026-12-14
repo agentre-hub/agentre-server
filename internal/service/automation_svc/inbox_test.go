@@ -348,7 +348,7 @@ func TestInboxExpire_GivenExpiredEvents_ThenOneRecordPerLiveAutomationAndDeleteA
 	ctx, _, sqlMock := hubtest.Database(t)
 	deletedSyncID := "01JAUTOMATION000000000002"
 
-	f.inbox.EXPECT().Automations(gomock.Any(), inboxAutomationScanLimit).Return(nil, nil)
+	f.inbox.EXPECT().Automations(gomock.Any(), int64(0), "", inboxAutomationScanLimit).Return(nil, nil)
 	sqlMock.ExpectBegin()
 	f.inbox.EXPECT().LockExpired(gomock.Any(), testNowMs, expireBatchSize).Return([]*automation_entity.InboxEvent{
 		{UserID: testUserID, EventID: "01JEVENT1", AutomationSyncID: automationSyncID,
@@ -393,7 +393,7 @@ func TestInboxExpire_GivenExpiredEvents_ThenOneRecordPerLiveAutomationAndDeleteA
 func TestInboxExpire_GivenNoExpiredEvents_ThenNoRecordAndNoTransaction(t *testing.T) {
 	f := setupInboxTest(t)
 	ctx, _, sqlMock := hubtest.Database(t)
-	f.inbox.EXPECT().Automations(gomock.Any(), inboxAutomationScanLimit).Return(nil, nil)
+	f.inbox.EXPECT().Automations(gomock.Any(), int64(0), "", inboxAutomationScanLimit).Return(nil, nil)
 	sqlMock.ExpectBegin()
 	f.inbox.EXPECT().LockExpired(gomock.Any(), testNowMs, expireBatchSize).Return(nil, nil)
 	sqlMock.ExpectCommit()
@@ -409,7 +409,7 @@ func TestInboxExpire_GivenARecordFailure_ThenRolledBack(t *testing.T) {
 	f := setupInboxTest(t)
 	ctx, _, sqlMock := hubtest.Database(t)
 	boom := errors.New("boom")
-	f.inbox.EXPECT().Automations(gomock.Any(), inboxAutomationScanLimit).Return(nil, nil)
+	f.inbox.EXPECT().Automations(gomock.Any(), int64(0), "", inboxAutomationScanLimit).Return(nil, nil)
 	sqlMock.ExpectBegin()
 	f.inbox.EXPECT().LockExpired(gomock.Any(), testNowMs, expireBatchSize).Return([]*automation_entity.InboxEvent{
 		{UserID: testUserID, EventID: "01JEVENT1", AutomationSyncID: automationSyncID,
@@ -436,7 +436,7 @@ func TestInboxExpire_GivenABatchThatIsFull_ThenDrainsTheNextBatch(t *testing.T) 
 			Source:           syncwire.AutomationEventSourceRemote, ReceivedAt: 1700000000000,
 		}
 	}
-	f.inbox.EXPECT().Automations(gomock.Any(), inboxAutomationScanLimit).Return(nil, nil)
+	f.inbox.EXPECT().Automations(gomock.Any(), int64(0), "", inboxAutomationScanLimit).Return(nil, nil)
 	sqlMock.ExpectBegin()
 	sqlMock.ExpectCommit()
 	sqlMock.ExpectBegin()
@@ -459,7 +459,7 @@ func TestInboxExpire_GivenADeletedAutomation_ThenItsEventsAreDroppedWithoutAReco
 	f := setupInboxTest(t)
 	ctx, _, sqlMock := hubtest.Database(t)
 	deletedSyncID := "01JAUTOMATION000000000002"
-	f.inbox.EXPECT().Automations(gomock.Any(), inboxAutomationScanLimit).Return([]*automation_repo.InboxAutomation{
+	f.inbox.EXPECT().Automations(gomock.Any(), int64(0), "", inboxAutomationScanLimit).Return([]*automation_repo.InboxAutomation{
 		{UserID: testUserID, AutomationSyncID: automationSyncID},
 		{UserID: testUserID, AutomationSyncID: deletedSyncID},
 	}, nil)
@@ -476,6 +476,46 @@ func TestInboxExpire_GivenADeletedAutomation_ThenItsEventsAreDroppedWithoutAReco
 	result, err := f.svc.Expire(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, 2, result.Removed, "已删除自动化的两条事件当场清掉")
+	assert.Zero(t, result.Runs)
+}
+
+// Given 收件箱里前一整页都是存活自动化、已删除自动化排在下一页 When 过期清理 Then 翻页继续扫，
+// 不会永远卡死在第一页把已删除自动化的孤儿事件饿死。
+func TestInboxExpire_GivenMoreThanOnePageOfLiveAutomations_ThenContinuesToNextPageAndDropsDeleted(t *testing.T) {
+	f := setupInboxTest(t)
+	ctx, _, sqlMock := hubtest.Database(t)
+
+	page1 := make([]*automation_repo.InboxAutomation, inboxAutomationScanLimit)
+	page1Objs := make(map[string]*sync_entity.SyncObject, inboxAutomationScanLimit)
+	for i := range inboxAutomationScanLimit {
+		sid := fmt.Sprintf("01JLIVE%04d", i)
+		page1[i] = &automation_repo.InboxAutomation{UserID: testUserID, AutomationSyncID: sid}
+		obj := liveAutomation()
+		obj.SyncID = sid
+		page1Objs[sid] = obj
+	}
+	lastOfPage1 := page1[inboxAutomationScanLimit-1]
+	deletedSyncID := "01JZDELETED00000000000001"
+
+	f.inbox.EXPECT().Automations(gomock.Any(), int64(0), "", inboxAutomationScanLimit).Return(page1, nil)
+	f.objects.EXPECT().FindMany(gomock.Any(), testUserID, gomock.Len(inboxAutomationScanLimit)).Return(page1Objs, nil)
+	f.inbox.EXPECT().Automations(gomock.Any(), lastOfPage1.UserID, lastOfPage1.AutomationSyncID, inboxAutomationScanLimit).
+		Return([]*automation_repo.InboxAutomation{
+			{UserID: testUserID, AutomationSyncID: deletedSyncID},
+		}, nil)
+	gone := liveAutomation()
+	gone.SyncID = deletedSyncID
+	gone.DeletedAt = 1700000005000
+	f.objects.EXPECT().FindMany(gomock.Any(), testUserID, []string{deletedSyncID}).Return(
+		map[string]*sync_entity.SyncObject{deletedSyncID: gone}, nil)
+	f.inbox.EXPECT().DeleteByAutomation(gomock.Any(), testUserID, deletedSyncID).Return(int64(3), nil)
+	f.inbox.EXPECT().LockExpired(gomock.Any(), testNowMs, expireBatchSize).Return(nil, nil)
+	sqlMock.ExpectBegin()
+	sqlMock.ExpectCommit()
+
+	result, err := f.svc.Expire(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 3, result.Removed)
 	assert.Zero(t, result.Runs)
 }
 

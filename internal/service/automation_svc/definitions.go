@@ -317,6 +317,13 @@ func normalizeDefinitionFields(fields map[string]any, create bool) map[string]an
 	trim("source_interpreter")
 	trim("source_interpreter_path")
 	trim("permission_mode")
+	trim("execution_device_fingerprint")
+	trim("session_device_fingerprint")
+	trim("agent_sync_id")
+	trim("project_sync_id")
+	trim("engine_profile_sync_id")
+	trim("llm_provider_key")
+	trim("llm_model_key")
 	if v, ok := out["schedule_timezone"]; ok && strings.TrimSpace(toString(v)) == "" {
 		out["schedule_timezone"] = DefaultAutomationTimezone
 	}
@@ -459,7 +466,9 @@ func validateAutomationPayload(
 			return invalidAutomation(ctx, ref.code)
 		}
 	}
-	if model, ok := mentioned("llm_model_key"); ok && model != "" {
+	_, providerMentioned := mentioned("llm_provider_key")
+	_, modelMentioned := mentioned("llm_model_key")
+	if model := strings.TrimSpace(p.LLMModelKey); (modelMentioned || providerMentioned) && model != "" {
 		provider := live[sync_entity.KindLLMProvider][strings.TrimSpace(p.LLMProviderKey)]
 		if provider == nil || !providerHasModel(ctx, userID, provider, model) {
 			return invalidAutomation(ctx, code.AutomationModelNotFound)

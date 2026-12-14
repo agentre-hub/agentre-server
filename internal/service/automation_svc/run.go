@@ -10,6 +10,7 @@ package automation_svc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -160,6 +161,10 @@ func (s *runSvc) Report(ctx context.Context, in ReportRunsInput) (*syncwire.Auto
 			continue
 		}
 		if err := automation_repo.Run().Save(ctx, rows[i]); err != nil {
+			if errors.Is(err, automation_repo.ErrRunOwnedByOther) {
+				result.Gone = append(result.Gone, report.RunUID)
+				continue
+			}
 			return nil, err
 		}
 		result.Accepted = append(result.Accepted, report.RunUID)

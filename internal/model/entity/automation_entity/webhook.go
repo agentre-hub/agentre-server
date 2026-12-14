@@ -102,13 +102,17 @@ func NewWebhookToken() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
-// ValidWebhookToken 判一串 token 的形状：恰好 WebhookTokenBytes 个字节的 base64url。
-// URL 里的这一段先按形状挡一遍，形状不对就不必查库（也照样回那个唯一的 404）。
+// ValidWebhookToken 判一串 token 的形状：恰好 WebhookTokenBytes 个字节的标准无填充
+// base64url（不含换行，尾部零填充位严格为 0）。URL 里的这一段先按形状挡一遍，形状不对就不必
+// 查库（也照样回那个唯一的 404）。
 func ValidWebhookToken(token string) bool {
-	if token == "" || len(token) > MaxWebhookTokenBytes {
+	if len(token) != base64.RawURLEncoding.EncodedLen(WebhookTokenBytes) || len(token) > MaxWebhookTokenBytes {
 		return false
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(token)
+	if strings.ContainsAny(token, "\r\n") {
+		return false
+	}
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(token)
 	if err != nil {
 		return false
 	}

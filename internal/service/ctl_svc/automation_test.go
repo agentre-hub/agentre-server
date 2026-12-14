@@ -365,3 +365,36 @@ func TestAutomationRun_GivenAPersonalTokenWithoutScope_ThenForbidden(t *testing.
 	require.Error(t, err)
 	assert.Equal(t, http.StatusForbidden, statusOf(t, err))
 }
+
+// Given 变更清单里改了供应商或模型 When 预览写入 Then 展示的是提供方与模型的名字而不是数字 id；
+// 同时 runsSvc.List 返回 (nil, nil) 时 Get 也不会空指针崩溃。
+func TestAutomationPreview_GivenProviderAndModelChange_ThenFormatsNamesNotRawIDs(t *testing.T) {
+	h, _, _ := setupAutomation(t)
+	got, err := h.svc.Handle(context.Background(), fromAgentred, &agentrewire.CtlRequest{
+		Op: &agentrewire.CtlRequest_Get{Get: &agentrewire.CtlGetRequest{
+			Kind: agentrewire.CtlKind_CTL_KIND_AUTOMATION, Id: 70,
+		}},
+	}, false)
+	require.NoError(t, err)
+	cur := got.GetGet().GetResource().GetAutomation()
+	require.NotZero(t, cur.GetProviderId())
+	require.NotZero(t, cur.GetModelId())
+
+	resp, err := h.svc.Handle(context.Background(), fromAgentred, &agentrewire.CtlRequest{
+		Op: &agentrewire.CtlRequest_Write{Write: &agentrewire.CtlWriteRequest{
+			Op: agentrewire.CtlOp_CTL_OP_UPDATE, Kind: agentrewire.CtlKind_CTL_KIND_AUTOMATION, Id: 70,
+			Fields: []string{"providerId", "modelId"},
+			Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Automation{
+				Automation: &agentrewire.CtlAutomation{ProviderId: 0, ModelId: 0},
+			}},
+		}},
+	}, true)
+	require.NoError(t, err)
+	require.Len(t, resp.GetWrite().GetChanges(), 1)
+	changes := map[string]string{}
+	for _, f := range resp.GetWrite().GetChanges()[0].GetFields() {
+		changes[f.GetField()] = f.GetBefore()
+	}
+	assert.Equal(t, "openrouter", changes["providerId"], "providerId 应展示供应商名而不是数字 id")
+	assert.Equal(t, "openai/gpt-5.1", changes["modelId"], "modelId 应展示模型名而不是数字 id")
+}

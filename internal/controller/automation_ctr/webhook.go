@@ -172,16 +172,17 @@ func KeptWebhookHeaders(headers http.Header) map[string]string {
 	return out
 }
 
-// truncateHeaderValue 把取值截到 limit 字节以内，不切开多字节字符（结果永远是合法 UTF-8）。
+// truncateHeaderValue 把取值截到 limit 字节以内，不切开多字节字符。只退回上限处被劈开的
+// 多字节尾段（最多 3 字节），避免前段出现非法字节时把整条取值抹空。
 func truncateHeaderValue(value string, limit int) string {
 	if len(value) <= limit {
 		return value
 	}
-	cut := value[:limit]
-	for len(cut) > 0 && !utf8.ValidString(cut) {
-		cut = cut[:len(cut)-1]
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(value[cut]) {
+		cut--
 	}
-	return cut
+	return value[:cut]
 }
 
 // quoteJSON 把一个字符串写成 JSON 字面量（带引号）。入口的应答是手写的裸 JSON，转义走

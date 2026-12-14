@@ -257,32 +257,47 @@ func (s *inboxSvc) Expire(ctx context.Context) (InboxExpiryResult, error) {
 }
 
 // dropDeletedAutomations 删掉那些自动化已经不存在（删除、从没同步上来）或载荷损坏的事件。
-// 只交出「收件箱里还有事件」的那些自动化，至多一轮 inboxAutomationScanLimit 条。
+// 按 (user_id, automation_sync_id) 游标翻页扫，每页至多 inboxAutomationScanLimit 条，最多
+// maxExpireBatch 页：避免前 500 条全是存活自动化时排在后面的已删除自动化永远扫不到。
 func (s *inboxSvc) dropDeletedAutomations(ctx context.Context) (int, error) {
-	refs, err := automation_repo.Inbox().Automations(ctx, inboxAutomationScanLimit)
-	if err != nil {
-		return 0, err
-	}
-	byUser := make(map[int64][]string)
-	for _, ref := range refs {
-		byUser[ref.UserID] = append(byUser[ref.UserID], ref.AutomationSyncID)
-	}
-	removed := 0
-	for userID, syncIDs := range byUser {
-		objects, err := sync_repo.SyncObject().FindMany(ctx, userID, syncIDs)
+	var (
+		removed     int
+		afterUserID int64
+		afterSyncID string
+	)
+	for range maxExpireBatch {
+		refs, err := automation_repo.Inbox().Automations(ctx, afterUserID, afterSyncID, inboxAutomationScanLimit)
 		if err != nil {
 			return removed, err
 		}
-		for _, syncID := range syncIDs {
-			if _, ok := automationPayload(objects[syncID]); ok {
-				continue
-			}
-			deleted, err := automation_repo.Inbox().DeleteByAutomation(ctx, userID, syncID)
+		if len(refs) == 0 {
+			break
+		}
+		byUser := make(map[int64][]string)
+		for _, ref := range refs {
+			byUser[ref.UserID] = append(byUser[ref.UserID], ref.AutomationSyncID)
+		}
+		for userID, syncIDs := range byUser {
+			objects, err := sync_repo.SyncObject().FindMany(ctx, userID, syncIDs)
 			if err != nil {
 				return removed, err
 			}
-			removed += int(deleted)
+			for _, syncID := range syncIDs {
+				if _, ok := automationPayload(objects[syncID]); ok {
+					continue
+				}
+				deleted, err := automation_repo.Inbox().DeleteByAutomation(ctx, userID, syncID)
+				if err != nil {
+					return removed, err
+				}
+				removed += int(deleted)
+			}
 		}
+		if len(refs) < inboxAutomationScanLimit {
+			break
+		}
+		last := refs[len(refs)-1]
+		afterUserID, afterSyncID = last.UserID, last.AutomationSyncID
 	}
 	return removed, nil
 }
