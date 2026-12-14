@@ -137,7 +137,7 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 			"InheritedEngine"},
 		"OrgAgentItem": {"SyncID", "Name", "Description", "AvatarColor", "AvatarIcon",
 			"SystemBadge", "DepartmentSyncID", "ParentAgentSyncID", "SortOrder",
-			"PromptJSON", "ToolsJSON", "Engine", "EffectiveEngine", "EngineSource",
+			"PromptJSON", "ToolsJSON", "UIEnabled", "Engine", "EffectiveEngine", "EngineSource",
 			"InheritedEngine", "EngineFollows",
 			// 成员的模型 / 力度覆盖（规格 2026-12-10）：存着的覆盖适不适用于生效的引擎
 			// 配置，以及成员这一层之后实际跑的值。全是模型 / 力度的名字与布尔，没有
@@ -335,10 +335,10 @@ func TestOrgWriteRequests_CannotExpressAnEngineProfileOrAMachineLocalKey_Guard(t
 		{api.DeleteDepartmentRequest{}, "/v1/workspace/org/departments/delete", []string{"SyncID"}},
 		{api.CreateAgentRequest{}, "/v1/workspace/org/agents",
 			[]string{"Name", "Description", "AvatarColor", "AvatarIcon", "DepartmentSyncID",
-				"ParentAgentSyncID", "PromptJSON", "ToolsJSON", "Engine"}},
+				"ParentAgentSyncID", "PromptJSON", "ToolsJSON", "UIEnabled", "Engine"}},
 		{api.UpdateAgentRequest{}, "/v1/workspace/org/agents/update",
 			[]string{"SyncID", "Name", "Description", "AvatarColor", "AvatarIcon", "DepartmentSyncID",
-				"ParentAgentSyncID", "PromptJSON", "ToolsJSON", "Engine"}},
+				"ParentAgentSyncID", "PromptJSON", "ToolsJSON", "UIEnabled", "Engine"}},
 		{api.DeleteAgentRequest{}, "/v1/workspace/org/agents/delete", []string{"SyncID"}},
 		// 项目一族（规格 2026-08-20）。**这里没有 path**：项目的绝对路径不是项目
 		// 自己的字段，它按「项目 × agentred」逐条存在 project_location 上，另有入口。

@@ -120,6 +120,18 @@ func RuntimeEvent(frame *agentrewire.RuntimeEventNotification) (map[string]any, 
 		putRawJSON(event, "input", value.ToolPermissionRequest.GetInput())
 	case *agentrewire.RuntimeEventNotification_ToolApprovalRequested:
 		putRawJSON(event, "toolInput", value.ToolApprovalRequested.GetToolInput())
+	case *agentrewire.RuntimeEventNotification_UserMessage:
+		putCardAnswerValues(event, value.UserMessage.GetCardAnswer())
+	case *agentrewire.RuntimeEventNotification_SteerConsumed:
+		if steers, ok := event["steers"].([]any); ok {
+			for i, steer := range value.SteerConsumed.GetSteers() {
+				if entry, ok := steers[i].(map[string]any); ok {
+					putCardAnswerValues(entry, steer.GetCardAnswer())
+				}
+			}
+		}
+	case *agentrewire.RuntimeEventNotification_PluginPage:
+		putRawJSON(event, "resultJson", value.PluginPage.GetResultJson())
 	case *agentrewire.RuntimeEventNotification_UnrecognizedBlock:
 		// data 是块的原始 JSON 字节:不还原的话它会走 bytes 的默认投射变成
 		// base64,而这条事件存在的全部意义就是把原件原样交出去。
@@ -175,6 +187,13 @@ func putNonzero[T comparable](out map[string]any, key string, value T) {
 	var zero T
 	if value != zero {
 		out[key] = value
+	}
+}
+
+// putCardAnswerValues 还原 owner 里 cardAnswer 的字段值：它是 JSON，不能留成 base64。
+func putCardAnswerValues(owner map[string]any, answer *agentrewire.CardAnswer) {
+	if view, ok := owner["cardAnswer"].(map[string]any); ok {
+		putRawJSON(view, "valuesJson", answer.GetValuesJson())
 	}
 }
 

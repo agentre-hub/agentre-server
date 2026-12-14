@@ -25,9 +25,23 @@ const (
 	MaxEngines           = 1000
 	MaxSkillPackRuntimes = 64
 	MaxPackIDs           = 2000
+	// MaxPlugins / MaxPluginTools / MaxPluginConfigKeys / MaxApps / MaxAppAgentSyncIDs 是插件与应用情况的条数上限。
+	MaxPlugins          = 200
+	MaxPluginTools      = 1000
+	MaxPluginConfigKeys = 200
+	MaxApps             = 100
+	MaxAppAgentSyncIDs  = 1000
 	// MaxShortField 是标识与版本串(运行时类型、版本、引擎配置 sync_id、项目 sync_id)的上限,
 	// 与 syncwire.LocalPathItem 的 project_sync_id 标签同一个数。
 	MaxShortField = 128
+	// MaxNameField 是名称、标题与账号标识等展示字段的上限。
+	MaxNameField = 256
+	// MaxTextField 是原因、说明、图标等文本字段的上限。
+	MaxTextField = 1024
+	// MaxIconBytes 是应用图标（内置图标名或 data URI）的上限。
+	MaxIconBytes = 8 << 10
+	// MaxToolDescriptionBytes 是单个插件工具说明的上限。
+	MaxToolDescriptionBytes = 2048
 	// MaxExecutablePathBytes 是运行时可执行文件路径的上限。
 	MaxExecutablePathBytes = 4096
 	// MaxLocalPathBytes 与 syncwire.LocalPathItem 的 path 标签逐字相同。
@@ -149,6 +163,22 @@ func validate(r *syncwire.DeviceFactsReport) error {
 			return err
 		}
 	}
+	if len(r.Plugins) > MaxPlugins {
+		return invalid("plugins")
+	}
+	for _, p := range r.Plugins {
+		if err := validatePlugin(p); err != nil {
+			return err
+		}
+	}
+	if len(r.Apps) > MaxApps {
+		return invalid("apps")
+	}
+	for _, a := range r.Apps {
+		if err := validateApp(a); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -205,6 +235,103 @@ func validateSkillPacks(sp syncwire.RuntimeSkillPacks) error {
 	for _, id := range sp.PackIDs {
 		if err := field("skill_packs.pack_ids", id, true, MaxPackIDBytes); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func validatePlugin(p syncwire.DevicePlugin) error {
+	for _, f := range []struct {
+		name, value string
+		required    bool
+		limit       int
+	}{
+		{"plugins.sync_id", p.SyncID, true, MaxShortField},
+		{"plugins.key", p.Key, true, MaxShortField},
+		{"plugins.version", p.Version, false, MaxShortField},
+		{"plugins.reason", p.Reason, false, MaxTextField},
+		{"plugins.account", p.Account, false, MaxNameField},
+	} {
+		if err := field(f.name, f.value, f.required, f.limit); err != nil {
+			return err
+		}
+	}
+	switch p.State {
+	case syncwire.PluginStateReady, syncwire.PluginStateNeedsConfig, syncwire.PluginStateNeedsLogin,
+		syncwire.PluginStateMissingRuntime, syncwire.PluginStateFailed, syncwire.PluginStateStopped:
+	default:
+		return invalid("plugins.state")
+	}
+	if len(p.MissingConfig) > MaxPluginConfigKeys {
+		return invalid("plugins.missing_config")
+	}
+	for _, k := range p.MissingConfig {
+		if err := field("plugins.missing_config", k, true, MaxShortField); err != nil {
+			return err
+		}
+	}
+	if len(p.SecretsSet) > MaxPluginConfigKeys {
+		return invalid("plugins.secrets_set")
+	}
+	for _, k := range p.SecretsSet {
+		if err := field("plugins.secrets_set", k, true, MaxShortField); err != nil {
+			return err
+		}
+	}
+	if len(p.Tools) > MaxPluginTools {
+		return invalid("plugins.tools")
+	}
+	for _, tool := range p.Tools {
+		if err := field("plugins.tools.name", tool.Name, true, MaxShortField); err != nil {
+			return err
+		}
+		if err := field("plugins.tools.title", tool.Title, false, MaxNameField); err != nil {
+			return err
+		}
+		if err := field("plugins.tools.description", tool.Description, false, MaxToolDescriptionBytes); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateApp(a syncwire.DeviceApp) error {
+	for _, f := range []struct {
+		name, value string
+		required    bool
+		limit       int
+	}{
+		{"apps.id", a.ID, true, MaxShortField},
+		{"apps.name", a.Name, true, MaxNameField},
+		{"apps.description", a.Description, false, MaxTextField},
+		{"apps.icon", a.Icon, false, MaxIconBytes},
+		{"apps.version", a.Version, false, MaxShortField},
+		{"apps.reason", a.Reason, false, MaxTextField},
+		{"apps.source", a.Source, false, MaxShortField},
+		{"apps.entry", a.Entry, false, MaxLocalPathBytes},
+	} {
+		if err := field(f.name, f.value, f.required, f.limit); err != nil {
+			return err
+		}
+	}
+	switch a.Kind {
+	case syncwire.AppKindProgram, syncwire.AppKindWeb:
+	default:
+		return invalid("apps.kind")
+	}
+	switch a.State {
+	case syncwire.AppStateRunning, syncwire.AppStateStarting, syncwire.AppStateStopped, syncwire.AppStateFailed:
+	default:
+		return invalid("apps.state")
+	}
+	if a.AgentAccess != nil {
+		if len(a.AgentAccess.AgentSyncIDs) > MaxAppAgentSyncIDs {
+			return invalid("apps.agent_access.agent_sync_ids")
+		}
+		for _, id := range a.AgentAccess.AgentSyncIDs {
+			if err := field("apps.agent_access.agent_sync_ids", id, true, MaxShortField); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

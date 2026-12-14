@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/cago-frame/cago/database/db"
 	"github.com/cago-frame/cago/pkg/logger"
 	"github.com/stretchr/testify/assert"
@@ -123,4 +124,15 @@ func TestMergeFields_GivenEngineSubKeys_ThenOnlyTheSentOnesChangeAndNullClears(t
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"name":"Eva","engine":{"engine_profile_sync_id":"ep-1",`+
 		`"skill_grants_json":"[\"s1\"]","reasoning_effort_override":"high"}}`, next)
+}
+
+// 服务端新建 Agent 缺省带 ui_enabled=true，显式传 false 时以入参为准。
+func TestNewPayload_GivenAgent_ThenDefaultsUIEnabledTrueAndHonorsExplicitFalse(t *testing.T) {
+	got, err := NewPayload(syncwire.KindAgent, map[string]any{"name": "Eva"})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"name":"Eva","memory_enabled":true,"ui_enabled":true,"engine":{"exec_constraint":{"mode":"any"}}}`, got)
+
+	disabled, err := NewPayload(syncwire.KindAgent, map[string]any{"name": "Eva", "ui_enabled": false})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"name":"Eva","memory_enabled":true,"ui_enabled":false,"engine":{"exec_constraint":{"mode":"any"}}}`, disabled)
 }

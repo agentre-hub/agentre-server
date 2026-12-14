@@ -71,12 +71,59 @@
           {
             "sync_id": "agent-1",
             "engine_profile_sync_id": "profile-2",
+            "ui_enabled": true,
             "model_override": {
               "source": "provider",
               "provider_key": "anthropic-main",
               "model_key": "m1"
             },
             "reasoning_effort_override": "high"
+          }
+        ],
+        "plugins": [
+          {
+            "sync_id": "plug-1",
+            "key": "github",
+            "name": "GitHub",
+            "version": "1.0.0",
+            "enabled": true,
+            "source": {
+              "type": "remote",
+              "url": "https://mcp.example/github"
+            },
+            "manifest": {
+              "servers": [
+                {
+                  "name": "main",
+                  "type": "http",
+                  "url": "https://mcp.example/github",
+                  "header_keys": [
+                    "Authorization"
+                  ]
+                }
+              ],
+              "config": [
+                {
+                  "key": "API_BASE"
+                },
+                {
+                  "key": "TOKEN",
+                  "secret": true
+                }
+              ]
+            },
+            "config": {
+              "API_BASE": "https://api.github.com"
+            },
+            "placement": {
+              "mode": "session"
+            },
+            "tool_modes": {
+              "list_issues": "allow"
+            },
+            "agent_sync_ids": [
+              "agent-1"
+            ]
           }
         ]
       }

@@ -72,6 +72,15 @@ func TestResolvePublic_UnavailableCasesReturnSameError(t *testing.T) {
 			},
 		},
 		{
+			name: "blocked owner account for program share",
+			gate: stubGate{err: errors.New("banned")},
+			setup: func(mShare *mock_app_share_repo.MockAppShareRepo, _ *mock_device_repo.MockDeviceRepo, _ *mock_sync_repo.MockSyncObjectRepo) {
+				mShare.EXPECT().FindByPrefix(gomock.Any(), prefix).Return(&app_share_entity.AppShare{
+					ID: 1, UserID: 7, Kind: app_share_entity.KindProgram, Ref: "app-1", DeviceFingerprint: "fp-1", MappingID: 3, Prefix: prefix, Status: app_share_entity.StatusOn,
+				}, nil)
+			},
+		},
+		{
 			name: "removed device for program share",
 			setup: func(mShare *mock_app_share_repo.MockAppShareRepo, mDev *mock_device_repo.MockDeviceRepo, _ *mock_sync_repo.MockSyncObjectRepo) {
 				mShare.EXPECT().FindByPrefix(gomock.Any(), prefix).Return(&app_share_entity.AppShare{

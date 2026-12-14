@@ -33,7 +33,11 @@ require (
 	gorm.io/plugin/opentelemetry v0.1.16
 )
 
-replace github.com/ugorji/go v1.1.4 => github.com/ugorji/go v1.2.12
+replace (
+	github.com/agentre-hub/agentre/pkg/syncwire => /Users/codfrm/Code/agentre/agentre/.dev-kit/worktrees/2026-12-14-plugin-host/pkg/syncwire
+	github.com/agentre-hub/agentre/pkg/wire => /Users/codfrm/Code/agentre/agentre/.dev-kit/worktrees/2026-12-14-plugin-host/pkg/wire
+	github.com/ugorji/go v1.1.4 => github.com/ugorji/go v1.2.12
+)
 
 require (
 	filippo.io/edwards25519 v1.2.0 // indirect

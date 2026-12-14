@@ -559,7 +559,7 @@ func goldenExchanges() []exchange {
 				}, nil)
 				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, []string{
 					sync_entity.KindLLMProvider, syncwire.KindEngineProfile, syncwire.KindDeviceCLIPath,
-					sync_entity.KindAgent, sync_entity.KindDepartment,
+					sync_entity.KindAgent, sync_entity.KindDepartment, sync_entity.KindPlugin,
 				}).Return([]*sync_entity.SyncObject{
 					{Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main", Payload: sealedGoldenProvider("anthropic-main", `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-engine-secret","default_model_key":"m1","models":[{"model_key":"m1","model_id":"claude-sonnet","name":"Sonnet","enabled":true}],"reach":{"mode":"devices","devices":["`+agentFingerpr+`"]}}`)},
 					{Kind: syncwire.KindEngineProfile, SyncID: "profile-1", Payload: `{"type":"acp","name":"ACP","provider_key":"","model_key":"","env_json":"","reasoning_effort":"","config":{"acpCommand":"/opt/acp/agent","acpArgs":["serve","--stdio"]},"account_default":true}`},
@@ -568,6 +568,7 @@ func goldenExchanges() []exchange {
 					{Kind: syncwire.KindDeviceCLIPath, SyncID: "cli-2", ScopeSyncID: "claudecode", AgentredFingerprint: "other-fingerprint", Payload: `{"cli_path":"/opt/claude"}`},
 					{Kind: sync_entity.KindDepartment, SyncID: "dept-1", Payload: `{"name":"工程","default_engine_profile_sync_id":"profile-2"}`},
 					{Kind: sync_entity.KindAgent, SyncID: "agent-1", Payload: `{"name":"前端","department_sync_id":"dept-1","engine":{"exec_constraint":{"mode":"any"},"model_override":{"source":"provider","provider_key":"anthropic-main","model_key":"m1"},"reasoning_effort_override":"high"}}`},
+					{Kind: sync_entity.KindPlugin, SyncID: "plug-1", Payload: `{"key":"github","name":"GitHub","version":"1.0.0","enabled":true,"source":{"type":"remote","url":"https://mcp.example/github"},"manifest":{"servers":[{"name":"main","type":"http","url":"https://mcp.example/github","header_keys":["Authorization"]}],"config":[{"key":"API_BASE","secret":false},{"key":"TOKEN","secret":true}]},"config":{"API_BASE":"https://api.github.com"},"placement":{"mode":"session"},"tool_modes":{"list_issues":"allow"},"agent_sync_ids":["agent-1"]}`},
 				}, nil)
 			},
 			wantStatus: http.StatusOK,
@@ -751,7 +752,7 @@ func (goldenOnline) IsDaemonOnline(_ context.Context, _ int64, fingerprint strin
 // 各取一个闭合词表里的值。goldenFactsReportedAt 是 server 收到它的时刻（字面量，
 // 不来自时钟）。
 const (
-	goldenFactsReport     = `{"collected_at":1700000000000,"runtimes":[{"runtime":"claudecode","found":true,"version":"2.1.3","path":"/usr/local/bin/claude","below_minimum":false,"native_login":"loggedIn","native_login_method":"claudeAccount"},{"runtime":"piagent","found":false,"below_minimum":false}],"acp_engines":[{"engine_sync_id":"profile-1","resolvable":true}],"service_engines":[{"engine_sync_id":"profile-3","runtime":"hermes","credential_present":true,"last_connection":"succeeded","last_connection_at":1699999999000}],"skill_packs":[{"runtime":"claudecode","pack_ids":["superpowers@claude-plugins-official"]}],"local_paths":[{"project_sync_id":"` + projectSyncID + `","path":"/work/p1"}]}`
+	goldenFactsReport     = `{"collected_at":1700000000000,"runtimes":[{"runtime":"claudecode","found":true,"version":"2.1.3","path":"/usr/local/bin/claude","below_minimum":false,"native_login":"loggedIn","native_login_method":"claudeAccount"},{"runtime":"piagent","found":false,"below_minimum":false}],"acp_engines":[{"engine_sync_id":"profile-1","resolvable":true}],"service_engines":[{"engine_sync_id":"profile-3","runtime":"hermes","credential_present":true,"last_connection":"succeeded","last_connection_at":1699999999000}],"skill_packs":[{"runtime":"claudecode","pack_ids":["superpowers@claude-plugins-official"]}],"local_paths":[{"project_sync_id":"` + projectSyncID + `","path":"/work/p1"}],"plugins":[{"sync_id":"plug-1","key":"github","version":"1.0.0","state":"ready","secrets_set":["TOKEN"],"tools":[{"name":"list_issues","title":"List Issues","read_only":true}]}],"apps":[{"id":"app-1","name":"Status Board","kind":"program","state":"running","autostart":true,"uses_agents":true,"visitor_aware":true,"agent_access":{"enabled":true,"agent_sync_ids":["agent-1"]},"entry":"/"}]}`
 	goldenFactsReportedAt = int64(1700000005000)
 )
 

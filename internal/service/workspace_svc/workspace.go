@@ -146,6 +146,8 @@ type OrgAgentView struct {
 	// PromptJSON / ToolsJSON 是详情「行为」栏的两份 JSON 字符串，原样搬运。
 	PromptJSON string
 	ToolsJSON  string
+	// UIEnabled 是成员的「画界面」开关；同步载荷缺失时按开（true）处理。
+	UIEnabled bool
 	// Engine 是成员自己的执行设置（引擎配置引用、「在哪跑」约束、技能授权），原样搬运。
 	Engine syncwire.AgentEnginePayload
 	// EffectiveEngine 是生效的引擎配置（成员 › 部门链 › 账号默认），EngineFollows 为真 =
@@ -786,7 +788,8 @@ func (s *workspaceSvc) OrgChart(ctx context.Context, userID int64) (*OrgChartVie
 			SystemBadge: chain.SystemBadge, DepartmentSyncID: chain.DepartmentSyncID,
 			ParentAgentSyncID: chain.ParentAgentSyncID, SortOrder: chain.SortOrder,
 			PromptJSON: chain.PromptJSON, ToolsJSON: chain.ToolsJSON,
-			Engine: chain.Payload.Engine, EffectiveEngine: engine, EngineSource: source,
+			UIEnabled: chain.Payload.UIEnabledOrDefault(),
+			Engine:    chain.Payload.Engine, EffectiveEngine: engine, EngineSource: source,
 			InheritedEngine: engineView(inherited.Profile), EngineFollows: follows,
 			ModelOverrideApplicable:           member.ModelOverridden,
 			ModelOverrideUnavailable:          member.ModelTargetUnavailable,
@@ -1061,18 +1064,19 @@ func ClearProjectDefaultDevice(
 	return last, nil
 }
 
-// cascadeAgentDelete 删 Agent 时把它的项目成员关系与记忆一并落墓碑，与主行同在
-// 一个事务里、排在主行之前（版本号的讲究见 tombstoneCascade）。
+// cascadeAgentDelete 删 Agent 时把它的项目成员关系与记忆一并落墓碑，并从同步插件的
+// 授权与回调列表里摘除该 Agent，与主行同在一个事务里、排在主行之前（版本号的讲究见
+// tombstoneCascade）。
 //
-// 与桌面端 agentAdapter 删 Agent 时的级联是同一份清单；浏览器与 agrctl 的删除都走这里，
-// 走不到那条路径。少了它，每一台机器上都会留下指向已删 Agent 的成员关系。
+// 与桌面端删 Agent 时的级联是同一份清单；浏览器与 agrctl 的删除都走这里，
+// 走不到那条路径。少了它，每一台机器上都会留下指向已删 Agent 的成员关系或插件授权。
 // 载荷读不懂的行一律不动：宁可漏删一条，不能多删一条。
 func cascadeAgentDelete(ctx context.Context, in OrgWriteInput, root *sync_entity.SyncObject) error {
 	if in.Kind != sync_entity.KindAgent {
 		return nil
 	}
 	rows, err := sync_repo.SyncObject().ListByKinds(ctx, in.UserID, []string{
-		sync_entity.KindProjectAgent, sync_entity.KindMemory})
+		sync_entity.KindProjectAgent, sync_entity.KindMemory, sync_entity.KindPlugin})
 	if err != nil {
 		return err
 	}
@@ -1080,17 +1084,94 @@ func cascadeAgentDelete(ctx context.Context, in OrgWriteInput, root *sync_entity
 		if row.Kind == sync_entity.KindMemory {
 			return memoryOwnedBy(row, memoryOwnerAgent, root.SyncID)
 		}
-		return referencedAgentSyncID(row) == root.SyncID
+		if row.Kind == sync_entity.KindProjectAgent {
+			return referencedAgentSyncID(row) == root.SyncID
+		}
+		return false
 	})
 	if err != nil {
 		return err
 	}
-	if cascaded > 0 {
-		logger.Ctx(ctx).Info("workspace_svc.cascadeAgentDelete: memberships and memories tombstoned",
+	pluginsUpdated := 0
+	for _, row := range rows {
+		if row.IsDeleted() || row.Kind != sync_entity.KindPlugin {
+			continue
+		}
+		nextPayload, changed := stripAgentFromPluginPayload(row.Payload, root.SyncID)
+		if !changed {
+			continue
+		}
+		row.Payload = nextPayload
+		if err := orgwrite.WriteRow(ctx, in.UserID, row); err != nil {
+			return err
+		}
+		pluginsUpdated++
+	}
+	if cascaded > 0 || pluginsUpdated > 0 {
+		logger.Ctx(ctx).Info("workspace_svc.cascadeAgentDelete: memberships, memories and plugins cascaded",
 			zap.Int64("userId", in.UserID), zap.String("syncId", root.SyncID),
-			zap.Int("cascadedCount", cascaded))
+			zap.Int("cascadedCount", cascaded), zap.Int("pluginsUpdated", pluginsUpdated))
 	}
 	return nil
+}
+
+// stripAgentFromPluginPayload 从插件载荷的 agent_sync_ids、link.create_agent_sync_ids
+// 及 link.default_agent_sync_id 中摘除指定 Agent，载荷里其余键原样保留。载荷读不懂时返回 false。
+func stripAgentFromPluginPayload(payload, agentSyncID string) (string, bool) {
+	if agentSyncID == "" || strings.TrimSpace(payload) == "" {
+		return payload, false
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(payload), &doc); err != nil {
+		return payload, false
+	}
+	changed := false
+	if filtered, removed := filterAnyStringSlice(doc["agent_sync_ids"], agentSyncID); removed {
+		doc["agent_sync_ids"] = filtered
+		changed = true
+	}
+	if link, ok := doc["link"].(map[string]any); ok {
+		if filtered, removed := filterAnyStringSlice(link["create_agent_sync_ids"], agentSyncID); removed {
+			link["create_agent_sync_ids"] = filtered
+			changed = true
+		}
+		if def, ok := link["default_agent_sync_id"].(string); ok && def == agentSyncID {
+			link["default_agent_sync_id"] = ""
+			// 「开新会话」必须有默认 Agent；默认的那个没了就关掉，等用户重选
+			if can, ok := link["can"].(map[string]any); ok {
+				can["create"] = false
+			}
+			changed = true
+		}
+	}
+	if !changed {
+		return payload, false
+	}
+	next, err := json.Marshal(doc)
+	if err != nil {
+		return payload, false
+	}
+	return string(next), true
+}
+
+func filterAnyStringSlice(raw any, target string) ([]any, bool) {
+	items, ok := raw.([]any)
+	if !ok || len(items) == 0 {
+		return nil, false
+	}
+	out := make([]any, 0, len(items))
+	removed := false
+	for _, item := range items {
+		if s, ok := item.(string); ok && s == target {
+			removed = true
+			continue
+		}
+		out = append(out, item)
+	}
+	if !removed {
+		return nil, false
+	}
+	return out, true
 }
 
 // 记忆归属种类，与桌面端 memory_entity 写进载荷 owner_kind 的取值一致。

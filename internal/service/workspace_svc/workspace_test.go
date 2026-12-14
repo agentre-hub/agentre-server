@@ -399,14 +399,14 @@ func TestCreateOrgObject_ThenWritesEveryRequiredFieldWithAnExplicitDefault(t *te
 		{"project", sync_entity.KindProject, map[string]any{"name": "Shop"},
 			map[string]any{"name": "Shop", "default_device_fingerprint": ""}},
 		{"agent", sync_entity.KindAgent, map[string]any{"name": "前端"},
-			map[string]any{"name": "前端", "memory_enabled": true, "engine": anyDevice}},
+			map[string]any{"name": "前端", "memory_enabled": true, "ui_enabled": true, "engine": anyDevice}},
 		{"agent with skill grants only", sync_entity.KindAgent,
 			map[string]any{"name": "前端", "engine": map[string]any{"skill_grants_runtime": "codex"}},
-			map[string]any{"name": "前端", "memory_enabled": true, "engine": map[string]any{
+			map[string]any{"name": "前端", "memory_enabled": true, "ui_enabled": true, "engine": map[string]any{
 				"skill_grants_runtime": "codex", "exec_constraint": map[string]any{"mode": "any"}}}},
 		{"agent with a constraint", sync_entity.KindAgent,
 			map[string]any{"name": "前端", "engine": map[string]any{"exec_constraint": map[string]any{"mode": "labels", "labels": []string{"gpu"}}}},
-			map[string]any{"name": "前端", "memory_enabled": true, "engine": map[string]any{
+			map[string]any{"name": "前端", "memory_enabled": true, "ui_enabled": true, "engine": map[string]any{
 				"exec_constraint": map[string]any{"mode": "labels", "labels": []any{"gpu"}}}}},
 	}
 	for _, tc := range cases {
@@ -1062,8 +1062,8 @@ func TestDeleteOrgObject_GivenOrdinaryAgent_ThenStillTombstoned(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// agentCascadeKinds 是删 Agent 时要一并查的子行：它的项目成员关系与记忆。
-var agentCascadeKinds = []string{sync_entity.KindProjectAgent, sync_entity.KindMemory}
+// agentCascadeKinds 是删 Agent 时要一并查的子行：它的项目成员关系、记忆与引用了它的插件。
+var agentCascadeKinds = []string{sync_entity.KindProjectAgent, sync_entity.KindMemory, sync_entity.KindPlugin}
 
 // 删 Agent：它的项目成员关系在同一个事务里一并落墓碑（与桌面端 agentAdapter 删 Agent
 // 时的级联同一份清单）。别的 Agent 的行一条都不动。
@@ -1137,6 +1137,60 @@ func TestDeleteOrgObject_GivenAgentCascadeFails_ThenRolledBackWithoutTouchingThe
 	require.ErrorIs(t, err, assert.AnError)
 	assert.Equal(t, []string{hubtest.TxBegin, hubtest.TxRollback}, txLog.Events())
 	assert.Empty(t, chanStub.recordedCalls())
+}
+
+// 删 Agent 时，从所有引用了该 Agent 的同步插件的 agent_sync_ids、link.create_agent_sync_ids
+// 及 link.default_agent_sync_id 中摘除该 Agent，与删除同事务落库，保留插件里的其它键。
+func TestDeleteOrgObject_GivenAgentReferencedByPlugins_ThenStripsFromPluginsInSameTransaction(t *testing.T) {
+	ctx, txLog, mObj, _, _, svc := setupWorkspaceTxTest(t)
+	mState := registerSyncStateMock(t)
+	chanStub := registerAccountChanStub(t)
+
+	mObj.EXPECT().FindForUpdate(gomock.Any(), int64(7), "agent-1").Return(
+		liveOrgRow(1, sync_entity.KindAgent, "agent-1", `{"name":"张三"}`), nil)
+	mObj.EXPECT().ListByKinds(gomock.Any(), int64(7), agentCascadeKinds).Return([]*sync_entity.SyncObject{
+		{ID: 31, Kind: sync_entity.KindPlugin, SyncID: "plug-hit", Payload: `{
+			"key":"tg","name":"Telegram","enabled":true,"future_field":1,
+			"agent_sync_ids":["agent-1","agent-2"],
+			"link":{"can":{"reply":true,"approve":true,"create":true},"create_agent_sync_ids":["agent-1"],"default_agent_sync_id":"agent-1"}
+		}`},
+		{ID: 32, Kind: sync_entity.KindPlugin, SyncID: "plug-untouched", Payload: `{
+			"key":"gh","name":"GitHub","enabled":true,"agent_sync_ids":["agent-2"]
+		}`},
+		{ID: 33, Kind: sync_entity.KindPlugin, SyncID: "plug-bad", Payload: `{not json`},
+	}, nil)
+
+	var version int64 = 600
+	mState.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).DoAndReturn(
+		func(context.Context, int64, int64) (int64, error) { version++; return version, nil }).Times(2)
+	var saved []*sync_entity.SyncObject
+	var savedInTx []bool
+	mObj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(ctx context.Context, o *sync_entity.SyncObject) error {
+			cp := *o
+			saved = append(saved, &cp)
+			savedInTx = append(savedInTx, hubtest.InTransaction(ctx))
+			return nil
+		}).Times(2)
+
+	got, err := svc.DeleteOrgObject(ctx, OrgWriteInput{UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-1"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{hubtest.TxBegin, hubtest.TxCommit}, txLog.Events())
+	assert.Equal(t, []bool{true, true}, savedInTx)
+	require.Len(t, saved, 2, "仅更新受影响的插件与被删 Agent 本身")
+
+	assert.Equal(t, "plug-hit", saved[0].SyncID)
+	assert.Less(t, saved[0].Version, got.Version, "插件更新版本号早于 Agent 墓碑")
+	assert.JSONEq(t, `{
+		"key":"tg","name":"Telegram","enabled":true,"future_field":1,
+		"agent_sync_ids":["agent-2"],
+		"link":{"can":{"reply":true,"approve":true,"create":false},"create_agent_sync_ids":[],"default_agent_sync_id":""}
+	}`, saved[0].Payload)
+
+	assert.Equal(t, "agent-1", saved[1].SyncID)
+	assert.Positive(t, saved[1].DeletedAt)
+	require.Len(t, chanStub.recordedCalls(), 1)
+	assert.Equal(t, got.Version, chanStub.recordedCalls()[0].version)
 }
 
 func keysOfInt64[V any](m map[int64]V) []int64 {
@@ -1461,6 +1515,58 @@ func TestUpdateOrgObject_GivenAgentWithMemoryDisabled_ThenRenameKeepsMemoryEnabl
 	require.NoError(t, err)
 	assert.Contains(t, saved.Payload, `"memory_enabled":false`)
 	assert.Contains(t, saved.Payload, `"name":"李四"`)
+}
+
+// 组织面读取 Agent 时，载荷缺失 ui_enabled 按开（true）处理；显式 false / true 原样透出。
+func TestOrgChart_GivenAgentsWithMissingAndExplicitUIEnabled_ThenMissingDefaultsTrue(t *testing.T) {
+	ctx, mObj, _, _, svc := setupWorkspaceTest(t)
+	mObj.EXPECT().ListByKinds(gomock.Any(), int64(7), orgReadKinds).Return([]*sync_entity.SyncObject{
+		liveOrgRow(1, sync_entity.KindAgent, "agent-missing", `{"name":"A-缺失","memory_enabled":true,"engine":{"exec_constraint":{"mode":"any"}}}`),
+		liveOrgRow(2, sync_entity.KindAgent, "agent-false", `{"name":"B-关闭","memory_enabled":true,"ui_enabled":false,"engine":{"exec_constraint":{"mode":"any"}}}`),
+		liveOrgRow(3, sync_entity.KindAgent, "agent-true", `{"name":"C-开启","memory_enabled":true,"ui_enabled":true,"engine":{"exec_constraint":{"mode":"any"}}}`),
+	}, nil)
+
+	chart, err := svc.OrgChart(ctx, 7)
+	require.NoError(t, err)
+	require.Len(t, chart.Agents, 3)
+	assert.True(t, chart.Agents[0].UIEnabled, "载荷缺失 ui_enabled 按开处理")
+	assert.False(t, chart.Agents[1].UIEnabled)
+	assert.True(t, chart.Agents[2].UIEnabled)
+}
+
+// 控制台编辑成员的 ui_enabled 开关：未传时改名保留原值，显式传入时按传入值更新。
+func TestUpdateOrgObject_GivenAgentUIEnabled_ThenPreservesOrUpdatesExplicitly(t *testing.T) {
+	t.Run("改名保留 ui_enabled=false", func(t *testing.T) {
+		ctx, mObj, _, _, svc := setupWorkspaceTest(t)
+		mState := registerSyncStateMock(t)
+		mObj.EXPECT().FindForUpdate(gomock.Any(), int64(7), "agent-1").Return(
+			liveOrgRow(4, sync_entity.KindAgent, "agent-1", `{"name":"张三","memory_enabled":true,"ui_enabled":false}`), nil)
+		mState.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(141), nil)
+		var saved *sync_entity.SyncObject
+		mObj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, o *sync_entity.SyncObject) error { saved = o; return nil })
+
+		_, err := svc.UpdateOrgObject(ctx, OrgWriteInput{UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-1",
+			Fields: map[string]any{"name": "李四"}})
+		require.NoError(t, err)
+		assert.Contains(t, saved.Payload, `"ui_enabled":false`)
+	})
+
+	t.Run("显式关闭 ui_enabled", func(t *testing.T) {
+		ctx, mObj, _, _, svc := setupWorkspaceTest(t)
+		mState := registerSyncStateMock(t)
+		mObj.EXPECT().FindForUpdate(gomock.Any(), int64(7), "agent-1").Return(
+			liveOrgRow(4, sync_entity.KindAgent, "agent-1", `{"name":"张三","memory_enabled":true}`), nil)
+		mState.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(142), nil)
+		var saved *sync_entity.SyncObject
+		mObj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, o *sync_entity.SyncObject) error { saved = o; return nil })
+
+		_, err := svc.UpdateOrgObject(ctx, OrgWriteInput{UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-1",
+			Fields: map[string]any{"ui_enabled": false}})
+		require.NoError(t, err)
+		assert.Contains(t, saved.Payload, `"ui_enabled":false`)
+	})
 }
 
 // registerNoFacts 装一份「账号下没有任何设备上报」的设备情况仓储替身。
