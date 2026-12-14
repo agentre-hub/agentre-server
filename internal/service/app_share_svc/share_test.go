@@ -79,6 +79,36 @@ func TestOpen_MissingPortForwardDomainReturnsCodedError(t *testing.T) {
 	requireCode(t, err, http.StatusServiceUnavailable, code.AppShareDomainNotConfigured)
 }
 
+func TestGetByRef_MissingPortForwardDomainReturnsCodedError(t *testing.T) {
+	setForwardDomain(t, "")
+	ctx, svc, _, _ := newTestService(t)
+
+	_, err := svc.GetByRef(ctx, 7, app_share_entity.KindWeb, "web-sync-1", "")
+	requireCode(t, err, http.StatusServiceUnavailable, code.AppShareDomainNotConfigured)
+}
+
+func TestDeleteByTarget_DeletesEvenWhenPortForwardDomainUnconfigured(t *testing.T) {
+	setForwardDomain(t, "")
+	ctx, _, sqlMock := hubtest.Database(t)
+	hubtest.Redis(t)
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mShare := mock_app_share_repo.NewMockAppShareRepo(ctrl)
+	svc := New(Config{PublicURL: "https://console.example.com"}, mShare, redis.Default())
+
+	row := &app_share_entity.AppShare{ID: 42, UserID: 7, Kind: app_share_entity.KindWeb, Ref: "web-1"}
+	mShare.EXPECT().FindByTarget(gomock.Any(), int64(7), app_share_entity.KindWeb, "web-1", "").Return(row, nil)
+	mShare.EXPECT().FindByID(gomock.Any(), int64(42)).Return(row, nil)
+	sqlMock.ExpectBegin()
+	mShare.EXPECT().DeleteContent(gomock.Any(), int64(42)).Return(nil)
+	mShare.EXPECT().Delete(gomock.Any(), int64(42)).Return(nil)
+	sqlMock.ExpectCommit()
+
+	require.NoError(t, svc.DeleteByTarget(ctx, 7, app_share_entity.KindWeb, "web-1", ""))
+	require.NoError(t, sqlMock.ExpectationsWereMet())
+}
+
 func TestOpen_ProgramRequiresAgentAckWhenNotVisitorAwareAndUsesAgents(t *testing.T) {
 	setForwardDomain(t, "apps.example.com")
 	ctx, svc, _, mDev := newTestService(t)

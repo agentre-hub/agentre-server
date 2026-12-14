@@ -388,14 +388,23 @@ func TestPluginSources_ListCreateDuplicateAndDelete(t *testing.T) {
 	})
 
 	t.Run("rejects unsafe url", func(t *testing.T) {
-		_, err := New().CreatePluginSource(ctx, PluginSourceCreateInput{
-			UserID: 7,
-			URL:    "file:///etc/passwd",
-		})
-		require.Error(t, err)
-		var httpErr *httputils.Error
-		require.ErrorAs(t, err, &httpErr)
-		assert.Equal(t, code.InvalidParameter, httpErr.Code)
+		for _, bad := range []string{
+			"file:///etc/passwd",
+			"http://example.com/index.json",
+			"http://example.com/plugins.JSON",
+			"http://example.com/repo.git",
+			"ext::sh -c id",
+			"-https://github.com/acme/plugins",
+		} {
+			_, err := New().CreatePluginSource(ctx, PluginSourceCreateInput{
+				UserID: 7,
+				URL:    bad,
+			})
+			require.Errorf(t, err, "url %q should be rejected", bad)
+			var httpErr *httputils.Error
+			require.ErrorAs(t, err, &httpErr)
+			assert.Equal(t, code.InvalidParameter, httpErr.Code)
+		}
 	})
 
 	t.Run("rejects duplicate url and ref", func(t *testing.T) {

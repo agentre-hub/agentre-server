@@ -295,7 +295,7 @@ export default function Apps() {
     () =>
       createConsoleAppsPort({
         openMarket: () => navigate("/plugins?view=market&kind=app"),
-        createWithAgent: () => navigate("/chat"),
+        createWithAgent: () => navigate("/chat?compose=1"),
         openSession: (conversationId) =>
           navigate(`/chat/${encodeURIComponent(conversationId)}`),
         fillComposerFromApp: ({ appName, text }) => {
@@ -307,9 +307,10 @@ export default function Apps() {
             await draftStore.put(NEW_CONVERSATION_DRAFT_KEY, {
               text: nextText,
               images: existing?.images ?? [],
+              ...(appName.trim() ? { source: appName.trim() } : {}),
             });
             toast.info(t("apps.webViewer.composerFilled", { name: appName }));
-            navigate("/chat");
+            navigate("/chat?compose=1");
           })();
         },
         openExternalUrl: (url) => {

@@ -233,6 +233,7 @@ func TestShare_WebKind_AnonymousStrictCSPAndSessionOpenCount(t *testing.T) {
 	assert.NotContains(t, csp, "allow-same-origin")
 	assert.NotContains(t, csp, "allow-popups-to-escape-sandbox")
 	assert.Contains(t, csp, "connect-src 'none'")
+	assert.Contains(t, csp, "form-action 'none'")
 	assert.Contains(t, csp, "frame-ancestors 'self'")
 	assert.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"))
 	assert.Equal(t, "no-referrer", rec.Header().Get("Referrer-Policy"))

@@ -61,9 +61,7 @@ func (s *workspaceSvc) DeleteWebApp(ctx context.Context, userID int64, syncID st
 	}
 	// 删除网页应用后同时尽力撤销它的分享记录，保证原分享链接立即失效。
 	if shares := app_share_svc.Default(); shares != nil {
-		if sh, gerr := shares.GetByRef(ctx, userID, app_share_entity.KindWeb, syncID, ""); gerr == nil && sh != nil && sh.ID > 0 {
-			_ = shares.Delete(ctx, userID, sh.ID)
-		}
+		_ = shares.DeleteByTarget(ctx, userID, app_share_entity.KindWeb, syncID, "")
 	}
 	return res, nil
 }

@@ -281,6 +281,15 @@ describe("createConsolePluginsPort", () => {
               },
             },
             {
+              sync_id: "ag-agy",
+              name: "Antigravity",
+              effective_engine: {
+                sync_id: "ep-agy",
+                name: "Antigravity",
+                runtime: "antigravity",
+              },
+            },
+            {
               sync_id: "ag-openclaw",
               name: "Claw",
               effective_engine: {
@@ -303,6 +312,9 @@ describe("createConsolePluginsPort", () => {
     const port = createConsolePluginsPort();
     const agents = await port.listAgents();
     expect(agents.find((a) => a.syncId === "ag-claude")?.backendSupported).toBe(
+      true,
+    );
+    expect(agents.find((a) => a.syncId === "ag-agy")?.backendSupported).toBe(
       true,
     );
     expect(

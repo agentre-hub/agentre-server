@@ -373,6 +373,8 @@ export function shareToView(
     expiresAt: sh.expires_at > 0 ? sh.expires_at : undefined,
     openCount: sh.open_count ?? 0,
     contentOutdated,
+    // 服务端返回空 url 仅发生在应用域名被清空时，提示用户域名未配置。
+    ...(!sh.url ? { unavailableReason: "domain_not_configured" as const } : {}),
   };
 }
 

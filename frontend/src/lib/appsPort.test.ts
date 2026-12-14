@@ -7,6 +7,7 @@ import {
   createConsoleAppsPort,
   joinAppOpenUrl,
   reasonCodeForApp,
+  shareToView,
 } from "@/lib/appsPort";
 import { deviceRoster } from "@/lib/devices";
 import { APP_SHARE_CODES } from "@/lib/errorCodes";
@@ -593,6 +594,24 @@ describe("createConsoleAppsPort", () => {
     });
     expect(res.enabled).toBe(false);
     expect(res.unavailableReason).toBe("domain_not_configured");
+  });
+
+  it("marks share unavailable when server returns empty url (domain cleared after share created)", () => {
+    const view = shareToView(
+      {
+        id: 10,
+        kind: "web",
+        ref: "web-1",
+        prefix: "s-abcdefghijklmnopqrst",
+        url: "",
+        status: "on",
+        has_password: false,
+        expires_at: 0,
+        open_count: 2,
+      },
+      "<p>hi</p>",
+    );
+    expect(view.unavailableReason).toBe("domain_not_configured");
   });
 
   it("relays controlApp, updateApp, setAppSecrets, getAppLog, answerAgentAccess, and deletes web vs program apps", async () => {

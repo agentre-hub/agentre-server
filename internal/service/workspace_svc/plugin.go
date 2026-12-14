@@ -540,7 +540,7 @@ func isSafeHTTPOrHTTPSURL(raw string) bool {
 }
 
 func isValidPluginSourceURL(raw string) bool {
-	if raw == "" || hasControlChar(raw) {
+	if raw == "" || hasControlChar(raw) || strings.HasPrefix(raw, "-") || strings.Contains(raw, "::") {
 		return false
 	}
 	if strings.HasPrefix(raw, "git@") {
@@ -550,12 +550,12 @@ func isValidPluginSourceURL(raw string) bool {
 	if err != nil || u.Host == "" {
 		return false
 	}
-	switch u.Scheme {
-	case "https", "http", "ssh":
-		return true
-	default:
-		return false
+	scheme := strings.ToLower(u.Scheme)
+	// 以 .json 结尾的市场索引只允许 HTTPS；git 仓库允许 HTTPS 与 SSH。
+	if strings.HasSuffix(strings.ToLower(u.Path), ".json") {
+		return scheme == "https"
 	}
+	return scheme == "https" || scheme == "ssh"
 }
 
 func hasControlChar(s string) bool {

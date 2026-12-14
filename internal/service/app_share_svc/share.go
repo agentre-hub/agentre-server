@@ -219,11 +219,15 @@ func (s *Shares) List(ctx context.Context, userID int64) ([]ShareView, error) {
 }
 
 // GetByRef 按 (kind, ref, device_fingerprint) 查询一条分享。
+// 未配置应用域名时直接返回 503 AppShareDomainNotConfigured，使桌面端与控制台打开分享窗口即可提示原因。
 func (s *Shares) GetByRef(
 	ctx context.Context, userID int64, kind, ref, deviceFingerprint string,
 ) (*ShareView, error) {
 	if !app_share_entity.ValidKind(kind) || strings.TrimSpace(ref) == "" {
 		return nil, i18n.NewError(ctx, code.InvalidParameter)
+	}
+	if portforward_svc.PortForwardDomain() == "" {
+		return nil, i18n.NewErrorWithStatus(ctx, http.StatusServiceUnavailable, code.AppShareDomainNotConfigured)
 	}
 	if kind == app_share_entity.KindWeb {
 		deviceFingerprint = ""
@@ -670,6 +674,23 @@ func (s *Shares) Delete(ctx context.Context, userID, shareID int64) error {
 		}
 		return s.shareRepo().Delete(txCtx, shareID)
 	})
+}
+
+// DeleteByTarget 按目标引用永久删除对应分享及其网页内容；不受应用域名配置状态影响，供应用删除联动调用。
+func (s *Shares) DeleteByTarget(
+	ctx context.Context, userID int64, kind, ref, deviceFingerprint string,
+) error {
+	if !app_share_entity.ValidKind(kind) || strings.TrimSpace(ref) == "" {
+		return nil
+	}
+	if kind == app_share_entity.KindWeb {
+		deviceFingerprint = ""
+	}
+	row, err := s.shareRepo().FindByTarget(ctx, userID, kind, ref, deviceFingerprint)
+	if err != nil || row == nil {
+		return err
+	}
+	return s.Delete(ctx, userID, row.ID)
 }
 
 // PurgeDeviceShares 在撤销设备时删除挂在该设备上的程序应用分享，使分享立即失效。

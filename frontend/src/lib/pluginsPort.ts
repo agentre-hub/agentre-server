@@ -82,13 +82,14 @@ export const PLUGIN_DEVICE_ACTION_TIMEOUT_MS = 60_000;
 const SECRET_PROPAGATION_BUDGET_MS = 15_000;
 const SECRET_PROPAGATION_DELAYS_MS = [500, 1000, 1500, 2000];
 
-/** 与桌面端 `backendSupportsPlugins` 对齐：支持 MCP 注入的后端列表。 */
+/** 与桌面端 `backendSupportsPlugins` 对齐：支持 MCP 注入的后端列表（含 Antigravity ACP）。 */
 const SUPPORTED_PLUGIN_RUNTIMES = new Set([
   "",
   "claudecode",
   "codex",
   "piagent",
   "acp",
+  "antigravity",
 ]);
 
 interface WirePluginConfigHeader {

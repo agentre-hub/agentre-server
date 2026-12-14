@@ -51,18 +51,20 @@ export default function WebAppViewer() {
 
   const handleMessage = React.useCallback(
     async (text: string) => {
+      const sourceName = (app?.payload.name || appId || "").trim();
       const existing = await draftStore.get(NEW_CONVERSATION_DRAFT_KEY);
       const nextText = existing?.text ? `${existing.text}\n${text}` : text;
       await draftStore.put(NEW_CONVERSATION_DRAFT_KEY, {
         text: nextText,
         images: existing?.images ?? [],
+        ...(sourceName ? { source: sourceName } : {}),
       });
       toast.info(
         t("apps.webViewer.composerFilled", {
-          name: app?.payload.name || appId || "",
+          name: sourceName,
         }),
       );
-      navigate("/chat");
+      navigate("/chat?compose=1");
     },
     [app, appId, navigate, t],
   );

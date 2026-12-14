@@ -17,6 +17,7 @@ import {
   AccountChannelSyncVersion,
   startAccountChannel,
 } from "@/lib/accountChannel";
+import { draftStore, NEW_CONVERSATION_DRAFT_KEY } from "@/lib/drafts";
 import { deviceRoster } from "@/lib/devices";
 import { APP_SHARE_CODES } from "@/lib/errorCodes";
 import { withRelayClient } from "@/lib/relayClientPool";
@@ -86,6 +87,7 @@ const sampleAgents = [
     name: "Alice",
     avatar_color: "#3b82f6",
     avatar_icon: "bot",
+    engine: { sync_id: "ep-1", name: "Claude", runtime: "claudecode" },
   },
 ];
 
@@ -302,6 +304,10 @@ function setupApi(opts: FixtureOptions = {}) {
             prefix: "abcd234567ef",
             url: "http://abcd234567ef.fw.localhost:8443/",
           };
+    }
+    if (path === "/v1/workspace/projects") return { projects: [] };
+    if (path.startsWith("/v1/agent-sessions")) {
+      return { sessions: [], total: 0, has_more: false };
     }
     if (path === "/v1/workspace/plugin-sources") return { sources: [] };
     if (path === "/v1/workspace/plugins") return { plugins: [] };
@@ -852,5 +858,63 @@ describe("Console Apps page (/apps, /apps/:appId, /apps/web/:appId)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("createWithAgent opens new conversation flow (/chat?compose=1)", async () => {
+    setupApi();
+    renderAt("/apps");
+
+    await screen.findByText("Cost Calc");
+    const addBtn = screen.getByRole("button", { name: /add|添加/i });
+    fireEvent.pointerDown(addBtn);
+    fireEvent.click(addBtn);
+    fireEvent.click(
+      await screen.findByRole("menuitem", {
+        name: /ask an agent|let an agent|让 agent 做一个/i,
+      }),
+    );
+
+    expect(await screen.findByTestId("new-conversation-pane")).toBeTruthy();
+  });
+
+  it("WebAppViewer button fills new conversation draft with source and opens /chat?compose=1", async () => {
+    setupApi();
+    const putSpy = vi.spyOn(draftStore, "put").mockResolvedValue(undefined);
+    vi.spyOn(draftStore, "get").mockResolvedValue(undefined);
+
+    renderAt("/apps/web/web-calc");
+    const iframe = (await screen.findByTitle("Cost Calc")) as HTMLIFrameElement;
+    const ownWin = { postMessage: vi.fn() };
+    Object.defineProperty(iframe, "contentWindow", {
+      configurable: true,
+      value: ownWin,
+    });
+
+    fireEvent.pointerDown(iframe);
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: {
+            jsonrpc: "2.0",
+            id: 1,
+            method: "ui/message",
+            params: {
+              role: "user",
+              content: [{ type: "text", text: "Run calculation" }],
+            },
+          },
+          source: ownWin as unknown as MessageEventSource,
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(putSpy).toHaveBeenCalledWith(NEW_CONVERSATION_DRAFT_KEY, {
+        text: "Run calculation",
+        images: [],
+        source: "Cost Calc",
+      });
+    });
+    expect(await screen.findByTestId("new-conversation-pane")).toBeTruthy();
   });
 });

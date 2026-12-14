@@ -29,7 +29,7 @@ const (
 	// 仅允许内联脚本/样式、表单交互以及 window.ui.openLink 所需的 allow-popups，且只允许被自身嵌入。
 	webShareCSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
 		"img-src data: blob:; font-src data:; media-src data: blob:; " +
-		"connect-src 'none'; frame-ancestors 'self'; sandbox allow-scripts allow-forms allow-popups"
+		"connect-src 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts allow-forms allow-popups"
 )
 
 // ShareAccess 是匿名分享分支对服务层的全部需要（ISP），实现是 *app_share_svc.Shares。
