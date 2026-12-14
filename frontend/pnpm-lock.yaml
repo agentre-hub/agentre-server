@@ -187,7 +187,7 @@ importers:
     dependencies:
       '@agentre-hub/agentre-ui':
         specifier: file:/Users/codfrm/Code/agentre/agentre/.dev-kit/worktrees/2026-12-14-plugin-host/frontend/packages/agentre-ui
-        version: file:../../../../../agentre/.dev-kit/worktrees/2026-12-14-plugin-host/frontend/packages/agentre-ui(3cc93b3284e7e5b20537305b7cceab00)
+        version: file:../../../../../agentre/.dev-kit/worktrees/2026-12-14-plugin-host/frontend/packages/agentre-ui(6c42bfbe2a1d99892cb94ae6edd2a0c7)
       '@agentre-hub/agentre-wire':
         specifier: file:/Users/codfrm/Code/agentre/agentre/.dev-kit/worktrees/2026-12-14-plugin-host/frontend/packages/agentre-wire
         version: file:../../../../../agentre/.dev-kit/worktrees/2026-12-14-plugin-host/frontend/packages/agentre-wire
@@ -266,6 +266,9 @@ importers:
       remark-gfm:
         specifier: ^4.0.1
         version: 4.0.1
+      simple-intelligent-ui:
+        specifier: github:agentre-hub/simple-intelligent-ui#55ef86f53559b303c0004ea5a90d4ab4715fabff
+        version: https://codeload.github.com/agentre-hub/simple-intelligent-ui/tar.gz/55ef86f53559b303c0004ea5a90d4ab4715fabff(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       sonner:
         specifier: ^2.0.7
         version: 2.0.8(@types/react@19.2.14)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
@@ -360,6 +363,7 @@ packages:
       react: ^19.0.0
       react-dom: ^19.0.0
       react-i18next: ^17.0.0
+      simple-intelligent-ui: '*'
       sonner: ^2.0.0
 
   '@agentre-hub/agentre-wire@file:../../../../../agentre/.dev-kit/worktrees/2026-12-14-plugin-host/frontend/packages/agentre-wire':
@@ -2988,6 +2992,18 @@ packages:
   siginfo@2.0.0:
     resolution: {integrity: sha512-ybx0WO1/8bSBLEWXZvEd7gMW3Sn3JFlW3TvX1nREbDLRNQNaeNN8WK0meBwPdAaOI7TtRRRJn/Es1zhrrCHu7g==}
 
+  simple-intelligent-ui@https://codeload.github.com/agentre-hub/simple-intelligent-ui/tar.gz/55ef86f53559b303c0004ea5a90d4ab4715fabff:
+    resolution: {gitHosted: true, integrity: sha512-I9bpUm+My2lqrGwErx+ePBZOVo5V6ws1hnyAHu3IrY8d11tvisrXoYFwVQn9YVrA3zdawLi/0WPt4vw/AdlMmg==, tarball: https://codeload.github.com/agentre-hub/simple-intelligent-ui/tar.gz/55ef86f53559b303c0004ea5a90d4ab4715fabff}
+    version: 0.2.0-agentre.0
+    peerDependencies:
+      react: ^18.0.0 || ^19.0.0
+      react-dom: ^18.0.0 || ^19.0.0
+    peerDependenciesMeta:
+      react:
+        optional: true
+      react-dom:
+        optional: true
+
   sonner@2.0.8:
     resolution: {integrity: sha512-UM/ByIoFra8yzV75n1o0Puu0bw5U/9UNnDacrJNspekBewIfsQ3D6ez1nvlWpt7aTsO6rujQtifBpycwIivqlg==}
     peerDependencies:
@@ -3311,7 +3327,7 @@ packages:
 
 snapshots:
 
-  '@agentre-hub/agentre-ui@file:../../../../../agentre/.dev-kit/worktrees/2026-12-14-plugin-host/frontend/packages/agentre-ui(3cc93b3284e7e5b20537305b7cceab00)':
+  '@agentre-hub/agentre-ui@file:../../../../../agentre/.dev-kit/worktrees/2026-12-14-plugin-host/frontend/packages/agentre-ui(6c42bfbe2a1d99892cb94ae6edd2a0c7)':
     dependencies:
       '@bufbuild/protobuf': 2.14.0
       '@dnd-kit/core': 6.3.1(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
@@ -3342,6 +3358,7 @@ snapshots:
       react-markdown: 10.1.0(@types/react@19.2.14)(react@19.2.6)
       rehype-highlight: 7.0.2
       remark-gfm: 4.0.1
+      simple-intelligent-ui: https://codeload.github.com/agentre-hub/simple-intelligent-ui/tar.gz/55ef86f53559b303c0004ea5a90d4ab4715fabff(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       sonner: 2.0.8(@types/react@19.2.14)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       tailwind-merge: 3.6.0
     transitivePeerDependencies:
@@ -6234,6 +6251,11 @@ snapshots:
   shebang-regex@3.0.0: {}
 
   siginfo@2.0.0: {}
+
+  simple-intelligent-ui@https://codeload.github.com/agentre-hub/simple-intelligent-ui/tar.gz/55ef86f53559b303c0004ea5a90d4ab4715fabff(react-dom@19.2.6(react@19.2.6))(react@19.2.6):
+    optionalDependencies:
+      react: 19.2.6
+      react-dom: 19.2.6(react@19.2.6)
 
   sonner@2.0.8(@types/react@19.2.14)(react-dom@19.2.6(react@19.2.6))(react@19.2.6):
     dependencies:
