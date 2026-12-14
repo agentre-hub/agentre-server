@@ -20,6 +20,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/controller/device_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/engine_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/healthz_ctr"
+	"github.com/agentre-hub/agentre-server/internal/controller/market_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/passkey_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/personal_token_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/portforward_ctr"
@@ -201,6 +202,7 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	sessionImportCtr := sessionimport_ctr.New()
 	statsCtr := stats_ctr.New()
 	releaseCtr := release_ctr.New()
+	marketCtr := market_ctr.New()
 	personalTokenCtr := personal_token_ctr.New(r.PersonalTokens)
 	// 端口转发子域链接（spec 2026-09-21-port-forward-subdomain「地址与路由」）：
 	// 归属判定复用 device_svc.Default()（与 portforward_ctr.New 那一份同一个
@@ -292,6 +294,8 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		// 控制台的 latest 来源（决策 12）：只读、账号无关的全局事实，但眼下只有
 		// web 控制台会问它，与统计三条同组即可——不必新开一个鉴权面。
 		releaseCtr.Latest,
+		// 官方市场目录缓存：只读，控制台经浏览器会话拉取。
+		marketCtr.OfficialCatalog,
 		// 端口转发子域链接：对自己名下一台设备的一条映射 id 分配（或复用）一个转发
 		// 前缀（spec「分配前缀」）。写方法，本组已经强制 CSRF——与撤销设备、改名
 		// 同一形状。

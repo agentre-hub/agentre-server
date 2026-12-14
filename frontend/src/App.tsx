@@ -23,6 +23,7 @@ import Overview from "./pages/Overview";
 import Issues from "./pages/Issues";
 import Org from "./pages/Org";
 import Settings from "./pages/Settings";
+import PluginOAuthCallback from "./pages/PluginOAuthCallback";
 import NotFound from "./pages/NotFound";
 import ComingSoon from "./pages/ComingSoon";
 import { useIsMobile } from "./components/use-is-mobile";
@@ -178,6 +179,11 @@ export default function App() {
           <Route path="/device/success" element={<DeviceSuccess />} />
           <Route path="/device/denied" element={<DeviceDenied />} />
           <Route path="/device/expired" element={<DeviceExpired />} />
+          {/* 不经 RequireAuth：必须首帧挂载立刻抹掉地址栏里的 code/state，防止重定向到 /login?next=... 泄漏授权码。 */}
+          <Route
+            path="/oauth/plugin/callback"
+            element={<PluginOAuthCallback />}
+          />
           <Route path="/terms" element={<ComingSoon page="terms" />} />
           <Route path="/privacy" element={<ComingSoon page="privacy" />} />
           <Route path="/status" element={<ComingSoon page="status" />} />

@@ -62,6 +62,8 @@ func Task(ctx context.Context, _ *configs.Config) error {
 	// 周期，这正是「多副本下不重复拉取」的落点：同一周期内两个副本各跑一次时，只有
 	// 抢到锁的那个会真的问上游。
 	add("*/30 * * * *", "pull_latest_release", 25*time.Minute, crontab.PullLatestRelease)
+	// 官方市场目录索引：半小时拉一轮，多副本用 25 分钟锁防重复拉取。
+	add("*/30 * * * *", "pull_official_market_catalog", 25*time.Minute, crontab.PullOfficialMarketCatalog)
 	return errors.Join(failures...)
 }
 

@@ -21,6 +21,7 @@ import nav from "./nav.json";
 import notFound from "./notFound.json";
 import org from "./org.json";
 import overview from "./overview.json";
+import pluginOAuth from "./pluginOAuth.json";
 import project from "./project.json";
 import session from "./session.json";
 import sessionIndex from "./sessionIndex.json";
@@ -54,6 +55,7 @@ export default {
   notFound,
   org,
   overview,
+  pluginOAuth,
   project,
   session,
   sessionIndex,

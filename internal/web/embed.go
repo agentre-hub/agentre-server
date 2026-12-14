@@ -26,6 +26,10 @@ import (
 //go:embed dist
 var distFS embed.FS
 
+// PluginOAuthCallbackPath 是控制台插件 OAuth 回调页路径。
+// 浏览器经该页把授权码转给目标设备，server 不记录、不存储查询参数，并禁止 Referer 泄漏与缓存。
+const PluginOAuthCallbackPath = "/oauth/plugin/callback"
+
 // newNoRouteHandler 构造 SPA 的 NoRoute 处理器：命中 dist 里的真实文件就直接发，
 // 未命中时 /assets/ 下返回 404、其余路径回落 index.html 交给前端路由。
 func newNoRouteHandler() (gin.HandlerFunc, error) {
@@ -83,6 +87,12 @@ func newNoRouteHandlerFS(sub fs.FS) (gin.HandlerFunc, error) {
 			return
 		}
 		setCacheHeaders(c, path)
+		if path == PluginOAuthCallbackPath {
+			// 授权码只交给前端脚本经中继转给目标设备：server 不留存 query，禁止 Referer 泄漏与缓存。
+			c.Request.URL.RawQuery = ""
+			c.Writer.Header().Set("Referrer-Policy", "no-referrer")
+			c.Writer.Header().Set("Cache-Control", "no-store")
+		}
 		c.Writer.Header().Set("Content-Type", "text/html; charset=utf-8")
 		http.ServeContent(c.Writer, c.Request, "index.html", time.Time{}, bytes.NewReader(idx))
 	}, nil
