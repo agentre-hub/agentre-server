@@ -898,6 +898,33 @@ func goldenExchanges() []exchange {
 			wantStatus: http.StatusOK,
 			wantCode:   0,
 		},
+		// ---------- 网页控制台的自动化定义 ----------
+		//
+		// 列表与详情：密钥环境变量只回键与「是否密钥」，值一个字节都不出现；引用全是同步标识
+		// 与设备指纹。这两条是下一步网页控制台直接消费的形状。
+		{
+			name:   "workspace-automations-list",
+			method: http.MethodGet,
+			path:   "/v1/workspace/automations",
+			arrange: func(m *syncMocks) {
+				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, []string{sync_entity.KindAutomation}).
+					Return([]*sync_entity.SyncObject{goldenWorkspaceAutomation()}, nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+		{
+			name:   "workspace-automations-detail",
+			method: http.MethodGet,
+			path:   "/v1/workspace/automations/detail?sync_id=" + goldenAutomationSyncID,
+			arrange: func(m *syncMocks) {
+				m.object.EXPECT().Find(gomock.Any(), goldenUserID, goldenAutomationSyncID).
+					Return(goldenWorkspaceAutomation(), nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+
 		// ---------- 自动化 Webhook 管理 ----------
 		//
 		// 查看 / 首次开启：第一次调用就生成地址（时钟与 token 生成器在录制时都钉死了）。
@@ -1000,6 +1027,22 @@ func goldenWebhookRow() *automation_entity.Webhook {
 		panic("build golden webhook row: " + err.Error())
 	}
 	return row
+}
+
+// goldenWorkspaceAutomation 是网页控制台列表 / 详情要的那一条定义。密钥环境变量带着一个
+// 值：server 上本来就不该有，读路径必须把它抹成空。
+func goldenWorkspaceAutomation() *sync_entity.SyncObject {
+	return &sync_entity.SyncObject{
+		ID: 70, Kind: sync_entity.KindAutomation, SyncID: goldenAutomationSyncID,
+		Payload: `{"name":"review","enabled":true,"execution_device_fingerprint":"` + goldenFingerprint + `",` +
+			`"schedule_enabled":true,"schedule_cron":"0 9 * * 1-5","schedule_timezone":"Asia/Shanghai",` +
+			`"webhook_enabled":true,"source_enabled":true,"source_interpreter":"bash",` +
+			`"source_script":"echo hi","source_env":[{"key":"BRANCH","value":"main"},` +
+			`{"key":"TOKEN","value":"must-not-leak","secret":true}],` +
+			`"project_sync_id":"` + projectSyncID + `","agent_sync_id":"agent-1",` +
+			`"session_device_fingerprint":"` + goldenFingerprint + `",` +
+			`"permission_mode":"","prompt":"review {{items}}"}`,
+	}
 }
 
 // goldenOnline 是录制用的在线态：只有那台 agentred 在线（桌面端那台的 Agentre 没开）。

@@ -55,6 +55,16 @@ var writableFields = map[agentrewire.CtlKind]map[string]int{
 		"type": writeOnCreate, "name": writeAlways, "providerId": writeAlways, "modelId": writeAlways,
 		"reasoningEffort": writeAlways, "env": writeAlways, "configJson": writeAlways,
 	},
+	// Webhook 的开关与地址只在界面管理，不在可写表里；写它是调用方的错误（见 mergeDoc）。
+	// 密钥环境变量的值永远不可写：值只存在执行设备上，带值一律拒绝（见 checkAutomationSecretValues）。
+	agentrewire.CtlKind_CTL_KIND_AUTOMATION: {
+		"name": writeAlways, "enabled": writeAlways, "executionDevice": writeAlways,
+		"scheduleEnabled": writeAlways, "cron": writeAlways, "timezone": writeAlways,
+		"sourceEnabled": writeAlways, "interpreter": writeAlways, "interpreterPath": writeAlways,
+		"script": writeAlways, "env": writeAlways,
+		"projectId": writeAlways, "agentId": writeAlways, "engineId": writeAlways, "device": writeAlways,
+		"providerId": writeAlways, "modelId": writeAlways, "permissionMode": writeAlways, "prompt": writeAlways,
+	},
 }
 
 // refFields 是各类资源里引用其它资源的字段。
@@ -71,6 +81,10 @@ var refFields = map[agentrewire.CtlKind]map[string]agentrewire.CtlKind{
 	agentrewire.CtlKind_CTL_KIND_MODEL: {"providerId": agentrewire.CtlKind_CTL_KIND_PROVIDER},
 	agentrewire.CtlKind_CTL_KIND_ENGINE: {
 		"providerId": agentrewire.CtlKind_CTL_KIND_PROVIDER, "modelId": agentrewire.CtlKind_CTL_KIND_MODEL,
+	},
+	agentrewire.CtlKind_CTL_KIND_AUTOMATION: {
+		"projectId": agentrewire.CtlKind_CTL_KIND_PROJECT, "agentId": agentrewire.CtlKind_CTL_KIND_AGENT,
+		"engineId": agentrewire.CtlKind_CTL_KIND_ENGINE,
 	},
 }
 
@@ -143,6 +157,9 @@ func mergeDoc(kind agentrewire.CtlKind, op agentrewire.CtlOp, cur, req *agentrew
 	rm := docMessage(req)
 	set := map[string]bool{}
 	for _, f := range fields {
+		if kind == agentrewire.CtlKind_CTL_KIND_AUTOMATION && f == ctldoc.FieldWebhookEnabled {
+			return nil, badRequest(ctldoc.WebhookManagedNote)
+		}
 		fd := nm.Descriptor().Fields().ByJSONName(f)
 		if fd == nil || allowed[f]&when == 0 {
 			return nil, badRequest("%s field %q cannot be written by %s", kindNames[kind], f, opName(op))
@@ -337,14 +354,12 @@ func (st *state) fieldChanges(kind agentrewire.CtlKind, cur, next *agentrewire.C
 			}
 			out = append(out, changes...)
 		default:
-			var before *string
-			if cm != nil {
-				before = st.format(kind, cm, fd)
-			}
-			after := st.format(kind, nm, fd)
-			if cm != nil && sameValue(before, after) {
+			// 「变了没有」按原始值判断：展示值会丢信息（脚本只剩行数、密钥只剩 ***），
+			// 拿它比会把真正的改动整条藏起来。
+			if cm != nil && !st.fieldChanged(kind, f, cm, nm, fd) {
 				continue
 			}
+			before, after := st.fieldLabels(kind, f, cur, next, cm, nm, fd)
 			out = append(out, &agentrewire.CtlFieldChange{Field: f, Before: before, After: after})
 		}
 	}
@@ -409,4 +424,73 @@ func plural(n int, noun string) string {
 		return "1 " + noun
 	}
 	return fmt.Sprintf("%d %ss", n, noun)
+}
+
+// fieldChanged 报告一个字段的原始值是否变了。顺序不同不算（自动化的环境变量），其余按值比。
+func (st *state) fieldChanged(kind agentrewire.CtlKind, field string, cm, nm protoreflect.Message, fd protoreflect.FieldDescriptor) bool {
+	if kind == agentrewire.CtlKind_CTL_KIND_AUTOMATION && field == "env" {
+		return ctldoc.AutomationEnvChanged(
+			cm.Interface().(*agentrewire.CtlAutomation).GetEnv(),
+			nm.Interface().(*agentrewire.CtlAutomation).GetEnv())
+	}
+	return !sameFieldValue(cm.Get(fd), nm.Get(fd), fd)
+}
+
+// sameFieldValue 按字段类型比较原始值：地图按键、列表逐项、消息用 proto.Equal，其余按值。
+func sameFieldValue(a, b protoreflect.Value, fd protoreflect.FieldDescriptor) bool {
+	switch {
+	case fd.IsMap():
+		am, bm := a.Map(), b.Map()
+		if am.Len() != bm.Len() {
+			return false
+		}
+		equal := true
+		am.Range(func(k protoreflect.MapKey, v protoreflect.Value) bool {
+			if ov := bm.Get(k); !ov.IsValid() || !sameScalar(v, ov, fd.MapValue().Kind()) {
+				equal = false
+				return false
+			}
+			return true
+		})
+		return equal
+	case fd.IsList():
+		al, bl := a.List(), b.List()
+		if al.Len() != bl.Len() {
+			return false
+		}
+		for i := 0; i < al.Len(); i++ {
+			if !sameScalar(al.Get(i), bl.Get(i), fd.Kind()) {
+				return false
+			}
+		}
+		return true
+	}
+	return sameScalar(a, b, fd.Kind())
+}
+
+// sameScalar 比较一个值（地图的值与列表的元素也走这里）。
+func sameScalar(a, b protoreflect.Value, kind protoreflect.Kind) bool {
+	if kind == protoreflect.MessageKind || kind == protoreflect.GroupKind {
+		return proto.Equal(a.Message().Interface(), b.Message().Interface())
+	}
+	return a.Equal(b)
+}
+
+// fieldLabels 写一个字段的前后展示值：自动化里需要专门写法的几个字段两仓库共用（ctldoc），
+// 别在各自执行端漂移；其余用通用格式。
+func (st *state) fieldLabels(kind agentrewire.CtlKind, field string, cur, next *agentrewire.CtlResource,
+	cm, nm protoreflect.Message, fd protoreflect.FieldDescriptor) (before, after *string) {
+	if kind == agentrewire.CtlKind_CTL_KIND_AUTOMATION {
+		var curDoc *agentrewire.CtlAutomation
+		if cur != nil {
+			curDoc = cur.GetAutomation()
+		}
+		if b, a, handled := ctldoc.AutomationFieldLabels(field, curDoc, next.GetAutomation(), st.deviceName); handled {
+			return b, a
+		}
+	}
+	if cm != nil {
+		before = st.format(kind, cm, fd)
+	}
+	return before, st.format(kind, nm, fd)
 }

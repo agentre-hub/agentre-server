@@ -21,6 +21,7 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/personal_token_entity"
 	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
+	"github.com/agentre-hub/agentre-server/internal/service/automation_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
@@ -59,13 +60,17 @@ func (c Caller) requireScope(scopes ...string) error {
 // 会话里出审批卡之前用它拿到真实的前后值（决策 6、7）。
 type CtlSvc interface {
 	Handle(ctx context.Context, caller Caller, req *agentrewire.CtlRequest, preview bool) (*agentrewire.CtlResponse, error)
+	// RunAutomation 是 agrctl 账号模式的「立即运行」：只把一次 remote 触发写进收件箱，
+	// server 从不执行自动化。
+	RunAutomation(ctx context.Context, caller Caller, req *AutomationRunRequest) (*AutomationRunReply, error)
 }
 
 type ctlSvc struct {
-	org      OrgWriter
-	engine   EngineWriter
-	profiles ProfileWriter
-	newKey   func() string
+	org         OrgWriter
+	engine      EngineWriter
+	profiles    ProfileWriter
+	automations AutomationWriter
+	newKey      func() string
 	// writeBatch 把一次写入涉及的全部行并成一个事务、提交后广播一次（orgwrite.WithBatch）。
 	writeBatch func(ctx context.Context, userID int64, fn func(context.Context) error) error
 }
@@ -105,6 +110,13 @@ func (s *ctlSvc) profileWriter() ProfileWriter {
 	return engine_svc.Profiles()
 }
 
+func (s *ctlSvc) automationWriter() AutomationWriter {
+	if s.automations != nil {
+		return s.automations
+	}
+	return automation_svc.Definitions()
+}
+
 // Error 是一次 ctl 请求的明确拒绝：Status 是 HTTP 状态，Msg 原样进 `{"error": …}`，
 // agrctl 把它印给用户。消息里从不带密钥。
 type Error struct {
@@ -135,6 +147,7 @@ var kindNames = map[agentrewire.CtlKind]string{
 	agentrewire.CtlKind_CTL_KIND_PROVIDER:   "provider",
 	agentrewire.CtlKind_CTL_KIND_MODEL:      "model",
 	agentrewire.CtlKind_CTL_KIND_ENGINE:     "engine",
+	agentrewire.CtlKind_CTL_KIND_AUTOMATION: "automation",
 }
 
 // Handle 见接口注释。
@@ -154,9 +167,11 @@ func (s *ctlSvc) Handle(
 		if err != nil {
 			return nil, err
 		}
-		return &agentrewire.CtlResponse{Result: &agentrewire.CtlResponse_List{
+		resp := &agentrewire.CtlResponse{Result: &agentrewire.CtlResponse_List{
 			List: &agentrewire.CtlListResponse{Items: items},
-		}}, nil
+		}}
+		s.afterRead(ctx, caller.UserID, op.List.GetKind(), resp)
+		return resp, nil
 	case *agentrewire.CtlRequest_Get:
 		if err := caller.requireScope(personal_token_entity.ScopeRead, personal_token_entity.ScopeChat); err != nil {
 			return nil, err
@@ -169,9 +184,11 @@ func (s *ctlSvc) Handle(
 		if err != nil {
 			return nil, err
 		}
-		return &agentrewire.CtlResponse{Result: &agentrewire.CtlResponse_Get{
+		resp := &agentrewire.CtlResponse{Result: &agentrewire.CtlResponse_Get{
 			Get: &agentrewire.CtlGetResponse{Resource: res},
-		}}, nil
+		}}
+		s.afterRead(ctx, caller.UserID, op.Get.GetKind(), resp)
+		return resp, nil
 	case *agentrewire.CtlRequest_Write:
 		if err := caller.requireScope(personal_token_entity.ScopeResourcesWrite); err != nil {
 			return nil, err

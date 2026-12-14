@@ -378,6 +378,15 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		workspaceCtr.CreateIssueLabel,
 		workspaceCtr.UpdateIssueLabel,
 		workspaceCtr.DeleteIssueLabel,
+		// 自动化的网页控制台（规格 2026-12-10「网页端差异」）：读两条、写五条，与上面
+		// 同一条通道。Webhook 开关在这里可写；地址与签名密钥走 /v1/automations/webhook，
+		// 密钥环境变量的值只存在执行设备上。
+		workspaceCtr.ListAutomations,
+		workspaceCtr.GetAutomation,
+		workspaceCtr.CreateAutomation,
+		workspaceCtr.UpdateAutomation,
+		workspaceCtr.DeleteAutomation,
+		workspaceCtr.ToggleAutomation,
 
 		// 账号里保存的对话的删除：清掉 server 那份，并让执行那条对话的机器也删掉它自己
 		// 那一份。个人 token 不进这一条（保存那条在下面带范围的组里）。
@@ -573,6 +582,10 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	// 资源接口另认个人 token：范围依请求是读还是写而定，由 ctl 执行者按调用方形态检查
 	// （read / resources:write），agentred 转来的请求（设备身份）行为不变。
 	g.Group("/", middleware.AccountBearerAuth(accountBearer)).POST(ctl_ctr.ResourcesPath, ctlCtr.Resources)
+	// agrctl 账号模式的「立即运行」：只把一次 remote 触发写进收件箱，server 不执行自动化。
+	// 与资源接口同一组鉴权；cli 设备与个人 token 都在这里通行，个人 token 要 resources:write
+	// （由 ctl 执行者按调用方形态判）。
+	g.Group("/", middleware.AccountBearerAuth(accountBearer)).POST(ctl_ctr.AutomationRunPath, ctlCtr.AutomationRun)
 	// 没有 /v1/ctl/send：控制台会话里的 `agrctl send` 由会话所在的那台 agentred 执行
 	// （规格 2026-11-25 决策 12），server 从不派发，这条路径因此压根不绑路由。
 	// 核验一枚别人出示的凭据（S5）：调用方必须先出示自己的设备 access token

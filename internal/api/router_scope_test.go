@@ -60,6 +60,11 @@ func (r *recordingCtl) Handle(_ context.Context, c ctl_svc.Caller, _ *agentrewir
 	return &agentrewire.CtlResponse{}, nil
 }
 
+func (r *recordingCtl) RunAutomation(_ context.Context, c ctl_svc.Caller, _ *ctl_svc.AutomationRunRequest) (*ctl_svc.AutomationRunReply, error) {
+	r.caller = c
+	return &ctl_svc.AutomationRunReply{}, nil
+}
+
 func newScopeRouter(t *testing.T) *gin.Engine { return newScopeRouterWithCtl(t, nil) }
 
 func newScopeRouterWithCtl(t *testing.T, ctl ctl_svc.CtlSvc) *gin.Engine {

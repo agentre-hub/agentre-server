@@ -33,11 +33,20 @@ type fakeCtl struct {
 	preview bool
 	resp    *agentrewire.CtlResponse
 	err     error
+
+	runReq   *ctl_svc.AutomationRunRequest
+	runReply *ctl_svc.AutomationRunReply
+	runErr   error
 }
 
 func (f *fakeCtl) Handle(_ context.Context, caller ctl_svc.Caller, req *agentrewire.CtlRequest, preview bool) (*agentrewire.CtlResponse, error) {
 	f.caller, f.req, f.preview = caller, req, preview
 	return f.resp, f.err
+}
+
+func (f *fakeCtl) RunAutomation(_ context.Context, caller ctl_svc.Caller, req *ctl_svc.AutomationRunRequest) (*ctl_svc.AutomationRunReply, error) {
+	f.caller, f.runReq = caller, req
+	return f.runReply, f.runErr
 }
 
 func newEngine(t *testing.T, svc ctl_svc.CtlSvc) *gin.Engine {
@@ -136,4 +145,40 @@ func TestResources_GivenErrors_ThenStatusAndErrorBodyFollowTheContract(t *testin
 	rec := post(newEngine(t, &fakeCtl{}), "/v1/ctl/resources", agentredToken(), `not json`)
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Equal(t, "invalid request body", errorOf(t, rec))
+}
+
+// 账号执行器的运行接口与 /v1/ctl/resources 同一套 Bearer 鉴权、同一份错误体；正文是普通
+// camelCase JSON（不是 protojson），试运行由服务层拒绝。
+func TestAutomationRun_GivenADeviceBearer_ThenCallerAndBodyComeFromTheRequest(t *testing.T) {
+	fake := &fakeCtl{runReply: &ctl_svc.AutomationRunReply{
+		Outcome: "sent", Status: "queued", DeviceName: "mac", DeviceOnline: true,
+	}}
+	rec := post(newEngine(t, fake), "/v1/ctl/automation-run", agentredToken(),
+		`{"automationId":70,"dryRun":false,"caller":"human","command":"agrctl run automation daily"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, ctl_svc.Caller{UserID: 7, DeviceID: 3, Kind: device_entity.KindAgentred}, fake.caller)
+	require.NotNil(t, fake.runReq)
+	assert.Equal(t, int64(70), fake.runReq.AutomationID)
+	assert.False(t, fake.runReq.DryRun)
+	assert.Equal(t, "agrctl run automation daily", fake.runReq.Command)
+
+	var got ctl_svc.AutomationRunReply
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	assert.Equal(t, "sent", got.Outcome)
+	assert.True(t, got.DeviceOnline)
+}
+
+func TestAutomationRun_GivenAUsageError_ThenItIsAReadableErrorBody(t *testing.T) {
+	fake := &fakeCtl{runErr: &ctl_svc.Error{Status: http.StatusUnprocessableEntity,
+		Msg: "the account executor only queues runs"}}
+	rec := post(newEngine(t, fake), "/v1/ctl/automation-run", agentredToken(), `{"automationId":70,"dryRun":true}`)
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+	assert.Equal(t, "the account executor only queues runs", errorOf(t, rec))
+}
+
+func TestAutomationRun_GivenNoBearer_ThenExecutorIsNeverReached(t *testing.T) {
+	fake := &fakeCtl{}
+	rec := post(newEngine(t, fake), "/v1/ctl/automation-run", "", `{"automationId":70}`)
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	assert.Nil(t, fake.runReq)
 }
