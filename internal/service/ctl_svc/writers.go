@@ -492,6 +492,9 @@ func (w *kindWrite) model(ctx context.Context) (int64, error) {
 	if w.changed("maxOutput", cur.GetMaxOutput() != next.GetMaxOutput()) {
 		in.MaxOutput = ptr(next.GetMaxOutput())
 	}
+	if w.changed("textOnly", cur.GetTextOnly() != next.GetTextOnly()) {
+		in.TextOnly = ptr(next.GetTextOnly())
+	}
 	var id int64
 	if w.cur == nil {
 		providerSync, err := w.syncOf(agentrewire.CtlKind_CTL_KIND_PROVIDER, next.GetProviderId())
@@ -509,7 +512,7 @@ func (w *kindWrite) model(ctx context.Context) (int64, error) {
 	} else {
 		ref := w.st.modelByID(cur.GetId())
 		in.ProviderKey, in.ModelKey, id = ref.provider.SyncID, ref.key, cur.GetId()
-		if in.ModelID != nil || in.Name != nil || in.Enabled != nil || in.ContextWindow != nil || in.MaxOutput != nil {
+		if in.ModelID != nil || in.Name != nil || in.Enabled != nil || in.ContextWindow != nil || in.MaxOutput != nil || in.TextOnly != nil {
 			if _, err := eng.UpdateProviderModel(ctx, in); err != nil {
 				return id, err
 			}

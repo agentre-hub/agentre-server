@@ -98,6 +98,7 @@ export default function SessionComposer({
   onPermissionModeChange,
   modelControl,
   reasoningEffortControl,
+  textOnlyModelName,
   composerHandleRef,
   submitHandleRef,
   touch = false,
@@ -185,6 +186,8 @@ export default function SessionComposer({
    * 思考力度属于后者。后端不支持时宿主根本不递，这一格连同它的空档一起消失。
    */
   reasoningEffortControl?: ReactNode;
+  /** 当前生效模型标为不支持图片时的展示名；挂图时由输入框就地提示，从不拦发送。 */
+  textOnlyModelName?: string;
   /**
    * 想把**整条草稿**（那句话 + 贴的图）放回输入框时给。
    *
@@ -290,6 +293,7 @@ export default function SessionComposer({
           stopping={stopping}
           backendType={backendType}
           supportsImageInput
+          textOnlyModelName={textOnlyModelName}
           sendButtonTestId="session-detail-send"
           inputMode={touch ? "touch" : undefined}
           maxHeight={maxHeight}

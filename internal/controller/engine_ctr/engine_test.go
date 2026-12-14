@@ -39,6 +39,7 @@ import (
 
 type stubEngineSvc struct {
 	providerIn engine_svc.ProviderWriteInput
+	modelIn    engine_svc.ModelWriteInput
 }
 
 func (s *stubEngineSvc) ListProviders(context.Context, int64) ([]engine_svc.ProviderView, error) {
@@ -56,11 +57,15 @@ func (s *stubEngineSvc) UpdateProvider(context.Context, engine_svc.ProviderWrite
 	return nil, nil
 }
 func (s *stubEngineSvc) DeleteProvider(context.Context, int64, string) error { return nil }
-func (s *stubEngineSvc) CreateProviderModel(context.Context, engine_svc.ModelWriteInput) (*engine_svc.ProviderView, error) {
-	return &engine_svc.ProviderView{Models: []engine_svc.Model{}}, nil
+func (s *stubEngineSvc) CreateProviderModel(_ context.Context, in engine_svc.ModelWriteInput) (*engine_svc.ProviderView, error) {
+	s.modelIn = in
+	textOnly := in.TextOnly != nil && *in.TextOnly
+	return &engine_svc.ProviderView{Models: []engine_svc.Model{{ModelKey: in.ModelKey, TextOnly: textOnly}}}, nil
 }
-func (s *stubEngineSvc) UpdateProviderModel(context.Context, engine_svc.ModelWriteInput) (*engine_svc.ProviderView, error) {
-	return &engine_svc.ProviderView{Models: []engine_svc.Model{}}, nil
+func (s *stubEngineSvc) UpdateProviderModel(_ context.Context, in engine_svc.ModelWriteInput) (*engine_svc.ProviderView, error) {
+	s.modelIn = in
+	textOnly := in.TextOnly != nil && *in.TextOnly
+	return &engine_svc.ProviderView{Models: []engine_svc.Model{{ModelKey: in.ModelKey, TextOnly: textOnly}}}, nil
 }
 func (s *stubEngineSvc) DeleteProviderModel(context.Context, int64, string, string) (*engine_svc.ProviderView, error) {
 	return &engine_svc.ProviderView{Models: []engine_svc.Model{}}, nil
@@ -238,4 +243,50 @@ func TestDeviceSnapshot_RevokedDeviceIsRejected(t *testing.T) {
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	assert.NotContains(t, string(body), "ep-acp", "撤销的设备拿不到引擎配置")
+}
+
+func TestBrowserModelEndpoints_ForwardAndReturnTextOnly(t *testing.T) {
+	stub := &stubEngineSvc{}
+	server := newEngineServer(t, stub)
+	sid, sess, err := auth_svc.Default().StartSession(context.Background(), 7)
+	require.NoError(t, err)
+	csrf := sess.CSRFToken
+
+	send := func(method, path, body string) apiengine.Provider {
+		t.Helper()
+		req, err := http.NewRequest(method, server.URL+path, strings.NewReader(body))
+		require.NoError(t, err)
+		req.AddCookie(&http.Cookie{Name: "server_session", Value: sid})
+		req.Header.Set("X-CSRF-Token", csrf)
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		req.Header.Set("Content-Type", "application/json")
+		testutils.SetSyncVersion(req)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = resp.Body.Close() })
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		var env struct {
+			Data apiengine.Provider `json:"data"`
+		}
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&env))
+		return env.Data
+	}
+
+	created := send(http.MethodPost, "/v1/engine/providers/anthropic-main/models",
+		`{"model_key":"m1","model_id":"deepseek-r1","name":"R1","text_only":true}`)
+	require.NotNil(t, stub.modelIn.TextOnly)
+	assert.True(t, *stub.modelIn.TextOnly)
+	require.Len(t, created.Models, 1)
+	assert.True(t, created.Models[0].TextOnly)
+
+	// 部分更新不带 text_only 时，服务层收到 nil（保留原值）。
+	_ = send(http.MethodPatch, "/v1/engine/providers/anthropic-main/models/m1", `{"name":"R1 v2"}`)
+	assert.Nil(t, stub.modelIn.TextOnly)
+
+	// 显式传 false 时，服务层收到 &false。
+	cleared := send(http.MethodPatch, "/v1/engine/providers/anthropic-main/models/m1", `{"text_only":false}`)
+	require.NotNil(t, stub.modelIn.TextOnly)
+	assert.False(t, *stub.modelIn.TextOnly)
+	require.Len(t, cleared.Models, 1)
+	assert.False(t, cleared.Models[0].TextOnly)
 }

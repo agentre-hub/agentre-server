@@ -408,6 +408,7 @@ func (st *state) modelDoc(m *modelRef) *agentrewire.CtlModel {
 		ContextWindow: int64(m.model.ContextWindow), MaxOutput: int64(m.model.MaxOutput),
 		Enabled: m.model.Enabled, IsDefault: p.DefaultModelKey == m.key,
 		BackendRefs: st.engineProfileRefs(m.provider.SyncID, m.key),
+		TextOnly:    m.model.TextOnly,
 	}
 }
 
