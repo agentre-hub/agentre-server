@@ -26,9 +26,23 @@ describe("useEngineCatalog", () => {
               provider_key: "p1",
               name: "Anthropic",
               type: "anthropic",
-              default_model_key: "",
+              default_model_key: "m-text",
               enabled: true,
-              models: [],
+              models: [
+                {
+                  model_key: "m-text",
+                  model_id: "deepseek-r1",
+                  name: "DeepSeek R1",
+                  enabled: true,
+                  text_only: true,
+                },
+                {
+                  model_key: "m-vl",
+                  model_id: "claude-sonnet",
+                  name: "Claude Sonnet",
+                  enabled: true,
+                },
+              ],
             },
           ],
         };
@@ -58,6 +72,11 @@ describe("useEngineCatalog", () => {
     expect(result.current.profiles.map((b) => b.sync_id)).toEqual(["eng-1"]);
     expect(result.current.profiles[0].reasoning_effort).toBe("high");
     expect(result.current.catalog[0].providerKey).toBe("p1");
+    expect(result.current.catalog[0].models).toEqual([
+      expect.objectContaining({ modelKey: "m-text", textOnly: true }),
+      expect.objectContaining({ modelKey: "m-vl", textOnly: undefined }),
+    ]);
+    expect(result.current.catalog[0].defaultModel?.textOnly).toBe(true);
     expect(mockedApi).not.toHaveBeenCalledWith("/v1/engine/backends");
   });
 });

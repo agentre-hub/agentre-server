@@ -3763,3 +3763,138 @@ describe("新对话派发超时：可能已经开始了", () => {
     expect(mockDispatch).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("新会话挂图与仅文本模型提示", () => {
+  const providersFixture = {
+    providers: [
+      {
+        provider_key: "pk-ds",
+        name: "DeepSeek",
+        type: "openai",
+        default_model_key: "mk-r1",
+        enabled: true,
+        models: [
+          {
+            model_key: "mk-r1",
+            model_id: "deepseek-r1",
+            name: "DeepSeek R1",
+            enabled: true,
+            text_only: true,
+          },
+          {
+            model_key: "mk-vl",
+            model_id: "deepseek-vl",
+            name: "DeepSeek VL",
+            enabled: true,
+            text_only: false,
+          },
+        ],
+      },
+    ],
+  };
+
+  it("桌面新会话：成员覆盖为仅文本模型时挂图显示提示，且仍可派发", async () => {
+    stubReads({
+      "/v1/engine/profiles": {
+        profiles: [
+          {
+            sync_id: "p-1",
+            provider_key: "pk-ds",
+            model_key: "mk-vl",
+            config: {},
+          },
+        ],
+      },
+      "/v1/engine/providers": providersFixture,
+    });
+    mockFetchPlan.mockResolvedValue({
+      ...availablePlan,
+      effective_model: { provider_key: "pk-ds", model_key: "mk-r1" },
+    });
+    mockEnsureRelayTicket.mockResolvedValue(relayTicket);
+    mockDispatch.mockImplementation(() => new Promise(() => {}));
+
+    renderChat();
+    await openDraft();
+    await attachImageInDraft();
+
+    expect(
+      await screen.findByText(
+        "DeepSeek R1 does not support image input; images may not be recognized",
+      ),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("session-detail-send"));
+    await waitFor(() => expect(mockDispatch).toHaveBeenCalledTimes(1));
+  });
+
+  it("CLI 自身登录态新会话挂图不提示", async () => {
+    stubReads({
+      "/v1/engine/profiles": {
+        profiles: [
+          {
+            sync_id: "p-1",
+            provider_key: "",
+            model_key: "",
+            config: {},
+          },
+        ],
+      },
+      "/v1/engine/providers": providersFixture,
+    });
+    mockFetchPlan.mockResolvedValue({
+      ...availablePlan,
+      effective_model: { provider_key: "", model_key: "" },
+    });
+    mockEnsureRelayTicket.mockResolvedValue(relayTicket);
+
+    renderChat();
+    await openDraft();
+    await attachImageInDraft();
+
+    expect(screen.queryByText(/does not support image input/)).toBeNull();
+  });
+
+  it("触屏新会话（PhoneDraft）：仅文本模型挂图同样显示提示", async () => {
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query.includes("max-width"),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    })) as typeof window.matchMedia;
+    try {
+      stubReads({
+        "/v1/engine/profiles": {
+          profiles: [
+            {
+              sync_id: "p-1",
+              provider_key: "pk-ds",
+              model_key: "",
+              config: {},
+            },
+          ],
+        },
+        "/v1/engine/providers": providersFixture,
+      });
+      mockFetchPlan.mockResolvedValue(availablePlan);
+      mockEnsureRelayTicket.mockResolvedValue(relayTicket);
+
+      renderChat();
+      await openDraft();
+      await attachImageInDraft();
+
+      expect(
+        await screen.findByText(
+          "DeepSeek R1 does not support image input; images may not be recognized",
+        ),
+      ).toBeTruthy();
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
+  });
+});

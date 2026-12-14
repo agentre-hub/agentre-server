@@ -11094,3 +11094,175 @@ describe("会话详情：发出即见（弱网决策 12）", () => {
     expect(statusText()).toContain("Idle");
   });
 });
+
+describe("挂图与仅文本模型提示", () => {
+  function setupCatalogAndSession(opts: {
+    profileProviderKey?: string;
+    profileModelKey?: string;
+    memberEffectiveModel?: { provider_key?: string; model_key?: string };
+    sessionProviderKey?: string;
+    sessionModelKey?: string;
+  }) {
+    mockedApi.mockImplementation(async (path) => {
+      if (path === "/v1/devices") return { devices: [deviceRow] };
+      if (path === "/v1/workspace/agents")
+        return {
+          agents: [
+            {
+              sync_id: "ag-1",
+              name: "Claude",
+              engine: { sync_id: "backend-1", runtime: "piagent" },
+              ...(opts.memberEffectiveModel
+                ? { effective_model: opts.memberEffectiveModel }
+                : {}),
+            },
+          ],
+        };
+      if (path === "/v1/engine/profiles")
+        return {
+          profiles: [
+            {
+              sync_id: "backend-1",
+              provider_key: opts.profileProviderKey ?? "deepseek",
+              model_key: opts.profileModelKey ?? "r1",
+              config: {},
+            },
+          ],
+        };
+      if (path === "/v1/engine/providers")
+        return {
+          providers: [
+            {
+              provider_key: "deepseek",
+              name: "DeepSeek",
+              type: "openai",
+              default_model_key: "r1",
+              enabled: true,
+              models: [
+                {
+                  model_key: "r1",
+                  model_id: "deepseek-r1",
+                  name: "DeepSeek R1",
+                  enabled: true,
+                  text_only: true,
+                },
+                {
+                  model_key: "vl",
+                  model_id: "deepseek-vl",
+                  name: "DeepSeek VL",
+                  enabled: true,
+                  text_only: false,
+                },
+              ],
+            },
+          ],
+        };
+      throw new Error("unexpected: " + path);
+    });
+    fakeClient.request.mockImplementation(async (method) => {
+      if (method === rpcMethods.sessionList)
+        return {
+          sessions: [
+            {
+              ...summary,
+              backendType: "piagent",
+              providerKey: opts.sessionProviderKey ?? "",
+              modelKey: opts.sessionModelKey ?? "",
+            },
+          ],
+        };
+      if (method === rpcMethods.sessionPendingWaiters)
+        return { toolPermissions: [], askUserQuestions: [] };
+      if (method === rpcMethods.runtimeCapabilities)
+        return { capabilities: [], permissionMode: { allowedModes: [] } };
+      if (method === rpcMethods.runtimeRun) return {};
+      throw new Error("unexpected: " + method);
+    });
+  }
+
+  async function attachSampleImage() {
+    fireEvent.change(
+      screen.getByLabelText("Add image", { selector: "input" }),
+      {
+        target: {
+          files: [
+            new File([new Uint8Array([1, 2, 3])], "shot.png", {
+              type: "image/png",
+            }),
+          ],
+        },
+      },
+    );
+    await screen.findByAltText("shot.png");
+  }
+
+  it("生效模型为仅文本（含供应商默认解析）时挂图出现提示且不阻止发送", async () => {
+    setupCatalogAndSession({
+      profileProviderKey: "deepseek",
+      profileModelKey: "",
+    });
+    renderPage();
+    await awaitComposer();
+    await attachSampleImage();
+
+    expect(
+      await screen.findByText(
+        "DeepSeek R1 does not support image input; images may not be recognized",
+      ),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("session-detail-send"));
+    await waitFor(() =>
+      expect(
+        fakeClient.request.mock.calls.some(
+          (entry) => entry[0] === rpcMethods.runtimeRun,
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it("优先级为 会话覆盖 > 成员覆盖 > 引擎配置", async () => {
+    // 引擎配置为支持图片的 VL，成员覆盖为仅文本 R1 → 出现 R1 提示。
+    setupCatalogAndSession({
+      profileProviderKey: "deepseek",
+      profileModelKey: "vl",
+      memberEffectiveModel: { provider_key: "deepseek", model_key: "r1" },
+    });
+    const first = renderPage();
+    await awaitComposer();
+    await attachSampleImage();
+    expect(
+      await screen.findByText(
+        "DeepSeek R1 does not support image input; images may not be recognized",
+      ),
+    ).toBeTruthy();
+    first.unmount();
+
+    // 会话覆盖切回支持图片的 VL → 压过成员覆盖，不出现提示。
+    setupCatalogAndSession({
+      profileProviderKey: "deepseek",
+      profileModelKey: "r1",
+      memberEffectiveModel: { provider_key: "deepseek", model_key: "r1" },
+      sessionProviderKey: "deepseek",
+      sessionModelKey: "vl",
+    });
+    renderPage();
+    await awaitComposer();
+    await attachSampleImage();
+    await waitFor(() => {
+      expect(screen.queryByText(/does not support image input/)).toBeNull();
+    });
+  });
+
+  it("CLI 自身登录态挂图不提示", async () => {
+    setupCatalogAndSession({
+      profileProviderKey: "",
+      profileModelKey: "",
+    });
+    renderPage();
+    await awaitComposer();
+    await attachSampleImage();
+
+    expect(screen.queryByText(/does not support image input/)).toBeNull();
+  });
+});

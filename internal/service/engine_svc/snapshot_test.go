@@ -43,7 +43,7 @@ func snapshotJSON(t *testing.T, snap *syncwire.EngineSnapshot) string {
 // Then 供应商只有元数据与「谁能连到」，引擎配置整份带 config（含 ACP 启动身份），CLI 路径
 // 只有这台设备的；整份 JSON 里找不到 api_key 这个键，也找不到 key 的明文或密文。
 func TestSnapshot_GivenAccountEngineObjects_ThenCarriesMetadataProfilesAndOnlyThisDevicesPathsWithoutAnyKey(t *testing.T) {
-	sealed := sealedFor(t, 7, "anthropic-main", `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-secret","default_model_key":"m1","enabled":true,"models":[{"model_key":"m1","model_id":"claude-sonnet","name":"Sonnet","enabled":true,"context_window":200000}],"reach":{"mode":"devices","devices":["fp-1"]}}`)
+	sealed := sealedFor(t, 7, "anthropic-main", `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-secret","default_model_key":"m1","enabled":true,"models":[{"model_key":"m1","model_id":"claude-sonnet","name":"Sonnet","enabled":true,"context_window":200000},{"model_key":"m2","model_id":"deepseek-r1","name":"R1","enabled":true,"text_only":true}],"reach":{"mode":"devices","devices":["fp-1"]}}`)
 	expectSnapshotRows(t, []*sync_entity.SyncObject{
 		{UserID: 7, Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main", Payload: sealed},
 		{UserID: 7, Kind: sync_entity.KindLLMProvider, SyncID: "ollama", Payload: `{"name":"Ollama","type":"openai","base_url":"http://127.0.0.1:11434","api_key":"","models":[],"reach":{"mode":"any"}}`},
@@ -66,8 +66,11 @@ func TestSnapshot_GivenAccountEngineObjects_ThenCarriesMetadataProfilesAndOnlyTh
 	assert.Equal(t, syncwire.SnapshotProvider{
 		ProviderKey: "anthropic-main", Name: "Anthropic", Type: "anthropic", BaseURL: "https://api.anthropic.com",
 		DefaultModelKey: "m1",
-		Models:          []syncwire.LLMProviderModel{{ModelKey: "m1", ModelID: "claude-sonnet", Name: "Sonnet", Enabled: true, ContextWindow: 200000}},
-		Reach:           syncwire.LLMProviderReach{Mode: "devices", Devices: []string{"fp-1"}},
+		Models: []syncwire.LLMProviderModel{
+			{ModelKey: "m1", ModelID: "claude-sonnet", Name: "Sonnet", Enabled: true, ContextWindow: 200000},
+			{ModelKey: "m2", ModelID: "deepseek-r1", Name: "R1", Enabled: true, TextOnly: true},
+		},
+		Reach: syncwire.LLMProviderReach{Mode: "devices", Devices: []string{"fp-1"}},
 	}, got.Providers[0])
 	assert.Equal(t, syncwire.LLMProviderReach{Mode: "any"}, got.Providers[1].Reach)
 	assert.Equal(t, []syncwire.LLMProviderModel{}, got.Providers[1].Models)

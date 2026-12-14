@@ -27,6 +27,7 @@ type ModelWriteInput struct {
 	Enabled       *bool
 	ContextWindow *int64
 	MaxOutput     *int64
+	TextOnly      *bool
 }
 
 // modelDoc 是内嵌在供应商载荷 models 数组里单个模型的 JSON 键表，规矩与 providerDoc /
@@ -72,6 +73,18 @@ func (d modelDoc) setBool(key string, v *bool) {
 	}
 	d[key] = raw
 }
+
+// setBoolOmitFalse 与同步契约的 omitempty 口径一致：nil 保留原值，true 写键，false 删键。
+func (d modelDoc) setBoolOmitFalse(key string, v *bool) {
+	if v == nil {
+		return
+	}
+	if !*v {
+		delete(d, key)
+		return
+	}
+	d[key] = json.RawMessage("true")
+}
 func (d modelDoc) setInt64(key string, v *int64) {
 	if v == nil {
 		return
@@ -108,6 +121,7 @@ func (s *engineSvc) CreateProviderModel(ctx context.Context, in ModelWriteInput)
 		d.setBool("enabled", enabled)
 		d.setInt64("context_window", in.ContextWindow)
 		d.setInt64("max_output", in.MaxOutput)
+		d.setBoolOmitFalse("text_only", in.TextOnly)
 		raw, err := d.encode()
 		if err != nil {
 			return nil, err
@@ -133,6 +147,7 @@ func (s *engineSvc) UpdateProviderModel(ctx context.Context, in ModelWriteInput)
 		d.setBool("enabled", in.Enabled)
 		d.setInt64("context_window", in.ContextWindow)
 		d.setInt64("max_output", in.MaxOutput)
+		d.setBoolOmitFalse("text_only", in.TextOnly)
 		raw, err := d.encode()
 		if err != nil {
 			return nil, err

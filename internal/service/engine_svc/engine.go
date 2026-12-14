@@ -26,6 +26,7 @@ type Model struct {
 	Enabled       bool   `json:"enabled"`
 	ContextWindow *int64 `json:"context_window,omitempty"`
 	MaxOutput     *int64 `json:"max_output,omitempty"`
+	TextOnly      bool   `json:"text_only"`
 }
 
 type ProviderView struct {
@@ -383,6 +384,7 @@ func contractModels(models []Model) []syncwire.LLMProviderModel {
 		out[i] = syncwire.LLMProviderModel{
 			ModelKey: m.ModelKey, ModelID: m.ModelID, Name: m.Name, Enabled: m.Enabled,
 			ContextWindow: intOrZero(m.ContextWindow), MaxOutput: intOrZero(m.MaxOutput),
+			TextOnly: m.TextOnly,
 		}
 	}
 	return out
@@ -394,6 +396,7 @@ func viewModels(models []syncwire.LLMProviderModel) []Model {
 		out[i] = Model{
 			ModelKey: m.ModelKey, ModelID: m.ModelID, Name: m.Name, Enabled: m.Enabled,
 			ContextWindow: int64OrNil(m.ContextWindow), MaxOutput: int64OrNil(m.MaxOutput),
+			TextOnly: m.TextOnly,
 		}
 	}
 	return out

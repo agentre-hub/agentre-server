@@ -28,6 +28,7 @@ export interface EngineProvider {
     enabled: boolean;
     context_window?: number;
     max_output?: number;
+    text_only?: boolean;
   }[];
 }
 
@@ -78,6 +79,7 @@ export function toPickerCatalog(providers: EngineProvider[]): PickerProvider[] {
       enabled: m.enabled,
       contextWindow: m.context_window,
       maxOutput: m.max_output,
+      textOnly: m.text_only,
     }));
     return {
       providerKey: provider.provider_key,

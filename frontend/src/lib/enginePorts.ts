@@ -49,6 +49,7 @@ type ModelDTO = {
   enabled: boolean;
   context_window?: number;
   max_output?: number;
+  text_only?: boolean;
 };
 
 /**
@@ -270,6 +271,9 @@ function modelBody(input: Record<string, unknown>): ModelDTO {
     enabled: typeof input.enabled === "boolean" ? input.enabled : true,
     context_window: numberValue(input.contextWindow),
     max_output: numberValue(input.maxOutput),
+    ...(typeof input.textOnly === "boolean"
+      ? { text_only: input.textOnly }
+      : {}),
   };
 }
 
@@ -293,6 +297,7 @@ function modelPatchBody(
         : numberValue(input.contextWindow),
     max_output:
       input.maxOutput === undefined ? undefined : numberValue(input.maxOutput),
+    text_only: typeof input.textOnly === "boolean" ? input.textOnly : undefined,
   });
 }
 
@@ -463,6 +468,7 @@ export function createBrowserEngineSettingsPorts(
       name: model.name,
       contextWindow: model.context_window ?? 0,
       maxOutput: model.max_output ?? 0,
+      textOnly: Boolean(model.text_only),
       enabled: model.enabled,
       isDefault: provider.default_model_key === model.model_key,
     };

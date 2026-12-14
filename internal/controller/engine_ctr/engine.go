@@ -72,7 +72,7 @@ func (e *Engine) CreateProviderModel(c *gin.Context, req *api.CreateProviderMode
 	item, err := engine_svc.Default().CreateProviderModel(c.Request.Context(), engine_svc.ModelWriteInput{
 		UserID: ginctx.UserID(c), ProviderKey: req.ProviderKey, ModelKey: req.ModelKey,
 		ModelID: req.ModelID, Name: req.Name, Enabled: req.Enabled,
-		ContextWindow: req.ContextWindow, MaxOutput: req.MaxOutput,
+		ContextWindow: req.ContextWindow, MaxOutput: req.MaxOutput, TextOnly: req.TextOnly,
 	})
 	if err != nil {
 		return nil, err
@@ -84,7 +84,7 @@ func (e *Engine) UpdateProviderModel(c *gin.Context, req *api.UpdateProviderMode
 	item, err := engine_svc.Default().UpdateProviderModel(c.Request.Context(), engine_svc.ModelWriteInput{
 		UserID: ginctx.UserID(c), ProviderKey: req.ProviderKey, ModelKey: req.ModelKey,
 		ModelID: req.ModelID, Name: req.Name, Enabled: req.Enabled,
-		ContextWindow: req.ContextWindow, MaxOutput: req.MaxOutput,
+		ContextWindow: req.ContextWindow, MaxOutput: req.MaxOutput, TextOnly: req.TextOnly,
 	})
 	if err != nil {
 		return nil, err
@@ -108,14 +108,14 @@ func providerModels(models *[]api.Model) *[]engine_svc.Model {
 	}
 	mapped := make([]engine_svc.Model, len(*models))
 	for i, m := range *models {
-		mapped[i] = engine_svc.Model{ModelKey: m.ModelKey, ModelID: m.ModelID, Name: m.Name, Enabled: m.Enabled, ContextWindow: m.ContextWindow, MaxOutput: m.MaxOutput}
+		mapped[i] = engine_svc.Model{ModelKey: m.ModelKey, ModelID: m.ModelID, Name: m.Name, Enabled: m.Enabled, ContextWindow: m.ContextWindow, MaxOutput: m.MaxOutput, TextOnly: m.TextOnly}
 	}
 	return &mapped
 }
 func provider(p engine_svc.ProviderView) api.Provider {
 	models := make([]api.Model, len(p.Models))
 	for i, m := range p.Models {
-		models[i] = api.Model{ModelKey: m.ModelKey, ModelID: m.ModelID, Name: m.Name, Enabled: m.Enabled, ContextWindow: m.ContextWindow, MaxOutput: m.MaxOutput}
+		models[i] = api.Model{ModelKey: m.ModelKey, ModelID: m.ModelID, Name: m.Name, Enabled: m.Enabled, ContextWindow: m.ContextWindow, MaxOutput: m.MaxOutput, TextOnly: m.TextOnly}
 	}
 	return api.Provider{ProviderKey: p.ProviderKey, Name: p.Name, Type: p.Type, BaseURL: p.BaseURL, MaskedTail: p.MaskedTail, DefaultModelKey: p.DefaultModelKey, Enabled: p.Enabled, Models: models, Reach: p.Reach}
 }

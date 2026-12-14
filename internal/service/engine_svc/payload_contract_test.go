@@ -84,7 +84,7 @@ func TestUpdateProvider_ThenWritesExactlyTheSharedContractEncoding(t *testing.T)
 }
 
 // 浏览器送上来的模型行走同一条转换：填了的上限进载荷，没填的（nil）落成契约的
-// 0 = 未知，因此在载荷里缺席。
+// 0 = 未知，因此在载荷里缺席；text_only 同样只有 true 才进载荷。
 func TestCreateProvider_GivenModelsFromBrowser_ThenCarriesTheLimitsIntoTheContract(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	objects := mock_sync_repo.NewMockSyncObjectRepo(ctrl)
@@ -100,13 +100,13 @@ func TestCreateProvider_GivenModelsFromBrowser_ThenCarriesTheLimitsIntoTheContra
 	})
 
 	ctx, _ := hubtest.TxDatabase(t)
-	_, err := New().CreateProvider(ctx, ProviderWriteInput{
+	got, err := New().CreateProvider(ctx, ProviderWriteInput{
 		UserID: 7, Name: stringPtr("Anthropic"), Type: stringPtr("anthropic"),
 		BaseURL: stringPtr("https://api.anthropic.com"), APIKey: stringPtr("sk-secret"),
 		DefaultModelKey: stringPtr("sonnet"),
 		Models: &[]Model{
 			{ModelKey: "sonnet", ModelID: "claude-sonnet-4", Name: "Sonnet", Enabled: true,
-				ContextWindow: int64Ptr(200000), MaxOutput: int64Ptr(8192)},
+				ContextWindow: int64Ptr(200000), MaxOutput: int64Ptr(8192), TextOnly: true},
 			{ModelKey: "haiku", ModelID: "claude-haiku-4", Name: "Haiku"},
 		},
 	})
@@ -116,11 +116,14 @@ func TestCreateProvider_GivenModelsFromBrowser_ThenCarriesTheLimitsIntoTheContra
 		Name: "Anthropic", Type: "anthropic", BaseURL: "https://api.anthropic.com",
 		APIKey: "sk-secret", DefaultModelKey: "sonnet", Enabled: true,
 		Models: []syncwire.LLMProviderModel{
-			{ModelKey: "sonnet", ModelID: "claude-sonnet-4", Name: "Sonnet", Enabled: true, ContextWindow: 200000, MaxOutput: 8192},
+			{ModelKey: "sonnet", ModelID: "claude-sonnet-4", Name: "Sonnet", Enabled: true, ContextWindow: 200000, MaxOutput: 8192, TextOnly: true},
 			{ModelKey: "haiku", ModelID: "claude-haiku-4", Name: "Haiku"},
 		},
 		Reach: syncwire.LLMProviderReach{Mode: syncwire.ReachAny},
 	}), opened(t, saved))
+	require.Len(t, got.Models, 2)
+	assert.True(t, got.Models[0].TextOnly)
+	assert.False(t, got.Models[1].TextOnly)
 }
 
 // 供应商同样改为按 JSON 键合并（问题 6，S3）：控制台不认识的顶层键与模型内部键
