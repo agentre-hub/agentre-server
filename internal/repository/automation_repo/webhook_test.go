@@ -137,3 +137,103 @@ func TestWebhookSetSecret_GivenAnAutomation_ThenOnlyThatColumnChanges(t *testing
 	assert.True(t, changed)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
+
+// Given 多账号的 Webhook 行 When ListAllAfter Then 跨账号按主键升序分页取回，
+// 供启动期密钥检查与轮换逐页扫表；limit<=0 不发查询。
+func TestWebhookListAllAfter_ThenPaginatesByPrimaryKeyAcrossAccounts(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+	mock.ExpectQuery(regexp.QuoteMeta(
+		"SELECT * FROM `automation_webhooks` WHERE id>? ORDER BY id ASC LIMIT ?")).
+		WithArgs(int64(10), 100).
+		WillReturnRows(sqlmock.NewRows(webhookColumns()).
+			AddRow(11, int64(7), webhookSyncID, webhookDigest, "enc:v1:tok-1", "", webhookNowMs, webhookNowMs).
+			AddRow(15, int64(8), "01JAUTOMATION000000000003", "b"+webhookDigest[1:], "enc:v1:tok-2", "enc:v1:sec-2", webhookNowMs, webhookNowMs))
+
+	rows, err := NewWebhook().ListAllAfter(ctx, 10, 100)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	assert.Equal(t, int64(11), rows[0].ID)
+	assert.Equal(t, int64(7), rows[0].UserID)
+	assert.Equal(t, int64(15), rows[1].ID)
+	assert.Equal(t, int64(8), rows[1].UserID)
+	assert.Equal(t, "enc:v1:sec-2", rows[1].SecretSealed)
+	assert.NoError(t, mock.ExpectationsWereMet())
+
+	empty, err := NewWebhook().ListAllAfter(ctx, 0, 0)
+	require.NoError(t, err)
+	assert.Nil(t, empty)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// Given 换密钥重封 token When ResealToken Then 仅按旧密文 CAS 更新 token_sealed 一列，
+// 不动 token_digest 与 updatetime；0 行受影响（并发 Rotate/重封/删除）交回 false 而非错误。
+func TestWebhookResealToken_ThenCompareAndSetsOnlyTokenSealed(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta(
+		"UPDATE `automation_webhooks` SET `token_sealed`=? WHERE id=? AND token_sealed=?")).
+		WithArgs("enc:v1:new-tok", int64(11), "enc:v1:old-tok").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	changed, err := NewWebhook().ResealToken(ctx, 11, "enc:v1:old-tok", "enc:v1:new-tok")
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.NoError(t, mock.ExpectationsWereMet())
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta(
+		"UPDATE `automation_webhooks` SET `token_sealed`=? WHERE id=? AND token_sealed=?")).
+		WithArgs("enc:v1:new-tok", int64(11), "enc:v1:old-tok").
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectCommit()
+
+	changed, err = NewWebhook().ResealToken(ctx, 11, "enc:v1:old-tok", "enc:v1:new-tok")
+	require.NoError(t, err)
+	assert.False(t, changed)
+	assert.NoError(t, mock.ExpectationsWereMet())
+
+	// 空值或新旧相同不发无效 UPDATE（MySQL RowsAffected 只计值变化的行）。
+	for _, tc := range [][2]string{{"", "enc:v1:new"}, {"enc:v1:old", ""}, {"enc:v1:same", "enc:v1:same"}} {
+		changed, err = NewWebhook().ResealToken(ctx, 11, tc[0], tc[1])
+		require.NoError(t, err)
+		assert.False(t, changed)
+	}
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// Given 换密钥重封签名密钥 When ResealSecret Then 仅按旧密文 CAS 更新 secret_sealed 一列，
+// 不动 token_digest、token_sealed 与 updatetime；0 行受影响交回 false 而非错误。
+func TestWebhookResealSecret_ThenCompareAndSetsOnlySecretSealed(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta(
+		"UPDATE `automation_webhooks` SET `secret_sealed`=? WHERE id=? AND secret_sealed=?")).
+		WithArgs("enc:v1:new-sec", int64(11), "enc:v1:old-sec").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	changed, err := NewWebhook().ResealSecret(ctx, 11, "enc:v1:old-sec", "enc:v1:new-sec")
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.NoError(t, mock.ExpectationsWereMet())
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta(
+		"UPDATE `automation_webhooks` SET `secret_sealed`=? WHERE id=? AND secret_sealed=?")).
+		WithArgs("enc:v1:new-sec", int64(11), "enc:v1:old-sec").
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectCommit()
+
+	changed, err = NewWebhook().ResealSecret(ctx, 11, "enc:v1:old-sec", "enc:v1:new-sec")
+	require.NoError(t, err)
+	assert.False(t, changed)
+	assert.NoError(t, mock.ExpectationsWereMet())
+
+	for _, tc := range [][2]string{{"", "enc:v1:new"}, {"enc:v1:old", ""}, {"enc:v1:same", "enc:v1:same"}} {
+		changed, err = NewWebhook().ResealSecret(ctx, 11, tc[0], tc[1])
+		require.NoError(t, err)
+		assert.False(t, changed)
+	}
+	assert.NoError(t, mock.ExpectationsWereMet())
+}

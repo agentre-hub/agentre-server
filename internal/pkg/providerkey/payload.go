@@ -51,21 +51,12 @@ type Inspection struct {
 func InspectPayload(c *Cipher, ref Ref, payload string) Inspection {
 	var out Inspection
 	_, _, err := rewriteAPIKeys(payload, func(v string) (string, bool, error) {
-		keyID, _, ok := splitEnvelope(v)
-		if !ok {
-			out.Damaged = true
-			return v, false, nil
+		found := c.Inspect(ref, v)
+		if found.MissingKeyID != "" {
+			out.MissingKeyID = found.MissingKeyID
 		}
-		if !c.hasKey(keyID) {
-			out.MissingKeyID = keyID
-			return v, false, nil
-		}
-		if keyID != c.currentID {
-			out.UsesOldKey = true
-		}
-		if _, err := c.Open(ref, v); err != nil {
-			out.Damaged = true
-		}
+		out.UsesOldKey = out.UsesOldKey || found.UsesOldKey
+		out.Damaged = out.Damaged || found.Damaged
 		return v, false, nil
 	})
 	if err != nil {
@@ -78,17 +69,7 @@ func InspectPayload(c *Cipher, ref Ref, payload string) Inspection {
 // 原样：当前密钥的、打不开的、不是密文的。没有可换的时载荷逐字节原样交回。
 func ResealPayload(c *Cipher, ref Ref, payload string) (string, bool, error) {
 	return rewriteAPIKeys(payload, func(v string) (string, bool, error) {
-		keyID, _, ok := splitEnvelope(v)
-		if !ok || !c.hasKey(keyID) || keyID == c.currentID {
-			return v, false, nil
-		}
-		plain, err := c.Open(ref, v)
-		if err != nil {
-			// 打不开的密文按数据损坏处理：原样保留，不挡住同一份载荷里其它的 key。
-			return v, false, nil
-		}
-		sealed, err := c.Seal(ref, plain)
-		return sealed, true, err
+		return c.Reseal(ref, v)
 	})
 }
 

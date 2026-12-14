@@ -38,10 +38,22 @@ const (
 	newKey      = testEncryptionKey
 	strangerKey = "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=" // base64("a"*32)
 
-	logRemovable  = "engine_svc.EnsureProviderKeys: old provider key encryption keys are no longer used and can be removed"
-	logStillInUse = "engine_svc.EnsureProviderKeys: old provider key encryption keys are still in use and must be kept"
-	logDamaged    = "engine_svc.EnsureProviderKeys: stored provider api key is damaged, left unchanged"
+	logStillInUse = "engine_svc.ResealProviderKeys: old encryption keys are still in use and must be kept"
+	logDamaged    = "engine_svc.CheckProviderKeys: stored provider api key is damaged, left unchanged"
 )
+
+// runProviderKeyCheck 按 bootstrap.EnsureEncryptionKeys 的两阶段协议跑供应商这一侧：
+// 先只读检查，配了旧密钥且存在旧内容时再重封并确认，返回是否还有行在使用旧密钥。
+func runProviderKeyCheck(ctx context.Context) (stillUsesOld bool, err error) {
+	usesOld, err := CheckProviderKeys(ctx)
+	if err != nil {
+		return false, err
+	}
+	if !providerkey.Default().HasOldKeys() || !usesOld {
+		return usesOld, nil
+	}
+	return ResealProviderKeys(ctx)
+}
 
 // keyStore 是仓储 mock 背后那张表：按主键排好的 llm_provider 行。扫描交出副本，于是扫描
 // 之后的并发改写不会反映在手里那一份上，与真库的非加锁读一致。
@@ -209,20 +221,22 @@ func (s *keyStore) assertNothingSecretLogged(secrets ...string) {
 	}
 }
 
-func TestEnsureProviderKeys_GivenNoStoredKeysAndNoKeyConfigured_ThenStarts(t *testing.T) {
+func TestCheckProviderKeys_GivenNoStoredKeysAndNoKeyConfigured_ThenStarts(t *testing.T) {
 	s := setupKeyStore(t, nil,
 		&sync_entity.SyncObject{UserID: 7, SyncID: "ollama", Payload: `{"name":"Ollama","api_key":""}`},
 		&sync_entity.SyncObject{UserID: 7, SyncID: "gone", Payload: `{}`, DeletedAt: 9},
 	)
 
-	require.NoError(t, EnsureProviderKeys(s.ctx))
+	usesOld, err := runProviderKeyCheck(s.ctx)
+	require.NoError(t, err)
+	assert.False(t, usesOld)
 
 	assert.Empty(t, s.trace.recorded())
 	assert.Empty(t, s.logs.All(), "空 key 是「没填」，不是损坏")
 }
 
 // 密钥配错就启动失败，在改动任何一行之前：排在前面的旧密钥内容也不许先换掉。
-func TestEnsureProviderKeys_GivenAKeyIsMissing_ThenFailsNamingTheConfigWithoutWriting(t *testing.T) {
+func TestCheckProviderKeys_GivenAKeyIsMissing_ThenFailsNamingTheConfigWithoutWriting(t *testing.T) {
 	tombstone := func(row *sync_entity.SyncObject) *sync_entity.SyncObject {
 		row.DeletedAt = 1700
 		return row
@@ -263,7 +277,7 @@ func TestEnsureProviderKeys_GivenAKeyIsMissing_ThenFailsNamingTheConfigWithoutWr
 			s := setupKeyStore(t, keys, append(rows, tc.last)...)
 			before := snapshotRows(s.rows)
 
-			err := EnsureProviderKeys(s.ctx)
+			_, err := runProviderKeyCheck(s.ctx)
 
 			require.Error(t, err)
 			if tc.want != nil {
@@ -276,7 +290,6 @@ func TestEnsureProviderKeys_GivenAKeyIsMissing_ThenFailsNamingTheConfigWithoutWr
 			}
 			assert.Equal(t, before, snapshotRows(s.rows))
 			assert.Empty(t, s.trace.recorded(), "没开过写入事务，也没有广播")
-			assert.Empty(t, s.messages(logRemovable))
 			s.assertNothingSecretLogged("sk-first", "sk-last")
 		})
 	}
@@ -284,7 +297,7 @@ func TestEnsureProviderKeys_GivenAKeyIsMissing_ThenFailsNamingTheConfigWithoutWr
 
 // 换密钥的主线：存活行与墓碑都换成当前密钥，除载荷外一列不动；已经是当前密钥的行不碰；
 // 每一行先排账号序列、再锁行、再写，同在一个事务里；没有取版本号、没有广播。
-func TestEnsureProviderKeys_GivenOldContent_ThenReencryptsItInPlaceAndSaysTheOldKeyCanGo(t *testing.T) {
+func TestResealProviderKeys_GivenOldContent_ThenReencryptsItInPlaceAndReportsNoOldKeyLeft(t *testing.T) {
 	deleted := providerRow(t, oldKey, 8, "prov-deleted", "sk-deleted")
 	deleted.DeletedAt = 1700
 	s := setupKeyStore(t, key(t, newKey, strangerKey, oldKey),
@@ -294,7 +307,9 @@ func TestEnsureProviderKeys_GivenOldContent_ThenReencryptsItInPlaceAndSaysTheOld
 	)
 	before := snapshotRows(s.rows)
 
-	require.NoError(t, EnsureProviderKeys(s.ctx))
+	stillOld, err := runProviderKeyCheck(s.ctx)
+	require.NoError(t, err)
+	assert.False(t, stillOld)
 
 	assert.Equal(t, []int64{1, 3}, s.writes)
 	for i, plain := range []string{"sk-live", "sk-current", "sk-deleted"} {
@@ -314,19 +329,20 @@ func TestEnsureProviderKeys_GivenOldContent_ThenReencryptsItInPlaceAndSaysTheOld
 		"FindForUpdate(prov-deleted) inTx=true [BEGIN COMMIT BEGIN]",
 		"ReplacePayload(3) inTx=true [BEGIN COMMIT BEGIN]",
 	}, s.trace.recorded())
-	assert.Len(t, s.messages(logRemovable), 1)
 	assert.Empty(t, s.messages(logStillInUse))
 	s.assertNothingSecretLogged("sk-live", "sk-current", "sk-deleted")
 }
 
-func TestEnsureProviderKeys_GivenMoreRowsThanOnePage_ThenEveryPageIsReencrypted(t *testing.T) {
+func TestResealProviderKeys_GivenMoreRowsThanOnePage_ThenEveryPageIsReencrypted(t *testing.T) {
 	var rows []*sync_entity.SyncObject
 	for i := range 2*providerKeyScanBatch + 1 {
 		rows = append(rows, providerRow(t, oldKey, 7, fmt.Sprintf("prov-%d", i), "sk-live"))
 	}
 	s := setupKeyStore(t, key(t, newKey, oldKey), rows...)
 
-	require.NoError(t, EnsureProviderKeys(s.ctx))
+	stillOld, err := runProviderKeyCheck(s.ctx)
+	require.NoError(t, err)
+	assert.False(t, stillOld)
 
 	assert.Len(t, s.writes, len(rows))
 	for _, row := range s.rows {
@@ -337,28 +353,31 @@ func TestEnsureProviderKeys_GivenMoreRowsThanOnePage_ThenEveryPageIsReencrypted(
 	}
 }
 
-// 没配旧密钥就没有轮换这回事：只检查，不提示移除。
-func TestEnsureProviderKeys_GivenNoOldKeysConfigured_ThenOnlyChecks(t *testing.T) {
+// 没配旧密钥就没有轮换这回事：只检查，不写入。
+func TestCheckProviderKeys_GivenNoOldKeysConfigured_ThenOnlyChecks(t *testing.T) {
 	s := setupKeyStore(t, key(t, newKey), providerRow(t, newKey, 7, "prov-1", "sk-live"))
 
-	require.NoError(t, EnsureProviderKeys(s.ctx))
+	stillOld, err := runProviderKeyCheck(s.ctx)
+	require.NoError(t, err)
+	assert.False(t, stillOld)
 
 	assert.Empty(t, s.trace.recorded())
 	assert.Empty(t, s.logs.All())
 }
 
-// 换完之后（或别的副本已经换完）再启动：没有可写的，照样提示可以移除。
-func TestEnsureProviderKeys_GivenNothingUsesTheOldKey_ThenNoWritesAndSaysItCanGo(t *testing.T) {
+// 换完之后（或别的副本已经换完）再启动：没有可写的，报告 usesOld=false。
+func TestCheckProviderKeys_GivenNothingUsesTheOldKey_ThenNoWritesAndReportsNoOldKey(t *testing.T) {
 	s := setupKeyStore(t, key(t, newKey, oldKey), providerRow(t, newKey, 7, "prov-1", "sk-live"))
 
-	require.NoError(t, EnsureProviderKeys(s.ctx))
+	stillOld, err := runProviderKeyCheck(s.ctx)
+	require.NoError(t, err)
+	assert.False(t, stillOld)
 
 	assert.Empty(t, s.trace.recorded())
-	assert.Len(t, s.messages(logRemovable), 1)
 }
 
 // 扫描之后、加锁之前这一行被改过：以锁住之后读到的为准，绝不拿扫描时的旧内容覆盖。
-func TestEnsureProviderKeys_GivenTheRowChangedAfterTheScan_ThenWorksFromTheLockedRow(t *testing.T) {
+func TestResealProviderKeys_GivenTheRowChangedAfterTheScan_ThenWorksFromTheLockedRow(t *testing.T) {
 	replaceWith := func(next *sync_entity.SyncObject) func(*sync_entity.SyncObject) {
 		return func(row *sync_entity.SyncObject) { row.Payload, row.Version = next.Payload, 9 }
 	}
@@ -366,7 +385,9 @@ func TestEnsureProviderKeys_GivenTheRowChangedAfterTheScan_ThenWorksFromTheLocke
 		s := setupKeyStore(t, key(t, newKey, oldKey), providerRow(t, oldKey, 7, "prov-1", "sk-stale"))
 		s.beforeLock = replaceWith(providerRow(t, oldKey, 7, "prov-1", "sk-fresh"))
 
-		require.NoError(t, EnsureProviderKeys(s.ctx))
+		stillOld, err := runProviderKeyCheck(s.ctx)
+		require.NoError(t, err)
+		assert.False(t, stillOld)
 
 		assert.Equal(t, "sk-fresh", payloadString(t, openedWith(t, s.rows[0], key(t, newKey)), "api_key"))
 		assert.Equal(t, int64(9), s.rows[0].Version)
@@ -380,21 +401,23 @@ func TestEnsureProviderKeys_GivenTheRowChangedAfterTheScan_ThenWorksFromTheLocke
 			s := setupKeyStore(t, key(t, newKey, oldKey), providerRow(t, oldKey, 7, "prov-1", "sk-stale"))
 			s.beforeLock = replaceWith(next)
 
-			require.NoError(t, EnsureProviderKeys(s.ctx))
+			stillOld, err := runProviderKeyCheck(s.ctx)
+			require.NoError(t, err)
+			assert.False(t, stillOld)
 
 			assert.Empty(t, s.writes)
 			assert.Equal(t, next.Payload, s.rows[0].Payload)
-			assert.Len(t, s.messages(logRemovable), 1)
 		})
 	}
 	t.Run("purged", func(t *testing.T) {
 		s := setupKeyStore(t, key(t, newKey, oldKey), providerRow(t, oldKey, 7, "prov-1", "sk-stale"))
 		s.beforeLock = func(*sync_entity.SyncObject) { s.rows = nil }
 
-		require.NoError(t, EnsureProviderKeys(s.ctx))
+		stillOld, err := runProviderKeyCheck(s.ctx)
+		require.NoError(t, err)
+		assert.False(t, stillOld)
 
 		assert.Empty(t, s.writes)
-		assert.Len(t, s.messages(logRemovable), 1)
 	})
 }
 
@@ -406,8 +429,8 @@ func openedWith(t *testing.T, row *sync_entity.SyncObject, c *providerkey.Cipher
 }
 
 // 处理期间有别的写入又留下了旧密钥的内容（而且在已经走过的那一段）：最后的确认看得到它，
-// 不提示移除；下次启动接着换。
-func TestEnsureProviderKeys_GivenOldContentAppearsBehindTheScan_ThenDoesNotSayTheOldKeyCanGo(t *testing.T) {
+// 报告仍在使用旧密钥；下次启动接着换。
+func TestResealProviderKeys_GivenOldContentAppearsBehindTheScan_ThenReportsStillInUse(t *testing.T) {
 	s := setupKeyStore(t, key(t, newKey, oldKey),
 		providerRow(t, newKey, 7, "prov-early", "sk-early"),
 		providerRow(t, oldKey, 7, "prov-late", "sk-late"),
@@ -417,18 +440,19 @@ func TestEnsureProviderKeys_GivenOldContentAppearsBehindTheScan_ThenDoesNotSayTh
 		s.rows[0].Payload = providerRow(t, oldKey, 7, "prov-early", "sk-again").Payload
 	}
 
-	require.NoError(t, EnsureProviderKeys(s.ctx))
-
-	assert.Empty(t, s.messages(logRemovable))
+	stillOld, err := runProviderKeyCheck(s.ctx)
+	require.NoError(t, err)
+	assert.True(t, stillOld)
 	assert.Len(t, s.messages(logStillInUse), 1)
 
-	require.NoError(t, EnsureProviderKeys(s.ctx))
-	assert.Len(t, s.messages(logRemovable), 1)
+	stillOld, err = runProviderKeyCheck(s.ctx)
+	require.NoError(t, err)
+	assert.False(t, stillOld)
 	assert.Equal(t, "sk-again", payloadString(t, openedWith(t, s.rows[0], key(t, newKey)), "api_key"))
 }
 
 // 处理期间出现了一段没有配置的密钥写下的密文：确认那一遍照样让启动失败，它原样留着。
-func TestEnsureProviderKeys_GivenAnUnknownKeyAppearsWhileReencrypting_ThenFails(t *testing.T) {
+func TestResealProviderKeys_GivenAnUnknownKeyAppearsWhileReencrypting_ThenFails(t *testing.T) {
 	s := setupKeyStore(t, key(t, newKey, oldKey),
 		providerRow(t, newKey, 7, "prov-early", "sk-early"),
 		providerRow(t, oldKey, 7, "prov-late", "sk-late"),
@@ -436,16 +460,15 @@ func TestEnsureProviderKeys_GivenAnUnknownKeyAppearsWhileReencrypting_ThenFails(
 	foreign := providerRow(t, strangerKey, 7, "prov-early", "sk-foreign").Payload
 	s.beforeLock = func(*sync_entity.SyncObject) { s.rows[0].Payload = foreign }
 
-	err := EnsureProviderKeys(s.ctx)
+	_, err := runProviderKeyCheck(s.ctx)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "server.encryption_key")
 	assert.Equal(t, foreign, s.rows[0].Payload)
-	assert.Empty(t, s.messages(logRemovable))
 }
 
-// 中途写库失败：那一行回滚、启动失败、不提示移除；已经换过的留着，重启只做剩下的。
-func TestEnsureProviderKeys_GivenInterrupted_ThenTheNextStartContinues(t *testing.T) {
+// 中途写库失败：那一行回滚、启动失败；已经换过的留着，重启只做剩下的。
+func TestResealProviderKeys_GivenInterrupted_ThenTheNextStartContinues(t *testing.T) {
 	s := setupKeyStore(t, key(t, newKey, oldKey),
 		providerRow(t, oldKey, 7, "prov-1", "sk-1"),
 		providerRow(t, oldKey, 7, "prov-2", "sk-2"),
@@ -459,21 +482,22 @@ func TestEnsureProviderKeys_GivenInterrupted_ThenTheNextStartContinues(t *testin
 		return nil
 	}
 
-	require.ErrorIs(t, EnsureProviderKeys(s.ctx), boom)
+	_, err := runProviderKeyCheck(s.ctx)
+	require.ErrorIs(t, err, boom)
 
 	assert.Equal(t, []int64{1}, s.writes)
 	assert.Equal(t, []string{"BEGIN", "COMMIT", "BEGIN", "ROLLBACK"}, s.trace.txLog.Events())
-	assert.Empty(t, s.messages(logRemovable))
 
 	s.replaceErr = nil
-	require.NoError(t, EnsureProviderKeys(s.ctx))
+	stillOld, err := runProviderKeyCheck(s.ctx)
+	require.NoError(t, err)
+	assert.False(t, stillOld)
 	assert.Equal(t, []int64{1, 2, 3}, s.writes, "第一行不再重写")
-	assert.Len(t, s.messages(logRemovable), 1)
 }
 
 // 不是密文的值、信封残缺的值、编号认得却打不开的密文：都不挡启动、原样保留，日志里只有
-// 账号与供应商标识。没有一行用着旧密钥时照样提示可以移除。
-func TestEnsureProviderKeys_GivenDamagedValues_ThenStartsKeepsThemAndLogsOnlyIdentifiers(t *testing.T) {
+// 账号与供应商标识。没有一行用着旧密钥时报告 usesOld=false。
+func TestCheckProviderKeys_GivenDamagedValues_ThenStartsKeepsThemAndLogsOnlyIdentifiers(t *testing.T) {
 	moved := providerRow(t, newKey, 8, "prov-moved", "sk-moved")
 	moved.UserID = 7
 	s := setupKeyStore(t, key(t, newKey, oldKey),
@@ -485,7 +509,9 @@ func TestEnsureProviderKeys_GivenDamagedValues_ThenStartsKeepsThemAndLogsOnlyIde
 	)
 	before := snapshotRows(s.rows)
 
-	require.NoError(t, EnsureProviderKeys(s.ctx))
+	stillOld, err := runProviderKeyCheck(s.ctx)
+	require.NoError(t, err)
+	assert.False(t, stillOld)
 
 	assert.Equal(t, before, snapshotRows(s.rows))
 	assert.Empty(t, s.trace.recorded())
@@ -500,43 +526,46 @@ func TestEnsureProviderKeys_GivenDamagedValues_ThenStartsKeepsThemAndLogsOnlyIde
 		{"userId": int64(8), "syncId": "prov-corrupt"},
 		{"userId": int64(7), "syncId": "prov-moved"},
 	}, logged)
-	assert.Len(t, s.messages(logRemovable), 1)
 	s.assertNothingSecretLogged("sk-plain", "sk-corrupt", "sk-moved", "sk-ok", "AAAA")
 }
 
 // 不是密文的值也不挡「没配密钥」的启动。
-func TestEnsureProviderKeys_GivenOnlyDamagedValuesAndNoKeyConfigured_ThenStarts(t *testing.T) {
+func TestCheckProviderKeys_GivenOnlyDamagedValuesAndNoKeyConfigured_ThenStarts(t *testing.T) {
 	s := setupKeyStore(t, nil, &sync_entity.SyncObject{UserID: 7, SyncID: "prov-plain", Payload: checkPlain("sk-plain")})
 
-	require.NoError(t, EnsureProviderKeys(s.ctx))
+	stillOld, err := runProviderKeyCheck(s.ctx)
+	require.NoError(t, err)
+	assert.False(t, stillOld)
 
 	assert.Len(t, s.messages(logDamaged), 1)
 }
 
 // 用着旧密钥、却已经打不开的密文换不了：其余照换，但旧密钥不能移除——移除之后它就是
 // 「密钥没有配置」，下次启动会失败。墓碑也算。
-func TestEnsureProviderKeys_GivenCorruptOldCiphertextOnADeletedRow_ThenKeepsItAndTheOldKey(t *testing.T) {
+func TestResealProviderKeys_GivenCorruptOldCiphertextOnADeletedRow_ThenKeepsItAndReportsStillInUse(t *testing.T) {
 	stuck := corrupted(t, providerRow(t, oldKey, 8, "prov-stuck", "sk-stuck"))
 	stuck.DeletedAt = 1700
 	s := setupKeyStore(t, key(t, newKey, oldKey), stuck, providerRow(t, oldKey, 7, "prov-1", "sk-1"))
 	before := *s.rows[0]
 
-	require.NoError(t, EnsureProviderKeys(s.ctx))
+	stillOld, err := runProviderKeyCheck(s.ctx)
+	require.NoError(t, err)
+	assert.True(t, stillOld)
 
 	assert.Equal(t, before, *s.rows[0])
 	assert.True(t, opensWith(s.rows[1], key(t, newKey)))
-	assert.Empty(t, s.messages(logRemovable))
 	still := s.messages(logStillInUse)
 	require.Len(t, still, 1)
 	assert.Equal(t, map[string]any{"userId": int64(8), "syncId": "prov-stuck"}, still[0].ContextMap())
 	s.assertNothingSecretLogged("sk-stuck", "sk-1")
 
 	providerkey.SetDefault(key(t, newKey))
-	assert.Error(t, EnsureProviderKeys(s.ctx), "此时移除旧密钥，启动就会失败")
+	_, err = runProviderKeyCheck(s.ctx)
+	assert.Error(t, err, "此时移除旧密钥，启动就会失败")
 }
 
 // 读表失败不能当成「没有密文」放过去。
-func TestEnsureProviderKeys_GivenTheScanFails_ThenFails(t *testing.T) {
+func TestCheckProviderKeys_GivenTheScanFails_ThenFails(t *testing.T) {
 	providerkey.SetDefault(nil)
 	t.Cleanup(func() { providerkey.SetDefault(mustKeys(testEncryptionKey)) })
 	objects := mock_sync_repo.NewMockSyncObjectRepo(gomock.NewController(t))
@@ -544,7 +573,8 @@ func TestEnsureProviderKeys_GivenTheScanFails_ThenFails(t *testing.T) {
 	boom := errors.New("connection refused")
 	objects.EXPECT().ListAllByKindAfter(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, boom)
 
-	assert.ErrorIs(t, EnsureProviderKeys(context.Background()), boom)
+	_, err := CheckProviderKeys(context.Background())
+	assert.ErrorIs(t, err, boom)
 }
 
 const mismatchMessage = "the encryption key does not match the one this database was created with; " +
@@ -585,14 +615,24 @@ func assertCipherSealsWith(t *testing.T, key string) {
 	t.Helper()
 	installed := providerkey.Default()
 	require.NotNil(t, installed, "校验通过之后才装上供应商 key 的 Cipher")
-	want, err := providerkey.ParseKey(key)
+	wantKeys, err := providerkey.ParseKeys(key)
 	require.NoError(t, err)
+	want := wantKeys.Cipher(providerkey.PurposeProviderAPIKey)
 	ref := providerkey.Ref{UserID: 7, SyncID: "prov-1"}
 	sealed, err := installed.Seal(ref, "sk-secret")
 	require.NoError(t, err)
 	opened, err := want.Open(ref, sealed)
 	require.NoError(t, err)
 	assert.Equal(t, "sk-secret", opened)
+
+	hookCipher := providerkey.CipherFor(providerkey.PurposeAutomationWebhook)
+	require.NotNil(t, hookCipher, "同一套已校验主密钥同时供 Webhook 用途派生")
+	hookRef := providerkey.Ref{UserID: 7, SyncID: "auto-1", Object: providerkey.RefObjectAutomationWebhook}
+	hookSealed, err := hookCipher.Seal(hookRef, "hook-token")
+	require.NoError(t, err)
+	hookOpened, err := wantKeys.Cipher(providerkey.PurposeAutomationWebhook).Open(hookRef, hookSealed)
+	require.NoError(t, err)
+	assert.Equal(t, "hook-token", hookOpened)
 }
 
 // 首次启动、哪里都没配密钥、库里也没有校验值：生成 data/secret.key，写入校验值，
@@ -665,6 +705,7 @@ func TestInstallMasterKey_GivenADifferentKeyAndCheck_ThenFailsWithoutWritingOrIn
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), mismatchMessage)
 	assert.Nil(t, providerkey.Default(), "校验不通过就不装 Cipher")
+	assert.Nil(t, providerkey.CipherFor(providerkey.PurposeAutomationWebhook), "校验不通过就不装主密钥集")
 	assert.Equal(t, providerkey.Source{}, providerkey.DefaultSource())
 	_, statErr := os.Stat(filepath.Join(dataDir, "secret.key"))
 	assert.ErrorIs(t, statErr, os.ErrNotExist)

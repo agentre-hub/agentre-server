@@ -746,24 +746,35 @@ instead of using it. The engine snapshot carries provider metadata and "who can 
 (`reach`) but never a key. The console reads and writes `reach` on the provider (`mode`
 `any` or `devices`; listed devices must be the account's live desktops or agentreds).
 
-**Key check at startup.** `engine_svc.EnsureProviderKeys` runs once per start, after the
-migrations and before the scheduled tasks and the HTTP server
-(`cmd/server/startup_order_test.go` pins the order):
+**Key check at startup.** `bootstrap.EnsureEncryptionKeys` runs once per start, after the
+migrations and `engine_svc.InstallMasterKey`, and before the scheduled tasks and the HTTP
+server (`cmd/server/startup_order_test.go` pins the order). It coordinates both ciphertext
+domains without either service importing the other's repository — `engine_svc` owns
+`llm_provider` (`CheckProviderKeys` / `ResealProviderKeys`) and `automation_svc` owns
+`automation_webhooks` (`CheckWebhookKeys` / `ResealWebhookKeys`):
 
-1. It reads every `llm_provider` row of every account page by page, tombstones included,
-   and writes nothing. Ciphertext whose key is not configured fails startup. Damaged values
-   are left unchanged and logged by account and `sync_id` only.
-2. It re-encrypts old-key content with the current key, one transaction per row, in the
-   usual lock order (the account sequence, then the row with `FindForUpdate`). It works from
-   the locked row, never from the scanned copy, and updates only `payload`: no new version,
-   no timestamp, no broadcast.
-3. It scans again, and says the old keys can be removed only if nothing uses one.
+1. Read-only scan across both domains first, page by page by primary key across all
+   accounts (tombstoned providers and orphaned webhooks included). Any ciphertext whose key
+   is not configured fails startup before anything is written. Damaged values are left
+   unchanged and logged by account and sync id only.
+2. When old keys are configured, each domain re-encrypts its old-key rows with the current
+   key:
+   - `llm_provider`: one transaction per row, in the usual lock order (the account sequence,
+     then the row with `FindForUpdate`), working from the locked row and updating only
+     `payload` (`SyncObjectRepo.ReplacePayload` — no new version, no timestamp, no
+     broadcast). The row lock is required because MySQL normalizes JSON so comparing the
+     old `payload` text in `WHERE` does not work.
+   - `automation_webhooks`: per-column compare-and-set on the old ciphertext
+     (`WebhookRepo.ResealToken` / `ResealSecret`, matching `id` and the old sealed value),
+     leaving `token_digest` and `updatetime` untouched and keeping an empty secret empty.
+     A concurrent `Rotate`, `SetSecret` or another replica's re-seal wins cleanly without
+     being overwritten.
+3. Each re-sealed domain scans again and warns on any row still using an old key; the
+   combined "old encryption keys are no longer used and can be removed" line is logged only
+   when neither providers nor webhooks still use an old key.
 
 Every step can be repeated, so replicas may start together and an interrupted run continues
-on the next start. `SyncObjectRepo.ReplacePayload` is only for this kind of rewrite. The row
-lock is required: MySQL normalizes JSON, so comparing the old `payload` text in the `WHERE`
-does not work. The statement bypasses gorm, whose logging and tracing would record the
-ciphertext. Operator steps: [deploy/README.md](../deploy/README.md#更换加密密钥).
+on the next start. Operator steps: [deploy/README.md](../deploy/README.md#更换加密密钥).
 
 **Leases.** An agentred gets a key only through `POST /v1/engine/leases`: same account, not
 revoked, valid for `engine_svc.LeaseTTL` (30 minutes), re-checked on every renewal. Existence,
@@ -1036,10 +1047,13 @@ visible and copyable"), and the digest is what a lookup can be indexed on.
 **Encryption binding.** Both ciphertexts are sealed under their **own purpose**
 (`providerkey.PurposeAutomationWebhook`) *and* a reference that binds (account, automation,
 object class). A sealed value moved to another row — another account, another automation, or
-a provider-key payload — does not open. `providerkey.CipherFor` derives that purpose's subkey
-from the same master key `engine_svc.InstallMasterKey` already verified, because bootstrap
-runs before that verification (it has no key yet) and the webhook service only needs it when a
-request arrives.
+a provider-key payload — does not open. `engine_svc.InstallMasterKey` explicitly installs the
+verified master key set once via `providerkey.SetDefaultKeys`, and `providerkey.CipherFor`
+derives this purpose's subkey from that installed set (deriving via `Keys.Cipher` has no
+side effect, and clearing the default clears both). Startup key rotation covers
+`automation_webhooks` alongside providers through `bootstrap.EnsureEncryptionKeys`
+(`automation_svc.CheckWebhookKeys` / `ResealWebhookKeys`), keeping `token_digest` unchanged
+and leaving empty secrets empty.
 
 **Management** (`POST /v1/automations/webhook`, `…/webhook/rotate`, `…/webhook/secret`) is
 browser session (`SessionOrAccountAuth`, so CSRF and the origin check apply) or a desktop

@@ -30,6 +30,16 @@ type WebhookRepo interface {
 	Rotate(ctx context.Context, userID int64, automationSyncID, digest, sealedToken string, nowMs int64) (bool, error)
 	// SetSecret 只写签名密钥那一格（空串 = 清除），交回是否真的改到了一行。
 	SetSecret(ctx context.Context, userID int64, automationSyncID, sealedSecret string, nowMs int64) (bool, error)
+	// ListAllAfter 跨账号按主键升序取 id > afterID 的行，至多 limit 行。
+	// 只服务启动期加密密钥检查与轮换，不是某个账号的读路径。
+	ListAllAfter(ctx context.Context, afterID int64, limit int) ([]*automation_entity.Webhook, error)
+	// ResealToken 仅在当前行的 token_sealed 仍等于 oldSealed 时替换为 newSealed，
+	// 不动 token_digest 与 updatetime。0 行受影响（已被并发 Rotate、别的副本重封或删除）
+	// 交回 (false, nil)。
+	ResealToken(ctx context.Context, id int64, oldSealed, newSealed string) (bool, error)
+	// ResealSecret 仅在当前行的 secret_sealed 仍等于 oldSealed 时替换为 newSealed，
+	// 不动 token_digest、token_sealed 与 updatetime。0 行受影响交回 (false, nil)。
+	ResealSecret(ctx context.Context, id int64, oldSealed, newSealed string) (bool, error)
 }
 
 var defaultWebhook WebhookRepo
@@ -86,6 +96,43 @@ func (r *webhookRepo) SetSecret(
 	res := db.Ctx(ctx).Model(&automation_entity.Webhook{}).
 		Where("user_id=? AND automation_sync_id=?", userID, automationSyncID).
 		Updates(map[string]any{"secret_sealed": sealedSecret, "updatetime": nowMs})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
+}
+
+func (r *webhookRepo) ListAllAfter(ctx context.Context, afterID int64, limit int) ([]*automation_entity.Webhook, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	var out []*automation_entity.Webhook
+	if err := db.Ctx(ctx).Where("id>?", afterID).Order("id ASC").Limit(limit).Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (r *webhookRepo) ResealToken(ctx context.Context, id int64, oldSealed, newSealed string) (bool, error) {
+	if oldSealed == "" || newSealed == "" || oldSealed == newSealed {
+		return false, nil
+	}
+	res := db.Ctx(ctx).Model(&automation_entity.Webhook{}).
+		Where("id=? AND token_sealed=?", id, oldSealed).
+		Updates(map[string]any{"token_sealed": newSealed})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
+}
+
+func (r *webhookRepo) ResealSecret(ctx context.Context, id int64, oldSealed, newSealed string) (bool, error) {
+	if oldSealed == "" || newSealed == "" || oldSealed == newSealed {
+		return false, nil
+	}
+	res := db.Ctx(ctx).Model(&automation_entity.Webhook{}).
+		Where("id=? AND secret_sealed=?", id, oldSealed).
+		Updates(map[string]any{"secret_sealed": newSealed})
 	if res.Error != nil {
 		return false, res.Error
 	}

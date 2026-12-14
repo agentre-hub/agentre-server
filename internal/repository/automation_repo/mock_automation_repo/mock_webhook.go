@@ -85,6 +85,51 @@ func (mr *MockWebhookRepoMockRecorder) FindByDigest(ctx, digest any) *gomock.Cal
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindByDigest", reflect.TypeOf((*MockWebhookRepo)(nil).FindByDigest), ctx, digest)
 }
 
+// ListAllAfter mocks base method.
+func (m *MockWebhookRepo) ListAllAfter(ctx context.Context, afterID int64, limit int) ([]*automation_entity.Webhook, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListAllAfter", ctx, afterID, limit)
+	ret0, _ := ret[0].([]*automation_entity.Webhook)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListAllAfter indicates an expected call of ListAllAfter.
+func (mr *MockWebhookRepoMockRecorder) ListAllAfter(ctx, afterID, limit any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListAllAfter", reflect.TypeOf((*MockWebhookRepo)(nil).ListAllAfter), ctx, afterID, limit)
+}
+
+// ResealSecret mocks base method.
+func (m *MockWebhookRepo) ResealSecret(ctx context.Context, id int64, oldSealed, newSealed string) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ResealSecret", ctx, id, oldSealed, newSealed)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ResealSecret indicates an expected call of ResealSecret.
+func (mr *MockWebhookRepoMockRecorder) ResealSecret(ctx, id, oldSealed, newSealed any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ResealSecret", reflect.TypeOf((*MockWebhookRepo)(nil).ResealSecret), ctx, id, oldSealed, newSealed)
+}
+
+// ResealToken mocks base method.
+func (m *MockWebhookRepo) ResealToken(ctx context.Context, id int64, oldSealed, newSealed string) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ResealToken", ctx, id, oldSealed, newSealed)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ResealToken indicates an expected call of ResealToken.
+func (mr *MockWebhookRepoMockRecorder) ResealToken(ctx, id, oldSealed, newSealed any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ResealToken", reflect.TypeOf((*MockWebhookRepo)(nil).ResealToken), ctx, id, oldSealed, newSealed)
+}
+
 // Rotate mocks base method.
 func (m *MockWebhookRepo) Rotate(ctx context.Context, userID int64, automationSyncID, digest, sealedToken string, nowMs int64) (bool, error) {
 	m.ctrl.T.Helper()

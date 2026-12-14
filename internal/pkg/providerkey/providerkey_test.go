@@ -317,23 +317,127 @@ func TestOpen_GivenCiphertextOfAnotherObject_ThenFails(t *testing.T) {
 	assert.ErrorIs(t, err, ErrUnopenable, "换了自动化")
 }
 
-// 每种用途派生自己的子密钥，而派生要用那份**已经校验过**的主密钥集。CipherFor 让同一
-// 进程里别的用途（自动化 Webhook 的 token / 签名密钥）不必再拿到密钥集就能派生，装好
-// 供应商那一份之后即可用；没装过密钥集时是 nil，与没配加密密钥同义。
-func TestCipherFor_GivenAnInstalledKeySet_ThenDerivesAnotherPurposeSubkey(t *testing.T) {
-	installedKeys.Store(nil)                       //nolint:staticcheck // 清掉前面用例留下的密钥集，用例之间不串。
-	t.Cleanup(func() { installedKeys.Store(nil) }) //nolint:staticcheck
-	assert.Nil(t, CipherFor(PurposeAutomationWebhook), "没装过密钥集就没有别的用途")
+// 每种用途派生自己的子密钥，而派生本身是纯函数，不改任何包级全局状态：只有显式安装
+// （SetDefaultKeys / SetDefault）才会把一套主密钥装进进程，清空默认（SetDefault(nil) 或
+// SetDefaultKeys(nil)）必须同时清空 CipherFor。
+func TestCipherFor_GivenExplicitInstallation_ThenDerivingHasNoSideEffectAndClearResetsBoth(t *testing.T) {
+	SetDefault(nil)
+	t.Cleanup(func() { SetDefault(nil) })
 
-	provider := mustCipher(t, testKey('a'))
+	// 只派生不安装：Default 与 CipherFor 都保持 nil。
+	keysA, err := ParseKeys(testKey('a'))
+	require.NoError(t, err)
+	providerA := keysA.Cipher(PurposeProviderAPIKey)
+	require.NotNil(t, providerA)
+	assert.Nil(t, Default(), "派生不能偷偷装进默认 Cipher")
+	assert.Nil(t, CipherFor(PurposeAutomationWebhook), "派生不能偷偷装进全局密钥集")
+
+	// 显式安装 A：Default 是供应商 key 用途，CipherFor 在同一套主密钥上派生别的用途。
+	SetDefaultKeys(keysA)
+	require.NotNil(t, Default())
 	hook := CipherFor(PurposeAutomationWebhook)
 	require.NotNil(t, hook)
 
-	sealed, err := hook.Seal(Ref{UserID: 7, SyncID: "01JAUTO1", Object: RefObjectAutomationWebhook}, "hook-token")
+	hookRef := Ref{UserID: 7, SyncID: "01JAUTO1", Object: RefObjectAutomationWebhook}
+	sealed, err := hook.Seal(hookRef, "hook-token")
 	require.NoError(t, err)
-	_, err = provider.Open(Ref{UserID: 7, SyncID: "01JAUTO1", Object: RefObjectAutomationWebhook}, sealed)
+	_, err = Default().Open(hookRef, sealed)
 	assert.ErrorIs(t, err, ErrUnopenable, "另一个用途的子密钥解不开它")
-	opened, err := hook.Open(Ref{UserID: 7, SyncID: "01JAUTO1", Object: RefObjectAutomationWebhook}, sealed)
+	opened, err := hook.Open(hookRef, sealed)
 	require.NoError(t, err)
 	assert.Equal(t, "hook-token", opened)
+
+	// 之后再从另一套密钥 B 派生，不得覆盖已安装的 A。
+	keysB, err := ParseKeys(testKey('b'))
+	require.NoError(t, err)
+	_ = keysB.Cipher(PurposeProviderAPIKey)
+	_ = keysB.Cipher(PurposeAutomationWebhook)
+	openedAgain, err := CipherFor(PurposeAutomationWebhook).Open(hookRef, sealed)
+	require.NoError(t, err, "派生别的密钥集不得覆盖已装好的主密钥集")
+	assert.Equal(t, "hook-token", openedAgain)
+
+	// SetDefault(nil) 必须同时清掉 Default 与 CipherFor。
+	SetDefault(nil)
+	assert.Nil(t, Default())
+	assert.Nil(t, CipherFor(PurposeAutomationWebhook), "清空默认后 CipherFor 也必须是 nil")
+
+	// 通过 SetDefault 装入由 ParseKey 派生的 Cipher 时，CipherFor 与之保持同一套主密钥集。
+	SetDefault(providerA)
+	require.NotNil(t, CipherFor(PurposeAutomationWebhook))
+	openedViaDefault, err := CipherFor(PurposeAutomationWebhook).Open(hookRef, sealed)
+	require.NoError(t, err)
+	assert.Equal(t, "hook-token", openedViaDefault)
+
+	// SetDefaultKeys(nil) 同样同时清空两处。
+	SetDefaultKeys(nil)
+	assert.Nil(t, Default())
+	assert.Nil(t, CipherFor(PurposeAutomationWebhook))
+}
+
+// Inspect 与 Reseal 面向单个密文列（如 automation_webhooks.token_sealed / secret_sealed）：
+// 判据与载荷级 InspectPayload / ResealPayload 完全一致。
+func TestCipher_InspectAndResealSingleValue(t *testing.T) {
+	oldKeys, err := ParseKeys(testKey('a'))
+	require.NoError(t, err)
+	curKeys, err := ParseKeys(testKey('b'))
+	require.NoError(t, err)
+	rotKeys, err := ParseKeys(testKey('b'), testKey('a'))
+	require.NoError(t, err)
+	foreignKeys, err := ParseKeys(testKey('c'))
+	require.NoError(t, err)
+
+	oldC := oldKeys.Cipher(PurposeAutomationWebhook)
+	curC := curKeys.Cipher(PurposeAutomationWebhook)
+	rotC := rotKeys.Cipher(PurposeAutomationWebhook)
+	foreignC := foreignKeys.Cipher(PurposeAutomationWebhook)
+	var none *Cipher
+
+	hookRef := Ref{UserID: 7, SyncID: "01JAUTO1", Object: RefObjectAutomationWebhook}
+	otherRef := Ref{UserID: 8, SyncID: "01JAUTO1", Object: RefObjectAutomationWebhook}
+
+	seal := func(c *Cipher, r Ref, v string) string {
+		s, err := c.Seal(r, v)
+		require.NoError(t, err)
+		return s
+	}
+	oldSealed := seal(oldC, hookRef, "hook-token")
+	curSealed := seal(curC, hookRef, "hook-token")
+	foreignSealed := seal(foreignC, hookRef, "hook-token")
+	foreignID := keyIDOf(t, foreignC)
+	wrongPurpose := seal(oldKeys.Cipher(PurposeProviderAPIKey), hookRef, "hook-token")
+
+	assert.Equal(t, Inspection{}, none.Inspect(hookRef, ""), "空串视为未填")
+	assert.Equal(t, Inspection{}, rotC.Inspect(hookRef, curSealed))
+	assert.Equal(t, Inspection{UsesOldKey: true}, rotC.Inspect(hookRef, oldSealed))
+	assert.Equal(t, Inspection{MissingKeyID: foreignID}, rotC.Inspect(hookRef, foreignSealed))
+	assert.Equal(t, Inspection{MissingKeyID: foreignID}, none.Inspect(hookRef, foreignSealed))
+	assert.Equal(t, Inspection{Damaged: true}, rotC.Inspect(hookRef, "plain-token"))
+	assert.Equal(t, Inspection{Damaged: true}, none.Inspect(hookRef, "plain-token"))
+	assert.Equal(t, Inspection{Damaged: true}, rotC.Inspect(hookRef, "enc:v1:AAAA"))
+	assert.Equal(t, Inspection{Damaged: true}, rotC.Inspect(hookRef, tamper(t, curSealed)))
+	assert.Equal(t, Inspection{Damaged: true}, rotC.Inspect(hookRef, seal(curC, otherRef, "hook-token")))
+	assert.Equal(t, Inspection{UsesOldKey: true, Damaged: true}, rotC.Inspect(hookRef, tamper(t, oldSealed)))
+	assert.Equal(t, Inspection{UsesOldKey: true, Damaged: true}, rotC.Inspect(hookRef, wrongPurpose))
+
+	// Reseal：只有旧密钥且打得开的值才换到当前密钥；其余一律原样且 changed=false。
+	resealed, changed, err := rotC.Reseal(hookRef, oldSealed)
+	require.NoError(t, err)
+	assert.True(t, changed)
+	opened, err := curC.Open(hookRef, resealed)
+	require.NoError(t, err, "换过之后只靠当前密钥就打得开")
+	assert.Equal(t, "hook-token", opened)
+
+	for name, val := range map[string]string{
+		"empty":           "",
+		"already current": curSealed,
+		"corrupt old":     tamper(t, oldSealed),
+		"plaintext":       "plain-token",
+		"foreign":         foreignSealed,
+		"wrong purpose":   wrongPurpose,
+	} {
+		out, did, err := rotC.Reseal(hookRef, val)
+		require.NoError(t, err, name)
+		assert.False(t, did, name)
+		assert.Equal(t, val, out, name)
+	}
 }

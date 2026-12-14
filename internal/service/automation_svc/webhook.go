@@ -381,6 +381,15 @@ func readHookBody(ctx context.Context, in IngestHookInput) ([]byte, error) {
 	return body, nil
 }
 
+// currentWebhookCipher 交回 Webhook 用途的加密密钥：配置里显式注入了就用它（测试），
+// 否则按 providerkey.CipherFor 从已校验的主密钥集上现派生（生产）。
+func currentWebhookCipher() *providerkey.Cipher {
+	if cipher := currentWebhookConfig().Cipher; cipher != nil {
+		return cipher
+	}
+	return providerkey.CipherFor(providerkey.PurposeAutomationWebhook)
+}
+
 // issuer 交出这次要用的部署期配置与加密密钥。公网地址拼不出来、或没装加密密钥（地址要
 // 封存 token 才存得下）都是「这个部署此刻发不出地址」——同一条可读错误，界面据此提示，
 // 而不是给出一个打不开的半截地址。
@@ -389,10 +398,7 @@ func (s *webhookSvc) issuer(ctx context.Context) (WebhookConfig, *providerkey.Ci
 	if !validPublicURL(cfg.PublicURL) {
 		return cfg, nil, i18n.NewErrorWithStatus(ctx, http.StatusServiceUnavailable, code.AutomationWebhookUnavailable)
 	}
-	cipher := cfg.Cipher
-	if cipher == nil {
-		cipher = providerkey.CipherFor(providerkey.PurposeAutomationWebhook)
-	}
+	cipher := currentWebhookCipher()
 	if cipher == nil {
 		return cfg, nil, i18n.NewErrorWithStatus(ctx, http.StatusServiceUnavailable, code.AutomationWebhookUnavailable)
 	}
@@ -468,10 +474,7 @@ func (s *webhookSvc) answer(
 // openSecret 解开这一行的签名密钥。解不开同样只记日志、回内部错误——把它当成「没有签名」
 // 会让一条本该校验的地址静默地接受任何请求。
 func (s *webhookSvc) openSecret(ctx context.Context, row *automation_entity.Webhook) (string, error) {
-	cipher := currentWebhookConfig().Cipher
-	if cipher == nil {
-		cipher = providerkey.CipherFor(providerkey.PurposeAutomationWebhook)
-	}
+	cipher := currentWebhookCipher()
 	secret, err := cipher.Open(webhookRef(row.UserID, row.AutomationSyncID), row.SecretSealed)
 	if err != nil {
 		logger.Ctx(ctx).Warn("automation_svc.Ingest: cannot open the sealed webhook secret",

@@ -118,6 +118,8 @@ type Cipher struct {
 	// currentID 是当前主密钥的编号；aeads 里除它以外都是旧密钥派生的。
 	currentID string
 	aeads     map[string]cipher.AEAD
+	// keys 指向派生出这份 Cipher 的主密钥集，供 SetDefault 保持 Default 与 CipherFor 同源。
+	keys *Keys
 }
 
 // Keys 是 server 的主密钥集：当前密钥用来写新密文，旧密钥只用来解密。nil 表示没配。
@@ -166,15 +168,16 @@ func ParseKey(current string, old ...string) (*Cipher, error) {
 }
 
 // Cipher 派生出 purpose 用途的子密钥，交回带 Seal/Open 的那份 Cipher。没配主密钥时是 nil。
-//
-// 派生时把这套密钥记在包内（installedKeys）：同一进程里后装的用途要用**同一把**已经
-// 校验过的主密钥派生自己的子密钥，而校验只发生一次。
+// 派生是纯操作，不改任何包级全局状态；要安装进进程请显式调用 SetDefaultKeys。
 func (k *Keys) Cipher(purpose Purpose) *Cipher {
 	if k == nil {
 		return nil
 	}
-	installedKeys.Store(k)
-	c := &Cipher{currentID: k.currentID, aeads: make(map[string]cipher.AEAD, len(k.masters))}
+	c := &Cipher{
+		currentID: k.currentID,
+		aeads:     make(map[string]cipher.AEAD, len(k.masters)),
+		keys:      k,
+	}
 	for id, master := range k.masters {
 		c.aeads[id] = purposeAEAD(master, purpose)
 	}
@@ -353,20 +356,98 @@ func (c *Cipher) Open(ref Ref, stored string) (string, error) {
 	return string(plain), nil
 }
 
-var (
-	defaultCipher atomic.Pointer[Cipher]
-	// installedKeys 是最近一次派生过的密钥集：校验过的主密钥只在 engine_svc 那里落地
-	// 一次，别的用途（自动化 Webhook）经 CipherFor 在同一套密钥上派生自己的子密钥。
-	installedKeys atomic.Pointer[Keys]
-)
+// Inspect 判定单个存着的值能不能由 c 打开、用的是哪把密钥。不改任何东西。
+// 空串表示未填，返回零值 Inspection。
+func (c *Cipher) Inspect(ref Ref, stored string) Inspection {
+	if stored == "" {
+		return Inspection{}
+	}
+	keyID, _, ok := splitEnvelope(stored)
+	if !ok {
+		return Inspection{Damaged: true}
+	}
+	if !c.hasKey(keyID) {
+		return Inspection{MissingKeyID: keyID}
+	}
+	var out Inspection
+	if keyID != c.currentID {
+		out.UsesOldKey = true
+	}
+	if _, err := c.Open(ref, stored); err != nil {
+		out.Damaged = true
+	}
+	return out
+}
 
-// SetDefault 装配进程内的那一份 Cipher，由 bootstrap.RegisterDefaults 按配置调用
-// （没配密钥时装 nil）。它是 PurposeProviderAPIKey 用途的 Cipher。
-func SetDefault(c *Cipher) { defaultCipher.Store(c) }
+// Reseal 把用旧密钥加密且打得开的值换成用当前密钥加密，交回新密文与是否换过。
+// 空串、当前密钥的密文、不是密文、打不开或编号不认识的值都原样交回且 changed=false。
+func (c *Cipher) Reseal(ref Ref, stored string) (string, bool, error) {
+	if stored == "" {
+		return "", false, nil
+	}
+	keyID, _, ok := splitEnvelope(stored)
+	if !ok || !c.hasKey(keyID) || keyID == c.currentID {
+		return stored, false, nil
+	}
+	plain, err := c.Open(ref, stored)
+	if err != nil {
+		return stored, false, nil
+	}
+	sealed, err := c.Seal(ref, plain)
+	if err != nil {
+		return stored, false, err
+	}
+	return sealed, true, nil
+}
 
-// Default 交回 SetDefault 装的那一份；没装或没配密钥时是 nil。
-func Default() *Cipher { return defaultCipher.Load() }
+type installedState struct {
+	keys   *Keys
+	cipher *Cipher
+}
 
-// CipherFor 交回在**已装好的那套主密钥**上按 purpose 派生的 Cipher；没装过密钥集时
+// installed 是进程内显式装配的那一套主密钥与供应商 key 用途的默认 Cipher。
+// 两份放进同一个原子指针，安装与清空永远同进同退，不会出现 Default 为 nil 而 CipherFor 非空。
+var installed atomic.Pointer[installedState]
+
+// SetDefaultKeys 显式装配进程内的主密钥集，同时装好 PurposeProviderAPIKey 用途的默认 Cipher。
+// 由 engine_svc.InstallMasterKey 在校验通过后调用一次；传 nil 同时清空两处。
+func SetDefaultKeys(k *Keys) {
+	if k == nil {
+		installed.Store(nil)
+		return
+	}
+	installed.Store(&installedState{
+		keys:   k,
+		cipher: k.Cipher(PurposeProviderAPIKey),
+	})
+}
+
+// SetDefault 装配进程内的默认 Cipher（PurposeProviderAPIKey 用途），同时把派生出它的
+// 主密钥集一并装配；传 nil 同时清空默认 Cipher 与主密钥集。
+func SetDefault(c *Cipher) {
+	if c == nil {
+		installed.Store(nil)
+		return
+	}
+	installed.Store(&installedState{
+		keys:   c.keys,
+		cipher: c,
+	})
+}
+
+// Default 交回当前装配的 PurposeProviderAPIKey 用途 Cipher；未装配或未配密钥时是 nil。
+func Default() *Cipher {
+	if s := installed.Load(); s != nil {
+		return s.cipher
+	}
+	return nil
+}
+
+// CipherFor 交回在**已装好的那套主密钥**上按 purpose 派生的 Cipher；未装配主密钥集时
 // nil，与没配加密密钥同义。每次调用现派生一份，代价是几次 HKDF，不必缓存。
-func CipherFor(purpose Purpose) *Cipher { return installedKeys.Load().Cipher(purpose) }
+func CipherFor(purpose Purpose) *Cipher {
+	if s := installed.Load(); s != nil {
+		return s.keys.Cipher(purpose)
+	}
+	return nil
+}
