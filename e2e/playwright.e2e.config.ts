@@ -14,8 +14,6 @@ const MOBILE_ONLY = /移动浏览器布局无水平溢出|@mobile/;
 
 export default defineConfig({
   testDir: ".",
-  // 同一账号、单 worker、按文件名先后执行：smoke 断言的是全新账号的空态与唯一一条设备授权，
-  // 会往账号里写数据的规格必须排在它之后。
   testMatch: ["smoke.spec.ts", "web-app-share.spec.ts"],
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,

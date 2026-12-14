@@ -18,8 +18,11 @@ import {
  *    - 输入正确密码进入应用，看见页面内容，点击 `window.ui.sendMessage` 按钮看到「访客不能使用」提示；
  * 4. 回到控制台关闭分享；
  * 5. 访客再次访问该链接看到 404 不可用页面。
+ *
+ * 放在手机 project：两个 project 各有一个独立账号，桌面那边的冒烟断言全新账号的设备授权记录，
+ * 最后还会登出唯一的种子会话，这条用例放前放后都会互相影响。
  */
-test("网页应用分享后访客经密码校验打开、sendMessage 被拦截、关闭后失效", async ({
+test("@mobile 网页应用分享后访客经密码校验打开、sendMessage 被拦截、关闭后失效", async ({
   browser,
   context,
   page,
