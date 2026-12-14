@@ -85,7 +85,10 @@ The suite deliberately stays at these baseline categories:
    and single-consumption behaviour;
 6. account-session listing and logout lifecycle;
 7. core-page layout without horizontal overflow on desktop and mobile;
-8. embedded SPA fallback plus missing-asset HTTP 404 behaviour.
+8. embedded SPA fallback plus missing-asset HTTP 404 behaviour;
+9. sharing a synced web app: an anonymous visitor passes the share password, sees the
+   app, cannot send messages, and gets 404 after sharing is turned off. It writes
+   account data, so it runs after the smoke spec, which asserts a fresh account.
 
 It does **not** cover agentred, the Wails desktop app, relay/WebSocket delivery,
 multi-end synchronization, GitHub OAuth against GitHub, load/performance,
