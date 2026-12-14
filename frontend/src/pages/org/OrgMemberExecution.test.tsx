@@ -703,3 +703,48 @@ describe("OrgMemberExecution: 模型与力度两行（规格 2026-12-10）", () 
     });
   });
 });
+
+describe("OrgMemberExecution: 成员可用的插件", () => {
+  const pluginRow = {
+    sync_id: "plg-1",
+    version: 3,
+    payload: {
+      key: "database",
+      name: "数据库查询",
+      enabled: true,
+      source: { type: "git", url: "https://example.com/x", commit: "abc" },
+      manifest: { id: "database", name: "数据库查询", version: "0.1.0" },
+      placement: { mode: "session" },
+      agent_sync_ids: [] as string[],
+    },
+  };
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    await i18n.changeLanguage("zh-CN");
+    mockExecApis();
+    const base = mockedApi.getMockImplementation();
+    mockedApi.mockImplementation(((path: string, init?: RequestInit) =>
+      path === "/v1/workspace/plugins"
+        ? Promise.resolve({ plugins: [pluginRow] })
+        : base?.(path, init)) as typeof api);
+  });
+
+  it("列出账号里的插件，勾选后把本成员写进插件的授权名单", async () => {
+    const agent = makeAgent();
+    renderExec(agent);
+    const block = await screen.findByTestId("member-plugins-block");
+    fireEvent.click(
+      await within(block).findByRole("checkbox", { name: "数据库查询" }),
+    );
+    await waitFor(() => {
+      const write = mockedApi.mock.calls.find(
+        ([path, init]) =>
+          path.startsWith("/v1/workspace/plugins") &&
+          !!init?.method &&
+          init.method !== "GET",
+      );
+      expect(String(write?.[1]?.body)).toContain(agent.sync_id);
+    });
+  });
+});
