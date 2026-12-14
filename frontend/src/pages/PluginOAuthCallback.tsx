@@ -9,21 +9,22 @@ import {
   WifiOff,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import {
-  ErrCodeAccountServerUnreachable,
-  rpcMethods,
-} from "@agentre-hub/agentre-wire";
+import { rpcMethods } from "@agentre-hub/agentre-wire";
 
-import { Button, buttonVariants } from "@agentre-hub/agentre-ui";
+import {
+  AGENTRE_UI_NAMESPACE,
+  Button,
+  buttonVariants,
+  formatPluginErrorText,
+} from "@agentre-hub/agentre-ui";
 import AuthLayout from "@/components/AuthLayout";
 import PageTitle from "@/components/PageTitle";
-import { ApiError, ApiTimeoutError, ApiUnavailableError } from "@/lib/api";
-import { FAILURE_CODES } from "@/lib/errorCodes";
+import i18n from "@/i18n";
 import {
-  ERR_CODE_PLUGIN_NOT_FOUND,
   ERR_CODE_PLUGIN_OAUTH_FAILED,
-  ERR_CODE_PLUGIN_UNAVAILABLE,
   readRpcErrorReason,
+  toPluginPortError,
+  type KnownPluginErrorCode,
 } from "@/lib/pluginRpcErrors";
 import { RelayError } from "@/lib/relayClient";
 import { withRelayClient } from "@/lib/relayClientPool";
@@ -42,24 +43,34 @@ interface CallbackParams {
   error: string;
 }
 
-type FailureReason =
-  "oauthFailed" | "pluginNotFound" | "pluginUnavailable" | "unknown";
-
 type TerminalViewState =
   | { kind: "success" }
   | { kind: "cancelled" }
   | { kind: "expired" }
   | { kind: "offline" }
-  | { kind: "failed"; reason: FailureReason };
+  | { kind: "failed"; code: KnownPluginErrorCode };
 
 type CallbackViewState = { kind: "working" } | TerminalViewState;
 
-const FAILURE_BODY_KEY: Record<FailureReason, string> = {
-  oauthFailed: "pluginOAuth.failed.oauthFailed",
-  pluginNotFound: "pluginOAuth.failed.pluginNotFound",
-  pluginUnavailable: "pluginOAuth.failed.pluginUnavailable",
-  unknown: "pluginOAuth.failed.body",
+const OAUTH_FAILURE_BODY_KEY: Partial<Record<KnownPluginErrorCode, string>> = {
+  oauth_denied: "pluginOAuth.failed.oauthFailed",
+  plugin_not_found: "pluginOAuth.failed.pluginNotFound",
+  plugin_unavailable: "pluginOAuth.failed.pluginUnavailable",
+  plugin_failed: "pluginOAuth.failed.body",
 };
+
+function formatOAuthFailureBody(
+  code: KnownPluginErrorCode,
+  t: (key: string) => string,
+): string {
+  const key = OAUTH_FAILURE_BODY_KEY[code];
+  if (key) return t(key);
+  return formatPluginErrorText(
+    code,
+    i18n.getFixedT(null, AGENTRE_UI_NAMESPACE),
+    { subject: "plugin" },
+  );
+}
 
 /**
  * 读取回调参数并立即用 history.replaceState 从地址栏抹掉 query 与 hash，
@@ -93,59 +104,29 @@ function isCancelledOAuthError(errorCode: string): boolean {
 
 /**
  * 按结构化错误码分类失败，绝不匹配英文子串，也不把对端或第三方原始文本摆到界面上。
+ * 超时归为失败（connect_failed），绝不误报为离线。
  */
 function classifyRelayError(err: unknown): TerminalViewState {
-  if (err instanceof ApiError) {
+  if (err instanceof RelayError && err.code === ERR_CODE_PLUGIN_OAUTH_FAILED) {
+    const reason = readRpcErrorReason(err.raw)?.trim().toLowerCase();
     if (
-      err.code === FAILURE_CODES.RelayDaemonOffline ||
-      err.code === FAILURE_CODES.RelayDaemonNotFound
+      reason === "access_denied" ||
+      reason === "cancelled" ||
+      reason === "canceled"
     ) {
-      return { kind: "offline" };
+      return { kind: "cancelled" };
     }
-    return { kind: "failed", reason: "unknown" };
   }
-  if (err instanceof ApiUnavailableError || err instanceof ApiTimeoutError) {
+  const mapped = toPluginPortError(err, "plugin");
+  if (mapped.code === "device_offline") {
     return { kind: "offline" };
   }
-  if (!(err instanceof RelayError)) {
-    return { kind: "failed", reason: "unknown" };
+  if (mapped.code === "oauth_timeout") {
+    return { kind: "expired" };
   }
-
-  if (
-    err.notSent ||
-    err.code === -1 ||
-    err.code === ErrCodeAccountServerUnreachable
-  ) {
-    return { kind: "offline" };
-  }
-
-  switch (err.code) {
-    case ERR_CODE_PLUGIN_OAUTH_FAILED: {
-      const reason = readRpcErrorReason(err.raw)?.trim().toLowerCase();
-      if (
-        reason === "expired" ||
-        reason === "state_expired" ||
-        reason === "invalid_state" ||
-        reason === "unknown_state"
-      ) {
-        return { kind: "expired" };
-      }
-      if (
-        reason === "access_denied" ||
-        reason === "cancelled" ||
-        reason === "canceled"
-      ) {
-        return { kind: "cancelled" };
-      }
-      return { kind: "failed", reason: "oauthFailed" };
-    }
-    case ERR_CODE_PLUGIN_NOT_FOUND:
-      return { kind: "failed", reason: "pluginNotFound" };
-    case ERR_CODE_PLUGIN_UNAVAILABLE:
-      return { kind: "failed", reason: "pluginUnavailable" };
-    default:
-      return { kind: "failed", reason: "unknown" };
-  }
+  const code: KnownPluginErrorCode =
+    mapped.code === "unknown" ? "plugin_failed" : mapped.code;
+  return { kind: "failed", code };
 }
 
 /**
@@ -234,7 +215,7 @@ export default function PluginOAuthCallback() {
           if (isCancelledOAuthError(error)) {
             finish({ kind: "cancelled" });
           } else {
-            finish({ kind: "failed", reason: "oauthFailed" });
+            finish({ kind: "failed", code: "oauth_denied" });
           }
           return;
         }
@@ -365,7 +346,7 @@ export default function PluginOAuthCallback() {
             <div className="space-y-2">
               <PageTitle>{t("pluginOAuth.failed.title")}</PageTitle>
               <p className="text-sm text-muted-foreground">
-                {t(FAILURE_BODY_KEY[view.reason])}
+                {formatOAuthFailureBody(view.code, t)}
               </p>
             </div>
           </>

@@ -482,7 +482,7 @@ function mapDeviceStatusReason(
       ) {
         return { reasonCode: "connect_failed" };
       }
-      return { reasonCode: "unknown" };
+      return { reasonCode: "plugin_failed" };
     }
     default:
       return {};
@@ -1567,7 +1567,7 @@ export function createConsolePluginsPort(
       input: Extract<AddPluginInput, { type: "git" | "directory" }>,
     ): Promise<PluginInspectPreview> {
       if (input.type === "directory") {
-        throw new PluginPortError("unknown");
+        throw new PluginPortError("executor_only");
       }
       const resolved = await resolveGitEntry(
         input.url,
@@ -1614,7 +1614,7 @@ export function createConsolePluginsPort(
 
     async addPlugin(input: AddPluginInput): Promise<PluginView> {
       if (input.type === "directory") {
-        throw new PluginPortError("unknown");
+        throw new PluginPortError("executor_only");
       }
 
       let payload: WirePluginPayload;
@@ -1860,7 +1860,7 @@ export function createConsolePluginsPort(
 
       const found = await port.getPlugin(created.sync_id);
       if (found) return found;
-      throw new PluginPortError("unknown");
+      throw new PluginPortError("plugin_not_found");
     },
 
     async installFromMarket(
@@ -1920,7 +1920,7 @@ export function createConsolePluginsPort(
           );
           return { appId: res.app?.id || item.key };
         } catch (err) {
-          throw toPluginPortError(err);
+          throw toPluginPortError(err, "app");
         }
       }
 
@@ -2022,7 +2022,7 @@ export function createConsolePluginsPort(
         await fetchPluginRows();
       }
       const row = pluginsBySyncId.get(syncId);
-      if (!row) throw new PluginPortError("unknown");
+      if (!row) throw new PluginPortError("plugin_not_found");
 
       const srcUrl = row.payload.source.url || OFFICIAL_SOURCE_URL;
       const srcRef = row.payload.source.ref || "";
@@ -2086,7 +2086,7 @@ export function createConsolePluginsPort(
           if (!latestRow) {
             const msg = i18n.t("plugins.versionConflict");
             toast.error(msg);
-            throw new PluginPortError("unknown", msg, { cause: err });
+            throw new PluginPortError("plugin_not_found", msg, { cause: err });
           }
           try {
             await sendUpdate(buildUpdateBody(latestRow));
@@ -2097,7 +2097,9 @@ export function createConsolePluginsPort(
             ) {
               const msg = i18n.t("plugins.versionConflict");
               toast.error(msg);
-              throw new PluginPortError("unknown", msg, { cause: retryErr });
+              throw new PluginPortError("plugin_failed", msg, {
+                cause: retryErr,
+              });
             }
             throw toPluginPortError(retryErr);
           }
@@ -2108,7 +2110,7 @@ export function createConsolePluginsPort(
 
       const updated = await port.getPlugin(syncId);
       if (updated) return updated;
-      throw new PluginPortError("unknown");
+      throw new PluginPortError("plugin_not_found");
     },
 
     async uninstallPlugin(syncId: string): Promise<void> {
@@ -2205,7 +2207,7 @@ export function createConsolePluginsPort(
           if (!latestRow) {
             const msg = i18n.t("plugins.versionConflict");
             toast.error(msg);
-            throw new PluginPortError("unknown", msg, { cause: err });
+            throw new PluginPortError("plugin_not_found", msg, { cause: err });
           }
           try {
             await sendPatch(buildBody(versionsBySyncId.get(syncId), latestRow));
@@ -2216,7 +2218,9 @@ export function createConsolePluginsPort(
             ) {
               const msg = i18n.t("plugins.versionConflict");
               toast.error(msg);
-              throw new PluginPortError("unknown", msg, { cause: retryErr });
+              throw new PluginPortError("plugin_failed", msg, {
+                cause: retryErr,
+              });
             }
             throw toPluginPortError(retryErr);
           }
@@ -2226,7 +2230,7 @@ export function createConsolePluginsPort(
       }
       const updated = await port.getPlugin(syncId);
       if (updated) return updated;
-      throw new PluginPortError("unknown");
+      throw new PluginPortError("plugin_not_found");
     },
 
     async setSecrets(
@@ -2510,7 +2514,9 @@ export function createConsolePluginsPort(
             ) {
               const msg = i18n.t("plugins.versionConflict");
               toast.error(msg);
-              throw new PluginPortError("unknown", msg, { cause: retryErr });
+              throw new PluginPortError("plugin_failed", msg, {
+                cause: retryErr,
+              });
             }
             throw toPluginPortError(retryErr);
           }
@@ -2586,7 +2592,7 @@ export function createConsolePluginsPort(
 
     async removeSource(syncId: string): Promise<void> {
       if (syncId === OFFICIAL_SOURCE_SYNC_ID) {
-        throw new PluginPortError("unknown");
+        throw new PluginPortError("official_source_protected");
       }
       try {
         await api("/v1/workspace/plugin-sources/delete", {

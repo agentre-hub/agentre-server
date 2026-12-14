@@ -18,6 +18,8 @@ import {
   Button,
   PluginAvatar,
   PluginErrorText,
+  decodeProgramAppId,
+  encodeProgramAppId,
   extractErrorInfo,
   type AppAgentOption,
   type AppView,
@@ -34,12 +36,7 @@ import {
   AccountChannelSyncVersion,
 } from "@/lib/accountChannel";
 import { ApiError } from "@/lib/api";
-import {
-  appDetailPath,
-  decodeProgramAppId,
-  encodeProgramAppId,
-  webAppViewerPath,
-} from "@/lib/appRoutes";
+import { appDetailPath, webAppViewerPath } from "@/lib/appRoutes";
 import { createConsoleAppsPort, type ConsoleAppsPort } from "@/lib/appsPort";
 import { draftStore, NEW_CONVERSATION_DRAFT_KEY } from "@/lib/drafts";
 

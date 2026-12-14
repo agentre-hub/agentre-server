@@ -9,9 +9,13 @@ import {
 
 import { ThemeProvider } from "@agentre-hub/agentre-ui";
 import i18n from "@/i18n";
-import { ApiError } from "@/lib/api";
+import { ApiError, ApiTimeoutError } from "@/lib/api";
 import { FAILURE_CODES } from "@/lib/errorCodes";
-import { disconnected, RelayError } from "@/lib/relayClient";
+import {
+  disconnected,
+  RelayError,
+  relayRequestTimeoutError,
+} from "@/lib/relayClient";
 import { withRelayClient } from "@/lib/relayClientPool";
 import { machineTarget } from "@/lib/relayTarget";
 import PluginOAuthCallback from "@/pages/PluginOAuthCallback";
@@ -534,5 +538,41 @@ describe("PluginOAuthCallback", () => {
       ).toBeTruthy();
     });
     expect(mockedWithRelayClient).not.toHaveBeenCalled();
+  });
+
+  it("does not misreport request timeouts as device offline", async () => {
+    savePendingPluginOAuth("state-timeout-rpc", {
+      fingerprint: "fp-1",
+      pluginSyncId: "plug-1",
+    });
+    mockedWithRelayClient.mockRejectedValueOnce(relayRequestTimeoutError());
+    const r1 = renderCallback("?code=c-t1&state=state-timeout-rpc");
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: /authorization failed/i }),
+      ).toBeTruthy();
+    });
+    expect(
+      screen.queryByRole("heading", { name: /device offline/i }),
+    ).toBeNull();
+    r1.unmount();
+
+    savePendingPluginOAuth("state-timeout-api", {
+      fingerprint: "fp-1",
+      pluginSyncId: "plug-1",
+    });
+    mockedWithRelayClient.mockRejectedValueOnce(
+      new ApiTimeoutError("/v1/relay", 5000),
+    );
+    const r2 = renderCallback("?code=c-t2&state=state-timeout-api");
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: /authorization failed/i }),
+      ).toBeTruthy();
+    });
+    expect(
+      screen.queryByRole("heading", { name: /device offline/i }),
+    ).toBeNull();
+    r2.unmount();
   });
 });

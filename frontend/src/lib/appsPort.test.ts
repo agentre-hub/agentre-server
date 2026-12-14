@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { encodeProgramAppId } from "@agentre-hub/agentre-ui";
 import { rpcMethods } from "@agentre-hub/agentre-wire";
 
 import { ApiError, api } from "@/lib/api";
-import { encodeProgramAppId } from "@/lib/appRoutes";
 import {
   createConsoleAppsPort,
   joinAppOpenUrl,
@@ -1253,8 +1253,8 @@ describe("createConsoleAppsPort", () => {
     ["failed", "needs_config", true, "needs_config", false],
     ["stopped", "needs_config", true, "needs_config", false],
     ["failed", "needs_config: API_KEY", true, "needs_config", false],
-    ["failed", "start_timeout", true, "connect_failed", false],
-    ["failed", "start_timeout: 30s elapsed", true, "connect_failed", false],
+    ["failed", "start_timeout", true, "app_start_timeout", false],
+    ["failed", "start_timeout: 30s elapsed", true, "app_start_timeout", false],
     ["failed", "command_not_found", true, "missing_runtime", false],
     ["failed", "command_not_found: python3", true, "missing_runtime", false],
     [
@@ -1272,9 +1272,9 @@ describe("createConsoleAppsPort", () => {
       "manifest_invalid",
       false,
     ],
-    ["failed", "start_failed", true, "unknown", false],
-    ["failed", "exited", true, "unknown", false],
-    ["failed", "exited: exit status 1", true, "unknown", false],
+    ["failed", "start_failed", true, "app_failed", false],
+    ["failed", "exited", true, "app_failed", false],
+    ["failed", "exited: exit status 1", true, "app_failed", false],
     ["running", "", true, undefined, false],
     ["stopped", "", true, undefined, false],
     ["starting", "", true, undefined, false],
@@ -1340,5 +1340,122 @@ describe("createConsoleAppsPort", () => {
     await port.deleteApp("web-1");
     await port.listApps();
     expect(webAppsFetches).toBe(3);
+  });
+
+  it("throws exact PluginErrorCodes instead of unknown for share risk, missing share, bad mapping id, and unsupported kind", async () => {
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path === "/v1/devices") {
+        return {
+          devices: [
+            {
+              id: 1,
+              name: "Dev-1",
+              display_name: "Dev-1",
+              kind: "desktop",
+              platform: "darwin",
+              version: "1.0.0",
+              fingerprint: "fp-1",
+              status: 1,
+              online: true,
+              last_seen_at: 1700000000000,
+              createtime: 1700000000000,
+            },
+          ],
+        };
+      }
+      if (path === "/v1/devices/facts") {
+        return {
+          devices: [
+            {
+              device_id: 1,
+              fingerprint: "fp-1",
+              name: "Dev-1",
+              kind: "desktop",
+              reported: true,
+              reported_at: 1700000000000,
+              report: {
+                apps: [
+                  {
+                    id: "prog-1",
+                    name: "Prog 1",
+                    kind: "program",
+                    state: "running",
+                    uses_agents: true,
+                    visitor_aware: false,
+                  },
+                ],
+              },
+            },
+          ],
+        };
+      }
+      if (path === "/v1/workspace/web-apps") {
+        return {
+          web_apps: [
+            {
+              sync_id: "web-1",
+              version: 1,
+              updated_at: 1700000000000,
+              payload: { name: "Web 1", html: "<h1>v1</h1>" },
+            },
+          ],
+        };
+      }
+      if (path === "/v1/app-shares") return { shares: [] };
+      if (path.startsWith("/v1/app-shares/by-ref")) return { share: null };
+      throw new Error(`unexpected api: ${path}`);
+    });
+    mockedWithRelayClient.mockImplementation(async (_target, fn) =>
+      fn({
+        request: vi.fn(async (method: unknown) => {
+          if (method === rpcMethods.appList) {
+            return {
+              apps: [
+                {
+                  id: "prog-1",
+                  name: "Prog 1",
+                  kind: "program",
+                  state: "running",
+                  usesAgents: true,
+                  visitorAware: false,
+                },
+              ],
+            };
+          }
+          if (method === rpcMethods.appOpen) {
+            return { mappingId: 0n, localPort: 0, path: "/" };
+          }
+          return {};
+        }),
+      } as never),
+    );
+
+    const port = createConsoleAppsPort();
+    await port.listApps();
+    const progId = encodeProgramAppId("fp-1", "prog-1");
+
+    await expect(
+      port.updateAppShare(progId, { enabled: true, expiry: "7d" }),
+    ).rejects.toMatchObject({ code: "share_agent_ack_required" });
+
+    await expect(port.rotateAppShare("web-1")).rejects.toMatchObject({
+      code: "share_not_found",
+    });
+
+    await expect(port.refreshWebAppShare!("web-1")).rejects.toMatchObject({
+      code: "share_not_found",
+    });
+
+    await expect(port.resolveProgramOpenUrl(progId)).rejects.toMatchObject({
+      code: "app_failed",
+    });
+
+    await expect(port.controlApp("web-1", "start")).rejects.toMatchObject({
+      code: "app_unsupported_kind",
+    });
+
+    await expect(port.refreshWebAppShare!(progId)).rejects.toMatchObject({
+      code: "app_unsupported_kind",
+    });
   });
 });

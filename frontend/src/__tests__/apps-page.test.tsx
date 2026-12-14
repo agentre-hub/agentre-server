@@ -8,11 +8,10 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { rpcMethods } from "@agentre-hub/agentre-wire";
-import { ThemeProvider } from "@agentre-hub/agentre-ui";
+import { ThemeProvider, encodeProgramAppId } from "@agentre-hub/agentre-ui";
 
 import App from "@/App";
 import { ApiError, api } from "@/lib/api";
-import { encodeProgramAppId } from "@/lib/appRoutes";
 import {
   AccountChannelDevicePresence,
   AccountChannelSyncVersion,

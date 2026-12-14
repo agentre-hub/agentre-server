@@ -30,7 +30,7 @@ import type {
   PendingToolPermissionShape,
 } from "@/lib/waiterBlocks";
 import { loadCardDraft, saveCardDraft } from "@/lib/cardDrafts";
-import { pluginPageErrorKey } from "@/lib/pluginRpcErrors";
+import { formatPluginPageError, PluginPortError } from "@/lib/pluginRpcErrors";
 import type { RelayClient } from "@/lib/relayClient";
 import { isRelayRequestTimeout } from "@/lib/dispatch";
 import { createServerTranscriptPorts } from "@/lib/transcriptPorts";
@@ -403,7 +403,9 @@ export function useSessionDecisionPorts({
   ): Promise<CallPluginPageResult> {
     const c = clientRef.current;
     if (!c) {
-      throw new Error(t("session.pluginPage.offline"));
+      throw new Error(
+        formatPluginPageError(new PluginPortError("device_offline")),
+      );
     }
     const callSid = sid;
     let res: { resultJson?: unknown; isError?: boolean };
@@ -422,10 +424,12 @@ export function useSessionDecisionPorts({
         { timeoutMs: PluginPageCallTimeoutMs },
       );
     } catch (error) {
-      throw new Error(t(pluginPageErrorKey(error)), { cause: error });
+      throw new Error(formatPluginPageError(error), { cause: error });
     }
     if (sidRef.current !== callSid) {
-      throw new Error(t("session.pluginPage.failed"));
+      throw new Error(
+        formatPluginPageError(new PluginPortError("plugin_failed")),
+      );
     }
     return {
       resultJson: decodePluginPageResultJson(res.resultJson),

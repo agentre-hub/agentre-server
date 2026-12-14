@@ -6,7 +6,11 @@ import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useSessionDecisionPorts } from "@/components/session/useSessionDecisionPorts";
-import { RelayError, type RelayClient } from "@/lib/relayClient";
+import {
+  RelayError,
+  relayRequestTimeoutError,
+  type RelayClient,
+} from "@/lib/relayClient";
 import i18n from "@/i18n";
 
 /**
@@ -180,7 +184,8 @@ describe("useSessionDecisionPorts 的插件页面调用与卡片端口", () => {
           "peer unreachable fp-secret",
           null,
         ),
-      );
+      )
+      .mockRejectedValueOnce(relayRequestTimeoutError());
     const clientRef = { current: { request } as unknown as RelayClient };
     const { result } = renderHook(() =>
       useSessionDecisionPorts({ sid: "conv-9", clientRef, originRef }),
@@ -214,6 +219,19 @@ describe("useSessionDecisionPorts 的插件页面调用与卡片端口", () => {
     ).rejects.toSatisfy((err: unknown) => {
       const msg = err instanceof Error ? err.message : String(err);
       return msg.includes("离线") && !msg.includes("fp-secret");
+    });
+
+    await expect(
+      result.current.transcriptPorts.callPluginPage!({
+        sessionId: 1,
+        pluginSyncId: "plg-secret-id",
+        callId: "c-3",
+        tool: "query",
+        arguments: {},
+      }),
+    ).rejects.toSatisfy((err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      return msg.includes("超时") && !msg.includes("离线");
     });
   });
 

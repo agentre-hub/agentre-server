@@ -1520,4 +1520,27 @@ describe("createConsolePluginsPort", () => {
     expect(calledTargets).toEqual(["machine:fp-desktop"]);
     expect(res).toEqual({ appId: "web-sync-1" });
   });
+
+  it("throws exact PluginErrorCodes instead of unknown for protected official source, directory source, and missing plugin", async () => {
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path === "/v1/workspace/plugins") return { plugins: [] };
+      if (path === "/v1/devices") return { devices: [] };
+      if (path === "/v1/devices/facts") return { devices: [] };
+      throw new Error(`unexpected: ${path}`);
+    });
+
+    const port = createConsolePluginsPort();
+    await expect(port.removeSource("__official__")).rejects.toMatchObject({
+      code: "official_source_protected",
+    });
+    await expect(
+      port.inspectPluginSource!({ type: "directory", path: "/tmp/p" }),
+    ).rejects.toMatchObject({ code: "executor_only" });
+    await expect(
+      port.addPlugin({ type: "directory", path: "/tmp/p" }),
+    ).rejects.toMatchObject({ code: "executor_only" });
+    await expect(port.updatePlugin("missing-id")).rejects.toMatchObject({
+      code: "plugin_not_found",
+    });
+  });
 });

@@ -1,30 +1,9 @@
 /**
- * 控制台应用页路由与跨设备程序应用键编码。
+ * 控制台应用页的路由路径。
  *
- * 多台设备可能安装相同本地 id 的程序应用（如 `status-panel`），
- * 因此程序应用在控制台视图里以 `<deviceFingerprint>::<rawAppId>` 唯一标识；
- * 同步网页应用使用账号内唯一的 `sync_id`。
+ * 程序应用的 id 是共享包 `encodeProgramAppId` 的 `<设备指纹>::<本地 id>` 组合键
+ * （多台设备可能装有同名应用）；网页应用用账号内唯一的 `sync_id`。
  */
-
-const PROGRAM_APP_SEPARATOR = "::";
-
-export function encodeProgramAppId(
-  deviceFingerprint: string,
-  rawAppId: string,
-): string {
-  return `${deviceFingerprint}${PROGRAM_APP_SEPARATOR}${rawAppId}`;
-}
-
-export function decodeProgramAppId(
-  compositeId: string,
-): { deviceFingerprint: string; rawAppId: string } | null {
-  const idx = compositeId.indexOf(PROGRAM_APP_SEPARATOR);
-  if (idx <= 0) return null;
-  const deviceFingerprint = compositeId.slice(0, idx);
-  const rawAppId = compositeId.slice(idx + PROGRAM_APP_SEPARATOR.length);
-  if (!deviceFingerprint || !rawAppId) return null;
-  return { deviceFingerprint, rawAppId };
-}
 
 export function appDetailPath(appId: string): string {
   const id = appId.trim();

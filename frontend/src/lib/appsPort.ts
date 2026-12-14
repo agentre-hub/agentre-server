@@ -9,25 +9,26 @@
  *   判定「分享副本已落后于当前应用」（与桌面端 `shareToView` 同口径）；
  * - 故意不提供 `registerDirectoryApp` / `pickDirectory`，让共享视图自动隐藏「登记本地目录」。
  */
-import type {
-  AppAgentOption,
-  AppControlAction,
-  AppOriginView,
-  AppRuntimeState,
-  AppShareExpiry,
-  AppShareUpdateInput,
-  AppShareView,
-  AppSourceKind,
-  AppUpdateInput,
-  AppView,
-  AppsPort,
-  PluginDeviceOption,
-  PluginErrorCode,
+import {
+  decodeProgramAppId,
+  encodeProgramAppId,
+  type AppAgentOption,
+  type AppControlAction,
+  type AppOriginView,
+  type AppRuntimeState,
+  type AppShareExpiry,
+  type AppShareUpdateInput,
+  type AppShareView,
+  type AppSourceKind,
+  type AppUpdateInput,
+  type AppView,
+  type AppsPort,
+  type PluginDeviceOption,
+  type PluginErrorCode,
 } from "@agentre-hub/agentre-ui";
 import { rpcMethods } from "@agentre-hub/agentre-wire";
 
 import { api, ApiError } from "@/lib/api";
-import { decodeProgramAppId, encodeProgramAppId } from "@/lib/appRoutes";
 import {
   deviceDisplayName,
   deviceRoster,
@@ -39,6 +40,7 @@ import {
   ERR_CODE_RPC_METHOD_NOT_FOUND,
   PluginPortError,
   toPluginPortError,
+  type KnownPluginErrorCode,
 } from "@/lib/pluginRpcErrors";
 import { allocatePortForwardLink } from "@/lib/portForward";
 import { RelayError } from "@/lib/relayClient";
@@ -190,15 +192,15 @@ type AppReasonCanonical =
  */
 const APP_REASON_TO_PLUGIN_ERROR_CODE: Record<
   AppReasonCanonical,
-  PluginErrorCode
+  KnownPluginErrorCode
 > = {
   app_device_offline: "device_offline",
   crash_loop: "crash_loop",
   needs_config: "needs_config",
-  start_timeout: "connect_failed",
+  start_timeout: "app_start_timeout",
   missing_runtime: "missing_runtime",
   invalid_manifest: "manifest_invalid",
-  app_failed: "unknown",
+  app_failed: "app_failed",
 };
 
 /**
@@ -912,7 +914,7 @@ export function createConsoleAppsPort(
     async controlApp(id: string, action: AppControlAction): Promise<AppView> {
       const target = resolveTarget(id);
       if (target.kind !== "program") {
-        throw new PluginPortError("unknown");
+        throw new PluginPortError("app_unsupported_kind");
       }
       await requireOnlineDevice(target.deviceFingerprint);
       try {
@@ -930,9 +932,9 @@ export function createConsoleAppsPort(
         }
         const refreshed = await port.getApp!(id);
         if (refreshed) return refreshed;
-        throw new PluginPortError("unknown");
+        throw new PluginPortError("app_not_found");
       } catch (err) {
-        throw toPluginPortError(err);
+        throw toPluginPortError(err, "app");
       }
     },
 
@@ -955,7 +957,7 @@ export function createConsoleAppsPort(
           webAppsInvalidationSeq += 1;
           return;
         } catch (err) {
-          throw toPluginPortError(err);
+          throw toPluginPortError(err, "app");
         }
       }
 
@@ -969,7 +971,7 @@ export function createConsoleAppsPort(
           ),
         );
       } catch (err) {
-        throw toPluginPortError(err);
+        throw toPluginPortError(err, "app");
       }
       appsById.delete(id);
       liveAppOverlay.delete(id);
@@ -995,7 +997,7 @@ export function createConsoleAppsPort(
     async updateApp(id: string, patch: AppUpdateInput): Promise<AppView> {
       const target = resolveTarget(id);
       if (target.kind !== "program") {
-        throw new PluginPortError("unknown");
+        throw new PluginPortError("app_unsupported_kind");
       }
       await requireOnlineDevice(target.deviceFingerprint);
       const req: {
@@ -1031,9 +1033,9 @@ export function createConsoleAppsPort(
         }
         const refreshed = await port.getApp!(id);
         if (refreshed) return refreshed;
-        throw new PluginPortError("unknown");
+        throw new PluginPortError("app_not_found");
       } catch (err) {
-        throw toPluginPortError(err);
+        throw toPluginPortError(err, "app");
       }
     },
 
@@ -1043,7 +1045,7 @@ export function createConsoleAppsPort(
     ): Promise<void> {
       const target = resolveTarget(id);
       if (target.kind !== "program") {
-        throw new PluginPortError("unknown");
+        throw new PluginPortError("app_unsupported_kind");
       }
       await requireOnlineDevice(target.deviceFingerprint);
       try {
@@ -1059,7 +1061,7 @@ export function createConsoleAppsPort(
           ),
         );
       } catch (err) {
-        throw toPluginPortError(err);
+        throw toPluginPortError(err, "app");
       }
     },
 
@@ -1079,7 +1081,7 @@ export function createConsoleAppsPort(
         );
         return res.text ?? "";
       } catch (err) {
-        throw toPluginPortError(err);
+        throw toPluginPortError(err, "app");
       }
     },
 
@@ -1089,7 +1091,7 @@ export function createConsoleAppsPort(
     ): Promise<AppView> {
       const target = resolveTarget(id);
       if (target.kind !== "program") {
-        throw new PluginPortError("unknown");
+        throw new PluginPortError("app_unsupported_kind");
       }
       await requireOnlineDevice(target.deviceFingerprint);
       try {
@@ -1111,16 +1113,16 @@ export function createConsoleAppsPort(
         }
         const refreshed = await port.getApp!(id);
         if (refreshed) return refreshed;
-        throw new PluginPortError("unknown");
+        throw new PluginPortError("app_not_found");
       } catch (err) {
-        throw toPluginPortError(err);
+        throw toPluginPortError(err, "app");
       }
     },
 
     async resolveProgramOpenUrl(id: string): Promise<string> {
       const target = resolveTarget(id);
       if (target.kind !== "program") {
-        throw new PluginPortError("unknown");
+        throw new PluginPortError("app_unsupported_kind");
       }
       const device = await requireOnlineDevice(target.deviceFingerprint);
       let openRes: { mappingId: bigint; localPort: number; path: string };
@@ -1135,11 +1137,11 @@ export function createConsoleAppsPort(
             ),
         );
       } catch (err) {
-        throw toPluginPortError(err);
+        throw toPluginPortError(err, "app");
       }
       const mappingId = Number(openRes.mappingId);
       if (!Number.isFinite(mappingId) || mappingId <= 0) {
-        throw new PluginPortError("unknown");
+        throw new PluginPortError("app_failed");
       }
       const link = await allocatePortForwardLink(device.id, String(mappingId));
       return joinAppOpenUrl(link.url, openRes.path);
@@ -1162,7 +1164,7 @@ export function createConsoleAppsPort(
         ) {
           return domainUnavailableShareView();
         }
-        throw toPluginPortError(err);
+        throw toPluginPortError(err, "share");
       }
     },
 
@@ -1191,7 +1193,7 @@ export function createConsoleAppsPort(
         !input.visitorRiskAcknowledged
       ) {
         throw new PluginPortError(
-          "unknown",
+          "share_agent_ack_required",
           "visitor risk acknowledgement required",
         );
       }
@@ -1210,10 +1212,10 @@ export function createConsoleAppsPort(
           );
           mappingId = Number(openRes.mappingId);
         } catch (err) {
-          throw toPluginPortError(err);
+          throw toPluginPortError(err, "app");
         }
         if (!Number.isFinite(mappingId) || mappingId <= 0) {
-          throw new PluginPortError("unknown");
+          throw new PluginPortError("app_failed");
         }
       }
 
@@ -1227,7 +1229,7 @@ export function createConsoleAppsPort(
         ) {
           return domainUnavailableShareView();
         }
-        throw toPluginPortError(err);
+        throw toPluginPortError(err, "share");
       }
 
       try {
@@ -1298,7 +1300,7 @@ export function createConsoleAppsPort(
         ) {
           return domainUnavailableShareView();
         }
-        throw toPluginPortError(err);
+        throw toPluginPortError(err, "share");
       }
     },
 
@@ -1311,7 +1313,7 @@ export function createConsoleAppsPort(
         kind === "web" ? (webHtmlById.get(target.syncId) ?? "") : "";
       try {
         const existing = await fetchShareByRef(kind, ref, fp);
-        if (!existing) throw new PluginPortError("unknown");
+        if (!existing) throw new PluginPortError("share_not_found");
         const res = await api<{ share: WireAppShare }>(
           `/v1/app-shares/${existing.id}`,
           {
@@ -1328,14 +1330,14 @@ export function createConsoleAppsPort(
         ) {
           return domainUnavailableShareView();
         }
-        throw toPluginPortError(err);
+        throw toPluginPortError(err, "share");
       }
     },
 
     async refreshWebAppShare(id: string): Promise<AppShareView> {
       const target = resolveTarget(id);
       if (target.kind !== "web") {
-        throw new PluginPortError("unknown");
+        throw new PluginPortError("app_unsupported_kind");
       }
       let webHTML = webHtmlById.get(target.syncId);
       if (webHTML === undefined) {
@@ -1346,7 +1348,7 @@ export function createConsoleAppsPort(
       }
       try {
         const existing = await fetchShareByRef("web", target.syncId, "");
-        if (!existing) throw new PluginPortError("unknown");
+        if (!existing) throw new PluginPortError("share_not_found");
         const res = await api<{ share: WireAppShare }>(
           `/v1/app-shares/${existing.id}/content`,
           {
@@ -1357,7 +1359,7 @@ export function createConsoleAppsPort(
         sharesByKey.set(shareKey("web", target.syncId), res.share);
         return shareToView(res.share, webHTML);
       } catch (err) {
-        throw toPluginPortError(err);
+        throw toPluginPortError(err, "share");
       }
     },
 
