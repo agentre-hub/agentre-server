@@ -595,6 +595,26 @@ describe("createConsolePluginsPort", () => {
                 },
               },
             ],
+            apps: [
+              {
+                id: "status-panel",
+                kind: "app",
+                name: "状态面板",
+                version: "0.1.0",
+                path: "status-panel",
+                app_kind: "program",
+                run: ["node", "server.mjs"],
+                config: [
+                  {
+                    key: "REGION",
+                    title: "区域",
+                    type: "string",
+                    required: true,
+                  },
+                  { key: "NOTE", title: "备注", type: "string" },
+                ],
+              },
+            ],
           },
         };
       }
@@ -634,7 +654,17 @@ describe("createConsolePluginsPort", () => {
 
     const port = createConsolePluginsPort();
     const cat = await port.getCatalog({ refresh: true });
-    expect(cat.items.map((i) => i.key)).toEqual(["github", "acme-sql"]);
+    expect(cat.items.map((i) => i.key)).toEqual([
+      "github",
+      "status-panel",
+      "acme-sql",
+    ]);
+    // 应用与插件一样会在设备上运行程序，安装确认要说得出命令与必填项。
+    expect(cat.items[1]).toMatchObject({
+      runsSummary: "node server.mjs",
+      runsSubprocess: true,
+      needsConfigSummary: "区域",
+    });
     expect(relayReq).toHaveBeenCalledWith(
       rpcMethods.pluginCatalog,
       {

@@ -262,6 +262,8 @@ interface RawCatalogEntry {
   sha256?: string;
   manifest?: WirePluginManifest;
   app_kind?: string;
+  run?: string[];
+  config?: WirePluginConfigItem[];
   uses_agents?: boolean;
 }
 
@@ -1421,7 +1423,8 @@ export function createConsolePluginsPort(
         const name = entry.display_name || entry.name || entry.id;
         const manifest = entry.manifest;
         const srcType: PluginSourceType = entry.archive ? "index" : "git";
-        const needsConfigList = (manifest?.config ?? [])
+        const isProgramApp = kind === "app" && entry.app_kind !== "web";
+        const needsConfigList = (manifest?.config ?? entry.config ?? [])
           .filter((c) => c.required)
           .map((c) => c.title || c.key);
 
@@ -1453,8 +1456,10 @@ export function createConsolePluginsPort(
           sourceName: source.name,
           official: Boolean(source.official),
           homepage: entry.homepage || manifest?.homepage,
-          runsSummary: summarizeServers(manifest?.servers),
-          runsSubprocess: hasStdioServer(manifest?.servers),
+          runsSummary: isProgramApp
+            ? entry.run?.join(" ")
+            : summarizeServers(manifest?.servers),
+          runsSubprocess: isProgramApp || hasStdioServer(manifest?.servers),
           usesAgents: Boolean(entry.uses_agents),
           needsConfigSummary:
             needsConfigList.length > 0 ? needsConfigList.join(", ") : undefined,
