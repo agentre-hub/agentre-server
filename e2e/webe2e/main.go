@@ -78,6 +78,13 @@ func fixtureTables() []fixtureTable {
 		{"sync_objects", `DELETE FROM sync_objects WHERE user_id = ?`, `SELECT count(*) FROM sync_objects WHERE user_id = ?`},
 		{"sync_account_seqs", `DELETE FROM sync_account_seqs WHERE user_id = ?`, `SELECT count(*) FROM sync_account_seqs WHERE user_id = ?`},
 		{"agent_session_saves", `DELETE FROM agent_session_saves WHERE user_id = ?`, `SELECT count(*) FROM agent_session_saves WHERE user_id = ?`},
+		{"agent_sessions", `DELETE FROM agent_sessions WHERE user_id = ?`, `SELECT count(*) FROM agent_sessions WHERE user_id = ?`},
+		{"agent_session_durable_frames", `DELETE FROM agent_session_durable_frames WHERE user_id = ?`, `SELECT count(*) FROM agent_session_durable_frames WHERE user_id = ?`},
+		{"agent_session_delete_todos", `DELETE FROM agent_session_delete_todos WHERE user_id = ?`, `SELECT count(*) FROM agent_session_delete_todos WHERE user_id = ?`},
+		// 审阅附件（account_id）与 git 托管仓库（user_id）没有指向 users 的外键，必须按账号清掉。
+		{"review_attachments", `DELETE FROM review_attachments WHERE account_id = ?`, `SELECT count(*) FROM review_attachments WHERE account_id = ?`},
+		{"git_repos", `DELETE FROM git_repos WHERE user_id = ?`, `SELECT count(*) FROM git_repos WHERE user_id = ?`},
+		{"personal_tokens", `DELETE FROM personal_tokens WHERE user_id = ?`, `SELECT count(*) FROM personal_tokens WHERE user_id = ?`},
 		// 通行密钥：webauthn_credentials 没有指向 users 的外键（账号基线
 		// 202612010101 刻意不建），删账号不会带走它。不在这里删一次，凭证行就永久
 		// 留在专库里，账号却已经不存在了。

@@ -148,6 +148,13 @@ func TestResiduePlanCoversPersistedStateAndRunScopedRedisKeys(t *testing.T) {
 		// port_forward_links 同样没有指向 users 的外键（设备基线 202612010102 只用裸
 		// bigint），账号删掉它也留着——2026-09-22 已实证一轮 run 留下 5 行残留。
 		"port_forward_links",
+		// 审阅附件与 git 托管仓库表也没有指向 users 的外键，E2E 结束后必须按账号清理并复点。
+		"git_repos",
+		"review_attachments",
+		"personal_tokens",
+		"agent_sessions",
+		"agent_session_durable_frames",
+		"agent_session_delete_todos",
 	} {
 		_ = findSQLStep(t, counts, name)
 	}
