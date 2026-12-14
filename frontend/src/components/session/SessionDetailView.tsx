@@ -52,6 +52,13 @@ import SessionComposerBand, {
   pickDockedPermission,
 } from "@/components/session/SessionComposerBand";
 import SessionFilePreviewColumn from "@/components/session/SessionFilePreviewColumn";
+import {
+  SessionReviewPane,
+  SessionReviewToolStrip,
+  useArrangeReview,
+  useConversationReviews,
+  useReviewWindow,
+} from "@/components/session/SessionReviewPanel";
 import SessionScrollBody from "@/components/session/SessionScrollBody";
 import {
   useFilePreviewLayer,
@@ -66,7 +73,10 @@ import {
   useSessionTargetDevice,
 } from "@/components/session/useSessionTargetDevice";
 import { useAliveEffect } from "@/hooks/use-alive-effect";
+import { useBackDismiss } from "@/hooks/use-back-dismiss";
 import { useRelayChannel } from "@/hooks/use-relay";
+import { createWebReviewPorts } from "@/lib/reviewPorts";
+import { untrackQueuedSteer } from "@/lib/reviewQueued";
 import { useRetryOnRecovery } from "@/hooks/use-retry-on-recovery";
 import { deviceDisplayName } from "@/lib/devices";
 import {
@@ -337,6 +347,13 @@ export default function SessionDetailView({
   // 移动端的整屏形态走沉浸：壳的顶栏与底部 tab 都不画，头部合成一层（决策 3）。
   const isMobile = useIsMobile();
   const immersive = isPage && isMobile;
+
+  // 对话侧边的「审阅」工具窗：桌面是右栏加图标条，手机是页头入口加整屏一层。
+  const reviewPorts = useMemo(() => createWebReviewPorts(), []);
+  const conversationReviews = useConversationReviews(sid, reviewPorts);
+  const reviewWindow = useReviewWindow(sid);
+  // 手机上这一层占一格历史，系统返回先收它；桌面宽度下这只 hook 什么都不做。
+  useBackDismiss(reviewWindow.open, reviewWindow.close);
 
   /** 这条会话所属 Agent 的名字与调色板色，按 summary.agentSyncId 解。 */
   const [agents, setAgents] = useState<WorkspaceAgent[]>([]);
@@ -895,6 +912,9 @@ export default function SessionDetailView({
                 ? { peerFingerprint: originRef.current }
                 : {}),
               queuedId: item.id,
+            })
+            .then((res) => {
+              for (const id of res.removed) untrackQueuedSteer(sid, id);
             })
             .catch(() => {});
         }
@@ -1874,7 +1894,9 @@ export default function SessionDetailView({
           ...(originRef.current ? { peerFingerprint: originRef.current } : {}),
           queuedId,
         })) as { removed?: string[] } | undefined;
-        steerQueue.drop(result?.removed ?? []);
+        const removed = result?.removed ?? [];
+        steerQueue.drop(removed);
+        for (const id of removed) untrackQueuedSteer(sid, id);
       } catch (err) {
         const detail = classifySendFailure(err).detail;
         if (queuedId) {
@@ -1912,6 +1934,7 @@ export default function SessionDetailView({
         })) as { removed?: string[] } | undefined;
         const removed = result?.removed ?? [];
         steerQueue.drop(removed);
+        for (const id of removed) untrackQueuedSteer(sid, id);
         if (removed.includes(queuedId)) {
           // 应答回来前换了会话：这条字属于上一条，不落进眼下这只输入框。
           if (targetKeyRef.current === issuedFor) {
@@ -2016,6 +2039,23 @@ export default function SessionDetailView({
     composerHandleRef,
     // 「可能已送达」的那几条据它收起（K4）。
     transcript: messages,
+  });
+
+  const arrangeReview = useArrangeReview({
+    conversation: sid,
+    context: {
+      removed: Boolean(removed),
+      ready: sendStatus === "connected" && summary !== null,
+      backendType: identity?.backendType,
+      sandbox: engineProfile?.config?.sandbox,
+    },
+    agentName: sessionAgent?.name,
+    sendNow: send.sendNow,
+    // 那条消息就在转录末尾（排着时在输入框上沿）；手机上得先把盖住它的这一层收起来。
+    onFocusMessage: () => {
+      if (isMobile) reviewWindow.close();
+      scrollback.jumpToBottom();
+    },
   });
 
   /**
@@ -2524,6 +2564,15 @@ export default function SessionDetailView({
       syncing={syncing}
       unreachable={unreachable}
       onRetry={reconnect}
+      reviewButton={
+        isMobile
+          ? {
+              open: reviewWindow.open,
+              needsMe: conversationReviews.needsMe,
+              onToggle: reviewWindow.toggle,
+            }
+          : undefined
+      }
     />
   );
 
@@ -2602,6 +2651,7 @@ export default function SessionDetailView({
       // 收起的那张也不回到转录里（见 dockConfirming 那处）：按「第一条待决」判，而不是
       // 按此刻停靠的那条。
       dockDecisions={firstPending !== null}
+      onOpenReviewMessage={reviewWindow.openMessage}
     />
   );
 
@@ -2742,6 +2792,24 @@ export default function SessionDetailView({
               : undefined
           }
         />
+        {reviewWindow.open ? (
+          <SessionReviewPane
+            conversation={sid}
+            ports={reviewPorts}
+            arrange={arrangeReview}
+            focusTarget={reviewWindow.focusTarget}
+            onClose={reviewWindow.close}
+            besidePreview={preview.activePath !== null}
+            layer={isMobile}
+          />
+        ) : null}
+        {isMobile ? null : (
+          <SessionReviewToolStrip
+            open={reviewWindow.open}
+            needsMe={conversationReviews.needsMe}
+            onToggle={reviewWindow.toggle}
+          />
+        )}
       </div>
     </div>
   );

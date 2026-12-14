@@ -12,5 +12,20 @@
   },
   "create": {
     "hostUnavailable": "所选项目的代码宿主当前不可用"
+  },
+  "side": {
+    "tabLabel": "审阅",
+    "close": "关闭审阅",
+    "back": "返回对话",
+    "arrangeUnavailable": {
+      "offline": "还没连上承载这条会话的机器，暂时无法整理成审阅",
+      "removed": "承载这条会话的设备已从账号移除，无法整理成审阅",
+      "builtin": "内置后端无法运行 agrctl，不能发起审阅",
+      "codexReadOnly": "Codex 只读沙箱下无法运行 agrctl，不能发起审阅",
+      "unsupported": "这条会话的引擎无法运行 agrctl，不能发起审阅"
+    },
+    "arrangeFailed": "「整理成审阅」没有发出去",
+    "openFailed": "没能打开这份审阅",
+    "openNotFound": "该审阅已不存在"
   }
 }

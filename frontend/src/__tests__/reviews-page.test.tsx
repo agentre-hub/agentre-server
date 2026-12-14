@@ -1,11 +1,18 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { ThemeProvider } from "@agentre-hub/agentre-ui";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import AppShell from "@/components/AppShell";
 import Issues from "@/pages/Issues";
 import Reviews from "@/pages/Reviews";
+import { makeHostedRange } from "./review-fixtures";
 
 const apiMock = vi.fn();
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -35,6 +42,7 @@ vi.mock("@/hooks/use-me", () => ({
 }));
 
 vi.mock("@/hooks/use-account-channel", () => ({
+  subscribeAccountChannel: () => () => {},
   useAccountChannel: () => {},
   useAccountChannelState: () => "connected",
   retryAccountChannel: () => {},
@@ -202,6 +210,75 @@ describe("审阅页面、侧栏角标与看板胶囊", () => {
 
     expect(await screen.findByText("重构登录流程")).toBeTruthy();
     expect(await screen.findByText("Markdown")).toBeTruthy();
+  });
+
+  describe("带着 ?tab=files&file= 进来（对话侧边点开代码文件）", () => {
+    const address = "/reviews/rev-1?tab=files&file=src%2Fb.ts";
+    let scrolled: string[];
+    let releaseRange: () => void;
+    const originalScroll = Element.prototype.scrollIntoView;
+
+    beforeEach(() => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      scrolled = [];
+      Element.prototype.scrollIntoView = function (this: Element) {
+        scrolled.push(this.getAttribute("data-review-file") ?? "");
+      };
+      const range = makeHostedRange({
+        files: ["src/a.ts", "src/b.ts"].map((path) => ({
+          path,
+          status: "M",
+          added: 1,
+          deleted: 0,
+          binary: false,
+          old_size: 10,
+          new_size: 12,
+        })),
+      });
+      const gate = new Promise<void>((resolve) => (releaseRange = resolve));
+      const base = apiMock.getMockImplementation()!;
+      apiMock.mockImplementation(async (path: string, ...rest) => {
+        if (path.startsWith("/v1/git/repos/proj-1/range")) {
+          await gate;
+          return range;
+        }
+        return base(path, ...rest);
+      });
+      render(
+        <ThemeProvider>
+          <MemoryRouter initialEntries={[address]}>
+            <Routes>
+              <Route path="/reviews/:id?" element={<Reviews />} />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+    });
+
+    afterEach(() => {
+      Element.prototype.scrollIntoView = originalScroll;
+      vi.useRealTimers();
+    });
+
+    it("落在「文件」页签并滚到那个文件，差异取得慢也一样", async () => {
+      await screen.findByText("重构登录流程");
+      await act(() => vi.advanceTimersByTimeAsync(12_000));
+      releaseRange();
+      await waitFor(() => expect(scrolled).toContain("src/b.ts"));
+      expect(scrolled).not.toContain("src/a.ts");
+    });
+
+    it("等的时候用户自己动了，就不再替他滚", async () => {
+      await screen.findByText("重构登录流程");
+      await act(() => vi.advanceTimersByTimeAsync(500));
+      fireEvent.wheel(window);
+      releaseRange();
+      await waitFor(() =>
+        expect(document.querySelector("[data-review-file]")).toBeTruthy(),
+      );
+      await act(() => vi.advanceTimersByTimeAsync(2_000));
+      expect(scrolled).not.toContain("src/b.ts");
+    });
   });
 
   it("移动端渲染自定义页头与导航抽屉按钮", async () => {

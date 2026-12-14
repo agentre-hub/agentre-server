@@ -51,7 +51,7 @@ import { useBackDismiss } from "@/hooks/use-back-dismiss";
 import { useMe } from "@/hooks/use-me";
 import { AccountChannelSyncVersion } from "@/lib/accountChannel";
 import { fetchAgents } from "@/lib/agents";
-import { fetchReviews, type ReviewItemDTO } from "@/lib/reviews";
+import { reviewListRoster, type ReviewItemDTO } from "@/lib/reviews";
 import { createSyncIdRegistry, scopeShowsGlyphs } from "@/lib/boardWire";
 import { FailureNotice, MobileNavButton } from "@/components/console";
 import {
@@ -136,7 +136,7 @@ export default function Issues() {
     Promise.all([
       fetchProjects(),
       fetchAgents(),
-      fetchReviews().catch(() => ({ items: [] as ReviewItemDTO[] })),
+      reviewListRoster.get().catch(() => ({ items: [] as ReviewItemDTO[] })),
     ])
       .then(([projectList, agentList, reviewRes]) => {
         if (!alive()) return;
@@ -148,7 +148,8 @@ export default function Issues() {
   }, []);
 
   const reloadReviews = React.useCallback(() => {
-    fetchReviews()
+    reviewListRoster
+      .get()
       .then((res) => setReviewItems(res.items ?? []))
       .catch(() => {});
   }, []);

@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import {
   ArrowLeft,
   ChevronLeft,
+  GitPullRequestArrow,
   Monitor,
   MoreHorizontal,
   Square,
@@ -130,6 +131,12 @@ export interface SessionDetailHeaderProps {
    */
   unreachable?: boolean;
   onRetry?: () => void;
+  /** 手机页头的「审阅」工具窗入口及待处理圆点。桌面端在右侧图标条渲染，不读它。 */
+  reviewButton?: {
+    open: boolean;
+    needsMe: boolean;
+    onToggle: () => void;
+  };
 }
 
 /** meta 行小头像要的那三样：与账号 Agent 清单（/v1/workspace/agents）同名同形。 */
@@ -369,6 +376,7 @@ function PhoneSessionHeader({
   syncing = false,
   unreachable = false,
   onRetry,
+  reviewButton,
 }: SessionDetailHeaderProps) {
   const { t, i18n } = useTranslation();
   const { t: uiT } = useUiTranslation();
@@ -506,6 +514,26 @@ function PhoneSessionHeader({
         actions={
           <>
             <SessionConnectionIndicator status={status} barOnly />
+            {reviewButton ? (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="relative size-11 cursor-pointer"
+                aria-label={t("reviews.side.tabLabel")}
+                aria-pressed={reviewButton.open}
+                data-testid="tool-window-btn-review"
+                onClick={reviewButton.onToggle}
+              >
+                <GitPullRequestArrow aria-hidden="true" className="size-5" />
+                {reviewButton.needsMe ? (
+                  <span
+                    data-testid="tool-window-dot-review"
+                    aria-hidden="true"
+                    className="absolute top-2 right-2 size-2 rounded-full bg-primary"
+                  />
+                ) : null}
+              </Button>
+            ) : null}
             <Button
               variant="ghost"
               size="icon-sm"

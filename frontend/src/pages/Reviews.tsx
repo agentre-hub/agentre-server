@@ -2,65 +2,75 @@
  * 控制台的审阅页面（`/reviews` 与 `/reviews/:id`）。
  *
  * 与桌面端共用 `@agentre-hub/agentre-ui` 的 `ReviewListPage` / `ReviewDetailPage`：
- * - 包一层 `ReviewViewerContext`（`localIsViewer: false`，把桌面机器显示为设备名而非「本机」）；
- * - 包一层 `TranscriptPortsProvider`（审阅详情中的 Markdown 渲染依赖它）；
+ * - 外面包 `ReviewHost`（机器显示为设备名、Markdown 的转录端口），与对话侧边同一层；
  * - 窄屏使用 `PhonePageHeader` + `MobileNavButton`（参照 `pages/Issues.tsx`）。
  */
 import * as React from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate, useParams } from "react-router-dom";
-import {
-  ReviewDetailPage,
-  ReviewListPage,
-  ReviewViewerContext,
-  TranscriptPortsProvider,
-  type ReviewNav,
-  type TranscriptPorts,
-} from "@agentre-hub/agentre-ui";
+import { useParams, useSearchParams } from "react-router-dom";
+import { ReviewDetailPage, ReviewListPage } from "@agentre-hub/agentre-ui";
 
 import AppShell, { IdentityUnstableStrip } from "@/components/AppShell";
 import { MobileNavButton } from "@/components/console";
+import { ReviewHost, useReviewNav } from "@/components/reviews/ReviewHost";
 import { PhonePageHeader } from "@/components/PhonePageHeader";
 import { useIsMobile } from "@/components/use-is-mobile";
 import { useMe } from "@/hooks/use-me";
 import { createWebReviewPorts } from "@/lib/reviewPorts";
-import { createServerTranscriptPorts } from "@/lib/transcriptPorts";
 
-const REVIEW_VIEWER = { localIsViewer: false };
+/** 差异从别的机器经中继取回来，可能要等上一阵；超过这么久就不再等。 */
+const FILE_WAIT_MS = 60_000;
+/** 找到之后上面的内容还会陆续撑开，位置稳住这么几拍才算滚到。 */
+const FILE_CALM_TICKS = 5;
 
-const REVIEW_TRANSCRIPT_PORTS: TranscriptPorts = createServerTranscriptPorts({
-  submitToolPermission: () => {
-    throw new Error("Review markdown rendered read-only");
-  },
-  submitAnswer: () => {
-    throw new Error("Review markdown rendered read-only");
-  },
-  submitToolApproval: () => {
-    throw new Error("Review markdown rendered read-only");
-  },
-});
+/**
+ * 带着 `?file=` 进来（对话侧边点开一个代码文件）：等那个文件画出来，滚到它。
+ * 用户自己动了（滚、按、点）就作罢。
+ */
+function useScrollToReviewFile(id: string | undefined, file: string | null) {
+  React.useEffect(() => {
+    if (!id || !file) return;
+    const selector = `[data-review-file="${CSS.escape(file)}"]`;
+    const until = Date.now() + FILE_WAIT_MS;
+    const events = ["wheel", "pointerdown", "keydown", "touchstart"] as const;
+    let calm = 0;
+    let last = Number.NaN;
+    const timer = window.setInterval(() => {
+      if (Date.now() >= until) return stop();
+      const el = document.querySelector(selector);
+      if (!el) return;
+      calm = Math.abs(el.getBoundingClientRect().top - last) < 1 ? calm + 1 : 0;
+      if (calm === 0) el.scrollIntoView({ block: "start" });
+      last = el.getBoundingClientRect().top;
+      if (calm >= FILE_CALM_TICKS) stop();
+    }, 100);
+    function stop() {
+      window.clearInterval(timer);
+      for (const ev of events) window.removeEventListener(ev, stop, true);
+    }
+    for (const ev of events)
+      window.addEventListener(ev, stop, { capture: true, passive: true });
+    return stop;
+  }, [id, file]);
+}
 
 export default function Reviews() {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
   const { status: identityStatus } = useMe();
-  const navigate = useNavigate();
   const { id } = useParams<{ id?: string }>();
+  const [searchParams] = useSearchParams();
+  const fileParam = searchParams.get("file");
+  const initialTab =
+    searchParams.get("tab") === "files" || Boolean(fileParam)
+      ? "files"
+      : "overview";
+
+  useScrollToReviewFile(id, fileParam);
 
   const ports = React.useMemo(() => createWebReviewPorts(), []);
 
-  const nav = React.useMemo<ReviewNav>(
-    () => ({
-      toList: () => navigate("/reviews"),
-      toDetail: (reviewId) =>
-        navigate(`/reviews/${encodeURIComponent(reviewId)}`),
-      openSession: (sessionId) =>
-        navigate(`/chat/${encodeURIComponent(sessionId)}`),
-      openTask: (taskId) =>
-        navigate(`/issues?task=${encodeURIComponent(taskId)}`),
-    }),
-    [navigate],
-  );
+  const nav = useReviewNav();
 
   return (
     <AppShell
@@ -69,45 +79,43 @@ export default function Reviews() {
       ownHeader={isMobile}
       ownStrip={isMobile}
     >
-      <ReviewViewerContext.Provider value={REVIEW_VIEWER}>
-        <TranscriptPortsProvider ports={REVIEW_TRANSCRIPT_PORTS}>
-          <div
-            data-testid="reviews-page"
-            className="flex h-full min-h-0 min-w-0 flex-col"
-          >
-            {isMobile ? (
-              <>
-                <PhonePageHeader
-                  testId="reviews-mobile-header"
-                  leading={<MobileNavButton />}
-                  title={t("reviews.title")}
-                />
-                {identityStatus === "unstable" ? (
-                  <IdentityUnstableStrip />
-                ) : null}
-              </>
-            ) : null}
+      <ReviewHost>
+        <div
+          data-testid="reviews-page"
+          className="flex h-full min-h-0 min-w-0 flex-col"
+        >
+          {isMobile ? (
+            <>
+              <PhonePageHeader
+                testId="reviews-mobile-header"
+                leading={<MobileNavButton />}
+                title={t("reviews.title")}
+              />
+              {identityStatus === "unstable" ? <IdentityUnstableStrip /> : null}
+            </>
+          ) : null}
 
-            <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
-              {id ? (
-                <ReviewDetailPage
-                  id={id}
-                  ports={ports}
-                  nav={nav}
-                  className="h-full"
-                />
-              ) : (
-                <ReviewListPage
-                  ports={ports}
-                  nav={nav}
-                  hideTitle={!isMobile}
-                  className="h-full"
-                />
-              )}
-            </div>
+          <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+            {id ? (
+              <ReviewDetailPage
+                key={`${id}:${initialTab}:${fileParam ?? ""}`}
+                id={id}
+                ports={ports}
+                nav={nav}
+                initialTab={initialTab}
+                className="h-full"
+              />
+            ) : (
+              <ReviewListPage
+                ports={ports}
+                nav={nav}
+                hideTitle={!isMobile}
+                className="h-full"
+              />
+            )}
           </div>
-        </TranscriptPortsProvider>
-      </ReviewViewerContext.Provider>
+        </div>
+      </ReviewHost>
     </AppShell>
   );
 }

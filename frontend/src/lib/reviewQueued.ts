@@ -3,8 +3,15 @@
  *
  * 协议无法列出远端排队消息，所以只在 sessionStorage + 内存中记下本浏览器排入的
  * (conversationId, queuedId)。仅为当前存在排队句柄的会话借用一条中继事件租约，
- * 收到 `steer_consumed` 或轮末 `onRunResultDone`（或主动撤回成功）时摘除句柄，
- * 该会话不再有排队项时立即释放租约。
+ * 该会话不再有排队项时立即释放租约。一条句柄只有三种离开的办法：
+ *
+ *  - 被取走（`steer_consumed`）。轮末执行端按批接着送，送出的那几条也先发这一帧；
+ *  - 被撤回（对端确认移除）；
+ *  - 查到会话已经空闲：不在跑也不在等回答的会话没有排着的消息。取走与轮末两帧都可能
+ *    落在租约挂上之前，漏掉了就只有这一条能把它摘下来。
+ *
+ * 轮末本身不摘：前一轮结束时它可能还排着（前面那条是单独占一轮的压缩命令，或那一轮
+ * 出错收场，执行端把它留给下一轮）。
  */
 import { EventSteerConsumed } from "@agentre-hub/agentre-wire";
 
@@ -19,7 +26,15 @@ const leasesByConv = new Map<
   string,
   { lease: RelayLease | null; active: boolean }
 >();
-const listeners = new Set<(conversationId: string) => void>();
+/** 排队记账变了：哪几条、怎么变的。`turnEnded` 只说一轮结束了，句柄一条没动。 */
+export interface QueuedChange {
+  kind: "added" | "consumed" | "withdrawn" | "idle" | "turnEnded";
+  ids: readonly string[];
+}
+
+type QueuedListener = (conversationId: string, change: QueuedChange) => void;
+
+const listeners = new Set<QueuedListener>();
 
 let hydrated = false;
 
@@ -61,8 +76,8 @@ function persistToStorage(): void {
   }
 }
 
-function notify(conversationId: string): void {
-  for (const cb of [...listeners]) cb(conversationId);
+function notify(conversationId: string, change: QueuedChange): void {
+  for (const cb of [...listeners]) cb(conversationId, change);
 }
 
 function releaseLeaseIfEmpty(conversationId: string): void {
@@ -91,7 +106,7 @@ function ensureConversationWatch(conversationId: string): void {
     const ids = refs
       .map((r) => r.queuedId)
       .filter((id): id is string => Boolean(id));
-    if (ids.length > 0) removeQueuedIds(conversationId, ids);
+    if (ids.length > 0) removeQueuedIds(conversationId, ids, "consumed");
   };
 
   void acquireRelayClient(
@@ -100,7 +115,8 @@ function ensureConversationWatch(conversationId: string): void {
       onEvent: handleSteerEvent,
       onPreviewEvent: handleSteerEvent,
       onRunResultDone: () => {
-        clearQueuedForConversation(conversationId);
+        // 让在看的那些重新查一次：空闲了的话，剩下的由那次应答摘掉。
+        notify(conversationId, { kind: "turnEnded", ids: [] });
       },
     },
     { waitForConnect: false },
@@ -119,28 +135,30 @@ function ensureConversationWatch(conversationId: string): void {
     });
 }
 
-function removeQueuedIds(conversationId: string, ids: readonly string[]): void {
+function removeQueuedIds(
+  conversationId: string,
+  ids: readonly string[],
+  kind: "consumed" | "withdrawn" | "idle",
+): void {
   hydrateFromStorage();
   const set = queuedByConv.get(conversationId);
   if (!set) return;
-  let changed = false;
-  for (const id of ids) {
-    if (set.delete(id)) changed = true;
-  }
-  if (!changed) return;
+  const removed = ids.filter((id) => set.delete(id));
+  if (removed.length === 0) return;
   releaseLeaseIfEmpty(conversationId);
   persistToStorage();
-  notify(conversationId);
+  notify(conversationId, { kind, ids: removed });
 }
 
-export function clearQueuedForConversation(conversationId: string): void {
-  hydrateFromStorage();
-  const set = queuedByConv.get(conversationId);
-  if (!set || set.size === 0) return;
-  set.clear();
-  releaseLeaseIfEmpty(conversationId);
-  persistToStorage();
-  notify(conversationId);
+/**
+ * 查到这条会话已空闲：摘掉 `ids`——**发出那次查询时**就排着的那几条。之后才排进去的
+ * 不在其内，那份应答说的是它们之前的事。
+ */
+export function settleQueuedOnIdle(
+  conversationId: string,
+  ids: readonly string[],
+): void {
+  removeQueuedIds(conversationId, ids, "idle");
 }
 
 export function trackQueuedSteer(
@@ -159,28 +177,31 @@ export function trackQueuedSteer(
   ensureConversationWatch(conversationId);
   if (added) {
     persistToStorage();
-    notify(conversationId);
+    notify(conversationId, { kind: "added", ids: [queuedId] });
   }
 }
 
+/** 对端确认移除了这一条（撤回）。 */
 export function untrackQueuedSteer(
   conversationId: string,
   queuedId: string,
 ): void {
-  removeQueuedIds(conversationId, [queuedId]);
+  removeQueuedIds(conversationId, [queuedId], "withdrawn");
+}
+
+/** 此刻排着的那几条。只读，不为它借租约。 */
+export function peekTrackedQueuedIds(conversationId: string): string[] {
+  hydrateFromStorage();
+  return Array.from(queuedByConv.get(conversationId) ?? []);
 }
 
 export function getTrackedQueuedIds(conversationId: string): string[] {
-  hydrateFromStorage();
-  const set = queuedByConv.get(conversationId);
-  if (!set || set.size === 0) return [];
-  ensureConversationWatch(conversationId);
-  return Array.from(set);
+  const ids = peekTrackedQueuedIds(conversationId);
+  if (ids.length > 0) ensureConversationWatch(conversationId);
+  return ids;
 }
 
-export function subscribeQueuedChanges(
-  cb: (conversationId: string) => void,
-): () => void {
+export function subscribeQueuedChanges(cb: QueuedListener): () => void {
   listeners.add(cb);
   return () => {
     listeners.delete(cb);

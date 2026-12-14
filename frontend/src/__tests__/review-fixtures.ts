@@ -3,8 +3,16 @@
  * 与生成 Protobuf 响应类型（@agentre-hub/agentre-wire）的测试夹具。
  */
 import { create, type MessageInitShape } from "@bufbuild/protobuf";
-import { rpcMethods } from "@agentre-hub/agentre-wire";
+import {
+  EventSteerConsumed,
+  EventTextDelta,
+  rpcMethods,
+  type EventFrame,
+  type RunResultDoneFrame,
+} from "@agentre-hub/agentre-wire";
 
+import type { MirrorSessionItem } from "@/components/session/sessionMirror";
+import type { DeviceItem } from "@/lib/devices";
 import type {
   GitHeadsResponse,
   GitMergeResponse,
@@ -16,6 +24,14 @@ import type {
   ReviewItemDTO,
   ReviewListResponseDTO,
 } from "@/lib/reviews";
+
+/**
+ * 与 pkg/syncwire/review.ShortID 同一口径：同步标识的**末** 8 位。标识是按时间排序的
+ * ULID，前几位在同一天里几乎全一样，取前缀的实现拿真实标识一试就错。
+ */
+export function shortIdOf(syncId: string): string {
+  return syncId.slice(-8);
+}
 
 export const SHA_ATT_1 = "1".repeat(64);
 export const SHA_ATT_2 = "2".repeat(64);
@@ -389,4 +405,112 @@ export function pbGitMerge(
   init: MessageInitShape<typeof rpcMethods.workspaceFsGitMerge.response>,
 ) {
   return create(rpcMethods.workspaceFsGitMerge.response, init);
+}
+
+export function pbSessionList(
+  init: MessageInitShape<typeof rpcMethods.sessionList.response>,
+) {
+  return create(rpcMethods.sessionList.response, init);
+}
+
+export function pbCapabilities(
+  init: MessageInitShape<typeof rpcMethods.runtimeCapabilities.response>,
+) {
+  return create(rpcMethods.runtimeCapabilities.response, init);
+}
+
+export function pbRun(
+  init: MessageInitShape<typeof rpcMethods.runtimeRun.response>,
+) {
+  return create(rpcMethods.runtimeRun.response, init);
+}
+
+export function pbPendingWaiters(
+  init: MessageInitShape<typeof rpcMethods.sessionPendingWaiters.response>,
+) {
+  return create(rpcMethods.sessionPendingWaiters.response, init);
+}
+
+// ── 中继交给监听者的视图帧（relayClient 解码之后的形状） ──────────────────
+
+/** agentred 取走插话时发的那一帧：预览帧，不带 seq。 */
+export function steerConsumedFrame(
+  conversationId: string,
+  queuedIds: string[],
+): EventFrame {
+  return {
+    conversationId,
+    event: {
+      kind: EventSteerConsumed,
+      steers: queuedIds.map((queuedId) => ({
+        queuedId,
+        text: "",
+        sourcePeer: "",
+        sourceName: "",
+      })),
+    },
+  };
+}
+
+/** 助手正文的一帧。 */
+export function textFrame(conversationId: string, text: string): EventFrame {
+  return { conversationId, event: { kind: EventTextDelta, text } };
+}
+
+export function turnDoneFrame(
+  conversationId: string,
+  overrides: Partial<RunResultDoneFrame> = {},
+): RunResultDoneFrame {
+  return {
+    conversationId,
+    providerSessionId: "",
+    userAnchor: "",
+    model: "claude",
+    contextWindow: 0,
+    turnToken: 1,
+    stopErrMsg: "",
+    stopErrCode: 0,
+    durationMs: 10,
+    firstTokenMs: 1,
+    tokensPerSec: 1,
+    ...overrides,
+  };
+}
+
+// ── 会话镜像行与设备（对齐 internal/api/agentsession、internal/api/device） ─
+
+export function makeMirrorRow(
+  overrides: Partial<MirrorSessionItem> & { conversation_id: string },
+): MirrorSessionItem {
+  return {
+    peer_fingerprint: "fp-mac",
+    device_fingerprint: "fp-mac",
+    title: "整理 token 刷新",
+    agent_sync_id: "agent-coder",
+    backend_type: "claudecode",
+    lifecycle_state: "idle",
+    waiting_for_input: false,
+    last_message_at: 1700000001000,
+    ...overrides,
+  };
+}
+
+export function makeDevice(overrides: Partial<DeviceItem> = {}): DeviceItem {
+  return {
+    id: 1,
+    name: "MacBook Pro",
+    display_name: "",
+    kind: "agentred",
+    platform: "darwin",
+    version: "1.0.0",
+    fingerprint: "fp-mac",
+    last_seen_at: 1700000000000,
+    status: 1,
+    online: true,
+    is_this_device: false,
+    protocol_mismatch: false,
+    daemon_commit: "abc1234",
+    daemon_build_known: true,
+    ...overrides,
+  };
 }

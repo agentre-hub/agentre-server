@@ -51,7 +51,12 @@ export interface EngineProfile {
    * `defaultModel` 是 CLI 登录态下这份引擎配置绑定的 CLI 模型（空 = 跟随 CLI 默认）——
    * 会话「跟随 Agent 绑定」时这一轮跑的就是它。
    */
-  config?: { defaultPermissionMode?: string; defaultModel?: string } | null;
+  config?: {
+    defaultPermissionMode?: string;
+    defaultModel?: string;
+    /** Codex 的沙箱档（`read-only` / `workspace-write` / …）。 */
+    sandbox?: string;
+  } | null;
   /**
    * 这份引擎配置的思考力度（六档，空 = 没配）。会话没自己钉一档时，composer 那颗
    * 力度控件用它兜底显示「→ 跟随引擎配置 · <档位>」。

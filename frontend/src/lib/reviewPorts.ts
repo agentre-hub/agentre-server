@@ -65,8 +65,6 @@ import {
   AccountChannelDevicePresence,
   AccountChannelMirrorChanged,
   AccountChannelSyncVersion,
-  startAccountChannel,
-  type AccountChannelHandle,
 } from "@/lib/accountChannel";
 import { fetchAgents } from "@/lib/agents";
 import {
@@ -86,6 +84,7 @@ import {
   type GitFileChangeItem,
   type GitRepoItem,
 } from "@/lib/gitHosting";
+import { subscribeAccountChannel } from "@/hooks/use-account-channel";
 import { fetchBoard, type IssueItem } from "@/lib/issues";
 import {
   fetchProjectMachines,
@@ -114,7 +113,6 @@ import {
   downloadReviewAttachment,
   fetchLiveSessionsMap,
   fetchReviewDetail,
-  fetchReviews,
   markReviewMerged,
   patchReview,
   readReviewAttachmentText,
@@ -125,6 +123,7 @@ import {
   resetLiveSessionsCache,
   resumeReviewAgent,
   reviewAttachmentUrl,
+  reviewListRoster,
   setReviewChecklistMark,
   submitReview,
   updateReviewComment,
@@ -1063,7 +1062,7 @@ function serializeLiveMap(map: LiveSessionsMap): string {
 
 export function createWebReviewPorts(): ReviewPorts {
   const listeners = new Set<() => void>();
-  let channelHandle: AccountChannelHandle | null = null;
+  let channelOff: (() => void) | null = null;
   // 上次读到的审阅数据修订号：同步信号也会由无关数据触发，只有它变了才刷新。
   let lastRevision: string | null = null;
 
@@ -1089,44 +1088,42 @@ export function createWebReviewPorts(): ReviewPorts {
     lastProjection: string | null;
   }
   const liveSubs = new Set<LiveSub>();
-  let liveChannelHandle: AccountChannelHandle | null = null;
+  let liveChannelOff: (() => void) | null = null;
   let liveQueueUnsub: (() => void) | null = null;
 
-  function emit(): void {
+  function notifyListeners(): void {
     // 通知监听者前先清掉在飞 GET，避免写后刷新复用写前发起的旧请求。
     inFlightDetail.clear();
     for (const cb of [...listeners]) cb();
   }
 
+  /** 本端写完：监听者随后读到哪个修订号，就以哪个为准。 */
+  function emit(): void {
+    lastRevision = null;
+    notifyListeners();
+  }
+
   async function checkReviewChangesAndEmit(): Promise<void> {
     try {
-      const list = await fetchReviews();
+      const list = await reviewListRoster.get();
       if (lastRevision !== null && list.revision === lastRevision) return;
       lastRevision = list.revision;
-      emit();
+      notifyListeners();
     } catch {
       // 忽略单次探测失败，兜底轮询会再试。
     }
   }
 
   function ensureSubscription(): void {
-    if (channelHandle) return;
-    try {
-      channelHandle = startAccountChannel({
-        signalTypes: [AccountChannelSyncVersion],
-        onRefresh: () => {
-          void checkReviewChangesAndEmit();
-        },
-      });
-    } catch {
-      channelHandle = null;
-    }
+    channelOff ??= subscribeAccountChannel([AccountChannelSyncVersion], () => {
+      void checkReviewChangesAndEmit();
+    });
   }
 
   function releaseSubscription(): void {
     if (listeners.size > 0) return;
-    channelHandle?.stop();
-    channelHandle = null;
+    channelOff?.();
+    channelOff = null;
   }
 
   function notifyLiveSubsFromMap(
@@ -1169,32 +1166,21 @@ export function createWebReviewPorts(): ReviewPorts {
   }
 
   function ensureLiveSubscription(): void {
-    if (!liveChannelHandle) {
-      try {
-        liveChannelHandle = startAccountChannel({
-          signalTypes: [
-            AccountChannelMirrorChanged,
-            AccountChannelDevicePresence,
-          ],
-          onRefresh: () => {
-            void refreshAllLiveSubs();
-          },
-        });
-      } catch {
-        liveChannelHandle = null;
-      }
-    }
-    if (!liveQueueUnsub) {
-      liveQueueUnsub = subscribeQueuedChanges((convId) => {
-        void refreshAllLiveSubs(convId);
-      });
-    }
+    liveChannelOff ??= subscribeAccountChannel(
+      [AccountChannelMirrorChanged, AccountChannelDevicePresence],
+      () => {
+        void refreshAllLiveSubs();
+      },
+    );
+    liveQueueUnsub ??= subscribeQueuedChanges((convId) => {
+      void refreshAllLiveSubs(convId);
+    });
   }
 
   function releaseLiveSubscription(): void {
     if (liveSubs.size > 0) return;
-    liveChannelHandle?.stop();
-    liveChannelHandle = null;
+    liveChannelOff?.();
+    liveChannelOff = null;
     liveQueueUnsub?.();
     liveQueueUnsub = null;
   }
@@ -1711,8 +1697,13 @@ export function createWebReviewPorts(): ReviewPorts {
 
   return {
     async list(): Promise<ReviewSummary[]> {
-      const [res, lookups] = await Promise.all([fetchReviews(), loadLookups()]);
-      lastRevision = res.revision;
+      const [res, lookups] = await Promise.all([
+        reviewListRoster.get(),
+        loadLookups(),
+      ]);
+      // 只记第一次读到的：晚开的那一处先读到了新数据时，别处手上还是旧的，抬高这一格
+      // 会让随后的信号被当成「没变」，它们就一直停在旧的上面。
+      lastRevision ??= res.revision;
       return res.items.map((item) =>
         toReviewSummary(
           item,

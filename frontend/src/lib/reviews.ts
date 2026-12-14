@@ -23,7 +23,12 @@ import {
 
 import { api, ApiError, getCsrfToken } from "@/lib/api";
 import { fetchDevices, type DeviceItem } from "@/lib/devices";
-import { getTrackedQueuedIds } from "@/lib/reviewQueued";
+import { noteArrangeLookup } from "@/lib/reviewArrange";
+import {
+  getTrackedQueuedIds,
+  peekTrackedQueuedIds,
+  settleQueuedOnIdle,
+} from "@/lib/reviewQueued";
 import { createRoster } from "@/lib/rosterFetch";
 import type { MirrorSessionItem } from "@/components/session/sessionMirror";
 
@@ -278,6 +283,7 @@ function write<T>(
     method,
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   }).finally(() => {
+    reviewListRoster.invalidate();
     reviewNeedsMeRoster.invalidate();
   });
 }
@@ -437,6 +443,23 @@ export function resumeReviewAgent(
   });
 }
 
+export interface ArrangeReviewResponseDTO {
+  text: string;
+}
+
+/**
+ * 取「整理成审阅」的提示词。模板归服务端的 Go 侧；浏览器看不到工作区，所以不报
+ * `has_code`，取的是「如有代码改动」那一版措辞。
+ */
+export function arrangeReviewPrompt(
+  conversation: string,
+): Promise<ArrangeReviewResponseDTO> {
+  return api<ArrangeReviewResponseDTO>("/v1/reviews/arrange", {
+    method: "POST",
+    body: JSON.stringify({ conversation }),
+  });
+}
+
 const LOOKUP_CHUNK_SIZE = 500;
 
 /** 最近一次成功读到的单条会话实时状态：后续查表失败时保留它，不把整屏翻成 unknown。 */
@@ -449,6 +472,11 @@ let lookupTrailingPromise: Promise<void> | null = null;
 
 async function runBatchLookup(ids: string[]): Promise<void> {
   if (ids.length === 0) return;
+  // 发请求那一刻排着的是哪几条：应答在路上时又排进去的，这次应答说不着它们。
+  const requestedAt = Date.now();
+  const queuedAtRequest = new Map(
+    ids.map((conv) => [conv, peekTrackedQueuedIds(conv)]),
+  );
   const [devices, items] = await Promise.all([
     fetchDevices(),
     (async () => {
@@ -484,6 +512,10 @@ async function runBatchLookup(ids: string[]): Promise<void> {
       : row.lifecycle_state === "running"
         ? "running"
         : "idle";
+    if (state === "idle") {
+      settleQueuedOnIdle(conv, queuedAtRequest.get(conv) ?? []);
+    }
+    noteArrangeLookup(conv, state, requestedAt);
     lastKnownLive.set(conv, {
       state,
       since: row.last_message_at ?? 0,
@@ -550,7 +582,11 @@ export async function fetchLiveSessionsMap(
   return out;
 }
 
-function toMinimalWorkSummary(item: ReviewItemDTO): ReviewSummary {
+/**
+ * 仅凭 `GET /v1/reviews` 构造足以判断所属会话与 `needsMe` 的最小 `ReviewSummary`，
+ * 避免在对话页默认收起侧边栏时额外触发 projects / agents / devices / git repos 查表。
+ */
+export function toMinimalWorkSummary(item: ReviewItemDTO): ReviewSummary {
   const reviewers: ReviewSummary["reviewers"] = (item.reviewers ?? []).map(
     (r) =>
       r.kind === "agent" && r.agent_sync_id
@@ -612,11 +648,21 @@ function toMinimalWorkSummary(item: ReviewItemDTO): ReviewSummary {
 }
 
 /**
+ * 不带筛选的那份审阅列表，全站共用一次取数：侧栏角标、看板胶囊、审阅页与对话侧边
+ * 读的是同一份，一次变化只该问一遍。账号信号到来时由通道的分发作废，本页自己的写入
+ * 由 `write` 作废。
+ */
+export const reviewListRoster = createRoster(
+  () => fetchReviews(),
+  [AccountChannelSyncVersion],
+);
+
+/**
  * 侧栏「审阅」待处理数量：与列表页「等你处理 · N」口径一致，同时计入后端 `needs_me`
  * 以及关联 agent 会话正在等待我回答（`waiting`）的审阅。
  */
 export async function fetchReviewNeedsMeCount(): Promise<number> {
-  const res = await fetchReviews();
+  const res = await reviewListRoster.get();
   const items = res.items ?? [];
   if (items.length === 0) return res.needs_me_count ?? 0;
 

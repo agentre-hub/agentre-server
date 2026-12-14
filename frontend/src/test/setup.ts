@@ -27,7 +27,10 @@
  *    getBoundingClientRect，Range 上一个都没有，而输入框每派发一次事务，
  *    ProseMirror 都要量选区的位置好把它滚进视野。
  *
- * 六处都只在「当前环境确实没有」时才安装，真浏览器行为优先。
+ * 7. CSS.escape。jsdom 没有 `CSS` 这个全局，而审阅侧边按标识找要滚到的那一行时
+ *    用它拼选择器。
+ *
+ * 七处都只在「当前环境确实没有」时才安装，真浏览器行为优先。
  */
 
 import { configure } from "@testing-library/react";
@@ -182,3 +185,20 @@ beforeEach(async () => {
   // 整个替掉 use-me 的用例文件（vi.mock 不带 importOriginal）没有身份状态可清。
   if ("invalidateMe" in identity) identity.invalidateMe();
 });
+
+if (typeof globalThis.CSS?.escape !== "function") {
+  Object.defineProperty(globalThis, "CSS", {
+    configurable: true,
+    value: {
+      ...globalThis.CSS,
+      // 开头的数字按码位转义，其余不属于标识符的字符加反斜杠。
+      escape: (value: string) =>
+        value
+          .replace(/[^\w\u0080-\uffff-]/g, "\\$&")
+          .replace(
+            /^(-?)(\d)/,
+            (_, dash: string, digit: string) => `${dash}\\3${digit} `,
+          ),
+    },
+  });
+}
