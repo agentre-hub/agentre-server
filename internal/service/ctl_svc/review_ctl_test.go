@@ -515,25 +515,27 @@ func TestReadyReview_GivenMachineHostWithNewHeadButNoCommits_ThenNeedsHost(t *te
 	assert.Contains(t, refusal.GetDetail(), "base_sha")
 }
 
-func TestReadyReview_GivenMachineHostAndDeliverablesOnly_ThenNoHostDataNeeded(t *testing.T) {
+// 没带 head 时 server 分不清「只改了交付物」和「源分支有新提交没带上」：一律让调用方去读宿主，
+// 否则新提交会悄悄漏在这一轮之外。
+func TestReadyReview_GivenMachineHostWithoutHead_ThenNeedsHostInsteadOfARoundWithoutTheNewCode(t *testing.T) {
 	rh := setupReviews(t)
 	detail := sampleDetail()
 	detail.Review.HostKind = review.HostMachine
-	rh.reviews.EXPECT().Get(gomock.Any(), userID, "00000001").Return(detail, nil)
-	rh.reviews.EXPECT().Get(gomock.Any(), userID, reviewSyncID).Return(detail, nil)
-	rh.reviews.EXPECT().Ready(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ any, in review_svc.ReadyInput) (*review_svc.MutationResult, error) {
-			assert.Empty(t, in.HeadSHA)
-			assert.Empty(t, in.Commits)
-			assert.Equal(t, "补一份说明", in.Note)
-			return &review_svc.MutationResult{SyncID: reviewSyncID}, nil
-		})
+	detail.Review.HostDeviceFingerprint = "fp-mac"
+	detail.Review.HostPath = "/srv/agentre"
+	rh.reviews.EXPECT().Get(gomock.Any(), userID, gomock.Any()).Return(detail, nil).AnyTimes()
+	// Ready 没有期望：不能先把这一轮记下来。
 
 	resp, err := rh.do(t, fromAgentred, readyReviewRequest("00000001", &agentrewire.CtlReviewReadyAction{
-		Note: "补一份说明",
+		Note: "改完了",
 	}), false)
 	require.NoError(t, err)
-	assert.Nil(t, resp.GetReviewAction().GetRefusal())
+	refusal := resp.GetReviewAction().GetRefusal()
+	require.NotNil(t, refusal)
+	assert.Equal(t, refusalNeedsHost, refusal.GetCode())
+	assert.Equal(t, "fp-mac", refusal.GetHostFingerprint())
+	assert.Equal(t, "/srv/agentre", refusal.GetHostPath())
+	assert.Contains(t, refusal.GetDetail(), "head_sha")
 }
 
 // ── submit / close / reopen / 评论 / 标记 / 绑定会话 ──────────────────────────
@@ -895,6 +897,23 @@ func TestMergeReview_GivenMachineHost_ThenNeedsHostWithFingerprintAndPath(t *tes
 	assert.Equal(t, refusalNeedsHost, refusal.GetCode())
 	assert.Equal(t, "fp-mac", refusal.GetHostFingerprint())
 	assert.Equal(t, "/srv/agentre", refusal.GetHostPath())
+}
+
+// 让调用方去机器上合并之前先判规则：否则没通过的审阅会先在机器上合并完，再被 server 拒绝记录。
+func TestMergeReview_GivenMachineHostAndNotApproved_ThenRefusedWithoutSendingTheCallerToTheMachine(t *testing.T) {
+	rh := setupReviews(t)
+	detail := sampleDetail()
+	detail.Review.HostKind = review.HostMachine
+	detail.Review.HostDeviceFingerprint = "fp-mac"
+	detail.Review.HostPath = "/srv/agentre"
+	detail.Review.Status = review.StatusPending
+	rh.reviews.EXPECT().Get(gomock.Any(), userID, gomock.Any()).Return(detail, nil).AnyTimes()
+
+	resp, err := rh.do(t, fromAgentred, mergeReviewRequest("00000001", &agentrewire.CtlReviewMergeAction{}), false)
+	require.NoError(t, err)
+	refusal := resp.GetReviewAction().GetRefusal()
+	require.NotNil(t, refusal)
+	assert.Equal(t, review.ErrNotApproved.Code, refusal.GetCode())
 }
 
 func TestMergeReview_GivenMachineHostAndMergedSha_ThenResultIsRecorded(t *testing.T) {

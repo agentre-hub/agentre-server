@@ -343,7 +343,7 @@ func (s *ctlSvc) createReview(
 }
 
 // readyReview 请求重审（新一轮）。带代码时同样的宿主规则：托管仓库由 server 读，机器宿主
-// 的新 head 必须由请求带上；只改交付物（没有新 head）时不要求宿主数据。
+// 的 head、基线与提交必须由请求带上（agrctl 经中继读），缺了就是 needs_host 拒绝。
 func (s *ctlSvc) readyReview(
 	ctx context.Context, caller Caller, ref string, act *agentrewire.CtlReviewReadyAction,
 ) (*agentrewire.CtlReviewActionResult, error) {
@@ -372,20 +372,18 @@ func (s *ctlSvc) readyReview(
 			}
 			in.HeadSHA, in.BaseSHA, in.Commits = head, baseSHA, commits
 		default:
-			// 机器宿主：没带新 head 就是只改交付物的一轮，交给 review_svc 判有没有变化；
-			// 带了新 head 却没有基线与提交，就没法记下这一轮的代码，拒绝并说明缺什么。
-			if act.GetHeadSha() != "" {
-				if missing := missingHostData(act.GetHeadSha(), act.GetBaseSha(), len(act.GetCommits())); len(missing) > 0 {
-					return s.reviewFailure(ctx, caller.UserID, v.SyncID, &hostDataRefusal{
-						detail:          "machine host: " + strings.Join(missing, ", ") + " are required (read them on the host and retry)",
-						hostFingerprint: v.HostDeviceFingerprint,
-						hostPath:        v.HostPath,
-					})
-				}
-				in.HeadSHA = act.GetHeadSha()
-				in.BaseSHA = act.GetBaseSha()
-				in.Commits = fromCtlCommits(act.GetCommits())
+			// 机器宿主：新一轮的 head、基线与提交只能由调用方去那台机器上读；缺了就让它去读，
+			// 不能当成「只改了交付物」——那样源分支上的新提交会悄悄漏掉。
+			if missing := missingHostData(act.GetHeadSha(), act.GetBaseSha(), len(act.GetCommits())); len(missing) > 0 {
+				return s.reviewFailure(ctx, caller.UserID, v.SyncID, &hostDataRefusal{
+					detail:          "machine host: " + strings.Join(missing, ", ") + " are required (read them on the host and retry)",
+					hostFingerprint: v.HostDeviceFingerprint,
+					hostPath:        v.HostPath,
+				})
 			}
+			in.HeadSHA = act.GetHeadSha()
+			in.BaseSHA = act.GetBaseSha()
+			in.Commits = fromCtlCommits(act.GetCommits())
 		}
 	}
 
@@ -421,6 +419,12 @@ func (s *ctlSvc) mergeReview(
 	if v.HostKind != review.HostServer {
 		// 机器宿主：merged_sha 非空表示调用方已经在机器上合并完，回填结果。
 		if strings.TrimSpace(act.GetMergedSha()) == "" {
+			// 先判规则再让调用方去合并：没通过的审阅不能先在机器上合了才被拒。
+			if err := review.CanMerge(review.Review{
+				SourceBranch: v.SourceBranch, Status: v.Status, ApprovedHead: v.ApprovedHead,
+			}, v.HeadSHA); err != nil {
+				return s.reviewFailure(ctx, caller.UserID, v.SyncID, err)
+			}
 			return s.reviewFailure(ctx, caller.UserID, v.SyncID, &hostDataRefusal{
 				detail:          "review is hosted by a machine: merge it there and report merged_sha back",
 				hostFingerprint: v.HostDeviceFingerprint,
