@@ -4,8 +4,8 @@ go 1.27.4
 
 require (
 	github.com/DATA-DOG/go-sqlmock v1.5.2
-	github.com/agentre-hub/agentre/pkg/syncwire v0.0.0-20261214143423-20278bb775a7
-	github.com/agentre-hub/agentre/pkg/wire v0.0.0-20261214143423-20278bb775a7
+	github.com/agentre-hub/agentre/pkg/syncwire v0.0.0-20261214184305-ac017a473be3
+	github.com/agentre-hub/agentre/pkg/wire v0.0.0-20261214184305-ac017a473be3
 	github.com/alicebob/miniredis/v2 v2.38.0
 	github.com/andybalholm/brotli v1.2.2
 	github.com/cago-frame/cago v0.0.0-20260904093313-91f5dd45559c
@@ -33,11 +33,7 @@ require (
 	gorm.io/plugin/opentelemetry v0.1.16
 )
 
-replace (
-	github.com/agentre-hub/agentre/pkg/syncwire => /Users/codfrm/Code/agentre/agentre/.dev-kit/worktrees/2026-12-14-plugin-host/pkg/syncwire
-	github.com/agentre-hub/agentre/pkg/wire => /Users/codfrm/Code/agentre/agentre/.dev-kit/worktrees/2026-12-14-plugin-host/pkg/wire
-	github.com/ugorji/go v1.1.4 => github.com/ugorji/go v1.2.12
-)
+replace github.com/ugorji/go v1.1.4 => github.com/ugorji/go v1.2.12
 
 require (
 	filippo.io/edwards25519 v1.2.0 // indirect
