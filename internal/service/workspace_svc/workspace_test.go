@@ -894,6 +894,18 @@ func TestOrgViews_HaveNoFieldThatCouldHoldAMachineLocalSecret(t *testing.T) {
 		"扫描器自己必须能抓到违规字段")
 }
 
+// machineLocalFieldExempt 是 R19 扫描器里逐个字段登记的**显式**例外，不是把词从禁词表里
+// 删掉——那等于给所有类型都开了口子：
+//
+//   - ModelOverride.CLIModel / EffectiveModelView.CLIModel 是成员的模型覆盖与它生效值里那个
+//     **CLI 的模型名**（如 claude-opus-4-7，规格 2026-12-10）。与 SavedSessionItem.CLIModel
+//     同一类：交给 CLI 自己认的不透明选择标识，不是本机可执行文件路径（cli_path），也不是
+//     透传环境变量。
+var machineLocalFieldExempt = map[string]bool{
+	"ModelOverride.CLIModel":      true,
+	"EffectiveModelView.CLIModel": true,
+}
+
 // machineLocalFields 深走一个视图类型，回所有「名字就说明它装的是机器上的东西」的
 // 字段。禁词只有这三个：R19 的红线是**本机可执行文件路径与透传环境变量**
 // （规格「后端是机器的」），不是「凡是敏感的都不许」。
@@ -908,8 +920,9 @@ func machineLocalFields(typ reflect.Type) []string {
 	for i := 0; i < typ.NumField(); i++ {
 		field := typ.Field(i)
 		lower := strings.ToLower(field.Name)
+		exempt := machineLocalFieldExempt[typ.Name()+"."+field.Name]
 		for _, forbidden := range []string{"path", "cli", "env"} {
-			if strings.Contains(lower, forbidden) {
+			if strings.Contains(lower, forbidden) && !exempt {
 				out = append(out, field.Name)
 				break
 			}

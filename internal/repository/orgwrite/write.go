@@ -100,12 +100,23 @@ func MergeFields(payload string, fields map[string]any) (string, error) {
 	return string(next), nil
 }
 
+// mergeEngineFields 把这次请求提到的执行设置子键合进原对象；没提到的子键原样留下。
+//
+// **显式 null 是清除那个子键**（成员的模型覆盖「改回跟随引擎配置」就是这么写的）：契约里
+// 键缺省才表示没有覆盖，落一个 `"model_override": null` 会让两端读到的形状与「从来没设过」
+// 不一样。别的子键没有「空值也是一个有意义的选择」这回事，所以这条只对 null 生效。
 func mergeEngineFields(existing any, sub map[string]any) map[string]any {
 	out := map[string]any{}
 	if cur, ok := existing.(map[string]any); ok {
 		maps.Copy(out, cur)
 	}
-	maps.Copy(out, sub)
+	for k, v := range sub {
+		if v == nil {
+			delete(out, k)
+			continue
+		}
+		out[k] = v
+	}
 	return out
 }
 

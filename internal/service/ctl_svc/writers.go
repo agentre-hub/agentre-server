@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/agentre-hub/agentre/pkg/wire/agentrewire"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
+	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
@@ -82,6 +85,14 @@ func (w *kindWrite) agent(ctx context.Context) (int64, error) {
 	if w.changed("pinned", cur.GetPinned() != next.GetPinned()) {
 		m["pinned"] = next.GetPinned()
 	}
+	if w.changed("modelOverride", !proto.Equal(cur.GetModelOverride(), next.GetModelOverride())) ||
+		w.changed("reasoningEffortOverride", cur.GetReasoningEffortOverride() != next.GetReasoningEffortOverride()) {
+		engine, err := w.memberOverrideFields(cur, next)
+		if err != nil {
+			return 0, err
+		}
+		m[orgwrite.NestedEngineKey] = engine
+	}
 	if w.changed("departmentId", cur.GetDepartmentId() != next.GetDepartmentId()) {
 		dept, err := w.syncOf(agentrewire.CtlKind_CTL_KIND_DEPARTMENT, next.GetDepartmentId())
 		if err != nil {
@@ -106,6 +117,25 @@ func (w *kindWrite) agent(ctx context.Context) (int64, error) {
 		}
 	}
 	return cur.GetId(), nil
+}
+
+// memberOverrideFields 把写请求里的两项覆盖翻成成员载荷的 engine 子键，只送值真的变了的那
+// 一项。覆盖能不能落在成员生效的引擎配置上由工作区那条写路径按共享规则判（与网页控制台
+// 同一个入口），这里只把数字 id 换回供应商 / 模型的 key。
+func (w *kindWrite) memberOverrideFields(cur, next *agentrewire.CtlAgent) (map[string]any, error) {
+	engine := map[string]any{}
+	if w.changed("modelOverride", !proto.Equal(cur.GetModelOverride(), next.GetModelOverride())) {
+		override, err := w.st.modelOverridePayload(next.GetModelOverride())
+		if err != nil {
+			return nil, err
+		}
+		// nil = 清除：载荷里键缺省才表示没有覆盖（orgwrite.mergeEngineFields 认这个）。
+		engine["model_override"] = override
+	}
+	if w.changed("reasoningEffortOverride", cur.GetReasoningEffortOverride() != next.GetReasoningEffortOverride()) {
+		engine["reasoning_effort_override"] = strings.TrimSpace(next.GetReasoningEffortOverride())
+	}
+	return engine, nil
 }
 
 // deleteAgent 与桌面端 agent_svc.Delete 同口径：先把它从部门负责人位置上摘掉、把它的
@@ -134,6 +164,36 @@ func (w *kindWrite) deleteAgent(ctx context.Context) error {
 	}
 	_, err := w.org(ctx, "delete", sync_entity.KindAgent, row.SyncID, nil)
 	return err
+}
+
+// modelOverridePayload 把 ctl 的模型覆盖换成同步载荷的形状；nil = 清除（跟随引擎配置）。
+// 供应商默认（model_id = 0）不写 model_key，CLI 默认（cli_model 空）不写 cli_model。
+func (st *state) modelOverridePayload(o *agentrewire.CtlModelOverride) (any, error) {
+	if o == nil {
+		return nil, nil
+	}
+	source := strings.TrimSpace(o.GetSource())
+	out := map[string]any{"source": source}
+	if source == syncwire.ModelOverrideSourceCLI {
+		out["runtime"] = strings.TrimSpace(o.GetRuntime())
+		if cliModel := strings.TrimSpace(o.GetCliModel()); cliModel != "" {
+			out["cli_model"] = cliModel
+		}
+		return out, nil
+	}
+	row := st.row(sync_entity.KindLLMProvider, o.GetProviderId())
+	if row == nil {
+		return nil, badRequest("model override: no provider %d", o.GetProviderId())
+	}
+	out["provider_key"] = row.SyncID
+	if o.GetModelId() != 0 {
+		ref := st.modelByID(o.GetModelId())
+		if ref == nil || ref.provider.SyncID != row.SyncID {
+			return nil, badRequest("model override: provider %s has no model %d", row.SyncID, o.GetModelId())
+		}
+		out["model_key"] = ref.key
+	}
+	return out, nil
 }
 
 // ---- departments ----

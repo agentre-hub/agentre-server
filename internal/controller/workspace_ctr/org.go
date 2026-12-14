@@ -2,6 +2,7 @@ package workspace_ctr
 
 import (
 	"context"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -81,7 +82,7 @@ func agentFields(f api.AgentFields) map[string]any {
 
 // agentEngineFields 把执行设置里请求提到的子键交给 service，由它合进原来的 engine 对象。
 func agentEngineFields(f api.AgentEngineFields) map[string]any {
-	m := make(map[string]any, 4)
+	m := make(map[string]any, 6)
 	putString(m, "engine_profile_sync_id", f.EngineProfileSyncID)
 	putString(m, "skill_grants_runtime", f.SkillGrantsRuntime)
 	putString(m, "skill_grants_json", f.SkillGrantsJSON)
@@ -95,7 +96,40 @@ func agentEngineFields(f api.AgentEngineFields) map[string]any {
 		}
 		m["exec_constraint"] = constraint
 	}
+	// 两项覆盖只在这一层分「没提到」与「null」：前者一个键都不写，后者写 nil（= 清除）。
+	if f.ModelOverride.Set {
+		m["model_override"] = modelOverrideField(f.ModelOverride.Value)
+	}
+	if f.ReasoningEffortOverride.Set {
+		m["reasoning_effort_override"] = strings.TrimSpace(optionalString(f.ReasoningEffortOverride))
+	}
 	return m
+}
+
+// modelOverrideField 把请求里的模型覆盖翻成载荷里的键；nil = 清除覆盖。空串的键不写出去：
+// 同步契约里它们就是 omitempty 的，写一堆空值只是噪声。
+func modelOverrideField(v *api.ModelOverrideFields) any {
+	if v == nil {
+		return nil
+	}
+	out := map[string]any{"source": strings.TrimSpace(v.Source)}
+	for key, value := range map[string]string{
+		"provider_key": v.ProviderKey, "model_key": v.ModelKey,
+		"runtime": v.Runtime, "cli_model": v.CLIModel,
+	} {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			out[key] = trimmed
+		}
+	}
+	return out
+}
+
+// optionalString 把可缺省的字符串键读成值；显式 null 与空串都是空串。
+func optionalString(o api.Optional[string]) string {
+	if o.Value == nil {
+		return ""
+	}
+	return *o.Value
 }
 
 func projectFields(f api.ProjectFields) map[string]any {

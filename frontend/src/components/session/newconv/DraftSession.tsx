@@ -390,9 +390,21 @@ export function DraftSession({
     : permissionMode;
 
   /**
-   * 引擎配置的那一档，用户没选时由控件用它兜底显示（「→ 跟随引擎配置 · <档位>」）。
+   * 新会话「跟随 Agent」实际跑的模型与力度（规格 2026-12-10 决策 3/4）：派发计划已按共享规则
+   * 叠好成员覆盖（换用别的引擎配置时则是那份配置本身的值）；保持跟随时首轮不把它们当会话
+   * 覆盖发出（发空，由 agentred 按快照解析）。计划还没带这些字段时回落到引擎配置自身。
    */
-  const profileReasoningEffort = engineProfile?.reasoning_effort ?? "";
+  const boundProviderKey = plan?.effective_model
+    ? (plan.effective_model.provider_key ?? "")
+    : engineProfile?.provider_key;
+  const boundModelKey = plan?.effective_model
+    ? (plan.effective_model.model_key ?? "")
+    : engineProfile?.model_key;
+  const boundCLIModel = plan?.effective_model
+    ? (plan.effective_model.cli_model ?? "")
+    : (engineProfile?.config?.defaultModel ?? "");
+  const profileReasoningEffort =
+    plan?.effective_reasoning_effort ?? engineProfile?.reasoning_effort ?? "";
 
   /** 两格皆空 = 跟随 Agent 绑定。 */
   const effectiveTarget = modelTarget ?? EMPTY_MODEL_TARGET;
@@ -405,6 +417,7 @@ export function DraftSession({
    */
   const cli = useSessionCLIModel({
     profile: engineProfile,
+    boundCLIModel,
     backendType: chosen?.runtime ?? "",
     carrierFp: chosen?.device_fingerprint,
     persisted: {},
@@ -842,8 +855,8 @@ export function DraftSession({
         backendType={chosen.runtime}
         catalog={catalog}
         engineSection={engineSection}
-        boundProviderKey={engineProfile?.provider_key}
-        boundModelKey={engineProfile?.model_key}
+        boundProviderKey={boundProviderKey}
+        boundModelKey={boundModelKey}
         target={effectiveTarget}
         onChange={changeModelTarget}
         cliModels={cli.cliModels}
@@ -868,8 +881,8 @@ export function DraftSession({
 
   /** 手机的三行事实：每一行都可点，选择语义与桌面那两枚 chip 同一份。 */
   const modelPill = resolveProviderPillState({
-    boundProviderKey: engineProfile?.provider_key,
-    boundModelKey: engineProfile?.model_key,
+    boundProviderKey,
+    boundModelKey,
     catalog,
     target: effectiveTarget,
   });

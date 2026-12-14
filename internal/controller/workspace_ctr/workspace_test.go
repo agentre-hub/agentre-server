@@ -231,6 +231,39 @@ func TestListAgents_WorksForBrowserSession(t *testing.T) {
 	assert.True(t, got.Agents[0].Runnable)
 }
 
+// 控制台已有会话的「跟随」值：成员这一层之后实际跑的模型与力度原样透传，没有的键缺席。
+func TestListAgents_CarriesEffectiveModelAndEffort(t *testing.T) {
+	stub := &stubWorkspaceSvc{agents: []workspace_svc.AgentView{
+		{SyncID: "agent-1", Name: "A",
+			EffectiveModel:           workspace_svc.EffectiveModelView{ProviderKey: "prov-1", ModelKey: "mk-2"},
+			EffectiveReasoningEffort: "low"},
+		{SyncID: "agent-2", Name: "B", EffectiveModel: workspace_svc.EffectiveModelView{CLIModel: "opus"}},
+	}}
+	server := newWorkspaceTestServer(t, stub)
+	cookie := newSessionCookie(t, 7)
+
+	resp := get(t, server.URL+"/v1/workspace/agents", cookie.Value)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+
+	var got struct {
+		Agents []struct {
+			EffectiveModel struct {
+				ProviderKey string `json:"provider_key"`
+				ModelKey    string `json:"model_key"`
+				CLIModel    string `json:"cli_model"`
+			} `json:"effective_model"`
+			EffectiveReasoningEffort string `json:"effective_reasoning_effort"`
+		} `json:"agents"`
+	}
+	testutils.DecodeEnvelope(t, resp, &got)
+	require.Len(t, got.Agents, 2)
+	assert.Equal(t, "prov-1", got.Agents[0].EffectiveModel.ProviderKey)
+	assert.Equal(t, "mk-2", got.Agents[0].EffectiveModel.ModelKey)
+	assert.Equal(t, "low", got.Agents[0].EffectiveReasoningEffort)
+	assert.Equal(t, "opus", got.Agents[1].EffectiveModel.CLIModel)
+	assert.Empty(t, got.Agents[1].EffectiveReasoningEffort)
+}
+
 // 「从项目里挑一个 Agent」要的两样透传出去：Agent 图标与它直接加入的项目。
 // 一个 Agent 没加入任何项目时 project_sync_ids 必须**缺席**（omitempty），不发
 // 一个空数组——浏览器那侧「没有成员关系」与「后端还没实现这一档」得分得开。
@@ -335,7 +368,9 @@ func TestDispatchTarget_RespondsWithEngineDevicesAndChosen(t *testing.T) {
 			DeviceFingerprint: "fp-a", DeviceID: 21, DeviceName: "公司 Mac mini", Kind: "agentred",
 			Cwd: "/srv/agentre-server", EngineSyncID: "eng-1", Runtime: "claudecode",
 		},
-		Projects: []workspace_svc.ProjectView{{SyncID: "proj-1", Name: "agentre-server", Configured: true}},
+		Projects:                 []workspace_svc.ProjectView{{SyncID: "proj-1", Name: "agentre-server", Configured: true}},
+		EffectiveModel:           workspace_svc.EffectiveModelView{ProviderKey: "prov-1", ModelKey: "mk-2"},
+		EffectiveReasoningEffort: "high",
 	}}
 	server := newWorkspaceTestServer(t, stub)
 	cookie := newSessionCookie(t, 7)
@@ -361,7 +396,9 @@ func TestDispatchTarget_RespondsWithEngineDevicesAndChosen(t *testing.T) {
 		"chosen": map[string]any{"device_fingerprint": "fp-a", "device_id": float64(21),
 			"device_name": "公司 Mac mini", "kind": "agentred", "cwd": "/srv/agentre-server",
 			"engine_sync_id": "eng-1", "runtime": "claudecode"},
-		"projects": []any{map[string]any{"sync_id": "proj-1", "name": "agentre-server", "configured": true}},
+		"projects":                   []any{map[string]any{"sync_id": "proj-1", "name": "agentre-server", "configured": true}},
+		"effective_model":            map[string]any{"provider_key": "prov-1", "model_key": "mk-2"},
+		"effective_reasoning_effort": "high",
 	}, got)
 }
 

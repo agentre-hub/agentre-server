@@ -8,8 +8,8 @@
     "body": {
       "code": 30506,
       "data": {
-        "server_version": "0.1.0",
-        "client_version": "0.2.0"
+        "server_version": "0.2.0",
+        "client_version": "0.2.0-other"
       },
       "msg": "同步版本不一致，两端需要使用同一版本"
     }

@@ -22,17 +22,23 @@ import {
   OrgEngineField,
   OrgExecConstraintField,
   OrgMemberAvailability,
+  OrgMemberModelStrip,
+  supportsCLIModel,
+  useCLIModels,
+  type BackendType,
   type OrgAvailabilityState,
   type OrgEngineProfileOption,
   type OrgExecConstraint,
+  type OrgMemberModelOverride,
 } from "@agentre-hub/agentre-ui";
 
 import { useAliveEffect } from "@/hooks/use-alive-effect";
 import { api } from "@/lib/api";
+import { deviceCLIPath, listCLIModelsOn } from "@/lib/cliModels";
 import { devicePagePath } from "@/lib/deviceFocus";
 import { fetchDevicePrefs, type DevicePref } from "@/lib/devicePrefs";
 import type { DispatchDevice, DispatchTargetResponse } from "@/lib/dispatch";
-import type { EngineProvider } from "@/lib/engineCatalog";
+import { toPickerCatalog, type EngineProvider } from "@/lib/engineCatalog";
 
 import {
   buildEngineOptions,
@@ -40,6 +46,8 @@ import {
   memberAvailabilityView,
   memberConstraintOf,
   memberFollow,
+  memberModelOverrideOf,
+  memberModelProfile,
   type OrgEngineProfileItem,
 } from "./engine";
 import { engineProfileCreatePath } from "@/lib/engineProfileCreate";
@@ -90,9 +98,23 @@ export function OrgMemberExecution({
   };
   const value = engine.idOf(agent.engine.engine_profile_sync_id);
   const inherited = inheritedOption(engine, agent.inherited_engine);
-  const effectiveOption = effective?.sync_id
-    ? optionOf(effective.sync_id)
-    : null;
+  const effectiveSyncId = effective?.sync_id ?? "";
+  const effectiveOption = effectiveSyncId ? optionOf(effectiveSyncId) : null;
+  const effectiveProfile = React.useMemo(
+    () =>
+      effectiveSyncId
+        ? (engineProfiles.find((p) => p.sync_id === effectiveSyncId) ?? null)
+        : null,
+    [engineProfiles, effectiveSyncId],
+  );
+  const pickerCatalog = React.useMemo(
+    () => toPickerCatalog([...providers]),
+    [providers],
+  );
+  const modelOverride = React.useMemo(
+    () => memberModelOverrideOf(agent),
+    [agent],
+  );
 
   // 派发判定随「谁、用哪份、约束」变：组织面重拉后这几样任一变了就重读。
   const refreshKey = [
@@ -164,6 +186,24 @@ export function OrgMemberExecution({
 
   const constraint = memberConstraintOf(agent);
   const runtime = effective?.runtime ?? "";
+  const sourceFingerprint = settled?.plan?.sourceFingerprint ?? "";
+  const cli = useMemberCLIModels(effectiveProfile, sourceFingerprint);
+
+  const setModelOverride = (next: OrgMemberModelOverride | null) =>
+    onSaveEngine({
+      model_override: next
+        ? {
+            source: next.source,
+            provider_key: next.providerKey,
+            model_key: next.modelKey,
+            runtime: next.runtime,
+            cli_model: next.cliModel,
+          }
+        : null,
+    });
+
+  const setEffortOverride = (next: string) =>
+    onSaveEngine({ reasoning_effort_override: next });
 
   const setConstraint = (next: OrgExecConstraint) =>
     onSaveEngine({
@@ -183,21 +223,41 @@ export function OrgMemberExecution({
       <h3 className="font-mono text-2xs font-semibold uppercase tracking-wide text-muted-foreground">
         {t("org.detail.columns.execution")}
       </h3>
-      <OrgEngineField
-        scope="member"
-        value={value}
-        profiles={engine.options}
-        inherited={inherited}
-        follow={memberFollow(agent, departmentBySync)}
-        onChange={(id) =>
-          onSaveEngine({ engine_profile_sync_id: engine.syncOf(id) })
-        }
-        onCreateProfile={() => navigate(engineProfileCreatePath())}
-      />
+      {/* 布局 B：两行贴着引擎卡的下沿（1px 缝），读作卡的一部分（规格 2026-12-10）。 */}
+      <div className="flex min-w-0 flex-col gap-px">
+        <OrgEngineField
+          scope="member"
+          value={value}
+          profiles={engine.options}
+          inherited={inherited}
+          follow={memberFollow(agent, departmentBySync)}
+          onChange={(id) =>
+            onSaveEngine({ engine_profile_sync_id: engine.syncOf(id) })
+          }
+          onCreateProfile={() => navigate(engineProfileCreatePath())}
+        />
+        <OrgMemberModelStrip
+          profile={effectiveProfile && memberModelProfile(effectiveProfile)}
+          modelOverrideSupported={agent.model_override_supported ?? false}
+          reasoningEffortOverrideSupported={
+            agent.reasoning_effort_override_supported ?? false
+          }
+          modelOverride={modelOverride}
+          modelOverrideApplicable={agent.model_override_applicable ?? false}
+          modelOverrideUnavailable={agent.model_override_unavailable ?? false}
+          reasoningEffortOverride={agent.engine.reasoning_effort_override ?? ""}
+          catalog={pickerCatalog}
+          cliCatalog={cli.catalog}
+          cliCatalogLoading={cli.loading}
+          onRefreshCliModels={cli.refresh}
+          onModelChange={setModelOverride}
+          onReasoningEffortChange={setEffortOverride}
+        />
+      </div>
       <OrgMemberSkills
         agent={agent}
         runtime={runtime}
-        sourceFingerprint={settled?.plan?.sourceFingerprint ?? ""}
+        sourceFingerprint={sourceFingerprint}
         sourceName={settled?.plan?.sourceName ?? ""}
         devices={settled?.plan?.devices ?? NO_DEVICES}
         planSettled={settled !== null}
@@ -222,4 +282,57 @@ export function OrgMemberExecution({
       />
     </section>
   );
+}
+
+/**
+ * 生效引擎配置走 CLI 自身登录时，从派发顺序里第一台能跑它的设备拉 CLI 模型目录（规格
+ * 2026-12-10「控制台」）：与会话模型胶囊用同一条 `deviceCLIPath` + `listCLIModelsOn` 通路。
+ */
+function useMemberCLIModels(
+  profile: OrgEngineProfileItem | null,
+  sourceFingerprint: string,
+) {
+  const enabled =
+    !!profile &&
+    profile.provider_key === "" &&
+    supportsCLIModel(profile.type as BackendType) &&
+    sourceFingerprint !== "";
+
+  // 取目录、换配置时清空、刷新只作用于那一次，都交给共享的 useCLIModels（与会话模型胶囊、
+  // 引擎配置编辑框同一个 hook）；这里只给出「在哪台设备上、按这份配置」取目录的那一步。配置
+  // 或设备一变，listCLIModels 换引用，hook 就按缓存重取一次。
+  const listCLIModels = React.useCallback(
+    async ({ refresh }: { refresh: boolean }) => {
+      if (!profile) return { models: [] };
+      const cliPath = await deviceCLIPath(sourceFingerprint, profile.type);
+      return listCLIModelsOn(
+        sourceFingerprint,
+        {
+          sync_id: profile.sync_id,
+          type: profile.type,
+          env_json: profile.env_json ?? "",
+          reasoning_effort: profile.reasoning_effort ?? "",
+          config: profile.config ?? null,
+          provider_key: profile.provider_key,
+          model_key: profile.model_key,
+        },
+        { refresh },
+        cliPath,
+      );
+    },
+    [profile, sourceFingerprint],
+  );
+  // 共享 hook 认的是数字引擎配置 id；本站按 sync_id 寻址，换配置时 listCLIModels 换引用
+  // 就会重取，这里只需要一个非零的占位。
+  const directory = useCLIModels({
+    engineProfileId: enabled ? 1 : undefined,
+    enabled,
+    listCLIModels,
+  });
+
+  return {
+    catalog: enabled ? directory.catalog : undefined,
+    loading: enabled && directory.loading,
+    refresh: directory.refresh,
+  };
 }

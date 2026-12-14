@@ -27,6 +27,11 @@ func (w *Workspace) ListAgents(c *gin.Context, req *api.ListAgentsRequest) (*api
 			AvatarIcon: a.AvatarIcon, ProjectSyncIDs: a.ProjectSyncIDs,
 			DepartmentName: a.DepartmentName, Engine: engineItem(a.Engine),
 			EngineFollows: a.EngineFollows, Runnable: a.Runnable,
+			EffectiveModel: api.OrgAgentEffectiveModelItem{
+				ProviderKey: a.EffectiveModel.ProviderKey, ModelKey: a.EffectiveModel.ModelKey,
+				ModelName: a.EffectiveModel.ModelName, CLIModel: a.EffectiveModel.CLIModel,
+			},
+			EffectiveReasoningEffort: a.EffectiveReasoningEffort,
 		}
 		resp.Agents = append(resp.Agents, item)
 	}
@@ -47,6 +52,11 @@ func (w *Workspace) DispatchTarget(c *gin.Context, req *api.DispatchTargetReques
 		Engine:   engineItem(plan.Engine),
 		Devices:  make([]api.DispatchDeviceItem, 0, len(plan.Devices)),
 		Projects: make([]api.ProjectItem, 0, len(plan.Projects)),
+		EffectiveModel: api.OrgAgentEffectiveModelItem{
+			ProviderKey: plan.EffectiveModel.ProviderKey, ModelKey: plan.EffectiveModel.ModelKey,
+			ModelName: plan.EffectiveModel.ModelName, CLIModel: plan.EffectiveModel.CLIModel,
+		},
+		EffectiveReasoningEffort: plan.EffectiveReasoningEffort,
 	}
 	for _, d := range plan.Devices {
 		resp.Devices = append(resp.Devices, dispatchDeviceItem(d))

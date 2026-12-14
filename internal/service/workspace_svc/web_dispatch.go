@@ -75,6 +75,82 @@ func (a *dispatchAccount) memberEngine(agent syncwire.AgentPayload) dispatch.Eff
 	})
 }
 
+// memberModel 是成员这一层之后实际跑的值：哪一项用了成员的覆盖、这一轮实际跑什么，以及生效
+// 引擎配置的运行时（视图据它报告两项覆盖支不支持）。没有生效的引擎配置时是零值（两项都不
+// 适用、没有生效值、运行时为空）。规则本身只有共享的 dispatch 那一份，见 ResolveMemberModel。
+func (a *dispatchAccount) memberModel(agent syncwire.AgentPayload) (dispatch.MemberModel, string) {
+	profile := a.memberEngine(agent).Profile
+	if profile == nil {
+		return dispatch.MemberModel{}, ""
+	}
+	var pp syncwire.EngineProfilePayload
+	_ = json.Unmarshal([]byte(profile.Payload), &pp)
+	op := dispatch.OverrideProfileFrom(pp)
+	return ResolveMemberModel(agent.Engine.MemberOverride, op, a.provider), op.Runtime
+}
+
+// provider 取一家存活的 LLM 供应商行（没有时为 nil）。
+func (a *dispatchAccount) provider(key string) *sync_entity.SyncObject {
+	return a.live(sync_entity.KindLLMProvider, key)
+}
+
+// ResolveMemberModel 把成员覆盖落到一份引擎配置上，并按账号里的供应商目录核对覆盖指向的固定
+// 模型：已停用 / 删除（供应商或模型）时按共享规则标为失效目标，这一轮回落到引擎配置的模型，
+// 力度覆盖照用。控制台读接口、新会话「跟随」与账号模式 agrctl 共用这一处；provider 取一家
+// 存活的供应商行，没有时返回 nil。
+func ResolveMemberModel(
+	o syncwire.MemberOverride, p dispatch.OverrideProfile, provider func(key string) *sync_entity.SyncObject,
+) dispatch.MemberModel {
+	m := dispatch.ApplyMemberOverride(o, p)
+	if m.ModelOverridden && dispatch.HasModelTarget(o.Model) && !modelTargetUsable(provider(o.Model.ProviderKey), o.Model.ModelKey) {
+		return m.WithUnavailableModelTarget(p)
+	}
+	return m
+}
+
+// modelTargetUsable 报告供应商行还在、目录里有这个模型并且启用（与写入时的
+// checkOverrideModelInProvider 同一条）。
+func modelTargetUsable(row *sync_entity.SyncObject, modelKey string) bool {
+	if row == nil {
+		return false
+	}
+	var p syncwire.LLMProviderPayload
+	return json.Unmarshal([]byte(row.Payload), &p) == nil && providerHasEnabledModel(p, modelKey)
+}
+
+// providerModelName 把供应商 + 模型 key（空 = 供应商默认模型）翻成人读型号名（供组织索引行尾
+// 显示）。查不到固定模型时返回空串，由前端回落到 model_key；「该供应商默认」解析不到模型时
+// 回落到供应商名（再没有就是供应商 key）—— 与桌面端组织索引同一口径。
+func (a *dispatchAccount) providerModelName(providerKey, modelKey string) string {
+	if providerKey == "" {
+		return ""
+	}
+	var p syncwire.LLMProviderPayload
+	if row := a.live(sync_entity.KindLLMProvider, providerKey); row != nil {
+		_ = json.Unmarshal([]byte(row.Payload), &p)
+	}
+	target := modelKey
+	if target == "" {
+		target = p.DefaultModelKey
+	}
+	for _, m := range p.Models {
+		if target == "" || m.ModelKey != target {
+			continue
+		}
+		if m.Name != "" {
+			return m.Name
+		}
+		return m.ModelID
+	}
+	if modelKey != "" {
+		return ""
+	}
+	if p.Name != "" {
+		return p.Name
+	}
+	return providerKey
+}
+
 // departmentInherited 是部门「跟随上级」会落到的那份配置，没有时 nil。跟随就是它自己没设：
 // 仍从它自己走起，部门循环引用时才不会绕回来把它自己的设置当成上级的（与桌面端
 // department_svc 同一条规则）。
@@ -229,7 +305,8 @@ func (s *workspaceSvc) WebDispatchPlan(
 	var agent syncwire.AgentPayload
 	_ = json.Unmarshal([]byte(agentRow.Payload), &agent)
 
-	engineRow := dc.account.memberEngine(agent).Profile
+	memberRow := dc.account.memberEngine(agent).Profile
+	engineRow := memberRow
 	if in.EngineSyncID != "" {
 		// 本会话换用的配置必须存活；找不到不静默回到成员那份。
 		if engineRow = dc.account.live(syncwire.KindEngineProfile, in.EngineSyncID); engineRow == nil {
@@ -246,7 +323,24 @@ func (s *workspaceSvc) WebDispatchPlan(
 	if err != nil {
 		return nil, err
 	}
-	return dc.resolver.view(in, engine, res, dc.account)
+	plan, err := dc.resolver.view(in, engine, res, dc.account)
+	if err != nil {
+		return nil, err
+	}
+	// 新会话「跟随 Agent」的模型与力度（规格 2026-12-10 决策 3/4）：用的是成员生效的那份引擎配置
+	// 时按共享规则叠上成员覆盖；会话换用另一份配置时按那份配置本身的值。
+	var pp syncwire.EngineProfilePayload
+	_ = json.Unmarshal([]byte(engineRow.Payload), &pp)
+	override := syncwire.MemberOverride{}
+	if memberRow != nil && dispatch.SessionUsesMemberEngine(engineRow.SyncID, memberRow.SyncID) {
+		override = agent.Engine.MemberOverride
+	}
+	resolved := ResolveMemberModel(override, dispatch.OverrideProfileFrom(pp), dc.account.provider)
+	plan.EffectiveModel = EffectiveModelView{
+		ProviderKey: resolved.ProviderKey, ModelKey: resolved.ModelKey, CLIModel: resolved.CLIModel,
+	}
+	plan.EffectiveReasoningEffort = resolved.ReasoningEffort
+	return plan, nil
 }
 
 // dispatchContext 是一次读够的账号派发材料：同步对象、设备、上报的情况与设备偏好。派发计划

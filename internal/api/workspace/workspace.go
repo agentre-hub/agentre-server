@@ -30,6 +30,10 @@ type AgentItem struct {
 	EngineFollows bool `json:"engine_follows"`
 	// Runnable 是派发规则（不带项目）判下来此刻有没有一台设备能跑它。
 	Runnable bool `json:"runnable"`
+	// EffectiveModel / EffectiveReasoningEffort 是成员这一层之后实际跑的值（覆盖的固定模型失效时
+	// 回落到引擎配置）：已有会话的「跟随」在会话用的就是成员生效的那份配置时显示它。
+	EffectiveModel           OrgAgentEffectiveModelItem `json:"effective_model"`
+	EffectiveReasoningEffort string                     `json:"effective_reasoning_effort,omitempty"`
 }
 
 type ListAgentsResponse struct {
@@ -114,6 +118,10 @@ type DispatchTargetResponse struct {
 	Chosen *DispatchChoiceItem `json:"chosen"`
 	// Projects 是选中设备上已配置路径的项目（picker 阶段挑项目用）。
 	Projects []ProjectItem `json:"projects"`
+	// EffectiveModel / EffectiveReasoningEffort 是新会话「跟随 Agent」实际跑的值
+	// （规格 2026-12-10）：用成员生效配置时叠上适用的成员覆盖，换用别的配置时是那份配置本身的值。
+	EffectiveModel           OrgAgentEffectiveModelItem `json:"effective_model"`
+	EffectiveReasoningEffort string                     `json:"effective_reasoning_effort,omitempty"`
 }
 
 // EngineProfileAvailabilityRequest 是引擎配置编辑框「各设备上」：这份配置在每台参与派发的设备上

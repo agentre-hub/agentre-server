@@ -20,7 +20,11 @@ import (
 // 连到」）、全部引擎配置、这台设备按运行时的 CLI 路径。**里面没有 key**——key 只经
 // 租约（任务 22）按需发放，从不落 agentred 的磁盘。
 
-var snapshotKinds = []string{sync_entity.KindLLMProvider, syncwire.KindEngineProfile, syncwire.KindDeviceCLIPath}
+var snapshotKinds = []string{
+	sync_entity.KindLLMProvider, syncwire.KindEngineProfile, syncwire.KindDeviceCLIPath,
+	// 成员一节：每名成员与它**生效**的引擎配置（要沿部门链解析，因此部门行也要读）。
+	sync_entity.KindAgent, sync_entity.KindDepartment,
+}
 
 func expectSnapshotRows(t *testing.T, rows []*sync_entity.SyncObject) {
 	t.Helper()
@@ -105,14 +109,71 @@ func TestSnapshot_GivenKeyStorageCannotOpenTheCiphertext_ThenStillServesTheMetad
 	assert.NotContains(t, snapshotJSON(t, got), "enc:v1:")
 }
 
-// 账号下什么都没有：三个数组都是 []，不是 null（agentred 整体替换上一份）。
+// 账号下什么都没有：四个数组都是 []，不是 null（agentred 整体替换上一份）。
 func TestSnapshot_GivenNothingConfigured_ThenEveryListIsEmptyNotNull(t *testing.T) {
 	expectSnapshotRows(t, nil)
 
 	got, err := New().Snapshot(context.Background(), 7, "fp-1")
 
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"providers":[],"engine_profiles":[],"cli_paths":[]}`, snapshotJSON(t, got))
+	assert.JSONEq(t, `{"providers":[],"engine_profiles":[],"cli_paths":[],"members":[]}`, snapshotJSON(t, got))
+}
+
+// 成员一节（规格 2026-12-10「同步契约与协议」）：每名成员一行，带它**生效**的引擎配置
+// 〔成员 › 部门链 › 账号默认，与派发、组织面同一份共享规则〕与它存着的覆盖。只点名引擎
+// 配置的一轮据此补上成员那一层。快照里仍然一个 key 都没有。
+func TestSnapshot_GivenMembers_ThenCarriesTheEffectiveEngineAndOverrideButNoKey(t *testing.T) {
+	expectSnapshotRows(t, []*sync_entity.SyncObject{
+		{UserID: 7, Kind: syncwire.KindEngineProfile, SyncID: "ep-account", Payload: `{"type":"claudecode","name":"账号默认","account_default":true}`},
+		{UserID: 7, Kind: syncwire.KindEngineProfile, SyncID: "ep-dept", Payload: `{"type":"codex","name":"部门的"}`},
+		{UserID: 7, Kind: syncwire.KindDepartment, SyncID: "dept-1",
+			Payload: `{"name":"工程","default_engine_profile_sync_id":"ep-dept"}`},
+		{UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-own",
+			Payload: `{"name":"Eva","engine":{"engine_profile_sync_id":"ep-account",` +
+				`"exec_constraint":{"mode":"any"},"model_override":{"source":"provider","provider_key":"p1","model_key":"m1"},` +
+				`"reasoning_effort_override":"high"}}`},
+		{UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-follow",
+			Payload: `{"name":"Zed","department_sync_id":"dept-1","engine":{"exec_constraint":{"mode":"any"}}}`},
+		{UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-none",
+			Payload: `{"name":"Old","engine":{"exec_constraint":{"mode":"any"}}}`},
+		// 坏载荷与墓碮：不泄也不 panic。
+		{UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-bad", Payload: `{not json`},
+		{UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-dead", DeletedAt: 1, Payload: `{"name":"gone"}`},
+	})
+
+	got, err := New().Snapshot(context.Background(), 7, "fp-1")
+
+	require.NoError(t, err)
+	require.Len(t, got.Members, 3)
+	assert.Equal(t, syncwire.SnapshotMember{
+		SyncID: "agent-own", EngineProfileSyncID: "ep-account",
+		MemberOverride: syncwire.MemberOverride{
+			Model:           &syncwire.ModelOverride{Source: "provider", ProviderKey: "p1", ModelKey: "m1"},
+			ReasoningEffort: "high",
+		},
+	}, got.Members[0])
+	assert.Equal(t, syncwire.SnapshotMember{SyncID: "agent-follow", EngineProfileSyncID: "ep-dept"}, got.Members[1],
+		"没引用时沿部门链解析到部门默认")
+	assert.Equal(t, syncwire.SnapshotMember{SyncID: "agent-none", EngineProfileSyncID: "ep-account"}, got.Members[2],
+		"成员没引用、也不属于任何部门时落到账号默认（与派发、组织面同一份解析）")
+	assert.NotContains(t, snapshotJSON(t, got), "api_key")
+}
+
+// 账号里一份引擎配置都没有：成员的生效配置写成空串（agentred 那边就是「哪一级都没有」），
+// 存着的覆盖照旧带出——它只是不适用，由 agentred 按共享规则判。
+func TestSnapshot_GivenNoEngineProfile_ThenTheMembersEngineIsEmptyAndTheOverrideStays(t *testing.T) {
+	expectSnapshotRows(t, []*sync_entity.SyncObject{
+		{UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-1",
+			Payload: `{"name":"Eva","department_sync_id":"dept-gone","engine":{"exec_constraint":{"mode":"any"},` +
+				`"model_override":{"source":"cli","runtime":"codex","cli_model":"gpt-5-codex"}}}`},
+	})
+
+	got, err := New().Snapshot(context.Background(), 7, "fp-1")
+
+	require.NoError(t, err)
+	require.Len(t, got.Members, 1)
+	assert.Empty(t, got.Members[0].EngineProfileSyncID)
+	assert.Equal(t, &syncwire.ModelOverride{Source: "cli", Runtime: "codex", CLIModel: "gpt-5-codex"}, got.Members[0].Model)
 }
 
 // 读库失败原样上抛，不交出半份快照。

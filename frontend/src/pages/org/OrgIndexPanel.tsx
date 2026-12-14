@@ -79,7 +79,6 @@ export interface OrgIndexPanelProps {
 export function OrgIndexPanel(props: OrgIndexPanelProps) {
   const { t } = useTranslation();
   const { departments, agents, engineProfiles, agentBySync, maps } = props;
-
   const [search, setSearch] = React.useState("");
   const [engineSyncId, setEngineSyncId] = React.useState("");
   const [reportsToId, setReportsToId] = React.useState(0);

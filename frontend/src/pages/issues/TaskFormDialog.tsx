@@ -33,6 +33,7 @@ import type { SyncIdRegistry } from "@/lib/boardWire";
 import type { EngineProfile } from "@/lib/engineCatalog";
 
 import { BoardDevicePill } from "./DevicePill";
+import { boardModelBinding, type BoardFollowAgent } from "./boardModelBinding";
 import { BoardEnginePill } from "./EnginePill";
 import { BoardModelPill } from "./ModelPill";
 
@@ -49,6 +50,8 @@ export interface TaskFormDialogProps {
   projects: ScopeProjectNode[];
   labels: LabelUsageView[];
   agentOptions: BoardAgentOption[];
+  /** 账号的 Agent 名单（成员生效的引擎配置与模型）：模型胶囊「跟随 Agent」写的就是它。 */
+  agents?: BoardFollowAgent[];
   /** 账号里的引擎配置（各自绑的供应商 / 模型：「跟随」时模型脸上写的就是它）。 */
   engineProfiles: EngineProfile[];
   /** 上面那份清单是否真的拉回来过（空清单 ≠ 还没拉到）。 */
@@ -156,6 +159,7 @@ function TaskForm({
   projects,
   labels,
   agentOptions,
+  agents,
   engineProfiles,
   engineProfilesLoaded,
   catalog,
@@ -344,25 +348,33 @@ function TaskForm({
   );
 
   const modelTargetPort = React.useCallback(
-    (ctx: ExecPillContext) => (
-      <BoardModelPill
-        className={ctx.className}
-        backendType={selectedProfile?.type ?? ""}
-        boundProviderKey={selectedProfile?.provider_key}
-        boundModelKey={selectedProfile?.model_key}
-        catalog={catalog}
-        target={target}
-        onChange={(next) =>
-          setExec((current) => ({
-            ...current,
-            llmProviderKey: next.providerKey ?? "",
-            llmModelKey: next.modelKey ?? "",
-          }))
-        }
-        disabled={ctx.disabled}
-      />
-    ),
-    [catalog, selectedProfile, target],
+    (ctx: ExecPillContext) => {
+      const agentSyncId = ids.syncIdOf(ctx.agentId);
+      const bound = boardModelBinding(
+        selectedProfile,
+        exec.engineProfileSyncId,
+        agents?.find((a) => a.sync_id === agentSyncId),
+      );
+      return (
+        <BoardModelPill
+          className={ctx.className}
+          backendType={selectedProfile?.type ?? ""}
+          boundProviderKey={bound.boundProviderKey}
+          boundModelKey={bound.boundModelKey}
+          catalog={catalog}
+          target={target}
+          onChange={(next) =>
+            setExec((current) => ({
+              ...current,
+              llmProviderKey: next.providerKey ?? "",
+              llmModelKey: next.modelKey ?? "",
+            }))
+          }
+          disabled={ctx.disabled}
+        />
+      );
+    },
+    [agents, catalog, exec.engineProfileSyncId, ids, selectedProfile, target],
   );
 
   const shell = (

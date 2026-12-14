@@ -98,3 +98,29 @@ func TestWriteRow_GivenTheWriteFails_ThenTheLogDropsThePayloadButKeepsTheRow(t *
 	// 错误值原样上抛：调用方据此回滚并回一句可读的失败。
 	assert.ErrorContains(t, err, "lock wait timeout exceeded")
 }
+
+// 成员的执行设置按子键合并：请求没提到的子键原样留下，**显式 null 是清除那个子键**。
+// 后者是成员覆盖「改回跟随引擎配置」在载荷上的写法——契约里键缺省才表示没有覆盖，
+// 留一个 `"model_override": null` 会让两端读到的形状与「从来没设过」不一样。
+func TestMergeFields_GivenEngineSubKeys_ThenOnlyTheSentOnesChangeAndNullClears(t *testing.T) {
+	const payload = `{"name":"Eva","engine":{"engine_profile_sync_id":"ep-1",` +
+		`"skill_grants_json":"[\"s1\"]","model_override":{"source":"provider","provider_key":"p1"},` +
+		`"reasoning_effort_override":"high"}}`
+
+	// 设力度：别的子键一个都不动。
+	next, err := MergeFields(payload, map[string]any{
+		"engine": map[string]any{"reasoning_effort_override": "low"},
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"name":"Eva","engine":{"engine_profile_sync_id":"ep-1",`+
+		`"skill_grants_json":"[\"s1\"]","model_override":{"source":"provider","provider_key":"p1"},`+
+		`"reasoning_effort_override":"low"}}`, next)
+
+	// 清模型覆盖：那个键从 engine 里消失，力度覆盖照旧。
+	next, err = MergeFields(payload, map[string]any{
+		"engine": map[string]any{"model_override": nil},
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"name":"Eva","engine":{"engine_profile_sync_id":"ep-1",`+
+		`"skill_grants_json":"[\"s1\"]","reasoning_effort_override":"high"}}`, next)
+}

@@ -75,6 +75,14 @@ export interface DispatchTargetResponse {
     runtime: string;
   } | null;
   projects: { sync_id: string; name: string; configured: boolean }[];
+  /** 新会话「跟随 Agent」实际跑的模型与力度（规格 2026-12-10）：用成员生效配置时叠上成员覆盖。 */
+  effective_model?: {
+    provider_key?: string;
+    model_key?: string;
+    model_name?: string;
+    cli_model?: string;
+  };
+  effective_reasoning_effort?: string;
 }
 
 /**

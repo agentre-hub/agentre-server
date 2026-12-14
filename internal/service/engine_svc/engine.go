@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
+	"github.com/agentre-hub/agentre/pkg/syncwire/dispatch"
 	"github.com/cago-frame/cago/pkg/i18n"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
@@ -265,7 +266,9 @@ func writeLockedRow(
 }
 
 // Snapshot 交出 agentred 拉的账号引擎子集（共享契约 syncwire.EngineSnapshot）：供应商元数据
-// 与「谁能连到」、全部引擎配置、**这台设备**按运行时的 CLI 路径。
+// 与「谁能连到」、全部引擎配置、**这台设备**按运行时的 CLI 路径，以及**成员一节**——每名
+// 成员生效的引擎配置与它存着的模型 / 力度覆盖（规格 2026-12-10）：只点名引擎配置的一轮
+// 据此按「会话 > 成员 > 引擎配置」补齐设置。
 //
 // 里面**没有 key**（规格 2026-11-25「凭据 › agentred：按需租用」）：key 只经租约按需发放、
 // 只放 agentred 的内存。所以这里读供应商载荷时不解开密文——只解出元数据，存着的 api_key
@@ -277,14 +280,18 @@ func writeLockedRow(
 func (s *engineSvc) Snapshot(ctx context.Context, userID int64, fingerprint string) (*syncwire.EngineSnapshot, error) {
 	rows, err := sync_repo.SyncObject().ListByKinds(ctx, userID, []string{
 		sync_entity.KindLLMProvider, syncwire.KindEngineProfile, syncwire.KindDeviceCLIPath,
+		// 成员一节：成员行与解析生效引擎配置要的部门行。
+		sync_entity.KindAgent, sync_entity.KindDepartment,
 	})
 	if err != nil {
 		return nil, err
 	}
+	engines := sync_entity.BuildAccountEngines(rows)
 	out := &syncwire.EngineSnapshot{
 		Providers:      []syncwire.SnapshotProvider{},
 		EngineProfiles: []syncwire.SnapshotEngineProfile{},
 		CLIPaths:       []syncwire.SnapshotCLIPath{},
+		Members:        []syncwire.SnapshotMember{},
 	}
 	for _, row := range rows {
 		if row.IsDeleted() {
@@ -308,6 +315,20 @@ func (s *engineSvc) Snapshot(ctx context.Context, userID int64, fingerprint stri
 			if json.Unmarshal([]byte(row.Payload), &p) == nil {
 				out.CLIPaths = append(out.CLIPaths, syncwire.SnapshotCLIPath{Runtime: row.ScopeSyncID, CLIPath: p.CLIPath})
 			}
+		case sync_entity.KindAgent:
+			var p syncwire.AgentPayload
+			if json.Unmarshal([]byte(row.Payload), &p) != nil {
+				continue
+			}
+			member := syncwire.SnapshotMember{SyncID: row.SyncID, MemberOverride: p.Engine.MemberOverride}
+			// 生效的引擎配置：成员 › 部门链 › 账号默认，与派发、组织面读侧同一份共享规则。
+			if profile := engines.Resolve(dispatch.MemberRefs[string]{
+				Profile:    p.Engine.EngineProfileSyncID,
+				Department: p.DepartmentSyncID,
+			}).Profile; profile != nil {
+				member.EngineProfileSyncID = profile.SyncID
+			}
+			out.Members = append(out.Members, member)
 		}
 	}
 	return out, nil
