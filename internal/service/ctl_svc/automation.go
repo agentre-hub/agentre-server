@@ -152,7 +152,7 @@ func (w *kindWrite) resolveAutomationDevices(ctx context.Context, fields []strin
 	sessionRefs := w.st.sessionDeviceRefs()
 	has := func(field string) bool { return slices.Contains(fields, field) }
 
-	if has("executionDevice") {
+	if w.op() == agentrewire.CtlOp_CTL_OP_CREATE || has("executionDevice") {
 		ref := strings.TrimSpace(a.GetExecutionDevice())
 		if ctldoc.AutomationDeviceIsUnset(ref, ctldoc.AutomationExecutionDevice) {
 			if ref != "" {

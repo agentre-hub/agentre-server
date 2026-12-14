@@ -174,6 +174,24 @@ func TestAutomationWrite_GivenLocalExecutionDevice_ThenUsageError(t *testing.T) 
 	assert.Nil(t, aw.createFields)
 }
 
+// Given 非桌面调用方创建自动化时未指定执行设备 When 预览 Then 出审批之前就 422 拒绝，
+// 不会为一条必然失败的创建弹出审批卡。
+func TestAutomationWrite_GivenCreateWithoutExecutionDeviceFromNonDesktop_ThenRefusedBeforePreview(t *testing.T) {
+	h, aw, _ := setupAutomation(t)
+	req := &agentrewire.CtlWriteRequest{
+		Op: agentrewire.CtlOp_CTL_OP_CREATE, Kind: agentrewire.CtlKind_CTL_KIND_AUTOMATION,
+		Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Automation{Automation: &agentrewire.CtlAutomation{
+			Name: "x", AgentId: 20, Prompt: "p",
+		}}},
+		Fields: []string{"name", "agentId", "prompt"},
+	}
+	_, err := h.do(t, fromAgentred, write(req), true)
+	require.Error(t, err)
+	assert.Equal(t, http.StatusUnprocessableEntity, statusOf(t, err))
+	assert.Contains(t, err.Error(), "execution device")
+	assert.Nil(t, aw.createFields)
+}
+
 // Given 设备写的是名字 When 写入 Then 解析成指纹再交给服务层；引用换成同步标识。
 func TestAutomationWrite_GivenNamesAndNumericRefs_ThenResolvedBeforeTheGateway(t *testing.T) {
 	h, aw, _ := setupAutomation(t)
