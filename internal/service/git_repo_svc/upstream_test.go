@@ -42,12 +42,19 @@ type fakeUpstreamGitServer struct {
 	bareDir       string
 	expectedToken string
 	redirectTo    atomic.Value // string
-	delay         atomic.Int64
+	hold          atomic.Value // chan struct{}
 	hits          atomic.Int32
 }
 
-func (f *fakeUpstreamGitServer) setDelay(d time.Duration) {
-	f.delay.Store(int64(d))
+// holdRequests 让之后的请求一直等到返回的函数被调用（或请求被取消）。用它证明「慢的那份
+// 还没完，别的已经返回」，不必拿耗时去猜。
+func (f *fakeUpstreamGitServer) holdRequests(t *testing.T) (release func()) {
+	t.Helper()
+	gate := make(chan struct{})
+	release = sync.OnceFunc(func() { close(gate) })
+	f.hold.Store(gate)
+	t.Cleanup(release)
+	return release
 }
 
 func (f *fakeUpstreamGitServer) setRedirectTo(target string) {
@@ -107,9 +114,9 @@ func (f *fakeUpstreamGitServer) commitOnMain(t *testing.T, filename, content, ms
 
 func (f *fakeUpstreamGitServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	f.hits.Add(1)
-	if d := time.Duration(f.delay.Load()); d > 0 {
+	if gate, ok := f.hold.Load().(chan struct{}); ok {
 		select {
-		case <-time.After(d):
+		case <-gate:
 		case <-r.Context().Done():
 			return
 		}
@@ -467,7 +474,7 @@ func TestUpstream_TokenUpdateRulesOnEnable(t *testing.T) {
 
 func TestUpstream_SyncAllUpstreams_SlowRepoDoesNotBlockFastRepo(t *testing.T) {
 	slowUp := newFakeUpstreamGitServer(t, "")
-	slowUp.setDelay(2 * time.Second)
+	slowUp.holdRequests(t)
 	fastUp := newFakeUpstreamGitServer(t, "")
 
 	// 合并两个测试服务器的 CA 到一个文件，供同一个 service 使用。
@@ -770,7 +777,7 @@ func TestUpstream_StatusWritesAndPostMergePushSurviveCancelledCtx(t *testing.T) 
 
 	t.Run("timeout failure writes status with non-cancelled ctx", func(t *testing.T) {
 		slowUp := newFakeUpstreamGitServer(t, "tok-slow")
-		slowUp.setDelay(400 * time.Millisecond)
+		slowUp.holdRequests(t)
 		enc, err := cipher.Seal(providerkey.Ref{UserID: 7, SyncID: "proj-to"}, "tok-slow")
 		require.NoError(t, err)
 
@@ -874,7 +881,7 @@ func TestUpstream_FirstCloneAsyncAndCronNonStarvation(t *testing.T) {
 
 	t.Run("Enable answers immediately with cloning and dedups concurrent clone", func(t *testing.T) {
 		slowUp := newFakeUpstreamGitServer(t, "tok-bg")
-		slowUp.setDelay(300 * time.Millisecond)
+		release := slowUp.holdRequests(t)
 
 		d := newTestSvc(t)
 		d.svc.allowPrivateUpstream = true
@@ -915,23 +922,21 @@ func TestUpstream_FirstCloneAsyncAndCronNonStarvation(t *testing.T) {
 		d.gitRepos.EXPECT().UpdateSyncStatus(gomock.Any(), int64(95), d.nowMs, true, "", "", git_repo_entity.UpstreamStateOK, "", d.nowMs).Return(nil)
 
 		reqCtx, cancelReq := context.WithCancel(context.Background())
-		start := time.Now()
 		view, err := d.svc.Enable(reqCtx, 7, "proj-bg", EnableInput{
 			UpstreamURL:   slowUp.url(),
 			UpstreamToken: &tok,
 		})
 		cancelReq() // 请求立即断开，后台克隆仍应完成。
-		elapsed := time.Since(start)
 		require.NoError(t, err)
 		assert.Equal(t, git_repo_entity.UpstreamStateCloning, view.UpstreamState)
 		assert.True(t, view.Empty)
-		assert.Less(t, elapsed, 200*time.Millisecond, "Enable must return immediately while first clone runs in background")
 
 		// 克隆进行中再触发手动同步：应立即返回 cloning 且不启动第二个克隆协程（Find 仅被调用 1 次）。
 		dupView, err := d.svc.SyncUpstream(context.Background(), 7, "proj-bg")
 		require.NoError(t, err)
 		assert.Equal(t, git_repo_entity.UpstreamStateCloning, dupView.UpstreamState)
 
+		release()
 		require.NoError(t, d.svc.WaitBackground(context.Background()))
 		assert.Equal(t, runGitCmd(t, slowUp.bareDir, "rev-parse", "refs/heads/main"),
 			runGitCmd(t, d.svc.RepoDir(7, 95), "rev-parse", "refs/heads/main"))
@@ -939,7 +944,7 @@ func TestUpstream_FirstCloneAsyncAndCronNonStarvation(t *testing.T) {
 
 	t.Run("slow first clone does not starve incremental repo in cron and Stop cancels it", func(t *testing.T) {
 		slowUp := newFakeUpstreamGitServer(t, "tok-s1")
-		slowUp.setDelay(500 * time.Millisecond)
+		slowUp.holdRequests(t)
 		fastUp := newFakeUpstreamGitServer(t, "tok-f1")
 		encSlow, err := cipher.Seal(providerkey.Ref{UserID: 7, SyncID: "proj-slow-clone"}, "tok-s1")
 		require.NoError(t, err)
@@ -972,13 +977,15 @@ func TestUpstream_FirstCloneAsyncAndCronNonStarvation(t *testing.T) {
 		d.gitRepos.EXPECT().UpdateSizeAndBranch(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), d.nowMs).Return(nil).AnyTimes()
 		d.gitRepos.EXPECT().UpdateSyncStatus(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 
-		start := time.Now()
+		// 第一份克隆一直被上游压着：能返回就说明它没有占住定时同步。
 		require.NoError(t, d.svc.SyncAllUpstreams(context.Background()))
-		assert.Less(t, time.Since(start), 350*time.Millisecond, "slow first clone must not starve other repos in cron run")
+		assert.Positive(t, fastUp.hits.Load(), "the incremental repo must be synced while the first clone is stuck")
 
-		stopCtx, stopCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		// 上游仍然压着连接不放：取消后克隆也必须自己结束，不能等对端关连接。
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer stopCancel()
 		d.svc.Stop(stopCtx)
+		require.NoError(t, stopCtx.Err(), "a cancelled clone must not outlive Stop")
 	})
 }
 

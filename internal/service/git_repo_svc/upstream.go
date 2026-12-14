@@ -836,6 +836,9 @@ func discoverUpstreamDefaultBranch(ctx context.Context, upstreamURL string, base
 		"ls-remote", "--symref", "--", upstreamURL, "HEAD", "refs/heads/*",
 	) //nolint:gosec // upstreamURL 已经过严格 HTTPS 与私网校验，且位于 `--` 之后
 	cmd.Env = env
+	// 取消只杀得掉 git 本身，它起的 git-remote-https 还握着输出管道：上游不放连接时没有这个
+	// 上限就一直等下去，仓库的推送锁也跟着不放。
+	cmd.WaitDelay = 2 * time.Second
 	var stdout, stderr strings.Builder
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
