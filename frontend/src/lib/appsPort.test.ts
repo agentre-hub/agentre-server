@@ -683,6 +683,21 @@ describe("createConsoleAppsPort", () => {
           if (method === rpcMethods.appLog) {
             return { text: "server started on :3000\n" };
           }
+          if (method === rpcMethods.appSessions) {
+            return {
+              sessions: [
+                {
+                  conversationId: "c-1",
+                  title: "排查官网",
+                  agentSyncId: "ag-1",
+                  agentName: "Eva",
+                  state: "running",
+                  createdAt: 1700000000000n,
+                },
+                { conversationId: "c-2", title: "x", state: "brand-new" },
+              ],
+            };
+          }
           if (method === rpcMethods.appAgentAnswer) {
             return {
               app: {
@@ -719,6 +734,19 @@ describe("createConsoleAppsPort", () => {
     await port.setAppSecrets(progId, { secrets: { API_KEY: "s3cr3t" } });
     const log = await port.getAppLog(progId);
     expect(log).toBe("server started on :3000\n");
+
+    // 认不出的状态不标，不拿原串当状态显示。
+    expect(await port.listAppSessions?.(progId)).toEqual([
+      {
+        conversationId: "c-1",
+        title: "排查官网",
+        agentSyncId: "ag-1",
+        agentName: "Eva",
+        state: "running",
+        updatedAt: 1700000000000,
+      },
+      { conversationId: "c-2", title: "x" },
+    ]);
 
     const answered = await port.answerAgentAccess(progId, {
       allow: true,

@@ -20,6 +20,7 @@ import {
   type AppShareUpdateInput,
   type AppShareView,
   type AppUpdateInput,
+  type AppStartedSessionView,
   type AppView,
   type AppsPort,
   type PluginConfigFieldSpec,
@@ -56,6 +57,13 @@ const APP_CONTROL_TIMEOUT_MS = 60_000;
 const APP_OPEN_TIMEOUT_MS = 30_000;
 const APP_LOG_TIMEOUT_MS = 30_000;
 const LIVE_OVERLAY_TTL_MS = 15_000;
+const APP_SESSION_STATES = [
+  "running",
+  "waiting",
+  "done",
+  "failed",
+  "stopped",
+] as const satisfies readonly AppStartedSessionView["state"][];
 
 interface WireDeviceAppAgentAccess {
   enabled: boolean;
@@ -1092,6 +1100,37 @@ export function createConsoleAppsPort(
             ),
         );
         return res.text ?? "";
+      } catch (err) {
+        throw toPluginPortError(err, "app");
+      }
+    },
+
+    async listAppSessions(id: string): Promise<AppStartedSessionView[]> {
+      const target = resolveTarget(id);
+      if (target.kind !== "program") return [];
+      await requireOnlineDevice(target.deviceFingerprint);
+      try {
+        const res = await withRelayClient(
+          machineTarget(target.deviceFingerprint),
+          (c) =>
+            c.request(
+              rpcMethods.appSessions,
+              { appId: target.rawAppId },
+              { timeoutMs: APP_LOG_TIMEOUT_MS },
+            ),
+        );
+        return (res.sessions ?? []).map((item) => {
+          const state = APP_SESSION_STATES.find((s) => s === item.state);
+          const startedAt = Number(item.createdAt ?? 0);
+          return {
+            conversationId: item.conversationId,
+            title: item.title,
+            ...(item.agentSyncId ? { agentSyncId: item.agentSyncId } : {}),
+            ...(item.agentName ? { agentName: item.agentName } : {}),
+            ...(state ? { state } : {}),
+            ...(startedAt > 0 ? { updatedAt: startedAt } : {}),
+          };
+        });
       } catch (err) {
         throw toPluginPortError(err, "app");
       }
