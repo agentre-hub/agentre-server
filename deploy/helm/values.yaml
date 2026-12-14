@@ -35,9 +35,10 @@ encryptionKey:
 
 podAnnotations: {}
 
-podSecurityContext: {}
+podSecurityContext:
+  fsGroup: 65532
 
-# 服务不写盘（日志只走 stdout），所以根文件系统可以只读
+# 根文件系统保持只读；持久数据写 /app/data（RWX PVC），git 与进程临时文件写 /tmp（emptyDir）
 securityContext:
   readOnlyRootFilesystem: true
   allowPrivilegeEscalation: false
@@ -45,6 +46,16 @@ securityContext:
   capabilities:
     drop:
       - ALL
+
+# 托管 git 仓库与服务端持久数据卷（多副本共享，默认 RWX NFS 存储类）
+persistence:
+  enabled: true
+  existingClaim: ""
+  storageClass: ssd-nfs-client
+  accessModes:
+    - ReadWriteMany
+  size: 50Gi
+  mountPath: /app/data
 
 service:
   type: ClusterIP

@@ -1,0 +1,484 @@
+// Package git_repo_svc 管理账号托管的 git 裸仓库、短期 git 凭据、配额与跨副本推锁。
+package git_repo_svc
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/agentre-hub/agentre/pkg/syncwire"
+	"github.com/cago-frame/cago/pkg/i18n"
+	"github.com/cago-frame/cago/pkg/logger"
+	goredis "github.com/redis/go-redis/v9"
+	"go.uber.org/zap"
+
+	"github.com/agentre-hub/agentre-server/internal/model/entity/git_repo_entity"
+	"github.com/agentre-hub/agentre-server/internal/pkg/code"
+	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
+	"github.com/agentre-hub/agentre-server/internal/repository/git_repo_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
+	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/personal_token_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/user_svc"
+)
+
+var (
+	// ErrGitUnauthorized 表示 git smart HTTP 凭据缺失、无效、过期或所属账号/设备已停用。
+	ErrGitUnauthorized = errors.New("git unauthorized")
+	// ErrGitForbidden 表示个人令牌有效但缺少所需的 git:read / git:write 范围。
+	ErrGitForbidden = errors.New("git forbidden")
+	// ErrRepoNotFound 表示仓库不存在、不属于当前账号或已停用托管。
+	ErrRepoNotFound = errors.New("git repo not found")
+)
+
+// RepoView 是仓库列表与启用答复的领域视图。
+type RepoView struct {
+	ProjectSyncID    string
+	URL              string
+	UpstreamURL      string
+	UpstreamTokenSet bool
+	DefaultBranch    string
+	SizeBytes        int64
+	QuotaBytes       int64
+	LastSyncAt       int64
+	LastSyncOk       bool
+	LastSyncError    string
+	Empty            bool
+	Enabled          bool
+}
+
+// Credential 是签发给桌面端或 agentred 的短期 git 凭据（仅用于 /git/*）。
+type Credential struct {
+	Username  string
+	Password  string
+	ExpiresAt int64
+}
+
+// GitAuth 是 /git/* Basic 鉴权成功后的调用方身份。
+type GitAuth struct {
+	AccountID int64
+	CanWrite  bool
+}
+
+// ResolvedRepo 是 /git/* 定位到的已启用仓库及其安全磁盘路径。
+type ResolvedRepo struct {
+	ID            int64
+	UserID        int64
+	ProjectSyncID string
+	DefaultBranch string
+	SizeBytes     int64
+	Dir           string
+}
+
+// PATResolver 是解析个人令牌的窄接口，方便单测注入。
+type PATResolver interface {
+	ResolveBearer(ctx context.Context, token string) (*device_svc.Principal, error)
+}
+
+// Config 是构造 gitRepoSvc 的全部外部依赖。
+type Config struct {
+	DataDir   string
+	PublicURL string
+	Redis     *goredis.Client
+	CredStore CredStore
+	Gate      user_svc.AccountGate
+	PAT       PATResolver
+	Locker    PushLocker
+	Now       func() int64
+}
+
+// GitRepoSvc 是 git 托管领域服务接口。
+type GitRepoSvc interface {
+	List(ctx context.Context, userID int64) ([]RepoView, error)
+	Enable(ctx context.Context, userID int64, projectSyncID string) (*RepoView, error)
+	Disable(ctx context.Context, userID int64, projectSyncID string) error
+	Delete(ctx context.Context, userID int64, projectSyncID string) error
+	PurgeUserDir(ctx context.Context, userID int64) error
+	IssueCredential(ctx context.Context, accountID, deviceID int64, deviceKind string) (*Credential, error)
+	AuthenticateGit(ctx context.Context, password string, needWrite bool) (*GitAuth, error)
+	ResolveRepoForGit(ctx context.Context, accountID int64, projectSyncID string) (*ResolvedRepo, error)
+	RemainingQuota(ctx context.Context, accountID int64) (remaining int64, quota int64, err error)
+	RefreshAfterPush(ctx context.Context, repo *ResolvedRepo) error
+	LockPush(ctx context.Context, repoID int64) (func(), error)
+	RepoDir(userID, repoID int64) string
+}
+
+var defaultSvc GitRepoSvc
+
+func Default() GitRepoSvc       { return defaultSvc }
+func SetDefault(s GitRepoSvc)   { defaultSvc = s }
+func New(cfg Config) GitRepoSvc { return newService(cfg) }
+
+type gitRepoSvc struct {
+	dataDir   string
+	publicURL string
+	creds     CredStore
+	gate      user_svc.AccountGate
+	pat       PATResolver
+	locker    PushLocker
+	now       func() int64
+}
+
+func newService(cfg Config) *gitRepoSvc {
+	dataDir := strings.TrimSpace(cfg.DataDir)
+	if dataDir == "" {
+		dataDir = "data/git"
+	}
+	now := cfg.Now
+	if now == nil {
+		now = func() int64 { return time.Now().UnixMilli() }
+	}
+	creds := cfg.CredStore
+	if creds == nil && cfg.Redis != nil {
+		creds = newRedisCredStore(cfg.Redis)
+	}
+	locker := cfg.Locker
+	if locker == nil && cfg.Redis != nil {
+		locker = newRedisPushLocker(cfg.Redis)
+	}
+	return &gitRepoSvc{
+		dataDir:   dataDir,
+		publicURL: strings.TrimRight(strings.TrimSpace(cfg.PublicURL), "/"),
+		creds:     creds,
+		gate:      cfg.Gate,
+		pat:       cfg.PAT,
+		locker:    locker,
+		now:       now,
+	}
+}
+
+func (s *gitRepoSvc) accountGate() user_svc.AccountGate {
+	if s.gate != nil {
+		return s.gate
+	}
+	return user_svc.Gate()
+}
+
+func (s *gitRepoSvc) patResolver() PATResolver {
+	if s.pat != nil {
+		return s.pat
+	}
+	return personal_token_svc.Default()
+}
+
+// RepoDir 仅由整数 userID 与 repoID 拼出裸仓库路径，绝不拼接请求文本。
+func (s *gitRepoSvc) RepoDir(userID, repoID int64) string {
+	return filepath.Join(s.userDir(userID), strconv.FormatInt(repoID, 10)+".git")
+}
+
+func (s *gitRepoSvc) userDir(userID int64) string {
+	return filepath.Join(s.dataDir, strconv.FormatInt(userID, 10))
+}
+
+func (s *gitRepoSvc) repoURL(projectSyncID string) string {
+	if s.publicURL == "" {
+		return "/git/" + projectSyncID + ".git"
+	}
+	return s.publicURL + "/git/" + projectSyncID + ".git"
+}
+
+func (s *gitRepoSvc) toView(row *git_repo_entity.GitRepo) RepoView {
+	return RepoView{
+		ProjectSyncID: row.ProjectSyncID,
+		URL:           s.repoURL(row.ProjectSyncID),
+		DefaultBranch: row.DefaultBranch,
+		SizeBytes:     row.SizeBytes,
+		QuotaBytes:    runtimesettings.Current().GitQuotaBytes,
+		Empty:         row.DefaultBranch == "",
+		Enabled:       row.IsEnabled(),
+	}
+}
+
+func (s *gitRepoSvc) List(ctx context.Context, userID int64) ([]RepoView, error) {
+	rows, err := git_repo_repo.GitRepo().ListByUser(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]RepoView, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, s.toView(row))
+	}
+	return out, nil
+}
+
+func (s *gitRepoSvc) Enable(ctx context.Context, userID int64, projectSyncID string) (*RepoView, error) {
+	projectSyncID = strings.TrimSpace(projectSyncID)
+	if projectSyncID == "" {
+		return nil, i18n.NewError(ctx, code.InvalidParameter)
+	}
+	// 项目必须存在、未删除且属于当前账号。
+	proj, err := sync_repo.SyncObject().Find(ctx, userID, projectSyncID)
+	if err != nil {
+		return nil, err
+	}
+	if proj == nil || proj.DeletedAt != 0 || proj.Kind != syncwire.KindProject {
+		return nil, i18n.NewNotFoundError(ctx, code.NotFound)
+	}
+
+	now := s.now()
+	existing, err := git_repo_repo.GitRepo().FindByProject(ctx, userID, projectSyncID)
+	if err != nil {
+		return nil, err
+	}
+	if existing != nil {
+		if !existing.IsEnabled() {
+			if err := git_repo_repo.GitRepo().UpdateStatus(ctx, existing.ID, git_repo_entity.StatusEnabled, now); err != nil {
+				return nil, err
+			}
+			existing.Status = git_repo_entity.StatusEnabled
+			existing.Updatetime = now
+		}
+		if err := s.ensureBareRepo(ctx, userID, existing.ID); err != nil {
+			return nil, err
+		}
+		v := s.toView(existing)
+		return &v, nil
+	}
+
+	row := &git_repo_entity.GitRepo{
+		UserID:        userID,
+		ProjectSyncID: projectSyncID,
+		Status:        git_repo_entity.StatusEnabled,
+		Createtime:    now,
+		Updatetime:    now,
+	}
+	if err := git_repo_repo.GitRepo().Create(ctx, row); err != nil {
+		return nil, err
+	}
+	if err := s.ensureBareRepo(ctx, userID, row.ID); err != nil {
+		// 磁盘初始化失败时回收刚建好的元数据行，避免留下悬空记录。
+		_, _ = git_repo_repo.GitRepo().Delete(ctx, row.ID)
+		return nil, err
+	}
+	v := s.toView(row)
+	return &v, nil
+}
+
+func (s *gitRepoSvc) Disable(ctx context.Context, userID int64, projectSyncID string) error {
+	row, err := git_repo_repo.GitRepo().FindByProject(ctx, userID, projectSyncID)
+	if err != nil {
+		return err
+	}
+	if row == nil {
+		return i18n.NewNotFoundError(ctx, code.NotFound)
+	}
+	if row.IsDisabled() {
+		return nil
+	}
+	return git_repo_repo.GitRepo().UpdateStatus(ctx, row.ID, git_repo_entity.StatusDisabled, s.now())
+}
+
+func (s *gitRepoSvc) Delete(ctx context.Context, userID int64, projectSyncID string) error {
+	row, err := git_repo_repo.GitRepo().FindByProject(ctx, userID, projectSyncID)
+	if err != nil {
+		return err
+	}
+	if row == nil {
+		return i18n.NewNotFoundError(ctx, code.NotFound)
+	}
+	unlock, err := s.LockPush(ctx, row.ID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	if _, err := git_repo_repo.GitRepo().Delete(ctx, row.ID); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(s.RepoDir(userID, row.ID)); err != nil {
+		logger.Ctx(ctx).Warn("git_repo_svc.Delete: remove repo dir failed",
+			zap.Int64("userId", userID), zap.Int64("repoId", row.ID), zap.Error(err))
+		return err
+	}
+	return nil
+}
+
+func (s *gitRepoSvc) PurgeUserDir(ctx context.Context, userID int64) error {
+	if userID <= 0 {
+		return nil
+	}
+	if err := os.RemoveAll(s.userDir(userID)); err != nil {
+		logger.Ctx(ctx).Warn("git_repo_svc.PurgeUserDir: remove user git dir failed",
+			zap.Int64("userId", userID), zap.Error(err))
+		return err
+	}
+	return nil
+}
+
+func (s *gitRepoSvc) ResolveRepoForGit(ctx context.Context, accountID int64, projectSyncID string) (*ResolvedRepo, error) {
+	if accountID <= 0 || projectSyncID == "" {
+		return nil, ErrRepoNotFound
+	}
+	row, err := git_repo_repo.GitRepo().FindByProject(ctx, accountID, projectSyncID)
+	if err != nil {
+		return nil, err
+	}
+	if row == nil || !row.IsEnabled() {
+		return nil, ErrRepoNotFound
+	}
+	return &ResolvedRepo{
+		ID:            row.ID,
+		UserID:        row.UserID,
+		ProjectSyncID: row.ProjectSyncID,
+		DefaultBranch: row.DefaultBranch,
+		SizeBytes:     row.SizeBytes,
+		Dir:           s.RepoDir(row.UserID, row.ID),
+	}, nil
+}
+
+func (s *gitRepoSvc) RemainingQuota(ctx context.Context, accountID int64) (int64, int64, error) {
+	quota := runtimesettings.Current().GitQuotaBytes
+	used, err := git_repo_repo.GitRepo().SumSizeByUser(ctx, accountID)
+	if err != nil {
+		return 0, quota, err
+	}
+	rem := quota - used
+	if rem < 0 {
+		rem = 0
+	}
+	return rem, quota, nil
+}
+
+func (s *gitRepoSvc) RefreshAfterPush(ctx context.Context, repo *ResolvedRepo) error {
+	sizeBytes, err := dirSizeBytes(repo.Dir)
+	if err != nil {
+		return err
+	}
+	branch := s.detectDefaultBranch(ctx, repo.Dir, repo.DefaultBranch)
+	return git_repo_repo.GitRepo().UpdateSizeAndBranch(ctx, repo.ID, sizeBytes, branch, s.now())
+}
+
+// ensureBareRepo 以「临时目录初始化 + 原子重命名」的方式建出裸仓库，崩溃不留半成品目录。
+func (s *gitRepoSvc) ensureBareRepo(ctx context.Context, userID, repoID int64) error {
+	target := s.RepoDir(userID, repoID)
+	if _, err := os.Stat(filepath.Join(target, "HEAD")); err == nil {
+		return nil
+	}
+	parent := s.userDir(userID)
+	if err := os.MkdirAll(parent, 0o750); err != nil {
+		return fmt.Errorf("git_repo_svc: mkdir user dir: %w", err)
+	}
+	tmpDir, err := os.MkdirTemp(parent, ".tmp-init-*")
+	if err != nil {
+		return fmt.Errorf("git_repo_svc: mktemp: %w", err)
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.RemoveAll(tmpDir)
+		}
+	}()
+
+	cmd := exec.CommandContext(ctx, "git", "init", "--bare", "--quiet", tmpDir) //nolint:gosec // 参数均由服务端构造
+	cmd.Env = cleanGitEnv()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("git_repo_svc: git init --bare: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+	// 托管裸仓库禁止任何 hook。
+	_ = os.RemoveAll(filepath.Join(tmpDir, "hooks"))
+
+	if err := os.Rename(tmpDir, target); err != nil {
+		if _, statErr := os.Stat(filepath.Join(target, "HEAD")); statErr == nil {
+			return nil
+		}
+		return fmt.Errorf("git_repo_svc: rename bare repo: %w", err)
+	}
+	cleanup = false
+	return nil
+}
+
+func (s *gitRepoSvc) detectDefaultBranch(ctx context.Context, dir, current string) string {
+	cmd := exec.CommandContext(ctx, "git", "-c", "safe.directory=*", "--git-dir", dir,
+		"for-each-ref", "--format=%(refname:short)", "refs/heads") //nolint:gosec // dir 为服务端整数路径
+	cmd.Env = cleanGitEnv()
+	out, err := cmd.Output()
+	if err != nil {
+		return current
+	}
+	var branches []string
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			branches = append(branches, line)
+		}
+	}
+	if len(branches) == 0 {
+		return ""
+	}
+	sort.Strings(branches)
+	chosen := ""
+	if current != "" {
+		for _, b := range branches {
+			if b == current {
+				chosen = current
+				break
+			}
+		}
+	}
+	if chosen == "" {
+		for _, pref := range []string{"main", "master"} {
+			for _, b := range branches {
+				if b == pref {
+					chosen = pref
+					break
+				}
+			}
+			if chosen != "" {
+				break
+			}
+		}
+	}
+	if chosen == "" {
+		chosen = branches[0]
+	}
+	// 让裸仓库 HEAD 指向实际存在的默认分支，clone 时无需额外指定分支。
+	setHead := exec.CommandContext(ctx, "git", "-c", "safe.directory=*", "--git-dir", dir,
+		"symbolic-ref", "HEAD", "refs/heads/"+chosen) //nolint:gosec // chosen 来自 git 自己的 refs/heads
+	setHead.Env = cleanGitEnv()
+	var stderr bytes.Buffer
+	setHead.Stderr = &stderr
+	if err := setHead.Run(); err != nil {
+		logger.Ctx(ctx).Warn("git_repo_svc: update HEAD failed",
+			zap.String("branch", chosen), zap.Error(err))
+	}
+	return chosen
+}
+
+func dirSizeBytes(root string) (int64, error) {
+	var total int64
+	err := filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		total += info.Size()
+		return nil
+	})
+	return total, err
+}
+
+func cleanGitEnv() []string {
+	env := []string{
+		"PATH=" + os.Getenv("PATH"),
+		"HOME=/tmp",
+		"TMPDIR=/tmp",
+		"GIT_TERMINAL_PROMPT=0",
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL=/dev/null",
+	}
+	return env
+}

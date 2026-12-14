@@ -289,7 +289,7 @@ Personal tokens are long-lived, scoped credentials for external tools. The plain
 rotate, and the server stores only its sha256 digest (`personal_tokens.token_hash`). A token
 resolves through `personal_token_svc.ResolveBearer` (MySQL only) to a principal with kind
 `personal_token`, `DeviceID` 0, handle `pat:<id>`, its scopes (`read`, `chat`, `approve`,
-`resources:write`, `devices:write`), its name, and its own peer fingerprint. That fingerprint is
+`resources:write`, `devices:write`, `git:read`, `git:write`), its name, and its own peer fingerprint. That fingerprint is
 generated at creation and kept across rotation; it is not the fingerprint of the device that
 created the token. A token is valid while its row exists (delete is the revocation) and
 `expires_at` is 0 (never) or still in the future; rotation replaces the digest, so the old secret

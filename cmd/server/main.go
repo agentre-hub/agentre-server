@@ -28,6 +28,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/device_flow_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_token_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/git_repo_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/keycheck_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/personal_token_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/portforward_link_repo"
@@ -87,6 +88,7 @@ func main() {
 	device_repo.RegisterDevice(device_repo.NewDevice())
 	device_facts_repo.RegisterDeviceFacts(device_facts_repo.NewDeviceFacts())
 	device_token_repo.RegisterDeviceToken(device_token_repo.NewDeviceToken())
+	git_repo_repo.RegisterGitRepo(git_repo_repo.NewGitRepo())
 	keycheck_repo.RegisterKeyCheck(keycheck_repo.NewKeyCheck())
 	personal_token_repo.RegisterPersonalToken(personal_token_repo.NewPersonalToken())
 	device_flow_repo.RegisterDeviceFlow(device_flow_repo.NewDeviceFlow())

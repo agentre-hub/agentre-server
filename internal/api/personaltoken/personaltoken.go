@@ -10,7 +10,7 @@ import "github.com/cago-frame/cago/server/mux"
 // Token 是一枚个人 token 可以展示的全部事实，不含密钥。
 type Token struct {
 	Name string `json:"name"`
-	// Scopes 是 read / chat / approve / resources:write / devices:write 的子集，固定次序。
+	// Scopes 是 read / chat / approve / resources:write / devices:write / git:read / git:write 的子集，固定次序。
 	Scopes    []string `json:"scopes"`
 	CreatedAt int64    `json:"created_at"`
 	// ExpiresAt 为 0 表示永不过期。

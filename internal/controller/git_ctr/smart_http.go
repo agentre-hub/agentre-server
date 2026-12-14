@@ -1,0 +1,405 @@
+package git_ctr
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/cago-frame/cago/pkg/logger"
+	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
+
+	"github.com/agentre-hub/agentre-server/internal/pkg/ginctx"
+	"github.com/agentre-hub/agentre-server/internal/service/git_repo_svc"
+)
+
+const (
+	serviceUploadPack  = "git-upload-pack"
+	serviceReceivePack = "git-receive-pack"
+
+	// upload-pack 请求体仅包含 want/have 协商，限制解压后体积防止 gzip 炸弹。
+	maxUploadPackRequestBytes = int64(64 * 1024 * 1024)
+	// receive-pack 除 packfile 外还有 pkt-line 头与协议帧，给配额留出少量协议余量；
+	// 真正的 pack 上限由 git 自己的 receive.maxInputSize 精确卡住。
+	receivePackProtocolOverhead = int64(16 * 1024 * 1024)
+	maxStderrCaptureBytes       = 4096
+	gitProcessWaitDelay         = 2 * time.Second
+)
+
+var gitProtocolTokenPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+=[A-Za-z0-9._-]+$`)
+
+// ServeSmartHTTP 处理 /git/*rest 的全部请求：仅支持 smart HTTP，拒绝 dumb 协议与未知路径，
+// 避免任何 /git/* 落进 SPA 兜底。
+func (g *Git) ServeSmartHTTP(c *gin.Context) {
+	svc := g.service()
+	if svc == nil {
+		c.AbortWithStatus(http.StatusServiceUnavailable)
+		return
+	}
+
+	projectSyncID, action, ok := parseGitPath(c.Param("rest"))
+	if !ok {
+		c.AbortWithStatus(http.StatusNotFound)
+		return
+	}
+
+	// 判断请求动作、方法与所需读写权限。
+	var (
+		gitService string
+		needWrite  bool
+		isInfoRefs bool
+	)
+	switch action {
+	case "info/refs":
+		if c.Request.Method != http.MethodGet {
+			c.AbortWithStatus(http.StatusMethodNotAllowed)
+			return
+		}
+		isInfoRefs = true
+		gitService = c.Query("service")
+		switch gitService {
+		case serviceUploadPack:
+			needWrite = false
+		case serviceReceivePack:
+			needWrite = true
+		default:
+			// 拒绝 dumb HTTP 协议。
+			c.String(http.StatusForbidden, "dumb HTTP protocol is not supported\n")
+			return
+		}
+	case serviceUploadPack:
+		if c.Request.Method != http.MethodPost {
+			c.AbortWithStatus(http.StatusMethodNotAllowed)
+			return
+		}
+		gitService = serviceUploadPack
+		needWrite = false
+	case serviceReceivePack:
+		if c.Request.Method != http.MethodPost {
+			c.AbortWithStatus(http.StatusMethodNotAllowed)
+			return
+		}
+		gitService = serviceReceivePack
+		needWrite = true
+	default:
+		if isDumbGitSubpath(action) {
+			c.String(http.StatusForbidden, "dumb HTTP protocol is not supported\n")
+			return
+		}
+		c.AbortWithStatus(http.StatusNotFound)
+		return
+	}
+
+	// 仅认 Basic 鉴权（忽略用户名，密码为短期 git 凭据或带 git:read/git:write 的个人令牌）。
+	password, hasBasic := parseBasicPassword(c.GetHeader("Authorization"))
+	if !hasBasic {
+		abortUnauthorized(c)
+		return
+	}
+
+	ctx := c.Request.Context()
+	auth, err := svc.AuthenticateGit(ctx, password, needWrite)
+	switch {
+	case errors.Is(err, git_repo_svc.ErrGitUnauthorized):
+		if g.limiter != nil && g.limiter.RecordFailure(ctx, ginctx.ClientIP(c)) {
+			abortRateLimited(c)
+			return
+		}
+		abortUnauthorized(c)
+		return
+	case errors.Is(err, git_repo_svc.ErrGitForbidden):
+		c.AbortWithStatus(http.StatusForbidden)
+		return
+	case err != nil:
+		logger.Ctx(ctx).Error("git_ctr: authenticate failed", zap.Error(err))
+		c.AbortWithStatus(http.StatusInternalServerError)
+		return
+	}
+
+	repo, err := svc.ResolveRepoForGit(ctx, auth.AccountID, projectSyncID)
+	if errors.Is(err, git_repo_svc.ErrRepoNotFound) {
+		c.AbortWithStatus(http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		logger.Ctx(ctx).Error("git_ctr: resolve repo failed", zap.Int64("accountId", auth.AccountID), zap.Error(err))
+		c.AbortWithStatus(http.StatusInternalServerError)
+		return
+	}
+
+	setNoCacheHeaders(c.Writer.Header())
+	gitProtocol, _ := validateGitProtocol(c.GetHeader("Git-Protocol"))
+
+	if isInfoRefs {
+		g.handleInfoRefs(c, repo, gitService, gitProtocol)
+		return
+	}
+	if gitService == serviceUploadPack {
+		g.handleUploadPack(c, repo, gitProtocol)
+		return
+	}
+	g.handleReceivePack(c, svc, repo, auth.AccountID, gitProtocol)
+}
+
+func (g *Git) handleInfoRefs(c *gin.Context, repo *git_repo_svc.ResolvedRepo, gitService, gitProtocol string) {
+	ctx := c.Request.Context()
+	c.Header("Content-Type", "application/x-"+gitService+"-advertisement")
+	c.Status(http.StatusOK)
+
+	// Smart HTTP 响应头 pkt-line：protocol v1 与 v2 都需要先写 # service=<svc>\n + flush。
+	_, _ = io.WriteString(c.Writer, pktLine("# service="+gitService+"\n")+"0000")
+
+	subcmd := strings.TrimPrefix(gitService, "git-")
+	args := baseGitArgs(repo.Dir)
+	args = append(args, subcmd, "--stateless-rpc", "--advertise-refs", repo.Dir)
+	if err := runGitStreaming(ctx, args, gitProtocol, nil, c.Writer); err != nil && ctx.Err() == nil {
+		logger.Ctx(ctx).Warn("git_ctr: info/refs failed",
+			zap.Int64("repoId", repo.ID), zap.String("service", gitService), zap.Error(err))
+	}
+}
+
+func (g *Git) handleUploadPack(c *gin.Context, repo *git_repo_svc.ResolvedRepo, gitProtocol string) {
+	ctx := c.Request.Context()
+	body, closeBody, err := openRequestBody(c.Request, maxUploadPackRequestBytes)
+	if err != nil {
+		c.AbortWithStatus(http.StatusBadRequest)
+		return
+	}
+	defer closeBody()
+
+	c.Header("Content-Type", "application/x-git-upload-pack-result")
+	c.Status(http.StatusOK)
+
+	args := baseGitArgs(repo.Dir)
+	args = append(args, "upload-pack", "--stateless-rpc", repo.Dir)
+	if err := runGitStreaming(ctx, args, gitProtocol, body, c.Writer); err != nil && ctx.Err() == nil {
+		logger.Ctx(ctx).Warn("git_ctr: upload-pack failed",
+			zap.Int64("repoId", repo.ID), zap.Error(err))
+	}
+}
+
+func (g *Git) handleReceivePack(c *gin.Context, svc git_repo_svc.GitRepoSvc, repo *git_repo_svc.ResolvedRepo, accountID int64, gitProtocol string) {
+	ctx := c.Request.Context()
+	unlock, err := svc.LockPush(ctx, repo.ID)
+	if err != nil {
+		logger.Ctx(ctx).Warn("git_ctr: acquire push lock failed",
+			zap.Int64("repoId", repo.ID), zap.Error(err))
+		c.AbortWithStatus(http.StatusServiceUnavailable)
+		return
+	}
+	defer unlock()
+
+	remaining, _, err := svc.RemainingQuota(ctx, accountID)
+	if err != nil {
+		logger.Ctx(ctx).Error("git_ctr: compute remaining quota failed",
+			zap.Int64("accountId", accountID), zap.Error(err))
+		c.AbortWithStatus(http.StatusInternalServerError)
+		return
+	}
+
+	maxDecompressed := remaining + receivePackProtocolOverhead
+	if maxDecompressed < receivePackProtocolOverhead {
+		maxDecompressed = receivePackProtocolOverhead
+	}
+	body, closeBody, err := openRequestBody(c.Request, maxDecompressed)
+	if err != nil {
+		c.AbortWithStatus(http.StatusBadRequest)
+		return
+	}
+	defer closeBody()
+
+	c.Header("Content-Type", "application/x-git-receive-pack-result")
+	c.Status(http.StatusOK)
+
+	// 已无剩余配额时用 sideband channel 3 直接回报可读原因，不返回裸 500。
+	if remaining <= 0 {
+		writeSidebandError(c.Writer, "storage quota exceeded: repository push rejected\n")
+		return
+	}
+
+	args := baseGitArgs(repo.Dir)
+	args = append(args,
+		"-c", "receive.fsckObjects=true",
+		"-c", "receive.denyNonFastForwards=true",
+		"-c", "receive.maxInputSize="+strconv.FormatInt(remaining, 10),
+		"receive-pack", "--stateless-rpc", repo.Dir,
+	)
+	runErr := runGitStreaming(ctx, args, gitProtocol, body, c.Writer)
+	if runErr != nil && ctx.Err() == nil {
+		logger.Ctx(ctx).Warn("git_ctr: receive-pack exited with error",
+			zap.Int64("repoId", repo.ID), zap.Error(runErr))
+	}
+
+	// 推送后重算磁盘占用与默认分支（即便失败也重算一次，保证配额记账与磁盘一致）。
+	refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := svc.RefreshAfterPush(refreshCtx, repo); err != nil {
+		logger.Ctx(ctx).Warn("git_ctr: refresh repo metadata failed",
+			zap.Int64("repoId", repo.ID), zap.Error(err))
+	}
+}
+
+func baseGitArgs(repoDir string) []string {
+	return []string{
+		"-c", "safe.directory=" + repoDir,
+		"-c", "core.hooksPath=/dev/null",
+		"-c", "transfer.hideRefs=refs/agentre/",
+		"-c", "uploadpack.allowAnySHA1InWant=false",
+	}
+}
+
+func runGitStreaming(ctx context.Context, args []string, gitProtocol string, stdin io.Reader, dst http.ResponseWriter) error {
+	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // 参数均由服务端严格构造
+	cmd.WaitDelay = gitProcessWaitDelay
+	env := []string{
+		"PATH=" + os.Getenv("PATH"),
+		"HOME=/tmp",
+		"TMPDIR=/tmp",
+		"GIT_TERMINAL_PROMPT=0",
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL=/dev/null",
+	}
+	if gitProtocol != "" {
+		env = append(env, "GIT_PROTOCOL="+gitProtocol)
+	}
+	cmd.Env = env
+	if stdin != nil {
+		cmd.Stdin = stdin
+	}
+	cmd.Stdout = &flushingWriter{w: dst}
+	var stderr limitedBuffer
+	stderr.limit = maxStderrCaptureBytes
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err != nil {
+		if msg := strings.TrimSpace(stderr.buf.String()); msg != "" {
+			return fmt.Errorf("%w: %s", err, msg)
+		}
+		return err
+	}
+	return nil
+}
+
+type flushingWriter struct {
+	w http.ResponseWriter
+}
+
+func (f *flushingWriter) Write(p []byte) (int, error) {
+	n, err := f.w.Write(p)
+	if flusher, ok := f.w.(http.Flusher); ok {
+		flusher.Flush()
+	}
+	return n, err
+}
+
+type limitedBuffer struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+func (l *limitedBuffer) Write(p []byte) (int, error) {
+	remain := l.limit - l.buf.Len()
+	if remain > 0 {
+		if len(p) > remain {
+			l.buf.Write(p[:remain])
+		} else {
+			l.buf.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
+func openRequestBody(r *http.Request, maxDecompressed int64) (io.Reader, func(), error) {
+	if strings.EqualFold(r.Header.Get("Content-Encoding"), "gzip") {
+		gz, err := gzip.NewReader(r.Body)
+		if err != nil {
+			return nil, func() {}, err
+		}
+		return io.LimitReader(gz, maxDecompressed), func() { _ = gz.Close() }, nil
+	}
+	return io.LimitReader(r.Body, maxDecompressed), func() {}, nil
+}
+
+func parseGitPath(rest string) (projectSyncID, action string, ok bool) {
+	trimmed := strings.TrimPrefix(rest, "/")
+	slash := strings.IndexByte(trimmed, '/')
+	if slash <= 0 {
+		return "", "", false
+	}
+	repoPart := trimmed[:slash]
+	action = trimmed[slash+1:]
+	if !strings.HasSuffix(repoPart, ".git") || action == "" {
+		return "", "", false
+	}
+	projectSyncID = strings.TrimSuffix(repoPart, ".git")
+	if projectSyncID == "" || strings.Contains(projectSyncID, "..") || strings.ContainsAny(projectSyncID, `/\`) {
+		return "", "", false
+	}
+	return projectSyncID, action, true
+}
+
+func isDumbGitSubpath(action string) bool {
+	return action == "HEAD" || action == "objects/info/packs" ||
+		strings.HasPrefix(action, "objects/") || action == "info/packs"
+}
+
+func parseBasicPassword(header string) (string, bool) {
+	if !strings.HasPrefix(header, "Basic ") {
+		return "", false
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(header[len("Basic "):]))
+	if err != nil {
+		return "", false
+	}
+	_, password, ok := strings.Cut(string(raw), ":")
+	if !ok || password == "" {
+		return "", false
+	}
+	return password, true
+}
+
+func validateGitProtocol(raw string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || len(raw) > 64 {
+		return "", false
+	}
+	for _, token := range strings.Split(raw, ":") {
+		if !gitProtocolTokenPattern.MatchString(token) {
+			return "", false
+		}
+	}
+	return raw, true
+}
+
+func pktLine(s string) string {
+	return fmt.Sprintf("%04x%s", len(s)+4, s)
+}
+
+func writeSidebandError(w http.ResponseWriter, msg string) {
+	_, _ = io.WriteString(w, pktLine("\x03"+msg)+"0000")
+	if flusher, ok := w.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+func abortUnauthorized(c *gin.Context) {
+	c.Header("WWW-Authenticate", `Basic realm="agentre"`)
+	c.AbortWithStatus(http.StatusUnauthorized)
+}
+
+func setNoCacheHeaders(h http.Header) {
+	h.Set("Expires", "Fri, 01 Jan 1980 00:00:00 GMT")
+	h.Set("Pragma", "no-cache")
+	h.Set("Cache-Control", "no-cache, max-age=0, must-revalidate")
+}

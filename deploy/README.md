@@ -18,7 +18,7 @@ docker compose -f deploy/docker-compose.yml up -d
 curl http://localhost:8443/v1/healthz
 ```
 
-健康检查应返回 `data.status=ok`、`data.db_ping=true`、`data.redis=true`。MySQL 与 Redis 的数据位于仓库根的 `data/mysql`、`data/redis`，删除即清空；服务端的 `data/`（自动生成的加密密钥就在里面）在具名卷 `server-data` 里。Compose 使用 MySQL `9.7.2`；升级前备份并确认官方升级路径。MySQL `max_allowed_packet` 不要低于 `8 MiB`。
+健康检查应返回 `data.status=ok`、`data.db_ping=true`、`data.redis=true`。MySQL 与 Redis 的数据位于仓库根的 `data/mysql`、`data/redis`，删除即清空；服务端的 `data/`（自动生成的加密密钥与托管 git 仓库目录 `data/git` 都在里面）在具名卷 `server-data` 里。运行镜像基于 Alpine 并包含 `git`，继续以非 root `65532:65532` 与只读根文件系统运行（可写目录仅 `/app/data` 与 `/tmp`）。Helm chart 默认创建 `ReadWriteMany` PVC（`persistence.storageClass`，缺省 `ssd-nfs-client`）并挂载到 `/app/data`（`fsGroup: 65532`），同时挂载 `/tmp` `emptyDir`。Compose 使用 MySQL `9.7.2`；升级前备份并确认官方升级路径。MySQL `max_allowed_packet` 不要低于 `8 MiB`。
 
 配置文件放在 `deploy/`：`.env` 负责镜像、端口、公开 URL、数据库、Redis、OAuth 等变量；`config.docker.yaml` 负责其余配置并挂载到 `/app/configs/config.yaml`。变量模板见 [`.env.example`](.env.example)。常用变量：`SERVER_IMAGE`、`SERVER_PUBLIC_URL`、`DB_DSN`、`REDIS_ADDR`、`REDIS_PASSWORD`、`GH_CLIENT_ID`、`GH_CLIENT_SECRET`、`ENCRYPTION_KEY`、`ENCRYPTION_OLD_KEYS`。公开 URL 必须是浏览器实际访问地址。
 

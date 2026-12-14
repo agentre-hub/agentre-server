@@ -1,6 +1,6 @@
 ARG NODE_IMAGE=node:26-alpine
 ARG GO_IMAGE=golang:1.27-alpine
-ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian12
+ARG RUNTIME_IMAGE=alpine:3.21
 
 FROM ${NODE_IMAGE} AS web
 ARG NPM_REGISTRY=https://registry.npmjs.org
@@ -36,6 +36,12 @@ RUN CGO_ENABLED=0 go build -ldflags "-s -w \
 RUN mkdir -p /out/data && touch /out/data/.keep
 
 FROM ${RUNTIME_IMAGE}
+# 托管 git 仓库需要在运行镜像里调用 git；同时保持以非 root uid 65532 运行。
+RUN apk add --no-cache git ca-certificates tzdata \
+ && addgroup -g 65532 -S agentre \
+ && adduser -u 65532 -S -G agentre -h /app -s /sbin/nologin agentre \
+ && mkdir -p /app/data /app/configs \
+ && chown -R 65532:65532 /app/data
 WORKDIR /app
 COPY --from=go --chown=65532:65532 /out/data /app/data
 COPY --from=go /out/server /app/server

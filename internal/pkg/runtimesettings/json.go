@@ -51,6 +51,10 @@ type releaseJSON struct {
 	ReleaseCacheTTL *int64  `json:"release_cache_ttl"`
 }
 
+type gitJSON struct {
+	GitQuotaBytes *int64 `json:"git_quota_bytes"`
+}
+
 // SectionJSON 把 v 的某一个分节编码成 JSON。时长按**整秒**编码；空列表编码成 []，不是 null。
 func SectionJSON(v Values, section string) (json.RawMessage, error) {
 	var payload any
@@ -83,6 +87,9 @@ func SectionJSON(v Values, section string) (json.RawMessage, error) {
 	case SectionRelease:
 		enabled, baseURL, ttl := v.ReleaseEnabled, v.ReleaseBaseURL, seconds(v.ReleaseCacheTTL)
 		payload = releaseJSON{ReleaseEnabled: &enabled, ReleaseBaseURL: &baseURL, ReleaseCacheTTL: &ttl}
+	case SectionGit:
+		quota := v.GitQuotaBytes
+		payload = gitJSON{GitQuotaBytes: &quota}
 	default:
 		return nil, fmt.Errorf("%w: %q", ErrUnknownSection, section)
 	}
@@ -163,6 +170,12 @@ func ApplySection(cur Values, section string, raw json.RawMessage) (Values, erro
 			out.ReleaseBaseURL = strings.TrimSpace(*p.ReleaseBaseURL)
 		}
 		setDuration(&out.ReleaseCacheTTL, p.ReleaseCacheTTL)
+	case SectionGit:
+		var p gitJSON
+		if err := decodeSection(dec, section, &p); err != nil {
+			return cur, err
+		}
+		setInt64(&out.GitQuotaBytes, p.GitQuotaBytes)
 	default:
 		return cur, fmt.Errorf("%w: %q", ErrUnknownSection, section)
 	}

@@ -18,6 +18,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/controller/ctl_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/device_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/engine_ctr"
+	"github.com/agentre-hub/agentre-server/internal/controller/git_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/healthz_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/passkey_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/personal_token_ctr"
@@ -38,6 +39,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/ctl_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/git_repo_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/personal_token_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/portforward_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/relay_svc"
@@ -80,6 +82,8 @@ type RouterDeps struct {
 	// PersonalTokens 是个人 token 的管理与解析。留给测试注入；为空时取
 	// personal_token_svc.Default()。
 	PersonalTokens personal_token_svc.PersonalTokenSvc
+	// Git 是托管 git 仓库服务。留给测试注入；为空时取 git_repo_svc.Default()。
+	Git git_repo_svc.GitRepoSvc
 
 	// drainer 由 Router 在装配时填上：进程收到停止信号时,用它把这个副本手里的
 	// 长连接逐条礼貌关掉(见 DrainRelays)。
@@ -197,6 +201,7 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	statsCtr := stats_ctr.New()
 	releaseCtr := release_ctr.New()
 	personalTokenCtr := personal_token_ctr.New(r.PersonalTokens)
+	gitCtr := git_ctr.New(r.Git)
 	// 端口转发子域链接（spec 2026-09-21-port-forward-subdomain「地址与路由」）：
 	// 归属判定复用 device_svc.Default()（与 portforward_ctr.New 那一份同一个
 	// DeviceLookup 口径），分配器留给测试注入；为空时取本进程那份
@@ -398,6 +403,8 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		personalTokenCtr.List,
 		personalTokenCtr.Rotate,
 		personalTokenCtr.Delete,
+		// 托管 git 仓库列表（契约 C5）：会话或设备只读访问。
+		gitCtr.ListRepos,
 	)
 
 	// 账号调用方：浏览器会话、设备 access token（含 agrctl 的 cli 设备）与个人 token
@@ -489,6 +496,14 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	// （先于请求体绑定）；agentred 等其余设备由服务层按库内 kind 拒。
 	g.Group("/", middleware.AccountBearerAuth(accountBearer), middleware.DenyCLIAndTokens()).Bind(
 		deviceCtr.MintCLIChild,
+		// 短期 git 凭据：仅 desktop / agentred 设备（cli 与个人令牌在中间件 403，其它类型由服务层拒）。
+		gitCtr.IssueCredential,
+	)
+	// 托管 git 仓库写入（启用 / 停用 / 删除）：仅桌面端设备。
+	g.Group("/", middleware.AccountBearerAuth(accountBearer), middleware.DenyCLIAndTokens(), middleware.RequireDesktop()).Bind(
+		gitCtr.EnableRepo,
+		gitCtr.DisableRepo,
+		gitCtr.DeleteRepo,
 	)
 	// agrctl 资源管理（规格 2026-09-22 agrctl-resource-management「server 执行者」）：
 	// 控制台派发到 agentred 的会话里，agent 调 agrctl，agentred 在会话里审批后转过来。
@@ -530,6 +545,9 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	noSuchPath := func(c *gin.Context) { c.AbortWithStatus(http.StatusNotFound) }
 	g.Any("/fw", noSuchPath)
 	g.Any("/fw/*rest", noSuchPath)
+	// Git smart HTTP（契约 C5）：显式接管 /git 与 /git/*rest，绝不落进 SPA 兜底。
+	g.Any("/git", noSuchPath)
+	g.Any("/git/*rest", gitCtr.ServeSmartHTTP)
 
 	// 转发登录第 2、3 步：控制台上签发一次性授权码。裸 gin 而不是 mux.Bind——它答的是
 	// 浏览器顶层导航的 302，不是 JSON；没登录时要跳登录页而不是 401，所以鉴权在控制器

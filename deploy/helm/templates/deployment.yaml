@@ -50,6 +50,8 @@ spec:
           # 主密钥改成环境变量注入（显式配置优先）：没配就由 secret.yaml 首装生成并保留，
           # 部署者不需要自己跑 openssl。
           env:
+            - name: TMPDIR
+              value: /tmp
             - name: AGENTRE_SERVER_ENCRYPTION_KEY
               valueFrom:
                 secretKeyRef:
@@ -97,6 +99,12 @@ spec:
               mountPath: /app/configs/config.yaml
               subPath: config.yaml
               readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            {{- if .Values.persistence.enabled }}
+            - name: data
+              mountPath: {{ .Values.persistence.mountPath }}
+            {{- end }}
       volumes:
         - name: config
           configMap:
@@ -104,6 +112,13 @@ spec:
             items:
               - key: config.yaml
                 path: config.yaml
+        - name: tmp
+          emptyDir: {}
+        {{- if .Values.persistence.enabled }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "agentre-server.dataClaimName" . }}
+        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

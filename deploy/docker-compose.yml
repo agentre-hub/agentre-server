@@ -7,10 +7,13 @@ services:
     pull_policy: ${SERVER_PULL_POLICY:-always}
     restart: unless-stopped
     ports: ["${SERVER_PORT:-8443}:8443"]
+    read_only: true
+    tmpfs:
+      - /tmp
     volumes:
       - ./config.docker.yaml:/app/configs/config.yaml:ro
-      # 没配 ENCRYPTION_KEY 时服务端会自己生成 data/secret.key，具名卷保证容器重建后
-      # 密钥还在（宿主目录做 bind mount 是 root 所有，65532 写不进去）。
+      # 没配 ENCRYPTION_KEY 时服务端会自己生成 data/secret.key，托管 git 仓库也存在
+      # /app/data/git；具名卷保证容器重建后密钥与仓库都在（宿主 bind mount 是 root 所有，65532 写不进去）。
       - server-data:/app/data
     environment:
       AGENTRE_SERVER_PUBLIC_URL: "${SERVER_PUBLIC_URL:-http://localhost:8443}"

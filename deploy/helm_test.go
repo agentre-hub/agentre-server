@@ -1,7 +1,6 @@
 package deploy
 
 import (
-	"regexp"
 	"strings"
 	"testing"
 
@@ -40,25 +39,6 @@ func runtimeStage(t *testing.T, dockerfile string) string {
 	return strings.Join(lines[start:], "\n")
 }
 
-// namedStage 取 `FROM ... AS <name>` 到下一个 FROM 之间的内容。
-func namedStage(t *testing.T, dockerfile, name string) string {
-	t.Helper()
-
-	lines := strings.Split(dockerfile, "\n")
-	start := -1
-	for i, line := range lines {
-		switch {
-		case start < 0 && strings.HasSuffix(strings.TrimSpace(line), "AS "+name):
-			start = i + 1
-		case start >= 0 && strings.HasPrefix(strings.TrimSpace(line), "FROM "):
-			return strings.Join(lines[start:i], "\n")
-		}
-	}
-	require.NotEqual(t, -1, start, "Dockerfile 里找不到阶段 %s", name)
-
-	return strings.Join(lines[start:], "\n")
-}
-
 func TestRuntimeStageCreatesWritableDataDir(t *testing.T) {
 	t.Parallel()
 
@@ -66,20 +46,11 @@ func TestRuntimeStageCreatesWritableDataDir(t *testing.T) {
 		content := readFile(t, path)
 		stage := runtimeStage(t, content)
 
-		// 运行段是 distroless static，镜像里既没有 shell 也没有 mkdir：RUN 一定构建失败
-		require.NotContains(t, stage, "\nRUN ", "%s 的运行段没有 shell，不能 RUN", path)
+		// 运行段必须自带 git（托管裸仓库与 smart HTTP），并继续以非 root 65532 运行。
+		require.Contains(t, stage, "apk add --no-cache git", "%s 的运行段应安装 git", path)
 		require.Contains(t, stage, "USER "+runAsUser, "%s 的运行段应以 %s 运行", path, runAsUser)
-
-		// data/ 目录只能从有 shell 的阶段整目录 COPY 过来，--chown 才会落到目录本身；
-		// 目录里得有一个占位文件，否则空目录 COPY 过去目标目录根本不会被创建。
-		copyLine := regexp.MustCompile(`(?m)^COPY --from=(\S+) --chown=` + runAsUser + ` /out/data ` + dataMountPath + `$`).
-			FindStringSubmatch(stage)
-		require.Len(t, copyLine, 2,
-			"%s 的运行段应以 %s 身份把准备好的 /out/data COPY 到 %s，否则这个卷不可写", path, runAsUser, dataMountPath)
-
-		source := namedStage(t, content, copyLine[1])
-		require.Contains(t, source, "mkdir -p /out/data", "%s 的 %s 阶段应建出 /out/data", path, copyLine[1])
-		require.Contains(t, source, "touch /out/data/.keep", "%s 的 %s 阶段应放一个占位文件，空目录 COPY 不会创建目标", path, copyLine[1])
+		require.Contains(t, stage, "chown -R "+runAsUser+" "+dataMountPath,
+			"%s 的运行段应把 %s 属主设为 %s", path, dataMountPath, runAsUser)
 	}
 }
 
@@ -169,4 +140,27 @@ func TestHelmDeploymentInjectsEncryptionKey(t *testing.T) {
 
 	// values.yaml 要把这个开关写出来，部署者才知道自备 Secret 怎么接
 	require.Contains(t, readFile(t, helmDir+"/values.yaml"), "existingSecret:")
+}
+
+func TestHelmPersistenceAndReadOnlyRootFS(t *testing.T) {
+	t.Parallel()
+
+	values := readFile(t, helmDir+"/values.yaml")
+	require.Contains(t, values, "fsGroup: 65532")
+	require.Contains(t, values, "readOnlyRootFilesystem: true")
+	require.Contains(t, values, "storageClass: ssd-nfs-client")
+	require.Contains(t, values, "ReadWriteMany")
+	require.Contains(t, values, "mountPath: /app/data")
+
+	pvc := helmTemplate(t, "pvc.yaml")
+	require.Contains(t, pvc, "kind: PersistentVolumeClaim")
+	require.Contains(t, pvc, `"helm.sh/resource-policy": keep`)
+	require.Contains(t, pvc, "storageClassName:")
+	require.Contains(t, pvc, `include "agentre-server.dataClaimName"`)
+
+	deployment := helmTemplate(t, "deployment.yaml")
+	require.Contains(t, deployment, "mountPath: /tmp")
+	require.Contains(t, deployment, "emptyDir: {}")
+	require.Contains(t, deployment, "persistentVolumeClaim:")
+	require.Contains(t, deployment, `include "agentre-server.dataClaimName"`)
 }

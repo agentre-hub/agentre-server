@@ -36,7 +36,7 @@ type IntrospectResponse struct {
 	// 接收方按自己的缓存时长复查。
 	ExpiresIn int64 `json:"expires_in"`
 	// Scopes 是个人 token 被授予的范围（read / chat / approve / resources:write /
-	// devices:write）；其余凭据不带这一格，能力由 Kind 决定。
+	// devices:write / git:read / git:write）；其余凭据不带这一格，能力由 Kind 决定。
 	Scopes []string `json:"scopes,omitempty"`
 	// TokenName 是个人 token 在账号里的名字；其余凭据不带这一格。
 	TokenName string `json:"token_name,omitempty"`
