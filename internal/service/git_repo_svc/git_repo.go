@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
@@ -24,6 +25,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/git_repo_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/dberr"
+	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
 	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/repository/git_repo_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
@@ -41,22 +43,35 @@ var (
 	ErrRepoNotFound = errors.New("git repo not found")
 )
 
-const uniqueKeyUserProject = "uk_git_repos_user_project"
+const (
+	uniqueKeyUserProject  = "uk_git_repos_user_project"
+	maxUpstreamURLBytes   = 1024
+	maxUpstreamTokenBytes = 1000
+)
 
 // RepoView 是仓库列表与启用答复的领域视图。
 type RepoView struct {
-	ProjectSyncID    string
-	URL              string
-	UpstreamURL      string
-	UpstreamTokenSet bool
-	DefaultBranch    string
-	SizeBytes        int64
-	QuotaBytes       int64
-	LastSyncAt       int64
-	LastSyncOk       bool
-	LastSyncError    string
-	Empty            bool
-	Enabled          bool
+	ProjectSyncID     string
+	URL               string
+	UpstreamURL       string
+	UpstreamTokenSet  bool
+	DefaultBranch     string
+	SizeBytes         int64
+	QuotaBytes        int64
+	LastSyncAt        int64
+	LastSyncOk        bool
+	LastSyncError     string
+	LastSyncErrorCode string
+	UpstreamState     string
+	Empty             bool
+	Enabled           bool
+}
+
+// EnableInput 是启用或更新托管仓库上游配置时的输入。
+// UpstreamToken 为 nil 表示保留已存令牌；指向空串表示清除已存令牌。
+type EnableInput struct {
+	UpstreamURL   string
+	UpstreamToken *string
 }
 
 // Credential 是签发给桌面端或 agentred 的短期 git 凭据（仅用于 /git/*）。
@@ -89,22 +104,37 @@ type PATResolver interface {
 
 // Config 是构造 gitRepoSvc 的全部外部依赖。
 type Config struct {
-	DataDir   string
-	PublicURL string
-	Redis     *goredis.Client
-	CredStore CredStore
-	Gate      user_svc.AccountGate
-	PAT       PATResolver
-	Locker    PushLocker
-	Now       func() int64
+	DataDir              string
+	PublicURL            string
+	AllowPrivateUpstream bool
+	Redis                *goredis.Client
+	CredStore            CredStore
+	Gate                 user_svc.AccountGate
+	PAT                  PATResolver
+	Locker               PushLocker
+	UpstreamCipher       *providerkey.Cipher
+	LookupIP             LookupIPFunc
+	SSLCAInfo            string
+	SyncTimeout          time.Duration
+	CloneTimeout         time.Duration
+	SyncConcurrency      int
+	Now                  func() int64
 }
 
 // GitRepoSvc 是 git 托管领域服务接口。
 type GitRepoSvc interface {
 	List(ctx context.Context, userID int64) ([]RepoView, error)
-	Enable(ctx context.Context, userID int64, projectSyncID string) (*RepoView, error)
+	Enable(ctx context.Context, userID int64, projectSyncID string, in EnableInput) (*RepoView, error)
 	Disable(ctx context.Context, userID int64, projectSyncID string) error
 	Delete(ctx context.Context, userID int64, projectSyncID string) error
+	SyncUpstream(ctx context.Context, userID int64, projectSyncID string) (*RepoView, error)
+	SyncAllUpstreams(ctx context.Context) error
+	PushUpstream(ctx context.Context, userID int64, projectSyncID, base string) (*UpstreamPushStatus, error)
+	Heads(ctx context.Context, userID int64, projectSyncID string) (*HeadsResult, error)
+	Range(ctx context.Context, userID int64, projectSyncID, base, head string, direct bool) (*RangeResult, error)
+	FileAt(ctx context.Context, userID int64, projectSyncID, commit, path string) (*FileResult, error)
+	Merge(ctx context.Context, userID int64, projectSyncID string, in MergeInput) (*MergeResult, error)
+	EnsureUpstreamTokens(ctx context.Context) error
 	PurgeUserDir(ctx context.Context, userID int64) error
 	IssueCredential(ctx context.Context, accountID, deviceID int64, deviceKind string) (*Credential, error)
 	AuthenticateGit(ctx context.Context, password string, needWrite bool) (*GitAuth, error)
@@ -113,6 +143,8 @@ type GitRepoSvc interface {
 	RefreshAfterPush(ctx context.Context, repo *ResolvedRepo) error
 	LockPush(ctx context.Context, repoID int64) (func(), error)
 	RepoDir(userID, repoID int64) string
+	WaitBackground(ctx context.Context) error
+	Stop(ctx context.Context)
 }
 
 var defaultSvc GitRepoSvc
@@ -122,13 +154,26 @@ func SetDefault(s GitRepoSvc)   { defaultSvc = s }
 func New(cfg Config) GitRepoSvc { return newService(cfg) }
 
 type gitRepoSvc struct {
-	dataDir   string
-	publicURL string
-	creds     CredStore
-	gate      user_svc.AccountGate
-	pat       PATResolver
-	locker    PushLocker
-	now       func() int64
+	dataDir              string
+	publicURL            string
+	allowPrivateUpstream bool
+	creds                CredStore
+	gate                 user_svc.AccountGate
+	pat                  PATResolver
+	locker               PushLocker
+	cipher               *providerkey.Cipher
+	lookupIP             LookupIPFunc
+	sslCAInfo            string
+	syncTimeout          time.Duration
+	cloneTimeout         time.Duration
+	syncConcurrency      int
+	now                  func() int64
+	cloneMu              sync.Mutex
+	cloning              map[int64]struct{}
+	stopped              bool
+	bgWg                 sync.WaitGroup
+	bgStopCtx            context.Context
+	bgCancel             context.CancelFunc
 }
 
 func newService(cfg Config) *gitRepoSvc {
@@ -152,15 +197,45 @@ func newService(cfg Config) *gitRepoSvc {
 	if locker == nil && cfg.Redis != nil {
 		locker = newRedisPushLocker(cfg.Redis)
 	}
-	return &gitRepoSvc{
-		dataDir:   dataDir,
-		publicURL: strings.TrimRight(strings.TrimSpace(cfg.PublicURL), "/"),
-		creds:     creds,
-		gate:      cfg.Gate,
-		pat:       cfg.PAT,
-		locker:    locker,
-		now:       now,
+	syncTimeout := cfg.SyncTimeout
+	if syncTimeout <= 0 {
+		syncTimeout = defaultUpstreamSyncTimeout
 	}
+	cloneTimeout := cfg.CloneTimeout
+	if cloneTimeout <= 0 {
+		cloneTimeout = defaultUpstreamCloneTimeout
+	}
+	syncConcurrency := cfg.SyncConcurrency
+	if syncConcurrency <= 0 {
+		syncConcurrency = defaultUpstreamSyncConcurrency
+	}
+	bgStopCtx, bgCancel := context.WithCancel(context.Background())
+	return &gitRepoSvc{
+		dataDir:              dataDir,
+		publicURL:            strings.TrimRight(strings.TrimSpace(cfg.PublicURL), "/"),
+		allowPrivateUpstream: cfg.AllowPrivateUpstream,
+		creds:                creds,
+		gate:                 cfg.Gate,
+		pat:                  cfg.PAT,
+		locker:               locker,
+		cipher:               cfg.UpstreamCipher,
+		lookupIP:             cfg.LookupIP,
+		sslCAInfo:            cfg.SSLCAInfo,
+		syncTimeout:          syncTimeout,
+		cloneTimeout:         cloneTimeout,
+		syncConcurrency:      syncConcurrency,
+		now:                  now,
+		cloning:              make(map[int64]struct{}),
+		bgStopCtx:            bgStopCtx,
+		bgCancel:             bgCancel,
+	}
+}
+
+func (s *gitRepoSvc) upstreamCipher() *providerkey.Cipher {
+	if s.cipher != nil {
+		return s.cipher
+	}
+	return providerkey.DefaultGitUpstream()
 }
 
 func (s *gitRepoSvc) accountGate() user_svc.AccountGate {
@@ -194,14 +269,25 @@ func (s *gitRepoSvc) repoURL(projectSyncID string) string {
 }
 
 func (s *gitRepoSvc) toView(row *git_repo_entity.GitRepo) RepoView {
+	syncErr := row.LastSyncErrorDetail
+	if syncErr == "" {
+		syncErr = row.LastSyncErrorCode
+	}
 	return RepoView{
-		ProjectSyncID: row.ProjectSyncID,
-		URL:           s.repoURL(row.ProjectSyncID),
-		DefaultBranch: row.DefaultBranch,
-		SizeBytes:     row.SizeBytes,
-		QuotaBytes:    runtimesettings.Current().GitQuotaBytes,
-		Empty:         row.DefaultBranch == "",
-		Enabled:       row.IsEnabled(),
+		ProjectSyncID:     row.ProjectSyncID,
+		URL:               s.repoURL(row.ProjectSyncID),
+		UpstreamURL:       row.UpstreamURL,
+		UpstreamTokenSet:  row.UpstreamTokenEnc != "",
+		DefaultBranch:     row.DefaultBranch,
+		SizeBytes:         row.SizeBytes,
+		QuotaBytes:        runtimesettings.Current().GitQuotaBytes,
+		LastSyncAt:        row.LastSyncAt,
+		LastSyncOk:        row.LastSyncOk,
+		LastSyncError:     syncErr,
+		LastSyncErrorCode: row.LastSyncErrorCode,
+		UpstreamState:     row.UpstreamState,
+		Empty:             row.DefaultBranch == "",
+		Enabled:           row.IsEnabled(),
 	}
 }
 
@@ -217,11 +303,32 @@ func (s *gitRepoSvc) List(ctx context.Context, userID int64) ([]RepoView, error)
 	return out, nil
 }
 
-func (s *gitRepoSvc) Enable(ctx context.Context, userID int64, projectSyncID string) (*RepoView, error) {
+func (s *gitRepoSvc) Enable(ctx context.Context, userID int64, projectSyncID string, in EnableInput) (*RepoView, error) {
 	projectSyncID = strings.TrimSpace(projectSyncID)
 	if projectSyncID == "" {
 		return nil, i18n.NewError(ctx, code.InvalidParameter)
 	}
+	upstreamURL := strings.TrimSpace(in.UpstreamURL)
+	if len(upstreamURL) > maxUpstreamURLBytes {
+		return nil, i18n.NewError(ctx, code.InvalidParameter)
+	}
+	if in.UpstreamToken != nil && len(*in.UpstreamToken) > maxUpstreamTokenBytes {
+		return nil, i18n.NewError(ctx, code.InvalidParameter)
+	}
+	if upstreamURL == "" && in.UpstreamToken != nil && *in.UpstreamToken != "" {
+		return nil, i18n.NewError(ctx, code.InvalidParameter)
+	}
+	if upstreamURL != "" {
+		pinned, err := validateAndPinUpstreamURL(ctx, upstreamURL, s.allowPrivateUpstream, s.lookupIP)
+		if err != nil {
+			return nil, i18n.NewError(ctx, code.InvalidParameter)
+		}
+		if len(pinned.URL) > maxUpstreamURLBytes {
+			return nil, i18n.NewError(ctx, code.InvalidParameter)
+		}
+		upstreamURL = pinned.URL
+	}
+
 	// 项目必须存在、未删除且属于当前账号。
 	proj, err := sync_repo.SyncObject().Find(ctx, userID, projectSyncID)
 	if err != nil {
@@ -237,15 +344,27 @@ func (s *gitRepoSvc) Enable(ctx context.Context, userID int64, projectSyncID str
 		return nil, err
 	}
 	if existing != nil {
-		return s.enableExisting(ctx, userID, existing, now)
+		return s.enableExisting(ctx, userID, existing, upstreamURL, in.UpstreamToken, now)
+	}
+
+	tokenEnc, err := s.resolveUpstreamTokenEnc(userID, projectSyncID, "", "", upstreamURL, in.UpstreamToken)
+	if err != nil {
+		return nil, err
+	}
+	initialState := git_repo_entity.UpstreamStateNone
+	if upstreamURL != "" {
+		initialState = git_repo_entity.UpstreamStateCloning
 	}
 
 	row := &git_repo_entity.GitRepo{
-		UserID:        userID,
-		ProjectSyncID: projectSyncID,
-		Status:        git_repo_entity.StatusEnabled,
-		Createtime:    now,
-		Updatetime:    now,
+		UserID:           userID,
+		ProjectSyncID:    projectSyncID,
+		UpstreamURL:      upstreamURL,
+		UpstreamTokenEnc: tokenEnc,
+		UpstreamState:    initialState,
+		Status:           git_repo_entity.StatusEnabled,
+		Createtime:       now,
+		Updatetime:       now,
 	}
 	if err := git_repo_repo.GitRepo().Create(ctx, row); err != nil {
 		// 并发首次启用撞上唯一键时，败者回查并复用胜者建好的仓库。
@@ -255,7 +374,7 @@ func (s *gitRepoSvc) Enable(ctx context.Context, userID int64, projectSyncID str
 				return nil, findErr
 			}
 			if winner != nil {
-				return s.enableExisting(ctx, userID, winner, now)
+				return s.enableExisting(ctx, userID, winner, upstreamURL, in.UpstreamToken, now)
 			}
 		}
 		return nil, err
@@ -265,11 +384,22 @@ func (s *gitRepoSvc) Enable(ctx context.Context, userID int64, projectSyncID str
 		_, _ = git_repo_repo.GitRepo().Delete(ctx, row.ID)
 		return nil, err
 	}
+	if row.UpstreamURL != "" {
+		// 首次克隆（默认分支为空）在受追踪的后台协程中异步执行，Enable 立即返回 cloning。
+		s.startFirstClone(ctx, row.ID)
+	}
 	v := s.toView(row)
 	return &v, nil
 }
 
-func (s *gitRepoSvc) enableExisting(ctx context.Context, userID int64, existing *git_repo_entity.GitRepo, now int64) (*RepoView, error) {
+func (s *gitRepoSvc) enableExisting(
+	ctx context.Context,
+	userID int64,
+	existing *git_repo_entity.GitRepo,
+	upstreamURL string,
+	upstreamToken *string,
+	now int64,
+) (*RepoView, error) {
 	if !existing.IsEnabled() {
 		if err := git_repo_repo.GitRepo().UpdateStatus(ctx, existing.ID, git_repo_entity.StatusEnabled, now); err != nil {
 			return nil, err
@@ -280,8 +410,101 @@ func (s *gitRepoSvc) enableExisting(ctx context.Context, userID int64, existing 
 	if err := s.ensureBareRepo(ctx, userID, existing.ID); err != nil {
 		return nil, err
 	}
+
+	tokenEnc, err := s.resolveUpstreamTokenEnc(userID, existing.ProjectSyncID, existing.UpstreamURL, existing.UpstreamTokenEnc, upstreamURL, upstreamToken)
+	if err != nil {
+		return nil, err
+	}
+	upstreamChanged := upstreamURL != existing.UpstreamURL || tokenEnc != existing.UpstreamTokenEnc
+	needMarkCloning := upstreamURL != "" && existing.DefaultBranch == "" && existing.UpstreamState != git_repo_entity.UpstreamStateCloning
+	if upstreamChanged || needMarkCloning {
+		nextState := git_repo_entity.UpstreamStateNone
+		if upstreamURL != "" {
+			if existing.DefaultBranch == "" {
+				nextState = git_repo_entity.UpstreamStateCloning
+			} else if existing.UpstreamState == git_repo_entity.UpstreamStatePendingPush && sameUpstreamHost(existing.UpstreamURL, upstreamURL) {
+				nextState = git_repo_entity.UpstreamStatePendingPush
+			} else {
+				nextState = git_repo_entity.UpstreamStateOK
+			}
+		}
+		if err := git_repo_repo.GitRepo().UpdateUpstreamConfig(ctx, existing.ID, upstreamURL, tokenEnc, nextState, now); err != nil {
+			return nil, err
+		}
+		existing.UpstreamURL = upstreamURL
+		existing.UpstreamTokenEnc = tokenEnc
+		existing.UpstreamState = nextState
+		existing.Updatetime = now
+		if upstreamURL == "" {
+			existing.LastSyncAt = 0
+			existing.LastSyncOk = false
+			existing.LastSyncErrorCode = ""
+			existing.LastSyncErrorDetail = ""
+			existing.PendingPushBranch = ""
+		} else if nextState != git_repo_entity.UpstreamStatePendingPush {
+			existing.PendingPushBranch = ""
+		}
+	}
+	if existing.UpstreamURL != "" {
+		if existing.DefaultBranch == "" {
+			s.startFirstClone(ctx, existing.ID)
+		} else if upstreamChanged {
+			s.syncBestEffortOnEnable(ctx, existing)
+		}
+	}
 	v := s.toView(existing)
 	return &v, nil
+}
+
+// resolveUpstreamTokenEnc 按契约 C5 解析更新后的密文令牌：
+// - 未传（nil）：同主机保留原密文，换主机或清空上游则丢弃原令牌；
+// - 显式空串（""）：清除令牌；
+// - 非空明文：使用 PurposeGitUpstreamToken 子密钥加密。
+func (s *gitRepoSvc) resolveUpstreamTokenEnc(
+	userID int64,
+	projectSyncID string,
+	prevURL, prevEnc, newURL string,
+	newToken *string,
+) (string, error) {
+	if newURL == "" {
+		return "", nil
+	}
+	if newToken == nil {
+		if sameUpstreamHost(prevURL, newURL) {
+			return prevEnc, nil
+		}
+		return "", nil
+	}
+	if *newToken == "" {
+		return "", nil
+	}
+	cipher := s.upstreamCipher()
+	if cipher == nil {
+		return "", providerkey.ErrNotConfigured
+	}
+	return cipher.Seal(providerkey.Ref{UserID: userID, SyncID: projectSyncID}, *newToken)
+}
+
+func (s *gitRepoSvc) syncBestEffortOnEnable(ctx context.Context, row *git_repo_entity.GitRepo) {
+	unlock, err := s.LockPush(ctx, row.ID)
+	if err != nil {
+		logger.Ctx(ctx).Warn("git_repo_svc: lock failed on enable sync",
+			zap.Int64("repoId", row.ID), zap.Error(err))
+		return
+	}
+	defer unlock()
+
+	reloaded, err := s.reloadRepoUnderLock(ctx, row.ID, true)
+	if err != nil {
+		logger.Ctx(ctx).Warn("git_repo_svc: reload failed on enable sync",
+			zap.Int64("repoId", row.ID), zap.Error(err))
+		return
+	}
+	if reloaded == nil {
+		return
+	}
+	_ = s.syncLocked(ctx, reloaded)
+	*row = *reloaded
 }
 
 func (s *gitRepoSvc) Disable(ctx context.Context, userID int64, projectSyncID string) error {

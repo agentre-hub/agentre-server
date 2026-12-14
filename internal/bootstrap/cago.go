@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -76,9 +77,10 @@ type ServerConfig struct {
 	Git GitConfig `yaml:"git"`
 }
 
-// GitConfig 保存 git 托管的静态目录配置。
+// GitConfig 保存 git 托管的静态目录与上游安全配置。
 type GitConfig struct {
-	DataDir string `yaml:"data_dir"`
+	DataDir              string `yaml:"data_dir"`
+	AllowPrivateUpstream bool   `yaml:"allow_private_upstream"`
 }
 
 // WebAuthnConfig 是通行密钥的 Relying Party 配置。
@@ -165,6 +167,11 @@ func LoadServerConfig(ctx context.Context, cfg *configs.Config) *ServerConfig {
 	setIfPresent("AGENTRE_SERVER_ENCRYPTION_KEY", &out.EncryptionKey)
 	setIfPresent("AGENTRE_SERVER_ENCRYPTION_OLD_KEYS", &out.EncryptionOldKeys)
 	setIfPresent("AGENTRE_SERVER_GIT_DATA_DIR", &out.Git.DataDir)
+	if v, ok := os.LookupEnv("AGENTRE_SERVER_GIT_ALLOW_PRIVATE_UPSTREAM"); ok {
+		if parsed, err := strconv.ParseBool(strings.TrimSpace(v)); err == nil {
+			out.Git.AllowPrivateUpstream = parsed
+		}
+	}
 	if strings.TrimSpace(out.Git.DataDir) == "" {
 		out.Git.DataDir = "data/git"
 	}
@@ -283,9 +290,10 @@ func RegisterDefaults(cfg *ServerConfig) {
 	// 重启。这里只装配「共享缓存 + 默认上游」这两样不随设置变的东西。
 	release_svc.SetDefault(release_svc.New(release_svc.NewGithubUpstream(), redis.Default()))
 	git_repo_svc.SetDefault(git_repo_svc.New(git_repo_svc.Config{
-		DataDir:   cfg.Git.DataDir,
-		PublicURL: cfg.PublicURL,
-		Redis:     redis.Default(),
+		DataDir:              cfg.Git.DataDir,
+		PublicURL:            cfg.PublicURL,
+		AllowPrivateUpstream: cfg.Git.AllowPrivateUpstream,
+		Redis:                redis.Default(),
 	}))
 
 	hostname, err := os.Hostname()

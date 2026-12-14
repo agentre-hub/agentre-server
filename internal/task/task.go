@@ -62,6 +62,8 @@ func Task(ctx context.Context, _ *configs.Config) error {
 	// 周期，这正是「多副本下不重复拉取」的落点：同一周期内两个副本各跑一次时，只有
 	// 抢到锁的那个会真的问上游。
 	add("*/30 * * * *", "pull_latest_release", 25*time.Minute, crontab.PullLatestRelease)
+	// 托管 git 仓库上游同步：每 10 分钟拉取所有已配置上游仓库的基线分支；锁 TTL 略短于周期。
+	add("*/10 * * * *", "sync_git_upstreams", 9*time.Minute, crontab.SyncGitUpstreams)
 	return errors.Join(failures...)
 }
 

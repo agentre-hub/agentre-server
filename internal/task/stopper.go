@@ -7,6 +7,7 @@ import (
 	"github.com/cago-frame/cago"
 	"github.com/cago-frame/cago/configs"
 
+	"github.com/agentre-hub/agentre-server/internal/service/git_repo_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/mirror_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/portforward_svc"
 )
@@ -85,5 +86,19 @@ func PortForwardResident() cago.Component {
 			return
 		}
 		pool.Stop(ctx)
+	})
+}
+
+const gitRepoStopBudget = 5 * time.Second
+
+// GitRepoResident 是托管 git 后台克隆任务在 cago 生命周期里的收工挂钩：
+// 进程退出时取消仍在进行的首次克隆并等待其收尾，未完成的首次克隆由重启后的定时任务接续。
+func GitRepoResident() cago.Component {
+	return StopperOnShutdown(gitRepoStopBudget, func(ctx context.Context) {
+		svc := git_repo_svc.Default()
+		if svc == nil {
+			return
+		}
+		svc.Stop(ctx)
 	})
 }

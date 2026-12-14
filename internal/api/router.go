@@ -403,9 +403,18 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		personalTokenCtr.List,
 		personalTokenCtr.Rotate,
 		personalTokenCtr.Delete,
-		// 托管 git 仓库列表（契约 C5）：会话或设备只读访问。
+		// 托管 git 仓库列表与上游同步（契约 C5）：会话或设备访问。
 		gitCtr.ListRepos,
+		gitCtr.SyncRepo,
 	)
+	// 托管 git 仓库读/合并/推回上游端点（契约 C5）：裸 gin 处理器以便将 gitkit.Error 写成
+	// 带 {code, detail, files} 的结构化错误信封。
+	gitOps := g.Group("/", middleware.SessionOrDeviceAuth(bearer, consoleOrigins))
+	gitOps.GET("/v1/git/repos/:project/heads", gitCtr.Heads)
+	gitOps.GET("/v1/git/repos/:project/range", gitCtr.Range)
+	gitOps.GET("/v1/git/repos/:project/file", gitCtr.File)
+	gitOps.POST("/v1/git/repos/:project/merge", gitCtr.Merge)
+	gitOps.POST("/v1/git/repos/:project/push-upstream", gitCtr.PushUpstream)
 
 	// 账号调用方：浏览器会话、设备 access token（含 agrctl 的 cli 设备）与个人 token
 	// （规格 2026-11-25「个人 token 与范围」）。个人 token 只进这一组、且逐条带范围——这里

@@ -2,15 +2,18 @@ package git_repo_svc
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/cago-frame/cago/pkg/consts"
+	"github.com/cago-frame/cago/pkg/utils/httputils"
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -20,6 +23,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/git_repo_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/personal_token_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
+	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo/mock_device_repo"
@@ -133,7 +137,7 @@ func TestEnable_CreatesBareRepoAndUsesIntegerOnlyPath(t *testing.T) {
 		return nil
 	})
 
-	view, err := d.svc.Enable(ctx, 7, "proj-abc")
+	view, err := d.svc.Enable(ctx, 7, "proj-abc", EnableInput{})
 	require.NoError(t, err)
 	assert.Equal(t, "proj-abc", view.ProjectSyncID)
 	assert.Equal(t, "https://app.example.com/git/proj-abc.git", view.URL)
@@ -151,19 +155,19 @@ func TestEnable_RejectsMissingOrDeletedProject(t *testing.T) {
 	ctx := context.Background()
 
 	d.syncObjs.EXPECT().Find(ctx, int64(7), "missing").Return(nil, nil)
-	_, err := d.svc.Enable(ctx, 7, "missing")
+	_, err := d.svc.Enable(ctx, 7, "missing", EnableInput{})
 	require.Error(t, err)
 
 	d.syncObjs.EXPECT().Find(ctx, int64(7), "deleted").Return(&sync_entity.SyncObject{
 		UserID: 7, SyncID: "deleted", Kind: syncwire.KindProject, DeletedAt: 123,
 	}, nil)
-	_, err = d.svc.Enable(ctx, 7, "deleted")
+	_, err = d.svc.Enable(ctx, 7, "deleted", EnableInput{})
 	require.Error(t, err)
 
 	d.syncObjs.EXPECT().Find(ctx, int64(7), "not-project").Return(&sync_entity.SyncObject{
 		UserID: 7, SyncID: "not-project", Kind: syncwire.KindAgent, DeletedAt: 0,
 	}, nil)
-	_, err = d.svc.Enable(ctx, 7, "not-project")
+	_, err = d.svc.Enable(ctx, 7, "not-project", EnableInput{})
 	require.Error(t, err)
 }
 
@@ -331,7 +335,7 @@ func TestEnable_ConcurrentDuplicateKeyReturnsExistingRepo(t *testing.T) {
 		d.gitRepos.EXPECT().FindByProject(ctx, int64(7), "proj-race").Return(winner, nil),
 	)
 
-	view, err := d.svc.Enable(ctx, 7, "proj-race")
+	view, err := d.svc.Enable(ctx, 7, "proj-race", EnableInput{})
 	require.NoError(t, err)
 	require.NotNil(t, view)
 	assert.Equal(t, "proj-race", view.ProjectSyncID)
@@ -376,4 +380,27 @@ func TestDirSizeBytes_IgnoresVanishedFiles(t *testing.T) {
 	// 根目录本身不存在时仍应返回 fs.ErrNotExist。
 	_, err := dirSizeBytes(filepath.Join(root, "does-not-exist"))
 	assert.ErrorIs(t, err, fs.ErrNotExist)
+}
+
+func TestEnable_RejectsOverlongUpstreamURLOrToken(t *testing.T) {
+	d := newTestSvc(t)
+	d.svc.lookupIP = staticLookup("93.184.216.34")
+	ctx := context.Background()
+
+	// 超过 1024 字节的上游 URL 必须在校验阶段返回 InvalidParameter，而不是落库报错。
+	longURL := "https://github.com/org/" + strings.Repeat("a", 1025-len("https://github.com/org/"))
+	_, err := d.svc.Enable(ctx, 7, "proj-long-url", EnableInput{UpstreamURL: longURL})
+	var httpErr *httputils.Error
+	require.True(t, errors.As(err, &httpErr), "expected httputils.Error, got %v", err)
+	assert.Equal(t, code.InvalidParameter, httpErr.Code)
+
+	// 超过 1000 字节的令牌同理。
+	longTok := strings.Repeat("t", 1001)
+	_, err = d.svc.Enable(ctx, 7, "proj-long-tok", EnableInput{
+		UpstreamURL:   "https://github.com/org/repo.git",
+		UpstreamToken: &longTok,
+	})
+	httpErr = nil
+	require.True(t, errors.As(err, &httpErr), "expected httputils.Error, got %v", err)
+	assert.Equal(t, code.InvalidParameter, httpErr.Code)
 }

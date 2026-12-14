@@ -46,6 +46,7 @@ func TestMasterKeyInstallAndProviderKeyCheckRunAfterMigrationsAndBeforeServing(t
 		"migrations.RunMigrations",
 		"engine_svc.InstallMasterKey",
 		"engine_svc.EnsureProviderKeys",
+		"git_repo_svc.EnsureUpstreamTokens",
 		"task.Task",
 		"mux.HTTP",
 	)

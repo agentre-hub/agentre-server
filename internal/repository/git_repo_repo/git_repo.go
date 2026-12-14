@@ -21,6 +21,11 @@ type GitRepoRepo interface {
 	Create(ctx context.Context, row *git_repo_entity.GitRepo) error
 	UpdateStatus(ctx context.Context, id int64, status int8, nowMs int64) error
 	UpdateSizeAndBranch(ctx context.Context, id int64, sizeBytes int64, defaultBranch string, nowMs int64) error
+	UpdateUpstreamConfig(ctx context.Context, id int64, upstreamURL, tokenEnc, upstreamState string, nowMs int64) error
+	UpdateSyncStatus(ctx context.Context, id int64, syncAt int64, ok bool, errCode, errDetail, upstreamState, pendingPushBranch string, nowMs int64) error
+	UpdateUpstreamToken(ctx context.Context, id int64, tokenEnc string, nowMs int64) error
+	ListEnabledWithUpstream(ctx context.Context, afterID int64, limit int) ([]*git_repo_entity.GitRepo, error)
+	ListWithUpstreamToken(ctx context.Context, afterID int64, limit int) ([]*git_repo_entity.GitRepo, error)
 	Delete(ctx context.Context, id int64) (bool, error)
 	SumSizeByUser(ctx context.Context, userID int64) (int64, error)
 }
@@ -73,6 +78,70 @@ func (r *repo) UpdateSizeAndBranch(ctx context.Context, id int64, sizeBytes int6
 		"default_branch": defaultBranch,
 		"updatetime":     nowMs,
 	}).Error
+}
+
+func (r *repo) UpdateUpstreamConfig(ctx context.Context, id int64, upstreamURL, tokenEnc, upstreamState string, nowMs int64) error {
+	updates := map[string]any{
+		"upstream_url":       upstreamURL,
+		"upstream_token_enc": tokenEnc,
+		"upstream_state":     upstreamState,
+		"updatetime":         nowMs,
+	}
+	if upstreamURL == "" {
+		updates["last_sync_at"] = int64(0)
+		updates["last_sync_ok"] = false
+		updates["last_sync_error_code"] = ""
+		updates["last_sync_error_detail"] = ""
+		updates["pending_push_branch"] = ""
+	} else if upstreamState != git_repo_entity.UpstreamStatePendingPush {
+		updates["pending_push_branch"] = ""
+	}
+	return db.Ctx(ctx).Model(&git_repo_entity.GitRepo{}).Where("id=?", id).Updates(updates).Error
+}
+
+func (r *repo) UpdateSyncStatus(ctx context.Context, id int64, syncAt int64, ok bool, errCode, errDetail, upstreamState, pendingPushBranch string, nowMs int64) error {
+	return db.Ctx(ctx).Model(&git_repo_entity.GitRepo{}).Where("id=?", id).Updates(map[string]any{
+		"last_sync_at":           syncAt,
+		"last_sync_ok":           ok,
+		"last_sync_error_code":   errCode,
+		"last_sync_error_detail": errDetail,
+		"upstream_state":         upstreamState,
+		"pending_push_branch":    pendingPushBranch,
+		"updatetime":             nowMs,
+	}).Error
+}
+
+func (r *repo) UpdateUpstreamToken(ctx context.Context, id int64, tokenEnc string, nowMs int64) error {
+	return db.Ctx(ctx).Model(&git_repo_entity.GitRepo{}).Where("id=?", id).Updates(map[string]any{
+		"upstream_token_enc": tokenEnc,
+		"updatetime":         nowMs,
+	}).Error
+}
+
+func (r *repo) ListEnabledWithUpstream(ctx context.Context, afterID int64, limit int) ([]*git_repo_entity.GitRepo, error) {
+	var out []*git_repo_entity.GitRepo
+	err := db.Ctx(ctx).
+		Where("status=? AND upstream_url<>'' AND id>?", git_repo_entity.StatusEnabled, afterID).
+		Order("id").
+		Limit(limit).
+		Find(&out).Error
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (r *repo) ListWithUpstreamToken(ctx context.Context, afterID int64, limit int) ([]*git_repo_entity.GitRepo, error) {
+	var out []*git_repo_entity.GitRepo
+	err := db.Ctx(ctx).
+		Where("upstream_token_enc<>'' AND id>?", afterID).
+		Order("id").
+		Limit(limit).
+		Find(&out).Error
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (r *repo) Delete(ctx context.Context, id int64) (bool, error) {

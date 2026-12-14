@@ -39,6 +39,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/webauthn_credential_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/audit_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/git_repo_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/setting_svc"
 	"github.com/agentre-hub/agentre-server/internal/task"
 	"github.com/agentre-hub/agentre-server/internal/web"
@@ -174,6 +175,10 @@ func main() {
 		Registry(cago.FuncComponent(func(ctx context.Context, _ *configs.Config) error {
 			return engine_svc.EnsureProviderKeys(ctx)
 		})).
+		// 托管 git 上游令牌的加密密钥检查与旧密钥重加密：紧跟主密钥与供应商 key 检查之后。
+		Registry(cago.FuncComponent(func(ctx context.Context, _ *configs.Config) error {
+			return git_repo_svc.EnsureUpstreamTokens(ctx)
+		})).
 		// 运行设置存库，因此必须排在迁移之后；装进进程内持有人并起刷新循环，
 		// 让所有副本在 10 秒内看到别处的保存（规格 2026-12-03 决策 9）。
 		Registry(cago.FuncComponent(func(ctx context.Context, _ *configs.Config) error {
@@ -194,6 +199,7 @@ func main() {
 		// 排在它之后——先不再收新的转发请求，再关掉池里每一条连接，中继上那些
 		// 订阅当场摘掉，不必等进程被 SIGKILL。
 		Registry(task.PortForwardResident()).
+		Registry(task.GitRepoResident()).
 		Registry(cago.FuncComponent(web.MountSPA)).
 		RegistryCancel(mux.HTTP(deps.Router)).
 		// 中继排空**必须**注册在 mux 之后:cago 按注册逆序关组件,于是它排在 mux

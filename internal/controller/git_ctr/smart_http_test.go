@@ -119,6 +119,75 @@ func (m *memGitRepoRepo) UpdateSizeAndBranch(_ context.Context, id int64, sizeBy
 	return nil
 }
 
+func (m *memGitRepoRepo) UpdateUpstreamConfig(_ context.Context, id int64, upstreamURL, tokenEnc, upstreamState string, nowMs int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if r := m.rows[id]; r != nil {
+		r.UpstreamURL = upstreamURL
+		r.UpstreamTokenEnc = tokenEnc
+		r.UpstreamState = upstreamState
+		r.Updatetime = nowMs
+	}
+	return nil
+}
+
+func (m *memGitRepoRepo) UpdateSyncStatus(_ context.Context, id int64, syncAt int64, ok bool, errCode, errDetail, upstreamState, pendingPushBranch string, nowMs int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if r := m.rows[id]; r != nil {
+		r.LastSyncAt = syncAt
+		r.LastSyncOk = ok
+		r.LastSyncErrorCode = errCode
+		r.LastSyncErrorDetail = errDetail
+		r.UpstreamState = upstreamState
+		r.PendingPushBranch = pendingPushBranch
+		r.Updatetime = nowMs
+	}
+	return nil
+}
+
+func (m *memGitRepoRepo) UpdateUpstreamToken(_ context.Context, id int64, tokenEnc string, nowMs int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if r := m.rows[id]; r != nil {
+		r.UpstreamTokenEnc = tokenEnc
+		r.Updatetime = nowMs
+	}
+	return nil
+}
+
+func (m *memGitRepoRepo) ListEnabledWithUpstream(_ context.Context, afterID int64, limit int) ([]*git_repo_entity.GitRepo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []*git_repo_entity.GitRepo
+	for _, r := range m.rows {
+		if r.Status == git_repo_entity.StatusEnabled && r.UpstreamURL != "" && r.ID > afterID {
+			cp := *r
+			out = append(out, &cp)
+			if len(out) >= limit {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+func (m *memGitRepoRepo) ListWithUpstreamToken(_ context.Context, afterID int64, limit int) ([]*git_repo_entity.GitRepo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []*git_repo_entity.GitRepo
+	for _, r := range m.rows {
+		if r.UpstreamTokenEnc != "" && r.ID > afterID {
+			cp := *r
+			out = append(out, &cp)
+			if len(out) >= limit {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
 func (m *memGitRepoRepo) Delete(_ context.Context, id int64) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -253,7 +322,7 @@ func TestSmartHTTP_RealGit_PushCloneFetchShallowAndLargePush(t *testing.T) {
 	h.syncObj.EXPECT().Find(gomock.Any(), int64(7), "proj-1").Return(&sync_entity.SyncObject{
 		UserID: 7, SyncID: "proj-1", Kind: syncwire.KindProject,
 	}, nil)
-	_, err := h.svc.Enable(ctx, 7, "proj-1")
+	_, err := h.svc.Enable(ctx, 7, "proj-1", git_repo_svc.EnableInput{})
 	require.NoError(t, err)
 
 	cred, err := h.svc.IssueCredential(ctx, 7, 10, device_entity.KindDesktop)
@@ -333,7 +402,7 @@ func TestSmartHTTP_RealGit_QuotaRejectedWithSidebandReason(t *testing.T) {
 	h.syncObj.EXPECT().Find(gomock.Any(), int64(7), "proj-q").Return(&sync_entity.SyncObject{
 		UserID: 7, SyncID: "proj-q", Kind: syncwire.KindProject,
 	}, nil)
-	_, err := h.svc.Enable(ctx, 7, "proj-q")
+	_, err := h.svc.Enable(ctx, 7, "proj-q", git_repo_svc.EnableInput{})
 	require.NoError(t, err)
 
 	// 将配额压到 64 KiB
@@ -375,7 +444,7 @@ func TestSmartHTTP_RealGit_ScopesForeignRepoRevokedDeviceAndDumbRefused(t *testi
 	h.syncObj.EXPECT().Find(gomock.Any(), int64(7), "proj-7").Return(&sync_entity.SyncObject{
 		UserID: 7, SyncID: "proj-7", Kind: syncwire.KindProject,
 	}, nil)
-	_, err := h.svc.Enable(ctx, 7, "proj-7")
+	_, err := h.svc.Enable(ctx, 7, "proj-7", git_repo_svc.EnableInput{})
 	require.NoError(t, err)
 
 	patRead := personal_token_svc.TokenPrefix + "read-only-secret-xyz"
@@ -475,7 +544,7 @@ func TestSmartHTTP_HiddenRefsZeroQuotaAndRateLimit(t *testing.T) {
 	h.syncObj.EXPECT().Find(gomock.Any(), int64(7), "proj-h").Return(&sync_entity.SyncObject{
 		UserID: 7, SyncID: "proj-h", Kind: syncwire.KindProject,
 	}, nil)
-	_, err := h.svc.Enable(ctx, 7, "proj-h")
+	_, err := h.svc.Enable(ctx, 7, "proj-h", git_repo_svc.EnableInput{})
 	require.NoError(t, err)
 
 	cred, err := h.svc.IssueCredential(ctx, 7, 10, device_entity.KindDesktop)
@@ -555,7 +624,7 @@ func TestSmartHTTP_RealGit_ForcePushAndDeleteDefaultVsFeature(t *testing.T) {
 	h.syncObj.EXPECT().Find(gomock.Any(), int64(7), "proj-fp").Return(&sync_entity.SyncObject{
 		UserID: 7, SyncID: "proj-fp", Kind: syncwire.KindProject,
 	}, nil)
-	_, err := h.svc.Enable(ctx, 7, "proj-fp")
+	_, err := h.svc.Enable(ctx, 7, "proj-fp", git_repo_svc.EnableInput{})
 	require.NoError(t, err)
 
 	cred, err := h.svc.IssueCredential(ctx, 7, 10, device_entity.KindDesktop)

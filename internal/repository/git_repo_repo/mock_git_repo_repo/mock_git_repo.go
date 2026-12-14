@@ -115,6 +115,36 @@ func (mr *MockGitRepoRepoMockRecorder) ListByUser(ctx, userID any) *gomock.Call 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListByUser", reflect.TypeOf((*MockGitRepoRepo)(nil).ListByUser), ctx, userID)
 }
 
+// ListEnabledWithUpstream mocks base method.
+func (m *MockGitRepoRepo) ListEnabledWithUpstream(ctx context.Context, afterID int64, limit int) ([]*git_repo_entity.GitRepo, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListEnabledWithUpstream", ctx, afterID, limit)
+	ret0, _ := ret[0].([]*git_repo_entity.GitRepo)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListEnabledWithUpstream indicates an expected call of ListEnabledWithUpstream.
+func (mr *MockGitRepoRepoMockRecorder) ListEnabledWithUpstream(ctx, afterID, limit any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListEnabledWithUpstream", reflect.TypeOf((*MockGitRepoRepo)(nil).ListEnabledWithUpstream), ctx, afterID, limit)
+}
+
+// ListWithUpstreamToken mocks base method.
+func (m *MockGitRepoRepo) ListWithUpstreamToken(ctx context.Context, afterID int64, limit int) ([]*git_repo_entity.GitRepo, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListWithUpstreamToken", ctx, afterID, limit)
+	ret0, _ := ret[0].([]*git_repo_entity.GitRepo)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListWithUpstreamToken indicates an expected call of ListWithUpstreamToken.
+func (mr *MockGitRepoRepoMockRecorder) ListWithUpstreamToken(ctx, afterID, limit any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListWithUpstreamToken", reflect.TypeOf((*MockGitRepoRepo)(nil).ListWithUpstreamToken), ctx, afterID, limit)
+}
+
 // SumSizeByUser mocks base method.
 func (m *MockGitRepoRepo) SumSizeByUser(ctx context.Context, userID int64) (int64, error) {
 	m.ctrl.T.Helper()
@@ -156,4 +186,46 @@ func (m *MockGitRepoRepo) UpdateStatus(ctx context.Context, id int64, status int
 func (mr *MockGitRepoRepoMockRecorder) UpdateStatus(ctx, id, status, nowMs any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateStatus", reflect.TypeOf((*MockGitRepoRepo)(nil).UpdateStatus), ctx, id, status, nowMs)
+}
+
+// UpdateSyncStatus mocks base method.
+func (m *MockGitRepoRepo) UpdateSyncStatus(ctx context.Context, id, syncAt int64, ok bool, errCode, errDetail, upstreamState, pendingPushBranch string, nowMs int64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateSyncStatus", ctx, id, syncAt, ok, errCode, errDetail, upstreamState, pendingPushBranch, nowMs)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// UpdateSyncStatus indicates an expected call of UpdateSyncStatus.
+func (mr *MockGitRepoRepoMockRecorder) UpdateSyncStatus(ctx, id, syncAt, ok, errCode, errDetail, upstreamState, pendingPushBranch, nowMs any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateSyncStatus", reflect.TypeOf((*MockGitRepoRepo)(nil).UpdateSyncStatus), ctx, id, syncAt, ok, errCode, errDetail, upstreamState, pendingPushBranch, nowMs)
+}
+
+// UpdateUpstreamConfig mocks base method.
+func (m *MockGitRepoRepo) UpdateUpstreamConfig(ctx context.Context, id int64, upstreamURL, tokenEnc, upstreamState string, nowMs int64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateUpstreamConfig", ctx, id, upstreamURL, tokenEnc, upstreamState, nowMs)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// UpdateUpstreamConfig indicates an expected call of UpdateUpstreamConfig.
+func (mr *MockGitRepoRepoMockRecorder) UpdateUpstreamConfig(ctx, id, upstreamURL, tokenEnc, upstreamState, nowMs any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateUpstreamConfig", reflect.TypeOf((*MockGitRepoRepo)(nil).UpdateUpstreamConfig), ctx, id, upstreamURL, tokenEnc, upstreamState, nowMs)
+}
+
+// UpdateUpstreamToken mocks base method.
+func (m *MockGitRepoRepo) UpdateUpstreamToken(ctx context.Context, id int64, tokenEnc string, nowMs int64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateUpstreamToken", ctx, id, tokenEnc, nowMs)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// UpdateUpstreamToken indicates an expected call of UpdateUpstreamToken.
+func (mr *MockGitRepoRepoMockRecorder) UpdateUpstreamToken(ctx, id, tokenEnc, nowMs any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateUpstreamToken", reflect.TypeOf((*MockGitRepoRepo)(nil).UpdateUpstreamToken), ctx, id, tokenEnc, nowMs)
 }
