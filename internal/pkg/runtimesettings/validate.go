@@ -131,6 +131,8 @@ func validateRateLimit(v Values) []FieldError {
 		{"passkey_login_per_ip", v.RateLimit.PasskeyLoginPerIP},
 		{"introspect_per_account", v.RateLimit.IntrospectPerAccount},
 		{"engine_lease_per_device", v.RateLimit.EngineLeasePerDevice},
+		{"automation_hook_per_ip", v.RateLimit.AutomationHookPerIP},
+		{"automation_hook_per_token", v.RateLimit.AutomationHookPerToken},
 	}
 	var errs []FieldError
 	for _, q := range quotas {

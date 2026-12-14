@@ -1,9 +1,11 @@
-// Package automation_repo 存自动化在 server 一侧的两类数据：运行记录（automation_runs，
-// 见 run.go）与触发收件箱事件（automation_inbox_events，见 inbox.go）。
+// Package automation_repo 存自动化在 server 一侧的三类数据：运行记录（automation_runs，
+// 见 run.go）、触发收件箱事件（automation_inbox_events，见 inbox.go）与 Webhook 地址
+// （automation_webhooks，见 webhook.go）。
 //
 // 运行记录是追加型日志：由执行设备产生并上报，身份是 (账号, run_uid)，同一 uid 的重复
 // 上报按 revision 只前进不后退。收件箱事件是排队：远程 / Webhook 触发由 server 生成、
-// 执行设备认领后确认删除。自动化的定义本身住在 sync_objects 里，本包只碰这两张表。
+// 执行设备认领后确认删除。Webhook 地址一条自动化一行，存 token 的摘要与密文。自动化的
+// 定义本身住在 sync_objects 里，本包只碰这三张表。
 package automation_repo
 
 import (

@@ -208,6 +208,26 @@ func TestRouter_CtlResourcesAdmitsPATAndPassesKindAndScopesToTheExecutor(t *test
 	assert.Equal(t, http.StatusUnauthorized, serveWithBearer(engine, http.MethodPost, "/v1/ctl/resources", "garbage", `{}`).Code)
 }
 
+// 立即运行会花用户的钱（执行设备跑一轮、开一个会话）：它只给浏览器会话与账号里的桌面端。
+// 个人 token 连 chat 范围也不放行，cli 设备同样被拒——agrctl 账号模式走自己那条
+// ctl 资源接口（带 resources:write 范围），不借这扇门。
+func TestRouter_RunNowIsNotReachableWithAPersonalTokenOrACLIDevice(t *testing.T) {
+	engine := newScopeRouter(t)
+	body := `{"automation_sync_id":"01JAUTO1"}`
+	for _, scope := range []string{"read", "chat", "chat+read"} {
+		status, _ := serveRecovering(engine, http.MethodPost, "/v1/automations/run", patToken(scope), body)
+		assert.Equal(t, http.StatusForbidden, status, scope)
+	}
+	cli := bearertest.Issue(device_svc.Principal{AccountID: 7, DeviceID: 3, Kind: device_entity.KindCLI})
+	status, _ := serveRecovering(engine, http.MethodPost, "/v1/automations/run", cli, body)
+	assert.Equal(t, http.StatusForbidden, status)
+	// 桌面端照旧能用（服务层没装配，越过闸门之后 panic 记成 0）。
+	desktop := bearertest.Issue(device_svc.Principal{AccountID: 7, DeviceID: 4, Kind: device_entity.KindDesktop})
+	status, _ = serveRecovering(engine, http.MethodPost, "/v1/automations/run", desktop, body)
+	assert.NotEqual(t, http.StatusUnauthorized, status)
+	assert.NotEqual(t, http.StatusForbidden, status)
+}
+
 func TestRouter_ReadOnlyPATStillCannotStartOrSaveChats(t *testing.T) {
 	engine := newScopeRouter(t)
 	status, text := serveRecovering(engine, http.MethodPost, "/v1/saved-sessions", patToken("read"), `{}`)

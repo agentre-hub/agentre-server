@@ -269,9 +269,19 @@ const (
 	AdminDeviceFilterTooWide = 31409
 )
 
-// 自动化 31500~31599（规格 2026-12-10-automation「触发收件箱」）
+// 自动化 31500~31599（规格 2026-12-10-automation「触发收件箱」「Webhook」）
 const (
 	// AutomationInboxFull 这条自动化的收件箱已经排满（执行设备长时间离线或取走得太慢），
 	// 不再接受新事件。已排队的一条都不丢；界面据此提示稍后再试。
 	AutomationInboxFull = 31500
+	// AutomationWebhookUnavailable 这个部署此刻发不出 Webhook 地址：没配公网地址
+	// （server.public_url），或没装加密密钥（地址要封存 token 才存得下）。两种原因
+	// 对用户是同一件事——换个别的地方部署、或让管理员补配置。
+	AutomationWebhookUnavailable = 31501
+	// AutomationWebhookDisabled 这条自动化没开「Webhook」触发：地址只在它开着的时候
+	// 存在，开之前不生成。
+	AutomationWebhookDisabled = 31502
+	// AutomationWebhookSecretTooLong 签名密钥超过 256 字节。就地拒绝而不是截断——截断
+	// 过的密钥只会让每一个请求都对不上。
+	AutomationWebhookSecretTooLong = 31503
 )

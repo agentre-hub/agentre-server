@@ -26,6 +26,10 @@ type RateLimit struct {
 	PasskeyLoginPerIP         int64
 	IntrospectPerAccount      int64
 	EngineLeasePerDevice      int64
+	// AutomationHookPerIP / AutomationHookPerToken 是自动化 Webhook 公开入口的两道配额：
+	// 按来源 IP（未知 token 只能靠它挡）与按 token 的摘要（一条地址被刷爆的判据）。
+	AutomationHookPerIP    int64
+	AutomationHookPerToken int64
 }
 
 // Values 是一整套运行设置。**其中的切片只读**：从 Current 取回后不要 append、不要改元素。
@@ -79,6 +83,12 @@ const (
 	// 租约按已认证的设备限流：够一分钟内重租 60 个供应商，也把偷来的令牌压在平均
 	// 每秒一次以内。
 	defaultEngineLeasePerDevice = 60
+	// Webhook 入口按 token 限流：规格给的缺省是一条地址每分钟 60 次（GitHub 的正常投递
+	// 远达不到），超了答 429 让来源退避。
+	defaultAutomationHookPerToken = 60
+	// Webhook 入口按 IP 限流：同一个出口后面可能是一个组织的很多条地址，配额比按 token
+	// 宽一档；它主要挡未知 token 的扫描。
+	defaultAutomationHookPerIP = 600
 )
 
 // Defaults 是还没存过任何设置时的值：注册开着、名单为空、版本检查关、端口转发不提供。
@@ -100,6 +110,8 @@ func Defaults() Values {
 			PasskeyLoginPerIP:         defaultPasskeyLoginPerIP,
 			IntrospectPerAccount:      defaultIntrospectPerAccount,
 			EngineLeasePerDevice:      defaultEngineLeasePerDevice,
+			AutomationHookPerIP:       defaultAutomationHookPerIP,
+			AutomationHookPerToken:    defaultAutomationHookPerToken,
 		},
 		ReleaseEnabled:  false,
 		ReleaseCacheTTL: defaultReleaseCacheTTL,

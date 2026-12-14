@@ -305,6 +305,8 @@ func e2eRateLimit() runtimesettings.RateLimit {
 		PasskeyLoginPerIP:         100,
 		IntrospectPerAccount:      300,
 		EngineLeasePerDevice:      300,
+		AutomationHookPerIP:       300,
+		AutomationHookPerToken:    300,
 	}
 }
 

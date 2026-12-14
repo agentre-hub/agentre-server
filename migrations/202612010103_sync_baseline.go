@@ -12,6 +12,7 @@ var syncBaseline = baseline{
 		"sync_avatars",
 		"automation_runs",
 		"automation_inbox_events",
+		"automation_webhooks",
 	},
 	sql: []string{
 		// ── sync_objects（工作区多端同步的同步组）──
@@ -247,6 +248,35 @@ var syncBaseline = baseline{
 		  KEY idx_automation_inbox_events_claim
 		    (user_id, automation_sync_id, expires_at, received_at, id),
 		  KEY idx_automation_inbox_events_expiry (expires_at, state)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
+		// ── automation_webhooks（自动化的 Webhook 地址）──
+		//
+		// 一条自动化一行：地址即凭证，token 是 32 个随机字节的 base64url。地址一直可见
+		// （规格决策 9），所以表里存两样东西：token 的 SHA-256 摘要与它的密文。摘要服务
+		// 「按地址找行」——入口手里只有 token，它同时是唯一键，账号不在请求里；密文服务
+		// 「把地址一直显示出来」——重新拼地址要解密文，改密文或搬行都打不开。
+		//
+		// 签名密钥同样只存密文（可空串 = 没设签名）；管理界面只读得出「设了没设」这一位。
+		//
+		// automation_sync_id 与 sync_objects.sync_id / automation_runs 同档
+		// （utf8mb4_0900_bin），两边比较不会出现 illegal mix of collations；token_digest
+		// 也逐字节判等（十六进制小写，定长 64）。
+		//
+		// 两个唯一键：uk_automation_webhooks_identity 让「一条自动化一条地址」在并发首次
+		// 开启时也只落一行；uk_automation_webhooks_digest 让入口按摘要直接定位一行。它们
+		// 顶上没有 ON DUPLICATE KEY 的写法，所以多一个唯一键不会让仲裁含糊。
+		`
+		CREATE TABLE automation_webhooks (
+		  id                 bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
+		  user_id            bigint NOT NULL,
+		  automation_sync_id varchar(255) COLLATE utf8mb4_0900_bin NOT NULL,
+		  token_digest       varchar(64) COLLATE utf8mb4_0900_bin NOT NULL,
+		  token_sealed       varchar(512) COLLATE utf8mb4_0900_bin NOT NULL,
+		  secret_sealed      varchar(1024) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT '',
+		  createtime         bigint NOT NULL DEFAULT 0,
+		  updatetime         bigint NOT NULL DEFAULT 0,
+		  UNIQUE KEY uk_automation_webhooks_identity (user_id, automation_sync_id),
+		  UNIQUE KEY uk_automation_webhooks_digest (token_digest)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
 	},
 }

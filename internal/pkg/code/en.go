@@ -112,4 +112,8 @@ var en = map[int]string{
 	AdminDeviceFilterTooWide: "too many devices match; narrow it down by kind or version",
 
 	AutomationInboxFull: "this automation already has too many pending triggers; try again later",
+
+	AutomationWebhookUnavailable:   "this deployment cannot issue webhook addresses right now",
+	AutomationWebhookDisabled:      "turn on the webhook trigger before asking for its address",
+	AutomationWebhookSecretTooLong: "the signing secret is limited to 256 bytes",
 }

@@ -232,6 +232,8 @@ func RegisterDefaults(cfg *ServerConfig) {
 	// 触发收件箱事件的仓储（规格 2026-12-10「触发收件箱」）：与运行记录同一个域、同一个
 	// 安装点，服务层只经 automation_repo.Inbox() 取它。
 	automation_repo.RegisterInbox(automation_repo.NewInbox())
+	// Webhook 地址的仓储（规格 2026-12-10「Webhook」）：同域同安装点。
+	automation_repo.RegisterWebhook(automation_repo.NewWebhook())
 
 	oauth_svc.SetDefaultGithub(oauth_svc.NewGithub(oauth_svc.GithubConfig{
 		ClientID: cfg.OAuth.Github.ClientID, ClientSecret: cfg.OAuth.Github.ClientSecret,
@@ -298,6 +300,10 @@ func RegisterDefaults(cfg *ServerConfig) {
 	// 远程运行的应答要报执行设备在不在线（规格 2026-12-10「触发收件箱」）：automation_svc
 	// 只依赖窄接口 OnlineChecker，relay_svc 结构性满足它。
 	automation_svc.SetOnlineChecker(relay_svc.Default())
+	// Webhook 地址由公网地址拼出来（规格 2026-12-10「Webhook」）：地址前缀跟着
+	// server.public_url 走，加密密钥每次使用时从已经校验过的那套主密钥上派生（装配这一
+	// 步跑在 InstallMasterKey 之前，那时还没有密钥）。
+	automation_svc.SetWebhookConfig(automation_svc.WebhookConfig{PublicURL: cfg.PublicURL})
 
 	// 账号级实时通道：只需要 Redis。它不寻址到实例（广播是一对多的 Pub/Sub），
 	// 因此不像中继那样要一个进程内唯一的 InstanceID。

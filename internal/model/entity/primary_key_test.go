@@ -39,6 +39,7 @@ func allEntities() []any {
 		&audit_entity.Entry{},
 		&automation_entity.InboxEvent{},
 		&automation_entity.Run{},
+		&automation_entity.Webhook{},
 		&device_entity.Device{},
 		&device_facts_entity.DeviceFacts{},
 		&device_flow_entity.DeviceFlowCode{},

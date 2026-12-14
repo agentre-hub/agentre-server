@@ -120,4 +120,8 @@ var zhCN = map[int]string{
 	AdminDeviceFilterTooWide: "符合条件的设备太多，请再加上设备类型或版本筛选",
 
 	AutomationInboxFull: "这条自动化排队中的触发太多，请稍后再试",
+
+	AutomationWebhookUnavailable:   "这个部署此刻提供不了 Webhook 地址",
+	AutomationWebhookDisabled:      "先打开「Webhook」触发，才会生成地址",
+	AutomationWebhookSecretTooLong: "签名密钥最多 256 字节",
 }

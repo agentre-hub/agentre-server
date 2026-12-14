@@ -301,3 +301,39 @@ func TestDefault_ThenReturnsWhatWasSet(t *testing.T) {
 	SetDefault(c)
 	assert.Same(t, c, Default())
 }
+
+// 密文除了绑在（账号, 同步标识）上，还绑在「它属于哪一类对象」上。同一个用途、同一对
+// 标识下，一段自动化 Webhook 的密文当供应商 key 递进来也打不开：两个域各有自己的
+// 用途，用途之外再加一层对象标签，搬家的那条路就彻底堵死了。
+func TestOpen_GivenCiphertextOfAnotherObject_ThenFails(t *testing.T) {
+	c := mustCipher(t, testKey('a'))
+	sealed, err := c.Seal(Ref{UserID: 7, SyncID: "01JAUTO1", Object: RefObjectAutomationWebhook},
+		"hook-token")
+	require.NoError(t, err)
+
+	_, err = c.Open(Ref{UserID: 7, SyncID: "01JAUTO1"}, sealed)
+	assert.ErrorIs(t, err, ErrUnopenable, "零值的 Object 是供应商 key 那一类")
+	_, err = c.Open(Ref{UserID: 7, SyncID: "01JAUTO2", Object: RefObjectAutomationWebhook}, sealed)
+	assert.ErrorIs(t, err, ErrUnopenable, "换了自动化")
+}
+
+// 每种用途派生自己的子密钥，而派生要用那份**已经校验过**的主密钥集。CipherFor 让同一
+// 进程里别的用途（自动化 Webhook 的 token / 签名密钥）不必再拿到密钥集就能派生，装好
+// 供应商那一份之后即可用；没装过密钥集时是 nil，与没配加密密钥同义。
+func TestCipherFor_GivenAnInstalledKeySet_ThenDerivesAnotherPurposeSubkey(t *testing.T) {
+	installedKeys.Store(nil)                       //nolint:staticcheck // 清掉前面用例留下的密钥集，用例之间不串。
+	t.Cleanup(func() { installedKeys.Store(nil) }) //nolint:staticcheck
+	assert.Nil(t, CipherFor(PurposeAutomationWebhook), "没装过密钥集就没有别的用途")
+
+	provider := mustCipher(t, testKey('a'))
+	hook := CipherFor(PurposeAutomationWebhook)
+	require.NotNil(t, hook)
+
+	sealed, err := hook.Seal(Ref{UserID: 7, SyncID: "01JAUTO1", Object: RefObjectAutomationWebhook}, "hook-token")
+	require.NoError(t, err)
+	_, err = provider.Open(Ref{UserID: 7, SyncID: "01JAUTO1", Object: RefObjectAutomationWebhook}, sealed)
+	assert.ErrorIs(t, err, ErrUnopenable, "另一个用途的子密钥解不开它")
+	opened, err := hook.Open(Ref{UserID: 7, SyncID: "01JAUTO1", Object: RefObjectAutomationWebhook}, sealed)
+	require.NoError(t, err)
+	assert.Equal(t, "hook-token", opened)
+}

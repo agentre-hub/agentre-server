@@ -41,6 +41,8 @@ func rateLimitValues() Values {
 		PasskeyLoginPerIP:         6,
 		IntrospectPerAccount:      7,
 		EngineLeasePerDevice:      8,
+		AutomationHookPerIP:       9,
+		AutomationHookPerToken:    10,
 	}
 	return v
 }
@@ -80,11 +82,12 @@ func TestSectionJSON_GivenDefaultValues_WhenEncoded_ThenSnakeCaseFieldsAndSecond
 				`"device_code_ttl":600,"poll_interval":5,"passkey_max":10}`,
 		},
 		{
-			name:    "given defaults when encoding rate limit then all eight quotas",
+			name:    "given defaults when encoding rate limit then all ten quotas",
 			section: SectionRateLimit,
 			want: `{"authorize_per_ip":3,"github_authorize_per_ip":10,"github_callback_per_ip":10,` +
 				`"passkey_register_per_ip":10,"passkey_register_per_account":10,` +
-				`"passkey_login_per_ip":10,"introspect_per_account":300,"engine_lease_per_device":60}`,
+				`"passkey_login_per_ip":10,"introspect_per_account":300,"engine_lease_per_device":60,` +
+				`"automation_hook_per_ip":600,"automation_hook_per_token":60}`,
 		},
 		{
 			name:    "given defaults when encoding network then empty lists and domain",

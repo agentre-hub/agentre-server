@@ -32,6 +32,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/controller/sync_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/workspace_ctr"
 	"github.com/agentre-hub/agentre-server/internal/middleware"
+	"github.com/agentre-hub/agentre-server/internal/model/entity/automation_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/personal_token_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/credstore"
 	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
@@ -133,6 +134,11 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		return fmt.Errorf("configure engine: %w", err)
 	}
 	engine.RedirectTrailingSlash = false
+	// 公开 Webhook 入口的路径里带着凭证 token，而 cago 的请求日志在本回调之前就装上了，
+	// 进链的第一时间就把 URL.Path 记进 path 字段。所以这一段必须在它**之前**——普通
+	// 的 Use 只会追加在它后面，日志里的 token 已经写下去了。
+	middleware.InstallBeforeRequestLog(engine,
+		middleware.RedactPathToken(automation_entity.WebhookPathPrefix))
 	engine.Use(portForwardHost.Dispatch)
 	// 错误消息的语言（agrctl 点名 en）：同样装在路由注册之前，每条路由的处理链都带上它。
 	engine.Use(middleware.Language())
@@ -435,11 +441,47 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	// 保存一条对话 = 把它收进账号并开始镜像（决策 5）。
 	accountCallers.Group("/", middleware.RequireScope(personal_token_entity.ScopeChat)).Bind(
 		savedSessionCtr.Save,
-		// 远程立即运行（规格 2026-12-10「触发收件箱」）：网页端与不是执行设备的桌面端都走
-		// 它，server 只把一次 remote 事件写进收件箱并提醒执行设备——它不执行自动化。浏览器
-		// 会话与设备都放行；个人 token 要 chat 范围（与会话写入同档）。
+	)
+	// 远程立即运行（规格 2026-12-10「触发收件箱」）：网页端与不是执行设备的桌面端都走它，
+	// server 只把一次 remote 事件写进收件箱并提醒执行设备——它不执行自动化。
+	//
+	// 只给浏览器会话与账号里的桌面端：cli 设备与个人 token 在组上就 403。它会**花钱**
+	// （执行设备跑一轮、开一个会话），而 agrctl 的账号模式由 ctl 资源接口自己裁决
+	// （resources:write），不该借这扇门。
+	accountCallers.Group("/", middleware.RequireDesktopOrSession()).Bind(
 		automationCtr.RequestRun,
 	)
+	// Webhook 管理（规格 2026-12-10「Webhook」）：查看 / 开启地址、重新生成地址、设置 / 清除
+	// 签名密钥。地址即凭证，所以只给浏览器会话（带 CSRF）与桌面端，cli 设备与个人 token
+	// 在组上就 403。整组带 Cache-Control: no-store（含 401/403）：地址与「设没设签名密钥」
+	// 都不该被浏览器或中间代理缓存。
+	g.Group("/",
+		middleware.NoStore(),
+		middleware.SessionOrAccountAuth(accountBearer, consoleOrigins),
+		middleware.RequireDesktopOrSession(),
+	).Bind(
+		automationCtr.OpenWebhook,
+		automationCtr.RotateWebhook,
+		automationCtr.SetWebhookSecret,
+	)
+	// Webhook 公开入口（规格 2026-12-10「Webhook」）：POST /v1/automations/hook/<token>。
+	//
+	// 没有鉴权、没有 CSRF、没有 CORS——调用方是别人的服务器，地址里的 token 就是凭证。
+	// 两道限流都在处理之前：先按来源 IP（未知 token 只能靠它挡），再按 token 的摘要（同一
+	// 条地址被刷爆的判据）；配额都从运行设置每请求读一次，与其余限流同一套 Redis 计数与
+	// fail-open 语义。`NoStore` 让中间的代理连入口的应答都不缓存。
+	//
+	// 非 POST 的同一个路径显式答 405：什么都不挂的话它会掉到 SPA 兜底（非 /v1/* 才兜底，
+	// 这里本是 404）或别的 404 上，契约要的是 405。
+	hookGroup := g.Group("/", middleware.NoStore(),
+		middleware.AutomationHookPerIPLimit(func() int64 { return runtimesettings.Current().RateLimit.AutomationHookPerIP }),
+		middleware.AutomationHookPerTokenLimit(func() int64 { return runtimesettings.Current().RateLimit.AutomationHookPerToken }),
+	)
+	hookGroup.POST(automation_ctr.HookPathPattern, automationCtr.Hook)
+	hookGroup.Match([]string{
+		http.MethodGet, http.MethodHead, http.MethodPut, http.MethodPatch,
+		http.MethodDelete, http.MethodOptions,
+	}, automation_ctr.HookPathPattern, automationCtr.HookMethodNotAllowed)
 	accountCallers.Group("/", middleware.RequireScope(personal_token_entity.ScopeDevicesWrite)).Bind(
 		deviceCtr.Revoke,
 		// 账号级备注名：设备名是那台机器自报的主机名，同一台电脑上的几个 checkout 在账号里

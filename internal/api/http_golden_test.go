@@ -107,6 +107,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo/mock_sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/automation_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/sync_svc"
@@ -160,6 +161,7 @@ type syncMocks struct {
 	facts     *mock_device_facts_repo.MockDeviceFactsRepo
 	runs      *mock_automation_repo.MockRunRepo
 	inbox     *mock_automation_repo.MockInboxRepo
+	webhook   *mock_automation_repo.MockWebhookRepo
 }
 
 // authKind 决定这次请求带哪一份 Authorization。token 本身不进样本。
@@ -896,6 +898,43 @@ func goldenExchanges() []exchange {
 			wantStatus: http.StatusOK,
 			wantCode:   0,
 		},
+		// ---------- 自动化 Webhook 管理 ----------
+		//
+		// 查看 / 首次开启：第一次调用就生成地址（时钟与 token 生成器在录制时都钉死了）。
+		// 应答里只有地址与「设没设签名密钥」——密钥本身从不下发。
+		{
+			name:   "automation-webhook-open",
+			method: http.MethodPost,
+			path:   syncwire.PathAutomationWebhook,
+			body:   `{"automation_sync_id":"` + goldenAutomationSyncID + `"}`,
+			arrange: func(m *syncMocks) {
+				m.object.EXPECT().Find(gomock.Any(), goldenUserID, goldenAutomationSyncID).
+					Return(goldenWebhookObject(), nil)
+				m.webhook.EXPECT().Find(gomock.Any(), goldenUserID, goldenAutomationSyncID).Return(nil, nil)
+				m.webhook.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+		// 设置签名密钥：只存密文，应答里 has_secret 翻成 true，密钥一个字节都不回显。
+		{
+			name:   "automation-webhook-secret",
+			method: http.MethodPost,
+			path:   syncwire.PathAutomationWebhookSecret,
+			body: `{"automation_sync_id":"` + goldenAutomationSyncID + `","secret":"` +
+				goldenWebhookSecret + `"}`,
+			arrange: func(m *syncMocks) {
+				m.object.EXPECT().Find(gomock.Any(), goldenUserID, goldenAutomationSyncID).
+					Return(goldenWebhookObject(), nil)
+				m.webhook.EXPECT().Find(gomock.Any(), goldenUserID, goldenAutomationSyncID).
+					Return(goldenWebhookRow(), nil)
+				m.webhook.EXPECT().SetSecret(gomock.Any(), goldenUserID, goldenAutomationSyncID,
+					gomock.Any(), goldenWebhookNowMs).Return(true, nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+
 		// POST /v1/automations/run 没有样本：它的应答里有一个每次新生成的 ULID 事件标识，
 		// 逐字节的样本永远不可复现。形状由 automation_ctr 的控制器测试与桌面端的假 server
 		// 覆盖，这里只守确定性端点。
@@ -920,6 +959,47 @@ func goldenExchanges() []exchange {
 			wantCode:   0,
 		},
 	}
+}
+
+// Webhook 那两条样本用到的事实：一个固定的公网地址、一串固定的 token（32 字节的
+// base64url，形状与真实生成器一致）、一个固定的录制时刻。
+const (
+	goldenPublicURL     = "https://app.agentrehub.com"
+	goldenWebhookToken  = "Z29sZGVuLXdlYmhvb2stdG9rZW4tMzItYnl0ZXMhISE"
+	goldenWebhookNowMs  = int64(1700000000000)
+	goldenWebhookSecret = "s3cr3t-for-the-golden-sample"
+)
+
+// goldenWebhookObject 是与 goldenAutomationBody 同一条自动化的载荷，只是把「Webhook」
+// 触发打开：管理端只在它开着时才给地址。执行设备留空——Webhook 管理不需要它。
+func goldenWebhookObject() *sync_entity.SyncObject {
+	return &sync_entity.SyncObject{
+		Kind:   sync_entity.KindAutomation,
+		SyncID: goldenAutomationSyncID,
+		Payload: `{"name":"review","enabled":true,"execution_device_fingerprint":"` + goldenFingerprint + `",` +
+			`"schedule_enabled":true,"schedule_cron":"0 9 * * 1-5","schedule_timezone":"Asia/Shanghai",` +
+			`"webhook_enabled":true,"source_enabled":false,"session_device_fingerprint":"",` +
+			`"prompt":"review these\n{{items}}"}`,
+	}
+}
+
+// goldenWebhookRow 是「地址已经开过」的那一行：token 用录制密钥封在那条自动化名下，
+// 因此打开后拼出来的地址与生成器的取值一致。
+func goldenWebhookRow() *automation_entity.Webhook {
+	cipher := providerkey.CipherFor(providerkey.PurposeAutomationWebhook)
+	sealed, err := cipher.Seal(providerkey.Ref{
+		UserID: goldenUserID, SyncID: goldenAutomationSyncID,
+		Object: providerkey.RefObjectAutomationWebhook,
+	}, goldenWebhookToken)
+	if err != nil {
+		panic("seal golden webhook token: " + err.Error())
+	}
+	row, err := automation_entity.NewWebhook(goldenUserID, goldenAutomationSyncID, goldenWebhookToken,
+		sealed, goldenWebhookNowMs)
+	if err != nil {
+		panic("build golden webhook row: " + err.Error())
+	}
+	return row
 }
 
 // goldenOnline 是录制用的在线态：只有那台 agentred 在线（桌面端那台的 Agentre 没开）。
@@ -1015,6 +1095,7 @@ func record(t *testing.T, ex exchange) []byte {
 		facts:     mock_device_facts_repo.NewMockDeviceFactsRepo(ctrl),
 		runs:      mock_automation_repo.NewMockRunRepo(ctrl),
 		inbox:     mock_automation_repo.NewMockInboxRepo(ctrl),
+		webhook:   mock_automation_repo.NewMockWebhookRepo(ctrl),
 	}
 	sync_repo.RegisterSyncObject(m.object)
 	sync_repo.RegisterSyncState(m.state)
@@ -1024,11 +1105,26 @@ func record(t *testing.T, ex exchange) []byte {
 	device_facts_repo.RegisterDeviceFacts(m.facts)
 	automation_repo.RegisterRun(m.runs)
 	automation_repo.RegisterInbox(m.inbox)
+	automation_repo.RegisterWebhook(m.webhook)
 	previousKeys := providerkey.Default()
 	t.Cleanup(func() { providerkey.SetDefault(previousKeys) })
 	keys, err := providerkey.ParseKey(goldenEncryptionKey)
 	require.NoError(t, err)
 	providerkey.SetDefault(keys)
+	// Webhook 的地址里有随机 token：录制时把时钟与生成器都钉死，样本才逐次可复现。
+	previousHooks := automation_svc.Webhooks()
+	automation_svc.SetWebhooks(automation_svc.NewWebhookSvc(
+		func() int64 { return goldenWebhookNowMs },
+		func() (string, error) { return goldenWebhookToken, nil }))
+	previousHookCfg := automation_svc.WebhookConfig{}
+	automation_svc.SetWebhookConfig(automation_svc.WebhookConfig{
+		PublicURL: goldenPublicURL,
+		Cipher:    providerkey.CipherFor(providerkey.PurposeAutomationWebhook),
+	})
+	t.Cleanup(func() {
+		automation_svc.SetWebhooks(previousHooks)
+		automation_svc.SetWebhookConfig(previousHookCfg)
+	})
 	engine_svc.SetDefault(engine_svc.New())
 	// 租约的到期时刻进了响应体：时钟钉死，样本才逐次可复现。
 	engine_svc.SetLeases(engine_svc.NewLeaseSvc(func() time.Time { return goldenLeaseNow }))

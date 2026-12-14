@@ -24,6 +24,8 @@
     "passkey_login_per_ip": "通行密钥登录（每 IP）",
     "introspect_per_account": "凭据核验（每账号）",
     "engine_lease_per_device": "供应商租约（每设备）",
+    "automation_hook_per_ip": "自动化 Webhook（每 IP）",
+    "automation_hook_per_token": "自动化 Webhook（每条地址）",
     "trusted_proxies": "可信代理",
     "port_forward_domain": "端口转发域名",
     "release_enabled": "检查新版本",

@@ -66,6 +66,19 @@ type Purpose string
 // PurposeProviderAPIKey 是供应商 API key 落库前的加密用途。
 const PurposeProviderAPIKey Purpose = "provider-api-key"
 
+// PurposeAutomationWebhook 是自动化 Webhook 的地址 token 与签名密钥落库前的加密用途。
+// 与供应商 key 各用一条子密钥：拿到其中一段密文的人推不出另一条用途下的任何东西。
+const PurposeAutomationWebhook Purpose = "automation-webhook"
+
+// 密文的**对象类别**：同一个用途下，不同类别的密文互不相通（它进 GCM 的附加数据）。
+const (
+	// RefObjectProviderAPIKey 是供应商 key 的对象类别，也是 Ref 零值的那一类——既有
+	// 密文用的就是这串标签，改名会让库里的 key 全部打不开。
+	RefObjectProviderAPIKey = "llm_provider/api_key"
+	// RefObjectAutomationWebhook 是自动化 Webhook 那一行的对象类别。
+	RefObjectAutomationWebhook = "automation_webhook"
+)
+
 var (
 	// ErrNotConfigured：server 没配加密密钥，却要写入一把非空 key 或读出一段密文。
 	// 不退回明文存储。
@@ -79,14 +92,24 @@ var (
 	ErrUnopenable = errors.New("providerkey: stored value cannot be opened with the configured keys")
 )
 
-// Ref 是一段密文所属的那个供应商：账号与它的同步标识（provider_key）。
+// Ref 是一段密文所属的那个对象：账号、它的同步标识，以及它属于哪一类对象。
+//
+// Object 为零值时按供应商 key 那一类处理：那条绑定串与加入 Object 之前逐字节相同，
+// 库里既有的密文因此照旧打得开。
 type Ref struct {
 	UserID int64
 	SyncID string
+	// Object 是对象类别（RefObject* 之一）。它进 GCM 的附加数据，所以同一用途下把
+	// 一段密文搬到另一类对象名下也打不开。
+	Object string
 }
 
 func (r Ref) additionalData() []byte {
-	return []byte("agentre-server/llm_provider/api_key\x00" + strconv.FormatInt(r.UserID, 10) + "\x00" + r.SyncID)
+	object := r.Object
+	if object == "" {
+		object = RefObjectProviderAPIKey
+	}
+	return []byte("agentre-server/" + object + "\x00" + strconv.FormatInt(r.UserID, 10) + "\x00" + r.SyncID)
 }
 
 // Cipher 持有某一种用途的子密钥（由主密钥派生）与只用来解密的旧密钥。nil 表示 server
@@ -143,10 +166,14 @@ func ParseKey(current string, old ...string) (*Cipher, error) {
 }
 
 // Cipher 派生出 purpose 用途的子密钥，交回带 Seal/Open 的那份 Cipher。没配主密钥时是 nil。
+//
+// 派生时把这套密钥记在包内（installedKeys）：同一进程里后装的用途要用**同一把**已经
+// 校验过的主密钥派生自己的子密钥，而校验只发生一次。
 func (k *Keys) Cipher(purpose Purpose) *Cipher {
 	if k == nil {
 		return nil
 	}
+	installedKeys.Store(k)
 	c := &Cipher{currentID: k.currentID, aeads: make(map[string]cipher.AEAD, len(k.masters))}
 	for id, master := range k.masters {
 		c.aeads[id] = purposeAEAD(master, purpose)
@@ -326,7 +353,12 @@ func (c *Cipher) Open(ref Ref, stored string) (string, error) {
 	return string(plain), nil
 }
 
-var defaultCipher atomic.Pointer[Cipher]
+var (
+	defaultCipher atomic.Pointer[Cipher]
+	// installedKeys 是最近一次派生过的密钥集：校验过的主密钥只在 engine_svc 那里落地
+	// 一次，别的用途（自动化 Webhook）经 CipherFor 在同一套密钥上派生自己的子密钥。
+	installedKeys atomic.Pointer[Keys]
+)
 
 // SetDefault 装配进程内的那一份 Cipher，由 bootstrap.RegisterDefaults 按配置调用
 // （没配密钥时装 nil）。它是 PurposeProviderAPIKey 用途的 Cipher。
@@ -334,3 +366,7 @@ func SetDefault(c *Cipher) { defaultCipher.Store(c) }
 
 // Default 交回 SetDefault 装的那一份；没装或没配密钥时是 nil。
 func Default() *Cipher { return defaultCipher.Load() }
+
+// CipherFor 交回在**已装好的那套主密钥**上按 purpose 派生的 Cipher；没装过密钥集时
+// nil，与没配加密密钥同义。每次调用现派生一份，代价是几次 HKDF，不必缓存。
+func CipherFor(purpose Purpose) *Cipher { return installedKeys.Load().Cipher(purpose) }

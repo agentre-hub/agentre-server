@@ -187,6 +187,8 @@ func TestValidate_GivenRateLimits_ThenBoundsAreOneToTenThousand(t *testing.T) {
 		{"passkey_login_per_ip", func(r *RateLimit, n int64) { r.PasskeyLoginPerIP = n }},
 		{"introspect_per_account", func(r *RateLimit, n int64) { r.IntrospectPerAccount = n }},
 		{"engine_lease_per_device", func(r *RateLimit, n int64) { r.EngineLeasePerDevice = n }},
+		{"automation_hook_per_ip", func(r *RateLimit, n int64) { r.AutomationHookPerIP = n }},
+		{"automation_hook_per_token", func(r *RateLimit, n int64) { r.AutomationHookPerToken = n }},
 	}
 
 	for _, s := range setters {

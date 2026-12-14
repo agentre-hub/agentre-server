@@ -206,7 +206,8 @@ func TestSettingsCommandUpsertsOnlyTheRateLimitSectionWithE2EValues(t *testing.T
 	stubMigrate(t, nil)
 	const want = `{"authorize_per_ip":30,"github_authorize_per_ip":100,"github_callback_per_ip":100,` +
 		`"passkey_register_per_ip":100,"passkey_register_per_account":100,"passkey_login_per_ip":100,` +
-		`"introspect_per_account":300,"engine_lease_per_device":300}`
+		`"introspect_per_account":300,"engine_lease_per_device":300,` +
+		`"automation_hook_per_ip":300,"automation_hook_per_token":300}`
 	mock.ExpectBegin()
 	mock.ExpectExec(regexp.QuoteMeta(settingsInsertSQL)).
 		WithArgs("rate_limit", want, int64(0), sqlmock.AnyArg()).
