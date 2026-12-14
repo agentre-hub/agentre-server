@@ -50,8 +50,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/cago-frame/cago/pkg/logger"
 	"go.uber.org/zap"
@@ -871,6 +873,7 @@ func (m *Mirror) writeFrames(ctx context.Context, ts *trackedSession, ns []*agen
 func (m *Mirror) saveSummary(ctx context.Context, ts *trackedSession) error {
 	s := ts.peerSummary()
 	now := m.now()
+	originKind, originName, originPerson := sanitizeOrigin(s.GetOrigin())
 	if err := m.summaries.UpsertSummary(ctx, &agent_session_entity.SessionSummary{
 		UserID:            m.userID,
 		ConversationID:    ts.conversationID,
@@ -891,6 +894,10 @@ func (m *Mirror) saveSummary(ctx context.Context, ts *trackedSession) error {
 		// CLI 自带模型选择同样原样镜像；对端重置成空时空串照样写下去。
 		CLIModelMode: s.GetCliModelMode(),
 		CLIModel:     s.GetCliModel(),
+		// 外部发起来源清洗后镜像；对端未设或非法时写入三空覆盖旧值。
+		OriginKind:   originKind,
+		OriginName:   originName,
+		OriginPerson: originPerson,
 		Createtime:   now,
 		Updatetime:   now,
 	}); err != nil {
@@ -900,6 +907,45 @@ func (m *Mirror) saveSummary(ctx context.Context, ts *trackedSession) error {
 	// 连接拉回一模一样的一页。
 	m.signals.changed(ctx, m.userID)
 	return nil
+}
+
+const maxOriginTextRunes = 255
+
+// sanitizeOrigin 校验并清洗对端报出的外部发起来源：只认 app 与 plugin 且名称非空，
+// 其余一律落成三空；文本字段去除控制字符、裁剪首尾空白并按 255 字符截断，避免长值写库失败。
+func sanitizeOrigin(o *agentrewire.TurnOrigin) (kind, name, person string) {
+	if o == nil {
+		return "", "", ""
+	}
+	kind = strings.TrimSpace(o.GetKind())
+	if kind != "app" && kind != "plugin" {
+		return "", "", ""
+	}
+	name = sanitizeOriginText(o.GetName())
+	if name == "" {
+		return "", "", ""
+	}
+	if kind == "plugin" {
+		person = sanitizeOriginText(o.GetPerson())
+	}
+	return kind, name, person
+}
+
+func sanitizeOriginText(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	cleaned := strings.TrimSpace(b.String())
+	runes := []rune(cleaned)
+	if len(runes) > maxOriginTextRunes {
+		return strings.TrimSpace(string(runes[:maxOriginTextRunes]))
+	}
+	return cleaned
 }
 
 // ownerOf resolves the provenance column of one listed session: an omitted
