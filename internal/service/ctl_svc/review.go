@@ -458,7 +458,7 @@ func (s *ctlSvc) mergeReview(
 	if err != nil {
 		return s.reviewFailure(ctx, caller.UserID, v.SyncID, err)
 	}
-	title, body := mergeMessage(v, method, commits)
+	title, body := review.MergeMessage(v.Title, method, commits)
 	res, err := s.gitHost().Merge(ctx, caller.UserID, v.ProjectSyncID, git_repo_svc.MergeInput{
 		Review:         v.SyncID,
 		Base:           baseBranch,
@@ -489,7 +489,7 @@ func (s *ctlSvc) mergeReview(
 			UserID:    caller.UserID,
 			ReviewRef: v.SyncID,
 			OK:        res.Upstream.State == git_repo_svc.UpstreamResultOK,
-			Reason:    res.Upstream.Detail,
+			Reason:    review.UpstreamReason(res.Upstream.Code, res.Upstream.Detail),
 		})
 		if err != nil {
 			return s.reviewFailure(ctx, caller.UserID, v.SyncID, err)
@@ -657,22 +657,6 @@ func headOf(heads []gitkit.Head, branch string) string {
 		}
 	}
 	return ""
-}
-
-// mergeMessage 按规格生成合并提交的标题与正文：squash 用审阅标题，merge commit 的标题是
-// 「合并审阅：标题」；正文都是这一轮的提交标题（每行一条）。
-func mergeMessage(v review_svc.ReviewView, method string, commits []review.CommitInfo) (string, string) {
-	subjects := make([]string, 0, len(commits))
-	for _, c := range commits {
-		if s := strings.TrimSpace(c.Subject); s != "" {
-			subjects = append(subjects, s)
-		}
-	}
-	title := v.Title
-	if method == review.MergeCommit {
-		title = "合并审阅：" + v.Title
-	}
-	return title, strings.Join(subjects, "\n")
 }
 
 // missingHostData 列出机器宿主这一轮缺的宿主数据字段名（create / ready 用同一套名字）。

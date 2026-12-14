@@ -805,7 +805,7 @@ func TestMergeReview_GivenHostedAndUpstreamFailed_ThenMergedStaysAndFailureIsRec
 	}, nil)
 	rh.reviews.EXPECT().Merged(gomock.Any(), gomock.Any()).Return(&review_svc.MutationResult{SyncID: reviewSyncID}, nil)
 	rh.reviews.EXPECT().Upstream(gomock.Any(), review_svc.UpstreamInput{
-		UserID: userID, ReviewRef: reviewSyncID, OK: false, Reason: "上游已前进",
+		UserID: userID, ReviewRef: reviewSyncID, OK: false, Reason: "diverged: 上游已前进",
 	}).Return(&review_svc.MutationResult{SyncID: reviewSyncID}, nil)
 
 	resp, err := rh.do(t, fromAgentred, mergeReviewRequest("00000001", &agentrewire.CtlReviewMergeAction{
