@@ -165,6 +165,7 @@ describe("移动端左抽屉导航", () => {
       "Board",
       "Organization",
       "Devices",
+      "Automations",
       "Activity stats",
       "Settings",
     ]) {
@@ -391,7 +392,14 @@ describe("桌面端导航（非移动）", () => {
 
     const nav = screen.getByRole("navigation");
     expect(nav.className).toContain("w-[224px]");
-    for (const label of ["Overview", "Chat", "Board", "Devices", "Org"]) {
+    for (const label of [
+      "Overview",
+      "Chat",
+      "Board",
+      "Devices",
+      "Org",
+      "Automations",
+    ]) {
       expect(screen.getByRole("link", { name: label })).toBeTruthy();
     }
     expect(screen.queryByRole("link", { name: "Audit" })).toBeNull();

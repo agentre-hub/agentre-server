@@ -1,0 +1,34 @@
+{
+  "loadFailedWhat": "The automations didn't load.",
+  "runsFailedWhat": "The run log didn't load.",
+  "unknownDevice": "the execution device",
+  "toast": {
+    "created": "Automation \"{{name}}\" created.",
+    "updated": "Automation \"{{name}}\" saved.",
+    "enabled": "Automation enabled.",
+    "disabled": "Automation disabled.",
+    "toggleFailed": "The switch wasn't saved.",
+    "deleted": "Automation \"{{name}}\" deleted.",
+    "deleteFailed": "The automation wasn't deleted.",
+    "deletedElsewhere": "\"{{name}}\" was deleted elsewhere, so your edits were dropped.",
+    "runSent": "Sent to {{device}}.",
+    "runOffline": "The device is offline; it runs within 24 hours of coming back online.",
+    "runFailed": "The run wasn't handed to the execution device.",
+    "inboxFull": "This automation's queue is full. Try again later.",
+    "webhookRotated": "Webhook URL regenerated.",
+    "webhookRotateFailed": "The webhook URL wasn't regenerated.",
+    "webhookSecretSaved": "Signing secret saved.",
+    "webhookSecretCleared": "Signing secret cleared.",
+    "webhookSecretFailed": "The signing secret wasn't saved.",
+    "deletedElsewhereUnknown": "An automation you were editing was deleted elsewhere, so your edits were dropped.",
+    "savedButNotRefreshed": "Saved, but the list could not be refreshed."
+  },
+  "webhookUnavailable": "This deployment can't issue webhook addresses yet.",
+  "dryRun": {
+    "executionDeviceOnly": "A dry run only works on the execution device."
+  },
+  "execDevice": {
+    "loadFailed": "Couldn't load this account's desktops; retrying.",
+    "none": "This account has no desktop yet — an automation needs one as its execution device."
+  }
+}

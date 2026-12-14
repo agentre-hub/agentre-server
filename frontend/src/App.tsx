@@ -21,6 +21,7 @@ import DeviceExpired from "./pages/DeviceExpired";
 import Devices from "./pages/Devices";
 import Overview from "./pages/Overview";
 import Issues from "./pages/Issues";
+import Automations from "./pages/Automations";
 import Org from "./pages/Org";
 import Settings from "./pages/Settings";
 import NotFound from "./pages/NotFound";
@@ -132,6 +133,16 @@ export default function App() {
             element={
               <RequireAuth>
                 <Issues />
+              </RequireAuth>
+            }
+          />
+          <Route
+            // 自动化（规格 2026-12-10-automation）：与桌面端同一个共享页，网页端只接
+            // 数据与平台操作。窄屏的列表 → 详情在这一页内部，地址只有这一条。
+            path="/automations"
+            element={
+              <RequireAuth>
+                <Automations />
               </RequireAuth>
             }
           />

@@ -10,6 +10,7 @@ import {
   Monitor,
   Settings as SettingsIcon,
   WifiOff,
+  Zap,
 } from "lucide-react";
 
 import AppControls from "@/components/AppControls";
@@ -41,7 +42,7 @@ import { agentreLogoUrl, cn } from "@agentre-hub/agentre-ui";
 
 /** 手机抽屉里的两组目的地（规格 2026-11-05「外壳与导航」），顺序即显示顺序。 */
 const CHAT_PATH = "/chat";
-const DRAWER_MAIN = ["/chat", "/issues", "/org", "/devices"];
+const DRAWER_MAIN = ["/chat", "/issues", "/org", "/devices", "/automations"];
 const DRAWER_MORE = ["/overview", "/settings"];
 
 /** /v1/devices 只取算设备 Meta 需要的字段。 */
@@ -298,6 +299,9 @@ export default function AppShell({
       drawerLabelKey: "nav.orgAgents",
       Icon: Building2,
     },
+    // 自动化（规格 2026-12-10-automation）：与桌面端同一份共享页，图标与相对次序
+    // 也照桌面端（对话 → 看板 → 组织 → 自动化）。
+    { to: "/automations", labelKey: "nav.automations", Icon: Zap },
     { to: "/settings", labelKey: "nav.settings", Icon: SettingsIcon },
   ];
 

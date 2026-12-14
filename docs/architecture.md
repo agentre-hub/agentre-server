@@ -889,6 +889,64 @@ inbox event through `automation_svc.Inbox().Enqueue`. Its success outcome is `se
 the execution device's name and online state; an unknown automation is 404, an automation
 without an execution device is 422, a full inbox is 429.
 
+**The console page.** `/automations` is the sixth sidebar entry, right after Org and with the
+desktop's bolt icon, so both hosts list the same destinations in the same relative order
+(Chat → Board → Org → Automations). The page itself is the shared `AutomationPage` /
+`AutomationEditor` pinned from `@agentre-hub/agentre-ui`; this repository owns only the
+adapter: `frontend/src/pages/automations/useAutomationsPage.ts` (state and fetching) over
+`frontend/src/lib/automations.ts` (wire shapes, the HTTP calls, and the wire ↔ draft
+mapping). Reads are the two workspace endpoints plus `/v1/automations/runs`,
+`/v1/automations/last-runs` and the three Webhook endpoints; writes are create, update,
+toggle and delete. The project / Agent / engine-profile / device / model pills are the issue
+board's own host implementations (`pages/issues/*Pill.tsx`), fed with this page's
+`SyncIdRegistry`.
+
+Writes send **only the keys the user changed** since the draft was loaded (the pointer
+semantics above), so an untouched stale reference never blocks a save and a concurrent edit
+of another field on the same automation survives. The comparison is against the snapshot
+the draft started from, which is set together with the draft and never moves while the draft
+is dirty: a background refresh that brings somebody else's change must not make that field
+look like a local edit and write the old value back. A web create sends `enabled: true` (the
+server's default for a missing key is disabled, the desktop creates enabled ones). A refusal is mapped from its `31504`–`31521`
+code onto the editor field it belongs to, carrying the server's localized message; a code
+without a field (session device, project, engine profile, provider, model) and any
+unrecognized failure land in the form-level notice instead of being swallowed.
+
+Three behaviours differ from the desktop on purpose. Dry run is disabled with the reason
+"only on the execution device", because the server neither runs scripts nor opens sessions.
+"Run now" enqueues a `remote` inbox event and reports "sent to <device>" or, when the
+execution device is offline, that it runs within 24 hours; a full inbox (`31500`) is its own
+readable notice. Run records are an append-only log, not synced objects, and the server sends
+no account-channel signal when one is reported — so after handing a run to an **online**
+device the page watches the run log every poll interval until a record newer than the request
+appears (then the unfinished-run polling takes over) or two minutes pass. An offline device
+starts no watch. Secret environment variables show only key and secret flag — the value
+never leaves the execution device, so the console cannot read or write it. The Webhook
+address exists only while the **saved** definition has the switch on: a draft that just
+turned it on shows the shared "save first" state, and after saving `POST
+/v1/automations/webhook` returns `{url, has_secret}` (`31501` = this deployment cannot issue
+addresses). That URL is a credential: it never reaches a log, a persisted query cache or the
+page URL.
+
+Runs come from `GET /v1/automations/runs`; "open session" navigates to
+`/chat/:conversationId` and leaves every unavailable case (device offline, removed device,
+unknown conversation) to the chat page. The list is refreshed on the account channel's sync
+signal (and the run log plus last-runs when the tab returns to the foreground) and the run log
+is polled **only while a run is unfinished**; a background refresh never overwrites a dirty
+draft, drops a run log already on screen, or applies a response that arrived after the
+selection changed. Leaving the page with unsaved edits (another nav
+item, reload, close) asks first, as does switching to another automation. At narrow widths
+one column at a time: the list, then the detail (a selected automation **or** a new draft,
+same flag for the title, back control and layout) with a back control — the shared package
+has no narrow variant, so the host hides the other column. The execution-device candidates
+come from `/v1/devices`: a failed read keeps the last known list (null before the first
+success) and is retried on the next presence signal or the next time the editor opens, and
+the host says either "couldn't load, retrying" or, when the account really has no desktop,
+why nothing can be chosen. A create whose write succeeded but whose read-back failed is not
+a failed save: the page leaves create mode with the returned sync id, keeps the draft, and
+says so if the list cannot be refreshed either. `frontend/src/__tests__/automations-*.test.*`
+pin the mapping, the endpoint paths and this wiring.
+
 ## Automation trigger inbox
 
 Remote "run now" and Webhook requests never execute anything on the server. They become rows
