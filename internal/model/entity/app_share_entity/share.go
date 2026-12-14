@@ -61,6 +61,7 @@ type AppShare struct {
 	UsesAgents        bool   `gorm:"column:uses_agents"`
 	AgentAck          bool   `gorm:"column:agent_ack"`
 	Title             string `gorm:"column:title"`
+	ContentSHA256     string `gorm:"column:content_sha256"`
 	Createtime        int64  `gorm:"column:createtime"`
 	Updatetime        int64  `gorm:"column:updatetime"`
 }

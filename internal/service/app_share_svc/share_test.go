@@ -18,6 +18,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/app_share_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
+	"github.com/agentre-hub/agentre-server/internal/pkg/hashutil"
 	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/repository/app_share_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/app_share_repo/mock_app_share_repo"
@@ -219,6 +220,7 @@ func TestOpen_WebContentSizeLimitAndCreate(t *testing.T) {
 	assert.True(t, app_share_entity.IsValidPrefix(view.Prefix))
 	assert.Equal(t, "https://"+view.Prefix+".apps.example.com/", view.URL)
 	assert.True(t, view.HasPassword)
+	assert.Equal(t, hashutil.SHA256Hex("<h1>hello</h1>"), view.ContentSHA256)
 	assert.NoError(t, sqlMock.ExpectationsWereMet())
 }
 
@@ -246,12 +248,13 @@ func TestUpdate_CloseDeletesWebContent_ReopenReusesPrefix_RotateChangesPrefix_Pa
 		PasswordVersion: 1,
 	}
 
-	// 关闭：状态改 off 且删掉 server 上的网页内容
+	// 关闭：状态改 off 且删掉 server 上的网页内容，同时清空摘要
 	mShare.EXPECT().FindByID(gomock.Any(), int64(55)).Return(existing, nil)
 	sqlMock.ExpectBegin()
 	mShare.EXPECT().Update(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, s *app_share_entity.AppShare) error {
 		assert.Equal(t, app_share_entity.StatusOff, s.Status)
 		assert.Equal(t, origPrefix, s.Prefix)
+		assert.Empty(t, s.ContentSHA256)
 		return nil
 	})
 	mShare.EXPECT().DeleteContent(gomock.Any(), int64(55)).Return(nil)
@@ -262,6 +265,7 @@ func TestUpdate_CloseDeletesWebContent_ReopenReusesPrefix_RotateChangesPrefix_Pa
 	require.NoError(t, err)
 	assert.Equal(t, app_share_entity.StatusOff, v.Status)
 	assert.Equal(t, origPrefix, v.Prefix)
+	assert.Empty(t, v.ContentSHA256)
 
 	// 重新打开：沿用原地址，同时改密码递增 password_version 并支持换地址
 	closed := *existing
@@ -273,6 +277,7 @@ func TestUpdate_CloseDeletesWebContent_ReopenReusesPrefix_RotateChangesPrefix_Pa
 		assert.Equal(t, origPrefix, s.Prefix)
 		assert.Equal(t, int64(2), s.PasswordVersion)
 		assert.Empty(t, s.PasswordHash)
+		assert.Equal(t, hashutil.SHA256Hex("<h1>v2</h1>"), s.ContentSHA256)
 		return nil
 	})
 	mShare.EXPECT().UpsertContent(gomock.Any(), gomock.Any()).Return(nil)
@@ -285,6 +290,7 @@ func TestUpdate_CloseDeletesWebContent_ReopenReusesPrefix_RotateChangesPrefix_Pa
 	require.NoError(t, err)
 	assert.Equal(t, origPrefix, v.Prefix)
 	assert.False(t, v.HasPassword)
+	assert.Equal(t, hashutil.SHA256Hex("<h1>v2</h1>"), v.ContentSHA256)
 
 	// 换地址：生成新前缀
 	mShare.EXPECT().FindByID(gomock.Any(), int64(55)).Return(&closed, nil)
@@ -325,12 +331,27 @@ func TestUpdateContentAndDelete(t *testing.T) {
 	mShare.EXPECT().FindByID(gomock.Any(), int64(55)).Return(row, nil)
 	sqlMock.ExpectBegin()
 	mShare.EXPECT().UpsertContent(gomock.Any(), gomock.Any()).Return(nil)
-	mShare.EXPECT().Update(gomock.Any(), gomock.Any()).Return(nil)
+	mShare.EXPECT().Update(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, s *app_share_entity.AppShare) error {
+		assert.Equal(t, hashutil.SHA256Hex("<h1>updated</h1>"), s.ContentSHA256)
+		return nil
+	})
 	sqlMock.ExpectCommit()
 
 	v, err := svc.UpdateContent(ctx, 7, 55, "<h1>updated</h1>")
 	require.NoError(t, err)
 	assert.Equal(t, row.Prefix, v.Prefix)
+	assert.Equal(t, hashutil.SHA256Hex("<h1>updated</h1>"), v.ContentSHA256)
+
+	// 列表与按引用查询直接返回持久化列，绝不读取 app_share_contents，且程序应用为空串。
+	mShare.EXPECT().ListByUser(gomock.Any(), int64(7)).Return([]*app_share_entity.AppShare{
+		{ID: 55, UserID: 7, Kind: app_share_entity.KindWeb, Ref: "web-1", Prefix: row.Prefix, Status: app_share_entity.StatusOn, ContentSHA256: hashutil.SHA256Hex("<h1>updated</h1>")},
+		{ID: 56, UserID: 7, Kind: app_share_entity.KindProgram, Ref: "app-1", DeviceFingerprint: "fp-1", Prefix: "s-bcdefghijklmnopqrstu", Status: app_share_entity.StatusOn, ContentSHA256: "should-be-empty"},
+	}, nil)
+	views, err := svc.List(ctx, 7)
+	require.NoError(t, err)
+	require.Len(t, views, 2)
+	assert.Equal(t, hashutil.SHA256Hex("<h1>updated</h1>"), views[0].ContentSHA256)
+	assert.Empty(t, views[1].ContentSHA256)
 
 	// 别人的分享不能删
 	mShare.EXPECT().FindByID(gomock.Any(), int64(55)).Return(row, nil)

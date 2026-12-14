@@ -21,6 +21,7 @@ type Share struct {
 	UsesAgents        bool   `json:"uses_agents"`
 	AgentAck          bool   `json:"agent_ack"`
 	Title             string `json:"title"`
+	ContentSHA256     string `json:"content_sha256"`
 	CreatedAt         int64  `json:"created_at"`
 	UpdatedAt         int64  `json:"updated_at"`
 }

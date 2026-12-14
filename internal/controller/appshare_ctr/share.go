@@ -60,6 +60,7 @@ func toDTO(v app_share_svc.ShareView) appshare.Share {
 		UsesAgents:        v.UsesAgents,
 		AgentAck:          v.AgentAck,
 		Title:             v.Title,
+		ContentSHA256:     v.ContentSHA256,
 		CreatedAt:         v.CreatedAt,
 		UpdatedAt:         v.UpdatedAt,
 	}

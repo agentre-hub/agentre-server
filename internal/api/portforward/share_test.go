@@ -625,20 +625,36 @@ func TestShare_PerShareRateLimitReturns429WithRetryAfter(t *testing.T) {
 
 func TestShare_ManagementAPI_AcceptsConsoleSessionAndDesktopBearer(t *testing.T) {
 	h := newShareHarness(t, false, 120)
-	h.shares.EXPECT().ListByUser(gomock.Any(), userID).Return([]*app_share_entity.AppShare{}, nil).Times(2)
+	const webDigest = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+	h.shares.EXPECT().ListByUser(gomock.Any(), userID).Return([]*app_share_entity.AppShare{
+		{ID: 1, UserID: userID, Kind: app_share_entity.KindWeb, Ref: "w1", Prefix: sharePrefixA, Status: app_share_entity.StatusOn, ContentSHA256: webDigest},
+		{ID: 2, UserID: userID, Kind: app_share_entity.KindProgram, Ref: "p1", DeviceFingerprint: fingerprint, MappingID: 1, Prefix: sharePrefixB, Status: app_share_entity.StatusOn},
+	}, nil).Times(2)
 
 	// 1. 无鉴权被拒
 	recUnauth := h.do(httptest.NewRequest(http.MethodGet, "http://console.test:8443/v1/app-shares", nil))
 	assert.Equal(t, http.StatusUnauthorized, recUnauth.Code)
 
-	// 2. 桌面端设备 Bearer 访问成功
+	// 2. 桌面端设备 Bearer 访问成功，且每个分享对象均带 content_sha256（web 非空、program 为空串）
 	desktopTok := bearertest.Issue(device_svc.Principal{
 		AccountID: userID, DeviceID: deviceID, Kind: device_entity.KindDesktop, PeerFingerprint: fingerprint,
 	})
 	reqDesk := httptest.NewRequest(http.MethodGet, "http://console.test:8443/v1/app-shares", nil)
 	reqDesk.Header.Set("Authorization", "Bearer "+desktopTok)
 	recDesk := h.do(reqDesk)
-	assert.Equal(t, http.StatusOK, recDesk.Code)
+	require.Equal(t, http.StatusOK, recDesk.Code)
+	var listEnv struct {
+		Code int `json:"code"`
+		Data struct {
+			Shares []map[string]any `json:"shares"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(recDesk.Body.Bytes(), &listEnv))
+	require.Len(t, listEnv.Data.Shares, 2)
+	assert.Equal(t, webDigest, listEnv.Data.Shares[0]["content_sha256"])
+	val, present := listEnv.Data.Shares[1]["content_sha256"]
+	assert.True(t, present, "程序应用也应显式返回空 content_sha256 字段")
+	assert.Equal(t, "", val)
 
 	// 3. 控制台浏览器会话读成功，写操作缺 CSRF 被拒
 	sid, sess, err := session.New(redis.Default()).Create(context.Background(), userID, session.Client{})

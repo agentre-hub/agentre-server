@@ -325,6 +325,7 @@ func (s *engineSvc) Snapshot(ctx context.Context, userID int64, fingerprint stri
 			}
 			member := syncwire.SnapshotMember{
 				SyncID:         row.SyncID,
+				Name:           p.Name,
 				UIEnabled:      p.UIEnabledOrDefault(),
 				MemberOverride: p.Engine.MemberOverride,
 			}

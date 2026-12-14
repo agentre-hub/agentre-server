@@ -73,9 +73,10 @@ func testGinCtx(userID int64) *gin.Context {
 }
 
 func TestAppShareController_CRUDAndMapping(t *testing.T) {
+	const digest = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
 	stub := &stubShareSvc{
-		list: []app_share_svc.ShareView{{ID: 1, Kind: "web", Ref: "r1", Prefix: "s-abcdefghijklmnopqrst", URL: "https://s-abcdefghijklmnopqrst.fw.test/", Status: "on", HasPassword: true, OpenCount: 4}},
-		view: &app_share_svc.ShareView{ID: 1, Kind: "web", Ref: "r1", Prefix: "s-abcdefghijklmnopqrst", URL: "https://s-abcdefghijklmnopqrst.fw.test/", Status: "on", HasPassword: true, OpenCount: 4},
+		list: []app_share_svc.ShareView{{ID: 1, Kind: "web", Ref: "r1", Prefix: "s-abcdefghijklmnopqrst", URL: "https://s-abcdefghijklmnopqrst.fw.test/", Status: "on", HasPassword: true, OpenCount: 4, ContentSHA256: digest}},
+		view: &app_share_svc.ShareView{ID: 1, Kind: "web", Ref: "r1", Prefix: "s-abcdefghijklmnopqrst", URL: "https://s-abcdefghijklmnopqrst.fw.test/", Status: "on", HasPassword: true, OpenCount: 4, ContentSHA256: digest},
 	}
 	ctr := appshare_ctr.New(stub)
 	c := testGinCtx(7)
@@ -85,6 +86,7 @@ func TestAppShareController_CRUDAndMapping(t *testing.T) {
 	require.Len(t, listResp.Shares, 1)
 	assert.Equal(t, int64(4), listResp.Shares[0].OpenCount)
 	assert.True(t, listResp.Shares[0].HasPassword)
+	assert.Equal(t, digest, listResp.Shares[0].ContentSHA256)
 
 	openResp, err := ctr.Open(c, &appshare.OpenRequest{Kind: "web", Ref: "r1", HTML: "<h1>hi</h1>"})
 	require.NoError(t, err)

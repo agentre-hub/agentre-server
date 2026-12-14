@@ -23,6 +23,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/app_share_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/dberr"
+	"github.com/agentre-hub/agentre-server/internal/pkg/hashutil"
 	"github.com/agentre-hub/agentre-server/internal/repository/app_share_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/portforward_svc"
@@ -90,6 +91,7 @@ type ShareView struct {
 	UsesAgents        bool
 	AgentAck          bool
 	Title             string
+	ContentSHA256     string
 	CreatedAt         int64
 	UpdatedAt         int64
 }
@@ -177,6 +179,10 @@ func (s *Shares) ShareURL(prefix string) string {
 }
 
 func (s *Shares) toView(row *app_share_entity.AppShare) ShareView {
+	contentSHA256 := ""
+	if row.Kind == app_share_entity.KindWeb {
+		contentSHA256 = row.ContentSHA256
+	}
 	return ShareView{
 		ID:                row.ID,
 		Kind:              row.Kind,
@@ -193,6 +199,7 @@ func (s *Shares) toView(row *app_share_entity.AppShare) ShareView {
 		UsesAgents:        row.UsesAgents,
 		AgentAck:          row.AgentAck,
 		Title:             row.Title,
+		ContentSHA256:     contentSHA256,
 		CreatedAt:         row.Createtime,
 		UpdatedAt:         row.Updatetime,
 	}
@@ -326,6 +333,9 @@ func (s *Shares) Open(ctx context.Context, userID int64, in OpenInput) (*ShareVi
 			Createtime:        nowMs,
 			Updatetime:        nowMs,
 		}
+		if row.Kind == app_share_entity.KindWeb {
+			row.ContentSHA256 = hashutil.SHA256Hex(in.HTML)
+		}
 		if passwordHash != "" {
 			row.PasswordVersion = 1
 		}
@@ -406,6 +416,9 @@ func (s *Shares) reopenExisting(
 		updated.VisitorAware = p.visitorAware
 		updated.UsesAgents = p.usesAgents
 		updated.AgentAck = p.agentAck
+		updated.ContentSHA256 = ""
+	} else {
+		updated.ContentSHA256 = hashutil.SHA256Hex(p.html)
 	}
 	if p.title != "" {
 		updated.Title = p.title
@@ -541,10 +554,23 @@ func (s *Shares) Update(ctx context.Context, userID, shareID int64, in UpdateInp
 		if existingContent == nil {
 			return nil, i18n.NewError(ctx, code.AppShareContentRequired)
 		}
+		if updated.ContentSHA256 == "" {
+			updated.ContentSHA256 = hashutil.SHA256Hex(existingContent.HTML)
+		}
 	}
 
 	updated.Updatetime = nowMs
 	closing := in.Status != nil && *in.Status == app_share_entity.StatusOff
+	switch updated.Kind {
+	case app_share_entity.KindWeb:
+		if closing {
+			updated.ContentSHA256 = ""
+		} else if writeHTML != nil {
+			updated.ContentSHA256 = hashutil.SHA256Hex(*writeHTML)
+		}
+	case app_share_entity.KindProgram:
+		updated.ContentSHA256 = ""
+	}
 
 	attempts := 1
 	if in.RotatePrefix {
@@ -607,6 +633,7 @@ func (s *Shares) UpdateContent(ctx context.Context, userID, shareID int64, html 
 	}
 	nowMs := s.now()
 	updated := *row
+	updated.ContentSHA256 = hashutil.SHA256Hex(html)
 	updated.Updatetime = nowMs
 	err = db.Ctx(ctx).Transaction(func(tx *gorm.DB) error {
 		txCtx := db.WithContextDB(ctx, tx)

@@ -509,6 +509,13 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		middleware.SyncVersion(), device_ctr.FactsReportBodyLimit()).Bind(
 		deviceCtr.ReportFacts,
 	)
+	// 设备写回账号插件定义（工具「以后都允许」、绑定外部人员）：与设备情况上报同一组
+	// 鉴权与同步版本检查；个人令牌与 cli 设备先于请求体绑定 403，版本不符 426。
+	g.Group("/", middleware.AccountBearerAuth(accountBearer), middleware.DenyCLIAndTokens(),
+		middleware.SyncVersion()).Bind(
+		deviceCtr.AllowPluginTool,
+		deviceCtr.BindPluginPerson,
+	)
 	// 桌面代签 agrctl 子设备：只认设备 access token，cli 设备与个人 token 在路由组上 403
 	// （先于请求体绑定）；agentred 等其余设备由服务层按库内 kind 拒。
 	g.Group("/", middleware.AccountBearerAuth(accountBearer), middleware.DenyCLIAndTokens()).Bind(

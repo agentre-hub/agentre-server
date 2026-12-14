@@ -17,7 +17,7 @@ func shareColumns() []string {
 		"id", "user_id", "kind", "ref", "device_fingerprint", "mapping_id",
 		"prefix", "status", "password_hash", "password_version", "expires_at",
 		"open_count", "visitor_aware", "uses_agents", "agent_ack", "title",
-		"createtime", "updatetime",
+		"content_sha256", "createtime", "updatetime",
 	}
 }
 
@@ -51,7 +51,7 @@ func TestAppShareRepo_CreateAndFind(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows(shareColumns()).AddRow(
 			11, 7, "program", "app-1", "fp-1", 42,
 			"s-abcdefghijklmnopqrst", "on", "", 0, 0,
-			0, false, false, false, "Status", 1000, 1000,
+			0, false, false, false, "Status", "", 1000, 1000,
 		))
 
 	got, err := r.FindByPrefix(ctx, "s-abcdefghijklmnopqrst")
@@ -74,17 +74,30 @@ func TestAppShareRepo_ListUpdateIncrementDelete(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	r := NewShare()
 
+	const webDigest = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT * FROM `app_shares` WHERE user_id=? ORDER BY createtime DESC, id DESC")).
 		WithArgs(int64(7)).
 		WillReturnRows(sqlmock.NewRows(shareColumns()).AddRow(
 			11, 7, "web", "sync-1", "", 0,
 			"s-abcdefghijklmnopqrst", "on", "", 0, 0,
-			3, false, false, false, "Calc", 1000, 2000,
+			3, false, false, false, "Calc", webDigest, 1000, 2000,
 		))
 	list, err := r.ListByUser(ctx, 7)
 	require.NoError(t, err)
 	require.Len(t, list, 1)
 	assert.Equal(t, int64(3), list[0].OpenCount)
+	assert.Equal(t, webDigest, list[0].ContentSHA256)
+
+	mock.ExpectBegin()
+	mock.ExpectExec("UPDATE `app_shares` SET .*`content_sha256`=\\?.* WHERE id=\\?").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+	require.NoError(t, r.Update(ctx, &app_share_entity.AppShare{
+		ID:            11,
+		Status:        app_share_entity.StatusOn,
+		ContentSHA256: webDigest,
+		Updatetime:    2500,
+	}))
 
 	mock.ExpectBegin()
 	mock.ExpectExec(regexp.QuoteMeta("UPDATE `app_shares` SET `open_count`=open_count + 1 WHERE id=?")).

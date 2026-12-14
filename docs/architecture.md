@@ -445,7 +445,10 @@ in 10 minutes triggers a 10-minute pause; concurrent or excess attempts are refu
 bcrypt; success clears the counter) and sets a host-only `HttpOnly` `SameSite=Lax` cookie
 (`__Host-agentre_share` / `agentre_share`) bound in Redis to `(share_id, prefix,
 password_version)` so password rotation invalidates existing visitor cookies immediately. Web
-shares serve the stored HTML snapshot (≤ 1 MiB, deleted when sharing is closed) as a complete
+shares serve the stored HTML snapshot (≤ 1 MiB, deleted when sharing is closed; its lowercase hex
+SHA-256 digest is persisted on `app_shares.content_sha256` and returned as `content_sha256` in
+every `/v1/app-shares*` response — empty for program shares and closed web shares — so clients can
+detect stale copies without loading HTML for lists) as a complete
 document — wrapping fragments that lack `<html>`/`<!doctype>` with lang, charset, viewport,
 escaped share title and light/dark base token CSS, and injecting a non-writable `window.ui`
 shim (`sendMessage` accessible visitor toast, `openLink` for `http(s)` with `noopener`) before
@@ -746,6 +749,18 @@ what it can run with `POST /v1/devices/facts` using its own access token (4 MiB 
 validated values and lengths, the whole report replaces the previous one and the server records when it
 arrived). `GET /v1/devices/facts` and `GET /v1/devices/:id/facts` return the last report even
 while the device is offline. Revoking a device deletes its facts.
+
+**Device plugin write-back** (`POST /v1/devices/self/plugins/:sync_id/tool-allow` and
+`POST /v1/devices/self/plugins/:sync_id/people`, `device_svc.PluginWrites`). Uses the same
+device credential and `SyncVersion` gate as `POST /v1/devices/facts` (refusing personal tokens,
+`cli` and non-session devices). `tool-allow` idempotently sets `tool_modes[tool] = "allow"` on an
+enabled plugin (404 when missing, deleted, or disabled); `people` idempotently appends or updates
+`link.people` only when the plugin is pinned to the calling device (403 otherwise). Both perform
+an `orgwrite.WithTx` locked read-modify-write on the raw JSON object (retrying on `uk_sync_objects_identity`
+conflict or deadlock so concurrent updates preserve other fields), emit a normal `KindPlugin`
+revision without returning the plugin definition, and broadcast `sync_version` after commit so
+desktops sync and account `agentred` instances refresh `GET /v1/engine/snapshot` (whose
+`SnapshotMember` entries also carry each member's display `name`).
 
 **Dispatch.** The effective profile is resolved only by the shared
 `dispatch.AccountEngines.Resolve` from one per-account lookup built in

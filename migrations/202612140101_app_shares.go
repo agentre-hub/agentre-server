@@ -30,6 +30,7 @@ func appSharesMigration() *gormigrate.Migration {
 		  uses_agents        tinyint(1) NOT NULL DEFAULT 0,
 		  agent_ack          tinyint(1) NOT NULL DEFAULT 0,
 		  title              varchar(255) NOT NULL DEFAULT '',
+		  content_sha256     varchar(64) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT '',
 		  createtime         bigint NOT NULL DEFAULT 0,
 		  updatetime         bigint NOT NULL DEFAULT 0,
 		  UNIQUE KEY uk_app_shares_prefix (prefix),

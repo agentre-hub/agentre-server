@@ -148,15 +148,15 @@ func TestSnapshot_GivenMembers_ThenCarriesTheEffectiveEngineAndOverrideButNoKey(
 	require.NoError(t, err)
 	require.Len(t, got.Members, 3)
 	assert.Equal(t, syncwire.SnapshotMember{
-		SyncID: "agent-own", EngineProfileSyncID: "ep-account", UIEnabled: true,
+		SyncID: "agent-own", Name: "Eva", EngineProfileSyncID: "ep-account", UIEnabled: true,
 		MemberOverride: syncwire.MemberOverride{
 			Model:           &syncwire.ModelOverride{Source: "provider", ProviderKey: "p1", ModelKey: "m1"},
 			ReasoningEffort: "high",
 		},
 	}, got.Members[0], "载荷缺失 ui_enabled 时按开（true）返回")
-	assert.Equal(t, syncwire.SnapshotMember{SyncID: "agent-follow", EngineProfileSyncID: "ep-dept", UIEnabled: false}, got.Members[1],
+	assert.Equal(t, syncwire.SnapshotMember{SyncID: "agent-follow", Name: "Zed", EngineProfileSyncID: "ep-dept", UIEnabled: false}, got.Members[1],
 		"没引用时沿部门链解析到部门默认，并保留显式 ui_enabled=false")
-	assert.Equal(t, syncwire.SnapshotMember{SyncID: "agent-none", EngineProfileSyncID: "ep-account", UIEnabled: true}, got.Members[2],
+	assert.Equal(t, syncwire.SnapshotMember{SyncID: "agent-none", Name: "Old", EngineProfileSyncID: "ep-account", UIEnabled: true}, got.Members[2],
 		"成员没引用、也不属于任何部门时落到账号默认（与派发、组织面同一份解析）")
 	assert.NotContains(t, snapshotJSON(t, got), "api_key")
 }
@@ -219,6 +219,7 @@ func TestSnapshot_GivenNoEngineProfile_ThenTheMembersEngineIsEmptyAndTheOverride
 
 	require.NoError(t, err)
 	require.Len(t, got.Members, 1)
+	assert.Equal(t, "Eva", got.Members[0].Name)
 	assert.Empty(t, got.Members[0].EngineProfileSyncID)
 	assert.Equal(t, &syncwire.ModelOverride{Source: "cli", Runtime: "codex", CLIModel: "gpt-5-codex"}, got.Members[0].Model)
 }

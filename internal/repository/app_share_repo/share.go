@@ -82,6 +82,7 @@ func (r *repo) Update(ctx context.Context, share *app_share_entity.AppShare) err
 			"uses_agents":      share.UsesAgents,
 			"agent_ack":        share.AgentAck,
 			"title":            share.Title,
+			"content_sha256":   share.ContentSHA256,
 			"updatetime":       share.Updatetime,
 		}).Error
 }

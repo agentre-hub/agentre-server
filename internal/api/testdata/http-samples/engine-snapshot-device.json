@@ -70,6 +70,7 @@
         "members": [
           {
             "sync_id": "agent-1",
+            "name": "前端",
             "engine_profile_sync_id": "profile-2",
             "ui_enabled": true,
             "model_override": {
