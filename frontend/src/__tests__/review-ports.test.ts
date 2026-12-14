@@ -853,4 +853,156 @@ describe("createWebReviewPorts", () => {
     expect(second.ok).toBe(true);
     expect(rangeCalls).toHaveBeenCalledTimes(1);
   });
+
+  it("附件评论带上文件名与被评论的原文：服务端按 path 校验，缺了会被拒", async () => {
+    const created: Record<string, unknown>[] = [];
+    installBaseApi((path, init) => {
+      if (path === "/v1/reviews/rev-1/threads" && init?.method === "POST") {
+        created.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return { thread_sync_id: "th-new", comment_sync_id: "c-new" };
+      }
+      return undefined;
+    });
+    const ports = createWebReviewPorts();
+    const attachmentId = "att1";
+    await ports.addThread("rev-1", {
+      anchor: {
+        kind: "attachmentLine",
+        attachmentId,
+        name: "report.md",
+        startLine: 2,
+        endLine: 3,
+      },
+      body: "补上单位",
+      snippet: "延迟 120\n错误 3",
+    });
+    await ports.addThread("rev-1", {
+      anchor: {
+        kind: "imagePin",
+        attachmentId,
+        name: "shot.png",
+        x: 10,
+        y: 20,
+        pin: 1,
+      },
+      body: "对比度不够",
+    });
+    await ports.addThread("rev-1", {
+      anchor: { kind: "attachmentFile", attachmentId, name: "bundle.zip" },
+      body: "少了说明",
+    });
+
+    expect(created).toEqual([
+      expect.objectContaining({
+        anchor: "file_line",
+        path: "report.md",
+        attachment_sha256: "a".repeat(64),
+        snippet: "延迟 120\n错误 3",
+      }),
+      expect.objectContaining({
+        anchor: "image",
+        path: "shot.png",
+        attachment_sha256: "a".repeat(64),
+      }),
+      expect.objectContaining({ anchor: "file", path: "bundle.zip" }),
+    ]);
+  });
+
+  it("附件跨轮：按文件名归属，同内容不串名；标点按文件连续编号；旧版本能按标识取回", async () => {
+    const V1 = "a".repeat(64);
+    const V2 = "b".repeat(64);
+    const raw = (sha256: string, name: string) => ({
+      id: sha256.slice(0, 12),
+      sha256,
+      name,
+      mime: "image/png",
+      size: 10,
+      uploaded: true,
+    });
+    const pin = (
+      sync_id: string,
+      round: number,
+      sha: string,
+      path: string,
+    ) => ({
+      sync_id,
+      review_sync_id: "rev-1",
+      round,
+      anchor: "image",
+      path,
+      attachment_sha256: sha,
+      x: 1,
+      y: 1,
+      resolved: false,
+      draft: false,
+      createtime: round,
+      updatetime: round,
+      comments: [],
+    });
+    installBaseApi((path) =>
+      path === "/v1/reviews/rev-1"
+        ? {
+            ...SAMPLE_DETAIL_RESP,
+            review: { ...SAMPLE_REVIEW_ITEM, round: 2 },
+            rounds: [
+              {
+                ...SAMPLE_DETAIL_RESP.rounds[0],
+                attachments: [raw(V1, "a.png"), raw(V1, "b.png")],
+                manifest_diff: [],
+              },
+              {
+                ...SAMPLE_DETAIL_RESP.rounds[0],
+                round: 2,
+                attachments: [raw(V2, "a.png"), raw(V1, "b.png")],
+                manifest_diff: [
+                  {
+                    attachment: raw(V2, "a.png"),
+                    prev: raw(V1, "a.png"),
+                    change: "modified",
+                  },
+                  {
+                    attachment: raw(V1, "b.png"),
+                    prev: raw(V1, "b.png"),
+                    change: "unchanged",
+                  },
+                ],
+              },
+            ],
+            threads: [
+              pin("t1", 1, V1, "a.png"),
+              pin("t2", 1, V1, "b.png"),
+              pin("t3", 2, V2, "a.png"),
+            ],
+          }
+        : undefined,
+    );
+    const ports = createWebReviewPorts();
+    const detail = await ports.get("rev-1");
+    expect(
+      detail.threads.map((t) =>
+        t.anchor.kind === "imagePin" ? [t.anchor.name, t.anchor.pin] : null,
+      ),
+    ).toEqual([
+      ["a.png", 1],
+      ["b.png", 1],
+      ["a.png", 2],
+    ]);
+
+    const deliverables = await ports.deliverables!("rev-1", { kind: "all" });
+    expect(deliverables.items.map((it) => [it.name, it.prevId])).toEqual([
+      ["a.png", V1.slice(0, 12)],
+      ["b.png", V1.slice(0, 12)],
+    ]);
+
+    // 共享组件拿锚点里的标识取旧版本，那是 12 位短 id；服务端只认完整哈希。
+    const short = V1.slice(0, 12);
+    const url = await ports.attachmentUrl!({
+      id: short,
+      sha256: short,
+      name: "a.png",
+      size: 0,
+      mime: "image/png",
+    });
+    expect(url).toContain(V1);
+  });
 });

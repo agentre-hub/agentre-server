@@ -532,10 +532,11 @@ function toThreadAnchor(
   const att = t.attachment_sha256
     ? attBySha.get(t.attachment_sha256)
     : undefined;
-  // 共享组件按 12 位 id（item.id）匹配附件上的线程。
+  // 附件的版本标识用短 id（与 item.id 同口径）。
   const attId =
     att?.id ?? (t.attachment_sha256 ? t.attachment_sha256.slice(0, 12) : "");
-  const attName = att?.name ?? t.path ?? attId;
+  // 文件跨轮靠文件名识别；两个文件内容相同时哈希也相同，所以以落库的 path 为准。
+  const attName = t.path || att?.name || attId;
   switch (t.anchor) {
     case "note_line":
       return {
@@ -782,11 +783,13 @@ function toReviewDetail(
   const checklistTitleById = new Map<string, string>();
   for (const c of checklist) checklistTitleById.set(c.id, c.title);
 
-  const pinCountByAtt = new Map<string, number>();
+  const pinCountByFile = new Map<string, number>();
   const threads: ReviewThread[] = (resp.threads ?? []).map((t) => {
-    const key = t.attachment_sha256 || t.path || "";
-    const pinIdx = t.anchor === "image" ? (pinCountByAtt.get(key) ?? 0) + 1 : 0;
-    if (t.anchor === "image") pinCountByAtt.set(key, pinIdx);
+    // 同一个文件的标点跨版本连续编号，新旧两版并排时号码不重复。
+    const key = t.path || t.attachment_sha256 || "";
+    const pinIdx =
+      t.anchor === "image" ? (pinCountByFile.get(key) ?? 0) + 1 : 0;
+    if (t.anchor === "image") pinCountByFile.set(key, pinIdx);
     return {
       id: t.sync_id,
       round: t.round,
@@ -978,6 +981,7 @@ function toThreadCreatePayload(
     body: string;
     attachments?: Attachment[];
     round?: number;
+    snippet?: string;
   },
   shaById: ReadonlyMap<string, string>,
 ): Record<string, unknown> {
@@ -985,6 +989,7 @@ function toThreadCreatePayload(
   const base: Record<string, unknown> = {
     body: t.body,
     ...(t.round ? { round: t.round } : {}),
+    ...(t.snippet ? { snippet: t.snippet } : {}),
     ...(t.attachments?.length
       ? { attachments: t.attachments.map(toAttachmentInput) }
       : {}),
@@ -1012,6 +1017,7 @@ function toThreadCreatePayload(
       return {
         ...base,
         anchor: "file_line",
+        path: t.anchor.name,
         attachment_sha256: resolveSha(t.anchor.attachmentId),
         side: t.anchor.side === "original" ? "base" : "source",
         start_line: t.anchor.startLine,
@@ -1021,6 +1027,7 @@ function toThreadCreatePayload(
       return {
         ...base,
         anchor: "image",
+        path: t.anchor.name,
         attachment_sha256: resolveSha(t.anchor.attachmentId),
         x: t.anchor.x,
         y: t.anchor.y,
@@ -1029,6 +1036,7 @@ function toThreadCreatePayload(
       return {
         ...base,
         anchor: "file",
+        path: t.anchor.name,
         attachment_sha256: resolveSha(t.anchor.attachmentId),
       };
     case "checklistItem":
@@ -1185,6 +1193,13 @@ export function createWebReviewPorts(): ReviewPorts {
     liveQueueUnsub = null;
   }
 
+  /** 见过的附件短 id → 完整哈希。共享组件按锚点里的短 id 取旧版本，服务端只认完整哈希。 */
+  const knownSha = new Map<string, string>();
+  function withFullSha(a: Attachment): Attachment {
+    const sha = knownSha.get(a.sha256 || a.id);
+    return sha ? { ...a, sha256: sha } : a;
+  }
+
   function loadDetailShared(id: string): Promise<ReviewDetailResponseDTO> {
     const existing = inFlightDetail.get(id);
     if (existing) return existing;
@@ -1196,6 +1211,9 @@ export function createWebReviewPorts(): ReviewPorts {
           hostFp: resp.review.host_device_fingerprint ?? "",
           hostPath: resp.review.host_path ?? "",
         });
+        for (const [k, v] of buildAttachmentLookups(resp.rounds).shaById) {
+          knownSha.set(k, v);
+        }
         return resp;
       })
       .finally(() => {
@@ -1954,6 +1972,7 @@ export function createWebReviewPorts(): ReviewPorts {
             ...(modified !== undefined ? { modified } : {}),
             ...(original !== undefined ? { original } : {}),
             ...(att.url ? { url: att.url } : {}),
+            ...(prevAtt ? { prevId: prevAtt.id } : {}),
             ...(prevAtt?.url ? { prevUrl: prevAtt.url } : {}),
             ...(att.width ? { width: att.width } : {}),
             ...(att.height ? { height: att.height } : {}),
@@ -2573,9 +2592,9 @@ export function createWebReviewPorts(): ReviewPorts {
     },
 
     uploadAttachment: uploadReviewAttachment,
-    attachmentUrl: async (a) => a.url || reviewAttachmentUrl(a),
-    downloadAttachment: downloadReviewAttachment,
-    attachmentText: readReviewAttachmentText,
+    attachmentUrl: async (a) => a.url || reviewAttachmentUrl(withFullSha(a)),
+    downloadAttachment: (a) => downloadReviewAttachment(withFullSha(a)),
+    attachmentText: (a) => readReviewAttachmentText(withFullSha(a)),
 
     liveSessions: fetchLiveSessionsMap,
 
