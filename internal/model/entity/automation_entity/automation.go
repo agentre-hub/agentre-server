@@ -15,9 +15,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/google/uuid"
+	"github.com/oklog/ulid/v2"
 )
 
 // 运行状态（与桌面端 automation_entity 的跨端词表逐字相同，spec「一次运行」）。上报的
@@ -111,6 +113,12 @@ type Run struct {
 }
 
 func (*Run) TableName() string { return "automation_runs" }
+
+// NewRunUID 生成一条运行记录的标识。它只由执行设备（或 server 的「已过期」记录）生成，
+// 与 RunUID 的跨端语义一致：同一 uid 的重复上报按 revision 收敛。
+func NewRunUID(nowMs int64) string {
+	return ulid.MustNew(ulid.Timestamp(time.UnixMilli(nowMs)), ulid.DefaultEntropy()).String()
+}
 
 // NewRun 校验一份上报并落成一行。userID 是调用方账号，reporter 是调用方设备指纹（两者都
 // 取自凭据，不来自请求体），nowMs 是 server 收到它的时刻。

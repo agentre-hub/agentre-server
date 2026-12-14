@@ -1,8 +1,9 @@
-// Package automation 定义「自动化」在账号侧的三个 HTTP 端点：运行记录的上报与读取
-// （规格 2026-12-10-automation「运行记录上报与查看」）。
+// Package automation 定义「自动化」在账号侧的 HTTP 端点：运行记录的上报与读取，以及触发
+// 收件箱的立即运行 / 认领 / 确认（规格 2026-12-10-automation「运行记录上报与查看」
+// 「触发收件箱」）。
 //
 // 线上结构归共享 module pkg/syncwire 所有（桌面端与 server 消费同一份），本包只留带
-// mux.Meta 的路由信封；路径与 syncwire 的常量逐字对上（runs_test.go 守着）。
+// mux.Meta 的路由信封；路径与 syncwire 的常量逐字对上（runs_test.go / inbox_test.go 守着）。
 package automation
 
 import (

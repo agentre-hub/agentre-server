@@ -32,10 +32,16 @@
     }
   },
   "response": {
-    "status": 403,
+    "status": 200,
     "body": {
-      "code": 30005,
-      "msg": "run 01JZ7W2A8KZ4R5T6Y7U8I9O0R1: not the execution device of its automation"
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "accepted": [],
+        "gone": [
+          "01JZ7W2A8KZ4R5T6Y7U8I9O0R1"
+        ]
+      }
     }
   }
 }

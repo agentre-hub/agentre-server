@@ -37,6 +37,7 @@ func allEntities() []any {
 		&agent_session_entity.SessionSave{},
 		&agent_session_entity.SessionSummary{},
 		&audit_entity.Entry{},
+		&automation_entity.InboxEvent{},
 		&automation_entity.Run{},
 		&device_entity.Device{},
 		&device_facts_entity.DeviceFacts{},

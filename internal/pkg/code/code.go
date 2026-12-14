@@ -268,3 +268,10 @@ const (
 	// 上限。在线态在 Redis 里、SQL 筛不了，只能请管理员先加上别的筛选条件。
 	AdminDeviceFilterTooWide = 31409
 )
+
+// 自动化 31500~31599（规格 2026-12-10-automation「触发收件箱」）
+const (
+	// AutomationInboxFull 这条自动化的收件箱已经排满（执行设备长时间离线或取走得太慢），
+	// 不再接受新事件。已排队的一条都不丢；界面据此提示稍后再试。
+	AutomationInboxFull = 31500
+)

@@ -1,5 +1,6 @@
-// Package automation_ctr 是自动化运行记录那几个端点的控制器：取调用方的账号、设备与形态，
-// 转成服务入参，把服务层的明确拒绝译成带状态码的错误。判定全在 automation_svc。
+// Package automation_ctr 是自动化那几个端点的控制器：运行记录的上报与读取，以及触发收件箱的
+// 立即运行 / 认领 / 确认。取调用方的账号、设备与形态，转成服务入参，把服务层的明确拒绝译成
+// 带状态码的错误。判定全在 automation_svc。
 package automation_ctr
 
 import (

@@ -110,4 +110,6 @@ var en = map[int]string{
 	AdminConfirmMismatch:     "the confirm email does not match this account's email",
 	AdminCurrentSession:      "you cannot end the session you are currently using",
 	AdminDeviceFilterTooWide: "too many devices match; narrow it down by kind or version",
+
+	AutomationInboxFull: "this automation already has too many pending triggers; try again later",
 }

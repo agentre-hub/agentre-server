@@ -118,4 +118,6 @@ var zhCN = map[int]string{
 	AdminConfirmMismatch:     "确认邮箱与这个账号的邮箱不一致",
 	AdminCurrentSession:      "不能结束自己正在使用的这条登录",
 	AdminDeviceFilterTooWide: "符合条件的设备太多，请再加上设备类型或版本筛选",
+
+	AutomationInboxFull: "这条自动化排队中的触发太多，请稍后再试",
 }

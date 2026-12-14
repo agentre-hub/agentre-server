@@ -159,6 +159,7 @@ type syncMocks struct {
 	device    *mock_device_repo.MockDeviceRepo
 	facts     *mock_device_facts_repo.MockDeviceFactsRepo
 	runs      *mock_automation_repo.MockRunRepo
+	inbox     *mock_automation_repo.MockInboxRepo
 }
 
 // authKind 决定这次请求带哪一份 Authorization。token 本身不进样本。
@@ -740,6 +741,7 @@ func goldenExchanges() []exchange {
 					Return(map[string]*sync_entity.SyncObject{goldenAutomationSyncID: {
 						Kind: sync_entity.KindAutomation, SyncID: goldenAutomationSyncID, Payload: goldenAutomationBody,
 					}}, nil)
+				m.runs.EXPECT().Reporter(gomock.Any(), goldenUserID, goldenRunUID).Return("", false, nil)
 				m.runs.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
 				m.runs.EXPECT().Trim(gomock.Any(), goldenUserID, goldenAutomationSyncID,
 					syncwire.AutomationRunsKeptPerAutomation).Return(nil)
@@ -765,10 +767,11 @@ func goldenExchanges() []exchange {
 			wantStatus: http.StatusOK,
 			wantCode:   0,
 		},
-		// 同一账号里的另一台设备上报别人开出的记录：403，文案只点名 run_uid。桌面端的
-		// 上报器把这条当「不是这条记录的问题」，下一轮再试。
+		// 这条 run_uid 已经落库在那台设备名下，现在另一台桌面端报同一 uid：不覆盖，把它交回
+		// gone。不能答 403——桌面端把 403 当成登录问题，会停住整轮并永远重试这一条；而执行
+		// 设备本来就能被账号里任一台桌面端改掉，拒绝别的桌面端保护不了任何东西。
 		{
-			name:   "automation-runs-report-not-execution-device",
+			name:   "automation-runs-report-owned-by-another-device",
 			method: http.MethodPost,
 			path:   syncwire.PathAutomationRuns,
 			body:   goldenRunsReportBody,
@@ -781,10 +784,10 @@ func goldenExchanges() []exchange {
 					Return(map[string]*sync_entity.SyncObject{goldenAutomationSyncID: {
 						Kind: sync_entity.KindAutomation, SyncID: goldenAutomationSyncID, Payload: goldenAutomationBody,
 					}}, nil)
-				m.runs.EXPECT().Reporter(gomock.Any(), goldenUserID, goldenRunUID).Return("", false, nil)
+				m.runs.EXPECT().Reporter(gomock.Any(), goldenUserID, goldenRunUID).Return(goldenFingerprint, true, nil)
 			},
-			wantStatus: http.StatusForbidden,
-			wantCode:   code.Forbidden,
+			wantStatus: http.StatusOK,
+			wantCode:   0,
 		},
 		// 读一条自动化的记录：新的在前。两条记录覆盖「有会话的完成」与「没有会话的跳过」
 		// 两种形状（会话那几格是空串，不是被省略的键）。
@@ -844,6 +847,59 @@ func goldenExchanges() []exchange {
 			wantCode:   0,
 		},
 
+		// ---------- 自动化触发收件箱 ----------
+		//
+		// 认领：一台桌面端取走自己是执行设备的那些自动化里最老的事件。请求体只有条数；
+		// 哪台设备由凭据决定。应答里的事件正文与请求头就是当初存下来的那一份（JSON 保留
+		// 结构，空正文是 null）。
+		{
+			name:   "automation-inbox-claim",
+			method: http.MethodPost,
+			path:   syncwire.PathAutomationInboxClaim,
+			body:   `{"limit":10}`,
+			arrange: func(m *syncMocks) {
+				m.device.EXPECT().Find(gomock.Any(), goldenDeviceID).Return(&device_entity.Device{
+					ID: goldenDeviceID, UserID: goldenUserID, Kind: device_entity.KindDesktop,
+					Fingerprint: goldenFingerprint, Status: consts.ACTIVE,
+				}, nil)
+				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, []string{sync_entity.KindAutomation}).
+					Return([]*sync_entity.SyncObject{{
+						Kind: sync_entity.KindAutomation, SyncID: goldenAutomationSyncID, Payload: goldenAutomationBody,
+					}}, nil)
+				m.inbox.EXPECT().Claim(gomock.Any(), goldenUserID, []string{goldenAutomationSyncID},
+					goldenFingerprint, gomock.Any(), 10).Return([]*automation_entity.InboxEvent{
+					{
+						UserID: goldenUserID, EventID: goldenEventID, AutomationSyncID: goldenAutomationSyncID,
+						Source: syncwire.AutomationEventSourceWebhook, ReceivedAt: 1700000000000,
+						HeadersJSON: `{"X-GitHub-Event":"pull_request"}`,
+						BodyJSON:    `{"action":"opened"}`,
+					},
+				}, true, nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+		// 确认：确认即删除，应答是空 data。未知 / 别人的 / 已处理过的 id 同样回成功。
+		{
+			name:   "automation-inbox-ack",
+			method: http.MethodPost,
+			path:   syncwire.PathAutomationInboxAck,
+			body:   `{"event_ids":["` + goldenEventID + `"]}`,
+			arrange: func(m *syncMocks) {
+				m.device.EXPECT().Find(gomock.Any(), goldenDeviceID).Return(&device_entity.Device{
+					ID: goldenDeviceID, UserID: goldenUserID, Kind: device_entity.KindDesktop,
+					Fingerprint: goldenFingerprint, Status: consts.ACTIVE,
+				}, nil)
+				m.inbox.EXPECT().Ack(gomock.Any(), goldenUserID, goldenFingerprint,
+					[]string{goldenEventID}).Return(nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+		// POST /v1/automations/run 没有样本：它的应答里有一个每次新生成的 ULID 事件标识，
+		// 逐字节的样本永远不可复现。形状由 automation_ctr 的控制器测试与桌面端的假 server
+		// 覆盖，这里只守确定性端点。
+
 		// 同步契约版本不同：426 + 专用业务码，data 写明两端版本。这条请求根本到不了
 		// service，所以 arrange 为空。
 		{
@@ -881,8 +937,9 @@ const (
 	goldenFactsReportedAt = int64(1700000005000)
 )
 
-// 自动化运行记录那一组用到的那条自动化。载荷里的执行设备就是录制这批往返的那台桌面端，
-// 因此它的上报合法；改成 otherFingerprint 的那条样本录的就是「不是执行设备」的拒绝。
+// 自动化运行记录那一组用到的那条自动化。载荷里的执行设备是 goldenFingerprint，因此它就是
+// 「谁在执行」的权威；上报本身不再按它拒——账号里任何一台可用桌面端都能报，只有已经落在
+// 另一台设备名下的 run_uid 会被交回 gone。
 const (
 	goldenAutomationSyncID = "01JZ7W2A8KZ4R5T6Y7U8I9O0P4"
 	goldenRunUID           = "01JZ7W2A8KZ4R5T6Y7U8I9O0R1"
@@ -892,6 +949,8 @@ const (
 		`"schedule_enabled":true,"schedule_cron":"0 9 * * 1-5","schedule_timezone":"Asia/Shanghai",` +
 		`"webhook_enabled":false,"source_enabled":false,"session_device_fingerprint":"",` +
 		`"prompt":"review these\n{{items}}"}`
+	// goldenEventID 是收件箱事件在样本里的那个标识（server 用 ULID，这里取一个定值）。
+	goldenEventID        = "01JZ7W2A8KZ4R5T6Y7U8I9O0E1"
 	goldenRunsReportBody = `{"runs":[{"run_uid":"` + goldenRunUID + `","revision":3,` +
 		`"automation_sync_id":"` + goldenAutomationSyncID + `","status":"completed","trigger":"schedule",` +
 		`"fired_at":1700000000000,"started_at":1700000001000,"finished_at":1700000008000,` +
@@ -955,6 +1014,7 @@ func record(t *testing.T, ex exchange) []byte {
 		device:    mock_device_repo.NewMockDeviceRepo(ctrl),
 		facts:     mock_device_facts_repo.NewMockDeviceFactsRepo(ctrl),
 		runs:      mock_automation_repo.NewMockRunRepo(ctrl),
+		inbox:     mock_automation_repo.NewMockInboxRepo(ctrl),
 	}
 	sync_repo.RegisterSyncObject(m.object)
 	sync_repo.RegisterSyncState(m.state)
@@ -963,6 +1023,7 @@ func record(t *testing.T, ex exchange) []byte {
 	device_repo.RegisterDevice(m.device)
 	device_facts_repo.RegisterDeviceFacts(m.facts)
 	automation_repo.RegisterRun(m.runs)
+	automation_repo.RegisterInbox(m.inbox)
 	previousKeys := providerkey.Default()
 	t.Cleanup(func() { providerkey.SetDefault(previousKeys) })
 	keys, err := providerkey.ParseKey(goldenEncryptionKey)

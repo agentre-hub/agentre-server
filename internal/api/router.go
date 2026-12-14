@@ -435,6 +435,10 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	// 保存一条对话 = 把它收进账号并开始镜像（决策 5）。
 	accountCallers.Group("/", middleware.RequireScope(personal_token_entity.ScopeChat)).Bind(
 		savedSessionCtr.Save,
+		// 远程立即运行（规格 2026-12-10「触发收件箱」）：网页端与不是执行设备的桌面端都走
+		// 它，server 只把一次 remote 事件写进收件箱并提醒执行设备——它不执行自动化。浏览器
+		// 会话与设备都放行；个人 token 要 chat 范围（与会话写入同档）。
+		automationCtr.RequestRun,
 	)
 	accountCallers.Group("/", middleware.RequireScope(personal_token_entity.ScopeDevicesWrite)).Bind(
 		deviceCtr.Revoke,
@@ -504,6 +508,14 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	g.Group("/", middleware.AccountBearerAuth(accountBearer), middleware.DenyCLIAndTokens(),
 		middleware.RequireDesktop(), automation_ctr.RunsReportBodyLimit()).Bind(
 		automationCtr.ReportRuns,
+	)
+	// 触发收件箱的认领与确认（规格 2026-12-10「触发收件箱」）：同样只给桌面端——agentred
+	// 不能做执行设备，cli 设备与个人 token 在路由组上 403。归属由服务层判：只交出调用设备是
+	// 其执行设备的那些自动化的事件，而执行设备取自**当前**存活载荷。
+	g.Group("/", middleware.AccountBearerAuth(accountBearer), middleware.DenyCLIAndTokens(),
+		middleware.RequireDesktop()).Bind(
+		automationCtr.ClaimInbox,
+		automationCtr.AckInbox,
 	)
 	// 桌面代签 agrctl 子设备：只认设备 access token，cli 设备与个人 token 在路由组上 403
 	// （先于请求体绑定）；agentred 等其余设备由服务层按库内 kind 拒。

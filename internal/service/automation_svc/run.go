@@ -1,8 +1,9 @@
-// Package automation_svc 是「自动化」在 server 一侧的服务层：运行记录的收下、落库与读取
-// （规格 2026-12-10-automation「运行记录上报与查看」）。
+// Package automation_svc 是「自动化」在 server 一侧的服务层：运行记录的收下、落库与读取，
+// 以及触发收件箱（规格 2026-12-10-automation「运行记录上报与查看」「触发收件箱」）。
 //
 // server 不执行自动化、不开会话、不跑脚本：运行记录由执行设备产生并上报，这里只做三件事
-// ——判定这次上报是否来自那条自动化的执行设备、按 revision 收敛成一行、按上限保留。
+// ——按 revision 收敛成一行、按上限保留、把已经属于另一台设备的记录交回 gone；触发收件箱
+// 只负责排队、认领、确认与过期，事件由执行设备自己取走处理。
 package automation_svc
 
 import (
@@ -38,8 +39,9 @@ const (
 // 日志，两者的写路径与并发模型完全不同。
 type RunSvc interface {
 	// Report 收下一批运行记录：账号、设备与形态全部取自已验证的凭据，不来自请求体。
-	// 自动化在 server 上不存在（从没同步上来或已删除）的 run_uid 交回 Gone，客户端据此
-	// 停止再上报它们。
+	// 自动化在 server 上不存在（从没同步上来或已删除）的 run_uid 交回 Gone；同一条
+	// run_uid 已经归**另一台**设备的也交回 Gone（不覆盖），客户端据此停止再上报它们。
+	// 这个账号里任何一台可用桌面端都能报——执行设备本身就能被任一桌面端改掉。
 	Report(ctx context.Context, in ReportRunsInput) (*syncwire.AutomationRunsResult, error)
 	// List 读一条自动化的运行记录，新的在前。自动化已删除时 404——它的记录不再可见。
 	List(ctx context.Context, in ListRunsInput) (*syncwire.AutomationRunsList, error)
@@ -139,14 +141,22 @@ func (s *runSvc) Report(ctx context.Context, in ReportRunsInput) (*syncwire.Auto
 	// 逐条处理而不是整批一个事务：同一 run_uid 的重发是幂等的，一条坏记录不该把整批
 	// 已经合法的记录一起退掉（客户端会拆成逐条重发，正是靠这一点收敛）。
 	for i, report := range in.Runs {
-		payload, live := automations[report.AutomationSyncID]
+		_, live := automations[report.AutomationSyncID]
 		if !live {
 			// 自动化在 server 上已经不存在：不落库，告诉客户端别再报这条。
 			result.Gone = append(result.Gone, report.RunUID)
 			continue
 		}
-		if err := s.authorizeReport(ctx, in.UserID, device.Fingerprint, payload, report.RunUID); err != nil {
+		// 同一条 run_uid 已经归另一台设备：不覆盖，交回 gone。这不是 4xx——桌面端把 403
+		// 当成登录问题，会停住整轮并永远重试这一条；而执行设备本来就能被账号里的任一桌面端
+		// 改掉，别的设备先报了同一 uid 才是常态（改设备后两边都在收尾）。
+		owner, found, err := automation_repo.Run().Reporter(ctx, in.UserID, report.RunUID)
+		if err != nil {
 			return nil, err
+		}
+		if found && owner != device.Fingerprint {
+			result.Gone = append(result.Gone, report.RunUID)
+			continue
 		}
 		if err := automation_repo.Run().Save(ctx, rows[i]); err != nil {
 			return nil, err
@@ -252,34 +262,6 @@ func (s *runSvc) liveAutomations(
 		out[syncID] = &payload
 	}
 	return out, nil
-}
-
-// authorizeReport 判定这条记录该不该由这台设备上报。
-//
-// 只有执行设备能上报（执行设备来自**存活载荷**里的 execution_device_fingerprint）。
-// 例外只有一条：执行设备被改成另一台时，旧设备在它已经开出的那条记录上仍要能继续上报
-// ——判据是这条 run_uid 已经归它。载荷里的执行设备为空（服务端新建、还没指定设备）时
-// 没有哪台设备能被排除，照收；那种自动化在桌面端眼里就是「本机」。
-func (s *runSvc) authorizeReport(
-	ctx context.Context, userID int64, reporter string,
-	payload *syncwire.AutomationPayload, runUID string,
-) error {
-	if payload.ExecutionDeviceFingerprint == "" || payload.ExecutionDeviceFingerprint == reporter {
-		return nil
-	}
-	owner, found, err := automation_repo.Run().Reporter(ctx, userID, runUID)
-	if err != nil {
-		return err
-	}
-	if found && owner == reporter {
-		return nil
-	}
-	logger.Ctx(ctx).Warn("automation_svc.Report: run reported by a device that does not own it",
-		zap.Int64("userId", userID), zap.String("runUid", runUID))
-	return &RejectedError{
-		Status: http.StatusForbidden,
-		Msg:    "run " + runUID + ": not the execution device of its automation",
-	}
 }
 
 // rejectedRun 把「这一条记录不合契约」译成 4xx。文案只点名 run_uid 与字段名：记录里有

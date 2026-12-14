@@ -65,6 +65,11 @@ func (f *runFixture) expectReportingDesktop() {
 	}, nil)
 }
 
+// expectRunNotStored 布置「这条 run_uid 还没有归属」：账号里任何一台桌面端都可以先报它。
+func (f *runFixture) expectRunNotStored(uid string) {
+	f.runs.EXPECT().Reporter(gomock.Any(), testUserID, uid).Return("", false, nil)
+}
+
 // liveAutomation 造一行存活自动化对象，载荷里的执行设备就是 executionFingerprint。
 func liveAutomation() *sync_entity.SyncObject {
 	return &sync_entity.SyncObject{
@@ -111,6 +116,7 @@ func TestReport_GivenTheExecutionDevice_ThenStoredAndTrimmed(t *testing.T) {
 	f.expectReportingDesktop()
 	f.objects.EXPECT().FindMany(gomock.Any(), testUserID, []string{automationSyncID}).
 		Return(map[string]*sync_entity.SyncObject{automationSyncID: liveAutomation()}, nil)
+	f.expectRunNotStored("01JRUN1")
 	f.runs.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, row *automation_entity.Run) error {
 			assert.Equal(t, testUserID, row.UserID)
@@ -155,9 +161,10 @@ func TestReport_GivenAnUnknownOrDeletedAutomation_ThenGone(t *testing.T) {
 	})
 }
 
-// Given 同一账号里的另一台设备 When 上报一条它没有开出的记录 Then 403：执行归属只看载荷里
-// 那台执行设备，不看账号。
-func TestReport_GivenAnotherDeviceOfTheSameAccount_ThenRefused(t *testing.T) {
+// Given 同一账号里的另一台桌面端、这条 run_uid 还没落库 When 上报 Then 收下：执行设备可以被
+// 任意一台桌面端改掉，拒绝别的桌面端保护不了任何东西，而 403 会让它的上报器把整轮当成登录
+// 问题、永远重试同一条记录。
+func TestReport_GivenAnotherDesktopOfTheSameAccountAndANewRun_ThenAccepted(t *testing.T) {
 	f := setupRunTest(t)
 	f.devices.EXPECT().Find(gomock.Any(), testDeviceID).Return(&device_entity.Device{
 		ID: testDeviceID, UserID: testUserID, Kind: device_entity.KindDesktop,
@@ -166,16 +173,36 @@ func TestReport_GivenAnotherDeviceOfTheSameAccount_ThenRefused(t *testing.T) {
 	f.objects.EXPECT().FindMany(gomock.Any(), testUserID, []string{automationSyncID}).
 		Return(map[string]*sync_entity.SyncObject{automationSyncID: liveAutomation()}, nil)
 	f.runs.EXPECT().Reporter(gomock.Any(), testUserID, "01JRUN1").Return("", false, nil)
+	f.runs.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
+	f.runs.EXPECT().Trim(gomock.Any(), testUserID, automationSyncID, syncwire.AutomationRunsKeptPerAutomation).
+		Return(nil)
 
-	_, err := f.svc.Report(context.Background(), reportInput(report("01JRUN1", nil)))
-	var rejected *RejectedError
-	require.ErrorAs(t, err, &rejected)
-	assert.Equal(t, http.StatusForbidden, rejected.Status)
-	assert.Contains(t, rejected.Msg, "01JRUN1")
+	result, err := f.svc.Report(context.Background(), reportInput(report("01JRUN1", nil)))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"01JRUN1"}, result.Accepted)
+	assert.Empty(t, result.Gone)
+}
+
+// Given 这条 run_uid 已经属于另一台设备 When 上报 Then 不覆盖，交回 gone（不是 4xx）：
+// 客户端据此停止再上报它，而不是重试到永远。
+func TestReport_GivenARunStoredForAnotherDevice_ThenGone(t *testing.T) {
+	f := setupRunTest(t)
+	f.devices.EXPECT().Find(gomock.Any(), testDeviceID).Return(&device_entity.Device{
+		ID: testDeviceID, UserID: testUserID, Kind: device_entity.KindDesktop,
+		Fingerprint: otherFingerprint, Status: consts.ACTIVE,
+	}, nil)
+	f.objects.EXPECT().FindMany(gomock.Any(), testUserID, []string{automationSyncID}).
+		Return(map[string]*sync_entity.SyncObject{automationSyncID: liveAutomation()}, nil)
+	f.runs.EXPECT().Reporter(gomock.Any(), testUserID, "01JRUN1").Return(executionFingerprint, true, nil)
+
+	result, err := f.svc.Report(context.Background(), reportInput(report("01JRUN1", nil)))
+	require.NoError(t, err)
+	assert.Empty(t, result.Accepted)
+	assert.Equal(t, []string{"01JRUN1"}, result.Gone)
 }
 
 // Given 执行设备被改成另一台、这条记录是旧设备开出的 When 旧设备继续上报 Then 收下：
-// 判据是这条 run_uid 已经归它。
+// 这条 run_uid 已经归它，谁都无权覆盖。
 func TestReport_GivenTheFormerExecutionDeviceOnItsOwnRun_ThenAccepted(t *testing.T) {
 	f := setupRunTest(t)
 	f.devices.EXPECT().Find(gomock.Any(), testDeviceID).Return(&device_entity.Device{
@@ -217,6 +244,7 @@ func TestReport_GivenAnOlderRevision_ThenStillAccepted(t *testing.T) {
 	f.expectReportingDesktop()
 	f.objects.EXPECT().FindMany(gomock.Any(), testUserID, []string{automationSyncID}).
 		Return(map[string]*sync_entity.SyncObject{automationSyncID: liveAutomation()}, nil)
+	f.expectRunNotStored("01JRUN1")
 	f.runs.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
 	f.runs.EXPECT().Trim(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 
@@ -391,6 +419,7 @@ func TestReport_GivenASaveFailure_ThenPropagated(t *testing.T) {
 	f.objects.EXPECT().FindMany(gomock.Any(), testUserID, []string{automationSyncID}).
 		Return(map[string]*sync_entity.SyncObject{automationSyncID: liveAutomation()}, nil)
 	boom := errors.New("boom")
+	f.expectRunNotStored("01JRUN1")
 	f.runs.EXPECT().Save(gomock.Any(), gomock.Any()).Return(boom)
 
 	_, err := f.svc.Report(context.Background(), reportInput(report("01JRUN1", nil)))

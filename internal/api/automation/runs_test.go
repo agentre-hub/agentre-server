@@ -14,8 +14,8 @@ func routeOf(req any) (path, method string) {
 	return field.Tag.Get("path"), field.Tag.Get("method")
 }
 
-// 三个端点的路径归共享契约所有：gin 标签写不了常量引用，这里逐字对上 syncwire 的常量，
-// 桌面端与网页端照常量发请求，两边不各写一份字面量。
+// 运行记录端点的路径归共享契约所有：gin 标签写不了常量引用，这里逐字对上 syncwire 的
+// 常量，桌面端与网页端照常量发请求，两边不各写一份字面量。
 func TestAutomationRoutesMatchTheSyncwireContract(t *testing.T) {
 	path, method := routeOf(&ReportRunsRequest{})
 	assert.Equal(t, syncwire.PathAutomationRuns, path)

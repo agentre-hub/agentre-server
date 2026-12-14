@@ -11,6 +11,7 @@ var syncBaseline = baseline{
 		"sync_device_states",
 		"sync_avatars",
 		"automation_runs",
+		"automation_inbox_events",
 	},
 	sql: []string{
 		// ── sync_objects（工作区多端同步的同步组）──
@@ -200,6 +201,52 @@ var syncBaseline = baseline{
 		  updatetime                 bigint NOT NULL DEFAULT 0,
 		  UNIQUE KEY uk_automation_runs_identity (user_id, run_uid),
 		  KEY idx_automation_runs_automation (user_id, automation_sync_id, fired_at, id)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
+		// ── automation_inbox_events（自动化的触发收件箱）──
+		//
+		// 远程立即运行与 Webhook 在 server 上写成一条事件，由该自动化的执行设备拉取。
+		// 事件是**追加型队列**，不是同步对象：身份是服务端生成的 (user_id, event_id)，
+		// 认领后拿到 10 分钟租约，确认即删除；没有版本号、没有墓碑，也不参与合并。
+		//
+		// automation_sync_id 与 sync_objects.sync_id / automation_runs 同档（
+		// utf8mb4_0900_bin）：事件归哪台执行设备取，判据是那条自动化**当前**存活载荷里的
+		// execution_device_fingerprint，改了执行设备之后未认领的事件自然转到新设备名下，
+		// 因此这里刻意不存执行设备指纹（存了就会跟着旧值走）。
+		//
+		// claimed_by 是租到这条事件的设备指纹（取自凭据），claimed_until 是租约到期时刻；
+		// 到期而未确认的事件重新可取——执行设备崩溃时不丢事件。state 只区分「待取」与
+		// 「已租」，已确认的事件直接删行，于是没有第三种终态需要清理。
+		//
+		// headers / body 是裁剪后的请求头与请求体原样：body 合法 JSON 就保留结构，非 JSON
+		// 存成 JSON 字符串，空正文存 null（契约 AutomationTriggerEvent.Body 的定义）。
+		// server 从不解析它们，只在认领时原样交出。
+		//
+		// 两个索引各自服务一条群体扫描：
+		//   - idx_automation_inbox_events_claim 服务「这个账号里属于这几条自动化、未过期、
+		//     可取的最近 N 条」（user_id + automation_sync_id IN，按 expires_at 与
+		//     received_at 收敛）；
+		//   - idx_automation_inbox_events_expiry 服务过期清理（按 expires_at 扫全站）；
+		//     state 紧随其后，让「已租但租约未到」的那部分不必逐行回表才判得出来。
+		`
+		CREATE TABLE automation_inbox_events (
+		  id                 bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
+		  user_id            bigint NOT NULL,
+		  event_id           varchar(64) COLLATE utf8mb4_0900_bin NOT NULL,
+		  automation_sync_id varchar(255) COLLATE utf8mb4_0900_bin NOT NULL,
+		  source             varchar(32) COLLATE utf8mb4_0900_bin NOT NULL,
+		  headers            json NOT NULL DEFAULT ('{}'),
+		  body               json NOT NULL,
+		  received_at        bigint NOT NULL DEFAULT 0,
+		  expires_at         bigint NOT NULL DEFAULT 0,
+		  state              varchar(16) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT 'pending',
+		  claimed_by         varchar(255) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT '',
+		  claimed_until      bigint NOT NULL DEFAULT 0,
+		  createtime         bigint NOT NULL DEFAULT 0,
+		  updatetime         bigint NOT NULL DEFAULT 0,
+		  UNIQUE KEY uk_automation_inbox_events_identity (user_id, event_id),
+		  KEY idx_automation_inbox_events_claim
+		    (user_id, automation_sync_id, expires_at, received_at, id),
+		  KEY idx_automation_inbox_events_expiry (expires_at, state)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
 	},
 }
