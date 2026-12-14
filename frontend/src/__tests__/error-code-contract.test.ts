@@ -11,6 +11,7 @@ import {
   FAILURE_CODES,
   PASSKEY_CODES,
   PASSKEY_LOGIN_CODES,
+  PLUGIN_CODES,
 } from "@/lib/errorCodes";
 
 /**
@@ -148,6 +149,22 @@ describe("失败分类错误码契约", () => {
         goCodes.get(name),
         driftHint(name, Math.floor(value / 100) * 100),
       ).toBe(value);
+    },
+  );
+});
+
+const PLUGIN_BASE = 31600;
+const pluginNames = segment(PLUGIN_BASE);
+
+describe("插件工作区错误码契约", () => {
+  it("code.go 里有插件段位", () => {
+    expect(pluginNames[0]).toBe("PluginKeyExists");
+  });
+
+  it.each(Object.entries(PLUGIN_CODES))(
+    "%s 与 code.go 的显式编号一致",
+    (name, value) => {
+      expect(goCodes.get(name), driftHint(name, PLUGIN_BASE)).toBe(value);
     },
   );
 });

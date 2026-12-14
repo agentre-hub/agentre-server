@@ -30,27 +30,34 @@ const testCookieName = "server_session"
 
 // stubWorkspaceSvc 记下实际收到的入参，实现 workspace_svc.WorkspaceSvc。
 type stubWorkspaceSvc struct {
-	agents         []workspace_svc.AgentView
-	detail         *workspace_svc.DeviceDetailView
-	detailInputs   []int64
-	detailErr      error
-	listCalled     bool
-	dispatchPlan   *workspace_svc.WebDispatchPlan
-	dispatchIn     []workspace_svc.WebDispatchPlanInput
-	dispatchInputs []string
-	projects       []workspace_svc.ProjectNodeView
-	machines       []workspace_svc.ProjectMachineView
-	machineInputs  []string
-	machineErr     error
-	locationInputs []workspace_svc.SetProjectLocationInput
-	locationErr    error
-	orgOps         []string
-	orgInputs      []workspace_svc.OrgWriteInput
-	orgErr         error
-	orgChart       *workspace_svc.OrgChartView
-	orgChartInputs []int64
-	availability   []workspace_svc.EngineProfileDeviceView
-	availabilityIn []string
+	agents              []workspace_svc.AgentView
+	detail              *workspace_svc.DeviceDetailView
+	detailInputs        []int64
+	detailErr           error
+	listCalled          bool
+	dispatchPlan        *workspace_svc.WebDispatchPlan
+	dispatchIn          []workspace_svc.WebDispatchPlanInput
+	dispatchInputs      []string
+	projects            []workspace_svc.ProjectNodeView
+	machines            []workspace_svc.ProjectMachineView
+	machineInputs       []string
+	machineErr          error
+	locationInputs      []workspace_svc.SetProjectLocationInput
+	locationErr         error
+	orgOps              []string
+	orgInputs           []workspace_svc.OrgWriteInput
+	orgErr              error
+	orgChart            *workspace_svc.OrgChartView
+	orgChartInputs      []int64
+	availability        []workspace_svc.EngineProfileDeviceView
+	availabilityIn      []string
+	plugins             []workspace_svc.PluginRowView
+	pluginCreates       []workspace_svc.PluginCreateInput
+	pluginUpdates       []workspace_svc.PluginUpdateInput
+	pluginDeletes       []string
+	pluginSources       []workspace_svc.PluginSourceRowView
+	pluginSourceCreates []workspace_svc.PluginSourceCreateInput
+	pluginSourceDeletes []string
 }
 
 func (s *stubWorkspaceSvc) EngineProfileAvailability(
@@ -141,6 +148,39 @@ func (s *stubWorkspaceSvc) recordOrgWrite(
 		return nil, s.orgErr
 	}
 	return &workspace_svc.OrgWriteResult{SyncID: "written-1", Version: 42}, nil
+}
+
+func (s *stubWorkspaceSvc) ListPlugins(_ context.Context, _ int64) ([]workspace_svc.PluginRowView, error) {
+	return s.plugins, nil
+}
+
+func (s *stubWorkspaceSvc) CreatePlugin(_ context.Context, in workspace_svc.PluginCreateInput) (*workspace_svc.OrgWriteResult, error) {
+	s.pluginCreates = append(s.pluginCreates, in)
+	return &workspace_svc.OrgWriteResult{SyncID: "plug-created", Version: 51}, nil
+}
+
+func (s *stubWorkspaceSvc) UpdatePlugin(_ context.Context, in workspace_svc.PluginUpdateInput) (*workspace_svc.OrgWriteResult, error) {
+	s.pluginUpdates = append(s.pluginUpdates, in)
+	return &workspace_svc.OrgWriteResult{SyncID: in.SyncID, Version: 52}, nil
+}
+
+func (s *stubWorkspaceSvc) DeletePlugin(_ context.Context, userID int64, syncID string) (*workspace_svc.OrgWriteResult, error) {
+	s.pluginDeletes = append(s.pluginDeletes, fmt.Sprintf("%d:%s", userID, syncID))
+	return &workspace_svc.OrgWriteResult{SyncID: syncID, Version: 53}, nil
+}
+
+func (s *stubWorkspaceSvc) ListPluginSources(_ context.Context, _ int64) ([]workspace_svc.PluginSourceRowView, error) {
+	return s.pluginSources, nil
+}
+
+func (s *stubWorkspaceSvc) CreatePluginSource(_ context.Context, in workspace_svc.PluginSourceCreateInput) (*workspace_svc.OrgWriteResult, error) {
+	s.pluginSourceCreates = append(s.pluginSourceCreates, in)
+	return &workspace_svc.OrgWriteResult{SyncID: "src-created", Version: 61}, nil
+}
+
+func (s *stubWorkspaceSvc) DeletePluginSource(_ context.Context, userID int64, syncID string) (*workspace_svc.OrgWriteResult, error) {
+	s.pluginSourceDeletes = append(s.pluginSourceDeletes, fmt.Sprintf("%d:%s", userID, syncID))
+	return &workspace_svc.OrgWriteResult{SyncID: syncID, Version: 62}, nil
 }
 
 var _ workspace_svc.WorkspaceSvc = (*stubWorkspaceSvc)(nil)

@@ -127,4 +127,8 @@ var zhCN = map[int]string{
 	AppShareContentRequired:     "开启网页应用分享时必须提供网页内容",
 	AppShareInvalidExpiry:       "分享有效期不合法，请选择 1 天、7 天、30 天或一直有效",
 	AppSharePasswordTooLong:     "分享密码不能超过 72 字节",
+
+	PluginKeyExists:       "已安装同标识的插件，请先卸载已有的那个",
+	PluginVersionConflict: "插件配置已在其他设备更新，请刷新后重试",
+	PluginSourceExists:    "已添加过相同的市场来源",
 }

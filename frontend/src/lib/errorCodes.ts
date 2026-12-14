@@ -105,3 +105,15 @@ export const FAILURE_CODES = {
   /** 那台设备此刻不在线。 */
   RelayDaemonOffline: 30401,
 } as const;
+
+/**
+ * 插件与市场来源工作区写通道（31600 起）的冲突业务码。
+ */
+export const PLUGIN_CODES = {
+  /** 同账号下已存在同标识（key）的存活插件。 */
+  PluginKeyExists: 31600,
+  /** 编辑期间已被其他端更新（修订版本冲突）。 */
+  PluginVersionConflict: 31601,
+  /** 同账号下已添加过相同的市场来源。 */
+  PluginSourceExists: 31602,
+} as const;

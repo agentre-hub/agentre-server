@@ -324,6 +324,15 @@ type WorkspaceSvc interface {
 	// （项目同步标识, 指纹）先找存活的那一行，有就改、没有就建，因此同一台机器上
 	// 同一个项目永远只有一行。桌面端的指纹一律拒（决策 4）。
 	SetProjectLocation(ctx context.Context, in SetProjectLocationInput) (*OrgWriteResult, error)
+
+	// 插件与自定义市场来源（kind=plugin / plugin_source）的账号级读写。
+	ListPlugins(ctx context.Context, userID int64) ([]PluginRowView, error)
+	CreatePlugin(ctx context.Context, in PluginCreateInput) (*OrgWriteResult, error)
+	UpdatePlugin(ctx context.Context, in PluginUpdateInput) (*OrgWriteResult, error)
+	DeletePlugin(ctx context.Context, userID int64, syncID string) (*OrgWriteResult, error)
+	ListPluginSources(ctx context.Context, userID int64) ([]PluginSourceRowView, error)
+	CreatePluginSource(ctx context.Context, in PluginSourceCreateInput) (*OrgWriteResult, error)
+	DeletePluginSource(ctx context.Context, userID int64, syncID string) (*OrgWriteResult, error)
 }
 
 // DaemonOnlineChecker 是这个包需要的窄接口（ISP）：只问「这个指纹的 daemon 现在

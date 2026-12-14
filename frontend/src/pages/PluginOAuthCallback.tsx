@@ -19,6 +19,12 @@ import AuthLayout from "@/components/AuthLayout";
 import PageTitle from "@/components/PageTitle";
 import { ApiError, ApiTimeoutError, ApiUnavailableError } from "@/lib/api";
 import { FAILURE_CODES } from "@/lib/errorCodes";
+import {
+  ERR_CODE_PLUGIN_NOT_FOUND,
+  ERR_CODE_PLUGIN_OAUTH_FAILED,
+  ERR_CODE_PLUGIN_UNAVAILABLE,
+  readRpcErrorReason,
+} from "@/lib/pluginRpcErrors";
 import { RelayError } from "@/lib/relayClient";
 import { withRelayClient } from "@/lib/relayClientPool";
 import { machineTarget } from "@/lib/relayTarget";
@@ -29,11 +35,6 @@ import {
   type PendingPluginOAuth,
   type PluginOAuthCompletionStatus,
 } from "@/pages/pluginOAuthPending";
-
-/** 设备侧插件 RPC 业务错误码（与设备端插件宿主约定）。 */
-const ERR_CODE_PLUGIN_NOT_FOUND = -32090;
-const ERR_CODE_PLUGIN_UNAVAILABLE = -32091;
-const ERR_CODE_PLUGIN_OAUTH_FAILED = -32094;
 
 interface CallbackParams {
   code: string;
@@ -88,36 +89,6 @@ function canCloseWindow(): boolean {
 
 function isCancelledOAuthError(errorCode: string): boolean {
   return errorCode.trim().toLowerCase() === "access_denied";
-}
-
-/** 从 RPC error details（JSON bytes `{"reason":"…"}`）里提取结构化 reason。 */
-function readRpcErrorReason(raw: unknown): string | null {
-  let text: string | null = null;
-  if (ArrayBuffer.isView(raw)) {
-    text = new TextDecoder().decode(
-      new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength),
-    );
-  } else if (typeof raw === "string") {
-    text = raw;
-  } else if (typeof raw === "object" && raw !== null && "reason" in raw) {
-    const val = (raw as { reason?: unknown }).reason;
-    return typeof val === "string" ? val : null;
-  }
-  if (!text) return null;
-  try {
-    const parsed: unknown = JSON.parse(text);
-    if (
-      typeof parsed === "object" &&
-      parsed !== null &&
-      "reason" in parsed &&
-      typeof (parsed as { reason?: unknown }).reason === "string"
-    ) {
-      return (parsed as { reason: string }).reason;
-    }
-  } catch {
-    return null;
-  }
-  return null;
 }
 
 /**

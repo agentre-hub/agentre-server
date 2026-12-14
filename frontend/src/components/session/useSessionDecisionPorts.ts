@@ -1,6 +1,5 @@
 import {
   decodeSessionPendingWaitersResult,
-  ErrCodeAccountServerUnreachable,
   rpcMethods,
 } from "@agentre-hub/agentre-wire";
 import {
@@ -31,18 +30,10 @@ import type {
   PendingToolPermissionShape,
 } from "@/lib/waiterBlocks";
 import { loadCardDraft, saveCardDraft } from "@/lib/cardDrafts";
-import { RelayError, type RelayClient } from "@/lib/relayClient";
+import { pluginPageErrorKey } from "@/lib/pluginRpcErrors";
+import type { RelayClient } from "@/lib/relayClient";
 import { isRelayRequestTimeout } from "@/lib/dispatch";
 import { createServerTranscriptPorts } from "@/lib/transcriptPorts";
-
-/** 设备侧插件 RPC 业务错误码（与设备端插件宿主约定）。 */
-const ERR_CODE_PLUGIN_NOT_FOUND = -32090;
-const ERR_CODE_PLUGIN_UNAVAILABLE = -32091;
-const ERR_CODE_PLUGIN_DISABLED = -32092;
-const ERR_CODE_PLUGIN_TOOL_NOT_FOUND = -32093;
-const ERR_CODE_PLUGIN_WRONG_DEVICE = -32097;
-const ERR_CODE_PLUGIN_AGENT_NOT_GRANTED = -32098;
-const ERR_CODE_PLUGIN_TOOL_OFF = -32099;
 
 /**
  * 插件页面调工具等应答的上限。工具要等人审批，而审批没有时限；用普通请求的 30 秒
@@ -67,41 +58,6 @@ function decodePluginPageResultJson(raw: unknown): unknown {
     }
   }
   return raw;
-}
-
-/**
- * 把插件页面调用失败折成面向用户的本地化事实与下一步，绝不透出对端原始错误串或内部 ID。
- */
-function pluginPageErrorKey(error: unknown): string {
-  if (isRelayRequestTimeout(error)) return "session.pluginPage.timedOut";
-  if (error instanceof RelayError) {
-    if (
-      error.notSent ||
-      error.code === -1 ||
-      error.code === ErrCodeAccountServerUnreachable
-    ) {
-      return "session.pluginPage.offline";
-    }
-    switch (error.code) {
-      case ERR_CODE_PLUGIN_NOT_FOUND:
-        return "session.pluginPage.notFound";
-      case ERR_CODE_PLUGIN_UNAVAILABLE:
-        return "session.pluginPage.unavailable";
-      case ERR_CODE_PLUGIN_DISABLED:
-        return "session.pluginPage.disabled";
-      case ERR_CODE_PLUGIN_TOOL_NOT_FOUND:
-        return "session.pluginPage.toolNotFound";
-      case ERR_CODE_PLUGIN_WRONG_DEVICE:
-        return "session.pluginPage.wrongDevice";
-      case ERR_CODE_PLUGIN_AGENT_NOT_GRANTED:
-        return "session.pluginPage.notGranted";
-      case ERR_CODE_PLUGIN_TOOL_OFF:
-        return "session.pluginPage.toolOff";
-      default:
-        return "session.pluginPage.failed";
-    }
-  }
-  return "session.pluginPage.failed";
 }
 
 /**

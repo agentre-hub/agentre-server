@@ -288,3 +288,13 @@ const (
 	// AppSharePasswordTooLong 分享密码超过 bcrypt 可完整处理的 72 字节上限。
 	AppSharePasswordTooLong = 31507
 )
+
+// 插件与市场来源工作区写通道 31600~31699
+const (
+	// PluginKeyExists 同账号下已存在相同标识（key）的存活插件。
+	PluginKeyExists = 31600
+	// PluginVersionConflict 插件在编辑期间已被其他端更新（expected_version 不匹配）。
+	PluginVersionConflict = 31601
+	// PluginSourceExists 同账号下已存在相同地址与分支的市场来源。
+	PluginSourceExists = 31602
+)

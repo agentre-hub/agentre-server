@@ -8,6 +8,7 @@ import {
   LayoutDashboard,
   MessagesSquare,
   Monitor,
+  Puzzle,
   Settings as SettingsIcon,
   WifiOff,
 } from "lucide-react";
@@ -41,7 +42,7 @@ import { agentreLogoUrl, cn } from "@agentre-hub/agentre-ui";
 
 /** 手机抽屉里的两组目的地（规格 2026-11-05「外壳与导航」），顺序即显示顺序。 */
 const CHAT_PATH = "/chat";
-const DRAWER_MAIN = ["/chat", "/issues", "/org", "/devices"];
+const DRAWER_MAIN = ["/chat", "/issues", "/org", "/devices", "/plugins"];
 const DRAWER_MORE = ["/overview", "/settings"];
 
 /** /v1/devices 只取算设备 Meta 需要的字段。 */
@@ -298,6 +299,7 @@ export default function AppShell({
       drawerLabelKey: "nav.orgAgents",
       Icon: Building2,
     },
+    { to: "/plugins", labelKey: "nav.plugins", Icon: Puzzle },
     { to: "/settings", labelKey: "nav.settings", Icon: SettingsIcon },
   ];
 

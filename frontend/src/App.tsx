@@ -22,6 +22,7 @@ import Devices from "./pages/Devices";
 import Overview from "./pages/Overview";
 import Issues from "./pages/Issues";
 import Org from "./pages/Org";
+import Plugins from "./pages/Plugins";
 import Settings from "./pages/Settings";
 import PluginOAuthCallback from "./pages/PluginOAuthCallback";
 import NotFound from "./pages/NotFound";
@@ -146,6 +147,15 @@ export default function App() {
             element={
               <RequireAuth>
                 <Org />
+              </RequireAuth>
+            }
+          />
+          <Route
+            // 可选段让列表、市场与指定插件详情共用同一个 Plugins 实例，深链与返回都不卸载重拉。
+            path="/plugins/:pluginSyncId?"
+            element={
+              <RequireAuth>
+                <Plugins />
               </RequireAuth>
             }
           />

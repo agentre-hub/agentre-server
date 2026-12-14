@@ -175,8 +175,12 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 		"IssueItem": {"SyncID", "Title", "Description", "Stage", "Position",
 			"ProjectSyncID", "AgentSyncID", "EngineProfileSyncID", "DeviceFingerprint",
 			"LLMProviderKey", "LLMModelKey", "ClosedAt", "CreatedAt", "UpdatedAt", "Labels"},
-		"LabelItem":             {"SyncID", "Name", "Tone", "UsageCount"},
-		"ProjectIssueCountItem": {"ProjectSyncID", "Count"},
+		"LabelItem":                 {"SyncID", "Name", "Tone", "UsageCount"},
+		"ProjectIssueCountItem":     {"ProjectSyncID", "Count"},
+		"ListPluginsResponse":       {"Plugins"},
+		"PluginItem":                {"SyncID", "Version", "UpdatedAt", "Payload"},
+		"ListPluginSourcesResponse": {"Sources"},
+		"PluginSourceItem":          {"SyncID", "Version", "UpdatedAt", "Payload"},
 	}
 
 	// 禁词的两处显式例外，逐个字段登记（不是把词从禁词表里删掉——那等于给所有类型
@@ -221,6 +225,8 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 		api.AccountProjectsResponse{},
 		api.ProjectMachinesResponse{},
 		api.IssueBoardResponse{},
+		api.ListPluginsResponse{},
+		api.ListPluginSourcesResponse{},
 		mirrorapi.SavedSessionsResponse{},
 		mirrorapi.TranscriptResponse{},
 		mirrorapi.MarkSessionReadResponse{},
@@ -380,6 +386,14 @@ func TestOrgWriteRequests_CannotExpressAnEngineProfileOrAMachineLocalKey_Guard(t
 		{api.UpdateIssueLabelRequest{}, "/v1/workspace/issues/labels/update",
 			[]string{"SyncID", "Name", "Tone"}},
 		{api.DeleteIssueLabelRequest{}, "/v1/workspace/issues/labels/delete", []string{"SyncID"}},
+		{api.CreatePluginRequest{}, "/v1/workspace/plugins", []string{"Payload"}},
+		{api.UpdatePluginRequest{}, "/v1/workspace/plugins/update",
+			[]string{"SyncID", "ExpectedVersion", "Name", "Version", "Description", "Icon", "Enabled",
+				"Source", "Manifest", "Config", "Placement", "ToolModes", "AgentSyncIDs", "Link",
+				"RemovePersonExternalID"}},
+		{api.DeletePluginRequest{}, "/v1/workspace/plugins/delete", []string{"SyncID"}},
+		{api.CreatePluginSourceRequest{}, "/v1/workspace/plugin-sources", []string{"Name", "URL", "Ref"}},
+		{api.DeletePluginSourceRequest{}, "/v1/workspace/plugin-sources/delete", []string{"SyncID"}},
 	}
 
 	for _, tc := range cases {

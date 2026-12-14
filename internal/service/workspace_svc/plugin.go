@@ -1,0 +1,610 @@
+package workspace_svc
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/agentre-hub/agentre/pkg/syncwire"
+	"github.com/cago-frame/cago/pkg/i18n"
+	"github.com/cago-frame/cago/pkg/logger"
+	"go.uber.org/zap"
+
+	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
+	"github.com/agentre-hub/agentre-server/internal/pkg/code"
+	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
+	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
+)
+
+var pluginKeyRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,47}$`)
+
+// PluginRowView 是控制台插件页读取的一条已同步插件定义。
+type PluginRowView struct {
+	SyncID    string
+	Version   int64
+	UpdatedAt int64
+	Payload   syncwire.PluginPayload
+}
+
+// PluginCreateInput 是一次创建同步插件的入参；UserID 来自鉴权上下文。
+type PluginCreateInput struct {
+	UserID  int64
+	Payload syncwire.PluginPayload
+}
+
+// PluginUpdateInput 是一次部分更新同步插件的入参；nil 指针表示本次未修改该字段。
+type PluginUpdateInput struct {
+	UserID                 int64
+	SyncID                 string
+	ExpectedVersion        *int64
+	Name                   *string
+	Version                *string
+	Description            *string
+	Icon                   *string
+	Enabled                *bool
+	Source                 *syncwire.PluginSourceRef
+	Manifest               *syncwire.PluginManifest
+	Config                 *map[string]string
+	Placement              *syncwire.PluginPlacement
+	ToolModes              *map[string]string
+	AgentSyncIDs           *[]string
+	Link                   *syncwire.PluginLink
+	RemovePersonExternalID *string
+}
+
+// PluginSourceRowView 是一条已同步的自定义市场来源。
+type PluginSourceRowView struct {
+	SyncID    string
+	Version   int64
+	UpdatedAt int64
+	Payload   syncwire.PluginSourcePayload
+}
+
+// PluginSourceCreateInput 是一次添加自定义市场来源的入参；UserID 来自鉴权上下文。
+type PluginSourceCreateInput struct {
+	UserID int64
+	Name   string
+	URL    string
+	Ref    string
+}
+
+func (s *workspaceSvc) ListPlugins(ctx context.Context, userID int64) ([]PluginRowView, error) {
+	rows, err := sync_repo.SyncObject().ListByKinds(ctx, userID, []string{sync_entity.KindPlugin})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]PluginRowView, 0, len(rows))
+	for _, row := range rows {
+		if row == nil || row.IsDeleted() {
+			continue
+		}
+		var payload syncwire.PluginPayload
+		if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
+			continue
+		}
+		out = append(out, PluginRowView{
+			SyncID:    row.SyncID,
+			Version:   row.Version,
+			UpdatedAt: row.SyncUpdatedAt,
+			Payload:   payload,
+		})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		ni := strings.ToLower(out[i].Payload.Name)
+		nj := strings.ToLower(out[j].Payload.Name)
+		if ni != nj {
+			return ni < nj
+		}
+		return out[i].SyncID < out[j].SyncID
+	})
+	return out, nil
+}
+
+func (s *workspaceSvc) CreatePlugin(ctx context.Context, in PluginCreateInput) (*OrgWriteResult, error) {
+	payload := normalizePluginPayload(in.Payload)
+	raw, err := validateAndMarshalPluginPayload(ctx, payload)
+	if err != nil {
+		return nil, err
+	}
+
+	now := time.Now().UnixMilli()
+	obj := &sync_entity.SyncObject{
+		UserID:            in.UserID,
+		Kind:              sync_entity.KindPlugin,
+		SyncID:            orgwrite.NewSyncID(now),
+		Payload:           string(raw),
+		SyncUpdatedAt:     now,
+		OriginFingerprint: orgwrite.ServerOriginFingerprint,
+		Createtime:        now,
+		Updatetime:        now,
+	}
+
+	if err := orgwrite.WithTx(ctx, in.UserID, func(ctx context.Context) error {
+		existing, err := sync_repo.SyncObject().ListByKinds(ctx, in.UserID, []string{sync_entity.KindPlugin})
+		if err != nil {
+			return err
+		}
+		for _, row := range existing {
+			if row == nil || row.IsDeleted() {
+				continue
+			}
+			var cur syncwire.PluginPayload
+			if json.Unmarshal([]byte(row.Payload), &cur) == nil && cur.Key == payload.Key {
+				return i18n.NewErrorWithStatus(ctx, http.StatusConflict, code.PluginKeyExists)
+			}
+		}
+		version, err := sync_repo.SyncState().NextVersion(ctx, in.UserID, 1)
+		if err != nil {
+			return err
+		}
+		obj.Version = version
+		return sync_repo.SyncObject().Save(ctx, obj)
+	}); err != nil {
+		return nil, err
+	}
+
+	logger.Ctx(ctx).Info("workspace_svc.CreatePlugin: plugin created from console",
+		zap.Int64("userId", in.UserID), zap.String("syncId", obj.SyncID),
+		zap.String("key", payload.Key), zap.Int64("version", obj.Version))
+	orgwrite.Broadcast(ctx, in.UserID, obj.Version)
+	return &OrgWriteResult{SyncID: obj.SyncID, Version: obj.Version}, nil
+}
+
+func (s *workspaceSvc) UpdatePlugin(ctx context.Context, in PluginUpdateInput) (*OrgWriteResult, error) {
+	if strings.TrimSpace(in.SyncID) == "" {
+		return nil, i18n.NewNotFoundError(ctx, code.OrgObjectNotFound)
+	}
+	var updated *sync_entity.SyncObject
+	var changedKeys []string
+
+	if err := orgwrite.WithTx(ctx, in.UserID, func(ctx context.Context) error {
+		row, err := sync_repo.SyncObject().FindForUpdate(ctx, in.UserID, in.SyncID)
+		if err != nil {
+			return err
+		}
+		if row == nil || row.Kind != sync_entity.KindPlugin {
+			return i18n.NewNotFoundError(ctx, code.OrgObjectNotFound)
+		}
+		if row.IsDeleted() {
+			return i18n.NewErrorWithStatus(ctx, http.StatusConflict, code.OrgObjectDeleted)
+		}
+		if in.ExpectedVersion != nil && *in.ExpectedVersion > 0 && row.Version != *in.ExpectedVersion {
+			return i18n.NewErrorWithStatus(ctx, http.StatusConflict, code.PluginVersionConflict)
+		}
+
+		var cur syncwire.PluginPayload
+		if err := json.Unmarshal([]byte(row.Payload), &cur); err != nil {
+			return i18n.NewError(ctx, code.InvalidParameter)
+		}
+
+		fields := map[string]any{}
+		if in.Name != nil {
+			fields["name"] = strings.TrimSpace(*in.Name)
+		}
+		if in.Version != nil {
+			fields["version"] = strings.TrimSpace(*in.Version)
+		}
+		if in.Description != nil {
+			fields["description"] = *in.Description
+		}
+		if in.Icon != nil {
+			fields["icon"] = *in.Icon
+		}
+		if in.Enabled != nil {
+			fields["enabled"] = *in.Enabled
+		}
+		if in.Source != nil {
+			fields["source"] = normalizePluginSource(*in.Source)
+		}
+		if in.Manifest != nil {
+			fields["manifest"] = *in.Manifest
+		}
+		if in.Config != nil {
+			fields["config"] = *in.Config
+		}
+		if in.Placement != nil {
+			fields["placement"] = normalizePluginPlacement(*in.Placement)
+		}
+		if in.ToolModes != nil {
+			fields["tool_modes"] = *in.ToolModes
+		}
+		if in.AgentSyncIDs != nil {
+			fields["agent_sync_ids"] = dedupeTrimmedStrings(*in.AgentSyncIDs)
+		}
+		if in.Link != nil {
+			nextLink := *in.Link
+			// 绑定人员只通过绑定流程与解绑接口变更，表单提交不能用旧列表覆盖服务端最新绑定。
+			if cur.Link != nil {
+				nextLink.People = slices.Clone(cur.Link.People)
+			} else {
+				nextLink.People = nil
+			}
+			fields["link"] = nextLink
+		}
+		if in.RemovePersonExternalID != nil {
+			target := strings.TrimSpace(*in.RemovePersonExternalID)
+			if target != "" && cur.Link != nil {
+				nextLink := *cur.Link
+				filtered := make([]syncwire.PluginBoundPerson, 0, len(cur.Link.People))
+				for _, person := range cur.Link.People {
+					if person.ExternalID != target {
+						filtered = append(filtered, person)
+					}
+				}
+				nextLink.People = filtered
+				fields["link"] = nextLink
+			}
+		}
+
+		mergedStr, err := orgwrite.MergeFields(row.Payload, fields)
+		if err != nil {
+			return i18n.NewError(ctx, code.InvalidParameter)
+		}
+
+		var merged syncwire.PluginPayload
+		if err := json.Unmarshal([]byte(mergedStr), &merged); err != nil {
+			return i18n.NewError(ctx, code.InvalidParameter)
+		}
+		if err := validatePluginPayload(ctx, merged, []byte(mergedStr)); err != nil {
+			return err
+		}
+
+		row.Payload = mergedStr
+		changedKeys = orgwrite.KeysOf(fields)
+		if err := orgwrite.WriteRow(ctx, in.UserID, row); err != nil {
+			return err
+		}
+		updated = row
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+
+	logger.Ctx(ctx).Info("workspace_svc.UpdatePlugin: plugin updated from console",
+		zap.Int64("userId", in.UserID), zap.String("syncId", updated.SyncID),
+		zap.Int64("version", updated.Version), zap.Strings("fields", changedKeys))
+	orgwrite.Broadcast(ctx, in.UserID, updated.Version)
+	return &OrgWriteResult{SyncID: updated.SyncID, Version: updated.Version}, nil
+}
+
+func (s *workspaceSvc) DeletePlugin(ctx context.Context, userID int64, syncID string) (*OrgWriteResult, error) {
+	return deleteSimpleSyncObject(ctx, userID, sync_entity.KindPlugin, syncID, "workspace_svc.DeletePlugin")
+}
+
+func (s *workspaceSvc) ListPluginSources(ctx context.Context, userID int64) ([]PluginSourceRowView, error) {
+	rows, err := sync_repo.SyncObject().ListByKinds(ctx, userID, []string{sync_entity.KindPluginSource})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]PluginSourceRowView, 0, len(rows))
+	for _, row := range rows {
+		if row == nil || row.IsDeleted() {
+			continue
+		}
+		var payload syncwire.PluginSourcePayload
+		if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
+			continue
+		}
+		out = append(out, PluginSourceRowView{
+			SyncID:    row.SyncID,
+			Version:   row.Version,
+			UpdatedAt: row.SyncUpdatedAt,
+			Payload:   payload,
+		})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		ni := strings.ToLower(out[i].Payload.Name)
+		nj := strings.ToLower(out[j].Payload.Name)
+		if ni != nj {
+			return ni < nj
+		}
+		return out[i].SyncID < out[j].SyncID
+	})
+	return out, nil
+}
+
+func (s *workspaceSvc) CreatePluginSource(ctx context.Context, in PluginSourceCreateInput) (*OrgWriteResult, error) {
+	rawURL := strings.TrimSpace(in.URL)
+	ref := strings.TrimSpace(in.Ref)
+	if !isValidPluginSourceURL(rawURL) || hasControlChar(ref) {
+		return nil, i18n.NewError(ctx, code.InvalidParameter)
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		name = derivePluginSourceName(rawURL)
+	}
+	payload := syncwire.PluginSourcePayload{
+		Name: name,
+		URL:  rawURL,
+		Ref:  ref,
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	if err := syncwire.GuardPayload(syncwire.KindPluginSource, raw); err != nil {
+		return nil, i18n.NewError(ctx, code.InvalidParameter)
+	}
+	if err := syncwire.RequirePayloadFields(syncwire.KindPluginSource, raw); err != nil {
+		return nil, i18n.NewError(ctx, code.InvalidParameter)
+	}
+
+	now := time.Now().UnixMilli()
+	obj := &sync_entity.SyncObject{
+		UserID:            in.UserID,
+		Kind:              sync_entity.KindPluginSource,
+		SyncID:            orgwrite.NewSyncID(now),
+		Payload:           string(raw),
+		SyncUpdatedAt:     now,
+		OriginFingerprint: orgwrite.ServerOriginFingerprint,
+		Createtime:        now,
+		Updatetime:        now,
+	}
+
+	if err := orgwrite.WithTx(ctx, in.UserID, func(ctx context.Context) error {
+		existing, err := sync_repo.SyncObject().ListByKinds(ctx, in.UserID, []string{sync_entity.KindPluginSource})
+		if err != nil {
+			return err
+		}
+		for _, row := range existing {
+			if row == nil || row.IsDeleted() {
+				continue
+			}
+			var cur syncwire.PluginSourcePayload
+			if json.Unmarshal([]byte(row.Payload), &cur) == nil &&
+				strings.EqualFold(strings.TrimSpace(cur.URL), rawURL) &&
+				strings.TrimSpace(cur.Ref) == ref {
+				return i18n.NewErrorWithStatus(ctx, http.StatusConflict, code.PluginSourceExists)
+			}
+		}
+		version, err := sync_repo.SyncState().NextVersion(ctx, in.UserID, 1)
+		if err != nil {
+			return err
+		}
+		obj.Version = version
+		return sync_repo.SyncObject().Save(ctx, obj)
+	}); err != nil {
+		return nil, err
+	}
+
+	logger.Ctx(ctx).Info("workspace_svc.CreatePluginSource: plugin source created from console",
+		zap.Int64("userId", in.UserID), zap.String("syncId", obj.SyncID), zap.Int64("version", obj.Version))
+	orgwrite.Broadcast(ctx, in.UserID, obj.Version)
+	return &OrgWriteResult{SyncID: obj.SyncID, Version: obj.Version}, nil
+}
+
+func (s *workspaceSvc) DeletePluginSource(ctx context.Context, userID int64, syncID string) (*OrgWriteResult, error) {
+	return deleteSimpleSyncObject(ctx, userID, sync_entity.KindPluginSource, syncID, "workspace_svc.DeletePluginSource")
+}
+
+func deleteSimpleSyncObject(ctx context.Context, userID int64, kind, syncID, logOp string) (*OrgWriteResult, error) {
+	if strings.TrimSpace(syncID) == "" {
+		return nil, i18n.NewNotFoundError(ctx, code.OrgObjectNotFound)
+	}
+	var deleted *sync_entity.SyncObject
+	if err := orgwrite.WithTx(ctx, userID, func(ctx context.Context) error {
+		row, err := sync_repo.SyncObject().FindForUpdate(ctx, userID, syncID)
+		if err != nil {
+			return err
+		}
+		if row == nil || row.Kind != kind {
+			return i18n.NewNotFoundError(ctx, code.OrgObjectNotFound)
+		}
+		if row.IsDeleted() {
+			return i18n.NewErrorWithStatus(ctx, http.StatusConflict, code.OrgObjectDeleted)
+		}
+		row.DeletedAt = time.Now().UnixMilli()
+		if err := orgwrite.WriteRow(ctx, userID, row); err != nil {
+			return err
+		}
+		deleted = row
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	logger.Ctx(ctx).Info(logOp+": object tombstoned from console",
+		zap.Int64("userId", userID), zap.String("kind", kind),
+		zap.String("syncId", deleted.SyncID), zap.Int64("version", deleted.Version))
+	orgwrite.Broadcast(ctx, userID, deleted.Version)
+	return &OrgWriteResult{SyncID: deleted.SyncID, Version: deleted.Version}, nil
+}
+
+func normalizePluginPayload(p syncwire.PluginPayload) syncwire.PluginPayload {
+	p.Key = strings.TrimSpace(p.Key)
+	p.Name = strings.TrimSpace(p.Name)
+	p.Version = strings.TrimSpace(p.Version)
+	p.Source = normalizePluginSource(p.Source)
+	p.Placement = normalizePluginPlacement(p.Placement)
+	p.AgentSyncIDs = dedupeTrimmedStrings(p.AgentSyncIDs)
+	return p
+}
+
+func normalizePluginSource(s syncwire.PluginSourceRef) syncwire.PluginSourceRef {
+	s.Type = strings.TrimSpace(s.Type)
+	s.URL = strings.TrimSpace(s.URL)
+	s.Ref = strings.TrimSpace(s.Ref)
+	s.Commit = strings.TrimSpace(s.Commit)
+	s.Path = strings.TrimSpace(s.Path)
+	s.Archive = strings.TrimSpace(s.Archive)
+	s.SHA256 = strings.ToLower(strings.TrimSpace(s.SHA256))
+	s.SourceSyncID = strings.TrimSpace(s.SourceSyncID)
+	return s
+}
+
+func normalizePluginPlacement(pl syncwire.PluginPlacement) syncwire.PluginPlacement {
+	pl.Mode = strings.TrimSpace(pl.Mode)
+	if pl.Mode == "" {
+		pl.Mode = syncwire.PluginPlacementSession
+	}
+	pl.DeviceFingerprint = strings.TrimSpace(pl.DeviceFingerprint)
+	if pl.Mode == syncwire.PluginPlacementSession {
+		pl.DeviceFingerprint = ""
+	}
+	return pl
+}
+
+func validateAndMarshalPluginPayload(ctx context.Context, p syncwire.PluginPayload) ([]byte, error) {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return nil, err
+	}
+	if err := validatePluginPayload(ctx, p, raw); err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
+func validatePluginPayload(ctx context.Context, p syncwire.PluginPayload, raw []byte) error {
+	if !pluginKeyRe.MatchString(p.Key) || strings.TrimSpace(p.Name) == "" {
+		return i18n.NewError(ctx, code.InvalidParameter)
+	}
+	switch p.Source.Type {
+	case syncwire.PluginSourceRemote:
+		if !isSafeHTTPOrHTTPSURL(p.Source.URL) {
+			return i18n.NewError(ctx, code.InvalidParameter)
+		}
+	case syncwire.PluginSourceCommand:
+		// 本机命令来源由 manifest.servers 描述启动命令。
+	case syncwire.PluginSourceGit:
+		if !isValidPluginSourceURL(p.Source.URL) {
+			return i18n.NewError(ctx, code.InvalidParameter)
+		}
+	case syncwire.PluginSourceIndex:
+		if p.Source.Archive != "" && !isSafeHTTPOrHTTPSURL(p.Source.Archive) {
+			return i18n.NewError(ctx, code.InvalidParameter)
+		}
+		if p.Source.URL == "" && p.Source.Archive == "" {
+			return i18n.NewError(ctx, code.InvalidParameter)
+		}
+	default:
+		// 禁止本地目录来源（directory）进入账号同步。
+		return i18n.NewError(ctx, code.InvalidParameter)
+	}
+
+	requiresDevice := p.Manifest.Placement == syncwire.PluginPlacementDevice ||
+		len(p.Manifest.Events) > 0 ||
+		len(p.Manifest.Callbacks) > 0
+	switch p.Placement.Mode {
+	case syncwire.PluginPlacementSession:
+		if requiresDevice {
+			return i18n.NewError(ctx, code.InvalidParameter)
+		}
+	case syncwire.PluginPlacementDevice:
+		if strings.TrimSpace(p.Placement.DeviceFingerprint) == "" {
+			return i18n.NewError(ctx, code.InvalidParameter)
+		}
+	default:
+		return i18n.NewError(ctx, code.InvalidParameter)
+	}
+
+	for _, mode := range p.ToolModes {
+		switch mode {
+		case "allow", "ask", "off":
+		default:
+			return i18n.NewError(ctx, code.InvalidParameter)
+		}
+	}
+
+	if p.Link != nil && p.Link.Can.Create {
+		def := strings.TrimSpace(p.Link.DefaultAgentSyncID)
+		if def == "" || !slices.Contains(p.Link.CreateAgentSyncIDs, def) {
+			return i18n.NewError(ctx, code.InvalidParameter)
+		}
+	}
+
+	// 复用共享同步守卫：禁止密钥写入 config、禁止未声明的 config 键、禁止本地自增 ID 等。
+	if err := syncwire.GuardPayload(syncwire.KindPlugin, raw); err != nil {
+		return i18n.NewError(ctx, code.InvalidParameter)
+	}
+	if err := syncwire.RequirePayloadFields(syncwire.KindPlugin, raw); err != nil {
+		return i18n.NewError(ctx, code.InvalidParameter)
+	}
+	return nil
+}
+
+func isSafeHTTPOrHTTPSURL(raw string) bool {
+	if raw == "" || hasControlChar(raw) {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return u.Scheme == "https" || u.Scheme == "http"
+}
+
+func isValidPluginSourceURL(raw string) bool {
+	if raw == "" || hasControlChar(raw) {
+		return false
+	}
+	if strings.HasPrefix(raw, "git@") {
+		return strings.Contains(raw, ":") && !strings.ContainsAny(raw, " \t\r\n")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	switch u.Scheme {
+	case "https", "http", "ssh":
+		return true
+	default:
+		return false
+	}
+}
+
+func hasControlChar(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func derivePluginSourceName(rawURL string) string {
+	trimmed := strings.TrimSuffix(strings.TrimSpace(rawURL), ".git")
+	if strings.HasPrefix(trimmed, "git@") {
+		if _, after, ok := strings.Cut(trimmed, ":"); ok && after != "" {
+			return strings.Trim(after, "/")
+		}
+		return trimmed
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return trimmed
+	}
+	cleanPath := strings.Trim(u.Path, "/")
+	if cleanPath != "" {
+		return cleanPath
+	}
+	if u.Host != "" {
+		return u.Host
+	}
+	return trimmed
+}
+
+func dedupeTrimmedStrings(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(in))
+	seen := make(map[string]struct{}, len(in))
+	for _, item := range in {
+		v := strings.TrimSpace(item)
+		if v == "" {
+			continue
+		}
+		if _, dup := seen[v]; dup {
+			continue
+		}
+		seen[v] = struct{}{}
+		out = append(out, v)
+	}
+	return out
+}

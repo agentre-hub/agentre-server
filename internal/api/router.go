@@ -387,6 +387,15 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		workspaceCtr.CreateIssueLabel,
 		workspaceCtr.UpdateIssueLabel,
 		workspaceCtr.DeleteIssueLabel,
+		// 插件与自定义市场来源：与组织面、看板走同一条账号级 sync_objects 读写通道，
+		// 密钥与本地目录来源被 syncwire.GuardPayload 与服务层校验拦在外面。
+		workspaceCtr.ListPlugins,
+		workspaceCtr.CreatePlugin,
+		workspaceCtr.UpdatePlugin,
+		workspaceCtr.DeletePlugin,
+		workspaceCtr.ListPluginSources,
+		workspaceCtr.CreatePluginSource,
+		workspaceCtr.DeletePluginSource,
 
 		// 账号里保存的对话的删除：清掉 server 那份，并让执行那条对话的机器也删掉它自己
 		// 那一份。个人 token 不进这一条（保存那条在下面带范围的组里）。
