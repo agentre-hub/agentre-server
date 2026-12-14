@@ -97,6 +97,13 @@ var contentColumnExceptions = map[string]string{
 	"sync_entity.SyncAvatar.ContentType": "账号头像的 MIME",
 	// 工作区同步对象（agent / 项目 / 引擎配置）的正文，不含对话。
 	"sync_entity.SyncObject.Payload": "工作区同步对象正文",
+	// 自动化运行记录里的那两格都是**自动化自己的数据**，不是对话内容：
+	// Prompt 是那条自动化渲染出来的提示词（模板 + 本次条目），由执行设备上报，网页端
+	// 要在运行记录里显示它；SessionTitle 是自动化自己拼的会话标题（「<自动化名> · MM-DD」），
+	// 不是那条对话后来长出来的标题。运行记录按自动化保留 200 条，与「保存过才有内容」
+	// 那个开关无关，也不随对话删除——真正的对话内容仍只经镜像进 agent_session_entity。
+	"automation_entity.Run.Prompt":       "自动化运行记录的提示词快照",
+	"automation_entity.Run.SessionTitle": "自动化自己拼的会话标题",
 }
 
 type entityColumn struct {

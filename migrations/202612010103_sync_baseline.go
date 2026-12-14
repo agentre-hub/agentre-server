@@ -10,6 +10,7 @@ var syncBaseline = baseline{
 		"sync_account_seqs",
 		"sync_device_states",
 		"sync_avatars",
+		"automation_runs",
 	},
 	sql: []string{
 		// ── sync_objects（工作区多端同步的同步组）──
@@ -146,6 +147,59 @@ var syncBaseline = baseline{
 		  createtime   bigint NOT NULL DEFAULT 0,
 		  UNIQUE KEY uk_sync_avatars_identity (user_id, content_hash),
 		  KEY idx_sync_avatars_createtime (createtime)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
+		// ── automation_runs（自动化的运行记录）──
+		//
+		// 自动化的定义住在 sync_objects（kind=automation，整行 last-write-wins），运行记录
+		// 却是**追加型日志**：由执行设备产生并上报，只增不改、按 (user_id, run_uid) 幂等，
+		// 因此另一张表而不是载荷里的一个数组——载荷整行覆盖，一次上报就会把别的设备写进去
+		// 的记录抹掉。
+		//
+		// automation_sync_id 用 utf8mb4_0900_bin，与 sync_objects.sync_id 同一档：它是那一边
+		// 的引用键，两边排序规则不一致会在按账号取「这条自动化的记录」时出现 illegal mix of
+		// collations。device_fingerprint / session_device_fingerprint 与 devices.fingerprint
+		// 同档，同理。会话标识是规范 uuid，char(36) 与 agent_session_saves 一致。
+		//
+		// run_status / trigger_source 是跨端词表里的枚举字面量，逐字节判等（不区分大小写
+		// 会把两个词表外的值当成同一个）；列叫 trigger_source 而不是 trigger，因为 TRIGGER
+		// 是 MySQL 的保留字。status 这个列名在本仓另有含义（软删标记），运行状态因此叫
+		// run_status。
+		//
+		// prompt / reason 用 mediumtext：契约允许各自 256 KiB（syncwire.AutomationReportTextLimit），
+		// 而 text 的上限是 65535 字节，用 text 会让一条长提示词直接写不进去（ER_DATA_TOO_LONG）。
+		// session_title 与中之一的理由相同：标题由自动化名拼出来，名本身没有长度上限。
+		//
+		// 两个键各自服务一类读：uk_automation_runs_identity 让同一 run_uid 的重复上报收敛成
+		// 一行（MySQL 只在表上只有一个唯一键时 ON DUPLICATE KEY 才仲裁得准，所以这张表刻意
+		// 只有它一个）；idx_automation_runs_automation 服务「一条自动化的最近 N 条」
+		// （ORDER BY fired_at DESC, id DESC LIMIT n）与「每条自动化最近一条」
+		// （按 automation_sync_id 分区的窗口函数），同一个最左前缀。
+		`
+		CREATE TABLE automation_runs (
+		  id                         bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
+		  user_id                    bigint NOT NULL,
+		  run_uid                    varchar(64) COLLATE utf8mb4_0900_bin NOT NULL,
+		  automation_sync_id         varchar(255) COLLATE utf8mb4_0900_bin NOT NULL,
+		  device_fingerprint         varchar(255) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT '',
+		  revision                   bigint NOT NULL DEFAULT 0,
+		  run_status                 varchar(32) COLLATE utf8mb4_0900_bin NOT NULL,
+		  trigger_source             varchar(32) COLLATE utf8mb4_0900_bin NOT NULL,
+		  fired_at                   bigint NOT NULL DEFAULT 0,
+		  started_at                 bigint NOT NULL DEFAULT 0,
+		  finished_at                bigint NOT NULL DEFAULT 0,
+		  duration_ms                bigint NOT NULL DEFAULT 0,
+		  item_count                 int NOT NULL DEFAULT 0,
+		  items                      json NOT NULL DEFAULT ('[]'),
+		  prompt                     mediumtext NOT NULL,
+		  reason                     mediumtext NOT NULL,
+		  conversation_id            char(36) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT '',
+		  session_title              mediumtext NOT NULL,
+		  session_device_fingerprint varchar(255) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT '',
+		  session_device_name        varchar(255) NOT NULL DEFAULT '',
+		  createtime                 bigint NOT NULL DEFAULT 0,
+		  updatetime                 bigint NOT NULL DEFAULT 0,
+		  UNIQUE KEY uk_automation_runs_identity (user_id, run_uid),
+		  KEY idx_automation_runs_automation (user_id, automation_sync_id, fired_at, id)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
 	},
 }

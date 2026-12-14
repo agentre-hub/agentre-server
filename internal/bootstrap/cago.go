@@ -26,6 +26,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/credstore"
 	"github.com/agentre-hub/agentre-server/internal/pkg/session"
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/automation_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/portforward_link_repo"
@@ -224,6 +225,10 @@ func setIfPresent(env string, dst *string) {
 
 // RegisterDefaults 初始化 service 默认单例（OAuth、auth、device）。
 func RegisterDefaults(cfg *ServerConfig) {
+	// 自动化运行记录的仓储。它没有启动期配置，装在这里与其余默认单例同批：服务层只经
+	// automation_repo.Run() 取它，注册漏了就是一次 nil 解引用，宁可在这里装好。
+	automation_repo.RegisterRun(automation_repo.NewRun())
+
 	oauth_svc.SetDefaultGithub(oauth_svc.NewGithub(oauth_svc.GithubConfig{
 		ClientID: cfg.OAuth.Github.ClientID, ClientSecret: cfg.OAuth.Github.ClientSecret,
 		CallbackPath: auth.GithubCallbackPath, PublicURL: cfg.PublicURL,

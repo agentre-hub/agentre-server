@@ -108,6 +108,9 @@ var scopedRoutes = []scopeRoute{
 	{"agent sessions", http.MethodGet, "/v1/agent-sessions", ``, "read", []string{"read", "chat"}},
 	{"agent transcript", http.MethodGet, "/v1/agent-sessions/transcript", ``, "read", []string{"read", "chat"}},
 	{"attention count", http.MethodGet, "/v1/agent-sessions/attention-count", ``, "read", []string{"read", "chat"}},
+	// 自动化的运行记录：agrctl 与网页端读同一份，与上面几条同一个范围。
+	{"automation runs", http.MethodGet, "/v1/automations/runs?automation_sync_id=01JAUTO1", ``, "read", []string{"read", "chat"}},
+	{"automation last runs", http.MethodGet, "/v1/automations/last-runs", ``, "read", []string{"read", "chat"}},
 	{"saved session save", http.MethodPost, "/v1/saved-sessions", `{}`, "chat", []string{"chat"}},
 }
 

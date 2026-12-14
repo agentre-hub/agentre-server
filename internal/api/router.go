@@ -14,6 +14,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/controller/accountchan_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/agent_session_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/auth_ctr"
+	"github.com/agentre-hub/agentre-server/internal/controller/automation_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/credentials_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/ctl_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/device_ctr"
@@ -192,6 +193,7 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	engineCtr := engine_ctr.New()
 	savedSessionCtr := saved_session_ctr.New()
 	agentSessionCtr := agent_session_ctr.New()
+	automationCtr := automation_ctr.New()
 	passkeyCtr := passkey_ctr.New(r.Cfg.InsecureCookies)
 	sessionImportCtr := sessionimport_ctr.New()
 	statsCtr := stats_ctr.New()
@@ -423,6 +425,12 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		agentSessionCtr.Transcript,
 		// 侧栏「对话」那颗角标要的两个数字（等你处理 / 未读）。
 		agentSessionCtr.AttentionCount,
+		// 自动化的运行记录（规格 2026-12-10「运行记录查看」）：执行设备本机看本机记录，
+		// 网页端与非执行设备从 server 读；agrctl 与网页端读同一份，因此与上面几条一样带
+		// read / chat 范围、放进个人 token 够得着的那一组。内容只有条目标题、提示词与
+		// 会话标识——都不是机器上的东西，也没有凭据。
+		automationCtr.ListRuns,
+		automationCtr.LastRuns,
 	)
 	// 保存一条对话 = 把它收进账号并开始镜像（决策 5）。
 	accountCallers.Group("/", middleware.RequireScope(personal_token_entity.ScopeChat)).Bind(
@@ -484,6 +492,18 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	g.Group("/", middleware.AccountBearerAuth(accountBearer), middleware.DenyCLIAndTokens(),
 		middleware.SyncVersion(), device_ctr.FactsReportBodyLimit()).Bind(
 		deviceCtr.ReportFacts,
+	)
+	// 自动化运行记录的上报（规格 2026-12-10-automation「运行记录上报」）：只有桌面端能做
+	// 执行设备，cli 设备与个人 token 在路由组上 403（先于请求体绑定），其余形态由服务层按
+	// 库内 kind 拒。顺序是 鉴权 → cli/个人 token 规则 → 只认桌面端 → 正文上限 → 绑定：正文
+	// 超过契约的 2 MiB 答 413，被前面的闸门拒掉的请求一个字节都不读。
+	//
+	// 它**不带**同步契约版本：受版本约束的是 /v1/sync/* 那条上行通道（见 docs/architecture.md
+	// 「Sync contract version」），运行记录这条端点与设备情况的读取一样不在那份名单里——
+	// 桌面端的上报器本来也无从据此降级，它按 4xx 分流的是单条记录的问题。
+	g.Group("/", middleware.AccountBearerAuth(accountBearer), middleware.DenyCLIAndTokens(),
+		middleware.RequireDesktop(), automation_ctr.RunsReportBodyLimit()).Bind(
+		automationCtr.ReportRuns,
 	)
 	// 桌面代签 agrctl 子设备：只认设备 access token，cli 设备与个人 token 在路由组上 403
 	// （先于请求体绑定）；agentred 等其余设备由服务层按库内 kind 拒。

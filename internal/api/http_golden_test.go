@@ -91,12 +91,15 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/api"
 	"github.com/agentre-hub/agentre-server/internal/bootstrap"
 	"github.com/agentre-hub/agentre-server/internal/middleware/bearertest"
+	"github.com/agentre-hub/agentre-server/internal/model/entity/automation_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_facts_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
 	"github.com/agentre-hub/agentre-server/internal/pkg/session"
+	"github.com/agentre-hub/agentre-server/internal/repository/automation_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/automation_repo/mock_automation_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo/mock_device_facts_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
@@ -155,6 +158,7 @@ type syncMocks struct {
 	localPath *mock_sync_repo.MockSyncLocalPathRepo
 	device    *mock_device_repo.MockDeviceRepo
 	facts     *mock_device_facts_repo.MockDeviceFactsRepo
+	runs      *mock_automation_repo.MockRunRepo
 }
 
 // authKind 决定这次请求带哪一份 Authorization。token 本身不进样本。
@@ -718,6 +722,128 @@ func goldenExchanges() []exchange {
 			wantStatus: http.StatusOK,
 			wantCode:   0,
 		},
+		// ---------- 自动化运行记录 ----------
+		//
+		// 执行设备上报一批记录：请求体就是契约里的 AutomationRunsRequest，哪台设备由凭据
+		// 决定；应答只带落库的 run_uid 与「server 上已经没那条自动化」的 run_uid。
+		{
+			name:   "automation-runs-report-accepted",
+			method: http.MethodPost,
+			path:   syncwire.PathAutomationRuns,
+			body:   goldenRunsReportBody,
+			arrange: func(m *syncMocks) {
+				m.device.EXPECT().Find(gomock.Any(), goldenDeviceID).Return(&device_entity.Device{
+					ID: goldenDeviceID, UserID: goldenUserID, Kind: device_entity.KindDesktop,
+					Fingerprint: goldenFingerprint, Status: consts.ACTIVE,
+				}, nil)
+				m.object.EXPECT().FindMany(gomock.Any(), goldenUserID, []string{goldenAutomationSyncID}).
+					Return(map[string]*sync_entity.SyncObject{goldenAutomationSyncID: {
+						Kind: sync_entity.KindAutomation, SyncID: goldenAutomationSyncID, Payload: goldenAutomationBody,
+					}}, nil)
+				m.runs.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
+				m.runs.EXPECT().Trim(gomock.Any(), goldenUserID, goldenAutomationSyncID,
+					syncwire.AutomationRunsKeptPerAutomation).Return(nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+		// 自动化已经在 server 上不存在（还没同步上来或已删除）：不落库，把它交回 gone，
+		// 客户端据此停止再上报这些记录。
+		{
+			name:   "automation-runs-report-gone",
+			method: http.MethodPost,
+			path:   syncwire.PathAutomationRuns,
+			body:   goldenRunsReportBody,
+			arrange: func(m *syncMocks) {
+				m.device.EXPECT().Find(gomock.Any(), goldenDeviceID).Return(&device_entity.Device{
+					ID: goldenDeviceID, UserID: goldenUserID, Kind: device_entity.KindDesktop,
+					Fingerprint: goldenFingerprint, Status: consts.ACTIVE,
+				}, nil)
+				m.object.EXPECT().FindMany(gomock.Any(), goldenUserID, []string{goldenAutomationSyncID}).
+					Return(map[string]*sync_entity.SyncObject{}, nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+		// 同一账号里的另一台设备上报别人开出的记录：403，文案只点名 run_uid。桌面端的
+		// 上报器把这条当「不是这条记录的问题」，下一轮再试。
+		{
+			name:   "automation-runs-report-not-execution-device",
+			method: http.MethodPost,
+			path:   syncwire.PathAutomationRuns,
+			body:   goldenRunsReportBody,
+			arrange: func(m *syncMocks) {
+				m.device.EXPECT().Find(gomock.Any(), goldenDeviceID).Return(&device_entity.Device{
+					ID: goldenDeviceID, UserID: goldenUserID, Kind: device_entity.KindDesktop,
+					Fingerprint: otherFingerprint, Status: consts.ACTIVE,
+				}, nil)
+				m.object.EXPECT().FindMany(gomock.Any(), goldenUserID, []string{goldenAutomationSyncID}).
+					Return(map[string]*sync_entity.SyncObject{goldenAutomationSyncID: {
+						Kind: sync_entity.KindAutomation, SyncID: goldenAutomationSyncID, Payload: goldenAutomationBody,
+					}}, nil)
+				m.runs.EXPECT().Reporter(gomock.Any(), goldenUserID, goldenRunUID).Return("", false, nil)
+			},
+			wantStatus: http.StatusForbidden,
+			wantCode:   code.Forbidden,
+		},
+		// 读一条自动化的记录：新的在前。两条记录覆盖「有会话的完成」与「没有会话的跳过」
+		// 两种形状（会话那几格是空串，不是被省略的键）。
+		{
+			name:   "automation-runs-list",
+			method: http.MethodGet,
+			path:   syncwire.PathAutomationRuns + "?automation_sync_id=" + goldenAutomationSyncID + "&limit=20",
+			arrange: func(m *syncMocks) {
+				m.object.EXPECT().Find(gomock.Any(), goldenUserID, goldenAutomationSyncID).Return(&sync_entity.SyncObject{
+					Kind: sync_entity.KindAutomation, SyncID: goldenAutomationSyncID, Payload: goldenAutomationBody,
+				}, nil)
+				m.runs.EXPECT().List(gomock.Any(), goldenUserID, goldenAutomationSyncID, 20).Return(
+					[]*automation_entity.Run{
+						{
+							UserID: goldenUserID, RunUID: goldenRunUID, AutomationSyncID: goldenAutomationSyncID,
+							Revision: 3, RunStatus: automation_entity.RunStatusCompleted,
+							TriggerSource: automation_entity.TriggerSchedule,
+							FiredAt:       1700000000000, StartedAt: 1700000001000, FinishedAt: 1700000008000,
+							DurationMs: 7000, ItemCount: 1,
+							ItemsJSON:      `[{"title":"PR #41","dedupe_key":"gh-41"}]`,
+							Prompt:         "review these\n- PR #41",
+							ConversationID: goldenRunConversation, SessionTitle: "review · 12-14",
+							SessionDeviceFingerprint: otherFingerprint, SessionDeviceName: "nuc",
+						},
+						{
+							UserID: goldenUserID, RunUID: "01JZ7W2A8KZ4R5T6Y7U8I9O0R0", AutomationSyncID: goldenAutomationSyncID,
+							Revision: 1, RunStatus: automation_entity.RunStatusSkipped,
+							TriggerSource: automation_entity.TriggerSchedule,
+							FiredAt:       1699999990000, DurationMs: 0,
+							ItemsJSON: "[]", Reason: "上一个会话还在跑",
+						},
+					}, nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+		// 每条自动化最近一次运行：列表页按它着色，一条已删除的自动化不在应答里。
+		{
+			name:   "automation-last-runs",
+			method: http.MethodGet,
+			path:   syncwire.PathAutomationLastRuns,
+			arrange: func(m *syncMocks) {
+				m.runs.EXPECT().LastPerAutomation(gomock.Any(), goldenUserID).Return([]*automation_entity.Run{
+					{AutomationSyncID: goldenAutomationSyncID, RunStatus: automation_entity.RunStatusRunning, FiredAt: 1700000000000},
+					{AutomationSyncID: "01JZ7W2A8KZ4R5T6Y7U8I9O0P5", RunStatus: automation_entity.RunStatusFailed, FiredAt: 1699999990000},
+				}, nil)
+				m.object.EXPECT().FindMany(gomock.Any(), goldenUserID, gomock.Any()).Return(
+					map[string]*sync_entity.SyncObject{
+						goldenAutomationSyncID: {Kind: sync_entity.KindAutomation, SyncID: goldenAutomationSyncID, Payload: goldenAutomationBody},
+						"01JZ7W2A8KZ4R5T6Y7U8I9O0P5": {
+							Kind: sync_entity.KindAutomation, SyncID: "01JZ7W2A8KZ4R5T6Y7U8I9O0P5",
+							Payload: goldenAutomationBody, DeletedAt: 1700000005000,
+						},
+					}, nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+
 		// 同步契约版本不同：426 + 专用业务码，data 写明两端版本。这条请求根本到不了
 		// service，所以 arrange 为空。
 		{
@@ -753,6 +879,26 @@ func (goldenOnline) IsDaemonOnline(_ context.Context, _ int64, fingerprint strin
 const (
 	goldenFactsReport     = `{"collected_at":1700000000000,"runtimes":[{"runtime":"claudecode","found":true,"version":"2.1.3","path":"/usr/local/bin/claude","below_minimum":false,"native_login":"loggedIn","native_login_method":"claudeAccount"},{"runtime":"piagent","found":false,"below_minimum":false}],"acp_engines":[{"engine_sync_id":"profile-1","resolvable":true}],"service_engines":[{"engine_sync_id":"profile-3","runtime":"hermes","credential_present":true,"last_connection":"succeeded","last_connection_at":1699999999000}],"skill_packs":[{"runtime":"claudecode","pack_ids":["superpowers@claude-plugins-official"]}],"local_paths":[{"project_sync_id":"` + projectSyncID + `","path":"/work/p1"}]}`
 	goldenFactsReportedAt = int64(1700000005000)
+)
+
+// 自动化运行记录那一组用到的那条自动化。载荷里的执行设备就是录制这批往返的那台桌面端，
+// 因此它的上报合法；改成 otherFingerprint 的那条样本录的就是「不是执行设备」的拒绝。
+const (
+	goldenAutomationSyncID = "01JZ7W2A8KZ4R5T6Y7U8I9O0P4"
+	goldenRunUID           = "01JZ7W2A8KZ4R5T6Y7U8I9O0R1"
+	goldenRunConversation  = "3f2d1b7a-5c44-7a10-9e3b-6a1f0c2d4e88"
+	goldenAutomationBody   = `{"name":"review","enabled":true,` +
+		`"execution_device_fingerprint":"` + goldenFingerprint + `",` +
+		`"schedule_enabled":true,"schedule_cron":"0 9 * * 1-5","schedule_timezone":"Asia/Shanghai",` +
+		`"webhook_enabled":false,"source_enabled":false,"session_device_fingerprint":"",` +
+		`"prompt":"review these\n{{items}}"}`
+	goldenRunsReportBody = `{"runs":[{"run_uid":"` + goldenRunUID + `","revision":3,` +
+		`"automation_sync_id":"` + goldenAutomationSyncID + `","status":"completed","trigger":"schedule",` +
+		`"fired_at":1700000000000,"started_at":1700000001000,"finished_at":1700000008000,` +
+		`"duration_ms":7000,"item_count":1,"items":[{"title":"PR #41","dedupe_key":"gh-41"}],` +
+		`"prompt":"review these\n- PR #41","reason":"","conversation_id":"` + goldenRunConversation + `",` +
+		`"session_title":"review · 12-14","session_device_fingerprint":"` + otherFingerprint + `",` +
+		`"session_device_name":"nuc"}]}`
 )
 
 // goldenLeaseNow 是录租约那一刻的时钟（字面量）：租约的到期时刻是它 + 30 分钟。
@@ -808,6 +954,7 @@ func record(t *testing.T, ex exchange) []byte {
 		localPath: mock_sync_repo.NewMockSyncLocalPathRepo(ctrl),
 		device:    mock_device_repo.NewMockDeviceRepo(ctrl),
 		facts:     mock_device_facts_repo.NewMockDeviceFactsRepo(ctrl),
+		runs:      mock_automation_repo.NewMockRunRepo(ctrl),
 	}
 	sync_repo.RegisterSyncObject(m.object)
 	sync_repo.RegisterSyncState(m.state)
@@ -815,6 +962,7 @@ func record(t *testing.T, ex exchange) []byte {
 	sync_repo.RegisterSyncLocalPath(m.localPath)
 	device_repo.RegisterDevice(m.device)
 	device_facts_repo.RegisterDeviceFacts(m.facts)
+	automation_repo.RegisterRun(m.runs)
 	previousKeys := providerkey.Default()
 	t.Cleanup(func() { providerkey.SetDefault(previousKeys) })
 	keys, err := providerkey.ParseKey(goldenEncryptionKey)

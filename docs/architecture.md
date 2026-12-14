@@ -236,8 +236,8 @@ middleware groups are the authorization model:
 | Admin console | `SessionAuth()` + `CSRF()` + `RequireAdmin()` | every `/v1/admin/*` route (browser-session admin only; no device or personal token) |
 | Browser session | `SessionAuth()` + `CSRF()` | logout and session management, passkey registration/management, device pending/approve/deny and relay ticket, `/v1/engine/*` browser CRUD (providers, engine profiles, device prefs, device CLI paths; see [Engine profiles, devices and dispatch](#engine-profiles-devices-and-dispatch)), `/v1/stats/*`, `/v1/port-forwards/links` |
 | Either credential | `SessionOrDeviceAuth(bearer)` — enforces CSRF on the session branch for unsafe methods | `/v1/auth/me`, workspace/organization/project APIs (including `GET /v1/workspace/engine-profile-availability`), `GET /v1/devices/facts` and `GET /v1/devices/:id/facts`, `/v1/agent-sessions/read`, `/v1/saved-sessions/{delete,cleanup,cleanup/preview}`, import APIs, personal-token management (`POST`/`GET /v1/personal-tokens`, `POST /v1/personal-tokens/:name/rotate`, `DELETE /v1/personal-tokens/:name`; `personal_token_svc` further limits these to a browser session or a `cli` device and answers 403 to every other caller) |
-| Account caller (session, device or personal token) | `SessionOrAccountAuth(accountBearer)` + `RequireScope(…)` per sub-group; same CSRF rule as `SessionOrDeviceAuth` on the session branch | `GET /v1/personal-tokens/self` (no scope; `personal_token_svc.Self` answers 403 to every caller that is not a personal token, 404 if its row is gone — returns `{item, peer_fingerprint}` — the personal-token shape for the calling token, which `agrctl whoami` uses, plus the initiator fingerprint its sessions are recorded under, which `agrctl list sessions --mine` uses); `GET /v1/devices` (`read` or `chat`); `GET /v1/workspace/dispatch-target`, `GET /v1/agent-sessions`, `…/transcript`, `…/attention-count` (`read` or `chat`); `POST /v1/saved-sessions` (`chat`); `PATCH /v1/devices/:id`, `POST /v1/oauth/token/revoke`, `POST /v1/devices/upgrade` (`devices:write`). `RequireScope` only constrains personal tokens; sessions and devices (including `cli`) pass. Refusal is 403 with the exact text `token lacks scope <scope>` (in both `msg` and `error`). Upgrade is further refused (403) for desktop/agentred device tokens; a `cli` device may also revoke any device on the account |
-| Account Bearer, no executors | `AccountBearerAuth(accountBearer)` (+ `DenyCLIAndTokens()` and `SyncVersion()` on the sync group) | `/v1/sync/*`, `/v1/engine/snapshot`, `POST /v1/engine/leases` and `POST /v1/devices/facts`: `cli` devices and personal tokens get 403 before the body is bound; sync push, local-path reports and avatar uploads also refuse every non-desktop device (`RequireDesktop`) (leases are further limited to `agentred`, facts reports to `desktop` and `agentred`, by the service). `POST /v1/engine/leases` is its own group so every response, including 401/403/429, carries `Cache-Control: no-store`, and it is rate limited per authenticated device. `POST /v1/ctl/resources` (no deny): the personal-token scope (`read` or `chat` for list/get — the send flow resolves agent/project/provider through it — `resources:write` for writes, even previews) is checked by `ctl_svc` from the caller kind; device callers (agentred) behave as before |
+| Account caller (session, device or personal token) | `SessionOrAccountAuth(accountBearer)` + `RequireScope(…)` per sub-group; same CSRF rule as `SessionOrDeviceAuth` on the session branch | `GET /v1/personal-tokens/self` (no scope; `personal_token_svc.Self` answers 403 to every caller that is not a personal token, 404 if its row is gone — returns `{item, peer_fingerprint}` — the personal-token shape for the calling token, which `agrctl whoami` uses, plus the initiator fingerprint its sessions are recorded under, which `agrctl list sessions --mine` uses); `GET /v1/devices` (`read` or `chat`); `GET /v1/workspace/dispatch-target`, `GET /v1/agent-sessions`, `…/transcript`, `…/attention-count`, `GET /v1/automations/runs`, `GET /v1/automations/last-runs` (`read` or `chat`; the automation run reads are the same shape as the workspace reads — browser session, device or personal token); `POST /v1/saved-sessions` (`chat`); `PATCH /v1/devices/:id`, `POST /v1/oauth/token/revoke`, `POST /v1/devices/upgrade` (`devices:write`). `RequireScope` only constrains personal tokens; sessions and devices (including `cli`) pass. Refusal is 403 with the exact text `token lacks scope <scope>` (in both `msg` and `error`). Upgrade is further refused (403) for desktop/agentred device tokens; a `cli` device may also revoke any device on the account |
+| Account Bearer, no executors | `AccountBearerAuth(accountBearer)` (+ `DenyCLIAndTokens()` and `SyncVersion()` on the sync group) | `/v1/sync/*`, `/v1/engine/snapshot`, `POST /v1/engine/leases`, `POST /v1/devices/facts` and `POST /v1/automations/runs`: `cli` devices and personal tokens get 403 before the body is bound; sync push, local-path reports, avatar uploads and automation run reports also refuse every non-desktop device (`RequireDesktop`) (leases are further limited to `agentred`, facts reports to `desktop` and `agentred`, by the service; the automation run report body is capped at `syncwire.AutomationReportRequestLimit`, 2 MiB → 413). The automation run report is deliberately **not** in the sync-version group (see the list below): only the eight endpoints named there compare the contract version. `POST /v1/engine/leases` is its own group so every response, including 401/403/429, carries `Cache-Control: no-store`, and it is rate limited per authenticated device. `POST /v1/ctl/resources` (no deny): the personal-token scope (`read` or `chat` for list/get — the send flow resolves agent/project/provider through it — `resources:write` for writes, even previews) is checked by `ctl_svc` from the caller kind; device callers (agentred) behave as before |
 | Desktop-minted child (device Bearer, desktop only) | `AccountBearerAuth(accountBearer)` + `DenyCLIAndTokens()`; `device_svc.MintCLIChild` re-checks the caller row is an active `desktop` of that account | `POST /v1/devices/cli-children` body `{fingerprint, name}` → `{access_token, token_type, expires_in, refresh_token, refresh_expires_in, device_id}` (same shape as the Device Flow token response). Creates a `cli` device with its own fingerprint and `devices.parent_device_id` = the calling desktop; no browser approval. `cli` devices and personal tokens get 403 before the body is bound, other kinds (agentred, web) get 403 from the service; the child fingerprint may not equal the caller's or belong to any other device (409), the same fingerprint from the same desktop re-issues (old token chain dropped). Revoking a desktop (self-revoke or console) also revokes all its active child `cli` devices |
 | Device access token | `DeviceJWT(bearer)` | `/v1/relay/daemon`, `/v1/credentials/introspect` (+ per-account rate limit) |
 | Relay client | `RelayClientJWT(credentials, tickets)` | `/v1/relay/client`; accepts native device access tokens, personal tokens, and browser session-derived short-lived relay tickets (opaque, recorded in Redis by `credstore`, one connection per ticket) |
@@ -791,6 +791,61 @@ and issues no key, and the refused request never reads its body or calls the lea
 With Redis unavailable the limiter fails open, like every other limit in this server. Every
 response from this endpoint — including 400, 401, 403, 429 and a recovered 500 — carries
 `Cache-Control: no-store`.
+
+## Automation run records
+
+An automation's **definition** lives in `sync_objects` (kind `automation`, whole-row
+last-write-wins, `syncwire.AutomationPayload`); its **run records** live in
+`automation_runs`, a separate append-only log keyed `(user_id, run_uid)`. They are not in
+the payload for the reason the payload cannot express them: the row is replaced wholesale
+by whichever device pushes last, so a batch of runs kept in it would be overwritten by the
+next sync. `automation_runs` is not a sync object: no version, no tombstone, no merge. The
+server never runs an automation, opens a session or executes a script — it stores the
+definition, accepts the reports and answers reads.
+
+**Who may report.** Only the automation's execution device, read from the *live* payload
+(`execution_device_fingerprint`). Two documented exceptions: a report for a `run_uid` the
+reporting device already owns is accepted (the execution device was changed while a run
+was still going, and the old device keeps closing out what it started — the owner is
+`automation_runs.device_fingerprint`), and a payload whose execution device is still the
+empty string has no device to exclude, so any desktop of the account is admitted. A run
+whose automation is missing, tombstoned or undecodable is answered in
+`AutomationRunsResult.gone` rather than stored: that list is how the reporter learns to
+stop resending it. A malformed run is a 4xx naming **only** its `run_uid`
+(`automation_svc.RejectedError`); the reporter splits a 4xx batch into single runs and
+skips exactly that one, so the message may not echo a status, reason or prompt.
+
+**Idempotence and the revision guard.** `revision` is monotonic per `run_uid`, and "newer
+wins" is the `UPDATE`'s `WHERE … AND revision<?` — not a read followed by a write, which
+two replicas would both pass. When that update changes nothing, the repository
+distinguishes "no such row" (plain `INSERT`) from "a newer or equal revision is already
+stored" (no-op); an `INSERT` that loses a first-report race to its sibling is retried
+through the same guard. It does not use `ON DUPLICATE KEY UPDATE`: the table has exactly
+one unique key (so the clause would arbitrate correctly) but the per-column conditional
+rewrite it needs is either a wall of `IF()`s or the deprecated `VALUES()`.
+
+**Retention.** After a report the automation is trimmed to
+`syncwire.AutomationRunsKeptPerAutomation` (200) rows, newest by `(fired_at, id)`.
+Unfinished runs (`queued` / `running` / `waiting`) are never trimmed: a run can sit in
+*waiting for you* overnight, and dropping it would remove the session from the list. The
+list endpoints read at most 200 rows anyway (default 50), so the few extra unfinished rows
+cost nothing.
+
+**Reads.** `GET /v1/automations/runs` resolves the automation object first and answers
+**404** when it is gone — "deleting an automation makes its runs unreadable" is a read
+rule, the rows stay in the table. `GET /v1/automations/last-runs` is one query (a
+`ROW_NUMBER() OVER (PARTITION BY automation_sync_id …)` window over
+`idx_automation_runs_automation`) plus one object lookup for liveness, never one query per
+automation.
+
+**Columns.** `prompt` and `reason` are `mediumtext`, not `text`: the shared contract allows
+256 KiB each and `text` stops at 64 KiB. Longer text is truncated on write with
+`syncwire.TruncateAutomationReportText` instead of being rejected — a client that forgot to
+truncate should not cost the user the whole record. `run_status` / `trigger_source` are
+`utf8mb4_0900_bin` enum-ish literals from the cross-end vocabulary
+(`automation_entity`); `trigger_source` is not called `trigger` because `TRIGGER` is a
+reserved word, and the run status is not called `status` because `status` already means
+the soft-delete flag in this repository.
 
 ## How to add an X
 
