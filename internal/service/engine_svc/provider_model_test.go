@@ -204,3 +204,92 @@ func rawModelAt(t *testing.T, payload string, idx int) string {
 	require.Greater(t, len(models), idx)
 	return string(models[idx])
 }
+
+func TestCreateProviderModel_GivenTextOnly_ThenWritesContractAndOmitsWhenFalse(t *testing.T) {
+	run := func(t *testing.T, textOnly *bool, wantView bool, wantKey bool) {
+		t.Helper()
+		ctrl := gomock.NewController(t)
+		objects := mock_sync_repo.NewMockSyncObjectRepo(ctrl)
+		states := mock_sync_repo.NewMockSyncStateRepo(ctrl)
+		sync_repo.RegisterSyncObject(objects)
+		sync_repo.RegisterSyncState(states)
+		allowSeqLock(states)
+		objects.EXPECT().FindForUpdate(gomock.Any(), int64(7), "anthropic-main").Return(&sync_entity.SyncObject{
+			ID: 1, UserID: 7, Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main",
+			Payload: sealedFor(t, 7, "anthropic-main", twoModelProviderPayload()),
+		}, nil)
+		states.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(4), nil)
+		var saved *sync_entity.SyncObject
+		objects.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, row *sync_entity.SyncObject) error {
+			saved = row
+			return nil
+		})
+
+		ctx, _ := hubtest.TxDatabase(t)
+		got, err := New().CreateProviderModel(ctx, ModelWriteInput{
+			UserID: 7, ProviderKey: "anthropic-main", ModelKey: "m3",
+			ModelID: stringPtr("deepseek-r1"), Name: stringPtr("R1"), TextOnly: textOnly,
+		})
+		require.NoError(t, err)
+		require.Len(t, got.Models, 3)
+		assert.Equal(t, wantView, got.Models[2].TextOnly)
+		raw := rawModelAt(t, saved.Payload, 2)
+		if wantKey {
+			assert.Contains(t, raw, `"text_only":true`)
+		} else {
+			assert.NotContains(t, raw, `"text_only"`)
+		}
+	}
+
+	t.Run("true", func(t *testing.T) { run(t, boolPtr(true), true, true) })
+	t.Run("false", func(t *testing.T) { run(t, boolPtr(false), false, false) })
+	t.Run("omitted", func(t *testing.T) { run(t, nil, false, false) })
+}
+
+func TestUpdateProviderModel_GivenStoredTextOnly_ThenPartialUpdateKeepsItAndExplicitFalseClearsIt(t *testing.T) {
+	storedPayload := `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-secret","default_model_key":"m1","enabled":true,` +
+		`"models":[{"model_key":"m1","model_id":"deepseek-r1","name":"R1","enabled":true,"text_only":true}]}`
+
+	run := func(t *testing.T, in ModelWriteInput, wantView bool, wantKey bool) {
+		t.Helper()
+		ctrl := gomock.NewController(t)
+		objects := mock_sync_repo.NewMockSyncObjectRepo(ctrl)
+		states := mock_sync_repo.NewMockSyncStateRepo(ctrl)
+		sync_repo.RegisterSyncObject(objects)
+		sync_repo.RegisterSyncState(states)
+		allowSeqLock(states)
+		objects.EXPECT().FindForUpdate(gomock.Any(), int64(7), "anthropic-main").Return(&sync_entity.SyncObject{
+			ID: 1, UserID: 7, Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main",
+			Payload: sealedFor(t, 7, "anthropic-main", storedPayload),
+		}, nil)
+		states.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(4), nil)
+		var saved *sync_entity.SyncObject
+		objects.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, row *sync_entity.SyncObject) error {
+			saved = row
+			return nil
+		})
+
+		ctx, _ := hubtest.TxDatabase(t)
+		got, err := New().UpdateProviderModel(ctx, in)
+		require.NoError(t, err)
+		require.Len(t, got.Models, 1)
+		assert.Equal(t, wantView, got.Models[0].TextOnly)
+		raw := rawModelAt(t, saved.Payload, 0)
+		if wantKey {
+			assert.Contains(t, raw, `"text_only":true`)
+		} else {
+			assert.NotContains(t, raw, `"text_only"`)
+		}
+	}
+
+	t.Run("partial update without text_only keeps true", func(t *testing.T) {
+		run(t, ModelWriteInput{
+			UserID: 7, ProviderKey: "anthropic-main", ModelKey: "m1", Name: stringPtr("R1 Renamed"),
+		}, true, true)
+	})
+	t.Run("explicit false clears text_only and omits key", func(t *testing.T) {
+		run(t, ModelWriteInput{
+			UserID: 7, ProviderKey: "anthropic-main", ModelKey: "m1", TextOnly: boolPtr(false),
+		}, false, false)
+	})
+}

@@ -499,6 +499,64 @@ func TestWrite_GivenModelCreate_ThenServerGeneratesKeyAndReturnsDerivedID(t *tes
 	assert.Equal(t, "openrouter/anthropic/claude", resp.GetWrite().GetName())
 }
 
+func TestModel_TextOnlyReadCreateAndUpdate(t *testing.T) {
+	t.Run("read exposes stored text_only", func(t *testing.T) {
+		rows := fixtureRows()
+		for _, r := range rows {
+			if r.SyncID == "prov-1" {
+				r.Payload = sealedProvider("prov-1", `{"name":"openrouter","type":"openai","api_key":"`+plainAPIKey+`","default_model_key":"mk-1","enabled":true,"models":[{"model_key":"mk-1","model_id":"openai/gpt-5.1","name":"GPT-5.1","enabled":true,"context_window":400000,"text_only":true}]}`)
+			}
+		}
+		h := setupWith(t, rows)
+		resp, err := h.do(t, fromAgentred, get(agentrewire.CtlKind_CTL_KIND_MODEL, modelID("prov-1", "mk-1")), false)
+		require.NoError(t, err)
+		assert.True(t, resp.GetGet().GetResource().GetModel().GetTextOnly())
+	})
+
+	t.Run("create forwards textOnly", func(t *testing.T) {
+		h := setup(t)
+		textOnly := true
+		h.engine.EXPECT().CreateProviderModel(gomock.Any(), engine_svc.ModelWriteInput{
+			UserID: userID, ProviderKey: "prov-1", ModelKey: "mk-new",
+			ModelID: strp("deepseek/r1"), TextOnly: &textOnly,
+		}).Return(&engine_svc.ProviderView{}, nil)
+
+		resp, err := h.do(t, fromAgentred, write(&agentrewire.CtlWriteRequest{
+			Op: agentrewire.CtlOp_CTL_OP_CREATE, Kind: agentrewire.CtlKind_CTL_KIND_MODEL,
+			Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Model{Model: &agentrewire.CtlModel{
+				ProviderId: 50, ModelId: "deepseek/r1", TextOnly: true,
+			}}},
+			Fields: []string{"providerId", "modelId", "textOnly"},
+		}), false)
+		require.NoError(t, err)
+		assert.Equal(t, modelID("prov-1", "mk-new"), resp.GetWrite().GetId())
+	})
+
+	t.Run("update only textOnly calls UpdateProviderModel", func(t *testing.T) {
+		h := setup(t)
+		textOnly := true
+		h.engine.EXPECT().UpdateProviderModel(gomock.Any(), engine_svc.ModelWriteInput{
+			UserID: userID, ProviderKey: "prov-1", ModelKey: "mk-1", TextOnly: &textOnly,
+		}).Return(&engine_svc.ProviderView{}, nil)
+
+		resp, err := h.do(t, fromAgentred, write(&agentrewire.CtlWriteRequest{
+			Op: agentrewire.CtlOp_CTL_OP_UPDATE, Kind: agentrewire.CtlKind_CTL_KIND_MODEL,
+			Id: modelID("prov-1", "mk-1"),
+			Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Model{Model: &agentrewire.CtlModel{
+				TextOnly: true,
+			}}},
+			Fields: []string{"textOnly"},
+		}), false)
+		require.NoError(t, err)
+		require.Len(t, resp.GetWrite().GetChanges(), 1)
+		fields := resp.GetWrite().GetChanges()[0].GetFields()
+		require.Len(t, fields, 1)
+		assert.Equal(t, "textOnly", fields[0].GetField())
+		assert.Equal(t, "false", fields[0].GetBefore())
+		assert.Equal(t, "true", fields[0].GetAfter())
+	})
+}
+
 // 新建 engine 就是新建一份引擎配置。
 func TestWrite_GivenEngineCreate_ThenEngineProfileIsCreated(t *testing.T) {
 	h := setup(t)

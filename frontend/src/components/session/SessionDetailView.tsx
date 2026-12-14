@@ -31,6 +31,7 @@ import {
   reduceSessionState,
   removedMachineLabel,
   resolveProviderPillState,
+  resolveTextOnlyModelName,
   type ChatComposerHandle,
   type FillComposerInput,
   type ModelTarget,
@@ -2298,6 +2299,15 @@ export default function SessionDetailView({
     catalog: pickerCatalog,
     target: effectiveTarget,
   });
+  // 输入框挂图提示认的生效目标：会话覆盖优先，否则跟随 Agent（成员覆盖 > 引擎配置）。
+  const textOnlyModelName = identity
+    ? resolveTextOnlyModelName(
+        pickerCatalog,
+        effectiveTarget.providerKey
+          ? effectiveTarget
+          : { providerKey: boundProviderKey, modelKey: boundModelKey },
+      )
+    : undefined;
   const pinnedModel = modelPill.mode === "invalid" ? "" : modelPill.modelId;
   const fallbackModel = pinnedModel || lastUsedModel;
   /**
@@ -2676,6 +2686,7 @@ export default function SessionDetailView({
       onPermissionModeChange={changePermissionMode}
       modelControl={modelControl}
       reasoningEffortControl={reasoningEffortControl}
+      textOnlyModelName={textOnlyModelName}
       queued={steerQueue.items}
       droppedQueue={steerQueue.dropped}
       onCancelQueued={(id) => void cancelQueued(id)}

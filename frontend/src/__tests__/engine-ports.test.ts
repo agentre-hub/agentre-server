@@ -1206,3 +1206,246 @@ describe("同步版本不一致（-32009）", () => {
     });
   });
 });
+
+describe("模型图片输入能力（text_only ↔ textOnly）", () => {
+  it("listModels 把 REST text_only 映射成 textOnly（缺省为 false）", async () => {
+    serve({
+      "GET /v1/engine/providers": () => ({
+        providers: [
+          {
+            provider_key: "p1",
+            name: "DeepSeek",
+            type: "openai",
+            base_url: "https://api.deepseek.com",
+            masked_tail: "1234",
+            default_model_key: "m-text",
+            enabled: true,
+            reach: { mode: "any" },
+            models: [
+              {
+                model_key: "m-text",
+                model_id: "deepseek-r1",
+                name: "DeepSeek R1",
+                enabled: true,
+                text_only: true,
+              },
+              {
+                model_key: "m-vl",
+                model_id: "deepseek-vl",
+                name: "DeepSeek VL",
+                enabled: true,
+              },
+            ],
+          },
+        ],
+      }),
+    });
+
+    const adapter = ports();
+    const [provider] = await adapter.listProviders();
+    const models = await adapter.listModels(provider.id);
+
+    expect(models).toEqual([
+      expect.objectContaining({ modelKey: "m-text", textOnly: true }),
+      expect.objectContaining({ modelKey: "m-vl", textOnly: false }),
+    ]);
+  });
+
+  it("createProvider 与 createModels 把 textOnly 映射成 text_only", async () => {
+    const calls = serve({
+      "POST /v1/engine/providers": () => ({
+        provider_key: "p-new",
+        name: "Relay",
+        type: "openai",
+        base_url: "",
+        masked_tail: "9999",
+        default_model_key: "r1",
+        enabled: true,
+        reach: { mode: "any" },
+        models: [
+          {
+            model_key: "r1",
+            model_id: "r1",
+            name: "R1",
+            enabled: true,
+            text_only: true,
+          },
+          {
+            model_key: "vl",
+            model_id: "vl",
+            name: "VL",
+            enabled: true,
+            text_only: false,
+          },
+        ],
+      }),
+      "POST /v1/engine/providers/p-new/models": (init) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<
+          string,
+          unknown
+        >;
+        return {
+          provider_key: "p-new",
+          name: "Relay",
+          type: "openai",
+          base_url: "",
+          masked_tail: "9999",
+          default_model_key: "r1",
+          enabled: true,
+          reach: { mode: "any" },
+          models: [
+            {
+              model_key: String(body.model_key),
+              model_id: String(body.model_id),
+              name: String(body.name),
+              enabled: true,
+              text_only: Boolean(body.text_only),
+            },
+          ],
+        };
+      },
+    });
+
+    const adapter = ports();
+    const created = await adapter.createProvider({
+      name: "Relay",
+      type: "openai",
+      baseUrl: "",
+      apiKey: "sk-test",
+      defaultModelKey: "r1",
+      models: [
+        { modelId: "r1", name: "R1", textOnly: true },
+        { modelId: "vl", name: "VL", textOnly: false },
+        { modelId: "plain", name: "Plain" },
+      ],
+    });
+
+    const createProviderBody = JSON.parse(
+      String(calls[0].init?.body ?? "{}"),
+    ) as { models: Record<string, unknown>[] };
+    expect(createProviderBody.models[0].text_only).toBe(true);
+    expect(createProviderBody.models[1].text_only).toBe(false);
+    expect("text_only" in createProviderBody.models[2]).toBe(false);
+
+    const added = await adapter.createModels(created.id, [
+      { modelId: "r2", name: "R2", textOnly: true },
+    ]);
+    const createModelBody = JSON.parse(
+      String(calls[1].init?.body ?? "{}"),
+    ) as Record<string, unknown>;
+    expect(createModelBody.text_only).toBe(true);
+    expect(added[0].textOnly).toBe(true);
+  });
+
+  it("updateModel 仅在传入 textOnly 时发送 text_only，未触碰时不带该键", async () => {
+    let storedTextOnly = true;
+    const calls = serve({
+      "GET /v1/engine/providers": () => ({
+        providers: [
+          {
+            provider_key: "p1",
+            name: "DeepSeek",
+            type: "openai",
+            base_url: "",
+            masked_tail: "1234",
+            default_model_key: "m1",
+            enabled: true,
+            reach: { mode: "any" },
+            models: [
+              {
+                model_key: "m1",
+                model_id: "deepseek-r1",
+                name: "DeepSeek R1",
+                enabled: true,
+                text_only: storedTextOnly,
+              },
+            ],
+          },
+        ],
+      }),
+      "PATCH /v1/engine/providers/p1/models/m1": (init) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<
+          string,
+          unknown
+        >;
+        if (typeof body.text_only === "boolean") {
+          storedTextOnly = body.text_only;
+        }
+        return {
+          provider_key: "p1",
+          name: "DeepSeek",
+          type: "openai",
+          base_url: "",
+          masked_tail: "1234",
+          default_model_key: "m1",
+          enabled: true,
+          reach: { mode: "any" },
+          models: [
+            {
+              model_key: "m1",
+              model_id: "deepseek-r1",
+              name: String(body.name ?? "DeepSeek R1"),
+              enabled: true,
+              text_only: storedTextOnly,
+            },
+          ],
+        };
+      },
+    });
+
+    const adapter = ports();
+    const [provider] = await adapter.listProviders();
+    const [model] = await adapter.listModels(provider.id);
+
+    // 只改名称不碰 textOnly：PATCH 请求体不得带 text_only。
+    const renamed = await adapter.updateModel(model.id, {
+      name: "DeepSeek R1 Renamed",
+    });
+    const renameBody = JSON.parse(
+      String(calls[1].init?.body ?? "{}"),
+    ) as Record<string, unknown>;
+    expect("text_only" in renameBody).toBe(false);
+    expect(renamed.textOnly).toBe(true);
+
+    // 显式切为支持图片：发送 text_only: false。
+    const turnedOn = await adapter.updateModel(model.id, { textOnly: false });
+    const turnOnBody = JSON.parse(
+      String(calls[2].init?.body ?? "{}"),
+    ) as Record<string, unknown>;
+    expect(turnOnBody.text_only).toBe(false);
+    expect(turnedOn.textOnly).toBe(false);
+
+    // 显式切为仅文本：发送 text_only: true。
+    const turnedOff = await adapter.updateModel(model.id, { textOnly: true });
+    const turnOffBody = JSON.parse(
+      String(calls[3].init?.body ?? "{}"),
+    ) as Record<string, unknown>;
+    expect(turnOffBody.text_only).toBe(true);
+    expect(turnedOff.textOnly).toBe(true);
+  });
+
+  it("discoverModels 不带能力位，且浏览器宿主不实现 previewModels / lookupModel", async () => {
+    serve({
+      "GET /v1/devices": () => devicesResponse(),
+    });
+    relay.request.mockResolvedValue({
+      models: [{ modelId: "deepseek-r1", name: "DeepSeek R1" }],
+    });
+
+    const adapter = ports();
+    expect(adapter.previewModels).toBeUndefined();
+    expect(adapter.lookupModel).toBeUndefined();
+
+    const discovered = await adapter.discoverModels!("p1");
+    expect(discovered).toEqual([
+      {
+        id: "deepseek-r1",
+        name: "DeepSeek R1",
+        vendor: "",
+        contextWindow: 0,
+        maxOutput: 0,
+      },
+    ]);
+    expect(discovered[0].textOnly).toBeUndefined();
+  });
+});

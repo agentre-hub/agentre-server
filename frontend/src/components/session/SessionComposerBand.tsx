@@ -150,6 +150,8 @@ export interface SessionComposerBandProps {
   modelControl: ReactNode;
   /** 思考力度控件同理（同样是两台机器都要写）；后端不支持时详情视图给 null。 */
   reasoningEffortControl: ReactNode;
+  /** 当前生效模型标为不支持图片时的展示名；挂图时由输入框就地提示。 */
+  textOnlyModelName?: string;
   /** 这一轮里排着的那几条插话；空队列时那一条自己不渲染。 */
   queued: QueuedItem[];
   /** 轮末没被取走、等用户处置的那几条。 */
@@ -221,6 +223,7 @@ export default function SessionComposerBand({
   onPermissionModeChange,
   modelControl,
   reasoningEffortControl,
+  textOnlyModelName,
   queued,
   droppedQueue,
   onCancelQueued,
@@ -445,6 +448,7 @@ export default function SessionComposerBand({
             onPermissionModeChange={onPermissionModeChange}
             modelControl={modelControl}
             reasoningEffortControl={reasoningEffortControl}
+            textOnlyModelName={textOnlyModelName}
             touch={isMobile}
             onAppendEdited={putBack.onAppendEdited}
             /*

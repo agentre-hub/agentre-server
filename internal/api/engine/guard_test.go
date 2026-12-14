@@ -172,6 +172,17 @@ func TestBrowserEngineProfileDTO_DeliberatelyCarriesTheEnvTable(t *testing.T) {
 	}
 }
 
+func TestBrowserModelDTO_CarriesTextOnlyField(t *testing.T) {
+	view, ok := reflect.TypeOf(Model{}).FieldByName("TextOnly")
+	if !ok || view.Tag.Get("json") != "text_only" {
+		t.Fatal("Model must carry TextOnly with json:\"text_only\"")
+	}
+	write, ok := reflect.TypeOf(modelFields{}).FieldByName("TextOnly")
+	if !ok || write.Tag.Get("json") != "text_only" || write.Type != reflect.TypeOf((*bool)(nil)) {
+		t.Fatal("modelFields must carry *bool TextOnly with json:\"text_only\" so partial updates can omit it")
+	}
+}
+
 // 供应商租约（规格 2026-11-25「凭据 › agentred：按需租用」）是 server 上除账号同步之外
 // **唯一**交出 key 明文的出口，而且只给 agentred：路径与形状都归共享契约 syncwire（agentred
 // 的 leases 客户端按同一个常量与类型发、解），这一层不再抄一份。

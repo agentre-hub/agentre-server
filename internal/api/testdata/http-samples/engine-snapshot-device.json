@@ -22,6 +22,13 @@
                 "model_id": "claude-sonnet",
                 "name": "Sonnet",
                 "enabled": true
+              },
+              {
+                "model_key": "m2",
+                "model_id": "deepseek-r1",
+                "name": "R1",
+                "enabled": true,
+                "text_only": true
               }
             ],
             "reach": {
