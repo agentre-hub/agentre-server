@@ -1,7 +1,12 @@
 import type {
+  AnswerToolApprovalInput,
   AnswerToolPermissionInput,
   AnswerUserQuestionInput,
+  CallPluginPageInput,
+  CallPluginPageResult,
+  FillComposerInput,
   PreviewAnchor,
+  SendCardAnswerInput,
   TranscriptPorts,
 } from "@agentre-hub/agentre-ui";
 
@@ -22,24 +27,19 @@ import type {
  * 所以能做的三个接到真的 RPC 上，做不到的两个如实保留抛错 —— 见下。
  */
 
-/** 包没有单独导出审批卡作答的入参类型，从端口签名上取。 */
-type AnswerToolApprovalInput = Parameters<
-  TranscriptPorts["answerToolApproval"]
->[0];
-
-/** 包没导出 `PreviewFileTarget`，同样从端口签名上取。 */
+/** 包没导出 `PreviewFileTarget`，从端口签名上取。 */
 type PreviewFileTarget = Exclude<
   Parameters<NonNullable<TranscriptPorts["previewFile"]>>[1],
   string
 >;
 
-/** 宿主要提供的三个提交动作。sessionId / peerFingerprint 由调用方自己闭包进去。 */
+/** 宿主注入的转录动作集合。sessionId / peerFingerprint 由调用方自己闭包进去。 */
 export interface ServerTranscriptPortDeps {
   submitToolPermission(input: AnswerToolPermissionInput): Promise<unknown>;
   submitAnswer(input: AnswerUserQuestionInput): Promise<unknown>;
   /**
-   * 答内置写工具的审批卡（`tool_approval`：org、ctl…）。中继上是一条对所有
-   * toolKey 通用的方法 `toolApproval.answer`（spec 2026-09-22 决策 13）。
+   * 答内置写工具与插件工具的审批卡（`tool_approval`）。中继上共用 `toolApproval.answer`，
+   * 插件四选审批通过 `input.decision` 传明确决议。
    */
   submitToolApproval(input: AnswerToolApprovalInput): Promise<unknown>;
   /**
@@ -50,6 +50,18 @@ export interface ServerTranscriptPortDeps {
    * 由宿主自己闭包带着。
    */
   previewFile?(path: string, anchor?: PreviewAnchor): boolean;
+  /** 对话卡片按钮提交：把结构化答案与可读正文发回当前会话。不给则卡片按钮不可提交。 */
+  sendCardAnswer?(input: SendCardAnswerInput): Promise<unknown>;
+  /** 插件页面向输入框填文本（不自动发送），带来源标记。不给则插件页面禁用发消息。 */
+  fillComposer?(input: FillComposerInput): void;
+  /** 读取对话卡片未发送的本机草稿。 */
+  loadCardDraft?: NonNullable<TranscriptPorts["loadCardDraft"]>;
+  /** 保存或清除对话卡片未发送的本机草稿。 */
+  saveCardDraft?: NonNullable<TranscriptPorts["saveCardDraft"]>;
+  /** 插件页面发起的 tools/call，经中继发往会话所在设备并走工具闸门。 */
+  callPluginPage?(input: CallPluginPageInput): Promise<CallPluginPageResult>;
+  /** 打开指定插件的设置页（插件不可用提示条的处理入口）。 */
+  openPluginSettings?(pluginSyncId: string): void;
 }
 
 /**
@@ -108,6 +120,48 @@ export function createServerTranscriptPorts(
             anchor?: PreviewAnchor,
           ) =>
             typeof path === "string" ? deps.previewFile!(path, anchor) : false,
+        }
+      : {}),
+
+    // 卡片、插件页面与插件设置入口全部遵循能力探测：不提供就不挂，组件按缺席态渲染。
+    ...(deps.sendCardAnswer
+      ? {
+          async sendCardAnswer(input: SendCardAnswerInput) {
+            await deps.sendCardAnswer!(input);
+          },
+        }
+      : {}),
+    ...(deps.fillComposer
+      ? {
+          fillComposer(input: FillComposerInput) {
+            deps.fillComposer!(input);
+          },
+        }
+      : {}),
+    ...(deps.loadCardDraft
+      ? {
+          loadCardDraft: (key: string) => deps.loadCardDraft!(key),
+        }
+      : {}),
+    ...(deps.saveCardDraft
+      ? {
+          saveCardDraft: (
+            key: string,
+            values: Record<string, unknown> | null,
+          ) => deps.saveCardDraft!(key, values),
+        }
+      : {}),
+    ...(deps.callPluginPage
+      ? {
+          callPluginPage: (input: CallPluginPageInput) =>
+            deps.callPluginPage!(input),
+        }
+      : {}),
+    ...(deps.openPluginSettings
+      ? {
+          openPluginSettings(pluginSyncId: string) {
+            deps.openPluginSettings!(pluginSyncId);
+          },
         }
       : {}),
 

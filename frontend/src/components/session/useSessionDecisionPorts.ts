@@ -1,5 +1,8 @@
-import { rpcMethods } from "@agentre-hub/agentre-wire";
-import { decodeSessionPendingWaitersResult } from "@agentre-hub/agentre-wire";
+import {
+  decodeSessionPendingWaitersResult,
+  ErrCodeAccountServerUnreachable,
+  rpcMethods,
+} from "@agentre-hub/agentre-wire";
 import {
   useCallback,
   useEffect,
@@ -12,7 +15,14 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { interactiveRequestIds } from "@agentre-hub/agentre-ui";
-import type { TranscriptMessage } from "@agentre-hub/agentre-ui";
+import type {
+  AnswerToolApprovalInput,
+  CallPluginPageInput,
+  CallPluginPageResult,
+  FillComposerInput,
+  SendCardAnswerInput,
+  TranscriptMessage,
+} from "@agentre-hub/agentre-ui";
 
 import type { DecisionPanelPorts } from "@/components/session/DecisionPanel";
 import type {
@@ -20,9 +30,79 @@ import type {
   PendingWaiters as Waiters,
   PendingToolPermissionShape,
 } from "@/lib/waiterBlocks";
-import type { RelayClient } from "@/lib/relayClient";
+import { loadCardDraft, saveCardDraft } from "@/lib/cardDrafts";
+import { RelayError, type RelayClient } from "@/lib/relayClient";
 import { isRelayRequestTimeout } from "@/lib/dispatch";
 import { createServerTranscriptPorts } from "@/lib/transcriptPorts";
+
+/** 设备侧插件 RPC 业务错误码（与设备端插件宿主约定）。 */
+const ERR_CODE_PLUGIN_NOT_FOUND = -32090;
+const ERR_CODE_PLUGIN_UNAVAILABLE = -32091;
+const ERR_CODE_PLUGIN_DISABLED = -32092;
+const ERR_CODE_PLUGIN_TOOL_NOT_FOUND = -32093;
+const ERR_CODE_PLUGIN_WRONG_DEVICE = -32097;
+const ERR_CODE_PLUGIN_AGENT_NOT_GRANTED = -32098;
+const ERR_CODE_PLUGIN_TOOL_OFF = -32099;
+
+/**
+ * 插件页面调工具等应答的上限。工具要等人审批，而审批没有时限；用普通请求的 30 秒
+ * 会在人还没点之前就报超时，连着两次还会让连接误判自己已死。断线另有传输层收口。
+ */
+const PluginPageCallTimeoutMs = 24 * 60 * 60 * 1000;
+
+/** 解码 `PLUGIN_PAGE_CALL` 回包的 UTF-8 JSON 字节；空字节回 undefined，非 JSON 原样保留文本。 */
+function decodePluginPageResultJson(raw: unknown): unknown {
+  if (raw === undefined || raw === null) return undefined;
+  if (ArrayBuffer.isView(raw)) {
+    if (raw.byteLength === 0) return undefined;
+    const text = new TextDecoder().decode(
+      new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength),
+    );
+    const trimmed = text.trim();
+    if (!trimmed) return undefined;
+    try {
+      return JSON.parse(trimmed) as unknown;
+    } catch {
+      return text;
+    }
+  }
+  return raw;
+}
+
+/**
+ * 把插件页面调用失败折成面向用户的本地化事实与下一步，绝不透出对端原始错误串或内部 ID。
+ */
+function pluginPageErrorKey(error: unknown): string {
+  if (isRelayRequestTimeout(error)) return "session.pluginPage.timedOut";
+  if (error instanceof RelayError) {
+    if (
+      error.notSent ||
+      error.code === -1 ||
+      error.code === ErrCodeAccountServerUnreachable
+    ) {
+      return "session.pluginPage.offline";
+    }
+    switch (error.code) {
+      case ERR_CODE_PLUGIN_NOT_FOUND:
+        return "session.pluginPage.notFound";
+      case ERR_CODE_PLUGIN_UNAVAILABLE:
+        return "session.pluginPage.unavailable";
+      case ERR_CODE_PLUGIN_DISABLED:
+        return "session.pluginPage.disabled";
+      case ERR_CODE_PLUGIN_TOOL_NOT_FOUND:
+        return "session.pluginPage.toolNotFound";
+      case ERR_CODE_PLUGIN_WRONG_DEVICE:
+        return "session.pluginPage.wrongDevice";
+      case ERR_CODE_PLUGIN_AGENT_NOT_GRANTED:
+        return "session.pluginPage.notGranted";
+      case ERR_CODE_PLUGIN_TOOL_OFF:
+        return "session.pluginPage.toolOff";
+      default:
+        return "session.pluginPage.failed";
+    }
+  }
+  return "session.pluginPage.failed";
+}
 
 /**
  * 把中继的「等应答超时」改写成共享包认得的超时错误（名字带 Timeout）：包据此在审批卡 /
@@ -50,6 +130,12 @@ export interface SessionDecisionPortsParams {
    * 文件链接因此整个不出入口（包的能力探测约定）。
    */
   previewFileRef?: RefObject<(path: string) => boolean>;
+  /** 对话卡片按钮提交回调 ref；不给则不装 sendCardAnswer 端口。 */
+  sendCardAnswerRef?: RefObject<(input: SendCardAnswerInput) => Promise<void>>;
+  /** 插件页面填输入框回调 ref；不给则不装 fillComposer 端口。 */
+  fillComposerRef?: RefObject<(input: FillComposerInput) => void>;
+  /** 打开插件设置页回调 ref；不给则不装 openPluginSettings 端口。 */
+  openPluginSettingsRef?: RefObject<(pluginSyncId: string) => void>;
 }
 
 /** 详情视图从这一族拿到的东西。 */
@@ -93,8 +179,15 @@ export function useSessionDecisionPorts({
   clientRef,
   originRef,
   previewFileRef,
+  sendCardAnswerRef,
+  fillComposerRef,
+  openPluginSettingsRef,
 }: SessionDecisionPortsParams): SessionDecisionPorts {
   const { t } = useTranslation();
+  const sidRef = useRef(sid);
+  useEffect(() => {
+    sidRef.current = sid;
+  }, [sid]);
   const [waiters, setWaiters] = useState<Waiters>({
     toolPermissions: [],
     askUserQuestions: [],
@@ -322,43 +415,99 @@ export function useSessionDecisionPorts({
   }
 
   /**
-   * 转录里内置写工具的审批卡（`tool_approval`：org、ctl…）的作答。中继上是一条对
-   * 所有 toolKey 通用的方法（spec 2026-09-22 决策 13），会话按 conversation_id、
-   * 卡按 request_id 指代；卡不再挂起时那台机器回的是明确的错误，原样冒泡给卡片。
+   * 转录里内置写工具与插件工具审批卡（`tool_approval`）的作答。中继上共用
+   * `toolApproval.answer`，会话按 conversation_id、卡按 request_id 指代；四选审批
+   * 额外带 `decision`（once / session / always / deny），两选旧卡不带时由设备按
+   * `allow` 解释。卡不再挂起时那台机器回的是明确的错误，原样冒泡给卡片。
    *
    * 不刷 waiters：这类卡不在待决清单里（那份清单只有工具授权与提问），卡的
    * 终态由那台机器回写到转录上。
    */
-  async function submitToolApprovalPort(input: {
-    requestId: string;
-    allow: boolean;
-  }) {
-    return clientRef.current!.request(rpcMethods.toolApprovalAnswer, {
-      conversationId: sid,
-      requestId: input.requestId,
-      allow: input.allow,
-    });
+  async function submitToolApprovalPort(input: AnswerToolApprovalInput) {
+    const c = clientRef.current;
+    if (!c) {
+      throw new Error(t("session.decision.submitFailed"));
+    }
+    return withTimeoutName(() =>
+      c.request(rpcMethods.toolApprovalAnswer, {
+        conversationId: sid,
+        requestId: input.requestId,
+        allow: input.allow,
+        ...(input.decision ? { decision: input.decision } : {}),
+      }),
+    );
+  }
+
+  /**
+   * 插件页面发起的同插件工具调用：经中继发往会话所在设备的 `PLUGIN_PAGE_CALL`，
+   * 走同一套工具闸门与审批。切走会话后晚到的响应直接丢弃，失败一律翻成本地化事实。
+   */
+  async function callPluginPagePort(
+    input: CallPluginPageInput,
+  ): Promise<CallPluginPageResult> {
+    const c = clientRef.current;
+    if (!c) {
+      throw new Error(t("session.pluginPage.offline"));
+    }
+    const callSid = sid;
+    let res: { resultJson?: unknown; isError?: boolean };
+    try {
+      res = await c.request(
+        rpcMethods.pluginPageCall,
+        {
+          conversationId: callSid,
+          pluginSyncId: input.pluginSyncId,
+          callId: input.callId,
+          tool: input.tool,
+          argumentsJson: new TextEncoder().encode(
+            JSON.stringify(input.arguments ?? {}),
+          ),
+        },
+        { timeoutMs: PluginPageCallTimeoutMs },
+      );
+    } catch (error) {
+      throw new Error(t(pluginPageErrorKey(error)), { cause: error });
+    }
+    if (sidRef.current !== callSid) {
+      throw new Error(t("session.pluginPage.failed"));
+    }
+    return {
+      resultJson: decodePluginPageResultJson(res.resultJson),
+      isError: Boolean(res.isError),
+    };
   }
 
   const transcriptPorts = useMemo(
     () =>
-      // 两个提交只在**事件回调**里读 clientRef / originRef（用户点了审批卡的
-      // 按钮才跑），不在渲染期。react-hooks/refs 是传递分析，看不穿这层间接，
-      // 只看到「一个会读 ref 的函数被传进了渲染期跑的工厂」。
-
+      // 提交与交互回调只在**事件回调**里读 ref（用户点按钮或插件页面发消息才跑），
+      // 不在渲染期。端口对象因此只随 sid 变，不打掉包内 Provider 下游的 memo。
       createServerTranscriptPorts({
         submitToolPermission: (input) => submitToolPermissionPort(input),
         submitAnswer: (input) => submitAnswerPort(input),
         submitToolApproval: (input) => submitToolApprovalPort(input),
-        // 与上面两个提交同一条路子：只在**事件回调**里读 ref，端口对象因此仍然
+        callPluginPage: (input) => callPluginPagePort(input),
+        loadCardDraft: (key) => loadCardDraft(sid, key),
+        saveCardDraft: (key, values) => saveCardDraft(sid, key, values),
+        // 与上面提交同一条路子：只在**事件回调**里读 ref，端口对象因此仍然
         // 只随会话变。宿主此刻能不能预览（有没有 cwd / 中继连着）由 ref 后面那
         // 个函数当场回答，不必让端口对象跟着抖。
         ...(previewFileRef
           ? { previewFile: (path: string) => previewFileRef.current(path) }
           : {}),
+        ...(sendCardAnswerRef
+          ? { sendCardAnswer: (input) => sendCardAnswerRef.current(input) }
+          : {}),
+        ...(fillComposerRef
+          ? { fillComposer: (input) => fillComposerRef.current(input) }
+          : {}),
+        ...(openPluginSettingsRef
+          ? {
+              openPluginSettings: (pluginSyncId: string) =>
+                openPluginSettingsRef.current(pluginSyncId),
+            }
+          : {}),
       }),
-    // 依赖只留 sid：两个提交的行为只随会话变。把函数本身放进依赖会让端口对象
-    // 每次渲染都换一个新的，白白打掉包内 Provider 下游的 memo。
+    // 依赖只留 sid：端口回调都经 ref 或闭包 sid 读当下值，避免每次渲染换新对象打掉 memo。
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [sid],
   );

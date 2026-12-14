@@ -19,6 +19,7 @@ import DecisionPanel from "@/components/session/DecisionPanel";
 import { useIsMobile } from "@/components/use-is-mobile";
 import PendingSendBubble from "@/components/session/PendingSendBubble";
 import SendFailureBubble from "@/components/session/SendFailureBubble";
+import { isComposeReadonly } from "@/components/session/SessionComposerBand";
 import SessionStatusBanner from "@/components/session/SessionStatusBanner";
 import { TranscriptSessionId } from "@/components/session/transcriptFrame";
 import Transcript from "@/components/session/Transcript";
@@ -344,6 +345,7 @@ export default function SessionScrollBody({
               // 预览入口（给不出时链接维持死文本）。
               cwd={cwd}
               backendType={backendType}
+              readOnly={isComposeReadonly(status)}
               // 共享包的转录消息仍带一格旧身份 sessionId:number，本宿主一律填同一个
               // 常量（见 transcriptFrame）。对话的真身份是上面那条 sid。
               sessionId={TranscriptSessionId}

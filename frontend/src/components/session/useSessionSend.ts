@@ -19,8 +19,10 @@ import { isNativeCompactBackend, SLASH_COMPACT } from "@agentre-hub/agentre-ui";
 import type {
   ChatComposerHandle,
   ChatComposerSubmit,
+  SendCardAnswerInput,
 } from "@agentre-hub/agentre-ui";
 import type { ModelTarget, TranscriptMessage } from "@agentre-hub/agentre-ui";
+import { useTranslation } from "react-i18next";
 
 import { deliveredFailureIds } from "@/components/session/deliveredSends";
 import type { FailedSend } from "@/components/session/SendFailureBubble";
@@ -42,7 +44,11 @@ import {
   type OutboxMessage,
 } from "@/lib/outbox";
 import { randomId } from "@/lib/randomId";
-import { encodeUserBlocks } from "@/lib/userBlocks";
+import {
+  encodeCardAnswer,
+  encodeUserBlocks,
+  type WireCardAnswer,
+} from "@/lib/userBlocks";
 import {
   RelayError,
   type RelayClient,
@@ -313,6 +319,12 @@ export interface SessionSend {
     submitted: ChatComposerSubmit | string,
     replacing?: string,
   ) => Promise<void>;
+  /**
+   * 对话卡片按钮提交：把结构化 `card_answer` 与可读正文按当前轮次状态走 run 或
+   * steer 发往执行端。失败或未连上时直接 reject，不吞异常也不落失败气泡 —— 卡片
+   * 组件据此保持可操作态供用户重试，不会误定格。
+   */
+  sendCardAnswer: (input: SendCardAnswerInput) => Promise<void>;
   dropFailedSend: (id: string) => void;
   retryFailedSend: (failure: FailedSend) => Promise<void>;
 }
@@ -362,6 +374,7 @@ export function useSessionSend({
   composerHandleRef,
   transcript = NoTranscript,
 }: SessionSendParams): SessionSend {
+  const { t } = useTranslation();
   const {
     turnActiveRef,
     markTurnActive,
@@ -455,6 +468,7 @@ export function useSessionSend({
     c: import("@/lib/relayClient").RelayClient,
     message: ChatComposerSubmit,
     onUpload: (progress: UploadProgress) => void,
+    cardAnswer?: WireCardAnswer,
   ): Promise<unknown> {
     const userBlocks = encodeUserBlocks(message.images);
     const { providerKey: llmProviderKey, modelKey: llmModelKey } =
@@ -467,6 +481,7 @@ export function useSessionSend({
       agentSyncId: summary?.agentSyncId,
       userText: message.text,
       ...(userBlocks ? { userBlocks } : {}),
+      ...(cardAnswer ? { cardAnswer } : {}),
       permissionMode: effectivePermissionMode,
       ...(llmProviderKey ? { llmProviderKey, llmModelKey } : {}),
       // 空 mode 就是 proto3 的缺省值，省略与写空串在线上同义；省略只是不改既有请求形。
@@ -495,6 +510,7 @@ export function useSessionSend({
   async function steerTurn(
     c: import("@/lib/relayClient").RelayClient,
     body: string,
+    cardAnswer?: WireCardAnswer,
   ): Promise<void> {
     // queuedId 是这条 steer 的不透明标识，**每条一个新的**。直连 agentred 的
     // 目标按它记提交方（handlers/runtime.go 的 SteerSource，门槛就是非空），
@@ -513,6 +529,7 @@ export function useSessionSend({
         ...(originRef.current ? { peerFingerprint: originRef.current } : {}),
         queuedId: localId,
         text: body,
+        ...(cardAnswer ? { cardAnswer } : {}),
       })) as { queuedId: string; cancellable: boolean };
       steerQueue.adopt(localId, result);
     } catch (err) {
@@ -541,6 +558,7 @@ export function useSessionSend({
     message: ChatComposerSubmit,
     stillHere: () => boolean,
     compact: boolean,
+    cardAnswer?: WireCardAnswer,
   ): Promise<void> {
     const body = message.text;
     const running = turnActiveRef.current;
@@ -603,9 +621,9 @@ export function useSessionSend({
       setSendingMessage((prev) => prev && { ...prev, upload });
     };
     const openTurn = () =>
-      compact ? compactTurn(c) : startTurn(c, message, onUpload);
+      compact ? compactTurn(c) : startTurn(c, message, onUpload, cardAnswer);
     try {
-      await (running ? steerTurn(c, body) : openTurn());
+      await (running ? steerTurn(c, body, cardAnswer) : openTurn());
       noteStarted(!running);
       if (shownAtOnce && stillHere())
         setSendingMessage((prev) => prev && { ...prev, acknowledged: true });
@@ -625,7 +643,7 @@ export function useSessionSend({
       // 图悄悄摘掉再发一次,并把结果报成成功。
       if (hasImages) throw err;
       try {
-        await (running ? openTurn() : steerTurn(c, body));
+        await (running ? openTurn() : steerTurn(c, body, cardAnswer));
         noteStarted(running);
         return;
       } catch {
@@ -1033,6 +1051,33 @@ export function useSessionSend({
     void putBackIntoComposer(queued);
   }
 
+  /**
+   * 对话卡片提交：未连上或失败时必须 reject，绝不静默成功 —— 否则卡片会误定格且
+   * 丢掉用户可重试的操作态。成功时按当前轮次走 run 或 steer 附带 `cardAnswer`。
+   */
+  async function sendCardAnswer(input: SendCardAnswerInput): Promise<void> {
+    const body = input.text.trim();
+    if (!body) return;
+    const c = clientRef.current;
+    if (status !== "connected" || !c || !summary || !relayTicket) {
+      throw new Error(t("session.card.notConnected"));
+    }
+    const stillHere = guardTarget();
+    if (stillHere()) setSending(true);
+    try {
+      await sendRouted(
+        c,
+        { text: body },
+        stillHere,
+        false,
+        encodeCardAnswer(input),
+      );
+      if (stillHere()) setPinnedAgentredUnavailable(false);
+    } finally {
+      if (stillHere()) setSending(false);
+    }
+  }
+
   return {
     sending,
     pendingSend,
@@ -1041,6 +1086,7 @@ export function useSessionSend({
     cancelPendingSend,
     failedSends,
     sendMessage,
+    sendCardAnswer,
     dropFailedSend,
     retryFailedSend,
   };

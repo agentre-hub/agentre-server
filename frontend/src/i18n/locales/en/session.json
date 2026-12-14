@@ -164,5 +164,20 @@
     "failedWhat": "The stop didn't go through",
     "retry": "Retry"
   },
+  "pluginPage": {
+    "offline": "The device is offline and cannot run plugin tools right now. Try again once it reconnects.",
+    "timedOut": "The plugin tool call timed out. Try again in a moment.",
+    "notFound": "This plugin is not installed on the device. Check its status in Plugins.",
+    "unavailable": "This plugin is currently unavailable. Check its status in Plugins and try again.",
+    "disabled": "This plugin is disabled. Enable it in Plugins to run its tools.",
+    "toolNotFound": "That plugin tool was not found. The plugin may have been updated.",
+    "wrongDevice": "This plugin is pinned to another device that is currently unreachable. Check that device's status.",
+    "notGranted": "This agent is not authorized to use this plugin.",
+    "toolOff": "This tool is turned off. Enable it in the plugin's tool settings to use it.",
+    "failed": "The plugin tool call failed. Try again in a moment."
+  },
+  "card": {
+    "notConnected": "Not connected to the device running this conversation. Wait for the connection to recover and try again."
+  },
   "historyUnavailableRemoved": "This account has no history for this conversation, and its device was removed, so it can't be read."
 }
