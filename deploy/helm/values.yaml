@@ -37,6 +37,7 @@ podAnnotations: {}
 
 podSecurityContext:
   fsGroup: 65532
+  fsGroupChangePolicy: OnRootMismatch
 
 # 根文件系统保持只读；持久数据写 /app/data（RWX PVC），git 与进程临时文件写 /tmp（emptyDir）
 securityContext:

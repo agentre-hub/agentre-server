@@ -33,15 +33,29 @@ const (
 	// receive-pack 除 packfile 外还有 pkt-line 头与协议帧，给配额留出少量协议余量；
 	// 真正的 pack 上限由 git 自己的 receive.maxInputSize 精确卡住。
 	receivePackProtocolOverhead = int64(16 * 1024 * 1024)
+	maxReceivePackHeaderBytes   = 1 << 20 // 1 MiB：限制命令列表缓冲上限，避免恶意超长头耗尽内存
+	maxPktLineBytes             = 65520   // git LARGE_PACKET_MAX
 	maxStderrCaptureBytes       = 4096
 	gitProcessWaitDelay         = 2 * time.Second
 )
 
-var gitProtocolTokenPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+=[A-Za-z0-9._-]+$`)
+var (
+	gitProtocolTokenPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+=[A-Za-z0-9._-]+$`)
+	errMalformedReceivePack = errors.New("malformed receive-pack command list")
+)
 
 // ServeSmartHTTP 处理 /git/*rest 的全部请求：仅支持 smart HTTP，拒绝 dumb 协议与未知路径，
 // 避免任何 /git/* 落进 SPA 兜底。
 func (g *Git) ServeSmartHTTP(c *gin.Context) {
+	// 仅认 Basic 鉴权（忽略用户名，密码为短期 git 凭据或带 git:read/git:write 的个人令牌）。
+	// 放在路径解析之前：未携带 Basic 凭据的 /git/* 一律先答 401 + WWW-Authenticate，
+	// 避免泄露仓库/子路径形态，也确保会话 cookie 或设备 Bearer 无法打开 /git/*。
+	password, hasBasic := parseBasicPassword(c.GetHeader("Authorization"))
+	if !hasBasic {
+		abortUnauthorized(c)
+		return
+	}
+
 	svc := g.service()
 	if svc == nil {
 		c.AbortWithStatus(http.StatusServiceUnavailable)
@@ -98,13 +112,6 @@ func (g *Git) ServeSmartHTTP(c *gin.Context) {
 			return
 		}
 		c.AbortWithStatus(http.StatusNotFound)
-		return
-	}
-
-	// 仅认 Basic 鉴权（忽略用户名，密码为短期 git 凭据或带 git:read/git:write 的个人令牌）。
-	password, hasBasic := parseBasicPassword(c.GetHeader("Authorization"))
-	if !hasBasic {
-		abortUnauthorized(c)
 		return
 	}
 
@@ -219,6 +226,15 @@ func (g *Git) handleReceivePack(c *gin.Context, svc git_repo_svc.GitRepoSvc, rep
 	}
 	defer closeBody()
 
+	// 在写出 200 响应前先解析命令列表（pkt-line 直到 0000）：
+	// 1. 畸形输入直接答 400；
+	// 2. 仅当本次推送涉及默认分支时才禁止强推与删除，放行特性分支的 amend/rebase 强推与删除。
+	headerBytes, refs, err := readReceivePackCommands(body, maxReceivePackHeaderBytes)
+	if err != nil {
+		c.AbortWithStatus(http.StatusBadRequest)
+		return
+	}
+
 	c.Header("Content-Type", "application/x-git-receive-pack-result")
 	c.Status(http.StatusOK)
 
@@ -228,14 +244,10 @@ func (g *Git) handleReceivePack(c *gin.Context, svc git_repo_svc.GitRepoSvc, rep
 		return
 	}
 
-	args := baseGitArgs(repo.Dir)
-	args = append(args,
-		"-c", "receive.fsckObjects=true",
-		"-c", "receive.denyNonFastForwards=true",
-		"-c", "receive.maxInputSize="+strconv.FormatInt(remaining, 10),
-		"receive-pack", "--stateless-rpc", repo.Dir,
-	)
-	runErr := runGitStreaming(ctx, args, gitProtocol, body, c.Writer)
+	protectDefault := touchesDefaultBranch(refs, repo.DefaultBranch)
+	args := receivePackArgs(repo.Dir, remaining, protectDefault)
+	replayBody := io.MultiReader(bytes.NewReader(headerBytes), body)
+	runErr := runGitStreaming(ctx, args, gitProtocol, replayBody, c.Writer)
 	if runErr != nil && ctx.Err() == nil {
 		logger.Ctx(ctx).Warn("git_ctr: receive-pack exited with error",
 			zap.Int64("repoId", repo.ID), zap.Error(runErr))
@@ -248,6 +260,131 @@ func (g *Git) handleReceivePack(c *gin.Context, svc git_repo_svc.GitRepoSvc, rep
 		logger.Ctx(ctx).Warn("git_ctr: refresh repo metadata failed",
 			zap.Int64("repoId", repo.ID), zap.Error(err))
 	}
+}
+
+func receivePackArgs(repoDir string, maxInputSize int64, protectDefault bool) []string {
+	deny := "false"
+	if protectDefault {
+		deny = "true"
+	}
+	args := baseGitArgs(repoDir)
+	return append(args,
+		// 禁止后台脱离式 gc，确保 gc 不会在推锁释放之后继续写仓库目录。
+		"-c", "gc.autoDetach=false",
+		"-c", "receive.fsckObjects=true",
+		"-c", "receive.denyNonFastForwards="+deny,
+		"-c", "receive.denyDeletes="+deny,
+		"-c", "receive.maxInputSize="+strconv.FormatInt(maxInputSize, 10),
+		"receive-pack", "--stateless-rpc", repoDir,
+	)
+}
+
+// readReceivePackCommands 读取 receive-pack 请求头里的 pkt-line 命令列表（直到 0000），
+// 原样保留已读字节以便完整重放给 git，并提取全部目标引用名。
+func readReceivePackCommands(r io.Reader, maxBytes int) ([]byte, []string, error) {
+	var (
+		raw    bytes.Buffer
+		refs   []string
+		lenBuf [4]byte
+	)
+	for {
+		if _, err := io.ReadFull(r, lenBuf[:]); err != nil {
+			return nil, nil, errMalformedReceivePack
+		}
+		if raw.Len()+4 > maxBytes {
+			return nil, nil, errMalformedReceivePack
+		}
+		raw.Write(lenBuf[:])
+
+		pktLen, ok := parsePktLen(lenBuf)
+		if !ok {
+			return nil, nil, errMalformedReceivePack
+		}
+		if pktLen == 0 {
+			return raw.Bytes(), refs, nil
+		}
+		if pktLen < 4 || pktLen > maxPktLineBytes {
+			return nil, nil, errMalformedReceivePack
+		}
+		payloadLen := pktLen - 4
+		if raw.Len()+payloadLen > maxBytes {
+			return nil, nil, errMalformedReceivePack
+		}
+		payload := make([]byte, payloadLen)
+		if _, err := io.ReadFull(r, payload); err != nil {
+			return nil, nil, errMalformedReceivePack
+		}
+		raw.Write(payload)
+
+		// 浅克隆推送会先列出 "shallow <oid>" 边界，它们不是 ref 更新。
+		if oid, isShallow := strings.CutPrefix(strings.TrimSuffix(string(payload), "\n"), "shallow "); isShallow && isGitOID(oid) {
+			continue
+		}
+		ref, ok := parseReceiveCommandRef(payload)
+		if !ok {
+			return nil, nil, errMalformedReceivePack
+		}
+		refs = append(refs, ref)
+	}
+}
+
+func parsePktLen(b [4]byte) (int, bool) {
+	v := 0
+	for _, c := range b {
+		v <<= 4
+		switch {
+		case c >= '0' && c <= '9':
+			v |= int(c - '0')
+		case c >= 'a' && c <= 'f':
+			v |= int(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			v |= int(c-'A') + 10
+		default:
+			return 0, false
+		}
+	}
+	return v, true
+}
+
+func parseReceiveCommandRef(payload []byte) (string, bool) {
+	if nul := bytes.IndexByte(payload, 0); nul >= 0 {
+		payload = payload[:nul]
+	}
+	line := strings.TrimSuffix(string(payload), "\n")
+	parts := strings.Split(line, " ")
+	if len(parts) != 3 {
+		return "", false
+	}
+	if !isGitOID(parts[0]) || !isGitOID(parts[1]) || parts[2] == "" {
+		return "", false
+	}
+	return parts[2], true
+}
+
+func isGitOID(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func touchesDefaultBranch(refs []string, defaultBranch string) bool {
+	if defaultBranch == "" {
+		return false
+	}
+	target := "refs/heads/" + defaultBranch
+	for _, ref := range refs {
+		if ref == target {
+			return true
+		}
+	}
+	return false
 }
 
 func baseGitArgs(repoDir string) []string {

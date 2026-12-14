@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -311,6 +312,18 @@ func TestSmartHTTP_RealGit_PushCloneFetchShallowAndLargePush(t *testing.T) {
 	cnt, err := runGit(t, shallow, "rev-list", "--count", "HEAD")
 	require.NoError(t, err, cnt)
 	assert.Equal(t, "1\n", cnt)
+
+	// 4. 从浅克隆推送：git 会在命令列表前先发 "shallow <oid>" 行，不能当成畸形请求。
+	require.NoError(t, os.WriteFile(filepath.Join(shallow, "s.txt"), []byte("s\n"), 0o600))
+	for _, args := range [][]string{
+		{"checkout", "-b", "from-shallow"},
+		{"add", "s.txt"},
+		{"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-m", "from shallow"},
+		{"push", "origin", "from-shallow"},
+	} {
+		out, err = runGit(t, shallow, args...)
+		require.NoError(t, err, out)
+	}
 }
 
 func TestSmartHTTP_RealGit_QuotaRejectedWithSidebandReason(t *testing.T) {
@@ -533,4 +546,118 @@ func TestSmartHTTP_HiddenRefsZeroQuotaAndRateLimit(t *testing.T) {
 			assert.Equal(t, "60", resp.Header.Get("Retry-After"))
 		}
 	}
+}
+
+func TestSmartHTTP_RealGit_ForcePushAndDeleteDefaultVsFeature(t *testing.T) {
+	h := newGitHarness(t, nil)
+	ctx := context.Background()
+
+	h.syncObj.EXPECT().Find(gomock.Any(), int64(7), "proj-fp").Return(&sync_entity.SyncObject{
+		UserID: 7, SyncID: "proj-fp", Kind: syncwire.KindProject,
+	}, nil)
+	_, err := h.svc.Enable(ctx, 7, "proj-fp")
+	require.NoError(t, err)
+
+	cred, err := h.svc.IssueCredential(ctx, 7, 10, device_entity.KindDesktop)
+	require.NoError(t, err)
+	h.devices.EXPECT().Find(gomock.Any(), int64(10)).Return(&device_entity.Device{
+		ID: 10, UserID: 7, Kind: device_entity.KindDesktop, Status: consts.ACTIVE,
+	}, nil).AnyTimes()
+
+	remote := authURL(h.server.URL, "proj-fp", cred.Password)
+	work := t.TempDir()
+
+	// 1. 默认分支尚未确定（空仓库）：首次推送 main 应成功并确定默认分支为 main。
+	out, err := runGit(t, work, "init", "-b", "main")
+	require.NoError(t, err, out)
+	require.NoError(t, os.WriteFile(filepath.Join(work, "f.txt"), []byte("v1\n"), 0o600))
+	out, err = runGit(t, work, "add", "f.txt")
+	require.NoError(t, err, out)
+	out, err = runGit(t, work, "commit", "-m", "c1")
+	require.NoError(t, err, out)
+	out, err = runGit(t, work, "remote", "add", "origin", remote)
+	require.NoError(t, err, out)
+	out, err = runGit(t, work, "push", "-u", "origin", "main")
+	require.NoError(t, err, out)
+
+	row, err := h.repoDB.FindByProject(ctx, 7, "proj-fp")
+	require.NoError(t, err)
+	require.Equal(t, "main", row.DefaultBranch)
+
+	// 2. 创建 feature 分支并推送，随后 amend 强推 feature → 必须允许。
+	out, err = runGit(t, work, "checkout", "-b", "feature")
+	require.NoError(t, err, out)
+	require.NoError(t, os.WriteFile(filepath.Join(work, "feat.txt"), []byte("feat1\n"), 0o600))
+	out, err = runGit(t, work, "add", "feat.txt")
+	require.NoError(t, err, out)
+	out, err = runGit(t, work, "commit", "-m", "feat1")
+	require.NoError(t, err, out)
+	out, err = runGit(t, work, "push", "-u", "origin", "feature")
+	require.NoError(t, err, out)
+
+	require.NoError(t, os.WriteFile(filepath.Join(work, "feat.txt"), []byte("feat1-amended\n"), 0o600))
+	out, err = runGit(t, work, "commit", "-a", "--amend", "-m", "feat1-amended")
+	require.NoError(t, err, out)
+	out, err = runGit(t, work, "push", "--force", "origin", "feature")
+	require.NoError(t, err, "force push to feature branch must succeed: %s", out)
+
+	// 3. 强推默认分支 main → 必须拒绝。
+	out, err = runGit(t, work, "checkout", "main")
+	require.NoError(t, err, out)
+	require.NoError(t, os.WriteFile(filepath.Join(work, "f.txt"), []byte("v1-amended\n"), 0o600))
+	out, err = runGit(t, work, "commit", "-a", "--amend", "-m", "c1-amended")
+	require.NoError(t, err, out)
+	out, err = runGit(t, work, "push", "--force", "origin", "main")
+	require.Error(t, err, "force push to default branch must be refused: %s", out)
+
+	// 4. 同一次推送同时包含默认分支与 feature 分支（强推）→ 必须拒绝。
+	out, err = runGit(t, work, "checkout", "feature")
+	require.NoError(t, err, out)
+	require.NoError(t, os.WriteFile(filepath.Join(work, "feat.txt"), []byte("feat1-amended-2\n"), 0o600))
+	out, err = runGit(t, work, "commit", "-a", "--amend", "-m", "feat1-amended-2")
+	require.NoError(t, err, out)
+	out, err = runGit(t, work, "push", "--force", "origin", "main", "feature")
+	require.Error(t, err, "force push touching both default and feature must be refused: %s", out)
+
+	// 5. 删除默认分支 main → 必须拒绝。
+	out, err = runGit(t, work, "push", "origin", "--delete", "main")
+	require.Error(t, err, "deleting default branch must be refused: %s", out)
+
+	// 6. 删除 feature 分支 → 必须允许。
+	out, err = runGit(t, work, "push", "origin", "--delete", "feature")
+	require.NoError(t, err, "deleting feature branch must succeed: %s", out)
+
+	// 7. 默认分支尚未记录（DefaultBranch == ""）时，强推已存在的分支不误拦。
+	require.NoError(t, h.repoDB.UpdateSizeAndBranch(ctx, row.ID, row.SizeBytes, "", time.Now().UnixMilli()))
+	out, err = runGit(t, work, "push", "--force", "origin", "main")
+	require.NoError(t, err, "when default branch is not yet known, push should not be blocked: %s", out)
+
+	// 8. 畸形 receive-pack 请求体 → 400 Bad Request。
+	for _, body := range []string{
+		"zzzz",                         // 非法 hex 长度
+		"0002",                         // 长度 < 4（非 flush）
+		"0020short",                    // 截断的 pkt-line
+		"0010not-a-valid\n0000",        // 命令格式错误
+		"0005a0000",                    // 非法命令
+		strings.Repeat("00081234", 10), // 缺少 0000 结束且格式错误
+	} {
+		req, _ := http.NewRequest(http.MethodPost, h.server.URL+"/git/proj-fp.git/git-receive-pack", strings.NewReader(body))
+		req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("u:"+cred.Password)))
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		assert.Equalf(t, http.StatusBadRequest, resp.StatusCode, "malformed receive-pack body %q must return 400", body)
+	}
+}
+
+func TestReceivePackArgs_GCAutoDetachAndDefaultProtection(t *testing.T) {
+	protected := receivePackArgs("/srv/git/1/2.git", 1024, true)
+	assert.Contains(t, protected, "gc.autoDetach=false")
+	assert.Contains(t, protected, "receive.denyNonFastForwards=true")
+	assert.Contains(t, protected, "receive.denyDeletes=true")
+
+	unprotected := receivePackArgs("/srv/git/1/2.git", 1024, false)
+	assert.Contains(t, unprotected, "gc.autoDetach=false")
+	assert.Contains(t, unprotected, "receive.denyNonFastForwards=false")
+	assert.Contains(t, unprotected, "receive.denyDeletes=false")
 }

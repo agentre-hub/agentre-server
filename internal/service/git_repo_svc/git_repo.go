@@ -23,6 +23,7 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/git_repo_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
+	"github.com/agentre-hub/agentre-server/internal/pkg/dberr"
 	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/repository/git_repo_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
@@ -39,6 +40,8 @@ var (
 	// ErrRepoNotFound 表示仓库不存在、不属于当前账号或已停用托管。
 	ErrRepoNotFound = errors.New("git repo not found")
 )
+
+const uniqueKeyUserProject = "uk_git_repos_user_project"
 
 // RepoView 是仓库列表与启用答复的领域视图。
 type RepoView struct {
@@ -132,6 +135,10 @@ func newService(cfg Config) *gitRepoSvc {
 	dataDir := strings.TrimSpace(cfg.DataDir)
 	if dataDir == "" {
 		dataDir = "data/git"
+	}
+	// git safe.directory 要求绝对路径，构造时一次性规范化。
+	if abs, err := filepath.Abs(dataDir); err == nil {
+		dataDir = abs
 	}
 	now := cfg.Now
 	if now == nil {
@@ -230,18 +237,7 @@ func (s *gitRepoSvc) Enable(ctx context.Context, userID int64, projectSyncID str
 		return nil, err
 	}
 	if existing != nil {
-		if !existing.IsEnabled() {
-			if err := git_repo_repo.GitRepo().UpdateStatus(ctx, existing.ID, git_repo_entity.StatusEnabled, now); err != nil {
-				return nil, err
-			}
-			existing.Status = git_repo_entity.StatusEnabled
-			existing.Updatetime = now
-		}
-		if err := s.ensureBareRepo(ctx, userID, existing.ID); err != nil {
-			return nil, err
-		}
-		v := s.toView(existing)
-		return &v, nil
+		return s.enableExisting(ctx, userID, existing, now)
 	}
 
 	row := &git_repo_entity.GitRepo{
@@ -252,6 +248,16 @@ func (s *gitRepoSvc) Enable(ctx context.Context, userID int64, projectSyncID str
 		Updatetime:    now,
 	}
 	if err := git_repo_repo.GitRepo().Create(ctx, row); err != nil {
+		// 并发首次启用撞上唯一键时，败者回查并复用胜者建好的仓库。
+		if dberr.IsDuplicateKey(err, uniqueKeyUserProject) {
+			winner, findErr := git_repo_repo.GitRepo().FindByProject(ctx, userID, projectSyncID)
+			if findErr != nil {
+				return nil, findErr
+			}
+			if winner != nil {
+				return s.enableExisting(ctx, userID, winner, now)
+			}
+		}
 		return nil, err
 	}
 	if err := s.ensureBareRepo(ctx, userID, row.ID); err != nil {
@@ -260,6 +266,21 @@ func (s *gitRepoSvc) Enable(ctx context.Context, userID int64, projectSyncID str
 		return nil, err
 	}
 	v := s.toView(row)
+	return &v, nil
+}
+
+func (s *gitRepoSvc) enableExisting(ctx context.Context, userID int64, existing *git_repo_entity.GitRepo, now int64) (*RepoView, error) {
+	if !existing.IsEnabled() {
+		if err := git_repo_repo.GitRepo().UpdateStatus(ctx, existing.ID, git_repo_entity.StatusEnabled, now); err != nil {
+			return nil, err
+		}
+		existing.Status = git_repo_entity.StatusEnabled
+		existing.Updatetime = now
+	}
+	if err := s.ensureBareRepo(ctx, userID, existing.ID); err != nil {
+		return nil, err
+	}
+	v := s.toView(existing)
 	return &v, nil
 }
 
@@ -454,8 +475,11 @@ func (s *gitRepoSvc) detectDefaultBranch(ctx context.Context, dir, current strin
 
 func dirSizeBytes(root string) (int64, error) {
 	var total int64
-	err := filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
+			if path != root && errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
 			return err
 		}
 		if d.IsDir() {
@@ -463,6 +487,9 @@ func dirSizeBytes(root string) (int64, error) {
 		}
 		info, err := d.Info()
 		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
 			return err
 		}
 		total += info.Size()

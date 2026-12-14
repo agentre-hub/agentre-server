@@ -1,6 +1,9 @@
 package deploy
 
 import (
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -142,11 +145,55 @@ func TestHelmDeploymentInjectsEncryptionKey(t *testing.T) {
 	require.Contains(t, readFile(t, helmDir+"/values.yaml"), "existingSecret:")
 }
 
+func TestRuntimeImageArgIsGitRuntimeImage(t *testing.T) {
+	t.Parallel()
+
+	bareRuntimeImage := regexp.MustCompile(`(^|[^A-Z0-9_])RUNTIME_IMAGE\b`)
+
+	for _, path := range []string{dockerfilePath, dockerfileBinPath} {
+		content := readFile(t, path)
+		require.Contains(t, content, "ARG GIT_RUNTIME_IMAGE=alpine:3.21", "%s 应声明 ARG GIT_RUNTIME_IMAGE=alpine:3.21", path)
+		require.Contains(t, content, "FROM ${GIT_RUNTIME_IMAGE}", "%s 应使用 FROM ${GIT_RUNTIME_IMAGE}", path)
+		require.False(t, bareRuntimeImage.MatchString(content), "%s 不能再引用旧的 RUNTIME_IMAGE", path)
+		require.NotContains(t, strings.ToLower(content), "distroless", "%s 注释与指令不应再宣称运行段是 distroless", path)
+	}
+
+	deployment := helmTemplate(t, "deployment.yaml")
+	require.NotContains(t, strings.ToLower(deployment), "distroless", "helm deployment.yaml 不应再宣称运行段是 distroless")
+
+	// 所有传入运行镜像参数的流水线都必须用 GIT_RUNTIME_IMAGE，避免旧的 distroless secret 漏进来。
+	for _, dir := range []string{"../.gitea/workflows", "../.github/workflows"} {
+		entries, err := os.ReadDir(dir)
+		if os.IsNotExist(err) {
+			continue
+		}
+		require.NoError(t, err)
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			ext := filepath.Ext(entry.Name())
+			if ext != ".yaml" && ext != ".yml" {
+				continue
+			}
+			wfPath := filepath.Join(dir, entry.Name())
+			content := readFile(t, wfPath)
+			require.False(t, bareRuntimeImage.MatchString(content),
+				"%s 传入运行镜像时必须使用 GIT_RUNTIME_IMAGE 而不是 RUNTIME_IMAGE", wfPath)
+			if strings.Contains(content, "GIT_RUNTIME_IMAGE") {
+				require.NotContains(t, strings.ToLower(content), "distroless",
+					"%s 的 GIT_RUNTIME_IMAGE 默认值不能是 distroless", wfPath)
+			}
+		}
+	}
+}
+
 func TestHelmPersistenceAndReadOnlyRootFS(t *testing.T) {
 	t.Parallel()
 
 	values := readFile(t, helmDir+"/values.yaml")
 	require.Contains(t, values, "fsGroup: 65532")
+	require.Contains(t, values, "fsGroupChangePolicy: OnRootMismatch")
 	require.Contains(t, values, "readOnlyRootFilesystem: true")
 	require.Contains(t, values, "storageClass: ssd-nfs-client")
 	require.Contains(t, values, "ReadWriteMany")

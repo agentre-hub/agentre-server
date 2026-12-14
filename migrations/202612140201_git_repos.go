@@ -5,11 +5,11 @@ import (
 	"gorm.io/gorm"
 )
 
-// migration202612140101GitRepos 新增 git_repos 表，存放项目在 server 上的托管裸仓库元数据。
+// migration202612140201GitRepos 新增 git_repos 表，存放项目在 server 上的托管裸仓库元数据。
 // project_sync_id 与 sync_objects.sync_id 共用 utf8mb4_0900_bin 逐字节排序规则。
-func migration202612140101GitRepos() *gormigrate.Migration {
+func migration202612140201GitRepos() *gormigrate.Migration {
 	return &gormigrate.Migration{
-		ID: "202612140101",
+		ID: "202612140201",
 		Migrate: func(tx *gorm.DB) error {
 			return tx.Exec(`
 		CREATE TABLE git_repos (

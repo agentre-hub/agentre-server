@@ -1,9 +1,9 @@
 # 装载流水线编好的二进制，上下文就是装着 server 的那个目录：
 #   docker build -f Dockerfile.bin -t <tag> bin
 # 与 Dockerfile 运行时 stage 的唯一差异是不带默认配置：dev 目标机挂本地那份，helm 挂 ConfigMap。
-ARG RUNTIME_IMAGE=alpine:3.21
+ARG GIT_RUNTIME_IMAGE=alpine:3.21
 
-FROM ${RUNTIME_IMAGE}
+FROM ${GIT_RUNTIME_IMAGE}
 # 托管 git 仓库需要在运行镜像里调用 git；同时保持以非 root uid 65532 运行，
 # 提前建好 /app/data/.keep 并 chown 65532:65532（具名数据卷首次使用时继承属主）。
 RUN apk add --no-cache git ca-certificates tzdata \

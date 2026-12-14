@@ -2,13 +2,16 @@ package git_repo_svc
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/cago-frame/cago/pkg/consts"
+	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -296,4 +299,81 @@ func TestResolveRepoForGit_EnabledOnly(t *testing.T) {
 	d.gitRepos.EXPECT().FindByProject(ctx, int64(7), "foreign").Return(nil, nil)
 	_, err = d.svc.ResolveRepoForGit(ctx, 7, "foreign")
 	assert.ErrorIs(t, err, ErrRepoNotFound)
+}
+
+func TestNewService_MakesDataDirAbsolute(t *testing.T) {
+	svc := newService(Config{DataDir: "relative/git-data"})
+	assert.True(t, filepath.IsAbs(svc.RepoDir(7, 1)), "RepoDir must be absolute for safe.directory: %s", svc.RepoDir(7, 1))
+
+	svcDefault := newService(Config{})
+	assert.True(t, filepath.IsAbs(svcDefault.RepoDir(7, 1)), "default RepoDir must be absolute: %s", svcDefault.RepoDir(7, 1))
+}
+
+func TestEnable_ConcurrentDuplicateKeyReturnsExistingRepo(t *testing.T) {
+	d := newTestSvc(t)
+	ctx := context.Background()
+
+	d.syncObjs.EXPECT().Find(ctx, int64(7), "proj-race").Return(&sync_entity.SyncObject{
+		UserID: 7, SyncID: "proj-race", Kind: syncwire.KindProject,
+	}, nil)
+
+	dupErr := &mysqldriver.MySQLError{
+		Number:  1062,
+		Message: "Duplicate entry '7-proj-race' for key 'git_repos.uk_git_repos_user_project'",
+	}
+	winner := &git_repo_entity.GitRepo{
+		ID: 42, UserID: 7, ProjectSyncID: "proj-race", Status: git_repo_entity.StatusEnabled,
+	}
+
+	gomock.InOrder(
+		d.gitRepos.EXPECT().FindByProject(ctx, int64(7), "proj-race").Return(nil, nil),
+		d.gitRepos.EXPECT().Create(ctx, gomock.Any()).Return(dupErr),
+		d.gitRepos.EXPECT().FindByProject(ctx, int64(7), "proj-race").Return(winner, nil),
+	)
+
+	view, err := d.svc.Enable(ctx, 7, "proj-race")
+	require.NoError(t, err)
+	require.NotNil(t, view)
+	assert.Equal(t, "proj-race", view.ProjectSyncID)
+	assert.True(t, view.Enabled)
+	_, statErr := os.Stat(filepath.Join(d.svc.RepoDir(7, 42), "HEAD"))
+	assert.NoError(t, statErr, "loser must still ensure bare repo exists")
+}
+
+func TestDirSizeBytes_IgnoresVanishedFiles(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "keep.txt"), []byte("hello"), 0o600))
+
+	// 并发创建并立刻删除临时文件，模拟 git gc / receive-pack 写临时对象时文件在遍历中途消失。
+	tmpSub := filepath.Join(root, "objects")
+	require.NoError(t, os.MkdirAll(tmpSub, 0o750))
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			p := filepath.Join(tmpSub, "tmp-"+string(rune('a'+(i%26))))
+			_ = os.WriteFile(p, []byte("x"), 0o600)
+			_ = os.Remove(p)
+		}
+	}()
+
+	for i := 0; i < 200; i++ {
+		sz, err := dirSizeBytes(root)
+		require.NoError(t, err)
+		assert.GreaterOrEqual(t, sz, int64(5))
+	}
+	close(stop)
+	wg.Wait()
+
+	// 根目录本身不存在时仍应返回 fs.ErrNotExist。
+	_, err := dirSizeBytes(filepath.Join(root, "does-not-exist"))
+	assert.ErrorIs(t, err, fs.ErrNotExist)
 }

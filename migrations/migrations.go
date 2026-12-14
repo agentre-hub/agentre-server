@@ -163,6 +163,6 @@ func migrationList() []*gormigrate.Migration {
 	for _, b := range baselines {
 		list = append(list, b.migration())
 	}
-	list = append(list, migration202612140101GitRepos())
+	list = append(list, migration202612140201GitRepos())
 	return list
 }
