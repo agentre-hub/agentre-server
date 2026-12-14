@@ -97,6 +97,8 @@ var contentColumnExceptions = map[string]string{
 	"sync_entity.SyncAvatar.ContentType": "账号头像的 MIME",
 	// 工作区同步对象（agent / 项目 / 引擎配置）的正文，不含对话。
 	"sync_entity.SyncObject.Payload": "工作区同步对象正文",
+	// 应用分享记录上的应用展示标题，与任何对话内容无关。
+	"app_share_entity.AppShare.Title": "被分享应用的展示标题",
 }
 
 type entityColumn struct {

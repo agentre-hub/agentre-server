@@ -152,7 +152,15 @@ const incompleteText = "这次转发没有完成。刷新这一页重试。"
 // 有它时「目标连不上」三张页点名它，没有时退回不点名的那句。
 func NewFailureRenderer(publicURL string) portforwardhost.FailureRenderer {
 	devicesURL := ConsoleDevicesURL(publicURL)
-	return func(w http.ResponseWriter, _ *http.Request, f portforwardhost.Failure) {
+	return func(w http.ResponseWriter, r *http.Request, f portforwardhost.Failure) {
+		if r != nil {
+			if state, ok := shareRequestFromContext(r.Context()); ok {
+				state.proxyFailed = true
+				w.Header().Del("Set-Cookie")
+				writeShareAppUnavailablePage(w, r)
+				return
+			}
+		}
 		if page, ok := failurePages[f.Kind]; ok {
 			if page.namedDetail != nil && f.Target != "" {
 				page.detail = namedDetail(page, f.Target)

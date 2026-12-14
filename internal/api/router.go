@@ -13,6 +13,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/bootstrap"
 	"github.com/agentre-hub/agentre-server/internal/controller/accountchan_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/agent_session_ctr"
+	"github.com/agentre-hub/agentre-server/internal/controller/appshare_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/auth_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/credentials_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/ctl_ctr"
@@ -35,6 +36,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/credstore"
 	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/app_share_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/ctl_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
@@ -69,6 +71,9 @@ type RouterDeps struct {
 	// PortForwardAuth 是转发登录（一次性授权码与转发会话，spec「转发登录」）。留给
 	// 测试注入；为空时取 portforward_svc.DefaultForwardAuth()。
 	PortForwardAuth portforward_ctr.ForwardSessions
+	// AppShares / PublicShares 是应用分享的管理服务与匿名访问入口；为空时取 app_share_svc.Default()。
+	AppShares    appshare_ctr.ShareService
+	PublicShares portforward_ctr.ShareAccess
 	// Redis 是鉴权中间件要用的那台：中继票据「只连一次」的认领记号从它派生。
 	// 留给测试注入自己那台；为空时取全局默认单例（与上面两项同一约定）。
 	Redis *goredis.Client
@@ -208,6 +213,14 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		portForwardLinks = portforward_svc.DefaultLinks()
 	}
 	portForwardLinksCtr := portforward_ctr.NewLinks(device_svc.Default(), portForwardLinks)
+	var appShareSvc appshare_ctr.ShareService
+	switch {
+	case r.AppShares != nil:
+		appShareSvc = r.AppShares
+	case app_share_svc.Default() != nil:
+		appShareSvc = app_share_svc.Default()
+	}
+	appShareCtr := appshare_ctr.New(appShareSvc)
 
 	// 公开
 	g.Group("/").Bind(
@@ -398,6 +411,13 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		personalTokenCtr.List,
 		personalTokenCtr.Rotate,
 		personalTokenCtr.Delete,
+		// 应用分享管理：浏览器控制台（Session + CSRF）与桌面端（设备 access token）共用同一组。
+		appShareCtr.List,
+		appShareCtr.GetByRef,
+		appShareCtr.Open,
+		appShareCtr.Update,
+		appShareCtr.UpdateContent,
+		appShareCtr.Delete,
 	)
 
 	// 账号调用方：浏览器会话、设备 access token（含 agrctl 的 cli 设备）与个人 token
@@ -569,12 +589,22 @@ func (r *RouterDeps) portForwardHost() *portforward_ctr.Host {
 	if relaySvc == nil {
 		relaySvc = relay_svc.Default()
 	}
-	return portforward_ctr.NewHost(
-		portforward_ctr.New(device_svc.Default(), relaySvc, forwarder),
+	fwd := portforward_ctr.New(device_svc.Default(), relaySvc, forwarder)
+	host := portforward_ctr.NewHost(
+		fwd,
 		prefixes, sessions,
 		portforward_ctr.HostConfig{
 			PublicURL:       r.Cfg.PublicURL,
 			InsecureCookies: r.Cfg.InsecureCookies,
 		},
 	)
+	var publicShares portforward_ctr.ShareAccess
+	switch {
+	case r.PublicShares != nil:
+		publicShares = r.PublicShares
+	case app_share_svc.Default() != nil:
+		publicShares = app_share_svc.Default()
+	}
+	host.SetShares(portforward_ctr.NewShareHost(fwd, publicShares, r.Cfg.InsecureCookies))
+	return host
 }

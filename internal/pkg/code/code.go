@@ -268,3 +268,23 @@ const (
 	// 上限。在线态在 Redis 里、SQL 筛不了，只能请管理员先加上别的筛选条件。
 	AdminDeviceFilterTooWide = 31409
 )
+
+// 应用分享 31500~31599
+const (
+	// AppShareDomainNotConfigured 服务端未配置应用域名（port_forward_domain），无法开启或轮换分享。
+	AppShareDomainNotConfigured = 31500
+	// AppShareNotFound 分享不存在或不属于当前账号。
+	AppShareNotFound = 31501
+	// AppShareAgentAckRequired 未声明区分访客且可使用 agent 的程序应用，需显式确认后才能分享。
+	AppShareAgentAckRequired = 31502
+	// AppSharePasswordTooShort 分享密码不足 6 个字符。
+	AppSharePasswordTooShort = 31503
+	// AppShareContentTooLarge 网页应用分享内容超过 1 MiB 上限。
+	AppShareContentTooLarge = 31504
+	// AppShareContentRequired 开启网页应用分享时必须提供网页内容。
+	AppShareContentRequired = 31505
+	// AppShareInvalidExpiry 有效期取值不在允许的枚举范围（1d / 7d / 30d / forever）。
+	AppShareInvalidExpiry = 31506
+	// AppSharePasswordTooLong 分享密码超过 bcrypt 可完整处理的 72 字节上限。
+	AppSharePasswordTooLong = 31507
+)

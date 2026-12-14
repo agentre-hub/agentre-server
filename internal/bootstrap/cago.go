@@ -26,10 +26,12 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/credstore"
 	"github.com/agentre-hub/agentre-server/internal/pkg/session"
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/app_share_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/portforward_link_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/app_share_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
@@ -266,6 +268,13 @@ func RegisterDefaults(cfg *ServerConfig) {
 	// ——每次使用都还要过「控制台会话还在」这一关，这个值只是兜底。
 	portforward_svc.SetDefaultForwardAuth(portforward_svc.NewForwardAuth(redis.Default(), store))
 
+	// 应用分享：管理与匿名访问（密码锁定、限流、访客令牌都在 Redis）。
+	app_share_svc.SetDefault(app_share_svc.New(
+		app_share_svc.Config{PublicURL: cfg.PublicURL},
+		app_share_repo.Share(),
+		redis.Default(),
+	))
+
 	// 控制台的 latest 来源（决策 12）：开关、来源地址、缓存时长都是运行设置（规格
 	// 2026-12-03「设置」的版本检查三行），Pull 与 Latest 每次都现读，后台改完不用
 	// 重启。这里只装配「共享缓存 + 默认上游」这两样不随设置变的东西。
@@ -435,6 +444,13 @@ func (p revokePurger) PurgeDeviceSyncObjects(ctx context.Context, userID int64, 
 
 func (p revokePurger) PurgeDeviceDeleteTodos(ctx context.Context, userID int64, fingerprint string) error {
 	return p.mirror.PurgeMachineDeleteTodos(ctx, userID, fingerprint)
+}
+
+func (p revokePurger) PurgeDeviceAppShares(ctx context.Context, userID int64, fingerprint string) error {
+	if s := app_share_svc.Default(); s != nil {
+		return s.PurgeDeviceShares(ctx, userID, fingerprint)
+	}
+	return nil
 }
 
 var (

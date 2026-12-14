@@ -85,6 +85,9 @@ func fixtureTables() []fixtureTable {
 		// port_forward_links（设备基线 202612010102）也没有指向 users 的外键，同一个理由：
 		// 不在这里删一次，前缀行就永久留在专库里（本轮已实证一轮 run 留下 5 行残留）。
 		{"port_forward_links", `DELETE FROM port_forward_links WHERE user_id = ?`, `SELECT count(*) FROM port_forward_links WHERE user_id = ?`},
+		// 应用分享与网页内容同样没有指向 users 的外键，清理时需显式按 user_id 回收。
+		{"app_share_contents", `DELETE FROM app_share_contents WHERE user_id = ?`, `SELECT count(*) FROM app_share_contents WHERE user_id = ?`},
+		{"app_shares", `DELETE FROM app_shares WHERE user_id = ?`, `SELECT count(*) FROM app_shares WHERE user_id = ?`},
 		// device_facts（设备基线 202612010102）同样没有外键：设备情况上报按 device_id 一台一行，
 		// 不在这里删，测试账号的设备删掉之后它的最后一份上报就永久留在专库里。
 		{"device_facts", `DELETE FROM device_facts WHERE user_id = ?`, `SELECT count(*) FROM device_facts WHERE user_id = ?`},

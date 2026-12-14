@@ -110,4 +110,13 @@ var en = map[int]string{
 	AdminConfirmMismatch:     "the confirm email does not match this account's email",
 	AdminCurrentSession:      "you cannot end the session you are currently using",
 	AdminDeviceFilterTooWide: "too many devices match; narrow it down by kind or version",
+
+	AppShareDomainNotConfigured: "this server has not configured an app domain for sharing",
+	AppShareNotFound:            "app share not found",
+	AppShareAgentAckRequired:    "confirm that visitors may trigger agents before sharing this app",
+	AppSharePasswordTooShort:    "share password must be at least 6 characters",
+	AppShareContentTooLarge:     "shared web app content exceeds the 1 MiB limit",
+	AppShareContentRequired:     "web app content is required to open sharing",
+	AppShareInvalidExpiry:       "invalid share expiry; choose 1d, 7d, 30d, or forever",
+	AppSharePasswordTooLong:     "share password must be at most 72 bytes",
 }
