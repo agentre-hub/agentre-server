@@ -49,7 +49,7 @@ var writableFields = map[agentrewire.CtlKind]map[string]int{
 	},
 	agentrewire.CtlKind_CTL_KIND_MODEL: {
 		"providerId": writeOnCreate, "modelId": writeAlways, "name": writeAlways, "contextWindow": writeAlways,
-		"maxOutput": writeAlways, "enabled": writeAlways, "isDefault": writeAlways,
+		"maxOutput": writeAlways, "enabled": writeAlways, "isDefault": writeAlways, "textOnly": writeAlways,
 	},
 	agentrewire.CtlKind_CTL_KIND_ENGINE: {
 		"type": writeOnCreate, "name": writeAlways, "providerId": writeAlways, "modelId": writeAlways,

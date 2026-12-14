@@ -15,6 +15,7 @@ type Model struct {
 	Enabled       bool   `json:"enabled"`
 	ContextWindow *int64 `json:"context_window,omitempty"`
 	MaxOutput     *int64 `json:"max_output,omitempty"`
+	TextOnly      bool   `json:"text_only"`
 }
 type Provider struct {
 	ProviderKey     string  `json:"provider_key"`
@@ -68,6 +69,7 @@ type modelFields struct {
 	Enabled       *bool   `json:"enabled"`
 	ContextWindow *int64  `json:"context_window,omitempty"`
 	MaxOutput     *int64  `json:"max_output,omitempty"`
+	TextOnly      *bool   `json:"text_only"`
 }
 
 // CreateProviderModelRequest 往一个供应商的 models 数组末尾加一个模型（规格「模型

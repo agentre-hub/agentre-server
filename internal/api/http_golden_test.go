@@ -561,7 +561,7 @@ func goldenExchanges() []exchange {
 					sync_entity.KindLLMProvider, syncwire.KindEngineProfile, syncwire.KindDeviceCLIPath,
 					sync_entity.KindAgent, sync_entity.KindDepartment,
 				}).Return([]*sync_entity.SyncObject{
-					{Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main", Payload: sealedGoldenProvider("anthropic-main", `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-engine-secret","default_model_key":"m1","models":[{"model_key":"m1","model_id":"claude-sonnet","name":"Sonnet","enabled":true}],"reach":{"mode":"devices","devices":["`+agentFingerpr+`"]}}`)},
+					{Kind: sync_entity.KindLLMProvider, SyncID: "anthropic-main", Payload: sealedGoldenProvider("anthropic-main", `{"name":"Anthropic","type":"anthropic","base_url":"https://api.anthropic.com","api_key":"sk-engine-secret","default_model_key":"m1","models":[{"model_key":"m1","model_id":"claude-sonnet","name":"Sonnet","enabled":true},{"model_key":"m2","model_id":"deepseek-r1","name":"R1","enabled":true,"text_only":true}],"reach":{"mode":"devices","devices":["`+agentFingerpr+`"]}}`)},
 					{Kind: syncwire.KindEngineProfile, SyncID: "profile-1", Payload: `{"type":"acp","name":"ACP","provider_key":"","model_key":"","env_json":"","reasoning_effort":"","config":{"acpCommand":"/opt/acp/agent","acpArgs":["serve","--stdio"]},"account_default":true}`},
 					{Kind: syncwire.KindEngineProfile, SyncID: "profile-2", Payload: `{"type":"claudecode","name":"Claude Code","provider_key":"anthropic-main","model_key":"m1","env_json":"","reasoning_effort":"high","config":{}}`},
 					{Kind: syncwire.KindDeviceCLIPath, SyncID: "cli-1", ScopeSyncID: "claudecode", AgentredFingerprint: agentFingerpr, Payload: `{"cli_path":"/usr/local/bin/claude"}`},

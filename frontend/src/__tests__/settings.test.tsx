@@ -614,4 +614,22 @@ describe("Settings: 跟着账号通道走", () => {
       (await screen.findAllByRole("option", { name: /GPT-6 Luna/ })).length,
     ).toBeGreaterThan(0);
   });
+
+  it("hides Fetch models in the Create Provider dialog and empty copy mentions only adding", async () => {
+    renderSettings();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Add First Provider" }),
+    );
+
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).queryByRole("button", { name: /Fetch models/i }),
+    ).toBeNull();
+    expect(
+      within(dialog).getByText(
+        "No models yet. Use Add model to enter one manually.",
+      ),
+    ).toBeTruthy();
+  });
 });

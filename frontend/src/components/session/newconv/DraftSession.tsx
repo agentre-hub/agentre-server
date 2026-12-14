@@ -22,6 +22,7 @@ import {
   cn,
   normalizePermissionMode,
   resolveProviderPillState,
+  resolveTextOnlyModelName,
   StatusDot,
   type SessionHeaderMetaPart,
   NewSessionDeviceLine,
@@ -408,6 +409,13 @@ export function DraftSession({
 
   /** 两格皆空 = 跟随 Agent 绑定。 */
   const effectiveTarget = modelTarget ?? EMPTY_MODEL_TARGET;
+  // 新会话输入框挂图提示认的生效目标：草稿覆盖优先，否则跟随 Agent（成员覆盖 > 引擎配置）。
+  const textOnlyModelName = resolveTextOnlyModelName(
+    engineCatalog.catalog,
+    effectiveTarget.providerKey
+      ? effectiveTarget
+      : { providerKey: boundProviderKey, modelKey: boundModelKey },
+  );
 
   /**
    * 模型 pill 的 CLI 自带模型段（规格 2026-10-26）。草稿没有会话行，所以不传 persist：
@@ -1118,6 +1126,7 @@ export function DraftSession({
                 ) : undefined
               }
               modelControl={modelControlEl}
+              textOnlyModelName={textOnlyModelName}
               // 发不出去时如实说是哪一种：还在算计划、这次没问到、还是问到了但
               // 一档都不可用。后两者是两件事，合并等于替服务端下一个它没下的结论。
               disabledReason={
