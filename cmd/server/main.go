@@ -23,6 +23,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/activity_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/admin_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/attachment_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/audit_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_flow_repo"
@@ -90,6 +91,7 @@ func main() {
 	device_facts_repo.RegisterDeviceFacts(device_facts_repo.NewDeviceFacts())
 	device_token_repo.RegisterDeviceToken(device_token_repo.NewDeviceToken())
 	git_repo_repo.RegisterGitRepo(git_repo_repo.NewGitRepo())
+	attachment_repo.RegisterAttachment(attachment_repo.NewAttachment())
 	keycheck_repo.RegisterKeyCheck(keycheck_repo.NewKeyCheck())
 	personal_token_repo.RegisterPersonalToken(personal_token_repo.NewPersonalToken())
 	device_flow_repo.RegisterDeviceFlow(device_flow_repo.NewDeviceFlow())

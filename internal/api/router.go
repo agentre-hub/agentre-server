@@ -13,6 +13,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/bootstrap"
 	"github.com/agentre-hub/agentre-server/internal/controller/accountchan_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/agent_session_ctr"
+	"github.com/agentre-hub/agentre-server/internal/controller/attachment_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/auth_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/credentials_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/ctl_ctr"
@@ -37,6 +38,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/credstore"
 	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/attachment_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/ctl_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
@@ -86,6 +88,8 @@ type RouterDeps struct {
 	PersonalTokens personal_token_svc.PersonalTokenSvc
 	// Git 是托管 git 仓库服务。留给测试注入；为空时取 git_repo_svc.Default()。
 	Git git_repo_svc.GitRepoSvc
+	// Attachment 是审阅附件服务。留给测试注入；为空时取 attachment_svc.Default()。
+	Attachment attachment_svc.AttachmentSvc
 	// Review 是控制台审阅服务。留给测试注入；为空时取 review_svc.Default()。
 	Review review_svc.ReviewSvc
 
@@ -206,6 +210,7 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	releaseCtr := release_ctr.New()
 	personalTokenCtr := personal_token_ctr.New(r.PersonalTokens)
 	gitCtr := git_ctr.New(r.Git)
+	attachmentCtr := attachment_ctr.New(r.Attachment)
 	reviewCtr := review_ctr.New(r.Review)
 	// 端口转发子域链接（spec 2026-09-21-port-forward-subdomain「地址与路由」）：
 	// 归属判定复用 device_svc.Default()（与 portforward_ctr.New 那一份同一个
@@ -474,6 +479,13 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		// 其余设备（桌面、agentred）由控制器拒绝。桌面端有自己那条直连（remote_device_svc）。
 		deviceCtr.Upgrade,
 	)
+
+	// 审阅附件上传与下载（契约 C5）：会话、设备或个人令牌；会话写入受同一 CSRF/Origin 校验。
+	attachRead := accountCallers.Group("/", middleware.RequireScope(personal_token_entity.ScopeRead, personal_token_entity.ScopeResourcesWrite))
+	attachRead.GET("/v1/attachments/:sha256", attachmentCtr.Download)
+	attachRead.HEAD("/v1/attachments/:sha256", attachmentCtr.Download)
+	attachWrite := accountCallers.Group("/", middleware.RequireScope(personal_token_entity.ScopeResourcesWrite))
+	attachWrite.PUT("/v1/attachments/:sha256", attachmentCtr.Upload)
 
 	// 设备 access token
 	deviceJWT := g.Group("/", middleware.DeviceJWT(bearer))

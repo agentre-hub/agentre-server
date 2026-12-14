@@ -8,8 +8,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
 	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
+	"github.com/agentre-hub/agentre-server/internal/repository/attachment_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/attachment_repo/mock_attachment_repo"
 )
 
 // useGitQuota 临时改进程内的仓库配额，用例结束后放回。
@@ -56,4 +59,30 @@ func TestRemainingQuota_WhenUsedIsUnderQuota_ThenReportsTheDifference(t *testing
 	require.NoError(t, err)
 	assert.Equal(t, int64(624), remaining)
 	assert.Equal(t, int64(1024), quota)
+}
+
+// Given 账号同时有托管仓库与附件；Then QuotaUsage 与 RemainingQuota 把两者合计为同一个配额数。
+func TestQuotaUsage_IncludesGitAndAttachments(t *testing.T) {
+	d := newTestSvc(t)
+	ctx := context.Background()
+	useGitQuota(t, 1000)
+
+	ctrl := gomock.NewController(t)
+	attRepo := mock_attachment_repo.NewMockAttachmentRepo(ctrl)
+	prevAtt := attachment_repo.Attachment()
+	attachment_repo.RegisterAttachment(attRepo)
+	t.Cleanup(func() { attachment_repo.RegisterAttachment(prevAtt) })
+
+	d.gitRepos.EXPECT().SumSizeByUser(ctx, int64(7)).Return(int64(400), nil).Times(2)
+	attRepo.EXPECT().SumSizeByAccount(ctx, int64(7)).Return(int64(350), nil).Times(2)
+
+	used, limit, err := d.svc.QuotaUsage(ctx, 7)
+	require.NoError(t, err)
+	assert.Equal(t, int64(750), used)
+	assert.Equal(t, int64(1000), limit)
+
+	rem, quota, err := d.svc.RemainingQuota(ctx, 7)
+	require.NoError(t, err)
+	assert.Equal(t, int64(250), rem)
+	assert.Equal(t, int64(1000), quota)
 }

@@ -31,6 +31,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/portforward_link_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/attachment_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
@@ -294,6 +295,9 @@ func RegisterDefaults(cfg *ServerConfig) {
 		PublicURL:            cfg.PublicURL,
 		AllowPrivateUpstream: cfg.Git.AllowPrivateUpstream,
 		Redis:                redis.Default(),
+	}))
+	attachment_svc.SetDefault(attachment_svc.New(attachment_svc.Config{
+		DataDir: attachment_svc.DataDirFromGitDir(cfg.Git.DataDir),
 	}))
 
 	hostname, err := os.Hostname()

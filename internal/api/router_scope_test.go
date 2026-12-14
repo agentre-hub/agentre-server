@@ -109,6 +109,9 @@ var scopedRoutes = []scopeRoute{
 	{"agent transcript", http.MethodGet, "/v1/agent-sessions/transcript", ``, "read", []string{"read", "chat"}},
 	{"attention count", http.MethodGet, "/v1/agent-sessions/attention-count", ``, "read", []string{"read", "chat"}},
 	{"saved session save", http.MethodPost, "/v1/saved-sessions", `{}`, "chat", []string{"chat"}},
+	{"attachment download", http.MethodGet, "/v1/attachments/" + strings.Repeat("a", 64), ``, "read", []string{"read", "resources:write"}},
+	{"attachment head", http.MethodHead, "/v1/attachments/" + strings.Repeat("a", 64), ``, "read", []string{"read", "resources:write"}},
+	{"attachment upload", http.MethodPut, "/v1/attachments/" + strings.Repeat("a", 64), `x`, "resources:write", []string{"resources:write"}},
 }
 
 func TestRouter_PATIsGatedByScopeOnEachRoute(t *testing.T) {

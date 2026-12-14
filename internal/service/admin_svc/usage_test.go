@@ -15,6 +15,8 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/user_entity"
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo/mock_agent_session_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/attachment_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/attachment_repo/mock_attachment_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/git_repo_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/git_repo_repo/mock_git_repo_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
@@ -288,4 +290,35 @@ func TestUsage_SavedCountsFailureFailsTheComputation(t *testing.T) {
 	_, err := f.svc.Usage(context.Background())
 	require.Error(t, err)
 	assert.False(t, f.mini.Exists(usageCacheKey), "失败的计算不写缓存")
+}
+
+// Given 账号有审阅附件占用；Then 管理后台用量把附件字节与托管仓库字节合计在同一个存储桶里。
+func TestUsage_IncludesAttachmentBytesInQuotaBucket(t *testing.T) {
+	f := newUsageFixture(t)
+	ctrl := gomock.NewController(t)
+	attRepo := mock_attachment_repo.NewMockAttachmentRepo(ctrl)
+	prevAtt := attachment_repo.Attachment()
+	attachment_repo.RegisterAttachment(attRepo)
+	t.Cleanup(func() { attachment_repo.RegisterAttachment(prevAtt) })
+
+	f.syncs.bytes = map[int64]int64{7: 100}
+	f.sessions.bytes = map[int64]int64{}
+	f.sessions.counts = map[int64]int64{}
+	f.git.bytes = map[int64]int64{7: 200}
+	attRepo.EXPECT().StorageBytesByAllAccounts(gomock.Any()).Return(map[int64]int64{7: 300, 9: 800}, nil)
+
+	f.users.EXPECT().FindIgnoreStatus(gomock.Any(), int64(9)).
+		Return(&user_entity.User{ID: 9, DisplayName: "AttOnly", Email: "att@example.com"}, nil)
+	f.users.EXPECT().FindIgnoreStatus(gomock.Any(), int64(7)).
+		Return(&user_entity.User{ID: 7, DisplayName: "Ada", Email: "ada@example.com"}, nil)
+
+	got, err := f.svc.Usage(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, int64(1300), got.GitBytes)
+	assert.Equal(t, int64(1400), got.TotalBytes)
+	require.Len(t, got.Top, 2)
+	assert.Equal(t, int64(9), got.Top[0].Account.ID)
+	assert.Equal(t, int64(800), got.Top[0].GitBytes)
+	assert.Equal(t, int64(7), got.Top[1].Account.ID)
+	assert.Equal(t, int64(500), got.Top[1].GitBytes)
 }

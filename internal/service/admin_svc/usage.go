@@ -13,6 +13,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/attachment_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/git_repo_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_repo"
@@ -23,9 +24,8 @@ import (
 
 const (
 	// usageCacheKey 是全站用量的唯一缓存键：合计与排行来自同一次计算，不能分开缓存
-	// 成两份互相矛盾的数字。键里的 v2 是仓库占用加进来时换的：旧键上的载荷没有这一列，
-	// 读出来会把 0 当成真实数字，所以换键而不是沿用。
-	usageCacheKey = "admin_usage:totals:v2"
+	// 成两份互相矛盾的数字。键里的 v3 是审阅附件与仓库合并计入同一存储桶时换的。
+	usageCacheKey = "admin_usage:totals:v3"
 	// usageCacheTTL 是缓存能活多久的上界（规格：最多 10 分钟）。
 	usageCacheTTL = 10 * time.Minute
 	// usageTopAccounts 是「占用最多的账号」表的大小。
@@ -137,6 +137,15 @@ func computeUsage(ctx context.Context) (UsageView, error) {
 	gitBytes, err := git_repo_repo.Usage().StorageBytesByAllUsers(ctx)
 	if err != nil {
 		return UsageView{}, err
+	}
+	if attUsage := attachment_repo.Usage(); attUsage != nil {
+		attBytes, err := attUsage.StorageBytesByAllAccounts(ctx)
+		if err != nil {
+			return UsageView{}, err
+		}
+		for uid, b := range attBytes {
+			gitBytes[uid] += b
+		}
 	}
 	view := UsageView{
 		ComputedAt:        time.Now().UnixMilli(),

@@ -13,6 +13,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/repository/admin_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/attachment_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/audit_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/git_repo_svc"
@@ -71,6 +72,11 @@ func (s *adminSvc) DeleteAccount(ctx context.Context, actor Actor, accountID int
 	}
 	if gitSvc := git_repo_svc.Default(); gitSvc != nil {
 		if err := gitSvc.PurgeUserDir(ctx, accountID); err != nil {
+			sideEffects = append(sideEffects, err)
+		}
+	}
+	if attSvc := attachment_svc.Default(); attSvc != nil {
+		if err := attSvc.PurgeAccountDir(ctx, accountID); err != nil {
 			sideEffects = append(sideEffects, err)
 		}
 	}

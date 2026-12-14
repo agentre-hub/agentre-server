@@ -21,7 +21,6 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/git_repo_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
-	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/repository/git_repo_repo"
 )
 
@@ -365,17 +364,14 @@ func (s *gitRepoSvc) syncLocked(ctx context.Context, row *git_repo_entity.GitRep
 		return err
 	}
 
-	// 拉取前先检查配额，超额时直接拒绝，不向下游磁盘继续写入。
-	quota := runtimesettings.Current().GitQuotaBytes
-	if quota > 0 {
-		used, qErr := git_repo_repo.GitRepo().SumSizeByUser(syncCtx, row.UserID)
-		if qErr != nil {
-			return qErr
-		}
-		if used >= quota {
-			s.recordSyncFailure(ctx, row, now, UpstreamErrRejected, "git storage quota exceeded")
-			return errors.New("git storage quota exceeded")
-		}
+	// 拉取前先检查配额（托管仓库 + 附件合计），超额时直接拒绝，不向磁盘继续写入。
+	used, quota, qErr := s.QuotaUsage(syncCtx, row.UserID)
+	if qErr != nil {
+		return qErr
+	}
+	if quota > 0 && used >= quota {
+		s.recordSyncFailure(ctx, row, now, UpstreamErrRejected, "git storage quota exceeded")
+		return errors.New("git storage quota exceeded")
 	}
 
 	var cred *gitkit.Credential

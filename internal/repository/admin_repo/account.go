@@ -8,6 +8,7 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/activity_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/agent_session_entity"
+	"github.com/agentre-hub/agentre-server/internal/model/entity/attachment_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_facts_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_flow_entity"
@@ -74,6 +75,8 @@ var purgeSteps = []purgeStep{
 	{purge: func(ctx context.Context, userID int64) error { return sync_repo.SyncState().PurgeAccount(ctx, userID) }},
 	// 托管 git 仓库元数据（磁盘目录在事务提交后由 admin_svc 删除）
 	{entity: &git_repo_entity.GitRepo{}, where: "user_id=?"},
+	// 审阅附件元数据（文件卷目录在事务提交后由 admin_svc 删除）
+	{entity: &attachment_entity.ReviewAttachment{}, where: "account_id=?"},
 	// 设备：令牌按设备 id 删（见上），设备本身在令牌之后
 	{entity: &device_token_entity.DeviceToken{}, where: "device_id IN (SELECT `id` FROM `devices` WHERE user_id=?)"},
 	{entity: &device_facts_entity.DeviceFacts{}, where: "user_id=?"},

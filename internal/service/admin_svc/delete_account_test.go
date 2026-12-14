@@ -17,6 +17,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/user_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_repo/mock_user_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/attachment_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/audit_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/user_svc"
@@ -308,4 +309,34 @@ func TestDeleteAccount_GivenASideEffectFails_ThenItStillAttemptsTheOther(t *test
 	assert.ErrorIs(t, err, assert.AnError)
 	assert.Equal(t, []int64{9}, f.auth.ended)
 	assert.Equal(t, []int64{9}, f.gate.invalidated)
+}
+
+type deleteAttachments struct {
+	attachment_svc.AttachmentSvc
+	purged []int64
+	inTx   []bool
+}
+
+func (a *deleteAttachments) PurgeAccountDir(ctx context.Context, accountID int64) error {
+	a.purged = append(a.purged, accountID)
+	a.inTx = append(a.inTx, hubtest.InTransaction(ctx))
+	return nil
+}
+
+// 事务提交后顺带清理该账号的附件文件卷目录（与 git 仓库目录同一收尾时机）。
+func TestDeleteAccount_GivenItCommits_ThenPurgesAttachmentDirOutsideTx(t *testing.T) {
+	f := newDeleteFixture(t)
+	att := &deleteAttachments{}
+	prev := attachment_svc.Default()
+	attachment_svc.SetDefault(att)
+	t.Cleanup(func() { attachment_svc.SetDefault(prev) })
+
+	ctx, _ := hubtest.TxDatabase(t)
+	f.users.EXPECT().FindIgnoreStatus(gomock.Any(), int64(9)).Return(activeTarget(9, "bob@example.com"), nil)
+	f.admins.EXPECT().IsAdmin(gomock.Any(), int64(9)).Return(false, nil)
+	f.purge.EXPECT().PurgeAccount(gomock.Any(), int64(9)).Return(nil)
+
+	require.NoError(t, f.svc().DeleteAccount(ctx, adminActor(), 9, "bob@example.com"))
+	assert.Equal(t, []int64{9}, att.purged)
+	assert.Equal(t, []bool{false}, att.inTx)
 }

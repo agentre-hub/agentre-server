@@ -27,6 +27,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/dberr"
 	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
 	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
+	"github.com/agentre-hub/agentre-server/internal/repository/attachment_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/git_repo_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
@@ -139,9 +140,11 @@ type GitRepoSvc interface {
 	IssueCredential(ctx context.Context, accountID, deviceID int64, deviceKind string) (*Credential, error)
 	AuthenticateGit(ctx context.Context, password string, needWrite bool) (*GitAuth, error)
 	ResolveRepoForGit(ctx context.Context, accountID int64, projectSyncID string) (*ResolvedRepo, error)
+	QuotaUsage(ctx context.Context, accountID int64) (used int64, limit int64, err error)
 	RemainingQuota(ctx context.Context, accountID int64) (remaining int64, quota int64, err error)
 	RefreshAfterPush(ctx context.Context, repo *ResolvedRepo) error
 	LockPush(ctx context.Context, repoID int64) (func(), error)
+	LockAccountQuota(ctx context.Context, accountID int64) (func(), error)
 	RepoDir(userID, repoID int64) string
 	WaitBackground(ctx context.Context) error
 	Stop(ctx context.Context)
@@ -170,6 +173,8 @@ type gitRepoSvc struct {
 	now                  func() int64
 	cloneMu              sync.Mutex
 	cloning              map[int64]struct{}
+	accountLocksMu       sync.Mutex
+	accountLocks         map[int64]*sync.Mutex
 	stopped              bool
 	bgWg                 sync.WaitGroup
 	bgStopCtx            context.Context
@@ -226,6 +231,7 @@ func newService(cfg Config) *gitRepoSvc {
 		syncConcurrency:      syncConcurrency,
 		now:                  now,
 		cloning:              make(map[int64]struct{}),
+		accountLocks:         make(map[int64]*sync.Mutex),
 		bgStopCtx:            bgStopCtx,
 		bgCancel:             bgCancel,
 	}
@@ -579,9 +585,26 @@ func (s *gitRepoSvc) ResolveRepoForGit(ctx context.Context, accountID int64, pro
 	}, nil
 }
 
-func (s *gitRepoSvc) RemainingQuota(ctx context.Context, accountID int64) (int64, int64, error) {
+// QuotaUsage 返回账号当前合并存储占用（托管 git 仓库 + 审阅附件）与配额上限，
+// 全站推送预检、附件上传预检与后台用量统一沿用这一口径。
+func (s *gitRepoSvc) QuotaUsage(ctx context.Context, accountID int64) (int64, int64, error) {
 	quota := runtimesettings.Current().GitQuotaBytes
-	used, err := git_repo_repo.GitRepo().SumSizeByUser(ctx, accountID)
+	gitUsed, err := git_repo_repo.GitRepo().SumSizeByUser(ctx, accountID)
+	if err != nil {
+		return 0, quota, err
+	}
+	var attUsed int64
+	if attUsage := attachment_repo.Usage(); attUsage != nil {
+		attUsed, err = attUsage.SumSizeByAccount(ctx, accountID)
+		if err != nil {
+			return 0, quota, err
+		}
+	}
+	return gitUsed + attUsed, quota, nil
+}
+
+func (s *gitRepoSvc) RemainingQuota(ctx context.Context, accountID int64) (int64, int64, error) {
+	used, quota, err := s.QuotaUsage(ctx, accountID)
 	if err != nil {
 		return 0, quota, err
 	}
