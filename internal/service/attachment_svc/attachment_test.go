@@ -378,3 +378,61 @@ func TestOpen_SniffingAndCrossAccountIsolation(t *testing.T) {
 		assert.False(t, got.Inline)
 	}
 }
+
+// Resolve 是 ctl 分块收发解析附件引用的入口：完整哈希原样返回，短标识按前缀在本账号的
+// 内容目录里唯一匹配（跨账号不泄露存在性）。
+
+func TestResolve_GivenFullHash_ThenReturnedVerbatim(t *testing.T) {
+	svc, _, _, _ := setupAttachmentSvc(t, 10<<20)
+	hash := sha256Hex([]byte("payload"))
+	got, err := svc.Resolve(context.Background(), 7, strings.ToUpper(hash))
+	require.NoError(t, err)
+	assert.Equal(t, hash, got)
+}
+
+func TestResolve_GivenPrefix_ThenMatchedWithinTheAccountOnly(t *testing.T) {
+	svc, _, _, _ := setupAttachmentSvc(t, 10<<20)
+	ctx := context.Background()
+	body := []byte("payload")
+	hash := sha256Hex(body)
+	_, err := svc.Upload(ctx, 7, hash, int64(len(body)), bytes.NewReader(body))
+	require.NoError(t, err)
+
+	got, err := svc.Resolve(ctx, 7, hash[:12])
+	require.NoError(t, err)
+	assert.Equal(t, hash, got)
+
+	// 别的账号里没有这份内容 → 解析不到。
+	_, err = svc.Resolve(ctx, 8, hash[:12])
+	assert.ErrorIs(t, err, ErrNotFound)
+
+	// 太短或不是十六进制的引用不接受。
+	_, err = svc.Resolve(ctx, 7, hash[:7])
+	assert.ErrorIs(t, err, ErrInvalidRef)
+	_, err = svc.Resolve(ctx, 7, "zzzzzzzz")
+	assert.ErrorIs(t, err, ErrInvalidRef)
+}
+
+func TestResolve_GivenAmbiguousPrefix_ThenErrAmbiguousRef(t *testing.T) {
+	svc, _, _, dir := setupAttachmentSvc(t, 10<<20)
+	h1 := "abcdef12" + strings.Repeat("0", 56)
+	h2 := "abcdef12" + strings.Repeat("1", 56)
+	for _, h := range []string{h1, h2} {
+		bucket := filepath.Join(dir, "7", h[:2])
+		require.NoError(t, os.MkdirAll(bucket, 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(bucket, h), []byte("x"), 0o600))
+	}
+	_, err := svc.Resolve(context.Background(), 7, h1[:8])
+	assert.ErrorIs(t, err, ErrAmbiguousRef)
+}
+
+func TestStagingDir_ThenRemovedWithTheAccountContent(t *testing.T) {
+	svc, _, _, _ := setupAttachmentSvc(t, 10<<20)
+	staging := svc.StagingDir(7)
+	require.NoError(t, os.MkdirAll(filepath.Join(staging, "upload-1"), 0o750))
+
+	// 暂存区在账号内容目录里：删账号时随内容一起清掉，不会留下没人认领的分块。
+	require.NoError(t, svc.PurgeAccountDir(context.Background(), 7))
+	_, err := os.Stat(staging)
+	assert.True(t, errors.Is(err, os.ErrNotExist))
+}

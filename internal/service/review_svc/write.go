@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"slices"
 	"sort"
 	"strings"
 
@@ -406,11 +405,11 @@ func (s *reviewSvc) Submit(ctx context.Context, in SubmitInput) (*MutationResult
 		agentNames := map[string]string{}
 		var draftThreadRows []*sync_entity.SyncObject
 		var allThreads []ThreadView
-		var lastSentAt int64
+		var submitted []review.Activity
 		var roundChecklists []review.RoundChecklist
 		var allMarks []review.Mark
 		myDraftMarkRows := map[string]*sync_entity.SyncObject{}
-		var myDraftEntries []draftMarkEntry
+		var myDraftEntries []review.DraftMark
 		myPublishedMarkByItem := map[string]*sync_entity.SyncObject{}
 		commentsByThread := map[string][]rawComment{}
 
@@ -429,10 +428,9 @@ func (s *reviewSvc) Submit(ctx context.Context, in SubmitInput) (*MutationResult
 				if json.Unmarshal([]byte(r.Payload), &p) != nil || p.ReviewSyncID != cur.SyncID {
 					continue
 				}
-				if p.Kind == review.ActivitySubmitted && p.Verdict == review.VerdictChanges &&
-					p.Round == cur.Round && p.At > lastSentAt {
-					lastSentAt = p.At
-				}
+				submitted = append(submitted, review.Activity{
+					Kind: p.Kind, ActorKind: p.ActorKind, Verdict: p.Verdict, Round: p.Round, At: p.At,
+				})
 				if p.Kind == review.ActivityCreated || p.Kind == review.ActivityPushed {
 					roundChecklists = append(roundChecklists, review.RoundChecklist{
 						Round: p.Round,
@@ -473,7 +471,7 @@ func (s *reviewSvc) Submit(ctx context.Context, in SubmitInput) (*MutationResult
 				}
 				if p.ActorKind == review.ActorUser && p.Draft {
 					myDraftMarkRows[r.SyncID] = r
-					myDraftEntries = append(myDraftEntries, draftMarkEntry{
+					myDraftEntries = append(myDraftEntries, review.DraftMark{
 						SyncID: r.SyncID,
 						Round:  p.Round,
 						ItemID: p.ItemID,
@@ -498,14 +496,14 @@ func (s *reviewSvc) Submit(ctx context.Context, in SubmitInput) (*MutationResult
 			}
 		}
 
-		draftDecisions := resolveDraftMarks(roundChecklists, cur.Round, myDraftEntries)
-		draftActionByID := make(map[string]draftMarkAction, len(draftDecisions))
+		draftDecisions := review.ResolveDraftMarks(roundChecklists, cur.Round, myDraftEntries)
+		draftActionByID := make(map[string]review.DraftMarkAction, len(draftDecisions))
 		for _, d := range draftDecisions {
 			draftActionByID[d.SyncID] = d.Action
 		}
 		for _, entry := range myDraftEntries {
 			act := draftActionByID[entry.SyncID]
-			if act == draftMarkPublish || act == draftMarkCarry {
+			if act == review.DraftMarkPublish || act == review.DraftMarkCarry {
 				allMarks = append(allMarks, review.Mark{
 					Round:     cur.Round,
 					ItemID:    entry.ItemID,
@@ -607,7 +605,7 @@ func (s *reviewSvc) Submit(ctx context.Context, in SubmitInput) (*MutationResult
 			if dm == nil {
 				continue
 			}
-			if d.Action == draftMarkTombstone {
+			if d.Action == review.DraftMarkDiscard {
 				v, err := tombstoneRow(txCtx, in.UserID, dm, now)
 				if err != nil {
 					return err
@@ -696,7 +694,7 @@ func (s *reviewSvc) Submit(ctx context.Context, in SubmitInput) (*MutationResult
 
 		if in.Verdict == review.VerdictChanges {
 			deliveries = append(deliveries, buildChangesDelivery(
-				next, in.Summary, atts, in.FixAgentSyncID, allThreads, lastSentAt,
+				next, in.Summary, atts, in.FixAgentSyncID, allThreads, review.LastChangesSentAt(submitted, cur.Round),
 				commentsByThread, agentNames, itemTitles, msgChecklist,
 			))
 		} else if in.Verdict == review.VerdictApprove && !next.HasCode() && next.OriginConversation != "" {
@@ -2443,74 +2441,4 @@ func buildChangesDelivery(
 			Threads:      msgThreads,
 		}),
 	}
-}
-
-type draftMarkAction int
-
-const (
-	draftMarkPublish draftMarkAction = iota
-	draftMarkCarry
-	draftMarkTombstone
-)
-
-type draftMarkEntry struct {
-	SyncID string
-	Round  int
-	ItemID string
-	Mark   string
-}
-
-type draftMarkDecision struct {
-	SyncID string
-	Action draftMarkAction
-}
-
-// resolveDraftMarks 决定当前用户每条草稿清单标记在提交时的去向：
-//   - 当前轮草稿且条目存在于当前轮 → draftMarkPublish；
-//   - 更早轮次的草稿且未被更新轮次的草稿覆盖，同时该条目在当前轮仍存在且内容未变 → draftMarkCarry；
-//   - 其余情况（条目已修改/已删除、被更新轮次草稿覆盖、或轮次无效） → draftMarkTombstone。
-func resolveDraftMarks(rounds []review.RoundChecklist, curRound int, drafts []draftMarkEntry) []draftMarkDecision {
-	if len(drafts) == 0 {
-		return nil
-	}
-	byRound := make(map[int]map[string]review.ChecklistItem, len(rounds))
-	for _, rc := range rounds {
-		m := make(map[string]review.ChecklistItem, len(rc.Items))
-		for _, it := range rc.Items {
-			m[it.ID] = it
-		}
-		byRound[rc.Round] = m
-	}
-	curItems := byRound[curRound]
-
-	// 每个条目仅保留轮次最新的有效草稿（<= curRound），更早轮次的草稿一律被覆盖。
-	newestRoundByItem := make(map[string]int, len(drafts))
-	for _, d := range drafts {
-		if d.Round <= curRound && d.Round > newestRoundByItem[d.ItemID] {
-			newestRoundByItem[d.ItemID] = d.Round
-		}
-	}
-
-	out := make([]draftMarkDecision, len(drafts))
-	for i, d := range drafts {
-		action := draftMarkTombstone
-		curItem, existsInCur := curItems[d.ItemID]
-		switch {
-		case d.Round == curRound && existsInCur:
-			action = draftMarkPublish
-		case d.Round > 0 && d.Round < curRound && existsInCur && d.Round == newestRoundByItem[d.ItemID]:
-			if oldItem, ok := byRound[d.Round][d.ItemID]; ok && checklistItemContentEqual(oldItem, curItem) {
-				action = draftMarkCarry
-			}
-		}
-		out[i] = draftMarkDecision{SyncID: d.SyncID, Action: action}
-	}
-	return out
-}
-
-func checklistItemContentEqual(a, b review.ChecklistItem) bool {
-	if a.Title != b.Title || a.Note != b.Note || a.State != b.State || a.Reason != b.Reason {
-		return false
-	}
-	return slices.Equal(a.Evidence, b.Evidence)
 }

@@ -1184,53 +1184,6 @@ func TestSubmit_CarriesOlderRoundDraftMarksAndTombstonesStale(t *testing.T) {
 	assert.Contains(t, res.Deliveries[0].Text, "Same")
 }
 
-func TestResolveDraftMarks(t *testing.T) {
-	rounds := []review.RoundChecklist{
-		{
-			Round: 1,
-			Items: []review.ChecklistItem{
-				{ID: "1-1", Title: "Unchanged", Note: "n1", State: review.ItemDone, Evidence: []review.Evidence{{Kind: review.EvidenceFile, Ref: "a.go"}}},
-				{ID: "1-2", Title: "Modified", Note: "v1", State: review.ItemDone},
-				{ID: "1-3", Title: "Removed", State: review.ItemDone},
-				{ID: "1-4", Title: "Superseded", State: review.ItemDone},
-			},
-		},
-		{
-			Round: 2,
-			Items: []review.ChecklistItem{
-				{ID: "1-1", Title: "Unchanged", Note: "n1", State: review.ItemDone, Evidence: []review.Evidence{{Kind: review.EvidenceFile, Ref: "a.go"}}},
-				{ID: "1-2", Title: "Modified", Note: "v2", State: review.ItemDone},
-				{ID: "1-4", Title: "Superseded", State: review.ItemDone},
-				{ID: "2-1", Title: "Current", State: review.ItemDone},
-			},
-		},
-	}
-
-	decisions := resolveDraftMarks(rounds, 2, []draftMarkEntry{
-		{SyncID: "m-cur", Round: 2, ItemID: "2-1", Mark: review.MarkApproved},
-		{SyncID: "m-carry", Round: 1, ItemID: "1-1", Mark: review.MarkChanges},
-		{SyncID: "m-mod", Round: 1, ItemID: "1-2", Mark: review.MarkChanges},
-		{SyncID: "m-rem", Round: 1, ItemID: "1-3", Mark: review.MarkApproved},
-		{SyncID: "m-old-sup", Round: 1, ItemID: "1-4", Mark: review.MarkChanges},
-		{SyncID: "m-new-sup", Round: 2, ItemID: "1-4", Mark: review.MarkApproved},
-		{SyncID: "m-missing", Round: 2, ItemID: "no-such", Mark: review.MarkApproved},
-		{SyncID: "m-future", Round: 3, ItemID: "2-1", Mark: review.MarkApproved},
-	})
-
-	got := map[string]draftMarkAction{}
-	for _, d := range decisions {
-		got[d.SyncID] = d.Action
-	}
-	assert.Equal(t, draftMarkPublish, got["m-cur"])
-	assert.Equal(t, draftMarkCarry, got["m-carry"])
-	assert.Equal(t, draftMarkTombstone, got["m-mod"])
-	assert.Equal(t, draftMarkTombstone, got["m-rem"])
-	assert.Equal(t, draftMarkTombstone, got["m-old-sup"])
-	assert.Equal(t, draftMarkPublish, got["m-new-sup"])
-	assert.Equal(t, draftMarkTombstone, got["m-missing"])
-	assert.Equal(t, draftMarkTombstone, got["m-future"])
-}
-
 // ── 从 v1 移植的必保回归用例 ────────────────────────────────────────────────
 
 func newRollbackEnv(t *testing.T) *testEnv {
@@ -1599,6 +1552,51 @@ func TestSubmit_ChangesSelectsCrossRoundDraftAndSkipsAlreadySentInSameRound(t *t
 	assert.Contains(t, res.Deliveries[0].Text, "leftover draft", "跨轮草稿应随本次提交一起发出")
 	assert.Contains(t, res.Deliveries[0].Text, "fresh reviewer note", "上次发送之后的新对话串应包含在消息中")
 	assert.NotContains(t, res.Deliveries[0].Text, "already sent body", "本轮已发过的对话串不应重复发送")
+}
+
+// 第二位 agent 的「需修改」只记录、不发消息；它开的对话串要随用户之后的「需修改」第一次发出去。
+func TestSubmit_ChangesIncludesThreadsOfAVerdictThatWasOnlyRecorded(t *testing.T) {
+	env := newTestEnv(t, true)
+	revRow := makeReviewRow(t, syncwire.ReviewPayload{
+		Round: 1, Status: review.StatusChanges, OriginConversation: "conv-1",
+	})
+	submitted := func(id int64, sync, agent string, at int64) *sync_entity.SyncObject {
+		return &sync_entity.SyncObject{
+			ID: id, Kind: sync_entity.KindReviewActivity, SyncID: sync,
+			Payload: mustJSON(t, syncwire.ReviewActivityPayload{
+				ReviewSyncID: testRevID, Kind: review.ActivitySubmitted, ActorKind: review.ActorAgent, ActorAgentSyncID: agent,
+				At: at, Round: 1, Verdict: review.VerdictChanges,
+			}),
+		}
+	}
+	thread := &sync_entity.SyncObject{
+		ID: 12, Kind: sync_entity.KindReviewThread, SyncID: "th-second",
+		Payload: mustJSON(t, syncwire.ReviewThreadPayload{
+			ReviewSyncID: testRevID, Round: 1, Anchor: review.AnchorCode, Path: "a.go", Side: review.SideSource,
+			StartLine: 1, EndLine: 1, Createtime: 1500, Updatetime: 1500,
+		}),
+	}
+	comment := &sync_entity.SyncObject{
+		ID: 13, Kind: sync_entity.KindReviewComment, SyncID: "cm-second",
+		Payload: mustJSON(t, syncwire.ReviewCommentPayload{
+			ReviewSyncID: testRevID, ThreadSyncID: "th-second", ActorKind: review.ActorAgent, ActorAgentSyncID: testAgent1,
+			Body: "second reviewer note", Createtime: 1500,
+		}),
+	}
+	env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+	env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+	env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, gomock.Any()).Return([]*sync_entity.SyncObject{
+		submitted(10, "act-first", "agent-first", 1000), submitted(11, "act-second", testAgent1, 2000), thread, comment,
+	}, nil)
+	env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).Return(int64(60), nil).AnyTimes()
+	env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+
+	res, err := New().Submit(env.ctx, SubmitInput{
+		UserID: testUID, ReviewRef: testRevID, Verdict: review.VerdictChanges, Summary: "都改一下",
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Deliveries, 1)
+	assert.Contains(t, res.Deliveries[0].Text, "second reviewer note")
 }
 
 func TestMerged_ChecksApprovedAndHeadMatchAndReturnsDelivery(t *testing.T) {

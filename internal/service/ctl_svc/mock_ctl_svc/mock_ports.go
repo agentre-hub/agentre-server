@@ -11,9 +11,13 @@ package mock_ctl_svc
 
 import (
 	context "context"
+	io "io"
 	reflect "reflect"
 
+	attachment_svc "github.com/agentre-hub/agentre-server/internal/service/attachment_svc"
 	engine_svc "github.com/agentre-hub/agentre-server/internal/service/engine_svc"
+	git_repo_svc "github.com/agentre-hub/agentre-server/internal/service/git_repo_svc"
+	review_svc "github.com/agentre-hub/agentre-server/internal/service/review_svc"
 	workspace_svc "github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 	gomock "go.uber.org/mock/gomock"
 )
@@ -282,4 +286,405 @@ func (m *MockProfileWriter) UpdateEngineProfile(ctx context.Context, in engine_s
 func (mr *MockProfileWriterMockRecorder) UpdateEngineProfile(ctx, in any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateEngineProfile", reflect.TypeOf((*MockProfileWriter)(nil).UpdateEngineProfile), ctx, in)
+}
+
+// MockReviewWriter is a mock of ReviewWriter interface.
+type MockReviewWriter struct {
+	ctrl     *gomock.Controller
+	recorder *MockReviewWriterMockRecorder
+	isgomock struct{}
+}
+
+// MockReviewWriterMockRecorder is the mock recorder for MockReviewWriter.
+type MockReviewWriterMockRecorder struct {
+	mock *MockReviewWriter
+}
+
+// NewMockReviewWriter creates a new mock instance.
+func NewMockReviewWriter(ctrl *gomock.Controller) *MockReviewWriter {
+	mock := &MockReviewWriter{ctrl: ctrl}
+	mock.recorder = &MockReviewWriterMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockReviewWriter) EXPECT() *MockReviewWriterMockRecorder {
+	return m.recorder
+}
+
+// Close mocks base method.
+func (m *MockReviewWriter) Close(ctx context.Context, userID int64, ref string) (*review_svc.MutationResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Close", ctx, userID, ref)
+	ret0, _ := ret[0].(*review_svc.MutationResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Close indicates an expected call of Close.
+func (mr *MockReviewWriterMockRecorder) Close(ctx, userID, ref any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Close", reflect.TypeOf((*MockReviewWriter)(nil).Close), ctx, userID, ref)
+}
+
+// Create mocks base method.
+func (m *MockReviewWriter) Create(ctx context.Context, in review_svc.CreateInput) (*review_svc.MutationResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Create", ctx, in)
+	ret0, _ := ret[0].(*review_svc.MutationResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Create indicates an expected call of Create.
+func (mr *MockReviewWriterMockRecorder) Create(ctx, in any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Create", reflect.TypeOf((*MockReviewWriter)(nil).Create), ctx, in)
+}
+
+// CreateComment mocks base method.
+func (m *MockReviewWriter) CreateComment(ctx context.Context, in review_svc.CreateCommentInput) (*review_svc.CommentMutationResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CreateComment", ctx, in)
+	ret0, _ := ret[0].(*review_svc.CommentMutationResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CreateComment indicates an expected call of CreateComment.
+func (mr *MockReviewWriterMockRecorder) CreateComment(ctx, in any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateComment", reflect.TypeOf((*MockReviewWriter)(nil).CreateComment), ctx, in)
+}
+
+// CreateThread mocks base method.
+func (m *MockReviewWriter) CreateThread(ctx context.Context, in review_svc.CreateThreadInput) (*review_svc.ThreadMutationResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CreateThread", ctx, in)
+	ret0, _ := ret[0].(*review_svc.ThreadMutationResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CreateThread indicates an expected call of CreateThread.
+func (mr *MockReviewWriterMockRecorder) CreateThread(ctx, in any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateThread", reflect.TypeOf((*MockReviewWriter)(nil).CreateThread), ctx, in)
+}
+
+// Get mocks base method.
+func (m *MockReviewWriter) Get(ctx context.Context, userID int64, ref string) (*review_svc.DetailResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Get", ctx, userID, ref)
+	ret0, _ := ret[0].(*review_svc.DetailResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Get indicates an expected call of Get.
+func (mr *MockReviewWriterMockRecorder) Get(ctx, userID, ref any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Get", reflect.TypeOf((*MockReviewWriter)(nil).Get), ctx, userID, ref)
+}
+
+// List mocks base method.
+func (m *MockReviewWriter) List(ctx context.Context, q review_svc.ListQuery) (*review_svc.ListResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "List", ctx, q)
+	ret0, _ := ret[0].(*review_svc.ListResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// List indicates an expected call of List.
+func (mr *MockReviewWriterMockRecorder) List(ctx, q any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "List", reflect.TypeOf((*MockReviewWriter)(nil).List), ctx, q)
+}
+
+// Merged mocks base method.
+func (m *MockReviewWriter) Merged(ctx context.Context, in review_svc.MergedInput) (*review_svc.MutationResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Merged", ctx, in)
+	ret0, _ := ret[0].(*review_svc.MutationResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Merged indicates an expected call of Merged.
+func (mr *MockReviewWriterMockRecorder) Merged(ctx, in any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Merged", reflect.TypeOf((*MockReviewWriter)(nil).Merged), ctx, in)
+}
+
+// Patch mocks base method.
+func (m *MockReviewWriter) Patch(ctx context.Context, in review_svc.PatchInput) (*review_svc.MutationResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Patch", ctx, in)
+	ret0, _ := ret[0].(*review_svc.MutationResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Patch indicates an expected call of Patch.
+func (mr *MockReviewWriterMockRecorder) Patch(ctx, in any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Patch", reflect.TypeOf((*MockReviewWriter)(nil).Patch), ctx, in)
+}
+
+// Ready mocks base method.
+func (m *MockReviewWriter) Ready(ctx context.Context, in review_svc.ReadyInput) (*review_svc.MutationResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Ready", ctx, in)
+	ret0, _ := ret[0].(*review_svc.MutationResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Ready indicates an expected call of Ready.
+func (mr *MockReviewWriterMockRecorder) Ready(ctx, in any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Ready", reflect.TypeOf((*MockReviewWriter)(nil).Ready), ctx, in)
+}
+
+// Reopen mocks base method.
+func (m *MockReviewWriter) Reopen(ctx context.Context, userID int64, ref string) (*review_svc.MutationResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Reopen", ctx, userID, ref)
+	ret0, _ := ret[0].(*review_svc.MutationResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Reopen indicates an expected call of Reopen.
+func (mr *MockReviewWriterMockRecorder) Reopen(ctx, userID, ref any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Reopen", reflect.TypeOf((*MockReviewWriter)(nil).Reopen), ctx, userID, ref)
+}
+
+// SetMark mocks base method.
+func (m *MockReviewWriter) SetMark(ctx context.Context, in review_svc.SetMarkInput) (*review_svc.MutationResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetMark", ctx, in)
+	ret0, _ := ret[0].(*review_svc.MutationResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// SetMark indicates an expected call of SetMark.
+func (mr *MockReviewWriterMockRecorder) SetMark(ctx, in any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetMark", reflect.TypeOf((*MockReviewWriter)(nil).SetMark), ctx, in)
+}
+
+// Submit mocks base method.
+func (m *MockReviewWriter) Submit(ctx context.Context, in review_svc.SubmitInput) (*review_svc.MutationResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Submit", ctx, in)
+	ret0, _ := ret[0].(*review_svc.MutationResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Submit indicates an expected call of Submit.
+func (mr *MockReviewWriterMockRecorder) Submit(ctx, in any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Submit", reflect.TypeOf((*MockReviewWriter)(nil).Submit), ctx, in)
+}
+
+// UpdateThread mocks base method.
+func (m *MockReviewWriter) UpdateThread(ctx context.Context, in review_svc.UpdateThreadInput) (*review_svc.ThreadMutationResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateThread", ctx, in)
+	ret0, _ := ret[0].(*review_svc.ThreadMutationResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// UpdateThread indicates an expected call of UpdateThread.
+func (mr *MockReviewWriterMockRecorder) UpdateThread(ctx, in any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateThread", reflect.TypeOf((*MockReviewWriter)(nil).UpdateThread), ctx, in)
+}
+
+// Upstream mocks base method.
+func (m *MockReviewWriter) Upstream(ctx context.Context, in review_svc.UpstreamInput) (*review_svc.MutationResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Upstream", ctx, in)
+	ret0, _ := ret[0].(*review_svc.MutationResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Upstream indicates an expected call of Upstream.
+func (mr *MockReviewWriterMockRecorder) Upstream(ctx, in any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Upstream", reflect.TypeOf((*MockReviewWriter)(nil).Upstream), ctx, in)
+}
+
+// MockAttachmentStore is a mock of AttachmentStore interface.
+type MockAttachmentStore struct {
+	ctrl     *gomock.Controller
+	recorder *MockAttachmentStoreMockRecorder
+	isgomock struct{}
+}
+
+// MockAttachmentStoreMockRecorder is the mock recorder for MockAttachmentStore.
+type MockAttachmentStoreMockRecorder struct {
+	mock *MockAttachmentStore
+}
+
+// NewMockAttachmentStore creates a new mock instance.
+func NewMockAttachmentStore(ctrl *gomock.Controller) *MockAttachmentStore {
+	mock := &MockAttachmentStore{ctrl: ctrl}
+	mock.recorder = &MockAttachmentStoreMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockAttachmentStore) EXPECT() *MockAttachmentStoreMockRecorder {
+	return m.recorder
+}
+
+// Open mocks base method.
+func (m *MockAttachmentStore) Open(ctx context.Context, accountID int64, sha256Hex string) (*attachment_svc.OpenedAttachment, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Open", ctx, accountID, sha256Hex)
+	ret0, _ := ret[0].(*attachment_svc.OpenedAttachment)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Open indicates an expected call of Open.
+func (mr *MockAttachmentStoreMockRecorder) Open(ctx, accountID, sha256Hex any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Open", reflect.TypeOf((*MockAttachmentStore)(nil).Open), ctx, accountID, sha256Hex)
+}
+
+// Resolve mocks base method.
+func (m *MockAttachmentStore) Resolve(ctx context.Context, accountID int64, ref string) (string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Resolve", ctx, accountID, ref)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Resolve indicates an expected call of Resolve.
+func (mr *MockAttachmentStoreMockRecorder) Resolve(ctx, accountID, ref any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Resolve", reflect.TypeOf((*MockAttachmentStore)(nil).Resolve), ctx, accountID, ref)
+}
+
+// StagingDir mocks base method.
+func (m *MockAttachmentStore) StagingDir(accountID int64) string {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "StagingDir", accountID)
+	ret0, _ := ret[0].(string)
+	return ret0
+}
+
+// StagingDir indicates an expected call of StagingDir.
+func (mr *MockAttachmentStoreMockRecorder) StagingDir(accountID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "StagingDir", reflect.TypeOf((*MockAttachmentStore)(nil).StagingDir), accountID)
+}
+
+// Upload mocks base method.
+func (m *MockAttachmentStore) Upload(ctx context.Context, accountID int64, sha256Hex string, contentLength int64, body io.Reader) (*attachment_svc.UploadResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Upload", ctx, accountID, sha256Hex, contentLength, body)
+	ret0, _ := ret[0].(*attachment_svc.UploadResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Upload indicates an expected call of Upload.
+func (mr *MockAttachmentStoreMockRecorder) Upload(ctx, accountID, sha256Hex, contentLength, body any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Upload", reflect.TypeOf((*MockAttachmentStore)(nil).Upload), ctx, accountID, sha256Hex, contentLength, body)
+}
+
+// MockGitHost is a mock of GitHost interface.
+type MockGitHost struct {
+	ctrl     *gomock.Controller
+	recorder *MockGitHostMockRecorder
+	isgomock struct{}
+}
+
+// MockGitHostMockRecorder is the mock recorder for MockGitHost.
+type MockGitHostMockRecorder struct {
+	mock *MockGitHost
+}
+
+// NewMockGitHost creates a new mock instance.
+func NewMockGitHost(ctrl *gomock.Controller) *MockGitHost {
+	mock := &MockGitHost{ctrl: ctrl}
+	mock.recorder = &MockGitHostMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockGitHost) EXPECT() *MockGitHostMockRecorder {
+	return m.recorder
+}
+
+// Heads mocks base method.
+func (m *MockGitHost) Heads(ctx context.Context, userID int64, projectSyncID string) (*git_repo_svc.HeadsResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Heads", ctx, userID, projectSyncID)
+	ret0, _ := ret[0].(*git_repo_svc.HeadsResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Heads indicates an expected call of Heads.
+func (mr *MockGitHostMockRecorder) Heads(ctx, userID, projectSyncID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Heads", reflect.TypeOf((*MockGitHost)(nil).Heads), ctx, userID, projectSyncID)
+}
+
+// List mocks base method.
+func (m *MockGitHost) List(ctx context.Context, userID int64) ([]git_repo_svc.RepoView, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "List", ctx, userID)
+	ret0, _ := ret[0].([]git_repo_svc.RepoView)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// List indicates an expected call of List.
+func (mr *MockGitHostMockRecorder) List(ctx, userID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "List", reflect.TypeOf((*MockGitHost)(nil).List), ctx, userID)
+}
+
+// Merge mocks base method.
+func (m *MockGitHost) Merge(ctx context.Context, userID int64, projectSyncID string, in git_repo_svc.MergeInput) (*git_repo_svc.MergeResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Merge", ctx, userID, projectSyncID, in)
+	ret0, _ := ret[0].(*git_repo_svc.MergeResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Merge indicates an expected call of Merge.
+func (mr *MockGitHostMockRecorder) Merge(ctx, userID, projectSyncID, in any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Merge", reflect.TypeOf((*MockGitHost)(nil).Merge), ctx, userID, projectSyncID, in)
+}
+
+// Range mocks base method.
+func (m *MockGitHost) Range(ctx context.Context, userID int64, projectSyncID, base, head string, direct bool) (*git_repo_svc.RangeResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Range", ctx, userID, projectSyncID, base, head, direct)
+	ret0, _ := ret[0].(*git_repo_svc.RangeResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Range indicates an expected call of Range.
+func (mr *MockGitHostMockRecorder) Range(ctx, userID, projectSyncID, base, head, direct any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Range", reflect.TypeOf((*MockGitHost)(nil).Range), ctx, userID, projectSyncID, base, head, direct)
 }

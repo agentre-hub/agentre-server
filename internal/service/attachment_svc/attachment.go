@@ -31,6 +31,8 @@ const (
 	MaxAttachmentBytes int64 = 25 << 20
 	// RetentionWindow 是未引用附件的保留窗口（30 天）。
 	RetentionWindow = 30 * 24 * time.Hour
+	// MinRefPrefix 是短标识解析允许的最短前缀，与 pkg/syncwire/review 的附件短标识一致。
+	MinRefPrefix = 8
 
 	uniqueKeyAccountSHA = "uk_review_attachments_account_sha"
 )
@@ -48,6 +50,10 @@ var (
 	ErrLengthMismatch = errors.New("attachment length mismatch")
 	// ErrNotFound 表示当前账号下不存在该附件。
 	ErrNotFound = errors.New("attachment not found")
+	// ErrInvalidRef 表示引用既不是完整 sha256，也不是不短于 MinRefPrefix 的十六进制前缀。
+	ErrInvalidRef = errors.New("invalid attachment ref")
+	// ErrAmbiguousRef 表示前缀在本账号下命中了不止一份附件。
+	ErrAmbiguousRef = errors.New("ambiguous attachment ref")
 )
 
 // QuotaExceededError 表示本次上传会超出账号的合并存储配额（托管仓库 + 附件）。
@@ -92,6 +98,10 @@ type OpenedAttachment struct {
 type AttachmentSvc interface {
 	Upload(ctx context.Context, accountID int64, sha256Hex string, contentLength int64, body io.Reader) (*UploadResult, error)
 	Open(ctx context.Context, accountID int64, sha256Hex string) (*OpenedAttachment, error)
+	// Resolve 把引用（完整 sha256 或不少于 MinRefPrefix 位的前缀）解析成本账号下的内容哈希。
+	Resolve(ctx context.Context, accountID int64, ref string) (string, error)
+	// StagingDir 报告某账号分块上传（ctl）的暂存目录：与内容同一卷，并随账号目录一起清理。
+	StagingDir(accountID int64) string
 	ReclaimUnreferenced(ctx context.Context) (*ReclaimStats, error)
 	PurgeAccountDir(ctx context.Context, accountID int64) error
 }
@@ -289,6 +299,56 @@ func (s *attachmentSvc) writeTemp(body io.Reader, contentLength int64, sha256Hex
 		return "", 0, fmt.Errorf("attachment_svc: close temp: %w", err)
 	}
 	return tmp.Name(), written, nil
+}
+
+// StagingDir 见接口注释。
+func (s *attachmentSvc) StagingDir(accountID int64) string {
+	return filepath.Join(s.accountDir(accountID), ".tmp", "ctl")
+}
+
+// Resolve 见接口注释。解析只看本账号的内容目录：库里没有行的文件会在 Open 时被拒，
+// 而按哈希前缀找文件只需扫 sha256 前两位那一层目录，不必为一次 CLI 取回查库。
+func (s *attachmentSvc) Resolve(_ context.Context, accountID int64, ref string) (string, error) {
+	ref = strings.ToLower(strings.TrimSpace(ref))
+	if accountID <= 0 || len(ref) < MinRefPrefix || len(ref) > 64 || !isLowerHex(ref) {
+		return "", ErrInvalidRef
+	}
+	if len(ref) == 64 {
+		return ref, nil
+	}
+	entries, err := os.ReadDir(filepath.Join(s.accountDir(accountID), ref[:2]))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", ErrNotFound
+		}
+		return "", err
+	}
+	matched := ""
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasPrefix(name, ref) {
+			continue
+		}
+		if matched != "" && matched != name {
+			return "", ErrAmbiguousRef
+		}
+		matched = name
+	}
+	if matched == "" {
+		return "", ErrNotFound
+	}
+	return matched, nil
+}
+
+// isLowerHex 报告 s 是否全部由小写十六进制字符组成（Resolve 的引用只接受这一种写法）。
+func isLowerHex(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *attachmentSvc) Open(ctx context.Context, accountID int64, sha256Hex string) (*OpenedAttachment, error) {
