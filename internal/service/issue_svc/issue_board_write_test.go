@@ -341,6 +341,7 @@ func TestDeleteIssue_ThenTheCardAndItsLabelLinksAreTombstoned(t *testing.T) {
 	mObj.EXPECT().FindForUpdate(gomock.Any(), boardUser, "i-1").Return(target, nil)
 	mObj.EXPECT().ListByKinds(gomock.Any(), boardUser, boardWriteKinds).
 		Return([]*sync_entity.SyncObject{target, mine, others}, nil)
+	mObj.EXPECT().ListByKinds(gomock.Any(), boardUser, []string{sync_entity.KindReview}).Return(nil, nil)
 	mState.EXPECT().NextVersion(gomock.Any(), boardUser, int64(1)).Return(int64(360), nil).Times(2)
 	mObj.EXPECT().Tombstone(gomock.Any(), int64(12), int64(360), gomock.Any()).Return(int64(1), nil)
 	var saved []*sync_entity.SyncObject
@@ -642,6 +643,7 @@ func TestDeleteIssue_ThenTheWholeCascadeIsOneTransaction(t *testing.T) {
 	mObj.EXPECT().FindForUpdate(gomock.Any(), boardUser, "i-1").Return(target, nil)
 	mObj.EXPECT().ListByKinds(gomock.Any(), boardUser, boardWriteKinds).
 		Return([]*sync_entity.SyncObject{target, mine}, nil)
+	mObj.EXPECT().ListByKinds(gomock.Any(), boardUser, []string{sync_entity.KindReview}).Return(nil, nil)
 
 	var version int64 = 700
 	var allocatedInTx []bool
@@ -819,4 +821,47 @@ func TestCreateIssue_GivenDevice_ThenOnlyAnActiveDispatchDeviceIsAccepted(t *tes
 		require.Len(t, saved, 1)
 		assert.Equal(t, "fp-a", payloadKey(t, saved[0].Payload, "device_fingerprint"))
 	})
+}
+
+func TestDeleteIssue_ClearsIssueSyncIDOnLinkedReviewsInSameTx(t *testing.T) {
+	ctx, txLog, mObj := setupBoardTxTest(t)
+	mState := registerSyncStateMock(t)
+	target := issueRow(t, "i-1", "卡", "todo", "")
+	target.ID = 11
+	revLinked := &sync_entity.SyncObject{
+		ID: 201, UserID: boardUser, Kind: sync_entity.KindReview, SyncID: "rev-1",
+		Payload: `{"project_sync_id":"p-1","issue_sync_id":"i-1","extra_keep":"yes"}`,
+	}
+	revOther := &sync_entity.SyncObject{
+		ID: 202, UserID: boardUser, Kind: sync_entity.KindReview, SyncID: "rev-2",
+		Payload: `{"project_sync_id":"p-1","issue_sync_id":"i-2"}`,
+	}
+
+	mObj.EXPECT().FindForUpdate(gomock.Any(), boardUser, "i-1").Return(target, nil)
+	mObj.EXPECT().ListByKinds(gomock.Any(), boardUser, boardWriteKinds).Return([]*sync_entity.SyncObject{target}, nil)
+	mObj.EXPECT().ListByKinds(gomock.Any(), boardUser, []string{sync_entity.KindReview}).
+		Return([]*sync_entity.SyncObject{revLinked, revOther}, nil)
+
+	var version int64 = 800
+	mState.EXPECT().NextVersion(gomock.Any(), boardUser, int64(1)).DoAndReturn(
+		func(context.Context, int64, int64) (int64, error) { version++; return version, nil }).AnyTimes()
+
+	var saved []*sync_entity.SyncObject
+	mObj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, obj *sync_entity.SyncObject) error {
+		assert.True(t, hubtest.InTransaction(ctx))
+		cp := *obj
+		saved = append(saved, &cp)
+		return nil
+	}).AnyTimes()
+
+	_, err := IssueBoard().DeleteIssue(ctx, boardUser, "i-1")
+	require.NoError(t, err)
+	assert.Equal(t, []string{hubtest.TxBegin, hubtest.TxCommit}, txLog.Events())
+	require.Len(t, saved, 2, "应先清审阅上的 issue_sync_id，再落任务墓碑")
+	assert.Equal(t, sync_entity.KindReview, saved[0].Kind)
+	assert.Equal(t, "rev-1", saved[0].SyncID)
+	assert.Equal(t, "", payloadKey(t, saved[0].Payload, "issue_sync_id"))
+	assert.Equal(t, "yes", payloadKey(t, saved[0].Payload, "extra_keep"))
+	assert.Equal(t, sync_entity.KindIssue, saved[1].Kind)
+	assert.Positive(t, saved[1].DeletedAt)
 }

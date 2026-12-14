@@ -1,0 +1,28 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/v1/reviews/01JZ7W2A8KZ4R5T6Y7U8REVW01/submit",
+    "body": {
+      "verdict": "changes",
+      "summary": "please address comments"
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "sync_id": "01JZ7W2A8KZ4R5T6Y7U8REVW01",
+        "version": 23,
+        "delivery": {
+          "conversation": "conv-origin-1",
+          "device_fingerprint": "fp-desktop-01",
+          "agent_sync_id": "agent-1",
+          "project_sync_id": "01JZ7W2A8KZ4R5T6Y7U8I9O0P1",
+          "text": "审阅 U8REVW01（Fix login flow，第 1 轮）需要修改。\n\n整体意见：\nplease address comments\n\n本轮对话串：\n- [U8THRD01] auth.go:10-12\n```\nx := 1\n```\n  用户: rename variable\n\n处理方式：\n- 查看审阅详情：agrctl get review U8REVW01\n- 回复对话串：agrctl update review U8REVW01 --reply \u003cthread\u003e --body \"…\"\n- 标记已解决：agrctl update review U8REVW01 --resolve \u003cthread\u003e\n- 修改并提交后请求重审：agrctl update review U8REVW01 --ready"
+        }
+      }
+    }
+  }
+}

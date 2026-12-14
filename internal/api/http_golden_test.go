@@ -737,6 +737,97 @@ func goldenExchanges() []exchange {
 			wantStatus: http.StatusOK,
 			wantCode:   0,
 		},
+
+		// 控制台审阅：列表（浏览器会话）、详情、提交「需修改」并返回 delivery。
+		{
+			name:   "reviews-list-browser",
+			method: http.MethodGet,
+			path:   "/v1/reviews",
+			auth:   authBrowser,
+			arrange: func(m *syncMocks) {
+				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, gomock.Any()).Return([]*sync_entity.SyncObject{
+					{
+						ID: 1, UserID: goldenUserID, Kind: sync_entity.KindReview,
+						SyncID: "01JZ7W2A8KZ4R5T6Y7U8REVW01", Version: 11,
+						Payload: `{"project_sync_id":"` + projectSyncID + `","title":"Fix login flow","description":"details","source_branch":"feat/login","base_branch":"main","origin_kind":"session","origin_agent_sync_id":"agent-1","origin_conversation":"conv-origin-1","origin_device_fingerprint":"` + goldenFingerprint + `","reviewer_kind":"user","host_kind":"server","status":"pending","round":1,"head_sha":"1111111111111111111111111111111111111111","human_verdict_round":0,"createtime":1700000000000,"updatetime":1700000001000}`,
+					},
+					{
+						ID: 2, UserID: goldenUserID, Kind: sync_entity.KindReviewThread,
+						SyncID: "01JZ7W2A8KZ4R5T6Y7U8THRD01", Version: 12,
+						Payload: `{"review_sync_id":"01JZ7W2A8KZ4R5T6Y7U8REVW01","round":1,"path":"auth.go","side":"source","start_line":10,"end_line":12,"snippet":"x := 1","resolved":false,"draft":false,"createtime":1700000002000,"updatetime":1700000002000}`,
+					},
+				}, nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+		{
+			name:   "reviews-get-browser",
+			method: http.MethodGet,
+			path:   "/v1/reviews/01JZ7W2A8KZ4R5T6Y7U8REVW01",
+			auth:   authBrowser,
+			arrange: func(m *syncMocks) {
+				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, gomock.Any()).Return([]*sync_entity.SyncObject{
+					{
+						ID: 1, UserID: goldenUserID, Kind: sync_entity.KindReview,
+						SyncID: "01JZ7W2A8KZ4R5T6Y7U8REVW01", Version: 11,
+						Payload: `{"project_sync_id":"` + projectSyncID + `","title":"Fix login flow","description":"details","source_branch":"feat/login","base_branch":"main","origin_kind":"session","origin_agent_sync_id":"agent-1","origin_conversation":"conv-origin-1","origin_device_fingerprint":"` + goldenFingerprint + `","reviewer_kind":"user","host_kind":"server","status":"pending","round":1,"head_sha":"1111111111111111111111111111111111111111","human_verdict_round":0,"createtime":1700000000000,"updatetime":1700000001000}`,
+					},
+					{
+						ID: 2, UserID: goldenUserID, Kind: sync_entity.KindReviewActivity,
+						SyncID: "01JZ7W2A8KZ4R5T6Y7U8ACTV01", Version: 12,
+						Payload: `{"review_sync_id":"01JZ7W2A8KZ4R5T6Y7U8REVW01","kind":"created","actor_kind":"user","at":1700000000000,"round":1,"head_sha":"1111111111111111111111111111111111111111","base_sha":"0000000000000000000000000000000000000000","commits":[{"sha":"1111111111111111111111111111111111111111","subject":"init"}],"ok":false}`,
+					},
+					{
+						ID: 3, UserID: goldenUserID, Kind: sync_entity.KindReviewThread,
+						SyncID: "01JZ7W2A8KZ4R5T6Y7U8THRD01", Version: 13,
+						Payload: `{"review_sync_id":"01JZ7W2A8KZ4R5T6Y7U8REVW01","round":1,"path":"auth.go","side":"source","start_line":10,"end_line":12,"snippet":"x := 1","resolved":false,"draft":false,"createtime":1700000002000,"updatetime":1700000002000}`,
+					},
+					{
+						ID: 4, UserID: goldenUserID, Kind: sync_entity.KindReviewComment,
+						SyncID: "01JZ7W2A8KZ4R5T6Y7U8COMM01", Version: 14,
+						Payload: `{"review_sync_id":"01JZ7W2A8KZ4R5T6Y7U8REVW01","thread_sync_id":"01JZ7W2A8KZ4R5T6Y7U8THRD01","actor_kind":"user","body":"rename variable","createtime":1700000003000}`,
+					},
+				}, nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+		{
+			name:   "reviews-submit-changes",
+			method: http.MethodPost,
+			path:   "/v1/reviews/01JZ7W2A8KZ4R5T6Y7U8REVW01/submit",
+			body:   `{"verdict":"changes","summary":"please address comments"}`,
+			arrange: func(m *syncMocks) {
+				m.state.EXPECT().LockAccountSeq(gomock.Any(), goldenUserID).Return(nil)
+				m.object.EXPECT().FindForUpdate(gomock.Any(), goldenUserID, "01JZ7W2A8KZ4R5T6Y7U8REVW01").Return(&sync_entity.SyncObject{
+					ID: 1, UserID: goldenUserID, Kind: sync_entity.KindReview,
+					SyncID: "01JZ7W2A8KZ4R5T6Y7U8REVW01", Version: 11,
+					Payload: `{"project_sync_id":"` + projectSyncID + `","title":"Fix login flow","description":"details","source_branch":"feat/login","base_branch":"main","origin_kind":"session","origin_agent_sync_id":"agent-1","origin_conversation":"conv-origin-1","origin_device_fingerprint":"` + goldenFingerprint + `","reviewer_kind":"user","host_kind":"server","status":"pending","round":1,"head_sha":"1111111111111111111111111111111111111111","human_verdict_round":0,"createtime":1700000000000,"updatetime":1700000001000}`,
+				}, nil)
+				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, gomock.Any()).Return([]*sync_entity.SyncObject{
+					{
+						ID: 3, UserID: goldenUserID, Kind: sync_entity.KindReviewThread,
+						SyncID: "01JZ7W2A8KZ4R5T6Y7U8THRD01", Version: 13,
+						Payload: `{"review_sync_id":"01JZ7W2A8KZ4R5T6Y7U8REVW01","round":1,"path":"auth.go","side":"source","start_line":10,"end_line":12,"snippet":"x := 1","resolved":false,"draft":true,"createtime":1700000002000,"updatetime":1700000002000}`,
+					},
+					{
+						ID: 4, UserID: goldenUserID, Kind: sync_entity.KindReviewComment,
+						SyncID: "01JZ7W2A8KZ4R5T6Y7U8COMM01", Version: 14,
+						Payload: `{"review_sync_id":"01JZ7W2A8KZ4R5T6Y7U8REVW01","thread_sync_id":"01JZ7W2A8KZ4R5T6Y7U8THRD01","actor_kind":"user","body":"rename variable","createtime":1700000003000}`,
+					},
+				}, nil)
+				var ver int64 = 20
+				m.state.EXPECT().NextVersion(gomock.Any(), goldenUserID, int64(1)).DoAndReturn(
+					func(context.Context, int64, int64) (int64, error) {
+						ver++
+						return ver, nil
+					}).Times(3)
+				m.object.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil).Times(3)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
 	}
 }
 

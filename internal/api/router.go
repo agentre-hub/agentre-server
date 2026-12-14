@@ -26,6 +26,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/controller/relay_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/relay_ctr/relayws"
 	"github.com/agentre-hub/agentre-server/internal/controller/release_ctr"
+	"github.com/agentre-hub/agentre-server/internal/controller/review_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/saved_session_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/sessionimport_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/stats_ctr"
@@ -43,6 +44,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/personal_token_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/portforward_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/relay_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/review_svc"
 )
 
 // RouterDeps 由 main.go 注入。
@@ -84,6 +86,8 @@ type RouterDeps struct {
 	PersonalTokens personal_token_svc.PersonalTokenSvc
 	// Git 是托管 git 仓库服务。留给测试注入；为空时取 git_repo_svc.Default()。
 	Git git_repo_svc.GitRepoSvc
+	// Review 是控制台审阅服务。留给测试注入；为空时取 review_svc.Default()。
+	Review review_svc.ReviewSvc
 
 	// drainer 由 Router 在装配时填上：进程收到停止信号时,用它把这个副本手里的
 	// 长连接逐条礼貌关掉(见 DrainRelays)。
@@ -202,6 +206,7 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	releaseCtr := release_ctr.New()
 	personalTokenCtr := personal_token_ctr.New(r.PersonalTokens)
 	gitCtr := git_ctr.New(r.Git)
+	reviewCtr := review_ctr.New(r.Review)
 	// 端口转发子域链接（spec 2026-09-21-port-forward-subdomain「地址与路由」）：
 	// 归属判定复用 device_svc.Default()（与 portforward_ctr.New 那一份同一个
 	// DeviceLookup 口径），分配器留给测试注入；为空时取本进程那份
@@ -406,6 +411,22 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		// 托管 git 仓库列表与上游同步（契约 C5）：会话或设备访问。
 		gitCtr.ListRepos,
 		gitCtr.SyncRepo,
+		// 控制台审阅模块（契约 C5）：读写审阅同步对象，与看板同组（浏览器会话 + CSRF，
+		// 或设备令牌；个人令牌不进入本组）。
+		reviewCtr.List,
+		reviewCtr.Get,
+		reviewCtr.Create,
+		reviewCtr.Patch,
+		reviewCtr.Ready,
+		reviewCtr.Submit,
+		reviewCtr.Close,
+		reviewCtr.Reopen,
+		reviewCtr.Merged,
+		reviewCtr.Upstream,
+		reviewCtr.CreateThread,
+		reviewCtr.UpdateThread,
+		reviewCtr.DeleteThread,
+		reviewCtr.CreateComment,
 	)
 	// 托管 git 仓库读/合并/推回上游端点（契约 C5）：裸 gin 处理器以便将 gitkit.Error 写成
 	// 带 {code, detail, files} 的结构化错误信封。

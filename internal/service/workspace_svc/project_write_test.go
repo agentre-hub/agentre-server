@@ -314,6 +314,9 @@ func TestDeleteOrgObject_GivenProjectWithSubtree_ThenDescendantsMembersAndLocati
 		{ID: 8, Kind: sync_entity.KindProjectLocation, SyncID: "pl-x", ScopeSyncID: "proj-x",
 			AgentredFingerprint: "fp-1", Payload: mustJSON(t, map[string]any{"path": "/srv/x"})},
 	}, nil)
+	mObj.EXPECT().ListByKinds(gomock.Any(), int64(7), []string{
+		sync_entity.KindReview, sync_entity.KindReviewActivity, sync_entity.KindReviewThread, sync_entity.KindReviewComment,
+	}).Return(nil, nil)
 
 	// 级联的每一行各吃一个版本号（tombstoneCascade 的做法），
 	// 主行最后落，因此它拿到的是最高的那一个。
@@ -371,6 +374,9 @@ func TestDeleteOrgObject_GivenLeafProject_ThenOnlyItselfIsTombstoned(t *testing.
 	}).Return([]*sync_entity.SyncObject{
 		{ID: 1, Kind: sync_entity.KindProject, SyncID: "proj-a", Payload: `{"name":"A"}`},
 	}, nil)
+	mObj.EXPECT().ListByKinds(gomock.Any(), int64(7), []string{
+		sync_entity.KindReview, sync_entity.KindReviewActivity, sync_entity.KindReviewThread, sync_entity.KindReviewComment,
+	}).Return(nil, nil)
 	mState.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(310), nil)
 	var saved *sync_entity.SyncObject
 	mObj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
@@ -550,6 +556,9 @@ func TestDeleteOrgObject_GivenProjectWithSubtree_ThenTheWholeCascadeIsOneTransac
 		{ID: 3, Kind: sync_entity.KindProjectAgent, SyncID: "pa-b", Payload: mustJSON(t, map[string]any{
 			"project_sync_id": "proj-b", "agent_sync_id": "agent-1"})},
 	}, nil)
+	mObj.EXPECT().ListByKinds(gomock.Any(), int64(7), []string{
+		sync_entity.KindReview, sync_entity.KindReviewActivity, sync_entity.KindReviewThread, sync_entity.KindReviewComment,
+	}).Return(nil, nil)
 
 	var allocatedInTx []bool
 	var version int64 = 300
@@ -606,4 +615,55 @@ func TestAccountProjects_GivenDefaultDeviceInPayload_ThenItIsCarried(t *testing.
 	}
 	assert.Equal(t, "fp-nuc", byID["proj-1"].DefaultDeviceFingerprint)
 	assert.Empty(t, byID["proj-2"].DefaultDeviceFingerprint)
+}
+
+func TestDeleteOrgObject_GivenProjectWithReviews_ThenReviewsAndChildrenAreTombstonedInSameTx(t *testing.T) {
+	ctx, txLog, mObj, _, _, svc := setupWorkspaceTxTest(t)
+	mState := registerSyncStateMock(t)
+	registerAccountChanStub(t)
+
+	mObj.EXPECT().FindForUpdate(gomock.Any(), int64(7), "proj-a").Return(
+		liveOrgRow(1, sync_entity.KindProject, "proj-a", `{"name":"A"}`), nil)
+	mObj.EXPECT().ListByKinds(gomock.Any(), int64(7), []string{
+		sync_entity.KindProject, sync_entity.KindProjectAgent, sync_entity.KindProjectLocation, sync_entity.KindMemory,
+	}).Return([]*sync_entity.SyncObject{
+		{ID: 1, Kind: sync_entity.KindProject, SyncID: "proj-a", Payload: `{"name":"A"}`},
+		{ID: 2, Kind: sync_entity.KindProject, SyncID: "proj-b", Payload: `{"name":"B","parent_sync_id":"proj-a"}`},
+	}, nil)
+	mObj.EXPECT().ListByKinds(gomock.Any(), int64(7), []string{
+		sync_entity.KindReview, sync_entity.KindReviewActivity, sync_entity.KindReviewThread, sync_entity.KindReviewComment,
+	}).Return([]*sync_entity.SyncObject{
+		{ID: 101, Kind: sync_entity.KindReview, SyncID: "rev-a", Payload: `{"project_sync_id":"proj-a"}`},
+		{ID: 102, Kind: sync_entity.KindReview, SyncID: "rev-b", Payload: `{"project_sync_id":"proj-b"}`},
+		{ID: 103, Kind: sync_entity.KindReview, SyncID: "rev-x", Payload: `{"project_sync_id":"proj-x"}`},
+		{ID: 104, Kind: sync_entity.KindReviewActivity, SyncID: "act-a", Payload: `{"review_sync_id":"rev-a"}`},
+		{ID: 105, Kind: sync_entity.KindReviewThread, SyncID: "th-b", Payload: `{"review_sync_id":"rev-b"}`},
+		{ID: 106, Kind: sync_entity.KindReviewComment, SyncID: "cm-b", Payload: `{"review_sync_id":"rev-b"}`},
+		{ID: 107, Kind: sync_entity.KindReviewComment, SyncID: "cm-x", Payload: `{"review_sync_id":"rev-x"}`},
+	}, nil)
+
+	var version int64 = 900
+	mState.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).DoAndReturn(
+		func(context.Context, int64, int64) (int64, error) { version++; return version, nil }).AnyTimes()
+	tombstoned := map[int64]bool{}
+	mObj.EXPECT().Tombstone(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(ctx context.Context, id, _, _ int64) (int64, error) {
+			assert.True(t, hubtest.InTransaction(ctx))
+			tombstoned[id] = true
+			return 1, nil
+		}).AnyTimes()
+	mObj.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
+
+	_, err := svc.DeleteOrgObject(ctx, OrgWriteInput{UserID: 7, Kind: sync_entity.KindProject, SyncID: "proj-a"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{hubtest.TxBegin, hubtest.TxCommit}, txLog.Events())
+	assert.ElementsMatch(t, []int64{2, 101, 102, 104, 105, 106}, keysOfInt64Bool(tombstoned))
+}
+
+func keysOfInt64Bool(m map[int64]bool) []int64 {
+	out := make([]int64, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
 }

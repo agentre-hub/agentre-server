@@ -268,3 +268,33 @@ const (
 	// 上限。在线态在 Redis 里、SQL 筛不了，只能请管理员先加上别的筛选条件。
 	AdminDeviceFilterTooWide = 31409
 )
+
+// 审阅 31500~31599（与 pkg/syncwire/review 的结构化错误码一一对应）
+const (
+	// ReviewNothingToReview 源分支与基线分支相同，或没有可审阅的新提交。
+	ReviewNothingToReview = 31500
+	// ReviewNoNewCommits 请求重审时源分支没有新的提交。
+	ReviewNoNewCommits = 31501
+	// ReviewNeedsContent 提交「需修改」时既没有整体意见也没有评论。
+	ReviewNeedsContent = 31502
+	// ReviewNeedsFixer 提交「需修改」但没有来源会话也没有指定修复 Agent。
+	ReviewNeedsFixer = 31503
+	// ReviewNotOpen 审阅已合并或已关闭，不再接受该操作。
+	ReviewNotOpen = 31504
+	// ReviewNotReviewer 操作者不是该审阅指定的审阅者。
+	ReviewNotReviewer = 31505
+	// ReviewNotApproved 审阅尚未通过，不能记录合并。
+	ReviewNotApproved = 31506
+	// ReviewSourceMoved 源分支头提交已变化，与通过时的提交不一致。
+	ReviewSourceMoved = 31507
+	// ReviewWrongStatus 当前审阅状态不允许执行该操作。
+	ReviewWrongStatus = 31508
+	// ReviewAmbiguousID 短标识命中了多条审阅。
+	ReviewAmbiguousID = 31509
+	// ReviewNotFound 审阅、对话串或动态不存在（或不属于当前账号）。
+	ReviewNotFound = 31510
+	// ReviewThreadNotDraft 仅草稿对话串支持编辑或删除。
+	ReviewThreadNotDraft = 31511
+	// ReviewThreadIsDraft 仅已发布的对话串支持标记已解决或重新打开。
+	ReviewThreadIsDraft = 31512
+)

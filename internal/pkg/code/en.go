@@ -110,4 +110,18 @@ var en = map[int]string{
 	AdminConfirmMismatch:     "the confirm email does not match this account's email",
 	AdminCurrentSession:      "you cannot end the session you are currently using",
 	AdminDeviceFilterTooWide: "too many devices match; narrow it down by kind or version",
+
+	ReviewNothingToReview: "there are no commits to review between the base and source branches",
+	ReviewNoNewCommits:    "there are no new commits since the previous round",
+	ReviewNeedsContent:    "requesting changes requires a summary or at least one comment",
+	ReviewNeedsFixer:      "select a fix agent because this review has no origin session",
+	ReviewNotOpen:         "this review is no longer open",
+	ReviewNotReviewer:     "you are not the assigned reviewer for this review",
+	ReviewNotApproved:     "this review must be approved before merging",
+	ReviewSourceMoved:     "the source branch head moved after approval",
+	ReviewWrongStatus:     "this action is not allowed in the current review status",
+	ReviewAmbiguousID:     "the review short ID matches multiple reviews",
+	ReviewNotFound:        "review not found",
+	ReviewThreadNotDraft:  "only draft threads can be edited or deleted",
+	ReviewThreadIsDraft:   "draft threads cannot be resolved before submission",
 }

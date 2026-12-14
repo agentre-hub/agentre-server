@@ -321,3 +321,18 @@ func TestAtomicWrite_GivenProviderCreateWithoutEnabled_ThenCreatedDisabled(t *te
 	require.NoError(t, json.Unmarshal([]byte(plain), &payload))
 	assert.False(t, payload.Enabled)
 }
+
+func TestAtomicWrite_GivenProjectDeleteWithReviews_ThenReviewsAreTombstonedInSameTx(t *testing.T) {
+	rows := append(fixtureRows(),
+		&sync_entity.SyncObject{ID: 70, Kind: sync_entity.KindReview, SyncID: "rev-1", Payload: `{"project_sync_id":"proj-1"}`},
+		&sync_entity.SyncObject{ID: 71, Kind: sync_entity.KindReviewActivity, SyncID: "act-1", Payload: `{"review_sync_id":"rev-1"}`},
+		&sync_entity.SyncObject{ID: 72, Kind: sync_entity.KindReviewThread, SyncID: "th-1", Payload: `{"review_sync_id":"rev-1"}`},
+		&sync_entity.SyncObject{ID: 73, Kind: sync_entity.KindReviewComment, SyncID: "cm-1", Payload: `{"review_sync_id":"rev-1"}`},
+	)
+	ctx, st, rec := setupStore(t, rows)
+
+	require.NoError(t, runWrite(ctx, &agentrewire.CtlWriteRequest{
+		Op: agentrewire.CtlOp_CTL_OP_DELETE, Kind: agentrewire.CtlKind_CTL_KIND_PROJECT, Id: 60,
+	}))
+	assertOneCommitOneSignal(t, st, rec, []string{"pa-1", "loc-1", "act-1", "th-1", "cm-1", "rev-1", "proj-1"})
+}

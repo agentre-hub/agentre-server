@@ -34,6 +34,11 @@ const (
 	// 记忆条目：归属以 owner_kind + owner_sync_id 引用 agent / 部门 / 项目；删除归属方时
 	// 控制台一并给名下记忆落墓碑（workspace_svc.cascadeMemoryDelete）。
 	KindMemory = syncwire.KindMemory
+	// 审阅四件（契约 C2）：审阅主体、仅追加动态、行评论对话串、评论。
+	KindReview         = syncwire.KindReview
+	KindReviewActivity = syncwire.KindReviewActivity
+	KindReviewThread   = syncwire.KindReviewThread
+	KindReviewComment  = syncwire.KindReviewComment
 )
 
 // SyncObject 是同步组的一行。

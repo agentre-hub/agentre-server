@@ -118,4 +118,18 @@ var zhCN = map[int]string{
 	AdminConfirmMismatch:     "确认邮箱与这个账号的邮箱不一致",
 	AdminCurrentSession:      "不能结束自己正在使用的这条登录",
 	AdminDeviceFilterTooWide: "符合条件的设备太多，请再加上设备类型或版本筛选",
+
+	ReviewNothingToReview: "源分支与基线分支之间没有可审阅的提交",
+	ReviewNoNewCommits:    "自上一轮以来没有新的提交",
+	ReviewNeedsContent:    "提交「需修改」需要填写整体意见或至少一条评论",
+	ReviewNeedsFixer:      "该审阅没有来源会话，请先指定一个修复 Agent",
+	ReviewNotOpen:         "该审阅已结束，不能再修改",
+	ReviewNotReviewer:     "当前操作者不是该审阅指定的审阅者",
+	ReviewNotApproved:     "审阅尚未通过，不能合并",
+	ReviewSourceMoved:     "源分支已更新，与通过时的提交不一致",
+	ReviewWrongStatus:     "当前审阅状态不允许此操作",
+	ReviewAmbiguousID:     "该短标识匹配到多条审阅，请使用更长的标识",
+	ReviewNotFound:        "审阅不存在",
+	ReviewThreadNotDraft:  "只有未提交的草稿对话串可以编辑或删除",
+	ReviewThreadIsDraft:   "草稿对话串在提交前不能标记已解决",
 }
