@@ -1,6 +1,7 @@
 package automation_entity
 
 import (
+	"bytes"
 	"encoding/base64"
 	"strings"
 	"testing"
@@ -29,14 +30,18 @@ func TestNewWebhookToken_Then32RandomBytesBase64URL(t *testing.T) {
 
 // 入口拿到的 token 来自 URL，先按形状挡一遍：不是 43 个 URL 安全字符就不必去查库。
 func TestValidWebhookToken_GivenMalformedValues_ThenFalse(t *testing.T) {
-	valid, err := NewWebhookToken()
-	require.NoError(t, err)
+	// 固定 32 字节（0xfb/0xff 交替），标准 base64 必然含 '+' 与 '/'，避免随机字节凑巧
+	// 落在 base64url 字母表里导致用例偶发失败。
+	raw := bytes.Repeat([]byte{0xfb, 0xff}, WebhookTokenBytes/2)
+	valid := base64.RawURLEncoding.EncodeToString(raw)
+	require.True(t, ValidWebhookToken(valid))
+
 	for name, token := range map[string]string{
 		"empty":         "",
 		"too short":     valid[:len(valid)-1],
 		"too long":      valid + "A",
 		"padding":       valid[:len(valid)-1] + "=",
-		"standard b64":  strings.NewReplacer("-", "+", "_", "/").Replace(valid),
+		"standard b64":  base64.RawStdEncoding.EncodeToString(raw),
 		"whitespace":    valid[:len(valid)-1] + " ",
 		"control char":  valid[:len(valid)-1] + "\x00",
 		"way over size": strings.Repeat("A", MaxWebhookTokenBytes+1),
