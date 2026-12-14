@@ -1650,4 +1650,19 @@ describe("createConsoleAppsPort", () => {
       managed: false,
     });
   });
+
+  it("joinAppOpenUrl blocks protocol-relative, backslash, and control-char host escapes", () => {
+    const base = "https://abc123456789.fw.example.com/";
+    expect(joinAppOpenUrl(base, "/dashboard?tab=1")).toBe(
+      "https://abc123456789.fw.example.com/dashboard?tab=1",
+    );
+    expect(joinAppOpenUrl(base, "sub/page")).toBe(
+      "https://abc123456789.fw.example.com/sub/page",
+    );
+    // 协议相对路径、反斜杠与控制字符不得越出端口转发子域主机。
+    expect(joinAppOpenUrl(base, "//evil.example/phish")).toBe(base);
+    expect(joinAppOpenUrl(base, "/\\evil.example/phish")).toBe(base);
+    expect(joinAppOpenUrl(base, "/\t/evil.example/phish")).toBe(base);
+    expect(joinAppOpenUrl(base, "///evil.example/phish")).toBe(base);
+  });
 });

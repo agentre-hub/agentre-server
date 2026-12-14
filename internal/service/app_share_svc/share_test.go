@@ -396,3 +396,62 @@ func TestUpdateContentAndDelete(t *testing.T) {
 	require.NoError(t, svc.Delete(ctx, 7, 55))
 	assert.NoError(t, sqlMock.ExpectationsWereMet())
 }
+
+func TestUpdateContent_RejectsClosedShare(t *testing.T) {
+	setForwardDomain(t, "apps.example.com")
+	ctx, svc, mShare, _ := newTestService(t)
+
+	closed := &app_share_entity.AppShare{
+		ID:     55,
+		UserID: 7,
+		Kind:   app_share_entity.KindWeb,
+		Ref:    "web-1",
+		Prefix: "s-abcdefghijklmnopqrst",
+		Status: app_share_entity.StatusOff,
+	}
+	mShare.EXPECT().FindByID(gomock.Any(), int64(55)).Return(closed, nil)
+
+	_, err := svc.UpdateContent(ctx, 7, 55, "<h1>stale</h1>")
+	requireCode(t, err, http.StatusBadRequest, code.InvalidParameter)
+}
+
+func TestOpen_ReopenExpiredShareWithEmptyExpiryClearsExpiredTimestamp(t *testing.T) {
+	setForwardDomain(t, "apps.example.com")
+	ctx, _, sqlMock := hubtest.Database(t)
+	hubtest.Redis(t)
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mShare := mock_app_share_repo.NewMockAppShareRepo(ctrl)
+	svc := New(Config{PublicURL: "https://console.example.com"}, mShare, redis.Default())
+	now := int64(1_700_000_000_000)
+	svc.now = func() int64 { return now }
+
+	expired := &app_share_entity.AppShare{
+		ID:        66,
+		UserID:    7,
+		Kind:      app_share_entity.KindWeb,
+		Ref:       "web-exp",
+		Prefix:    "s-abcdefghijklmnopqrst",
+		Status:    app_share_entity.StatusOn,
+		ExpiresAt: now - 10_000,
+	}
+	mShare.EXPECT().FindByTarget(gomock.Any(), int64(7), app_share_entity.KindWeb, "web-exp", "").Return(expired, nil)
+	sqlMock.ExpectBegin()
+	mShare.EXPECT().Update(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, s *app_share_entity.AppShare) error {
+		assert.Equal(t, app_share_entity.StatusOn, s.Status)
+		assert.Equal(t, int64(0), s.ExpiresAt, "重新打开已过期分享且未指定有效期时必须清除过期时间")
+		return nil
+	})
+	mShare.EXPECT().UpsertContent(gomock.Any(), gomock.Any()).Return(nil)
+	sqlMock.ExpectCommit()
+
+	v, err := svc.Open(ctx, 7, OpenInput{
+		Kind: app_share_entity.KindWeb,
+		Ref:  "web-exp",
+		HTML: "<h1>back</h1>",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), v.ExpiresAt)
+	assert.NoError(t, sqlMock.ExpectationsWereMet())
+}

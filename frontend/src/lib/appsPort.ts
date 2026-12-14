@@ -388,14 +388,27 @@ function domainUnavailableShareView(): AppShareView {
   };
 }
 
+function hasUnsafePathChar(path: string): boolean {
+  for (let i = 0; i < path.length; i += 1) {
+    const code = path.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f || code === 0x5c) return true;
+  }
+  return false;
+}
+
 /** 将端口转发根地址与 `APP_OPEN` 返回的入口路径拼为可导航地址，防止双斜杠或越出主机。 */
 export function joinAppOpenUrl(baseUrl: string, entryPath?: string): string {
   const cleanPath = (entryPath ?? "").trim();
   if (!cleanPath || cleanPath === "/") return baseUrl;
+  // 控制字符与反斜杠在 WHATWG URL 解析中可能被折叠或转成斜杠，与协议相对路径一起拒绝。
+  if (hasUnsafePathChar(cleanPath)) return baseUrl;
   try {
     const base = new URL(baseUrl);
     const normalized = cleanPath.startsWith("/") ? cleanPath : `/${cleanPath}`;
-    return new URL(normalized, base.origin).toString();
+    if (normalized.startsWith("//")) return baseUrl;
+    const resolved = new URL(normalized, base.origin);
+    if (resolved.origin !== base.origin) return baseUrl;
+    return resolved.toString();
   } catch {
     return baseUrl;
   }

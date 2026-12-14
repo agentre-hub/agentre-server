@@ -180,6 +180,24 @@ func TestCreatePlugin_RejectsSecretInConfigAndDirectorySourceAndInvalidLink(t *t
 		require.ErrorAs(t, err, &httpErr)
 		assert.Equal(t, code.InvalidParameter, httpErr.Code)
 	})
+
+	t.Run("index source rejects unsafe url, plain http archive, and flag-like ref", func(t *testing.T) {
+		for _, src := range []syncwire.PluginSourceRef{
+			{Type: syncwire.PluginSourceIndex, URL: "file:///etc/passwd"},
+			{Type: syncwire.PluginSourceIndex, URL: "ext::sh -c id"},
+			{Type: syncwire.PluginSourceIndex, URL: "-oProxyCommand=id"},
+			{Type: syncwire.PluginSourceIndex, Archive: "http://example.com/pkg.tar.gz"},
+			{Type: syncwire.PluginSourceGit, URL: "https://github.com/acme/plugins", Ref: "--upload-pack=evil"},
+		} {
+			p := validPluginPayload()
+			p.Source = src
+			_, err := New().CreatePlugin(ctx, PluginCreateInput{UserID: 7, Payload: p})
+			require.Errorf(t, err, "source %+v should be rejected", src)
+			var httpErr *httputils.Error
+			require.ErrorAs(t, err, &httpErr)
+			assert.Equal(t, code.InvalidParameter, httpErr.Code)
+		}
+	})
 }
 
 func TestCreatePlugin_DuplicateKeyRejectedWithConflict(t *testing.T) {
@@ -327,6 +345,50 @@ func TestUpdatePlugin_RemovePersonExternalIDRemovesOnlyTargetPerson(t *testing.T
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
+func TestUpdatePlugin_LinkAndRemovePersonExternalIDBothApply(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+	objRepo, stateRepo, _ := setupPluginSvcTest(t)
+
+	raw := `{
+		"key":"telegram","name":"Telegram","version":"1.0.0","enabled":true,
+		"source":{"type":"git","url":"https://github.com/agentre-hub/extensions"},
+		"manifest":{"events":["turn.ended"],"callbacks":["reply"]},
+		"placement":{"mode":"device","device_fingerprint":"fp-1"},
+		"link":{"can":{"reply":true,"approve":true,"create":false},"people":[{"external_id":"u-1","name":"Alice","bound_at":1},{"external_id":"u-2","name":"Bob","bound_at":2}]}
+	}`
+
+	mock.ExpectBegin()
+	stateRepo.EXPECT().LockAccountSeq(gomock.Any(), int64(7)).Return(nil)
+	objRepo.EXPECT().FindForUpdate(gomock.Any(), int64(7), "plug-tg").Return(&sync_entity.SyncObject{
+		SyncID: "plug-tg", UserID: 7, Kind: sync_entity.KindPlugin, Version: 20, Payload: raw,
+	}, nil)
+	stateRepo.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(21), nil)
+	var saved *sync_entity.SyncObject
+	objRepo.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ any, row *sync_entity.SyncObject) error {
+		saved = row
+		return nil
+	})
+	mock.ExpectCommit()
+
+	extID := "u-1"
+	_, err := New().UpdatePlugin(ctx, PluginUpdateInput{
+		UserID: 7,
+		SyncID: "plug-tg",
+		Link: &syncwire.PluginLink{
+			Can: syncwire.PluginLinkCapabilities{Reply: false, Approve: true, Create: false},
+		},
+		RemovePersonExternalID: &extID,
+	})
+	require.NoError(t, err)
+	var parsed syncwire.PluginPayload
+	require.NoError(t, json.Unmarshal([]byte(saved.Payload), &parsed))
+	require.NotNil(t, parsed.Link)
+	assert.False(t, parsed.Link.Can.Reply)
+	require.Len(t, parsed.Link.People, 1)
+	assert.Equal(t, "u-2", parsed.Link.People[0].ExternalID)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
 func TestDeletePlugin_TombstonesAndBroadcasts(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	objRepo, stateRepo, chanStub := setupPluginSvcTest(t)
@@ -405,6 +467,15 @@ func TestPluginSources_ListCreateDuplicateAndDelete(t *testing.T) {
 			require.ErrorAs(t, err, &httpErr)
 			assert.Equal(t, code.InvalidParameter, httpErr.Code)
 		}
+		_, err := New().CreatePluginSource(ctx, PluginSourceCreateInput{
+			UserID: 7,
+			URL:    "https://github.com/acme/plugins",
+			Ref:    "--upload-pack=evil",
+		})
+		require.Error(t, err)
+		var httpErr *httputils.Error
+		require.ErrorAs(t, err, &httpErr)
+		assert.Equal(t, code.InvalidParameter, httpErr.Code)
 	})
 
 	t.Run("rejects duplicate url and ref", func(t *testing.T) {

@@ -87,7 +87,7 @@ func newNoRouteHandlerFS(sub fs.FS) (gin.HandlerFunc, error) {
 			return
 		}
 		setCacheHeaders(c, path)
-		if path == PluginOAuthCallbackPath {
+		if strings.TrimRight(path, "/") == PluginOAuthCallbackPath {
 			// 授权码只交给前端脚本经中继转给目标设备：server 不留存 query，禁止 Referer 泄漏与缓存。
 			c.Request.URL.RawQuery = ""
 			c.Writer.Header().Set("Referrer-Policy", "no-referrer")

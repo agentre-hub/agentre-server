@@ -217,29 +217,35 @@ func (s *workspaceSvc) UpdatePlugin(ctx context.Context, in PluginUpdateInput) (
 		if in.AgentSyncIDs != nil {
 			fields["agent_sync_ids"] = dedupeTrimmedStrings(*in.AgentSyncIDs)
 		}
+		var nextLink *syncwire.PluginLink
 		if in.Link != nil {
-			nextLink := *in.Link
+			copied := *in.Link
 			// 绑定人员只通过绑定流程与解绑接口变更，表单提交不能用旧列表覆盖服务端最新绑定。
 			if cur.Link != nil {
-				nextLink.People = slices.Clone(cur.Link.People)
+				copied.People = slices.Clone(cur.Link.People)
 			} else {
-				nextLink.People = nil
+				copied.People = nil
 			}
-			fields["link"] = nextLink
+			nextLink = &copied
 		}
 		if in.RemovePersonExternalID != nil {
 			target := strings.TrimSpace(*in.RemovePersonExternalID)
-			if target != "" && cur.Link != nil {
-				nextLink := *cur.Link
-				filtered := make([]syncwire.PluginBoundPerson, 0, len(cur.Link.People))
-				for _, person := range cur.Link.People {
+			if target != "" && (nextLink != nil || cur.Link != nil) {
+				if nextLink == nil {
+					copied := *cur.Link
+					nextLink = &copied
+				}
+				filtered := make([]syncwire.PluginBoundPerson, 0, len(nextLink.People))
+				for _, person := range nextLink.People {
 					if person.ExternalID != target {
 						filtered = append(filtered, person)
 					}
 				}
 				nextLink.People = filtered
-				fields["link"] = nextLink
 			}
+		}
+		if nextLink != nil {
+			fields["link"] = *nextLink
 		}
 
 		mergedStr, err := orgwrite.MergeFields(row.Payload, fields)
@@ -312,7 +318,7 @@ func (s *workspaceSvc) ListPluginSources(ctx context.Context, userID int64) ([]P
 func (s *workspaceSvc) CreatePluginSource(ctx context.Context, in PluginSourceCreateInput) (*OrgWriteResult, error) {
 	rawURL := strings.TrimSpace(in.URL)
 	ref := strings.TrimSpace(in.Ref)
-	if !isValidPluginSourceURL(rawURL) || hasControlChar(ref) {
+	if !isValidPluginSourceURL(rawURL) || !isValidPluginSourceRef(ref) {
 		return nil, i18n.NewError(ctx, code.InvalidParameter)
 	}
 	name := strings.TrimSpace(in.Name)
@@ -464,6 +470,9 @@ func validatePluginPayload(ctx context.Context, p syncwire.PluginPayload, raw []
 	if !pluginKeyRe.MatchString(p.Key) || strings.TrimSpace(p.Name) == "" {
 		return i18n.NewError(ctx, code.InvalidParameter)
 	}
+	if !isValidPluginSourceRef(p.Source.Ref) {
+		return i18n.NewError(ctx, code.InvalidParameter)
+	}
 	switch p.Source.Type {
 	case syncwire.PluginSourceRemote:
 		if !isSafeHTTPOrHTTPSURL(p.Source.URL) {
@@ -476,7 +485,10 @@ func validatePluginPayload(ctx context.Context, p syncwire.PluginPayload, raw []
 			return i18n.NewError(ctx, code.InvalidParameter)
 		}
 	case syncwire.PluginSourceIndex:
-		if p.Source.Archive != "" && !isSafeHTTPOrHTTPSURL(p.Source.Archive) {
+		if p.Source.URL != "" && !isValidPluginSourceURL(p.Source.URL) {
+			return i18n.NewError(ctx, code.InvalidParameter)
+		}
+		if p.Source.Archive != "" && !isSafeHTTPSURL(p.Source.Archive) {
 			return i18n.NewError(ctx, code.InvalidParameter)
 		}
 		if p.Source.URL == "" && p.Source.Archive == "" {
@@ -526,6 +538,21 @@ func validatePluginPayload(ctx context.Context, p syncwire.PluginPayload, raw []
 		return i18n.NewError(ctx, code.InvalidParameter)
 	}
 	return nil
+}
+
+func isSafeHTTPSURL(raw string) bool {
+	if raw == "" || hasControlChar(raw) {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return u.Scheme == "https"
+}
+
+func isValidPluginSourceRef(ref string) bool {
+	return !hasControlChar(ref) && !strings.HasPrefix(ref, "-")
 }
 
 func isSafeHTTPOrHTTPSURL(raw string) bool {

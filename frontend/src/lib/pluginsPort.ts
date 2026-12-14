@@ -1400,9 +1400,6 @@ export function createConsolePluginsPort(
           res.error || undefined,
         );
       }
-      if (res.error) {
-        return { doc, fetchedAt };
-      }
       return { doc, fetchedAt };
     } catch (err) {
       throw toPluginPortError(err);

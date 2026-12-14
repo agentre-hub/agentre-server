@@ -135,5 +135,25 @@ func TestNoRouteHandler_PluginOAuthCallbackPrivacy(t *testing.T) {
 				convey.So(f.String, convey.ShouldNotContainSubstring, opaqueState)
 			}
 		}
+
+		// 带尾斜杠的回调路径同样由 React Router 命中回调页，必须同样清除 query 并下发防泄漏响应头。
+		logs.TakeAll()
+		reqSlash := httptest.NewRequest(http.MethodGet,
+			PluginOAuthCallbackPath+"/?code="+secretCode+"&state="+opaqueState, nil)
+		wSlash := httptest.NewRecorder()
+		engine.ServeHTTP(wSlash, reqSlash)
+
+		convey.So(wSlash.Code, convey.ShouldEqual, http.StatusOK)
+		convey.So(wSlash.Header().Get("Referrer-Policy"), convey.ShouldEqual, "no-referrer")
+		convey.So(wSlash.Header().Get("Cache-Control"), convey.ShouldEqual, "no-store")
+		convey.So(reqSlash.URL.RawQuery, convey.ShouldBeEmpty)
+		for _, entry := range logs.All() {
+			convey.So(entry.Message, convey.ShouldNotContainSubstring, secretCode)
+			convey.So(entry.Message, convey.ShouldNotContainSubstring, opaqueState)
+			for _, f := range entry.Context {
+				convey.So(f.String, convey.ShouldNotContainSubstring, secretCode)
+				convey.So(f.String, convey.ShouldNotContainSubstring, opaqueState)
+			}
+		}
 	})
 }

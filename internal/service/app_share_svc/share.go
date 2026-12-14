@@ -431,7 +431,7 @@ func (s *Shares) reopenExisting(
 		updated.PasswordHash = p.passwordHash
 		updated.PasswordVersion++
 	}
-	if p.expirySet {
+	if p.expirySet || existing.IsExpired(p.nowMs) {
 		updated.ExpiresAt = p.expiresAt
 	}
 	updated.Updatetime = p.nowMs
@@ -632,7 +632,7 @@ func (s *Shares) UpdateContent(ctx context.Context, userID, shareID int64, html 
 	if row == nil || row.UserID != userID {
 		return nil, i18n.NewNotFoundError(ctx, code.AppShareNotFound)
 	}
-	if row.Kind != app_share_entity.KindWeb {
+	if row.Kind != app_share_entity.KindWeb || row.Status != app_share_entity.StatusOn {
 		return nil, i18n.NewError(ctx, code.InvalidParameter)
 	}
 	nowMs := s.now()
