@@ -30,6 +30,7 @@ import {
   AccountChannelDevicePresence,
   AccountChannelSyncVersion,
 } from "@/lib/accountChannel";
+import { appDetailPath } from "@/lib/appRoutes";
 import { pluginSettingsPath } from "@/lib/pluginRoutes";
 import { createConsolePluginsPort } from "@/lib/pluginsPort";
 import {
@@ -100,8 +101,9 @@ export default function Plugins() {
     () =>
       createConsolePluginsPort({
         getOfficialSourceName: () => i18n.t("plugins.officialSourceName"),
+        onOpenApp: (id) => navigate(appDetailPath(id)),
       }),
-    [],
+    [navigate],
   );
 
   // 合并高频后台刷新（如设备在线态抖动）：同时最多 1 个在途 + 1 个排队。

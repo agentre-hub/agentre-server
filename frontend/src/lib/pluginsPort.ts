@@ -1868,9 +1868,36 @@ export function createConsolePluginsPort(
     ): Promise<{ syncId?: string; appId?: string }> {
       const { item, deviceFingerprint } = input;
       if (item.kind === "app") {
-        const fp = deviceFingerprint?.trim();
-        if (!fp) throw new PluginPortError("no_online_device");
-        await requireOnlineDevice(fp);
+        const isWebApp = item.appKind === "web";
+        let fp = deviceFingerprint?.trim() ?? "";
+        if (isWebApp) {
+          // 网页应用由桌面端写入并随账号同步到达；agentred 拒绝 kind=web，只允许在线桌面端。
+          const devices = await deviceRoster.get();
+          const onlineDesktops = devices.filter(
+            (d) => d.status === 1 && d.online && d.kind === "desktop",
+          );
+          if (fp) {
+            const matched = onlineDesktops.find((d) => d.fingerprint === fp);
+            if (!matched) {
+              throw new PluginPortError(
+                "no_online_device",
+                i18n.t("apps.market.desktopRequired"),
+              );
+            }
+          } else {
+            const chosen = onlineDesktops[0];
+            if (!chosen) {
+              throw new PluginPortError(
+                "no_online_device",
+                i18n.t("apps.market.desktopRequired"),
+              );
+            }
+            fp = chosen.fingerprint;
+          }
+        } else {
+          if (!fp) throw new PluginPortError("no_online_device");
+          await requireOnlineDevice(fp);
+        }
         try {
           const res = await withRelayClient(machineTarget(fp), (c) =>
             c.request(

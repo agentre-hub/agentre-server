@@ -69,6 +69,7 @@ const REAL_NAV = [
   "Devices",
   "Org",
   "Plugins",
+  "Apps",
   "Settings",
 ];
 
@@ -312,7 +313,7 @@ describe("账号菜单（任务 7）", () => {
     expect(within(chat).getByTitle("2 conversations need you")).toBeTruthy();
   });
 
-  it("手机抽屉：主导航 5 项（含插件）+ 更多 2 项（统计、设置），不含已下线的审计", async () => {
+  it("手机抽屉：主导航 6 项（含插件与应用）+ 更多 2 项（统计、设置），不含已下线的审计", async () => {
     mockMobileViewport();
     renderShell();
     fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
@@ -326,6 +327,7 @@ describe("账号菜单（任务 7）", () => {
       "Organization",
       "Devices",
       "Plugins",
+      "Apps",
       "Activity stats",
       "Settings",
     ]);

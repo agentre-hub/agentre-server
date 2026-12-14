@@ -1425,4 +1425,99 @@ describe("createConsolePluginsPort", () => {
   it("I: PLUGIN_APP_INSTALL_TIMEOUT_MS is 600_000 (10 minutes)", () => {
     expect(PLUGIN_APP_INSTALL_TIMEOUT_MS).toBe(600_000);
   });
+
+  // ── 市场安装网页应用：只发给在线桌面端，拒绝 agentred ─────────────────────
+  it("installFromMarket routes kind=web app only to an online desktop and refuses agentred-only", async () => {
+    const calledTargets: string[] = [];
+    const relayReq = vi.fn().mockResolvedValue({
+      app: { id: "web-sync-1", name: "Calc", kind: "web", state: "running" },
+    });
+    mockedWithRelayClient.mockImplementation(async (target, fn) => {
+      calledTargets.push(target);
+      return fn({ request: relayReq } as never);
+    });
+
+    const webItem = {
+      id: "official:app:calc",
+      kind: "app" as const,
+      appKind: "web" as const,
+      key: "calc",
+      name: "Calc",
+      version: "1.0.0",
+      description: "Web calculator",
+      categories: [],
+      sourceSyncId: "__official__",
+      sourceName: "Official",
+      official: true,
+      permissions: [],
+      sourceSpec: {
+        type: "git" as const,
+        url: "https://github.com/agentre-hub/extensions",
+        path: "apps/calc",
+      },
+    };
+
+    // 只有 agentred 在线时拒绝安装网页应用并说明需要桌面端在线。
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path === "/v1/devices") {
+        return {
+          devices: [
+            makeDevice({
+              fingerprint: "fp-agentred",
+              kind: "agentred",
+              online: true,
+            }),
+          ],
+        };
+      }
+      throw new Error(`unexpected: ${path}`);
+    });
+    const portNoDesktop = createConsolePluginsPort();
+    await expect(
+      portNoDesktop.installFromMarket({ item: webItem }),
+    ).rejects.toMatchObject({
+      code: "no_online_device",
+      message: expect.stringMatching(/desktop|桌面端/i),
+    });
+    expect(calledTargets).toEqual([]);
+
+    // 显式传 agentred 指纹也必须拒绝。
+    await expect(
+      portNoDesktop.installFromMarket({
+        item: webItem,
+        deviceFingerprint: "fp-agentred",
+      }),
+    ).rejects.toMatchObject({
+      code: "no_online_device",
+      message: expect.stringMatching(/desktop|桌面端/i),
+    });
+    expect(calledTargets).toEqual([]);
+
+    // 有在线桌面端时自动选桌面端并下发 appInstall。
+    deviceRoster.invalidate();
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path === "/v1/devices") {
+        return {
+          devices: [
+            makeDevice({
+              fingerprint: "fp-agentred",
+              kind: "agentred",
+              online: true,
+            }),
+            makeDevice({
+              id: 2,
+              fingerprint: "fp-desktop",
+              kind: "desktop",
+              online: true,
+            }),
+          ],
+        };
+      }
+      throw new Error(`unexpected: ${path}`);
+    });
+    const portWithDesktop = createConsolePluginsPort();
+    const res = await portWithDesktop.installFromMarket({ item: webItem });
+    expect(calledTargets).toEqual(["machine:fp-desktop"]);
+    expect(res).toEqual({ appId: "web-sync-1" });
+  });
 });

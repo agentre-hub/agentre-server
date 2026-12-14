@@ -107,6 +107,28 @@ export const FAILURE_CODES = {
 } as const;
 
 /**
+ * 应用分享管理段位（31500 起）的业务码，供分享弹窗与端口适配层分支。
+ */
+export const APP_SHARE_CODES = {
+  /** 服务端未配置应用域名（port_forward_domain）。 */
+  AppShareDomainNotConfigured: 31500,
+  /** 分享不存在或不属于当前账号。 */
+  AppShareNotFound: 31501,
+  /** 未声明区分访客且可使用 agent 的程序应用需先确认风险。 */
+  AppShareAgentAckRequired: 31502,
+  /** 分享密码不足 6 位。 */
+  AppSharePasswordTooShort: 31503,
+  /** 网页应用分享内容超过 1 MiB 上限。 */
+  AppShareContentTooLarge: 31504,
+  /** 开启网页应用分享时必须提供网页内容。 */
+  AppShareContentRequired: 31505,
+  /** 有效期取值非法。 */
+  AppShareInvalidExpiry: 31506,
+  /** 分享密码超过 72 字节上限。 */
+  AppSharePasswordTooLong: 31507,
+} as const;
+
+/**
  * 插件与市场来源工作区写通道（31600 起）的冲突业务码。
  */
 export const PLUGIN_CODES = {

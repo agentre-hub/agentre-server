@@ -333,6 +333,10 @@ type WorkspaceSvc interface {
 	ListPluginSources(ctx context.Context, userID int64) ([]PluginSourceRowView, error)
 	CreatePluginSource(ctx context.Context, in PluginSourceCreateInput) (*OrgWriteResult, error)
 	DeletePluginSource(ctx context.Context, userID int64, syncID string) (*OrgWriteResult, error)
+
+	// 已同步网页应用（kind=web_app）的账号级读与删除。
+	ListWebApps(ctx context.Context, userID int64) ([]WebAppRowView, error)
+	DeleteWebApp(ctx context.Context, userID int64, syncID string) (*OrgWriteResult, error)
 }
 
 // DaemonOnlineChecker 是这个包需要的窄接口（ISP）：只问「这个指纹的 daemon 现在

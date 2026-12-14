@@ -5,6 +5,13 @@ import { ApiError, ApiTimeoutError, ApiUnavailableError } from "@/lib/api";
 import { FAILURE_CODES, PLUGIN_CODES } from "@/lib/errorCodes";
 import { RelayError, relayRequestTimeoutError } from "@/lib/relayClient";
 import {
+  ERR_CODE_APP_ALREADY_EXISTS,
+  ERR_CODE_APP_INVALID_MANIFEST,
+  ERR_CODE_APP_MISSING_CONFIG,
+  ERR_CODE_APP_MISSING_RUNTIME,
+  ERR_CODE_APP_NOT_FOUND,
+  ERR_CODE_APP_NOT_RUNNING,
+  ERR_CODE_APP_START_FAILED,
   ERR_CODE_PLUGIN_AGENT_NOT_GRANTED,
   ERR_CODE_PLUGIN_BIND_EXPIRED,
   ERR_CODE_PLUGIN_BIND_INVALID,
@@ -138,5 +145,59 @@ describe("pluginRpcErrors", () => {
 
     const existing = new PluginPortError("no_online_device", "no device");
     expect(toPluginPortError(existing)).toBe(existing);
+  });
+
+  it("exports and maps app RPC error codes (-32100..-32106)", () => {
+    expect(ERR_CODE_APP_NOT_FOUND).toBe(-32100);
+    expect(ERR_CODE_APP_NOT_RUNNING).toBe(-32101);
+    expect(ERR_CODE_APP_ALREADY_EXISTS).toBe(-32102);
+    expect(ERR_CODE_APP_INVALID_MANIFEST).toBe(-32103);
+    expect(ERR_CODE_APP_START_FAILED).toBe(-32104);
+    expect(ERR_CODE_APP_MISSING_CONFIG).toBe(-32105);
+    expect(ERR_CODE_APP_MISSING_RUNTIME).toBe(-32106);
+
+    expect(
+      toPluginPortError(new RelayError(ERR_CODE_APP_ALREADY_EXISTS, "exists"))
+        .code,
+    ).toBe("duplicate_key");
+    expect(
+      toPluginPortError(
+        new RelayError(ERR_CODE_APP_INVALID_MANIFEST, "bad manifest"),
+      ).code,
+    ).toBe("manifest_invalid");
+    expect(
+      toPluginPortError(
+        new RelayError(
+          ERR_CODE_APP_INVALID_MANIFEST,
+          "sha256 checksum mismatch",
+        ),
+      ).code,
+    ).toBe("checksum_mismatch");
+    expect(
+      toPluginPortError(
+        new RelayError(
+          ERR_CODE_APP_INVALID_MANIFEST,
+          "path traversal outside archive",
+        ),
+      ).code,
+    ).toBe("path_traversal");
+    expect(
+      toPluginPortError(
+        new RelayError(ERR_CODE_APP_MISSING_CONFIG, "missing config"),
+      ).code,
+    ).toBe("needs_config");
+    expect(
+      toPluginPortError(
+        new RelayError(ERR_CODE_APP_MISSING_RUNTIME, "node not found"),
+      ).code,
+    ).toBe("missing_runtime");
+    expect(
+      toPluginPortError(
+        new RelayError(ERR_CODE_APP_START_FAILED, "exited 4 times crash loop"),
+      ).code,
+    ).toBe("crash_loop");
+    expect(
+      toPluginPortError(new RelayError(-32601, "method not found")).code,
+    ).toBe("device_needs_upgrade");
   });
 });

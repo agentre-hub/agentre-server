@@ -6,6 +6,7 @@ import {
   ChevronRight,
   KanbanSquare,
   LayoutDashboard,
+  LayoutGrid,
   MessagesSquare,
   Monitor,
   Puzzle,
@@ -42,7 +43,14 @@ import { agentreLogoUrl, cn } from "@agentre-hub/agentre-ui";
 
 /** 手机抽屉里的两组目的地（规格 2026-11-05「外壳与导航」），顺序即显示顺序。 */
 const CHAT_PATH = "/chat";
-const DRAWER_MAIN = ["/chat", "/issues", "/org", "/devices", "/plugins"];
+const DRAWER_MAIN = [
+  "/chat",
+  "/issues",
+  "/org",
+  "/devices",
+  "/plugins",
+  "/apps",
+];
 const DRAWER_MORE = ["/overview", "/settings"];
 
 /** /v1/devices 只取算设备 Meta 需要的字段。 */
@@ -300,6 +308,7 @@ export default function AppShell({
       Icon: Building2,
     },
     { to: "/plugins", labelKey: "nav.plugins", Icon: Puzzle },
+    { to: "/apps", labelKey: "nav.apps", Icon: LayoutGrid },
     { to: "/settings", labelKey: "nav.settings", Icon: SettingsIcon },
   ];
 

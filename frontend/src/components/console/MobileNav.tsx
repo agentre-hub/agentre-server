@@ -30,6 +30,7 @@ const TOP_LEVEL_PATHS = new Set([
   "/org",
   "/devices",
   "/plugins",
+  "/apps",
   "/settings",
   "/account",
 ]);

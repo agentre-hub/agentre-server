@@ -396,6 +396,9 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		workspaceCtr.ListPluginSources,
 		workspaceCtr.CreatePluginSource,
 		workspaceCtr.DeletePluginSource,
+		// 已同步网页应用（kind=web_app）：与插件走同一条账号级 sync_objects 读写通道。
+		workspaceCtr.ListWebApps,
+		workspaceCtr.DeleteWebApp,
 
 		// 账号里保存的对话的删除：清掉 server 那份，并让执行那条对话的机器也删掉它自己
 		// 那一份。个人 token 不进这一条（保存那条在下面带范围的组里）。

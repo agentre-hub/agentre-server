@@ -14,7 +14,7 @@ const MOBILE_ONLY = /移动浏览器布局无水平溢出|@mobile/;
 
 export default defineConfig({
   testDir: ".",
-  testMatch: "smoke.spec.ts",
+  testMatch: ["smoke.spec.ts", "app-share.spec.ts"],
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
   workers: 1,

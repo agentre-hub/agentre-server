@@ -8,6 +8,7 @@ import adminSettings from "./adminSettings.json";
 import adminShell from "./adminShell.json";
 import adminUsage from "./adminUsage.json";
 import appShell from "./appShell.json";
+import apps from "./apps.json";
 import authLayout from "./authLayout.json";
 import chat from "./chat.json";
 import common from "./common.json";
@@ -46,6 +47,7 @@ export default {
   adminShell,
   adminUsage,
   appShell,
+  apps,
   authLayout,
   chat,
   common,

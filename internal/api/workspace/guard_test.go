@@ -181,6 +181,8 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 		"PluginItem":                {"SyncID", "Version", "UpdatedAt", "Payload"},
 		"ListPluginSourcesResponse": {"Sources"},
 		"PluginSourceItem":          {"SyncID", "Version", "UpdatedAt", "Payload"},
+		"ListWebAppsResponse":       {"WebApps"},
+		"WebAppItem":                {"SyncID", "Version", "UpdatedAt", "Payload"},
 	}
 
 	// 禁词的两处显式例外，逐个字段登记（不是把词从禁词表里删掉——那等于给所有类型
@@ -227,6 +229,7 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 		api.IssueBoardResponse{},
 		api.ListPluginsResponse{},
 		api.ListPluginSourcesResponse{},
+		api.ListWebAppsResponse{},
 		mirrorapi.SavedSessionsResponse{},
 		mirrorapi.TranscriptResponse{},
 		mirrorapi.MarkSessionReadResponse{},
@@ -394,6 +397,7 @@ func TestOrgWriteRequests_CannotExpressAnEngineProfileOrAMachineLocalKey_Guard(t
 		{api.DeletePluginRequest{}, "/v1/workspace/plugins/delete", []string{"SyncID"}},
 		{api.CreatePluginSourceRequest{}, "/v1/workspace/plugin-sources", []string{"Name", "URL", "Ref"}},
 		{api.DeletePluginSourceRequest{}, "/v1/workspace/plugin-sources/delete", []string{"SyncID"}},
+		{api.DeleteWebAppRequest{}, "/v1/workspace/web-apps/delete", []string{"SyncID"}},
 	}
 
 	for _, tc := range cases {

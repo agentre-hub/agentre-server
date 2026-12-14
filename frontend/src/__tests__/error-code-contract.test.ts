@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
   ACCOUNT_CODES,
   ADMIN_CODES,
+  APP_SHARE_CODES,
   DEVICE_FLOW_CODES,
   FAILURE_CODES,
   PASSKEY_CODES,
@@ -149,6 +150,22 @@ describe("失败分类错误码契约", () => {
         goCodes.get(name),
         driftHint(name, Math.floor(value / 100) * 100),
       ).toBe(value);
+    },
+  );
+});
+
+const APP_SHARE_BASE = 31500;
+const appShareNames = segment(APP_SHARE_BASE);
+
+describe("应用分享错误码契约", () => {
+  it("code.go 里有应用分享段位", () => {
+    expect(appShareNames[0]).toBe("AppShareDomainNotConfigured");
+  });
+
+  it.each(Object.entries(APP_SHARE_CODES))(
+    "%s 与 code.go 的显式编号一致",
+    (name, value) => {
+      expect(goCodes.get(name), driftHint(name, APP_SHARE_BASE)).toBe(value);
     },
   );
 });

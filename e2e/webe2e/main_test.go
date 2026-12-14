@@ -201,17 +201,24 @@ func TestOracleReportsStateWithoutSecretColumns(t *testing.T) {
 	}
 }
 
-// settings 命令把旧 e2e 配置里的限流余量写进 rate_limit 一个分节：一轮 e2e 从同一个
-// 回环地址做几次设备授权，生产缺省（3 次/分）会让它几分钟内 429。值必须与旧配置逐项一致。
-func TestSettingsCommandUpsertsOnlyTheRateLimitSectionWithE2EValues(t *testing.T) {
+// settings 命令把旧 e2e 配置里的限流余量与转发域名分别写进 rate_limit、network 两个分节：
+// 一轮 e2e 从同一个回环地址做几次设备授权，生产缺省（3 次/分）会让它几分钟内 429；
+// 分享用例需要配置应用域名（fw.localhost，Chromium 对 *.localhost 原生解析到 127.0.0.1）。
+func TestSettingsCommandUpsertsRateLimitAndNetworkSectionsWithE2EValues(t *testing.T) {
 	ctx, gdb, mock := testutils.Database(t)
 	stubMigrate(t, nil)
-	const want = `{"authorize_per_ip":30,"github_authorize_per_ip":100,"github_callback_per_ip":100,` +
+	const wantRate = `{"authorize_per_ip":30,"github_authorize_per_ip":100,"github_callback_per_ip":100,` +
 		`"passkey_register_per_ip":100,"passkey_register_per_account":100,"passkey_login_per_ip":100,` +
 		`"introspect_per_account":300,"engine_lease_per_device":300}`
+	const wantNetwork = `{"trusted_proxies":[],"port_forward_domain":"fw.localhost"}`
 	mock.ExpectBegin()
 	mock.ExpectExec(regexp.QuoteMeta(settingsInsertSQL)).
-		WithArgs("rate_limit", want, int64(0), sqlmock.AnyArg()).
+		WithArgs("rate_limit", wantRate, int64(0), sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta(settingsInsertSQL)).
+		WithArgs("network", wantNetwork, int64(0), sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()
 
@@ -222,8 +229,11 @@ func TestSettingsCommandUpsertsOnlyTheRateLimitSectionWithE2EValues(t *testing.T
 	if out.Section != "rate_limit" {
 		t.Fatalf("settings section = %q, want rate_limit", out.Section)
 	}
-	if string(out.Values) != want {
-		t.Fatalf("settings values = %s, want %s", out.Values, want)
+	if string(out.Values) != wantRate {
+		t.Fatalf("settings values = %s, want %s", out.Values, wantRate)
+	}
+	if string(out.Network) != wantNetwork {
+		t.Fatalf("settings network = %s, want %s", out.Network, wantNetwork)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
@@ -272,6 +282,11 @@ func TestSettingsCommandMigratesBeforeWritingTheSetting(t *testing.T) {
 	mock.ExpectBegin()
 	mock.ExpectExec(regexp.QuoteMeta(settingsInsertSQL)).
 		WithArgs("rate_limit", sqlmock.AnyArg(), int64(0), sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta(settingsInsertSQL)).
+		WithArgs("network", sqlmock.AnyArg(), int64(0), sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()
 

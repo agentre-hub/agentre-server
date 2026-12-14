@@ -22,6 +22,17 @@ export const ERR_CODE_PLUGIN_WRONG_DEVICE = -32097;
 export const ERR_CODE_PLUGIN_AGENT_NOT_GRANTED = -32098;
 export const ERR_CODE_PLUGIN_TOOL_OFF = -32099;
 
+export const ERR_CODE_APP_NOT_FOUND = -32100;
+export const ERR_CODE_APP_NOT_RUNNING = -32101;
+export const ERR_CODE_APP_ALREADY_EXISTS = -32102;
+export const ERR_CODE_APP_INVALID_MANIFEST = -32103;
+export const ERR_CODE_APP_START_FAILED = -32104;
+export const ERR_CODE_APP_MISSING_CONFIG = -32105;
+export const ERR_CODE_APP_MISSING_RUNTIME = -32106;
+
+/** JSON-RPC 2.0 Method not found（旧版设备尚未实现插件 / 应用方法）。 */
+export const ERR_CODE_RPC_METHOD_NOT_FOUND = -32601;
+
 /** 带有共享包 `PluginErrorCode` 的结构化错误，供 `PluginErrorText` 统一翻译。 */
 export class PluginPortError extends Error {
   readonly code: PluginErrorCode;
@@ -196,6 +207,41 @@ export function toPluginPortError(error: unknown): PluginPortError {
       }
       case ERR_CODE_PLUGIN_UNAVAILABLE:
         return new PluginPortError("connect_failed", msg, { cause: error });
+      case ERR_CODE_APP_ALREADY_EXISTS:
+        return new PluginPortError("duplicate_key", msg, { cause: error });
+      case ERR_CODE_APP_INVALID_MANIFEST: {
+        const lower = `${reason} ${msg}`.toLowerCase();
+        if (
+          lower.includes("path traversal") ||
+          lower.includes("symlink") ||
+          lower.includes("unsafe")
+        ) {
+          return new PluginPortError("path_traversal", msg, { cause: error });
+        }
+        if (lower.includes("checksum") || lower.includes("sha256")) {
+          return new PluginPortError("checksum_mismatch", msg, {
+            cause: error,
+          });
+        }
+        return new PluginPortError("manifest_invalid", msg, { cause: error });
+      }
+      case ERR_CODE_APP_MISSING_CONFIG:
+        return new PluginPortError("needs_config", msg, { cause: error });
+      case ERR_CODE_APP_MISSING_RUNTIME:
+        return new PluginPortError("missing_runtime", msg, { cause: error });
+      case ERR_CODE_APP_START_FAILED: {
+        const lower = `${reason} ${msg}`.toLowerCase();
+        if (lower.includes("crash") || lower.includes("4 times")) {
+          return new PluginPortError("crash_loop", msg, { cause: error });
+        }
+        return new PluginPortError("unknown", msg, { cause: error });
+      }
+      case ERR_CODE_RPC_METHOD_NOT_FOUND:
+        return new PluginPortError("device_needs_upgrade", msg, {
+          cause: error,
+        });
+      case ERR_CODE_APP_NOT_FOUND:
+      case ERR_CODE_APP_NOT_RUNNING:
       case ERR_CODE_PLUGIN_NOT_FOUND:
       case ERR_CODE_PLUGIN_DISABLED:
       case ERR_CODE_PLUGIN_TOOL_NOT_FOUND:

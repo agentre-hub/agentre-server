@@ -58,6 +58,8 @@ type stubWorkspaceSvc struct {
 	pluginSources       []workspace_svc.PluginSourceRowView
 	pluginSourceCreates []workspace_svc.PluginSourceCreateInput
 	pluginSourceDeletes []string
+	webApps             []workspace_svc.WebAppRowView
+	webAppDeletes       []string
 }
 
 func (s *stubWorkspaceSvc) EngineProfileAvailability(
@@ -181,6 +183,15 @@ func (s *stubWorkspaceSvc) CreatePluginSource(_ context.Context, in workspace_sv
 func (s *stubWorkspaceSvc) DeletePluginSource(_ context.Context, userID int64, syncID string) (*workspace_svc.OrgWriteResult, error) {
 	s.pluginSourceDeletes = append(s.pluginSourceDeletes, fmt.Sprintf("%d:%s", userID, syncID))
 	return &workspace_svc.OrgWriteResult{SyncID: syncID, Version: 62}, nil
+}
+
+func (s *stubWorkspaceSvc) ListWebApps(_ context.Context, _ int64) ([]workspace_svc.WebAppRowView, error) {
+	return s.webApps, nil
+}
+
+func (s *stubWorkspaceSvc) DeleteWebApp(_ context.Context, _ int64, syncID string) (*workspace_svc.OrgWriteResult, error) {
+	s.webAppDeletes = append(s.webAppDeletes, syncID)
+	return &workspace_svc.OrgWriteResult{SyncID: syncID, Version: 21}, nil
 }
 
 var _ workspace_svc.WorkspaceSvc = (*stubWorkspaceSvc)(nil)

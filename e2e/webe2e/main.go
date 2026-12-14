@@ -294,7 +294,12 @@ func unseedAccount(ctx context.Context, gdb *gorm.DB, userID int64) error {
 type settingsResult struct {
 	Section string          `json:"section"`
 	Values  json.RawMessage `json:"values"`
+	Network json.RawMessage `json:"network,omitempty"`
 }
+
+// e2ePortForwardDomain 是 E2E 专用的应用分享 / 端口转发基础域名：
+// 符合两级 DNS 域名校验、不覆盖控制台回环主机（127.0.0.1 / localhost），且 Chromium 对 *.localhost 原生解析到 127.0.0.1。
+const e2ePortForwardDomain = "fw.localhost"
 
 // e2eRateLimit 是原 configs/config.e2e.example.yaml 里 server.rate_limit 的余量。一轮 e2e
 // 从同一个回环地址连续做几次设备授权，生产缺省（3 次/分）会让它在几分钟内 429。
@@ -339,7 +344,42 @@ func applyRuntimeSettings(ctx context.Context, gdb *gorm.DB) (settingsResult, er
 	if err := migrate(gdb); err != nil {
 		return settingsResult{}, fmt.Errorf("migrate e2e database: %w", err)
 	}
-	return writeRateLimit(ctx, gdb, e2eRateLimit())
+	res, err := writeRateLimit(ctx, gdb, e2eRateLimit())
+	if err != nil {
+		return settingsResult{}, err
+	}
+	networkRaw, err := writeNetwork(ctx, gdb, e2ePortForwardDomain)
+	if err != nil {
+		return settingsResult{}, err
+	}
+	res.Network = networkRaw
+	return res, nil
+}
+
+func writeNetwork(ctx context.Context, gdb *gorm.DB, portForwardDomain string) (json.RawMessage, error) {
+	seedValue := runtimesettings.Defaults()
+	seedValue.PortForwardDomain = portForwardDomain
+	raw, err := runtimesettings.SectionJSON(seedValue, runtimesettings.SectionNetwork)
+	if err != nil {
+		return nil, fmt.Errorf("encode e2e network settings: %w", err)
+	}
+	values, err := runtimesettings.ApplySection(runtimesettings.Defaults(), runtimesettings.SectionNetwork, raw)
+	if err != nil {
+		return nil, fmt.Errorf("apply e2e network settings: %w", err)
+	}
+	if errs := runtimesettings.Validate(runtimesettings.SectionNetwork, values, "127.0.0.1"); len(errs) > 0 {
+		return nil, fmt.Errorf("e2e network settings are invalid: %+v", errs)
+	}
+	value, err := runtimesettings.SectionJSON(values, runtimesettings.SectionNetwork)
+	if err != nil {
+		return nil, fmt.Errorf("encode network section: %w", err)
+	}
+	if err := setting_repo.NewSetting().Upsert(
+		db.WithContextDB(ctx, gdb), runtimesettings.SectionNetwork, value, 0,
+	); err != nil {
+		return nil, fmt.Errorf("upsert network setting: %w", err)
+	}
+	return value, nil
 }
 
 func writeRateLimit(ctx context.Context, gdb *gorm.DB, rl runtimesettings.RateLimit) (settingsResult, error) {

@@ -23,6 +23,8 @@ import Overview from "./pages/Overview";
 import Issues from "./pages/Issues";
 import Org from "./pages/Org";
 import Plugins from "./pages/Plugins";
+import Apps from "./pages/Apps";
+import WebAppViewer from "./pages/WebAppViewer";
 import Settings from "./pages/Settings";
 import PluginOAuthCallback from "./pages/PluginOAuthCallback";
 import NotFound from "./pages/NotFound";
@@ -156,6 +158,24 @@ export default function App() {
             element={
               <RequireAuth>
                 <Plugins />
+              </RequireAuth>
+            }
+          />
+          <Route
+            // 网页应用的独立隔离查看器（新标签页打开）。
+            path="/apps/web/:appId"
+            element={
+              <RequireAuth>
+                <WebAppViewer />
+              </RequireAuth>
+            }
+          />
+          <Route
+            // 可选段让应用列表与指定应用详情共用同一个 Apps 实例，深链与返回都不卸载重拉。
+            path="/apps/:appId?"
+            element={
+              <RequireAuth>
+                <Apps />
               </RequireAuth>
             }
           />
