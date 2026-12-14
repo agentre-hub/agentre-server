@@ -729,3 +729,30 @@ func (s *sessionReadSvc) AttentionCounts(
 		UserID: userID,
 	})
 }
+
+// LookupSaved 按一批 conversation_id 批量读账号里已保存对话的摘要（账号隔离、去重、忽略未知标识）。
+func (s *sessionReadSvc) LookupSaved(
+	ctx context.Context, userID int64, ids []string,
+) ([]SavedSessionSummaryView, error) {
+	uniq := make([]string, 0, len(ids))
+	seen := make(map[string]struct{}, len(ids))
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		uniq = append(uniq, id)
+	}
+	if len(uniq) == 0 {
+		return []SavedSessionSummaryView{}, nil
+	}
+	rows, err := agent_session_repo.Cleanup().ListSavedByConversationIDs(ctx, userID, uniq)
+	if err != nil {
+		return nil, err
+	}
+	return s.viewsOf(ctx, &projectLocationCache{userID: userID}, rows)
+}

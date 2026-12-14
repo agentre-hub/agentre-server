@@ -241,6 +241,38 @@ func TestList_OnePassCountsAndFilters(t *testing.T) {
 	assert.Equal(t, 2, it.ChecklistCount)
 }
 
+// Given agent 回复了一条评论或撤回了一条评论（审阅行本身没有变化），
+// When 再次读取列表，Then revision 变化，控制台据此刷新；没有变化时保持不变。
+func TestList_RevisionFollowsEveryReviewRow(t *testing.T) {
+	env := newTestEnv(t, false)
+	rev := syncwire.ReviewPayload{
+		ProjectSyncID: testProjID, Title: "Doc review", OriginKind: review.OriginUser,
+		Reviewers: []syncwire.ReviewReviewerPayload{{Kind: review.ActorUser}},
+		Status:    review.StatusPending, Round: 1, Updatetime: 200,
+	}
+	row := func(id, version int64, kind, syncID string, payload any) *sync_entity.SyncObject {
+		return &sync_entity.SyncObject{
+			ID: id, UserID: testUID, Kind: kind, SyncID: syncID, Version: version, Payload: mustJSON(t, payload),
+		}
+	}
+	comment := syncwire.ReviewCommentPayload{ReviewSyncID: testRevID, ActorKind: review.ActorAgent, Body: "done"}
+	reviewRow := row(1, 10, sync_entity.KindReview, testRevID, rev)
+	first := row(2, 11, sync_entity.KindReviewComment, "cm-1", comment)
+	second := row(3, 15, sync_entity.KindReviewComment, "cm-2", comment)
+
+	revisionOf := func(rows ...*sync_entity.SyncObject) string {
+		env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, reviewReadKinds).Return(rows, nil)
+		res, err := New().List(env.ctx, ListQuery{UserID: testUID, Status: review.StatusMerged})
+		require.NoError(t, err)
+		return res.Revision
+	}
+	before := revisionOf(reviewRow, first)
+	assert.NotEmpty(t, before)
+	assert.Equal(t, before, revisionOf(first, reviewRow), "只是行序不同")
+	assert.NotEqual(t, before, revisionOf(reviewRow, first, second), "新回复")
+	assert.NotEqual(t, before, revisionOf(reviewRow), "撤回")
+}
+
 func TestGet_RoundsManifestDiffChecklistAndUnuploadedAttachment(t *testing.T) {
 	env := newTestEnv(t, false)
 

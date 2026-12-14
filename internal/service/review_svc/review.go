@@ -10,6 +10,7 @@ package review_svc
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -156,6 +157,8 @@ type ReviewView struct {
 
 // ListResult 是审阅列表与状态计数的汇总视图。
 type ListResult struct {
+	// Revision 随账号下任何一行审阅数据（含评论、标记与撤回）变化，供控制台判断要不要刷新。
+	Revision     string
 	Items        []ReviewView
 	StatusCounts map[string]int64
 	NeedsMeCount int64
@@ -468,6 +471,15 @@ func SetDefault(s ReviewSvc) { defaultReview = s }
 
 // ── 读路径 ──────────────────────────────────────────────────────────────────
 
+// reviewRevision 概括这批存活行的状态：任何新增与修改都会取得更大的版本号，删除则让行数变少。
+func reviewRevision(rows []*sync_entity.SyncObject) string {
+	var latest int64
+	for _, r := range rows {
+		latest = max(latest, r.Version)
+	}
+	return fmt.Sprintf("%d.%d", latest, len(rows))
+}
+
 // List 一次查询取回账号下全部审阅相关对象，在单次扫描中完成筛选与计数（不做逐条审阅查询）。
 func (s *reviewSvc) List(ctx context.Context, q ListQuery) (*ListResult, error) {
 	rows, err := sync_repo.SyncObject().ListByKinds(ctx, q.UserID, reviewReadKinds)
@@ -511,6 +523,7 @@ func (s *reviewSvc) List(ctx context.Context, q ListQuery) (*ListResult, error) 
 	})
 
 	return &ListResult{
+		Revision:     reviewRevision(rows),
 		Items:        items,
 		StatusCounts: statusCounts,
 		NeedsMeCount: needsMeCount,

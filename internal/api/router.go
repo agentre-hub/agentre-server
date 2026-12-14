@@ -469,6 +469,7 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		// 就地判定，决策 12），详情页按游标翻转录；cwd 不出现在任一响应里（R19，见
 		// workspace 包守卫）。
 		agentSessionCtr.SavedSessions,
+		agentSessionCtr.LookupSessions,
 		agentSessionCtr.Transcript,
 		// 侧栏「对话」那颗角标要的两个数字（等你处理 / 未读）。
 		agentSessionCtr.AttentionCount,

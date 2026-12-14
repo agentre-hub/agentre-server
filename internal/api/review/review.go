@@ -240,6 +240,8 @@ type ListRequest struct {
 }
 
 type ListResponse struct {
+	// Revision 随账号下任何审阅数据变化（评论、对话串、标记、撤回都算），不受筛选影响；值不透明。
+	Revision     string           `json:"revision"`
 	Items        []ReviewItem     `json:"items"`
 	StatusCounts map[string]int64 `json:"status_counts"`
 	NeedsMeCount int64            `json:"needs_me_count"`

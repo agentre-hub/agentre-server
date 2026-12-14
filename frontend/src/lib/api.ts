@@ -9,6 +9,9 @@ export function setCsrfToken(t: string | null) {
 export function hasCsrfToken(): boolean {
   return csrfToken !== null;
 }
+export function getCsrfToken(): string | null {
+  return csrfToken;
+}
 export function loadCsrfToken() {
   csrfToken = sessionStorage.getItem("csrf");
 }
@@ -27,6 +30,7 @@ export class ApiError extends Error {
     public code: number,
     message: string,
     public status: number,
+    public data?: unknown,
   ) {
     super(message);
   }
@@ -118,7 +122,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     callerSignal?.removeEventListener("abort", onCallerAbort);
   }
   if (!res.ok || envelope.code !== 0) {
-    throw new ApiError(envelope.code, envelope.msg, res.status);
+    throw new ApiError(envelope.code, envelope.msg, res.status, envelope.data);
   }
   return envelope.data;
 }

@@ -41,6 +41,7 @@ func (r *Review) List(c *gin.Context, req *api.ListRequest) (*api.ListResponse, 
 		items = append(items, toReviewItem(it))
 	}
 	return &api.ListResponse{
+		Revision:     res.Revision,
 		Items:        items,
 		StatusCounts: res.StatusCounts,
 		NeedsMeCount: res.NeedsMeCount,

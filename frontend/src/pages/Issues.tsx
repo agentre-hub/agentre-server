@@ -14,6 +14,7 @@
 import * as React from "react";
 import { Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import {
@@ -34,6 +35,8 @@ import {
   type BoardCardProject,
   type BoardQuery,
   type BoardStage,
+  type ReviewStatus,
+  type ReviewSummary,
   type ScopeProjectNode,
   type TaskFormValue,
 } from "@agentre-hub/agentre-ui";
@@ -43,9 +46,12 @@ import { useIsMobile } from "@/components/use-is-mobile";
 import { orderProjectTree } from "@/components/session/newconv/ProjectAgentPane";
 import type { NewConvAgent } from "@/components/session/newconv/types";
 import { useAliveEffect } from "@/hooks/use-alive-effect";
+import { useAccountChannel } from "@/hooks/use-account-channel";
 import { useBackDismiss } from "@/hooks/use-back-dismiss";
 import { useMe } from "@/hooks/use-me";
+import { AccountChannelSyncVersion } from "@/lib/accountChannel";
 import { fetchAgents } from "@/lib/agents";
+import { fetchReviews, type ReviewItemDTO } from "@/lib/reviews";
 import { createSyncIdRegistry, scopeShowsGlyphs } from "@/lib/boardWire";
 import { FailureNotice, MobileNavButton } from "@/components/console";
 import {
@@ -97,6 +103,8 @@ const STAGES: BoardStage[] = ["todo", "doing", "review", "done"];
 export default function Issues() {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { status: identityStatus } = useMe();
   // 代号本只在本页这一次生命周期里有效，所以它必须比任何一次取数活得久：懒初始化
   // 一次，之后每张卡、每个标签、每个项目都从同一本册子里认号。
@@ -116,23 +124,35 @@ export default function Issues() {
 
   const [projects, setProjects] = React.useState<ProjectNode[]>([]);
   const [agents, setAgents] = React.useState<NewConvAgent[]>([]);
+  const [reviewItems, setReviewItems] = React.useState<ReviewItemDTO[]>([]);
   const {
     catalog,
     profiles: engineProfiles,
     loaded: engineProfilesLoaded,
   } = useEngineCatalog();
 
-  // 三份账号级材料只在进页时取一次：它们不随筛选变，跟着每次搜索重拉一遍是白花的
-  // 三次往返。取不到就空着——板本身照画，缺的是选择器里的候选。
+  // 账号级材料只在进页时取一次；可见任务卡片的审阅胶囊也在一次请求里一并取回。
   useAliveEffect((alive) => {
-    Promise.all([fetchProjects(), fetchAgents()])
-      .then(([projectList, agentList]) => {
+    Promise.all([
+      fetchProjects(),
+      fetchAgents(),
+      fetchReviews().catch(() => ({ items: [] as ReviewItemDTO[] })),
+    ])
+      .then(([projectList, agentList, reviewRes]) => {
         if (!alive()) return;
         setProjects(projectList);
         setAgents(agentList);
+        setReviewItems(reviewRes.items ?? []);
       })
       .catch(() => {});
   }, []);
+
+  const reloadReviews = React.useCallback(() => {
+    fetchReviews()
+      .then((res) => setReviewItems(res.items ?? []))
+      .catch(() => {});
+  }, []);
+  useAccountChannel([AccountChannelSyncVersion], reloadReviews);
 
   // 项目树压成扁平前序 + depth（与「新对话」那一处同一份实现）：共享包的范围选择器
   // 与 `buildScopeRows` 认的就是这个形状。
@@ -180,7 +200,47 @@ export default function Issues() {
     [ids, ordered, query.scope, showGlyphs],
   );
 
-  const board = useBoard(query, ids, projectOf);
+  const reviewsByIssue = React.useMemo(() => {
+    const map = new Map<string, ReviewSummary[]>();
+    for (const item of reviewItems) {
+      if (!item.issue_sync_id) continue;
+      const summary: ReviewSummary = {
+        id: item.sync_id,
+        title: item.title,
+        project: { id: item.project_sync_id, name: "", color: "", icon: "" },
+        status: (item.status || "pending") as ReviewStatus,
+        round: item.round,
+        unresolved: item.unresolved_count,
+        reviewers: [{ kind: "me" }],
+        origin: { kind: "me" },
+        updatedAt: item.updatetime,
+        needsMe: item.needs_me,
+      };
+      const bucket = map.get(item.issue_sync_id);
+      if (bucket) bucket.push(summary);
+      else map.set(item.issue_sync_id, [summary]);
+    }
+    return map;
+  }, [reviewItems]);
+
+  const board = useBoard(query, ids, projectOf, reviewsByIssue);
+
+  // 审阅页点关联任务跳到 /issues?task=<syncId> 时，直接派生出待编辑的任务值（避免在 effect 里同步 setState）。
+  const taskParam = searchParams.get("task");
+  const linkedTask = React.useMemo(() => {
+    if (!taskParam || board.viewModel.loading) return null;
+    const taskId = ids.idOf(taskParam);
+    return taskId ? board.taskOf(taskId) : null;
+  }, [board, ids, taskParam]);
+  const activeEditing = editing ?? linkedTask;
+  const closeEditing = React.useCallback(() => {
+    setEditing(null);
+    if (taskParam) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("task");
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams, taskParam]);
 
   const scopeProjects = React.useMemo<ScopeProjectNode[]>(
     () =>
@@ -399,12 +459,14 @@ export default function Issues() {
               onCreateTask: (stage) =>
                 openCreate(initialTaskFormValue({ stage, scope: query.scope })),
               onClearFilters: () => setQuery(EMPTY_BOARD_QUERY),
+              onOpenReview: (reviewId) =>
+                navigate(`/reviews/${encodeURIComponent(reviewId)}`),
             }}
           />
         )}
 
         <TaskFormDialog
-          value={editing}
+          value={activeEditing}
           projects={scopeProjects}
           labels={board.labels}
           agentOptions={agentOptions}
@@ -415,14 +477,14 @@ export default function Issues() {
           ids={ids}
           page={isMobile}
           onRefreshCreated={refreshCreated}
-          onClose={() => setEditing(null)}
+          onClose={closeEditing}
           onSave={async (next) => {
             await board.saveTask(next);
-            setEditing(null);
+            closeEditing();
           }}
           onDelete={async (id) => {
             await board.deleteTask(id);
-            setEditing(null);
+            closeEditing();
           }}
         />
 

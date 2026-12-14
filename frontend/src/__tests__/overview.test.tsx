@@ -1126,7 +1126,11 @@ describe("overview: 跟着通道走", () => {
     deliver(accountChannel.AccountChannelSyncVersion);
     await waitFor(() =>
       expect(new Set(pathsCalled())).toEqual(
-        new Set(["/v1/workspace/agents", "/v1/workspace/projects"]),
+        new Set([
+          "/v1/workspace/agents",
+          "/v1/workspace/projects",
+          "/v1/reviews",
+        ]),
       ),
     );
     mockedApi.mockClear();

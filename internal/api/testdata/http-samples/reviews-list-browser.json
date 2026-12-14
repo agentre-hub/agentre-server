@@ -9,6 +9,7 @@
       "code": 0,
       "msg": "success",
       "data": {
+        "revision": "12.2",
         "items": [
           {
             "sync_id": "01JZ7W2A8KZ4R5T6Y7U8REVW01",

@@ -106,6 +106,7 @@ var scopedRoutes = []scopeRoute{
 	{"device upgrade", http.MethodPost, "/v1/devices/upgrade", `{"device_id":5}`, "devices:write", []string{"devices:write"}},
 	{"dispatch target", http.MethodGet, "/v1/workspace/dispatch-target", ``, "read", []string{"read", "chat"}},
 	{"agent sessions", http.MethodGet, "/v1/agent-sessions", ``, "read", []string{"read", "chat"}},
+	{"agent sessions lookup", http.MethodPost, "/v1/agent-sessions/lookup", `{"conversation_ids":["00000000-0000-4000-8000-000000000001"]}`, "read", []string{"read", "chat"}},
 	{"agent transcript", http.MethodGet, "/v1/agent-sessions/transcript", ``, "read", []string{"read", "chat"}},
 	{"attention count", http.MethodGet, "/v1/agent-sessions/attention-count", ``, "read", []string{"read", "chat"}},
 	{"saved session save", http.MethodPost, "/v1/saved-sessions", `{}`, "chat", []string{"chat"}},

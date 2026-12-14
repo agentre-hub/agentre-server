@@ -1,0 +1,16 @@
+{
+  "title": "审阅",
+  "delivery": {
+    "noAvailableDevice": "没有可用的在线设备可以执行派发",
+    "failed": "消息未能送达关联会话"
+  },
+  "withdraw": {
+    "alreadyTaken": "消息已被取走，无法撤回"
+  },
+  "merge": {
+    "recordFailed": "分支已合并，但记录合并状态失败，请刷新确认"
+  },
+  "create": {
+    "hostUnavailable": "所选项目的代码宿主当前不可用"
+  }
+}

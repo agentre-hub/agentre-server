@@ -62,7 +62,15 @@ const devices = [
   { id: 3, kind: "agentred", online: false },
 ];
 
-const REAL_NAV = ["Overview", "Chat", "Board", "Devices", "Org", "Settings"];
+const REAL_NAV = [
+  "Overview",
+  "Chat",
+  "Board",
+  "Reviews",
+  "Devices",
+  "Org",
+  "Settings",
+];
 
 function renderShell(
   ui: React.ReactElement = <AppShell>page content</AppShell>,
@@ -312,6 +320,7 @@ describe("账号菜单（任务 7）", () => {
     expect(links.map((link) => link.textContent?.trim())).toEqual([
       "Chat",
       "Board",
+      "Reviews",
       "Organization",
       "Devices",
       "Activity stats",

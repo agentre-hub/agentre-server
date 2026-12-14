@@ -70,6 +70,7 @@ func TestReviewCtr_ListAndGet(t *testing.T) {
 		}},
 		StatusCounts: map[string]int64{review.StatusPending: 1},
 		NeedsMeCount: 1,
+		Revision:     "15.3",
 		OpenCount:    1,
 	}, nil)
 
@@ -82,6 +83,7 @@ func TestReviewCtr_ListAndGet(t *testing.T) {
 	assert.Equal(t, 4, listResp.Items[0].AttachmentCount)
 	assert.Equal(t, 5, listResp.Items[0].ChecklistCount)
 	assert.Equal(t, int64(1), listResp.NeedsMeCount)
+	assert.Equal(t, "15.3", listResp.Revision)
 
 	draftMark := review.MarkApproved
 	mockSvc.EXPECT().Get(gomock.Any(), int64(7), "01JREVW000000000000000ABCD").Return(&review_svc.DetailResult{

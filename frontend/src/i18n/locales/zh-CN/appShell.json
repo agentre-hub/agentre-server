@@ -23,6 +23,10 @@
       "needsAttention_other": "{{count}} 条等你处理",
       "unread_one": "{{count}} 条未读",
       "unread_other": "{{count}} 条未读"
+    },
+    "reviewBadge": {
+      "needsMe_one": "{{count}} 条审阅等你处理",
+      "needsMe_other": "{{count}} 条审阅等你处理"
     }
   },
   "drawer": {

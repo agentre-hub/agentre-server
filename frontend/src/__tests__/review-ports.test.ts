@@ -1,0 +1,856 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ErrCodeMethodNotFound, rpcMethods } from "@agentre-hub/agentre-wire";
+
+import { ApiError } from "@/lib/api";
+import { RelayError } from "@/lib/relayClient";
+import { createReadonlyHostingPort } from "@/lib/gitHosting";
+import { createWebReviewPorts, resetSentDeliveryKeys } from "@/lib/reviewPorts";
+
+const apiMock = vi.fn();
+vi.mock("@/lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api")>();
+  return {
+    ...actual,
+    api: (...args: unknown[]) => apiMock(...args),
+  };
+});
+
+const withRelayClientMock = vi.fn();
+vi.mock("@/lib/relayClientPool", () => ({
+  withRelayClient: (...args: unknown[]) => withRelayClientMock(...args),
+  acquireRelayClient: vi.fn().mockResolvedValue({
+    client: { request: vi.fn() },
+    ticket: { peerFingerprint: "fp-web" },
+    release: vi.fn(),
+  }),
+  relayClientPool: {
+    subscribeSignals: () => () => {},
+  },
+}));
+
+const fetchDispatchPlanMock = vi.fn();
+const dispatchNewConversationMock = vi.fn();
+vi.mock("@/lib/dispatch", () => ({
+  fetchDispatchPlan: (...args: unknown[]) => fetchDispatchPlanMock(...args),
+  dispatchNewConversation: (...args: unknown[]) =>
+    dispatchNewConversationMock(...args),
+}));
+
+const ensureRelayTicketMock = vi.fn();
+vi.mock("@/lib/relayTicket", () => ({
+  ensureRelayTicket: (...args: unknown[]) => ensureRelayTicketMock(...args),
+  browserDisplayName: () => "Test Browser",
+}));
+
+const SAMPLE_REVIEW_ITEM = {
+  sync_id: "rev-1",
+  short_id: "rev1",
+  project_sync_id: "proj-1",
+  title: "实现审阅模块",
+  source_branch: "feat/review",
+  base_branch: "main",
+  has_code: true,
+  origin_kind: "agent",
+  origin_agent_sync_id: "agent-1",
+  origin_conversation: "conv-origin-1",
+  origin_title: "写审阅",
+  origin_device_fingerprint: "fp-mac",
+  reviewers: [
+    { kind: "user" },
+    {
+      kind: "agent",
+      agent_sync_id: "agent-2",
+      conversation: "conv-rev-2",
+      device_fingerprint: "fp-mac",
+      verdict: "",
+      verdict_round: 0,
+    },
+  ],
+  human_verdict: "",
+  human_verdict_round: 0,
+  host_kind: "machine",
+  host_device_fingerprint: "fp-mac",
+  host_path: "/Users/dev/repo",
+  issue_sync_id: "issue-1",
+  status: "pending",
+  round: 1,
+  head_sha: "aaaaaaa1111111",
+  approved_head: "",
+  merged_sha: "",
+  merge_method: "",
+  upstream_state: "",
+  upstream_error: "",
+  createtime: 1700000000000,
+  updatetime: 1700000005000,
+  needs_me: true,
+  unresolved_count: 2,
+  draft_count: 0,
+  unseen_count: 1,
+  attachment_count: 1,
+  checklist_count: 2,
+};
+
+const SAMPLE_DETAIL_RESP = {
+  review: SAMPLE_REVIEW_ITEM,
+  rounds: [
+    {
+      round: 1,
+      at: 1700000000000,
+      actor_kind: "agent",
+      actor_agent_sync_id: "agent-1",
+      note: "第一轮交付说明",
+      attachments: [
+        {
+          id: "att1",
+          sha256: "a".repeat(64),
+          name: "report.md",
+          mime: "text/markdown",
+          size: 120,
+          uploaded: true,
+        },
+      ],
+      manifest_diff: [
+        {
+          attachment: {
+            id: "att1",
+            sha256: "a".repeat(64),
+            name: "report.md",
+            mime: "text/markdown",
+            size: 120,
+            uploaded: true,
+          },
+          change: "added",
+        },
+      ],
+      checklist: [],
+      head_sha: "aaaaaaa1111111",
+      base_sha: "bbbbbbb2222222",
+      commits: [{ sha: "aaaaaaa1111111", subject: "feat: review" }],
+    },
+  ],
+  checklist: [],
+  activities: [
+    {
+      sync_id: "act-1",
+      review_sync_id: "rev-1",
+      kind: "created",
+      actor_kind: "agent",
+      actor_agent_sync_id: "agent-1",
+      at: 1700000000000,
+      round: 1,
+    },
+  ],
+  plain_comments: [],
+  threads: [],
+};
+
+const SAMPLE_PROJECTS = [
+  {
+    sync_id: "proj-1",
+    name: "Agentre",
+    icon: "Folder",
+    color: "#3b82f6",
+    parent_sync_id: "",
+    sort_order: 0,
+    configured: true,
+    members: [],
+    default_device_fingerprint: "fp-mac",
+  },
+];
+
+const SAMPLE_AGENTS = [
+  {
+    sync_id: "agent-1",
+    name: "Coder",
+    avatar_color: "#2563eb",
+    avatar_icon: "Bot",
+  },
+  {
+    sync_id: "agent-2",
+    name: "Reviewer",
+    avatar_color: "#16a34a",
+    avatar_icon: "Shield",
+  },
+];
+
+const SAMPLE_DEVICES = [
+  {
+    id: 1,
+    name: "MacBook-Pro",
+    display_name: "开发机",
+    kind: "desktop",
+    platform: "darwin",
+    version: "1.0.0",
+    fingerprint: "fp-mac",
+    last_seen_at: 1700000000000,
+    status: 1,
+    online: true,
+    is_this_device: false,
+    protocol_mismatch: false,
+    daemon_commit: "abc",
+    daemon_build_known: true,
+  },
+];
+
+function installBaseApi(
+  override?: (path: string, init?: RequestInit) => unknown,
+) {
+  apiMock.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (override) {
+      const out = await override(path, init);
+      if (out !== undefined) return out;
+    }
+    if (path === "/v1/workspace/projects") return { projects: SAMPLE_PROJECTS };
+    if (path === "/v1/workspace/agents") return { agents: SAMPLE_AGENTS };
+    if (path === "/v1/devices") return { devices: SAMPLE_DEVICES };
+    if (path === "/v1/git/repos") return { items: [] };
+    if (path === "/v1/workspace/issues") return { issues: [], labels: [] };
+    if (path === "/v1/reviews") {
+      return {
+        items: [SAMPLE_REVIEW_ITEM],
+        status_counts: { pending: 1 },
+        needs_me_count: 1,
+        open_count: 1,
+      };
+    }
+    if (path === "/v1/reviews/rev-1") return SAMPLE_DETAIL_RESP;
+    throw new Error(`unexpected api call: ${init?.method ?? "GET"} ${path}`);
+  });
+}
+
+describe("createWebReviewPorts", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sessionStorage.clear();
+    resetSentDeliveryKeys();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("映射视图：不带本地编号，非空 origin_conversation 强制显示为 session，upstream 使用 parseUpstreamReason", async () => {
+    installBaseApi((path) => {
+      if (path === "/v1/git/repos") {
+        return {
+          items: [
+            {
+              project_sync_id: "proj-1",
+              url: "https://git.example.com/proj-1.git",
+              upstream_url: "https://github.com/org/repo.git",
+              upstream_token_set: true,
+              default_branch: "main",
+              size_bytes: 1024,
+              quota_bytes: 1024 * 1024,
+              last_sync_at: 1700000009000,
+              last_sync_ok: false,
+              last_sync_error: "auth_failed: bad token",
+              empty: false,
+              enabled: true,
+            },
+          ],
+        };
+      }
+      if (path === "/v1/reviews/rev-1") {
+        return {
+          ...SAMPLE_DETAIL_RESP,
+          review: {
+            ...SAMPLE_REVIEW_ITEM,
+            host_kind: "server",
+            upstream_state: "failed",
+            upstream_error: "auth_failed: bad token",
+          },
+        };
+      }
+      return undefined;
+    });
+
+    const ports = createWebReviewPorts();
+    const detail = await ports.get("rev-1");
+
+    expect(detail.number).toBeUndefined();
+    expect(detail.origin.kind).toBe("session");
+    if (detail.origin.kind === "session") {
+      expect(detail.origin.sessionId).toBe("conv-origin-1");
+      expect(detail.origin.conversation).toBe("conv-origin-1");
+    }
+    expect(detail.host).toEqual({ kind: "server", online: true });
+    expect(detail.upstream).toEqual({
+      url: "https://github.com/org/repo.git",
+      lastSync: {
+        ok: false,
+        at: 1700000005000,
+        code: "authFailed",
+        reason: "bad token",
+      },
+    });
+  });
+
+  it("宿主分流与错误分类：托管走 HTTP，机器走中继，区分 offline / outdated / hosting / missing", async () => {
+    installBaseApi((path) => {
+      if (path.startsWith("/v1/git/repos/proj-1/range")) {
+        return {
+          merge_base: "bbbbbbb2222222",
+          head: "aaaaaaa1111111",
+          base_sha: "bbbbbbb2222222",
+          files: [
+            {
+              path: "src/app.ts",
+              status: "M",
+              added: 10,
+              deleted: 2,
+              binary: false,
+            },
+          ],
+          commits: [],
+          truncated: false,
+        };
+      }
+      if (path === "/v1/reviews/rev-hosted") {
+        return {
+          ...SAMPLE_DETAIL_RESP,
+          review: {
+            ...SAMPLE_REVIEW_ITEM,
+            sync_id: "rev-hosted",
+            host_kind: "server",
+          },
+        };
+      }
+      return undefined;
+    });
+
+    const ports = createWebReviewPorts();
+
+    // 1. 托管审阅走 /v1/git/repos/:project/range
+    const hostedFiles = await ports.files("rev-hosted", { kind: "all" });
+    expect(hostedFiles.ok).toBe(true);
+    if (hostedFiles.ok) {
+      expect(hostedFiles.files[0].path).toBe("src/app.ts");
+      expect(hostedFiles.files[0].status).toBe("modified");
+    }
+    expect(withRelayClientMock).not.toHaveBeenCalled();
+
+    // 2. 机器宿主：方法不存在 → outdated
+    withRelayClientMock.mockImplementationOnce(async (_target, fn) =>
+      fn({
+        request: async () => {
+          throw new RelayError(ErrCodeMethodNotFound, "method not found", null);
+        },
+      }),
+    );
+    const outdated = await ports.files("rev-1", { kind: "all" });
+    expect(outdated.ok).toBe(false);
+    if (!outdated.ok) {
+      expect(outdated.reason).toBe("outdated");
+    }
+
+    // 3. 机器宿主：断连 → offline
+    withRelayClientMock.mockRejectedValueOnce(
+      new RelayError(-1, "relay disconnected", null),
+    );
+    const offline = await ports.files("rev-1", { kind: "all" });
+    expect(offline.ok).toBe(false);
+    if (!offline.ok) {
+      expect(offline.reason).toBe("offline");
+    }
+
+    // 4. 机器宿主：仓库不存在 → missing
+    withRelayClientMock.mockImplementationOnce(async (_target, fn) =>
+      fn({
+        request: async () => ({
+          errorCode: "not_a_repo",
+          detail: "not a git repository",
+        }),
+      }),
+    );
+    const missing = await ports.files("rev-1", { kind: "all" });
+    expect(missing.ok).toBe(false);
+    if (!missing.ok) {
+      expect(missing.reason).toBe("missing");
+    }
+  });
+
+  it("投递：单收件人排队时回写 delivered_conversation + delivered_queue_id；多收件人不回写；页面刷新后不重发", async () => {
+    const patchCalls: { path: string; body: unknown }[] = [];
+    installBaseApi((path, init) => {
+      if (path === "/v1/reviews/rev-1/comments" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        if (body.body === "single") {
+          return {
+            sync_id: "c-1",
+            version: 11,
+            deliveries: [
+              {
+                role: "origin",
+                conversation: "conv-origin-1",
+                device_fingerprint: "fp-mac",
+                agent_sync_id: "agent-1",
+                project_sync_id: "proj-1",
+                text: "请改一下",
+                comment_id: "c-1",
+              },
+            ],
+          };
+        }
+        return {
+          sync_id: "c-2",
+          version: 12,
+          deliveries: [
+            {
+              role: "origin",
+              conversation: "conv-origin-1",
+              device_fingerprint: "fp-mac",
+              agent_sync_id: "agent-1",
+              project_sync_id: "proj-1",
+              text: "请两位看",
+              comment_id: "c-2",
+            },
+            {
+              role: "reviewer",
+              conversation: "conv-rev-2",
+              device_fingerprint: "fp-mac",
+              agent_sync_id: "agent-2",
+              project_sync_id: "proj-1",
+              text: "请两位看",
+              comment_id: "c-2",
+            },
+          ],
+        };
+      }
+      if (
+        path.startsWith("/v1/reviews/rev-1/comments/") &&
+        init?.method === "PATCH"
+      ) {
+        patchCalls.push({ path, body: JSON.parse(String(init.body)) });
+        return { sync_id: "c-1", version: 13 };
+      }
+      return undefined;
+    });
+
+    // runtimeRun 报正忙，回落 runtimeSteer 排队
+    const relayReq = vi.fn(async (method: unknown) => {
+      if (method === rpcMethods.runtimeRun) {
+        throw new RelayError(-32603, "turn in flight", null);
+      }
+      if (method === rpcMethods.runtimeSteer) {
+        return { queuedId: "q-99", cancellable: true };
+      }
+      return {};
+    });
+    withRelayClientMock.mockImplementation(async (_target, fn) =>
+      fn({ request: relayReq }),
+    );
+
+    const ports = createWebReviewPorts();
+
+    // 单收件人排队：必须 PATCH 记录 delivered_conversation + delivered_queue_id
+    const res1 = await ports.comment("rev-1", { body: "single" });
+    expect(res1?.delivery?.state).toBe("queued");
+    expect(patchCalls).toEqual([
+      {
+        path: "/v1/reviews/rev-1/comments/c-1",
+        body: {
+          delivered_conversation: "conv-origin-1",
+          delivered_queue_id: "q-99",
+        },
+      },
+    ]);
+
+    // 多收件人排队：禁止 PATCH 记录队列信息（否则撤回只撤一条）
+    patchCalls.length = 0;
+    const res2 = await ports.comment("rev-1", { body: "multi" });
+    expect(res2?.delivery?.state).toBe("queued");
+    expect(patchCalls).toEqual([]);
+
+    // 模拟刷新（新建 ports 实例）后收到同 version 的 delivery 不重复发送
+    relayReq.mockClear();
+    const portsAfterReload = createWebReviewPorts();
+    await portsAfterReload.comment("rev-1", { body: "single" });
+    expect(relayReq).not.toHaveBeenCalled();
+  });
+
+  it("投递新会话：调用 dispatchNewSession 并 PATCH 关联会话；投递失败保留写操作且不静默重试", async () => {
+    const patches: unknown[] = [];
+    installBaseApi((path, init) => {
+      if (path === "/v1/reviews/rev-1/submit" && init?.method === "POST") {
+        return {
+          sync_id: "rev-1",
+          version: 21,
+          deliveries: [
+            {
+              role: "origin",
+              conversation: "",
+              agent_sync_id: "agent-1",
+              project_sync_id: "proj-1",
+              text: "请按意见修改",
+            },
+          ],
+        };
+      }
+      if (path === "/v1/reviews/rev-1" && init?.method === "PATCH") {
+        patches.push(JSON.parse(String(init.body)));
+        return { sync_id: "rev-1", version: 22 };
+      }
+      return undefined;
+    });
+
+    fetchDispatchPlanMock.mockResolvedValueOnce({
+      chosen: { device_fingerprint: "fp-mac", device_name: "开发机" },
+    });
+    ensureRelayTicketMock.mockResolvedValueOnce({ peerFingerprint: "fp-web" });
+    dispatchNewConversationMock.mockResolvedValueOnce({
+      conversationId: "conv-new-1",
+      deviceFingerprint: "fp-mac",
+      title: "请按意见修改",
+    });
+
+    const ports = createWebReviewPorts();
+    const ok = await ports.submit("rev-1", {
+      verdict: "changes",
+      summary: "改一下",
+      fixAgentId: "agent-1",
+      viewedRound: 1,
+    });
+    expect(ok?.delivery?.state).toBe("sent");
+    expect(patches).toEqual([
+      {
+        role: "origin",
+        agent_sync_id: "agent-1",
+        conversation: "conv-new-1",
+        device_fingerprint: "fp-mac",
+        origin_title: "请按意见修改",
+      },
+    ]);
+
+    // 失败时不重试，返回 failed
+    resetSentDeliveryKeys();
+    sessionStorage.clear();
+    fetchDispatchPlanMock.mockRejectedValueOnce(new Error("no online device"));
+    const failed = await ports.submit("rev-1", {
+      verdict: "changes",
+      summary: "再改一下",
+      fixAgentId: "agent-1",
+      viewedRound: 1,
+    });
+    expect(failed?.delivery?.state).toBe("failed");
+    expect(fetchDispatchPlanMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("合并收敛：机器宿主 /merged 失败后自动重试并收敛；托管合并调 /merge + /merged + /upstream", async () => {
+    let mergedAttempts = 0;
+    const upstreamBodies: unknown[] = [];
+    installBaseApi((path, init) => {
+      if (path === "/v1/reviews/rev-1") {
+        return {
+          ...SAMPLE_DETAIL_RESP,
+          review: {
+            ...SAMPLE_REVIEW_ITEM,
+            status: "approved",
+            approved_head: "aaaaaaa1111111",
+          },
+        };
+      }
+      if (path === "/v1/reviews/rev-1/merged" && init?.method === "POST") {
+        mergedAttempts += 1;
+        if (mergedAttempts === 1) {
+          throw new ApiError(500, "temporary db error", 500);
+        }
+        return { sync_id: "rev-1", version: 30 };
+      }
+      if (path === "/v1/reviews/rev-hosted") {
+        return {
+          ...SAMPLE_DETAIL_RESP,
+          review: {
+            ...SAMPLE_REVIEW_ITEM,
+            sync_id: "rev-hosted",
+            host_kind: "server",
+            status: "approved",
+            approved_head: "aaaaaaa1111111",
+          },
+        };
+      }
+      if (path === "/v1/git/repos/proj-1/heads") {
+        return {
+          heads: [
+            { name: "main", sha: "bbbbbbb2222222", current: false },
+            { name: "feat/review", sha: "aaaaaaa1111111", current: true },
+          ],
+          default_base: "main",
+        };
+      }
+      if (path.startsWith("/v1/git/repos/proj-1/range")) {
+        return {
+          merge_base: "bbbbbbb2222222",
+          head: "aaaaaaa1111111",
+          base_sha: "bbbbbbb2222222",
+          files: [],
+          commits: [{ sha: "aaaaaaa1111111", subject: "feat: review" }],
+          truncated: false,
+        };
+      }
+      if (path === "/v1/git/repos/proj-1/merge" && init?.method === "POST") {
+        return {
+          merged_sha: "ccccccc3333333",
+          pushed: false,
+          upstream: {
+            state: "failed",
+            code: "diverged",
+            detail: "non-fast-forward",
+          },
+        };
+      }
+      if (path === "/v1/reviews/rev-hosted/merged" && init?.method === "POST") {
+        return { sync_id: "rev-hosted", version: 31 };
+      }
+      if (
+        path === "/v1/reviews/rev-hosted/upstream" &&
+        init?.method === "POST"
+      ) {
+        upstreamBodies.push(JSON.parse(String(init.body)));
+        return { sync_id: "rev-hosted", version: 32 };
+      }
+      return undefined;
+    });
+
+    withRelayClientMock.mockImplementation(async (_target, fn) =>
+      fn({
+        request: async (method: unknown) => {
+          if (method === rpcMethods.workspaceFsGitHeads) {
+            return {
+              heads: [
+                { name: "main", sha: "bbbbbbb2222222", current: false },
+                { name: "feat/review", sha: "aaaaaaa1111111", current: true },
+              ],
+              defaultBase: "main",
+            };
+          }
+          if (method === rpcMethods.workspaceFsGitRange) {
+            return {
+              mergeBase: "bbbbbbb2222222",
+              head: "aaaaaaa1111111",
+              baseSha: "bbbbbbb2222222",
+              files: [],
+              commits: [{ sha: "aaaaaaa1111111", subject: "feat: review" }],
+            };
+          }
+          if (method === rpcMethods.workspaceFsGitMerge) {
+            return { mergedSha: "ddddddd4444444", pushed: false };
+          }
+          return {};
+        },
+      }),
+    );
+
+    const ports = createWebReviewPorts();
+    // 第一次 /merged 失败后内部自动重试一次收敛成功
+    const retryRes = await ports.merge("rev-1", "squash");
+    expect(retryRes).toEqual({ ok: true });
+    expect(mergedAttempts).toBe(2);
+
+    // 托管合并
+    const hostedRes = await ports.merge("rev-hosted", "merge");
+    expect(hostedRes).toEqual({
+      ok: true,
+      upstream: { ok: false, code: "diverged", reason: "non-fast-forward" },
+    });
+    expect(upstreamBodies).toEqual([
+      { ok: false, reason: "diverged: non-fast-forward" },
+    ]);
+  });
+
+  it("ready：向宿主取最新分支头与提交，base_sha 传基线分支当前头而非 merge_base", async () => {
+    let readyBody: unknown = null;
+    installBaseApi((path, init) => {
+      if (path === "/v1/reviews/rev-1/ready" && init?.method === "POST") {
+        readyBody = JSON.parse(String(init.body));
+        return { sync_id: "rev-1", version: 40 };
+      }
+      return undefined;
+    });
+
+    withRelayClientMock.mockImplementation(async (_target, fn) =>
+      fn({
+        request: async (method: unknown) => {
+          if (method === rpcMethods.workspaceFsGitHeads) {
+            return {
+              heads: [
+                { name: "main", sha: "basehead9999999", current: false },
+                { name: "feat/review", sha: "newhead8888888", current: true },
+              ],
+              defaultBase: "main",
+            };
+          }
+          if (method === rpcMethods.workspaceFsGitRange) {
+            return {
+              mergeBase: "forkpoint1111111",
+              head: "newhead8888888",
+              baseSha: "basehead9999999",
+              files: [],
+              commits: [{ sha: "newhead8888888", subject: "fix: review" }],
+            };
+          }
+          return {};
+        },
+      }),
+    );
+
+    const ports = createWebReviewPorts();
+    await ports.ready("rev-1");
+
+    expect(readyBody).toEqual({
+      head_sha: "newhead8888888",
+      base_sha: "basehead9999999",
+      commits: [{ sha: "newhead8888888", subject: "fix: review" }],
+    });
+  });
+
+  it("liveSessions：机器离线返回 unknown，在线映射 running / waiting / idle", async () => {
+    installBaseApi((path, init) => {
+      if (path === "/v1/devices") {
+        return {
+          devices: [
+            SAMPLE_DEVICES[0],
+            { ...SAMPLE_DEVICES[0], fingerprint: "fp-off", online: false },
+          ],
+        };
+      }
+      if (path === "/v1/agent-sessions/lookup" && init?.method === "POST") {
+        return {
+          items: [
+            {
+              conversation_id: "conv-run",
+              device_fingerprint: "fp-mac",
+              lifecycle_state: "running",
+              waiting_for_input: false,
+              last_message_at: 1700000001000,
+            },
+            {
+              conversation_id: "conv-off",
+              device_fingerprint: "fp-off",
+              lifecycle_state: "running",
+              waiting_for_input: false,
+              last_message_at: 1700000001000,
+            },
+          ],
+        };
+      }
+      return undefined;
+    });
+
+    const ports = createWebReviewPorts();
+    const map = await ports.liveSessions!(["conv-run", "conv-off"]);
+    expect(map["conv-run"].state).toBe("running");
+    expect(map["conv-off"].state).toBe("unknown");
+  });
+
+  it("项目托管只读端口：readonly=true 且正确映射启用与停用态", async () => {
+    installBaseApi((path) => {
+      if (path === "/v1/git/repos") {
+        return {
+          items: [
+            {
+              project_sync_id: "proj-1",
+              url: "https://git.example.com/proj-1.git",
+              upstream_url: "https://github.com/org/repo.git",
+              upstream_token_set: true,
+              default_branch: "main",
+              size_bytes: 2048,
+              quota_bytes: 5000,
+              last_sync_at: 1700000001000,
+              last_sync_ok: true,
+              last_sync_error: "",
+              empty: false,
+              enabled: true,
+            },
+          ],
+        };
+      }
+      return undefined;
+    });
+
+    const hosting = createReadonlyHostingPort();
+    expect(hosting.readonly).toBe(true);
+    const enabled = await hosting.load("proj-1");
+    expect(enabled.state).toBe("enabled");
+    if (enabled.state === "enabled") {
+      expect(enabled.repoUrl).toBe("https://git.example.com/proj-1.git");
+      expect(enabled.tokenSet).toBe(true);
+      expect(enabled.usage).toEqual({ bytes: 2048, quotaBytes: 5000 });
+    }
+
+    const disabled = await hosting.load("proj-other");
+    expect(disabled).toEqual({ state: "disabled", repoUrl: "" });
+  });
+
+  it("撤回：取消排队成功后删除评论；已被取走时拒绝且不删除", async () => {
+    const deleted: string[] = [];
+    installBaseApi((path, init) => {
+      if (path === "/v1/reviews/rev-1") {
+        return {
+          ...SAMPLE_DETAIL_RESP,
+          plain_comments: [
+            {
+              sync_id: "c-queued",
+              review_sync_id: "rev-1",
+              actor_kind: "user",
+              body: "先别改了",
+              delivered_conversation: "conv-origin-1",
+              delivered_queue_id: "q-1",
+              createtime: 1700000002000,
+            },
+          ],
+        };
+      }
+      if (
+        path === "/v1/reviews/rev-1/comments/c-queued" &&
+        init?.method === "DELETE"
+      ) {
+        deleted.push(path);
+        return { sync_id: "c-queued", version: 50 };
+      }
+      return undefined;
+    });
+
+    // 1. 已被取走 → 报错且不 DELETE
+    withRelayClientMock.mockImplementationOnce(async (_target, fn) =>
+      fn({
+        request: async (method: unknown) => {
+          expect(method).toBe(rpcMethods.runtimeCancelSteer);
+          return { removed: [] };
+        },
+      }),
+    );
+    const ports = createWebReviewPorts();
+    await expect(ports.withdraw("rev-1", "c-queued")).rejects.toThrow();
+    expect(deleted).toEqual([]);
+
+    // 2. 成功取消排队 → DELETE 并返回原文
+    withRelayClientMock.mockImplementationOnce(async (_target, fn) =>
+      fn({
+        request: async () => ({ removed: ["q-1"] }),
+      }),
+    );
+    const restored = await ports.withdraw("rev-1", "c-queued");
+    expect(deleted).toEqual(["/v1/reviews/rev-1/comments/c-queued"]);
+    expect(restored).toEqual({ body: "先别改了" });
+  });
+
+  it("diff 缓存：同一提交范围不重复经中继拉取 diff", async () => {
+    installBaseApi();
+    const rangeCalls = vi.fn(async () => ({
+      mergeBase: "bbbbbbb2222222",
+      head: "aaaaaaa1111111",
+      files: [{ path: "a.ts", status: "M", added: 1, deleted: 0 }],
+    }));
+    withRelayClientMock.mockImplementation(async (_target, fn) =>
+      fn({ request: rangeCalls }),
+    );
+
+    const ports = createWebReviewPorts();
+    const first = await ports.files("rev-1", { kind: "all" });
+    const second = await ports.files("rev-1", { kind: "all" });
+    expect(first.ok).toBe(true);
+    expect(second.ok).toBe(true);
+    expect(rangeCalls).toHaveBeenCalledTimes(1);
+  });
+});

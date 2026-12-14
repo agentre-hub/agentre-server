@@ -138,6 +138,18 @@ type MarkSessionReadResponse struct {
 	LastReadAt int64 `json:"last_read_at"`
 }
 
+// LookupSessionsRequest 按一批 conversation_id 批量查账号里已保存会话的摘要
+// （审阅列表与侧栏刷新实时状态用，避免逐条 N+1 请求）。
+type LookupSessionsRequest struct {
+	mux.Meta        `path:"/v1/agent-sessions/lookup" method:"POST"`
+	ConversationIDs []string `json:"conversation_ids" binding:"required,min=1,max=500,dive,uuid"`
+}
+
+// LookupSessionsResponse 返回命中的已保存会话摘要；不存在或不属于本账号的标识静默缺席。
+type LookupSessionsResponse struct {
+	Items []SavedSessionItem `json:"items"`
+}
+
 // ---------- 转录：按游标翻页 ----------
 
 // TranscriptRequest 翻一条对话镜像里的帧，两个方向。

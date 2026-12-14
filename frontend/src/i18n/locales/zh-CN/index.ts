@@ -22,6 +22,7 @@ import notFound from "./notFound.json";
 import org from "./org.json";
 import overview from "./overview.json";
 import project from "./project.json";
+import reviews from "./reviews.json";
 import session from "./session.json";
 import sessionIndex from "./sessionIndex.json";
 import settings from "./settings.json";
@@ -55,6 +56,7 @@ export default {
   org,
   overview,
   project,
+  reviews,
   session,
   sessionIndex,
   settings,

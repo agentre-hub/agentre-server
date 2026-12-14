@@ -1,0 +1,16 @@
+{
+  "title": "Reviews",
+  "delivery": {
+    "noAvailableDevice": "No online device is available to dispatch this session",
+    "failed": "Failed to deliver message to the linked conversation"
+  },
+  "withdraw": {
+    "alreadyTaken": "This message has already been picked up and cannot be withdrawn"
+  },
+  "merge": {
+    "recordFailed": "The branch was merged, but recording the merge state failed. Please refresh to confirm."
+  },
+  "create": {
+    "hostUnavailable": "The selected project's code host is currently unavailable"
+  }
+}

@@ -21,6 +21,7 @@ import {
   type BoardStage,
   type IssueTone,
   type ProjectScope,
+  type ReviewSummary,
   type TaskFormValue,
   type TimeRange,
 } from "@agentre-hub/agentre-ui";
@@ -154,7 +155,9 @@ function toBoardCard(
   issue: IssueItem,
   ids: SyncIdRegistry,
   projectOf: BoardCardProjectResolver,
+  reviewsByIssue?: ReadonlyMap<string, ReviewSummary[]>,
 ): BoardCardView {
+  const reviews = reviewsByIssue?.get(issue.sync_id);
   return {
     id: ids.idOf(issue.sync_id),
     stage: (issue.stage || "todo") as BoardStage,
@@ -169,6 +172,7 @@ function toBoardCard(
     description: issue.description,
     updatedAt: issue.updated_at,
     project: issue.project_sync_id ? projectOf(issue.project_sync_id) : null,
+    ...(reviews?.length ? { reviews } : {}),
   };
 }
 
@@ -180,6 +184,7 @@ export function toBoardColumns(
   response: IssueBoardResponse,
   ids: SyncIdRegistry,
   projectOf: BoardCardProjectResolver,
+  reviewsByIssue?: ReadonlyMap<string, ReviewSummary[]>,
 ): Partial<Record<BoardStage, BoardColumnView>> {
   const byStage = new Map<BoardStage, BoardCardView[]>();
   for (const stage of BOARD_STAGES) byStage.set(stage, []);
@@ -188,7 +193,7 @@ export function toBoardColumns(
     (a, b) => a.position - b.position,
   );
   for (const issue of issues) {
-    const card = toBoardCard(issue, ids, projectOf);
+    const card = toBoardCard(issue, ids, projectOf, reviewsByIssue);
     (byStage.get(card.stage) ?? byStage.get("todo"))?.push(card);
   }
 

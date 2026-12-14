@@ -36,6 +36,9 @@ export const ChatPage = lazyPage(() => import("./pages/Chat"));
 /** 管理后台整棵子树切成分包：普通用户从不下它（规格「管理员与入口」）。 */
 export const AdminPage = lazyPage(() => import("./pages/admin/AdminApp"));
 
+/** 审阅页含 diff 渲染器，同样切成分包避免拖大首屏。 */
+export const ReviewsPage = lazyPage(() => import("./pages/Reviews"));
+
 /**
  * 设备下钻的会话列表页并入统一索引（规格 2026-08-17 决策 1）：它与索引渲染的是
  * 同一批会话，差别只是范围，而范围正是「轴」能表达的东西。因此这条旧地址重定向到
@@ -132,6 +135,14 @@ export default function App() {
             element={
               <RequireAuth>
                 <Issues />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/reviews/:id?"
+            element={
+              <RequireAuth>
+                <ReviewsPage />
               </RequireAuth>
             }
           />
