@@ -587,7 +587,7 @@ describe("Console Apps page (/apps, /apps/:appId, /apps/web/:appId)", () => {
     });
   });
 
-  it("navigates to /plugins?view=market when clicking From market on /apps", async () => {
+  it("navigates to the market's Apps tab when clicking From market on /apps", async () => {
     setupApi();
     renderAt("/apps");
 
@@ -601,7 +601,7 @@ describe("Console Apps page (/apps, /apps/:appId, /apps/web/:appId)", () => {
 
     await waitFor(() => {
       expect(window.location.pathname).toBe("/plugins");
-      expect(window.location.search).toBe("?view=market");
+      expect(window.location.search).toBe("?view=market&kind=app");
     });
     expect(screen.queryByRole("dialog")).toBeNull();
   });

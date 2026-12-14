@@ -40,6 +40,7 @@ import {
 
 const MARKET_VIEW_PARAM = "view";
 const MARKET_VIEW_VALUE = "market";
+const MARKET_KIND_PARAM = "kind";
 
 interface OAuthCompletedMessage {
   type: "completed";
@@ -268,6 +269,9 @@ export default function Plugins() {
           port={port}
           selected={selected}
           onSelect={handleSelect}
+          initialMarketKind={
+            searchParams.get(MARKET_KIND_PARAM) === "app" ? "app" : undefined
+          }
           onOpenApp={(id) => navigate(appDetailPath(id))}
           refreshKey={refreshKey}
           className="min-h-0 flex-1"

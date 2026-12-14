@@ -294,7 +294,7 @@ export default function Apps() {
   const basePort = React.useMemo(
     () =>
       createConsoleAppsPort({
-        openMarket: () => navigate("/plugins?view=market"),
+        openMarket: () => navigate("/plugins?view=market&kind=app"),
         createWithAgent: () => navigate("/chat"),
         openSession: (conversationId) =>
           navigate(`/chat/${encodeURIComponent(conversationId)}`),
