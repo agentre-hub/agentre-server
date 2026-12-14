@@ -186,6 +186,31 @@ describe("createConsoleAppsPort", () => {
                 source: "index",
                 autostart: true,
                 usesAgents: true,
+                configFields: [
+                  {
+                    key: "INTERVAL",
+                    title: "检查间隔",
+                    description: "",
+                    type: "number",
+                    options: [],
+                    secret: false,
+                    required: false,
+                    defaultValue: "60",
+                  },
+                  {
+                    key: "API_KEY",
+                    title: "密钥",
+                    description: "",
+                    type: "string",
+                    options: [],
+                    secret: true,
+                    required: true,
+                    defaultValue: "",
+                  },
+                ],
+                config: { INTERVAL: "30" },
+                secretsSet: [],
+                missingConfig: ["API_KEY"],
                 visitorAware: true,
                 entry: "/dashboard",
                 agentAccess: {
@@ -220,7 +245,20 @@ describe("createConsoleAppsPort", () => {
       deviceName: "Home Mac",
       deviceOnline: true,
       agentAccess: { enabled: false, agentSyncIds: [], pending: true },
+      configFields: [
+        {
+          key: "INTERVAL",
+          title: "检查间隔",
+          type: "number",
+          required: false,
+          default: "60",
+        },
+        { key: "API_KEY", secret: true, required: true },
+      ],
+      config: { INTERVAL: "30" },
+      missingConfig: ["API_KEY"],
     });
+    expect(offlineApp?.configFields).toBeUndefined();
     expect(offlineApp).toMatchObject({
       kind: "program",
       deviceFingerprint: "fp-offline",

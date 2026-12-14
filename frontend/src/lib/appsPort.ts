@@ -10,23 +10,25 @@
  * - 故意不提供 `registerDirectoryApp` / `pickDirectory`，让共享视图自动隐藏「登记本地目录」。
  */
 import {
+  appOriginFromDevice,
   decodeProgramAppId,
   encodeProgramAppId,
   type AppAgentOption,
   type AppControlAction,
-  type AppOriginView,
   type AppRuntimeState,
   type AppShareExpiry,
   type AppShareUpdateInput,
   type AppShareView,
-  type AppSourceKind,
   type AppUpdateInput,
   type AppView,
   type AppsPort,
+  type PluginConfigFieldSpec,
+  type PluginConfigFieldType,
   type PluginDeviceOption,
   type PluginErrorCode,
 } from "@agentre-hub/agentre-ui";
 import { rpcMethods } from "@agentre-hub/agentre-wire";
+import type { MessageShape } from "@bufbuild/protobuf";
 
 import { api, ApiError } from "@/lib/api";
 import {
@@ -76,6 +78,15 @@ interface WireDeviceApp {
   visitor_aware?: boolean;
   agent_access?: WireDeviceAppAgentAccess | null;
   entry?: string;
+  live?: LiveAppConfig;
+}
+
+/** 仅实时 App RPC 应答携带；设备情况不含配置，离线设备因此没有可改的配置项。 */
+interface LiveAppConfig {
+  configFields: PluginConfigFieldSpec[];
+  config: Record<string, string>;
+  secretsSet: string[];
+  missingConfig: string[];
 }
 
 interface WireDeviceFactsEntry {
@@ -132,26 +143,9 @@ interface WireAgentItem {
   avatar_icon?: string;
 }
 
-interface ProtoDeviceApp {
-  id: string;
-  name: string;
-  description: string;
-  icon: string;
-  version: string;
-  kind: string;
-  state: string;
-  reason: string;
-  source: string;
-  autostart: boolean;
-  usesAgents: boolean;
-  visitorAware: boolean;
-  agentAccess?: {
-    enabled: boolean;
-    agentSyncIds: string[];
-    pending: boolean;
-  };
-  entry: string;
-}
+type ProtoDeviceApp = MessageShape<
+  (typeof rpcMethods.appList)["response"]
+>["apps"][number];
 
 export interface AppsListMeta {
   /** 本次 listApps 返回时，尚未对 APP_LIST 作出应答的在线设备指纹集合。 */
@@ -316,28 +310,6 @@ function normalizeAppState(state?: string): AppRuntimeState {
   }
 }
 
-function normalizeSource(source?: string): AppOriginView {
-  const raw = (source ?? "").trim();
-  const s = raw.toLowerCase();
-  if (s === "" || s === "directory") {
-    return { type: "directory", managed: false };
-  }
-  if (s.startsWith("http://") || s.startsWith("https://")) {
-    return { type: "market", managed: true, url: raw };
-  }
-  if (s === "agent") {
-    return { type: "agent", managed: false };
-  }
-  const type: AppSourceKind =
-    s === "market" || s === "index" || s === "git" || s === "file"
-      ? s
-      : "directory";
-  return {
-    type,
-    managed: type === "market" || type === "index",
-  };
-}
-
 function shareExpiryToServer(expiry?: AppShareExpiry): string {
   switch (expiry) {
     case "1d":
@@ -445,6 +417,21 @@ function protoAppToWire(p: ProtoDeviceApp): WireDeviceApp {
         }
       : undefined,
     entry: p.entry || undefined,
+    live: {
+      configFields: (p.configFields ?? []).map((f) => ({
+        key: f.key,
+        title: f.title,
+        description: f.description || undefined,
+        type: f.type as PluginConfigFieldType,
+        options: f.options.length > 0 ? [...f.options] : undefined,
+        secret: f.secret,
+        required: f.required,
+        default: f.defaultValue || undefined,
+      })),
+      config: { ...p.config },
+      secretsSet: [...(p.secretsSet ?? [])],
+      missingConfig: [...(p.missingConfig ?? [])],
+    },
   };
 }
 
@@ -480,7 +467,8 @@ function buildProgramAppView(
     deviceName: device.name,
     deviceOnline: device.online,
     deviceNeedsUpgrade: device.needsUpgrade || undefined,
-    source: normalizeSource(raw.source),
+    source: appOriginFromDevice(raw.source),
+    ...raw.live,
     autostart: raw.autostart,
     entry: raw.entry || undefined,
     usesAgents: Boolean(raw.uses_agents),
