@@ -702,21 +702,25 @@ export function automationToView(
   },
 ): AutomationView {
   const agentSyncId = item.agent_sync_id ?? "";
+  const fingerprint = item.execution_device_fingerprint;
   const device = opts.execDevices?.find(
-    (candidate) => candidate.fingerprint === item.execution_device_fingerprint,
+    (candidate) => candidate.fingerprint === fingerprint,
   );
   return {
     id: item.sync_id,
     name: item.name,
     enabled: Boolean(item.enabled),
-    execDevice: item.execution_device_fingerprint
-      ? {
-          fingerprint: item.execution_device_fingerprint,
-          name: device?.name ?? "",
-          online: Boolean(device?.online),
-          isCurrent: Boolean(device?.isCurrent),
-        }
-      : null,
+    // 没读到设备清单（null / 未传）就不说设备的事；读到了而里面找不到它，才是
+    // 「执行设备已从账号移除」，名字空着交给共享包明说。
+    execDevice:
+      !fingerprint || opts.execDevices == null
+        ? null
+        : {
+            fingerprint,
+            name: device?.name ?? "",
+            online: Boolean(device?.online),
+            isCurrent: Boolean(device?.isCurrent),
+          },
     schedule: {
       enabled: Boolean(item.schedule_enabled),
       cron: item.schedule_cron ?? "",
@@ -753,12 +757,18 @@ export function draftToPreviewView(
     execDevices?: readonly AutomationExecDeviceView[] | null;
   },
 ): AutomationView {
-  const execDevice =
-    opts.execDevices?.find(
-      (device) => device.fingerprint === draft.execDeviceFingerprint,
-    ) ??
-    opts.execDevices?.find((device) => device.isCurrent) ??
-    null;
+  const fingerprint = draft.execDeviceFingerprint.trim();
+  let execDevice: AutomationExecDeviceView | null = null;
+  if (opts.execDevices != null) {
+    if (fingerprint) {
+      // 清单里找不到就是已移除：不能退化成「这台设备」。
+      execDevice = opts.execDevices.find(
+        (device) => device.fingerprint === fingerprint,
+      ) ?? { fingerprint, name: "", online: false, isCurrent: false };
+    } else {
+      execDevice = opts.execDevices.find((device) => device.isCurrent) ?? null;
+    }
+  }
   const agentSyncId = draft.agentId ? opts.ids.syncIdOf(draft.agentId) : "";
   return {
     id: DRAFT_AUTOMATION_ID,

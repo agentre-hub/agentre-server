@@ -431,11 +431,50 @@ describe("列表与头部的视图", () => {
       lastCheckedAt: 0,
     });
     expect(view.schedule.nextRunAt).toBe(0);
-    expect(view.execDevice).toEqual({
+    // 没传设备清单 = 还不知道有哪些桌面端：不说设备的事，而不是说「名字为空」。
+    expect(view.execDevice).toBeNull();
+  });
+
+  it("设备清单没读到就说不知道，读到了却没有那台才是已移除", () => {
+    const ids = createSyncIdRegistry();
+    expect(
+      automationToView(item(), { ids, execDevices: null }).execDevice,
+    ).toBeNull();
+
+    const removed = automationToView(item(), {
+      ids,
+      execDevices: [
+        {
+          fingerprint: "fp-other",
+          name: "Mac Studio",
+          online: true,
+          isCurrent: false,
+        },
+      ],
+    });
+    expect(removed.execDevice).toEqual({
       fingerprint: "fp-desktop-01",
       name: "",
       online: false,
       isCurrent: false,
+    });
+
+    const present = automationToView(item(), {
+      ids,
+      execDevices: [
+        {
+          fingerprint: "fp-desktop-01",
+          name: "Mac mini",
+          online: true,
+          isCurrent: true,
+        },
+      ],
+    });
+    expect(present.execDevice).toEqual({
+      fingerprint: "fp-desktop-01",
+      name: "Mac mini",
+      online: true,
+      isCurrent: true,
     });
   });
 });
@@ -491,6 +530,32 @@ describe("新建草稿的预览视图", () => {
         { ids },
       ).source,
     ).toEqual({ enabled: true, interpreter: "bash" });
+  });
+
+  it("清单里找不到草稿的执行设备：显示为已移除，不能退化成这台设备", () => {
+    const ids = createSyncIdRegistry();
+    const draft = {
+      ...createEmptyDraft({ defaultAgentId: null }),
+      execDeviceFingerprint: "fp-gone",
+    };
+    const current = {
+      fingerprint: "fp-this",
+      name: "MacBook",
+      online: true,
+      isCurrent: true,
+    };
+
+    expect(
+      draftToPreviewView(draft, { ids, execDevices: [current] }).execDevice,
+    ).toEqual({
+      fingerprint: "fp-gone",
+      name: "",
+      online: false,
+      isCurrent: false,
+    });
+    expect(
+      draftToPreviewView(draft, { ids, execDevices: null }).execDevice,
+    ).toBeNull();
   });
 });
 
