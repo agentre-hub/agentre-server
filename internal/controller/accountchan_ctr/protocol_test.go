@@ -93,3 +93,44 @@ type fakeSubscription struct{ ch chan accountchan_svc.Frame }
 
 func (s *fakeSubscription) Signals() <-chan accountchan_svc.Frame { return s.ch }
 func (s *fakeSubscription) Close()                                {}
+
+// 收件箱提醒映射成 wire 的 Notification.account_automation_inbox{device_fingerprints}。
+// 它照常发给每条连接：桌面端的客户端连接没有机器身份（指纹为空），筛选在收到之后按
+// 帧里的指纹做。空列表不点名任何设备，也照样上线。
+func TestEncodeSignals_GivenAutomationInbox_ThenItCarriesTheNamedDevicesToEveryConnection(t *testing.T) {
+	inbox := func(devices ...string) accountchan_svc.Frame {
+		return accountchan_svc.Frame{Type: accountchan_svc.FrameTypeAutomationInbox, Devices: devices}
+	}
+	want := func(devices ...string) []byte {
+		payload, err := proto.Marshal(&agentrewire.WireFrame{Body: &agentrewire.WireFrame_Notification{
+			Notification: &agentrewire.Notification{Payload: &agentrewire.Notification_AccountAutomationInbox{
+				AccountAutomationInbox: &agentrewire.AccountAutomationInbox{DeviceFingerprints: devices}}}}})
+		require.NoError(t, err)
+		return payload
+	}
+	fence := []byte{0x0a, 0x04, 0x0a, 0x02, 0x08, 0x2a}
+
+	for name, tc := range map[string]struct {
+		fingerprint string
+		frame       accountchan_svc.Frame
+		want        [][]byte
+	}{
+		"客户端连接也收到":     {"", inbox("fp-a"), [][]byte{want("fp-a"), fence}},
+		"daemon 连接也收到": {"fp-b", inbox("fp-a"), [][]byte{want("fp-a"), fence}},
+		"空列表不点名任何设备":   {"fp-a", inbox(), [][]byte{want(), fence}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sub := &fakeSubscription{ch: make(chan accountchan_svc.Frame, 2)}
+			sub.ch <- tc.frame
+			sub.ch <- accountchan_svc.Frame{Type: accountchan_svc.FrameTypeSyncVersion, Version: 42}
+			close(sub.ch)
+			frames := make(chan []byte, 2)
+			encodeSignals(context.Background(), sub, frames, make(chan struct{}, 1), tc.fingerprint)
+			var got [][]byte
+			for f := range frames {
+				got = append(got, f)
+			}
+			require.Equal(t, tc.want, got)
+		})
+	}
+}

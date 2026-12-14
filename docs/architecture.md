@@ -118,8 +118,8 @@ before cago starts.
 ## The shared sync-object write channel
 
 Everything the server writes into `sync_objects` itself — the console's organization,
-project and issue-board pages, engine profiles, providers, device prefs, CLI paths, and
-`agrctl` — goes through one channel in **`internal/repository/orgwrite`**:
+project and issue-board pages, engine profiles, providers, device prefs, CLI paths,
+automations, and `agrctl` — goes through one channel in **`internal/repository/orgwrite`**:
 
 ```go
 orgwrite.WithTx(ctx, userID, func(ctx context.Context) error { … })   // one write
@@ -680,8 +680,10 @@ The contract marks some payload keys as required (`syncwire.RequirePayloadFields
 key is damaged data, never a default, and "none" is written as an explicit empty value. A
 pushed item without one is rejected on its own and the rest of the batch continues; a
 tombstone carries no payload, so it is not checked. Rows the server creates itself get the
-explicit defaults from `orgwrite.NewPayload` (`engine_svc.newProviderDoc` for providers). Add
-a default there whenever the contract gains a required key for a kind this server creates.
+explicit defaults from `orgwrite.NewPayload` (`engine_svc.newProviderDoc` for providers).
+That includes an `automation` row's switches, timezone and two device fingerprints, so
+server-created automations satisfy the same required keys as pushed ones. Add a default
+there whenever the contract gains a required key for a kind this server creates.
 
 **Engine profiles** (kind `engine_profile`; `/v1/engine/profiles*`, `engine_svc`). One
 profile is the account default; it cannot be deleted until another one is made the default

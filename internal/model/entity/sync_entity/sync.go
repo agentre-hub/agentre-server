@@ -34,6 +34,9 @@ const (
 	// 记忆条目：归属以 owner_kind + owner_sync_id 引用 agent / 部门 / 项目；删除归属方时
 	// 控制台一并给名下记忆落墓碑（workspace_svc.cascadeMemoryDelete）。
 	KindMemory = syncwire.KindMemory
+	// 自动化定义（定时 / Webhook / 手动 / 远程触发后调用 Agent）。执行归属与任务同一套
+	// 写法：项目 / Agent / 引擎配置用同步标识，执行设备与会话设备用承载者指纹。
+	KindAutomation = syncwire.KindAutomation
 )
 
 // SyncObject 是同步组的一行。

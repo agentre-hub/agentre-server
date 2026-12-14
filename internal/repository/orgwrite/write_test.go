@@ -19,6 +19,8 @@ import (
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
 
+	"github.com/agentre-hub/agentre/pkg/syncwire"
+
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
@@ -123,4 +125,19 @@ func TestMergeFields_GivenEngineSubKeys_ThenOnlyTheSentOnesChangeAndNullClears(t
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"name":"Eva","engine":{"engine_profile_sync_id":"ep-1",`+
 		`"skill_grants_json":"[\"s1\"]","reasoning_effort_override":"high"}}`, next)
+}
+
+// 服务端新建（控制台 / agrctl）的自动化也必须是一份契约完整的载荷：开关、时区与两个设备
+// 指纹在契约里是必填键，缺了拉取端不会落库。请求没提到的键由此处写出明确的取值。
+func TestNewPayload_GivenAutomation_ThenTheServerCreatedRowSatisfiesTheRequiredFields(t *testing.T) {
+	payload, err := NewPayload(syncwire.KindAutomation, map[string]any{
+		"name":   "每日审查",
+		"prompt": "看看待审的 PR",
+	})
+	require.NoError(t, err)
+	require.NoError(t, syncwire.RequirePayloadFields(syncwire.KindAutomation, []byte(payload)))
+	assert.JSONEq(t, `{"name":"每日审查","prompt":"看看待审的 PR",`+
+		`"enabled":false,"schedule_enabled":false,"schedule_timezone":"Asia/Shanghai",`+
+		`"webhook_enabled":false,"source_enabled":false,`+
+		`"execution_device_fingerprint":"","session_device_fingerprint":""}`, payload)
 }
