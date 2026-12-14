@@ -392,7 +392,7 @@ describe("列表与详情", () => {
     expect(await nameInput()).toHaveProperty("value", "review");
     expect(await promptInput()).toHaveProperty("value", "review {{items}}");
     // 账号里的桌面端出现在执行设备下拉里（agentred 不在）。
-    expect(screen.getByLabelText("Execution device")).toBeTruthy();
+    expect(await screen.findByLabelText("Execution device")).toBeTruthy();
   });
 
   it("没有自动化时是空态与新建入口", async () => {
@@ -484,7 +484,7 @@ describe("保存：指针语义与拒绝码", () => {
       },
     });
     await renderPage();
-    fireEvent.click(screen.getByTestId("automation-create"));
+    fireEvent.click(await screen.findByTestId("automation-create"));
 
     fireEvent.change(await nameInput(), { target: { value: "fresh" } });
     fireEvent.change(await promptInput(), { target: { value: "hello" } });
@@ -815,7 +815,7 @@ describe("启停与删除", () => {
     // 头部「更多操作」→ 删除 → 二次确认。
     // Radix 的菜单在 pointerdown 上打开；打开后其余界面进了 aria-hidden。
     fireEvent.pointerDown(
-      screen.getByRole("button", { name: "More actions" }),
+      await screen.findByRole("button", { name: "More actions" }),
       { button: 0, ctrlKey: false },
     );
     fireEvent.click(await screen.findByRole("menuitem", { name: /Delete/ }));
@@ -853,7 +853,7 @@ describe("执行设备与窄屏", () => {
   it("执行设备下拉只列账号里的桌面端，带在线态", async () => {
     mockApi();
     await renderPage();
-    fireEvent.click(screen.getByLabelText("Execution device"));
+    fireEvent.click(await screen.findByLabelText("Execution device"));
 
     const options = await screen.findAllByRole("option");
     const labels = options.map((option) => option.textContent);
@@ -1147,6 +1147,7 @@ describe("立即运行之后的守望", () => {
   it("回到前台时静默重读运行记录与最近一次运行", async () => {
     mockApi();
     await renderPage();
+    await nameInput();
     const beforeRuns = runsCalls();
     const beforeLast = lastRunsCalls();
 
@@ -1182,7 +1183,7 @@ describe("写成功、读回失败", () => {
       return ok(path, init);
     });
     await renderPage();
-    fireEvent.click(screen.getByTestId("automation-create"));
+    fireEvent.click(await screen.findByTestId("automation-create"));
     fireEvent.change(await nameInput(), { target: { value: "fresh" } });
     fireEvent.change(await promptInput(), { target: { value: "hello" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -1213,6 +1214,7 @@ describe("执行设备清单读不到时", () => {
   it("保留上一次的清单，并说一句正在重试", async () => {
     mockApi();
     await renderPage();
+    await screen.findByLabelText("Execution device");
 
     // 下一次读失败（设备上下线信号会触发它）。
     const ok = mockedApi.getMockImplementation()!;
@@ -1327,7 +1329,7 @@ describe("并发与时序边界", () => {
       return ok(path, init);
     });
     await renderPage();
-    fireEvent.click(screen.getByTestId("automation-create"));
+    fireEvent.click(await screen.findByTestId("automation-create"));
     fireEvent.change(await nameInput(), { target: { value: "fresh" } });
     fireEvent.change(await promptInput(), { target: { value: "hello" } });
 
