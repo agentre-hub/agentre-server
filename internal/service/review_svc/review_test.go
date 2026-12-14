@@ -3,106 +3,144 @@ package review_svc
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"net/http"
+	"strings"
 	"testing"
 
-	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/agentre-hub/agentre/pkg/syncwire/review"
+	"github.com/cago-frame/cago/pkg/consts"
 	"github.com/cago-frame/cago/pkg/utils/httputils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/agent_session_entity"
+	"github.com/agentre-hub/agentre-server/internal/model/entity/attachment_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo/mock_agent_session_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/attachment_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/attachment_repo/mock_attachment_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo/mock_device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo/mock_sync_repo"
+	"github.com/agentre-hub/agentre-server/internal/service/issue_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
 const (
-	testUserID   = int64(42)
-	testProjID   = "01JPROJ0000000000000000001"
-	testAgentID  = "01JAGNT0000000000000000001"
-	testFixerID  = "01JFIXR0000000000000000001"
-	testIssueID  = "01JISSU0000000000000000001"
-	testReviewID = "01JREVW000000000000000ABCD"
-	testThreadID = "01JTHRD0000000000000000001"
-	testActID    = "01JACTV0000000000000000001"
-	testCommID   = "01JCOMM0000000000000000001"
-	testHeadSHA  = "1111111111111111111111111111111111111111"
-	testHeadSHA2 = "2222222222222222222222222222222222222222"
-	testBaseSHA  = "0000000000000000000000000000000000000000"
-	testMergedSH = "3333333333333333333333333333333333333333"
+	testUID      int64 = 7
+	testProjID         = "01JPROJ0000000000000000001"
+	testRevID          = "01JREVW000000000000000ABCD"
+	testRevShort       = "0000ABCD"
+	testAgent1         = "01JAGNT0000000000000000001"
+	testAgent2         = "01JAGNT0000000000000000002"
+	testIssueID        = "01JISSU0000000000000000001"
+	testSHA1           = "1111111111111111111111111111111111111111"
+	testSHA2           = "2222222222222222222222222222222222222222"
+	testBaseSHA        = "0000000000000000000000000000000000000000"
+	testMergeSHA       = "3333333333333333333333333333333333333333"
 )
+
+var (
+	testAttHash1 = strings.Repeat("a", 64)
+	testAttHash2 = strings.Repeat("b", 64)
+	testAttHash3 = strings.Repeat("c", 64)
+)
+
+type stubIssueBoard struct {
+	issue_svc.IssueBoardSvc
+	calls []issue_svc.IssueWriteInput
+	ver   int64
+}
+
+func (s *stubIssueBoard) UpdateIssue(_ context.Context, in issue_svc.IssueWriteInput) (*workspace_svc.OrgWriteResult, error) {
+	s.calls = append(s.calls, in)
+	return &workspace_svc.OrgWriteResult{SyncID: in.SyncID, Version: s.ver}, nil
+}
 
 type testEnv struct {
 	ctx       context.Context
-	sqlMock   sqlmock.Sqlmock
-	syncObj   *mock_sync_repo.MockSyncObjectRepo
-	syncState *mock_sync_repo.MockSyncStateRepo
-	devices   *mock_device_repo.MockDeviceRepo
-	saves     *mock_agent_session_repo.MockSaveRepo
+	obj       *mock_sync_repo.MockSyncObjectRepo
+	state     *mock_sync_repo.MockSyncStateRepo
+	attach    *mock_attachment_repo.MockAttachmentRepo
+	dev       *mock_device_repo.MockDeviceRepo
+	savedSess *mock_agent_session_repo.MockSaveRepo
+	issue     *stubIssueBoard
 	broadcast []int64
 }
 
-func newTestEnv(t *testing.T) *testEnv {
+func newTestEnv(t *testing.T, withTx bool) *testEnv {
 	t.Helper()
 	ctrl := gomock.NewController(t)
-	ctx, _, sm := hubtest.Database(t)
-
-	so := mock_sync_repo.NewMockSyncObjectRepo(ctrl)
-	ss := mock_sync_repo.NewMockSyncStateRepo(ctrl)
-	dr := mock_device_repo.NewMockDeviceRepo(ctrl)
-	sr := mock_agent_session_repo.NewMockSaveRepo(ctrl)
-
-	prevObj := sync_repo.SyncObject()
-	prevState := sync_repo.SyncState()
-	prevDev := device_repo.Device()
-	prevSave := agent_session_repo.Save()
-
-	sync_repo.RegisterSyncObject(so)
-	sync_repo.RegisterSyncState(ss)
-	device_repo.RegisterDevice(dr)
-	agent_session_repo.RegisterSave(sr)
-
 	env := &testEnv{
-		ctx:       ctx,
-		sqlMock:   sm,
-		syncObj:   so,
-		syncState: ss,
-		devices:   dr,
-		saves:     sr,
+		ctx:       context.Background(),
+		obj:       mock_sync_repo.NewMockSyncObjectRepo(ctrl),
+		state:     mock_sync_repo.NewMockSyncStateRepo(ctrl),
+		attach:    mock_attachment_repo.NewMockAttachmentRepo(ctrl),
+		dev:       mock_device_repo.NewMockDeviceRepo(ctrl),
+		savedSess: mock_agent_session_repo.NewMockSaveRepo(ctrl),
+		issue:     &stubIssueBoard{ver: 99},
 	}
+	if withTx {
+		ctx, _, sqlMock := hubtest.Database(t)
+		sqlMock.ExpectBegin()
+		sqlMock.ExpectCommit()
+		env.ctx = ctx
+	}
+
+	prevObj, prevState := sync_repo.SyncObject(), sync_repo.SyncState()
+	prevAttach := attachment_repo.Attachment()
+	prevDev := device_repo.Device()
+	prevSess := agent_session_repo.Save()
+	prevIssue := issue_svc.IssueBoard()
+	prevNow := reviewNow
+
+	sync_repo.RegisterSyncObject(env.obj)
+	sync_repo.RegisterSyncState(env.state)
+	attachment_repo.RegisterAttachment(env.attach)
+	device_repo.RegisterDevice(env.dev)
+	agent_session_repo.RegisterSave(env.savedSess)
+	issue_svc.SetIssueBoard(env.issue)
+	reviewNow = func() int64 { return 1_700_000_000_000 }
 	orgwrite.SetBroadcaster(func(_ context.Context, _ int64, ver int64) {
 		env.broadcast = append(env.broadcast, ver)
 	})
+
 	t.Cleanup(func() {
 		sync_repo.RegisterSyncObject(prevObj)
 		sync_repo.RegisterSyncState(prevState)
+		attachment_repo.RegisterAttachment(prevAttach)
 		device_repo.RegisterDevice(prevDev)
-		agent_session_repo.RegisterSave(prevSave)
+		agent_session_repo.RegisterSave(prevSess)
+		issue_svc.SetIssueBoard(prevIssue)
+		reviewNow = prevNow
 		orgwrite.SetBroadcaster(nil)
 	})
 	return env
 }
 
-func (e *testEnv) expectTx(commit bool) {
-	e.sqlMock.ExpectBegin()
-	e.syncState.EXPECT().LockAccountSeq(gomock.Any(), testUserID).Return(nil)
-	if commit {
-		e.sqlMock.ExpectCommit()
-	} else {
-		e.sqlMock.ExpectRollback()
-	}
+func assertBizCode(t *testing.T, err error, want int) {
+	t.Helper()
+	require.Error(t, err)
+	var he *httputils.Error
+	require.ErrorAs(t, err, &he, "unexpected error type: %v", err)
+	assert.Equal(t, want, he.Code)
+}
+
+func assertHTTPStatus(t *testing.T, err error, wantStatus, wantCode int) {
+	t.Helper()
+	require.Error(t, err)
+	var he *httputils.Error
+	require.ErrorAs(t, err, &he, "unexpected error type: %v", err)
+	assert.Equal(t, wantStatus, he.Status)
+	assert.Equal(t, wantCode, he.Code)
 }
 
 func mustJSON(t *testing.T, v any) string {
@@ -112,661 +150,742 @@ func mustJSON(t *testing.T, v any) string {
 	return string(b)
 }
 
-func assertBizCode(t *testing.T, err error, want int) {
+func makeReviewRow(t *testing.T, p syncwire.ReviewPayload) *sync_entity.SyncObject {
 	t.Helper()
-	require.Error(t, err)
-	var he *httputils.Error
-	require.True(t, errors.As(err, &he), "expected *httputils.Error, got %T: %v", err, err)
-	assert.Equal(t, want, he.Code)
-}
-
-func syncRow(kind, id string, payload string) *sync_entity.SyncObject {
+	if p.ProjectSyncID == "" {
+		p.ProjectSyncID = testProjID
+	}
+	if p.Title == "" {
+		p.Title = "Fix login"
+	}
+	if p.OriginKind == "" {
+		p.OriginKind = review.OriginSession
+	}
+	if p.Status == "" {
+		p.Status = review.StatusPending
+	}
+	if p.Round == 0 {
+		p.Round = 1
+	}
+	if len(p.Reviewers) == 0 {
+		p.Reviewers = []syncwire.ReviewReviewerPayload{{Kind: review.ActorUser}}
+	}
 	return &sync_entity.SyncObject{
-		ID:      1,
-		UserID:  testUserID,
-		Kind:    kind,
-		SyncID:  id,
-		Payload: payload,
-		Version: 10,
+		ID: 1, UserID: testUID, Kind: sync_entity.KindReview,
+		SyncID: testRevID, Version: 10, Payload: mustJSON(t, p),
 	}
 }
 
-func baseReviewPayload(t *testing.T, mutate func(*syncwire.ReviewPayload)) string {
-	t.Helper()
-	p := syncwire.ReviewPayload{
-		ProjectSyncID:           testProjID,
-		Title:                   "Fix auth flow",
-		Description:             "details",
-		SourceBranch:            "feat/auth",
-		BaseBranch:              "main",
-		OriginKind:              review.OriginSession,
-		OriginAgentSyncID:       testAgentID,
-		OriginConversation:      "conv-origin-1",
-		OriginDeviceFingerprint: "fp-origin",
-		ReviewerKind:            review.ActorUser,
-		HostKind:                review.HostServer,
-		IssueSyncID:             testIssueID,
-		Status:                  review.StatusPending,
-		Round:                   1,
-		HeadSHA:                 testHeadSHA,
-		Createtime:              1000,
-		Updatetime:              1000,
-	}
-	if mutate != nil {
-		mutate(&p)
-	}
-	return mustJSON(t, p)
-}
+// ── 读路径：List（单次查询计算 needs_me / unresolved / unseen）与 Get ─────────
 
-func TestList_FiltersAndCounts(t *testing.T) {
-	env := newTestEnv(t)
-	r1 := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, nil))
-	r2 := syncRow(sync_entity.KindReview, "01JREVW000000000000000EFGH", baseReviewPayload(t, func(p *syncwire.ReviewPayload) {
-		p.Title = "Refactor cache"
-		p.Status = review.StatusApproved
-		p.ApprovedHead = testHeadSHA
-		p.OriginKind = review.OriginUser
-		p.OriginConversation = ""
-		p.Updatetime = 2000
-	}))
-	th1 := syncRow(sync_entity.KindReviewThread, testThreadID, mustJSON(t, syncwire.ReviewThreadPayload{
-		ReviewSyncID: testReviewID, Round: 1, Path: "a.go", Side: review.SideSource,
-		StartLine: 1, EndLine: 2, Resolved: false, Draft: false,
-	}))
-	thDraft := syncRow(sync_entity.KindReviewThread, "01JTHRD0000000000000000002", mustJSON(t, syncwire.ReviewThreadPayload{
-		ReviewSyncID: testReviewID, Round: 1, Path: "b.go", Side: review.SideSource,
-		StartLine: 3, EndLine: 3, Resolved: false, Draft: true,
-	}))
+func TestList_OnePassCountsAndFilters(t *testing.T) {
+	env := newTestEnv(t, false)
 
-	env.syncObj.EXPECT().ListByKinds(gomock.Any(), testUserID, gomock.Any()).Return([]*sync_entity.SyncObject{
-		r1, r2, th1, thDraft,
+	r1 := syncwire.ReviewPayload{
+		ProjectSyncID: testProjID, Title: "Code review",
+		SourceBranch: "feat/a", BaseBranch: "main", HostKind: review.HostServer,
+		OriginKind: review.OriginSession, OriginConversation: "conv-1",
+		Reviewers: []syncwire.ReviewReviewerPayload{{Kind: review.ActorUser}},
+		Status:    review.StatusPending, Round: 1, HeadSHA: testSHA1, Updatetime: 200,
+	}
+	r2 := syncwire.ReviewPayload{
+		ProjectSyncID: "proj-2", Title: "Doc review",
+		OriginKind: review.OriginUser,
+		Reviewers:  []syncwire.ReviewReviewerPayload{{Kind: review.ActorAgent, AgentSyncID: testAgent1, Verdict: review.VerdictApprove, VerdictRound: 1}},
+		Status:     review.StatusApproved, Round: 1, Updatetime: 300,
+	}
+	act1 := syncwire.ReviewActivityPayload{
+		ReviewSyncID: testRevID, Kind: review.ActivityCreated, ActorKind: review.ActorUser, At: 100, Round: 1,
+		Attachments: []syncwire.ReviewAttachmentPayload{
+			{SHA256: testAttHash1, Name: "spec.md", MIME: "text/markdown", Size: 100},
+		},
+		Checklist: []syncwire.ReviewChecklistItemPayload{
+			{ID: "1-1", Title: "Tests", State: review.ItemDone},
+			{ID: "1-2", Title: "Docs", State: review.ItemDone},
+		},
+	}
+	mark1 := syncwire.ReviewMarkPayload{
+		ReviewSyncID: testRevID, Round: 1, ItemID: "1-1", ActorKind: review.ActorUser,
+		Mark: review.MarkApproved, Draft: true,
+	}
+	thOpen := syncwire.ReviewThreadPayload{
+		ReviewSyncID: testRevID, Round: 1, Anchor: review.AnchorCode, Path: "a.go", Side: review.SideSource, StartLine: 1, EndLine: 1,
+	}
+	thDraft := syncwire.ReviewThreadPayload{
+		ReviewSyncID: testRevID, Round: 1, Anchor: review.AnchorCode, Path: "b.go", Side: review.SideSource, StartLine: 2, EndLine: 2, Draft: true,
+	}
+
+	env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, reviewReadKinds).Return([]*sync_entity.SyncObject{
+		{ID: 1, UserID: testUID, Kind: sync_entity.KindReview, SyncID: testRevID, Payload: mustJSON(t, r1)},
+		{ID: 2, UserID: testUID, Kind: sync_entity.KindReview, SyncID: "01JREVW0000000000000000002", Payload: mustJSON(t, r2)},
+		{ID: 3, UserID: testUID, Kind: sync_entity.KindReviewActivity, SyncID: "act-1", Payload: mustJSON(t, act1)},
+		{ID: 4, UserID: testUID, Kind: sync_entity.KindReviewMark, SyncID: "mk-1", Payload: mustJSON(t, mark1)},
+		{ID: 5, UserID: testUID, Kind: sync_entity.KindReviewThread, SyncID: "th-1", Payload: mustJSON(t, thOpen)},
+		{ID: 6, UserID: testUID, Kind: sync_entity.KindReviewThread, SyncID: "th-2", Payload: mustJSON(t, thDraft)},
 	}, nil)
 
-	res, err := New().List(env.ctx, ListQuery{UserID: testUserID, Status: review.StatusPending})
+	res, err := New().List(env.ctx, ListQuery{UserID: testUID, ProjectSyncID: testProjID})
 	require.NoError(t, err)
 	require.Len(t, res.Items, 1)
-	assert.Equal(t, testReviewID, res.Items[0].SyncID)
-	assert.Equal(t, review.ShortID(testReviewID), res.Items[0].ShortID)
-	assert.True(t, res.Items[0].NeedsMe)
-	assert.Equal(t, 1, res.Items[0].UnresolvedCount)
-	assert.Equal(t, 1, res.Items[0].DraftCount)
+	assert.Equal(t, int64(1), res.NeedsMeCount)
+	assert.Equal(t, int64(1), res.OpenCount)
 	assert.Equal(t, int64(1), res.StatusCounts[review.StatusPending])
-	assert.Equal(t, int64(1), res.StatusCounts[review.StatusApproved])
-	assert.Equal(t, int64(0), res.StatusCounts[review.StatusMerged])
-	assert.Equal(t, int64(2), res.NeedsMeCount)
-	assert.Equal(t, int64(2), res.OpenCount)
+
+	it := res.Items[0]
+	assert.True(t, it.NeedsMe)
+	assert.True(t, it.HasCode)
+	assert.Equal(t, 1, it.UnresolvedCount)
+	assert.Equal(t, 1, it.DraftCount)
+	assert.Equal(t, 1, it.UnseenCount, "1-1 有草稿认可，剩 1-2 未看")
+	assert.Equal(t, 1, it.AttachmentCount)
+	assert.Equal(t, 2, it.ChecklistCount)
 }
 
-func TestGet_ResolvesShortIDAndReturnsChildren(t *testing.T) {
-	env := newTestEnv(t)
-	r1 := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, nil))
-	act1 := syncRow(sync_entity.KindReviewActivity, testActID, mustJSON(t, syncwire.ReviewActivityPayload{
-		ReviewSyncID: testReviewID, Kind: review.ActivityCreated, ActorKind: review.ActorUser, At: 1000, Round: 1, HeadSHA: testHeadSHA,
-	}))
-	th1 := syncRow(sync_entity.KindReviewThread, testThreadID, mustJSON(t, syncwire.ReviewThreadPayload{
-		ReviewSyncID: testReviewID, Round: 1, Path: "a.go", Side: review.SideSource, StartLine: 5, EndLine: 6,
-	}))
-	cm1 := syncRow(sync_entity.KindReviewComment, testCommID, mustJSON(t, syncwire.ReviewCommentPayload{
-		ReviewSyncID: testReviewID, ThreadSyncID: testThreadID, ActorKind: review.ActorUser, Body: "nit", Createtime: 1005,
-	}))
+func TestGet_RoundsManifestDiffChecklistAndUnuploadedAttachment(t *testing.T) {
+	env := newTestEnv(t, false)
 
-	env.syncObj.EXPECT().ListByKinds(gomock.Any(), testUserID, gomock.Any()).Return([]*sync_entity.SyncObject{
-		r1, act1, th1, cm1,
+	rev := syncwire.ReviewPayload{
+		ProjectSyncID: testProjID, Title: "Design spec",
+		OriginKind: review.OriginSession, OriginConversation: "conv-1",
+		Reviewers: []syncwire.ReviewReviewerPayload{
+			{Kind: review.ActorUser},
+			{Kind: review.ActorAgent, AgentSyncID: testAgent1, Verdict: review.VerdictApprove, VerdictRound: 2},
+		},
+		Status: review.StatusPending, Round: 2, Updatetime: 200,
+	}
+	act1 := syncwire.ReviewActivityPayload{
+		ReviewSyncID: testRevID, Kind: review.ActivityCreated, ActorKind: review.ActorUser, At: 100, Round: 1,
+		Note: "round 1",
+		Attachments: []syncwire.ReviewAttachmentPayload{
+			{SHA256: testAttHash1, Name: "spec.md", MIME: "text/markdown", Size: 100},
+			{SHA256: testAttHash2, Name: "old.png", MIME: "image/png", Size: 200},
+		},
+		Checklist: []syncwire.ReviewChecklistItemPayload{
+			{ID: "1-1", Title: "API", State: review.ItemDone},
+		},
+	}
+	act2 := syncwire.ReviewActivityPayload{
+		ReviewSyncID: testRevID, Kind: review.ActivityPushed, ActorKind: review.ActorAgent, ActorAgentSyncID: testAgent1, At: 200, Round: 2,
+		Note: "round 2",
+		Attachments: []syncwire.ReviewAttachmentPayload{
+			{SHA256: testAttHash3, Name: "spec.md", MIME: "text/markdown", Size: 150},
+		},
+		Checklist: []syncwire.ReviewChecklistItemPayload{
+			{ID: "1-1", Title: "API", State: review.ItemDone},
+			{ID: "2-1", Title: "Tests", State: review.ItemDone},
+		},
+	}
+	mkR1 := syncwire.ReviewMarkPayload{
+		ReviewSyncID: testRevID, Round: 1, ItemID: "1-1", ActorKind: review.ActorUser, Mark: review.MarkApproved, Draft: false,
+	}
+	mkR2Draft := syncwire.ReviewMarkPayload{
+		ReviewSyncID: testRevID, Round: 2, ItemID: "2-1", ActorKind: review.ActorUser, Mark: review.MarkChanges, Draft: true,
+	}
+	plainCm := syncwire.ReviewCommentPayload{
+		ReviewSyncID: testRevID, ActorKind: review.ActorUser, Body: "looks good overall", Createtime: 210,
+	}
+	th := syncwire.ReviewThreadPayload{
+		ReviewSyncID: testRevID, Round: 2, Anchor: review.AnchorImage, Path: "spec.md", X: 25, Y: 50, Createtime: 220, Updatetime: 220,
+	}
+	thCm := syncwire.ReviewCommentPayload{
+		ReviewSyncID: testRevID, ThreadSyncID: "th-1", ActorKind: review.ActorUser, Body: "pin comment", Createtime: 220,
+	}
+
+	actSub := syncwire.ReviewActivityPayload{
+		ReviewSyncID: testRevID, Kind: review.ActivitySubmitted, ActorKind: review.ActorUser, At: 230, Round: 2,
+		Verdict: review.VerdictChanges, Summary: "needs tweak", CommentCount: 1, ThreadSyncIDs: []string{"th-1"},
+	}
+	env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, reviewReadKinds).Return([]*sync_entity.SyncObject{
+		{ID: 1, UserID: testUID, Kind: sync_entity.KindReview, SyncID: testRevID, Payload: mustJSON(t, rev)},
+		{ID: 2, UserID: testUID, Kind: sync_entity.KindReviewActivity, SyncID: "act-1", Payload: mustJSON(t, act1)},
+		{ID: 3, UserID: testUID, Kind: sync_entity.KindReviewActivity, SyncID: "act-2", Payload: mustJSON(t, act2)},
+		{ID: 4, UserID: testUID, Kind: sync_entity.KindReviewMark, SyncID: "mk-1", Payload: mustJSON(t, mkR1)},
+		{ID: 5, UserID: testUID, Kind: sync_entity.KindReviewMark, SyncID: "mk-2", Payload: mustJSON(t, mkR2Draft)},
+		{ID: 6, UserID: testUID, Kind: sync_entity.KindReviewComment, SyncID: "cm-plain", Payload: mustJSON(t, plainCm)},
+		{ID: 7, UserID: testUID, Kind: sync_entity.KindReviewThread, SyncID: "th-1", Payload: mustJSON(t, th)},
+		{ID: 8, UserID: testUID, Kind: sync_entity.KindReviewComment, SyncID: "cm-th", Payload: mustJSON(t, thCm)},
+		{ID: 9, UserID: testUID, Kind: sync_entity.KindReviewActivity, SyncID: "act-3", Payload: mustJSON(t, actSub)},
 	}, nil)
 
-	res, err := New().Get(env.ctx, testUserID, review.ShortID(testReviewID))
+	// testAttHash1 已上传，testAttHash2 与 testAttHash3 尚未上传（桌面先同步元数据）
+	env.attach.EXPECT().FindBatch(gomock.Any(), testUID, gomock.Any()).Return(map[string]*attachment_entity.ReviewAttachment{
+		testAttHash1: {AccountID: testUID, SHA256: testAttHash1, Size: 100},
+	}, nil)
+
+	res, err := New().Get(env.ctx, testUID, testRevShort)
 	require.NoError(t, err)
-	assert.Equal(t, testReviewID, res.Review.SyncID)
-	require.Len(t, res.Activities, 1)
+	assert.False(t, res.Review.HasCode)
+	assert.Len(t, res.Review.Reviewers, 2)
+	assert.Equal(t, 0, res.Review.UnseenCount, "1-1 沿用认可，2-1 有草稿标记")
+	assert.Equal(t, 1, res.Review.AttachmentCount, "当前第 2 轮附件数应为 1")
+	assert.Equal(t, 2, res.Review.ChecklistCount, "当前第 2 轮清单条数应为 2")
+	require.Len(t, res.Activities, 3)
+	assert.Equal(t, []string{"th-1"}, res.Activities[2].ThreadSyncIDs)
+	require.Len(t, res.Rounds, 2)
+	assert.True(t, res.Rounds[0].Attachments[0].Uploaded)
+	assert.False(t, res.Rounds[0].Attachments[1].Uploaded, "桌面未上传字节时照常返回并标记 uploaded:false")
+	// Round 2 manifest diff: spec.md modified, old.png removed
+	require.Len(t, res.Rounds[1].ManifestDiff, 2)
+	assert.Equal(t, review.ChangeModified, res.Rounds[1].ManifestDiff[0].Change)
+	assert.False(t, res.Rounds[1].ManifestDiff[0].Attachment.Uploaded)
+	assert.Equal(t, review.ChangeRemoved, res.Rounds[1].ManifestDiff[1].Change)
+	// Checklist view: 1-1 kept_approved, 2-1 draft=changes
+	require.Len(t, res.Checklist, 2)
+	assert.True(t, res.Checklist[0].KeptApproved)
+	assert.Equal(t, review.MarkApproved, res.Checklist[0].EffectiveMark)
+	require.NotNil(t, res.Checklist[1].DraftMark)
+	assert.Equal(t, review.MarkChanges, *res.Checklist[1].DraftMark)
+	// Plain comments vs threads
+	require.Len(t, res.PlainComments, 1)
+	assert.Equal(t, "cm-plain", res.PlainComments[0].SyncID)
 	require.Len(t, res.Threads, 1)
-	require.Len(t, res.Comments, 1)
+	require.Len(t, res.Threads[0].Comments, 1)
+	assert.Equal(t, "cm-th", res.Threads[0].Comments[0].SyncID)
 }
 
-func TestCreate_WritesReviewActivityMovesIssueAndReturnsReviewerDelivery(t *testing.T) {
-	env := newTestEnv(t)
-	env.expectTx(true)
+func TestCrossAccount_NotFound404(t *testing.T) {
+	t.Run("Get other account review returns 404", func(t *testing.T) {
+		env := newTestEnv(t, false)
+		env.obj.EXPECT().ListByKinds(gomock.Any(), int64(99), reviewReadKinds).Return(nil, nil)
+		_, err := New().Get(env.ctx, 99, testRevID)
+		assertHTTPStatus(t, err, http.StatusNotFound, code.ReviewNotFound)
+	})
 
-	projRow := syncRow(sync_entity.KindProject, testProjID, `{"name":"P","default_device_fingerprint":""}`)
-	agentRow := syncRow(sync_entity.KindAgent, testAgentID, `{"name":"Reviewer","memory_enabled":true,"engine":{"exec_constraint":{"mode":"any"}}}`)
-	issueRow := syncRow(sync_entity.KindIssue, testIssueID, `{"title":"T","stage":"doing","device_fingerprint":""}`)
+	t.Run("Arrange other account conversation returns 404", func(t *testing.T) {
+		env := newTestEnv(t, false)
+		env.savedSess.EXPECT().FindByIdentity(gomock.Any(), int64(99), "conv-1").Return(nil, nil)
+		_, err := New().Arrange(env.ctx, ArrangeInput{UserID: 99, Conversation: "conv-1"})
+		assertHTTPStatus(t, err, http.StatusNotFound, code.ReviewNotFound)
+	})
+}
 
-	// 校验引用 + 看板移动各读一次 ListByKinds
-	env.syncObj.EXPECT().ListByKinds(gomock.Any(), testUserID, gomock.Any()).Return([]*sync_entity.SyncObject{
-		projRow, agentRow, issueRow,
-	}, nil).AnyTimes()
-	env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testIssueID).Return(issueRow, nil)
+// ── Create：无代码交付物、附件 422 校验、服务端覆盖 size、TouchReferencedBatch ──
 
-	var nextVer int64 = 100
-	env.syncState.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).DoAndReturn(
-		func(context.Context, int64, int64) (int64, error) {
-			nextVer++
-			return nextVer, nil
-		}).Times(3) // review + activity + issue stage move
+func TestCreate_NoCodeWithAttachmentsAndAgentReviewer(t *testing.T) {
+	env := newTestEnv(t, true)
+	env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+	env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, []string{
+		sync_entity.KindProject, sync_entity.KindAgent, sync_entity.KindIssue,
+	}).Return([]*sync_entity.SyncObject{
+		{Kind: sync_entity.KindProject, SyncID: testProjID},
+		{Kind: sync_entity.KindAgent, SyncID: testAgent1},
+		{Kind: sync_entity.KindIssue, SyncID: testIssueID},
+	}, nil)
+	env.attach.EXPECT().FindBatch(gomock.Any(), testUID, []string{testAttHash1}).Return(map[string]*attachment_entity.ReviewAttachment{
+		testAttHash1: {AccountID: testUID, SHA256: testAttHash1, Size: 4096},
+	}, nil)
+	env.attach.EXPECT().TouchReferencedBatch(gomock.Any(), testUID, []string{testAttHash1}, int64(1_700_000_000_000)).Return(nil)
 
-	var savedKinds []string
-	var savedIssueStage string
-	env.syncObj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, obj *sync_entity.SyncObject) error {
-		savedKinds = append(savedKinds, obj.Kind)
-		if obj.Kind == sync_entity.KindIssue {
-			var m map[string]any
-			require.NoError(t, json.Unmarshal([]byte(obj.Payload), &m))
-			savedIssueStage, _ = m["stage"].(string)
+	var ver int64 = 10
+	env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).DoAndReturn(
+		func(context.Context, int64, int64) (int64, error) { ver++; return ver, nil }).Times(2)
+	var savedActivity syncwire.ReviewActivityPayload
+	env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, row *sync_entity.SyncObject) error {
+		if row.Kind == sync_entity.KindReviewActivity {
+			require.NoError(t, json.Unmarshal([]byte(row.Payload), &savedActivity))
 		}
 		return nil
-	}).Times(3)
+	}).Times(2)
+	env.issue.ver = 15
 
 	res, err := New().Create(env.ctx, CreateInput{
-		UserID:              testUserID,
-		ProjectSyncID:       testProjID,
-		Title:               "Add review API",
-		SourceBranch:        "feat/review",
-		BaseBranch:          "main",
-		ReviewerKind:        review.ActorAgent,
-		ReviewerAgentSyncID: testAgentID,
-		HostKind:            review.HostServer,
-		IssueSyncID:         testIssueID,
-		HeadSHA:             testHeadSHA,
-		BaseSHA:             testBaseSHA,
-		Commits:             []review.CommitInfo{{SHA: testHeadSHA, Subject: "init"}},
-	})
-	require.NoError(t, err)
-	assert.NotEmpty(t, res.SyncID)
-	assert.Equal(t, int64(103), res.Version)
-	assert.Equal(t, []string{sync_entity.KindReview, sync_entity.KindReviewActivity, sync_entity.KindIssue}, savedKinds)
-	assert.Equal(t, review.StageReview, savedIssueStage)
-	require.NotNil(t, res.Delivery)
-	assert.Equal(t, testAgentID, res.Delivery.AgentSyncID)
-	assert.Equal(t, testProjID, res.Delivery.ProjectSyncID)
-	assert.Contains(t, res.Delivery.Text, review.ShortID(res.SyncID))
-	assert.Equal(t, []int64{103}, env.broadcast)
-}
-
-func TestCreate_RefusesNothingToReview(t *testing.T) {
-	env := newTestEnv(t)
-	_, err := New().Create(env.ctx, CreateInput{
-		UserID:        testUserID,
+		UserID:        testUID,
 		ProjectSyncID: testProjID,
-		Title:         "Same branch",
-		SourceBranch:  "main",
-		BaseBranch:    "main",
-		HostKind:      review.HostServer,
-		HeadSHA:       testHeadSHA,
-		BaseSHA:       testBaseSHA,
-		Commits:       []review.CommitInfo{{SHA: testHeadSHA, Subject: "c"}},
-	})
-	assertBizCode(t, err, code.ReviewNothingToReview)
-}
-
-func TestPatch_VerifiesAccountConversationAndPreservesUnknownFields(t *testing.T) {
-	env := newTestEnv(t)
-	env.expectTx(true)
-
-	rawPayload := `{"project_sync_id":"` + testProjID + `","title":"T","source_branch":"feat","base_branch":"main","origin_kind":"agent","reviewer_kind":"agent","reviewer_agent_sync_id":"` + testAgentID + `","host_kind":"server","status":"pending","round":1,"head_sha":"` + testHeadSHA + `","future_desktop_field":"keep_me"}`
-	row := syncRow(sync_entity.KindReview, testReviewID, rawPayload)
-
-	env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(row, nil)
-	env.saves.EXPECT().FindByIdentity(gomock.Any(), testUserID, "conv-new-1").Return(&agent_session_entity.SessionSave{
-		UserID: testUserID, ConversationID: "conv-new-1", DeviceFingerprint: "fp-dev-1",
-	}, nil)
-	env.devices.EXPECT().FindByFingerprint(gomock.Any(), testUserID, "fp-dev-1").Return(&device_entity.Device{
-		ID: 1, UserID: testUserID, Kind: device_entity.KindDesktop, Fingerprint: "fp-dev-1", Status: 1,
-	}, nil)
-	env.syncState.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).Return(int64(20), nil)
-
-	var savedPayload string
-	env.syncObj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, obj *sync_entity.SyncObject) error {
-		savedPayload = obj.Payload
-		return nil
-	})
-
-	conv := "conv-new-1"
-	fp := "fp-dev-1"
-	res, err := New().Patch(env.ctx, PatchInput{
-		UserID:               testUserID,
-		ReviewRef:            testReviewID,
-		ReviewerConversation: &conv,
-		DeviceFingerprint:    &fp,
+		Title:         "Q4 report",
+		Note:          "please review",
+		Attachments: []AttachmentRefInput{
+			{SHA256: testAttHash1, Name: "report.pdf", MIME: "application/pdf"},
+		},
+		Checklist: []review.ChecklistItem{
+			{Title: "Numbers verified", State: review.ItemDone},
+		},
+		Reviewers: []review.Reviewer{
+			{Kind: review.ActorUser},
+			{Kind: review.ActorAgent, AgentSyncID: testAgent1},
+		},
+		IssueSyncID: testIssueID,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, int64(20), res.Version)
-
-	var m map[string]any
-	require.NoError(t, json.Unmarshal([]byte(savedPayload), &m))
-	assert.Equal(t, "conv-new-1", m["reviewer_conversation"])
-	assert.Equal(t, "fp-dev-1", m["reviewer_device_fingerprint"])
-	assert.Equal(t, "keep_me", m["future_desktop_field"])
+	assert.Equal(t, int64(15), res.Version)
+	require.Len(t, env.issue.calls, 1)
+	assert.Equal(t, review.StageReview, env.issue.calls[0].Fields["stage"])
+	require.Len(t, savedActivity.Attachments, 1)
+	assert.Equal(t, int64(4096), savedActivity.Attachments[0].Size, "size 取自服务端表")
+	require.Len(t, res.Deliveries, 1)
+	assert.Equal(t, DeliveryRoleReviewer, res.Deliveries[0].Role)
+	assert.Equal(t, testAgent1, res.Deliveries[0].AgentSyncID)
+	assert.Contains(t, res.Deliveries[0].Text, "Q4 report")
 }
 
-func TestPatch_RefusesConversationNotBelongingToAccount(t *testing.T) {
-	env := newTestEnv(t)
-	env.expectTx(false)
+func TestCreate_MissingAttachmentReturns422WithName(t *testing.T) {
+	env := newTestEnv(t, false)
+	ctx, _, sqlMock := hubtest.Database(t)
+	sqlMock.ExpectBegin()
+	sqlMock.ExpectRollback()
+	env.ctx = ctx
 
-	row := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, nil))
-	env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(row, nil)
-	env.saves.EXPECT().FindByIdentity(gomock.Any(), testUserID, "conv-other-user").Return(nil, nil)
+	env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+	env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, gomock.Any()).Return([]*sync_entity.SyncObject{
+		{Kind: sync_entity.KindProject, SyncID: testProjID},
+	}, nil)
+	env.attach.EXPECT().FindBatch(gomock.Any(), testUID, []string{testAttHash1}).Return(map[string]*attachment_entity.ReviewAttachment{}, nil)
 
-	conv := "conv-other-user"
-	_, err := New().Patch(env.ctx, PatchInput{
-		UserID:             testUserID,
-		ReviewRef:          testReviewID,
-		OriginConversation: &conv,
+	_, err := New().Create(env.ctx, CreateInput{
+		UserID:        testUID,
+		ProjectSyncID: testProjID,
+		Title:         "Report",
+		Attachments:   []AttachmentRefInput{{SHA256: testAttHash1, Name: "missing.png"}},
 	})
-	assertBizCode(t, err, code.ReviewNotFound)
+	assertHTTPStatus(t, err, http.StatusUnprocessableEntity, code.ReviewAttachmentMissing)
+	assert.Contains(t, err.Error(), "missing.png")
 }
 
-func TestSubmit_ChangesPublishesDraftsMovesIssueAndReturnsDelivery(t *testing.T) {
-	env := newTestEnv(t)
-	env.expectTx(true)
+// ── Ready：NextRoundPrompt（已有会话）vs ReviewerPrompt（新会话） ──────────────
 
-	revRow := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, func(p *syncwire.ReviewPayload) {
-		p.OriginConversation = "conv-origin-1"
-	}))
-	draftThread := syncRow(sync_entity.KindReviewThread, testThreadID, `{"review_sync_id":"`+testReviewID+`","round":1,"path":"a.go","side":"source","start_line":10,"end_line":12,"snippet":"x := 1","resolved":false,"draft":true,"unknown_th":"stay"}`)
-	draftComment := syncRow(sync_entity.KindReviewComment, testCommID, mustJSON(t, syncwire.ReviewCommentPayload{
-		ReviewSyncID: testReviewID, ThreadSyncID: testThreadID, ActorKind: review.ActorUser, Body: "please rename", Createtime: 1010,
-	}))
-	issueRow := syncRow(sync_entity.KindIssue, testIssueID, `{"title":"T","stage":"review","device_fingerprint":""}`)
+func TestReady_DeliveriesPerReviewerSessionState(t *testing.T) {
+	env := newTestEnv(t, true)
+	row := makeReviewRow(t, syncwire.ReviewPayload{
+		Status: review.StatusChanges, Round: 1,
+		Reviewers: []syncwire.ReviewReviewerPayload{
+			{Kind: review.ActorAgent, AgentSyncID: testAgent1, Conversation: "conv-rev-1", DeviceFingerprint: "fp-1"},
+			{Kind: review.ActorAgent, AgentSyncID: testAgent2},
+		},
+	})
+	env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+	env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(row, nil)
+	env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, []string{sync_entity.KindReviewActivity}).Return([]*sync_entity.SyncObject{
+		{Kind: sync_entity.KindReviewActivity, SyncID: "act-1", Payload: mustJSON(t, syncwire.ReviewActivityPayload{
+			ReviewSyncID: testRevID, Kind: review.ActivityCreated, Round: 1, Note: "v1",
+		})},
+	}, nil)
+	var ver int64 = 20
+	env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).DoAndReturn(
+		func(context.Context, int64, int64) (int64, error) { ver++; return ver, nil }).Times(2)
+	env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil).Times(2)
 
-	env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-	env.syncObj.EXPECT().ListByKinds(gomock.Any(), testUserID, gomock.Any()).Return([]*sync_entity.SyncObject{
-		draftThread, draftComment, issueRow,
-	}, nil).AnyTimes()
-	env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testIssueID).Return(issueRow, nil)
-
-	var nextVer int64 = 50
-	env.syncState.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).DoAndReturn(
-		func(context.Context, int64, int64) (int64, error) {
-			nextVer++
-			return nextVer, nil
-		}).Times(4) // publish draft thread + review + activity + issue stage move
-
-	var publishedThreadPayload string
-	var movedStage string
-	env.syncObj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, obj *sync_entity.SyncObject) error {
-		switch obj.Kind {
-		case sync_entity.KindReviewThread:
-			publishedThreadPayload = obj.Payload
-		case sync_entity.KindIssue:
-			var m map[string]any
-			require.NoError(t, json.Unmarshal([]byte(obj.Payload), &m))
-			movedStage, _ = m["stage"].(string)
-		}
-		return nil
-	}).Times(4)
-
-	res, err := New().Submit(env.ctx, SubmitInput{
-		UserID:    testUserID,
-		ReviewRef: testReviewID,
-		Verdict:   review.VerdictChanges,
-		Summary:   "fix naming",
+	res, err := New().Ready(env.ctx, ReadyInput{
+		UserID: testUID, ReviewRef: testRevID, Note: "addressed comments",
 	})
 	require.NoError(t, err)
-	assert.Equal(t, int64(54), res.Version)
-	assert.Equal(t, review.StageDoing, movedStage)
-
-	var tm map[string]any
-	require.NoError(t, json.Unmarshal([]byte(publishedThreadPayload), &tm))
-	assert.Equal(t, false, tm["draft"])
-	assert.Equal(t, "stay", tm["unknown_th"])
-
-	require.NotNil(t, res.Delivery)
-	assert.Equal(t, "conv-origin-1", res.Delivery.Conversation)
-	assert.Contains(t, res.Delivery.Text, review.ShortID(testReviewID))
-	assert.Contains(t, res.Delivery.Text, "please rename")
+	require.Len(t, res.Deliveries, 2)
+	assert.Equal(t, "conv-rev-1", res.Deliveries[0].Conversation)
+	assert.Contains(t, res.Deliveries[0].Text, "已交付第 2 轮")
+	assert.Empty(t, res.Deliveries[1].Conversation)
+	assert.Contains(t, res.Deliveries[1].Text, "请审阅")
 }
 
-func TestSubmit_Refusals(t *testing.T) {
-	t.Run("needs_content", func(t *testing.T) {
-		env := newTestEnv(t)
-		env.expectTx(false)
-		revRow := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, nil))
-		env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-		env.syncObj.EXPECT().ListByKinds(gomock.Any(), testUserID, gomock.Any()).Return(nil, nil)
+// ── Submit：viewed_round、草稿对话串与草稿标记同事务发布、@agent、无代码通过 ────
+
+func TestSubmit_TableOverCodeNoCodeStaleRoundAndMentions(t *testing.T) {
+	t.Run("stale round refuses approve", func(t *testing.T) {
+		env := newTestEnv(t, false)
+		ctx, _, sqlMock := hubtest.Database(t)
+		sqlMock.ExpectBegin()
+		sqlMock.ExpectRollback()
+		env.ctx = ctx
+
+		row := makeReviewRow(t, syncwire.ReviewPayload{Status: review.StatusPending, Round: 2})
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(row, nil)
+		env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, gomock.Any()).Return(nil, nil)
 
 		_, err := New().Submit(env.ctx, SubmitInput{
-			UserID: testUserID, ReviewRef: testReviewID, Verdict: review.VerdictChanges,
+			UserID: testUID, ReviewRef: testRevID, Verdict: review.VerdictApprove, ViewedRound: 1,
 		})
-		assertBizCode(t, err, code.ReviewNeedsContent)
+		assertBizCode(t, err, code.ReviewStaleRound)
 	})
 
-	t.Run("needs_fixer", func(t *testing.T) {
-		env := newTestEnv(t)
-		env.expectTx(false)
-		revRow := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, func(p *syncwire.ReviewPayload) {
-			p.OriginKind = review.OriginUser
-			p.OriginConversation = ""
-			p.OriginAgentSyncID = ""
-		}))
-		env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-		env.syncObj.EXPECT().ListByKinds(gomock.Any(), testUserID, gomock.Any()).Return(nil, nil)
-
-		_, err := New().Submit(env.ctx, SubmitInput{
-			UserID: testUserID, ReviewRef: testReviewID, Verdict: review.VerdictChanges, Summary: "fix it",
+	t.Run("no-code approve moves issue to done and delivers ApprovedMessage", func(t *testing.T) {
+		env := newTestEnv(t, true)
+		row := makeReviewRow(t, syncwire.ReviewPayload{
+			Status: review.StatusPending, Round: 1, IssueSyncID: testIssueID,
+			OriginKind: review.OriginSession, OriginConversation: "conv-orig", OriginAgentSyncID: testAgent1,
 		})
-		assertBizCode(t, err, code.ReviewNeedsFixer)
-	})
-}
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(row, nil)
+		env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, gomock.Any()).Return(nil, nil)
+		var ver int64 = 30
+		env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).DoAndReturn(
+			func(context.Context, int64, int64) (int64, error) { ver++; return ver, nil }).Times(2)
+		env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil).Times(2)
+		env.issue.ver = 35
 
-func TestMerged_ChecksApprovedAndHeadMatchAndReturnsDelivery(t *testing.T) {
-	t.Run("happy_path", func(t *testing.T) {
-		env := newTestEnv(t)
-		env.expectTx(true)
-		revRow := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, func(p *syncwire.ReviewPayload) {
-			p.Status = review.StatusApproved
-			p.ApprovedHead = testHeadSHA
-		}))
-		issueRow := syncRow(sync_entity.KindIssue, testIssueID, `{"title":"T","stage":"review","device_fingerprint":""}`)
-
-		env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-		env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testIssueID).Return(issueRow, nil)
-		env.syncObj.EXPECT().ListByKinds(gomock.Any(), testUserID, gomock.Any()).Return([]*sync_entity.SyncObject{issueRow}, nil)
-
-		var nextVer int64 = 70
-		env.syncState.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).DoAndReturn(
-			func(context.Context, int64, int64) (int64, error) {
-				nextVer++
-				return nextVer, nil
-			}).Times(3)
-		env.syncObj.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil).Times(3)
-
-		res, err := New().Merged(env.ctx, MergedInput{
-			UserID: testUserID, ReviewRef: testReviewID, HeadSHA: testHeadSHA,
-			Method: review.MergeSquash, MergedSHA: testMergedSH,
+		res, err := New().Submit(env.ctx, SubmitInput{
+			UserID: testUID, ReviewRef: testRevID, Verdict: review.VerdictApprove, Summary: "LGTM", ViewedRound: 1,
 		})
 		require.NoError(t, err)
-		require.NotNil(t, res.Delivery)
-		assert.Equal(t, "conv-origin-1", res.Delivery.Conversation)
-		assert.Contains(t, res.Delivery.Text, review.ShortID(testReviewID))
+		require.Len(t, env.issue.calls, 1)
+		assert.Equal(t, review.StageDone, env.issue.calls[0].Fields["stage"])
+		require.Len(t, res.Deliveries, 1)
+		assert.Equal(t, DeliveryRoleOrigin, res.Deliveries[0].Role)
+		assert.Equal(t, "conv-orig", res.Deliveries[0].Conversation)
+		assert.Contains(t, res.Deliveries[0].Text, "已通过")
 	})
 
-	t.Run("not_approved", func(t *testing.T) {
-		env := newTestEnv(t)
-		env.expectTx(false)
-		revRow := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, nil))
-		env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-
-		_, err := New().Merged(env.ctx, MergedInput{
-			UserID: testUserID, ReviewRef: testReviewID, HeadSHA: testHeadSHA,
-			Method: review.MergeSquash, MergedSHA: testMergedSH,
+	t.Run("changes after no-code approve moves issue back to doing and publishes draft marks + mentions", func(t *testing.T) {
+		env := newTestEnv(t, true)
+		row := makeReviewRow(t, syncwire.ReviewPayload{
+			Status: review.StatusApproved, Round: 1, IssueSyncID: testIssueID,
+			OriginKind: review.OriginSession, OriginConversation: "conv-orig", OriginAgentSyncID: testAgent1,
 		})
-		assertBizCode(t, err, code.ReviewNotApproved)
-	})
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(row, nil)
+		env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, gomock.Any()).Return([]*sync_entity.SyncObject{
+			{Kind: sync_entity.KindAgent, SyncID: testAgent1, Payload: `{"name":"Coder"}`},
+			{Kind: sync_entity.KindAgent, SyncID: testAgent2, Payload: `{"name":"Reviewer"}`},
+			{Kind: sync_entity.KindReviewActivity, SyncID: "act-1", Payload: mustJSON(t, syncwire.ReviewActivityPayload{
+				ReviewSyncID: testRevID, Kind: review.ActivityCreated, Round: 1,
+				Checklist: []syncwire.ReviewChecklistItemPayload{{ID: "1-1", Title: "Check A", State: review.ItemDone}},
+			})},
+			{ID: 50, UserID: testUID, Kind: sync_entity.KindReviewMark, SyncID: "mk-draft", Payload: mustJSON(t, syncwire.ReviewMarkPayload{
+				ReviewSyncID: testRevID, Round: 1, ItemID: "1-1", ActorKind: review.ActorUser, Mark: review.MarkChanges, Draft: true,
+			})},
+		}, nil)
 
-	t.Run("source_moved", func(t *testing.T) {
-		env := newTestEnv(t)
-		env.expectTx(false)
-		revRow := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, func(p *syncwire.ReviewPayload) {
-			p.Status = review.StatusApproved
-			p.ApprovedHead = testHeadSHA
-		}))
-		env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-
-		_, err := New().Merged(env.ctx, MergedInput{
-			UserID: testUserID, ReviewRef: testReviewID, HeadSHA: testHeadSHA2,
-			Method: review.MergeSquash, MergedSHA: testMergedSH,
-		})
-		assertBizCode(t, err, code.ReviewSourceMoved)
-	})
-}
-
-func TestThreads_DraftVsPublishedRules(t *testing.T) {
-	t.Run("patch_body_on_published_refused", func(t *testing.T) {
-		env := newTestEnv(t)
-		env.expectTx(false)
-		revRow := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, nil))
-		thRow := syncRow(sync_entity.KindReviewThread, testThreadID, mustJSON(t, syncwire.ReviewThreadPayload{
-			ReviewSyncID: testReviewID, Round: 1, Path: "a.go", Side: review.SideSource, StartLine: 1, EndLine: 1, Draft: false,
-		}))
-		env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-		env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testThreadID).Return(thRow, nil)
-
-		body := "edited"
-		_, err := New().UpdateThread(env.ctx, UpdateThreadInput{
-			UserID: testUserID, ReviewRef: testReviewID, ThreadSyncID: testThreadID, Body: &body,
-		})
-		assertBizCode(t, err, code.ReviewThreadNotDraft)
-	})
-
-	t.Run("resolve_on_draft_refused", func(t *testing.T) {
-		env := newTestEnv(t)
-		env.expectTx(false)
-		revRow := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, nil))
-		thRow := syncRow(sync_entity.KindReviewThread, testThreadID, mustJSON(t, syncwire.ReviewThreadPayload{
-			ReviewSyncID: testReviewID, Round: 1, Path: "a.go", Side: review.SideSource, StartLine: 1, EndLine: 1, Draft: true,
-		}))
-		env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-		env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testThreadID).Return(thRow, nil)
-
-		resolved := true
-		_, err := New().UpdateThread(env.ctx, UpdateThreadInput{
-			UserID: testUserID, ReviewRef: testReviewID, ThreadSyncID: testThreadID, Resolved: &resolved,
-		})
-		assertBizCode(t, err, code.ReviewThreadIsDraft)
-	})
-
-	t.Run("delete_published_refused", func(t *testing.T) {
-		env := newTestEnv(t)
-		env.expectTx(false)
-		revRow := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, nil))
-		thRow := syncRow(sync_entity.KindReviewThread, testThreadID, mustJSON(t, syncwire.ReviewThreadPayload{
-			ReviewSyncID: testReviewID, Round: 1, Path: "a.go", Side: review.SideSource, StartLine: 1, EndLine: 1, Draft: false,
-		}))
-		env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-		env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testThreadID).Return(thRow, nil)
-
-		_, err := New().DeleteThread(env.ctx, DeleteThreadInput{
-			UserID: testUserID, ReviewRef: testReviewID, ThreadSyncID: testThreadID,
-		})
-		assertBizCode(t, err, code.ReviewThreadNotDraft)
-	})
-}
-
-func TestCreateComment_DeliversReplyToOriginSession(t *testing.T) {
-	env := newTestEnv(t)
-	env.expectTx(true)
-
-	revRow := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, nil))
-	thRow := syncRow(sync_entity.KindReviewThread, testThreadID, mustJSON(t, syncwire.ReviewThreadPayload{
-		ReviewSyncID: testReviewID, Round: 1, Path: "a.go", Side: review.SideSource, StartLine: 4, EndLine: 5, Draft: false,
-	}))
-	env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-	env.syncObj.EXPECT().Find(gomock.Any(), testUserID, testThreadID).Return(thRow, nil)
-	env.syncState.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).Return(int64(80), nil)
-	env.syncObj.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
-
-	res, err := New().CreateComment(env.ctx, CreateCommentInput{
-		UserID: testUserID, ReviewRef: testReviewID, ThreadSyncID: testThreadID, Body: "looks good now",
-	})
-	require.NoError(t, err)
-	assert.NotEmpty(t, res.SyncID)
-	require.NotNil(t, res.Delivery)
-	assert.Equal(t, "conv-origin-1", res.Delivery.Conversation)
-	assert.Contains(t, res.Delivery.Text, "looks good now")
-}
-
-func TestReady_AdvancesRoundMovesIssueAndRefusesNoNewCommits(t *testing.T) {
-	t.Run("happy_path_with_agent_reviewer", func(t *testing.T) {
-		env := newTestEnv(t)
-		env.expectTx(true)
-
-		raw := `{"project_sync_id":"` + testProjID + `","title":"T","source_branch":"feat","base_branch":"main","origin_kind":"session","reviewer_kind":"agent","reviewer_agent_sync_id":"` + testAgentID + `","reviewer_conversation":"conv-rev-1","reviewer_device_fingerprint":"fp-rev","host_kind":"server","issue_sync_id":"` + testIssueID + `","status":"changes","round":1,"head_sha":"` + testHeadSHA + `","extra_keep":"yes"}`
-		revRow := syncRow(sync_entity.KindReview, testReviewID, raw)
-		issueRow := syncRow(sync_entity.KindIssue, testIssueID, `{"title":"T","stage":"doing","device_fingerprint":""}`)
-
-		env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-		env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testIssueID).Return(issueRow, nil)
-		env.syncObj.EXPECT().ListByKinds(gomock.Any(), testUserID, gomock.Any()).Return([]*sync_entity.SyncObject{issueRow}, nil)
-
-		var nextVer int64 = 90
-		env.syncState.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).DoAndReturn(
-			func(context.Context, int64, int64) (int64, error) {
-				nextVer++
-				return nextVer, nil
-			}).Times(3)
-
-		var savedReview string
-		env.syncObj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, obj *sync_entity.SyncObject) error {
-			if obj.Kind == sync_entity.KindReview {
-				savedReview = obj.Payload
+		// 1 draft mark published + 1 review updated + 1 submitted activity + 1 requested activity = 4 writes
+		var ver int64 = 40
+		env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).DoAndReturn(
+			func(context.Context, int64, int64) (int64, error) { ver++; return ver, nil }).Times(4)
+		var publishedMark syncwire.ReviewMarkPayload
+		env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, r *sync_entity.SyncObject) error {
+			if r.Kind == sync_entity.KindReviewMark {
+				require.NoError(t, json.Unmarshal([]byte(r.Payload), &publishedMark))
 			}
 			return nil
-		}).Times(3)
+		}).Times(4)
+		env.issue.ver = 45
 
-		res, err := New().Ready(env.ctx, ReadyInput{
-			UserID: testUserID, ReviewRef: testReviewID,
-			HeadSHA: testHeadSHA2, BaseSHA: testBaseSHA,
-			Commits: []review.CommitInfo{{SHA: testHeadSHA2, Subject: "fix"}},
+		res, err := New().Submit(env.ctx, SubmitInput{
+			UserID: testUID, ReviewRef: testRevID, Verdict: review.VerdictChanges,
+			Summary: "needs fix", ToAgents: []string{testAgent1, testAgent2},
 		})
 		require.NoError(t, err)
-		require.NotNil(t, res.Delivery)
-		assert.Equal(t, "conv-rev-1", res.Delivery.Conversation)
-		assert.Equal(t, testAgentID, res.Delivery.AgentSyncID)
-		assert.Contains(t, res.Delivery.Text, review.ShortID(testReviewID))
-
-		var m map[string]any
-		require.NoError(t, json.Unmarshal([]byte(savedReview), &m))
-		assert.Equal(t, "pending", m["status"])
-		assert.Equal(t, float64(2), m["round"])
-		assert.Equal(t, "yes", m["extra_keep"])
-	})
-
-	t.Run("no_new_commits", func(t *testing.T) {
-		env := newTestEnv(t)
-		env.expectTx(false)
-		revRow := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, func(p *syncwire.ReviewPayload) {
-			p.Status = review.StatusChanges
-		}))
-		env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-
-		_, err := New().Ready(env.ctx, ReadyInput{
-			UserID: testUserID, ReviewRef: testReviewID,
-			HeadSHA: testHeadSHA, BaseSHA: testBaseSHA,
-			Commits: []review.CommitInfo{{SHA: testHeadSHA, Subject: "same"}},
-		})
-		assertBizCode(t, err, code.ReviewNoNewCommits)
+		require.Len(t, env.issue.calls, 1)
+		assert.Equal(t, review.StageDoing, env.issue.calls[0].Fields["stage"])
+		assert.False(t, publishedMark.Draft, "草稿标记应在同一事务发布")
+		require.Len(t, res.Deliveries, 2, "修改人收 ChangesMessage + 非修改人 @agent2 收 MentionPrompt")
+		assert.Equal(t, DeliveryRoleOrigin, res.Deliveries[0].Role)
+		assert.Contains(t, res.Deliveries[0].Text, "Check A：要改")
+		assert.Equal(t, DeliveryRoleReviewer, res.Deliveries[1].Role)
+		assert.Equal(t, testAgent2, res.Deliveries[1].AgentSyncID)
+		assert.Contains(t, res.Deliveries[1].Text, "提到了你")
 	})
 }
 
-func TestCloseReopenUpstream_AndRefusals(t *testing.T) {
-	t.Run("close_and_reopen", func(t *testing.T) {
-		env := newTestEnv(t)
-		env.expectTx(true)
-		revRow := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, nil))
-		env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-		env.syncState.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).Return(int64(11), nil).Times(2)
-		env.syncObj.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil).Times(2)
+// ── RemoveReviewer：pending → approved 触发无代码通过后续动作 ─────────────────
 
-		res, err := New().Close(env.ctx, testUserID, testReviewID)
+func TestRemoveReviewer_PendingToApprovedTriggersNoCodeFollowUps(t *testing.T) {
+	env := newTestEnv(t, true)
+	row := makeReviewRow(t, syncwire.ReviewPayload{
+		Status: review.StatusPending, Round: 1, IssueSyncID: testIssueID,
+		OriginKind: review.OriginSession, OriginConversation: "conv-orig", OriginAgentSyncID: testAgent1,
+		Reviewers: []syncwire.ReviewReviewerPayload{
+			{Kind: review.ActorAgent, AgentSyncID: testAgent1, Verdict: review.VerdictApprove, VerdictRound: 1},
+			{Kind: review.ActorAgent, AgentSyncID: testAgent2},
+		},
+	})
+	env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+	env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(row, nil)
+	env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).Return(int64(51), nil)
+	env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
+	env.issue.ver = 52
+
+	res, err := New().RemoveReviewer(env.ctx, ReviewerActionInput{
+		UserID: testUID, ReviewRef: testRevID, AgentSyncID: testAgent2,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(52), res.Version)
+	require.Len(t, env.issue.calls, 1)
+	assert.Equal(t, review.StageDone, env.issue.calls[0].Fields["stage"])
+	require.Len(t, res.Deliveries, 1)
+	assert.Equal(t, DeliveryRoleOrigin, res.Deliveries[0].Role)
+	assert.Equal(t, "conv-orig", res.Deliveries[0].Conversation)
+	assert.Contains(t, res.Deliveries[0].Text, "已通过")
+}
+
+// ── CreateComment：普通评论、@ 只发给被 @ 的 agent、设置 delivery.comment_id ──
+
+func TestCreateComment_PlainAndMentionsAndCommentID(t *testing.T) {
+	t.Run("plain comment without @ goes to origin with comment_id", func(t *testing.T) {
+		env := newTestEnv(t, true)
+		row := makeReviewRow(t, syncwire.ReviewPayload{
+			OriginKind: review.OriginSession, OriginConversation: "conv-orig", OriginAgentSyncID: testAgent1,
+		})
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(row, nil)
+		env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).Return(int64(61), nil)
+		env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
+
+		res, err := New().CreateComment(env.ctx, CreateCommentInput{
+			UserID: testUID, ReviewRef: testRevID, Body: "ping",
+		})
 		require.NoError(t, err)
-		assert.Equal(t, testReviewID, res.SyncID)
-
-		env.expectTx(true)
-		env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-		env.syncState.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).Return(int64(12), nil).Times(2)
-		env.syncObj.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil).Times(2)
-
-		res, err = New().Reopen(env.ctx, testUserID, testReviewID)
-		require.NoError(t, err)
-		assert.Equal(t, testReviewID, res.SyncID)
+		require.Len(t, res.Deliveries, 1)
+		assert.Equal(t, DeliveryRoleOrigin, res.Deliveries[0].Role)
+		assert.Equal(t, "conv-orig", res.Deliveries[0].Conversation)
+		assert.Equal(t, res.SyncID, res.Deliveries[0].CommentID)
+		assert.Contains(t, res.Deliveries[0].Text, "有新评论")
 	})
 
-	t.Run("reopen_wrong_status", func(t *testing.T) {
-		env := newTestEnv(t)
-		env.expectTx(false)
-		revRow := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, nil))
-		env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
+	t.Run("comment with @ sends ONLY to mentioned agent and adds as reviewer", func(t *testing.T) {
+		env := newTestEnv(t, true)
+		row := makeReviewRow(t, syncwire.ReviewPayload{
+			OriginKind: review.OriginSession, OriginConversation: "conv-orig", OriginAgentSyncID: testAgent1,
+		})
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(row, nil)
+		env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, []string{sync_entity.KindAgent}).Return([]*sync_entity.SyncObject{
+			{Kind: sync_entity.KindAgent, SyncID: testAgent2},
+		}, nil)
+		var ver int64 = 60
+		env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).DoAndReturn(
+			func(context.Context, int64, int64) (int64, error) { ver++; return ver, nil }).Times(3)
+		env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil).Times(3)
 
-		_, err := New().Reopen(env.ctx, testUserID, testReviewID)
-		assertBizCode(t, err, code.ReviewWrongStatus)
-	})
-
-	t.Run("upstream_refused_when_not_merged", func(t *testing.T) {
-		env := newTestEnv(t)
-		env.expectTx(false)
-		revRow := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, nil))
-		env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-
-		_, err := New().Upstream(env.ctx, UpstreamInput{UserID: testUserID, ReviewRef: testReviewID, OK: true})
-		assertBizCode(t, err, code.ReviewWrongStatus)
-	})
-
-	t.Run("upstream_ok_on_merged", func(t *testing.T) {
-		env := newTestEnv(t)
-		env.expectTx(true)
-		revRow := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, func(p *syncwire.ReviewPayload) {
-			p.Status = review.StatusMerged
-			p.MergedSHA = testMergedSH
-		}))
-		env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-		env.syncState.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).Return(int64(15), nil).Times(2)
-		env.syncObj.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil).Times(2)
-
-		res, err := New().Upstream(env.ctx, UpstreamInput{UserID: testUserID, ReviewRef: testReviewID, OK: false, Reason: "rejected"})
+		res, err := New().CreateComment(env.ctx, CreateCommentInput{
+			UserID: testUID, ReviewRef: testRevID, Body: "please check security", ToAgents: []string{testAgent2},
+		})
 		require.NoError(t, err)
-		assert.Equal(t, testReviewID, res.SyncID)
+		require.Len(t, res.Deliveries, 1, "有 @ 时不发给来源会话，只发给被 @ 的 agent")
+		assert.Equal(t, DeliveryRoleReviewer, res.Deliveries[0].Role)
+		assert.Equal(t, testAgent2, res.Deliveries[0].AgentSyncID)
+		assert.Equal(t, res.SyncID, res.Deliveries[0].CommentID)
+		assert.Contains(t, res.Deliveries[0].Text, "提到了你")
 	})
 }
 
-func TestThreads_CreateEditResolveAndDeleteDraft(t *testing.T) {
-	t.Run("create_draft_thread", func(t *testing.T) {
-		env := newTestEnv(t)
-		env.expectTx(true)
-		revRow := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, nil))
-		env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-		env.syncState.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).Return(int64(30), nil).Times(2)
-		env.syncObj.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil).Times(2)
+// ── DeleteComment：撤回规则 ──────────────────────────────────────────────────
 
-		res, err := New().CreateThread(env.ctx, CreateThreadInput{
-			UserID: testUserID, ReviewRef: testReviewID,
-			Path: "main.go", Side: review.SideSource, StartLine: 1, EndLine: 2, Snippet: "a", Body: "check",
-		})
+func TestDeleteComment_WithdrawRules(t *testing.T) {
+	t.Run("allows withdrawing user's own plain comment", func(t *testing.T) {
+		env := newTestEnv(t, true)
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(makeReviewRow(t, syncwire.ReviewPayload{}), nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, "cm-1").Return(&sync_entity.SyncObject{
+			ID: 10, UserID: testUID, Kind: sync_entity.KindReviewComment, SyncID: "cm-1",
+			Payload: mustJSON(t, syncwire.ReviewCommentPayload{ReviewSyncID: testRevID, ActorKind: review.ActorUser, Body: "oops"}),
+		}, nil)
+		env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).Return(int64(71), nil)
+		env.obj.EXPECT().Tombstone(gomock.Any(), int64(10), int64(71), int64(1_700_000_000_000)).Return(int64(1), nil)
+
+		res, err := New().DeleteComment(env.ctx, DeleteCommentInput{UserID: testUID, ReviewRef: testRevID, CommentSyncID: "cm-1"})
 		require.NoError(t, err)
-		assert.NotEmpty(t, res.SyncID)
-		assert.NotEmpty(t, res.CommentSyncID)
+		assert.Equal(t, int64(71), res.Version)
 	})
 
-	t.Run("delete_draft_tombstones_comment_and_thread", func(t *testing.T) {
-		env := newTestEnv(t)
-		env.expectTx(true)
-		revRow := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, nil))
-		thRow := syncRow(sync_entity.KindReviewThread, testThreadID, mustJSON(t, syncwire.ReviewThreadPayload{
-			ReviewSyncID: testReviewID, Round: 1, Path: "a.go", Side: review.SideSource, StartLine: 1, EndLine: 1, Draft: true,
-		}))
-		cmRow := syncRow(sync_entity.KindReviewComment, testCommID, mustJSON(t, syncwire.ReviewCommentPayload{
-			ReviewSyncID: testReviewID, ThreadSyncID: testThreadID, ActorKind: review.ActorUser, Body: "draft",
-		}))
-		env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-		env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testThreadID).Return(thRow, nil)
-		env.syncObj.EXPECT().ListByKinds(gomock.Any(), testUserID, []string{sync_entity.KindReviewComment}).Return([]*sync_entity.SyncObject{cmRow}, nil)
-		env.syncState.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).Return(int64(31), nil).Times(2)
+	t.Run("refuses withdrawing agent comment", func(t *testing.T) {
+		env := newTestEnv(t, false)
+		ctx, _, sqlMock := hubtest.Database(t)
+		sqlMock.ExpectBegin()
+		sqlMock.ExpectRollback()
+		env.ctx = ctx
 
-		var tombstoned []string
-		env.syncObj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, obj *sync_entity.SyncObject) error {
-			assert.Greater(t, obj.DeletedAt, int64(0))
-			tombstoned = append(tombstoned, obj.Kind)
-			return nil
-		}).Times(2)
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(makeReviewRow(t, syncwire.ReviewPayload{}), nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, "cm-ag").Return(&sync_entity.SyncObject{
+			ID: 11, UserID: testUID, Kind: sync_entity.KindReviewComment, SyncID: "cm-ag",
+			Payload: mustJSON(t, syncwire.ReviewCommentPayload{ReviewSyncID: testRevID, ActorKind: review.ActorAgent, ActorAgentSyncID: testAgent1, Body: "done"}),
+		}, nil)
 
-		_, err := New().DeleteThread(env.ctx, DeleteThreadInput{
-			UserID: testUserID, ReviewRef: testReviewID, ThreadSyncID: testThreadID,
-		})
-		require.NoError(t, err)
-		assert.Equal(t, []string{sync_entity.KindReviewComment, sync_entity.KindReviewThread}, tombstoned)
+		_, err := New().DeleteComment(env.ctx, DeleteCommentInput{UserID: testUID, ReviewRef: testRevID, CommentSyncID: "cm-ag"})
+		assertBizCode(t, err, code.ReviewCommentCannotWithdraw)
+	})
+
+	t.Run("refuses withdrawing opening comment of published thread", func(t *testing.T) {
+		env := newTestEnv(t, false)
+		ctx, _, sqlMock := hubtest.Database(t)
+		sqlMock.ExpectBegin()
+		sqlMock.ExpectRollback()
+		env.ctx = ctx
+
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(makeReviewRow(t, syncwire.ReviewPayload{}), nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, "cm-open").Return(&sync_entity.SyncObject{
+			ID: 12, UserID: testUID, Kind: sync_entity.KindReviewComment, SyncID: "cm-open",
+			Payload: mustJSON(t, syncwire.ReviewCommentPayload{ReviewSyncID: testRevID, ThreadSyncID: "th-1", ActorKind: review.ActorUser, Body: "fix", Createtime: 100}),
+		}, nil)
+		env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, []string{sync_entity.KindReviewComment}).Return([]*sync_entity.SyncObject{
+			{ID: 12, Kind: sync_entity.KindReviewComment, SyncID: "cm-open", Payload: mustJSON(t, syncwire.ReviewCommentPayload{ReviewSyncID: testRevID, ThreadSyncID: "th-1", Createtime: 100})},
+		}, nil)
+
+		_, err := New().DeleteComment(env.ctx, DeleteCommentInput{UserID: testUID, ReviewRef: testRevID, CommentSyncID: "cm-open"})
+		assertBizCode(t, err, code.ReviewCommentCannotWithdraw)
+	})
+
+	t.Run("refuses withdrawing reply when later reply exists", func(t *testing.T) {
+		env := newTestEnv(t, false)
+		ctx, _, sqlMock := hubtest.Database(t)
+		sqlMock.ExpectBegin()
+		sqlMock.ExpectRollback()
+		env.ctx = ctx
+
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(makeReviewRow(t, syncwire.ReviewPayload{}), nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, "cm-2").Return(&sync_entity.SyncObject{
+			ID: 13, UserID: testUID, Kind: sync_entity.KindReviewComment, SyncID: "cm-2",
+			Payload: mustJSON(t, syncwire.ReviewCommentPayload{ReviewSyncID: testRevID, ThreadSyncID: "th-1", ActorKind: review.ActorUser, Body: "reply", Createtime: 200}),
+		}, nil)
+		env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, []string{sync_entity.KindReviewComment}).Return([]*sync_entity.SyncObject{
+			{ID: 12, Kind: sync_entity.KindReviewComment, SyncID: "cm-1", Payload: mustJSON(t, syncwire.ReviewCommentPayload{ReviewSyncID: testRevID, ThreadSyncID: "th-1", Createtime: 100})},
+			{ID: 13, Kind: sync_entity.KindReviewComment, SyncID: "cm-2", Payload: mustJSON(t, syncwire.ReviewCommentPayload{ReviewSyncID: testRevID, ThreadSyncID: "th-1", Createtime: 200})},
+			{ID: 14, Kind: sync_entity.KindReviewComment, SyncID: "cm-3", Payload: mustJSON(t, syncwire.ReviewCommentPayload{ReviewSyncID: testRevID, ThreadSyncID: "th-1", Createtime: 300})},
+		}, nil)
+
+		_, err := New().DeleteComment(env.ctx, DeleteCommentInput{UserID: testUID, ReviewRef: testRevID, CommentSyncID: "cm-2"})
+		assertBizCode(t, err, code.ReviewCommentCannotWithdraw)
 	})
 }
 
-func TestMapReviewError_EveryRuleCode(t *testing.T) {
+// ── 并发冲突重试：不丢失并发写入的审阅者结论 ──────────────────────────────────
+
+func TestConflictRetry_PreservesConcurrentAgentVerdict(t *testing.T) {
+	env := newTestEnv(t, false)
+	ctx, _, sqlMock := hubtest.Database(t)
+	// Attempt 1 rolls back on ErrVersionConflict; attempt 2 commits.
+	sqlMock.ExpectBegin()
+	sqlMock.ExpectRollback()
+	sqlMock.ExpectBegin()
+	sqlMock.ExpectCommit()
+	env.ctx = ctx
+
+	rowBefore := makeReviewRow(t, syncwire.ReviewPayload{
+		Status: review.StatusPending, Round: 1,
+		Reviewers: []syncwire.ReviewReviewerPayload{
+			{Kind: review.ActorUser},
+			{Kind: review.ActorAgent, AgentSyncID: testAgent1},
+		},
+	})
+	rowWithAgentVerdict := makeReviewRow(t, syncwire.ReviewPayload{
+		Status: review.StatusPending, Round: 1,
+		Reviewers: []syncwire.ReviewReviewerPayload{
+			{Kind: review.ActorUser},
+			{Kind: review.ActorAgent, AgentSyncID: testAgent1, Verdict: review.VerdictApprove, VerdictRound: 1},
+		},
+	})
+	rowWithAgentVerdict.Version = 15
+
+	env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil).Times(2)
+	gomock.InOrder(
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(rowBefore, nil),
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(rowWithAgentVerdict, nil),
+	)
+	env.obj.EXPECT().Find(gomock.Any(), testUID, testAgent2).Return(&sync_entity.SyncObject{Kind: sync_entity.KindAgent, SyncID: testAgent2}, nil).Times(2)
+	env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, []string{sync_entity.KindReviewActivity}).Return(nil, nil).Times(2)
+
+	// Attempt 1: Save returns ErrVersionConflict
+	env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).Return(int64(11), nil)
+	env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).Return(ErrVersionConflict)
+
+	// Attempt 2: succeeds and preserves agent1's VerdictApprove while adding agent2
+	var finalReview syncwire.ReviewPayload
+	env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).Return(int64(16), nil)
+	env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).Return(int64(17), nil)
+	env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, r *sync_entity.SyncObject) error {
+		if r.Kind == sync_entity.KindReview {
+			require.NoError(t, json.Unmarshal([]byte(r.Payload), &finalReview))
+		}
+		return nil
+	}).Times(2)
+
+	res, err := New().AddReviewer(env.ctx, ReviewerActionInput{
+		UserID: testUID, ReviewRef: testRevID, AgentSyncID: testAgent2,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(17), res.Version)
+	require.Len(t, finalReview.Reviewers, 3)
+	assert.Equal(t, review.VerdictApprove, finalReview.Reviewers[1].Verdict, "重试重读后不能丢失并发写入的 agent1 结论")
+	assert.Equal(t, testAgent2, finalReview.Reviewers[2].AgentSyncID)
+}
+
+// ── Arrange & Resume & Patch ────────────────────────────────────────────────
+
+func TestArrangeAndResumeAndPatch(t *testing.T) {
+	t.Run("Arrange returns ArrangePrompt for account conversation", func(t *testing.T) {
+		env := newTestEnv(t, false)
+		env.savedSess.EXPECT().FindByIdentity(gomock.Any(), testUID, "conv-1").Return(&agent_session_entity.SessionSave{
+			UserID: testUID, ConversationID: "conv-1",
+		}, nil)
+		text, err := New().Arrange(env.ctx, ArrangeInput{UserID: testUID, Conversation: "conv-1", HasCode: true})
+		require.NoError(t, err)
+		assert.Contains(t, text, "agrctl create review")
+	})
+
+	t.Run("Resume returns fix prompt for fixer in changes and review prompt for pending reviewer", func(t *testing.T) {
+		env := newTestEnv(t, false)
+		row := makeReviewRow(t, syncwire.ReviewPayload{
+			Status: review.StatusChanges, Round: 1,
+			OriginKind: review.OriginSession, OriginAgentSyncID: testAgent1, OriginConversation: "conv-fix",
+			Reviewers: []syncwire.ReviewReviewerPayload{
+				{Kind: review.ActorAgent, AgentSyncID: testAgent2, Conversation: "conv-rev"},
+			},
+		})
+		env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, []string{sync_entity.KindReview}).Return([]*sync_entity.SyncObject{row}, nil).Times(2)
+
+		fixRes, err := New().Resume(env.ctx, ResumeInput{UserID: testUID, ReviewRef: testRevShort, AgentSyncID: testAgent1})
+		require.NoError(t, err)
+		require.Len(t, fixRes.Deliveries, 1)
+		assert.Equal(t, DeliveryRoleOrigin, fixRes.Deliveries[0].Role)
+		assert.Contains(t, fixRes.Deliveries[0].Text, "--ready")
+
+		revRes, err := New().Resume(env.ctx, ResumeInput{UserID: testUID, ReviewRef: testRevShort, AgentSyncID: testAgent2})
+		require.NoError(t, err)
+		require.Len(t, revRes.Deliveries, 1)
+		assert.Equal(t, DeliveryRoleReviewer, revRes.Deliveries[0].Role)
+		assert.Contains(t, revRes.Deliveries[0].Text, "--submit")
+	})
+
+	t.Run("Patch links reviewer conversation", func(t *testing.T) {
+		env := newTestEnv(t, true)
+		row := makeReviewRow(t, syncwire.ReviewPayload{
+			Reviewers: []syncwire.ReviewReviewerPayload{
+				{Kind: review.ActorAgent, AgentSyncID: testAgent1},
+			},
+		})
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(row, nil)
+		env.savedSess.EXPECT().FindByIdentity(gomock.Any(), testUID, "conv-rev-new").Return(&agent_session_entity.SessionSave{
+			UserID: testUID, ConversationID: "conv-rev-new", DeviceFingerprint: "fp-1",
+		}, nil)
+		env.dev.EXPECT().FindByFingerprint(gomock.Any(), testUID, "fp-1").Return(&device_entity.Device{
+			Fingerprint: "fp-1", Kind: device_entity.KindDesktop, Status: consts.ACTIVE,
+		}, nil)
+		env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).Return(int64(81), nil)
+		var saved syncwire.ReviewPayload
+		env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, r *sync_entity.SyncObject) error {
+			return json.Unmarshal([]byte(r.Payload), &saved)
+		})
+
+		res, err := New().Patch(env.ctx, PatchInput{
+			UserID: testUID, ReviewRef: testRevID, Role: DeliveryRoleReviewer,
+			AgentSyncID: testAgent1, Conversation: "conv-rev-new",
+		})
+		require.NoError(t, err)
+		assert.Equal(t, int64(81), res.Version)
+		assert.Equal(t, "conv-rev-new", saved.Reviewers[0].Conversation)
+		assert.Equal(t, "fp-1", saved.Reviewers[0].DeviceFingerprint)
+	})
+}
+
+func TestMapReviewError_AllCodes(t *testing.T) {
 	ctx := context.Background()
 	cases := []struct {
-		err  *review.Error
+		in   error
 		want int
 	}{
 		{review.ErrNothingToReview, code.ReviewNothingToReview},
-		{review.ErrNoNewCommits, code.ReviewNoNewCommits},
+		{review.ErrNothingNew, code.ReviewNothingNew},
+		{review.ErrNeedsReason, code.ReviewNeedsReason},
+		{review.ErrTooMany, code.ReviewTooMany},
+		{review.ErrTooLarge, code.ReviewTooLarge},
 		{review.ErrNeedsContent, code.ReviewNeedsContent},
 		{review.ErrNeedsFixer, code.ReviewNeedsFixer},
+		{review.ErrMarksNotApproved, code.ReviewMarksNotApproved},
+		{review.ErrStaleRound, code.ReviewStaleRound},
 		{review.ErrNotOpen, code.ReviewNotOpen},
 		{review.ErrNotReviewer, code.ReviewNotReviewer},
+		{review.ErrHasVerdict, code.ReviewHasVerdict},
+		{review.ErrLastReviewer, code.ReviewLastReviewer},
+		{review.ErrNoCode, code.ReviewNoCode},
 		{review.ErrNotApproved, code.ReviewNotApproved},
 		{review.ErrSourceMoved, code.ReviewSourceMoved},
 		{review.ErrWrongStatus, code.ReviewWrongStatus},
@@ -775,294 +894,484 @@ func TestMapReviewError_EveryRuleCode(t *testing.T) {
 		{review.ErrInvalidInput, code.InvalidParameter},
 	}
 	for _, tc := range cases {
-		assertBizCode(t, mapReviewError(ctx, tc.err), tc.want)
+		assertBizCode(t, mapReviewError(ctx, tc.in), tc.want)
 	}
 }
 
-func TestSubmit_TwoInARowActOnCommittedState(t *testing.T) {
-	env := newTestEnv(t)
-	revRow := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, func(p *syncwire.ReviewPayload) {
-		p.IssueSyncID = ""
-	}))
-
-	// 第一次提交：通过
-	env.expectTx(true)
-	env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-	env.syncObj.EXPECT().ListByKinds(gomock.Any(), testUserID, gomock.Any()).Return(nil, nil)
-	env.syncState.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).Return(int64(40), nil).Times(2)
-	env.syncObj.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil).Times(2)
-
-	_, err := New().Submit(env.ctx, SubmitInput{
-		UserID: testUserID, ReviewRef: testReviewID, Verdict: review.VerdictApprove,
-	})
-	require.NoError(t, err)
-
-	// 第二次提交：在已提交的 approved 状态上再次通过应被拒绝（ReviewWrongStatus）
-	env.expectTx(false)
-	env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-	env.syncObj.EXPECT().ListByKinds(gomock.Any(), testUserID, gomock.Any()).Return(nil, nil)
-
-	_, err = New().Submit(env.ctx, SubmitInput{
-		UserID: testUserID, ReviewRef: testReviewID, Verdict: review.VerdictApprove,
-	})
-	assertBizCode(t, err, code.ReviewWrongStatus)
-}
-
-func TestSubmit_ChangesSelectsCrossRoundDraftAndSkipsAlreadySentInSameRound(t *testing.T) {
-	env := newTestEnv(t)
-	env.expectTx(true)
-
-	revRow := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, func(p *syncwire.ReviewPayload) {
-		p.Round = 2
-		p.Status = review.StatusChanges
-		p.IssueSyncID = ""
-	}))
-	prevSubmit := syncRow(sync_entity.KindReviewActivity, "01ARZ3NDEKTSV4RRFFQ69G5A01", mustJSON(t, syncwire.ReviewActivityPayload{
-		ReviewSyncID: testReviewID, Kind: review.ActivitySubmitted, ActorKind: review.ActorUser,
-		At: 2000, Round: 2, Verdict: review.VerdictChanges, Summary: "first changes",
-	}))
-	oldDraft := syncRow(sync_entity.KindReviewThread, "01ARZ3NDEKTSV4RRFFQ69G5T01", mustJSON(t, syncwire.ReviewThreadPayload{
-		ReviewSyncID: testReviewID, Round: 1, Path: "old.go", Side: review.SideSource, StartLine: 1, EndLine: 1,
-		Draft: true, Createtime: 500, Updatetime: 500,
-	}))
-	oldDraftComm := syncRow(sync_entity.KindReviewComment, "01ARZ3NDEKTSV4RRFFQ69G5C01", mustJSON(t, syncwire.ReviewCommentPayload{
-		ReviewSyncID: testReviewID, ThreadSyncID: oldDraft.SyncID, ActorKind: review.ActorUser, Body: "leftover draft", Createtime: 500,
-	}))
-	alreadySent := syncRow(sync_entity.KindReviewThread, "01ARZ3NDEKTSV4RRFFQ69G5T02", mustJSON(t, syncwire.ReviewThreadPayload{
-		ReviewSyncID: testReviewID, Round: 2, Path: "sent.go", Side: review.SideSource, StartLine: 2, EndLine: 2,
-		Draft: false, Resolved: false, Createtime: 1500, Updatetime: 1500,
-	}))
-	alreadySentComm := syncRow(sync_entity.KindReviewComment, "01ARZ3NDEKTSV4RRFFQ69G5C02", mustJSON(t, syncwire.ReviewCommentPayload{
-		ReviewSyncID: testReviewID, ThreadSyncID: alreadySent.SyncID, ActorKind: review.ActorUser, Body: "already sent body", Createtime: 1500,
-	}))
-	newPub := syncRow(sync_entity.KindReviewThread, "01ARZ3NDEKTSV4RRFFQ69G5T03", mustJSON(t, syncwire.ReviewThreadPayload{
-		ReviewSyncID: testReviewID, Round: 2, Path: "new.go", Side: review.SideSource, StartLine: 3, EndLine: 3,
-		Draft: false, Resolved: false, Createtime: 2500, Updatetime: 2500,
-	}))
-	newPubComm := syncRow(sync_entity.KindReviewComment, "01ARZ3NDEKTSV4RRFFQ69G5C03", mustJSON(t, syncwire.ReviewCommentPayload{
-		ReviewSyncID: testReviewID, ThreadSyncID: newPub.SyncID, ActorKind: review.ActorAgent, ActorAgentSyncID: testAgentID, Body: "fresh reviewer note", Createtime: 2500,
-	}))
-
-	env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-	env.syncObj.EXPECT().ListByKinds(gomock.Any(), testUserID, gomock.Any()).Return([]*sync_entity.SyncObject{
-		prevSubmit, oldDraft, oldDraftComm, alreadySent, alreadySentComm, newPub, newPubComm,
-	}, nil)
-	env.syncState.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).Return(int64(60), nil).Times(3)
-	env.syncObj.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil).Times(3)
-
-	res, err := New().Submit(env.ctx, SubmitInput{
-		UserID: testUserID, ReviewRef: testReviewID, Verdict: review.VerdictChanges, Summary: "second changes",
-	})
-	require.NoError(t, err)
-	require.NotNil(t, res.Delivery)
-	assert.Contains(t, res.Delivery.Text, "leftover draft", "跨轮草稿应随本次提交一起发出")
-	assert.Contains(t, res.Delivery.Text, "fresh reviewer note", "上次发送之后的新对话串应包含在消息中")
-	assert.NotContains(t, res.Delivery.Text, "already sent body", "本轮已发过的对话串不应重复发送")
-}
+// ── 回归与补齐测试（TDD Red → Green） ────────────────────────────────────────
 
 func TestSubmit_ChangesWithFixAgentStartsNewSessionEvenWithOriginConversation(t *testing.T) {
-	env := newTestEnv(t)
-	env.expectTx(true)
+	env := newTestEnv(t, true)
+	fixerID := testAgent2
+	revRow := makeReviewRow(t, syncwire.ReviewPayload{
+		SourceBranch: "feat/a", BaseBranch: "main", HostKind: review.HostServer,
+		HeadSHA:                 testSHA1,
+		OriginKind:              review.OriginSession,
+		OriginConversation:      "conv-gone-1",
+		OriginDeviceFingerprint: "fp-old",
+		OriginAgentSyncID:       testAgent1,
+		IssueSyncID:             "",
+	})
+	originAgentRow := &sync_entity.SyncObject{Kind: sync_entity.KindAgent, SyncID: testAgent1, Payload: `{"name":"OriginAgent"}`}
+	fixerRow := &sync_entity.SyncObject{Kind: sync_entity.KindAgent, SyncID: fixerID, Payload: `{"name":"Fixer"}`}
 
-	fixerID := "01ARZ3NDEKTSV4RRFFQ69G5FX1"
-	revRow := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, func(p *syncwire.ReviewPayload) {
-		p.OriginConversation = "conv-gone-1"
-		p.OriginDeviceFingerprint = "fp-old"
-		p.OriginAgentSyncID = testAgentID
-		p.IssueSyncID = ""
-	}))
-	fixerRow := syncRow(sync_entity.KindAgent, fixerID, `{"name":"Fixer"}`)
+	env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+	env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+	env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, gomock.Any()).Return([]*sync_entity.SyncObject{originAgentRow, fixerRow}, nil)
+	env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).Return(int64(61), nil).Times(3) // review + submitAct + requestAct(originAgent)
+	env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil).Times(3)
 
-	env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-	env.syncObj.EXPECT().ListByKinds(gomock.Any(), testUserID, gomock.Any()).Return([]*sync_entity.SyncObject{fixerRow}, nil)
-	env.syncState.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).Return(int64(61), nil).Times(2)
-	env.syncObj.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil).Times(2)
-
+	// 同时 @ fixerID 与 originAgent：fixerID 是本次修复人不应再被加为审阅者；originAgent 非修复人应被加为审阅者。
 	res, err := New().Submit(env.ctx, SubmitInput{
-		UserID: testUserID, ReviewRef: testReviewID, Verdict: review.VerdictChanges,
+		UserID: testUID, ReviewRef: testRevID, Verdict: review.VerdictChanges,
 		Summary: "please fix", FixAgentSyncID: fixerID,
+		ToAgents: []string{fixerID, testAgent1},
 	})
 	require.NoError(t, err)
-	require.NotNil(t, res.Delivery)
-	assert.Equal(t, fixerID, res.Delivery.AgentSyncID)
-	assert.Empty(t, res.Delivery.Conversation, "指定修复 agent 时必须新开会话，不复用失效的 origin_conversation")
-	assert.Empty(t, res.Delivery.DeviceFingerprint)
-	assert.Equal(t, testProjID, res.Delivery.ProjectSyncID)
+	require.Len(t, res.Deliveries, 2)
+	assert.Equal(t, DeliveryRoleOrigin, res.Deliveries[0].Role)
+	assert.Equal(t, fixerID, res.Deliveries[0].AgentSyncID)
+	assert.Empty(t, res.Deliveries[0].Conversation, "指定修复 agent 时必须新开会话，不复用失效的 origin_conversation")
+	assert.Empty(t, res.Deliveries[0].DeviceFingerprint)
+	assert.Equal(t, testProjID, res.Deliveries[0].ProjectSyncID)
+	assert.Equal(t, DeliveryRoleReviewer, res.Deliveries[1].Role)
+	assert.Equal(t, testAgent1, res.Deliveries[1].AgentSyncID)
 }
 
-func TestMerged_IdempotentOnSameSHAAndRefusesDifferentSHA(t *testing.T) {
-	t.Run("same_sha_is_idempotent", func(t *testing.T) {
-		env := newTestEnv(t)
-		env.expectTx(true)
-
-		revRow := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, func(p *syncwire.ReviewPayload) {
-			p.Status = review.StatusMerged
-			p.MergedSHA = testMergedSH
-			p.MergeMethod = review.MergeSquash
-		}))
-		revRow.Version = 77
-		env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-
-		res, err := New().Merged(env.ctx, MergedInput{
-			UserID: testUserID, ReviewRef: testReviewID, HeadSHA: testHeadSHA,
-			Method: review.MergeSquash, MergedSHA: testMergedSH,
-		})
-		require.NoError(t, err)
-		assert.Equal(t, testReviewID, res.SyncID)
-		assert.Equal(t, int64(77), res.Version)
-		assert.Nil(t, res.Delivery)
-		assert.Empty(t, env.broadcast, "幂等重放不应广播")
+func TestSubmit_RecordsThreadSyncIDsInActivity(t *testing.T) {
+	env := newTestEnv(t, true)
+	revRow := makeReviewRow(t, syncwire.ReviewPayload{
+		SourceBranch: "feat/a", BaseBranch: "main", HostKind: review.HostServer,
+		HeadSHA: testSHA1, OriginConversation: "conv-1",
 	})
+	thRow := &sync_entity.SyncObject{
+		ID: 2, UserID: testUID, Kind: sync_entity.KindReviewThread, SyncID: "th-draft-1",
+		Payload: mustJSON(t, syncwire.ReviewThreadPayload{
+			ReviewSyncID: testRevID, Round: 1, Anchor: review.AnchorCode,
+			Path: "a.go", Side: review.SideSource, StartLine: 1, EndLine: 2, Draft: true, Createtime: 100,
+		}),
+	}
+	cmRow := &sync_entity.SyncObject{
+		ID: 3, UserID: testUID, Kind: sync_entity.KindReviewComment, SyncID: "cm-draft-1",
+		Payload: mustJSON(t, syncwire.ReviewCommentPayload{
+			ReviewSyncID: testRevID, ThreadSyncID: "th-draft-1", ActorKind: review.ActorUser, Body: "fix this", Createtime: 100,
+		}),
+	}
 
-	t.Run("different_sha_refused", func(t *testing.T) {
-		env := newTestEnv(t)
-		env.expectTx(false)
+	env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+	env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+	env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, gomock.Any()).Return([]*sync_entity.SyncObject{thRow, cmRow}, nil)
+	env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).Return(int64(70), nil).Times(3)
+	var savedAct syncwire.ReviewActivityPayload
+	env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, r *sync_entity.SyncObject) error {
+		if r.Kind == sync_entity.KindReviewActivity {
+			require.NoError(t, json.Unmarshal([]byte(r.Payload), &savedAct))
+		}
+		return nil
+	}).Times(3)
 
-		revRow := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, func(p *syncwire.ReviewPayload) {
-			p.Status = review.StatusMerged
-			p.MergedSHA = testMergedSH
-		}))
-		env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-
-		_, err := New().Merged(env.ctx, MergedInput{
-			UserID: testUserID, ReviewRef: testReviewID, HeadSHA: testHeadSHA,
-			Method: review.MergeSquash, MergedSHA: "999999999999",
-		})
-		assertBizCode(t, err, code.ReviewNotApproved)
+	_, err := New().Submit(env.ctx, SubmitInput{
+		UserID: testUID, ReviewRef: testRevID, Verdict: review.VerdictChanges,
 	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"th-draft-1"}, savedAct.ThreadSyncIDs)
 }
 
-func TestUpstream_IdempotentOnIdenticalState(t *testing.T) {
-	t.Run("same_ok_state_no_write", func(t *testing.T) {
-		env := newTestEnv(t)
-		env.expectTx(true)
+func TestDeleteComment_RefusesOpeningCommentOfDraftThread(t *testing.T) {
+	env := newTestEnv(t, false)
+	ctx, _, sqlMock := hubtest.Database(t)
+	sqlMock.ExpectBegin()
+	sqlMock.ExpectRollback()
+	env.ctx = ctx
 
-		revRow := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, func(p *syncwire.ReviewPayload) {
-			p.Status = review.StatusMerged
-			p.UpstreamState = review.UpstreamOK
-		}))
-		revRow.Version = 88
-		env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
+	env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+	env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(makeReviewRow(t, syncwire.ReviewPayload{}), nil)
+	env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, "cm-draft-open").Return(&sync_entity.SyncObject{
+		ID: 12, UserID: testUID, Kind: sync_entity.KindReviewComment, SyncID: "cm-draft-open",
+		Payload: mustJSON(t, syncwire.ReviewCommentPayload{ReviewSyncID: testRevID, ThreadSyncID: "th-draft", ActorKind: review.ActorUser, Body: "draft first", Createtime: 100}),
+	}, nil)
+	env.obj.EXPECT().Find(gomock.Any(), testUID, "th-draft").Return(&sync_entity.SyncObject{
+		ID: 2, UserID: testUID, Kind: sync_entity.KindReviewThread, SyncID: "th-draft",
+		Payload: mustJSON(t, syncwire.ReviewThreadPayload{ReviewSyncID: testRevID, Draft: true}),
+	}, nil).AnyTimes()
+	env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, []string{sync_entity.KindReviewComment}).Return([]*sync_entity.SyncObject{
+		{ID: 12, Kind: sync_entity.KindReviewComment, SyncID: "cm-draft-open", Payload: mustJSON(t, syncwire.ReviewCommentPayload{ReviewSyncID: testRevID, ThreadSyncID: "th-draft", Createtime: 100})},
+	}, nil)
 
-		res, err := New().Upstream(env.ctx, UpstreamInput{
-			UserID: testUserID, ReviewRef: testReviewID, OK: true,
-		})
-		require.NoError(t, err)
-		assert.Equal(t, int64(88), res.Version)
-		assert.Empty(t, env.broadcast)
-	})
-
-	t.Run("same_failed_state_no_write", func(t *testing.T) {
-		env := newTestEnv(t)
-		env.expectTx(true)
-
-		revRow := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, func(p *syncwire.ReviewPayload) {
-			p.Status = review.StatusMerged
-			p.UpstreamState = review.UpstreamFailed
-			p.UpstreamError = "push rejected"
-		}))
-		revRow.Version = 89
-		env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-
-		res, err := New().Upstream(env.ctx, UpstreamInput{
-			UserID: testUserID, ReviewRef: testReviewID, OK: false, Reason: "push rejected",
-		})
-		require.NoError(t, err)
-		assert.Equal(t, int64(89), res.Version)
-		assert.Empty(t, env.broadcast)
-	})
-
-	t.Run("changed_state_writes_activity", func(t *testing.T) {
-		env := newTestEnv(t)
-		env.expectTx(true)
-
-		revRow := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, func(p *syncwire.ReviewPayload) {
-			p.Status = review.StatusMerged
-			p.UpstreamState = review.UpstreamFailed
-			p.UpstreamError = "push rejected"
-		}))
-		env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-		env.syncState.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).Return(int64(90), nil).Times(2)
-		env.syncObj.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil).Times(2)
-
-		res, err := New().Upstream(env.ctx, UpstreamInput{
-			UserID: testUserID, ReviewRef: testReviewID, OK: true,
-		})
-		require.NoError(t, err)
-		assert.Equal(t, int64(90), res.Version)
-	})
+	_, err := New().DeleteComment(env.ctx, DeleteCommentInput{UserID: testUID, ReviewRef: testRevID, CommentSyncID: "cm-draft-open"})
+	assertBizCode(t, err, code.ReviewCommentCannotWithdraw)
 }
 
-func TestCreateThread_RefusesRoundOutOfRange(t *testing.T) {
-	for _, badRound := range []int{-1, 3} {
-		t.Run("round_out_of_range", func(t *testing.T) {
-			env := newTestEnv(t)
-			env.expectTx(false)
-
-			revRow := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, func(p *syncwire.ReviewPayload) {
-				p.Round = 2
-			}))
-			env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-
-			_, err := New().CreateThread(env.ctx, CreateThreadInput{
-				UserID: testUserID, ReviewRef: testReviewID, Round: badRound,
-				Path: "a.go", Side: review.SideSource, StartLine: 1, EndLine: 1, Body: "note",
+func TestThreads_ResolveAndReopenAllowedOnMergedOrClosedReview(t *testing.T) {
+	for _, st := range []string{review.StatusMerged, review.StatusClosed} {
+		t.Run("resolve_allowed_on_"+st, func(t *testing.T) {
+			env := newTestEnv(t, true)
+			revRow := makeReviewRow(t, syncwire.ReviewPayload{Status: st})
+			thRow := &sync_entity.SyncObject{
+				ID: 2, UserID: testUID, Kind: sync_entity.KindReviewThread, SyncID: "th-pub",
+				Payload: mustJSON(t, syncwire.ReviewThreadPayload{
+					ReviewSyncID: testRevID, Round: 1, Anchor: review.AnchorCode,
+					Path: "a.go", Side: review.SideSource, StartLine: 1, EndLine: 1, Draft: false, Resolved: false,
+				}),
+			}
+			env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+			env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+			env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, "th-pub").Return(thRow, nil)
+			env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).Return(int64(91), nil)
+			var saved syncwire.ReviewThreadPayload
+			env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, r *sync_entity.SyncObject) error {
+				return json.Unmarshal([]byte(r.Payload), &saved)
 			})
-			assertBizCode(t, err, code.InvalidParameter)
+
+			resolved := true
+			res, err := New().UpdateThread(env.ctx, UpdateThreadInput{
+				UserID: testUID, ReviewRef: testRevID, ThreadSyncID: "th-pub", Resolved: &resolved,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, int64(91), res.Version)
+			assert.True(t, saved.Resolved)
 		})
 	}
 }
 
-func TestCreateComment_RefusesReplyToDraftThread(t *testing.T) {
-	env := newTestEnv(t)
-	env.expectTx(false)
+func TestCreateComment_ChecklistAnchorIncludesItemTitle(t *testing.T) {
+	t.Run("comment_message_to_origin_carries_item_title", func(t *testing.T) {
+		env := newTestEnv(t, true)
+		revRow := makeReviewRow(t, syncwire.ReviewPayload{OriginConversation: "conv-1", OriginAgentSyncID: testAgent1})
+		thRow := &sync_entity.SyncObject{
+			ID: 2, UserID: testUID, Kind: sync_entity.KindReviewThread, SyncID: "th-cl",
+			Payload: mustJSON(t, syncwire.ReviewThreadPayload{
+				ReviewSyncID: testRevID, Round: 1, Anchor: review.AnchorChecklist, ItemID: "1-1", Draft: false,
+			}),
+		}
+		actRow := &sync_entity.SyncObject{
+			ID: 3, UserID: testUID, Kind: sync_entity.KindReviewActivity, SyncID: "act-1",
+			Payload: mustJSON(t, syncwire.ReviewActivityPayload{
+				ReviewSyncID: testRevID, Kind: review.ActivityCreated, Round: 1,
+				Checklist: []syncwire.ReviewChecklistItemPayload{{ID: "1-1", Title: "Unit tests pass", State: review.ItemDone}},
+			}),
+		}
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+		env.obj.EXPECT().Find(gomock.Any(), testUID, "th-cl").Return(thRow, nil)
+		env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, []string{sync_entity.KindReviewActivity}).Return([]*sync_entity.SyncObject{actRow}, nil).AnyTimes()
+		env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).Return(int64(92), nil)
+		env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
 
-	revRow := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, nil))
-	thRow := syncRow(sync_entity.KindReviewThread, testThreadID, mustJSON(t, syncwire.ReviewThreadPayload{
-		ReviewSyncID: testReviewID, Round: 1, Path: "a.go", Side: review.SideSource, StartLine: 1, EndLine: 1, Draft: true,
-	}))
-	env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-	env.syncObj.EXPECT().Find(gomock.Any(), testUserID, testThreadID).Return(thRow, nil)
-
-	_, err := New().CreateComment(env.ctx, CreateCommentInput{
-		UserID: testUserID, ReviewRef: testReviewID, ThreadSyncID: testThreadID, Body: "reply to draft",
+		res, err := New().CreateComment(env.ctx, CreateCommentInput{
+			UserID: testUID, ReviewRef: testRevID, ThreadSyncID: "th-cl", Body: "need coverage",
+		})
+		require.NoError(t, err)
+		require.Len(t, res.Deliveries, 1)
+		assert.Contains(t, res.Deliveries[0].Text, "Unit tests pass")
 	})
-	assertBizCode(t, err, code.ReviewThreadIsDraft)
+
+	t.Run("mention_prompt_carries_item_title", func(t *testing.T) {
+		env := newTestEnv(t, true)
+		revRow := makeReviewRow(t, syncwire.ReviewPayload{OriginConversation: "conv-1", OriginAgentSyncID: testAgent1})
+		thRow := &sync_entity.SyncObject{
+			ID: 2, UserID: testUID, Kind: sync_entity.KindReviewThread, SyncID: "th-cl",
+			Payload: mustJSON(t, syncwire.ReviewThreadPayload{
+				ReviewSyncID: testRevID, Round: 1, Anchor: review.AnchorChecklist, ItemID: "1-1", Draft: false,
+			}),
+		}
+		actRow := &sync_entity.SyncObject{
+			ID: 3, UserID: testUID, Kind: sync_entity.KindReviewActivity, SyncID: "act-1",
+			Payload: mustJSON(t, syncwire.ReviewActivityPayload{
+				ReviewSyncID: testRevID, Kind: review.ActivityCreated, Round: 1,
+				Checklist: []syncwire.ReviewChecklistItemPayload{{ID: "1-1", Title: "Unit tests pass", State: review.ItemDone}},
+			}),
+		}
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+		env.obj.EXPECT().Find(gomock.Any(), testUID, "th-cl").Return(thRow, nil)
+		env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, []string{sync_entity.KindAgent}).Return([]*sync_entity.SyncObject{
+			{Kind: sync_entity.KindAgent, SyncID: testAgent2, Payload: `{"name":"Rev"}`},
+		}, nil)
+		env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, []string{sync_entity.KindReviewActivity}).Return([]*sync_entity.SyncObject{actRow}, nil).AnyTimes()
+		env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).Return(int64(93), nil).Times(3)
+		env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil).Times(3)
+
+		res, err := New().CreateComment(env.ctx, CreateCommentInput{
+			UserID: testUID, ReviewRef: testRevID, ThreadSyncID: "th-cl", Body: "please check", ToAgents: []string{testAgent2},
+		})
+		require.NoError(t, err)
+		require.Len(t, res.Deliveries, 1)
+		assert.Contains(t, res.Deliveries[0].Text, "Unit tests pass")
+	})
+}
+
+func TestSubmit_CarriesOlderRoundDraftMarksAndTombstonesStale(t *testing.T) {
+	env := newTestEnv(t, true)
+	revRow := makeReviewRow(t, syncwire.ReviewPayload{
+		Round: 2, Status: review.StatusPending, OriginConversation: "conv-1",
+	})
+	act1 := &sync_entity.SyncObject{
+		ID: 2, Kind: sync_entity.KindReviewActivity, SyncID: "act-1",
+		Payload: mustJSON(t, syncwire.ReviewActivityPayload{
+			ReviewSyncID: testRevID, Kind: review.ActivityCreated, Round: 1,
+			Checklist: []syncwire.ReviewChecklistItemPayload{
+				{ID: "1-1", Title: "Same", State: review.ItemDone},
+				{ID: "1-2", Title: "Changed", Note: "v1", State: review.ItemDone},
+				{ID: "1-3", Title: "Removed", State: review.ItemDone},
+			},
+		}),
+	}
+	act2 := &sync_entity.SyncObject{
+		ID: 3, Kind: sync_entity.KindReviewActivity, SyncID: "act-2",
+		Payload: mustJSON(t, syncwire.ReviewActivityPayload{
+			ReviewSyncID: testRevID, Kind: review.ActivityPushed, Round: 2,
+			Checklist: []syncwire.ReviewChecklistItemPayload{
+				{ID: "1-1", Title: "Same", State: review.ItemDone},
+				{ID: "1-2", Title: "Changed", Note: "v2", State: review.ItemDone},
+			},
+		}),
+	}
+	mkSame := &sync_entity.SyncObject{
+		ID: 11, Kind: sync_entity.KindReviewMark, SyncID: "mk-1-1",
+		Payload: mustJSON(t, syncwire.ReviewMarkPayload{
+			ReviewSyncID: testRevID, Round: 1, ItemID: "1-1", ActorKind: review.ActorUser, Mark: review.MarkChanges, Draft: true,
+		}),
+	}
+	mkChanged := &sync_entity.SyncObject{
+		ID: 12, Kind: sync_entity.KindReviewMark, SyncID: "mk-1-2",
+		Payload: mustJSON(t, syncwire.ReviewMarkPayload{
+			ReviewSyncID: testRevID, Round: 1, ItemID: "1-2", ActorKind: review.ActorUser, Mark: review.MarkChanges, Draft: true,
+		}),
+	}
+	mkRemoved := &sync_entity.SyncObject{
+		ID: 13, Kind: sync_entity.KindReviewMark, SyncID: "mk-1-3",
+		Payload: mustJSON(t, syncwire.ReviewMarkPayload{
+			ReviewSyncID: testRevID, Round: 1, ItemID: "1-3", ActorKind: review.ActorUser, Mark: review.MarkApproved, Draft: true,
+		}),
+	}
+
+	env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+	env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+	env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, gomock.Any()).Return([]*sync_entity.SyncObject{
+		act1, act2, mkSame, mkChanged, mkRemoved,
+	}, nil)
+
+	var nextVer int64 = 100
+	env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).DoAndReturn(func(context.Context, int64, int64) (int64, error) {
+		nextVer++
+		return nextVer, nil
+	}).AnyTimes()
+
+	var carried syncwire.ReviewMarkPayload
+	var tombstoned []int64
+	env.obj.EXPECT().Tombstone(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, id, _ int64, _ int64) (bool, error) {
+		tombstoned = append(tombstoned, id)
+		return true, nil
+	}).AnyTimes()
+	env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, r *sync_entity.SyncObject) error {
+		if r.Kind == sync_entity.KindReviewMark && r.SyncID == "mk-1-1" {
+			require.NoError(t, json.Unmarshal([]byte(r.Payload), &carried))
+		}
+		return nil
+	}).AnyTimes()
+
+	// 没有任何 summary 或草稿对话串，仅靠第 1 轮未变条目的草稿标记「要改」提交需修改。
+	res, err := New().Submit(env.ctx, SubmitInput{
+		UserID: testUID, ReviewRef: testRevID, Verdict: review.VerdictChanges,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 2, carried.Round, "未变条目的旧轮草稿标记应带到当前轮")
+	assert.False(t, carried.Draft)
+	assert.Equal(t, review.MarkChanges, carried.Mark)
+	assert.ElementsMatch(t, []int64{12, 13}, tombstoned, "内容已变与已删除条目的旧轮草稿标记应墓碑清理")
+	require.Len(t, res.Deliveries, 1)
+	assert.Contains(t, res.Deliveries[0].Text, "Same")
+}
+
+func TestResolveDraftMarks(t *testing.T) {
+	rounds := []review.RoundChecklist{
+		{
+			Round: 1,
+			Items: []review.ChecklistItem{
+				{ID: "1-1", Title: "Unchanged", Note: "n1", State: review.ItemDone, Evidence: []review.Evidence{{Kind: review.EvidenceFile, Ref: "a.go"}}},
+				{ID: "1-2", Title: "Modified", Note: "v1", State: review.ItemDone},
+				{ID: "1-3", Title: "Removed", State: review.ItemDone},
+				{ID: "1-4", Title: "Superseded", State: review.ItemDone},
+			},
+		},
+		{
+			Round: 2,
+			Items: []review.ChecklistItem{
+				{ID: "1-1", Title: "Unchanged", Note: "n1", State: review.ItemDone, Evidence: []review.Evidence{{Kind: review.EvidenceFile, Ref: "a.go"}}},
+				{ID: "1-2", Title: "Modified", Note: "v2", State: review.ItemDone},
+				{ID: "1-4", Title: "Superseded", State: review.ItemDone},
+				{ID: "2-1", Title: "Current", State: review.ItemDone},
+			},
+		},
+	}
+
+	decisions := resolveDraftMarks(rounds, 2, []draftMarkEntry{
+		{SyncID: "m-cur", Round: 2, ItemID: "2-1", Mark: review.MarkApproved},
+		{SyncID: "m-carry", Round: 1, ItemID: "1-1", Mark: review.MarkChanges},
+		{SyncID: "m-mod", Round: 1, ItemID: "1-2", Mark: review.MarkChanges},
+		{SyncID: "m-rem", Round: 1, ItemID: "1-3", Mark: review.MarkApproved},
+		{SyncID: "m-old-sup", Round: 1, ItemID: "1-4", Mark: review.MarkChanges},
+		{SyncID: "m-new-sup", Round: 2, ItemID: "1-4", Mark: review.MarkApproved},
+		{SyncID: "m-missing", Round: 2, ItemID: "no-such", Mark: review.MarkApproved},
+		{SyncID: "m-future", Round: 3, ItemID: "2-1", Mark: review.MarkApproved},
+	})
+
+	got := map[string]draftMarkAction{}
+	for _, d := range decisions {
+		got[d.SyncID] = d.Action
+	}
+	assert.Equal(t, draftMarkPublish, got["m-cur"])
+	assert.Equal(t, draftMarkCarry, got["m-carry"])
+	assert.Equal(t, draftMarkTombstone, got["m-mod"])
+	assert.Equal(t, draftMarkTombstone, got["m-rem"])
+	assert.Equal(t, draftMarkTombstone, got["m-old-sup"])
+	assert.Equal(t, draftMarkPublish, got["m-new-sup"])
+	assert.Equal(t, draftMarkTombstone, got["m-missing"])
+	assert.Equal(t, draftMarkTombstone, got["m-future"])
+}
+
+// ── 从 v1 移植的必保回归用例 ────────────────────────────────────────────────
+
+func newRollbackEnv(t *testing.T) *testEnv {
+	t.Helper()
+	env := newTestEnv(t, false)
+	ctx, _, sqlMock := hubtest.Database(t)
+	sqlMock.ExpectBegin()
+	sqlMock.ExpectRollback()
+	env.ctx = ctx
+	return env
+}
+
+func TestCreate_RefusesNothingToReview(t *testing.T) {
+	t.Run("code_without_commits", func(t *testing.T) {
+		env := newRollbackEnv(t)
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, gomock.Any()).Return([]*sync_entity.SyncObject{
+			{Kind: sync_entity.KindProject, SyncID: testProjID},
+		}, nil)
+
+		_, err := New().Create(env.ctx, CreateInput{
+			UserID:        testUID,
+			ProjectSyncID: testProjID,
+			Title:         "No commits",
+			SourceBranch:  "feat/empty",
+			BaseBranch:    "main",
+			HostKind:      review.HostServer,
+			HeadSHA:       testSHA1,
+			BaseSHA:       testBaseSHA,
+			Reviewers:     []review.Reviewer{{Kind: review.ActorUser}},
+		})
+		assertBizCode(t, err, code.ReviewNothingToReview)
+	})
+
+	t.Run("no_code_and_no_deliverables", func(t *testing.T) {
+		env := newRollbackEnv(t)
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, gomock.Any()).Return([]*sync_entity.SyncObject{
+			{Kind: sync_entity.KindProject, SyncID: testProjID},
+		}, nil)
+
+		_, err := New().Create(env.ctx, CreateInput{
+			UserID:        testUID,
+			ProjectSyncID: testProjID,
+			Title:         "Empty no-code",
+			Reviewers:     []review.Reviewer{{Kind: review.ActorUser}},
+		})
+		assertBizCode(t, err, code.ReviewNothingToReview)
+	})
+}
+
+func TestPatch_VerifiesAccountConversationAndPreservesUnknownFields(t *testing.T) {
+	env := newTestEnv(t, true)
+	rawPayload := `{"project_sync_id":"` + testProjID + `","title":"T","source_branch":"feat","base_branch":"main","origin_kind":"agent","reviewers":[{"kind":"agent","agent_sync_id":"` + testAgent1 + `"}],"host_kind":"server","status":"pending","round":1,"head_sha":"` + testSHA1 + `","future_desktop_field":"keep_me"}`
+	row := &sync_entity.SyncObject{ID: 1, UserID: testUID, Kind: sync_entity.KindReview, SyncID: testRevID, Payload: rawPayload}
+
+	env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+	env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(row, nil)
+	env.savedSess.EXPECT().FindByIdentity(gomock.Any(), testUID, "conv-new-1").Return(&agent_session_entity.SessionSave{
+		UserID: testUID, ConversationID: "conv-new-1", DeviceFingerprint: "fp-dev-1",
+	}, nil)
+	env.dev.EXPECT().FindByFingerprint(gomock.Any(), testUID, "fp-dev-1").Return(&device_entity.Device{
+		ID: 1, UserID: testUID, Kind: device_entity.KindDesktop, Fingerprint: "fp-dev-1", Status: consts.ACTIVE,
+	}, nil)
+	env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).Return(int64(20), nil)
+
+	var savedPayload string
+	env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, obj *sync_entity.SyncObject) error {
+		savedPayload = obj.Payload
+		return nil
+	})
+
+	res, err := New().Patch(env.ctx, PatchInput{
+		UserID:            testUID,
+		ReviewRef:         testRevID,
+		Role:              DeliveryRoleReviewer,
+		AgentSyncID:       testAgent1,
+		Conversation:      "conv-new-1",
+		DeviceFingerprint: "fp-dev-1",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(20), res.Version)
+
+	var m map[string]any
+	require.NoError(t, json.Unmarshal([]byte(savedPayload), &m))
+	assert.Equal(t, "keep_me", m["future_desktop_field"])
+	var p syncwire.ReviewPayload
+	require.NoError(t, json.Unmarshal([]byte(savedPayload), &p))
+	require.Len(t, p.Reviewers, 1)
+	assert.Equal(t, "conv-new-1", p.Reviewers[0].Conversation)
+	assert.Equal(t, "fp-dev-1", p.Reviewers[0].DeviceFingerprint)
+}
+
+func TestPatch_RefusesConversationNotBelongingToAccount(t *testing.T) {
+	env := newRollbackEnv(t)
+	row := makeReviewRow(t, syncwire.ReviewPayload{})
+	env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+	env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(row, nil)
+	env.savedSess.EXPECT().FindByIdentity(gomock.Any(), testUID, "conv-other-user").Return(nil, nil)
+
+	_, err := New().Patch(env.ctx, PatchInput{
+		UserID:       testUID,
+		ReviewRef:    testRevID,
+		Role:         DeliveryRoleOrigin,
+		Conversation: "conv-other-user",
+	})
+	assertBizCode(t, err, code.ReviewNotFound)
 }
 
 func TestPatch_OriginConversationRecordsAgentAndTitle(t *testing.T) {
 	t.Run("records_live_agent_and_title", func(t *testing.T) {
-		env := newTestEnv(t)
-		env.expectTx(true)
+		env := newTestEnv(t, true)
+		row := makeReviewRow(t, syncwire.ReviewPayload{})
+		agentRow := &sync_entity.SyncObject{Kind: sync_entity.KindAgent, SyncID: testAgent2, Payload: `{"name":"Fixer"}`}
 
-		fixerID := "01ARZ3NDEKTSV4RRFFQ69G5FX2"
-		revRow := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, nil))
-		agentRow := syncRow(sync_entity.KindAgent, fixerID, `{"name":"Fixer"}`)
-
-		env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-		env.saves.EXPECT().FindByIdentity(gomock.Any(), testUserID, "conv-fix-1").Return(&agent_session_entity.SessionSave{
-			UserID: testUserID, ConversationID: "conv-fix-1", DeviceFingerprint: "fp-fix",
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(row, nil)
+		env.savedSess.EXPECT().FindByIdentity(gomock.Any(), testUID, "conv-fix-1").Return(&agent_session_entity.SessionSave{
+			UserID: testUID, ConversationID: "conv-fix-1", DeviceFingerprint: "fp-fix",
 		}, nil)
-		env.devices.EXPECT().FindByFingerprint(gomock.Any(), testUserID, "fp-fix").Return(&device_entity.Device{
-			UserID: testUserID, Fingerprint: "fp-fix", Kind: device_entity.KindDesktop, Status: 1,
+		env.dev.EXPECT().FindByFingerprint(gomock.Any(), testUID, "fp-fix").Return(&device_entity.Device{
+			UserID: testUID, Fingerprint: "fp-fix", Kind: device_entity.KindDesktop, Status: consts.ACTIVE,
 		}, nil)
-		env.syncObj.EXPECT().Find(gomock.Any(), testUserID, fixerID).Return(agentRow, nil)
-		env.syncState.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).Return(int64(75), nil)
+		env.obj.EXPECT().Find(gomock.Any(), testUID, testAgent2).Return(agentRow, nil)
+		env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).Return(int64(75), nil)
 
 		var savedPayload string
-		env.syncObj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, obj *sync_entity.SyncObject) error {
+		env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, obj *sync_entity.SyncObject) error {
 			savedPayload = obj.Payload
 			return nil
 		})
 
-		conv, fp, title := "conv-fix-1", "fp-fix", "Fixer session"
+		title := "Fixer session"
 		res, err := New().Patch(env.ctx, PatchInput{
-			UserID:             testUserID,
-			ReviewRef:          testReviewID,
-			OriginConversation: &conv,
-			DeviceFingerprint:  &fp,
-			OriginAgentSyncID:  &fixerID,
-			OriginTitle:        &title,
+			UserID:            testUID,
+			ReviewRef:         testRevID,
+			Role:              DeliveryRoleOrigin,
+			AgentSyncID:       testAgent2,
+			Conversation:      "conv-fix-1",
+			DeviceFingerprint: "fp-fix",
+			OriginTitle:       &title,
 		})
 		require.NoError(t, err)
 		assert.Equal(t, int64(75), res.Version)
@@ -1071,7 +1380,7 @@ func TestPatch_OriginConversationRecordsAgentAndTitle(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(savedPayload), &m))
 		assert.Equal(t, "conv-fix-1", m["origin_conversation"])
 		assert.Equal(t, "fp-fix", m["origin_device_fingerprint"])
-		assert.Equal(t, fixerID, m["origin_agent_sync_id"])
+		assert.Equal(t, testAgent2, m["origin_agent_sync_id"])
 		assert.Equal(t, "Fixer session", m["origin_title"])
 	})
 
@@ -1082,29 +1391,635 @@ func TestPatch_OriginConversationRecordsAgentAndTitle(t *testing.T) {
 			"wrong":   {Kind: sync_entity.KindProject, SyncID: "proj-1"},
 		} {
 			t.Run(name, func(t *testing.T) {
-				env := newTestEnv(t)
-				env.expectTx(false)
-
-				revRow := syncRow(sync_entity.KindReview, testReviewID, baseReviewPayload(t, nil))
-				env.syncObj.EXPECT().FindForUpdate(gomock.Any(), testUserID, testReviewID).Return(revRow, nil)
-				env.saves.EXPECT().FindByIdentity(gomock.Any(), testUserID, "conv-fix-1").Return(&agent_session_entity.SessionSave{
-					UserID: testUserID, ConversationID: "conv-fix-1", DeviceFingerprint: "fp-fix",
+				env := newRollbackEnv(t)
+				revRow := makeReviewRow(t, syncwire.ReviewPayload{})
+				env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+				env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+				env.savedSess.EXPECT().FindByIdentity(gomock.Any(), testUID, "conv-fix-1").Return(&agent_session_entity.SessionSave{
+					UserID: testUID, ConversationID: "conv-fix-1", DeviceFingerprint: "fp-fix",
 				}, nil)
-				env.devices.EXPECT().FindByFingerprint(gomock.Any(), testUserID, "fp-fix").Return(&device_entity.Device{
-					UserID: testUserID, Fingerprint: "fp-fix", Kind: device_entity.KindDesktop, Status: 1,
+				env.dev.EXPECT().FindByFingerprint(gomock.Any(), testUID, "fp-fix").Return(&device_entity.Device{
+					UserID: testUID, Fingerprint: "fp-fix", Kind: device_entity.KindDesktop, Status: consts.ACTIVE,
 				}, nil)
-				env.syncObj.EXPECT().Find(gomock.Any(), testUserID, "bad-agent").Return(row, nil)
+				env.obj.EXPECT().Find(gomock.Any(), testUID, "bad-agent").Return(row, nil)
 
-				conv, fp, bad := "conv-fix-1", "fp-fix", "bad-agent"
 				_, err := New().Patch(env.ctx, PatchInput{
-					UserID:             testUserID,
-					ReviewRef:          testReviewID,
-					OriginConversation: &conv,
-					DeviceFingerprint:  &fp,
-					OriginAgentSyncID:  &bad,
+					UserID:            testUID,
+					ReviewRef:         testRevID,
+					Role:              DeliveryRoleOrigin,
+					AgentSyncID:       "bad-agent",
+					Conversation:      "conv-fix-1",
+					DeviceFingerprint: "fp-fix",
 				})
 				assertBizCode(t, err, code.OrgObjectNotFound)
 			})
 		}
 	})
+}
+
+func TestSubmit_ChangesPublishesDraftsMovesIssueAndReturnsDelivery(t *testing.T) {
+	env := newTestEnv(t, true)
+	revRow := makeReviewRow(t, syncwire.ReviewPayload{
+		SourceBranch: "feat/a", BaseBranch: "main", HostKind: review.HostServer,
+		HeadSHA: testSHA1, OriginConversation: "conv-origin-1", IssueSyncID: testIssueID,
+	})
+	draftThread := &sync_entity.SyncObject{
+		ID: 2, UserID: testUID, Kind: sync_entity.KindReviewThread, SyncID: "th-draft-1",
+		Payload: `{"review_sync_id":"` + testRevID + `","round":1,"anchor":"code","path":"a.go","side":"source","start_line":10,"end_line":12,"snippet":"x := 1","resolved":false,"draft":true,"unknown_th":"stay"}`,
+	}
+	draftComment := &sync_entity.SyncObject{
+		ID: 3, UserID: testUID, Kind: sync_entity.KindReviewComment, SyncID: "cm-draft-1",
+		Payload: mustJSON(t, syncwire.ReviewCommentPayload{
+			ReviewSyncID: testRevID, ThreadSyncID: "th-draft-1", ActorKind: review.ActorUser, Body: "please rename", Createtime: 100,
+		}),
+	}
+
+	env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+	env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+	env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, gomock.Any()).Return([]*sync_entity.SyncObject{draftThread, draftComment}, nil)
+
+	var nextVer int64 = 50
+	env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).DoAndReturn(func(context.Context, int64, int64) (int64, error) {
+		nextVer++
+		return nextVer, nil
+	}).Times(3) // draft thread + review + activity
+
+	var publishedThreadPayload string
+	env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, obj *sync_entity.SyncObject) error {
+		if obj.Kind == sync_entity.KindReviewThread {
+			publishedThreadPayload = obj.Payload
+		}
+		return nil
+	}).Times(3)
+
+	res, err := New().Submit(env.ctx, SubmitInput{
+		UserID: testUID, ReviewRef: testRevID, Verdict: review.VerdictChanges, Summary: "fix naming",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(99), res.Version) // issue board stub returns 99
+	require.Len(t, env.issue.calls, 1)
+	assert.Equal(t, review.StageDoing, env.issue.calls[0].Fields["stage"])
+
+	var tm map[string]any
+	require.NoError(t, json.Unmarshal([]byte(publishedThreadPayload), &tm))
+	assert.Equal(t, false, tm["draft"])
+	assert.Equal(t, "stay", tm["unknown_th"])
+
+	require.Len(t, res.Deliveries, 1)
+	assert.Equal(t, "conv-origin-1", res.Deliveries[0].Conversation)
+	assert.Contains(t, res.Deliveries[0].Text, review.ShortID(testRevID))
+	assert.Contains(t, res.Deliveries[0].Text, "please rename")
+}
+
+func TestSubmit_Refusals(t *testing.T) {
+	t.Run("needs_content", func(t *testing.T) {
+		env := newRollbackEnv(t)
+		revRow := makeReviewRow(t, syncwire.ReviewPayload{OriginConversation: "conv-1"})
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+		env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, gomock.Any()).Return(nil, nil)
+
+		_, err := New().Submit(env.ctx, SubmitInput{
+			UserID: testUID, ReviewRef: testRevID, Verdict: review.VerdictChanges,
+		})
+		assertBizCode(t, err, code.ReviewNeedsContent)
+	})
+
+	t.Run("needs_fixer", func(t *testing.T) {
+		env := newRollbackEnv(t)
+		revRow := makeReviewRow(t, syncwire.ReviewPayload{
+			OriginKind: review.OriginUser, OriginConversation: "", OriginAgentSyncID: "",
+		})
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+		env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, gomock.Any()).Return(nil, nil)
+
+		_, err := New().Submit(env.ctx, SubmitInput{
+			UserID: testUID, ReviewRef: testRevID, Verdict: review.VerdictChanges, Summary: "fix it",
+		})
+		assertBizCode(t, err, code.ReviewNeedsFixer)
+	})
+}
+
+func TestSubmit_TwoInARowActOnCommittedState(t *testing.T) {
+	env := newTestEnv(t, false)
+	ctx, _, sqlMock := hubtest.Database(t)
+	sqlMock.ExpectBegin()
+	sqlMock.ExpectCommit()
+	sqlMock.ExpectBegin()
+	sqlMock.ExpectRollback()
+	env.ctx = ctx
+
+	revRow := makeReviewRow(t, syncwire.ReviewPayload{
+		SourceBranch: "feat/a", BaseBranch: "main", HostKind: review.HostServer, HeadSHA: testSHA1,
+	})
+
+	env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil).Times(2)
+	env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil).Times(2)
+	env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, gomock.Any()).Return(nil, nil).Times(2)
+	env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).Return(int64(40), nil).Times(2)
+	env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil).Times(2)
+
+	_, err := New().Submit(env.ctx, SubmitInput{
+		UserID: testUID, ReviewRef: testRevID, Verdict: review.VerdictApprove,
+	})
+	require.NoError(t, err)
+
+	_, err = New().Submit(env.ctx, SubmitInput{
+		UserID: testUID, ReviewRef: testRevID, Verdict: review.VerdictApprove,
+	})
+	assertBizCode(t, err, code.ReviewWrongStatus)
+}
+
+func TestSubmit_ChangesSelectsCrossRoundDraftAndSkipsAlreadySentInSameRound(t *testing.T) {
+	env := newTestEnv(t, true)
+	revRow := makeReviewRow(t, syncwire.ReviewPayload{
+		Round: 2, Status: review.StatusChanges, OriginConversation: "conv-1",
+	})
+	prevSubmit := &sync_entity.SyncObject{
+		ID: 10, Kind: sync_entity.KindReviewActivity, SyncID: "act-prev",
+		Payload: mustJSON(t, syncwire.ReviewActivityPayload{
+			ReviewSyncID: testRevID, Kind: review.ActivitySubmitted, ActorKind: review.ActorUser,
+			At: 2000, Round: 2, Verdict: review.VerdictChanges, Summary: "first changes",
+		}),
+	}
+	oldDraft := &sync_entity.SyncObject{
+		ID: 11, Kind: sync_entity.KindReviewThread, SyncID: "th-old-draft",
+		Payload: mustJSON(t, syncwire.ReviewThreadPayload{
+			ReviewSyncID: testRevID, Round: 1, Anchor: review.AnchorCode, Path: "old.go", Side: review.SideSource,
+			StartLine: 1, EndLine: 1, Draft: true, Createtime: 500, Updatetime: 500,
+		}),
+	}
+	oldDraftComm := &sync_entity.SyncObject{
+		ID: 12, Kind: sync_entity.KindReviewComment, SyncID: "cm-old-draft",
+		Payload: mustJSON(t, syncwire.ReviewCommentPayload{
+			ReviewSyncID: testRevID, ThreadSyncID: "th-old-draft", ActorKind: review.ActorUser, Body: "leftover draft", Createtime: 500,
+		}),
+	}
+	alreadySent := &sync_entity.SyncObject{
+		ID: 13, Kind: sync_entity.KindReviewThread, SyncID: "th-sent",
+		Payload: mustJSON(t, syncwire.ReviewThreadPayload{
+			ReviewSyncID: testRevID, Round: 2, Anchor: review.AnchorCode, Path: "sent.go", Side: review.SideSource,
+			StartLine: 2, EndLine: 2, Draft: false, Resolved: false, Createtime: 1500, Updatetime: 1500,
+		}),
+	}
+	alreadySentComm := &sync_entity.SyncObject{
+		ID: 14, Kind: sync_entity.KindReviewComment, SyncID: "cm-sent",
+		Payload: mustJSON(t, syncwire.ReviewCommentPayload{
+			ReviewSyncID: testRevID, ThreadSyncID: "th-sent", ActorKind: review.ActorUser, Body: "already sent body", Createtime: 1500,
+		}),
+	}
+	newPub := &sync_entity.SyncObject{
+		ID: 15, Kind: sync_entity.KindReviewThread, SyncID: "th-new-pub",
+		Payload: mustJSON(t, syncwire.ReviewThreadPayload{
+			ReviewSyncID: testRevID, Round: 2, Anchor: review.AnchorCode, Path: "new.go", Side: review.SideSource,
+			StartLine: 3, EndLine: 3, Draft: false, Resolved: false, Createtime: 2500, Updatetime: 2500,
+		}),
+	}
+	newPubComm := &sync_entity.SyncObject{
+		ID: 16, Kind: sync_entity.KindReviewComment, SyncID: "cm-new-pub",
+		Payload: mustJSON(t, syncwire.ReviewCommentPayload{
+			ReviewSyncID: testRevID, ThreadSyncID: "th-new-pub", ActorKind: review.ActorAgent, ActorAgentSyncID: testAgent1, Body: "fresh reviewer note", Createtime: 2500,
+		}),
+	}
+
+	env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+	env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+	env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, gomock.Any()).Return([]*sync_entity.SyncObject{
+		prevSubmit, oldDraft, oldDraftComm, alreadySent, alreadySentComm, newPub, newPubComm,
+	}, nil)
+	env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).Return(int64(60), nil).Times(3)
+	env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil).Times(3)
+
+	res, err := New().Submit(env.ctx, SubmitInput{
+		UserID: testUID, ReviewRef: testRevID, Verdict: review.VerdictChanges, Summary: "second changes",
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Deliveries, 1)
+	assert.Contains(t, res.Deliveries[0].Text, "leftover draft", "跨轮草稿应随本次提交一起发出")
+	assert.Contains(t, res.Deliveries[0].Text, "fresh reviewer note", "上次发送之后的新对话串应包含在消息中")
+	assert.NotContains(t, res.Deliveries[0].Text, "already sent body", "本轮已发过的对话串不应重复发送")
+}
+
+func TestMerged_ChecksApprovedAndHeadMatchAndReturnsDelivery(t *testing.T) {
+	t.Run("happy_path", func(t *testing.T) {
+		env := newTestEnv(t, true)
+		revRow := makeReviewRow(t, syncwire.ReviewPayload{
+			SourceBranch: "feat/a", BaseBranch: "main", HostKind: review.HostServer,
+			Status: review.StatusApproved, HeadSHA: testSHA1, ApprovedHead: testSHA1,
+			OriginConversation: "conv-origin-1", IssueSyncID: testIssueID,
+		})
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+		env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).Return(int64(71), nil).Times(2)
+		env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil).Times(2)
+
+		res, err := New().Merged(env.ctx, MergedInput{
+			UserID: testUID, ReviewRef: testRevID, HeadSHA: testSHA1,
+			Method: review.MergeSquash, MergedSHA: testMergeSHA,
+		})
+		require.NoError(t, err)
+		require.Len(t, env.issue.calls, 1)
+		assert.Equal(t, review.StageDone, env.issue.calls[0].Fields["stage"])
+		require.Len(t, res.Deliveries, 1)
+		assert.Equal(t, "conv-origin-1", res.Deliveries[0].Conversation)
+		assert.Contains(t, res.Deliveries[0].Text, review.ShortID(testRevID))
+	})
+
+	t.Run("not_approved", func(t *testing.T) {
+		env := newRollbackEnv(t)
+		revRow := makeReviewRow(t, syncwire.ReviewPayload{
+			SourceBranch: "feat/a", BaseBranch: "main", HostKind: review.HostServer,
+			Status: review.StatusPending, HeadSHA: testSHA1,
+		})
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+
+		_, err := New().Merged(env.ctx, MergedInput{
+			UserID: testUID, ReviewRef: testRevID, HeadSHA: testSHA1,
+			Method: review.MergeSquash, MergedSHA: testMergeSHA,
+		})
+		assertBizCode(t, err, code.ReviewNotApproved)
+	})
+
+	t.Run("source_moved", func(t *testing.T) {
+		env := newRollbackEnv(t)
+		revRow := makeReviewRow(t, syncwire.ReviewPayload{
+			SourceBranch: "feat/a", BaseBranch: "main", HostKind: review.HostServer,
+			Status: review.StatusApproved, HeadSHA: testSHA1, ApprovedHead: testSHA1,
+		})
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+
+		_, err := New().Merged(env.ctx, MergedInput{
+			UserID: testUID, ReviewRef: testRevID, HeadSHA: testSHA2,
+			Method: review.MergeSquash, MergedSHA: testMergeSHA,
+		})
+		assertBizCode(t, err, code.ReviewSourceMoved)
+	})
+}
+
+func TestMerged_IdempotentOnSameSHAAndRefusesDifferentSHA(t *testing.T) {
+	t.Run("same_sha_is_idempotent", func(t *testing.T) {
+		env := newTestEnv(t, true)
+		revRow := makeReviewRow(t, syncwire.ReviewPayload{
+			SourceBranch: "feat/a", BaseBranch: "main", HostKind: review.HostServer,
+			Status: review.StatusMerged, MergedSHA: testMergeSHA, MergeMethod: review.MergeSquash,
+		})
+		revRow.Version = 77
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+
+		res, err := New().Merged(env.ctx, MergedInput{
+			UserID: testUID, ReviewRef: testRevID, HeadSHA: testSHA1,
+			Method: review.MergeSquash, MergedSHA: testMergeSHA,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, testRevID, res.SyncID)
+		assert.Equal(t, int64(77), res.Version)
+		assert.Empty(t, res.Deliveries)
+		assert.Empty(t, env.broadcast, "幂等重放不应广播")
+	})
+
+	t.Run("different_sha_refused", func(t *testing.T) {
+		env := newRollbackEnv(t)
+		revRow := makeReviewRow(t, syncwire.ReviewPayload{
+			SourceBranch: "feat/a", BaseBranch: "main", HostKind: review.HostServer,
+			Status: review.StatusMerged, MergedSHA: testMergeSHA,
+		})
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+
+		_, err := New().Merged(env.ctx, MergedInput{
+			UserID: testUID, ReviewRef: testRevID, HeadSHA: testSHA1,
+			Method: review.MergeSquash, MergedSHA: "999999999999",
+		})
+		assertBizCode(t, err, code.ReviewNotApproved)
+	})
+}
+
+func TestUpstream_IdempotentOnIdenticalState(t *testing.T) {
+	t.Run("same_ok_state_no_write", func(t *testing.T) {
+		env := newTestEnv(t, true)
+		revRow := makeReviewRow(t, syncwire.ReviewPayload{
+			Status: review.StatusMerged, UpstreamState: review.UpstreamOK,
+		})
+		revRow.Version = 88
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+
+		res, err := New().Upstream(env.ctx, UpstreamInput{UserID: testUID, ReviewRef: testRevID, OK: true})
+		require.NoError(t, err)
+		assert.Equal(t, int64(88), res.Version)
+		assert.Empty(t, env.broadcast)
+	})
+
+	t.Run("same_failed_state_no_write", func(t *testing.T) {
+		env := newTestEnv(t, true)
+		revRow := makeReviewRow(t, syncwire.ReviewPayload{
+			Status: review.StatusMerged, UpstreamState: review.UpstreamFailed, UpstreamError: "push rejected",
+		})
+		revRow.Version = 89
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+
+		res, err := New().Upstream(env.ctx, UpstreamInput{UserID: testUID, ReviewRef: testRevID, OK: false, Reason: "push rejected"})
+		require.NoError(t, err)
+		assert.Equal(t, int64(89), res.Version)
+		assert.Empty(t, env.broadcast)
+	})
+
+	t.Run("changed_state_writes_activity", func(t *testing.T) {
+		env := newTestEnv(t, true)
+		revRow := makeReviewRow(t, syncwire.ReviewPayload{
+			Status: review.StatusMerged, UpstreamState: review.UpstreamFailed, UpstreamError: "push rejected",
+		})
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+		env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).Return(int64(90), nil).Times(2)
+		env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil).Times(2)
+
+		res, err := New().Upstream(env.ctx, UpstreamInput{UserID: testUID, ReviewRef: testRevID, OK: true})
+		require.NoError(t, err)
+		assert.Equal(t, int64(90), res.Version)
+		assert.Equal(t, []int64{90}, env.broadcast)
+	})
+}
+
+func TestCloseReopenUpstream_AndRefusals(t *testing.T) {
+	t.Run("close_and_reopen", func(t *testing.T) {
+		env := newTestEnv(t, false)
+		ctx, _, sqlMock := hubtest.Database(t)
+		sqlMock.ExpectBegin()
+		sqlMock.ExpectCommit()
+		sqlMock.ExpectBegin()
+		sqlMock.ExpectCommit()
+		env.ctx = ctx
+
+		revRow := makeReviewRow(t, syncwire.ReviewPayload{Status: review.StatusPending})
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil).Times(2)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil).Times(2)
+		env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).Return(int64(11), nil).Times(4)
+		env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil).Times(4)
+
+		res, err := New().Close(env.ctx, testUID, testRevID)
+		require.NoError(t, err)
+		assert.Equal(t, testRevID, res.SyncID)
+
+		res, err = New().Reopen(env.ctx, testUID, testRevID)
+		require.NoError(t, err)
+		assert.Equal(t, testRevID, res.SyncID)
+	})
+
+	t.Run("reopen_wrong_status", func(t *testing.T) {
+		env := newRollbackEnv(t)
+		revRow := makeReviewRow(t, syncwire.ReviewPayload{Status: review.StatusPending})
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+
+		_, err := New().Reopen(env.ctx, testUID, testRevID)
+		assertBizCode(t, err, code.ReviewWrongStatus)
+	})
+
+	t.Run("upstream_refused_when_not_merged", func(t *testing.T) {
+		env := newRollbackEnv(t)
+		revRow := makeReviewRow(t, syncwire.ReviewPayload{Status: review.StatusPending})
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+
+		_, err := New().Upstream(env.ctx, UpstreamInput{UserID: testUID, ReviewRef: testRevID, OK: true})
+		assertBizCode(t, err, code.ReviewWrongStatus)
+	})
+
+	t.Run("upstream_ok_on_merged", func(t *testing.T) {
+		env := newTestEnv(t, true)
+		revRow := makeReviewRow(t, syncwire.ReviewPayload{Status: review.StatusMerged, MergedSHA: testMergeSHA})
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+		env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).Return(int64(15), nil).Times(2)
+		env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil).Times(2)
+
+		res, err := New().Upstream(env.ctx, UpstreamInput{UserID: testUID, ReviewRef: testRevID, OK: false, Reason: "rejected"})
+		require.NoError(t, err)
+		assert.Equal(t, testRevID, res.SyncID)
+	})
+}
+
+func TestThreads_DraftVsPublishedRules(t *testing.T) {
+	t.Run("patch_body_on_published_refused", func(t *testing.T) {
+		env := newRollbackEnv(t)
+		revRow := makeReviewRow(t, syncwire.ReviewPayload{})
+		thRow := &sync_entity.SyncObject{
+			ID: 2, UserID: testUID, Kind: sync_entity.KindReviewThread, SyncID: "th-1",
+			Payload: mustJSON(t, syncwire.ReviewThreadPayload{
+				ReviewSyncID: testRevID, Round: 1, Anchor: review.AnchorCode, Path: "a.go", Side: review.SideSource, StartLine: 1, EndLine: 1, Draft: false,
+			}),
+		}
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, "th-1").Return(thRow, nil)
+
+		body := "edited"
+		_, err := New().UpdateThread(env.ctx, UpdateThreadInput{
+			UserID: testUID, ReviewRef: testRevID, ThreadSyncID: "th-1", Body: &body,
+		})
+		assertBizCode(t, err, code.ReviewThreadNotDraft)
+	})
+
+	t.Run("resolve_on_draft_refused", func(t *testing.T) {
+		env := newRollbackEnv(t)
+		revRow := makeReviewRow(t, syncwire.ReviewPayload{})
+		thRow := &sync_entity.SyncObject{
+			ID: 2, UserID: testUID, Kind: sync_entity.KindReviewThread, SyncID: "th-1",
+			Payload: mustJSON(t, syncwire.ReviewThreadPayload{
+				ReviewSyncID: testRevID, Round: 1, Anchor: review.AnchorCode, Path: "a.go", Side: review.SideSource, StartLine: 1, EndLine: 1, Draft: true,
+			}),
+		}
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, "th-1").Return(thRow, nil)
+
+		resolved := true
+		_, err := New().UpdateThread(env.ctx, UpdateThreadInput{
+			UserID: testUID, ReviewRef: testRevID, ThreadSyncID: "th-1", Resolved: &resolved,
+		})
+		assertBizCode(t, err, code.ReviewThreadIsDraft)
+	})
+
+	t.Run("delete_published_refused", func(t *testing.T) {
+		env := newRollbackEnv(t)
+		revRow := makeReviewRow(t, syncwire.ReviewPayload{})
+		thRow := &sync_entity.SyncObject{
+			ID: 2, UserID: testUID, Kind: sync_entity.KindReviewThread, SyncID: "th-1",
+			Payload: mustJSON(t, syncwire.ReviewThreadPayload{
+				ReviewSyncID: testRevID, Round: 1, Anchor: review.AnchorCode, Path: "a.go", Side: review.SideSource, StartLine: 1, EndLine: 1, Draft: false,
+			}),
+		}
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, "th-1").Return(thRow, nil)
+
+		_, err := New().DeleteThread(env.ctx, DeleteThreadInput{
+			UserID: testUID, ReviewRef: testRevID, ThreadSyncID: "th-1",
+		})
+		assertBizCode(t, err, code.ReviewThreadNotDraft)
+	})
+}
+
+func TestThreads_CreateEditResolveAndDeleteDraft(t *testing.T) {
+	t.Run("create_draft_thread", func(t *testing.T) {
+		env := newTestEnv(t, true)
+		revRow := makeReviewRow(t, syncwire.ReviewPayload{})
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+		env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).Return(int64(30), nil).Times(2)
+		env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil).Times(2)
+
+		res, err := New().CreateThread(env.ctx, CreateThreadInput{
+			UserID: testUID, ReviewRef: testRevID, Anchor: review.AnchorCode,
+			Path: "main.go", Side: review.SideSource, StartLine: 1, EndLine: 2, Snippet: "a", Body: "check",
+		})
+		require.NoError(t, err)
+		assert.NotEmpty(t, res.SyncID)
+		assert.NotEmpty(t, res.CommentSyncID)
+	})
+
+	t.Run("edit_draft_thread", func(t *testing.T) {
+		env := newTestEnv(t, true)
+		revRow := makeReviewRow(t, syncwire.ReviewPayload{})
+		thRow := &sync_entity.SyncObject{
+			ID: 2, UserID: testUID, Kind: sync_entity.KindReviewThread, SyncID: "th-1",
+			Payload: mustJSON(t, syncwire.ReviewThreadPayload{
+				ReviewSyncID: testRevID, Round: 1, Anchor: review.AnchorCode, Path: "a.go", Side: review.SideSource, StartLine: 1, EndLine: 1, Draft: true,
+			}),
+		}
+		cmRow := &sync_entity.SyncObject{
+			ID: 3, UserID: testUID, Kind: sync_entity.KindReviewComment, SyncID: "cm-1",
+			Payload: mustJSON(t, syncwire.ReviewCommentPayload{
+				ReviewSyncID: testRevID, ThreadSyncID: "th-1", ActorKind: review.ActorUser, Body: "before", Createtime: 100,
+			}),
+		}
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, "th-1").Return(thRow, nil)
+		env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, []string{sync_entity.KindReviewComment}).Return([]*sync_entity.SyncObject{cmRow}, nil)
+		env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).Return(int64(32), nil).Times(2)
+		var savedBody string
+		env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, obj *sync_entity.SyncObject) error {
+			if obj.Kind == sync_entity.KindReviewComment {
+				var cp syncwire.ReviewCommentPayload
+				require.NoError(t, json.Unmarshal([]byte(obj.Payload), &cp))
+				savedBody = cp.Body
+			}
+			return nil
+		}).Times(2)
+
+		after := "after"
+		_, err := New().UpdateThread(env.ctx, UpdateThreadInput{
+			UserID: testUID, ReviewRef: testRevID, ThreadSyncID: "th-1", Body: &after,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "after", savedBody)
+	})
+
+	t.Run("edit_draft_refused_when_closed", func(t *testing.T) {
+		env := newRollbackEnv(t)
+		revRow := makeReviewRow(t, syncwire.ReviewPayload{Status: review.StatusClosed})
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+
+		body := "edited"
+		_, err := New().UpdateThread(env.ctx, UpdateThreadInput{
+			UserID: testUID, ReviewRef: testRevID, ThreadSyncID: "th-1", Body: &body,
+		})
+		assertBizCode(t, err, code.ReviewNotOpen)
+	})
+
+	t.Run("delete_draft_tombstones_comment_and_thread", func(t *testing.T) {
+		env := newTestEnv(t, true)
+		revRow := makeReviewRow(t, syncwire.ReviewPayload{})
+		thRow := &sync_entity.SyncObject{
+			ID: 2, UserID: testUID, Kind: sync_entity.KindReviewThread, SyncID: "th-1",
+			Payload: mustJSON(t, syncwire.ReviewThreadPayload{
+				ReviewSyncID: testRevID, Round: 1, Anchor: review.AnchorCode, Path: "a.go", Side: review.SideSource, StartLine: 1, EndLine: 1, Draft: true,
+			}),
+		}
+		cmRow := &sync_entity.SyncObject{
+			ID: 3, UserID: testUID, Kind: sync_entity.KindReviewComment, SyncID: "cm-1",
+			Payload: mustJSON(t, syncwire.ReviewCommentPayload{
+				ReviewSyncID: testRevID, ThreadSyncID: "th-1", ActorKind: review.ActorUser, Body: "draft",
+			}),
+		}
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, "th-1").Return(thRow, nil)
+		env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, []string{sync_entity.KindReviewComment}).Return([]*sync_entity.SyncObject{cmRow}, nil)
+		env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).Return(int64(31), nil).Times(2)
+
+		var tombstoned []int64
+		env.obj.EXPECT().Tombstone(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, id, _, _ int64) (bool, error) {
+			tombstoned = append(tombstoned, id)
+			return true, nil
+		}).Times(2)
+
+		_, err := New().DeleteThread(env.ctx, DeleteThreadInput{
+			UserID: testUID, ReviewRef: testRevID, ThreadSyncID: "th-1",
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []int64{3, 2}, tombstoned)
+	})
+}
+
+func TestCreateThread_RefusesRoundOutOfRange(t *testing.T) {
+	for _, badRound := range []int{-1, 3} {
+		t.Run("round_out_of_range", func(t *testing.T) {
+			env := newRollbackEnv(t)
+			revRow := makeReviewRow(t, syncwire.ReviewPayload{Round: 2})
+			env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+			env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+
+			_, err := New().CreateThread(env.ctx, CreateThreadInput{
+				UserID: testUID, ReviewRef: testRevID, Round: badRound, Anchor: review.AnchorCode,
+				Path: "a.go", Side: review.SideSource, StartLine: 1, EndLine: 1, Body: "note",
+			})
+			assertBizCode(t, err, code.InvalidParameter)
+		})
+	}
+}
+
+func TestCreateComment_RefusesReplyToDraftThread(t *testing.T) {
+	env := newRollbackEnv(t)
+	revRow := makeReviewRow(t, syncwire.ReviewPayload{})
+	thRow := &sync_entity.SyncObject{
+		ID: 2, UserID: testUID, Kind: sync_entity.KindReviewThread, SyncID: "th-1",
+		Payload: mustJSON(t, syncwire.ReviewThreadPayload{
+			ReviewSyncID: testRevID, Round: 1, Anchor: review.AnchorCode, Path: "a.go", Side: review.SideSource, StartLine: 1, EndLine: 1, Draft: true,
+		}),
+	}
+	env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+	env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+	env.obj.EXPECT().Find(gomock.Any(), testUID, "th-1").Return(thRow, nil)
+
+	_, err := New().CreateComment(env.ctx, CreateCommentInput{
+		UserID: testUID, ReviewRef: testRevID, ThreadSyncID: "th-1", Body: "reply to draft",
+	})
+	assertBizCode(t, err, code.ReviewThreadIsDraft)
+}
+
+func TestReady_RefusesNothingNew(t *testing.T) {
+	env := newRollbackEnv(t)
+	revRow := makeReviewRow(t, syncwire.ReviewPayload{
+		SourceBranch: "feat/a", BaseBranch: "main", HostKind: review.HostServer,
+		Status: review.StatusChanges, HeadSHA: testSHA1,
+	})
+	env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+	env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+	env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, []string{sync_entity.KindReviewActivity}).Return(nil, nil)
+
+	_, err := New().Ready(env.ctx, ReadyInput{
+		UserID: testUID, ReviewRef: testRevID,
+		HeadSHA: testSHA1, BaseSHA: testBaseSHA,
+		Commits: []review.CommitInfo{{SHA: testSHA1, Subject: "same"}},
+	})
+	assertBizCode(t, err, code.ReviewNothingNew)
 }

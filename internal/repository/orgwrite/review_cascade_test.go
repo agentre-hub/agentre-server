@@ -35,23 +35,25 @@ func TestTombstoneProjectReviews_OnlyHitsSubtreeAndChildrenInOneRead(t *testing.
 		{ID: 5, Kind: sync_entity.KindReviewThread, SyncID: "t2", Payload: `{"review_sync_id":"r2"}`},
 		{ID: 6, Kind: sync_entity.KindReviewComment, SyncID: "c2", Payload: `{"review_sync_id":"r2"}`},
 		{ID: 7, Kind: sync_entity.KindReviewComment, SyncID: "c-other", Payload: `{"review_sync_id":"r-other"}`},
+		{ID: 8, Kind: sync_entity.KindReviewMark, SyncID: "m1", Payload: `{"review_sync_id":"r1","round":1,"item_id":"1-1","mark":"approved"}`},
+		{ID: 9, Kind: sync_entity.KindReviewMark, SyncID: "m-other", Payload: `{"review_sync_id":"r-other","round":1,"item_id":"1-1","mark":"approved"}`},
 	}, nil)
 
 	var ver int64 = 100
 	mState.EXPECT().NextVersion(gomock.Any(), uid, int64(1)).DoAndReturn(
-		func(context.Context, int64, int64) (int64, error) { ver++; return ver, nil }).Times(5)
+		func(context.Context, int64, int64) (int64, error) { ver++; return ver, nil }).Times(6)
 
 	var ids []int64
 	mObj.EXPECT().Tombstone(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, id, _, _ int64) (int64, error) {
 			ids = append(ids, id)
 			return 1, nil
-		}).Times(5)
+		}).Times(6)
 
 	n, err := TombstoneProjectReviews(context.Background(), uid, map[string]bool{"p1": true, "p2": true})
 	require.NoError(t, err)
-	assert.Equal(t, 5, n)
-	assert.Equal(t, []int64{4, 5, 6, 1, 2}, ids, "先落子行墓碑，再落审阅主行墓碑")
+	assert.Equal(t, 6, n)
+	assert.Equal(t, []int64{4, 5, 6, 8, 1, 2}, ids, "先落子行墓碑（含 mark），再落审阅主行墓碑")
 }
 
 func TestClearIssueFromReviews_PreservesUnknownFieldsAndSkipsUnrelated(t *testing.T) {

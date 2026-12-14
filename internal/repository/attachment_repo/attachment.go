@@ -18,6 +18,7 @@ const touchBatchSize = 200
 // AttachmentRepo 是审阅附件元数据仓储接口。
 type AttachmentRepo interface {
 	Find(ctx context.Context, accountID int64, sha256 string) (*attachment_entity.ReviewAttachment, error)
+	FindBatch(ctx context.Context, accountID int64, sha256s []string) (map[string]*attachment_entity.ReviewAttachment, error)
 	Create(ctx context.Context, row *attachment_entity.ReviewAttachment) error
 	TouchReferenced(ctx context.Context, accountID int64, sha256 string, nowMs int64) error
 	TouchReferencedBatch(ctx context.Context, accountID int64, sha256s []string, nowMs int64) error
@@ -50,6 +51,26 @@ func (r *repo) Find(ctx context.Context, accountID int64, sha256 string) (*attac
 		return nil, err
 	}
 	return &row, nil
+}
+
+func (r *repo) FindBatch(ctx context.Context, accountID int64, sha256s []string) (map[string]*attachment_entity.ReviewAttachment, error) {
+	out := make(map[string]*attachment_entity.ReviewAttachment, len(sha256s))
+	if len(sha256s) == 0 {
+		return out, nil
+	}
+	for start := 0; start < len(sha256s); start += touchBatchSize {
+		chunk := sha256s[start:min(start+touchBatchSize, len(sha256s))]
+		var rows []*attachment_entity.ReviewAttachment
+		if err := db.Ctx(ctx).Where("account_id=? AND sha256 IN ?", accountID, chunk).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			if row != nil {
+				out[row.SHA256] = row
+			}
+		}
+	}
+	return out, nil
 }
 
 func (r *repo) Create(ctx context.Context, row *attachment_entity.ReviewAttachment) error {

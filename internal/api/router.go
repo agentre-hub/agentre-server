@@ -432,6 +432,13 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		reviewCtr.UpdateThread,
 		reviewCtr.DeleteThread,
 		reviewCtr.CreateComment,
+		reviewCtr.UpdateComment,
+		reviewCtr.DeleteComment,
+		reviewCtr.SetMark,
+		reviewCtr.AddReviewer,
+		reviewCtr.RemoveReviewer,
+		reviewCtr.Arrange,
+		reviewCtr.Resume,
 	)
 	// 托管 git 仓库读/合并/推回上游端点（契约 C5）：裸 gin 处理器以便将 gitkit.Error 写成
 	// 带 {code, detail, files} 的结构化错误信封。

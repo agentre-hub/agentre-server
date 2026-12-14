@@ -85,6 +85,21 @@ func (mr *MockAttachmentRepoMockRecorder) Find(ctx, accountID, sha256 any) *gomo
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Find", reflect.TypeOf((*MockAttachmentRepo)(nil).Find), ctx, accountID, sha256)
 }
 
+// FindBatch mocks base method.
+func (m *MockAttachmentRepo) FindBatch(ctx context.Context, accountID int64, sha256s []string) (map[string]*attachment_entity.ReviewAttachment, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FindBatch", ctx, accountID, sha256s)
+	ret0, _ := ret[0].(map[string]*attachment_entity.ReviewAttachment)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FindBatch indicates an expected call of FindBatch.
+func (mr *MockAttachmentRepoMockRecorder) FindBatch(ctx, accountID, sha256s any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindBatch", reflect.TypeOf((*MockAttachmentRepo)(nil).FindBatch), ctx, accountID, sha256s)
+}
+
 // ListStaleAfter mocks base method.
 func (m *MockAttachmentRepo) ListStaleAfter(ctx context.Context, cutoffMs, afterID int64, limit int) ([]*attachment_entity.ReviewAttachment, error) {
 	m.ctrl.T.Helper()

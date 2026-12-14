@@ -122,3 +122,28 @@ func TestAttachmentRepo_TouchListStaleDeleteAndUsage(t *testing.T) {
 	assert.Equal(t, map[int64]int64{7: 4096, 9: 1024}, byAcc)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
+
+func TestAttachmentRepo_FindBatch(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+	r := NewAttachment()
+	h1 := strings.Repeat("a", 64)
+	h2 := strings.Repeat("b", 64)
+
+	empty, err := r.FindBatch(ctx, 7, nil)
+	require.NoError(t, err)
+	assert.Empty(t, empty)
+
+	mock.ExpectQuery(regexp.QuoteMeta(
+		"SELECT * FROM `review_attachments` WHERE account_id=? AND sha256 IN (?,?)",
+	)).WithArgs(int64(7), h1, h2).
+		WillReturnRows(sqlmock.NewRows([]string{
+			"id", "account_id", "sha256", "size", "last_referenced_at", "createtime",
+		}).AddRow(11, 7, h1, 2048, 1000, 1000))
+
+	got, err := r.FindBatch(ctx, 7, []string{h1, h2})
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, int64(2048), got[h1].Size)
+	assert.Nil(t, got[h2])
+	assert.NoError(t, mock.ExpectationsWereMet())
+}

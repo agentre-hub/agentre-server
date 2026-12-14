@@ -749,12 +749,12 @@ func goldenExchanges() []exchange {
 					{
 						ID: 1, UserID: goldenUserID, Kind: sync_entity.KindReview,
 						SyncID: "01JZ7W2A8KZ4R5T6Y7U8REVW01", Version: 11,
-						Payload: `{"project_sync_id":"` + projectSyncID + `","title":"Fix login flow","description":"details","source_branch":"feat/login","base_branch":"main","origin_kind":"session","origin_agent_sync_id":"agent-1","origin_conversation":"conv-origin-1","origin_device_fingerprint":"` + goldenFingerprint + `","reviewer_kind":"user","host_kind":"server","status":"pending","round":1,"head_sha":"1111111111111111111111111111111111111111","human_verdict_round":0,"createtime":1700000000000,"updatetime":1700000001000}`,
+						Payload: `{"project_sync_id":"` + projectSyncID + `","title":"Fix login flow","source_branch":"feat/login","base_branch":"main","origin_kind":"session","origin_agent_sync_id":"agent-1","origin_conversation":"conv-origin-1","origin_device_fingerprint":"` + goldenFingerprint + `","reviewers":[{"kind":"user"}],"host_kind":"server","status":"pending","round":1,"head_sha":"1111111111111111111111111111111111111111","human_verdict_round":0,"createtime":1700000000000,"updatetime":1700000001000}`,
 					},
 					{
 						ID: 2, UserID: goldenUserID, Kind: sync_entity.KindReviewThread,
 						SyncID: "01JZ7W2A8KZ4R5T6Y7U8THRD01", Version: 12,
-						Payload: `{"review_sync_id":"01JZ7W2A8KZ4R5T6Y7U8REVW01","round":1,"path":"auth.go","side":"source","start_line":10,"end_line":12,"snippet":"x := 1","resolved":false,"draft":false,"createtime":1700000002000,"updatetime":1700000002000}`,
+						Payload: `{"review_sync_id":"01JZ7W2A8KZ4R5T6Y7U8REVW01","round":1,"anchor":"code","path":"auth.go","side":"source","start_line":10,"end_line":12,"snippet":"x := 1","resolved":false,"draft":false,"createtime":1700000002000,"updatetime":1700000002000}`,
 					},
 				}, nil)
 			},
@@ -771,7 +771,7 @@ func goldenExchanges() []exchange {
 					{
 						ID: 1, UserID: goldenUserID, Kind: sync_entity.KindReview,
 						SyncID: "01JZ7W2A8KZ4R5T6Y7U8REVW01", Version: 11,
-						Payload: `{"project_sync_id":"` + projectSyncID + `","title":"Fix login flow","description":"details","source_branch":"feat/login","base_branch":"main","origin_kind":"session","origin_agent_sync_id":"agent-1","origin_conversation":"conv-origin-1","origin_device_fingerprint":"` + goldenFingerprint + `","reviewer_kind":"user","host_kind":"server","status":"pending","round":1,"head_sha":"1111111111111111111111111111111111111111","human_verdict_round":0,"createtime":1700000000000,"updatetime":1700000001000}`,
+						Payload: `{"project_sync_id":"` + projectSyncID + `","title":"Fix login flow","source_branch":"feat/login","base_branch":"main","origin_kind":"session","origin_agent_sync_id":"agent-1","origin_conversation":"conv-origin-1","origin_device_fingerprint":"` + goldenFingerprint + `","reviewers":[{"kind":"user"}],"host_kind":"server","status":"pending","round":1,"head_sha":"1111111111111111111111111111111111111111","human_verdict_round":0,"createtime":1700000000000,"updatetime":1700000001000}`,
 					},
 					{
 						ID: 2, UserID: goldenUserID, Kind: sync_entity.KindReviewActivity,
@@ -781,7 +781,7 @@ func goldenExchanges() []exchange {
 					{
 						ID: 3, UserID: goldenUserID, Kind: sync_entity.KindReviewThread,
 						SyncID: "01JZ7W2A8KZ4R5T6Y7U8THRD01", Version: 13,
-						Payload: `{"review_sync_id":"01JZ7W2A8KZ4R5T6Y7U8REVW01","round":1,"path":"auth.go","side":"source","start_line":10,"end_line":12,"snippet":"x := 1","resolved":false,"draft":false,"createtime":1700000002000,"updatetime":1700000002000}`,
+						Payload: `{"review_sync_id":"01JZ7W2A8KZ4R5T6Y7U8REVW01","round":1,"anchor":"code","path":"auth.go","side":"source","start_line":10,"end_line":12,"snippet":"x := 1","resolved":false,"draft":false,"createtime":1700000002000,"updatetime":1700000002000}`,
 					},
 					{
 						ID: 4, UserID: goldenUserID, Kind: sync_entity.KindReviewComment,
@@ -803,13 +803,13 @@ func goldenExchanges() []exchange {
 				m.object.EXPECT().FindForUpdate(gomock.Any(), goldenUserID, "01JZ7W2A8KZ4R5T6Y7U8REVW01").Return(&sync_entity.SyncObject{
 					ID: 1, UserID: goldenUserID, Kind: sync_entity.KindReview,
 					SyncID: "01JZ7W2A8KZ4R5T6Y7U8REVW01", Version: 11,
-					Payload: `{"project_sync_id":"` + projectSyncID + `","title":"Fix login flow","description":"details","source_branch":"feat/login","base_branch":"main","origin_kind":"session","origin_agent_sync_id":"agent-1","origin_conversation":"conv-origin-1","origin_device_fingerprint":"` + goldenFingerprint + `","reviewer_kind":"user","host_kind":"server","status":"pending","round":1,"head_sha":"1111111111111111111111111111111111111111","human_verdict_round":0,"createtime":1700000000000,"updatetime":1700000001000}`,
+					Payload: `{"project_sync_id":"` + projectSyncID + `","title":"Fix login flow","source_branch":"feat/login","base_branch":"main","origin_kind":"session","origin_agent_sync_id":"agent-1","origin_conversation":"conv-origin-1","origin_device_fingerprint":"` + goldenFingerprint + `","reviewers":[{"kind":"user"}],"host_kind":"server","status":"pending","round":1,"head_sha":"1111111111111111111111111111111111111111","human_verdict_round":0,"createtime":1700000000000,"updatetime":1700000001000}`,
 				}, nil)
 				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, gomock.Any()).Return([]*sync_entity.SyncObject{
 					{
 						ID: 3, UserID: goldenUserID, Kind: sync_entity.KindReviewThread,
 						SyncID: "01JZ7W2A8KZ4R5T6Y7U8THRD01", Version: 13,
-						Payload: `{"review_sync_id":"01JZ7W2A8KZ4R5T6Y7U8REVW01","round":1,"path":"auth.go","side":"source","start_line":10,"end_line":12,"snippet":"x := 1","resolved":false,"draft":true,"createtime":1700000002000,"updatetime":1700000002000}`,
+						Payload: `{"review_sync_id":"01JZ7W2A8KZ4R5T6Y7U8REVW01","round":1,"anchor":"code","path":"auth.go","side":"source","start_line":10,"end_line":12,"snippet":"x := 1","resolved":false,"draft":true,"createtime":1700000002000,"updatetime":1700000002000}`,
 					},
 					{
 						ID: 4, UserID: goldenUserID, Kind: sync_entity.KindReviewComment,

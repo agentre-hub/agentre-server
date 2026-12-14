@@ -271,11 +271,11 @@ const (
 
 // 审阅 31500~31599（与 pkg/syncwire/review 的结构化错误码一一对应）
 const (
-	// ReviewNothingToReview 源分支与基线分支相同，或没有可审阅的新提交。
+	// ReviewNothingToReview 没有可审阅的交付物，或源分支与基线分支之间没有新提交。
 	ReviewNothingToReview = 31500
-	// ReviewNoNewCommits 请求重审时源分支没有新的提交。
-	ReviewNoNewCommits = 31501
-	// ReviewNeedsContent 提交「需修改」时既没有整体意见也没有评论。
+	// ReviewNothingNew 请求重审时既无新提交、也无交付物或说明变化。
+	ReviewNothingNew = 31501
+	// ReviewNeedsContent 提交「需修改」时既没有整体意见、附件，也没有评论或要改的清单项。
 	ReviewNeedsContent = 31502
 	// ReviewNeedsFixer 提交「需修改」但没有来源会话也没有指定修复 Agent。
 	ReviewNeedsFixer = 31503
@@ -291,10 +291,30 @@ const (
 	ReviewWrongStatus = 31508
 	// ReviewAmbiguousID 短标识命中了多条审阅。
 	ReviewAmbiguousID = 31509
-	// ReviewNotFound 审阅、对话串或动态不存在（或不属于当前账号）。
+	// ReviewNotFound 审阅、对话串、评论或清单项不存在（或不属于当前账号）。
 	ReviewNotFound = 31510
 	// ReviewThreadNotDraft 仅草稿对话串支持编辑或删除。
 	ReviewThreadNotDraft = 31511
 	// ReviewThreadIsDraft 仅已发布的对话串支持标记已解决或重新打开。
 	ReviewThreadIsDraft = 31512
+	// ReviewNeedsReason 部分完成或未做的完成清单项缺少原因说明。
+	ReviewNeedsReason = 31513
+	// ReviewTooMany 附件或完成清单条目数量超过上限。
+	ReviewTooMany = 31514
+	// ReviewTooLarge 交付说明、评论正文或附件体积超过上限。
+	ReviewTooLarge = 31515
+	// ReviewMarksNotApproved 存在标为「要改」的完成清单项，不能通过审阅。
+	ReviewMarksNotApproved = 31516
+	// ReviewStaleRound 审阅已交付新一轮，不能对旧轮次点通过。
+	ReviewStaleRound = 31517
+	// ReviewHasVerdict 该审阅者已在本轮给出结论，不能移开。
+	ReviewHasVerdict = 31518
+	// ReviewLastReviewer 至少需要保留一位审阅者。
+	ReviewLastReviewer = 31519
+	// ReviewNoCode 无代码审阅不支持合并操作。
+	ReviewNoCode = 31520
+	// ReviewAttachmentMissing 引用的附件在本账号下尚未上传。
+	ReviewAttachmentMissing = 31521
+	// ReviewCommentCannotWithdraw 仅允许撤回本人发出的且无后续回复、非已发布对话串首条的评论。
+	ReviewCommentCannotWithdraw = 31522
 )

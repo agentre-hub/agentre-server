@@ -36,6 +36,26 @@ func (stubReviewSvc) Close(context.Context, int64, string) (*review_svc.Mutation
 	return &review_svc.MutationResult{SyncID: "rev-1", Version: 1}, nil
 }
 
+func (stubReviewSvc) SetMark(context.Context, review_svc.SetMarkInput) (*review_svc.MutationResult, error) {
+	return &review_svc.MutationResult{SyncID: "mk-1", Version: 2}, nil
+}
+
+func (stubReviewSvc) AddReviewer(context.Context, review_svc.ReviewerActionInput) (*review_svc.MutationResult, error) {
+	return &review_svc.MutationResult{SyncID: "rev-1", Version: 3}, nil
+}
+
+func (stubReviewSvc) DeleteComment(context.Context, review_svc.DeleteCommentInput) (*review_svc.CommentMutationResult, error) {
+	return &review_svc.CommentMutationResult{SyncID: "cm-1", Version: 4}, nil
+}
+
+func (stubReviewSvc) Arrange(context.Context, review_svc.ArrangeInput) (string, error) {
+	return "arrange", nil
+}
+
+func (stubReviewSvc) Resume(context.Context, review_svc.ResumeInput) (*review_svc.MutationResult, error) {
+	return &review_svc.MutationResult{SyncID: "rev-1", Version: 5}, nil
+}
+
 func newReviewAuthRouter(t *testing.T) (*gin.Engine, string, string) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
@@ -88,24 +108,42 @@ func TestRouter_ReviewsAuthAndCSRF(t *testing.T) {
 		assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	})
 
-	t.Run("browser session POST refused 403 without CSRF", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPost, "/v1/reviews/rev-1/close", strings.NewReader(`{}`))
-		req.Header.Set("Content-Type", "application/json")
-		req.AddCookie(&http.Cookie{Name: session.CookieName, Value: sessID})
-		w := httptest.NewRecorder()
-		engine.ServeHTTP(w, req)
-		assert.Equal(t, http.StatusForbidden, w.Code)
+	t.Run("browser session writes refused 403 without CSRF on all new routes", func(t *testing.T) {
+		for _, rt := range []struct{ method, path, body string }{
+			{http.MethodPost, "/v1/reviews/rev-1/close", `{}`},
+			{http.MethodPut, "/v1/reviews/rev-1/marks/1-1", `{"mark":"approved"}`},
+			{http.MethodPut, "/v1/reviews/rev-1/reviewers/ag-1", `{}`},
+			{http.MethodDelete, "/v1/reviews/rev-1/comments/cm-1", ``},
+			{http.MethodPost, "/v1/reviews/arrange", `{"conversation":"conv-1"}`},
+			{http.MethodPost, "/v1/reviews/rev-1/resume", `{"agent_sync_id":"ag-1"}`},
+		} {
+			req := httptest.NewRequest(rt.method, rt.path, strings.NewReader(rt.body))
+			req.Header.Set("Content-Type", "application/json")
+			req.AddCookie(&http.Cookie{Name: session.CookieName, Value: sessID})
+			w := httptest.NewRecorder()
+			engine.ServeHTTP(w, req)
+			assert.Equal(t, http.StatusForbidden, w.Code, rt.method+" "+rt.path)
+		}
 	})
 
-	t.Run("browser session POST allowed with CSRF and origin", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPost, "/v1/reviews/rev-1/close", strings.NewReader(`{}`))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-CSRF-Token", csrf)
-		req.Header.Set("Sec-Fetch-Site", "same-origin")
-		req.AddCookie(&http.Cookie{Name: session.CookieName, Value: sessID})
-		w := httptest.NewRecorder()
-		engine.ServeHTTP(w, req)
-		assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	t.Run("browser session writes allowed with CSRF and origin on new routes", func(t *testing.T) {
+		for _, rt := range []struct{ method, path, body string }{
+			{http.MethodPost, "/v1/reviews/rev-1/close", `{}`},
+			{http.MethodPut, "/v1/reviews/rev-1/marks/1-1", `{"mark":"approved"}`},
+			{http.MethodPut, "/v1/reviews/rev-1/reviewers/ag-1", `{}`},
+			{http.MethodDelete, "/v1/reviews/rev-1/comments/cm-1", ``},
+			{http.MethodPost, "/v1/reviews/arrange", `{"conversation":"conv-1"}`},
+			{http.MethodPost, "/v1/reviews/rev-1/resume", `{"agent_sync_id":"ag-1"}`},
+		} {
+			req := httptest.NewRequest(rt.method, rt.path, strings.NewReader(rt.body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-CSRF-Token", csrf)
+			req.Header.Set("Sec-Fetch-Site", "same-origin")
+			req.AddCookie(&http.Cookie{Name: session.CookieName, Value: sessID})
+			w := httptest.NewRecorder()
+			engine.ServeHTTP(w, req)
+			assert.Equal(t, http.StatusOK, w.Code, rt.method+" "+rt.path+": "+w.Body.String())
+		}
 	})
 
 	t.Run("device access token allowed", func(t *testing.T) {

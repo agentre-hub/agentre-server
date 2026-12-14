@@ -41,6 +41,36 @@ func (m *MockReviewSvc) EXPECT() *MockReviewSvcMockRecorder {
 	return m.recorder
 }
 
+// AddReviewer mocks base method.
+func (m *MockReviewSvc) AddReviewer(ctx context.Context, in review_svc.ReviewerActionInput) (*review_svc.MutationResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "AddReviewer", ctx, in)
+	ret0, _ := ret[0].(*review_svc.MutationResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// AddReviewer indicates an expected call of AddReviewer.
+func (mr *MockReviewSvcMockRecorder) AddReviewer(ctx, in any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AddReviewer", reflect.TypeOf((*MockReviewSvc)(nil).AddReviewer), ctx, in)
+}
+
+// Arrange mocks base method.
+func (m *MockReviewSvc) Arrange(ctx context.Context, in review_svc.ArrangeInput) (string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Arrange", ctx, in)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Arrange indicates an expected call of Arrange.
+func (mr *MockReviewSvcMockRecorder) Arrange(ctx, in any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Arrange", reflect.TypeOf((*MockReviewSvc)(nil).Arrange), ctx, in)
+}
+
 // Close mocks base method.
 func (m *MockReviewSvc) Close(ctx context.Context, userID int64, ref string) (*review_svc.MutationResult, error) {
 	m.ctrl.T.Helper()
@@ -99,6 +129,21 @@ func (m *MockReviewSvc) CreateThread(ctx context.Context, in review_svc.CreateTh
 func (mr *MockReviewSvcMockRecorder) CreateThread(ctx, in any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateThread", reflect.TypeOf((*MockReviewSvc)(nil).CreateThread), ctx, in)
+}
+
+// DeleteComment mocks base method.
+func (m *MockReviewSvc) DeleteComment(ctx context.Context, in review_svc.DeleteCommentInput) (*review_svc.CommentMutationResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteComment", ctx, in)
+	ret0, _ := ret[0].(*review_svc.CommentMutationResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DeleteComment indicates an expected call of DeleteComment.
+func (mr *MockReviewSvcMockRecorder) DeleteComment(ctx, in any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteComment", reflect.TypeOf((*MockReviewSvc)(nil).DeleteComment), ctx, in)
 }
 
 // DeleteThread mocks base method.
@@ -191,6 +236,21 @@ func (mr *MockReviewSvcMockRecorder) Ready(ctx, in any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Ready", reflect.TypeOf((*MockReviewSvc)(nil).Ready), ctx, in)
 }
 
+// RemoveReviewer mocks base method.
+func (m *MockReviewSvc) RemoveReviewer(ctx context.Context, in review_svc.ReviewerActionInput) (*review_svc.MutationResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RemoveReviewer", ctx, in)
+	ret0, _ := ret[0].(*review_svc.MutationResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// RemoveReviewer indicates an expected call of RemoveReviewer.
+func (mr *MockReviewSvcMockRecorder) RemoveReviewer(ctx, in any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RemoveReviewer", reflect.TypeOf((*MockReviewSvc)(nil).RemoveReviewer), ctx, in)
+}
+
 // Reopen mocks base method.
 func (m *MockReviewSvc) Reopen(ctx context.Context, userID int64, ref string) (*review_svc.MutationResult, error) {
 	m.ctrl.T.Helper()
@@ -206,6 +266,36 @@ func (mr *MockReviewSvcMockRecorder) Reopen(ctx, userID, ref any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Reopen", reflect.TypeOf((*MockReviewSvc)(nil).Reopen), ctx, userID, ref)
 }
 
+// Resume mocks base method.
+func (m *MockReviewSvc) Resume(ctx context.Context, in review_svc.ResumeInput) (*review_svc.MutationResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Resume", ctx, in)
+	ret0, _ := ret[0].(*review_svc.MutationResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Resume indicates an expected call of Resume.
+func (mr *MockReviewSvcMockRecorder) Resume(ctx, in any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Resume", reflect.TypeOf((*MockReviewSvc)(nil).Resume), ctx, in)
+}
+
+// SetMark mocks base method.
+func (m *MockReviewSvc) SetMark(ctx context.Context, in review_svc.SetMarkInput) (*review_svc.MutationResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetMark", ctx, in)
+	ret0, _ := ret[0].(*review_svc.MutationResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// SetMark indicates an expected call of SetMark.
+func (mr *MockReviewSvcMockRecorder) SetMark(ctx, in any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetMark", reflect.TypeOf((*MockReviewSvc)(nil).SetMark), ctx, in)
+}
+
 // Submit mocks base method.
 func (m *MockReviewSvc) Submit(ctx context.Context, in review_svc.SubmitInput) (*review_svc.MutationResult, error) {
 	m.ctrl.T.Helper()
@@ -219,6 +309,21 @@ func (m *MockReviewSvc) Submit(ctx context.Context, in review_svc.SubmitInput) (
 func (mr *MockReviewSvcMockRecorder) Submit(ctx, in any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Submit", reflect.TypeOf((*MockReviewSvc)(nil).Submit), ctx, in)
+}
+
+// UpdateComment mocks base method.
+func (m *MockReviewSvc) UpdateComment(ctx context.Context, in review_svc.UpdateCommentInput) (*review_svc.CommentMutationResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateComment", ctx, in)
+	ret0, _ := ret[0].(*review_svc.CommentMutationResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// UpdateComment indicates an expected call of UpdateComment.
+func (mr *MockReviewSvcMockRecorder) UpdateComment(ctx, in any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateComment", reflect.TypeOf((*MockReviewSvc)(nil).UpdateComment), ctx, in)
 }
 
 // UpdateThread mocks base method.

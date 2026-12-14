@@ -315,7 +315,7 @@ func TestDeleteOrgObject_GivenProjectWithSubtree_ThenDescendantsMembersAndLocati
 			AgentredFingerprint: "fp-1", Payload: mustJSON(t, map[string]any{"path": "/srv/x"})},
 	}, nil)
 	mObj.EXPECT().ListByKinds(gomock.Any(), int64(7), []string{
-		sync_entity.KindReview, sync_entity.KindReviewActivity, sync_entity.KindReviewThread, sync_entity.KindReviewComment,
+		sync_entity.KindReview, sync_entity.KindReviewActivity, sync_entity.KindReviewThread, sync_entity.KindReviewComment, sync_entity.KindReviewMark,
 	}).Return(nil, nil)
 
 	// 级联的每一行各吃一个版本号（tombstoneCascade 的做法），
@@ -375,7 +375,7 @@ func TestDeleteOrgObject_GivenLeafProject_ThenOnlyItselfIsTombstoned(t *testing.
 		{ID: 1, Kind: sync_entity.KindProject, SyncID: "proj-a", Payload: `{"name":"A"}`},
 	}, nil)
 	mObj.EXPECT().ListByKinds(gomock.Any(), int64(7), []string{
-		sync_entity.KindReview, sync_entity.KindReviewActivity, sync_entity.KindReviewThread, sync_entity.KindReviewComment,
+		sync_entity.KindReview, sync_entity.KindReviewActivity, sync_entity.KindReviewThread, sync_entity.KindReviewComment, sync_entity.KindReviewMark,
 	}).Return(nil, nil)
 	mState.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(310), nil)
 	var saved *sync_entity.SyncObject
@@ -557,7 +557,7 @@ func TestDeleteOrgObject_GivenProjectWithSubtree_ThenTheWholeCascadeIsOneTransac
 			"project_sync_id": "proj-b", "agent_sync_id": "agent-1"})},
 	}, nil)
 	mObj.EXPECT().ListByKinds(gomock.Any(), int64(7), []string{
-		sync_entity.KindReview, sync_entity.KindReviewActivity, sync_entity.KindReviewThread, sync_entity.KindReviewComment,
+		sync_entity.KindReview, sync_entity.KindReviewActivity, sync_entity.KindReviewThread, sync_entity.KindReviewComment, sync_entity.KindReviewMark,
 	}).Return(nil, nil)
 
 	var allocatedInTx []bool
@@ -631,7 +631,7 @@ func TestDeleteOrgObject_GivenProjectWithReviews_ThenReviewsAndChildrenAreTombst
 		{ID: 2, Kind: sync_entity.KindProject, SyncID: "proj-b", Payload: `{"name":"B","parent_sync_id":"proj-a"}`},
 	}, nil)
 	mObj.EXPECT().ListByKinds(gomock.Any(), int64(7), []string{
-		sync_entity.KindReview, sync_entity.KindReviewActivity, sync_entity.KindReviewThread, sync_entity.KindReviewComment,
+		sync_entity.KindReview, sync_entity.KindReviewActivity, sync_entity.KindReviewThread, sync_entity.KindReviewComment, sync_entity.KindReviewMark,
 	}).Return([]*sync_entity.SyncObject{
 		{ID: 101, Kind: sync_entity.KindReview, SyncID: "rev-a", Payload: `{"project_sync_id":"proj-a"}`},
 		{ID: 102, Kind: sync_entity.KindReview, SyncID: "rev-b", Payload: `{"project_sync_id":"proj-b"}`},

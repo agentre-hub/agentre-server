@@ -64,6 +64,19 @@ func (m *memAttachmentRepo) Create(_ context.Context, row *attachment_entity.Rev
 	return nil
 }
 
+func (m *memAttachmentRepo) FindBatch(_ context.Context, accountID int64, hashes []string) (map[string]*attachment_entity.ReviewAttachment, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[string]*attachment_entity.ReviewAttachment, len(hashes))
+	for _, h := range hashes {
+		if r, ok := m.rows[memKey(accountID, h)]; ok {
+			cp := *r
+			out[h] = &cp
+		}
+	}
+	return out, nil
+}
+
 func (m *memAttachmentRepo) TouchReferenced(_ context.Context, accountID int64, hash string, nowMs int64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

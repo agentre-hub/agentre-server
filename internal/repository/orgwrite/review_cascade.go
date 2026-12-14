@@ -16,6 +16,7 @@ var reviewCascadeKinds = []string{
 	sync_entity.KindReviewActivity,
 	sync_entity.KindReviewThread,
 	sync_entity.KindReviewComment,
+	sync_entity.KindReviewMark,
 }
 
 // TombstoneProjectReviews 把归属 projectSyncIDs 的全部审阅及其动态、对话串与评论一并落墓碑。
@@ -66,6 +67,11 @@ func TombstoneProjectReviews(ctx context.Context, userID int64, projectSyncIDs m
 			}
 		case sync_entity.KindReviewComment:
 			var p syncwire.ReviewCommentPayload
+			if json.Unmarshal([]byte(row.Payload), &p) == nil && reviewIDs[p.ReviewSyncID] {
+				childRows = append(childRows, row)
+			}
+		case sync_entity.KindReviewMark:
+			var p syncwire.ReviewMarkPayload
 			if json.Unmarshal([]byte(row.Payload), &p) == nil && reviewIDs[p.ReviewSyncID] {
 				childRows = append(childRows, row)
 			}
