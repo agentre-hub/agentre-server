@@ -1,7 +1,7 @@
 /**
- * 管理后台 · 用量（规格「用量」）：三格合计（同步数据、保存的对话大小与条数、合计）、
- * 统计时间，以及「占用最多的账号」表（按返回顺序，可点到账号）；没有数据与加载失败
- * 各有状态，手机上逐行堆叠。
+ * 管理后台 · 用量（规格「用量」）：四格合计（同步数据、保存的对话大小与条数、Git
+ * 仓库、合计）、统计时间，以及「占用最多的账号」表（按返回顺序，可点到账号）；没有
+ * 数据与加载失败各有状态，手机上逐行堆叠。
  *
  * 数据全部虚构；网络层用 fetch 桩，响应形状与 task 27 的接口一致。
  */
@@ -58,14 +58,16 @@ const TOP = [
     sync_bytes: 2.2 * GB,
     saved_sessions: 1240,
     saved_session_bytes: 794 * MB,
-    total_bytes: 2.2 * GB + 794 * MB,
+    git_bytes: 2 * GB,
+    total_bytes: 2.2 * GB + 794 * MB + 2 * GB,
   },
   {
     account: { id: 3, name: "Jamie Rivera", email: "jamie@example.org" },
     sync_bytes: 1020 * MB,
     saved_sessions: 1,
     saved_session_bytes: 354 * MB,
-    total_bytes: 1374 * MB,
+    git_bytes: 128 * MB,
+    total_bytes: 1020 * MB + 354 * MB + 128 * MB,
   },
 ];
 
@@ -74,7 +76,8 @@ const USAGE = {
   sync_bytes: 18.4 * GB,
   saved_sessions: 3120,
   saved_session_bytes: 6.2 * GB,
-  total_bytes: 24.6 * GB,
+  git_bytes: 4 * GB,
+  total_bytes: 28.6 * GB,
   top: TOP,
 };
 
@@ -134,7 +137,7 @@ afterEach(() => {
 });
 
 describe("admin usage", () => {
-  it("Given usage totals, When the page renders, Then the three tiles show formatted sizes and the conversation count", async () => {
+  it("Given usage totals, When the page renders, Then the four tiles show formatted sizes and the conversation count", async () => {
     fetchMock.mockResolvedValue(jsonResponse(USAGE));
     renderUsage();
 
@@ -151,9 +154,14 @@ describe("admin usage", () => {
       "3,120 conversations",
     );
 
+    const git = screen.getByTestId("usage-tile-git");
+    expect(within(git).getByText("Git repositories")).toBeTruthy();
+    expect(within(git).getByTestId("metric-value").textContent).toBe("4.0");
+    expect(within(git).getByTestId("metric-unit").textContent).toBe("GB");
+
     const total = screen.getByTestId("usage-tile-total");
     expect(within(total).getByText("Total")).toBeTruthy();
-    expect(within(total).getByTestId("metric-value").textContent).toBe("24.6");
+    expect(within(total).getByTestId("metric-value").textContent).toBe("28.6");
     expect(within(total).getByTestId("metric-unit").textContent).toBe("GB");
 
     expect(fetchMock.mock.calls[0]?.[0]).toBe("/v1/admin/usage");
@@ -177,6 +185,7 @@ describe("admin usage", () => {
       "Account",
       "Synced data",
       "Saved conversations",
+      "Repositories",
       "Total",
     ]) {
       expect(
@@ -195,7 +204,8 @@ describe("admin usage", () => {
     expect(within(farah).getByText("794 MB")).toBeTruthy();
     // 保存的对话是条数与大小（规格「用量」），每行也带条数。
     expect(within(farah).getByText("1,240 conversations")).toBeTruthy();
-    expect(within(farah).getByText("3.0 GB")).toBeTruthy();
+    expect(within(farah).getByText("2.0 GB")).toBeTruthy();
+    expect(within(farah).getByText("5.0 GB")).toBeTruthy();
     expect(
       within(farah)
         .getByRole("link", { name: /Farah Haddad/ })
@@ -206,7 +216,8 @@ describe("admin usage", () => {
     expect(within(jamie).getByText("1020 MB")).toBeTruthy();
     expect(within(jamie).getByText("354 MB")).toBeTruthy();
     expect(within(jamie).getByText("1 conversation")).toBeTruthy();
-    expect(within(jamie).getByText("1.3 GB")).toBeTruthy();
+    expect(within(jamie).getByText("128 MB")).toBeTruthy();
+    expect(within(jamie).getByText("1.5 GB")).toBeTruthy();
     expect(
       within(jamie)
         .getByRole("link", { name: /Jamie Rivera/ })
@@ -221,6 +232,7 @@ describe("admin usage", () => {
         sync_bytes: 0,
         saved_sessions: 0,
         saved_session_bytes: 0,
+        git_bytes: 0,
         total_bytes: 0,
         top: [],
       }),
@@ -257,8 +269,9 @@ describe("admin usage", () => {
     const list = await screen.findByTestId("usage-mobile-list");
     expect(screen.queryByTestId("usage-top-table")).toBeNull();
     const row = within(list).getByTestId("usage-mobile-row-7");
-    expect(within(row).getByText("3.0 GB")).toBeTruthy();
+    expect(within(row).getByText("5.0 GB")).toBeTruthy();
     expect(within(row).getByText("1,240 conversations")).toBeTruthy();
+    expect(within(row).getByText("2.0 GB")).toBeTruthy();
     expect(
       within(row)
         .getByRole("link", { name: /Farah Haddad/ })

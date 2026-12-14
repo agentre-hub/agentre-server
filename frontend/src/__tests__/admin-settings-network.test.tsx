@@ -80,6 +80,7 @@ const DEFAULTS = {
     release_base_url: "",
     release_cache_ttl: 3_600,
   },
+  git: { git_quota_bytes: 5 * 1024 ** 3 },
 };
 
 type Values = typeof DEFAULTS;

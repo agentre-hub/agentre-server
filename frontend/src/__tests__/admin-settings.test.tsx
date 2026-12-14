@@ -1,5 +1,5 @@
 /**
- * 管理后台 · 设置（规格「设置」）：五个分节、数字 + 单位的时长、未保存条、
+ * 管理后台 · 设置（规格「设置」）：六个分节、数字 + 单位的时长、未保存条、
  * 恢复默认、就地校验、服务端 400 逐字段映射、保存成功与失败的收尾。
  *
  * 数据全部虚构：缺省值与测试值都取自规格表，来源地址只用文档保留段 203.0.113.0/24。
@@ -79,6 +79,7 @@ const DEFAULTS = {
     release_base_url: "",
     release_cache_ttl: 3_600,
   },
+  git: { git_quota_bytes: 5 * 1024 ** 3 },
 };
 
 type Values = typeof DEFAULTS;
@@ -188,7 +189,7 @@ afterEach(() => {
 });
 
 describe("admin settings", () => {
-  it("Given the settings load, When the page renders, Then the five sections and registration values show", async () => {
+  it("Given the settings load, When the page renders, Then the six sections and registration values show", async () => {
     serve();
     renderSettings();
 
@@ -199,6 +200,7 @@ describe("admin settings", () => {
       "Rate limits",
       "Network",
       "Release check",
+      "Git hosting",
     ]);
     expect(
       within(await screen.findByTestId("setting-registration_open"))
@@ -360,6 +362,61 @@ describe("admin settings", () => {
     expect(screen.getByTestId("settings-savebar")).toBeTruthy();
   });
 
+  it("Given the Git quota in GB, When saved, Then the request carries bytes", async () => {
+    serve({
+      put: (body) => ({
+        status: 200,
+        body: { values: { ...server.values.git, ...body.values } },
+      }),
+    });
+    renderSettings("/admin/settings?section=git");
+    await screen.findByTestId("setting-git_quota_bytes");
+
+    expect(inputIn("git_quota_bytes").value).toBe("5");
+    expect(row("git_quota_bytes").textContent).toContain("GB");
+
+    fireEvent.change(inputIn("git_quota_bytes"), {
+      target: { value: "8" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(putBodies).toHaveLength(1));
+    expect(putBodies[0]).toEqual({
+      section: "git",
+      values: { git_quota_bytes: 8 * 1024 ** 3 },
+    });
+  });
+
+  it("Given a Git quota outside the server's bounds, Then the field shows that range and Save is disabled", async () => {
+    serve();
+    renderSettings("/admin/settings?section=git");
+    await screen.findByTestId("setting-git_quota_bytes");
+
+    fireEvent.change(inputIn("git_quota_bytes"), { target: { value: "0" } });
+
+    const error = within(row("git_quota_bytes")).getByRole("alert").textContent;
+    expect(error).toContain("1.0 MB");
+    expect(error).toContain("1.0 TB");
+    expect(
+      (screen.getByRole("button", { name: "Save" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+
+  it("Given a fractional Git quota in GB, Then the field asks for a whole number", async () => {
+    serve();
+    renderSettings("/admin/settings?section=git");
+    await screen.findByTestId("setting-git_quota_bytes");
+
+    fireEvent.change(inputIn("git_quota_bytes"), {
+      target: { value: "1.5" },
+    });
+
+    expect(
+      within(row("git_quota_bytes")).getByRole("alert").textContent,
+    ).toContain("Whole numbers only");
+  });
+
   it("Given a section in the URL, Then that section is selected and switching writes it back", async () => {
     serve();
     renderSettings("/admin/settings?section=release");
@@ -408,6 +465,7 @@ describe("admin settings", () => {
       "rate_limit",
       "network",
       "release",
+      "git",
     ];
     const fields = [
       "registration_open",
@@ -431,6 +489,7 @@ describe("admin settings", () => {
       "release_enabled",
       "release_base_url",
       "release_cache_ttl",
+      "git_quota_bytes",
     ];
 
     for (const bundle of [enSettings, zhSettings]) {

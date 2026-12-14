@@ -13,6 +13,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/git_repo_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_repo"
 )
@@ -22,8 +23,9 @@ import (
 
 const (
 	// usageCacheKey 是全站用量的唯一缓存键：合计与排行来自同一次计算，不能分开缓存
-	// 成两份互相矛盾的数字。
-	usageCacheKey = "admin_usage:totals"
+	// 成两份互相矛盾的数字。键里的 v2 是仓库占用加进来时换的：旧键上的载荷没有这一列，
+	// 读出来会把 0 当成真实数字，所以换键而不是沿用。
+	usageCacheKey = "admin_usage:totals:v2"
 	// usageCacheTTL 是缓存能活多久的上界（规格：最多 10 分钟）。
 	usageCacheTTL = 10 * time.Minute
 	// usageTopAccounts 是「占用最多的账号」表的大小。
@@ -37,13 +39,15 @@ type UsageIdentity struct {
 	Email string
 }
 
-// UsageAccount 是排行的一行：账号、它占用的两类字节与保存的对话条数。数字口径与账号
-// 清单相同（同步数据 = 对象载荷 + 头像正文；保存的对话 = 已保存名单里的帧载荷）。
+// UsageAccount 是排行的一行：账号、三类字节（同步数据、保存的对话、托管仓库）与保存
+// 的对话条数。数字口径与账号清单相同（同步数据 = 对象载荷 + 头像正文；保存的对话 =
+// 已保存名单里的帧载荷；仓库 = 各托管仓库已核算的 size_bytes 之和）。
 type UsageAccount struct {
 	Account           UsageIdentity
 	SyncBytes         int64
 	SavedSessions     int64
 	SavedSessionBytes int64
+	GitBytes          int64
 	TotalBytes        int64
 }
 
@@ -54,6 +58,7 @@ type UsageView struct {
 	SyncBytes         int64
 	SavedSessions     int64
 	SavedSessionBytes int64
+	GitBytes          int64
 	TotalBytes        int64
 	Top               []UsageAccount
 }
@@ -129,14 +134,19 @@ func computeUsage(ctx context.Context) (UsageView, error) {
 	if err != nil {
 		return UsageView{}, err
 	}
+	gitBytes, err := git_repo_repo.Usage().StorageBytesByAllUsers(ctx)
+	if err != nil {
+		return UsageView{}, err
+	}
 	view := UsageView{
 		ComputedAt:        time.Now().UnixMilli(),
 		SyncBytes:         sumBytes(syncBytes),
 		SavedSessions:     savedSessions,
 		SavedSessionBytes: sumBytes(savedBytes),
+		GitBytes:          sumBytes(gitBytes),
 	}
-	view.TotalBytes = view.SyncBytes + view.SavedSessionBytes
-	top, err := topUsageAccounts(ctx, syncBytes, savedBytes)
+	view.TotalBytes = view.SyncBytes + view.SavedSessionBytes + view.GitBytes
+	top, err := topUsageAccounts(ctx, syncBytes, savedBytes, gitBytes)
 	if err != nil {
 		return UsageView{}, err
 	}
@@ -156,29 +166,33 @@ func computeUsage(ctx context.Context) (UsageView, error) {
 	return view, nil
 }
 
-// topUsageAccounts 合并两份按账号分组的结果，按合计降序取前 20（同额按 id 升序，
+// topUsageAccounts 合并三份按账号分组的结果，按合计降序取前 20（同额按 id 升序，
 // 两次计算的顺序不会飘），身份只按这至多 20 个账号读。
 func topUsageAccounts(
-	ctx context.Context, syncBytes, savedBytes map[int64]int64,
+	ctx context.Context, syncBytes, savedBytes, gitBytes map[int64]int64,
 ) ([]UsageAccount, error) {
-	ids := make(map[int64]struct{}, len(syncBytes)+len(savedBytes))
+	ids := make(map[int64]struct{}, len(syncBytes)+len(savedBytes)+len(gitBytes))
 	for id := range syncBytes {
 		ids[id] = struct{}{}
 	}
 	for id := range savedBytes {
 		ids[id] = struct{}{}
 	}
+	for id := range gitBytes {
+		ids[id] = struct{}{}
+	}
 	items := make([]UsageAccount, 0, len(ids))
 	for id := range ids {
-		syncB, savedB := syncBytes[id], savedBytes[id]
-		if syncB == 0 && savedB == 0 {
+		syncB, savedB, gitB := syncBytes[id], savedBytes[id], gitBytes[id]
+		if syncB == 0 && savedB == 0 && gitB == 0 {
 			continue
 		}
 		items = append(items, UsageAccount{
 			Account:           UsageIdentity{ID: id},
 			SyncBytes:         syncB,
 			SavedSessionBytes: savedB,
-			TotalBytes:        syncB + savedB,
+			GitBytes:          gitB,
+			TotalBytes:        syncB + savedB + gitB,
 		})
 	}
 	sort.Slice(items, func(i, j int) bool {

@@ -1,5 +1,10 @@
 import { useTranslation } from "react-i18next";
-import { Database, HardDrive, MessageSquareText } from "lucide-react";
+import {
+  Database,
+  GitBranch,
+  HardDrive,
+  MessageSquareText,
+} from "lucide-react";
 
 import {
   Skeleton,
@@ -29,6 +34,7 @@ interface UsageTopItem {
   sync_bytes: number;
   saved_sessions: number;
   saved_session_bytes: number;
+  git_bytes: number;
   total_bytes: number;
 }
 
@@ -37,6 +43,7 @@ interface UsageResponse {
   sync_bytes: number;
   saved_sessions: number;
   saved_session_bytes: number;
+  git_bytes: number;
   total_bytes: number;
   top: UsageTopItem[];
 }
@@ -66,8 +73,8 @@ function formatClock(ms: number, locale: string): string {
 function UsageSkeleton() {
   return (
     <div className="flex flex-col gap-4" aria-hidden="true">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        {[0, 1, 2].map((tile) => (
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {[0, 1, 2, 3].map((tile) => (
           <Skeleton key={tile} className="h-[74px] rounded-md" />
         ))}
       </div>
@@ -103,7 +110,8 @@ function TotalBar({ total, max }: { total: number; max: number }) {
 
 /**
  * 用量（规格「用量」）：服务端只有「此刻」的总量（按需计算、最多缓存 10 分钟），
- * 没有历史，所以只有三格合计、统计时间与「占用最多的账号」；排行按返回顺序摆。
+ * 没有历史，所以只有四格合计（同步数据、保存的对话、Git 仓库、合计）、统计时间与
+ * 「占用最多的账号」；排行按返回顺序摆。
  */
 export default function Usage() {
   const { t, i18n } = useTranslation();
@@ -126,9 +134,10 @@ export default function Usage() {
   function renderTiles(usage: UsageResponse) {
     const sync = splitBytes(usage.sync_bytes);
     const saved = splitBytes(usage.saved_session_bytes);
+    const git = splitBytes(usage.git_bytes);
     const total = splitBytes(usage.total_bytes);
     return (
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Metric
           testId="usage-tile-sync"
           icon={Database}
@@ -147,6 +156,13 @@ export default function Usage() {
               usage.saved_sessions,
             ),
           })}
+        />
+        <Metric
+          testId="usage-tile-git"
+          icon={GitBranch}
+          label={t("adminUsage.tiles.git")}
+          value={git.value}
+          unit={git.unit}
         />
         <Metric
           testId="usage-tile-total"
@@ -170,6 +186,9 @@ export default function Usage() {
             </TableHead>
             <TableHead className={cn(TH, "text-right")}>
               {t("adminUsage.top.saved")}
+            </TableHead>
+            <TableHead className={cn(TH, "text-right")}>
+              {t("adminUsage.top.git")}
             </TableHead>
             <TableHead className={cn(TH, "w-[30%] text-right")}>
               {t("adminUsage.top.total")}
@@ -197,6 +216,9 @@ export default function Usage() {
                 <span className="ml-1.5 text-2xs text-muted-foreground">
                   {savedCount(item)}
                 </span>
+              </TableCell>
+              <TableCell className={cn(TD, "text-right tabular-nums")}>
+                {formatBytes(item.git_bytes)}
               </TableCell>
               <TableCell className={TD}>
                 <span className="flex items-center justify-end gap-3">
@@ -250,6 +272,12 @@ export default function Usage() {
                   {formatBytes(item.saved_session_bytes)}
                 </span>{" "}
                 <span className="tabular-nums">{savedCount(item)}</span>
+              </span>
+              <span>
+                {t("adminUsage.top.git")}{" "}
+                <span className="tabular-nums text-foreground">
+                  {formatBytes(item.git_bytes)}
+                </span>
               </span>
             </div>
           </li>

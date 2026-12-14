@@ -5,7 +5,8 @@
     "auth": "Sign-in & tokens",
     "rate_limit": "Rate limits",
     "network": "Network",
-    "release": "Release check"
+    "release": "Release check",
+    "git": "Git hosting"
   },
   "fields": {
     "registration_open": "Allow new accounts",
@@ -28,7 +29,8 @@
     "port_forward_domain": "Port forward domain",
     "release_enabled": "Check for new releases",
     "release_base_url": "Source URL",
-    "release_cache_ttl": "Cache for"
+    "release_cache_ttl": "Cache for",
+    "git_quota_bytes": "Storage quota per account"
   },
   "defaultIs": "Default {{value}}",
   "reset": "Reset",
@@ -40,7 +42,8 @@
     "hour": "hours",
     "day": "days",
     "count": "keys",
-    "perMinute": "/ min"
+    "perMinute": "/ min",
+    "gigabyte": "GB"
   },
   "values": {
     "empty": "Empty",
@@ -74,5 +77,6 @@
   "releaseBaseUrlHint": "Empty uses GitHub Releases",
   "requestSeen": "This request came from {{remote}}, X-Forwarded-For: {{xff}}",
   "requestSeenNoXff": "This request came from {{remote}}, no X-Forwarded-For",
-  "portForwardDomainHint": "Empty turns port forwarding off"
+  "portForwardDomainHint": "Empty turns port forwarding off",
+  "gitQuotaHint": "Lowering the quota never deletes existing repositories; pushes over it are refused."
 }
