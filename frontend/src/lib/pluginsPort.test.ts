@@ -1,4 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  encodeProgramAppId,
+  type MarketCatalogItemView,
+} from "@agentre-hub/agentre-ui";
 import { rpcMethods } from "@agentre-hub/agentre-wire";
 import { toast } from "sonner";
 
@@ -505,7 +509,9 @@ describe("createConsolePluginsPort", () => {
         },
       },
     });
-    expect(appRes).toEqual({ appId: "status-panel" });
+    expect(appRes).toEqual({
+      appId: encodeProgramAppId("fp-online", "status-panel"),
+    });
     expect(relayReq).toHaveBeenCalledWith(
       rpcMethods.appInstall,
       expect.objectContaining({
@@ -1541,6 +1547,178 @@ describe("createConsolePluginsPort", () => {
     ).rejects.toMatchObject({ code: "executor_only" });
     await expect(port.updatePlugin("missing-id")).rejects.toMatchObject({
       code: "plugin_not_found",
+    });
+  });
+
+  it("setSecrets drops satisfied needs_config into starting until newer facts arrive", async () => {
+    let reportedAt = 1000;
+    let reportedPlugin: Record<string, unknown> = {
+      sync_id: "plug-gh",
+      key: "github",
+      state: "needs_config",
+      reason: "missing required config: TOKEN",
+      missing_config: ["TOKEN"],
+      secrets_set: [],
+    };
+
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path === "/v1/workspace/plugins") {
+        return {
+          plugins: [
+            {
+              sync_id: "plug-gh",
+              version: 1,
+              updated_at: 1000,
+              payload: {
+                key: "github",
+                name: "GitHub",
+                enabled: true,
+                source: { type: "git", url: "https://example.com/gh" },
+                manifest: {
+                  config: [
+                    { key: "TOKEN", secret: true, required: true },
+                    { key: "EXTRA", secret: true, required: true },
+                  ],
+                },
+                config: {},
+                placement: { mode: "session" },
+                tool_modes: {},
+                agent_sync_ids: [],
+              },
+            },
+          ],
+        };
+      }
+      if (path === "/v1/workspace/plugin-sources") return { sources: [] };
+      if (path === "/v1/devices") {
+        return {
+          devices: [
+            makeDevice({
+              id: 1,
+              fingerprint: "fp-online",
+              kind: "agentred",
+              online: true,
+            }),
+          ],
+        };
+      }
+      if (path === "/v1/devices/facts") {
+        return {
+          devices: [
+            {
+              device_id: 1,
+              fingerprint: "fp-online",
+              name: "mac-studio",
+              kind: "agentred",
+              reported: true,
+              reported_at: reportedAt,
+              report: { plugins: [reportedPlugin] },
+            },
+          ],
+        };
+      }
+      throw new Error(`unexpected: ${path}`);
+    });
+
+    const rpcReply = { secretsSet: ["TOKEN"] };
+    mockedWithRelayClient.mockImplementation(async (_target, fn) =>
+      fn({
+        request: vi.fn().mockResolvedValue(rpcReply),
+      } as never),
+    );
+
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(2000);
+    try {
+      const port = createConsolePluginsPort();
+
+      // 1) 缺 TOKEN 时保存 TOKEN，立即离开 needs_config 进入 starting。
+      await port.setSecrets("plug-gh", {
+        secrets: { TOKEN: "secret-1" },
+        deviceFingerprints: ["fp-online"],
+      });
+      const afterSet = (await port.listPlugins())[0].devices[0];
+      expect(afterSet.state).toBe("stopped");
+      expect(afterSet.reasonCode).toBe("starting");
+      expect(afterSet.missingConfig).toBeUndefined();
+      expect(afterSet.secretsSet).toEqual(["TOKEN"]);
+
+      // 2) 仍缺另一必填项时保留 needs_config，仅移除已保存的那一项。
+      reportedPlugin = {
+        sync_id: "plug-gh",
+        key: "github",
+        state: "needs_config",
+        reason: "missing required config: TOKEN, EXTRA",
+        missing_config: ["TOKEN", "EXTRA"],
+        secrets_set: [],
+      };
+      const partial = (await port.listPlugins())[0].devices[0];
+      expect(partial.state).toBe("needs_config");
+      expect(partial.missingConfig).toEqual(["EXTRA"]);
+      expect(partial.secretsSet).toEqual(["TOKEN"]);
+
+      // 3) 一旦服务端上报时刻不早于覆层写入时刻（reported_at >= overlay.at），新事实胜出。
+      reportedAt = 2000;
+      reportedPlugin = {
+        sync_id: "plug-gh",
+        key: "github",
+        state: "ready",
+        secrets_set: ["TOKEN"],
+        tools: [{ name: "t1" }, { name: "t2" }, { name: "t3" }],
+      };
+      const afterFacts = (await port.listPlugins())[0].devices[0];
+      expect(afterFacts.state).toBe("ready");
+      expect(afterFacts.tools).toHaveLength(3);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it("installFromMarket returns composite appId for program apps so openApp navigates to /apps/<composite id>", async () => {
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path === "/v1/devices") {
+        return {
+          devices: [
+            makeDevice({
+              id: 1,
+              fingerprint: "fp-agentred",
+              kind: "agentred",
+              online: true,
+            }),
+          ],
+        };
+      }
+      throw new Error(`unexpected: ${path}`);
+    });
+    mockedWithRelayClient.mockImplementation(async (_target, fn) =>
+      fn({
+        request: vi.fn().mockResolvedValue({ app: { id: "timer-app" } }),
+      } as never),
+    );
+
+    const progItem: MarketCatalogItemView = {
+      id: "official:app:timer-app",
+      kind: "app",
+      appKind: "program",
+      key: "timer-app",
+      name: "Timer",
+      version: "1.0.0",
+      description: "Program app",
+      categories: [],
+      sourceSyncId: "__official__",
+      sourceName: "Official",
+      official: true,
+      runsSubprocess: true,
+      permissions: [],
+      sourceSpec: { type: "git", url: "https://example.com/ext" },
+    };
+
+    const port = createConsolePluginsPort();
+    const res = await port.installFromMarket({
+      item: progItem,
+      deviceFingerprint: "fp-agentred",
+    });
+    expect(res).toEqual({
+      appId: encodeProgramAppId("fp-agentred", "timer-app"),
     });
   });
 });

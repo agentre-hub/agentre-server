@@ -15,24 +15,6 @@
     "composerFilled": "Draft filled from {{name}}. Pick an agent to send."
   },
   "market": {
-    "title": "Install app from market",
-    "confirmTitle": "Install {{name}}",
-    "subtitle": "Choose an app and an online device that can host it.",
-    "empty": "No apps available in the market right now.",
-    "backToCatalog": "Back to catalog",
-    "pickDevice": "Install on device",
-    "noOnlineDevice": "No online device is available to install this app.",
-    "desktopRequired": "A desktop app must be online to install a web app from the market.",
-    "desktopOnlyHint": "Web apps are installed through an online desktop and arrive via account sync.",
-    "official": "Official",
-    "unreviewed": "Unreviewed",
-    "kindWeb": "Web",
-    "kindProgram": "Program",
-    "deviceOfflineLabel": "{{name}} (Offline)",
-    "install": "Install",
-    "close": "Close",
-    "retry": "Retry",
-    "webInstalledSyncing": "{{name}} installed. It will appear here once account sync completes.",
-    "programInstalled": "{{name}} installed on {{device}}."
+    "desktopRequired": "A desktop app must be online to install a web app from the market."
   }
 }

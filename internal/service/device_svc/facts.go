@@ -1,7 +1,9 @@
 package device_svc
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
+	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
 )
 
 // FactsSvc 是设备情况上报（规格 2026-11-25「设备情况上报」）的服务端：每台设备只留
@@ -82,12 +85,50 @@ func (s *factsSvc) Report(ctx context.Context, in ReportFactsInput) error {
 			zap.Int64("userId", in.UserID), zap.Int64("deviceId", in.DeviceID), zap.Error(err))
 		return i18n.NewError(ctx, code.InvalidParameter)
 	}
+	prev, prevErr := device_facts_repo.DeviceFacts().FindByDevice(ctx, in.DeviceID)
+	changed := true
+	if prevErr != nil {
+		// 查旧行失败不阻断上报落库；若落库成功则保守视为有变化，由信号触发前端重读。
+		logger.Ctx(ctx).Warn("device_svc.FactsReport: find previous report failed",
+			zap.Int64("userId", in.UserID), zap.Int64("deviceId", in.DeviceID), zap.Error(prevErr))
+	} else {
+		changed = !sameFactsContent(prev, in.Report)
+	}
 	if err := device_facts_repo.DeviceFacts().Upsert(ctx, row); err != nil {
 		logger.Ctx(ctx).Error("device_svc.FactsReport: store report failed",
 			zap.Int64("userId", in.UserID), zap.Int64("deviceId", in.DeviceID), zap.Error(err))
 		return i18n.NewInternalError(ctx, code.ServerError)
 	}
+	if changed {
+		// 仅在实质内容变化时发 device_presence，让开着的控制台页面重读最新设备情况；
+		// 广播失败只记日志，不影响已经落库的上报。
+		accountchan_svc.BroadcastSignalBestEffort(ctx, in.UserID, accountchan_svc.FrameTypeDevicePresence)
+	}
 	return nil
+}
+
+// sameFactsContent 比较旧上报与新上报除 collected_at / reported_at 之外的实质内容是否一致。
+func sameFactsContent(prev *device_facts_entity.DeviceFacts, next *syncwire.DeviceFactsReport) bool {
+	if prev == nil || next == nil {
+		return false
+	}
+	oldReport, err := prev.DecodeReport()
+	if err != nil {
+		return false
+	}
+	oldCopy := *oldReport
+	oldCopy.CollectedAt = 0
+	newCopy := *next
+	newCopy.CollectedAt = 0
+	oldRaw, err := json.Marshal(oldCopy)
+	if err != nil {
+		return false
+	}
+	newRaw, err := json.Marshal(newCopy)
+	if err != nil {
+		return false
+	}
+	return bytes.Equal(oldRaw, newRaw)
 }
 
 func (s *factsSvc) List(ctx context.Context, userID int64) (*syncwire.DeviceFactsList, error) {

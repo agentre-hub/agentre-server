@@ -268,6 +268,7 @@ export default function Plugins() {
           port={port}
           selected={selected}
           onSelect={handleSelect}
+          onOpenApp={(id) => navigate(appDetailPath(id))}
           refreshKey={refreshKey}
           className="min-h-0 flex-1"
         />

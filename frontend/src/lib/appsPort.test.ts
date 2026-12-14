@@ -1458,4 +1458,111 @@ describe("createConsoleAppsPort", () => {
       code: "app_unsupported_kind",
     });
   });
+
+  it("normalizes app source: empty/directory → directory unmanaged, http(s) URL → market managed with url, agent → agent", async () => {
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path === "/v1/devices") {
+        return {
+          devices: [
+            {
+              id: 11,
+              name: "Home Mac",
+              display_name: "",
+              kind: "desktop",
+              platform: "darwin",
+              version: "1.0.0",
+              fingerprint: "fp-desktop",
+              online: false,
+              status: 1,
+            },
+          ],
+        };
+      }
+      if (path === "/v1/devices/facts") {
+        return {
+          devices: [
+            {
+              device_id: 11,
+              fingerprint: "fp-desktop",
+              name: "Home Mac",
+              kind: "desktop",
+              reported: true,
+              reported_at: 1700000000000,
+              report: {
+                apps: [
+                  {
+                    id: "from-url",
+                    name: "Market App",
+                    kind: "program",
+                    state: "running",
+                    source: "https://github.com/agentre-hub/extensions",
+                  },
+                  {
+                    id: "from-http",
+                    name: "HTTP Market App",
+                    kind: "program",
+                    state: "running",
+                    source: "http://example.com/MyRepo",
+                  },
+                  {
+                    id: "from-empty",
+                    name: "Empty Source App",
+                    kind: "program",
+                    state: "running",
+                    source: "",
+                  },
+                  {
+                    id: "from-dir",
+                    name: "Dir App",
+                    kind: "program",
+                    state: "running",
+                    source: "directory",
+                  },
+                  {
+                    id: "from-agent",
+                    name: "Agent App",
+                    kind: "program",
+                    state: "running",
+                    source: "agent",
+                  },
+                ],
+              },
+            },
+          ],
+        };
+      }
+      if (path === "/v1/workspace/web-apps") return { web_apps: [] };
+      if (path === "/v1/app-shares") return { shares: [] };
+      throw new Error(`unexpected api: ${path}`);
+    });
+
+    const port = createConsoleAppsPort();
+    const list = await port.listApps();
+    const byRaw = new Map(
+      list.map((a) => [a.id.split("::")[1], a.source] as const),
+    );
+
+    expect(byRaw.get("from-url")).toEqual({
+      type: "market",
+      managed: true,
+      url: "https://github.com/agentre-hub/extensions",
+    });
+    expect(byRaw.get("from-http")).toEqual({
+      type: "market",
+      managed: true,
+      url: "http://example.com/MyRepo",
+    });
+    expect(byRaw.get("from-empty")).toEqual({
+      type: "directory",
+      managed: false,
+    });
+    expect(byRaw.get("from-dir")).toEqual({
+      type: "directory",
+      managed: false,
+    });
+    expect(byRaw.get("from-agent")).toEqual({
+      type: "agent",
+      managed: false,
+    });
+  });
 });

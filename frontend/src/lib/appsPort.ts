@@ -153,13 +153,22 @@ interface ProtoDeviceApp {
   entry: string;
 }
 
+export interface AppsListMeta {
+  /** 本次 listApps 返回时，尚未对 APP_LIST 作出应答的在线设备指纹集合。 */
+  pendingDeviceFps: ReadonlySet<string>;
+}
+
 export interface ConsoleAppsPort extends AppsPort {
   /** 解析程序应用的端口转发打开地址（APP_OPEN → /v1/port-forwards/links → 拼入口路径）。 */
   resolveProgramOpenUrl(id: string): Promise<string>;
   /** 标记账号同步的网页应用缓存失效，下次 listApps 时重新拉取。 */
   invalidateWebApps(): void;
+  /** 最近一次 listApps（含慢设备补刷）的设备应答元数据。 */
+  getLastListMeta(): AppsListMeta;
   /** 设置慢设备晚到应答的回调（便于 React 在 effect 中挂载与卸载）。 */
-  setOnLateAppsUpdate(cb: ((apps: AppView[]) => void) | null): void;
+  setOnLateAppsUpdate(
+    cb: ((apps: AppView[], meta: AppsListMeta) => void) | null,
+  ): void;
   dispose(): void;
 }
 
@@ -174,7 +183,7 @@ export interface CreateConsoleAppsPortOptions {
   }) => void;
   openExternalUrl?: (url: string) => void;
   /** 慢设备的 APP_LIST 在 3 秒预算后晚到且仍属最新请求时，交付合并后的最新列表。 */
-  onLateAppsUpdate?: (apps: AppView[]) => void;
+  onLateAppsUpdate?: (apps: AppView[], meta: AppsListMeta) => void;
 }
 
 type AppReasonCanonical =
@@ -308,16 +317,21 @@ function normalizeAppState(state?: string): AppRuntimeState {
 }
 
 function normalizeSource(source?: string): AppOriginView {
-  const s = (source ?? "").trim().toLowerCase();
+  const raw = (source ?? "").trim();
+  const s = raw.toLowerCase();
+  if (s === "" || s === "directory") {
+    return { type: "directory", managed: false };
+  }
+  if (s.startsWith("http://") || s.startsWith("https://")) {
+    return { type: "market", managed: true, url: raw };
+  }
+  if (s === "agent") {
+    return { type: "agent", managed: false };
+  }
   const type: AppSourceKind =
-    s === "market" ||
-    s === "index" ||
-    s === "git" ||
-    s === "directory" ||
-    s === "agent" ||
-    s === "file"
+    s === "market" || s === "index" || s === "git" || s === "file"
       ? s
-      : "agent";
+      : "directory";
   return {
     type,
     managed: type === "market" || type === "index",
@@ -514,8 +528,9 @@ export function fetchWorkspaceWebApps(): Promise<WorkspaceWebAppRow[]> {
 export function createConsoleAppsPort(
   options: CreateConsoleAppsPortOptions = {},
 ): ConsoleAppsPort {
-  let onLateAppsUpdate: ((apps: AppView[]) => void) | null =
+  let onLateAppsUpdate: ((apps: AppView[], meta: AppsListMeta) => void) | null =
     options.onLateAppsUpdate ?? null;
+  let lastListMeta: AppsListMeta = { pendingDeviceFps: new Set() };
   let listSeq = 0;
   let webAppsInvalidationSeq = 1;
   let loadedWebAppsSeq = 0;
@@ -809,10 +824,15 @@ export function createConsoleAppsPort(
         { startedAt: number; apps: WireDeviceApp[] }
       >();
       const upgradeFps = new Set<string>();
+      const onlineDevices = executionDevices.filter((d) => d.online);
+      const pendingFps = new Set(onlineDevices.map((d) => d.fingerprint));
       let budgetElapsed = false;
 
       const notifyLate = () => {
-        if (!budgetElapsed || !onLateAppsUpdate || seq !== listSeq) return;
+        if (!budgetElapsed || seq !== listSeq) return;
+        const meta: AppsListMeta = { pendingDeviceFps: new Set(pendingFps) };
+        lastListMeta = meta;
+        if (!onLateAppsUpdate) return;
         const updated = assembleApps({
           deviceByFp,
           factsDevices: factsRes.devices ?? [],
@@ -823,10 +843,9 @@ export function createConsoleAppsPort(
           upgradeFps,
           isLatest: true,
         });
-        onLateAppsUpdate(updated);
+        onLateAppsUpdate(updated, meta);
       };
 
-      const onlineDevices = executionDevices.filter((d) => d.online);
       const appListPromises = onlineDevices.map(async (dev) => {
         const startedAt = Date.now();
         try {
@@ -841,15 +860,16 @@ export function createConsoleAppsPort(
           );
           const list = (res.apps ?? []).map(protoAppToWire);
           liveByFp.set(dev.fingerprint, { startedAt, apps: list });
-          notifyLate();
         } catch (err) {
           if (
             err instanceof RelayError &&
             err.code === ERR_CODE_RPC_METHOD_NOT_FOUND
           ) {
             upgradeFps.add(dev.fingerprint);
-            notifyLate();
           }
+        } finally {
+          pendingFps.delete(dev.fingerprint);
+          notifyLate();
         }
       });
 
@@ -867,6 +887,10 @@ export function createConsoleAppsPort(
           clearTimeout(timer);
           activeBudgetTimers.delete(timer);
         }
+      }
+
+      if (seq === listSeq) {
+        lastListMeta = { pendingDeviceFps: new Set(pendingFps) };
       }
 
       // 过期响应守卫：较晚发起的 listApps 已开始时，不覆盖更新后的缓存。
@@ -1373,12 +1397,19 @@ export function createConsoleAppsPort(
       webAppsInvalidationSeq += 1;
     },
 
-    setOnLateAppsUpdate(cb: ((apps: AppView[]) => void) | null): void {
+    getLastListMeta(): AppsListMeta {
+      return lastListMeta;
+    },
+
+    setOnLateAppsUpdate(
+      cb: ((apps: AppView[], meta: AppsListMeta) => void) | null,
+    ): void {
       onLateAppsUpdate = cb;
     },
 
     dispose(): void {
       onLateAppsUpdate = null;
+      lastListMeta = { pendingDeviceFps: new Set() };
       for (const timer of activeBudgetTimers) {
         clearTimeout(timer);
       }

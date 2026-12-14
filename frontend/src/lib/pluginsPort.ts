@@ -8,37 +8,38 @@
  *   显式传入 `timeoutMs`，避免耗时操作触发默认 30 秒超时并导致连接误判死亡；
  * - 故意不提供 `pickDirectory`，让共享添加弹窗自动隐藏「本地目录」来源。
  */
-import type {
-  AddPluginInput,
-  MarketCatalogItemView,
-  MarketCatalogResult,
-  MarketSourceView,
-  PluginAgentOption,
-  PluginBindStartResult,
-  PluginBindStatusResult,
-  PluginCallbackCapability,
-  PluginConfigFieldSpec,
-  PluginConfigFieldType,
-  PluginDeviceOption,
-  PluginDeviceStateView,
-  PluginDeviceStatus,
-  PluginEventKind,
-  PluginInspectPreview,
-  PluginInstallMarketInput,
-  PluginLinkView,
-  PluginManifestView,
-  PluginOAuthStartResult,
-  PluginOriginView,
-  PluginPatchInput,
-  PluginPlacementMode,
-  PluginServerSummary,
-  PluginSourceType,
-  PluginToolMode,
-  PluginToolView,
-  PluginUpdateAvailableView,
-  PluginUpdateDiffChange,
-  PluginView,
-  PluginsPort,
+import {
+  encodeProgramAppId,
+  type AddPluginInput,
+  type MarketCatalogItemView,
+  type MarketCatalogResult,
+  type MarketSourceView,
+  type PluginAgentOption,
+  type PluginBindStartResult,
+  type PluginBindStatusResult,
+  type PluginCallbackCapability,
+  type PluginConfigFieldSpec,
+  type PluginConfigFieldType,
+  type PluginDeviceOption,
+  type PluginDeviceStateView,
+  type PluginDeviceStatus,
+  type PluginEventKind,
+  type PluginInspectPreview,
+  type PluginInstallMarketInput,
+  type PluginLinkView,
+  type PluginManifestView,
+  type PluginOAuthStartResult,
+  type PluginOriginView,
+  type PluginPatchInput,
+  type PluginPlacementMode,
+  type PluginServerSummary,
+  type PluginSourceType,
+  type PluginToolMode,
+  type PluginToolView,
+  type PluginUpdateAvailableView,
+  type PluginUpdateDiffChange,
+  type PluginView,
+  type PluginsPort,
 } from "@agentre-hub/agentre-ui";
 import { rpcMethods } from "@agentre-hub/agentre-wire";
 import { toast } from "sonner";
@@ -241,6 +242,8 @@ interface DeviceFactsSnapshot {
 interface LiveDeviceOverlayEntry {
   at: number;
   state: Partial<DeviceFactPlugin>;
+  /** 仅来自 setSecrets（响应只带已设置的键名）时，合并阶段按最新 secrets_set 移除已满足的缺项。 */
+  secretsOnly?: boolean;
 }
 
 interface RawCatalogEntry {
@@ -1036,6 +1039,16 @@ function mapProtoDevicePluginState(proto: {
   };
 }
 
+function buildSecretsOverlay(
+  secretsSet: readonly string[],
+): LiveDeviceOverlayEntry {
+  return {
+    at: Date.now(),
+    state: { secrets_set: [...secretsSet] },
+    secretsOnly: true,
+  };
+}
+
 /**
  * 构造控制台专用的 `PluginsPort` 实例。
  */
@@ -1218,15 +1231,47 @@ export function createConsolePluginsPort(
       const reported = snapshot?.plugins.get(row.sync_id);
       const overlayKey = `${dev.fingerprint}:${row.sync_id}`;
       let overlay = liveDeviceOverlay.get(overlayKey);
-      // 一旦设备新上报了晚于本次 RPC 的事实，释放临时覆盖，回到设备上报真相。
-      if (overlay && snapshot && snapshot.reportedAt > overlay.at) {
+      // 覆层只压过早于它读到的旧事实；一旦服务端上报时刻不早于覆层写入时刻，释放覆层回到设备真相。
+      if (overlay && snapshot && snapshot.reportedAt >= overlay.at) {
         liveDeviceOverlay.delete(overlayKey);
         overlay = undefined;
       }
-      const merged: Partial<DeviceFactPlugin> = {
-        ...reported,
-        ...overlay?.state,
-      };
+      let merged: Partial<DeviceFactPlugin>;
+      if (overlay?.secretsOnly) {
+        const secretsSet = overlay.state.secrets_set ?? [];
+        const secretSetLookup = new Set(secretsSet);
+        const remainingMissing = (reported?.missing_config ?? []).filter(
+          (key) => !secretSetLookup.has(key),
+        );
+        if (
+          reported?.state === "needs_config" &&
+          remainingMissing.length === 0
+        ) {
+          merged = {
+            ...reported,
+            state: "stopped",
+            reason: "starting",
+            missing_config: undefined,
+            secrets_set: secretsSet,
+          };
+        } else if (reported?.state === "needs_config") {
+          merged = {
+            ...reported,
+            missing_config: remainingMissing,
+            secrets_set: secretsSet,
+          };
+        } else {
+          merged = {
+            ...reported,
+            secrets_set: secretsSet,
+          };
+        }
+      } else {
+        merged = {
+          ...reported,
+          ...overlay?.state,
+        };
+      }
       if (!dev.online) {
         return {
           fingerprint: dev.fingerprint,
@@ -1821,10 +1866,10 @@ export function createConsolePluginsPort(
                     { timeoutMs: PLUGIN_DEVICE_ACTION_TIMEOUT_MS },
                   ),
                 );
-                liveDeviceOverlay.set(`${fp}:${created.sync_id}`, {
-                  at: Date.now(),
-                  state: { secrets_set: [...(res.secretsSet ?? [])] },
-                });
+                liveDeviceOverlay.set(
+                  `${fp}:${created.sync_id}`,
+                  buildSecretsOverlay(res.secretsSet),
+                );
                 return;
               } catch (err) {
                 const isNotFound =
@@ -1918,7 +1963,10 @@ export function createConsolePluginsPort(
               { timeoutMs: PLUGIN_APP_INSTALL_TIMEOUT_MS },
             ),
           );
-          return { appId: res.app?.id || item.key };
+          const rawAppId = res.app?.id || item.key;
+          return {
+            appId: isWebApp ? rawAppId : encodeProgramAppId(fp, rawAppId),
+          };
         } catch (err) {
           throw toPluginPortError(err, "app");
         }
@@ -2255,10 +2303,10 @@ export function createConsolePluginsPort(
                 { timeoutMs: PLUGIN_DEVICE_ACTION_TIMEOUT_MS },
               ),
             );
-            liveDeviceOverlay.set(`${fp}:${syncId}`, {
-              at: Date.now(),
-              state: { secrets_set: [...(res.secretsSet ?? [])] },
-            });
+            liveDeviceOverlay.set(
+              `${fp}:${syncId}`,
+              buildSecretsOverlay(res.secretsSet),
+            );
           }),
         );
       } catch (err) {

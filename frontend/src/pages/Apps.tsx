@@ -18,8 +18,8 @@ import {
   Button,
   PluginAvatar,
   PluginErrorText,
+  Skeleton,
   decodeProgramAppId,
-  encodeProgramAppId,
   extractErrorInfo,
   type AppAgentOption,
   type AppView,
@@ -28,7 +28,6 @@ import {
 } from "@agentre-hub/agentre-ui";
 
 import AppShell from "@/components/AppShell";
-import { AppMarketDialog } from "@/components/apps/AppMarketDialog";
 import { useIsMobile } from "@/components/use-is-mobile";
 import { useAccountChannel } from "@/hooks/use-account-channel";
 import {
@@ -37,7 +36,11 @@ import {
 } from "@/lib/accountChannel";
 import { ApiError } from "@/lib/api";
 import { appDetailPath, webAppViewerPath } from "@/lib/appRoutes";
-import { createConsoleAppsPort, type ConsoleAppsPort } from "@/lib/appsPort";
+import {
+  createConsoleAppsPort,
+  type AppsListMeta,
+  type ConsoleAppsPort,
+} from "@/lib/appsPort";
 import { draftStore, NEW_CONVERSATION_DRAFT_KEY } from "@/lib/drafts";
 
 interface ProgramAppLaunchPanelProps {
@@ -191,17 +194,21 @@ export default function Apps() {
   const { appId } = useParams<{ appId?: string }>();
 
   const [refreshKey, setRefreshKey] = React.useState(0);
-  const [marketOpen, setMarketOpen] = React.useState(false);
   const [dismissedLocationKey, setDismissedLocationKey] = React.useState<
     string | null
   >(null);
-  const [knownApps, setKnownApps] = React.useState<readonly AppView[] | null>(
-    null,
-  );
+  const [appsSnapshot, setAppsSnapshot] = React.useState<{
+    apps: readonly AppView[];
+    routeKey: string | null;
+    pendingDeviceFps: ReadonlySet<string>;
+  } | null>(null);
+  const [listFailed, setListFailed] = React.useState(false);
   const [agents, setAgents] = React.useState<AppAgentOption[]>([]);
   const [dismissedPendingIds, setDismissedPendingIds] = React.useState<
     ReadonlySet<string>
   >(() => new Set());
+
+  const knownApps = appsSnapshot?.apps ?? null;
 
   const notFoundFromRoute =
     typeof location.state === "object" &&
@@ -212,6 +219,13 @@ export default function Apps() {
     notFoundFromRoute && dismissedLocationKey !== location.key;
 
   const requestedAppId = appId?.trim() || null;
+
+  // 仅允许在当前详情路由导航之后发起的列表结果判定「找不到」。
+  const routeKey = requestedAppId ? `${location.key}:${requestedAppId}` : null;
+  const currentRouteKeyRef = React.useRef<string | null>(routeKey);
+  React.useLayoutEffect(() => {
+    currentRouteKeyRef.current = routeKey;
+  }, [routeKey]);
 
   const resolvedSelectedId = React.useMemo(() => {
     if (!requestedAppId) return null;
@@ -239,7 +253,12 @@ export default function Apps() {
     "idle",
   );
   const refreshQueuedRef = React.useRef(false);
-  const lateSnapshotRef = React.useRef<AppView[] | null>(null);
+  const lastListRouteKeyRef = React.useRef<string | null>(routeKey);
+  const lateSnapshotRef = React.useRef<{
+    apps: AppView[];
+    routeKey: string | null;
+    pendingDeviceFps: ReadonlySet<string>;
+  } | null>(null);
   const unmountedRef = React.useRef(false);
 
   const triggerRefresh = React.useCallback(() => {
@@ -256,19 +275,26 @@ export default function Apps() {
     setRefreshKey((k) => k + 1);
   }, []);
 
-  const applyLateAppsUpdate = React.useCallback((apps: AppView[]) => {
-    if (unmountedRef.current) return;
-    lateSnapshotRef.current = apps;
-    if (refreshStateRef.current === "idle") {
-      refreshStateRef.current = "scheduled";
-      setRefreshKey((k) => k + 1);
-    }
-  }, []);
+  const applyLateAppsUpdate = React.useCallback(
+    (apps: AppView[], meta: AppsListMeta) => {
+      if (unmountedRef.current) return;
+      lateSnapshotRef.current = {
+        apps,
+        routeKey: lastListRouteKeyRef.current,
+        pendingDeviceFps: meta.pendingDeviceFps,
+      };
+      if (refreshStateRef.current === "idle") {
+        refreshStateRef.current = "scheduled";
+        setRefreshKey((k) => k + 1);
+      }
+    },
+    [],
+  );
 
   const basePort = React.useMemo(
     () =>
       createConsoleAppsPort({
-        openMarket: () => setMarketOpen(true),
+        openMarket: () => navigate("/plugins?view=market"),
         createWithAgent: () => navigate("/chat"),
         openSession: (conversationId) =>
           navigate(`/chat/${encodeURIComponent(conversationId)}`),
@@ -333,19 +359,35 @@ export default function Apps() {
           lateSnapshotRef.current = null;
           refreshStateRef.current = "idle";
           if (!unmountedRef.current) {
-            setKnownApps(late);
-            syncDismissedPending(late);
+            setListFailed(false);
+            setAppsSnapshot(late);
+            syncDismissedPending(late.apps);
           }
-          return late;
+          return late.apps;
         }
+        const reqRouteKey = currentRouteKeyRef.current;
+        lastListRouteKeyRef.current = reqRouteKey;
         refreshStateRef.current = "in_flight";
+        if (!unmountedRef.current) {
+          setListFailed(false);
+        }
         try {
           const list = await basePort.listApps();
+          const meta = basePort.getLastListMeta();
           if (!unmountedRef.current) {
-            setKnownApps(list);
+            setAppsSnapshot({
+              apps: list,
+              routeKey: reqRouteKey,
+              pendingDeviceFps: meta.pendingDeviceFps,
+            });
             syncDismissedPending(list);
           }
           return list;
+        } catch (err) {
+          if (!unmountedRef.current) {
+            setListFailed(true);
+          }
+          throw err;
         } finally {
           if (!unmountedRef.current && refreshQueuedRef.current) {
             refreshQueuedRef.current = false;
@@ -367,12 +409,50 @@ export default function Apps() {
     [basePort, syncDismissedPending],
   );
 
+  // 只有在「导航之后发起的列表」已经返回，且目标应用所在在线设备已应答（或该设备离线/未知）时，
+  // 才允许宣告找不到；此前一律保持加载态。
+  const isFreshForNav =
+    appsSnapshot !== null && appsSnapshot.routeKey === routeKey;
+  const targetDevicePending = React.useMemo(() => {
+    if (!requestedAppId || !appsSnapshot) return false;
+    const decoded = decodeProgramAppId(requestedAppId);
+    if (decoded) {
+      return appsSnapshot.pendingDeviceFps.has(decoded.deviceFingerprint);
+    }
+    return appsSnapshot.pendingDeviceFps.size > 0;
+  }, [requestedAppId, appsSnapshot]);
+
+  const canDeclareNotFound =
+    Boolean(requestedAppId) &&
+    selectedApp === null &&
+    isFreshForNav &&
+    !targetDevicePending;
+
+  const waitingForTargetApp =
+    Boolean(requestedAppId) &&
+    selectedApp === null &&
+    !listFailed &&
+    !canDeclareNotFound;
+
+  // 若页面已挂载并持有旧列表，导航到尚未出现在旧列表中的新应用时，必须主动发起一次导航后的刷新。
+  React.useEffect(() => {
+    if (!requestedAppId || selectedApp !== null || isFreshForNav) return;
+    if (appsSnapshot !== null) {
+      triggerRefresh();
+    }
+  }, [
+    requestedAppId,
+    selectedApp,
+    isFreshForNav,
+    appsSnapshot,
+    triggerRefresh,
+  ]);
+
   // 深链指向不存在的应用时回落到列表态并展示明确提示。
   React.useEffect(() => {
-    if (!requestedAppId || knownApps === null) return;
-    if (knownApps.some((a) => a.id === resolvedSelectedId)) return;
+    if (!canDeclareNotFound) return;
     navigate("/apps", { replace: true, state: { appNotFound: true } });
-  }, [requestedAppId, resolvedSelectedId, knownApps, navigate]);
+  }, [canDeclareNotFound, navigate]);
 
   const handleSelect = React.useCallback(
     (next: string | null) => {
@@ -451,6 +531,22 @@ export default function Apps() {
           </div>
         ) : null}
 
+        {waitingForTargetApp ? (
+          <div
+            aria-busy="true"
+            className="mx-auto flex w-full max-w-[920px] flex-1 flex-col gap-4 px-4 py-6 sm:px-6"
+          >
+            <div className="flex items-center gap-3">
+              <Skeleton className="size-8 rounded-lg" />
+              <div className="flex flex-col gap-1.5">
+                <Skeleton className="h-4 w-36" />
+                <Skeleton className="h-3 w-24" />
+              </div>
+            </div>
+            <Skeleton className="h-48 w-full rounded-lg" />
+          </div>
+        ) : null}
+
         <AppsView
           port={port}
           selected={resolvedSelectedId}
@@ -464,26 +560,7 @@ export default function Apps() {
               isMobile={isMobile}
             />
           )}
-          className="min-h-0 flex-1"
-        />
-
-        <AppMarketDialog
-          open={marketOpen}
-          onOpenChange={setMarketOpen}
-          onInstalled={({ item, appId: installedId, deviceFingerprint }) => {
-            if (item.appKind === "web") {
-              triggerSyncRefresh();
-            } else {
-              triggerRefresh();
-            }
-            if (item.appKind !== "web" && installedId && deviceFingerprint) {
-              navigate(
-                appDetailPath(
-                  encodeProgramAppId(deviceFingerprint, installedId),
-                ),
-              );
-            }
-          }}
+          className={waitingForTargetApp ? "hidden" : "min-h-0 flex-1"}
         />
 
         {pendingAccessApp ? (

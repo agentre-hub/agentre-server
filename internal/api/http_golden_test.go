@@ -623,6 +623,7 @@ func goldenExchanges() []exchange {
 			path:   syncwire.PathDeviceFacts,
 			body:   goldenFactsReport,
 			arrange: func(m *syncMocks) {
+				m.facts.EXPECT().FindByDevice(gomock.Any(), goldenDeviceID).Return(nil, nil)
 				m.facts.EXPECT().Upsert(gomock.Any(), gomock.Any()).Return(nil)
 			},
 			wantStatus: http.StatusOK,

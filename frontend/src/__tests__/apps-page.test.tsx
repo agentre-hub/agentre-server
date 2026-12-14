@@ -66,20 +66,6 @@ const desktopDevice = {
   createtime: 1700000000000,
 };
 
-const agentredDevice = {
-  id: 12,
-  name: "Build Box",
-  display_name: "Build Box",
-  kind: "agentred",
-  platform: "linux",
-  version: "1.0.0",
-  fingerprint: "fp-agentred",
-  status: 1,
-  online: true,
-  last_seen_at: 1700000000000,
-  createtime: 1700000000000,
-};
-
 const offlineDevice = {
   id: 13,
   name: "Old Laptop",
@@ -601,10 +587,9 @@ describe("Console Apps page (/apps, /apps/:appId, /apps/web/:appId)", () => {
     });
   });
 
-  it("filters market install devices for kind=web to desktops only and explains when no desktop is online", async () => {
-    // 只有 agentred 在线，没有桌面端在线。
-    setupApi({ devices: [agentredDevice] });
-    const { unmount } = renderAt("/apps");
+  it("navigates to /plugins?view=market when clicking From market on /apps", async () => {
+    setupApi();
+    renderAt("/apps");
 
     await screen.findByText("Cost Calc");
     const addBtn = screen.getByRole("button", { name: /add|添加/i });
@@ -614,63 +599,11 @@ describe("Console Apps page (/apps, /apps/:appId, /apps/web/:appId)", () => {
       await screen.findByRole("menuitem", { name: /from market|从市场安装/i }),
     );
 
-    const dialog = await screen.findByRole("dialog");
-    fireEvent.click(await within(dialog).findByText("Budget Calculator"));
-
-    expect(
-      await within(dialog).findByText(/desktop app must be online/i),
-    ).toBeTruthy();
-    expect(within(dialog).queryByText("Build Box")).toBeNull();
-    const installBtn = within(dialog).getByRole("button", {
-      name: /install|安装/i,
-    });
-    expect((installBtn as HTMLButtonElement).disabled).toBe(true);
-    unmount();
-
-    // 当桌面端在线时，只提供桌面端并经中继调用 appInstall。
-    deviceRoster.invalidate();
-    setupApi({ devices: [agentredDevice, desktopDevice] });
-    const installedTargets: string[] = [];
-    mockedWithRelayClient.mockImplementation(async (target, fn) => {
-      return fn({
-        request: vi.fn(async (method) => {
-          if (method === rpcMethods.appList) return { apps: [] };
-          if (method === rpcMethods.appInstall) {
-            installedTargets.push(target);
-            return {
-              app: {
-                id: "web-calc-installed",
-                name: "Budget Calculator",
-                kind: "web",
-                state: "running",
-              },
-            };
-          }
-          return {};
-        }),
-      } as never);
-    });
-
-    renderAt("/apps");
-    await screen.findByText("Cost Calc");
-    const addBtn2 = screen.getByRole("button", { name: /add|添加/i });
-    fireEvent.pointerDown(addBtn2);
-    fireEvent.click(addBtn2);
-    fireEvent.click(
-      await screen.findByRole("menuitem", { name: /from market|从市场安装/i }),
-    );
-
-    const dialog2 = await screen.findByRole("dialog");
-    fireEvent.click(await within(dialog2).findByText("Budget Calculator"));
-    expect(await within(dialog2).findByText("Home Mac")).toBeTruthy();
-    expect(within(dialog2).queryByText("Build Box")).toBeNull();
-    fireEvent.click(
-      within(dialog2).getByRole("button", { name: /install|安装/i }),
-    );
-
     await waitFor(() => {
-      expect(installedTargets).toEqual(["machine:fp-desktop"]);
+      expect(window.location.pathname).toBe("/plugins");
+      expect(window.location.search).toBe("?view=market");
     });
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("mobile viewport shows top-level menu on /apps, Apps link in drawer, and single header in detail", async () => {
@@ -811,5 +744,113 @@ describe("Console Apps page (/apps, /apps/:appId, /apps/web/:appId)", () => {
     renderAt("/apps");
     expect(await screen.findByText("Cost Calc")).toBeTruthy();
     expect(screen.queryByText(/not shared|未分享/i)).toBeNull();
+  });
+
+  it("holds loading instead of bouncing to not-found until target online device answers APP_LIST", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      setupApi({ devices: [desktopDevice] });
+      let resolveAppList!: (val: unknown) => void;
+      mockedWithRelayClient.mockImplementation(async (_target, fn) =>
+        fn({
+          request: vi.fn((method) => {
+            if (method === rpcMethods.appList) {
+              return new Promise((resolve) => {
+                resolveAppList = resolve;
+              });
+            }
+            return Promise.resolve({});
+          }),
+        } as never),
+      );
+
+      const newAppId = encodeProgramAppId("fp-desktop", "fresh-app");
+      renderAt(`/apps/${encodeURIComponent(newAppId)}`);
+
+      // 超过 3 秒预算后，listApps 会先以空 facts 返回，但 fp-desktop 尚未应答 APP_LIST：
+      // 必须留在详情 URL 并显示加载态，不能误跳回 /apps 报找不到。
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3_500);
+      });
+      expect(window.location.pathname).toBe(
+        `/apps/${encodeURIComponent(newAppId)}`,
+      );
+      expect(screen.queryByText(/This app could not be found/i)).toBeNull();
+      expect(document.querySelector('[aria-busy="true"]')).toBeTruthy();
+
+      // 设备晚到应答包含新安装的应用后，直接展示该应用详情。
+      await act(async () => {
+        resolveAppList({
+          apps: [
+            {
+              id: "fresh-app",
+              name: "Fresh Installed App",
+              description: "Just installed",
+              version: "1.0.0",
+              kind: "program",
+              state: "running",
+              source: "https://github.com/agentre-hub/extensions",
+              autostart: true,
+              usesAgents: false,
+              visitorAware: false,
+              entry: "/",
+            },
+          ],
+        });
+      });
+
+      expect(
+        await screen.findByRole("heading", {
+          level: 1,
+          name: "Fresh Installed App",
+        }),
+      ).toBeTruthy();
+      expect(window.location.pathname).toBe(
+        `/apps/${encodeURIComponent(newAppId)}`,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("bounces to not-found once target online device answers APP_LIST without the app", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      setupApi({ devices: [desktopDevice] });
+      let resolveAppList!: (val: unknown) => void;
+      mockedWithRelayClient.mockImplementation(async (_target, fn) =>
+        fn({
+          request: vi.fn((method) => {
+            if (method === rpcMethods.appList) {
+              return new Promise((resolve) => {
+                resolveAppList = resolve;
+              });
+            }
+            return Promise.resolve({});
+          }),
+        } as never),
+      );
+
+      const missingId = encodeProgramAppId("fp-desktop", "really-missing");
+      renderAt(`/apps/${encodeURIComponent(missingId)}`);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3_500);
+      });
+      expect(window.location.pathname).toBe(
+        `/apps/${encodeURIComponent(missingId)}`,
+      );
+
+      await act(async () => {
+        resolveAppList({ apps: [] });
+      });
+
+      await waitFor(() => expect(window.location.pathname).toBe("/apps"));
+      expect(
+        await screen.findByText(/This app could not be found/i),
+      ).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
