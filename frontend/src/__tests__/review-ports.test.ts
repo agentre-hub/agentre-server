@@ -299,7 +299,7 @@ describe("createWebReviewPorts", () => {
     });
   });
 
-  it("来源会话 origin 按设备指纹解析设备 id；缺指纹或认不到设备时不带 device", async () => {
+  it("来源会话 origin 按设备指纹解析设备 id；机器宿主缺来源指纹时回退宿主设备，托管或无宿主省略 device", async () => {
     installBaseApi((path) => {
       if (path === "/v1/reviews/rev-unknown-fp") {
         return {
@@ -311,12 +311,42 @@ describe("createWebReviewPorts", () => {
           },
         };
       }
-      if (path === "/v1/reviews/rev-no-fp") {
+      if (path === "/v1/reviews/rev-legacy-machine") {
         const { origin_device_fingerprint: _fingerprint, ...rest } =
           SAMPLE_REVIEW_ITEM;
         return {
           ...SAMPLE_DETAIL_RESP,
-          review: { ...rest, sync_id: "rev-no-fp" },
+          review: {
+            ...rest,
+            sync_id: "rev-legacy-machine",
+            host_kind: "machine",
+            host_device_fingerprint: "fp-mac",
+          },
+        };
+      }
+      if (path === "/v1/reviews/rev-hosted-no-fp") {
+        const { origin_device_fingerprint: _fingerprint, ...rest } =
+          SAMPLE_REVIEW_ITEM;
+        return {
+          ...SAMPLE_DETAIL_RESP,
+          review: {
+            ...rest,
+            sync_id: "rev-hosted-no-fp",
+            host_kind: "server",
+            host_device_fingerprint: "fp-mac",
+          },
+        };
+      }
+      if (path === "/v1/reviews/rev-no-host-no-fp") {
+        const {
+          origin_device_fingerprint: _fingerprint,
+          host_kind: _hostKind,
+          host_device_fingerprint: _hostFp,
+          ...rest
+        } = SAMPLE_REVIEW_ITEM;
+        return {
+          ...SAMPLE_DETAIL_RESP,
+          review: { ...rest, sync_id: "rev-no-host-no-fp", has_code: false },
         };
       }
       return undefined;
@@ -328,19 +358,44 @@ describe("createWebReviewPorts", () => {
     if (unknown.origin.kind === "session") {
       expect("device" in unknown.origin).toBe(false);
     }
-    const noFp = await ports.get("rev-no-fp");
-    expect(noFp.origin.kind).toBe("session");
-    if (noFp.origin.kind === "session") {
-      expect("device" in noFp.origin).toBe(false);
+    const legacyMachine = await ports.get("rev-legacy-machine");
+    expect(legacyMachine.origin.kind).toBe("session");
+    if (legacyMachine.origin.kind === "session") {
+      expect(legacyMachine.origin.device).toBe("1");
+    }
+    const hostedNoFp = await ports.get("rev-hosted-no-fp");
+    expect(hostedNoFp.origin.kind).toBe("session");
+    if (hostedNoFp.origin.kind === "session") {
+      expect("device" in hostedNoFp.origin).toBe(false);
+    }
+    const noHostNoFp = await ports.get("rev-no-host-no-fp");
+    expect(noHostNoFp.origin.kind).toBe("session");
+    if (noHostNoFp.origin.kind === "session") {
+      expect("device" in noHostNoFp.origin).toBe(false);
     }
   });
 
-  it("toMinimalWorkSummary 有设备名单时给来源会话补上设备 id，没有时省略", () => {
+  it("toMinimalWorkSummary 有设备名单时给来源会话补上设备 id（含机器宿主回退），没有时省略", () => {
     const devices = new Map([["fp-mac", { id: 7 }]]);
     const withDevice = toMinimalWorkSummary(SAMPLE_REVIEW_ITEM, devices);
     expect(withDevice.origin.kind).toBe("session");
     if (withDevice.origin.kind === "session") {
       expect(withDevice.origin.device).toBe("7");
+    }
+    const { origin_device_fingerprint: _fp, ...legacyMachineItem } =
+      SAMPLE_REVIEW_ITEM;
+    const legacySummary = toMinimalWorkSummary(legacyMachineItem, devices);
+    expect(legacySummary.origin.kind).toBe("session");
+    if (legacySummary.origin.kind === "session") {
+      expect(legacySummary.origin.device).toBe("7");
+    }
+    const hostedSummary = toMinimalWorkSummary(
+      { ...legacyMachineItem, host_kind: "server" },
+      devices,
+    );
+    expect(hostedSummary.origin.kind).toBe("session");
+    if (hostedSummary.origin.kind === "session") {
+      expect("device" in hostedSummary.origin).toBe(false);
     }
     const without = toMinimalWorkSummary(SAMPLE_REVIEW_ITEM);
     expect(without.origin.kind).toBe("session");

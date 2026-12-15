@@ -4,10 +4,12 @@
  * 所有标识一律为 sync_id，不含桌面端本地自增编号；写入返回 `deliveries[]`，由
  * `reviewPorts.ts` 经中继投递到对应会话。
  */
+import type { MessageShape } from "@bufbuild/protobuf";
 import {
   AccountChannelDevicePresence,
   AccountChannelMirrorChanged,
   AccountChannelSyncVersion,
+  rpcMethods,
 } from "@agentre-hub/agentre-wire";
 import {
   collectWorkConversations,
@@ -23,6 +25,8 @@ import {
 
 import { api, ApiError, getCsrfToken } from "@/lib/api";
 import { fetchDevices, type DeviceItem } from "@/lib/devices";
+import { withRelayClient } from "@/lib/relayClientPool";
+import { machineTarget } from "@/lib/relayTarget";
 import { noteArrangeLookup } from "@/lib/reviewArrange";
 import {
   getTrackedQueuedIds,
@@ -30,7 +34,11 @@ import {
   settleQueuedOnIdle,
 } from "@/lib/reviewQueued";
 import { createRoster } from "@/lib/rosterFetch";
-import type { MirrorSessionItem } from "@/components/session/sessionMirror";
+import {
+  loadMirrorTail,
+  type MirrorSessionItem,
+} from "@/components/session/sessionMirror";
+import type { SessionEventFrame } from "@/components/session/transcriptFrame";
 
 export interface ReviewCommitDTO {
   sha: string;
@@ -470,6 +478,179 @@ let lookupInFlight: Promise<void> | null = null;
 let lookupPendingIds = new Set<string>();
 let lookupTrailingPromise: Promise<void> | null = null;
 
+const REVIEW_ACTIVITY_TEXT_MAX_RUNES = 120;
+
+const TOOL_INPUT_SUMMARY_KEYS = [
+  "description",
+  "command",
+  "file_path",
+  "path",
+  "pattern",
+  "url",
+  "query",
+  "prompt",
+] as const;
+
+type SessionPendingWaitersResponse = MessageShape<
+  typeof rpcMethods.sessionPendingWaiters.response
+>;
+
+/** 折叠多余空白为单行，并按 Unicode 码点上限截断补省略号（与桌面端 review.go 的 boundOneLine 同口径）。 */
+export function boundOneLine(
+  s: string,
+  maxRunes = REVIEW_ACTIVITY_TEXT_MAX_RUNES,
+): string {
+  const joined = s.trim().split(/\s+/).filter(Boolean).join(" ");
+  if (!joined) return "";
+  const runes = Array.from(joined);
+  if (maxRunes <= 0 || runes.length <= maxRunes) return joined;
+  if (maxRunes === 1) return "…";
+  return `${runes.slice(0, maxRunes - 1).join("")}…`;
+}
+
+function decodeToolInput(raw: unknown): Record<string, unknown> | undefined {
+  if (ArrayBuffer.isView(raw)) {
+    if (raw.byteLength === 0) return undefined;
+    try {
+      const parsed: unknown = JSON.parse(new TextDecoder().decode(raw));
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    return raw as Record<string, unknown>;
+  }
+  return undefined;
+}
+
+function summarizeToolInput(
+  input: Record<string, unknown> | undefined,
+): string {
+  if (!input) return "";
+  for (const key of TOOL_INPUT_SUMMARY_KEYS) {
+    const val = input[key];
+    if (typeof val === "string") {
+      const trimmed = val.trim();
+      if (trimmed) return trimmed;
+    }
+  }
+  return "";
+}
+
+/** 格式化工具活动文案为「工具名: 简短摘要」并折叠截断为单行（与桌面端 review.go 同口径）。 */
+export function formatToolActivityText(name: string, input?: unknown): string {
+  const n = name.trim();
+  const d = summarizeToolInput(decodeToolInput(input));
+  const combined = n && d ? `${n}: ${d}` : n || d;
+  return boundOneLine(combined, REVIEW_ACTIVITY_TEXT_MAX_RUNES);
+}
+
+/** 从 Protobuf sessionPendingWaiters 响应里提取展示用的待回答问题或待批准工具摘要。 */
+function extractAskFromWaiters(
+  res: SessionPendingWaitersResponse,
+): string | undefined {
+  const asks = res.askUserQuestions ?? [];
+  for (let i = asks.length - 1; i >= 0; i--) {
+    for (const q of asks[i]?.questions ?? []) {
+      const text = boundOneLine(q.question.trim() || q.header.trim());
+      if (text) return text;
+    }
+  }
+  const perms = res.toolPermissions ?? [];
+  for (let i = perms.length - 1; i >= 0; i--) {
+    const tp = perms[i];
+    if (!tp) continue;
+    const text = formatToolActivityText(tp.toolName, tp.input);
+    if (text) return text;
+  }
+  return undefined;
+}
+
+/** 从镜像尾部帧里提取当前轮最近一次工具调用摘要；遇到轮次边界即停，不借用上一轮的旧步骤。 */
+function extractLatestToolStepFromEvents(
+  events: readonly SessionEventFrame[],
+): string | undefined {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const raw = events[i]?.event;
+    if (!raw || typeof raw !== "object") continue;
+    const ev = raw as Record<string, unknown>;
+    const kind = ev.kind;
+    if (kind === "done" || kind === "user_message") break;
+    if (kind === "tool_use_start" || kind === "tool_use") {
+      const name =
+        (typeof ev.name === "string" ? ev.name : "") ||
+        (typeof ev.toolName === "string" ? ev.toolName : "");
+      const text = formatToolActivityText(name, ev.input);
+      if (text) return text;
+    }
+  }
+  return undefined;
+}
+
+async function fetchWaitingAsks(
+  waitingRows: readonly MirrorSessionItem[],
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (waitingRows.length === 0) return out;
+  // 同一台机器上的多条等待会话共用一次中继通道，避免逐条开通道。
+  const byFp = new Map<string, MirrorSessionItem[]>();
+  for (const row of waitingRows) {
+    const list = byFp.get(row.device_fingerprint) ?? [];
+    list.push(row);
+    byFp.set(row.device_fingerprint, list);
+  }
+  await Promise.all(
+    Array.from(byFp.entries()).map(([fp, rows]) =>
+      withRelayClient(machineTarget(fp), async (client) => {
+        await Promise.all(
+          rows.map(async (row) => {
+            try {
+              const raw = await client.request(
+                rpcMethods.sessionPendingWaiters,
+                {
+                  conversationId: row.conversation_id,
+                  ...(row.peer_fingerprint
+                    ? { peerFingerprint: row.peer_fingerprint }
+                    : {}),
+                },
+              );
+              const ask = extractAskFromWaiters(raw);
+              if (ask) out.set(row.conversation_id, ask);
+            } catch {
+              // 单条会话查待决失败降级为空文案，不影响同批其他会话。
+            }
+          }),
+        );
+      }).catch(() => {
+        // 机器通道不可达时降级为空文案，不影响实时状态本身。
+      }),
+    ),
+  );
+  return out;
+}
+
+async function fetchRunningSteps(
+  runningConvs: readonly string[],
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (runningConvs.length === 0) return out;
+  await Promise.all(
+    runningConvs.map(async (conv) => {
+      try {
+        const tail = await loadMirrorTail(conv, 0);
+        const step = extractLatestToolStepFromEvents(tail.events);
+        if (step) out.set(conv, step);
+      } catch {
+        // 转录尾部不可读时降级为空文案，不影响实时状态本身。
+      }
+    }),
+  );
+  return out;
+}
+
 async function runBatchLookup(ids: string[]): Promise<void> {
   if (ids.length === 0) return;
   // 发请求那一刻排着的是哪几条：应答在路上时又排进去的，这次应答说不着它们。
@@ -501,24 +682,52 @@ async function runBatchLookup(ids: string[]): Promise<void> {
   );
   const byConv = new Map(items.map((r) => [r.conversation_id, r]));
 
+  const resolved: Array<{
+    conv: string;
+    row?: MirrorSessionItem;
+    state: "running" | "waiting" | "idle" | "unknown";
+  }> = [];
+  const waitingRows: MirrorSessionItem[] = [];
+  const runningConvs: string[] = [];
+
   for (const conv of ids) {
     const row = byConv.get(conv);
     if (!row || onlineByFp.get(row.device_fingerprint) !== true) {
-      lastKnownLive.set(conv, { state: "unknown", since: 0, queuedIds: [] });
+      resolved.push({ conv, state: "unknown" });
       continue;
     }
-    const state: LiveSessionState["state"] = row.waiting_for_input
+    const state: "running" | "waiting" | "idle" = row.waiting_for_input
       ? "waiting"
       : row.lifecycle_state === "running"
         ? "running"
         : "idle";
+    if (state === "waiting") waitingRows.push(row);
+    else if (state === "running") runningConvs.push(conv);
+    resolved.push({ conv, row, state });
+  }
+
+  // 仅为 waiting / running 会话补充问题或当前步骤；idle / unknown 不发额外请求。
+  const [askByConv, stepByConv] = await Promise.all([
+    fetchWaitingAsks(waitingRows),
+    fetchRunningSteps(runningConvs),
+  ]);
+
+  for (const { conv, row, state } of resolved) {
+    if (!row || state === "unknown") {
+      lastKnownLive.set(conv, { state: "unknown", since: 0, queuedIds: [] });
+      continue;
+    }
     if (state === "idle") {
       settleQueuedOnIdle(conv, queuedAtRequest.get(conv) ?? []);
     }
     noteArrangeLookup(conv, state, requestedAt);
+    const step = state === "running" ? stepByConv.get(conv) : undefined;
+    const ask = state === "waiting" ? askByConv.get(conv) : undefined;
     lastKnownLive.set(conv, {
       state,
       since: row.last_message_at ?? 0,
+      ...(step ? { step } : {}),
+      ...(ask ? { ask } : {}),
       sessionId: conv,
       queuedIds: getTrackedQueuedIds(conv),
     });
@@ -583,6 +792,26 @@ export async function fetchLiveSessionsMap(
 }
 
 /**
+ * 解析来源会话的承载设备指纹：优先使用 `origin_device_fingerprint`；
+ * 早期建在机器宿主上的审阅未记录来源设备时回退到 `host_device_fingerprint`，
+ * 托管或无机器宿主的审阅不回退，保持按会话寻址。
+ */
+export function resolveOriginDeviceFingerprint(
+  item: Pick<
+    ReviewItemDTO,
+    "origin_device_fingerprint" | "host_kind" | "host_device_fingerprint"
+  >,
+): string | undefined {
+  const originFp = item.origin_device_fingerprint?.trim();
+  if (originFp) return originFp;
+  if (item.host_kind === "machine") {
+    const hostFp = item.host_device_fingerprint?.trim();
+    if (hostFp) return hostFp;
+  }
+  return undefined;
+}
+
+/**
  * 仅凭 `GET /v1/reviews` 构造足以判断所属会话与 `needsMe` 的最小 `ReviewSummary`，
  * 避免在对话页默认收起侧边栏时额外触发 projects / agents / devices / git repos 查表。
  */
@@ -617,7 +846,7 @@ export function toMinimalWorkSummary(
       }
     }
   }
-  const originFp = item.origin_device_fingerprint?.trim();
+  const originFp = resolveOriginDeviceFingerprint(item);
   const originDevice =
     originFp && deviceMap && typeof deviceMap !== "number"
       ? deviceMap.get(originFp)

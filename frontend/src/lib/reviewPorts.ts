@@ -122,6 +122,7 @@ import {
   removeReviewReviewer,
   reopenReview,
   resetLiveSessionsCache,
+  resolveOriginDeviceFingerprint,
   resumeReviewAgent,
   reviewAttachmentUrl,
   reviewListRoster,
@@ -295,8 +296,9 @@ function toReviewOrigin(
     const agent = item.origin_agent_sync_id
       ? resolvePerson("agent", item.origin_agent_sync_id, agentMap)
       : { kind: "me" as const };
-    // 来源会话在账号设备里认得到承载机器时带上它的设备 id，供网页端打开会话时寻址。
-    const originFp = item.origin_device_fingerprint?.trim();
+    // 来源会话在账号设备里认得到承载机器时带上它的设备 id，供网页端打开会话时寻址；
+    // 早期机器宿主审阅未记录 origin_device_fingerprint 时回退宿主设备。
+    const originFp = resolveOriginDeviceFingerprint(item);
     const device = originFp ? deviceMap.get(originFp) : undefined;
     return {
       kind: "session",
