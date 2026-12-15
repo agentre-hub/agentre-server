@@ -4,6 +4,9 @@
     "noAvailableDevice": "No online device is available to dispatch this session",
     "failed": "Failed to deliver message to the linked conversation"
   },
+  "work": {
+    "conversationNotFound": "Target review conversation not found"
+  },
   "withdraw": {
     "alreadyTaken": "This message has already been picked up and cannot be withdrawn"
   },

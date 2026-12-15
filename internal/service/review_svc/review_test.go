@@ -736,7 +736,10 @@ func TestDeleteComment_WithdrawRules(t *testing.T) {
 		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(makeReviewRow(t, syncwire.ReviewPayload{}), nil)
 		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, "cm-1").Return(&sync_entity.SyncObject{
 			ID: 10, UserID: testUID, Kind: sync_entity.KindReviewComment, SyncID: "cm-1",
-			Payload: mustJSON(t, syncwire.ReviewCommentPayload{ReviewSyncID: testRevID, ActorKind: review.ActorUser, Body: "oops"}),
+			Payload: mustJSON(t, syncwire.ReviewCommentPayload{
+				ReviewSyncID: testRevID, ActorKind: review.ActorUser, Body: "oops",
+				DeliveredConversation: "conv-1", DeliveredQueueID: "q-1",
+			}),
 		}, nil)
 		env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).Return(int64(71), nil)
 		env.obj.EXPECT().Tombstone(gomock.Any(), int64(10), int64(71), int64(1_700_000_000_000)).Return(int64(1), nil)
@@ -744,6 +747,26 @@ func TestDeleteComment_WithdrawRules(t *testing.T) {
 		res, err := New().DeleteComment(env.ctx, DeleteCommentInput{UserID: testUID, ReviewRef: testRevID, CommentSyncID: "cm-1"})
 		require.NoError(t, err)
 		assert.Equal(t, int64(71), res.Version)
+	})
+
+	// 与桌面端同一规则：只有仍在排队（记着投递会话与排队号）的评论才能撤回；
+	// 直接送达、投递失败或已被取走的评论，agent 可能已经按它在做了。
+	t.Run("refuses withdrawing a comment that was never queued", func(t *testing.T) {
+		env := newTestEnv(t, false)
+		ctx, _, sqlMock := hubtest.Database(t)
+		sqlMock.ExpectBegin()
+		sqlMock.ExpectRollback()
+		env.ctx = ctx
+
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(makeReviewRow(t, syncwire.ReviewPayload{}), nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, "cm-sent").Return(&sync_entity.SyncObject{
+			ID: 15, UserID: testUID, Kind: sync_entity.KindReviewComment, SyncID: "cm-sent",
+			Payload: mustJSON(t, syncwire.ReviewCommentPayload{ReviewSyncID: testRevID, ActorKind: review.ActorUser, Body: "delivered directly", DeliveredConversation: "conv-1"}),
+		}, nil)
+
+		_, err := New().DeleteComment(env.ctx, DeleteCommentInput{UserID: testUID, ReviewRef: testRevID, CommentSyncID: "cm-sent"})
+		assertBizCode(t, err, code.ReviewCommentCannotWithdraw)
 	})
 
 	t.Run("refuses withdrawing agent comment", func(t *testing.T) {
@@ -775,7 +798,7 @@ func TestDeleteComment_WithdrawRules(t *testing.T) {
 		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(makeReviewRow(t, syncwire.ReviewPayload{}), nil)
 		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, "cm-open").Return(&sync_entity.SyncObject{
 			ID: 12, UserID: testUID, Kind: sync_entity.KindReviewComment, SyncID: "cm-open",
-			Payload: mustJSON(t, syncwire.ReviewCommentPayload{ReviewSyncID: testRevID, ThreadSyncID: "th-1", ActorKind: review.ActorUser, Body: "fix", Createtime: 100}),
+			Payload: mustJSON(t, syncwire.ReviewCommentPayload{ReviewSyncID: testRevID, ThreadSyncID: "th-1", ActorKind: review.ActorUser, Body: "fix", Createtime: 100, DeliveredConversation: "conv-1", DeliveredQueueID: "q-1"}),
 		}, nil)
 		env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, []string{sync_entity.KindReviewComment}).Return([]*sync_entity.SyncObject{
 			{ID: 12, Kind: sync_entity.KindReviewComment, SyncID: "cm-open", Payload: mustJSON(t, syncwire.ReviewCommentPayload{ReviewSyncID: testRevID, ThreadSyncID: "th-1", Createtime: 100})},
@@ -796,7 +819,7 @@ func TestDeleteComment_WithdrawRules(t *testing.T) {
 		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(makeReviewRow(t, syncwire.ReviewPayload{}), nil)
 		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, "cm-2").Return(&sync_entity.SyncObject{
 			ID: 13, UserID: testUID, Kind: sync_entity.KindReviewComment, SyncID: "cm-2",
-			Payload: mustJSON(t, syncwire.ReviewCommentPayload{ReviewSyncID: testRevID, ThreadSyncID: "th-1", ActorKind: review.ActorUser, Body: "reply", Createtime: 200}),
+			Payload: mustJSON(t, syncwire.ReviewCommentPayload{ReviewSyncID: testRevID, ThreadSyncID: "th-1", ActorKind: review.ActorUser, Body: "reply", Createtime: 200, DeliveredConversation: "conv-1", DeliveredQueueID: "q-2"}),
 		}, nil)
 		env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, []string{sync_entity.KindReviewComment}).Return([]*sync_entity.SyncObject{
 			{ID: 12, Kind: sync_entity.KindReviewComment, SyncID: "cm-1", Payload: mustJSON(t, syncwire.ReviewCommentPayload{ReviewSyncID: testRevID, ThreadSyncID: "th-1", Createtime: 100})},
@@ -1061,7 +1084,7 @@ func TestDeleteComment_RefusesOpeningCommentOfDraftThread(t *testing.T) {
 	env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(makeReviewRow(t, syncwire.ReviewPayload{}), nil)
 	env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, "cm-draft-open").Return(&sync_entity.SyncObject{
 		ID: 12, UserID: testUID, Kind: sync_entity.KindReviewComment, SyncID: "cm-draft-open",
-		Payload: mustJSON(t, syncwire.ReviewCommentPayload{ReviewSyncID: testRevID, ThreadSyncID: "th-draft", ActorKind: review.ActorUser, Body: "draft first", Createtime: 100}),
+		Payload: mustJSON(t, syncwire.ReviewCommentPayload{ReviewSyncID: testRevID, ThreadSyncID: "th-draft", ActorKind: review.ActorUser, Body: "draft first", Createtime: 100, DeliveredConversation: "conv-1", DeliveredQueueID: "q-3"}),
 	}, nil)
 	env.obj.EXPECT().Find(gomock.Any(), testUID, "th-draft").Return(&sync_entity.SyncObject{
 		ID: 2, UserID: testUID, Kind: sync_entity.KindReviewThread, SyncID: "th-draft",

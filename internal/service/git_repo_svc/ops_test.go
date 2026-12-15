@@ -218,3 +218,25 @@ func TestOps_DisabledRepo_ExistingReviewsStillWork_NoUpstreamSync(t *testing.T) 
 	assert.False(t, res.Pushed)
 	assert.Equal(t, UpstreamResultNone, res.Upstream.State)
 }
+
+// 分支与同名标签并存时，默认分支要记成分支本名：for-each-ref 的 refname:short 会写成 heads/<name>，
+// 之后的默认分支保护与上游同步都会按一个不存在的分支名去找。
+func TestRefreshAfterPush_BranchSharingNameWithTagKeepsPlainName(t *testing.T) {
+	d := newTestSvc(t)
+	ctx := context.Background()
+
+	bareDir := d.svc.RepoDir(7, 12)
+	require.NoError(t, os.MkdirAll(filepath.Dir(bareDir), 0o750))
+	runGitCmd(t, filepath.Dir(bareDir), "init", "--bare", "--initial-branch=release", bareDir)
+	work := t.TempDir()
+	runGitCmd(t, work, "init", "--initial-branch=release")
+	require.NoError(t, os.WriteFile(filepath.Join(work, "README.md"), []byte("hello\n"), 0o600))
+	runGitCmd(t, work, "add", "README.md")
+	runGitCmd(t, work, "commit", "-m", "init")
+	runGitCmd(t, work, "tag", "release")
+	runGitCmd(t, work, "remote", "add", "origin", bareDir)
+	runGitCmd(t, work, "push", "origin", "refs/heads/release:refs/heads/release", "refs/tags/release:refs/tags/release")
+
+	d.gitRepos.EXPECT().UpdateSizeAndBranch(gomock.Any(), int64(12), gomock.Any(), "release", d.nowMs).Return(nil)
+	require.NoError(t, d.svc.RefreshAfterPush(ctx, &ResolvedRepo{ID: 12, Dir: bareDir}))
+}

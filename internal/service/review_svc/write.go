@@ -1403,8 +1403,8 @@ func (s *reviewSvc) UpdateComment(ctx context.Context, in UpdateCommentInput) (*
 	return &CommentMutationResult{SyncID: in.CommentSyncID, Version: maxVer}, nil
 }
 
-// DeleteComment 撤回用户本人发出的评论。
-// 拒绝撤回他人评论、已随提交发布的对话串首条评论，或对话串中已有后续回复的评论。
+// DeleteComment 撤回用户本人发出、仍在排队的评论。
+// 拒绝撤回他人评论、没有排队记录的评论、已随提交发布的对话串首条评论，或对话串中已有后续回复的评论。
 func (s *reviewSvc) DeleteComment(ctx context.Context, in DeleteCommentInput) (*CommentMutationResult, error) {
 	var maxVer int64
 	if err := withReviewRetry(ctx, in.UserID, func(txCtx context.Context) error {
@@ -1425,6 +1425,11 @@ func (s *reviewSvc) DeleteComment(ctx context.Context, in DeleteCommentInput) (*
 			return i18n.NewNotFoundError(txCtx, code.ReviewNotFound)
 		}
 		if cp.ActorKind != review.ActorUser {
+			return i18n.NewError(txCtx, code.ReviewCommentCannotWithdraw)
+		}
+		// 与桌面端同一规则：只有记着投递会话与排队号的评论才能撤回（客户端先取消了排队）；
+		// 直接送达或投递失败的评论 agent 可能已经在按它做了。
+		if cp.DeliveredConversation == "" || cp.DeliveredQueueID == "" {
 			return i18n.NewError(txCtx, code.ReviewCommentCannotWithdraw)
 		}
 

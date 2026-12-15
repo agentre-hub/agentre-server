@@ -5,6 +5,7 @@ import {
   rpcMethods,
 } from "@agentre-hub/agentre-wire";
 
+import i18n from "@/i18n";
 import { ApiError } from "@/lib/api";
 import { RelayError } from "@/lib/relayClient";
 import { conversationTarget, machineTarget } from "@/lib/relayTarget";
@@ -1356,5 +1357,12 @@ describe("createWebReviewPorts", () => {
       conversationTarget("conv-saved-9"),
       conversationTarget("conv-saved-9"),
     ]);
+
+    // 6. 既不是审阅者也不是发起者的 agent 找不到会话：与桌面端一样报错，不能静默当成已停止。
+    relayTargets.length = 0;
+    await expect(ports.stopWork("rev-1", "agent-unknown")).rejects.toThrow(
+      i18n.t("reviews.work.conversationNotFound"),
+    );
+    expect(relayTargets).toEqual([]);
   });
 });

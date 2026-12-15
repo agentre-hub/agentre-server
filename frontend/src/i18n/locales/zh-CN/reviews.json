@@ -4,6 +4,9 @@
     "noAvailableDevice": "没有可用的在线设备可以执行派发",
     "failed": "消息未能送达关联会话"
   },
+  "work": {
+    "conversationNotFound": "找不到对应的审阅会话"
+  },
   "withdraw": {
     "alreadyTaken": "消息已被取走，无法撤回"
   },

@@ -665,7 +665,8 @@ func (s *gitRepoSvc) ensureBareRepo(ctx context.Context, userID, repoID int64) e
 
 func (s *gitRepoSvc) detectDefaultBranch(ctx context.Context, dir, current string) string {
 	cmd := exec.CommandContext(ctx, "git", "-c", "safe.directory=*", "--git-dir", dir,
-		"for-each-ref", "--format=%(refname:short)", "refs/heads") //nolint:gosec // dir 为服务端整数路径
+		// lstrip=2 而不是 short：分支与标签同名时 short 会写成 heads/<name>。
+		"for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads") //nolint:gosec // dir 为服务端整数路径
 	cmd.Env = cleanGitEnv()
 	out, err := cmd.Output()
 	if err != nil {

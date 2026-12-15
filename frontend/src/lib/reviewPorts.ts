@@ -2158,7 +2158,8 @@ export function createWebReviewPorts(): ReviewPorts {
         (resp.review.origin_agent_sync_id === agentId
           ? resp.review.origin_conversation
           : undefined);
-      if (!conv) return;
+      // 与桌面端一致：找不到这个 agent 的会话就报错，不能当成已停止。
+      if (!conv) throw new Error(i18n.t("reviews.work.conversationNotFound"));
       const fp = findConversationDeviceFingerprint(resp.review, conv);
       const relayTarget = fp ? machineTarget(fp) : conversationTarget(conv);
       await withRelayClient(relayTarget, (client) =>
