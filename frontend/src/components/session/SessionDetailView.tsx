@@ -2016,6 +2016,7 @@ export default function SessionDetailView({
     effectiveTarget,
     cliModel: effectiveTarget.providerKey ? undefined : cli.choice,
     effectivePermissionMode,
+    targetDeviceKind: device?.kind,
     setPinnedAgentredUnavailable,
     steerQueue,
     // 自己开的这一轮，起点就是此刻 —— 那条 meta 的耗时从这里开始走。

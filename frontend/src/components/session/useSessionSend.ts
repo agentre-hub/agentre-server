@@ -30,6 +30,11 @@ import type { SteerQueue } from "@/components/session/useSteerQueue";
 import { useAliveEffect } from "@/hooks/use-alive-effect";
 import { useTargetGuard } from "@/hooks/use-target-guard";
 import {
+  DispatchRunError,
+  isAgentredPiRun,
+  runAgentredPiHandshake,
+} from "@/lib/dispatch";
+import {
   draftStore,
   isEmptyDraft,
   liveDraftOf,
@@ -237,6 +242,8 @@ export interface SessionSendParams {
    */
   cliModel?: { mode: string; value: string };
   effectivePermissionMode: string;
+  /** 目标执行设备类型（desktop / agentred）：agentred 上跑 Pi 需要走三步握手。 */
+  targetDeviceKind?: string;
   /** 「钉住的 agentred 不可用」是会话级状态，归详情视图；这里只在发送时翻它。 */
   setPinnedAgentredUnavailable: Dispatch<SetStateAction<boolean>>;
   /**
@@ -367,6 +374,7 @@ export function useSessionSend({
   effectiveTarget,
   cliModel,
   effectivePermissionMode,
+  targetDeviceKind,
   setPinnedAgentredUnavailable,
   steerQueue,
   onOwnTurnStarted,
@@ -495,11 +503,31 @@ export function useSessionSend({
     };
     // 大消息（C4）：等应答的上限按体积放宽，并报上传进度。小消息照旧，请求形状不变。
     const bytes = payloadBytes(message);
-    if (bytes < UploadProgressMinBytes) {
+    const timeoutMs =
+      bytes < UploadProgressMinBytes ? undefined : requestTimeoutFor(bytes);
+    if (isAgentredPiRun(targetDeviceKind, summary?.backendType)) {
+      return runAgentredPiHandshake({
+        params,
+        requestRun: (runParams, step) => {
+          if (timeoutMs === undefined) {
+            return c.request(rpcMethods.runtimeRun, runParams);
+          }
+          // start 步承载并落盘用户消息，挂上传进度；register/prepare 同样带大负载时
+          // 只放宽超时，避免进度条重复走三遍。
+          return c.request(
+            rpcMethods.runtimeRun,
+            runParams,
+            step === "start" ? { timeoutMs, onUpload } : { timeoutMs },
+          );
+        },
+        abort: (abortParams) => c.request(rpcMethods.runtimeAbort, abortParams),
+      });
+    }
+    if (timeoutMs === undefined) {
       return c.request(rpcMethods.runtimeRun, params);
     }
     return c.request(rpcMethods.runtimeRun, params, {
-      timeoutMs: requestTimeoutFor(bytes),
+      timeoutMs,
       onUpload,
     });
   }
@@ -663,7 +691,7 @@ export function useSessionSend({
   function compactTurn(
     c: import("@/lib/relayClient").RelayClient,
   ): Promise<unknown> {
-    return c.request(rpcMethods.runtimeRun, {
+    const params = {
       conversationId: sid,
       ...(originRef.current ? { peerFingerprint: originRef.current } : {}),
       cwd: summary?.cwd,
@@ -674,7 +702,15 @@ export function useSessionSend({
       sourceDeviceName: browserDisplayName(),
       // 运行时类型随引擎配置那一格过线；执行端按会话钉住的那份引擎配置补全设置。
       engineProfile: { type: summary?.backendType },
-    });
+    };
+    if (isAgentredPiRun(targetDeviceKind, summary?.backendType)) {
+      return runAgentredPiHandshake({
+        params,
+        requestRun: (runParams) => c.request(rpcMethods.runtimeRun, runParams),
+        abort: (abortParams) => c.request(rpcMethods.runtimeAbort, abortParams),
+      });
+    }
+    return c.request(rpcMethods.runtimeRun, params);
   }
 
   // R9：给会话发新消息（不需要发起端在线；上下文由 agentred 侧的
@@ -816,26 +852,29 @@ export function useSessionSend({
       } =
         err instanceof ImagesCannotSteer
           ? { kind: "imageWhileRunning" }
-          : /*
+          : err instanceof DispatchRunError
+            ? // 握手应答对不上是本端自己的校验，原文是英文内部说明，不进界面。
+              { kind: "rejected" }
+            : /*
               agentred 明说「会话运行中」（-32016）：这条会话上已经有一轮在跑，回落的插话也没
               被收下（`sendRouted` 抛的是第一条的原话）。一次请求都没落地，重发是干净的 —— 要
               等那一轮跑完。认专属码，不按 message 文本判。
             */
-            err instanceof RelayError && err.code === ErrCodeSessionRunning
-            ? { kind: "sessionRunning" }
-            : // 这台设备上没有这个会话的引擎配置（-32017）：开跑之前就拒了，什么都没发出去。
-              err instanceof RelayError &&
-                err.code === ErrCodeEngineProfileUnavailable
-              ? { kind: "engineProfileUnavailable" }
-              : // agentred 与 server 的同步版本不一致（-32009）：同样在送出之前就拒了，
-                // 两端版本一并留在气泡与发件箱里。
+              err instanceof RelayError && err.code === ErrCodeSessionRunning
+              ? { kind: "sessionRunning" }
+              : // 这台设备上没有这个会话的引擎配置（-32017）：开跑之前就拒了，什么都没发出去。
                 err instanceof RelayError &&
-                  err.code === ErrCodeSyncVersionMismatch
-                ? {
-                    kind: "syncVersionMismatch",
-                    syncVersions: syncVersionsOf(err),
-                  }
-                : classifySendFailure(err);
+                  err.code === ErrCodeEngineProfileUnavailable
+                ? { kind: "engineProfileUnavailable" }
+                : // agentred 与 server 的同步版本不一致（-32009）：同样在送出之前就拒了，
+                  // 两端版本一并留在气泡与发件箱里。
+                  err instanceof RelayError &&
+                    err.code === ErrCodeSyncVersionMismatch
+                  ? {
+                      kind: "syncVersionMismatch",
+                      syncVersions: syncVersionsOf(err),
+                    }
+                  : classifySendFailure(err);
       const failed: FailedSend | undefined =
         failure.kind === "executionUnavailable"
           ? undefined
