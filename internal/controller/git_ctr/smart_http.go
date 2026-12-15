@@ -207,6 +207,20 @@ func (g *Git) handleReceivePack(c *gin.Context, svc git_repo_svc.GitRepoSvc, rep
 	}
 	defer unlock()
 
+	// 拿锁之后重读仓库：排队等锁期间前一次推送可能刚落定默认分支，或仓库已被停用 / 删除；
+	// 默认分支保护必须按拿锁后的状态判断。
+	repo, err = svc.ResolveRepoForGit(ctx, accountID, repo.ProjectSyncID)
+	if errors.Is(err, git_repo_svc.ErrRepoNotFound) {
+		c.AbortWithStatus(http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		logger.Ctx(ctx).Error("git_ctr: re-resolve repo after push lock failed",
+			zap.Int64("accountId", accountID), zap.Error(err))
+		c.AbortWithStatus(http.StatusInternalServerError)
+		return
+	}
+
 	remaining, _, err := svc.RemainingQuota(ctx, accountID)
 	if err != nil {
 		logger.Ctx(ctx).Error("git_ctr: compute remaining quota failed",
@@ -275,6 +289,9 @@ func receivePackArgs(repoDir string, maxInputSize int64, protectDefault bool) []
 		"-c", "receive.denyNonFastForwards="+deny,
 		"-c", "receive.denyDeletes="+deny,
 		"-c", "receive.maxInputSize="+strconv.FormatInt(maxInputSize, 10),
+		// 一律按原包保存：默认 unpackLimit=100 时小推送会被拆成松散对象，增量全部还原成
+		// 完整对象，磁盘占用可数十倍于 maxInputSize 限住的输入，配额就挡不住了。
+		"-c", "receive.unpackLimit=1",
 		"receive-pack", "--stateless-rpc", repoDir,
 	)
 }

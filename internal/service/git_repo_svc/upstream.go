@@ -417,15 +417,16 @@ func (s *gitRepoSvc) syncLocked(ctx context.Context, row *git_repo_entity.GitRep
 		return err
 	}
 	if quota > 0 {
-		used, qErr := git_repo_repo.GitRepo().SumSizeByUser(syncCtx, row.UserID)
+		// 与拉取前检查、推送、附件上传同一口径：托管仓库 + 附件合计。
+		used, _, qErr := s.QuotaUsage(syncCtx, row.UserID)
 		if qErr != nil {
 			return qErr
 		}
-		otherRepos := used - row.SizeBytes
-		if otherRepos < 0 {
-			otherRepos = 0
+		otherUsage := used - row.SizeBytes
+		if otherUsage < 0 {
+			otherUsage = 0
 		}
-		if otherRepos+newRepoSize > quota {
+		if otherUsage+newRepoSize > quota {
 			deleteBareRef(repoDir, tmpRef)
 			pruneUnreachable(repoDir)
 			s.recordSyncFailure(ctx, row, now, UpstreamErrRejected, "git storage quota exceeded")

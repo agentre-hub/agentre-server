@@ -907,7 +907,13 @@ export function useSessionSend({
   }
 
   async function sendNow(text: string): Promise<SendMessageOutcome> {
-    if (status !== "connected" || !clientRef.current || !summary)
+    // 与 deliver 的就绪条件一致（含中继票据）：差一样就如实回 ok:false，不落失败气泡。
+    if (
+      status !== "connected" ||
+      !clientRef.current ||
+      !summary ||
+      !relayTicket
+    )
       return { ok: false };
     return deliver(text);
   }

@@ -29,6 +29,8 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
 	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
+	"github.com/agentre-hub/agentre-server/internal/repository/attachment_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/attachment_repo/mock_attachment_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/git_repo_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/git_repo_repo/mock_git_repo_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
@@ -432,6 +434,44 @@ func TestUpstream_QuotaBlocksFetchFromUpstream(t *testing.T) {
 	d.gitRepos.EXPECT().UpdateSyncStatus(gomock.Any(), int64(32), d.nowMs, false, UpstreamErrRejected, "git storage quota exceeded", git_repo_entity.UpstreamStateFailed, "", d.nowMs).Return(nil)
 
 	view, err := d.svc.SyncUpstream(context.Background(), 7, "proj-quota")
+	require.NoError(t, err)
+	assert.False(t, view.LastSyncOk)
+	assert.Equal(t, UpstreamErrRejected, view.LastSyncErrorCode)
+}
+
+// Given 附件已占去几乎全部配额（拉取前检查仍通过）；When 从上游拉下对象；Then 拉取后的复核
+// 同样把附件算进去，整体超额就拒绝（不能只看托管仓库的体积）。
+func TestUpstream_QuotaAfterFetchCountsAttachments(t *testing.T) {
+	upstream := newFakeUpstreamGitServer(t, "")
+	d := newTestSvc(t)
+	d.svc.allowPrivateUpstream = true
+	d.svc.sslCAInfo = upstream.caFile
+	const quota = int64(10 << 20)
+	useGitQuota(t, quota)
+
+	ctrl := gomock.NewController(t)
+	attRepo := mock_attachment_repo.NewMockAttachmentRepo(ctrl)
+	prevAtt := attachment_repo.Attachment()
+	attachment_repo.RegisterAttachment(attRepo)
+	t.Cleanup(func() { attachment_repo.RegisterAttachment(prevAtt) })
+
+	row := &git_repo_entity.GitRepo{
+		ID:            33,
+		UserID:        7,
+		ProjectSyncID: "proj-quota-att",
+		DefaultBranch: "main",
+		UpstreamURL:   upstream.url(),
+		Status:        git_repo_entity.StatusEnabled,
+	}
+	require.NoError(t, d.svc.ensureBareRepo(context.Background(), 7, 33))
+
+	d.gitRepos.EXPECT().FindByProject(gomock.Any(), int64(7), "proj-quota-att").Return(row, nil)
+	d.gitRepos.EXPECT().Find(gomock.Any(), int64(33)).Return(row, nil)
+	d.gitRepos.EXPECT().SumSizeByUser(gomock.Any(), int64(7)).Return(int64(0), nil).AnyTimes()
+	attRepo.EXPECT().SumSizeByAccount(gomock.Any(), int64(7)).Return(quota-1, nil).AnyTimes()
+	d.gitRepos.EXPECT().UpdateSyncStatus(gomock.Any(), int64(33), d.nowMs, false, UpstreamErrRejected, "git storage quota exceeded", git_repo_entity.UpstreamStateFailed, "", d.nowMs).Return(nil)
+
+	view, err := d.svc.SyncUpstream(context.Background(), 7, "proj-quota-att")
 	require.NoError(t, err)
 	assert.False(t, view.LastSyncOk)
 	assert.Equal(t, UpstreamErrRejected, view.LastSyncErrorCode)

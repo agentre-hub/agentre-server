@@ -11,6 +11,7 @@ import {
   ErrCodeInternal,
   ErrCodeMethodNotFound,
   ErrCodeProtocolVersion,
+  ErrCodeSessionRunning,
   ErrCodeSyncVersionMismatch,
   rpcMethods,
 } from "@agentre-hub/agentre-wire";
@@ -1412,9 +1413,12 @@ export function createWebReviewPorts(): ReviewPorts {
           });
           return { state: "sent" as const };
         } catch (err) {
-          // 对端正忙（runtimeRun 拒绝）时回落 runtimeSteer 排入队列。
+          // 对端正忙（runtimeRun 拒绝）时回落 runtimeSteer 排入队列：agentred 明说
+          // 「会话运行中」（-32016）；桌面对端的 ChatSendInFlight 落成 -32603。
           const busy =
-            err instanceof RelayError && err.code === ErrCodeInternal;
+            err instanceof RelayError &&
+            (err.code === ErrCodeSessionRunning ||
+              err.code === ErrCodeInternal);
           if (!busy) throw err;
           const localId = randomId();
           const steer = await client.request(rpcMethods.runtimeSteer, {
@@ -2160,15 +2164,22 @@ export function createWebReviewPorts(): ReviewPorts {
 
     async approveAllChecklist(id: string): Promise<void> {
       const resp = await loadDetailShared(id);
+      // 与桌面端 review_svc 同一口径：跳过本轮已移除的条目，只标「已完成」且没有生效标记的。
       const pending = (resp.checklist ?? []).filter(
-        (c) => c.item.state === "done" && !c.draft_mark && !c.published_mark,
+        (c) =>
+          c.change !== "removed" &&
+          c.item.state === "done" &&
+          !c.effective_mark,
       );
-      for (const item of pending) {
-        if (item.item.id) {
-          await setReviewChecklistMark(id, item.item.id, "approved");
+      try {
+        for (const item of pending) {
+          if (item.item.id) {
+            await setReviewChecklistMark(id, item.item.id, "approved");
+          }
         }
+      } finally {
+        emit();
       }
-      emit();
     },
 
     async submit(

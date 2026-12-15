@@ -890,7 +890,13 @@ export async function uploadReviewAttachment(
       } catch {
         // 非 JSON 错误体直接用状态码。
       }
-      reject(new ApiError(xhr.status, errCode, xhr.status));
+      const err = new ApiError(xhr.status, errCode, xhr.status);
+      // 端口契约：超出托管配额以 reason="quotaFull" 拒绝，界面就地显示「托管空间已满」。
+      if (xhr.status === 507 || errCode === "quota") {
+        reject(Object.assign(err, { reason: "quotaFull" as const }));
+        return;
+      }
+      reject(err);
     };
     xhr.onerror = () => reject(new Error("network error"));
     xhr.onabort = () => reject(new Error("upload aborted"));

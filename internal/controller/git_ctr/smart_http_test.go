@@ -243,6 +243,11 @@ type gitHarness struct {
 
 func newGitHarness(t *testing.T, customLogger *zap.Logger) *gitHarness {
 	t.Helper()
+	return newGitHarnessWithLocker(t, customLogger, nil)
+}
+
+func newGitHarnessWithLocker(t *testing.T, customLogger *zap.Logger, locker git_repo_svc.PushLocker) *gitHarness {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 
 	ctrl := gomock.NewController(t)
@@ -267,6 +272,7 @@ func newGitHarness(t *testing.T, customLogger *zap.Logger) *gitHarness {
 		CredStore: git_repo_svc.NewMemoryCredStore(),
 		Gate:      allowAllGate{},
 		PAT:       pats,
+		Locker:    locker,
 	})
 
 	ctr := New(svc)
@@ -717,6 +723,118 @@ func TestSmartHTTP_RealGit_ForcePushAndDeleteDefaultVsFeature(t *testing.T) {
 		_ = resp.Body.Close()
 		assert.Equalf(t, http.StatusBadRequest, resp.StatusCode, "malformed receive-pack body %q must return 400", body)
 	}
+}
+
+// Given 一次少于 100 个对象的推送（git 默认 unpackLimit 会把它拆成松散对象，增量在磁盘上
+// 被还原成完整对象，体积可远超推送的输入上限）；Then 托管仓库按原包保存，不拆成松散对象。
+func TestSmartHTTP_RealGit_SmallPushKeptAsPack(t *testing.T) {
+	h := newGitHarness(t, nil)
+	ctx := context.Background()
+
+	h.syncObj.EXPECT().Find(gomock.Any(), int64(7), "proj-pack").Return(&sync_entity.SyncObject{
+		UserID: 7, SyncID: "proj-pack", Kind: syncwire.KindProject,
+	}, nil)
+	_, err := h.svc.Enable(ctx, 7, "proj-pack", git_repo_svc.EnableInput{})
+	require.NoError(t, err)
+	cred, err := h.svc.IssueCredential(ctx, 7, 10, device_entity.KindDesktop)
+	require.NoError(t, err)
+	h.devices.EXPECT().Find(gomock.Any(), int64(10)).Return(&device_entity.Device{
+		ID: 10, UserID: 7, Kind: device_entity.KindDesktop, Status: consts.ACTIVE,
+	}, nil).AnyTimes()
+
+	work := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(work, "f.txt"), []byte("v1\n"), 0o600))
+	for _, args := range [][]string{
+		{"init", "-b", "main"},
+		{"remote", "add", "origin", authURL(h.server.URL, "proj-pack", cred.Password)},
+		{"add", "f.txt"},
+		{"commit", "-m", "c1"},
+		{"push", "-u", "origin", "main"},
+	} {
+		out, err := runGit(t, work, args...)
+		require.NoError(t, err, out)
+	}
+
+	row, err := h.repoDB.FindByProject(ctx, 7, "proj-pack")
+	require.NoError(t, err)
+	objects := filepath.Join(h.svc.RepoDir(7, row.ID), "objects")
+	entries, err := os.ReadDir(objects)
+	require.NoError(t, err)
+	for _, e := range entries {
+		if e.IsDir() && len(e.Name()) == 2 {
+			t.Fatalf("pushed objects were exploded into loose objects under %s", e.Name())
+		}
+	}
+	packs, err := filepath.Glob(filepath.Join(objects, "pack", "*.pack"))
+	require.NoError(t, err)
+	require.NotEmpty(t, packs)
+}
+
+// hookPushLocker 在拿到推送锁的那一刻执行 onLock：模拟「排队等锁期间，前一次推送已落定默认分支」。
+type hookPushLocker struct {
+	mu     sync.Mutex
+	onLock func()
+}
+
+func (l *hookPushLocker) Lock(_ context.Context, _ int64) (func(), error) {
+	l.mu.Lock()
+	fn := l.onLock
+	l.onLock = nil
+	l.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+	return func() {}, nil
+}
+
+// Given 推送进来时库里还没记默认分支，排队等锁期间前一次推送把它落定为 main；
+// When 拿到锁后强推 main；Then 按拿锁后的默认分支保护，拒绝强推。
+func TestSmartHTTP_RealGit_DefaultBranchReadAfterPushLock(t *testing.T) {
+	locker := &hookPushLocker{}
+	h := newGitHarnessWithLocker(t, nil, locker)
+	ctx := context.Background()
+
+	h.syncObj.EXPECT().Find(gomock.Any(), int64(7), "proj-lock").Return(&sync_entity.SyncObject{
+		UserID: 7, SyncID: "proj-lock", Kind: syncwire.KindProject,
+	}, nil)
+	_, err := h.svc.Enable(ctx, 7, "proj-lock", git_repo_svc.EnableInput{})
+	require.NoError(t, err)
+	cred, err := h.svc.IssueCredential(ctx, 7, 10, device_entity.KindDesktop)
+	require.NoError(t, err)
+	h.devices.EXPECT().Find(gomock.Any(), int64(10)).Return(&device_entity.Device{
+		ID: 10, UserID: 7, Kind: device_entity.KindDesktop, Status: consts.ACTIVE,
+	}, nil).AnyTimes()
+
+	work := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-b", "main"},
+		{"remote", "add", "origin", authURL(h.server.URL, "proj-lock", cred.Password)},
+	} {
+		out, err := runGit(t, work, args...)
+		require.NoError(t, err, out)
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(work, "f.txt"), []byte("v1\n"), 0o600))
+	for _, args := range [][]string{{"add", "f.txt"}, {"commit", "-m", "c1"}, {"push", "-u", "origin", "main"}} {
+		out, err := runGit(t, work, args...)
+		require.NoError(t, err, out)
+	}
+	row, err := h.repoDB.FindByProject(ctx, 7, "proj-lock")
+	require.NoError(t, err)
+	require.Equal(t, "main", row.DefaultBranch)
+
+	// 推送解析仓库时库里还是空默认分支；拿到锁的那一刻前一次推送已把它记成 main。
+	require.NoError(t, h.repoDB.UpdateSizeAndBranch(ctx, row.ID, row.SizeBytes, "", time.Now().UnixMilli()))
+	locker.mu.Lock()
+	locker.onLock = func() {
+		_ = h.repoDB.UpdateSizeAndBranch(ctx, row.ID, row.SizeBytes, "main", time.Now().UnixMilli())
+	}
+	locker.mu.Unlock()
+
+	require.NoError(t, os.WriteFile(filepath.Join(work, "f.txt"), []byte("v1-amended\n"), 0o600))
+	out, err := runGit(t, work, "commit", "-a", "--amend", "-m", "c1-amended")
+	require.NoError(t, err, out)
+	out, err = runGit(t, work, "push", "--force", "origin", "main")
+	require.Error(t, err, "force push to the default branch settled while waiting for the lock must be refused: %s", out)
 }
 
 func TestReceivePackArgs_GCAutoDetachAndDefaultProtection(t *testing.T) {

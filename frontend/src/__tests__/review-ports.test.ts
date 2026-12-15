@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ErrCodeMethodNotFound, rpcMethods } from "@agentre-hub/agentre-wire";
+import {
+  ErrCodeMethodNotFound,
+  ErrCodeSessionRunning,
+  rpcMethods,
+} from "@agentre-hub/agentre-wire";
 
 import { ApiError } from "@/lib/api";
 import { RelayError } from "@/lib/relayClient";
@@ -467,6 +471,97 @@ describe("createWebReviewPorts", () => {
     const portsAfterReload = createWebReviewPorts();
     await portsAfterReload.comment("rev-1", { body: "single" });
     expect(relayReq).not.toHaveBeenCalled();
+  });
+
+  it("全部认可：跳过本轮已移除的条目，按生效标记判断（与桌面端一致）", async () => {
+    const marked: string[] = [];
+    installBaseApi((path, init) => {
+      if (path === "/v1/reviews/rev-1") {
+        return {
+          ...SAMPLE_DETAIL_RESP,
+          checklist: [
+            { item: { id: "1-1", title: "新完成", state: "done" } },
+            {
+              item: { id: "1-2", title: "上一轮有、本轮已移除", state: "done" },
+              change: "removed",
+            },
+            {
+              item: { id: "1-3", title: "已发布认可被草稿清除", state: "done" },
+              published_mark: "approved",
+              draft_mark: "",
+              effective_mark: "",
+            },
+            {
+              item: { id: "1-4", title: "已认可", state: "done" },
+              published_mark: "approved",
+              effective_mark: "approved",
+            },
+          ],
+        };
+      }
+      if (
+        path.startsWith("/v1/reviews/rev-1/marks/") &&
+        init?.method === "PUT"
+      ) {
+        if (path.endsWith("/1-2")) throw new Error("item not in latest round");
+        marked.push(decodeURIComponent(path.split("/").pop() ?? ""));
+        return { sync_id: "rev-1", version: 30 };
+      }
+      return undefined;
+    });
+
+    await createWebReviewPorts().approveAllChecklist!("rev-1");
+    expect(marked).toEqual(["1-1", "1-3"]);
+  });
+
+  it("投递：agentred 以 -32016（会话运行中）拒绝 runtimeRun 时同样回落 runtimeSteer 排队", async () => {
+    installBaseApi((path, init) => {
+      if (path === "/v1/reviews/rev-1/comments" && init?.method === "POST") {
+        return {
+          sync_id: "c-1",
+          version: 21,
+          deliveries: [
+            {
+              role: "origin",
+              conversation: "conv-origin-1",
+              device_fingerprint: "fp-box",
+              agent_sync_id: "agent-1",
+              project_sync_id: "proj-1",
+              text: "请改一下",
+              comment_id: "c-1",
+            },
+          ],
+        };
+      }
+      if (
+        path.startsWith("/v1/reviews/rev-1/comments/") &&
+        init?.method === "PATCH"
+      ) {
+        return { sync_id: "c-1", version: 22 };
+      }
+      return undefined;
+    });
+    const relayReq = vi.fn(async (method: unknown) => {
+      if (method === rpcMethods.runtimeRun) {
+        throw new RelayError(ErrCodeSessionRunning, "session running", null);
+      }
+      if (method === rpcMethods.runtimeSteer) {
+        return { queuedId: "q-7", cancellable: true };
+      }
+      return {};
+    });
+    withRelayClientMock.mockImplementation(async (_target, fn) =>
+      fn({ request: relayReq }),
+    );
+
+    const res = await createWebReviewPorts().comment("rev-1", {
+      body: "busy box",
+    });
+    expect(res?.delivery?.state).toBe("queued");
+    expect(relayReq).toHaveBeenCalledWith(
+      rpcMethods.runtimeSteer,
+      expect.objectContaining({ conversationId: "conv-origin-1" }),
+    );
   });
 
   it("投递新会话：调用 dispatchNewSession 并 PATCH 关联会话；投递失败保留写操作且不静默重试", async () => {
