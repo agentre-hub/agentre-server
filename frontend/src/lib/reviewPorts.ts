@@ -1398,18 +1398,6 @@ export function createWebReviewPorts(): ReviewPorts {
     return { state: "sent" };
   }
 
-  /**
-   * 有承载机器指纹时走 machineTarget（未保存的桌面会话在服务端无索引，只能按机器寻址），
-   * 缺指纹时回落 conversationTarget（已保存 / 镜像会话）。
-   */
-  function conversationRelayTarget(
-    conversationId: string,
-    deviceFingerprint?: string,
-  ): string {
-    const fp = deviceFingerprint?.trim();
-    return fp ? machineTarget(fp) : conversationTarget(conversationId);
-  }
-
   function findConversationDeviceFingerprint(
     review: {
       origin_conversation?: string;
@@ -1444,42 +1432,44 @@ export function createWebReviewPorts(): ReviewPorts {
     } catch {
       ticket = null;
     }
-    return withRelayClient(
-      conversationRelayTarget(conversationId, deviceFingerprint),
-      async (client) => {
-        try {
-          await client.request(rpcMethods.runtimeRun, {
-            conversationId,
-            userText: text,
-            ...(ticket?.peerFingerprint
-              ? { sourceDevice: ticket.peerFingerprint }
-              : {}),
-            sourceDeviceName: browserDisplayName(),
-          });
-          return { state: "sent" as const };
-        } catch (err) {
-          // 对端正忙（runtimeRun 拒绝）时回落 runtimeSteer 排入队列：agentred 明说
-          // 「会话运行中」（-32016）；桌面对端的 ChatSendInFlight 落成 -32603。
-          const busy =
-            err instanceof RelayError &&
-            (err.code === ErrCodeSessionRunning ||
-              err.code === ErrCodeInternal);
-          if (!busy) throw err;
-          const localId = randomId();
-          const steer = await client.request(rpcMethods.runtimeSteer, {
-            conversationId,
-            queuedId: localId,
-            text,
-          });
-          const qid = steer.queuedId || localId;
-          trackQueuedSteer(conversationId, qid, deviceFingerprint);
-          return {
-            state: "queued" as const,
-            queuedId: qid,
-          };
-        }
-      },
-    );
+    // 有承载机器指纹时走 machineTarget（未保存的桌面会话在服务端无索引，只能按机器寻址），
+    // 缺指纹时回落 conversationTarget（已保存 / 镜像会话）。
+    const fp = deviceFingerprint?.trim();
+    const relayTarget = fp
+      ? machineTarget(fp)
+      : conversationTarget(conversationId);
+    return withRelayClient(relayTarget, async (client) => {
+      try {
+        await client.request(rpcMethods.runtimeRun, {
+          conversationId,
+          userText: text,
+          ...(ticket?.peerFingerprint
+            ? { sourceDevice: ticket.peerFingerprint }
+            : {}),
+          sourceDeviceName: browserDisplayName(),
+        });
+        return { state: "sent" as const };
+      } catch (err) {
+        // 对端正忙（runtimeRun 拒绝）时回落 runtimeSteer 排入队列：agentred 明说
+        // 「会话运行中」（-32016）；桌面对端的 ChatSendInFlight 落成 -32603。
+        const busy =
+          err instanceof RelayError &&
+          (err.code === ErrCodeSessionRunning || err.code === ErrCodeInternal);
+        if (!busy) throw err;
+        const localId = randomId();
+        const steer = await client.request(rpcMethods.runtimeSteer, {
+          conversationId,
+          queuedId: localId,
+          text,
+        });
+        const qid = steer.queuedId || localId;
+        trackQueuedSteer(conversationId, qid, deviceFingerprint);
+        return {
+          state: "queued" as const,
+          queuedId: qid,
+        };
+      }
+    });
   }
 
   function resolveDiffRefs(
@@ -2137,13 +2127,12 @@ export function createWebReviewPorts(): ReviewPorts {
       const conv = comment.delivered_conversation;
       const qid = comment.delivered_queue_id;
       const fp = findConversationDeviceFingerprint(resp.review, conv);
-      const cancelRes = await withRelayClient(
-        conversationRelayTarget(conv, fp),
-        (client) =>
-          client.request(rpcMethods.runtimeCancelSteer, {
-            conversationId: conv,
-            queuedId: qid,
-          }),
+      const relayTarget = fp ? machineTarget(fp) : conversationTarget(conv);
+      const cancelRes = await withRelayClient(relayTarget, (client) =>
+        client.request(rpcMethods.runtimeCancelSteer, {
+          conversationId: conv,
+          queuedId: qid,
+        }),
       );
       if (!cancelRes.removed.includes(qid)) {
         throw new Error(i18n.t("reviews.withdraw.alreadyTaken"));
@@ -2171,7 +2160,8 @@ export function createWebReviewPorts(): ReviewPorts {
           : undefined);
       if (!conv) return;
       const fp = findConversationDeviceFingerprint(resp.review, conv);
-      await withRelayClient(conversationRelayTarget(conv, fp), (client) =>
+      const relayTarget = fp ? machineTarget(fp) : conversationTarget(conv);
+      await withRelayClient(relayTarget, (client) =>
         client.request(rpcMethods.runtimeAbort, { conversationId: conv }),
       );
       emit();
