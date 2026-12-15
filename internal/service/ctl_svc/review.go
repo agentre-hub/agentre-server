@@ -200,10 +200,14 @@ func (s *ctlSvc) reviewAction(
 		return s.actionResult(ctx, caller.UserID, ref, nil)
 	case *agentrewire.CtlReviewAction_Reply:
 		in := act.Reply
+		threadRef, err := s.resolveReviewThreadRef(ctx, caller.UserID, ref, in.GetThread())
+		if err != nil {
+			return s.reviewFailure(ctx, caller.UserID, ref, err)
+		}
 		res, err := s.reviewWriter().CreateComment(ctx, review_svc.CreateCommentInput{
 			UserID:       caller.UserID,
 			ReviewRef:    ref,
-			ThreadSyncID: in.GetThread(),
+			ThreadSyncID: threadRef,
 			Body:         in.GetBody(),
 			Attachments:  fromCtlAttachments(in.GetAttachments()),
 		})
@@ -225,11 +229,15 @@ func (s *ctlSvc) reviewAction(
 		return s.actionResult(ctx, caller.UserID, ref, res.Deliveries)
 	case *agentrewire.CtlReviewAction_Resolve:
 		in := act.Resolve
+		threadRef, err := s.resolveReviewThreadRef(ctx, caller.UserID, ref, in.GetThread())
+		if err != nil {
+			return s.reviewFailure(ctx, caller.UserID, ref, err)
+		}
 		resolved := in.GetResolved()
 		if _, err := s.reviewWriter().UpdateThread(ctx, review_svc.UpdateThreadInput{
 			UserID:       caller.UserID,
 			ReviewRef:    ref,
-			ThreadSyncID: in.GetThread(),
+			ThreadSyncID: threadRef,
 			Resolved:     &resolved,
 		}); err != nil {
 			return s.reviewFailure(ctx, caller.UserID, ref, err)
@@ -262,6 +270,36 @@ func (s *ctlSvc) reviewAction(
 	default:
 		return nil, badRequest("review action is required: create, ready, submit, close, reopen, merge, open_thread, reply, comment, resolve, mark or link_conversation")
 	}
+}
+
+// resolveReviewThreadRef 把本审阅内对话串的短标识（同步标识末 8 位等唯一后缀）解析成完整
+// 同步标识。未知引用原样交给 review_svc 按既有「不存在」拒绝，不在这里另造文案。
+func (s *ctlSvc) resolveReviewThreadRef(ctx context.Context, userID int64, reviewRef, threadRef string) (string, error) {
+	threadRef = strings.TrimSpace(threadRef)
+	if threadRef == "" {
+		return threadRef, nil
+	}
+	detail, err := s.reviewWriter().Get(ctx, userID, reviewRef)
+	if err != nil {
+		return "", err
+	}
+	if detail == nil {
+		return threadRef, nil
+	}
+	ids := make([]string, 0, len(detail.Threads))
+	for _, th := range detail.Threads {
+		if th.SyncID != "" {
+			ids = append(ids, th.SyncID)
+		}
+	}
+	matched, err := review.MatchThreadID(ids, threadRef)
+	if err != nil {
+		if errors.Is(err, review.ErrNotFound) {
+			return threadRef, nil
+		}
+		return "", err
+	}
+	return matched, nil
 }
 
 // createReview 发起一份审阅。宿主由项目决定：启用了 Agentre 托管时 head / 基线 / 提交由

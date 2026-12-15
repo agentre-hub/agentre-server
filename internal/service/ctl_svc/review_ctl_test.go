@@ -596,6 +596,7 @@ func TestReviewActions_GivenSimpleTransitions_ThenMappedToTheService(t *testing.
 		name   string
 		action *agentrewire.CtlReviewAction
 		expect func(rh *reviewHarness)
+		gets   int // 动作前解析 + 动作后取结果共读几次详情（0 = 1）
 	}{
 		{
 			name: "close",
@@ -651,6 +652,7 @@ func TestReviewActions_GivenSimpleTransitions_ThenMappedToTheService(t *testing.
 						return &review_svc.CommentMutationResult{SyncID: "comment-2"}, nil
 					})
 			},
+			gets: 2,
 		},
 		{
 			name: "comment",
@@ -683,6 +685,7 @@ func TestReviewActions_GivenSimpleTransitions_ThenMappedToTheService(t *testing.
 						return &review_svc.ThreadMutationResult{SyncID: "thread-1"}, nil
 					})
 			},
+			gets: 2,
 		},
 		{
 			name: "mark",
@@ -715,7 +718,11 @@ func TestReviewActions_GivenSimpleTransitions_ThenMappedToTheService(t *testing.
 		t.Run(tc.name, func(t *testing.T) {
 			rh := setupReviews(t)
 			tc.expect(rh)
-			expectResultGet(rh, 1)
+			gets := tc.gets
+			if gets == 0 {
+				gets = 1
+			}
+			expectResultGet(rh, gets)
 
 			resp, err := rh.do(t, fromAgentred, reviewAction(tc.action), false)
 			require.NoError(t, err)
@@ -724,6 +731,100 @@ func TestReviewActions_GivenSimpleTransitions_ThenMappedToTheService(t *testing.
 			assert.Equal(t, reviewSyncID, res.GetReview().GetId())
 		})
 	}
+}
+
+func TestReviewActions_GivenShortThreadID_ThenResolvedWithinThisReview(t *testing.T) {
+	const (
+		fullID    = "01M9WB7Z9T8HR55CJVF3F3AH3S"
+		otherFull = "01M9WB7Z9T8HR55CJVF3F3ZZZZ"
+		shortID   = "F3F3AH3S"
+	)
+	threadDetail := func(ids ...string) *review_svc.DetailResult {
+		d := sampleDetail()
+		d.Threads = make([]review_svc.ThreadView, 0, len(ids))
+		for _, id := range ids {
+			d.Threads = append(d.Threads, review_svc.ThreadView{SyncID: id, ReviewSyncID: reviewSyncID, Round: 2, Anchor: review.AnchorFileLine, Path: "a.go"})
+		}
+		return d
+	}
+
+	t.Run("reply and resolve resolve a unique 8-character suffix to the full thread id", func(t *testing.T) {
+		rh := setupReviews(t)
+		rh.reviews.EXPECT().Get(gomock.Any(), userID, "00000001").Return(threadDetail(fullID, otherFull), nil).Times(2)
+		rh.reviews.EXPECT().CreateComment(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ any, in review_svc.CreateCommentInput) (*review_svc.CommentMutationResult, error) {
+				assert.Equal(t, fullID, in.ThreadSyncID)
+				assert.Equal(t, "已修改", in.Body)
+				return &review_svc.CommentMutationResult{SyncID: "comment-2"}, nil
+			})
+		resp, err := rh.do(t, fromAgentred, reviewAction(&agentrewire.CtlReviewAction{
+			Ref: "00000001",
+			Action: &agentrewire.CtlReviewAction_Reply{Reply: &agentrewire.CtlReviewReplyAction{
+				Thread: shortID, Body: "已修改",
+			}},
+		}), false)
+		require.NoError(t, err)
+		assert.Nil(t, resp.GetReviewAction().GetRefusal())
+	})
+
+	t.Run("resolve resolves a unique suffix", func(t *testing.T) {
+		rh := setupReviews(t)
+		rh.reviews.EXPECT().Get(gomock.Any(), userID, "00000001").Return(threadDetail(fullID, otherFull), nil).Times(2)
+		rh.reviews.EXPECT().UpdateThread(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ any, in review_svc.UpdateThreadInput) (*review_svc.ThreadMutationResult, error) {
+				assert.Equal(t, fullID, in.ThreadSyncID)
+				require.NotNil(t, in.Resolved)
+				assert.True(t, *in.Resolved)
+				return &review_svc.ThreadMutationResult{SyncID: fullID}, nil
+			})
+		resp, err := rh.do(t, fromAgentred, reviewAction(&agentrewire.CtlReviewAction{
+			Ref: "00000001",
+			Action: &agentrewire.CtlReviewAction_Resolve{Resolve: &agentrewire.CtlReviewResolveAction{
+				Thread: shortID, Resolved: true,
+			}},
+		}), false)
+		require.NoError(t, err)
+		assert.Nil(t, resp.GetReviewAction().GetRefusal())
+	})
+
+	t.Run("ambiguous suffix is refused with a clear thread reason and no write", func(t *testing.T) {
+		amb := "02M9WB7Z9T8HR55CJVF3F3AH3S"
+		for _, act := range []*agentrewire.CtlReviewAction{
+			{Ref: "00000001", Action: &agentrewire.CtlReviewAction_Reply{Reply: &agentrewire.CtlReviewReplyAction{Thread: shortID, Body: "hi"}}},
+			{Ref: "00000001", Action: &agentrewire.CtlReviewAction_Resolve{Resolve: &agentrewire.CtlReviewResolveAction{Thread: shortID, Resolved: true}}},
+		} {
+			rh := setupReviews(t)
+			rh.reviews.EXPECT().Get(gomock.Any(), userID, "00000001").Return(threadDetail(fullID, amb), nil).AnyTimes()
+			resp, err := rh.do(t, fromAgentred, reviewAction(act), false)
+			require.NoError(t, err)
+			refusal := resp.GetReviewAction().GetRefusal()
+			require.NotNil(t, refusal)
+			assert.Equal(t, review.ErrAmbiguousID.Code, refusal.GetCode())
+			assert.Contains(t, refusal.GetDetail(), "thread")
+			assert.Contains(t, refusal.GetDetail(), "multiple")
+			assert.NotNil(t, resp.GetReviewAction().GetReview(), "refusal still carries the current view")
+		}
+	})
+
+	t.Run("unknown thread keeps the service not-found refusal", func(t *testing.T) {
+		rh := setupReviews(t)
+		rh.reviews.EXPECT().Get(gomock.Any(), userID, "00000001").Return(threadDetail(fullID), nil).AnyTimes()
+		rh.reviews.EXPECT().CreateComment(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ any, in review_svc.CreateCommentInput) (*review_svc.CommentMutationResult, error) {
+				assert.Equal(t, "ZZZZZZZZ", in.ThreadSyncID)
+				return nil, bizError(code.ReviewNotFound)
+			})
+		resp, err := rh.do(t, fromAgentred, reviewAction(&agentrewire.CtlReviewAction{
+			Ref: "00000001",
+			Action: &agentrewire.CtlReviewAction_Reply{Reply: &agentrewire.CtlReviewReplyAction{
+				Thread: "ZZZZZZZZ", Body: "hi",
+			}},
+		}), false)
+		require.NoError(t, err)
+		refusal := resp.GetReviewAction().GetRefusal()
+		require.NotNil(t, refusal)
+		assert.Equal(t, review.ErrNotFound.Code, refusal.GetCode())
+	})
 }
 
 // ── merge ───────────────────────────────────────────────────────────────────
