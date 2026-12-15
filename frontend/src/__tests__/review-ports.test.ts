@@ -7,6 +7,7 @@ import {
 
 import { ApiError } from "@/lib/api";
 import { RelayError } from "@/lib/relayClient";
+import { conversationTarget, machineTarget } from "@/lib/relayTarget";
 import { createReadonlyHostingPort } from "@/lib/gitHosting";
 import { createWebReviewPorts, resetSentDeliveryKeys } from "@/lib/reviewPorts";
 
@@ -1099,5 +1100,204 @@ describe("createWebReviewPorts", () => {
       mime: "image/png",
     });
     expect(url).toContain(V1);
+  });
+
+  it("投递、撤回与停止/继续按 device_fingerprint 走 machineTarget，缺失时回落 conversationTarget", async () => {
+    const relayTargets: string[] = [];
+    const patchCalls: { path: string; body: unknown }[] = [];
+    let detailOverride: Record<string, unknown> = {
+      ...SAMPLE_DETAIL_RESP,
+      review: {
+        ...SAMPLE_REVIEW_ITEM,
+        origin_conversation: "conv-unsaved-5",
+        origin_device_fingerprint: "fp-desktop-1",
+      },
+      plain_comments: [
+        {
+          sync_id: "c-queued",
+          review_sync_id: "rev-1",
+          actor_kind: "user",
+          body: "排队评论",
+          delivered_conversation: "conv-unsaved-5",
+          delivered_queue_id: "q-55",
+          createtime: 1700000000000,
+        },
+      ],
+    };
+
+    installBaseApi((path, init) => {
+      if (path === "/v1/reviews/rev-1") return detailOverride;
+      if (path === "/v1/reviews/rev-1/submit" && init?.method === "POST") {
+        return {
+          sync_id: "rev-1",
+          version: 41,
+          deliveries: [
+            {
+              role: "origin",
+              conversation: "conv-unsaved-5",
+              device_fingerprint: "fp-desktop-1",
+              agent_sync_id: "agent-1",
+              project_sync_id: "proj-1",
+              text: "请修改设计文档",
+            },
+          ],
+        };
+      }
+      if (path === "/v1/reviews/rev-1/comments" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        if (body.body === "saved-fallback") {
+          return {
+            sync_id: "c-saved",
+            version: 42,
+            deliveries: [
+              {
+                role: "origin",
+                conversation: "conv-saved-9",
+                agent_sync_id: "agent-1",
+                project_sync_id: "proj-1",
+                text: "已保存会话评论",
+                comment_id: "c-saved",
+              },
+            ],
+          };
+        }
+        return {
+          sync_id: "c-queued",
+          version: 43,
+          deliveries: [
+            {
+              role: "origin",
+              conversation: "conv-unsaved-5",
+              device_fingerprint: "fp-desktop-1",
+              agent_sync_id: "agent-1",
+              project_sync_id: "proj-1",
+              text: "忙时排队回复",
+              comment_id: "c-queued",
+            },
+          ],
+        };
+      }
+      if (
+        path === "/v1/reviews/rev-1/comments/c-queued" &&
+        init?.method === "PATCH"
+      ) {
+        patchCalls.push({ path, body: JSON.parse(String(init.body)) });
+        return { sync_id: "c-queued", version: 44 };
+      }
+      if (
+        path === "/v1/reviews/rev-1/comments/c-queued" &&
+        init?.method === "DELETE"
+      ) {
+        return { sync_id: "c-queued", version: 45 };
+      }
+      if (path === "/v1/reviews/rev-1/resume" && init?.method === "POST") {
+        return {
+          sync_id: "rev-1",
+          version: 46,
+          deliveries: [
+            {
+              role: "origin",
+              conversation: "conv-unsaved-5",
+              device_fingerprint: "fp-desktop-1",
+              agent_sync_id: "agent-1",
+              project_sync_id: "proj-1",
+              text: "请继续",
+            },
+          ],
+        };
+      }
+      return undefined;
+    });
+
+    let busyNext = false;
+    const relayReq = vi.fn(async (method: unknown) => {
+      if (method === rpcMethods.runtimeRun && busyNext) {
+        throw new RelayError(ErrCodeSessionRunning, "running", null);
+      }
+      if (method === rpcMethods.runtimeSteer) {
+        return { queuedId: "q-55", cancellable: true };
+      }
+      if (method === rpcMethods.runtimeCancelSteer) {
+        return { removed: ["q-55"] };
+      }
+      return {};
+    });
+    withRelayClientMock.mockImplementation(async (target: string, fn) => {
+      relayTargets.push(target);
+      return fn({ request: relayReq });
+    });
+
+    const ports = createWebReviewPorts();
+
+    // 1. 「需修改」带 device_fingerprint：走 machineTarget
+    const submitRes = await ports.submit("rev-1", {
+      verdict: "changes",
+      summary: "请修改",
+      viewedRound: 1,
+    });
+    expect(submitRes?.delivery?.state).toBe("sent");
+    expect(relayTargets).toEqual([machineTarget("fp-desktop-1")]);
+
+    // 2. 评论不带 device_fingerprint（已保存会话）：回落 conversationTarget
+    relayTargets.length = 0;
+    const savedRes = await ports.comment("rev-1", { body: "saved-fallback" });
+    expect(savedRes?.delivery?.state).toBe("sent");
+    expect(relayTargets).toEqual([conversationTarget("conv-saved-9")]);
+
+    // 3. 忙时回复走 machineTarget 排队并 PATCH 回写 delivered_conversation + delivered_queue_id
+    relayTargets.length = 0;
+    busyNext = true;
+    const replyRes = await ports.reply("rev-1", "th-1", { body: "busy-reply" });
+    expect(replyRes?.delivery?.state).toBe("queued");
+    expect(relayTargets).toEqual([machineTarget("fp-desktop-1")]);
+    expect(patchCalls).toEqual([
+      {
+        path: "/v1/reviews/rev-1/comments/c-queued",
+        body: {
+          delivered_conversation: "conv-unsaved-5",
+          delivered_queue_id: "q-55",
+        },
+      },
+    ]);
+
+    // 4. 撤回、停止与继续均按同一 machineTarget 寻址
+    relayTargets.length = 0;
+    busyNext = false;
+    await ports.withdraw("rev-1", "c-queued");
+    await ports.stopWork("rev-1", "agent-1");
+    await ports.resumeWork("rev-1", "agent-1");
+    expect(relayTargets).toEqual([
+      machineTarget("fp-desktop-1"),
+      machineTarget("fp-desktop-1"),
+      machineTarget("fp-desktop-1"),
+    ]);
+
+    // 5. 无 origin_device_fingerprint 时撤回与停止回落 conversationTarget
+    relayTargets.length = 0;
+    detailOverride = {
+      ...SAMPLE_DETAIL_RESP,
+      review: {
+        ...SAMPLE_REVIEW_ITEM,
+        origin_conversation: "conv-saved-9",
+        origin_device_fingerprint: "",
+      },
+      plain_comments: [
+        {
+          sync_id: "c-queued",
+          review_sync_id: "rev-1",
+          actor_kind: "user",
+          body: "排队评论",
+          delivered_conversation: "conv-saved-9",
+          delivered_queue_id: "q-55",
+          createtime: 1700000000000,
+        },
+      ],
+    };
+    await ports.withdraw("rev-1", "c-queued");
+    await ports.stopWork("rev-1", "agent-1");
+    expect(relayTargets).toEqual([
+      conversationTarget("conv-saved-9"),
+      conversationTarget("conv-saved-9"),
+    ]);
   });
 });

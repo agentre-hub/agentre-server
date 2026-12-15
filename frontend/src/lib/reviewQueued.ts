@@ -17,11 +17,13 @@ import { EventSteerConsumed } from "@agentre-hub/agentre-wire";
 
 import { consumedSteerRefs } from "@/components/session/useSteerQueue";
 import { acquireRelayClient, type RelayLease } from "@/lib/relayClientPool";
-import { conversationTarget } from "@/lib/relayTarget";
+import { conversationTarget, machineTarget } from "@/lib/relayTarget";
 
 const QUEUED_STORAGE_KEY = "agentre:review-queued-steers";
+const QUEUED_FP_STORAGE_KEY = "agentre:review-queued-steers-fp";
 
 const queuedByConv = new Map<string, Set<string>>();
+const deviceFingerprintByConv = new Map<string, string>();
 const leasesByConv = new Map<
   string,
   { lease: RelayLease | null; active: boolean }
@@ -55,6 +57,17 @@ function hydrateFromStorage(): void {
         queuedByConv.set(conv, new Set(ids));
       }
     }
+    const rawFP = sessionStorage.getItem(QUEUED_FP_STORAGE_KEY);
+    if (rawFP) {
+      const parsedFP = JSON.parse(rawFP) as Record<string, unknown>;
+      if (parsedFP && typeof parsedFP === "object") {
+        for (const [conv, fp] of Object.entries(parsedFP)) {
+          if (typeof fp === "string" && fp.trim() && queuedByConv.has(conv)) {
+            deviceFingerprintByConv.set(conv, fp.trim());
+          }
+        }
+      }
+    }
   } catch {
     // 受限环境忽略存储读取失败。
   }
@@ -63,13 +76,24 @@ function hydrateFromStorage(): void {
 function persistToStorage(): void {
   try {
     const obj: Record<string, string[]> = {};
+    const fps: Record<string, string> = {};
     for (const [conv, set] of queuedByConv) {
-      if (set.size > 0) obj[conv] = Array.from(set);
+      if (set.size > 0) {
+        obj[conv] = Array.from(set);
+        const fp = deviceFingerprintByConv.get(conv);
+        if (fp) fps[conv] = fp;
+      }
     }
     if (Object.keys(obj).length === 0) {
       sessionStorage.removeItem(QUEUED_STORAGE_KEY);
+      sessionStorage.removeItem(QUEUED_FP_STORAGE_KEY);
     } else {
       sessionStorage.setItem(QUEUED_STORAGE_KEY, JSON.stringify(obj));
+      if (Object.keys(fps).length === 0) {
+        sessionStorage.removeItem(QUEUED_FP_STORAGE_KEY);
+      } else {
+        sessionStorage.setItem(QUEUED_FP_STORAGE_KEY, JSON.stringify(fps));
+      }
     }
   } catch {
     // 忽略存储配额错误。
@@ -84,6 +108,7 @@ function releaseLeaseIfEmpty(conversationId: string): void {
   const set = queuedByConv.get(conversationId);
   if (set && set.size > 0) return;
   queuedByConv.delete(conversationId);
+  deviceFingerprintByConv.delete(conversationId);
   const holder = leasesByConv.get(conversationId);
   if (!holder) return;
   holder.active = false;
@@ -109,8 +134,9 @@ function ensureConversationWatch(conversationId: string): void {
     if (ids.length > 0) removeQueuedIds(conversationId, ids, "consumed");
   };
 
+  const fp = deviceFingerprintByConv.get(conversationId);
   void acquireRelayClient(
-    conversationTarget(conversationId),
+    fp ? machineTarget(fp) : conversationTarget(conversationId),
     {
       onEvent: handleSteerEvent,
       onPreviewEvent: handleSteerEvent,
@@ -164,6 +190,7 @@ export function settleQueuedOnIdle(
 export function trackQueuedSteer(
   conversationId: string,
   queuedId: string,
+  deviceFingerprint?: string,
 ): void {
   if (!conversationId || !queuedId) return;
   hydrateFromStorage();
@@ -172,11 +199,18 @@ export function trackQueuedSteer(
     set = new Set();
     queuedByConv.set(conversationId, set);
   }
+  const fp = deviceFingerprint?.trim();
+  const fpUpdated = Boolean(
+    fp && deviceFingerprintByConv.get(conversationId) !== fp,
+  );
+  if (fp) deviceFingerprintByConv.set(conversationId, fp);
   const added = !set.has(queuedId);
   set.add(queuedId);
   ensureConversationWatch(conversationId);
-  if (added) {
+  if (added || fpUpdated) {
     persistToStorage();
+  }
+  if (added) {
     notify(conversationId, { kind: "added", ids: [queuedId] });
   }
 }
@@ -216,9 +250,11 @@ export function resetTrackedQueuedSteers(): void {
   }
   leasesByConv.clear();
   queuedByConv.clear();
+  deviceFingerprintByConv.clear();
   hydrated = false;
   try {
     sessionStorage.removeItem(QUEUED_STORAGE_KEY);
+    sessionStorage.removeItem(QUEUED_FP_STORAGE_KEY);
   } catch {
     // 忽略。
   }

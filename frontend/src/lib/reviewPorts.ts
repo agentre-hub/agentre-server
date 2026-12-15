@@ -1337,7 +1337,11 @@ export function createWebReviewPorts(): ReviewPorts {
 
       try {
         if (d.conversation) {
-          const outcome = await deliverToConversation(d.conversation, d.text);
+          const outcome = await deliverToConversation(
+            d.conversation,
+            d.text,
+            d.device_fingerprint,
+          );
           if (outcome.state === "queued") {
             anyQueued = true;
             // 仅当该评论恰好投递给 1 个会话且处于排队中时才记录队列句柄，
@@ -1389,9 +1393,45 @@ export function createWebReviewPorts(): ReviewPorts {
     return { state: "sent" };
   }
 
+  /**
+   * 有承载机器指纹时走 machineTarget（未保存的桌面会话在服务端无索引，只能按机器寻址），
+   * 缺指纹时回落 conversationTarget（已保存 / 镜像会话）。
+   */
+  function conversationRelayTarget(
+    conversationId: string,
+    deviceFingerprint?: string,
+  ): string {
+    const fp = deviceFingerprint?.trim();
+    return fp ? machineTarget(fp) : conversationTarget(conversationId);
+  }
+
+  function findConversationDeviceFingerprint(
+    review: {
+      origin_conversation?: string;
+      origin_device_fingerprint?: string;
+      reviewers?: Array<{
+        conversation?: string;
+        device_fingerprint?: string;
+      }>;
+    },
+    conversationId: string,
+  ): string | undefined {
+    if (
+      review.origin_conversation === conversationId &&
+      review.origin_device_fingerprint
+    ) {
+      return review.origin_device_fingerprint;
+    }
+    const reviewer = (review.reviewers ?? []).find(
+      (r) => r.conversation === conversationId && r.device_fingerprint,
+    );
+    return reviewer?.device_fingerprint || undefined;
+  }
+
   async function deliverToConversation(
     conversationId: string,
     text: string,
+    deviceFingerprint?: string,
   ): Promise<{ state: "sent" | "queued"; queuedId?: string }> {
     let ticket: { peerFingerprint?: string } | null = null;
     try {
@@ -1400,7 +1440,7 @@ export function createWebReviewPorts(): ReviewPorts {
       ticket = null;
     }
     return withRelayClient(
-      conversationTarget(conversationId),
+      conversationRelayTarget(conversationId, deviceFingerprint),
       async (client) => {
         try {
           await client.request(rpcMethods.runtimeRun, {
@@ -1427,7 +1467,7 @@ export function createWebReviewPorts(): ReviewPorts {
             text,
           });
           const qid = steer.queuedId || localId;
-          trackQueuedSteer(conversationId, qid);
+          trackQueuedSteer(conversationId, qid, deviceFingerprint);
           return {
             state: "queued" as const,
             queuedId: qid,
@@ -2091,8 +2131,9 @@ export function createWebReviewPorts(): ReviewPorts {
       }
       const conv = comment.delivered_conversation;
       const qid = comment.delivered_queue_id;
+      const fp = findConversationDeviceFingerprint(resp.review, conv);
       const cancelRes = await withRelayClient(
-        conversationTarget(conv),
+        conversationRelayTarget(conv, fp),
         (client) =>
           client.request(rpcMethods.runtimeCancelSteer, {
             conversationId: conv,
@@ -2124,7 +2165,8 @@ export function createWebReviewPorts(): ReviewPorts {
           ? resp.review.origin_conversation
           : undefined);
       if (!conv) return;
-      await withRelayClient(conversationTarget(conv), (client) =>
+      const fp = findConversationDeviceFingerprint(resp.review, conv);
+      await withRelayClient(conversationRelayTarget(conv, fp), (client) =>
         client.request(rpcMethods.runtimeAbort, { conversationId: conv }),
       );
       emit();
