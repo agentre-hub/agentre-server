@@ -164,3 +164,57 @@ func TestOps_MergeWithoutUpstream_SquashAndConflict(t *testing.T) {
 	})
 	assert.ErrorIs(t, err, gitkit.ErrSourceMoved)
 }
+
+// 规格「停用托管：只停止同步与新审阅使用托管，不删除仓库」「以后再启用托管：已存在的审阅留在原宿主」：
+// 停用后已有审阅照常看 diff、照常合并，但不再与上游同步（不拉也不推）。
+func TestOps_DisabledRepo_ExistingReviewsStillWork_NoUpstreamSync(t *testing.T) {
+	d := newTestSvc(t)
+	ctx := context.Background()
+
+	ctrl := gomock.NewController(t)
+	users := mock_user_repo.NewMockUserRepo(ctrl)
+	user_repo.RegisterUser(users)
+	t.Cleanup(func() { user_repo.RegisterUser(nil) })
+
+	row := &git_repo_entity.GitRepo{
+		ID:            13,
+		UserID:        7,
+		ProjectSyncID: "proj-off",
+		DefaultBranch: "main",
+		Status:        git_repo_entity.StatusDisabled,
+		UpstreamURL:   "https://upstream.invalid/acme/repo.git",
+		UpstreamState: git_repo_entity.UpstreamStateOK,
+	}
+	bareDir := d.svc.RepoDir(7, 13)
+	mainSHA, featSHA := seedBareRepoWithBranches(t, bareDir)
+
+	d.gitRepos.EXPECT().FindByProject(gomock.Any(), int64(7), "proj-off").Return(row, nil).Times(4)
+
+	heads, err := d.svc.Heads(ctx, 7, "proj-off")
+	require.NoError(t, err)
+	assert.Len(t, heads.Heads, 2)
+
+	rng, err := d.svc.Range(ctx, 7, "proj-off", "main", "feat", false)
+	require.NoError(t, err)
+	assert.Equal(t, mainSHA, rng.MergeBase)
+
+	fileRes, err := d.svc.FileAt(ctx, 7, "proj-off", featSHA, "feature.txt")
+	require.NoError(t, err)
+	assert.True(t, fileRes.Exists)
+
+	d.gitRepos.EXPECT().Find(gomock.Any(), int64(13)).Return(row, nil)
+	users.EXPECT().Find(gomock.Any(), int64(7)).Return(&user_entity.User{ID: 7, DisplayName: "Alice"}, nil)
+	d.gitRepos.EXPECT().UpdateSizeAndBranch(gomock.Any(), int64(13), gomock.Any(), "main", d.nowMs).Return(nil)
+
+	res, err := d.svc.Merge(ctx, 7, "proj-off", MergeInput{
+		Base:           "main",
+		Source:         "feat",
+		ExpectedSource: featSHA,
+		Method:         gitkit.MergeMethodSquash,
+		Title:          "Squash feat",
+	})
+	require.NoError(t, err)
+	assert.NotEmpty(t, res.MergedSHA)
+	assert.False(t, res.Pushed)
+	assert.Equal(t, UpstreamResultNone, res.Upstream.State)
+}

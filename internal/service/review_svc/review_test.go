@@ -1162,7 +1162,7 @@ func TestSubmit_CarriesOlderRoundDraftMarksAndTombstonesStale(t *testing.T) {
 	mkSame := &sync_entity.SyncObject{
 		ID: 11, Kind: sync_entity.KindReviewMark, SyncID: "mk-1-1",
 		Payload: mustJSON(t, syncwire.ReviewMarkPayload{
-			ReviewSyncID: testRevID, Round: 1, ItemID: "1-1", ActorKind: review.ActorUser, Mark: review.MarkChanges, Draft: true,
+			ReviewSyncID: testRevID, Round: 1, ItemID: "1-1", ActorKind: review.ActorUser, Mark: review.MarkApproved, Draft: true,
 		}),
 	}
 	mkChanged := &sync_entity.SyncObject{
@@ -1203,14 +1203,14 @@ func TestSubmit_CarriesOlderRoundDraftMarksAndTombstonesStale(t *testing.T) {
 		return nil
 	}).AnyTimes()
 
-	// 没有任何 summary 或草稿对话串，仅靠第 1 轮未变条目的草稿标记「要改」提交需修改。
+	// 第 1 轮未变条目上的「认可」草稿随本次提交带到当前轮（规格「认可过的条目在下一轮内容没变时保持认可」）。
 	res, err := New().Submit(env.ctx, SubmitInput{
-		UserID: testUID, ReviewRef: testRevID, Verdict: review.VerdictChanges,
+		UserID: testUID, ReviewRef: testRevID, Verdict: review.VerdictChanges, Summary: "请再改一下",
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 2, carried.Round, "未变条目的旧轮草稿标记应带到当前轮")
 	assert.False(t, carried.Draft)
-	assert.Equal(t, review.MarkChanges, carried.Mark)
+	assert.Equal(t, review.MarkApproved, carried.Mark)
 	assert.ElementsMatch(t, []int64{12, 13}, tombstoned, "内容已变与已删除条目的旧轮草稿标记应墓碑清理")
 	require.Len(t, res.Deliveries, 1)
 	assert.Contains(t, res.Deliveries[0].Text, "Same")

@@ -77,6 +77,23 @@ func (s *gitRepoSvc) requireEnabledRepo(ctx context.Context, userID int64, proje
 	return row, nil
 }
 
+// requireRepo 取本账号的托管仓库，不看是否停用：停用只停止同步与新审阅使用托管，
+// 已在托管宿主上的审阅仍要能看 diff、能合并。
+func (s *gitRepoSvc) requireRepo(ctx context.Context, userID int64, projectSyncID string) (*git_repo_entity.GitRepo, error) {
+	projectSyncID = strings.TrimSpace(projectSyncID)
+	if userID <= 0 || projectSyncID == "" {
+		return nil, i18n.NewNotFoundError(ctx, code.NotFound)
+	}
+	row, err := git_repo_repo.GitRepo().FindByProject(ctx, userID, projectSyncID)
+	if err != nil {
+		return nil, err
+	}
+	if row == nil {
+		return nil, i18n.NewNotFoundError(ctx, code.NotFound)
+	}
+	return row, nil
+}
+
 func (s *gitRepoSvc) bareKitRepo(row *git_repo_entity.GitRepo, env []string) gitkit.Repo {
 	if len(env) == 0 {
 		env = cleanGitEnv()
@@ -88,7 +105,7 @@ func (s *gitRepoSvc) bareKitRepo(row *git_repo_entity.GitRepo, env []string) git
 }
 
 func (s *gitRepoSvc) Heads(ctx context.Context, userID int64, projectSyncID string) (*HeadsResult, error) {
-	row, err := s.requireEnabledRepo(ctx, userID, projectSyncID)
+	row, err := s.requireRepo(ctx, userID, projectSyncID)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +120,7 @@ func (s *gitRepoSvc) Heads(ctx context.Context, userID int64, projectSyncID stri
 }
 
 func (s *gitRepoSvc) Range(ctx context.Context, userID int64, projectSyncID, base, head string, direct bool) (*RangeResult, error) {
-	row, err := s.requireEnabledRepo(ctx, userID, projectSyncID)
+	row, err := s.requireRepo(ctx, userID, projectSyncID)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +152,7 @@ func (s *gitRepoSvc) Range(ctx context.Context, userID int64, projectSyncID, bas
 }
 
 func (s *gitRepoSvc) FileAt(ctx context.Context, userID int64, projectSyncID, commit, path string) (*FileResult, error) {
-	row, err := s.requireEnabledRepo(ctx, userID, projectSyncID)
+	row, err := s.requireRepo(ctx, userID, projectSyncID)
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +168,7 @@ func (s *gitRepoSvc) FileAt(ctx context.Context, userID int64, projectSyncID, co
 }
 
 func (s *gitRepoSvc) Merge(ctx context.Context, userID int64, projectSyncID string, in MergeInput) (*MergeResult, error) {
-	row, err := s.requireEnabledRepo(ctx, userID, projectSyncID)
+	row, err := s.requireRepo(ctx, userID, projectSyncID)
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +187,8 @@ func (s *gitRepoSvc) Merge(ctx context.Context, userID int64, projectSyncID stri
 	}
 	defer unlock()
 
-	reloaded, err := s.reloadRepoUnderLock(ctx, row.ID, false)
+	// 锁内重读；停用的仓库照常合并（已有审阅留在原宿主），只是不再与上游同步。
+	reloaded, err := git_repo_repo.GitRepo().Find(ctx, row.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -178,12 +196,13 @@ func (s *gitRepoSvc) Merge(ctx context.Context, userID int64, projectSyncID stri
 		return nil, i18n.NewNotFoundError(ctx, code.NotFound)
 	}
 	row = reloaded
+	syncUpstream := row.IsEnabled() && row.UpstreamURL != ""
 
 	// 合并前尽力从上游快进基线分支，减少推回时的非快进冲突；
 	// 若当前基线已有待推合并或上游暂时不可达，不阻断托管仓库内的合并。
 	pendingForBase := row.UpstreamState == git_repo_entity.UpstreamStatePendingPush &&
 		(row.PendingPushBranch == "" || row.PendingPushBranch == in.Base)
-	if row.UpstreamURL != "" && !pendingForBase &&
+	if syncUpstream && !pendingForBase &&
 		(row.DefaultBranch == "" || in.Base == row.DefaultBranch) {
 		_ = s.syncLocked(ctx, row)
 	}
@@ -209,7 +228,7 @@ func (s *gitRepoSvc) Merge(ctx context.Context, userID int64, projectSyncID stri
 
 	s.refreshRepoMetaBestEffort(postCtx, row)
 
-	if row.UpstreamURL == "" {
+	if !syncUpstream {
 		return &MergeResult{
 			MergedSHA: res.SHA,
 			Pushed:    false,
