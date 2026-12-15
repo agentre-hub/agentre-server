@@ -288,18 +288,23 @@ function toReviewHost(
 function toReviewOrigin(
   item: ReviewItemDTO,
   agentMap: ReadonlyMap<string, ReviewAgent>,
+  deviceMap: ReadonlyMap<string, DeviceItem>,
 ): ReviewOrigin {
   // 契约 C5：origin_conversation 非空时一律按 session 展示，无论 origin_kind 写什么。
   if (item.origin_conversation) {
     const agent = item.origin_agent_sync_id
       ? resolvePerson("agent", item.origin_agent_sync_id, agentMap)
       : { kind: "me" as const };
+    // 来源会话在账号设备里认得到承载机器时带上它的设备 id，供网页端打开会话时寻址。
+    const originFp = item.origin_device_fingerprint?.trim();
+    const device = originFp ? deviceMap.get(originFp) : undefined;
     return {
       kind: "session",
       sessionId: item.origin_conversation,
       conversation: item.origin_conversation,
       title: item.origin_title || item.title,
       agent,
+      ...(device ? { device: String(device.id) } : {}),
     };
   }
   if (item.origin_kind === "agent" && item.origin_agent_sync_id) {
@@ -423,7 +428,7 @@ function toReviewSummary(
       ? { reviewerConversations }
       : {}),
     ...(Object.keys(reviewerVerdicts).length > 0 ? { reviewerVerdicts } : {}),
-    origin: toReviewOrigin(item, agentMap),
+    origin: toReviewOrigin(item, agentMap, deviceMap),
     ...(item.has_code ? { host: toReviewHost(item, deviceMap) } : {}),
     updatedAt: item.updatetime,
     needsMe: item.needs_me,

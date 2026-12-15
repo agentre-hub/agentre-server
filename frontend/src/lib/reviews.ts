@@ -586,7 +586,11 @@ export async function fetchLiveSessionsMap(
  * 仅凭 `GET /v1/reviews` 构造足以判断所属会话与 `needsMe` 的最小 `ReviewSummary`，
  * 避免在对话页默认收起侧边栏时额外触发 projects / agents / devices / git repos 查表。
  */
-export function toMinimalWorkSummary(item: ReviewItemDTO): ReviewSummary {
+export function toMinimalWorkSummary(
+  item: ReviewItemDTO,
+  // 直接作为 Array.prototype.map 的回调时第二个参数会是索引，这里只认设备名单。
+  deviceMap?: ReadonlyMap<string, { id: number }> | number,
+): ReviewSummary {
   const reviewers: ReviewSummary["reviewers"] = (item.reviewers ?? []).map(
     (r) =>
       r.kind === "agent" && r.agent_sync_id
@@ -613,6 +617,11 @@ export function toMinimalWorkSummary(item: ReviewItemDTO): ReviewSummary {
       }
     }
   }
+  const originFp = item.origin_device_fingerprint?.trim();
+  const originDevice =
+    originFp && deviceMap && typeof deviceMap !== "number"
+      ? deviceMap.get(originFp)
+      : undefined;
   const origin: ReviewSummary["origin"] = item.origin_conversation
     ? {
         kind: "session",
@@ -627,6 +636,7 @@ export function toMinimalWorkSummary(item: ReviewItemDTO): ReviewSummary {
               color: "",
             }
           : { kind: "me" },
+        ...(originDevice ? { device: String(originDevice.id) } : {}),
       }
     : { kind: "me" };
   return {

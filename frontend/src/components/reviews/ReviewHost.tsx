@@ -5,9 +5,11 @@ import {
   ReviewViewerContext,
   TranscriptPortsProvider,
   type ReviewNav,
+  type ReviewOrigin,
   type TranscriptPorts,
 } from "@agentre-hub/agentre-ui";
 
+import { sessionAddress } from "@/lib/sessionAddress";
 import { createServerTranscriptPorts } from "@/lib/transcriptPorts";
 
 const REVIEW_VIEWER = { localIsViewer: false };
@@ -49,8 +51,17 @@ export function useReviewNav(): ReviewNav {
     () => ({
       toList: () => navigate("/reviews"),
       toDetail: (reviewId) => navigate(reviewAddress(reviewId)),
-      openSession: (sessionId) =>
-        navigate(`/chat/${encodeURIComponent(sessionId)}`),
+      openSession: (sessionId: string, origin?: ReviewOrigin) => {
+        // 来源会话带着承载机器的设备 id 时走会话地址的寻址参数；已保存 / 镜像会话没有它时保持普通地址。
+        const raw = origin?.kind === "session" ? origin.device : undefined;
+        const device = raw && /^\d+$/.test(raw) ? Number(raw) : undefined;
+        navigate(
+          sessionAddress(
+            sessionId,
+            device !== undefined && device > 0 ? { device } : {},
+          ),
+        );
+      },
       openTask: (taskId) =>
         navigate(`/issues?task=${encodeURIComponent(taskId)}`),
     }),

@@ -10,6 +10,7 @@ import { RelayError } from "@/lib/relayClient";
 import { conversationTarget, machineTarget } from "@/lib/relayTarget";
 import { createReadonlyHostingPort } from "@/lib/gitHosting";
 import { createWebReviewPorts, resetSentDeliveryKeys } from "@/lib/reviewPorts";
+import { toMinimalWorkSummary } from "@/lib/reviews";
 
 const apiMock = vi.fn();
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -278,6 +279,12 @@ describe("createWebReviewPorts", () => {
     if (detail.origin.kind === "session") {
       expect(detail.origin.sessionId).toBe("conv-origin-1");
       expect(detail.origin.conversation).toBe("conv-origin-1");
+      expect(detail.origin.device).toBe("1");
+    }
+    const list = await ports.list();
+    expect(list[0].origin.kind).toBe("session");
+    if (list[0].origin.kind === "session") {
+      expect(list[0].origin.device).toBe("1");
     }
     expect(detail.host).toEqual({ kind: "server", online: true });
     expect(detail.upstream).toEqual({
@@ -289,6 +296,56 @@ describe("createWebReviewPorts", () => {
         reason: "bad token",
       },
     });
+  });
+
+  it("来源会话 origin 按设备指纹解析设备 id；缺指纹或认不到设备时不带 device", async () => {
+    installBaseApi((path) => {
+      if (path === "/v1/reviews/rev-unknown-fp") {
+        return {
+          ...SAMPLE_DETAIL_RESP,
+          review: {
+            ...SAMPLE_REVIEW_ITEM,
+            sync_id: "rev-unknown-fp",
+            origin_device_fingerprint: "fp-unknown",
+          },
+        };
+      }
+      if (path === "/v1/reviews/rev-no-fp") {
+        const { origin_device_fingerprint: _fingerprint, ...rest } =
+          SAMPLE_REVIEW_ITEM;
+        return {
+          ...SAMPLE_DETAIL_RESP,
+          review: { ...rest, sync_id: "rev-no-fp" },
+        };
+      }
+      return undefined;
+    });
+
+    const ports = createWebReviewPorts();
+    const unknown = await ports.get("rev-unknown-fp");
+    expect(unknown.origin.kind).toBe("session");
+    if (unknown.origin.kind === "session") {
+      expect("device" in unknown.origin).toBe(false);
+    }
+    const noFp = await ports.get("rev-no-fp");
+    expect(noFp.origin.kind).toBe("session");
+    if (noFp.origin.kind === "session") {
+      expect("device" in noFp.origin).toBe(false);
+    }
+  });
+
+  it("toMinimalWorkSummary 有设备名单时给来源会话补上设备 id，没有时省略", () => {
+    const devices = new Map([["fp-mac", { id: 7 }]]);
+    const withDevice = toMinimalWorkSummary(SAMPLE_REVIEW_ITEM, devices);
+    expect(withDevice.origin.kind).toBe("session");
+    if (withDevice.origin.kind === "session") {
+      expect(withDevice.origin.device).toBe("7");
+    }
+    const without = toMinimalWorkSummary(SAMPLE_REVIEW_ITEM);
+    expect(without.origin.kind).toBe("session");
+    if (without.origin.kind === "session") {
+      expect("device" in without.origin).toBe(false);
+    }
   });
 
   it("宿主分流与错误分类：托管走 HTTP，机器走中继，区分 offline / outdated / hosting / missing", async () => {
