@@ -425,6 +425,82 @@ describe("列表与详情", () => {
   });
 });
 
+describe("首屏加载与后台刷新交叠", () => {
+  it.each(["refresh-first", "initial-first"] as const)(
+    "首屏列表在途时来账号信号（%s）：两笔都回来后离开加载态，最新一期胜出，并补齐运行状态与执行设备",
+    async (order) => {
+      mockApi({
+        lastRuns: [
+          {
+            automation_sync_id: "auto-1",
+            status: "completed",
+            fired_at: 1_700_000_000_000,
+          },
+        ],
+      });
+      const ok = mockedApi.getMockImplementation()!;
+      const pendingLists: Array<{
+        resolve: (value: unknown) => void;
+        payload: unknown;
+      }> = [];
+      let listCount = 0;
+      mockedApi.mockImplementation((path: string, init?: RequestInit) => {
+        if (
+          path === "/v1/workspace/automations" &&
+          (init?.method ?? "GET") === "GET"
+        ) {
+          listCount += 1;
+          const first = listCount === 1;
+          return new Promise((resolve) => {
+            pendingLists.push({
+              resolve,
+              payload: {
+                automations: [
+                  automation({
+                    sync_id: "auto-1",
+                    name: first ? "stale review" : "fresh review",
+                  }),
+                  automation({ sync_id: "auto-2", name: "digest" }),
+                ],
+              },
+            });
+          });
+        }
+        return ok(path, init);
+      });
+
+      window.history.replaceState({}, "", "/automations");
+      render(<App />, { wrapper: ThemeProvider });
+      await screen.findByTestId("automations-page");
+      expect(await screen.findByText("Loading automations...")).toBeTruthy();
+      await waitFor(() => expect(pendingLists).toHaveLength(1));
+
+      // 首屏列表还没回来，账号通道先说工作区变了：后台刷新接踵发出。
+      deliver(accountChannel.AccountChannelSyncVersion);
+      await waitFor(() => expect(pendingLists).toHaveLength(2));
+
+      const [initial, refresh] = pendingLists;
+      const settleOrder =
+        order === "refresh-first" ? [refresh, initial] : [initial, refresh];
+      for (const request of settleOrder) {
+        await act(async () => {
+          request.resolve(request.payload);
+          await Promise.resolve();
+        });
+      }
+
+      expect(screen.queryByText("Loading automations...")).toBeNull();
+      expect(
+        (await screen.findAllByText("fresh review")).length,
+      ).toBeGreaterThan(0);
+      expect(screen.queryByText("stale review")).toBeNull();
+      expect(await nameInput()).toHaveProperty("value", "fresh review");
+      expect(await screen.findByText(/Last .* · Completed/)).toBeTruthy();
+      expect(await screen.findByText("Runs on mac-mini")).toBeTruthy();
+    },
+  );
+});
+
 describe("保存：指针语义与拒绝码", () => {
   it("只改提示词时，请求体里只有 prompt 一个键", async () => {
     mockApi();

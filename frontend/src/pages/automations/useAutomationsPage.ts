@@ -207,6 +207,11 @@ export function useAutomationsPage({
   /** 本页刚删掉的标识：刷新时它「消失了」是预期内的，不该当成别处删除。 */
   const locallyDeletedRef = React.useRef<Set<string>>(new Set());
   const listReqRef = React.useRef(0);
+  // 已经落屏的那一期列表代号：更新的响应先到之后，迟到的旧响应（包括首屏那次）不能把它盖回去。
+  const listAppliedRef = React.useRef(0);
+  // 首屏还没进过 ready：首屏请求与接管它的后台刷新谁先成功，谁负责把首屏收尾。
+  const initialPendingRef = React.useRef(true);
+  const initialReqRef = React.useRef(0);
   const lastRunsReqRef = React.useRef(0);
   const runsReqRef = React.useRef(0);
   // 数着「用户正等着结果」的运行记录加载：静默刷新顶掉这样一次加载时，它接过那次
@@ -444,7 +449,18 @@ export function useAutomationsPage({
       try {
         const list = await fetchAutomations();
         if (req !== listReqRef.current) return null;
+        if (req < listAppliedRef.current) return null;
+        listAppliedRef.current = req;
         setItems(list);
+        if (initialPendingRef.current) {
+          // 首屏列表还没回来（或失败了）时这次刷新先到了：由它把首屏收尾，
+          // 否则首屏请求被自己顶掉后就永远停在加载态。
+          initialPendingRef.current = false;
+          setLoadError(null);
+          setLoadState("ready");
+          void loadDevices();
+          void refreshLastRuns();
+        }
 
         if (opts?.preferId !== undefined) {
           const target =
@@ -507,27 +523,58 @@ export function useAutomationsPage({
         return null;
       }
     },
-    [autoSelect, clearSelection, enterSelect, ids, loadWebhook, t],
+    [
+      autoSelect,
+      clearSelection,
+      enterSelect,
+      ids,
+      loadDevices,
+      loadWebhook,
+      refreshLastRuns,
+      t,
+    ],
   );
 
   // 首次加载（以及失败之后点重试）。
   useAliveEffect(
     (alive) => {
       const req = ++listReqRef.current;
+      const attempt = ++initialReqRef.current;
+      const lastReq = ++lastRunsReqRef.current;
       void (async () => {
         try {
           const [list, last] = await Promise.all([
             fetchAutomations(),
             fetchAutomationLastRuns().catch(() => [] as AutomationLastRun[]),
           ]);
-          if (!alive() || req !== listReqRef.current) return;
-          setItems(list);
-          setLastRuns(
-            new Map(last.map((run) => [run.automation_sync_id, run] as const)),
-          );
+          if (!alive() || attempt !== initialReqRef.current) return;
+          // 等待期间已有更新的列表响应落屏（例如账号信号触发的刷新）：旧的首屏
+          // 不能把它盖回去，只补完首屏还没做完的收尾。
+          const superseded = listAppliedRef.current >= req;
+          if (!superseded) {
+            listAppliedRef.current = req;
+            setItems(list);
+          }
+          if (lastReq === lastRunsReqRef.current) {
+            setLastRuns(
+              new Map(
+                last.map((run) => [run.automation_sync_id, run] as const),
+              ),
+            );
+          }
+          if (superseded) {
+            if (initialPendingRef.current) {
+              initialPendingRef.current = false;
+              setLoadError(null);
+              setLoadState("ready");
+              void loadDevices();
+            }
+            return;
+          }
           // 用户在这份名单回来之前就点了「新建」：别拿刚读到的那条覆盖他的草稿，
           // 也别把他的新建态关掉（窄屏上点「＋」之后会看起来什么都没发生）。
           if (creatingRef.current) {
+            initialPendingRef.current = false;
             setLoadState("ready");
             return;
           }
@@ -539,10 +586,13 @@ export function useAutomationsPage({
           const target = keep ?? (autoSelect ? (list[0] ?? null) : null);
           if (target) enterSelect(target);
           else clearSelection();
+          initialPendingRef.current = false;
           setLoadState("ready");
           void loadDevices();
         } catch (err) {
-          if (!alive() || req !== listReqRef.current) return;
+          if (!alive() || attempt !== initialReqRef.current) return;
+          // 更新的刷新已经把列表落屏：首屏这次失败不能把页面按成失败态。
+          if (listAppliedRef.current > req) return;
           setLoadError(failureOf(err, t("automation.loadFailedWhat")));
           setLoadState("failed");
         }
