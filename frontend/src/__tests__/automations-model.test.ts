@@ -5,7 +5,7 @@
  * 两者之间的换算、以及「这次请求到底提到了哪些键」全在这里。没有一行 React：指针语义
  * （只发用户改过的键）、密钥值不出网页、拒绝码落到哪个字段，都靠这一个文件说得清。
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { AUTOMATION_CODES } from "@/lib/errorCodes";
 import { ApiError } from "@/lib/api";
@@ -60,6 +60,17 @@ function draftOf(over: Partial<AutomationItem> = {}) {
   const ids = createSyncIdRegistry();
   const wire = item(over);
   return { ids, wire, draft: automationToDraft(wire, ids) };
+}
+
+/**
+ * 把「本机时区」钉成固定值：默认值来自运行环境，CI 跑在 UTC、开发机在 +08:00，
+ * 直接断言「Asia/Shanghai」等于把断言绑在机器上。用完必须 restore。
+ */
+function stubRuntimeZone(zone: string) {
+  const real = Intl.DateTimeFormat().resolvedOptions();
+  return vi
+    .spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions")
+    .mockReturnValue({ ...real, timeZone: zone });
 }
 
 describe("线上定义 → 编辑器草稿", () => {
@@ -118,18 +129,33 @@ describe("线上定义 → 编辑器草稿", () => {
     });
   });
 
-  it("空引用落成 null / 空串，时区缺失退回默认值", () => {
-    const { draft } = draftOf({
-      project_sync_id: "",
-      agent_sync_id: "",
-      schedule_timezone: "",
-      llm_provider_key: "",
-      llm_model_key: "",
-    });
-    expect(draft.projectId).toBeNull();
-    expect(draft.agentId).toBeNull();
-    expect(draft.schedule.timezone).toBe("Asia/Shanghai");
-    expect(draft.modelTarget).toBe("");
+  it("空引用落成 null / 空串，时区缺失退回本机时区", () => {
+    const zone = stubRuntimeZone("Europe/Berlin");
+    try {
+      const { draft } = draftOf({
+        project_sync_id: "",
+        agent_sync_id: "",
+        schedule_timezone: "",
+        llm_provider_key: "",
+        llm_model_key: "",
+      });
+      expect(draft.projectId).toBeNull();
+      expect(draft.agentId).toBeNull();
+      // 线上没给时区：草稿用的是这台机器/这个浏览器所在的时区，而不是某个写死的值。
+      expect(draft.schedule.timezone).toBe("Europe/Berlin");
+      expect(draft.modelTarget).toBe("");
+    } finally {
+      zone.mockRestore();
+    }
+  });
+
+  it("线上给了时区就照着线上，不去读本机时区", () => {
+    const zone = stubRuntimeZone("Europe/Berlin");
+    try {
+      expect(draftOf().draft.schedule.timezone).toBe("Asia/Shanghai");
+    } finally {
+      zone.mockRestore();
+    }
   });
 });
 
