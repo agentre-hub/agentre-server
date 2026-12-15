@@ -4,8 +4,9 @@ go 1.27.4
 
 require (
 	github.com/DATA-DOG/go-sqlmock v1.5.2
-	github.com/agentre-hub/agentre/pkg/syncwire v0.0.0-20261214143423-20278bb775a7
-	github.com/agentre-hub/agentre/pkg/wire v0.0.0-20261214143423-20278bb775a7
+	github.com/agentre-hub/agentre/pkg/gitkit v0.0.0-20261214211314-b9b42be980d6
+	github.com/agentre-hub/agentre/pkg/syncwire v0.0.0-20261214211314-b9b42be980d6
+	github.com/agentre-hub/agentre/pkg/wire v0.0.0-20261214211314-b9b42be980d6
 	github.com/alicebob/miniredis/v2 v2.38.0
 	github.com/andybalholm/brotli v1.2.2
 	github.com/cago-frame/cago v0.0.0-20260904093313-91f5dd45559c
@@ -21,6 +22,7 @@ require (
 	github.com/smartystreets/goconvey v1.8.1
 	github.com/stretchr/testify v1.11.1
 	go.opentelemetry.io/otel v1.44.0
+	go.opentelemetry.io/otel/metric v1.44.0
 	go.opentelemetry.io/otel/sdk v1.44.0
 	go.uber.org/mock v0.6.0
 	go.uber.org/zap v1.28.0
@@ -141,7 +143,6 @@ require (
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc v1.44.0 // indirect
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.44.0 // indirect
 	go.opentelemetry.io/otel/exporters/prometheus v0.66.0 // indirect
-	go.opentelemetry.io/otel/metric v1.44.0 // indirect
 	go.opentelemetry.io/otel/sdk/metric v1.44.0 // indirect
 	go.opentelemetry.io/otel/trace v1.44.0 // indirect
 	go.opentelemetry.io/proto/otlp v1.10.0 // indirect
