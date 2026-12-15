@@ -816,7 +816,8 @@ func parseReviewSnapshot(rows []*sync_entity.SyncObject) *reviewSnapshot {
 				Reason:           p.Reason,
 			}
 			snap.activitiesByReview[p.ReviewSyncID] = append(snap.activitiesByReview[p.ReviewSyncID], ra)
-			if p.ActorKind == review.ActorUser && p.Kind == review.ActivitySubmitted {
+			// 「我发起 / 审阅过」与桌面端同一口径：我的任何活动、评论与清单标记都算参与过。
+			if p.ActorKind == review.ActorUser {
 				snap.userParticipated[p.ReviewSyncID] = true
 			}
 			if p.Kind == review.ActivityCreated || p.Kind == review.ActivityPushed {
@@ -902,6 +903,9 @@ func parseReviewSnapshot(rows []*sync_entity.SyncObject) *reviewSnapshot {
 				Mark:             p.Mark,
 				Draft:            p.Draft,
 			})
+			if p.ActorKind == review.ActorUser {
+				snap.userParticipated[p.ReviewSyncID] = true
+			}
 		}
 	}
 

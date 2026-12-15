@@ -241,6 +241,47 @@ func TestList_OnePassCountsAndFilters(t *testing.T) {
 	assert.Equal(t, 2, it.ChecklistCount)
 }
 
+// 规格「「待我处理」：…或者我发起 / 审阅过、状态为已通过但未合并」：我在会话里手动发起、只指派了 agent
+// 审阅者并由它通过的带代码审阅，网页端与桌面端一样算进待我处理（桌面端按我的任何活动、评论与清单标记计）。
+func TestList_NeedsMe_ApprovedReviewIStartedOrMarked(t *testing.T) {
+	approved := func(syncID string) syncwire.ReviewPayload {
+		return syncwire.ReviewPayload{
+			ProjectSyncID: testProjID, Title: "Code " + syncID,
+			SourceBranch: "feat/a", BaseBranch: "main", HostKind: review.HostServer,
+			OriginKind: review.OriginSession, OriginConversation: "conv-" + syncID,
+			Reviewers: []syncwire.ReviewReviewerPayload{{Kind: review.ActorAgent, AgentSyncID: testAgent1, Verdict: review.VerdictApprove, VerdictRound: 1}},
+			Status:    review.StatusApproved, Round: 1, HeadSHA: testSHA1, ApprovedHead: testSHA1,
+		}
+	}
+	const revStarted, revMarked, revAgent = "01JREVW00000000000000000S1", "01JREVW00000000000000000M1", "01JREVW00000000000000000A1"
+	created := syncwire.ReviewActivityPayload{ReviewSyncID: revStarted, Kind: review.ActivityCreated, ActorKind: review.ActorUser, At: 100, Round: 1}
+	agentCreated := syncwire.ReviewActivityPayload{ReviewSyncID: revMarked, Kind: review.ActivityCreated, ActorKind: review.ActorAgent, ActorAgentSyncID: testAgent1, At: 100, Round: 1}
+	mark := syncwire.ReviewMarkPayload{ReviewSyncID: revMarked, Round: 1, ItemID: "1-1", ActorKind: review.ActorUser, Mark: review.MarkApproved}
+	agentOnly := syncwire.ReviewActivityPayload{ReviewSyncID: revAgent, Kind: review.ActivityCreated, ActorKind: review.ActorAgent, ActorAgentSyncID: testAgent1, At: 100, Round: 1}
+
+	env := newTestEnv(t, false)
+	env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, reviewReadKinds).Return([]*sync_entity.SyncObject{
+		{ID: 1, UserID: testUID, Kind: sync_entity.KindReview, SyncID: revStarted, Payload: mustJSON(t, approved(revStarted))},
+		{ID: 2, UserID: testUID, Kind: sync_entity.KindReview, SyncID: revMarked, Payload: mustJSON(t, approved(revMarked))},
+		{ID: 3, UserID: testUID, Kind: sync_entity.KindReview, SyncID: revAgent, Payload: mustJSON(t, approved(revAgent))},
+		{ID: 4, UserID: testUID, Kind: sync_entity.KindReviewActivity, SyncID: "act-s", Payload: mustJSON(t, created)},
+		{ID: 5, UserID: testUID, Kind: sync_entity.KindReviewActivity, SyncID: "act-m", Payload: mustJSON(t, agentCreated)},
+		{ID: 6, UserID: testUID, Kind: sync_entity.KindReviewMark, SyncID: "mk-m", Payload: mustJSON(t, mark)},
+		{ID: 7, UserID: testUID, Kind: sync_entity.KindReviewActivity, SyncID: "act-a", Payload: mustJSON(t, agentOnly)},
+	}, nil)
+
+	res, err := New().List(env.ctx, ListQuery{UserID: testUID})
+	require.NoError(t, err)
+	needs := map[string]bool{}
+	for _, it := range res.Items {
+		needs[it.SyncID] = it.NeedsMe
+	}
+	assert.True(t, needs[revStarted], "我发起的已通过审阅算待我处理")
+	assert.True(t, needs[revMarked], "我标过清单的已通过审阅算待我处理")
+	assert.False(t, needs[revAgent], "我从未参与的不算")
+	assert.Equal(t, int64(2), res.NeedsMeCount)
+}
+
 // Given agent 回复了一条评论或撤回了一条评论（审阅行本身没有变化），
 // When 再次读取列表，Then revision 变化，控制台据此刷新；没有变化时保持不变。
 func TestList_RevisionFollowsEveryReviewRow(t *testing.T) {
