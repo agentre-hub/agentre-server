@@ -949,6 +949,78 @@ describe("fetchLiveSessionsMap: 未镜像到账号的桌面端会话经中继回
     expect(second[conv].step).toBeUndefined();
   });
 
+  it("会话先转 idle 后再开新一轮且新轮未发工具调用（或跳过大量帧越过边界），不残留上一轮步骤", async () => {
+    const conv = "conv-desk-idle-then-turn2";
+    const frames = denseWindow(conv, 1, 5, "old-turn-cmd");
+    let lifecycle = "running";
+    let latestSeq = 200;
+
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === "/v1/devices") {
+        return {
+          devices: [makeDevice({ fingerprint: "fp-mac", online: true })],
+        };
+      }
+      if (path === "/v1/agent-sessions/lookup") return { items: [] };
+      throw new Error(`unexpected api: ${path}`);
+    });
+    withRelayClientMock.mockImplementation(
+      async (
+        _target: unknown,
+        fn: (client: {
+          request: (method: unknown, params: unknown) => Promise<unknown>;
+          attach: () => Promise<{ latestSeq: number }>;
+        }) => Promise<unknown>,
+      ) =>
+        fn({
+          attach: async () => ({ latestSeq }),
+          request: async (method: unknown, params: unknown) => {
+            if (method === rpcMethods.sessionList) {
+              return create(rpcMethods.sessionList.response, {
+                sessions: [
+                  {
+                    conversationId: conv,
+                    peerFingerprint: "fp-mac",
+                    lifecycleState: lifecycle,
+                    waitingForInput: false,
+                    latestSeq: BigInt(latestSeq),
+                    lastMessageAt: BigInt(1_700_000_000_000),
+                  },
+                ],
+              });
+            }
+            if (method === rpcMethods.sessionPull) {
+              return pullFromTranscript(frames)(
+                params as { cursor?: bigint; limit?: number },
+              );
+            }
+            throw new Error(`unexpected method: ${String(method)}`);
+          },
+        }),
+    );
+
+    const deviceByConv = new Map([[conv, "fp-mac"]]);
+    const first = await fetchLiveSessionsMap([conv], deviceByConv);
+    expect(first[conv].step).toBe("Bash: old-turn-cmd");
+
+    // 上一轮结束转 idle：下次轮询不再拉帧。
+    lifecycle = "idle";
+    frames.push(runResultDoneNotification(201, conv));
+    latestSeq = 201;
+    const idleRes = await fetchLiveSessionsMap([conv], deviceByConv);
+    expect(idleRes[conv].state).toBe("idle");
+
+    // 新一轮开始后短时间内吐出超过一页正文帧（没有工具调用），拉取窗口跳过了 seq 201 的边界。
+    lifecycle = "running";
+    for (let seq = 202; seq <= 520; seq += 1) {
+      frames.push(textNotification(seq, conv));
+    }
+    latestSeq = 520;
+    const turn2 = await fetchLiveSessionsMap([conv], deviceByConv);
+    expect(turn2[conv].state).toBe("running");
+    expect(turn2[conv].step).toBeUndefined();
+  });
+
   it("新的一页里没有工具调用时，保留同一轮的步骤", async () => {
     const conv = "conv-desk-keep";
     const frames = denseWindow(conv, 301, 310, "sleep 25");

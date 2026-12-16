@@ -620,7 +620,7 @@ func TestReviewActions_GivenSimpleTransitions_ThenMappedToTheService(t *testing.
 			name: "open_thread",
 			action: &agentrewire.CtlReviewAction{Ref: "00000001",
 				Action: &agentrewire.CtlReviewAction_OpenThread{OpenThread: &agentrewire.CtlReviewOpenThreadAction{
-					Anchor: review.AnchorFileLine, Path: "a.go", Side: review.SideSource,
+					Anchor: review.AnchorCode, Path: "a.go", Side: review.SideSource,
 					StartLine: 3, EndLine: 4, Body: "这里要改", Snippet: "old code",
 					Attachments: []*agentrewire.CtlAttachment{{Sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", Name: "a.png"}},
 				}}},
@@ -628,7 +628,7 @@ func TestReviewActions_GivenSimpleTransitions_ThenMappedToTheService(t *testing.
 				rh.reviews.EXPECT().CreateThread(gomock.Any(), gomock.Any()).DoAndReturn(
 					func(_ any, in review_svc.CreateThreadInput) (*review_svc.ThreadMutationResult, error) {
 						assert.Equal(t, "00000001", in.ReviewRef)
-						assert.Equal(t, review.AnchorFileLine, in.Anchor)
+						assert.Equal(t, review.AnchorCode, in.Anchor)
 						assert.Equal(t, "a.go", in.Path)
 						assert.Equal(t, 3, in.StartLine)
 						assert.Equal(t, "old code", in.Snippet)
@@ -1079,4 +1079,123 @@ func TestReviewAction_GivenNoAction_ThenBadRequest(t *testing.T) {
 	_, err := rh.do(t, fromAgentred, reviewAction(&agentrewire.CtlReviewAction{Ref: "00000001"}), false)
 	require.Error(t, err)
 	assert.Equal(t, 400, statusOf(t, err))
+}
+
+func TestOpenThread_GivenAttachmentAnchors_ThenResolvesSHAAndRefusesMissingOrNonImage(t *testing.T) {
+	const (
+		r1NoteSHA = "1111111111111111111111111111111111111111111111111111111111111111"
+		r2NoteSHA = "2222222222222222222222222222222222222222222222222222222222222222"
+		r2ImgSHA  = "3333333333333333333333333333333333333333333333333333333333333333"
+	)
+	detailWithAttachments := func() *review_svc.DetailResult {
+		d := sampleDetail()
+		d.Review.Round = 2
+		d.Rounds = []review_svc.RoundView{
+			{
+				Round: 1,
+				Attachments: []review_svc.AttachmentView{
+					{ID: r1NoteSHA[:12], SHA256: r1NoteSHA, Name: "notes.md", MIME: "text/markdown"},
+				},
+			},
+			{
+				Round: 2,
+				Attachments: []review_svc.AttachmentView{
+					{ID: r2NoteSHA[:12], SHA256: r2NoteSHA, Name: "notes.md", MIME: "text/markdown"},
+					{ID: r2ImgSHA[:12], SHA256: r2ImgSHA, Name: "shot.png", MIME: "image/png", Width: 800, Height: 600},
+				},
+			},
+		}
+		return d
+	}
+
+	t.Run("whole-file attachment resolves current round sha256", func(t *testing.T) {
+		rh := setupReviews(t)
+		rh.reviews.EXPECT().Get(gomock.Any(), userID, gomock.Any()).Return(detailWithAttachments(), nil).Times(2)
+		rh.reviews.EXPECT().CreateThread(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ any, in review_svc.CreateThreadInput) (*review_svc.ThreadMutationResult, error) {
+				assert.Equal(t, review.AnchorFile, in.Anchor)
+				assert.Equal(t, "notes.md", in.Path)
+				assert.Equal(t, r2NoteSHA, in.AttachmentSHA256)
+				return &review_svc.ThreadMutationResult{SyncID: "th-1", CommentSyncID: "cm-1"}, nil
+			})
+
+		resp, err := rh.do(t, fromAgentred, reviewAction(&agentrewire.CtlReviewAction{
+			Ref: "00000001",
+			Action: &agentrewire.CtlReviewAction_OpenThread{OpenThread: &agentrewire.CtlReviewOpenThreadAction{
+				Anchor: review.AnchorFile, Path: "notes.md", Body: "整份说明需要补充",
+			}},
+		}), false)
+		require.NoError(t, err)
+		assert.Nil(t, resp.GetReviewAction().GetRefusal())
+	})
+
+	t.Run("missing whole-file attachment refused as not_found without CreateThread", func(t *testing.T) {
+		rh := setupReviews(t)
+		rh.reviews.EXPECT().Get(gomock.Any(), userID, gomock.Any()).Return(detailWithAttachments(), nil).AnyTimes()
+
+		resp, err := rh.do(t, fromAgentred, reviewAction(&agentrewire.CtlReviewAction{
+			Ref: "00000001",
+			Action: &agentrewire.CtlReviewAction_OpenThread{OpenThread: &agentrewire.CtlReviewOpenThreadAction{
+				Anchor: review.AnchorFile, Path: "ghost.md", Body: "不存在",
+			}},
+		}), false)
+		require.NoError(t, err)
+		require.NotNil(t, resp.GetReviewAction().GetRefusal())
+		assert.Equal(t, review.ErrNotFound.Code, resp.GetReviewAction().GetRefusal().GetCode())
+	})
+
+	t.Run("image pin resolves image sha256 and refuses non-image attachment", func(t *testing.T) {
+		rh := setupReviews(t)
+		rh.reviews.EXPECT().Get(gomock.Any(), userID, gomock.Any()).Return(detailWithAttachments(), nil).Times(2)
+		rh.reviews.EXPECT().CreateThread(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ any, in review_svc.CreateThreadInput) (*review_svc.ThreadMutationResult, error) {
+				assert.Equal(t, review.AnchorImage, in.Anchor)
+				assert.Equal(t, "shot.png", in.Path)
+				assert.Equal(t, r2ImgSHA, in.AttachmentSHA256)
+				return &review_svc.ThreadMutationResult{SyncID: "th-img", CommentSyncID: "cm-img"}, nil
+			})
+
+		resp, err := rh.do(t, fromAgentred, reviewAction(&agentrewire.CtlReviewAction{
+			Ref: "00000001",
+			Action: &agentrewire.CtlReviewAction_OpenThread{OpenThread: &agentrewire.CtlReviewOpenThreadAction{
+				Anchor: review.AnchorImage, Path: "shot.png", X: 25, Y: 50, Body: "按钮偏左",
+			}},
+		}), false)
+		require.NoError(t, err)
+		assert.Nil(t, resp.GetReviewAction().GetRefusal())
+
+		rh2 := setupReviews(t)
+		rh2.reviews.EXPECT().Get(gomock.Any(), userID, gomock.Any()).Return(detailWithAttachments(), nil).AnyTimes()
+		resp2, err := rh2.do(t, fromAgentred, reviewAction(&agentrewire.CtlReviewAction{
+			Ref: "00000001",
+			Action: &agentrewire.CtlReviewAction_OpenThread{OpenThread: &agentrewire.CtlReviewOpenThreadAction{
+				Anchor: review.AnchorImage, Path: "notes.md", X: 25, Y: 50, Body: "非图片",
+			}},
+		}), false)
+		require.NoError(t, err)
+		require.NotNil(t, resp2.GetReviewAction().GetRefusal())
+		assert.Equal(t, review.ErrInvalidInput.Code, resp2.GetReviewAction().GetRefusal().GetCode())
+	})
+
+	t.Run("file_line on base side resolves previous round sha256", func(t *testing.T) {
+		rh := setupReviews(t)
+		rh.reviews.EXPECT().Get(gomock.Any(), userID, gomock.Any()).Return(detailWithAttachments(), nil).Times(2)
+		rh.reviews.EXPECT().CreateThread(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ any, in review_svc.CreateThreadInput) (*review_svc.ThreadMutationResult, error) {
+				assert.Equal(t, review.AnchorFileLine, in.Anchor)
+				assert.Equal(t, "notes.md", in.Path)
+				assert.Equal(t, r1NoteSHA, in.AttachmentSHA256)
+				return &review_svc.ThreadMutationResult{SyncID: "th-fl", CommentSyncID: "cm-fl"}, nil
+			})
+
+		resp, err := rh.do(t, fromAgentred, reviewAction(&agentrewire.CtlReviewAction{
+			Ref: "00000001",
+			Action: &agentrewire.CtlReviewAction_OpenThread{OpenThread: &agentrewire.CtlReviewOpenThreadAction{
+				Anchor: review.AnchorFileLine, Path: "notes.md", Side: review.SideBase,
+				StartLine: 1, EndLine: 2, Snippet: "old", Body: "旧版这里有误",
+			}},
+		}), false)
+		require.NoError(t, err)
+		assert.Nil(t, resp.GetReviewAction().GetRefusal())
+	})
 }

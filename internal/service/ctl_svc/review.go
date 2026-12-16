@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/agentre-hub/agentre/pkg/gitkit"
@@ -179,25 +180,7 @@ func (s *ctlSvc) reviewAction(
 	case *agentrewire.CtlReviewAction_Merge:
 		return s.mergeReview(ctx, caller, ref, act.Merge)
 	case *agentrewire.CtlReviewAction_OpenThread:
-		in := act.OpenThread
-		if _, err := s.reviewWriter().CreateThread(ctx, review_svc.CreateThreadInput{
-			UserID:      caller.UserID,
-			ReviewRef:   ref,
-			Anchor:      in.GetAnchor(),
-			Path:        in.GetPath(),
-			Side:        in.GetSide(),
-			StartLine:   int(in.GetStartLine()),
-			EndLine:     int(in.GetEndLine()),
-			X:           in.GetX(),
-			Y:           in.GetY(),
-			ItemID:      in.GetItem(),
-			Snippet:     in.GetSnippet(),
-			Body:        in.GetBody(),
-			Attachments: fromCtlAttachments(in.GetAttachments()),
-		}); err != nil {
-			return s.reviewFailure(ctx, caller.UserID, ref, err)
-		}
-		return s.actionResult(ctx, caller.UserID, ref, nil)
+		return s.openReviewThread(ctx, caller, ref, act.OpenThread)
 	case *agentrewire.CtlReviewAction_Reply:
 		in := act.Reply
 		threadRef, err := s.resolveReviewThreadRef(ctx, caller.UserID, ref, in.GetThread())
@@ -270,6 +253,87 @@ func (s *ctlSvc) reviewAction(
 	default:
 		return nil, badRequest("review action is required: create, ready, submit, close, reopen, merge, open_thread, reply, comment, resolve, mark or link_conversation")
 	}
+}
+
+// openReviewThread 在账号端打开对话串。附件类锚点（file / image / file_line）在协议里只带
+// 附件名、不带 sha256，这里与桌面端同口径按轮次解析并校验附件存在性（image 另校验图片类型），
+// 把解析到的 AttachmentSHA256 写入对话串，避免后续轮次替换附件后锚点漂移或落出悬空对话串。
+func (s *ctlSvc) openReviewThread(
+	ctx context.Context, caller Caller, ref string, in *agentrewire.CtlReviewOpenThreadAction,
+) (*agentrewire.CtlReviewActionResult, error) {
+	anchor := strings.TrimSpace(in.GetAnchor())
+	path := strings.TrimSpace(in.GetPath())
+	side := strings.TrimSpace(in.GetSide())
+
+	var attachmentSHA string
+	switch anchor {
+	case review.AnchorFile, review.AnchorImage, review.AnchorFileLine:
+		detail, err := s.reviewWriter().Get(ctx, caller.UserID, ref)
+		if err != nil {
+			return s.reviewFailure(ctx, caller.UserID, ref, err)
+		}
+		targetRound := detail.Review.Round
+		if anchor == review.AnchorFileLine && side == review.SideBase {
+			targetRound--
+			if targetRound < 1 {
+				return s.reviewFailure(ctx, caller.UserID, detail.Review.SyncID, &review.Error{
+					Code:   review.ErrInvalidInput.Code,
+					Detail: "no previous round for --side base",
+				})
+			}
+		}
+		att := findRoundAttachmentView(detail, targetRound, path)
+		if att == nil {
+			return s.reviewFailure(ctx, caller.UserID, detail.Review.SyncID, &review.Error{
+				Code:   review.ErrNotFound.Code,
+				Detail: fmt.Sprintf("attachment %q not found in round %d", path, targetRound),
+			})
+		}
+		if anchor == review.AnchorImage && att.Width <= 0 && !strings.HasPrefix(strings.ToLower(att.MIME), "image/") {
+			return s.reviewFailure(ctx, caller.UserID, detail.Review.SyncID, &review.Error{
+				Code:   review.ErrInvalidInput.Code,
+				Detail: fmt.Sprintf("attachment %q is not an image", path),
+			})
+		}
+		attachmentSHA = att.SHA256
+	}
+
+	if _, err := s.reviewWriter().CreateThread(ctx, review_svc.CreateThreadInput{
+		UserID:           caller.UserID,
+		ReviewRef:        ref,
+		Anchor:           anchor,
+		Path:             path,
+		AttachmentSHA256: attachmentSHA,
+		Side:             side,
+		StartLine:        int(in.GetStartLine()),
+		EndLine:          int(in.GetEndLine()),
+		X:                in.GetX(),
+		Y:                in.GetY(),
+		ItemID:           in.GetItem(),
+		Snippet:          in.GetSnippet(),
+		Body:             in.GetBody(),
+		Attachments:      fromCtlAttachments(in.GetAttachments()),
+	}); err != nil {
+		return s.reviewFailure(ctx, caller.UserID, ref, err)
+	}
+	return s.actionResult(ctx, caller.UserID, ref, nil)
+}
+
+func findRoundAttachmentView(detail *review_svc.DetailResult, round int, name string) *review_svc.AttachmentView {
+	if detail == nil || name == "" {
+		return nil
+	}
+	for i := range detail.Rounds {
+		if detail.Rounds[i].Round != round {
+			continue
+		}
+		for j := range detail.Rounds[i].Attachments {
+			if detail.Rounds[i].Attachments[j].Name == name {
+				return &detail.Rounds[i].Attachments[j]
+			}
+		}
+	}
+	return nil
 }
 
 // resolveReviewThreadRef 把本审阅内对话串的短标识（同步标识末 8 位等唯一后缀）解析成完整

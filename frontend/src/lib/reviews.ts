@@ -803,10 +803,15 @@ async function fetchRelayLiveByDevice(
                 // 幂等 attach 交回的 latestSeq 停在首次接管那一刻，之后不再增长：只按它回溯尾部一页
                 // 会一直重读同一段旧窗口。已拉到的地方才是真正的前沿，从它接着拉；落后超过一页时
                 // 只补尾部窗口（更早的帧对「最近一次工具调用」已经没有意义）。
+                const prevCursor = relayStepCursor.get(conv) ?? 0;
                 let from = Math.max(
-                  relayStepCursor.get(conv) ?? 0,
+                  prevCursor,
                   latestSeq - RELAY_STEP_TAIL_LIMIT,
                 );
+                // 拉取起点越过未读区间时，跳过的内容里可能含轮次边界，先清掉旧步骤以免串轮。
+                if (from > prevCursor) {
+                  relayStepSeen.delete(conv);
+                }
                 for (let page = 0; page < RELAY_STEP_MAX_PAGES; page += 1) {
                   const pulled = await client.request(rpcMethods.sessionPull, {
                     conversationId: conv,
@@ -926,6 +931,7 @@ async function runBatchLookup(
       const relay = relayByConv.get(conv);
       if (!relay) {
         relayActiveConvs.delete(conv);
+        relayStepSeen.delete(conv);
         lastKnownLive.set(conv, { state: "unknown", since: 0, queuedIds: [] });
         continue;
       }
@@ -933,6 +939,7 @@ async function runBatchLookup(
         relayActiveConvs.add(conv);
       } else {
         relayActiveConvs.delete(conv);
+        relayStepSeen.delete(conv);
         settleQueuedOnIdle(conv, queuedAtRequest.get(conv) ?? []);
       }
       noteArrangeLookup(conv, relay.state, requestedAt);
@@ -947,6 +954,8 @@ async function runBatchLookup(
       continue;
     }
     relayActiveConvs.delete(conv);
+    relayStepSeen.delete(conv);
+    relayStepCursor.delete(conv);
     if (state === "unknown") {
       lastKnownLive.set(conv, { state: "unknown", since: 0, queuedIds: [] });
       continue;
