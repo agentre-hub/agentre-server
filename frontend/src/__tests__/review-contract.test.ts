@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  ErrCodeMethodNotFound,
   EventSteerConsumed,
   rpcMethods,
   type EventFrame,
@@ -368,6 +369,52 @@ describe("reviewPorts 真实契约回归测试（items 1-15）", () => {
     });
   });
 
+  it("4b. 机器宿主版本过旧时合并被拒写明需要升级（hostOutdated），离线仍是 hostUnavailable", async () => {
+    installApi();
+    const ports = createWebReviewPorts();
+
+    // 取源分支头时对方不认识方法 → 版本过旧
+    withRelayClientMock.mockRejectedValueOnce(
+      new RelayError(ErrCodeMethodNotFound, "method not found", null),
+    );
+    const r1 = await ports.merge("rev-sync-1", "squash");
+    expect(r1).toMatchObject({ ok: false, reason: "hostOutdated" });
+
+    // 头提交能取到、合并方法不存在 → 同样是版本过旧
+    const relayReq = vi.fn(async (method: unknown) => {
+      if (method === rpcMethods.workspaceFsGitHeads) {
+        return pbGitHeads({
+          heads: [
+            { name: "main", sha: "base2222222222", current: false },
+            { name: "feat/review", sha: "aaaaaaa1111111", current: true },
+          ],
+          defaultBase: "main",
+        });
+      }
+      if (method === rpcMethods.workspaceFsGitRange) {
+        return pbGitRange({
+          mergeBase: "fork0000000000",
+          head: "aaaaaaa1111111",
+          baseSha: "base2222222222",
+          commits: [{ sha: "aaaaaaa1111111", subject: "feat: first" }],
+        });
+      }
+      throw new RelayError(ErrCodeMethodNotFound, "method not found", null);
+    });
+    withRelayClientMock.mockImplementation(async (_target, fn) =>
+      fn({ request: relayReq }),
+    );
+    const r2 = await ports.merge("rev-sync-1", "squash");
+    expect(r2).toMatchObject({ ok: false, reason: "hostOutdated" });
+
+    // 对方离线 → 宿主不可用
+    withRelayClientMock.mockRejectedValueOnce(
+      new RelayError(-1, "peer offline", null),
+    );
+    const r3 = await ports.merge("rev-sync-1", "squash");
+    expect(r3).toMatchObject({ ok: false, reason: "hostUnavailable" });
+  });
+
   it("5. 无陈旧 detailCache：并发共享一次在飞 GET，落定后下次重新拉取新轮次", async () => {
     let getCount = 0;
     let currentRound = 1;
@@ -488,6 +535,12 @@ describe("reviewPorts 真实契约回归测试（items 1-15）", () => {
     const allDeliv = await ports.deliverables!("rev-sync-1", { kind: "all" });
     const removedItem = allDeliv.items.find((i) => i.name === "shot.png");
     expect(removedItem?.status).toBe("deleted");
+    // 交付说明没有自己的附件：附件只作为各自的卡片出现，不在说明里再列一遍。
+    expect(allDeliv.items.length).toBeGreaterThan(0);
+    expect(allDeliv.noteAttachments).toEqual([]);
+    expect(
+      (await ports.get("rev-sync-1")).descriptionAttachments,
+    ).toBeUndefined();
 
     // 7. 增量视图：过滤 unchanged
     const incDeliv = await ports.deliverables!("rev-sync-1", {
@@ -688,6 +741,64 @@ describe("reviewPorts 真实契约回归测试（items 1-15）", () => {
     );
     expect(emitted).toHaveBeenCalledTimes(2);
     unsub();
+  });
+
+  it("11b. 移开审阅者后停止它正在审的会话，并把移开带来的「审阅已通过」消息发给来源会话；被拒绝时不停会话", async () => {
+    let removeRefused = false;
+    installApi((path, init) => {
+      if (
+        path === "/v1/reviews/rev-sync-1/reviewers/agent-rev" &&
+        init?.method === "DELETE"
+      ) {
+        if (removeRefused) {
+          throw new ApiError(409, "has verdict", 409);
+        }
+        return {
+          sync_id: "rev-sync-1",
+          version: 90,
+          deliveries: [
+            {
+              role: "origin",
+              conversation: "conv-origin-1",
+              device_fingerprint: "fp-mac",
+              text: "审阅已通过",
+            },
+          ],
+        };
+      }
+      return undefined;
+    });
+    const calls: { method: unknown; params: Record<string, unknown> }[] = [];
+    withRelayClientMock.mockImplementation(async (_target, fn) =>
+      fn({
+        request: async (method: unknown, params: Record<string, unknown>) => {
+          calls.push({ method, params });
+          return {};
+        },
+      }),
+    );
+
+    const ports = createWebReviewPorts();
+    await ports.setReviewer("rev-sync-1", "agent-rev", false);
+
+    expect(calls.filter((c) => c.method === rpcMethods.runtimeAbort)).toEqual([
+      {
+        method: rpcMethods.runtimeAbort,
+        params: { conversationId: "conv-rev-1" },
+      },
+    ]);
+    expect(
+      calls
+        .filter((c) => c.method === rpcMethods.runtimeRun)
+        .map((c) => c.params.userText),
+    ).toEqual(["审阅已通过"]);
+
+    calls.length = 0;
+    removeRefused = true;
+    await expect(
+      ports.setReviewer("rev-sync-1", "agent-rev", false),
+    ).rejects.toThrow();
+    expect(calls).toEqual([]);
   });
 
   it("12 & 13. subscribeLive 仅投影变化时回调；本浏览器排队的 queuedIds 随 steer_consumed / 轮末移除", async () => {

@@ -851,10 +851,8 @@ function toReviewDetail(
 
   return {
     ...summary,
+    // 交付说明没有自己的附件：本轮附件是交付物里各自的一项，不再挂到说明下面重复一遍。
     description: currentRound?.note ?? "",
-    ...(currentRound?.attachments?.length
-      ? { descriptionAttachments: currentRound.attachments.map(toAttachment) }
-      : {}),
     ...(checklist.length > 0 ? { checklist } : {}),
     rounds,
     threads,
@@ -931,6 +929,18 @@ function classifyGitErrorCode(code: string): HostUnavailableReason {
     return "missing";
   }
   return "offline";
+}
+
+/** 经中继调机器宿主失败时的合并拒绝：对方版本过旧写明要升级，其余按宿主不可用。 */
+function relayMergeFailure(err: unknown): MergeResult {
+  return {
+    ok: false,
+    reason:
+      classifyRelayHostFailure(err) === "outdated"
+        ? "hostOutdated"
+        : "hostUnavailable",
+    detail: err instanceof Error ? err.message : undefined,
+  };
 }
 
 function mapMergeRefusal(code: string): MergeRefusal | null {
@@ -2024,7 +2034,7 @@ export function createWebReviewPorts(): ReviewPorts {
 
       return {
         note: targetRound?.note ?? "",
-        noteAttachments: (targetRound?.attachments ?? []).map(toAttachment),
+        noteAttachments: [],
         ...(prevRound
           ? {
               noteChanged: (targetRound?.note ?? "") !== (prevRound.note ?? ""),
@@ -2104,12 +2114,35 @@ export function createWebReviewPorts(): ReviewPorts {
     },
 
     async setReviewer(id: string, agentId: string, on: boolean): Promise<void> {
+      // 移开前记下这位审阅者正在审的会话：移开成功后随之停止，被拒绝时不停。
+      let stopReviewer: (() => Promise<unknown>) | undefined;
+      if (!on) {
+        const before = await loadDetailShared(id);
+        const conv =
+          (before.review.reviewers ?? []).find(
+            (r) => r.kind === "agent" && r.agent_sync_id === agentId,
+          )?.conversation ?? "";
+        if (conv) {
+          const fp = findConversationDeviceFingerprint(before.review, conv);
+          const relayTarget = fp ? machineTarget(fp) : conversationTarget(conv);
+          stopReviewer = () =>
+            withRelayClient(relayTarget, (client) =>
+              client.request(rpcMethods.runtimeAbort, { conversationId: conv }),
+            );
+        }
+      }
       const res = on
         ? await addReviewReviewer(id, agentId)
         : await removeReviewReviewer(id, agentId);
-      const delivery = on
-        ? await deliverAll(id, res.sync_id, res.version, res.deliveries)
-        : undefined;
+      // 停止失败（会话已结束、机器离线）不影响已完成的移开。
+      await stopReviewer?.().catch(() => {});
+      // 移开可能让审阅变成已通过：server 带回的「审阅已通过」消息照常投递。
+      const delivery = await deliverAll(
+        id,
+        res.sync_id,
+        res.version,
+        res.deliveries,
+      );
       emit();
       if (delivery?.state === "failed") {
         throw new Error(delivery.error || i18n.t("reviews.delivery.failed"));
@@ -2304,11 +2337,7 @@ export function createWebReviewPorts(): ReviewPorts {
           rev.source_branch,
         );
       } catch (err) {
-        return {
-          ok: false,
-          reason: "hostUnavailable",
-          detail: err instanceof Error ? err.message : undefined,
-        };
+        return relayMergeFailure(err);
       }
       if (!liveHead || !rev.approved_head || liveHead !== rev.approved_head) {
         return { ok: false, reason: "sourceMoved" };
@@ -2420,11 +2449,7 @@ export function createWebReviewPorts(): ReviewPorts {
           }),
         );
       } catch (err) {
-        return {
-          ok: false,
-          reason: "hostUnavailable",
-          detail: err instanceof Error ? err.message : undefined,
-        };
+        return relayMergeFailure(err);
       }
       if (rpcRes.errorCode) {
         const refusal = mapMergeRefusal(rpcRes.errorCode);
