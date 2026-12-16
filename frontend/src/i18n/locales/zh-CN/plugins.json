@@ -1,0 +1,17 @@
+{
+  "officialSourceName": "官方来源",
+  "notFoundBanner": "找不到这个插件，它可能已被卸载或只存在于另一台设备上。",
+  "dismissNotice": "知道了",
+  "oauth": {
+    "success": "插件已完成登录。",
+    "cancelled": "已取消插件登录。",
+    "expired": "插件登录已过期，请重新发起。",
+    "offline": "设备已离线，未能完成插件登录。",
+    "failed": "插件登录失败，请检查设备状态后重试。",
+    "popupBlocked": "浏览器拦截了登录弹窗，请点击打开登录页继续。",
+    "openSignIn": "打开登录页"
+  },
+  "secretsPartialFailed": "未能将密钥下发到以下设备：{{devices}}。这些设备会显示「需要配置」，可在那里补充填写。",
+  "versionConflict": "此插件刚被其他设备或窗口修改，请刷新后重试。",
+  "gitSubdirRequired": "此仓库包含多个插件，请指定子目录：{{paths}}"
+}

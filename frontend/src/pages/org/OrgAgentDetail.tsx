@@ -28,6 +28,7 @@ import {
   DialogShellSubmit,
   isOrgSystemAgent,
   OrgPlacementField,
+  Switch,
   Textarea,
   OrgToolList,
   resolveOrgReportTo,
@@ -100,6 +101,7 @@ export function OrgAgentDetail(props: OrgAgentDetailProps) {
   const [deleteOpen, setDeleteOpen] = React.useState(false);
 
   const tools = parseToolsJSON(agent.tools_json);
+  const uiEnabled = agent.ui_enabled !== false;
   const avatarIcon = agent.avatar_icon ?? "";
 
   const save = useOrgSaveState();
@@ -284,6 +286,35 @@ export function OrgAgentDetail(props: OrgAgentDetailProps) {
       />
     </div>
   );
+  const uiCardsField = (
+    <div
+      data-slot="agent-section-ui-cards"
+      className="flex min-w-0 items-start justify-between gap-3 rounded-md bg-field-fill px-3 py-2.5"
+    >
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <label
+          htmlFor="org-agent-ui-enabled"
+          className="block text-xs font-medium text-foreground"
+        >
+          {t("org.detail.uiCards.label")}
+        </label>
+        <p
+          id="org-agent-ui-enabled-desc"
+          className="text-2xs text-muted-foreground"
+        >
+          {t("org.detail.uiCards.description")}
+        </p>
+      </div>
+      <Switch
+        id="org-agent-ui-enabled"
+        aria-describedby="org-agent-ui-enabled-desc"
+        checked={uiEnabled}
+        onCheckedChange={(checked) => saveIfChanged({ ui_enabled: checked })}
+        // 无边框面不用 border 边宽类，改用 1px 内边距保持滑块视觉位置一致。
+        className="mt-0.5 shrink-0 border-0 p-[1px]"
+      />
+    </div>
+  );
   const toolList = (
     <OrgToolList
       toolKeys={ORG_TOOL_KEYS}
@@ -358,12 +389,14 @@ export function OrgAgentDetail(props: OrgAgentDetailProps) {
               {t("org.detail.columns.behavior")}
             </h3>
             {promptField}
+            {!isMobile && uiCardsField}
             {!isMobile && toolList}
           </section>
 
           {execSection}
-          {/* 手机上是单列流，顺序按规格：身份 → 系统提示词 → 在哪儿跑 → 工具；
-              桌面三栏里工具跟在提示词下面，形态不变。 */}
+          {/* 手机上是单列流，顺序按规格：身份 → 系统提示词 → 在哪儿跑 → 卡片与工具；
+              桌面三栏里卡片开关与工具跟在提示词下面，形态不变。 */}
+          {isMobile && uiCardsField}
           {isMobile && toolList}
         </div>
       </div>

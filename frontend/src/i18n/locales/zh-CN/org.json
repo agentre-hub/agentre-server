@@ -44,6 +44,10 @@
     },
     "systemPrompt": "系统提示词",
     "systemPromptPlaceholder": "每行一条指令",
+    "uiCards": {
+      "label": "需要时在对话里画卡片",
+      "description": "允许这个 Agent 在回答里画出可操作的计算、对比或表单卡片。"
+    },
     "skills": {
       "noDevice": "现在没有能跑这份引擎配置的设备，列不出可添加的包；已授权的仍可移除。",
       "loading": "正在问这台机器装了些什么……",

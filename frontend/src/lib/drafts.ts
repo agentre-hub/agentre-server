@@ -27,7 +27,10 @@ import type {
 import { useAliveEffect } from "@/hooks/use-alive-effect";
 import { accountStore } from "@/lib/localStore";
 
-export type Draft = ChatComposerDraft;
+export type Draft = ChatComposerDraft & {
+  /** 从网页应用等外部入口填入新对话草稿时附带的来源名，清空或发出后清除。 */
+  source?: string;
+};
 
 const KIND = "draft";
 
@@ -123,6 +126,7 @@ export function useComposerDraft({
 }): (draft: Draft) => void {
   /** 用户（或输入框）已经报过草稿：恢复晚到时不能盖掉它。 */
   const touched = useRef(false);
+  const sourceRef = useRef<string | undefined>(undefined);
   const pending = useRef<{ key: string; draft: Draft } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const keyRef = useRef(draftKey);
@@ -141,14 +145,22 @@ export function useComposerDraft({
   }, []);
 
   const report = useCallback(
-    (draft: Draft) => {
+    (rawDraft: Draft) => {
       touched.current = true;
+      const empty = isEmptyDraft(rawDraft);
+      if (empty) {
+        sourceRef.current = undefined;
+      }
+      const nextSource = rawDraft.source ?? sourceRef.current;
+      const draft: Draft = nextSource
+        ? { ...rawDraft, source: nextSource }
+        : rawDraft;
       const handle = handleRef.current;
       if (handle) liveDrafts.set(handle, draft);
       onChangeRef.current?.(draft);
       const key = keyRef.current;
       if (!key) return;
-      if (isEmptyDraft(draft)) {
+      if (empty) {
         // 发出或清空：撤掉还没触发的保存，立刻删——否则防抖会把它写回来。
         if (timer.current !== null) clearTimeout(timer.current);
         timer.current = null;
@@ -170,7 +182,16 @@ export function useComposerDraft({
     void (async () => {
       const draft = seed ?? (await draftStore.get(draftKey));
       if (!alive || !draft || touched.current || isEmptyDraft(draft)) return;
-      handleRef.current?.restoreDraft(draft.text, draft.images);
+      const src = draft.source?.trim() || undefined;
+      sourceRef.current = src;
+      if (src && draft.text) {
+        if (draft.images.length > 0) {
+          handleRef.current?.restoreDraft("", draft.images);
+        }
+        handleRef.current?.insertText(draft.text, { source: src });
+      } else {
+        handleRef.current?.restoreDraft(draft.text, draft.images);
+      }
     })();
     return () => {
       alive = false;

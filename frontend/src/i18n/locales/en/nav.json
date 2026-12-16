@@ -4,6 +4,8 @@
   "issues": "Board",
   "devices": "Devices",
   "org": "Org",
+  "plugins": "Plugins",
+  "apps": "Apps",
   "settings": "Settings",
   "stats": "Activity stats",
   "orgAgents": "Organization"

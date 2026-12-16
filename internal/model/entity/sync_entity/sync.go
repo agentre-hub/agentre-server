@@ -34,6 +34,10 @@ const (
 	// 记忆条目：归属以 owner_kind + owner_sync_id 引用 agent / 部门 / 项目；删除归属方时
 	// 控制台一并给名下记忆落墓碑（workspace_svc.cascadeMemoryDelete）。
 	KindMemory = syncwire.KindMemory
+	// 插件市场来源、插件定义（不含密钥值）与单文件网页应用。
+	KindPluginSource = syncwire.KindPluginSource
+	KindPlugin       = syncwire.KindPlugin
+	KindWebApp       = syncwire.KindWebApp
 )
 
 // SyncObject 是同步组的一行。

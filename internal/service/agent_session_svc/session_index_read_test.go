@@ -754,3 +754,26 @@ func TestSessionIndex_ProjectAxis_LocationOfAGoneProject_CountsAsUnassigned(t *t
 	assert.Equal(t, "unassigned-project", page.Groups[0].Scope)
 	assert.Equal(t, int64(2), page.Groups[0].Total)
 }
+
+func TestSessionIndex_ProjectsOriginOnlyWhenPresent(t *testing.T) {
+	ctx, mSummary, _, _, svc := setupMirrorReadTest(t)
+
+	mSummary.EXPECT().CountSummaries(ctx, gomock.Any()).Return(int64(3), nil)
+	mSummary.EXPECT().ListSummariesPage(ctx, gomock.Any()).Return([]*agent_session_entity.SessionSummary{
+		{ConversationID: "conv-app", OriginKind: "app", OriginName: "状态面板"},
+		{ConversationID: "conv-plugin", OriginKind: "plugin", OriginName: "Telegram", OriginPerson: "小明"},
+		{ConversationID: "conv-human"},
+	}, nil)
+
+	page, err := svc.SessionIndex(ctx, SessionIndexQuery{UserID: 7, Axis: AxisTime, Scope: "time"})
+	require.NoError(t, err)
+	require.Len(t, page.Items, 3)
+
+	require.NotNil(t, page.Items[0].Origin)
+	assert.Equal(t, &SavedSessionOriginView{Kind: "app", Name: "状态面板"}, page.Items[0].Origin)
+
+	require.NotNil(t, page.Items[1].Origin)
+	assert.Equal(t, &SavedSessionOriginView{Kind: "plugin", Name: "Telegram", Person: "小明"}, page.Items[1].Origin)
+
+	assert.Nil(t, page.Items[2].Origin)
+}

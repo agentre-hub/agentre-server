@@ -2,6 +2,7 @@ package testutils
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
 )
@@ -16,15 +17,44 @@ var SyncVersionRoutes = []string{
 	"GET " + syncwire.PathEngineSnapshot,
 	"POST " + syncwire.PathProviderLease,
 	"POST " + syncwire.PathDeviceFacts,
+	"POST " + syncwire.PathDeviceSelfPluginToolAllow,
+	"POST " + syncwire.PathDeviceSelfPluginPeople,
 }
 
 // SetSyncVersion 只给 SyncVersionRoutes 里的请求带上本仓的同步版本。别的端点一律不带：
 // 给它们误装了版本检查时，各自现有的用例会当场得到 426。
 func SetSyncVersion(req *http.Request) {
 	for _, route := range SyncVersionRoutes {
-		if route == req.Method+" "+req.URL.Path {
+		method, pattern, ok := strings.Cut(route, " ")
+		if !ok || method != req.Method {
+			continue
+		}
+		if matchRoutePattern(pattern, req.URL.Path) {
 			req.Header.Set(syncwire.HeaderContractVersion, syncwire.ContractVersion)
 			return
 		}
 	}
+}
+
+func matchRoutePattern(pattern, actual string) bool {
+	if pattern == actual {
+		return true
+	}
+	pSegs := strings.Split(pattern, "/")
+	aSegs := strings.Split(actual, "/")
+	if len(pSegs) != len(aSegs) {
+		return false
+	}
+	for i := range pSegs {
+		if strings.HasPrefix(pSegs[i], ":") {
+			if aSegs[i] == "" {
+				return false
+			}
+			continue
+		}
+		if pSegs[i] != aSegs[i] {
+			return false
+		}
+	}
+	return true
 }

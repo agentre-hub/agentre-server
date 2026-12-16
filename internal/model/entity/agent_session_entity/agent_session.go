@@ -106,6 +106,11 @@ type SessionSummary struct {
 	// CLIModel 仅 fixed 时非空。空有含义（跟随绑定），与 ProviderKey 同理不补默认。
 	CLIModelMode string `gorm:"column:cli_model_mode;default:''"`
 	CLIModel     string `gorm:"column:cli_model;default:''"`
+	// OriginKind / OriginName / OriginPerson 镜像对端报出的外部发起来源（应用或插件）；
+	// 三者皆空表示由人直接发起。
+	OriginKind   string `gorm:"column:origin_kind;default:''"`
+	OriginName   string `gorm:"column:origin_name;default:''"`
+	OriginPerson string `gorm:"column:origin_person;default:''"`
 	LastReadAt   int64  `gorm:"column:last_read_at;default:0"`
 	Createtime   int64  `gorm:"column:createtime;default:0"`
 	Updatetime   int64  `gorm:"column:updatetime;default:0"`

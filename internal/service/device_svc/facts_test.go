@@ -21,6 +21,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo/mock_device_facts_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo/mock_device_repo"
+	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
 )
 
 const factsNow = int64(1700000005000)
@@ -66,6 +67,7 @@ func TestFactsReport_GivenASessionRunningDevice_ThenTheWholeReportIsStoredUnderT
 	for _, kind := range []string{device_entity.KindDesktop, device_entity.KindAgentred} {
 		t.Run(kind, func(t *testing.T) {
 			_, mF, svc := setupFactsTest(t)
+			mF.EXPECT().FindByDevice(gomock.Any(), int64(42)).Return(nil, nil)
 			mF.EXPECT().Upsert(gomock.Any(), gomock.Any()).DoAndReturn(
 				func(_ context.Context, f *device_facts_entity.DeviceFacts) error {
 					assert.Equal(t, int64(7), f.UserID)
@@ -130,10 +132,112 @@ func TestFactsReport_GivenAReportOverTheWholeReportLimit_ThenRequestEntityTooLar
 
 func TestFactsReport_GivenTheStoreFails_ThenServerError(t *testing.T) {
 	_, mF, svc := setupFactsTest(t)
+	mF.EXPECT().FindByDevice(gomock.Any(), int64(42)).Return(nil, nil).AnyTimes()
 	mF.EXPECT().Upsert(gomock.Any(), gomock.Any()).Return(errors.New("db down"))
+	signals := recordExchangeSignals(t)
 
 	err := svc.Report(context.Background(), ReportFactsInput{UserID: 7, DeviceID: 42, Kind: device_entity.KindDesktop, Report: sampleReport()})
 	requireHTTPError(t, err, http.StatusInternalServerError, code.ServerError)
+	assert.Empty(t, signals.ofType(accountchan_svc.FrameTypeDevicePresence))
+}
+
+type failingAccountChan struct {
+	calls int
+	err   error
+}
+
+func (f *failingAccountChan) Broadcast(context.Context, int64, accountchan_svc.Frame) error {
+	f.calls++
+	return f.err
+}
+
+func (f *failingAccountChan) Subscribe(context.Context, int64) (accountchan_svc.Subscription, error) {
+	return nil, accountchan_svc.ErrChannelUnconfigured
+}
+
+// 设备首次上报或内容有实质变化时，向该账号发一条 device_presence 通知前端重读。
+func TestFactsReport_GivenChangedContent_ThenSignalsDevicePresence(t *testing.T) {
+	t.Run("first report", func(t *testing.T) {
+		_, mF, svc := setupFactsTest(t)
+		mF.EXPECT().FindByDevice(gomock.Any(), int64(42)).Return(nil, nil)
+		mF.EXPECT().Upsert(gomock.Any(), gomock.Any()).Return(nil)
+		signals := recordExchangeSignals(t)
+
+		err := svc.Report(context.Background(), ReportFactsInput{
+			UserID: 7, DeviceID: 42, Kind: device_entity.KindAgentred, Report: sampleReport(),
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []heardFrame{
+			{accountID: 7, frame: accountchan_svc.Frame{Type: accountchan_svc.FrameTypeDevicePresence}},
+		}, signals.ofType(accountchan_svc.FrameTypeDevicePresence))
+	})
+
+	t.Run("plugin state changed", func(t *testing.T) {
+		_, mF, svc := setupFactsTest(t)
+		prevReport := sampleReport()
+		prevReport.Plugins = []syncwire.DevicePlugin{
+			{SyncID: "plg-1", Key: "demo", State: syncwire.PluginStateNeedsConfig, MissingConfig: []string{"API_KEY"}},
+		}
+		prevRow, err := device_facts_entity.New(7, 42, prevReport, 1700000001000)
+		require.NoError(t, err)
+
+		nextReport := sampleReport()
+		nextReport.CollectedAt = 1700000002000
+		nextReport.Plugins = []syncwire.DevicePlugin{
+			{
+				SyncID:     "plg-1",
+				Key:        "demo",
+				State:      syncwire.PluginStateReady,
+				SecretsSet: []string{"API_KEY"},
+				Tools:      []syncwire.DevicePluginTool{{Name: "ping"}},
+			},
+		}
+		mF.EXPECT().FindByDevice(gomock.Any(), int64(42)).Return(prevRow, nil)
+		mF.EXPECT().Upsert(gomock.Any(), gomock.Any()).Return(nil)
+		signals := recordExchangeSignals(t)
+
+		err = svc.Report(context.Background(), ReportFactsInput{
+			UserID: 7, DeviceID: 42, Kind: device_entity.KindAgentred, Report: nextReport,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []heardFrame{
+			{accountID: 7, frame: accountchan_svc.Frame{Type: accountchan_svc.FrameTypeDevicePresence}},
+		}, signals.ofType(accountchan_svc.FrameTypeDevicePresence))
+	})
+}
+
+// 仅 collected_at / reported_at 变化、上报内容完全相同时不得发信号，避免定时上报引发无谓刷新。
+func TestFactsReport_GivenUnchangedContent_ThenDoesNotSignal(t *testing.T) {
+	_, mF, svc := setupFactsTest(t)
+	prevRow := storedFacts(t, 7, 42, 1700000001000)
+	mF.EXPECT().FindByDevice(gomock.Any(), int64(42)).Return(prevRow, nil)
+	mF.EXPECT().Upsert(gomock.Any(), gomock.Any()).Return(nil)
+	signals := recordExchangeSignals(t)
+
+	nextReport := sampleReport()
+	nextReport.CollectedAt = 1700000099000
+	err := svc.Report(context.Background(), ReportFactsInput{
+		UserID: 7, DeviceID: 42, Kind: device_entity.KindAgentred, Report: nextReport,
+	})
+	require.NoError(t, err)
+	assert.Empty(t, signals.ofType(accountchan_svc.FrameTypeDevicePresence))
+}
+
+// 广播失败只记日志、不影响已落库的上报。
+func TestFactsReport_GivenSignalPublishFails_ThenReportStillSucceeds(t *testing.T) {
+	_, mF, svc := setupFactsTest(t)
+	mF.EXPECT().FindByDevice(gomock.Any(), int64(42)).Return(nil, nil)
+	mF.EXPECT().Upsert(gomock.Any(), gomock.Any()).Return(nil)
+
+	failing := &failingAccountChan{err: errors.New("redis down")}
+	accountchan_svc.SetDefault(failing)
+	t.Cleanup(func() { accountchan_svc.SetDefault(nil) })
+
+	err := svc.Report(context.Background(), ReportFactsInput{
+		UserID: 7, DeviceID: 42, Kind: device_entity.KindAgentred, Report: sampleReport(),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, failing.calls)
 }
 
 // ---- List ----

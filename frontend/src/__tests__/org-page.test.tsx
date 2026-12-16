@@ -219,6 +219,10 @@ function sideApi(path: string): unknown {
   if (path === "/v1/engine/profiles") return { profiles: engineProfiles };
   if (path === "/v1/engine/providers") return { providers: [] };
   if (path === "/v1/workspace/agents") return { agents: roster };
+  if (path === "/v1/workspace/plugins") return { plugins: [] };
+  if (path === "/v1/workspace/plugin-sources") return { plugin_sources: [] };
+  if (path === "/v1/devices" || path === "/v1/devices/facts")
+    return { devices: [] };
   if (path === "/v1/engine/device-prefs") return { devices: devicePrefs };
   if (path.startsWith("/v1/workspace/dispatch-target?")) return alicePlan;
   return undefined;

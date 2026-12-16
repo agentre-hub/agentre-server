@@ -47,3 +47,13 @@ func TestForwardCookieName_FollowsTheHTTPSDecision(t *testing.T) {
 	assert.Equal(t, "__Host-agentre_fw", ForwardCookieName(true))
 	assert.Equal(t, "agentre_fw", ForwardCookieName(false))
 }
+
+// 分享访客凭据与计数 cookie 与控制台、端口转发各用独立名称，https 下同样带 __Host- 前缀。
+func TestShareCookieNames_FollowTheHTTPSDecisionAndStayDistinct(t *testing.T) {
+	assert.Equal(t, "__Host-agentre_share", ShareCookieName(true))
+	assert.Equal(t, "agentre_share", ShareCookieName(false))
+	assert.Equal(t, "__Host-agentre_share_seen", ShareSeenCookieName(true))
+	assert.Equal(t, "agentre_share_seen", ShareSeenCookieName(false))
+	assert.NotEqual(t, ForwardCookieName(true), ShareCookieName(true))
+	assert.NotEqual(t, HostCookieName, ShareCookieName(true))
+}

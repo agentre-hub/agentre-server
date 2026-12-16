@@ -127,7 +127,7 @@ func mergeEngineFields(existing any, sub map[string]any) map[string]any {
 var newRowDefaults = map[string]string{
 	syncwire.KindProject:    `{"default_device_fingerprint":""}`,
 	syncwire.KindDepartment: `{"default_engine_profile_sync_id":""}`,
-	syncwire.KindAgent:      `{"memory_enabled":true,"engine":{"exec_constraint":{"mode":"any"}}}`,
+	syncwire.KindAgent:      `{"memory_enabled":true,"ui_enabled":true,"engine":{"exec_constraint":{"mode":"any"}}}`,
 	syncwire.KindIssue:      `{"device_fingerprint":""}`,
 }
 

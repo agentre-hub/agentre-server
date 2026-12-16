@@ -50,3 +50,27 @@ func ForwardCookieName(secure bool) string {
 	}
 	return forwardCookieBase
 }
+
+const (
+	// shareCookieBase 是匿名分享通过密码校验后的访客凭据 cookie 基础名，
+	// 写在分享子域（s-<随机串>.<base_domain>）上，与控制台与端口转发完全隔离。
+	shareCookieBase = "agentre_share"
+	// shareSeenCookieBase 标记当前浏览器会话已计入本次分享的打开次数，避免子资源与刷新重复计数。
+	shareSeenCookieBase = "agentre_share_seen"
+)
+
+// ShareCookieName 返回匿名分享密码凭据 cookie 的名字：https 下带 __Host- 前缀，http 下不带。
+func ShareCookieName(secure bool) string {
+	if secure {
+		return "__Host-" + shareCookieBase
+	}
+	return shareCookieBase
+}
+
+// ShareSeenCookieName 返回匿名分享会话计数 cookie 的名字：https 下带 __Host- 前缀，http 下不带。
+func ShareSeenCookieName(secure bool) string {
+	if secure {
+		return "__Host-" + shareSeenCookieBase
+	}
+	return shareSeenCookieBase
+}

@@ -1,4 +1,7 @@
-import { SessionLifecycle } from "@agentre-hub/agentre-ui";
+import {
+  SessionLifecycle,
+  type TranscriptTurnOrigin,
+} from "@agentre-hub/agentre-ui";
 import { type SessionSummary } from "@agentre-hub/agentre-wire";
 
 import type { DeviceItem } from "@/lib/devices";
@@ -43,6 +46,8 @@ export interface MirroredSession {
   last_message_at?: number;
   /** 这个账号最后一次打开它的时刻（Unix 毫秒），从没打开过时缺省。 */
   last_read_at?: number;
+  /** 外部应用或插件发起这条会话时的来源标注；由人直接发起时省略。 */
+  origin?: TranscriptTurnOrigin;
 }
 
 /**
@@ -68,6 +73,8 @@ export type MirrorIndexRow = IndexRow & {
    * 它**不是**路由用的：读写仍连 machineFingerprint 那台。
    */
   carrierFingerprint?: string;
+  /** 外部应用或插件发起这条会话时的来源标注；由人直接发起时省略。 */
+  origin?: TranscriptTurnOrigin;
 };
 
 /**
@@ -79,6 +86,7 @@ export type MirrorIndexGroupRow = IndexGroupRow & {
   conversationId: string;
   lastReadAt?: number;
   machineFingerprint: string;
+  origin?: TranscriptTurnOrigin;
 };
 
 export type MirrorIndexGroup = Omit<IndexGroup, "rows"> & {
@@ -126,6 +134,18 @@ export function rowKey(conversationId: string): string {
   return conversationId;
 }
 
+/** 规范化对端或服务端给出的外部发起来源，非法种类或空名称返回 undefined。 */
+function normalizeOrigin(
+  raw?: { kind?: string; name?: string; person?: string } | null,
+): TranscriptTurnOrigin | undefined {
+  if (!raw) return undefined;
+  const kind = raw.kind?.trim();
+  const name = raw.name?.trim();
+  if ((kind !== "app" && kind !== "plugin") || !name) return undefined;
+  const person = kind === "plugin" ? raw.person?.trim() : "";
+  return person ? { kind, name, person } : { kind, name };
+}
+
 /**
  * 账号镜像里的一条 → 索引的一行。机器认不出来时机器那一维空着，行照常在。
  *
@@ -138,6 +158,7 @@ export function toMirrorRow(
   t: Translate,
 ): MirrorIndexRow {
   const device = devicesByFp.get(s.device_fingerprint);
+  const origin = normalizeOrigin(s.origin);
   return {
     key: rowKey(s.conversation_id),
     conversationId: s.conversation_id,
@@ -160,6 +181,7 @@ export function toMirrorRow(
     lifecycleState: s.lifecycle_state ?? "",
     waitingForInput: s.waiting_for_input,
     lastReadAt: s.last_read_at ?? 0,
+    ...(origin ? { origin } : {}),
     saved: true,
   };
 }
@@ -201,6 +223,7 @@ export function toMachineRow(
   const carrier = s.carrierFingerprint?.trim();
   const carrierFingerprint =
     carrier && devicesByFp?.has(carrier) ? carrier : undefined;
+  const sessionOrigin = normalizeOrigin(s.origin);
   return {
     key: rowKey(s.conversationId),
     conversationId: s.conversationId,
@@ -219,6 +242,7 @@ export function toMachineRow(
     title: sessionTitle(s, t),
     lifecycleState: s.lifecycleState,
     waitingForInput: s.waitingForInput,
+    ...(sessionOrigin ? { origin: sessionOrigin } : {}),
     saved: false,
   };
 }

@@ -13,12 +13,14 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/bootstrap"
 	"github.com/agentre-hub/agentre-server/internal/controller/accountchan_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/agent_session_ctr"
+	"github.com/agentre-hub/agentre-server/internal/controller/appshare_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/auth_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/credentials_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/ctl_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/device_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/engine_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/healthz_ctr"
+	"github.com/agentre-hub/agentre-server/internal/controller/market_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/passkey_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/personal_token_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/portforward_ctr"
@@ -35,6 +37,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/credstore"
 	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/app_share_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/ctl_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
@@ -69,6 +72,9 @@ type RouterDeps struct {
 	// PortForwardAuth 是转发登录（一次性授权码与转发会话，spec「转发登录」）。留给
 	// 测试注入；为空时取 portforward_svc.DefaultForwardAuth()。
 	PortForwardAuth portforward_ctr.ForwardSessions
+	// AppShares / PublicShares 是应用分享的管理服务与匿名访问入口；为空时取 app_share_svc.Default()。
+	AppShares    appshare_ctr.ShareService
+	PublicShares portforward_ctr.ShareAccess
 	// Redis 是鉴权中间件要用的那台：中继票据「只连一次」的认领记号从它派生。
 	// 留给测试注入自己那台；为空时取全局默认单例（与上面两项同一约定）。
 	Redis *goredis.Client
@@ -196,6 +202,7 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	sessionImportCtr := sessionimport_ctr.New()
 	statsCtr := stats_ctr.New()
 	releaseCtr := release_ctr.New()
+	marketCtr := market_ctr.New()
 	personalTokenCtr := personal_token_ctr.New(r.PersonalTokens)
 	// 端口转发子域链接（spec 2026-09-21-port-forward-subdomain「地址与路由」）：
 	// 归属判定复用 device_svc.Default()（与 portforward_ctr.New 那一份同一个
@@ -208,6 +215,14 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		portForwardLinks = portforward_svc.DefaultLinks()
 	}
 	portForwardLinksCtr := portforward_ctr.NewLinks(device_svc.Default(), portForwardLinks)
+	var appShareSvc appshare_ctr.ShareService
+	switch {
+	case r.AppShares != nil:
+		appShareSvc = r.AppShares
+	case app_share_svc.Default() != nil:
+		appShareSvc = app_share_svc.Default()
+	}
+	appShareCtr := appshare_ctr.New(appShareSvc)
 
 	// 公开
 	g.Group("/").Bind(
@@ -279,6 +294,8 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		// 控制台的 latest 来源（决策 12）：只读、账号无关的全局事实，但眼下只有
 		// web 控制台会问它，与统计三条同组即可——不必新开一个鉴权面。
 		releaseCtr.Latest,
+		// 官方市场目录缓存：只读，控制台经浏览器会话拉取。
+		marketCtr.OfficialCatalog,
 		// 端口转发子域链接：对自己名下一台设备的一条映射 id 分配（或复用）一个转发
 		// 前缀（spec「分配前缀」）。写方法，本组已经强制 CSRF——与撤销设备、改名
 		// 同一形状。
@@ -370,6 +387,18 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		workspaceCtr.CreateIssueLabel,
 		workspaceCtr.UpdateIssueLabel,
 		workspaceCtr.DeleteIssueLabel,
+		// 插件与自定义市场来源：与组织面、看板走同一条账号级 sync_objects 读写通道，
+		// 密钥与本地目录来源被 syncwire.GuardPayload 与服务层校验拦在外面。
+		workspaceCtr.ListPlugins,
+		workspaceCtr.CreatePlugin,
+		workspaceCtr.UpdatePlugin,
+		workspaceCtr.DeletePlugin,
+		workspaceCtr.ListPluginSources,
+		workspaceCtr.CreatePluginSource,
+		workspaceCtr.DeletePluginSource,
+		// 已同步网页应用（kind=web_app）：与插件走同一条账号级 sync_objects 读写通道。
+		workspaceCtr.ListWebApps,
+		workspaceCtr.DeleteWebApp,
 
 		// 账号里保存的对话的删除：清掉 server 那份，并让执行那条对话的机器也删掉它自己
 		// 那一份。个人 token 不进这一条（保存那条在下面带范围的组里）。
@@ -398,6 +427,13 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		personalTokenCtr.List,
 		personalTokenCtr.Rotate,
 		personalTokenCtr.Delete,
+		// 应用分享管理：浏览器控制台（Session + CSRF）与桌面端（设备 access token）共用同一组。
+		appShareCtr.List,
+		appShareCtr.GetByRef,
+		appShareCtr.Open,
+		appShareCtr.Update,
+		appShareCtr.UpdateContent,
+		appShareCtr.Delete,
 	)
 
 	// 账号调用方：浏览器会话、设备 access token（含 agrctl 的 cli 设备）与个人 token
@@ -485,6 +521,13 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		middleware.SyncVersion(), device_ctr.FactsReportBodyLimit()).Bind(
 		deviceCtr.ReportFacts,
 	)
+	// 设备写回账号插件定义（工具「以后都允许」、绑定外部人员）：与设备情况上报同一组
+	// 鉴权与同步版本检查；个人令牌与 cli 设备先于请求体绑定 403，版本不符 426。
+	g.Group("/", middleware.AccountBearerAuth(accountBearer), middleware.DenyCLIAndTokens(),
+		middleware.SyncVersion()).Bind(
+		deviceCtr.AllowPluginTool,
+		deviceCtr.BindPluginPerson,
+	)
 	// 桌面代签 agrctl 子设备：只认设备 access token，cli 设备与个人 token 在路由组上 403
 	// （先于请求体绑定）；agentred 等其余设备由服务层按库内 kind 拒。
 	g.Group("/", middleware.AccountBearerAuth(accountBearer), middleware.DenyCLIAndTokens()).Bind(
@@ -569,12 +612,22 @@ func (r *RouterDeps) portForwardHost() *portforward_ctr.Host {
 	if relaySvc == nil {
 		relaySvc = relay_svc.Default()
 	}
-	return portforward_ctr.NewHost(
-		portforward_ctr.New(device_svc.Default(), relaySvc, forwarder),
+	fwd := portforward_ctr.New(device_svc.Default(), relaySvc, forwarder)
+	host := portforward_ctr.NewHost(
+		fwd,
 		prefixes, sessions,
 		portforward_ctr.HostConfig{
 			PublicURL:       r.Cfg.PublicURL,
 			InsecureCookies: r.Cfg.InsecureCookies,
 		},
 	)
+	var publicShares portforward_ctr.ShareAccess
+	switch {
+	case r.PublicShares != nil:
+		publicShares = r.PublicShares
+	case app_share_svc.Default() != nil:
+		publicShares = app_share_svc.Default()
+	}
+	host.SetShares(portforward_ctr.NewShareHost(fwd, publicShares, r.Cfg.InsecureCookies))
+	return host
 }

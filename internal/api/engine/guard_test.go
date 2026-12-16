@@ -72,20 +72,43 @@ func TestSnapshotResponse_IsTheSharedContractAndCanCarryNoCredentialForAnyDevice
 		t.Fatalf("device snapshot must be the shared syncwire.EngineSnapshot, got %s", reflect.TypeOf(SnapshotResponse{}))
 	}
 	for _, field := range reachableFields(reflect.TypeOf(SnapshotResponse{})) {
-		if namesCredential(field) {
-			t.Errorf("snapshot field %s can carry a credential", field)
+		if field.isAllowedSecretFlag() {
+			continue
+		}
+		if namesCredential(field.label) {
+			t.Errorf("snapshot field %s can carry a credential", field.label)
 		}
 	}
 	nested := reachableFields(reflect.TypeOf(struct{ Leak []*forbiddenBrowserDTO }{}))
-	if !slices.ContainsFunc(nested, namesCredential) {
+	if !slices.ContainsFunc(nested, func(f reachableField) bool { return namesCredential(f.label) }) {
 		t.Error("the credential detector did not reject a deliberately nested api_key")
 	}
+	secretStr := reachableFields(reflect.TypeOf(struct {
+		Secret string `json:"secret"`
+	}{}))
+	if !slices.ContainsFunc(secretStr, func(f reachableField) bool { return !f.isAllowedSecretFlag() && namesCredential(f.label) }) {
+		t.Error("the credential detector did not reject a string secret field")
+	}
+}
+
+type reachableField struct {
+	owner reflect.Type
+	field reflect.StructField
+	label string
+}
+
+// isAllowedSecretFlag 仅对插件配置项声明里的 Secret bool 放行：它只说明某个配置项是否为密钥，
+// 不承载任何密钥值；改成 string / map 或挪到别的结构体上都会被守卫拒绝。
+func (f reachableField) isAllowedSecretFlag() bool {
+	return f.owner == reflect.TypeOf(syncwire.PluginConfigItem{}) &&
+		f.field.Name == "Secret" &&
+		f.field.Type.Kind() == reflect.Bool
 }
 
 // reachableFields 交回从 typ 出发（穿过指针、切片、内嵌）能走到的每个字段，记成
 // "Owner.Field json-tag"。
-func reachableFields(typ reflect.Type) []string {
-	var out []string
+func reachableFields(typ reflect.Type) []reachableField {
+	var out []reachableField
 	seen := map[reflect.Type]bool{}
 	var walk func(reflect.Type)
 	walk = func(typ reflect.Type) {
@@ -98,7 +121,11 @@ func reachableFields(typ reflect.Type) []string {
 		seen[typ] = true
 		for i := 0; i < typ.NumField(); i++ {
 			field := typ.Field(i)
-			out = append(out, typ.Name()+"."+field.Name+" "+field.Tag.Get("json"))
+			out = append(out, reachableField{
+				owner: typ,
+				field: field,
+				label: typ.Name() + "." + field.Name + " " + field.Tag.Get("json"),
+			})
 			walk(field.Type)
 		}
 	}
@@ -171,11 +198,11 @@ func TestLease_IsTheSharedContractAndTheOnlyEngineResponseCarryingAKey(t *testin
 		t.Fatalf("the lease response must be the shared syncwire.LeaseResponse, got %s", reflect.TypeOf(LeaseResponse{}))
 	}
 	for _, f := range reachableFields(reflect.TypeOf(LeaseRequest{})) {
-		if namesCredential(f) || strings.Contains(strings.ToLower(f), "device") || strings.Contains(strings.ToLower(f), "fingerprint") {
-			t.Errorf("lease request field %s would let the body claim an identity or carry a credential", f)
+		if namesCredential(f.label) || strings.Contains(strings.ToLower(f.label), "device") || strings.Contains(strings.ToLower(f.label), "fingerprint") {
+			t.Errorf("lease request field %s would let the body claim an identity or carry a credential", f.label)
 		}
 	}
-	if !slices.ContainsFunc(reachableFields(reflect.TypeOf(LeaseResponse{})), namesCredential) {
+	if !slices.ContainsFunc(reachableFields(reflect.TypeOf(LeaseResponse{})), func(f reachableField) bool { return namesCredential(f.label) }) {
 		t.Error("the lease response must carry the api key: it is the agentred's only way to get one")
 	}
 }

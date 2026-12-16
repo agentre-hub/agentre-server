@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/cago-frame/cago/server/mux/muxtest"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -129,4 +130,37 @@ func TestPush_TakesIdentityFromJWTClaims(t *testing.T) {
 	require.Equal(t, int64(8), envelope.Data.Results[0].Version)
 	require.Equal(t, int64(7), envelope.Data.Results[0].OverwrittenVersion)
 	require.Equal(t, "fp-desktop-02", envelope.Data.Results[0].OverwrittenOriginFingerprint)
+}
+
+// 1 MiB 网页应用正文须能通过 /v1/sync/push 的 HTTP 绑定送达 sync_svc，不被请求体上限截断。
+func TestPush_AcceptsMaxSizeWebAppHTMLOverHTTP(t *testing.T) {
+	stub := &stubSyncSvc{pushOut: &sync_svc.PushOutput{Results: []sync_svc.PushItemResult{{
+		SyncID: "app-1", Kind: syncwire.KindWebApp, Version: 1, Status: sync_svc.PushStatusAccepted,
+	}}}}
+	server := newSyncTestServer(t, stub)
+	token := bearertest.Issue(device_svc.Principal{AccountID: 7, DeviceID: 2, Kind: device_entity.KindDesktop})
+
+	payload, err := json.Marshal(syncwire.WebAppPayload{
+		Name: "Large Web App",
+		HTML: strings.Repeat("a", syncwire.MaxWebAppHTMLBytes),
+	})
+	require.NoError(t, err)
+	body, err := json.Marshal(map[string]any{
+		"items": []map[string]any{{
+			"kind":         syncwire.KindWebApp,
+			"sync_id":      "app-1",
+			"base_version": 0,
+			"payload":      json.RawMessage(payload),
+		}},
+	})
+	require.NoError(t, err)
+
+	resp := post(t, server.URL+"/v1/sync/push", token, string(body))
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Len(t, stub.pushInputs, 1)
+	require.Len(t, stub.pushInputs[0].Items, 1)
+	require.Equal(t, syncwire.KindWebApp, stub.pushInputs[0].Items[0].Kind)
+	var decoded syncwire.WebAppPayload
+	require.NoError(t, json.Unmarshal(stub.pushInputs[0].Items[0].Payload, &decoded))
+	require.Len(t, decoded.HTML, syncwire.MaxWebAppHTMLBytes)
 }

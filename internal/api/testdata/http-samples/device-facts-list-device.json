@@ -63,6 +63,42 @@
                   "project_sync_id": "01JZ7W2A8KZ4R5T6Y7U8I9O0P1",
                   "path": "/work/p1"
                 }
+              ],
+              "plugins": [
+                {
+                  "sync_id": "plug-1",
+                  "key": "github",
+                  "version": "1.0.0",
+                  "state": "ready",
+                  "secrets_set": [
+                    "TOKEN"
+                  ],
+                  "tools": [
+                    {
+                      "name": "list_issues",
+                      "title": "List Issues",
+                      "read_only": true
+                    }
+                  ]
+                }
+              ],
+              "apps": [
+                {
+                  "id": "app-1",
+                  "name": "Status Board",
+                  "kind": "program",
+                  "state": "running",
+                  "autostart": true,
+                  "uses_agents": true,
+                  "visitor_aware": true,
+                  "agent_access": {
+                    "enabled": true,
+                    "agent_sync_ids": [
+                      "agent-1"
+                    ]
+                  },
+                  "entry": "/"
+                }
               ]
             }
           },

@@ -181,3 +181,22 @@ func TestBaselines_FirstStatementCreatesUsers(t *testing.T) {
 	require.NotEmptyf(t, first.sql, "%s 一条建表语句都没有", first.id)
 	assert.Regexp(t, createTableUsers, first.sql[0], "整个链的第一条语句必须建 users")
 }
+
+// TestSessionOriginMigration_MigrateAndRollback 断言会话来源迁移可正常执行与回滚，
+// 且已经追加进 migrationList()。
+func TestSessionOriginMigration_MigrateAndRollback(t *testing.T) {
+	m := sessionOriginMigration()
+	assert.Equal(t, "202612150101", m.ID)
+
+	list := migrationList()
+	require.NotEmpty(t, list)
+	assert.Equal(t, m.ID, list[len(list)-1].ID)
+
+	_, gormDB, mock := hubtest.Database(t)
+	mock.ExpectExec("ALTER TABLE agent_sessions").WillReturnResult(sqlmock.NewResult(0, 0))
+	require.NoError(t, m.Migrate(gormDB))
+
+	mock.ExpectExec("ALTER TABLE agent_sessions").WillReturnResult(sqlmock.NewResult(0, 0))
+	require.NoError(t, m.Rollback(gormDB))
+	assert.NoError(t, mock.ExpectationsWereMet())
+}

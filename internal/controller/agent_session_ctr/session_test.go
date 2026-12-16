@@ -606,3 +606,37 @@ func TestSavedSessions_ConversationLookupCarriesRemovedDeviceOnlyWhenRemoved(t *
 		assert.NotContains(t, got.Items[0], "removed_device")
 	})
 }
+
+func TestSavedSessions_EmitsOriginOnlyWhenPresent(t *testing.T) {
+	stub := &stubWorkspaceSvc{index: agent_session_svc.SessionIndexPage{
+		Total: 3,
+		Items: []agent_session_svc.SavedSessionSummaryView{
+			{
+				ConversationID: "01950000-0000-7000-8000-000000000001",
+				Origin:         &agent_session_svc.SavedSessionOriginView{Kind: "app", Name: "状态面板"},
+			},
+			{
+				ConversationID: "01950000-0000-7000-8000-000000000002",
+				Origin:         &agent_session_svc.SavedSessionOriginView{Kind: "plugin", Name: "Telegram", Person: "小明"},
+			},
+			{
+				ConversationID: "01950000-0000-7000-8000-000000000003",
+			},
+		},
+	}}
+	server := newMirrorTestServer(t, stub)
+	cookie := newSessionCookie(t, 7)
+
+	resp := get(t, server.URL+"/v1/agent-sessions?axis=time&scope=time", cookie.Value)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+
+	var got struct {
+		Items []map[string]json.RawMessage `json:"items"`
+	}
+	testutils.DecodeEnvelope(t, resp, &got)
+	require.Len(t, got.Items, 3)
+
+	assert.JSONEq(t, `{"kind":"app","name":"状态面板"}`, string(got.Items[0]["origin"]))
+	assert.JSONEq(t, `{"kind":"plugin","name":"Telegram","person":"小明"}`, string(got.Items[1]["origin"]))
+	assert.NotContains(t, got.Items[2], "origin")
+}

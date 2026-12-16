@@ -424,6 +424,48 @@ above. The residual same-site risks are recorded in the spec's 安全 section.
 The route-tree tests in `internal/api/portforward/forward_test.go` drive all of this through the
 real router, session store and SPA fallback.
 
+**Anonymous app shares (`app_shares`, `app_share_contents`).** Shared apps use a disjoint
+subdomain label format (`s-<20 lowercase base32 chars>`) that can never satisfy the 12-character
+port-forward prefix check (and vice versa). `Host.Dispatch` branches share labels into
+`portforward_ctr.ShareHost` *before* the port-forward login path, leaving account-authenticated
+forwarding untouched; share hosts never read or set console or port-forward cookies, and
+`/__agentre/callback` is rejected on them.
+
+Every share visit checks availability first: unknown prefix, closed share, expired share,
+blocked owner account (`user_svc.Gate`), removed device (program shares) and deleted/tombstoned
+web apps all return the identical 404 static page (`noindex`, `no-store`, zh/en by
+`Accept-Language`, no account or device info). Share visits are rate-limited at two layers
+(both configurable in `app_share_svc.Config`): per `(share, client IP)` (default 300/min) plus
+a per-share ceiling (default 3000/min), returning `429` + `Retry-After`. Password-protected
+shares validate passwords as ≥ 6 runes and ≤ 72 bytes (`AppSharePasswordTooShort` /
+`AppSharePasswordTooLong`) and store only a bcrypt hash (`password_hash`) and version
+(`password_version`); `POST /__agentre/share-auth` counts attempts atomically in Redis (Lua
+script with guaranteed expiry) against `ginctx.ClientIP(c)` *before* running bcrypt (5 attempts
+in 10 minutes triggers a 10-minute pause; concurrent or excess attempts are refused without
+bcrypt; success clears the counter) and sets a host-only `HttpOnly` `SameSite=Lax` cookie
+(`__Host-agentre_share` / `agentre_share`) bound in Redis to `(share_id, prefix,
+password_version)` so password rotation invalidates existing visitor cookies immediately. Web
+shares serve the stored HTML snapshot (≤ 1 MiB, deleted when sharing is closed; its lowercase hex
+SHA-256 digest is persisted on `app_shares.content_sha256` and returned as `content_sha256` in
+every `/v1/app-shares*` response — empty for program shares and closed web shares — so clients can
+detect stale copies without loading HTML for lists) as a complete
+document — wrapping fragments that lack `<html>`/`<!doctype>` with lang, charset, viewport,
+escaped share title and light/dark base token CSS, and injecting a non-writable `window.ui`
+shim (`sendMessage` accessible visitor toast, `openLink` for `http(s)` with `noopener`) before
+author scripts — with a strict sandbox CSP (`sandbox allow-scripts allow-forms allow-popups`,
+`connect-src 'none'`, `frame-ancestors 'self'`, `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex`). Program shares reuse
+`portforward_svc.Pool.Acquire` with the share owner's account and mapping, strip
+`Authorization`, all Agentre cookies and every inbound `X-Agentre-*` header, inject
+`X-Agentre-Visitor: 1`, sanitize upstream `Set-Cookie` headers on share responses (stripping
+`Domain` so cookies stay host-only and dropping any cookie using an Agentre cookie name,
+leaving existing port-forward responses untouched), and route offline/unreachable failures to a
+visitor-safe 503 page with no device or console details. `open_count` increments once per
+visitor browser session on top-level navigation (`__Host-agentre_share_seen` /
+`agentre_share_seen`), not on subresources or failed opens. Management endpoints
+(`/v1/app-shares*`) live under `SessionOrDeviceAuth` for both console (session + CSRF) and
+desktop (device access token). Route-tree tests live in `internal/api/portforward/share_test.go`.
+
 Endpoints are declared as structs with `mux.Meta`, which carries path and method:
 
 ```go
@@ -707,6 +749,18 @@ what it can run with `POST /v1/devices/facts` using its own access token (4 MiB 
 validated values and lengths, the whole report replaces the previous one and the server records when it
 arrived). `GET /v1/devices/facts` and `GET /v1/devices/:id/facts` return the last report even
 while the device is offline. Revoking a device deletes its facts.
+
+**Device plugin write-back** (`POST /v1/devices/self/plugins/:sync_id/tool-allow` and
+`POST /v1/devices/self/plugins/:sync_id/people`, `device_svc.PluginWrites`). Uses the same
+device credential and `SyncVersion` gate as `POST /v1/devices/facts` (refusing personal tokens,
+`cli` and non-session devices). `tool-allow` idempotently sets `tool_modes[tool] = "allow"` on an
+enabled plugin (404 when missing, deleted, or disabled); `people` idempotently appends or updates
+`link.people` only when the plugin is pinned to the calling device (403 otherwise). Both perform
+an `orgwrite.WithTx` locked read-modify-write on the raw JSON object (retrying on `uk_sync_objects_identity`
+conflict or deadlock so concurrent updates preserve other fields), emit a normal `KindPlugin`
+revision without returning the plugin definition, and broadcast `sync_version` after commit so
+desktops sync and account `agentred` instances refresh `GET /v1/engine/snapshot` (whose
+`SnapshotMember` entries also carry each member's display `name`).
 
 **Dispatch.** The effective profile is resolved only by the shared
 `dispatch.AccountEngines.Resolve` from one per-account lookup built in
