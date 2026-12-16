@@ -1385,12 +1385,14 @@ describe("createWebReviewPorts", () => {
       machineTarget("fp-desktop-1"),
     ]);
 
-    // 5. 无 origin_device_fingerprint 时撤回与停止回落 conversationTarget
+    // 5. 无 origin_device_fingerprint 且非机器宿主时撤回与停止回落 conversationTarget
     relayTargets.length = 0;
     detailOverride = {
       ...SAMPLE_DETAIL_RESP,
       review: {
         ...SAMPLE_REVIEW_ITEM,
+        host_kind: "server",
+        host_device_fingerprint: "",
         origin_conversation: "conv-saved-9",
         origin_device_fingerprint: "",
       },
@@ -1419,5 +1421,144 @@ describe("createWebReviewPorts", () => {
       i18n.t("reviews.work.conversationNotFound"),
     );
     expect(relayTargets).toEqual([]);
+  });
+
+  it("旧审阅缺失 origin_device_fingerprint 但 host_kind=machine 时，提交需修改/撤回/停止回退到 host_device_fingerprint 投递", async () => {
+    const relayTargets: string[] = [];
+    const oldReview = {
+      ...SAMPLE_REVIEW_ITEM,
+      host_kind: "machine",
+      host_device_fingerprint: "fp-mac",
+      origin_conversation: "conv-origin-legacy",
+      origin_device_fingerprint: "",
+    };
+    installBaseApi((path, init) => {
+      if (path === "/v1/reviews/rev-1") {
+        return {
+          ...SAMPLE_DETAIL_RESP,
+          review: oldReview,
+          plain_comments: [
+            {
+              sync_id: "c-legacy-q",
+              review_sync_id: "rev-1",
+              actor_kind: "user",
+              body: "排队评论",
+              delivered_conversation: "conv-origin-legacy",
+              delivered_queue_id: "q-legacy",
+              createtime: 1700000000000,
+            },
+          ],
+        };
+      }
+      if (path === "/v1/reviews/rev-1/submit" && init?.method === "POST") {
+        return {
+          sync_id: "rev-1",
+          version: 71,
+          deliveries: [
+            {
+              role: "origin",
+              conversation: "conv-origin-legacy",
+              device_fingerprint: "",
+              agent_sync_id: "agent-1",
+              project_sync_id: "proj-1",
+              text: "请按意见修改",
+            },
+          ],
+        };
+      }
+      if (
+        path === "/v1/reviews/rev-1/comments/c-legacy-q" &&
+        init?.method === "DELETE"
+      ) {
+        return { sync_id: "c-legacy-q", version: 72 };
+      }
+      return undefined;
+    });
+
+    const relayReq = vi.fn(async (method: unknown) => {
+      if (method === rpcMethods.runtimeCancelSteer) {
+        return { removed: ["q-legacy"] };
+      }
+      return {};
+    });
+    withRelayClientMock.mockImplementation(async (target: string, fn) => {
+      relayTargets.push(target);
+      return fn({ request: relayReq });
+    });
+
+    const ports = createWebReviewPorts();
+    await ports.get("rev-1");
+
+    const submitRes = await ports.submit("rev-1", {
+      verdict: "changes",
+      summary: "请修改",
+      viewedRound: 1,
+    });
+    expect(submitRes?.delivery?.state).toBe("sent");
+    await ports.withdraw("rev-1", "c-legacy-q");
+    await ports.stopWork("rev-1", "agent-1");
+
+    expect(relayTargets).toEqual([
+      machineTarget("fp-mac"),
+      machineTarget("fp-mac"),
+      machineTarget("fp-mac"),
+    ]);
+  });
+
+  it("ports.get 记住来源会话设备后，ports.liveSessions 对未镜像的桌面端会话经中继取回 waiting 状态", async () => {
+    const relayTargets: string[] = [];
+    installBaseApi((path) => {
+      if (path === "/v1/agent-sessions/lookup") return { items: [] };
+      return undefined;
+    });
+
+    const relayReq = vi.fn(async (method: unknown) => {
+      if (method === rpcMethods.sessionList) {
+        return {
+          sessions: [
+            {
+              conversationId: "conv-origin-1",
+              peerFingerprint: "fp-mac",
+              lifecycleState: "running",
+              waitingForInput: true,
+              latestSeq: 0n,
+              lastMessageAt: 1700000050000n,
+            },
+          ],
+        };
+      }
+      if (method === rpcMethods.sessionPendingWaiters) {
+        return {
+          askUserQuestions: [
+            {
+              requestId: "ask-1",
+              questions: [
+                {
+                  id: "q1",
+                  header: "文件名",
+                  question: "选 a.txt 还是 b.txt？",
+                },
+              ],
+            },
+          ],
+          toolPermissions: [],
+        };
+      }
+      return {};
+    });
+    withRelayClientMock.mockImplementation(async (target: string, fn) => {
+      relayTargets.push(target);
+      return fn({ request: relayReq });
+    });
+
+    const ports = createWebReviewPorts();
+    await ports.get("rev-1");
+    const live = await ports.liveSessions!(["conv-origin-1"]);
+
+    expect(relayTargets).toEqual([machineTarget("fp-mac")]);
+    expect(live["conv-origin-1"]).toMatchObject({
+      state: "waiting",
+      ask: "选 a.txt 还是 b.txt？",
+    });
   });
 });

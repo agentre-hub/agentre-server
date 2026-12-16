@@ -429,3 +429,342 @@ describe("fetchLiveSessionsMap: running step 与 waiting ask", () => {
     expect(live["conv-run-err"].step).toBeUndefined();
   });
 });
+
+describe("fetchLiveSessionsMap: 未镜像到账号的桌面端会话经中继回退", () => {
+  beforeEach(() => {
+    resetLiveSessionsCache();
+    apiMock.mockReset();
+    withRelayClientMock.mockReset();
+  });
+
+  it("桌面端 running 返回 step、waiting 返回 ask，同机器会话合并为一次中继与 sessionList 批量查询", async () => {
+    const relayTargets: string[] = [];
+    const listBatches: string[][] = [];
+    const relayRequest = vi.fn(
+      async (
+        method: unknown,
+        params: { conversationIds?: string[]; conversationId?: string },
+      ) => {
+        if (method === rpcMethods.sessionList) {
+          listBatches.push(params.conversationIds ?? []);
+          return create(rpcMethods.sessionList.response, {
+            sessions: [
+              {
+                conversationId: "conv-desk-run",
+                peerFingerprint: "fp-mac",
+                lifecycleState: "running",
+                waitingForInput: false,
+                latestSeq: 0n,
+                lastMessageAt: 1700000011000n,
+              },
+              {
+                conversationId: "conv-desk-wait",
+                peerFingerprint: "fp-mac",
+                lifecycleState: "running",
+                waitingForInput: true,
+                latestSeq: 0n,
+                lastMessageAt: 1700000022000n,
+              },
+            ],
+          });
+        }
+        if (method === rpcMethods.sessionAttach) {
+          return create(rpcMethods.sessionAttach.response, {
+            conversationId: params.conversationId ?? "",
+            lifecycleState: "running",
+            latestSeq: 2n,
+          });
+        }
+        if (method === rpcMethods.sessionPull) {
+          return create(rpcMethods.sessionPull.response, {
+            cursor: 2n,
+            hasMore: false,
+            notifications: [
+              {
+                seq: 1n,
+                createtime: 1700000010000n,
+                payload: {
+                  payload: {
+                    case: "runtimeEvent",
+                    value: {
+                      conversationId: "conv-desk-run",
+                      event: {
+                        case: "userMessage",
+                        value: { text: "请修改" },
+                      },
+                    },
+                  },
+                },
+              },
+              {
+                seq: 2n,
+                createtime: 1700000011000n,
+                payload: {
+                  payload: {
+                    case: "runtimeEvent",
+                    value: {
+                      conversationId: "conv-desk-run",
+                      event: {
+                        case: "toolCall",
+                        value: {
+                          id: "tc-1",
+                          name: "Bash",
+                          input: utf8Json({ command: "sleep 25" }),
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            ],
+          });
+        }
+        if (method === rpcMethods.sessionPendingWaiters) {
+          return create(rpcMethods.sessionPendingWaiters.response, {
+            askUserQuestions: [
+              {
+                requestId: "ask-desk-1",
+                questions: [
+                  {
+                    id: "q1",
+                    header: "File name",
+                    question: "创建 a.txt 还是 b.txt？",
+                  },
+                ],
+              },
+            ],
+            toolPermissions: [],
+          });
+        }
+        throw new Error(`unexpected rpc method`);
+      },
+    );
+    const attachMock = vi.fn(async (conversationId: string) => ({
+      conversationId,
+      backendType: "claudecode",
+      lifecycleState: "running",
+      latestSeq: 2,
+    }));
+    withRelayClientMock.mockImplementation(async (target: string, fn) => {
+      relayTargets.push(target);
+      return fn({ request: relayRequest, attach: attachMock });
+    });
+
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === "/v1/devices") {
+        return {
+          devices: [makeDevice({ fingerprint: "fp-mac", online: true })],
+        };
+      }
+      if (path === "/v1/agent-sessions/lookup") {
+        return { items: [] };
+      }
+      throw new Error(`unexpected api: ${path}`);
+    });
+
+    const deviceByConv = new Map([
+      ["conv-desk-run", "fp-mac"],
+      ["conv-desk-wait", "fp-mac"],
+    ]);
+    const live = await fetchLiveSessionsMap(
+      ["conv-desk-run", "conv-desk-wait"],
+      deviceByConv,
+    );
+
+    expect(relayTargets).toEqual([machineTarget("fp-mac")]);
+    expect(listBatches).toEqual([["conv-desk-run", "conv-desk-wait"]]);
+    expect(live["conv-desk-run"]).toMatchObject({
+      state: "running",
+      since: 1700000011000,
+      step: "Bash: sleep 25",
+      sessionId: "conv-desk-run",
+    });
+    expect(live["conv-desk-wait"]).toMatchObject({
+      state: "waiting",
+      since: 1700000022000,
+      ask: "创建 a.txt 还是 b.txt？",
+      sessionId: "conv-desk-wait",
+    });
+    expect(attachMock).toHaveBeenCalledTimes(1);
+    expect(attachMock).toHaveBeenCalledWith("conv-desk-run", "fp-mac");
+  });
+
+  it("连续两次查同一条桌面端 running 会话复用幂等 client.attach，只发一次 sessionAttach、每次 sessionPull", async () => {
+    let rawAttachCalls = 0;
+    let pullCalls = 0;
+    const attachedCache = new Map<
+      string,
+      {
+        conversationId: string;
+        backendType: string;
+        lifecycleState: string;
+        latestSeq: number;
+      }
+    >();
+    const relayRequest = vi.fn(async (method: unknown) => {
+      if (method === rpcMethods.sessionList) {
+        return create(rpcMethods.sessionList.response, {
+          sessions: [
+            {
+              conversationId: "conv-desk-run",
+              peerFingerprint: "fp-mac",
+              lifecycleState: "running",
+              waitingForInput: false,
+              latestSeq: 0n,
+              lastMessageAt: 1700000011000n,
+            },
+          ],
+        });
+      }
+      if (method === rpcMethods.sessionAttach) {
+        rawAttachCalls += 1;
+        return create(rpcMethods.sessionAttach.response, {
+          conversationId: "conv-desk-run",
+          lifecycleState: "running",
+          latestSeq: 2n,
+        });
+      }
+      if (method === rpcMethods.sessionPull) {
+        pullCalls += 1;
+        const cmd = pullCalls === 1 ? "sleep 25" : "git status";
+        return create(rpcMethods.sessionPull.response, {
+          cursor: BigInt(pullCalls + 1),
+          hasMore: false,
+          notifications: [
+            {
+              seq: BigInt(pullCalls + 1),
+              createtime: 1700000011000n,
+              payload: {
+                payload: {
+                  case: "runtimeEvent",
+                  value: {
+                    conversationId: "conv-desk-run",
+                    event: {
+                      case: "toolCall",
+                      value: {
+                        id: `tc-${pullCalls}`,
+                        name: "Bash",
+                        input: utf8Json({ command: cmd }),
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          ],
+        });
+      }
+      throw new Error(`unexpected rpc method`);
+    });
+    const pooledClient = {
+      request: relayRequest,
+      attach: vi.fn(
+        async (conversationId: string, peerFingerprint?: string) => {
+          const key = `${peerFingerprint ?? ""}:${conversationId}`;
+          const cached = attachedCache.get(key);
+          if (cached) return cached;
+          rawAttachCalls += 1;
+          const res = {
+            conversationId,
+            backendType: "claudecode",
+            lifecycleState: "running",
+            latestSeq: 2,
+          };
+          attachedCache.set(key, res);
+          return res;
+        },
+      ),
+    };
+    withRelayClientMock.mockImplementation(async (_target: string, fn) =>
+      fn(pooledClient),
+    );
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === "/v1/devices") {
+        return {
+          devices: [makeDevice({ fingerprint: "fp-mac", online: true })],
+        };
+      }
+      if (path === "/v1/agent-sessions/lookup") return { items: [] };
+      throw new Error(`unexpected api: ${path}`);
+    });
+
+    const deviceByConv = new Map([["conv-desk-run", "fp-mac"]]);
+    const first = await fetchLiveSessionsMap(["conv-desk-run"], deviceByConv);
+    const second = await fetchLiveSessionsMap(["conv-desk-run"], deviceByConv);
+
+    expect(first["conv-desk-run"].step).toBe("Bash: sleep 25");
+    expect(second["conv-desk-run"].step).toBe("Bash: git status");
+    expect(pooledClient.attach).toHaveBeenCalledTimes(2);
+    expect(rawAttachCalls).toBe(1);
+    expect(pullCalls).toBe(2);
+  });
+
+  it("设备离线时返回 unknown 且不发起中继请求", async () => {
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === "/v1/devices") {
+        return {
+          devices: [makeDevice({ fingerprint: "fp-off", online: false })],
+        };
+      }
+      if (path === "/v1/agent-sessions/lookup") return { items: [] };
+      throw new Error(`unexpected api: ${path}`);
+    });
+
+    const live = await fetchLiveSessionsMap(
+      ["conv-desk-off"],
+      new Map([["conv-desk-off", "fp-off"]]),
+    );
+    expect(live["conv-desk-off"].state).toBe("unknown");
+    expect(withRelayClientMock).not.toHaveBeenCalled();
+  });
+
+  it("中继失败时降级为 unknown 且不抛出异常", async () => {
+    withRelayClientMock.mockRejectedValue(new Error("relay down"));
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === "/v1/devices") {
+        return {
+          devices: [makeDevice({ fingerprint: "fp-mac", online: true })],
+        };
+      }
+      if (path === "/v1/agent-sessions/lookup") return { items: [] };
+      throw new Error(`unexpected api: ${path}`);
+    });
+
+    const live = await fetchLiveSessionsMap(
+      ["conv-desk-fail"],
+      new Map([["conv-desk-fail", "fp-mac"]]),
+    );
+    expect(live["conv-desk-fail"].state).toBe("unknown");
+    expect(withRelayClientMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("镜像已回答的会话不走中继 sessionList 查询", async () => {
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === "/v1/devices") {
+        return {
+          devices: [makeDevice({ fingerprint: "fp-mac", online: true })],
+        };
+      }
+      if (path === "/v1/agent-sessions/lookup") {
+        return {
+          items: [
+            makeMirrorRow({
+              conversation_id: "conv-mirrored",
+              device_fingerprint: "fp-mac",
+              lifecycle_state: "idle",
+              waiting_for_input: false,
+            }),
+          ],
+        };
+      }
+      throw new Error(`unexpected api: ${path}`);
+    });
+
+    const live = await fetchLiveSessionsMap(
+      ["conv-mirrored"],
+      new Map([["conv-mirrored", "fp-mac"]]),
+    );
+    expect(live["conv-mirrored"].state).toBe("idle");
+    expect(withRelayClientMock).not.toHaveBeenCalled();
+  });
+});

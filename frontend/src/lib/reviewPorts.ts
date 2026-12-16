@@ -106,6 +106,7 @@ import {
 import {
   addReviewReviewer,
   closeReview,
+  collectReviewConversationDevices,
   createReview,
   createReviewComment,
   createReviewThread,
@@ -114,6 +115,7 @@ import {
   downloadReviewAttachment,
   fetchLiveSessionsMap,
   fetchReviewDetail,
+  isRelayActiveConversation,
   markReviewMerged,
   patchReview,
   readReviewAttachmentText,
@@ -1107,7 +1109,8 @@ export function createWebReviewPorts(): ReviewPorts {
   // 缓存成功加载的 diff（按提交范围索引），避免仅评论变化时重拉同一段 git diff。
   const filesCache = new Map<string, FilesResult>();
 
-  // subscribeLive 订阅集合（按 MirrorChanged + DevicePresence + 队列变化刷新）。
+  // subscribeLive 订阅集合（按 MirrorChanged + DevicePresence + 队列变化刷新；
+  // 未镜像到账号的桌面端会话在活动态下补轻轮询，以感知 running → waiting → idle 变化）。
   interface LiveSub {
     conversations: string[];
     cb: () => void;
@@ -1116,6 +1119,16 @@ export function createWebReviewPorts(): ReviewPorts {
   const liveSubs = new Set<LiveSub>();
   let liveChannelOff: (() => void) | null = null;
   let liveQueueUnsub: (() => void) | null = null;
+  let liveRelayPollTimer: ReturnType<typeof setInterval> | null = null;
+  const RELAY_ACTIVE_POLL_MS = 3000;
+
+  /** 见过的审阅元数据与关联会话设备指纹，用于未镜像会话的中继查态与旧审阅投递回退。 */
+  const lastReviewMeta = new Map<string, ReviewItemDTO>();
+  const conversationDevices = new Map<string, string>();
+  function rememberReviewMeta(item: ReviewItemDTO): void {
+    lastReviewMeta.set(item.sync_id, item);
+    collectReviewConversationDevices(item, conversationDevices);
+  }
 
   function notifyListeners(): void {
     // 通知监听者前先清掉在飞 GET，避免写后刷新复用写前发起的旧请求。
@@ -1172,6 +1185,24 @@ export function createWebReviewPorts(): ReviewPorts {
     }
   }
 
+  function syncRelayActivePoll(): void {
+    let needPoll = false;
+    for (const sub of liveSubs) {
+      if (sub.conversations.some((c) => isRelayActiveConversation(c))) {
+        needPoll = true;
+        break;
+      }
+    }
+    if (needPoll && liveRelayPollTimer === null) {
+      liveRelayPollTimer = setInterval(() => {
+        void refreshAllLiveSubs();
+      }, RELAY_ACTIVE_POLL_MS);
+    } else if (!needPoll && liveRelayPollTimer !== null) {
+      clearInterval(liveRelayPollTimer);
+      liveRelayPollTimer = null;
+    }
+  }
+
   async function refreshAllLiveSubs(onlyConvId?: string): Promise<void> {
     const targets = [...liveSubs].filter(
       (s) =>
@@ -1184,8 +1215,12 @@ export function createWebReviewPorts(): ReviewPorts {
       for (const c of sub.conversations) union.add(c);
     }
     try {
-      const map = await fetchLiveSessionsMap(Array.from(union));
+      const map = await fetchLiveSessionsMap(
+        Array.from(union),
+        conversationDevices,
+      );
       notifyLiveSubsFromMap(targets, map);
+      syncRelayActivePoll();
     } catch {
       // 忽略单次探测失败。
     }
@@ -1204,11 +1239,18 @@ export function createWebReviewPorts(): ReviewPorts {
   }
 
   function releaseLiveSubscription(): void {
-    if (liveSubs.size > 0) return;
+    if (liveSubs.size > 0) {
+      syncRelayActivePoll();
+      return;
+    }
     liveChannelOff?.();
     liveChannelOff = null;
     liveQueueUnsub?.();
     liveQueueUnsub = null;
+    if (liveRelayPollTimer !== null) {
+      clearInterval(liveRelayPollTimer);
+      liveRelayPollTimer = null;
+    }
   }
 
   /** 见过的附件短 id → 完整哈希。共享组件按锚点里的短 id 取旧版本，服务端只认完整哈希。 */
@@ -1223,6 +1265,7 @@ export function createWebReviewPorts(): ReviewPorts {
     if (existing) return existing;
     const req = fetchReviewDetail(id)
       .then((resp) => {
+        rememberReviewMeta(resp.review);
         lastHostByReview.set(id, {
           projectSyncId: resp.review.project_sync_id,
           hostKind: resp.review.host_kind ?? "",
@@ -1354,10 +1397,25 @@ export function createWebReviewPorts(): ReviewPorts {
 
       try {
         if (d.conversation) {
+          let targetFp = d.device_fingerprint?.trim() || undefined;
+          // 早期机器宿主审阅未写 origin_device_fingerprint 时，投递与「来自」链接采用同一套回退解析。
+          if (!targetFp) {
+            const reviewMeta =
+              lastReviewMeta.get(reviewId) ??
+              (await loadDetailShared(reviewId)
+                .then((r) => r.review)
+                .catch(() => undefined));
+            if (reviewMeta) {
+              targetFp = findConversationDeviceFingerprint(
+                reviewMeta,
+                d.conversation,
+              );
+            }
+          }
           const outcome = await deliverToConversation(
             d.conversation,
             d.text,
-            d.device_fingerprint,
+            targetFp,
           );
           if (outcome.state === "queued") {
             anyQueued = true;
@@ -1388,6 +1446,12 @@ export function createWebReviewPorts(): ReviewPorts {
             message: d.text,
             sourceClient: ticket,
           });
+          if (dispatched.conversationId && dispatched.deviceFingerprint) {
+            conversationDevices.set(
+              dispatched.conversationId,
+              dispatched.deviceFingerprint,
+            );
+          }
           const role = d.role === "reviewer" ? "reviewer" : "origin";
           await patchReview(reviewId, {
             role,
@@ -1414,6 +1478,8 @@ export function createWebReviewPorts(): ReviewPorts {
     review: {
       origin_conversation?: string;
       origin_device_fingerprint?: string;
+      host_kind?: string;
+      host_device_fingerprint?: string;
       reviewers?: Array<{
         conversation?: string;
         device_fingerprint?: string;
@@ -1421,11 +1487,9 @@ export function createWebReviewPorts(): ReviewPorts {
     },
     conversationId: string,
   ): string | undefined {
-    if (
-      review.origin_conversation === conversationId &&
-      review.origin_device_fingerprint
-    ) {
-      return review.origin_device_fingerprint;
+    if (review.origin_conversation === conversationId) {
+      const fp = resolveOriginDeviceFingerprint(review);
+      if (fp) return fp;
     }
     const reviewer = (review.reviewers ?? []).find(
       (r) => r.conversation === conversationId && r.device_fingerprint,
@@ -1773,6 +1837,7 @@ export function createWebReviewPorts(): ReviewPorts {
       // 只记第一次读到的：晚开的那一处先读到了新数据时，别处手上还是旧的，抬高这一格
       // 会让随后的信号被当成「没变」，它们就一直停在旧的上面。
       lastRevision ??= res.revision;
+      for (const item of res.items) rememberReviewMeta(item);
       return res.items.map((item) =>
         toReviewSummary(
           item,
@@ -2674,7 +2739,8 @@ export function createWebReviewPorts(): ReviewPorts {
     downloadAttachment: (a) => downloadReviewAttachment(withFullSha(a)),
     attachmentText: (a) => readReviewAttachmentText(withFullSha(a)),
 
-    liveSessions: fetchLiveSessionsMap,
+    liveSessions: (conversations: string[]) =>
+      fetchLiveSessionsMap(conversations, conversationDevices),
 
     subscribeLive(conversations: string[], cb: () => void): () => void {
       const unique = Array.from(new Set(conversations.filter(Boolean)));
@@ -2685,8 +2751,11 @@ export function createWebReviewPorts(): ReviewPorts {
       };
       liveSubs.add(sub);
       ensureLiveSubscription();
-      void fetchLiveSessionsMap(unique)
-        .then((map) => notifyLiveSubsFromMap([sub], map))
+      void fetchLiveSessionsMap(unique, conversationDevices)
+        .then((map) => {
+          notifyLiveSubsFromMap([sub], map);
+          syncRelayActivePoll();
+        })
         .catch(() => {});
       return () => {
         liveSubs.delete(sub);

@@ -10,6 +10,7 @@ import {
   AccountChannelMirrorChanged,
   AccountChannelSyncVersion,
   rpcMethods,
+  sessionListFromProtobuf,
 } from "@agentre-hub/agentre-wire";
 import {
   collectWorkConversations,
@@ -469,13 +470,20 @@ export function arrangeReviewPrompt(
 }
 
 const LOOKUP_CHUNK_SIZE = 500;
+/** 单次 sessionList 点名上限（与协议 SessionListMaxIDs 对齐），避免单次请求超限被对端拒绝。 */
+const RELAY_LIST_CHUNK_SIZE = 200;
+/** 桌面端未镜像会话拉取当前步骤时，仅回溯尾部有限帧，控制单次中继拉取开销。 */
+const RELAY_STEP_TAIL_LIMIT = 200;
 
 /** 最近一次成功读到的单条会话实时状态：后续查表失败时保留它，不把整屏翻成 unknown。 */
 const lastKnownLive = new Map<string, LiveSessionState>();
+/** 最近一次经中继读到仍处于 running / waiting 的未镜像会话，供 subscribeLive 决定是否轻轮询。 */
+const relayActiveConvs = new Set<string>();
 
 /** 合并并发/突发的批量查表：在飞一条，后续请求并入下一轮尾补一起查。 */
 let lookupInFlight: Promise<void> | null = null;
 let lookupPendingIds = new Set<string>();
+let lookupPendingDevices = new Map<string, string>();
 let lookupTrailingPromise: Promise<void> | null = null;
 
 const REVIEW_ACTIVITY_TEXT_MAX_RUNES = 120;
@@ -651,7 +659,142 @@ async function fetchRunningSteps(
   return out;
 }
 
-async function runBatchLookup(ids: string[]): Promise<void> {
+type SessionPullNotifications = MessageShape<
+  typeof rpcMethods.sessionPull.response
+>["notifications"];
+
+/** 从 Protobuf sessionPull 尾部持久帧提取当前轮最近一次工具调用摘要；遇到轮次边界即停。 */
+function extractLatestToolStepFromNotifications(
+  notifications: SessionPullNotifications,
+): string | undefined {
+  for (let i = notifications.length - 1; i >= 0; i--) {
+    const payload = notifications[i]?.payload?.payload;
+    if (!payload) continue;
+    if (payload.case === "runResultDone") break;
+    if (payload.case !== "runtimeEvent") continue;
+    const ev = payload.value?.event;
+    if (!ev) continue;
+    if (ev.case === "done" || ev.case === "userMessage") break;
+    if (ev.case === "toolCall") {
+      const text = formatToolActivityText(ev.value.name, ev.value.input);
+      if (text) return text;
+    }
+  }
+  return undefined;
+}
+
+interface RelayLiveEntry {
+  state: "running" | "waiting" | "idle";
+  since: number;
+  step?: string;
+  ask?: string;
+}
+
+/**
+ * 对账号镜像未命中的会话按设备分组经中继查询实时状态：
+ * 同设备共用一条通道，一次 sessionList 批量查态，仅为 waiting / running 补查问题或当前步骤。
+ * 任一设备或单条会话失败均降级为 unknown（或空文案），不向外抛出。
+ */
+async function fetchRelayLiveByDevice(
+  relayByFp: ReadonlyMap<string, string[]>,
+): Promise<Map<string, RelayLiveEntry>> {
+  const out = new Map<string, RelayLiveEntry>();
+  if (relayByFp.size === 0) return out;
+
+  await Promise.all(
+    Array.from(relayByFp.entries()).map(([fp, convIds]) =>
+      withRelayClient(machineTarget(fp), async (client) => {
+        const summaryByConv = new Map<
+          string,
+          ReturnType<typeof sessionListFromProtobuf>["sessions"][number]
+        >();
+        for (let i = 0; i < convIds.length; i += RELAY_LIST_CHUNK_SIZE) {
+          const chunk = convIds.slice(i, i + RELAY_LIST_CHUNK_SIZE);
+          const raw = await client.request(rpcMethods.sessionList, {
+            conversationIds: chunk,
+          });
+          const list = sessionListFromProtobuf(raw);
+          for (const s of list.sessions) {
+            summaryByConv.set(s.conversationId, s);
+          }
+        }
+
+        await Promise.all(
+          convIds.map(async (conv) => {
+            const summary = summaryByConv.get(conv);
+            if (!summary) return;
+            const state: "running" | "waiting" | "idle" =
+              summary.waitingForInput
+                ? "waiting"
+                : summary.lifecycleState === "running"
+                  ? "running"
+                  : "idle";
+            const since = summary.lastMessageAt ?? 0;
+            const peerFp = summary.peerFingerprint?.trim() || "";
+            const peerParam = peerFp ? { peerFingerprint: peerFp } : {};
+
+            let ask: string | undefined;
+            let step: string | undefined;
+            if (state === "waiting") {
+              try {
+                const raw = await client.request(
+                  rpcMethods.sessionPendingWaiters,
+                  { conversationId: conv, ...peerParam },
+                );
+                ask = extractAskFromWaiters(raw);
+              } catch {
+                // 单条待决查询失败降级为空文案，保留 waiting 状态本身。
+              }
+            } else if (state === "running") {
+              try {
+                // 桌面端 sessionList 的 latestSeq 恒为 0，且 sessionPull 要求先 attach 建订阅；
+                // 使用 client.attach 复用客户端幂等缓存，避免每轮刷新重复注册订阅者。
+                let latestSeq = summary.latestSeq ?? 0;
+                try {
+                  const attached = await client.attach(
+                    conv,
+                    peerFp || undefined,
+                  );
+                  if (attached.latestSeq > latestSeq) {
+                    latestSeq = attached.latestSeq;
+                  }
+                } catch {
+                  // agentred 对部分终态可能拒 attach，仍尝试直接 pull。
+                }
+                const cursor = Math.max(0, latestSeq - RELAY_STEP_TAIL_LIMIT);
+                const pulled = await client.request(rpcMethods.sessionPull, {
+                  conversationId: conv,
+                  ...peerParam,
+                  cursor: BigInt(cursor),
+                  limit: RELAY_STEP_TAIL_LIMIT,
+                });
+                step = extractLatestToolStepFromNotifications(
+                  pulled.notifications ?? [],
+                );
+              } catch {
+                // 尾部帧不可读时降级为空文案，保留 running 状态本身。
+              }
+            }
+            out.set(conv, {
+              state,
+              since,
+              ...(step ? { step } : {}),
+              ...(ask ? { ask } : {}),
+            });
+          }),
+        );
+      }).catch(() => {
+        // 机器通道不可达或 sessionList 失败时该设备下未镜像会话降级为 unknown。
+      }),
+    ),
+  );
+  return out;
+}
+
+async function runBatchLookup(
+  ids: string[],
+  deviceByConv?: ReadonlyMap<string, string>,
+): Promise<void> {
   if (ids.length === 0) return;
   // 发请求那一刻排着的是哪几条：应答在路上时又排进去的，这次应答说不着它们。
   const requestedAt = Date.now();
@@ -689,10 +832,21 @@ async function runBatchLookup(ids: string[]): Promise<void> {
   }> = [];
   const waitingRows: MirrorSessionItem[] = [];
   const runningConvs: string[] = [];
+  const relayByFp = new Map<string, string[]>();
 
   for (const conv of ids) {
     const row = byConv.get(conv);
-    if (!row || onlineByFp.get(row.device_fingerprint) !== true) {
+    if (!row) {
+      const fp = deviceByConv?.get(conv)?.trim();
+      if (fp && onlineByFp.get(fp) === true) {
+        const list = relayByFp.get(fp) ?? [];
+        list.push(conv);
+        relayByFp.set(fp, list);
+      }
+      resolved.push({ conv, state: "unknown" });
+      continue;
+    }
+    if (onlineByFp.get(row.device_fingerprint) !== true) {
       resolved.push({ conv, state: "unknown" });
       continue;
     }
@@ -706,14 +860,40 @@ async function runBatchLookup(ids: string[]): Promise<void> {
     resolved.push({ conv, row, state });
   }
 
-  // 仅为 waiting / running 会话补充问题或当前步骤；idle / unknown 不发额外请求。
-  const [askByConv, stepByConv] = await Promise.all([
+  // 仅为 waiting / running 会话补充问题或当前步骤；未镜像但设备在线的会话按设备批量走中继。
+  const [askByConv, stepByConv, relayByConv] = await Promise.all([
     fetchWaitingAsks(waitingRows),
     fetchRunningSteps(runningConvs),
+    fetchRelayLiveByDevice(relayByFp),
   ]);
 
   for (const { conv, row, state } of resolved) {
-    if (!row || state === "unknown") {
+    if (!row) {
+      const relay = relayByConv.get(conv);
+      if (!relay) {
+        relayActiveConvs.delete(conv);
+        lastKnownLive.set(conv, { state: "unknown", since: 0, queuedIds: [] });
+        continue;
+      }
+      if (relay.state === "running" || relay.state === "waiting") {
+        relayActiveConvs.add(conv);
+      } else {
+        relayActiveConvs.delete(conv);
+        settleQueuedOnIdle(conv, queuedAtRequest.get(conv) ?? []);
+      }
+      noteArrangeLookup(conv, relay.state, requestedAt);
+      lastKnownLive.set(conv, {
+        state: relay.state,
+        since: relay.since,
+        ...(relay.step ? { step: relay.step } : {}),
+        ...(relay.ask ? { ask: relay.ask } : {}),
+        sessionId: conv,
+        queuedIds: getTrackedQueuedIds(conv),
+      });
+      continue;
+    }
+    relayActiveConvs.delete(conv);
+    if (state === "unknown") {
       lastKnownLive.set(conv, { state: "unknown", since: 0, queuedIds: [] });
       continue;
     }
@@ -734,9 +914,12 @@ async function runBatchLookup(ids: string[]): Promise<void> {
   }
 }
 
-function scheduleCoalescedLookup(ids: string[]): Promise<void> {
+function scheduleCoalescedLookup(
+  ids: string[],
+  deviceByConv?: ReadonlyMap<string, string>,
+): Promise<void> {
   if (!lookupInFlight) {
-    const run = runBatchLookup(ids)
+    const run = runBatchLookup(ids, deviceByConv)
       .catch(() => {
         // 查表失败保留 lastKnownLive 中的上一次已知状态，不翻成 unknown。
       })
@@ -748,13 +931,20 @@ function scheduleCoalescedLookup(ids: string[]): Promise<void> {
   }
 
   for (const id of ids) lookupPendingIds.add(id);
+  if (deviceByConv) {
+    for (const [conv, fp] of deviceByConv) {
+      if (fp) lookupPendingDevices.set(conv, fp);
+    }
+  }
   if (!lookupTrailingPromise) {
     lookupTrailingPromise = lookupInFlight.then(() => {
       const batch = Array.from(lookupPendingIds);
+      const devices = lookupPendingDevices;
       lookupPendingIds = new Set();
+      lookupPendingDevices = new Map();
       lookupTrailingPromise = null;
       if (batch.length === 0) return;
-      return scheduleCoalescedLookup(batch);
+      return scheduleCoalescedLookup(batch, devices);
     });
   }
   return lookupTrailingPromise;
@@ -763,18 +953,26 @@ function scheduleCoalescedLookup(ids: string[]): Promise<void> {
 /** 仅单测隔离用。 */
 export function resetLiveSessionsCache(): void {
   lastKnownLive.clear();
+  relayActiveConvs.clear();
   lookupInFlight = null;
   lookupPendingIds = new Set();
+  lookupPendingDevices = new Map();
   lookupTrailingPromise = null;
 }
 
-/** 查询一组会话的实时状态（单次批量 POST /v1/agent-sessions/lookup + 并发合并 + 失败保留上次状态）。 */
+/** 判断某条会话最近一次是否通过中继查得仍处于活动态（未镜像会话无 MirrorChanged 信号）。 */
+export function isRelayActiveConversation(conv: string): boolean {
+  return relayActiveConvs.has(conv);
+}
+
+/** 查询一组会话的实时状态（单次批量 POST /v1/agent-sessions/lookup + 未镜像会话按设备回退中继 + 并发合并 + 失败保留上次状态）。 */
 export async function fetchLiveSessionsMap(
   conversations: string[],
+  deviceByConv?: ReadonlyMap<string, string>,
 ): Promise<LiveSessionsMap> {
   const unique = Array.from(new Set(conversations.filter(Boolean)));
   if (unique.length === 0) return {};
-  await scheduleCoalescedLookup(unique);
+  await scheduleCoalescedLookup(unique, deviceByConv);
 
   const out: LiveSessionsMap = {};
   for (const conv of unique) {
@@ -789,6 +987,31 @@ export async function fetchLiveSessionsMap(
     }
   }
   return out;
+}
+
+/**
+ * 收集单份审阅上所有关联会话的承载设备指纹（来源会话按 resolveOriginDeviceFingerprint 解析，
+ * 审阅者会话取各自的 device_fingerprint），供未镜像会话经中继回退查询实时状态。
+ */
+export function collectReviewConversationDevices(
+  item: Pick<
+    ReviewItemDTO,
+    | "origin_conversation"
+    | "origin_device_fingerprint"
+    | "host_kind"
+    | "host_device_fingerprint"
+    | "reviewers"
+  >,
+  target: Map<string, string>,
+): void {
+  const originConv = item.origin_conversation?.trim();
+  const originFp = resolveOriginDeviceFingerprint(item);
+  if (originConv && originFp) target.set(originConv, originFp);
+  for (const r of item.reviewers ?? []) {
+    const conv = r.conversation?.trim();
+    const fp = r.device_fingerprint?.trim();
+    if (conv && fp) target.set(conv, fp);
+  }
 }
 
 /**
@@ -908,6 +1131,7 @@ export async function fetchReviewNeedsMeCount(): Promise<number> {
   let count = 0;
   const candidates: ReviewSummary[] = [];
   const convSet = new Set<string>();
+  const deviceByConv = new Map<string, string>();
   for (const item of items) {
     if (item.needs_me) {
       count += 1;
@@ -918,11 +1142,12 @@ export async function fetchReviewNeedsMeCount(): Promise<number> {
     const convs = collectWorkConversations(summary);
     if (convs.length > 0) {
       candidates.push(summary);
+      collectReviewConversationDevices(item, deviceByConv);
       for (const c of convs) convSet.add(c);
     }
   }
   if (candidates.length > 0 && convSet.size > 0) {
-    const live = await fetchLiveSessionsMap(Array.from(convSet));
+    const live = await fetchLiveSessionsMap(Array.from(convSet), deviceByConv);
     for (const summary of candidates) {
       if (needsMe(summary, deriveWork(summary, live))) {
         count += 1;
