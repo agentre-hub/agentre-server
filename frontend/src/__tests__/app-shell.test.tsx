@@ -25,6 +25,13 @@ import { edgeClasses } from "./helpers/edge-classes";
 import * as accountChannel from "@/lib/accountChannel";
 import { api } from "@/lib/api";
 import i18n from "@/i18n";
+import {
+  fetchLiveSessionsMap,
+  resetLiveSessionsCache,
+  reviewListRoster,
+  reviewNeedsMeRoster,
+} from "@/lib/reviews";
+import { makeDevice, makeMirrorRow, makeReviewItem } from "./review-fixtures";
 import { agentreLogoUrl, ThemeProvider } from "@agentre-hub/agentre-ui";
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -35,6 +42,17 @@ vi.mock("@/lib/api", async (importOriginal) => {
 vi.mock("@/lib/accountChannel", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/accountChannel")>();
   return { ...actual, startAccountChannel: vi.fn(() => ({ stop: () => {} })) };
+});
+
+// 等我回答的会话会去机器通道取问题原文；外壳测试里没有中继，取不到就不带原文。
+vi.mock("@/lib/relayClientPool", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/relayClientPool")>();
+  return {
+    ...actual,
+    withRelayClient: vi.fn(async () => {
+      throw new Error("no relay in shell tests");
+    }),
+  };
 });
 
 const mockedApi = vi.mocked(api);
@@ -513,6 +531,94 @@ describe("侧栏「对话」角标（等你处理 + 未读）", () => {
         ([p]) => String(p) === "/v1/agent-sessions/attention-count",
       ).length,
     ).toBe(before);
+  });
+});
+
+// 规格「等我回答（提问或等待批准）：…这份审阅算进「待我处理」」与「左侧导航「审阅」显示
+// 这个数量」：审阅者会话转入等我回答时，侧栏的审阅角标不能停在旧值上等下一次同步写入。
+describe("侧栏「审阅」角标跟住会话的等我回答", () => {
+  let waiting = false;
+  beforeEach(() => {
+    waiting = false;
+    mockedStartChannel.mockClear();
+    resetLiveSessionsCache();
+    reviewListRoster.invalidate();
+    reviewNeedsMeRoster.invalidate();
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path === "/v1/auth/me") return me;
+      if (path === "/v1/devices") return { devices: [makeDevice()] };
+      if (path === "/v1/agent-sessions/attention-count")
+        return { needs_attention: 0, unread: 0 };
+      if (path === "/v1/reviews") {
+        return {
+          items: [
+            makeReviewItem({
+              status: "pending",
+              needs_me: false,
+              origin_kind: "user",
+              origin_conversation: "",
+            }),
+          ],
+          status_counts: { pending: 1 },
+          needs_me_count: 0,
+          open_count: 1,
+        };
+      }
+      if (path === "/v1/agent-sessions/lookup") {
+        return {
+          items: [
+            makeMirrorRow({
+              conversation_id: "conv-rev-1",
+              lifecycle_state: "running",
+              waiting_for_input: waiting,
+            }),
+          ],
+        };
+      }
+      throw new Error("unexpected: " + path);
+    });
+  });
+  const reviews = () => screen.getByRole("link", { name: /^Reviews/ });
+
+  it("镜像会话转入等我回答（镜像信号）后，审阅角标重数", async () => {
+    renderShell();
+    await screen.findByText("1/1");
+    await waitFor(() =>
+      expect(
+        mockedApi.mock.calls.some(
+          ([p]) => String(p) === "/v1/agent-sessions/lookup",
+        ),
+      ).toBe(true),
+    );
+    expect(within(reviews()).queryByText("1")).toBeNull();
+
+    waiting = true;
+    act(() => {
+      deliver(accountChannel.AccountChannelMirrorChanged);
+    });
+
+    expect(await within(reviews()).findByText("1")).toBeTruthy();
+  });
+
+  it("审阅页的实时查询看到会话转入等我回答（只在桌面端的会话没有镜像信号），审阅角标也跟上", async () => {
+    renderShell();
+    await screen.findByText("1/1");
+    await waitFor(() =>
+      expect(
+        mockedApi.mock.calls.some(
+          ([p]) => String(p) === "/v1/agent-sessions/lookup",
+        ),
+      ).toBe(true),
+    );
+    expect(within(reviews()).queryByText("1")).toBeNull();
+
+    // 审阅页自己的实时轮询（这里直接调同一个查询）拿到了新状态，外壳没有收到任何账号信号。
+    waiting = true;
+    await act(async () => {
+      await fetchLiveSessionsMap(["conv-rev-1"]);
+    });
+
+    expect(await within(reviews()).findByText("1")).toBeTruthy();
   });
 });
 

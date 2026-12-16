@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Building2,
@@ -39,7 +39,10 @@ import {
 import { deviceRoster, runsSessions } from "@/lib/devices";
 import { readNavCollapsed, writeNavCollapsed } from "@/lib/navCollapsed";
 import { attentionRoster, type AttentionCounts } from "@/lib/attentionCount";
-import { reviewNeedsMeRoster } from "@/lib/reviews";
+import {
+  reviewNeedsMeRoster,
+  subscribeReviewLiveWaitingChanges,
+} from "@/lib/reviews";
 import { agentreLogoUrl, cn } from "@agentre-hub/agentre-ui";
 
 /** 手机抽屉里的两组目的地（规格 2026-11-05「外壳与导航」），顺序即显示顺序。 */
@@ -260,7 +263,20 @@ export default function AppShell({
       })
       .catch(() => {});
   }, []);
-  useAccountChannel([AccountChannelSyncVersion], reloadReviewNeedsMe);
+  // 与这份数的作废信号同一组：镜像会话转入等我回答、设备上下线都会改变它。
+  useAccountChannel(
+    [
+      AccountChannelSyncVersion,
+      AccountChannelMirrorChanged,
+      AccountChannelDevicePresence,
+    ],
+    reloadReviewNeedsMe,
+  );
+  // 只在桌面端的会话没有账号信号：审阅页的实时查询看到它进出等我回答时也重数。
+  useEffect(
+    () => subscribeReviewLiveWaitingChanges(reloadReviewNeedsMe),
+    [reloadReviewNeedsMe],
+  );
 
   /*
     角标上那一个数字，与拆开说明它的那句话。

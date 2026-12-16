@@ -16,6 +16,7 @@ import {
   fetchLiveSessionsMap,
   formatToolActivityText,
   resetLiveSessionsCache,
+  subscribeReviewLiveWaitingChanges,
 } from "@/lib/reviews";
 import { makeDevice, makeMirrorRow } from "./review-fixtures";
 
@@ -1037,5 +1038,60 @@ describe("fetchLiveSessionsMap: 未镜像到账号的桌面端会话经中继回
     );
     expect(live["conv-mirrored"].state).toBe("idle");
     expect(withRelayClientMock).not.toHaveBeenCalled();
+  });
+});
+
+// 侧栏「审阅」角标按「等我回答」计数；只在桌面端的会话没有账号信号，外壳只能靠这里报信。
+describe("subscribeReviewLiveWaitingChanges: 会话进出等我回答时通知", () => {
+  let state: "idle" | "running" | "waiting" = "idle";
+  beforeEach(() => {
+    resetLiveSessionsCache();
+    apiMock.mockReset();
+    withRelayClientMock.mockReset();
+    withRelayClientMock.mockRejectedValue(new Error("relay unreachable"));
+    state = "idle";
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === "/v1/devices") {
+        return { devices: [makeDevice({ fingerprint: "fp-mac" })] };
+      }
+      if (path === "/v1/agent-sessions/lookup") {
+        return {
+          items: [
+            makeMirrorRow({
+              conversation_id: "conv-a",
+              lifecycle_state: state === "idle" ? "idle" : "running",
+              waiting_for_input: state === "waiting",
+            }),
+          ],
+        };
+      }
+      throw new Error(`unexpected api: ${path}`);
+    });
+  });
+
+  it("首次看到与状态没变时不通知；转入等我回答、离开等我回答各通知一次", async () => {
+    const cb = vi.fn();
+    const off = subscribeReviewLiveWaitingChanges(cb);
+
+    await fetchLiveSessionsMap(["conv-a"]);
+    await fetchLiveSessionsMap(["conv-a"]);
+    state = "running";
+    await fetchLiveSessionsMap(["conv-a"]);
+    expect(cb).not.toHaveBeenCalled();
+
+    state = "waiting";
+    await fetchLiveSessionsMap(["conv-a"]);
+    expect(cb).toHaveBeenCalledTimes(1);
+    await fetchLiveSessionsMap(["conv-a"]);
+    expect(cb).toHaveBeenCalledTimes(1);
+
+    state = "running";
+    await fetchLiveSessionsMap(["conv-a"]);
+    expect(cb).toHaveBeenCalledTimes(2);
+
+    off();
+    state = "waiting";
+    await fetchLiveSessionsMap(["conv-a"]);
+    expect(cb).toHaveBeenCalledTimes(2);
   });
 });

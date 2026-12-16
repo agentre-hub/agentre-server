@@ -490,6 +490,26 @@ const lastKnownLive = new Map<string, LiveSessionState>();
 /** 最近一次经中继读到仍处于 running / waiting 的未镜像会话，供 subscribeLive 决定是否轻轮询。 */
 const relayActiveConvs = new Set<string>();
 
+/**
+ * 有会话进出「等我回答」时要报信的地方（侧栏「审阅」角标）。只在桌面端的会话没有任何账号
+ * 信号，审阅页的实时查询看到它转入等待时，角标只能从这里知道该重数了。
+ */
+const waitingChangeListeners = new Set<() => void>();
+
+/** 订阅「某条审阅关联会话进出等我回答」；返回取消订阅。 */
+export function subscribeReviewLiveWaitingChanges(cb: () => void): () => void {
+  waitingChangeListeners.add(cb);
+  return () => {
+    waitingChangeListeners.delete(cb);
+  };
+}
+
+function notifyWaitingChanged(): void {
+  // 角标那份数在 10 秒复用窗口里，不作废就会拿回旧数。
+  reviewNeedsMeRoster.invalidate();
+  for (const cb of [...waitingChangeListeners]) cb();
+}
+
 /** 合并并发/突发的批量查表：在飞一条，后续请求并入下一轮尾补一起查。 */
 let lookupInFlight: Promise<void> | null = null;
 let lookupPendingIds = new Set<string>();
@@ -899,6 +919,8 @@ async function runBatchLookup(
     fetchRelayLiveByDevice(relayByFp),
   ]);
 
+  // 首次看到的会话不算变化：发起这次查询的调用方自己就会用上它。
+  const before = new Map(ids.map((conv) => [conv, lastKnownLive.get(conv)]));
   for (const { conv, row, state } of resolved) {
     if (!row) {
       const relay = relayByConv.get(conv);
@@ -943,6 +965,15 @@ async function runBatchLookup(
       sessionId: conv,
       queuedIds: getTrackedQueuedIds(conv),
     });
+  }
+  for (const [conv, prev] of before) {
+    if (!prev) continue;
+    const wasWaiting = prev.state === "waiting";
+    const isWaiting = lastKnownLive.get(conv)?.state === "waiting";
+    if (wasWaiting !== isWaiting) {
+      notifyWaitingChanged();
+      break;
+    }
   }
 }
 

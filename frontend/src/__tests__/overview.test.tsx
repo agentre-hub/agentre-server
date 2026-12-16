@@ -1117,10 +1117,14 @@ describe("overview: 跟着通道走", () => {
     await waitFor(() => expect(pathsCalled()).toContain("/v1/devices"));
     mockedApi.mockClear();
 
-    // 外壳的侧栏 Meta 与本页的设备统计各取各的，这份重复在挂载时本来就有。
+    // 外壳的侧栏 Meta 与本页的设备统计各取各的，这份重复在挂载时本来就有。外壳的
+    // 「审阅」角标也订设备上下线：机器离线时它上面等我回答的会话就不再算数。
     deliver(accountChannel.AccountChannelDevicePresence);
-    await waitFor(() => expect(pathsCalled().length).toBeGreaterThan(0));
-    expect(new Set(pathsCalled())).toEqual(new Set(["/v1/devices"]));
+    await waitFor(() =>
+      expect(new Set(pathsCalled())).toEqual(
+        new Set(["/v1/devices", "/v1/reviews"]),
+      ),
+    );
     mockedApi.mockClear();
 
     deliver(accountChannel.AccountChannelSyncVersion);
@@ -1136,13 +1140,17 @@ describe("overview: 跟着通道走", () => {
     mockedApi.mockClear();
 
     // 一条对话存进账号 = 统计变了，重取的是统计，不是 Agent 名单。外壳侧栏那颗
-    // 「需要你」角标订的是同一类信号，所以这一发有两个订阅者应答——与上面设备
-    // 那一段同理，各取各的那一份。
+    // 「需要你」角标与「审阅」角标（镜像会话转入等我回答）订的是同一类信号，所以这一发
+    // 有三个订阅者应答——与上面设备那一段同理，各取各的那一份。
     deliver(accountChannel.AccountChannelMirrorChanged);
     await waitFor(() => expect(pathsCalled().length).toBeGreaterThan(0));
     await waitFor(() =>
       expect(new Set(pathsCalled().map((p) => p.split("?")[0]))).toEqual(
-        new Set(["/v1/stats/overview", "/v1/agent-sessions/attention-count"]),
+        new Set([
+          "/v1/stats/overview",
+          "/v1/agent-sessions/attention-count",
+          "/v1/reviews",
+        ]),
       ),
     );
   });
