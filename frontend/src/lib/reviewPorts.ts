@@ -119,11 +119,11 @@ import {
   markReviewMerged,
   patchReview,
   prepareRelayStepWatch,
-  pruneRelayStepWatches,
   readReviewAttachmentText,
   readyReview,
   recordReviewUpstream,
   removeReviewReviewer,
+  retainRelayStepSubscriptions,
   unwatchRelayStep,
   reopenReview,
   resetLiveSessionsCache,
@@ -1242,11 +1242,6 @@ export function createWebReviewPorts(): ReviewPorts {
   }
 
   function releaseLiveSubscription(): void {
-    const keep = new Set<string>();
-    for (const sub of liveSubs) {
-      for (const c of sub.conversations) keep.add(c);
-    }
-    pruneRelayStepWatches(keep);
     if (liveSubs.size > 0) {
       syncRelayActivePoll();
       return;
@@ -2785,6 +2780,7 @@ export function createWebReviewPorts(): ReviewPorts {
         lastProjection: null,
       };
       liveSubs.add(sub);
+      const releaseStepSubs = retainRelayStepSubscriptions(unique);
       ensureLiveSubscription();
       void fetchLiveSessionsMap(unique, conversationDevices)
         .then((map) => {
@@ -2794,6 +2790,7 @@ export function createWebReviewPorts(): ReviewPorts {
         .catch(() => {});
       return () => {
         liveSubs.delete(sub);
+        releaseStepSubs();
         releaseLiveSubscription();
       };
     },

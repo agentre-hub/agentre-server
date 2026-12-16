@@ -509,6 +509,40 @@ interface RelayLiveWatch {
 const relayLiveWatches = new Map<string, RelayLiveWatch>();
 const relayWatchFpByConv = new Map<string, string>();
 /**
+ * 正在由活跃的 subscribeLive 订阅关注的 conversation（引用计数）：
+ * 仅当至少一个活跃订阅在看这条会话时才常驻持有 RelayLiveWatch 通道租约，
+ * 避免侧栏角标等一次性查表或「退订时查表仍在飞」把租约永久留在池里，
+ * 也避免多份 ReviewPorts 实例互相清掉对方仍在用的监听。
+ */
+const relayStepSubRefs = new Map<string, number>();
+
+/** 声明一组会话有活跃的实时订阅需要维持通道步骤监听，返回幂等释放函数。 */
+export function retainRelayStepSubscriptions(
+  conversations: readonly string[],
+): () => void {
+  const unique = Array.from(
+    new Set(conversations.map((c) => c.trim()).filter(Boolean)),
+  );
+  for (const conv of unique) {
+    relayStepSubRefs.set(conv, (relayStepSubRefs.get(conv) ?? 0) + 1);
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    for (const conv of unique) {
+      const next = (relayStepSubRefs.get(conv) ?? 0) - 1;
+      if (next <= 0) {
+        relayStepSubRefs.delete(conv);
+        unwatchRelayStep(conv);
+      } else {
+        relayStepSubRefs.set(conv, next);
+      }
+    }
+  };
+}
+
+/**
  * 正在会话详情页打开中的 conversation（引用计数）：这些会话的共享 RelayClient 游标由
  * SessionDetailView 自己接管与补齐，审阅侧的旁路拉取不得推进其游标，避免打断转录补齐。
  */
@@ -746,11 +780,21 @@ function foldStepPage(
     if (Number.isFinite(seq) && seq > 0 && seq <= floor) continue;
     const payload = notification?.payload?.payload;
     if (!payload) continue;
-    if (payload.case === "runResultDone") {
+    if (
+      payload.case === "runResultDone" ||
+      payload.case === "autonomousTurnDone" ||
+      payload.case === "turnStarted" ||
+      payload.case === "autonomousTurnStarted"
+    ) {
       relayStepSeen.delete(conversationId);
       continue;
     }
-    if (payload.case !== "runtimeEvent") continue;
+    if (
+      payload.case !== "runtimeEvent" &&
+      payload.case !== "autonomousTurnEvent"
+    ) {
+      continue;
+    }
     const ev = payload.value?.event;
     if (!ev) continue;
     if (ev.case === "done" || ev.case === "userMessage") {
@@ -772,8 +816,10 @@ function foldLiveStepEvent(frame: EventFrame): void {
   if (
     typeof frame.seq === "number" &&
     Number.isFinite(frame.seq) &&
-    frame.seq > (relayStepCursor.get(conv) ?? 0)
+    frame.seq > 0
   ) {
+    const floor = relayStepCursor.get(conv) ?? 0;
+    if (frame.seq <= floor) return;
     relayStepCursor.set(conv, frame.seq);
   }
   const raw = frame.event;
@@ -800,11 +846,9 @@ function foldLiveTurnBoundary(
   if (!conversationId) return;
   const fp = relayWatchFpByConv.get(conversationId);
   if (!fp || !relayLiveWatches.get(fp)?.convs.has(conversationId)) return;
-  if (
-    typeof seq === "number" &&
-    Number.isFinite(seq) &&
-    seq > (relayStepCursor.get(conversationId) ?? 0)
-  ) {
+  if (typeof seq === "number" && Number.isFinite(seq) && seq > 0) {
+    const floor = relayStepCursor.get(conversationId) ?? 0;
+    if (seq <= floor) return;
     relayStepCursor.set(conversationId, seq);
   }
   relayStepSeen.delete(conversationId);
@@ -823,15 +867,6 @@ export function unwatchRelayStep(conv: string): void {
   watch.lease?.release();
 }
 
-/** 释放已不再被任何活跃订阅关注的会话步骤监听，避免页面离开后长期占住通道租约。 */
-export function pruneRelayStepWatches(keepConvs: ReadonlySet<string>): void {
-  for (const conv of Array.from(relayWatchFpByConv.keys())) {
-    if (!keepConvs.has(conv)) {
-      unwatchRelayStep(conv);
-    }
-  }
-}
-
 /** 在向空闲的桌面端会话发新轮前提前挂上通道实时监听，免得宽限内已 attach 通道的首批新帧在轮询前漏掉。 */
 export function prepareRelayStepWatch(fp: string, conv: string): Promise<void> {
   return ensureRelayStepWatch(fp, conv);
@@ -848,6 +883,7 @@ function cleanupFailedWatch(fp: string, watch: RelayLiveWatch): void {
 }
 
 async function ensureRelayStepWatch(fp: string, conv: string): Promise<void> {
+  if (!relayStepSubRefs.has(conv)) return;
   const prevFp = relayWatchFpByConv.get(conv);
   if (prevFp && prevFp !== fp) {
     unwatchRelayStep(conv);
@@ -964,73 +1000,96 @@ async function fetchRelayLiveByDevice(
             } else if (state === "running") {
               await ensureRelayStepWatch(fp, conv);
               try {
-                // 桌面端 sessionList 的 latestSeq 恒为 0，且 sessionPull 要求先 attach 建订阅；
-                // 使用 client.attach 复用客户端幂等缓存，避免每轮刷新重复注册订阅者。
-                let latestSeq = summary.latestSeq ?? 0;
-                try {
-                  const attached = await client.attach(
-                    conv,
-                    peerFp || undefined,
-                  );
-                  if (attached.latestSeq > latestSeq) {
-                    latestSeq = attached.latestSeq;
-                  }
-                } catch {
-                  // agentred 对部分终态可能拒 attach，仍尝试直接 pull。
-                }
-                const canAdvanceCursor = () =>
+                const isCatchingUp = () =>
+                  typeof client.isCatchingUp === "function" &&
+                  client.isCatchingUp(conv);
+                const hasCursorAPI =
                   typeof client.getCursor === "function" &&
-                  typeof client.setCursor === "function" &&
-                  !sessionViewCursorRefs.has(conv) &&
-                  !(
-                    typeof client.isCatchingUp === "function" &&
-                    client.isCatchingUp(conv)
-                  );
-                // 桌面端 PullPeerSession 追平高水位时会先唤醒 flush worker 推送 seq=H+1 再回 RPC 应答；
-                // 在无会话详情页接管且不在 catchUp 时先预推到 latestSeq，避免并发到达的实时帧被当跳号丢掉。
-                if (
-                  latestSeq > 0 &&
-                  canAdvanceCursor() &&
-                  client.getCursor(conv, peerFp || undefined) < latestSeq
-                ) {
-                  client.setCursor(conv, latestSeq, peerFp || undefined);
-                }
-                // 幂等 attach 交回的 latestSeq 停在首次接管那一刻，之后不再增长：只按它回溯尾部一页
-                // 会一直重读同一段旧窗口。已拉到的地方才是真正的前沿，从它接着拉；落后超过一页时
-                // 只补尾部窗口（更早的帧对「最近一次工具调用」已经没有意义）。
-                const prevCursor = relayStepCursor.get(conv) ?? 0;
-                let from = Math.max(
-                  prevCursor,
-                  latestSeq - RELAY_STEP_TAIL_LIMIT,
-                );
-                // 拉取起点越过未读区间时，跳过的内容里可能含轮次边界，先清掉旧步骤以免串轮。
-                if (from > prevCursor) {
-                  relayStepSeen.delete(conv);
-                }
-                for (let page = 0; page < RELAY_STEP_MAX_PAGES; page += 1) {
-                  const pulled = await client.request(rpcMethods.sessionPull, {
-                    conversationId: conv,
-                    ...peerParam,
-                    cursor: BigInt(from),
-                    limit: RELAY_STEP_TAIL_LIMIT,
-                  });
-                  foldStepPage(conv, pulled.notifications ?? []);
-                  const next = Number(pulled.cursor ?? BigInt(from));
-                  // 空页时对端回报的游标原样不动；没有前进就不再重拉同一页。
-                  if (!Number.isFinite(next) || next <= from) break;
-                  from = next;
-                  if (from > (relayStepCursor.get(conv) ?? 0)) {
-                    relayStepCursor.set(conv, from);
+                  typeof client.setCursor === "function";
+                const viewOwnsCursor = () => sessionViewCursorRefs.has(conv);
+                const canAdvanceCursor = () =>
+                  hasCursorAPI && !viewOwnsCursor() && !isCatchingUp();
+                // 共享 RelayClient 正在 catchUp，或会话详情页挂载中且游标仍在 0（尚未完成接管补齐）时，
+                // 不得旁路发 attach / sessionPull：桌面端 PullPeerSession 追平高水位会立刻唤醒
+                // flush worker 推送 seq=H+1，若主游标尚未到 H 会被当跳号永久丢弃；由主补齐把帧喂给监听即可。
+                const deferToOwner =
+                  isCatchingUp() ||
+                  (viewOwnsCursor() &&
+                    hasCursorAPI &&
+                    client.getCursor(conv, peerFp || undefined) === 0);
+                if (!deferToOwner) {
+                  // 桌面端 sessionList 的 latestSeq 恒为 0，且 sessionPull 要求先 attach 建订阅；
+                  // 使用 client.attach 复用客户端幂等缓存，避免每轮刷新重复注册订阅者。
+                  let latestSeq = summary.latestSeq ?? 0;
+                  try {
+                    const attached = await client.attach(
+                      conv,
+                      peerFp || undefined,
+                    );
+                    if (attached.latestSeq > latestSeq) {
+                      latestSeq = attached.latestSeq;
+                    }
+                  } catch {
+                    // agentred 对部分终态可能拒 attach，仍尝试直接 pull。
                   }
-                  if (!pulled.hasMore) break;
-                }
-                // 同步推进 RelayClient 游标到已拉前沿（绝不回退；不打断正在补齐的会话详情页）。
-                if (
-                  from > 0 &&
-                  canAdvanceCursor() &&
-                  client.getCursor(conv, peerFp || undefined) < from
-                ) {
-                  client.setCursor(conv, from, peerFp || undefined);
+                  // attach 等待期间若主视图或 catchUp 接管了游标且尚未追平高水位，同样让位不拉。
+                  const ownerBehindHighWater =
+                    isCatchingUp() ||
+                    (viewOwnsCursor() &&
+                      hasCursorAPI &&
+                      latestSeq > 0 &&
+                      client.getCursor(conv, peerFp || undefined) < latestSeq);
+                  if (!ownerBehindHighWater) {
+                    // 桌面端 PullPeerSession 追平高水位时会先唤醒 flush worker 推送 seq=H+1 再回 RPC 应答；
+                    // 在无会话详情页接管且不在 catchUp 时先预推到 latestSeq，避免并发到达的实时帧被当跳号丢掉。
+                    if (
+                      latestSeq > 0 &&
+                      canAdvanceCursor() &&
+                      client.getCursor(conv, peerFp || undefined) < latestSeq
+                    ) {
+                      client.setCursor(conv, latestSeq, peerFp || undefined);
+                    }
+                    // 幂等 attach 交回的 latestSeq 停在首次接管那一刻，之后不再增长：只按它回溯尾部一页
+                    // 会一直重读同一段旧窗口。已拉到的地方才是真正的前沿，从它接着拉；落后超过一页时
+                    // 只补尾部窗口（更早的帧对「最近一次工具调用」已经没有意义）。
+                    const prevCursor = relayStepCursor.get(conv) ?? 0;
+                    let from = Math.max(
+                      prevCursor,
+                      latestSeq - RELAY_STEP_TAIL_LIMIT,
+                    );
+                    // 拉取起点越过未读区间时，跳过的内容里可能含轮次边界，先清掉旧步骤以免串轮。
+                    if (from > prevCursor) {
+                      relayStepSeen.delete(conv);
+                    }
+                    for (let page = 0; page < RELAY_STEP_MAX_PAGES; page += 1) {
+                      const pulled = await client.request(
+                        rpcMethods.sessionPull,
+                        {
+                          conversationId: conv,
+                          ...peerParam,
+                          cursor: BigInt(from),
+                          limit: RELAY_STEP_TAIL_LIMIT,
+                        },
+                      );
+                      foldStepPage(conv, pulled.notifications ?? []);
+                      const next = Number(pulled.cursor ?? BigInt(from));
+                      // 空页时对端回报的游标原样不动；没有前进就不再重拉同一页。
+                      if (!Number.isFinite(next) || next <= from) break;
+                      from = next;
+                      if (from > (relayStepCursor.get(conv) ?? 0)) {
+                        relayStepCursor.set(conv, from);
+                      }
+                      if (!pulled.hasMore) break;
+                    }
+                    // 同步推进 RelayClient 游标到已拉前沿（绝不回退；不打断正在补齐的会话详情页）。
+                    if (
+                      from > 0 &&
+                      canAdvanceCursor() &&
+                      client.getCursor(conv, peerFp || undefined) < from
+                    ) {
+                      client.setCursor(conv, from, peerFp || undefined);
+                    }
+                  }
                 }
                 step = relayStepSeen.get(conv);
               } catch {
@@ -1242,6 +1301,7 @@ export function resetLiveSessionsCache(): void {
   }
   relayLiveWatches.clear();
   relayWatchFpByConv.clear();
+  relayStepSubRefs.clear();
   sessionViewCursorRefs.clear();
   lookupInFlight = null;
   lookupPendingIds = new Set();

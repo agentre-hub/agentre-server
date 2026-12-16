@@ -2014,4 +2014,172 @@ describe("createWebReviewPorts", () => {
       vi.useRealTimers();
     }
   });
+
+  it("subscribeLive 查表在飞期间退订，查表落定后不得残留通道监听租约", async () => {
+    let resolveList!: () => void;
+    const listGate = new Promise<void>((r) => {
+      resolveList = r;
+    });
+    const activeListeners = new Set<RelayListener>();
+
+    installBaseApi((path) => {
+      if (path === "/v1/agent-sessions/lookup") return { items: [] };
+      return undefined;
+    });
+    const client = {
+      request: async (method: unknown) => {
+        if (method === rpcMethods.sessionList) {
+          await listGate;
+          return {
+            sessions: [
+              {
+                conversationId: "conv-origin-1",
+                peerFingerprint: "fp-mac",
+                lifecycleState: "running",
+                waitingForInput: false,
+                latestSeq: 0n,
+                lastMessageAt: 1700000099000n,
+              },
+            ],
+          };
+        }
+        if (method === rpcMethods.sessionPull) {
+          return { cursor: 0n, hasMore: false, notifications: [] };
+        }
+        return {};
+      },
+      attach: async (conv: string) => ({
+        conversationId: conv,
+        backendType: "claudecode",
+        lifecycleState: "running",
+        latestSeq: 0,
+      }),
+      getCursor: () => 0,
+      setCursor: () => {},
+      isCatchingUp: () => false,
+    };
+    withRelayClientMock.mockImplementation(async (_target: string, fn) =>
+      fn(client),
+    );
+    acquireRelayClientMock.mockImplementation(
+      async (_target: string, listener?: RelayListener) => {
+        if (listener) activeListeners.add(listener);
+        return {
+          client,
+          ticket: { peerFingerprint: "fp-web" },
+          release: vi.fn(() => {
+            if (listener) activeListeners.delete(listener);
+          }),
+        };
+      },
+    );
+
+    const ports = createWebReviewPorts();
+    await ports.get("rev-1");
+
+    const unsub = ports.subscribeLive!(["conv-origin-1"], vi.fn());
+    // 让 subscribeLive 发出的查表走到 sessionList 挂起
+    await Promise.resolve();
+    await Promise.resolve();
+    // 在查表尚未返回时离开页面退订
+    unsub();
+    // 放行在飞的 sessionList
+    resolveList();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(activeListeners.size).toBe(0);
+  });
+
+  it("两个 createWebReviewPorts 实例各自订阅不同会话时，一侧退订不得释放另一侧仍在用的通道监听租约", async () => {
+    const activeListeners = new Set<RelayListener>();
+    let clientCursor1 = 1;
+
+    installBaseApi((path) => {
+      if (path === "/v1/agent-sessions/lookup") return { items: [] };
+      return undefined;
+    });
+    const client = {
+      request: async (
+        method: unknown,
+        params?: { conversationIds?: string[]; conversationId?: string },
+      ) => {
+        if (method === rpcMethods.sessionList) {
+          return {
+            sessions: (params?.conversationIds ?? []).map((id) => ({
+              conversationId: id,
+              peerFingerprint: "fp-mac",
+              lifecycleState: "running",
+              waitingForInput: false,
+              latestSeq: 0n,
+              lastMessageAt: 1700000099000n,
+            })),
+          };
+        }
+        if (method === rpcMethods.sessionPull) {
+          return { cursor: 1n, hasMore: false, notifications: [] };
+        }
+        return {};
+      },
+      attach: async (conv: string) => ({
+        conversationId: conv,
+        backendType: "claudecode",
+        lifecycleState: "running",
+        latestSeq: 1,
+      }),
+      getCursor: () => clientCursor1,
+      setCursor: (_conv: string, seq: number) => {
+        clientCursor1 = seq;
+      },
+      isCatchingUp: () => false,
+    };
+    withRelayClientMock.mockImplementation(async (_target: string, fn) =>
+      fn(client),
+    );
+    acquireRelayClientMock.mockImplementation(
+      async (_target: string, listener?: RelayListener) => {
+        if (listener) activeListeners.add(listener);
+        return {
+          client,
+          ticket: { peerFingerprint: "fp-web" },
+          release: vi.fn(() => {
+            if (listener) activeListeners.delete(listener);
+          }),
+        };
+      },
+    );
+
+    const portsA = createWebReviewPorts();
+    const portsB = createWebReviewPorts();
+    await portsA.get("rev-1");
+    await portsB.get("rev-1");
+
+    const unsubA = portsA.subscribeLive!(["conv-origin-1"], vi.fn());
+    const unsubB = portsB.subscribeLive!(["conv-origin-2"], vi.fn());
+    try {
+      await portsA.liveSessions!(["conv-origin-1"]);
+      expect(activeListeners.size).toBe(1);
+
+      // 实例 B 退订，不得清掉实例 A 对 conv-origin-1 的实时监听租约
+      unsubB();
+      expect(activeListeners.size).toBe(1);
+
+      for (const listener of [...activeListeners]) {
+        listener.onEvent?.({
+          conversationId: "conv-origin-1",
+          seq: 2,
+          event: {
+            kind: EventToolUseStart,
+            id: "tc-a2",
+            name: "Bash",
+            input: { command: "echo still-watched" },
+          },
+        });
+      }
+      const liveA = await portsA.liveSessions!(["conv-origin-1"]);
+      expect(liveA["conv-origin-1"].step).toBe("Bash: echo still-watched");
+    } finally {
+      unsubA();
+    }
+    expect(activeListeners.size).toBe(0);
+  });
 });
