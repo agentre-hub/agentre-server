@@ -508,6 +508,26 @@ interface RelayLiveWatch {
 }
 const relayLiveWatches = new Map<string, RelayLiveWatch>();
 const relayWatchFpByConv = new Map<string, string>();
+/**
+ * 正在会话详情页打开中的 conversation（引用计数）：这些会话的共享 RelayClient 游标由
+ * SessionDetailView 自己接管与补齐，审阅侧的旁路拉取不得推进其游标，避免打断转录补齐。
+ */
+const sessionViewCursorRefs = new Map<string, number>();
+
+/** 声明某条会话正由会话详情页主导共享 RelayClient 游标，返回幂等释放函数。 */
+export function retainSessionViewCursor(conversationId: string): () => void {
+  const conv = conversationId.trim();
+  if (!conv) return () => {};
+  sessionViewCursorRefs.set(conv, (sessionViewCursorRefs.get(conv) ?? 0) + 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const next = (sessionViewCursorRefs.get(conv) ?? 0) - 1;
+    if (next <= 0) sessionViewCursorRefs.delete(conv);
+    else sessionViewCursorRefs.set(conv, next);
+  };
+}
 
 /**
  * 有会话进出「等我回答」时要报信的地方（侧栏「审阅」角标）。只在桌面端的会话没有任何账号
@@ -790,7 +810,7 @@ function foldLiveTurnBoundary(
   relayStepSeen.delete(conversationId);
 }
 
-function unwatchRelayStep(conv: string): void {
+export function unwatchRelayStep(conv: string): void {
   const fp = relayWatchFpByConv.get(conv);
   if (!fp) return;
   relayWatchFpByConv.delete(conv);
@@ -801,6 +821,20 @@ function unwatchRelayStep(conv: string): void {
   watch.active = false;
   relayLiveWatches.delete(fp);
   watch.lease?.release();
+}
+
+/** 释放已不再被任何活跃订阅关注的会话步骤监听，避免页面离开后长期占住通道租约。 */
+export function pruneRelayStepWatches(keepConvs: ReadonlySet<string>): void {
+  for (const conv of Array.from(relayWatchFpByConv.keys())) {
+    if (!keepConvs.has(conv)) {
+      unwatchRelayStep(conv);
+    }
+  }
+}
+
+/** 在向空闲的桌面端会话发新轮前提前挂上通道实时监听，免得宽限内已 attach 通道的首批新帧在轮询前漏掉。 */
+export function prepareRelayStepWatch(fp: string, conv: string): Promise<void> {
+  return ensureRelayStepWatch(fp, conv);
 }
 
 function cleanupFailedWatch(fp: string, watch: RelayLiveWatch): void {
@@ -944,6 +978,23 @@ async function fetchRelayLiveByDevice(
                 } catch {
                   // agentred 对部分终态可能拒 attach，仍尝试直接 pull。
                 }
+                const canAdvanceCursor = () =>
+                  typeof client.getCursor === "function" &&
+                  typeof client.setCursor === "function" &&
+                  !sessionViewCursorRefs.has(conv) &&
+                  !(
+                    typeof client.isCatchingUp === "function" &&
+                    client.isCatchingUp(conv)
+                  );
+                // 桌面端 PullPeerSession 追平高水位时会先唤醒 flush worker 推送 seq=H+1 再回 RPC 应答；
+                // 在无会话详情页接管且不在 catchUp 时先预推到 latestSeq，避免并发到达的实时帧被当跳号丢掉。
+                if (
+                  latestSeq > 0 &&
+                  canAdvanceCursor() &&
+                  client.getCursor(conv, peerFp || undefined) < latestSeq
+                ) {
+                  client.setCursor(conv, latestSeq, peerFp || undefined);
+                }
                 // 幂等 attach 交回的 latestSeq 停在首次接管那一刻，之后不再增长：只按它回溯尾部一页
                 // 会一直重读同一段旧窗口。已拉到的地方才是真正的前沿，从它接着拉；落后超过一页时
                 // 只补尾部窗口（更早的帧对「最近一次工具调用」已经没有意义）。
@@ -973,12 +1024,10 @@ async function fetchRelayLiveByDevice(
                   }
                   if (!pulled.hasMore) break;
                 }
-                // 同步推进 RelayClient 游标到已拉前沿（绝不回退）：桌面端 pull 追平高水位后
-                // 立刻经通道推送 > highWater 的实时帧，客户端游标落后会被 applyDedup 当跳号丢掉。
+                // 同步推进 RelayClient 游标到已拉前沿（绝不回退；不打断正在补齐的会话详情页）。
                 if (
                   from > 0 &&
-                  typeof client.getCursor === "function" &&
-                  typeof client.setCursor === "function" &&
+                  canAdvanceCursor() &&
                   client.getCursor(conv, peerFp || undefined) < from
                 ) {
                   client.setCursor(conv, from, peerFp || undefined);
@@ -1193,6 +1242,7 @@ export function resetLiveSessionsCache(): void {
   }
   relayLiveWatches.clear();
   relayWatchFpByConv.clear();
+  sessionViewCursorRefs.clear();
   lookupInFlight = null;
   lookupPendingIds = new Set();
   lookupPendingDevices = new Map();

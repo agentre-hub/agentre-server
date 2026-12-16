@@ -2,12 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ErrCodeMethodNotFound,
   ErrCodeSessionRunning,
+  EventToolUseStart,
   rpcMethods,
+  type EventFrame,
 } from "@agentre-hub/agentre-wire";
 
 import i18n from "@/i18n";
 import { ApiError } from "@/lib/api";
 import { RelayError } from "@/lib/relayClient";
+import type { RelayListener } from "@/lib/relayClientPool";
 import { conversationTarget, machineTarget } from "@/lib/relayTarget";
 import { createReadonlyHostingPort } from "@/lib/gitHosting";
 import { createWebReviewPorts, resetSentDeliveryKeys } from "@/lib/reviewPorts";
@@ -27,13 +30,10 @@ vi.mock("@/lib/api", async (importOriginal) => {
 });
 
 const withRelayClientMock = vi.fn();
+const acquireRelayClientMock = vi.fn();
 vi.mock("@/lib/relayClientPool", () => ({
   withRelayClient: (...args: unknown[]) => withRelayClientMock(...args),
-  acquireRelayClient: vi.fn().mockResolvedValue({
-    client: { request: vi.fn() },
-    ticket: { peerFingerprint: "fp-web" },
-    release: vi.fn(),
-  }),
+  acquireRelayClient: (...args: unknown[]) => acquireRelayClientMock(...args),
   relayClientPool: {
     subscribeSignals: () => () => {},
   },
@@ -232,6 +232,11 @@ function installBaseApi(
 describe("createWebReviewPorts", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    acquireRelayClientMock.mockResolvedValue({
+      client: { request: vi.fn() },
+      ticket: { peerFingerprint: "fp-web" },
+      release: vi.fn(),
+    });
     sessionStorage.clear();
     resetSentDeliveryKeys();
     resetLiveSessionsCache();
@@ -1812,6 +1817,199 @@ describe("createWebReviewPorts", () => {
         unsubLive();
         offWaiting();
       }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("第一轮结束后在空闲宽限内提交需修改，runtimeRun 立即推送的第二轮工具调用不丢失且退订时释放监听租约", async () => {
+    vi.useFakeTimers();
+    try {
+      let deskState: "running" | "idle" = "running";
+      let attachedHighWater: number | null = null;
+      let peerPullCursor = 0;
+      let clientCursor = 0;
+      const activeListeners = new Set<RelayListener>();
+      const releaseSpies: Array<ReturnType<typeof vi.fn>> = [];
+
+      installBaseApi((path, init) => {
+        if (path === "/v1/agent-sessions/lookup") return { items: [] };
+        if (
+          path === "/v1/reviews/rev-1/submit" &&
+          (init?.method ?? "GET") === "POST"
+        ) {
+          return {
+            sync_id: "rev-1",
+            version: 6,
+            deliveries: [
+              {
+                role: "origin",
+                conversation: "conv-origin-1",
+                device_fingerprint: "fp-mac",
+                text: "请按第 2 轮意见继续修改",
+              },
+            ],
+          };
+        }
+        return undefined;
+      });
+
+      const client = {
+        request: async (
+          method: unknown,
+          params?: { cursor?: bigint; limit?: number },
+        ) => {
+          if (method === rpcMethods.sessionList) {
+            return {
+              sessions: [
+                {
+                  conversationId: "conv-origin-1",
+                  peerFingerprint: "fp-mac",
+                  lifecycleState: deskState,
+                  waitingForInput: false,
+                  latestSeq: 0n,
+                  lastMessageAt: 1700000099000n,
+                },
+              ],
+            };
+          }
+          if (method === rpcMethods.sessionPull) {
+            const cursor = Number(params?.cursor ?? 0n);
+            const cap = attachedHighWater ?? 0;
+            // 桌面端 PullPeerSession 仅交回 <= highWater 的帧
+            const notifications =
+              cursor < 2 && cap >= 2
+                ? [
+                    {
+                      seq: 2n,
+                      createtime: 1700000090000n,
+                      payload: {
+                        payload: {
+                          case: "runtimeEvent",
+                          value: {
+                            conversationId: "conv-origin-1",
+                            event: {
+                              case: "toolCall",
+                              value: {
+                                id: "tc-r1",
+                                name: "Bash",
+                                input: new TextEncoder().encode(
+                                  JSON.stringify({ command: "echo turn1" }),
+                                ),
+                              },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  ]
+                : [];
+            const last = notifications.length > 0 ? 2 : cursor;
+            if (last > peerPullCursor) peerPullCursor = last;
+            return { cursor: BigInt(last), hasMore: false, notifications };
+          }
+          if (method === rpcMethods.runtimeRun) {
+            // 第二轮开始后，仍在空闲宽限内的已 attach 通道立即推送 > highWater 的第二轮工具调用
+            deskState = "running";
+            if (
+              attachedHighWater !== null &&
+              peerPullCursor >= attachedHighWater
+            ) {
+              clientCursor = 4;
+              const frame: EventFrame = {
+                conversationId: "conv-origin-1",
+                seq: 4,
+                event: {
+                  kind: EventToolUseStart,
+                  id: "tc-r2",
+                  name: "Bash",
+                  input: { command: "go test ./turn2" },
+                },
+              };
+              for (const listener of [...activeListeners]) {
+                listener.onEvent?.(frame);
+              }
+            }
+            return {};
+          }
+          return {};
+        },
+        attach: async (conv: string) => {
+          if (attachedHighWater === null) attachedHighWater = 2;
+          return {
+            conversationId: conv,
+            backendType: "claudecode",
+            lifecycleState: deskState,
+            latestSeq: attachedHighWater,
+          };
+        },
+        getCursor: () => clientCursor,
+        setCursor: (_conv: string, seq: number) => {
+          clientCursor = seq;
+        },
+        isCatchingUp: () => false,
+      };
+
+      withRelayClientMock.mockImplementation(async (_target: string, fn) =>
+        fn(client),
+      );
+      acquireRelayClientMock.mockImplementation(
+        async (_target: string, listener?: RelayListener) => {
+          if (listener) activeListeners.add(listener);
+          const release = vi.fn(() => {
+            if (listener) activeListeners.delete(listener);
+          });
+          releaseSpies.push(release);
+          return {
+            client,
+            ticket: { peerFingerprint: "fp-web" },
+            release,
+          };
+        },
+      );
+
+      const ports = createWebReviewPorts();
+      await ports.get("rev-1");
+
+      const onLiveChange = vi.fn();
+      const unsubLive = ports.subscribeLive!(["conv-origin-1"], onLiveChange);
+
+      try {
+        // 1. 第一轮运行中：attach 冻结高水位 2，看到第一轮步骤
+        await vi.advanceTimersByTimeAsync(0);
+        const turn1 = await ports.liveSessions!(["conv-origin-1"]);
+        expect(turn1["conv-origin-1"]).toMatchObject({
+          state: "running",
+          step: "Bash: echo turn1",
+        });
+
+        // 2. 第一轮结束转 idle：释放本轮监听，但通道尚在 30s 空闲宽限内
+        deskState = "idle";
+        await vi.advanceTimersByTimeAsync(3000);
+        const idle = await ports.liveSessions!(["conv-origin-1"]);
+        expect(idle["conv-origin-1"].state).toBe("idle");
+        expect(releaseSpies[0]).toHaveBeenCalledTimes(1);
+
+        // 3. 在空闲宽限内提交「需修改」：runtimeRun 期间推送的第二轮步骤必须被捕获
+        await ports.submit("rev-1", {
+          verdict: "changes",
+          summary: "再改一下",
+          viewedRound: 1,
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        const turn2 = await ports.liveSessions!(["conv-origin-1"]);
+        expect(turn2["conv-origin-1"]).toMatchObject({
+          state: "running",
+          step: "Bash: go test ./turn2",
+        });
+      } finally {
+        // 4. 离开审阅页退订时，即便会话仍在 running，也要释放监听租约
+        unsubLive();
+      }
+      expect(activeListeners.size).toBe(0);
+      expect(releaseSpies.every((spy) => spy.mock.calls.length === 1)).toBe(
+        true,
+      );
     } finally {
       vi.useRealTimers();
     }

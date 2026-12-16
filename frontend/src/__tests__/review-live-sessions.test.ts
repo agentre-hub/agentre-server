@@ -21,6 +21,7 @@ import {
   fetchLiveSessionsMap,
   formatToolActivityText,
   resetLiveSessionsCache,
+  retainSessionViewCursor,
   subscribeReviewLiveWaitingChanges,
 } from "@/lib/reviews";
 import { makeDevice, makeMirrorRow } from "./review-fixtures";
@@ -1482,6 +1483,208 @@ describe("fetchLiveSessionsMap: 未镜像到账号的桌面端会话经中继回
     expect(afterStep2[conv]).toMatchObject({
       state: "running",
       step: "Bash: Print marker and sleep",
+    });
+  });
+
+  it("会话详情页正在接管或补齐同一共享 RelayClient 时，不越权推进共享游标；释放后再正常推进", async () => {
+    const conv = "conv-shared-cursor-guard";
+    const history: PullNotificationInit[] = [
+      toolCallNotification(1, conv, "Read", { file_path: "a.go" }),
+      toolCallNotification(2, conv, "Edit", { file_path: "a.go" }),
+    ];
+
+    let catchingUp = true;
+    const setCursorSpy = vi.fn();
+    let clientCursor = 0;
+    const client = {
+      request: async (
+        method: unknown,
+        params: { cursor?: bigint; limit?: number },
+      ) => {
+        if (method === rpcMethods.sessionList) {
+          return create(rpcMethods.sessionList.response, {
+            sessions: [
+              {
+                conversationId: conv,
+                peerFingerprint: "fp-mac",
+                lifecycleState: "running",
+                waitingForInput: false,
+                latestSeq: 0n,
+                lastMessageAt: 1700000011000n,
+              },
+            ],
+          });
+        }
+        if (method === rpcMethods.sessionPull) {
+          const cursor = Number(params.cursor ?? 0n);
+          const page = history.filter((f) => Number(f.seq) > cursor);
+          const last =
+            page.length > 0 ? Number(page[page.length - 1].seq) : cursor;
+          return create(rpcMethods.sessionPull.response, {
+            cursor: BigInt(last),
+            hasMore: false,
+            notifications: page,
+          });
+        }
+        throw new Error("unexpected rpc method");
+      },
+      attach: async (conversationId: string) => ({
+        conversationId,
+        backendType: "claudecode",
+        lifecycleState: "running",
+        latestSeq: 2,
+      }),
+      getCursor: () => clientCursor,
+      setCursor: (_conversationId: string, seq: number) => {
+        setCursorSpy(seq);
+        clientCursor = seq;
+      },
+      isCatchingUp: () => catchingUp,
+    };
+
+    withRelayClientMock.mockImplementation(async (_target: string, fn) =>
+      fn(client),
+    );
+    acquireRelayClientMock.mockImplementation(async () => ({
+      client,
+      ticket: { peerFingerprint: "fp-web" },
+      release: vi.fn(),
+    }));
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === "/v1/devices") {
+        return {
+          devices: [makeDevice({ fingerprint: "fp-mac", online: true })],
+        };
+      }
+      if (path === "/v1/agent-sessions/lookup") return { items: [] };
+      throw new Error(`unexpected api: ${path}`);
+    });
+
+    const deviceByConv = new Map([[conv, "fp-mac"]]);
+
+    // 1. 共享 RelayClient 正处于 catchUp 中：不推进 clientCursor，但步骤照常读出
+    const whileCatching = await fetchLiveSessionsMap([conv], deviceByConv);
+    expect(whileCatching[conv].step).toBe("Edit: a.go");
+    expect(setCursorSpy).not.toHaveBeenCalled();
+
+    // 2. 会话详情页挂载期间（尚未或刚结束 catchUp）：同样不推进共享游标
+    catchingUp = false;
+    const releaseView = retainSessionViewCursor(conv);
+    try {
+      await fetchLiveSessionsMap([conv], deviceByConv);
+      expect(setCursorSpy).not.toHaveBeenCalled();
+    } finally {
+      releaseView();
+    }
+
+    // 3. 会话详情页卸载且不在 catchUp：允许推进到前沿以接收 > highWater 的实时帧
+    await fetchLiveSessionsMap([conv], deviceByConv);
+    expect(setCursorSpy).toHaveBeenCalledWith(2);
+  });
+
+  it("桌面端 sessionPull 追平高水位并先于 RPC 应答推送 seq=H+1 时，实时帧不被当跳号丢弃", async () => {
+    const conv = "conv-pull-race-live";
+    const history: PullNotificationInit[] = [
+      toolCallNotification(1, conv, "Read", { file_path: "a.go" }),
+      toolCallNotification(2, conv, "Bash", { command: "sleep 5" }),
+    ];
+
+    let clientCursor = 0;
+    const activeListeners = new Set<RelayListener>();
+    const client = {
+      request: async (
+        method: unknown,
+        params: { cursor?: bigint; limit?: number },
+      ) => {
+        if (method === rpcMethods.sessionList) {
+          return create(rpcMethods.sessionList.response, {
+            sessions: [
+              {
+                conversationId: conv,
+                peerFingerprint: "fp-mac",
+                lifecycleState: "running",
+                waitingForInput: false,
+                latestSeq: 0n,
+                lastMessageAt: 1700000011000n,
+              },
+            ],
+          });
+        }
+        if (method === rpcMethods.sessionPull) {
+          const cursor = Number(params.cursor ?? 0n);
+          const page = history.filter((f) => Number(f.seq) > cursor);
+          const last =
+            page.length > 0 ? Number(page[page.length - 1].seq) : cursor;
+          // 模拟桌面端 PullPeerSession：先唤醒 flush worker 推送 seq=3，再交回 pull 应答
+          if (last >= 2 && clientCursor === 2) {
+            clientCursor = 3;
+            const liveFrame: EventFrame = {
+              conversationId: conv,
+              seq: 3,
+              event: {
+                kind: EventToolUseStart,
+                id: "tc-3",
+                name: "Bash",
+                input: { command: "go test ./pkg/wire" },
+              },
+            };
+            for (const listener of [...activeListeners]) {
+              listener.onEvent?.(liveFrame);
+            }
+          }
+          return create(rpcMethods.sessionPull.response, {
+            cursor: BigInt(last),
+            hasMore: false,
+            notifications: page,
+          });
+        }
+        throw new Error("unexpected rpc method");
+      },
+      attach: async (conversationId: string) => ({
+        conversationId,
+        backendType: "claudecode",
+        lifecycleState: "running",
+        latestSeq: 2,
+      }),
+      getCursor: () => clientCursor,
+      setCursor: (_conversationId: string, seq: number) => {
+        clientCursor = seq;
+      },
+      isCatchingUp: () => false,
+    };
+
+    withRelayClientMock.mockImplementation(async (_target: string, fn) =>
+      fn(client),
+    );
+    acquireRelayClientMock.mockImplementation(
+      async (_target: string, listener?: RelayListener) => {
+        if (listener) activeListeners.add(listener);
+        return {
+          client,
+          ticket: { peerFingerprint: "fp-web" },
+          release: vi.fn(() => {
+            if (listener) activeListeners.delete(listener);
+          }),
+        };
+      },
+    );
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === "/v1/devices") {
+        return {
+          devices: [makeDevice({ fingerprint: "fp-mac", online: true })],
+        };
+      }
+      if (path === "/v1/agent-sessions/lookup") return { items: [] };
+      throw new Error(`unexpected api: ${path}`);
+    });
+
+    const live = await fetchLiveSessionsMap(
+      [conv],
+      new Map([[conv, "fp-mac"]]),
+    );
+    expect(live[conv]).toMatchObject({
+      state: "running",
+      step: "Bash: go test ./pkg/wire",
     });
   });
 });

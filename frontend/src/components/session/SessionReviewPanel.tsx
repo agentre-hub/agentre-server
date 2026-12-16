@@ -58,6 +58,7 @@ import {
 import {
   arrangeReviewPrompt,
   fetchReviewDetail,
+  retainSessionViewCursor,
   reviewListRoster,
   toMinimalWorkSummary,
 } from "@/lib/reviews";
@@ -83,6 +84,11 @@ export function useConversationReviews(
   const [reviews, setReviews] = useState<ReviewSummary[]>([]);
   const [live, setLive] = useState<LiveSessionsMap>(NO_LIVE);
   const arranging = useIsArranging(conversation);
+
+  useEffect(() => {
+    if (!conversation) return;
+    return retainSessionViewCursor(conversation);
+  }, [conversation]);
 
   useEffect(() => {
     let latest = 0;

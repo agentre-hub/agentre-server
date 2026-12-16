@@ -118,10 +118,13 @@ import {
   isRelayActiveConversation,
   markReviewMerged,
   patchReview,
+  prepareRelayStepWatch,
+  pruneRelayStepWatches,
   readReviewAttachmentText,
   readyReview,
   recordReviewUpstream,
   removeReviewReviewer,
+  unwatchRelayStep,
   reopenReview,
   resetLiveSessionsCache,
   resolveOriginDeviceFingerprint,
@@ -1239,6 +1242,11 @@ export function createWebReviewPorts(): ReviewPorts {
   }
 
   function releaseLiveSubscription(): void {
+    const keep = new Set<string>();
+    for (const sub of liveSubs) {
+      for (const c of sub.conversations) keep.add(c);
+    }
+    pruneRelayStepWatches(keep);
     if (liveSubs.size > 0) {
       syncRelayActivePoll();
       return;
@@ -1412,17 +1420,30 @@ export function createWebReviewPorts(): ReviewPorts {
               );
             }
           }
+          const convId = d.conversation;
           if (targetFp) {
-            conversationDevices.set(d.conversation, targetFp);
+            conversationDevices.set(convId, targetFp);
           }
-          const outcome = await deliverToConversation(
-            d.conversation,
-            d.text,
-            targetFp,
+          const watchedInLive = [...liveSubs].some((s) =>
+            s.conversations.includes(convId),
           );
+          let armedWatch = false;
+          if (watchedInLive && targetFp) {
+            await prepareRelayStepWatch(targetFp, convId);
+            armedWatch = true;
+          }
+          let outcome: { state: "sent" | "queued"; queuedId?: string };
+          try {
+            outcome = await deliverToConversation(convId, d.text, targetFp);
+          } catch (deliverErr) {
+            if (armedWatch && !isRelayActiveConversation(convId)) {
+              unwatchRelayStep(convId);
+            }
+            throw deliverErr;
+          }
           if (outcome.state === "sent") {
             // 未镜像的桌面端会话从 idle 重新跑起来时没有账号信号：立即刷新相关订阅并恢复轻轮询。
-            void refreshAllLiveSubs(d.conversation);
+            void refreshAllLiveSubs(convId);
           }
           if (outcome.state === "queued") {
             anyQueued = true;
