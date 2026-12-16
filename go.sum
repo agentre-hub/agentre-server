@@ -8,10 +8,10 @@ github.com/DATA-DOG/go-sqlmock v1.5.2 h1:OcvFkGmslmlZibjAjaHm3L//6LiuBgolP7Oputl
 github.com/DATA-DOG/go-sqlmock v1.5.2/go.mod h1:88MAG/4G7SMwSE3CeA0ZKzrT5CiOU3OJ+JlNzwDqpNU=
 github.com/KyleBanks/depth v1.2.1 h1:5h8fQADFrWtarTdtDudMmGsC7GPbOAu6RVB3ffsVFHc=
 github.com/KyleBanks/depth v1.2.1/go.mod h1:jzSb9d0L43HxTQfT+oSA1EEp2q+ne2uh6XgeJcm8brE=
-github.com/agentre-hub/agentre/pkg/syncwire v0.0.0-20261215023702-80993d74c04d h1:YMejiLW5ny8msijneAOQI/iElbQpLUXnyS63cpaXUos=
-github.com/agentre-hub/agentre/pkg/syncwire v0.0.0-20261215023702-80993d74c04d/go.mod h1:+bDnO35lnnC71CMXs5RnAaBVmYyF4BEzkI5JMyUQcDM=
-github.com/agentre-hub/agentre/pkg/wire v0.0.0-20261215023702-80993d74c04d h1:CNhfvbf2mtJQThn03zqDsAmVxC9qvQWLko0bhpVfGWo=
-github.com/agentre-hub/agentre/pkg/wire v0.0.0-20261215023702-80993d74c04d/go.mod h1:71DrPeHHrlXPyY4840yXGfHNTolrJcAkv4hJFeLYAKI=
+github.com/agentre-hub/agentre/pkg/syncwire v0.0.0-20261216082422-70e182f1fb3b h1:RSGkno+onoTBzB4HdXaCf508dtkAiMLK1EVU3ovxBRY=
+github.com/agentre-hub/agentre/pkg/syncwire v0.0.0-20261216082422-70e182f1fb3b/go.mod h1:+bDnO35lnnC71CMXs5RnAaBVmYyF4BEzkI5JMyUQcDM=
+github.com/agentre-hub/agentre/pkg/wire v0.0.0-20261216082422-70e182f1fb3b h1:Z3kMVHmsknisM1AhsVkuLLlDxdQoASWiqXXhyoNqUrc=
+github.com/agentre-hub/agentre/pkg/wire v0.0.0-20261216082422-70e182f1fb3b/go.mod h1:71DrPeHHrlXPyY4840yXGfHNTolrJcAkv4hJFeLYAKI=
 github.com/alicebob/miniredis/v2 v2.38.0 h1:nZAzCR+Lj+Vxk4ZXzm2NuKq2O33RXj1XxJ2e2uP9jiw=
 github.com/alicebob/miniredis/v2 v2.38.0/go.mod h1:TcL7YfarKPGDAthEtl5NBeHZfeUQj6OXMm/+iu5cLMM=
 github.com/andybalholm/brotli v1.2.2 h1:HzTuoo2ErYQqf5qvcJInB8uvqSVxRttzkFexPWtnceM=

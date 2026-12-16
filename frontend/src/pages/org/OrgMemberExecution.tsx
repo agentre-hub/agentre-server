@@ -1,6 +1,6 @@
 /**
  * 成员详情「执行」栏的控制台宿主（规格 2026-11-25「成员详情『执行』栏」）：自上而下 引擎 /
- * 技能 / 在哪跑 / 现在能跑在，四块呈现件都在共享包。这里只管取数与写：
+ * 技能 / 插件 / 在哪跑 / 现在能跑在，五块呈现件都在共享包。这里只管取数与写：
  *
  *   · 引擎卡的选项来自 /v1/engine/profiles；「跟随」会落到哪份取服务端算好的
  *     inherited_engine。
@@ -9,6 +9,7 @@
  *   · 现在能跑在 = 派发计划（/v1/workspace/dispatch-target，不带项目）的逐台判定，服务端
  *     跑的是共享派发函数，成员的约束已经算进去。
  *   · 技能目录从第一台能跑它的设备问（派发顺序），见 OrgMemberSkills。
+ *   · 插件勾选直接改插件自己的授权名单，不经 onSaveEngine。
  *
  * 每一块改动立刻经 onSaveEngine 写回成员的 engine 子键（服务端只覆盖提到的子键），写完
  * 页面重拉组织面，这一栏随 refreshKey 重读判定。控制台没有「这台电脑」：设备行点开的是
@@ -19,6 +20,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 
 import {
+  MemberPluginsBlock,
   OrgEngineField,
   OrgExecConstraintField,
   OrgMemberAvailability,
@@ -32,13 +34,17 @@ import {
   type OrgMemberModelOverride,
 } from "@agentre-hub/agentre-ui";
 
+import { useAccountChannel } from "@/hooks/use-account-channel";
 import { useAliveEffect } from "@/hooks/use-alive-effect";
+import { AccountChannelSyncVersion } from "@/lib/accountChannel";
 import { api } from "@/lib/api";
 import { deviceCLIPath, listCLIModelsOn } from "@/lib/cliModels";
 import { devicePagePath } from "@/lib/deviceFocus";
 import { fetchDevicePrefs, type DevicePref } from "@/lib/devicePrefs";
 import type { DispatchDevice, DispatchTargetResponse } from "@/lib/dispatch";
 import { toPickerCatalog, type EngineProvider } from "@/lib/engineCatalog";
+import { pluginSettingsPath } from "@/lib/pluginRoutes";
+import { createConsolePluginsPort } from "@/lib/pluginsPort";
 
 import {
   buildEngineOptions,
@@ -184,6 +190,14 @@ export function OrgMemberExecution({
     return [...seen];
   }, [devices]);
 
+  // 插件授权与插件页「授权」页签是同一份名单：他端改了（sync_version）就地重读。
+  const pluginsPort = React.useMemo(() => createConsolePluginsPort(), []);
+  React.useEffect(() => () => pluginsPort.dispose(), [pluginsPort]);
+  const [pluginsRefreshKey, setPluginsRefreshKey] = React.useState(0);
+  useAccountChannel([AccountChannelSyncVersion], () =>
+    setPluginsRefreshKey((n) => n + 1),
+  );
+
   const constraint = memberConstraintOf(agent);
   const runtime = effective?.runtime ?? "";
   const sourceFingerprint = settled?.plan?.sourceFingerprint ?? "";
@@ -262,6 +276,12 @@ export function OrgMemberExecution({
         devices={settled?.plan?.devices ?? NO_DEVICES}
         planSettled={settled !== null}
         onSaveEngine={onSaveEngine}
+      />
+      <MemberPluginsBlock
+        port={pluginsPort}
+        agentSyncId={agent.sync_id}
+        refreshKey={pluginsRefreshKey}
+        onOpenPlugin={(syncId) => navigate(pluginSettingsPath(syncId))}
       />
       <OrgExecConstraintField
         value={constraint}

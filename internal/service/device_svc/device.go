@@ -76,6 +76,8 @@ type DeviceDataPurger interface {
 	// 机器留一条待办等它回来补删；设备被撤销之后它再也不会替这个账号执行任何东西，
 	// 那条指令因此没有意义。账号里那些对话本身不动——留着、读得到、此后只读。
 	PurgeDeviceDeleteTodos(ctx context.Context, userID int64, fingerprint string) error
+	// PurgeDeviceAppShares 清除挂在该设备上的程序应用分享，使设备被移除后分享立即失效。
+	PurgeDeviceAppShares(ctx context.Context, userID int64, fingerprint string) error
 }
 
 // deviceDataPurger 默认是空操作：未装配时（例如只跑 device flow、没有整套 bootstrap
@@ -100,6 +102,10 @@ func (noopDeviceDataPurger) PurgeDeviceSyncObjects(context.Context, int64, strin
 }
 
 func (noopDeviceDataPurger) PurgeDeviceDeleteTodos(context.Context, int64, string) error {
+	return nil
+}
+
+func (noopDeviceDataPurger) PurgeDeviceAppShares(context.Context, int64, string) error {
 	return nil
 }
 
@@ -764,6 +770,10 @@ func (s *deviceSvc) purgeDeviceScopedData(ctx context.Context, deviceID int64) *
 	// 两件清理互不牵连：上一件失败了，这一件照样要发生。
 	if err := deviceDataPurger.PurgeDeviceDeleteTodos(ctx, d.UserID, d.Fingerprint); err != nil {
 		logger.Ctx(ctx).Warn("device_svc.Revoke: purge pending session deletes failed",
+			zap.Int64("deviceId", deviceID), zap.Int64("userId", d.UserID), zap.Error(err))
+	}
+	if err := deviceDataPurger.PurgeDeviceAppShares(ctx, d.UserID, d.Fingerprint); err != nil {
+		logger.Ctx(ctx).Warn("device_svc.Revoke: purge device app shares failed",
 			zap.Int64("deviceId", deviceID), zap.Int64("userId", d.UserID), zap.Error(err))
 	}
 	// agentred 内存里缓存的供应商租约（规格 2026-11-25「凭据 › agentred：按需租用」）：撤销

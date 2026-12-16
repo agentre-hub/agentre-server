@@ -38,8 +38,12 @@ var createTableBlock = regexp.MustCompile(`(?s)CREATE TABLE (?:IF NOT EXISTS )?(
 // 它的第一个 token 以逗号结尾，靠这一点与真正的列定义区分开。
 var columnDefinition = regexp.MustCompile(`^\s*\x60?(\w+)\x60?[ \t]+\S`)
 
-// addColumn 认一条补丁迁移里的加列语句（devices.display_name 就是这么加的）。
-var addColumn = regexp.MustCompile(`(?is)ALTER TABLE\s+\x60?(\w+)\x60?\s+ADD COLUMN\s+\x60?(\w+)\x60?`)
+// alterTable / addColumnClause 认一条补丁迁移里的加列语句（含一条 ALTER TABLE 里
+// 连续多个 ADD COLUMN 的写法）。
+var (
+	alterTable      = regexp.MustCompile(`(?is)ALTER TABLE\s+\x60?(\w+)\x60?`)
+	addColumnClause = regexp.MustCompile(`(?is)\bADD COLUMN\s+\x60?(\w+)\x60?`)
+)
 
 // ddlKeyPrefixes 是建表语句里不是列的那些行。
 var ddlKeyPrefixes = []string{"PRIMARY ", "UNIQUE ", "KEY ", "INDEX ", "CONSTRAINT ", "FOREIGN ", "CHECK ", "--"}
@@ -87,8 +91,13 @@ func parseBaselineDDL(t *testing.T) map[string]map[string]bool {
 		// 文件名以迁移编号开头，Glob 按字典序交回，于是加列/改名按它们真正执行的先后生效。
 		// 同一条语句里先加后改：一次迁移若既加了一列又改了它的名字，最终留下的是改后的名字。
 		for _, sql := range migrateSQL(t, path, source) {
-			for _, match := range addColumn.FindAllStringSubmatch(sql, -1) {
-				table, column := match[1], match[2]
+			tableMatch := alterTable.FindStringSubmatch(sql)
+			if tableMatch == nil {
+				continue
+			}
+			table := tableMatch[1]
+			for _, match := range addColumnClause.FindAllStringSubmatch(sql, -1) {
+				column := match[1]
 				columns := tables[table]
 				require.NotNilf(t, columns, "%s 给 %s 加列，但此前的 schema 里没有这张表，守卫会静默不生效",
 					filepath.Base(path), table)

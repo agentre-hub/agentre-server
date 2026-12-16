@@ -127,7 +127,7 @@ func mergeEngineFields(existing any, sub map[string]any) map[string]any {
 var newRowDefaults = map[string]string{
 	syncwire.KindProject:    `{"default_device_fingerprint":""}`,
 	syncwire.KindDepartment: `{"default_engine_profile_sync_id":""}`,
-	syncwire.KindAgent:      `{"memory_enabled":true,"engine":{"exec_constraint":{"mode":"any"}}}`,
+	syncwire.KindAgent:      `{"memory_enabled":true,"ui_enabled":true,"engine":{"exec_constraint":{"mode":"any"}}}`,
 	syncwire.KindIssue:      `{"device_fingerprint":""}`,
 	// 自动化的开关、时区与两个设备指纹都是必填键；时区与桌面端新建的默认值一致，
 	// 否则「开定时但没给时区」的自动化会在执行设备上校验失败。

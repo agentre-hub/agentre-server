@@ -1,0 +1,32 @@
+{
+  "working": {
+    "title": "Completing authorization",
+    "body": "Sending the authorization code to your target device."
+  },
+  "success": {
+    "title": "Authorization complete",
+    "body": "The plugin is signed in on your device."
+  },
+  "cancelled": {
+    "title": "Authorization cancelled",
+    "body": "Sign-in was cancelled. Start again from the plugin page if needed."
+  },
+  "expired": {
+    "title": "Authorization expired",
+    "body": "This authorization request is no longer valid. Start again from the plugin page."
+  },
+  "offline": {
+    "title": "Device offline",
+    "body": "Bring the target device online and retry."
+  },
+  "failed": {
+    "title": "Authorization failed",
+    "body": "Could not complete sign-in. Start again from the plugin page.",
+    "oauthFailed": "Authorization was rejected. Start again from the plugin page.",
+    "pluginNotFound": "This plugin is not installed on the target device. Install it and try again.",
+    "pluginUnavailable": "This plugin is unavailable on the target device. Check its status and try again."
+  },
+  "retry": "Retry",
+  "close": "Close window",
+  "backToConsole": "Return to console"
+}

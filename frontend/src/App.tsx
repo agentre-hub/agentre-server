@@ -23,7 +23,11 @@ import Overview from "./pages/Overview";
 import Issues from "./pages/Issues";
 import Automations from "./pages/Automations";
 import Org from "./pages/Org";
+import Plugins from "./pages/Plugins";
+import Apps from "./pages/Apps";
+import WebAppViewer from "./pages/WebAppViewer";
 import Settings from "./pages/Settings";
+import PluginOAuthCallback from "./pages/PluginOAuthCallback";
 import NotFound from "./pages/NotFound";
 import ComingSoon from "./pages/ComingSoon";
 import { useIsMobile } from "./components/use-is-mobile";
@@ -159,6 +163,33 @@ export default function App() {
               </RequireAuth>
             }
           />
+          <Route
+            // 可选段让列表、市场与指定插件详情共用同一个 Plugins 实例，深链与返回都不卸载重拉。
+            path="/plugins/:pluginSyncId?"
+            element={
+              <RequireAuth>
+                <Plugins />
+              </RequireAuth>
+            }
+          />
+          <Route
+            // 网页应用的独立隔离查看器（新标签页打开）。
+            path="/apps/web/:appId"
+            element={
+              <RequireAuth>
+                <WebAppViewer />
+              </RequireAuth>
+            }
+          />
+          <Route
+            // 可选段让应用列表与指定应用详情共用同一个 Apps 实例，深链与返回都不卸载重拉。
+            path="/apps/:appId?"
+            element={
+              <RequireAuth>
+                <Apps />
+              </RequireAuth>
+            }
+          />
           {/* /account 只从左下角用户菜单进（规格「用户菜单与 /account」）：受
             RequireAuth 保护，但刻意不进 AppShell 的四项主导航。 */}
           <Route
@@ -189,6 +220,11 @@ export default function App() {
           <Route path="/device/success" element={<DeviceSuccess />} />
           <Route path="/device/denied" element={<DeviceDenied />} />
           <Route path="/device/expired" element={<DeviceExpired />} />
+          {/* 不经 RequireAuth：必须首帧挂载立刻抹掉地址栏里的 code/state，防止重定向到 /login?next=... 泄漏授权码。 */}
+          <Route
+            path="/oauth/plugin/callback"
+            element={<PluginOAuthCallback />}
+          />
           <Route path="/terms" element={<ComingSoon page="terms" />} />
           <Route path="/privacy" element={<ComingSoon page="privacy" />} />
           <Route path="/status" element={<ComingSoon page="status" />} />

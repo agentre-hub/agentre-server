@@ -269,56 +269,86 @@ const (
 	AdminDeviceFilterTooWide = 31409
 )
 
-// 自动化 31500~31599（规格 2026-12-10-automation「触发收件箱」「Webhook」）
+// 应用分享 31500~31599
+const (
+	// AppShareDomainNotConfigured 服务端未配置应用域名（port_forward_domain），无法开启或轮换分享。
+	AppShareDomainNotConfigured = 31500
+	// AppShareNotFound 分享不存在或不属于当前账号。
+	AppShareNotFound = 31501
+	// AppShareAgentAckRequired 未声明区分访客且可使用 agent 的程序应用，需显式确认后才能分享。
+	AppShareAgentAckRequired = 31502
+	// AppSharePasswordTooShort 分享密码不足 6 个字符。
+	AppSharePasswordTooShort = 31503
+	// AppShareContentTooLarge 网页应用分享内容超过 1 MiB 上限。
+	AppShareContentTooLarge = 31504
+	// AppShareContentRequired 开启网页应用分享时必须提供网页内容。
+	AppShareContentRequired = 31505
+	// AppShareInvalidExpiry 有效期取值不在允许的枚举范围（1d / 7d / 30d / forever）。
+	AppShareInvalidExpiry = 31506
+	// AppSharePasswordTooLong 分享密码超过 bcrypt 可完整处理的 72 字节上限。
+	AppSharePasswordTooLong = 31507
+)
+
+// 插件与市场来源工作区写通道 31600~31699
+const (
+	// PluginKeyExists 同账号下已存在相同标识（key）的存活插件。
+	PluginKeyExists = 31600
+	// PluginVersionConflict 插件在编辑期间已被其他端更新（expected_version 不匹配）。
+	PluginVersionConflict = 31601
+	// PluginSourceExists 同账号下已存在相同地址与分支的市场来源。
+	PluginSourceExists = 31602
+)
+
+// 自动化 31700~31799（规格 2026-12-10-automation「触发收件箱」「Webhook」）
 const (
 	// AutomationInboxFull 这条自动化的收件箱已经排满（执行设备长时间离线或取走得太慢），
 	// 不再接受新事件。已排队的一条都不丢；界面据此提示稍后再试。
-	AutomationInboxFull = 31500
+	AutomationInboxFull = 31700
 	// AutomationWebhookUnavailable 这个部署此刻发不出 Webhook 地址：没配公网地址
 	// （server.public_url），或没装加密密钥（地址要封存 token 才存得下）。两种原因
 	// 对用户是同一件事——换个别的地方部署、或让管理员补配置。
-	AutomationWebhookUnavailable = 31501
+	AutomationWebhookUnavailable = 31701
 	// AutomationWebhookDisabled 这条自动化没开「Webhook」触发：地址只在它开着的时候
 	// 存在，开之前不生成。
-	AutomationWebhookDisabled = 31502
+	AutomationWebhookDisabled = 31702
 	// AutomationWebhookSecretTooLong 签名密钥超过 256 字节。就地拒绝而不是截断——截断
 	// 过的密钥只会让每一个请求都对不上。
-	AutomationWebhookSecretTooLong = 31503
+	AutomationWebhookSecretTooLong = 31703
 	// 以下是一条自动化定义被拒的具体原因。web 控制台据此把错误落到对应字段；ctl 把
 	// 同一句话按 agrctl 请求的语言印给用户。消息里从不出现同步标识或设备指纹。
-	AutomationNameRequired = 31504
+	AutomationNameRequired = 31704
 	// AutomationNameDuplicated 名称在账号内已被另一条自动化占用。
-	AutomationNameDuplicated = 31505
+	AutomationNameDuplicated = 31705
 	// AutomationAgentRequired 定义没有选择 Agent。
-	AutomationAgentRequired = 31506
+	AutomationAgentRequired = 31706
 	// AutomationAgentNotFound 这次写入提到的 Agent 不在账号里或已删除。
-	AutomationAgentNotFound = 31507
+	AutomationAgentNotFound = 31707
 	// AutomationPromptRequired 定义没有提示词。
-	AutomationPromptRequired = 31508
+	AutomationPromptRequired = 31708
 	// AutomationExecutionDeviceRequired 定义没有执行设备：账号里必须指名一台桌面端。
-	AutomationExecutionDeviceRequired = 31509
+	AutomationExecutionDeviceRequired = 31709
 	// AutomationExecutionDeviceInvalid 执行设备不是这个账号里在用的桌面端。
-	AutomationExecutionDeviceInvalid = 31510
+	AutomationExecutionDeviceInvalid = 31710
 	// AutomationInvalidSchedule cron 不是 5 段表达式，或永远不会到点。
-	AutomationInvalidSchedule = 31511
+	AutomationInvalidSchedule = 31711
 	// AutomationInvalidTimezone 定时时区无法加载。
-	AutomationInvalidTimezone = 31512
+	AutomationInvalidTimezone = 31712
 	// AutomationInvalidInterpreter 数据源解释器不在共享 allowlist 里。
-	AutomationInvalidInterpreter = 31513
+	AutomationInvalidInterpreter = 31713
 	// AutomationScriptRequired 数据源开着但没有脚本。
-	AutomationScriptRequired = 31514
+	AutomationScriptRequired = 31714
 	// AutomationInvalidEnv 环境变量缺键或形状不合法。
-	AutomationInvalidEnv = 31515
+	AutomationInvalidEnv = 31715
 	// AutomationSecretValueRefused 密钥环境变量带着值：值只能留在执行设备上。参数是键。
-	AutomationSecretValueRefused = 31516
+	AutomationSecretValueRefused = 31716
 	// AutomationSessionDeviceInvalid 会话设备不是这个账号里能跑会话的设备。
-	AutomationSessionDeviceInvalid = 31517
+	AutomationSessionDeviceInvalid = 31717
 	// AutomationProjectNotFound 这次写入提到的项目不在账号里或已删除。
-	AutomationProjectNotFound = 31518
+	AutomationProjectNotFound = 31718
 	// AutomationEngineProfileNotFound 这次写入提到的引擎配置不在账号里或已删除。
-	AutomationEngineProfileNotFound = 31519
+	AutomationEngineProfileNotFound = 31719
 	// AutomationProviderNotFound 这次写入提到的供应商不在账号里或已删除。
-	AutomationProviderNotFound = 31520
+	AutomationProviderNotFound = 31720
 	// AutomationModelNotFound 这次写入提到的模型不在供应商的模型列表里。
-	AutomationModelNotFound = 31521
+	AutomationModelNotFound = 31721
 )

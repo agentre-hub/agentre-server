@@ -33,6 +33,8 @@ import {
   EventOutputActivity,
   EventPermissionModeChanged,
   EventPlanUpdated,
+  EventPluginNotice,
+  EventPluginPage,
   EventRetry,
   EventRuntimeStatus,
   EventSteerConsumed,
@@ -312,6 +314,23 @@ const SAMPLES: Record<
     status: "approved",
     result: "已更新 provider openrouter",
   },
+  pluginPage: {
+    case: "pluginPage",
+    pluginSyncId: "plug-1",
+    pluginName: "DB",
+    tool: "query",
+    callId: "c1",
+    html: "<p>ok</p>",
+    resultJson: utf8({ rows: [] }),
+    domains: ["api.example.com"],
+  },
+  pluginNotice: {
+    case: "pluginNotice",
+    pluginSyncId: "plug-1",
+    pluginName: "DB",
+    state: "needs_config",
+    reason: "missing DSN",
+  },
 };
 
 /** `EventKind` 词表的运行期形态。手写字面量的话守卫就成了复制品。 */
@@ -347,6 +366,8 @@ const VOCABULARY: ReadonlySet<string> = new Set<EventKind>([
   EventUnsupportedRequestNotice,
   EventToolApprovalRequested,
   EventToolApprovalResolved,
+  EventPluginPage,
+  EventPluginNotice,
 ]);
 
 describe("relay 事件词表", () => {

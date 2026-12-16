@@ -108,6 +108,9 @@ var contentColumnExceptions = map[string]string{
 	// 某条对话的内容，也不属于任何人机对话：它由执行设备取走后确认删除，最多留 24 小时；
 	// 真正的对话内容仍只经镜像进 agent_session_entity。
 	"automation_entity.InboxEvent.BodyJSON": "触发事件的请求体（Webhook / 远程运行的原文）",
+	// 应用分享记录上的应用展示标题与网页快照摘要，与任何对话内容无关。
+	"app_share_entity.AppShare.Title":         "被分享应用的展示标题",
+	"app_share_entity.AppShare.ContentSHA256": "被分享网页应用 HTML 快照的小写十六进制 SHA-256 摘要",
 }
 
 type entityColumn struct {

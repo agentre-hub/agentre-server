@@ -1224,7 +1224,7 @@ export function useAutomationsPage({
 }
 
 /**
- * Webhook 读 / 写失败的一句话。31501 是这个部署发不出地址（没配公网地址或没装加密
+ * Webhook 读 / 写失败的一句话。31701 是这个部署发不出地址（没配公网地址或没装加密
  * 密钥），换成当前语言的一句；其余用服务端那句话（它已按请求语言本地化）。
  */
 function webhookErrorText(err: unknown, t: (key: string) => string): string {

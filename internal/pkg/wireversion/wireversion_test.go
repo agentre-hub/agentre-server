@@ -2,12 +2,14 @@ package wireversion_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -36,7 +38,11 @@ func pinnedWireVersion(t *testing.T) string {
 	// （@pnpm/exe.*），项目依赖在后面的文档里；yaml.Unmarshal 只读第一份，要按文档逐个解。
 	type lockDoc struct {
 		Packages map[string]struct {
-			Version string `yaml:"version"`
+			Version    string `yaml:"version"`
+			Resolution struct {
+				Directory string `yaml:"directory"`
+				Type      string `yaml:"type"`
+			} `yaml:"resolution"`
 		} `yaml:"packages"`
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
@@ -51,7 +57,17 @@ func pinnedWireVersion(t *testing.T) string {
 		require.NoError(t, err)
 		for key, entry := range lock.Packages {
 			if len(key) > len(wirePackage) && key[:len(wirePackage)] == wirePackage {
-				pinned = append(pinned, entry.Version)
+				version := entry.Version
+				if version == "" && entry.Resolution.Type == "directory" && entry.Resolution.Directory != "" {
+					pkgJSON, err := os.ReadFile(filepath.Join(repoRoot, "frontend", entry.Resolution.Directory, "package.json"))
+					require.NoError(t, err)
+					var pkg struct {
+						Version string `json:"version"`
+					}
+					require.NoError(t, json.Unmarshal(pkgJSON, &pkg))
+					version = pkg.Version
+				}
+				pinned = append(pinned, version)
 			}
 		}
 	}
@@ -93,6 +109,14 @@ func TestPins_GivenTheFourSharedArtifacts_WhenCompared_ThenTheyUseTheSameCommit(
 	}
 
 	manifest, lock, goMod := read("frontend", "package.json"), read("frontend", "pnpm-lock.yaml"), read("go.mod")
+
+	// 本地联调形态（go.mod 带 replace、frontend/package.json 带 file:/link:）同样要求四处
+	// 指向同一份本地桌面端检出目录，不能一半走本地、一半走远端提交。
+	if usesLocalSharedArtifacts(manifest, goMod) {
+		assertLocalSharedArtifactsAligned(t, repoRoot, manifest, lock, goMod)
+		return
+	}
+
 	pinned := regexp.MustCompile(`"@agentre-hub/agentre-wire": "github:agentre-hub/agentre#([0-9a-f]{40})&path:`).FindStringSubmatch(manifest)
 	require.Len(t, pinned, 2, "frontend/package.json 必须把 agentre-wire 钉到完整提交")
 	commit := pinned[1]
@@ -109,5 +133,57 @@ func TestPins_GivenTheFourSharedArtifacts_WhenCompared_ThenTheyUseTheSameCommit(
 	require.NotEmpty(t, resolved, "锁文件里没有桌面端仓库的提交；守卫什么都没查")
 	for _, match := range resolved {
 		require.Equal(t, commit, match[1], "锁文件装的必须是钉住的那个提交")
+	}
+}
+
+func usesLocalSharedArtifacts(manifest, goMod string) bool {
+	if regexp.MustCompile(`github\.com/agentre-hub/agentre/pkg/(wire|syncwire)\s*=>`).MatchString(goMod) {
+		return true
+	}
+	return regexp.MustCompile(`"@agentre-hub/agentre-(wire|ui)":\s*"(file|link):`).MatchString(manifest)
+}
+
+func assertLocalSharedArtifactsAligned(t *testing.T, repoRoot, manifest, lock, goMod string) {
+	t.Helper()
+	resolveLocal := func(base, raw string) string {
+		if filepath.IsAbs(raw) {
+			return filepath.Clean(raw)
+		}
+		return filepath.Clean(filepath.Join(base, raw))
+	}
+	var pkgJSON struct {
+		Dependencies map[string]string `json:"dependencies"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(manifest), &pkgJSON))
+
+	goReplace := func(module string) string {
+		re := regexp.MustCompile(`github\.com/agentre-hub/agentre/pkg/` + module + `\s*=>\s*(\S+)`)
+		m := re.FindStringSubmatch(goMod)
+		require.Len(t, m, 2, "本地联调时 go.mod 必须用 replace 指向 pkg/%s", module)
+		return resolveLocal(repoRoot, m[1])
+	}
+	wireDir := goReplace("wire")
+	syncwireDir := goReplace("syncwire")
+	require.Equal(t, filepath.Join("pkg", "wire"), filepath.Join(filepath.Base(filepath.Dir(wireDir)), filepath.Base(wireDir)))
+	siblingRoot := filepath.Dir(filepath.Dir(wireDir))
+	require.Equal(t, filepath.Join(siblingRoot, "pkg", "syncwire"), syncwireDir,
+		"go.mod 的 pkg/wire 与 pkg/syncwire replace 必须指向同一份检出")
+
+	frontendDir := filepath.Join(repoRoot, "frontend")
+	for _, name := range []string{"agentre-wire", "agentre-ui"} {
+		spec := pkgJSON.Dependencies["@agentre-hub/"+name]
+		var rel string
+		switch {
+		case strings.HasPrefix(spec, "file:"):
+			rel = strings.TrimPrefix(spec, "file:")
+		case strings.HasPrefix(spec, "link:"):
+			rel = strings.TrimPrefix(spec, "link:")
+		default:
+			require.Failf(t, "local artifact mismatch", "本地联调时 frontend/package.json 的 @agentre-hub/%s 必须使用 file:/link: 指向同一份检出，当前为 %q", name, spec)
+		}
+		want := filepath.Join(siblingRoot, "frontend", "packages", name)
+		require.Equal(t, want, resolveLocal(frontendDir, rel),
+			"frontend/package.json 的 @agentre-hub/%s 必须与 go.mod replace 指向同一份检出", name)
+		require.Contains(t, lock, "@agentre-hub/"+name+"@", "pnpm-lock.yaml 必须包含 @agentre-hub/%s", name)
 	}
 }

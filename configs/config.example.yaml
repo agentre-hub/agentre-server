@@ -46,3 +46,8 @@ server:
   encryption_key: ""
   # 换密钥时留下的旧主密钥：逗号分隔的一个字符串（不是列表），只用来解密。
   encryption_old_keys: ""
+  # 官方插件市场目录索引地址（HTTPS .json）；留空时默认使用
+  # https://raw.githubusercontent.com/agentre-hub/extensions/main/catalog.json，
+  # 也可通过环境变量 AGENTRE_SERVER_MARKET_OFFICIAL_INDEX_URL 覆盖。
+  market:
+    official_index_url: ""

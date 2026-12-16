@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/cago-frame/cago/database/db"
 	"github.com/cago-frame/cago/pkg/logger"
 	"github.com/stretchr/testify/assert"
@@ -18,8 +19,6 @@ import (
 	"go.uber.org/zap/zaptest/observer"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
-
-	"github.com/agentre-hub/agentre/pkg/syncwire"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
@@ -140,4 +139,15 @@ func TestNewPayload_GivenAutomation_ThenTheServerCreatedRowSatisfiesTheRequiredF
 		`"enabled":false,"schedule_enabled":false,"schedule_timezone":"Asia/Shanghai",`+
 		`"webhook_enabled":false,"source_enabled":false,`+
 		`"execution_device_fingerprint":"","session_device_fingerprint":""}`, payload)
+}
+
+// 服务端新建 Agent 缺省带 ui_enabled=true，显式传 false 时以入参为准。
+func TestNewPayload_GivenAgent_ThenDefaultsUIEnabledTrueAndHonorsExplicitFalse(t *testing.T) {
+	got, err := NewPayload(syncwire.KindAgent, map[string]any{"name": "Eva"})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"name":"Eva","memory_enabled":true,"ui_enabled":true,"engine":{"exec_constraint":{"mode":"any"}}}`, got)
+
+	disabled, err := NewPayload(syncwire.KindAgent, map[string]any{"name": "Eva", "ui_enabled": false})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"name":"Eva","memory_enabled":true,"ui_enabled":false,"engine":{"exec_constraint":{"mode":"any"}}}`, disabled)
 }

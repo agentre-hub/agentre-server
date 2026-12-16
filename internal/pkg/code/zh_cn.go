@@ -113,11 +113,23 @@ var zhCN = map[int]string{
 	AdminSelf:   "不能对自己的账号执行这个操作",
 	AdminTarget: "不能直接操作管理员账号，请先取消管理员",
 
-	AdminLastAdmin:           "至少要保留一位管理员",
-	AdminBannedTarget:        "已封禁的账号不能设为管理员",
-	AdminConfirmMismatch:     "确认邮箱与这个账号的邮箱不一致",
-	AdminCurrentSession:      "不能结束自己正在使用的这条登录",
-	AdminDeviceFilterTooWide: "符合条件的设备太多，请再加上设备类型或版本筛选",
+	AdminLastAdmin:              "至少要保留一位管理员",
+	AdminBannedTarget:           "已封禁的账号不能设为管理员",
+	AdminConfirmMismatch:        "确认邮箱与这个账号的邮箱不一致",
+	AdminCurrentSession:         "不能结束自己正在使用的这条登录",
+	AdminDeviceFilterTooWide:    "符合条件的设备太多，请再加上设备类型或版本筛选",
+	AppShareDomainNotConfigured: "服务端未配置应用域名，暂时无法开启分享",
+	AppShareNotFound:            "分享不存在",
+	AppShareAgentAckRequired:    "请先确认访客的操作可能会调用 agent 后再开启分享",
+	AppSharePasswordTooShort:    "分享密码至少需要 6 位",
+	AppShareContentTooLarge:     "网页应用分享内容不能超过 1 MiB",
+	AppShareContentRequired:     "开启网页应用分享时必须提供网页内容",
+	AppShareInvalidExpiry:       "分享有效期不合法，请选择 1 天、7 天、30 天或一直有效",
+	AppSharePasswordTooLong:     "分享密码不能超过 72 字节",
+
+	PluginKeyExists:       "已安装同标识的插件，请先卸载已有的那个",
+	PluginVersionConflict: "插件配置已在其他设备更新，请刷新后重试",
+	PluginSourceExists:    "已添加过相同的市场来源",
 
 	AutomationInboxFull: "这条自动化排队中的触发太多，请稍后再试",
 

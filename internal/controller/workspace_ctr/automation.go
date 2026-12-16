@@ -67,12 +67,6 @@ func automationFields(f api.AutomationFields) map[string]any {
 	return m
 }
 
-func putBool(m map[string]any, key string, v *bool) {
-	if v != nil {
-		m[key] = *v
-	}
-}
-
 func automationWriteResponse(res *automation_svc.AutomationWriteResult, err error) (*api.OrgWriteResponse, error) {
 	if err != nil {
 		return nil, err

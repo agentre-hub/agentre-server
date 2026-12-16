@@ -576,6 +576,7 @@ type stubDeviceDataPurger struct {
 	localPaths  []purgeCall
 	syncObjects []purgeCall
 	deleteTodos []purgeCall
+	appShares   []purgeCall
 	err         error
 }
 
@@ -592,6 +593,30 @@ func (s *stubDeviceDataPurger) PurgeDeviceSyncObjects(_ context.Context, userID 
 func (s *stubDeviceDataPurger) PurgeDeviceDeleteTodos(_ context.Context, userID int64, fingerprint string) error {
 	s.deleteTodos = append(s.deleteTodos, purgeCall{userID: userID, fingerprint: fingerprint})
 	return s.err
+}
+
+func (s *stubDeviceDataPurger) PurgeDeviceAppShares(_ context.Context, userID int64, fingerprint string) error {
+	s.appShares = append(s.appShares, purgeCall{userID: userID, fingerprint: fingerprint})
+	return s.err
+}
+
+func TestRevoke_PurgesDeviceAppShares(t *testing.T) {
+	convey.Convey("撤销设备时清除挂在该设备上的程序应用分享", t, func() {
+		hubtest.Redis(t)
+		ctx, mD, mT, _, svc, _ := setupDeviceTest(t)
+		mD.EXPECT().ListActiveChildren(gomock.Any(), int64(42)).Return(nil, nil).AnyTimes()
+		mT.EXPECT().RevokeChain(gomock.Any(), int64(42), gomock.Any()).Return(nil)
+		mD.EXPECT().Revoke(gomock.Any(), int64(42), gomock.Any()).Return(nil)
+		expectRevokedDeviceLookup(mD)
+
+		purger := &stubDeviceDataPurger{}
+		SetDeviceDataPurger(purger)
+		t.Cleanup(func() { SetDeviceDataPurger(nil) })
+
+		convey.So(svc.Revoke(ctx, 42), convey.ShouldBeNil)
+		convey.So(purger.appShares, convey.ShouldResemble,
+			[]purgeCall{{userID: 7, fingerprint: "sha256:aaaa"}})
+	})
 }
 
 // TestRevoke_ClearsImpossibleSessionDeleteTodos 会话镜像决策 7：删除一条对话时那台

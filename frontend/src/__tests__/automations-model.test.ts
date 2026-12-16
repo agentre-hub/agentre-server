@@ -309,24 +309,24 @@ describe("脏态判定", () => {
 
 describe("保存被拒 → 字段", () => {
   const FIELDS: Record<number, string> = {
-    31504: "name",
-    31505: "name",
-    31506: "agent",
-    31507: "agent",
-    31508: "prompt",
-    31509: "execDevice",
-    31510: "execDevice",
-    31511: "cron",
-    31512: "timezone",
-    31513: "interpreter",
-    31514: "script",
-    31515: "env",
-    31516: "env",
-    31517: "form",
-    31518: "form",
-    31519: "form",
-    31520: "form",
-    31521: "form",
+    31704: "name",
+    31705: "name",
+    31706: "agent",
+    31707: "agent",
+    31708: "prompt",
+    31709: "execDevice",
+    31710: "execDevice",
+    31711: "cron",
+    31712: "timezone",
+    31713: "interpreter",
+    31714: "script",
+    31715: "env",
+    31716: "env",
+    31717: "form",
+    31718: "form",
+    31719: "form",
+    31720: "form",
+    31721: "form",
   };
 
   it.each(Object.entries(FIELDS))(
@@ -351,9 +351,9 @@ describe("保存被拒 → 字段", () => {
     });
   });
 
-  it("码表覆盖 server 那一段的全部拒绝码（31504–31521 一个不漏）", () => {
+  it("码表覆盖 server 那一段的全部拒绝码（31704–31721 一个不漏）", () => {
     const declared = Object.values(AUTOMATION_CODES).filter(
-      (code) => code >= 31504 && code <= 31521,
+      (code) => code >= 31704 && code <= 31721,
     );
     expect(declared).toHaveLength(18);
     for (const code of declared) {

@@ -87,9 +87,18 @@ type SavedSessionItem struct {
 	// "cli-default" = CLI 自己的默认、"fixed" = 钉死 CLIModel。不透明模型 id，不是路径。
 	CLIModelMode string `json:"cli_model_mode,omitempty"`
 	CLIModel     string `json:"cli_model,omitempty"`
+	// Origin 是外部应用或插件发起这条会话时的来源标注；由人直接发起时省略。
+	Origin *SavedSessionOrigin `json:"origin,omitempty"`
 	// RemovedDevice 只在按 conversation_id 精确查这一行时出现：承载这条对话的设备
 	// 已从账号移除。名字是设备最后的称呼，可能为空；此时控制台显示指纹前 12 位。
 	RemovedDevice *SavedSessionRemovedDevice `json:"removed_device,omitempty"`
+}
+
+// SavedSessionOrigin 是应用或插件发起这条会话时的来源标注。
+type SavedSessionOrigin struct {
+	Kind   string `json:"kind"`
+	Name   string `json:"name"`
+	Person string `json:"person,omitempty"`
 }
 
 // SavedSessionRemovedDevice 是已移除设备在契约上的唯一一格：最后的名称。

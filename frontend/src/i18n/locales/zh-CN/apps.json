@@ -1,0 +1,20 @@
+{
+  "notFoundBanner": "找不到这个应用，它可能已被删除或所在设备尚未上报。",
+  "dismissNotice": "知道了",
+  "openInNewTab": "在新标签页打开",
+  "openingNewTab": "正在打开…",
+  "programLaunchNote": "将通过 {{device}} 的端口转发校验在新标签页中打开。",
+  "programLaunchDomainUnavailable": "服务器尚未配置应用域名，无法在浏览器中打开程序应用。",
+  "programLaunchPopupBlocked": "浏览器拦截了新标签页，请点击下方链接打开应用。",
+  "programLaunchOpenLink": "打开 {{name}}",
+  "webViewer": {
+    "backToApps": "返回应用",
+    "notFound": "找不到这个网页应用。",
+    "loadFailed": "无法加载这个网页应用。",
+    "retry": "重试",
+    "composerFilled": "已填入来自「{{name}}」的内容，请选择 Agent 后发送。"
+  },
+  "market": {
+    "desktopRequired": "需要有一台桌面端在线才能从市场安装网页应用。"
+  }
+}

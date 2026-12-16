@@ -50,8 +50,17 @@ type SavedSessionSummaryView struct {
 	// CLIModelMode / CLIModel 是 CLI 自带模型选择（空 = 跟随 Agent 绑定），镜像自发起端。
 	CLIModelMode string
 	CLIModel     string
+	// Origin 是外部应用或插件发起这条会话时的来源标注；由人直接发起时为 nil。
+	Origin *SavedSessionOriginView
 	// RemovedDevice 只在按 conversation_id 精确查这一行时给出：承载它的设备已从账号移除。
 	RemovedDevice *SavedSessionRemovedDeviceView
+}
+
+// SavedSessionOriginView 是应用或插件发起会话时的来源标注。
+type SavedSessionOriginView struct {
+	Kind   string
+	Name   string
+	Person string
 }
 
 // SavedSessionRemovedDeviceView 是已移除设备的最后称呼。它只说名字，不给路径或凭据。

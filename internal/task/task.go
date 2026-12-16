@@ -66,6 +66,8 @@ func Task(ctx context.Context, _ *configs.Config) error {
 	// 仍然存活的自动化各留一条「已过期」记录。过期之后再多等十分钟没人会察觉；锁的 TTL
 	// 照例略短于周期，多副本下同一轮只有一个副本真的清。
 	add("*/10 * * * *", "expire_automation_inbox", 9*time.Minute, crontab.ExpireAutomationInbox)
+	// 官方市场目录索引：半小时拉一轮，多副本用 25 分钟锁防重复拉取。
+	add("*/30 * * * *", "pull_official_market_catalog", 25*time.Minute, crontab.PullOfficialMarketCatalog)
 	return errors.Join(failures...)
 }
 

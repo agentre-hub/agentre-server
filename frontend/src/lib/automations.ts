@@ -412,7 +412,7 @@ const EMPTY_SOURCE: AutomationSourceDraft = {
 function envFields(env: AutomationEnvRow[]): AutomationEnvFields[] {
   return env.map((row) => {
     const key = row.key.trim();
-    // 密钥行永远不带值：值只存在执行设备上，带值会被 server 拒绝（31516）。
+    // 密钥行永远不带值：值只存在执行设备上，带值会被 server 拒绝（31716）。
     return row.secret
       ? { key, secret: true }
       : { key, value: row.value, secret: false };
@@ -560,7 +560,7 @@ export function draftToFields(
 }
 
 /**
- * 后端拒绝码 → 编辑器字段。数值出处：`internal/pkg/code/code.go`（31504–31521）。
+ * 后端拒绝码 → 编辑器字段。数值出处：`internal/pkg/code/code.go`（31704–31721）。
  *
  * 每一条拒绝都有自己的码与本地化文案，界面据此把话说在出错的那个字段下面；
  * 认不出的失败落到页面级提示（`form`），绝不吞掉。
@@ -856,7 +856,7 @@ function cronFieldValid(
 /**
  * 5 段（分 时 日 月 周）cron 表达式看起来是否成立。
  *
- * 只给编辑器的副标题用：权威校验在 server（`AutomationInvalidSchedule`，31511），
+ * 只给编辑器的副标题用：权威校验在 server（`AutomationInvalidSchedule`，31711），
  * 那一条连「2 月 30 日这类永远不触发」都算进去了。共享包刻意不引入 cron 解析库
  * （`AutomationEditorProps.cronValid` 的注释写明由宿主算），所以这一段是宿主的。
  */

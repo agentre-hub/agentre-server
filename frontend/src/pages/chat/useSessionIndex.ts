@@ -863,6 +863,7 @@ export function useSessionIndex({
         lifecycle_state: row.lifecycleState,
         waiting_for_input: row.waitingForInput,
         last_message_at: row.updatedAt,
+        ...(row.origin ? { origin: row.origin } : {}),
       };
       setOptimisticSaved((prev) => [...prev, entry]);
       shiftTotals(row, 1);

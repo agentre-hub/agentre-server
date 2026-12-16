@@ -5,17 +5,17 @@ import (
 	"gorm.io/gorm"
 )
 
-// migration202612140101 新建自动化三张表：运行记录（automation_runs）、触发收件箱
+// migration202612160101 新建自动化三张表：运行记录（automation_runs）、触发收件箱
 // （automation_inbox_events）与 Webhook 地址（automation_webhooks）。通用约定见
 // 202612010101_account_baseline.go。
 //
 // 四份首发基线刻意不带 IF NOT EXISTS，是为了让 pre-baseline 旧库在第一条建表语句就失败；
 // 本迁移追加在基线之后，只在已跑过基线的库上运行。MySQL 的 DDL 不是事务性的，三张表逐条
-// 建出，若在建完第一或第二张表后进程中断，gormigrate 尚未记录 202612140101，重启后会重跑
+// 建出，若在建完第一或第二张表后进程中断，gormigrate 尚未记录 202612160101，重启后会重跑
 // 本迁移——加上 IF NOT EXISTS 让中断后的重跑安全跳过已建好的表、继续建完其余表。
-func migration202612140101() *gormigrate.Migration {
+func migration202612160101() *gormigrate.Migration {
 	return &gormigrate.Migration{
-		ID: "202612140101",
+		ID: "202612160101",
 		Migrate: func(tx *gorm.DB) error {
 			statements := []string{
 				// ── automation_runs（自动化的运行记录）──

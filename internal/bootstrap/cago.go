@@ -26,15 +26,18 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/credstore"
 	"github.com/agentre-hub/agentre-server/internal/pkg/session"
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/app_share_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/automation_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/portforward_link_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/app_share_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/automation_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/market_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/mirror_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/oauth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/passkey_svc"
@@ -58,6 +61,7 @@ type ServerConfig struct {
 	InsecureCookies bool
 	OAuth           OAuthConfig    `yaml:"oauth"`
 	WebAuthn        WebAuthnConfig `yaml:"webauthn"`
+	Market          MarketConfig   `yaml:"market"`
 	// EncryptionKey 是 server 的主加密密钥（规格 2026-12-03「加密密钥」）：标准 base64
 	// 编码的 32 字节（`openssl rand -base64 32`），env 覆盖
 	// AGENTRE_SERVER_ENCRYPTION_KEY。
@@ -73,6 +77,11 @@ type ServerConfig struct {
 	// 是一个字符串而不是列表：把单个值写给列表字段时，yaml 的报错会带出它开头的几个
 	// 字符，而那条报错会进启动失败的日志。
 	EncryptionOldKeys string `yaml:"encryption_old_keys"`
+}
+
+// MarketConfig 是官方插件市场目录的配置。
+type MarketConfig struct {
+	OfficialIndexURL string `yaml:"official_index_url"`
 }
 
 // WebAuthnConfig 是通行密钥的 Relying Party 配置。
@@ -158,6 +167,7 @@ func LoadServerConfig(ctx context.Context, cfg *configs.Config) *ServerConfig {
 	setIfPresent("AGENTRE_SERVER_OAUTH_GITHUB_CLIENT_SECRET", &out.OAuth.Github.ClientSecret)
 	setIfPresent("AGENTRE_SERVER_ENCRYPTION_KEY", &out.EncryptionKey)
 	setIfPresent("AGENTRE_SERVER_ENCRYPTION_OLD_KEYS", &out.EncryptionOldKeys)
+	setIfPresent("AGENTRE_SERVER_MARKET_OFFICIAL_INDEX_URL", &out.Market.OfficialIndexURL)
 	// 运行设置（限流、有效期、可信代理、端口转发域……）只看库里的值；配置里残留的
 	// 旧键照常启动，但要告诉部署者它们没有生效。
 	warnMovedServerKeys(ctx, cfg)
@@ -277,10 +287,22 @@ func RegisterDefaults(cfg *ServerConfig) {
 	// ——每次使用都还要过「控制台会话还在」这一关，这个值只是兜底。
 	portforward_svc.SetDefaultForwardAuth(portforward_svc.NewForwardAuth(redis.Default(), store))
 
+	// 应用分享：管理与匿名访问（密码锁定、限流、访客令牌都在 Redis）。
+	app_share_svc.SetDefault(app_share_svc.New(
+		app_share_svc.Config{PublicURL: cfg.PublicURL},
+		app_share_repo.Share(),
+		redis.Default(),
+	))
+
 	// 控制台的 latest 来源（决策 12）：开关、来源地址、缓存时长都是运行设置（规格
 	// 2026-12-03「设置」的版本检查三行），Pull 与 Latest 每次都现读，后台改完不用
 	// 重启。这里只装配「共享缓存 + 默认上游」这两样不随设置变的东西。
 	release_svc.SetDefault(release_svc.New(release_svc.NewGithubUpstream(), redis.Default()))
+	market_svc.SetDefault(market_svc.New(
+		market_svc.Config{OfficialIndexURL: cfg.Market.OfficialIndexURL},
+		market_svc.NewHTTPUpstream(),
+		redis.Default(),
+	))
 
 	hostname, err := os.Hostname()
 	if err != nil {
@@ -453,6 +475,13 @@ func (p revokePurger) PurgeDeviceSyncObjects(ctx context.Context, userID int64, 
 
 func (p revokePurger) PurgeDeviceDeleteTodos(ctx context.Context, userID int64, fingerprint string) error {
 	return p.mirror.PurgeMachineDeleteTodos(ctx, userID, fingerprint)
+}
+
+func (p revokePurger) PurgeDeviceAppShares(ctx context.Context, userID int64, fingerprint string) error {
+	if s := app_share_svc.Default(); s != nil {
+		return s.PurgeDeviceShares(ctx, userID, fingerprint)
+	}
+	return nil
 }
 
 var (

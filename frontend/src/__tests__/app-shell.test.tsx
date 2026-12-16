@@ -69,6 +69,8 @@ const REAL_NAV = [
   "Devices",
   "Org",
   "Automations",
+  "Plugins",
+  "Apps",
   "Settings",
 ];
 
@@ -125,7 +127,7 @@ describe("桌面 SideNav（任务 2 外壳，R969Y）", () => {
     expect(screen.queryByRole("link", { name: /audit/i })).toBeNull();
   });
 
-  it("第 5 项「组织」去 /org、第 6 项「自动化」去 /automations、第 7 项「设置」去 /settings", async () => {
+  it("导航顺序含组织（/org）、自动化（/automations）、插件（/plugins）与设置（/settings）", async () => {
     renderShell();
     const nav = screen.getByRole("navigation");
     const links = within(nav).getAllByRole("link");
@@ -136,6 +138,9 @@ describe("桌面 SideNav（任务 2 外壳，R969Y）", () => {
     expect(
       screen.getByRole("link", { name: "Automations" }).getAttribute("href"),
     ).toBe("/automations");
+    expect(
+      screen.getByRole("link", { name: "Plugins" }).getAttribute("href"),
+    ).toBe("/plugins");
     expect(
       screen.getByRole("link", { name: "Settings" }).getAttribute("href"),
     ).toBe("/settings");
@@ -312,7 +317,7 @@ describe("账号菜单（任务 7）", () => {
     expect(within(chat).getByTitle("2 conversations need you")).toBeTruthy();
   });
 
-  it("手机抽屉：主导航 5 项 + 更多 2 项（统计、设置），不含已下线的审计", async () => {
+  it("手机抽屉：主导航 7 项（含自动化、插件与应用）+ 更多 2 项（统计、设置），不含已下线的审计", async () => {
     mockMobileViewport();
     renderShell();
     fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
@@ -326,6 +331,8 @@ describe("账号菜单（任务 7）", () => {
       "Organization",
       "Devices",
       "Automations",
+      "Plugins",
+      "Apps",
       "Activity stats",
       "Settings",
     ]);

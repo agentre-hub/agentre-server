@@ -121,10 +121,13 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 			"AgentSyncID", "ProjectSyncID",
 			"BackendType", "LifecycleState", "WaitingForInput", "LastMessageAt",
 			"LastReadAt", "ProviderKey", "ModelKey", "CLIModelMode", "CLIModel",
+			// 外部应用或插件发起会话时的来源标注（种类、名称、绑定人名），不含路径或凭据。
+			"Origin",
 			// 已移除设备的最后称呼：只在按 conversation_id 精确查这一行时出现。
 			// 它只是名字，不带路径、凭据或设备上的任何别的东西。
 			"RemovedDevice",
 		},
+		"SavedSessionOrigin":        {"Kind", "Name", "Person"},
 		"SavedSessionRemovedDevice": {"Name"},
 		// 标记已读的响应只有落定的那个时刻。
 		"MarkSessionReadResponse": {"LastReadAt"},
@@ -137,7 +140,7 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 			"InheritedEngine"},
 		"OrgAgentItem": {"SyncID", "Name", "Description", "AvatarColor", "AvatarIcon",
 			"SystemBadge", "DepartmentSyncID", "ParentAgentSyncID", "SortOrder",
-			"PromptJSON", "ToolsJSON", "Engine", "EffectiveEngine", "EngineSource",
+			"PromptJSON", "ToolsJSON", "UIEnabled", "Engine", "EffectiveEngine", "EngineSource",
 			"InheritedEngine", "EngineFollows",
 			// 成员的模型 / 力度覆盖（规格 2026-12-10）：存着的覆盖适不适用于生效的引擎
 			// 配置，以及成员这一层之后实际跑的值。全是模型 / 力度的名字与布尔，没有
@@ -175,8 +178,14 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 		"IssueItem": {"SyncID", "Title", "Description", "Stage", "Position",
 			"ProjectSyncID", "AgentSyncID", "EngineProfileSyncID", "DeviceFingerprint",
 			"LLMProviderKey", "LLMModelKey", "ClosedAt", "CreatedAt", "UpdatedAt", "Labels"},
-		"LabelItem":             {"SyncID", "Name", "Tone", "UsageCount"},
-		"ProjectIssueCountItem": {"ProjectSyncID", "Count"},
+		"LabelItem":                 {"SyncID", "Name", "Tone", "UsageCount"},
+		"ProjectIssueCountItem":     {"ProjectSyncID", "Count"},
+		"ListPluginsResponse":       {"Plugins"},
+		"PluginItem":                {"SyncID", "Version", "UpdatedAt", "Payload"},
+		"ListPluginSourcesResponse": {"Sources"},
+		"PluginSourceItem":          {"SyncID", "Version", "UpdatedAt", "Payload"},
+		"ListWebAppsResponse":       {"WebApps"},
+		"WebAppItem":                {"SyncID", "Version", "UpdatedAt", "Payload"},
 	}
 
 	// 禁词的两处显式例外，逐个字段登记（不是把词从禁词表里删掉——那等于给所有类型
@@ -221,6 +230,9 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 		api.AccountProjectsResponse{},
 		api.ProjectMachinesResponse{},
 		api.IssueBoardResponse{},
+		api.ListPluginsResponse{},
+		api.ListPluginSourcesResponse{},
+		api.ListWebAppsResponse{},
 		mirrorapi.SavedSessionsResponse{},
 		mirrorapi.TranscriptResponse{},
 		mirrorapi.MarkSessionReadResponse{},
@@ -335,10 +347,10 @@ func TestOrgWriteRequests_CannotExpressAnEngineProfileOrAMachineLocalKey_Guard(t
 		{api.DeleteDepartmentRequest{}, "/v1/workspace/org/departments/delete", []string{"SyncID"}},
 		{api.CreateAgentRequest{}, "/v1/workspace/org/agents",
 			[]string{"Name", "Description", "AvatarColor", "AvatarIcon", "DepartmentSyncID",
-				"ParentAgentSyncID", "PromptJSON", "ToolsJSON", "Engine"}},
+				"ParentAgentSyncID", "PromptJSON", "ToolsJSON", "UIEnabled", "Engine"}},
 		{api.UpdateAgentRequest{}, "/v1/workspace/org/agents/update",
 			[]string{"SyncID", "Name", "Description", "AvatarColor", "AvatarIcon", "DepartmentSyncID",
-				"ParentAgentSyncID", "PromptJSON", "ToolsJSON", "Engine"}},
+				"ParentAgentSyncID", "PromptJSON", "ToolsJSON", "UIEnabled", "Engine"}},
 		{api.DeleteAgentRequest{}, "/v1/workspace/org/agents/delete", []string{"SyncID"}},
 		// 项目一族（规格 2026-08-20）。**这里没有 path**：项目的绝对路径不是项目
 		// 自己的字段，它按「项目 × agentred」逐条存在 project_location 上，另有入口。
@@ -380,6 +392,15 @@ func TestOrgWriteRequests_CannotExpressAnEngineProfileOrAMachineLocalKey_Guard(t
 		{api.UpdateIssueLabelRequest{}, "/v1/workspace/issues/labels/update",
 			[]string{"SyncID", "Name", "Tone"}},
 		{api.DeleteIssueLabelRequest{}, "/v1/workspace/issues/labels/delete", []string{"SyncID"}},
+		{api.CreatePluginRequest{}, "/v1/workspace/plugins", []string{"Payload"}},
+		{api.UpdatePluginRequest{}, "/v1/workspace/plugins/update",
+			[]string{"SyncID", "ExpectedVersion", "Name", "Version", "Description", "Icon", "Enabled",
+				"Source", "Manifest", "Config", "Placement", "ToolModes", "AgentSyncIDs", "Link",
+				"RemovePersonExternalID"}},
+		{api.DeletePluginRequest{}, "/v1/workspace/plugins/delete", []string{"SyncID"}},
+		{api.CreatePluginSourceRequest{}, "/v1/workspace/plugin-sources", []string{"Name", "URL", "Ref"}},
+		{api.DeletePluginSourceRequest{}, "/v1/workspace/plugin-sources/delete", []string{"SyncID"}},
+		{api.DeleteWebAppRequest{}, "/v1/workspace/web-apps/delete", []string{"SyncID"}},
 	}
 
 	for _, tc := range cases {

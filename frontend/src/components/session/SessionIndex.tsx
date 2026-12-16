@@ -873,6 +873,7 @@ export default function SessionIndex({
             agent={agent}
             project={row.project}
             machine={row.machine}
+            origin={row.origin}
             freeLabel={uiT("sessionIndex.free.name")}
             testId={`row-secondary-${row.key}`}
           />

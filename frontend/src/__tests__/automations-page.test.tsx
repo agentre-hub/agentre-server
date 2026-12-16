@@ -521,7 +521,7 @@ describe("保存：指针语义与拒绝码", () => {
     mockApi({
       failWrites: {
         "/v1/workspace/automations/update": new ApiError(
-          31505,
+          31705,
           "名称已被占用",
           422,
         ),
@@ -532,7 +532,7 @@ describe("保存：指针语义与拒绝码", () => {
     fireEvent.change(prompt, { target: { value: "changed" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    // 31505 = 名称重复：那句话落在名称字段下面。
+    // 31705 = 名称重复：那句话落在名称字段下面。
     const input = await nameInput();
     await waitFor(() =>
       expect(input.getAttribute("aria-invalid")).toBe("true"),
@@ -619,7 +619,7 @@ describe("立即运行（经收件箱）", () => {
   it("收件箱排满（429）时说一句可读的话", async () => {
     mockApi({
       failWrites: {
-        "/v1/automations/run": new ApiError(31500, "inbox full", 429),
+        "/v1/automations/run": new ApiError(31700, "inbox full", 429),
       },
     });
     await renderPage();
@@ -727,7 +727,7 @@ describe("网页端差异", () => {
     mockApi({
       failWrites: {
         "/v1/automations/webhook": new ApiError(
-          31501,
+          31701,
           "webhook unavailable",
           503,
         ),

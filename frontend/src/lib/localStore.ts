@@ -22,6 +22,7 @@
  * ——丢的只是一份缓存。
  */
 import { setCsrfToken } from "@/lib/api";
+import { clearAllCardDrafts } from "@/lib/cardDrafts";
 import { invalidateRosters } from "@/lib/rosterFetch";
 
 export const LOCAL_DB_NAME = "agentre-local";
@@ -273,6 +274,7 @@ export async function wipeBusinessData(): Promise<void> {
   bindAccount(null);
   setCsrfToken(null);
   invalidateRosters(null);
+  clearAllCardDrafts();
   await run(
     [RECORDS, IDENTITY],
     "readwrite",

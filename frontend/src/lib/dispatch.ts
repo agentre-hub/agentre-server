@@ -311,6 +311,101 @@ export class DispatchRunError extends Error {
   }
 }
 
+export type PiHandshakeStep = "register" | "prepare" | "start";
+
+/**
+ * agentred 上跑 Pi 时，runtime.run 必须走三步握手（注册 → 准备 → 启动），
+ * 三步在 permissionMode 里携带同一个 generation owner token，启动步再带上准备步
+ * 返回的 providerSessionId。桌面端自管 Pi，保持单次普通 run。
+ */
+export function isAgentredPiRun(
+  deviceKind: string | undefined,
+  backendType: string | undefined,
+): boolean {
+  return deviceKind === "agentred" && backendType === "piagent";
+}
+
+export async function runAgentredPiHandshake<
+  TParams extends {
+    conversationId: string;
+    peerFingerprint?: string;
+    permissionMode?: string;
+    providerSessionId?: string;
+  },
+>(input: {
+  params: TParams;
+  requestRun: (
+    runParams: TParams,
+    step: PiHandshakeStep,
+  ) => Promise<Parameters<typeof runAckFromProtobuf>[0]>;
+  abort: (params: {
+    conversationId: string;
+    peerFingerprint?: string;
+  }) => Promise<unknown>;
+}): Promise<ReturnType<typeof runAckFromProtobuf>> {
+  const generationOwner = `web-pi-generation-${randomId()}`;
+  const piParams: TParams = {
+    ...input.params,
+    permissionMode: generationOwner,
+  };
+  let registered = false;
+  try {
+    const registration = runAckFromProtobuf(
+      await input.requestRun(piParams, "register"),
+    );
+    registered = true;
+    if (registration.conversationId !== input.params.conversationId) {
+      throw new DispatchRunError(
+        new Error("Pi registration acknowledged a different session"),
+      );
+    }
+    const prepared = runAckFromProtobuf(
+      await input.requestRun(piParams, "prepare"),
+    );
+    const providerSessionId = prepared.providerSessionId?.trim() ?? "";
+    if (
+      prepared.conversationId !== input.params.conversationId ||
+      providerSessionId === ""
+    ) {
+      throw new DispatchRunError(
+        new Error("Pi preparation returned an invalid session identity"),
+      );
+    }
+    const ack = runAckFromProtobuf(
+      await input.requestRun(
+        {
+          ...piParams,
+          providerSessionId,
+        },
+        "start",
+      ),
+    );
+    if (
+      ack.conversationId !== input.params.conversationId ||
+      ack.providerSessionId?.trim() !== providerSessionId
+    ) {
+      throw new DispatchRunError(
+        new Error("Pi start acknowledged a different prepared generation"),
+      );
+    }
+    return ack;
+  } catch (error: unknown) {
+    if (registered) {
+      try {
+        await input.abort({
+          conversationId: input.params.conversationId,
+          ...(input.params.peerFingerprint
+            ? { peerFingerprint: input.params.peerFingerprint }
+            : {}),
+        });
+      } catch {
+        // 原始派发/发送错误才是用户需要处理的事实；清理失败不能把它盖掉。
+      }
+    }
+    throw error;
+  }
+}
+
 /**
  * 发起：连到选中的那台 agentred → runtime.run（新会话）→ 立刻保存进账号（R16）。
  * 连接失败 / 派发失败都会抛错，由界面就地说明，不静默。
@@ -409,50 +504,13 @@ export async function dispatchNewConversation(
       }
     };
     let ack;
-    if (choice.kind === "agentred" && choice.runtime === "piagent") {
-      const generationOwner = `web-pi-generation-${randomId()}`;
-      const piParams = { ...params, permissionMode: generationOwner };
-      try {
-        const registration = runAckFromProtobuf(await requestRun(piParams));
-        if (registration.conversationId !== params.conversationId) {
-          throw new DispatchRunError(
-            new Error("Pi registration acknowledged a different session"),
-          );
-        }
-        const prepared = runAckFromProtobuf(await requestRun(piParams));
-        const providerSessionId = prepared.providerSessionId?.trim() ?? "";
-        if (
-          prepared.conversationId !== params.conversationId ||
-          providerSessionId === ""
-        ) {
-          throw new DispatchRunError(
-            new Error("Pi preparation returned an invalid session identity"),
-          );
-        }
-        ack = runAckFromProtobuf(
-          await requestRun({
-            ...piParams,
-            providerSessionId,
-          }),
-        );
-        if (
-          ack.conversationId !== params.conversationId ||
-          ack.providerSessionId?.trim() !== providerSessionId
-        ) {
-          throw new DispatchRunError(
-            new Error("Pi start acknowledged a different prepared generation"),
-          );
-        }
-      } catch (error: unknown) {
-        try {
-          await client.request(rpcMethods.runtimeAbort, {
-            conversationId: params.conversationId,
-          });
-        } catch {
-          // 原始派发错误才是用户需要处理的事实；清理失败不能把它盖掉。
-        }
-        throw error;
-      }
+    if (isAgentredPiRun(choice.kind, choice.runtime)) {
+      ack = await runAgentredPiHandshake({
+        params,
+        requestRun,
+        abort: (abortParams) =>
+          client.request(rpcMethods.runtimeAbort, abortParams),
+      });
     } else {
       const raw = await requestRun({
         ...params,

@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
+	"github.com/agentre-hub/agentre-server/internal/model/entity/app_share_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/portforward_link_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/redirectpath"
 	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
@@ -78,6 +79,7 @@ type Host struct {
 	fwd      *PortForward
 	links    PrefixResolver
 	sessions ForwardSessions
+	shares   *ShareHost
 	cfg      HostConfig
 	// devicesURL 是失败页「回到设备」的去处：控制台设备页的绝对地址。
 	devicesURL string
@@ -88,6 +90,9 @@ type Host struct {
 func NewHost(fwd *PortForward, links PrefixResolver, sessions ForwardSessions, cfg HostConfig) *Host {
 	return &Host{fwd: fwd, links: links, sessions: sessions, cfg: cfg, devicesURL: ConsoleDevicesURL(cfg.PublicURL)}
 }
+
+// SetShares 装配匿名分享子域分支。
+func (h *Host) SetShares(shares *ShareHost) { h.shares = shares }
 
 func (h *Host) forwardCookieName() string { return session.ForwardCookieName(!h.cfg.InsecureCookies) }
 
@@ -104,6 +109,16 @@ func (h *Host) Dispatch(c *gin.Context) {
 		return
 	}
 	defer c.Abort()
+	// 分享标签（s-<20 位 base32>）与端口转发前缀（12 位纯 base32）完全不相交：
+	// 在进入端口转发登录路径之前分流，既保证匿名访问不触碰账号态，也不改动现有端口转发行为。
+	if app_share_entity.IsValidPrefix(label) {
+		if h.shares == nil {
+			writeShareUnavailablePage(c.Writer, c.Request)
+			return
+		}
+		h.shares.Dispatch(c, label)
+		return
+	}
 	if h.links == nil || h.sessions == nil {
 		h.answer(c, failureUnavailable)
 		return

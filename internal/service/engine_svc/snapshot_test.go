@@ -24,6 +24,8 @@ var snapshotKinds = []string{
 	sync_entity.KindLLMProvider, syncwire.KindEngineProfile, syncwire.KindDeviceCLIPath,
 	// 成员一节：每名成员与它**生效**的引擎配置（要沿部门链解析，因此部门行也要读）。
 	sync_entity.KindAgent, sync_entity.KindDepartment,
+	// 插件一节：账号下全部同步插件（启用与停用都在，仅此设备插件本就不进同步）。
+	sync_entity.KindPlugin,
 }
 
 func expectSnapshotRows(t *testing.T, rows []*sync_entity.SyncObject) {
@@ -112,14 +114,14 @@ func TestSnapshot_GivenKeyStorageCannotOpenTheCiphertext_ThenStillServesTheMetad
 	assert.NotContains(t, snapshotJSON(t, got), "enc:v1:")
 }
 
-// 账号下什么都没有：四个数组都是 []，不是 null（agentred 整体替换上一份）。
+// 账号下什么都没有：五个数组都是 []，不是 null（agentred 整体替换上一份）。
 func TestSnapshot_GivenNothingConfigured_ThenEveryListIsEmptyNotNull(t *testing.T) {
 	expectSnapshotRows(t, nil)
 
 	got, err := New().Snapshot(context.Background(), 7, "fp-1")
 
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"providers":[],"engine_profiles":[],"cli_paths":[],"members":[]}`, snapshotJSON(t, got))
+	assert.JSONEq(t, `{"providers":[],"engine_profiles":[],"cli_paths":[],"members":[],"plugins":[]}`, snapshotJSON(t, got))
 }
 
 // 成员一节（规格 2026-12-10「同步契约与协议」）：每名成员一行，带它**生效**的引擎配置
@@ -136,10 +138,10 @@ func TestSnapshot_GivenMembers_ThenCarriesTheEffectiveEngineAndOverrideButNoKey(
 				`"exec_constraint":{"mode":"any"},"model_override":{"source":"provider","provider_key":"p1","model_key":"m1"},` +
 				`"reasoning_effort_override":"high"}}`},
 		{UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-follow",
-			Payload: `{"name":"Zed","department_sync_id":"dept-1","engine":{"exec_constraint":{"mode":"any"}}}`},
+			Payload: `{"name":"Zed","department_sync_id":"dept-1","ui_enabled":false,"engine":{"exec_constraint":{"mode":"any"}}}`},
 		{UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-none",
-			Payload: `{"name":"Old","engine":{"exec_constraint":{"mode":"any"}}}`},
-		// 坏载荷与墓碮：不泄也不 panic。
+			Payload: `{"name":"Old","ui_enabled":true,"engine":{"exec_constraint":{"mode":"any"}}}`},
+		// 坏载荷与墓碑：不泄也不 panic。
 		{UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-bad", Payload: `{not json`},
 		{UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-dead", DeletedAt: 1, Payload: `{"name":"gone"}`},
 	})
@@ -149,16 +151,61 @@ func TestSnapshot_GivenMembers_ThenCarriesTheEffectiveEngineAndOverrideButNoKey(
 	require.NoError(t, err)
 	require.Len(t, got.Members, 3)
 	assert.Equal(t, syncwire.SnapshotMember{
-		SyncID: "agent-own", EngineProfileSyncID: "ep-account",
+		SyncID: "agent-own", Name: "Eva", EngineProfileSyncID: "ep-account", UIEnabled: true,
 		MemberOverride: syncwire.MemberOverride{
 			Model:           &syncwire.ModelOverride{Source: "provider", ProviderKey: "p1", ModelKey: "m1"},
 			ReasoningEffort: "high",
 		},
-	}, got.Members[0])
-	assert.Equal(t, syncwire.SnapshotMember{SyncID: "agent-follow", EngineProfileSyncID: "ep-dept"}, got.Members[1],
-		"没引用时沿部门链解析到部门默认")
-	assert.Equal(t, syncwire.SnapshotMember{SyncID: "agent-none", EngineProfileSyncID: "ep-account"}, got.Members[2],
+	}, got.Members[0], "载荷缺失 ui_enabled 时按开（true）返回")
+	assert.Equal(t, syncwire.SnapshotMember{SyncID: "agent-follow", Name: "Zed", EngineProfileSyncID: "ep-dept", UIEnabled: false}, got.Members[1],
+		"没引用时沿部门链解析到部门默认，并保留显式 ui_enabled=false")
+	assert.Equal(t, syncwire.SnapshotMember{SyncID: "agent-none", Name: "Old", EngineProfileSyncID: "ep-account", UIEnabled: true}, got.Members[2],
 		"成员没引用、也不属于任何部门时落到账号默认（与派发、组织面同一份解析）")
+	assert.NotContains(t, snapshotJSON(t, got), "api_key")
+}
+
+// 插件一节：返回账号下全部存活的同步插件（无论启用/停用、无论固定在哪台设备），
+// 带完整载荷（不含密钥值），坏载荷与墓碑跳过。
+func TestSnapshot_GivenPlugins_ThenCarriesEnabledAndDisabledWithFullPayload(t *testing.T) {
+	enabledPayload := `{
+		"key":"github","name":"GitHub","version":"1.2.0","description":"GitHub MCP","enabled":true,
+		"source":{"type":"remote","url":"https://mcp.example/github"},
+		"manifest":{"servers":[{"name":"main","type":"http","url":"https://mcp.example/github","header_keys":["Authorization"]}],"config":[{"key":"API_BASE","secret":false},{"key":"TOKEN","secret":true}]},
+		"config":{"API_BASE":"https://api.github.com"},
+		"placement":{"mode":"session"},
+		"tool_modes":{"list_issues":"allow"},
+		"agent_sync_ids":["agent-1"]
+	}`
+	disabledFixedPayload := `{
+		"key":"telegram","name":"Telegram","version":"0.9.0","enabled":false,
+		"source":{"type":"git","url":"https://github.com/agentre-hub/extensions","commit":"abc123","path":"plugins/telegram"},
+		"manifest":{"events":["turn.ended"],"callbacks":["reply","approve"]},
+		"placement":{"mode":"device","device_fingerprint":"fp-other"},
+		"link":{"events":{"turn.ended":true},"can":{"reply":true,"approve":true,"create":false},"people":[{"external_id":"u1","name":"Alice","bound_at":1700000000000}]}
+	}`
+	expectSnapshotRows(t, []*sync_entity.SyncObject{
+		{UserID: 7, Kind: sync_entity.KindPlugin, SyncID: "plug-1", Payload: enabledPayload},
+		{UserID: 7, Kind: sync_entity.KindPlugin, SyncID: "plug-2", Payload: disabledFixedPayload},
+		{UserID: 7, Kind: sync_entity.KindPlugin, SyncID: "plug-bad", Payload: `{not json`},
+		{UserID: 7, Kind: sync_entity.KindPlugin, SyncID: "plug-dead", DeletedAt: 1, Payload: enabledPayload},
+	})
+
+	got, err := New().Snapshot(context.Background(), 7, "fp-1")
+
+	require.NoError(t, err)
+	require.Len(t, got.Plugins, 2)
+	assert.Equal(t, "plug-1", got.Plugins[0].SyncID)
+	assert.Equal(t, "github", got.Plugins[0].Key)
+	assert.True(t, got.Plugins[0].Enabled)
+	assert.Equal(t, map[string]string{"API_BASE": "https://api.github.com"}, got.Plugins[0].Config)
+	assert.Equal(t, []string{"agent-1"}, got.Plugins[0].AgentSyncIDs)
+
+	assert.Equal(t, "plug-2", got.Plugins[1].SyncID)
+	assert.Equal(t, "telegram", got.Plugins[1].Key)
+	assert.False(t, got.Plugins[1].Enabled)
+	assert.Equal(t, "fp-other", got.Plugins[1].Placement.DeviceFingerprint)
+	require.NotNil(t, got.Plugins[1].Link)
+	assert.Len(t, got.Plugins[1].Link.People, 1)
 	assert.NotContains(t, snapshotJSON(t, got), "api_key")
 }
 
@@ -175,6 +222,7 @@ func TestSnapshot_GivenNoEngineProfile_ThenTheMembersEngineIsEmptyAndTheOverride
 
 	require.NoError(t, err)
 	require.Len(t, got.Members, 1)
+	assert.Equal(t, "Eva", got.Members[0].Name)
 	assert.Empty(t, got.Members[0].EngineProfileSyncID)
 	assert.Equal(t, &syncwire.ModelOverride{Source: "cli", Runtime: "codex", CLIModel: "gpt-5-codex"}, got.Members[0].Model)
 }

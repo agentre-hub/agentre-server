@@ -105,11 +105,23 @@ var en = map[int]string{
 	AdminSelf:   "you cannot perform this action on your own account",
 	AdminTarget: "you cannot act on an administrator; revoke the administrator role first",
 
-	AdminLastAdmin:           "at least one administrator must remain",
-	AdminBannedTarget:        "a banned account cannot be made an administrator",
-	AdminConfirmMismatch:     "the confirm email does not match this account's email",
-	AdminCurrentSession:      "you cannot end the session you are currently using",
-	AdminDeviceFilterTooWide: "too many devices match; narrow it down by kind or version",
+	AdminLastAdmin:              "at least one administrator must remain",
+	AdminBannedTarget:           "a banned account cannot be made an administrator",
+	AdminConfirmMismatch:        "the confirm email does not match this account's email",
+	AdminCurrentSession:         "you cannot end the session you are currently using",
+	AdminDeviceFilterTooWide:    "too many devices match; narrow it down by kind or version",
+	AppShareDomainNotConfigured: "this server has not configured an app domain for sharing",
+	AppShareNotFound:            "app share not found",
+	AppShareAgentAckRequired:    "confirm that visitors may trigger agents before sharing this app",
+	AppSharePasswordTooShort:    "share password must be at least 6 characters",
+	AppShareContentTooLarge:     "shared web app content exceeds the 1 MiB limit",
+	AppShareContentRequired:     "web app content is required to open sharing",
+	AppShareInvalidExpiry:       "invalid share expiry; choose 1d, 7d, 30d, or forever",
+	AppSharePasswordTooLong:     "share password must be at most 72 bytes",
+
+	PluginKeyExists:       "a plugin with this key is already installed; uninstall it first",
+	PluginVersionConflict: "plugin settings were updated elsewhere; refresh and try again",
+	PluginSourceExists:    "this market source is already configured",
 
 	AutomationInboxFull: "this automation already has too many pending triggers; try again later",
 
