@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -228,7 +229,12 @@ func scrubUpstreamDetail(detail, token string) string {
 	}
 	detail = authHeaderPattern.ReplaceAllString(detail, "Authorization: [REDACTED]")
 	if len(detail) > maxSyncDetailBytes {
-		detail = detail[:maxSyncDetailBytes]
+		// 按字符边界截断：落在多字节字符中间会产出非法 UTF-8，utf8mb4 列在严格模式下拒写整条状态。
+		cut := maxSyncDetailBytes
+		for cut > 0 && !utf8.RuneStart(detail[cut]) {
+			cut--
+		}
+		detail = detail[:cut]
 	}
 	return detail
 }

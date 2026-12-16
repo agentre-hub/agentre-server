@@ -315,6 +315,6 @@ const (
 	ReviewNoCode = 31520
 	// ReviewAttachmentMissing 引用的附件在本账号下尚未上传。
 	ReviewAttachmentMissing = 31521
-	// ReviewCommentCannotWithdraw 仅允许撤回本人发出的且无后续回复、非已发布对话串首条的评论。
+	// ReviewCommentCannotWithdraw 仅允许撤回本人发出、仍在排队且不是对话串首条的评论。
 	ReviewCommentCannotWithdraw = 31522
 )

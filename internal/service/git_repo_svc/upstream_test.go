@@ -1029,6 +1029,31 @@ func TestUpstream_FirstCloneAsyncAndCronNonStarvation(t *testing.T) {
 	})
 }
 
+// 上游默认分支名超过 255 字符：存不进 default_branch 列，写入失败会连同 size_bytes 一起丢，
+// 配额从此按 0 计。首次同步应当直接以 rejected 失败，不拉取、不写体积与分支。
+func TestUpstream_OverlongUpstreamDefaultBranchIsRejected(t *testing.T) {
+	upstream := newFakeUpstreamGitServer(t, "")
+	long := strings.Repeat("a", 200) + "/" + strings.Repeat("b", 100)
+	runGitCmd(t, upstream.bareDir, "branch", "-m", "main", long)
+	runGitCmd(t, upstream.bareDir, "symbolic-ref", "HEAD", "refs/heads/"+long)
+
+	d := newTestSvc(t)
+	d.svc.allowPrivateUpstream = true
+	d.svc.sslCAInfo = upstream.caFile
+	row := &git_repo_entity.GitRepo{
+		ID: 33, UserID: 7, ProjectSyncID: "proj-long",
+		UpstreamURL: upstream.url(), Status: git_repo_entity.StatusEnabled,
+	}
+	require.NoError(t, d.svc.ensureBareRepo(context.Background(), 7, 33))
+
+	d.gitRepos.EXPECT().SumSizeByUser(gomock.Any(), int64(7)).Return(int64(0), nil).AnyTimes()
+	d.gitRepos.EXPECT().UpdateSyncStatus(gomock.Any(), int64(33), d.nowMs, false, UpstreamErrRejected,
+		"upstream default branch name is too long", gomock.Any(), "", d.nowMs).Return(nil)
+
+	// 首次克隆走的就是 syncLocked（默认分支未知，向上游探测）。
+	require.Error(t, d.svc.syncLocked(context.Background(), row))
+}
+
 func TestPushUpstream_OptionalBaseAndPendingBranchIsolation(t *testing.T) {
 	up := newFakeUpstreamGitServer(t, "tok-rel")
 	cipher := testUpstreamCipher(t, 'p')
@@ -1100,7 +1125,8 @@ func TestPushUpstream_OptionalBaseAndPendingBranchIsolation(t *testing.T) {
 	assert.Equal(t, "release", row.PendingPushBranch)
 
 	// 3. 传入不存在或非法分支名 → 返回 ref_not_found。
-	for _, badBase := range []string{"does-not-exist", "-bad", "refs/heads/main"} {
+	// release~1 / release^ 能被 rev-parse 求值成提交，但不是分支：不能当推送目标，更不能记成待推分支。
+	for _, badBase := range []string{"does-not-exist", "-bad", "refs/heads/main", "release~1", "release^"} {
 		d.gitRepos.EXPECT().FindByProject(gomock.Any(), int64(7), "proj-rel").Return(row, nil)
 		d.gitRepos.EXPECT().Find(gomock.Any(), int64(99)).Return(row, nil)
 		_, err := d.svc.PushUpstream(ctx, 7, "proj-rel", badBase)

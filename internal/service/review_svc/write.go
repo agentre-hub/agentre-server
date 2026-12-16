@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/agentre-hub/agentre/pkg/syncwire/review"
@@ -27,7 +28,7 @@ import (
 )
 
 const (
-	maxTitleLen        = 500
+	maxTitleLen        = 500 // 字符数
 	maxSnippetLen      = 16384
 	maxPathLen         = 1024
 	maxBranchLen       = 255
@@ -183,7 +184,7 @@ func (s *reviewSvc) Patch(ctx context.Context, in PatchInput) (*MutationResult, 
 	if in.Role == DeliveryRoleReviewer && strings.TrimSpace(in.AgentSyncID) == "" {
 		return nil, i18n.NewError(ctx, code.InvalidParameter)
 	}
-	if in.OriginTitle != nil && len(*in.OriginTitle) > maxTitleLen {
+	if in.OriginTitle != nil && titleTooLong(*in.OriginTitle) {
 		return nil, i18n.NewError(ctx, code.InvalidParameter)
 	}
 
@@ -1157,6 +1158,10 @@ func (s *reviewSvc) CreateComment(ctx context.Context, in CreateCommentInput) (*
 		if err != nil {
 			return err
 		}
+		// 与桌面端同一规则：已合并或已关闭的审阅允许回复对话串，但拒绝写概览普通评论。
+		if in.ThreadSyncID == "" && !review.IsOpen(cur.Status) {
+			return i18n.NewError(txCtx, code.ReviewNotOpen)
+		}
 		atts, hashes, err := resolveAttachments(txCtx, in.UserID, in.Attachments)
 		if err != nil {
 			return err
@@ -1204,7 +1209,8 @@ func (s *reviewSvc) CreateComment(ctx context.Context, in CreateCommentInput) (*
 				if !liveAgents[agID] {
 					return i18n.NewNotFoundError(txCtx, code.OrgObjectNotFound)
 				}
-				if agID != cur.OriginAgentSyncID {
+				// 关闭的审阅上 @ 只投递提醒，不再加审阅者（与桌面端一致）。
+				if agID != cur.OriginAgentSyncID && review.IsOpen(cur.Status) {
 					var reqAct review.Activity
 					next, reqAct, err = review.AddReviewer(next, consoleActor, review.Reviewer{
 						Kind:        review.ActorAgent,
@@ -1404,7 +1410,7 @@ func (s *reviewSvc) UpdateComment(ctx context.Context, in UpdateCommentInput) (*
 }
 
 // DeleteComment 撤回用户本人发出、仍在排队的评论。
-// 拒绝撤回他人评论、没有排队记录的评论、已随提交发布的对话串首条评论，或对话串中已有后续回复的评论。
+// 拒绝撤回他人评论、没有排队记录的评论，以及对话串首条评论（草稿走整串删除）。
 func (s *reviewSvc) DeleteComment(ctx context.Context, in DeleteCommentInput) (*CommentMutationResult, error) {
 	var maxVer int64
 	if err := withReviewRetry(ctx, in.UserID, func(txCtx context.Context) error {
@@ -1461,10 +1467,8 @@ func (s *reviewSvc) DeleteComment(ctx context.Context, in DeleteCommentInput) (*
 			})
 			if len(threadComments) > 0 {
 				// 无论对话串是否草稿，都不允许撤回首条评论（草稿应走 DELETE /threads/:tid 整串删除）。
+				// 后面已有回复不妨碍撤回：共享界面在每条排队中的消息上都给撤回，客户端已先取消了排队。
 				if threadComments[0].syncID == cmRow.SyncID {
-					return i18n.NewError(txCtx, code.ReviewCommentCannotWithdraw)
-				}
-				if threadComments[len(threadComments)-1].syncID != cmRow.SyncID {
 					return i18n.NewError(txCtx, code.ReviewCommentCannotWithdraw)
 				}
 			}
@@ -2140,7 +2144,7 @@ func verifyAccountConversation(ctx context.Context, userID int64, convID, reqFP 
 
 func validateCreateInput(ctx context.Context, in CreateInput) error {
 	if strings.TrimSpace(in.ProjectSyncID) == "" ||
-		len(in.Title) > maxTitleLen || len(in.HostPath) > maxPathLen {
+		titleTooLong(in.Title) || len(in.HostPath) > maxPathLen {
 		return i18n.NewError(ctx, code.InvalidParameter)
 	}
 	hasCode := strings.TrimSpace(in.SourceBranch) != "" || strings.TrimSpace(in.BaseBranch) != ""
@@ -2199,12 +2203,17 @@ func validateCreateRefs(ctx context.Context, in CreateInput) error {
 	return nil
 }
 
+// titleTooLong 按字符数判断标题 / 提交说明是否超过 500 上限（与 review.MaxTitleRunes 及接口绑定同一口径）。
+func titleTooLong(s string) bool {
+	return utf8.RuneCountInString(s) > maxTitleLen
+}
+
 func validateCommits(ctx context.Context, commits []review.CommitInfo) error {
 	if len(commits) > maxCommits {
 		return i18n.NewError(ctx, code.InvalidParameter)
 	}
 	for _, c := range commits {
-		if !validSHA(c.SHA) || len(c.Subject) > maxTitleLen {
+		if !validSHA(c.SHA) || titleTooLong(c.Subject) {
 			return i18n.NewError(ctx, code.InvalidParameter)
 		}
 	}

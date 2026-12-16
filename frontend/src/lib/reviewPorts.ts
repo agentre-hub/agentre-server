@@ -2115,14 +2115,15 @@ export function createWebReviewPorts(): ReviewPorts {
 
     async setReviewer(id: string, agentId: string, on: boolean): Promise<void> {
       // 移开前记下这位审阅者正在审的会话：移开成功后随之停止，被拒绝时不停。
+      // 读不到详情时只是不停会话，不挡移开本身。
       let stopReviewer: (() => Promise<unknown>) | undefined;
       if (!on) {
-        const before = await loadDetailShared(id);
+        const before = await loadDetailShared(id).catch(() => undefined);
         const conv =
-          (before.review.reviewers ?? []).find(
+          (before?.review.reviewers ?? []).find(
             (r) => r.kind === "agent" && r.agent_sync_id === agentId,
           )?.conversation ?? "";
-        if (conv) {
+        if (before && conv) {
           const fp = findConversationDeviceFingerprint(before.review, conv);
           const relayTarget = fp ? machineTarget(fp) : conversationTarget(conv);
           stopReviewer = () =>
@@ -2134,8 +2135,9 @@ export function createWebReviewPorts(): ReviewPorts {
       const res = on
         ? await addReviewReviewer(id, agentId)
         : await removeReviewReviewer(id, agentId);
-      // 停止失败（会话已结束、机器离线）不影响已完成的移开。
-      await stopReviewer?.().catch(() => {});
+      // 停止失败（会话已结束、机器离线）不影响已完成的移开；也不等它：机器不回应时
+      // 「审阅已通过」的投递与界面刷新不能被一起拖住。
+      void stopReviewer?.().catch(() => {});
       // 移开可能让审阅变成已通过：server 带回的「审阅已通过」消息照常投递。
       const delivery = await deliverAll(
         id,

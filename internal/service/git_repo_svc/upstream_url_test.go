@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/base64"
 	"net"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -102,6 +104,14 @@ func TestScrubUpstreamDetail_RemovesTokenAndAuthHeader(t *testing.T) {
 	assert.NotContains(t, scrubbed, tok)
 	assert.NotContains(t, scrubbed, b64)
 	assert.NotContains(t, scrubbed, "Authorization: Basic "+b64)
+}
+
+// 上游 stderr 常带中文 remote: 提示；按字节截断落在多字节字符中间时，utf8mb4 列在严格模式下拒写整条状态。
+func TestScrubUpstreamDetail_TruncatesOnRuneBoundary(t *testing.T) {
+	scrubbed := scrubUpstreamDetail(strings.Repeat("a", maxSyncDetailBytes-1)+"中文提示", "")
+	assert.True(t, utf8.ValidString(scrubbed), "detail must stay valid UTF-8")
+	assert.LessOrEqual(t, len(scrubbed), maxSyncDetailBytes)
+	assert.Equal(t, strings.Repeat("a", maxSyncDetailBytes-1), scrubbed)
 }
 
 func TestValidateAndPinUpstreamURL_PinsAllAddresses(t *testing.T) {

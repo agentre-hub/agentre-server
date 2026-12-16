@@ -808,27 +808,28 @@ func TestDeleteComment_WithdrawRules(t *testing.T) {
 		assertBizCode(t, err, code.ReviewCommentCannotWithdraw)
 	})
 
-	t.Run("refuses withdrawing reply when later reply exists", func(t *testing.T) {
-		env := newTestEnv(t, false)
-		ctx, _, sqlMock := hubtest.Database(t)
-		sqlMock.ExpectBegin()
-		sqlMock.ExpectRollback()
-		env.ctx = ctx
-
+	// 共享界面在每条排队中的消息上都给撤回；网页端先取消排队再删评论。连发两条回复后撤回前一条，
+	// 若这里因「后面还有回复」拒绝，排队已经取消、评论却留着——agent 永远收不到它。与桌面端同一规则。
+	t.Run("allows withdrawing a queued reply when later replies exist", func(t *testing.T) {
+		env := newTestEnv(t, true)
 		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
 		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(makeReviewRow(t, syncwire.ReviewPayload{}), nil)
-		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, "cm-2").Return(&sync_entity.SyncObject{
+		cm2 := &sync_entity.SyncObject{
 			ID: 13, UserID: testUID, Kind: sync_entity.KindReviewComment, SyncID: "cm-2",
 			Payload: mustJSON(t, syncwire.ReviewCommentPayload{ReviewSyncID: testRevID, ThreadSyncID: "th-1", ActorKind: review.ActorUser, Body: "reply", Createtime: 200, DeliveredConversation: "conv-1", DeliveredQueueID: "q-2"}),
-		}, nil)
+		}
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, "cm-2").Return(cm2, nil)
 		env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, []string{sync_entity.KindReviewComment}).Return([]*sync_entity.SyncObject{
 			{ID: 12, Kind: sync_entity.KindReviewComment, SyncID: "cm-1", Payload: mustJSON(t, syncwire.ReviewCommentPayload{ReviewSyncID: testRevID, ThreadSyncID: "th-1", Createtime: 100})},
-			{ID: 13, Kind: sync_entity.KindReviewComment, SyncID: "cm-2", Payload: mustJSON(t, syncwire.ReviewCommentPayload{ReviewSyncID: testRevID, ThreadSyncID: "th-1", Createtime: 200})},
+			cm2,
 			{ID: 14, Kind: sync_entity.KindReviewComment, SyncID: "cm-3", Payload: mustJSON(t, syncwire.ReviewCommentPayload{ReviewSyncID: testRevID, ThreadSyncID: "th-1", Createtime: 300})},
-		}, nil)
+		}, nil).AnyTimes()
+		env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).Return(int64(72), nil)
+		env.obj.EXPECT().Tombstone(gomock.Any(), int64(13), int64(72), int64(1_700_000_000_000)).Return(int64(1), nil)
 
-		_, err := New().DeleteComment(env.ctx, DeleteCommentInput{UserID: testUID, ReviewRef: testRevID, CommentSyncID: "cm-2"})
-		assertBizCode(t, err, code.ReviewCommentCannotWithdraw)
+		res, err := New().DeleteComment(env.ctx, DeleteCommentInput{UserID: testUID, ReviewRef: testRevID, CommentSyncID: "cm-2"})
+		require.NoError(t, err)
+		assert.Equal(t, int64(72), res.Version)
 	})
 }
 
@@ -2081,6 +2082,51 @@ func TestCreateThread_RefusesRoundOutOfRange(t *testing.T) {
 	}
 }
 
+// 与桌面端同一规则：已合并 / 已关闭的审阅不再接受概览普通评论（不再投递给来源会话）；
+// 对话串回复仍可 @ agent，只投递提醒、不把它加成审阅者（AddReviewer 在关闭的审阅上会拒绝整条回复）。
+func TestCreateComment_ClosedReviewRules(t *testing.T) {
+	t.Run("refuses a plain comment on a merged review", func(t *testing.T) {
+		env := newRollbackEnv(t)
+		revRow := makeReviewRow(t, syncwire.ReviewPayload{
+			Status: review.StatusMerged, OriginKind: review.OriginSession, OriginConversation: "conv-orig", OriginAgentSyncID: testAgent1,
+		})
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+
+		_, err := New().CreateComment(env.ctx, CreateCommentInput{UserID: testUID, ReviewRef: testRevID, Body: "late"})
+		assertBizCode(t, err, code.ReviewNotOpen)
+	})
+
+	t.Run("a thread reply mentioning a non-origin agent on a merged review is delivered without adding a reviewer", func(t *testing.T) {
+		env := newTestEnv(t, true)
+		revRow := makeReviewRow(t, syncwire.ReviewPayload{
+			Status: review.StatusMerged, OriginKind: review.OriginSession, OriginConversation: "conv-orig", OriginAgentSyncID: testAgent1,
+		})
+		thRow := &sync_entity.SyncObject{
+			ID: 2, UserID: testUID, Kind: sync_entity.KindReviewThread, SyncID: "th-1",
+			Payload: mustJSON(t, syncwire.ReviewThreadPayload{
+				ReviewSyncID: testRevID, Round: 1, Anchor: review.AnchorCode, Path: "a.go", Side: review.SideSource, StartLine: 1, EndLine: 1,
+			}),
+		}
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(revRow, nil)
+		env.obj.EXPECT().Find(gomock.Any(), testUID, "th-1").Return(thRow, nil)
+		env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, []string{sync_entity.KindAgent}).Return([]*sync_entity.SyncObject{
+			{Kind: sync_entity.KindAgent, SyncID: testAgent2},
+		}, nil)
+		env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).Return(int64(81), nil)
+		env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil) // 只有评论本身，没有审阅行与 request 活动
+
+		res, err := New().CreateComment(env.ctx, CreateCommentInput{
+			UserID: testUID, ReviewRef: testRevID, ThreadSyncID: "th-1", Body: "look", ToAgents: []string{testAgent2},
+		})
+		require.NoError(t, err)
+		require.Len(t, res.Deliveries, 1)
+		assert.Equal(t, testAgent2, res.Deliveries[0].AgentSyncID)
+		assert.Contains(t, res.Deliveries[0].Text, "提到了你")
+	})
+}
+
 func TestCreateComment_RefusesReplyToDraftThread(t *testing.T) {
 	env := newRollbackEnv(t)
 	revRow := makeReviewRow(t, syncwire.ReviewPayload{})
@@ -2116,4 +2162,15 @@ func TestReady_RefusesNothingNew(t *testing.T) {
 		Commits: []review.CommitInfo{{SHA: testSHA1, Subject: "same"}},
 	})
 	assertBizCode(t, err, code.ReviewNothingNew)
+}
+
+// 标题与提交说明的 500 上限按字符计（与共享规则 review.MaxTitleRunes、接口绑定 max=500 同一口径）：
+// 200 个汉字是 600 字节，按字节数会被服务端单独拒掉。
+func TestValidate_TitleAndCommitSubjectCountCharacters(t *testing.T) {
+	ctx := context.Background()
+	cjk := strings.Repeat("审", 200)
+	require.NoError(t, validateCreateInput(ctx, CreateInput{ProjectSyncID: "proj-1", Title: cjk}))
+	require.NoError(t, validateCommits(ctx, []review.CommitInfo{{SHA: testSHA1, Subject: cjk}}))
+	assert.Error(t, validateCreateInput(ctx, CreateInput{ProjectSyncID: "proj-1", Title: strings.Repeat("a", 501)}))
+	assert.Error(t, validateCommits(ctx, []review.CommitInfo{{SHA: testSHA1, Subject: strings.Repeat("审", 501)}}))
 }

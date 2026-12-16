@@ -393,6 +393,10 @@ func (s *gitRepoSvc) syncLocked(ctx context.Context, row *git_repo_entity.GitRep
 			s.recordSyncSuccess(ctx, row, now, git_repo_entity.UpstreamStateOK, "")
 			return nil
 		}
+		if !storableBranchName(discovered) {
+			s.recordSyncFailure(ctx, row, now, UpstreamErrRejected, "upstream default branch name is too long")
+			return errors.New("upstream default branch name is too long")
+		}
 		branch = discovered
 	}
 
@@ -535,7 +539,7 @@ func (s *gitRepoSvc) PushUpstream(ctx context.Context, userID int64, projectSync
 				Detail: "repository is empty",
 			}, nil
 		}
-	} else if strings.HasPrefix(branch, "-") || strings.HasPrefix(branch, "refs/") {
+	} else if strings.HasPrefix(branch, "refs/") || !isPlainBranchName(ctx, branch) {
 		return nil, &gitkit.Error{Code: gitkit.ErrCodeRefNotFound, Detail: "invalid branch name"}
 	}
 

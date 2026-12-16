@@ -240,3 +240,26 @@ func TestRefreshAfterPush_BranchSharingNameWithTagKeepsPlainName(t *testing.T) {
 	d.gitRepos.EXPECT().UpdateSizeAndBranch(gomock.Any(), int64(12), gomock.Any(), "release", d.nowMs).Return(nil)
 	require.NoError(t, d.svc.RefreshAfterPush(ctx, &ResolvedRepo{ID: 12, Dir: bareDir}))
 }
+
+// 首推只带一个超过 255 字符的分支：default_branch 是 varchar(255)，把它写进同一条 UPDATE 会让 MySQL
+// 严格模式拒掉整条语句（size_bytes 一起丢），配额从此按 0 计。超长分支名不能当默认分支。
+func TestRefreshAfterPush_OverlongOnlyBranchIsNotTakenAsDefault(t *testing.T) {
+	d := newTestSvc(t)
+	ctx := context.Background()
+
+	long := strings.Repeat("a", 200) + "/" + strings.Repeat("b", 100)
+	bareDir := d.svc.RepoDir(7, 14)
+	require.NoError(t, os.MkdirAll(filepath.Dir(bareDir), 0o750))
+	runGitCmd(t, filepath.Dir(bareDir), "init", "--bare", bareDir)
+	work := t.TempDir()
+	runGitCmd(t, work, "init", "--initial-branch=x")
+	require.NoError(t, os.WriteFile(filepath.Join(work, "README.md"), []byte("hello\n"), 0o600))
+	runGitCmd(t, work, "add", "README.md")
+	runGitCmd(t, work, "commit", "-m", "init")
+	runGitCmd(t, work, "remote", "add", "origin", bareDir)
+	runGitCmd(t, work, "push", "origin", "refs/heads/x:refs/heads/"+long)
+
+	d.gitRepos.EXPECT().UpdateSizeAndBranch(gomock.Any(), int64(14),
+		gomock.Cond(func(x any) bool { return x.(int64) > 0 }), "", d.nowMs).Return(nil)
+	require.NoError(t, d.svc.RefreshAfterPush(ctx, &ResolvedRepo{ID: 14, Dir: bareDir}))
+}

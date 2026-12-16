@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/cago-frame/cago/pkg/i18n"
@@ -674,7 +675,8 @@ func (s *gitRepoSvc) detectDefaultBranch(ctx context.Context, dir, current strin
 	}
 	var branches []string
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if line = strings.TrimSpace(line); line != "" {
+		// 存不进 default_branch 列的超长分支名不能当默认分支：写入失败会连同 size_bytes 一起丢。
+		if line = strings.TrimSpace(line); line != "" && storableBranchName(line) {
 			branches = append(branches, line)
 		}
 	}
@@ -718,6 +720,23 @@ func (s *gitRepoSvc) detectDefaultBranch(ctx context.Context, dir, current strin
 			zap.String("branch", chosen), zap.Error(err))
 	}
 	return chosen
+}
+
+// maxBranchNameRunes 与 git_repos.default_branch / pending_push_branch 的 varchar(255) 一致。
+const maxBranchNameRunes = 255
+
+func storableBranchName(name string) bool {
+	return utf8.RuneCountInString(name) <= maxBranchNameRunes
+}
+
+// isPlainBranchName 判断 name 是否是一个合法的分支名本身（不是 main~1 / main^ 这类修订表达式）。
+func isPlainBranchName(ctx context.Context, name string) bool {
+	if name == "" || strings.HasPrefix(name, "-") || !storableBranchName(name) {
+		return false
+	}
+	cmd := exec.CommandContext(ctx, "git", "check-ref-format", "refs/heads/"+name) //nolint:gosec // 只做格式校验，不触碰仓库
+	cmd.Env = cleanGitEnv()
+	return cmd.Run() == nil
 }
 
 func dirSizeBytes(root string) (int64, error) {

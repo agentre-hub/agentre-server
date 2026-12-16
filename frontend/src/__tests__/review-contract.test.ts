@@ -801,6 +801,61 @@ describe("reviewPorts 真实契约回归测试（items 1-15）", () => {
     expect(calls).toEqual([]);
   });
 
+  it("11c. 停止被移开审阅者的会话不挡住「审阅已通过」的投递；移开前读详情失败也不影响移开本身", async () => {
+    let detailFails = false;
+    let deleted = 0;
+    installApi((path, init) => {
+      if (
+        path === "/v1/reviews/rev-sync-1" &&
+        (!init?.method || init.method === "GET") &&
+        detailFails
+      ) {
+        throw new ApiError(503, "unavailable", 503);
+      }
+      if (
+        path === "/v1/reviews/rev-sync-1/reviewers/agent-rev" &&
+        init?.method === "DELETE"
+      ) {
+        deleted++;
+        return {
+          sync_id: "rev-sync-1",
+          version: 91,
+          deliveries: [
+            {
+              role: "origin",
+              conversation: "conv-origin-1",
+              device_fingerprint: "fp-mac",
+              text: "审阅已通过",
+            },
+          ],
+        };
+      }
+      return undefined;
+    });
+    const sent: string[] = [];
+    withRelayClientMock.mockImplementation(async (_target, fn) =>
+      fn({
+        request: (method: unknown, params: Record<string, unknown>) => {
+          // 被移开审阅者所在的机器不回应：停止请求一直挂着。
+          if (method === rpcMethods.runtimeAbort) return new Promise(() => {});
+          if (method === rpcMethods.runtimeRun)
+            sent.push(String(params.userText));
+          return Promise.resolve({});
+        },
+      }),
+    );
+
+    const ports = createWebReviewPorts();
+    await ports.setReviewer("rev-sync-1", "agent-rev", false);
+    expect(sent).toEqual(["审阅已通过"]);
+
+    detailFails = true;
+    await expect(
+      ports.setReviewer("rev-sync-1", "agent-rev", false),
+    ).resolves.toBeUndefined();
+    expect(deleted).toBe(2);
+  });
+
   it("12 & 13. subscribeLive 仅投影变化时回调；本浏览器排队的 queuedIds 随 steer_consumed / 轮末移除", async () => {
     let waiting = false;
     let capturedListener: RelayListener | undefined;
