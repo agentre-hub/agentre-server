@@ -1,0 +1,19 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/v1/automations/inbox/ack",
+    "body": {
+      "event_ids": [
+        "01JZ7W2A8KZ4R5T6Y7U8I9O0E1"
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "code": 0,
+      "msg": "success",
+      "data": {}
+    }
+  }
+}

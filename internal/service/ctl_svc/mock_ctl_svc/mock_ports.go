@@ -13,6 +13,7 @@ import (
 	context "context"
 	reflect "reflect"
 
+	automation_svc "github.com/agentre-hub/agentre-server/internal/service/automation_svc"
 	engine_svc "github.com/agentre-hub/agentre-server/internal/service/engine_svc"
 	workspace_svc "github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 	gomock "go.uber.org/mock/gomock"
@@ -282,4 +283,73 @@ func (m *MockProfileWriter) UpdateEngineProfile(ctx context.Context, in engine_s
 func (mr *MockProfileWriterMockRecorder) UpdateEngineProfile(ctx, in any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateEngineProfile", reflect.TypeOf((*MockProfileWriter)(nil).UpdateEngineProfile), ctx, in)
+}
+
+// MockAutomationWriter is a mock of AutomationWriter interface.
+type MockAutomationWriter struct {
+	ctrl     *gomock.Controller
+	recorder *MockAutomationWriterMockRecorder
+	isgomock struct{}
+}
+
+// MockAutomationWriterMockRecorder is the mock recorder for MockAutomationWriter.
+type MockAutomationWriterMockRecorder struct {
+	mock *MockAutomationWriter
+}
+
+// NewMockAutomationWriter creates a new mock instance.
+func NewMockAutomationWriter(ctrl *gomock.Controller) *MockAutomationWriter {
+	mock := &MockAutomationWriter{ctrl: ctrl}
+	mock.recorder = &MockAutomationWriterMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockAutomationWriter) EXPECT() *MockAutomationWriterMockRecorder {
+	return m.recorder
+}
+
+// Create mocks base method.
+func (m *MockAutomationWriter) Create(ctx context.Context, userID int64, fields map[string]any) (*automation_svc.AutomationWriteResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Create", ctx, userID, fields)
+	ret0, _ := ret[0].(*automation_svc.AutomationWriteResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Create indicates an expected call of Create.
+func (mr *MockAutomationWriterMockRecorder) Create(ctx, userID, fields any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Create", reflect.TypeOf((*MockAutomationWriter)(nil).Create), ctx, userID, fields)
+}
+
+// Delete mocks base method.
+func (m *MockAutomationWriter) Delete(ctx context.Context, userID int64, syncID string) (*automation_svc.AutomationWriteResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Delete", ctx, userID, syncID)
+	ret0, _ := ret[0].(*automation_svc.AutomationWriteResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Delete indicates an expected call of Delete.
+func (mr *MockAutomationWriterMockRecorder) Delete(ctx, userID, syncID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Delete", reflect.TypeOf((*MockAutomationWriter)(nil).Delete), ctx, userID, syncID)
+}
+
+// Update mocks base method.
+func (m *MockAutomationWriter) Update(ctx context.Context, userID int64, syncID string, fields map[string]any) (*automation_svc.AutomationWriteResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Update", ctx, userID, syncID, fields)
+	ret0, _ := ret[0].(*automation_svc.AutomationWriteResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Update indicates an expected call of Update.
+func (mr *MockAutomationWriterMockRecorder) Update(ctx, userID, syncID, fields any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Update", reflect.TypeOf((*MockAutomationWriter)(nil).Update), ctx, userID, syncID, fields)
 }

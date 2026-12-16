@@ -24,6 +24,8 @@
     "passkey_login_per_ip": "Passkey sign-in (per IP)",
     "introspect_per_account": "Credential check (per account)",
     "engine_lease_per_device": "Provider lease (per device)",
+    "automation_hook_per_ip": "Automation webhook (per IP)",
+    "automation_hook_per_token": "Automation webhook (per address)",
     "trusted_proxies": "Trusted proxies",
     "port_forward_domain": "Port forward domain",
     "release_enabled": "Check for new releases",

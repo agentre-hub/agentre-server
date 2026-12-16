@@ -118,8 +118,8 @@ before cago starts.
 ## The shared sync-object write channel
 
 Everything the server writes into `sync_objects` itself — the console's organization,
-project and issue-board pages, engine profiles, providers, device prefs, CLI paths, and
-`agrctl` — goes through one channel in **`internal/repository/orgwrite`**:
+project and issue-board pages, engine profiles, providers, device prefs, CLI paths,
+automations, and `agrctl` — goes through one channel in **`internal/repository/orgwrite`**:
 
 ```go
 orgwrite.WithTx(ctx, userID, func(ctx context.Context) error { … })   // one write
@@ -231,13 +231,15 @@ middleware groups are the authorization model:
 
 | Group | Middleware | Used by |
 | --- | --- | --- |
-| Public | — (some endpoints add per-IP rate limits) | healthz, GitHub OAuth authorize/callback, passkey login |
+| Public | — (some endpoints add per-IP rate limits) | healthz, GitHub OAuth authorize/callback, passkey login, the automation webhook ingress (per-IP plus per-token limits) |
 | Device flow | `AttachOAuthErrorFields()` (+ `AuthorizePerIPLimit`) | `authorize`, `token`, `refresh` |
 | Admin console | `SessionAuth()` + `CSRF()` + `RequireAdmin()` | every `/v1/admin/*` route (browser-session admin only; no device or personal token) |
 | Browser session | `SessionAuth()` + `CSRF()` | logout and session management, passkey registration/management, device pending/approve/deny and relay ticket, `/v1/engine/*` browser CRUD (providers, engine profiles, device prefs, device CLI paths; see [Engine profiles, devices and dispatch](#engine-profiles-devices-and-dispatch)), `/v1/stats/*`, `/v1/port-forwards/links` |
-| Either credential | `SessionOrDeviceAuth(bearer)` — enforces CSRF on the session branch for unsafe methods | `/v1/auth/me`, workspace/organization/project APIs (including `GET /v1/workspace/engine-profile-availability`), `GET /v1/devices/facts` and `GET /v1/devices/:id/facts`, `/v1/agent-sessions/read`, `/v1/saved-sessions/{delete,cleanup,cleanup/preview}`, import APIs, personal-token management (`POST`/`GET /v1/personal-tokens`, `POST /v1/personal-tokens/:name/rotate`, `DELETE /v1/personal-tokens/:name`; `personal_token_svc` further limits these to a browser session or a `cli` device and answers 403 to every other caller) |
-| Account caller (session, device or personal token) | `SessionOrAccountAuth(accountBearer)` + `RequireScope(…)` per sub-group; same CSRF rule as `SessionOrDeviceAuth` on the session branch | `GET /v1/personal-tokens/self` (no scope; `personal_token_svc.Self` answers 403 to every caller that is not a personal token, 404 if its row is gone — returns `{item, peer_fingerprint}` — the personal-token shape for the calling token, which `agrctl whoami` uses, plus the initiator fingerprint its sessions are recorded under, which `agrctl list sessions --mine` uses); `GET /v1/devices` (`read` or `chat`); `GET /v1/workspace/dispatch-target`, `GET /v1/agent-sessions`, `…/transcript`, `…/attention-count` (`read` or `chat`); `POST /v1/saved-sessions` (`chat`); `PATCH /v1/devices/:id`, `POST /v1/oauth/token/revoke`, `POST /v1/devices/upgrade` (`devices:write`). `RequireScope` only constrains personal tokens; sessions and devices (including `cli`) pass. Refusal is 403 with the exact text `token lacks scope <scope>` (in both `msg` and `error`). Upgrade is further refused (403) for desktop/agentred device tokens; a `cli` device may also revoke any device on the account |
-| Account Bearer, no executors | `AccountBearerAuth(accountBearer)` (+ `DenyCLIAndTokens()` and `SyncVersion()` on the sync group) | `/v1/sync/*`, `/v1/engine/snapshot`, `POST /v1/engine/leases` and `POST /v1/devices/facts`: `cli` devices and personal tokens get 403 before the body is bound; sync push, local-path reports and avatar uploads also refuse every non-desktop device (`RequireDesktop`) (leases are further limited to `agentred`, facts reports to `desktop` and `agentred`, by the service). `POST /v1/engine/leases` is its own group so every response, including 401/403/429, carries `Cache-Control: no-store`, and it is rate limited per authenticated device. `POST /v1/ctl/resources` (no deny): the personal-token scope (`read` or `chat` for list/get — the send flow resolves agent/project/provider through it — `resources:write` for writes, even previews) is checked by `ctl_svc` from the caller kind; device callers (agentred) behave as before |
+| Either credential | `SessionOrDeviceAuth(bearer)` — enforces CSRF on the session branch for unsafe methods | `/v1/auth/me`, workspace/organization/project APIs (including `GET /v1/workspace/engine-profile-availability` and the automation definition endpoints `GET /v1/workspace/automations`, `GET /v1/workspace/automations/detail`, `POST /v1/workspace/automations{,/update,/delete,/toggle}`), `GET /v1/devices/facts` and `GET /v1/devices/:id/facts`, `/v1/agent-sessions/read`, `/v1/saved-sessions/{delete,cleanup,cleanup/preview}`, import APIs, personal-token management (`POST`/`GET /v1/personal-tokens`, `POST /v1/personal-tokens/:name/rotate`, `DELETE /v1/personal-tokens/:name`; `personal_token_svc` further limits these to a browser session or a `cli` device and answers 403 to every other caller) |
+| Webhook management | `NoStore()` + `SessionOrAccountAuth(accountBearer)` + `RequireDesktopOrSession()`; CSRF and origin check on the session branch | `POST /v1/automations/webhook`, `…/webhook/rotate`, `…/webhook/secret`: the console (browser session) and the account's desktops; `cli` devices and personal tokens get 403 before the body is bound. Every response — including 401, 403 and 429 — carries `Cache-Control: no-store`, because it carries the webhook address (the token in it *is* the credential) |
+| Public webhook ingress | `NoStore()` + per-IP and per-token-digest rate limits only: no auth, no CSRF, no CORS | `POST /v1/automations/hook/:token` (see [Automation webhooks](#automation-webhooks)); non-POST methods on that path answer 405 with `Allow: POST` |
+| Account caller (session, device or personal token) | `SessionOrAccountAuth(accountBearer)` + `RequireScope(…)` per sub-group; same CSRF rule as `SessionOrDeviceAuth` on the session branch | `GET /v1/personal-tokens/self` (no scope; `personal_token_svc.Self` answers 403 to every caller that is not a personal token, 404 if its row is gone — returns `{item, peer_fingerprint}` — the personal-token shape for the calling token, which `agrctl whoami` uses, plus the initiator fingerprint its sessions are recorded under, which `agrctl list sessions --mine` uses); `GET /v1/devices` (`read` or `chat`); `GET /v1/workspace/dispatch-target`, `GET /v1/agent-sessions`, `…/transcript`, `…/attention-count`, `GET /v1/automations/runs`, `GET /v1/automations/last-runs` (`read` or `chat`; the automation run reads are the same shape as the workspace reads — browser session, device or personal token); `POST /v1/saved-sessions` (`chat`), `POST /v1/automations/run` (no scope; the group adds `RequireDesktopOrSession`, so `cli` devices and personal tokens get 403 — it queues a remote trigger for the automation's execution device and therefore spends the user's money, while agrctl's account mode goes through the ctl resource route and its `resources:write` scope instead); `PATCH /v1/devices/:id`, `POST /v1/oauth/token/revoke`, `POST /v1/devices/upgrade` (`devices:write`). `RequireScope` only constrains personal tokens; sessions and devices (including `cli`) pass. Refusal is 403 with the exact text `token lacks scope <scope>` (in both `msg` and `error`). Upgrade is further refused (403) for desktop/agentred device tokens; a `cli` device may also revoke any device on the account |
+| Account Bearer, no executors | `AccountBearerAuth(accountBearer)` (+ `DenyCLIAndTokens()` and `SyncVersion()` on the sync group) | `/v1/sync/*`, `/v1/engine/snapshot`, `POST /v1/engine/leases`, `POST /v1/devices/facts` and `POST /v1/automations/runs`, `POST /v1/automations/inbox/{claim,ack}`: `cli` devices and personal tokens get 403 before the body is bound; sync push, local-path reports, avatar uploads, automation run reports and inbox claim/ack also refuse every non-desktop device (`RequireDesktop`) (leases are further limited to `agentred`, facts reports to `desktop` and `agentred`, by the service; the automation run report body is capped at `syncwire.AutomationReportRequestLimit`, 2 MiB → 413). The automation run report is deliberately **not** in the sync-version group (see the list below): only the eight endpoints named there compare the contract version. `POST /v1/engine/leases` is its own group so every response, including 401/403/429, carries `Cache-Control: no-store`, and it is rate limited per authenticated device. `POST /v1/ctl/resources` and `POST /v1/ctl/automation-run` (no deny): the personal-token scope (`read` or `chat` for list/get — the send flow resolves agent/project/provider through it — `resources:write` for writes, previews and `automation-run`) is checked by `ctl_svc` from the caller kind; device callers (agentred, desktop, `cli`) behave as before |
 | Desktop-minted child (device Bearer, desktop only) | `AccountBearerAuth(accountBearer)` + `DenyCLIAndTokens()`; `device_svc.MintCLIChild` re-checks the caller row is an active `desktop` of that account | `POST /v1/devices/cli-children` body `{fingerprint, name}` → `{access_token, token_type, expires_in, refresh_token, refresh_expires_in, device_id}` (same shape as the Device Flow token response). Creates a `cli` device with its own fingerprint and `devices.parent_device_id` = the calling desktop; no browser approval. `cli` devices and personal tokens get 403 before the body is bound, other kinds (agentred, web) get 403 from the service; the child fingerprint may not equal the caller's or belong to any other device (409), the same fingerprint from the same desktop re-issues (old token chain dropped). Revoking a desktop (self-revoke or console) also revokes all its active child `cli` devices |
 | Device access token | `DeviceJWT(bearer)` | `/v1/relay/daemon`, `/v1/credentials/introspect` (+ per-account rate limit) |
 | Relay client | `RelayClientJWT(credentials, tickets)` | `/v1/relay/client`; accepts native device access tokens, personal tokens, and browser session-derived short-lived relay tickets (opaque, recorded in Redis by `credstore`, one connection per ticket) |
@@ -722,8 +724,10 @@ The contract marks some payload keys as required (`syncwire.RequirePayloadFields
 key is damaged data, never a default, and "none" is written as an explicit empty value. A
 pushed item without one is rejected on its own and the rest of the batch continues; a
 tombstone carries no payload, so it is not checked. Rows the server creates itself get the
-explicit defaults from `orgwrite.NewPayload` (`engine_svc.newProviderDoc` for providers). Add
-a default there whenever the contract gains a required key for a kind this server creates.
+explicit defaults from `orgwrite.NewPayload` (`engine_svc.newProviderDoc` for providers).
+That includes an `automation` row's switches, timezone and two device fingerprints, so
+server-created automations satisfy the same required keys as pushed ones. Add a default
+there whenever the contract gains a required key for a kind this server creates.
 
 **Engine profiles** (kind `engine_profile`; `/v1/engine/profiles*`, `engine_svc`). One
 profile is the account default; it cannot be deleted until another one is made the default
@@ -796,24 +800,35 @@ instead of using it. The engine snapshot carries provider metadata and "who can 
 (`reach`) but never a key. The console reads and writes `reach` on the provider (`mode`
 `any` or `devices`; listed devices must be the account's live desktops or agentreds).
 
-**Key check at startup.** `engine_svc.EnsureProviderKeys` runs once per start, after the
-migrations and before the scheduled tasks and the HTTP server
-(`cmd/server/startup_order_test.go` pins the order):
+**Key check at startup.** `bootstrap.EnsureEncryptionKeys` runs once per start, after the
+migrations and `engine_svc.InstallMasterKey`, and before the scheduled tasks and the HTTP
+server (`cmd/server/startup_order_test.go` pins the order). It coordinates both ciphertext
+domains without either service importing the other's repository — `engine_svc` owns
+`llm_provider` (`CheckProviderKeys` / `ResealProviderKeys`) and `automation_svc` owns
+`automation_webhooks` (`CheckWebhookKeys` / `ResealWebhookKeys`):
 
-1. It reads every `llm_provider` row of every account page by page, tombstones included,
-   and writes nothing. Ciphertext whose key is not configured fails startup. Damaged values
-   are left unchanged and logged by account and `sync_id` only.
-2. It re-encrypts old-key content with the current key, one transaction per row, in the
-   usual lock order (the account sequence, then the row with `FindForUpdate`). It works from
-   the locked row, never from the scanned copy, and updates only `payload`: no new version,
-   no timestamp, no broadcast.
-3. It scans again, and says the old keys can be removed only if nothing uses one.
+1. Read-only scan across both domains first, page by page by primary key across all
+   accounts (tombstoned providers and orphaned webhooks included). Any ciphertext whose key
+   is not configured fails startup before anything is written. Damaged values are left
+   unchanged and logged by account and sync id only.
+2. When old keys are configured, each domain re-encrypts its old-key rows with the current
+   key:
+   - `llm_provider`: one transaction per row, in the usual lock order (the account sequence,
+     then the row with `FindForUpdate`), working from the locked row and updating only
+     `payload` (`SyncObjectRepo.ReplacePayload` — no new version, no timestamp, no
+     broadcast). The row lock is required because MySQL normalizes JSON so comparing the
+     old `payload` text in `WHERE` does not work.
+   - `automation_webhooks`: per-column compare-and-set on the old ciphertext
+     (`WebhookRepo.ResealToken` / `ResealSecret`, matching `id` and the old sealed value),
+     leaving `token_digest` and `updatetime` untouched and keeping an empty secret empty.
+     A concurrent `Rotate`, `SetSecret` or another replica's re-seal wins cleanly without
+     being overwritten.
+3. Each re-sealed domain scans again and warns on any row still using an old key; the
+   combined "old encryption keys are no longer used and can be removed" line is logged only
+   when neither providers nor webhooks still use an old key.
 
 Every step can be repeated, so replicas may start together and an interrupted run continues
-on the next start. `SyncObjectRepo.ReplacePayload` is only for this kind of rewrite. The row
-lock is required: MySQL normalizes JSON, so comparing the old `payload` text in the `WHERE`
-does not work. The statement bypasses gorm, whose logging and tracing would record the
-ciphertext. Operator steps: [deploy/README.md](../deploy/README.md#更换加密密钥).
+on the next start. Operator steps: [deploy/README.md](../deploy/README.md#更换加密密钥).
 
 **Leases.** An agentred gets a key only through `POST /v1/engine/leases`: same account, not
 revoked, valid for `engine_svc.LeaseTTL` (30 minutes), re-checked on every renewal. Existence,
@@ -843,6 +858,314 @@ and issues no key, and the refused request never reads its body or calls the lea
 With Redis unavailable the limiter fails open, like every other limit in this server. Every
 response from this endpoint — including 400, 401, 403, 429 and a recovered 500 — carries
 `Cache-Control: no-store`.
+
+## Automation run records
+
+An automation's **definition** lives in `sync_objects` (kind `automation`, whole-row
+last-write-wins, `syncwire.AutomationPayload`); its **run records** live in
+`automation_runs`, a separate append-only log keyed `(user_id, run_uid)`. They are not in
+the payload for the reason the payload cannot express them: the row is replaced wholesale
+by whichever device pushes last, so a batch of runs kept in it would be overwritten by the
+next sync. `automation_runs` is not a sync object: no version, no tombstone, no merge. The
+server never runs an automation, opens a session or executes a script — it stores the
+definition, accepts the reports and answers reads.
+
+**Who may report.** Any usable desktop of the account may report a run of a live
+automation of that account. The execution device is *not* a gate: any desktop can change
+it, so refusing the others protects nothing — and a 403 is what the desktop reporter reads
+as a login problem, which stops the whole round and retries that one record forever. The
+only row that is not overwritten is a `run_uid` already stored for **another** device
+(`automation_runs.device_fingerprint`): that one is answered in `AutomationRunsResult.gone`
+and the response stays a 200. A run whose automation is missing, tombstoned or undecodable
+is answered in `gone` as well: that list is how the reporter learns to stop resending it. A
+malformed run is a 4xx naming **only** its `run_uid` (`automation_svc.RejectedError`); the
+reporter splits a 4xx batch into single runs and skips exactly that one, so the message may
+not echo a status, reason or prompt. `gone` therefore means "stop reporting this uid", not
+"this automation is gone" — the two causes share the list because the reporter's action is
+the same.
+
+**Idempotence and the revision guard.** `revision` is monotonic per `run_uid`, and "newer
+wins" is the `UPDATE`'s `WHERE … AND revision<?` — not a read followed by a write, which
+two replicas would both pass. When that update changes nothing, the repository
+distinguishes "no such row" (plain `INSERT`) from "a newer or equal revision is already
+stored" (no-op); an `INSERT` that loses a first-report race to its sibling is retried
+through the same guard. It does not use `ON DUPLICATE KEY UPDATE`: the table has exactly
+one unique key (so the clause would arbitrate correctly) but the per-column conditional
+rewrite it needs is either a wall of `IF()`s or the deprecated `VALUES()`.
+
+**Retention.** After a report the automation is trimmed to
+`syncwire.AutomationRunsKeptPerAutomation` (200) rows, newest by `(fired_at, id)`.
+Unfinished runs (`queued` / `running` / `waiting`) are never trimmed: a run can sit in
+*waiting for you* overnight, and dropping it would remove the session from the list. The
+list endpoints read at most 200 rows anyway (default 50), so the few extra unfinished rows
+cost nothing.
+
+**Reads.** `GET /v1/automations/runs` resolves the automation object first and answers
+**404** when it is gone — "deleting an automation makes its runs unreadable" is a read
+rule, the rows stay in the table. `GET /v1/automations/last-runs` is one query (a
+`ROW_NUMBER() OVER (PARTITION BY automation_sync_id …)` window over
+`idx_automation_runs_automation`) plus one object lookup for liveness, never one query per
+automation.
+
+**Columns.** `prompt` and `reason` are `mediumtext`, not `text`: the shared contract allows
+256 KiB each and `text` stops at 64 KiB. Longer text is truncated on write with
+`syncwire.TruncateAutomationReportText` instead of being rejected — a client that forgot to
+truncate should not cost the user the whole record. `run_status` / `trigger_source` are
+`utf8mb4_0900_bin` enum-ish literals from the cross-end vocabulary
+(`automation_entity`); `trigger_source` is not called `trigger` because `TRIGGER` is a
+reserved word, and the run status is not called `status` because `status` already means
+the soft-delete flag in this repository.
+
+## Automation definitions on the console and agrctl
+
+Both hosts write the same `sync_objects` row through `automation_svc.Definitions()`:
+the web console via `POST /v1/workspace/automations{,/update,/delete,/toggle}` and agrctl's
+account executor via the `automation` kind of `POST /v1/ctl/resources`. Validation lives in
+that one service — name required and unique in the account, agent required and live, prompt
+required, a 5-field cron plus a known timezone when the schedule is on, an interpreter from
+the shared allowlist, and an execution device that is an active `desktop` of the account.
+A created automation is disabled until it is enabled, like the desktop's own create.
+Reference checks follow the issue board's rule: the agent, session device, execution device,
+project, engine profile, provider and model are verified only when **this request mentions**
+their key, so a stale reference never blocks a rename, a prompt fix or a toggle. Each refusal
+has its own `31504`–`31521` code and localized text; no message contains a sync id or a
+fingerprint, and the secret-value refusal names only the env key.
+
+Updates are read-merge-write inside one `orgwrite.WithTx` transaction with the row locked
+(`FindForUpdate`); each caller sends only the fields it mentions, so a console edit and an
+agrctl edit of different fields of the same automation both survive. Deletes are
+tombstones, so webhook rows and run history stay where they are; the read paths already
+treat a tombstoned definition as gone.
+
+**Secrets never reach this server.** `source_env` rows are `{key, secret}` only: a request
+that carries a non-empty value for a `secret: true` row is refused with 422 before anything
+is written, and the message names the execution device (Agentre desktop) as the place to set
+it. Read paths blank the value even if a damaged payload still contains one. The ctl layer
+also refuses `webhookEnabled` with `ctldoc.WebhookManagedNote`; the console writes the switch
+through `POST /v1/workspace/automations{,/update}` (`webhook_enabled`, pointer semantics like
+the other switches), while the address and signing secret are managed by the Webhook endpoints. Device fields are resolved by the shared
+`pkg/wire/ctldoc` rules before the write gateway: the account has no `local` machine, so
+`local` as an execution device is a usage error (422) telling the caller to name a desktop.
+
+`POST /v1/ctl/automation-run` is agrctl account mode's only door: it takes the same camelCase
+JSON as the desktop's `/ctl/v1/automation-run`, requires `resources:write` for personal
+tokens, refuses `dryRun` (it can only run on the execution device) and writes a `remote`
+inbox event through `automation_svc.Inbox().Enqueue`. Its success outcome is `sent`, with
+the execution device's name and online state; an unknown automation is 404, an automation
+without an execution device is 422, a full inbox is 429.
+
+**The console page.** `/automations` is the sixth sidebar entry, right after Org and with the
+desktop's bolt icon, so both hosts list the same destinations in the same relative order
+(Chat → Board → Org → Automations). The page itself is the shared `AutomationPage` /
+`AutomationEditor` pinned from `@agentre-hub/agentre-ui`; this repository owns only the
+adapter: `frontend/src/pages/automations/useAutomationsPage.ts` (state and fetching) over
+`frontend/src/lib/automations.ts` (wire shapes, the HTTP calls, and the wire ↔ draft
+mapping). Reads are the two workspace endpoints plus `/v1/automations/runs`,
+`/v1/automations/last-runs` and the three Webhook endpoints; writes are create, update,
+toggle and delete. The project / Agent / engine-profile / device / model pills are the issue
+board's own host implementations (`pages/issues/*Pill.tsx`), fed with this page's
+`SyncIdRegistry`.
+
+Writes send **only the keys the user changed** since the draft was loaded (the pointer
+semantics above), so an untouched stale reference never blocks a save and a concurrent edit
+of another field on the same automation survives. The comparison is against the snapshot
+the draft started from, which is set together with the draft and never moves while the draft
+is dirty: a background refresh that brings somebody else's change must not make that field
+look like a local edit and write the old value back. A web create sends `enabled: true` (the
+server's default for a missing key is disabled, the desktop creates enabled ones). A refusal is mapped from its `31504`–`31521`
+code onto the editor field it belongs to, carrying the server's localized message; a code
+without a field (session device, project, engine profile, provider, model) and any
+unrecognized failure land in the form-level notice instead of being swallowed.
+
+Three behaviours differ from the desktop on purpose. Dry run is disabled with the reason
+"only on the execution device", because the server neither runs scripts nor opens sessions.
+"Run now" enqueues a `remote` inbox event and reports "sent to <device>" or, when the
+execution device is offline, that it runs within 24 hours; a full inbox (`31500`) is its own
+readable notice. Run records are an append-only log, not synced objects, and the server sends
+no account-channel signal when one is reported — so after handing a run to an **online**
+device the page watches the run log every poll interval until a record newer than the request
+appears (then the unfinished-run polling takes over) or two minutes pass. An offline device
+starts no watch. Secret environment variables show only key and secret flag — the value
+never leaves the execution device, so the console cannot read or write it. The Webhook
+address exists only while the **saved** definition has the switch on: a draft that just
+turned it on shows the shared "save first" state, and after saving `POST
+/v1/automations/webhook` returns `{url, has_secret}` (`31501` = this deployment cannot issue
+addresses). That URL is a credential: it never reaches a log, a persisted query cache or the
+page URL.
+
+Runs come from `GET /v1/automations/runs`; "open session" navigates to
+`/chat/:conversationId` and leaves every unavailable case (device offline, removed device,
+unknown conversation) to the chat page. The list is refreshed on the account channel's sync
+signal (and the run log plus last-runs when the tab returns to the foreground) and the run log
+is polled **only while a run is unfinished**; a background refresh never overwrites a dirty
+draft, drops a run log already on screen, or applies a response that arrived after the
+selection changed. Leaving the page with unsaved edits (another nav
+item, reload, close) asks first, as does switching to another automation. At narrow widths
+one column at a time: the list, then the detail (a selected automation **or** a new draft,
+same flag for the title, back control and layout) with a back control — the shared package
+has no narrow variant, so the host hides the other column. The execution-device candidates
+come from `/v1/devices`: a failed read keeps the last known list (null before the first
+success) and is retried on the next presence signal or the next time the editor opens, and
+the host says either "couldn't load, retrying" or, when the account really has no desktop,
+why nothing can be chosen. A create whose write succeeded but whose read-back failed is not
+a failed save: the page leaves create mode with the returned sync id, keeps the draft, and
+says so if the list cannot be refreshed either. `frontend/src/__tests__/automations-*.test.*`
+pin the mapping, the endpoint paths and this wiring.
+
+## Automation trigger inbox
+
+Remote "run now" and Webhook requests never execute anything on the server. They become rows
+in `automation_inbox_events` and the automation's **execution device** picks them up; the
+device then runs the same local pipeline a scheduled trigger does. The two entry points are
+`POST /v1/automations/run` (browser session or any desktop of the account) and the Webhook
+receiver; both call `automation_svc.Inbox().Enqueue`, the single enqueue path, so agrctl's
+account executor reuses it too.
+
+**Enqueue.** `Enqueue(ctx, userID, automationSyncID, source, headers, body)` answers
+**404** when the automation is missing, tombstoned or undecodable — and also when its live
+payload has an empty `execution_device_fingerprint`, because no machine could ever receive
+that event. `Enqueue` itself accepts events for a *disabled* automation — disabling stops
+the schedule and the Webhook, not a manual or remote run; the Webhook **ingress** is where a
+disabled automation is refused (404, see [Automation webhooks](#automation-webhooks)). The event id is a server-generated ULID, the body
+is the request body verbatim (valid JSON keeps its structure, non-JSON is stored as a JSON
+string, no body is `null`), and `headers` holds the few headers the Webhook receiver kept.
+The reply carries the execution device's name (`devices.display_name`, falling back to the
+reported name and then to the fingerprint abbreviation) and whether it is online
+(`relay_svc.IsDaemonOnline`), which is what the console renders as "sent to <device>" or
+"device offline, runs when it comes back (within 24h)".
+
+After the insert, `Enqueue` publishes one `accountchan_svc.FrameTypeAutomationInbox` frame
+naming that device fingerprint. A failed broadcast only logs: the row is the authority, and
+a device that missed the nudge still polls the inbox on its normal sync rhythm.
+
+**Claim (execution device only).** `POST /v1/automations/inbox/claim` is bound to
+`RequireDesktop` and reads the device from the credential. The service resolves the
+automations whose **current** live payload names that fingerprint, then the repository, in
+one transaction, takes a `SELECT … FOR UPDATE` of the oldest claimable events (not expired,
+and either `pending` or `claimed` with an ended lease), up to
+`syncwire.AutomationInboxClaimLimit` (50), and marks them `claimed_by` /
+`claimed_until = now + syncwire.AutomationClaimLeaseMs` (10 minutes). The locking read is
+what keeps two replicas — or a retry — from handing out the same event under a valid lease:
+the second transaction waits on the row lock and re-evaluates the predicate against the
+committed state. `more` says the next claim has work to do.
+
+The execution device is read from the live payload on every claim and deliberately **not**
+stored on the event: changing the execution device therefore hands over the unclaimed events
+by itself, and an event leased by the old device becomes available again when its lease runs
+out.
+
+**Ack.** `POST /v1/automations/inbox/ack` deletes exactly the rows leased by the calling
+device (`user_id` + `claimed_by` + the ids). Unknown, foreign or already handled ids are
+harmless — the delete simply matches nothing — so a device that crashed and lost its
+bookkeeping can retry without an error loop. Ack happens after the event has been persisted
+locally, never before.
+
+**Expiry.** A cron job (`internal/task`, period lock, every 10 minutes) drops events past
+`expires_at` (`received_at + 24h`) and, in the **same transaction**, writes one run record
+per automation and batch: status `expired`, `trigger` from the oldest event of the group
+(mixed sources are rare; the oldest wins), `fired_at` that event's `received_at`,
+`item_count` the number of events. A claimed-but-unacked event counts only once its lease
+has also ended — the device may still be working on it. Because the record and the delete
+share one transaction and the candidate rows are locked, a crash or a second replica sees
+either both effects or neither; a retry can never write a second record.
+
+The same job also runs a sweep before the expiry batches: it lists the automations that still
+have rows (keyset-paginated distinct queries, `inboxAutomationScanLimit` owners per page, at
+most `maxExpireBatch` pages per run) and deletes
+every row whose automation is now tombstoned, missing or undecodable, **without** a record —
+nobody could open it. That is what makes "deleting an automation discards its queued events"
+true before the 24 hours are up; the claim path already ignores those events because it only
+resolves live payloads.
+
+**Cap.** At most `automation_entity.MaxPendingInboxEventsPerAutomation` (500) rows may queue
+per automation. Past that, `Enqueue` answers **429** with `code.AutomationInboxFull`; already
+queued events are never dropped.
+
+**Content boundary.** The body and headers are trigger payloads, not
+conversation content: they are deleted on ack or expiry and never mirrored (the privacy guard
+in `internal/api/savedsession` lists the column with its reason).
+
+**Not version gated.** Like the run-report endpoint, the inbox endpoints are outside the sync
+contract-version group: they are account-side HTTP, and the desktop has nothing to downgrade
+to on 426.
+
+## Automation webhooks
+
+A webhook is **one row per automation** in `automation_webhooks`: the address token's
+SHA-256 digest (unique, and the only way the public ingress finds the row — the request
+carries no account), the token and the optional signing secret as `providerkey` ciphertexts,
+and the timestamps. The plaintext token is never stored: a nonce-bearing ciphertext is what
+makes the address visible forever (decision 9 of the automation spec: "the address stays
+visible and copyable"), and the digest is what a lookup can be indexed on.
+
+**Encryption binding.** Both ciphertexts are sealed under their **own purpose**
+(`providerkey.PurposeAutomationWebhook`) *and* a reference that binds (account, automation,
+object class). A sealed value moved to another row — another account, another automation, or
+a provider-key payload — does not open. `engine_svc.InstallMasterKey` explicitly installs the
+verified master key set once via `providerkey.SetDefaultKeys`, and `providerkey.CipherFor`
+derives this purpose's subkey from that installed set (deriving via `Keys.Cipher` has no
+side effect, and clearing the default clears both). Startup key rotation covers
+`automation_webhooks` alongside providers through `bootstrap.EnsureEncryptionKeys`
+(`automation_svc.CheckWebhookKeys` / `ResealWebhookKeys`), keeping `token_digest` unchanged
+and leaving empty secrets empty.
+
+**Management** (`POST /v1/automations/webhook`, `…/webhook/rotate`, `…/webhook/secret`) is
+browser session (`SessionOrAccountAuth`, so CSRF and the origin check apply) or a desktop
+device; `cli` devices and personal tokens get 403 before the body is bound. Every response
+carries `Cache-Control: no-store` — including 401/403/429 — because it carries the address.
+`webhook` creates the row on first call, but only for the account's live, decodable
+automation payload whose `webhook_enabled` is true: a missing one is **404**, a payload with the
+trigger off is **400** `code.AutomationWebhookDisabled`, and an already-disabled *automation*
+still shows (and can rotate) its address — disabling stops triggering, it does not hide the
+address. The URL is `public_url` (trailing slash trimmed) + `/v1/automations/hook/` + token;
+a deployment without `public_url`, or without an encryption key, answers **503**
+`code.AutomationWebhookUnavailable` instead of handing out a half-built address. `rotate`
+replaces the row's digest and ciphertext in place, so the old address stops matching on the
+next lookup — immediately, for every replica, because nothing is cached. `secret` accepts up
+to 256 bytes (over that: 400 `code.AutomationWebhookSecretTooLong`), `""` clears it, and the
+plaintext is never returned: the response carries `has_secret` only.
+
+**Ingress** (`POST /v1/automations/hook/:token`) is public: no auth, no CSRF, no CORS. The
+order is fixed, cheapest and least revealing first:
+
+1. Two Redis limits, both read from the runtime settings per request like every other limit:
+   per source IP (`automation_hook_per_ip`, default 600/min — a scanner with random tokens
+   can only be stopped here) and per token **digest** (`automation_hook_per_token`, default
+   60/min, so the raw token never reaches Redis). Over either: **429** with `Retry-After`.
+2. Token shape, then a lookup by digest. Unknown, rotated-away, deleted, disabled,
+   webhook-off, undecodable payload and "no execution device" all collapse into **the same
+   byte-for-byte 404** (`{"error":"not found"}`): a stranger must not learn whether a token
+   ever existed.
+3. The body, read here and not before: over `syncwire.AutomationEventBodyLimit` (256 KiB) is
+   **413**, decided from the declared length without reading, or by reading exactly one byte
+   past the limit for a chunked body. An unknown address therefore never has its body read.
+4. If a signing secret is set, `X-Hub-Signature-256` must be `sha256=<hex HMAC-SHA256(secret,
+   raw body)>`; missing or wrong is **401**. The comparison is `hmac.Equal` over the raw body
+   bytes — parsing and re-encoding the JSON would produce a signature nobody sent.
+5. Otherwise the event is enqueued (`source=webhook`, the same `Inbox().Enqueue` path remote
+   runs use) and the answer is **202** with the contract's plain `{"eventId":"…"}` — not the
+   `code/msg/data` envelope. A full inbox (500 pending events for that automation) answers
+   **429** `code.AutomationInboxFull` with the same `Retry-After`, so the source backs off
+   instead of refilling the queue.
+
+Other methods on that path answer **405** with `Allow: POST`. `NoStore()` is on the whole
+group: a proxy must not cache any of these answers.
+
+**Header and body trimming.** Kept headers are `Content-Type`, `User-Agent`, `X-GitHub-Event`,
+`X-GitHub-Delivery` and any other `X-*-Event` / `X-*-Delivery`; each value is cut to 1 KiB on
+a rune boundary, at most 20 are kept, and the signature, `Cookie` and `Authorization` are
+never kept. Names are net/http's canonical spelling (`X-GitHub-Event` → `X-Github-Event`) and
+consumers compare them case-insensitively. The body is stored verbatim as JSON when it parses
+(an empty body becomes `null`, a non-JSON body becomes a JSON string with invalid UTF-8
+replaced) — see `automation_entity.encodeEventBody`.
+
+**The token must not be logged.** The token is in the URL path, and cago's request logger
+records `URL.Path` as the *first* handler in the chain, before any business middleware. So
+`router.go` prepends `middleware.RedactPathToken` with `middleware.InstallBeforeRequestLog`
+(in front of cago's logger, which is why it is not a plain `Use`): the access log line reads
+`/v1/automations/hook/<redacted>` while gin's route parameter keeps the real token for the
+handler. Business logs in this area never print the token, the ciphertexts, the signing
+secret, the request headers or the body.
 
 ## How to add an X
 

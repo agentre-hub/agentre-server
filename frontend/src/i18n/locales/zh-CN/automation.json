@@ -1,0 +1,34 @@
+{
+  "loadFailedWhat": "自动化没取回来。",
+  "runsFailedWhat": "运行记录没取回来。",
+  "unknownDevice": "执行设备",
+  "toast": {
+    "created": "已新建自动化「{{name}}」。",
+    "updated": "已保存自动化「{{name}}」。",
+    "enabled": "自动化已启用。",
+    "disabled": "自动化已停用。",
+    "toggleFailed": "启停开关没有保存。",
+    "deleted": "已删除自动化「{{name}}」。",
+    "deleteFailed": "这条自动化没有删除。",
+    "deletedElsewhere": "「{{name}}」已在别处删除，未保存的修改一并丢弃。",
+    "runSent": "已发送给 {{device}}",
+    "runOffline": "设备离线，上线后执行（24 小时内）",
+    "runFailed": "这次运行没有交到执行设备。",
+    "inboxFull": "这条自动化的收件箱已排满，稍后再试。",
+    "webhookRotated": "已重新生成 Webhook 地址。",
+    "webhookRotateFailed": "Webhook 地址没有重新生成。",
+    "webhookSecretSaved": "已保存签名密钥。",
+    "webhookSecretCleared": "已清除签名密钥。",
+    "webhookSecretFailed": "签名密钥没有保存。",
+    "deletedElsewhereUnknown": "正在编辑的自动化已在别处删除，未保存的修改一并丢弃。",
+    "savedButNotRefreshed": "已保存，但列表没能刷新。"
+  },
+  "webhookUnavailable": "这个部署暂时发不出 Webhook 地址。",
+  "dryRun": {
+    "executionDeviceOnly": "只能在执行设备上试运行。"
+  },
+  "execDevice": {
+    "loadFailed": "账号里的桌面端没取回来，正在重试。",
+    "none": "这个账号里还没有桌面端——自动化需要它作为执行设备。"
+  }
+}

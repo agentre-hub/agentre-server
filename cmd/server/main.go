@@ -169,10 +169,11 @@ func main() {
 		Registry(cago.FuncComponent(func(ctx context.Context, _ *configs.Config) error {
 			return engine_svc.InstallMasterKey(ctx, serverCfg.EncryptionKey, serverCfg.EncryptionOldKeys, "data")
 		})).
-		// 供应商 key 的加密密钥检查与重新加密：必须看到已经校验过的 Cipher，检查没过
-		// 之前不能对外服务。密钥配错时启动失败，次序由 startup_order_test.go 守着。
+		// 全部受主密钥保护的密文（供应商 API key 与自动化 Webhook）的检查与重新加密：
+		// 必须看到已经校验过的主密钥集，检查没过之前不能对外服务。密钥配错时启动失败，
+		// 次序由 startup_order_test.go 守着。
 		Registry(cago.FuncComponent(func(ctx context.Context, _ *configs.Config) error {
-			return engine_svc.EnsureProviderKeys(ctx)
+			return bootstrap.EnsureEncryptionKeys(ctx)
 		})).
 		// 运行设置存库，因此必须排在迁移之后；装进进程内持有人并起刷新循环，
 		// 让所有副本在 10 秒内看到别处的保存（规格 2026-12-03 决策 9）。

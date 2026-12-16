@@ -1,0 +1,33 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/v1/automations/inbox/claim",
+    "body": {
+      "limit": 10
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "events": [
+          {
+            "event_id": "01JZ7W2A8KZ4R5T6Y7U8I9O0E1",
+            "automation_sync_id": "01JZ7W2A8KZ4R5T6Y7U8I9O0P4",
+            "source": "webhook",
+            "received_at": 1700000000000,
+            "headers": {
+              "X-GitHub-Event": "pull_request"
+            },
+            "body": {
+              "action": "opened"
+            }
+          }
+        ],
+        "more": true
+      }
+    }
+  }
+}

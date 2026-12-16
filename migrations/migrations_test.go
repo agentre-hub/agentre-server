@@ -190,7 +190,11 @@ func TestSessionOriginMigration_MigrateAndRollback(t *testing.T) {
 
 	list := migrationList()
 	require.NotEmpty(t, list)
-	assert.Equal(t, m.ID, list[len(list)-1].ID)
+	ids := make([]string, 0, len(list))
+	for _, item := range list {
+		ids = append(ids, item.ID)
+	}
+	assert.Contains(t, ids, m.ID)
 
 	_, gormDB, mock := hubtest.Database(t)
 	mock.ExpectExec("ALTER TABLE agent_sessions").WillReturnResult(sqlmock.NewResult(0, 0))

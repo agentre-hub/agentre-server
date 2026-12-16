@@ -38,6 +38,9 @@ const (
 	KindPluginSource = syncwire.KindPluginSource
 	KindPlugin       = syncwire.KindPlugin
 	KindWebApp       = syncwire.KindWebApp
+	// 自动化定义（定时 / Webhook / 手动 / 远程触发后调用 Agent）。执行归属与任务同一套
+	// 写法：项目 / Agent / 引擎配置用同步标识，执行设备与会话设备用承载者指纹。
+	KindAutomation = syncwire.KindAutomation
 )
 
 // SyncObject 是同步组的一行。

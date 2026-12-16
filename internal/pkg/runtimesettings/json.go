@@ -38,6 +38,8 @@ type rateLimitJSON struct {
 	PasskeyLoginPerIP         *int64 `json:"passkey_login_per_ip"`
 	IntrospectPerAccount      *int64 `json:"introspect_per_account"`
 	EngineLeasePerDevice      *int64 `json:"engine_lease_per_device"`
+	AutomationHookPerIP       *int64 `json:"automation_hook_per_ip"`
+	AutomationHookPerToken    *int64 `json:"automation_hook_per_token"`
 }
 
 type networkJSON struct {
@@ -76,6 +78,8 @@ func SectionJSON(v Values, section string) (json.RawMessage, error) {
 			PasskeyLoginPerIP:         &rl.PasskeyLoginPerIP,
 			IntrospectPerAccount:      &rl.IntrospectPerAccount,
 			EngineLeasePerDevice:      &rl.EngineLeasePerDevice,
+			AutomationHookPerIP:       &rl.AutomationHookPerIP,
+			AutomationHookPerToken:    &rl.AutomationHookPerToken,
 		}
 	case SectionNetwork:
 		proxies, domain := nonNil(v.TrustedProxies), v.PortForwardDomain
@@ -140,6 +144,8 @@ func ApplySection(cur Values, section string, raw json.RawMessage) (Values, erro
 		setInt64(&out.RateLimit.PasskeyLoginPerIP, p.PasskeyLoginPerIP)
 		setInt64(&out.RateLimit.IntrospectPerAccount, p.IntrospectPerAccount)
 		setInt64(&out.RateLimit.EngineLeasePerDevice, p.EngineLeasePerDevice)
+		setInt64(&out.RateLimit.AutomationHookPerIP, p.AutomationHookPerIP)
+		setInt64(&out.RateLimit.AutomationHookPerToken, p.AutomationHookPerToken)
 	case SectionNetwork:
 		var p networkJSON
 		if err := decodeSection(dec, section, &p); err != nil {

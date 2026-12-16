@@ -60,6 +60,11 @@ func (r *recordingCtl) Handle(_ context.Context, c ctl_svc.Caller, _ *agentrewir
 	return &agentrewire.CtlResponse{}, nil
 }
 
+func (r *recordingCtl) RunAutomation(_ context.Context, c ctl_svc.Caller, _ *ctl_svc.AutomationRunRequest) (*ctl_svc.AutomationRunReply, error) {
+	r.caller = c
+	return &ctl_svc.AutomationRunReply{}, nil
+}
+
 func newScopeRouter(t *testing.T) *gin.Engine { return newScopeRouterWithCtl(t, nil) }
 
 func newScopeRouterWithCtl(t *testing.T, ctl ctl_svc.CtlSvc) *gin.Engine {
@@ -108,6 +113,9 @@ var scopedRoutes = []scopeRoute{
 	{"agent sessions", http.MethodGet, "/v1/agent-sessions", ``, "read", []string{"read", "chat"}},
 	{"agent transcript", http.MethodGet, "/v1/agent-sessions/transcript", ``, "read", []string{"read", "chat"}},
 	{"attention count", http.MethodGet, "/v1/agent-sessions/attention-count", ``, "read", []string{"read", "chat"}},
+	// 自动化的运行记录：agrctl 与网页端读同一份，与上面几条同一个范围。
+	{"automation runs", http.MethodGet, "/v1/automations/runs?automation_sync_id=01JAUTO1", ``, "read", []string{"read", "chat"}},
+	{"automation last runs", http.MethodGet, "/v1/automations/last-runs", ``, "read", []string{"read", "chat"}},
 	{"saved session save", http.MethodPost, "/v1/saved-sessions", `{}`, "chat", []string{"chat"}},
 }
 
@@ -203,6 +211,26 @@ func TestRouter_CtlResourcesAdmitsPATAndPassesKindAndScopesToTheExecutor(t *test
 
 	// 浏览器票据之类不属于账号调用方：照旧 401。
 	assert.Equal(t, http.StatusUnauthorized, serveWithBearer(engine, http.MethodPost, "/v1/ctl/resources", "garbage", `{}`).Code)
+}
+
+// 立即运行会花用户的钱（执行设备跑一轮、开一个会话）：它只给浏览器会话与账号里的桌面端。
+// 个人 token 连 chat 范围也不放行，cli 设备同样被拒——agrctl 账号模式走自己那条
+// ctl 资源接口（带 resources:write 范围），不借这扇门。
+func TestRouter_RunNowIsNotReachableWithAPersonalTokenOrACLIDevice(t *testing.T) {
+	engine := newScopeRouter(t)
+	body := `{"automation_sync_id":"01JAUTO1"}`
+	for _, scope := range []string{"read", "chat", "chat+read"} {
+		status, _ := serveRecovering(engine, http.MethodPost, "/v1/automations/run", patToken(scope), body)
+		assert.Equal(t, http.StatusForbidden, status, scope)
+	}
+	cli := bearertest.Issue(device_svc.Principal{AccountID: 7, DeviceID: 3, Kind: device_entity.KindCLI})
+	status, _ := serveRecovering(engine, http.MethodPost, "/v1/automations/run", cli, body)
+	assert.Equal(t, http.StatusForbidden, status)
+	// 桌面端照旧能用（服务层没装配，越过闸门之后 panic 记成 0）。
+	desktop := bearertest.Issue(device_svc.Principal{AccountID: 7, DeviceID: 4, Kind: device_entity.KindDesktop})
+	status, _ = serveRecovering(engine, http.MethodPost, "/v1/automations/run", desktop, body)
+	assert.NotEqual(t, http.StatusUnauthorized, status)
+	assert.NotEqual(t, http.StatusForbidden, status)
 }
 
 func TestRouter_ReadOnlyPATStillCannotStartOrSaveChats(t *testing.T) {

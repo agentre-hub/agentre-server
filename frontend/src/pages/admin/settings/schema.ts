@@ -41,6 +41,8 @@ export type FieldKey =
   | "passkey_login_per_ip"
   | "introspect_per_account"
   | "engine_lease_per_device"
+  | "automation_hook_per_ip"
+  | "automation_hook_per_token"
   | "trusted_proxies"
   | "port_forward_domain"
   | "release_enabled"
@@ -55,7 +57,9 @@ export type RateLimitField =
   | "passkey_register_per_account"
   | "passkey_login_per_ip"
   | "introspect_per_account"
-  | "engine_lease_per_device";
+  | "engine_lease_per_device"
+  | "automation_hook_per_ip"
+  | "automation_hook_per_token";
 
 export const RATE_LIMIT_FIELDS: readonly RateLimitField[] = [
   "authorize_per_ip",
@@ -66,6 +70,8 @@ export const RATE_LIMIT_FIELDS: readonly RateLimitField[] = [
   "passkey_login_per_ip",
   "introspect_per_account",
   "engine_lease_per_device",
+  "automation_hook_per_ip",
+  "automation_hook_per_token",
 ];
 
 export interface SettingsValues {
@@ -155,6 +161,8 @@ export const FIELD_LABEL_KEYS: Record<FieldKey, string> = {
   passkey_login_per_ip: "adminSettings.fields.passkey_login_per_ip",
   introspect_per_account: "adminSettings.fields.introspect_per_account",
   engine_lease_per_device: "adminSettings.fields.engine_lease_per_device",
+  automation_hook_per_ip: "adminSettings.fields.automation_hook_per_ip",
+  automation_hook_per_token: "adminSettings.fields.automation_hook_per_token",
   trusted_proxies: "adminSettings.fields.trusted_proxies",
   port_forward_domain: "adminSettings.fields.port_forward_domain",
   release_enabled: "adminSettings.fields.release_enabled",
@@ -286,6 +294,18 @@ export const FIELD_META: Record<FieldKey, FieldMeta> = {
     max: 10_000,
   },
   engine_lease_per_device: {
+    kind: "number",
+    unit: "perMinute",
+    min: 1,
+    max: 10_000,
+  },
+  automation_hook_per_ip: {
+    kind: "number",
+    unit: "perMinute",
+    min: 1,
+    max: 10_000,
+  },
+  automation_hook_per_token: {
     kind: "number",
     unit: "perMinute",
     min: 1,

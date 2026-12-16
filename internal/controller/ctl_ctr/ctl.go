@@ -10,6 +10,7 @@
 package ctl_ctr
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -28,6 +29,9 @@ import (
 const (
 	// ResourcesPath 是资源读写；`?preview=1` 时写请求只回变更清单、不落库。
 	ResourcesPath = "/v1/ctl/resources"
+	// AutomationRunPath 是 agrctl 账号模式的「立即运行」：把一次 remote 触发写进收件箱。
+	// 正文是普通 camelCase JSON，不是 protojson。
+	AutomationRunPath = "/v1/ctl/automation-run"
 	// maxBody 是请求正文上限：一次写入只是一份资源文档。
 	maxBody = 1 << 20
 )
@@ -95,4 +99,29 @@ func writeServiceErr(g *gin.Context, err error) {
 
 func writeErr(g *gin.Context, status int, msg string) {
 	g.AbortWithStatusJSON(status, gin.H{"error": msg})
+}
+
+// AutomationRun 处理 POST /v1/ctl/automation-run。与资源接口同一套 Bearer 鉴权与错误体；
+// 调用方形态、范围与设备全部取自已验证的凭据，正文里只有运行请求本身。
+func (c *Ctl) AutomationRun(g *gin.Context) {
+	body, err := io.ReadAll(http.MaxBytesReader(g.Writer, g.Request.Body, maxBody))
+	if err != nil {
+		writeErr(g, http.StatusBadRequest, "read request body failed")
+		return
+	}
+	var req ctl_svc.AutomationRunRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeErr(g, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	caller := ctl_svc.Caller{
+		UserID: ginctx.UserID(g), DeviceID: ginctx.DeviceID(g),
+		Kind: ginctx.DeviceKind(g), Scopes: ginctx.Scopes(g),
+	}
+	resp, err := c.service().RunAutomation(g.Request.Context(), caller, &req)
+	if err != nil {
+		writeServiceErr(g, err)
+		return
+	}
+	g.JSON(http.StatusOK, resp)
 }

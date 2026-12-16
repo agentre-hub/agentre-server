@@ -28,6 +28,11 @@ func encodeNotification(signal accountchan_svc.Frame) ([]byte, error) {
 		notification.Payload = &agentrewire.Notification_AccountLeaseRevoked{AccountLeaseRevoked: &agentrewire.AccountLeaseRevoked{
 			ProviderKeys: signal.ProviderKeys,
 		}}
+	case accountchan_svc.FrameTypeAutomationInbox:
+		// 设备指纹要上线：客户端连接没有机器身份，筛选由桌面端收到后按本机指纹做。
+		notification.Payload = &agentrewire.Notification_AccountAutomationInbox{AccountAutomationInbox: &agentrewire.AccountAutomationInbox{
+			DeviceFingerprints: signal.Devices,
+		}}
 	default:
 		return nil, fmt.Errorf("unknown account channel signal %q", signal.Type)
 	}

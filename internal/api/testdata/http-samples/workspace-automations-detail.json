@@ -1,0 +1,44 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/v1/workspace/automations/detail?sync_id=01JZ7W2A8KZ4R5T6Y7U8I9O0P4"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "automation": {
+          "sync_id": "01JZ7W2A8KZ4R5T6Y7U8I9O0P4",
+          "name": "review",
+          "enabled": true,
+          "execution_device_fingerprint": "fp-desktop-01",
+          "schedule_enabled": true,
+          "schedule_cron": "0 9 * * 1-5",
+          "schedule_timezone": "Asia/Shanghai",
+          "webhook_enabled": true,
+          "source_enabled": true,
+          "source_interpreter": "bash",
+          "source_interpreter_path": "",
+          "source_script": "echo hi",
+          "source_env": [
+            {
+              "key": "BRANCH",
+              "value": "main",
+              "secret": false
+            },
+            {
+              "key": "TOKEN",
+              "secret": true
+            }
+          ],
+          "project_sync_id": "01JZ7W2A8KZ4R5T6Y7U8I9O0P1",
+          "agent_sync_id": "agent-1",
+          "session_device_fingerprint": "fp-desktop-01",
+          "prompt": "review {{items}}"
+        }
+      }
+    }
+  }
+}

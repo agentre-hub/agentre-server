@@ -27,12 +27,14 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/session"
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/app_share_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/automation_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/portforward_link_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/app_share_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/automation_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/market_svc"
@@ -234,6 +236,15 @@ func setIfPresent(env string, dst *string) {
 
 // RegisterDefaults 初始化 service 默认单例（OAuth、auth、device）。
 func RegisterDefaults(cfg *ServerConfig) {
+	// 自动化运行记录的仓储。它没有启动期配置，装在这里与其余默认单例同批：服务层只经
+	// automation_repo.Run() 取它，注册漏了就是一次 nil 解引用，宁可在这里装好。
+	automation_repo.RegisterRun(automation_repo.NewRun())
+	// 触发收件箱事件的仓储（规格 2026-12-10「触发收件箱」）：与运行记录同一个域、同一个
+	// 安装点，服务层只经 automation_repo.Inbox() 取它。
+	automation_repo.RegisterInbox(automation_repo.NewInbox())
+	// Webhook 地址的仓储（规格 2026-12-10「Webhook」）：同域同安装点。
+	automation_repo.RegisterWebhook(automation_repo.NewWebhook())
+
 	oauth_svc.SetDefaultGithub(oauth_svc.NewGithub(oauth_svc.GithubConfig{
 		ClientID: cfg.OAuth.Github.ClientID, ClientSecret: cfg.OAuth.Github.ClientSecret,
 		CallbackPath: auth.GithubCallbackPath, PublicURL: cfg.PublicURL,
@@ -308,6 +319,13 @@ func RegisterDefaults(cfg *ServerConfig) {
 	// 总览页「当前生效」那一档要问 daemon 是否在线；workspace_svc 只依赖窄接口
 	// DaemonOnlineChecker（ISP），relay_svc.Default() 结构性满足它。
 	workspace_svc.SetOnlineChecker(relay_svc.Default())
+	// 远程运行的应答要报执行设备在不在线（规格 2026-12-10「触发收件箱」）：automation_svc
+	// 只依赖窄接口 OnlineChecker，relay_svc 结构性满足它。
+	automation_svc.SetOnlineChecker(relay_svc.Default())
+	// Webhook 地址由公网地址拼出来（规格 2026-12-10「Webhook」）：地址前缀跟着
+	// server.public_url 走，加密密钥每次使用时从已经校验过的那套主密钥上派生（装配这一
+	// 步跑在 InstallMasterKey 之前，那时还没有密钥）。
+	automation_svc.SetWebhookConfig(automation_svc.WebhookConfig{PublicURL: cfg.PublicURL})
 
 	// 账号级实时通道：只需要 Redis。它不寻址到实例（广播是一对多的 Pub/Sub），
 	// 因此不像中继那样要一个进程内唯一的 InstanceID。

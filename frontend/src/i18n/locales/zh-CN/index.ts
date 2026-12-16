@@ -10,6 +10,7 @@ import adminUsage from "./adminUsage.json";
 import appShell from "./appShell.json";
 import apps from "./apps.json";
 import authLayout from "./authLayout.json";
+import automation from "./automation.json";
 import chat from "./chat.json";
 import common from "./common.json";
 import composer from "./composer.json";
@@ -46,6 +47,7 @@ export default {
   appShell,
   apps,
   authLayout,
+  automation,
   chat,
   common,
   composer,

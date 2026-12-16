@@ -11,6 +11,7 @@ import (
 	"github.com/cago-frame/cago/pkg/utils/httputils"
 	"github.com/gin-gonic/gin"
 
+	"github.com/agentre-hub/agentre-server/internal/model/entity/automation_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/apierr"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/ginctx"
@@ -144,6 +145,34 @@ func CredentialsIntrospectPerAccountLimit(quota quotaFunc) gin.HandlerFunc {
 // 必须排在鉴权与 DenyCLIAndTokens 之后：前者给出设备 id，后者拒绝的请求根本不算数。
 func EngineLeasePerDeviceLimit(quota quotaFunc) gin.HandlerFunc {
 	return perKeyLimit("rl:engine_lease_device", quota, byDevice)
+}
+
+// AutomationHookPerIPLimit：公开 Webhook 入口按来源 IP 限流。
+//
+// 它挡住的是**未知 token**：地址里的 token 每一串都是随机的，按 token 限流对扫描毫无
+// 用处，只有一个出口的洪水只能靠这一道。配额比按 token 那道宽（同一个出口后面可能是
+// 一个组织的很多条地址）。
+func AutomationHookPerIPLimit(quota quotaFunc) gin.HandlerFunc {
+	return perKeyLimit("rl:automation_hook_ip", quota, byIP)
+}
+
+// AutomationHookPerTokenLimit：公开 Webhook 入口按 token 的**摘要**限流。
+//
+// 键是摘要而不是 token：Redis 里因此永远不会出现地址里的那串凭证（它本身就是凭证）。
+// 入口没有账号可以按，同一枚 token 可以来自很多出口，所以这一道才是「一条地址被刷爆」
+// 的判据。必须排在按 IP 那道之后、路由绑定之前。
+func AutomationHookPerTokenLimit(quota quotaFunc) gin.HandlerFunc {
+	return perKeyLimit("rl:automation_hook_token", quota, byHookTokenDigest)
+}
+
+// byHookTokenDigest 按路径里的 token 摘要归集；拿不到或形状不对时不限流，交给入口按那个
+// 唯一的 404 答（形状都不对的 token 根本不必计数）。
+func byHookTokenDigest(c *gin.Context) (string, bool) {
+	token := c.Param("token")
+	if !automation_entity.ValidWebhookToken(token) {
+		return "", false
+	}
+	return automation_entity.WebhookTokenDigest(token), true
 }
 
 // byDevice 按已认证的设备归集；没有设备（理论上不会走到这里）就不限流，交给后面的

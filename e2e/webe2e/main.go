@@ -91,6 +91,11 @@ func fixtureTables() []fixtureTable {
 		// device_facts（设备基线 202612010102）同样没有外键：设备情况上报按 device_id 一台一行，
 		// 不在这里删，测试账号的设备删掉之后它的最后一份上报就永久留在专库里。
 		{"device_facts", `DELETE FROM device_facts WHERE user_id = ?`, `SELECT count(*) FROM device_facts WHERE user_id = ?`},
+		// 自动化三张表（202612160101）也都没有指向 users 的外键：运行记录、收件箱事件
+		// 与 Webhook 地址按 user_id 归属，账号删掉后仍会留在专库里，清理时必须先按轮次删掉。
+		{"automation_runs", `DELETE FROM automation_runs WHERE user_id = ?`, `SELECT count(*) FROM automation_runs WHERE user_id = ?`},
+		{"automation_inbox_events", `DELETE FROM automation_inbox_events WHERE user_id = ?`, `SELECT count(*) FROM automation_inbox_events WHERE user_id = ?`},
+		{"automation_webhooks", `DELETE FROM automation_webhooks WHERE user_id = ?`, `SELECT count(*) FROM automation_webhooks WHERE user_id = ?`},
 		{"devices", `DELETE FROM devices WHERE user_id = ?`, `SELECT count(*) FROM devices WHERE user_id = ?`},
 		{"user_identities", `DELETE FROM user_identities WHERE user_id = ?`, `SELECT count(*) FROM user_identities WHERE user_id = ?`},
 		{"users", `DELETE FROM users WHERE id = ?`, `SELECT count(*) FROM users WHERE id = ?`},
@@ -313,6 +318,8 @@ func e2eRateLimit() runtimesettings.RateLimit {
 		PasskeyLoginPerIP:         100,
 		IntrospectPerAccount:      300,
 		EngineLeasePerDevice:      300,
+		AutomationHookPerIP:       300,
+		AutomationHookPerToken:    300,
 	}
 }
 

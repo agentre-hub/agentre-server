@@ -8,6 +8,7 @@ import {
   ACCOUNT_CODES,
   ADMIN_CODES,
   APP_SHARE_CODES,
+  AUTOMATION_CODES,
   DEVICE_FLOW_CODES,
   FAILURE_CODES,
   PASSKEY_CODES,
@@ -134,6 +135,24 @@ describe("管理后台错误码契约", () => {
     "%s 与 code.go 的显式编号一致",
     (name, value) => {
       expect(goCodes.get(name), driftHint(name, ADMIN_BASE)).toBe(value);
+    },
+  );
+});
+
+const AUTOMATION_BASE = 31700;
+const automationNames = segment(AUTOMATION_BASE);
+
+describe("自动化错误码契约", () => {
+  it("code.go 里有自动化段位", () => {
+    expect(automationNames[0]).toBe("AutomationInboxFull");
+  });
+
+  // 定义被拒的每一条都要落到编辑器的一个字段上，另外两条（收件箱满、发不出地址）
+  // 是页面级提示：认错一个数字，界面就把一种失败说成另一种。
+  it.each(Object.entries(AUTOMATION_CODES))(
+    "%s 与 code.go 的显式编号一致",
+    (name, value) => {
+      expect(goCodes.get(name), driftHint(name, AUTOMATION_BASE)).toBe(value);
     },
   );
 });

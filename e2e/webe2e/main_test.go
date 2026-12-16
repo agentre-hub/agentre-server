@@ -130,6 +130,36 @@ func TestCleanupPlanIsRunScopedAndHasNoDangerousOperations(t *testing.T) {
 	}
 }
 
+// 自动化三张表没有指向 users 的外键：账号删掉之后运行记录、收件箱事件和 Webhook
+// 地址都还留着。清理顺序必须排在删用户之前，且每条语句只按本轮 user_id 定位。
+func TestCleanupCoversAutomationTablesBeforeTheUser(t *testing.T) {
+	tables := fixtureTables()
+	order := make(map[string]int, len(tables))
+	for i, table := range tables {
+		order[table.name] = i
+	}
+	userIndex, ok := order["users"]
+	if !ok {
+		t.Fatal("cleanup plan has no users step")
+	}
+	for _, name := range []string{"automation_runs", "automation_inbox_events", "automation_webhooks"} {
+		idx, ok := order[name]
+		if !ok {
+			t.Fatalf("cleanup plan missing %s", name)
+		}
+		if idx >= userIndex {
+			t.Fatalf("cleanup %s runs at %d, must precede users at %d", name, idx, userIndex)
+		}
+		table := tables[idx]
+		if table.del != "DELETE FROM "+name+" WHERE user_id = ?" {
+			t.Fatalf("cleanup %s delete is not scoped to the run user: %s", name, table.del)
+		}
+		if table.cnt != "SELECT count(*) FROM "+name+" WHERE user_id = ?" {
+			t.Fatalf("residue %s count is not scoped to the run user: %s", name, table.cnt)
+		}
+	}
+}
+
 func TestResiduePlanCoversPersistedStateAndRunScopedRedisKeys(t *testing.T) {
 	counts := make([]sqlStep, 0, len(fixtureTables())+1)
 	for _, table := range fixtureTables() {
@@ -142,6 +172,7 @@ func TestResiduePlanCoversPersistedStateAndRunScopedRedisKeys(t *testing.T) {
 	for _, name := range []string{
 		"users", "device_flow_codes", "devices", "device_tokens",
 		"sync_objects", "sync_account_seqs", "sync_device_states", "sync_avatars", "device_local_paths",
+		"automation_runs", "automation_inbox_events", "automation_webhooks",
 		// 通行密钥的行没有指向 users 的外键：账号删掉它也留着，清理里不列一条就
 		// 永久留在专库里（本轮已实证留下两行属于已删账号的凭证）。
 		"webauthn_credentials",
@@ -209,7 +240,8 @@ func TestSettingsCommandUpsertsRateLimitAndNetworkSectionsWithE2EValues(t *testi
 	stubMigrate(t, nil)
 	const wantRate = `{"authorize_per_ip":30,"github_authorize_per_ip":100,"github_callback_per_ip":100,` +
 		`"passkey_register_per_ip":100,"passkey_register_per_account":100,"passkey_login_per_ip":100,` +
-		`"introspect_per_account":300,"engine_lease_per_device":300}`
+		`"introspect_per_account":300,"engine_lease_per_device":300,` +
+		`"automation_hook_per_ip":300,"automation_hook_per_token":300}`
 	const wantNetwork = `{"trusted_proxies":[],"port_forward_domain":"fw.localhost"}`
 	mock.ExpectBegin()
 	mock.ExpectExec(regexp.QuoteMeta(settingsInsertSQL)).

@@ -12,6 +12,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/agent_session_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/app_share_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/audit_entity"
+	"github.com/agentre-hub/agentre-server/internal/model/entity/automation_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_facts_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_flow_entity"
@@ -39,6 +40,9 @@ func allEntities() []any {
 		&app_share_entity.AppShare{},
 		&app_share_entity.AppShareContent{},
 		&audit_entity.Entry{},
+		&automation_entity.InboxEvent{},
+		&automation_entity.Run{},
+		&automation_entity.Webhook{},
 		&device_entity.Device{},
 		&device_facts_entity.DeviceFacts{},
 		&device_flow_entity.DeviceFlowCode{},

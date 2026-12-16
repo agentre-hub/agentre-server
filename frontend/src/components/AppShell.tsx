@@ -12,6 +12,7 @@ import {
   Puzzle,
   Settings as SettingsIcon,
   WifiOff,
+  Zap,
 } from "lucide-react";
 
 import AppControls from "@/components/AppControls";
@@ -48,6 +49,7 @@ const DRAWER_MAIN = [
   "/issues",
   "/org",
   "/devices",
+  "/automations",
   "/plugins",
   "/apps",
 ];
@@ -307,6 +309,9 @@ export default function AppShell({
       drawerLabelKey: "nav.orgAgents",
       Icon: Building2,
     },
+    // 自动化（规格 2026-12-10-automation）：与桌面端同一份共享页，图标与相对次序
+    // 也照桌面端（对话 → 看板 → 组织 → 自动化）。
+    { to: "/automations", labelKey: "nav.automations", Icon: Zap },
     { to: "/plugins", labelKey: "nav.plugins", Icon: Puzzle },
     { to: "/apps", labelKey: "nav.apps", Icon: LayoutGrid },
     { to: "/settings", labelKey: "nav.settings", Icon: SettingsIcon },

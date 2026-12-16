@@ -1,0 +1,47 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/v1/automations/runs",
+    "body": {
+      "runs": [
+        {
+          "run_uid": "01JZ7W2A8KZ4R5T6Y7U8I9O0R1",
+          "revision": 3,
+          "automation_sync_id": "01JZ7W2A8KZ4R5T6Y7U8I9O0P4",
+          "status": "completed",
+          "trigger": "schedule",
+          "fired_at": 1700000000000,
+          "started_at": 1700000001000,
+          "finished_at": 1700000008000,
+          "duration_ms": 7000,
+          "item_count": 1,
+          "items": [
+            {
+              "title": "PR #41",
+              "dedupe_key": "gh-41"
+            }
+          ],
+          "prompt": "review these\n- PR #41",
+          "reason": "",
+          "conversation_id": "3f2d1b7a-5c44-7a10-9e3b-6a1f0c2d4e88",
+          "session_title": "review · 12-14",
+          "session_device_fingerprint": "fp-desktop-02",
+          "session_device_name": "nuc"
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "accepted": [
+          "01JZ7W2A8KZ4R5T6Y7U8I9O0R1"
+        ],
+        "gone": []
+      }
+    }
+  }
+}

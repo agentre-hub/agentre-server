@@ -89,6 +89,41 @@ export const ADMIN_CODES = {
 } as const;
 
 /**
+ * 自动化段位（31700 起）里网页控制台要按码处置的那几个（规格 2026-12-10-automation）。
+ *
+ * 定义被拒的 31704–31721 每一条都落到编辑器的一个字段上（见 `lib/automations.ts`
+ * 的 `FIELD_BY_ERROR_CODE`）；31700 与 31701 不是字段错误，它们是「这次触发没送出去」
+ * 与「这个部署发不出地址」——页面级提示。名称与 code.go 的 Go 常量逐字相同，
+ * `__tests__/error-code-contract.test.ts` 拿名字对回显式编号。
+ */
+export const AUTOMATION_CODES = {
+  /** 这条自动化的收件箱排满了：执行设备太久没来取。 */
+  AutomationInboxFull: 31700,
+  /** 这个部署发不出 Webhook 地址（没配公网地址或没装加密密钥）。 */
+  AutomationWebhookUnavailable: 31701,
+  AutomationWebhookDisabled: 31702,
+  AutomationWebhookSecretTooLong: 31703,
+  AutomationNameRequired: 31704,
+  AutomationNameDuplicated: 31705,
+  AutomationAgentRequired: 31706,
+  AutomationAgentNotFound: 31707,
+  AutomationPromptRequired: 31708,
+  AutomationExecutionDeviceRequired: 31709,
+  AutomationExecutionDeviceInvalid: 31710,
+  AutomationInvalidSchedule: 31711,
+  AutomationInvalidTimezone: 31712,
+  AutomationInvalidInterpreter: 31713,
+  AutomationScriptRequired: 31714,
+  AutomationInvalidEnv: 31715,
+  AutomationSecretValueRefused: 31716,
+  AutomationSessionDeviceInvalid: 31717,
+  AutomationProjectNotFound: 31718,
+  AutomationEngineProfileNotFound: 31719,
+  AutomationProviderNotFound: 31720,
+  AutomationModelNotFound: 31721,
+} as const;
+
+/**
  * `describeFailure` 按码分类的那几个（规格 2026-11-05-ux-polish W5）。
  *
  * 散在两个段位里：通用段位（30000 起）的未登录 / 无权限，中继段位（30400 起）的

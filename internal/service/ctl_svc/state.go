@@ -25,7 +25,7 @@ import (
 var readKinds = []string{
 	sync_entity.KindDepartment, sync_entity.KindAgent,
 	sync_entity.KindProject, sync_entity.KindProjectAgent, sync_entity.KindProjectLocation,
-	sync_entity.KindLLMProvider, syncwire.KindEngineProfile,
+	sync_entity.KindLLMProvider, syncwire.KindEngineProfile, sync_entity.KindAutomation,
 }
 
 // modelRef 是提供方载荷里的一个模型，连同它派生出来的 ctl id。
@@ -196,6 +196,12 @@ func (st *state) list(kind agentrewire.CtlKind) ([]*agentrewire.CtlResource, err
 	case agentrewire.CtlKind_CTL_KIND_ENGINE:
 		for _, r := range st.byKind[syncwire.KindEngineProfile] {
 			out = append(out, &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Engine{Engine: st.engineDoc(r)}})
+		}
+	case agentrewire.CtlKind_CTL_KIND_AUTOMATION:
+		for _, r := range st.byKind[sync_entity.KindAutomation] {
+			if doc := st.automationDoc(r); doc != nil {
+				out = append(out, &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Automation{Automation: doc}})
+			}
 		}
 	default:
 		return nil, badRequest("unknown resource kind %s", kind)
@@ -458,6 +464,8 @@ func resourceID(r *agentrewire.CtlResource) int64 {
 		return d.Model.GetId()
 	case *agentrewire.CtlResource_Engine:
 		return d.Engine.GetId()
+	case *agentrewire.CtlResource_Automation:
+		return d.Automation.GetId()
 	}
 	return 0
 }

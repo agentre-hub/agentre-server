@@ -126,6 +126,21 @@ func TestMergeFields_GivenEngineSubKeys_ThenOnlyTheSentOnesChangeAndNullClears(t
 		`"skill_grants_json":"[\"s1\"]","reasoning_effort_override":"high"}}`, next)
 }
 
+// 服务端新建（控制台 / agrctl）的自动化也必须是一份契约完整的载荷：开关、时区与两个设备
+// 指纹在契约里是必填键，缺了拉取端不会落库。请求没提到的键由此处写出明确的取值。
+func TestNewPayload_GivenAutomation_ThenTheServerCreatedRowSatisfiesTheRequiredFields(t *testing.T) {
+	payload, err := NewPayload(syncwire.KindAutomation, map[string]any{
+		"name":   "每日审查",
+		"prompt": "看看待审的 PR",
+	})
+	require.NoError(t, err)
+	require.NoError(t, syncwire.RequirePayloadFields(syncwire.KindAutomation, []byte(payload)))
+	assert.JSONEq(t, `{"name":"每日审查","prompt":"看看待审的 PR",`+
+		`"enabled":false,"schedule_enabled":false,"schedule_timezone":"Asia/Shanghai",`+
+		`"webhook_enabled":false,"source_enabled":false,`+
+		`"execution_device_fingerprint":"","session_device_fingerprint":""}`, payload)
+}
+
 // 服务端新建 Agent 缺省带 ui_enabled=true，显式传 false 时以入参为准。
 func TestNewPayload_GivenAgent_ThenDefaultsUIEnabledTrueAndHonorsExplicitFalse(t *testing.T) {
 	got, err := NewPayload(syncwire.KindAgent, map[string]any{"name": "Eva"})
