@@ -474,6 +474,16 @@ const LOOKUP_CHUNK_SIZE = 500;
 const RELAY_LIST_CHUNK_SIZE = 200;
 /** 桌面端未镜像会话拉取当前步骤时，仅回溯尾部有限帧，控制单次中继拉取开销。 */
 const RELAY_STEP_TAIL_LIMIT = 200;
+/** 单次轮询顺着 hasMore 继续补拉的页数上限，避免一段长转录把一次轮询拖成几十次中继请求。 */
+const RELAY_STEP_MAX_PAGES = 5;
+
+/**
+ * 桌面端未镜像会话已拉到的最末 seq：sessionPull 的 cursor 是开区间，下次轮询从这里接着往前拉。
+ * 不记游标就只能每轮用同一个尾部窗口重读，会话跑过超过一页的新帧后这一步就永远停在早先那里。
+ */
+const relayStepCursor = new Map<string, number>();
+/** 每条会话当前轮最近一次读到的工具步骤：新的一页里没有工具调用时沿用它，遇到轮次边界清掉。 */
+const relayStepSeen = new Map<string, string>();
 
 /** 最近一次成功读到的单条会话实时状态：后续查表失败时保留它，不把整屏翻成 unknown。 */
 const lastKnownLive = new Map<string, LiveSessionState>();
@@ -663,24 +673,33 @@ type SessionPullNotifications = MessageShape<
   typeof rpcMethods.sessionPull.response
 >["notifications"];
 
-/** 从 Protobuf sessionPull 尾部持久帧提取当前轮最近一次工具调用摘要；遇到轮次边界即停。 */
-function extractLatestToolStepFromNotifications(
+/**
+ * 按 seq 升序收下一页持久帧，推进该会话的当前步骤：工具调用刷新步骤，轮次边界
+ * （done / userMessage / runResultDone）清掉。步骤因此跨页、跨轮询保留，但不会借用上一轮的旧步骤。
+ */
+function foldStepPage(
+  conversationId: string,
   notifications: SessionPullNotifications,
-): string | undefined {
-  for (let i = notifications.length - 1; i >= 0; i--) {
-    const payload = notifications[i]?.payload?.payload;
+): void {
+  for (const notification of notifications) {
+    const payload = notification?.payload?.payload;
     if (!payload) continue;
-    if (payload.case === "runResultDone") break;
+    if (payload.case === "runResultDone") {
+      relayStepSeen.delete(conversationId);
+      continue;
+    }
     if (payload.case !== "runtimeEvent") continue;
     const ev = payload.value?.event;
     if (!ev) continue;
-    if (ev.case === "done" || ev.case === "userMessage") break;
+    if (ev.case === "done" || ev.case === "userMessage") {
+      relayStepSeen.delete(conversationId);
+      continue;
+    }
     if (ev.case === "toolCall") {
       const text = formatToolActivityText(ev.value.name, ev.value.input);
-      if (text) return text;
+      if (text) relayStepSeen.set(conversationId, text);
     }
   }
-  return undefined;
 }
 
 interface RelayLiveEntry {
@@ -761,16 +780,29 @@ async function fetchRelayLiveByDevice(
                 } catch {
                   // agentred 对部分终态可能拒 attach，仍尝试直接 pull。
                 }
-                const cursor = Math.max(0, latestSeq - RELAY_STEP_TAIL_LIMIT);
-                const pulled = await client.request(rpcMethods.sessionPull, {
-                  conversationId: conv,
-                  ...peerParam,
-                  cursor: BigInt(cursor),
-                  limit: RELAY_STEP_TAIL_LIMIT,
-                });
-                step = extractLatestToolStepFromNotifications(
-                  pulled.notifications ?? [],
+                // 幂等 attach 交回的 latestSeq 停在首次接管那一刻，之后不再增长：只按它回溯尾部一页
+                // 会一直重读同一段旧窗口。已拉到的地方才是真正的前沿，从它接着拉；落后超过一页时
+                // 只补尾部窗口（更早的帧对「最近一次工具调用」已经没有意义）。
+                let from = Math.max(
+                  relayStepCursor.get(conv) ?? 0,
+                  latestSeq - RELAY_STEP_TAIL_LIMIT,
                 );
+                for (let page = 0; page < RELAY_STEP_MAX_PAGES; page += 1) {
+                  const pulled = await client.request(rpcMethods.sessionPull, {
+                    conversationId: conv,
+                    ...peerParam,
+                    cursor: BigInt(from),
+                    limit: RELAY_STEP_TAIL_LIMIT,
+                  });
+                  foldStepPage(conv, pulled.notifications ?? []);
+                  const next = Number(pulled.cursor ?? BigInt(from));
+                  // 空页时对端回报的游标原样不动；没有前进就不再重拉同一页。
+                  if (!Number.isFinite(next) || next <= from) break;
+                  from = next;
+                  relayStepCursor.set(conv, from);
+                  if (!pulled.hasMore) break;
+                }
+                step = relayStepSeen.get(conv);
               } catch {
                 // 尾部帧不可读时降级为空文案，保留 running 状态本身。
               }
@@ -954,6 +986,8 @@ function scheduleCoalescedLookup(
 export function resetLiveSessionsCache(): void {
   lastKnownLive.clear();
   relayActiveConvs.clear();
+  relayStepCursor.clear();
+  relayStepSeen.clear();
   lookupInFlight = null;
   lookupPendingIds = new Set();
   lookupPendingDevices = new Map();

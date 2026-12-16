@@ -1,7 +1,7 @@
 /**
  * 网页端审阅实时会话查表（fetchLiveSessionsMap）的 step / ask 补充、文案格式化与降级行为。
  */
-import { create } from "@bufbuild/protobuf";
+import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   NotifyEvent,
@@ -34,6 +34,105 @@ vi.mock("@/lib/relayClientPool", () => ({
 
 function utf8Json(obj: Record<string, unknown>): Uint8Array {
   return new TextEncoder().encode(JSON.stringify(obj));
+}
+
+/** 一页 sessionPull 帧里单条持久帧的 init 形状。 */
+type PullNotificationInit = NonNullable<
+  MessageInitShape<typeof rpcMethods.sessionPull.response>["notifications"]
+>[number];
+
+/** 与 reviews.ts 的 RELAY_STEP_TAIL_LIMIT 同值：首次轮询只回溯尾部这么多帧。 */
+const STEP_TAIL_LIMIT = 200;
+
+function toolCallNotification(
+  seq: number,
+  conversationId: string,
+  name: string,
+  input: Record<string, unknown>,
+): PullNotificationInit {
+  return {
+    seq: BigInt(seq),
+    createtime: BigInt(1700000000000 + seq),
+    payload: {
+      payload: {
+        case: "runtimeEvent",
+        value: {
+          conversationId,
+          event: {
+            case: "toolCall",
+            value: { id: `tc-${seq}`, name, input: utf8Json(input) },
+          },
+        },
+      },
+    },
+  };
+}
+
+function textNotification(
+  seq: number,
+  conversationId: string,
+): PullNotificationInit {
+  return {
+    seq: BigInt(seq),
+    createtime: BigInt(1700000000000 + seq),
+    payload: {
+      payload: {
+        case: "runtimeEvent",
+        value: {
+          conversationId,
+          event: { case: "textDelta", value: { text: `帧 ${seq}` } },
+        },
+      },
+    },
+  };
+}
+
+function runResultDoneNotification(
+  seq: number,
+  conversationId: string,
+): PullNotificationInit {
+  return {
+    seq: BigInt(seq),
+    createtime: BigInt(1700000000000 + seq),
+    payload: { payload: { case: "runResultDone", value: { conversationId } } },
+  };
+}
+
+/**
+ * 假转录：按 cursor（开区间，seq 大于 cursor）切片，模拟桌面端 sessionPull 的游标语义。
+ * 这样「每次都用同一个旧游标拉」会真的拿回同一段旧窗口，而不是凭空冒出新的帧。
+ */
+function pullFromTranscript(frames: readonly PullNotificationInit[]) {
+  return async (params: { cursor?: bigint; limit?: number }) => {
+    const cursor = Number(params.cursor ?? 0n);
+    const limit = params.limit ?? STEP_TAIL_LIMIT;
+    const remaining = frames.filter((f) => Number(f.seq) > cursor);
+    const page = remaining.slice(0, limit);
+    const last = page.length > 0 ? Number(page[page.length - 1].seq) : cursor;
+    return create(rpcMethods.sessionPull.response, {
+      cursor: BigInt(last),
+      hasMore: remaining.length > page.length,
+      notifications: page,
+    });
+  };
+}
+
+/** 造一段「满页」的旧窗口：工具调用之后一直只有正文，轮询重读这一段就会一直停在旧步骤。 */
+function denseWindow(
+  conversationId: string,
+  fromSeq: number,
+  toolSeq: number,
+  command: string,
+): PullNotificationInit[] {
+  const out: PullNotificationInit[] = [];
+  for (let seq = fromSeq; seq < fromSeq + STEP_TAIL_LIMIT; seq += 1) {
+    out.push(
+      seq === toolSeq
+        ? toolCallNotification(seq, conversationId, "Bash", { command })
+        : textNotification(seq, conversationId),
+    );
+  }
+  return out;
 }
 
 describe("审阅活动行工具文案格式化（与桌面端 review.go 同口径）", () => {
@@ -697,6 +796,178 @@ describe("fetchLiveSessionsMap: 未镜像到账号的桌面端会话经中继回
     expect(pooledClient.attach).toHaveBeenCalledTimes(2);
     expect(rawAttachCalls).toBe(1);
     expect(pullCalls).toBe(2);
+  });
+
+  /**
+   * 单条桌面端未镜像 running 会话的中继桩：sessionList 的 latestSeq 恒为 0，attach 交出接管时的
+   * 最新 seq（客户端幂等缓存，之后不再增长），sessionPull 交给 pull。
+   */
+  function wireDeskRunning(
+    conversationId: string,
+    attachedLatestSeq: number,
+    pull: (params: { cursor?: bigint; limit?: number }) => Promise<unknown>,
+    pullCalls: Array<{ cursor: number; limit: number }>,
+  ): Map<string, string> {
+    withRelayClientMock.mockImplementation(async (_target: string, fn) =>
+      fn({
+        request: async (
+          method: unknown,
+          params: { cursor?: bigint; limit?: number },
+        ) => {
+          if (method === rpcMethods.sessionList) {
+            return create(rpcMethods.sessionList.response, {
+              sessions: [
+                {
+                  conversationId,
+                  peerFingerprint: "fp-mac",
+                  lifecycleState: "running",
+                  waitingForInput: false,
+                  latestSeq: 0n,
+                  lastMessageAt: 1700000011000n,
+                },
+              ],
+            });
+          }
+          if (method === rpcMethods.sessionPull) {
+            pullCalls.push({
+              cursor: Number(params.cursor ?? 0n),
+              limit: params.limit ?? 0,
+            });
+            return pull(params);
+          }
+          throw new Error("unexpected rpc method");
+        },
+        attach: async (conv: string) => ({
+          conversationId: conv,
+          backendType: "claudecode",
+          lifecycleState: "running",
+          latestSeq: attachedLatestSeq,
+        }),
+      }),
+    );
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === "/v1/devices") {
+        return {
+          devices: [makeDevice({ fingerprint: "fp-mac", online: true })],
+        };
+      }
+      if (path === "/v1/agent-sessions/lookup") return { items: [] };
+      throw new Error(`unexpected api: ${path}`);
+    });
+    return new Map([[conversationId, "fp-mac"]]);
+  }
+
+  it("首次只回溯尾部一页，会话又跑过很多帧后接着已拉到的游标往前拉，报告最新的工具步骤", async () => {
+    const conv = "conv-desk-tail";
+    const frames = denseWindow(conv, 301, 310, "sleep 25");
+    const pullCalls: Array<{ cursor: number; limit: number }> = [];
+    const deviceByConv = wireDeskRunning(
+      conv,
+      500,
+      pullFromTranscript(frames),
+      pullCalls,
+    );
+
+    const first = await fetchLiveSessionsMap([conv], deviceByConv);
+    expect(first[conv].step).toBe("Bash: sleep 25");
+    expect(pullCalls).toEqual([
+      { cursor: 500 - STEP_TAIL_LIMIT, limit: STEP_TAIL_LIMIT },
+    ]);
+
+    // 会话接着跑了 50 帧，其中一帧是新的工具调用；attach 的 latestSeq 仍停在首次接管时的值。
+    for (let seq = 501; seq <= 540; seq += 1) {
+      frames.push(
+        seq === 540
+          ? toolCallNotification(seq, conv, "Bash", { command: "git status" })
+          : textNotification(seq, conv),
+      );
+    }
+    const second = await fetchLiveSessionsMap([conv], deviceByConv);
+    expect(second[conv].step).toBe("Bash: git status");
+    expect(pullCalls).toEqual([
+      { cursor: 500 - STEP_TAIL_LIMIT, limit: STEP_TAIL_LIMIT },
+      { cursor: 500, limit: STEP_TAIL_LIMIT },
+    ]);
+  });
+
+  it("hasMore 时接着往后补拉，一次轮询最多五页，取到最新的工具步骤", async () => {
+    const conv = "conv-desk-pages";
+    const frames: PullNotificationInit[] = [];
+    for (let page = 1; page <= 10; page += 1) {
+      for (let i = 0; i < STEP_TAIL_LIMIT; i += 1) {
+        const seq = (page - 1) * STEP_TAIL_LIMIT + 1 + i;
+        frames.push(
+          i === 0
+            ? toolCallNotification(seq, conv, "Bash", {
+                command: `page-${page}`,
+              })
+            : textNotification(seq, conv),
+        );
+      }
+    }
+    const pullCalls: Array<{ cursor: number; limit: number }> = [];
+    const deviceByConv = wireDeskRunning(
+      conv,
+      0,
+      pullFromTranscript(frames),
+      pullCalls,
+    );
+
+    const live = await fetchLiveSessionsMap([conv], deviceByConv);
+    expect(live[conv].step).toBe("Bash: page-5");
+    expect(pullCalls).toEqual([
+      { cursor: 0, limit: STEP_TAIL_LIMIT },
+      { cursor: 200, limit: STEP_TAIL_LIMIT },
+      { cursor: 400, limit: STEP_TAIL_LIMIT },
+      { cursor: 600, limit: STEP_TAIL_LIMIT },
+      { cursor: 800, limit: STEP_TAIL_LIMIT },
+    ]);
+  });
+
+  it("新帧里出现轮次边界时清掉上一轮的步骤", async () => {
+    const conv = "conv-desk-boundary";
+    const frames = denseWindow(conv, 301, 310, "sleep 25");
+    const pullCalls: Array<{ cursor: number; limit: number }> = [];
+    const deviceByConv = wireDeskRunning(
+      conv,
+      500,
+      pullFromTranscript(frames),
+      pullCalls,
+    );
+
+    const first = await fetchLiveSessionsMap([conv], deviceByConv);
+    expect(first[conv].step).toBe("Bash: sleep 25");
+
+    // 这一轮结束了，新的一轮还没有工具调用。
+    frames.push(runResultDoneNotification(501, conv));
+    for (let seq = 502; seq <= 520; seq += 1) {
+      frames.push(textNotification(seq, conv));
+    }
+    const second = await fetchLiveSessionsMap([conv], deviceByConv);
+    expect(second[conv].state).toBe("running");
+    expect(second[conv].step).toBeUndefined();
+  });
+
+  it("新的一页里没有工具调用时，保留同一轮的步骤", async () => {
+    const conv = "conv-desk-keep";
+    const frames = denseWindow(conv, 301, 310, "sleep 25");
+    const pullCalls: Array<{ cursor: number; limit: number }> = [];
+    const deviceByConv = wireDeskRunning(
+      conv,
+      500,
+      pullFromTranscript(frames),
+      pullCalls,
+    );
+
+    const first = await fetchLiveSessionsMap([conv], deviceByConv);
+    expect(first[conv].step).toBe("Bash: sleep 25");
+
+    // 同一个轮次里继续吐正文，没有新的工具调用。
+    for (let seq = 501; seq <= 520; seq += 1) {
+      frames.push(textNotification(seq, conv));
+    }
+    const second = await fetchLiveSessionsMap([conv], deviceByConv);
+    expect(second[conv].step).toBe("Bash: sleep 25");
   });
 
   it("设备离线时返回 unknown 且不发起中继请求", async () => {
