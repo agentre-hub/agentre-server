@@ -1412,11 +1412,18 @@ export function createWebReviewPorts(): ReviewPorts {
               );
             }
           }
+          if (targetFp) {
+            conversationDevices.set(d.conversation, targetFp);
+          }
           const outcome = await deliverToConversation(
             d.conversation,
             d.text,
             targetFp,
           );
+          if (outcome.state === "sent") {
+            // 未镜像的桌面端会话从 idle 重新跑起来时没有账号信号：立即刷新相关订阅并恢复轻轮询。
+            void refreshAllLiveSubs(d.conversation);
+          }
           if (outcome.state === "queued") {
             anyQueued = true;
             // 仅当该评论恰好投递给 1 个会话且处于排队中时才记录队列句柄，
@@ -2739,8 +2746,15 @@ export function createWebReviewPorts(): ReviewPorts {
     downloadAttachment: (a) => downloadReviewAttachment(withFullSha(a)),
     attachmentText: (a) => readReviewAttachmentText(withFullSha(a)),
 
-    liveSessions: (conversations: string[]) =>
-      fetchLiveSessionsMap(conversations, conversationDevices),
+    async liveSessions(conversations: string[]): Promise<LiveSessionsMap> {
+      const map = await fetchLiveSessionsMap(
+        conversations,
+        conversationDevices,
+      );
+      // 任何查表把未镜像桌面端会话识别为 running / waiting 时，都要同步启动活动态轻轮询。
+      syncRelayActivePoll();
+      return map;
+    },
 
     subscribeLive(conversations: string[], cb: () => void): () => void {
       const unique = Array.from(new Set(conversations.filter(Boolean)));

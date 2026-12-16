@@ -4,12 +4,17 @@
 import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  EventDone,
+  EventToolUseStart,
   NotifyEvent,
   NotifyRunResultDone,
   rpcMethods,
+  type EventFrame,
+  type RunResultDoneFrame,
 } from "@agentre-hub/agentre-wire";
 
 import { ApiError } from "@/lib/api";
+import type { RelayListener } from "@/lib/relayClientPool";
 import { machineTarget } from "@/lib/relayTarget";
 import {
   boundOneLine,
@@ -27,9 +32,10 @@ vi.mock("@/lib/api", async (importOriginal) => {
 });
 
 const withRelayClientMock = vi.fn();
+const acquireRelayClientMock = vi.fn();
 vi.mock("@/lib/relayClientPool", () => ({
   withRelayClient: (...args: unknown[]) => withRelayClientMock(...args),
-  acquireRelayClient: vi.fn(),
+  acquireRelayClient: (...args: unknown[]) => acquireRelayClientMock(...args),
   relayClientPool: { subscribeSignals: () => () => {} },
 }));
 
@@ -535,6 +541,7 @@ describe("fetchLiveSessionsMap: 未镜像到账号的桌面端会话经中继回
     resetLiveSessionsCache();
     apiMock.mockReset();
     withRelayClientMock.mockReset();
+    acquireRelayClientMock.mockReset();
   });
 
   it("桌面端 running 返回 step、waiting 返回 ask，同机器会话合并为一次中继与 sessionList 批量查询", async () => {
@@ -1110,6 +1117,372 @@ describe("fetchLiveSessionsMap: 未镜像到账号的桌面端会话经中继回
     );
     expect(live["conv-mirrored"].state).toBe("idle");
     expect(withRelayClientMock).not.toHaveBeenCalled();
+  });
+
+  it("桌面端 sessionPull 按 attach 高水位封顶时，回答提问后同轮新工具调用通过实时推送更新步骤，并在 idle 时释放监听租约", async () => {
+    const conv = "conv-desk-same-turn";
+    let deskState: "running" | "waiting" | "idle" = "running";
+    const history: PullNotificationInit[] = [
+      {
+        seq: 1n,
+        createtime: 1700000000001n,
+        payload: {
+          payload: {
+            case: "runtimeEvent",
+            value: {
+              conversationId: conv,
+              event: { case: "userMessage", value: { text: "开始修改" } },
+            },
+          },
+        },
+      },
+      toolCallNotification(2, conv, "Bash", {
+        description: "Wait 18 seconds",
+        command: "sleep 18",
+      }),
+    ];
+
+    // 真实桌面端 peerstream 语义：
+    // 1. attach 冻结高水位 H，之后 sessionPull 只交回 seq <= H 的帧；
+    // 2. pull 追平 H 后，> H 的帧只经通道实时推送（NotifyEvent / NotifyRunResultDone）；
+    // 3. RelayClient.applyDedup 按客户端游标连续去重：seq > clientCursor + 1 当跳号丢掉。
+    let attachedHighWater: number | null = null;
+    let peerPullCursor = 0;
+    let clientCursor = 0;
+    const activeListeners = new Set<RelayListener>();
+    const releaseSpies: Array<ReturnType<typeof vi.fn>> = [];
+
+    const client = {
+      request: async (
+        method: unknown,
+        params: { cursor?: bigint; limit?: number },
+      ) => {
+        if (method === rpcMethods.sessionList) {
+          return create(rpcMethods.sessionList.response, {
+            sessions: [
+              {
+                conversationId: conv,
+                peerFingerprint: "fp-mac",
+                lifecycleState: deskState === "idle" ? "idle" : "running",
+                waitingForInput: deskState === "waiting",
+                latestSeq: 0n,
+                lastMessageAt: 1700000011000n,
+              },
+            ],
+          });
+        }
+        if (method === rpcMethods.sessionPull) {
+          const cursor = Number(params.cursor ?? 0n);
+          const limit = params.limit ?? STEP_TAIL_LIMIT;
+          const cap = attachedHighWater ?? 0;
+          const remaining = history.filter(
+            (f) => Number(f.seq) > cursor && Number(f.seq) <= cap,
+          );
+          const page = remaining.slice(0, limit);
+          const last =
+            page.length > 0 ? Number(page[page.length - 1].seq) : cursor;
+          if (last > peerPullCursor) peerPullCursor = last;
+          return create(rpcMethods.sessionPull.response, {
+            cursor: BigInt(last),
+            hasMore: remaining.length > page.length,
+            notifications: page,
+          });
+        }
+        if (method === rpcMethods.sessionPendingWaiters) {
+          return create(rpcMethods.sessionPendingWaiters.response, {
+            askUserQuestions: [
+              {
+                requestId: "ask-r4",
+                questions: [
+                  { id: "q1", header: "水果", question: "Pick R4 fruit" },
+                ],
+              },
+            ],
+            toolPermissions: [],
+          });
+        }
+        throw new Error("unexpected rpc method");
+      },
+      attach: async (conversationId: string) => {
+        if (attachedHighWater === null) {
+          attachedHighWater = history.reduce(
+            (max, f) => Math.max(max, Number(f.seq)),
+            0,
+          );
+        }
+        return {
+          conversationId,
+          backendType: "claudecode",
+          lifecycleState: "running",
+          latestSeq: attachedHighWater,
+        };
+      },
+      getCursor: () => clientCursor,
+      setCursor: (_conversationId: string, seq: number) => {
+        clientCursor = seq;
+      },
+    };
+
+    const pushLiveEvent = (seq: number, event: Record<string, unknown>) => {
+      // 模拟桌面端 peerFlushLoop：仅在 pull 追上高水位后推送 > H 的帧
+      if (attachedHighWater === null || peerPullCursor < attachedHighWater) {
+        return;
+      }
+      // 模拟 RelayClient.applyDedup：连续才交付，跳号则丢弃（且高水位封顶补不回）
+      if (seq <= clientCursor || seq > clientCursor + 1) return;
+      clientCursor = seq;
+      const frame: EventFrame = { conversationId: conv, seq, event };
+      for (const listener of [...activeListeners]) {
+        listener.onEvent?.(frame);
+      }
+    };
+
+    const pushLiveRunResultDone = (seq: number) => {
+      if (attachedHighWater === null || peerPullCursor < attachedHighWater) {
+        return;
+      }
+      if (seq <= clientCursor || seq > clientCursor + 1) return;
+      clientCursor = seq;
+      const frame = {
+        conversationId: conv,
+        seq,
+      } as RunResultDoneFrame;
+      for (const listener of [...activeListeners]) {
+        listener.onRunResultDone?.(frame);
+      }
+    };
+
+    withRelayClientMock.mockImplementation(async (_target: string, fn) =>
+      fn(client),
+    );
+    acquireRelayClientMock.mockImplementation(
+      async (_target: string, listener?: RelayListener) => {
+        if (listener) activeListeners.add(listener);
+        const release = vi.fn(() => {
+          if (listener) activeListeners.delete(listener);
+        });
+        releaseSpies.push(release);
+        return {
+          client,
+          ticket: { peerFingerprint: "fp-web" },
+          release,
+        };
+      },
+    );
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === "/v1/devices") {
+        return {
+          devices: [makeDevice({ fingerprint: "fp-mac", online: true })],
+        };
+      }
+      if (path === "/v1/agent-sessions/lookup") return { items: [] };
+      throw new Error(`unexpected api: ${path}`);
+    });
+
+    const deviceByConv = new Map([[conv, "fp-mac"]]);
+
+    // 1. 首次查态：拉到高水位 2，看到第一个工具调用
+    const step1 = await fetchLiveSessionsMap([conv], deviceByConv);
+    expect(step1[conv]).toMatchObject({
+      state: "running",
+      step: "Bash: Wait 18 seconds",
+    });
+
+    // 2. 桌面端发提问进入 waiting（seq=3 > highWater=2，仅实时推送）
+    deskState = "waiting";
+    pushLiveEvent(3, { kind: "ask_user_question", question: "Pick R4 fruit" });
+    const waiting = await fetchLiveSessionsMap([conv], deviceByConv);
+    expect(waiting[conv]).toMatchObject({
+      state: "waiting",
+      ask: "Pick R4 fruit",
+    });
+
+    // 3. 回答提问后同轮继续跑新的工具调用（seq=4 tool_result, seq=5 Bash 新步骤）
+    deskState = "running";
+    pushLiveEvent(4, { kind: "tool_result", toolCallId: "ask-r4" });
+    pushLiveEvent(5, {
+      kind: EventToolUseStart,
+      id: "tc-step2",
+      name: "Bash",
+      input: {
+        description: "Print marker and sleep",
+        command: "echo r4-step2 && sleep 12",
+      },
+    });
+    const step2 = await fetchLiveSessionsMap([conv], deviceByConv);
+    expect(step2[conv]).toMatchObject({
+      state: "running",
+      step: "Bash: Print marker and sleep",
+    });
+
+    // 4. 本轮结束转回 idle：清掉步骤并释放通道监听租约
+    pushLiveEvent(6, { kind: EventDone });
+    pushLiveRunResultDone(7);
+    deskState = "idle";
+    const settled = await fetchLiveSessionsMap([conv], deviceByConv);
+    expect(settled[conv].state).toBe("idle");
+    expect(settled[conv].step).toBeUndefined();
+    expect(releaseSpies.length).toBeGreaterThan(0);
+    expect(releaseSpies.every((r) => r.mock.calls.length === 1)).toBe(true);
+    expect(activeListeners.size).toBe(0);
+  });
+
+  it("在 waiting 态打开页面后回答提问，首次 attach 落在新步骤之前也能通过实时推送更新同轮步骤", async () => {
+    const conv = "conv-desk-open-at-waiting";
+    let deskState: "running" | "waiting" | "idle" = "waiting";
+    const history: PullNotificationInit[] = [
+      toolCallNotification(2, conv, "Bash", {
+        description: "Wait 18 seconds",
+        command: "sleep 18",
+      }),
+      textNotification(3, conv),
+    ];
+
+    let attachedHighWater: number | null = null;
+    let peerPullCursor = 0;
+    let clientCursor = 0;
+    const activeListeners = new Set<RelayListener>();
+
+    const client = {
+      request: async (
+        method: unknown,
+        params: { cursor?: bigint; limit?: number },
+      ) => {
+        if (method === rpcMethods.sessionList) {
+          return create(rpcMethods.sessionList.response, {
+            sessions: [
+              {
+                conversationId: conv,
+                peerFingerprint: "fp-mac",
+                lifecycleState: deskState === "idle" ? "idle" : "running",
+                waitingForInput: deskState === "waiting",
+                latestSeq: 0n,
+                lastMessageAt: 1700000011000n,
+              },
+            ],
+          });
+        }
+        if (method === rpcMethods.sessionPull) {
+          const cursor = Number(params.cursor ?? 0n);
+          const cap = attachedHighWater ?? 0;
+          const remaining = history.filter(
+            (f) => Number(f.seq) > cursor && Number(f.seq) <= cap,
+          );
+          const last =
+            remaining.length > 0
+              ? Number(remaining[remaining.length - 1].seq)
+              : cursor;
+          if (last > peerPullCursor) peerPullCursor = last;
+          return create(rpcMethods.sessionPull.response, {
+            cursor: BigInt(last),
+            hasMore: false,
+            notifications: remaining,
+          });
+        }
+        if (method === rpcMethods.sessionPendingWaiters) {
+          return create(rpcMethods.sessionPendingWaiters.response, {
+            askUserQuestions: [
+              {
+                requestId: "ask-r4",
+                questions: [
+                  { id: "q1", header: "水果", question: "Pick R4 fruit" },
+                ],
+              },
+            ],
+            toolPermissions: [],
+          });
+        }
+        throw new Error("unexpected rpc method");
+      },
+      attach: async (conversationId: string) => {
+        if (attachedHighWater === null) {
+          attachedHighWater = 3;
+        }
+        return {
+          conversationId,
+          backendType: "claudecode",
+          lifecycleState: "running",
+          latestSeq: attachedHighWater,
+        };
+      },
+      getCursor: () => clientCursor,
+      setCursor: (_conversationId: string, seq: number) => {
+        clientCursor = seq;
+      },
+    };
+
+    withRelayClientMock.mockImplementation(async (_target: string, fn) =>
+      fn(client),
+    );
+    acquireRelayClientMock.mockImplementation(
+      async (_target: string, listener?: RelayListener) => {
+        if (listener) activeListeners.add(listener);
+        return {
+          client,
+          ticket: { peerFingerprint: "fp-web" },
+          release: () => {
+            if (listener) activeListeners.delete(listener);
+          },
+        };
+      },
+    );
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === "/v1/devices") {
+        return {
+          devices: [makeDevice({ fingerprint: "fp-mac", online: true })],
+        };
+      }
+      if (path === "/v1/agent-sessions/lookup") return { items: [] };
+      throw new Error(`unexpected api: ${path}`);
+    });
+
+    const deviceByConv = new Map([[conv, "fp-mac"]]);
+
+    // 1. 首次查态在 waiting（尚未 attach）
+    const initial = await fetchLiveSessionsMap([conv], deviceByConv);
+    expect(initial[conv]).toMatchObject({
+      state: "waiting",
+      ask: "Pick R4 fruit",
+    });
+
+    // 2. 回答后刚切回 running，新步骤尚未产出；此时首次 attach 冻结高水位 3，看到旧步骤
+    deskState = "running";
+    const rightAfterAnswer = await fetchLiveSessionsMap([conv], deviceByConv);
+    expect(rightAfterAnswer[conv]).toMatchObject({
+      state: "running",
+      step: "Bash: Wait 18 seconds",
+    });
+
+    // 3. 1 秒后同轮产出新工具调用（seq=4 > highWater=3），仅经实时推送到达
+    if (
+      attachedHighWater !== null &&
+      peerPullCursor >= attachedHighWater &&
+      clientCursor === 3
+    ) {
+      clientCursor = 4;
+      const frame: EventFrame = {
+        conversationId: conv,
+        seq: 4,
+        event: {
+          kind: EventToolUseStart,
+          id: "tc-step2",
+          name: "Bash",
+          input: {
+            description: "Print marker and sleep",
+            command: "echo r4-step2 && sleep 12",
+          },
+        },
+      };
+      for (const listener of [...activeListeners]) {
+        listener.onEvent?.(frame);
+      }
+    }
+
+    const afterStep2 = await fetchLiveSessionsMap([conv], deviceByConv);
+    expect(afterStep2[conv]).toMatchObject({
+      state: "running",
+      step: "Bash: Print marker and sleep",
+    });
   });
 });
 

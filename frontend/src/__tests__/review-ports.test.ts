@@ -11,7 +11,11 @@ import { RelayError } from "@/lib/relayClient";
 import { conversationTarget, machineTarget } from "@/lib/relayTarget";
 import { createReadonlyHostingPort } from "@/lib/gitHosting";
 import { createWebReviewPorts, resetSentDeliveryKeys } from "@/lib/reviewPorts";
-import { toMinimalWorkSummary } from "@/lib/reviews";
+import {
+  resetLiveSessionsCache,
+  subscribeReviewLiveWaitingChanges,
+  toMinimalWorkSummary,
+} from "@/lib/reviews";
 
 const apiMock = vi.fn();
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -230,6 +234,7 @@ describe("createWebReviewPorts", () => {
     vi.clearAllMocks();
     sessionStorage.clear();
     resetSentDeliveryKeys();
+    resetLiveSessionsCache();
   });
 
   afterEach(() => {
@@ -1560,5 +1565,255 @@ describe("createWebReviewPorts", () => {
       state: "waiting",
       ask: "选 a.txt 还是 b.txt？",
     });
+  });
+
+  it("桌面端未镜像会话从 idle 提交需修改后恢复轻轮询，持续更新步骤、等我回答与侧栏角标通知", async () => {
+    vi.useFakeTimers();
+    try {
+      let deskState: "idle" | "running" | "waiting" = "idle";
+      let deskStep: string | null = null;
+      let deskAsk = "";
+
+      installBaseApi((path, init) => {
+        if (path === "/v1/agent-sessions/lookup") return { items: [] };
+        if (path === "/v1/reviews/rev-1/submit" && init?.method === "POST") {
+          return {
+            sync_id: "rev-1",
+            version: 88,
+            deliveries: [
+              {
+                role: "origin",
+                conversation: "conv-origin-1",
+                device_fingerprint: "fp-mac",
+                agent_sync_id: "agent-1",
+                project_sync_id: "proj-1",
+                text: "请按意见修改",
+              },
+            ],
+          };
+        }
+        return undefined;
+      });
+
+      const relayReq = vi.fn(async (method: unknown) => {
+        if (method === rpcMethods.runtimeRun) {
+          deskState = "running";
+          deskStep = null;
+          return {};
+        }
+        if (method === rpcMethods.sessionList) {
+          return {
+            sessions: [
+              {
+                conversationId: "conv-origin-1",
+                peerFingerprint: "fp-mac",
+                lifecycleState: deskState === "idle" ? "idle" : "running",
+                waitingForInput: deskState === "waiting",
+                latestSeq: 0n,
+                lastMessageAt: 1700000090000n,
+              },
+            ],
+          };
+        }
+        if (method === rpcMethods.sessionPull) {
+          if (!deskStep) {
+            return { cursor: 1n, hasMore: false, notifications: [] };
+          }
+          return {
+            cursor: 2n,
+            hasMore: false,
+            notifications: [
+              {
+                seq: 2n,
+                createtime: 1700000091000n,
+                payload: {
+                  payload: {
+                    case: "runtimeEvent",
+                    value: {
+                      conversationId: "conv-origin-1",
+                      event: {
+                        case: "toolCall",
+                        value: {
+                          id: "tc-r2",
+                          name: "Bash",
+                          input: new TextEncoder().encode(
+                            JSON.stringify({ command: deskStep }),
+                          ),
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            ],
+          };
+        }
+        if (method === rpcMethods.sessionPendingWaiters) {
+          return {
+            askUserQuestions: deskAsk
+              ? [
+                  {
+                    requestId: "ask-r2",
+                    questions: [
+                      { id: "q1", header: "确认", question: deskAsk },
+                    ],
+                  },
+                ]
+              : [],
+            toolPermissions: [],
+          };
+        }
+        return {};
+      });
+      withRelayClientMock.mockImplementation(async (_target: string, fn) =>
+        fn({
+          request: relayReq,
+          attach: async (conv: string) => ({
+            conversationId: conv,
+            backendType: "claudecode",
+            lifecycleState: "running",
+            latestSeq: deskStep ? 2 : 1,
+          }),
+        }),
+      );
+
+      const ports = createWebReviewPorts();
+      await ports.get("rev-1");
+
+      const onLiveChange = vi.fn();
+      const onWaitingChange = vi.fn();
+      const unsubLive = ports.subscribeLive!(["conv-origin-1"], onLiveChange);
+      const offWaiting = subscribeReviewLiveWaitingChanges(onWaitingChange);
+
+      try {
+        // 1. 初始在 idle 态，基线落定且不开启活跃轮询
+        await vi.advanceTimersByTimeAsync(0);
+        expect(onLiveChange).not.toHaveBeenCalled();
+
+        // 2. 在已打开的页面上提交「需修改」，模拟详情页随后经 liveSessions 看到 running（尚无 step）
+        await ports.submit("rev-1", {
+          verdict: "changes",
+          summary: "请修改",
+          viewedRound: 1,
+        });
+        const afterSubmit = await ports.liveSessions!(["conv-origin-1"]);
+        expect(afterSubmit["conv-origin-1"].state).toBe("running");
+
+        // 3. 桌面端开始跑工具调用；必须靠恢复的轻轮询感知到步骤更新
+        const changesBeforeStep = onLiveChange.mock.calls.length;
+        deskStep = "sleep 12 && echo r4b-live";
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(onLiveChange.mock.calls.length).toBeGreaterThan(
+          changesBeforeStep,
+        );
+        const liveStep = await ports.liveSessions!(["conv-origin-1"]);
+        expect(liveStep["conv-origin-1"].step).toBe(
+          "Bash: sleep 12 && echo r4b-live",
+        );
+
+        // 4. 桌面端转入 waiting 提问；轻轮询应更新问题文案并通知侧栏角标重数
+        const changesBeforeWait = onLiveChange.mock.calls.length;
+        deskState = "waiting";
+        deskAsk = "R4 live badge ok?";
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(onLiveChange.mock.calls.length).toBeGreaterThan(
+          changesBeforeWait,
+        );
+        expect(onWaitingChange).toHaveBeenCalledTimes(1);
+        const liveWait = await ports.liveSessions!(["conv-origin-1"]);
+        expect(liveWait["conv-origin-1"]).toMatchObject({
+          state: "waiting",
+          ask: "R4 live badge ok?",
+        });
+      } finally {
+        unsubLive();
+        offWaiting();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("桌面端未镜像会话在 idle 后经 liveSessions 查到变为 running，恢复轻轮询并在进入 waiting 时回调", async () => {
+    vi.useFakeTimers();
+    try {
+      let deskState: "idle" | "running" | "waiting" = "idle";
+      installBaseApi((path) => {
+        if (path === "/v1/agent-sessions/lookup") return { items: [] };
+        return undefined;
+      });
+      withRelayClientMock.mockImplementation(async (_target: string, fn) =>
+        fn({
+          request: async (method: unknown) => {
+            if (method === rpcMethods.sessionList) {
+              return {
+                sessions: [
+                  {
+                    conversationId: "conv-origin-1",
+                    peerFingerprint: "fp-mac",
+                    lifecycleState: deskState === "idle" ? "idle" : "running",
+                    waitingForInput: deskState === "waiting",
+                    latestSeq: 0n,
+                    lastMessageAt: 1700000095000n,
+                  },
+                ],
+              };
+            }
+            if (method === rpcMethods.sessionPull) {
+              return { cursor: 0n, hasMore: false, notifications: [] };
+            }
+            if (method === rpcMethods.sessionPendingWaiters) {
+              return {
+                askUserQuestions: [
+                  {
+                    requestId: "ask-lookup",
+                    questions: [
+                      { id: "q1", header: "确认", question: "继续执行吗？" },
+                    ],
+                  },
+                ],
+                toolPermissions: [],
+              };
+            }
+            return {};
+          },
+          attach: async (conv: string) => ({
+            conversationId: conv,
+            backendType: "claudecode",
+            lifecycleState: "running",
+            latestSeq: 0,
+          }),
+        }),
+      );
+
+      const ports = createWebReviewPorts();
+      await ports.get("rev-1");
+
+      const onLiveChange = vi.fn();
+      const onWaitingChange = vi.fn();
+      const unsubLive = ports.subscribeLive!(["conv-origin-1"], onLiveChange);
+      const offWaiting = subscribeReviewLiveWaitingChanges(onWaitingChange);
+
+      try {
+        await vi.advanceTimersByTimeAsync(0);
+        expect(onLiveChange).not.toHaveBeenCalled();
+
+        // 外部触发了一次 liveSessions 查表，发现会话进入 running
+        deskState = "running";
+        const runningMap = await ports.liveSessions!(["conv-origin-1"]);
+        expect(runningMap["conv-origin-1"].state).toBe("running");
+
+        // 随后桌面端进入 waiting；恢复后的轻轮询必须感知到并回调
+        deskState = "waiting";
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(onLiveChange).toHaveBeenCalled();
+        expect(onWaitingChange).toHaveBeenCalledTimes(1);
+      } finally {
+        unsubLive();
+        offWaiting();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

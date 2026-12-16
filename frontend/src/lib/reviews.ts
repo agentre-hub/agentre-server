@@ -11,6 +11,7 @@ import {
   AccountChannelSyncVersion,
   rpcMethods,
   sessionListFromProtobuf,
+  type EventFrame,
 } from "@agentre-hub/agentre-wire";
 import {
   collectWorkConversations,
@@ -26,7 +27,11 @@ import {
 
 import { api, ApiError, getCsrfToken } from "@/lib/api";
 import { fetchDevices, type DeviceItem } from "@/lib/devices";
-import { withRelayClient } from "@/lib/relayClientPool";
+import {
+  acquireRelayClient,
+  withRelayClient,
+  type RelayLease,
+} from "@/lib/relayClientPool";
 import { machineTarget } from "@/lib/relayTarget";
 import { noteArrangeLookup } from "@/lib/reviewArrange";
 import {
@@ -489,6 +494,20 @@ const relayStepSeen = new Map<string, string>();
 const lastKnownLive = new Map<string, LiveSessionState>();
 /** 最近一次经中继读到仍处于 running / waiting 的未镜像会话，供 subscribeLive 决定是否轻轮询。 */
 const relayActiveConvs = new Set<string>();
+/**
+ * 桌面端未镜像会话的通道实时帧监听（按设备指纹分组）：
+ * 桌面端 peerstream 的 sessionPull 只返回 attach 冻结的高水位（1..H），之后的同轮新工具调用与
+ * 轮次边界只经通道实时推送（onEvent / onRunResultDone）。因此在会话处于 running / waiting 期间
+ * 持有租约并把实时帧折进 relayStepSeen，离开活动态后释放租约。
+ */
+interface RelayLiveWatch {
+  lease: RelayLease | null;
+  ready: Promise<void>;
+  active: boolean;
+  convs: Set<string>;
+}
+const relayLiveWatches = new Map<string, RelayLiveWatch>();
+const relayWatchFpByConv = new Map<string, string>();
 
 /**
  * 有会话进出「等我回答」时要报信的地方（侧栏「审阅」角标）。只在桌面端的会话没有任何账号
@@ -701,7 +720,10 @@ function foldStepPage(
   conversationId: string,
   notifications: SessionPullNotifications,
 ): void {
+  const floor = relayStepCursor.get(conversationId) ?? 0;
   for (const notification of notifications) {
+    const seq = Number(notification?.seq ?? 0n);
+    if (Number.isFinite(seq) && seq > 0 && seq <= floor) continue;
     const payload = notification?.payload?.payload;
     if (!payload) continue;
     if (payload.case === "runResultDone") {
@@ -720,6 +742,126 @@ function foldStepPage(
       if (text) relayStepSeen.set(conversationId, text);
     }
   }
+}
+
+function foldLiveStepEvent(frame: EventFrame): void {
+  const conv = frame.conversationId;
+  if (!conv) return;
+  const fp = relayWatchFpByConv.get(conv);
+  if (!fp || !relayLiveWatches.get(fp)?.convs.has(conv)) return;
+  if (
+    typeof frame.seq === "number" &&
+    Number.isFinite(frame.seq) &&
+    frame.seq > (relayStepCursor.get(conv) ?? 0)
+  ) {
+    relayStepCursor.set(conv, frame.seq);
+  }
+  const raw = frame.event;
+  if (!raw || typeof raw !== "object") return;
+  const ev = raw as Record<string, unknown>;
+  const kind = ev.kind;
+  if (kind === "done" || kind === "user_message") {
+    relayStepSeen.delete(conv);
+    return;
+  }
+  if (kind === "tool_use_start" || kind === "tool_use") {
+    const name =
+      (typeof ev.name === "string" ? ev.name : "") ||
+      (typeof ev.toolName === "string" ? ev.toolName : "");
+    const text = formatToolActivityText(name, ev.input);
+    if (text) relayStepSeen.set(conv, text);
+  }
+}
+
+function foldLiveTurnBoundary(
+  conversationId: string | undefined,
+  seq: number | undefined,
+): void {
+  if (!conversationId) return;
+  const fp = relayWatchFpByConv.get(conversationId);
+  if (!fp || !relayLiveWatches.get(fp)?.convs.has(conversationId)) return;
+  if (
+    typeof seq === "number" &&
+    Number.isFinite(seq) &&
+    seq > (relayStepCursor.get(conversationId) ?? 0)
+  ) {
+    relayStepCursor.set(conversationId, seq);
+  }
+  relayStepSeen.delete(conversationId);
+}
+
+function unwatchRelayStep(conv: string): void {
+  const fp = relayWatchFpByConv.get(conv);
+  if (!fp) return;
+  relayWatchFpByConv.delete(conv);
+  const watch = relayLiveWatches.get(fp);
+  if (!watch) return;
+  watch.convs.delete(conv);
+  if (watch.convs.size > 0) return;
+  watch.active = false;
+  relayLiveWatches.delete(fp);
+  watch.lease?.release();
+}
+
+function cleanupFailedWatch(fp: string, watch: RelayLiveWatch): void {
+  if (relayLiveWatches.get(fp) !== watch) return;
+  relayLiveWatches.delete(fp);
+  for (const c of watch.convs) {
+    if (relayWatchFpByConv.get(c) === fp) {
+      relayWatchFpByConv.delete(c);
+    }
+  }
+}
+
+async function ensureRelayStepWatch(fp: string, conv: string): Promise<void> {
+  const prevFp = relayWatchFpByConv.get(conv);
+  if (prevFp && prevFp !== fp) {
+    unwatchRelayStep(conv);
+  }
+  relayWatchFpByConv.set(conv, fp);
+  const existing = relayLiveWatches.get(fp);
+  if (existing) {
+    existing.convs.add(conv);
+    await existing.ready;
+    return;
+  }
+  const watch: RelayLiveWatch = {
+    lease: null,
+    ready: Promise.resolve(),
+    active: true,
+    convs: new Set([conv]),
+  };
+  const ready = (async () => {
+    try {
+      const lease = await acquireRelayClient(
+        machineTarget(fp),
+        {
+          onEvent: (frame) => foldLiveStepEvent(frame),
+          onRunResultDone: (frame) =>
+            foldLiveTurnBoundary(frame.conversationId, frame.seq),
+          onTurnStarted: (frame) =>
+            foldLiveTurnBoundary(frame.conversationId, frame.seq),
+          onAutonomousTurnStarted: (frame) =>
+            foldLiveTurnBoundary(frame.conversationId, frame.seq),
+        },
+        { waitForConnect: false },
+      );
+      if (!lease) {
+        cleanupFailedWatch(fp, watch);
+        return;
+      }
+      if (!watch.active || relayLiveWatches.get(fp) !== watch) {
+        lease.release();
+        return;
+      }
+      watch.lease = lease;
+    } catch {
+      cleanupFailedWatch(fp, watch);
+    }
+  })();
+  watch.ready = ready;
+  relayLiveWatches.set(fp, watch);
+  await ready;
 }
 
 interface RelayLiveEntry {
@@ -775,6 +917,7 @@ async function fetchRelayLiveByDevice(
             let ask: string | undefined;
             let step: string | undefined;
             if (state === "waiting") {
+              await ensureRelayStepWatch(fp, conv);
               try {
                 const raw = await client.request(
                   rpcMethods.sessionPendingWaiters,
@@ -785,6 +928,7 @@ async function fetchRelayLiveByDevice(
                 // 单条待决查询失败降级为空文案，保留 waiting 状态本身。
               }
             } else if (state === "running") {
+              await ensureRelayStepWatch(fp, conv);
               try {
                 // 桌面端 sessionList 的 latestSeq 恒为 0，且 sessionPull 要求先 attach 建订阅；
                 // 使用 client.attach 复用客户端幂等缓存，避免每轮刷新重复注册订阅者。
@@ -824,8 +968,20 @@ async function fetchRelayLiveByDevice(
                   // 空页时对端回报的游标原样不动；没有前进就不再重拉同一页。
                   if (!Number.isFinite(next) || next <= from) break;
                   from = next;
-                  relayStepCursor.set(conv, from);
+                  if (from > (relayStepCursor.get(conv) ?? 0)) {
+                    relayStepCursor.set(conv, from);
+                  }
                   if (!pulled.hasMore) break;
+                }
+                // 同步推进 RelayClient 游标到已拉前沿（绝不回退）：桌面端 pull 追平高水位后
+                // 立刻经通道推送 > highWater 的实时帧，客户端游标落后会被 applyDedup 当跳号丢掉。
+                if (
+                  from > 0 &&
+                  typeof client.getCursor === "function" &&
+                  typeof client.setCursor === "function" &&
+                  client.getCursor(conv, peerFp || undefined) < from
+                ) {
+                  client.setCursor(conv, from, peerFp || undefined);
                 }
                 step = relayStepSeen.get(conv);
               } catch {
@@ -932,6 +1088,7 @@ async function runBatchLookup(
       if (!relay) {
         relayActiveConvs.delete(conv);
         relayStepSeen.delete(conv);
+        unwatchRelayStep(conv);
         lastKnownLive.set(conv, { state: "unknown", since: 0, queuedIds: [] });
         continue;
       }
@@ -940,6 +1097,7 @@ async function runBatchLookup(
       } else {
         relayActiveConvs.delete(conv);
         relayStepSeen.delete(conv);
+        unwatchRelayStep(conv);
         settleQueuedOnIdle(conv, queuedAtRequest.get(conv) ?? []);
       }
       noteArrangeLookup(conv, relay.state, requestedAt);
@@ -956,6 +1114,7 @@ async function runBatchLookup(
     relayActiveConvs.delete(conv);
     relayStepSeen.delete(conv);
     relayStepCursor.delete(conv);
+    unwatchRelayStep(conv);
     if (state === "unknown") {
       lastKnownLive.set(conv, { state: "unknown", since: 0, queuedIds: [] });
       continue;
@@ -1028,6 +1187,12 @@ export function resetLiveSessionsCache(): void {
   relayActiveConvs.clear();
   relayStepCursor.clear();
   relayStepSeen.clear();
+  for (const watch of relayLiveWatches.values()) {
+    watch.active = false;
+    watch.lease?.release();
+  }
+  relayLiveWatches.clear();
+  relayWatchFpByConv.clear();
   lookupInFlight = null;
   lookupPendingIds = new Set();
   lookupPendingDevices = new Map();
