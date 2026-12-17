@@ -11,8 +11,11 @@ import (
 	"github.com/go-sql-driver/mysql"
 )
 
-// errDupEntry 是 MySQL 的 ER_DUP_ENTRY。
-const errDupEntry = 1062
+// errDupEntry 是 MySQL 的 ER_DUP_ENTRY；errDeadlock 是 InnoDB 的 ER_LOCK_DEADLOCK。
+const (
+	errDupEntry = 1062
+	errDeadlock = 1213
+)
 
 // IsDuplicateKey 判断 err 是不是 index 这个唯一键上的重复键错误。
 //
@@ -30,4 +33,10 @@ func IsDuplicateKey(err error, index string) bool {
 	}
 	return strings.HasSuffix(myErr.Message, "'"+index+"'") ||
 		strings.HasSuffix(myErr.Message, "."+index+"'")
+}
+
+// IsDeadlock 判断 err 是不是 MySQL 死锁回滚错误（ERROR 1213），供写事务按需重试。
+func IsDeadlock(err error) bool {
+	var myErr *mysql.MySQLError
+	return errors.As(err, &myErr) && myErr.Number == errDeadlock
 }

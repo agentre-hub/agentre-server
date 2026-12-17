@@ -8,7 +8,9 @@ import adminSettings from "./adminSettings.json";
 import adminShell from "./adminShell.json";
 import adminUsage from "./adminUsage.json";
 import appShell from "./appShell.json";
+import apps from "./apps.json";
 import authLayout from "./authLayout.json";
+import automation from "./automation.json";
 import chat from "./chat.json";
 import common from "./common.json";
 import composer from "./composer.json";
@@ -21,6 +23,8 @@ import nav from "./nav.json";
 import notFound from "./notFound.json";
 import org from "./org.json";
 import overview from "./overview.json";
+import pluginOAuth from "./pluginOAuth.json";
+import plugins from "./plugins.json";
 import project from "./project.json";
 import reviews from "./reviews.json";
 import session from "./session.json";
@@ -45,7 +49,9 @@ export default {
   adminShell,
   adminUsage,
   appShell,
+  apps,
   authLayout,
+  automation,
   chat,
   common,
   composer,
@@ -58,6 +64,8 @@ export default {
   notFound,
   org,
   overview,
+  pluginOAuth,
+  plugins,
   project,
   reviews,
   session,

@@ -8,6 +8,7 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/activity_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/agent_session_entity"
+	"github.com/agentre-hub/agentre-server/internal/model/entity/app_share_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/attachment_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_facts_entity"
@@ -81,6 +82,8 @@ var purgeSteps = []purgeStep{
 	{entity: &device_token_entity.DeviceToken{}, where: "device_id IN (SELECT `id` FROM `devices` WHERE user_id=?)"},
 	{entity: &device_facts_entity.DeviceFacts{}, where: "user_id=?"},
 	{entity: &portforward_link_entity.PortForwardLink{}, where: "user_id=?"},
+	{entity: &app_share_entity.AppShareContent{}, where: "user_id=?"},
+	{entity: &app_share_entity.AppShare{}, where: "user_id=?"},
 	// device_flow_codes 的主键是 device_code，只有 authorized_user_id 记得账号
 	{entity: &device_flow_entity.DeviceFlowCode{}, where: "authorized_user_id=?"},
 	{entity: &device_entity.Device{}, where: "user_id=?"},

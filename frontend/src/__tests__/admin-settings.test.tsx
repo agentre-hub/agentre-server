@@ -72,6 +72,8 @@ const DEFAULTS = {
     passkey_login_per_ip: 10,
     introspect_per_account: 300,
     engine_lease_per_device: 60,
+    automation_hook_per_ip: 600,
+    automation_hook_per_token: 60,
   },
   network: { trusted_proxies: [], port_forward_domain: "" },
   release: {
@@ -484,6 +486,8 @@ describe("admin settings", () => {
       "passkey_login_per_ip",
       "introspect_per_account",
       "engine_lease_per_device",
+      "automation_hook_per_ip",
+      "automation_hook_per_token",
       "trusted_proxies",
       "port_forward_domain",
       "release_enabled",

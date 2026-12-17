@@ -19,7 +19,7 @@ import (
 )
 
 // 迁移里的建表语句**就是**这套 schema 的全部（0.1.0 首发是账号、设备、同步、会话四份
-// 按领域划分的基线）。于是
+// 按领域划分的基线，其后在末尾追加新迁移）。于是
 // 「实体上加了一个字段、迁移里没有对应列」不再是"下一次迁移会补上"，而是直接在第一次
 // INSERT 上炸。这条守卫把两边对上：实体的每个列都要在 schema 里存在，建表语句的每张表
 // 也都要有实体认领（有实体才谈得上漂移）。
@@ -27,9 +27,10 @@ import (
 // 守卫读的是**建表语句**。将来某条补丁迁移改动了列（加列、改名、删列），这里要跟着学会
 // 重放那一类语句，否则守卫会对着建表时的旧形态比对——那时它给出的绿色是假的。
 
-// createTableBlock 匹配一条建表语句。基线里的写法统一是 `CREATE TABLE <name> (` 开头、
-// `) ENGINE=` 收尾，中间是列与键的定义。
-var createTableBlock = regexp.MustCompile(`(?s)CREATE TABLE (?:\x60(\w+)\x60|(\w+)) \((.*?)\n\s*\) ENGINE`)
+// createTableBlock 匹配一条建表语句。基线里统一是 `CREATE TABLE <name> (` 开头，追加的
+// 多表迁移可带 `IF NOT EXISTS`（MySQL 非事务 DDL 中断后重跑安全），统一以 `) ENGINE=`
+// 收尾，中间是列与键的定义。
+var createTableBlock = regexp.MustCompile(`(?s)CREATE TABLE (?:IF NOT EXISTS )?(?:\x60(\w+)\x60|(\w+)) \((.*?)\n\s*\) ENGINE`)
 
 // columnDefinition 认一行列定义：行内第一个 token 是列名（可能带反引号），后面跟着类型。
 //
@@ -37,8 +38,12 @@ var createTableBlock = regexp.MustCompile(`(?s)CREATE TABLE (?:\x60(\w+)\x60|(\w
 // 它的第一个 token 以逗号结尾，靠这一点与真正的列定义区分开。
 var columnDefinition = regexp.MustCompile(`^\s*\x60?(\w+)\x60?[ \t]+\S`)
 
-// addColumn 认一条补丁迁移里的加列语句（devices.display_name 就是这么加的）。
-var addColumn = regexp.MustCompile(`(?is)ALTER TABLE\s+\x60?(\w+)\x60?\s+ADD COLUMN\s+\x60?(\w+)\x60?`)
+// alterTable / addColumnClause 认一条补丁迁移里的加列语句（含一条 ALTER TABLE 里
+// 连续多个 ADD COLUMN 的写法）。
+var (
+	alterTable      = regexp.MustCompile(`(?is)ALTER TABLE\s+\x60?(\w+)\x60?`)
+	addColumnClause = regexp.MustCompile(`(?is)\bADD COLUMN\s+\x60?(\w+)\x60?`)
+)
 
 // ddlKeyPrefixes 是建表语句里不是列的那些行。
 var ddlKeyPrefixes = []string{"PRIMARY ", "UNIQUE ", "KEY ", "INDEX ", "CONSTRAINT ", "FOREIGN ", "CHECK ", "--"}
@@ -86,8 +91,13 @@ func parseBaselineDDL(t *testing.T) map[string]map[string]bool {
 		// 文件名以迁移编号开头，Glob 按字典序交回，于是加列/改名按它们真正执行的先后生效。
 		// 同一条语句里先加后改：一次迁移若既加了一列又改了它的名字，最终留下的是改后的名字。
 		for _, sql := range migrateSQL(t, path, source) {
-			for _, match := range addColumn.FindAllStringSubmatch(sql, -1) {
-				table, column := match[1], match[2]
+			tableMatch := alterTable.FindStringSubmatch(sql)
+			if tableMatch == nil {
+				continue
+			}
+			table := tableMatch[1]
+			for _, match := range addColumnClause.FindAllStringSubmatch(sql, -1) {
+				column := match[1]
 				columns := tables[table]
 				require.NotNilf(t, columns, "%s 给 %s 加列，但此前的 schema 里没有这张表，守卫会静默不生效",
 					filepath.Base(path), table)

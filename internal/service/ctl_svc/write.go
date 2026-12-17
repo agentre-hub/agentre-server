@@ -11,6 +11,7 @@ import (
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/agentre-hub/agentre/pkg/wire/agentrewire"
+	"github.com/agentre-hub/agentre/pkg/wire/ctldoc"
 	"github.com/cago-frame/cago/pkg/logger"
 	"github.com/cago-frame/cago/pkg/utils/httputils"
 	"go.uber.org/zap"
@@ -72,6 +73,22 @@ func (s *ctlSvc) write(
 		if w.next, err = mergeDoc(kind, op, w.cur, req.GetResource(), fields); err != nil {
 			return nil, err
 		}
+		// 自动化新建没写执行设备时默认到发起请求的那台桌面端；其余情况一律要求指名一台
+		// 账号里的桌面端（server 没有「本机」）。设备名在出审批之前就解析成指纹。
+		if kind == agentrewire.CtlKind_CTL_KIND_AUTOMATION {
+			if op == agentrewire.CtlOp_CTL_OP_CREATE && !slices.Contains(fields, "executionDevice") &&
+				w.next.GetAutomation().GetExecutionDevice() == "" && st.caller != nil &&
+				st.caller.Kind == device_entity.KindDesktop {
+				w.next.GetAutomation().ExecutionDevice = st.caller.Fingerprint
+				fields = append(fields, "executionDevice")
+			}
+			if err := w.resolveAutomationDevices(ctx, fields); err != nil {
+				return nil, err
+			}
+			if err := checkAutomationSecretValues(ctx, w.next.GetAutomation()); err != nil {
+				return nil, err
+			}
+		}
 		if p := w.next.GetProject(); p != nil && op == agentrewire.CtlOp_CTL_OP_UPDATE &&
 			(len(req.GetAddMemberAgentIds()) > 0 || len(req.GetRemoveMemberAgentIds()) > 0) {
 			p.MemberAgentIds = mergeMembers(p.GetMemberAgentIds(), req.GetAddMemberAgentIds(), req.GetRemoveMemberAgentIds())
@@ -90,6 +107,9 @@ func (s *ctlSvc) write(
 		}
 		if change.Fields, err = st.fieldChanges(kind, w.cur, w.next, fields); err != nil {
 			return nil, err
+		}
+		if kind == agentrewire.CtlKind_CTL_KIND_AUTOMATION {
+			ctldoc.RedactAutomationChange(change, w.next.GetAutomation())
 		}
 		if w.cur == nil {
 			change.Name = st.label(w.next)
@@ -225,6 +245,8 @@ func (w *kindWrite) execute(ctx context.Context) (int64, error) {
 		return w.provider(ctx)
 	case agentrewire.CtlKind_CTL_KIND_MODEL:
 		return w.model(ctx)
+	case agentrewire.CtlKind_CTL_KIND_AUTOMATION:
+		return w.automation(ctx)
 	default:
 		return w.engine(ctx)
 	}

@@ -5,6 +5,7 @@ import (
 	"io"
 
 	"github.com/agentre-hub/agentre-server/internal/service/attachment_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/automation_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/git_repo_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/review_svc"
@@ -72,4 +73,12 @@ type GitHost interface {
 	Heads(ctx context.Context, userID int64, projectSyncID string) (*git_repo_svc.HeadsResult, error)
 	Range(ctx context.Context, userID int64, projectSyncID, base, head string, direct bool) (*git_repo_svc.RangeResult, error)
 	Merge(ctx context.Context, userID int64, projectSyncID string, in git_repo_svc.MergeInput) (*git_repo_svc.MergeResult, error)
+}
+
+// AutomationWriter 是自动化定义的写路径（automation_svc.Definitions() 结构性满足它）。
+// server 执行器不写脚本、不跑自动化，只把定义落进 sync_objects。
+type AutomationWriter interface {
+	Create(ctx context.Context, userID int64, fields map[string]any) (*automation_svc.AutomationWriteResult, error)
+	Update(ctx context.Context, userID int64, syncID string, fields map[string]any) (*automation_svc.AutomationWriteResult, error)
+	Delete(ctx context.Context, userID int64, syncID string) (*automation_svc.AutomationWriteResult, error)
 }

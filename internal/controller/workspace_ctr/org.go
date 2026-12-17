@@ -52,6 +52,12 @@ func putInt(m map[string]any, key string, v *int) {
 	}
 }
 
+func putBool(m map[string]any, key string, v *bool) {
+	if v != nil {
+		m[key] = *v
+	}
+}
+
 func departmentFields(f api.DepartmentFields) map[string]any {
 	m := make(map[string]any, 7)
 	putString(m, "name", f.Name)
@@ -65,7 +71,7 @@ func departmentFields(f api.DepartmentFields) map[string]any {
 }
 
 func agentFields(f api.AgentFields) map[string]any {
-	m := make(map[string]any, 9)
+	m := make(map[string]any, 10)
 	putString(m, "name", f.Name)
 	putString(m, "description", f.Description)
 	putString(m, "avatar_color", f.AvatarColor)
@@ -74,6 +80,7 @@ func agentFields(f api.AgentFields) map[string]any {
 	putString(m, "parent_agent_sync_id", f.ParentAgentSyncID)
 	putString(m, "prompt_json", f.PromptJSON)
 	putString(m, "tools_json", f.ToolsJSON)
+	putBool(m, "ui_enabled", f.UIEnabled)
 	if f.Engine != nil {
 		m["engine"] = agentEngineFields(*f.Engine)
 	}

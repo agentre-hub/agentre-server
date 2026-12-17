@@ -269,52 +269,139 @@ const (
 	AdminDeviceFilterTooWide = 31409
 )
 
-// 审阅 31500~31599（与 pkg/syncwire/review 的结构化错误码一一对应）
+// 应用分享 31500~31599
+const (
+	// AppShareDomainNotConfigured 服务端未配置应用域名（port_forward_domain），无法开启或轮换分享。
+	AppShareDomainNotConfigured = 31500
+	// AppShareNotFound 分享不存在或不属于当前账号。
+	AppShareNotFound = 31501
+	// AppShareAgentAckRequired 未声明区分访客且可使用 agent 的程序应用，需显式确认后才能分享。
+	AppShareAgentAckRequired = 31502
+	// AppSharePasswordTooShort 分享密码不足 6 个字符。
+	AppSharePasswordTooShort = 31503
+	// AppShareContentTooLarge 网页应用分享内容超过 1 MiB 上限。
+	AppShareContentTooLarge = 31504
+	// AppShareContentRequired 开启网页应用分享时必须提供网页内容。
+	AppShareContentRequired = 31505
+	// AppShareInvalidExpiry 有效期取值不在允许的枚举范围（1d / 7d / 30d / forever）。
+	AppShareInvalidExpiry = 31506
+	// AppSharePasswordTooLong 分享密码超过 bcrypt 可完整处理的 72 字节上限。
+	AppSharePasswordTooLong = 31507
+)
+
+// 插件与市场来源工作区写通道 31600~31699
+const (
+	// PluginKeyExists 同账号下已存在相同标识（key）的存活插件。
+	PluginKeyExists = 31600
+	// PluginVersionConflict 插件在编辑期间已被其他端更新（expected_version 不匹配）。
+	PluginVersionConflict = 31601
+	// PluginSourceExists 同账号下已存在相同地址与分支的市场来源。
+	PluginSourceExists = 31602
+)
+
+// 自动化 31700~31799（规格 2026-12-10-automation「触发收件箱」「Webhook」）
+const (
+	// AutomationInboxFull 这条自动化的收件箱已经排满（执行设备长时间离线或取走得太慢），
+	// 不再接受新事件。已排队的一条都不丢；界面据此提示稍后再试。
+	AutomationInboxFull = 31700
+	// AutomationWebhookUnavailable 这个部署此刻发不出 Webhook 地址：没配公网地址
+	// （server.public_url），或没装加密密钥（地址要封存 token 才存得下）。两种原因
+	// 对用户是同一件事——换个别的地方部署、或让管理员补配置。
+	AutomationWebhookUnavailable = 31701
+	// AutomationWebhookDisabled 这条自动化没开「Webhook」触发：地址只在它开着的时候
+	// 存在，开之前不生成。
+	AutomationWebhookDisabled = 31702
+	// AutomationWebhookSecretTooLong 签名密钥超过 256 字节。就地拒绝而不是截断——截断
+	// 过的密钥只会让每一个请求都对不上。
+	AutomationWebhookSecretTooLong = 31703
+	// 以下是一条自动化定义被拒的具体原因。web 控制台据此把错误落到对应字段；ctl 把
+	// 同一句话按 agrctl 请求的语言印给用户。消息里从不出现同步标识或设备指纹。
+	AutomationNameRequired = 31704
+	// AutomationNameDuplicated 名称在账号内已被另一条自动化占用。
+	AutomationNameDuplicated = 31705
+	// AutomationAgentRequired 定义没有选择 Agent。
+	AutomationAgentRequired = 31706
+	// AutomationAgentNotFound 这次写入提到的 Agent 不在账号里或已删除。
+	AutomationAgentNotFound = 31707
+	// AutomationPromptRequired 定义没有提示词。
+	AutomationPromptRequired = 31708
+	// AutomationExecutionDeviceRequired 定义没有执行设备：账号里必须指名一台桌面端。
+	AutomationExecutionDeviceRequired = 31709
+	// AutomationExecutionDeviceInvalid 执行设备不是这个账号里在用的桌面端。
+	AutomationExecutionDeviceInvalid = 31710
+	// AutomationInvalidSchedule cron 不是 5 段表达式，或永远不会到点。
+	AutomationInvalidSchedule = 31711
+	// AutomationInvalidTimezone 定时时区无法加载。
+	AutomationInvalidTimezone = 31712
+	// AutomationInvalidInterpreter 数据源解释器不在共享 allowlist 里。
+	AutomationInvalidInterpreter = 31713
+	// AutomationScriptRequired 数据源开着但没有脚本。
+	AutomationScriptRequired = 31714
+	// AutomationInvalidEnv 环境变量缺键或形状不合法。
+	AutomationInvalidEnv = 31715
+	// AutomationSecretValueRefused 密钥环境变量带着值：值只能留在执行设备上。参数是键。
+	AutomationSecretValueRefused = 31716
+	// AutomationSessionDeviceInvalid 会话设备不是这个账号里能跑会话的设备。
+	AutomationSessionDeviceInvalid = 31717
+	// AutomationProjectNotFound 这次写入提到的项目不在账号里或已删除。
+	AutomationProjectNotFound = 31718
+	// AutomationEngineProfileNotFound 这次写入提到的引擎配置不在账号里或已删除。
+	AutomationEngineProfileNotFound = 31719
+	// AutomationProviderNotFound 这次写入提到的供应商不在账号里或已删除。
+	AutomationProviderNotFound = 31720
+	// AutomationModelNotFound 这次写入提到的模型不在供应商的模型列表里。
+	AutomationModelNotFound = 31721
+)
+
+// 审阅 31800~31899（与 pkg/syncwire/review 的结构化错误码一一对应）。
+//
+// 31500 段位归应用分享：它随 #56 先合入 main、编号已经发出，桌面端 server_svc/appshare.go 也按
+// 数值认它；审阅码此前没有任何客户端按数值分支，合并时由审阅让位、整体后移到空着的 31800 段。
 const (
 	// ReviewNothingToReview 没有可审阅的交付物，或源分支与基线分支之间没有新提交。
-	ReviewNothingToReview = 31500
+	ReviewNothingToReview = 31800
 	// ReviewNothingNew 请求重审时既无新提交、也无交付物或说明变化。
-	ReviewNothingNew = 31501
+	ReviewNothingNew = 31801
 	// ReviewNeedsContent 提交「需修改」时既没有整体意见、附件，也没有评论或要改的清单项。
-	ReviewNeedsContent = 31502
+	ReviewNeedsContent = 31802
 	// ReviewNeedsFixer 提交「需修改」但没有来源会话也没有指定修复 Agent。
-	ReviewNeedsFixer = 31503
+	ReviewNeedsFixer = 31803
 	// ReviewNotOpen 审阅已合并或已关闭，不再接受该操作。
-	ReviewNotOpen = 31504
+	ReviewNotOpen = 31804
 	// ReviewNotReviewer 操作者不是该审阅指定的审阅者。
-	ReviewNotReviewer = 31505
+	ReviewNotReviewer = 31805
 	// ReviewNotApproved 审阅尚未通过，不能记录合并。
-	ReviewNotApproved = 31506
+	ReviewNotApproved = 31806
 	// ReviewSourceMoved 源分支头提交已变化，与通过时的提交不一致。
-	ReviewSourceMoved = 31507
+	ReviewSourceMoved = 31807
 	// ReviewWrongStatus 当前审阅状态不允许执行该操作。
-	ReviewWrongStatus = 31508
+	ReviewWrongStatus = 31808
 	// ReviewAmbiguousID 短标识命中了多条审阅。
-	ReviewAmbiguousID = 31509
+	ReviewAmbiguousID = 31809
 	// ReviewNotFound 审阅、对话串、评论或清单项不存在（或不属于当前账号）。
-	ReviewNotFound = 31510
+	ReviewNotFound = 31810
 	// ReviewThreadNotDraft 仅草稿对话串支持编辑或删除。
-	ReviewThreadNotDraft = 31511
+	ReviewThreadNotDraft = 31811
 	// ReviewThreadIsDraft 仅已发布的对话串支持标记已解决或重新打开。
-	ReviewThreadIsDraft = 31512
+	ReviewThreadIsDraft = 31812
 	// ReviewNeedsReason 部分完成或未做的完成清单项缺少原因说明。
-	ReviewNeedsReason = 31513
+	ReviewNeedsReason = 31813
 	// ReviewTooMany 附件或完成清单条目数量超过上限。
-	ReviewTooMany = 31514
+	ReviewTooMany = 31814
 	// ReviewTooLarge 交付说明、评论正文或附件体积超过上限。
-	ReviewTooLarge = 31515
+	ReviewTooLarge = 31815
 	// ReviewMarksNotApproved 存在标为「要改」的完成清单项，不能通过审阅。
-	ReviewMarksNotApproved = 31516
+	ReviewMarksNotApproved = 31816
 	// ReviewStaleRound 审阅已交付新一轮，不能对旧轮次点通过。
-	ReviewStaleRound = 31517
+	ReviewStaleRound = 31817
 	// ReviewHasVerdict 该审阅者已在本轮给出结论，不能移开。
-	ReviewHasVerdict = 31518
+	ReviewHasVerdict = 31818
 	// ReviewLastReviewer 至少需要保留一位审阅者。
-	ReviewLastReviewer = 31519
+	ReviewLastReviewer = 31819
 	// ReviewNoCode 无代码审阅不支持合并操作。
-	ReviewNoCode = 31520
+	ReviewNoCode = 31820
 	// ReviewAttachmentMissing 引用的附件在本账号下尚未上传。
-	ReviewAttachmentMissing = 31521
+	ReviewAttachmentMissing = 31821
 	// ReviewCommentCannotWithdraw 仅允许撤回本人发出、仍在排队且不是对话串首条的评论。
-	ReviewCommentCannotWithdraw = 31522
+	ReviewCommentCannotWithdraw = 31822
 )

@@ -283,6 +283,8 @@ func (s *engineSvc) Snapshot(ctx context.Context, userID int64, fingerprint stri
 		sync_entity.KindLLMProvider, syncwire.KindEngineProfile, syncwire.KindDeviceCLIPath,
 		// 成员一节：成员行与解析生效引擎配置要的部门行。
 		sync_entity.KindAgent, sync_entity.KindDepartment,
+		// 插件一节：账号下全部同步插件（启用与停用都在，不含密钥值；仅此设备插件本就不进同步）。
+		sync_entity.KindPlugin,
 	})
 	if err != nil {
 		return nil, err
@@ -293,6 +295,7 @@ func (s *engineSvc) Snapshot(ctx context.Context, userID int64, fingerprint stri
 		EngineProfiles: []syncwire.SnapshotEngineProfile{},
 		CLIPaths:       []syncwire.SnapshotCLIPath{},
 		Members:        []syncwire.SnapshotMember{},
+		Plugins:        []syncwire.SnapshotPlugin{},
 	}
 	for _, row := range rows {
 		if row.IsDeleted() {
@@ -321,7 +324,12 @@ func (s *engineSvc) Snapshot(ctx context.Context, userID int64, fingerprint stri
 			if json.Unmarshal([]byte(row.Payload), &p) != nil {
 				continue
 			}
-			member := syncwire.SnapshotMember{SyncID: row.SyncID, MemberOverride: p.Engine.MemberOverride}
+			member := syncwire.SnapshotMember{
+				SyncID:         row.SyncID,
+				Name:           p.Name,
+				UIEnabled:      p.UIEnabledOrDefault(),
+				MemberOverride: p.Engine.MemberOverride,
+			}
 			// 生效的引擎配置：成员 › 部门链 › 账号默认，与派发、组织面读侧同一份共享规则。
 			if profile := engines.Resolve(dispatch.MemberRefs[string]{
 				Profile:    p.Engine.EngineProfileSyncID,
@@ -330,6 +338,11 @@ func (s *engineSvc) Snapshot(ctx context.Context, userID int64, fingerprint stri
 				member.EngineProfileSyncID = profile.SyncID
 			}
 			out.Members = append(out.Members, member)
+		case sync_entity.KindPlugin:
+			var p syncwire.PluginPayload
+			if json.Unmarshal([]byte(row.Payload), &p) == nil {
+				out.Plugins = append(out.Plugins, syncwire.SnapshotPlugin{SyncID: row.SyncID, PluginPayload: p})
+			}
 		}
 	}
 	return out, nil

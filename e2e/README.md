@@ -85,7 +85,11 @@ The suite deliberately stays at these baseline categories:
    and single-consumption behaviour;
 6. account-session listing and logout lifecycle;
 7. core-page layout without horizontal overflow on desktop and mobile;
-8. embedded SPA fallback plus missing-asset HTTP 404 behaviour.
+8. embedded SPA fallback plus missing-asset HTTP 404 behaviour;
+9. sharing a synced web app: an anonymous visitor passes the share password, sees the
+   app, cannot send messages, and gets 404 after sharing is turned off. It runs
+   in the mobile project, whose account the desktop smoke's fresh-account assertions
+   never see.
 
 It does **not** cover agentred, the Wails desktop app, relay/WebSocket delivery,
 multi-end synchronization, GitHub OAuth against GitHub, load/performance,
@@ -101,13 +105,15 @@ calls go directly to the formal server; there are no route mocks.
 
 Cleanup is run-scoped and follows foreign-key order. It deletes only the current
 run's device tokens, device flows, synchronization data, saved sessions, passkeys, devices,
-identity, user, Redis session, account session index, and the authorize rate-limit key
-created with the run's reserved fixture IP. It never issues `DROP
+automation runs, automation inbox events, automation webhooks, identity, user, Redis
+session, account session index, and the authorize rate-limit key created with the run's
+reserved fixture IP. It never issues `DROP
 DATABASE`, `TRUNCATE`, `FLUSHDB`, or `FLUSHALL`, and concurrent runs do not delete
 each other's data.
 
 After deletion, the fixture tool independently counts residue for the current
-run. Any remaining user, flow, device, token, or session makes the command fail;
+run. Any remaining user, flow, device, token, session, automation run, inbox event,
+or webhook row makes the command fail;
 diagnostics report only residue types and counts, not cookies, tokens, or
 personal data.
 

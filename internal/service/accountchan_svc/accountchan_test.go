@@ -242,3 +242,31 @@ func TestPendingLeaseRevocationsMergeIntoTheirUnion(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 }
+
+// 收件箱提醒是**账号级、按帧上的设备指纹自筛**的信号：server 不知道一条 WebSocket
+// 背后是哪台桌面端（客户端连接没有机器身份），所以帧照常发给每条连接，点名本机的
+// 那一端自己去拉；空列表不指向任何设备。压在信箱里的几条合成设备并集——漏掉一台
+// 就是那台机器要等到兜底轮询。
+func TestAutomationInboxFrameCarriesDeviceFingerprintsAndMergesTheirUnion(t *testing.T) {
+	require.Equal(t, "automation_inbox", FrameTypeAutomationInbox)
+
+	frame := Frame{Type: FrameTypeAutomationInbox, Devices: []string{"fp-a"}}
+	payload, err := frame.Encode()
+	require.NoError(t, err)
+	require.JSONEq(t, `{"type":"automation_inbox","version":0,"devices":["fp-a"]}`, string(payload))
+	decoded, err := DecodeFrame(payload)
+	require.NoError(t, err)
+	require.Equal(t, frame, decoded)
+
+	box := newSignalBox()
+	box.offer(Frame{Type: FrameTypeAutomationInbox, Devices: []string{"fp-a"}})
+	box.offer(Frame{Type: FrameTypeAutomationInbox, Devices: []string{" fp-b ", "fp-a"}})
+
+	require.Equal(t, Frame{Type: FrameTypeAutomationInbox, Devices: []string{"fp-a", "fp-b"}},
+		receiveFrame(t, box.signals(), "两条收件箱提醒没有合成设备并集"))
+	select {
+	case frame := <-box.signals():
+		t.Fatalf("合并之后信箱里不该再有别的信号：%+v", frame)
+	case <-time.After(50 * time.Millisecond):
+	}
+}

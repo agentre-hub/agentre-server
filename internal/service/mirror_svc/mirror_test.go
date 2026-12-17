@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -1122,6 +1123,93 @@ func TestSync_StoresSessionCLIModelSelection(t *testing.T) {
 	got = r.upserts[len(r.upserts)-1]
 	assert.Empty(t, got.CLIModelMode)
 	assert.Empty(t, got.CLIModel)
+}
+
+// Given 对端在会话摘要里带了应用或插件来源；When 镜像同步；Then 合法来源按原样清洗落库，
+// 后续对端不带来源时三列同步清空。
+func TestSync_StoresAndClearsSessionOrigin(t *testing.T) {
+	r := newRig(t)
+
+	// 应用来源：保留 kind 与 name，person 置空。
+	appSess := runningSession(conv42, "巡检状态")
+	appSess.Origin = &agentrewire.TurnOrigin{Kind: "app", Name: "状态面板", Person: "忽略"}
+	r.relay.sessions = []*agentrewire.SessionSummary{appSess}
+	require.NoError(t, r.mirror.Sync(context.Background(),
+		[]SavedSession{{ConversationID: conv42}}))
+	require.NotEmpty(t, r.upserts)
+	got := r.upserts[len(r.upserts)-1]
+	assert.Equal(t, "app", got.OriginKind)
+	assert.Equal(t, "状态面板", got.OriginName)
+	assert.Empty(t, got.OriginPerson)
+
+	// 插件来源：带绑定人名。
+	r.upserts = nil
+	pluginSess := runningSession(conv42, "巡检状态")
+	pluginSess.Origin = &agentrewire.TurnOrigin{Kind: "plugin", Name: "Telegram", Person: "小明"}
+	r.relay.sessions = []*agentrewire.SessionSummary{pluginSess}
+	require.NoError(t, r.mirror.Sync(context.Background(),
+		[]SavedSession{{ConversationID: conv42}}))
+	require.NotEmpty(t, r.upserts)
+	got = r.upserts[len(r.upserts)-1]
+	assert.Equal(t, "plugin", got.OriginKind)
+	assert.Equal(t, "Telegram", got.OriginName)
+	assert.Equal(t, "小明", got.OriginPerson)
+
+	// 未设来源：三列清空。
+	r.upserts = nil
+	r.relay.sessions = []*agentrewire.SessionSummary{runningSession(conv42, "巡检状态")}
+	require.NoError(t, r.mirror.Sync(context.Background(),
+		[]SavedSession{{ConversationID: conv42}}))
+	require.NotEmpty(t, r.upserts)
+	got = r.upserts[len(r.upserts)-1]
+	assert.Empty(t, got.OriginKind)
+	assert.Empty(t, got.OriginName)
+	assert.Empty(t, got.OriginPerson)
+}
+
+// Given 对端送来非法来源种类、空名称或含控制字符与超长文本的来源；When 镜像同步；
+// Then 非法值按三空存库，合法来源去除控制字符、裁剪空白并按 255 rune 截断。
+func TestSync_SanitizesSessionOrigin(t *testing.T) {
+	t.Run("非法种类与空名称落三空", func(t *testing.T) {
+		for _, origin := range []*agentrewire.TurnOrigin{
+			{Kind: "webhook", Name: "Bot", Person: "Alice"},
+			{Kind: "", Name: "Bot"},
+			{Kind: "app", Name: "   \n\t\x00  "},
+			{Kind: "plugin", Name: "", Person: "Alice"},
+		} {
+			r := newRig(t)
+			s := runningSession(conv42, "测试")
+			s.Origin = origin
+			r.relay.sessions = []*agentrewire.SessionSummary{s}
+			require.NoError(t, r.mirror.Sync(context.Background(),
+				[]SavedSession{{ConversationID: conv42}}))
+			require.NotEmpty(t, r.upserts)
+			got := r.upserts[len(r.upserts)-1]
+			assert.Empty(t, got.OriginKind)
+			assert.Empty(t, got.OriginName)
+			assert.Empty(t, got.OriginPerson)
+		}
+	})
+
+	t.Run("去除控制字符、裁剪空白并按255字符截断", func(t *testing.T) {
+		r := newRig(t)
+		longName := "  " + strings.Repeat("龙", 260) + "\n\x00\t "
+		longPerson := "\r\x07 " + strings.Repeat("人", 270) + "  "
+		s := runningSession(conv42, "测试")
+		s.Origin = &agentrewire.TurnOrigin{
+			Kind:   " plugin ",
+			Name:   longName,
+			Person: longPerson,
+		}
+		r.relay.sessions = []*agentrewire.SessionSummary{s}
+		require.NoError(t, r.mirror.Sync(context.Background(),
+			[]SavedSession{{ConversationID: conv42}}))
+		require.NotEmpty(t, r.upserts)
+		got := r.upserts[len(r.upserts)-1]
+		assert.Equal(t, "plugin", got.OriginKind)
+		assert.Equal(t, strings.Repeat("龙", 255), got.OriginName)
+		assert.Equal(t, strings.Repeat("人", 255), got.OriginPerson)
+	})
 }
 
 // 对端没报这两格（会话没选模型、跟随 Agent 绑定）→ 如实留空。

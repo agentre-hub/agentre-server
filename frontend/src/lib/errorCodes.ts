@@ -89,6 +89,41 @@ export const ADMIN_CODES = {
 } as const;
 
 /**
+ * 自动化段位（31700 起）里网页控制台要按码处置的那几个（规格 2026-12-10-automation）。
+ *
+ * 定义被拒的 31704–31721 每一条都落到编辑器的一个字段上（见 `lib/automations.ts`
+ * 的 `FIELD_BY_ERROR_CODE`）；31700 与 31701 不是字段错误，它们是「这次触发没送出去」
+ * 与「这个部署发不出地址」——页面级提示。名称与 code.go 的 Go 常量逐字相同，
+ * `__tests__/error-code-contract.test.ts` 拿名字对回显式编号。
+ */
+export const AUTOMATION_CODES = {
+  /** 这条自动化的收件箱排满了：执行设备太久没来取。 */
+  AutomationInboxFull: 31700,
+  /** 这个部署发不出 Webhook 地址（没配公网地址或没装加密密钥）。 */
+  AutomationWebhookUnavailable: 31701,
+  AutomationWebhookDisabled: 31702,
+  AutomationWebhookSecretTooLong: 31703,
+  AutomationNameRequired: 31704,
+  AutomationNameDuplicated: 31705,
+  AutomationAgentRequired: 31706,
+  AutomationAgentNotFound: 31707,
+  AutomationPromptRequired: 31708,
+  AutomationExecutionDeviceRequired: 31709,
+  AutomationExecutionDeviceInvalid: 31710,
+  AutomationInvalidSchedule: 31711,
+  AutomationInvalidTimezone: 31712,
+  AutomationInvalidInterpreter: 31713,
+  AutomationScriptRequired: 31714,
+  AutomationInvalidEnv: 31715,
+  AutomationSecretValueRefused: 31716,
+  AutomationSessionDeviceInvalid: 31717,
+  AutomationProjectNotFound: 31718,
+  AutomationEngineProfileNotFound: 31719,
+  AutomationProviderNotFound: 31720,
+  AutomationModelNotFound: 31721,
+} as const;
+
+/**
  * `describeFailure` 按码分类的那几个（规格 2026-11-05-ux-polish W5）。
  *
  * 散在两个段位里：通用段位（30000 起）的未登录 / 无权限，中继段位（30400 起）的
@@ -104,4 +139,38 @@ export const FAILURE_CODES = {
   RelayDaemonNotFound: 30400,
   /** 那台设备此刻不在线。 */
   RelayDaemonOffline: 30401,
+} as const;
+
+/**
+ * 应用分享管理段位（31500 起）的业务码，供分享弹窗与端口适配层分支。
+ */
+export const APP_SHARE_CODES = {
+  /** 服务端未配置应用域名（port_forward_domain）。 */
+  AppShareDomainNotConfigured: 31500,
+  /** 分享不存在或不属于当前账号。 */
+  AppShareNotFound: 31501,
+  /** 未声明区分访客且可使用 agent 的程序应用需先确认风险。 */
+  AppShareAgentAckRequired: 31502,
+  /** 分享密码不足 6 位。 */
+  AppSharePasswordTooShort: 31503,
+  /** 网页应用分享内容超过 1 MiB 上限。 */
+  AppShareContentTooLarge: 31504,
+  /** 开启网页应用分享时必须提供网页内容。 */
+  AppShareContentRequired: 31505,
+  /** 有效期取值非法。 */
+  AppShareInvalidExpiry: 31506,
+  /** 分享密码超过 72 字节上限。 */
+  AppSharePasswordTooLong: 31507,
+} as const;
+
+/**
+ * 插件与市场来源工作区写通道（31600 起）的冲突业务码。
+ */
+export const PLUGIN_CODES = {
+  /** 同账号下已存在同标识（key）的存活插件。 */
+  PluginKeyExists: 31600,
+  /** 编辑期间已被其他端更新（修订版本冲突）。 */
+  PluginVersionConflict: 31601,
+  /** 同账号下已添加过相同的市场来源。 */
+  PluginSourceExists: 31602,
 } as const;

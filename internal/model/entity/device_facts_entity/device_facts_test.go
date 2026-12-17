@@ -24,6 +24,20 @@ func fullReport() *syncwire.DeviceFactsReport {
 		},
 		SkillPacks: []syncwire.RuntimeSkillPacks{{Runtime: "claudecode", PackIDs: []string{"superpowers@claude-plugins-official"}}},
 		LocalPaths: []syncwire.LocalPathItem{{ProjectSyncID: "p-1", Path: "/work/p1"}},
+		Plugins: []syncwire.DevicePlugin{{
+			SyncID: "plug-1", Key: "github", Version: "1.0.0", State: syncwire.PluginStateReady,
+			MissingConfig: []string{"ORG"}, SecretsSet: []string{"TOKEN"}, Account: "octocat@example.com",
+			Tools: []syncwire.DevicePluginTool{{
+				Name: "create_issue", Title: "Create Issue", Description: "Create a GitHub issue",
+				ReadOnly: false, Hidden: false,
+			}},
+		}},
+		Apps: []syncwire.DeviceApp{{
+			ID: "app-1", Name: "Status Board", Description: "Monitor endpoints", Icon: "activity",
+			Version: "0.1.0", Kind: syncwire.AppKindProgram, State: syncwire.AppStateRunning,
+			Source: "git", Autostart: true, UsesAgents: true, VisitorAware: true, Entry: "/",
+			AgentAccess: &syncwire.DeviceAppAgentAccess{Enabled: true, AgentSyncIDs: []string{"agent-1"}},
+		}},
 	}
 }
 
@@ -68,6 +82,24 @@ func TestNew_GivenAValueOutsideAClosedVocabulary_ThenItIsRejected(t *testing.T) 
 		"missing last connection": func(r *syncwire.DeviceFactsReport) {
 			r.ServiceEngines[0].LastConnection = ""
 		},
+		"plugin state": func(r *syncwire.DeviceFactsReport) {
+			r.Plugins[0].State = "offline"
+		},
+		"missing plugin state": func(r *syncwire.DeviceFactsReport) {
+			r.Plugins[0].State = ""
+		},
+		"app kind": func(r *syncwire.DeviceFactsReport) {
+			r.Apps[0].Kind = "desktop"
+		},
+		"missing app kind": func(r *syncwire.DeviceFactsReport) {
+			r.Apps[0].Kind = ""
+		},
+		"app state": func(r *syncwire.DeviceFactsReport) {
+			r.Apps[0].State = "restarting"
+		},
+		"missing app state": func(r *syncwire.DeviceFactsReport) {
+			r.Apps[0].State = ""
+		},
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -105,6 +137,14 @@ func TestNew_GivenAnItemWithoutItsIdentity_ThenItIsRejected(t *testing.T) {
 		"skill pack runtime":     func(r *syncwire.DeviceFactsReport) { r.SkillPacks[0].Runtime = "" },
 		"skill pack id":          func(r *syncwire.DeviceFactsReport) { r.SkillPacks[0].PackIDs[0] = "" },
 		"local path project":     func(r *syncwire.DeviceFactsReport) { r.LocalPaths[0].ProjectSyncID = "" },
+		"plugin sync id":         func(r *syncwire.DeviceFactsReport) { r.Plugins[0].SyncID = "" },
+		"plugin key":             func(r *syncwire.DeviceFactsReport) { r.Plugins[0].Key = "" },
+		"plugin missing config":  func(r *syncwire.DeviceFactsReport) { r.Plugins[0].MissingConfig[0] = "" },
+		"plugin secrets set":     func(r *syncwire.DeviceFactsReport) { r.Plugins[0].SecretsSet[0] = "" },
+		"plugin tool name":       func(r *syncwire.DeviceFactsReport) { r.Plugins[0].Tools[0].Name = "" },
+		"app id":                 func(r *syncwire.DeviceFactsReport) { r.Apps[0].ID = "" },
+		"app name":               func(r *syncwire.DeviceFactsReport) { r.Apps[0].Name = "" },
+		"app agent access id":    func(r *syncwire.DeviceFactsReport) { r.Apps[0].AgentAccess.AgentSyncIDs[0] = "" },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -168,6 +208,85 @@ func TestNew_GivenFieldsAtAndOverTheirLimits(t *testing.T) {
 		r.CollectedAt = -1
 		_, err := New(7, 42, r, 1)
 		assert.ErrorIs(t, err, ErrReportInvalid)
+	})
+	t.Run("plugins at limit are accepted, one over is rejected", func(t *testing.T) {
+		r := fullReport()
+		r.Plugins = make([]syncwire.DevicePlugin, MaxPlugins)
+		for i := range r.Plugins {
+			r.Plugins[i] = syncwire.DevicePlugin{SyncID: "p", Key: "k", State: syncwire.PluginStateReady}
+		}
+		_, err := New(7, 42, r, 1)
+		assert.NoError(t, err)
+		r.Plugins = append(r.Plugins, syncwire.DevicePlugin{SyncID: "p", Key: "k", State: syncwire.PluginStateReady})
+		_, err = New(7, 42, r, 1)
+		assert.ErrorIs(t, err, ErrReportInvalid)
+	})
+	t.Run("plugin tools at limit are accepted, one over is rejected", func(t *testing.T) {
+		r := fullReport()
+		r.Plugins[0].Tools = make([]syncwire.DevicePluginTool, MaxPluginTools)
+		for i := range r.Plugins[0].Tools {
+			r.Plugins[0].Tools[i] = syncwire.DevicePluginTool{Name: "t"}
+		}
+		_, err := New(7, 42, r, 1)
+		assert.NoError(t, err)
+		r.Plugins[0].Tools = append(r.Plugins[0].Tools, syncwire.DevicePluginTool{Name: "t"})
+		_, err = New(7, 42, r, 1)
+		assert.ErrorIs(t, err, ErrReportInvalid)
+	})
+	t.Run("apps at limit are accepted, one over is rejected", func(t *testing.T) {
+		r := fullReport()
+		r.Apps = make([]syncwire.DeviceApp, MaxApps)
+		for i := range r.Apps {
+			r.Apps[i] = syncwire.DeviceApp{ID: "a", Name: "app", Kind: syncwire.AppKindProgram, State: syncwire.AppStateRunning}
+		}
+		_, err := New(7, 42, r, 1)
+		assert.NoError(t, err)
+		r.Apps = append(r.Apps, syncwire.DeviceApp{ID: "a", Name: "app", Kind: syncwire.AppKindProgram, State: syncwire.AppStateRunning})
+		_, err = New(7, 42, r, 1)
+		assert.ErrorIs(t, err, ErrReportInvalid)
+	})
+	t.Run("plugin and app string caps are enforced", func(t *testing.T) {
+		r := fullReport()
+		r.Plugins[0].Reason = strings.Repeat("r", MaxTextField+1)
+		_, err := New(7, 42, r, 1)
+		assert.ErrorIs(t, err, ErrReportInvalid)
+
+		r = fullReport()
+		r.Plugins[0].Tools[0].Description = strings.Repeat("d", MaxToolDescriptionBytes+1)
+		_, err = New(7, 42, r, 1)
+		assert.ErrorIs(t, err, ErrReportInvalid)
+
+		r = fullReport()
+		r.Apps[0].Description = strings.Repeat("d", MaxTextField+1)
+		_, err = New(7, 42, r, 1)
+		assert.ErrorIs(t, err, ErrReportInvalid)
+
+		r = fullReport()
+		r.Apps[0].Entry = strings.Repeat("/", MaxLocalPathBytes+1)
+		_, err = New(7, 42, r, 1)
+		assert.ErrorIs(t, err, ErrReportInvalid)
+	})
+	t.Run("all valid plugin and app closed vocabularies are accepted", func(t *testing.T) {
+		for _, st := range []string{
+			syncwire.PluginStateReady, syncwire.PluginStateNeedsConfig, syncwire.PluginStateNeedsLogin,
+			syncwire.PluginStateMissingRuntime, syncwire.PluginStateFailed, syncwire.PluginStateStopped,
+		} {
+			r := fullReport()
+			r.Plugins[0].State = st
+			_, err := New(7, 42, r, 1)
+			assert.NoError(t, err, st)
+		}
+		for _, kind := range []string{syncwire.AppKindProgram, syncwire.AppKindWeb} {
+			for _, st := range []string{
+				syncwire.AppStateRunning, syncwire.AppStateStarting, syncwire.AppStateStopped, syncwire.AppStateFailed,
+			} {
+				r := fullReport()
+				r.Apps[0].Kind = kind
+				r.Apps[0].State = st
+				_, err := New(7, 42, r, 1)
+				assert.NoError(t, err, kind+"/"+st)
+			}
+		}
 	})
 }
 

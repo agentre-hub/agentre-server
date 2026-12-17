@@ -21,8 +21,13 @@ import DeviceExpired from "./pages/DeviceExpired";
 import Devices from "./pages/Devices";
 import Overview from "./pages/Overview";
 import Issues from "./pages/Issues";
+import Automations from "./pages/Automations";
 import Org from "./pages/Org";
+import Plugins from "./pages/Plugins";
+import Apps from "./pages/Apps";
+import WebAppViewer from "./pages/WebAppViewer";
 import Settings from "./pages/Settings";
+import PluginOAuthCallback from "./pages/PluginOAuthCallback";
 import NotFound from "./pages/NotFound";
 import ComingSoon from "./pages/ComingSoon";
 import { useIsMobile } from "./components/use-is-mobile";
@@ -147,6 +152,16 @@ export default function App() {
             }
           />
           <Route
+            // 自动化（规格 2026-12-10-automation）：与桌面端同一个共享页，网页端只接
+            // 数据与平台操作。窄屏的列表 → 详情在这一页内部，地址只有这一条。
+            path="/automations"
+            element={
+              <RequireAuth>
+                <Automations />
+              </RequireAuth>
+            }
+          />
+          <Route
             // 选中哪一行写在地址里：移动端下钻靠它让手机的返回键有用，深链接也因此
             // 白拿（与会话地址 /chat/:conversationId 同一条做法）。
             // 两段是**可选段**而不是另开一条 Route —— 分成两条的话，在「没选中」与
@@ -156,6 +171,33 @@ export default function App() {
             element={
               <RequireAuth>
                 <Org />
+              </RequireAuth>
+            }
+          />
+          <Route
+            // 可选段让列表、市场与指定插件详情共用同一个 Plugins 实例，深链与返回都不卸载重拉。
+            path="/plugins/:pluginSyncId?"
+            element={
+              <RequireAuth>
+                <Plugins />
+              </RequireAuth>
+            }
+          />
+          <Route
+            // 网页应用的独立隔离查看器（新标签页打开）。
+            path="/apps/web/:appId"
+            element={
+              <RequireAuth>
+                <WebAppViewer />
+              </RequireAuth>
+            }
+          />
+          <Route
+            // 可选段让应用列表与指定应用详情共用同一个 Apps 实例，深链与返回都不卸载重拉。
+            path="/apps/:appId?"
+            element={
+              <RequireAuth>
+                <Apps />
               </RequireAuth>
             }
           />
@@ -189,6 +231,11 @@ export default function App() {
           <Route path="/device/success" element={<DeviceSuccess />} />
           <Route path="/device/denied" element={<DeviceDenied />} />
           <Route path="/device/expired" element={<DeviceExpired />} />
+          {/* 不经 RequireAuth：必须首帧挂载立刻抹掉地址栏里的 code/state，防止重定向到 /login?next=... 泄漏授权码。 */}
+          <Route
+            path="/oauth/plugin/callback"
+            element={<PluginOAuthCallback />}
+          />
           <Route path="/terms" element={<ComingSoon page="terms" />} />
           <Route path="/privacy" element={<ComingSoon page="privacy" />} />
           <Route path="/status" element={<ComingSoon page="status" />} />

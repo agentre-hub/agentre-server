@@ -1,0 +1,20 @@
+{
+  "notFoundBanner": "This app could not be found. It may have been removed or its device has not reported it yet.",
+  "dismissNotice": "Dismiss",
+  "openInNewTab": "Open in new tab",
+  "openingNewTab": "Opening…",
+  "programLaunchNote": "Opens in a new tab through port-forward authentication on {{device}}.",
+  "programLaunchDomainUnavailable": "The server has not configured a port-forward domain, so program apps cannot be opened in the browser.",
+  "programLaunchPopupBlocked": "Pop-up was blocked by your browser. Click the link below to open the app.",
+  "programLaunchOpenLink": "Open {{name}}",
+  "webViewer": {
+    "backToApps": "Back to Apps",
+    "notFound": "This web app could not be found.",
+    "loadFailed": "Could not load this web app.",
+    "retry": "Retry",
+    "composerFilled": "Draft filled from {{name}}. Pick an agent to send."
+  },
+  "market": {
+    "desktopRequired": "A desktop app must be online to install a web app from the market."
+  }
+}

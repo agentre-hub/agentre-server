@@ -23,6 +23,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/activity_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/admin_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/app_share_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/attachment_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/audit_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo"
@@ -96,6 +97,7 @@ func main() {
 	personal_token_repo.RegisterPersonalToken(personal_token_repo.NewPersonalToken())
 	device_flow_repo.RegisterDeviceFlow(device_flow_repo.NewDeviceFlow())
 	portforward_link_repo.RegisterLink(portforward_link_repo.NewLink())
+	app_share_repo.RegisterShare(app_share_repo.NewShare())
 	sync_repo.RegisterSyncObject(sync_repo.NewSyncObject())
 	sync_repo.RegisterSyncState(sync_repo.NewSyncState())
 	sync_repo.RegisterSyncAvatar(sync_repo.NewSyncAvatar())
@@ -172,10 +174,11 @@ func main() {
 		Registry(cago.FuncComponent(func(ctx context.Context, _ *configs.Config) error {
 			return engine_svc.InstallMasterKey(ctx, serverCfg.EncryptionKey, serverCfg.EncryptionOldKeys, "data")
 		})).
-		// 供应商 key 的加密密钥检查与重新加密：必须看到已经校验过的 Cipher，检查没过
-		// 之前不能对外服务。密钥配错时启动失败，次序由 startup_order_test.go 守着。
+		// 全部受主密钥保护的密文（供应商 API key 与自动化 Webhook）的检查与重新加密：
+		// 必须看到已经校验过的主密钥集，检查没过之前不能对外服务。密钥配错时启动失败，
+		// 次序由 startup_order_test.go 守着。
 		Registry(cago.FuncComponent(func(ctx context.Context, _ *configs.Config) error {
-			return engine_svc.EnsureProviderKeys(ctx)
+			return bootstrap.EnsureEncryptionKeys(ctx)
 		})).
 		// 托管 git 上游令牌的加密密钥检查与旧密钥重加密：紧跟主密钥与供应商 key 检查之后。
 		Registry(cago.FuncComponent(func(ctx context.Context, _ *configs.Config) error {

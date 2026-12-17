@@ -19,14 +19,21 @@ import { isNativeCompactBackend, SLASH_COMPACT } from "@agentre-hub/agentre-ui";
 import type {
   ChatComposerHandle,
   ChatComposerSubmit,
+  SendCardAnswerInput,
 } from "@agentre-hub/agentre-ui";
 import type { ModelTarget, TranscriptMessage } from "@agentre-hub/agentre-ui";
+import { useTranslation } from "react-i18next";
 
 import { deliveredFailureIds } from "@/components/session/deliveredSends";
 import type { FailedSend } from "@/components/session/SendFailureBubble";
 import type { SteerQueue } from "@/components/session/useSteerQueue";
 import { useAliveEffect } from "@/hooks/use-alive-effect";
 import { useTargetGuard } from "@/hooks/use-target-guard";
+import {
+  DispatchRunError,
+  isAgentredPiRun,
+  runAgentredPiHandshake,
+} from "@/lib/dispatch";
 import {
   draftStore,
   isEmptyDraft,
@@ -42,7 +49,11 @@ import {
   type OutboxMessage,
 } from "@/lib/outbox";
 import { randomId } from "@/lib/randomId";
-import { encodeUserBlocks } from "@/lib/userBlocks";
+import {
+  encodeCardAnswer,
+  encodeUserBlocks,
+  type WireCardAnswer,
+} from "@/lib/userBlocks";
 import {
   RelayError,
   type RelayClient,
@@ -231,6 +242,8 @@ export interface SessionSendParams {
    */
   cliModel?: { mode: string; value: string };
   effectivePermissionMode: string;
+  /** 目标执行设备类型（desktop / agentred）：agentred 上跑 Pi 需要走三步握手。 */
+  targetDeviceKind?: string;
   /** 「钉住的 agentred 不可用」是会话级状态，归详情视图；这里只在发送时翻它。 */
   setPinnedAgentredUnavailable: Dispatch<SetStateAction<boolean>>;
   /**
@@ -330,6 +343,12 @@ export interface SessionSend {
    * 而那一刻它等不到。
    */
   sendNow: (text: string) => Promise<SendMessageOutcome>;
+  /**
+   * 对话卡片按钮提交：把结构化 `card_answer` 与可读正文按当前轮次状态走 run 或
+   * steer 发往执行端。失败或未连上时直接 reject，不吞异常也不落失败气泡 —— 卡片
+   * 组件据此保持可操作态供用户重试，不会误定格。
+   */
+  sendCardAnswer: (input: SendCardAnswerInput) => Promise<void>;
   dropFailedSend: (id: string) => void;
   retryFailedSend: (failure: FailedSend) => Promise<void>;
 }
@@ -372,6 +391,7 @@ export function useSessionSend({
   effectiveTarget,
   cliModel,
   effectivePermissionMode,
+  targetDeviceKind,
   setPinnedAgentredUnavailable,
   steerQueue,
   onOwnTurnStarted,
@@ -379,6 +399,7 @@ export function useSessionSend({
   composerHandleRef,
   transcript = NoTranscript,
 }: SessionSendParams): SessionSend {
+  const { t } = useTranslation();
   const {
     turnActiveRef,
     markTurnActive,
@@ -472,6 +493,7 @@ export function useSessionSend({
     c: import("@/lib/relayClient").RelayClient,
     message: ChatComposerSubmit,
     onUpload: (progress: UploadProgress) => void,
+    cardAnswer?: WireCardAnswer,
   ): Promise<unknown> {
     const userBlocks = encodeUserBlocks(message.images);
     const { providerKey: llmProviderKey, modelKey: llmModelKey } =
@@ -484,6 +506,7 @@ export function useSessionSend({
       agentSyncId: summary?.agentSyncId,
       userText: message.text,
       ...(userBlocks ? { userBlocks } : {}),
+      ...(cardAnswer ? { cardAnswer } : {}),
       permissionMode: effectivePermissionMode,
       ...(llmProviderKey ? { llmProviderKey, llmModelKey } : {}),
       // 空 mode 就是 proto3 的缺省值，省略与写空串在线上同义；省略只是不改既有请求形。
@@ -497,11 +520,31 @@ export function useSessionSend({
     };
     // 大消息（C4）：等应答的上限按体积放宽，并报上传进度。小消息照旧，请求形状不变。
     const bytes = payloadBytes(message);
-    if (bytes < UploadProgressMinBytes) {
+    const timeoutMs =
+      bytes < UploadProgressMinBytes ? undefined : requestTimeoutFor(bytes);
+    if (isAgentredPiRun(targetDeviceKind, summary?.backendType)) {
+      return runAgentredPiHandshake({
+        params,
+        requestRun: (runParams, step) => {
+          if (timeoutMs === undefined) {
+            return c.request(rpcMethods.runtimeRun, runParams);
+          }
+          // start 步承载并落盘用户消息，挂上传进度；register/prepare 同样带大负载时
+          // 只放宽超时，避免进度条重复走三遍。
+          return c.request(
+            rpcMethods.runtimeRun,
+            runParams,
+            step === "start" ? { timeoutMs, onUpload } : { timeoutMs },
+          );
+        },
+        abort: (abortParams) => c.request(rpcMethods.runtimeAbort, abortParams),
+      });
+    }
+    if (timeoutMs === undefined) {
       return c.request(rpcMethods.runtimeRun, params);
     }
     return c.request(rpcMethods.runtimeRun, params, {
-      timeoutMs: requestTimeoutFor(bytes),
+      timeoutMs,
       onUpload,
     });
   }
@@ -512,6 +555,7 @@ export function useSessionSend({
   async function steerTurn(
     c: import("@/lib/relayClient").RelayClient,
     body: string,
+    cardAnswer?: WireCardAnswer,
   ): Promise<string> {
     // queuedId 是这条 steer 的不透明标识，**每条一个新的**。直连 agentred 的
     // 目标按它记提交方（handlers/runtime.go 的 SteerSource，门槛就是非空），
@@ -530,6 +574,7 @@ export function useSessionSend({
         ...(originRef.current ? { peerFingerprint: originRef.current } : {}),
         queuedId: localId,
         text: body,
+        ...(cardAnswer ? { cardAnswer } : {}),
       })) as { queuedId: string; cancellable: boolean };
       steerQueue.adopt(localId, result);
       // 应答里没有号 = 那一端原样用调用方给的（见 wire 上 RuntimeSteerResponse 的说明）。
@@ -562,6 +607,7 @@ export function useSessionSend({
     message: ChatComposerSubmit,
     stillHere: () => boolean,
     compact: boolean,
+    cardAnswer?: WireCardAnswer,
   ): Promise<string | undefined> {
     const body = message.text;
     const running = turnActiveRef.current;
@@ -624,10 +670,14 @@ export function useSessionSend({
       setSendingMessage((prev) => prev && { ...prev, upload });
     };
     const openTurn = async (): Promise<undefined> => {
-      await (compact ? compactTurn(c) : startTurn(c, message, onUpload));
+      await (compact
+        ? compactTurn(c)
+        : startTurn(c, message, onUpload, cardAnswer));
     };
     try {
-      const queuedId = await (running ? steerTurn(c, body) : openTurn());
+      const queuedId = await (running
+        ? steerTurn(c, body, cardAnswer)
+        : openTurn());
       noteStarted(!running);
       if (shownAtOnce && stillHere())
         setSendingMessage((prev) => prev && { ...prev, acknowledged: true });
@@ -647,7 +697,9 @@ export function useSessionSend({
       // 图悄悄摘掉再发一次,并把结果报成成功。
       if (hasImages) throw err;
       try {
-        const queuedId = await (running ? openTurn() : steerTurn(c, body));
+        const queuedId = await (running
+          ? openTurn()
+          : steerTurn(c, body, cardAnswer));
         noteStarted(running);
         return queuedId;
       } catch {
@@ -667,7 +719,7 @@ export function useSessionSend({
   function compactTurn(
     c: import("@/lib/relayClient").RelayClient,
   ): Promise<unknown> {
-    return c.request(rpcMethods.runtimeRun, {
+    const params = {
       conversationId: sid,
       ...(originRef.current ? { peerFingerprint: originRef.current } : {}),
       cwd: summary?.cwd,
@@ -678,7 +730,15 @@ export function useSessionSend({
       sourceDeviceName: browserDisplayName(),
       // 运行时类型随引擎配置那一格过线；执行端按会话钉住的那份引擎配置补全设置。
       engineProfile: { type: summary?.backendType },
-    });
+    };
+    if (isAgentredPiRun(targetDeviceKind, summary?.backendType)) {
+      return runAgentredPiHandshake({
+        params,
+        requestRun: (runParams) => c.request(rpcMethods.runtimeRun, runParams),
+        abort: (abortParams) => c.request(rpcMethods.runtimeAbort, abortParams),
+      });
+    }
+    return c.request(rpcMethods.runtimeRun, params);
   }
 
   // R9：给会话发新消息（不需要发起端在线；上下文由 agentred 侧的
@@ -822,26 +882,29 @@ export function useSessionSend({
       } =
         err instanceof ImagesCannotSteer
           ? { kind: "imageWhileRunning" }
-          : /*
+          : err instanceof DispatchRunError
+            ? // 握手应答对不上是本端自己的校验，原文是英文内部说明，不进界面。
+              { kind: "rejected" }
+            : /*
               agentred 明说「会话运行中」（-32016）：这条会话上已经有一轮在跑，回落的插话也没
               被收下（`sendRouted` 抛的是第一条的原话）。一次请求都没落地，重发是干净的 —— 要
               等那一轮跑完。认专属码，不按 message 文本判。
             */
-            err instanceof RelayError && err.code === ErrCodeSessionRunning
-            ? { kind: "sessionRunning" }
-            : // 这台设备上没有这个会话的引擎配置（-32017）：开跑之前就拒了，什么都没发出去。
-              err instanceof RelayError &&
-                err.code === ErrCodeEngineProfileUnavailable
-              ? { kind: "engineProfileUnavailable" }
-              : // agentred 与 server 的同步版本不一致（-32009）：同样在送出之前就拒了，
-                // 两端版本一并留在气泡与发件箱里。
+              err instanceof RelayError && err.code === ErrCodeSessionRunning
+              ? { kind: "sessionRunning" }
+              : // 这台设备上没有这个会话的引擎配置（-32017）：开跑之前就拒了，什么都没发出去。
                 err instanceof RelayError &&
-                  err.code === ErrCodeSyncVersionMismatch
-                ? {
-                    kind: "syncVersionMismatch",
-                    syncVersions: syncVersionsOf(err),
-                  }
-                : classifySendFailure(err);
+                  err.code === ErrCodeEngineProfileUnavailable
+                ? { kind: "engineProfileUnavailable" }
+                : // agentred 与 server 的同步版本不一致（-32009）：同样在送出之前就拒了，
+                  // 两端版本一并留在气泡与发件箱里。
+                  err instanceof RelayError &&
+                    err.code === ErrCodeSyncVersionMismatch
+                  ? {
+                      kind: "syncVersionMismatch",
+                      syncVersions: syncVersionsOf(err),
+                    }
+                  : classifySendFailure(err);
       const failed: FailedSend | undefined =
         failure.kind === "executionUnavailable"
           ? undefined
@@ -1083,6 +1146,33 @@ export function useSessionSend({
     void putBackIntoComposer(queued);
   }
 
+  /**
+   * 对话卡片提交：未连上或失败时必须 reject，绝不静默成功 —— 否则卡片会误定格且
+   * 丢掉用户可重试的操作态。成功时按当前轮次走 run 或 steer 附带 `cardAnswer`。
+   */
+  async function sendCardAnswer(input: SendCardAnswerInput): Promise<void> {
+    const body = input.text.trim();
+    if (!body) return;
+    const c = clientRef.current;
+    if (status !== "connected" || !c || !summary || !relayTicket) {
+      throw new Error(t("session.card.notConnected"));
+    }
+    const stillHere = guardTarget();
+    if (stillHere()) setSending(true);
+    try {
+      await sendRouted(
+        c,
+        { text: body },
+        stillHere,
+        false,
+        encodeCardAnswer(input),
+      );
+      if (stillHere()) setPinnedAgentredUnavailable(false);
+    } finally {
+      if (stillHere()) setSending(false);
+    }
+  }
+
   return {
     sending,
     pendingSend,
@@ -1092,6 +1182,7 @@ export function useSessionSend({
     failedSends,
     sendMessage,
     sendNow,
+    sendCardAnswer,
     dropFailedSend,
     retryFailedSend,
   };

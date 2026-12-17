@@ -347,4 +347,21 @@ describe("输入框随输入保存、回来恢复", () => {
     await new Promise((r) => setTimeout(r, 200));
     expect(editable().textContent).toBe("我先打了");
   });
+
+  it("带来源的草稿恢复后在输入框里标明来源，清空后来源随之消失", async () => {
+    await draftStore.put("new", {
+      text: "来自网页应用的消息",
+      images: [],
+      source: "Calculator",
+    });
+    mount("new");
+    const badge = await screen.findByTestId("composer-insert-source");
+    expect(badge.textContent).toContain("Calculator");
+    expect(editable().textContent).toBe("来自网页应用的消息");
+
+    type("");
+    await waitFor(() => {
+      expect(screen.queryByTestId("composer-insert-source")).toBeNull();
+    }, WAIT);
+  });
 });

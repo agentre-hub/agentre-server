@@ -66,7 +66,6 @@ func InstallMasterKey(ctx context.Context, configured, oldKeys, dataDir string) 
 			return err
 		}
 	}
-	providerkey.SetDefault(keys.Cipher(providerkey.PurposeProviderAPIKey))
 	providerkey.SetDefaultKeys(keys)
 	providerkey.SetDefaultGitUpstream(keys.Cipher(providerkey.PurposeGitUpstreamToken))
 	providerkey.SetDefaultSource(source)
@@ -97,50 +96,37 @@ func verifyCheckValue(
 	}
 }
 
-// EnsureProviderKeys 是启动时对供应商 key 密文的检查与重新加密（规格 2026-11-30
-// 「加密密钥」）。它在迁移之后、对外服务之前跑一次，返回错误即启动失败：
+// CheckProviderKeys 是启动期供应商 key 密文检查的第一阶段（规格 2026-11-30「加密密钥」）：
+// 把全部 llm_provider 行（墓碑也带着密文）逐页查一遍，什么都不写。有一段密文的密钥没有
+// 配置（包括根本没配密钥）就返回错误阻止启动；不是密文的值与打不开的密文原样保留，只以
+// 账号与供应商标识打一条警告。交回是否至少有一行仍在使用旧密钥。
 //
-//  1. 先把全部 llm_provider 行（墓碑也带着密文）查一遍，什么都不写。有一段密文的密钥
-//     没有配置（包括根本没配密钥）就失败。
-//  2. 有内容还在用旧密钥时，逐行换成当前密钥（resealProvider）。
-//  3. 换完再查一遍：没有任何一行用着旧密钥，才提示可以移除；否则逐行指出来。
-//
-// 不是密文的值与打不开的密文是数据损坏，不挡启动：原样保留，日志只有账号与供应商标识。
-//
-// 每一步都可以重复：多个副本同时启动、或上一次停在半路，后来的这次看到已经换过的行就
-// 什么都不做，只处理剩下的。
-func EnsureProviderKeys(ctx context.Context) error {
+// 汇总后的「旧密钥可以移除」提示由 bootstrap.EnsureEncryptionKeys 在供应商与自动化
+// Webhook 两类密文全部确认之后统一输出。
+func CheckProviderKeys(ctx context.Context) (usesOld bool, err error) {
 	keys := providerkey.Default()
-	usesOld := false
-	if err := scanProviderKeys(ctx, keys, func(row *sync_entity.SyncObject, found providerkey.Inspection) error {
+	err = scanProviderKeys(ctx, keys, func(row *sync_entity.SyncObject, found providerkey.Inspection) error {
 		usesOld = usesOld || found.UsesOldKey
 		if found.Damaged {
-			logger.Ctx(ctx).Warn("engine_svc.EnsureProviderKeys: stored provider api key is damaged, left unchanged",
+			logger.Ctx(ctx).Warn("engine_svc.CheckProviderKeys: stored provider api key is damaged, left unchanged",
 				zap.Int64("userId", row.UserID), zap.String("syncId", row.SyncID))
 		}
 		return nil
-	}); err != nil {
-		return err
+	})
+	if err != nil {
+		return false, err
 	}
-	if !keys.HasOldKeys() {
-		return nil
-	}
-	if usesOld {
-		var err error
-		if usesOld, err = resealProviderKeys(ctx, keys); err != nil {
-			return err
-		}
-	}
-	if !usesOld {
-		logger.Ctx(ctx).Info("engine_svc.EnsureProviderKeys: old provider key encryption keys are no longer used and can be removed")
-	}
-	return nil
+	return usesOld, nil
 }
 
-// resealProviderKeys 把用着旧密钥的内容换成当前密钥，再重新查一遍，交回还有没有内容用着
-// 旧密钥。重新查而不是数换了多少行：打不开的旧密文换不了，处理期间别的写入也可能又留下
-// 旧密钥的内容。
-func resealProviderKeys(ctx context.Context, keys *providerkey.Cipher) (usesOld bool, err error) {
+// ResealProviderKeys 把用着旧密钥的供应商密文换成当前密钥，再重新查一遍，交回还有没有
+// 供应商用着旧密钥。重新查而不是数换了多少行：打不开的旧密文换不了，处理期间别的写入也
+// 可能又留下旧密钥的内容。
+//
+// 每一步都可以重复：多个副本同时启动、或上一次停在半路，后来的这次看到已经换过的行就
+// 什么都不做，只处理剩下的。
+func ResealProviderKeys(ctx context.Context) (usesOld bool, err error) {
+	keys := providerkey.Default()
 	resealed := 0
 	if err := scanProviderKeys(ctx, keys, func(row *sync_entity.SyncObject, found providerkey.Inspection) error {
 		if !found.UsesOldKey {
@@ -154,13 +140,13 @@ func resealProviderKeys(ctx context.Context, keys *providerkey.Cipher) (usesOld 
 	}); err != nil {
 		return false, err
 	}
-	logger.Ctx(ctx).Info("engine_svc.EnsureProviderKeys: provider api keys re-encrypted with the current key",
+	logger.Ctx(ctx).Info("engine_svc.ResealProviderKeys: provider api keys re-encrypted with the current key",
 		zap.Int("providers", resealed))
 
 	err = scanProviderKeys(ctx, keys, func(row *sync_entity.SyncObject, found providerkey.Inspection) error {
 		if found.UsesOldKey {
 			usesOld = true
-			logger.Ctx(ctx).Warn("engine_svc.EnsureProviderKeys: old provider key encryption keys are still in use and must be kept",
+			logger.Ctx(ctx).Warn("engine_svc.ResealProviderKeys: old encryption keys are still in use and must be kept",
 				zap.Int64("userId", row.UserID), zap.String("syncId", row.SyncID))
 		}
 		return nil
@@ -178,7 +164,7 @@ func scanProviderKeys(
 	for {
 		rows, err := sync_repo.SyncObject().ListAllByKindAfter(ctx, sync_entity.KindLLMProvider, afterID, providerKeyScanBatch)
 		if err != nil {
-			return fmt.Errorf("engine_svc.EnsureProviderKeys: read stored providers: %w", err)
+			return fmt.Errorf("engine_svc.CheckProviderKeys: read stored providers: %w", err)
 		}
 		for _, row := range rows {
 			found := providerkey.InspectPayload(keys, providerRef(row.UserID, row.SyncID), row.Payload)
@@ -228,7 +214,7 @@ func resealProvider(ctx context.Context, keys *providerkey.Cipher, userID int64,
 		return sync_repo.SyncObject().ReplacePayload(ctx, row.ID, payload)
 	})
 	if err != nil {
-		return false, fmt.Errorf("engine_svc.EnsureProviderKeys: re-encrypt stored provider: %w", err)
+		return false, fmt.Errorf("engine_svc.ResealProviderKeys: re-encrypt stored provider: %w", err)
 	}
 	return changed, nil
 }

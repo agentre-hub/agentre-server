@@ -27,15 +27,20 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/credstore"
 	"github.com/agentre-hub/agentre-server/internal/pkg/session"
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/app_share_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/automation_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/portforward_link_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/app_share_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/attachment_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/automation_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/git_repo_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/market_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/mirror_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/oauth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/passkey_svc"
@@ -59,6 +64,7 @@ type ServerConfig struct {
 	InsecureCookies bool
 	OAuth           OAuthConfig    `yaml:"oauth"`
 	WebAuthn        WebAuthnConfig `yaml:"webauthn"`
+	Market          MarketConfig   `yaml:"market"`
 	// EncryptionKey 是 server 的主加密密钥（规格 2026-12-03「加密密钥」）：标准 base64
 	// 编码的 32 字节（`openssl rand -base64 32`），env 覆盖
 	// AGENTRE_SERVER_ENCRYPTION_KEY。
@@ -82,6 +88,11 @@ type ServerConfig struct {
 type GitConfig struct {
 	DataDir              string `yaml:"data_dir"`
 	AllowPrivateUpstream bool   `yaml:"allow_private_upstream"`
+}
+
+// MarketConfig 是官方插件市场目录的配置。
+type MarketConfig struct {
+	OfficialIndexURL string `yaml:"official_index_url"`
 }
 
 // WebAuthnConfig 是通行密钥的 Relying Party 配置。
@@ -176,6 +187,7 @@ func LoadServerConfig(ctx context.Context, cfg *configs.Config) *ServerConfig {
 	if strings.TrimSpace(out.Git.DataDir) == "" {
 		out.Git.DataDir = "data/git"
 	}
+	setIfPresent("AGENTRE_SERVER_MARKET_OFFICIAL_INDEX_URL", &out.Market.OfficialIndexURL)
 	// 运行设置（限流、有效期、可信代理、端口转发域……）只看库里的值；配置里残留的
 	// 旧键照常启动，但要告诉部署者它们没有生效。
 	warnMovedServerKeys(ctx, cfg)
@@ -244,6 +256,15 @@ func setIfPresent(env string, dst *string) {
 
 // RegisterDefaults 初始化 service 默认单例（OAuth、auth、device）。
 func RegisterDefaults(cfg *ServerConfig) {
+	// 自动化运行记录的仓储。它没有启动期配置，装在这里与其余默认单例同批：服务层只经
+	// automation_repo.Run() 取它，注册漏了就是一次 nil 解引用，宁可在这里装好。
+	automation_repo.RegisterRun(automation_repo.NewRun())
+	// 触发收件箱事件的仓储（规格 2026-12-10「触发收件箱」）：与运行记录同一个域、同一个
+	// 安装点，服务层只经 automation_repo.Inbox() 取它。
+	automation_repo.RegisterInbox(automation_repo.NewInbox())
+	// Webhook 地址的仓储（规格 2026-12-10「Webhook」）：同域同安装点。
+	automation_repo.RegisterWebhook(automation_repo.NewWebhook())
+
 	oauth_svc.SetDefaultGithub(oauth_svc.NewGithub(oauth_svc.GithubConfig{
 		ClientID: cfg.OAuth.Github.ClientID, ClientSecret: cfg.OAuth.Github.ClientSecret,
 		CallbackPath: auth.GithubCallbackPath, PublicURL: cfg.PublicURL,
@@ -286,6 +307,13 @@ func RegisterDefaults(cfg *ServerConfig) {
 	// ——每次使用都还要过「控制台会话还在」这一关，这个值只是兜底。
 	portforward_svc.SetDefaultForwardAuth(portforward_svc.NewForwardAuth(redis.Default(), store))
 
+	// 应用分享：管理与匿名访问（密码锁定、限流、访客令牌都在 Redis）。
+	app_share_svc.SetDefault(app_share_svc.New(
+		app_share_svc.Config{PublicURL: cfg.PublicURL},
+		app_share_repo.Share(),
+		redis.Default(),
+	))
+
 	// 控制台的 latest 来源（决策 12）：开关、来源地址、缓存时长都是运行设置（规格
 	// 2026-12-03「设置」的版本检查三行），Pull 与 Latest 每次都现读，后台改完不用
 	// 重启。这里只装配「共享缓存 + 默认上游」这两样不随设置变的东西。
@@ -299,6 +327,11 @@ func RegisterDefaults(cfg *ServerConfig) {
 	attachment_svc.SetDefault(attachment_svc.New(attachment_svc.Config{
 		DataDir: attachment_svc.DataDirFromGitDir(cfg.Git.DataDir),
 	}))
+	market_svc.SetDefault(market_svc.New(
+		market_svc.Config{OfficialIndexURL: cfg.Market.OfficialIndexURL},
+		market_svc.NewHTTPUpstream(),
+		redis.Default(),
+	))
 
 	hostname, err := os.Hostname()
 	if err != nil {
@@ -315,6 +348,13 @@ func RegisterDefaults(cfg *ServerConfig) {
 	// 总览页「当前生效」那一档要问 daemon 是否在线；workspace_svc 只依赖窄接口
 	// DaemonOnlineChecker（ISP），relay_svc.Default() 结构性满足它。
 	workspace_svc.SetOnlineChecker(relay_svc.Default())
+	// 远程运行的应答要报执行设备在不在线（规格 2026-12-10「触发收件箱」）：automation_svc
+	// 只依赖窄接口 OnlineChecker，relay_svc 结构性满足它。
+	automation_svc.SetOnlineChecker(relay_svc.Default())
+	// Webhook 地址由公网地址拼出来（规格 2026-12-10「Webhook」）：地址前缀跟着
+	// server.public_url 走，加密密钥每次使用时从已经校验过的那套主密钥上派生（装配这一
+	// 步跑在 InstallMasterKey 之前，那时还没有密钥）。
+	automation_svc.SetWebhookConfig(automation_svc.WebhookConfig{PublicURL: cfg.PublicURL})
 
 	// 账号级实时通道：只需要 Redis。它不寻址到实例（广播是一对多的 Pub/Sub），
 	// 因此不像中继那样要一个进程内唯一的 InstanceID。
@@ -464,6 +504,13 @@ func (p revokePurger) PurgeDeviceSyncObjects(ctx context.Context, userID int64, 
 
 func (p revokePurger) PurgeDeviceDeleteTodos(ctx context.Context, userID int64, fingerprint string) error {
 	return p.mirror.PurgeMachineDeleteTodos(ctx, userID, fingerprint)
+}
+
+func (p revokePurger) PurgeDeviceAppShares(ctx context.Context, userID int64, fingerprint string) error {
+	if s := app_share_svc.Default(); s != nil {
+		return s.PurgeDeviceShares(ctx, userID, fingerprint)
+	}
+	return nil
 }
 
 var (

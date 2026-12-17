@@ -5,6 +5,9 @@
   "reviews": "Reviews",
   "devices": "Devices",
   "org": "Org",
+  "automations": "Automations",
+  "plugins": "Plugins",
+  "apps": "Apps",
   "settings": "Settings",
   "stats": "Activity stats",
   "orgAgents": "Organization"

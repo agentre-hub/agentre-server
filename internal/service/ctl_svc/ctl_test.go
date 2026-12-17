@@ -12,6 +12,7 @@ import (
 	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/agentre-hub/agentre/pkg/wire/agentrewire"
 	"github.com/cago-frame/cago/pkg/consts"
+	"github.com/cago-frame/cago/pkg/i18n"
 	"github.com/cago-frame/cago/pkg/utils/httputils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -112,7 +113,7 @@ var fromAgentred = Caller{UserID: userID, DeviceID: agentredID}
 
 func (h *harness) do(t *testing.T, caller Caller, req *agentrewire.CtlRequest, preview bool) (*agentrewire.CtlResponse, error) {
 	t.Helper()
-	return h.svc.Handle(context.Background(), caller, req, preview)
+	return h.svc.Handle(i18n.WithLanguage(context.Background(), "en"), caller, req, preview)
 }
 
 func list(kind agentrewire.CtlKind) *agentrewire.CtlRequest {
@@ -130,8 +131,12 @@ func write(w *agentrewire.CtlWriteRequest) *agentrewire.CtlRequest {
 func statusOf(t *testing.T, err error) int {
 	t.Helper()
 	var e *Error
-	require.True(t, errors.As(err, &e), "want *ctl_svc.Error, got %v", err)
-	return e.Status
+	if errors.As(err, &e) {
+		return e.Status
+	}
+	var he *httputils.Error
+	require.True(t, errors.As(err, &he), "want *ctl_svc.Error or *httputils.Error, got %v", err)
+	return he.Status
 }
 
 func strp(s string) *string { return &s }

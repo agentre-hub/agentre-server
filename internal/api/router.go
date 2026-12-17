@@ -13,14 +13,17 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/bootstrap"
 	"github.com/agentre-hub/agentre-server/internal/controller/accountchan_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/agent_session_ctr"
+	"github.com/agentre-hub/agentre-server/internal/controller/appshare_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/attachment_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/auth_ctr"
+	"github.com/agentre-hub/agentre-server/internal/controller/automation_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/credentials_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/ctl_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/device_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/engine_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/git_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/healthz_ctr"
+	"github.com/agentre-hub/agentre-server/internal/controller/market_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/passkey_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/personal_token_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/portforward_ctr"
@@ -34,10 +37,12 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/controller/sync_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/workspace_ctr"
 	"github.com/agentre-hub/agentre-server/internal/middleware"
+	"github.com/agentre-hub/agentre-server/internal/model/entity/automation_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/personal_token_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/credstore"
 	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/app_share_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/attachment_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/ctl_svc"
@@ -75,6 +80,9 @@ type RouterDeps struct {
 	// PortForwardAuth 是转发登录（一次性授权码与转发会话，spec「转发登录」）。留给
 	// 测试注入；为空时取 portforward_svc.DefaultForwardAuth()。
 	PortForwardAuth portforward_ctr.ForwardSessions
+	// AppShares / PublicShares 是应用分享的管理服务与匿名访问入口；为空时取 app_share_svc.Default()。
+	AppShares    appshare_ctr.ShareService
+	PublicShares portforward_ctr.ShareAccess
 	// Redis 是鉴权中间件要用的那台：中继票据「只连一次」的认领记号从它派生。
 	// 留给测试注入自己那台；为空时取全局默认单例（与上面两项同一约定）。
 	Redis *goredis.Client
@@ -144,6 +152,11 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		return fmt.Errorf("configure engine: %w", err)
 	}
 	engine.RedirectTrailingSlash = false
+	// 公开 Webhook 入口的路径里带着凭证 token，而 cago 的请求日志在本回调之前就装上了，
+	// 进链的第一时间就把 URL.Path 记进 path 字段。所以这一段必须在它**之前**——普通
+	// 的 Use 只会追加在它后面，日志里的 token 已经写下去了。
+	middleware.InstallBeforeRequestLog(engine,
+		middleware.RedactPathToken(automation_entity.WebhookPathPrefix))
 	engine.Use(portForwardHost.Dispatch)
 	// 错误消息的语言（agrctl 点名 en）：同样装在路由注册之前，每条路由的处理链都带上它。
 	engine.Use(middleware.Language())
@@ -204,10 +217,12 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	engineCtr := engine_ctr.New()
 	savedSessionCtr := saved_session_ctr.New()
 	agentSessionCtr := agent_session_ctr.New()
+	automationCtr := automation_ctr.New()
 	passkeyCtr := passkey_ctr.New(r.Cfg.InsecureCookies)
 	sessionImportCtr := sessionimport_ctr.New()
 	statsCtr := stats_ctr.New()
 	releaseCtr := release_ctr.New()
+	marketCtr := market_ctr.New()
 	personalTokenCtr := personal_token_ctr.New(r.PersonalTokens)
 	gitCtr := git_ctr.New(r.Git)
 	attachmentCtr := attachment_ctr.New(r.Attachment)
@@ -223,6 +238,14 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		portForwardLinks = portforward_svc.DefaultLinks()
 	}
 	portForwardLinksCtr := portforward_ctr.NewLinks(device_svc.Default(), portForwardLinks)
+	var appShareSvc appshare_ctr.ShareService
+	switch {
+	case r.AppShares != nil:
+		appShareSvc = r.AppShares
+	case app_share_svc.Default() != nil:
+		appShareSvc = app_share_svc.Default()
+	}
+	appShareCtr := appshare_ctr.New(appShareSvc)
 
 	// 公开
 	g.Group("/").Bind(
@@ -294,6 +317,8 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		// 控制台的 latest 来源（决策 12）：只读、账号无关的全局事实，但眼下只有
 		// web 控制台会问它，与统计三条同组即可——不必新开一个鉴权面。
 		releaseCtr.Latest,
+		// 官方市场目录缓存：只读，控制台经浏览器会话拉取。
+		marketCtr.OfficialCatalog,
 		// 端口转发子域链接：对自己名下一台设备的一条映射 id 分配（或复用）一个转发
 		// 前缀（spec「分配前缀」）。写方法，本组已经强制 CSRF——与撤销设备、改名
 		// 同一形状。
@@ -385,6 +410,27 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		workspaceCtr.CreateIssueLabel,
 		workspaceCtr.UpdateIssueLabel,
 		workspaceCtr.DeleteIssueLabel,
+		// 自动化的网页控制台（规格 2026-12-10「网页端差异」）：读两条、写五条，与上面
+		// 同一条通道。Webhook 开关在这里可写；地址与签名密钥走 /v1/automations/webhook，
+		// 密钥环境变量的值只存在执行设备上。
+		workspaceCtr.ListAutomations,
+		workspaceCtr.GetAutomation,
+		workspaceCtr.CreateAutomation,
+		workspaceCtr.UpdateAutomation,
+		workspaceCtr.DeleteAutomation,
+		workspaceCtr.ToggleAutomation,
+		// 插件与自定义市场来源：与组织面、看板走同一条账号级 sync_objects 读写通道，
+		// 密钥与本地目录来源被 syncwire.GuardPayload 与服务层校验拦在外面。
+		workspaceCtr.ListPlugins,
+		workspaceCtr.CreatePlugin,
+		workspaceCtr.UpdatePlugin,
+		workspaceCtr.DeletePlugin,
+		workspaceCtr.ListPluginSources,
+		workspaceCtr.CreatePluginSource,
+		workspaceCtr.DeletePluginSource,
+		// 已同步网页应用（kind=web_app）：与插件走同一条账号级 sync_objects 读写通道。
+		workspaceCtr.ListWebApps,
+		workspaceCtr.DeleteWebApp,
 
 		// 账号里保存的对话的删除：清掉 server 那份，并让执行那条对话的机器也删掉它自己
 		// 那一份。个人 token 不进这一条（保存那条在下面带范围的组里）。
@@ -439,6 +485,13 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		reviewCtr.RemoveReviewer,
 		reviewCtr.Arrange,
 		reviewCtr.Resume,
+		// 应用分享管理：浏览器控制台（Session + CSRF）与桌面端（设备 access token）共用同一组。
+		appShareCtr.List,
+		appShareCtr.GetByRef,
+		appShareCtr.Open,
+		appShareCtr.Update,
+		appShareCtr.UpdateContent,
+		appShareCtr.Delete,
 	)
 	// 托管 git 仓库读/合并/推回上游端点（契约 C5）：裸 gin 处理器以便将 gitkit.Error 写成
 	// 带 {code, detail, files} 的结构化错误信封。
@@ -473,11 +526,57 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		agentSessionCtr.Transcript,
 		// 侧栏「对话」那颗角标要的两个数字（等你处理 / 未读）。
 		agentSessionCtr.AttentionCount,
+		// 自动化的运行记录（规格 2026-12-10「运行记录查看」）：执行设备本机看本机记录，
+		// 网页端与非执行设备从 server 读；agrctl 与网页端读同一份，因此与上面几条一样带
+		// read / chat 范围、放进个人 token 够得着的那一组。内容只有条目标题、提示词与
+		// 会话标识——都不是机器上的东西，也没有凭据。
+		automationCtr.ListRuns,
+		automationCtr.LastRuns,
 	)
 	// 保存一条对话 = 把它收进账号并开始镜像（决策 5）。
 	accountCallers.Group("/", middleware.RequireScope(personal_token_entity.ScopeChat)).Bind(
 		savedSessionCtr.Save,
 	)
+	// 远程立即运行（规格 2026-12-10「触发收件箱」）：网页端与不是执行设备的桌面端都走它，
+	// server 只把一次 remote 事件写进收件箱并提醒执行设备——它不执行自动化。
+	//
+	// 只给浏览器会话与账号里的桌面端：cli 设备与个人 token 在组上就 403。它会**花钱**
+	// （执行设备跑一轮、开一个会话），而 agrctl 的账号模式由 ctl 资源接口自己裁决
+	// （resources:write），不该借这扇门。
+	accountCallers.Group("/", middleware.RequireDesktopOrSession()).Bind(
+		automationCtr.RequestRun,
+	)
+	// Webhook 管理（规格 2026-12-10「Webhook」）：查看 / 开启地址、重新生成地址、设置 / 清除
+	// 签名密钥。地址即凭证，所以只给浏览器会话（带 CSRF）与桌面端，cli 设备与个人 token
+	// 在组上就 403。整组带 Cache-Control: no-store（含 401/403）：地址与「设没设签名密钥」
+	// 都不该被浏览器或中间代理缓存。
+	g.Group("/",
+		middleware.NoStore(),
+		middleware.SessionOrAccountAuth(accountBearer, consoleOrigins),
+		middleware.RequireDesktopOrSession(),
+	).Bind(
+		automationCtr.OpenWebhook,
+		automationCtr.RotateWebhook,
+		automationCtr.SetWebhookSecret,
+	)
+	// Webhook 公开入口（规格 2026-12-10「Webhook」）：POST /v1/automations/hook/<token>。
+	//
+	// 没有鉴权、没有 CSRF、没有 CORS——调用方是别人的服务器，地址里的 token 就是凭证。
+	// 两道限流都在处理之前：先按来源 IP（未知 token 只能靠它挡），再按 token 的摘要（同一
+	// 条地址被刷爆的判据）；配额都从运行设置每请求读一次，与其余限流同一套 Redis 计数与
+	// fail-open 语义。`NoStore` 让中间的代理连入口的应答都不缓存。
+	//
+	// 非 POST 的同一个路径显式答 405：什么都不挂的话它会掉到 SPA 兜底（非 /v1/* 才兜底，
+	// 这里本是 404）或别的 404 上，契约要的是 405。
+	hookGroup := g.Group("/", middleware.NoStore(),
+		middleware.AutomationHookPerIPLimit(func() int64 { return runtimesettings.Current().RateLimit.AutomationHookPerIP }),
+		middleware.AutomationHookPerTokenLimit(func() int64 { return runtimesettings.Current().RateLimit.AutomationHookPerToken }),
+	)
+	hookGroup.POST(automation_ctr.HookPathPattern, automationCtr.Hook)
+	hookGroup.Match([]string{
+		http.MethodGet, http.MethodHead, http.MethodPut, http.MethodPatch,
+		http.MethodDelete, http.MethodOptions,
+	}, automation_ctr.HookPathPattern, automationCtr.HookMethodNotAllowed)
 	accountCallers.Group("/", middleware.RequireScope(personal_token_entity.ScopeDevicesWrite)).Bind(
 		deviceCtr.Revoke,
 		// 账号级备注名：设备名是那台机器自报的主机名，同一台电脑上的几个 checkout 在账号里
@@ -542,6 +641,33 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		middleware.SyncVersion(), device_ctr.FactsReportBodyLimit()).Bind(
 		deviceCtr.ReportFacts,
 	)
+	// 自动化运行记录的上报（规格 2026-12-10-automation「运行记录上报」）：只有桌面端能做
+	// 执行设备，cli 设备与个人 token 在路由组上 403（先于请求体绑定），其余形态由服务层按
+	// 库内 kind 拒。顺序是 鉴权 → cli/个人 token 规则 → 只认桌面端 → 正文上限 → 绑定：正文
+	// 超过契约的 2 MiB 答 413，被前面的闸门拒掉的请求一个字节都不读。
+	//
+	// 它**不带**同步契约版本：受版本约束的是 /v1/sync/* 那条上行通道（见 docs/architecture.md
+	// 「Sync contract version」），运行记录这条端点与设备情况的读取一样不在那份名单里——
+	// 桌面端的上报器本来也无从据此降级，它按 4xx 分流的是单条记录的问题。
+	g.Group("/", middleware.AccountBearerAuth(accountBearer), middleware.DenyCLIAndTokens(),
+		middleware.RequireDesktop(), automation_ctr.RunsReportBodyLimit()).Bind(
+		automationCtr.ReportRuns,
+	)
+	// 触发收件箱的认领与确认（规格 2026-12-10「触发收件箱」）：同样只给桌面端——agentred
+	// 不能做执行设备，cli 设备与个人 token 在路由组上 403。归属由服务层判：只交出调用设备是
+	// 其执行设备的那些自动化的事件，而执行设备取自**当前**存活载荷。
+	g.Group("/", middleware.AccountBearerAuth(accountBearer), middleware.DenyCLIAndTokens(),
+		middleware.RequireDesktop()).Bind(
+		automationCtr.ClaimInbox,
+		automationCtr.AckInbox,
+	)
+	// 设备写回账号插件定义（工具「以后都允许」、绑定外部人员）：与设备情况上报同一组
+	// 鉴权与同步版本检查；个人令牌与 cli 设备先于请求体绑定 403，版本不符 426。
+	g.Group("/", middleware.AccountBearerAuth(accountBearer), middleware.DenyCLIAndTokens(),
+		middleware.SyncVersion()).Bind(
+		deviceCtr.AllowPluginTool,
+		deviceCtr.BindPluginPerson,
+	)
 	// 桌面代签 agrctl 子设备：只认设备 access token，cli 设备与个人 token 在路由组上 403
 	// （先于请求体绑定）；agentred 等其余设备由服务层按库内 kind 拒。
 	g.Group("/", middleware.AccountBearerAuth(accountBearer), middleware.DenyCLIAndTokens()).Bind(
@@ -564,6 +690,10 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	// 资源接口另认个人 token：范围依请求是读还是写而定，由 ctl 执行者按调用方形态检查
 	// （read / resources:write），agentred 转来的请求（设备身份）行为不变。
 	g.Group("/", middleware.AccountBearerAuth(accountBearer)).POST(ctl_ctr.ResourcesPath, ctlCtr.Resources)
+	// agrctl 账号模式的「立即运行」：只把一次 remote 触发写进收件箱，server 不执行自动化。
+	// 与资源接口同一组鉴权；cli 设备与个人 token 都在这里通行，个人 token 要 resources:write
+	// （由 ctl 执行者按调用方形态判）。
+	g.Group("/", middleware.AccountBearerAuth(accountBearer)).POST(ctl_ctr.AutomationRunPath, ctlCtr.AutomationRun)
 	// 没有 /v1/ctl/send：控制台会话里的 `agrctl send` 由会话所在的那台 agentred 执行
 	// （规格 2026-11-25 决策 12），server 从不派发，这条路径因此压根不绑路由。
 	// 核验一枚别人出示的凭据（S5）：调用方必须先出示自己的设备 access token
@@ -637,12 +767,22 @@ func (r *RouterDeps) portForwardHost() *portforward_ctr.Host {
 	if relaySvc == nil {
 		relaySvc = relay_svc.Default()
 	}
-	return portforward_ctr.NewHost(
-		portforward_ctr.New(device_svc.Default(), relaySvc, forwarder),
+	fwd := portforward_ctr.New(device_svc.Default(), relaySvc, forwarder)
+	host := portforward_ctr.NewHost(
+		fwd,
 		prefixes, sessions,
 		portforward_ctr.HostConfig{
 			PublicURL:       r.Cfg.PublicURL,
 			InsecureCookies: r.Cfg.InsecureCookies,
 		},
 	)
+	var publicShares portforward_ctr.ShareAccess
+	switch {
+	case r.PublicShares != nil:
+		publicShares = r.PublicShares
+	case app_share_svc.Default() != nil:
+		publicShares = app_share_svc.Default()
+	}
+	host.SetShares(portforward_ctr.NewShareHost(fwd, publicShares, r.Cfg.InsecureCookies))
+	return host
 }

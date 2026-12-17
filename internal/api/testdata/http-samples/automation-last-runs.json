@@ -1,0 +1,22 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/v1/automations/last-runs"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "runs": [
+          {
+            "automation_sync_id": "01JZ7W2A8KZ4R5T6Y7U8I9O0P4",
+            "status": "running",
+            "fired_at": 1700000000000
+          }
+        ]
+      }
+    }
+  }
+}

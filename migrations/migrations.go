@@ -163,8 +163,13 @@ func migrationList() []*gormigrate.Migration {
 	for _, b := range baselines {
 		list = append(list, b.migration())
 	}
-	list = append(list, migration202612140201GitRepos())
-	list = append(list, migration202612140301GitRepoUpstream())
-	list = append(list, migration202612140401ReviewAttachments())
+	list = append(list,
+		appSharesMigration(),
+		migration202612140201GitRepos(),
+		migration202612140301GitRepoUpstream(),
+		migration202612140401ReviewAttachments(),
+		sessionOriginMigration(),
+		migration202612160101(),
+	)
 	return list
 }

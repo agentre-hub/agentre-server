@@ -92,9 +92,17 @@ func fixtureTables() []fixtureTable {
 		// port_forward_links（设备基线 202612010102）也没有指向 users 的外键，同一个理由：
 		// 不在这里删一次，前缀行就永久留在专库里（本轮已实证一轮 run 留下 5 行残留）。
 		{"port_forward_links", `DELETE FROM port_forward_links WHERE user_id = ?`, `SELECT count(*) FROM port_forward_links WHERE user_id = ?`},
+		// 应用分享与网页内容同样没有指向 users 的外键，清理时需显式按 user_id 回收。
+		{"app_share_contents", `DELETE FROM app_share_contents WHERE user_id = ?`, `SELECT count(*) FROM app_share_contents WHERE user_id = ?`},
+		{"app_shares", `DELETE FROM app_shares WHERE user_id = ?`, `SELECT count(*) FROM app_shares WHERE user_id = ?`},
 		// device_facts（设备基线 202612010102）同样没有外键：设备情况上报按 device_id 一台一行，
 		// 不在这里删，测试账号的设备删掉之后它的最后一份上报就永久留在专库里。
 		{"device_facts", `DELETE FROM device_facts WHERE user_id = ?`, `SELECT count(*) FROM device_facts WHERE user_id = ?`},
+		// 自动化三张表（202612160101）也都没有指向 users 的外键：运行记录、收件箱事件
+		// 与 Webhook 地址按 user_id 归属，账号删掉后仍会留在专库里，清理时必须先按轮次删掉。
+		{"automation_runs", `DELETE FROM automation_runs WHERE user_id = ?`, `SELECT count(*) FROM automation_runs WHERE user_id = ?`},
+		{"automation_inbox_events", `DELETE FROM automation_inbox_events WHERE user_id = ?`, `SELECT count(*) FROM automation_inbox_events WHERE user_id = ?`},
+		{"automation_webhooks", `DELETE FROM automation_webhooks WHERE user_id = ?`, `SELECT count(*) FROM automation_webhooks WHERE user_id = ?`},
 		{"devices", `DELETE FROM devices WHERE user_id = ?`, `SELECT count(*) FROM devices WHERE user_id = ?`},
 		{"user_identities", `DELETE FROM user_identities WHERE user_id = ?`, `SELECT count(*) FROM user_identities WHERE user_id = ?`},
 		{"users", `DELETE FROM users WHERE id = ?`, `SELECT count(*) FROM users WHERE id = ?`},
@@ -298,7 +306,12 @@ func unseedAccount(ctx context.Context, gdb *gorm.DB, userID int64) error {
 type settingsResult struct {
 	Section string          `json:"section"`
 	Values  json.RawMessage `json:"values"`
+	Network json.RawMessage `json:"network,omitempty"`
 }
+
+// e2ePortForwardDomain 是 E2E 专用的应用分享 / 端口转发基础域名：
+// 符合两级 DNS 域名校验、不覆盖控制台回环主机（127.0.0.1 / localhost），且 Chromium 对 *.localhost 原生解析到 127.0.0.1。
+const e2ePortForwardDomain = "fw.localhost"
 
 // e2eRateLimit 是原 configs/config.e2e.example.yaml 里 server.rate_limit 的余量。一轮 e2e
 // 从同一个回环地址连续做几次设备授权，生产缺省（3 次/分）会让它在几分钟内 429。
@@ -312,6 +325,8 @@ func e2eRateLimit() runtimesettings.RateLimit {
 		PasskeyLoginPerIP:         100,
 		IntrospectPerAccount:      300,
 		EngineLeasePerDevice:      300,
+		AutomationHookPerIP:       300,
+		AutomationHookPerToken:    300,
 	}
 }
 
@@ -343,7 +358,42 @@ func applyRuntimeSettings(ctx context.Context, gdb *gorm.DB) (settingsResult, er
 	if err := migrate(gdb); err != nil {
 		return settingsResult{}, fmt.Errorf("migrate e2e database: %w", err)
 	}
-	return writeRateLimit(ctx, gdb, e2eRateLimit())
+	res, err := writeRateLimit(ctx, gdb, e2eRateLimit())
+	if err != nil {
+		return settingsResult{}, err
+	}
+	networkRaw, err := writeNetwork(ctx, gdb, e2ePortForwardDomain)
+	if err != nil {
+		return settingsResult{}, err
+	}
+	res.Network = networkRaw
+	return res, nil
+}
+
+func writeNetwork(ctx context.Context, gdb *gorm.DB, portForwardDomain string) (json.RawMessage, error) {
+	seedValue := runtimesettings.Defaults()
+	seedValue.PortForwardDomain = portForwardDomain
+	raw, err := runtimesettings.SectionJSON(seedValue, runtimesettings.SectionNetwork)
+	if err != nil {
+		return nil, fmt.Errorf("encode e2e network settings: %w", err)
+	}
+	values, err := runtimesettings.ApplySection(runtimesettings.Defaults(), runtimesettings.SectionNetwork, raw)
+	if err != nil {
+		return nil, fmt.Errorf("apply e2e network settings: %w", err)
+	}
+	if errs := runtimesettings.Validate(runtimesettings.SectionNetwork, values, "127.0.0.1"); len(errs) > 0 {
+		return nil, fmt.Errorf("e2e network settings are invalid: %+v", errs)
+	}
+	value, err := runtimesettings.SectionJSON(values, runtimesettings.SectionNetwork)
+	if err != nil {
+		return nil, fmt.Errorf("encode network section: %w", err)
+	}
+	if err := setting_repo.NewSetting().Upsert(
+		db.WithContextDB(ctx, gdb), runtimesettings.SectionNetwork, value, 0,
+	); err != nil {
+		return nil, fmt.Errorf("upsert network setting: %w", err)
+	}
+	return value, nil
 }
 
 func writeRateLimit(ctx context.Context, gdb *gorm.DB, rl runtimesettings.RateLimit) (settingsResult, error) {

@@ -52,6 +52,8 @@ var versionedRoutes = []versionedRoute{
 	{"engine snapshot", http.MethodGet, "/v1/engine/snapshot", "", false, "engine"},
 	{"engine lease", http.MethodPost, "/v1/engine/leases", validLeaseBody, false, "lease"},
 	{"facts report", http.MethodPost, "/v1/devices/facts", `{"collected_at":1700000000000}`, false, "facts"},
+	{"plugin tool allow", http.MethodPost, syncwire.PathDeviceSelfPluginToolAllow, `{"tool":"read_file"}`, false, "plugin_write"},
+	{"plugin bind person", http.MethodPost, syncwire.PathDeviceSelfPluginPeople, `{"external_id":"u1","name":"Alice","bound_at":1000}`, false, "plugin_write"},
 }
 
 type versionEngineStub struct{ snapshotCalls int }
@@ -97,12 +99,27 @@ func (s *versionFactsStub) Of(context.Context, int64, int64) (*syncwire.DeviceFa
 
 var _ device_svc.FactsSvc = (*versionFactsStub)(nil)
 
+type versionPluginWriteStub struct{ calls int }
+
+func (s *versionPluginWriteStub) AllowTool(context.Context, device_svc.PluginToolAllowInput) error {
+	s.calls++
+	return nil
+}
+
+func (s *versionPluginWriteStub) BindPerson(context.Context, device_svc.PluginBindPersonInput) error {
+	s.calls++
+	return nil
+}
+
+var _ device_svc.PluginWriteSvc = (*versionPluginWriteStub)(nil)
+
 type versionHarness struct {
-	engine    *gin.Engine
-	sync      *desktopWriteSync
-	engineSvc *versionEngineStub
-	facts     *versionFactsStub
-	lease     *leaseStub
+	engine      *gin.Engine
+	sync        *desktopWriteSync
+	engineSvc   *versionEngineStub
+	facts       *versionFactsStub
+	lease       *leaseStub
+	pluginWrite *versionPluginWriteStub
 }
 
 // newVersionHarness 复用 scope 路由的装配（真路由树 + 真鉴权 + 假设备），只把
@@ -113,7 +130,7 @@ func newVersionHarness(t *testing.T, leaseQuota int64) *versionHarness {
 	testutils.Redis(t)
 	h := &versionHarness{
 		sync: &desktopWriteSync{}, engineSvc: &versionEngineStub{}, facts: &versionFactsStub{},
-		lease: &leaseStub{},
+		lease: &leaseStub{}, pluginWrite: &versionPluginWriteStub{},
 	}
 	prevSync := sync_svc.Default()
 	sync_svc.SetDefault(h.sync)
@@ -124,6 +141,9 @@ func newVersionHarness(t *testing.T, leaseQuota int64) *versionHarness {
 	prevFacts := device_svc.Facts()
 	device_svc.SetFacts(h.facts)
 	t.Cleanup(func() { device_svc.SetFacts(prevFacts) })
+	prevPluginWrite := device_svc.PluginWrites()
+	device_svc.SetPluginWrites(h.pluginWrite)
+	t.Cleanup(func() { device_svc.SetPluginWrites(prevPluginWrite) })
 	prevLease := engine_svc.Leases()
 	engine_svc.SetLeases(h.lease)
 	t.Cleanup(func() { engine_svc.SetLeases(prevLease) })
@@ -156,6 +176,8 @@ func (h *versionHarness) calls(service string) int {
 		return len(h.lease.calls)
 	case "facts":
 		return h.facts.reportCalls
+	case "plugin_write":
+		return h.pluginWrite.calls
 	}
 	return 0
 }
@@ -205,7 +227,7 @@ func TestRouter_SyncVersionIsRequiredOnTheEightContractEndpoints(t *testing.T) {
 		for _, v := range variants {
 			t.Run(rt.name+"/"+v.name, func(t *testing.T) {
 				h := newVersionHarness(t, 100)
-				w, rec := serveVersion(h.engine, rt.method, rt.path, h.token(rt), rt.body, v.header)
+				w, rec := serveVersion(h.engine, rt.method, concretePath(rt.path), h.token(rt), rt.body, v.header)
 
 				if v.ok {
 					require.Equal(t, http.StatusOK, w.Code, w.Body.String())

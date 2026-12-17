@@ -73,6 +73,8 @@ const DEFAULTS = {
     passkey_login_per_ip: 10,
     introspect_per_account: 300,
     engine_lease_per_device: 60,
+    automation_hook_per_ip: 600,
+    automation_hook_per_token: 60,
   },
   network: { trusted_proxies: [] as string[], port_forward_domain: "" },
   release: {
@@ -179,6 +181,8 @@ const RATE_LIMIT_FIELDS = [
   "passkey_login_per_ip",
   "introspect_per_account",
   "engine_lease_per_device",
+  "automation_hook_per_ip",
+  "automation_hook_per_token",
 ] as const;
 
 async function openRateLimits(): Promise<void> {
@@ -207,7 +211,7 @@ afterEach(() => {
 });
 
 describe("admin settings · rate limits", () => {
-  it("Given the settings load, When 限流 opens, Then the eight limits show with 次/分钟", async () => {
+  it("Given the settings load, When 限流 opens, Then every limit shows with 次/分钟", async () => {
     serve();
     await openRateLimits();
 
@@ -225,7 +229,7 @@ describe("admin settings · rate limits", () => {
     );
   });
 
-  it("Given a limit edited, When saved, Then the PUT carries all eight numbers", async () => {
+  it("Given a limit edited, When saved, Then the PUT carries every number", async () => {
     serve({
       put: (body) => ({
         status: 200,

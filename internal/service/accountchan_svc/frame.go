@@ -43,6 +43,11 @@ const (
 	// 照常问自己那一份（中继问 connguard，端口转发问账号闸门）——所以多发、重发都无害，
 	// 漏掉也只是退回心跳复查。
 	FrameTypeConnectionRecheck = "connection_recheck"
+	// FrameTypeAutomationInbox：这些执行设备上有自动化收件箱事件待拉取（规格
+	// 2026-12-10「触发收件箱」）。设备指纹在帧上，由桌面端收到后按本机指纹自筛：
+	// server 不知道一条客户端连接背后是哪台桌面端（那类连接没有机器身份），所以
+	// 它不按连接过滤。空列表不点名任何设备。
+	FrameTypeAutomationInbox = "automation_inbox"
 )
 
 // Frame 是账号通道服务与 Redis Pub/Sub 之间的 server-internal 业务信号。跨副本
@@ -58,7 +63,8 @@ type Frame struct {
 	// Version 是该账号同步版本序列推进到的位置。它只用于「该拉了」的判断，
 	// 拉哪些由客户端自己的游标决定，因此重复与乱序都无害。
 	Version int64 `json:"version"`
-	// Devices 只用于 lease_revoked：作废哪几台设备（指纹）的租约；空 = 账号下每一台。
+	// Devices 用于带设备作用域的信号：lease_revoked 是作废哪几台设备（指纹，空 = 账号下
+	// 每一台）的租约；automation_inbox 是哪些执行设备有收件箱事件（空 = 不点名任何设备）。
 	Devices []string `json:"devices,omitempty"`
 	// ProviderKeys 只用于 lease_revoked：作废哪几个供应商的租约；空 = 那几台设备的全部租约。
 	ProviderKeys []string `json:"provider_keys,omitempty"`
@@ -73,6 +79,14 @@ func (f Frame) merge(other Frame) Frame {
 			Type:         f.Type,
 			Devices:      unionScope(f.Devices, other.Devices),
 			ProviderKeys: unionScope(f.ProviderKeys, other.ProviderKeys),
+		}
+	}
+	// 收件箱提醒取设备并集：丢一台就是那台机器要等兜底轮询。与租约吊销不同，
+	// 这里的空列表是「不点名任何设备」，不是「全部」，因此不吸收别的设备。
+	if f.Type == FrameTypeAutomationInbox {
+		return Frame{
+			Type:    f.Type,
+			Devices: normalizeScope(append(append([]string(nil), f.Devices...), other.Devices...)),
 		}
 	}
 	if other.Version > f.Version {

@@ -58,6 +58,8 @@ var wantPurgeExecs = []struct {
 		purgeBatchArgs},
 	{"DELETE FROM `device_facts` WHERE user_id=? LIMIT ?", purgeBatchArgs},
 	{"DELETE FROM `port_forward_links` WHERE user_id=? LIMIT ?", purgeBatchArgs},
+	{"DELETE FROM `app_share_contents` WHERE user_id=? LIMIT ?", purgeBatchArgs},
+	{"DELETE FROM `app_shares` WHERE user_id=? LIMIT ?", purgeBatchArgs},
 	// device_flow_codes 按已授权的账号删：它的主键是 device_code，只有这一列记得账号。
 	{"DELETE FROM `device_flow_codes` WHERE authorized_user_id=? LIMIT ?", purgeBatchArgs},
 	{"DELETE FROM `devices` WHERE user_id=? LIMIT ?", purgeBatchArgs},

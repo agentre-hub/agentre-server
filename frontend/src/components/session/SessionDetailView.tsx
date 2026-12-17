@@ -17,6 +17,7 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router-dom";
 
 import {
   AgentAvatar,
@@ -32,9 +33,11 @@ import {
   resolveProviderPillState,
   resolveTextOnlyModelName,
   type ChatComposerHandle,
+  type FillComposerInput,
   type ModelTarget,
   type PreviewAnchor,
   type ReasoningEffortValue,
+  type SendCardAnswerInput,
 } from "@agentre-hub/agentre-ui";
 
 import AppShell, { IdentityUnstableStrip } from "@/components/AppShell";
@@ -133,6 +136,7 @@ import {
 } from "@/components/session/useSessionCLIModel";
 import { useLiveTurnTiming } from "@/components/session/useLiveTurnTiming";
 import { useSessionDecisionPorts } from "@/components/session/useSessionDecisionPorts";
+import { pluginSettingsPath } from "@/lib/pluginRoutes";
 import { stopReachable, useTurnStop } from "@/components/session/useTurnStop";
 import {
   useSessionSend,
@@ -344,6 +348,7 @@ export default function SessionDetailView({
   const sid = conversationId;
   const originProp = peerFingerprint?.trim() || undefined;
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const isPage = form === "page";
   // 移动端的整屏形态走沉浸：壳的顶栏与底部 tab 都不画，头部合成一层（决策 3）。
   const isMobile = useIsMobile();
@@ -632,11 +637,24 @@ export default function SessionDetailView({
     };
   });
 
+  const sendCardAnswerRef = useRef<
+    (input: SendCardAnswerInput) => Promise<void>
+  >(async () => {
+    throw new Error(t("session.card.notConnected"));
+  });
+  const fillComposerRef = useRef<(input: FillComposerInput) => void>(() => {});
+  const openPluginSettingsRef = useRef<(pluginSyncId: string) => void>(
+    () => {},
+  );
+
   const decisions = useSessionDecisionPorts({
     sid,
     clientRef,
     originRef,
     previewFileRef,
+    sendCardAnswerRef,
+    fillComposerRef,
+    openPluginSettingsRef,
   });
 
   /**
@@ -2021,6 +2039,7 @@ export default function SessionDetailView({
     effectiveTarget,
     cliModel: effectiveTarget.providerKey ? undefined : cli.choice,
     effectivePermissionMode,
+    targetDeviceKind: device?.kind,
     setPinnedAgentredUnavailable,
     steerQueue,
     // 自己开的这一轮，起点就是此刻 —— 那条 meta 的耗时从这里开始走。
@@ -2057,6 +2076,23 @@ export default function SessionDetailView({
       if (isMobile) reviewWindow.close();
       scrollback.jumpToBottom();
     },
+  });
+
+  // 在提交之后同步三个转录交互端口的 ref：端口对象本身只随 sid 变，不打掉下游 memo。
+  useEffect(() => {
+    sendCardAnswerRef.current = async (input) => {
+      scrollback.pinToBottom();
+      await send.sendCardAnswer(input);
+    };
+    fillComposerRef.current = (input) => {
+      composerHandleRef.current?.insertText(
+        input.text,
+        input.source ? { source: input.source } : undefined,
+      );
+    };
+    openPluginSettingsRef.current = (pluginSyncId) => {
+      navigate(pluginSettingsPath(pluginSyncId));
+    };
   });
 
   /**

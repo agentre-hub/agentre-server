@@ -20,6 +20,14 @@ func New() *AgentSession { return &AgentSession{} }
 func savedSessionItems(views []agent_session_svc.SavedSessionSummaryView) []api.SavedSessionItem {
 	items := make([]api.SavedSessionItem, 0, len(views))
 	for _, it := range views {
+		var origin *api.SavedSessionOrigin
+		if it.Origin != nil && it.Origin.Kind != "" && it.Origin.Name != "" {
+			origin = &api.SavedSessionOrigin{
+				Kind:   it.Origin.Kind,
+				Name:   it.Origin.Name,
+				Person: it.Origin.Person,
+			}
+		}
 		var removed *api.SavedSessionRemovedDevice
 		if it.RemovedDevice != nil {
 			removed = &api.SavedSessionRemovedDevice{Name: it.RemovedDevice.Name}
@@ -40,6 +48,7 @@ func savedSessionItems(views []agent_session_svc.SavedSessionSummaryView) []api.
 			ModelKey:          it.ModelKey,
 			CLIModelMode:      it.CLIModelMode,
 			CLIModel:          it.CLIModel,
+			Origin:            origin,
 			RemovedDevice:     removed,
 		})
 	}

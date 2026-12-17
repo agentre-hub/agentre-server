@@ -68,3 +68,12 @@ func TestIsDuplicateKey_UnwrapsWrappedErrors(t *testing.T) {
 
 	assert.True(t, IsDuplicateKey(wrapped, "uk_sync_objects_identity"))
 }
+
+func TestIsDeadlock(t *testing.T) {
+	deadlock := &mysql.MySQLError{Number: 1213, Message: "Deadlock found when trying to get lock"}
+	assert.True(t, IsDeadlock(deadlock))
+	assert.True(t, IsDeadlock(fmt.Errorf("tx: %w", deadlock)))
+	assert.False(t, IsDeadlock(nil))
+	assert.False(t, IsDeadlock(errors.New("boom")))
+	assert.False(t, IsDeadlock(&mysql.MySQLError{Number: 1062, Message: "Duplicate entry"}))
+}

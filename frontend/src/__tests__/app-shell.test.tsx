@@ -1,9 +1,10 @@
 /**
  * 控制台外壳（任务 2，正式节点 R969Y/ZC7pI；任务 9 把组织面加进主导航）：
  *   - 桌面 SideNav：Brand（logo + Agentre + 「控制台」副标）+
- *     6 个导航项（经由共享 ConsoleNavItem 渲染，第 5 项「组织」去 /org、
- *     第 6 项「设置」去 /settings）+ 底部账号区；移动 TabBar 5 项，不含设置。
- *     不包含审计：无后端。
+ *     10 个导航项（经由共享 ConsoleNavItem 渲染，第 4 项「审阅」去 /reviews、
+ *     第 6 项「组织」去 /org、第 7 项「自动化」去 /automations、第 10 项「设置」去
+ *     /settings）+ 底部账号区；
+ *     移动 TabBar 不含设置。不包含审计：无后端。
  *   - 没有搜索框。
  *   - TopBar：title 槽（可选）+ right 槽（可选）+ AppControls；不传 title 时左侧空。
  *   - 锦上添花数据：/v1/devices、/v1/auth/me 取不到就隐藏对应元素，
@@ -87,6 +88,9 @@ const REAL_NAV = [
   "Reviews",
   "Devices",
   "Org",
+  "Automations",
+  "Plugins",
+  "Apps",
   "Settings",
 ];
 
@@ -127,7 +131,7 @@ describe("桌面 SideNav（任务 2 外壳，R969Y）", () => {
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 
-  it("6 个导航项经由共享 ConsoleNavItem 渲染（文案在 item 内层 span，链接本身不带字阶）", async () => {
+  it("10 个导航项经由共享 ConsoleNavItem 渲染（文案在 item 内层 span，链接本身不带字阶）", async () => {
     renderShell();
     for (const label of REAL_NAV) {
       const link = screen.getByRole("link", { name: label });
@@ -143,7 +147,7 @@ describe("桌面 SideNav（任务 2 外壳，R969Y）", () => {
     expect(screen.queryByRole("link", { name: /audit/i })).toBeNull();
   });
 
-  it("第 5 项「组织」指向 /org，第 6 项「设置」指向 /settings", async () => {
+  it("导航顺序含组织（/org）、自动化（/automations）、插件（/plugins）与设置（/settings）", async () => {
     renderShell();
     const nav = screen.getByRole("navigation");
     const links = within(nav).getAllByRole("link");
@@ -151,6 +155,12 @@ describe("桌面 SideNav（任务 2 外壳，R969Y）", () => {
     expect(screen.getByRole("link", { name: "Org" }).getAttribute("href")).toBe(
       "/org",
     );
+    expect(
+      screen.getByRole("link", { name: "Automations" }).getAttribute("href"),
+    ).toBe("/automations");
+    expect(
+      screen.getByRole("link", { name: "Plugins" }).getAttribute("href"),
+    ).toBe("/plugins");
     expect(
       screen.getByRole("link", { name: "Settings" }).getAttribute("href"),
     ).toBe("/settings");
@@ -327,7 +337,7 @@ describe("账号菜单（任务 7）", () => {
     expect(within(chat).getByTitle("2 conversations need you")).toBeTruthy();
   });
 
-  it("手机抽屉：主导航 4 项 + 更多 2 项（统计、设置），不含已下线的审计", async () => {
+  it("手机抽屉：主导航 8 项（含审阅、自动化、插件与应用）+ 更多 2 项（统计、设置），不含已下线的审计", async () => {
     mockMobileViewport();
     renderShell();
     fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
@@ -341,6 +351,9 @@ describe("账号菜单（任务 7）", () => {
       "Reviews",
       "Organization",
       "Devices",
+      "Automations",
+      "Plugins",
+      "Apps",
       "Activity stats",
       "Settings",
     ]);

@@ -7,10 +7,13 @@ import { describe, expect, it } from "vitest";
 import {
   ACCOUNT_CODES,
   ADMIN_CODES,
+  APP_SHARE_CODES,
+  AUTOMATION_CODES,
   DEVICE_FLOW_CODES,
   FAILURE_CODES,
   PASSKEY_CODES,
   PASSKEY_LOGIN_CODES,
+  PLUGIN_CODES,
 } from "@/lib/errorCodes";
 
 /**
@@ -136,6 +139,24 @@ describe("管理后台错误码契约", () => {
   );
 });
 
+const AUTOMATION_BASE = 31700;
+const automationNames = segment(AUTOMATION_BASE);
+
+describe("自动化错误码契约", () => {
+  it("code.go 里有自动化段位", () => {
+    expect(automationNames[0]).toBe("AutomationInboxFull");
+  });
+
+  // 定义被拒的每一条都要落到编辑器的一个字段上，另外两条（收件箱满、发不出地址）
+  // 是页面级提示：认错一个数字，界面就把一种失败说成另一种。
+  it.each(Object.entries(AUTOMATION_CODES))(
+    "%s 与 code.go 的显式编号一致",
+    (name, value) => {
+      expect(goCodes.get(name), driftHint(name, AUTOMATION_BASE)).toBe(value);
+    },
+  );
+});
+
 /**
  * describeFailure 按码分类的那几个：通用段位的未登录 / 无权限，中继段位的设备
  * 不在线。它们散在两个段位里，所以只逐条对回 code.go，不断言段位形状。
@@ -148,6 +169,38 @@ describe("失败分类错误码契约", () => {
         goCodes.get(name),
         driftHint(name, Math.floor(value / 100) * 100),
       ).toBe(value);
+    },
+  );
+});
+
+const APP_SHARE_BASE = 31500;
+const appShareNames = segment(APP_SHARE_BASE);
+
+describe("应用分享错误码契约", () => {
+  it("code.go 里有应用分享段位", () => {
+    expect(appShareNames[0]).toBe("AppShareDomainNotConfigured");
+  });
+
+  it.each(Object.entries(APP_SHARE_CODES))(
+    "%s 与 code.go 的显式编号一致",
+    (name, value) => {
+      expect(goCodes.get(name), driftHint(name, APP_SHARE_BASE)).toBe(value);
+    },
+  );
+});
+
+const PLUGIN_BASE = 31600;
+const pluginNames = segment(PLUGIN_BASE);
+
+describe("插件工作区错误码契约", () => {
+  it("code.go 里有插件段位", () => {
+    expect(pluginNames[0]).toBe("PluginKeyExists");
+  });
+
+  it.each(Object.entries(PLUGIN_CODES))(
+    "%s 与 code.go 的显式编号一致",
+    (name, value) => {
+      expect(goCodes.get(name), driftHint(name, PLUGIN_BASE)).toBe(value);
     },
   );
 });

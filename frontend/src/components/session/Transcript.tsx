@@ -76,6 +76,7 @@ export default function Transcript({
   reconnecting = false,
   cwd,
   backendType,
+  readOnly = false,
   dockDecisions = false,
   getScrollElement,
   sendingRow,
@@ -177,6 +178,8 @@ export default function Transcript({
   cwd?: string;
   /** 会话的后端类型：登录过期的失败卡凭它给出登录命令。控制台没有重新生成 RPC，故不传 onRetryTurn / onRerun。 */
   backendType?: string;
+  /** 会话处于只读态（机器离线 / 应用未运行 / 设备已移除）：卡片按钮禁用并说明原因，插件页面保持可看但不可调用工具。 */
+  readOnly?: boolean;
   /**
    * 待决的工具权限请求由宿主停靠在输入框的位置（手机，见 SessionComposerBand），
    * 转录这一处就不再画那张卡。只在手机宽度生效；提问与计划审批不受影响。
@@ -218,6 +221,7 @@ export default function Transcript({
       cwd,
       backendType,
       onOpenReviewMessage,
+      ...(readOnly ? { readOnly: true } : null),
       // 手机：统计行一行紧凑档、用户消息排到右侧、卡上不画键帽（触屏没有键盘
       // 可按）；审批停靠时转录不再画待决的那张卡（桌面不传 = 与以前一致）。
       ...(isMobile
@@ -236,6 +240,7 @@ export default function Transcript({
       cwd,
       backendType,
       onOpenReviewMessage,
+      readOnly,
       fallbackName,
       agentName,
       agentAvatar,

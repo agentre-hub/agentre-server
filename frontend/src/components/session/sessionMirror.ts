@@ -1,3 +1,4 @@
+import type { TranscriptTurnOrigin } from "@agentre-hub/agentre-ui";
 import { rpcMethods } from "@agentre-hub/agentre-wire";
 import type {
   AnyRpcMethod,
@@ -52,6 +53,8 @@ export interface MirrorSessionItem {
   /** CLI 自带模型选择（空 = 跟随 Agent 绑定；"cli-default" | "fixed"）及其模型 id。 */
   cli_model_mode?: string;
   cli_model?: string;
+  /** 外部应用或插件发起这条会话时的来源标注；由人直接发起时省略。 */
+  origin?: TranscriptTurnOrigin;
   /**
    * 承载这条对话的设备已从账号移除。**只有按 conversation_id 精确查这一行时才有**：
    * 列表、组骨架与别的读端都不带它。名字是设备最后的称呼，可能为空（控制台自己显示
@@ -168,6 +171,15 @@ export function mirrorRowToSummary(row: MirrorSessionItem): SessionSummary {
     modelKey: row.model_key,
     cliModelMode: row.cli_model_mode,
     cliModel: row.cli_model,
+    ...(row.origin?.kind && row.origin?.name
+      ? {
+          origin: {
+            kind: row.origin.kind,
+            name: row.origin.name,
+            person: row.origin.person ?? "",
+          },
+        }
+      : {}),
   };
 }
 

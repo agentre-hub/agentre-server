@@ -28,6 +28,8 @@ func TestDefaults_GivenNothingStored_ThenEqualTodaysCodeDefaults(t *testing.T) {
 			PasskeyLoginPerIP:         10,
 			IntrospectPerAccount:      300,
 			EngineLeasePerDevice:      60,
+			AutomationHookPerIP:       600,
+			AutomationHookPerToken:    60,
 		},
 		ReleaseEnabled:  false,
 		ReleaseCacheTTL: time.Hour,

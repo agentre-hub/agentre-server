@@ -1,0 +1,17 @@
+{
+  "officialSourceName": "Official",
+  "notFoundBanner": "This plugin could not be found. It may have been uninstalled or only exists on another device.",
+  "dismissNotice": "Dismiss",
+  "oauth": {
+    "success": "Plugin sign-in completed.",
+    "cancelled": "Plugin sign-in was cancelled.",
+    "expired": "Plugin sign-in expired. Please try again.",
+    "offline": "The device went offline before sign-in could complete.",
+    "failed": "Plugin sign-in failed. Check the device status and try again.",
+    "popupBlocked": "Pop-up was blocked by your browser. Open the sign-in page to continue.",
+    "openSignIn": "Open sign-in"
+  },
+  "secretsPartialFailed": "Could not deliver secrets to: {{devices}}. They show as needing configuration and can be filled there.",
+  "versionConflict": "This plugin was updated elsewhere at the same time. Please refresh and try again.",
+  "gitSubdirRequired": "This repository contains multiple plugins. Specify a subdirectory: {{paths}}"
+}

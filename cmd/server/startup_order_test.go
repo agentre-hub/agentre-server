@@ -34,18 +34,19 @@ func requireStartupOrder(t *testing.T, order ...string) {
 	}
 }
 
-// 主加密密钥的校验（engine_svc.InstallMasterKey）与供应商密钥检查
-// （engine_svc.EnsureProviderKeys）只有排在迁移之后、一切会读写供应商 key 的组件之前才有
-// 意义：排在迁移前，空库上没有校验值表可查；校验步骤漏掉或排到检查之后，检查读到的就不
-// 是校验过的那份 Cipher；两者排在 mux 之后，配错密钥的 server 会照常对外服务。漏接不会让
-// 任何单测变红——各层都只测自己——所以在这里钉住 main() 里的注册次序（与
-// repository_wiring_test.go 同一个理由）。cago 按注册次序依次执行 Start。
-func TestMasterKeyInstallAndProviderKeyCheckRunAfterMigrationsAndBeforeServing(t *testing.T) {
+// 主加密密钥的校验（engine_svc.InstallMasterKey）与全量密文检查和轮换
+// （bootstrap.EnsureEncryptionKeys，涵盖供应商 API key 与自动化 Webhook）只有排在迁移
+// 之后、一切会读写密文的组件之前才有意义：排在迁移前，空库上没有校验值表或业务表可查；
+// 校验步骤漏掉或排到检查之后，检查读到的就不是校验过的那份主密钥集；两者排在 mux 之后，
+// 配错密钥的 server 会照常对外服务。漏接不会让任何单测变红——各层都只测自己——所以在这里
+// 钉住 main() 里的注册次序（与 repository_wiring_test.go 同一个理由）。cago 按注册次序
+// 依次执行 Start。
+func TestMasterKeyInstallAndEncryptionKeyCheckRunAfterMigrationsAndBeforeServing(t *testing.T) {
 	requireStartupOrder(t,
-		"bootstrap.RegisterDefaults", // 启动期默认单例先装好
+		"bootstrap.RegisterDefaults", // 启动期默认单例先装好（含 automation_repo.RegisterWebhook）
 		"migrations.RunMigrations",
 		"engine_svc.InstallMasterKey",
-		"engine_svc.EnsureProviderKeys",
+		"bootstrap.EnsureEncryptionKeys",
 		"git_repo_svc.EnsureUpstreamTokens",
 		"task.Task",
 		"mux.HTTP",

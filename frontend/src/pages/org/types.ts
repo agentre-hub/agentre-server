@@ -83,6 +83,8 @@ export interface OrgAgentItem {
   sort_order: number;
   prompt_json?: string;
   tools_json?: string;
+  /** 成员的「画卡片」开关；存量载荷缺失时按开（true）处理。 */
+  ui_enabled?: boolean;
   engine: OrgAgentEngineItem;
   effective_engine: OrgEffectiveEngine;
   /** 生效配置的来源：member / department / account_default，没有时为空串。 */
@@ -144,6 +146,7 @@ export interface AgentFields {
   parent_agent_sync_id?: string;
   prompt_json?: string;
   tools_json?: string;
+  ui_enabled?: boolean;
   engine?: AgentEngineFields;
 }
 

@@ -130,6 +130,36 @@ func TestCleanupPlanIsRunScopedAndHasNoDangerousOperations(t *testing.T) {
 	}
 }
 
+// 自动化三张表没有指向 users 的外键：账号删掉之后运行记录、收件箱事件和 Webhook
+// 地址都还留着。清理顺序必须排在删用户之前，且每条语句只按本轮 user_id 定位。
+func TestCleanupCoversAutomationTablesBeforeTheUser(t *testing.T) {
+	tables := fixtureTables()
+	order := make(map[string]int, len(tables))
+	for i, table := range tables {
+		order[table.name] = i
+	}
+	userIndex, ok := order["users"]
+	if !ok {
+		t.Fatal("cleanup plan has no users step")
+	}
+	for _, name := range []string{"automation_runs", "automation_inbox_events", "automation_webhooks"} {
+		idx, ok := order[name]
+		if !ok {
+			t.Fatalf("cleanup plan missing %s", name)
+		}
+		if idx >= userIndex {
+			t.Fatalf("cleanup %s runs at %d, must precede users at %d", name, idx, userIndex)
+		}
+		table := tables[idx]
+		if table.del != "DELETE FROM "+name+" WHERE user_id = ?" {
+			t.Fatalf("cleanup %s delete is not scoped to the run user: %s", name, table.del)
+		}
+		if table.cnt != "SELECT count(*) FROM "+name+" WHERE user_id = ?" {
+			t.Fatalf("residue %s count is not scoped to the run user: %s", name, table.cnt)
+		}
+	}
+}
+
 func TestResiduePlanCoversPersistedStateAndRunScopedRedisKeys(t *testing.T) {
 	counts := make([]sqlStep, 0, len(fixtureTables())+1)
 	for _, table := range fixtureTables() {
@@ -142,6 +172,7 @@ func TestResiduePlanCoversPersistedStateAndRunScopedRedisKeys(t *testing.T) {
 	for _, name := range []string{
 		"users", "device_flow_codes", "devices", "device_tokens",
 		"sync_objects", "sync_account_seqs", "sync_device_states", "sync_avatars", "device_local_paths",
+		"automation_runs", "automation_inbox_events", "automation_webhooks",
 		// 通行密钥的行没有指向 users 的外键：账号删掉它也留着，清理里不列一条就
 		// 永久留在专库里（本轮已实证留下两行属于已删账号的凭证）。
 		"webauthn_credentials",
@@ -155,6 +186,8 @@ func TestResiduePlanCoversPersistedStateAndRunScopedRedisKeys(t *testing.T) {
 		"agent_sessions",
 		"agent_session_durable_frames",
 		"agent_session_delete_todos",
+		"app_share_contents",
+		"app_shares",
 	} {
 		_ = findSQLStep(t, counts, name)
 	}
@@ -206,17 +239,25 @@ func TestOracleReportsStateWithoutSecretColumns(t *testing.T) {
 	}
 }
 
-// settings 命令把旧 e2e 配置里的限流余量写进 rate_limit 一个分节：一轮 e2e 从同一个
-// 回环地址做几次设备授权，生产缺省（3 次/分）会让它几分钟内 429。值必须与旧配置逐项一致。
-func TestSettingsCommandUpsertsOnlyTheRateLimitSectionWithE2EValues(t *testing.T) {
+// settings 命令把旧 e2e 配置里的限流余量与转发域名分别写进 rate_limit、network 两个分节：
+// 一轮 e2e 从同一个回环地址做几次设备授权，生产缺省（3 次/分）会让它几分钟内 429；
+// 分享用例需要配置应用域名（fw.localhost，Chromium 对 *.localhost 原生解析到 127.0.0.1）。
+func TestSettingsCommandUpsertsRateLimitAndNetworkSectionsWithE2EValues(t *testing.T) {
 	ctx, gdb, mock := testutils.Database(t)
 	stubMigrate(t, nil)
-	const want = `{"authorize_per_ip":30,"github_authorize_per_ip":100,"github_callback_per_ip":100,` +
+	const wantRate = `{"authorize_per_ip":30,"github_authorize_per_ip":100,"github_callback_per_ip":100,` +
 		`"passkey_register_per_ip":100,"passkey_register_per_account":100,"passkey_login_per_ip":100,` +
-		`"introspect_per_account":300,"engine_lease_per_device":300}`
+		`"introspect_per_account":300,"engine_lease_per_device":300,` +
+		`"automation_hook_per_ip":300,"automation_hook_per_token":300}`
+	const wantNetwork = `{"trusted_proxies":[],"port_forward_domain":"fw.localhost"}`
 	mock.ExpectBegin()
 	mock.ExpectExec(regexp.QuoteMeta(settingsInsertSQL)).
-		WithArgs("rate_limit", want, int64(0), sqlmock.AnyArg()).
+		WithArgs("rate_limit", wantRate, int64(0), sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta(settingsInsertSQL)).
+		WithArgs("network", wantNetwork, int64(0), sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()
 
@@ -227,8 +268,11 @@ func TestSettingsCommandUpsertsOnlyTheRateLimitSectionWithE2EValues(t *testing.T
 	if out.Section != "rate_limit" {
 		t.Fatalf("settings section = %q, want rate_limit", out.Section)
 	}
-	if string(out.Values) != want {
-		t.Fatalf("settings values = %s, want %s", out.Values, want)
+	if string(out.Values) != wantRate {
+		t.Fatalf("settings values = %s, want %s", out.Values, wantRate)
+	}
+	if string(out.Network) != wantNetwork {
+		t.Fatalf("settings network = %s, want %s", out.Network, wantNetwork)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
@@ -277,6 +321,11 @@ func TestSettingsCommandMigratesBeforeWritingTheSetting(t *testing.T) {
 	mock.ExpectBegin()
 	mock.ExpectExec(regexp.QuoteMeta(settingsInsertSQL)).
 		WithArgs("rate_limit", sqlmock.AnyArg(), int64(0), sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta(settingsInsertSQL)).
+		WithArgs("network", sqlmock.AnyArg(), int64(0), sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()
 

@@ -518,4 +518,6 @@ func TestRegisterDefaults_DoesNotInstallProviderKeyCipher(t *testing.T) {
 
 	assert.Nil(t, providerkey.Default(),
 		"RegisterDefaults 不再装供应商 key 的 Cipher，交给 InstallMasterKey")
+	assert.Nil(t, providerkey.CipherFor(providerkey.PurposeAutomationWebhook),
+		"RegisterDefaults 也不得装主密钥集")
 }

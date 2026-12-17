@@ -336,3 +336,45 @@ func TestAtomicWrite_GivenProjectDeleteWithReviews_ThenReviewsAreTombstonedInSam
 	}))
 	assertOneCommitOneSignal(t, st, rec, []string{"pa-1", "loc-1", "act-1", "th-1", "cm-1", "rev-1", "proj-1"})
 }
+
+// ctl 新建 Agent 不带 ui_enabled 时默认写为 true；后续改名保留原载荷里的 ui_enabled=false。
+func TestAtomicWrite_GivenAgentCreateViaCtl_ThenDefaultsUIEnabledTrueAndUpdatePreservesFalse(t *testing.T) {
+	rows := append(fixtureRows(), &sync_entity.SyncObject{
+		ID: 23, Kind: sync_entity.KindAgent, SyncID: "agent-no-ui",
+		Payload: `{"name":"Silent","department_sync_id":"dept-1","memory_enabled":true,"ui_enabled":false,"engine":{"exec_constraint":{"mode":"any"}}}`,
+	})
+	ctx, st, _ := setupStore(t, rows)
+
+	require.NoError(t, runWrite(ctx, &agentrewire.CtlWriteRequest{
+		Op: agentrewire.CtlOp_CTL_OP_CREATE, Kind: agentrewire.CtlKind_CTL_KIND_AGENT,
+		Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Agent{Agent: &agentrewire.CtlAgent{
+			Name: "Fresh", DepartmentId: 10,
+		}}},
+		Fields: []string{"name", "departmentId"},
+	}))
+	var created *sync_entity.SyncObject
+	for _, row := range st.rows {
+		if row.Kind == sync_entity.KindAgent && row.SyncID != "agent-1" && row.SyncID != "agent-no-ui" {
+			created = row
+		}
+	}
+	require.NotNil(t, created)
+	var createdPayload syncwire.AgentPayload
+	require.NoError(t, json.Unmarshal([]byte(created.Payload), &createdPayload))
+	require.NotNil(t, createdPayload.UIEnabled, "ctl 新建成员应显式写入默认 ui_enabled=true")
+	assert.True(t, *createdPayload.UIEnabled)
+
+	require.NoError(t, runWrite(ctx, &agentrewire.CtlWriteRequest{
+		Op: agentrewire.CtlOp_CTL_OP_UPDATE, Kind: agentrewire.CtlKind_CTL_KIND_AGENT, Id: 23,
+		Resource: &agentrewire.CtlResource{Doc: &agentrewire.CtlResource_Agent{Agent: &agentrewire.CtlAgent{
+			Name: "Silent Renamed",
+		}}},
+		Fields: []string{"name"},
+	}))
+	updated := st.find("agent-no-ui")
+	require.NotNil(t, updated)
+	var updatedPayload syncwire.AgentPayload
+	require.NoError(t, json.Unmarshal([]byte(updated.Payload), &updatedPayload))
+	require.NotNil(t, updatedPayload.UIEnabled)
+	assert.False(t, *updatedPayload.UIEnabled)
+}

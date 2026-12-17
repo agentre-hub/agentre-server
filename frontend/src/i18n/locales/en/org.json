@@ -44,6 +44,10 @@
     },
     "systemPrompt": "System prompt",
     "systemPromptPlaceholder": "One instruction per line",
+    "uiCards": {
+      "label": "Draw interactive cards in chat",
+      "description": "Let this agent render interactive calculators, comparisons, and forms in replies when helpful."
+    },
     "skills": {
       "noDevice": "No device can run this engine profile right now, so there is no catalog to add from; existing grants can still be removed.",
       "loading": "Asking this machine what it has installed…",

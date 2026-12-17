@@ -26,7 +26,7 @@ curl http://localhost:8443/v1/healthz
 
 配置文件里如果还留着这些已经搬走的键，启动照常，日志会打一条警告列出它们——那些值不再生效。
 
-供应商 API key 在库里以 AES-256-GCM 加密存放，用的是由服务端主密钥 `server.encryption_key`（master key，env `AGENTRE_SERVER_ENCRYPTION_KEY`）按用途派生的子密钥；主密钥不进数据库。**不配也能用**：首次启动会自己生成一把写进 `data/secret.key`（权限 `0600`），显式配置优先。取值不是 base64 编码的 32 字节、数据库里有校验值而当前密钥对不上、或密文用的密钥没有配置（没放进 `encryption_old_keys`）时，启动失败且不改数据。密钥怎么存、怎么备份见[主密钥的存放](#主密钥的存放)；以后更换按[更换加密密钥](#更换加密密钥)进行。
+供应商 API key 与自动化 Webhook 的地址 token / 签名密钥在库里都以 AES-256-GCM 加密存放，用的是由服务端主密钥 `server.encryption_key`（master key，env `AGENTRE_SERVER_ENCRYPTION_KEY`）按用途派生的子密钥；主密钥不进数据库。**不配也能用**：首次启动会自己生成一把写进 `data/secret.key`（权限 `0600`），显式配置优先。取值不是 base64 编码的 32 字节、数据库里有校验值而当前密钥对不上、或密文用的密钥没有配置（没放进 `encryption_old_keys`）时，启动失败且不改数据。密钥怎么存、怎么备份见[主密钥的存放](#主密钥的存放)；以后更换按[更换加密密钥](#更换加密密钥)进行。
 
 GitHub OAuth 回调地址：`<SERVER_PUBLIC_URL>/v1/auth/oauth/github/callback`。
 
@@ -93,12 +93,12 @@ Chart 只部署 server。除 ConfigMap 中的 etcd 引导信息外，其余部�
 1. 用 `openssl rand -base64 32` 生成新主密钥并备份，原密钥的备份先留着（Helm 部署换掉 Secret 里的值，单机 Compose 改 `.env`）。
 2. 停掉全部副本并备份数据库（见[停机发布](#停机发布)）。
 3. 把原主密钥加进 `server.encryption_old_keys`（一个逗号分隔的字符串，不是列表），新主密钥填进 `server.encryption_key`。已有的旧密钥在出现第 5 步的提示之前也要留着。单机 Compose 对应 `.env` 的 `ENCRYPTION_OLD_KEYS` 与 `ENCRYPTION_KEY`。
-4. 启动。server 在迁移之后、对外服务之前先检查全部供应商（包括已删除、还没清理的），有一段密文的密钥没有配置就启动失败、什么都不改，错误里有 `provider key encryption is misconfigured` 与缺的密钥编号；检查通过后把旧密钥的内容换成当前密钥。这一步不改同步版本与更新时间，不触发同步；中断了再启动一次会接着做，多个副本同时启动也没有问题。
-5. 日志出现 `old provider key encryption keys are no longer used and can be removed` 之后，才能清空 `encryption_old_keys` 并重启。只有全部内容（包括已删除、还没清理的）都不再使用任何旧密钥时才有这条提示。换密钥之前的数据库备份仍然要用当时的密钥才能打开，还要用那些备份时就不能丢掉旧密钥的备份。
+4. 启动。server 在迁移之后、对外服务之前先只读检查全部供应商（包括已删除、还没清理的）与全部自动化 Webhook（包括对应自动化已删除或孤立的行），任意一处密文的密钥没有配置就启动失败、什么都不改，错误里有 `provider key encryption is misconfigured` 或 `automation webhook encryption is misconfigured` 与缺的密钥编号；检查通过后把旧密钥的内容换成当前密钥。供应商这一步不改同步版本与更新时间、不触发同步，Webhook 这一步不动 `token_digest`（既有地址持续可用）与更新时间、空签名密钥保持为空；中断了再启动一次会接着做，多个副本同时启动也没有问题。
+5. 日志出现 `old encryption keys are no longer used and can be removed` 之后，才能清空 `encryption_old_keys` 并重启。只有全部供应商与全部自动化 Webhook（包括已删除或孤立的行）都不再使用任何旧密钥时才有这条提示。换密钥之前的数据库备份仍然要用当时的密钥才能打开，还要用那些备份时就不能丢掉旧密钥的备份。
 
-没有提示而是出现 `old provider key encryption keys are still in use and must be kept` 时，日志里的 `userId`、`syncId` 指出仍在使用旧密钥的供应商：它的密文已经损坏、无法重新加密，或者换的过程中有副本还在用原密钥写入。旧密钥必须继续留在配置里，否则下次启动会失败。再启动一次会重新检查；仍然出现就是密文损坏。
+没有提示而是出现 `old encryption keys are still in use and must be kept` 时，日志里的 `userId`、`syncId`（供应商）或 `userId`、`automationSyncId`（自动化 Webhook）指出仍在使用旧密钥的行：它的密文已经损坏、无法重新加密，或者换的过程中有副本还在用原密钥写入。旧密钥必须继续留在配置里，否则下次启动会失败。再启动一次会重新检查；仍然出现就是密文损坏。
 
-`stored provider api key is damaged, left unchanged` 表示那个供应商存着的值不是密文或已经损坏。它不影响启动，数据也保持原样，但该账号的桌面端拉取到它时会报错。
+`stored provider api key is damaged, left unchanged` 或 `stored automation webhook is damaged, left unchanged` 表示对应行存着的值不是密文或已经损坏。它不影响启动，数据也保持原样，但该账号的桌面端拉取该供应商或访问该 Webhook 时会报错。
 
 ## 停机发布
 
