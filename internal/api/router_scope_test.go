@@ -111,12 +111,16 @@ var scopedRoutes = []scopeRoute{
 	{"device upgrade", http.MethodPost, "/v1/devices/upgrade", `{"device_id":5}`, "devices:write", []string{"devices:write"}},
 	{"dispatch target", http.MethodGet, "/v1/workspace/dispatch-target", ``, "read", []string{"read", "chat"}},
 	{"agent sessions", http.MethodGet, "/v1/agent-sessions", ``, "read", []string{"read", "chat"}},
+	{"agent sessions lookup", http.MethodPost, "/v1/agent-sessions/lookup", `{"conversation_ids":["00000000-0000-4000-8000-000000000001"]}`, "read", []string{"read", "chat"}},
 	{"agent transcript", http.MethodGet, "/v1/agent-sessions/transcript", ``, "read", []string{"read", "chat"}},
 	{"attention count", http.MethodGet, "/v1/agent-sessions/attention-count", ``, "read", []string{"read", "chat"}},
 	// 自动化的运行记录：agrctl 与网页端读同一份，与上面几条同一个范围。
 	{"automation runs", http.MethodGet, "/v1/automations/runs?automation_sync_id=01JAUTO1", ``, "read", []string{"read", "chat"}},
 	{"automation last runs", http.MethodGet, "/v1/automations/last-runs", ``, "read", []string{"read", "chat"}},
 	{"saved session save", http.MethodPost, "/v1/saved-sessions", `{}`, "chat", []string{"chat"}},
+	{"attachment download", http.MethodGet, "/v1/attachments/" + strings.Repeat("a", 64), ``, "read", []string{"read", "resources:write"}},
+	{"attachment head", http.MethodHead, "/v1/attachments/" + strings.Repeat("a", 64), ``, "read", []string{"read", "resources:write"}},
+	{"attachment upload", http.MethodPut, "/v1/attachments/" + strings.Repeat("a", 64), `x`, "resources:write", []string{"resources:write"}},
 }
 
 func TestRouter_PATIsGatedByScopeOnEachRoute(t *testing.T) {

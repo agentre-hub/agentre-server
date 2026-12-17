@@ -240,6 +240,24 @@ export function summarizeStartupFailure(logText) {
   return null;
 }
 
+export function sanitizedChildEnv(extra = {}, base = process.env) {
+  const out = {};
+  for (const [key, value] of Object.entries(base)) {
+    if (value === undefined) continue;
+    if (
+      key.startsWith("AGENTRE_CTL_") ||
+      key.startsWith("AGENTRE_GATEWAY_") ||
+      key === "AGENTRE_SESSION" ||
+      key.startsWith("ANTHROPIC_") ||
+      key.startsWith("CLAUDE_CODE_")
+    ) {
+      continue;
+    }
+    out[key] = value;
+  }
+  return { ...out, ...extra };
+}
+
 export function runtimePaths(e2eDir, runID) {
   if (!/^[a-zA-Z0-9_-]+$/.test(runID)) throw new Error("invalid run ID");
   const runtimeRoot = join(e2eDir, "runtime", runID);
@@ -249,6 +267,8 @@ export function runtimePaths(e2eDir, runID) {
     seed: join(runtimeRoot, "seed.json"),
     cleanup: join(runtimeRoot, "cleanup.json"),
     tool: join(runtimeRoot, "webe2e"),
+    fakeMachine: join(runtimeRoot, "fakemachine"),
+    dataDir: join(runtimeRoot, "data", "git"),
     handoff: join(e2eDir, ".drive", "serve-env.json"),
   };
 }
@@ -368,12 +388,24 @@ function writePrivateJSON(path, value) {
 }
 
 function build(pathsForRun) {
-  execFileSync("make", ["build"], { cwd: root, stdio: "inherit" });
+  const env = sanitizedChildEnv({ GOWORK: "off" });
+  if (process.env.E2E_SKIP_BUILD !== "1") {
+    execFileSync("make", ["build"], { cwd: root, env, stdio: "inherit" });
+  }
   execFileSync("go", ["build", "-o", pathsForRun.tool, "./e2e/webe2e"], {
     cwd: root,
-    env: { ...process.env, GOWORK: "off" },
+    env,
     stdio: "inherit",
   });
+  execFileSync(
+    "go",
+    ["build", "-o", pathsForRun.fakeMachine, "./e2e/fakemachine"],
+    {
+      cwd: root,
+      env,
+      stdio: "inherit",
+    },
+  );
 }
 
 function toolInvocation(command, id, overrides = {}) {
@@ -568,9 +600,11 @@ async function main() {
   }
   const logFD = openSync(paths.serverLog, "a", 0o600);
   // 限流配额写库必须在 server 启动之前：启动时装载一次，之后再写对本次运行无效。
+  mkdirSync(paths.dataDir, { recursive: true, mode: 0o700 });
   serverProc = startServerWithSettings(activeRunID, () =>
     spawn(join(root, "bin", "server"), ["--config", config.configPath], {
       cwd: root,
+      env: sanitizedChildEnv({ AGENTRE_SERVER_GIT_DATA_DIR: paths.dataDir }),
       stdio: ["ignore", logFD, logFD],
     }),
   );
@@ -603,6 +637,7 @@ async function main() {
   Object.assign(process.env, {
     E2E_BASE_URL: baseURL,
     E2E_RUNTIME_DIR: paths.root,
+    E2E_FAKEMACHINE_BIN: paths.fakeMachine,
     E2E_HANDOFF_PATH: paths.handoff,
     E2E_RUN_ID: seeded.run_id,
     E2E_RATE_LIMIT_IP: rateLimitClientIP(seeded.run_id),
@@ -633,7 +668,7 @@ async function main() {
     ],
     {
       cwd: here,
-      env: process.env,
+      env: sanitizedChildEnv(),
       stdio: "inherit",
     },
   );

@@ -21,9 +21,12 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/personal_token_entity"
 	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
+	"github.com/agentre-hub/agentre-server/internal/service/attachment_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/automation_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/git_repo_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/review_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 )
 
@@ -70,6 +73,9 @@ type ctlSvc struct {
 	engine      EngineWriter
 	profiles    ProfileWriter
 	automations AutomationWriter
+	reviews     ReviewWriter
+	attach      AttachmentStore
+	hosts       GitHost
 	newKey      func() string
 	// writeBatch 把一次写入涉及的全部行并成一个事务、提交后广播一次（orgwrite.WithBatch）。
 	writeBatch func(ctx context.Context, userID int64, fn func(context.Context) error) error
@@ -78,8 +84,18 @@ type ctlSvc struct {
 // New 构造执行者。org / engine / profiles 为 nil 时每次调用现取 workspace_svc / engine_svc
 // 的默认单例（engine_svc 的默认值由 main 在 cago 启动前装配，构造期钉死会拿到旧的那份）。
 func New(org OrgWriter, engine EngineWriter, profiles ProfileWriter) CtlSvc {
+	return NewWithReview(org, engine, profiles, nil, nil, nil)
+}
+
+// NewWithReview 在 New 的基础上注入审阅、附件与托管仓库的端口（测试替身）；nil 与 New 一样
+// 回落到默认单例。
+func NewWithReview(
+	org OrgWriter, engine EngineWriter, profiles ProfileWriter,
+	reviews ReviewWriter, attach AttachmentStore, hosts GitHost,
+) CtlSvc {
 	return &ctlSvc{
 		org: org, engine: engine, profiles: profiles,
+		reviews: reviews, attach: attach, hosts: hosts,
 		newKey: newModelKey, writeBatch: orgwrite.WithBatch,
 	}
 }
@@ -108,6 +124,27 @@ func (s *ctlSvc) profileWriter() ProfileWriter {
 		return s.profiles
 	}
 	return engine_svc.Profiles()
+}
+
+func (s *ctlSvc) reviewWriter() ReviewWriter {
+	if s.reviews != nil {
+		return s.reviews
+	}
+	return review_svc.Default()
+}
+
+func (s *ctlSvc) attachmentStore() AttachmentStore {
+	if s.attach != nil {
+		return s.attach
+	}
+	return attachment_svc.Default()
+}
+
+func (s *ctlSvc) gitHost() GitHost {
+	if s.hosts != nil {
+		return s.hosts
+	}
+	return git_repo_svc.Default()
 }
 
 func (s *ctlSvc) automationWriter() AutomationWriter {
@@ -147,6 +184,7 @@ var kindNames = map[agentrewire.CtlKind]string{
 	agentrewire.CtlKind_CTL_KIND_PROVIDER:   "provider",
 	agentrewire.CtlKind_CTL_KIND_MODEL:      "model",
 	agentrewire.CtlKind_CTL_KIND_ENGINE:     "engine",
+	agentrewire.CtlKind_CTL_KIND_REVIEW:     "review",
 	agentrewire.CtlKind_CTL_KIND_AUTOMATION: "automation",
 }
 
@@ -156,6 +194,13 @@ func (s *ctlSvc) Handle(
 ) (*agentrewire.CtlResponse, error) {
 	switch op := req.GetOp().(type) {
 	case *agentrewire.CtlRequest_List:
+		if op.List.GetKind() == agentrewire.CtlKind_CTL_KIND_REVIEW {
+			// 审阅的读只要求 read 范围：会话 token 的 chat 不构成读审阅的依据。
+			if err := caller.requireScope(personal_token_entity.ScopeRead); err != nil {
+				return nil, err
+			}
+			return s.listReviews(ctx, caller, op.List)
+		}
 		if err := caller.requireScope(personal_token_entity.ScopeRead, personal_token_entity.ScopeChat); err != nil {
 			return nil, err
 		}
@@ -173,6 +218,12 @@ func (s *ctlSvc) Handle(
 		s.afterRead(ctx, caller.UserID, op.List.GetKind(), resp)
 		return resp, nil
 	case *agentrewire.CtlRequest_Get:
+		if op.Get.GetKind() == agentrewire.CtlKind_CTL_KIND_REVIEW {
+			if err := caller.requireScope(personal_token_entity.ScopeRead); err != nil {
+				return nil, err
+			}
+			return s.getReview(ctx, caller, op.Get)
+		}
 		if err := caller.requireScope(personal_token_entity.ScopeRead, personal_token_entity.ScopeChat); err != nil {
 			return nil, err
 		}
@@ -198,7 +249,25 @@ func (s *ctlSvc) Handle(
 			return nil, err
 		}
 		return &agentrewire.CtlResponse{Result: &agentrewire.CtlResponse_Write{Write: resp}}, nil
+	case *agentrewire.CtlRequest_ReviewAction:
+		res, err := s.reviewAction(ctx, caller, op.ReviewAction, preview)
+		if err != nil {
+			return nil, err
+		}
+		return &agentrewire.CtlResponse{Result: &agentrewire.CtlResponse_ReviewAction{ReviewAction: res}}, nil
+	case *agentrewire.CtlRequest_AttachmentPut:
+		res, err := s.attachmentPut(ctx, caller, op.AttachmentPut, preview)
+		if err != nil {
+			return nil, err
+		}
+		return &agentrewire.CtlResponse{Result: &agentrewire.CtlResponse_AttachmentPut{AttachmentPut: res}}, nil
+	case *agentrewire.CtlRequest_AttachmentGet:
+		res, err := s.attachmentGet(ctx, caller, op.AttachmentGet)
+		if err != nil {
+			return nil, err
+		}
+		return &agentrewire.CtlResponse{Result: &agentrewire.CtlResponse_AttachmentGet{AttachmentGet: res}}, nil
 	default:
-		return nil, badRequest("empty request: one of list, get, write is required")
+		return nil, badRequest("empty request: one of list, get, write, review_action, attachment_put, attachment_get is required")
 	}
 }

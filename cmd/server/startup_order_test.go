@@ -47,6 +47,7 @@ func TestMasterKeyInstallAndEncryptionKeyCheckRunAfterMigrationsAndBeforeServing
 		"migrations.RunMigrations",
 		"engine_svc.InstallMasterKey",
 		"bootstrap.EnsureEncryptionKeys",
+		"git_repo_svc.EnsureUpstreamTokens",
 		"task.Task",
 		"mux.HTTP",
 	)

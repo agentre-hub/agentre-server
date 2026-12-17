@@ -15,6 +15,10 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/user_entity"
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo/mock_agent_session_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/attachment_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/attachment_repo/mock_attachment_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/git_repo_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/git_repo_repo/mock_git_repo_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo/mock_sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_repo"
@@ -30,6 +34,18 @@ type usageSync struct {
 }
 
 func (u *usageSync) StorageBytesByAllUsers(context.Context) (map[int64]int64, error) {
+	return u.bytes, u.err
+}
+
+// usageGit 是仓库占用的桩：全站一条聚合查询的结果。它同时是注册的 GitRepoRepo，
+// 用量聚合从同一个单例上取。
+type usageGit struct {
+	*mock_git_repo_repo.MockGitRepoRepo
+	bytes map[int64]int64
+	err   error
+}
+
+func (u *usageGit) StorageBytesByAllUsers(context.Context) (map[int64]int64, error) {
 	return u.bytes, u.err
 }
 
@@ -64,6 +80,7 @@ type usageFixture struct {
 	users    *mock_user_repo.MockUserRepo
 	syncs    *usageSync
 	sessions *usageSession
+	git      *usageGit
 	svc      AdminSvc
 }
 
@@ -81,14 +98,20 @@ func newUsageFixture(t *testing.T) *usageFixture {
 		sessions: &usageSession{
 			MockDurableFrameRepo: mock_agent_session_repo.NewMockDurableFrameRepo(ctrl),
 		},
+		git: &usageGit{
+			MockGitRepoRepo: mock_git_repo_repo.NewMockGitRepoRepo(ctrl),
+		},
 	}
+	prevGitRepo := git_repo_repo.GitRepo()
 	user_repo.RegisterUser(f.users)
 	sync_repo.RegisterSyncObject(f.syncs)
 	agent_session_repo.RegisterDurableFrame(f.sessions)
+	git_repo_repo.RegisterGitRepo(f.git)
 	t.Cleanup(func() {
 		user_repo.RegisterUser(nil)
 		sync_repo.RegisterSyncObject(nil)
 		agent_session_repo.RegisterDurableFrame(nil)
+		git_repo_repo.RegisterGitRepo(prevGitRepo)
 	})
 	f.svc = New(nil, nil)
 	return f
@@ -102,12 +125,14 @@ func TestUsage_CacheHitReturnsCachedComputedAt(t *testing.T) {
 		SyncBytes:         1000,
 		SavedSessions:     2,
 		SavedSessionBytes: 500,
-		TotalBytes:        1500,
+		GitBytes:          250,
+		TotalBytes:        1750,
 		Top: []UsageAccount{{
 			Account:           UsageIdentity{ID: 7, Name: "Ada", Email: "ada@example.com"},
 			SyncBytes:         1000,
 			SavedSessionBytes: 500,
-			TotalBytes:        1500,
+			GitBytes:          250,
+			TotalBytes:        1750,
 		}},
 	}
 	raw, err := json.Marshal(cached)
@@ -124,6 +149,7 @@ func TestUsage_CacheMissComputesAndStores(t *testing.T) {
 	f := newUsageFixture(t)
 	f.syncs.bytes = map[int64]int64{7: 1000, 9: 2000}
 	f.sessions.bytes = map[int64]int64{7: 500, 9: 700}
+	f.git.bytes = map[int64]int64{7: 300, 9: 900}
 	f.sessions.count = 3
 	f.sessions.counts = map[int64]int64{7: 1, 9: 2}
 	f.users.EXPECT().FindIgnoreStatus(gomock.Any(), int64(9)).
@@ -139,15 +165,16 @@ func TestUsage_CacheMissComputesAndStores(t *testing.T) {
 	assert.Equal(t, int64(3000), got.SyncBytes)
 	assert.Equal(t, int64(3), got.SavedSessions)
 	assert.Equal(t, int64(1200), got.SavedSessionBytes)
-	assert.Equal(t, int64(4200), got.TotalBytes)
+	assert.Equal(t, int64(1200), got.GitBytes)
+	assert.Equal(t, int64(5400), got.TotalBytes, "仓库字节计入合计")
 	assert.GreaterOrEqual(t, got.ComputedAt, before)
 	assert.LessOrEqual(t, got.ComputedAt, after)
 	require.Len(t, got.Top, 2)
 	assert.Equal(t, int64(9), got.Top[0].Account.ID, "按合计降序")
-	assert.Equal(t, int64(2700), got.Top[0].TotalBytes)
+	assert.Equal(t, int64(3600), got.Top[0].TotalBytes)
 	assert.Equal(t, int64(2), got.Top[0].SavedSessions, "保存的对话是条数与大小，排行每行也有条数")
 	assert.Equal(t, int64(7), got.Top[1].Account.ID)
-	assert.Equal(t, int64(1500), got.Top[1].TotalBytes)
+	assert.Equal(t, int64(1800), got.Top[1].TotalBytes)
 	assert.Equal(t, int64(1), got.Top[1].SavedSessions)
 	assert.ElementsMatch(t, []int64{9, 7}, f.sessions.countsAsked, "条数只按排行里的账号问")
 
@@ -207,6 +234,50 @@ func TestUsage_TopIsTwentyAccountsByTotalDescending(t *testing.T) {
 	}
 }
 
+// Given 一个账号只有托管仓库、没有同步数据也没有保存的对话；Then 它仍进排行，
+// 仓库字节计入合计（仓库占用也是存储用量的一部分）。
+func TestUsage_GitOnlyAccountJoinsTotalsAndTop(t *testing.T) {
+	f := newUsageFixture(t)
+	f.syncs.bytes = map[int64]int64{7: 100}
+	f.sessions.bytes = map[int64]int64{7: 50}
+	f.sessions.counts = map[int64]int64{7: 2}
+	f.git.bytes = map[int64]int64{7: 25, 8: 5000}
+	f.users.EXPECT().FindIgnoreStatus(gomock.Any(), int64(8)).
+		Return(&user_entity.User{ID: 8, DisplayName: "Repo", Email: "repo@example.com"}, nil)
+	f.users.EXPECT().FindIgnoreStatus(gomock.Any(), int64(7)).
+		Return(&user_entity.User{ID: 7, DisplayName: "Ada", Email: "ada@example.com"}, nil)
+
+	got, err := f.svc.Usage(context.Background())
+	require.NoError(t, err)
+
+	assert.Equal(t, int64(5025), got.GitBytes)
+	assert.Equal(t, int64(5175), got.TotalBytes)
+	require.Len(t, got.Top, 2)
+	assert.Equal(t, int64(8), got.Top[0].Account.ID)
+	assert.Equal(t, int64(5000), got.Top[0].GitBytes)
+	assert.Equal(t, int64(5000), got.Top[0].TotalBytes)
+	assert.Equal(t, int64(7), got.Top[1].Account.ID)
+	assert.Equal(t, int64(25), got.Top[1].GitBytes)
+	assert.Equal(t, int64(175), got.Top[1].TotalBytes)
+}
+
+// Given 旧版本把用量写在了旧的缓存键上；Then 这份载荷不被当成新口径读出来（新结果
+// 现算，旧键即使还在也不参与）。
+func TestUsage_LegacyCacheKeyIsIgnored(t *testing.T) {
+	f := newUsageFixture(t)
+	legacy := UsageView{ComputedAt: 1, SyncBytes: 42, TotalBytes: 42}
+	raw, err := json.Marshal(legacy)
+	require.NoError(t, err)
+	f.mini.Set("admin_usage:totals", string(raw))
+
+	f.git.bytes = map[int64]int64{}
+	got, err := f.svc.Usage(context.Background())
+	require.NoError(t, err)
+	assert.NotEqual(t, legacy.ComputedAt, got.ComputedAt, "旧缓存载荷不能被误读")
+	assert.Zero(t, got.SyncBytes)
+	assert.True(t, f.mini.Exists(usageCacheKey), "新口径写在自己的缓存键上")
+}
+
 // Given 排行那几个账号的条数读不出来；Then 整次计算失败（不缓存一份缺列的结果）。
 func TestUsage_SavedCountsFailureFailsTheComputation(t *testing.T) {
 	f := newUsageFixture(t)
@@ -219,4 +290,35 @@ func TestUsage_SavedCountsFailureFailsTheComputation(t *testing.T) {
 	_, err := f.svc.Usage(context.Background())
 	require.Error(t, err)
 	assert.False(t, f.mini.Exists(usageCacheKey), "失败的计算不写缓存")
+}
+
+// Given 账号有审阅附件占用；Then 管理后台用量把附件字节与托管仓库字节合计在同一个存储桶里。
+func TestUsage_IncludesAttachmentBytesInQuotaBucket(t *testing.T) {
+	f := newUsageFixture(t)
+	ctrl := gomock.NewController(t)
+	attRepo := mock_attachment_repo.NewMockAttachmentRepo(ctrl)
+	prevAtt := attachment_repo.Attachment()
+	attachment_repo.RegisterAttachment(attRepo)
+	t.Cleanup(func() { attachment_repo.RegisterAttachment(prevAtt) })
+
+	f.syncs.bytes = map[int64]int64{7: 100}
+	f.sessions.bytes = map[int64]int64{}
+	f.sessions.counts = map[int64]int64{}
+	f.git.bytes = map[int64]int64{7: 200}
+	attRepo.EXPECT().StorageBytesByAllAccounts(gomock.Any()).Return(map[int64]int64{7: 300, 9: 800}, nil)
+
+	f.users.EXPECT().FindIgnoreStatus(gomock.Any(), int64(9)).
+		Return(&user_entity.User{ID: 9, DisplayName: "AttOnly", Email: "att@example.com"}, nil)
+	f.users.EXPECT().FindIgnoreStatus(gomock.Any(), int64(7)).
+		Return(&user_entity.User{ID: 7, DisplayName: "Ada", Email: "ada@example.com"}, nil)
+
+	got, err := f.svc.Usage(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, int64(1300), got.GitBytes)
+	assert.Equal(t, int64(1400), got.TotalBytes)
+	require.Len(t, got.Top, 2)
+	assert.Equal(t, int64(9), got.Top[0].Account.ID)
+	assert.Equal(t, int64(800), got.Top[0].GitBytes)
+	assert.Equal(t, int64(7), got.Top[1].Account.ID)
+	assert.Equal(t, int64(500), got.Top[1].GitBytes)
 }

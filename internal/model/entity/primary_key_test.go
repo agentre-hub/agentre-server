@@ -11,12 +11,14 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/activity_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/agent_session_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/app_share_entity"
+	"github.com/agentre-hub/agentre-server/internal/model/entity/attachment_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/audit_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/automation_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_facts_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_flow_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_token_entity"
+	"github.com/agentre-hub/agentre-server/internal/model/entity/git_repo_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/keycheck_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/personal_token_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/portforward_link_entity"
@@ -37,6 +39,7 @@ func allEntities() []any {
 		&agent_session_entity.DurableFrame{},
 		&agent_session_entity.SessionSave{},
 		&agent_session_entity.SessionSummary{},
+		&attachment_entity.ReviewAttachment{},
 		&app_share_entity.AppShare{},
 		&app_share_entity.AppShareContent{},
 		&audit_entity.Entry{},
@@ -47,6 +50,7 @@ func allEntities() []any {
 		&device_facts_entity.DeviceFacts{},
 		&device_flow_entity.DeviceFlowCode{},
 		&device_token_entity.DeviceToken{},
+		&git_repo_entity.GitRepo{},
 		&keycheck_entity.KeyCheck{},
 		&personal_token_entity.PersonalToken{},
 		&portforward_link_entity.PortForwardLink{},

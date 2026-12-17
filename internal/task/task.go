@@ -62,6 +62,11 @@ func Task(ctx context.Context, _ *configs.Config) error {
 	// 周期，这正是「多副本下不重复拉取」的落点：同一周期内两个副本各跑一次时，只有
 	// 抢到锁的那个会真的问上游。
 	add("*/30 * * * *", "pull_latest_release", 25*time.Minute, crontab.PullLatestRelease)
+	// 托管 git 仓库上游同步：每 10 分钟拉取所有已配置上游仓库的基线分支；锁 TTL 略短于周期。
+	add("*/10 * * * *", "sync_git_upstreams", 9*time.Minute, crontab.SyncGitUpstreams)
+	// 审阅附件每日清理：刷新存活审阅活动与评论（含草稿）引用的附件时间戳，并删除超过 30 天
+	// 未被引用的元数据与磁盘文件；锁 TTL 略短于 24 小时，确保多副本每日仅跑一次。
+	add("29 4 * * *", "reclaim_review_attachments", 23*time.Hour, crontab.ReclaimReviewAttachments)
 	// 收件箱事件过期（规格 2026-12-10「触发收件箱」）：保留 24 小时，过期的那批被删掉并为
 	// 仍然存活的自动化各留一条「已过期」记录。过期之后再多等十分钟没人会察觉；锁的 TTL
 	// 照例略短于周期，多副本下同一轮只有一个副本真的清。

@@ -99,6 +99,11 @@ func TestSectionJSON_GivenDefaultValues_WhenEncoded_ThenSnakeCaseFieldsAndSecond
 			section: SectionRelease,
 			want:    `{"release_enabled":false,"release_base_url":"","release_cache_ttl":3600}`,
 		},
+		{
+			name:    "given defaults when encoding git then 5 GiB quota",
+			section: SectionGit,
+			want:    `{"git_quota_bytes":5368709120}`,
+		},
 	}
 
 	for _, tt := range tests {

@@ -6,7 +6,8 @@
     "sync": "Synced data",
     "saved": "Saved conversations",
     "savedCount": "{{value}} conversations",
-    "total": "Total"
+    "total": "Total",
+    "git": "Git repositories"
   },
   "top": {
     "title": "Largest accounts",
@@ -15,10 +16,11 @@
     "saved": "Saved conversations",
     "savedCount_one": "{{value}} conversation",
     "savedCount_other": "{{value}} conversations",
-    "total": "Total"
+    "total": "Total",
+    "git": "Repositories"
   },
   "empty": {
     "title": "No stored data yet",
-    "body": "Accounts show up here once they sync data or save conversations."
+    "body": "Accounts show up here once they sync data, save conversations or host a repository."
   }
 }

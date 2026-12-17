@@ -18,6 +18,7 @@ func (a *Admin) Usage(c *gin.Context, _ *api.UsageRequest) (*api.UsageResponse, 
 		SyncBytes:         view.SyncBytes,
 		SavedSessions:     view.SavedSessions,
 		SavedSessionBytes: view.SavedSessionBytes,
+		GitBytes:          view.GitBytes,
 		TotalBytes:        view.TotalBytes,
 		Top:               make([]api.UsageTopItem, 0, len(view.Top)),
 	}
@@ -29,6 +30,7 @@ func (a *Admin) Usage(c *gin.Context, _ *api.UsageRequest) (*api.UsageResponse, 
 			SyncBytes:         item.SyncBytes,
 			SavedSessions:     item.SavedSessions,
 			SavedSessionBytes: item.SavedSessionBytes,
+			GitBytes:          item.GitBytes,
 			TotalBytes:        item.TotalBytes,
 		})
 	}

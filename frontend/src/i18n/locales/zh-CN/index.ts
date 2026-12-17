@@ -26,6 +26,7 @@ import overview from "./overview.json";
 import pluginOAuth from "./pluginOAuth.json";
 import plugins from "./plugins.json";
 import project from "./project.json";
+import reviews from "./reviews.json";
 import session from "./session.json";
 import sessionIndex from "./sessionIndex.json";
 import settings from "./settings.json";
@@ -63,6 +64,7 @@ export default {
   pluginOAuth,
   plugins,
   project,
+  reviews,
   session,
   sessionIndex,
   settings,

@@ -221,6 +221,7 @@ export default function Settings() {
     if (field === "release_base_url" && String(value).trim() === "") {
       return t("adminSettings.releaseBaseUrlHint");
     }
+    if (field === "git_quota_bytes") return t("adminSettings.gitQuotaHint");
     return undefined;
   };
 
@@ -268,6 +269,7 @@ export default function Settings() {
           />
         );
       case "number":
+      case "bytes":
         return (
           <NumberField
             key={field}

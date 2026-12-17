@@ -50,6 +50,8 @@ spec:
           # 主密钥改成环境变量注入（显式配置优先）：没配就由 secret.yaml 首装生成并保留，
           # 部署者不需要自己跑 openssl。
           env:
+            - name: TMPDIR
+              value: /tmp
             - name: AGENTRE_SERVER_ENCRYPTION_KEY
               valueFrom:
                 secretKeyRef:
@@ -80,10 +82,8 @@ spec:
               port: http
             periodSeconds: 10
             failureThreshold: 3
-          # 第 1 拍用 k8s 原生的 sleep 动作，由 kubelet 自己计时，不进容器执行任何东西。
-          # exec 形式在这里一定跑不起来：运行段是 distroless static，Dockerfile 只
-          # COPY 了那个静态二进制，镜像里既没有 shell 也没有 sleep，kubelet 会报一个
-          # FailedPreStopHook 然后立刻发 SIGTERM——第 1 拍等于没做。
+          # 第 1 拍用 k8s 原生的 sleep 动作，由 kubelet 自己计时，不进容器执行任何命令，
+          # 不依赖容器内 shell 或外部二进制。
           # 需要 k8s >= 1.30（PodLifecycleSleepAction 从 1.30 起默认开启）；更老的
           # API server 会把这个字段静默剪掉，退化成没有 preStop。
           lifecycle:
@@ -97,6 +97,12 @@ spec:
               mountPath: /app/configs/config.yaml
               subPath: config.yaml
               readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            {{- if .Values.persistence.enabled }}
+            - name: data
+              mountPath: {{ .Values.persistence.mountPath }}
+            {{- end }}
       volumes:
         - name: config
           configMap:
@@ -104,6 +110,13 @@ spec:
             items:
               - key: config.yaml
                 path: config.yaml
+        - name: tmp
+          emptyDir: {}
+        {{- if .Values.persistence.enabled }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "agentre-server.dataClaimName" . }}
+        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

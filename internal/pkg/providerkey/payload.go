@@ -47,6 +47,51 @@ type Inspection struct {
 	Damaged bool
 }
 
+// InspectValue 判定单条密文能不能由 c 打开、用的是哪把密钥。空串无异常。
+func InspectValue(c *Cipher, ref Ref, stored string) Inspection {
+	if stored == "" {
+		return Inspection{}
+	}
+	var out Inspection
+	keyID, _, ok := splitEnvelope(stored)
+	if !ok {
+		out.Damaged = true
+		return out
+	}
+	if !c.hasKey(keyID) {
+		out.MissingKeyID = keyID
+		return out
+	}
+	if keyID != c.currentID {
+		out.UsesOldKey = true
+	}
+	if _, err := c.Open(ref, stored); err != nil {
+		out.Damaged = true
+	}
+	return out
+}
+
+// ResealValue 把用旧密钥加密的单条密文换成用当前密钥加密，交回有没有换过。
+// 空串、已是当前密钥、非密文或打不开的密文均原样交回。
+func ResealValue(c *Cipher, ref Ref, stored string) (string, bool, error) {
+	if stored == "" {
+		return stored, false, nil
+	}
+	keyID, _, ok := splitEnvelope(stored)
+	if !ok || !c.hasKey(keyID) || keyID == c.currentID {
+		return stored, false, nil
+	}
+	plain, err := c.Open(ref, stored)
+	if err != nil {
+		return stored, false, nil
+	}
+	sealed, err := c.Seal(ref, plain)
+	if err != nil {
+		return "", false, err
+	}
+	return sealed, true, nil
+}
+
 // InspectPayload 判定一份载荷里的 key 能不能由 c 打开、用的是哪把密钥。不改任何东西。
 func InspectPayload(c *Cipher, ref Ref, payload string) Inspection {
 	var out Inspection

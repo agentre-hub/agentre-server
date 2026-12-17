@@ -4,8 +4,10 @@
  * 只放事实，不放 JSX。字段的 JSON 名字与 `internal/pkg/runtimesettings` 的契约一致；
  * 标签键全写在字面量里，语言包的「没有读者」守卫才认得出每一栏都还有人用。
  */
+import { formatBytes } from "@/components/admin/format";
+
 export type Section =
-  "registration" | "auth" | "rate_limit" | "network" | "release";
+  "registration" | "auth" | "rate_limit" | "network" | "release" | "git";
 
 export const SECTIONS: readonly Section[] = [
   "registration",
@@ -13,6 +15,7 @@ export const SECTIONS: readonly Section[] = [
   "rate_limit",
   "network",
   "release",
+  "git",
 ];
 
 export type DurationUnit = "second" | "minute" | "hour" | "day";
@@ -47,7 +50,8 @@ export type FieldKey =
   | "port_forward_domain"
   | "release_enabled"
   | "release_base_url"
-  | "release_cache_ttl";
+  | "release_cache_ttl"
+  | "git_quota_bytes";
 
 export type RateLimitField =
   | "authorize_per_ip"
@@ -97,6 +101,9 @@ export interface SettingsValues {
     release_base_url: string;
     release_cache_ttl: number;
   };
+  git: {
+    git_quota_bytes: number;
+  };
 }
 
 export interface SettingsResponse {
@@ -133,6 +140,9 @@ export interface SettingsDraft {
     release_base_url: string;
     release_cache_ttl: DurationInput;
   };
+  git: {
+    git_quota_bytes: string;
+  };
 }
 
 export const SECTION_LABEL_KEYS: Record<Section, string> = {
@@ -141,6 +151,7 @@ export const SECTION_LABEL_KEYS: Record<Section, string> = {
   rate_limit: "adminSettings.sections.rate_limit",
   network: "adminSettings.sections.network",
   release: "adminSettings.sections.release",
+  git: "adminSettings.sections.git",
 };
 
 export const FIELD_LABEL_KEYS: Record<FieldKey, string> = {
@@ -168,10 +179,11 @@ export const FIELD_LABEL_KEYS: Record<FieldKey, string> = {
   release_enabled: "adminSettings.fields.release_enabled",
   release_base_url: "adminSettings.fields.release_base_url",
   release_cache_ttl: "adminSettings.fields.release_cache_ttl",
+  git_quota_bytes: "adminSettings.fields.git_quota_bytes",
 };
 
 export const UNIT_LABEL_KEYS: Record<
-  DurationUnit | "count" | "perMinute",
+  DurationUnit | "count" | "perMinute" | "gigabyte",
   string
 > = {
   second: "adminSettings.units.second",
@@ -180,6 +192,7 @@ export const UNIT_LABEL_KEYS: Record<
   day: "adminSettings.units.day",
   count: "adminSettings.units.count",
   perMinute: "adminSettings.units.perMinute",
+  gigabyte: "adminSettings.units.gigabyte",
 };
 
 export const SECTION_FIELDS: Record<Section, readonly FieldKey[]> = {
@@ -195,6 +208,7 @@ export const SECTION_FIELDS: Record<Section, readonly FieldKey[]> = {
   rate_limit: RATE_LIMIT_FIELDS,
   network: ["trusted_proxies", "port_forward_domain"],
   release: ["release_enabled", "release_base_url", "release_cache_ttl"],
+  git: ["git_quota_bytes"],
 };
 
 export const RENDERED_FIELDS: Record<Section, readonly FieldKey[]> = {
@@ -203,6 +217,7 @@ export const RENDERED_FIELDS: Record<Section, readonly FieldKey[]> = {
   rate_limit: SECTION_FIELDS.rate_limit,
   network: SECTION_FIELDS.network,
   release: SECTION_FIELDS.release,
+  git: SECTION_FIELDS.git,
 };
 
 type FieldMeta =
@@ -214,6 +229,7 @@ type FieldMeta =
       max: number;
     }
   | { kind: "number"; unit: "count" | "perMinute"; min: number; max: number }
+  | { kind: "bytes"; unit: "gigabyte"; min: number; max: number }
   | { kind: "tags"; maxItems: number }
   | { kind: "text" };
 
@@ -321,12 +337,23 @@ export const FIELD_META: Record<FieldKey, FieldMeta> = {
     min: 300,
     max: 86_400,
   },
+  // 服务端的原始上下界（字节）与 `runtimesettings` 一致：先换算成 GB 再比较，于是
+  // 输入框里的整数 GB 与它会拒绝的值永远同一条线。
+  git_quota_bytes: {
+    kind: "bytes",
+    unit: "gigabyte",
+    min: 1024 ** 2,
+    max: 1024 ** 4,
+  },
 };
 
 const LESS_THAN: Partial<Record<FieldKey, FieldKey>> = {
   access_ttl: "refresh_ttl",
   poll_interval: "device_code_ttl",
 };
+
+/** GB 输入框与字节口径共用这一个 1024 进制换算。 */
+const GIB = 1024 ** 3;
 
 const DOMAIN_RE = /^(?!-)[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
 const IPV4 =
@@ -395,6 +422,12 @@ function rangeText(field: FieldKey, t: Translate): string {
       max: `${meta.max} ${unit}`,
     });
   }
+  if (meta.kind === "bytes") {
+    return t("adminSettings.errors.outOfRange", {
+      min: formatBytes(meta.min),
+      max: formatBytes(meta.max),
+    });
+  }
   return t("adminSettings.errors.invalid");
 }
 
@@ -420,6 +453,9 @@ export function formatFieldValue(
   if (meta.kind === "number") {
     return `${value} ${t(UNIT_LABEL_KEYS[meta.unit])}`;
   }
+  if (meta.kind === "bytes") {
+    return `${formatNumber((value as number) / GIB)} ${t(UNIT_LABEL_KEYS[meta.unit])}`;
+  }
   if (meta.kind === "tags") {
     const items = value as string[];
     if (items.length > 0) return items.join(", ");
@@ -439,6 +475,7 @@ export function draftValueFromApi(field: FieldKey, value: unknown): unknown {
     return durationInput(value as number, meta.units);
   }
   if (meta.kind === "number") return String(value);
+  if (meta.kind === "bytes") return formatNumber((value as number) / GIB);
   if (meta.kind === "tags") return [...(value as string[])];
   return value;
 }
@@ -447,6 +484,7 @@ function apiValueFromDraft(field: FieldKey, value: unknown): unknown {
   const meta = FIELD_META[field];
   if (meta.kind === "duration") return durationSeconds(value as DurationInput);
   if (meta.kind === "number") return numberFromInput(value as string);
+  if (meta.kind === "bytes") return numberFromInput(value as string) * GIB;
   return value;
 }
 
@@ -538,6 +576,11 @@ export function toDraft(values: SettingsValues): SettingsDraft {
           : [],
       ),
     },
+    git: {
+      git_quota_bytes: formatNumber(
+        values.git.git_quota_bytes / (1024 * 1024 * 1024),
+      ),
+    },
   };
 }
 
@@ -578,6 +621,10 @@ export function sectionValues(
         release_base_url: draft.release.release_base_url,
         release_cache_ttl: durationSeconds(draft.release.release_cache_ttl),
       };
+    case "git":
+      return {
+        git_quota_bytes: numberFromInput(draft.git.git_quota_bytes) * GIB,
+      };
   }
 }
 
@@ -613,6 +660,25 @@ function validateNumber(
     return;
   }
   if (number < meta.min || number > meta.max) {
+    errors[field] = rangeText(field, t);
+  }
+}
+
+function validateBytes(
+  field: FieldKey,
+  value: string,
+  t: Translate,
+  errors: Record<string, string>,
+): void {
+  const meta = FIELD_META[field];
+  if (meta.kind !== "bytes") return;
+  const gigabytes = numberFromInput(value);
+  if (!Number.isInteger(gigabytes)) {
+    errors[field] = t("adminSettings.errors.integer");
+    return;
+  }
+  const bytes = gigabytes * GIB;
+  if (bytes < meta.min || bytes > meta.max) {
     errors[field] = rangeText(field, t);
   }
 }
@@ -714,6 +780,10 @@ export function validateSection(
       t,
       errors,
     );
+  }
+
+  if (section === "git") {
+    validateBytes("git_quota_bytes", draft.git.git_quota_bytes, t, errors);
   }
 
   return errors;

@@ -5,7 +5,8 @@
     "auth": "登录与令牌",
     "rate_limit": "限流",
     "network": "网络",
-    "release": "版本检查"
+    "release": "版本检查",
+    "git": "Git 托管"
   },
   "fields": {
     "registration_open": "允许新账号注册",
@@ -30,7 +31,8 @@
     "port_forward_domain": "端口转发域名",
     "release_enabled": "检查新版本",
     "release_base_url": "来源地址",
-    "release_cache_ttl": "缓存时长"
+    "release_cache_ttl": "缓存时长",
+    "git_quota_bytes": "每个账号的仓库配额"
   },
   "defaultIs": "默认 {{value}}",
   "reset": "恢复默认",
@@ -42,7 +44,8 @@
     "hour": "小时",
     "day": "天",
     "count": "把",
-    "perMinute": "次/分钟"
+    "perMinute": "次/分钟",
+    "gigabyte": "GB"
   },
   "values": {
     "empty": "空",
@@ -76,5 +79,6 @@
   "releaseBaseUrlHint": "留空使用 GitHub Releases",
   "requestSeen": "你这次的连接来自 {{remote}}，X-Forwarded-For: {{xff}}",
   "requestSeenNoXff": "你这次的连接来自 {{remote}}，没有 X-Forwarded-For",
-  "portForwardDomainHint": "留空则不提供端口转发"
+  "portForwardDomainHint": "留空则不提供端口转发",
+  "gitQuotaHint": "降低配额不会删除已有仓库，只拒绝超出配额的推送。"
 }

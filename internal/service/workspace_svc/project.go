@@ -14,6 +14,7 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
+	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 )
 
@@ -198,6 +199,11 @@ func cascadeProjectDelete(
 	if err != nil {
 		return err
 	}
+	reviewCascaded, err := orgwrite.TombstoneProjectReviews(ctx, in.UserID, subtree)
+	if err != nil {
+		return err
+	}
+	cascaded += reviewCascaded
 	if cascaded > 0 {
 		// 载荷正文一律不进日志（里面有项目路径与简介），只报数。
 		logger.Ctx(ctx).Info("workspace_svc.cascadeProjectDelete: subtree tombstoned from web",

@@ -44,6 +44,7 @@ import {
   setLocalPathOnMachine,
 } from "@/lib/projectLocalPath";
 import { deviceDisplayName, fetchDevices, runsSessions } from "@/lib/devices";
+import { createReadonlyHostingPort } from "@/lib/gitHosting";
 import { projectFailureText } from "@/lib/projectErrors";
 import type { DisposableProjectFsPort } from "@/lib/projectFsPort";
 
@@ -163,6 +164,8 @@ export function createProjectSettingsPorts(
       ),
 
     fs,
+    // 网页端只展示只读的 Agentre 托管状态与地址，不提供编辑。
+    hosting: createReadonlyHostingPort(),
     // web 宿主没有「本机」，所以不挂原生目录对话框 —— 没有那个 port 就没有那条路。
   };
 }

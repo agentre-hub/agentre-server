@@ -11,6 +11,7 @@ import {
   TranscriptRowView,
   TranscriptUIStateProvider,
   type LiveTurnInput,
+  type ParsedReviewMessage,
   type TranscriptMessage,
   type TranscriptRow,
   type RetryNotice,
@@ -79,6 +80,7 @@ export default function Transcript({
   dockDecisions = false,
   getScrollElement,
   sendingRow,
+  onOpenReviewMessage,
 }: {
   messages: TranscriptMessage[];
   sessionId: number;
@@ -193,6 +195,8 @@ export default function Transcript({
    * 其余行不再画，免得同一句话出两遍。不传 = 一切照旧。
    */
   sendingRow?: { messageId: number; node: React.ReactNode };
+  /** 点击转录中的紧凑审阅消息卡片时回调宿主打开侧边审阅并定位目标。 */
+  onOpenReviewMessage?: (target: ParsedReviewMessage) => void;
 }) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
@@ -216,6 +220,7 @@ export default function Transcript({
       sessionId,
       cwd,
       backendType,
+      onOpenReviewMessage,
       ...(readOnly ? { readOnly: true } : null),
       // 手机：统计行一行紧凑档、用户消息排到右侧、卡上不画键帽（触屏没有键盘
       // 可按）；审批停靠时转录不再画待决的那张卡（桌面不传 = 与以前一致）。
@@ -234,6 +239,7 @@ export default function Transcript({
       sessionId,
       cwd,
       backendType,
+      onOpenReviewMessage,
       readOnly,
       fallbackName,
       agentName,

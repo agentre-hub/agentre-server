@@ -23,11 +23,15 @@ const (
 	ScopeResourcesWrite = "resources:write"
 	// ScopeDevicesWrite 改名、删除（吊销）、升级设备。
 	ScopeDevicesWrite = "devices:write"
+	// ScopeGitRead 拉取与克隆本账号托管的 git 仓库。
+	ScopeGitRead = "git:read"
+	// ScopeGitWrite 推送本账号托管的 git 仓库（隐含 git:read）。
+	ScopeGitWrite = "git:write"
 )
 
 // canonicalScopes 是全部已知范围，也是落库与答复的固定次序：同一组范围不论调用方怎么排，
 // 存下来、读出来都是同一个串。
-var canonicalScopes = []string{ScopeRead, ScopeChat, ScopeApprove, ScopeResourcesWrite, ScopeDevicesWrite}
+var canonicalScopes = []string{ScopeRead, ScopeChat, ScopeApprove, ScopeResourcesWrite, ScopeDevicesWrite, ScopeGitRead, ScopeGitWrite}
 
 // MaxNameLength 是 token 名字的长度上限（与 personal_tokens.name 列宽一致）。
 const MaxNameLength = 64

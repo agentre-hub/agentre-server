@@ -769,6 +769,11 @@ export class RelayClient {
     return this.stateOf(conversationId, peerFingerprint).cursor;
   }
 
+  /** 一条对话此刻是否正由 catchUp 翻页补齐（避免旁路读游标打断正在进行的补齐）。 */
+  isCatchingUp(conversationId: string): boolean {
+    return this.sessions.get(conversationId)?.catchingUp != null;
+  }
+
   /** 由外部(如从 server 镜像预置)设置对话游标。 */
   setCursor(
     conversationId: string,

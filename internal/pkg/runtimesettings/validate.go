@@ -46,6 +46,9 @@ const (
 
 	minReleaseCacheTTL = 5 * time.Minute
 	maxReleaseCacheTTL = 24 * time.Hour
+
+	minGitQuotaBytes = int64(1024 * 1024)               // 1 MiB
+	maxGitQuotaBytes = int64(1024 * 1024 * 1024 * 1024) // 1 TiB
 )
 
 // FieldError 是一个字段的校验失败：Field 是 JSON 里的字段名，Code 是原因码。
@@ -71,6 +74,8 @@ func Validate(section string, v Values, publicHost string) []FieldError {
 		return validateNetwork(v, publicHost)
 	case SectionRelease:
 		return validateRelease(v)
+	case SectionGit:
+		return validateGit(v)
 	default:
 		return []FieldError{{Field: section, Code: CodeUnknownSection}}
 	}
@@ -184,6 +189,13 @@ func validateRelease(v Values) []FieldError {
 		errs = append(errs, FieldError{Field: "release_cache_ttl", Code: CodeOutOfRange})
 	}
 	return errs
+}
+
+func validateGit(v Values) []FieldError {
+	if v.GitQuotaBytes < minGitQuotaBytes || v.GitQuotaBytes > maxGitQuotaBytes {
+		return []FieldError{{Field: "git_quota_bytes", Code: CodeOutOfRange}}
+	}
+	return nil
 }
 
 func outOfRange(d, min, max time.Duration) bool {

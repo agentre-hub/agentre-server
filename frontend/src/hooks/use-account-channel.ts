@@ -117,6 +117,20 @@ function subscribe(subscriber: Subscriber): () => void {
   };
 }
 
+/**
+ * 组件之外的消费方（审阅的端口适配器）订同一条共用通道，交回退订。
+ *
+ * 自己另起一条 `startAccountChannel` 的话，同一个信号会分两次到：先到的那一份取到的
+ * 列表，随即被后到的那一份作废，一次变化就取了两遍。走同一次分发则名单先作废一次，
+ * 之后在场的各方共用同一个请求（见 fanOut 与 `@/lib/rosterFetch`）。
+ */
+export function subscribeAccountChannel(
+  signalTypes: readonly string[],
+  refresh: () => void,
+): () => void {
+  return subscribe({ types: new Set(signalTypes), refresh });
+}
+
 /** 灯的那一路订阅，交回退订。`useSyncExternalStore` 的第一个参数。 */
 function subscribeState(notify: () => void): () => void {
   stateSubscribers.add(notify);

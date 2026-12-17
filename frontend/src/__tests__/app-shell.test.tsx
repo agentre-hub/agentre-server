@@ -1,8 +1,9 @@
 /**
  * 控制台外壳（任务 2，正式节点 R969Y/ZC7pI；任务 9 把组织面加进主导航）：
  *   - 桌面 SideNav：Brand（logo + Agentre + 「控制台」副标）+
- *     7 个导航项（经由共享 ConsoleNavItem 渲染，第 5 项「组织」去 /org、
- *     第 6 项「自动化」去 /automations、第 7 项「设置」去 /settings）+ 底部账号区；
+ *     10 个导航项（经由共享 ConsoleNavItem 渲染，第 4 项「审阅」去 /reviews、
+ *     第 6 项「组织」去 /org、第 7 项「自动化」去 /automations、第 10 项「设置」去
+ *     /settings）+ 底部账号区；
  *     移动 TabBar 不含设置。不包含审计：无后端。
  *   - 没有搜索框。
  *   - TopBar：title 槽（可选）+ right 槽（可选）+ AppControls；不传 title 时左侧空。
@@ -25,6 +26,13 @@ import { edgeClasses } from "./helpers/edge-classes";
 import * as accountChannel from "@/lib/accountChannel";
 import { api } from "@/lib/api";
 import i18n from "@/i18n";
+import {
+  fetchLiveSessionsMap,
+  resetLiveSessionsCache,
+  reviewListRoster,
+  reviewNeedsMeRoster,
+} from "@/lib/reviews";
+import { makeDevice, makeMirrorRow, makeReviewItem } from "./review-fixtures";
 import { agentreLogoUrl, ThemeProvider } from "@agentre-hub/agentre-ui";
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -35,6 +43,17 @@ vi.mock("@/lib/api", async (importOriginal) => {
 vi.mock("@/lib/accountChannel", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/accountChannel")>();
   return { ...actual, startAccountChannel: vi.fn(() => ({ stop: () => {} })) };
+});
+
+// 等我回答的会话会去机器通道取问题原文；外壳测试里没有中继，取不到就不带原文。
+vi.mock("@/lib/relayClientPool", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/relayClientPool")>();
+  return {
+    ...actual,
+    withRelayClient: vi.fn(async () => {
+      throw new Error("no relay in shell tests");
+    }),
+  };
 });
 
 const mockedApi = vi.mocked(api);
@@ -66,6 +85,7 @@ const REAL_NAV = [
   "Overview",
   "Chat",
   "Board",
+  "Reviews",
   "Devices",
   "Org",
   "Automations",
@@ -111,7 +131,7 @@ describe("桌面 SideNav（任务 2 外壳，R969Y）", () => {
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 
-  it("7 个导航项经由共享 ConsoleNavItem 渲染（文案在 item 内层 span，链接本身不带字阶）", async () => {
+  it("10 个导航项经由共享 ConsoleNavItem 渲染（文案在 item 内层 span，链接本身不带字阶）", async () => {
     renderShell();
     for (const label of REAL_NAV) {
       const link = screen.getByRole("link", { name: label });
@@ -317,7 +337,7 @@ describe("账号菜单（任务 7）", () => {
     expect(within(chat).getByTitle("2 conversations need you")).toBeTruthy();
   });
 
-  it("手机抽屉：主导航 7 项（含自动化、插件与应用）+ 更多 2 项（统计、设置），不含已下线的审计", async () => {
+  it("手机抽屉：主导航 8 项（含审阅、自动化、插件与应用）+ 更多 2 项（统计、设置），不含已下线的审计", async () => {
     mockMobileViewport();
     renderShell();
     fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
@@ -328,6 +348,7 @@ describe("账号菜单（任务 7）", () => {
     expect(links.map((link) => link.textContent?.trim())).toEqual([
       "Chat",
       "Board",
+      "Reviews",
       "Organization",
       "Devices",
       "Automations",
@@ -523,6 +544,94 @@ describe("侧栏「对话」角标（等你处理 + 未读）", () => {
         ([p]) => String(p) === "/v1/agent-sessions/attention-count",
       ).length,
     ).toBe(before);
+  });
+});
+
+// 规格「等我回答（提问或等待批准）：…这份审阅算进「待我处理」」与「左侧导航「审阅」显示
+// 这个数量」：审阅者会话转入等我回答时，侧栏的审阅角标不能停在旧值上等下一次同步写入。
+describe("侧栏「审阅」角标跟住会话的等我回答", () => {
+  let waiting = false;
+  beforeEach(() => {
+    waiting = false;
+    mockedStartChannel.mockClear();
+    resetLiveSessionsCache();
+    reviewListRoster.invalidate();
+    reviewNeedsMeRoster.invalidate();
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path === "/v1/auth/me") return me;
+      if (path === "/v1/devices") return { devices: [makeDevice()] };
+      if (path === "/v1/agent-sessions/attention-count")
+        return { needs_attention: 0, unread: 0 };
+      if (path === "/v1/reviews") {
+        return {
+          items: [
+            makeReviewItem({
+              status: "pending",
+              needs_me: false,
+              origin_kind: "user",
+              origin_conversation: "",
+            }),
+          ],
+          status_counts: { pending: 1 },
+          needs_me_count: 0,
+          open_count: 1,
+        };
+      }
+      if (path === "/v1/agent-sessions/lookup") {
+        return {
+          items: [
+            makeMirrorRow({
+              conversation_id: "conv-rev-1",
+              lifecycle_state: "running",
+              waiting_for_input: waiting,
+            }),
+          ],
+        };
+      }
+      throw new Error("unexpected: " + path);
+    });
+  });
+  const reviews = () => screen.getByRole("link", { name: /^Reviews/ });
+
+  it("镜像会话转入等我回答（镜像信号）后，审阅角标重数", async () => {
+    renderShell();
+    await screen.findByText("1/1");
+    await waitFor(() =>
+      expect(
+        mockedApi.mock.calls.some(
+          ([p]) => String(p) === "/v1/agent-sessions/lookup",
+        ),
+      ).toBe(true),
+    );
+    expect(within(reviews()).queryByText("1")).toBeNull();
+
+    waiting = true;
+    act(() => {
+      deliver(accountChannel.AccountChannelMirrorChanged);
+    });
+
+    expect(await within(reviews()).findByText("1")).toBeTruthy();
+  });
+
+  it("审阅页的实时查询看到会话转入等我回答（只在桌面端的会话没有镜像信号），审阅角标也跟上", async () => {
+    renderShell();
+    await screen.findByText("1/1");
+    await waitFor(() =>
+      expect(
+        mockedApi.mock.calls.some(
+          ([p]) => String(p) === "/v1/agent-sessions/lookup",
+        ),
+      ).toBe(true),
+    );
+    expect(within(reviews()).queryByText("1")).toBeNull();
+
+    // 审阅页自己的实时轮询（这里直接调同一个查询）拿到了新状态，外壳没有收到任何账号信号。
+    waiting = true;
+    await act(async () => {
+      await fetchLiveSessionsMap(["conv-rev-1"]);
+    });
+
+    expect(await within(reviews()).findByText("1")).toBeTruthy();
   });
 });
 

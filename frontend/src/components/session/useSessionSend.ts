@@ -305,6 +305,17 @@ export interface SendingMessage extends ChatComposerSubmit {
   upload?: UploadProgress;
 }
 
+/**
+ * 一次发送的结果，给要在**自己那颗按钮旁边**说清楚的调用方（「整理成审阅」）。
+ *
+ * - `queuedId`：它排进了正在跑的那一轮，这是执行端认的句柄；没有就是自己开了一轮；
+ * - `detail` 是对端自己那句（已由它本地化），`error` 是原值，供归成一句人话。两者都没有
+ *   = 一次请求都没发出去。
+ */
+export type SendMessageOutcome =
+  | { ok: true; queuedId?: string }
+  | { ok: false; detail?: string; error?: unknown };
+
 /** 详情视图从这一族拿到的东西。 */
 export interface SessionSend {
   /** 这一次发送在飞。输入框与失败气泡的按钮都读它。 */
@@ -326,6 +337,12 @@ export interface SessionSend {
     submitted: ChatComposerSubmit | string,
     replacing?: string,
   ) => Promise<void>;
+  /**
+   * 现在就发，并交回结果。与 sendMessage 的差别是**不排本机的队**：没连上、或摘要还没
+   * 到时当场答「没发出去」，不留下一条以后某个时刻才发的消息——调用方要据结果画状态，
+   * 而那一刻它等不到。
+   */
+  sendNow: (text: string) => Promise<SendMessageOutcome>;
   /**
    * 对话卡片按钮提交：把结构化 `card_answer` 与可读正文按当前轮次状态走 run 或
    * steer 发往执行端。失败或未连上时直接 reject，不吞异常也不落失败气泡 —— 卡片
@@ -539,7 +556,7 @@ export function useSessionSend({
     c: import("@/lib/relayClient").RelayClient,
     body: string,
     cardAnswer?: WireCardAnswer,
-  ): Promise<void> {
+  ): Promise<string> {
     // queuedId 是这条 steer 的不透明标识，**每条一个新的**。直连 agentred 的
     // 目标按它记提交方（handlers/runtime.go 的 SteerSource，门槛就是非空），
     // 等 backend 消费掉这条 steer 时把「来自 <设备>」盖回去；不传就没有归属，
@@ -560,6 +577,8 @@ export function useSessionSend({
         ...(cardAnswer ? { cardAnswer } : {}),
       })) as { queuedId: string; cancellable: boolean };
       steerQueue.adopt(localId, result);
+      // 应答里没有号 = 那一端原样用调用方给的（见 wire 上 RuntimeSteerResponse 的说明）。
+      return result.queuedId || localId;
     } catch (err) {
       // 这一条没排进去：chip 撤掉，那段字改由转录里的失败气泡承载。两处同时挂着
       // 同一句会读成发了两遍。
@@ -580,6 +599,8 @@ export function useSessionSend({
    * `compact`：这一条是要走压缩调用的 `/compact`。选路与别的消息一样，只是「开新的
    * 一轮」换成压缩；在跑时排进队列，执行端会让它在这一轮之后单独占一轮，排在它后面的
    * 等它压完。
+   *
+   * 交回排进去的那条的句柄；自己开了一轮时没有。
    */
   async function sendRouted(
     c: import("@/lib/relayClient").RelayClient,
@@ -587,7 +608,7 @@ export function useSessionSend({
     stillHere: () => boolean,
     compact: boolean,
     cardAnswer?: WireCardAnswer,
-  ): Promise<void> {
+  ): Promise<string | undefined> {
     const body = message.text;
     const running = turnActiveRef.current;
     const hasImages = !!message.images?.length;
@@ -648,14 +669,19 @@ export function useSessionSend({
       const upload = progress.sent < progress.total ? progress : undefined;
       setSendingMessage((prev) => prev && { ...prev, upload });
     };
-    const openTurn = () =>
-      compact ? compactTurn(c) : startTurn(c, message, onUpload, cardAnswer);
+    const openTurn = async (): Promise<undefined> => {
+      await (compact
+        ? compactTurn(c)
+        : startTurn(c, message, onUpload, cardAnswer));
+    };
     try {
-      await (running ? steerTurn(c, body, cardAnswer) : openTurn());
+      const queuedId = await (running
+        ? steerTurn(c, body, cardAnswer)
+        : openTurn());
       noteStarted(!running);
       if (shownAtOnce && stillHere())
         setSendingMessage((prev) => prev && { ...prev, acknowledged: true });
-      return;
+      return queuedId;
     } catch (err) {
       if (shownAtOnce && stillHere()) {
         setSendingMessage(null);
@@ -671,9 +697,11 @@ export function useSessionSend({
       // 图悄悄摘掉再发一次,并把结果报成成功。
       if (hasImages) throw err;
       try {
-        await (running ? openTurn() : steerTurn(c, body, cardAnswer));
+        const queuedId = await (running
+          ? openTurn()
+          : steerTurn(c, body, cardAnswer));
         noteStarted(running);
-        return;
+        return queuedId;
       } catch {
         // 两条路都被拒 = 不是竞态。交出**第一条**（按选路本该走的那条）的说明：
         // 它才是对当前状态的描述。
@@ -718,11 +746,11 @@ export function useSessionSend({
   //
   // `fromQueue` = 这一条就是排着的那条（下面那只 effect 连上时交进来）：交出时要从
   // 发件箱里**认领**它，别的实例（标签页）先认领走了就不发（C3，不发两次）。
-  async function sendMessage(
+  async function deliver(
     submitted: ChatComposerSubmit | string,
     replacing?: string,
     fromQueue?: OutboxMessage,
-  ) {
+  ): Promise<SendMessageOutcome> {
     const c = clientRef.current;
     // 只取消息本身（字与图）：从发件箱交进来的那条还带着它的身份，那一格不是消息。
     const message: ChatComposerSubmit =
@@ -732,7 +760,7 @@ export function useSessionSend({
           ? { text: submitted.text.trim(), images: submitted.images }
           : { text: submitted.text.trim() };
     const body = message.text;
-    if (!body && !message.images?.length) return;
+    if (!body && !message.images?.length) return { ok: false };
     /*
       重连期间不往一条断了的连接上扔（决策 6）：排一条看得见的队，连上自动发出。
       判据是 `status`，不是 `c` 在不在——重连时 client 还在，只是发不出去。
@@ -763,7 +791,7 @@ export function useSessionSend({
         return queued;
       });
       void outboxStore.queue(sid, queued, replacing);
-      return;
+      return { ok: true };
     }
     if (!c || !summary || !relayTicket) {
       /*
@@ -781,7 +809,7 @@ export function useSessionSend({
       */
       const failure = queueFailedSend(message, "notSent", undefined, replacing);
       void outboxStore.putFailure(sid, failure);
-      return;
+      return { ok: false };
     }
     /*
       从这里往下都要 await。请求发出去那一刻捕获目标，解析时先比对再写状态：
@@ -828,17 +856,19 @@ export function useSessionSend({
       { id: outboxId, ...message, handedOffAt },
       { claimQueued: fromQueue?.id, replacing },
     );
-    if ((fromQueue || replacing) && !(await handed)) return;
+    if ((fromQueue || replacing) && !(await handed)) return { ok: false };
     const settleOutbox = (failure?: FailedSend) =>
       outboxStore.settle(conversationId, outboxId, failure);
     if (stillHere()) setSending(true);
     try {
-      await sendRouted(c, message, stillHere, compact);
+      const queuedId = await sendRouted(c, message, stillHere, compact);
       await settleOutbox();
-      if (!stillHere()) return;
-      setPinnedAgentredUnavailable(false);
-      // 重发成功：那条失败气泡的使命完成了，撤掉。
-      if (replacing) dropFailedSend(replacing);
+      if (stillHere()) {
+        setPinnedAgentredUnavailable(false);
+        // 重发成功：那条失败气泡的使命完成了，撤掉。
+        if (replacing) dropFailedSend(replacing);
+      }
+      return { ok: true, queuedId };
     } catch (err) {
       /*
         这一轮还在跑,而这条带着图（见 `ImagesCannotSteer`）:一帧都没发出去,所以
@@ -890,10 +920,15 @@ export function useSessionSend({
               ...(failure.kind === "transport" ? { handedOffAt } : {}),
             };
       await settleOutbox(failed);
+      const outcome: SendMessageOutcome = {
+        ok: false,
+        detail: failure.detail,
+        error: err,
+      };
       // 这条消息属于**发起它的那条会话**。目标已经换了就一个字都不写：那条红气泡
       // 挂到新会话下面，它的「重发」会拿着新的 sid 把 A 的话真的发进 B。（它已经落进
       // A 的发件箱，回到 A 时就在。）
-      if (!stillHere()) return;
+      if (!stillHere()) return outcome;
       if (!failed) {
         // 对端明说了「执行目标不可用」：历史继续可读，但停用新写入并给专门说明。
         // 只有这个专属码算数——把任何失败都归到这里，会把「会话正忙」报成守护进程
@@ -916,6 +951,7 @@ export function useSessionSend({
           failed.syncVersions,
         );
       }
+      return outcome;
     } finally {
       // 结果落库之后才放锁：别的实例看到锁空着，才会把还记着的「已交出」当成被杀。
       (await handed)?.();
@@ -923,6 +959,26 @@ export function useSessionSend({
       // B 的发送中」——B 自己那次发送正转着的话会被当场关掉。
       if (stillHere()) setSending(false);
     }
+  }
+
+  async function sendMessage(
+    submitted: ChatComposerSubmit | string,
+    replacing?: string,
+    fromQueue?: OutboxMessage,
+  ): Promise<void> {
+    await deliver(submitted, replacing, fromQueue);
+  }
+
+  async function sendNow(text: string): Promise<SendMessageOutcome> {
+    // 与 deliver 的就绪条件一致（含中继票据）：差一样就如实回 ok:false，不落失败气泡。
+    if (
+      status !== "connected" ||
+      !clientRef.current ||
+      !summary ||
+      !relayTicket
+    )
+      return { ok: false };
+    return deliver(text);
   }
 
   /*
@@ -1125,6 +1181,7 @@ export function useSessionSend({
     cancelPendingSend,
     failedSends,
     sendMessage,
+    sendNow,
     sendCardAnswer,
     dropFailedSend,
     retryFailedSend,

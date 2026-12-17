@@ -1486,6 +1486,9 @@ func TestDeleteOrgObject_GivenProjectSubtreeWithMemories_ThenMemoriesOfEveryProj
 		memoryRow(t, 53, "m-3", "project", "proj-z"),
 		memoryRow(t, 54, "m-4", "agent", "proj-a"),
 	}, nil)
+	mObj.EXPECT().ListByKinds(gomock.Any(), int64(7), []string{
+		sync_entity.KindReview, sync_entity.KindReviewActivity, sync_entity.KindReviewThread, sync_entity.KindReviewComment, sync_entity.KindReviewMark,
+	}).Return(nil, nil)
 	var version int64 = 800
 	mState.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).DoAndReturn(
 		func(context.Context, int64, int64) (int64, error) { version++; return version, nil }).AnyTimes()

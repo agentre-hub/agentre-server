@@ -18,7 +18,7 @@ env:
   DOMAIN: app.agentrehub.com
   ENV: ${{ startsWith(github.ref, 'refs/heads/release/') && 'pre' || startsWith(github.ref, 'refs/heads/test/') && 'test' || github.ref=='refs/heads/main' && 'prod' }}
   GOPROXY: ${{ secrets.GOPROXY && secrets.GOPROXY || 'https://goproxy.cn,direct' }}
-  RUNTIME_IMAGE: ${{ secrets.RUNTIME_IMAGE && secrets.RUNTIME_IMAGE || 'gcr.io/distroless/static-debian12' }}
+  GIT_RUNTIME_IMAGE: ${{ secrets.GIT_RUNTIME_IMAGE && secrets.GIT_RUNTIME_IMAGE || 'alpine:3.21' }}
 
 jobs:
   deploy:
@@ -92,7 +92,7 @@ jobs:
           context: bin
           tags: ${{ env.REGISTRY }}/${{ env.REPOSITORY }}:${{ env.ENV }}.${{ steps.vars.outputs.sha_short }}
           build-args: |
-            RUNTIME_IMAGE=${{ env.RUNTIME_IMAGE }}
+            GIT_RUNTIME_IMAGE=${{ env.GIT_RUNTIME_IMAGE }}
 
       - name: Set up kubeconfig
         uses: actions/k8s-set-context@v4

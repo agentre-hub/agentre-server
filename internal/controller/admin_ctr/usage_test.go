@@ -37,13 +37,15 @@ func TestUsage_RendersTotalsAndTop(t *testing.T) {
 		SyncBytes:         3000,
 		SavedSessions:     2,
 		SavedSessionBytes: 1200,
-		TotalBytes:        4200,
+		GitBytes:          800,
+		TotalBytes:        5000,
 		Top: []admin_svc.UsageAccount{{
 			Account:           admin_svc.UsageIdentity{ID: 9, Name: "Bob", Email: "bob@example.com"},
 			SyncBytes:         2000,
 			SavedSessions:     2,
 			SavedSessionBytes: 700,
-			TotalBytes:        2700,
+			GitBytes:          600,
+			TotalBytes:        3300,
 		}},
 	}, nil)
 
@@ -56,6 +58,7 @@ func TestUsage_RendersTotalsAndTop(t *testing.T) {
 			SyncBytes         int64 `json:"sync_bytes"`
 			SavedSessions     int64 `json:"saved_sessions"`
 			SavedSessionBytes int64 `json:"saved_session_bytes"`
+			GitBytes          int64 `json:"git_bytes"`
 			TotalBytes        int64 `json:"total_bytes"`
 			Top               []struct {
 				Account struct {
@@ -66,6 +69,7 @@ func TestUsage_RendersTotalsAndTop(t *testing.T) {
 				SyncBytes         int64 `json:"sync_bytes"`
 				SavedSessions     int64 `json:"saved_sessions"`
 				SavedSessionBytes int64 `json:"saved_session_bytes"`
+				GitBytes          int64 `json:"git_bytes"`
 				TotalBytes        int64 `json:"total_bytes"`
 			} `json:"top"`
 		} `json:"data"`
@@ -75,7 +79,8 @@ func TestUsage_RendersTotalsAndTop(t *testing.T) {
 	assert.Equal(t, int64(3000), envelope.Data.SyncBytes)
 	assert.Equal(t, int64(2), envelope.Data.SavedSessions)
 	assert.Equal(t, int64(1200), envelope.Data.SavedSessionBytes)
-	assert.Equal(t, int64(4200), envelope.Data.TotalBytes)
+	assert.Equal(t, int64(800), envelope.Data.GitBytes)
+	assert.Equal(t, int64(5000), envelope.Data.TotalBytes)
 	require.Len(t, envelope.Data.Top, 1)
 	top := envelope.Data.Top[0]
 	assert.Equal(t, int64(9), top.Account.ID)
@@ -84,7 +89,8 @@ func TestUsage_RendersTotalsAndTop(t *testing.T) {
 	assert.Equal(t, int64(2000), top.SyncBytes)
 	assert.Equal(t, int64(2), top.SavedSessions)
 	assert.Equal(t, int64(700), top.SavedSessionBytes)
-	assert.Equal(t, int64(2700), top.TotalBytes)
+	assert.Equal(t, int64(600), top.GitBytes)
+	assert.Equal(t, int64(3300), top.TotalBytes)
 }
 
 // 没有账号占用时 top 是 [] 而不是 null。

@@ -11,6 +11,7 @@ import {
   countTurnsAfterMessage,
   TranscriptJumpControl,
   TranscriptSkeleton,
+  type ParsedReviewMessage,
   type RetryNotice,
   type TranscriptMessage,
 } from "@agentre-hub/agentre-ui";
@@ -112,6 +113,8 @@ export interface SessionScrollBodyProps {
    * pickDockedPermission）：转录不再画那张卡。缺省 false = 照旧内联。
    */
   dockDecisions?: boolean;
+  /** 点击转录中审阅消息卡片的回调（打开侧边审阅并定位目标）。 */
+  onOpenReviewMessage?: (target: ParsedReviewMessage) => void;
 }
 
 /**
@@ -158,6 +161,7 @@ export default function SessionScrollBody({
   decisions,
   send,
   dockDecisions = false,
+  onOpenReviewMessage,
 }: SessionScrollBodyProps) {
   const { t } = useTranslation();
   const nav = useNavigate();
@@ -363,6 +367,7 @@ export default function SessionScrollBody({
               // 是在替远端撒谎。这个顺序由共享包保证，本站只把两个事实交上去。
               reconnecting={relayState === "reconnecting"}
               dockDecisions={dockDecisions}
+              onOpenReviewMessage={onOpenReviewMessage}
               // 行虚拟化的滚动容器。取不到时转录整列渲染（见 Transcript 里那段
               // 「量不出视口高度就不开窗」的注释）。
               getScrollElement={getScrollElement}

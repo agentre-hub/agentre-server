@@ -352,3 +352,56 @@ const (
 	// AutomationModelNotFound 这次写入提到的模型不在供应商的模型列表里。
 	AutomationModelNotFound = 31721
 )
+
+// 审阅 31800~31899（与 pkg/syncwire/review 的结构化错误码一一对应）。
+//
+// 31500 段位归应用分享：它随 #56 先合入 main、编号已经发出，桌面端 server_svc/appshare.go 也按
+// 数值认它；审阅码此前没有任何客户端按数值分支，合并时由审阅让位、整体后移到空着的 31800 段。
+const (
+	// ReviewNothingToReview 没有可审阅的交付物，或源分支与基线分支之间没有新提交。
+	ReviewNothingToReview = 31800
+	// ReviewNothingNew 请求重审时既无新提交、也无交付物或说明变化。
+	ReviewNothingNew = 31801
+	// ReviewNeedsContent 提交「需修改」时既没有整体意见、附件，也没有评论或要改的清单项。
+	ReviewNeedsContent = 31802
+	// ReviewNeedsFixer 提交「需修改」但没有来源会话也没有指定修复 Agent。
+	ReviewNeedsFixer = 31803
+	// ReviewNotOpen 审阅已合并或已关闭，不再接受该操作。
+	ReviewNotOpen = 31804
+	// ReviewNotReviewer 操作者不是该审阅指定的审阅者。
+	ReviewNotReviewer = 31805
+	// ReviewNotApproved 审阅尚未通过，不能记录合并。
+	ReviewNotApproved = 31806
+	// ReviewSourceMoved 源分支头提交已变化，与通过时的提交不一致。
+	ReviewSourceMoved = 31807
+	// ReviewWrongStatus 当前审阅状态不允许执行该操作。
+	ReviewWrongStatus = 31808
+	// ReviewAmbiguousID 短标识命中了多条审阅。
+	ReviewAmbiguousID = 31809
+	// ReviewNotFound 审阅、对话串、评论或清单项不存在（或不属于当前账号）。
+	ReviewNotFound = 31810
+	// ReviewThreadNotDraft 仅草稿对话串支持编辑或删除。
+	ReviewThreadNotDraft = 31811
+	// ReviewThreadIsDraft 仅已发布的对话串支持标记已解决或重新打开。
+	ReviewThreadIsDraft = 31812
+	// ReviewNeedsReason 部分完成或未做的完成清单项缺少原因说明。
+	ReviewNeedsReason = 31813
+	// ReviewTooMany 附件或完成清单条目数量超过上限。
+	ReviewTooMany = 31814
+	// ReviewTooLarge 交付说明、评论正文或附件体积超过上限。
+	ReviewTooLarge = 31815
+	// ReviewMarksNotApproved 存在标为「要改」的完成清单项，不能通过审阅。
+	ReviewMarksNotApproved = 31816
+	// ReviewStaleRound 审阅已交付新一轮，不能对旧轮次点通过。
+	ReviewStaleRound = 31817
+	// ReviewHasVerdict 该审阅者已在本轮给出结论，不能移开。
+	ReviewHasVerdict = 31818
+	// ReviewLastReviewer 至少需要保留一位审阅者。
+	ReviewLastReviewer = 31819
+	// ReviewNoCode 无代码审阅不支持合并操作。
+	ReviewNoCode = 31820
+	// ReviewAttachmentMissing 引用的附件在本账号下尚未上传。
+	ReviewAttachmentMissing = 31821
+	// ReviewCommentCannotWithdraw 仅允许撤回本人发出、仍在排队且不是对话串首条的评论。
+	ReviewCommentCannotWithdraw = 31822
+)

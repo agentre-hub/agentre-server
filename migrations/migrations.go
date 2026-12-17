@@ -165,6 +165,9 @@ func migrationList() []*gormigrate.Migration {
 	}
 	list = append(list,
 		appSharesMigration(),
+		migration202612140201GitRepos(),
+		migration202612140301GitRepoUpstream(),
+		migration202612140401ReviewAttachments(),
 		sessionOriginMigration(),
 		migration202612160101(),
 	)

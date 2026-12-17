@@ -69,6 +69,19 @@ func (m *AgentSession) MarkSessionRead(
 	return &api.MarkSessionReadResponse{LastReadAt: at}, nil
 }
 
+// LookupSessions 按一批 conversation_id 批量查本账号已保存对话的摘要。
+func (m *AgentSession) LookupSessions(
+	c *gin.Context, req *api.LookupSessionsRequest,
+) (*api.LookupSessionsResponse, error) {
+	views, err := agent_session_svc.SessionRead().LookupSaved(
+		c.Request.Context(), ginctx.UserID(c), req.ConversationIDs,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &api.LookupSessionsResponse{Items: savedSessionItems(views)}, nil
+}
+
 // SavedSessions 是 web 会话索引的主数据源：不带 scope 时给该轴全部组的骨架，
 // 带 scope 时按游标翻那一组（2026-08-19-session-index-pagination.md）。
 //

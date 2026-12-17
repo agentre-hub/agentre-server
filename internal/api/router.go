@@ -14,12 +14,14 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/controller/accountchan_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/agent_session_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/appshare_ctr"
+	"github.com/agentre-hub/agentre-server/internal/controller/attachment_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/auth_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/automation_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/credentials_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/ctl_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/device_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/engine_ctr"
+	"github.com/agentre-hub/agentre-server/internal/controller/git_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/healthz_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/market_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/passkey_ctr"
@@ -28,6 +30,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/controller/relay_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/relay_ctr/relayws"
 	"github.com/agentre-hub/agentre-server/internal/controller/release_ctr"
+	"github.com/agentre-hub/agentre-server/internal/controller/review_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/saved_session_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/sessionimport_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/stats_ctr"
@@ -40,12 +43,15 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/app_share_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/attachment_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/ctl_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/git_repo_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/personal_token_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/portforward_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/relay_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/review_svc"
 )
 
 // RouterDeps 由 main.go 注入。
@@ -88,6 +94,12 @@ type RouterDeps struct {
 	// PersonalTokens 是个人 token 的管理与解析。留给测试注入；为空时取
 	// personal_token_svc.Default()。
 	PersonalTokens personal_token_svc.PersonalTokenSvc
+	// Git 是托管 git 仓库服务。留给测试注入；为空时取 git_repo_svc.Default()。
+	Git git_repo_svc.GitRepoSvc
+	// Attachment 是审阅附件服务。留给测试注入；为空时取 attachment_svc.Default()。
+	Attachment attachment_svc.AttachmentSvc
+	// Review 是控制台审阅服务。留给测试注入；为空时取 review_svc.Default()。
+	Review review_svc.ReviewSvc
 
 	// drainer 由 Router 在装配时填上：进程收到停止信号时,用它把这个副本手里的
 	// 长连接逐条礼貌关掉(见 DrainRelays)。
@@ -212,6 +224,9 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	releaseCtr := release_ctr.New()
 	marketCtr := market_ctr.New()
 	personalTokenCtr := personal_token_ctr.New(r.PersonalTokens)
+	gitCtr := git_ctr.New(r.Git)
+	attachmentCtr := attachment_ctr.New(r.Attachment)
+	reviewCtr := review_ctr.New(r.Review)
 	// 端口转发子域链接（spec 2026-09-21-port-forward-subdomain「地址与路由」）：
 	// 归属判定复用 device_svc.Default()（与 portforward_ctr.New 那一份同一个
 	// DeviceLookup 口径），分配器留给测试注入；为空时取本进程那份
@@ -444,6 +459,32 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		personalTokenCtr.List,
 		personalTokenCtr.Rotate,
 		personalTokenCtr.Delete,
+		// 托管 git 仓库列表与上游同步（契约 C5）：会话或设备访问。
+		gitCtr.ListRepos,
+		gitCtr.SyncRepo,
+		// 控制台审阅模块（契约 C5）：读写审阅同步对象，与看板同组（浏览器会话 + CSRF，
+		// 或设备令牌；个人令牌不进入本组）。
+		reviewCtr.List,
+		reviewCtr.Get,
+		reviewCtr.Create,
+		reviewCtr.Patch,
+		reviewCtr.Ready,
+		reviewCtr.Submit,
+		reviewCtr.Close,
+		reviewCtr.Reopen,
+		reviewCtr.Merged,
+		reviewCtr.Upstream,
+		reviewCtr.CreateThread,
+		reviewCtr.UpdateThread,
+		reviewCtr.DeleteThread,
+		reviewCtr.CreateComment,
+		reviewCtr.UpdateComment,
+		reviewCtr.DeleteComment,
+		reviewCtr.SetMark,
+		reviewCtr.AddReviewer,
+		reviewCtr.RemoveReviewer,
+		reviewCtr.Arrange,
+		reviewCtr.Resume,
 		// 应用分享管理：浏览器控制台（Session + CSRF）与桌面端（设备 access token）共用同一组。
 		appShareCtr.List,
 		appShareCtr.GetByRef,
@@ -452,6 +493,14 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		appShareCtr.UpdateContent,
 		appShareCtr.Delete,
 	)
+	// 托管 git 仓库读/合并/推回上游端点（契约 C5）：裸 gin 处理器以便将 gitkit.Error 写成
+	// 带 {code, detail, files} 的结构化错误信封。
+	gitOps := g.Group("/", middleware.SessionOrDeviceAuth(bearer, consoleOrigins))
+	gitOps.GET("/v1/git/repos/:project/heads", gitCtr.Heads)
+	gitOps.GET("/v1/git/repos/:project/range", gitCtr.Range)
+	gitOps.GET("/v1/git/repos/:project/file", gitCtr.File)
+	gitOps.POST("/v1/git/repos/:project/merge", gitCtr.Merge)
+	gitOps.POST("/v1/git/repos/:project/push-upstream", gitCtr.PushUpstream)
 
 	// 账号调用方：浏览器会话、设备 access token（含 agrctl 的 cli 设备）与个人 token
 	// （规格 2026-11-25「个人 token 与范围」）。个人 token 只进这一组、且逐条带范围——这里
@@ -473,6 +522,7 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		// 就地判定，决策 12），详情页按游标翻转录；cwd 不出现在任一响应里（R19，见
 		// workspace 包守卫）。
 		agentSessionCtr.SavedSessions,
+		agentSessionCtr.LookupSessions,
 		agentSessionCtr.Transcript,
 		// 侧栏「对话」那颗角标要的两个数字（等你处理 / 未读）。
 		agentSessionCtr.AttentionCount,
@@ -536,6 +586,13 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		// 其余设备（桌面、agentred）由控制器拒绝。桌面端有自己那条直连（remote_device_svc）。
 		deviceCtr.Upgrade,
 	)
+
+	// 审阅附件上传与下载（契约 C5）：会话、设备或个人令牌；会话写入受同一 CSRF/Origin 校验。
+	attachRead := accountCallers.Group("/", middleware.RequireScope(personal_token_entity.ScopeRead, personal_token_entity.ScopeResourcesWrite))
+	attachRead.GET("/v1/attachments/:sha256", attachmentCtr.Download)
+	attachRead.HEAD("/v1/attachments/:sha256", attachmentCtr.Download)
+	attachWrite := accountCallers.Group("/", middleware.RequireScope(personal_token_entity.ScopeResourcesWrite))
+	attachWrite.PUT("/v1/attachments/:sha256", attachmentCtr.Upload)
 
 	// 设备 access token
 	deviceJWT := g.Group("/", middleware.DeviceJWT(bearer))
@@ -615,6 +672,14 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	// （先于请求体绑定）；agentred 等其余设备由服务层按库内 kind 拒。
 	g.Group("/", middleware.AccountBearerAuth(accountBearer), middleware.DenyCLIAndTokens()).Bind(
 		deviceCtr.MintCLIChild,
+		// 短期 git 凭据：仅 desktop / agentred 设备（cli 与个人令牌在中间件 403，其它类型由服务层拒）。
+		gitCtr.IssueCredential,
+	)
+	// 托管 git 仓库写入（启用 / 停用 / 删除）：仅桌面端设备。
+	g.Group("/", middleware.AccountBearerAuth(accountBearer), middleware.DenyCLIAndTokens(), middleware.RequireDesktop()).Bind(
+		gitCtr.EnableRepo,
+		gitCtr.DisableRepo,
+		gitCtr.DeleteRepo,
 	)
 	// agrctl 资源管理（规格 2026-09-22 agrctl-resource-management「server 执行者」）：
 	// 控制台派发到 agentred 的会话里，agent 调 agrctl，agentred 在会话里审批后转过来。
@@ -660,6 +725,9 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	noSuchPath := func(c *gin.Context) { c.AbortWithStatus(http.StatusNotFound) }
 	g.Any("/fw", noSuchPath)
 	g.Any("/fw/*rest", noSuchPath)
+	// Git smart HTTP（契约 C5）：显式接管 /git 与 /git/*rest，绝不落进 SPA 兜底。
+	g.Any("/git", noSuchPath)
+	g.Any("/git/*rest", gitCtr.ServeSmartHTTP)
 
 	// 转发登录第 2、3 步：控制台上签发一次性授权码。裸 gin 而不是 mux.Bind——它答的是
 	// 浏览器顶层导航的 302，不是 JSON；没登录时要跳登录页而不是 401，所以鉴权在控制器

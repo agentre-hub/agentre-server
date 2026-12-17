@@ -66,6 +66,9 @@ type Purpose string
 // PurposeProviderAPIKey 是供应商 API key 落库前的加密用途。
 const PurposeProviderAPIKey Purpose = "provider-api-key"
 
+// PurposeGitUpstreamToken 是托管 git 仓库上游访问令牌落库前的加密用途。
+const PurposeGitUpstreamToken Purpose = "git-upstream-token"
+
 // PurposeAutomationWebhook 是自动化 Webhook 的地址 token 与签名密钥落库前的加密用途。
 // 与供应商 key 各用一条子密钥：拿到其中一段密文的人推不出另一条用途下的任何东西。
 const PurposeAutomationWebhook Purpose = "automation-webhook"
@@ -112,9 +115,20 @@ func (r Ref) additionalData() []byte {
 	return []byte("agentre-server/" + object + "\x00" + strconv.FormatInt(r.UserID, 10) + "\x00" + r.SyncID)
 }
 
+// additionalDataFor 给出 purpose 用途下这段密文的附加数据。Ref 声明了对象类别（自动化
+// Webhook）就绑定对象类别；没有声明的，供应商 key 用途沿用既有的供应商类别标签，其余
+// 用途（托管 git 上游令牌）绑定用途名——每一类都与它已经落库的密文逐字节一致。
+func (r Ref) additionalDataFor(purpose Purpose) []byte {
+	if r.Object != "" || purpose == "" || purpose == PurposeProviderAPIKey {
+		return r.additionalData()
+	}
+	return []byte("agentre-server/" + string(purpose) + "\x00" + strconv.FormatInt(r.UserID, 10) + "\x00" + r.SyncID)
+}
+
 // Cipher 持有某一种用途的子密钥（由主密钥派生）与只用来解密的旧密钥。nil 表示 server
 // 没配密钥：空值照常进出，非空的写入与密文的读出都报 ErrNotConfigured。
 type Cipher struct {
+	purpose Purpose
 	// currentID 是当前主密钥的编号；aeads 里除它以外都是旧密钥派生的。
 	currentID string
 	aeads     map[string]cipher.AEAD
@@ -174,6 +188,7 @@ func (k *Keys) Cipher(purpose Purpose) *Cipher {
 		return nil
 	}
 	c := &Cipher{
+		purpose:   purpose,
 		currentID: k.currentID,
 		aeads:     make(map[string]cipher.AEAD, len(k.masters)),
 		keys:      k,
@@ -324,7 +339,7 @@ func (c *Cipher) Seal(ref Ref, plaintext string) (string, error) {
 	if _, err := rand.Read(nonce); err != nil {
 		return "", fmt.Errorf("providerkey: read nonce: %w", err)
 	}
-	sealed := aead.Seal(nonce, nonce, []byte(plaintext), ref.additionalData())
+	sealed := aead.Seal(nonce, nonce, []byte(plaintext), ref.additionalDataFor(c.purpose))
 	return sealedPrefix + c.currentID + ":" + base64.StdEncoding.EncodeToString(sealed), nil
 }
 
@@ -349,7 +364,7 @@ func (c *Cipher) Open(ref Ref, stored string) (string, error) {
 	if err != nil || len(raw) < aead.NonceSize()+aead.Overhead() {
 		return "", ErrUnopenable
 	}
-	plain, err := aead.Open(nil, raw[:aead.NonceSize()], raw[aead.NonceSize():], ref.additionalData())
+	plain, err := aead.Open(nil, raw[:aead.NonceSize()], raw[aead.NonceSize():], ref.additionalDataFor(c.purpose))
 	if err != nil {
 		return "", ErrUnopenable
 	}
@@ -443,6 +458,14 @@ func Default() *Cipher {
 	return nil
 }
 
+// DefaultKeys 交回当前装配的主密钥集（与 Default 同进同退）；未装配或未配密钥时是 nil。
+func DefaultKeys() *Keys {
+	if s := installed.Load(); s != nil {
+		return s.keys
+	}
+	return nil
+}
+
 // CipherFor 交回在**已装好的那套主密钥**上按 purpose 派生的 Cipher；未装配主密钥集时
 // nil，与没配加密密钥同义。每次调用现派生一份，代价是几次 HKDF，不必缓存。
 func CipherFor(purpose Purpose) *Cipher {
@@ -451,3 +474,13 @@ func CipherFor(purpose Purpose) *Cipher {
 	}
 	return nil
 }
+
+// defaultGitUpstreamCipher 是进程内显式装配的托管 git 上游令牌用途（PurposeGitUpstreamToken）
+// 的 Cipher，与 installed 由 engine_svc.InstallMasterKey 在主密钥校验通过后一并装配。
+var defaultGitUpstreamCipher atomic.Pointer[Cipher]
+
+// SetDefaultGitUpstream 装配托管 git 上游令牌专用的 PurposeGitUpstreamToken Cipher。
+func SetDefaultGitUpstream(c *Cipher) { defaultGitUpstreamCipher.Store(c) }
+
+// DefaultGitUpstream 交回托管 git 上游令牌专用的 Cipher；未配置时为 nil。
+func DefaultGitUpstream() *Cipher { return defaultGitUpstreamCipher.Load() }

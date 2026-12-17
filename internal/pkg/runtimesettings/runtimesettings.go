@@ -14,6 +14,7 @@ const (
 	SectionRateLimit    = "rate_limit"
 	SectionNetwork      = "network"
 	SectionRelease      = "release"
+	SectionGit          = "git"
 )
 
 // RateLimit 是每项限流配额（每分钟）。
@@ -48,6 +49,7 @@ type Values struct {
 	ReleaseEnabled      bool
 	ReleaseBaseURL      string
 	ReleaseCacheTTL     time.Duration
+	GitQuotaBytes       int64
 }
 
 // 缺省值。它们只在库里没存过这一项时生效：配置文件里没有对应的键（规格 2026-12-03
@@ -67,6 +69,8 @@ const (
 	defaultPasskeyMax = 10
 	// 版本检查的缓存时长：1 小时。
 	defaultReleaseCacheTTL = time.Hour
+	// 每账号 git 仓库存储配额：5 GiB。
+	defaultGitQuotaBytes = int64(5 * 1024 * 1024 * 1024)
 )
 
 // 限流缺省值（每分钟）。
@@ -115,6 +119,7 @@ func Defaults() Values {
 		},
 		ReleaseEnabled:  false,
 		ReleaseCacheTTL: defaultReleaseCacheTTL,
+		GitQuotaBytes:   defaultGitQuotaBytes,
 	}
 }
 
@@ -126,5 +131,6 @@ func Sections() []string {
 		SectionRateLimit,
 		SectionNetwork,
 		SectionRelease,
+		SectionGit,
 	}
 }

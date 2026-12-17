@@ -1,9 +1,10 @@
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Building2,
   ChevronLeft,
   ChevronRight,
+  GitPullRequestArrow,
   KanbanSquare,
   LayoutDashboard,
   LayoutGrid,
@@ -36,10 +37,15 @@ import { useMe } from "@/hooks/use-me";
 import {
   AccountChannelDevicePresence,
   AccountChannelMirrorChanged,
+  AccountChannelSyncVersion,
 } from "@/lib/accountChannel";
 import { deviceRoster, runsSessions } from "@/lib/devices";
 import { readNavCollapsed, writeNavCollapsed } from "@/lib/navCollapsed";
 import { attentionRoster, type AttentionCounts } from "@/lib/attentionCount";
+import {
+  reviewNeedsMeRoster,
+  subscribeReviewLiveWaitingChanges,
+} from "@/lib/reviews";
 import { agentreLogoUrl, cn } from "@agentre-hub/agentre-ui";
 
 /** 手机抽屉里的两组目的地（规格 2026-11-05「外壳与导航」），顺序即显示顺序。 */
@@ -47,6 +53,7 @@ const CHAT_PATH = "/chat";
 const DRAWER_MAIN = [
   "/chat",
   "/issues",
+  "/reviews",
   "/org",
   "/devices",
   "/automations",
@@ -181,6 +188,8 @@ export default function AppShell({
   // 需要你的对话条数，按理由分开。null = 还没取到 / 取不到，那时角标整个不画——一个
   // 停在旧值上的数字比没有数字更糟：它会让人以为没有新的东西在等自己。
   const [attention, setAttention] = useState<AttentionCounts | null>(null);
+  // 待我处理的审阅条数（null = 还没取到 / 取不到，不画角标）。
+  const [reviewNeedsMe, setReviewNeedsMe] = useState<number | null>(null);
   // 收起态从本机偏好起手，而不是每次进来都从展开开始：这是每天要重做一遍的选择。
   const [navCollapsed, setNavCollapsed] = useState(readNavCollapsed);
   const toggleNav = useCallback(() => {
@@ -245,6 +254,42 @@ export default function AppShell({
   }, []);
   useAccountChannel([AccountChannelMirrorChanged], reloadAttention);
 
+  const reloadReviewNeedsMe = useCallback(() => {
+    reviewNeedsMeRoster
+      .get()
+      .then(setReviewNeedsMe)
+      .catch(() => {});
+  }, []);
+  useAliveEffect((alive) => {
+    let landed = false;
+    void reviewNeedsMeRoster.stored().then((count) => {
+      if (!alive() || landed || typeof count !== "number") return;
+      setReviewNeedsMe(count);
+    });
+    reviewNeedsMeRoster
+      .get()
+      .then((count) => {
+        landed = true;
+        if (!alive()) return;
+        setReviewNeedsMe(count);
+      })
+      .catch(() => {});
+  }, []);
+  // 与这份数的作废信号同一组：镜像会话转入等我回答、设备上下线都会改变它。
+  useAccountChannel(
+    [
+      AccountChannelSyncVersion,
+      AccountChannelMirrorChanged,
+      AccountChannelDevicePresence,
+    ],
+    reloadReviewNeedsMe,
+  );
+  // 只在桌面端的会话没有账号信号：审阅页的实时查询看到它进出等我回答时也重数。
+  useEffect(
+    () => subscribeReviewLiveWaitingChanges(reloadReviewNeedsMe),
+    [reloadReviewNeedsMe],
+  );
+
   /*
     角标上那一个数字，与拆开说明它的那句话。
 
@@ -280,6 +325,11 @@ export default function AppShell({
   // 第 5 项是设置。设置刻意不进移动 TabBar：窄屏留给高频目的地，设置从 TopBar 的
   // 用户菜单进入（与 /account 同一条可达路径）。移动 TabBar 由这个数组派生（见
   // 下方 mobileTabs）。
+  const reviewBadge = reviewNeedsMe && reviewNeedsMe > 0 ? reviewNeedsMe : null;
+  const reviewBadgeLabel = reviewBadge
+    ? t("appShell.nav.reviewBadge.needsMe", { count: reviewBadge })
+    : null;
+
   const NAV_ITEMS: NavItem[] = [
     {
       to: "/overview",
@@ -297,6 +347,13 @@ export default function AppShell({
     // 第 3 项「看板」（规格 2026-08-27「看板：项目维度、筛选与呈现重构」）：与桌面端
     // 同一族共享呈现件画的那块板，账号级任务与标签都住在 sync_objects 里。
     { to: "/issues", labelKey: "nav.issues", Icon: KanbanSquare },
+    {
+      to: "/reviews",
+      labelKey: "nav.reviews",
+      Icon: GitPullRequestArrow,
+      badge: reviewBadge,
+      badgeLabel: reviewBadgeLabel,
+    },
     {
       to: "/devices",
       labelKey: "nav.devices",

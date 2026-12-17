@@ -1,0 +1,34 @@
+{
+  "title": "Reviews",
+  "delivery": {
+    "noAvailableDevice": "No online device is available to dispatch this session",
+    "failed": "Failed to deliver message to the linked conversation"
+  },
+  "work": {
+    "conversationNotFound": "Target review conversation not found"
+  },
+  "withdraw": {
+    "alreadyTaken": "This message has already been picked up and cannot be withdrawn"
+  },
+  "merge": {
+    "recordFailed": "The branch was merged, but recording the merge state failed. Please refresh to confirm."
+  },
+  "create": {
+    "hostUnavailable": "The selected project's code host is currently unavailable"
+  },
+  "side": {
+    "tabLabel": "Review",
+    "close": "Close review",
+    "back": "Back to conversation",
+    "arrangeUnavailable": {
+      "offline": "Not connected to the machine that runs this conversation, so it can't be asked to prepare a review right now",
+      "removed": "The device that runs this conversation was removed from the account, so it can't prepare a review",
+      "builtin": "The built-in backend can't run agrctl, so it can't open a review",
+      "codexReadOnly": "Codex can't run agrctl in a read-only sandbox, so it can't open a review",
+      "unsupported": "This conversation's engine can't run agrctl, so it can't open a review"
+    },
+    "arrangeFailed": "The request to prepare a review was not sent",
+    "openFailed": "This review couldn't be opened",
+    "openNotFound": "This review no longer exists"
+  }
+}

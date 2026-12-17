@@ -1,6 +1,6 @@
 ARG NODE_IMAGE=node:26-alpine
 ARG GO_IMAGE=golang:1.27-alpine
-ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian12
+ARG GIT_RUNTIME_IMAGE=alpine:3.21
 
 FROM ${NODE_IMAGE} AS web
 ARG NPM_REGISTRY=https://registry.npmjs.org
@@ -30,12 +30,17 @@ RUN CGO_ENABLED=0 go build -ldflags "-s -w \
       -X github.com/agentre-hub/agentre-server/internal/buildinfo.Version=${VERSION} \
       -X github.com/agentre-hub/agentre-server/internal/buildinfo.Commit=${COMMIT}" \
       -o /out/server ./cmd/server
-# 运行段是 distroless、没有 shell，data/ 只能在这里建好再整目录 COPY 过去：没配加密密钥
-# 时服务端要往 data/secret.key 写一把。空目录 COPY 不会创建目标，所以放一个占位文件；
-# --chown 让 65532 能写（具名数据卷首次使用时从镜像目录继承属主）。
+# 放一个占位文件让 data/ 被 COPY 进运行镜像目录，具名数据卷首次使用时从镜像目录继承 65532 属主
+# （没配加密密钥时服务端要往 data/secret.key 写一把）。
 RUN mkdir -p /out/data && touch /out/data/.keep
 
-FROM ${RUNTIME_IMAGE}
+FROM ${GIT_RUNTIME_IMAGE}
+# 托管 git 仓库需要在运行镜像里调用 git；同时保持以非 root uid 65532 运行。
+RUN apk add --no-cache git ca-certificates tzdata \
+ && addgroup -g 65532 -S agentre \
+ && adduser -u 65532 -S -G agentre -h /app -s /sbin/nologin agentre \
+ && mkdir -p /app/data /app/configs \
+ && chown -R 65532:65532 /app/data
 WORKDIR /app
 COPY --from=go --chown=65532:65532 /out/data /app/data
 COPY --from=go /out/server /app/server

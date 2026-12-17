@@ -18,13 +18,14 @@ type UsageAccount struct {
 	Email string `json:"email"`
 }
 
-// UsageTopItem 是「占用最多的账号」的一行：账号、两类字节与保存的对话条数。数字口径
-// 与账号清单相同。
+// UsageTopItem 是「占用最多的账号」的一行：账号、三类字节（同步、保存的对话、托管
+// 仓库）与保存的对话条数。数字口径与账号清单相同。
 type UsageTopItem struct {
 	Account           UsageAccount `json:"account"`
 	SyncBytes         int64        `json:"sync_bytes"`
 	SavedSessions     int64        `json:"saved_sessions"`
 	SavedSessionBytes int64        `json:"saved_session_bytes"`
+	GitBytes          int64        `json:"git_bytes"`
 	TotalBytes        int64        `json:"total_bytes"`
 }
 
@@ -35,6 +36,7 @@ type UsageResponse struct {
 	SyncBytes         int64          `json:"sync_bytes"`
 	SavedSessions     int64          `json:"saved_sessions"`
 	SavedSessionBytes int64          `json:"saved_session_bytes"`
+	GitBytes          int64          `json:"git_bytes"`
 	TotalBytes        int64          `json:"total_bytes"`
 	Top               []UsageTopItem `json:"top"`
 }

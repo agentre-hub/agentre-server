@@ -50,6 +50,11 @@ type stubWorkspaceSvc struct {
 	attentionCounts      agent_session_repo.AttentionCounts
 	attentionCountUserID int64
 	attentionCountErr    error
+
+	lookupUserID int64
+	lookupIDs    []string
+	lookupItems  []agent_session_svc.SavedSessionSummaryView
+	lookupErr    error
 }
 
 func (s *stubWorkspaceSvc) SessionIndex(
@@ -87,6 +92,17 @@ func (s *stubWorkspaceSvc) AttentionCounts(
 		return agent_session_repo.AttentionCounts{}, s.attentionCountErr
 	}
 	return s.attentionCounts, nil
+}
+
+func (s *stubWorkspaceSvc) LookupSaved(
+	_ context.Context, userID int64, ids []string,
+) ([]agent_session_svc.SavedSessionSummaryView, error) {
+	s.lookupUserID = userID
+	s.lookupIDs = append([]string(nil), ids...)
+	if s.lookupErr != nil {
+		return nil, s.lookupErr
+	}
+	return s.lookupItems, nil
 }
 
 var _ agent_session_svc.SessionReadSvc = (*stubWorkspaceSvc)(nil)
@@ -605,6 +621,59 @@ func TestSavedSessions_ConversationLookupCarriesRemovedDeviceOnlyWhenRemoved(t *
 		require.Len(t, got.Items, 1)
 		assert.NotContains(t, got.Items[0], "removed_device")
 	})
+}
+
+func TestLookupSessions_ValidationAndForwarding(t *testing.T) {
+	stub := &stubWorkspaceSvc{
+		lookupItems: []agent_session_svc.SavedSessionSummaryView{{
+			ConversationID:     testConversationID,
+			MachineFingerprint: "fp-mac",
+			LifecycleState:     "running",
+			WaitingForInput:    true,
+			LastMessageAt:      1700000001000,
+		}},
+	}
+	server := newMirrorTestServer(t, stub)
+	cookie, csrf := newSessionCookieWithCSRF(t, 7)
+
+	doPost := func(body string) *http.Response {
+		req, err := http.NewRequest(http.MethodPost, server.URL+"/v1/agent-sessions/lookup", strings.NewReader(body))
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-CSRF-Token", csrf)
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		req.AddCookie(cookie)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = resp.Body.Close() })
+		return resp
+	}
+
+	// 空列表被校验拒绝
+	assert.Equal(t, http.StatusBadRequest, doPost(`{"conversation_ids":[]}`).StatusCode)
+	// 非 UUID 被校验拒绝
+	assert.Equal(t, http.StatusBadRequest, doPost(`{"conversation_ids":["not-a-uuid"]}`).StatusCode)
+
+	// 合法 UUID 正常转发并返回 SavedSessionItem
+	resp := doPost(`{"conversation_ids":["` + testConversationID + `"]}`)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, int64(7), stub.lookupUserID)
+	assert.Equal(t, []string{testConversationID}, stub.lookupIDs)
+
+	var got struct {
+		Items []struct {
+			ConversationID    string `json:"conversation_id"`
+			DeviceFingerprint string `json:"device_fingerprint"`
+			LifecycleState    string `json:"lifecycle_state"`
+			WaitingForInput   bool   `json:"waiting_for_input"`
+		} `json:"items"`
+	}
+	testutils.DecodeEnvelope(t, resp, &got)
+	require.Len(t, got.Items, 1)
+	assert.Equal(t, testConversationID, got.Items[0].ConversationID)
+	assert.Equal(t, "fp-mac", got.Items[0].DeviceFingerprint)
+	assert.Equal(t, "running", got.Items[0].LifecycleState)
+	assert.True(t, got.Items[0].WaitingForInput)
 }
 
 func TestSavedSessions_EmitsOriginOnlyWhenPresent(t *testing.T) {

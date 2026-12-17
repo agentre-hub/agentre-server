@@ -33,6 +33,7 @@ func TestDefaults_GivenNothingStored_ThenEqualTodaysCodeDefaults(t *testing.T) {
 		},
 		ReleaseEnabled:  false,
 		ReleaseCacheTTL: time.Hour,
+		GitQuotaBytes:   5 * 1024 * 1024 * 1024,
 	}
 
 	assert.Equal(t, want, Defaults())
@@ -57,5 +58,6 @@ func TestSections_GivenNothing_ThenEverySectionInPageOrder(t *testing.T) {
 		SectionRateLimit,
 		SectionNetwork,
 		SectionRelease,
+		SectionGit,
 	}, Sections())
 }

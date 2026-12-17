@@ -67,6 +67,7 @@ func InstallMasterKey(ctx context.Context, configured, oldKeys, dataDir string) 
 		}
 	}
 	providerkey.SetDefaultKeys(keys)
+	providerkey.SetDefaultGitUpstream(keys.Cipher(providerkey.PurposeGitUpstreamToken))
 	providerkey.SetDefaultSource(source)
 	return nil
 }

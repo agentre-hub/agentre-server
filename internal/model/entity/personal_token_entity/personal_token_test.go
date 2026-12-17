@@ -11,9 +11,9 @@ import (
 func TestNormalizeScopes(t *testing.T) {
 	Convey("NormalizeScopes", t, func() {
 		Convey("when the scopes are all known, then they come back de-duplicated in canonical order", func() {
-			got, err := NormalizeScopes([]string{" approve", "read", "chat", "read", "devices:write", "resources:write"})
+			got, err := NormalizeScopes([]string{" approve", "read", "chat", "read", "git:write", "devices:write", "resources:write", "git:read"})
 			So(err, ShouldBeNil)
-			So(got, ShouldResemble, []string{ScopeRead, ScopeChat, ScopeApprove, ScopeResourcesWrite, ScopeDevicesWrite})
+			So(got, ShouldResemble, []string{ScopeRead, ScopeChat, ScopeApprove, ScopeResourcesWrite, ScopeDevicesWrite, ScopeGitRead, ScopeGitWrite})
 		})
 		Convey("when a scope is unknown, then it is rejected", func() {
 			_, err := NormalizeScopes([]string{"read", "admin"})

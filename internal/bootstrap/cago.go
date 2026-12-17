@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,10 +34,12 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/portforward_link_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/app_share_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/attachment_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/automation_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/git_repo_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/market_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/mirror_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/oauth_svc"
@@ -77,6 +80,14 @@ type ServerConfig struct {
 	// 是一个字符串而不是列表：把单个值写给列表字段时，yaml 的报错会带出它开头的几个
 	// 字符，而那条报错会进启动失败的日志。
 	EncryptionOldKeys string `yaml:"encryption_old_keys"`
+	// Git 是托管裸仓库存储配置（data_dir 缺省 data/git）。
+	Git GitConfig `yaml:"git"`
+}
+
+// GitConfig 保存 git 托管的静态目录与上游安全配置。
+type GitConfig struct {
+	DataDir              string `yaml:"data_dir"`
+	AllowPrivateUpstream bool   `yaml:"allow_private_upstream"`
 }
 
 // MarketConfig 是官方插件市场目录的配置。
@@ -167,6 +178,15 @@ func LoadServerConfig(ctx context.Context, cfg *configs.Config) *ServerConfig {
 	setIfPresent("AGENTRE_SERVER_OAUTH_GITHUB_CLIENT_SECRET", &out.OAuth.Github.ClientSecret)
 	setIfPresent("AGENTRE_SERVER_ENCRYPTION_KEY", &out.EncryptionKey)
 	setIfPresent("AGENTRE_SERVER_ENCRYPTION_OLD_KEYS", &out.EncryptionOldKeys)
+	setIfPresent("AGENTRE_SERVER_GIT_DATA_DIR", &out.Git.DataDir)
+	if v, ok := os.LookupEnv("AGENTRE_SERVER_GIT_ALLOW_PRIVATE_UPSTREAM"); ok {
+		if parsed, err := strconv.ParseBool(strings.TrimSpace(v)); err == nil {
+			out.Git.AllowPrivateUpstream = parsed
+		}
+	}
+	if strings.TrimSpace(out.Git.DataDir) == "" {
+		out.Git.DataDir = "data/git"
+	}
 	setIfPresent("AGENTRE_SERVER_MARKET_OFFICIAL_INDEX_URL", &out.Market.OfficialIndexURL)
 	// 运行设置（限流、有效期、可信代理、端口转发域……）只看库里的值；配置里残留的
 	// 旧键照常启动，但要告诉部署者它们没有生效。
@@ -298,6 +318,15 @@ func RegisterDefaults(cfg *ServerConfig) {
 	// 2026-12-03「设置」的版本检查三行），Pull 与 Latest 每次都现读，后台改完不用
 	// 重启。这里只装配「共享缓存 + 默认上游」这两样不随设置变的东西。
 	release_svc.SetDefault(release_svc.New(release_svc.NewGithubUpstream(), redis.Default()))
+	git_repo_svc.SetDefault(git_repo_svc.New(git_repo_svc.Config{
+		DataDir:              cfg.Git.DataDir,
+		PublicURL:            cfg.PublicURL,
+		AllowPrivateUpstream: cfg.Git.AllowPrivateUpstream,
+		Redis:                redis.Default(),
+	}))
+	attachment_svc.SetDefault(attachment_svc.New(attachment_svc.Config{
+		DataDir: attachment_svc.DataDirFromGitDir(cfg.Git.DataDir),
+	}))
 	market_svc.SetDefault(market_svc.New(
 		market_svc.Config{OfficialIndexURL: cfg.Market.OfficialIndexURL},
 		market_svc.NewHTTPUpstream(),

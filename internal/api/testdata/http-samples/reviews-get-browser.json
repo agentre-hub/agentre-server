@@ -1,0 +1,109 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/v1/reviews/01JZ7W2A8KZ4R5T6Y7U8REVW01"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "review": {
+          "sync_id": "01JZ7W2A8KZ4R5T6Y7U8REVW01",
+          "short_id": "U8REVW01",
+          "project_sync_id": "01JZ7W2A8KZ4R5T6Y7U8I9O0P1",
+          "title": "Fix login flow",
+          "source_branch": "feat/login",
+          "base_branch": "main",
+          "has_code": true,
+          "origin_kind": "session",
+          "origin_agent_sync_id": "agent-1",
+          "origin_conversation": "conv-origin-1",
+          "origin_device_fingerprint": "fp-desktop-01",
+          "reviewers": [
+            {
+              "kind": "user"
+            }
+          ],
+          "human_verdict_round": 0,
+          "host_kind": "server",
+          "status": "pending",
+          "round": 1,
+          "head_sha": "1111111111111111111111111111111111111111",
+          "createtime": 1700000000000,
+          "updatetime": 1700000001000,
+          "needs_me": true,
+          "unresolved_count": 1,
+          "draft_count": 0,
+          "unseen_count": 0,
+          "attachment_count": 0,
+          "checklist_count": 0
+        },
+        "rounds": [
+          {
+            "round": 1,
+            "at": 1700000000000,
+            "actor_kind": "user",
+            "head_sha": "1111111111111111111111111111111111111111",
+            "base_sha": "0000000000000000000000000000000000000000",
+            "commits": [
+              {
+                "sha": "1111111111111111111111111111111111111111",
+                "subject": "init"
+              }
+            ]
+          }
+        ],
+        "checklist": [],
+        "activities": [
+          {
+            "sync_id": "01JZ7W2A8KZ4R5T6Y7U8ACTV01",
+            "review_sync_id": "01JZ7W2A8KZ4R5T6Y7U8REVW01",
+            "kind": "created",
+            "actor_kind": "user",
+            "at": 1700000000000,
+            "round": 1,
+            "head_sha": "1111111111111111111111111111111111111111",
+            "base_sha": "0000000000000000000000000000000000000000",
+            "commits": [
+              {
+                "sha": "1111111111111111111111111111111111111111",
+                "subject": "init"
+              }
+            ],
+            "ok": false
+          }
+        ],
+        "plain_comments": [],
+        "threads": [
+          {
+            "sync_id": "01JZ7W2A8KZ4R5T6Y7U8THRD01",
+            "review_sync_id": "01JZ7W2A8KZ4R5T6Y7U8REVW01",
+            "round": 1,
+            "anchor": "code",
+            "path": "auth.go",
+            "side": "source",
+            "start_line": 10,
+            "end_line": 12,
+            "snippet": "x := 1",
+            "resolved": false,
+            "draft": false,
+            "createtime": 1700000002000,
+            "updatetime": 1700000002000,
+            "comments": [
+              {
+                "sync_id": "01JZ7W2A8KZ4R5T6Y7U8COMM01",
+                "review_sync_id": "01JZ7W2A8KZ4R5T6Y7U8REVW01",
+                "thread_sync_id": "01JZ7W2A8KZ4R5T6Y7U8THRD01",
+                "actor_kind": "user",
+                "body": "rename variable",
+                "createtime": 1700000003000
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

@@ -20,7 +20,6 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
-	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 )
 
@@ -372,7 +371,7 @@ func boardWrite(ctx context.Context, userID int64, fn func(context.Context) (int
 	}); err != nil {
 		return err
 	}
-	accountchan_svc.BroadcastBestEffort(ctx, userID, version)
+	orgwrite.Broadcast(ctx, userID, version)
 	return nil
 }
 
@@ -398,6 +397,11 @@ func (s *issueBoardSvc) deleteBoardRow(
 		}
 		if _, err := s.tombstoneLinks(ctx, userID, data, pick); err != nil {
 			return 0, err
+		}
+		if kind == sync_entity.KindIssue {
+			if _, err := orgwrite.ClearIssueFromReviews(ctx, userID, syncID); err != nil {
+				return 0, err
+			}
 		}
 		r, err := s.tombstoneBoardRow(ctx, userID, row, from)
 		if err != nil {

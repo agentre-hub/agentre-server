@@ -160,6 +160,8 @@ type SessionReadSvc interface {
 	// 只回数字：这条路在每一次进入任何页面时都会跑一遍，而一页摘要里的标题、
 	// 游标、项目归属一个都用不上。0 是答案不是失败——那时角标整个不画。
 	AttentionCounts(ctx context.Context, userID int64) (agent_session_repo.AttentionCounts, error)
+	// LookupSaved 按一批 conversation_id 批量查本账号已保存对话的摘要；未知或跨账号标识直接忽略。
+	LookupSaved(ctx context.Context, userID int64, ids []string) ([]SavedSessionSummaryView, error)
 }
 
 // sessionReadSvc 是这一族的实现。它无状态，每次调用都直接读 agent_session_repo /

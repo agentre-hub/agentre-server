@@ -1,6 +1,8 @@
 package deploy
 
 import (
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -40,25 +42,6 @@ func runtimeStage(t *testing.T, dockerfile string) string {
 	return strings.Join(lines[start:], "\n")
 }
 
-// namedStage 取 `FROM ... AS <name>` 到下一个 FROM 之间的内容。
-func namedStage(t *testing.T, dockerfile, name string) string {
-	t.Helper()
-
-	lines := strings.Split(dockerfile, "\n")
-	start := -1
-	for i, line := range lines {
-		switch {
-		case start < 0 && strings.HasSuffix(strings.TrimSpace(line), "AS "+name):
-			start = i + 1
-		case start >= 0 && strings.HasPrefix(strings.TrimSpace(line), "FROM "):
-			return strings.Join(lines[start:i], "\n")
-		}
-	}
-	require.NotEqual(t, -1, start, "Dockerfile 里找不到阶段 %s", name)
-
-	return strings.Join(lines[start:], "\n")
-}
-
 func TestRuntimeStageCreatesWritableDataDir(t *testing.T) {
 	t.Parallel()
 
@@ -66,20 +49,11 @@ func TestRuntimeStageCreatesWritableDataDir(t *testing.T) {
 		content := readFile(t, path)
 		stage := runtimeStage(t, content)
 
-		// 运行段是 distroless static，镜像里既没有 shell 也没有 mkdir：RUN 一定构建失败
-		require.NotContains(t, stage, "\nRUN ", "%s 的运行段没有 shell，不能 RUN", path)
+		// 运行段必须自带 git（托管裸仓库与 smart HTTP），并继续以非 root 65532 运行。
+		require.Contains(t, stage, "apk add --no-cache git", "%s 的运行段应安装 git", path)
 		require.Contains(t, stage, "USER "+runAsUser, "%s 的运行段应以 %s 运行", path, runAsUser)
-
-		// data/ 目录只能从有 shell 的阶段整目录 COPY 过来，--chown 才会落到目录本身；
-		// 目录里得有一个占位文件，否则空目录 COPY 过去目标目录根本不会被创建。
-		copyLine := regexp.MustCompile(`(?m)^COPY --from=(\S+) --chown=` + runAsUser + ` /out/data ` + dataMountPath + `$`).
-			FindStringSubmatch(stage)
-		require.Len(t, copyLine, 2,
-			"%s 的运行段应以 %s 身份把准备好的 /out/data COPY 到 %s，否则这个卷不可写", path, runAsUser, dataMountPath)
-
-		source := namedStage(t, content, copyLine[1])
-		require.Contains(t, source, "mkdir -p /out/data", "%s 的 %s 阶段应建出 /out/data", path, copyLine[1])
-		require.Contains(t, source, "touch /out/data/.keep", "%s 的 %s 阶段应放一个占位文件，空目录 COPY 不会创建目标", path, copyLine[1])
+		require.Contains(t, stage, "chown -R "+runAsUser+" "+dataMountPath,
+			"%s 的运行段应把 %s 属主设为 %s", path, dataMountPath, runAsUser)
 	}
 }
 
@@ -169,4 +143,71 @@ func TestHelmDeploymentInjectsEncryptionKey(t *testing.T) {
 
 	// values.yaml 要把这个开关写出来，部署者才知道自备 Secret 怎么接
 	require.Contains(t, readFile(t, helmDir+"/values.yaml"), "existingSecret:")
+}
+
+func TestRuntimeImageArgIsGitRuntimeImage(t *testing.T) {
+	t.Parallel()
+
+	bareRuntimeImage := regexp.MustCompile(`(^|[^A-Z0-9_])RUNTIME_IMAGE\b`)
+
+	for _, path := range []string{dockerfilePath, dockerfileBinPath} {
+		content := readFile(t, path)
+		require.Contains(t, content, "ARG GIT_RUNTIME_IMAGE=alpine:3.21", "%s 应声明 ARG GIT_RUNTIME_IMAGE=alpine:3.21", path)
+		require.Contains(t, content, "FROM ${GIT_RUNTIME_IMAGE}", "%s 应使用 FROM ${GIT_RUNTIME_IMAGE}", path)
+		require.False(t, bareRuntimeImage.MatchString(content), "%s 不能再引用旧的 RUNTIME_IMAGE", path)
+		require.NotContains(t, strings.ToLower(content), "distroless", "%s 注释与指令不应再宣称运行段是 distroless", path)
+	}
+
+	deployment := helmTemplate(t, "deployment.yaml")
+	require.NotContains(t, strings.ToLower(deployment), "distroless", "helm deployment.yaml 不应再宣称运行段是 distroless")
+
+	// 所有传入运行镜像参数的流水线都必须用 GIT_RUNTIME_IMAGE，避免旧的 distroless secret 漏进来。
+	for _, dir := range []string{"../.gitea/workflows", "../.github/workflows"} {
+		entries, err := os.ReadDir(dir)
+		if os.IsNotExist(err) {
+			continue
+		}
+		require.NoError(t, err)
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			ext := filepath.Ext(entry.Name())
+			if ext != ".yaml" && ext != ".yml" {
+				continue
+			}
+			wfPath := filepath.Join(dir, entry.Name())
+			content := readFile(t, wfPath)
+			require.False(t, bareRuntimeImage.MatchString(content),
+				"%s 传入运行镜像时必须使用 GIT_RUNTIME_IMAGE 而不是 RUNTIME_IMAGE", wfPath)
+			if strings.Contains(content, "GIT_RUNTIME_IMAGE") {
+				require.NotContains(t, strings.ToLower(content), "distroless",
+					"%s 的 GIT_RUNTIME_IMAGE 默认值不能是 distroless", wfPath)
+			}
+		}
+	}
+}
+
+func TestHelmPersistenceAndReadOnlyRootFS(t *testing.T) {
+	t.Parallel()
+
+	values := readFile(t, helmDir+"/values.yaml")
+	require.Contains(t, values, "fsGroup: 65532")
+	require.Contains(t, values, "fsGroupChangePolicy: OnRootMismatch")
+	require.Contains(t, values, "readOnlyRootFilesystem: true")
+	require.Contains(t, values, "storageClass: ssd-nfs-client")
+	require.Contains(t, values, "ReadWriteMany")
+	require.Contains(t, values, "mountPath: /app/data")
+
+	pvc := helmTemplate(t, "pvc.yaml")
+	require.Contains(t, pvc, "kind: PersistentVolumeClaim")
+	require.Contains(t, pvc, `"helm.sh/resource-policy": keep`)
+	require.Contains(t, pvc, "storageClassName:")
+	require.Contains(t, pvc, `include "agentre-server.dataClaimName"`)
+
+	deployment := helmTemplate(t, "deployment.yaml")
+	require.Contains(t, deployment, "mountPath: /tmp")
+	require.Contains(t, deployment, "emptyDir: {}")
+	require.Contains(t, deployment, "persistentVolumeClaim:")
+	require.Contains(t, deployment, `include "agentre-server.dataClaimName"`)
 }

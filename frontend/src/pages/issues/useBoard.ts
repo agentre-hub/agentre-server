@@ -14,6 +14,7 @@ import type {
   BoardViewModel,
   LabelMutation,
   LabelUsageView,
+  ReviewSummary,
   TaskFormValue,
 } from "@agentre-hub/agentre-ui";
 
@@ -93,6 +94,7 @@ export function useBoard(
   query: BoardQuery,
   ids: SyncIdRegistry,
   projectOf: BoardCardProjectResolver,
+  reviewsByIssue?: ReadonlyMap<string, ReviewSummary[]>,
 ): UseBoardResult {
   const [response, setResponse] = React.useState(EMPTY_RESPONSE);
   const [error, setError] = React.useState<{ cause: unknown } | null>(null);
@@ -183,12 +185,12 @@ export function useBoard(
 
   const viewModel = React.useMemo<BoardViewModel>(
     () => ({
-      columns: toBoardColumns(response, ids, projectOf),
+      columns: toBoardColumns(response, ids, projectOf, reviewsByIssue),
       filtering: isFiltering(query),
       keyword: query.keyword.trim(),
       loading: loadedKey === null,
     }),
-    [ids, loadedKey, projectOf, query, response],
+    [ids, loadedKey, projectOf, query, response, reviewsByIssue],
   );
 
   const labels = React.useMemo<LabelUsageView[]>(

@@ -49,6 +49,10 @@ var wantPurgeExecs = []struct {
 	// sync_account_seqs 没有仓储实体（只有 NextVersion 读它），单行表，直删。
 	{"DELETE FROM sync_account_seqs WHERE user_id = ?", purgeUserArgs},
 	{"DELETE FROM `device_local_paths` WHERE user_id=? LIMIT ?", purgeBatchArgs},
+	// 托管 git 仓库元数据
+	{"DELETE FROM `git_repos` WHERE user_id=? LIMIT ?", purgeBatchArgs},
+	// 审阅附件元数据
+	{"DELETE FROM `review_attachments` WHERE account_id=? LIMIT ?", purgeBatchArgs},
 	// 设备：令牌没有 user_id 列，按它所属设备的 id 删；设备本身在令牌之后删。
 	{"DELETE FROM `device_tokens` WHERE device_id IN (SELECT `id` FROM `devices` WHERE user_id=?) LIMIT ?",
 		purgeBatchArgs},

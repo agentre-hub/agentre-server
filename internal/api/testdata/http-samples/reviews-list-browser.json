@@ -1,0 +1,58 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/v1/reviews"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "revision": "12.2",
+        "items": [
+          {
+            "sync_id": "01JZ7W2A8KZ4R5T6Y7U8REVW01",
+            "short_id": "U8REVW01",
+            "project_sync_id": "01JZ7W2A8KZ4R5T6Y7U8I9O0P1",
+            "title": "Fix login flow",
+            "source_branch": "feat/login",
+            "base_branch": "main",
+            "has_code": true,
+            "origin_kind": "session",
+            "origin_agent_sync_id": "agent-1",
+            "origin_conversation": "conv-origin-1",
+            "origin_device_fingerprint": "fp-desktop-01",
+            "reviewers": [
+              {
+                "kind": "user"
+              }
+            ],
+            "human_verdict_round": 0,
+            "host_kind": "server",
+            "status": "pending",
+            "round": 1,
+            "head_sha": "1111111111111111111111111111111111111111",
+            "createtime": 1700000000000,
+            "updatetime": 1700000001000,
+            "needs_me": true,
+            "unresolved_count": 1,
+            "draft_count": 0,
+            "unseen_count": 0,
+            "attachment_count": 0,
+            "checklist_count": 0
+          }
+        ],
+        "status_counts": {
+          "approved": 0,
+          "changes": 0,
+          "closed": 0,
+          "merged": 0,
+          "pending": 1
+        },
+        "needs_me_count": 1,
+        "open_count": 1
+      }
+    }
+  }
+}
