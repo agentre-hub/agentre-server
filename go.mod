@@ -4,9 +4,9 @@ go 1.27.4
 
 require (
 	github.com/DATA-DOG/go-sqlmock v1.5.2
-	github.com/agentre-hub/agentre/pkg/gitkit v0.0.0-20261217031928-e1977744cdf7
-	github.com/agentre-hub/agentre/pkg/syncwire v0.0.0-20261217031928-e1977744cdf7
-	github.com/agentre-hub/agentre/pkg/wire v0.0.0-20261217031928-e1977744cdf7
+	github.com/agentre-hub/agentre/pkg/gitkit v0.0.0-20261217062643-e14a8ef9e001
+	github.com/agentre-hub/agentre/pkg/syncwire v0.0.0-20261217062643-e14a8ef9e001
+	github.com/agentre-hub/agentre/pkg/wire v0.0.0-20261217062643-e14a8ef9e001
 	github.com/alicebob/miniredis/v2 v2.38.0
 	github.com/andybalholm/brotli v1.2.2
 	github.com/cago-frame/cago v0.0.0-20260904093313-91f5dd45559c
