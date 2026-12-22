@@ -379,15 +379,43 @@ describe("admin audit", () => {
     expect(screen.getByText("Spamming <script> & co")).toBeTruthy();
   });
 
-  it("Given a phone, Then the IP column is dropped and the rest of the row stays", async () => {
+  it("Given a phone, Then entries are cards that say what was done to whom, when and by whom, instead of a clipped table", async () => {
     mockMobileViewport();
     mockedApi.mockResolvedValue(RESPONSE);
     renderAudit();
 
     const row = await screen.findByTestId("audit-row-12");
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(within(row).getByText("Ban").className).toContain(
+      "text-destructive-text",
+    );
     expect(within(row).getByText("Bob")).toBeTruthy();
+    expect(row.textContent).toContain("Ada Admin");
+    expect(row.textContent).toContain("2024");
+    expect(screen.queryByText("203.0.113.7")).toBeNull();
+    // 四个筛选都还在。
+    expect(screen.getAllByRole("combobox")).toHaveLength(3);
+    expect(screen.getByLabelText("Search object")).toBeTruthy();
+  });
+
+  it("Given a phone, When a card with details is tapped, Then it expands in place with the details and the IP; a card without details has nothing to expand", async () => {
+    mockMobileViewport();
+    mockedApi.mockResolvedValue(RESPONSE);
+    renderAudit();
+
+    const row = await screen.findByTestId("audit-row-12");
+    const toggle = within(row).getByRole("button", { expanded: false });
+    expect(toggle.className).toContain("min-h-11");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(within(row).getByText("Spamming <script> & co")).toBeTruthy();
+    expect(within(row).getByText("203.0.113.7")).toBeTruthy();
+    fireEvent.click(toggle);
     expect(within(row).queryByText("203.0.113.7")).toBeNull();
-    expect(screen.queryByText("IP")).toBeNull();
+
+    const plain = screen.getByTestId("audit-row-10");
+    expect(within(plain).queryByRole("button")).toBeNull();
+    expect(plain.querySelector("svg")).toBeNull();
   });
 
   it("Given nothing matches, Then the page says so instead of showing an empty table", async () => {

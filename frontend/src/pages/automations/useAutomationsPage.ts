@@ -97,6 +97,9 @@ const RUN_POLL_MS = 5_000;
  */
 const RUN_WATCH_MS = 2 * 60 * 1000;
 
+/** 「下次」的时钟多久走一格；它只显示到分钟。 */
+const CLOCK_TICK_MS = 30_000;
+
 interface RunWatch {
   automationId: string;
   /** 这次请求发出的时刻：不早于它的记录才算「新的那一条」。 */
@@ -259,9 +262,14 @@ export function useAutomationsPage({
    * 条规矩（`describeFailure` 的 diagnostic 只进「复制诊断信息」）。
    */
   const failureOf = React.useCallback(
-    (cause: unknown, what: string): AutomationLoadError => ({
-      message: describeFailure(cause, { t, what }).message,
-    }),
+    (cause: unknown, what: string): AutomationLoadError => {
+      const failure = describeFailure(cause, { t, what });
+      return {
+        // 标题已经说了「没读到」；认不出原因时不拿同一句话再说一遍。
+        message: failure.category === "unknown" ? "" : failure.message,
+        detail: failure.diagnostic,
+      };
+    },
     [t],
   );
 
@@ -1118,6 +1126,13 @@ export function useAutomationsPage({
     [t],
   );
 
+  // 「下次」过了点就得换成再下一次：每半分钟走一格。
+  const [now, setNow] = React.useState(() => Date.now());
+  React.useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), CLOCK_TICK_MS);
+    return () => window.clearInterval(timer);
+  }, []);
+
   const automationViews = React.useMemo<AutomationView[]>(
     () =>
       items.map((item) =>
@@ -1126,9 +1141,10 @@ export function useAutomationsPage({
           agentBySyncId,
           lastRun: lastRuns.get(item.sync_id) ?? null,
           execDevices,
+          now,
         }),
       ),
-    [agentBySyncId, execDevices, ids, items, lastRuns],
+    [agentBySyncId, execDevices, ids, items, lastRuns, now],
   );
 
   const activeAutomation = React.useMemo<AutomationView | null>(() => {
@@ -1137,8 +1153,17 @@ export function useAutomationsPage({
     const unlisted =
       selectedId !== null && !items.some((item) => item.sync_id === selectedId);
     if (!creating && !unlisted) return null;
-    return draftToPreviewView(draft, { ids, agentBySyncId, execDevices });
-  }, [agentBySyncId, creating, draft, execDevices, ids, items, selectedId]);
+    return draftToPreviewView(draft, { ids, agentBySyncId, execDevices, now });
+  }, [
+    agentBySyncId,
+    creating,
+    draft,
+    execDevices,
+    ids,
+    items,
+    now,
+    selectedId,
+  ]);
 
   /**
    * 「立即运行」能不能按。
@@ -1211,6 +1236,9 @@ export function useAutomationsPage({
     webhookPort,
     dryRunPort,
     discardConfirm,
+    now,
+    /** 上面那道确认问的是「离开这一页」（点了站内链接），不是切条目或回列表。 */
+    leavingPage: pendingLeave?.kind === "route",
     onCreate: handleCreate,
     onSelect: handleSelect,
     onBack: handleBack,

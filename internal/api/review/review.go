@@ -399,6 +399,9 @@ type CreateCommentRequest struct {
 	Body         string               `json:"body" binding:"omitempty,max=65536"`
 	Attachments  []AttachmentRefInput `json:"attachments" binding:"omitempty,max=10,dive"`
 	ToAgents     []string             `json:"to_agents" binding:"omitempty,max=16"`
+	// PublishDrafts 把当前用户在这条审阅上的草稿对话串与清单标记一并发出，不改审阅状态；
+	// 有草稿时正文可以为空。不能与 thread_sync_id 同传。
+	PublishDrafts bool `json:"publish_drafts"`
 }
 
 type UpdateCommentRequest struct {

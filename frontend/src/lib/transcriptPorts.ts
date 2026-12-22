@@ -10,6 +10,8 @@ import type {
   TranscriptPorts,
 } from "@agentre-hub/agentre-ui";
 
+import { consolePluginNames } from "@/lib/pluginNames";
+
 /**
  * 浏览器端的对话流端口实现 —— 与桌面端 `transcript-ports-desktop.ts` 对位。
  *
@@ -99,6 +101,8 @@ export function createServerTranscriptPorts(
     // exec 审批与计划动作：中继没有对应方法。
     resolveExecApproval: () => notWiredYet("resolveExecApproval"),
     resolvePlanAction: () => notWiredYet("resolvePlanAction"),
+
+    pluginNames: consolePluginNames,
 
     // 外链是浏览器**本来就有**的能力，如实提供。
     openExternalURL(url) {

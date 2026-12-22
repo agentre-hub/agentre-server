@@ -1,6 +1,6 @@
 {
-  "loadFailedWhat": "自动化没取回来。",
-  "runsFailedWhat": "运行记录没取回来。",
+  "loadFailedWhat": "自动化没取回来",
+  "runsFailedWhat": "运行记录没取回来",
   "unknownDevice": "执行设备",
   "toast": {
     "created": "已新建自动化「{{name}}」。",

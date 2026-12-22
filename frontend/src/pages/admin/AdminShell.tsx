@@ -1,15 +1,6 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  ArrowLeft,
-  Cable,
-  HardDrive,
-  LayoutDashboard,
-  Monitor,
-  ScrollText,
-  Settings as SettingsIcon,
-  Users,
-} from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 
 import AppControls from "@/components/AppControls";
 import {
@@ -19,6 +10,7 @@ import {
   MobileDrawerProvider,
   MobileNavButton,
 } from "@/components/console";
+import { ADMIN_NAV } from "@/components/console/navDestinations";
 import { PhonePageHeader } from "@/components/PhonePageHeader";
 import { useIsMobile } from "@/components/use-is-mobile";
 import { UserMenu } from "@/components/UserMenu";
@@ -58,45 +50,6 @@ export default function AdminShell({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const openDrawer = useCallback(() => setDrawerOpen(true), []);
 
-  // 逐项写字面量 key：i18n 的「没有读者」守卫认不出拼出来的导航键。
-  const navItems = [
-    {
-      to: "/admin/overview",
-      label: t("adminShell.nav.overview"),
-      Icon: LayoutDashboard,
-    },
-    {
-      to: "/admin/accounts",
-      label: t("adminShell.nav.accounts"),
-      Icon: Users,
-    },
-    {
-      to: "/admin/devices",
-      label: t("adminShell.nav.devices"),
-      Icon: Monitor,
-    },
-    {
-      to: "/admin/connections",
-      label: t("adminShell.nav.connections"),
-      Icon: Cable,
-    },
-    {
-      to: "/admin/usage",
-      label: t("adminShell.nav.usage"),
-      Icon: HardDrive,
-    },
-    {
-      to: "/admin/settings",
-      label: t("adminShell.nav.settings"),
-      Icon: SettingsIcon,
-    },
-    {
-      to: "/admin/audit",
-      label: t("adminShell.nav.audit"),
-      Icon: ScrollText,
-    },
-  ];
-
   const brand = (
     <div className="flex h-10 min-w-0 items-center gap-2 p-1.5">
       <img
@@ -120,11 +73,11 @@ export default function AdminShell({
 
   const items = (touch: boolean) => (
     <div className="flex flex-col gap-0.5">
-      {navItems.map((item) => (
+      {ADMIN_NAV.map((item) => (
         <ConsoleNavItem
           key={item.to}
           to={item.to}
-          label={item.label}
+          label={t(item.labelKey)}
           Icon={item.Icon}
           touch={touch}
         />

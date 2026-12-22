@@ -18,6 +18,7 @@
 import * as React from "react";
 import { AlertCircle, ChevronLeft, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useLocation } from "react-router-dom";
 
 import {
   AutomationEditor,
@@ -42,10 +43,11 @@ import { useIsMobile } from "@/components/use-is-mobile";
 import { orderProjectTree } from "@/components/session/newconv/ProjectAgentPane";
 import type { NewConvAgent } from "@/components/session/newconv/types";
 import { useAliveEffect } from "@/hooks/use-alive-effect";
-import { useBackDismiss } from "@/hooks/use-back-dismiss";
+import { backDismissLayerOf, useBackDismiss } from "@/hooks/use-back-dismiss";
 import { fetchAgents } from "@/lib/agents";
 import {
   decodeModelTarget,
+  draftNextRunAt,
   encodeModelTarget,
   interpreterOptions,
   isCronExpression,
@@ -90,6 +92,19 @@ export default function Automations() {
   }, []);
 
   const page = useAutomationsPage({ agents, ids, autoSelect: !isMobile });
+  // 打开的那条运行记录，连同它属于哪条自动化一起记：换一条看就作废。只有它还在列表里、
+  // 且正看着「运行记录」时才算开着——刷新后没了的那条不该再吃掉一次返回。
+  const [pickedRun, setPickedRun] = React.useState<{
+    automationId: string;
+    runId: string;
+  } | null>(null);
+  const runId =
+    pickedRun?.automationId === page.selectedId ? pickedRun.runId : null;
+  const runOpen =
+    page.tab === "runs" &&
+    page.runsState.status === "ready" &&
+    page.runsState.items.some((run) => run.id === runId);
+  const closeRun = () => setPickedRun(null);
   const draft = page.draft;
   const setDraft = page.setDraft;
 
@@ -100,7 +115,26 @@ export default function Automations() {
   const detailOpen = !isMobile || page.creating || page.selectedId !== null;
 
   // 窄屏：详情打开时系统返回先回列表，而不是退出这一页（与看板任务页同一条做法）。
-  useBackDismiss(isMobile && detailOpen, () => page.onBack());
+  //
+  // 有未保存的修改时返回只弹确认、详情留着，但那一格记号已经被返回键用掉了：等确认收起、
+  // 历史落回原页（layer 为 0）再补压一条，否则下一次返回会直接离开这一页、修改全丢。
+  // 补压前 `armed` 为假，不与确认框自己那条记号抢同一个层数。
+  const confirming = page.discardConfirm !== null;
+  const [markerLost, setMarkerLost] = React.useState(false);
+  const layer = backDismissLayerOf(useLocation().state);
+  if (markerLost && !confirming && layer === 0) setMarkerLost(false);
+  const armed = !(markerLost && (confirming || layer > 0));
+  useBackDismiss(isMobile && detailOpen && armed, () => {
+    if (page.dirty) setMarkerLost(true);
+    page.onBack();
+  });
+  // 手机上开着一条运行记录：返回先回记录列表。
+  useBackDismiss(isMobile && detailOpen && runOpen, closeRun);
+  // 确认框开着时返回只收起它。问的是离开这一页时不进历史：放弃后马上要跳走，退记号的那
+  // 一步会把刚跳的页退回来。
+  useBackDismiss(confirming && !page.leavingPage, () =>
+    page.discardConfirm?.onCancel(),
+  );
 
   const agentOptions = React.useMemo<BoardAgentOption[]>(
     () =>
@@ -290,7 +324,7 @@ export default function Automations() {
                 <PhoneHeaderButton
                   edge="start"
                   aria-label={t("appShell.drawer.back")}
-                  onClick={() => page.onBack()}
+                  onClick={() => (runOpen ? closeRun() : page.onBack())}
                 >
                   <ChevronLeft className="size-5" aria-hidden="true" />
                 </PhoneHeaderButton>
@@ -347,6 +381,20 @@ export default function Automations() {
             tab={page.tab}
             onTabChange={page.setTab}
             runs={page.runsState}
+            runId={runId}
+            onRunIdChange={(next) =>
+              setPickedRun(
+                next !== null && page.selectedId !== null
+                  ? { automationId: page.selectedId, runId: next }
+                  : null,
+              )
+            }
+            // 手机上名字、返回与「＋」都在页头。
+            hideRunBack={isMobile}
+            hideListHeader={isMobile}
+            hideDetailTitle={isMobile}
+            onSave={page.onSave}
+            saving={page.saving}
             dirty={page.dirty}
             running={page.running}
             busy={page.busy}
@@ -379,7 +427,7 @@ export default function Automations() {
                     dryRun={page.dryRunPort}
                     // 密钥值只存在执行设备上：网页端只能改键与「是否密钥」。
                     secretsEditable={false}
-                    nextRunAt={0}
+                    nextRunAt={draftNextRunAt(draft, page.now)}
                     lastCheckedAt={0}
                   />
                 </>

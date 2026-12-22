@@ -3,19 +3,18 @@
  *
  * 与桌面端共用 `@agentre-hub/agentre-ui` 的 `ReviewListPage` / `ReviewDetailPage`：
  * - 外面包 `ReviewHost`（机器显示为设备名、Markdown 的转录端口），与对话侧边同一层；
- * - 窄屏使用 `PhonePageHeader` + `MobileNavButton`（参照 `pages/Issues.tsx`）。
+ * - 窄屏的页头由共享页面交代内容，这里经 `PhoneHeaderSlot` 画。
  */
 import * as React from "react";
 import { useTranslation } from "react-i18next";
 import { useParams, useSearchParams } from "react-router-dom";
 import { ReviewDetailPage, ReviewListPage } from "@agentre-hub/agentre-ui";
 
-import AppShell, { IdentityUnstableStrip } from "@/components/AppShell";
-import { MobileNavButton } from "@/components/console";
+import AppShell from "@/components/AppShell";
+import { useMobileBack } from "@/components/console";
+import { PhoneHeaderSlot } from "@/components/PhoneHeaderSlot";
 import { ReviewHost, useReviewNav } from "@/components/reviews/ReviewHost";
-import { PhonePageHeader } from "@/components/PhonePageHeader";
 import { useIsMobile } from "@/components/use-is-mobile";
-import { useMe } from "@/hooks/use-me";
 import { createWebReviewPorts } from "@/lib/reviewPorts";
 
 /** 差异从别的机器经中继取回来，可能要等上一阵；超过这么久就不再等。 */
@@ -57,7 +56,6 @@ function useScrollToReviewFile(id: string | undefined, file: string | null) {
 export default function Reviews() {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
-  const { status: identityStatus } = useMe();
   const { id } = useParams<{ id?: string }>();
   const [searchParams] = useSearchParams();
   const fileParam = searchParams.get("file");
@@ -70,7 +68,13 @@ export default function Reviews() {
 
   const ports = React.useMemo(() => createWebReviewPorts(), []);
 
-  const nav = useReviewNav();
+  const baseNav = useReviewNav();
+  const back = useMobileBack();
+  // 手机上页头的返回与系统返回同一条路：退一格，不再压一条列表。
+  const nav = React.useMemo(
+    () => (isMobile ? { ...baseNav, toList: () => back("/reviews") } : baseNav),
+    [back, baseNav, isMobile],
+  );
 
   return (
     <AppShell
@@ -84,36 +88,28 @@ export default function Reviews() {
           data-testid="reviews-page"
           className="flex h-full min-h-0 min-w-0 flex-col"
         >
-          {isMobile ? (
-            <>
-              <PhonePageHeader
-                testId="reviews-mobile-header"
-                leading={<MobileNavButton />}
-                title={t("reviews.title")}
-              />
-              {identityStatus === "unstable" ? <IdentityUnstableStrip /> : null}
-            </>
-          ) : null}
-
-          <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
-            {id ? (
-              <ReviewDetailPage
-                key={`${id}:${initialTab}:${fileParam ?? ""}`}
-                id={id}
-                ports={ports}
-                nav={nav}
-                initialTab={initialTab}
-                className="h-full"
-              />
-            ) : (
-              <ReviewListPage
-                ports={ports}
-                nav={nav}
-                hideTitle={!isMobile}
-                className="h-full"
-              />
-            )}
-          </div>
+          <PhoneHeaderSlot testId="reviews-mobile-header">
+            <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+              {id ? (
+                <ReviewDetailPage
+                  key={`${id}:${initialTab}:${fileParam ?? ""}`}
+                  id={id}
+                  ports={ports}
+                  nav={nav}
+                  initialTab={initialTab}
+                  className="h-full"
+                />
+              ) : (
+                <ReviewListPage
+                  ports={ports}
+                  nav={nav}
+                  // 页名已经在页头上（桌面顶栏、手机页头都有）。
+                  hideTitle
+                  className="h-full"
+                />
+              )}
+            </div>
+          </PhoneHeaderSlot>
         </div>
       </ReviewHost>
     </AppShell>

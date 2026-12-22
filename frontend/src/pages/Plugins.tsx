@@ -23,8 +23,11 @@ import {
 } from "@agentre-hub/agentre-ui";
 
 import AppShell from "@/components/AppShell";
+import { useMobileBack } from "@/components/console";
+import { PhoneHeaderSlot } from "@/components/PhoneHeaderSlot";
 import { useIsMobile } from "@/components/use-is-mobile";
 import { useAccountChannel } from "@/hooks/use-account-channel";
+import { useBackDismiss } from "@/hooks/use-back-dismiss";
 import i18n from "@/i18n";
 import {
   AccountChannelDevicePresence,
@@ -69,6 +72,7 @@ export default function Plugins() {
   const isMobile = useIsMobile();
   const location = useLocation();
   const navigate = useNavigate();
+  const back = useMobileBack();
   const { pluginSyncId } = useParams<{ pluginSyncId?: string }>();
   const [searchParams] = useSearchParams();
   const [refreshKey, setRefreshKey] = React.useState(0);
@@ -97,6 +101,13 @@ export default function Plugins() {
     : isMarketSelected
       ? "market"
       : null;
+
+  // 市场里开着的条目详情。由这里拿着，手机的系统返回才能先回到市场列表；离开市场就忘掉。
+  const [marketItemId, setMarketItemId] = React.useState<string | null>(null);
+  if (!isMarketSelected && marketItemId !== null) setMarketItemId(null);
+  useBackDismiss(marketItemId !== null, () => setMarketItemId(null));
+  // 从条目详情去别的页时换掉它那条历史记号，否则返回会先落在一条空的市场上。
+  const replaceMarker = isMobile && marketItemId !== null;
 
   const basePort = React.useMemo(
     () =>
@@ -195,12 +206,14 @@ export default function Plugins() {
         return;
       }
       if (next) {
-        navigate(pluginSettingsPath(next));
+        navigate(pluginSettingsPath(next), { replace: replaceMarker });
         return;
       }
-      navigate("/plugins");
+      // 手机上的返回与系统返回同一条路：退一格，不再压一条列表。
+      if (isMobile) back("/plugins");
+      else navigate("/plugins");
     },
-    [navigate],
+    [back, isMobile, navigate, replaceMarker],
   );
 
   useAccountChannel(
@@ -240,42 +253,51 @@ export default function Plugins() {
     };
   }, [basePort, triggerRefresh]);
 
+  const notice = notFoundNotice ? (
+    <div
+      role="alert"
+      className="flex shrink-0 items-center justify-between gap-3 bg-status-waiting-bg px-4 py-2 text-xs text-status-waiting-text"
+    >
+      <span>{t("plugins.notFoundBanner")}</span>
+      <Button
+        type="button"
+        size="sm"
+        variant="ghost"
+        className="h-7 shrink-0 text-xs"
+        onClick={() => setDismissedLocationKey(location.key)}
+      >
+        {t("plugins.dismissNotice")}
+      </Button>
+    </div>
+  ) : null;
+
   return (
     <AppShell
       title={t("nav.plugins")}
       flush
-      // 窄屏进入插件详情或市场时，共享视图自带返回栏，外壳不再叠加顶栏。
-      ownHeader={isMobile && selected !== null}
+      // 窄屏的页头由共享视图交代内容（名字、返回、操作），经 PhoneHeaderSlot 画。
+      ownHeader={isMobile}
+      ownStrip={isMobile}
     >
       <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-        {notFoundNotice ? (
-          <div
-            role="alert"
-            className="flex shrink-0 items-center justify-between gap-3 bg-status-waiting-bg px-4 py-2 text-xs text-status-waiting-text"
-          >
-            <span>{t("plugins.notFoundBanner")}</span>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="h-7 shrink-0 text-xs"
-              onClick={() => setDismissedLocationKey(location.key)}
-            >
-              {t("plugins.dismissNotice")}
-            </Button>
-          </div>
-        ) : null}
-        <PluginsView
-          port={port}
-          selected={selected}
-          onSelect={handleSelect}
-          initialMarketKind={
-            searchParams.get(MARKET_KIND_PARAM) === "app" ? "app" : undefined
-          }
-          onOpenApp={(id) => navigate(appDetailPath(id))}
-          refreshKey={refreshKey}
-          className="min-h-0 flex-1"
-        />
+        {isMobile ? null : notice}
+        <PhoneHeaderSlot testId="plugins-mobile-header" below={notice}>
+          <PluginsView
+            port={port}
+            selected={selected}
+            onSelect={handleSelect}
+            initialMarketKind={
+              searchParams.get(MARKET_KIND_PARAM) === "app" ? "app" : undefined
+            }
+            selectedMarketItemId={marketItemId}
+            onSelectMarketItem={setMarketItemId}
+            onOpenApp={(id) =>
+              navigate(appDetailPath(id), { replace: replaceMarker })
+            }
+            refreshKey={refreshKey}
+            className="min-h-0 flex-1"
+          />
+        </PhoneHeaderSlot>
       </div>
     </AppShell>
   );

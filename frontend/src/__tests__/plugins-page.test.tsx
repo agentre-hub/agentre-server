@@ -332,9 +332,64 @@ describe("Console Plugins page (/plugins & /plugins/:pluginSyncId)", () => {
     ).toBeTruthy();
     expect(screen.queryByTestId("app-topbar")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Back to plugins" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
     await waitFor(() => expect(window.location.pathname).toBe("/plugins"));
-    expect(await screen.findByTestId("app-topbar")).toBeTruthy();
+    expect(
+      await screen.findByRole("button", { name: "Open menu" }),
+    ).toBeTruthy();
+  });
+
+  it("手机：详情的返回退回列表那一格，不再压一条；之后系统返回不会又回到详情", async () => {
+    mockViewport(true);
+    mockConsoleBackend();
+    renderAt("/plugins");
+    const entries = window.history.length;
+
+    fireEvent.click(await screen.findByRole("button", { name: /GitHub/i }));
+    await screen.findByRole("heading", { level: 1, name: "GitHub" });
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+
+    await waitFor(() => expect(window.location.pathname).toBe("/plugins"));
+    expect(window.history.length).toBe(entries + 1);
+    expect((window.history.state as { idx?: number }).idx).toBe(0);
+  });
+
+  it("手机：市场里开着条目详情时，系统返回先回到市场列表，再返回才离开市场", async () => {
+    mockViewport(true);
+    mockConsoleBackend();
+    renderAt("/plugins");
+    fireEvent.click(await screen.findByRole("button", { name: /Market/i }));
+    fireEvent.click(await screen.findByText("Linear"));
+    await screen.findByRole("heading", { level: 1, name: "Linear" });
+
+    act(() => window.history.back());
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("heading", { level: 1, name: "Linear" }),
+      ).toBeNull(),
+    );
+    expect(window.location.search).toContain("view=market");
+    expect(await screen.findByText("Linear")).toBeTruthy();
+
+    act(() => window.history.back());
+    await waitFor(() => expect(window.location.search).toBe(""));
+    expect(window.location.pathname).toBe("/plugins");
+  });
+
+  it("桌面：离开市场再回来，从市场列表开始，不停在上次看的条目上", async () => {
+    mockConsoleBackend();
+    renderAt("/plugins");
+    fireEvent.click(await screen.findByRole("button", { name: /Market/i }));
+    fireEvent.click(await screen.findByText("Linear"));
+    await screen.findByRole("heading", { level: 1, name: "Linear" });
+
+    fireEvent.click(screen.getByRole("button", { name: /GitHub/i }));
+    await screen.findByRole("heading", { level: 1, name: "GitHub" });
+    fireEvent.click(screen.getByRole("button", { name: /Market/i }));
+    await screen.findByText("Linear");
+    expect(
+      screen.queryByRole("heading", { level: 1, name: "Linear" }),
+    ).toBeNull();
   });
 
   it("triggers retry RPC on online device via relay", async () => {

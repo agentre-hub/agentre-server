@@ -4,7 +4,6 @@
   "noRunnableDevice": "现在没有能跑的设备",
   "noAvailableTarget": "现在没有能跑的设备",
   "stats": {
-    "pageTitle": "活跃统计",
     "range": {
       "label": "统计范围",
       "7d": "近 7 天",

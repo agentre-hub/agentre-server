@@ -154,6 +154,23 @@ func TestReviewCtr_SubmitReturnsDeliveries(t *testing.T) {
 	assert.Equal(t, "ag-2", resp.Deliveries[1].AgentSyncID)
 }
 
+func TestReviewCtr_CreateCommentPublishesDrafts(t *testing.T) {
+	tm, mockSvc := setupReviewMux(t, 7)
+	mockSvc.EXPECT().CreateComment(gomock.Any(), review_svc.CreateCommentInput{
+		UserID: 7, ReviewRef: "rev-1", PublishDrafts: true,
+	}).Return(&review_svc.CommentMutationResult{
+		Version:    12,
+		Deliveries: []review_svc.Delivery{{Role: review_svc.DeliveryRoleOrigin, Conversation: "conv-1", Text: "草稿"}},
+	}, nil)
+
+	var resp api.CommentMutationResponse
+	require.NoError(t, tm.Do(context.Background(), &api.CreateCommentRequest{ID: "rev-1", PublishDrafts: true}, &resp))
+	assert.Empty(t, resp.SyncID)
+	assert.Equal(t, int64(12), resp.Version)
+	require.Len(t, resp.Deliveries, 1)
+	assert.Empty(t, resp.Deliveries[0].CommentID)
+}
+
 func TestReviewCtr_V2Endpoints(t *testing.T) {
 	tm, svc := setupReviewMux(t, 42)
 	title := "Fixer session"

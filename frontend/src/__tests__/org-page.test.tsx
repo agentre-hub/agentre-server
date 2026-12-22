@@ -1606,7 +1606,7 @@ describe("成员「执行」栏：引擎 / 技能 / 在哪跑 / 现在能跑在�
     );
 
     expect((await screen.findByTestId("location")).textContent).toBe(
-      "/settings?tab=engine-profiles&create=1",
+      "/settings?section=engine-profiles&create=1",
     );
   });
 

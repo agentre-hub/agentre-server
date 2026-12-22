@@ -3,6 +3,7 @@ package review_svc
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -2144,6 +2145,256 @@ func TestCreateComment_RefusesReplyToDraftThread(t *testing.T) {
 		UserID: testUID, ReviewRef: testRevID, ThreadSyncID: "th-1", Body: "reply to draft",
 	})
 	assertBizCode(t, err, code.ReviewThreadIsDraft)
+}
+
+// draftRows 是一份审阅上的草稿来源：一条代码行草稿、一条清单「要改」草稿，外加都不该被带出的
+// 旁人已发布的对话串、agent 的标记与别的审阅上的草稿。
+func draftRows(t *testing.T) []*sync_entity.SyncObject {
+	t.Helper()
+	const otherReview = "01JREVW000000000000000WXYZ"
+	return []*sync_entity.SyncObject{
+		{ID: 2, UserID: testUID, Kind: sync_entity.KindReviewActivity, SyncID: "act-1", Payload: mustJSON(t, syncwire.ReviewActivityPayload{
+			ReviewSyncID: testRevID, Kind: review.ActivityCreated, Round: 1,
+			Checklist: []syncwire.ReviewChecklistItemPayload{{ID: "1-1", Title: "补测试", State: review.ItemDone}},
+		})},
+		{ID: 20, UserID: testUID, Kind: sync_entity.KindReviewThread, SyncID: "th-draft-20",
+			Payload: `{"review_sync_id":"` + testRevID + `","round":1,"anchor":"code","path":"a.go","side":"source","start_line":3,"end_line":5,"draft":true,"createtime":20,"unknown_th":"stay"}`},
+		{ID: 21, UserID: testUID, Kind: sync_entity.KindReviewThread, SyncID: "th-public-21", Payload: mustJSON(t, syncwire.ReviewThreadPayload{
+			ReviewSyncID: testRevID, Round: 1, Anchor: review.AnchorCode, Path: "b.go", Side: review.SideSource, StartLine: 1, EndLine: 1,
+		})},
+		{ID: 22, UserID: testUID, Kind: sync_entity.KindReviewThread, SyncID: "th-other-22", Payload: mustJSON(t, syncwire.ReviewThreadPayload{
+			ReviewSyncID: otherReview, Round: 1, Anchor: review.AnchorCode, Path: "c.go", Side: review.SideSource, StartLine: 1, EndLine: 1, Draft: true,
+		})},
+		{ID: 30, UserID: testUID, Kind: sync_entity.KindReviewComment, SyncID: "cm-30", Payload: mustJSON(t, syncwire.ReviewCommentPayload{
+			ReviewSyncID: testRevID, ThreadSyncID: "th-draft-20", ActorKind: review.ActorUser, Body: "这里没处理空值",
+		})},
+		{ID: 31, UserID: testUID, Kind: sync_entity.KindReviewComment, SyncID: "cm-31", Payload: mustJSON(t, syncwire.ReviewCommentPayload{
+			ReviewSyncID: testRevID, ThreadSyncID: "th-public-21", ActorKind: review.ActorAgent, Body: "早就发过的",
+		})},
+		{ID: 40, UserID: testUID, Kind: sync_entity.KindReviewMark, SyncID: "mk-40", Payload: mustJSON(t, syncwire.ReviewMarkPayload{
+			ReviewSyncID: testRevID, Round: 1, ItemID: "1-1", ActorKind: review.ActorUser, Mark: review.MarkChanges, Draft: true,
+		})},
+		{ID: 41, UserID: testUID, Kind: sync_entity.KindReviewMark, SyncID: "mk-41", Payload: mustJSON(t, syncwire.ReviewMarkPayload{
+			ReviewSyncID: testRevID, Round: 1, ItemID: "1-1", ActorKind: review.ActorAgent, ActorAgentSyncID: testAgent2, Mark: review.MarkApproved, Draft: true,
+		})},
+	}
+}
+
+var draftKinds = []string{
+	sync_entity.KindReviewActivity, sync_entity.KindReviewThread,
+	sync_entity.KindReviewComment, sync_entity.KindReviewMark,
+}
+
+// expectWrites 记下事务里写入的每一行，版本号从 101 起递增。
+func expectWrites(env *testEnv) *[]*sync_entity.SyncObject {
+	var saved []*sync_entity.SyncObject
+	var ver int64 = 100
+	env.state.EXPECT().NextVersion(gomock.Any(), testUID, int64(1)).DoAndReturn(
+		func(context.Context, int64, int64) (int64, error) { ver++; return ver, nil }).AnyTimes()
+	env.obj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, r *sync_entity.SyncObject) error {
+		saved = append(saved, r)
+		return nil
+	}).AnyTimes()
+	return &saved
+}
+
+func savedKinds(rows []*sync_entity.SyncObject) []string {
+	out := make([]string, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, r.Kind)
+	}
+	return out
+}
+
+func TestCreateComment_PublishDrafts(t *testing.T) {
+	origin := syncwire.ReviewPayload{
+		OriginKind: review.OriginSession, OriginConversation: "conv-orig", OriginAgentSyncID: testAgent1,
+	}
+
+	t.Run("empty body publishes my drafts as one message without a comment or a status change", func(t *testing.T) {
+		env := newTestEnv(t, true)
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(makeReviewRow(t, origin), nil)
+		env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, draftKinds).Return(draftRows(t), nil)
+		saved := expectWrites(env)
+
+		res, err := New().CreateComment(env.ctx, CreateCommentInput{
+			UserID: testUID, ReviewRef: testRevID, PublishDrafts: true,
+		})
+		require.NoError(t, err)
+
+		// 只写了我的对话串与标记：没有审阅行、动态，也没有空评论。
+		require.Len(t, *saved, 2)
+		assert.Equal(t, "th-draft-20", (*saved)[0].SyncID)
+		assert.Equal(t, "mk-40", (*saved)[1].SyncID)
+		var th map[string]any
+		require.NoError(t, json.Unmarshal([]byte((*saved)[0].Payload), &th))
+		assert.Equal(t, false, th["draft"])
+		assert.Equal(t, "stay", th["unknown_th"])
+		var mk syncwire.ReviewMarkPayload
+		require.NoError(t, json.Unmarshal([]byte((*saved)[1].Payload), &mk))
+		assert.False(t, mk.Draft)
+		assert.Equal(t, review.MarkChanges, mk.Mark)
+
+		assert.Empty(t, res.SyncID)
+		assert.Equal(t, int64(102), res.Version)
+		assert.Equal(t, []int64{102}, env.broadcast)
+		require.Len(t, res.Deliveries, 1)
+		d := res.Deliveries[0]
+		assert.Equal(t, "conv-orig", d.Conversation)
+		assert.Empty(t, d.CommentID)
+		assert.Contains(t, d.Text, "a.go:3-5")
+		assert.Contains(t, d.Text, "这里没处理空值")
+		assert.Contains(t, d.Text, "补测试：要改")
+		assert.NotContains(t, d.Text, "早就发过的")
+	})
+
+	t.Run("only a line draft: the message starts with that line, no empty comment in front", func(t *testing.T) {
+		env := newTestEnv(t, true)
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(makeReviewRow(t, origin), nil)
+		env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, draftKinds).Return(draftRows(t)[:6], nil)
+		expectWrites(env)
+
+		res, err := New().CreateComment(env.ctx, CreateCommentInput{
+			UserID: testUID, ReviewRef: testRevID, PublishDrafts: true,
+		})
+		require.NoError(t, err)
+		require.Len(t, res.Deliveries, 1)
+		assert.Contains(t, res.Deliveries[0].Text, "这里没处理空值")
+		assert.NotContains(t, res.Deliveries[0].Text, "有新评论")
+	})
+
+	t.Run("a line draft whose comment has not synced yet still tells the session where it is", func(t *testing.T) {
+		env := newTestEnv(t, true)
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(makeReviewRow(t, origin), nil)
+		env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, draftKinds).Return(draftRows(t)[1:2], nil)
+		expectWrites(env)
+
+		res, err := New().CreateComment(env.ctx, CreateCommentInput{UserID: testUID, ReviewRef: testRevID, PublishDrafts: true})
+		require.NoError(t, err)
+		require.Len(t, res.Deliveries, 1)
+		assert.Contains(t, res.Deliveries[0].Text, "a.go:3-5")
+	})
+
+	t.Run("a draft mark replaces the published one of the same item, a cleared one removes it", func(t *testing.T) {
+		env := newTestEnv(t, true)
+		mark := func(id int64, item, value string, draft bool) *sync_entity.SyncObject {
+			return &sync_entity.SyncObject{ID: id, UserID: testUID, Kind: sync_entity.KindReviewMark, SyncID: fmt.Sprintf("mk-%d", id),
+				Payload: mustJSON(t, syncwire.ReviewMarkPayload{
+					ReviewSyncID: testRevID, Round: 1, ItemID: item, ActorKind: review.ActorUser, Mark: value, Draft: draft,
+				})}
+		}
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(makeReviewRow(t, origin), nil)
+		env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, draftKinds).Return([]*sync_entity.SyncObject{
+			{ID: 2, UserID: testUID, Kind: sync_entity.KindReviewActivity, SyncID: "act-1", Payload: mustJSON(t, syncwire.ReviewActivityPayload{
+				ReviewSyncID: testRevID, Kind: review.ActivityCreated, Round: 1,
+				Checklist: []syncwire.ReviewChecklistItemPayload{
+					{ID: "1-1", Title: "补测试", State: review.ItemDone}, {ID: "1-2", Title: "写文档", State: review.ItemDone},
+				},
+			})},
+			mark(50, "1-1", review.MarkApproved, false), mark(51, "1-1", review.MarkChanges, true),
+			mark(52, "1-2", review.MarkApproved, false), mark(53, "1-2", review.MarkNone, true),
+		}, nil)
+		saved := expectWrites(env)
+		var removed []int64
+		env.obj.EXPECT().Tombstone(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, id, _, _ int64) (bool, error) { removed = append(removed, id); return true, nil }).Times(3)
+
+		res, err := New().CreateComment(env.ctx, CreateCommentInput{UserID: testUID, ReviewRef: testRevID, PublishDrafts: true})
+		require.NoError(t, err)
+		require.Len(t, *saved, 1)
+		assert.Equal(t, "mk-50", (*saved)[0].SyncID)
+		assert.Contains(t, (*saved)[0].Payload, `"mark":"changes"`)
+		assert.Equal(t, []int64{51, 53, 52}, removed)
+		require.Len(t, res.Deliveries, 1)
+		assert.Contains(t, res.Deliveries[0].Text, "补测试：要改")
+		assert.NotContains(t, res.Deliveries[0].Text, "写文档")
+	})
+
+	t.Run("body and drafts reach each mentioned agent once and cannot be withdrawn", func(t *testing.T) {
+		env := newTestEnv(t, true)
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(makeReviewRow(t, origin), nil)
+		env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, draftKinds).Return(draftRows(t), nil)
+		env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, []string{sync_entity.KindAgent}).Return([]*sync_entity.SyncObject{
+			{Kind: sync_entity.KindAgent, SyncID: testAgent1}, {Kind: sync_entity.KindAgent, SyncID: testAgent2},
+		}, nil)
+		saved := expectWrites(env)
+
+		res, err := New().CreateComment(env.ctx, CreateCommentInput{
+			UserID: testUID, ReviewRef: testRevID, Body: "整体还行", PublishDrafts: true,
+			ToAgents: []string{testAgent1, testAgent2},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []string{
+			sync_entity.KindReviewThread, sync_entity.KindReviewMark, sync_entity.KindReviewComment,
+			sync_entity.KindReview, sync_entity.KindReviewActivity, // 把 testAgent2 加为审阅者
+		}, savedKinds(*saved))
+		comment := (*saved)[2]
+		assert.Equal(t, comment.SyncID, res.SyncID)
+		var cp syncwire.ReviewCommentPayload
+		require.NoError(t, json.Unmarshal([]byte(comment.Payload), &cp))
+		assert.Equal(t, "整体还行", cp.Body, "清单结论只进消息，不改写用户写的评论")
+		var rp syncwire.ReviewPayload
+		require.NoError(t, json.Unmarshal([]byte((*saved)[3].Payload), &rp))
+		assert.Equal(t, review.StatusPending, rp.Status)
+
+		require.Len(t, res.Deliveries, 2)
+		assert.Equal(t, testAgent1, res.Deliveries[0].AgentSyncID)
+		assert.Equal(t, testAgent2, res.Deliveries[1].AgentSyncID)
+		for _, d := range res.Deliveries {
+			assert.Empty(t, d.CommentID)
+			assert.Contains(t, d.Text, "整体还行")
+			assert.Contains(t, d.Text, "补测试：要改")
+			assert.Contains(t, d.Text, "这里没处理空值")
+		}
+	})
+
+	t.Run("body without any draft stays an ordinary withdrawable comment", func(t *testing.T) {
+		env := newTestEnv(t, true)
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(makeReviewRow(t, origin), nil)
+		env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, draftKinds).Return(nil, nil)
+		expectWrites(env)
+
+		res, err := New().CreateComment(env.ctx, CreateCommentInput{
+			UserID: testUID, ReviewRef: testRevID, Body: "ping", PublishDrafts: true,
+		})
+		require.NoError(t, err)
+		require.Len(t, res.Deliveries, 1)
+		assert.NotEmpty(t, res.SyncID)
+		assert.Equal(t, res.SyncID, res.Deliveries[0].CommentID)
+	})
+
+	t.Run("empty body without anything to publish is refused", func(t *testing.T) {
+		env := newRollbackEnv(t)
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(makeReviewRow(t, origin), nil)
+		env.obj.EXPECT().ListByKinds(gomock.Any(), testUID, draftKinds).Return(draftRows(t)[2:4], nil)
+
+		_, err := New().CreateComment(env.ctx, CreateCommentInput{UserID: testUID, ReviewRef: testRevID, PublishDrafts: true})
+		assertBizCode(t, err, code.ReviewNeedsContent)
+	})
+
+	t.Run("empty body is still refused when drafts are not requested", func(t *testing.T) {
+		env := newRollbackEnv(t)
+		env.state.EXPECT().LockAccountSeq(gomock.Any(), testUID).Return(nil)
+		env.obj.EXPECT().FindForUpdate(gomock.Any(), testUID, testRevID).Return(makeReviewRow(t, origin), nil)
+
+		_, err := New().CreateComment(env.ctx, CreateCommentInput{UserID: testUID, ReviewRef: testRevID})
+		assertBizCode(t, err, code.ReviewNeedsContent)
+	})
+
+	t.Run("a thread reply cannot carry drafts", func(t *testing.T) {
+		env := newTestEnv(t, false)
+		_, err := New().CreateComment(env.ctx, CreateCommentInput{
+			UserID: testUID, ReviewRef: testRevID, ThreadSyncID: "th-public-21", Body: "ok", PublishDrafts: true,
+		})
+		assertBizCode(t, err, code.InvalidParameter)
+	})
 }
 
 func TestReady_RefusesNothingNew(t *testing.T) {

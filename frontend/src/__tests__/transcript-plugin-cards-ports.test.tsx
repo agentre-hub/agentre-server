@@ -51,9 +51,9 @@ function pluginApprovalMessage(
 
 describe("createServerTranscriptPorts 新端口与四选审批", () => {
   it.each([
-    ["Allow once", true, "once"],
-    ["Allow for session", true, "session"],
-    ["Always allow", true, "always"],
+    ["Allow", true, "once"],
+    ["Always Allow This Session", true, "session"],
+    ["Always Allow", true, "always"],
     ["Reject", false, "deny"],
   ] as const)(
     "给定插件四选审批卡，当点「%s」，则把 allow=%s 与 decision=%s 传给 submitToolApproval",

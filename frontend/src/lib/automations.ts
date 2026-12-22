@@ -31,6 +31,7 @@ import type {
 
 import { api } from "@/lib/api";
 import type { SyncIdRegistry } from "@/lib/boardWire";
+import { nextCronRun } from "@/lib/cronNext";
 import { deviceDisplayName, type DeviceItem } from "@/lib/devices";
 import { AUTOMATION_CODES } from "@/lib/errorCodes";
 import { errorText } from "@/lib/errorText";
@@ -696,6 +697,8 @@ export function automationToView(
     agentBySyncId?: ReadonlyMap<string, AgentFace>;
     lastRun?: { status: string; fired_at: number } | null;
     execDevices?: readonly AutomationExecDeviceView[] | null;
+    /** 「下次」从这一刻起算。 */
+    now: number;
   },
 ): AutomationView {
   const agentSyncId = item.agent_sync_id ?? "";
@@ -722,8 +725,14 @@ export function automationToView(
       enabled: Boolean(item.schedule_enabled),
       cron: item.schedule_cron ?? "",
       timezone: item.schedule_timezone ?? "",
-      // 下次触发时刻是执行设备本地算的，server 上只有 cron 与上次运行。
-      nextRunAt: 0,
+      // server 上只有 cron 与上次运行，下次触发时刻按执行设备那套规则在这里算。
+      nextRunAt: item.schedule_enabled
+        ? nextCronRun(
+            item.schedule_cron ?? "",
+            item.schedule_timezone ?? "",
+            opts.now,
+          )
+        : 0,
     },
     webhookEnabled: Boolean(item.webhook_enabled),
     source: item.source_enabled
@@ -745,6 +754,13 @@ export function automationToView(
   };
 }
 
+/** 草稿照现在的写法存下去之后，下一次什么时候触发；没开定时或算不出时为 0。 */
+export function draftNextRunAt(draft: AutomationDraft, now: number): number {
+  return draft.schedule.enabled
+    ? nextCronRun(draft.schedule.cron, draft.schedule.timezone, now)
+    : 0;
+}
+
 /** 新建未保存草稿在详情区的预览视图（不进左侧列表）。 */
 export function draftToPreviewView(
   draft: AutomationDraft,
@@ -752,6 +768,7 @@ export function draftToPreviewView(
     ids: SyncIdRegistry;
     agentBySyncId?: ReadonlyMap<string, AgentFace>;
     execDevices?: readonly AutomationExecDeviceView[] | null;
+    now: number;
   },
 ): AutomationView {
   const fingerprint = draft.execDeviceFingerprint.trim();
@@ -776,7 +793,7 @@ export function draftToPreviewView(
       enabled: draft.schedule.enabled,
       cron: draft.schedule.cron,
       timezone: draft.schedule.timezone,
-      nextRunAt: 0,
+      nextRunAt: draftNextRunAt(draft, opts.now),
     },
     webhookEnabled: draft.webhookEnabled,
     source: draft.source?.enabled

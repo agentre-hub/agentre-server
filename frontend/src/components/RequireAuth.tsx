@@ -2,6 +2,7 @@ import { Fragment, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "react-router-dom";
 
+import { PageErrorBoundary } from "@/components/RenderErrorBoundary";
 import { ServerUnreachable } from "@/components/ServerUnreachable";
 import { useMe } from "@/hooks/use-me";
 
@@ -14,6 +15,8 @@ import { useMe } from "@/hooks/use-me";
  *
  * 子树按账号 id 挂：身份换成另一个账号时整棵重挂，上一个账号留在组件状态里的东西
  * 跟着一起丢掉。
+ *
+ * 所有登录后的页面都从这里过，渲染出错的兜底因此也只在这里接一次。
  */
 export default function RequireAuth({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
@@ -24,7 +27,13 @@ export default function RequireAuth({ children }: { children: ReactNode }) {
     window.location.replace(`/login?next=${next}`);
     return null;
   }
-  if (me) return <Fragment key={me.user_id}>{children}</Fragment>;
+  if (me) {
+    return (
+      <Fragment key={me.user_id}>
+        <PageErrorBoundary>{children}</PageErrorBoundary>
+      </Fragment>
+    );
+  }
   if (status === "unreachable") {
     return (
       <ServerUnreachable

@@ -171,15 +171,14 @@ describe("Account page: three cards render real data", () => {
     expect(mockedApi).toHaveBeenCalledWith("/v1/auth/sessions");
   });
 
-  it("does not parse the UA into a friendly label — the verbatim string is always in the DOM", async () => {
+  it("desktop names each session device · browser like the phone does; the raw UA stays out of the collapsed row", async () => {
     markWebauthnSupported();
     mockDefaultApi();
     renderAccount();
-    // 完整原文必须找得到（截断只是 CSS），不是「Chrome on macOS」这类合成文案。
-    expect(await screen.findByText(UA_DESKTOP)).toBeTruthy();
-    expect(screen.getByText(UA_MOBILE)).toBeTruthy();
-    expect(screen.queryByText(/Chrome on /i)).toBeNull();
-    expect(screen.queryByText(/on macOS/i)).toBeNull();
+    expect(await screen.findByText("Mac · Chrome")).toBeTruthy();
+    expect(screen.getByText("iPhone · Safari")).toBeTruthy();
+    expect(screen.queryByText(UA_DESKTOP)).toBeNull();
+    expect(screen.queryByText(UA_MOBILE)).toBeNull();
   });
 });
 
@@ -433,32 +432,32 @@ describe("Account page: a session row expands and collapses on click, per row", 
     mockDefaultApi();
     renderAccount();
 
-    const desktopButton = (await screen.findByText(UA_DESKTOP)).closest(
+    const desktopButton = (await screen.findByText("Mac · Chrome")).closest(
       "button",
     ) as HTMLElement;
     const mobileButton = screen
-      .getByText(UA_MOBILE)
+      .getByText("iPhone · Safari")
       .closest("button") as HTMLElement;
 
     expect(desktopButton.getAttribute("aria-expanded")).toBe("false");
     expect(mobileButton.getAttribute("aria-expanded")).toBe("false");
-    const desktopSpanBefore = within(desktopButton).getByText(UA_DESKTOP);
-    expect(desktopSpanBefore.className).toContain("truncate");
 
     fireEvent.click(desktopButton);
 
     expect(desktopButton.getAttribute("aria-expanded")).toBe("true");
     // 另一行不受影响：展开态只属于被点的那一行。
     expect(mobileButton.getAttribute("aria-expanded")).toBe("false");
-    const desktopSpanAfter = within(desktopButton).getByText(UA_DESKTOP);
-    expect(desktopSpanAfter.className).toContain("break-all");
-    expect(desktopSpanAfter.className).not.toContain("truncate");
+    expect(within(desktopButton).getByText(UA_DESKTOP).className).toContain(
+      "break-all",
+    );
+    // 名字与登录时间展开后仍在，原文是加出来的一行。
+    expect(within(desktopButton).getByText("Mac · Chrome")).toBeTruthy();
+    expect(desktopButton.textContent).toMatch(/Signed in/);
+    expect(screen.queryByText(UA_MOBILE)).toBeNull();
 
     fireEvent.click(desktopButton);
     expect(desktopButton.getAttribute("aria-expanded")).toBe("false");
-    expect(within(desktopButton).getByText(UA_DESKTOP).className).toContain(
-      "truncate",
-    );
+    expect(screen.queryByText(UA_DESKTOP)).toBeNull();
   });
 
   it("centers the icon on the two-line block when collapsed, and pins it to the top when the UA wraps", async () => {
@@ -466,20 +465,20 @@ describe("Account page: a session row expands and collapses on click, per row", 
     mockDefaultApi();
     renderAccount();
 
-    const desktopButton = (await screen.findByText(UA_DESKTOP)).closest(
+    const desktopButton = (await screen.findByText("Mac · Chrome")).closest(
       "button",
     ) as HTMLElement;
-    const ua = within(desktopButton).getByText(UA_DESKTOP);
+    const name = within(desktopButton).getByText("Mac · Chrome");
     const iconClass = () =>
       desktopButton.querySelector("svg")?.getAttribute("class") ?? "";
 
-    // 折叠态与通行密钥行同一套：图标相对两行块垂直居中，UA 是标题级尺寸，
+    // 折叠态与通行密钥行同一套：图标相对两行块垂直居中，名字是标题级尺寸，
     // 元信息才是 11px。两行都走 text-xs 的话看起来像同一句描述印了两遍，
     // items-start 又把 16px 图标钉在被 StatusMark 撑高的第一行顶部。
     expect(desktopButton.className).toContain("items-center");
     expect(desktopButton.className).not.toContain("items-start");
     expect(iconClass()).not.toContain("mt-0.5");
-    expect(ua.className).toContain("text-aux");
+    expect(name.className).toContain("text-aux");
 
     fireEvent.click(desktopButton);
 
@@ -1156,7 +1155,7 @@ describe("Account page: sessions and times (task 30)", () => {
     mockDefaultApi();
     renderAccount();
 
-    const row = (await screen.findByText(UA_DESKTOP)).closest(
+    const row = (await screen.findByText("Mac · Chrome")).closest(
       "button",
     ) as HTMLElement;
     const text = row.textContent ?? "";

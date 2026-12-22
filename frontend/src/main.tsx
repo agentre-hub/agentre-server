@@ -4,6 +4,7 @@ import { I18nextProvider } from "react-i18next";
 // i18n 必须在 App 之前 import：初始化要先于任何 useTranslation 的首次求值
 import i18n from "./i18n";
 import App from "./App";
+import { RootErrorBoundary } from "./components/RenderErrorBoundary";
 import "./styles/globals.css";
 import { ThemeProvider } from "@agentre-hub/agentre-ui";
 import { loadCsrfToken } from "./lib/api";
@@ -29,9 +30,11 @@ createRoot(document.getElementById("root")!).render(
         表现是 changeLanguage 之后 <html lang> 变了、localStorage 变了，
         但组件树不重渲染——界面文案纹丝不动。 */}
     <I18nextProvider i18n={i18n}>
-      <ThemeProvider>
-        <App />
-      </ThemeProvider>
+      <RootErrorBoundary>
+        <ThemeProvider>
+          <App />
+        </ThemeProvider>
+      </RootErrorBoundary>
     </I18nextProvider>
   </StrictMode>,
 );

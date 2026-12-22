@@ -6,6 +6,13 @@
   "retry": "重试",
   "reload": "重新加载",
   "pageLoadFailed": "页面没加载出来",
+  "crash": {
+    "pageTitle": "这一页出错了",
+    "pageBody": "其他页面不受影响，可以从导航去别的页，或者重新加载。",
+    "appTitle": "Agentre 界面出错了",
+    "appBody": "正在运行的对话不受影响，重新加载即可回来。",
+    "detail": "错误详情"
+  },
   "language": {
     "label": "语言"
   },

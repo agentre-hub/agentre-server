@@ -4,7 +4,7 @@
  * - 程序应用在「界面」页签通过既有端口转发链接流程（`APP_OPEN` → `/v1/port-forwards/links`）
  *   在新标签页打开，桌面浏览器在 `await` 前同步打开空白标签页避免弹窗拦截；
  * - 网页应用既在详情内经共享 `SandboxFrame` 直接预览，也支持在新标签页打开独立隔离查看器；
- * - 实时 `APP_LIST` 或设备情况出现待处理的 agent 授权请求时自动弹出 `AgentAccessDialog`；
+ * - 应用在等 agent 授权时，提示在它自己的卡片与详情里（共享视图画），点「处理授权」才弹窗；
  * - 订阅账号实时通道（`sync_version` / `device_presence`）并合并高频刷新（最多 1 在途 + 1 排队）。
  */
 import * as React from "react";
@@ -13,7 +13,6 @@ import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import {
-  AgentAccessDialog,
   AppsView,
   Button,
   PluginAvatar,
@@ -21,13 +20,14 @@ import {
   Skeleton,
   decodeProgramAppId,
   extractErrorInfo,
-  type AppAgentOption,
   type AppView,
   type AppsPort,
   type ResolvePluginErrorInput,
 } from "@agentre-hub/agentre-ui";
 
 import AppShell from "@/components/AppShell";
+import { useMobileBack } from "@/components/console";
+import { PhoneHeaderSlot, PhoneSlotHeader } from "@/components/PhoneHeaderSlot";
 import { useIsMobile } from "@/components/use-is-mobile";
 import { useAccountChannel } from "@/hooks/use-account-channel";
 import {
@@ -191,6 +191,7 @@ export default function Apps() {
   const isMobile = useIsMobile();
   const location = useLocation();
   const navigate = useNavigate();
+  const back = useMobileBack();
   const { appId } = useParams<{ appId?: string }>();
 
   const [refreshKey, setRefreshKey] = React.useState(0);
@@ -203,10 +204,6 @@ export default function Apps() {
     pendingDeviceFps: ReadonlySet<string>;
   } | null>(null);
   const [listFailed, setListFailed] = React.useState(false);
-  const [agents, setAgents] = React.useState<AppAgentOption[]>([]);
-  const [dismissedPendingIds, setDismissedPendingIds] = React.useState<
-    ReadonlySet<string>
-  >(() => new Set());
 
   const knownApps = appsSnapshot?.apps ?? null;
 
@@ -335,22 +332,6 @@ export default function Apps() {
     };
   }, [applyLateAppsUpdate, basePort]);
 
-  const syncDismissedPending = React.useCallback((list: readonly AppView[]) => {
-    // 当之前被忽略的 pending 请求已解除后，从忽略集移除以便下次新请求再次弹出。
-    const activePending = new Set(
-      list.filter((a) => a.agentAccess?.pending).map((a) => a.id),
-    );
-    setDismissedPendingIds((prev) => {
-      let changed = false;
-      const next = new Set<string>();
-      for (const id of prev) {
-        if (activePending.has(id)) next.add(id);
-        else changed = true;
-      }
-      return changed ? next : prev;
-    });
-  }, []);
-
   const port = React.useMemo<AppsPort>(
     () => ({
       ...basePort,
@@ -362,7 +343,6 @@ export default function Apps() {
           if (!unmountedRef.current) {
             setListFailed(false);
             setAppsSnapshot(late);
-            syncDismissedPending(late.apps);
           }
           return late.apps;
         }
@@ -381,7 +361,6 @@ export default function Apps() {
               routeKey: reqRouteKey,
               pendingDeviceFps: meta.pendingDeviceFps,
             });
-            syncDismissedPending(list);
           }
           return list;
         } catch (err) {
@@ -399,15 +378,8 @@ export default function Apps() {
           }
         }
       },
-      async listAgents() {
-        const list = await basePort.listAgents();
-        if (!unmountedRef.current) {
-          setAgents(list);
-        }
-        return list;
-      },
     }),
-    [basePort, syncDismissedPending],
+    [basePort],
   );
 
   // 只有在「导航之后发起的列表」已经返回，且目标应用所在在线设备已应答（或该设备离线/未知）时，
@@ -461,29 +433,16 @@ export default function Apps() {
         navigate(appDetailPath(next));
         return;
       }
-      navigate("/apps");
+      // 手机上的返回与系统返回同一条路：退一格，不再压一条列表。
+      if (isMobile) back("/apps");
+      else navigate("/apps");
     },
-    [navigate],
+    [back, isMobile, navigate],
   );
 
   // 仅 sync_version（及重连/兜底轮询）重拉网页应用完整 HTML；设备在线态变化只刷新设备/facts/APP_LIST。
   useAccountChannel([AccountChannelSyncVersion], triggerSyncRefresh);
   useAccountChannel([AccountChannelDevicePresence], triggerRefresh);
-
-  // APP_LIST 或设备情况报告了待处理的 agent 授权请求时，自动弹出 AgentAccessDialog。
-  const pendingAccessApp = React.useMemo(() => {
-    if (!knownApps) return null;
-    return (
-      knownApps.find(
-        (a) =>
-          a.kind === "program" &&
-          a.deviceOnline !== false &&
-          Boolean(a.agentAccess?.pending) &&
-          !a.agentAccess?.deviceUnauthenticated &&
-          !dismissedPendingIds.has(a.id),
-      ) ?? null
-    );
-  }, [knownApps, dismissedPendingIds]);
 
   const webNewTabAction =
     selectedApp?.kind === "web" ? (
@@ -499,39 +458,54 @@ export default function Apps() {
       </Button>
     ) : null;
 
+  const notice = notFoundNotice ? (
+    <div
+      role="alert"
+      className="flex shrink-0 items-center justify-between gap-3 bg-status-waiting-bg px-4 py-2 text-xs text-status-waiting-text"
+    >
+      <span>{t("apps.notFoundBanner")}</span>
+      <Button
+        type="button"
+        size="sm"
+        variant="ghost"
+        className="h-7 shrink-0 text-xs"
+        onClick={() => setDismissedLocationKey(location.key)}
+      >
+        {t("apps.dismissNotice")}
+      </Button>
+    </div>
+  ) : null;
+  const belowPhoneHeader = (
+    <>
+      {notice}
+      {isMobile && webNewTabAction ? (
+        <div className="flex shrink-0 justify-end bg-sheet px-4 pt-2">
+          {webNewTabAction}
+        </div>
+      ) : null}
+    </>
+  );
+
   return (
     <AppShell
       title={t("nav.apps")}
       right={!isMobile ? webNewTabAction : undefined}
       flush
-      // 窄屏进入应用详情时，共享视图自带返回栏，外壳不再叠加顶栏。
-      ownHeader={isMobile && resolvedSelectedId !== null}
+      // 窄屏的页头由共享视图交代内容（名字、返回、操作），经 PhoneHeaderSlot 画。
+      ownHeader={isMobile}
+      ownStrip={isMobile}
     >
       <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-        {notFoundNotice ? (
-          <div
-            role="alert"
-            className="flex shrink-0 items-center justify-between gap-3 bg-status-waiting-bg px-4 py-2 text-xs text-status-waiting-text"
-          >
-            <span>{t("apps.notFoundBanner")}</span>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="h-7 shrink-0 text-xs"
-              onClick={() => setDismissedLocationKey(location.key)}
-            >
-              {t("apps.dismissNotice")}
-            </Button>
-          </div>
-        ) : null}
+        {isMobile ? null : notice}
 
-        {isMobile && webNewTabAction ? (
-          <div className="flex shrink-0 justify-end bg-sheet px-4 pt-2">
-            {webNewTabAction}
-          </div>
+        {/* 等目标应用时共享视图整个藏着，页头由这里先占住。 */}
+        {waitingForTargetApp && isMobile ? (
+          <PhoneSlotHeader
+            title={t("nav.apps")}
+            onBack={() => handleSelect(null)}
+            below={notice}
+          />
         ) : null}
-
         {waitingForTargetApp ? (
           <div
             aria-busy="true"
@@ -548,49 +522,23 @@ export default function Apps() {
           </div>
         ) : null}
 
-        <AppsView
-          port={port}
-          selected={resolvedSelectedId}
-          onSelect={handleSelect}
-          refreshKey={refreshKey}
-          renderApp={(app) => (
-            <ProgramAppLaunchPanel
-              key={app.id}
-              app={app}
-              port={basePort}
-              isMobile={isMobile}
-            />
-          )}
-          className={waitingForTargetApp ? "hidden" : "min-h-0 flex-1"}
-        />
-
-        {pendingAccessApp ? (
-          <AgentAccessDialog
-            open
-            onOpenChange={(open) => {
-              if (!open) {
-                setDismissedPendingIds((prev) => {
-                  const next = new Set(prev);
-                  next.add(pendingAccessApp.id);
-                  return next;
-                });
-              }
-            }}
-            appId={pendingAccessApp.id}
-            appName={pendingAccessApp.name}
-            agents={agents}
-            initialAgentSyncIds={pendingAccessApp.agentAccess?.agentSyncIds}
-            onAnswer={async (input) => {
-              await basePort.answerAgentAccess(pendingAccessApp.id, input);
-              setDismissedPendingIds((prev) => {
-                const next = new Set(prev);
-                next.add(pendingAccessApp.id);
-                return next;
-              });
-              triggerRefresh();
-            }}
+        <PhoneHeaderSlot testId="apps-mobile-header" below={belowPhoneHeader}>
+          <AppsView
+            port={port}
+            selected={resolvedSelectedId}
+            onSelect={handleSelect}
+            refreshKey={refreshKey}
+            renderApp={(app) => (
+              <ProgramAppLaunchPanel
+                key={app.id}
+                app={app}
+                port={basePort}
+                isMobile={isMobile}
+              />
+            )}
+            className={waitingForTargetApp ? "hidden" : "min-h-0 flex-1"}
           />
-        ) : null}
+        </PhoneHeaderSlot>
       </div>
     </AppShell>
   );

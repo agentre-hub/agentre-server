@@ -17,10 +17,11 @@ import {
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ThemeProvider } from "@agentre-hub/agentre-ui";
+import { formatAutomationClock, ThemeProvider } from "@agentre-hub/agentre-ui";
 
 import App from "@/App";
 import i18n from "@/i18n";
+import { backDismissLayerOf } from "@/hooks/use-back-dismiss";
 import * as accountChannel from "@/lib/accountChannel";
 import { ApiError, api } from "@/lib/api";
 
@@ -189,6 +190,11 @@ function run(over: Record<string, unknown> = {}) {
     session_device_name: "nuc",
     ...over,
   };
+}
+
+/** 有修改时详情头部与编辑器底部各有一枚「保存」，点哪一枚都一样。 */
+function clickSave(): void {
+  fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]!);
 }
 
 interface MockOptions {
@@ -395,6 +401,31 @@ describe("列表与详情", () => {
     expect(await screen.findByLabelText("Execution device")).toBeTruthy();
   });
 
+  it("「下次」按 cron 与时区算出来：头部说已保存的，编辑器跟着草稿变，到点后换成再下一次", async () => {
+    // 2026-12-22 周二 08:59（上海）；这条是工作日 9:00。
+    vi.useFakeTimers({
+      now: Date.parse("2026-12-22T00:59:00Z"),
+      shouldAdvanceTime: true,
+    });
+    const clock = (iso: string) =>
+      `Next ${formatAutomationClock(Date.parse(iso))}`;
+    mockApi();
+    await renderPage();
+    await nameInput();
+    // 头部与编辑器副标题各一处。
+    expect(screen.getAllByText(clock("2026-12-22T01:00:00Z"))).toHaveLength(2);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2 * 60_000);
+    });
+    expect(screen.getAllByText(clock("2026-12-23T01:00:00Z"))).toHaveLength(2);
+
+    fireEvent.change(screen.getByLabelText("Cron expression"), {
+      target: { value: "0 9 1 1 *" },
+    });
+    expect(screen.getByText(clock("2027-01-01T01:00:00Z"))).toBeTruthy();
+  });
+
   it("没有自动化时是空态与新建入口", async () => {
     mockApi({ automations: [] });
     await renderPage();
@@ -418,7 +449,11 @@ describe("列表与详情", () => {
 
     const notice = await screen.findByText("Failed to load automations");
     expect(notice).toBeTruthy();
-    expect(document.body.textContent).not.toContain("boom-go-text");
+    // 认不出原因时原文只在默认折叠的「详情」里，也不把标题换个说法再说一遍。
+    expect(screen.getByText(/boom-go-text/).closest("details")?.open).toBe(
+      false,
+    );
+    expect(screen.queryByText(/didn't load/)).toBeNull();
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await nameInput()).toHaveProperty("value", "review");
@@ -507,7 +542,7 @@ describe("保存：指针语义与拒绝码", () => {
     await renderPage();
     const prompt = await promptInput();
     fireEvent.change(prompt, { target: { value: "new prompt" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    clickSave();
 
     await waitFor(() =>
       expect(writeCalls("/v1/workspace/automations/update")).toHaveLength(1),
@@ -530,7 +565,7 @@ describe("保存：指针语义与拒绝码", () => {
     await renderPage();
     const prompt = await promptInput();
     fireEvent.change(prompt, { target: { value: "changed" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    clickSave();
 
     // 31705 = 名称重复：那句话落在名称字段下面。
     const input = await nameInput();
@@ -548,7 +583,7 @@ describe("保存：指针语义与拒绝码", () => {
     });
     await renderPage();
     fireEvent.change(await promptInput(), { target: { value: "changed" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    clickSave();
     expect(await screen.findByText("boom")).toBeTruthy();
   });
 
@@ -564,7 +599,7 @@ describe("保存：指针语义与拒绝码", () => {
 
     fireEvent.change(await nameInput(), { target: { value: "fresh" } });
     fireEvent.change(await promptInput(), { target: { value: "hello" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    clickSave();
 
     await waitFor(() =>
       expect(writeCalls("/v1/workspace/automations")).toHaveLength(1),
@@ -973,6 +1008,76 @@ describe("执行设备与窄屏", () => {
   });
 });
 
+describe("手机上的详情", () => {
+  const view = () =>
+    document
+      .querySelector("[data-mobile-view]")
+      ?.getAttribute("data-mobile-view");
+
+  it("名字只在页头出现一次；左栏不再自带标题与「＋」", async () => {
+    mockMobileViewport();
+    mockApi();
+    await renderPage();
+    const header = await screen.findByTestId("automations-mobile-header");
+    const aside = document.querySelector("aside")!;
+    expect(within(aside).queryByRole("heading")).toBeNull();
+    expect(
+      within(aside).queryByRole("button", { name: "New automation" }),
+    ).toBeNull();
+    expect(
+      within(header).getByRole("button", { name: "New automation" }),
+    ).toBeTruthy();
+
+    fireEvent.click(await screen.findByText("review"));
+    await waitFor(() => expect(view()).toBe("detail"));
+    expect(within(header).getByText("review")).toBeTruthy();
+    expect(screen.queryAllByRole("heading", { name: "review" })).toHaveLength(
+      0,
+    );
+  });
+
+  it("有修改时详情顶上就能保存，不用滚到底", async () => {
+    mockMobileViewport();
+    mockApi();
+    await renderPage();
+    fireEvent.click(await screen.findByText("review"));
+    fireEvent.change(await promptInput(), { target: { value: "edited" } });
+
+    const saves = await screen.findAllByRole("button", { name: "Save" });
+    fireEvent.click(saves[0]!);
+    await waitFor(() =>
+      expect(
+        mockedApi.mock.calls.some(
+          ([, init]) =>
+            typeof init?.body === "string" && init.body.includes("edited"),
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it("开着一条运行记录时，返回先回到记录列表，再返回才回自动化列表", async () => {
+    mockMobileViewport();
+    mockApi();
+    await renderPage();
+    fireEvent.click(await screen.findByText("review"));
+    fireEvent.click(await screen.findByRole("tab", { name: /Runs/ }));
+    // 开着记录时窄屏把记录列表那一栏藏起来。
+    const row = () => document.querySelector("[data-run-id]")!;
+    const recordOpen = () =>
+      row().parentElement!.className.includes("automation:hidden");
+    await waitFor(() => expect(row()).toBeTruthy());
+    fireEvent.click(row());
+    await waitFor(() => expect(recordOpen()).toBe(true));
+
+    fireEvent.click(screen.getByLabelText("Back"));
+    await waitFor(() => expect(recordOpen()).toBe(false));
+    expect(view()).toBe("detail");
+
+    fireEvent.click(screen.getByLabelText("Back"));
+    await waitFor(() => expect(view()).toBe("list"));
+  });
+});
+
 describe("按运行状态轮询", () => {
   it("还有未收尾的运行记录时按周期重读", async () => {
     vi.useFakeTimers();
@@ -1032,7 +1137,7 @@ describe("基线是草稿起步时的那一份快照", () => {
       ).toBeGreaterThan(1),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    clickSave();
     await waitFor(() =>
       expect(writeCalls("/v1/workspace/automations/update")).toHaveLength(1),
     );
@@ -1108,6 +1213,87 @@ describe("窄屏：新建也在详情里", () => {
           ?.getAttribute("data-mobile-view"),
       ).toBe("list"),
     );
+  });
+});
+
+describe("手机：有未保存修改时按系统返回", () => {
+  const view = () =>
+    document
+      .querySelector("[data-mobile-view]")
+      ?.getAttribute("data-mobile-view");
+  // 收起确认框要先退掉它的记号、再给草稿补压一条，两步都是异步的；落定后才按得到返回。
+  const settled = () =>
+    waitFor(() =>
+      expect(
+        backDismissLayerOf(
+          (window.history.state as { usr?: unknown } | null)?.usr,
+        ),
+      ).toBe(1),
+    );
+  const back = () => act(() => window.history.back());
+  const TITLE = 'Discard changes to "draft name"?';
+
+  async function openDirtyDraft() {
+    mockMobileViewport();
+    mockApi();
+    window.history.replaceState({}, "", "/overview");
+    window.history.pushState({}, "", "/automations");
+    render(<App />, { wrapper: ThemeProvider });
+    const header = await screen.findByTestId("automations-mobile-header");
+    fireEvent.click(
+      within(header).getByRole("button", { name: "New automation" }),
+    );
+    fireEvent.change(await nameInput(), { target: { value: "draft name" } });
+  }
+
+  it("选「继续编辑」之后再按一次仍然先问，修改不丢", async () => {
+    await openDirtyDraft();
+    for (let i = 0; i < 3; i += 1) {
+      await settled();
+      back();
+      expect(await screen.findByText(TITLE)).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+      await waitFor(() => expect(screen.queryByText(TITLE)).toBeNull());
+      expect(window.location.pathname).toBe("/automations");
+      expect((await nameInput()).value).toBe("draft name");
+    }
+  });
+
+  it("确认框开着时再按返回只是收起它，草稿还在，之后仍然先问", async () => {
+    await openDirtyDraft();
+    back();
+    await screen.findByText(TITLE);
+    back();
+    await waitFor(() => expect(screen.queryByText(TITLE)).toBeNull());
+    expect(window.location.pathname).toBe("/automations");
+    expect((await nameInput()).value).toBe("draft name");
+    await settled();
+    back();
+    expect(await screen.findByText(TITLE)).toBeTruthy();
+  });
+
+  it("选「放弃」回到列表", async () => {
+    await openDirtyDraft();
+    back();
+    await screen.findByText(TITLE);
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(view()).toBe("list"));
+    expect(window.location.pathname).toBe("/automations");
+  });
+
+  it("从抽屉去别的页：确认放弃后真的到那一页", async () => {
+    await openDirtyDraft();
+    // 详情页头是返回键，抽屉开不了；页面里的站内链接走同一道拦截。
+    const link = document.createElement("a");
+    link.href = "/devices";
+    document.body.append(link);
+    fireEvent.click(link);
+    await screen.findByText(TITLE);
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/devices"));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(window.location.pathname).toBe("/devices");
+    link.remove();
   });
 });
 
@@ -1262,7 +1448,7 @@ describe("写成功、读回失败", () => {
     fireEvent.click(await screen.findByTestId("automation-create"));
     fireEvent.change(await nameInput(), { target: { value: "fresh" } });
     fireEvent.change(await promptInput(), { target: { value: "hello" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    clickSave();
     // 写已经发出去了（POST 在点击里同步发出）：之后的所有读都失败。
     fail = true;
 
@@ -1409,7 +1595,7 @@ describe("并发与时序边界", () => {
     fireEvent.change(await nameInput(), { target: { value: "fresh" } });
     fireEvent.change(await promptInput(), { target: { value: "hello" } });
 
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    clickSave();
     await waitFor(() => expect(releaseCreate).not.toBeNull());
 
     const runButton = screen.getByRole("button", {

@@ -47,7 +47,11 @@ describe("控制台的 Monaco 懒加载", () => {
     loadMonaco.mockResolvedValue({
       editor: {
         setTheme: vi.fn(),
-        create: vi.fn(() => ({ setValue: vi.fn(), dispose: vi.fn() })),
+        create: vi.fn(() => ({
+          setValue: vi.fn(),
+          getModel: vi.fn(() => null),
+          dispose: vi.fn(),
+        })),
         createDiffEditor: vi.fn(() => ({
           setModel: vi.fn(),
           dispose: vi.fn(),

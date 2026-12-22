@@ -27,7 +27,9 @@
     "reviewBadge": {
       "needsMe_one": "{{count}} 条审阅等你处理",
       "needsMe_other": "{{count}} 条审阅等你处理"
-    }
+    },
+    "appAccessBadge_one": "{{count}} 个应用等你授权",
+    "appAccessBadge_other": "{{count}} 个应用等你授权"
   },
   "drawer": {
     "title": "导航菜单",

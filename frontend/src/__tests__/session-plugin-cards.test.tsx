@@ -433,7 +433,7 @@ describe("SessionDetailView 卡片与插件端口接线", () => {
     );
   });
 
-  it("四选审批卡在 SessionDetailView 里点击「本会话都允许」发 decision=session", async () => {
+  it("四选审批卡在 SessionDetailView 里点击「本会话始终允许」发 decision=session", async () => {
     fakeClient.request.mockImplementation(async (method) => {
       if (method === rpcMethods.sessionList) return { sessions: [baseSummary] };
       if (method === rpcMethods.sessionPendingWaiters)
@@ -461,7 +461,7 @@ describe("SessionDetailView 卡片与插件端口接线", () => {
     renderSession();
 
     const btn = await screen.findByRole("button", {
-      name: "Allow for session",
+      name: "Always Allow This Session",
     });
     fireEvent.click(btn);
 

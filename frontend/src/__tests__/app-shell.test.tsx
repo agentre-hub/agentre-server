@@ -82,7 +82,7 @@ const devices = [
 ];
 
 const REAL_NAV = [
-  "Overview",
+  "Activity stats",
   "Chat",
   "Board",
   "Reviews",

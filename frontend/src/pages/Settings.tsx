@@ -24,7 +24,6 @@ import {
 import { ENGINE_CREATE_PARAM } from "@/lib/engineProfileCreate";
 import { ActivityStatsPanel } from "@/components/settings/ActivityStatsPanel";
 import { SessionCleanupPanel } from "@/components/settings/SessionCleanupPanel";
-import PageTitle from "@/components/PageTitle";
 import { MobileNavButton, useMobileBack } from "@/components/console";
 import { useIsMobile } from "@/components/use-is-mobile";
 import { useAccountChannel } from "@/hooks/use-account-channel";
@@ -39,8 +38,14 @@ import { devicePagePath } from "@/lib/deviceFocus";
 const SECTIONS = ["providers", "engine-profiles", "privacy"] as const;
 type Section = (typeof SECTIONS)[number];
 
-function sectionFromParam(value: string | null): Section {
-  return (SECTIONS as readonly string[]).includes(value ?? "")
+/** 分区写在 `?section=`，两种宽度同一个参数；`?tab=` 是旧链接，只认不写。 */
+function sectionParam(params: URLSearchParams): string {
+  return params.get("section") ?? params.get("tab") ?? "";
+}
+
+function desktopSectionFromParams(params: URLSearchParams): Section {
+  const value = sectionParam(params);
+  return (SECTIONS as readonly string[]).includes(value)
     ? (value as Section)
     : "providers";
 }
@@ -57,8 +62,8 @@ const PHONE_SECTIONS = [
 type PhoneSection = (typeof PHONE_SECTIONS)[number];
 
 function phoneSectionFromParams(params: URLSearchParams): PhoneSection | null {
-  const value = params.get("section") ?? params.get("tab");
-  return (PHONE_SECTIONS as readonly string[]).includes(value ?? "")
+  const value = sectionParam(params);
+  return (PHONE_SECTIONS as readonly string[]).includes(value)
     ? (value as PhoneSection)
     : null;
 }
@@ -170,15 +175,14 @@ export default function Settings() {
   const [phoneTitleSlot, setPhoneTitleSlot] =
     React.useState<HTMLSpanElement | null>(null);
 
-  // 总览的「统计设置 →」与「开启完整活跃统计 →」都指到 ?tab=privacy —— 一条深链
+  // 总览的「统计设置 →」与「开启完整活跃统计 →」都指到 ?section=privacy —— 一条深链
   // 落到默认页签上，等于把用户扔在离目标两步远的地方，而他刚刚已经点过一次了。
   const [searchParams, setSearchParams] = useSearchParams();
   const back = useMobileBack();
   // 别处「新建引擎配置」的深链（组织页引擎选择弹层）：带着它进来就打开一次新建编辑框。
   const createRequest = searchParams.get(ENGINE_CREATE_PARAM) ? 1 : undefined;
-  const [section, setSection] = React.useState<Section>(() =>
-    sectionFromParam(searchParams.get("tab")),
-  );
+  const section = desktopSectionFromParams(searchParams);
+  const setSection = (next: string) => setSearchParams({ section: next });
   // 「已同步到 N 台设备」只是标题下的一行说明：取不到就保持 null（那一行不渲染），不挡整页。
   const [loadedDevices, setLoadedDevices] = React.useState<DeviceItem[] | null>(
     null,
@@ -234,16 +238,14 @@ export default function Settings() {
     [navigate],
   );
 
+  // 页名在顶栏、分区名在分段控件上，这里只剩同步状态与面板交出来的动作。
   const renderHeader = (actions: React.ReactNode) => (
     <div className="flex min-w-0 flex-wrap items-center gap-3">
-      <div className="min-w-0 flex-1">
-        <PageTitle>{t("settings.title")}</PageTitle>
-        {syncedDevices !== null ? (
-          <p className="mt-1 text-xs text-muted-foreground">
-            {t("settings.syncStatus", { count: syncedDevices })}
-          </p>
-        ) : null}
-      </div>
+      <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+        {syncedDevices !== null
+          ? t("settings.syncStatus", { count: syncedDevices })
+          : null}
+      </p>
       <div className="flex flex-wrap items-center gap-2">{actions}</div>
     </div>
   );
@@ -444,7 +446,7 @@ export default function Settings() {
         <SegmentedControl
           aria-label={t("settings.title")}
           value={section}
-          onValueChange={(next) => setSection(sectionFromParam(next))}
+          onValueChange={setSection}
           className="flex-wrap self-start"
         >
           {SECTIONS.map((key) => (
