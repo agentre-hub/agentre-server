@@ -105,8 +105,21 @@ const DEMO_UI_LIST: PluginUIListDTO = {
 
 let capturedOpts: UseRelayChannelOptions = {};
 
+const fakeNotificationListeners = new Set<(notification: unknown) => void>();
+const fakeDisconnectListeners = new Set<() => void>();
+
 const fakeClient = {
+  state: "connected" as const,
   request: vi.fn(),
+  notify: vi.fn(),
+  onNotification: vi.fn((listener: (notification: unknown) => void) => {
+    fakeNotificationListeners.add(listener);
+    return () => fakeNotificationListeners.delete(listener);
+  }),
+  onDisconnect: vi.fn((listener: () => void) => {
+    fakeDisconnectListeners.add(listener);
+    return () => fakeDisconnectListeners.delete(listener);
+  }),
   attach: vi.fn(async () => ({})),
   catchUp: vi.fn(async () => {}),
   setCursor: vi.fn(),
@@ -865,17 +878,35 @@ describe("SessionDetailView 界面插件与端口接线", () => {
     });
   });
 
-  it("插件页面发起 tools/call 经中继打到 PLUGIN_PAGE_CALL 并回传结果", async () => {
-    fakeClient.request.mockImplementation(async (method) => {
+  it("插件页面发起 tools/call 经中继打到 PLUGIN_CALL_OPEN（origin=page）并回传结果", async () => {
+    fakeClient.request.mockImplementation(async (method, params) => {
       if (method === rpcMethods.sessionList) return { sessions: [baseSummary] };
       if (method === rpcMethods.sessionPendingWaiters)
         return { toolPermissions: [], askUserQuestions: [] };
-      if (method === rpcMethods.pluginPageCall) {
+      if (method === rpcMethods.pluginCallOpen) {
+        const wireCallId = (params as { callId: string }).callId;
+        queueMicrotask(() => {
+          for (const listener of [...fakeNotificationListeners]) {
+            listener({
+              case: "pluginCallEndNotification",
+              callId: wireCallId,
+              reason: "result",
+              message: "",
+              resultJson: new TextEncoder().encode(
+                JSON.stringify({ content: [{ type: "text", text: "ok:42" }] }),
+              ),
+              isError: false,
+              messages: 0,
+            });
+          }
+        });
         return {
-          resultJson: new TextEncoder().encode(
-            JSON.stringify({ content: [{ type: "text", text: "ok:42" }] }),
-          ),
-          isError: false,
+          heldOpen: false,
+          maxMessageBytes: BigInt(256 << 10),
+          windowBytes: BigInt(1 << 20),
+          windowMessages: BigInt(16),
+          connectionWindowBytes: BigInt(4 << 20),
+          connectionWindowMessages: BigInt(64),
         };
       }
       return {};
@@ -926,14 +957,14 @@ describe("SessionDetailView 界面插件与端口接线", () => {
 
     await waitFor(() => {
       const call = fakeClient.request.mock.calls.find(
-        ([m]) => m === rpcMethods.pluginPageCall,
+        ([m]) => m === rpcMethods.pluginCallOpen,
       );
       expect(call).toBeDefined();
       expect(call![1]).toMatchObject({
         conversationId: "42",
         pluginSyncId: "plg-db",
-        callId: "call-10",
         tool: "query",
+        origin: { case: "page", value: { callId: "call-10" } },
       });
     });
 

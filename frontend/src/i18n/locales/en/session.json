@@ -164,8 +164,5 @@
     "failedWhat": "The stop didn't go through",
     "retry": "Retry"
   },
-  "pluginPage": {
-    "timedOut": "The plugin tool call timed out. Try again in a moment."
-  },
   "historyUnavailableRemoved": "This account has no history for this conversation, and its device was removed, so it can't be read."
 }

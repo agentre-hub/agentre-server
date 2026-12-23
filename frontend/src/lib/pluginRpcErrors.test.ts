@@ -1,10 +1,5 @@
+import type { PluginErrorCode } from "@agentre-hub/agentre-ui";
 import {
-  AGENTRE_UI_NAMESPACE,
-  formatPluginErrorText,
-  type PluginErrorCode,
-} from "@agentre-hub/agentre-ui";
-import {
-  ErrCodeAccountServerUnreachable,
   ErrCodeInvalidParams,
   ErrCodeScopeDenied,
 } from "@agentre-hub/agentre-wire";
@@ -34,7 +29,6 @@ import {
   ERR_CODE_PLUGIN_WRONG_DEVICE,
   ERR_CODE_RPC_METHOD_NOT_FOUND,
   PluginPortError,
-  formatPluginPageError,
   isRelayOfflineError,
   readRpcErrorReason,
   toPluginPortError,
@@ -283,51 +277,5 @@ describe("pluginRpcErrors", () => {
 
     const existing = new PluginPortError("no_online_device", "no device");
     expect(toPluginPortError(existing)).toBe(existing);
-  });
-
-  it("formats conversation plugin page errors with shared formatPluginErrorText and keeps timeout distinct from offline", () => {
-    const uiT = i18n.getFixedT(null, AGENTRE_UI_NAMESPACE);
-
-    // 超时使用控制台专属文案，绝不误报为离线。
-    const timeoutText = formatPluginPageError(relayRequestTimeoutError());
-    expect(timeoutText).toBe(i18n.t("session.pluginPage.timedOut"));
-    expect(timeoutText).not.toContain("离线");
-
-    // 其余错误码统一走共享包 formatPluginErrorText，不再维护第二份文案。
-    const cases: Array<[unknown, PluginErrorCode]> = [
-      [
-        new RelayError(ErrCodeAccountServerUnreachable, "unreachable"),
-        "device_offline",
-      ],
-      [
-        new RelayError(ERR_CODE_PLUGIN_NOT_FOUND, "missing"),
-        "plugin_not_found",
-      ],
-      [
-        new RelayError(ERR_CODE_PLUGIN_UNAVAILABLE, "unavailable"),
-        "plugin_unavailable",
-      ],
-      [new RelayError(ERR_CODE_PLUGIN_DISABLED, "disabled"), "plugin_disabled"],
-      [
-        new RelayError(ERR_CODE_PLUGIN_TOOL_NOT_FOUND, "no tool"),
-        "tool_not_found",
-      ],
-      [
-        new RelayError(ERR_CODE_PLUGIN_WRONG_DEVICE, "wrong device"),
-        "wrong_device",
-      ],
-      [
-        new RelayError(ERR_CODE_PLUGIN_AGENT_NOT_GRANTED, "not granted"),
-        "agent_not_granted",
-      ],
-      [new RelayError(ERR_CODE_PLUGIN_TOOL_OFF, "off"), "tool_off"],
-      [new RelayError(-32603, "internal"), "plugin_failed"],
-    ];
-
-    for (const [err, code] of cases) {
-      expect(formatPluginPageError(err)).toBe(
-        formatPluginErrorText(code, uiT, { subject: "plugin" }),
-      );
-    }
   });
 });

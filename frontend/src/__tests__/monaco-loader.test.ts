@@ -15,7 +15,10 @@ vi.mock("monaco-editor/editor/editor.api", () => ({
   editor: {},
   languages: {},
 }));
-vi.mock("@agentre-hub/agentre-ui", () => ({ registerJsonLanguage }));
+vi.mock("@agentre-hub/agentre-ui", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@agentre-hub/agentre-ui")>()),
+  registerJsonLanguage,
+}));
 
 /** 每条用例要一份没装过的装载器：`cached` 是模块级的一格。 */
 async function freshLoader() {

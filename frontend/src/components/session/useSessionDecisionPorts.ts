@@ -1,6 +1,8 @@
 import {
   decodeSessionPendingWaitersResult,
+  openPluginCall,
   rpcMethods,
+  type PluginCallHandle,
 } from "@agentre-hub/agentre-wire";
 import {
   useCallback,
@@ -28,37 +30,19 @@ import type {
   PendingWaiters as Waiters,
   PendingToolPermissionShape,
 } from "@/lib/waiterBlocks";
-import { useConsoleSurfacesPort } from "@/lib/consoleSurfaces";
-import { formatPluginPageError, PluginPortError } from "@/lib/pluginRpcErrors";
-import type { RelayClient } from "@/lib/relayClient";
+import {
+  createScopedConsoleSurfacesPort,
+  useConsoleSurfacesPort,
+} from "@/lib/consoleSurfaces";
+import {
+  decodePluginCallResultJson,
+  formatPluginPageCallError,
+  surfaceCallErrors,
+} from "@/lib/pluginCallErrors";
+import { getPluginCallConnection, type RelayClient } from "@/lib/relayClient";
 import { isRelayRequestTimeout } from "@/lib/dispatch";
 import { createConsoleSurfaceDraftsPort } from "@/lib/surfaceDrafts";
 import { createServerTranscriptPorts } from "@/lib/transcriptPorts";
-
-/**
- * 插件页面调工具等应答的上限。工具要等人审批，而审批没有时限；用普通请求的 30 秒
- * 会在人还没点之前就报超时，连着两次还会让连接误判自己已死。断线另有传输层收口。
- */
-const PluginPageCallTimeoutMs = 24 * 60 * 60 * 1000;
-
-/** 解码 `PLUGIN_PAGE_CALL` 回包的 UTF-8 JSON 字节；空字节回 undefined，非 JSON 原样保留文本。 */
-function decodePluginPageResultJson(raw: unknown): unknown {
-  if (raw === undefined || raw === null) return undefined;
-  if (ArrayBuffer.isView(raw)) {
-    if (raw.byteLength === 0) return undefined;
-    const text = new TextDecoder().decode(
-      new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength),
-    );
-    const trimmed = text.trim();
-    if (!trimmed) return undefined;
-    try {
-      return JSON.parse(trimmed) as unknown;
-    } catch {
-      return text;
-    }
-  }
-  return raw;
-}
 
 /**
  * 把中继的「等应答超时」改写成共享包认得的超时错误（名字带 Timeout）：包据此在审批卡 /
@@ -137,7 +121,28 @@ export function useSessionDecisionPorts({
   openPluginSettingsRef,
 }: SessionDecisionPortsParams): SessionDecisionPorts {
   const { t } = useTranslation();
-  const surfaces = useConsoleSurfacesPort();
+  const baseSurfaces = useConsoleSurfacesPort();
+  const scopedSurfaces = useMemo(
+    () =>
+      createScopedConsoleSurfacesPort(baseSurfaces, {
+        conversationId: sid,
+        getClient: () => clientRef.current,
+      }),
+    [baseSurfaces, sid, clientRef],
+  );
+  const activePageCallsRef = useRef<Set<PluginCallHandle>>(new Set());
+  useEffect(() => {
+    const activePageCalls = activePageCallsRef.current;
+    return () => {
+      scopedSurfaces.endCalls();
+      const pending = [...activePageCalls];
+      activePageCalls.clear();
+      for (const handle of pending) {
+        handle.close("ui_closed");
+      }
+    };
+  }, [scopedSurfaces]);
+  const surfaces = scopedSurfaces.port;
   const surfaceDrafts = useMemo(
     () => createConsoleSurfaceDraftsPort(sid),
     [sid],
@@ -397,46 +402,45 @@ export function useSessionDecisionPorts({
   }
 
   /**
-   * 插件页面发起的同插件工具调用：经中继发往会话所在设备的 `PLUGIN_PAGE_CALL`，
-   * 走同一套工具闸门与审批。切走会话后晚到的响应直接丢弃，失败一律翻成本地化事实。
+   * 插件页面发起的同插件工具调用：经同一条 `openPluginCall` 发往会话所在设备（`origin: page`），
+   * 走同一套工具闸门与审批，不设执行超时。切走会话、卸载或换账号时结束在途调用并忽略晚到响应，
+   * 失败一律翻成本地化事实。
    */
-  async function callPluginPagePort(
+  function callPluginPagePort(
     input: CallPluginPageInput,
   ): Promise<CallPluginPageResult> {
     const c = clientRef.current;
-    if (!c) {
-      throw new Error(
-        formatPluginPageError(new PluginPortError("device_offline")),
+    if (!c || (c.state !== undefined && c.state !== "connected")) {
+      return Promise.reject(
+        new Error(surfaceCallErrors.text("device_offline")),
       );
     }
     const callSid = sid;
-    let res: { resultJson?: unknown; isError?: boolean };
-    try {
-      res = await c.request(
-        rpcMethods.pluginPageCall,
-        {
-          conversationId: callSid,
-          pluginSyncId: input.pluginSyncId,
-          callId: input.callId,
-          tool: input.tool,
-          argumentsJson: new TextEncoder().encode(
-            JSON.stringify(input.arguments ?? {}),
-          ),
-        },
-        { timeoutMs: PluginPageCallTimeoutMs },
-      );
-    } catch (error) {
-      throw new Error(formatPluginPageError(error), { cause: error });
-    }
-    if (sidRef.current !== callSid) {
-      throw new Error(
-        formatPluginPageError(new PluginPortError("plugin_failed")),
-      );
-    }
-    return {
-      resultJson: decodePluginPageResultJson(res.resultJson),
-      isError: Boolean(res.isError),
-    };
+    const handle = openPluginCall(getPluginCallConnection(c), {
+      conversationId: callSid,
+      pluginSyncId: input.pluginSyncId,
+      tool: input.tool,
+      arguments: input.arguments ?? {},
+      origin: { kind: "page", callId: input.callId },
+    });
+    activePageCallsRef.current.add(handle);
+    return new Promise<CallPluginPageResult>((resolve, reject) => {
+      handle.onEnd((end) => {
+        activePageCallsRef.current.delete(handle);
+        if (sidRef.current !== callSid) {
+          reject(new Error(surfaceCallErrors.text("ui_closed")));
+          return;
+        }
+        if (end.reason === "result") {
+          resolve({
+            resultJson: decodePluginCallResultJson(end.resultJson),
+            isError: Boolean(end.isError),
+          });
+          return;
+        }
+        reject(new Error(formatPluginPageCallError(end)));
+      });
+    });
   }
 
   const transcriptPorts = useMemo(
