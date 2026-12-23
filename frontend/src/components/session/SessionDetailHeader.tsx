@@ -317,6 +317,7 @@ function phoneStatusWord(
     status: SessionViewStatus;
     running: boolean;
     stopping: boolean;
+    bgRunning: boolean;
     decisionPending: boolean;
     lifecycleState: string | undefined;
     lastMessageAt: number | undefined;
@@ -345,6 +346,7 @@ function phoneStatusWord(
   if (input.running && input.stopping)
     return t("session.phoneHeader.status.stopping");
   if (input.decisionPending) return t("session.phoneHeader.status.waiting");
+  if (input.bgRunning) return t("session.phoneHeader.status.running");
   if (input.lifecycleState === "failed")
     return t("session.phoneHeader.status.failed");
   if (input.running) return t("session.phoneHeader.status.running");
@@ -380,16 +382,18 @@ function PhoneSessionHeader({
 }: SessionDetailHeaderProps) {
   const { t, i18n } = useTranslation();
   const { t: uiT } = useUiTranslation();
+  const bgRunning = agentsWorking(identity);
   const [infoOpen, setInfoOpen] = useState(false);
   // 系统返回先关对话信息（D1）。
   useBackDismiss(infoOpen, () => setInfoOpen(false));
 
   const statusKnown = Boolean(
-    identity?.lifecycleState || running || decisionPending,
+    identity?.lifecycleState || running || bgRunning || decisionPending,
   );
   const agentStatus = toAgentStatus({
     lifecycleState: running ? "running" : (identity?.lifecycleState ?? "idle"),
     waitingForInput: decisionPending,
+    bgRunning,
   });
   // 本地那一页上的状态是上一次的事，新的到之前不当真；离线那几档说的是此刻的通道，
   // 照旧说。
@@ -408,6 +412,7 @@ function PhoneSessionHeader({
       : phoneStatusWord(t, {
           status,
           running,
+          bgRunning,
           stopping,
           decisionPending,
           lifecycleState: identity?.lifecycleState,
@@ -597,6 +602,14 @@ function PhoneSessionHeader({
   );
 }
 
+/**
+ * 主对话那一轮之外还有 AI 在干活（子代理、派出去的任务）。状态同样是「运行中」，但没有轮次
+ * 可停，所以不并进 `running`。
+ */
+function agentsWorking(identity: SessionSummary | null): boolean {
+  return (identity?.backgroundWork?.agents ?? 0) > 0;
+}
+
 export default function SessionDetailHeader(props: SessionDetailHeaderProps) {
   // 手机整屏（沉浸）形态是另一副页头；桌面与嵌入形态走下面这一副，不变。
   if (props.isPage && props.immersive) return <PhoneSessionHeader {...props} />;
@@ -624,6 +637,7 @@ function DesktopSessionHeader({
   onRetry,
 }: SessionDetailHeaderProps) {
   const { t, i18n } = useTranslation();
+  const bgRunning = agentsWorking(identity);
 
   /**
    * 头部认这条对话此刻是什么状态。三个**输入**各有自己的来路，判定与文案仍各自只有
@@ -648,6 +662,7 @@ function DesktopSessionHeader({
   const statusNow = {
     lifecycleState: running ? "running" : (identity?.lifecycleState ?? "idle"),
     waitingForInput: decisionPending,
+    bgRunning,
   };
 
   /** mono meta 行的各段。只有拿得出来的才进来（分隔符由顶带夹在两段之间）。 */
@@ -670,7 +685,7 @@ function DesktopSessionHeader({
     : null;
   /** 这一维说得出来才有状态（老会话可能既没有生命周期、也不在跑）。 */
   const statusKnown = Boolean(
-    identity?.lifecycleState || running || decisionPending,
+    identity?.lifecycleState || running || bgRunning || decisionPending,
   );
   const agentStatus = statusKnown ? toAgentStatus(statusNow) : null;
   if (statusKnown || agent) {

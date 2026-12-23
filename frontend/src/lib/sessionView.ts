@@ -199,7 +199,8 @@ export { formatIntlRelativeTime as formatRelativeTime } from "@agentre-hub/agent
  */
 
 /**
- * 筛选的取值。all = 不过滤；running = 生命周期仍在运行（包含等待输入）；
+ * 筛选的取值。all = 不过滤；running = 生命周期仍在运行（包含等待输入），或主对话
+ * 那一轮结束后还有 AI 在后台干活；
  * unread = 最后一次活动晚于这个账号最后一次读它，且没有更强的注意力理由。
  *
  * `unread` 曾经是个假名字：那一档叫过「未读」，判据却是 `waitingForInput`，规格
@@ -234,7 +235,7 @@ export function matchesSessionFilter(
   // lastReadAt` 是此前的做法，代价是同一批行在机器轴与其余三个轴上筛出来的结果不同，
   // 而 chip 上那个数又是第三处判据数出来的。
   if (filter === "unread") return attentionReasonOf(s) === "unread";
-  return s.lifecycleState === "running";
+  return s.lifecycleState === "running" || !!s.bgRunning;
 }
 
 /** i18n 的取词函数。这一层只用得上这一个形状，不引整个 react-i18next 的类型。 */
@@ -267,12 +268,14 @@ function lifecycleLabel(state: string, t: Translate): string {
  * 「正在等输入」盖过生命周期，与 toAgentStatus 同一条判定。
  */
 export function sessionStatusLabel(
-  s: { lifecycleState: string; waitingForInput?: boolean },
+  s: { lifecycleState: string; waitingForInput?: boolean; bgRunning?: boolean },
   t: Translate,
 ): string {
-  return s.waitingForInput
-    ? t("session.list.waiting")
-    : lifecycleLabel(s.lifecycleState, t);
+  if (s.waitingForInput) return t("session.list.waiting");
+  return lifecycleLabel(
+    s.bgRunning ? SessionLifecycle.running : s.lifecycleState,
+    t,
+  );
 }
 
 /**

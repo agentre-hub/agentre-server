@@ -25,6 +25,7 @@ import {
   type SessionAttachResult,
   type AutonomousTurnStartedFrame,
   type TurnStartedFrame,
+  type BackgroundWorkFrame,
   type ProtobufRpcFrame,
   eventCaseOfKind,
   eventKindOfCase,
@@ -144,6 +145,8 @@ export interface NotificationHandlers {
    * 会话的全部订阅者，发起方自己也在里面）。读者据此自己判要不要动。
    */
   onTurnStarted?: (frame: TurnStartedFrame, createtime?: number) => void;
+  /** 主对话之外还在跑的工作变了，总是完整的当前值；没有号，接上时必来一次。 */
+  onBackgroundWork?: (frame: BackgroundWorkFrame) => void;
 }
 export interface RelayClientOptions extends NotificationHandlers {
   /**
@@ -1208,6 +1211,15 @@ function decodeNotification(
       conversationId: value.conversationId,
       seq: value.seq,
       deliver: (h, at) => h.onTurnStarted?.(value, at),
+    };
+  }
+  if (body.case === "backgroundWorkNotification") {
+    const { conversationId, agents, commands } = body;
+    return {
+      conversationId,
+      seq: undefined,
+      deliver: (h) =>
+        h.onBackgroundWork?.({ conversationId, work: { agents, commands } }),
     };
   }
   return null;

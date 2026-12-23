@@ -72,7 +72,10 @@ type SessionSummary struct {
 	BackendType     string `gorm:"column:backend_type;default:''"`
 	LifecycleState  string `gorm:"column:lifecycle_state;default:''"`
 	WaitingForInput bool   `gorm:"column:waiting_for_input;default:false"`
-	LatestSeq       int64  `gorm:"column:latest_seq;default:0"`
+	// BackgroundAgents 是主对话之外还在干活的 AI 数（wire.BackgroundWork.agents）：大于 0 时
+	// 这条对话算在运行。后台命令不算，因此不存。
+	BackgroundAgents int   `gorm:"column:background_agents;default:0"`
+	LatestSeq        int64 `gorm:"column:latest_seq;default:0"`
 	// LastMessageAt mirrors wire.SessionSummary.LastMessageAt: the peer's own
 	// record of this session's last activity (Unix ms), 0 when the peer never
 	// reported one. It is the sort key of the paging index, half of the paging

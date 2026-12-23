@@ -42,6 +42,7 @@ func savedSessionItems(views []agent_session_svc.SavedSessionSummaryView) []api.
 			BackendType:       it.BackendType,
 			LifecycleState:    it.LifecycleState,
 			WaitingForInput:   it.WaitingForInput,
+			BgRunning:         it.BgRunning,
 			LastMessageAt:     it.LastMessageAt,
 			LastReadAt:        it.LastReadAt,
 			ProviderKey:       it.ProviderKey,

@@ -170,6 +170,7 @@ func migrationList() []*gormigrate.Migration {
 		migration202612140401ReviewAttachments(),
 		sessionOriginMigration(),
 		migration202612160101(),
+		sessionBackgroundAgentsMigration(),
 	)
 	return list
 }

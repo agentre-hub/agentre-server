@@ -37,6 +37,8 @@ type SavedSessionSummaryView struct {
 	BackendType     string
 	LifecycleState  string
 	WaitingForInput bool
+	// BgRunning：主对话那一轮之外还有 AI 在干活，列表与详情据此显示「运行中」。
+	BgRunning bool
 	// LastMessageAt 是发起端自己记的最后活动时刻（Unix 毫秒），没记过时为 0。
 	LastMessageAt int64
 	// LastReadAt 是这个账号最后一次打开这条对话的时刻（Unix 毫秒），从没打开过为 0。

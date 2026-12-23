@@ -24,6 +24,8 @@ import i18n from "@/i18n";
 export interface AttentionRowInput {
   lifecycleState: string;
   waitingForInput?: boolean;
+  /** 主对话那一轮之外还有 AI 在干活。 */
+  bgRunning?: boolean;
   updatedAt?: number;
   lastReadAt?: number;
   /** 还没保存进账号的行不参与「未读」——账号里压根没有它。 */
@@ -45,8 +47,10 @@ export function attentionReasonOf(
 ): AttentionReason | null {
   const inAccount = row.saved !== false;
   return computeAttention({
-    agentStatus: toAgentStatus(row),
+    // 这里不带 bgRunning：computeAttention 自己收它，而且「出错且未读」要排在它前面。
+    agentStatus: toAgentStatus({ lifecycleState: row.lifecycleState }),
     needsAttention: !!row.waitingForInput,
+    bgRunning: !!row.bgRunning,
     lastMessageAt: inAccount ? (row.updatedAt ?? 0) : 0,
     lastReadAt: inAccount ? (row.lastReadAt ?? 0) : 0,
   });
@@ -54,7 +58,7 @@ export function attentionReasonOf(
 
 /**
  * 一行的生命周期 → 展示用的 `AgentStatus`。判定在共享包里（`lifecycleToAgentStatus`
- * 是两端唯一的一份），这里只是把本站行上的两格喂进去。
+ * 是两端唯一的一份），这里只是把本站行上的那几格喂进去。
  *
  * 它住在 attention 这一层而不是 `lib/sessionView`：`sessionView` 的
  * `matchesSessionFilter` 现在要问 `attentionReasonOf`，而后者又要 agentStatus——
@@ -63,10 +67,12 @@ export function attentionReasonOf(
 export function toAgentStatus(s: {
   lifecycleState: string;
   waitingForInput?: boolean;
+  bgRunning?: boolean;
 }): AgentStatus {
   return lifecycleToAgentStatus({
     lifecycleState: s.lifecycleState,
     waiting: s.waitingForInput,
+    bgRunning: s.bgRunning,
   });
 }
 

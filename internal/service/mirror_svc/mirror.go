@@ -548,7 +548,26 @@ func (ts *trackedSession) follow(
 ) bool {
 	turn := ts.followTurn(notification, method, now)
 	waiter := ts.followWaiter(notification)
-	return turn || waiter
+	work := ts.followBackgroundWork(notification)
+	return turn || waiter || work
+}
+
+// followBackgroundWork 让「主对话之外还有几个 AI 在干活」跟着对端的通知走。通知带的总是完整的
+// 当前值，没有号、不补发：对端在每次接入时重发一遍，所以断线期间漏掉的由下一次接入补正。
+func (ts *trackedSession) followBackgroundWork(notification *agentrewire.RpcNotification) bool {
+	n := notification.GetBackgroundWork()
+	if n == nil {
+		return false
+	}
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	if ts.summary == nil {
+		return false
+	}
+	next := proto.Clone(ts.summary).(*agentrewire.SessionSummary)
+	next.BackgroundWork = n.GetWork()
+	ts.summary = next
+	return true
 }
 
 // followTurn 让镜像里的生命周期跟着轮次的两个边界走。
@@ -886,6 +905,7 @@ func (m *Mirror) saveSummary(ctx context.Context, ts *trackedSession) error {
 		BackendType:       s.BackendType,
 		LifecycleState:    s.LifecycleState,
 		WaitingForInput:   s.WaitingForInput,
+		BackgroundAgents:  int(s.GetBackgroundWork().GetAgents()),
 		LatestSeq:         ts.cursorNow(),
 		LastMessageAt:     s.LastMessageAt,
 		// 会话级 ModelTarget 原样镜像。空是有含义的值（跟随 Agent 绑定），不补默认。

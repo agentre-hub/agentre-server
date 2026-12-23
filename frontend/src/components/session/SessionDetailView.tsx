@@ -947,6 +947,10 @@ export default function SessionDetailView({
       // 用户一轮都没有「刚看着它跑完」。
       if (ready) setTurnEpoch((n) => n + 1);
     },
+    onBackgroundWork: ({ conversationId, work }) => {
+      if (conversationId !== sid) return;
+      setSummary((s) => (s ? { ...s, backgroundWork: work } : s));
+    },
     onAutonomousTurnStarted: () => {
       turn.markTurnActive(true);
       turn.setPendingAssistant(true);

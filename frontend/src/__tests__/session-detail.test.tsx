@@ -9936,6 +9936,29 @@ describe("会话详情页:头部状态跟着实时轮次走", () => {
     expect(screen.getByTestId("session-detail-stop")).toBeTruthy();
   });
 
+  // 主对话那一轮结束了、派出去的子代理还在干活：头部仍是 Running，但没有轮次可停。
+  // 只剩后台命令时不算。
+  it("Given 没有轮次在跑 When 对端报来后台还有 AI 在干活 Then 头部变 Running、不摆停止，全部结束后退回 Idle", async () => {
+    wireIdleSession();
+    renderPage();
+    await screen.findByText(/重构登录页/);
+    expect(statusText()).toContain("Idle");
+    const report = (agents: number, commands: number) =>
+      act(() =>
+        capturedOpts.onBackgroundWork?.({
+          conversationId: "42",
+          work: { agents, commands },
+        }),
+      );
+
+    report(1, 0);
+    await waitFor(() => expect(statusText()).toContain("Running"));
+    expect(screen.queryByTestId("session-detail-stop")).toBeNull();
+
+    report(0, 1);
+    await waitFor(() => expect(statusText()).toContain("Idle"));
+  });
+
   // 装载那一刻对端就在跑：`markTurnActive` 在 attach 之后按 lifecycleState 接回来，
   // 头部照样要显示 Running —— 这一档此前是唯一显示对的，不能改回归时丢掉。
   it("Given 装载时对端正在跑 Then 头部一开始就是 Running", async () => {

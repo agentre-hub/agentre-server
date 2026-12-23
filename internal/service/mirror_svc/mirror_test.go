@@ -1730,3 +1730,38 @@ func storedText(t *testing.T, payload string) string {
 	require.NoError(t, json.Unmarshal(params, &view))
 	return view.Event.Text
 }
+
+// ── 后台工作:同样跟着帧走 ──────────────────────────────────────────────────
+
+func backgroundWork(sid string, agents, commands int32) *agentrewire.RpcNotification {
+	return &agentrewire.RpcNotification{Payload: &agentrewire.RpcNotification_BackgroundWork{
+		BackgroundWork: &agentrewire.BackgroundWorkNotification{
+			ConversationId: sid, Work: &agentrewire.BackgroundWork{Agents: agents, Commands: commands},
+		},
+	}}
+}
+
+// Given 一条已经闲置的会话,清单说它还有子代理在跑;When 子代理跑完、对端推来零
+// Then 镜像先照抄清单的数,收到通知后立刻归零。通知不带 seq,不落转录、不推游标,也不动
+// 「最后活动时刻」—— 后台跑着不等于有新内容。
+func TestApply_BackgroundWork_TracksWorkingAgents(t *testing.T) {
+	r := newRig(t)
+	idle := runningSession(conv42, "写个爬虫")
+	idle.LifecycleState = relaywire.SessionLifecycleIdle
+	idle.BackgroundWork = &agentrewire.BackgroundWork{Agents: 1}
+	r.relay.sessions = []*agentrewire.SessionSummary{idle}
+	ctx := context.Background()
+	require.NoError(t, r.mirror.Sync(ctx, []SavedSession{{ConversationID: conv42}}))
+	last := func() agent_session_entity.SessionSummary { return r.upserts[len(r.upserts)-1] }
+	require.Equal(t, 1, last().BackgroundAgents)
+	before := last()
+
+	require.NoError(t, r.mirror.Apply(ctx, backgroundWork(conv42, 2, 3)))
+	assert.Equal(t, 2, last().BackgroundAgents, "只记 AI 的数:后台命令不算在跑")
+
+	require.NoError(t, r.mirror.Apply(ctx, backgroundWork(conv42, 0, 0)))
+	assert.Zero(t, last().BackgroundAgents)
+	assert.Equal(t, before.LifecycleState, last().LifecycleState)
+	assert.Equal(t, before.LastMessageAt, last().LastMessageAt)
+	assert.Equal(t, before.LatestSeq, last().LatestSeq)
+}
