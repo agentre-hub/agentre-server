@@ -70,6 +70,9 @@ var wantPurgeExecs = []struct {
 	{"DELETE FROM `user_admins` WHERE user_id=? LIMIT ?", purgeBatchArgs},
 	{"DELETE FROM `user_settings` WHERE user_id=? LIMIT ?", purgeBatchArgs},
 	{"DELETE FROM `agent_activity_daily` WHERE user_id=? LIMIT ?", purgeBatchArgs},
+	// token 用量与游标：排在 user_settings 之后，与在途拉取的行锁复核对得上。
+	{"DELETE FROM `agent_token_daily` WHERE user_id=? LIMIT ?", purgeBatchArgs},
+	{"DELETE FROM `agent_token_cursors` WHERE user_id=? LIMIT ?", purgeBatchArgs},
 	// users 最后：删掉它之后就没有任何东西能定位这个账号了。
 	{"DELETE FROM `users` WHERE id=? LIMIT ?", purgeBatchArgs},
 }

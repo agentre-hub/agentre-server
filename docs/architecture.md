@@ -119,7 +119,7 @@ before cago starts.
 
 Everything the server writes into `sync_objects` itself — the console's organization,
 project and issue-board pages, engine profiles, providers, device prefs, CLI paths,
-automations, and `agrctl` — goes through one channel in **`internal/repository/orgwrite`**:
+custom model prices, automations, and `agrctl` — goes through one channel in **`internal/repository/orgwrite`**:
 
 ```go
 orgwrite.WithTx(ctx, userID, func(ctx context.Context) error { … })   // one write
@@ -234,12 +234,14 @@ middleware groups are the authorization model:
 | Public | — (some endpoints add per-IP rate limits) | healthz, GitHub OAuth authorize/callback, passkey login, the automation webhook ingress (per-IP plus per-token limits) |
 | Device flow | `AttachOAuthErrorFields()` (+ `AuthorizePerIPLimit`) | `authorize`, `token`, `refresh` |
 | Admin console | `SessionAuth()` + `CSRF()` + `RequireAdmin()` | every `/v1/admin/*` route (browser-session admin only; no device or personal token) |
-| Browser session | `SessionAuth()` + `CSRF()` | logout and session management, passkey registration/management, device pending/approve/deny and relay ticket, `/v1/engine/*` browser CRUD (providers, engine profiles, device prefs, device CLI paths; see [Engine profiles, devices and dispatch](#engine-profiles-devices-and-dispatch)), `/v1/stats/*`, `/v1/port-forwards/links` |
+| Browser session | `SessionAuth()` + `CSRF()` | logout and session management, passkey registration/management, device pending/approve/deny and relay ticket, `/v1/engine/*` browser CRUD (providers, engine profiles, device prefs, device CLI paths; see [Engine profiles, devices and dispatch](#engine-profiles-devices-and-dispatch)), `/v1/stats/*`, `/v1/model-prices*` (see [Custom model prices](#custom-model-prices)), `/v1/port-forwards/links` |
 | Either credential | `SessionOrDeviceAuth(bearer)` — enforces CSRF on the session branch for unsafe methods | `/v1/auth/me`, workspace/organization/project APIs (including `GET /v1/workspace/engine-profile-availability` and the automation definition endpoints `GET /v1/workspace/automations`, `GET /v1/workspace/automations/detail`, `POST /v1/workspace/automations{,/update,/delete,/toggle}`), `GET /v1/devices/facts` and `GET /v1/devices/:id/facts`, `/v1/agent-sessions/read`, `/v1/saved-sessions/{delete,cleanup,cleanup/preview}`, import APIs, personal-token management (`POST`/`GET /v1/personal-tokens`, `POST /v1/personal-tokens/:name/rotate`, `DELETE /v1/personal-tokens/:name`; `personal_token_svc` further limits these to a browser session or a `cli` device and answers 403 to every other caller) |
 | Webhook management | `NoStore()` + `SessionOrAccountAuth(accountBearer)` + `RequireDesktopOrSession()`; CSRF and origin check on the session branch | `POST /v1/automations/webhook`, `…/webhook/rotate`, `…/webhook/secret`: the console (browser session) and the account's desktops; `cli` devices and personal tokens get 403 before the body is bound. Every response — including 401, 403 and 429 — carries `Cache-Control: no-store`, because it carries the webhook address (the token in it *is* the credential) |
 | Public webhook ingress | `NoStore()` + per-IP and per-token-digest rate limits only: no auth, no CSRF, no CORS | `POST /v1/automations/hook/:token` (see [Automation webhooks](#automation-webhooks)); non-POST methods on that path answer 405 with `Allow: POST` |
 | Account caller (session, device or personal token) | `SessionOrAccountAuth(accountBearer)` + `RequireScope(…)` per sub-group; same CSRF rule as `SessionOrDeviceAuth` on the session branch | `GET /v1/personal-tokens/self` (no scope; `personal_token_svc.Self` answers 403 to every caller that is not a personal token, 404 if its row is gone — returns `{item, peer_fingerprint}` — the personal-token shape for the calling token, which `agrctl whoami` uses, plus the initiator fingerprint its sessions are recorded under, which `agrctl list sessions --mine` uses); `GET /v1/devices` (`read` or `chat`); `GET /v1/workspace/dispatch-target`, `GET /v1/agent-sessions`, `…/transcript`, `…/attention-count`, `GET /v1/automations/runs`, `GET /v1/automations/last-runs` (`read` or `chat`; the automation run reads are the same shape as the workspace reads — browser session, device or personal token); `POST /v1/saved-sessions` (`chat`), `POST /v1/automations/run` (no scope; the group adds `RequireDesktopOrSession`, so `cli` devices and personal tokens get 403 — it queues a remote trigger for the automation's execution device and therefore spends the user's money, while agrctl's account mode goes through the ctl resource route and its `resources:write` scope instead); `PATCH /v1/devices/:id`, `POST /v1/oauth/token/revoke`, `POST /v1/devices/upgrade` (`devices:write`); `GET`/`HEAD /v1/attachments/:sha256` (`read` or `resources:write`) and `PUT /v1/attachments/:sha256` (`resources:write`, raw body ≤ 25 MiB, content-addressed under `<data>/attachments/<account>/<hash[:2]>/<hash>`, sharing the per-account storage quota with hosted git repositories). `RequireScope` only constrains personal tokens; sessions and devices (including `cli`) pass. Refusal is 403 with the exact text `token lacks scope <scope>` (in both `msg` and `error`). Upgrade is further refused (403) for desktop/agentred device tokens; a `cli` device may also revoke any device on the account |
-| Account Bearer, no executors | `AccountBearerAuth(accountBearer)` (+ `DenyCLIAndTokens()` and `SyncVersion()` on the sync group) | `/v1/sync/*`, `/v1/engine/snapshot`, `POST /v1/engine/leases`, `POST /v1/devices/facts` and `POST /v1/automations/runs`, `POST /v1/automations/inbox/{claim,ack}`: `cli` devices and personal tokens get 403 before the body is bound; sync push, local-path reports, avatar uploads, automation run reports and inbox claim/ack also refuse every non-desktop device (`RequireDesktop`) (leases are further limited to `agentred`, facts reports to `desktop` and `agentred`, by the service; the automation run report body is capped at `syncwire.AutomationReportRequestLimit`, 2 MiB → 413). The automation run report is deliberately **not** in the sync-version group (see the list below): only the eight endpoints named there compare the contract version. `POST /v1/engine/leases` is its own group so every response, including 401/403/429, carries `Cache-Control: no-store`, and it is rate limited per authenticated device. `POST /v1/ctl/resources` and `POST /v1/ctl/automation-run` (no deny): the personal-token scope (`read` or `chat` for list/get — the send flow resolves agent/project/provider through it — `resources:write` for writes, previews and `automation-run`) is checked by `ctl_svc` from the caller kind; device callers (agentred, desktop, `cli`) behave as before |
+| Account Bearer, no executors | `AccountBearerAuth(accountBearer)` (+ `DenyCLIAndTokens()` and `SyncVersion()` on the sync group) | `/v1/sync/*`, `/v1/engine/snapshot`, `POST /v1/engine/leases`, `POST /v1/devices/facts` and `POST /v1/automations/runs`, `POST /v1/automations/inbox/{claim,ack}`: `cli` devices and personal tokens get 403 before the body is bound; sync push, local-path reports, avatar uploads, automation run reports and inbox claim/ack also refuse every non-desktop device (`RequireDesktop`) (leases are further limited to `agentred`, facts reports to `desktop` and `agentred`, by the service; the automation run report body is capped at `syncwire.AutomationReportRequestLimit`, 2 MiB → 413). The automation run report is deliberately **not** in the sync-version group (see the list below): only the endpoints named there compare the contract version. `POST /v1/engine/leases` is its own group so every response, including 401/403/429, carries `Cache-Control: no-store`, and it is rate limited per authenticated device. `POST /v1/ctl/resources` and `POST /v1/ctl/automation-run` (no deny): the personal-token scope (`read` or `chat` for list/get — the send flow resolves agent/project/provider through it — `resources:write` for writes, previews and `automation-run`) is checked by `ctl_svc` from the caller kind; device callers (agentred, desktop, `cli`) behave as before |
+| Model catalogue read | `SessionOrAccountAuth(accountBearer)` + `DenyCLIAndTokens()` + the sync version check for devices | `GET /v1/model-catalog` (see [Model catalogue](#model-catalogue)): browser session, desktops and agentred; `cli` devices and personal tokens get 403 |
+| Account usage read | `SessionOrAccountAuth(accountBearer)` + `RequireDesktopOrSession()` + the sync version check for devices | `GET /v1/usage/overview`, `GET /v1/usage/bill` (see [Token usage and bills](#token-usage-and-bills)): browser session and the account's desktops; agentred, `cli` devices and personal tokens get 403 |
 | Desktop-minted child (device Bearer, desktop only) | `AccountBearerAuth(accountBearer)` + `DenyCLIAndTokens()`; `device_svc.MintCLIChild` re-checks the caller row is an active `desktop` of that account | `POST /v1/devices/cli-children` body `{fingerprint, name}` → `{access_token, token_type, expires_in, refresh_token, refresh_expires_in, device_id}` (same shape as the Device Flow token response). Creates a `cli` device with its own fingerprint and `devices.parent_device_id` = the calling desktop; no browser approval. `cli` devices and personal tokens get 403 before the body is bound, other kinds (agentred, web) get 403 from the service; the child fingerprint may not equal the caller's or belong to any other device (409), the same fingerprint from the same desktop re-issues (old token chain dropped). Revoking a desktop (self-revoke or console) also revokes all its active child `cli` devices |
 | Device access token | `DeviceJWT(bearer)` | `/v1/relay/daemon`, `/v1/credentials/introspect` (+ per-account rate limit) |
 | Relay client | `RelayClientJWT(credentials, tickets)` | `/v1/relay/client`; accepts native device access tokens, personal tokens, and browser session-derived short-lived relay tickets (opaque, recorded in Redis by `credstore`, one connection per ticket) |
@@ -256,10 +258,14 @@ for the audit entry. `internal/api/router_admin_test.go` enumerates every regist
 `/v1/admin/*` route and fails when one is not declared in its table, or when a write row does
 not name the audit action it records.
 
-**Sync contract version.** Exactly eight endpoints require the
+**Sync contract version.** Exactly thirteen endpoints require the
 `syncwire.HeaderContractVersion` header: `POST /v1/sync/push`, `GET /v1/sync/pull`,
 `POST /v1/sync/local-paths`, `POST` and `GET /v1/sync/avatars`, `GET /v1/engine/snapshot`,
-`POST /v1/engine/leases` and `POST /v1/devices/facts`. `middleware.SyncVersion()` compares
+`POST /v1/engine/leases`, `POST /v1/devices/facts`, the two plugin write-backs
+(`syncwire.PathDeviceSelfPluginToolAllow`, `syncwire.PathDeviceSelfPluginPeople`),
+`GET /v1/model-catalog`, `GET /v1/usage/overview` and `GET /v1/usage/bill` (the last three for
+devices only: the console's browser session has no contract version to report and is let
+through). `middleware.SyncVersion()` compares
 the header with `syncwire.ContractVersion` through `syncwire.CheckVersion`; it never reads
 the body and does no trimming, prefix or semver matching. The order is auth →
 `DenyCLIAndTokens` → version → binding for the reads, auth → `DenyCLIAndTokens` →
@@ -510,6 +516,7 @@ RunMigrations
 task.Task
 task.MirrorResident
 task.PortForwardResident → before mux, so shutdown stops accepting forward requests before closing the pool
+task.UsageRefreshResident → before mux, so no request starts a usage pull after shutdown stopped them
 web.MountSPA
 mux.HTTP(router)      → collects middleware registered above; must stay after those components
 task.RelayDrain       → registered after mux deliberately, so reverse-order shutdown drains relay before mux
@@ -554,6 +561,13 @@ publishes on the `runtime_settings` channel; every replica reloads on a message 
 compares the version key every 5 seconds, so a lost message or a Redis reconnect still
 converges inside the 10-second budget. A reload failure keeps the current values and
 retries on the next tick.
+
+**Model catalogue across replicas.** Each replica caches the merged catalogue for 5 seconds,
+measured from the start of the read, and reloads it on the next use after that; the replica
+that saved reloads at once. There is no notification to lose and no query while nobody reads,
+and every replica sees a save inside the 10-second budget. A failed reload fails the read
+instead of pricing with stale data. Admin pages bypass the cache. See
+[Model catalogue](#model-catalogue).
 
 **Check-then-write across replicas.** A read followed by a conditional write is not safe
 once two replicas can run it concurrently: both can read the same "not yet done" state and
@@ -710,6 +724,104 @@ domain's fact, and `stats_ctr` joins it in. Per-machine backfill *progress* is n
 reported at all: `ReportedThrough` answers "reported through which day", which cannot be
 turned into "how many days remain" when the floor is "no floor". The frontend treats that
 field as optional and simply omits the line.
+
+## Token usage and bills
+
+Token usage shares the switch, the floor and the pull direction of
+[Activity statistics](#activity-statistics) but is stored apart (`agent_token_daily`, one row
+per day × machine × dimension combo, and `agent_token_cursors`), because its day is the day the
+usage happened. `activity_svc` collects it; `usage_svc` reads it.
+
+**Pull.** The increment is `agent_token_cursors.record_cursor`: the machine answers whole days from
+the first one that got a new record, or "unchanged". New records are all it looks at: records
+that were already booked and then reassigned (merged projects, say) do not count. The last
+stored day is therefore always taken again: when the answer does not reach back to it,
+`activity_svc.PullTokens` asks once more from that day without a cursor, and writes only if the
+rows differ. Earlier days are never revisited. Session counts get the same effect from
+`since_day`. Both pulls discard their answer when the switch was turned off, or off and on
+again, while the machine was answering (`sameOptIn`). They store at `READ COMMITTED`
+(`storeAnswer`): replacing days is a delete followed by inserts, and under `REPEATABLE READ` the
+gap locks of that delete deadlock accounts that store at the same time.
+
+**Reads.** `usage_svc.Overview` and `Bill` answer the shapes in `syncwire/usage.go`, which owns
+ordering, folding and rounding; name normalisation, price selection and amounts come from
+`usagekit`. Amounts are computed on every read and never stored. SQL does the grouping
+(`TokenDailyRepo.SumByDims`), and all queries of one answer run in one read-only
+`REPEATABLE READ` transaction: a pull that commits between them would otherwise make the
+rankings add up to different totals. `sumByDims` refuses a grand total beyond `int64`, so no
+later sum can wrap. `syncwiretest.UsageCase` pins both answers byte for byte; the desktop runs
+the same case.
+
+**Refresh on view.** A read answers from stored numbers and calls
+`activity_svc.Refresher().Trigger`, which returns at once. The background round claims
+`activity:usage_refresh:<user_id>` in Redis with `SET NX` and a one-minute TTL, so all replicas
+together make at most one round per account per minute; a claim that is only a few seconds early
+waits for the key to expire, because a page polls once a minute. A round pulls token usage only,
+has its own 50-second budget, and shares `activity_svc.MachinePuller` with the scheduled round.
+The two may pull one machine at the same time: each answer replaces whole days together with
+its cursor in one transaction, so the last one to commit wins and the next pull resumes from
+the cursor stored with it.
+
+**Notification.** A refresh or scheduled round that replaced any machine's usage publishes
+`usage_updated` on the account channel (`Notification.account_usage_updated`, no payload), and
+open consoles and desktops read again. Rounds that changed nothing stay silent.
+
+## Model catalogue
+
+`model_catalog_svc` owns the table of official prices and context lengths, one entry per full
+model name or series. It merges two sources and never re-implements a rule: name
+normalisation, series matching, price selection and validation all come from
+`github.com/agentre-hub/agentre/pkg/usagekit`.
+
+- **Built-in data** is `usagekit/builtin.Entries()`, compiled into the binary and never stored.
+- **Admin adjustments** live in `model_catalog_adjustments`, one row per normalised name
+  (`uk_model_catalog_adjustments_name`). `prices` (the whole dated price list as JSON) and
+  `context_length` are judged separately: `NULL` means untouched, so that half follows the
+  built-in data of the running version; any other value, including `[]` and `0`, replaces it.
+
+Consumers:
+
+- `ModelCatalog().Current(ctx)` returns the merged `usagekit.Catalog` for pricing and context
+  lookups. It is shared and read-only; set `Custom` on your own copy of the struct.
+- `GET /v1/model-catalog?revision=` serves `syncwire.ModelCatalog`. `revision` is a digest of
+  the served content, so it is the same on every replica. Vendor, source and checked date are
+  not served, and neither is an entry with no price and no context length: clients reject the
+  whole answer over one empty entry.
+- `/v1/admin/models*` (contracts in `internal/api/admin/models.go`) serves the admin page. The
+  list answers a full model name with the series that cover it and the entry that supplies each
+  value; `name-preview` lists the models a new series covers.
+
+Every admin write takes the `version` the entry was read with. A create is arbitrated by the
+unique key, an update or delete by `WHERE id=? AND version=?`; the loser gets 409
+`AdminModelConflict`. The row and its audit entry share one transaction. `dry_run: true` runs
+the same validation and returns `recalculate_from` (the first day whose old bills change, empty
+when none do), `recalculates_earlier` and `affected_models` without writing, which is what the
+confirmation dialogs use. `recalculates_earlier` is set when the entry's earliest price changes:
+`usagekit` prices days before any effective date by that price, so they change too.
+"Today" is `activitystats.ServerZone()`, the same day boundary usage is stored by.
+
+## Custom model prices
+
+An account's own unit prices are synced data, not a table: one `sync_objects` row of
+`kind=model_price` per (provider, model name or series). Payload shape and the natural key
+(`syncwire.ModelPriceKey`) come from `syncwire`; validation and matching come from `usagekit`,
+applied once in `sync_entity` (`NewModelPrice`, `ParseModelPrice`, `ModelPriceKey`).
+
+- **Device push.** `sync_svc` derives `scope_sync_id` from the payload and clears the
+  fingerprint, so a client-supplied key is never used. An invalid price is rejected for that
+  item alone. The kind is in `live_natural_key`: the last write on a key wins and the other
+  row is tombstoned. Clearing a price is an ordinary tombstone, which a stale write on the
+  same `sync_id` cannot revive.
+- **Console.** `model_price_svc` writes through `orgwrite`. `/v1/model-prices` (browser
+  session only, CSRF on writes; contracts in `internal/api/modelprice`) serves the price
+  view with matching and price selection already resolved, a series preview, save and clear.
+  A refused save answers 400 `ModelPriceInvalid` with `data.errors[].field` naming the request
+  key.
+- **Consumers** take `ModelPrice().CustomPrices(ctx, userID)` and set it as
+  `usagekit.Catalog.Custom` on their own copy of the catalogue.
+
+Deleting a provider or turning activity statistics off leaves the prices; deleting the
+account removes them with the rest of its sync data.
 
 ## Engine profiles, devices and dispatch
 

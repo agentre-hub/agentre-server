@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -8,13 +9,15 @@ import {
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  HEATMAP_TOUCH_WEEKS,
-  heatmapColumnsFor,
-} from "@/components/stats/Heatmap";
 import * as accountChannel from "@/lib/accountChannel";
 import { api } from "@/lib/api";
-import { ThemeProvider } from "@agentre-hub/agentre-ui";
+import {
+  HEATMAP_DESKTOP_WEEKS,
+  HEATMAP_TOUCH_WEEKS,
+  heatmapColumnsFor,
+  ThemeProvider,
+  TouchProvider,
+} from "@agentre-hub/agentre-ui";
 import i18n from "@/i18n";
 import { edgeClasses } from "./helpers/edge-classes";
 import Overview from "@/pages/Overview";
@@ -185,10 +188,14 @@ function serve(overrides: Record<string, unknown> = {}) {
 }
 
 function renderOverview() {
+  // 与 App 同一条接线：手机视口才打开触屏档。
+  const touch = window.matchMedia("(max-width: 767px)").matches;
   return render(
-    <MemoryRouter initialEntries={["/overview"]}>
-      <Overview />
-    </MemoryRouter>,
+    <TouchProvider touch={touch}>
+      <MemoryRouter initialEntries={["/overview"]}>
+        <Overview />
+      </MemoryRouter>
+    </TouchProvider>,
     { wrapper: ThemeProvider },
   );
 }
@@ -460,6 +467,84 @@ describe("overview: 活跃热力", () => {
     expect(within(legend).getAllByTestId("heat-legend-swatch").length).toBe(5);
     expect(within(legend).getByText("Less")).toBeTruthy();
     expect(within(legend).getByText("More")).toBeTruthy();
+  });
+});
+
+// ── 热力图接到共享组件上的那几样（列数、读数文案） ───────────────────────
+describe("overview: 热力图接线", () => {
+  const realClientWidth = Object.getOwnPropertyDescriptor(
+    Element.prototype,
+    "clientWidth",
+  )!;
+  /** jsdom 没有布局，clientWidth 恒为 0；把真机上量到的那个值摆进去。 */
+  function measure(width: number) {
+    Object.defineProperty(Element.prototype, "clientWidth", {
+      configurable: true,
+      get: () => width,
+    });
+  }
+  afterEach(() => {
+    Object.defineProperty(Element.prototype, "clientWidth", realClientWidth);
+  });
+
+  it("列数跟着左列量到的宽度走，卡头写的是画出来的那一段", async () => {
+    measure(702);
+    serve();
+    renderOverview();
+    await awaitStats();
+
+    const weeks = heatmapColumnsFor(702);
+    expect(weeks).toBeLessThan(HEATMAP_DESKTOP_WEEKS);
+    expect(screen.getAllByTestId("heat-week").length).toBe(weeks);
+    expect(screen.getByText(`Last ${weeks} weeks`)).toBeTruthy();
+  });
+
+  it("宽得下一整年就给满 53 列，卡头写月份区间", async () => {
+    measure(878);
+    serve();
+    renderOverview();
+    await awaitStats();
+
+    expect(screen.getAllByTestId("heat-week").length).toBe(
+      HEATMAP_DESKTOP_WEEKS,
+    );
+    expect(screen.getByText("September 2025 — August 2026")).toBeTruthy();
+  });
+
+  it("桌面悬停报那天的日期与对话条数", async () => {
+    serve();
+    renderOverview();
+    await awaitStats();
+
+    fireEvent.mouseEnter(document.querySelector('[data-day="2026-08-28"]')!);
+    expect(screen.getByTestId("heat-tooltip").textContent).toBe(
+      "Aug 28, 2026 · 11 conversations",
+    );
+  });
+
+  it("手机点一格：中文说「N 个对话」，英文单数说「1 conversation」", async () => {
+    setViewport(true);
+    serve({
+      "/v1/stats/overview": statsResponse({
+        heatmap: {
+          from: "2025-09-01",
+          to: "2026-08-28",
+          days: [{ day: "2026-08-28", count: 1 }],
+        },
+      }),
+    });
+    renderOverview();
+    await awaitStats();
+
+    fireEvent.click(document.querySelector('[data-day="2026-08-28"]')!);
+    expect(screen.getByTestId("heatmap-readout").textContent).toBe(
+      "Aug 28, 2026 (Fri) · 1 conversation",
+    );
+
+    await act(() => i18n.changeLanguage("zh-CN"));
+    expect(screen.getByTestId("heatmap-readout").textContent).toMatch(
+      /（周五） · 1 个对话$/,
+    );
   });
 });
 
@@ -954,7 +1039,7 @@ describe("overview: 移动端", () => {
     ).toBeTruthy();
   });
 
-  it("窄屏页头自己画：☰ · 标题，范围分段作为标题的副行，不在内容区里", async () => {
+  it("窄屏页头自己画：☰ · 标题；范围分段在内容顶部、视图切换之下", async () => {
     setViewport(true);
     serve();
     renderOverview();
@@ -966,26 +1051,19 @@ describe("overview: 移动端", () => {
     expect(
       header.querySelector('button[aria-label="Open menu"]'),
     ).not.toBeNull();
-    const title = within(header).getByRole("heading", {
-      name: "Activity stats",
-    });
-    const rangeGroup = within(header).getByRole("tablist", {
-      name: "Stats range",
-    });
-    // 副行在标题之后。
+    within(header).getByRole("heading", { name: "Activity stats" });
+    expect(within(header).queryByRole("tablist")).toBeNull();
+    const views = screen.getByRole("tablist", { name: "View" });
+    const rangeGroup = screen.getByRole("tablist", { name: "Stats range" });
     expect(
-      title.compareDocumentPosition(rangeGroup) &
+      views.compareDocumentPosition(rangeGroup) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    // 统一的 52px 手机页头（2026-11-20 第 14 项）：范围分段放在页头右端而不是第二行，
-    // 页头钉在滚动区外。
+    // 页头钉在滚动区外，两排控件随内容滚。
     expect(header.getAttribute("data-slot")).toBe("phone-page-header");
     expect(header.closest('[data-slot="phone-page-body"]')).toBeNull();
-    expect(
-      screen
-        .getByTestId("heatmap-grid")
-        .closest('[data-slot="phone-page-body"]'),
-    ).not.toBeNull();
+    for (const el of [rangeGroup, screen.getByTestId("heatmap-grid")])
+      expect(el.closest('[data-slot="phone-page-body"]')).not.toBeNull();
   });
 
   it("窄屏两格可点的摘要带「›」提示，另两格没有", async () => {
@@ -1039,7 +1117,7 @@ describe("overview: 移动端", () => {
 
     await awaitStats();
     expect(screen.getByTestId("heatmap-readout").textContent).toBe(
-      "Tap a cell to see that day",
+      "Tap a day to see it",
     );
 
     // 默认响应里 2026-08-28（周五）有 11 条，2026-08-26（周三）不在 days 列表里，
@@ -1277,8 +1355,9 @@ describe("overview: 触屏热力格与分段", () => {
     serve();
     const { unmount } = renderOverview();
     await screen.findByTestId("heatmap-grid");
-    const header = screen.getByTestId("overview-mobile-header");
-    const tabs = within(header).getAllByRole("tab");
+    const tabs = within(
+      screen.getByRole("tablist", { name: "Stats range" }),
+    ).getAllByRole("tab");
     expect(tabs.length).toBe(3);
     expect(tabs.every((el) => /\bmin-h-11\b/.test(el.className))).toBe(true);
     unmount();

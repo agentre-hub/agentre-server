@@ -46,13 +46,9 @@
     "heatmap": {
       "title": "活跃热力",
       "settings": "统计设置 →",
-      "less": "更少",
-      "more": "更多",
       "weeksShown": "近 {{weeks}} 周",
       "mobileHint": "更长的历史在桌面端看。",
       "readout": {
-        "hint": "点一格看当天",
-        "date": "{{date}}（{{weekday}}）",
         "count_one": "{{count}} 个对话",
         "count_other": "{{count}} 个对话",
         "empty": "没有对话"
@@ -61,11 +57,6 @@
       "busiest": "最活跃的一天",
       "avg": "平均每活跃日",
       "avgSub": "按有活动的天算",
-      "weekday": {
-        "mon": "一",
-        "wed": "三",
-        "fri": "五"
-      },
       "timeZone": "按{{zone}}统计。",
       "timeZoneUnknown": "按服务器时区的自然日统计。"
     },
@@ -87,6 +78,16 @@
       "unassigned": "未归属项目",
       "deleted": "已删除的项目",
       "empty": "还没有项目。"
+    }
+  },
+  "view": {
+    "label": "视图",
+    "sessions": "会话"
+  },
+  "usage": {
+    "notEnabled": {
+      "message": "开启活跃统计后，可以看整个账号的 token 用量和费用。",
+      "action": "去开启"
     }
   }
 }

@@ -45,7 +45,7 @@ func newFakeMachines() *fakeMachines {
 }
 
 func (f *fakeMachines) WithMachine(
-	ctx context.Context, _ int64, fingerprint string, fn func(mirror_svc.ActivityRollupClient) error,
+	ctx context.Context, _ int64, fingerprint string, fn func(mirror_svc.StatsClient) error,
 ) error {
 	f.mu.Lock()
 	f.dialed = append(f.dialed, fingerprint)
@@ -112,6 +112,12 @@ func (stubRollupClient) ActivityRollup(
 	return &agentrewire.ActivityRollupResponse{}, nil
 }
 
+func (stubRollupClient) UsageRollup(
+	context.Context, *agentrewire.UsageRollupRequest,
+) (*agentrewire.UsageRollupResponse, error) {
+	return &agentrewire.UsageRollupResponse{}, nil
+}
+
 // fakePresence 按指纹回答「这台机器现在在不在线」。
 type fakePresence struct {
 	offline map[string]bool
@@ -134,6 +140,11 @@ type fakePuller struct {
 	mu      sync.Mutex
 	pulls   []pulledFrom
 	pullErr map[string]error
+	// tokenPulls / tokenErr 是用量那一半。
+	tokenPulls []pulledFrom
+	tokenErr   map[string]error
+	// tokenChanged 按指纹给出这次用量变没变。
+	tokenChanged map[string]bool
 	// peers 是每次拉取拿到的对端，用来确认它真是拨出来那条连接上的。
 	peers []activity_svc.ActivityPeer
 }
@@ -144,7 +155,7 @@ type pulledFrom struct {
 }
 
 func newFakePuller() *fakePuller {
-	return &fakePuller{pullErr: map[string]error{}}
+	return &fakePuller{pullErr: map[string]error{}, tokenErr: map[string]error{}, tokenChanged: map[string]bool{}}
 }
 
 func (f *fakePuller) Pull(
@@ -155,6 +166,24 @@ func (f *fakePuller) Pull(
 	f.pulls = append(f.pulls, pulledFrom{userID: userID, fingerprint: peerFingerprint})
 	f.peers = append(f.peers, peer)
 	return f.pullErr[peerFingerprint]
+}
+
+func (f *fakePuller) PullTokens(
+	ctx context.Context, userID int64, _ activity_svc.UsagePeer, peerFingerprint string,
+) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	f.tokenPulls = append(f.tokenPulls, pulledFrom{userID: userID, fingerprint: peerFingerprint})
+	return f.tokenChanged[peerFingerprint], f.tokenErr[peerFingerprint]
+}
+
+func (f *fakePuller) pulledTokens() []pulledFrom {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]pulledFrom(nil), f.tokenPulls...)
 }
 
 func (f *fakePuller) pulled() []pulledFrom {
@@ -171,6 +200,8 @@ type activityRig struct {
 	machines *fakeMachines
 	presence *fakePresence
 	puller   *fakePuller
+	// notified 是被通知过「用量更新了」的账号。
+	notified []int64
 }
 
 func newActivityRig(t *testing.T) *activityRig {
@@ -192,7 +223,8 @@ func newActivityRig(t *testing.T) *activityRig {
 
 func (r *activityRig) run(ctx context.Context) error {
 	return activityRound{
-		machines: r.machines, presence: r.presence, puller: r.puller,
+		puller: activity_svc.MachinePuller{Machines: r.machines, Presence: r.presence, Stats: r.puller},
+		notify: func(_ context.Context, userID int64) { r.notified = append(r.notified, userID) },
 	}.run(ctx)
 }
 
@@ -204,6 +236,50 @@ func machine(userID int64, fingerprint string) *device_entity.Device {
 }
 
 // ── 一轮的语义 ─────────────────────────────────────────────────────────────
+
+// Given 一台机器的会话数或用量任一边拉取失败；Then 另一边照样拉，失败照样上交。
+func TestPullActivityRollups_SessionsAndTokensFailIndependently(t *testing.T) {
+	for _, failing := range []string{"sessions", "tokens"} {
+		t.Run(failing, func(t *testing.T) {
+			rig := newActivityRig(t)
+			rig.settings.EXPECT().ListEnabledUserIDs(gomock.Any()).Return([]int64{7}, nil)
+			rig.devices.EXPECT().ListActiveByUsers(gomock.Any(), []int64{7}).Return(map[int64][]*device_entity.Device{
+				7: {machine(7, "fp-a")},
+			}, nil)
+			broken := errors.New("boom")
+			if failing == "sessions" {
+				rig.puller.pullErr["fp-a"] = broken
+			} else {
+				rig.puller.tokenErr["fp-a"] = broken
+			}
+
+			err := rig.run(context.Background())
+
+			require.ErrorIs(t, err, broken)
+			want := []pulledFrom{{userID: 7, fingerprint: "fp-a"}}
+			assert.Equal(t, want, rig.puller.pulled())
+			assert.Equal(t, want, rig.puller.pulledTokens())
+		})
+	}
+}
+
+// 定时的一轮也要让打开着的页面看到新数字：只通知用量变了的账号，一个账号只通知一次——
+// 哪怕同一台机器的会话数没取到。
+func TestPullActivityRollups_NotifiesEachAccountWhoseUsageChangedOnce(t *testing.T) {
+	rig := newActivityRig(t)
+	rig.settings.EXPECT().ListEnabledUserIDs(gomock.Any()).Return([]int64{7, 8, 9}, nil)
+	rig.devices.EXPECT().ListActiveByUsers(gomock.Any(), []int64{7, 8, 9}).Return(map[int64][]*device_entity.Device{
+		7: {machine(7, "fp-7a"), machine(7, "fp-7b")},
+		8: {machine(8, "fp-8")},
+		9: {machine(9, "fp-9")},
+	}, nil)
+	rig.puller.tokenChanged = map[string]bool{"fp-7a": true, "fp-7b": true, "fp-9": true}
+	rig.puller.pullErr["fp-9"] = errors.New("boom")
+
+	require.Error(t, rig.run(context.Background()))
+
+	assert.ElementsMatch(t, []int64{7, 9}, rig.notified)
+}
 
 // Given 一个账号都没开这个开关；When 这一轮到点；Then 一台机器都不拨——
 // 关着开关的账号连「你今天干了什么」这个问题都不该被问到：问出去的那一刻，

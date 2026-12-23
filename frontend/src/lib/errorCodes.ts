@@ -69,9 +69,9 @@ export const ACCOUNT_CODES = {
 } as const;
 
 /**
- * 管理后台段位（31400 起）里账号动作要分支的那几个。
+ * 管理后台段位（31400 起）里账号动作与模型资料要分支的那几个。
  *
- * 这些拒绝服务端只给业务码，界面上写的原因由前端按码翻：对自己 / 别的管理员 /
+ * 账号动作的拒绝服务端只给业务码，界面上写的原因由前端按码翻：对自己 / 别的管理员 /
  * 最后一位管理员 / 已封禁的目标 / 确认邮箱不符。封禁、解封、设为与取消管理员、
  * 删除账号都会回它们（`internal/service/admin_svc`）。
  */
@@ -86,6 +86,14 @@ export const ADMIN_CODES = {
   AdminBannedTarget: 31406,
   /** 删除账号时带的确认邮箱与该账号的邮箱不一致。 */
   AdminConfirmMismatch: 31407,
+  /** 模型资料的表单不合法，data.errors 逐字段给原因。 */
+  AdminModelInvalid: 31410,
+  /** 要添加的模型或系列已存在，data.name 是已有的那一项。 */
+  AdminModelExists: 31411,
+  /** 同一项同一天已有价格，改用「更正」。 */
+  AdminModelPriceExists: 31412,
+  /** 这一项刚被别人改过，刷新再改。 */
+  AdminModelConflict: 31413,
 } as const;
 
 /**
@@ -173,4 +181,13 @@ export const PLUGIN_CODES = {
   PluginVersionConflict: 31601,
   /** 同账号下已添加过相同的市场来源。 */
   PluginSourceExists: 31602,
+} as const;
+
+/**
+ * 自定义单价段位（31900 起）。保存被拒时 data.errors 指出字段与原因（规格
+ * 2026-12-22-token-usage「单价」）。
+ */
+export const MODEL_PRICE_CODES = {
+  /** 单价或系列写法不合法。 */
+  ModelPriceInvalid: 31900,
 } as const;

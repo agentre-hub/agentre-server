@@ -19,6 +19,7 @@ import { deviceLabelText } from "@agentre-hub/agentre-ui";
 import { AGENTRE_UI_NAMESPACE } from "@agentre-hub/agentre-ui/i18n";
 
 import i18n from "@/i18n";
+import { fetchContextWindows } from "@/lib/engineCatalog";
 import { api } from "@/lib/api";
 import { localizeTransportFailure } from "@/lib/writeFailure";
 import { deviceCLIPath, listCLIModelsOn } from "@/lib/cliModels";
@@ -58,6 +59,7 @@ type ModelDTO = {
   name: string;
   enabled: boolean;
   context_window?: number;
+  catalog_context_window?: number;
   max_output?: number;
   text_only?: boolean;
 };
@@ -488,6 +490,7 @@ export function createBrowserEngineSettingsPorts(
       modelId: model.model_id,
       name: model.name,
       contextWindow: model.context_window ?? 0,
+      catalogContextWindow: model.catalog_context_window ?? 0,
       maxOutput: model.max_output ?? 0,
       textOnly: Boolean(model.text_only),
       enabled: model.enabled,
@@ -1007,6 +1010,18 @@ export function createBrowserEngineSettingsPorts(
       };
     },
 
+    // 表单占位用：这一端只知道长度，其余元数据一概没有（known: false）。
+    async lookupModel(modelId) {
+      const windows = await fetchContextWindows([modelId]);
+      return {
+        id: modelId,
+        vendor: "",
+        contextWindow: windows[modelId] ?? 0,
+        maxOutput: 0,
+        known: false,
+      };
+    },
+
     async discoverModels(providerKey) {
       let result: EngineDiscoverResult;
       try {
@@ -1019,11 +1034,16 @@ export function createBrowserEngineSettingsPorts(
         if (reason !== null) throw new Error(reason, { cause: err });
         throw err;
       }
-      return (result.models ?? []).map((model) => ({
+      const models = result.models ?? [];
+      // 长度只来自 server 的模型资料；查不到不挡发现模型。
+      const windows = await fetchContextWindows(
+        models.map((model) => model.modelId),
+      ).catch((): Record<string, number> => ({}));
+      return models.map((model) => ({
         id: model.modelId,
         name: model.name,
         vendor: "",
-        contextWindow: 0,
+        contextWindow: windows[model.modelId] ?? 0,
         maxOutput: 0,
       }));
     },

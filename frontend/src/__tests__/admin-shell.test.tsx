@@ -70,6 +70,7 @@ const ADMIN_NAV = [
   "Devices",
   "Connections",
   "Usage",
+  "Models",
   "Settings",
   "Audit log",
 ];

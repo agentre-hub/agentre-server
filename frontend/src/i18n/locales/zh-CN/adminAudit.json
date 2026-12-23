@@ -32,7 +32,13 @@
     "end_session": "退出单条网页登录",
     "revoke_token": "撤销令牌",
     "close_forward": "关闭端口转发",
-    "update_settings": "修改设置"
+    "update_settings": "修改设置",
+    "add_model": "添加模型",
+    "reprice_model": "调价",
+    "correct_model_price": "更正单价",
+    "change_model_context": "改上下文长度",
+    "restore_model": "恢复内置",
+    "delete_model": "删除模型"
   },
   "detail": {
     "reason": "原因",
@@ -42,7 +48,15 @@
     "changeTo": "到",
     "expand": "展开详情",
     "collapse": "收起详情",
-    "listSeparator": "、"
+    "listSeparator": "、",
+    "model": {
+      "name": "名称",
+      "vendor": "厂商",
+      "price": "价格",
+      "effectiveDate": "生效日期",
+      "source": "来源",
+      "asInput": "按输入价"
+    }
   },
   "empty": {
     "title": "没有记录",

@@ -215,6 +215,7 @@ func (s *engineSvc) writeProviderModels(
 	}); err != nil {
 		return nil, err
 	}
+	addCatalogContext(ctx, &view)
 	return &view, nil
 }
 

@@ -2,6 +2,7 @@ package activity_svc
 
 import (
 	"context"
+	"database/sql"
 	"time"
 
 	"github.com/cago-frame/cago/database/db"
@@ -10,6 +11,7 @@ import (
 	agentrewire "github.com/agentre-hub/agentre/pkg/wire/agentrewire"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/activity_entity"
+	"github.com/agentre-hub/agentre-server/internal/model/entity/user_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/activitystats"
 	"github.com/agentre-hub/agentre-server/internal/repository/activity_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_repo"
@@ -86,20 +88,12 @@ func (s *activitySvc) Pull(
 	//
 	// 行锁让两条路在 user_settings 的同一行上排队：要么这里先落库、关闭随后连新写的
 	// 一起删掉，要么关闭先提交、复核读到「关」，一行都不落。**复核为关不是错误**：
-	// 用户关掉开关不该让定时任务在日志里留一条失败。
-	return db.Ctx(ctx).Transaction(func(tx *gorm.DB) error {
-		txCtx := db.WithContextDB(ctx, tx)
-		enabled, err := user_repo.Settings().ActivityStatsEnabledForUpdate(txCtx, userID)
-		if err != nil {
-			return err
-		}
-		if !enabled {
-			return nil
-		}
+	// 用户关掉开关不该让定时任务在日志里留一条失败。关掉又开启的同样丢弃（sameOptIn）。
+	return storeAnswer(ctx, userID, settings, func(ctx context.Context) error {
 		// 交给仓储的是**同一个** sinceDay：这次答复覆盖的正是 [sinceDay, ∞) 这一段，
 		// 而落库要把这一段整个换掉（维度组合变了、会话被删了，旧行都得跟着走）。
 		if err := activity_repo.Daily().ReplaceBucketsFrom(
-			txCtx, userID, peerFingerprint, sinceDay, buckets,
+			ctx, userID, peerFingerprint, sinceDay, buckets,
 		); err != nil {
 			return err
 		}
@@ -107,6 +101,35 @@ func (s *activitySvc) Pull(
 		// 一个空结果，只在拉到桶时才记时刻，界面上那句「最近一次上报」就会停在一周前，
 		// 把一台完全正常的机器显示成断了——而那个数字存在的全部理由正是让用户看出管子
 		// 断没断。
-		return user_repo.Settings().TouchActivityPull(txCtx, userID, now)
+		return user_repo.Settings().TouchActivityPull(ctx, userID, now)
 	})
+}
+
+// storeAnswer 开一个事务，复核开关（sameOptIn）之后执行 write；复核不过时什么都不写，不算错误。
+//
+// 隔离级别是 READ COMMITTED：替换一段日子是先删后插，默认的 REPEATABLE READ 会让删除锁住相邻
+// 的空隙，几个账号同时落库就互相死锁（刚上线、表还空着时几乎每一笔都是）。这里不需要可重复
+// 读：同一个账号的写入已经在设置行的锁上排队。
+func storeAnswer(
+	ctx context.Context, userID int64, before user_entity.Settings, write func(ctx context.Context) error,
+) error {
+	return db.Ctx(ctx).Transaction(func(tx *gorm.DB) error {
+		ctx := db.WithContextDB(ctx, tx)
+		if same, err := sameOptIn(ctx, userID, before); err != nil || !same {
+			return err
+		}
+		return write(ctx)
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+}
+
+// sameOptIn 在落库的事务里锁住设置行，确认统计仍是取数之前的那一次开启。取数期间关掉的
+// （账号被删时设置行没了，同样读作关）丢弃；关掉又开启的也丢弃：存着的数字已经删光、下界
+// 可能也换了，按旧进度取回来的答复落进去会留下缺口，或带回用户没要的历史。
+func sameOptIn(ctx context.Context, userID int64, before user_entity.Settings) (bool, error) {
+	enabled, err := user_repo.Settings().ActivityStatsEnabledForUpdate(ctx, userID)
+	if err != nil || !enabled {
+		return false, err
+	}
+	now, err := user_repo.Settings().Get(ctx, userID)
+	return err == nil && now.ActivityStatsEnabledAt == before.ActivityStatsEnabledAt, err
 }

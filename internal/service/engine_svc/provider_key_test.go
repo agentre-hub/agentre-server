@@ -17,6 +17,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo/mock_sync_repo"
+	"github.com/agentre-hub/agentre-server/internal/service/model_catalog_svc"
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
@@ -41,6 +42,7 @@ func mustKeys(raw string) *providerkey.Cipher {
 // 用例自己摘掉它（withoutEncryptionKey）。
 func TestMain(m *testing.M) {
 	providerkey.SetDefault(mustKeys(testEncryptionKey))
+	model_catalog_svc.SetDefault(emptyCatalog{})
 	os.Exit(m.Run())
 }
 

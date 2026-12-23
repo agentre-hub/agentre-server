@@ -134,3 +134,21 @@ func TestEncodeSignals_GivenAutomationInbox_ThenItCarriesTheNamedDevicesToEveryC
 		})
 	}
 }
+
+// 用量更新的提醒没有内容，每条连接都收（控制台与桌面端各自重读一次）。
+func TestEncodeSignals_GivenUsageUpdated_ThenEveryConnectionGetsTheTypedNotification(t *testing.T) {
+	want, err := proto.Marshal(&agentrewire.WireFrame{Body: &agentrewire.WireFrame_Notification{
+		Notification: &agentrewire.Notification{Payload: &agentrewire.Notification_AccountUsageUpdated{
+			AccountUsageUpdated: &agentrewire.AccountUsageUpdated{}}}}})
+	require.NoError(t, err)
+	for _, fingerprint := range []string{"", "fp-a"} {
+		sub := &fakeSubscription{ch: make(chan accountchan_svc.Frame, 1)}
+		sub.ch <- accountchan_svc.Frame{Type: accountchan_svc.FrameTypeUsageUpdated}
+		close(sub.ch)
+		frames := make(chan []byte, 1)
+
+		encodeSignals(context.Background(), sub, frames, make(chan struct{}, 1), fingerprint)
+
+		require.Equal(t, want, <-frames)
+	}
+}

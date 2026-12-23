@@ -32,7 +32,13 @@
     "end_session": "End session",
     "revoke_token": "Revoke token",
     "close_forward": "Close port forward",
-    "update_settings": "Update settings"
+    "update_settings": "Update settings",
+    "add_model": "Add model",
+    "reprice_model": "Change price",
+    "correct_model_price": "Correct price",
+    "change_model_context": "Change context length",
+    "restore_model": "Restore built-in model",
+    "delete_model": "Delete model"
   },
   "detail": {
     "reason": "Reason",
@@ -42,7 +48,15 @@
     "changeTo": "to",
     "expand": "Show details",
     "collapse": "Hide details",
-    "listSeparator": ", "
+    "listSeparator": ", ",
+    "model": {
+      "name": "Name",
+      "vendor": "Vendor",
+      "price": "Price",
+      "effectiveDate": "Effective date",
+      "source": "Source",
+      "asInput": "Same as input"
+    }
   },
   "empty": {
     "title": "No entries",

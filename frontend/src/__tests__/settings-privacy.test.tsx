@@ -324,7 +324,16 @@ describe("设置 · 隐私：开启", () => {
         "The date, and how many conversations you started that day",
       ),
     ).toBeTruthy();
+    expect(
+      within(dialog).getByText(
+        "Token usage per model, main line and subagents separately",
+      ),
+    ).toBeTruthy();
     expect(within(dialog).getByText("File paths and cwd")).toBeTruthy();
+    // 面板上的说明也要带上 token 用量与账单。
+    expect(panel.textContent).toContain(
+      "Each of your machines reports its conversation counts and token usage every day. The overview stats and bills run on it.",
+    );
     const backfill = within(dialog).getByRole("checkbox", {
       name: "Also backfill the history already on each machine",
     });
@@ -422,12 +431,18 @@ describe("设置 · 隐私：关闭并删除", () => {
     await screen.findByTestId("privacy-activity-panel");
     const danger = screen.getByTestId("privacy-danger-zone");
     expect(within(danger).getByText("Turn off activity stats")).toBeTruthy();
+    const consequences =
+      "daily counts and token usage already on the server, which empties the bills. Your custom prices are kept.";
+    expect(danger.textContent).toContain(consequences);
     fireEvent.click(
       within(danger).getByRole("button", { name: "Turn off and delete" }),
     );
 
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("Turn off activity stats?")).toBeTruthy();
+    expect(dialog.textContent).toContain(
+      "the daily counts and token usage already on the server are deleted, so the bills are emptied. Your custom prices are kept.",
+    );
     expect(
       within(dialog).getByText(
         "Your saved conversations themselves are not affected.",

@@ -24,7 +24,7 @@
   "privacy": {
     "activity": {
       "title": "活跃统计",
-      "body": "每天从各台机器上报一次对话计数。总览的热力图与三张分布卡用的就是它。",
+      "body": "每天从各台机器上报对话计数与 token 用量。总览的统计和账单用的就是它。",
       "statusOn": "已开启",
       "statusOnAt": "已开启 · 最近一次上报{{time}}",
       "statusOff": "未开启 · 统计只覆盖已保存到账号的对话",
@@ -35,28 +35,29 @@
       "deviceOffline": "离线",
       "danger": {
         "title": "关闭活跃统计",
-        "body": "停止上报，并删除服务端已有的日计数。",
+        "body": "停止上报，并删除服务端已有的日计数与 token 用量，账单随之清空。自定义单价保留。",
         "action": "关闭并删除"
       },
       "enable": {
         "title": "开启活跃统计",
-        "body": "桌面端与 agentred 会开始每天上报一次对话计数。",
+        "body": "桌面端与 agentred 会开始每天上报对话计数与 token 用量。",
         "willReport": "会上报",
         "wontReport": "不会上报",
         "reportDate": "日期，以及当天新建了几条对话",
         "reportDimensions": "所属 Agent、后端、模型",
         "reportProject": "所属项目的同步标识",
+        "reportTokens": "各模型的 token 用量，主线与子代理分开",
         "neverTitles": "对话标题与正文",
         "neverPaths": "文件路径与 cwd",
         "neverPrompts": "提示词与工具入参",
         "backfill": "一并回填各台机器上已有的历史",
         "backfillHint": "离线的机器等它上线后自动补，不用再点一次。",
-        "foot": "随时可以在设置里关掉，关掉会一并删除已上报的计数。",
+        "foot": "随时可以在设置里关掉，关掉会一并删除已上报的计数与 token 用量。",
         "submit": "开启"
       },
       "disable": {
         "title": "关闭活跃统计？",
-        "body": "各台机器停止上报，服务端已有的日计数一并删除。热力图会退回只覆盖已保存的对话。",
+        "body": "各台机器停止上报，服务端已有的日计数与 token 用量一并删除，账单随之清空，自定义单价保留。热力图会退回只覆盖已保存的对话。",
         "note": "已保存的对话本身不受影响。",
         "submit": "关闭并删除"
       }

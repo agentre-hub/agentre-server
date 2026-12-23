@@ -16,6 +16,8 @@ type Model struct {
 	ContextWindow *int64 `json:"context_window,omitempty"`
 	MaxOutput     *int64 `json:"max_output,omitempty"`
 	TextOnly      bool   `json:"text_only"`
+	// CatalogContextWindow 只读（写请求里带了也不认）：模型资料里的长度，context_window 留空时用它。
+	CatalogContextWindow int64 `json:"catalog_context_window,omitempty"`
 }
 type Provider struct {
 	ProviderKey     string  `json:"provider_key"`
@@ -271,3 +273,14 @@ type LeaseRequest struct {
 // 这个包里**唯一**带 key 的应答，只发给本账号仍在用、且在供应商「谁能连到」之内的 agentred，
 // 见 guard_test.go。
 type LeaseResponse = syncwire.LeaseResponse
+
+// ContextWindowsRequest 按模型名问模型资料里的上下文长度（会话用量条的最后一级）。
+type ContextWindowsRequest struct {
+	mux.Meta `path:"/v1/engine/context-windows" method:"GET"`
+	Models   []string `form:"model" binding:"max=200,dive,max=256"`
+}
+
+// ContextWindowsResponse 只含资料里认得的名字。
+type ContextWindowsResponse struct {
+	ContextWindows map[string]int `json:"context_windows"`
+}

@@ -111,6 +111,10 @@ var contentColumnExceptions = map[string]string{
 	// 应用分享记录上的应用展示标题与网页快照摘要，与任何对话内容无关。
 	"app_share_entity.AppShare.Title":         "被分享应用的展示标题",
 	"app_share_entity.AppShare.ContentSHA256": "被分享网页应用 HTML 快照的小写十六进制 SHA-256 摘要",
+	// 管理员在后台填的模型资料：列名里的 context 是模型的上下文长度（一个数字），不是对话。
+	"model_catalog_entity.Adjustment.ContextLength":    "模型的上下文长度",
+	"model_catalog_entity.Adjustment.ContextSourceURL": "上下文长度的来源网址",
+	"model_catalog_entity.Adjustment.ContextCheckedOn": "上下文长度的核对日期",
 }
 
 type entityColumn struct {

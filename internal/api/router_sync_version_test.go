@@ -25,12 +25,14 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/model_catalog_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/sync_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/usage_svc"
 	"github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
-// versionedRoute 是受同步契约版本约束的八条端点。desktop=true 的三条只接受桌面端
-// 上行，其余用 agentred 作为放行的调用方。
+// versionedRoute 是受同步契约版本约束的端点。desktop=true 的只接受桌面端，
+// 其余用 agentred 作为放行的调用方。
 type versionedRoute struct {
 	name    string
 	method  string
@@ -54,6 +56,9 @@ var versionedRoutes = []versionedRoute{
 	{"facts report", http.MethodPost, "/v1/devices/facts", `{"collected_at":1700000000000}`, false, "facts"},
 	{"plugin tool allow", http.MethodPost, syncwire.PathDeviceSelfPluginToolAllow, `{"tool":"read_file"}`, false, "plugin_write"},
 	{"plugin bind person", http.MethodPost, syncwire.PathDeviceSelfPluginPeople, `{"external_id":"u1","name":"Alice","bound_at":1000}`, false, "plugin_write"},
+	{"model catalog", http.MethodGet, syncwire.PathModelCatalog, "", false, "model_catalog"},
+	{"usage overview", http.MethodGet, syncwire.PathUsageOverview + "?range=7d", "", true, "usage"},
+	{"usage bill", http.MethodGet, syncwire.PathUsageBill, "", true, "usage"},
 }
 
 type versionEngineStub struct{ snapshotCalls int }
@@ -120,6 +125,18 @@ type versionHarness struct {
 	facts       *versionFactsStub
 	lease       *leaseStub
 	pluginWrite *versionPluginWriteStub
+	models      *versionModelCatalogStub
+	usage       *versionUsageStub
+}
+
+type versionModelCatalogStub struct {
+	model_catalog_svc.ModelCatalogSvc
+	revisions []string
+}
+
+func (s *versionModelCatalogStub) Read(_ context.Context, revision string) (*syncwire.ModelCatalog, error) {
+	s.revisions = append(s.revisions, revision)
+	return &syncwire.ModelCatalog{Revision: "r1", Unchanged: true}, nil
 }
 
 // newVersionHarness 复用 scope 路由的装配（真路由树 + 真鉴权 + 假设备），只把
@@ -131,7 +148,15 @@ func newVersionHarness(t *testing.T, leaseQuota int64) *versionHarness {
 	h := &versionHarness{
 		sync: &desktopWriteSync{}, engineSvc: &versionEngineStub{}, facts: &versionFactsStub{},
 		lease: &leaseStub{}, pluginWrite: &versionPluginWriteStub{},
+		models: &versionModelCatalogStub{},
+		usage:  &versionUsageStub{},
 	}
+	prevUsage := usage_svc.Usage()
+	usage_svc.SetDefault(h.usage)
+	t.Cleanup(func() { usage_svc.SetDefault(prevUsage) })
+	prevModels := model_catalog_svc.ModelCatalog()
+	model_catalog_svc.SetDefault(h.models)
+	t.Cleanup(func() { model_catalog_svc.SetDefault(prevModels) })
 	prevSync := sync_svc.Default()
 	sync_svc.SetDefault(h.sync)
 	t.Cleanup(func() { sync_svc.SetDefault(prevSync) })
@@ -178,6 +203,10 @@ func (h *versionHarness) calls(service string) int {
 		return h.facts.reportCalls
 	case "plugin_write":
 		return h.pluginWrite.calls
+	case "model_catalog":
+		return len(h.models.revisions)
+	case "usage":
+		return len(h.usage.asked)
 	}
 	return 0
 }
@@ -210,7 +239,7 @@ func versionStr(s string) *string { return &s }
 // 相等。写死一个字面量只会在下一次升版本时让这条用例莫名其妙地变绿（它曾经是 0.2.0）。
 const otherContractVersion = syncwire.ContractVersion + "-other"
 
-func TestRouter_SyncVersionIsRequiredOnTheEightContractEndpoints(t *testing.T) {
+func TestRouter_SyncVersionIsRequiredOnTheContractEndpoints(t *testing.T) {
 	variants := []struct {
 		name   string
 		header *string
@@ -287,7 +316,7 @@ func TestRouter_AuthAndPermissionRefusalsComeBeforeTheVersionCheck(t *testing.T)
 		}
 	}
 
-	// 三条上行还多一层：非桌面端在版本检查之前就该 403。
+	// 只给桌面端的还多一层：别的设备在版本检查之前就该 403。
 	for _, rt := range versionedRoutes {
 		if !rt.desktop {
 			continue
@@ -374,7 +403,7 @@ func TestRouter_EndpointsOutsideTheContractNeverAnswer426(t *testing.T) {
 }
 
 // 逐条走真路由树：不带版本时答 426 的**恰好**是契约里的那几条。新增同步端点忘了装检查、
-// 或者给别的端点误装了检查，都会在这里红。桌面端与 agentred 两种身份都试，因为三条上行
+// 或者给别的端点误装了检查，都会在这里红。桌面端与 agentred 两种身份都试，因为有几条
 // 只放行桌面端。只认浏览器会话的端点在这里停在 401，由各自的用例守着（它们不带版本，
 // 见 testutils.SetSyncVersion）。
 func TestRouter_ExactlyTheContractEndpointsRequireTheSyncVersion(t *testing.T) {

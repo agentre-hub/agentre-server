@@ -9,6 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentre-hub/agentre/pkg/usagekit"
+
+	"github.com/agentre-hub/agentre-server/internal/service/model_catalog_svc/mock_model_catalog_svc"
+
 	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/agentre-hub/agentre/pkg/wire/agentrewire"
 	"github.com/cago-frame/cago/pkg/consts"
@@ -950,4 +954,28 @@ func TestWrite_GivenInvalidOpenClawEngineRow_ThenDeleteStillGoesThrough(t *testi
 		}), preview)
 		require.NoError(t, err)
 	}
+}
+
+// 模型文档同时给出「实际会用的长度」：填过的就是填的数，留空的从模型资料查。
+func TestList_GivenModels_ThenEffectiveContextWindowIsFilledOrFromCatalogue(t *testing.T) {
+	mock := mock_model_catalog_svc.NewMockModelCatalogSvc(gomock.NewController(t))
+	mock.EXPECT().Current(gomock.Any()).Return(usagekit.Catalog{Models: []usagekit.ModelEntry{
+		{Name: "openai/gpt-5.1", ContextLength: 123000}, {Name: "glm-5.4", ContextLength: 600000},
+	}}, nil).AnyTimes()
+	useCatalog(t, mock)
+	h := setupWith(t, append(fixtureRows(), &sync_entity.SyncObject{
+		ID: 9001, UserID: userID, Kind: sync_entity.KindLLMProvider, SyncID: "prov-follow",
+		Payload: `{"name":"F","type":"anthropic","models":[{"model_key":"f","model_id":"glm-5.4","name":"F","enabled":true}]}`,
+	}))
+
+	resp, err := h.do(t, fromAgentred, list(agentrewire.CtlKind_CTL_KIND_MODEL), false)
+
+	require.NoError(t, err)
+	byModel := map[string]*agentrewire.CtlModel{}
+	for _, item := range resp.GetList().GetItems() {
+		byModel[item.GetModel().GetModelId()] = item.GetModel()
+	}
+	assert.EqualValues(t, 400000, byModel["openai/gpt-5.1"].GetEffectiveContextWindow(), "填过的优先")
+	assert.EqualValues(t, 0, byModel["glm-5.4"].GetContextWindow())
+	assert.EqualValues(t, 600000, byModel["glm-5.4"].GetEffectiveContextWindow())
 }

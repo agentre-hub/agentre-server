@@ -103,7 +103,12 @@ func (s *syncSvc) Push(ctx context.Context, in PushInput) (*PushOutput, error) {
 	reasons := make([]string, len(in.Items))
 	items := append([]PushItem(nil), in.Items...)
 	var needs int64
-	for i, item := range items {
+	for i := range items {
+		// 单价的自然键由载荷算出，不采信上行带来的那一个；后面的校验、查重与落库都用这一份。
+		if items[i].Kind == syncwire.KindModelPrice {
+			items[i] = withModelPriceKey(items[i])
+		}
+		item := items[i]
 		// 校验不通过只拒这一条：整批拒会把上行端的队列永久堵死，见
 		// PushRejectReasonKind 一族常量的注释。
 		reasons[i] = rejectReason(ctx, item)
@@ -317,6 +322,11 @@ func rejectReason(ctx context.Context, item PushItem) string {
 	// 自然键合并；而桌面端的 buildPushItem 删除分支刻意不读本地行（行可能已经软删），
 	// 因此路径记录的墓碑上行本来就不带 project_sync_id。
 	if item.DeletedAt == 0 && !hasNaturalKeyColumns(item.Kind, item.ScopeSyncID, item.AgentredFingerprint) {
+		// 单价的键是从载荷算出来的（withModelPriceKey），算不出就是载荷不合法。
+		if item.Kind == syncwire.KindModelPrice {
+			logger.Ctx(ctx).Warn("sync model price rejected", zap.String("syncId", item.SyncID))
+			return PushRejectReasonPayload
+		}
 		return PushRejectReasonKind
 	}
 	err := syncwire.GuardPayload(item.Kind, item.Payload)
@@ -331,6 +341,19 @@ func rejectReason(ctx context.Context, item PushItem) string {
 		return PushRejectReasonPayload
 	}
 	return ""
+}
+
+// withModelPriceKey 把一条单价上行的自然键换成服务端从载荷算出的那一个。墓碑与不合法的
+// 载荷没有键：墓碑不占自然键，不合法的随后被 rejectReason 拒掉。
+func withModelPriceKey(item PushItem) PushItem {
+	item.ScopeSyncID, item.AgentredFingerprint = "", ""
+	if item.DeletedAt > 0 {
+		return item
+	}
+	if price, err := sync_entity.ParseModelPrice(item.Payload); err == nil {
+		item.ScopeSyncID = sync_entity.ModelPriceKey(price.ProviderKey, price.Name)
+	}
+	return item
 }
 
 // originFingerprintOf 把凭据里的设备号解成这台机器的指纹。设备行查不到时交回空串
@@ -391,7 +414,8 @@ type viewRow struct {
 // 要么撞键不合并、直接让整批 INSERT 撞唯一键，要么合并了库里却不拦。
 func hasNaturalKey(kind string) bool {
 	switch kind {
-	case sync_entity.KindProjectLocation, syncwire.KindDevicePref, syncwire.KindDeviceCLIPath:
+	case sync_entity.KindProjectLocation, syncwire.KindDevicePref, syncwire.KindDeviceCLIPath,
+		syncwire.KindModelPrice:
 		return true
 	}
 	return false
@@ -401,13 +425,16 @@ func hasNaturalKey(kind string) bool {
 //
 //   - project_location（项目, 设备）、device_cli_path（运行时类型, 设备）：ScopeSyncID 与
 //     AgentredFingerprint 都要有；
-//   - device_pref 的自然键只有设备指纹，ScopeSyncID 恒空。
+//   - device_pref 的自然键只有设备指纹，ScopeSyncID 恒空；
+//   - model_price 的自然键只有 ScopeSyncID（syncwire.ModelPriceKey），指纹恒空。
 func hasNaturalKeyColumns(kind, scopeSyncID, fingerprint string) bool {
 	switch kind {
 	case syncwire.KindDevicePref:
 		return fingerprint != ""
 	case sync_entity.KindProjectLocation, syncwire.KindDeviceCLIPath:
 		return scopeSyncID != "" && fingerprint != ""
+	case syncwire.KindModelPrice:
+		return scopeSyncID != ""
 	}
 	return true
 }

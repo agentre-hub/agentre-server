@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   BarChart3,
@@ -20,21 +20,20 @@ import {
 } from "@/components/console";
 import {
   Button,
+  Heatmap,
+  HeatmapLegend,
+  HEATMAP_DESKTOP_WEEKS,
   SegmentedControl,
   SegmentedControlItem,
   Skeleton,
   cn,
   orgRuntimeLabel,
+  useHeatmapWeeks,
   useUiTranslation,
 } from "@agentre-hub/agentre-ui";
 import AppShell, { IdentityUnstableStrip } from "@/components/AppShell";
 import { PhonePage, PhonePageHeader } from "@/components/PhonePageHeader";
-import {
-  Heatmap,
-  HeatmapLegend,
-  HEATMAP_DESKTOP_WEEKS,
-  useHeatmapWeeks,
-} from "@/components/stats/Heatmap";
+import { useUsageViews } from "@/components/stats/usageViews";
 import { useIsMobile } from "@/components/use-is-mobile";
 import { useAccountChannel } from "@/hooks/use-account-channel";
 import { useAliveEffect } from "@/hooks/use-alive-effect";
@@ -63,6 +62,16 @@ import {
 /** 设置页的隐私页签：热力卡头与 scope 说明条都指到这里。 */
 const PRIVACY_SETTINGS_PATH = "/settings?section=privacy";
 
+/** 总览的四个视图；`sessions` 是默认，不写进地址。 */
+const VIEWS = ["sessions", "tokens", "bill", "prices"] as const;
+type View = (typeof VIEWS)[number];
+
+function viewOf(value: string | null): View {
+  return (VIEWS as readonly string[]).includes(value ?? "")
+    ? (value as View)
+    : "sessions";
+}
+
 /**
  * `/v1/workspace/agents` 的一行：成员生效的引擎配置（成员 › 部门链 › 账号默认）与派发规则
  * （不带项目）判下来此刻有没有设备能跑它。R19：path / cli_path / env_json 在这一层就没有对应
@@ -76,6 +85,66 @@ interface AgentItem {
   engine: { sync_id: string; name: string; runtime: string };
   engine_follows: boolean;
   runnable: boolean;
+}
+
+// ── 内容顶部的视图切换 ──────────────────────────────────────────────────
+function ViewSwitch({
+  value,
+  onChange,
+  touch,
+}: {
+  value: View;
+  onChange: (next: View) => void;
+  touch: boolean;
+}) {
+  const { t } = useTranslation();
+  const { t: uiT } = useUiTranslation();
+  const labels: Record<View, string> = {
+    sessions: t("overview.view.sessions"),
+    tokens: uiT("usage.view.tokens"),
+    bill: uiT("usage.view.bill"),
+    prices: uiT("usage.view.prices"),
+  };
+  return (
+    <SegmentedControl
+      aria-label={t("overview.view.label")}
+      value={value}
+      onValueChange={(next) => onChange(next as View)}
+    >
+      {VIEWS.map((view) => (
+        <SegmentedControlItem
+          key={view}
+          value={view}
+          className={touch ? "min-h-11" : undefined}
+        >
+          {labels[view]}
+        </SegmentedControlItem>
+      ))}
+    </SegmentedControl>
+  );
+}
+
+/** 还没有登记任何设备：各个要靠机器上报的视图都先说这一句。 */
+function RegisterDeviceFirst() {
+  const { t } = useTranslation();
+  return (
+    <div
+      data-testid="stats-new-account"
+      className="flex min-w-0 flex-wrap items-center gap-3 rounded-lg bg-status-waiting-bg px-3.5 py-2.5"
+    >
+      <Monitor
+        aria-hidden="true"
+        className="size-[15px] shrink-0 text-status-waiting"
+      />
+      <span className="min-w-0 text-xs text-status-waiting-text">
+        {t("overview.stats.newAccount.text")}
+      </span>
+      <span className="flex-1" />
+      <Button asChild size="xs">
+        <Link to="/devices">{t("overview.stats.newAccount.action")}</Link>
+      </Button>
+    </div>
+  );
 }
 
 // ── 顶栏右侧的范围分段控件 ───────────────────────────────────────────────
@@ -252,6 +321,14 @@ export default function Overview() {
   const isMobile = useIsMobile();
   const { status: identityStatus } = useMe();
 
+  const [searchParams, setSearchParams] = useSearchParams();
+  const view = viewOf(searchParams.get("view"));
+  const showView = (next: View) => {
+    if (next === view) return;
+    setSearchParams(next === "sessions" ? {} : { view: next });
+  };
+  const usageViews = useUsageViews(view === "sessions" ? null : view);
+
   const [range, setRange] = useState<StatsRange>("30d");
   /** 手动重试用的一次性游标：改它即让取数 effect 重跑一轮。 */
   const [reloadKey, setReloadKey] = useState(0);
@@ -358,7 +435,15 @@ export default function Overview() {
    * 画几列由**左列实测的宽度**说了算，不是由视口断点说了算：侧栏收起、右边那栏
    * 在不在、容器的 max-w 封顶都会改这个宽度，而它们都不体现在视口宽上。
    */
-  const { ref: heatmapRef, weeks: heatmapWeeks } = useHeatmapWeeks(isMobile);
+  const { ref: heatmapRef, weeks: heatmapWeeks } = useHeatmapWeeks();
+  const heatDays = stats?.heatmap.days;
+  /** 某一天的读数。手机是图下方那一行（「12 个对话」/「没有对话」），桌面是悬停浮层。 */
+  const heatReading = (count: number) => {
+    if (!isMobile) return t("overview.stats.unit.conversations", { count });
+    return count > 0
+      ? t("overview.stats.heatmap.readout.count", { count })
+      : t("overview.stats.heatmap.readout.empty");
+  };
 
   const monthRange = useMemo(() => {
     if (!stats) return "";
@@ -380,8 +465,8 @@ export default function Overview() {
   /** 一条历史都没有：连续活跃 / 活跃天此时给不出有意义的 0。 */
   const noHistory = summary !== undefined && summary.conversations_total === 0;
 
-  const content = (
-    <div className="mx-auto w-full max-w-[1200px] space-y-4">
+  const sessions = (
+    <>
       {/* 范围收窄时页顶一条说明覆盖全页，不逐卡重复。 */}
       {stats?.scope === "saved" ? (
         <div
@@ -405,24 +490,7 @@ export default function Overview() {
         </div>
       ) : null}
 
-      {freshAccount ? (
-        <div
-          data-testid="stats-new-account"
-          className="flex min-w-0 flex-wrap items-center gap-3 rounded-lg bg-status-waiting-bg px-3.5 py-2.5"
-        >
-          <Monitor
-            aria-hidden="true"
-            className="size-[15px] shrink-0 text-status-waiting"
-          />
-          <span className="min-w-0 text-xs text-status-waiting-text">
-            {t("overview.stats.newAccount.text")}
-          </span>
-          <span className="flex-1" />
-          <Button asChild size="xs">
-            <Link to="/devices">{t("overview.stats.newAccount.action")}</Link>
-          </Button>
-        </div>
-      ) : null}
+      {freshAccount ? <RegisterDeviceFirst /> : null}
 
       {statsError !== null ? (
         <>
@@ -589,9 +657,11 @@ export default function Overview() {
                 {/* 取数前后是同一张网格，只是没有颜色——845px 的网格不该在取到数
                       那一刻凭空出现，把整页往下顶一大截。 */}
                 <Heatmap
+                  label={t("overview.stats.heatmap.title")}
                   to={stats?.heatmap.to ?? todayUTC()}
                   weeks={heatmapWeeks}
-                  days={stats?.heatmap.days}
+                  days={heatDays}
+                  formatCount={heatReading}
                 />
                 <HeatmapLegend />
                 {isMobile ? (
@@ -745,6 +815,36 @@ export default function Overview() {
           </div>
         </>
       )}
+    </>
+  );
+
+  const rangeControl =
+    view === "sessions" ? (
+      <RangeSwitch value={range} onChange={setRange} touch={isMobile} />
+    ) : (
+      usageViews.control
+    );
+  /** 「先登记一台设备」：单价不靠机器上报，不说。会话视图用它自己的摘要判。 */
+  const noDevice = devices !== null && !devices.some(runsSessions);
+
+  const content = (
+    <div className="mx-auto w-full max-w-[1200px] space-y-4">
+      {/* 手机上视图切换与时间控件各占一行。 */}
+      <div>
+        <ViewSwitch value={view} onChange={showView} touch={isMobile} />
+      </div>
+      {isMobile && rangeControl ? (
+        // 没开启统计 / 没有数据时控件自己不画，这一行不该留下空档。
+        <div className="empty:hidden">{rangeControl}</div>
+      ) : null}
+      {view === "sessions" ? (
+        sessions
+      ) : (
+        <>
+          {noDevice && view !== "prices" ? <RegisterDeviceFirst /> : null}
+          <div role="tabpanel">{usageViews.body}</div>
+        </>
+      )}
     </div>
   );
 
@@ -754,15 +854,8 @@ export default function Overview() {
       // 手机页头自己画，「网络不稳定」细条由 PhonePage 的 strip 槽摆在页头正下方。
       ownStrip={isMobile}
       title={t("nav.stats")}
-      /*
-        窄屏顶栏不摆页面自己的控件：390 宽的手机上「标题 + 三档范围 + 头像 +
-        两颗图标按钮」放不下，量下来范围控件直接压在头像与语言按钮上，标题被截成
-        一个字。它因此下沉到内容第一行（与 Chat 的 ownHeader 同一条思路：移动端是
-        另一棵树，不是压扁的桌面端）。
-      */
-      right={
-        isMobile ? undefined : <RangeSwitch value={range} onChange={setRange} />
-      }
+      // 窄屏顶栏摆不下时间控件（390 宽放不下「标题 + 三档范围」），它下沉到内容顶部。
+      right={isMobile ? undefined : rangeControl}
       flush={isMobile}
     >
       {isMobile ? (
@@ -771,13 +864,10 @@ export default function Overview() {
             identityStatus === "unstable" ? <IdentityUnstableStrip /> : null
           }
           header={
-            /* 手机页头自己画（ownHeader）：☰ · 标题 · 范围分段。范围放在页头右端，
-               页头因此与其它手机页同为 52px 一条（2026-11-20 第 14 项）。 */
             <PhonePageHeader
               testId="overview-mobile-header"
               leading={<MobileNavButton />}
               title={t("nav.stats")}
-              trailing={<RangeSwitch value={range} onChange={setRange} touch />}
             />
           }
         >

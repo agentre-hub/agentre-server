@@ -442,3 +442,117 @@ describe("admin audit", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });
+
+describe("admin audit of model catalogue changes", () => {
+  const MODEL_ITEMS = {
+    ...RESPONSE,
+    items: [
+      {
+        id: 31,
+        created_at: AT,
+        actor: ACTOR_ADA,
+        action: "correct_model_price",
+        object: { type: "model", id: "", name: "example-large-5" },
+        ip: "203.0.113.7",
+        detail: {
+          name: "example-large-5",
+          prices: [
+            {
+              before: {
+                effective_from: "2026-09-01",
+                input: 5,
+                output: 25,
+                cache_read: 0.5,
+                cache_write_5m: null,
+                cache_write_1h: null,
+                source_url: "https://example.com/old",
+              },
+              after: {
+                effective_from: "2026-09-02",
+                input: 5.5,
+                output: 25,
+                cache_read: 0.5,
+                cache_write_5m: null,
+                cache_write_1h: null,
+                source_url: "https://example.com/new",
+              },
+            },
+          ],
+        },
+      },
+      {
+        id: 30,
+        created_at: AT,
+        actor: ACTOR_ADA,
+        action: "add_model",
+        object: { type: "model", id: "", name: "sample-*" },
+        ip: "203.0.113.7",
+        detail: {
+          name: "sample-*",
+          vendor: "Sample Labs",
+          context: {
+            before: null,
+            after: { length: 1050000, source_url: "https://example.com/ctx" },
+          },
+        },
+      },
+    ],
+    total: 2,
+  };
+
+  it("Given model changes, Then each is labelled and its detail reads name, before and after, effective date and source", async () => {
+    await i18n.changeLanguage("zh-CN");
+    mockedApi.mockResolvedValue(MODEL_ITEMS);
+    renderAudit();
+    const corrected = await screen.findByTestId("audit-row-31");
+    expect(within(corrected).getByText("更正单价")).toBeTruthy();
+    expect(
+      within(screen.getByTestId("audit-row-30")).getByText("添加模型"),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("audit-expand-31"));
+    const price = screen.getByTestId("audit-detail-31").textContent!;
+    for (const part of [
+      "example-large-5",
+      "生效日期",
+      "2026-09-01",
+      "2026-09-02",
+      "输入",
+      "5.5",
+      "缓存读取",
+      "写入 1 小时",
+      "https://example.com/old",
+      "https://example.com/new",
+    ])
+      expect(price).toContain(part);
+
+    fireEvent.click(screen.getByTestId("audit-expand-30"));
+    const added = screen.getByTestId("audit-detail-30").textContent!;
+    for (const part of [
+      "Sample Labs",
+      "上下文长度",
+      "1,050,000",
+      "https://example.com/ctx",
+    ])
+      expect(added).toContain(part);
+    await i18n.changeLanguage("en");
+  });
+
+  it("Given the action filter, Then every model operation can be chosen", async () => {
+    mockedApi.mockResolvedValue(RESPONSE);
+    renderAudit();
+    await screen.findByTestId("admin-audit-table");
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "Action" }), {
+      key: "ArrowDown",
+    });
+    for (const label of [
+      "Add model",
+      "Change price",
+      "Correct price",
+      "Change context length",
+      "Restore built-in model",
+      "Delete model",
+    ])
+      expect(await screen.findByRole("option", { name: label })).toBeTruthy();
+  });
+});

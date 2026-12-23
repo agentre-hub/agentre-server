@@ -33,6 +33,7 @@ import {
   AccountChannelDevicePresence,
   AccountChannelMirrorChanged,
   AccountChannelSyncVersion,
+  AccountChannelUsageUpdated,
   ProtobufAccountChannelCodec,
   type AccountChannelCodec,
   type AccountChannelSignal,
@@ -42,6 +43,7 @@ export {
   AccountChannelDevicePresence,
   AccountChannelMirrorChanged,
   AccountChannelSyncVersion,
+  AccountChannelUsageUpdated,
 } from "@agentre-hub/agentre-wire";
 
 /**
@@ -55,6 +57,7 @@ const AccountChannelKnownTypes = [
   AccountChannelSyncVersion,
   AccountChannelMirrorChanged,
   AccountChannelDevicePresence,
+  AccountChannelUsageUpdated,
 ] as const;
 
 type AccountChannelFrame = AccountChannelSignal;

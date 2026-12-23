@@ -70,6 +70,16 @@ var adminRoutes = []adminRoute{
 	{http.MethodGet, "/v1/admin/overview/service", ""},
 	// 保存设置的审计由 setting_svc 在同一个事务里写：一次保存只改一个分节。
 	{http.MethodPut, "/v1/admin/settings", audit_entity.ActionUpdateSettings},
+	// 模型资料的审计由 model_catalog_svc 在同一个事务里写；带 dry_run 的请求不写库也不记。
+	{http.MethodGet, "/v1/admin/models", ""},
+	{http.MethodGet, "/v1/admin/models/name-preview", ""},
+	{http.MethodPost, "/v1/admin/models", audit_entity.ActionAddModel},
+	{http.MethodPost, "/v1/admin/models/reprice", audit_entity.ActionRepriceModel},
+	{http.MethodPost, "/v1/admin/models/correct", audit_entity.ActionCorrectModelPrice},
+	{http.MethodPost, "/v1/admin/models/delete-price", audit_entity.ActionCorrectModelPrice},
+	{http.MethodPost, "/v1/admin/models/context", audit_entity.ActionChangeModelContext},
+	{http.MethodPost, "/v1/admin/models/restore", audit_entity.ActionRestoreModel},
+	{http.MethodPost, "/v1/admin/models/delete", audit_entity.ActionDeleteModel},
 }
 
 type adminSessionFixture struct {

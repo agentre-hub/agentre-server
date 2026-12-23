@@ -1,25 +1,23 @@
+import {
+  EventContextWindowUpdated,
+  EventDone,
+  EventUsage,
+  EventUsageRecorded,
+} from "@agentre-hub/agentre-wire";
 import type {
   PickerProvider,
   TranscriptMessage,
 } from "@agentre-hub/agentre-ui";
 
 /**
- * 「这条会话此刻算作用哪个模型、它的上下文窗口多大」—— 事件流答不出时的兜底。
+ * 「这条会话此刻算作用哪个模型、它的上下文窗口多大」。
  *
- * ## 为什么需要它
+ * 取值顺序（agentre spec「上下文长度」）：后端实测（> 0）→ 供应商模型里填的 →
+ * 模型资料 → 不知道。wire 上 `context_window_updated` 的 `tokens: 0` 带模型 =
+ * 后端没有自己的数字、此刻在跑的是这个模型，之前报过的作废。
  *
- * wire 上这两样都有长时间缺席的档：
- *
- *   - **模型**只挂在终态帧上（`usage` 帧没有这个字段），一轮跑着的时候没有；
- *   - **窗口**本该由 `context_window_updated` / `usage.contextWindow` 带来，而
- *     dev 环境的持久帧里这两样一条都没有 —— agentred 确实探到了窗口
- *     （fanout 日志里有 `ContextWindowUpdated:1`），却把那一跳 emit 成了
- *     `{"kind":"session_status","sessionStatus":{"contextWindow":N}}`，wire 上
- *     没有这个 kind，共享包认不出。修正源属于 agentre 仓。
- *
- * 桌面端两样都不受影响，因为它根本不看事件流：`chat_svc` 的
- * `resolveContextWindowWithRuntime` 有四级兜底，`latestAssistantModel` 从落库的
- * 消息里取模型。控制台手上只有帧，所以在这里补上同形的一条链。
+ * 模型名与系列的匹配归 server（`/v1/engine/context-windows` 与供应商列表上的
+ * `catalog_context_window`），浏览器只按模型 ID 原样取数，不自己匹配。
  *
  * 纯函数，不碰任何宿主设施：目录怎么来（REST 的 `/v1/engine/providers`，见
  * `lib/engineCatalog`）由调用方解决，这里只认共享包的 `PickerProvider`。
@@ -77,57 +75,114 @@ export function modelChoiceChangedSinceLastUse(
   return false;
 }
 
+export interface SessionContextReport {
+  /** 后端实测的窗口；0 = 没有。 */
+  window: number;
+  /** 事件流里最后说出的在跑模型；空串 = 没说过。 */
+  model: string;
+}
+
 /**
- * 目录里那个模型 ID 的上下文窗口；查不到（模型不在目录里、或目录没报窗口）是 0。
+ * 从事件流里取实测窗口与在跑的模型。模型的来路按先后：`context_window_updated`
+ * 带的、记账帧 `usage_recorded`（只算主线；轮中打开时预览帧早已过去，靠它）、终态
+ * 帧 `done`。
  *
- * 按 `modelId` 而不是 `modelKey` 查：这条链上两个入参都是模型 **ID** —— 终态帧带
- * 的是运行时上报的 ID，pill 解析出来的那一格（`ProviderPillState.modelId`）也是。
- * 同一个 ID 出现在多家供应商下时取第一个命中：窗口是模型自身的属性，同一个模型
- * 换一家接入不会变大变小；真不一致时也没有第二条判据可用。
+ * `silentDoneVoids`（Claude Code）：它的实测值只来自用户自己的 CLI 设置，每轮终态
+ * 帧都会带上；一轮收尾没带，说明没有 —— 以前版本按查表结果落下的数字随之作废。
  */
-function catalogContextWindow(
-  catalog: readonly PickerProvider[],
+export function sessionContextReport(
+  frames: readonly { event?: unknown }[],
+  silentDoneVoids = false,
+): SessionContextReport {
+  let window = 0;
+  let model = "";
+  let reportedThisTurn = false;
+  for (const frame of frames) {
+    const event = (frame.event ?? {}) as {
+      kind?: string;
+      tokens?: number;
+      contextWindow?: number;
+      model?: string;
+      subagent?: boolean;
+    };
+    switch (event.kind) {
+      case EventContextWindowUpdated:
+        if (event.tokens && event.tokens > 0) {
+          window = event.tokens;
+          reportedThisTurn = true;
+        } else if (event.model) window = 0;
+        if (event.model) model = event.model;
+        break;
+      case EventUsage:
+        if (event.contextWindow && event.contextWindow > 0) {
+          window = event.contextWindow;
+          reportedThisTurn = true;
+        }
+        break;
+      case EventUsageRecorded:
+        if (!event.subagent && event.model) model = event.model;
+        break;
+      case EventDone:
+        if (event.model) {
+          model = event.model;
+          if (silentDoneVoids && !reportedThisTurn) window = 0;
+        }
+        reportedThisTurn = false;
+        break;
+      default:
+        break;
+    }
+  }
+  return { window, model };
+}
+
+export interface ContextWindowInput {
+  /** 后端实测的窗口（`sessionContextReport`）。0 = 没有。 */
+  runtimeWindow: number;
+  /** 引擎目录（`toPickerCatalog`：每个模型的数字是「填的，留空取资料」）。 */
+  catalog: readonly PickerProvider[];
+  /** 这条会话此刻生效的供应商；同一个模型 ID 在几家都有时以它为准。 */
+  providerKey?: string;
+  /** 此刻在跑的模型，没有时是上一次真的用过的（`lastUsedModelId`）。 */
+  lastUsedModelId: string;
+  /** 这条会话此刻钉着 / 跟随解析到的模型（底栏那颗 pill 的 `modelId`）。 */
+  pinnedModelId: string;
+  /** 目录里没有的模型名在 server 模型资料里查到的长度。 */
+  catalogWindows?: Readonly<Record<string, number>>;
+}
+
+/** 目录里叫这个 ID 的那个模型上的数字；会话自己的供应商优先。 */
+function providerModelWindow(
+  input: ContextWindowInput,
   modelId: string,
 ): number {
-  if (!modelId) return 0;
-  for (const provider of catalog) {
+  const own = input.catalog.find((p) => p.providerKey === input.providerKey);
+  const mine = own?.models.find((m) => m.modelId === modelId);
+  if (mine) return mine.contextWindow ?? 0;
+  for (const provider of input.catalog) {
     const model = provider.models.find((m) => m.modelId === modelId);
     if (model?.contextWindow) return model.contextWindow;
   }
   return 0;
 }
 
-export interface ContextWindowInput {
-  /** 事件流归约出来的那一格（`reduceSessionState` 的 contextWindow）。0 = 没探到。 */
-  runtimeWindow: number;
-  catalog: readonly PickerProvider[];
-  /** 这条会话上一次真的用过的模型（`lastUsedModelId`）。 */
-  lastUsedModelId: string;
-  /** 这条会话此刻钉着 / 跟随解析到的模型（底栏那颗 pill 的 `modelId`）。 */
-  pinnedModelId: string;
-}
-
 /**
  * 这条会话该按多大的窗口画进度条；答不出是 0（整块不摆）。
  *
- * 次序与桌面端 `resolveContextWindowWithRuntime` 同序，逐级同义：
- *
- *   1. **runtime 上报的窗口** —— 桌面端是会话行上那一格，本站是事件流归约出来的
- *      同一个值（两者都由 runtime 探测后写下，是这条链上唯一的实测值）。
- *   2. **上一次真的用过的模型**查目录 —— 已经发生过的事实，比配置更贴近这条会话
- *      真正在烧的那个窗口（续轮换过模型时尤其）。
- *   3. **此刻钉着的模型**查目录 —— 一轮都还没跑过时唯一说得出话的。
- *
- * 桌面端在 1 与 2 之间还有一级「有效 LLM 配置自带的 ContextWindow」（那是供应商
- * 配置上的显式覆盖值）。本站没有对应物：REST 目录上的 `context_window` 已经是
- * 2 / 3 查的那一格，再列一级只是把同一个数查两遍。
- *
- * 查不到就是 0，不编一个分母出来 —— 一条按错误上限画的进度条比没有进度条更糟，
- * 它会让用户在还早的时候就以为快满了（或反过来）。
+ * 实测值优先，然后是供应商模型上的数字，最后才按模型名查资料。每一级都先看在跑（或上一次
+ * 用过）的模型，再看会话钉着的：后端报的名字可能带日期后缀，在供应商里对不上，这时用户在
+ * 钉着的那个模型上填的数字仍然优先于资料，与桌面端相同。查不到就是 0，不编一个分母出来。
  */
 export function resolveContextWindow(input: ContextWindowInput): number {
   if (input.runtimeWindow > 0) return input.runtimeWindow;
-  const used = catalogContextWindow(input.catalog, input.lastUsedModelId);
-  if (used > 0) return used;
-  return catalogContextWindow(input.catalog, input.pinnedModelId);
+  const models = [input.lastUsedModelId, input.pinnedModelId].filter(Boolean);
+  for (const model of models) {
+    const window = providerModelWindow(input, model);
+    if (window > 0) return window;
+  }
+  for (const model of models) {
+    const window = input.catalogWindows?.[model];
+    if (window) return window;
+  }
+  return 0;
 }

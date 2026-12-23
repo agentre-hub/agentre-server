@@ -21,6 +21,20 @@ type ActivityRollupClient interface {
 	) (*agentrewire.ActivityRollupResponse, error)
 }
 
+// UsageRollupClient 是同一条统计通道的另一半：按天的 token 用量合计，同样只有日期、
+// 维度与数字。单独一个接口，让会话数与用量两条拉取各自只够得着自己那一个方法。
+type UsageRollupClient interface {
+	UsageRollup(
+		ctx context.Context, req *agentrewire.UsageRollupRequest,
+	) (*agentrewire.UsageRollupResponse, error)
+}
+
+// StatsClient 是 WithMachine 交给调用方的统计通道：两种滚存，不含任何转录方法。
+type StatsClient interface {
+	ActivityRollupClient
+	UsageRollupClient
+}
+
 // WithMachine 拨一条通往这台机器的短连接，把它交给 fn，**无论成败都收掉**。
 //
 // 与 Imports.WithPeer / Sessions.DeleteOnMachine 同一条路子：每次自己拨、用完就收，
@@ -32,10 +46,10 @@ type ActivityRollupClient interface {
 // 机器联系不上时交出 ErrMachineOffline，fn 一次都不跑：调用方据此跳过这台机器
 // （它回来时下一轮自然被拉到），而不是把它记成一次失败。
 func (s *Supervisor) WithMachine(
-	ctx context.Context, userID int64, fingerprint string, fn func(ActivityRollupClient) error,
+	ctx context.Context, userID int64, fingerprint string, fn func(StatsClient) error,
 ) error {
 	return s.withShortConn(ctx, machineKey{userID: userID, fingerprint: fingerprint}, s.cfg.CallTimeout,
 		func(conn *machineConn) error { return fn(conn) })
 }
 
-var _ ActivityRollupClient = (*machineConn)(nil)
+var _ StatsClient = (*machineConn)(nil)

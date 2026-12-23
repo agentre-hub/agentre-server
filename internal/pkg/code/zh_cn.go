@@ -118,6 +118,10 @@ var zhCN = map[int]string{
 	AdminConfirmMismatch:        "确认邮箱与这个账号的邮箱不一致",
 	AdminCurrentSession:         "不能结束自己正在使用的这条登录",
 	AdminDeviceFilterTooWide:    "符合条件的设备太多，请再加上设备类型或版本筛选",
+	AdminModelInvalid:           "有些内容填得不对，请检查标出的地方",
+	AdminModelExists:            "这个模型或系列已经在表里了",
+	AdminModelPriceExists:       "这一天已经有价格了，请改用「更正」",
+	AdminModelConflict:          "这一项刚被别人改过，请刷新后再改",
 	AppShareDomainNotConfigured: "服务端未配置应用域名，暂时无法开启分享",
 	AppShareNotFound:            "分享不存在",
 	AppShareAgentAckRequired:    "请先确认访客的操作可能会调用 agent 后再开启分享",
@@ -179,4 +183,6 @@ var zhCN = map[int]string{
 	ReviewNoCode:                "无代码审阅没有可合并的分支",
 	ReviewAttachmentMissing:     "附件「%s」尚未上传",
 	ReviewCommentCannotWithdraw: "该评论不能撤回",
+
+	ModelPriceInvalid: "这个单价不能保存，请检查标出的字段",
 }

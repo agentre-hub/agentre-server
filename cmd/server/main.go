@@ -32,6 +32,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/device_token_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/git_repo_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/keycheck_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/model_catalog_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/personal_token_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/portforward_link_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/setting_repo"
@@ -109,9 +110,11 @@ func main() {
 	agent_session_repo.RegisterDeleteTodo(agent_session_repo.NewDeleteTodo())
 	webauthn_credential_repo.RegisterWebAuthnCredential(webauthn_credential_repo.NewWebAuthnCredential())
 	activity_repo.RegisterDaily(activity_repo.NewDaily())
+	activity_repo.RegisterTokenDaily(activity_repo.NewTokenDaily())
 	user_repo.RegisterSettings(user_repo.NewSettings())
 	audit_repo.RegisterAudit(audit_repo.NewAudit())
 	setting_repo.RegisterSetting(setting_repo.NewSetting())
+	model_catalog_repo.RegisterAdjustment(model_catalog_repo.NewAdjustment())
 	admin_repo.RegisterAccount(admin_repo.NewAccount())
 	engine_svc.SetDefault(engine_svc.New())
 	setting_svc.SetDefault(setting_svc.New(serverCfg.PublicURL, audit_svc.Audit()))
@@ -205,6 +208,8 @@ func main() {
 		// 订阅当场摘掉，不必等进程被 SIGKILL。
 		Registry(task.PortForwardResident()).
 		Registry(task.GitRepoResident()).
+		// 有人看用量时的后台拉取同理：先不再收读取请求，再取消正在拉的并等它们收尾。
+		Registry(task.UsageRefreshResident()).
 		Registry(cago.FuncComponent(web.MountSPA)).
 		RegistryCancel(mux.HTTP(deps.Router)).
 		// 中继排空**必须**注册在 mux 之后:cago 按注册逆序关组件,于是它排在 mux

@@ -95,6 +95,11 @@ func (c *machineConn) SessionList(ctx context.Context, request *agentrewire.Sess
 	return wirecall.SessionList(ctx, c, request)
 }
 
+// UsageRollup 拉这台机器上按 (天 × 维度组合) 的 token 用量。
+func (c *machineConn) UsageRollup(ctx context.Context, request *agentrewire.UsageRollupRequest) (*agentrewire.UsageRollupResponse, error) {
+	return wirecall.UsageRollup(ctx, c, request)
+}
+
 // ActivityRollup 拉这台机器上按 (天 × 维度组合) 的会话计数。
 //
 // 它与镜像那几个方法住在同一条连接上,但答的是完全不同的东西:回包里只有天、几个不透

@@ -274,7 +274,31 @@ func TestPull_SwitchedOffDuringTheRoundTripWritesNothing(t *testing.T) {
 func stillEnabled(f *fixture) {
 	f.db.ExpectBegin()
 	f.settings.EXPECT().ActivityStatsEnabledForUpdate(gomock.Any(), testUserID).Return(true, nil)
+	f.settings.EXPECT().Get(gomock.Any(), testUserID).
+		Return(user_entity.Settings{UserID: testUserID, ActivityStatsEnabled: true}, nil)
 	f.db.ExpectCommit()
+}
+
+// 取数期间关掉又开启：存着的计数已经删光、下界也可能换了，按旧开关取回来的答复要丢弃。
+func TestPull_SwitchedOffAndOnAgainDuringTheRoundTripWritesNothing(t *testing.T) {
+	f := setup(t)
+	peer := &stubPeer{response: &agentrewire.ActivityRollupResponse{
+		Buckets: []*agentrewire.ActivityDailyBucket{{Day: day(3), SessionCount: 3}},
+	}}
+	f.settings.EXPECT().Get(gomock.Any(), testUserID).Return(user_entity.Settings{
+		UserID: testUserID, ActivityStatsEnabled: true, ActivityStatsEnabledAt: 100,
+	}, nil)
+	f.daily.EXPECT().LatestDay(gomock.Any(), testUserID, testFingerprint).Return("", nil)
+	f.db.ExpectBegin()
+	f.settings.EXPECT().ActivityStatsEnabledForUpdate(gomock.Any(), testUserID).Return(true, nil)
+	f.settings.EXPECT().Get(gomock.Any(), testUserID).Return(user_entity.Settings{
+		UserID: testUserID, ActivityStatsEnabled: true, ActivityStatsEnabledAt: 200, ActivityBackfillFrom: day(0),
+	}, nil)
+	f.db.ExpectCommit()
+	// ReplaceBucketsFrom 与 TouchActivityPull 都没有期望：碰到就红。
+
+	require.NoError(t, Activity().Pull(f.ctx, testUserID, peer, testFingerprint))
+	assert.NoError(t, f.db.ExpectationsWereMet())
 }
 
 // TestPull_ReplacesExactlyTheWindowItAskedFor 把「问的那一段」与「换掉的那一段」钉成

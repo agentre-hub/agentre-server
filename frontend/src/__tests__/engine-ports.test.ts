@@ -1427,7 +1427,7 @@ describe("模型图片输入能力（text_only ↔ textOnly）", () => {
     expect(turnedOff.textOnly).toBe(true);
   });
 
-  it("discoverModels 不带能力位，且浏览器宿主不实现 previewModels / lookupModel", async () => {
+  it("discoverModels 不带能力位，且浏览器宿主不实现 previewModels", async () => {
     serve({
       "GET /v1/devices": () => devicesResponse(),
     });
@@ -1437,7 +1437,6 @@ describe("模型图片输入能力（text_only ↔ textOnly）", () => {
 
     const adapter = ports();
     expect(adapter.previewModels).toBeUndefined();
-    expect(adapter.lookupModel).toBeUndefined();
 
     const discovered = await adapter.discoverModels!("p1");
     expect(discovered).toEqual([

@@ -33,6 +33,7 @@ type fixture struct {
 	ctx      context.Context
 	settings *mock_user_repo.MockSettingsRepo
 	daily    *mock_activity_repo.MockDailyRepo
+	tokens   *mock_activity_repo.MockTokenDailyRepo
 	summary  *mock_agent_session_repo.MockSummaryRepo
 	save     *mock_agent_session_repo.MockSaveRepo
 	db       sqlmock.Sqlmock
@@ -52,10 +53,12 @@ func setup(t *testing.T) *fixture {
 		daily:    mock_activity_repo.NewMockDailyRepo(ctrl),
 		summary:  mock_agent_session_repo.NewMockSummaryRepo(ctrl),
 		save:     mock_agent_session_repo.NewMockSaveRepo(ctrl),
+		tokens:   mock_activity_repo.NewMockTokenDailyRepo(ctrl),
 		db:       dbMock,
 	}
 	user_repo.RegisterSettings(f.settings)
 	activity_repo.RegisterDaily(f.daily)
+	activity_repo.RegisterTokenDaily(f.tokens)
 	agent_session_repo.RegisterSummary(f.summary)
 	agent_session_repo.RegisterSave(f.save)
 	return f

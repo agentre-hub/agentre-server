@@ -33,6 +33,8 @@ func encodeNotification(signal accountchan_svc.Frame) ([]byte, error) {
 		notification.Payload = &agentrewire.Notification_AccountAutomationInbox{AccountAutomationInbox: &agentrewire.AccountAutomationInbox{
 			DeviceFingerprints: signal.Devices,
 		}}
+	case accountchan_svc.FrameTypeUsageUpdated:
+		notification.Payload = &agentrewire.Notification_AccountUsageUpdated{AccountUsageUpdated: &agentrewire.AccountUsageUpdated{}}
 	default:
 		return nil, fmt.Errorf("unknown account channel signal %q", signal.Type)
 	}

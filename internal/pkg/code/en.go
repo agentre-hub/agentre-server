@@ -110,6 +110,10 @@ var en = map[int]string{
 	AdminConfirmMismatch:        "the confirm email does not match this account's email",
 	AdminCurrentSession:         "you cannot end the session you are currently using",
 	AdminDeviceFilterTooWide:    "too many devices match; narrow it down by kind or version",
+	AdminModelInvalid:           "some fields are invalid; check the ones marked",
+	AdminModelExists:            "this model or series is already listed",
+	AdminModelPriceExists:       "a price already takes effect on that day; correct it instead",
+	AdminModelConflict:          "someone else just changed this entry; refresh and try again",
 	AppShareDomainNotConfigured: "this server has not configured an app domain for sharing",
 	AppShareNotFound:            "app share not found",
 	AppShareAgentAckRequired:    "confirm that visitors may trigger agents before sharing this app",
@@ -171,4 +175,6 @@ var en = map[int]string{
 	ReviewNoCode:                "reviews without code cannot be merged",
 	ReviewAttachmentMissing:     "attachment %q has not been uploaded",
 	ReviewCommentCannotWithdraw: "this comment cannot be withdrawn",
+
+	ModelPriceInvalid: "this price cannot be saved; check the marked field",
 }

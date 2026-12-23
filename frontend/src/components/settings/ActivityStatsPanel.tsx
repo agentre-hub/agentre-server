@@ -447,6 +447,7 @@ function EnableDialog({
               t("settings.privacy.activity.enable.reportDate"),
               t("settings.privacy.activity.enable.reportDimensions"),
               t("settings.privacy.activity.enable.reportProject"),
+              t("settings.privacy.activity.enable.reportTokens"),
             ]}
           />
           <ReportList
