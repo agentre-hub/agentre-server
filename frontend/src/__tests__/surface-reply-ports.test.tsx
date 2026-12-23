@@ -6,6 +6,7 @@ import type {
 import { describe, expect, it, vi } from "vitest";
 
 import { useSurfaceReplyPorts } from "@/components/session/useSurfaceReplyPorts";
+import type { SessionViewStatus } from "@/lib/sessionView";
 
 const input: SendSurfaceReplyInput = {
   sessionId: 1,
@@ -22,20 +23,29 @@ const input: SendSurfaceReplyInput = {
 const queued = { getSnapshot: () => [], subscribe: () => () => {} };
 
 function setup(unavailableReason?: string) {
-  const base = { openExternalURL: vi.fn() } as unknown as TranscriptPorts;
+  const base = {
+    openExternalURL: vi.fn(),
+    callPluginPage: vi.fn(),
+    fillComposer: vi.fn(),
+  } as unknown as TranscriptPorts;
   const sendRef = {
     current: vi.fn<(input: SendSurfaceReplyInput) => Promise<void>>(
       async () => {},
     ),
   };
   const view = renderHook(
-    (props: { base: TranscriptPorts; reason?: string }) =>
+    (props: {
+      base: TranscriptPorts;
+      reason?: string;
+      status: SessionViewStatus;
+    }) =>
       useSurfaceReplyPorts(props.base, {
         unavailableReason: props.reason,
+        status: props.status,
         sendRef,
         queued,
       }),
-    { initialProps: { base, reason: unavailableReason } },
+    { initialProps: { base, reason: unavailableReason, status: "connected" } },
   );
   return { base, sendRef, view };
 }
@@ -72,12 +82,26 @@ describe("useSurfaceReplyPorts", () => {
     expect(sendRef.current).not.toHaveBeenCalled();
   });
 
+  it("Given 设备不在线，When 插件自带页面要写，Then 调工具与填输入框都收走，恢复后又有", () => {
+    const { base, view } = setup();
+    expect(view.result.current.callPluginPage).toBe(base.callPluginPage);
+    expect(view.result.current.fillComposer).toBe(base.fillComposer);
+
+    view.rerender({ base, reason: "机器离线", status: "machineOffline" });
+    expect(view.result.current.callPluginPage).toBeUndefined();
+    expect(view.result.current.fillComposer).toBeUndefined();
+    expect(view.result.current.openExternalURL).toBe(base.openExternalURL);
+
+    view.rerender({ base, reason: undefined, status: "connected" });
+    expect(view.result.current.callPluginPage).toBe(base.callPluginPage);
+  });
+
   it("Given 什么都没变，When 宿主重新渲染，Then 端口还是同一个对象；原因变了才换", () => {
     const { base, view } = setup();
     const first = view.result.current;
-    view.rerender({ base, reason: undefined });
+    view.rerender({ base, reason: undefined, status: "connected" });
     expect(view.result.current).toBe(first);
-    view.rerender({ base, reason: "未连接" });
+    view.rerender({ base, reason: "未连接", status: "connected" });
     expect(view.result.current).not.toBe(first);
   });
 });

@@ -5,9 +5,14 @@ import type {
 } from "@agentre-hub/agentre-ui";
 import { useMemo, type RefObject } from "react";
 
+import { isComposeReadonly } from "@/components/session/SessionComposerBand";
+import type { SessionViewStatus } from "@/lib/sessionView";
+
 export interface SurfaceReplyPortsParams {
   /** 此刻不能发送的真实原因（已本地化）；能发送时不给。 */
   unavailableReason?: string;
+  /** 输入框换成只读条的那几档里，插件自带页面不能调工具，也不能填输入框。 */
+  status: SessionViewStatus;
   sendRef: RefObject<(input: SendSurfaceReplyInput) => Promise<void>>;
   /** 还排着队、没有进入对话的回话。 */
   queued: NonNullable<SurfaceRepliesPort["queued"]>;
@@ -19,11 +24,15 @@ export interface SurfaceReplyPortsParams {
  */
 export function useSurfaceReplyPorts(
   base: TranscriptPorts,
-  { unavailableReason, sendRef, queued }: SurfaceReplyPortsParams,
+  { unavailableReason, status, sendRef, queued }: SurfaceReplyPortsParams,
 ): TranscriptPorts {
+  const composeReadonly = isComposeReadonly(status);
   return useMemo(
     () => ({
       ...base,
+      ...(composeReadonly
+        ? { callPluginPage: undefined, fillComposer: undefined }
+        : null),
       surfaceReplies: {
         unavailableReason,
         async send(input) {
@@ -33,6 +42,6 @@ export function useSurfaceReplyPorts(
         queued,
       },
     }),
-    [base, queued, sendRef, unavailableReason],
+    [base, composeReadonly, queued, sendRef, unavailableReason],
   );
 }

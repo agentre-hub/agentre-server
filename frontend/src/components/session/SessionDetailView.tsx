@@ -2161,6 +2161,7 @@ export default function SessionDetailView({
 
   const transcriptPorts = useSurfaceReplyPorts(decisions.transcriptPorts, {
     unavailableReason: surfaceReplyUnavailableReason,
+    status,
     sendRef: sendSurfaceReplyRef,
     queued: steerQueue.queuedSurfaceReplies,
   });
