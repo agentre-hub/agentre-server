@@ -306,7 +306,7 @@ func TestInstall_UpdateExistingPluginPreservesUserFields(t *testing.T) {
 	assert.Equal(t, "2.0.0", got.Payload.Version)
 	assert.False(t, got.Payload.Enabled, "更新不得改变原有启停状态")
 	assert.Equal(t, map[string]string{"theme": "compact"}, got.Payload.Config)
-	assert.Equal(t, map[string]string{"render": "allow"}, got.Payload.ToolModes)
+	assert.Empty(t, got.Payload.ToolModes, "新版本没有工具服务")
 	assert.Equal(t, []string{"agent-1"}, got.Payload.AgentSyncIDs)
 	assert.Equal(t, []int64{15}, f.broadcasted)
 }

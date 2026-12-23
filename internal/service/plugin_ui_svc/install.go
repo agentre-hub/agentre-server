@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -340,7 +342,9 @@ func buildNewPluginPayload(
 		Enabled:     !req.Disabled,
 		Source:      preview.Source,
 		Manifest:    preview.Manifest,
+		Config:      defaultConfig(preview.Manifest.Config),
 		Placement:   placement,
+		Link:        linkForManifest(nil, syncwire.PluginManifest{}, preview.Manifest),
 	}
 	raw, err := marshalAndGuardPluginPayload(ctx, payload)
 	if err != nil {
@@ -375,6 +379,13 @@ func buildUpdatedPluginPayload(
 	if len(cur.Config) > 0 {
 		fields["config"] = pruneConfigForManifest(cur.Config, preview.Manifest.Config)
 	}
+	if link := linkForManifest(cur.Link, cur.Manifest, preview.Manifest); link != nil {
+		fields["link"] = link
+	}
+	// 没有工具服务就没有工具，原来的工具设置不再指向任何东西。
+	if len(preview.Manifest.Servers) == 0 && len(cur.ToolModes) > 0 {
+		fields["tool_modes"] = map[string]string{}
+	}
 	mergedStr, err := orgwrite.MergeFields(curRaw, fields)
 	if err != nil {
 		return syncwire.PluginPayload{}, "", i18n.NewError(ctx, code.InvalidParameter)
@@ -387,6 +398,46 @@ func buildUpdatedPluginPayload(
 		return syncwire.PluginPayload{}, "", err
 	}
 	return merged, mergedStr, nil
+}
+
+// defaultConfig 取清单给出的普通配置默认值；密钥的默认值不进同步。
+func defaultConfig(schema []syncwire.PluginConfigItem) map[string]string {
+	out := map[string]string{}
+	for _, item := range schema {
+		if !item.Secret && item.Default != "" {
+			out[item.Key] = item.Default
+		}
+	}
+	return out
+}
+
+// linkForManifest 给出安装或更新后的事件订阅与回调权限，规则与桌面端自己安装时相同：第一次
+// 声明的事件、答复与审批默认打开，开新会话要先选 agent、默认关着；用户已有的选择不改，新版本
+// 不再声明的也留着。existing 为 nil 时按清单取默认；清单没有事件与回调时原样返回 existing。
+func linkForManifest(existing *syncwire.PluginLink, before, after syncwire.PluginManifest) *syncwire.PluginLink {
+	if len(after.Events) == 0 && len(after.Callbacks) == 0 {
+		return existing
+	}
+	out := syncwire.PluginLink{IncludeBody: after.EventBody}
+	if existing != nil {
+		out = *existing
+	} else {
+		before = syncwire.PluginManifest{}
+	}
+	events := map[string]bool{}
+	maps.Copy(events, out.Events)
+	for _, event := range after.Events {
+		if _, chosen := events[event]; !chosen && !slices.Contains(before.Events, event) {
+			events[event] = true
+		}
+	}
+	out.Events = events
+	added := func(callback string) bool {
+		return slices.Contains(after.Callbacks, callback) && !slices.Contains(before.Callbacks, callback)
+	}
+	out.Can.Reply = out.Can.Reply || added(pluginspec.CallbackReply)
+	out.Can.Approve = out.Can.Approve || added(pluginspec.CallbackApprove)
+	return &out
 }
 
 // pruneConfigForManifest 在插件更新时只保留新清单里仍然声明为非密钥的配置键，避免旧版本
