@@ -8,7 +8,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError, ApiTimeoutError, ApiUnavailableError } from "@/lib/api";
 import i18n from "@/i18n";
 import { relayClientPool } from "@/lib/relayClientPool";
-import { createBrowserEngineSettingsPorts } from "@/lib/enginePorts";
+import {
+  createBrowserEngineSettingsPorts,
+  SCAN_TIMEOUT_MS,
+} from "@/lib/enginePorts";
 import { ensureRelayTicket } from "@/lib/relayTicket";
 import { syncVersionsDetails } from "./helpers/sync-versions";
 
@@ -1447,5 +1450,100 @@ describe("模型图片输入能力（text_only ↔ textOnly）", () => {
       },
     ]);
     expect(discovered[0].textOnly).toBeUndefined();
+  });
+});
+
+/**
+ * 规格 2026-12-18「扫描 CLI」控制台一侧：控制台没有本机，经中继问账号下能跑会话的在线
+ * 设备。判断建哪些、写什么默认值都在共享包，这里只把各台的答复映射过去。
+ */
+describe("scanCLIs", () => {
+  function devices(...rows: Array<Record<string, unknown>>) {
+    mockedApi.mockImplementation(async (path) => {
+      if (path === "/v1/devices") return { devices: rows };
+      throw new Error(`unexpected ${String(path)}`);
+    });
+  }
+  const device = (over: Record<string, unknown>) => ({
+    ...devicesResponse().devices[1],
+    display_name: "",
+    ...over,
+  });
+
+  it("Given online, offline and broken devices, When scanning, Then each reports its own state and browsers are left out", async () => {
+    devices(
+      device({
+        kind: "desktop",
+        fingerprint: "a",
+        name: "host",
+        display_name: "studio",
+      }),
+      device({ fingerprint: "b", name: "build-01" }),
+      device({ fingerprint: "c", name: "laptop", online: false }),
+      devicesResponse().devices[2],
+    );
+    // 按设备顺序发出：第一台答，第二台断。
+    relay.request
+      .mockResolvedValueOnce({
+        items: [
+          { backendType: "claudecode", status: "recognized" },
+          { backendType: "codex", status: "unchecked" },
+        ],
+      })
+      .mockRejectedValueOnce(new Error("relay closed"));
+
+    expect(await ports().scanCLIs?.()).toEqual([
+      { name: "studio", status: "scanned", clis: [{ type: "claudecode" }] },
+      { name: "build-01", status: "failed", clis: [] },
+      { name: "laptop", status: "offline", clis: [] },
+    ]);
+    expect(relayTargets()).toEqual(["a", "b"]);
+    expect(relay.request.mock.calls[0][0]).toBe(rpcMethods.engineScan);
+  });
+
+  it("Given a device that never answers, When scanning, Then it is given up on and the rest is still returned", async () => {
+    vi.useFakeTimers();
+    try {
+      devices(device({ fingerprint: "a", name: "stuck" }));
+      relay.connect.mockReturnValue(new Promise(() => {}));
+      const pending = ports().scanCLIs?.();
+      await vi.advanceTimersByTimeAsync(SCAN_TIMEOUT_MS);
+      expect(await pending).toEqual([
+        { name: "stuck", status: "failed", clis: [] },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("Given two machines with the same name, When scanning, Then their names can be told apart", async () => {
+    devices(
+      device({
+        id: 11,
+        kind: "desktop",
+        fingerprint: "a",
+        name: "mac",
+        online: false,
+      }),
+      device({
+        id: 12,
+        kind: "agentred",
+        fingerprint: "b",
+        name: "mac",
+        online: false,
+      }),
+    );
+
+    const names = (await ports().scanCLIs?.())?.map((d) => d.name) ?? [];
+    expect(new Set(names).size).toBe(2);
+  });
+
+  it("Given nobody is online, When scanning, Then no relay ticket is minted", async () => {
+    devices(device({ online: false, name: "laptop" }));
+
+    expect(await ports().scanCLIs?.()).toEqual([
+      { name: "laptop", status: "offline", clis: [] },
+    ]);
+    expect(mockedEnsureRelayTicket).not.toHaveBeenCalled();
   });
 });

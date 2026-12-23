@@ -5,6 +5,7 @@ import {
 } from "@agentre-hub/agentre-wire";
 import type {
   BackendType,
+  CLIScanDeviceView,
   EngineDeviceStatusView,
   EngineID,
   EngineProfileView,
@@ -14,10 +15,19 @@ import type {
   ProviderView,
 } from "@agentre-hub/agentre-ui";
 
+import { deviceLabelText } from "@agentre-hub/agentre-ui";
+import { AGENTRE_UI_NAMESPACE } from "@agentre-hub/agentre-ui/i18n";
+
+import i18n from "@/i18n";
 import { api } from "@/lib/api";
 import { localizeTransportFailure } from "@/lib/writeFailure";
 import { deviceCLIPath, listCLIModelsOn } from "@/lib/cliModels";
-import { fetchDevices, type DeviceItem } from "@/lib/devices";
+import {
+  fetchDevices,
+  machineLabelLookup,
+  runsSessions,
+  type DeviceItem,
+} from "@/lib/devices";
 import { fetchDevicePrefs } from "@/lib/devicePrefs";
 import { withRelayClient } from "@/lib/relayClientPool";
 import { machineTarget } from "@/lib/relayTarget";
@@ -170,6 +180,17 @@ type EngineRPCResult = {
 
 type EngineDiscoverResult = {
   models: Array<{ modelId: string; name?: string }>;
+};
+
+/** 同名设备标签的后缀文案归共享包（agentreUi 命名空间）。 */
+const uiT = i18n.getFixedT(null, AGENTRE_UI_NAMESPACE);
+
+/** 一台设备最多等这么久（建连接 + 应答），免得一台卡住的设备拖住整次扫描。 */
+export const SCAN_TIMEOUT_MS = 10_000;
+
+/** engine.scan 的应答；status 只有这两种说法（agentre internal/pkg/wireinbound）。 */
+type EngineScanResult = {
+  items: Array<{ backendType: string; status: "recognized" | "unchecked" }>;
 };
 
 export interface BrowserEngineSettingsMessages {
@@ -626,6 +647,39 @@ export function createBrowserEngineSettingsPorts(
     );
   }
 
+  async function scanDevice(
+    device: DeviceItem,
+    name: string,
+  ): Promise<CLIScanDeviceView> {
+    if (!device.online || !device.fingerprint) {
+      return { name, status: "offline", clis: [] };
+    }
+    let expire: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const result = await Promise.race([
+        relayCall<EngineScanResult>(device.fingerprint, rpcMethods.engineScan),
+        new Promise<never>((_, reject) => {
+          expire = setTimeout(
+            () => reject(new Error("engine scan timed out")),
+            SCAN_TIMEOUT_MS,
+          );
+        }),
+      ]);
+      return {
+        name,
+        status: "scanned",
+        clis: result.items
+          .filter((item) => item.status === "recognized")
+          .map((item) => ({ type: item.backendType })),
+      };
+    } catch (err) {
+      console.warn("engine scan failed", err);
+      return { name, status: "failed", clis: [] };
+    } finally {
+      clearTimeout(expire);
+    }
+  }
+
   async function fetchProfiles(): Promise<ProfileDTO[]> {
     const response = await api<{ profiles: ProfileDTO[] }>(
       "/v1/engine/profiles",
@@ -875,6 +929,19 @@ export function createBrowserEngineSettingsPorts(
         body: JSON.stringify(updateProfileBody(input)),
       });
       return profileView(updated, await fetchProviders());
+    },
+
+    // 控制台没有本机，所以不看 localOnly：问账号下每一台能跑会话的在线设备。
+    async scanCLIs() {
+      const devices = await fetchDevices();
+      const machines = devices.filter(runsSessions);
+      // 同名的机器带上后缀，否则「没有回应」分不清说的是哪台。
+      const labels = machineLabelLookup(devices);
+      return Promise.all(
+        machines.map((device) =>
+          scanDevice(device, deviceLabelText(labels.partsOf(device), uiT)),
+        ),
+      );
     },
 
     async deleteEngineProfile(id) {

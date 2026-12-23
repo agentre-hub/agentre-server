@@ -358,6 +358,7 @@ export default function Settings() {
       body = (
         <EngineProfilesPanel
           ports={ports}
+          autoAdd
           refreshSignal={refreshSignal}
           onOpenDevice={openDevice}
           layer={target === null ? "list" : "editor"}
@@ -484,6 +485,8 @@ export default function Settings() {
           ) : (
             <EngineProfilesPanel
               ports={ports}
+              // 账号还没有任何引擎配置时，按在线设备上已装的 CLI 自动建好。
+              autoAdd
               refreshSignal={refreshSignal}
               onOpenDevice={openDevice}
               onOpenLlmProviders={() => setSection("providers")}
