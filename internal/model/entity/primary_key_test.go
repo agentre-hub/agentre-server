@@ -21,6 +21,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/git_repo_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/keycheck_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/personal_token_entity"
+	"github.com/agentre-hub/agentre-server/internal/model/entity/plugin_ui_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/portforward_link_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/setting_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
@@ -53,6 +54,7 @@ func allEntities() []any {
 		&git_repo_entity.GitRepo{},
 		&keycheck_entity.KeyCheck{},
 		&personal_token_entity.PersonalToken{},
+		&plugin_ui_entity.PluginUIFile{},
 		&portforward_link_entity.PortForwardLink{},
 		&setting_entity.Setting{},
 		&sync_entity.DeviceLocalPath{},

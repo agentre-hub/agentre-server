@@ -15,6 +15,13 @@ var (
 	errInvalidRequest   = errors.New("invalid plugin source request")
 	errUnavailable      = errors.New("plugin source unavailable")
 	errChecksumMismatch = errors.New("plugin archive checksum mismatch")
+	errPreviewStale     = errors.New("plugin source changed since preview")
+	errStorageFull      = errors.New("plugin UI storage quota exceeded")
+
+	// ErrInvalidHash 表示请求的 sha256 不是 64 位小写十六进制。
+	ErrInvalidHash = errors.New("invalid plugin UI file sha256")
+	// ErrFileNotFound 表示当前账号下不存在该界面文件。
+	ErrFileNotFound = errors.New("plugin UI file not found")
 )
 
 // ManifestError 表示取到的内容不是一个合法的插件，Problem 指出是哪一项。

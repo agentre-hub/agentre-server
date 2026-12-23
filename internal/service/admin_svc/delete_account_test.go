@@ -20,6 +20,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/attachment_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/audit_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/plugin_ui_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/user_svc"
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
@@ -339,4 +340,34 @@ func TestDeleteAccount_GivenItCommits_ThenPurgesAttachmentDirOutsideTx(t *testin
 	require.NoError(t, f.svc().DeleteAccount(ctx, adminActor(), 9, "bob@example.com"))
 	assert.Equal(t, []int64{9}, att.purged)
 	assert.Equal(t, []bool{false}, att.inTx)
+}
+
+type deletePluginUIFiles struct {
+	plugin_ui_svc.PluginUISvc
+	purged []int64
+	inTx   []bool
+}
+
+func (p *deletePluginUIFiles) PurgeAccountDir(ctx context.Context, accountID int64) error {
+	p.purged = append(p.purged, accountID)
+	p.inTx = append(p.inTx, hubtest.InTransaction(ctx))
+	return nil
+}
+
+// 事务提交后顺带清理该账号的插件界面文件目录（与附件/git 目录同一收尾时机）。
+func TestDeleteAccount_GivenItCommits_ThenPurgesPluginUIDirOutsideTx(t *testing.T) {
+	f := newDeleteFixture(t)
+	ui := &deletePluginUIFiles{}
+	prev := plugin_ui_svc.Default()
+	plugin_ui_svc.SetDefault(ui)
+	t.Cleanup(func() { plugin_ui_svc.SetDefault(prev) })
+
+	ctx, _ := hubtest.TxDatabase(t)
+	f.users.EXPECT().FindIgnoreStatus(gomock.Any(), int64(9)).Return(activeTarget(9, "bob@example.com"), nil)
+	f.admins.EXPECT().IsAdmin(gomock.Any(), int64(9)).Return(false, nil)
+	f.purge.EXPECT().PurgeAccount(gomock.Any(), int64(9)).Return(nil)
+
+	require.NoError(t, f.svc().DeleteAccount(ctx, adminActor(), 9, "bob@example.com"))
+	assert.Equal(t, []int64{9}, ui.purged)
+	assert.Equal(t, []bool{false}, ui.inTx)
 }

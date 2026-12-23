@@ -94,6 +94,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/automation_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_facts_entity"
+	"github.com/agentre-hub/agentre-server/internal/model/entity/plugin_ui_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
@@ -104,6 +105,8 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo/mock_device_facts_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo/mock_device_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/plugin_ui_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/plugin_ui_repo/mock_plugin_ui_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo/mock_sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
@@ -153,15 +156,16 @@ const (
 
 // syncMocks 是这一次录制的数据层。service 之上的每一层都是真的，只有这里是 mock。
 type syncMocks struct {
-	object    *mock_sync_repo.MockSyncObjectRepo
-	state     *mock_sync_repo.MockSyncStateRepo
-	avatar    *mock_sync_repo.MockSyncAvatarRepo
-	localPath *mock_sync_repo.MockSyncLocalPathRepo
-	device    *mock_device_repo.MockDeviceRepo
-	facts     *mock_device_facts_repo.MockDeviceFactsRepo
-	runs      *mock_automation_repo.MockRunRepo
-	inbox     *mock_automation_repo.MockInboxRepo
-	webhook   *mock_automation_repo.MockWebhookRepo
+	object       *mock_sync_repo.MockSyncObjectRepo
+	state        *mock_sync_repo.MockSyncStateRepo
+	avatar       *mock_sync_repo.MockSyncAvatarRepo
+	localPath    *mock_sync_repo.MockSyncLocalPathRepo
+	device       *mock_device_repo.MockDeviceRepo
+	facts        *mock_device_facts_repo.MockDeviceFactsRepo
+	runs         *mock_automation_repo.MockRunRepo
+	inbox        *mock_automation_repo.MockInboxRepo
+	webhook      *mock_automation_repo.MockWebhookRepo
+	pluginUIFile *mock_plugin_ui_repo.MockFileRepo
 }
 
 // authKind 决定这次请求带哪一份 Authorization。token 本身不进样本。
@@ -1009,6 +1013,64 @@ func goldenExchanges() []exchange {
 			wantStatus: http.StatusBadRequest,
 			wantCode:   code.PluginManifestInvalid,
 		},
+		{
+			// 确认安装：核对预览钉下的来源与文件哈希、落盘界面文件并写入同步对象。
+			name:    "plugin-install",
+			method:  http.MethodPost,
+			path:    syncwire.PathPluginInstall,
+			body:    goldenPluginInstallRequest(goldenPluginArchive(true), false),
+			version: syncwire.ContractVersion,
+			arrange: func(m *syncMocks) {
+				m.pluginUIFile.EXPECT().FindBatch(gomock.Any(), goldenUserID, gomock.Any()).
+					Return(map[string]*plugin_ui_entity.PluginUIFile{}, nil)
+				m.pluginUIFile.EXPECT().SumSizeByUser(gomock.Any(), goldenUserID).Return(int64(0), nil)
+				m.pluginUIFile.EXPECT().Create(gomock.Any(), gomock.Any()).Times(2).Return(nil)
+				m.state.EXPECT().LockAccountSeq(gomock.Any(), goldenUserID).Return(nil)
+				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, []string{sync_entity.KindPlugin}).Return(nil, nil)
+				m.state.EXPECT().NextVersion(gomock.Any(), goldenUserID, int64(1)).Return(int64(15), nil)
+				m.object.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+		{
+			// 确认安装时文件哈希与重新取回的结果不一致：答 PluginPreviewStale，什么都不写。
+			name:       "plugin-install-stale",
+			method:     http.MethodPost,
+			path:       syncwire.PathPluginInstall,
+			body:       goldenPluginInstallRequest(goldenPluginArchive(true), true),
+			version:    syncwire.ContractVersion,
+			wantStatus: http.StatusBadRequest,
+			wantCode:   code.PluginPreviewStale,
+		},
+		{
+			// 启用中的界面插件清单：只返回已启用且带界面的插件。
+			name:    "plugin-ui-list",
+			method:  http.MethodGet,
+			path:    syncwire.PathPluginUIs,
+			version: syncwire.ContractVersion,
+			arrange: func(m *syncMocks) {
+				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, []string{sync_entity.KindPlugin}).Return([]*sync_entity.SyncObject{
+					{
+						UserID: goldenUserID, Kind: sync_entity.KindPlugin, SyncID: goldenPluginSyncID, Version: 15,
+						Payload: `{"key":"demo-chart","name":"Demo Chart","version":"1.2.0","enabled":true,` +
+							`"source":{"type":"index","url":"https://example.com/index.json"},` +
+							`"manifest":{"ui":{"api":1,"entry":{"path":"ui/index.html","sha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","size":15},` +
+							`"claims":[{"placement":"tag","name":"demo-chart"}],"actions":["expand"]}},` +
+							`"placement":{"mode":"session"}}`,
+					},
+					{
+						UserID: goldenUserID, Kind: sync_entity.KindPlugin, SyncID: "01JZ7W2A8KZ4R5T6Y7U8PLUG02", Version: 16,
+						Payload: `{"key":"disabled-chart","name":"Disabled","version":"1.0.0","enabled":false,` +
+							`"source":{"type":"index","url":"https://example.com/index.json"},` +
+							`"manifest":{"ui":{"api":1,"entry":{"path":"ui/index.html","sha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","size":15},` +
+							`"claims":[{"placement":"tag","name":"disabled-chart"}]}},"placement":{"mode":"session"}}`,
+					},
+				}, nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
 		// 控制台审阅：列表（浏览器会话）、详情、提交「需修改」并返回 delivery。
 		{
 			name:   "reviews-list-browser",
@@ -1244,15 +1306,16 @@ func record(t *testing.T, ex exchange) []byte {
 	ctrl := gomock.NewController(t)
 	t.Cleanup(ctrl.Finish)
 	m := &syncMocks{
-		object:    mock_sync_repo.NewMockSyncObjectRepo(ctrl),
-		state:     mock_sync_repo.NewMockSyncStateRepo(ctrl),
-		avatar:    mock_sync_repo.NewMockSyncAvatarRepo(ctrl),
-		localPath: mock_sync_repo.NewMockSyncLocalPathRepo(ctrl),
-		device:    mock_device_repo.NewMockDeviceRepo(ctrl),
-		facts:     mock_device_facts_repo.NewMockDeviceFactsRepo(ctrl),
-		runs:      mock_automation_repo.NewMockRunRepo(ctrl),
-		inbox:     mock_automation_repo.NewMockInboxRepo(ctrl),
-		webhook:   mock_automation_repo.NewMockWebhookRepo(ctrl),
+		object:       mock_sync_repo.NewMockSyncObjectRepo(ctrl),
+		state:        mock_sync_repo.NewMockSyncStateRepo(ctrl),
+		avatar:       mock_sync_repo.NewMockSyncAvatarRepo(ctrl),
+		localPath:    mock_sync_repo.NewMockSyncLocalPathRepo(ctrl),
+		device:       mock_device_repo.NewMockDeviceRepo(ctrl),
+		facts:        mock_device_facts_repo.NewMockDeviceFactsRepo(ctrl),
+		runs:         mock_automation_repo.NewMockRunRepo(ctrl),
+		inbox:        mock_automation_repo.NewMockInboxRepo(ctrl),
+		webhook:      mock_automation_repo.NewMockWebhookRepo(ctrl),
+		pluginUIFile: mock_plugin_ui_repo.NewMockFileRepo(ctrl),
 	}
 	sync_repo.RegisterSyncObject(m.object)
 	sync_repo.RegisterSyncState(m.state)
@@ -1263,6 +1326,9 @@ func record(t *testing.T, ex exchange) []byte {
 	automation_repo.RegisterRun(m.runs)
 	automation_repo.RegisterInbox(m.inbox)
 	automation_repo.RegisterWebhook(m.webhook)
+	prevPluginUIFile := plugin_ui_repo.File()
+	plugin_ui_repo.RegisterFile(m.pluginUIFile)
+	t.Cleanup(func() { plugin_ui_repo.RegisterFile(prevPluginUIFile) })
 	previousKeys := providerkey.Default()
 	t.Cleanup(func() { providerkey.SetDefault(previousKeys) })
 	keys, err := providerkey.ParseKey(goldenEncryptionKey)

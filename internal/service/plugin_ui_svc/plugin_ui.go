@@ -1,5 +1,5 @@
-// Package plugin_ui_svc 管理账号里带界面的插件：从来源取得指定版本、核对，并给出安装或
-// 更新前要确认的内容。
+// Package plugin_ui_svc 管理账号里带界面的插件：从来源取得指定版本、核对、确认安装
+// 或更新、按内容寻址存储与安全读取界面文件，以及未引用文件的定期回收。
 package plugin_ui_svc
 
 import (
@@ -9,6 +9,8 @@ import (
 	"errors"
 	"net"
 	"net/url"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/agentre-hub/agentre/pkg/pluginspec"
@@ -20,7 +22,15 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/safefetch"
+	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
+)
+
+const (
+	// MaxAccountUIBytes 是单个账号界面文件合计的容量上限（200 MB，按唯一哈希计一次）。
+	MaxAccountUIBytes int64 = 200 << 20
+	// FileRetentionWindow 是未被任何已安装版本引用的界面文件的保留时长（24 小时）。
+	FileRetentionWindow = 24 * time.Hour
 )
 
 // limits 是一次取回的上限；timeout 含排队。
@@ -40,12 +50,18 @@ var defaultLimits = limits{
 	concurrent: 4,
 }
 
-// Config 的各项都可省略；它们供测试接管域名解析、连接与证书。
+// Config 的各项都可省略；DataDir 为空时回落到 data/plugin-ui，其余供测试接管时钟、
+// 域名解析、连接、配额与证书。
 type Config struct {
-	LookupIP  safefetch.LookupIPFunc
-	Dial      func(ctx context.Context, network, addr string) (net.Conn, error)
-	RootCAs   *x509.CertPool
-	SSLCAInfo string // git 用的证书文件
+	DataDir         string
+	MaxAccountBytes int64
+	Retention       time.Duration
+	Now             func() int64
+	NewSyncID       func(nowMs int64) string
+	LookupIP        safefetch.LookupIPFunc
+	Dial            func(ctx context.Context, network, addr string) (net.Conn, error)
+	RootCAs         *x509.CertPool
+	SSLCAInfo       string // git 用的证书文件
 }
 
 // PluginUISvc 是带界面插件的领域服务。
@@ -53,6 +69,18 @@ type PluginUISvc interface {
 	// Preview 从来源取得一个插件并核对，返回确认安装或更新所需的信息；不写数据库，取到的
 	// 文件用完即删。清单不合法时返回 *ManifestError。
 	Preview(ctx context.Context, userID int64, req syncwire.PluginPreviewRequest) (*syncwire.PluginPreview, error)
+	// Install 确认安装或更新一个插件：重新取回并核对预览给出的提交与文件哈希，先落盘界面
+	// 文件，再以同步对象写入插件定义并广播版本变更。
+	Install(ctx context.Context, userID int64, req syncwire.PluginInstallRequest) (*syncwire.PluginInstallResult, error)
+	// OpenFile 打开当前账号名下按内容哈希存放的界面文件，并在返回前核对磁盘字节的哈希。
+	OpenFile(ctx context.Context, userID int64, sha256Hex string) (*OpenedUIFile, error)
+	// ListEnabledUI 返回当前账号下所有启用中的界面插件及其接管声明、文件哈希与非密钥配置。
+	ListEnabledUI(ctx context.Context, userID int64) (*syncwire.PluginUIList, error)
+	// ReclaimUnreferenced 刷新所有已安装版本引用的界面文件时间戳，并回收 24 小时未被引用的
+	// 文件行与磁盘文件。
+	ReclaimUnreferenced(ctx context.Context) (*ReclaimStats, error)
+	// PurgeAccountDir 删除该账号在共享卷上的全部界面文件目录（账号删除后调用）。
+	PurgeAccountDir(ctx context.Context, userID int64) error
 }
 
 var defaultSvc PluginUISvc = New(Config{})
@@ -61,20 +89,65 @@ func Default() PluginUISvc       { return defaultSvc }
 func SetDefault(s PluginUISvc)   { defaultSvc = s }
 func New(cfg Config) PluginUISvc { return newService(cfg) }
 
+// DataDirFromGitDir 从 git 托管数据目录推导同一共享卷上的插件界面文件目录（<data>/plugin-ui）。
+func DataDirFromGitDir(gitDataDir string) string {
+	clean := filepath.Clean(strings.TrimSpace(gitDataDir))
+	if clean == "" || clean == "." {
+		return "data/plugin-ui"
+	}
+	if filepath.Base(clean) == "git" {
+		return filepath.Join(filepath.Dir(clean), "plugin-ui")
+	}
+	return filepath.Join(clean, "plugin-ui")
+}
+
 type pluginUISvc struct {
-	cfg    Config
-	dialer *safefetch.Dialer
-	limits limits
+	cfg             Config
+	dataDir         string
+	maxAccountBytes int64
+	retention       time.Duration
+	now             func() int64
+	newSyncID       func(nowMs int64) string
+	dialer          *safefetch.Dialer
+	limits          limits
 	// slots 限制本实例同时进行的取回。
 	slots chan struct{}
 }
 
 func newService(cfg Config) *pluginUISvc {
+	dir := strings.TrimSpace(cfg.DataDir)
+	if dir == "" {
+		dir = "data/plugin-ui"
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	maxBytes := cfg.MaxAccountBytes
+	if maxBytes <= 0 {
+		maxBytes = MaxAccountUIBytes
+	}
+	retention := cfg.Retention
+	if retention <= 0 {
+		retention = FileRetentionWindow
+	}
+	now := cfg.Now
+	if now == nil {
+		now = func() int64 { return time.Now().UnixMilli() }
+	}
+	newSyncID := cfg.NewSyncID
+	if newSyncID == nil {
+		newSyncID = orgwrite.NewSyncID
+	}
 	return &pluginUISvc{
-		cfg:    cfg,
-		dialer: &safefetch.Dialer{Lookup: cfg.LookupIP, Dial: cfg.Dial},
-		limits: defaultLimits,
-		slots:  make(chan struct{}, defaultLimits.concurrent),
+		cfg:             cfg,
+		dataDir:         dir,
+		maxAccountBytes: maxBytes,
+		retention:       retention,
+		now:             now,
+		newSyncID:       newSyncID,
+		dialer:          &safefetch.Dialer{Lookup: cfg.LookupIP, Dial: cfg.Dial},
+		limits:          defaultLimits,
+		slots:           make(chan struct{}, defaultLimits.concurrent),
 	}
 }
 
@@ -154,6 +227,10 @@ func (s *pluginUISvc) fail(ctx context.Context, userID int64, source syncwire.Pl
 		biz = code.PluginSourceTooLarge
 	case errors.Is(err, errChecksumMismatch):
 		biz = code.PluginChecksumMismatch
+	case errors.Is(err, errPreviewStale):
+		biz = code.PluginPreviewStale
+	case errors.Is(err, errStorageFull):
+		biz = code.PluginStorageFull
 	case errors.Is(err, errUnavailable),
 		errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		biz = code.PluginSourceUnavailable

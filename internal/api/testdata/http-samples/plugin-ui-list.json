@@ -1,0 +1,40 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/v1/plugins/ui"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "plugins": [
+          {
+            "sync_id": "01JZ7W2A8KZ4R5T6Y7U8PLUG01",
+            "key": "demo-chart",
+            "name": "Demo Chart",
+            "version": "1.2.0",
+            "ui": {
+              "api": 1,
+              "entry": {
+                "path": "ui/index.html",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+                "size": 15
+              },
+              "claims": [
+                {
+                  "placement": "tag",
+                  "name": "demo-chart"
+                }
+              ],
+              "actions": [
+                "expand"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+}

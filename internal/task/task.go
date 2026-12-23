@@ -73,6 +73,9 @@ func Task(ctx context.Context, _ *configs.Config) error {
 	add("*/10 * * * *", "expire_automation_inbox", 9*time.Minute, crontab.ExpireAutomationInbox)
 	// 官方市场目录索引：半小时拉一轮，多副本用 25 分钟锁防重复拉取。
 	add("*/30 * * * *", "pull_official_market_catalog", 25*time.Minute, crontab.PullOfficialMarketCatalog)
+	// 插件界面文件回收：未被引用的文件保留 24 小时，每小时扫一轮并在账号锁下条件删除；
+	// 锁 TTL 略短于 1 小时，确保多副本每小时仅跑一次。
+	add("37 * * * *", "reclaim_plugin_ui_files", 50*time.Minute, crontab.ReclaimPluginUIFiles)
 	return errors.Join(failures...)
 }
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/cago-frame/cago/database/redis"
 	"github.com/cago-frame/cago/server/mux"
 	"github.com/gin-gonic/gin"
@@ -497,10 +498,14 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		appShareCtr.Delete,
 	)
 	// 带界面的插件（规格 2026-12-22-cards-as-plugin「server」）：控制台与桌面端共用。
-	g.Group("/", middleware.SessionOrDeviceAuth(bearer, consoleOrigins),
-		middleware.RequireDesktopOrSession(), syncVersionForDevices()).Bind(
+	pluginUI := g.Group("/", middleware.SessionOrDeviceAuth(bearer, consoleOrigins),
+		middleware.RequireDesktopOrSession(), syncVersionForDevices())
+	pluginUI.Bind(
 		pluginUICtr.Preview,
+		pluginUICtr.Install,
+		pluginUICtr.ListUI,
 	)
+	pluginUI.GET(syncwire.PathPluginFile, pluginUICtr.GetFile)
 	// 托管 git 仓库读/合并/推回上游端点（契约 C5）：裸 gin 处理器以便将 gitkit.Error 写成
 	// 带 {code, detail, files} 的结构化错误信封。
 	gitOps := g.Group("/", middleware.SessionOrDeviceAuth(bearer, consoleOrigins))

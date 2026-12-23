@@ -58,7 +58,12 @@ var versionedRoutes = []versionedRoute{
 
 // deviceOnlyVersionedRoutes 是与控制台共用的端点：设备要带同步版本，浏览器会话不带。
 // 它们的调用方矩阵在 router_plugin_ui_test.go。
-var deviceOnlyVersionedRoutes = []string{"POST " + syncwire.PathPluginPreview}
+var deviceOnlyVersionedRoutes = []string{
+	"POST " + syncwire.PathPluginPreview,
+	"POST " + syncwire.PathPluginInstall,
+	"GET " + syncwire.PathPluginUIs,
+	"GET " + syncwire.PathPluginFile,
+}
 
 type versionEngineStub struct{ snapshotCalls int }
 

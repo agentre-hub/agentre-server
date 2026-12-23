@@ -13,3 +13,15 @@ type PreviewRequest struct {
 	mux.Meta `path:"/v1/plugins/preview" method:"POST"`
 	syncwire.PluginPreviewRequest
 }
+
+// InstallRequest 确认安装或更新，应答 syncwire.PluginInstallResult。
+// 清单不合法时错误信封的 data 是 syncwire.PluginManifestProblem。
+type InstallRequest struct {
+	mux.Meta `path:"/v1/plugins/install" method:"POST"`
+	syncwire.PluginInstallRequest
+}
+
+// ListUIRequest 列出当前账号下启用中的界面插件，应答 syncwire.PluginUIList。
+type ListUIRequest struct {
+	mux.Meta `path:"/v1/plugins/ui" method:"GET"`
+}
