@@ -15,6 +15,7 @@
 import { test, expect } from "@playwright/test";
 
 import {
+  approveRequest,
   assertReadOnlySQL,
   assertSanctionedURL,
   mysqlInvocation,
@@ -268,4 +269,40 @@ test("serve 环境缺 sid 时当场失败,而不是开一个没登录的浏览�
       cookieName: "server_session",
     }),
   ).toThrow(/sid/i);
+});
+
+const SERVE_ENV = {
+  serverURL: "http://127.0.0.1:41234",
+  cookieName: "server_session",
+  sid: "seeded-sid",
+  csrfToken: "seeded-csrf",
+};
+
+test("approve 用播种的会话批准授权码,带齐 Cookie、CSRF 与同源标记", () => {
+  const { url, init } = approveRequest(SERVE_ENV, "CKK-NFY");
+  expect(url).toBe("http://127.0.0.1:41234/v1/oauth/device/approve");
+  expect(init).toEqual({
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Cookie: "server_session=seeded-sid",
+      "X-CSRF-Token": "seeded-csrf",
+      "Sec-Fetch-Site": "same-origin",
+    },
+    body: JSON.stringify({ user_code: "CKK-NFY" }),
+  });
+});
+
+test("approve 没有 serve 环境或没给授权码时当场失败", () => {
+  expect(() => approveRequest(null, "CKK-NFY")).toThrow(/pnpm serve/);
+  expect(() => approveRequest(SERVE_ENV, undefined)).toThrow(/user code/);
+});
+
+test("approve 只打本机的 serve 目标,不拿会话去批准线上的授权码", () => {
+  expect(() =>
+    approveRequest(
+      { ...SERVE_ENV, serverURL: "https://app.example.com" },
+      "CKK-NFY",
+    ),
+  ).toThrow(/refusing/);
 });

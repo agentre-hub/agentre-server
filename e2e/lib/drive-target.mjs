@@ -211,3 +211,31 @@ export function sessionCookie(serveEnv) {
     sameSite: "Lax",
   };
 }
+
+/**
+ * 用 serve 播种的会话批准一个设备授权码 → 一次 fetch 的参数。桌面端与 agentred 的
+ * 登录由此不经过任何浏览器。Sec-Fetch-Site 是服务端 CSRF 之外的第二道判据,裸 HTTP
+ * 客户端不会自带,缺了就是 403。
+ */
+export function approveRequest(serveEnv, userCode) {
+  if (!serveEnv?.sid || !serveEnv.csrfToken) {
+    throw new Error("no seeded session to approve with — run `pnpm serve`");
+  }
+  if (!userCode) {
+    throw new Error("approve needs the user code, e.g. `approve ABC-DEF`");
+  }
+  const url = new URL("/v1/oauth/device/approve", serveEnv.serverURL).href;
+  return {
+    url: assertSanctionedURL({ baseURL: serveEnv.serverURL }, url),
+    init: {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `${serveEnv.cookieName}=${serveEnv.sid}`,
+        "X-CSRF-Token": serveEnv.csrfToken,
+        "Sec-Fetch-Site": "same-origin",
+      },
+      body: JSON.stringify({ user_code: userCode }),
+    },
+  };
+}

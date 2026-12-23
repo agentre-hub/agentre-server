@@ -136,6 +136,7 @@ pnpm drive click "testid=nav-devices"
 pnpm drive text "main"
 pnpm drive sql "select status from device_flow_codes where user_code = '<code>'"
 pnpm drive shot 01-devices
+pnpm drive approve <user-code>
 pnpm drive viewport 390x844
 pnpm drive logs 40
 pnpm drive down
@@ -144,6 +145,9 @@ pnpm drive down
 Start with `snapshot`; it lists visible interactive elements and their selectors.
 Each later invocation performs one action and appends its result immediately to
 `scratch/<scenario>/logs/drive.log`.
+
+`drive approve` approves a desktop or `agentred` login code with the seeded session.
+It needs only a running `pnpm serve`, not `drive up`, and never opens the login page.
 
 The driver mechanically enforces these boundaries:
 

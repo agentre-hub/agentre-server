@@ -29,6 +29,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   IsolationError,
+  approveRequest,
   assertReadOnlySQL,
   assertSanctionedURL,
   mysqlInvocation,
@@ -514,7 +515,26 @@ const COMMANDS = {
     console.log(`--- ${file}\n${tail}`);
     return `tailed ${file}`;
   },
+
+  /** 用播种的会话批准桌面端 / agentred 打出来的授权码,不经过浏览器。 */
+  async approve({ rest }) {
+    const { url, init } = approveRequest(readJSON(serveEnvPath), rest[0]);
+    const response = await fetch(url, {
+      ...init,
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT),
+    });
+    const body = await response.json().catch(() => null);
+    if (!response.ok || body?.code !== 0) {
+      throw new Error(
+        `approve ${rest[0]} failed: HTTP ${response.status} ${body?.msg ?? ""}`,
+      );
+    }
+    return `approved ${rest[0]} (${body.data.device_kind})`;
+  },
 };
+
+// 这几条不碰浏览器;approve 只要 `pnpm serve` 在,连 `drive up` 都不需要。
+const BROWSERLESS = new Set(["sql", "logs", "approve"]);
 
 const LIFECYCLE = { up, down, status };
 
@@ -538,16 +558,15 @@ async function main() {
     return 2;
   }
 
-  const session = requireLiveSession();
+  const session = command === "approve" ? null : requireLiveSession();
   const dirs = scenarioDirs(flags);
   const started = new Date();
   const printable = [command, ...rest].join(" ");
 
   let ctx = null;
   try {
-    // sql 与 logs 读的是应用自己写下的文件,不需要浏览器,而且浏览器关掉之后
-    // 还得能用 —— 写报告的时候正是这个时候。
-    if (command !== "sql" && command !== "logs") ctx = await attach(session);
+    // sql 与 logs 在浏览器关掉之后还得能用 —— 写报告的时候正是这个时候。
+    if (!BROWSERLESS.has(command)) ctx = await attach(session);
     const summary = await COMMANDS[command]({
       ...ctx,
       session,
