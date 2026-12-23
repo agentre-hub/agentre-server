@@ -131,6 +131,14 @@ var zhCN = map[int]string{
 	PluginVersionConflict: "插件配置已在其他设备更新，请刷新后重试",
 	PluginSourceExists:    "已添加过相同的市场来源",
 
+	PluginSourceRefused:     "来源必须是不含账号信息的公网 HTTPS 地址",
+	PluginSourceUnavailable: "暂时取不到插件来源，请确认地址与版本后重试",
+	PluginSourceTooLarge:    "插件超过大小或文件数上限",
+	PluginChecksumMismatch:  "下载到的插件与校验值不符",
+	PluginManifestInvalid:   "插件清单或文件不符合要求",
+	PluginPreviewStale:      "插件来源在确认前已变化，请重新查看后再安装",
+	PluginStorageFull:       "账号的插件界面文件已达到容量上限",
+
 	AutomationInboxFull: "这条自动化排队中的触发太多，请稍后再试",
 
 	AutomationWebhookUnavailable:   "这个部署此刻提供不了 Webhook 地址",

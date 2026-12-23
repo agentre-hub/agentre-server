@@ -5,6 +5,7 @@ go 1.27.4
 require (
 	github.com/DATA-DOG/go-sqlmock v1.5.2
 	github.com/agentre-hub/agentre/pkg/gitkit v0.0.0-20261223035735-ef49ba49b62f
+	github.com/agentre-hub/agentre/pkg/pluginspec v0.0.0-20261223035735-ef49ba49b62f
 	github.com/agentre-hub/agentre/pkg/syncwire v0.0.0-20261223035735-ef49ba49b62f
 	github.com/agentre-hub/agentre/pkg/wire v0.0.0-20261223035735-ef49ba49b62f
 	github.com/alicebob/miniredis/v2 v2.38.0

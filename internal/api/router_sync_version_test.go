@@ -56,6 +56,10 @@ var versionedRoutes = []versionedRoute{
 	{"plugin bind person", http.MethodPost, syncwire.PathDeviceSelfPluginPeople, `{"external_id":"u1","name":"Alice","bound_at":1000}`, false, "plugin_write"},
 }
 
+// deviceOnlyVersionedRoutes 是与控制台共用的端点：设备要带同步版本，浏览器会话不带。
+// 它们的调用方矩阵在 router_plugin_ui_test.go。
+var deviceOnlyVersionedRoutes = []string{"POST " + syncwire.PathPluginPreview}
+
 type versionEngineStub struct{ snapshotCalls int }
 
 func (s *versionEngineStub) ListProviders(context.Context, int64) ([]engine_svc.ProviderView, error) {
@@ -391,7 +395,7 @@ func TestRouter_ExactlyTheContractEndpointsRequireTheSyncVersion(t *testing.T) {
 			}
 		}
 	}
-	assert.ElementsMatch(t, testutils.SyncVersionRoutes, slices.Collect(maps.Keys(required)))
+	assert.ElementsMatch(t, slices.Concat(testutils.SyncVersionRoutes, deviceOnlyVersionedRoutes), slices.Collect(maps.Keys(required)))
 
 	var covered []string
 	for _, rt := range versionedRoutes {

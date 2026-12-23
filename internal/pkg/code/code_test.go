@@ -53,3 +53,14 @@ func TestT_GivenEitherLanguage_ThenEveryRegisteredCodeResolvesInBoth(t *testing.
 		assert.NotEmptyf(t, i18n.T(context.Background(), c), "code %d has no Chinese text", c)
 	}
 }
+
+// 插件预览与安装的失败原因由两端按数值识别：每个都要有自己的文案。
+func TestT_GivenPluginSourceCodes_ThenEachHasItsOwnText(t *testing.T) {
+	seen := map[string]int{}
+	for c := 31603; c <= 31609; c++ {
+		text := i18n.T(context.Background(), c)
+		assert.NotEmptyf(t, text, "code %d has no text", c)
+		assert.Zerof(t, seen[text], "code %d shares its text with %d", c, seen[text])
+		seen[text] = c
+	}
+}

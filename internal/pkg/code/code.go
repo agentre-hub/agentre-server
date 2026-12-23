@@ -297,6 +297,23 @@ const (
 	PluginVersionConflict = 31601
 	// PluginSourceExists 同账号下已存在相同地址与分支的市场来源。
 	PluginSourceExists = 31602
+
+	// 31603~31609 是插件预览、安装与更新的失败原因，编号由 pkg/syncwire 定。
+
+	// PluginSourceRefused 来源不是不含账号信息的 HTTPS，或指向本机、内网与云元数据。
+	PluginSourceRefused = syncwire.CodePluginSourceRefused
+	// PluginSourceUnavailable 取不到来源：连不上、超时、需要凭据或指定版本不存在。
+	PluginSourceUnavailable = syncwire.CodePluginSourceUnavailable
+	// PluginSourceTooLarge 下载或解压后超过上限。
+	PluginSourceTooLarge = syncwire.CodePluginSourceTooLarge
+	// PluginChecksumMismatch 压缩包与给出的校验值不符。
+	PluginChecksumMismatch = syncwire.CodePluginChecksumMismatch
+	// PluginManifestInvalid 清单不合法、文件缺失、路径越界或界面文件超限。
+	PluginManifestInvalid = syncwire.CodePluginManifestInvalid
+	// PluginPreviewStale 来源与预览时不同，需要重新预览。
+	PluginPreviewStale = syncwire.CodePluginPreviewStale
+	// PluginStorageFull 账号的界面文件合计超过上限。
+	PluginStorageFull = syncwire.CodePluginStorageFull
 )
 
 // 自动化 31700~31799（规格 2026-12-10-automation「触发收件箱」「Webhook」）

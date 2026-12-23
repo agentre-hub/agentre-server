@@ -26,6 +26,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/controller/market_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/passkey_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/personal_token_ctr"
+	"github.com/agentre-hub/agentre-server/internal/controller/plugin_ui_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/portforward_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/relay_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/relay_ctr/relayws"
@@ -40,6 +41,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/automation_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/personal_token_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/credstore"
+	"github.com/agentre-hub/agentre-server/internal/pkg/ginctx"
 	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/app_share_svc"
@@ -223,6 +225,7 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	statsCtr := stats_ctr.New()
 	releaseCtr := release_ctr.New()
 	marketCtr := market_ctr.New()
+	pluginUICtr := plugin_ui_ctr.New()
 	personalTokenCtr := personal_token_ctr.New(r.PersonalTokens)
 	gitCtr := git_ctr.New(r.Git)
 	attachmentCtr := attachment_ctr.New(r.Attachment)
@@ -493,6 +496,11 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		appShareCtr.UpdateContent,
 		appShareCtr.Delete,
 	)
+	// 带界面的插件（规格 2026-12-22-cards-as-plugin「server」）：控制台与桌面端共用。
+	g.Group("/", middleware.SessionOrDeviceAuth(bearer, consoleOrigins),
+		middleware.RequireDesktopOrSession(), syncVersionForDevices()).Bind(
+		pluginUICtr.Preview,
+	)
 	// 托管 git 仓库读/合并/推回上游端点（契约 C5）：裸 gin 处理器以便将 gitkit.Error 写成
 	// 带 {code, detail, files} 的结构化错误信封。
 	gitOps := g.Group("/", middleware.SessionOrDeviceAuth(bearer, consoleOrigins))
@@ -735,6 +743,16 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	g.GET(portforward_ctr.AuthorizePath, portForwardHost.Authorize)
 
 	return nil
+}
+
+// syncVersionForDevices 只对设备核对同步契约版本：控制台随 server 一起发布，不带版本头。
+func syncVersionForDevices() gin.HandlerFunc {
+	check := middleware.SyncVersion()
+	return func(c *gin.Context) {
+		if ginctx.DeviceKind(c) != "" {
+			check(c)
+		}
+	}
 }
 
 // portForwardHost 装配转发子域的控制器：注入的优先，其余取本进程默认那份。

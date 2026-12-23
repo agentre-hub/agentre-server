@@ -988,6 +988,27 @@ func goldenExchanges() []exchange {
 			wantCode:   0,
 		},
 
+		// 带界面插件的预览：真实的取回与清单核对，来源是本机的 TLS 服务。
+		{
+			// 预览只下载与核对，数据层没有任何期望：碰了库就会当场失败。
+			name:       "plugin-preview",
+			method:     http.MethodPost,
+			path:       syncwire.PathPluginPreview,
+			body:       goldenPluginRequest(goldenPluginArchive(true)),
+			version:    syncwire.ContractVersion,
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+		{
+			// 清单不合法时 data 指出是哪一项。
+			name:       "plugin-preview-manifest-invalid",
+			method:     http.MethodPost,
+			path:       syncwire.PathPluginPreview,
+			body:       goldenPluginRequest(goldenPluginArchive(false)),
+			version:    syncwire.ContractVersion,
+			wantStatus: http.StatusBadRequest,
+			wantCode:   code.PluginManifestInvalid,
+		},
 		// 控制台审阅：列表（浏览器会话）、详情、提交「需修改」并返回 delivery。
 		{
 			name:   "reviews-list-browser",
@@ -1261,6 +1282,7 @@ func record(t *testing.T, ex exchange) []byte {
 		automation_svc.SetWebhooks(previousHooks)
 		automation_svc.SetWebhookConfig(previousHookCfg)
 	})
+	installGoldenPluginSource(t)
 	engine_svc.SetDefault(engine_svc.New())
 	// 租约的到期时刻进了响应体：时钟钉死，样本才逐次可复现。
 	engine_svc.SetLeases(engine_svc.NewLeaseSvc(func() time.Time { return goldenLeaseNow }))

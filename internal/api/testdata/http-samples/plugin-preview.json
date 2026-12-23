@@ -1,0 +1,69 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/v1/plugins/preview",
+    "body": {
+      "key": "demo-chart",
+      "source": {
+        "type": "index",
+        "url": "https://example.com/index.json",
+        "archive": "https://example.com/d98dabbc3fbdae0e6ee191dc57199a4aba9f299cf2c30a0ba1a0a886efbff04c.tar.gz",
+        "sha256": "d98dabbc3fbdae0e6ee191dc57199a4aba9f299cf2c30a0ba1a0a886efbff04c"
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "key": "demo-chart",
+        "name": "Demo Chart",
+        "version": "1.2.0",
+        "description": "Draws charts",
+        "source": {
+          "type": "index",
+          "url": "https://example.com/index.json",
+          "archive": "https://example.com/d98dabbc3fbdae0e6ee191dc57199a4aba9f299cf2c30a0ba1a0a886efbff04c.tar.gz",
+          "sha256": "d98dabbc3fbdae0e6ee191dc57199a4aba9f299cf2c30a0ba1a0a886efbff04c"
+        },
+        "manifest": {
+          "display_name": "Demo Chart",
+          "placement": "session",
+          "ui": {
+            "api": 1,
+            "entry": {
+              "path": "ui/index.html",
+              "sha256": "fe26c59e91ac8de694b2531dc3bdc1b7faf471d3d7e4e00870af60f5f22897cb",
+              "size": 15
+            },
+            "assets": [
+              {
+                "path": "ui/lib.js",
+                "sha256": "c1aa993f34c18d91d6dd882077c92c4c66be46504dab53bd975d84c237f564d5",
+                "size": 5
+              }
+            ],
+            "claims": [
+              {
+                "placement": "tag",
+                "name": "demo-chart"
+              }
+            ],
+            "actions": [
+              "expand",
+              "message"
+            ],
+            "domains": [
+              "https://tiles.example.org"
+            ],
+            "unsupported_placements": [
+              "sidebar"
+            ]
+          }
+        }
+      }
+    }
+  }
+}
