@@ -992,6 +992,20 @@ func goldenExchanges() []exchange {
 			wantCode:   0,
 		},
 
+		// 自定义市场来源目录：server 按账号同步标识查找记录并经安全拉取器返回目录。
+		{
+			name:   "market-source-catalog",
+			method: http.MethodGet,
+			path:   "/v1/market/sources/" + goldenMarketSourceSyncID,
+			auth:   authBrowser,
+			arrange: func(m *syncMocks) {
+				m.object.EXPECT().Find(gomock.Any(), goldenUserID, goldenMarketSourceSyncID).
+					Return(goldenMarketSourceObject(), nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+
 		// 带界面插件的预览：真实的取回与清单核对，来源是本机的 TLS 服务。
 		{
 			// 预览只下载与核对，数据层只读一次别的插件的接管内容，不写。

@@ -1,0 +1,30 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/v1/market/sources/01JZ7W2A8KZ4R5T6Y7U8MSRC01"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "catalog": {
+          "fetched_at": 1700000000000,
+          "plugins": [
+            {
+              "id": "demo-chart",
+              "kind": "plugin",
+              "name": "demo-chart",
+              "display_name": "Demo Chart",
+              "version": "1.2.0",
+              "archive": "https://example.com/d98dabbc3fbdae0e6ee191dc57199a4aba9f299cf2c30a0ba1a0a886efbff04c.tar.gz",
+              "sha256": "d98dabbc3fbdae0e6ee191dc57199a4aba9f299cf2c30a0ba1a0a886efbff04c"
+            }
+          ]
+        },
+        "fetchedAt": 1700000000000
+      }
+    }
+  }
+}

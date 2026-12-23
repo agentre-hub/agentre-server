@@ -23,6 +23,7 @@ import {
   type PluginDeviceOption,
   type PluginDeviceStateView,
   type PluginDeviceStatus,
+  type PluginErrorCode,
   type PluginEventKind,
   type PluginInspectPreview,
   type PluginInstallMarketInput,
@@ -276,6 +277,12 @@ interface RawCatalogDoc {
 }
 
 interface OfficialCatalogResponse {
+  catalog?: RawCatalogDoc;
+  fetchedAt?: number;
+  error?: string;
+}
+
+interface SourceCatalogResponse {
   catalog?: RawCatalogDoc;
   fetchedAt?: number;
   error?: string;
@@ -991,6 +998,35 @@ function mapOfficialErrorCode(error?: string): string | undefined {
   }
 }
 
+function customSourceCatalogPath(syncId: string, refresh: boolean): string {
+  const base = `/v1/market/sources/${encodeURIComponent(syncId)}`;
+  return refresh ? `${base}?refresh=1` : base;
+}
+
+function isServerUnreachableMarketError(error?: string): boolean {
+  return error === "unreachable" || error === "refused";
+}
+
+function mapCustomSourceServerError(error?: string): {
+  code: PluginErrorCode;
+  message?: string;
+} {
+  switch (error) {
+    case "invalid_index":
+      return {
+        code: "manifest_invalid",
+        message: i18n.t("apps.market.sourceInvalidIndex"),
+      };
+    case "too_large":
+      return {
+        code: "payload_too_large",
+        message: i18n.t("apps.market.sourceTooLarge"),
+      };
+    default:
+      return { code: "catalog_fetch_failed" };
+  }
+}
+
 function normalizeTools(
   tools?: DeviceFactPluginTool[],
 ): PluginToolView[] | undefined {
@@ -1404,6 +1440,41 @@ export function createConsolePluginsPort(
     } catch (err) {
       throw toPluginPortError(err);
     }
+  };
+
+  const fetchCustomSourceCatalog = async (
+    syncId: string,
+    url: string,
+    ref: string,
+    refresh: boolean,
+  ): Promise<{ doc: RawCatalogDoc; fetchedAt: number }> => {
+    let res: SourceCatalogResponse;
+    try {
+      res = await api<SourceCatalogResponse>(
+        customSourceCatalogPath(syncId, refresh),
+      );
+    } catch (err) {
+      // 调用我们自己的 server 失败（网络、5xx 等）按普通错误处理，不回落到设备。
+      throw toPluginPortError(err);
+    }
+    if (res.catalog && !res.error) {
+      return {
+        doc: res.catalog,
+        fetchedAt: res.fetchedAt || res.catalog.fetched_at || Date.now(),
+      };
+    }
+    if (isServerUnreachableMarketError(res.error)) {
+      const dev = await pickOnlineDevice();
+      if (!dev) {
+        throw new PluginPortError(
+          "catalog_fetch_failed",
+          i18n.t("apps.market.sourceUnreachableOffline"),
+        );
+      }
+      return fetchCatalogViaOnlineDevice(url, ref, refresh);
+    }
+    const mapped = mapCustomSourceServerError(res.error);
+    throw new PluginPortError(mapped.code, mapped.message);
   };
 
   const buildMarketItemsFromDoc = (
@@ -1982,16 +2053,21 @@ export function createConsolePluginsPort(
 
       const isGitSource =
         item.sourceSpec.type === "git" || !item.sourceSpec.archive;
-      // 控制台安装 git / index 插件时定义须携带 commit + manifest；若官方目录缓存缺少 commit 或清单，
-      // 通过一台在线设备的 PLUGIN_CATALOG 解析补全。
+      // 控制台安装 git / index 插件时定义须携带 commit + manifest；自定义来源先经 server
+      // 读取、仅在 server 无法触达时回落到在线设备，官方来源回落到在线设备的 PLUGIN_CATALOG。
       if (!manifest || (isGitSource && !commit)) {
         const srcUrl = item.sourceSpec.url || OFFICIAL_SOURCE_URL;
         const srcRef = item.sourceSpec.ref || "";
-        const { doc } = await fetchCatalogViaOnlineDevice(
-          srcUrl,
-          srcRef,
-          false,
-        );
+        const sourceSyncId = item.sourceSpec.sourceSyncId;
+        const { doc } =
+          sourceSyncId && sourceSyncId !== OFFICIAL_SOURCE_SYNC_ID
+            ? await fetchCustomSourceCatalog(
+                sourceSyncId,
+                srcUrl,
+                srcRef,
+                false,
+              )
+            : await fetchCatalogViaOnlineDevice(srcUrl, srcRef, false);
         const matched = doc.plugins?.find(
           (e) =>
             e.id === item.key ||
@@ -2661,10 +2737,9 @@ export function createConsolePluginsPort(
       refresh?: boolean;
     }): Promise<MarketCatalogResult> {
       const refresh = Boolean(opts?.refresh);
-      const [pluginRows, customSources, onlineDevice] = await Promise.all([
+      const [pluginRows, customSources] = await Promise.all([
         fetchPluginRows().catch(() => [] as WorkspacePluginRow[]),
         fetchCustomSources().catch(() => [] as WorkspacePluginSourceRow[]),
-        pickOnlineDevice().catch(() => null),
       ]);
 
       const installedByKey = new Map<string, WorkspacePluginRow>();
@@ -2672,215 +2747,242 @@ export function createConsolePluginsPort(
         installedByKey.set(row.payload.key, row);
       }
 
-      const items: MarketCatalogItemView[] = [];
-      let latestFetchedAt = 0;
-      let anyStale = false;
-      let firstErrorCode: string | undefined;
-      let firstErrorRaw: string | undefined;
-
-      // 1. 官方目录：由 server 定时拉取并缓存，从不把自定义来源发给 server。
-      const officialSource: MarketSourceView = {
-        syncId: OFFICIAL_SOURCE_SYNC_ID,
-        name: officialSourceName(),
-        url: OFFICIAL_SOURCE_URL,
-        official: true,
+      // 仅当至少一个自定义来源需要回落到在线设备时才查询一次在线设备并复用结果。
+      let onlineDevicePromise: Promise<DeviceItem | null> | null = null;
+      const getOnlineDevice = () => {
+        if (!onlineDevicePromise) {
+          onlineDevicePromise = pickOnlineDevice().catch(() => null);
+        }
+        return onlineDevicePromise;
       };
-      try {
-        const res = await api<OfficialCatalogResponse>("/v1/market/official");
-        const fetchedAt = res.fetchedAt || res.catalog?.fetched_at || 0;
-        const errCode = mapOfficialErrorCode(res.error);
-        if (res.catalog) {
-          catalogCacheBySource.set(OFFICIAL_SOURCE_SYNC_ID, {
-            doc: res.catalog,
-            fetchedAt,
-            url: OFFICIAL_SOURCE_URL,
-          });
-          if (fetchedAt > latestFetchedAt) latestFetchedAt = fetchedAt;
-          items.push(
-            ...buildMarketItemsFromDoc(
-              officialSource,
-              res.catalog,
-              installedByKey,
-            ),
-          );
-          if (errCode) {
-            anyStale = true;
-            if (!firstErrorCode) firstErrorCode = errCode;
-          }
-          sourceStatusBySyncId.set(OFFICIAL_SOURCE_SYNC_ID, {
-            fetchedAt,
-            stale: Boolean(errCode),
-            errorCode: errCode,
-          });
-        } else {
-          const prev = catalogCacheBySource.get(OFFICIAL_SOURCE_SYNC_ID);
-          if (prev) {
-            anyStale = true;
-            items.push(
-              ...buildMarketItemsFromDoc(
+
+      interface SourceFetchOutcome {
+        items: MarketCatalogItemView[];
+        fetchedAt: number;
+        stale: boolean;
+        errorCode?: string;
+        error?: string;
+      }
+
+      // 1. 官方目录：由 server 定时拉取并缓存。
+      const loadOfficial = async (): Promise<SourceFetchOutcome> => {
+        const officialSource: MarketSourceView = {
+          syncId: OFFICIAL_SOURCE_SYNC_ID,
+          name: officialSourceName(),
+          url: OFFICIAL_SOURCE_URL,
+          official: true,
+        };
+        try {
+          const res = await api<OfficialCatalogResponse>("/v1/market/official");
+          const fetchedAt = res.fetchedAt || res.catalog?.fetched_at || 0;
+          const errCode = mapOfficialErrorCode(res.error);
+          if (res.catalog) {
+            catalogCacheBySource.set(OFFICIAL_SOURCE_SYNC_ID, {
+              doc: res.catalog,
+              fetchedAt,
+              url: OFFICIAL_SOURCE_URL,
+            });
+            sourceStatusBySyncId.set(OFFICIAL_SOURCE_SYNC_ID, {
+              fetchedAt,
+              stale: Boolean(errCode),
+              errorCode: errCode,
+            });
+            return {
+              items: buildMarketItemsFromDoc(
                 officialSource,
-                prev.doc,
+                res.catalog,
                 installedByKey,
               ),
-            );
+              fetchedAt,
+              stale: Boolean(errCode),
+              errorCode: errCode,
+            };
           }
+          const prev = catalogCacheBySource.get(OFFICIAL_SOURCE_SYNC_ID);
           const code = errCode ?? "catalog_fetch_failed";
-          if (!firstErrorCode) firstErrorCode = code;
           sourceStatusBySyncId.set(OFFICIAL_SOURCE_SYNC_ID, {
             fetchedAt: prev?.fetchedAt,
             stale: Boolean(prev),
             errorCode: code,
           });
+          return {
+            items: prev
+              ? buildMarketItemsFromDoc(
+                  officialSource,
+                  prev.doc,
+                  installedByKey,
+                )
+              : [],
+            fetchedAt: 0,
+            stale: Boolean(prev),
+            errorCode: code,
+          };
+        } catch (err) {
+          const mapped = toPluginPortError(err);
+          const prev = catalogCacheBySource.get(OFFICIAL_SOURCE_SYNC_ID);
+          sourceStatusBySyncId.set(OFFICIAL_SOURCE_SYNC_ID, {
+            fetchedAt: prev?.fetchedAt,
+            stale: Boolean(prev),
+            errorCode: mapped.code,
+            error: mapped.message,
+          });
+          return {
+            items: prev
+              ? buildMarketItemsFromDoc(
+                  officialSource,
+                  prev.doc,
+                  installedByKey,
+                )
+              : [],
+            fetchedAt: 0,
+            stale: Boolean(prev),
+            errorCode: mapped.code,
+            error: mapped.message,
+          };
         }
-      } catch (err) {
-        const mapped = toPluginPortError(err);
-        const prev = catalogCacheBySource.get(OFFICIAL_SOURCE_SYNC_ID);
-        if (prev) {
-          anyStale = true;
-          items.push(
-            ...buildMarketItemsFromDoc(
-              officialSource,
-              prev.doc,
+      };
+
+      // 2. 自定义来源：先由 server 按 sync_id 读取，仅在 server 无法触达时回落到在线设备。
+      const loadCustomSource = async (
+        src: WorkspacePluginSourceRow,
+      ): Promise<SourceFetchOutcome> => {
+        const srcView: MarketSourceView = {
+          syncId: src.sync_id,
+          name: src.payload.name,
+          url: src.payload.url,
+          ref: src.payload.ref || undefined,
+          official: false,
+        };
+        const staleFallback = (
+          errorCode: string,
+          error?: string,
+        ): SourceFetchOutcome => {
+          const prev = catalogCacheBySource.get(src.sync_id);
+          sourceStatusBySyncId.set(src.sync_id, {
+            fetchedAt: prev?.fetchedAt,
+            stale: Boolean(prev),
+            error,
+            errorCode,
+          });
+          return {
+            items: prev
+              ? buildMarketItemsFromDoc(srcView, prev.doc, installedByKey)
+              : [],
+            fetchedAt: 0,
+            stale: Boolean(prev),
+            errorCode,
+            error,
+          };
+        };
+
+        let serverRes: SourceCatalogResponse;
+        try {
+          serverRes = await api<SourceCatalogResponse>(
+            customSourceCatalogPath(src.sync_id, refresh),
+          );
+        } catch (err) {
+          // 调用我们自己的 server 失败（网络、5xx 等）按普通错误处理，不回落到设备。
+          const mapped = toPluginPortError(err);
+          return staleFallback(mapped.code, mapped.message);
+        }
+
+        if (serverRes.catalog && !serverRes.error) {
+          const fetchedAt =
+            serverRes.fetchedAt || serverRes.catalog.fetched_at || Date.now();
+          catalogCacheBySource.set(src.sync_id, {
+            doc: serverRes.catalog,
+            fetchedAt,
+            url: src.payload.url,
+          });
+          sourceStatusBySyncId.set(src.sync_id, {
+            fetchedAt,
+            stale: false,
+          });
+          return {
+            items: buildMarketItemsFromDoc(
+              srcView,
+              serverRes.catalog,
               installedByKey,
             ),
-          );
+            fetchedAt,
+            stale: false,
+          };
         }
-        if (!firstErrorCode) {
-          firstErrorCode = mapped.code;
-          firstErrorRaw = mapped.message;
-        }
-        sourceStatusBySyncId.set(OFFICIAL_SOURCE_SYNC_ID, {
-          fetchedAt: prev?.fetchedAt,
-          stale: Boolean(prev),
-          errorCode: mapped.code,
-          error: mapped.message,
-        });
-      }
 
-      // 2. 自定义来源：经一台在线设备的 PLUGIN_CATALOG 拉取。
-      if (customSources.length > 0) {
+        if (!isServerUnreachableMarketError(serverRes.error)) {
+          const mapped = mapCustomSourceServerError(serverRes.error);
+          return staleFallback(mapped.code, mapped.message);
+        }
+
+        const onlineDevice = await getOnlineDevice();
         if (!onlineDevice) {
-          for (const src of customSources) {
-            const prev = catalogCacheBySource.get(src.sync_id);
-            const srcView: MarketSourceView = {
-              syncId: src.sync_id,
-              name: src.payload.name,
-              url: src.payload.url,
-              ref: src.payload.ref || undefined,
-              official: false,
-            };
-            if (prev) {
-              anyStale = true;
-              items.push(
-                ...buildMarketItemsFromDoc(srcView, prev.doc, installedByKey),
-              );
-            }
-            sourceStatusBySyncId.set(src.sync_id, {
-              fetchedAt: prev?.fetchedAt,
-              stale: Boolean(prev),
-              errorCode: "no_online_device",
-            });
-          }
-          if (!firstErrorCode) firstErrorCode = "no_online_device";
-        } else {
-          await Promise.all(
-            customSources.map(async (src) => {
-              const srcView: MarketSourceView = {
-                syncId: src.sync_id,
-                name: src.payload.name,
-                url: src.payload.url,
-                ref: src.payload.ref || undefined,
-                official: false,
-              };
-              try {
-                const res = await withRelayClient(
-                  machineTarget(onlineDevice.fingerprint),
-                  (c) =>
-                    c.request(
-                      rpcMethods.pluginCatalog,
-                      {
-                        url: src.payload.url,
-                        ref: src.payload.ref ?? "",
-                        refresh,
-                      },
-                      { timeoutMs: PLUGIN_CATALOG_TIMEOUT_MS },
-                    ),
-                );
-                const doc = decodeCatalogJson(res.catalogJson);
-                const fetchedAt = Number(res.fetchedAt || 0) || Date.now();
-                if (doc) {
-                  catalogCacheBySource.set(src.sync_id, {
-                    doc,
-                    fetchedAt,
-                    url: src.payload.url,
-                  });
-                  if (fetchedAt > latestFetchedAt) latestFetchedAt = fetchedAt;
-                  items.push(
-                    ...buildMarketItemsFromDoc(srcView, doc, installedByKey),
-                  );
-                  const hasErr = Boolean(res.error);
-                  if (hasErr) {
-                    anyStale = true;
-                    if (!firstErrorCode) {
-                      firstErrorCode = "catalog_fetch_failed";
-                      firstErrorRaw = res.error;
-                    }
-                  }
-                  sourceStatusBySyncId.set(src.sync_id, {
-                    fetchedAt,
-                    stale: hasErr,
-                    error: res.error || undefined,
-                    errorCode: hasErr ? "catalog_fetch_failed" : undefined,
-                  });
-                } else {
-                  const prev = catalogCacheBySource.get(src.sync_id);
-                  if (prev) {
-                    anyStale = true;
-                    items.push(
-                      ...buildMarketItemsFromDoc(
-                        srcView,
-                        prev.doc,
-                        installedByKey,
-                      ),
-                    );
-                  }
-                  if (!firstErrorCode) {
-                    firstErrorCode = "catalog_fetch_failed";
-                    firstErrorRaw = res.error || undefined;
-                  }
-                  sourceStatusBySyncId.set(src.sync_id, {
-                    fetchedAt: prev?.fetchedAt,
-                    stale: Boolean(prev),
-                    error: res.error || undefined,
-                    errorCode: "catalog_fetch_failed",
-                  });
-                }
-              } catch (err) {
-                const mapped = toPluginPortError(err);
-                const prev = catalogCacheBySource.get(src.sync_id);
-                if (prev) {
-                  anyStale = true;
-                  items.push(
-                    ...buildMarketItemsFromDoc(
-                      srcView,
-                      prev.doc,
-                      installedByKey,
-                    ),
-                  );
-                }
-                if (!firstErrorCode) {
-                  firstErrorCode = mapped.code;
-                  firstErrorRaw = mapped.message;
-                }
-                sourceStatusBySyncId.set(src.sync_id, {
-                  fetchedAt: prev?.fetchedAt,
-                  stale: Boolean(prev),
-                  error: mapped.message,
-                  errorCode: mapped.code,
-                });
-              }
-            }),
+          return staleFallback(
+            "catalog_fetch_failed",
+            i18n.t("apps.market.sourceUnreachableOffline"),
           );
+        }
+
+        try {
+          const res = await withRelayClient(
+            machineTarget(onlineDevice.fingerprint),
+            (c) =>
+              c.request(
+                rpcMethods.pluginCatalog,
+                {
+                  url: src.payload.url,
+                  ref: src.payload.ref ?? "",
+                  refresh,
+                },
+                { timeoutMs: PLUGIN_CATALOG_TIMEOUT_MS },
+              ),
+          );
+          const doc = decodeCatalogJson(res.catalogJson);
+          const fetchedAt = Number(res.fetchedAt || 0) || Date.now();
+          if (doc) {
+            catalogCacheBySource.set(src.sync_id, {
+              doc,
+              fetchedAt,
+              url: src.payload.url,
+            });
+            const hasErr = Boolean(res.error);
+            sourceStatusBySyncId.set(src.sync_id, {
+              fetchedAt,
+              stale: hasErr,
+              error: res.error || undefined,
+              errorCode: hasErr ? "catalog_fetch_failed" : undefined,
+            });
+            return {
+              items: buildMarketItemsFromDoc(srcView, doc, installedByKey),
+              fetchedAt,
+              stale: hasErr,
+              errorCode: hasErr ? "catalog_fetch_failed" : undefined,
+              error: hasErr ? res.error : undefined,
+            };
+          }
+          return staleFallback("catalog_fetch_failed", res.error || undefined);
+        } catch (err) {
+          const mapped = toPluginPortError(err);
+          return staleFallback(mapped.code, mapped.message);
+        }
+      };
+
+      const outcomes = await Promise.all([
+        loadOfficial(),
+        ...customSources.map((src) => loadCustomSource(src)),
+      ]);
+
+      const items: MarketCatalogItemView[] = [];
+      let latestFetchedAt = 0;
+      let anyStale = false;
+      let firstErrorCode: string | undefined;
+      let firstErrorRaw: string | undefined;
+      for (const out of outcomes) {
+        items.push(...out.items);
+        if (out.fetchedAt > latestFetchedAt) latestFetchedAt = out.fetchedAt;
+        if (out.stale) anyStale = true;
+        if (!firstErrorCode && out.errorCode) {
+          firstErrorCode = out.errorCode;
+          firstErrorRaw = out.error;
         }
       }
 

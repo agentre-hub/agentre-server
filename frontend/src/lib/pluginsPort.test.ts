@@ -6,6 +6,7 @@ import {
 import { rpcMethods } from "@agentre-hub/agentre-wire";
 import { toast } from "sonner";
 
+import i18n from "@/i18n";
 import { api, ApiError } from "@/lib/api";
 import { PLUGIN_CODES } from "@/lib/errorCodes";
 import {
@@ -630,6 +631,9 @@ describe("createConsolePluginsPort", () => {
           },
         };
       }
+      if (path === "/v1/market/sources/src-acme?refresh=1") {
+        return { fetchedAt: 0, error: "unreachable" };
+      }
       if (path === "/v1/workspace/plugin-sources") {
         return {
           sources: [
@@ -706,10 +710,13 @@ describe("createConsolePluginsPort", () => {
     });
   });
 
-  it("maps duplicate key API error to PluginPortError(duplicate_key) and marks custom sources no_online_device when all devices offline", async () => {
+  it("maps duplicate key API error to PluginPortError(duplicate_key) and reports unreachable custom source when all devices offline", async () => {
     mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
       if (path === "/v1/market/official") {
         return { fetchedAt: 1700000001000, catalog: { plugins: [] } };
+      }
+      if (path === "/v1/market/sources/src-acme") {
+        return { fetchedAt: 0, error: "unreachable" };
       }
       if (path === "/v1/workspace/plugin-sources") {
         return {
@@ -739,10 +746,11 @@ describe("createConsolePluginsPort", () => {
 
     const port = createConsolePluginsPort();
     const cat = await port.getCatalog();
-    expect(cat.errorCode).toBe("no_online_device");
+    expect(cat.errorCode).toBe("catalog_fetch_failed");
+    expect(cat.error).toBe(i18n.t("apps.market.sourceUnreachableOffline"));
     const sources = await port.listSources();
     expect(sources.find((s) => s.syncId === "src-acme")?.errorCode).toBe(
-      "no_online_device",
+      "catalog_fetch_failed",
     );
 
     await expect(
@@ -1381,6 +1389,9 @@ describe("createConsolePluginsPort", () => {
           ],
         };
       }
+      if (path === "/v1/market/sources/src-third-party?refresh=1") {
+        return { fetchedAt: 0, error: "unreachable" };
+      }
       if (path === "/v1/market/official") {
         return {
           fetchedAt: 1700000001000,
@@ -1761,6 +1772,406 @@ describe("createConsolePluginsPort", () => {
     });
     expect(res).toEqual({
       appId: encodeProgramAppId("fp-agentred", "timer-app"),
+    });
+  });
+
+  // ── 自定义市场来源：server 优先，不可达时回落到在线设备 ─────────────────────────
+  describe("custom market sources: server first with online-device fallback", () => {
+    it("reads custom source from server with no device online and preserves commit", async () => {
+      mockedApi.mockImplementation(async (path: string) => {
+        if (path === "/v1/market/official") {
+          return { fetchedAt: 1700000001000, catalog: { plugins: [] } };
+        }
+        if (path === "/v1/workspace/plugin-sources") {
+          return {
+            sources: [
+              {
+                sync_id: "src-pub",
+                version: 1,
+                updated_at: 1,
+                payload: {
+                  name: "Public Team",
+                  url: "https://example.com/team/market",
+                  ref: "main",
+                },
+              },
+            ],
+          };
+        }
+        if (path === "/v1/market/sources/src-pub") {
+          return {
+            fetchedAt: 1700000002000,
+            catalog: {
+              commit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              fetched_at: 1700000002000,
+              plugins: [
+                {
+                  id: "team-tool",
+                  kind: "plugin",
+                  display_name: "Team Tool",
+                  version: "1.0.0",
+                  path: "plugins/team-tool",
+                },
+              ],
+            },
+          };
+        }
+        if (path === "/v1/workspace/plugins") return { plugins: [] };
+        if (path === "/v1/devices") {
+          return {
+            devices: [makeDevice({ fingerprint: "fp-off", online: false })],
+          };
+        }
+        throw new Error(`unexpected api call: ${path}`);
+      });
+
+      const port = createConsolePluginsPort();
+      const cat = await port.getCatalog();
+
+      expect(cat.errorCode).toBeUndefined();
+      expect(cat.items).toHaveLength(1);
+      expect(cat.items[0]).toMatchObject({
+        key: "team-tool",
+        sourceSyncId: "src-pub",
+        sourceSpec: expect.objectContaining({
+          commit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          path: "plugins/team-tool",
+        }),
+      });
+      expect(mockedWithRelayClient).not.toHaveBeenCalled();
+    });
+
+    it("falls back to an online device when server reports unreachable or refused", async () => {
+      const relayReq = vi.fn().mockResolvedValue({
+        catalogJson: new TextEncoder().encode(
+          JSON.stringify({
+            commit: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            plugins: [
+              {
+                id: "lan-tool",
+                kind: "plugin",
+                display_name: "LAN Tool",
+                version: "2.0.0",
+                path: "plugins/lan-tool",
+              },
+            ],
+          }),
+        ),
+        fetchedAt: BigInt(1700000003000),
+        error: "",
+      });
+      mockedWithRelayClient.mockImplementation(async (_target, fn) =>
+        fn({ request: relayReq } as never),
+      );
+      mockedApi.mockImplementation(async (path: string) => {
+        if (path === "/v1/market/official") {
+          return { fetchedAt: 1700000001000, catalog: { plugins: [] } };
+        }
+        if (path === "/v1/workspace/plugin-sources") {
+          return {
+            sources: [
+              {
+                sync_id: "src-lan",
+                version: 1,
+                updated_at: 1,
+                payload: {
+                  name: "Corp LAN",
+                  url: "https://git.corp.local/ext",
+                  ref: "main",
+                },
+              },
+            ],
+          };
+        }
+        if (path === "/v1/market/sources/src-lan") {
+          return { fetchedAt: 0, error: "refused" };
+        }
+        if (path === "/v1/workspace/plugins") return { plugins: [] };
+        if (path === "/v1/devices") {
+          return {
+            devices: [makeDevice({ fingerprint: "fp-online", online: true })],
+          };
+        }
+        throw new Error(`unexpected api call: ${path}`);
+      });
+
+      const port = createConsolePluginsPort();
+      const cat = await port.getCatalog();
+
+      expect(mockedApi).toHaveBeenCalledWith("/v1/market/sources/src-lan");
+      expect(cat.items.map((i) => i.key)).toEqual(["lan-tool"]);
+      expect(relayReq).toHaveBeenCalledWith(
+        rpcMethods.pluginCatalog,
+        { url: "https://git.corp.local/ext", ref: "main", refresh: false },
+        { timeoutMs: PLUGIN_CATALOG_TIMEOUT_MS },
+      );
+    });
+
+    it("reports the real reason when server cannot reach source and no device is online", async () => {
+      mockedApi.mockImplementation(async (path: string) => {
+        if (path === "/v1/market/official") {
+          return { fetchedAt: 1700000001000, catalog: { plugins: [] } };
+        }
+        if (path === "/v1/workspace/plugin-sources") {
+          return {
+            sources: [
+              {
+                sync_id: "src-lan",
+                version: 1,
+                updated_at: 1,
+                payload: {
+                  name: "Corp LAN",
+                  url: "https://git.corp.local/ext",
+                },
+              },
+            ],
+          };
+        }
+        if (path === "/v1/market/sources/src-lan") {
+          return { fetchedAt: 0, error: "unreachable" };
+        }
+        if (path === "/v1/workspace/plugins") return { plugins: [] };
+        if (path === "/v1/devices") {
+          return {
+            devices: [makeDevice({ fingerprint: "fp-off", online: false })],
+          };
+        }
+        throw new Error(`unexpected api call: ${path}`);
+      });
+
+      const port = createConsolePluginsPort();
+      const cat = await port.getCatalog();
+
+      expect(cat.errorCode).toBe("catalog_fetch_failed");
+      expect(cat.error).toBe(i18n.t("apps.market.sourceUnreachableOffline"));
+      const sources = await port.listSources();
+      expect(sources.find((s) => s.syncId === "src-lan")).toMatchObject({
+        errorCode: "catalog_fetch_failed",
+        error: i18n.t("apps.market.sourceUnreachableOffline"),
+      });
+      expect(mockedWithRelayClient).not.toHaveBeenCalled();
+    });
+
+    it("reports invalid index without falling back to an online device", async () => {
+      const relayReq = vi.fn();
+      mockedWithRelayClient.mockImplementation(async (_target, fn) =>
+        fn({ request: relayReq } as never),
+      );
+      mockedApi.mockImplementation(async (path: string) => {
+        if (path === "/v1/market/official") {
+          return { fetchedAt: 1700000001000, catalog: { plugins: [] } };
+        }
+        if (path === "/v1/workspace/plugin-sources") {
+          return {
+            sources: [
+              {
+                sync_id: "src-bad",
+                version: 1,
+                updated_at: 1,
+                payload: {
+                  name: "Broken",
+                  url: "https://example.com/broken/index.json",
+                },
+              },
+            ],
+          };
+        }
+        if (path === "/v1/market/sources/src-bad") {
+          return { fetchedAt: 0, error: "invalid_index" };
+        }
+        if (path === "/v1/workspace/plugins") return { plugins: [] };
+        if (path === "/v1/devices") {
+          return {
+            devices: [makeDevice({ fingerprint: "fp-online", online: true })],
+          };
+        }
+        throw new Error(`unexpected api call: ${path}`);
+      });
+
+      const port = createConsolePluginsPort();
+      const cat = await port.getCatalog();
+
+      expect(cat.errorCode).toBe("manifest_invalid");
+      expect(relayReq).not.toHaveBeenCalled();
+      expect(mockedWithRelayClient).not.toHaveBeenCalled();
+    });
+
+    it("does not hide healthy sources when another source fails", async () => {
+      mockedApi.mockImplementation(async (path: string) => {
+        if (path === "/v1/market/official") {
+          return { fetchedAt: 1700000001000, catalog: { plugins: [] } };
+        }
+        if (path === "/v1/workspace/plugin-sources") {
+          return {
+            sources: [
+              {
+                sync_id: "src-bad",
+                version: 1,
+                updated_at: 1,
+                payload: {
+                  name: "Broken",
+                  url: "https://example.com/broken/index.json",
+                },
+              },
+              {
+                sync_id: "src-good",
+                version: 2,
+                updated_at: 2,
+                payload: {
+                  name: "Good",
+                  url: "https://example.com/good/index.json",
+                },
+              },
+            ],
+          };
+        }
+        if (path === "/v1/market/sources/src-bad") {
+          return { fetchedAt: 0, error: "invalid_index" };
+        }
+        if (path === "/v1/market/sources/src-good") {
+          return {
+            fetchedAt: 1700000002000,
+            catalog: {
+              plugins: [
+                {
+                  id: "good-plugin",
+                  kind: "plugin",
+                  display_name: "Good Plugin",
+                  version: "1.0.0",
+                  path: "plugins/good",
+                },
+              ],
+            },
+          };
+        }
+        if (path === "/v1/workspace/plugins") return { plugins: [] };
+        if (path === "/v1/devices") return { devices: [] };
+        throw new Error(`unexpected api call: ${path}`);
+      });
+
+      const port = createConsolePluginsPort();
+      const cat = await port.getCatalog();
+
+      expect(cat.items.map((i) => i.key)).toEqual(["good-plugin"]);
+      expect(cat.errorCode).toBe("manifest_invalid");
+    });
+
+    it("treats own server 5xx as a normal error with no device fallback", async () => {
+      const relayReq = vi.fn();
+      mockedWithRelayClient.mockImplementation(async (_target, fn) =>
+        fn({ request: relayReq } as never),
+      );
+      mockedApi.mockImplementation(async (path: string) => {
+        if (path === "/v1/market/official") {
+          return { fetchedAt: 1700000001000, catalog: { plugins: [] } };
+        }
+        if (path === "/v1/workspace/plugin-sources") {
+          return {
+            sources: [
+              {
+                sync_id: "src-500",
+                version: 1,
+                updated_at: 1,
+                payload: {
+                  name: "Team",
+                  url: "https://example.com/team/index.json",
+                },
+              },
+            ],
+          };
+        }
+        if (path === "/v1/market/sources/src-500") {
+          throw new ApiError(30003, "internal error", 500);
+        }
+        if (path === "/v1/workspace/plugins") return { plugins: [] };
+        if (path === "/v1/devices") {
+          return {
+            devices: [makeDevice({ fingerprint: "fp-online", online: true })],
+          };
+        }
+        throw new Error(`unexpected api call: ${path}`);
+      });
+
+      const port = createConsolePluginsPort();
+      const cat = await port.getCatalog();
+
+      expect(cat.errorCode).toBe("plugin_failed");
+      expect(relayReq).not.toHaveBeenCalled();
+      expect(mockedWithRelayClient).not.toHaveBeenCalled();
+    });
+
+    it("installFromMarket completes missing commit/manifest for custom sources via server first", async () => {
+      let createdPayload: Record<string, unknown> | null = null;
+      mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
+        if (path === "/v1/market/sources/src-pub") {
+          return {
+            fetchedAt: 1700000002000,
+            catalog: {
+              commit: "cccccccccccccccccccccccccccccccccccccccc",
+              plugins: [
+                {
+                  id: "team-tool",
+                  kind: "plugin",
+                  display_name: "Team Tool",
+                  version: "1.0.0",
+                  path: "plugins/team-tool",
+                  manifest: {
+                    display_name: "Team Tool",
+                    permissions: ["network"],
+                  },
+                },
+              ],
+            },
+          };
+        }
+        if (path === "/v1/workspace/plugins" && init?.method === "POST") {
+          createdPayload = JSON.parse(String(init.body)) as Record<
+            string,
+            unknown
+          >;
+          return { sync_id: "plug-team", version: 1 };
+        }
+        if (path === "/v1/workspace/plugins") return { plugins: [] };
+        if (path === "/v1/devices") return { devices: [] };
+        throw new Error(`unexpected api call: ${path}`);
+      });
+
+      const port = createConsolePluginsPort();
+      const item: MarketCatalogItemView = {
+        id: "src-pub:plugin:team-tool",
+        kind: "plugin",
+        key: "team-tool",
+        name: "Team Tool",
+        version: "1.0.0",
+        description: "",
+        categories: [],
+        sourceSyncId: "src-pub",
+        sourceName: "Public Team",
+        official: false,
+        runsSubprocess: false,
+        permissions: [],
+        sourceSpec: {
+          type: "git",
+          url: "https://example.com/team/market",
+          ref: "main",
+          path: "plugins/team-tool",
+          sourceSyncId: "src-pub",
+        },
+      };
+
+      const res = await port.installFromMarket({ item });
+      expect(res).toEqual({ syncId: "plug-team" });
+      expect(mockedWithRelayClient).not.toHaveBeenCalled();
+      expect(createdPayload).toMatchObject({
+        payload: expect.objectContaining({
+          source: expect.objectContaining({
+            commit: "cccccccccccccccccccccccccccccccccccccccc",
+          }),
+          manifest: expect.objectContaining({
+            permissions: ["network"],
+          }),
+        }),
+      });
     });
   });
 });

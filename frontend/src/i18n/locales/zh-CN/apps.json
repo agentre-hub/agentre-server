@@ -15,6 +15,9 @@
     "composerFilled": "已填入来自「{{name}}」的内容，请选择 Agent 后发送。"
   },
   "market": {
-    "desktopRequired": "需要有一台桌面端在线才能从市场安装网页应用。"
+    "desktopRequired": "需要有一台桌面端在线才能从市场安装网页应用。",
+    "sourceUnreachableOffline": "服务器无法访问此来源，且当前没有在线设备可代为读取。",
+    "sourceInvalidIndex": "此来源返回的目录索引格式无效。",
+    "sourceTooLarge": "此来源的目录索引超过大小限制。"
   }
 }

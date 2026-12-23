@@ -332,7 +332,10 @@ func RegisterDefaults(cfg *ServerConfig) {
 		DataDir: plugin_ui_svc.DataDirFromGitDir(cfg.Git.DataDir),
 	}))
 	market_svc.SetDefault(market_svc.New(
-		market_svc.Config{OfficialIndexURL: cfg.Market.OfficialIndexURL},
+		market_svc.Config{
+			OfficialIndexURL: cfg.Market.OfficialIndexURL,
+			SourceFetcher:    plugin_ui_svc.DefaultIndexFetcher(),
+		},
 		market_svc.NewHTTPUpstream(),
 		redis.Default(),
 	))

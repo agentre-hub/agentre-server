@@ -15,12 +15,17 @@ import (
 	"testing"
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
+	"github.com/cago-frame/cago/database/redis"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
+	"github.com/agentre-hub/agentre-server/internal/service/market_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/plugin_ui_svc"
 )
 
-const goldenPluginSyncID = "01JZ7W2A8KZ4R5T6Y7U8PLUG01"
+const (
+	goldenPluginSyncID       = "01JZ7W2A8KZ4R5T6Y7U8PLUG01"
+	goldenMarketSourceSyncID = "01JZ7W2A8KZ4R5T6Y7U8MSRC01"
+)
 
 // goldenPluginArchive 造录制用的插件压缩包；withEntry 为 false 时缺入口网页。
 func goldenPluginArchive(withEntry bool) []byte {
@@ -112,7 +117,25 @@ func goldenPluginInstallRequest(archive []byte, stale bool) string {
 	return string(raw)
 }
 
-// installGoldenPluginSource 让插件服务从本机的 TLS 服务取这两个压缩包，不碰外网。
+// goldenMarketSourceObject 是账号里一条指向本机 TLS 索引的自定义市场来源。
+func goldenMarketSourceObject() *sync_entity.SyncObject {
+	raw, err := json.Marshal(syncwire.PluginSourcePayload{
+		Name: "Team Market",
+		URL:  "https://example.com/market/index.json",
+	})
+	if err != nil {
+		panic(err)
+	}
+	return &sync_entity.SyncObject{
+		UserID:  goldenUserID,
+		Kind:    sync_entity.KindPluginSource,
+		SyncID:  goldenMarketSourceSyncID,
+		Version: 12,
+		Payload: string(raw),
+	}
+}
+
+// installGoldenPluginSource 让插件与市场服务从本机的 TLS 服务取压缩包与索引，不碰外网。
 func installGoldenPluginSource(t *testing.T) {
 	t.Helper()
 	archives := map[string][]byte{}
@@ -121,6 +144,10 @@ func installGoldenPluginSource(t *testing.T) {
 		sum := sha256.Sum256(archive)
 		archives["/"+hex.EncodeToString(sum[:])+".tar.gz"] = archive
 	}
+	validArchive := goldenPluginArchive(true)
+	validSum := sha256.Sum256(validArchive)
+	validSHA := hex.EncodeToString(validSum[:])
+	archives["/market/index.json"] = []byte(`{"plugins":[{"id":"demo-chart","name":"demo-chart","display_name":"Demo Chart","version":"1.2.0","archive":"https://example.com/` + validSHA + `.tar.gz","sha256":"` + validSHA + `"}]}`)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(archives[r.URL.Path])
 	}))
@@ -141,4 +168,15 @@ func installGoldenPluginSource(t *testing.T) {
 		},
 	}))
 	t.Cleanup(func() { plugin_ui_svc.SetDefault(previous) })
+
+	prevMarket := market_svc.Default()
+	market_svc.SetDefault(market_svc.New(
+		market_svc.Config{
+			SourceFetcher: plugin_ui_svc.DefaultIndexFetcher(),
+			Now:           func() int64 { return 1700000000000 },
+		},
+		market_svc.NewHTTPUpstream(),
+		redis.Default(),
+	))
+	t.Cleanup(func() { market_svc.SetDefault(prevMarket) })
 }

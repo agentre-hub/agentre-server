@@ -33,12 +33,14 @@ const (
 	FileRetentionWindow = 24 * time.Hour
 )
 
-// limits 是一次取回的上限；timeout 含排队。
+// limits 是一次取回的上限；timeout 与 index 含排队。index 是只读市场目录的时限：浏览市场要等
+// 每个来源答复，比安装短。
 type limits struct {
 	compressed int64
 	extracted  int64
 	entries    int
 	timeout    time.Duration
+	index      time.Duration
 	concurrent int
 }
 
@@ -47,6 +49,7 @@ var defaultLimits = limits{
 	extracted:  500 << 20,
 	entries:    20000,
 	timeout:    2 * time.Minute,
+	index:      30 * time.Second,
 	concurrent: 4,
 }
 

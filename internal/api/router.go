@@ -321,8 +321,9 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		// 控制台的 latest 来源（决策 12）：只读、账号无关的全局事实，但眼下只有
 		// web 控制台会问它，与统计三条同组即可——不必新开一个鉴权面。
 		releaseCtr.Latest,
-		// 官方市场目录缓存：只读，控制台经浏览器会话拉取。
+		// 市场目录：官方目录缓存与账号自定义来源目录，只读，控制台经浏览器会话拉取。
 		marketCtr.OfficialCatalog,
+		marketCtr.SourceCatalog,
 		// 端口转发子域链接：对自己名下一台设备的一条映射 id 分配（或复用）一个转发
 		// 前缀（spec「分配前缀」）。写方法，本组已经强制 CSRF——与撤销设备、改名
 		// 同一形状。

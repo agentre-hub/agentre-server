@@ -15,6 +15,9 @@
     "composerFilled": "Draft filled from {{name}}. Pick an agent to send."
   },
   "market": {
-    "desktopRequired": "A desktop app must be online to install a web app from the market."
+    "desktopRequired": "A desktop app must be online to install a web app from the market.",
+    "sourceUnreachableOffline": "The server could not reach this source, and no device is online to read it.",
+    "sourceInvalidIndex": "This source returned an invalid catalog index.",
+    "sourceTooLarge": "This source's catalog index exceeds the size limit."
   }
 }
