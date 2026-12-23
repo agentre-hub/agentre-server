@@ -146,8 +146,6 @@ type OrgAgentView struct {
 	// PromptJSON / ToolsJSON 是详情「行为」栏的两份 JSON 字符串，原样搬运。
 	PromptJSON string
 	ToolsJSON  string
-	// UIEnabled 是成员的「画界面」开关；同步载荷缺失时按开（true）处理。
-	UIEnabled bool
 	// Engine 是成员自己的执行设置（引擎配置引用、「在哪跑」约束、技能授权），原样搬运。
 	Engine syncwire.AgentEnginePayload
 	// EffectiveEngine 是生效的引擎配置（成员 › 部门链 › 账号默认），EngineFollows 为真 =
@@ -801,8 +799,7 @@ func (s *workspaceSvc) OrgChart(ctx context.Context, userID int64) (*OrgChartVie
 			SystemBadge: chain.SystemBadge, DepartmentSyncID: chain.DepartmentSyncID,
 			ParentAgentSyncID: chain.ParentAgentSyncID, SortOrder: chain.SortOrder,
 			PromptJSON: chain.PromptJSON, ToolsJSON: chain.ToolsJSON,
-			UIEnabled: chain.Payload.UIEnabledOrDefault(),
-			Engine:    chain.Payload.Engine, EffectiveEngine: engine, EngineSource: source,
+			Engine: chain.Payload.Engine, EffectiveEngine: engine, EngineSource: source,
 			InheritedEngine: engineView(inherited.Profile), EngineFollows: follows,
 			ModelOverrideApplicable:           member.ModelOverridden,
 			ModelOverrideUnavailable:          member.ModelTargetUnavailable,

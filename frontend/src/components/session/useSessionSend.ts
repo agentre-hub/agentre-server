@@ -19,7 +19,8 @@ import { isNativeCompactBackend, SLASH_COMPACT } from "@agentre-hub/agentre-ui";
 import type {
   ChatComposerHandle,
   ChatComposerSubmit,
-  SendCardAnswerInput,
+  SendSurfaceReplyInput,
+  SurfaceReply,
 } from "@agentre-hub/agentre-ui";
 import type { ModelTarget, TranscriptMessage } from "@agentre-hub/agentre-ui";
 import { useTranslation } from "react-i18next";
@@ -49,11 +50,7 @@ import {
   type OutboxMessage,
 } from "@/lib/outbox";
 import { randomId } from "@/lib/randomId";
-import {
-  encodeCardAnswer,
-  encodeUserBlocks,
-  type WireCardAnswer,
-} from "@/lib/userBlocks";
+import { encodeSurfaceReply, encodeUserBlocks } from "@/lib/userBlocks";
 import {
   RelayError,
   type RelayClient,
@@ -303,6 +300,8 @@ export interface SendingMessage extends ChatComposerSubmit {
    * ——已经交给 WebSocket 的帧浏览器撤不回。
    */
   upload?: UploadProgress;
+  /** 随这条用户消息发出的界面插件回话，供转录在回声到达前即刻定格对应界面。 */
+  surfaceReplies?: readonly SurfaceReply[];
 }
 
 /**
@@ -344,11 +343,11 @@ export interface SessionSend {
    */
   sendNow: (text: string) => Promise<SendMessageOutcome>;
   /**
-   * 对话卡片按钮提交：把结构化 `card_answer` 与可读正文按当前轮次状态走 run 或
-   * steer 发往执行端。失败或未连上时直接 reject，不吞异常也不落失败气泡 —— 卡片
-   * 组件据此保持可操作态供用户重试，不会误定格。
+   * 界面插件发出用户消息：按当前轮次状态走 run 或 steer 附带 `surfaceReplies` 发往执行端。
+   * 未连上、未发送任何内容或发送失败时必须 reject，不吞异常也不落失败气泡 —— 页面据此保留
+   * 填写值供用户重试，不会误定格。
    */
-  sendCardAnswer: (input: SendCardAnswerInput) => Promise<void>;
+  sendSurfaceReply: (input: SendSurfaceReplyInput) => Promise<void>;
   dropFailedSend: (id: string) => void;
   retryFailedSend: (failure: FailedSend) => Promise<void>;
 }
@@ -493,7 +492,7 @@ export function useSessionSend({
     c: import("@/lib/relayClient").RelayClient,
     message: ChatComposerSubmit,
     onUpload: (progress: UploadProgress) => void,
-    cardAnswer?: WireCardAnswer,
+    surfaceReply?: SurfaceReply,
   ): Promise<unknown> {
     const userBlocks = encodeUserBlocks(message.images);
     const { providerKey: llmProviderKey, modelKey: llmModelKey } =
@@ -506,7 +505,9 @@ export function useSessionSend({
       agentSyncId: summary?.agentSyncId,
       userText: message.text,
       ...(userBlocks ? { userBlocks } : {}),
-      ...(cardAnswer ? { cardAnswer } : {}),
+      ...(surfaceReply
+        ? { surfaceReplies: [encodeSurfaceReply(surfaceReply)] }
+        : {}),
       permissionMode: effectivePermissionMode,
       ...(llmProviderKey ? { llmProviderKey, llmModelKey } : {}),
       // 空 mode 就是 proto3 的缺省值，省略与写空串在线上同义；省略只是不改既有请求形。
@@ -555,7 +556,7 @@ export function useSessionSend({
   async function steerTurn(
     c: import("@/lib/relayClient").RelayClient,
     body: string,
-    cardAnswer?: WireCardAnswer,
+    surfaceReply?: SurfaceReply,
   ): Promise<string> {
     // queuedId 是这条 steer 的不透明标识，**每条一个新的**。直连 agentred 的
     // 目标按它记提交方（handlers/runtime.go 的 SteerSource，门槛就是非空），
@@ -567,14 +568,16 @@ export function useSessionSend({
     // newQueuedID），所以应答带回来的才是权威的那个，见下面的 adopt。
     const localId = randomId();
     // 提交那一刻就挂上去：输入框在提交时已经被清空，这段字此刻只存在于队列里。
-    steerQueue.enqueue(localId, body);
+    steerQueue.enqueue(localId, body, surfaceReply);
     try {
       const result = (await c.request(rpcMethods.runtimeSteer, {
         conversationId: sid,
         ...(originRef.current ? { peerFingerprint: originRef.current } : {}),
         queuedId: localId,
         text: body,
-        ...(cardAnswer ? { cardAnswer } : {}),
+        ...(surfaceReply
+          ? { surfaceReplies: [encodeSurfaceReply(surfaceReply)] }
+          : {}),
       })) as { queuedId: string; cancellable: boolean };
       steerQueue.adopt(localId, result);
       // 应答里没有号 = 那一端原样用调用方给的（见 wire 上 RuntimeSteerResponse 的说明）。
@@ -607,7 +610,7 @@ export function useSessionSend({
     message: ChatComposerSubmit,
     stillHere: () => boolean,
     compact: boolean,
-    cardAnswer?: WireCardAnswer,
+    surfaceReply?: SurfaceReply,
   ): Promise<string | undefined> {
     const body = message.text;
     const running = turnActiveRef.current;
@@ -659,6 +662,7 @@ export function useSessionSend({
         ...message,
         afterSeq: transcriptSeq(),
         acknowledged: false,
+        ...(surfaceReply ? { surfaceReplies: [surfaceReply] } : {}),
       });
       markOwnTurnStarted();
       setPendingAssistant(true);
@@ -672,11 +676,11 @@ export function useSessionSend({
     const openTurn = async (): Promise<undefined> => {
       await (compact
         ? compactTurn(c)
-        : startTurn(c, message, onUpload, cardAnswer));
+        : startTurn(c, message, onUpload, surfaceReply));
     };
     try {
       const queuedId = await (running
-        ? steerTurn(c, body, cardAnswer)
+        ? steerTurn(c, body, surfaceReply)
         : openTurn());
       noteStarted(!running);
       if (shownAtOnce && stillHere())
@@ -699,7 +703,7 @@ export function useSessionSend({
       try {
         const queuedId = await (running
           ? openTurn()
-          : steerTurn(c, body, cardAnswer));
+          : steerTurn(c, body, surfaceReply));
         noteStarted(running);
         return queuedId;
       } catch {
@@ -1147,26 +1151,22 @@ export function useSessionSend({
   }
 
   /**
-   * 对话卡片提交：未连上或失败时必须 reject，绝不静默成功 —— 否则卡片会误定格且
-   * 丢掉用户可重试的操作态。成功时按当前轮次走 run 或 steer 附带 `cardAnswer`。
+   * 界面插件提交：未连上、没有实际发送或发送失败时必须 reject，绝不静默成功 —— 否则页面
+   * 会误定格且丢掉用户可重试的操作态。成功时按当前轮次走 run 或 steer 附带 `surfaceReplies`。
    */
-  async function sendCardAnswer(input: SendCardAnswerInput): Promise<void> {
-    const body = input.text.trim();
-    if (!body) return;
+  async function sendSurfaceReply(input: SendSurfaceReplyInput): Promise<void> {
+    const body = input.reply.text.trim();
+    if (!body) {
+      throw new Error(t("session.sendFailure.notSent.titleUnknown"));
+    }
     const c = clientRef.current;
     if (status !== "connected" || !c || !summary || !relayTicket) {
-      throw new Error(t("session.card.notConnected"));
+      throw new Error(t("session.status.connecting"));
     }
     const stillHere = guardTarget();
     if (stillHere()) setSending(true);
     try {
-      await sendRouted(
-        c,
-        { text: body },
-        stillHere,
-        false,
-        encodeCardAnswer(input),
-      );
+      await sendRouted(c, { text: body }, stillHere, false, input.reply);
       if (stillHere()) setPinnedAgentredUnavailable(false);
     } finally {
       if (stillHere()) setSending(false);
@@ -1182,7 +1182,7 @@ export function useSessionSend({
     failedSends,
     sendMessage,
     sendNow,
-    sendCardAnswer,
+    sendSurfaceReply,
     dropFailedSend,
     retryFailedSend,
   };

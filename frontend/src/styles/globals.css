@@ -28,8 +28,6 @@
    漏掉这一行不会报错、构建也是绿的：代码块照常渲染，只是从头到尾一个颜色。
    桌面端 globals.css 同样 import 了它，两端共用同一份配色。 */
 @import "@agentre-hub/agentre-ui/code-highlight.css";
-/* 对话卡片（<card>）的配色与尺寸映射。 */
-@import "@agentre-hub/agentre-ui/cards.css";
 
 @source "../../index.html";
 @source "../**/*.ts";

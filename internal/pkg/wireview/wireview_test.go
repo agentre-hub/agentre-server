@@ -76,10 +76,14 @@ func TestNotificationViewKeepsPluginPageResultAsJSONObject(t *testing.T) {
 		string(params))
 }
 
-// 卡片回答随用户消息与插话两条路进镜像帧；values_json 是 JSON，必须原样可读而不是 base64。
-func TestNotificationViewKeepsCardAnswerValuesAsJSONObject(t *testing.T) {
-	answer := &agentrewire.CardAnswer{Digest: "d1", Index: 1, Action: "submit", ButtonText: "确定", ValuesJson: []byte(`{"gb":8}`)}
-	const want = `{"digest":"d1","index":1,"action":"submit","buttonText":"确定","valuesJson":{"gb":8}}`
+// 界面插件的回话随用户消息与插话两条路进镜像帧；values 是 JSON，必须原样可读而不是 base64。
+func TestNotificationViewKeepsSurfaceReplyValuesAsJSONObject(t *testing.T) {
+	replies := []*agentrewire.SurfaceReply{
+		{Message: 2, Surface: "tag:quill", Index: 1, Digest: "d1", Values: []byte(`{"gb":8}`), Text: "确定"},
+		{Surface: "fence:sketch", Digest: "d2", Values: []byte(`{}`), Text: "好"},
+	}
+	const want = `[{"message":2,"surface":"tag:quill","index":1,"digest":"d1","values":{"gb":8},"text":"确定"},` +
+		`{"surface":"fence:sketch","digest":"d2","values":{},"text":"好"}]`
 	view := func(event *agentrewire.RuntimeEventNotification) map[string]json.RawMessage {
 		_, params, err := Notification(&agentrewire.RpcNotification{Payload: &agentrewire.RpcNotification_RuntimeEvent{RuntimeEvent: event}})
 		require.NoError(t, err)
@@ -90,17 +94,17 @@ func TestNotificationViewKeepsCardAnswerValuesAsJSONObject(t *testing.T) {
 		return out.Event
 	}
 	user := view(&agentrewire.RuntimeEventNotification{ConversationId: conversationID, Event: &agentrewire.RuntimeEventNotification_UserMessage{
-		UserMessage: &agentrewire.UserMessage{CardAnswer: answer},
+		UserMessage: &agentrewire.UserMessage{SurfaceReplies: replies},
 	}})
-	require.JSONEq(t, want, string(user["cardAnswer"]))
+	require.JSONEq(t, want, string(user["surfaceReplies"]))
 
 	steer := view(&agentrewire.RuntimeEventNotification{ConversationId: conversationID, Event: &agentrewire.RuntimeEventNotification_SteerConsumed{
-		SteerConsumed: &agentrewire.SteerConsumed{Steers: []*agentrewire.ConsumedSteer{{QueuedId: "q0"}, {QueuedId: "q1", CardAnswer: answer}}},
+		SteerConsumed: &agentrewire.SteerConsumed{Steers: []*agentrewire.ConsumedSteer{{QueuedId: "q0"}, {QueuedId: "q1", SurfaceReplies: replies}}},
 	}})
 	var steers []map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(steer["steers"], &steers))
 	require.Len(t, steers, 2)
-	require.JSONEq(t, want, string(steers[1]["cardAnswer"]))
+	require.JSONEq(t, want, string(steers[1]["surfaceReplies"]))
 }
 
 func TestNotificationViewOmitsOptionalZeroValuesFromTerminalFrames(t *testing.T) {
@@ -338,7 +342,7 @@ var rawJSONByteFields = map[string]bool{
 	"agentre.wire.ToolApprovalRequested.tool_input": true,
 	"agentre.wire.PluginPage.result_json":           true,
 	"agentre.wire.UnrecognizedBlock.data":           true,
-	"agentre.wire.CardAnswer.values_json":           true,
+	"agentre.wire.SurfaceReply.values":              true,
 }
 
 // acceptedBinaryFields 是**明知是真二进制、仍然放它进镜像帧**的那几个字段。

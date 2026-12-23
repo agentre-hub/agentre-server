@@ -167,8 +167,5 @@
   "pluginPage": {
     "timedOut": "The plugin tool call timed out. Try again in a moment."
   },
-  "card": {
-    "notConnected": "Not connected to the device running this conversation. Wait for the connection to recover and try again."
-  },
   "historyUnavailableRemoved": "This account has no history for this conversation, and its device was removed, so it can't be read."
 }

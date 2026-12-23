@@ -73,7 +73,7 @@ import {
   fetchDevices,
   type DeviceItem,
 } from "@/lib/devices";
-import { loadCardDraft, saveCardDraft } from "@/lib/cardDrafts";
+import { loadLocalDraft, saveLocalDraft } from "@/lib/localDrafts";
 import { describeFailure } from "@/lib/describeFailure";
 import { dispatchNewConversation, fetchDispatchPlan } from "@/lib/dispatch";
 import {
@@ -2192,9 +2192,9 @@ export function createWebReviewPorts(): ReviewPorts {
     },
 
     // 没发出去的意见、回复与行评论：与对话卡片草稿同一处本机存储，登出时一起清掉。
-    loadInputDraft: (key) => loadCardDraft(INPUT_DRAFT_SCOPE, key),
+    loadInputDraft: (key) => loadLocalDraft(`${INPUT_DRAFT_SCOPE}:${key}`),
     saveInputDraft: (key, values) =>
-      saveCardDraft(INPUT_DRAFT_SCOPE, key, values),
+      saveLocalDraft(`${INPUT_DRAFT_SCOPE}:${key}`, values),
 
     async comment(
       id: string,

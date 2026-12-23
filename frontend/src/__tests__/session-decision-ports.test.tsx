@@ -267,42 +267,34 @@ describe("useSessionDecisionPorts 的插件页面调用与卡片端口", () => {
     await expect(pending).rejects.toThrow(/失败/);
   });
 
-  it("按会话隔离读写卡片草稿，并按 ref 透传 sendCardAnswer / fillComposer / openPluginSettings", async () => {
+  it("按会话隔离读写界面插件草稿，并透传 surfaces / fillComposer / openPluginSettings", async () => {
     const request = vi.fn().mockResolvedValue({});
     const clientRef = { current: { request } as unknown as RelayClient };
     const originRef = { current: undefined as string | undefined };
-    const sendCardAnswerRef = {
-      current: vi.fn().mockResolvedValue(undefined),
-    };
     const fillComposerRef = { current: vi.fn() };
     const openPluginSettingsRef = { current: vi.fn() };
 
     const { result } = renderHook(() =>
       useSessionDecisionPorts({
-        sid: "conv-cards",
+        sid: "conv-surfaces",
         clientRef,
         originRef,
-        sendCardAnswerRef,
         fillComposerRef,
         openPluginSettingsRef,
       }),
     );
 
-    result.current.transcriptPorts.saveCardDraft!("card-draft:1:2:d:0", {
+    expect(result.current.transcriptPorts.surfaces).toBeDefined();
+    const id = {
+      message: 2,
+      surface: "tag:demo-box",
+      index: 0,
+      digest: "d",
+    };
+    result.current.transcriptPorts.surfaceDrafts!.save(1, id, { tb: 16 });
+    expect(result.current.transcriptPorts.surfaceDrafts!.load(1, id)).toEqual({
       tb: 16,
     });
-    expect(
-      result.current.transcriptPorts.loadCardDraft!("card-draft:1:2:d:0"),
-    ).toEqual({ tb: 16 });
-
-    await result.current.transcriptPorts.sendCardAnswer!({
-      digest: "d",
-      index: 0,
-      action: "submit",
-      values: { tb: 16 },
-      text: "16 TB",
-    });
-    expect(sendCardAnswerRef.current).toHaveBeenCalledTimes(1);
 
     result.current.transcriptPorts.fillComposer!({
       text: "hello",

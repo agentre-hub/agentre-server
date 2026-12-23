@@ -271,27 +271,3 @@ func TestUpdateAgent_GivenUnknownOverrideSource_ThenRejected(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 	assert.Empty(t, stub.orgInputs)
 }
-
-// 成员的画界面开关：仅在请求显式传入时写入 fields；省略时不覆盖载荷里的原值。
-func TestAgentUIEnabled_SentOnlyWhenExplicitlyProvided(t *testing.T) {
-	stub := &stubWorkspaceSvc{}
-	server := newWorkspaceTestServer(t, stub)
-	cookie, csrf := newSessionCookieWithCSRF(t, 7)
-
-	resp := testutils.PostJSON(t, server.URL+"/v1/workspace/org/agents", cookie.Value, csrf,
-		`{"name":"Eva","ui_enabled":false}`)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-
-	resp = testutils.PostJSON(t, server.URL+"/v1/workspace/org/agents/update", cookie.Value, csrf,
-		`{"sync_id":"agent-1","ui_enabled":true}`)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-
-	resp = testutils.PostJSON(t, server.URL+"/v1/workspace/org/agents/update", cookie.Value, csrf,
-		`{"sync_id":"agent-1","name":"Eva 2"}`)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-
-	require.Len(t, stub.orgInputs, 3)
-	assert.Equal(t, map[string]any{"name": "Eva", "ui_enabled": false}, stub.orgInputs[0].Fields)
-	assert.Equal(t, map[string]any{"ui_enabled": true}, stub.orgInputs[1].Fields)
-	assert.Equal(t, map[string]any{"name": "Eva 2"}, stub.orgInputs[2].Fields)
-}

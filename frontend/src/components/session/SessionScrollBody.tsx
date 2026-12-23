@@ -35,6 +35,8 @@ import type { EarlierState } from "@/components/session/useTranscriptScrollback"
 import type { SessionViewStatus } from "@/lib/sessionView";
 
 export interface SessionScrollBodyProps {
+  /** 当前对话的唯一标识，供转录按对话挂载局部 UI 状态。 */
+  conversationId?: string;
   /** 这条滚动带本身。滚动位置、前插补偿与续读触发都由 useTranscriptScrollback 量。 */
   scrollRef: RefObject<HTMLDivElement | null>;
   /** 滚动带里面那一层内容。跟随期间它一长高就得跟着钉底，见 useTranscriptScrollback。 */
@@ -124,6 +126,7 @@ export interface SessionScrollBodyProps {
  * 读者，摊在详情视图里只会让那边多出四个只用一次的派生值。
  */
 export default function SessionScrollBody({
+  conversationId,
   scrollRef,
   contentRef,
   onScroll,
@@ -344,6 +347,7 @@ export default function SessionScrollBody({
                 </div>
               )}
             <Transcript
+              conversationId={conversationId}
               messages={messages}
               // 实况 cwd：转录里的文件路径靠它判「在不在 cwd 内」，判得出来才出
               // 预览入口（给不出时链接维持死文本）。

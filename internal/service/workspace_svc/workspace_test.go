@@ -399,14 +399,14 @@ func TestCreateOrgObject_ThenWritesEveryRequiredFieldWithAnExplicitDefault(t *te
 		{"project", sync_entity.KindProject, map[string]any{"name": "Shop"},
 			map[string]any{"name": "Shop", "default_device_fingerprint": ""}},
 		{"agent", sync_entity.KindAgent, map[string]any{"name": "前端"},
-			map[string]any{"name": "前端", "memory_enabled": true, "ui_enabled": true, "engine": anyDevice}},
+			map[string]any{"name": "前端", "memory_enabled": true, "engine": anyDevice}},
 		{"agent with skill grants only", sync_entity.KindAgent,
 			map[string]any{"name": "前端", "engine": map[string]any{"skill_grants_runtime": "codex"}},
-			map[string]any{"name": "前端", "memory_enabled": true, "ui_enabled": true, "engine": map[string]any{
+			map[string]any{"name": "前端", "memory_enabled": true, "engine": map[string]any{
 				"skill_grants_runtime": "codex", "exec_constraint": map[string]any{"mode": "any"}}}},
 		{"agent with a constraint", sync_entity.KindAgent,
 			map[string]any{"name": "前端", "engine": map[string]any{"exec_constraint": map[string]any{"mode": "labels", "labels": []string{"gpu"}}}},
-			map[string]any{"name": "前端", "memory_enabled": true, "ui_enabled": true, "engine": map[string]any{
+			map[string]any{"name": "前端", "memory_enabled": true, "engine": map[string]any{
 				"exec_constraint": map[string]any{"mode": "labels", "labels": []any{"gpu"}}}}},
 	}
 	for _, tc := range cases {
@@ -1518,58 +1518,6 @@ func TestUpdateOrgObject_GivenAgentWithMemoryDisabled_ThenRenameKeepsMemoryEnabl
 	require.NoError(t, err)
 	assert.Contains(t, saved.Payload, `"memory_enabled":false`)
 	assert.Contains(t, saved.Payload, `"name":"李四"`)
-}
-
-// 组织面读取 Agent 时，载荷缺失 ui_enabled 按开（true）处理；显式 false / true 原样透出。
-func TestOrgChart_GivenAgentsWithMissingAndExplicitUIEnabled_ThenMissingDefaultsTrue(t *testing.T) {
-	ctx, mObj, _, _, svc := setupWorkspaceTest(t)
-	mObj.EXPECT().ListByKinds(gomock.Any(), int64(7), orgReadKinds).Return([]*sync_entity.SyncObject{
-		liveOrgRow(1, sync_entity.KindAgent, "agent-missing", `{"name":"A-缺失","memory_enabled":true,"engine":{"exec_constraint":{"mode":"any"}}}`),
-		liveOrgRow(2, sync_entity.KindAgent, "agent-false", `{"name":"B-关闭","memory_enabled":true,"ui_enabled":false,"engine":{"exec_constraint":{"mode":"any"}}}`),
-		liveOrgRow(3, sync_entity.KindAgent, "agent-true", `{"name":"C-开启","memory_enabled":true,"ui_enabled":true,"engine":{"exec_constraint":{"mode":"any"}}}`),
-	}, nil)
-
-	chart, err := svc.OrgChart(ctx, 7)
-	require.NoError(t, err)
-	require.Len(t, chart.Agents, 3)
-	assert.True(t, chart.Agents[0].UIEnabled, "载荷缺失 ui_enabled 按开处理")
-	assert.False(t, chart.Agents[1].UIEnabled)
-	assert.True(t, chart.Agents[2].UIEnabled)
-}
-
-// 控制台编辑成员的 ui_enabled 开关：未传时改名保留原值，显式传入时按传入值更新。
-func TestUpdateOrgObject_GivenAgentUIEnabled_ThenPreservesOrUpdatesExplicitly(t *testing.T) {
-	t.Run("改名保留 ui_enabled=false", func(t *testing.T) {
-		ctx, mObj, _, _, svc := setupWorkspaceTest(t)
-		mState := registerSyncStateMock(t)
-		mObj.EXPECT().FindForUpdate(gomock.Any(), int64(7), "agent-1").Return(
-			liveOrgRow(4, sync_entity.KindAgent, "agent-1", `{"name":"张三","memory_enabled":true,"ui_enabled":false}`), nil)
-		mState.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(141), nil)
-		var saved *sync_entity.SyncObject
-		mObj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
-			func(_ context.Context, o *sync_entity.SyncObject) error { saved = o; return nil })
-
-		_, err := svc.UpdateOrgObject(ctx, OrgWriteInput{UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-1",
-			Fields: map[string]any{"name": "李四"}})
-		require.NoError(t, err)
-		assert.Contains(t, saved.Payload, `"ui_enabled":false`)
-	})
-
-	t.Run("显式关闭 ui_enabled", func(t *testing.T) {
-		ctx, mObj, _, _, svc := setupWorkspaceTest(t)
-		mState := registerSyncStateMock(t)
-		mObj.EXPECT().FindForUpdate(gomock.Any(), int64(7), "agent-1").Return(
-			liveOrgRow(4, sync_entity.KindAgent, "agent-1", `{"name":"张三","memory_enabled":true}`), nil)
-		mState.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(142), nil)
-		var saved *sync_entity.SyncObject
-		mObj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
-			func(_ context.Context, o *sync_entity.SyncObject) error { saved = o; return nil })
-
-		_, err := svc.UpdateOrgObject(ctx, OrgWriteInput{UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-1",
-			Fields: map[string]any{"ui_enabled": false}})
-		require.NoError(t, err)
-		assert.Contains(t, saved.Payload, `"ui_enabled":false`)
-	})
 }
 
 // registerNoFacts 装一份「账号下没有任何设备上报」的设备情况仓储替身。

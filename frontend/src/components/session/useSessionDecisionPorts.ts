@@ -19,7 +19,6 @@ import type {
   CallPluginPageInput,
   CallPluginPageResult,
   FillComposerInput,
-  SendCardAnswerInput,
   TranscriptMessage,
 } from "@agentre-hub/agentre-ui";
 
@@ -29,10 +28,11 @@ import type {
   PendingWaiters as Waiters,
   PendingToolPermissionShape,
 } from "@/lib/waiterBlocks";
-import { loadCardDraft, saveCardDraft } from "@/lib/cardDrafts";
+import { useConsoleSurfacesPort } from "@/lib/consoleSurfaces";
 import { formatPluginPageError, PluginPortError } from "@/lib/pluginRpcErrors";
 import type { RelayClient } from "@/lib/relayClient";
 import { isRelayRequestTimeout } from "@/lib/dispatch";
+import { createConsoleSurfaceDraftsPort } from "@/lib/surfaceDrafts";
 import { createServerTranscriptPorts } from "@/lib/transcriptPorts";
 
 /**
@@ -86,8 +86,6 @@ export interface SessionDecisionPortsParams {
    * 文件链接因此整个不出入口（包的能力探测约定）。
    */
   previewFileRef?: RefObject<(path: string) => boolean>;
-  /** 对话卡片按钮提交回调 ref；不给则不装 sendCardAnswer 端口。 */
-  sendCardAnswerRef?: RefObject<(input: SendCardAnswerInput) => Promise<void>>;
   /** 插件页面填输入框回调 ref；不给则不装 fillComposer 端口。 */
   fillComposerRef?: RefObject<(input: FillComposerInput) => void>;
   /** 打开插件设置页回调 ref；不给则不装 openPluginSettings 端口。 */
@@ -135,11 +133,15 @@ export function useSessionDecisionPorts({
   clientRef,
   originRef,
   previewFileRef,
-  sendCardAnswerRef,
   fillComposerRef,
   openPluginSettingsRef,
 }: SessionDecisionPortsParams): SessionDecisionPorts {
   const { t } = useTranslation();
+  const surfaces = useConsoleSurfacesPort();
+  const surfaceDrafts = useMemo(
+    () => createConsoleSurfaceDraftsPort(sid),
+    [sid],
+  );
   const sidRef = useRef(sid);
   useEffect(() => {
     sidRef.current = sid;
@@ -440,22 +442,19 @@ export function useSessionDecisionPorts({
   const transcriptPorts = useMemo(
     () =>
       // 提交与交互回调只在**事件回调**里读 ref（用户点按钮或插件页面发消息才跑），
-      // 不在渲染期。端口对象因此只随 sid 变，不打掉包内 Provider 下游的 memo。
+      // 不在渲染期。端口对象因此只在会话或界面端口变化时更新，不打掉下游 memo。
       createServerTranscriptPorts({
         submitToolPermission: (input) => submitToolPermissionPort(input),
         submitAnswer: (input) => submitAnswerPort(input),
         submitToolApproval: (input) => submitToolApprovalPort(input),
         callPluginPage: (input) => callPluginPagePort(input),
-        loadCardDraft: (key) => loadCardDraft(sid, key),
-        saveCardDraft: (key, values) => saveCardDraft(sid, key, values),
+        surfaces,
+        surfaceDrafts,
         // 与上面提交同一条路子：只在**事件回调**里读 ref，端口对象因此仍然
         // 只随会话变。宿主此刻能不能预览（有没有 cwd / 中继连着）由 ref 后面那
         // 个函数当场回答，不必让端口对象跟着抖。
         ...(previewFileRef
           ? { previewFile: (path: string) => previewFileRef.current(path) }
-          : {}),
-        ...(sendCardAnswerRef
-          ? { sendCardAnswer: (input) => sendCardAnswerRef.current(input) }
           : {}),
         ...(fillComposerRef
           ? { fillComposer: (input) => fillComposerRef.current(input) }
@@ -467,9 +466,9 @@ export function useSessionDecisionPorts({
             }
           : {}),
       }),
-    // 依赖只留 sid：端口回调都经 ref 或闭包 sid 读当下值，避免每次渲染换新对象打掉 memo。
+    // 依赖只留 sid 与界面端口：其余回调都经 ref 或闭包 sid 读当下值，避免每次渲染换新对象打掉 memo。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sid],
+    [sid, surfaces, surfaceDrafts],
   );
 
   /** 目标会话换了：待决清单与「已被别的端处理」都属于**那一条**，跟着重来。 */

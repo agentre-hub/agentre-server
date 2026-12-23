@@ -80,7 +80,6 @@ func agentFields(f api.AgentFields) map[string]any {
 	putString(m, "parent_agent_sync_id", f.ParentAgentSyncID)
 	putString(m, "prompt_json", f.PromptJSON)
 	putString(m, "tools_json", f.ToolsJSON)
-	putBool(m, "ui_enabled", f.UIEnabled)
 	if f.Engine != nil {
 		m["engine"] = agentEngineFields(*f.Engine)
 	}

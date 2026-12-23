@@ -327,7 +327,6 @@ func (s *engineSvc) Snapshot(ctx context.Context, userID int64, fingerprint stri
 			member := syncwire.SnapshotMember{
 				SyncID:         row.SyncID,
 				Name:           p.Name,
-				UIEnabled:      p.UIEnabledOrDefault(),
 				MemberOverride: p.Engine.MemberOverride,
 			}
 			// 生效的引擎配置：成员 › 部门链 › 账号默认，与派发、组织面读侧同一份共享规则。

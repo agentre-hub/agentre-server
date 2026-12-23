@@ -10,10 +10,14 @@ import {
   type ConsumedSteerRef,
   type QueuedItem,
   type SteerQueueState,
+  type SurfaceRepliesPort,
+  type SurfaceReply,
 } from "@agentre-hub/agentre-ui";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type RefObject,
@@ -36,7 +40,9 @@ export interface SteerQueue {
   /** 轮末没被取走、暂存起来等用户处置的那几条；空 = 没有。 */
   dropped: QueuedItem[];
   /** 提交那一刻先挂上去（本地句柄，还不可撤销）。 */
-  enqueue: (localId: string, text: string) => void;
+  enqueue: (localId: string, text: string, surfaceReply?: SurfaceReply) => void;
+  /** 还没进入对话、仍排着队或待处置的界面插件回话（供 `SurfaceRepliesPort.queued` 订阅）。 */
+  queuedSurfaceReplies: NonNullable<SurfaceRepliesPort["queued"]>;
   /** 应答回来了：换成执行端认的那个句柄。 */
   adopt: (
     localId: string,
@@ -74,9 +80,43 @@ type QueueWithDropped = {
 };
 
 const EMPTY: QueueWithDropped = { queue: emptySteerQueue, dropped: [] };
+const NO_SURFACE_REPLIES: readonly SurfaceReply[] = [];
 
 export function useSteerQueue(): SteerQueue {
   const [state, setState] = useState<QueueWithDropped>(EMPTY);
+  const repliesSnapshotRef =
+    useRef<readonly SurfaceReply[]>(NO_SURFACE_REPLIES);
+  const repliesListenersRef = useRef<Set<() => void>>(new Set());
+
+  const replies = useMemo<readonly SurfaceReply[]>(() => {
+    const list = [
+      ...state.queue.items.filter((item) => !item.pending),
+      ...state.dropped,
+    ].flatMap((item) => item.surfaceReply ?? []);
+    return list.length === 0 ? NO_SURFACE_REPLIES : list;
+  }, [state.queue.items, state.dropped]);
+
+  useLayoutEffect(() => {
+    if (repliesSnapshotRef.current === replies) return;
+    repliesSnapshotRef.current = replies;
+    for (const listener of [...repliesListenersRef.current]) listener();
+  }, [replies]);
+
+  const queuedSurfaceReplies = useMemo<
+    NonNullable<SurfaceRepliesPort["queued"]>
+  >(
+    () => ({
+      getSnapshot: () => repliesSnapshotRef.current,
+      subscribe(listener) {
+        const listeners = repliesListenersRef.current;
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+    }),
+    [],
+  );
 
   const update = useCallback(
     (fn: (queue: SteerQueueState) => SteerQueueState) => {
@@ -89,8 +129,17 @@ export function useSteerQueue(): SteerQueue {
   );
 
   const enqueue = useCallback(
-    (localId: string, text: string) => {
-      update((queue) => enqueueSteer(queue, { id: localId, text }));
+    (localId: string, text: string, surfaceReply?: SurfaceReply) => {
+      update((queue) => {
+        const next = enqueueSteer(queue, { id: localId, text });
+        if (!surfaceReply) return next;
+        const items = [...next.items];
+        const last = items[items.length - 1];
+        if (last) {
+          items[items.length - 1] = { ...last, surfaceReply };
+        }
+        return { ...next, items };
+      });
     },
     [update],
   );
@@ -167,6 +216,7 @@ export function useSteerQueue(): SteerQueue {
     items: state.queue.items,
     dropped: state.dropped,
     enqueue,
+    queuedSurfaceReplies,
     adopt,
     consume,
     drop,

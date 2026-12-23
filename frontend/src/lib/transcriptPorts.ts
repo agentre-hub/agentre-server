@@ -6,7 +6,8 @@ import type {
   CallPluginPageResult,
   FillComposerInput,
   PreviewAnchor,
-  SendCardAnswerInput,
+  SurfaceDraftsPort,
+  SurfacesPort,
   TranscriptPorts,
 } from "@agentre-hub/agentre-ui";
 
@@ -52,14 +53,12 @@ export interface ServerTranscriptPortDeps {
    * 由宿主自己闭包带着。
    */
   previewFile?(path: string, anchor?: PreviewAnchor): boolean;
-  /** 对话卡片按钮提交：把结构化答案与可读正文发回当前会话。不给则卡片按钮不可提交。 */
-  sendCardAnswer?(input: SendCardAnswerInput): Promise<unknown>;
+  /** 界面插件登记表与文件读取端口；不给则回答按原文渲染。 */
+  surfaces?: SurfacesPort;
+  /** 界面插件未发送值的本机草稿存储端口。 */
+  surfaceDrafts?: SurfaceDraftsPort;
   /** 插件页面向输入框填文本（不自动发送），带来源标记。不给则插件页面禁用发消息。 */
   fillComposer?(input: FillComposerInput): void;
-  /** 读取对话卡片未发送的本机草稿。 */
-  loadCardDraft?: NonNullable<TranscriptPorts["loadCardDraft"]>;
-  /** 保存或清除对话卡片未发送的本机草稿。 */
-  saveCardDraft?: NonNullable<TranscriptPorts["saveCardDraft"]>;
   /** 插件页面发起的 tools/call，经中继发往会话所在设备并走工具闸门。 */
   callPluginPage?(input: CallPluginPageInput): Promise<CallPluginPageResult>;
   /** 打开指定插件的设置页（插件不可用提示条的处理入口）。 */
@@ -127,32 +126,14 @@ export function createServerTranscriptPorts(
         }
       : {}),
 
-    // 卡片、插件页面与插件设置入口全部遵循能力探测：不提供就不挂，组件按缺席态渲染。
-    ...(deps.sendCardAnswer
-      ? {
-          async sendCardAnswer(input: SendCardAnswerInput) {
-            await deps.sendCardAnswer!(input);
-          },
-        }
-      : {}),
+    // 界面插件、插件页面与插件设置入口全部遵循能力探测：不提供就不挂，组件按缺席态渲染。
+    ...(deps.surfaces ? { surfaces: deps.surfaces } : {}),
+    ...(deps.surfaceDrafts ? { surfaceDrafts: deps.surfaceDrafts } : {}),
     ...(deps.fillComposer
       ? {
           fillComposer(input: FillComposerInput) {
             deps.fillComposer!(input);
           },
-        }
-      : {}),
-    ...(deps.loadCardDraft
-      ? {
-          loadCardDraft: (key: string) => deps.loadCardDraft!(key),
-        }
-      : {}),
-    ...(deps.saveCardDraft
-      ? {
-          saveCardDraft: (
-            key: string,
-            values: Record<string, unknown> | null,
-          ) => deps.saveCardDraft!(key, values),
         }
       : {}),
     ...(deps.callPluginPage

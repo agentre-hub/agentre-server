@@ -100,8 +100,6 @@ type OrgAgentItem struct {
 	// 写方向同样收得下（见 org.go 的 AgentFields）。
 	PromptJSON string `json:"prompt_json,omitempty"`
 	ToolsJSON  string `json:"tools_json,omitempty"`
-	// UIEnabled 是成员的「画界面」开关；同步载荷缺失时按开（true）返回。
-	UIEnabled bool `json:"ui_enabled"`
 	// Engine 是成员自己的执行设置。
 	Engine OrgAgentEngineItem `json:"engine"`
 	// EffectiveEngine 是生效的引擎配置（成员 › 部门链 › 账号默认），EngineFollows 为真 =

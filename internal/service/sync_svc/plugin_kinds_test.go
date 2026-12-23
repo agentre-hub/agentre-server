@@ -13,8 +13,8 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 )
 
-// 插件、市场来源与网页应用（含恰好 1 MiB 的 html 正文）与缺失 ui_enabled 的 Agent 都能被同步收下。
-func TestPush_GivenPluginSourcePluginMaxWebAppAndAgentWithoutUIEnabled_ThenAllAccepted(t *testing.T) {
+// 插件、市场来源与网页应用（含恰好 1 MiB 的 html 正文）与 Agent 都能被同步收下。
+func TestPush_GivenPluginSourcePluginMaxWebAppAndAgent_ThenAllAccepted(t *testing.T) {
 	ctx, m, svc := setupSyncTest(t)
 	onlineDevice(m)
 	expectTx(m)

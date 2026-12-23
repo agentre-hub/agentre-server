@@ -36,6 +36,7 @@
 import { configure } from "@testing-library/react";
 import { beforeEach } from "vitest";
 
+import { resetLoadedBusinessCachesForTest } from "@/lib/localStore";
 import { invalidateRosters } from "@/lib/rosterFetch";
 
 class MemoryStorage implements Storage {
@@ -181,6 +182,7 @@ configure({ asyncUtilTimeout: 5_000 });
 // 本地存储的用例自己装一份 fake-indexeddb。
 beforeEach(async () => {
   invalidateRosters(null);
+  resetLoadedBusinessCachesForTest();
   const identity = await import("@/hooks/use-me");
   // 整个替掉 use-me 的用例文件（vi.mock 不带 importOriginal）没有身份状态可清。
   if ("invalidateMe" in identity) identity.invalidateMe();

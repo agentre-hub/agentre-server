@@ -167,8 +167,5 @@
   "pluginPage": {
     "timedOut": "插件工具调用超时，请稍后重试。"
   },
-  "card": {
-    "notConnected": "当前未连接到对话所在设备，请等连接恢复后再提交。"
-  },
   "historyUnavailableRemoved": "账号里没有这条对话的历史，它所在的设备已移除，读不到它。"
 }
