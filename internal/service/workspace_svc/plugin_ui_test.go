@@ -120,6 +120,38 @@ func TestUpdatePlugin_GivenAUIPlugin_ThenManagedFieldsCannotBeChanged(t *testing
 	}
 }
 
+// 订阅、回调权限与解绑在带界面的插件上照旧可用；绑定名单仍取库里的。
+func TestUpdatePlugin_GivenAUIPlugin_ThenLinkAndUnbindWorkAsForOthers(t *testing.T) {
+	stored := uiPluginPayload()
+	stored.Manifest.Events, stored.Manifest.Callbacks = []string{"turn.ended"}, []string{"create", "reply"}
+	stored.Placement = syncwire.PluginPlacement{Mode: syncwire.PluginPlacementDevice, DeviceFingerprint: "fp-1"}
+	alice := syncwire.PluginBoundPerson{ExternalID: "u1", Name: "Alice", BoundAt: 1700000000123}
+	bob := syncwire.PluginBoundPerson{ExternalID: "u2", Name: "Bob", BoundAt: 1700000000456}
+	stored.Link = &syncwire.PluginLink{
+		Events: map[string]bool{"turn.ended": true}, People: []syncwire.PluginBoundPerson{alice, bob},
+	}
+
+	link := syncwire.PluginLink{
+		Events: map[string]bool{"turn.ended": false}, Can: syncwire.PluginLinkCapabilities{Create: true},
+		CreateAgentSyncIDs: []string{"agent-1"}, DefaultAgentSyncID: "agent-1",
+	}
+	saved, err := updateStoredPlugin(t, stored, nil, PluginUpdateInput{Link: &link})
+	require.NoError(t, err)
+	want := link
+	want.People = stored.Link.People
+	assert.Equal(t, &want, saved.Link)
+
+	saved, err = updateStoredPlugin(t, stored, nil, PluginUpdateInput{RemovePersonExternalID: new("u1")})
+	require.NoError(t, err)
+	assert.Equal(t, stored.Link.Events, saved.Link.Events)
+	assert.Equal(t, []syncwire.PluginBoundPerson{bob}, saved.Link.People)
+
+	// 开新会话仍然要有默认 agent。
+	link.DefaultAgentSyncID = ""
+	_, err = updateStoredPlugin(t, stored, nil, PluginUpdateInput{Link: &link})
+	wantInvalidParameter(t, err)
+}
+
 func TestUpdatePlugin_GivenAPluginWithoutUI_ThenItCanBeTurnedOnButNotGainAUI(t *testing.T) {
 	stored := validPluginPayload()
 	stored.Enabled = false

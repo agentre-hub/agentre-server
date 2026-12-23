@@ -33,7 +33,7 @@ type CreatePluginRequest struct {
 // ExpectedVersion 非空时做修订号校验，不符即返回 409 冲突。
 //
 // 带界面的插件只接受停用、授权（agent_sync_ids / auto_grant / excluded_agent_sync_ids）、
-// 工具设置、配置与运行位置；改动其余字段或启用时整个请求被拒，那些走 /v1/plugins/*。
+// 工具设置、配置、运行位置、link 与解绑人员；改动其余字段或启用时整个请求被拒，那些走 /v1/plugins/*。
 // 只给出 auto_grant 时，现有成员的可用状态不变。
 type UpdatePluginRequest struct {
 	mux.Meta               `path:"/v1/workspace/plugins/update" method:"POST"`

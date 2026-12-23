@@ -1,13 +1,17 @@
 // Package uiplugin 是「带界面的插件谁能改什么」的唯一一份规则，桌面端上行与控制台写入
 // 共用：来源、版本、清单与启用只能经插件的安装、更新与启用接口修改，客户端写入的只有停用、
-// 授权、工具设置、配置与运行位置。只有纯函数，不访问数据库。
+// 授权、工具设置、配置、运行位置与 link（事件订阅、回调权限与绑定人员）。只有纯函数，不访问
+// 数据库。
 package uiplugin
 
 import (
 	"bytes"
 	"encoding/json"
+	"reflect"
+	"slices"
 	"strings"
 
+	"github.com/agentre-hub/agentre/pkg/pluginspec"
 	"github.com/agentre-hub/agentre/pkg/syncwire"
 )
 
@@ -44,6 +48,8 @@ func valuesOf(object []byte, key string) []json.RawMessage {
 // 字段一律保持 stored 的值。pushed 可能是旧版本的定义，因此：
 //   - 启停只取停用；
 //   - 配置只收 stored 的清单仍声明的普通项，pushed 的清单还不认识的项保持原值；
+//   - link 同理：只收 stored 的清单仍声明的事件、正文与回调，pushed 的清单还不认识的保持
+//     原值，绑定人员以 pushed 为准（见 mergeLink）；
 //   - 运行位置在 stored 的清单下不成立时保持原样。
 func UserFields(stored, pushed syncwire.PluginPayload) map[string]any {
 	fields := map[string]any{
@@ -53,6 +59,9 @@ func UserFields(stored, pushed syncwire.PluginPayload) map[string]any {
 		"agent_sync_ids":          append([]string{}, pushed.AgentSyncIDs...),
 		"auto_grant":              pushed.AutoGrant,
 		"excluded_agent_sync_ids": append([]string{}, pushed.ExcludedAgentSyncIDs...),
+	}
+	if link := mergeLink(stored, pushed); link != nil || stored.Link != nil {
+		fields["link"] = link
 	}
 	if placementFits(stored.Manifest, pushed.Placement) {
 		fields["placement"] = pushed.Placement
@@ -79,6 +88,60 @@ func mergeConfig(stored, pushed syncwire.PluginPayload) map[string]string {
 		}
 	}
 	return out
+}
+
+// mergeLink 按清单逐项合并：事件对应同名订阅，event_body 对应 include_body，回调 reply /
+// approve / create 对应 can 的同名权限。可开新会话的 agent 与默认 agent 随 create 一起取自
+// 同一边，「默认 agent 必须在名单里」因此不会被合并打破。
+func mergeLink(stored, pushed syncwire.PluginPayload) *syncwire.PluginLink {
+	if len(pushed.Manifest.Events) == 0 && len(pushed.Manifest.Callbacks) == 0 {
+		return stored.Link
+	}
+	var from, kept syncwire.PluginLink
+	if pushed.Link != nil {
+		from = *pushed.Link
+	}
+	if stored.Link != nil {
+		kept = *stored.Link
+	}
+	out := syncwire.PluginLink{People: from.People}
+	for _, event := range stored.Manifest.Events {
+		side := kept.Events
+		if slices.Contains(pushed.Manifest.Events, event) {
+			side = from.Events
+		}
+		if on, ok := side[event]; ok {
+			if out.Events == nil {
+				out.Events = map[string]bool{}
+			}
+			out.Events[event] = on
+		}
+	}
+	if stored.Manifest.EventBody {
+		out.IncludeBody = kept.IncludeBody
+		if pushed.Manifest.EventBody {
+			out.IncludeBody = from.IncludeBody
+		}
+	}
+	for _, callback := range stored.Manifest.Callbacks {
+		side := kept
+		if slices.Contains(pushed.Manifest.Callbacks, callback) {
+			side = from
+		}
+		switch callback {
+		case pluginspec.CallbackReply:
+			out.Can.Reply = side.Can.Reply
+		case pluginspec.CallbackApprove:
+			out.Can.Approve = side.Can.Approve
+		case pluginspec.CallbackCreate:
+			out.Can.Create = side.Can.Create
+			out.CreateAgentSyncIDs, out.DefaultAgentSyncID = side.CreateAgentSyncIDs, side.DefaultAgentSyncID
+		}
+	}
+	if pushed.Link == nil && reflect.ValueOf(out).IsZero() {
+		return nil
+	}
+	return &out
 }
 
 func orEmpty(m map[string]string) map[string]string {
@@ -112,7 +175,7 @@ func ChangesManagedFields(cur, next syncwire.PluginPayload) bool {
 func managed(p syncwire.PluginPayload) syncwire.PluginPayload {
 	p.Enabled, p.AutoGrant = false, false
 	p.Config, p.ToolModes, p.AgentSyncIDs, p.ExcludedAgentSyncIDs = nil, nil, nil, nil
-	p.Placement = syncwire.PluginPlacement{}
+	p.Placement, p.Link = syncwire.PluginPlacement{}, nil
 	return p
 }
 

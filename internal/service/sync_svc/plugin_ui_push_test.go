@@ -1,6 +1,7 @@
 package sync_svc
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
@@ -240,4 +241,108 @@ func TestPush_GivenPluginWithoutUI_ThenReplacedAsBefore(t *testing.T) {
 	require.Len(t, saved, 1)
 	assert.Equal(t, int64(10), saved[0].Version)
 	assert.Equal(t, pushed, saved[0].Payload)
+}
+
+// linkedPlugin 是一个带界面、又有事件与回调的插件定义，固定在一台设备上。
+func linkedPlugin(version string, edit func(*syncwire.PluginPayload)) syncwire.PluginPayload {
+	return uiPluginPayload(version, func(p *syncwire.PluginPayload) {
+		p.Placement = syncwire.PluginPlacement{Mode: syncwire.PluginPlacementDevice, DeviceFingerprint: "fp-2"}
+		p.Manifest.Events = []string{"turn.ended", "turn.started"}
+		p.Manifest.EventBody = true
+		p.Manifest.Callbacks = []string{"approve", "create", "reply"}
+		p.Link = &syncwire.PluginLink{
+			Events: map[string]bool{"turn.ended": true, "turn.started": true}, IncludeBody: true,
+			Can:                syncwire.PluginLinkCapabilities{Reply: true, Approve: true, Create: true},
+			CreateAgentSyncIDs: []string{"agent-1"}, DefaultAgentSyncID: "agent-1",
+			People: []syncwire.PluginBoundPerson{{ExternalID: "u1", Name: "Alice", BoundAt: 1700000000123}},
+		}
+		if edit != nil {
+			edit(p)
+		}
+	})
+}
+
+// pushPlugin 对库里版本 9 的 stored 上行一份 pushed，返回应答与落库的那一行。
+func pushPlugin(t *testing.T, base int64, stored, pushed syncwire.PluginPayload) (PushItemResult, *sync_entity.SyncObject) {
+	t.Helper()
+	ctx, m, svc := setupSyncTest(t)
+	onlineDevice(m)
+	expectTx(m)
+	expectFindMany(m, storedPlugin(9, mustJSON(t, stored)))
+	next := int64(9)
+	m.state.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).MinTimes(1).
+		DoAndReturn(func(context.Context, int64, int64) (int64, error) { next++; return next, nil })
+	var saved []*sync_entity.SyncObject
+	captureSave(m, &saved)
+	out, err := svc.Push(ctx, PushInput{UserID: testUserID, DeviceID: testDeviceID, Items: []PushItem{pluginItem(base, mustJSON(t, pushed))}})
+	require.NoError(t, err)
+	require.Len(t, saved, 1)
+	return out.Results[0], saved[0]
+}
+
+// 绑定人员由接受绑定的设备写入并随上行到达；订阅、回调权限与绑定都以上行的为准。
+func TestPush_GivenLinkChangesOnUIPlugin_ThenTakenFromThePushedDefinition(t *testing.T) {
+	bob := syncwire.PluginBoundPerson{ExternalID: "u2", Name: "Bob", BoundAt: 1700000000456}
+	for name, tc := range map[string]struct {
+		base   int64
+		status string
+		edit   func(*syncwire.PluginLink)
+	}{
+		"bind a person": {9, PushStatusAccepted, func(l *syncwire.PluginLink) { l.People = append(l.People, bob) }},
+		"unbind":        {9, PushStatusAccepted, func(l *syncwire.PluginLink) { l.People = nil }},
+		"subscriptions and permissions": {9, PushStatusAccepted, func(l *syncwire.PluginLink) {
+			l.Events = map[string]bool{"turn.ended": false}
+			l.IncludeBody, l.Can = false, syncwire.PluginLinkCapabilities{Approve: true}
+			l.CreateAgentSyncIDs, l.DefaultAgentSyncID = []string{"agent-2"}, ""
+		}},
+		// 基版本落后时照旧后到者胜，被覆盖的那一版随应答带回。
+		"stale base": {5, PushStatusConflict, func(l *syncwire.PluginLink) { l.People = []syncwire.PluginBoundPerson{bob} }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pushed := linkedPlugin("2.0.0", nil)
+			tc.edit(pushed.Link)
+			res, row := pushPlugin(t, tc.base, linkedPlugin("2.0.0", nil), pushed)
+			assert.Equal(t, tc.status, res.Status)
+			assert.Equal(t, int64(10), res.Version)
+			assert.Equal(t, int64(10), row.Version, "落库的就是推上来的，不需要再发一次")
+			assert.JSONEq(t, mustJSON(t, pushed), mustJSON(t, decodePlugin(t, row.Payload)))
+		})
+	}
+}
+
+// 上行的清单较旧：它不认识的事件与回调保持原值，现在的清单已不声明的不写入。
+func TestPush_GivenLinkFromAnOlderManifest_ThenOnlyWhatBothManifestsDeclareIsTaken(t *testing.T) {
+	stored := linkedPlugin("2.0.0", nil)
+	pushed := linkedPlugin("1.0.0", func(p *syncwire.PluginPayload) {
+		p.Manifest.Events, p.Manifest.EventBody = []string{"turn.ended", "legacy.event"}, false
+		p.Manifest.Callbacks = []string{"reply"}
+		p.Link = &syncwire.PluginLink{Events: map[string]bool{"turn.ended": false, "legacy.event": true}}
+	})
+	res, row := pushPlugin(t, 9, stored, pushed)
+	assert.Greater(t, row.Version, res.Version)
+	want := *stored.Link
+	want.Events = map[string]bool{"turn.ended": false, "turn.started": true}
+	want.Can.Reply = false
+	want.People = nil
+	assert.Equal(t, &want, decodePlugin(t, row.Payload).Link)
+
+	// 反过来，现在的清单声明得更少。
+	narrow := linkedPlugin("3.0.0", func(p *syncwire.PluginPayload) {
+		p.Manifest.Events, p.Manifest.EventBody, p.Manifest.Callbacks = []string{"turn.ended"}, false, []string{"reply"}
+		p.Link = &syncwire.PluginLink{}
+	})
+	_, row = pushPlugin(t, 9, narrow, linkedPlugin("2.0.0", nil))
+	assert.Equal(t, &syncwire.PluginLink{
+		Events: map[string]bool{"turn.ended": true}, Can: syncwire.PluginLinkCapabilities{Reply: true}, People: stored.Link.People,
+	}, decodePlugin(t, row.Payload).Link)
+}
+
+func TestPush_GivenNoLinkInThePushedDefinition_ThenKeptOnlyWhenItsManifestKnowsNoEventsOrCallbacks(t *testing.T) {
+	stored := linkedPlugin("2.0.0", nil)
+	_, row := pushPlugin(t, 9, stored, uiPluginPayload("1.0.0", nil))
+	assert.Equal(t, stored.Link, decodePlugin(t, row.Payload).Link)
+
+	// 清单认识这些内容而没有 link：与没有界面的插件一样，就是清掉了。
+	_, row = pushPlugin(t, 9, stored, linkedPlugin("2.0.0", func(p *syncwire.PluginPayload) { p.Link = nil }))
+	assert.Nil(t, decodePlugin(t, row.Payload).Link)
 }
