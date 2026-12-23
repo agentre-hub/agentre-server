@@ -20,10 +20,12 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/testutils"
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
+	"github.com/agentre-hub/agentre/pkg/usagekit"
 
 	"github.com/agentre-hub/agentre-server/internal/api"
 	apiengine "github.com/agentre-hub/agentre-server/internal/api/engine"
 	"github.com/agentre-hub/agentre-server/internal/bootstrap"
+	"github.com/agentre-hub/agentre-server/internal/controller/engine_ctr"
 	"github.com/agentre-hub/agentre-server/internal/middleware/bearertest"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
@@ -35,6 +37,8 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/engine_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/model_catalog_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/model_catalog_svc/mock_model_catalog_svc"
 )
 
 type stubEngineSvc struct {
@@ -289,4 +293,31 @@ func TestBrowserModelEndpoints_ForwardAndReturnTextOnly(t *testing.T) {
 	assert.False(t, *stub.modelIn.TextOnly)
 	require.Len(t, cleared.Models, 1)
 	assert.False(t, cleared.Models[0].TextOnly)
+}
+
+// 会话用量条最后一级问的是这里：重复的 model 参数逐个查模型资料，只答认得的名字。
+func TestContextWindows_AnswersByModelName(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	catalog := mock_model_catalog_svc.NewMockModelCatalogSvc(gomock.NewController(t))
+	catalog.EXPECT().Current(gomock.Any()).Return(usagekit.Catalog{Models: []usagekit.ModelEntry{
+		{Name: "glm-5.4", ContextLength: 600000},
+	}}, nil)
+	previous := model_catalog_svc.ModelCatalog()
+	model_catalog_svc.SetDefault(catalog)
+	t.Cleanup(func() { model_catalog_svc.SetDefault(previous) })
+	tm := muxtest.NewTestMux()
+	tm.Group("/").Bind(engine_ctr.New().ContextWindows)
+	server := httptest.NewServer(tm.IRouter.(*gin.Engine))
+	t.Cleanup(server.Close)
+
+	resp, err := http.Get(server.URL + "/v1/engine/context-windows?model=glm-5.4&model=mystery")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var envelope struct {
+		Data apiengine.ContextWindowsResponse `json:"data"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&envelope))
+	assert.Equal(t, map[string]int{"glm-5.4": 600000}, envelope.Data.ContextWindows)
 }

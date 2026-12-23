@@ -48,6 +48,9 @@ const (
 	// server 不知道一条客户端连接背后是哪台桌面端（那类连接没有机器身份），所以
 	// 它不按连接过滤。空列表不点名任何设备。
 	FrameTypeAutomationInbox = "automation_inbox"
+	// FrameTypeUsageUpdated：从机器上拉到了新的 token 用量，开着用量页的一端重新来读（规格
+	// 2026-12-22-token-usage「即时更新」）。不带任何数字。
+	FrameTypeUsageUpdated = "usage_updated"
 )
 
 // Frame 是账号通道服务与 Redis Pub/Sub 之间的 server-internal 业务信号。跨副本

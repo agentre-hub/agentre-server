@@ -184,11 +184,9 @@ Two groups do not line up, and both are intentional:
   but no console surface is drawn on it. `warn-fg` has its own token,
   `--status-waiting-foreground`, the dark-brown text on the amber badge, shared by the
   SideNav chat badge and the unread chip.
-- `--heat-0`…`--heat-4` are also shared-package tokens (the desktop's activity popover is
-  the second consumer). The heatmap does not use `--heat-0` for an empty day: `Heatmap.tsx`
-  paints a "nothing started" cell with `bg-button-fill`, which follows the surface under it
-  (the fixed grey assumed a white card and vanished on a dark fill); levels 1–4 use
-  `bg-heat-1…4`.
+- `--heat-0`…`--heat-4` are also shared-package tokens. The heatmap itself is the shared
+  package's `Heatmap`; it paints an empty day with `bg-button-fill`, which follows the
+  surface under it, and levels 1–4 with `bg-heat-1…4`.
 - The canvas also carries `proj-1`…`proj-5`. Nothing in this repo uses them — they belong
   to console surfaces outside this flow — so they are absent from `globals.css`. Adding a
   token nobody uses just creates a pair of values that silently drift apart between `:root`
@@ -613,31 +611,45 @@ negative margin, is how they sit flush against the sheet's edges.
 
 ### Overview (board `r5xRl` / `XwJfx` dark)
 
-`mx-auto w-full max-w-[1200px] space-y-4`, driven by `GET /v1/stats/overview?range=7d|30d|all`.
+`mx-auto w-full max-w-[1200px] space-y-4`. Four views share the page, switched by a segment
+at the top of the content and named in the address (`?view=tokens|bill|prices`, the default
+**Sessions** view has none), so reload, sharing and Back work. The control at the right of the
+TopBar follows the view: the range for Sessions and Tokens, the month for Bill, nothing for
+Prices. Below `md` the view segment and that control are the first two rows of the content,
+with 44px hit areas.
+
+**Tokens, Bill and Prices** are the shared package's `TokenUsageView`, `BillView` and
+`PriceView`, always for the whole account (with the Devices ranking); the console only
+supplies the data ports (`lib/usagePorts.ts`). Only the open view reads, once a minute while
+the page is visible, and again on the account-channel signal (`usage_updated` for usage and
+bill; sync version for bill and prices). With activity statistics off, Tokens and Bill say so
+and link to the privacy tab; Prices works either way. With no registered device, Tokens and
+Bill show the "register a device first" bar above the view. An unpriced row in the bill opens
+Prices with that row expanded.
+
+The rest of this section is the **Sessions** view, driven by
+`GET /v1/stats/overview?range=7d|30d|all`.
 
 - **TopBar**: a three-way range segment — Last 7 days / Last 30 days / All time,
   `role="group"` labelled `overview.stats.range.label`. **The range only governs the summary
   and the three distribution cards; the heatmap is always one year.** Below `md` it leaves
-  the bar and renders as the page's first row instead: at 390px the bar cannot hold it next
-  to the title, the account and `AppControls` without the segment landing on the account
-  avatar and clipping the title.
+  the bar (at 390px the bar cannot hold it next to the title, the account and `AppControls`)
+  and renders in the content, under the view segment.
 - **Four stat tiles** through the shared `Metric`, `grid grid-cols-2 gap-3 md:grid-cols-4`:
   Conversations (range count, account total as the sub), Current streak, Active days
   (`active_days / window_days`), Devices online. All four have a real source, so none of
   them renders `—` — except streak and active days on an account with no history at all,
   where a `0` streak would be a claim rather than a fact.
-- **Full-width activity heatmap**, `components/stats/Heatmap.tsx`: 13px cells on a 3px
-  gap, weeks as columns with row 0 = Sunday, five levels `bg-heat-0`…`bg-heat-4`, month
-  labels absolutely positioned on the 16px column pitch, and a Less→More legend. The
-  card header carries the covered months and, when `scope` is `full`, a **"Stats
-  settings →"** link to `/settings?section=privacy`. Under `saved` that link is dropped: the
-  page-level notice above already links to the same place, and two links to one
-  destination on one screen is a choice the reader has to make for no reason. Two side
-  highlights (busiest day, average per active day) render only when the response carries
-  them, **with their unit** — a bare `11` next to "Busiest day" reads like an index.
-  A footnote names the timezone the day boundaries were cut in: they are the server
-  machine's, and a reader in another timezone otherwise just sees their "today" off by
-  one cell with nothing to explain it.
+- **Full-width activity heatmap**, the shared package's `Heatmap` and `HeatmapLegend`: 13px
+  cells on a 3px gap (20px on touch), weeks as columns with row 0 = Sunday, month labels, and
+  a Less→More legend. The column count follows the measured width of the card's left column
+  (`useHeatmapWeeks`). The card header carries the covered months (or "Last N weeks" when a
+  whole year does not fit) and, when `scope` is `full`, a **"Stats settings →"** link to
+  `/settings?section=privacy`. Under `saved` that link is dropped: the page-level notice above
+  already links to the same place. Two side highlights (busiest day, average per active day)
+  render only when the response carries them, **with their unit** — a bare `11` next to
+  "Busiest day" reads like an index. A footnote names the timezone the day boundaries were cut
+  in: they are the server machine's.
   - **A cell counts the conversations *started* that day**, not the ones active that day
     (`docs/architecture.md`'s activity-statistics section owns why). A week-long
     conversation lights only its first cell.
@@ -647,19 +659,9 @@ negative margin, is how they sit flush against the sheet's edges.
   - **`heat-0` means "nothing started that day", not "no data".** Which is why the skeleton is
     the same grid: before the fetch resolves the grid is already there in `heat-0`, so an
     845px block does not appear out of nowhere and shove the page down.
-  - **Mobile draws 18 weeks, not 53, and never scrolls horizontally** — 53 weeks need
-    845px, and a horizontally scrolling heatmap on a phone is unusable. The card says so
-    (interpolating the count, so the copy cannot drift from the grid) and points at the
-    desktop app. The count is a width budget, not a taste: the grid also carries a 33px
-    weekday gutter, and a 390px phone leaves 324px of card content —
-    `heatmapWidthPx`/`MOBILE_CARD_CONTENT_PX` own that arithmetic and
-    `heatmap-grid.test.ts` guards it in both directions. Budget against the card, not the
-    viewport: 19 weeks overflow the card by 10px and clip today's column, and e2e's Pixel 7
-    (412px) is wide enough to hide it.
-  - **Mobile readout line below the grid, driven by tap** — A fixed line under the heatmap
-    grid shows "date (weekday) · N conversations", hint text "tap a cell to see the day"
-    before any tap, and "· No conversations" when a day has zero counts. The tapped cell gets
-    a `ring-primary` outline; future cells are not tappable. Desktop keeps the hover tooltip.
+  - **Phones never scroll horizontally.** They get as many weeks as fit, the card points at
+    the desktop app for a longer history, and tapping a cell shows that day on a fixed line
+    under the grid (desktop uses a hover tooltip).
 - **`scope`** has two values and both carry real data. `full` = activity reporting is on.
   `saved` = it is off, and the numbers cover only conversations saved to the account; a
   single `bg-primary-soft` notice at the top of the page says so once (not per card) and

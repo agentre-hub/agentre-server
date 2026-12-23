@@ -11,8 +11,8 @@ import (
 )
 
 func TestPluginPreinstallsMigration_IsAppendedAndMigratesAndRollsBack(t *testing.T) {
-	m := migration202612230102PluginPreinstalls()
-	assert.Equal(t, "202612230102", m.ID)
+	m := migration202612240102PluginPreinstalls()
+	assert.Equal(t, "202612240102", m.ID)
 
 	list := migrationList()
 	require.NotEmpty(t, list)

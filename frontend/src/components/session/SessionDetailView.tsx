@@ -2,6 +2,8 @@ import { rpcMethods } from "@agentre-hub/agentre-wire";
 import {
   EventImage,
   EventSteerConsumed,
+  EventContextWindowUpdated,
+  EventUsageRecorded,
   EventUserMessage,
   sessionListFromProtobuf,
   SessionLifecycleInterrupted,
@@ -95,6 +97,7 @@ import {
   lastUsedModelId,
   modelChoiceChangedSinceLastUse,
   resolveContextWindow,
+  sessionContextReport,
 } from "@/components/session/sessionModel";
 import { conversationTarget, machineTarget } from "@/lib/relayTarget";
 import {
@@ -111,7 +114,11 @@ import {
   decodeReasoningEffortSupport,
   type PermissionModeMeta,
 } from "@/lib/backendCapabilities";
-import { useEngineCatalog } from "@/lib/engineCatalog";
+import {
+  ContextWindowRefreshMs,
+  useContextWindows,
+  useEngineCatalog,
+} from "@/lib/engineCatalog";
 import { agentRoster } from "@/lib/agents";
 import { projectRoster, type ProjectNode } from "@/lib/projects";
 import {
@@ -384,8 +391,9 @@ export default function SessionDetailView({
   const [projectsError, setProjectsError] = useState<unknown>(null);
   /** 重取靠它换依赖：effect 只在回调里写状态。 */
   const [rosterRound, setRosterRound] = useState({ agents: 0, projects: 0 });
-  const { profiles: engineProfiles, catalog: pickerCatalog } =
-    useEngineCatalog();
+  const { profiles: engineProfiles, catalog: pickerCatalog } = useEngineCatalog(
+    { refreshMs: ContextWindowRefreshMs },
+  );
   const [permissionMode, setPermissionMode] = useState("");
   /**
    * 执行端报的权限档位元数据。三态见 SessionComposer 的 permissionModeMeta：
@@ -472,6 +480,14 @@ export default function SessionDetailView({
    * 每个持久帧到达时清空。规则与理由都在 previewTail.ts。
    */
   const [previewTail, setPreviewTail] = useState<SessionEventFrame[]>([]);
+  /**
+   * 预览帧里那条 `context_window_updated`：agentred 只把它当预览扇出（不入转录、
+   * 不补齐），而它是这一轮「在跑什么模型、有没有实测窗口」最早的来路。随这一轮的
+   * 终态帧作废，之后由持久帧说话。
+   */
+  const [liveContext, setLiveContext] = useState<SessionEventFrame | null>(
+    null,
+  );
   // 桌面端仍在场时写失败：表示该会话钉住的 agentred 当前不可用（历史可读、新写入停用）。
   const [pinnedAgentredUnavailable, setPinnedAgentredUnavailable] =
     useState(false);
@@ -698,6 +714,7 @@ export default function SessionDetailView({
     setMirrorSummary(null);
     setEvents([]);
     setPreviewTail([]);
+    setLiveContext(null);
     decisions.reset();
     // 换目标就是换了一批文件：上一条开着的预览标签不能漏到下一条里。它跟着这
     // 一族一起清，而不是自己再开一格按 sid 判定的状态 —— 会话标识是各端本地自
@@ -838,6 +855,19 @@ export default function SessionDetailView({
         setEvents((prev) => appendFrames(prev, [frame]));
         // 这一段正文定稿了：尾巴里攒着的预览此刻已经被它覆盖，留着就是渲染两遍。
         setPreviewTail((prev) => nextPreviewTail(prev, false));
+        // 记账帧说出的模型比开轮时那条预览新（轮中自动换了模型）。
+        const booked = f.event as { model?: string; subagent?: boolean };
+        if (kind === EventUsageRecorded && !booked.subagent && booked.model)
+          setLiveContext(
+            (prev) =>
+              prev && {
+                ...prev,
+                event: {
+                  ...(prev.event as object),
+                  model: booked.model,
+                } as never,
+              },
+          );
         /*
             回声 = 一轮开起来了。`user_message` 是 daemon 在「开新一轮」事件流开头
             注入的发起方标记(R18),不是转录里随便一条用户消息。
@@ -884,6 +914,16 @@ export default function SessionDetailView({
       consumeSteerFrame(f);
       const frame = toTranscriptFrame(f, at);
       setPreviewTail((prev) => nextPreviewTail(prev, true, frame));
+      const report = f.event as {
+        kind?: string;
+        model?: string;
+        tokens?: number;
+      };
+      if (
+        report?.kind === EventContextWindowUpdated &&
+        (report.model || report.tokens)
+      )
+        setLiveContext(frame);
       noteFrameArrived(frame);
     },
     onRunResultDone: (frame) => {
@@ -908,6 +948,7 @@ export default function SessionDetailView({
       // 交给 appendFrames：第一次见到这个 seq 时整批留下，重放时整批丢掉。合成帧
       // 自己带号，镜像与实时共用 appendFrames 这一道闸门与同一本 seq 账。
       setEvents((prev) => appendFrames(prev, turnDoneFrames(sid, frame)));
+      setLiveContext(null);
       /*
         这一轮结束时还排着的那几条:执行端在轮末自己按批取走并补发成下一轮(协议
         0.9.0,trigger=steer),并先发一帧预览 steer_consumed —— 那一帧已经把这一批的
@@ -948,6 +989,10 @@ export default function SessionDetailView({
       // 回放一遍，跟着走就是打开一条 40 轮的对话时连发 40 次 POST，而那 40 轮
       // 用户一轮都没有「刚看着它跑完」。
       if (ready) setTurnEpoch((n) => n + 1);
+    },
+    onBackgroundWork: ({ conversationId, work }) => {
+      if (conversationId !== sid) return;
+      setSummary((s) => (s ? { ...s, backgroundWork: work } : s));
     },
     onAutonomousTurnStarted: () => {
       turn.markTurnActive(true);
@@ -2397,16 +2442,29 @@ export default function SessionDetailView({
   /**
    * 底栏那条上下文进度条的分母。
    *
-   * 事件流不是唯一来路：dev 环境的持久帧里 `context_window_updated` /
-   * `usage.contextWindow` 一条都没有（agentred 探到了窗口却 emit 成 wire 上并不
-   * 存在的 kind），于是这枚计量器在控制台上一次都没渲染过。兜底链与桌面端
-   * `resolveContextWindowWithRuntime` 同序，理由写在 `sessionModel` 里。
+   * 取值顺序与规则写在 `sessionModel` 里：实测 → 供应商模型里填的 → 模型资料
+   * （server 查）→ 不显示。
    */
+  const contextReport = sessionContextReport(
+    liveContext ? [...events, liveContext] : events,
+    identity?.backendType === "claudecode",
+  );
+  const runningModel = contextReport.model || lastUsedModel;
+  const catalogWindows = useContextWindows(
+    [runningModel, pinnedModel].filter(
+      (name) =>
+        name &&
+        !pickerCatalog.some((p) => p.models.some((m) => m.modelId === name)),
+    ),
+    ContextWindowRefreshMs,
+  );
   const contextWindow = resolveContextWindow({
-    runtimeWindow: sessionRuntime.contextWindow,
+    runtimeWindow: contextReport.window,
     catalog: pickerCatalog,
-    lastUsedModelId: lastUsedModel,
+    providerKey: effectiveTarget.providerKey || boundProviderKey,
+    lastUsedModelId: runningModel,
     pinnedModelId: pinnedModel,
+    catalogWindows,
   });
 
   const reasoningEffortControl = supportsReasoningEffort ? (

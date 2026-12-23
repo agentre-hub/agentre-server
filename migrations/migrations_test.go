@@ -204,3 +204,23 @@ func TestSessionOriginMigration_MigrateAndRollback(t *testing.T) {
 	require.NoError(t, m.Rollback(gormDB))
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
+
+// TestModelPriceNaturalKeyMigration_MigrateAndRollback 断言自定义单价进自然键的迁移可执行、
+// 可回滚，且已经追加进 migrationList()。
+func TestModelPriceNaturalKeyMigration_MigrateAndRollback(t *testing.T) {
+	m := migration202612230701()
+	list := migrationList()
+	ids := make([]string, 0, len(list))
+	for _, item := range list {
+		ids = append(ids, item.ID)
+	}
+	assert.Contains(t, ids, m.ID)
+
+	_, gormDB, mock := hubtest.Database(t)
+	mock.ExpectExec(`ALTER TABLE sync_objects[\s\S]*'model_price'`).WillReturnResult(sqlmock.NewResult(0, 0))
+	require.NoError(t, m.Migrate(gormDB))
+
+	mock.ExpectExec(`ALTER TABLE sync_objects[\s\S]*'device_cli_path'\)`).WillReturnResult(sqlmock.NewResult(0, 0))
+	require.NoError(t, m.Rollback(gormDB))
+	assert.NoError(t, mock.ExpectationsWereMet())
+}

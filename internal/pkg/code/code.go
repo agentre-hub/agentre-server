@@ -267,6 +267,14 @@ const (
 	// AdminDeviceFilterTooWide 设备清单带在线态筛选时命中的行数超过一次能读进内存的
 	// 上限。在线态在 Redis 里、SQL 筛不了，只能请管理员先加上别的筛选条件。
 	AdminDeviceFilterTooWide = 31409
+	// AdminModelInvalid 模型资料的表单不合法，data.errors 逐字段给原因。
+	AdminModelInvalid = 31410
+	// AdminModelExists 要添加的模型或系列已经在表里，data.name 是已有的那一项。
+	AdminModelExists = 31411
+	// AdminModelPriceExists 同一项在同一天已有价格，应当更正它，data.effective_from 是那一天。
+	AdminModelPriceExists = 31412
+	// AdminModelConflict 这一项在打开表单之后被别人改过，请管理员刷新再改。
+	AdminModelConflict = 31413
 )
 
 // 应用分享 31500~31599
@@ -421,4 +429,10 @@ const (
 	ReviewAttachmentMissing = 31821
 	// ReviewCommentCannotWithdraw 仅允许撤回本人发出、仍在排队且不是对话串首条的评论。
 	ReviewCommentCannotWithdraw = 31822
+)
+
+// 自定义单价 31900~31999（规格 2026-12-22-token-usage「单价」）。
+const (
+	// ModelPriceInvalid 单价或系列写法不合法，data.errors 指出字段与原因。
+	ModelPriceInvalid = 31900
 )

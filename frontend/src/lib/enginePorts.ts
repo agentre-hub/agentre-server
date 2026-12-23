@@ -5,6 +5,7 @@ import {
 } from "@agentre-hub/agentre-wire";
 import type {
   BackendType,
+  CLIScanDeviceView,
   EngineDeviceStatusView,
   EngineID,
   EngineProfileView,
@@ -14,10 +15,20 @@ import type {
   ProviderView,
 } from "@agentre-hub/agentre-ui";
 
+import { deviceLabelText } from "@agentre-hub/agentre-ui";
+import { AGENTRE_UI_NAMESPACE } from "@agentre-hub/agentre-ui/i18n";
+
+import i18n from "@/i18n";
+import { fetchContextWindows } from "@/lib/engineCatalog";
 import { api } from "@/lib/api";
 import { localizeTransportFailure } from "@/lib/writeFailure";
 import { deviceCLIPath, listCLIModelsOn } from "@/lib/cliModels";
-import { fetchDevices, type DeviceItem } from "@/lib/devices";
+import {
+  fetchDevices,
+  machineLabelLookup,
+  runsSessions,
+  type DeviceItem,
+} from "@/lib/devices";
 import { fetchDevicePrefs } from "@/lib/devicePrefs";
 import { withRelayClient } from "@/lib/relayClientPool";
 import { machineTarget } from "@/lib/relayTarget";
@@ -48,6 +59,7 @@ type ModelDTO = {
   name: string;
   enabled: boolean;
   context_window?: number;
+  catalog_context_window?: number;
   max_output?: number;
   text_only?: boolean;
 };
@@ -170,6 +182,17 @@ type EngineRPCResult = {
 
 type EngineDiscoverResult = {
   models: Array<{ modelId: string; name?: string }>;
+};
+
+/** 同名设备标签的后缀文案归共享包（agentreUi 命名空间）。 */
+const uiT = i18n.getFixedT(null, AGENTRE_UI_NAMESPACE);
+
+/** 一台设备最多等这么久（建连接 + 应答），免得一台卡住的设备拖住整次扫描。 */
+export const SCAN_TIMEOUT_MS = 10_000;
+
+/** engine.scan 的应答；status 只有这两种说法（agentre internal/pkg/wireinbound）。 */
+type EngineScanResult = {
+  items: Array<{ backendType: string; status: "recognized" | "unchecked" }>;
 };
 
 export interface BrowserEngineSettingsMessages {
@@ -467,6 +490,7 @@ export function createBrowserEngineSettingsPorts(
       modelId: model.model_id,
       name: model.name,
       contextWindow: model.context_window ?? 0,
+      catalogContextWindow: model.catalog_context_window ?? 0,
       maxOutput: model.max_output ?? 0,
       textOnly: Boolean(model.text_only),
       enabled: model.enabled,
@@ -624,6 +648,39 @@ export function createBrowserEngineSettingsPorts(
       machineTarget(fingerprint),
       async (client) => (await client.request(method, params as never)) as T,
     );
+  }
+
+  async function scanDevice(
+    device: DeviceItem,
+    name: string,
+  ): Promise<CLIScanDeviceView> {
+    if (!device.online || !device.fingerprint) {
+      return { name, status: "offline", clis: [] };
+    }
+    let expire: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const result = await Promise.race([
+        relayCall<EngineScanResult>(device.fingerprint, rpcMethods.engineScan),
+        new Promise<never>((_, reject) => {
+          expire = setTimeout(
+            () => reject(new Error("engine scan timed out")),
+            SCAN_TIMEOUT_MS,
+          );
+        }),
+      ]);
+      return {
+        name,
+        status: "scanned",
+        clis: result.items
+          .filter((item) => item.status === "recognized")
+          .map((item) => ({ type: item.backendType })),
+      };
+    } catch (err) {
+      console.warn("engine scan failed", err);
+      return { name, status: "failed", clis: [] };
+    } finally {
+      clearTimeout(expire);
+    }
   }
 
   async function fetchProfiles(): Promise<ProfileDTO[]> {
@@ -877,6 +934,19 @@ export function createBrowserEngineSettingsPorts(
       return profileView(updated, await fetchProviders());
     },
 
+    // 控制台没有本机，所以不看 localOnly：问账号下每一台能跑会话的在线设备。
+    async scanCLIs() {
+      const devices = await fetchDevices();
+      const machines = devices.filter(runsSessions);
+      // 同名的机器带上后缀，否则「没有回应」分不清说的是哪台。
+      const labels = machineLabelLookup(devices);
+      return Promise.all(
+        machines.map((device) =>
+          scanDevice(device, deviceLabelText(labels.partsOf(device), uiT)),
+        ),
+      );
+    },
+
     async deleteEngineProfile(id) {
       const key = profileIDs.key(id);
       await api(profilePath(key), { method: "DELETE" });
@@ -940,6 +1010,18 @@ export function createBrowserEngineSettingsPorts(
       };
     },
 
+    // 表单占位用：这一端只知道长度，其余元数据一概没有（known: false）。
+    async lookupModel(modelId) {
+      const windows = await fetchContextWindows([modelId]);
+      return {
+        id: modelId,
+        vendor: "",
+        contextWindow: windows[modelId] ?? 0,
+        maxOutput: 0,
+        known: false,
+      };
+    },
+
     async discoverModels(providerKey) {
       let result: EngineDiscoverResult;
       try {
@@ -952,11 +1034,16 @@ export function createBrowserEngineSettingsPorts(
         if (reason !== null) throw new Error(reason, { cause: err });
         throw err;
       }
-      return (result.models ?? []).map((model) => ({
+      const models = result.models ?? [];
+      // 长度只来自 server 的模型资料；查不到不挡发现模型。
+      const windows = await fetchContextWindows(
+        models.map((model) => model.modelId),
+      ).catch((): Record<string, number> => ({}));
+      return models.map((model) => ({
         id: model.modelId,
         name: model.name,
         vendor: "",
-        contextWindow: 0,
+        contextWindow: windows[model.modelId] ?? 0,
         maxOutput: 0,
       }));
     },

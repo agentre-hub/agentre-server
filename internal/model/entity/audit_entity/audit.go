@@ -20,6 +20,14 @@ const (
 	ActionRevokeToken    = "revoke_token"
 	ActionCloseForward   = "close_forward"
 	ActionUpdateSettings = "update_settings"
+	// 模型资料（规格 2026-12-22-token-usage「管理后台 · 模型」）。删除一条待生效的价格
+	// 属于「更正」。
+	ActionAddModel           = "add_model"
+	ActionRepriceModel       = "reprice_model"
+	ActionCorrectModelPrice  = "correct_model_price"
+	ActionChangeModelContext = "change_model_context"
+	ActionRestoreModel       = "restore_model"
+	ActionDeleteModel        = "delete_model"
 )
 
 // 对象类型。
@@ -30,6 +38,7 @@ const (
 	ObjectToken       = "token"
 	ObjectPortForward = "port_forward"
 	ObjectSettings    = "settings"
+	ObjectModel       = "model"
 )
 
 var (
@@ -52,6 +61,12 @@ var actions = []string{
 	ActionRevokeToken,
 	ActionCloseForward,
 	ActionUpdateSettings,
+	ActionAddModel,
+	ActionRepriceModel,
+	ActionCorrectModelPrice,
+	ActionChangeModelContext,
+	ActionRestoreModel,
+	ActionDeleteModel,
 }
 
 // IsAction 报告操作类型是否已知。

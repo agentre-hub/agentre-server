@@ -10,13 +10,17 @@ import (
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/agentre-hub/agentre/pkg/syncwire/dispatch"
+	"github.com/agentre-hub/agentre/pkg/usagekit"
 	"github.com/agentre-hub/agentre/pkg/wire/agentrewire"
+	"github.com/cago-frame/cago/pkg/logger"
 	"github.com/google/uuid"
+	"go.uber.org/zap"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
+	"github.com/agentre-hub/agentre-server/internal/service/model_catalog_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 )
 
@@ -38,6 +42,7 @@ type modelRef struct {
 
 // state 是一次请求读到的账号快照：同步组的存活行、设备，以及由它们建出的索引。
 type state struct {
+	catalog usagekit.Catalog
 	userID  int64
 	caller  *device_entity.Device
 	devices []*device_entity.Device
@@ -94,6 +99,12 @@ func loadState(ctx context.Context, caller Caller) (*state, error) {
 				continue
 			}
 			st.models = append(st.models, modelRef{id: modelID(p.SyncID, m.ModelKey), provider: p, key: m.ModelKey, model: m})
+		}
+	}
+	// 资料只用来答「实际会用的长度」这一个只读格：读不出来时少这一格，不拦住整个请求。
+	if len(st.models) > 0 {
+		if st.catalog, err = model_catalog_svc.ModelCatalog().Current(ctx); err != nil {
+			logger.Ctx(ctx).Warn("ctl_svc: read model catalog failed", zap.Error(err))
 		}
 	}
 	return st, nil
@@ -405,11 +416,20 @@ func (st *state) modelDoc(m *modelRef) *agentrewire.CtlModel {
 	_ = json.Unmarshal([]byte(m.provider.Payload), &p)
 	return &agentrewire.CtlModel{
 		Id: m.id, ProviderId: m.provider.ID, Key: m.key, ModelId: m.model.ModelID, Name: m.model.Name,
-		ContextWindow: int64(m.model.ContextWindow), MaxOutput: int64(m.model.MaxOutput),
+		ContextWindow: int64(m.model.ContextWindow), EffectiveContextWindow: st.effectiveContextWindow(&m.model), MaxOutput: int64(m.model.MaxOutput),
 		Enabled: m.model.Enabled, IsDefault: p.DefaultModelKey == m.key,
 		BackendRefs: st.engineProfileRefs(m.provider.SyncID, m.key),
 		TextOnly:    m.model.TextOnly,
 	}
+}
+
+// effectiveContextWindow 是实际会用的长度：填过的就是填的数，留空从模型资料查，都没有为 0。
+func (st *state) effectiveContextWindow(m *syncwire.LLMProviderModel) int64 {
+	if m.ContextWindow > 0 {
+		return int64(m.ContextWindow)
+	}
+	found, _ := st.catalog.Context(m.ModelID)
+	return int64(found.Length)
 }
 
 // engineDoc 把一份引擎配置写成 ctl 的 engine 文档。引擎配置没有设备、按设备的 CLI 路径与

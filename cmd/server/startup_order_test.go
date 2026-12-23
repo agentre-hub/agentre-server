@@ -75,3 +75,9 @@ func TestSQLLoggingIsInstalledAfterDatabaseAndBeforeAnyQuery(t *testing.T) {
 		"bootstrap.RegisterDefaults",  // 之后才允许装配会碰库的组件
 	)
 }
+
+// 读用量会在后台起一轮拉取。cago 按注册的逆序关组件：收工要排在 mux 之后（停止之后不再有
+// 请求触发新的一轮），就得注册在它之前；漏掉注册，进程退出时正在写库的一轮没人等。
+func TestUsageRefreshIsStoppedAfterTheServerStopsServing(t *testing.T) {
+	requireStartupOrder(t, "task.UsageRefreshResident", "mux.HTTP")
+}

@@ -93,6 +93,9 @@ const (
 	DimProvider
 	DimModel
 	DimProject
+	// DimMachine 与 DimSubagent 只有 token 用量按它们分组，DailyRepo.SumByDims 不认。
+	DimMachine
+	DimSubagent
 )
 
 // dimColumns 把维度映射到 (投影, 分组列)。这张表是白名单本身——调用方递不进列名。
@@ -215,10 +218,10 @@ func (r *dailyRepo) LatestDay(
 	return row.LatestDay, nil
 }
 
-// scoped 把 DailyQuery 翻成 WHERE。聚合读全部共用它——判据只有一处，各卡片与总计
+// scope 把判据翻成 WHERE。两张日滚存表的聚合读全部共用它——判据只有一处，各卡片与总计
 // 因此不可能对不上（「这张卡片的数跟总计差了 3」正是判据分成几份写出来的）。
-func (r *dailyRepo) scoped(ctx context.Context, q DailyQuery) *gorm.DB {
-	tx := db.Ctx(ctx).Model(&activity_entity.DailyBucket{}).Where("user_id=?", q.UserID)
+func (q DailyQuery) scope(tx *gorm.DB) *gorm.DB {
+	tx = tx.Where("user_id=?", q.UserID)
 	if q.FromDay != "" {
 		tx = tx.Where("day>=?", q.FromDay)
 	}
@@ -226,6 +229,10 @@ func (r *dailyRepo) scoped(ctx context.Context, q DailyQuery) *gorm.DB {
 		tx = tx.Where("day<=?", q.ToDay)
 	}
 	return tx
+}
+
+func (r *dailyRepo) scoped(ctx context.Context, q DailyQuery) *gorm.DB {
+	return q.scope(db.Ctx(ctx).Model(&activity_entity.DailyBucket{}))
 }
 
 // SumTotal 的 COALESCE 不是装饰：SUM 在空集上返回 NULL，而 database/sql 把 NULL 扫进

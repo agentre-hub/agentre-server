@@ -1,5 +1,6 @@
 import type {
   AutonomousTurnStartedFrame,
+  BackgroundWorkFrame,
   TurnStartedFrame,
   EventFrame,
   RunResultDoneFrame,
@@ -42,6 +43,8 @@ export interface UseRelayChannelOptions {
   ) => void;
   /** 客户端要的那一轮开始了，见 `NotificationHandlers.onTurnStarted`。 */
   onTurnStarted?: (frame: TurnStartedFrame, createtime?: number) => void;
+  /** 见 `NotificationHandlers.onBackgroundWork`。 */
+  onBackgroundWork?: (frame: BackgroundWorkFrame) => void;
 }
 
 export interface UseRelayChannelResult {
@@ -176,6 +179,7 @@ export function useRelayChannel(
           optsRef.current.onAutonomousTurnStarted?.(frame, at),
         onTurnStarted: (frame, at) =>
           optsRef.current.onTurnStarted?.(frame, at),
+        onBackgroundWork: (frame) => optsRef.current.onBackgroundWork?.(frame),
       };
       const tryAcquire = () => {
         acquireRelayClient(target, listener, { waitForConnect: false })

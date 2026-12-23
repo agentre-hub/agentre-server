@@ -70,6 +70,19 @@ type ActivitySvc interface {
 	ReportedThrough(ctx context.Context, userID int64, fingerprints []string) (map[string]string, error)
 	// Pull 从一台机器拉一次日滚存并落库。开关关着时直接返回，一个字节都不发。
 	Pull(ctx context.Context, userID int64, peer ActivityPeer, peerFingerprint string) error
+	// PullTokens 从一台机器拉一次 token 用量并落库，与 Pull（会话数）互不影响。开关关着
+	// 时直接返回，一个字节都不发。changed 为真表示这台机器存着的数字被替换了（调用方
+	// 据此决定要不要通知页面）；答复不完整或不合法时一行都不改。
+	PullTokens(
+		ctx context.Context, userID int64, peer UsagePeer, peerFingerprint string,
+	) (changed bool, err error)
+}
+
+// UsagePeer 是一台机器上「交出用量合计」这一件事，与 ActivityPeer 一样只有一个方法。
+type UsagePeer interface {
+	UsageRollup(
+		ctx context.Context, req *agentrewire.UsageRollupRequest,
+	) (*agentrewire.UsageRollupResponse, error)
 }
 
 // ActivityPeer 是一台机器上「交出日滚存」这一件事，**只有这一个方法**。

@@ -53,6 +53,7 @@ import {
   EventUnrecognizedBlock,
   EventUnsupportedRequestNotice,
   EventUsage,
+  EventUsageRecorded,
   EventUserMessage,
   type EventKind,
 } from "@agentre-hub/agentre-wire";
@@ -331,6 +332,19 @@ const SAMPLES: Record<
     state: "needs_config",
     reason: "missing DSN",
   },
+  // agentred 交给桌面端记账的用量：只给账本用，转录里什么都不该出现。
+  usageRecorded: {
+    case: "usageRecorded",
+    dedupeId: "d1",
+    recordedAtMs: 1,
+    model: "claude-opus-5-5",
+    subagent: false,
+    inputTokens: 1,
+    outputTokens: 2,
+    cacheReadTokens: 3,
+    cacheWrite5mTokens: 4,
+    cacheWrite1hTokens: 5,
+  },
 };
 
 /** `EventKind` 词表的运行期形态。手写字面量的话守卫就成了复制品。 */
@@ -368,6 +382,7 @@ const VOCABULARY: ReadonlySet<string> = new Set<EventKind>([
   EventToolApprovalResolved,
   EventPluginPage,
   EventPluginNotice,
+  EventUsageRecorded,
 ]);
 
 describe("relay 事件词表", () => {
@@ -386,6 +401,14 @@ describe("relay 事件词表", () => {
       .filter((entry) => !VOCABULARY.has(String(entry.kind)));
 
     expect(strays).toEqual([]);
+  });
+
+  // Given 一条记账用的用量事件；When 帧穿过来；Then 转录里不多出任何消息或块 ——
+  // 它是持久帧，回放时每次模型调用都有一条，漏进未知事件分支就是满屏 JSON。
+  it("用量记账事件不进转录", async () => {
+    const frames = await relayEvents([SAMPLES.usageRecorded]);
+
+    expect(reduceFrames(frames, 7).flatMap((m) => m.blocks)).toEqual([]);
   });
 
   // Given 助手起了一次工具调用；When 帧一路走到转录归约；Then 应当得到一张

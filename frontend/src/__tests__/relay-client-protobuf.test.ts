@@ -434,6 +434,33 @@ describe("RelayClient Protobuf RPC boundary", () => {
     expect(socket.sent).toHaveLength(0);
   });
 
+  // Given 对端报来后台工作的当前值（它没有 seq）；Then 立即投递，不碰游标、不起补齐。
+  it("delivers background work, which carries no seq", async () => {
+    const work: unknown[] = [];
+    const { client, socket } = setup({
+      onBackgroundWork: (frame) => work.push(frame),
+    });
+    await authenticate(client, socket);
+    socket.receive(
+      ProtobufRpcCodec.encode({
+        id: 0n,
+        body: {
+          case: "backgroundWorkNotification",
+          conversationId: CID,
+          agents: 1,
+          commands: 2,
+        },
+      }),
+    );
+
+    await vi.waitFor(() => expect(work).toHaveLength(1));
+    expect(work).toEqual([
+      { conversationId: CID, work: { agents: 1, commands: 2 } },
+    ]);
+    expect(client.getCursor(CID)).toBe(0);
+    expect(socket.sent).toHaveLength(0);
+  });
+
   // Given 补齐页里除了 runtime.event 还有轮次结束帧（`RpcNotification.run_result_done`，
   // 每跑完一轮就落一条）；When 打开一条已经跑完的对话、按游标补齐这一页；Then 整页
   // 必须照常交付 —— 事件进转录、结束帧进 onRunResultDone。

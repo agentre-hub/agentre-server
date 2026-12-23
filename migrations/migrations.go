@@ -159,7 +159,7 @@ var baselines = []baseline{
 // migrationList 按编号升序列出全部迁移。首发版本部署前四份基线仍可修改；此后新增迁移
 // 取当天日期编号，追加在末尾（见本文件开头的规范）。
 func migrationList() []*gormigrate.Migration {
-	list := make([]*gormigrate.Migration, 0, len(baselines)+8)
+	list := make([]*gormigrate.Migration, 0, len(baselines)+12)
 	for _, b := range baselines {
 		list = append(list, b.migration())
 	}
@@ -170,8 +170,12 @@ func migrationList() []*gormigrate.Migration {
 		migration202612140401ReviewAttachments(),
 		sessionOriginMigration(),
 		migration202612160101(),
-		migration202612230101PluginUIFiles(),
-		migration202612230102PluginPreinstalls(),
+		sessionBackgroundAgentsMigration(),
+		migration202612230501(),
+		migration202612230601(),
+		migration202612230701(),
+		migration202612240101PluginUIFiles(),
+		migration202612240102PluginPreinstalls(),
 	)
 	return list
 }

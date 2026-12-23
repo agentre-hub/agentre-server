@@ -26,6 +26,38 @@ func (f *fakeRelay) ActivityRollup(
 	}}, nil
 }
 
+// UsageRollup 是假机器在用量这条通道上的答话。
+func (f *fakeRelay) UsageRollup(
+	_ context.Context, request *agentrewire.UsageRollupRequest,
+) (*agentrewire.UsageRollupResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, recordedCall{
+		method: agentrewire.RpcMethod_RPC_METHOD_USAGE_ROLLUP, request: request,
+	})
+	return &agentrewire.UsageRollupResponse{RecordCursor: 9}, nil
+}
+
+// Given 一台在线的机器；When 走一次 WithMachine 问它要用量；Then 请求到了那台机器，应答原样交回。
+func TestSupervisor_WithMachine_CarriesTheUsageRollup(t *testing.T) {
+	rig := newResidentRig(t)
+	a := rig.replica(t, replicaA)
+
+	var got *agentrewire.UsageRollupResponse
+	err := a.sup.WithMachine(context.Background(), testUserID, testMachine,
+		func(peer StatsClient) error {
+			var callErr error
+			got, callErr = peer.UsageRollup(context.Background(), &agentrewire.UsageRollupRequest{SinceDay: "2026-09-01"})
+			return callErr
+		})
+
+	require.NoError(t, err)
+	assert.Equal(t, int64(9), got.GetRecordCursor())
+	sent := rig.peer.callsOf(agentrewire.RpcMethod_RPC_METHOD_USAGE_ROLLUP)
+	require.Len(t, sent, 1)
+	assert.Equal(t, "2026-09-01", sent[0].(*agentrewire.UsageRollupRequest).GetSinceDay())
+}
+
 // ── 活跃统计：拨一台机器、用完就关 ──────────────────────────────────────────
 
 // Given 一台在线的机器；When 走一次 WithMachine 问它要日滚存；
@@ -37,7 +69,7 @@ func TestSupervisor_WithMachine_DialsAsksAndClosesTheConnection(t *testing.T) {
 
 	var got *agentrewire.ActivityRollupResponse
 	err := a.sup.WithMachine(context.Background(), testUserID, testMachine,
-		func(peer ActivityRollupClient) error {
+		func(peer StatsClient) error {
 			var callErr error
 			got, callErr = peer.ActivityRollup(context.Background(),
 				&agentrewire.ActivityRollupRequest{SinceDay: "2026-08-20", TimeZone: "Asia/Shanghai"})
@@ -65,7 +97,7 @@ func TestSupervisor_WithMachine_TakesNoResidentLease(t *testing.T) {
 	a := rig.replica(t, replicaA)
 
 	require.NoError(t, a.sup.WithMachine(context.Background(), testUserID, testMachine,
-		func(ActivityRollupClient) error { return nil }))
+		func(StatsClient) error { return nil }))
 
 	assert.Zero(t, rig.claims(t, testUserID, testMachine), "滚存不该占住镜像那份租约")
 	assert.False(t, a.sup.follows(testUserID, testMachine))
@@ -81,7 +113,7 @@ func TestSupervisor_WithMachine_MachineOffline_ReportsOfflineAndSkipsFn(t *testi
 
 	ran := false
 	err := a.sup.WithMachine(context.Background(), testUserID, testMachine,
-		func(ActivityRollupClient) error {
+		func(StatsClient) error {
 			ran = true
 			return nil
 		})
@@ -103,7 +135,7 @@ func TestSupervisor_WithMachine_FnFails_StillClosesTheConnection(t *testing.T) {
 
 	wanted := errors.New("拉取失败")
 	err := a.sup.WithMachine(context.Background(), testUserID, testMachine,
-		func(ActivityRollupClient) error { return wanted })
+		func(StatsClient) error { return wanted })
 
 	require.ErrorIs(t, err, wanted)
 	_, attaches, detaches := a.net.counts()

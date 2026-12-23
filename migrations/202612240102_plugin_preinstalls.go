@@ -5,11 +5,11 @@ import (
 	"gorm.io/gorm"
 )
 
-// migration202612230102PluginPreinstalls 新增 plugin_preinstalls 表：每个账号每个附带
+// migration202612240102PluginPreinstalls 新增 plugin_preinstalls 表：每个账号每个附带
 // 插件标识一条预装记录，有记录就不再创建；记录不随插件行或同步删除记录消失。
-func migration202612230102PluginPreinstalls() *gormigrate.Migration {
+func migration202612240102PluginPreinstalls() *gormigrate.Migration {
 	return &gormigrate.Migration{
-		ID: "202612230102",
+		ID: "202612240102",
 		Migrate: func(tx *gorm.DB) error {
 			return tx.Exec(`
 		CREATE TABLE plugin_preinstalls (

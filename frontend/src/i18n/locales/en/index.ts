@@ -3,6 +3,7 @@ import adminAccounts from "./adminAccounts.json";
 import adminAudit from "./adminAudit.json";
 import adminConnections from "./adminConnections.json";
 import adminDevices from "./adminDevices.json";
+import adminModels from "./adminModels.json";
 import adminOverview from "./adminOverview.json";
 import adminSettings from "./adminSettings.json";
 import adminShell from "./adminShell.json";
@@ -44,6 +45,7 @@ export default {
   adminAudit,
   adminConnections,
   adminDevices,
+  adminModels,
   adminOverview,
   adminSettings,
   adminShell,

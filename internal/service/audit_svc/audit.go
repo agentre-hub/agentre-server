@@ -35,12 +35,20 @@ const (
 	ActionCloseForward   = audit_entity.ActionCloseForward
 	ActionUpdateSettings = audit_entity.ActionUpdateSettings
 
+	ActionAddModel           = audit_entity.ActionAddModel
+	ActionRepriceModel       = audit_entity.ActionRepriceModel
+	ActionCorrectModelPrice  = audit_entity.ActionCorrectModelPrice
+	ActionChangeModelContext = audit_entity.ActionChangeModelContext
+	ActionRestoreModel       = audit_entity.ActionRestoreModel
+	ActionDeleteModel        = audit_entity.ActionDeleteModel
+
 	ObjectAccount     = audit_entity.ObjectAccount
 	ObjectDevice      = audit_entity.ObjectDevice
 	ObjectSession     = audit_entity.ObjectSession
 	ObjectToken       = audit_entity.ObjectToken
 	ObjectPortForward = audit_entity.ObjectPortForward
 	ObjectSettings    = audit_entity.ObjectSettings
+	ObjectModel       = audit_entity.ObjectModel
 )
 
 var (

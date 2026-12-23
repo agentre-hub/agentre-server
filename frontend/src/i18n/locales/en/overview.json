@@ -46,13 +46,9 @@
     "heatmap": {
       "title": "Activity heatmap",
       "settings": "Stats settings →",
-      "less": "Less",
-      "more": "More",
       "weeksShown": "Last {{weeks}} weeks",
       "mobileHint": "A longer history is on the desktop app.",
       "readout": {
-        "hint": "Tap a cell to see that day",
-        "date": "{{date}} ({{weekday}})",
         "count_one": "{{count}} conversation",
         "count_other": "{{count}} conversations",
         "empty": "No conversations"
@@ -61,11 +57,6 @@
       "busiest": "Busiest day",
       "avg": "Average per active day",
       "avgSub": "Counted over days with activity",
-      "weekday": {
-        "mon": "Mon",
-        "wed": "Wed",
-        "fri": "Fri"
-      },
       "timeZone": "Days are counted in {{zone}}.",
       "timeZoneUnknown": "Days are counted as calendar days in the server's timezone."
     },
@@ -87,6 +78,16 @@
       "unassigned": "No project",
       "deleted": "Deleted project",
       "empty": "No projects yet."
+    }
+  },
+  "view": {
+    "label": "View",
+    "sessions": "Sessions"
+  },
+  "usage": {
+    "notEnabled": {
+      "message": "Turn on activity stats to see token usage and cost for your whole account.",
+      "action": "Turn it on"
     }
   }
 }

@@ -100,6 +100,10 @@ var purgeSteps = []purgeStep{
 	{entity: &user_entity.Admin{}, where: "user_id=?"},
 	{entity: &user_entity.Settings{}, where: "user_id=?"},
 	{entity: &activity_entity.DailyBucket{}, where: "user_id=?"},
+	// token 用量要排在 user_settings 之后：在途的拉取落库前锁那一行复核开关，删设置行
+	// 在前，拉取要么先写完（随后被这里删掉），要么等删除提交后读到没有行。
+	{entity: &activity_entity.TokenDailyBucket{}, where: "user_id=?"},
+	{entity: &activity_entity.TokenCursor{}, where: "user_id=?"},
 	{entity: &user_entity.User{}, where: "id=?"},
 }
 

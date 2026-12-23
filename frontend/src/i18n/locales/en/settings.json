@@ -24,7 +24,7 @@
   "privacy": {
     "activity": {
       "title": "Activity stats",
-      "body": "Each of your machines reports one conversation count per day. The overview heatmap and the three distribution cards run on it.",
+      "body": "Each of your machines reports its conversation counts and token usage every day. The overview stats and bills run on it.",
       "statusOn": "On",
       "statusOnAt": "On · last reported {{time}}",
       "statusOff": "Off · stats cover only conversations saved to your account",
@@ -35,28 +35,29 @@
       "deviceOffline": "Offline",
       "danger": {
         "title": "Turn off activity stats",
-        "body": "Stop reporting, and delete the daily counts already on the server.",
+        "body": "Stop reporting, and delete the daily counts and token usage already on the server, which empties the bills. Your custom prices are kept.",
         "action": "Turn off and delete"
       },
       "enable": {
         "title": "Turn on activity stats",
-        "body": "Your desktop app and agentred start reporting one conversation count per day.",
+        "body": "Your desktop app and agentred start reporting conversation counts and token usage every day.",
         "willReport": "What is reported",
         "wontReport": "What is never reported",
         "reportDate": "The date, and how many conversations you started that day",
         "reportDimensions": "The Agent, backend and model it ran on",
         "reportProject": "The project's sync id",
+        "reportTokens": "Token usage per model, main line and subagents separately",
         "neverTitles": "Conversation titles and bodies",
         "neverPaths": "File paths and cwd",
         "neverPrompts": "Prompts and tool arguments",
         "backfill": "Also backfill the history already on each machine",
         "backfillHint": "Offline machines catch up on their own once they come back online.",
-        "foot": "You can turn it off in settings at any time; turning it off also deletes the counts already reported.",
+        "foot": "You can turn it off in settings at any time; turning it off also deletes the counts and token usage already reported.",
         "submit": "Turn on"
       },
       "disable": {
         "title": "Turn off activity stats?",
-        "body": "Every machine stops reporting, and the daily counts already on the server are deleted. The heatmap falls back to covering only saved conversations.",
+        "body": "Every machine stops reporting, and the daily counts and token usage already on the server are deleted, so the bills are emptied. Your custom prices are kept. The heatmap falls back to covering only saved conversations.",
         "note": "Your saved conversations themselves are not affected.",
         "submit": "Turn off and delete"
       }

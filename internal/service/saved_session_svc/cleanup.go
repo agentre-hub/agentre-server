@@ -125,10 +125,10 @@ func indexProjectMembers(ctx context.Context, userID int64, projectSyncID string
 	}
 }
 
-// retained 说这条对话现在不该碰：进行中（生命周期 running）或在等用户操作。
+// retained 说这条对话现在不该碰：进行中（生命周期 running，或 AI 还在后台干活）或在等用户操作。
 // 预览与执行共用这一处判据。
 func retained(s *agent_session_entity.SessionSummary) bool {
-	return s.WaitingForInput || s.LifecycleState == relaywire.SessionLifecycleRunning
+	return s.WaitingForInput || s.BackgroundAgents > 0 || s.LifecycleState == relaywire.SessionLifecycleRunning
 }
 
 // PreviewCleanup 见 SavedSessionSvc。

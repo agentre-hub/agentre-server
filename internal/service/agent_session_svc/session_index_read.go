@@ -673,6 +673,7 @@ func (s *sessionReadSvc) viewsOf(
 			BackendType:        r.BackendType,
 			LifecycleState:     r.LifecycleState,
 			WaitingForInput:    r.WaitingForInput,
+			BgRunning:          r.BackgroundAgents > 0,
 			LastMessageAt:      r.LastMessageAt,
 			LastReadAt:         r.LastReadAt,
 			ProviderKey:        r.ProviderKey,

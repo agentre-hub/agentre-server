@@ -69,8 +69,8 @@ func (s *activitySvc) ReportedThrough(
 // 全表清空。回填因此不是「当场跑一趟」而是「把下界放开」——下一轮定时拉取自然带上
 // 历史，而一台此刻离线的机器几个月后回来照样补得齐（当场跑那条路会把它永久漏掉）。
 //
-// **关闭是两件事的一件**：开关落下，同时这个账号在 agent_activity_daily 里的全部计数
-// 消失 —— 关闭确认弹层向用户明写了这一条。两次写因此放在同一个事务里同生共死：
+// **关闭是两件事的一件**：开关落下，同时这个账号的全部会话计数与 token 用量（连同取数
+// 游标）消失 —— 关闭确认弹层向用户明写了这一条。两次写因此放在同一个事务里同生共死：
 //
 //   - 删除失败而开关已经关了，就是弹层承诺的反面，而且从此没有任何入口会再去删它
 //     （开关已经是关的，用户再点一次也只是把一个关着的开关又关一遍）。
@@ -96,7 +96,9 @@ func (s *activitySvc) SetActivityStats(ctx context.Context, userID int64, enable
 			return err
 		}
 		// 行数不看：从没开过的账号删到 0 行也是成功，界面上不该弹一个「关闭失败」。
-		_, err := activity_repo.Daily().DeleteByUser(txCtx, userID)
-		return err
+		if _, err := activity_repo.Daily().DeleteByUser(txCtx, userID); err != nil {
+			return err
+		}
+		return activity_repo.TokenDaily().DeleteByUser(txCtx, userID)
 	})
 }

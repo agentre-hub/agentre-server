@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	goredis "github.com/redis/go-redis/v9"
 
+	"github.com/agentre-hub/agentre-server/internal/api/modelprice"
 	"github.com/agentre-hub/agentre-server/internal/bootstrap"
 	"github.com/agentre-hub/agentre-server/internal/controller/accountchan_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/agent_session_ctr"
@@ -25,6 +26,8 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/controller/git_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/healthz_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/market_ctr"
+	"github.com/agentre-hub/agentre-server/internal/controller/model_catalog_ctr"
+	"github.com/agentre-hub/agentre-server/internal/controller/model_price_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/passkey_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/personal_token_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/plugin_ui_ctr"
@@ -37,6 +40,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/controller/sessionimport_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/stats_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/sync_ctr"
+	"github.com/agentre-hub/agentre-server/internal/controller/usage_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/workspace_ctr"
 	"github.com/agentre-hub/agentre-server/internal/middleware"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/automation_entity"
@@ -227,6 +231,9 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	releaseCtr := release_ctr.New()
 	marketCtr := market_ctr.New()
 	pluginUICtr := plugin_ui_ctr.New()
+	modelCatalogCtr := model_catalog_ctr.New()
+	modelPriceCtr := model_price_ctr.New()
+	usageCtr := usage_ctr.New()
 	personalTokenCtr := personal_token_ctr.New(r.PersonalTokens)
 	gitCtr := git_ctr.New(r.Git)
 	attachmentCtr := attachment_ctr.New(r.Attachment)
@@ -288,6 +295,7 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		deviceCtr.Deny,
 		deviceCtr.RelayTicket,
 		engineCtr.ListProviders,
+		engineCtr.ContextWindows,
 		engineCtr.CreateProvider,
 		engineCtr.UpdateProvider,
 		engineCtr.DeleteProvider,
@@ -328,7 +336,14 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		// 前缀（spec「分配前缀」）。写方法，本组已经强制 CSRF——与撤销设备、改名
 		// 同一形状。
 		portForwardLinksCtr.Create,
+		// 账号自定义单价（规格 2026-12-22-token-usage「单价」）：控制台自己的读写。桌面端
+		// 经账号同步读写同一份数据，不走这几条。
+		modelPriceCtr.List,
+		modelPriceCtr.Preview,
+		modelPriceCtr.Clear,
 	)
+	// 保存单价走裸处理器：拒收时信封的 data 要点名字段。
+	g.Group("/", middleware.SessionAuth(), middleware.CSRF(consoleOrigins)).PUT(modelprice.Path, modelPriceCtr.Save)
 
 	// 管理后台（spec 2026-12-03「管理员与入口」）：浏览器会话 + CSRF + 管理员身份，
 	// 单独一组，不接受设备令牌与个人令牌（决策 7）。
@@ -500,7 +515,7 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	)
 	// 带界面的插件（规格 2026-12-22-cards-as-plugin「server」）：控制台与桌面端共用。
 	pluginUI := g.Group("/", middleware.SessionOrDeviceAuth(bearer, consoleOrigins),
-		middleware.RequireDesktopOrSession(), syncVersionForDevices())
+		middleware.RequireDesktopOrSession(), deviceSyncVersion())
 	pluginUI.Bind(
 		pluginUICtr.Preview,
 		pluginUICtr.Install,
@@ -676,6 +691,19 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		automationCtr.ClaimInbox,
 		automationCtr.AckInbox,
 	)
+	// 模型资料（规格 2026-12-22-token-usage「读取」）：不含账号数据，控制台会话与账号下的
+	// 桌面端、agentred 可读；cli 设备与个人 token 在组上 403。设备照常核对同步契约版本。
+	g.Group("/", middleware.SessionOrAccountAuth(accountBearer, consoleOrigins), middleware.DenyCLIAndTokens(),
+		deviceSyncVersion()).Bind(
+		modelCatalogCtr.Read,
+	)
+	// 账号用量与账单（同一规格「读取」）：控制台会话与账号下的桌面端；agentred、cli 设备与
+	// 个人 token 在组上 403。桌面端照常核对同步契约版本。
+	g.Group("/", middleware.SessionOrAccountAuth(accountBearer, consoleOrigins), middleware.RequireDesktopOrSession(),
+		deviceSyncVersion()).Bind(
+		usageCtr.Overview,
+		usageCtr.Bill,
+	)
 	// 设备写回账号插件定义（工具「以后都允许」、绑定外部人员）：与设备情况上报同一组
 	// 鉴权与同步版本检查；个人令牌与 cli 设备先于请求体绑定 403，版本不符 426。
 	g.Group("/", middleware.AccountBearerAuth(accountBearer), middleware.DenyCLIAndTokens(),
@@ -752,13 +780,16 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	return nil
 }
 
-// syncVersionForDevices 只对设备核对同步契约版本：控制台随 server 一起发布，不带版本头。
-func syncVersionForDevices() gin.HandlerFunc {
+// deviceSyncVersion 对设备与 middleware.SyncVersion 相同，对浏览器会话放行：控制台与
+// server 同一个版本发布，没有契约版本可报。必须挂在鉴权之后。
+func deviceSyncVersion() gin.HandlerFunc {
 	check := middleware.SyncVersion()
 	return func(c *gin.Context) {
-		if ginctx.DeviceKind(c) != "" {
-			check(c)
+		if ginctx.DeviceKind(c) == "" {
+			c.Next()
+			return
 		}
+		check(c)
 	}
 }
 

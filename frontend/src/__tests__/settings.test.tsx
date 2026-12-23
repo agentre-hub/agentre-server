@@ -369,6 +369,41 @@ describe("Settings", () => {
     ).toBeNull();
   });
 
+  // 规格 2026-12-18「自动添加 · 控制台」：账号从没有过引擎配置时，打开这一页就按在线设备
+  // 已装的 CLI 建好；判断与默认值在共享包，这里只守「页面真的接上了」。
+  it("Given an account without engine profiles and an online device with claude, When the page opens, Then a profile is created and the notice names the device", async () => {
+    const base = mockedApi.getMockImplementation()!;
+    const created: Array<Record<string, unknown>> = [];
+    mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path !== "/v1/engine/profiles") return base(path, init);
+      if (init?.method !== "POST") return { profiles: created };
+      const row = {
+        ...JSON.parse(String(init.body)),
+        sync_id: "ep-1",
+        account_default: true,
+        agent_count: 0,
+      };
+      created.push(row);
+      return row;
+    });
+    relay.request.mockResolvedValue({
+      items: [{ backendType: "claudecode", status: "recognized" }],
+    });
+    renderSettings("/settings?tab=engine-profiles");
+
+    expect(
+      await screen.findByText("Added Claude Code CLI from the scan of Builder"),
+    ).toBeTruthy();
+    expect(created).toHaveLength(1);
+    expect(created[0]).toMatchObject({
+      type: "claudecode",
+      env_json: '{"IS_SANDBOX":"1"}',
+      config: { defaultPermissionMode: "bypassPermissions" },
+    });
+    expect(screen.getByRole("button", { name: "Scan CLIs" })).toBeTruthy();
+    relay.request.mockReset();
+  });
+
   // 引擎配置那一节在 URL 里是 engine-profiles：页面里唯一由两个词拼成的分段值，
   // 页面内识别、URL 与 i18n 键三处同一个值。旧值 backends 没有别名，跟任何不认识的
   // 值一样落回默认那一节（供应商）。

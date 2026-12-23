@@ -5,11 +5,11 @@ import (
 	"gorm.io/gorm"
 )
 
-// migration202612230101PluginUIFiles 新增 plugin_ui_files 表，记录账号下按内容寻址的
+// migration202612240101PluginUIFiles 新增 plugin_ui_files 表，记录账号下按内容寻址的
 // 插件界面文件元数据（正文存在共享文件卷上，不进数据库）。
-func migration202612230101PluginUIFiles() *gormigrate.Migration {
+func migration202612240101PluginUIFiles() *gormigrate.Migration {
 	return &gormigrate.Migration{
-		ID: "202612230101",
+		ID: "202612240101",
 		Migrate: func(tx *gorm.DB) error {
 			return tx.Exec(`
 		CREATE TABLE plugin_ui_files (

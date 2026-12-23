@@ -14,17 +14,10 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/activity_svc"
-	"github.com/agentre-hub/agentre-server/internal/service/mirror_svc"
-	"github.com/agentre-hub/agentre-server/internal/service/relay_svc"
 )
 
-// machineBudget 是一台机器分到的时间。一次拉取要拨号、握手、问一次滚存，全在中继上
-// 走一个来回；卡住的那台不该占住整轮——后面那些机器的统计会一起停在昨天，而这一轮的
-// 周期锁比它先到期。
-const machineBudget = 30 * time.Second
-
 // roundBudget 是整轮的预算，必须早于 task.go 里 9 分钟的周期锁到期：即使有机器卡在
-// machineBudget 上不肯让出来，这一轮也要先于下一轮的锁到期返回——否则 cago 的
+// 自己的预算上不肯让出来，这一轮也要先于下一轮的锁到期返回——否则 cago 的
 // cron.New() 没有 SkipIfStillRunning，超期的这一轮会跟下一轮同时在跑，重复拨同一批
 // 机器。var 而不是 const：测试要把它压到毫秒级去逼出「预算到期就不再拨号」这件事。
 var roundBudget = 8 * time.Minute
@@ -43,46 +36,22 @@ var machineConcurrency = 8
 // 没装配镜像的部署直接跳过：那不是故障，日志里也不该每个周期留一条（同
 // ReconcileSessionMirrors）。
 func PullActivityRollups(ctx context.Context) error {
-	sup := mirror_svc.Default()
-	if sup == nil {
+	puller, ok := activity_svc.DefaultMachinePuller()
+	if !ok {
 		return nil
 	}
-	round := activityRound{
-		machines: sup,
-		presence: relay_svc.Default(),
-		puller:   activity_svc.Activity(),
-	}
-	if err := round.run(ctx); err != nil {
+	if err := (activityRound{puller: puller, notify: activity_svc.NotifyUsageUpdated}).run(ctx); err != nil {
 		logger.Ctx(ctx).Error("pull activity rollups", zap.Error(err))
 		return err
 	}
 	return nil
 }
 
-// activityMachines 是「拨一台机器、用完就关」这一件事。声明在这里而不是直接用
-// *mirror_svc.Supervisor，是为了让这一轮的编排能在不建中继、不起连接的情况下测。
-type activityMachines interface {
-	WithMachine(
-		ctx context.Context, userID int64, fingerprint string,
-		fn func(mirror_svc.ActivityRollupClient) error,
-	) error
-}
-
-// machinePresence 是「这台机器现在在不在线」。
-type machinePresence interface {
-	IsDaemonOnline(ctx context.Context, accountID int64, fingerprint string) (bool, error)
-}
-
-// activityPuller 是一次拉取本体。开关、天窗口、落库与上报时刻都在它后面。
-type activityPuller interface {
-	Pull(ctx context.Context, userID int64, peer activity_svc.ActivityPeer, peerFingerprint string) error
-}
-
 // activityRound 是一轮拉取。
 type activityRound struct {
-	machines activityMachines
-	presence machinePresence
-	puller   activityPuller
+	puller activity_svc.MachinePuller
+	// notify 告诉一个账号打开着的页面：用量有新数字。
+	notify func(ctx context.Context, userID int64)
 }
 
 // run 跑一轮：开着开关的账号，名下每一台在线的机器各拉一次，最多 machineConcurrency
@@ -95,6 +64,8 @@ type activityRound struct {
 // 设备清单按这一整批账号一次批量读取（要求 13；仓储内按块分条发 IN）：批量之后「这个
 // 账号的名单单独读不出来，其他账号照跑」这件事不再成立——任一块失败，这一批就整体读
 // 不出来，因此清单读取本身出错时函数提前返回，不再进入拨号阶段。
+//
+// token 用量变了的账号，在整轮结束时各通知一次。
 func (r activityRound) run(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, roundBudget)
 	defer cancel()
@@ -118,6 +89,7 @@ func (r activityRound) run(ctx context.Context) error {
 		machines int
 		pulled   int
 		offline  int
+		changed  = map[int64]struct{}{}
 	)
 	eg, egCtx := errgroup.WithContext(ctx)
 	eg.SetLimit(machineConcurrency)
@@ -145,12 +117,15 @@ outer:
 				mu.Lock()
 				machines++
 				mu.Unlock()
-				skipped, err := r.pullMachine(egCtx, userID, fingerprint)
+				result, err := r.puller.PullAll(egCtx, userID, fingerprint)
 				mu.Lock()
+				if result.TokensChanged {
+					changed[userID] = struct{}{}
+				}
 				switch {
 				case err != nil:
 					errs = append(errs, fmt.Errorf("account %d machine %s: %w", userID, fingerprint, err))
-				case skipped:
+				case result.Offline:
 					offline++
 				default:
 					pulled++
@@ -161,38 +136,13 @@ outer:
 		}
 	}
 	_ = eg.Wait() // 收集的错误都在 errs 里，各机器的 goroutine 本身从不回错误。
+	for userID := range changed {
+		r.notify(ctx, userID)
+	}
 
 	logger.Ctx(ctx).Info("crontab.PullActivityRollups: pass finished",
 		zap.Int("accounts", len(userIDs)), zap.Int("machines", machines),
 		zap.Int("pulled", pulled), zap.Int("offline", offline),
 		zap.Int("failed", len(errs)))
 	return errors.Join(errs...)
-}
-
-// pullMachine 拉一台机器，交回「这台机器是不是被跳过了」。
-//
-// 在线判定与拉取共用同一份预算：卡在哪一步都一样占着整轮的时间。
-//
-// 拨号那一刻发现机器不在了同样算跳过：在线判定与真正拨过去之间永远有一个窗口，把它
-// 记成故障只会让日志里每一轮都挂着几条其实什么都没坏的错误。
-func (r activityRound) pullMachine(ctx context.Context, userID int64, fingerprint string) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, machineBudget)
-	defer cancel()
-	online, err := r.presence.IsDaemonOnline(ctx, userID, fingerprint)
-	if err != nil {
-		return false, fmt.Errorf("check presence: %w", err)
-	}
-	if !online {
-		return true, nil
-	}
-	err = r.machines.WithMachine(ctx, userID, fingerprint,
-		func(peer mirror_svc.ActivityRollupClient) error {
-			// mirror_svc 与 activity_svc 各自声明了一个只含 ActivityRollup 的窄接口，
-			// 结构等价因此直接过得去：滚存这条通道两端都只够得着计数，够不着转录。
-			return r.puller.Pull(ctx, userID, peer, fingerprint)
-		})
-	if errors.Is(err, mirror_svc.ErrMachineOffline) {
-		return true, nil
-	}
-	return false, err
 }

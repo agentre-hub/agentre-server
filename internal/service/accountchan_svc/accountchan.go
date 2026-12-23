@@ -78,7 +78,7 @@ func BroadcastBestEffort(ctx context.Context, accountID, version int64) {
 }
 
 // BroadcastSignalBestEffort 是**不带版本号**的那一类信号的入口（镜像会话变更、设备
-// 清单变化：上线、配对或移除）。这些变更不在 `sync_objects` 的版本序列上，没有版本号
+// 清单变化：上线、配对或移除，token 用量更新）。这些变更不在 `sync_objects` 的版本序列上，没有版本号
 // 可带，也不需要：帧上的种类就是全部信息，收到的一端照常自己去拉。
 //
 // 不复用 BroadcastBestEffort：那一条会把 version<=0 直接丢掉，而且发出去的是

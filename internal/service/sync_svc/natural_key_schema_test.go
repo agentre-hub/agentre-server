@@ -20,11 +20,13 @@ func TestHasNaturalKey_MatchesTheGeneratedColumnInTheSchema(t *testing.T) {
 	require.NoError(t, err)
 	// 从列定义（列名后面跟着类型）起找，注释里也写着列名和 kind IN (…)。
 	list := regexp.MustCompile(`(?s)live_natural_key\s+varchar[^;]*?kind IN \(([^)]*)\)`)
+	// 文件名即迁移编号，按序读；后面的迁移改写这一列时，以最后一次定义为准。
 	var inSchema []string
 	for _, path := range paths {
 		src, err := os.ReadFile(path) //nolint:gosec // 固定目录下的仓库源码
 		require.NoError(t, err)
 		if m := list.FindSubmatch(src); m != nil {
+			inSchema = nil
 			for _, kind := range regexp.MustCompile(`'([^']+)'`).FindAllSubmatch(m[1], -1) {
 				inSchema = append(inSchema, string(kind[1]))
 			}

@@ -11,6 +11,7 @@ import {
   AUTOMATION_CODES,
   DEVICE_FLOW_CODES,
   FAILURE_CODES,
+  MODEL_PRICE_CODES,
   PASSKEY_CODES,
   PASSKEY_LOGIN_CODES,
   PLUGIN_CODES,
@@ -201,6 +202,15 @@ describe("插件工作区错误码契约", () => {
     "%s 与 code.go 的显式编号一致",
     (name, value) => {
       expect(goCodes.get(name), driftHint(name, PLUGIN_BASE)).toBe(value);
+    },
+  );
+});
+
+describe("自定义单价错误码契约", () => {
+  it.each(Object.entries(MODEL_PRICE_CODES))(
+    "%s 与 code.go 的显式编号一致",
+    (name, value) => {
+      expect(goCodes.get(name), driftHint(name, 31900)).toBe(value);
     },
   );
 });

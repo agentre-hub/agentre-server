@@ -26,8 +26,9 @@ import (
 
 // TxLog 是一次测试里发生过的事务事件时序。
 type TxLog struct {
-	mu     sync.Mutex
-	events []string
+	mu         sync.Mutex
+	events     []string
+	isolations []sql.IsolationLevel
 }
 
 // 事务事件的三个取值。用常量而不是裸字符串：断言里写错一个字母只会得到一条
@@ -43,6 +44,13 @@ func (l *TxLog) Events() []string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return append([]string(nil), l.events...)
+}
+
+// Isolations 交回每个事务开启时要求的隔离级别，次序同 BEGIN；没要求的是 LevelDefault。
+func (l *TxLog) Isolations() []sql.IsolationLevel {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]sql.IsolationLevel(nil), l.isolations...)
 }
 
 func (l *TxLog) add(event string) {
@@ -101,8 +109,11 @@ func (c *txConn) Begin() (driver.Tx, error) {
 	return c.BeginTx(context.Background(), driver.TxOptions{})
 }
 
-func (c *txConn) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error) {
+func (c *txConn) BeginTx(_ context.Context, opts driver.TxOptions) (driver.Tx, error) {
 	c.log.add(TxBegin)
+	c.log.mu.Lock()
+	c.log.isolations = append(c.log.isolations, sql.IsolationLevel(opts.Isolation))
+	c.log.mu.Unlock()
 	return &txTx{log: c.log}, nil
 }
 

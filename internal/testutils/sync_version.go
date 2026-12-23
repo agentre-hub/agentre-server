@@ -19,6 +19,9 @@ var SyncVersionRoutes = []string{
 	"POST " + syncwire.PathDeviceFacts,
 	"POST " + syncwire.PathDeviceSelfPluginToolAllow,
 	"POST " + syncwire.PathDeviceSelfPluginPeople,
+	"GET " + syncwire.PathModelCatalog,
+	"GET " + syncwire.PathUsageOverview,
+	"GET " + syncwire.PathUsageBill,
 }
 
 // SetSyncVersion 只给 SyncVersionRoutes 里的请求带上本仓的同步版本。别的端点一律不带：

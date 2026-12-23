@@ -11,8 +11,8 @@ import (
 )
 
 func TestPluginUIFilesMigration_MigrateAndRollback(t *testing.T) {
-	m := migration202612230101PluginUIFiles()
-	assert.Equal(t, "202612230101", m.ID)
+	m := migration202612240101PluginUIFiles()
+	assert.Equal(t, "202612240101", m.ID)
 
 	list := migrationList()
 	require.NotEmpty(t, list)

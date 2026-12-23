@@ -20,6 +20,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_token_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/git_repo_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/keycheck_entity"
+	"github.com/agentre-hub/agentre-server/internal/model/entity/model_catalog_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/personal_token_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/plugin_preinstall_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/plugin_ui_entity"
@@ -37,6 +38,8 @@ import (
 func allEntities() []any {
 	return []any{
 		&activity_entity.DailyBucket{},
+		&activity_entity.TokenCursor{},
+		&activity_entity.TokenDailyBucket{},
 		&agent_session_entity.DeleteTodo{},
 		&agent_session_entity.DurableFrame{},
 		&agent_session_entity.SessionSave{},
@@ -54,6 +57,7 @@ func allEntities() []any {
 		&device_token_entity.DeviceToken{},
 		&git_repo_entity.GitRepo{},
 		&keycheck_entity.KeyCheck{},
+		&model_catalog_entity.Adjustment{},
 		&personal_token_entity.PersonalToken{},
 		&plugin_preinstall_entity.PluginPreinstall{},
 		&plugin_ui_entity.PluginUIFile{},

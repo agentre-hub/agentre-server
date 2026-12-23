@@ -74,6 +74,7 @@ func TestSetActivityStats_DisableAlsoDeletesEveryCount(t *testing.T) {
 	f.settings.EXPECT().
 		SetActivityStats(gomock.Any(), testUserID, false, gomock.Any(), gomock.Any()).Return(nil)
 	f.daily.EXPECT().DeleteByUser(gomock.Any(), testUserID).Return(int64(300), nil)
+	f.tokens.EXPECT().DeleteByUser(gomock.Any(), testUserID).Return(nil)
 	f.db.ExpectCommit()
 
 	require.NoError(t, Activity().SetActivityStats(f.ctx, testUserID, false, false))
@@ -100,6 +101,20 @@ func TestSetActivityStats_DisableIsAtomicWhenTheDeleteFails(t *testing.T) {
 	assert.NoError(t, f.db.ExpectationsWereMet(), "删除失败必须回滚那次开关写入")
 }
 
+// 用量删除失败同样整个回滚：两类数据与开关同生共死。
+func TestSetActivityStats_DisableIsAtomicWhenTheTokenDeleteFails(t *testing.T) {
+	f := setup(t)
+	f.db.ExpectBegin()
+	f.settings.EXPECT().
+		SetActivityStats(gomock.Any(), testUserID, false, gomock.Any(), gomock.Any()).Return(nil)
+	f.daily.EXPECT().DeleteByUser(gomock.Any(), testUserID).Return(int64(1), nil)
+	f.tokens.EXPECT().DeleteByUser(gomock.Any(), testUserID).Return(errors.New("boom"))
+	f.db.ExpectRollback()
+
+	assert.Error(t, Activity().SetActivityStats(f.ctx, testUserID, false, false))
+	assert.NoError(t, f.db.ExpectationsWereMet())
+}
+
 // TestSetActivityStats_DisableOnAnAccountThatNeverEnabledIt 覆盖删到 0 行：那不是错误。
 // 从没开过的账号关一次也是成功，界面上不该弹一个「关闭失败」。
 func TestSetActivityStats_DisableOnAnAccountThatNeverEnabledIt(t *testing.T) {
@@ -108,6 +123,7 @@ func TestSetActivityStats_DisableOnAnAccountThatNeverEnabledIt(t *testing.T) {
 	f.settings.EXPECT().
 		SetActivityStats(gomock.Any(), testUserID, false, gomock.Any(), gomock.Any()).Return(nil)
 	f.daily.EXPECT().DeleteByUser(gomock.Any(), testUserID).Return(int64(0), nil)
+	f.tokens.EXPECT().DeleteByUser(gomock.Any(), testUserID).Return(nil)
 	f.db.ExpectCommit()
 
 	require.NoError(t, Activity().SetActivityStats(f.ctx, testUserID, false, false))

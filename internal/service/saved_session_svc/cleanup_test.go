@@ -358,3 +358,12 @@ func TestCleanup_NoActiveDevicesLeft_RemovedMachineNotListedPending(t *testing.T
 	assert.Equal(t, 1, got.Deleted)
 	assert.Empty(t, got.Pending)
 }
+
+// 主对话已结束、AI 还在后台干活的对话同样在进行中，不清理；只剩后台命令的照常可清理
+// （摘要只记 AI，命令不进这一列）。
+func TestRetained_KeepsSessionsWhoseAgentsStillWork(t *testing.T) {
+	row := sum(cvOld1, "fp-agentred-1", "idle", false)
+	assert.False(t, retained(row))
+	row.BackgroundAgents = 1
+	assert.True(t, retained(row))
+}

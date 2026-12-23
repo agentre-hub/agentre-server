@@ -24,6 +24,13 @@ func (e *Engine) ListProviders(c *gin.Context, _ *api.ListProvidersRequest) (*ap
 	}
 	return &api.ListProvidersResponse{Providers: out}, nil
 }
+func (e *Engine) ContextWindows(c *gin.Context, req *api.ContextWindowsRequest) (*api.ContextWindowsResponse, error) {
+	lengths, err := engine_svc.ContextWindows(c.Request.Context(), req.Models)
+	if err != nil {
+		return nil, err
+	}
+	return &api.ContextWindowsResponse{ContextWindows: lengths}, nil
+}
 func (e *Engine) CreateProvider(c *gin.Context, req *api.CreateProviderRequest) (*api.Provider, error) {
 	item, err := engine_svc.Default().CreateProvider(c.Request.Context(), engine_svc.ProviderWriteInput{
 		UserID:          ginctx.UserID(c),
@@ -115,7 +122,7 @@ func providerModels(models *[]api.Model) *[]engine_svc.Model {
 func provider(p engine_svc.ProviderView) api.Provider {
 	models := make([]api.Model, len(p.Models))
 	for i, m := range p.Models {
-		models[i] = api.Model{ModelKey: m.ModelKey, ModelID: m.ModelID, Name: m.Name, Enabled: m.Enabled, ContextWindow: m.ContextWindow, MaxOutput: m.MaxOutput, TextOnly: m.TextOnly}
+		models[i] = api.Model{CatalogContextWindow: m.CatalogContextWindow, ModelKey: m.ModelKey, ModelID: m.ModelID, Name: m.Name, Enabled: m.Enabled, ContextWindow: m.ContextWindow, MaxOutput: m.MaxOutput, TextOnly: m.TextOnly}
 	}
 	return api.Provider{ProviderKey: p.ProviderKey, Name: p.Name, Type: p.Type, BaseURL: p.BaseURL, MaskedTail: p.MaskedTail, DefaultModelKey: p.DefaultModelKey, Enabled: p.Enabled, Models: models, Reach: p.Reach}
 }

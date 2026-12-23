@@ -1,8 +1,9 @@
 import type { PickerProvider } from "@agentre-hub/agentre-ui";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { useAliveEffect } from "@/hooks/use-alive-effect";
 import { api } from "@/lib/api";
+import { subscribeRecovery } from "@/lib/recoverySignal";
 
 /**
  * 账号侧的引擎目录（供应商 + 引擎配置），以及把它翻成模型选择器认得的形状。
@@ -27,6 +28,8 @@ export interface EngineProvider {
     name: string;
     enabled: boolean;
     context_window?: number;
+    /** 模型资料里的长度；`context_window` 留空时用它。 */
+    catalog_context_window?: number;
     max_output?: number;
     text_only?: boolean;
   }[];
@@ -77,7 +80,7 @@ export function toPickerCatalog(providers: EngineProvider[]): PickerProvider[] {
       modelId: m.model_id ?? m.model_key,
       name: m.name,
       enabled: m.enabled,
-      contextWindow: m.context_window,
+      contextWindow: m.context_window || m.catalog_context_window,
       maxOutput: m.max_output,
       textOnly: m.text_only,
     }));
@@ -105,26 +108,106 @@ export interface EngineCatalogState {
   loaded: boolean;
 }
 
+/** 开着的会话多久重读一次上下文长度：管理员改了资料，不刷新页面也看得到。 */
+export const ContextWindowRefreshMs = 60_000;
+
+/** 一次问多少个模型名（server 上限 200）。 */
+const ContextWindowBatch = 100;
+
+/** 按模型名向 server 查模型资料里的上下文长度；资料里没有的名字不在结果里。 */
+export async function fetchContextWindows(
+  models: readonly string[],
+): Promise<Record<string, number>> {
+  const out: Record<string, number> = {};
+  const names = [...new Set(models.filter(Boolean))];
+  for (let i = 0; i < names.length; i += ContextWindowBatch) {
+    const query = new URLSearchParams(
+      names.slice(i, i + ContextWindowBatch).map((name) => ["model", name]),
+    );
+    const response = await api<{ context_windows?: Record<string, number> }>(
+      `/v1/engine/context-windows?${query}`,
+    );
+    Object.assign(out, response.context_windows);
+  }
+  return out;
+}
+
 /**
- * 取一次账号侧的引擎目录。取不到就空着：模型控件会退回「还不知道」那一态
- * （什么都不写），而不是编一个目录出来。
+ * 「该重读了」的轮次号：页面可见时每 `refreshMs` 加一，回到前台 / 网络恢复时也加一。
+ * 不给 `refreshMs` 恒为 0。
  */
-export function useEngineCatalog(): EngineCatalogState {
+function useRefreshRound(refreshMs?: number): number {
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    if (!refreshMs) return;
+    const bump = () => {
+      if (document.visibilityState !== "hidden") setRound((n) => n + 1);
+    };
+    const timer = setInterval(bump, refreshMs);
+    const unsubscribe = subscribeRecovery(bump);
+    return () => {
+      clearInterval(timer);
+      unsubscribe();
+    };
+  }, [refreshMs]);
+  return round;
+}
+
+/** `models` 在 server 模型资料里的上下文长度；取不到时保留上一次的。 */
+export function useContextWindows(
+  models: readonly string[],
+  refreshMs?: number,
+): Record<string, number> {
+  const [windows, setWindows] = useState<Record<string, number>>({});
+  const round = useRefreshRound(refreshMs);
+  const wanted = JSON.stringify(models);
+  useAliveEffect(
+    (alive) => {
+      const names = JSON.parse(wanted) as string[];
+      if (names.length === 0) return;
+      void fetchContextWindows(names)
+        .then((found) => {
+          if (!alive()) return;
+          setWindows((previous) => {
+            // 问过的名字以这次的答复为准：管理员清空了长度，旧数字不能留着。
+            const next = { ...previous };
+            for (const name of names) delete next[name];
+            return { ...next, ...found };
+          });
+        })
+        .catch(() => {});
+    },
+    [wanted, round],
+  );
+  return windows;
+}
+
+/**
+ * 取账号侧的引擎目录（给了 `refreshMs` 就按它重读）。取不到就空着：模型控件会退回
+ * 「还不知道」那一态（什么都不写），而不是编一个目录出来。
+ */
+export function useEngineCatalog({
+  refreshMs,
+}: { refreshMs?: number } = {}): EngineCatalogState {
   const [providers, setProviders] = useState<EngineProvider[]>([]);
   const [profiles, setProfiles] = useState<EngineProfile[]>([]);
   const [loaded, setLoaded] = useState(false);
-  useAliveEffect((alive) => {
-    void Promise.all([
-      api<{ providers?: EngineProvider[] }>("/v1/engine/providers"),
-      api<{ profiles?: EngineProfile[] }>("/v1/engine/profiles"),
-    ])
-      .then(([providerResult, profileResult]) => {
-        if (!alive()) return;
-        setProviders(providerResult.providers ?? []);
-        setProfiles(profileResult.profiles ?? []);
-        setLoaded(true);
-      })
-      .catch(() => {});
-  }, []);
+  const round = useRefreshRound(refreshMs);
+  useAliveEffect(
+    (alive) => {
+      void Promise.all([
+        api<{ providers?: EngineProvider[] }>("/v1/engine/providers"),
+        api<{ profiles?: EngineProfile[] }>("/v1/engine/profiles"),
+      ])
+        .then(([providerResult, profileResult]) => {
+          if (!alive()) return;
+          setProviders(providerResult.providers ?? []);
+          setProfiles(profileResult.profiles ?? []);
+          setLoaded(true);
+        })
+        .catch(() => {});
+    },
+    [round],
+  );
   return { providers, profiles, catalog: toPickerCatalog(providers), loaded };
 }

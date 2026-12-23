@@ -43,6 +43,8 @@ export interface MirroredSession {
   backend_type?: string;
   lifecycle_state?: string;
   waiting_for_input?: boolean;
+  /** 主对话那一轮之外还有 AI 在干活。 */
+  bg_running?: boolean;
   last_message_at?: number;
   /** 这个账号最后一次打开它的时刻（Unix 毫秒），从没打开过时缺省。 */
   last_read_at?: number;
@@ -64,6 +66,8 @@ export interface MirroredSession {
  */
 export type MirrorIndexRow = IndexRow & {
   conversationId: string;
+  /** 主对话那一轮之外还有 AI 在干活：算「运行中」。 */
+  bgRunning?: boolean;
   lastReadAt?: number;
   /** 承载机器的指纹；与对话发起端 fingerprint 可能不同。 */
   machineFingerprint: string;
@@ -180,6 +184,7 @@ export function toMirrorRow(
     ),
     lifecycleState: s.lifecycle_state ?? "",
     waitingForInput: s.waiting_for_input,
+    bgRunning: s.bg_running,
     lastReadAt: s.last_read_at ?? 0,
     ...(origin ? { origin } : {}),
     saved: true,
@@ -242,6 +247,7 @@ export function toMachineRow(
     title: sessionTitle(s, t),
     lifecycleState: s.lifecycleState,
     waitingForInput: s.waitingForInput,
+    bgRunning: (s.backgroundWork?.agents ?? 0) > 0,
     ...(sessionOrigin ? { origin: sessionOrigin } : {}),
     saved: false,
   };

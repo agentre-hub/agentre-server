@@ -1,5 +1,6 @@
 import {
   Cable,
+  CircleDollarSign,
   HardDrive,
   LayoutDashboard,
   Monitor,
@@ -53,6 +54,11 @@ export const ADMIN_NAV: readonly {
     Icon: Cable,
   },
   { to: "/admin/usage", labelKey: "adminShell.nav.usage", Icon: HardDrive },
+  {
+    to: "/admin/models",
+    labelKey: "adminShell.nav.models",
+    Icon: CircleDollarSign,
+  },
   {
     to: "/admin/settings",
     labelKey: "adminShell.nav.settings",

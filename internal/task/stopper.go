@@ -7,6 +7,7 @@ import (
 	"github.com/cago-frame/cago"
 	"github.com/cago-frame/cago/configs"
 
+	"github.com/agentre-hub/agentre-server/internal/service/activity_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/git_repo_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/mirror_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/portforward_svc"
@@ -100,5 +101,16 @@ func GitRepoResident() cago.Component {
 			return
 		}
 		svc.Stop(ctx)
+	})
+}
+
+// usageRefreshStopBudget 是用量后台拉取收工的预算：取消之后只等正在进行的写库回滚。
+const usageRefreshStopBudget = 5 * time.Second
+
+// UsageRefreshResident 是「有人在看用量」那一路后台拉取（activity_svc.Refresher）的收工
+// 挂钩。被取消的机器保留原有的数字，下一轮再取。
+func UsageRefreshResident() cago.Component {
+	return StopperOnShutdown(usageRefreshStopBudget, func(ctx context.Context) {
+		activity_svc.Refresher().Stop(ctx)
 	})
 }

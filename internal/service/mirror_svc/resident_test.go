@@ -270,6 +270,12 @@ func (f *fakeDaemonNet) dispatch(
 			return nil, err
 		}
 		return f.peer.ActivityRollup(ctx, request)
+	case agentrewire.RpcMethod_RPC_METHOD_USAGE_ROLLUP:
+		request := &agentrewire.UsageRollupRequest{}
+		if err := proto.Unmarshal(payload, request); err != nil {
+			return nil, err
+		}
+		return f.peer.UsageRollup(ctx, request)
 	case agentrewire.RpcMethod_RPC_METHOD_AGENTRED_SELF_UPDATE:
 		request := &agentrewire.AgentredSelfUpdateRequest{}
 		if err := proto.Unmarshal(payload, request); err != nil {

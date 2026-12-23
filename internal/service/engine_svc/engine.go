@@ -27,6 +27,8 @@ type Model struct {
 	ContextWindow *int64 `json:"context_window,omitempty"`
 	MaxOutput     *int64 `json:"max_output,omitempty"`
 	TextOnly      bool   `json:"text_only"`
+	// CatalogContextWindow 只读：模型资料里这个模型的长度（0 = 不知道），见 addCatalogContext。
+	CatalogContextWindow int64 `json:"catalog_context_window,omitempty"`
 }
 
 type ProviderView struct {
@@ -102,6 +104,11 @@ func (s *engineSvc) ListProviders(ctx context.Context, userID int64) ([]Provider
 			out = append(out, browserProvider(row.SyncID, p))
 		}
 	}
+	views := make([]*ProviderView, len(out))
+	for i := range out {
+		views[i] = &out[i]
+	}
+	addCatalogContext(ctx, views...)
 	return out, nil
 }
 
@@ -138,6 +145,7 @@ func (s *engineSvc) CreateProvider(ctx context.Context, in ProviderWriteInput) (
 		return nil, err
 	}
 	out := doc.view(key)
+	addCatalogContext(ctx, &out)
 	return &out, nil
 }
 
@@ -176,6 +184,7 @@ func (s *engineSvc) UpdateProvider(ctx context.Context, in ProviderWriteInput) (
 		return nil, err
 	}
 	revokeProviderLeasesAfterCommit(ctx, in.UserID, in.ProviderKey, &before, &after)
+	addCatalogContext(ctx, &view)
 	return &view, nil
 }
 

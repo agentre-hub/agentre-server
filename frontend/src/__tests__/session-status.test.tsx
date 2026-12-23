@@ -30,6 +30,7 @@ import {
   sessionTitle,
   toAgentStatus,
 } from "@/lib/sessionView";
+import { attentionReasonOf } from "@/lib/attentionAdapter";
 import { RelayError, type RelayState } from "@/lib/relayClient";
 import { ThemeProvider, formatTokens } from "@agentre-hub/agentre-ui";
 
@@ -759,6 +760,27 @@ describe("sessionView 纯函数(筛选 / 搜索 / 标题 / 状态点)", () => {
         "unread",
       ),
     ).toBe(true);
+  });
+
+  // 主对话那一轮结束、AI 还在后台干活:算「运行中」,不算「未读」;出错且未读仍优先。
+  it("bgRunning:AI 还在后台干活的会话算运行中", () => {
+    const row = {
+      lifecycleState: "idle",
+      bgRunning: true,
+      updatedAt: 200,
+      lastReadAt: 100,
+    };
+    expect(matchesSessionFilter(row, "running")).toBe(true);
+    expect(matchesSessionFilter(row, "unread")).toBe(false);
+    expect(toAgentStatus(row)).toBe("running");
+    expect(sessionStatusLabel(row, i18n.t.bind(i18n))).toBe("Running");
+    expect(attentionReasonOf(row)).toBe("bg_running");
+    expect(attentionReasonOf({ ...row, lifecycleState: "failed" })).toBe(
+      "error",
+    );
+    expect(
+      sessionStatusLabel({ ...row, waitingForInput: true }, i18n.t.bind(i18n)),
+    ).not.toBe("Running");
   });
 
   it("matchesSessionFilter:all 不过滤,running 包含所有运行期会话", () => {

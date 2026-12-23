@@ -37,6 +37,11 @@ import { useIsMobile } from "@/components/use-is-mobile";
 import { adminGet } from "@/lib/adminApi";
 
 import AdminShell from "./AdminShell";
+import {
+  ModelDetailRows,
+  readModelDetail,
+  type ModelDetail,
+} from "./auditModel";
 import { auditObjectLabel } from "./auditObject";
 
 /**
@@ -81,6 +86,12 @@ const ACTIONS = [
   "revoke_token",
   "close_forward",
   "update_settings",
+  "add_model",
+  "reprice_model",
+  "correct_model_price",
+  "change_model_context",
+  "restore_model",
+  "delete_model",
 ] as const;
 type AuditAction = (typeof ACTIONS)[number];
 const ACTION_LABELS: Record<AuditAction, string> = {
@@ -95,13 +106,19 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   revoke_token: "adminAudit.actions.revoke_token",
   close_forward: "adminAudit.actions.close_forward",
   update_settings: "adminAudit.actions.update_settings",
+  add_model: "adminAudit.actions.add_model",
+  reprice_model: "adminAudit.actions.reprice_model",
+  correct_model_price: "adminAudit.actions.correct_model_price",
+  change_model_context: "adminAudit.actions.change_model_context",
+  restore_model: "adminAudit.actions.restore_model",
+  delete_model: "adminAudit.actions.delete_model",
 };
 
 /** 手机上时间与操作者之间的连接符：代码拼的，不是译文的一部分。 */
 const META_SEP = " · ";
 
-/** 破坏性操作：封禁与删除账号用 destructive 字色，其余保持正常字色。 */
-const DESTRUCTIVE = new Set<string>(["ban", "delete_account"]);
+/** 破坏性操作：封禁、删除账号与删除模型用 destructive 字色，其余保持正常字色。 */
+const DESTRUCTIVE = new Set<string>(["ban", "delete_account", "delete_model"]);
 
 interface AuditActorRef {
   id: number;
@@ -140,11 +157,14 @@ interface SettingsChange {
 interface AuditDetail {
   reason: string | undefined;
   changes: SettingsChange[];
+  /** 模型资料的改动；别的操作没有。 */
+  model: ModelDetail | undefined;
 }
 
 const EMPTY_DETAIL: AuditDetail = {
   reason: undefined,
   changes: [],
+  model: undefined,
 };
 
 /** 详情是服务端原样存下的 JSON：能认多少认多少，不认识的形状当作没有。 */
@@ -163,11 +183,16 @@ function readDetail(raw: unknown): AuditDetail {
   return {
     reason: typeof record.reason === "string" ? record.reason : undefined,
     changes,
+    model: readModelDetail(record),
   };
 }
 
 function hasDetail(detail: AuditDetail): boolean {
-  return detail.changes.length > 0 || detail.reason !== undefined;
+  return (
+    detail.changes.length > 0 ||
+    detail.reason !== undefined ||
+    detail.model !== undefined
+  );
 }
 
 /** 时长类字段（秒）：名字以 `_ttl` 结尾，或者就是轮询间隔。 */
@@ -233,7 +258,9 @@ function DetailBody({ detail, ip }: { detail: AuditDetail; ip?: string }) {
   const valueText = useValueText();
   return (
     <dl className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-x-4 gap-y-1.5 text-xs md:grid-cols-[minmax(0,180px)_minmax(0,1fr)] md:gap-x-6">
-      {detail.changes.length > 0 ? (
+      {detail.model ? (
+        <ModelDetailRows detail={detail.model} />
+      ) : detail.changes.length > 0 ? (
         detail.changes.map((change, index) => (
           <Fragment key={`${change.field}-${index}`}>
             <dt className="text-muted-foreground">

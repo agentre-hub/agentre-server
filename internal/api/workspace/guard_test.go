@@ -119,7 +119,7 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 		"SavedSessionItem": {
 			"ConversationID", "PeerFingerprint", "DeviceFingerprint", "Title",
 			"AgentSyncID", "ProjectSyncID",
-			"BackendType", "LifecycleState", "WaitingForInput", "LastMessageAt",
+			"BackendType", "LifecycleState", "WaitingForInput", "BgRunning", "LastMessageAt",
 			"LastReadAt", "ProviderKey", "ModelKey", "CLIModelMode", "CLIModel",
 			// 外部应用或插件发起会话时的来源标注（种类、名称、绑定人名），不含路径或凭据。
 			"Origin",

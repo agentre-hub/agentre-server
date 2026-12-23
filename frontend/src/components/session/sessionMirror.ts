@@ -43,6 +43,8 @@ export interface MirrorSessionItem {
   backend_type?: string;
   lifecycle_state?: string;
   waiting_for_input?: boolean;
+  /** 主对话那一轮之外还有 AI 在干活。 */
+  bg_running?: boolean;
   last_message_at?: number;
   /**
    * 这条对话自己钉的 ModelTarget（两者皆空 = 跟随 Agent 绑定）。镜像自发起端那两列，
@@ -161,6 +163,8 @@ export function mirrorRowToSummary(row: MirrorSessionItem): SessionSummary {
     backendType: row.backend_type,
     lifecycleState: row.lifecycle_state ?? "",
     waitingForInput: row.waiting_for_input,
+    // 账号里只记「有没有」，摘要上那一格是计数；读者也只问有没有。
+    ...(row.bg_running ? { backgroundWork: { agents: 1 } } : {}),
     // `lastMessageAt` 才是 `SessionSummary` 上那一格（头部的最后活动时间读它）。
     // 此前这里写的是 `updatedAt` —— 索引那一行的叫法，摘要上没有这个键，而
     // `WireObject` 的索引签名让它连个类型错误都不报：多出来的键静静躺着没人读，
