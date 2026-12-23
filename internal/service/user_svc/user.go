@@ -9,6 +9,8 @@ import (
 	"github.com/cago-frame/cago/database/db"
 	"github.com/cago-frame/cago/pkg/consts"
 	"github.com/cago-frame/cago/pkg/i18n"
+	"github.com/cago-frame/cago/pkg/logger"
+	"go.uber.org/zap"
 	"gorm.io/gorm"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/user_entity"
@@ -20,6 +22,15 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/user_identity_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/user_repo"
 )
+
+// BundledPluginEnsurer 给新账号预装附带的插件，由启动装配注入。
+type BundledPluginEnsurer interface {
+	EnsureBundled(ctx context.Context, userID int64) error
+}
+
+var defaultBundledPluginEnsurer BundledPluginEnsurer
+
+func SetBundledPluginEnsurer(e BundledPluginEnsurer) { defaultBundledPluginEnsurer = e }
 
 // uk_users_email_active、uk_user_identities_provider_uid：两个并发的同邮箱 /
 // 同 GitHub identity 首次登录都会走到路径 3（全新建号），必然有一个撞上这两个
@@ -164,6 +175,13 @@ func (s *userSvc) findOrCreateFromGithubOnce(ctx context.Context, p GithubProfil
 	})
 	if err != nil {
 		return nil, err
+	}
+	// 预装失败不影响登录，由定时任务补。
+	if defaultBundledPluginEnsurer != nil {
+		if err := defaultBundledPluginEnsurer.EnsureBundled(ctx, newUser.ID); err != nil {
+			logger.Ctx(ctx).Warn("user_svc: preinstall bundled plugins failed",
+				zap.Int64("userId", newUser.ID), zap.Error(err))
+		}
 	}
 	return newUser, nil
 }

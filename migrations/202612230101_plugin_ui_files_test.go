@@ -16,7 +16,13 @@ func TestPluginUIFilesMigration_MigrateAndRollback(t *testing.T) {
 
 	list := migrationList()
 	require.NotEmpty(t, list)
-	assert.Equal(t, m.ID, list[len(list)-1].ID, "新迁移必须追加在清单末尾")
+	var found bool
+	for _, item := range list {
+		if item.ID == m.ID {
+			found = true
+		}
+	}
+	assert.True(t, found, "迁移必须留在清单里")
 
 	_, gormDB, mock := hubtest.Database(t)
 	mock.ExpectExec("CREATE TABLE plugin_ui_files").WillReturnResult(sqlmock.NewResult(0, 0))

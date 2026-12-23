@@ -33,6 +33,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/git_repo_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/keycheck_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/personal_token_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/plugin_preinstall_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/plugin_ui_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/portforward_link_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/setting_repo"
@@ -95,6 +96,7 @@ func main() {
 	git_repo_repo.RegisterGitRepo(git_repo_repo.NewGitRepo())
 	attachment_repo.RegisterAttachment(attachment_repo.NewAttachment())
 	plugin_ui_repo.RegisterFile(plugin_ui_repo.NewFile())
+	plugin_preinstall_repo.RegisterPreinstall(plugin_preinstall_repo.NewPreinstall())
 	keycheck_repo.RegisterKeyCheck(keycheck_repo.NewKeyCheck())
 	personal_token_repo.RegisterPersonalToken(personal_token_repo.NewPersonalToken())
 	device_flow_repo.RegisterDeviceFlow(device_flow_repo.NewDeviceFlow())

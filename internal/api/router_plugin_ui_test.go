@@ -117,6 +117,10 @@ func (s *pluginUIStub) ReclaimUnreferenced(context.Context) (*plugin_ui_svc.Recl
 
 func (s *pluginUIStub) PurgeAccountDir(context.Context, int64) error { return nil }
 
+func (*pluginUIStub) EnsureBundled(context.Context, int64) error { return nil }
+
+func (*pluginUIStub) BundledKeys() []string { return nil }
+
 const (
 	pluginPreviewBody = `{"sync_id":"p1","key":"demo","source":{"type":"git","url":"https://example.com/a.git"}}`
 	pluginInstallBody = `{"key":"demo","source":{"type":"git","url":"https://example.com/a.git","commit":"0123456789abcdef0123456789abcdef01234567"}}`

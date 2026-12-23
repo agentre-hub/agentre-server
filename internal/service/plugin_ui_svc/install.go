@@ -80,6 +80,11 @@ func (s *pluginUISvc) Install(
 			if installed, err = precheckExistingPlugin(ctx, userID, syncID, key); err != nil {
 				return err
 			}
+			if installed == nil {
+				if err := refuseUninstalledBundled(ctx, userID, syncID); err != nil {
+					return err
+				}
+			}
 		}
 
 		fetched, err := s.fetch(ctx, key, source)
@@ -154,7 +159,7 @@ func (s *pluginUISvc) Install(
 				if targetSyncID == "" {
 					targetSyncID = s.newSyncID(nowMs)
 				}
-				payload, raw, err := buildNewPluginPayload(ctx, preview, req)
+				payload, raw, err := buildNewPluginPayload(ctx, preview, req, false)
 				if err != nil {
 					return err
 				}
@@ -170,22 +175,8 @@ func (s *pluginUISvc) Install(
 				if err := disableOccupants(ctx, userID, occupants); err != nil {
 					return err
 				}
-				version, err := sync_repo.SyncState().NextVersion(ctx, userID, 1)
+				version, err := insertNewPluginRow(ctx, userID, targetSyncID, raw, nowMs)
 				if err != nil {
-					return err
-				}
-				obj := &sync_entity.SyncObject{
-					UserID:            userID,
-					Kind:              sync_entity.KindPlugin,
-					SyncID:            targetSyncID,
-					Version:           version,
-					Payload:           string(raw),
-					SyncUpdatedAt:     nowMs,
-					OriginFingerprint: orgwrite.ServerOriginFingerprint,
-					Createtime:        nowMs,
-					Updatetime:        nowMs,
-				}
-				if err := sync_repo.SyncObject().Save(ctx, obj); err != nil {
 					return err
 				}
 				broadcastV = version
@@ -327,7 +318,7 @@ func sameUIFiles(expected, actual []syncwire.PluginUIFile) bool {
 }
 
 func buildNewPluginPayload(
-	ctx context.Context, preview *syncwire.PluginPreview, req syncwire.PluginInstallRequest,
+	ctx context.Context, preview *syncwire.PluginPreview, req syncwire.PluginInstallRequest, autoGrant bool,
 ) (syncwire.PluginPayload, []byte, error) {
 	placement, err := resolvePlacement(preview.Manifest, req.Placement, nil)
 	if err != nil {
@@ -344,6 +335,7 @@ func buildNewPluginPayload(
 		Manifest:    preview.Manifest,
 		Config:      defaultConfig(preview.Manifest.Config),
 		Placement:   placement,
+		AutoGrant:   autoGrant,
 		Link:        linkForManifest(nil, syncwire.PluginManifest{}, preview.Manifest),
 	}
 	raw, err := marshalAndGuardPluginPayload(ctx, payload)
@@ -351,6 +343,31 @@ func buildNewPluginPayload(
 		return syncwire.PluginPayload{}, nil, err
 	}
 	return payload, raw, nil
+}
+
+// insertNewPluginRow 为新插件取版本号并落库，须在写入事务里调用。
+func insertNewPluginRow(
+	ctx context.Context, userID int64, syncID string, raw []byte, nowMs int64,
+) (int64, error) {
+	version, err := sync_repo.SyncState().NextVersion(ctx, userID, 1)
+	if err != nil {
+		return 0, err
+	}
+	obj := &sync_entity.SyncObject{
+		UserID:            userID,
+		Kind:              sync_entity.KindPlugin,
+		SyncID:            syncID,
+		Version:           version,
+		Payload:           string(raw),
+		SyncUpdatedAt:     nowMs,
+		OriginFingerprint: orgwrite.ServerOriginFingerprint,
+		Createtime:        nowMs,
+		Updatetime:        nowMs,
+	}
+	if err := sync_repo.SyncObject().Save(ctx, obj); err != nil {
+		return 0, err
+	}
+	return version, nil
 }
 
 func buildUpdatedPluginPayload(

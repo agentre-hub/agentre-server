@@ -97,15 +97,15 @@ func TestRelay_PluginCallFlowControlPreventsFanoutOverflowAndPreservesConversati
 	require.NotNil(t, initialQueue, "channel queue should exist after first frame")
 
 	var (
-		wg               sync.WaitGroup
+		wg                sync.WaitGroup
 		convSeqsMu        sync.Mutex
 		convSeqs          []int64
 		pluginMsgsMu      sync.Mutex
-		pluginMsgSeqs    []uint64
-		browserReadErr   error
-		daemonAckErr     error
-		pluginSendErr    error
-		convSendErr      error
+		pluginMsgSeqs     []uint64
+		browserReadErr    error
+		daemonAckErr      error
+		pluginSendErr     error
+		convSendErr       error
 		browserConsumeErr error
 	)
 

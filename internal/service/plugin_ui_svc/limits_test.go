@@ -25,6 +25,7 @@ func TestDefaultLimits(t *testing.T) {
 	assert.Equal(t, limits{
 		compressed: 100 << 20, extracted: 500 << 20, entries: 20000,
 		timeout: 2 * time.Minute, index: 30 * time.Second, concurrent: 4,
+		bundledLockWait: 5 * time.Second,
 	}, defaultLimits)
 }
 

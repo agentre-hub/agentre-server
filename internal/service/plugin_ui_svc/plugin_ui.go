@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/agentre-hub/agentre/pkg/pluginspec"
+	"github.com/agentre-hub/agentre/pkg/pluginspec/bundled"
 	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/cago-frame/cago/pkg/i18n"
 	"github.com/cago-frame/cago/pkg/logger"
@@ -42,6 +43,8 @@ type limits struct {
 	timeout    time.Duration
 	index      time.Duration
 	concurrent int
+	// bundledLockWait 是预装等账号锁的上限：它在登录路径上，等不到就留给定时任务。
+	bundledLockWait time.Duration
 }
 
 var defaultLimits = limits{
@@ -51,6 +54,8 @@ var defaultLimits = limits{
 	timeout:    2 * time.Minute,
 	index:      30 * time.Second,
 	concurrent: 4,
+
+	bundledLockWait: 5 * time.Second,
 }
 
 // Config 的各项都可省略；DataDir 为空时回落到 data/plugin-ui，其余供测试接管时钟、
@@ -65,6 +70,8 @@ type Config struct {
 	Dial            func(ctx context.Context, network, addr string) (net.Conn, error)
 	RootCAs         *x509.CertPool
 	SSLCAInfo       string // git 用的证书文件
+	// Bundled 是随产品附带的插件，省略时用 bundled.Plugins()；测试用它注入虚构插件。
+	Bundled []bundled.Plugin
 }
 
 // PluginUISvc 是带界面插件的领域服务。
@@ -87,6 +94,12 @@ type PluginUISvc interface {
 	ReclaimUnreferenced(ctx context.Context) (*ReclaimStats, error)
 	// PurgeAccountDir 删除该账号在共享卷上的全部界面文件目录（账号删除后调用）。
 	PurgeAccountDir(ctx context.Context, userID int64) error
+
+	// EnsureBundled 给账号补齐还没有预装过的附带插件；每个只创建一次，不联网。
+	EnsureBundled(ctx context.Context, userID int64) error
+
+	// BundledKeys 返回附带插件的标识。
+	BundledKeys() []string
 }
 
 var defaultSvc PluginUISvc = New(Config{})
@@ -117,7 +130,8 @@ type pluginUISvc struct {
 	dialer          *safefetch.Dialer
 	limits          limits
 	// slots 限制本实例同时进行的取回。
-	slots chan struct{}
+	slots   chan struct{}
+	bundled []bundled.Plugin
 }
 
 func newService(cfg Config) *pluginUISvc {
@@ -144,6 +158,10 @@ func newService(cfg Config) *pluginUISvc {
 	if newSyncID == nil {
 		newSyncID = orgwrite.NewSyncID
 	}
+	bundledPlugins := cfg.Bundled
+	if bundledPlugins == nil {
+		bundledPlugins = bundled.Plugins()
+	}
 	return &pluginUISvc{
 		cfg:             cfg,
 		dataDir:         dir,
@@ -154,6 +172,7 @@ func newService(cfg Config) *pluginUISvc {
 		dialer:          &safefetch.Dialer{Lookup: cfg.LookupIP, Dial: cfg.Dial},
 		limits:          defaultLimits,
 		slots:           make(chan struct{}, defaultLimits.concurrent),
+		bundled:         bundledPlugins,
 	}
 }
 

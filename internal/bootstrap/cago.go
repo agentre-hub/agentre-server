@@ -331,6 +331,7 @@ func RegisterDefaults(cfg *ServerConfig) {
 	plugin_ui_svc.SetDefault(plugin_ui_svc.New(plugin_ui_svc.Config{
 		DataDir: plugin_ui_svc.DataDirFromGitDir(cfg.Git.DataDir),
 	}))
+	user_svc.SetBundledPluginEnsurer(plugin_ui_svc.Default())
 	market_svc.SetDefault(market_svc.New(
 		market_svc.Config{
 			OfficialIndexURL: cfg.Market.OfficialIndexURL,
