@@ -12,6 +12,7 @@ const (
 	notifyAutonomousTurnEvent   = "runtime.autonomousTurn.event"
 	notifyAutonomousTurnDone    = "runtime.autonomousTurn.done"
 	notifyTurnStarted           = "runtime.turnStarted"
+	notifyBackgroundWork        = "runtime.backgroundWork"
 )
 
 func notificationHead(notification *agentrewire.RpcNotification) (string, int64, string) {
@@ -31,6 +32,8 @@ func notificationHead(notification *agentrewire.RpcNotification) (string, int64,
 		return payload.AutonomousTurnDone.GetConversationId(), payload.AutonomousTurnDone.GetSeq(), notifyAutonomousTurnDone
 	case *agentrewire.RpcNotification_TurnStarted:
 		return payload.TurnStarted.GetConversationId(), payload.TurnStarted.GetSeq(), notifyTurnStarted
+	case *agentrewire.RpcNotification_BackgroundWork:
+		return payload.BackgroundWork.GetConversationId(), 0, notifyBackgroundWork
 	default:
 		return "", 0, ""
 	}

@@ -28,7 +28,7 @@ func TestUpsertSummary_SingleStatementOverwritesAllButCreatetime(t *testing.T) {
 			"Fix the bug", "agent-sync-1", "provider-sess-1", "/repo",
 			"01KZN9FVVD69NY8M0VCEAABNMZ", // project_sync_id：对端自己说出来的项目归属
 			"claude_code", "running",
-			true, int64(42), int64(1700), // backend_type..waiting_for_input, latest_seq, last_message_at
+			true, 1, int64(42), int64(1700), // backend_type..waiting_for_input, background_agents, latest_seq, last_message_at
 			"prov-anthropic", "sonnet-4-6", // 这条对话自己钉的 ModelTarget，逐字镜像发起端
 			"fixed", "claude-opus-4-7", // CLI 自带模型选择，同样逐字镜像
 			"plugin", "Telegram", "小明", // 外部发起来源三列，逐字镜像发起端
@@ -44,7 +44,7 @@ func TestUpsertSummary_SingleStatementOverwritesAllButCreatetime(t *testing.T) {
 		Title:           "Fix the bug", AgentSyncID: "agent-sync-1", ProviderSessionID: "provider-sess-1",
 		Cwd: "/repo", ProjectSyncID: "01KZN9FVVD69NY8M0VCEAABNMZ",
 		BackendType: "claude_code", LifecycleState: "running",
-		WaitingForInput: true, LatestSeq: 42, LastMessageAt: 1700,
+		WaitingForInput: true, BackgroundAgents: 1, LatestSeq: 42, LastMessageAt: 1700,
 		ProviderKey: "prov-anthropic", ModelKey: "sonnet-4-6",
 		CLIModelMode: "fixed", CLIModel: "claude-opus-4-7",
 		OriginKind: "plugin", OriginName: "Telegram", OriginPerson: "小明",
@@ -72,6 +72,7 @@ func TestUpsertSummary_NeverResetsLastReadAt(t *testing.T) {
 			"`backend_type`=VALUES(`backend_type`),"+
 			"`lifecycle_state`=VALUES(`lifecycle_state`),"+
 			"`waiting_for_input`=VALUES(`waiting_for_input`),"+
+			"`background_agents`=VALUES(`background_agents`),"+
 			"`latest_seq`=VALUES(`latest_seq`),`last_message_at`=VALUES(`last_message_at`),"+
 			"`provider_key`=VALUES(`provider_key`),`model_key`=VALUES(`model_key`),"+
 			"`cli_model_mode`=VALUES(`cli_model_mode`),`cli_model`=VALUES(`cli_model`),"+
@@ -199,13 +200,13 @@ func TestListSummariesPage_TitleSearchAndWaitingFilterCompose(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-// 「运行中」收的是每一条 lifecycle_state=running 的会话；waiting_for_input 是独立的
-// attention 事实，不能把仍在 running 生命周期里的会话排除掉。
+// 「运行中」收的是每一条 lifecycle_state=running 的会话，以及主对话已结束、AI 还在后台
+// 干活的；waiting_for_input 是独立的 attention 事实，不能把仍在运行的会话排除掉。
 func TestListSummariesPage_RunningIncludesWaitingForInput(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	r := NewSummary()
 
-	mock.ExpectQuery(regexp.QuoteMeta("lifecycle_state=?")).
+	mock.ExpectQuery(regexp.QuoteMeta("(lifecycle_state=? OR background_agents>0)")).
 		WithArgs(int64(7), "running", 50).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id"}))
 
@@ -456,7 +457,7 @@ func TestScoped_UnreadFilter(t *testing.T) {
 	r := NewSummary()
 
 	mock.ExpectQuery(regexp.QuoteMeta(
-		"waiting_for_input=? AND lifecycle_state NOT IN (?,?) AND last_message_at>last_read_at",
+		"waiting_for_input=? AND lifecycle_state NOT IN (?,?) AND background_agents=0 AND last_message_at>last_read_at",
 	)).
 		WithArgs(int64(7), false, "running", "failed").
 		WillReturnRows(sqlmock.NewRows([]string{"count(*)"}).AddRow(int64(3)))
@@ -484,7 +485,7 @@ func TestCountAttention_BothNumbersInOneQuery(t *testing.T) {
 		"SELECT COALESCE(SUM(CASE WHEN waiting_for_input=? THEN 1 ELSE 0 END), 0) "+
 			"AS needs_attention, "+
 			"COALESCE(SUM(CASE WHEN waiting_for_input=? AND lifecycle_state NOT IN (?,?) "+
-			"AND last_message_at>last_read_at THEN 1 ELSE 0 END), 0) AS unread "+
+			"AND background_agents=0 AND last_message_at>last_read_at THEN 1 ELSE 0 END), 0) AS unread "+
 			"FROM `agent_sessions` WHERE agent_sessions.user_id=?",
 	)).
 		WithArgs(true, false, "running", "failed", int64(7)).
@@ -535,9 +536,9 @@ func TestAttentionExpr_MirrorsTheSharedPackagePriority(t *testing.T) {
 			wantSQL: "waiting_for_input=?",
 		},
 		{
-			name:    "running 收完整生命周期集合，包括 waiting_for_input",
+			name:    "running 收完整生命周期集合（包括 waiting_for_input）与 AI 还在后台干活的",
 			filter:  AttentionRunning,
-			wantSQL: "lifecycle_state=?",
+			wantSQL: "(lifecycle_state=? OR background_agents>0)",
 		},
 		{
 			name:    "error 要未读才算，且让位给上面两档",
@@ -545,9 +546,9 @@ func TestAttentionExpr_MirrorsTheSharedPackagePriority(t *testing.T) {
 			wantSQL: "waiting_for_input=? AND lifecycle_state=? AND last_message_at>last_read_at",
 		},
 		{
-			name:    "unread 最弱：在跑的、等你按的、跑挂的都不算",
+			name:    "unread 最弱：在跑的、等你按的、跑挂的、AI 还在后台干活的都不算",
 			filter:  AttentionUnread,
-			wantSQL: "waiting_for_input=? AND lifecycle_state NOT IN (?,?) AND last_message_at>last_read_at",
+			wantSQL: "waiting_for_input=? AND lifecycle_state NOT IN (?,?) AND background_agents=0 AND last_message_at>last_read_at",
 		},
 	}
 	for _, tt := range tests {

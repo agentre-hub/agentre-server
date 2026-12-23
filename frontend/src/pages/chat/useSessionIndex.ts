@@ -803,6 +803,7 @@ export function useSessionIndex({
       attentionReasonOf({
         lifecycleState: row.lifecycle_state ?? "",
         waitingForInput: row.waiting_for_input,
+        bgRunning: row.bg_running,
         updatedAt: row.last_message_at ?? 0,
         lastReadAt: row.last_read_at ?? 0,
       }) === "unread";
@@ -862,6 +863,7 @@ export function useSessionIndex({
         project_sync_id: row.projectSyncId || undefined,
         lifecycle_state: row.lifecycleState,
         waiting_for_input: row.waitingForInput,
+        bg_running: row.bgRunning,
         last_message_at: row.updatedAt,
         ...(row.origin ? { origin: row.origin } : {}),
       };

@@ -22,6 +22,7 @@
 import type {
   AutonomousTurnStartedFrame,
   TurnStartedFrame,
+  BackgroundWorkFrame,
   EventFrame,
   RunResultDoneFrame,
 } from "@agentre-hub/agentre-wire";
@@ -73,6 +74,8 @@ export interface RelayListener {
   ) => void;
   /** 客户端要的那一轮开始了，见 `NotificationHandlers.onTurnStarted`。 */
   onTurnStarted?: (frame: TurnStartedFrame, createtime?: number) => void;
+  /** 见 `NotificationHandlers.onBackgroundWork`。 */
+  onBackgroundWork?: (frame: BackgroundWorkFrame) => void;
   onStateChange?: (state: RelayState) => void;
   /** 对端按协议版本拒了这条通道的握手，见 `RelayClientOptions.onHandshakeRejected`。 */
   onHandshakeRejected?: (detail: string) => void;
@@ -535,6 +538,9 @@ export class RelayClientPool {
       ),
       onTurnStarted: fanout<[TurnStartedFrame, number?]>(
         (l) => l.onTurnStarted,
+      ),
+      onBackgroundWork: fanout<[BackgroundWorkFrame]>(
+        (l) => l.onBackgroundWork,
       ),
       onStateChange: fanout<[RelayState]>((l) => l.onStateChange),
       onHandshakeRejected: fanout<[string]>((l) => l.onHandshakeRejected),

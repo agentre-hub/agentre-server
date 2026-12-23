@@ -69,6 +69,9 @@ type SavedSessionItem struct {
 	BackendType     string `json:"backend_type,omitempty"`
 	LifecycleState  string `json:"lifecycle_state,omitempty"`
 	WaitingForInput bool   `json:"waiting_for_input,omitempty"`
+	// BgRunning：主对话那一轮之外还有 AI 在干活（子代理、派出去的任务），算「运行中」；
+	// 只剩后台命令时为 false。
+	BgRunning bool `json:"bg_running,omitempty"`
 	// LastMessageAt 是发起端自己记的最后活动时刻（Unix 毫秒），没记过时为 0。
 	// 与桌面端 chat_sessions.last_message_at、线格式 SessionSummary.last_message_at
 	// 同一个词（决策 10）。

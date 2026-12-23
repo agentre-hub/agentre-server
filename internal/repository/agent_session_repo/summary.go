@@ -186,8 +186,9 @@ const (
 	AttentionAny AttentionFilter = iota
 	// AttentionNeedsAttention = 「等你处理」：有待决的审批 / 提问挡在那里。
 	AttentionNeedsAttention
-	// AttentionRunning = 「运行中」：完整的 running 生命周期集合。waiting_for_input
-	// 是独立的 attention 事实，不会把会话移出 running 生命周期。
+	// AttentionRunning = 「运行中」：完整的 running 生命周期集合，加上主对话已结束、但还有
+	// AI 在后台干活的（background_agents）。waiting_for_input 是独立的 attention 事实，不会
+	// 把会话移出 running 生命周期。
 	AttentionRunning
 	// AttentionError = 「上一轮跑挂了、而且你还没看过」。已经看过的那次失败不再拦你。
 	//
@@ -196,7 +197,7 @@ const (
 	// 不是「未读」，未读那个数因此也不能把它算进去。
 	AttentionError
 	// AttentionUnread = 「未读」：最后一次活动晚于我最后一次读它，**且没有更强的
-	// 理由**——不在跑、不等你按、上一轮也没跑挂。
+	// 理由**——不在跑（后台也没有 AI 在干活）、不等你按、上一轮也没跑挂。
 	//
 	// 它与「等你处理」是**两件事**，不是同一件事的两个名字：一条你已经看过、
 	// 只是停在那儿等输入的对话不是未读；一条跑出了新结果但不等输入的是。
@@ -272,7 +273,7 @@ func (r *summaryRepo) UpsertSummary(ctx context.Context, s *agent_session_entity
 		DoUpdates: clause.AssignmentColumns([]string{
 			"peer_fingerprint",
 			"title", "agent_sync_id", "provider_session_id", "cwd", "project_sync_id",
-			"backend_type", "lifecycle_state", "waiting_for_input", "latest_seq",
+			"backend_type", "lifecycle_state", "waiting_for_input", "background_agents", "latest_seq",
 			"last_message_at", "provider_key", "model_key", "cli_model_mode", "cli_model",
 			"origin_kind", "origin_name", "origin_person", "updatetime",
 		}),
@@ -413,7 +414,7 @@ func locationPairs(locations []SummaryLocation) [][]any {
 // 分家——分页说 5 条、角标说 3 条正是判据写在两处才会有的事。
 //
 // needs_attention / error / unread 带着比它强的 attention 档位的否定，顺序与共享包
-// `computeAttention` 的 if 链逐字一致。running 是例外：它是公开索引的生命周期集合，
+// `computeAttention` 的 if 链逐字一致。running 是例外：它是公开索引的「在跑」集合，
 // 可与 needs_attention 重叠。CountAttention 只统计 needs_attention + unread，因此这项
 // 重叠不会改变侧栏计数或制造重复相加。
 //
@@ -424,12 +425,12 @@ func attentionExpr(f AttentionFilter) (string, []any, bool) {
 	case AttentionNeedsAttention:
 		return "waiting_for_input=?", []any{true}, true
 	case AttentionRunning:
-		return "lifecycle_state=?", []any{relaywire.SessionLifecycleRunning}, true
+		return "(lifecycle_state=? OR background_agents>0)", []any{relaywire.SessionLifecycleRunning}, true
 	case AttentionError:
 		return "waiting_for_input=? AND lifecycle_state=? AND last_message_at>last_read_at",
 			[]any{false, relaywire.SessionLifecycleFailed}, true
 	case AttentionUnread:
-		return "waiting_for_input=? AND lifecycle_state NOT IN (?,?) AND last_message_at>last_read_at",
+		return "waiting_for_input=? AND lifecycle_state NOT IN (?,?) AND background_agents=0 AND last_message_at>last_read_at",
 			[]any{false, relaywire.SessionLifecycleRunning, relaywire.SessionLifecycleFailed}, true
 	case AttentionAny:
 		return "", nil, false
