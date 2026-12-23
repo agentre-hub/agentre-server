@@ -275,7 +275,11 @@ test("审阅评论支持图片附件，超过 25 MB 的附件上传被原地拒�
     await composer.locator("textarea").fill(commentText);
     await composer.getByTestId("review-comment").click();
 
-    await expect(page.getByText(commentText)).toBeVisible();
+    // 评论先出现、输入框随后才清空，按整页找会撞上两处。
+    await expect(
+      page.getByTestId("conversation-comment").getByText(commentText),
+    ).toBeVisible();
+    await expect(composer.locator("textarea")).toHaveValue("");
     await page.reload();
     await expect(page.getByText(commentText)).toBeVisible();
 

@@ -69,6 +69,10 @@ func TestReclaimUnreferenced_RefreshesInstalledAndDeletesAfter24h(t *testing.T) 
 	oldTime := now.Add(-25 * time.Hour)
 	freshTime := now.Add(-1 * time.Hour)
 	require.NoError(t, os.Chtimes(oldTmp, oldTime, oldTime))
+	// 预装解包到一半时退出，留下的是一个目录。
+	oldUnpack := filepath.Join(svc.tempDir(), "bundled-old")
+	require.NoError(t, os.MkdirAll(filepath.Join(oldUnpack, "ui"), 0o750))
+	require.NoError(t, os.Chtimes(oldUnpack, oldTime, oldTime))
 	require.NoError(t, os.Chtimes(freshTmp, freshTime, freshTime))
 
 	pluginPayload := func(enabled bool, sha string) string {
@@ -113,5 +117,6 @@ func TestReclaimUnreferenced_RefreshesInstalledAndDeletesAfter24h(t *testing.T) 
 	assert.NoFileExists(t, stalePath)
 	assert.FileExists(t, concurrentPath, "并发安装刚引用同一哈希时不得删除磁盘文件")
 	assert.NoFileExists(t, oldTmp)
+	assert.NoDirExists(t, oldUnpack)
 	assert.FileExists(t, freshTmp)
 }

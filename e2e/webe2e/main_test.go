@@ -65,12 +65,15 @@ func TestSeedAccountRollsBackUserWhenVersionSeqFails(t *testing.T) {
 	}
 }
 
-// A failed session seed removes the account again; the seq row goes with it, otherwise
-// cleanup (which finds the run by its user email) can never reach the orphan.
-func TestUnseedAccountRemovesVersionSeqAndUser(t *testing.T) {
+// A failed later seed step removes the account again; everything seeded with it goes
+// first, otherwise cleanup (which finds the run by its user email) can never reach the
+// orphans.
+func TestUnseedAccountRemovesSeededRowsAndThenTheUser(t *testing.T) {
 	ctx, gdb, mock := testutils.Database(t)
-	mock.ExpectExec(regexp.QuoteMeta("DELETE FROM sync_account_seqs WHERE user_id = ?")).
-		WithArgs(int64(42)).WillReturnResult(sqlmock.NewResult(0, 1))
+	for _, table := range []string{"plugin_preinstalls", "plugin_ui_files", "sync_objects", "sync_account_seqs"} {
+		mock.ExpectExec(regexp.QuoteMeta("DELETE FROM " + table + " WHERE user_id = ?")).
+			WithArgs(int64(42)).WillReturnResult(sqlmock.NewResult(0, 1))
+	}
 	mock.ExpectExec(regexp.QuoteMeta("DELETE FROM users WHERE id = ?")).
 		WithArgs(int64(42)).WillReturnResult(sqlmock.NewResult(0, 1))
 
@@ -188,6 +191,9 @@ func TestResiduePlanCoversPersistedStateAndRunScopedRedisKeys(t *testing.T) {
 		"agent_session_delete_todos",
 		"app_share_contents",
 		"app_shares",
+		// 预装记录与界面文件同样没有外键；预装随每个账号产生。
+		"plugin_preinstalls",
+		"plugin_ui_files",
 	} {
 		_ = findSQLStep(t, counts, name)
 	}

@@ -234,12 +234,13 @@ middleware groups are the authorization model:
 | Public | — (some endpoints add per-IP rate limits) | healthz, GitHub OAuth authorize/callback, passkey login, the automation webhook ingress (per-IP plus per-token limits) |
 | Device flow | `AttachOAuthErrorFields()` (+ `AuthorizePerIPLimit`) | `authorize`, `token`, `refresh` |
 | Admin console | `SessionAuth()` + `CSRF()` + `RequireAdmin()` | every `/v1/admin/*` route (browser-session admin only; no device or personal token) |
-| Browser session | `SessionAuth()` + `CSRF()` | logout and session management, passkey registration/management, device pending/approve/deny and relay ticket, `/v1/engine/*` browser CRUD (providers, engine profiles, device prefs, device CLI paths; see [Engine profiles, devices and dispatch](#engine-profiles-devices-and-dispatch)), `/v1/stats/*`, `/v1/port-forwards/links` |
+| Browser session | `SessionAuth()` + `CSRF()` | logout and session management, passkey registration/management, device pending/approve/deny and relay ticket, `/v1/engine/*` browser CRUD (providers, engine profiles, device prefs, device CLI paths; see [Engine profiles, devices and dispatch](#engine-profiles-devices-and-dispatch)), `/v1/stats/*`, `GET /v1/market/official` and `GET /v1/market/sources/:sync_id`, `/v1/port-forwards/links` |
 | Either credential | `SessionOrDeviceAuth(bearer)` — enforces CSRF on the session branch for unsafe methods | `/v1/auth/me`, workspace/organization/project APIs (including `GET /v1/workspace/engine-profile-availability` and the automation definition endpoints `GET /v1/workspace/automations`, `GET /v1/workspace/automations/detail`, `POST /v1/workspace/automations{,/update,/delete,/toggle}`), `GET /v1/devices/facts` and `GET /v1/devices/:id/facts`, `/v1/agent-sessions/read`, `/v1/saved-sessions/{delete,cleanup,cleanup/preview}`, import APIs, personal-token management (`POST`/`GET /v1/personal-tokens`, `POST /v1/personal-tokens/:name/rotate`, `DELETE /v1/personal-tokens/:name`; `personal_token_svc` further limits these to a browser session or a `cli` device and answers 403 to every other caller) |
+| Plugins with an interface | `SessionOrDeviceAuth(bearer)` + `RequireDesktopOrSession()` + `syncVersionForDevices()` | `POST /v1/plugins/{preview,install,enable}`, `GET /v1/plugins/ui`, `GET /v1/plugins/files/:sha256`: the console (browser session) and the account's desktops; see [Plugins with an interface](#plugins-with-an-interface) |
 | Webhook management | `NoStore()` + `SessionOrAccountAuth(accountBearer)` + `RequireDesktopOrSession()`; CSRF and origin check on the session branch | `POST /v1/automations/webhook`, `…/webhook/rotate`, `…/webhook/secret`: the console (browser session) and the account's desktops; `cli` devices and personal tokens get 403 before the body is bound. Every response — including 401, 403 and 429 — carries `Cache-Control: no-store`, because it carries the webhook address (the token in it *is* the credential) |
 | Public webhook ingress | `NoStore()` + per-IP and per-token-digest rate limits only: no auth, no CSRF, no CORS | `POST /v1/automations/hook/:token` (see [Automation webhooks](#automation-webhooks)); non-POST methods on that path answer 405 with `Allow: POST` |
 | Account caller (session, device or personal token) | `SessionOrAccountAuth(accountBearer)` + `RequireScope(…)` per sub-group; same CSRF rule as `SessionOrDeviceAuth` on the session branch | `GET /v1/personal-tokens/self` (no scope; `personal_token_svc.Self` answers 403 to every caller that is not a personal token, 404 if its row is gone — returns `{item, peer_fingerprint}` — the personal-token shape for the calling token, which `agrctl whoami` uses, plus the initiator fingerprint its sessions are recorded under, which `agrctl list sessions --mine` uses); `GET /v1/devices` (`read` or `chat`); `GET /v1/workspace/dispatch-target`, `GET /v1/agent-sessions`, `…/transcript`, `…/attention-count`, `GET /v1/automations/runs`, `GET /v1/automations/last-runs` (`read` or `chat`; the automation run reads are the same shape as the workspace reads — browser session, device or personal token); `POST /v1/saved-sessions` (`chat`), `POST /v1/automations/run` (no scope; the group adds `RequireDesktopOrSession`, so `cli` devices and personal tokens get 403 — it queues a remote trigger for the automation's execution device and therefore spends the user's money, while agrctl's account mode goes through the ctl resource route and its `resources:write` scope instead); `PATCH /v1/devices/:id`, `POST /v1/oauth/token/revoke`, `POST /v1/devices/upgrade` (`devices:write`); `GET`/`HEAD /v1/attachments/:sha256` (`read` or `resources:write`) and `PUT /v1/attachments/:sha256` (`resources:write`, raw body ≤ 25 MiB, content-addressed under `<data>/attachments/<account>/<hash[:2]>/<hash>`, sharing the per-account storage quota with hosted git repositories). `RequireScope` only constrains personal tokens; sessions and devices (including `cli`) pass. Refusal is 403 with the exact text `token lacks scope <scope>` (in both `msg` and `error`). Upgrade is further refused (403) for desktop/agentred device tokens; a `cli` device may also revoke any device on the account |
-| Account Bearer, no executors | `AccountBearerAuth(accountBearer)` (+ `DenyCLIAndTokens()` and `SyncVersion()` on the sync group) | `/v1/sync/*`, `/v1/engine/snapshot`, `POST /v1/engine/leases`, `POST /v1/devices/facts` and `POST /v1/automations/runs`, `POST /v1/automations/inbox/{claim,ack}`: `cli` devices and personal tokens get 403 before the body is bound; sync push, local-path reports, avatar uploads, automation run reports and inbox claim/ack also refuse every non-desktop device (`RequireDesktop`) (leases are further limited to `agentred`, facts reports to `desktop` and `agentred`, by the service; the automation run report body is capped at `syncwire.AutomationReportRequestLimit`, 2 MiB → 413). The automation run report is deliberately **not** in the sync-version group (see the list below): only the eight endpoints named there compare the contract version. `POST /v1/engine/leases` is its own group so every response, including 401/403/429, carries `Cache-Control: no-store`, and it is rate limited per authenticated device. `POST /v1/ctl/resources` and `POST /v1/ctl/automation-run` (no deny): the personal-token scope (`read` or `chat` for list/get — the send flow resolves agent/project/provider through it — `resources:write` for writes, previews and `automation-run`) is checked by `ctl_svc` from the caller kind; device callers (agentred, desktop, `cli`) behave as before |
+| Account Bearer, no executors | `AccountBearerAuth(accountBearer)` (+ `DenyCLIAndTokens()` and `SyncVersion()` on the sync group) | `/v1/sync/*`, `/v1/engine/snapshot`, `POST /v1/engine/leases`, `POST /v1/devices/facts`, `POST /v1/devices/self/plugins/:sync_id/{tool-allow,people}`, `POST /v1/automations/runs` and `POST /v1/automations/inbox/{claim,ack}`: `cli` devices and personal tokens get 403 before the body is bound; sync push, local-path reports, avatar uploads, automation run reports and inbox claim/ack also refuse every non-desktop device (`RequireDesktop`) (leases are further limited to `agentred`, facts reports to `desktop` and `agentred`, by the service; the automation run report body is capped at `syncwire.AutomationReportRequestLimit`, 2 MiB → 413). The automation run report is deliberately **not** in the sync-version group (see the list below): only the endpoints named there compare the contract version. `POST /v1/engine/leases` is its own group so every response, including 401/403/429, carries `Cache-Control: no-store`, and it is rate limited per authenticated device. `POST /v1/ctl/resources` and `POST /v1/ctl/automation-run` (no deny): the personal-token scope (`read` or `chat` for list/get — the send flow resolves agent/project/provider through it — `resources:write` for writes, previews and `automation-run`) is checked by `ctl_svc` from the caller kind; device callers (agentred, desktop, `cli`) behave as before |
 | Desktop-minted child (device Bearer, desktop only) | `AccountBearerAuth(accountBearer)` + `DenyCLIAndTokens()`; `device_svc.MintCLIChild` re-checks the caller row is an active `desktop` of that account | `POST /v1/devices/cli-children` body `{fingerprint, name}` → `{access_token, token_type, expires_in, refresh_token, refresh_expires_in, device_id}` (same shape as the Device Flow token response). Creates a `cli` device with its own fingerprint and `devices.parent_device_id` = the calling desktop; no browser approval. `cli` devices and personal tokens get 403 before the body is bound, other kinds (agentred, web) get 403 from the service; the child fingerprint may not equal the caller's or belong to any other device (409), the same fingerprint from the same desktop re-issues (old token chain dropped). Revoking a desktop (self-revoke or console) also revokes all its active child `cli` devices |
 | Device access token | `DeviceJWT(bearer)` | `/v1/relay/daemon`, `/v1/credentials/introspect` (+ per-account rate limit) |
 | Relay client | `RelayClientJWT(credentials, tickets)` | `/v1/relay/client`; accepts native device access tokens, personal tokens, and browser session-derived short-lived relay tickets (opaque, recorded in Redis by `credstore`, one connection per ticket) |
@@ -256,10 +257,14 @@ for the audit entry. `internal/api/router_admin_test.go` enumerates every regist
 `/v1/admin/*` route and fails when one is not declared in its table, or when a write row does
 not name the audit action it records.
 
-**Sync contract version.** Exactly eight endpoints require the
-`syncwire.HeaderContractVersion` header: `POST /v1/sync/push`, `GET /v1/sync/pull`,
+**Sync contract version.** Ten endpoints require the
+`syncwire.HeaderContractVersion` header from every caller: `POST /v1/sync/push`, `GET /v1/sync/pull`,
 `POST /v1/sync/local-paths`, `POST` and `GET /v1/sync/avatars`, `GET /v1/engine/snapshot`,
-`POST /v1/engine/leases` and `POST /v1/devices/facts`. `middleware.SyncVersion()` compares
+`POST /v1/engine/leases`, `POST /v1/devices/facts` and
+`POST /v1/devices/self/plugins/:sync_id/{tool-allow,people}`. The five `/v1/plugins/*`
+endpoints, including the file read, require it from a device only
+(`syncVersionForDevices` in `router.go`): the console ships with the server and sends no
+version. `middleware.SyncVersion()` compares
 the header with `syncwire.ContractVersion` through `syncwire.CheckVersion`; it never reads
 the body and does no trimming, prefix or semver matching. The order is auth →
 `DenyCLIAndTokens` → version → binding for the reads, auth → `DenyCLIAndTokens` →
@@ -858,6 +863,79 @@ and issues no key, and the refused request never reads its body or calls the lea
 With Redis unavailable the limiter fails open, like every other limit in this server. Every
 response from this endpoint — including 400, 401, 403, 429 and a recovered 500 — carries
 `Cache-Control: no-store`.
+
+## Plugins with an interface
+
+A plugin may declare an interface (`manifest.ui`): web files the desktop and the console run
+in a sandboxed frame to draw a tag or a code block in a conversation. The server owns the
+source, version, manifest and enabled state of such a plugin and stores its interface files,
+so the console needs no device to show it (spec `2026-12-22-cards-as-plugin` in the desktop
+repository). It never runs plugin code, never proxies network requests for a plugin and never
+interprets what a plugin draws. Plugins without an interface keep the ordinary sync path.
+
+**Endpoints** (`plugin_ui_ctr`, `plugin_ui_svc`; request, response and path constants are
+owned by `pkg/syncwire/plugin_ui.go`). Auth and the version header are in
+[Routing and auth shapes](#routing-and-auth-shapes).
+
+| Endpoint | Behaviour |
+| --- | --- |
+| `POST /v1/plugins/preview` | Fetches the source, checks it and answers what the user has to confirm, including who already holds the same content. Writes nothing |
+| `POST /v1/plugins/install` | Installs or updates. The request carries the commit or archive hash and the file hashes from the preview; the server fetches again and answers `CodePluginPreviewStale` when anything differs. Files are stored first, then the plugin row is written and broadcast |
+| `POST /v1/plugins/enable` | Enables an installed plugin. Disabling and uninstalling need no confirmation and stay on the workspace and sync routes |
+| `GET /v1/plugins/ui` | The account's enabled interfaces with their claims, file hashes and non-secret configuration |
+| `GET /v1/plugins/files/:sha256` | One interface file of this account by content hash; bytes are re-hashed before they are sent. The response is a download with `nosniff` and `Content-Security-Policy: sandbox`, so opening the address never runs it on the console's origin, and it is cacheable for a year |
+
+An account has at most one enabled plugin per claimed tag or language. Install, update and
+enable answer HTTP 200 with `conflicts` and change nothing until the request names every
+holder in `replace_sync_ids`; the holders are then disabled in the same transaction. A push or
+a workspace update cannot bypass this: `plugin_ui_svc/uiplugin` is the single rule for the
+fields a client may change (disable, grants, tool modes, configuration, placement and link),
+and `sync_svc` returns the merged row to a desktop that pushed something else.
+
+**Fetching.** `internal/pkg/safefetch` accepts only HTTPS addresses without credentials,
+resolves the host again for every connection and redirect, refuses the lookup when any
+address is not public, and connects to the address it checked. git runs through a loopback
+proxy that applies the same dialer. There is no setting that relaxes this. Limits: 100 MB
+compressed (git transfer included), 500 MB and 20,000 entries extracted, two minutes for the
+whole operation including queueing, four fetches per replica. Working files go to the
+process's temporary directory and are removed when the request ends.
+
+**Account lock.** Preview, install, preinstall and file reclaiming take the Redis lock
+`plugin:source_lock:<userId>`, so one account runs one at a time across replicas. It lives for
+two minutes plus a 30-second grace and is released by its owner only; a replica that dies
+leaves it to expire.
+
+**Proxies in front of the server.** A preview or install answers only when it is finished,
+which can take about 150 seconds (the two-minute limit plus cleanup), with no bytes sent
+before that. Every reverse proxy, gateway or CDN in front must wait at least that long for the
+response; the console itself waits 180 seconds. The Helm chart's HTTPRoute sets no timeout.
+
+**Storage and reclaiming.** Files live on the shared data volume at
+`<data>/plugin-ui/<account>/<hash[:2]>/<hash>`, next to the hosted git directory, and are
+written to `<data>/plugin-ui/.tmp` first and renamed. `plugin_ui_files` holds one row per
+account and hash (size and when it was last referenced); an account may keep 200 MB, counting
+each hash once. `reclaim_plugin_ui_files` runs hourly: it refreshes every file referenced by
+an installed plugin, disabled ones included, then deletes rows and files unreferenced for 24
+hours, re-checking each under the account lock. Deleting an account deletes its rows in the
+purge transaction and its directory after it.
+
+**Bundled plugins.** The plugins shipped with the product are embedded in
+`pkg/pluginspec/bundled`, so preinstalling needs no network. `EnsureBundled` creates each once
+per account and records it in `plugin_preinstalls`; the record outlives the plugin and its
+tombstone, so a disabled or uninstalled one is never brought back. A bundled plugin whose
+content is already claimed is added disabled, and one whose key exists is not added.
+`user_svc` calls it after creating an account and never fails the login over it;
+`preinstall_bundled_plugins` runs two seconds after start and every five minutes for accounts
+that are still missing one.
+
+**Market sources.** `GET /v1/market/official` serves the official catalog that
+`pull_official_market_catalog` caches in Redis every 30 minutes. `GET /v1/market/sources/:sync_id`
+reads one of the account's own `plugin_source` rows: the client sends the sync id, never an
+address. `market_svc` fetches its index through `plugin_ui_svc` with the rules above, a
+30-second limit and the same four slots, caches a success for ten minutes (`?refresh=true`
+skips the cache) and answers a stable reason (`unreachable`, `refused`, `invalid_index`,
+`too_large`) with HTTP 200. The console then asks an online device to read a source the server
+cannot reach.
 
 ## Automation run records
 

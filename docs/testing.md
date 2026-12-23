@@ -32,6 +32,13 @@ the test pins a string the database will never receive, and the next reader conc
 service talks to a different engine than it does. If an expectation looks wrong against
 MySQL, the expectation is wrong.
 
+**Plugin sources.** The server refuses every address that is not public, so a test never
+points it at `127.0.0.1` and production has no switch for it. Pass `LookupIP`, `Dial`,
+`RootCAs` and `SSLCAInfo` in `plugin_ui_svc.Config` instead: the name resolves to a public
+address, the connection goes to a local TLS server, and every production check still runs.
+`plugin_ui_svc/hub_test.go` does this for service tests and `e2e/pluginreplica` for the
+browser journey.
+
 There is no cross-layer tier. A test that stands up its own `gin.New()` and hand-writes
 the `code`/`msg`/`data` envelope is not testing the wiring — it is testing a second
 implementation of it, one that stays green while the real `internal/api/router.go` breaks.
@@ -227,7 +234,9 @@ and the caller's own per-runtime CLI paths but **no key**, and the provider leas
 (`POST /v1/engine/leases`) is the one engine response that carries a plaintext key, issued
 only to an agentred. The console's device order and labels (`GET /v1/engine/device-prefs`),
 device facts (`/v1/devices/facts`) and `GET /v1/workspace/dispatch-target` are recorded
-too.
+too. So are the plugin endpoints (`/v1/plugins/preview`, `install`, `enable` and `ui`, with
+their conflict, stale-preview and invalid-manifest answers) and the custom market source
+catalog, fetched from a local TLS server through the test seams of `plugin_ui_svc.Config`.
 
 Regenerate after any change to a request/response struct:
 

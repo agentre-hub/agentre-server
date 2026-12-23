@@ -10,6 +10,7 @@ interface Handoff {
   sid: string;
   csrfToken: string;
   dsn: string;
+  redis: { addr: string; password: string; db: number };
   runID: string;
   userID: number;
 }

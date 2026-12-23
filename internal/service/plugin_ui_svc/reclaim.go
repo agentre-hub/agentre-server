@@ -165,7 +165,7 @@ func (s *pluginUISvc) ReclaimUnreferenced(ctx context.Context) (*ReclaimStats, e
 	return stats, nil
 }
 
-// removeAbandonedTemp 清理进程异常退出遗留的临时文件。
+// removeAbandonedTemp 清理进程异常退出遗留的临时文件与解包目录。
 func (s *pluginUISvc) removeAbandonedTemp(ctx context.Context, nowMs int64) {
 	entries, err := os.ReadDir(s.tempDir())
 	if err != nil {
@@ -177,10 +177,10 @@ func (s *pluginUISvc) removeAbandonedTemp(ctx context.Context, nowMs int64) {
 	cutoff := time.UnixMilli(nowMs).Add(-s.retention)
 	for _, entry := range entries {
 		info, err := entry.Info()
-		if err != nil || info.IsDir() || !info.ModTime().Before(cutoff) {
+		if err != nil || !info.ModTime().Before(cutoff) {
 			continue
 		}
-		if err := os.Remove(filepath.Join(s.tempDir(), entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := os.RemoveAll(filepath.Join(s.tempDir(), entry.Name())); err != nil {
 			logger.Ctx(ctx).Warn("plugin_ui_svc: remove temp file failed", zap.Error(err))
 		}
 	}
