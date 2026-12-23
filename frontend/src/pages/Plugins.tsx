@@ -36,6 +36,7 @@ import {
 import { appDetailPath } from "@/lib/appRoutes";
 import { pluginSettingsPath } from "@/lib/pluginRoutes";
 import { createConsolePluginsPort } from "@/lib/pluginsPort";
+import { isPreviewStalePortError } from "@/lib/pluginsPortServerInstall";
 import {
   PLUGIN_OAUTH_CHANNEL_NAME,
   type PluginOAuthCompletionStatus,
@@ -174,19 +175,38 @@ export default function Plugins() {
         return created;
       },
       async installFromMarket(input) {
-        const res = await basePort.installFromMarket(input);
-        if (res.syncId && !unmountedRef.current) {
-          const createdId = res.syncId;
-          setKnownPluginIds((prev) => {
-            const next = new Set(prev ?? []);
-            next.add(createdId);
-            return next;
-          });
+        try {
+          const res = await basePort.installFromMarket(input);
+          if (res.syncId && !unmountedRef.current) {
+            const createdId = res.syncId;
+            setKnownPluginIds((prev) => {
+              const next = new Set(prev ?? []);
+              next.add(createdId);
+              return next;
+            });
+          }
+          return res;
+        } catch (err) {
+          if (isPreviewStalePortError(err)) {
+            triggerRefresh();
+          }
+          throw err;
         }
-        return res;
+      },
+      async updatePlugin(syncId, options) {
+        try {
+          const updated = await basePort.updatePlugin(syncId, options);
+          triggerRefresh();
+          return updated;
+        } catch (err) {
+          if (isPreviewStalePortError(err)) {
+            triggerRefresh();
+          }
+          throw err;
+        }
       },
     }),
-    [basePort],
+    [basePort, triggerRefresh],
   );
 
   React.useEffect(() => {

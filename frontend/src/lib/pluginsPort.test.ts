@@ -1460,6 +1460,12 @@ describe("createConsolePluginsPort", () => {
       fn({ request: relayReq } as never),
     );
     mockedApi.mockImplementation(async (path: string) => {
+      if (path === "/v1/plugins/preview") {
+        throw new ApiError(31607, "missing manifest", 400, {
+          path: "plugin.json",
+          detail: "file does not exist",
+        });
+      }
       if (path === "/v1/devices") {
         return {
           devices: [makeDevice({ fingerprint: "fp-online", online: true })],

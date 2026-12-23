@@ -33,6 +33,7 @@ import {
   type PluginOriginView,
   type PluginPatchInput,
   type PluginPlacementMode,
+  type PluginPlacementView,
   type PluginServerSummary,
   type PluginSourceType,
   type PluginToolMode,
@@ -60,6 +61,28 @@ import {
   PluginPortError,
   toPluginPortError,
 } from "@/lib/pluginRpcErrors";
+import {
+  ClaimConflictError,
+  PreviewStaleError,
+  computeLocalClaimConflicts,
+  conflictsCoveredByReplace,
+  createServerPluginInstallClient,
+  extractManifestUIFiles,
+  isMissingRootManifestError,
+  isPreviewStaleError,
+  isSourceRefusedOrUnavailableError,
+  isUIOnlyManifest,
+  mapPluginUIServerError,
+  previewHasUnshownCapabilities,
+  updatePreviewHasUnshownChanges,
+  wireClaimConflictsToView,
+  wireManifestUIToView,
+  wirePluginChangesToDiff,
+  type WirePluginClaimConflict,
+  type WirePluginManifestUI,
+  type WireServerPreview,
+  type WireServerSourceRef,
+} from "@/lib/pluginsPortServerInstall";
 import { RelayError } from "@/lib/relayClient";
 import { withRelayClient } from "@/lib/relayClientPool";
 import { machineTarget } from "@/lib/relayTarget";
@@ -133,9 +156,11 @@ interface WirePluginManifest {
   callbacks?: string[];
   domains?: string[];
   permissions?: string[];
+  skills?: string[];
   oauth?: boolean;
   homepage?: string;
   bot_handle?: string;
+  ui?: WirePluginManifestUI;
 }
 
 interface WirePluginSourceRef {
@@ -182,6 +207,8 @@ interface WirePluginPayload {
   };
   tool_modes?: Record<string, string>;
   agent_sync_ids?: string[];
+  auto_grant?: boolean;
+  excluded_agent_sync_ids?: string[];
   link?: WirePluginLink;
 }
 
@@ -320,6 +347,31 @@ interface CachedInspectEntry {
   commit: string;
   entry: RawCatalogEntry;
   manifest: WirePluginManifest;
+}
+
+interface NormalizedGitPlugin {
+  key: string;
+  name: string;
+  version: string;
+  description?: string;
+  icon?: string;
+  publisher?: string;
+  manifest: WirePluginManifest;
+  source: WirePluginSourceRef;
+  conflicts?: WirePluginClaimConflict[];
+}
+
+interface PreviewedUpdateOverride extends PreviewedCatalogOverride {
+  /** 预检时那一行的同步版本；行变过（例如别的设备已更新）就不再适用。 */
+  rowVersion: number;
+}
+
+interface PreviewedCatalogOverride {
+  version: string;
+  commit?: string;
+  manifest: WirePluginManifest;
+  changes?: PluginUpdateDiffChange[];
+  conflicts?: ReturnType<typeof wireClaimConflictsToView>;
 }
 
 export interface ConsolePluginsPortOptions {
@@ -835,9 +887,11 @@ function wireManifestToView(m?: WirePluginManifest): PluginManifestView {
     eventBody: m.event_body,
     callbacks: toCallbackCapabilities(m.callbacks),
     servers,
+    skills: m.skills?.length ? [...m.skills] : undefined,
     oauth: m.oauth,
     homepage: m.homepage,
     botHandle: m.bot_handle,
+    ui: wireManifestUIToView(m.ui),
   };
 }
 
@@ -933,6 +987,16 @@ function diffManifests(
     .map((s) => s.url as string);
   diffSet("url", oldUrls, newUrls);
 
+  const oldClaims = (oldM?.ui?.claims ?? []).map(
+    (c) => `${c.placement}:${c.name}`,
+  );
+  const newClaims = (newM?.ui?.claims ?? []).map(
+    (c) => `${c.placement}:${c.name}`,
+  );
+  diffSet("claim", oldClaims, newClaims);
+  diffSet("action", oldM?.ui?.actions, newM?.ui?.actions);
+  diffSet("domain", oldM?.ui?.domains, newM?.ui?.domains);
+
   return changes;
 }
 
@@ -940,7 +1004,29 @@ function computeUpdateAvailable(
   row: WorkspacePluginRow,
   entry: RawCatalogEntry | undefined,
   commit?: string,
+  installedRows?: Iterable<WorkspacePluginRow>,
+  override?: PreviewedUpdateOverride,
 ): PluginUpdateAvailableView | undefined {
+  if (override && override.rowVersion === row.version) {
+    const nextVersion = override.version || row.payload.version || "";
+    const conflicts =
+      override.conflicts ??
+      (row.payload.enabled && installedRows
+        ? computeLocalClaimConflicts(
+            override.manifest.ui,
+            installedRows,
+            row.sync_id,
+          )
+        : undefined);
+    return {
+      version: nextVersion,
+      commit: override.commit || undefined,
+      changes:
+        override.changes ??
+        diffManifests(row.payload.manifest, override.manifest),
+      conflicts,
+    };
+  }
   if (!entry) return undefined;
   const nextVersion = (entry.version ?? "").trim();
   const nextCommit = (commit ?? "").trim();
@@ -959,10 +1045,19 @@ function computeUpdateAvailable(
     entry.sha256?.toLowerCase() !== row.payload.source.sha256?.toLowerCase();
 
   if (!versionChanged && !commitChanged && !shaChanged) return undefined;
+  const conflicts =
+    row.payload.enabled && installedRows
+      ? computeLocalClaimConflicts(
+          entry.manifest?.ui,
+          installedRows,
+          row.sync_id,
+        )
+      : undefined;
   return {
     version: nextVersion || row.payload.version || "",
     commit: nextCommit || undefined,
     changes: diffManifests(row.payload.manifest, entry.manifest),
+    conflicts,
   };
 }
 
@@ -1105,6 +1200,24 @@ export function createConsolePluginsPort(
     { entry: RawCatalogEntry; commit?: string; source: MarketSourceView }
   >();
   let lastInspectCache: CachedInspectEntry | null = null;
+  let lastServerGitPreview: {
+    url: string;
+    ref: string;
+    path: string;
+    preview: WireServerPreview<WirePluginManifest>;
+  } | null = null;
+  const marketPreviewCache = new Map<
+    string,
+    WireServerPreview<WirePluginManifest>
+  >();
+  const updatePreviewCache = new Map<
+    string,
+    WireServerPreview<WirePluginManifest>
+  >();
+  /** 市场安装或更新预检发现实际能力超出目录展示时，暂存真实清单供刷新后展示与二次确认。 */
+  const marketOverrideByKey = new Map<string, PreviewedCatalogOverride>();
+  const updateOverrideBySyncId = new Map<string, PreviewedUpdateOverride>();
+  const serverInstall = createServerPluginInstallClient();
   const oauthResponders = new Map<string, () => void>();
   let pluginRowsSeq = 0;
   let appliedPluginRowsSeq = 0;
@@ -1370,6 +1483,8 @@ export function createConsolePluginsPort(
       row,
       cachedUpdateSource?.entry,
       cachedUpdateSource?.commit,
+      pluginsBySyncId.values(),
+      updateOverrideBySyncId.get(row.sync_id),
     );
 
     const origin: PluginOriginView = {
@@ -1385,6 +1500,8 @@ export function createConsolePluginsPort(
       localOnly: false,
       official: isOfficial,
     };
+
+    const uiOnly = isUIOnlyManifest(p.manifest, p.link);
 
     return {
       syncId: row.sync_id,
@@ -1404,8 +1521,10 @@ export function createConsolePluginsPort(
       },
       toolModes,
       agentSyncIds: p.agent_sync_ids ?? [],
+      autoGrant: Boolean(p.auto_grant),
+      excludedAgentSyncIds: p.excluded_agent_sync_ids ?? [],
       link: wireLinkToView(p.link),
-      devices: deviceStates,
+      devices: uiOnly ? [] : deviceStates,
       updateAvailable,
       updatedAt: row.updated_at || undefined,
     };
@@ -1489,47 +1608,86 @@ export function createConsolePluginsPort(
     ) => {
       for (const entry of entries ?? []) {
         const id = `${source.syncId}:${kind}:${entry.id}`;
-        const name = entry.display_name || entry.name || entry.id;
-        const manifest = entry.manifest;
-        const srcType: PluginSourceType = entry.archive ? "index" : "git";
-        const isProgramApp = kind === "app" && entry.app_kind !== "web";
-        const needsConfigList = (manifest?.config ?? entry.config ?? [])
+        const marketOverride =
+          kind === "plugin"
+            ? marketOverrideByKey.get(`${source.syncId}:${entry.id}`)
+            : undefined;
+        const effectiveEntry: RawCatalogEntry = marketOverride
+          ? {
+              ...entry,
+              version: marketOverride.version || entry.version,
+              manifest: marketOverride.manifest,
+            }
+          : entry;
+        const effectiveCommit = marketOverride?.commit ?? doc.commit;
+        const name =
+          effectiveEntry.display_name ||
+          effectiveEntry.name ||
+          effectiveEntry.id;
+        const manifest = effectiveEntry.manifest;
+        const srcType: PluginSourceType = effectiveEntry.archive
+          ? "index"
+          : "git";
+        const isProgramApp =
+          kind === "app" && effectiveEntry.app_kind !== "web";
+        const needsConfigList = (
+          manifest?.config ??
+          effectiveEntry.config ??
+          []
+        )
           .filter((c) => c.required)
           .map((c) => c.title || c.key);
 
         const installed =
-          kind === "plugin" ? installedByKey.get(entry.id) : undefined;
+          kind === "plugin" ? installedByKey.get(effectiveEntry.id) : undefined;
         const updateAvailable =
           installed &&
-          isSamePluginSource(installed, source.syncId, source.url, entry.path)
-            ? computeUpdateAvailable(installed, entry, doc.commit)
+          isSamePluginSource(
+            installed,
+            source.syncId,
+            source.url,
+            effectiveEntry.path,
+          )
+            ? computeUpdateAvailable(
+                installed,
+                effectiveEntry,
+                effectiveCommit,
+                installedByKey.values(),
+                updateOverrideBySyncId.get(installed.sync_id),
+              )
             : undefined;
+        const uiView = wireManifestUIToView(manifest?.ui);
+        const conflicts =
+          marketOverride?.conflicts ??
+          (kind === "plugin" && !installed && manifest?.ui
+            ? computeLocalClaimConflicts(manifest.ui, installedByKey.values())
+            : undefined);
 
         catalogEntryByItemId.set(id, {
-          entry,
-          commit: doc.commit,
+          entry: effectiveEntry,
+          commit: effectiveCommit,
           source,
         });
 
         items.push({
           id,
           kind,
-          key: entry.id,
+          key: effectiveEntry.id,
           name,
-          version: entry.version || "",
-          description: entry.description || "",
-          icon: entry.icon || manifest?.icon,
-          publisher: entry.publisher || manifest?.publisher,
-          categories: entry.categories ?? manifest?.categories ?? [],
+          version: effectiveEntry.version || "",
+          description: effectiveEntry.description || "",
+          icon: effectiveEntry.icon || manifest?.icon,
+          publisher: effectiveEntry.publisher || manifest?.publisher,
+          categories: effectiveEntry.categories ?? manifest?.categories ?? [],
           sourceSyncId: source.syncId,
           sourceName: source.name,
           official: Boolean(source.official),
-          homepage: entry.homepage || manifest?.homepage,
+          homepage: effectiveEntry.homepage || manifest?.homepage,
           runsSummary: isProgramApp
-            ? entry.run?.join(" ")
+            ? effectiveEntry.run?.join(" ")
             : summarizeServers(manifest?.servers),
           runsSubprocess: isProgramApp || hasStdioServer(manifest?.servers),
-          usesAgents: Boolean(entry.uses_agents),
+          usesAgents: Boolean(effectiveEntry.uses_agents),
           needsConfigSummary:
             needsConfigList.length > 0 ? needsConfigList.join(", ") : undefined,
           permissions: manifest?.permissions ?? [],
@@ -1539,22 +1697,25 @@ export function createConsolePluginsPort(
           placementRequired:
             manifest && manifestRequiresDevice(manifest) ? "device" : undefined,
           appKind:
-            entry.app_kind === "web" || entry.app_kind === "program"
-              ? entry.app_kind
+            effectiveEntry.app_kind === "web" ||
+            effectiveEntry.app_kind === "program"
+              ? effectiveEntry.app_kind
               : kind === "app"
                 ? "program"
                 : undefined,
           installedSyncId: installed?.sync_id,
           installedVersion: installed?.payload.version,
           updateAvailable,
+          ui: uiView,
+          conflicts,
           sourceSpec: {
             type: srcType,
             url: source.url,
             ref: source.ref,
-            commit: doc.commit || undefined,
-            path: entry.path,
-            archive: entry.archive,
-            sha256: entry.sha256,
+            commit: effectiveCommit || undefined,
+            path: effectiveEntry.path,
+            archive: effectiveEntry.archive,
+            sha256: effectiveEntry.sha256,
             sourceSyncId: source.syncId,
             sourceName: source.name,
             official: Boolean(source.official),
@@ -1619,6 +1780,126 @@ export function createConsolePluginsPort(
     };
     lastInspectCache = resolved;
     return resolved;
+  };
+
+  const normalizeServerPreview = (
+    preview: WireServerPreview<WirePluginManifest>,
+    fallbackUrl: string,
+  ): NormalizedGitPlugin => ({
+    key: preview.key,
+    name: preview.manifest.display_name || preview.name || preview.key,
+    version: preview.version || "0.0.0",
+    description: preview.description,
+    icon: preview.icon || preview.manifest.icon,
+    publisher: preview.manifest.publisher,
+    manifest: preview.manifest,
+    source: {
+      ...preview.source,
+      url: preview.source.url || fallbackUrl,
+    },
+    conflicts: preview.conflicts,
+  });
+
+  const normalizeDeviceGitEntry = (
+    resolved: CachedInspectEntry,
+  ): NormalizedGitPlugin => ({
+    key: resolved.entry.id,
+    name:
+      resolved.manifest.display_name ||
+      resolved.entry.display_name ||
+      resolved.entry.name ||
+      resolved.entry.id,
+    version: resolved.entry.version || "0.0.0",
+    description: resolved.entry.description,
+    icon: resolved.entry.icon || resolved.manifest.icon,
+    publisher: resolved.manifest.publisher || resolved.entry.publisher,
+    manifest: resolved.manifest,
+    source: {
+      type: "git",
+      url: resolved.url,
+      ref: resolved.ref || undefined,
+      commit: resolved.commit || undefined,
+      path: resolved.path || undefined,
+    },
+  });
+
+  const buildInspectPreviewView = (
+    norm: NormalizedGitPlugin,
+  ): PluginInspectPreview => {
+    const manifest = norm.manifest;
+    const needsConfig = (manifest.config ?? [])
+      .filter((c) => c.required)
+      .map((c) => c.title || c.key);
+    const official = isOfficialUrl(norm.source.url);
+    return {
+      key: norm.key,
+      name: norm.name,
+      version: norm.version,
+      commit: norm.source.commit || undefined,
+      description: norm.description,
+      publisher: norm.publisher,
+      official,
+      runsSummary: summarizeServers(manifest.servers),
+      runsSubprocess: hasStdioServer(manifest.servers),
+      needsConfig,
+      permissions: manifest.permissions ?? [],
+      domains: manifest.domains,
+      callbacks: toCallbackCapabilities(manifest.callbacks),
+      events: toPluginEventKinds(manifest.events),
+      placementRequired: manifestRequiresDevice(manifest)
+        ? "device"
+        : undefined,
+      ui: wireManifestUIToView(manifest.ui),
+      conflicts: wireClaimConflictsToView(norm.conflicts),
+      source: {
+        type: toSourceType(norm.source.type),
+        url: norm.source.url,
+        ref: norm.source.ref || undefined,
+        commit: norm.source.commit || undefined,
+        path: norm.source.path || undefined,
+        archive: norm.source.archive || undefined,
+        sha256: norm.source.sha256 || undefined,
+        official,
+      },
+    };
+  };
+
+  const resolveGitWorkspacePayload = async (
+    norm: NormalizedGitPlugin,
+    inputPlacement?: PluginPlacementView,
+  ): Promise<WirePluginPayload> => {
+    const requiresDevice = manifestRequiresDevice(norm.manifest);
+    let placement: { mode: string; device_fingerprint?: string } = {
+      mode: "session",
+    };
+    if (inputPlacement?.mode === "device" && inputPlacement.deviceFingerprint) {
+      placement = {
+        mode: "device",
+        device_fingerprint: inputPlacement.deviceFingerprint,
+      };
+    } else if (requiresDevice) {
+      const online = await pickOnlineDevice();
+      if (!online) throw new PluginPortError("no_online_device");
+      placement = {
+        mode: "device",
+        device_fingerprint: online.fingerprint,
+      };
+    }
+    return {
+      key: norm.key,
+      name: norm.name,
+      version: norm.version,
+      description: norm.description,
+      icon: norm.icon,
+      enabled: true,
+      source: norm.source,
+      manifest: norm.manifest,
+      config: {},
+      placement,
+      tool_modes: {},
+      agent_sync_ids: [],
+      link: defaultLinkForManifest(norm.manifest),
+    };
   };
 
   const loadAllPlugins = async (): Promise<PluginView[]> => {
@@ -1688,47 +1969,110 @@ export function createConsolePluginsPort(
       if (input.type === "directory") {
         throw new PluginPortError("executor_only");
       }
-      const resolved = await resolveGitEntry(
-        input.url,
-        input.ref ?? "",
-        input.path ?? "",
-        true,
-      );
-      const manifest = resolved.manifest;
-      const needsConfig = (manifest.config ?? [])
-        .filter((c) => c.required)
-        .map((c) => c.title || c.key);
-      return {
-        key: resolved.entry.id,
-        name:
-          manifest.display_name ||
-          resolved.entry.display_name ||
-          resolved.entry.name ||
-          resolved.entry.id,
-        version: resolved.entry.version || "0.0.0",
-        commit: resolved.commit || undefined,
-        description: resolved.entry.description,
-        publisher: manifest.publisher || resolved.entry.publisher,
-        official: isOfficialUrl(resolved.url),
-        runsSummary: summarizeServers(manifest.servers),
-        runsSubprocess: hasStdioServer(manifest.servers),
-        needsConfig,
-        permissions: manifest.permissions ?? [],
-        domains: manifest.domains,
-        callbacks: toCallbackCapabilities(manifest.callbacks),
-        events: toPluginEventKinds(manifest.events),
-        placementRequired: manifestRequiresDevice(manifest)
-          ? "device"
-          : undefined,
-        source: {
+      const trimmedUrl = input.url.trim();
+      const trimmedRef = (input.ref ?? "").trim();
+      const trimmedPath = normalizeSubPath(input.path);
+
+      const previewOnServer = async (
+        subPath: string,
+      ): Promise<PluginInspectPreview> => {
+        const previewSource: WireServerSourceRef = {
           type: "git",
-          url: resolved.url,
-          ref: resolved.ref || undefined,
-          commit: resolved.commit || undefined,
-          path: resolved.path || undefined,
-          official: isOfficialUrl(resolved.url),
-        },
+          url: trimmedUrl,
+          ...(trimmedRef ? { ref: trimmedRef } : {}),
+          ...(subPath ? { path: subPath } : {}),
+        };
+        const preview = await serverInstall.preview<WirePluginManifest>({
+          source: previewSource,
+        });
+        lastServerGitPreview = {
+          url: trimmedUrl,
+          ref: trimmedRef,
+          path: subPath,
+          preview,
+        };
+        lastInspectCache = null;
+        return buildInspectPreviewView(
+          normalizeServerPreview(preview, trimmedUrl),
+        );
       };
+
+      try {
+        return await previewOnServer(trimmedPath);
+      } catch (serverErr) {
+        // 根目录没有 plugin.json 且未填子目录：借在线设备探测子目录（唯一则回服务端重预检，多个则列出子目录；无设备则提示填写子目录）。
+        if (trimmedPath === "" && isMissingRootManifestError(serverErr)) {
+          lastServerGitPreview = null;
+          let doc: RawCatalogDoc;
+          try {
+            ({ doc } = await fetchCatalogViaOnlineDevice(
+              trimmedUrl,
+              trimmedRef,
+              true,
+            ));
+          } catch (deviceErr) {
+            if (
+              deviceErr instanceof PluginPortError &&
+              deviceErr.code === "no_online_device"
+            ) {
+              throw new PluginPortError(
+                "manifest_invalid",
+                i18n.t("plugins.gitSubdirUnspecified"),
+              );
+            }
+            throw deviceErr;
+          }
+          const plugins = doc.plugins ?? [];
+          if (plugins.length === 1) {
+            const soloPath = normalizeSubPath(plugins[0].path);
+            if (soloPath) {
+              try {
+                return await previewOnServer(soloPath);
+              } catch (retryErr) {
+                throw mapPluginUIServerError(retryErr);
+              }
+            }
+          }
+          if (plugins.length > 1) {
+            const dirs = plugins
+              .map((e) => normalizeSubPath(e.path) || e.id)
+              .filter(Boolean);
+            throw new PluginPortError(
+              "manifest_invalid",
+              i18n.t("plugins.gitSubdirRequired", { paths: dirs.join(", ") }),
+            );
+          }
+          throw mapPluginUIServerError(serverErr);
+        }
+
+        if (!isSourceRefusedOrUnavailableError(serverErr)) {
+          throw mapPluginUIServerError(serverErr);
+        }
+        // 服务端拒绝或取不到来源时：尝试回落到在线设备；若查出带界面，仍按服务端原因报错并提示桌面端改用本地目录。
+        lastServerGitPreview = null;
+        let resolved: CachedInspectEntry;
+        try {
+          resolved = await resolveGitEntry(
+            trimmedUrl,
+            trimmedRef,
+            trimmedPath,
+            true,
+          );
+        } catch (deviceErr) {
+          if (
+            deviceErr instanceof PluginPortError &&
+            deviceErr.code === "no_online_device"
+          ) {
+            throw mapPluginUIServerError(serverErr);
+          }
+          throw deviceErr;
+        }
+        if (resolved.manifest.ui) {
+          lastInspectCache = null;
+          throw mapPluginUIServerError(serverErr);
+        }
+        return buildInspectPreviewView(normalizeDeviceGitEntry(resolved));
+      }
     },
 
     async addPlugin(input: AddPluginInput): Promise<PluginView> {
@@ -1836,63 +2180,86 @@ export function createConsolePluginsPort(
           agent_sync_ids: [],
         };
       } else {
-        // git 来源：复用刚预检到的 commit + manifest，或现查一台在线设备的 PLUGIN_CATALOG。
+        // git 来源：若服务端预检已命中且带界面，直接经 /v1/plugins/install 发送确认过的钉死来源与文件哈希。
         const trimmedUrl = input.url.trim();
         const trimmedRef = (input.ref ?? "").trim();
-        const trimmedPath = (input.path ?? "").trim().replace(/^\/+|\/+$/g, "");
-        const resolved =
-          lastInspectCache &&
-          lastInspectCache.url === trimmedUrl &&
-          lastInspectCache.ref === trimmedRef &&
-          (trimmedPath === "" || lastInspectCache.path === trimmedPath)
-            ? lastInspectCache
-            : await resolveGitEntry(trimmedUrl, trimmedRef, trimmedPath, false);
+        const trimmedPath = normalizeSubPath(input.path);
+        const serverPreviewMatch =
+          lastServerGitPreview &&
+          lastServerGitPreview.url === trimmedUrl &&
+          lastServerGitPreview.ref === trimmedRef &&
+          (trimmedPath === "" || lastServerGitPreview.path === trimmedPath)
+            ? lastServerGitPreview.preview
+            : null;
 
-        const requiresDevice = manifestRequiresDevice(resolved.manifest);
-        let placement: { mode: string; device_fingerprint?: string } = {
-          mode: "session",
-        };
-        if (
-          input.placement?.mode === "device" &&
-          input.placement.deviceFingerprint
-        ) {
-          placement = {
-            mode: "device",
-            device_fingerprint: input.placement.deviceFingerprint,
-          };
-        } else if (requiresDevice) {
-          const online = await pickOnlineDevice();
-          if (!online) throw new PluginPortError("no_online_device");
-          placement = {
-            mode: "device",
-            device_fingerprint: online.fingerprint,
-          };
+        if (serverPreviewMatch?.manifest.ui) {
+          const requiresDevice = manifestRequiresDevice(
+            serverPreviewMatch.manifest,
+          );
+          const chosenFp = input.placement?.deviceFingerprint?.trim() ?? "";
+          if (requiresDevice && !chosenFp) {
+            throw new PluginPortError("device_placement_required");
+          }
+          const placement =
+            input.placement?.mode === "device" && chosenFp
+              ? { mode: "device", device_fingerprint: chosenFp }
+              : undefined;
+          const dedupKey = `git:${serverPreviewMatch.key}:${serverPreviewMatch.source.commit ?? ""}`;
+          try {
+            const res = await serverInstall.install(dedupKey, {
+              key: serverPreviewMatch.key,
+              source: serverPreviewMatch.source,
+              files: extractManifestUIFiles(serverPreviewMatch.manifest.ui),
+              ...(placement ? { placement } : {}),
+              ...(input.replaceSyncIds?.length
+                ? { replace_sync_ids: input.replaceSyncIds }
+                : {}),
+            });
+            lastServerGitPreview = null;
+            if (!res.sync_id) {
+              throw new PluginPortError("plugin_not_found");
+            }
+            const found = await port.getPlugin(res.sync_id);
+            if (found) return found;
+            throw new PluginPortError("plugin_not_found");
+          } catch (err) {
+            if (err instanceof ClaimConflictError) {
+              throw err;
+            }
+            if (isPreviewStaleError(err)) {
+              lastServerGitPreview = null;
+            }
+            throw mapPluginUIServerError(err);
+          }
         }
-        payload = {
-          key: resolved.entry.id,
-          name:
-            resolved.manifest.display_name ||
-            resolved.entry.display_name ||
-            resolved.entry.name ||
-            resolved.entry.id,
-          version: resolved.entry.version || "0.0.0",
-          description: resolved.entry.description,
-          icon: resolved.entry.icon || resolved.manifest.icon,
-          enabled: true,
-          source: {
-            type: "git",
-            url: resolved.url,
-            ref: resolved.ref || undefined,
-            commit: resolved.commit || undefined,
-            path: resolved.path || undefined,
-          },
-          manifest: resolved.manifest,
-          config: {},
-          placement,
-          tool_modes: {},
-          agent_sync_ids: [],
-          link: defaultLinkForManifest(resolved.manifest),
-        };
+
+        let normalizedNonUI: NormalizedGitPlugin;
+        if (serverPreviewMatch) {
+          normalizedNonUI = normalizeServerPreview(
+            serverPreviewMatch,
+            trimmedUrl,
+          );
+          lastServerGitPreview = null;
+        } else {
+          // 复用刚经设备预检到的 commit + manifest，或现查一台在线设备的 PLUGIN_CATALOG。
+          const resolved =
+            lastInspectCache &&
+            lastInspectCache.url === trimmedUrl &&
+            lastInspectCache.ref === trimmedRef &&
+            (trimmedPath === "" || lastInspectCache.path === trimmedPath)
+              ? lastInspectCache
+              : await resolveGitEntry(
+                  trimmedUrl,
+                  trimmedRef,
+                  trimmedPath,
+                  false,
+                );
+          normalizedNonUI = normalizeDeviceGitEntry(resolved);
+        }
+        payload = await resolveGitWorkspacePayload(
+          normalizedNonUI,
+          input.placement,
+        );
       }
 
       let created: { sync_id: string; version: number };
@@ -2051,6 +2418,111 @@ export function createConsolePluginsPort(
       let commit = item.sourceSpec.commit || cached?.commit || "";
       let manifest = entry?.manifest;
 
+      // 带界面的市场插件走服务端 /v1/plugins/preview + /v1/plugins/install，不依赖在线设备。
+      if (item.ui || manifest?.ui) {
+        const chosenFp = deviceFingerprint?.trim() ?? "";
+        const itemRequiresDevice =
+          item.placementRequired === "device" ||
+          Boolean(item.events && item.events.length > 0) ||
+          Boolean(item.callbacks && item.callbacks.length > 0) ||
+          Boolean(manifest && manifestRequiresDevice(manifest));
+        if (itemRequiresDevice && !chosenFp) {
+          throw new PluginPortError("device_placement_required");
+        }
+
+        const previewSource: WireServerSourceRef = {
+          type: item.sourceSpec.archive ? "index" : "git",
+          url: item.sourceSpec.url || OFFICIAL_SOURCE_URL,
+          ...(item.sourceSpec.ref ? { ref: item.sourceSpec.ref } : {}),
+          ...(commit ? { commit } : {}),
+          ...(entry?.path || item.sourceSpec.path
+            ? { path: entry?.path || item.sourceSpec.path }
+            : {}),
+          ...(entry?.archive || item.sourceSpec.archive
+            ? { archive: entry?.archive || item.sourceSpec.archive }
+            : {}),
+          ...(entry?.sha256 || item.sourceSpec.sha256
+            ? { sha256: entry?.sha256 || item.sourceSpec.sha256 }
+            : {}),
+          ...(item.sourceSyncId ? { source_sync_id: item.sourceSyncId } : {}),
+        };
+
+        let preview = marketPreviewCache.get(item.id);
+        if (!preview) {
+          try {
+            preview = await serverInstall.preview<WirePluginManifest>({
+              key: item.key,
+              source: previewSource,
+            });
+          } catch (err) {
+            throw mapPluginUIServerError(err);
+          }
+        }
+
+        if (manifestRequiresDevice(preview.manifest) && !chosenFp) {
+          throw new PluginPortError("device_placement_required");
+        }
+
+        // 核对用户确认弹窗看到的能力是否覆盖了服务端预检到的真实清单；多出未展示的能力时拒绝安装并更新缓存，要求重新确认。
+        const shownCapabilities = {
+          permissions: item.permissions,
+          domains: item.domains,
+          callbacks: item.callbacks,
+          events: item.events,
+          servers: manifest?.servers,
+          ui: item.ui ?? manifest?.ui,
+        };
+        if (
+          previewHasUnshownCapabilities(shownCapabilities, preview.manifest)
+        ) {
+          marketOverrideByKey.set(`${item.sourceSyncId}:${item.key}`, {
+            version: preview.version,
+            commit: preview.source.commit,
+            manifest: preview.manifest,
+            conflicts: wireClaimConflictsToView(preview.conflicts),
+          });
+          marketPreviewCache.delete(item.id);
+          throw new PreviewStaleError();
+        }
+
+        if (
+          !conflictsCoveredByReplace(preview.conflicts, input.replaceSyncIds)
+        ) {
+          marketPreviewCache.set(item.id, preview);
+          throw new ClaimConflictError(
+            wireClaimConflictsToView(preview.conflicts) ?? [],
+          );
+        }
+
+        const placement = chosenFp
+          ? { mode: "device", device_fingerprint: chosenFp }
+          : undefined;
+        try {
+          const res = await serverInstall.install(`market:${item.id}`, {
+            key: preview.key,
+            source: preview.source,
+            files: extractManifestUIFiles(preview.manifest.ui),
+            ...(placement ? { placement } : {}),
+            ...(input.replaceSyncIds?.length
+              ? { replace_sync_ids: input.replaceSyncIds }
+              : {}),
+          });
+          marketPreviewCache.delete(item.id);
+          marketOverrideByKey.delete(`${item.sourceSyncId}:${item.key}`);
+          await fetchPluginRows().catch(() => {});
+          return { syncId: res.sync_id };
+        } catch (err) {
+          if (err instanceof ClaimConflictError) {
+            marketPreviewCache.set(item.id, preview);
+            throw err;
+          }
+          if (isPreviewStaleError(err)) {
+            marketPreviewCache.delete(item.id);
+          }
+          throw mapPluginUIServerError(err);
+        }
+      }
+
       const isGitSource =
         item.sourceSpec.type === "git" || !item.sourceSpec.archive;
       // 控制台安装 git / index 插件时定义须携带 commit + manifest；自定义来源先经 server
@@ -2144,12 +2616,124 @@ export function createConsolePluginsPort(
       }
     },
 
-    async updatePlugin(syncId: string): Promise<PluginView> {
+    async updatePlugin(
+      syncId: string,
+      options?: { replaceSyncIds?: string[] },
+    ): Promise<PluginView> {
       if (!pluginsBySyncId.has(syncId)) {
         await fetchPluginRows();
       }
       const row = pluginsBySyncId.get(syncId);
       if (!row) throw new PluginPortError("plugin_not_found");
+
+      const cachedEntry = findCachedEntryForPlugin(row);
+
+      const runServerUpdate = async (
+        sourceOverride?: WireServerSourceRef,
+      ): Promise<PluginView> => {
+        let preview = updatePreviewCache.get(syncId);
+        if (!preview) {
+          const baseSrc = sourceOverride ?? row.payload.source;
+          const nextEntry = cachedEntry?.entry;
+          const previewSource: WireServerSourceRef =
+            baseSrc.type === "index"
+              ? {
+                  type: "index",
+                  url: baseSrc.url || OFFICIAL_SOURCE_URL,
+                  ...(nextEntry?.archive || baseSrc.archive
+                    ? { archive: nextEntry?.archive || baseSrc.archive }
+                    : {}),
+                  ...(nextEntry?.sha256 || baseSrc.sha256
+                    ? { sha256: nextEntry?.sha256 || baseSrc.sha256 }
+                    : {}),
+                  ...(baseSrc.source_sync_id
+                    ? { source_sync_id: baseSrc.source_sync_id }
+                    : {}),
+                }
+              : {
+                  type: "git",
+                  url: baseSrc.url || OFFICIAL_SOURCE_URL,
+                  ...(baseSrc.ref ? { ref: baseSrc.ref } : {}),
+                  ...(nextEntry?.path || baseSrc.path
+                    ? { path: nextEntry?.path || baseSrc.path }
+                    : {}),
+                  ...(baseSrc.source_sync_id
+                    ? { source_sync_id: baseSrc.source_sync_id }
+                    : {}),
+                };
+          try {
+            preview = await serverInstall.preview<WirePluginManifest>({
+              sync_id: syncId,
+              key: row.payload.key,
+              source: previewSource,
+            });
+          } catch (err) {
+            throw mapPluginUIServerError(err);
+          }
+        }
+
+        const shownUpdate = computeUpdateAvailable(
+          row,
+          cachedEntry?.entry,
+          cachedEntry?.commit,
+          pluginsBySyncId.values(),
+          updateOverrideBySyncId.get(syncId),
+        );
+        if (
+          updatePreviewHasUnshownChanges(shownUpdate?.changes, preview.changes)
+        ) {
+          updateOverrideBySyncId.set(syncId, {
+            rowVersion: row.version,
+            version: preview.version,
+            commit: preview.source.commit,
+            manifest: preview.manifest,
+            changes: wirePluginChangesToDiff(preview.changes),
+            conflicts: wireClaimConflictsToView(preview.conflicts),
+          });
+          updatePreviewCache.delete(syncId);
+          throw new PreviewStaleError();
+        }
+
+        if (
+          !conflictsCoveredByReplace(preview.conflicts, options?.replaceSyncIds)
+        ) {
+          updatePreviewCache.set(syncId, preview);
+          throw new ClaimConflictError(
+            wireClaimConflictsToView(preview.conflicts) ?? [],
+          );
+        }
+
+        try {
+          await serverInstall.install(`update:${syncId}`, {
+            sync_id: syncId,
+            key: preview.key,
+            source: preview.source,
+            files: extractManifestUIFiles(preview.manifest.ui),
+            ...(options?.replaceSyncIds?.length
+              ? { replace_sync_ids: options.replaceSyncIds }
+              : {}),
+          });
+          updatePreviewCache.delete(syncId);
+          updateOverrideBySyncId.delete(syncId);
+        } catch (err) {
+          if (err instanceof ClaimConflictError) {
+            updatePreviewCache.set(syncId, preview);
+            throw err;
+          }
+          if (isPreviewStaleError(err)) {
+            updatePreviewCache.delete(syncId);
+          }
+          throw mapPluginUIServerError(err);
+        }
+
+        const updated = await port.getPlugin(syncId);
+        if (updated) return updated;
+        throw new PluginPortError("plugin_not_found");
+      };
+
+      if (row.payload.manifest.ui || cachedEntry?.entry.manifest?.ui) {
+        return runServerUpdate();
+      }
 
       const srcUrl = row.payload.source.url || OFFICIAL_SOURCE_URL;
       const srcRef = row.payload.source.ref || "";
@@ -2157,6 +2741,14 @@ export function createConsolePluginsPort(
       const matched = doc.plugins?.find((e) => e.id === row.payload.key);
       if (!matched) {
         throw new PluginPortError("manifest_invalid");
+      }
+      if (matched.manifest?.ui) {
+        return runServerUpdate({
+          ...row.payload.source,
+          archive: matched.archive || row.payload.source.archive,
+          sha256: matched.sha256 || row.payload.source.sha256,
+          path: matched.path || row.payload.source.path,
+        });
       }
       const nextManifest = matched.manifest ?? row.payload.manifest;
       // 仅保留新清单仍声明的非密钥配置项，避免未声明键被同步守卫拒绝。
@@ -2257,7 +2849,46 @@ export function createConsolePluginsPort(
       syncId: string,
       patch: PluginPatchInput,
     ): Promise<PluginView> {
+      if (!pluginsBySyncId.has(syncId)) {
+        await fetchPluginRows().catch(() => {});
+      }
       const baseRow = pluginsBySyncId.get(syncId);
+
+      // 启用带界面的插件必须经 /v1/plugins/enable（/v1/workspace/plugins/update 会回 400）。
+      const enableViaServer =
+        patch.enabled === true && Boolean(baseRow?.payload.manifest.ui);
+      if (enableViaServer) {
+        try {
+          const enableRes = await serverInstall.enable({
+            sync_id: syncId,
+            ...(patch.replaceSyncIds?.length
+              ? { replace_sync_ids: patch.replaceSyncIds }
+              : {}),
+          });
+          if (enableRes.version !== undefined && enableRes.version > 0) {
+            versionsBySyncId.set(syncId, enableRes.version);
+          }
+        } catch (err) {
+          throw mapPluginUIServerError(err);
+        }
+      }
+
+      const hasWorkspaceFields =
+        (!enableViaServer && patch.enabled !== undefined) ||
+        patch.placement !== undefined ||
+        patch.config !== undefined ||
+        patch.toolModes !== undefined ||
+        patch.agentSyncIds !== undefined ||
+        patch.autoGrant !== undefined ||
+        patch.excludedAgentSyncIds !== undefined ||
+        patch.link !== undefined;
+
+      if (!hasWorkspaceFields) {
+        const updated = await port.getPlugin(syncId);
+        if (updated) return updated;
+        throw new PluginPortError("plugin_not_found");
+      }
+
       const buildBody = (
         expectedVersion: number | undefined,
         mergedFromLatest?: WorkspacePluginRow,
@@ -2268,7 +2899,9 @@ export function createConsolePluginsPort(
         if (expectedVersion !== undefined) {
           body.expected_version = expectedVersion;
         }
-        if (patch.enabled !== undefined) body.enabled = patch.enabled;
+        if (!enableViaServer && patch.enabled !== undefined) {
+          body.enabled = patch.enabled;
+        }
         if (patch.placement !== undefined) {
           body.placement = {
             mode: patch.placement.mode,
@@ -2301,6 +2934,18 @@ export function createConsolePluginsPort(
                 mergedFromLatest.payload.agent_sync_ids,
               )
             : patch.agentSyncIds;
+        }
+        if (patch.autoGrant !== undefined) {
+          body.auto_grant = patch.autoGrant;
+        }
+        if (patch.excludedAgentSyncIds !== undefined) {
+          body.excluded_agent_sync_ids = mergedFromLatest
+            ? mergeListDiff(
+                baseRow?.payload.excluded_agent_sync_ids,
+                patch.excludedAgentSyncIds,
+                mergedFromLatest.payload.excluded_agent_sync_ids,
+              )
+            : patch.excludedAgentSyncIds;
         }
         if (patch.link !== undefined) {
           const finalLink = mergedFromLatest

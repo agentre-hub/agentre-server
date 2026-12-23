@@ -66,18 +66,24 @@ export class ApiTimeoutError extends Error {
   }
 }
 
-export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const method = (init.method ?? "GET").toUpperCase();
-  const headers = new Headers(init.headers);
+export type ApiInit = RequestInit & {
+  /** 单次请求超时（毫秒）；缺省使用 `API_TIMEOUT_MS`。 */
+  timeoutMs?: number;
+};
+
+export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
+  const { timeoutMs = API_TIMEOUT_MS, ...fetchInit } = init;
+  const method = (fetchInit.method ?? "GET").toUpperCase();
+  const headers = new Headers(fetchInit.headers);
   headers.set("Accept", "application/json");
-  if (init.body && !headers.has("Content-Type"))
+  if (fetchInit.body && !headers.has("Content-Type"))
     headers.set("Content-Type", "application/json");
   if (method !== "GET" && method !== "HEAD" && csrfToken)
     headers.set("X-CSRF-Token", csrfToken);
   // 超时与调用方自带的 signal 合并：任何一个先到都中止请求。不用 AbortSignal.any，
   // 旧 iOS Safari 没有它。
   const ctl = new AbortController();
-  const callerSignal = init.signal;
+  const callerSignal = fetchInit.signal;
   const onCallerAbort = () => ctl.abort(callerSignal?.reason);
   if (callerSignal?.aborted) onCallerAbort();
   else callerSignal?.addEventListener("abort", onCallerAbort, { once: true });
@@ -85,15 +91,15 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   // 通用的 AbortError，认不出它就不会按断网给重试。
   let timedOut: ApiTimeoutError | null = null;
   const timer = setTimeout(() => {
-    timedOut = new ApiTimeoutError(path, API_TIMEOUT_MS);
+    timedOut = new ApiTimeoutError(path, timeoutMs);
     ctl.abort(timedOut);
-  }, API_TIMEOUT_MS);
+  }, timeoutMs);
   let envelope: ApiEnvelope<T>;
   let res: Response;
   try {
     // 响应体也在计时之内：头到了、体不来同样是卡住。
     res = await fetch(path, {
-      ...init,
+      ...fetchInit,
       headers,
       credentials: "include",
       signal: ctl.signal,

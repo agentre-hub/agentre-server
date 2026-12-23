@@ -13,5 +13,13 @@
   },
   "secretsPartialFailed": "Could not deliver secrets to: {{devices}}. They show as needing configuration and can be filled there.",
   "versionConflict": "This plugin was updated elsewhere at the same time. Please refresh and try again.",
-  "gitSubdirRequired": "This repository contains multiple plugins. Specify a subdirectory: {{paths}}"
+  "gitSubdirRequired": "This repository contains multiple plugins. Specify a subdirectory: {{paths}}",
+  "gitSubdirUnspecified": "This repository has no plugin.json at its root. Specify the plugin subdirectory path and try again.",
+  "serverInstall": {
+    "sourceRefused": "This source URL was refused. Only public HTTPS URLs without credentials are allowed. For a local or private plugin with a UI, use a local directory on the desktop app.",
+    "sourceUnavailable": "The server could not fetch this source (unreachable, timed out, requires credentials, or version not found). Retry, or for a private plugin with a UI, use a local directory on the desktop app.",
+    "sourceTooLarge": "The plugin archive or extracted contents exceed the limit (max 100 MB compressed, 500 MB and 20,000 files extracted).",
+    "previewStale": "The source changed after preview. Nothing was installed; please preview again before confirming.",
+    "storageFull": "Your account has reached the 200 MB storage limit for plugin UI files. Uninstall unused plugins and try again."
+  }
 }

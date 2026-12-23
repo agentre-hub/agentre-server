@@ -13,5 +13,13 @@
   },
   "secretsPartialFailed": "未能将密钥下发到以下设备：{{devices}}。这些设备会显示「需要配置」，可在那里补充填写。",
   "versionConflict": "此插件刚被其他设备或窗口修改，请刷新后重试。",
-  "gitSubdirRequired": "此仓库包含多个插件，请指定子目录：{{paths}}"
+  "gitSubdirRequired": "此仓库包含多个插件，请指定子目录：{{paths}}",
+  "gitSubdirUnspecified": "此仓库根目录没有 plugin.json，请填写插件所在的子目录路径后重试。",
+  "serverInstall": {
+    "sourceRefused": "来源地址不被接受：仅支持不含账号信息的公开 HTTPS 地址，不能指向本机或内网。如要安装带界面的本机或内网插件，请在桌面端改用「本地目录」。",
+    "sourceUnavailable": "服务端无法读取该来源（网络不可达、超时、需要凭据或指定版本不存在），请重试。如果是需要凭据或内网的带界面插件，请在桌面端改用「本地目录」。",
+    "sourceTooLarge": "插件压缩包或解压后的内容超过大小或文件数上限（压缩后最大 100 MB、解压后最大 500 MB 且不超过 20,000 个文件）。",
+    "previewStale": "来源内容在预览后已变化，本次未安装，请重新预览后再确认。",
+    "storageFull": "当前账号的插件界面文件总大小已达 200 MB 上限，请先卸载不需要的插件后重试。"
+  }
 }
