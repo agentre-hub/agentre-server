@@ -28,6 +28,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo/mock_sync_repo"
@@ -297,7 +298,17 @@ func (f *fixture) leftovers() []string {
 	return found
 }
 
+// noPlugins 让账号里没有别的插件，其余调用照旧交给 mock。
+type noPlugins struct{ sync_repo.SyncObjectRepo }
+
+func (noPlugins) ListByKinds(context.Context, int64, []string) ([]*sync_entity.SyncObject, error) {
+	return nil, nil
+}
+
+// preview 在没有别的插件的账号里预览；关心占用者的用例直接调 svc.Preview。
 func (f *fixture) preview(req syncwire.PluginPreviewRequest) (*syncwire.PluginPreview, error) {
+	sync_repo.RegisterSyncObject(noPlugins{f.objects})
+	defer sync_repo.RegisterSyncObject(f.objects)
 	return f.svc.Preview(context.Background(), testUserID, req)
 }
 

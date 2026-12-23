@@ -61,6 +61,7 @@ var versionedRoutes = []versionedRoute{
 var deviceOnlyVersionedRoutes = []string{
 	"POST " + syncwire.PathPluginPreview,
 	"POST " + syncwire.PathPluginInstall,
+	"POST " + syncwire.PathPluginEnable,
 	"GET " + syncwire.PathPluginUIs,
 	"GET " + syncwire.PathPluginFile,
 }

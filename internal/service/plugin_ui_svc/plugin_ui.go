@@ -70,8 +70,11 @@ type PluginUISvc interface {
 	// 文件用完即删。清单不合法时返回 *ManifestError。
 	Preview(ctx context.Context, userID int64, req syncwire.PluginPreviewRequest) (*syncwire.PluginPreview, error)
 	// Install 确认安装或更新一个插件：重新取回并核对预览给出的提交与文件哈希，先落盘界面
-	// 文件，再以同步对象写入插件定义并广播版本变更。
+	// 文件，再以同步对象写入插件定义并广播版本变更。接管内容已被别的启用中插件占用、又没有
+	// 全部得到同意时，什么都不改，只返回占用者。
 	Install(ctx context.Context, userID int64, req syncwire.PluginInstallRequest) (*syncwire.PluginInstallResult, error)
+	// Enable 启用一个带界面的插件；占用者的处理同 Install。已经启用时不写入。
+	Enable(ctx context.Context, userID int64, req syncwire.PluginEnableRequest) (*syncwire.PluginEnableResult, error)
 	// OpenFile 打开当前账号名下按内容哈希存放的界面文件，并在返回前核对磁盘字节的哈希。
 	OpenFile(ctx context.Context, userID int64, sha256Hex string) (*OpenedUIFile, error)
 	// ListEnabledUI 返回当前账号下所有启用中的界面插件及其接管声明、文件哈希与非密钥配置。
@@ -177,6 +180,15 @@ func (s *pluginUISvc) Preview(ctx context.Context, userID int64, req syncwire.Pl
 		if installed != nil {
 			out.Changes = pluginspec.Diff(installed.Manifest, out.Manifest)
 		}
+		// 停用着的插件更新后仍然停用，不参与接管。
+		if out.Manifest.UI == nil || (installed != nil && !installed.Enabled) {
+			return nil
+		}
+		live, err := livePlugins(ctx, userID)
+		if err != nil {
+			return err
+		}
+		out.Conflicts = conflictsOf(claimOccupants(live, req.SyncID, out.Manifest.UI))
 		return nil
 	})
 	if err != nil {

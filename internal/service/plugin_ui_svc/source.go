@@ -237,7 +237,13 @@ func findIndexEntry(raw []byte, key string) (pluginspec.IndexEntry, error) {
 	if i < 0 {
 		return pluginspec.IndexEntry{}, fmt.Errorf("%w: not in the index", errUnavailable)
 	}
-	return index.Plugins[i], nil
+	entry := index.Plugins[i]
+	if entry.Archive != "" {
+		if err := safefetch.CheckURL(entry.Archive); err != nil {
+			return pluginspec.IndexEntry{}, err
+		}
+	}
+	return entry, nil
 }
 
 func (s *pluginUISvc) fetchArchive(ctx context.Context, out *fetchedPlugin) error {

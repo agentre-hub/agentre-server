@@ -16,6 +16,7 @@ import (
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
 
+	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/service/plugin_ui_svc"
 )
 
@@ -62,6 +63,24 @@ func goldenPluginRequest(archive []byte) string {
 	sha := hex.EncodeToString(sum[:])
 	return `{"key":"demo-chart","source":{"type":"index","url":"https://example.com/index.json",` +
 		`"archive":"https://example.com/` + sha + `.tar.gz","sha256":"` + sha + `"}}`
+}
+
+// goldenClaimingPlugin 是账号里一个接管 demo-chart 标签的插件。
+func goldenClaimingPlugin(syncID, key string, version int64, enabled bool) *sync_entity.SyncObject {
+	raw, err := json.Marshal(syncwire.PluginPayload{
+		Key: key, Name: "Plugin " + key, Version: "1.0.0", Enabled: enabled,
+		Source: syncwire.PluginSourceRef{Type: syncwire.PluginSourceIndex, URL: "https://example.com/index.json"},
+		Manifest: syncwire.PluginManifest{UI: &syncwire.PluginManifestUI{
+			API: 1, Claims: []syncwire.PluginUIClaim{{Placement: syncwire.PluginUIPlacementTag, Name: "demo-chart"}},
+		}},
+		Placement: syncwire.PluginPlacement{Mode: syncwire.PluginPlacementSession},
+	})
+	if err != nil {
+		panic(err)
+	}
+	return &sync_entity.SyncObject{
+		UserID: goldenUserID, Kind: sync_entity.KindPlugin, SyncID: syncID, Version: version, Payload: string(raw),
+	}
 }
 
 func goldenPluginInstallRequest(archive []byte, stale bool) string {

@@ -58,6 +58,8 @@ func (w *Workspace) UpdatePlugin(
 		Placement:              req.Placement,
 		ToolModes:              req.ToolModes,
 		AgentSyncIDs:           req.AgentSyncIDs,
+		AutoGrant:              req.AutoGrant,
+		ExcludedAgentSyncIDs:   req.ExcludedAgentSyncIDs,
 		Link:                   req.Link,
 		RemovePersonExternalID: req.RemovePersonExternalID,
 	})

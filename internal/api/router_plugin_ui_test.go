@@ -40,6 +40,7 @@ type pluginUIStub struct {
 	users      []int64
 	req        syncwire.PluginPreviewRequest
 	installReq syncwire.PluginInstallRequest
+	enableReq  syncwire.PluginEnableRequest
 	fileOwner  int64
 	filePath   string
 	fileSHA    string
@@ -66,6 +67,14 @@ func (s *pluginUIStub) Install(_ context.Context, userID int64, req syncwire.Plu
 		Version: 9,
 		Payload: &syncwire.PluginPayload{Key: req.Key, Name: "Demo", Version: "1.0.0", Enabled: !req.Disabled},
 	}, nil
+}
+
+func (s *pluginUIStub) Enable(_ context.Context, userID int64, req syncwire.PluginEnableRequest) (*syncwire.PluginEnableResult, error) {
+	s.users, s.enableReq = append(s.users, userID), req
+	if s.err != nil {
+		return nil, s.err
+	}
+	return &syncwire.PluginEnableResult{Version: 9}, nil
 }
 
 func (s *pluginUIStub) OpenFile(_ context.Context, userID int64, sha256Hex string) (*plugin_ui_svc.OpenedUIFile, error) {
@@ -288,6 +297,54 @@ func TestRouter_PluginInstallCallersAndErrors(t *testing.T) {
 	w = browserRequest(t, engine, 8, http.MethodPost, syncwire.PathPluginInstall, pluginInstallBody, true)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Equal(t, code.PluginStorageFull, envelope(w).Code)
+}
+
+func TestRouter_PluginEnableCallersAndErrors(t *testing.T) {
+	stub := &pluginUIStub{}
+	engine := newPluginUIRouter(t, stub)
+	device := func(kind string) string {
+		return bearertest.Issue(device_svc.Principal{AccountID: 7, DeviceID: 4, Kind: kind})
+	}
+	const body = `{"sync_id":"p1","replace_sync_ids":["p2"]}`
+	version := versionStr(syncwire.ContractVersion)
+	for name, tc := range map[string]struct {
+		token   string
+		version *string
+		status  int
+	}{
+		"desktop":                 {device(device_entity.KindDesktop), version, http.StatusOK},
+		"desktop without version": {device(device_entity.KindDesktop), nil, http.StatusUpgradeRequired},
+		"agentred":                {device(device_entity.KindAgentred), version, http.StatusForbidden},
+		"personal token":          {patToken("read", "resources:write"), version, http.StatusUnauthorized},
+		"no credential":           {"", version, http.StatusUnauthorized},
+	} {
+		t.Run(name, func(t *testing.T) {
+			stub.users = nil
+			w, _ := serveVersion(engine, http.MethodPost, syncwire.PathPluginEnable, tc.token, body, tc.version)
+			assert.Equal(t, tc.status, w.Code, w.Body.String())
+			if tc.status == http.StatusOK {
+				assert.Equal(t, []int64{7}, stub.users)
+				return
+			}
+			assert.Empty(t, stub.users)
+		})
+	}
+
+	stub.users = nil
+	w := browserRequest(t, engine, 8, http.MethodPost, syncwire.PathPluginEnable, body, true)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, []int64{8}, stub.users)
+	assert.Equal(t, syncwire.PluginEnableRequest{SyncID: "p1", ReplaceSyncIDs: []string{"p2"}}, stub.enableReq)
+	assert.Contains(t, w.Body.String(), `"data":{"version":9}`)
+	assert.Equal(t, http.StatusForbidden,
+		browserRequest(t, engine, 8, http.MethodPost, syncwire.PathPluginEnable, body, false).Code)
+	assert.Equal(t, http.StatusBadRequest,
+		browserRequest(t, engine, 8, http.MethodPost, syncwire.PathPluginEnable, `{}`, true).Code)
+	assert.Len(t, stub.users, 1)
+
+	stub.err = i18n.NewNotFoundError(context.Background(), code.OrgObjectNotFound)
+	w = browserRequest(t, engine, 8, http.MethodPost, syncwire.PathPluginEnable, body, true)
+	assert.Equal(t, http.StatusNotFound, w.Code)
 }
 
 func TestRouter_PluginUIListCallersAndEnvelope(t *testing.T) {

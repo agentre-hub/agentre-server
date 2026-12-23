@@ -71,6 +71,9 @@ type PushItemResult struct {
 	MergedSyncID            string
 	MergedVersion           int64
 	MergedOriginFingerprint string
+	// redeliveredVersion 非零时是落库的版本，高于 Version：带界面的插件落库的内容与上行的
+	// 不同，上行的设备据此在下一次拉取时收到最终结果。只用于广播，不上线。
+	redeliveredVersion int64
 }
 
 type PushOutput struct {

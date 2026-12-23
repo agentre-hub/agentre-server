@@ -18,23 +18,34 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
+	"github.com/agentre-hub/agentre-server/internal/service/plugin_ui_svc/uiplugin"
 )
 
-// resolveClaimConflicts 检查即将启用（或保持启用）的插件声明的界面接管是否与账号内
-// 其它已启用插件冲突；当 replaceSyncIDs 覆盖全部占用者时在当前事务内停用它们并返回空，
-// 否则返回占用者清单且不修改任何行。
-//
-// 任务 27 填入实际的占用检查与原子替换逻辑；当前恒返回无冲突。
-func resolveClaimConflicts(
-	_ context.Context,
-	_ int64,
-	_ string,
-	_ bool,
-	_ *syncwire.PluginManifestUI,
-	_ []*sync_entity.SyncObject,
-	_ []string,
-) ([]syncwire.PluginClaimConflict, error) {
-	return nil, nil
+// checkClaims 核对新安装的标识没有被占用，并找出还没有得到同意的接管占用者；enabled 为
+// false 时插件不参与接管。conflicts 为空时 occupants 是要随这次写入停用的插件。
+func checkClaims(
+	ctx context.Context, rows []*sync_entity.SyncObject, selfSyncID string, isNew, enabled bool,
+	preview *syncwire.PluginPreview, replaceSyncIDs []string,
+) (occupants []occupant, conflicts []syncwire.PluginClaimConflict, err error) {
+	if isNew {
+		for _, row := range rows {
+			if row == nil || row.IsDeleted() {
+				continue
+			}
+			var cur syncwire.PluginPayload
+			if json.Unmarshal([]byte(row.Payload), &cur) == nil && cur.Key == preview.Key {
+				return nil, nil, i18n.NewErrorWithStatus(ctx, http.StatusConflict, code.PluginKeyExists)
+			}
+		}
+	}
+	if !enabled {
+		return nil, nil, nil
+	}
+	occupants = claimOccupants(rows, selfSyncID, preview.Manifest.UI)
+	if !consented(occupants, replaceSyncIDs) {
+		return nil, conflictsOf(occupants), nil
+	}
+	return occupants, nil, nil
 }
 
 func (s *pluginUISvc) Install(
@@ -61,8 +72,10 @@ func (s *pluginUISvc) Install(
 	)
 	err = s.exclusive(ctx, userID, func(ctx context.Context) error {
 		// 触网前先核对已有插件：墓碑不能复活、不能借更新换成别的插件。
+		var installed *syncwire.PluginPayload
 		if syncID != "" {
-			if err := precheckExistingPlugin(ctx, userID, syncID, key); err != nil {
+			var err error
+			if installed, err = precheckExistingPlugin(ctx, userID, syncID, key); err != nil {
 				return err
 			}
 		}
@@ -82,6 +95,24 @@ func (s *pluginUISvc) Install(
 		uiFiles := preview.Manifest.UI.Files()
 		if !samePinnedSource(source, preview.Source) || !sameUIFiles(req.Files, uiFiles) {
 			return errPreviewStale
+		}
+
+		// 撞上占用者时连界面文件也不写。没有加锁，写入时在事务里还要再核对一次。
+		if len(uiFiles) > 0 && (installed == nil || installed.Enabled) {
+			live, err := livePlugins(ctx, userID)
+			if err != nil {
+				return err
+			}
+			_, conflicts, err := checkClaims(ctx, live, syncID, installed == nil,
+				installed != nil || !req.Disabled, preview, req.ReplaceSyncIDs)
+			if err != nil {
+				return err
+			}
+			if len(conflicts) > 0 {
+				outcome = "conflict"
+				result = &syncwire.PluginInstallResult{Conflicts: conflicts}
+				return nil
+			}
 		}
 
 		// 先落盘界面文件，再写插件定义；文件落盘失败或超额时不留下半装的插件。
@@ -111,21 +142,12 @@ func (s *pluginUISvc) Install(
 				}
 			}
 
-			livePlugins, err := sync_repo.SyncObject().ListByKinds(ctx, userID, []string{sync_entity.KindPlugin})
+			live, err := livePlugins(ctx, userID)
 			if err != nil {
 				return err
 			}
 
 			if existing == nil {
-				for _, row := range livePlugins {
-					if row == nil || row.IsDeleted() {
-						continue
-					}
-					var cur syncwire.PluginPayload
-					if json.Unmarshal([]byte(row.Payload), &cur) == nil && cur.Key == preview.Key {
-						return i18n.NewErrorWithStatus(ctx, http.StatusConflict, code.PluginKeyExists)
-					}
-				}
 				targetSyncID := syncID
 				if targetSyncID == "" {
 					targetSyncID = s.newSyncID(nowMs)
@@ -134,9 +156,7 @@ func (s *pluginUISvc) Install(
 				if err != nil {
 					return err
 				}
-				conflicts, err := resolveClaimConflicts(
-					ctx, userID, targetSyncID, payload.Enabled, payload.Manifest.UI, livePlugins, req.ReplaceSyncIDs,
-				)
+				occupants, conflicts, err := checkClaims(ctx, live, targetSyncID, true, payload.Enabled, preview, req.ReplaceSyncIDs)
 				if err != nil {
 					return err
 				}
@@ -144,6 +164,9 @@ func (s *pluginUISvc) Install(
 					outcome = "conflict"
 					result = &syncwire.PluginInstallResult{Conflicts: conflicts}
 					return nil
+				}
+				if err := disableOccupants(ctx, userID, occupants); err != nil {
+					return err
 				}
 				version, err := sync_repo.SyncState().NextVersion(ctx, userID, 1)
 				if err != nil {
@@ -177,9 +200,7 @@ func (s *pluginUISvc) Install(
 			if err != nil {
 				return err
 			}
-			conflicts, err := resolveClaimConflicts(
-				ctx, userID, existing.SyncID, payload.Enabled, payload.Manifest.UI, livePlugins, req.ReplaceSyncIDs,
-			)
+			occupants, conflicts, err := checkClaims(ctx, live, existing.SyncID, false, payload.Enabled, preview, req.ReplaceSyncIDs)
 			if err != nil {
 				return err
 			}
@@ -187,6 +208,9 @@ func (s *pluginUISvc) Install(
 				outcome = "conflict"
 				result = &syncwire.PluginInstallResult{Conflicts: conflicts}
 				return nil
+			}
+			if err := disableOccupants(ctx, userID, occupants); err != nil {
+				return err
 			}
 			existing.Payload = mergedRaw
 			if err := orgwrite.WriteRow(ctx, userID, existing); err != nil {
@@ -252,28 +276,29 @@ func normalizePinnedSource(key string, in syncwire.PluginSourceRef) (syncwire.Pl
 	return src, nil
 }
 
-func precheckExistingPlugin(ctx context.Context, userID int64, syncID, key string) error {
+// precheckExistingPlugin 核对要更新的插件并返回它现在的定义；账号里没有时返回 nil。
+func precheckExistingPlugin(ctx context.Context, userID int64, syncID, key string) (*syncwire.PluginPayload, error) {
 	row, err := sync_repo.SyncObject().Find(ctx, userID, syncID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if row == nil {
-		return nil
+		return nil, nil
 	}
 	if row.Kind != sync_entity.KindPlugin {
-		return i18n.NewNotFoundError(ctx, code.OrgObjectNotFound)
+		return nil, i18n.NewNotFoundError(ctx, code.OrgObjectNotFound)
 	}
 	if row.IsDeleted() {
-		return i18n.NewErrorWithStatus(ctx, http.StatusConflict, code.OrgObjectDeleted)
+		return nil, i18n.NewErrorWithStatus(ctx, http.StatusConflict, code.OrgObjectDeleted)
 	}
 	var cur syncwire.PluginPayload
 	if err := json.Unmarshal([]byte(row.Payload), &cur); err != nil {
-		return err
+		return nil, err
 	}
 	if cur.Key != key {
-		return errInvalidRequest
+		return nil, errInvalidRequest
 	}
-	return nil
+	return &cur, nil
 }
 
 func samePinnedSource(expected, actual syncwire.PluginSourceRef) bool {
@@ -399,12 +424,9 @@ func resolvePlacement(
 		pl.Mode = syncwire.PluginPlacementSession
 	}
 	pl.DeviceFingerprint = strings.TrimSpace(pl.DeviceFingerprint)
-	requiresDevice := manifest.Placement == syncwire.PluginPlacementDevice ||
-		len(manifest.Events) > 0 ||
-		len(manifest.Callbacks) > 0
 	switch pl.Mode {
 	case syncwire.PluginPlacementSession:
-		if requiresDevice {
+		if uiplugin.RequiresDevice(manifest) {
 			return syncwire.PluginPlacement{}, errInvalidRequest
 		}
 		pl.DeviceFingerprint = ""

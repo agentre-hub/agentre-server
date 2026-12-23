@@ -21,6 +21,13 @@ type InstallRequest struct {
 	syncwire.PluginInstallRequest
 }
 
+// EnableRequest 启用一个带界面的插件，应答 syncwire.PluginEnableResult。停用与卸载不需要确认，
+// 仍走同步上行与 /v1/workspace/plugins/*。
+type EnableRequest struct {
+	mux.Meta `path:"/v1/plugins/enable" method:"POST"`
+	syncwire.PluginEnableRequest
+}
+
 // ListUIRequest 列出当前账号下启用中的界面插件，应答 syncwire.PluginUIList。
 type ListUIRequest struct {
 	mux.Meta `path:"/v1/plugins/ui" method:"GET"`

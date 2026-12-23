@@ -503,6 +503,7 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	pluginUI.Bind(
 		pluginUICtr.Preview,
 		pluginUICtr.Install,
+		pluginUICtr.Enable,
 		pluginUICtr.ListUI,
 	)
 	pluginUI.GET(syncwire.PathPluginFile, pluginUICtr.GetFile)

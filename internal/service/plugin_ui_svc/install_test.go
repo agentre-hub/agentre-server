@@ -124,7 +124,7 @@ func TestInstall_NewUIPluginFromGitStoresFilesBeforeSyncObjectAndBroadcasts(t *t
 	f.files.EXPECT().Create(gomock.Any(), gomock.Any()).Times(2).Return(nil)
 
 	f.expectWriteTx(10)
-	f.objects.EXPECT().ListByKinds(gomock.Any(), testUserID, []string{sync_entity.KindPlugin}).Return(nil, nil)
+	f.objects.EXPECT().ListByKinds(gomock.Any(), testUserID, []string{sync_entity.KindPlugin}).Return(nil, nil).Times(2)
 	f.objects.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, obj *sync_entity.SyncObject) error {
 		savedObj = obj
 		_, err1 := os.Stat(f.svc.filePath(testUserID, entrySHA))
@@ -196,7 +196,7 @@ func TestInstall_NewPluginWithCallerSyncIDAndDisabled(t *testing.T) {
 
 	f.expectWriteTx(11)
 	f.objects.EXPECT().FindForUpdate(gomock.Any(), testUserID, "local-sync-1").Return(nil, nil)
-	f.objects.EXPECT().ListByKinds(gomock.Any(), testUserID, []string{sync_entity.KindPlugin}).Return(nil, nil)
+	f.objects.EXPECT().ListByKinds(gomock.Any(), testUserID, []string{sync_entity.KindPlugin}).Return(nil, nil).Times(2)
 	f.objects.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
 
 	got, err := f.svc.Install(context.Background(), testUserID, syncwire.PluginInstallRequest{
@@ -475,7 +475,7 @@ func TestInstall_PerAccountQuotaCountedOncePerHash(t *testing.T) {
 		f.files.EXPECT().SumSizeByUser(gomock.Any(), testUserID).Return(int64(0), nil)
 		f.files.EXPECT().Create(gomock.Any(), gomock.Any()).Times(2).Return(nil)
 		f.expectWriteTx(20)
-		f.objects.EXPECT().ListByKinds(gomock.Any(), testUserID, []string{sync_entity.KindPlugin}).Return(nil, nil)
+		f.objects.EXPECT().ListByKinds(gomock.Any(), testUserID, []string{sync_entity.KindPlugin}).Return(nil, nil).Times(2)
 		f.objects.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
 
 		got, err := f.svc.Install(context.Background(), testUserID, syncwire.PluginInstallRequest{
@@ -501,7 +501,7 @@ func TestInstall_PerAccountQuotaCountedOncePerHash(t *testing.T) {
 		f.files.EXPECT().TouchReferenced(gomock.Any(), testUserID, entrySHA, f.nowMs).Return(nil)
 		f.files.EXPECT().TouchReferenced(gomock.Any(), testUserID, assetSHA, f.nowMs).Return(nil)
 		f.expectWriteTx(21)
-		f.objects.EXPECT().ListByKinds(gomock.Any(), testUserID, []string{sync_entity.KindPlugin}).Return(nil, nil)
+		f.objects.EXPECT().ListByKinds(gomock.Any(), testUserID, []string{sync_entity.KindPlugin}).Return(nil, nil).Times(2)
 		f.objects.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
 
 		got, err := f.svc.Install(context.Background(), testUserID, syncwire.PluginInstallRequest{
@@ -523,6 +523,7 @@ func TestInstall_PerAccountQuotaCountedOncePerHash(t *testing.T) {
 		f.files.EXPECT().FindBatch(gomock.Any(), testUserID, []string{entrySHA, assetSHA}).
 			Return(map[string]*plugin_ui_entity.PluginUIFile{}, nil)
 		f.files.EXPECT().SumSizeByUser(gomock.Any(), testUserID).Return(int64(0), nil)
+		f.objects.EXPECT().ListByKinds(gomock.Any(), testUserID, []string{sync_entity.KindPlugin}).Return(nil, nil)
 
 		_, err := f.svc.Install(context.Background(), testUserID, syncwire.PluginInstallRequest{
 			Key:    prev.Key,
@@ -548,6 +549,7 @@ func TestInstall_FileStoreFailureLeavesNoHalfInstalledPlugin(t *testing.T) {
 	f.files.EXPECT().FindBatch(gomock.Any(), testUserID, gomock.Any()).Return(map[string]*plugin_ui_entity.PluginUIFile{}, nil)
 	f.files.EXPECT().SumSizeByUser(gomock.Any(), testUserID).Return(int64(0), nil)
 	f.files.EXPECT().Create(gomock.Any(), gomock.Any()).Return(boom)
+	f.objects.EXPECT().ListByKinds(gomock.Any(), testUserID, []string{sync_entity.KindPlugin}).Return(nil, nil)
 
 	_, err = f.svc.Install(context.Background(), testUserID, syncwire.PluginInstallRequest{
 		Key:    prev.Key,
@@ -574,7 +576,7 @@ func TestInstall_TwoReplicasShareStoredFiles(t *testing.T) {
 	f.files.EXPECT().SumSizeByUser(gomock.Any(), testUserID).Return(int64(0), nil)
 	f.files.EXPECT().Create(gomock.Any(), gomock.Any()).Times(2).Return(nil)
 	f.expectWriteTx(30)
-	f.objects.EXPECT().ListByKinds(gomock.Any(), testUserID, []string{sync_entity.KindPlugin}).Return(nil, nil)
+	f.objects.EXPECT().ListByKinds(gomock.Any(), testUserID, []string{sync_entity.KindPlugin}).Return(nil, nil).Times(2)
 	f.objects.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
 
 	_, err = f.svc.Install(context.Background(), testUserID, syncwire.PluginInstallRequest{

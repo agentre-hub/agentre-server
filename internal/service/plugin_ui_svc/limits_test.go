@@ -12,6 +12,7 @@ import (
 	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 )
@@ -236,6 +237,7 @@ func TestPreview_OneFetchPerAccountAcrossReplicas(t *testing.T) {
 	url, sha := h.serve("/demo.tar.gz", archiveOf(t, pluginFiles("demo-chart", "1.0.0", nil)))
 	release := h.holdRequests()
 
+	f.objects.EXPECT().ListByKinds(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
 	errs := make(chan error, 3)
 	var wg sync.WaitGroup
 	for _, call := range []struct {
@@ -261,6 +263,7 @@ func TestPreview_BoundsFetchesPerInstance(t *testing.T) {
 	url, sha := h.serve("/demo.tar.gz", archiveOf(t, pluginFiles("demo-chart", "1.0.0", nil)))
 	release := h.holdRequests()
 
+	f.objects.EXPECT().ListByKinds(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
 	errs := make(chan error, 6)
 	var wg sync.WaitGroup
 	for user := range int64(6) {

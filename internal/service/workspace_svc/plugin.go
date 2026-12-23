@@ -20,6 +20,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
+	"github.com/agentre-hub/agentre-server/internal/service/plugin_ui_svc/uiplugin"
 )
 
 var pluginKeyRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,47}$`)
@@ -54,6 +55,8 @@ type PluginUpdateInput struct {
 	Placement              *syncwire.PluginPlacement
 	ToolModes              *map[string]string
 	AgentSyncIDs           *[]string
+	AutoGrant              *bool
+	ExcludedAgentSyncIDs   *[]string
 	Link                   *syncwire.PluginLink
 	RemovePersonExternalID *string
 }
@@ -107,6 +110,10 @@ func (s *workspaceSvc) ListPlugins(ctx context.Context, userID int64) ([]PluginR
 }
 
 func (s *workspaceSvc) CreatePlugin(ctx context.Context, in PluginCreateInput) (*OrgWriteResult, error) {
+	// 带界面的插件只能经插件的安装接口出现（plugin_ui_svc.Install）。
+	if in.Payload.Manifest.UI != nil {
+		return nil, i18n.NewError(ctx, code.InvalidParameter)
+	}
 	payload := normalizePluginPayload(in.Payload)
 	raw, err := validateAndMarshalPluginPayload(ctx, payload)
 	if err != nil {
@@ -217,6 +224,25 @@ func (s *workspaceSvc) UpdatePlugin(ctx context.Context, in PluginUpdateInput) (
 		if in.AgentSyncIDs != nil {
 			fields["agent_sync_ids"] = dedupeTrimmedStrings(*in.AgentSyncIDs)
 		}
+		if in.ExcludedAgentSyncIDs != nil {
+			fields["excluded_agent_sync_ids"] = dedupeTrimmedStrings(*in.ExcludedAgentSyncIDs)
+		}
+		if in.AutoGrant != nil {
+			fields["auto_grant"] = *in.AutoGrant
+			// 只切换开关时，现有成员的可用状态不变。
+			if *in.AutoGrant != cur.AutoGrant && in.AgentSyncIDs == nil && in.ExcludedAgentSyncIDs == nil {
+				agents, err := sync_repo.SyncObject().ListByKinds(ctx, in.UserID, []string{sync_entity.KindAgent})
+				if err != nil {
+					return err
+				}
+				agentSyncIDs := make([]string, 0, len(agents))
+				for _, agent := range agents {
+					agentSyncIDs = append(agentSyncIDs, agent.SyncID)
+				}
+				fields["agent_sync_ids"], fields["excluded_agent_sync_ids"] = syncwire.TogglePluginAutoGrant(
+					cur.AutoGrant, cur.AgentSyncIDs, cur.ExcludedAgentSyncIDs, *in.AutoGrant, agentSyncIDs)
+			}
+		}
 		var nextLink *syncwire.PluginLink
 		if in.Link != nil {
 			copied := *in.Link
@@ -255,6 +281,11 @@ func (s *workspaceSvc) UpdatePlugin(ctx context.Context, in PluginUpdateInput) (
 
 		var merged syncwire.PluginPayload
 		if err := json.Unmarshal([]byte(mergedStr), &merged); err != nil {
+			return i18n.NewError(ctx, code.InvalidParameter)
+		}
+		// 带界面的插件，来源、版本、清单与启用只能经 plugin_ui_svc 修改。
+		gainsUI := cur.Manifest.UI == nil && merged.Manifest.UI != nil
+		if gainsUI || cur.Manifest.UI != nil && uiplugin.ChangesManagedFields(cur, merged) {
 			return i18n.NewError(ctx, code.InvalidParameter)
 		}
 		if err := validatePluginPayload(ctx, merged, []byte(mergedStr)); err != nil {
@@ -428,6 +459,7 @@ func normalizePluginPayload(p syncwire.PluginPayload) syncwire.PluginPayload {
 	p.Source = normalizePluginSource(p.Source)
 	p.Placement = normalizePluginPlacement(p.Placement)
 	p.AgentSyncIDs = dedupeTrimmedStrings(p.AgentSyncIDs)
+	p.ExcludedAgentSyncIDs = dedupeTrimmedStrings(p.ExcludedAgentSyncIDs)
 	return p
 }
 
@@ -499,12 +531,9 @@ func validatePluginPayload(ctx context.Context, p syncwire.PluginPayload, raw []
 		return i18n.NewError(ctx, code.InvalidParameter)
 	}
 
-	requiresDevice := p.Manifest.Placement == syncwire.PluginPlacementDevice ||
-		len(p.Manifest.Events) > 0 ||
-		len(p.Manifest.Callbacks) > 0
 	switch p.Placement.Mode {
 	case syncwire.PluginPlacementSession:
-		if requiresDevice {
+		if uiplugin.RequiresDevice(p.Manifest) {
 			return i18n.NewError(ctx, code.InvalidParameter)
 		}
 	case syncwire.PluginPlacementDevice:

@@ -994,12 +994,15 @@ func goldenExchanges() []exchange {
 
 		// 带界面插件的预览：真实的取回与清单核对，来源是本机的 TLS 服务。
 		{
-			// 预览只下载与核对，数据层没有任何期望：碰了库就会当场失败。
-			name:       "plugin-preview",
-			method:     http.MethodPost,
-			path:       syncwire.PathPluginPreview,
-			body:       goldenPluginRequest(goldenPluginArchive(true)),
-			version:    syncwire.ContractVersion,
+			// 预览只下载与核对，数据层只读一次别的插件的接管内容，不写。
+			name:    "plugin-preview",
+			method:  http.MethodPost,
+			path:    syncwire.PathPluginPreview,
+			body:    goldenPluginRequest(goldenPluginArchive(true)),
+			version: syncwire.ContractVersion,
+			arrange: func(m *syncMocks) {
+				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, []string{sync_entity.KindPlugin}).Return(nil, nil)
+			},
 			wantStatus: http.StatusOK,
 			wantCode:   0,
 		},
@@ -1026,7 +1029,7 @@ func goldenExchanges() []exchange {
 				m.pluginUIFile.EXPECT().SumSizeByUser(gomock.Any(), goldenUserID).Return(int64(0), nil)
 				m.pluginUIFile.EXPECT().Create(gomock.Any(), gomock.Any()).Times(2).Return(nil)
 				m.state.EXPECT().LockAccountSeq(gomock.Any(), goldenUserID).Return(nil)
-				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, []string{sync_entity.KindPlugin}).Return(nil, nil)
+				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, []string{sync_entity.KindPlugin}).Return(nil, nil).Times(2)
 				m.state.EXPECT().NextVersion(gomock.Any(), goldenUserID, int64(1)).Return(int64(15), nil)
 				m.object.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
 			},
@@ -1042,6 +1045,59 @@ func goldenExchanges() []exchange {
 			version:    syncwire.ContractVersion,
 			wantStatus: http.StatusBadRequest,
 			wantCode:   code.PluginPreviewStale,
+		},
+		{
+			// 接管内容已被占用、又没有同意替换：答占用者，什么都不写。
+			name:    "plugin-install-conflict",
+			method:  http.MethodPost,
+			path:    syncwire.PathPluginInstall,
+			body:    goldenPluginInstallRequest(goldenPluginArchive(true), false),
+			version: syncwire.ContractVersion,
+			arrange: func(m *syncMocks) {
+				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, []string{sync_entity.KindPlugin}).
+					Return([]*sync_entity.SyncObject{goldenClaimingPlugin("01JZ7W2A8KZ4R5T6Y7U8PLUG02", "other-chart", 14, true)}, nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+		{
+			// 启用并停用已同意的占用者：应答是这条插件新的版本号。
+			name:    "plugin-enable",
+			method:  http.MethodPost,
+			path:    syncwire.PathPluginEnable,
+			body:    `{"sync_id":"` + goldenPluginSyncID + `","replace_sync_ids":["01JZ7W2A8KZ4R5T6Y7U8PLUG02"]}`,
+			version: syncwire.ContractVersion,
+			arrange: func(m *syncMocks) {
+				self := goldenClaimingPlugin(goldenPluginSyncID, "demo-chart", 13, false)
+				m.state.EXPECT().LockAccountSeq(gomock.Any(), goldenUserID).Return(nil)
+				m.object.EXPECT().FindForUpdate(gomock.Any(), goldenUserID, goldenPluginSyncID).Return(self, nil)
+				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, []string{sync_entity.KindPlugin}).
+					Return([]*sync_entity.SyncObject{self, goldenClaimingPlugin("01JZ7W2A8KZ4R5T6Y7U8PLUG02", "other-chart", 14, true)}, nil)
+				gomock.InOrder(
+					m.state.EXPECT().NextVersion(gomock.Any(), goldenUserID, int64(1)).Return(int64(15), nil),
+					m.state.EXPECT().NextVersion(gomock.Any(), goldenUserID, int64(1)).Return(int64(16), nil),
+				)
+				m.object.EXPECT().Save(gomock.Any(), gomock.Any()).Times(2).Return(nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+		{
+			// 启用时撞上未经同意的占用者：没有启用，也没有 version。
+			name:    "plugin-enable-conflict",
+			method:  http.MethodPost,
+			path:    syncwire.PathPluginEnable,
+			body:    `{"sync_id":"` + goldenPluginSyncID + `"}`,
+			version: syncwire.ContractVersion,
+			arrange: func(m *syncMocks) {
+				self := goldenClaimingPlugin(goldenPluginSyncID, "demo-chart", 13, false)
+				m.state.EXPECT().LockAccountSeq(gomock.Any(), goldenUserID).Return(nil)
+				m.object.EXPECT().FindForUpdate(gomock.Any(), goldenUserID, goldenPluginSyncID).Return(self, nil)
+				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, []string{sync_entity.KindPlugin}).
+					Return([]*sync_entity.SyncObject{self, goldenClaimingPlugin("01JZ7W2A8KZ4R5T6Y7U8PLUG02", "other-chart", 14, true)}, nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
 		},
 		{
 			// 启用中的界面插件清单：只返回已启用且带界面的插件。

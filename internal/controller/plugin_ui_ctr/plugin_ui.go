@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/cago-frame/cago/pkg/logger"
 	"github.com/cago-frame/cago/pkg/utils/httputils"
 	"github.com/gin-gonic/gin"
@@ -59,6 +60,15 @@ func (p *PluginUI) Install(c *gin.Context, req *api.InstallRequest) error {
 	}
 	httputils.HandleResp(c, result)
 	return nil
+}
+
+// Enable 启用一个带界面的插件；接管内容被占用时应答列出占用者，没有启用。
+func (p *PluginUI) Enable(c *gin.Context, req *api.EnableRequest) (*syncwire.PluginEnableResult, error) {
+	userID, err := ginctx.RequireUserID(c)
+	if err != nil {
+		return nil, err
+	}
+	return plugin_ui_svc.Default().Enable(c.Request.Context(), userID, req.PluginEnableRequest)
 }
 
 // ListUI 列出当前账号下启用中的界面插件及其接管声明与文件哈希。

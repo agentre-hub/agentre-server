@@ -81,7 +81,9 @@ func TestPluginsEndpoints_ListCreateUpdateDelete(t *testing.T) {
 		resp := testutils.PostJSON(t, server.URL+"/v1/workspace/plugins/update", cookie.Value, csrf, `{
 			"sync_id": "plug-1",
 			"expected_version": 12,
-			"enabled": false
+			"enabled": false,
+			"auto_grant": true,
+			"excluded_agent_sync_ids": ["agent-1"]
 		}`)
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
 		require.Len(t, stub.pluginUpdates, 1)
@@ -91,6 +93,10 @@ func TestPluginsEndpoints_ListCreateUpdateDelete(t *testing.T) {
 		assert.Equal(t, int64(12), *stub.pluginUpdates[0].ExpectedVersion)
 		require.NotNil(t, stub.pluginUpdates[0].Enabled)
 		assert.False(t, *stub.pluginUpdates[0].Enabled)
+		require.NotNil(t, stub.pluginUpdates[0].AutoGrant)
+		assert.True(t, *stub.pluginUpdates[0].AutoGrant)
+		require.NotNil(t, stub.pluginUpdates[0].ExcludedAgentSyncIDs)
+		assert.Equal(t, []string{"agent-1"}, *stub.pluginUpdates[0].ExcludedAgentSyncIDs)
 	})
 
 	t.Run("POST /v1/workspace/plugins/delete forwards sync_id", func(t *testing.T) {

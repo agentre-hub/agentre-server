@@ -1128,8 +1128,8 @@ func cascadeAgentDelete(ctx context.Context, in OrgWriteInput, root *sync_entity
 	return nil
 }
 
-// stripAgentFromPluginPayload 从插件载荷的 agent_sync_ids、link.create_agent_sync_ids
-// 及 link.default_agent_sync_id 中摘除指定 Agent，载荷里其余键原样保留。载荷读不懂时返回 false。
+// stripAgentFromPluginPayload 从插件载荷的 agent_sync_ids、excluded_agent_sync_ids、
+// link.create_agent_sync_ids 及 link.default_agent_sync_id 中摘除指定 Agent，载荷里其余键原样保留。载荷读不懂时返回 false。
 func stripAgentFromPluginPayload(payload, agentSyncID string) (string, bool) {
 	if agentSyncID == "" || strings.TrimSpace(payload) == "" {
 		return payload, false
@@ -1139,9 +1139,11 @@ func stripAgentFromPluginPayload(payload, agentSyncID string) (string, bool) {
 		return payload, false
 	}
 	changed := false
-	if filtered, removed := filterAnyStringSlice(doc["agent_sync_ids"], agentSyncID); removed {
-		doc["agent_sync_ids"] = filtered
-		changed = true
+	for _, key := range []string{"agent_sync_ids", "excluded_agent_sync_ids"} {
+		if filtered, removed := filterAnyStringSlice(doc[key], agentSyncID); removed {
+			doc[key] = filtered
+			changed = true
+		}
 	}
 	if link, ok := doc["link"].(map[string]any); ok {
 		if filtered, removed := filterAnyStringSlice(link["create_agent_sync_ids"], agentSyncID); removed {
