@@ -11,7 +11,10 @@
  */
 import { EventSteerConsumed } from "@agentre-hub/agentre-wire";
 
-import { consumedSteerRefs } from "@/components/session/useSteerQueue";
+import {
+  consumedSteerRefs,
+  queuedTurnRefs,
+} from "@/components/session/useSteerQueue";
 import { acquireRelayClient, type RelayLease } from "@/lib/relayClientPool";
 import { conversationTarget } from "@/lib/relayTarget";
 import {
@@ -144,25 +147,26 @@ function watch(conversation: string): void {
   if (watches.has(conversation)) return;
   const holder: { lease: RelayLease | null } = { lease: null };
   watches.set(conversation, holder);
+  const consumed = (refs: ReturnType<typeof consumedSteerRefs>) =>
+    apply(conversation, {
+      kind: "consumed",
+      ids: refs.flatMap((ref) => (ref.queuedId ? [ref.queuedId] : [])),
+    });
   const onFrame = (frame: { event?: unknown }) => {
     const kind = (frame.event as { kind?: string } | undefined)?.kind;
-    apply(
-      conversation,
-      kind === EventSteerConsumed
-        ? {
-            kind: "consumed",
-            ids: consumedSteerRefs(frame.event).flatMap((ref) =>
-              ref.queuedId ? [ref.queuedId] : [],
-            ),
-          }
-        : { kind: "output" },
-    );
+    if (kind === EventSteerConsumed) consumed(consumedSteerRefs(frame.event));
+    else apply(conversation, { kind: "output" });
   };
   acquireRelayClient(
     conversationTarget(conversation),
     {
       onEvent: onFrame,
       onPreviewEvent: onFrame,
+      onAutonomousTurnStarted: (frame) => {
+        // 引擎自开的一轮：它回答的那几条写在开轮帧上，接下来的终态就是这一轮的。
+        consumed(queuedTurnRefs(frame));
+        apply(conversation, { kind: "output" });
+      },
       onRunResultDone: (frame) =>
         apply(conversation, { kind: "turnEnded", ok: !frame.stopErrMsg }),
     },

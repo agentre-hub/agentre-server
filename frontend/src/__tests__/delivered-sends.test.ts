@@ -133,7 +133,7 @@ describe("deliveredFailureIds", () => {
 
   it("只收「可能已送达」：没送出 / 被拒的那几类确实没到，永远不收", () => {
     const transcript = [userMessage("部署一下", T0 + 50)];
-    for (const kind of ["notSent", "rejected", "imageWhileRunning"] as const) {
+    for (const kind of ["notSent", "rejected"] as const) {
       expect(
         deliveredFailureIds(
           [maybeDelivered({ id: "a", text: "部署一下", kind })],

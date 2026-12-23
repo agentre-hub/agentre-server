@@ -1,11 +1,14 @@
 import { rpcMethods } from "@agentre-hub/agentre-wire";
 import {
+  EventAskUserQuestionAnswered,
   EventImage,
   EventSteerConsumed,
   EventContextWindowUpdated,
+  EventToolPermissionResolved,
   EventUsageRecorded,
   EventUserMessage,
   sessionListFromProtobuf,
+  SessionLifecycleIdle,
   SessionLifecycleInterrupted,
   SessionLifecycleRunning,
   type SessionSummary,
@@ -26,6 +29,7 @@ import {
   DecisionCardEnvProvider,
   MESSAGE_AVATAR_CLASS,
   createTranscriptProjector,
+  expectedSteerMode,
   indicatorHostMessageId,
   normalizePermissionMode,
   opensAssistantMessage,
@@ -122,7 +126,6 @@ import {
 import { agentRoster } from "@/lib/agents";
 import { projectRoster, type ProjectNode } from "@/lib/projects";
 import {
-  classifySendFailure,
   deriveSessionViewStatus,
   sessionTitle,
   type SessionViewStatus,
@@ -149,10 +152,13 @@ import {
   useSessionSend,
   useTurnActivity,
 } from "@/components/session/useSessionSend";
+import { useSessionDelivery } from "@/components/session/useSessionDelivery";
 import {
   consumedSteerRefs,
+  queuedTurnRefs,
   useSteerQueue,
 } from "@/components/session/useSteerQueue";
+import { useSteerQueueActions } from "@/components/session/useSteerQueueActions";
 import {
   RELAY_TAIL_FRAMES,
   useTranscriptScrollback,
@@ -885,7 +891,13 @@ export default function SessionDetailView({
             与实时的长得一样,而从半路起的表会给出一个偏小、却看着与真的一样的数
             (与「接进来时对端已经在跑」同一档,见 useLiveTurnTiming)。三点不依赖它。
           */
-        if (kind === EventUserMessage && ready) {
+        // 只贴图的那条没有 user_message，由它的第一张图起头。带注记的例外：它写在一轮收尾
+        // 时，不开启新的一轮。
+        const opens = f.event as { startsMessage?: boolean; note?: string };
+        const isUserMessage =
+          kind === EventUserMessage ||
+          (kind === EventImage && !!opens.startsMessage);
+        if (isUserMessage && !opens.note && ready) {
           turn.markTurnActive(true);
           turn.setPendingAssistant(true);
         }
@@ -898,6 +910,13 @@ export default function SessionDetailView({
       // run 不会结束,onRunResultDone 那一条刷新路径到不了;R10)。
       if (kind === "tool_permission_request" || kind === "ask_user_question") {
         decisions.requestWaitersRefresh();
+      }
+      if (
+        kind === EventToolPermissionResolved ||
+        kind === EventAskUserQuestionAnswered
+      ) {
+        const { requestId } = f.event as { requestId?: string };
+        if (requestId) decisions.settleWaiter(requestId);
       }
     },
     /**
@@ -948,33 +967,29 @@ export default function SessionDetailView({
       setEvents((prev) => appendFrames(prev, turnDoneFrames(sid, frame)));
       setLiveContext(null);
       /*
-        这一轮结束时还排着的那几条:执行端在轮末自己按批取走并补发成下一轮(协议
-        0.9.0,trigger=steer),并先发一帧预览 steer_consumed —— 那一帧已经把这一批的
-        chip 清掉(`consumeSteerFrame`)。
+        这一轮结束时还排着的那几条由执行端接着送,浏览器**不**自己开一轮:与执行端的补发
+        同时存在就是同一条插话送两次。它们的 chip 由随后的预览 steer_consumed 或开轮帧的
+        `queued` 清掉。出错 / 被停止收场才全部交还用户(`settleSteerTurn`)。
 
-        正常结束时还剩下的不等于没人要:压缩命令自己占一轮,排在它后面的还扣在执行端、
-        等它压完,撤得掉的因此仍排着(`settleSteerTurn`)。出错 / 被中断收场才全部交还
-        用户。浏览器**不再**问执行端 / 不再自己开一轮:与执行端的补发同时存在就是同一条
-        插话送两次。
-
-        出错收场时执行端会把还扣着的留给下一轮,交还原文的同时就要撤掉那一份,不然用户
-        领回去重发就送两遍。撤不成不另报错:多半是已经没有了(停止时执行端自己清空);
-        撤的同时恰好被取走的,随后的 steer_consumed 会把它从横幅摘掉。
+        交还原文的同时撤掉执行端可能还扣着的那一份,不然用户领回去重发就送两遍。撤不成不
+        另报错:多半是执行端自己已经清空;撤的同时恰好被取走的,随后的 steer_consumed 会把
+        它从横幅摘掉。
       */
       const turnOk = !frame.stopErrMsg;
       if (!turnOk) {
-        for (const item of steerQueue.items) {
-          if (!item.cancellable) continue;
+        // 读此刻的队列：应答可能与终态挤在同一次渲染里，那时渲染那一份还没有它的编号。
+        for (const id of steerQueue.queuedIds()) {
+          if (!steerQueue.find(id)?.cancellable) continue;
           void clientRef.current
             ?.request(rpcMethods.runtimeCancelSteer, {
               conversationId: sid,
               ...(originRef.current
                 ? { peerFingerprint: originRef.current }
                 : {}),
-              queuedId: item.id,
+              queuedId: id,
             })
             .then((res) => {
-              for (const id of res.removed) untrackQueuedSteer(sid, id);
+              for (const gone of res.removed) untrackQueuedSteer(sid, gone);
             })
             .catch(() => {});
         }
@@ -992,10 +1007,12 @@ export default function SessionDetailView({
       if (conversationId !== sid) return;
       setSummary((s) => (s ? { ...s, backgroundWork: work } : s));
     },
-    onAutonomousTurnStarted: () => {
+    onAutonomousTurnStarted: (frame) => {
+      // 引擎为排队消息自开的一轮：它回答的那几条此刻进了转录，没有单独的 steer_consumed。
+      steerQueue.consume(queuedTurnRefs(frame));
       turn.markTurnActive(true);
       turn.setPendingAssistant(true);
-      // 这一轮是后台任务替用户开起来的,起点就是此刻 —— 与自己发送开轮同一档。
+      // 这一轮不是由 runtime.run 开起来的,起点就是此刻 —— 与自己发送开轮同一档。
       liveTurn.beginTurn(Date.now());
       decisions.requestWaitersRefresh();
     },
@@ -1608,10 +1625,12 @@ export default function SessionDetailView({
    *
    * 重取不到就留着上一份：一次失败的往返不该把头部打回「还不知道这是哪条对话」。
    */
+  const { queuedIds, drop: dropQueued } = steerQueue;
   useAliveEffect(
     (alive) => {
       if (turnEpoch === 0 || !client || relayState !== "connected") return;
       markRead(sid);
+      const queuedBefore = queuedIds();
       void (async () => {
         try {
           // 同上:每跑完一轮刷新摘要,点名要这一条 —— 此前这里每轮都把整台机器的
@@ -1622,13 +1641,18 @@ export default function SessionDetailView({
             }),
           );
           const fresh = list.sessions.find((x) => x.conversationId === sid);
-          if (fresh && alive()) setSummary(fresh);
+          if (!fresh || !alive()) return;
+          setSummary(fresh);
+          // 闲下来的会话没有排着的消息：还挂着的那几条早已读过，「已取走」只走预览帧，
+          // 断线期间错过就不再来。问的时候还没排进去的不算。
+          if (fresh.lifecycleState === SessionLifecycleIdle)
+            dropQueued(queuedBefore);
         } catch {
           // 见上：留着上一份。
         }
       })();
     },
-    [turnEpoch, client, relayState, sid, markRead],
+    [turnEpoch, client, relayState, sid, markRead, queuedIds, dropQueued],
   );
 
   // 断线重连后刷新待决策：补齐只负责转录事件，pendingWaiters 需要重新拉一次（R10）。
@@ -1810,8 +1834,14 @@ export default function SessionDetailView({
    * 执行端明确报告停不了时两处都不摆（不给 onStop）。
    */
   const turnStop = useTurnStop({ clientRef, originRef, sid, running });
+  const { noteStop } = steerQueue;
   const onStop =
-    abortSupport === false ? undefined : () => void turnStop.stop();
+    abortSupport === false
+      ? undefined
+      : () => {
+          noteStop();
+          void turnStop.stop();
+        };
 
   /**
    * 要不要为这一轮摆一枚空的助手占位（三点挂在它上面）。
@@ -1937,95 +1967,21 @@ export default function SessionDetailView({
   };
   const effectiveTarget = modelTarget ?? persistedTarget;
 
-  /**
-   * 撤回一条排着的插话（空句柄 = 清空整条队列）。
-   *
-   * 撤掉了哪几条**由对端说了算**：按它返回的 removed 移除，不点一下就乐观清掉 ——
-   * 它可能刚好在这一瞬被后端取走了。撤不掉时那条留在原位、转成锁住，并把对端那句
-   * 已本地化的原话挂上去（规格 2026-09-08「撤销」）：撤不动最常见的原因就是它已经
-   * 被取走，而那时紧接着的 steer_consumed 会把它清掉。
-   *
-   * 目标会话在途中换了也无所谓：换会话会把整份队列重置，而句柄是随机的，落在新
-   * 队列上不会误伤任何一条。
-   */
-  const cancelQueued = useCallback(
-    async (queuedId: string) => {
-      const c = clientRef.current;
-      if (!c) return;
-      try {
-        const result = (await c.request(rpcMethods.runtimeCancelSteer, {
-          conversationId: sid,
-          ...(originRef.current ? { peerFingerprint: originRef.current } : {}),
-          queuedId,
-        })) as { removed?: string[] } | undefined;
-        const removed = result?.removed ?? [];
-        steerQueue.drop(removed);
-        for (const id of removed) untrackQueuedSteer(sid, id);
-      } catch (err) {
-        const detail = classifySendFailure(err).detail;
-        if (queuedId) {
-          steerQueue.refuseCancel(queuedId, detail);
-          return;
-        }
-        // 清空整条队列被拒：这一条命令说的是所有条目，逐条标记。
-        for (const item of steerQueue.items) {
-          steerQueue.refuseCancel(item.id, detail);
-        }
-      }
-    },
-    [sid, steerQueue],
-  );
-
-  /**
-   * 把一条排着的插话撤回到输入框（规格 agentre 2026-11-06-queued-withdraw-to-composer）。
-   *
-   * 只有对端确认移除了**这一条**才把原文接进输入框：它若在等应答时被取走，转录里
-   * 已经有了，再回填就成了两份。被拒时与删除被拒同一个处置——留在原位、挂上对端那
-   * 句话；它多半是刚被取走，紧接着的 steer_consumed 会把它清掉。
-   */
-  const withdrawQueued = useCallback(
-    async (queuedId: string) => {
-      const c = clientRef.current;
-      const item = steerQueue.items.find((q) => q.id === queuedId);
-      if (!c || !item) return;
-      const issuedFor = targetKeyRef.current;
-      steerQueue.markWithdrawing(queuedId, true);
-      try {
-        const result = (await c.request(rpcMethods.runtimeCancelSteer, {
-          conversationId: sid,
-          ...(originRef.current ? { peerFingerprint: originRef.current } : {}),
-          queuedId,
-        })) as { removed?: string[] } | undefined;
-        const removed = result?.removed ?? [];
-        steerQueue.drop(removed);
-        for (const id of removed) untrackQueuedSteer(sid, id);
-        if (removed.includes(queuedId)) {
-          // 应答回来前换了会话：这条字属于上一条，不落进眼下这只输入框。
-          if (targetKeyRef.current === issuedFor) {
-            composerHandleRef.current?.appendDraft(item.text);
-          }
-        } else {
-          steerQueue.markWithdrawing(queuedId, false);
-        }
-      } catch (err) {
-        steerQueue.markWithdrawing(queuedId, false);
-        steerQueue.refuseCancel(queuedId, classifySendFailure(err).detail);
-      }
-    },
-    [sid, steerQueue],
-  );
-
-  /**
-   * 轮末没被取走的那几条，用户选择领回去：把文本接到输入框现有草稿后面。
-   *
-   * 这一轮已经结束了——放回队列的话没有任何人会来取（规格决策 5）。多条按排队顺序
-   * 拼接，中间空行分隔；接在后面而不是整体替换，用户正在写的那一半不会被吞掉。
-   */
-  const restoreDropped = useCallback(() => {
-    const text = steerQueue.dropped.map((q) => q.text).join("\n\n");
-    if (text) composerHandleRef.current?.appendDraft(text);
-    steerQueue.clearDropped();
-  }, [steerQueue]);
+  const { delivery, load: loadDelivery } = useSessionDelivery({
+    sid,
+    client: relayState === "connected" ? client : null,
+    backendType: summary?.backendType,
+    turnActive: turn.turnActive,
+  });
+  const steerActions = useSteerQueueActions({
+    sid,
+    clientRef,
+    originRef,
+    targetKeyRef,
+    composerHandleRef,
+    steerQueue,
+    loadDelivery,
+  });
 
   /** 这条会话上一次真的用过的模型（见 sessionModel）。一轮都没跑完时是空串。 */
   const lastUsedModel = lastUsedModelId(messages);
@@ -2087,6 +2043,8 @@ export default function SessionDetailView({
     targetDeviceKind: device?.kind,
     setPinnedAgentredUnavailable,
     steerQueue,
+    delivery,
+    loadDelivery,
     // 自己开的这一轮，起点就是此刻 —— 那条 meta 的耗时从这里开始走。
     onOwnTurnStarted: () => liveTurn.beginTurn(Date.now()),
     // 「发送中」那一条的回声判据从这一刻的 seq 算起。只在发送那一刻读（提交后快照）。
@@ -2798,10 +2756,12 @@ export default function SessionDetailView({
       textOnlyModelName={textOnlyModelName}
       queued={steerQueue.items}
       droppedQueue={steerQueue.dropped}
-      onCancelQueued={(id) => void cancelQueued(id)}
-      onWithdrawQueued={(id) => void withdrawQueued(id)}
-      onClearQueued={() => void cancelQueued("")}
-      onRestoreDropped={restoreDropped}
+      runningDelivery={expectedSteerMode(delivery, { text: "" })}
+      onCancelQueued={(id) => void steerActions.cancel(id)}
+      onWithdrawQueued={(id) => void steerActions.withdraw(id)}
+      onChangeQueuedMode={(id, mode) => void steerActions.changeMode(id, mode)}
+      onClearQueued={() => void steerActions.cancel("")}
+      onRestoreDropped={steerActions.restoreDropped}
       onDiscardDropped={steerQueue.clearDropped}
       composerHandleRef={composerHandleRef}
       dockedPermission={dockedPermission}

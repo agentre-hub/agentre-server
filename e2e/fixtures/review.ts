@@ -419,10 +419,24 @@ export interface RecordedMachineMessage {
   conversation_id: string;
   text: string;
   queued_id?: string;
+  mode?: string;
+  change_mode?: boolean;
+  images?: number;
+}
+
+export interface FakeSessionSpec {
+  conversation_id: string;
+  agent_sync_id: string;
+  title: string;
+  user_text: string;
 }
 
 export interface FakeMachineHandle {
   controlURL: string;
+  /** 打开一条运行中的会话；不打开时假机器只记录投递。 */
+  openSession: (spec: FakeSessionSpec) => Promise<void>;
+  /** 让那条会话当前这一轮正常结束，还排着的消息随即由机器自开一轮送出。 */
+  finishTurn: () => Promise<void>;
   messages: () => Promise<RecordedMachineMessage[]>;
   stop: () => Promise<void>;
 }
@@ -497,8 +511,18 @@ export async function startFakeMachine(opts: {
     });
   });
 
+  const control = async (path: string, body?: unknown) => {
+    const res = await fetch(`${controlURL}${path}`, {
+      method: "POST",
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(`fakemachine ${path} HTTP ${res.status}`);
+  };
+
   return {
     controlURL,
+    openSession: (spec) => control("/session", spec),
+    finishTurn: () => control("/session/finish-turn"),
     messages: async () => {
       const res = await fetch(`${controlURL}/messages`);
       if (!res.ok) throw new Error(`fakemachine /messages HTTP ${res.status}`);

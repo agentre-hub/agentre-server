@@ -85,6 +85,7 @@ export default function SessionComposer({
   sending,
   onSubmit,
   running,
+  runningDelivery,
   onStop,
   stopping,
   contextUsage,
@@ -133,6 +134,8 @@ export default function SessionComposer({
    * 时与发送并排），焦点在空输入框里按 Esc 也停。草稿页没有在跑的一轮，不给。
    */
   running?: boolean;
+  /** 在跑时发出的消息默认怎么送达：插入当前轮（省略时）或完成后发送。 */
+  runningDelivery?: "insert" | "after_turn";
   /** 把这一轮停下来；不给 = 不摆停止键（后端明确停不了）。 */
   onStop?: () => void;
   /** 已经点了停止、这一轮还没结束：停止键转 spinner 并禁用（宿主 useTurnStop 持有）。 */
@@ -289,6 +292,7 @@ export default function SessionComposer({
           disabled={disabled}
           sending={sending}
           running={running}
+          runningDelivery={runningDelivery}
           onStop={onStop}
           stopping={stopping}
           backendType={backendType}

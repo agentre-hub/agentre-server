@@ -13,6 +13,7 @@ import {
   type ChatComposerHandle,
   type ChatComposerSubmit,
   type QueuedItem,
+  type SteerDeliveryMode,
   type TranscriptBlock,
   type TranscriptMessage,
   type TranscriptPorts,
@@ -156,9 +157,13 @@ export interface SessionComposerBandProps {
   queued: QueuedItem[];
   /** 轮末没被取走、等用户处置的那几条。 */
   droppedQueue: QueuedItem[];
+  /** 此刻发出的消息默认怎么送达（见 useSessionDelivery）；发送键的提示据此写。 */
+  runningDelivery?: "insert" | "after_turn";
   onCancelQueued: (id: string) => void;
-  /** 把这一条撤回到输入框：对端确认移除之后原文接在草稿后面。 */
+  /** 把这一条撤回到输入框：对端确认移除之后文字与图片接在草稿后面。 */
   onWithdrawQueued: (id: string) => void;
+  /** 改送达方式；`now` 即「立即」。 */
+  onChangeQueuedMode: (id: string, mode: SteerDeliveryMode) => void;
   onClearQueued: () => void;
   onRestoreDropped: () => void;
   onDiscardDropped: () => void;
@@ -226,8 +231,10 @@ export default function SessionComposerBand({
   textOnlyModelName,
   queued,
   droppedQueue,
+  runningDelivery,
   onCancelQueued,
   onWithdrawQueued,
+  onChangeQueuedMode,
   onClearQueued,
   onRestoreDropped,
   onDiscardDropped,
@@ -436,6 +443,7 @@ export default function SessionComposerBand({
             sending={sending}
             onSubmit={(text, images) => onSubmit(text, images)}
             running={running}
+            runningDelivery={runningDelivery}
             onStop={onStop}
             stopping={stopping}
             contextUsage={contextUsage}
@@ -461,6 +469,8 @@ export default function SessionComposerBand({
                 queued={queued}
                 onCancel={onCancelQueued}
                 onWithdraw={onWithdrawQueued}
+                onModeChange={onChangeQueuedMode}
+                onSendNow={(id) => onChangeQueuedMode(id, "now")}
                 onClearAll={onClearQueued}
                 // 手机：未送达的自动放回输入框，只留一行说明；桌面照旧是横幅。
                 dropped={isMobile ? undefined : droppedQueue}

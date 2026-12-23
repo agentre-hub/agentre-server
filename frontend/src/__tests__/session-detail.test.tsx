@@ -1490,6 +1490,93 @@ describe("会话详情页", () => {
     expect(waitersCall).toBeGreaterThanOrEqual(2);
   });
 
+  it.each([
+    {
+      name: "授权",
+      card: () => screen.getAllByTestId("tool-permission-card"),
+      request: {
+        kind: "tool_permission_request",
+        requestId: "w-1",
+        toolName: "Bash",
+        input: { cmd: "ls" },
+      },
+      resolved: "tool_permission_resolved",
+      waiters: {
+        toolPermissions: [
+          { RequestID: "w-1", ToolName: "Bash", Input: { cmd: "ls" } },
+        ],
+        askUserQuestions: [],
+      },
+    },
+    {
+      name: "提问",
+      card: () => screen.getAllByText("用哪个?"),
+      request: {
+        kind: "ask_user_question",
+        requestId: "w-1",
+        questions: [
+          { id: "q", question: "用哪个?", options: [{ label: "Option A" }] },
+        ],
+      },
+      resolved: "ask_user_question_answered",
+      waiters: {
+        toolPermissions: [],
+        askUserQuestions: [
+          {
+            RequestID: "w-1",
+            Questions: [
+              {
+                ID: "q",
+                Question: "用哪个?",
+                Options: [{ Label: "Option A" }],
+              },
+            ],
+          },
+        ],
+      },
+    },
+  ])(
+    "引擎撤回一条$name：转录里那张标失效，待决面板不把它再摆成能点的一张",
+    async ({ card, request, resolved, waiters }) => {
+      let pending: unknown = { toolPermissions: [], askUserQuestions: [] };
+      mockedApi.mockImplementation(async (path) => {
+        if (path === "/v1/devices") return { devices: [deviceRow] };
+        throw new Error("unexpected: " + path);
+      });
+      fakeClient.request.mockImplementation(async (method) => {
+        if (method === rpcMethods.sessionList) return { sessions: [summary] };
+        if (method === rpcMethods.sessionPendingWaiters) return pending;
+        throw new Error("unexpected: " + method);
+      });
+      renderPage();
+      expect(await screen.findByText(/重构登录页/)).toBeTruthy();
+      pending = waiters;
+      await act(async () => {
+        capturedOpts.onEvent?.({
+          conversationId: "42",
+          event: request,
+          seq: 6,
+        } as never);
+      });
+      expect(card()).toHaveLength(1);
+
+      // 那台机器的清单这一刻可能还没更新：只凭这一帧就要收掉。
+      act(() =>
+        capturedOpts.onEvent?.({
+          conversationId: "42",
+          event: { kind: resolved, requestId: "w-1", expired: true },
+          seq: 7,
+        } as never),
+      );
+      expect(card()).toHaveLength(1);
+      expect(screen.getByRole("img", { name: "No longer valid" })).toBeTruthy();
+
+      pending = { toolPermissions: [], askUserQuestions: [] };
+      await act(async () => {});
+      expect(card()).toHaveLength(1);
+    },
+  );
+
   it("批准工具调用走 runtime.submitToolPermission", async () => {
     mockedApi.mockImplementation(async (path) => {
       if (path === "/v1/devices") return { devices: [deviceRow] };
@@ -2634,7 +2721,7 @@ describe("会话详情页:插话之后的排队队列", () => {
       if (m === rpcMethods.runtimeSteer)
         return { queuedId: "q-remote-1", cancellable: true };
       if (m === rpcMethods.runtimeCancelSteer)
-        throw new Error("steer already consumed");
+        throw new RelayError(-32603, "这条已经撤不回了");
       throw new Error("unexpected: " + m);
     });
 
@@ -2653,6 +2740,7 @@ describe("会话详情页:插话之后的排队队列", () => {
     );
     expect(composerText()).toBe("");
     expect(screen.getByText("先别动数据库")).toBeTruthy();
+    expect(screen.getByRole("img", { name: "这条已经撤不回了" })).toBeTruthy();
   });
 
   // Given 在 42 上点了撤回、应答还在路上 / When 右栏换到 43（同实例换 props，输入框
@@ -2711,7 +2799,9 @@ describe("会话详情页:插话之后的排队队列", () => {
     expect(
       screen.queryByRole("button", { name: "Delete this queued message" }),
     ).toBeNull();
-    expect(screen.getByText("This backend cannot cancel")).toBeTruthy();
+    expect(
+      screen.getByRole("img", { name: "Already sent, can't be withdrawn" }),
+    ).toBeTruthy();
   });
 
   // Given 一轮结束时还有没被取走的 / When 收尾 / Then 不静默清掉,摆出丢弃横幅,
