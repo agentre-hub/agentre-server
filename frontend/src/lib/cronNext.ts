@@ -77,20 +77,28 @@ function wallClock(at: number, timezone: string): number {
   return Date.UTC(part.year, part.month - 1, part.day, part.hour, part.minute);
 }
 
+/** 按执行端的规则解析 5 段表达式；不成立时为 null。 */
+export function parseCron(expr: string) {
+  const fields = expr.trim().split(/\s+/);
+  if (fields.length !== 5) return null;
+  const minutes = parseField(fields[0], 0, 59);
+  const hours = parseField(fields[1], 0, 23);
+  const dom = parseField(fields[2], 1, 31);
+  const months = parseField(fields[3], 1, 12, MONTHS);
+  const dow = parseField(fields[4], 0, 6, WEEKDAYS);
+  if (!minutes || !hours || !dom || !months || !dow) return null;
+  return { minutes, hours, dom, months, dow };
+}
+
 /** 严格晚于 `now` 的下一次；没有或算不出时为 0。 */
 export function nextCronRun(
   expr: string,
   timezone: string,
   now: number,
 ): number {
-  const fields = expr.trim().split(/\s+/);
-  if (fields.length !== 5) return 0;
-  const minutes = parseField(fields[0], 0, 59);
-  const hours = parseField(fields[1], 0, 23);
-  const dom = parseField(fields[2], 1, 31);
-  const months = parseField(fields[3], 1, 12, MONTHS);
-  const dow = parseField(fields[4], 0, 6, WEEKDAYS);
-  if (!minutes || !hours || !dom || !months || !dow) return 0;
+  const cron = parseCron(expr);
+  if (!cron) return 0;
+  const { minutes, hours, dom, months, dow } = cron;
 
   const thisMinute = Math.floor(now / MINUTE) * MINUTE;
   let today: number;

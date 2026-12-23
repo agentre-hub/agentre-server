@@ -31,7 +31,7 @@ import type {
 
 import { api } from "@/lib/api";
 import type { SyncIdRegistry } from "@/lib/boardWire";
-import { nextCronRun } from "@/lib/cronNext";
+import { nextCronRun, parseCron } from "@/lib/cronNext";
 import { deviceDisplayName, type DeviceItem } from "@/lib/devices";
 import { AUTOMATION_CODES } from "@/lib/errorCodes";
 import { errorText } from "@/lib/errorText";
@@ -822,54 +822,6 @@ export const DRAFT_AUTOMATION_ID = "__draft__";
 
 // ── 5 段 cron 表达式的即时校验 ──────────────────────────────────────────────
 
-const MONTH_NAMES = new Set([
-  "jan",
-  "feb",
-  "mar",
-  "apr",
-  "may",
-  "jun",
-  "jul",
-  "aug",
-  "sep",
-  "oct",
-  "nov",
-  "dec",
-]);
-const DOW_NAMES = new Set(["sun", "mon", "tue", "wed", "thu", "fri", "sat"]);
-
-/** 一个 cron 字段：逗号分隔的若干项，每项可带 `/步长`。 */
-function cronFieldValid(
-  field: string,
-  min: number,
-  max: number,
-  names?: ReadonlySet<string>,
-): boolean {
-  if (!field) return false;
-  return field.split(",").every((part) => {
-    const [range, step, ...rest] = part.split("/");
-    if (rest.length > 0) return false;
-    if (step !== undefined && (!/^\d+$/.test(step) || Number(step) === 0)) {
-      return false;
-    }
-    if (range === "*" || range === "?") return true;
-    const single = (token: string): boolean => {
-      const lower = token.toLowerCase();
-      if (names?.has(lower)) return true;
-      if (!/^\d+$/.test(token)) return false;
-      const value = Number(token);
-      return value >= min && value <= max;
-    };
-    if (range.includes("-")) {
-      const bounds = range.split("-");
-      if (bounds.length !== 2) return false;
-      if (!single(bounds[0]) || !single(bounds[1])) return false;
-      return true;
-    }
-    return single(range);
-  });
-}
-
 /**
  * 5 段（分 时 日 月 周）cron 表达式看起来是否成立。
  *
@@ -878,13 +830,5 @@ function cronFieldValid(
  * （`AutomationEditorProps.cronValid` 的注释写明由宿主算），所以这一段是宿主的。
  */
 export function isCronExpression(expr: string): boolean {
-  const fields = expr.trim().split(/\s+/);
-  if (fields.length !== 5) return false;
-  return (
-    cronFieldValid(fields[0], 0, 59) &&
-    cronFieldValid(fields[1], 0, 23) &&
-    cronFieldValid(fields[2], 1, 31) &&
-    cronFieldValid(fields[3], 1, 12, MONTH_NAMES) &&
-    cronFieldValid(fields[4], 0, 7, DOW_NAMES)
-  );
+  return parseCron(expr) !== null;
 }
