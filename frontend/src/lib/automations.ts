@@ -31,6 +31,7 @@ import type {
 
 import { api } from "@/lib/api";
 import type { SyncIdRegistry } from "@/lib/boardWire";
+import { nextCronRun, parseCron } from "@/lib/cronNext";
 import { deviceDisplayName, type DeviceItem } from "@/lib/devices";
 import { AUTOMATION_CODES } from "@/lib/errorCodes";
 import { errorText } from "@/lib/errorText";
@@ -696,6 +697,8 @@ export function automationToView(
     agentBySyncId?: ReadonlyMap<string, AgentFace>;
     lastRun?: { status: string; fired_at: number } | null;
     execDevices?: readonly AutomationExecDeviceView[] | null;
+    /** 「下次」从这一刻起算。 */
+    now: number;
   },
 ): AutomationView {
   const agentSyncId = item.agent_sync_id ?? "";
@@ -722,8 +725,14 @@ export function automationToView(
       enabled: Boolean(item.schedule_enabled),
       cron: item.schedule_cron ?? "",
       timezone: item.schedule_timezone ?? "",
-      // 下次触发时刻是执行设备本地算的，server 上只有 cron 与上次运行。
-      nextRunAt: 0,
+      // server 上只有 cron 与上次运行，下次触发时刻按执行设备那套规则在这里算。
+      nextRunAt: item.schedule_enabled
+        ? nextCronRun(
+            item.schedule_cron ?? "",
+            item.schedule_timezone ?? "",
+            opts.now,
+          )
+        : 0,
     },
     webhookEnabled: Boolean(item.webhook_enabled),
     source: item.source_enabled
@@ -745,6 +754,13 @@ export function automationToView(
   };
 }
 
+/** 草稿照现在的写法存下去之后，下一次什么时候触发；没开定时或算不出时为 0。 */
+export function draftNextRunAt(draft: AutomationDraft, now: number): number {
+  return draft.schedule.enabled
+    ? nextCronRun(draft.schedule.cron, draft.schedule.timezone, now)
+    : 0;
+}
+
 /** 新建未保存草稿在详情区的预览视图（不进左侧列表）。 */
 export function draftToPreviewView(
   draft: AutomationDraft,
@@ -752,6 +768,7 @@ export function draftToPreviewView(
     ids: SyncIdRegistry;
     agentBySyncId?: ReadonlyMap<string, AgentFace>;
     execDevices?: readonly AutomationExecDeviceView[] | null;
+    now: number;
   },
 ): AutomationView {
   const fingerprint = draft.execDeviceFingerprint.trim();
@@ -776,7 +793,7 @@ export function draftToPreviewView(
       enabled: draft.schedule.enabled,
       cron: draft.schedule.cron,
       timezone: draft.schedule.timezone,
-      nextRunAt: 0,
+      nextRunAt: draftNextRunAt(draft, opts.now),
     },
     webhookEnabled: draft.webhookEnabled,
     source: draft.source?.enabled
@@ -805,54 +822,6 @@ export const DRAFT_AUTOMATION_ID = "__draft__";
 
 // ── 5 段 cron 表达式的即时校验 ──────────────────────────────────────────────
 
-const MONTH_NAMES = new Set([
-  "jan",
-  "feb",
-  "mar",
-  "apr",
-  "may",
-  "jun",
-  "jul",
-  "aug",
-  "sep",
-  "oct",
-  "nov",
-  "dec",
-]);
-const DOW_NAMES = new Set(["sun", "mon", "tue", "wed", "thu", "fri", "sat"]);
-
-/** 一个 cron 字段：逗号分隔的若干项，每项可带 `/步长`。 */
-function cronFieldValid(
-  field: string,
-  min: number,
-  max: number,
-  names?: ReadonlySet<string>,
-): boolean {
-  if (!field) return false;
-  return field.split(",").every((part) => {
-    const [range, step, ...rest] = part.split("/");
-    if (rest.length > 0) return false;
-    if (step !== undefined && (!/^\d+$/.test(step) || Number(step) === 0)) {
-      return false;
-    }
-    if (range === "*" || range === "?") return true;
-    const single = (token: string): boolean => {
-      const lower = token.toLowerCase();
-      if (names?.has(lower)) return true;
-      if (!/^\d+$/.test(token)) return false;
-      const value = Number(token);
-      return value >= min && value <= max;
-    };
-    if (range.includes("-")) {
-      const bounds = range.split("-");
-      if (bounds.length !== 2) return false;
-      if (!single(bounds[0]) || !single(bounds[1])) return false;
-      return true;
-    }
-    return single(range);
-  });
-}
-
 /**
  * 5 段（分 时 日 月 周）cron 表达式看起来是否成立。
  *
@@ -861,13 +830,5 @@ function cronFieldValid(
  * （`AutomationEditorProps.cronValid` 的注释写明由宿主算），所以这一段是宿主的。
  */
 export function isCronExpression(expr: string): boolean {
-  const fields = expr.trim().split(/\s+/);
-  if (fields.length !== 5) return false;
-  return (
-    cronFieldValid(fields[0], 0, 59) &&
-    cronFieldValid(fields[1], 0, 23) &&
-    cronFieldValid(fields[2], 1, 31) &&
-    cronFieldValid(fields[3], 1, 12, MONTH_NAMES) &&
-    cronFieldValid(fields[4], 0, 7, DOW_NAMES)
-  );
+  return parseCron(expr) !== null;
 }

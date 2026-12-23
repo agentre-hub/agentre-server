@@ -358,7 +358,7 @@ describe("overview: 顶栏", () => {
     serve();
     renderOverview();
     expect(
-      (await screen.findAllByText("Overview")).length,
+      (await screen.findAllByText("Activity stats")).length,
     ).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText("Desktop connected")).toBeNull();
   });
@@ -420,7 +420,7 @@ describe("overview: 活跃热力", () => {
     renderOverview();
 
     const link = await screen.findByRole("link", { name: "Stats settings →" });
-    expect(link.getAttribute("href")).toBe("/settings?tab=privacy");
+    expect(link.getAttribute("href")).toBe("/settings?section=privacy");
   });
 
   it("侧栏两条要点来自真实数据，没有就不画", async () => {
@@ -609,7 +609,7 @@ describe("overview: 只覆盖已保存的对话", () => {
       within(notice)
         .getByRole("link", { name: "Turn on full activity stats →" })
         .getAttribute("href"),
-    ).toBe("/settings?tab=privacy");
+    ).toBe("/settings?section=privacy");
   });
 
   it("热力图照常画：已保存的那部分是真数据，只是更稀，不做成空态", async () => {
@@ -643,7 +643,7 @@ describe("overview: 只覆盖已保存的对话", () => {
 
     await screen.findByTestId("stats-scope-notice");
     expect(
-      document.querySelectorAll('a[href="/settings?tab=privacy"]').length,
+      document.querySelectorAll('a[href="/settings?section=privacy"]').length,
     ).toBe(1);
     expect(screen.queryByRole("link", { name: "Stats settings →" })).toBeNull();
   });
@@ -657,7 +657,7 @@ describe("overview: 只覆盖已保存的对话", () => {
       screen
         .getByRole("link", { name: "Stats settings →" })
         .getAttribute("href"),
-    ).toBe("/settings?tab=privacy");
+    ).toBe("/settings?section=privacy");
   });
 
   it("说人话写出按哪个时区的自然日统计，不再说「日界」", async () => {
@@ -1119,10 +1119,11 @@ describe("overview: 跟着通道走", () => {
 
     // 外壳的侧栏 Meta 与本页的设备统计各取各的，这份重复在挂载时本来就有。外壳的
     // 「审阅」角标也订设备上下线：机器离线时它上面等我回答的会话就不再算数。
+    // 「应用」角标读的是设备上报的情况，上报有变化发的也是这一类信号。
     deliver(accountChannel.AccountChannelDevicePresence);
     await waitFor(() =>
       expect(new Set(pathsCalled())).toEqual(
-        new Set(["/v1/devices", "/v1/reviews"]),
+        new Set(["/v1/devices", "/v1/devices/facts", "/v1/reviews"]),
       ),
     );
     mockedApi.mockClear();

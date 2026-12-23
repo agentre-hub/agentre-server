@@ -425,6 +425,8 @@ describe("运行记录映射", () => {
   });
 });
 
+const NOW = Date.parse("2026-12-22T00:59:00Z");
+
 describe("列表与头部的视图", () => {
   it("最近一次运行按同步标识并进列表项", () => {
     const ids = createSyncIdRegistry();
@@ -436,6 +438,7 @@ describe("列表与头部的视图", () => {
     ]);
     const view = automationToView(item(), {
       ids,
+      now: NOW,
       agentBySyncId: agents,
       lastRun: { status: "running", fired_at: 1_700_000_000_000 },
     });
@@ -456,7 +459,8 @@ describe("列表与头部的视图", () => {
       interpreter: "bash",
       lastCheckedAt: 0,
     });
-    expect(view.schedule.nextRunAt).toBe(0);
+    // 工作日 9:00（上海）：周二 08:59 起算就是一分钟后。
+    expect(view.schedule.nextRunAt).toBe(Date.parse("2026-12-22T01:00:00Z"));
     // 没传设备清单 = 还不知道有哪些桌面端：不说设备的事，而不是说「名字为空」。
     expect(view.execDevice).toBeNull();
   });
@@ -464,11 +468,12 @@ describe("列表与头部的视图", () => {
   it("设备清单没读到就说不知道，读到了却没有那台才是已移除", () => {
     const ids = createSyncIdRegistry();
     expect(
-      automationToView(item(), { ids, execDevices: null }).execDevice,
+      automationToView(item(), { ids, now: NOW, execDevices: null }).execDevice,
     ).toBeNull();
 
     const removed = automationToView(item(), {
       ids,
+      now: NOW,
       execDevices: [
         {
           fingerprint: "fp-other",
@@ -487,6 +492,7 @@ describe("列表与头部的视图", () => {
 
     const present = automationToView(item(), {
       ids,
+      now: NOW,
       execDevices: [
         {
           fingerprint: "fp-desktop-01",
@@ -526,6 +532,10 @@ describe("cron 即时校验（权威校验在 server）", () => {
     "* * 0 * *",
     "* * * 13 *",
     "* * * * 8",
+    // 执行端的 robfig/cron 周只认 0–6、区间不能倒写：这里放行，保存就会被拒。
+    "0 9 * * 7",
+    "0 9 * * 1-7",
+    "0 9 * * 5-1",
     "*/0 * * * *",
     "0 9 * * 1-",
     "0 9 * * L",
@@ -547,13 +557,13 @@ describe("新建草稿的预览视图", () => {
         env: [],
       },
     };
-    expect(draftToPreviewView(draft, { ids }).source).toEqual({
+    expect(draftToPreviewView(draft, { ids, now: NOW }).source).toEqual({
       enabled: false,
     });
     expect(
       draftToPreviewView(
         { ...draft, source: { ...draft.source, enabled: true } },
-        { ids },
+        { ids, now: NOW },
       ).source,
     ).toEqual({ enabled: true, interpreter: "bash" });
   });
@@ -572,7 +582,8 @@ describe("新建草稿的预览视图", () => {
     };
 
     expect(
-      draftToPreviewView(draft, { ids, execDevices: [current] }).execDevice,
+      draftToPreviewView(draft, { ids, now: NOW, execDevices: [current] })
+        .execDevice,
     ).toEqual({
       fingerprint: "fp-gone",
       name: "",
@@ -580,7 +591,8 @@ describe("新建草稿的预览视图", () => {
       isCurrent: false,
     });
     expect(
-      draftToPreviewView(draft, { ids, execDevices: null }).execDevice,
+      draftToPreviewView(draft, { ids, now: NOW, execDevices: null })
+        .execDevice,
     ).toBeNull();
   });
 });

@@ -203,9 +203,8 @@ describe("App shell wiring", () => {
       renderAt("/settings");
 
       expect(
-        await screen.findByRole("heading", { level: 1, name: "Settings" }),
+        await screen.findByRole("tab", { name: "LLM providers" }),
       ).toBeTruthy();
-      expect(screen.getByRole("tab", { name: "LLM providers" })).toBeTruthy();
       expect(screen.getByRole("tab", { name: "Engine profiles" })).toBeTruthy();
     });
 

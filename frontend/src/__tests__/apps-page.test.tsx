@@ -18,6 +18,7 @@ import {
   startAccountChannel,
 } from "@/lib/accountChannel";
 import { draftStore, NEW_CONVERSATION_DRAFT_KEY } from "@/lib/drafts";
+import { deviceFactsRoster } from "@/lib/appAccess";
 import { deviceRoster } from "@/lib/devices";
 import { APP_SHARE_CODES } from "@/lib/errorCodes";
 import { withRelayClient } from "@/lib/relayClientPool";
@@ -367,6 +368,7 @@ describe("Console Apps page (/apps, /apps/:appId, /apps/web/:appId)", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     deviceRoster.invalidate();
+    deviceFactsRoster.invalidate();
     mockViewport(false);
     await i18n.changeLanguage("en");
     mockedWithRelayClient.mockImplementation(async (_t, fn) =>
@@ -535,61 +537,92 @@ describe("Console Apps page (/apps, /apps/:appId, /apps/web/:appId)", () => {
     });
   });
 
-  it("opens AgentAccessDialog automatically when APP_LIST/device facts reports a pending request", async () => {
-    setupApi({ pendingAgentAccess: true });
-    const answered: unknown[] = [];
-    mockedWithRelayClient.mockImplementation(async (_t, fn) =>
-      fn({
-        request: vi.fn(async (method, payload) => {
-          if (method === rpcMethods.appList) {
-            return {
-              apps: [
-                {
-                  ...defaultDesktopProtoApps[0],
-                  agentAccess: {
-                    enabled: false,
-                    agentSyncIds: [],
-                    pending: true,
-                  },
-                },
-              ],
-            };
-          }
-          if (method === rpcMethods.appAgentAnswer) {
-            answered.push(payload);
-            return {
-              app: {
-                id: "status-panel",
-                name: "Status Panel",
-                kind: "program",
-                state: "running",
-                agentAccess: {
-                  enabled: true,
-                  agentSyncIds: ["ag-1"],
-                  pending: false,
-                },
+  describe("应用请求使用 Agent", () => {
+    /** 设备上那条请求答过之后，再列一次就不在等了。 */
+    function setupPendingRequest() {
+      setupApi({ pendingAgentAccess: true });
+      const answered: unknown[] = [];
+      mockedWithRelayClient.mockImplementation(async (_t, fn) =>
+        fn({
+          request: vi.fn(async (method, payload) => {
+            const app = {
+              ...defaultDesktopProtoApps[0],
+              agentAccess: {
+                enabled: answered.length > 0,
+                agentSyncIds: answered.length > 0 ? ["ag-1"] : [],
+                pending: answered.length === 0,
               },
             };
-          }
-          return {};
-        }),
-      } as never),
-    );
+            if (method === rpcMethods.appAgentAnswer) {
+              answered.push(payload);
+              return {
+                app: {
+                  ...app,
+                  agentAccess: {
+                    enabled: true,
+                    agentSyncIds: ["ag-1"],
+                    pending: false,
+                  },
+                },
+              };
+            }
+            if (method === rpcMethods.appList) return { apps: [app] };
+            return {};
+          }),
+        } as never),
+      );
+      return answered;
+    }
 
-    renderAt("/apps");
+    const requestButton = async () => {
+      const card = (await screen.findByText("Status Panel")).closest(
+        '[data-slot="app-card"]',
+      ) as HTMLElement;
+      return within(card).findByRole("button", { name: "Review request" });
+    };
 
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText(/Status Panel/)).toBeTruthy();
+    it("不自动弹窗：卡片上出现「处理授权」，点了才弹；答完提示就没了", async () => {
+      const answered = setupPendingRequest();
+      renderAt("/apps");
 
-    fireEvent.click(within(dialog).getByText("Alice"));
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: /^(allow|允许)$/i }),
-    );
+      const button = await requestButton();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      fireEvent.click(button);
 
-    await waitFor(() => {
-      expect(answered).toEqual([
-        { appId: "status-panel", allow: true, agentSyncIds: ["ag-1"] },
-      ]);
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByText(/Status Panel/)).toBeTruthy();
+      fireEvent.click(within(dialog).getByText("Alice"));
+      fireEvent.click(within(dialog).getByRole("button", { name: /^allow$/i }));
+
+      await waitFor(() => {
+        expect(answered).toEqual([
+          { appId: "status-panel", allow: true, agentSyncIds: ["ag-1"] },
+        ]);
+      });
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(
+          screen.queryByRole("button", { name: "Review request" }),
+        ).toBeNull();
+      });
+    });
+
+    it("关掉弹窗不算回答：提示留着，还能再点开", async () => {
+      const answered = setupPendingRequest();
+      renderAt("/apps");
+      fireEvent.click(await requestButton());
+      fireEvent.keyDown(await screen.findByRole("dialog"), { key: "Escape" });
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      fireEvent.click(await requestButton());
+      expect(await screen.findByRole("dialog")).toBeTruthy();
+      expect(answered).toEqual([]);
+    });
+
+    it("不在应用页时，导航「应用」上有等授权的条数", async () => {
+      setupPendingRequest();
+      renderAt("/overview");
+      const badge = await screen.findByTitle("1 app is waiting for access");
+      expect(badge.closest("a")?.getAttribute("href")).toBe("/apps");
     });
   });
 
@@ -631,6 +664,23 @@ describe("Console Apps page (/apps, /apps/:appId, /apps/web/:appId)", () => {
       expect(window.location.pathname).toBe("/apps/web-calc"),
     );
     expect(screen.queryByTestId("app-topbar")).toBeNull();
+  });
+
+  it("手机：详情的返回退回列表那一格，不再压一条", async () => {
+    mockViewport(true);
+    setupApi();
+    renderAt("/apps");
+    const entries = window.history.length;
+
+    fireEvent.click(await screen.findByText("Cost Calc"));
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/apps/web-calc"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /back/i }));
+
+    await waitFor(() => expect(window.location.pathname).toBe("/apps"));
+    expect(window.history.length).toBe(entries + 1);
+    expect((window.history.state as { idx?: number }).idx).toBe(0);
   });
 
   it("deep-linking to unknown /apps/:appId falls back to /apps with a notice", async () => {
@@ -750,6 +800,39 @@ describe("Console Apps page (/apps, /apps/:appId, /apps/web/:appId)", () => {
     renderAt("/apps");
     expect(await screen.findByText("Cost Calc")).toBeTruthy();
     expect(screen.queryByText(/not shared|未分享/i)).toBeNull();
+  });
+
+  it("有设备应答慢时，已经到手的应用先显示出来，不整页等骨架", async () => {
+    setupApi({ devices: [desktopDevice] });
+    let answer!: (val: unknown) => void;
+    mockedWithRelayClient.mockImplementation(async (_target, fn) =>
+      fn({
+        request: vi.fn(() => new Promise((resolve) => (answer = resolve))),
+      } as never),
+    );
+    renderAt("/apps");
+
+    // 上限要明显短于慢设备的 3 秒预算，否则测不出是不是等满了才画。
+    expect(
+      await screen.findByText("Cost Calc", {}, { timeout: 1_500 }),
+    ).toBeTruthy();
+    expect(screen.getByText("Status Panel")).toBeTruthy();
+    expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+
+    await act(async () => {
+      answer({
+        apps: [
+          {
+            id: "late-app",
+            name: "Late App",
+            kind: "program",
+            state: "running",
+          },
+        ],
+      });
+    });
+    expect(await screen.findByText("Late App")).toBeTruthy();
+    expect(screen.queryByText("Status Panel")).toBeNull();
   });
 
   it("holds loading instead of bouncing to not-found until target online device answers APP_LIST", async () => {

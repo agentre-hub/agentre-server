@@ -11,6 +11,7 @@ import {
 } from "@agentre-hub/agentre-ui";
 import { useBackDismiss } from "@/hooks/use-back-dismiss";
 import { PHONE_HEADER_BUTTON_CLASS } from "@/components/PhonePageHeader";
+import { ACCOUNT_PATH, isTopLevelPath } from "./navDestinations";
 
 /**
  * 手机外壳的导航件（规格 2026-11-05 手机 PWA「外壳与导航」）：左抽屉取代底部 TabBar。
@@ -21,38 +22,6 @@ import { PHONE_HEADER_BUTTON_CLASS } from "@/components/PhonePageHeader";
 const MobileDrawerContext = createContext<{ open: () => void } | null>(null);
 
 export const MobileDrawerProvider = MobileDrawerContext.Provider;
-
-/** 手机顶层页：页头左侧是 ☰。其余（对话、Agent 详情等）是返回。 */
-const TOP_LEVEL_PATHS = new Set([
-  "/overview",
-  "/chat",
-  "/issues",
-  "/org",
-  "/devices",
-  "/plugins",
-  "/apps",
-  "/settings",
-  "/account",
-]);
-
-/** 管理后台的七页：与控制台顶层页一样给 ☰；再深一层（账号详情）才是返回。 */
-const ADMIN_TOP_LEVEL_PATHS = new Set([
-  "/admin/overview",
-  "/admin/accounts",
-  "/admin/devices",
-  "/admin/connections",
-  "/admin/usage",
-  "/admin/settings",
-  "/admin/audit",
-]);
-
-function isTopLevelPath(pathname: string): boolean {
-  const normalized =
-    pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
-  return (
-    TOP_LEVEL_PATHS.has(normalized) || ADMIN_TOP_LEVEL_PATHS.has(normalized)
-  );
-}
 
 /**
  * `/chat?axis=machine&machine=<设备>` 是从设备详情「查看这台机器的对话」下钻进来的
@@ -225,7 +194,7 @@ export function DrawerSectionLabel({ children }: { children: ReactNode }) {
 export function DrawerAccount({ name, email }: MobileDrawerAccount) {
   return (
     <Link
-      to="/account"
+      to={ACCOUNT_PATH}
       className="flex min-h-[52px] items-center gap-3 rounded-md px-2 hover:bg-rail-accent focus-visible:focus-outline outline-none"
     >
       <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary-soft text-sm font-semibold text-primary-text">

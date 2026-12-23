@@ -1,9 +1,7 @@
 import { useEffect, useState, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
-import { RotateCw } from "lucide-react";
 
-import { Button } from "@agentre-hub/agentre-ui";
-import { reloadPage } from "@/hooks/use-update-available";
+import { ReloadNotice } from "@/components/ReloadNotice";
 
 type PageModule = { default: ComponentType };
 
@@ -95,18 +93,7 @@ export function lazyPage(load: () => Promise<PageModule>): PreloadablePage {
 /** 分包没取到时铺满视口的那一屏：一句话 + 44px 的「重新加载」。 */
 function PageLoadFailed() {
   const { t } = useTranslation();
-  return (
-    <div
-      role="alert"
-      className="fixed inset-0 flex flex-col items-center justify-center gap-4 bg-sheet px-6 text-center"
-    >
-      <p className="text-prose text-foreground">{t("common.pageLoadFailed")}</p>
-      <Button className="h-11 px-5" onClick={reloadPage}>
-        <RotateCw className="size-4" aria-hidden="true" />
-        {t("common.reload")}
-      </Button>
-    </div>
-  );
+  return <ReloadNotice fullScreen title={t("common.pageLoadFailed")} />;
 }
 
 /**

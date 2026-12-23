@@ -1,6 +1,6 @@
 {
-  "loadFailedWhat": "The automations didn't load.",
-  "runsFailedWhat": "The run log didn't load.",
+  "loadFailedWhat": "The automations didn't load",
+  "runsFailedWhat": "The run log didn't load",
   "unknownDevice": "the execution device",
   "toast": {
     "created": "Automation \"{{name}}\" created.",

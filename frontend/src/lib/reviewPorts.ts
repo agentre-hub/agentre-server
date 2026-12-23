@@ -73,6 +73,8 @@ import {
   fetchDevices,
   type DeviceItem,
 } from "@/lib/devices";
+import { loadCardDraft, saveCardDraft } from "@/lib/cardDrafts";
+import { describeFailure } from "@/lib/describeFailure";
 import { dispatchNewConversation, fetchDispatchPlan } from "@/lib/dispatch";
 import {
   extractGitErrorData,
@@ -149,6 +151,8 @@ import {
 
 /** 交付说明在共享审阅组件中的伪附件标识（与 agentre-ui deliverables-view.tsx 一致）。 */
 const NOTE_KEY = "__note__";
+/** 草稿存储的分区名；对话用自己的编号分区，不会撞上。 */
+const INPUT_DRAFT_SCOPE = "review-input";
 
 type FileAtResult = Awaited<ReturnType<NonNullable<ReviewPorts["fileAt"]>>>;
 type ReplyThreadInput = Parameters<ReviewPorts["reply"]>[2];
@@ -2180,12 +2184,25 @@ export function createWebReviewPorts(): ReviewPorts {
       return delivery ? { delivery } : undefined;
     },
 
+    commentPublishesDrafts: true,
+
+    describeFailure(err: unknown, what: string) {
+      const failure = describeFailure(err, { t: i18n.t.bind(i18n), what });
+      return { message: failure.message, detail: failure.diagnostic };
+    },
+
+    // 没发出去的意见、回复与行评论：与对话卡片草稿同一处本机存储，登出时一起清掉。
+    loadInputDraft: (key) => loadCardDraft(INPUT_DRAFT_SCOPE, key),
+    saveInputDraft: (key, values) =>
+      saveCardDraft(INPUT_DRAFT_SCOPE, key, values),
+
     async comment(
       id: string,
       input: CommentReviewInput,
     ): Promise<void | ActionResult> {
       const res = await createReviewComment(id, {
         body: input.body,
+        ...(input.publishDrafts ? { publish_drafts: true } : {}),
         ...(input.attachments?.length
           ? { attachments: input.attachments.map(toAttachmentInput) }
           : {}),
@@ -2201,7 +2218,11 @@ export function createWebReviewPorts(): ReviewPorts {
       return delivery ? { delivery } : undefined;
     },
 
-    async setReviewer(id: string, agentId: string, on: boolean): Promise<void> {
+    async setReviewer(
+      id: string,
+      agentId: string,
+      on: boolean,
+    ): Promise<void | ActionResult> {
       // 移开前记下这位审阅者正在审的会话：移开成功后随之停止，被拒绝时不停。
       // 读不到详情时只是不停会话，不挡移开本身。
       let stopReviewer: (() => Promise<unknown>) | undefined;
@@ -2234,9 +2255,8 @@ export function createWebReviewPorts(): ReviewPorts {
         res.deliveries,
       );
       emit();
-      if (delivery?.state === "failed") {
-        throw new Error(delivery.error || i18n.t("reviews.delivery.failed"));
-      }
+      // 人已经加上或移开；消息没送到由投递结果说，不能报成「没能移开」。
+      return delivery ? { delivery } : undefined;
     },
 
     async withdraw(id: string, messageId: string): Promise<WithdrawResult> {

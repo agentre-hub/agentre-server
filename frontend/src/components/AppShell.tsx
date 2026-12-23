@@ -27,6 +27,11 @@ import {
   MobileDrawerProvider,
   MobileNavButton,
 } from "@/components/console";
+import {
+  CHAT_PATH,
+  DRAWER_MAIN,
+  DRAWER_MORE,
+} from "@/components/console/navDestinations";
 import { useIsMobile } from "@/components/use-is-mobile";
 import { useKeyboardViewport } from "@/components/use-keyboard-viewport";
 import UpdateAvailableBar from "@/components/UpdateAvailableBar";
@@ -39,6 +44,7 @@ import {
   AccountChannelMirrorChanged,
   AccountChannelSyncVersion,
 } from "@/lib/accountChannel";
+import { fetchPendingAppAccessCount } from "@/lib/appAccess";
 import { deviceRoster, runsSessions } from "@/lib/devices";
 import { readNavCollapsed, writeNavCollapsed } from "@/lib/navCollapsed";
 import { attentionRoster, type AttentionCounts } from "@/lib/attentionCount";
@@ -47,20 +53,6 @@ import {
   subscribeReviewLiveWaitingChanges,
 } from "@/lib/reviews";
 import { agentreLogoUrl, cn } from "@agentre-hub/agentre-ui";
-
-/** 手机抽屉里的两组目的地（规格 2026-11-05「外壳与导航」），顺序即显示顺序。 */
-const CHAT_PATH = "/chat";
-const DRAWER_MAIN = [
-  "/chat",
-  "/issues",
-  "/reviews",
-  "/org",
-  "/devices",
-  "/automations",
-  "/plugins",
-  "/apps",
-];
-const DRAWER_MORE = ["/overview", "/settings"];
 
 /** /v1/devices 只取算设备 Meta 需要的字段。 */
 interface DeviceMeta {
@@ -190,6 +182,8 @@ export default function AppShell({
   const [attention, setAttention] = useState<AttentionCounts | null>(null);
   // 待我处理的审阅条数（null = 还没取到 / 取不到，不画角标）。
   const [reviewNeedsMe, setReviewNeedsMe] = useState<number | null>(null);
+  // 等授权的应用个数（null = 还没取到 / 取不到，不画角标）。
+  const [appAccess, setAppAccess] = useState<number | null>(null);
   // 收起态从本机偏好起手，而不是每次进来都从展开开始：这是每天要重做一遍的选择。
   const [navCollapsed, setNavCollapsed] = useState(readNavCollapsed);
   const toggleNav = useCallback(() => {
@@ -290,6 +284,20 @@ export default function AppShell({
     [reloadReviewNeedsMe],
   );
 
+  const reloadAppAccess = useCallback(() => {
+    fetchPendingAppAccessCount()
+      .then(setAppAccess)
+      .catch(() => {});
+  }, []);
+  useAliveEffect((alive) => {
+    fetchPendingAppAccessCount()
+      .then((count) => {
+        if (alive()) setAppAccess(count);
+      })
+      .catch(() => {});
+  }, []);
+  useAccountChannel([AccountChannelDevicePresence], reloadAppAccess);
+
   /*
     角标上那一个数字，与拆开说明它的那句话。
 
@@ -333,8 +341,7 @@ export default function AppShell({
   const NAV_ITEMS: NavItem[] = [
     {
       to: "/overview",
-      labelKey: "nav.overview",
-      drawerLabelKey: "nav.stats",
+      labelKey: "nav.stats",
       Icon: LayoutDashboard,
     },
     {
@@ -370,7 +377,15 @@ export default function AppShell({
     // 也照桌面端（对话 → 看板 → 组织 → 自动化）。
     { to: "/automations", labelKey: "nav.automations", Icon: Zap },
     { to: "/plugins", labelKey: "nav.plugins", Icon: Puzzle },
-    { to: "/apps", labelKey: "nav.apps", Icon: LayoutGrid },
+    {
+      to: "/apps",
+      labelKey: "nav.apps",
+      Icon: LayoutGrid,
+      badge: appAccess,
+      badgeLabel: appAccess
+        ? t("appShell.nav.appAccessBadge", { count: appAccess })
+        : null,
+    },
     { to: "/settings", labelKey: "nav.settings", Icon: SettingsIcon },
   ];
 

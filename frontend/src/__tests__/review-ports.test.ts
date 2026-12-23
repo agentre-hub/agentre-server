@@ -9,6 +9,7 @@ import {
 
 import i18n from "@/i18n";
 import { ApiError } from "@/lib/api";
+import { clearAllCardDrafts } from "@/lib/cardDrafts";
 import { RelayError } from "@/lib/relayClient";
 import type { RelayListener } from "@/lib/relayClientPool";
 import { conversationTarget, machineTarget } from "@/lib/relayTarget";
@@ -41,7 +42,8 @@ vi.mock("@/lib/relayClientPool", () => ({
 
 const fetchDispatchPlanMock = vi.fn();
 const dispatchNewConversationMock = vi.fn();
-vi.mock("@/lib/dispatch", () => ({
+vi.mock("@/lib/dispatch", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/dispatch")>()),
   fetchDispatchPlan: (...args: unknown[]) => fetchDispatchPlanMock(...args),
   dispatchNewConversation: (...args: unknown[]) =>
     dispatchNewConversationMock(...args),
@@ -595,6 +597,46 @@ describe("createWebReviewPorts", () => {
     const portsAfterReload = createWebReviewPorts();
     await portsAfterReload.comment("rev-1", { body: "single" });
     expect(relayReq).not.toHaveBeenCalled();
+  });
+
+  it("只写了行评论也能点「评论」：连同没提交的行评论一起发出，正文可以为空", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    installBaseApi((path, init) => {
+      if (path === "/v1/reviews/rev-1/comments" && init?.method === "POST") {
+        bodies.push(JSON.parse(String(init.body)));
+        return { sync_id: "c-1", version: 3, deliveries: [] };
+      }
+      return undefined;
+    });
+    const ports = createWebReviewPorts();
+    expect(ports.commentPublishesDrafts).toBe(true);
+
+    await ports.comment("rev-1", { body: "", publishDrafts: true });
+    await ports.comment("rev-1", { body: "普通评论" });
+
+    expect(bodies[0]).toMatchObject({ body: "", publish_drafts: true });
+    expect(bodies[1]).not.toHaveProperty("publish_drafts");
+  });
+
+  it("失败按本站的分类说明原因，原文留给详情", () => {
+    const failure = createWebReviewPorts().describeFailure?.(
+      new TypeError("Failed to fetch"),
+      "回复没发出去",
+    );
+    expect(failure?.message).toContain("回复没发出去");
+    expect(failure?.message).not.toContain("Failed to fetch");
+    expect(failure?.detail).toContain("Failed to fetch");
+  });
+
+  it("没发出去的内容存在本机，登出时一起清掉", () => {
+    const ports = createWebReviewPorts();
+    ports.saveInputDraft?.("review:rev-1:submit", { body: "写了一半" });
+    expect(
+      createWebReviewPorts().loadInputDraft?.("review:rev-1:submit"),
+    ).toEqual({ body: "写了一半" });
+
+    clearAllCardDrafts();
+    expect(ports.loadInputDraft?.("review:rev-1:submit")).toBeUndefined();
   });
 
   it("全部认可：跳过本轮已移除的条目，按生效标记判断（与桌面端一致）", async () => {

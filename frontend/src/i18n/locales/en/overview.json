@@ -4,7 +4,6 @@
   "noRunnableDevice": "No device can run it right now",
   "noAvailableTarget": "No device can run it right now",
   "stats": {
-    "pageTitle": "Activity stats",
     "range": {
       "label": "Stats range",
       "7d": "Last 7 days",

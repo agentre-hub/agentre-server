@@ -247,8 +247,12 @@ export function useSessionCLIModel({
   const listCLIModels = useCallback(
     async ({ refresh }: { refresh: boolean }) => {
       if (!profile) return { models: [] };
-      if (!carrierOnline)
-        throw new Error(t("session.composerControls.cliModelsCarrierOffline"));
+      if (!carrierOnline) {
+        return {
+          models: [],
+          notice: t("session.composerControls.cliModelsCarrierOffline"),
+        };
+      }
       // 可执行文件路径是「设备 × 运行时」的覆盖：取承载机上这种运行时那一份（没配 = 空，
       // 按 PATH 找）。
       const cliPath = await deviceCLIPath(

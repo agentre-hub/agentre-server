@@ -5,7 +5,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { edgeClasses } from "./helpers/edge-classes";
@@ -85,11 +85,25 @@ const agentred = {
   is_this_device: false,
 };
 
+function Probe() {
+  const navigate = useNavigate();
+  const { pathname, search } = useLocation();
+  return (
+    <>
+      <span data-testid="where">{pathname + search}</span>
+      <button type="button" onClick={() => void navigate(-1)}>
+        browser-back
+      </button>
+    </>
+  );
+}
+
 function renderSettings(path = "/settings") {
   return render(
-    <MemoryRouter initialEntries={[path]}>
+    <MemoryRouter initialEntries={["/prev", path]} initialIndex={1}>
       <ThemeProvider>
         <Settings />
+        <Probe />
       </ThemeProvider>
     </MemoryRouter>,
   );
@@ -128,9 +142,10 @@ describe("Settings", () => {
   it("contains only the LLM provider and engine profile sections backed by shared panels", async () => {
     renderSettings();
 
-    expect(
-      await screen.findByRole("heading", { level: 1, name: "Settings" }),
-    ).toBeTruthy();
+    // 页名只在顶栏说一次，正文不再重复一个大标题。
+    const topbar = await screen.findByTestId("app-topbar");
+    expect(within(topbar).getByText("Settings")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Settings" })).toBeNull();
     const providers = screen.getByRole("tab", { name: "LLM providers" });
     const profiles = screen.getByRole("tab", { name: "Engine profiles" });
     expect(providers.getAttribute("aria-selected")).toBe("true");
@@ -372,6 +387,30 @@ describe("Settings", () => {
     await waitFor(() =>
       expect(providers.getAttribute("aria-selected")).toBe("true"),
     );
+  });
+
+  it("writes the section into the address the phone uses too, so reload and back land on the same section", async () => {
+    const selected = () =>
+      screen.getByRole("tab", { selected: true }).textContent;
+    const first = renderSettings();
+    await screen.findByRole("tab", { name: "LLM providers", selected: true });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Engine profiles" }));
+    await waitFor(() => expect(selected()).toBe("Engine profiles"));
+    const where = screen.getByTestId("where").textContent!;
+    expect(where).toBe("/settings?section=engine-profiles");
+
+    fireEvent.click(screen.getByText("browser-back"));
+    await waitFor(() => expect(selected()).toBe("LLM providers"));
+    first.unmount();
+
+    renderSettings(where);
+    expect(
+      await screen.findByRole("tab", {
+        name: "Engine profiles",
+        selected: true,
+      }),
+    ).toBeTruthy();
   });
 
   it("the empty provider list links to the engine profiles section", async () => {

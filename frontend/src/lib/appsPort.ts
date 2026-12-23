@@ -32,6 +32,7 @@ import { rpcMethods } from "@agentre-hub/agentre-wire";
 import type { MessageShape } from "@bufbuild/protobuf";
 
 import { api, ApiError } from "@/lib/api";
+import { deviceFactsRoster } from "@/lib/appAccess";
 import {
   deviceDisplayName,
   deviceRoster,
@@ -52,7 +53,10 @@ import { machineTarget } from "@/lib/relayTarget";
 import { sha256Hex } from "@/lib/sha256";
 
 const APP_LIST_TIMEOUT_MS = 15_000;
+/** 手上什么都没有时，最多等在线设备这么久。 */
 const APP_LIST_BUDGET_MS = 3_000;
+/** 手上已有可画的时，只等在线设备这么久：够快的赶得上这一屏，不会先画一遍旧状态。 */
+const APP_LIST_GRACE_MS = 250;
 const APP_CONTROL_TIMEOUT_MS = 60_000;
 const APP_OPEN_TIMEOUT_MS = 30_000;
 const APP_LOG_TIMEOUT_MS = 30_000;
@@ -97,7 +101,7 @@ interface LiveAppConfig {
   missingConfig: string[];
 }
 
-interface WireDeviceFactsEntry {
+export interface WireDeviceFactsEntry {
   device_id: number;
   fingerprint: string;
   name: string;
@@ -551,6 +555,11 @@ export function createConsoleAppsPort(
   const webHtmlById = new Map<string, string>();
   const sharesByKey = new Map<string, WireAppShare>();
   const liveAppOverlay = new Map<string, { at: number; app: WireDeviceApp }>();
+  /** 每台设备上一次亲口答的 APP_LIST：这一次它还没应答时，比更旧的上报可信。 */
+  const lastLiveByFp = new Map<
+    string,
+    { startedAt: number; apps: WireDeviceApp[] }
+  >();
   const needsUpgradeFingerprints = new Set<string>();
   const activeBudgetTimers = new Set<ReturnType<typeof setTimeout>>();
 
@@ -788,10 +797,10 @@ export function createConsoleAppsPort(
         .then((res) => ({ ok: true as const, shares: res.shares ?? [] }))
         .catch(() => ({ ok: false as const, shares: [] as WireAppShare[] }));
 
-      const [devices, factsRes, fetchedWebRows, sharesOutcome] =
+      const [devices, factsDevices, fetchedWebRows, sharesOutcome] =
         await Promise.all([
           loadDevices(),
-          api<{ devices?: WireDeviceFactsEntry[] }>("/v1/devices/facts"),
+          deviceFactsRoster.fresh(),
           shouldFetchWebApps ? fetchWorkspaceWebApps() : Promise.resolve(null),
           sharesPromise,
         ]);
@@ -829,7 +838,9 @@ export function createConsoleAppsPort(
       );
 
       // 对在线设备并行发起 APP_LIST，保持 15 秒 RPC 超时避免误触发 relayClient 断连计数；
-      // 但列表渲染只等待约 3 秒预算，超时未回的设备先用 facts 渲染，晚到应答在仍为最新请求时补刷该设备行。
+      // 但列表渲染不陪慢设备等到底：手上一有可画的就交出去，未回的设备先用它上次的应答或
+      // facts（取较新的），晚到应答在仍为最新请求时补刷该设备行；什么都没有时继续等到预算
+      // 用完，不谎报「没有应用」。
       const liveByFp = new Map<
         string,
         { startedAt: number; apps: WireDeviceApp[] }
@@ -837,20 +848,51 @@ export function createConsoleAppsPort(
       const upgradeFps = new Set<string>();
       const onlineDevices = executionDevices.filter((d) => d.online);
       const pendingFps = new Set(onlineDevices.map((d) => d.fingerprint));
-      let budgetElapsed = false;
+      let delivered = false;
+      let graceElapsed = false;
+      let deliver = () => {};
 
-      const notifyLate = () => {
-        if (!budgetElapsed || seq !== listSeq) return;
+      // 这一次还没应答的设备：上次亲口答的若比 facts 新就先用它；失败或不支持的仍回落 facts。
+      const answersInHand = () => {
+        const merged = new Map(liveByFp);
+        for (const fp of pendingFps) {
+          const last = lastLiveByFp.get(fp);
+          const reportedAt =
+            factsDevices.find((d) => d.fingerprint === fp)?.reported_at ?? 0;
+          if (last && last.startedAt >= reportedAt) merged.set(fp, last);
+        }
+        return merged;
+      };
+      const assemble = (isLatest: boolean) =>
+        assembleApps({
+          deviceByFp,
+          factsDevices,
+          webRows,
+          effectiveShares,
+          liveByFp: answersInHand(),
+          upgradeFps,
+          isLatest,
+        });
+      const deliverIfPaintable = () => {
+        if (graceElapsed && assemble(false).length > 0) deliver();
+      };
+
+      const onDeviceAnswered = () => {
+        if (!delivered) {
+          deliverIfPaintable();
+          return;
+        }
+        if (seq !== listSeq) return;
         const meta: AppsListMeta = { pendingDeviceFps: new Set(pendingFps) };
         lastListMeta = meta;
         if (!onLateAppsUpdate) return;
         const updated = assembleApps({
           deviceByFp,
-          factsDevices: factsRes.devices ?? [],
+          factsDevices,
           webRows: webRowsCache ?? webRows,
           effectiveShares:
             sharesByKey.size > 0 ? new Map(sharesByKey) : effectiveShares,
-          liveByFp,
+          liveByFp: answersInHand(),
           upgradeFps,
           isLatest: true,
         });
@@ -870,7 +912,12 @@ export function createConsoleAppsPort(
               ),
           );
           const list = (res.apps ?? []).map(protoAppToWire);
-          liveByFp.set(dev.fingerprint, { startedAt, apps: list });
+          const answer = { startedAt, apps: list };
+          liveByFp.set(dev.fingerprint, answer);
+          const last = lastLiveByFp.get(dev.fingerprint);
+          if (!last || last.startedAt <= startedAt) {
+            lastLiveByFp.set(dev.fingerprint, answer);
+          }
         } catch (err) {
           if (
             err instanceof RelayError &&
@@ -880,21 +927,30 @@ export function createConsoleAppsPort(
           }
         } finally {
           pendingFps.delete(dev.fingerprint);
-          notifyLate();
+          onDeviceAnswered();
         }
       });
 
       if (appListPromises.length > 0) {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const budgetPromise = new Promise<void>((resolve) => {
-          timer = setTimeout(() => {
-            budgetElapsed = true;
-            resolve();
-          }, APP_LIST_BUDGET_MS);
+        const timers: ReturnType<typeof setTimeout>[] = [];
+        const after = (ms: number, fn: () => void) => {
+          const timer = setTimeout(fn, ms);
+          timers.push(timer);
           activeBudgetTimers.add(timer);
+        };
+        const enough = new Promise<void>((resolve) => {
+          deliver = () => {
+            delivered = true;
+            resolve();
+          };
+          after(APP_LIST_BUDGET_MS, deliver);
+          after(APP_LIST_GRACE_MS, () => {
+            graceElapsed = true;
+            deliverIfPaintable();
+          });
         });
-        await Promise.race([Promise.all(appListPromises), budgetPromise]);
-        if (timer !== undefined) {
+        await Promise.race([Promise.all(appListPromises), enough]);
+        for (const timer of timers) {
           clearTimeout(timer);
           activeBudgetTimers.delete(timer);
         }
@@ -905,15 +961,7 @@ export function createConsoleAppsPort(
       }
 
       // 过期响应守卫：较晚发起的 listApps 已开始时，不覆盖更新后的缓存。
-      return assembleApps({
-        deviceByFp,
-        factsDevices: factsRes.devices ?? [],
-        webRows,
-        effectiveShares,
-        liveByFp,
-        upgradeFps,
-        isLatest: seq === listSeq,
-      });
+      return assemble(seq === listSeq);
     },
 
     async getApp(id: string): Promise<AppView | null> {
@@ -1010,6 +1058,8 @@ export function createConsoleAppsPort(
       }
       appsById.delete(id);
       liveAppOverlay.delete(id);
+      const last = lastLiveByFp.get(target.deviceFingerprint);
+      if (last) last.apps = last.apps.filter((a) => a.id !== target.rawAppId);
 
       // 删除程序应用后尽力清理服务端分享记录，不阻断删除成功反馈。
       try {
@@ -1461,6 +1511,7 @@ export function createConsoleAppsPort(
       webHtmlById.clear();
       sharesByKey.clear();
       webRowsCache = null;
+      lastLiveByFp.clear();
       loadedWebAppsSeq = 0;
       webAppsInvalidationSeq = 1;
     },

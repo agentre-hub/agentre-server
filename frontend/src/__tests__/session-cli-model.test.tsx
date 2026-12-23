@@ -518,9 +518,11 @@ describe("会话模型 pill · 切换写到哪", () => {
 
     await pickOption(/CLI Opus/);
 
-    expect(
-      await screen.findByText(/Switch did not take effect: .*carrier says no/),
-    ).toBeTruthy();
+    expect(await screen.findByText(/Switch did not take effect/)).toBeTruthy();
+    // 机器原文只在默认折叠的「详情」里。
+    expect(screen.getByText(/carrier says no/).closest("details")?.open).toBe(
+      false,
+    );
     expect(pill().textContent).toContain("Follow agent binding · CLI Sonnet");
   });
 
@@ -566,7 +568,7 @@ describe("会话模型 pill · 切换写到哪", () => {
     expect(screen.queryByText(/Switch did not take effect/)).toBeNull();
   });
 
-  it("Given agentred 的 CLI 拒绝了这个模型 When 选 Then 不写任何一台，弹层底部写 CLI 原文", async () => {
+  it("Given agentred 的 CLI 拒绝了这个模型 When 选 Then 不写任何一台，弹层底部说没生效、原文在详情里", async () => {
     wire({
       carrierKind: "agentred",
       origin: "fp-origin",
@@ -579,11 +581,10 @@ describe("会话模型 pill · 切换写到哪", () => {
 
     await pickOption(/CLI Opus/);
 
+    expect(await screen.findByText(/Switch did not take effect/)).toBeTruthy();
     expect(
-      await screen.findByText(
-        /Switch did not take effect: .*model opus not found/,
-      ),
-    ).toBeTruthy();
+      screen.getByText(/model opus not found/).closest("details")?.open,
+    ).toBe(false);
     expect(calls(rpcMethods.setSessionCLIModel)).toHaveLength(0);
     expect(mockWriteOrigin).not.toHaveBeenCalled();
     expect(pill().textContent).toContain("Follow agent binding · CLI Sonnet");

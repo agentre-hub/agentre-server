@@ -1267,6 +1267,141 @@ describe("createConsoleAppsPort", () => {
     expect(lateUpdates).toHaveLength(1);
   });
 
+  describe("列出应用时有设备应答慢", () => {
+    const programApp = (id: string, state: string) => ({
+      id,
+      name: id,
+      kind: "program",
+      state,
+    });
+
+    /** 一台在线设备，APP_LIST 由用例决定何时应答。 */
+    function setupSlowDevice(opts: {
+      factsApps?: unknown[];
+      webApps?: unknown[];
+    }) {
+      vi.useFakeTimers();
+      mockedApi.mockImplementation(async (path: string) => {
+        if (path === "/v1/devices") return { devices: [sampleDevices[0]] };
+        if (path === "/v1/devices/facts") {
+          return {
+            devices: [
+              {
+                device_id: 11,
+                fingerprint: "fp-desktop",
+                name: "Home Mac",
+                kind: "desktop",
+                reported: true,
+                reported_at: 1700000000000,
+                report: { apps: opts.factsApps ?? [] },
+              },
+            ],
+          };
+        }
+        if (path === "/v1/workspace/web-apps") {
+          return { web_apps: opts.webApps ?? [] };
+        }
+        if (path === "/v1/app-shares") return { shares: [] };
+        throw new Error(`unexpected api: ${path}`);
+      });
+      const answers: Array<(v: { apps: unknown[] }) => void> = [];
+      mockedWithRelayClient.mockImplementation(async (_target, fn) =>
+        fn({
+          request: vi.fn(
+            () => new Promise((resolve) => answers.push(resolve as never)),
+          ),
+        } as never),
+      );
+      const late: Array<Array<{ id: string; state?: string }>> = [];
+      const port = createConsoleAppsPort({
+        onLateAppsUpdate: (apps) => late.push(apps),
+      });
+      return { port, answers, late };
+    }
+
+    const webApp = {
+      sync_id: "web-1",
+      version: 1,
+      updated_at: 1,
+      payload: { name: "Cost Calc", icon: "", html: "<p/>" },
+    };
+
+    it("先交出手上已有的，不等到 3 秒；设备应答后再补", async () => {
+      const { port, answers, late } = setupSlowDevice({
+        factsApps: [programApp("panel", "stopped")],
+        webApps: [webApp],
+      });
+      let first: Array<{ id: string; state?: string }> | null = null;
+      void port.listApps().then((list) => (first = list));
+      await vi.advanceTimersByTimeAsync(500);
+
+      expect(first!.map((a) => a.id)).toEqual(
+        expect.arrayContaining([
+          "web-1",
+          encodeProgramAppId("fp-desktop", "panel"),
+        ]),
+      );
+      expect(port.getLastListMeta().pendingDeviceFps).toEqual(
+        new Set(["fp-desktop"]),
+      );
+
+      answers[0]({ apps: [programApp("panel", "running")] });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(late).toHaveLength(1);
+      expect(
+        late[0].find((a) => a.id === encodeProgramAppId("fp-desktop", "panel"))
+          ?.state,
+      ).toBe("running");
+      expect(port.getLastListMeta().pendingDeviceFps.size).toBe(0);
+    });
+
+    it("手上什么都没有时继续等，不谎报「没有应用」；应答一到就交出", async () => {
+      const { port, answers, late } = setupSlowDevice({});
+      let first: unknown[] | null = null;
+      void port.listApps().then((list) => (first = list));
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(first).toBeNull();
+
+      answers[0]({ apps: [programApp("panel", "running")] });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(first).toHaveLength(1);
+      expect(late).toHaveLength(0);
+    });
+
+    it("第一屏落屏之前又触发了一次刷新，后一次同样不等满 3 秒", async () => {
+      const { port } = setupSlowDevice({ webApps: [webApp] });
+      void port.listApps();
+      await vi.advanceTimersByTimeAsync(300);
+      let second: unknown[] | null = null;
+      void port.listApps().then((list) => (second = list));
+      await vi.advanceTimersByTimeAsync(300);
+      expect(second).toHaveLength(1);
+    });
+
+    it("设备答过一次之后，再刷新时它应答慢：先用它上次亲口答的，不退回更旧的上报", async () => {
+      const { port, answers } = setupSlowDevice({
+        factsApps: [
+          programApp("panel", "stopped"),
+          programApp("gone", "running"),
+        ],
+      });
+      const initial = port.listApps();
+      await vi.advanceTimersByTimeAsync(0);
+      answers[0]({ apps: [programApp("panel", "running")] });
+      await initial;
+
+      let second: Array<{ id: string; state?: string }> | null = null;
+      void port.listApps().then((list) => (second = list));
+      await vi.advanceTimersByTimeAsync(300);
+      expect(second!.map((a) => [a.id, a.state])).toEqual([
+        [encodeProgramAppId("fp-desktop", "panel"), "running"],
+      ]);
+      expect(port.getLastListMeta().pendingDeviceFps).toEqual(
+        new Set(["fp-desktop"]),
+      );
+    });
+  });
+
   it("D: preserves last known shares when /v1/app-shares fails and leaves share undefined when none known yet", async () => {
     let sharesShouldFail = true;
     mockedApi.mockImplementation(async (path: string) => {

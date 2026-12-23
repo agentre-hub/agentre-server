@@ -97,6 +97,9 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   update_settings: "adminAudit.actions.update_settings",
 };
 
+/** 手机上时间与操作者之间的连接符：代码拼的，不是译文的一部分。 */
+const META_SEP = " · ";
+
 /** 破坏性操作：封禁与删除账号用 destructive 字色，其余保持正常字色。 */
 const DESTRUCTIVE = new Set<string>(["ban", "delete_account"]);
 
@@ -224,17 +227,14 @@ function useValueText() {
   );
 }
 
-/** 展开后的那一格：设置项逐条「改前 → 改后」，封禁是原因原文。 */
-function DetailBody({ detail }: { detail: AuditDetail }) {
+/** 展开后的那一格：设置项逐条「改前 → 改后」，封禁是原因原文；手机上再加一行 IP。 */
+function DetailBody({ detail, ip }: { detail: AuditDetail; ip?: string }) {
   const { t } = useTranslation();
   const valueText = useValueText();
-  const grid =
-    "grid grid-cols-[minmax(0,180px)_minmax(0,1fr)] gap-x-6 gap-y-1.5 text-xs";
-
-  if (detail.changes.length > 0) {
-    return (
-      <dl className={grid}>
-        {detail.changes.map((change, index) => (
+  return (
+    <dl className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-x-4 gap-y-1.5 text-xs md:grid-cols-[minmax(0,180px)_minmax(0,1fr)] md:gap-x-6">
+      {detail.changes.length > 0 ? (
+        detail.changes.map((change, index) => (
           <Fragment key={`${change.field}-${index}`}>
             <dt className="text-muted-foreground">
               {t(`adminSettings.fields.${change.field}`, {
@@ -255,33 +255,66 @@ function DetailBody({ detail }: { detail: AuditDetail }) {
               </span>
             </dd>
           </Fragment>
-        ))}
-      </dl>
-    );
-  }
+        ))
+      ) : detail.reason !== undefined ? (
+        <>
+          <dt className="text-muted-foreground">
+            {t("adminAudit.detail.reason")}
+          </dt>
+          <dd className="break-words whitespace-pre-wrap text-foreground">
+            {valueText(REASON_FIELD, detail.reason)}
+          </dd>
+        </>
+      ) : null}
+      {ip ? (
+        <>
+          <dt className="text-muted-foreground">
+            {t("adminAudit.columns.ip")}
+          </dt>
+          <dd className="font-mono text-2xs text-muted-foreground">{ip}</dd>
+        </>
+      ) : null}
+    </dl>
+  );
+}
 
-  if (detail.reason !== undefined) {
-    return (
-      <dl className={grid}>
-        <dt className="text-muted-foreground">
-          {t("adminAudit.detail.reason")}
-        </dt>
-        <dd className="whitespace-pre-wrap break-words text-foreground">
-          {valueText(REASON_FIELD, detail.reason)}
-        </dd>
-      </dl>
-    );
-  }
-
-  return null;
+/** 操作名：破坏性的用 destructive 字色；认不出的（服务端先上线了新动作）原样显示。 */
+function ActionLabel({ action }: { action: string }) {
+  const { t } = useTranslation();
+  const labelKey = (ACTION_LABELS as Record<string, string>)[action];
+  return (
+    <span
+      className={cn(
+        "font-medium",
+        DESTRUCTIVE.has(action) ? "text-destructive-text" : "text-foreground",
+      )}
+    >
+      {labelKey ? t(labelKey) : action}
+    </span>
+  );
 }
 
 /** 表头单元格与普通单元格的字阶（表头 12px muted，正文 12px）。 */
 const TH = "h-9 px-3 text-xs font-medium text-muted-foreground";
 const TD = "px-3 py-2.5 text-xs text-foreground";
 
-/** 首屏骨架：按真实行的形状摆（展开钮 + 时间 + 操作者 + 操作 + 对象 + IP）。 */
-function AuditSkeleton() {
+/** 首屏骨架：按真实行的形状摆（展开钮 + 时间 + 操作者 + 操作 + 对象 + IP；手机是两行）。 */
+function AuditSkeleton({ mobile }: { mobile: boolean }) {
+  if (mobile) {
+    return (
+      <div aria-hidden="true" className="flex flex-col gap-0.5">
+        {Array.from({ length: 8 }, (_, row) => (
+          <div
+            key={row}
+            className="flex min-h-[60px] flex-col justify-center gap-2 bg-field-fill px-3.5"
+          >
+            <Skeleton className="h-3 w-40" />
+            <Skeleton className="h-3 w-56" />
+          </div>
+        ))}
+      </div>
+    );
+  }
   return (
     <div aria-hidden="true" className="flex flex-col gap-1">
       {Array.from({ length: 8 }, (_, row) => (
@@ -301,18 +334,15 @@ function AuditSkeleton() {
 function AuditRow({
   item,
   open,
-  showIp,
   onToggle,
 }: {
   item: AuditEntry;
   open: boolean;
-  showIp: boolean;
   onToggle: (id: number) => void;
 }) {
   const { t, i18n } = useTranslation();
   const detail = readDetail(item.detail);
   const expandable = hasDetail(detail);
-  const labelKey = (ACTION_LABELS as Record<string, string>)[item.action];
   const object = auditObjectLabel(t, item);
 
   return (
@@ -347,36 +377,21 @@ function AuditRow({
           <AccountCell name={item.actor.name} email={item.actor.email} />
         </TableCell>
         <TableCell className={TD}>
-          <span
-            className={cn(
-              "font-medium",
-              DESTRUCTIVE.has(item.action)
-                ? "text-destructive-text"
-                : "text-foreground",
-            )}
-          >
-            {/* 认不出的动作（服务端先上线了新动作）就原样显示它的名字。 */}
-            {labelKey ? t(labelKey) : item.action}
-          </span>
+          <ActionLabel action={item.action} />
         </TableCell>
         <TableCell className={TD}>{object}</TableCell>
-        {showIp ? (
-          <TableCell
-            className={cn(TD, "font-mono text-2xs text-muted-foreground")}
-          >
-            {item.ip}
-          </TableCell>
-        ) : null}
+        <TableCell
+          className={cn(TD, "font-mono text-2xs text-muted-foreground")}
+        >
+          {item.ip}
+        </TableCell>
       </TableRow>
       {open && expandable ? (
         <TableRow
           data-testid={`audit-detail-${item.id}`}
           className="hover:bg-transparent"
         >
-          <TableCell
-            colSpan={showIp ? 6 : 5}
-            className="px-3 pt-0 pb-3 whitespace-normal"
-          >
+          <TableCell colSpan={6} className="px-3 pt-0 pb-3 whitespace-normal">
             <div className="ml-8 rounded-md bg-field-fill px-4 py-3">
               <DetailBody detail={detail} />
             </div>
@@ -384,6 +399,74 @@ function AuditRow({
         </TableRow>
       ) : null}
     </>
+  );
+}
+
+/**
+ * 手机上的一条：做了什么 · 对谁，下面是时间 · 操作者。有详情的整行可点、就地展开，IP 也
+ * 放进去；没有详情的就是一行字，不画箭头。
+ */
+function AuditCard({
+  item,
+  open,
+  onToggle,
+}: {
+  item: AuditEntry;
+  open: boolean;
+  onToggle: (id: number) => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const detail = readDetail(item.detail);
+  const expandable = hasDetail(detail);
+  const summary = (
+    <>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex min-w-0 items-baseline gap-2 text-aux">
+          <span className="shrink-0">
+            <ActionLabel action={item.action} />
+          </span>
+          <span className="min-w-0 truncate text-foreground">
+            {auditObjectLabel(t, item)}
+          </span>
+        </span>
+        <span className="truncate text-2xs text-muted-foreground">
+          {[formatDateTime(item.created_at, i18n.language), item.actor.name]
+            .filter(Boolean)
+            .join(META_SEP)}
+        </span>
+      </span>
+      {expandable ? (
+        <ChevronDown
+          className={cn(
+            "size-4 shrink-0 text-muted-foreground transition-transform",
+            open && "rotate-180",
+          )}
+          aria-hidden="true"
+        />
+      ) : null}
+    </>
+  );
+  const row = "flex min-h-11 w-full items-center gap-3 px-3.5 py-2.5 text-left";
+  return (
+    <li data-testid={`audit-row-${item.id}`} className="bg-field-fill">
+      {expandable ? (
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => onToggle(item.id)}
+          className={cn(row, "outline-none focus-visible:focus-outline-inset")}
+        >
+          {summary}
+        </button>
+      ) : (
+        <div className={row}>{summary}</div>
+      )}
+      {open && expandable ? (
+        <div className="px-3.5 pb-3">
+          <DetailBody detail={detail} ip={item.ip} />
+        </div>
+      ) : null}
+    </li>
   );
 }
 
@@ -555,7 +638,7 @@ export default function Audit() {
         ) : null}
 
         <div aria-busy={loading || undefined}>
-          {!data && !error ? <AuditSkeleton /> : null}
+          {!data && !error ? <AuditSkeleton mobile={isMobile} /> : null}
 
           {data && items.length === 0 ? (
             <EmptyState
@@ -566,7 +649,23 @@ export default function Audit() {
             />
           ) : null}
 
-          {items.length > 0 ? (
+          {items.length > 0 && isMobile ? (
+            <ul
+              data-testid="admin-audit-mobile-list"
+              className="flex flex-col gap-0.5 overflow-hidden rounded-lg"
+            >
+              {items.map((item) => (
+                <AuditCard
+                  key={item.id}
+                  item={item}
+                  open={expanded.has(item.id)}
+                  onToggle={toggle}
+                />
+              ))}
+            </ul>
+          ) : null}
+
+          {items.length > 0 && !isMobile ? (
             <Table data-testid="admin-audit-table">
               <TableHeader>
                 <TableRow>
@@ -583,11 +682,9 @@ export default function Audit() {
                   <TableHead className={TH}>
                     {t("adminAudit.columns.object")}
                   </TableHead>
-                  {isMobile ? null : (
-                    <TableHead className={TH}>
-                      {t("adminAudit.columns.ip")}
-                    </TableHead>
-                  )}
+                  <TableHead className={TH}>
+                    {t("adminAudit.columns.ip")}
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -596,7 +693,6 @@ export default function Audit() {
                     key={item.id}
                     item={item}
                     open={expanded.has(item.id)}
-                    showIp={!isMobile}
                     onToggle={toggle}
                   />
                 ))}

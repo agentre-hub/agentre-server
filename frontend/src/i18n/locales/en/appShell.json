@@ -27,7 +27,9 @@
     "reviewBadge": {
       "needsMe_one": "{{count}} review needs you",
       "needsMe_other": "{{count}} reviews need you"
-    }
+    },
+    "appAccessBadge_one": "{{count}} app is waiting for access",
+    "appAccessBadge_other": "{{count}} apps are waiting for access"
   },
   "drawer": {
     "title": "Navigation menu",

@@ -189,6 +189,28 @@ describe("admin shell", () => {
     ).toBeTruthy();
   });
 
+  it("Given a phone, When each admin destination is opened, Then its header has ☰ instead of back", async () => {
+    mockMobileViewport();
+    const first = renderAdmin("/admin/devices");
+    fireEvent.click(await screen.findByRole("button", { name: "Open menu" }));
+    const targets = within(await screen.findByRole("dialog"))
+      .getAllByRole("link")
+      .map((link) => link.getAttribute("href")!)
+      .filter((href) => href.startsWith("/admin/"));
+    first.unmount();
+    expect(targets).toHaveLength(ADMIN_NAV.length);
+
+    for (const path of targets) {
+      const view = renderAdmin(path);
+      const topbar = await screen.findByTestId("admin-topbar");
+      expect(
+        within(topbar).queryByRole("button", { name: "Open menu" }),
+        path,
+      ).not.toBeNull();
+      view.unmount();
+    }
+  });
+
   it("Given a phone on /admin/accounts/12, Then the header is back and it returns to the accounts list", async () => {
     mockMobileViewport();
     renderAdmin("/admin/accounts/12");

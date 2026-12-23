@@ -4,9 +4,10 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { ThemeProvider } from "@agentre-hub/agentre-ui";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { BrowserRouter, MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import AppShell from "@/components/AppShell";
@@ -295,6 +296,62 @@ describe("审阅页面、侧栏角标与看板胶囊", () => {
 
     expect(await screen.findByTestId("reviews-mobile-header")).toBeTruthy();
     expect(await screen.findByText("重构登录流程")).toBeTruthy();
+  });
+
+  it.each([false, true])(
+    "页名已在页头上，列表里不再画一遍标题（手机=%s）",
+    async (mobile) => {
+      mockMobile = mobile;
+      render(
+        <ThemeProvider>
+          <MemoryRouter initialEntries={["/reviews"]}>
+            <Routes>
+              <Route path="/reviews/:id?" element={<Reviews />} />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+      await screen.findByText("重构登录流程");
+      expect(
+        within(screen.getByTestId("app-sheet"))
+          .queryAllByRole("heading", { level: 1 })
+          .filter((h) => !h.closest("[data-slot=phone-page-header]")),
+      ).toEqual([]);
+    },
+  );
+
+  it("手机：详情只有页头一个返回，与系统返回同一条路，不再压一条列表", async () => {
+    mockMobile = true;
+    window.history.pushState(null, "", "/reviews");
+    render(
+      <ThemeProvider>
+        <BrowserRouter>
+          <Routes>
+            <Route path="/reviews/:id?" element={<Reviews />} />
+          </Routes>
+        </BrowserRouter>
+      </ThemeProvider>,
+    );
+    const entries = window.history.length;
+    fireEvent.click(await screen.findByText("重构登录流程"));
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/reviews/rev-1"),
+    );
+    const page = screen.getByTestId("reviews-page");
+    await waitFor(() =>
+      expect(
+        page.querySelectorAll(".lucide-arrow-left, .lucide-chevron-left"),
+      ).toHaveLength(1),
+    );
+    fireEvent.click(
+      within(screen.getByTestId("reviews-mobile-header")).getByRole("button", {
+        name: /back|返回/i,
+      }),
+    );
+
+    await waitFor(() => expect(window.location.pathname).toBe("/reviews"));
+    expect(window.history.length).toBe(entries + 1);
+    expect((window.history.state as { idx?: number }).idx).toBe(0);
   });
 
   it("看板单次请求附带审阅胶囊，点击胶囊跳转对应审阅", async () => {

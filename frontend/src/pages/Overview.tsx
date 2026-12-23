@@ -61,7 +61,7 @@ import {
 } from "@/lib/stats";
 
 /** 设置页的隐私页签：热力卡头与 scope 说明条都指到这里。 */
-const PRIVACY_SETTINGS_PATH = "/settings?tab=privacy";
+const PRIVACY_SETTINGS_PATH = "/settings?section=privacy";
 
 /**
  * `/v1/workspace/agents` 的一行：成员生效的引擎配置（成员 › 部门链 › 账号默认）与派发规则
@@ -753,7 +753,7 @@ export default function Overview() {
       ownHeader={isMobile}
       // 手机页头自己画，「网络不稳定」细条由 PhonePage 的 strip 槽摆在页头正下方。
       ownStrip={isMobile}
-      title={t("nav.overview")}
+      title={t("nav.stats")}
       /*
         窄屏顶栏不摆页面自己的控件：390 宽的手机上「标题 + 三档范围 + 头像 +
         两颗图标按钮」放不下，量下来范围控件直接压在头像与语言按钮上，标题被截成
@@ -776,7 +776,7 @@ export default function Overview() {
             <PhonePageHeader
               testId="overview-mobile-header"
               leading={<MobileNavButton />}
-              title={t("overview.stats.pageTitle")}
+              title={t("nav.stats")}
               trailing={<RangeSwitch value={range} onChange={setRange} touch />}
             />
           }

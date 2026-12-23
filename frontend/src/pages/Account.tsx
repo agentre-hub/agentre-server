@@ -607,10 +607,9 @@ export default function Account() {
                     return (
                       <li key={i}>
                         {/* 整行可点展开，展开态只属于这一行自己。
-                            桌面：UA 原样、等宽，默认截断（决策 7）。
-                            手机：折叠态只给「设备 · 浏览器」与相对的最后活跃时间，原始
-                            UA 与完整时间收进展开的详情里（规格 2026-11-05 决策 13，只落在
-                            手机宽度——桌面不变）。 */}
+                            折叠态说「设备 · 浏览器」，原始 UA 收进展开的详情里；手机上
+                            折叠态只给相对的最后活跃时间，完整时间也在详情里（规格
+                            2026-11-05 决策 13）。 */}
                         <button
                           type="button"
                           aria-expanded={isExpanded}
@@ -677,13 +676,8 @@ export default function Account() {
                           ) : (
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-2">
-                                <span
-                                  className={cn(
-                                    "min-w-0 flex-1 font-mono text-aux text-foreground",
-                                    isExpanded ? "break-all" : "truncate",
-                                  )}
-                                >
-                                  {s.user_agent}
+                                <span className="min-w-0 flex-1 truncate text-aux text-foreground">
+                                  {sessionLabel(t, s)}
                                 </span>
                                 {s.current && (
                                   <StatusMark
@@ -696,6 +690,11 @@ export default function Account() {
                                 <span className="font-mono">{s.ip}</span>
                                 {sessionTimesLine(t, s)}
                               </div>
+                              {isExpanded && (
+                                <div className="mt-0.5 font-mono text-2xs break-all text-muted-foreground">
+                                  {s.user_agent}
+                                </div>
+                              )}
                             </div>
                           )}
                         </button>

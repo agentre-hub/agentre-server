@@ -387,6 +387,9 @@ type CreateCommentInput struct {
 	Body         string
 	Attachments  []AttachmentRefInput
 	ToAgents     []string
+	// PublishDrafts 连同用户还没提交的行评论与清单标记一起发出，不给结论、不改审阅状态；
+	// 有草稿时正文可以为空。只用于概览评论，回复对话串时不接受。
+	PublishDrafts bool
 }
 
 // UpdateCommentInput 是浏览器在消息排队投递后回写 delivered_conversation / delivered_queue_id 的参数。

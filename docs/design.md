@@ -585,8 +585,9 @@ way on mobile, so a session occupies the full viewport with a single fixed 52px 
 leaves it to the shell, while the "pick from a project" screen (not immersive) still adds it.
 
 **Mobile left drawer (spec 2026-11-05 "外壳与导航").** Below `md` the SideNav is removed and there
-is no bottom tab bar. A top-level page (`/chat`, `/issues`, `/org`, `/devices`, `/overview`,
-`/settings`, `/account`) has a TopBar of `MobileNavButton` (☰) · title · page actions; any deeper
+is no bottom tab bar. A top-level page — every destination the drawer lists, `/account`, and
+the admin navigation, all declared once in `components/console/navDestinations.ts` — has a
+TopBar of `MobileNavButton` (☰) · title · page actions; any deeper
 path (a conversation, an Agent detail) shows a back control instead of ☰, so every level has a
 visible way back. ☰ opens the drawer, top to bottom: the account block (avatar, name, email →
 `/account`); the main destinations Chat (the same "needs you" badge as the SideNav, hidden at 0),
@@ -629,7 +630,7 @@ negative margin, is how they sit flush against the sheet's edges.
   gap, weeks as columns with row 0 = Sunday, five levels `bg-heat-0`…`bg-heat-4`, month
   labels absolutely positioned on the 16px column pitch, and a Less→More legend. The
   card header carries the covered months and, when `scope` is `full`, a **"Stats
-  settings →"** link to `/settings?tab=privacy`. Under `saved` that link is dropped: the
+  settings →"** link to `/settings?section=privacy`. Under `saved` that link is dropped: the
   page-level notice above already links to the same place, and two links to one
   destination on one screen is a choice the reader has to make for no reason. Two side
   highlights (busiest day, average per active day) render only when the response carries
@@ -979,11 +980,11 @@ it is reachable from the mobile drawer's "More" section. The page has three sect
 `@agentre-hub/agentre-ui` engine panels (`LlmProvidersPanel`, `EngineProfilesPanel`); this host
 supplies only the account shell, section navigation, sync notice and `EngineSettingsPorts`
 adapter. The phone's section list adds **Appearance** and **Language** as full-screen
-sections. The section is also addressable, and the value is the section id itself —
-`?tab=privacy` opens Privacy (what the two overview links point at) and
-`?tab=engine-profiles` opens Engine profiles; a deep link that lands on the default tab
-leaves the user two steps from the thing they just clicked towards. An unknown value
-opens the default tab.
+sections. The section lives in the address at both widths, and the value is the section id
+itself — `?section=privacy` opens Privacy (what the two overview links point at) and
+`?section=engine-profiles` opens Engine profiles; switching sections pushes it, so reload
+and back land on the same section. `?tab=` is the older spelling: still read, never written.
+An unknown value opens the default section.
 
 - Provider and engine-profile CRUD use `/v1/engine/providers` and `/v1/engine/profiles`.
   A provider's browser view model carries only `masked_tail` for its key — never the
@@ -1230,6 +1231,11 @@ so there is no 「加载中…」 flash followed by a blank. After 8 s it adds
 before first paint so the shell is in the right scheme. A code-split page whose chunk
 fails to load (`lazyPage`) renders 「页面没加载出来 · 重新加载」 in place instead of an
 empty viewport; reloading picks up the shell the worker has stored meanwhile.
+A page that throws while rendering is caught where `RequireAuth` returns it: the fallback
+draws its own `AppShell` (each page's shell dies with the page), says the page ran into an
+error, keeps the raw error in a collapsed detail, and clears when the address changes. A
+second boundary around the whole app in `main.tsx` covers the login screens and the shell
+itself. All three failures share `ReloadNotice`.
 
 **Static files copy tokens and a test keeps them equal.** `offline.html` and the boot
 shell are plain HTML painted before the bundle and its stylesheet, so they cannot use

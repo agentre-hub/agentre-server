@@ -407,11 +407,7 @@ func (s *reviewSvc) Submit(ctx context.Context, in SubmitInput) (*MutationResult
 		var draftThreadRows []*sync_entity.SyncObject
 		var allThreads []ThreadView
 		var submitted []review.Activity
-		var roundChecklists []review.RoundChecklist
 		var allMarks []review.Mark
-		myDraftMarkRows := map[string]*sync_entity.SyncObject{}
-		var myDraftEntries []review.DraftMark
-		myPublishedMarkByItem := map[string]*sync_entity.SyncObject{}
 		commentsByThread := map[string][]rawComment{}
 
 		for _, r := range auxRows {
@@ -432,12 +428,6 @@ func (s *reviewSvc) Submit(ctx context.Context, in SubmitInput) (*MutationResult
 				submitted = append(submitted, review.Activity{
 					Kind: p.Kind, ActorKind: p.ActorKind, Verdict: p.Verdict, Round: p.Round, At: p.At,
 				})
-				if p.Kind == review.ActivityCreated || p.Kind == review.ActivityPushed {
-					roundChecklists = append(roundChecklists, review.RoundChecklist{
-						Round: p.Round,
-						Items: fromChecklistPayloads(p.Checklist),
-					})
-				}
 			case sync_entity.KindReviewThread:
 				var p syncwire.ReviewThreadPayload
 				if json.Unmarshal([]byte(r.Payload), &p) != nil || p.ReviewSyncID != cur.SyncID {
@@ -471,23 +461,13 @@ func (s *reviewSvc) Submit(ctx context.Context, in SubmitInput) (*MutationResult
 					continue
 				}
 				if p.ActorKind == review.ActorUser && p.Draft {
-					myDraftMarkRows[r.SyncID] = r
-					myDraftEntries = append(myDraftEntries, review.DraftMark{
-						SyncID: r.SyncID,
-						Round:  p.Round,
-						ItemID: p.ItemID,
-						Mark:   p.Mark,
-					})
-					continue
+					continue // 由 planDraftMarks 决定去向
 				}
 				allMarks = append(allMarks, review.Mark{
 					Round: p.Round, ItemID: p.ItemID,
 					ActorKind: p.ActorKind, ActorAgentSyncID: p.ActorAgentSyncID,
 					Mark: p.Mark, Draft: p.Draft,
 				})
-				if p.Round == cur.Round && p.ActorKind == review.ActorUser {
-					myPublishedMarkByItem[p.ItemID] = r
-				}
 			}
 		}
 
@@ -497,23 +477,9 @@ func (s *reviewSvc) Submit(ctx context.Context, in SubmitInput) (*MutationResult
 			}
 		}
 
-		draftDecisions := review.ResolveDraftMarks(roundChecklists, cur.Round, myDraftEntries)
-		draftActionByID := make(map[string]review.DraftMarkAction, len(draftDecisions))
-		for _, d := range draftDecisions {
-			draftActionByID[d.SyncID] = d.Action
-		}
-		for _, entry := range myDraftEntries {
-			act := draftActionByID[entry.SyncID]
-			if act == review.DraftMarkPublish || act == review.DraftMarkCarry {
-				allMarks = append(allMarks, review.Mark{
-					Round:     cur.Round,
-					ItemID:    entry.ItemID,
-					ActorKind: review.ActorUser,
-					Mark:      entry.Mark,
-					Draft:     true,
-				})
-			}
-		}
+		roundChecklists := roundChecklistsOf(cur.SyncID, auxRows)
+		markPlan := planDraftMarks(cur, roundChecklists, auxRows)
+		allMarks = append(allMarks, markPlan.effective()...)
 
 		checklistView := review.ChecklistView(roundChecklists, allMarks, consoleActor)
 		marksChanges := 0
@@ -588,80 +554,19 @@ func (s *reviewSvc) Submit(ctx context.Context, in SubmitInput) (*MutationResult
 			return err
 		}
 
-		// 逐条发布草稿对话串（只改 draft / updatetime，保留未知字段）。
-		for _, dr := range draftThreadRows {
-			v, err := mergeAndWriteRow(txCtx, in.UserID, dr, map[string]any{
-				"draft":      false,
-				"updatetime": now,
-			})
-			if err != nil {
-				return err
-			}
-			maxVer = max(maxVer, v)
+		// 同一事务内发布草稿对话串，发布或清理草稿清单标记。
+		v, err := publishDraftThreads(txCtx, in.UserID, draftThreadRows, now)
+		if err != nil {
+			return err
 		}
-
-		// 同一事务内发布本人本轮及可沿用的旧轮草稿清单标记（每组至多一条已发布），失效的旧草稿墓碑清理。
-		for _, d := range draftDecisions {
-			dm := myDraftMarkRows[d.SyncID]
-			if dm == nil {
-				continue
-			}
-			if d.Action == review.DraftMarkDiscard {
-				v, err := tombstoneRow(txCtx, in.UserID, dm, now)
-				if err != nil {
-					return err
-				}
-				maxVer = max(maxVer, v)
-				continue
-			}
-			var mp syncwire.ReviewMarkPayload
-			if json.Unmarshal([]byte(dm.Payload), &mp) != nil {
-				continue
-			}
-			pubRow := myPublishedMarkByItem[mp.ItemID]
-			if mp.Mark == review.MarkNone {
-				v, err := tombstoneRow(txCtx, in.UserID, dm, now)
-				if err != nil {
-					return err
-				}
-				maxVer = max(maxVer, v)
-				if pubRow != nil {
-					v, err := tombstoneRow(txCtx, in.UserID, pubRow, now)
-					if err != nil {
-						return err
-					}
-					maxVer = max(maxVer, v)
-				}
-				continue
-			}
-			if pubRow != nil {
-				v, err := mergeAndWriteRow(txCtx, in.UserID, pubRow, map[string]any{
-					"mark":       mp.Mark,
-					"updatetime": now,
-				})
-				if err != nil {
-					return err
-				}
-				maxVer = max(maxVer, v)
-				v, err = tombstoneRow(txCtx, in.UserID, dm, now)
-				if err != nil {
-					return err
-				}
-				maxVer = max(maxVer, v)
-			} else {
-				v, err := mergeAndWriteRow(txCtx, in.UserID, dm, map[string]any{
-					"round":      cur.Round,
-					"draft":      false,
-					"updatetime": now,
-				})
-				if err != nil {
-					return err
-				}
-				maxVer = max(maxVer, v)
-			}
+		maxVer = max(maxVer, v)
+		v, _, err = markPlan.publish(txCtx, in.UserID, now)
+		if err != nil {
+			return err
 		}
+		maxVer = max(maxVer, v)
 
-		v, err := mergeAndWriteRow(txCtx, in.UserID, row, reviewStateFields(next))
+		v, err = mergeAndWriteRow(txCtx, in.UserID, row, reviewStateFields(next))
 		if err != nil {
 			return err
 		}
@@ -1146,6 +1051,9 @@ func (s *reviewSvc) DeleteThread(ctx context.Context, in DeleteThreadInput) (*Th
 }
 
 func (s *reviewSvc) CreateComment(ctx context.Context, in CreateCommentInput) (*CommentMutationResult, error) {
+	if in.PublishDrafts && in.ThreadSyncID != "" {
+		return nil, i18n.NewError(ctx, code.InvalidParameter)
+	}
 	var commentID string
 	var maxVer int64
 	var deliveries []Delivery
@@ -1166,8 +1074,12 @@ func (s *reviewSvc) CreateComment(ctx context.Context, in CreateCommentInput) (*
 		if err != nil {
 			return err
 		}
-		if err := review.ValidateComment(in.Body, atts); err != nil {
-			return mapReviewError(txCtx, err)
+		// 正文与附件都空：只有带着草稿时才放行，有没有草稿要读出来才知道。
+		blank := strings.TrimSpace(in.Body) == "" && len(atts) == 0
+		if !blank || !in.PublishDrafts {
+			if err := review.ValidateComment(in.Body, atts); err != nil {
+				return mapReviewError(txCtx, err)
+			}
 		}
 
 		var thPayload *syncwire.ReviewThreadPayload
@@ -1228,31 +1140,46 @@ func (s *reviewSvc) CreateComment(ctx context.Context, in CreateCommentInput) (*
 			return err
 		}
 
-		commentID = orgwrite.NewSyncID(now)
-		fields := map[string]any{
-			"review_sync_id": cur.SyncID,
-			"actor_kind":     review.ActorUser,
-			"body":           in.Body,
-			"createtime":     now,
-		}
-		if in.ThreadSyncID != "" {
-			fields["thread_sync_id"] = in.ThreadSyncID
-		}
-		if len(atts) > 0 {
-			fields["attachments"] = toAttachmentPayloads(atts)
-		}
-		if len(toAgents) > 0 {
-			fields["to_agent_sync_ids"] = toAgents
+		var drafts publishedDrafts
+		if in.PublishDrafts {
+			drafts, err = publishUserDrafts(txCtx, in.UserID, cur, now)
+			if err != nil {
+				return err
+			}
+			if blank && !drafts.hasContent {
+				return mapReviewError(txCtx, review.ErrNeedsContent)
+			}
+			maxVer = max(maxVer, drafts.version)
 		}
 
-		v, err := createSyncRow(txCtx, in.UserID, sync_entity.KindReviewComment, commentID, fields, now)
-		if err != nil {
-			return err
+		commentID = ""
+		if !blank {
+			commentID = orgwrite.NewSyncID(now)
+			fields := map[string]any{
+				"review_sync_id": cur.SyncID,
+				"actor_kind":     review.ActorUser,
+				"body":           in.Body,
+				"createtime":     now,
+			}
+			if in.ThreadSyncID != "" {
+				fields["thread_sync_id"] = in.ThreadSyncID
+			}
+			if len(atts) > 0 {
+				fields["attachments"] = toAttachmentPayloads(atts)
+			}
+			if len(toAgents) > 0 {
+				fields["to_agent_sync_ids"] = toAgents
+			}
+
+			v, err := createSyncRow(txCtx, in.UserID, sync_entity.KindReviewComment, commentID, fields, now)
+			if err != nil {
+				return err
+			}
+			maxVer = max(maxVer, v)
 		}
-		maxVer = max(maxVer, v)
 
 		if len(requestActs) > 0 {
-			v, err = mergeAndWriteRow(txCtx, in.UserID, row, reviewStateFields(next))
+			v, err := mergeAndWriteRow(txCtx, in.UserID, row, reviewStateFields(next))
 			if err != nil {
 				return err
 			}
@@ -1284,27 +1211,19 @@ func (s *reviewSvc) CreateComment(ctx context.Context, in CreateCommentInput) (*
 		}
 
 		// 投递规则：未 @ 时发给来源会话；有 @ 时仅发给被 @ 的 agent（非交付人用 MentionPrompt）。
+		// 带出草稿时一条消息里混着评论、行评论与清单标记，撤回评论收不回已发布的草稿，
+		// 所以不给可撤回的评论标识。
+		messageBody := drafts.bodyWith(in.Body)
+		withdrawableID := commentID
+		if drafts.hasContent {
+			withdrawableID = ""
+		}
 		buildCommentMsg := func() string {
-			msgIn := review.CommentMessageInput{
-				ReviewSyncID: cur.SyncID,
-				Title:        cur.Title,
-				ThreadSyncID: in.ThreadSyncID,
-				ActorKind:    review.ActorUser,
-				Body:         in.Body,
-				Attachments:  atts,
+			var text string
+			if strings.TrimSpace(messageBody) != "" || len(atts) > 0 {
+				text = buildCommentMessage(cur, in.ThreadSyncID, thPayload, checklistItemTitle, messageBody, atts)
 			}
-			if thPayload != nil {
-				msgIn.Anchor = thPayload.Anchor
-				msgIn.Path = thPayload.Path
-				msgIn.Side = thPayload.Side
-				msgIn.StartLine = thPayload.StartLine
-				msgIn.EndLine = thPayload.EndLine
-				msgIn.X = thPayload.X
-				msgIn.Y = thPayload.Y
-				msgIn.ItemID = thPayload.ItemID
-				msgIn.ItemTitle = checklistItemTitle
-			}
-			return review.CommentMessage(msgIn)
+			return drafts.appendTo(text)
 		}
 
 		if len(toAgents) == 0 {
@@ -1316,7 +1235,7 @@ func (s *reviewSvc) CreateComment(ctx context.Context, in CreateCommentInput) (*
 					AgentSyncID:       cur.OriginAgentSyncID,
 					ProjectSyncID:     cur.ProjectSyncID,
 					Text:              buildCommentMsg(),
-					CommentID:         commentID,
+					CommentID:         withdrawableID,
 				})
 			}
 		} else {
@@ -1329,7 +1248,7 @@ func (s *reviewSvc) CreateComment(ctx context.Context, in CreateCommentInput) (*
 						AgentSyncID:       agID,
 						ProjectSyncID:     cur.ProjectSyncID,
 						Text:              buildCommentMsg(),
-						CommentID:         commentID,
+						CommentID:         withdrawableID,
 					})
 					continue
 				}
@@ -1340,7 +1259,7 @@ func (s *reviewSvc) CreateComment(ctx context.Context, in CreateCommentInput) (*
 					Round:        next.Round,
 					ThreadSyncID: in.ThreadSyncID,
 					ActorKind:    review.ActorUser,
-					Body:         in.Body,
+					Body:         messageBody,
 					Attachments:  atts,
 				}
 				if thPayload != nil {
@@ -1360,8 +1279,8 @@ func (s *reviewSvc) CreateComment(ctx context.Context, in CreateCommentInput) (*
 					DeviceFingerprint: rev.DeviceFingerprint,
 					AgentSyncID:       agID,
 					ProjectSyncID:     next.ProjectSyncID,
-					Text:              review.MentionPrompt(mpIn),
-					CommentID:         commentID,
+					Text:              drafts.appendTo(review.MentionPrompt(mpIn)),
+					CommentID:         withdrawableID,
 				})
 			}
 		}

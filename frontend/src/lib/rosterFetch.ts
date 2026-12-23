@@ -33,6 +33,8 @@ export const RosterReuseMs = 10_000;
 export interface Roster<T> {
   /** 有在飞的就共用，10 秒内取过的就复用，否则发一次新的。 */
   get(): Promise<T>;
+  /** 不复用取完的那一份，但仍搭在飞的那趟车：要此刻实情、又不想和同屏的别处重复取。 */
+  fresh(): Promise<T>;
   /** 丢掉手上那一份（含在飞的）：之后的 get 一定发新请求。 */
   invalidate(): void;
   /**
@@ -100,13 +102,18 @@ export function createRoster<T>(
     return mine.promise;
   };
 
+  const fresh = (): Promise<T> => {
+    if (entry?.settledAt != null) entry = null;
+    return get();
+  };
+
   const stored = (): Promise<T | undefined> =>
     storeKind
       ? accountStore.get<T>(storeKind, STORED_KEY)
       : Promise.resolve(undefined);
 
   registry.add({ invalidatedBy: new Set(invalidatedBy), invalidate });
-  return { get, invalidate, stored };
+  return { get, fresh, invalidate, stored };
 }
 
 /**

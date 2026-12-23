@@ -6,6 +6,13 @@
   "retry": "Retry",
   "reload": "Reload",
   "pageLoadFailed": "The page didn't load",
+  "crash": {
+    "pageTitle": "This page ran into an error",
+    "pageBody": "Other pages still work. Use the navigation to go elsewhere, or reload.",
+    "appTitle": "Agentre ran into an error",
+    "appBody": "Running conversations are not affected. Reload to get back.",
+    "detail": "Error details"
+  },
   "language": {
     "label": "Language"
   },

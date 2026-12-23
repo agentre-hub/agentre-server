@@ -360,6 +360,29 @@ describe("移动端左抽屉导航", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("手机：抽屉里能去的每一页，页头左侧都是 ☰，点开就是抽屉", async () => {
+    mockMobileViewport();
+    mockData();
+    const first = renderShell("/chat");
+    const drawer = await openDrawer();
+    await within(drawer).findByRole("link", { name: /Dev User/ });
+    const targets = within(drawer)
+      .getAllByRole("link")
+      .map((link) => link.getAttribute("href")!);
+    first.unmount();
+    expect(targets.length).toBeGreaterThan(8);
+
+    for (const path of targets) {
+      const view = renderShell(path);
+      expect(
+        screen.queryByRole("button", { name: "Open menu" }),
+        path,
+      ).not.toBeNull();
+      await openDrawer();
+      view.unmount();
+    }
+  });
+
   it("手机：非顶层页页头是返回而不是 ☰", () => {
     mockMobileViewport();
     renderShell("/org/agent/abc", "Agent");
@@ -393,7 +416,7 @@ describe("桌面端导航（非移动）", () => {
     const nav = screen.getByRole("navigation");
     expect(nav.className).toContain("w-[224px]");
     for (const label of [
-      "Overview",
+      "Activity stats",
       "Chat",
       "Board",
       "Devices",

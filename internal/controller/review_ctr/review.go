@@ -245,12 +245,13 @@ func (r *Review) DeleteThread(c *gin.Context, req *api.DeleteThreadRequest) (*ap
 
 func (r *Review) CreateComment(c *gin.Context, req *api.CreateCommentRequest) (*api.CommentMutationResponse, error) {
 	res, err := r.service().CreateComment(c.Request.Context(), review_svc.CreateCommentInput{
-		UserID:       ginctx.UserID(c),
-		ReviewRef:    req.ID,
-		ThreadSyncID: req.ThreadSyncID,
-		Body:         req.Body,
-		Attachments:  fromAttachmentRefInputs(req.Attachments),
-		ToAgents:     req.ToAgents,
+		UserID:        ginctx.UserID(c),
+		ReviewRef:     req.ID,
+		ThreadSyncID:  req.ThreadSyncID,
+		Body:          req.Body,
+		Attachments:   fromAttachmentRefInputs(req.Attachments),
+		ToAgents:      req.ToAgents,
+		PublishDrafts: req.PublishDrafts,
 	})
 	if err != nil {
 		return nil, err

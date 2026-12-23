@@ -689,7 +689,7 @@ describe("reviewPorts 真实契约回归测试（items 1-15）", () => {
     expect(retryMergedCount).toBe(2);
   });
 
-  it("11. setReviewer(on) 与 resumeWork 投递失败时先 emit 再抛错", async () => {
+  it("11. 投递失败时都先 emit：setReviewer 人已加上，用投递结果说明；resumeWork 抛错", async () => {
     installApi((path, init) => {
       if (
         path === "/v1/reviews/rev-sync-1/reviewers/agent-rev" &&
@@ -733,7 +733,9 @@ describe("reviewPorts 真实契约回归测试（items 1-15）", () => {
 
     await expect(
       ports.setReviewer("rev-sync-1", "agent-rev", true),
-    ).rejects.toThrow("peer offline");
+    ).resolves.toMatchObject({
+      delivery: { state: "failed", error: "peer offline" },
+    });
     expect(emitted).toHaveBeenCalledTimes(1);
 
     await expect(ports.resumeWork("rev-sync-1", "agent-rev")).rejects.toThrow(
@@ -852,7 +854,7 @@ describe("reviewPorts 真实契约回归测试（items 1-15）", () => {
     detailFails = true;
     await expect(
       ports.setReviewer("rev-sync-1", "agent-rev", false),
-    ).resolves.toBeUndefined();
+    ).resolves.toMatchObject({ delivery: { state: "sent" } });
     expect(deleted).toBe(2);
   });
 
