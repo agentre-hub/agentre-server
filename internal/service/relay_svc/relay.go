@@ -308,6 +308,27 @@ func (s *relaySvc) DaemonsOnline(ctx context.Context, accountID int64, fingerpri
 	return s.DaemonsOnlineAcross(ctx, refs)
 }
 
+// DaemonsOnline 向当前注册的 RelaySvc 问一批机器的在线态：能一次读一批就一次读完，
+// 否则逐台问。答案与错误和同名方法同一约定。
+func DaemonsOnline(ctx context.Context, accountID int64, fingerprints []string) ([]bool, error) {
+	svc := Default()
+	if batch, ok := svc.(interface {
+		DaemonsOnline(ctx context.Context, accountID int64, fingerprints []string) ([]bool, error)
+	}); ok {
+		return batch.DaemonsOnline(ctx, accountID, fingerprints)
+	}
+	out := make([]bool, len(fingerprints))
+	var firstErr error
+	for i, fp := range fingerprints {
+		on, err := svc.IsDaemonOnline(ctx, accountID, fp)
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+		out[i] = err == nil && on
+	}
+	return out, firstErr
+}
+
 // DaemonRef 指明一台机器：在线登记按（账号, 指纹）存。
 type DaemonRef struct {
 	AccountID   int64

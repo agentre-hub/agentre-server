@@ -501,15 +501,17 @@ export default function Chat() {
    * 套：push 到它的会话地址；种子留在这一页里。落地要带什么见 `startedConversation`。
    */
   const onDraftStarted = useCallback(
-    (result: DispatchedSession, agent: NewConvAgent) => {
+    (result: DispatchedSession, agent: NewConvAgent, stillHere: boolean) => {
       const started = startedConversation(result, agent, t);
-      setDraftSeed(started.seed);
-      void nav(
-        started.address(locationRef.current.search),
-        // 手机上新建对话页自己占着历史里的一格，用会话地址把它换掉：一次返回就回到
-        // 打开它的地方。
-        { replace: isMobile },
-      );
+      if (stillHere) {
+        setDraftSeed(started.seed);
+        void nav(
+          started.address(locationRef.current.search),
+          // 手机上新建对话页自己占着历史里的一格，用会话地址把它换掉：一次返回就回到
+          // 打开它的地方。
+          { replace: isMobile },
+        );
+      }
       // 左栏还是派发之前那一份，重取一次让它落成一行。真的没进账号时重取是取不出来的：
       // 如实说出来，并把重试挂上去。
       if (started.unsaved) reportUnsavedOnStart(started.unsaved);

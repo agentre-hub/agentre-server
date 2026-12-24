@@ -22,7 +22,6 @@ import {
   type AttentionStatus,
   type AttentionView,
 } from "@/lib/attentionFeed";
-import { reviewsNeedingMeRoster } from "@/lib/attentionSources";
 import { wireAnswers } from "@/lib/decisionRequests";
 import { machineLabelLookup } from "@/lib/devices";
 import {
@@ -93,11 +92,7 @@ export function useAttentionItems({
   useAccountChannel([AccountChannelSyncVersion], () => feed.wake("names"));
   // 只在桌面端的会话没有账号信号，见 use-nav-counts 同一处。
   useEffect(
-    () =>
-      subscribeReviewLiveWaitingChanges(() => {
-        reviewsNeedingMeRoster.invalidate();
-        feed.wake("reviews");
-      }),
+    () => subscribeReviewLiveWaitingChanges(() => feed.wake("reviews")),
     [feed],
   );
   useRetryOnRecovery(view.conversationsError ?? view.reviewsError, feed.reload);

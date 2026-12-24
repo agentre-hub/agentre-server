@@ -37,6 +37,8 @@ import {
 import { signOut } from "@/lib/signOut";
 import { ThemeProvider } from "@agentre-hub/agentre-ui";
 
+import { makeReviewItem } from "./review-fixtures";
+
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
   return { ...actual, api: vi.fn() };
@@ -189,7 +191,9 @@ describe("有本地身份", () => {
       needsAttention: 2,
       unread: 1,
     });
-    await accountStore.put("roster-review-needs-me", "latest", 1);
+    await accountStore.put("roster-reviews-needing-me", "latest", [
+      makeReviewItem({ needs_me: true }),
+    ]);
     bindAccount(null);
     mockedApi.mockImplementation(counts);
 

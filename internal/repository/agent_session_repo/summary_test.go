@@ -521,26 +521,25 @@ func TestCountAttention_EmptyAccountIsZeroNotAnError(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-// 「等你处理」按承载机器分组：首页标题要知道其中几台机器此刻在线，所以判据仍走
-// attentionExpr(AttentionNeedsAttention)，分组键与 CountSummariesByMachine 相同。
-func TestCountWaitingByMachine_GroupsWaitingByHostingMachine(t *testing.T) {
+// 「等你处理」按承载机器分组：首页标题要知道其中几台机器此刻在线。
+func TestCountSummariesByMachine_NarrowedToWaiting(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
-	r := NewSummary().(SummaryAttentionRepo)
+	r := NewSummary()
 
 	mock.ExpectQuery(regexp.QuoteMeta(
-		"SELECT " + machineFingerprintExpr + " AS group_key, count(*) AS total " +
-			"FROM `agent_sessions` " + savesJoinSQL +
-			" WHERE agent_sessions.user_id=? AND waiting_for_input=?" +
-			" GROUP BY " + machineFingerprintExpr,
+		"FROM `agent_sessions` "+savesJoinSQL+
+			" WHERE agent_sessions.user_id=? AND waiting_for_input=?"+
+			" GROUP BY `machine_fingerprint`",
 	)).
 		WithArgs(int64(7), true).
-		WillReturnRows(sqlmock.NewRows([]string{"group_key", "total"}).
-			AddRow("fp-agentred", int64(2)).
-			AddRow("fp-desktop", int64(1)))
+		WillReturnRows(sqlmock.NewRows([]string{"machine_fingerprint", "total"}).
+			AddRow("fp-agentred", int64(2)))
 
-	got, err := r.CountWaitingByMachine(ctx, SummaryQuery{UserID: 7})
+	got, err := r.CountSummariesByMachine(ctx, SummaryQuery{
+		UserID: 7, Attention: AttentionNeedsAttention,
+	})
 	require.NoError(t, err)
-	assert.Equal(t, map[string]int64{"fp-agentred": 2, "fp-desktop": 1}, got)
+	assert.Equal(t, map[string]int64{"fp-agentred": 2}, got)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 

@@ -72,6 +72,7 @@ import {
 } from "@/lib/backendCapabilities";
 import { describeFailure } from "@/lib/describeFailure";
 import {
+  draftStore,
   isEmptyDraft,
   NEW_CONVERSATION_DRAFT_KEY,
   type Draft,
@@ -88,7 +89,6 @@ import {
 } from "@/lib/dispatch";
 import { devicePagePath } from "@/lib/deviceFocus";
 import { updateProject } from "@/lib/projects";
-import { rememberAgent } from "@/lib/recentAgents";
 import { toAgentStatus } from "@/lib/sessionView";
 import { ensureRelayTicket } from "@/lib/relayTicket";
 
@@ -118,8 +118,15 @@ export interface DraftSessionProps {
   focusToken?: number;
   /** `inline` = 嵌在别的页里：没有标题与「最近用过」，高度随内容。 */
   variant?: "page" | "inline";
-  /** 第二个参数是这条对话的 Agent：落地那一屏拿它当种子，不必再问一圈。 */
-  onStarted: (result: DispatchedSession, agent: NewConvAgent) => void;
+  /**
+   * `agent` 是这条对话的 Agent：落地那一屏拿它当种子，不必再问一圈。`stillHere` 为假 =
+   * 发出期间人已经离开这一页，别再换掉他眼前的那一页。
+   */
+  onStarted: (
+    result: DispatchedSession,
+    agent: NewConvAgent,
+    stillHere: boolean,
+  ) => void;
   /** 手机页头的返回；不给就不画。 */
   onBack?: () => void;
   /** 打开新建项目，建好后把它交回来选中；缺席 = 列表底部没有这一项。 */
@@ -210,6 +217,14 @@ export function DraftSession({
    * `ChatComposer` 自己的 state 里 —— 用它还原,派发失败之后字回来了、图没回来。
    */
   const composerRef = useRef<ChatComposerHandle>(null);
+  /** 人还在不在这一页：派发要走一个来回，期间可能已经去了别处。 */
+  const hereRef = useRef(false);
+  useEffect(() => {
+    hereRef.current = true;
+    return () => {
+      hereRef.current = false;
+    };
+  }, []);
   /** 「重试」= 把输入框里此刻那一句再按一次发送（见 ComposerSubmitHandle）。 */
   const submitRef = useRef<ComposerSubmitHandle>(null);
   /**
@@ -687,15 +702,19 @@ export function DraftSession({
           reasoningEffort: supportsReasoningEffort ? reasoningEffort : "",
         });
         // 记在派发**成功之后**：开不起来的那次不算「用过」。
-        rememberAgent(agent.sync_id);
         recordRecentCombo({
           agentId: agent.sync_id,
           projectId: projectSyncId ?? "",
         });
         // 挑的模型同一条规则：它此刻才随会话落库。本站选择器不分执行位置（空串）。
         recordRecentTarget("chat", "", effectiveTarget);
-        onStarted(out, agent);
+        onStarted(out, agent, hereRef.current);
       } catch (e: unknown) {
+        // 人已经离开这一页：没有输入框可还，留作草稿，下次打开还在。
+        if (!hereRef.current) {
+          void keepUnsentDraft({ text: message, images: images ?? [] });
+          return;
+        }
         setStartFailure({ error: e, machine: readyPlan.chosen.device_name });
         // 提交那一刻输入框已经被清空，而占位是唯一显示这句话的地方——占位一撤，
         // 用户写的整段话就没了。把它还回输入框：字留在屏幕上、改得动、重发只差
@@ -1160,6 +1179,12 @@ export function DraftSession({
       ) : null}
     </div>
   );
+}
+
+/** 没发出去的那一句放回新对话草稿；这期间又写了别的就不盖掉。 */
+async function keepUnsentDraft(draft: Draft): Promise<void> {
+  if (await draftStore.get(NEW_CONVERSATION_DRAFT_KEY)) return;
+  await draftStore.put(NEW_CONVERSATION_DRAFT_KEY, draft);
 }
 
 /** 包住一颗自己管开关的选择按钮：手机上弹层开着时系统返回先关它（D1）。 */

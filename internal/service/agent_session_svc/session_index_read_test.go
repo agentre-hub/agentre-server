@@ -491,7 +491,7 @@ func TestAttentionCounts_AsksTheDatabaseToCountRatherThanFetching(t *testing.T) 
 
 	mSummary.EXPECT().CountAttention(ctx, agent_session_repo.SummaryQuery{UserID: 7}).
 		Return(agent_session_repo.AttentionCounts{NeedsAttention: 3, Unread: 5}, nil)
-	mSummary.EXPECT().CountWaitingByMachine(ctx, agent_session_repo.SummaryQuery{UserID: 7}).
+	mSummary.EXPECT().CountSummariesByMachine(ctx, waitingQuery).
 		Return(map[string]int64{"fp-a": 2, "fp-b": 1}, nil)
 	stub := stubPresence(t, map[string]bool{"fp-a": true, "fp-b": false}, nil)
 

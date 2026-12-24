@@ -22,12 +22,12 @@ import (
 // setupMirrorReadTest 装配 SessionIndex / Transcript 需要的三个仓储 mock，
 // 与 setupWorkspaceTest 分开：那批既有测试不关心镜像，混进去徒增无关的 mock 期望。
 func setupMirrorReadTest(t *testing.T) (
-	context.Context, *mock_agent_session_repo.MockSummaryAttentionRepo, *mock_agent_session_repo.MockDurableFrameRepo,
+	context.Context, *mock_agent_session_repo.MockSummaryRepo, *mock_agent_session_repo.MockDurableFrameRepo,
 	*mock_sync_repo.MockSyncObjectRepo, *sessionReadSvc,
 ) {
 	ctrl := gomock.NewController(t)
 	t.Cleanup(ctrl.Finish)
-	mSummary := mock_agent_session_repo.NewMockSummaryAttentionRepo(ctrl)
+	mSummary := mock_agent_session_repo.NewMockSummaryRepo(ctrl)
 	mFrame := mock_agent_session_repo.NewMockDurableFrameRepo(ctrl)
 	mObj := mock_sync_repo.NewMockSyncObjectRepo(ctrl)
 	agent_session_repo.RegisterSummary(mSummary)

@@ -33,14 +33,15 @@ export default function EditMenu() {
   const full = menu.length >= PHONE_MENU_MAX;
   const isDefault = menu.join() === PHONE_MENU_DEFAULT.join();
 
-  /** 写下新的顺序；动过的那一行可能换了组，焦点跟着它走。 */
+  /**
+   * 写下新的顺序；动过的那一行可能换了位置或换了组，焦点跟着它走。落在行里第一颗按钮上：
+   * 上移之后还是上移（到顶就没有了），连按不会按成移走。
+   */
   const put = (next: readonly DestinationKey[], moved: DestinationKey) => {
     writePhoneMenu(next);
     requestAnimationFrame(() => {
       listRef.current
-        ?.querySelector<HTMLElement>(
-          `[data-key="${moved}"] button:last-of-type`,
-        )
+        ?.querySelector<HTMLElement>(`[data-key="${moved}"] button`)
         ?.focus();
     });
   };

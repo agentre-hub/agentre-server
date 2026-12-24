@@ -777,6 +777,43 @@ describe("发出之后", () => {
   });
 });
 
+describe("正在发出时点开了左栏的另一条", () => {
+  it("发成之后仍停在那一条，左栏重取一次", async () => {
+    sessions = [session("7")];
+    let done!: (value: Awaited<ReturnType<typeof mockDispatch>>) => void;
+    mockDispatch.mockReturnValue(
+      new Promise((resolve) => {
+        done = resolve;
+      }),
+    );
+    await openPage();
+    await type("跑一下测试");
+    const send = screen.getByTestId("session-detail-send");
+    await waitFor(() => expect(send.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(send);
+    await waitFor(() => expect(mockDispatch).toHaveBeenCalled());
+    fireEvent.click(await screen.findByText("会话 7"));
+    await waitFor(() => expect(path()).toBe("/chat/7"));
+
+    sessions = [session("7"), session("99", { title: "跑一下测试" })];
+    await act(async () =>
+      done({
+        conversationId: "99",
+        deviceId: 20,
+        deviceFingerprint: "fp-a",
+        peerFingerprint: "fp-web",
+        title: "跑一下测试",
+        userText: "跑一下测试",
+        modelPinned: true,
+        reasoningEffortPinned: true,
+        savedToAccount: true,
+      }),
+    );
+    expect(path()).toBe("/chat/7");
+    expect(await screen.findByText("跑一下测试")).toBeTruthy();
+  });
+});
+
 describe("对话页没选中对话时，下方的待处理与新结果", () => {
   it("有事等着：列出待处理卡片；开始写字就收起，清空后回来，不重读展开的那一件", async () => {
     attention([waitingItem]);

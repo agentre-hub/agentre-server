@@ -30,7 +30,7 @@ import * as accountChannel from "@/lib/accountChannel";
 import { api } from "@/lib/api";
 import { accountStore, bindAccount } from "@/lib/localStore";
 import { RelayError, relayRequestTimeoutError } from "@/lib/relayClient";
-import { fetchReviewNeedsMeCount, resetLiveSessionsCache } from "@/lib/reviews";
+import { resetLiveSessionsCache, reviewNeedsMeRoster } from "@/lib/reviews";
 import { invalidateRosters } from "@/lib/rosterFetch";
 import { makeReviewItem, makeReviewList } from "./review-fixtures";
 
@@ -452,7 +452,7 @@ describe("列出哪些", () => {
 
     expect(kinds(result.current.items)).toContain("review");
     invalidateRosters(null);
-    expect(await fetchReviewNeedsMeCount()).toBe(1);
+    expect(await reviewNeedsMeRoster.get()).toBe(1);
   });
 
   it("最多列 20 件，件数照实；没列出来的不去读", async () => {

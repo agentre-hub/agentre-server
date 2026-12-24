@@ -34,6 +34,7 @@ import {
   fetchDispatchPlan,
   type DispatchedSession,
 } from "@/lib/dispatch";
+import { draftStore, NEW_CONVERSATION_DRAFT_KEY } from "@/lib/drafts";
 import { accountStore, bindAccount } from "@/lib/localStore";
 import { resetLiveSessionsCache } from "@/lib/reviews";
 import { ensureRelayTicket } from "@/lib/relayTicket";
@@ -856,7 +857,7 @@ describe("要做什么", () => {
     },
   };
 
-  async function send() {
+  async function submit() {
     fireEvent.click(await screen.findByTestId("new-conversation-entry"));
     await waitFor(() => expect(editable()).toBeTruthy());
     act(() => {
@@ -865,6 +866,9 @@ describe("要做什么", () => {
     const button = screen.getByTestId("session-detail-send");
     await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
     fireEvent.click(button);
+  }
+  async function send() {
+    await submit();
     return waitFor(
       () =>
         JSON.parse(
@@ -902,6 +906,42 @@ describe("要做什么", () => {
     await send();
     expect(path()).toBe("/chat/99?device=1");
     expect(await screen.findByTestId("index-save-error")).toBeTruthy();
+  });
+
+  it("正在发出时去了别的页：发成了不把人拉走，没发成那句话留作草稿", async () => {
+    vi.mocked(fetchDispatchPlan).mockResolvedValue(plan as never);
+    const leaveWhileSending = async () => {
+      let settle!: {
+        resolve: (value: DispatchedSession) => void;
+        reject: (reason: Error) => void;
+      };
+      vi.mocked(dispatchNewConversation).mockReset();
+      vi.mocked(dispatchNewConversation).mockReturnValue(
+        new Promise((resolve, reject) => {
+          settle = { resolve, reject };
+        }),
+      );
+      await submit();
+      await waitFor(() => expect(dispatchNewConversation).toHaveBeenCalled());
+      fireEvent.click(screen.getByRole("link", { name: /^看板/ }));
+      expect(path()).toBe("/issues");
+      return settle;
+    };
+    renderHome({ chat: true });
+
+    const first = await leaveWhileSending();
+    await act(async () => first.resolve(started));
+    expect(path()).toBe("/issues");
+
+    fireEvent.click(screen.getByText("go-home"));
+    const second = await leaveWhileSending();
+    await act(async () => second.reject(new Error("relay down")));
+    await waitFor(async () =>
+      expect((await draftStore.get(NEW_CONVERSATION_DRAFT_KEY))?.text).toBe(
+        "把登录页改成蓝色",
+      ),
+    );
+    expect(path()).toBe("/issues");
   });
 
   it("从项目列表里新建项目：对话框开着时输入框不收", async () => {

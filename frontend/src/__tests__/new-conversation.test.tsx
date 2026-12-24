@@ -54,7 +54,6 @@ import {
   fetchDispatchPlan,
   type DispatchPlan,
 } from "@/lib/dispatch";
-import { readRecentAgents } from "@/lib/recentAgents";
 import { ensureRelayTicket } from "@/lib/relayTicket";
 import { RelayError, relayRequestTimeoutError } from "@/lib/relayClient";
 import { installClipboard, restoreClipboardEnv } from "@/test/clipboard";
@@ -682,8 +681,6 @@ describe("一条还没发第一句的对话", () => {
     // 地址跟着到这条新会话：已进账号的不带机器。刷新、新标签都回到它。
     expect(currentPath()).toBe("/chat/99");
     expect(currentSearch()).toBe("");
-    // 「最近用过」记在派发成功之后。
-    expect(readRecentAgents()).toEqual(["agent-1"]);
   });
 
   /**
@@ -1041,23 +1038,6 @@ describe("一条还没发第一句的对话", () => {
     expect(screen.queryByText("Explain this project")).toBeNull();
     expect(screen.queryByText("Look at the failing test")).toBeNull();
     expect(screen.queryByText("Continue the last migration")).toBeNull();
-  });
-
-  it("派发失败时不记「最近用过」——开不起来的那次不算用过", async () => {
-    stubReads();
-    mockFetchPlan.mockResolvedValue(availablePlan);
-    mockEnsureRelayTicket.mockResolvedValue(relayTicket);
-    mockDispatch.mockRejectedValue(new Error("relay down"));
-    renderChat();
-    await openDraft();
-
-    await typeInDraft("hi");
-    const send = screen.getByTestId("session-detail-send");
-    await waitFor(() => expect(send.hasAttribute("disabled")).toBe(false));
-    fireEvent.click(send);
-
-    await waitFor(() => expect(mockDispatch).toHaveBeenCalled());
-    expect(readRecentAgents()).toEqual([]);
   });
 
   it("计划取不到时不谎称「现在没有能跑的设备」，并给一条重试", async () => {
@@ -3287,7 +3267,7 @@ describe("新会话挂图与仅文本模型提示", () => {
     expect(screen.queryByText(/does not support image input/)).toBeNull();
   });
 
-  it("触屏新会话（PhoneDraft）：仅文本模型挂图同样显示提示", async () => {
+  it("触屏新会话：仅文本模型挂图同样显示提示", async () => {
     const originalMatchMedia = window.matchMedia;
     window.matchMedia = ((query: string) => ({
       matches: query.includes("max-width"),

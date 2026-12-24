@@ -13,7 +13,6 @@ import type { NewConvAgent } from "@/components/session/newconv/types";
 import { agentRoster } from "@/lib/agents";
 import { attentionRoster } from "@/lib/attentionCount";
 import {
-  reviewsNeedingMeRoster,
   waitingSessionsRoster,
   type SessionScan,
 } from "@/lib/attentionSources";
@@ -22,7 +21,11 @@ import { deviceRoster, type DeviceItem } from "@/lib/devices";
 import { accountStore } from "@/lib/localStore";
 import { projectRoster, type ProjectNode } from "@/lib/projects";
 import { disconnected, type RelayClient } from "@/lib/relayClient";
-import { reviewListRoster, type ReviewItemDTO } from "@/lib/reviews";
+import {
+  reviewListRoster,
+  reviewsNeedingMeRoster,
+  type ReviewItemDTO,
+} from "@/lib/reviews";
 import {
   connectDevice,
   deadline,

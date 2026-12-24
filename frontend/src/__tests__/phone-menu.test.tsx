@@ -373,6 +373,17 @@ describe("编辑菜单", () => {
     ]);
   });
 
+  it("上移之后焦点还在上移上：连按两次是移两格，不是移走", async () => {
+    renderAt("/more/menu");
+    const up = () => screen.getByRole("button", { name: "Move Devices up" });
+    up().focus();
+    fireEvent.click(up());
+    await act(
+      () => new Promise<void>((done) => requestAnimationFrame(() => done())),
+    );
+    expect(document.activeElement).toBe(up());
+  });
+
   it("中间三个可以全部移除；恢复默认回到对话、看板、设备，已是默认时不可用", () => {
     renderAt("/more/menu");
     const reset = screen.getByRole("button", { name: "Reset to default" });

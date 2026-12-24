@@ -225,7 +225,12 @@ function Composer({
     // 只有对话列表的组头用得到。
     onNewChat: () => {},
   });
-  const onStarted = (result: DispatchedSession, agent: NewConvAgent) => {
+  const onStarted = (
+    result: DispatchedSession,
+    agent: NewConvAgent,
+    stillHere: boolean,
+  ) => {
+    if (!stillHere) return;
     const started = startedConversation(result, agent, t);
     handOverStarted(started);
     void nav(started.address(), { state: FROM_HOME });

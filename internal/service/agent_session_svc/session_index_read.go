@@ -728,28 +728,8 @@ func (s *sessionReadSvc) markRemovedDevices(
 	return nil
 }
 
-// presenceProbe 读一批机器的在线态（relay_svc 的批量 DaemonsOnline）；读不出来的格答离线。
-// 做成变量只为测试可换；默认实现见 relayPresence。
-var presenceProbe = relayPresence
-
-func relayPresence(ctx context.Context, userID int64, fps []string) ([]bool, error) {
-	svc := relay_svc.Default()
-	if batch, ok := svc.(interface {
-		DaemonsOnline(ctx context.Context, accountID int64, fingerprints []string) ([]bool, error)
-	}); ok {
-		return batch.DaemonsOnline(ctx, userID, fps)
-	}
-	out := make([]bool, len(fps))
-	var firstErr error
-	for i, fp := range fps {
-		on, err := svc.IsDaemonOnline(ctx, userID, fp)
-		if err != nil && firstErr == nil {
-			firstErr = err
-		}
-		out[i] = err == nil && on
-	}
-	return out, firstErr
-}
+// presenceProbe 读一批机器的在线态；读不出来的格答离线。做成变量只为测试可换。
+var presenceProbe = relay_svc.DaemonsOnline
 
 // AttentionCounts 把两档的判据原样交给仓储去数，再把「等你处理」里所在设备在线的
 // 那部分数出来。
@@ -760,9 +740,9 @@ func relayPresence(ctx context.Context, userID int64, fps []string) ([]bool, err
 func (s *sessionReadSvc) AttentionCounts(
 	ctx context.Context, userID int64,
 ) (agent_session_repo.AttentionCounts, error) {
-	q := agent_session_repo.SummaryQuery{UserID: userID}
-	summary := agent_session_repo.Summary()
-	counts, err := summary.CountAttention(ctx, q)
+	counts, err := agent_session_repo.Summary().CountAttention(ctx, agent_session_repo.SummaryQuery{
+		UserID: userID,
+	})
 	if err != nil {
 		return agent_session_repo.AttentionCounts{}, err
 	}
@@ -770,12 +750,9 @@ func (s *sessionReadSvc) AttentionCounts(
 	if counts.NeedsAttention == 0 {
 		return counts, nil
 	}
-	attentionRepo, ok := summary.(agent_session_repo.SummaryAttentionRepo)
-	if !ok {
-		return agent_session_repo.AttentionCounts{}, fmt.Errorf(
-			"agent_session_svc.AttentionCounts: summary repo lacks CountWaitingByMachine")
-	}
-	waiting, err := attentionRepo.CountWaitingByMachine(ctx, q)
+	waiting, err := agent_session_repo.Summary().CountSummariesByMachine(ctx, agent_session_repo.SummaryQuery{
+		UserID: userID, Attention: agent_session_repo.AttentionNeedsAttention,
+	})
 	if err != nil {
 		return agent_session_repo.AttentionCounts{}, err
 	}
@@ -791,12 +768,12 @@ func (s *sessionReadSvc) AttentionCounts(
 	sort.Strings(fps)
 	online, perr := presenceProbe(ctx, userID, fps)
 	if perr != nil {
-		// 在线态只是把「等你」再分出一档：读不出来就按离线算，不挡端点。
+		// 在线态只是把「等你」再分出一档：读不出来的那几台按离线算，不挡端点。
 		logger.Ctx(ctx).Warn("agent_session_svc.AttentionCounts: presence unavailable",
 			zap.Int64("userId", userID), zap.Int("machines", len(fps)), zap.Error(perr))
 	}
 	for i, fp := range fps {
-		if perr == nil && i < len(online) && online[i] {
+		if i < len(online) && online[i] {
 			counts.NeedsAttentionOnline += waiting[fp]
 		}
 	}

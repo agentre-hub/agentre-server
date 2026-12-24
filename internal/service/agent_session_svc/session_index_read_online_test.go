@@ -11,6 +11,11 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
 )
 
+// waitingQuery 是按机器分组数「等你处理」用的判据：与 CountAttention 的前一个数同一条。
+var waitingQuery = agent_session_repo.SummaryQuery{
+	UserID: 7, Attention: agent_session_repo.AttentionNeedsAttention,
+}
+
 // presenceStub 记下服务层问在线态的次数与指纹；测试结束后恢复默认实现。
 type presenceStub struct {
 	calls        int
@@ -37,12 +42,12 @@ func stubPresence(
 }
 
 // 等待中的对话所在机器全部离线：needs_attention 原样保留，在线数只数在线的。
-func TestAttentionCounts_AllWaitingMachinesOfflineThenOnlineIsZero(t *testing.T) {
+func TestAttentionCounts_AllWaitingMachinesOfflineMeansNoneOnline(t *testing.T) {
 	ctx, mSummary, _, _, svc := setupMirrorReadTest(t)
 
 	mSummary.EXPECT().CountAttention(ctx, agent_session_repo.SummaryQuery{UserID: 7}).
 		Return(agent_session_repo.AttentionCounts{NeedsAttention: 2, Unread: 1}, nil)
-	mSummary.EXPECT().CountWaitingByMachine(ctx, agent_session_repo.SummaryQuery{UserID: 7}).
+	mSummary.EXPECT().CountSummariesByMachine(ctx, waitingQuery).
 		Return(map[string]int64{"fp-a": 2}, nil)
 	stub := stubPresence(t, map[string]bool{"fp-a": false}, nil)
 
@@ -55,21 +60,21 @@ func TestAttentionCounts_AllWaitingMachinesOfflineThenOnlineIsZero(t *testing.T)
 	assert.Equal(t, 1, stub.calls)
 }
 
-// 在线态读不出来不挡端点：按离线算，并记一条告警。
-func TestAttentionCounts_PresenceFailureTreatsEverythingAsOffline(t *testing.T) {
+// 有几台的在线态读不出来不挡端点：读不出来的按离线算，读得出来的照数。
+func TestAttentionCounts_UnreadablePresenceCountsAsOfflineForThatMachineOnly(t *testing.T) {
 	ctx, mSummary, _, _, svc := setupMirrorReadTest(t)
 
 	mSummary.EXPECT().CountAttention(ctx, agent_session_repo.SummaryQuery{UserID: 7}).
-		Return(agent_session_repo.AttentionCounts{NeedsAttention: 2}, nil)
-	mSummary.EXPECT().CountWaitingByMachine(ctx, agent_session_repo.SummaryQuery{UserID: 7}).
-		Return(map[string]int64{"fp-a": 2}, nil)
-	stub := stubPresence(t, map[string]bool{"fp-a": true}, errors.New("redis down"))
+		Return(agent_session_repo.AttentionCounts{NeedsAttention: 3}, nil)
+	mSummary.EXPECT().CountSummariesByMachine(ctx, waitingQuery).
+		Return(map[string]int64{"fp-a": 1, "fp-b": 2}, nil)
+	stub := stubPresence(t, map[string]bool{"fp-a": true}, errors.New("redis: one command failed"))
 
 	got, err := svc.AttentionCounts(ctx, 7)
 
 	require.NoError(t, err)
-	assert.Equal(t, int64(2), got.NeedsAttention)
-	assert.Zero(t, got.NeedsAttentionOnline)
+	assert.Equal(t, int64(3), got.NeedsAttention)
+	assert.Equal(t, int64(1), got.NeedsAttentionOnline)
 	assert.Equal(t, 1, stub.calls)
 }
 
@@ -79,7 +84,7 @@ func TestAttentionCounts_MissingMachineFingerprintIsNeverOnline(t *testing.T) {
 
 	mSummary.EXPECT().CountAttention(ctx, agent_session_repo.SummaryQuery{UserID: 7}).
 		Return(agent_session_repo.AttentionCounts{NeedsAttention: 2}, nil)
-	mSummary.EXPECT().CountWaitingByMachine(ctx, agent_session_repo.SummaryQuery{UserID: 7}).
+	mSummary.EXPECT().CountSummariesByMachine(ctx, waitingQuery).
 		Return(map[string]int64{"": 1, "fp-a": 1}, nil)
 	stub := stubPresence(t, map[string]bool{"fp-a": true}, nil)
 

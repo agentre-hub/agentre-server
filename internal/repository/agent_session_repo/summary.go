@@ -84,17 +84,6 @@ type SummaryRepo interface {
 	DeleteSummary(ctx context.Context, userID int64, conversationID string) error
 }
 
-// SummaryAttentionRepo 是 SummaryRepo 的扩展读口：「等你处理」按承载机器指纹分组
-// 计数（首页标题据此算其中几台机器在线）。与 CleanupRepo 同一个理由单列，不往
-// SummaryRepo 里加方法——那个接口有别的实现（mirror_svc 的内存假实现），加进去会
-// 牵连它们。生产里两者由同一个 summaryRepo 实现。
-type SummaryAttentionRepo interface {
-	SummaryRepo
-	// CountWaitingByMachine 数出「等你处理」的对话按承载机器指纹分组——判据仍走
-	// attentionExpr(AttentionNeedsAttention)，分组键取自保存名单的承载机器。
-	CountWaitingByMachine(ctx context.Context, q SummaryQuery) (map[string]int64, error)
-}
-
 // CleanupRepo 是控制台批量清理读候选的窄接口。它与 SummaryRepo 分开：清理只读这两
 // 条，而 SummaryRepo 有别的实现（mirror_svc 的内存假实现），往它里加方法会牵连它们。
 // 生产里两者由同一个 summaryRepo 实现。
@@ -631,25 +620,15 @@ func attentionColumn(f AttentionFilter) string {
 	return ""
 }
 
-// CountWaitingByMachine 数出等你处理的对话按承载机器分组。判据走 attentionExpr，
-// 分组键与 CountSummariesByMachine 相同（保存名单里记的承载机器）。
-func (r *summaryRepo) CountWaitingByMachine(
-	ctx context.Context, q SummaryQuery,
-) (map[string]int64, error) {
-	q.Attention = AttentionNeedsAttention
-	// 分组键取自保存名单，必须接上 LEFT JOIN。
-	return r.countByColumn(ctx, q, machineFingerprintExpr, true)
-}
-
-// countByColumn 是单列分组计数的共同实现：同一份判据 + 一列 GROUP BY。
+// countByColumn 是两个单列分组计数的共同实现：同一份判据 + 一列 GROUP BY。
 func (r *summaryRepo) countByColumn(
-	ctx context.Context, q SummaryQuery, column string, withSaves bool,
+	ctx context.Context, q SummaryQuery, column string,
 ) (map[string]int64, error) {
 	var rows []struct {
 		GroupKey string
 		Total    int64
 	}
-	if err := r.scopedFor(ctx, q, withSaves || q.needsSaves()).
+	if err := r.scoped(ctx, q).
 		Select(column + " AS group_key, count(*) AS total").
 		Group(column).Scan(&rows).Error; err != nil {
 		return nil, err
@@ -664,7 +643,7 @@ func (r *summaryRepo) countByColumn(
 func (r *summaryRepo) CountSummariesByAgent(
 	ctx context.Context, q SummaryQuery,
 ) (map[string]int64, error) {
-	return r.countByColumn(ctx, q, "agent_sync_id", false)
+	return r.countByColumn(ctx, q, "agent_sync_id")
 }
 
 // CountSummariesByMachine 按承载机器指纹聚合。

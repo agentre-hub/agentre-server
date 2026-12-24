@@ -1,29 +1,13 @@
 /**
- * 「待处理」的两份来源：等我批准或回答的对话，等我处理的审阅。
+ * 「待处理」里等我批准或回答的那些对话（等我处理的审阅在 `reviewsNeedingMeRoster`）。
  *
- * 判据与导航上「首页」那个数同一条（服务端 `attentionExpr` 的 waiting_for_input、
- * `fetchReviewNeedsMeCount`）：标题说几件，列出来就得是那几件。
+ * 判据与导航上「首页」那个数同一条（服务端 `attentionExpr` 的 waiting_for_input）：标题说
+ * 几件，列出来就得是那几件。
  */
-import {
-  collectWorkConversations,
-  deriveWork,
-  needsMe,
-} from "@agentre-hub/agentre-ui";
-import {
-  AccountChannelDevicePresence,
-  AccountChannelMirrorChanged,
-  AccountChannelSyncVersion,
-} from "@agentre-hub/agentre-wire";
+import { AccountChannelMirrorChanged } from "@agentre-hub/agentre-wire";
 
 import { api } from "@/lib/api";
 import { attentionRoster } from "@/lib/attentionCount";
-import {
-  collectReviewConversationDevices,
-  fetchLiveSessionsMap,
-  reviewListRoster,
-  toMinimalWorkSummary,
-  type ReviewItemDTO,
-} from "@/lib/reviews";
 import { createRoster, type Roster } from "@/lib/rosterFetch";
 import type { IndexResponse, MirroredSession } from "@/pages/chat/chatRows";
 
@@ -103,40 +87,3 @@ export const waitingSessionsRoster: Roster<SessionScan> = {
     waitingRoster.invalidate();
   },
 };
-
-/** `fetchReviewNeedsMeCount` 数的那几份审阅本身。 */
-async function fetchReviewsNeedingMe(): Promise<ReviewItemDTO[]> {
-  const items = (await reviewListRoster.get()).items ?? [];
-  const devices = new Map<string, string>();
-  const linked = new Map<string, ReturnType<typeof toMinimalWorkSummary>>();
-  const conversations = new Set<string>();
-  for (const item of items) {
-    if (item.needs_me || item.status === "merged" || item.status === "closed")
-      continue;
-    const summary = toMinimalWorkSummary(item);
-    const ids = collectWorkConversations(summary);
-    if (ids.length === 0) continue;
-    linked.set(item.sync_id, summary);
-    collectReviewConversationDevices(item, devices);
-    for (const id of ids) conversations.add(id);
-  }
-  const live =
-    conversations.size > 0
-      ? await fetchLiveSessionsMap([...conversations], devices)
-      : {};
-  return items.filter((item) => {
-    if (item.needs_me) return true;
-    const summary = linked.get(item.sync_id);
-    return !!summary && needsMe(summary, deriveWork(summary, live));
-  });
-}
-
-export const reviewsNeedingMeRoster = createRoster(
-  fetchReviewsNeedingMe,
-  [
-    AccountChannelSyncVersion,
-    AccountChannelMirrorChanged,
-    AccountChannelDevicePresence,
-  ],
-  "roster-reviews-needing-me",
-);
