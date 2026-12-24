@@ -813,6 +813,149 @@ describe("RelayClient Protobuf RPC boundary", () => {
   });
 });
 
+describe("运行中发的消息经中继回来的那几帧", () => {
+  const queued = [
+    { queuedId: "q-1", text: "先别动数据库", note: "unconfirmed" },
+    { queuedId: "q-2", images: [{ mediaType: "image/png" }] },
+  ];
+
+  it("实时：开轮帧带上它回答的那几条，终态帧标出为「立即」让路", async () => {
+    const started: unknown[] = [];
+    const done: unknown[] = [];
+    const { client, socket } = setup({
+      onAutonomousTurnStarted: (frame) => started.push(frame),
+      onRunResultDone: (frame) => done.push(frame),
+    });
+    await authenticate(client, socket);
+    socket.receive(
+      ProtobufRpcCodec.encode({
+        id: 0n,
+        body: {
+          case: "autonomousTurnStartedNotification",
+          conversationId: CID,
+          seq: 0,
+          trigger: "queued_message",
+          turnToken: 0n,
+          queued,
+        },
+      } as never),
+    );
+    socket.receive(
+      ProtobufRpcCodec.encode({
+        id: 0n,
+        body: {
+          case: "runResultDoneNotification",
+          conversationId: CID,
+          seq: 0,
+          turnToken: 0n,
+          preempted: true,
+        },
+      } as never),
+    );
+
+    expect(started).toMatchObject([{ trigger: "queued_message", queued }]);
+    expect(done).toMatchObject([{ preempted: true }]);
+  });
+
+  it("补齐与账号镜像：同样带上", async () => {
+    const started: unknown[] = [];
+    const done: unknown[] = [];
+    applyDurableFrames(
+      [
+        {
+          seq: 1,
+          method: "runtime.autonomousTurn.started",
+          params: { conversationId: CID, trigger: "steer", queued },
+        },
+        {
+          seq: 2,
+          method: "runtime.autonomousTurn.done",
+          params: { conversationId: CID, preempted: true },
+        },
+      ] as unknown as DurableNotification[],
+      {
+        onAutonomousTurnStarted: (frame) => started.push(frame),
+        onRunResultDone: (frame) => done.push(frame),
+      },
+    );
+    expect(started).toMatchObject([{ trigger: "steer", queued }]);
+    expect(done).toMatchObject([{ preempted: true }]);
+  });
+
+  it("实时：收尾时写进对话的那条带上注记", async () => {
+    const events: unknown[] = [];
+    const { client, socket } = setup({
+      onEvent: (frame) => events.push(frame.event),
+    });
+    await authenticate(client, socket);
+    socket.receive(
+      ProtobufRpcCodec.encode({
+        id: 0n,
+        body: {
+          case: "runtimeEventNotification",
+          conversationId: CID,
+          seq: 0,
+          event: {
+            case: "userMessage",
+            text: "停之前发的",
+            sourceDevice: "",
+            sourceDeviceName: "",
+            note: "sent_before_stop",
+          },
+        },
+      } as never),
+    );
+
+    expect(events).toMatchObject([
+      { kind: "user_message", text: "停之前发的", note: "sent_before_stop" },
+    ]);
+  });
+
+  it("「已取走」里的图片还原成画得出来的 base64", async () => {
+    const previews: unknown[] = [];
+    const { client, socket } = setup({
+      onPreviewEvent: (frame) => previews.push(frame.event),
+    });
+    await authenticate(client, socket);
+    socket.receive(
+      ProtobufRpcCodec.encode({
+        id: 0n,
+        body: {
+          case: "runtimeEventNotification",
+          conversationId: CID,
+          seq: 0,
+          preview: true,
+          event: {
+            case: "steerConsumed",
+            steers: [
+              {
+                queuedId: "q-1",
+                images: [
+                  {
+                    mediaType: "image/png",
+                    source: { inline: new Uint8Array([1, 2, 3]) },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      } as never),
+    );
+    expect(previews).toMatchObject([
+      {
+        kind: "steer_consumed",
+        steers: [
+          {
+            queuedId: "q-1",
+            images: [{ mediaType: "image/png", source: { inline: "AQID" } }],
+          },
+        ],
+      },
+    ]);
+  });
+});
+
 /**
  * 补齐这条路上的终态帧要把本轮统计带全。
  *

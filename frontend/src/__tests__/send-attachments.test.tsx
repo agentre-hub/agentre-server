@@ -8,9 +8,8 @@
  *   2. 任何一次发送失败,失败气泡(决策 7)只留文本。而输入框在提交那一刻已经被
  *      `ChatComposer` 清空,图既不在气泡里、也不在输入框里,那颗「重发」发出去的
  *      是一条**和用户写的不一样**的消息;
- *   3. 一轮正在跑时带图发,`sendRouted` 抛的是个裸 `Error`,`classifySendFailure`
- *      认不出它、归成 `transport`,于是气泡说的是「连接断了,可能已经送达」——
- *      而真实情况是这条压根没出门,原因也不是网络。
+ *   3. 选路回落（以为闲着、其实在跑）只带着文字换到 `runtime.steer`:图静默丢了,
+ *      这次发送却报成功。
  *
  * 三条的判据都是同一句:**用户贴的东西,和他写的字一样重要**。
  */
@@ -23,10 +22,10 @@ import {
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { rpcMethods } from "@agentre-hub/agentre-wire";
+import { encodeRpcMethodRequest, rpcMethods } from "@agentre-hub/agentre-wire";
 import type { SessionSummary } from "@agentre-hub/agentre-wire";
 
-import { RelayError } from "@/lib/relayClient";
+import { RelayError, RequestTimeoutMs } from "@/lib/relayClient";
 
 import "@/i18n";
 import PendingSendBubble from "@/components/session/PendingSendBubble";
@@ -102,6 +101,10 @@ function runBlocks(): unknown[] {
     .map(([, params]) => (params as Record<string, unknown>).userBlocks);
 }
 
+/** 两个数与 `pkg/wire/wirelimits` 同值：一帧载荷的上限，一条消息附件原始字节的总量上限。 */
+const MaxPayloadBytes = 10_485_760;
+const MaxAttachmentBytes = 6_990_506;
+
 beforeEach(() => {
   client.request.mockReset();
 });
@@ -169,54 +172,13 @@ describe("发送路径上的附件", () => {
     expect(runBlocks()).toEqual([[shotBlock]]);
   });
 
-  /**
-   * 一轮正在跑时带图发:`runtime.steer` 只带得动文本(它的参数里就只有 `text`),
-   * 所以这条**确实**发不出去。要紧的是把这句话说对。
-   *
-   * 此前它归 `transport`,而那一档的文案是「连接断了,可能已经送达 —— 再发一次
-   * 可能变成两条」。三件事全是假的:连接好好的、这条没送达、重发是干净的。
-   */
-  it("Given 一轮正在跑, When 带图发一条, Then 气泡说的是这一轮在跑,不是连接断了", async () => {
-    const { result } = renderHook(() => useSend("connected"));
-    act(() => result.current.turn.markTurnActive(true));
-
-    await act(async () => {
-      await result.current.send.sendMessage({
-        text: "这张图哪里不对",
-        images: [shot],
-      });
-    });
-
-    // 一帧都没发出去 —— 所以这一条的重发是干净的。
-    expect(client.request).not.toHaveBeenCalled();
-    expect(result.current.send.failedSends[0]).toMatchObject({
-      text: "这张图哪里不对",
-      images: [shot],
-      kind: "imageWhileRunning",
-    });
-  });
-
-  /**
-   * 选路的**回落**那一支同样不许把图偷偷丢掉。
-   *
-   * `sendRouted` 认定「这一轮没在跑」时走 `runtime.run`;对端明确拒绝(rejected)时
-   * 它回落去 `runtime.steer` —— 而 steer 的参数里只有 `text`。竞态正是这么发生的:
-   * 别的设备刚在这条会话上开了一轮,`turnActiveRef` 这份快照还没跟上,run 被拒,
-   * 回落的 steer **成功**了。
-   *
-   * 于是屏幕上这一条显示成发出去了(还摆着「已排队」),而模型从头到尾没看见那张图。
-   * 静默丢图比一个明确的错误坏得多:用户没有任何理由再发一次。
-   *
-   * 带图时这一条**没有**第二条路,所以交出的是对端自己那句拒绝的原话(已由对端
-   * 本地化)——它才是对当前状态的描述。不编一个我们并没有观察到的原因。
-   */
-  it("Given 这一轮其实在跑而 run 被拒, When 回落去 steer, Then 带图那条不静默改成纯文本", async () => {
+  it("Given 这一轮其实在跑而 run 被拒, When 回落去 steer, Then 图跟着一起排进去", async () => {
     client.request.mockImplementation(async (method) => {
       // 对端说「这条会话已经在跑了」——一个正经的 peer 错误码,归 rejected。
       if (method === rpcMethods.runtimeRun) {
         throw new RelayError(-32001, "a turn is already running");
       }
-      return {};
+      return { queuedId: "q-1", cancellable: true };
     });
     const { result } = renderHook(() => useSend("connected"));
 
@@ -227,19 +189,38 @@ describe("发送路径上的附件", () => {
       });
     });
 
-    // steer 一帧都不该发出去:它带不动图。
     expect(
-      client.request.mock.calls.filter(
+      client.request.mock.calls.find(
         ([method]) => method === rpcMethods.runtimeSteer,
-      ),
-    ).toEqual([]);
-    // 这一条落进气泡,转述的是对端那句原话,图跟着留下 —— 重发是干净的。
-    expect(result.current.send.failedSends[0]).toMatchObject({
-      text: "这张图哪里不对",
-      images: [shot],
-      kind: "rejected",
-      detail: "a turn is already running",
+      )?.[1],
+    ).toMatchObject({ text: "这张图哪里不对", userBlocks: [shotBlock] });
+    expect(result.current.send.failedSends).toEqual([]);
+  });
+
+  /*
+    中继一帧的上限管的是整条连接：超了不是这一次发送失败，而是 socket 被拆、所有会话
+    一起重连。输入框按附件总量封顶（MaxAttachmentBytes），这里守的是：封顶的那一条编成
+    插话之后仍装得进一帧，等应答的上限也按体积放宽。
+  */
+  it("Given 附件用满预算, When 运行中发出, Then 装得进中继的一帧,等应答的上限放宽", async () => {
+    client.request.mockResolvedValue({ queuedId: "q-1", cancellable: true });
+    const { result } = renderHook(() => useSend("connected"));
+    act(() => result.current.turn.markTurnActive(true));
+    const inline = "A".repeat(Math.ceil((MaxAttachmentBytes * 4) / 3));
+    await act(async () => {
+      await result.current.send.sendMessage({
+        text: "全在这了",
+        images: [{ ...shot, dataUrl: `data:image/png;base64,${inline}` }],
+      });
     });
+
+    const [method, params, options] = client.request.mock.calls.find(
+      ([m]) => m === rpcMethods.runtimeSteer,
+    )!;
+    expect(
+      encodeRpcMethodRequest(1n, method, params).byteLength,
+    ).toBeLessThanOrEqual(MaxPayloadBytes);
+    expect(options.timeoutMs).toBeGreaterThan(RequestTimeoutMs);
   });
 
   it("Given 没带图, When run 被拒, Then 回落去 steer 这条路一如从前", async () => {
@@ -336,24 +317,5 @@ describe("排队与失败那两条气泡里的附件", () => {
     );
     // 红底说「没发出去」，气泡与缩略图都不再描边（无边框改版）。
     expect(edgeClasses(row)).toEqual([]);
-  });
-
-  it("Given 「这一轮在跑」那一档, When 渲染气泡, Then 主动作是干净的重发,文案说的是那一轮", () => {
-    render(
-      <SendFailureBubble
-        failure={{ id: "f1", text: "x", kind: "imageWhileRunning" }}
-        machineName="mac-studio-01"
-        onRetry={() => {}}
-        onDiscard={() => {}}
-      />,
-    );
-
-    const row = screen.getByTestId("send-failure");
-    expect(row.dataset.failureKind).toBe("imageWhileRunning");
-    // 没走到对端,重发是干净的 —— 不该摆 transport 那颗「检查后重发」。
-    expect(within(row).getByTestId("send-failure-retry").textContent).toContain(
-      "Resend",
-    );
-    expect(row.textContent).toContain("Images can't join a running turn");
   });
 });

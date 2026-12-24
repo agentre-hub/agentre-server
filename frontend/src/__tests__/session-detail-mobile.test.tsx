@@ -1065,20 +1065,6 @@ describe("移动端会话详情：轮末插话放回", () => {
     expect(paragraphs()).toEqual(["还没写完"]);
   });
 
-  it("排队的插话 chip 用触屏档：撤回键 44px 命中区", async () => {
-    mockMobileViewport();
-    stubSteer();
-    renderPage();
-    await waitFor(() => expect(editorEl()?.editor).toBeTruthy());
-    act(() => editorEl().editor?.commands.setContent("<p>先别动数据库</p>"));
-    fireEvent.click(await screen.findByTestId("session-detail-send"));
-
-    const withdraw = await screen.findByRole("button", {
-      name: "Move back to input",
-    });
-    expect(withdraw.className).toContain("size-11");
-  });
-
   it("输入框被审批停靠占着时轮末没送到：不丢，也不说「已放回」，输入框回来后才放回并出说明", async () => {
     mockMobileViewport();
     stubSteer();
@@ -1854,7 +1840,7 @@ describe("移动端会话详情：本地先画（A1、A5、d9）", () => {
   }
 
   function stubLocal(opts: {
-    transcript: () => Promise<unknown>;
+    transcript: (path: string) => Promise<unknown>;
     rowItems?: unknown[];
     devices?: () => Promise<unknown>;
     waiters?: () => Promise<unknown>;
@@ -1865,7 +1851,7 @@ describe("移动端会话详情：本地先画（A1、A5、d9）", () => {
       if (p === "/v1/devices")
         return opts.devices ? opts.devices() : { devices: [deviceRow] };
       if (p.startsWith("/v1/agent-sessions/transcript"))
-        return opts.transcript();
+        return opts.transcript(p);
       if (p.startsWith("/v1/agent-sessions?"))
         return { items: opts.rowItems ?? [row] };
       if (p === "/v1/agent-sessions/read") return { last_read_at: 1 };
@@ -2189,6 +2175,182 @@ describe("移动端会话详情：本地先画（A1、A5、d9）", () => {
       expect(got?.hasBefore).toBe(true);
       expect(got?.lastSeq).toBe(5);
     });
+  });
+
+  /**
+   * 2026-12-24 实测：从新对话一路看着跑完两轮，第一次刷新时整段历史画了两遍。
+   * 本机那一页只有最后几帧（页长 = 打开时镜像那一页，当时只有一句），填不满一屏，
+   * 于是一画出来就去读更早的；镜像整段先到、把它换掉之后，那次读取才回来。
+   */
+  it("从头看到尾的对话刷新：本机那一页去读的「更早的」晚于镜像整段回来，历史不重复", async () => {
+    mockMobileViewport();
+    const whole: [number, Ev][] = [
+      [1, said("第一句")],
+      [2, said("第二句")],
+      [3, said("第三句")],
+    ];
+    stubLocal({
+      transcript: async () => mirrorPage(whole.slice(0, 1)),
+      latestSeq: 1,
+    });
+    const watching = renderPage();
+    expect(await screen.findByText("第一句")).toBeTruthy();
+    await waitFor(() => expect(pageOpts.onEvent).toBeTruthy());
+    act(() => {
+      for (const [seq, event] of whole.slice(1)) {
+        pageOpts.onEvent?.({ conversationId: CID, event, seq } as never);
+      }
+    });
+    expect(await screen.findByText("第三句")).toBeTruthy();
+    watching.unmount();
+    await waitFor(async () =>
+      expect((await transcriptCache.get(CID))?.lastSeq).toBe(3),
+    );
+
+    // jsdom 不做布局：给转录一个量得出、又填不满的视口。
+    const viewport = vi
+      .spyOn(HTMLElement.prototype, "clientHeight", "get")
+      .mockReturnValue(500);
+    try {
+      const latest = deferred();
+      const before = deferred();
+      const asked: string[] = [];
+      stubLocal({
+        transcript: (path) => {
+          asked.push(path);
+          return path.includes("cursor=0") ? latest.promise : before.promise;
+        },
+        latestSeq: 3,
+      });
+      renderPage();
+      expect(await screen.findByText("第三句")).toBeTruthy();
+      await waitFor(() =>
+        expect(asked.filter((p) => p.includes("cursor=3"))).toHaveLength(1),
+      );
+
+      await act(async () => latest.answer(mirrorPage(whole)));
+      expect(await screen.findByText("第一句")).toBeTruthy();
+      await act(async () => before.answer(mirrorPage(whole.slice(0, 2))));
+
+      for (const text of ["第一句", "第二句", "第三句"]) {
+        expect(screen.getAllByText(text)).toHaveLength(1);
+      }
+    } finally {
+      viewport.mockRestore();
+    }
+  });
+
+  /**
+   * 同一件事更窄的一道缝：本机那一页刚上屏、它的 effect 还没跑，镜像整段就到了。
+   * 随后才跑的那次顶补手上仍是旧的起点。
+   */
+  it("镜像整段赶在本机那一页的顶补之前到：不再从旧的起点往前读，历史不重复", async () => {
+    mockMobileViewport();
+    const whole: [number, Ev][] = [
+      [1, said("第一句")],
+      [2, said("第二句")],
+      [3, said("第三句")],
+    ];
+    await transcriptCache.open(CID, {
+      events: [
+        toTranscriptFrame(
+          { conversationId: CID, seq: 3, event: said("第三句") } as never,
+          0,
+        ),
+      ],
+      lastSeq: 3,
+      oldestSeq: 3,
+      hasBefore: true,
+      row: row as never,
+    });
+    const viewport = vi
+      .spyOn(HTMLElement.prototype, "clientHeight", "get")
+      .mockReturnValue(500);
+    const latest = deferred();
+    // DOM 一变就在同一轮微任务里回调：早于这次提交排着的 effect。
+    const onScreen = new MutationObserver(() => {
+      if (document.body.textContent?.includes("第三句"))
+        latest.answer(mirrorPage(whole));
+    });
+    onScreen.observe(document.body, { childList: true, subtree: true });
+    try {
+      stubLocal({
+        transcript: async (path) =>
+          path.includes("cursor=0")
+            ? latest.promise
+            : mirrorPage(whole.slice(0, 2)),
+        latestSeq: 3,
+      });
+      renderPage();
+      expect(await screen.findByText("第一句")).toBeTruthy();
+      await waitFor(() =>
+        expect(fakeClient.setCursor).toHaveBeenCalledWith(CID, 3, undefined),
+      );
+      for (const text of ["第一句", "第二句", "第三句"]) {
+        expect(screen.getAllByText(text)).toHaveLength(1);
+      }
+    } finally {
+      onScreen.disconnect();
+      viewport.mockRestore();
+    }
+  });
+
+  it("镜像那一页把本机的换掉之后：读更早的从新的起点重新开始", async () => {
+    mockMobileViewport();
+    await transcriptCache.open(CID, {
+      events: [
+        toTranscriptFrame(
+          { conversationId: CID, seq: 9, event: said("第九句") } as never,
+          0,
+        ),
+      ],
+      lastSeq: 9,
+      oldestSeq: 9,
+      hasBefore: true,
+      row: row as never,
+    });
+    const viewport = vi
+      .spyOn(HTMLElement.prototype, "clientHeight", "get")
+      .mockReturnValue(500);
+    try {
+      const latest = deferred();
+      const stale = deferred();
+      stubLocal({
+        transcript: async (path) => {
+          if (path.includes("cursor=0")) return latest.promise;
+          if (path.includes("cursor=9")) return stale.promise;
+          return mirrorPage([[7, said("第七句")]]);
+        },
+        latestSeq: 9,
+      });
+      renderPage();
+      expect(await screen.findByText("第九句")).toBeTruthy();
+
+      await act(async () =>
+        latest.answer({
+          ...mirrorPage([
+            [8, said("第八句")],
+            [9, said("第九句")],
+          ]),
+          has_before: true,
+        }),
+      );
+      // 作废的那次读取还没回来，也不挡着从第 8 帧往前读。
+      expect(await screen.findByText("第七句")).toBeTruthy();
+      await act(async () =>
+        stale.answer(
+          mirrorPage([
+            [7, said("第七句")],
+            [8, said("第八句")],
+          ]),
+        ),
+      );
+      for (const text of ["第七句", "第八句", "第九句"]) {
+        expect(screen.getAllByText(text)).toHaveLength(1);
+      }
+    } finally {
+      viewport.mockRestore();
+    }
   });
 
   it("别处删掉了这条对话：本地那一页撤掉，缓存一并丢掉", async () => {

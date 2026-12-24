@@ -118,4 +118,17 @@ describe("排队消息的记账", () => {
     expect(getTrackedQueuedIds(CONV)).toEqual([]);
     expect(listeners.size).toBe(0);
   });
+
+  it("引擎为它自开一轮：开轮帧里带着它，跟着摘掉", async () => {
+    trackQueuedSteer(CONV, "q-1");
+    trackQueuedSteer(CONV, "q-2");
+    await Promise.resolve();
+    const [listener] = listeners;
+    listener.onAutonomousTurnStarted?.({
+      conversationId: CONV,
+      trigger: "queued_message",
+      queued: [{ queuedId: "q-1", text: "" }],
+    });
+    expect(getTrackedQueuedIds(CONV)).toEqual(["q-2"]);
+  });
 });

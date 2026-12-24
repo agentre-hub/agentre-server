@@ -107,6 +107,61 @@ func TestNotificationViewKeepsSurfaceReplyValuesAsJSONObject(t *testing.T) {
 	require.JSONEq(t, want, string(steers[1]["surfaceReplies"]))
 }
 
+// 引擎为排队消息自开的一轮：它回答了哪几条只写在开轮帧上，回放时少了这一格就认不出来。
+func TestNotificationViewCarriesTheQueuedMessagesATurnAnswers(t *testing.T) {
+	_, params, err := Notification(&agentrewire.RpcNotification{Payload: &agentrewire.RpcNotification_AutonomousTurnStarted{
+		AutonomousTurnStarted: &agentrewire.AutonomousTurnStartedNotification{
+			ConversationId: conversationID, Seq: 3, Trigger: "queued_message",
+			Queued: []*agentrewire.ConsumedSteer{
+				{QueuedId: "q1", Text: "先别动", SourcePeer: "fp", Note: "unconfirmed", SurfaceReplies: []*agentrewire.SurfaceReply{{Digest: "d1", Values: []byte(`{"gb":8}`)}}},
+				{QueuedId: "q2", Images: []*agentrewire.ImageBlock{{MediaType: "image/png"}}},
+			},
+		},
+	}})
+	require.NoError(t, err)
+	require.JSONEq(t, `{"conversationId":"3f2d1b7a-5c44-7a10-9e3b-6a1f0c2d4e88","seq":3,"trigger":"queued_message","queued":[
+		{"queuedId":"q1","text":"先别动","sourcePeer":"fp","note":"unconfirmed","surfaceReplies":[{"digest":"d1","values":{"gb":8}}]},
+		{"queuedId":"q2","images":[{"mediaType":"image/png"}]}
+	]}`, string(params))
+}
+
+func TestNotificationViewMarksATurnCutShortForAQueuedMessage(t *testing.T) {
+	_, params, err := Notification(&agentrewire.RpcNotification{Payload: &agentrewire.RpcNotification_RunResultDone{
+		RunResultDone: &agentrewire.RunResultDoneNotification{ConversationId: conversationID, Preempted: true},
+	}})
+	require.NoError(t, err)
+	require.JSONEq(t, `{"conversationId":"3f2d1b7a-5c44-7a10-9e3b-6a1f0c2d4e88","preempted":true}`, string(params))
+}
+
+// 运行中发来的图片与注记进镜像帧：只有图片的那条没有 user_message 帧，来源与注记写在图片帧上。
+func TestNotificationViewKeepsNotesAndImagesOfDeliveredMessages(t *testing.T) {
+	view := func(event *agentrewire.RuntimeEventNotification) string {
+		event.ConversationId = conversationID
+		_, params, err := Notification(&agentrewire.RpcNotification{Payload: &agentrewire.RpcNotification_RuntimeEvent{RuntimeEvent: event}})
+		require.NoError(t, err)
+		var out struct {
+			Event json.RawMessage `json:"event"`
+		}
+		require.NoError(t, json.Unmarshal(params, &out))
+		return string(out.Event)
+	}
+	inline := &agentrewire.BlobSource{Inline: []byte{1, 2, 3}}
+	require.JSONEq(t, `{"kind":"user_message","text":"停之前发的","note":"sent_before_stop"}`,
+		view(&agentrewire.RuntimeEventNotification{Event: &agentrewire.RuntimeEventNotification_UserMessage{
+			UserMessage: &agentrewire.UserMessage{Text: "停之前发的", Note: "sent_before_stop"},
+		}}))
+	require.JSONEq(t, `{"kind":"image","mediaType":"image/png","source":{"inline":"AQID"},"startsMessage":true,"sourceDevice":"fp","note":"unconfirmed"}`,
+		view(&agentrewire.RuntimeEventNotification{Event: &agentrewire.RuntimeEventNotification_Image{
+			Image: &agentrewire.ImageBlock{MediaType: "image/png", Source: inline, StartsMessage: true, SourceDevice: "fp", Note: "unconfirmed"},
+		}}))
+	require.JSONEq(t, `{"kind":"steer_consumed","steers":[{"queuedId":"q1","images":[{"mediaType":"image/png","source":{"inline":"AQID"}}],"note":"unconfirmed"}]}`,
+		view(&agentrewire.RuntimeEventNotification{Event: &agentrewire.RuntimeEventNotification_SteerConsumed{
+			SteerConsumed: &agentrewire.SteerConsumed{Steers: []*agentrewire.ConsumedSteer{
+				{QueuedId: "q1", Images: []*agentrewire.ImageBlock{{MediaType: "image/png", Source: inline}}, Note: "unconfirmed"},
+			}},
+		}}))
+}
+
 func TestNotificationViewOmitsOptionalZeroValuesFromTerminalFrames(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -615,4 +670,21 @@ func TestImageEventProjectsBareBase64(t *testing.T) {
 	require.Equal(t, "image/png", view.Event.MediaType)
 	// 裸字符串,不是 {"$b64": "..."} 那个包装对象。
 	require.Equal(t, "AQID", view.Event.Source.Inline)
+}
+
+func TestRuntimeEvent_ExpiredDecisionsSayNobodyDecided(t *testing.T) {
+	for _, frame := range []*agentrewire.RuntimeEventNotification{
+		{Event: &agentrewire.RuntimeEventNotification_ToolPermissionResolved{
+			ToolPermissionResolved: &agentrewire.ToolPermissionResolved{RequestId: "r1", Expired: true},
+		}},
+		{Event: &agentrewire.RuntimeEventNotification_UserAskResolved{
+			UserAskResolved: &agentrewire.UserAskResolved{RequestId: "r1", Expired: true},
+		}},
+	} {
+		view, err := RuntimeEvent(frame)
+		require.NoError(t, err)
+		event := view["event"].(map[string]any)
+		assert.Equal(t, "r1", event["requestId"])
+		assert.Equal(t, true, event["expired"], "%v", event["kind"])
+	}
 }

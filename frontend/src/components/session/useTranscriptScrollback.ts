@@ -66,6 +66,8 @@ const EARLIER_TRIGGER_VIEWPORTS = 2;
  */
 export interface EarlierState {
   source: "mirror" | "relay" | "none";
+  /** `oldestSeq` 说的是第几次换上来的开头（见 useTranscriptScrollback 的 historyRef）。 */
+  history: number;
   oldestSeq: number;
   hasBefore: boolean;
   loading: boolean;
@@ -152,6 +154,7 @@ export function useTranscriptScrollback({
 }: TranscriptScrollbackParams): TranscriptScrollback {
   const [earlier, setEarlier] = useState<EarlierState>({
     source: "none",
+    history: 0,
     oldestSeq: 0,
     hasBefore: false,
     loading: false,
@@ -229,6 +232,12 @@ export function useTranscriptScrollback({
    * 而 `setEvents` 写的是**共用**的那条转录。
    */
   const guardTarget = useTargetGuard(`${did}|${sid}|${originProp ?? ""}`);
+  /**
+   * 转录的开头被整段换过几次。先画的是本机那一页，镜像那一页到了再把它换掉（见
+   * noteMirrorHistory）；从旧开头往前读的那一次若晚于它回来，读到的正是新内容里
+   * 已经有的那一段，前插进去整段历史就出现两遍。
+   */
+  const historyRef = useRef(0);
 
   /**
    * 往回取一页，前插进转录。
@@ -245,10 +254,15 @@ export function useTranscriptScrollback({
     // 卡死在半路，界面既不补也不出按钮。
     if (earlierInFlightRef.current) return;
     if (!earlier.hasBefore || earlier.source === "none") return;
+    // 手上这份起点已经被换下来了：换上新起点的那次渲染还没轮到，由它再来要。
+    if (earlier.history !== historyRef.current) return;
     earlierInFlightRef.current = true;
     // 这一页属于**发起它的那条会话**：解析时先比对再写，否则 A 的旧消息会前插进
     // B 的转录（两条会话共用同一份 events）。
-    const stillHere = guardTarget();
+    // 同一条会话里开头换过了也算作废（见 historyRef）。
+    const sameTarget = guardTarget();
+    const stillHere = () =>
+      sameTarget() && historyRef.current === earlier.history;
     const el = scrollRef.current;
     if (el) restoreRef.current = { height: el.scrollHeight, top: el.scrollTop };
     setEarlier((p) => ({ ...p, loading: true, failed: false }));
@@ -511,6 +525,7 @@ export function useTranscriptScrollback({
     lastTopRef.current = 0;
     setEarlier({
       source: "none",
+      history: 0,
       oldestSeq: 0,
       hasBefore: false,
       loading: false,
@@ -522,11 +537,17 @@ export function useTranscriptScrollback({
 
   const noteMirrorHistory = useCallback(
     (oldestSeq: number, hasBefore: boolean) => {
+      // 在途的那一次就此作废，它不再替自己收尾：门闩与「读取中」在这里放开。补偿
+      // 存根留着，换上来的那一页提交时正要用它守住用户看的那一行。
+      const history = (historyRef.current += 1);
+      earlierInFlightRef.current = false;
       setEarlier((prev) => ({
         ...prev,
         source: "mirror",
+        history,
         oldestSeq,
         hasBefore,
+        loading: false,
       }));
     },
     [],
@@ -534,12 +555,13 @@ export function useTranscriptScrollback({
 
   const noteRelayHistory = useCallback(
     (oldestSeq: number, hasBefore: boolean) => {
+      const history = historyRef.current;
       // 镜像已经开口了就不改口：它从 0 起镜完整条对话，问到头就是对话的开头，
       // 而中继那一路的尽头只是对端自己的留存下界。
       setEarlier((prev) =>
         prev.source === "mirror"
           ? prev
-          : { ...prev, source: "relay", oldestSeq, hasBefore },
+          : { ...prev, source: "relay", history, oldestSeq, hasBefore },
       );
     },
     [],

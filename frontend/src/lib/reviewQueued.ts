@@ -5,7 +5,8 @@
  * (conversationId, queuedId)。仅为当前存在排队句柄的会话借用一条中继事件租约，
  * 该会话不再有排队项时立即释放租约。一条句柄只有三种离开的办法：
  *
- *  - 被取走（`steer_consumed`）。轮末执行端按批接着送，送出的那几条也先发这一帧；
+ *  - 被取走（`steer_consumed`）。轮末执行端按批接着送，送出的那几条也先发这一帧；引擎
+ *    为它自开一轮时没有这一帧，写在开轮帧的 `queued` 里；
  *  - 被撤回（对端确认移除）；
  *  - 查到会话已经空闲：不在跑也不在等回答的会话没有排着的消息。取走与轮末两帧都可能
  *    落在租约挂上之前，漏掉了就只有这一条能把它摘下来。
@@ -15,7 +16,10 @@
  */
 import { EventSteerConsumed } from "@agentre-hub/agentre-wire";
 
-import { consumedSteerRefs } from "@/components/session/useSteerQueue";
+import {
+  consumedSteerRefs,
+  queuedTurnRefs,
+} from "@/components/session/useSteerQueue";
 import { acquireRelayClient, type RelayLease } from "@/lib/relayClientPool";
 import { conversationTarget, machineTarget } from "@/lib/relayTarget";
 
@@ -124,14 +128,15 @@ function ensureConversationWatch(conversationId: string): void {
   };
   leasesByConv.set(conversationId, holder);
 
-  const handleSteerEvent = (frame: { event?: unknown }) => {
-    const kind = (frame.event as { kind?: string } | undefined)?.kind;
-    if (kind !== EventSteerConsumed) return;
-    const refs = consumedSteerRefs(frame.event);
+  const consume = (refs: ReturnType<typeof consumedSteerRefs>) => {
     const ids = refs
       .map((r) => r.queuedId)
       .filter((id): id is string => Boolean(id));
     if (ids.length > 0) removeQueuedIds(conversationId, ids, "consumed");
+  };
+  const handleSteerEvent = (frame: { event?: unknown }) => {
+    const kind = (frame.event as { kind?: string } | undefined)?.kind;
+    if (kind === EventSteerConsumed) consume(consumedSteerRefs(frame.event));
   };
 
   const fp = deviceFingerprintByConv.get(conversationId);
@@ -140,6 +145,7 @@ function ensureConversationWatch(conversationId: string): void {
     {
       onEvent: handleSteerEvent,
       onPreviewEvent: handleSteerEvent,
+      onAutonomousTurnStarted: (frame) => consume(queuedTurnRefs(frame)),
       onRunResultDone: () => {
         // 让在看的那些重新查一次：空闲了的话，剩下的由那次应答摘掉。
         notify(conversationId, { kind: "turnEnded", ids: [] });

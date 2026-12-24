@@ -19,6 +19,7 @@ export default defineConfig({
     "plugins.spec.ts",
     "review.spec.ts",
     "web-app-share.spec.ts",
+    "queued-messages.spec.ts",
   ],
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,

@@ -104,6 +104,23 @@ describe("「整理中」", () => {
     expect(isArranging(CONV)).toBe(false);
   });
 
+  it("引擎为它自开一轮：没有单独的「取走了」，凭开轮帧认出，那一轮结束即止", async () => {
+    beginArrange(CONV);
+    arrangeSent(CONV, "q-1");
+    await leases();
+    turnEnded();
+    for (const l of [...listeners])
+      l.onAutonomousTurnStarted?.({
+        conversationId: CONV,
+        trigger: "queued_message",
+        queued: [{ queuedId: "q-1", text: "整理成审阅" }],
+      });
+    expect(peekTrackedQueuedIds(CONV)).toEqual([]);
+    expect(isArranging(CONV)).toBe(true);
+    turnEnded();
+    expect(isArranging(CONV)).toBe(false);
+  });
+
   it("刚取走那一轮就被停掉：没有下一轮了，止", async () => {
     beginArrange(CONV);
     arrangeSent(CONV, "q-1");

@@ -9,7 +9,7 @@ import type { FailedSend } from "@/components/session/SendFailureBubble";
  * 文字相同、图片数相同、时间不早于这条消息交出的那一刻。任何一样对不上——文字改过、
  * 图数不同、时间未知（0）、没记交出时刻——都留着，不猜。
  *
- * 只看 `transport` 那一类：没送出（notSent / imageWhileRunning）与被拒（rejected）
+ * 只看 `transport` 那一类：没送出（notSent）与被拒（rejected）
  * 的确实没到对端，转录里出现同一句话只能是另一次发送，收掉它等于替用户丢一条消息。
  *
  * 同一句话可以合法地发两次：每条转录消息最多认领一个气泡。最早交出的气泡先认，认的是

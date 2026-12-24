@@ -92,7 +92,10 @@ The suite deliberately stays at these baseline categories:
    never see;
 10. plugins with an interface, on accounts without any device: the bundled plugin draws
     its tag in a mirrored conversation, and a diagram plugin installed by address draws a
-    code block in an existing conversation and stops doing so once uninstalled.
+    code block in an existing conversation and stops doing so once uninstalled;
+11. messages sent while a conversation is running: text with an image is queued, its
+    timing is changed, one is withdrawn, one is sent now, and the rest go out in the
+    turn the machine opens. `e2e/fakemachine` plays the machine.
 
 It does **not** cover agentred, the Wails desktop app, relay/WebSocket delivery,
 multi-end synchronization, GitHub OAuth against GitHub, load/performance,

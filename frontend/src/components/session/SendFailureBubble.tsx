@@ -46,11 +46,6 @@ export interface FailedSend {
    * 排着队、而连接最后彻底断了（决策 6）。与 `transport` 分开是要紧的：那一类
    * 「可能已经送达」，这一类明确没有，所以重发是干净的。
    *
-   * `imageWhileRunning` 同样不来自 `classifySendFailure`,同样是「一次请求都没发
-   * 出去」——但**原因不是连接**:这一轮还在跑,而插话（`runtime.steer`）的参数里
-   * 只有 `text`,图带不动。它此前混在 `transport` 里,于是气泡说「连接断了,可能
-   * 已经送达,再发一次可能变成两条」,三件事全是假的。
-   *
    * `sessionRunning` 是 agentred 明说的「会话运行中」（-32016）：这条会话上已经有一轮
    * 在跑，而它拒绝再开一轮、回落的插话也没被收下。同样是「一次请求都没落地」，重发是
    * 干净的 —— 等那一轮跑完。文案在 `console.sendFailure.sessionRunning`。
@@ -64,7 +59,6 @@ export interface FailedSend {
   kind:
     | Exclude<SendFailureKind, "executionUnavailable">
     | "notSent"
-    | "imageWhileRunning"
     | "sessionRunning"
     | "engineProfileUnavailable"
     | "syncVersionMismatch";
@@ -152,10 +146,7 @@ export default function SendFailureBubble({
   // -32009 的正文要带两端版本，不是固定的一条 body。
   const syncMismatch = failure.kind === "syncVersionMismatch";
   const neverLeft =
-    coded !== undefined ||
-    syncMismatch ||
-    failure.kind === "notSent" ||
-    failure.kind === "imageWhileRunning";
+    coded !== undefined || syncMismatch || failure.kind === "notSent";
   const Icon = transport || neverLeft ? CircleAlert : TriangleAlert;
 
   const title = neverLeft

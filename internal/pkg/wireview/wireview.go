@@ -74,6 +74,9 @@ func Notification(notification *agentrewire.RpcNotification) (string, json.RawMe
 		putNonzero(out, "seq", value.GetSeq())
 		putNonempty(out, "trigger", value.GetTrigger())
 		putNonzero(out, "turnToken", value.GetTurnToken())
+		if len(value.GetQueued()) > 0 {
+			out["queued"] = consumedSteersView(value.GetQueued())
+		}
 		view = out
 	case *agentrewire.RpcNotification_TurnStarted:
 		// 客户端要的那一轮开始了。它只带会话身份与 seq ——「开始了」本身就是全部
@@ -123,13 +126,7 @@ func RuntimeEvent(frame *agentrewire.RuntimeEventNotification) (map[string]any, 
 	case *agentrewire.RuntimeEventNotification_UserMessage:
 		putSurfaceReplyValues(event, value.UserMessage.GetSurfaceReplies())
 	case *agentrewire.RuntimeEventNotification_SteerConsumed:
-		if steers, ok := event["steers"].([]any); ok {
-			for i, steer := range value.SteerConsumed.GetSteers() {
-				if entry, ok := steers[i].(map[string]any); ok {
-					putSurfaceReplyValues(entry, steer.GetSurfaceReplies())
-				}
-			}
-		}
+		event["steers"] = consumedSteersView(value.SteerConsumed.GetSteers())
 	case *agentrewire.RuntimeEventNotification_PluginPage:
 		putRawJSON(event, "resultJson", value.PluginPage.GetResultJson())
 	case *agentrewire.RuntimeEventNotification_UnrecognizedBlock:
@@ -158,6 +155,7 @@ func doneView(value *agentrewire.RunResultDoneNotification) map[string]any {
 	putNonzero(out, "turnToken", value.GetTurnToken())
 	putNonempty(out, "stopErrMsg", value.GetStopErrorMessage())
 	putNonzero(out, "stopErrCode", value.GetStopErrorCode())
+	putNonzero(out, "preempted", value.GetPreempted())
 	// 本轮计时。转录里那一行 meta（模型 · 耗时 · 首字 · 速率）在镜像这条路径上
 	// 只靠这一帧 —— usage 帧上没有模型，计时更是只有 agentred 量得出来。
 	putNonzero(out, "durationMs", value.GetDurationMs())
@@ -188,6 +186,17 @@ func putNonzero[T comparable](out map[string]any, key string, value T) {
 	if value != zero {
 		out[key] = value
 	}
+}
+
+// consumedSteersView 摊开一批被取走的排队消息：steer_consumed 与引擎自开那一轮的开轮帧共用。
+func consumedSteersView(steers []*agentrewire.ConsumedSteer) []any {
+	out := make([]any, 0, len(steers))
+	for _, steer := range steers {
+		entry := messageMap(steer.ProtoReflect())
+		putSurfaceReplyValues(entry, steer.GetSurfaceReplies())
+		out = append(out, entry)
+	}
+	return out
 }
 
 // putSurfaceReplyValues 还原 owner 里 surfaceReplies 每一条的 values：它是 JSON，不能留成 base64。
