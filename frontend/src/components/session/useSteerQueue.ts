@@ -5,12 +5,14 @@ import {
   dropSteers,
   emptySteerQueue,
   enqueueSteer,
+  landSteerReplies,
   markSteerChanging,
   markSteerNotCancellable,
   markSteerTaken,
   markSteerWithdrawing,
   settleSteerTurn,
   steerDraft,
+  steerSurfaceReplies,
   type ChatComposerHandle,
   type ConsumedSteerRef,
   type QueuedItem,
@@ -112,12 +114,9 @@ export function useSteerQueue(): SteerQueue {
   const repliesListenersRef = useRef<Set<() => void>>(new Set());
 
   const replies = useMemo<readonly SurfaceReply[]>(() => {
-    const list = [
-      ...state.queue.items.filter((item) => !item.pending),
-      ...state.dropped,
-    ].flatMap((item) => item.surfaceReply ?? []);
+    const list = steerSurfaceReplies(state.queue, state.dropped);
     return list.length === 0 ? NO_SURFACE_REPLIES : list;
-  }, [state.queue.items, state.dropped]);
+  }, [state.queue, state.dropped]);
 
   useLayoutEffect(() => {
     if (repliesSnapshotRef.current === replies) return;
@@ -234,7 +233,10 @@ export function useSteerQueue(): SteerQueue {
         }),
       ].slice(-CONSUMED_MEMORY);
       write((prev) => ({
-        queue: consumeSteers(prev.queue, consumed),
+        queue: landSteerReplies(
+          consumeSteers(prev.queue, consumed),
+          prev.dropped.filter((q) => ids.has(q.id)),
+        ),
         dropped: prev.dropped.some((q) => ids.has(q.id))
           ? prev.dropped.filter((q) => !ids.has(q.id))
           : prev.dropped,
