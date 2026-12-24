@@ -714,9 +714,7 @@ export function useSessionSend({
         ...message,
         afterSeq: transcriptSeq(),
         acknowledged: false,
-        ...(opts.surfaceReply
-          ? { surfaceReplies: [opts.surfaceReply] }
-          : {}),
+        ...(opts.surfaceReply ? { surfaceReplies: [opts.surfaceReply] } : {}),
       });
       markOwnTurnStarted();
       setPendingAssistant(true);
