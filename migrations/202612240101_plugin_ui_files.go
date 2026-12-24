@@ -20,7 +20,6 @@ func migration202612240101PluginUIFiles() *gormigrate.Migration {
 		  last_referenced_at bigint NOT NULL DEFAULT 0,
 		  createtime         bigint NOT NULL DEFAULT 0,
 		  UNIQUE KEY uk_plugin_ui_files_user_sha (user_id, sha256),
-		  KEY idx_plugin_ui_files_user (user_id),
 		  KEY idx_plugin_ui_files_ref (last_referenced_at, createtime)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`).Error
 		},

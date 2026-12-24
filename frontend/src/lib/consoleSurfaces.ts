@@ -2,7 +2,7 @@
  * 控制台的界面插件宿主接入（`SurfacesPort`）：
  * - 登记表委托共享包 `createSurfaceRegistrySource`，拉取 `GET /v1/plugins/ui` 并按
  *   账号信号 `AccountChannelSyncVersion` 与重连刷新；
- * - 仅保留 `ui.api <= SUPPORTED_SURFACE_API_VERSION` 的条目，并在拉取行中记录
+ * - 仅保留 `ui.api <= PLUGIN_UI_API_VERSION` 的条目，并在拉取行中记录
  *   `key → sync_id` 供 `openCall` 填表（绝不取自页面）；
  * - 文件加载只按内容哈希请求 `GET /v1/plugins/files/:sha256`（绝不传路径）并校验 ok 状态；
  * - 登出或切换账号时丢弃登记表与文件缓存、结束所有在途调用（`ui_closed`）并换用新端口对象；
@@ -32,37 +32,18 @@ import {
   surfaceCallErrors,
   toSurfaceCallSendError,
 } from "@/lib/pluginCallErrors";
+import {
+  PLUGIN_UI_API_VERSION,
+  type WirePluginManifestUI,
+} from "@/lib/pluginsPortServerInstall";
 import { getPluginCallConnection, type RelayClient } from "@/lib/relayClient";
-
-/** 与 `pkg/syncwire/plugin_ui.go` 的 `PluginUIAPIVersion` 一致。 */
-export const SUPPORTED_SURFACE_API_VERSION = 1;
-
-export interface PluginUIFileDTO {
-  path: string;
-  sha256: string;
-  size: number;
-}
-
-export interface PluginUIClaimDTO {
-  placement: string;
-  name: string;
-}
-
-export interface PluginManifestUIDTO {
-  api: number;
-  entry: PluginUIFileDTO;
-  assets?: PluginUIFileDTO[];
-  claims?: PluginUIClaimDTO[];
-  actions?: string[];
-  domains?: string[];
-}
 
 export interface EnabledPluginUIDTO {
   sync_id: string;
   key: string;
   name: string;
   version: string;
-  ui: PluginManifestUIDTO;
+  ui: WirePluginManifestUI;
   config?: Record<string, string>;
 }
 
@@ -111,7 +92,7 @@ export function createConsoleSurfacesPort(): DisposableSurfacesPort {
   const disposeListeners = new Set<() => void>();
 
   const registry = createSurfaceRegistrySource({
-    maxApiVersion: SUPPORTED_SURFACE_API_VERSION,
+    maxApiVersion: PLUGIN_UI_API_VERSION,
     async fetchRows() {
       const res = await api<PluginUIListDTO>("/v1/plugins/ui");
       if (disposed) return [];

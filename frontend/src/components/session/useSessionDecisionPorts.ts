@@ -410,7 +410,7 @@ export function useSessionDecisionPorts({
     input: CallPluginPageInput,
   ): Promise<CallPluginPageResult> {
     const c = clientRef.current;
-    if (!c || (c.state !== undefined && c.state !== "connected")) {
+    if (!c || c.state !== "connected") {
       return Promise.reject(
         new Error(surfaceCallErrors.text("device_offline")),
       );
