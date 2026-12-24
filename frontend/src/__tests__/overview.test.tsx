@@ -1039,7 +1039,7 @@ describe("overview: 移动端", () => {
     ).toBeTruthy();
   });
 
-  it("窄屏页头自己画：☰ · 标题；范围分段在内容顶部、视图切换之下", async () => {
+  it("窄屏页头自己画：‹（回更多）· 标题；范围分段在内容顶部、视图切换之下", async () => {
     setViewport(true);
     serve();
     renderOverview();
@@ -1048,9 +1048,7 @@ describe("overview: 移动端", () => {
     const header = screen.getByTestId("overview-mobile-header");
     expect(screen.getAllByRole("banner").length).toBe(1);
     expect(screen.getByRole("banner")).toBe(header);
-    expect(
-      header.querySelector('button[aria-label="Open menu"]'),
-    ).not.toBeNull();
+    expect(header.querySelector('button[aria-label="Back"]')).not.toBeNull();
     within(header).getByRole("heading", { name: "Activity stats" });
     expect(within(header).queryByRole("tablist")).toBeNull();
     const views = screen.getByRole("tablist", { name: "View" });
@@ -1151,6 +1149,31 @@ describe("overview: 移动端", () => {
     expect(screen.getByTestId("tile-active-days").closest("a")).toBeNull();
   });
 
+  it("切到别的页再回来，时间范围还在；桌面每次从 30 天开始", async () => {
+    const pick7d = async () => {
+      const group = await screen.findByRole("tablist", { name: "Stats range" });
+      return within(group).getAllByRole("tab")[0];
+    };
+    for (const [phone, kept] of [
+      [true, "true"],
+      [false, "false"],
+    ] as const) {
+      setViewport(phone);
+      serve();
+      const first = renderOverview();
+      const tab = await pick7d();
+      fireEvent.mouseDown(tab);
+      fireEvent.click(tab);
+      await waitFor(async () =>
+        expect((await pick7d()).getAttribute("aria-selected")).toBe("true"),
+      );
+      first.unmount();
+      const second = renderOverview();
+      expect((await pick7d()).getAttribute("aria-selected")).toBe(kept);
+      second.unmount();
+    }
+  });
+
   it("宽屏四格都不是链接：桌面不变", async () => {
     setViewport(false);
     serve();
@@ -1195,13 +1218,19 @@ describe("overview: 跟着通道走", () => {
     await waitFor(() => expect(pathsCalled()).toContain("/v1/devices"));
     mockedApi.mockClear();
 
-    // 外壳的侧栏 Meta 与本页的设备统计各取各的，这份重复在挂载时本来就有。外壳的
-    // 「审阅」角标也订设备上下线：机器离线时它上面等我回答的会话就不再算数。
-    // 「应用」角标读的是设备上报的情况，上报有变化发的也是这一类信号。
+    // 外壳的侧栏 Meta 与本页的设备统计各取各的，这份重复在挂载时本来就有。审阅那一半
+    // 也订设备上下线：机器离线时它上面等我回答的会话就不再算数。
+    // 「应用」角标读的是设备上报的情况，上报有变化发的也是这一类信号。「首页」上的
+    // 「N 件事等你」只算在线设备上的，所以也重数。
     deliver(accountChannel.AccountChannelDevicePresence);
     await waitFor(() =>
       expect(new Set(pathsCalled())).toEqual(
-        new Set(["/v1/devices", "/v1/devices/facts", "/v1/reviews"]),
+        new Set([
+          "/v1/devices",
+          "/v1/devices/facts",
+          "/v1/reviews",
+          "/v1/agent-sessions/attention-count",
+        ]),
       ),
     );
     mockedApi.mockClear();
@@ -1218,8 +1247,8 @@ describe("overview: 跟着通道走", () => {
     );
     mockedApi.mockClear();
 
-    // 一条对话存进账号 = 统计变了，重取的是统计，不是 Agent 名单。外壳侧栏那颗
-    // 「需要你」角标与「审阅」角标（镜像会话转入等我回答）订的是同一类信号，所以这一发
+    // 一条对话存进账号 = 统计变了，重取的是统计，不是 Agent 名单。外壳侧栏
+    // 「首页」角标的两半（等我的对话、等我处理的审阅）订的是同一类信号，所以这一发
     // 有三个订阅者应答——与上面设备那一段同理，各取各的那一份。
     deliver(accountChannel.AccountChannelMirrorChanged);
     await waitFor(() => expect(pathsCalled().length).toBeGreaterThan(0));

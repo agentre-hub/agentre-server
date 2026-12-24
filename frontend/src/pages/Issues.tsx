@@ -60,6 +60,7 @@ import {
 } from "@/components/PhonePageHeader";
 import { describeFailure } from "@/lib/describeFailure";
 import { useEngineCatalog } from "@/lib/engineCatalog";
+import { useKeptState } from "@/lib/keptState";
 import { fetchProjects, type ProjectNode } from "@/lib/projects";
 
 import { TaskFormDialog } from "./issues/TaskFormDialog";
@@ -108,8 +109,16 @@ export default function Issues() {
   const { status: identityStatus } = useMe();
   // 代号本只在本页这一次生命周期里有效，所以它必须比任何一次取数活得久：懒初始化
   // 一次，之后每张卡、每个标签、每个项目都从同一本册子里认号。
-  const [ids] = React.useState(createSyncIdRegistry);
-  const [query, setQuery] = React.useState<BoardQuery>(EMPTY_BOARD_QUERY);
+  //
+  // 手机上切到别的页再回来，筛选还在（底部菜单）。筛选里记的是册子上的号，两样一起留。
+  const [ids] = useKeptState(
+    isMobile ? "issues.ids" : null,
+    createSyncIdRegistry,
+  );
+  const [query, setQuery] = useKeptState<BoardQuery>(
+    isMobile ? "issues.query" : null,
+    () => EMPTY_BOARD_QUERY,
+  );
   const [editing, setEditing] = React.useState<TaskFormValue | null>(null);
   const [labelsOpen, setLabelsOpen] = React.useState(false);
   // 标签管理框在手机上是浮层：系统返回先关它、停在看板（D1）。
@@ -326,7 +335,7 @@ export default function Issues() {
         className="flex h-full min-h-0 min-w-0 flex-col"
       >
         {isMobile ? (
-          /* 手机页头自己画（ownHeader）：☰ · 项目范围（标题）· ＋ 新建任务。 */
+          /* 手机页头自己画（ownHeader）：项目范围（标题）· ＋ 新建任务。 */
           <>
             <PhonePageHeader
               testId="issues-mobile-header"

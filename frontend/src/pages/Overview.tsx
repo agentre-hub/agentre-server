@@ -51,6 +51,7 @@ import {
   type DeviceItem,
 } from "@/lib/devices";
 import { useEngineCatalog } from "@/lib/engineCatalog";
+import { useKeptState } from "@/lib/keptState";
 import { fetchProjects, type ProjectNode } from "@/lib/projects";
 import {
   fetchStatsOverview,
@@ -329,7 +330,10 @@ export default function Overview() {
   };
   const usageViews = useUsageViews(view === "sessions" ? null : view);
 
-  const [range, setRange] = useState<StatsRange>("30d");
+  const [range, setRange] = useKeptState<StatsRange>(
+    isMobile ? "overview.range" : null,
+    () => "30d",
+  );
   /** 手动重试用的一次性游标：改它即让取数 effect 重跑一轮。 */
   const [reloadKey, setReloadKey] = useState(0);
 

@@ -19,6 +19,9 @@ import DeviceSuccess from "./pages/DeviceSuccess";
 import DeviceDenied from "./pages/DeviceDenied";
 import DeviceExpired from "./pages/DeviceExpired";
 import Devices from "./pages/Devices";
+import EditMenu from "./pages/EditMenu";
+import Home from "./pages/Home";
+import More from "./pages/More";
 import Overview from "./pages/Overview";
 import Issues from "./pages/Issues";
 import Automations from "./pages/Automations";
@@ -114,6 +117,31 @@ export default function App() {
             element={
               <RequireAuth>
                 <DeviceSessionsRedirect />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/home"
+            element={
+              <RequireAuth>
+                <Home />
+              </RequireAuth>
+            }
+          />
+          {/* 手机底部菜单的「更多」与「编辑菜单」；桌面宽度没有这两页，回首页。 */}
+          <Route
+            path="/more"
+            element={
+              <RequireAuth>
+                <More />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/more/menu"
+            element={
+              <RequireAuth>
+                <EditMenu />
               </RequireAuth>
             }
           />

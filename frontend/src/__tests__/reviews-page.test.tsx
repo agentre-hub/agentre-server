@@ -180,7 +180,7 @@ describe("审阅页面、侧栏角标与看板胶囊", () => {
     installApi();
   });
 
-  it("侧栏显示「审阅」入口与待我处理数量角标", async () => {
+  it("侧栏有「审阅」入口、不带数字；待我处理的算进「首页」", async () => {
     render(
       <ThemeProvider>
         <MemoryRouter initialEntries={["/reviews"]}>
@@ -193,9 +193,11 @@ describe("审阅页面、侧栏角标与看板胶囊", () => {
 
     const link = await screen.findByRole("link", { name: /审阅|Reviews/i });
     expect(link.getAttribute("href")).toBe("/reviews");
+    const home = screen.getByRole("link", { name: /首页|Home/i });
     await waitFor(() => {
-      expect(link.textContent).toContain("1");
+      expect(home.textContent).toContain("1");
     });
+    expect(link.textContent).not.toMatch(/\d/);
   });
 
   it("列表页与详情页正常渲染（含 TranscriptPortsProvider 内的 Markdown）", async () => {

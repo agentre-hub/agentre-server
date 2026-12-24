@@ -161,13 +161,14 @@ describe("作废", () => {
     ]);
   }
 
-  it("在线态信号只作废设备", async () => {
+  it("在线态信号作废设备与「需要你」计数（在线的那一格会变），不碰别的", async () => {
     await warmAll();
     invalidateRosters(accountChannel.AccountChannelDevicePresence);
     await readAll();
 
     expect(callsTo("/v1/devices")).toBe(1);
-    expect(mockedApi).toHaveBeenCalledTimes(1);
+    expect(callsTo("/v1/agent-sessions/attention-count")).toBe(1);
+    expect(mockedApi).toHaveBeenCalledTimes(2);
   });
 
   it("同步版本信号作废 Agent 与项目", async () => {

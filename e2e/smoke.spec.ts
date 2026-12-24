@@ -290,7 +290,7 @@ test("@mobile 登录后手机落在对话列表而不是总览", async ({ contex
   await expect(page).toHaveURL(/\/chat$/);
   await expect(page.getByTestId("chat-phone-list")).toBeVisible();
   await expect(
-    page.getByRole("button", { name: /打开菜单|Open menu/i }),
+    page.getByRole("navigation", { name: /主导航|Main navigation/ }),
   ).toBeVisible();
 });
 
@@ -319,7 +319,7 @@ test("@mobile 手机上从对话列表打开新对话弹层并回到列表", asy
   await expect(page.getByTestId("chat-phone-list")).toBeVisible();
 });
 
-test("@mobile 手机上经抽屉进设备页，再进设备详情并返回", async ({
+test("@mobile 手机上经底部菜单进设备页，再进设备详情并返回", async ({
   context,
   page,
 }) => {
@@ -338,19 +338,19 @@ test("@mobile 手机上经抽屉进设备页，再进设备详情并返回", asy
     await page.goto("/chat");
     await expect(page.getByTestId("chat-phone-list")).toBeVisible();
 
-    await page.getByRole("button", { name: /打开菜单|Open menu/i }).click();
-    const drawer = page.getByRole("dialog");
-    await expect(drawer).toBeVisible();
-    await drawer.getByRole("link", { name: /设备|Devices/ }).click();
+    const menu = page.getByRole("navigation", {
+      name: /主导航|Main navigation/,
+    });
+    await menu.getByRole("link", { name: /设备|Devices/ }).click();
 
     await expect(page).toHaveURL(/\/devices$/);
-    await expect(drawer).toBeHidden();
     await expect(page.getByTestId("devices-mobile-header")).toBeVisible();
 
     // 按刚授权的那一行点，不按名字前缀挑：账号里另有同前缀的设备时不会点错。
     await page.getByTestId(`device-row-${deviceID}`).click();
     await expect(page).toHaveURL(new RegExp(`/devices/${deviceID}$`));
     await expect(page.getByTestId("device-detail-mobile")).toBeVisible();
+    await expect(menu).toBeHidden();
 
     await page.getByRole("button", { name: /^(返回|Back)$/ }).click();
     await expect(page).toHaveURL(/\/devices$/);

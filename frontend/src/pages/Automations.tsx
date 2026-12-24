@@ -311,6 +311,7 @@ export default function Automations() {
       flush
       ownHeader={isMobile}
       ownStrip={isMobile}
+      phoneMenu={!detailOpen}
     >
       <div
         data-testid="automations-page"

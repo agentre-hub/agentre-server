@@ -59,6 +59,7 @@ import {
   DraftKeyContext,
   type Draft,
 } from "@/lib/drafts";
+import { useKeptState } from "@/lib/keptState";
 import { readRecentAgents } from "@/lib/recentAgents";
 import ResolvedSessionDetail, {
   type SessionDetailSeed,
@@ -294,7 +295,11 @@ export default function Chat() {
    * 筛选胶囊。手机多一档「需要你」，端点不认它：向端点要的是 `dataFilter`，「需要你」
    * 「进行中」再在本地按状态收窄（见 phoneRows）。桌面只会落在端点认的三档里。
    */
-  const [filter, setFilter] = useState<PhoneFilter>("all");
+  const [filter, setFilter] = useKeptState<PhoneFilter>(
+    // 手机上切到别的页再回来，筛选还在；桌面每次进来从「全部」开始。
+    isMobile ? "chat.filter" : null,
+    () => "all",
+  );
   const dataFilter = dataFilterOf(filter);
   const [devices, setDevices] = useState<DeviceItem[]>([]);
   const [agents, setAgents] = useState<
@@ -1776,8 +1781,9 @@ export default function Chat() {
         isMobile && compose?.step !== "draft" && compose?.step !== "project"
       }
       index={desktopIndex}
-      // 新对话草稿与会话详情同一种沉浸形态（决策 3）：底部 tab 也让出来，只剩草稿自己那层头部。
+      // 新对话草稿与会话详情同一种沉浸形态（决策 3）：底部菜单也让出来，只剩草稿自己那层头部。
       immersive={isMobile && compose?.step === "draft"}
+      phoneMenu={compose?.step !== "project"}
     >
       {isMobile &&
       (compose?.step === "draft" || compose?.step === "project") ? (

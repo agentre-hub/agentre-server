@@ -1,13 +1,14 @@
 {
+  "home": "Home",
   "chat": "Chat",
   "issues": "Board",
   "reviews": "Reviews",
   "devices": "Devices",
-  "org": "Org",
+  "org": "Organization",
   "automations": "Automations",
   "plugins": "Plugins",
   "apps": "Apps",
   "settings": "Settings",
   "stats": "Activity stats",
-  "orgAgents": "Organization"
+  "more": "More"
 }

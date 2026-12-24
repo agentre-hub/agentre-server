@@ -41,7 +41,7 @@ export function ConsoleNavItem({
   meta?: string | null;
   /** 56px 图标栏形态：只留图标，其余信息各自换个位置。 */
   collapsed?: boolean;
-  /** 手机抽屉里的一档：行高 44px（触屏命中区），其余不变。 */
+  /** 管理后台手机抽屉里的一档：行高 44px（触屏命中区），其余不变。 */
   touch?: boolean;
 }) {
   return (

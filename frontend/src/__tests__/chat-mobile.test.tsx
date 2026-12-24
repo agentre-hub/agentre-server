@@ -34,7 +34,6 @@ import {
 
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 
-import { MobileDrawerProvider } from "@/components/console/MobileNav";
 import { api, ApiError, ApiUnavailableError } from "@/lib/api";
 import { draftStore, useDraftKey } from "@/lib/drafts";
 import { bindAccount } from "@/lib/localStore";
@@ -1212,14 +1211,15 @@ describe("手机首页：对话列表", () => {
   };
   const all = [waitingMirrored, runningMirrored, unreadToday, oldRead];
 
-  it("页头：☰ · 范围名 ⌄ 与「N / M 台机器在线」· ⌕ · ✎，没有浮动按钮", async () => {
+  it("页头：范围名 ⌄ 与「N / M 台机器在线」· ⌕ · ✎，没有浮动按钮", async () => {
     stubApi(all, [agentred, offlineMachine]);
     renderChat();
 
     await screen.findByText("等你批");
     const head = screen.getByTestId("chat-mobile-header");
+    expect(within(head).queryByRole("button", { name: "Back" })).toBeNull();
     expect(
-      within(head).getByRole("button", { name: "Open menu" }),
+      screen.getByRole("navigation", { name: "Main navigation" }),
     ).toBeTruthy();
     const scope = within(head).getByRole("button", {
       name: "Switch scope, current: All",
@@ -1473,6 +1473,27 @@ describe("手机首页：对话列表", () => {
       screen.getByTestId("filter-chip-attention").getAttribute("aria-pressed"),
     ).toBe("true");
     await waitFor(() => expect(restored.scrollTop).toBe(120));
+  });
+
+  it("从底部菜单切到别的页再回来：筛选与滚动位置都还在", async () => {
+    stubApi(all);
+    const first = renderChat();
+    await screen.findByText("等你批");
+    fireEvent.click(screen.getByTestId("filter-chip-attention"));
+    await waitFor(() => expect(screen.queryByText("跑着呢")).toBeNull());
+    const list = screen.getByTestId("chat-phone-list");
+    list.scrollTop = 120;
+    fireEvent.scroll(list);
+    first.unmount();
+
+    renderChat();
+    await screen.findByText("等你批");
+    expect(
+      screen.getByTestId("filter-chip-attention").getAttribute("aria-pressed"),
+    ).toBe("true");
+    await waitFor(() =>
+      expect(screen.getByTestId("chat-phone-list").scrollTop).toBe(120),
+    );
   });
 
   /** 把「未读」那一档的列表请求扣在手里，由用例决定它何时回来、成功还是失败。 */
@@ -1932,32 +1953,27 @@ describe("手机对话页：返回、焦点与滚动记忆（D3、D5）", () => 
     await waitFor(() => expect(path()).toBe("/start"));
   });
 
-  function renderWithDrawer(entries: string[]) {
+  function renderWithDevice(entries: string[]) {
     return render(
       <MemoryRouter initialEntries={entries} initialIndex={entries.length - 1}>
         <ThemeProvider>
-          <MobileDrawerProvider value={{ open: () => {} }}>
-            <LocationProbe />
-            <Routes>
-              <Route path="/chat/:conversationId?" element={<Chat />} />
-              <Route path="/devices/:id" element={<p>device page</p>} />
-            </Routes>
-          </MobileDrawerProvider>
+          <LocationProbe />
+          <Routes>
+            <Route path="/chat/:conversationId?" element={<Chat />} />
+            <Route path="/devices/:id" element={<p>device page</p>} />
+          </Routes>
         </ThemeProvider>
       </MemoryRouter>,
     );
   }
 
-  it("从设备进的单台机器对话页：页头是 ‹ 不是 ☰，按下回设备（有上一处就退一步）", async () => {
+  it("从设备进的单台机器对话页：页头是 ‹，按下回设备（有上一处就退一步）", async () => {
     stubApi([], [agentred]);
     mockUseRelay.mockReturnValue(connectedRelay());
     window.history.replaceState({ idx: 1 }, "");
-    renderWithDrawer(["/devices/1", "/chat?axis=machine&machine=1"]);
+    renderWithDevice(["/devices/1", "/chat?axis=machine&machine=1"]);
 
     const head = await screen.findByTestId("chat-mobile-header");
-    expect(
-      within(head).queryByRole("button", { name: "Open menu" }),
-    ).toBeNull();
     fireEvent.click(within(head).getByRole("button", { name: "Back" }));
     await waitFor(() => expect(path()).toBe("/devices/1"));
   });
@@ -1965,23 +1981,23 @@ describe("手机对话页：返回、焦点与滚动记忆（D3、D5）", () => 
   it("没有上一处（深链）：‹ 以替换回设备详情", async () => {
     stubApi([], [agentred]);
     mockUseRelay.mockReturnValue(connectedRelay());
-    renderWithDrawer(["/chat?axis=machine&machine=1"]);
+    renderWithDevice(["/chat?axis=machine&machine=1"]);
 
     const head = await screen.findByTestId("chat-mobile-header");
     fireEvent.click(within(head).getByRole("button", { name: "Back" }));
     await waitFor(() => expect(path()).toBe("/devices/1"));
   });
 
-  it("从抽屉进的 /chat（含不收窄的机器轴）仍是 ☰", async () => {
+  it("从底部菜单进的 /chat（含不收窄的机器轴）没有返回", async () => {
     stubApi([], [agentred]);
     mockUseRelay.mockReturnValue(connectedRelay());
-    renderWithDrawer(["/chat?axis=machine"]);
+    renderWithDevice(["/chat?axis=machine"]);
 
     const head = await screen.findByTestId("chat-mobile-header");
-    expect(
-      within(head).getByRole("button", { name: "Open menu" }),
-    ).toBeTruthy();
     expect(within(head).queryByRole("button", { name: "Back" })).toBeNull();
+    expect(
+      screen.getByRole("navigation", { name: "Main navigation" }),
+    ).toBeTruthy();
   });
 
   it("列表 → 详情 → 返回：焦点回到刚打开的那一行", async () => {

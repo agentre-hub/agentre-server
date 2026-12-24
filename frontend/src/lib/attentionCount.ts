@@ -1,5 +1,5 @@
 /**
- * 侧栏与移动底栏「对话」那颗角标的取数。
+ * 侧栏与手机底部菜单「首页」那颗角标的取数（审阅那一半见 `@/lib/reviews`）。
  *
  * 单开一条端点而不是让外壳去拉一页会话索引：这条路在**每一次进入任何页面**时都会跑
  * 一遍，而一页摘要里的标题、游标、项目归属一个都用不上。
@@ -13,7 +13,10 @@
  * `last_message_at > last_read_at`，侧栏没跟上。两个判据毫无关系，联调库上因此出现
  * 侧栏说 1 条、点进去未读筛选是 0 条。
  */
-import { AccountChannelMirrorChanged } from "@agentre-hub/agentre-wire";
+import {
+  AccountChannelDevicePresence,
+  AccountChannelMirrorChanged,
+} from "@agentre-hub/agentre-wire";
 
 import { api } from "@/lib/api";
 import { createRoster, type Roster } from "@/lib/rosterFetch";
@@ -67,7 +70,8 @@ export async function fetchAttentionCounts(): Promise<AttentionCounts> {
 
 const baseAttentionRoster = createRoster(
   fetchAttentionCounts,
-  [AccountChannelMirrorChanged],
+  // 设备上下线会改变 needsAttentionOnline，会话本身一个都没变。
+  [AccountChannelMirrorChanged, AccountChannelDevicePresence],
   "roster-attention",
 );
 

@@ -707,7 +707,8 @@ export function PhoneChatIndex({
           </div>
         ) : (
           <div className="flex h-[52px] items-center gap-1 px-3">
-            <MobileNavButton />
+            {/* 菜单上的页没有返回；占住那一格，标题照旧居中。 */}
+            <MobileNavButton placeholder />
             <button
               type="button"
               aria-haspopup="dialog"

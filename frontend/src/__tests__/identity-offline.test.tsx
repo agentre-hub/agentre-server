@@ -174,21 +174,37 @@ describe("有本地身份", () => {
     expect(sessionStorage.getItem("csrf")).toBe(ME.csrf_token);
   });
 
-  it("「需要你」角标先用本机存的那一份，不等网络（A1）", async () => {
+  // 存着的只在网络还没答时先铺一层；答了「取不到」就收起，不停在旧数字上（2026-12-23）。
+  it.each([
+    ["还没答：先用本机存的那一份（A1）", never, "3"],
+    [
+      "取不到：不显示旧数字",
+      () => Promise.reject(new ApiError(30001, "bad gateway", 502)),
+      null,
+    ],
+  ])("「N 件事等你」%s", async (_name, counts, shown) => {
     await seedLocal(ME);
     bindAccount(ME.user_id);
     await accountStore.put("roster-attention", "latest", {
       needsAttention: 2,
       unread: 1,
     });
+    await accountStore.put("roster-review-needs-me", "latest", 1);
     bindAccount(null);
-    answerMe(never);
+    mockedApi.mockImplementation(counts);
 
     renderApp();
 
     await screen.findByText("page body");
-    const chat = screen.getByRole("link", { name: /^Chat/ });
-    expect(await within(chat).findByText("3")).toBeTruthy();
+    const home = screen.getByRole("link", { name: /^Home/ });
+    if (shown) {
+      expect(await within(home).findByText(shown)).toBeTruthy();
+      return;
+    }
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(home.textContent).toBe("Home");
   });
 
   it.each([

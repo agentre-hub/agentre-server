@@ -1,0 +1,88 @@
+import { useEffect, type RefObject } from "react";
+
+/**
+ * 手机各顶层页的滚动位置：切走再切回来停在原处，再点当前页回到顶部。
+ *
+ * 滚动区在各页自己的树里（有几页在共享包里），所以由外壳在主区上接滚动事件，按标签与
+ * 类名认回同一个滚动区，页面不用各自登记。
+ */
+interface Kept {
+  /** 空串 = 主区自己。 */
+  tag: string;
+  className: string;
+  top: number;
+}
+
+const kept = new Map<string, Kept>();
+/** 内容一直没撑到原来那么高，就不等了。 */
+const RESTORE_MS = 5_000;
+
+/** `key` 是这一页的地址；null 时不记也不恢复。 */
+export function useKeptScroll(
+  mainRef: RefObject<HTMLElement | null>,
+  key: string | null,
+): void {
+  useEffect(() => {
+    const main = mainRef.current;
+    if (!main || key === null) return;
+
+    const onScroll = (e: Event) => {
+      const el = e.target;
+      // 只认占了大半屏的那一个，页里的小滚动框不算。
+      if (!(el instanceof HTMLElement)) return;
+      if (el.clientHeight * 2 < main.clientHeight) return;
+      kept.set(key, {
+        tag: el === main ? "" : el.tagName,
+        className: el.className,
+        top: el.scrollTop,
+      });
+    };
+    main.addEventListener("scroll", onScroll, { capture: true, passive: true });
+
+    const want = kept.get(key);
+    let stop = () => {};
+    if (want && want.top > 0) {
+      const restore = () => {
+        const el =
+          want.tag === ""
+            ? main
+            : [...main.querySelectorAll<HTMLElement>(want.tag)].find(
+                (node) => node.className === want.className,
+              );
+        if (!el || el.scrollHeight - el.clientHeight < want.top) return;
+        el.scrollTop = want.top;
+        stop();
+      };
+      const observer = new MutationObserver(restore);
+      const gestures = ["pointerdown", "touchstart", "wheel", "keydown"];
+      const timer = setTimeout(() => stop(), RESTORE_MS);
+      stop = () => {
+        observer.disconnect();
+        clearTimeout(timer);
+        for (const g of gestures) main.removeEventListener(g, stop);
+      };
+      for (const g of gestures)
+        main.addEventListener(g, stop, { passive: true });
+      observer.observe(main, { childList: true, subtree: true });
+      restore();
+    }
+    return () => {
+      main.removeEventListener("scroll", onScroll, { capture: true });
+      stop();
+    };
+  }, [mainRef, key]);
+}
+
+export function scrollToTop(main: HTMLElement | null): void {
+  if (!main) return;
+  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  for (const el of [main, ...main.querySelectorAll<HTMLElement>("*")]) {
+    if (el.scrollTop > 0)
+      el.scrollTo({ top: 0, behavior: still ? "auto" : "smooth" });
+  }
+}
+
+/** 测试用：模块级的记忆不能从上一条用例带进下一条。 */
+export function resetKeptScroll(): void {
+  kept.clear();
+}
