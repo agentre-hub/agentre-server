@@ -11,7 +11,7 @@ import {
   type PickerProvider,
   type ProviderPillState,
 } from "@agentre-hub/agentre-ui";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useIsMobile } from "@/components/use-is-mobile";
@@ -68,8 +68,6 @@ export default function SessionModelControl({
   cliPillState,
   cliBound,
   deviceLabel,
-  openOnMount,
-  onSheetClosed,
   engineSection,
 }: {
   backendType: string;
@@ -89,10 +87,6 @@ export default function SessionModelControl({
   cliBound?: { resolutionLabel: string; modelId: string };
   /** 承载机的人读名：CLI 段的列表来自那台机器，弹层顶部说明在哪执行。 */
   deviceLabel?: string;
-  /** 挂上就开着选择器（手机草稿页「模型」那一行在输入框还是胶囊时没有 pill 可点）。 */
-  openOnMount?: boolean;
-  /** 选择器从开到关时回调（宿主据此收掉那只只为开它而挂的实例）。 */
-  onSheetClosed?: () => void;
   /**
    * 弹层顶部的「引擎配置」一节（新会话为本会话换引擎配置）；缺席 = 不画这一节（会话
    * 详情：引擎配置第一轮发出后就钉住了）。
@@ -103,12 +97,7 @@ export default function SessionModelControl({
   // 手机：底部 sheet，打开不聚焦搜索框（键盘不自动弹起）；系统返回先关它。
   const isMobile = useIsMobile();
   const [root, setRoot] = useState<HTMLElement | null>(null);
-  const expanded = useTriggerBackDismiss(root, TRIGGER_TESTID, isMobile);
-  const wasExpandedRef = useRef(false);
-  useEffect(() => {
-    if (wasExpandedRef.current && !expanded) onSheetClosed?.();
-    wasExpandedRef.current = expanded;
-  }, [expanded, onSheetClosed]);
+  useTriggerBackDismiss(root, TRIGGER_TESTID, isMobile);
   const bound = { boundProviderKey, boundModelKey, catalog };
   const boundState = resolveProviderPillState({
     ...bound,
@@ -121,7 +110,6 @@ export default function SessionModelControl({
     <div ref={setRoot} className="flex min-w-0 items-center gap-1">
       <ModelTargetPicker
         presentation={isMobile ? "sheet" : undefined}
-        openOnMount={openOnMount}
         scenario="chat"
         backendType={backendType}
         engineSection={engineSection}

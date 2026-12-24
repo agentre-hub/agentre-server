@@ -8,7 +8,7 @@ import { ThemeProvider } from "@agentre-hub/agentre-ui";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { AgentPickList } from "@/components/session/newconv/AgentPickList";
+import { DraftSession } from "@/components/session/newconv/DraftSession";
 import i18n from "@/i18n";
 import { sessionTitle } from "@/lib/sessionView";
 
@@ -31,11 +31,18 @@ function renderEmptyList() {
   render(
     <MemoryRouter>
       <ThemeProvider>
-        <AgentPickList agents={[]} recentIds={[]} onPick={() => {}} />
+        <DraftSession
+          agents={[]}
+          agentsStatus={{ state: "ready" }}
+          projects={[]}
+          projectsStatus={{ state: "ready" }}
+          entry={{}}
+          onStarted={() => {}}
+        />
       </ThemeProvider>
     </MemoryRouter>,
   );
-  return screen.getByTestId("agent-pick-empty");
+  return screen.getByTestId("draft-no-agents");
 }
 
 beforeEach(async () => {
@@ -60,24 +67,6 @@ describe("没有 Agent 的空态（F18）", () => {
     const empty = renderEmptyList();
     const link = within(empty).getByRole("link", { name: "Go to devices" });
     expect(link.className).toContain("h-11");
-  });
-
-  it("手机上搜不到 Agent 时「清除搜索」也是 44px", () => {
-    mockViewport(true);
-    render(
-      <MemoryRouter>
-        <ThemeProvider>
-          <AgentPickList
-            agents={[]}
-            recentIds={[]}
-            onPick={() => {}}
-            search={{ query: "zzz", onClear: () => {} }}
-          />
-        </ThemeProvider>
-      </MemoryRouter>,
-    );
-    const empty = screen.getByTestId("agent-pick-empty");
-    expect(within(empty).getByRole("button").className).toContain("h-11");
   });
 
   it("桌面上按钮仍是小号，不变", () => {

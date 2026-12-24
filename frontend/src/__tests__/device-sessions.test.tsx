@@ -136,7 +136,15 @@ beforeEach(async () => {
     if (path.startsWith("/v1/agent-sessions?")) return { total: 0, groups: [] };
     if (path === "/v1/devices") return { devices: [deviceRow, otherDeviceRow] };
     if (path === "/v1/workspace/agents")
-      return { agents: [{ sync_id: "ag-1", name: "后端 Agent" }] };
+      return {
+        agents: [
+          {
+            sync_id: "ag-1",
+            name: "后端 Agent",
+            engine: { sync_id: "p-1", name: "Claude", runtime: "claudecode" },
+          },
+        ],
+      };
     if (path === "/v1/workspace/projects") return { projects: [] };
     throw new Error("unexpected: " + path);
   });

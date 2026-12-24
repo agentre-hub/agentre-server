@@ -56,7 +56,7 @@ test("真实 session 打开控制台并呈现隔离用户与真实空态", async
   await page.goto("/devices");
   await expect(page.getByTestId("add-device-guide")).toBeVisible();
   await page.goto("/chat");
-  await expect(page.getByTestId("chat-empty-state")).toBeVisible();
+  await expect(page.getByTestId("draft-no-agents")).toBeVisible();
 
   const [agents, devices, sessionIndex] = await Promise.all([
     page.request.get("/v1/workspace/agents"),
@@ -294,7 +294,7 @@ test("@mobile 登录后手机落在对话列表而不是总览", async ({ contex
   ).toBeVisible();
 });
 
-test("@mobile 手机上从对话列表打开新对话弹层并回到列表", async ({
+test("@mobile 手机上从对话列表打开新对话页并回到列表", async ({
   context,
   page,
 }) => {
@@ -309,12 +309,12 @@ test("@mobile 手机上从对话列表打开新对话弹层并回到列表", asy
     .getByRole("button", { name: /^(新对话|New conversation)$/ })
     .first()
     .click();
-  const sheet = page.getByTestId("new-conversation-sheet");
-  await expect(sheet).toBeVisible();
-  await expect(sheet.getByText(/还没有 Agent|No agents yet/)).toBeVisible();
+  const draft = page.getByTestId("draft-session");
+  await expect(draft).toBeVisible();
+  await expect(draft.getByTestId("draft-no-agents")).toBeVisible();
 
-  await page.keyboard.press("Escape");
-  await expect(sheet).toBeHidden();
+  await draft.getByRole("button", { name: /^(返回|Back)$/ }).click();
+  await expect(draft).toBeHidden();
   await expect(page).toHaveURL(/\/chat$/);
   await expect(page.getByTestId("chat-phone-list")).toBeVisible();
 });

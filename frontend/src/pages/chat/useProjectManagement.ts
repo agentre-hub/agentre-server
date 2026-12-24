@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { ProjectHeaderActionsProps } from "@agentre-hub/agentre-ui";
 
@@ -44,6 +44,8 @@ export interface ProjectManagement {
   handlers: (projectSyncId: string) => ProjectHeaderActionsProps | null;
   /** 建**顶层**项目：父项目留空。 */
   openCreate: () => void;
+  /** 同上，建好后把新项目的同步标识交回来（新建对话页据此选中它）。 */
+  createThen: (created: (projectSyncId: string) => void) => void;
   /** 三个弹窗自己的那一份；整个交给 `<ProjectDialogs>`，页面不拆。 */
   dialogs: ProjectDialogsProps;
   /** 打开项目设置并直落到某台设备的路径框（新会话「无处可跑」里的「添加路径」）。 */
@@ -108,8 +110,13 @@ export function useProjectManagement({
    * 打开新建弹窗的**唯一**入口（顶层「新建项目」与组头「新建子项目」都从这里过）：
    * 打开的同时去取「提交前」基线，POST 等它答完再发（F5）。
    */
+  const onCreatedRef = useRef<((projectSyncId: string) => void) | null>(null);
   const openCreateFor = useCallback(
-    (parent: ApiProject | null) => {
+    (
+      parent: ApiProject | null,
+      created: ((projectSyncId: string) => void) | null = null,
+    ) => {
+      onCreatedRef.current = created;
       createPorts.prepareCreate();
       setCreateParent(parent);
     },
@@ -186,7 +193,7 @@ export function useProjectManagement({
       const project = projects.find((p) => p.syncId === projectSyncId);
       if (!project) return null;
       // ＋ 列的是「在这个项目里能找谁开对话」：直接成员 + 继承自祖先项目的成员，
-      // 与「从项目里挑一个 Agent」那一屏同一条规则（membersOfProject），也与桌面端
+      // 与新建对话页的 Agent 清单同一条规则（membersOfProject），也与桌面端
       // project-group-header.tsx 一致。只列直接成员的话，没加过人的子项目里那个 ＋
       // 永远是一句「还没有成员」——而账号里明明有 Agent 管得着它。
       const { direct, inherited } = membersOfProject(
@@ -236,6 +243,10 @@ export function useProjectManagement({
   );
 
   const openCreate = useCallback(() => openCreateFor(null), [openCreateFor]);
+  const createThen = useCallback(
+    (created: (projectSyncId: string) => void) => openCreateFor(null, created),
+    [openCreateFor],
+  );
 
   const openSettingsAtDevice = useCallback(
     (projectSyncId: string, deviceFingerprint: string) =>
@@ -246,6 +257,7 @@ export function useProjectManagement({
   return {
     handlers,
     openCreate,
+    createThen,
     openSettingsAtDevice,
     dialogs: {
       create: {
@@ -254,8 +266,9 @@ export function useProjectManagement({
         ports: createPorts,
         onTimeoutRecheck: createPorts.recheckCreate,
         close: () => setCreateParent(false),
-        onCreated: () => {
+        onCreated: (projectSyncId) => {
           setCreateParent(false);
+          if (projectSyncId) onCreatedRef.current?.(projectSyncId);
           reloadProjects();
         },
       },

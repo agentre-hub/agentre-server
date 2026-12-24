@@ -205,6 +205,16 @@ function connectedRelay(): UseRelayChannelResult {
   };
 }
 
+/** 没有通道目标时 hook 的样子：没选中对话的那一页也挂着它，用来探权限与模型。 */
+function idleRelay(): UseRelayChannelResult {
+  return {
+    ...connectedRelay(),
+    client: null,
+    relayState: "disconnected",
+    relayTicket: null,
+  };
+}
+
 /**
  * 机器轴一进来就对**每台在线机器**各开一条中继连接（规格 2026-08-21 决策 1），
  * 因此替身要按指纹分：两台机器共用一个 fake client 的话，两组列出来的是同一份。
@@ -259,6 +269,7 @@ function stubApi(
   mockedApi.mockImplementation(async (path) => {
     if (path.startsWith("/v1/agent-sessions?")) {
       const params = new URLSearchParams(path.split("?")[1] ?? "");
+      if (isIdlePageRequest(params)) return { total: 0, items: [] };
       indexRequests.push(params);
       if (over.index) return over.index(params);
       const items = over.mirror ?? [];
@@ -268,6 +279,15 @@ function stubApi(
       };
     }
     if (path === "/v1/devices") return { devices: over.devices ?? [] };
+    // 右栏「等你处理」问的审阅：没有。
+    if (path.startsWith("/v1/reviews"))
+      return {
+        revision: "0",
+        items: [],
+        status_counts: {},
+        needs_me_count: 0,
+        open_count: 0,
+      };
     if (path === "/v1/workspace/agents")
       return { agents: over.agents ?? agents };
     if (path === "/v1/workspace/projects")
@@ -286,6 +306,17 @@ function isWaitingProbe(params: URLSearchParams): boolean {
     params.get("filter") === "unread" &&
     params.get("per_group") === "1" &&
     params.get("axis") === "time"
+  );
+}
+
+/**
+ * 没选中对话的那一页自己问的（等你处理的 200 条一页、新结果的最近 50 条）。它们由
+ * new-conversation-page.test.tsx 守；这里断言的是左列，一律当作「什么都没有」。
+ */
+function isIdlePageRequest(params: URLSearchParams): boolean {
+  return (
+    params.get("scope") === "time" &&
+    ["200", "50"].includes(params.get("limit") ?? "")
   );
 }
 
@@ -315,6 +346,7 @@ beforeEach(async () => {
   await i18n.changeLanguage("en");
   mockedApi.mockReset();
   mockUseRelay.mockReset();
+  mockUseRelay.mockReturnValue(idleRelay());
   indexRequests = [];
   markedReadProps.length = 0;
   clientsByFingerprint.clear();
@@ -359,6 +391,15 @@ function renderChat(entry = "/chat") {
   );
 }
 
+/** 等右栏输入框拿到焦点：之后打开的弹层才不会被这一次聚焦关掉。 */
+async function composerFocused(): Promise<void> {
+  await waitFor(() =>
+    expect(
+      screen.getByTestId("draft-session").querySelector(".ProseMirror"),
+    ).toBe(document.activeElement),
+  );
+}
+
 async function waitForSlot(name: string): Promise<HTMLElement> {
   return waitFor(() => {
     const element = document.querySelector<HTMLElement>(
@@ -370,20 +411,20 @@ async function waitForSlot(name: string): Promise<HTMLElement> {
 }
 
 describe("对话页 = 统一会话索引", () => {
-  it("空态有在线机器:页内按钮直接切到机器轴,不绕去设备页", async () => {
+  it("空态有在线机器:分组方式里就有「机器」这一档,不绕去设备页", async () => {
     stubApi({ devices: [agentred] });
     mockUseRelay.mockReturnValue(connectedRelay());
     renderChat();
 
     expect(await waitForSlot("session-index-empty")).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Add a device" })).toBeNull();
-    fireEvent.click(
-      screen.getByRole("button", { name: "Browse conversations by machine" }),
-    );
+    await composerFocused();
+    fireEvent.pointerDown(screen.getByTestId("axis-picker"), { button: 0 });
+    fireEvent.click(screen.getByTestId("axis-option-machine"));
     expect(currentLocation()).toBe("/chat?axis=machine");
   });
 
-  it("空态:桌面 320px 左列 + 居中详情空态,TopBar 只注入连接态,主动作开新对话", async () => {
+  it("空态:桌面 320px 左列 + 右侧就是新对话,TopBar 只注入连接态", async () => {
     stubApi();
     renderChat();
 
@@ -395,27 +436,15 @@ describe("对话页 = 统一会话索引", () => {
     const listCol = screen.getByTestId("chat-list-col");
     expect(listCol.style.width).toBe("320px");
     expect(screen.getByTestId("chat-detail")).toBeTruthy();
-    // 时间轴没有任何行时由共享页面空态承接；右侧负责账号级开始动作。
+    // 时间轴没有任何行时由共享页面空态承接；右侧不用先点一下就能写。
     expect(await waitForSlot("session-index-empty")).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: /后端 Agent/ })).toBeNull();
-    // 空态正文只留可执行的那一句，不再附带解释性的后半段。
-    expect(screen.getByText("Pick an agent to get started.")).toBeTruthy();
-    const startBtn = screen.getByRole("button", {
-      name: "Start your first conversation",
-    });
-    // 账号里没有在线机器：空态的次要出口是「添加设备」，不是去设备页找对话。
-    const devLink = screen.getByRole("link", { name: "Add a device" });
-    expect(devLink.getAttribute("href")).toBe("/devices");
     expect(
-      screen.queryByRole("button", { name: "Browse conversations by machine" }),
-    ).toBeNull();
+      await screen.findByRole("heading", { name: "What needs doing?" }),
+    ).toBeTruthy();
+    await composerFocused();
     // 账号里一条都没有：侧栏「对话」那枚徽标只在 >0 时渲染，所以链接里没有数。
     expect(screen.getByRole("link", { name: /Chat/ }).textContent).toBe("Chat");
     expect(screen.queryByText("Desktop connected")).toBeNull();
-
-    // 桌面不弹层：右栏本来就摆着空态，「挑一个 Agent」直接接管它。
-    fireEvent.click(startBtn);
-    expect(await screen.findByTestId("new-conversation-pane")).toBeTruthy();
   });
 
   /*
@@ -438,10 +467,9 @@ describe("对话页 = 统一会话索引", () => {
     const listHead = screen.getByTestId("chat-list-head");
     expect(listHead.className).toMatch(/(^|\s)h-14(\s|$)/);
     expect(edgeClasses(listHead)).toEqual([]);
-    const chrome = screen.getByTestId("chat-chrome");
-    expect(chrome.className).toMatch(/(^|\s)h-14(\s|$)/);
-    expect(edgeClasses(chrome)).toEqual([]);
-    expect(chrome.className).not.toMatch(/bg-card/);
+    // 右栏不再单独压一条带：第一样东西就是新对话那一页。
+    const page = await screen.findByTestId("draft-session");
+    expect(within(page).queryByTestId("draft-header")).toBeNull();
 
     // 整页只有一对语言 / 主题，落在外框（侧栏）上，内容页里一个都没有。
     const languages = screen.getAllByRole("button", { name: /Language/i });
@@ -453,7 +481,7 @@ describe("对话页 = 统一会话索引", () => {
     ).toBeNull();
     expect(within(sheet).queryByRole("button", { name: /Theme/i })).toBeNull();
     // 「桌面端已连接」也不在这条带上：实时性收成账号块那一个出口。
-    expect(within(chrome).queryByText("Desktop connected")).toBeNull();
+    expect(within(page).queryByText("Desktop connected")).toBeNull();
   });
 
   /*
@@ -497,25 +525,14 @@ describe("对话页 = 统一会话索引", () => {
    * 右栏的两种空：「一条都没有」和「有，只是还没选」不是同一句话。
    * 两支共用 chat.noSessions 时，左栏明明列着几条，右栏却说「还没有对话」。
    */
-  it("有会话但还没选中:右栏说的是挑一条,不是「还没有对话」", async () => {
+  it("有会话但还没选中:右栏就是新对话,不说「还没有对话」", async () => {
     stubApi({ mirror: [mirrored()], devices: [agentred] });
     renderChat();
 
     await screen.findByRole("link", { name: /重构登录页/ });
     const detail = screen.getByTestId("chat-detail");
+    expect(await within(detail).findByTestId("draft-session")).toBeTruthy();
     expect(within(detail).queryByText("No conversations yet.")).toBeNull();
-    expect(within(detail).getByText("Pick a conversation")).toBeTruthy();
-    // 「开始第一个对话」在已经有对话时同样不成立。
-    expect(
-      within(detail).queryByRole("button", {
-        name: "Start your first conversation",
-      }),
-    ).toBeNull();
-    expect(
-      within(detail).getByRole("button", { name: "New conversation" }),
-    ).toBeTruthy();
-    // 真的空的时候仍旧说「还没有对话」(空态那条测试钉的是这一支)。
-    expect(screen.queryByTestId("chat-empty-state")).toBeNull();
   });
 
   /**
@@ -533,7 +550,7 @@ describe("对话页 = 统一会话索引", () => {
     expect(paths).not.toContain("/v1/saved-sessions");
     expect(paths).not.toContain("/v1/workspace/session-projects");
     // 默认范围下不为了列一行去连任何一台机器（首屏不等中继）。
-    expect(mockUseRelay).not.toHaveBeenCalled();
+    expect(mockUseRelay.mock.calls.every(([target]) => !target)).toBe(true);
     expect(fakeClient.request).not.toHaveBeenCalled();
 
     // 点行:桌面右栏嵌入真实详情视图(deviceId/conversationId, form=embedded)。
@@ -622,7 +639,7 @@ describe("对话页 = 统一会话索引", () => {
     expect(link.getAttribute("href")).toBe("/chat/7");
     expect(link.getAttribute("aria-disabled")).toBeNull();
     // 离线机器不去连中继。
-    expect(mockUseRelay).not.toHaveBeenCalled();
+    expect(mockUseRelay.mock.calls.every(([target]) => !target)).toBe(true);
   });
 
   it("项目归属随摘要下来（决策 12）：project_sync_id 就是项目轴的组键，没有探针", async () => {
@@ -1512,6 +1529,7 @@ describe("对话页:机器轴", () => {
     // 先只列几条：第 6 条之后的还在「查看全部」后面。
     expect(screen.queryByText("机器上第 7 条")).toBeNull();
 
+    await composerFocused();
     fireEvent.click(await screen.findByText("View all 8 sessions"));
 
     expect(await screen.findByText("机器上第 7 条")).toBeTruthy();
@@ -1548,6 +1566,7 @@ describe("对话页:机器轴", () => {
     renderChat("/chat?axis=machine");
 
     // 组头写的是机器上报的总数,不是这一页有几条。
+    await composerFocused();
     fireEvent.click(await screen.findByText("View all 8 sessions"));
 
     // 弹层先摆已经在手的那一页,第 7 条要等游标那一次才来。
@@ -1640,6 +1659,7 @@ describe("对话页:机器轴", () => {
     });
     renderChat("/chat?axis=machine");
 
+    await composerFocused();
     fireEvent.click(await screen.findByText("View all 8 sessions"));
     const overflow = await screen.findByTestId("session-group-overflow-list");
     fireEvent.click(
@@ -1695,6 +1715,7 @@ describe("对话页:机器轴", () => {
     );
     renderChat("/chat?axis=machine");
 
+    await composerFocused();
     fireEvent.click(await screen.findByText("View all 7 sessions"));
     const overflow = await screen.findByTestId("session-group-overflow-list");
     const dialog = overflow.parentElement as HTMLElement;
@@ -1847,6 +1868,7 @@ describe("对话页:机器轴", () => {
     );
     renderChat("/chat?axis=machine");
 
+    await composerFocused();
     fireEvent.click(await screen.findByText("View all 21 sessions"));
     const overflow = await screen.findByTestId("session-group-overflow-list");
     fireEvent.click(
@@ -2203,7 +2225,8 @@ describe("对话页:删除一条对话", () => {
 
     await waitFor(() => expect(screen.queryByText("重构登录页")).toBeNull());
     expect(screen.getByRole("link", { name: /Chat/ }).textContent).toBe("Chat");
-    expect(screen.getByTestId("chat-empty-state")).toBeTruthy();
+    expect(await waitForSlot("session-index-empty")).toBeTruthy();
+    expect(screen.getByTestId("draft-session")).toBeTruthy();
   });
 
   it("机器离线:确认里说的是「账号里当场删掉,那台机器下次上线时补删」", async () => {
@@ -2370,30 +2393,28 @@ describe("索引按轴分页", () => {
     expect(screen.getByRole("link", { name: "Chat" }).textContent).toBe("Chat");
   });
 
-  it("筛选后的镜像远端变化时仍刷新账号总数，桌面账号级 CTA 不把已有对话当真空", async () => {
+  it("筛选后的镜像远端变化时仍刷新账号总数，筛空时说得出这一档之外还有几条", async () => {
     let accountTotal = 0;
     stubApi({
       devices: [agentred],
       index: (params) => {
         if (isWaitingProbe(params)) return { total: 0 };
-        if (params.get("q")) return { total: 0, groups: [] };
+        if (params.get("filter") === "running") return { total: 0, groups: [] };
         return { total: accountTotal, groups: [] };
       },
     });
     renderChat();
+    await waitForSlot("session-index-empty");
 
-    const detail = screen.getByTestId("chat-detail");
-    expect(
-      await within(detail).findByRole("button", {
-        name: "Start your first conversation",
-      }),
-    ).toBeTruthy();
-
-    fireEvent.change(screen.getByRole("searchbox"), {
-      target: { value: "没有命中的标题" },
-    });
+    fireEvent.click(screen.getByTestId("filter-chip-running"));
     await waitFor(() =>
-      expect(lastIndexRequest().get("q")).toBe("没有命中的标题"),
+      expect(lastIndexRequest().get("filter")).toBe("running"),
+    );
+    const list = screen.getByTestId("chat-list-col");
+    await waitFor(() =>
+      expect(
+        within(list).queryByRole("button", { name: "View all sessions" }),
+      ).toBeNull(),
     );
 
     accountTotal = 1;
@@ -2401,15 +2422,9 @@ describe("索引按轴分页", () => {
       deliver(accountChannel.AccountChannelMirrorChanged);
     });
 
-    expect(await within(detail).findByText("Pick a conversation")).toBeTruthy();
     expect(
-      within(detail).getByRole("button", { name: "New conversation" }),
+      await within(list).findByRole("button", { name: "View all sessions" }),
     ).toBeTruthy();
-    expect(
-      within(detail).queryByRole("button", {
-        name: "Start your first conversation",
-      }),
-    ).toBeNull();
   });
 
   it("时间轴继续只用平铺加载更多：__all__ 真数超过首屏也不长出分组弹层入口", async () => {
@@ -2812,7 +2827,10 @@ describe("索引按轴分页", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
 
-    expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy();
+    const list = screen.getByTestId("chat-list-col");
+    expect(
+      await within(list).findByRole("button", { name: "Retry" }),
+    ).toBeTruthy();
     expect(screen.getByText("第一页")).toBeTruthy();
   });
 });
@@ -2849,6 +2867,7 @@ describe("索引：每组的真数与「查看全部 N」", () => {
     renderChat("/chat?axis=agent");
     await screen.findByText("重构登录页");
 
+    await composerFocused();
     fireEvent.click(await screen.findByText("View all 9 sessions"));
 
     expect(await screen.findByText("翻出来的")).toBeTruthy();
@@ -2890,6 +2909,7 @@ describe("索引：每组的真数与「查看全部 N」", () => {
     renderChat("/chat?axis=agent");
     await screen.findByText("重构登录页");
 
+    await composerFocused();
     fireEvent.click(await screen.findByText("View all 9 sessions"));
     const overflow = await screen.findByTestId("session-group-overflow-list");
     await within(overflow).findByText("第一页的");
@@ -3375,12 +3395,10 @@ describe("对话页：子项目的 ＋", () => {
 
     const draft = await screen.findByTestId("draft-session");
     expect(
-      within(draft).getByText(
-        i18n.t("chat.startWithAgentInProject", {
-          agent: "后端 Agent",
-          project: "frontend",
-        }),
-      ),
+      within(draft).getByRole("button", { name: /^Agent: 后端 Agent$/ }),
+    ).toBeTruthy();
+    expect(
+      within(draft).getByRole("button", { name: /^Project: .*frontend$/ }),
     ).toBeTruthy();
   });
 });
@@ -3409,11 +3427,9 @@ describe("对话页：Agent 组头的 ＋", () => {
     // 落到的是草稿本身（compose 的 draft 档），不是「挑一个 Agent」那一屏。
     const draft = await screen.findByTestId("draft-session");
     expect(
-      within(draft).getByText(
-        i18n.t("chat.startWithAgent", { agent: "后端 Agent" }),
-      ),
+      within(draft).getByRole("button", { name: /^Agent: 后端 Agent$/ }),
     ).toBeTruthy();
-    expect(screen.queryByTestId("new-conversation-pane")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 
@@ -3432,7 +3448,9 @@ describe("对话页：索引取数失败", () => {
       if (path === "/v1/workspace/agents") return { agents: [] };
       if (path.startsWith("/v1/workspace/projects")) return { projects: [] };
       if (path.startsWith("/v1/agent-sessions?")) {
-        indexRequests.push(new URLSearchParams(path.split("?")[1] ?? ""));
+        const params = new URLSearchParams(path.split("?")[1] ?? "");
+        if (isIdlePageRequest(params)) return { total: 0, items: [] };
+        indexRequests.push(params);
         if (!failed) {
           failed = true;
           throw new Error("boom");
@@ -3560,7 +3578,9 @@ describe("对话页：索引取数失败", () => {
       if (path === "/v1/workspace/agents") return { agents };
       if (path.startsWith("/v1/workspace/projects")) return { projects: [] };
       if (path.startsWith("/v1/agent-sessions?")) {
-        indexRequests.push(new URLSearchParams(path.split("?")[1] ?? ""));
+        const params = new URLSearchParams(path.split("?")[1] ?? "");
+        if (isIdlePageRequest(params)) return { total: 0, items: [] };
+        indexRequests.push(params);
         return { total: 0, groups: [], unread: { total: 0 } };
       }
       throw new Error("unexpected: " + path);
@@ -3785,7 +3805,7 @@ describe("对话页：会话地址", () => {
     act(() => historyGo(-1));
     await waitFor(() => expect(currentLocation()).toBe("/chat"));
     expect(screen.queryByTestId("embedded-session-detail")).toBeNull();
-    expect(await screen.findByText("Pick a conversation")).toBeTruthy();
+    expect(await screen.findByTestId("draft-session")).toBeTruthy();
 
     act(() => historyGo(1));
     await waitFor(() => expect(currentLocation()).toBe("/chat/42"));
@@ -3904,7 +3924,7 @@ describe("对话页：会话地址", () => {
     await waitFor(() => expect(currentLocation()).toBe("/chat/42?axis=agent"));
     fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
 
-    await screen.findByTestId("new-conversation-pane");
+    await screen.findByTestId("draft-session");
     await waitFor(() => expect(currentLocation()).toBe("/chat?axis=agent"));
     act(() => historyGo(-1));
     await waitFor(() => expect(currentLocation()).toBe("/chat?axis=agent"));
@@ -3914,7 +3934,7 @@ describe("对话页：会话地址", () => {
     stubApi({ mirror: [mirrored()], devices: [agentred] });
     renderChat("/chat/42?compose=1");
 
-    await screen.findByTestId("new-conversation-pane");
+    await screen.findByTestId("draft-session");
     await waitFor(() => expect(currentLocation()).toBe("/chat"));
   });
 
@@ -3956,12 +3976,12 @@ describe("对话页：会话地址", () => {
     fireEvent.click(
       screen.getAllByRole("button", { name: "New conversation" })[0],
     );
-    await screen.findByTestId("new-conversation-pane");
+    await screen.findByTestId("draft-session");
 
     act(() => historyGo(1));
     await waitFor(() => expect(currentLocation()).toBe("/chat/42"));
     expect(await screen.findByTestId("embedded-session-detail")).toBeTruthy();
-    expect(screen.queryByTestId("new-conversation-pane")).toBeNull();
+    expect(screen.queryByTestId("draft-session")).toBeNull();
   });
 
   /**
@@ -4051,7 +4071,7 @@ describe("对话页：左栏高亮跟着右栏走", () => {
     ).toBe("true");
 
     fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
-    await screen.findByTestId("new-conversation-pane");
+    await screen.findByTestId("draft-session");
 
     expect(
       screen
@@ -4120,7 +4140,9 @@ describe("对话页：名单还没回来时不摆结论", () => {
     });
     mockedApi.mockImplementation(async (path: string) => {
       if (path.startsWith("/v1/agent-sessions?")) {
-        indexRequests.push(new URLSearchParams(path.split("?")[1] ?? ""));
+        const params = new URLSearchParams(path.split("?")[1] ?? "");
+        if (isIdlePageRequest(params)) return { total: 0, items: [] };
+        indexRequests.push(params);
         const items = [mirrored({ project_sync_id: ULID })];
         return {
           total: items.length,
@@ -4166,7 +4188,9 @@ describe("对话页：名单还没回来时不摆结论", () => {
     });
     mockedApi.mockImplementation(async (path: string) => {
       if (path.startsWith("/v1/agent-sessions?")) {
-        indexRequests.push(new URLSearchParams(path.split("?")[1] ?? ""));
+        const params = new URLSearchParams(path.split("?")[1] ?? "");
+        if (isIdlePageRequest(params)) return { total: 0, items: [] };
+        indexRequests.push(params);
         const items = [mirrored()];
         return {
           total: items.length,

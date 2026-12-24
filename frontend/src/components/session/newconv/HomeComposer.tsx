@@ -1,0 +1,171 @@
+import {
+  AgentAvatar,
+  cn,
+  loadRecentCombos,
+  resolveInitialSelection,
+} from "@agentre-hub/agentre-ui";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router-dom";
+
+import { useIsMobile } from "@/components/use-is-mobile";
+import { useAliveEffect } from "@/hooks/use-alive-effect";
+import {
+  draftStore,
+  NEW_CONVERSATION_DRAFT_KEY,
+  type Draft,
+} from "@/lib/drafts";
+
+import { DraftSession, type DraftSessionProps } from "./DraftSession";
+import { toPickerAgents, toPickerProjects } from "./pickerOptions";
+import type { DraftEntry } from "./useDraftSelection";
+
+const PLAIN_ENTRY: DraftEntry = {};
+
+/**
+ * 嵌在别的页里的「要做什么？」（规格 2026-12-23「首页」）：收着时是一行。桌面宽度点开
+ * 原地变成新建对话的输入框，没写字时按 Esc 或点别处收回；手机上点开整屏的新建对话页。
+ * 草稿与新建对话页是同一份，写了一半的在这一行上看得到。
+ */
+export function HomeComposer(
+  props: Pick<
+    DraftSessionProps,
+    | "agents"
+    | "agentsStatus"
+    | "projects"
+    | "projectsStatus"
+    | "onStarted"
+    | "onNewProject"
+    | "onOpenProjectPaths"
+    | "onProjectsChanged"
+  >,
+) {
+  const { t } = useTranslation();
+  const nav = useNavigate();
+  const isMobile = useIsMobile();
+  const [open, setOpen] = useState(false);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const rowRef = useRef<HTMLButtonElement>(null);
+  /** 写了一半、或正在发出：不收。 */
+  const emptyRef = useRef(true);
+
+  const { agents, projects } = props;
+  /** 点开会选中的那个 Agent。 */
+  const agent = useMemo(() => {
+    const picked = resolveInitialSelection({
+      recents: loadRecentCombos(),
+      agents: toPickerAgents(agents, t),
+      projects: toPickerProjects(projects, agents),
+    });
+    return agents.find((a) => a.sync_id === picked?.agentId);
+  }, [agents, projects, t]);
+
+  const [draft, setDraft] = useState<Draft>();
+  useAliveEffect(
+    (alive) => {
+      if (open) return;
+      void draftStore.get(NEW_CONVERSATION_DRAFT_KEY).then((stored) => {
+        if (alive()) setDraft(stored);
+      });
+    },
+    [open],
+  );
+  const draftText =
+    draft?.text.trim() ||
+    (draft?.images.length ? t("chat.phone.draftImageOnly") : "");
+
+  /*
+    点到别处、焦点移到别处就收回。选择列表与对话框画在 body 上，DOM 里看是「别处」；
+    它们在 React 树里仍是这里的后代，事件先经过下面的捕获处理器，据此认出来。
+  */
+  const insideRef = useRef(false);
+  useEffect(() => {
+    if (!open) return;
+    const onOutside = () => {
+      const inside = insideRef.current;
+      insideRef.current = false;
+      if (!inside && emptyRef.current) setOpen(false);
+    };
+    document.addEventListener("pointerdown", onOutside);
+    document.addEventListener("focusin", onOutside);
+    return () => {
+      document.removeEventListener("pointerdown", onOutside);
+      document.removeEventListener("focusin", onOutside);
+    };
+  }, [open]);
+  const markInside = () => {
+    insideRef.current = true;
+  };
+
+  const returnFocusRef = useRef(false);
+  useEffect(() => {
+    if (open || !returnFocusRef.current) return;
+    returnFocusRef.current = false;
+    rowRef.current?.focus();
+  }, [open]);
+
+  if (open && !isMobile) {
+    return (
+      <div
+        ref={boxRef}
+        onPointerDownCapture={markInside}
+        onFocusCapture={markInside}
+        onKeyDown={(event) => {
+          if (
+            event.key !== "Escape" ||
+            event.defaultPrevented ||
+            event.nativeEvent.isComposing ||
+            !emptyRef.current ||
+            // 弹层里的 Esc 只关弹层。
+            !boxRef.current?.contains(event.target as Node)
+          )
+            return;
+          returnFocusRef.current = true;
+          setOpen(false);
+        }}
+      >
+        <DraftSession
+          {...props}
+          entry={PLAIN_ENTRY}
+          variant="inline"
+          onEmptyChange={(empty) => {
+            emptyRef.current = empty;
+          }}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <button
+      ref={rowRef}
+      type="button"
+      data-testid="new-conversation-entry"
+      onClick={() => (isMobile ? void nav("/chat?compose=1") : setOpen(true))}
+      className={cn(
+        "flex h-12 w-full cursor-text items-center gap-3 bg-field-fill text-left text-sm text-muted-foreground outline-none transition-colors hover:bg-field-fill-hover focus-visible:focus-outline",
+        isMobile ? "rounded-xl px-4" : "rounded-2xl px-3.5",
+      )}
+    >
+      {agent ? (
+        <AgentAvatar
+          name={agent.name}
+          color={agent.avatar_color}
+          iconKey={agent.avatar_icon}
+          size="sm"
+        />
+      ) : null}
+      <span
+        className={cn(
+          "min-w-0 flex-1 truncate",
+          draftText && "text-foreground",
+        )}
+      >
+        {draftText || t("chat.newPage.heading")}
+      </span>
+      {draftText ? (
+        <span className="shrink-0 text-xs">{t("chat.newPage.draft")}</span>
+      ) : null}
+    </button>
+  );
+}

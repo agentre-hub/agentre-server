@@ -40,7 +40,7 @@ import {
   PhonePageHeader,
 } from "@/components/PhonePageHeader";
 import { useIsMobile } from "@/components/use-is-mobile";
-import { orderProjectTree } from "@/components/session/newconv/ProjectAgentPane";
+import { orderProjectTree } from "@/components/session/newconv/projectTree";
 import type { NewConvAgent } from "@/components/session/newconv/types";
 import { useAliveEffect } from "@/hooks/use-alive-effect";
 import { backDismissLayerOf, useBackDismiss } from "@/hooks/use-back-dismiss";

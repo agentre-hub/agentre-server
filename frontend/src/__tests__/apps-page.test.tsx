@@ -961,7 +961,7 @@ describe("Console Apps page (/apps, /apps/:appId, /apps/web/:appId)", () => {
       }),
     );
 
-    expect(await screen.findByTestId("new-conversation-pane")).toBeTruthy();
+    expect(await screen.findByTestId("draft-session")).toBeTruthy();
   });
 
   it("WebAppViewer button fills new conversation draft with source and opens /chat?compose=1", async () => {
@@ -1002,6 +1002,6 @@ describe("Console Apps page (/apps, /apps/:appId, /apps/web/:appId)", () => {
         source: "Cost Calc",
       });
     });
-    expect(await screen.findByTestId("new-conversation-pane")).toBeTruthy();
+    expect(await screen.findByTestId("draft-session")).toBeTruthy();
   });
 });

@@ -1,15 +1,7 @@
 import { type SessionSummary } from "@agentre-hub/agentre-wire";
-import {
-  startTransition,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ScopeTab } from "@agentre-hub/agentre-ui";
 import {
-  Link,
   useLocation,
   useNavigate,
   useNavigationType,
@@ -17,12 +9,10 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { MessageCirclePlus, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 
-import { EmptyState } from "@/components/console";
 import {
   Button,
-  cn,
   DialogShell,
   DialogShellBody,
   DialogShellFooter,
@@ -36,9 +26,7 @@ import {
 import AppShell from "@/components/AppShell";
 import DeleteSessionDialog from "@/components/session/DeleteSessionDialog";
 import { DraftSession } from "@/components/session/newconv/DraftSession";
-import { NewConversationPane } from "@/components/session/newconv/NewConversationPane";
-import { NewConversationSheet } from "@/components/session/newconv/NewConversationSheet";
-import { ProjectAgentPane } from "@/components/session/newconv/ProjectAgentPane";
+import type { DraftEntry } from "@/components/session/newconv/useDraftSelection";
 import type {
   NewConvAgent,
   NewConvProject,
@@ -54,13 +42,8 @@ import {
   type DeviceItem,
 } from "@/lib/devices";
 import type { DispatchedSession } from "@/lib/dispatch";
-import {
-  conversationDraftKey,
-  DraftKeyContext,
-  type Draft,
-} from "@/lib/drafts";
+import { conversationDraftKey, DraftKeyContext } from "@/lib/drafts";
 import { useKeptState } from "@/lib/keptState";
-import { readRecentAgents } from "@/lib/recentAgents";
 import ResolvedSessionDetail, {
   type SessionDetailSeed,
 } from "@/components/session/ResolvedSessionDetail";
@@ -113,6 +96,7 @@ import {
   scopeValueOf,
   tallyRows,
 } from "@/pages/chat/phoneScopeLists";
+import { IdleAttention } from "@/pages/chat/IdleAttention";
 import {
   countPhoneRows,
   dataFilterOf,
@@ -187,6 +171,24 @@ interface DraftSeed {
   effortNote?: string;
   turnStartedAt: number;
 }
+
+/** 手机上「新对话」整屏页是历史里的一格，由这一格的 state 说它开着、是怎么来的。 */
+const COMPOSE_STATE_KEY = "agentreCompose";
+/** `pushed` = 站内点进来的，返回就退一格；`direct` = 直接打开的链接，没有来处。 */
+type ComposeOrigin = "pushed" | "direct";
+
+function composeState(origin: ComposeOrigin) {
+  return { [COMPOSE_STATE_KEY]: origin };
+}
+
+function composeOriginOf(state: unknown): ComposeOrigin | null {
+  if (typeof state !== "object" || state === null) return null;
+  const v = (state as Record<string, unknown>)[COMPOSE_STATE_KEY];
+  return v === "pushed" || v === "direct" ? v : null;
+}
+
+/** 没有指定 Agent 与项目的入口。 */
+const PLAIN_ENTRY: DraftEntry = {};
 
 /**
  * 这个账号**第一次**保存时的说明（规格「隐私与承诺的变更」）。
@@ -306,10 +308,8 @@ export default function Chat() {
     (NewConvAgent & { department_name?: string })[]
   >([]);
   /**
-   * Agent 清单**问过了**没有。空数组是它的初值，而挑 Agent 那一屏把空清单读作
-   * 「账号里一个 Agent 都没有，去桌面端建一个」——`/chat?compose=1` 直接落在那一
-   * 屏（会话详情「机器离线」横幅给的正是这个出口），于是那一个往返里屏幕上写着
-   * 一句还没有任何依据的肯定话。问过了没有得自己记一格，清单本身答不了。
+   * Agent 清单**问过了**没有。空数组是它的初值，而新建对话页把空清单读作「账号里
+   * 一个 Agent 都没有」。问过了没有得自己记一格，清单本身答不了。
    */
   const [agentsSettled, setAgentsSettled] = useState(false);
   /** Agent / 项目名单最近一次读失败的原值（成功即清）。空清单配上它不说「还没有…」（G1）。 */
@@ -328,78 +328,35 @@ export default function Chat() {
   /** 这一次的名单取数失败了：本地的旧样子不再「同步中」。 */
   const [rostersFailed, setRostersFailed] = useState(false);
   /**
-   * 「新对话」这一路走到哪了。null = 没在开新对话。
+   * 新建对话页（规格 2026-12-23「新建对话」）。桌面宽度没有选中对话时右栏就是它；
+   * 手机上它是整屏的一页、历史里的一格，系统返回与页头 ‹ 都回到打开它的地方。
    *
-   * 它**不落进会话列表**：draft 还不是一条会话，左栏凭空多一行会让人以为已经
-   * 开出来了。派发成功之后才重取索引，那时它作为一条真会话出现。
+   * 它**不落进会话列表**：还不是一条会话，派发成功之后重取索引才出现那一行。
    */
-  const [compose, setCompose] = useState<
-    | null
-    | { step: "pick" }
-    | { step: "project" }
-    // projectSyncId 只有从项目组头进来时才有：那颗 ＋ 问的是「在这个项目里开对话」。
-    | {
-        step: "draft";
-        agent: NewConvAgent;
-        projectSyncId?: string;
-        /** 手机上「换一个 Agent」的选择器浮在草稿上：草稿不卸载，选定才换人。 */
-        picking?: boolean;
-        /** 换 Agent 时带过来的草稿（文字 + 图片），开场放进新草稿的输入框。 */
-        carry?: Draft;
-      }
-  >(null);
-  /** 新对话草稿此刻的内容（DraftSession 报上来的），换 Agent 时带去下一个。 */
-  const liveNewDraft = useRef<Draft | undefined>(undefined);
-  /*
-    手机上新对话的各步骤进历史（规格 2026-11-25 D1、D2）：挑 Agent 弹层、「从项目里挑」
-    整屏、草稿整屏各压一条记号，系统返回 = 页头 ‹ 做的那件事——弹层收掉新对话、项目屏回
-    弹层、草稿回列表（草稿按 C1 已落本机，不丢）。草稿上的「换 Agent」选择器再压一层。
-
-    步骤之间换屏（弹层 → 项目屏 / 草稿，项目屏 → 弹层）是「退一条、压一条」：同时发出
-    会互相踩（与 selectScope 同一个坑）。所以界面里换屏走 goStep——历史上还有记号时先
-    让新步骤等着（settling），旧步骤收起时记号退干净（层数回 0）再压新的。返回键换屏时
-    记号已被它退掉，层数本来就是 0，不用等。
-  */
-  const composeLayer = backDismissLayerOf(location.state);
-  const [settling, setSettling] = useState(false);
-  if (settling && composeLayer === 0) setSettling(false);
-  const composeStep = compose?.step;
-  const goStep = useCallback((next: NonNullable<typeof compose>) => {
-    if (locationRef.current.layer > 0) setSettling(true);
-    setCompose(next);
-  }, []);
-  useBackDismiss(composeStep === "pick" && !settling, () => setCompose(null));
-  useBackDismiss(composeStep === "project" && !settling, () =>
-    setCompose({ step: "pick" }),
-  );
-  useBackDismiss(composeStep === "draft" && !settling, () => setCompose(null));
-  useBackDismiss(compose?.step === "draft" && compose.picking === true, () =>
-    setCompose((prev) =>
-      prev?.step === "draft" ? { ...prev, picking: false } : prev,
-    ),
-  );
+  const [draftEntry, setDraftEntry] = useState<DraftEntry>(PLAIN_ENTRY);
+  const [draftFocus, setDraftFocus] = useState(0);
+  const composeParam = searchParams.get("compose") === "1";
+  const composeOrigin = composeOriginOf(location.state);
+  const phoneCompose =
+    isMobile &&
+    (composeParam || (openConversationId === null && composeOrigin !== null));
   /**
    * 派发种子留在这一页的内存里、不进历史记录：浏览器刷新会保留 history.state，放在那里
    * 的话刷新之后还拿着派发那一刻的机器去连，绕过按地址认领（规格决策 4）。
    */
   const [draftSeed, setDraftSeed] = useState<DraftSeed | null>(null);
   /**
-   * 地址换到另一条会话（点行、后退前进、派发落地）：右栏归地址说了算（规格决策 5）。
-   * 开着的「新对话」一并收掉，否则前进到一条会话时右栏还摆着挑 Agent 那一屏；别的
-   * 会话的派发种子也不再作数。离开到不开会话的 `/chat` 不收——进「新对话」正是这样
-   * 离开的。
+   * 地址换到另一条会话（点行、后退前进、派发落地）：上一次从分组「+」带来的选择与
+   * 别的会话的派发种子都不再作数。
    */
   const [lastOpenId, setLastOpenId] = useState(openConversationId);
   if (lastOpenId !== openConversationId) {
     setLastOpenId(openConversationId);
-    if (openConversationId !== null) setCompose(null);
+    if (openConversationId !== null) setDraftEntry(PLAIN_ENTRY);
     if (draftSeed && draftSeed.conversationId !== openConversationId) {
       setDraftSeed(null);
     }
   }
-  // 「最近用过」只在打开这一路时读一次：读它是为了排个序，不值得每次渲染都碰
-  // 一次 localStorage。
-  const [recentIds, setRecentIds] = useState<string[]>([]);
   /**
    * 这一页（pathname + search）是怎么来的、上一页是哪：删除对话后要知道「退一步」是不是
    * 恰好回到列表。只在页换了时前进——浮层的记号（同地址、只换 state）不算一页。
@@ -434,17 +391,28 @@ export default function Chat() {
     if (!current.conversationId) return;
     void nav(chatIndexAddress(current.search), { replace: true });
   }, [nav]);
-  const beginCompose = useCallback(() => {
-    setRecentIds(readRecentAgents());
-    setCompose({ step: "pick" });
-  }, []);
+  /**
+   * 打开新建对话页。开着的那条会话一并离开，否则左栏还标着它，看上去像是正往那条
+   * 对话里写。桌面宽度已经在这一页时只把焦点放回输入框。
+   */
   const openCompose = useCallback(() => {
-    beginCompose();
-    // 右栏从此归「新对话」这一路，没有任何一条对话开着了：地址一并离开那条，否则
-    // 左栏还标着上一条，看上去像是正往那条对话里写。见 onProjectNewChat 那处
-    // 同一句。
+    if (isMobile) {
+      void nav(chatIndexAddress(locationRef.current.search), {
+        state: composeState("pushed"),
+      });
+      return;
+    }
     leaveSession();
-  }, [beginCompose, leaveSession]);
+    setDraftFocus((n) => n + 1);
+  }, [isMobile, leaveSession, nav]);
+  /** 分组上的「+」：已知的 Agent 或项目带进去。 */
+  const openComposeWith = useCallback(
+    (entry: DraftEntry) => {
+      setDraftEntry(entry);
+      openCompose();
+    },
+    [openCompose],
+  );
   /** 删掉一条之后：右栏归这一页管，因此这一步借给索引数据层。 */
   const onSessionDeleted = useCallback(
     (row: MirrorIndexRow) => {
@@ -510,26 +478,21 @@ export default function Chat() {
   const { refetch, fetchGroupPage, markRead, reportUnsavedOnStart } =
     sessionIndex;
   /**
-   * 从别处进来的「新建一个会话」。目前唯一的来源是会话详情的「机器离线」横幅：
-   * 那条对话钉在一台够不着的机器上、续轮不会改派，唯一走得通的路是另起一条。
+   * 从别处进来的「新建对话」（会话详情的「机器离线」横幅、应用页）。走 URL 而不是
+   * 回调：那些地方离这一页隔着好几层。
    *
-   * 走 URL 而不是回调，因为详情里那颗按钮离这一页隔着好几层，没有回调递得过来。
-   *
-   * 参数进来就消掉：它说的是「刚才要新建」这件一次性的事，不是页面此刻的范围。
-   * 留着的话，之后每一次刷新与前进后退都会把人重新丢回挑 Agent 那一屏。
+   * 参数进来就消掉：它说的是「刚才要新建」这件一次性的事，不是页面此刻的范围。手机上
+   * 换成历史 state 里的一格，连同它是不是站内点进来的——返回据此知道有没有来处。
    */
   useEffect(() => {
-    if (searchParams.get("compose") !== "1") return;
-    // 状态更新推到 effect 之后：`react-hooks/set-state-in-effect` 禁止在 effect 体里
-    // 裸调 setState（同一条规矩在 SessionDetailView 的 pendingSend 那处也绕过一次）。
-    void Promise.resolve().then(() => {
-      beginCompose();
-      // 一并离开开着的那条会话：compose 与会话地址都不该留在地址上。
-      void nav(chatIndexAddress(searchParams), { replace: true });
+    if (!composeParam) return;
+    void nav(chatIndexAddress(searchParams), {
+      replace: true,
+      state: composeState(navigationType === "PUSH" ? "pushed" : "direct"),
     });
-  }, [searchParams, nav, beginCompose]);
+  }, [composeParam, searchParams, nav, navigationType]);
   /**
-   * 派发成功：这条对话已经进账号，直接去读它的实时流；compose 到此结束。
+   * 派发成功：这条对话已经进账号，直接去读它的实时流。
    *
    * 这条新对话从此与左栏里点开的任何一条没有分别，落地形态因此与 `onSelect` 同一
    * 套：push 到它的会话地址。桌面端右栏就地嵌入它的真实详情，左栏那份上下文不动；
@@ -555,7 +518,7 @@ export default function Chat() {
       }: DispatchedSession,
       /**
        * 这条对话是**哪个 Agent** 的 —— 就是草稿页那一屏用户亲手挑的那个，调用点
-       * （`composeDraft`）手里现成。
+       * （新建对话页）手里现成。
        *
        * 递给落地那一屏当种子（`initialAgent`）：详情页自己解这件事要两条链式的异步
        * （先由镜像行 / `session.list` 认出 agentSyncId，再拿它去账号清单换名字与头像），
@@ -564,9 +527,6 @@ export default function Chat() {
        */
       agent: NewConvAgent,
     ) => {
-      // compose 不在这里收：手机上草稿压着一条历史记号，这里先收、会话地址随后才到，
-      // 记号的退栈会赶在 push 前面把地址退回去。地址一换（openConversationId 变化）上面
-      // 那处渲染期调整就把它收掉，收的那一刻地址上已经没有记号，不会再多退一格。
       // 钉不住不影响这条对话开起来（第一轮就是按所选模型跑的），但后续轮次会回到
       // 跟随 Agent 绑定 —— 详情页必须如实说出来，否则它会显示成「跟随绑定」而
       // 用户明明选过。
@@ -601,8 +561,9 @@ export default function Chat() {
           savedToAccount ? {} : { device: deviceId },
           locationRef.current.search,
         ),
-        // 草稿压着记号时用会话地址把它换掉：历史是「上一页 → 会话」，一次返回就回去。
-        { replace: locationRef.current.layer > 0 },
+        // 手机上新建对话页自己占着历史里的一格，用会话地址把它换掉：一次返回就回到
+        // 打开它的地方。
+        { replace: isMobile },
       );
       // 左栏还是派发之前那一份，里面没有这条刚写进账号的对话：右栏开着它、左栏
       // 却列不出来，看上去就像它没进账号。重取一次让它落成一行。
@@ -621,7 +582,7 @@ export default function Chat() {
         peerFingerprint,
       });
     },
-    [refetch, reportUnsavedOnStart, nav, t],
+    [isMobile, refetch, reportUnsavedOnStart, nav, t],
   );
   /**
    * 右栏「打开即已读」回来了：把左栏那一行就地改掉。
@@ -820,28 +781,17 @@ export default function Chat() {
    */
   const onProjectNewChat = useCallback(
     (agent: NewConvAgent, projectSyncId: string) => {
-      setCompose({ step: "draft", agent, projectSyncId });
-      // 同 openCompose：草稿接管右栏之后没有对话开着，左栏的高亮跟着松开。
-      leaveSession();
+      openComposeWith({ agentId: agent.sync_id, projectId: projectSyncId });
     },
-    [leaveSession],
+    [openComposeWith],
   );
   /**
    * Agent 轴的组头上那颗 ＋。索引报回来的是组键，而 Agent 轴的组键就是
-   * agentSyncId——在这儿换回「新对话」那一族要的那份 Agent 载荷。
-   *
-   * 认不出来就什么都不做：清单还没回来、或这个 Agent 已经从账号里去掉了，都不该
-   * 开一份没有 Agent 的草稿出来。
+   * agentSyncId。
    */
   const onAgentNewSession = useCallback(
-    (agentSyncId: string) => {
-      const agent = agents.find((a) => a.sync_id === agentSyncId);
-      if (!agent) return;
-      setCompose({ step: "draft", agent });
-      // 同 openCompose：草稿接管右栏之后没有对话开着，左栏的高亮跟着松开。
-      leaveSession();
-    },
-    [agents, leaveSession],
+    (agentSyncId: string) => openComposeWith({ agentId: agentSyncId }),
+    [openComposeWith],
   );
   const projectManagement = useProjectManagement({
     projects,
@@ -887,7 +837,7 @@ export default function Chat() {
   );
 
   /**
-   * 空态的次要出口看账号下有没有在线机器。读外壳已取的 `devices`，不用
+   * 手机空态的次要出口看账号下有没有在线机器。读外壳已取的 `devices`，不用
    * `reach.onlineMachines`——那一份只在机器轴上有值，别的轴上恒为空。
    */
   const hasOnlineMachine = useMemo(
@@ -915,10 +865,6 @@ export default function Chat() {
     (row: MirrorIndexRow) => {
       const target = sessionPathTargetOf(row);
       if (target === undefined) return;
-      // 开着「新对话」时右栏归它，选中的会话渲染不出来。点了左栏的一条就是要看
-      // 那一条——不在这里收掉 compose，人会被困在挑 Agent 那一屏，除了真开一条
-      // 对话没有别的出路。草稿本来就没落任何东西，收掉不会丢下什么。
-      setCompose(null);
       const address = sessionPath(target);
       // 再点一次正开着的那条不多记一格历史：否则后退要按两下才离得开它。
       const current = locationRef.current;
@@ -1245,89 +1191,51 @@ export default function Chat() {
     );
   }, [sessionIndex.pendingDelete, reach.devicesByFp]);
 
-  const accountEmpty = sessionIndex.accountTotal === 0;
-  /*
-    没选中对话、也不在草稿时右栏自己那条顶带：与左列顶行同高（56px，与共享包
-    SessionHeaderBand 同一档）。
-
-    转录上方此前叠着两条带 —— 壳的 52px 顶栏（一个与侧栏高亮重复的「对话」标题，
-    外加语言/主题）和 89px 的详情头部。桌面档因此走壳的 `ownHeader`：顶栏下线，
-    选中对话时详情头部**就是**这一栏的顶带，草稿那条带同样是；其余几档由这一条
-    占住同样的 56px，下面的内容因此不随选中与否上下跳。
-
-    语言 / 主题不在这里：它们属于外框，壳在 ownHeader 页的侧栏底部摆了那一对
-    （规格 2026-10-15「对话页没有顶栏」），内容页的角上不再放第二份。这一条也不画
-    底线、不自涂底色——它与下面同在一张内容页上。
-  */
-  const chromeBand = (
-    <div data-testid="chat-chrome" className="h-14 shrink-0" />
-  );
-
-  const agentsLoadFailure = agentsLoadError
-    ? { error: agentsLoadError, onRetry: retryAgents }
-    : null;
-  const composePick = (
-    <NewConversationPane
+  const newConversationPage = (
+    <DraftSession
       agents={agents}
-      recentIds={recentIds}
-      onPick={(agent) => goStep({ step: "draft", agent })}
-      onFromProject={() => goStep({ step: "project" })}
-      settled={agentsSettled}
-      loadFailure={agentsLoadFailure}
-    />
-  );
-  const composeProject = (
-    <ProjectAgentPane
+      agentsStatus={{
+        state: agentsLoadError ? "failed" : agentsSettled ? "ready" : "loading",
+        onRetry: retryAgents,
+      }}
       projects={newConvProjects}
-      agents={agents}
-      stacked={isMobile}
-      onPick={(agent) => goStep({ step: "draft", agent })}
-      onBack={() => goStep({ step: "pick" })}
-      onNewProject={projectManagement.openCreate}
-      projectsSettled={projectsSettled}
-      agentsSettled={agentsSettled}
-      projectsFailure={
-        projectsLoadError
-          ? { error: projectsLoadError, onRetry: reloadProjects }
-          : null
+      projectsStatus={{
+        state: projectsLoadError
+          ? "failed"
+          : projectsSettled
+            ? "ready"
+            : "loading",
+        onRetry: reloadProjects,
+      }}
+      entry={draftEntry}
+      focusToken={draftFocus}
+      onStarted={onDraftStarted}
+      onNewProject={projectManagement.createThen}
+      onOpenProjectPaths={projectManagement.openSettingsAtDevice}
+      // 「设为项目默认设备」写的是项目：重取项目树，组头与项目设置跟着看得到。
+      onProjectsChanged={reloadProjects}
+      onBack={
+        isMobile
+          ? () =>
+              composeOrigin === "pushed"
+                ? void nav(-1)
+                : void nav(chatIndexAddress(location.search), { replace: true })
+          : undefined
       }
-      agentsFailure={agentsLoadFailure}
+      below={
+        isMobile
+          ? undefined
+          : (active) => (
+              <IdleAttention
+                active={active}
+                agents={agents}
+                projects={projects}
+                devices={devices}
+              />
+            )
+      }
     />
   );
-  const composeDraft =
-    compose?.step === "draft" ? (
-      <DraftSession
-        // 换了 Agent 就是另一份草稿页（机器计划、模型、权限都按 Agent 重算）；
-        // 文字与图片经 carry 带过去。
-        key={compose.agent.sync_id}
-        agent={compose.agent}
-        agents={agents}
-        projects={newConvProjects}
-        initialProjectSyncId={compose.projectSyncId}
-        initialDraft={compose.carry}
-        onDraftChange={(draft) => {
-          liveNewDraft.current = draft;
-        }}
-        onStarted={(session) => onDraftStarted(session, compose.agent)}
-        // 无处可跑里「添加路径」：打开这个项目的设置并直落到那台设备的路径框。
-        onOpenProjectPaths={projectManagement.openSettingsAtDevice}
-        // 「设为项目默认设备」写的是项目：重取项目树，组头与项目设置跟着看得到。
-        onProjectsChanged={reloadProjects}
-        // 返回回到列表：挑 Agent 是一层弹层、不是一屏，退回到它等于把人又拦在弹层里。
-        // 用 transition 收：草稿里「接着最近的对话」先 onBack 再 push 地址，路由状态也是
-        // transition 更新——同一批渲染里 compose 为空时地址已经是新的，草稿的记号退栈
-        // 不会误退掉刚 push 的那一条。
-        onBack={
-          isMobile ? () => startTransition(() => setCompose(null)) : undefined
-        }
-        onChangeRecipient={
-          // 手机：选择器浮在草稿上；桌面右栏里没有这一颗。
-          isMobile
-            ? () => setCompose({ ...compose, picking: true })
-            : beginCompose
-        }
-      />
-    ) : null;
 
   // 只有索引及项目、Agent、设备名单都完成后，分组结果才可靠。
   //
@@ -1633,7 +1541,7 @@ export default function Chat() {
   );
 
   // 移动端单列：地址上开着一条会话时整屏就是它的详情，索引留在后退的那一格里。
-  if (isMobile && openConversationId) {
+  if (isMobile && openConversationId && !phoneCompose) {
     /*
       页头 ⋯ 里的「删除」（规格 2026-11-05：长按菜单的每一项在别处都有看得见的入口，
       删除的那一处是对话页 ⋯）。与列表行同一个确认层、同一个删除；只给账号里存着的
@@ -1777,31 +1685,15 @@ export default function Chat() {
       flush
       ownHeader
       // 手机首页的页头高过 52px（还有筛选条），细条由它摆在自己的页头下方。
-      ownStrip={
-        isMobile && compose?.step !== "draft" && compose?.step !== "project"
-      }
+      ownStrip={isMobile && !phoneCompose}
       index={desktopIndex}
-      // 新对话草稿与会话详情同一种沉浸形态（决策 3）：底部菜单也让出来，只剩草稿自己那层头部。
-      immersive={isMobile && compose?.step === "draft"}
-      phoneMenu={compose?.step !== "project"}
+      // 新建对话页与会话详情同一种沉浸形态：底部菜单也让出来，只剩它自己那层头部。
+      immersive={phoneCompose}
     >
-      {isMobile &&
-      (compose?.step === "draft" || compose?.step === "project") ? (
-        /* 窄屏没有第二栏可用：这两步各占一整屏，返回回到底部弹层那一步。
-
-           整屏也就贴着屏幕顶：壳走 ownHeader 不画顶栏、替不了它们让安全区，与索引
-           页头同一个让法由这一格让（两屏的页头都在它顶上，桌面右栏不经过这里）。
-           草稿那一屏除外：它走壳的 immersive，安全区已由壳的主区让过，这里再让就
-           让两次。box-sizing: border-box，里面的 h-full 按扣掉 inset 后的高度算；
-           无刘海设备 env() 为 0、与改动前逐像素相同。 */
-        <div
-          data-testid="chat-mobile-compose"
-          className={cn(
-            "h-full min-h-0",
-            compose.step === "project" && "pt-[env(safe-area-inset-top,0px)]",
-          )}
-        >
-          {compose.step === "draft" ? composeDraft : composeProject}
+      {phoneCompose ? (
+        // 安全区已由壳的 immersive 让过，这里不再叠一层。
+        <div data-testid="chat-mobile-compose" className="h-full min-h-0">
+          {newConversationPage}
         </div>
       ) : isMobile ? (
         <>
@@ -1879,24 +1771,13 @@ export default function Chat() {
             data-testid="chat-detail"
             className="flex min-w-0 flex-1 flex-col"
           >
-            {/* 选中对话时详情头部**就是**这一栏的顶带；草稿那条顶带同样是（它与
-                详情共用同一副外壳，见 DraftSession）。其余几档没有那样一条带，才由
-                chromeBand 顶上。三者同高，内容因此不会随着选中与否、发没发出第一句
-                上下跳。 */}
-            {!openConversationId && compose?.step !== "draft" && chromeBand}
-            {/* 右栏这一格不是列表，摆骨架行会像是在等**某一条对话**的内容，而此刻
-                还没有任何目标被选中。留空：左列的骨架已经说了「在取」。 */}
-            {!sessionIndex.loaded ? (
+            {openConversationId === null ? (
+              // 新建对话页不等左列：打开就能写。
+              <div className="min-h-0 flex-1">{newConversationPage}</div>
+            ) : !sessionIndex.loaded ? (
+              /* 左列的骨架已经说了「在取」，这一格留空。 */
               <div aria-busy="true" className="min-h-0 flex-1" />
-            ) : compose?.step === "draft" ? (
-              /* 桌面不需要弹层：右栏本来就摆着「挑一条对话」的空态，这一路直接
-                 接管它。左栏一直在，随时能点回真会话。 */
-              <div className="min-h-0 flex-1">{composeDraft}</div>
-            ) : compose?.step === "project" ? (
-              <div className="min-h-0 flex-1">{composeProject}</div>
-            ) : compose ? (
-              <div className="min-h-0 flex-1">{composePick}</div>
-            ) : openConversationId ? (
+            ) : (
               /* 地址上开着一条会话：右栏嵌入它的真实详情（embedded 形态：无外壳/
                  面包屑，由外层给尺寸）。先认出承载机器，再交给 SessionDetailView。 */
               <div className="min-h-0 flex-1">
@@ -1918,83 +1799,9 @@ export default function Chat() {
                   />
                 </DraftKeyContext.Provider>
               </div>
-            ) : (
-              /* 未选中 / 没有真实会话：按 kpP7A 的空态层级呈现（共享 EmptyState）。
-                 两种「空」说的不是同一件事——左边列着几条、只是还没点开的时候，
-                 这里不能说「还没有对话」。 */
-              <div className="flex flex-1 items-center justify-center p-4">
-                <EmptyState
-                  icon={MessageCirclePlus}
-                  title={t(
-                    accountEmpty ? "chat.noSessions" : "chat.pickSession",
-                  )}
-                  body={accountEmpty ? t("chat.startFirstBody") : undefined}
-                  testId={
-                    accountEmpty ? "chat-empty-state" : "chat-unselected-state"
-                  }
-                  action={
-                    <>
-                      {/* R15 的主动作：打开新对话弹层（屏 23/24/25）。 */}
-                      <Button size="lg" onClick={openCompose}>
-                        {t(accountEmpty ? "chat.startFirst" : "chat.startNew")}
-                      </Button>
-                      {hasOnlineMachine ? (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setAxis("machine")}
-                        >
-                          {t("chat.findOnMachine")}
-                        </Button>
-                      ) : (
-                        <Link
-                          to="/devices"
-                          className="text-[11.5px] text-muted-foreground hover:underline"
-                        >
-                          {t("chat.addDevice")}
-                        </Link>
-                      )}
-                    </>
-                  }
-                />
-              </div>
             )}
           </div>
         </div>
-      )}
-
-      {/* 移动端「挑一个 Agent」是底部弹层（屏 23）；桌面端这一步在右栏里，
-          不弹层。 */}
-      {isMobile && (
-        <NewConversationSheet
-          open={
-            compose?.step === "pick" ||
-            (compose?.step === "draft" && compose.picking === true)
-          }
-          onOpenChange={(open) =>
-            compose?.step === "draft"
-              ? // 关掉选择器：回到原草稿，不收草稿。
-                setCompose({ ...compose, picking: open })
-              : setCompose(open ? { step: "pick" } : null)
-          }
-          agents={agents}
-          recentIds={recentIds}
-          onPick={(agent) =>
-            compose?.step === "draft"
-              ? setCompose({
-                  step: "draft",
-                  agent,
-                  // 同一个 Agent：就是关掉选择器；换人：把此刻的文字与图片带过去。
-                  ...(agent.sync_id === compose.agent.sync_id
-                    ? { projectSyncId: compose.projectSyncId }
-                    : { carry: liveNewDraft.current }),
-                })
-              : goStep({ step: "draft", agent })
-          }
-          onFromProject={() => goStep({ step: "project" })}
-          settled={agentsSettled}
-          loadFailure={agentsLoadFailure}
-        />
       )}
 
       <ProjectDialogs {...projectManagement.dialogs} />
