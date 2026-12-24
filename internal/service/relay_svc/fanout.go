@@ -27,7 +27,7 @@ const (
 	// channelQueueDepth 是每条虚拟通道的投递缓冲深度。
 	//
 	// 队列只在目的地**慢**的时候才会涨：目的地死了的话，熔断
-	// （unreachableInstanceTTL）会让每一帧立刻失败，队列反而排空得飞快。
+	// （unreachableTTL）会让每一帧立刻失败，队列反而排空得飞快。
 	channelQueueDepth = 256
 
 	// channelIdleTimeout 之后没有新帧，这条通道的 worker 就收工。

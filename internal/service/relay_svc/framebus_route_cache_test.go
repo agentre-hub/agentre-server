@@ -235,6 +235,34 @@ func TestForward_GivenAnInstanceJustTimedOut_ThenLaterFramesFailFastWithoutWaiti
 	assert.Less(t, elapsed, f.deliveryWait, "熔断期间不该再等投递超时")
 }
 
+/*
+一台设备掉线不该连累同一副本上的别的设备。
+
+对方副本活着、只是那台设备的连接没了时,投往它的帧同样要等满超时 —— 它的 stream 已经
+没人消费。按副本记熔断的话,接下来十秒里发给**别的设备、别的账号**的帧全部当场失败,
+它们的虚拟通道被逐条关掉。
+*/
+func TestForward_GivenOneDeviceIsGone_ThenOtherDevicesOnTheSameInstanceStillReceive(t *testing.T) {
+	mini := miniredis.RunT(t)
+	newForwarder := func(instanceID string) *redisForwarder {
+		client := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
+		t.Cleanup(func() { _ = client.Close() })
+		return NewRedisForwarder(Config{InstanceID: instanceID, OnlineTTL: 30 * time.Second}, client).(*redisForwarder)
+	}
+	here, there := newForwarder("server-a"), newForwarder("server-b")
+	here.deliveryWait = 100 * time.Millisecond
+	gone := Route{AccountID: 7, Fingerprint: "fp-gone", InstanceID: "server-b", ConnID: "c1"}
+	healthy := Route{AccountID: 8, Fingerprint: "fp-healthy", InstanceID: "server-b", ConnID: "c2"}
+	ctx := context.Background()
+	detach, err := there.Attach(ctx, healthy, PeerDaemon, "", &discardingFrameWriter{})
+	require.NoError(t, err)
+	t.Cleanup(detach)
+
+	require.Error(t, here.Forward(ctx, gone, PeerClient, "", 2, []byte("x")))
+	here.deliveryWait = deliveryWaitTimeout
+	require.NoError(t, here.Forward(ctx, healthy, PeerClient, "", 2, []byte("x")))
+}
+
 // 熔断是**短期**的:副本可能只是抖了一下,或者同一个实例 ID 重新上线。过了窗口
 // 就要重新试一次,否则一次瞬时故障会把这个目的地永久拉黑。
 func TestForward_GivenTheBreakerWindowPassed_ThenTriesTheInstanceAgain(t *testing.T) {
@@ -247,7 +275,7 @@ func TestForward_GivenTheBreakerWindowPassed_ThenTriesTheInstanceAgain(t *testin
 	require.Error(t, f.Forward(ctx, route, PeerDaemon, channelID, 2, []byte("x")))
 	before := counter.count("xadd")
 
-	now = now.Add(unreachableInstanceTTL + time.Second)
+	now = now.Add(unreachableTTL + time.Second)
 	require.Error(t, f.Forward(ctx, route, PeerDaemon, channelID, 2, []byte("x")))
 
 	assert.Greater(t, counter.count("xadd"), before, "过了熔断窗口必须重新试一次")
