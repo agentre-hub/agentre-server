@@ -13,10 +13,28 @@ import {
 } from "./fixtures/plugins";
 import { seedIsolatedAccount } from "./fixtures/review";
 
+const CARD_AND_DIAGRAM = [
+  "拖动数量就能看到合计。",
+  "",
+  '<card title="存储成本估算">',
+  '<slider name="n" label="数量" default="20" />',
+  '<calc name="cost" value="{n*2}" />',
+  '<stat label="合计" value="{cost}" />',
+  "</card>",
+  "",
+  "```mermaid",
+  "flowchart TD",
+  "  A[提交申请] --> B[主管审批]",
+  "```",
+  "",
+  "以上按每份 2 元计算。",
+].join("\n");
+
 /**
- * 带界面的插件在控制台里的两条旅程，账号名下都没有任何设备：
+ * 带界面的插件在控制台里的三条旅程，账号名下都没有任何设备：
  * 1. 新账号已经带着预装的插件，对话里它接管的标签与代码块直接画出来；
- * 2. 按地址安装一个插件 → 已有对话里的代码块由它显示 → 卸载后变回代码。
+ * 2. 按地址安装一个插件 → 已有对话里的代码块由它显示 → 卸载后变回代码；
+ * 3. 再装一个只接管流程图的插件 → 只有流程图改由它显示，卡片照旧 → 可以拿回来，卸载后还回去。
  *
  * 预装的是官方插件的构建产物，按地址安装的是 fixtures/plugins 里的演示插件；都在正式的
  * 隔离框里运行。
@@ -33,22 +51,7 @@ test("没有设备的新账号带着预装插件，对话里它接管的标签�
       turns: [
         {
           user: "每月存储要花多少钱？",
-          assistant: [
-            "拖动数量就能看到合计。",
-            "",
-            '<card title="存储成本估算">',
-            '<slider name="n" label="数量" default="20" />',
-            '<calc name="cost" value="{n*2}" />',
-            '<stat label="合计" value="{cost}" />',
-            "</card>",
-            "",
-            "```mermaid",
-            "flowchart TD",
-            "  A[提交申请] --> B[主管审批]",
-            "```",
-            "",
-            "以上按每份 2 元计算。",
-          ].join("\n"),
+          assistant: CARD_AND_DIAGRAM,
         },
       ],
     });
@@ -172,6 +175,101 @@ test("没有设备时按地址安装插件，已有对话的代码块由它显�
       await expect(page.getByText("超出预算时由主管处理。")).toBeVisible();
       await expect(source).toBeVisible();
       await expect(drawn).toHaveCount(0);
+    });
+  } finally {
+    await replica.stop();
+    account.cleanup();
+  }
+});
+
+test("再装一个只接管流程图的插件，只有流程图改由它显示，可以拿回来，卸载后还回去", async ({
+  context,
+  page,
+}) => {
+  const account = await seedIsolatedAccount(context, "plugin-takeover");
+  const replica = await startPluginReplica();
+  try {
+    await routePluginSourcesToReplica(context, replica);
+    const conversationID = seedMirroredConversation(account.runID, {
+      conversation_id: randomUUID(),
+      title: "估算存储成本",
+      turns: [{ user: "每月存储要花多少钱？", assistant: CARD_AND_DIAGRAM }],
+    });
+    const expectDrawnBy = async (diagram: "预装的插件" | "演示步骤图") => {
+      await page.goto(`/chat/${conversationID}`);
+      await expect(
+        surfaceFrame(page, "tag:card").locator(".hc-stat-value"),
+      ).toHaveText("40");
+      const figure = surfaceFrame(page, "fence:mermaid");
+      if (diagram === "演示步骤图") {
+        await expect(figure.getByRole("listitem")).toHaveText([
+          "提交申请",
+          "主管审批",
+        ]);
+      } else {
+        await expect(
+          figure.locator(".siu-mmd[data-state='ready'] .siu-mmd-stage svg"),
+        ).toContainText("主管审批");
+      }
+    };
+    const openPlugin = async (name: RegExp) => {
+      await page.goto("/plugins");
+      await page.getByRole("button", { name }).first().click();
+    };
+    const shownBy = page.getByText(
+      /现由「演示步骤图」显示|Currently displayed by "演示步骤图"/,
+    );
+
+    await test.step("确认里写明流程图从谁那里改由它显示", async () => {
+      await page.goto("/plugins");
+      const dialog = await installPluginDialog(
+        page,
+        replica.sourceURL,
+        "demo-steps",
+      );
+      await expect(
+        dialog.getByRole("listitem").filter({ hasText: "卡片与流程图" }),
+      ).toContainText("mermaid");
+      await dialog.getByRole("button", { name: /^(安装|Install)$/ }).click();
+      await expect(dialog).toBeHidden();
+    });
+
+    await test.step("只有流程图改由它显示，原来的插件仍然启用", async () => {
+      await expectDrawnBy("演示步骤图");
+      await openPlugin(/卡片与流程图/);
+      await expect(
+        page.getByRole("switch", { name: /^(启用|Enable) 卡片与流程图$/ }),
+      ).toBeChecked();
+      await expect(shownBy).toHaveCount(1);
+    });
+
+    await test.step("原来的插件可以把流程图拿回来", async () => {
+      await page
+        .getByRole("button", {
+          name: /^(改由本插件显示|Display with this plugin)$/,
+        })
+        .click();
+      await expect(shownBy).toHaveCount(0);
+      await expectDrawnBy("预装的插件");
+    });
+
+    await test.step("再启用一次改由它显示，卸载后还回去", async () => {
+      await openPlugin(/演示步骤图/);
+      await page
+        .getByRole("button", {
+          name: /^(改由本插件显示|Display with this plugin)$/,
+        })
+        .click();
+      await expectDrawnBy("演示步骤图");
+      await openPlugin(/演示步骤图/);
+      await page
+        .getByRole("button", { name: /^(更多操作|More actions)$/ })
+        .click();
+      await page.getByRole("menuitem", { name: /^(卸载|Uninstall)$/ }).click();
+      const confirm = page.getByRole("dialog");
+      await confirm.getByRole("button", { name: /^(卸载|Uninstall)$/ }).click();
+      await expect(confirm).toBeHidden();
+      await expectDrawnBy("预装的插件");
     });
   } finally {
     await replica.stop();

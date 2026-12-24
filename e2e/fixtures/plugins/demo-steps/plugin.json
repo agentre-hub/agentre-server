@@ -1,0 +1,23 @@
+{
+  "$schema": "https://agentplugins.org/schema/1.0/plugin.json",
+  "name": "demo-steps",
+  "version": "1.0.0",
+  "description": "把 mermaid 代码块里的节点列成步骤",
+  "extensions": {
+    "com.agentrehub": {
+      "displayName": "演示步骤图",
+      "publisher": "Example Lab",
+      "ui": {
+        "api": 1,
+        "entry": "ui/index.html",
+        "claims": [
+          {
+            "placement": "fence",
+            "name": "mermaid"
+          }
+        ],
+        "actions": []
+      }
+    }
+  }
+}

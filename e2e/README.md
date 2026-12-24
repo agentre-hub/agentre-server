@@ -114,8 +114,9 @@ name lookup, the connection and the certificate of plugin sources are replaced, 
 `POST /v1/plugins/preview` and `/install` to that replica, as a load balancer would; the
 page, the list of enabled interfaces, the files and the uninstall stay on the formal server.
 
-`fixtures/plugins` is served as the plugin repository; `demo-checklist` in it is a small
-plugin written for this suite.
+`fixtures/plugins` is served as the plugin repository; `demo-checklist` and `demo-steps` in
+it are small plugins written for this suite. `demo-steps` claims only the diagrams that the
+preinstalled plugin also shows.
 
 ## Data isolation and cleanup
 
