@@ -15,12 +15,13 @@ import { seedIsolatedAccount } from "./fixtures/review";
 
 /**
  * 带界面的插件在控制台里的两条旅程，账号名下都没有任何设备：
- * 1. 新账号已经带着预装的插件，对话里它接管的标签直接画出来；
- * 2. 按地址安装一个流程图插件 → 已有对话里的代码块画成图 → 卸载后变回代码。
+ * 1. 新账号已经带着预装的插件，对话里它接管的标签与代码块直接画出来；
+ * 2. 按地址安装一个插件 → 已有对话里的代码块由它显示 → 卸载后变回代码。
  *
- * 插件文件都是官方插件的构建产物，在正式的隔离框里运行。
+ * 预装的是官方插件的构建产物，按地址安装的是 fixtures/plugins 里的演示插件；都在正式的
+ * 隔离框里运行。
  */
-test("没有设备的新账号带着预装插件，对话里它接管的标签直接画出来", async ({
+test("没有设备的新账号带着预装插件，对话里它接管的标签与代码块直接画出来", async ({
   context,
   page,
 }) => {
@@ -41,6 +42,11 @@ test("没有设备的新账号带着预装插件，对话里它接管的标签�
             '<stat label="合计" value="{cost}" />',
             "</card>",
             "",
+            "```mermaid",
+            "flowchart TD",
+            "  A[提交申请] --> B[主管审批]",
+            "```",
+            "",
             "以上按每份 2 元计算。",
           ].join("\n"),
         },
@@ -49,9 +55,9 @@ test("没有设备的新账号带着预装插件，对话里它接管的标签�
 
     await page.goto("/plugins");
     await expectNoDevices(page);
-    await page.getByRole("button", { name: /对话卡片/ }).click();
+    await page.getByRole("button", { name: /卡片与流程图/ }).click();
     await expect(
-      page.getByRole("switch", { name: /^(启用|Enable) 对话卡片$/ }),
+      page.getByRole("switch", { name: /^(启用|Enable) 卡片与流程图$/ }),
     ).toBeChecked();
 
     await page.goto(`/chat/${conversationID}`);
@@ -63,12 +69,18 @@ test("没有设备的新账号带着预装插件，对话里它接管的标签�
     await card.getByRole("slider").press("ArrowRight");
     await expect(card.locator(".hc-stat-value")).not.toHaveText("40");
     await expect(page.getByText("<slider")).toHaveCount(0);
+
+    const figure = surfaceFrame(page, "fence:mermaid").locator(
+      ".siu-mmd[data-state='ready'] .siu-mmd-stage svg",
+    );
+    await expect(figure).toContainText("提交申请");
+    await expect(figure).toContainText("主管审批");
   } finally {
     account.cleanup();
   }
 });
 
-test("没有设备时按地址安装流程图插件，已有对话的代码块画成图，卸载后变回代码", async ({
+test("没有设备时按地址安装插件，已有对话的代码块由它显示，卸载后变回代码", async ({
   context,
   page,
 }) => {
@@ -78,16 +90,16 @@ test("没有设备时按地址安装流程图插件，已有对话的代码块�
     await routePluginSourcesToReplica(context, replica);
     const conversationID = seedMirroredConversation(account.runID, {
       conversation_id: randomUUID(),
-      title: "画出审批流程",
+      title: "列出审批步骤",
       turns: [
         {
-          user: "审批流程是怎样的？",
+          user: "审批有哪些步骤？",
           assistant: [
-            "流程如下：",
+            "步骤如下：",
             "",
-            "```mermaid",
-            "flowchart TD",
-            "  A[提交申请] --> B[主管审批]",
+            "```checklist",
+            "- [x] 提交申请",
+            "- [ ] 主管审批",
             "```",
             "",
             "超出预算时由主管处理。",
@@ -95,8 +107,8 @@ test("没有设备时按地址安装流程图插件，已有对话的代码块�
         },
       ],
     });
-    const source = page.getByText("A[提交申请] --> B[主管审批]");
-    const drawn = surface(page, "fence:mermaid");
+    const source = page.getByText("- [x] 提交申请");
+    const drawn = surface(page, "fence:checklist");
 
     await test.step("没有插件接管时是代码", async () => {
       await page.goto(`/chat/${conversationID}`);
@@ -111,12 +123,12 @@ test("没有设备时按地址安装流程图插件，已有对话的代码块�
       const dialog = await installPluginDialog(
         page,
         replica.sourceURL,
-        "diagram",
+        "demo-checklist",
       );
       await expect(
-        dialog.getByRole("heading", { name: /「流程图」|"流程图"/ }),
+        dialog.getByRole("heading", { name: /「演示清单」|"演示清单"/ }),
       ).toBeVisible();
-      for (const name of ["mermaid", "mmd"]) {
+      for (const name of ["checklist", "todo"]) {
         await expect(
           dialog.getByRole("listitem").filter({
             has: page.locator("code", { hasText: new RegExp(`^${name}$`) }),
@@ -124,13 +136,13 @@ test("没有设备时按地址安装流程图插件，已有对话的代码块�
         ).toContainText(/代码块|code blocks/);
       }
       // 预览只核对：确认之前账号里没有它。
-      expect(await installedPluginKeys(page)).not.toContain("diagram");
+      expect(await installedPluginKeys(page)).not.toContain("demo-checklist");
       await dialog.getByRole("button", { name: /^(安装|Install)$/ }).click();
       await expect(dialog).toBeHidden();
-      expect(await installedPluginKeys(page)).toContain("diagram");
+      expect(await installedPluginKeys(page)).toContain("demo-checklist");
     });
 
-    await test.step("已有对话的代码块画成图", async () => {
+    await test.step("已有对话的代码块由它显示", async () => {
       const served = page.waitForResponse(
         (response) =>
           /\/v1\/plugins\/files\/[0-9a-f]{64}$/.test(response.url()) &&
@@ -138,18 +150,15 @@ test("没有设备时按地址安装流程图插件，已有对话的代码块�
       );
       await page.goto(`/chat/${conversationID}`);
       await served;
-      const figure = surfaceFrame(page, "fence:mermaid").locator(
-        ".siu-mmd[data-state='ready'] .siu-mmd-stage svg",
-      );
-      await expect(figure).toBeVisible();
-      await expect(figure).toContainText("提交申请");
-      await expect(figure).toContainText("主管审批");
+      await expect(
+        surfaceFrame(page, "fence:checklist").getByRole("listitem"),
+      ).toHaveText(["提交申请", "主管审批"]);
       await expect(source).toHaveCount(0);
     });
 
     await test.step("卸载后变回代码", async () => {
       await page.goto("/plugins");
-      await page.getByRole("button", { name: /流程图/ }).click();
+      await page.getByRole("button", { name: /演示清单/ }).click();
       await page
         .getByRole("button", { name: /^(更多操作|More actions)$/ })
         .click();

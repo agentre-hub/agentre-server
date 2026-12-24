@@ -14,22 +14,19 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/plugin_ui_svc"
 )
 
-func testArchive(t *testing.T, files map[string]string) string {
+func testPlugins(t *testing.T, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
 	for name, content := range files {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
 	}
-	archive := filepath.Join(t.TempDir(), "plugin.tar.gz")
-	out, err := exec.Command("tar", "-czf", archive, "-C", dir, ".").CombinedOutput()
-	require.NoError(t, err, string(out))
-	return archive
+	return dir
 }
 
 // 来源站经插件服务自己的取回路径（地址核对、代理、证书）读得到；别的主机与没有这份配置的
 // 服务都到不了它，所以用例既不碰外网，也没有放宽正式 server 的地址核对。
 func TestPluginSource_IsReachableOnlyThroughItsOwnConfig(t *testing.T) {
-	src, err := newPluginSource(testArchive(t, map[string]string{"index.json": `{"plugins":[]}`}), t.TempDir())
+	src, err := newPluginSource(testPlugins(t, map[string]string{"index.json": `{"plugins":[]}`}), t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(src.srv.Close)
 

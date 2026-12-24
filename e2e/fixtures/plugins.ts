@@ -57,8 +57,8 @@ export async function startPluginReplica(): Promise<PluginReplica> {
     [
       "--config",
       requiredEnv("E2E_CONFIG_PATH"),
-      "--plugin",
-      new URL("./plugins/diagram.tar.gz", import.meta.url).pathname,
+      "--plugins",
+      new URL("./plugins", import.meta.url).pathname,
     ],
     {
       env: sanitizedEnv({
@@ -171,7 +171,7 @@ export async function installPluginDialog(
   return dialog;
 }
 
-/** 对话里由插件显示的一段内容，如 `fence:mermaid`。 */
+/** 对话里由插件显示的一段内容，如 `fence:checklist`。 */
 export function surface(page: Page, name: string) {
   return page.locator(`[data-surface="${name}"]`);
 }

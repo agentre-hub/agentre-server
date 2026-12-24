@@ -54,17 +54,17 @@ type pluginSource struct {
 	caFile string
 }
 
-// newPluginSource 把 archive（tar.gz）的内容提交成一个仓库并开始提供；文件都放在 dir 里。
-func newPluginSource(archive, dir string) (*pluginSource, error) {
+// newPluginSource 把 plugins 目录的内容提交成一个仓库并开始提供；文件都放在 dir 里。
+func newPluginSource(plugins, dir string) (*pluginSource, error) {
 	work := filepath.Join(dir, "work")
 	repos := filepath.Join(dir, "repos")
-	for _, d := range []string{work, repos} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			return nil, err
-		}
+	if err := os.MkdirAll(repos, 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.CopyFS(work, os.DirFS(plugins)); err != nil {
+		return nil, err
 	}
 	for _, args := range [][]string{
-		{"tar", "-xzf", archive, "-C", work},
 		{"git", "-C", work, "init", "--quiet", "--initial-branch=main"},
 		{"git", "-C", work, "add", "--all"},
 		{"git", "-C", work, "-c", "user.name=e2e", "-c", "user.email=e2e@agentre.invalid", "commit", "--quiet", "-m", "plugin"},
@@ -156,12 +156,12 @@ func main() {
 func run(args []string) error {
 	fs := flag.NewFlagSet("pluginreplica", flag.ContinueOnError)
 	configPath := fs.String("config", "", "the E2E config the formal server runs with")
-	archive := fs.String("plugin", "", "tar.gz whose content becomes the plugin repository")
+	pluginsDir := fs.String("plugins", "", "directory whose content becomes the plugin repository")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *configPath == "" || *archive == "" {
-		return errors.New("--config and --plugin are required")
+	if *configPath == "" || *pluginsDir == "" {
+		return errors.New("--config and --plugins are required")
 	}
 
 	dir, err := os.MkdirTemp("", "agentre-e2e-plugin-")
@@ -169,7 +169,7 @@ func run(args []string) error {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	plugins, err := newPluginSource(*archive, dir)
+	plugins, err := newPluginSource(*pluginsDir, dir)
 	if err != nil {
 		return err
 	}

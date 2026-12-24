@@ -91,8 +91,8 @@ The suite deliberately stays at these baseline categories:
    in the mobile project, whose account the desktop smoke's fresh-account assertions
    never see;
 10. plugins with an interface, on accounts without any device: the bundled plugin draws
-    its tag in a mirrored conversation, and a diagram plugin installed by address draws a
-    code block in an existing conversation and stops doing so once uninstalled;
+    its tag and its code block in a mirrored conversation, and a plugin installed by address
+    shows a code block in an existing conversation and stops doing so once uninstalled;
 11. messages sent while a conversation is running: text with an image is queued, its
     timing is changed, one is withdrawn, one is sent now, and the rest go out in the
     turn the machine opens. `e2e/fakemachine` plays the machine.
@@ -114,15 +114,8 @@ name lookup, the connection and the certificate of plugin sources are replaced, 
 `POST /v1/plugins/preview` and `/install` to that replica, as a load balancer would; the
 page, the list of enabled interfaces, the files and the uninstall stay on the formal server.
 
-`fixtures/plugins/diagram.tar.gz` holds the official diagram plugin exactly as built and
-checked in by the extensions repository (4ab3f736c7af). To refresh it, run this in a checkout of that
-repository:
-
-```bash
-git archive --format=tar HEAD diagram/plugin.json diagram/icon.svg \
-  diagram/THIRD_PARTY_LICENSES.txt diagram/ui |
-  gzip -9n > <agentre-server>/e2e/fixtures/plugins/diagram.tar.gz
-```
+`fixtures/plugins` is served as the plugin repository; `demo-checklist` in it is a small
+plugin written for this suite.
 
 ## Data isolation and cleanup
 
