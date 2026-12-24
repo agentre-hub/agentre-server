@@ -1015,7 +1015,8 @@ func goldenExchanges() []exchange {
 			body:    goldenPluginRequest(goldenPluginArchive(true)),
 			version: syncwire.ContractVersion,
 			arrange: func(m *syncMocks) {
-				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, []string{sync_entity.KindPlugin}).Return(nil, nil)
+				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, []string{sync_entity.KindPlugin}).
+					Return([]*sync_entity.SyncObject{goldenClaimingPlugin("01JZ7W2A8KZ4R5T6Y7U8PLUG02", "other-chart", 14, true, goldenPluginNowMs-1000)}, nil)
 			},
 			wantStatus: http.StatusOK,
 			wantCode:   0,
@@ -1061,60 +1062,26 @@ func goldenExchanges() []exchange {
 			wantCode:   code.PluginPreviewStale,
 		},
 		{
-			// 接管内容已被占用、又没有同意替换：答占用者，什么都不写。
-			name:    "plugin-install-conflict",
-			method:  http.MethodPost,
-			path:    syncwire.PathPluginInstall,
-			body:    goldenPluginInstallRequest(goldenPluginArchive(true), false),
-			version: syncwire.ContractVersion,
-			arrange: func(m *syncMocks) {
-				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, []string{sync_entity.KindPlugin}).
-					Return([]*sync_entity.SyncObject{goldenClaimingPlugin("01JZ7W2A8KZ4R5T6Y7U8PLUG02", "other-chart", 14, true)}, nil)
-			},
-			wantStatus: http.StatusOK,
-			wantCode:   0,
-		},
-		{
-			// 启用并停用已同意的占用者：应答是这条插件新的版本号。
+			// 启用：只写这一条插件，应答是它新的版本号；内容原来由另一个插件显示也一样。
 			name:    "plugin-enable",
-			method:  http.MethodPost,
-			path:    syncwire.PathPluginEnable,
-			body:    `{"sync_id":"` + goldenPluginSyncID + `","replace_sync_ids":["01JZ7W2A8KZ4R5T6Y7U8PLUG02"]}`,
-			version: syncwire.ContractVersion,
-			arrange: func(m *syncMocks) {
-				self := goldenClaimingPlugin(goldenPluginSyncID, "demo-chart", 13, false)
-				m.state.EXPECT().LockAccountSeq(gomock.Any(), goldenUserID).Return(nil)
-				m.object.EXPECT().FindForUpdate(gomock.Any(), goldenUserID, goldenPluginSyncID).Return(self, nil)
-				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, []string{sync_entity.KindPlugin}).
-					Return([]*sync_entity.SyncObject{self, goldenClaimingPlugin("01JZ7W2A8KZ4R5T6Y7U8PLUG02", "other-chart", 14, true)}, nil)
-				gomock.InOrder(
-					m.state.EXPECT().NextVersion(gomock.Any(), goldenUserID, int64(1)).Return(int64(15), nil),
-					m.state.EXPECT().NextVersion(gomock.Any(), goldenUserID, int64(1)).Return(int64(16), nil),
-				)
-				m.object.EXPECT().Save(gomock.Any(), gomock.Any()).Times(2).Return(nil)
-			},
-			wantStatus: http.StatusOK,
-			wantCode:   0,
-		},
-		{
-			// 启用时撞上未经同意的占用者：没有启用，也没有 version。
-			name:    "plugin-enable-conflict",
 			method:  http.MethodPost,
 			path:    syncwire.PathPluginEnable,
 			body:    `{"sync_id":"` + goldenPluginSyncID + `"}`,
 			version: syncwire.ContractVersion,
 			arrange: func(m *syncMocks) {
-				self := goldenClaimingPlugin(goldenPluginSyncID, "demo-chart", 13, false)
+				self := goldenClaimingPlugin(goldenPluginSyncID, "demo-chart", 13, false, 0)
 				m.state.EXPECT().LockAccountSeq(gomock.Any(), goldenUserID).Return(nil)
 				m.object.EXPECT().FindForUpdate(gomock.Any(), goldenUserID, goldenPluginSyncID).Return(self, nil)
 				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, []string{sync_entity.KindPlugin}).
-					Return([]*sync_entity.SyncObject{self, goldenClaimingPlugin("01JZ7W2A8KZ4R5T6Y7U8PLUG02", "other-chart", 14, true)}, nil)
+					Return([]*sync_entity.SyncObject{self, goldenClaimingPlugin("01JZ7W2A8KZ4R5T6Y7U8PLUG02", "other-chart", 14, true, goldenPluginNowMs-1000)}, nil)
+				m.state.EXPECT().NextVersion(gomock.Any(), goldenUserID, int64(1)).Return(int64(15), nil)
+				m.object.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
 			},
 			wantStatus: http.StatusOK,
 			wantCode:   0,
 		},
 		{
-			// 启用中的界面插件清单：只返回已启用且带界面的插件。
+			// 启用中的界面插件清单：每个只带此刻由它显示的内容；停用的不列。
 			name:    "plugin-ui-list",
 			method:  http.MethodGet,
 			path:    syncwire.PathPluginUIs,
@@ -1126,7 +1093,7 @@ func goldenExchanges() []exchange {
 						Payload: `{"key":"demo-chart","name":"Demo Chart","version":"1.2.0","enabled":true,` +
 							`"source":{"type":"index","url":"https://example.com/index.json"},` +
 							`"manifest":{"ui":{"api":1,"entry":{"path":"ui/index.html","sha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","size":15},` +
-							`"claims":[{"placement":"tag","name":"demo-chart"}],"actions":["expand"]}},` +
+							`"claims":[{"placement":"fence","name":"demo"},{"placement":"tag","name":"demo-chart"}],"actions":["expand"]}},` +
 							`"placement":{"mode":"session"}}`,
 					},
 					{
@@ -1136,6 +1103,7 @@ func goldenExchanges() []exchange {
 							`"manifest":{"ui":{"api":1,"entry":{"path":"ui/index.html","sha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","size":15},` +
 							`"claims":[{"placement":"tag","name":"disabled-chart"}]}},"placement":{"mode":"session"}}`,
 					},
+					goldenClaimingPlugin("01JZ7W2A8KZ4R5T6Y7U8PLUG03", "other-chart", 17, true, goldenPluginNowMs),
 				}, nil)
 			},
 			wantStatus: http.StatusOK,

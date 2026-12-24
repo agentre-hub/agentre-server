@@ -24,12 +24,32 @@
               },
               "claims": [
                 {
-                  "placement": "tag",
-                  "name": "demo-chart"
+                  "placement": "fence",
+                  "name": "demo"
                 }
               ],
               "actions": [
                 "expand"
+              ]
+            }
+          },
+          {
+            "sync_id": "01JZ7W2A8KZ4R5T6Y7U8PLUG03",
+            "key": "other-chart",
+            "name": "Plugin other-chart",
+            "version": "1.0.0",
+            "ui": {
+              "api": 1,
+              "entry": {
+                "path": "ui/index.html",
+                "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+                "size": 15
+              },
+              "claims": [
+                {
+                  "placement": "tag",
+                  "name": "demo-chart"
+                }
               ]
             }
           }

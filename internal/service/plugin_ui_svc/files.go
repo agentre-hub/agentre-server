@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,10 +19,8 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/plugin_ui_entity"
-	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/dberr"
 	"github.com/agentre-hub/agentre-server/internal/repository/plugin_ui_repo"
-	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 )
 
 const uniqueKeyUserSHA = "uk_plugin_ui_files_user_sha"
@@ -218,29 +215,25 @@ func (s *pluginUISvc) OpenFile(ctx context.Context, userID int64, sha256Hex stri
 }
 
 func (s *pluginUISvc) ListEnabledUI(ctx context.Context, userID int64) (*syncwire.PluginUIList, error) {
-	rows, err := sync_repo.SyncObject().ListByKinds(ctx, userID, []string{sync_entity.KindPlugin})
+	rows, err := livePlugins(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
+	enabled := enabledUIs(rows)
+	owners := syncwire.ResolvePluginUIOwners(holdersOf(enabled))
 	plugins := make([]syncwire.EnabledPluginUI, 0)
-	for _, row := range rows {
-		if row == nil || row.IsDeleted() {
-			continue
-		}
-		var payload syncwire.PluginPayload
-		if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
-			continue
-		}
-		if !payload.Enabled || payload.Manifest.UI == nil {
+	for _, p := range enabled {
+		ui := p.payload.Manifest.UI.Clone()
+		if ui.Claims = owners.Shown(p.syncID, ui.Claims); len(ui.Claims) == 0 {
 			continue
 		}
 		plugins = append(plugins, syncwire.EnabledPluginUI{
-			SyncID:  row.SyncID,
-			Key:     payload.Key,
-			Name:    payload.Name,
-			Version: payload.Version,
-			UI:      *payload.Manifest.UI.Clone(),
-			Config:  nonSecretConfig(payload.Config, payload.Manifest.Config),
+			SyncID:  p.syncID,
+			Key:     p.payload.Key,
+			Name:    p.payload.Name,
+			Version: p.payload.Version,
+			UI:      *ui,
+			Config:  nonSecretConfig(p.payload.Config, p.payload.Manifest.Config),
 		})
 	}
 	sort.SliceStable(plugins, func(i, j int) bool {

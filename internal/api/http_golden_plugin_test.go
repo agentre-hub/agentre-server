@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
@@ -25,6 +26,7 @@ import (
 const (
 	goldenPluginSyncID       = "01JZ7W2A8KZ4R5T6Y7U8PLUG01"
 	goldenMarketSourceSyncID = "01JZ7W2A8KZ4R5T6Y7U8MSRC01"
+	goldenPluginNowMs        = int64(1700000000000)
 )
 
 // goldenPluginArchive 造录制用的插件压缩包；withEntry 为 false 时缺入口网页。
@@ -70,13 +72,14 @@ func goldenPluginRequest(archive []byte) string {
 		`"archive":"https://example.com/` + sha + `.tar.gz","sha256":"` + sha + `"}}`
 }
 
-// goldenClaimingPlugin 是账号里一个接管 demo-chart 标签的插件。
-func goldenClaimingPlugin(syncID, key string, version int64, enabled bool) *sync_entity.SyncObject {
+// goldenClaimingPlugin 是账号里一个在 claimedAt 被选择、接管 demo-chart 标签的插件。
+func goldenClaimingPlugin(syncID, key string, version int64, enabled bool, claimedAt int64) *sync_entity.SyncObject {
 	raw, err := json.Marshal(syncwire.PluginPayload{
-		Key: key, Name: "Plugin " + key, Version: "1.0.0", Enabled: enabled,
+		Key: key, Name: "Plugin " + key, Version: "1.0.0", Enabled: enabled, ClaimedAt: claimedAt,
 		Source: syncwire.PluginSourceRef{Type: syncwire.PluginSourceIndex, URL: "https://example.com/index.json"},
 		Manifest: syncwire.PluginManifest{UI: &syncwire.PluginManifestUI{
-			API: 1, Claims: []syncwire.PluginUIClaim{{Placement: syncwire.PluginUIPlacementTag, Name: "demo-chart"}},
+			API: 1, Entry: syncwire.PluginUIFile{Path: "ui/index.html", SHA256: strings.Repeat("0", 64), Size: 15},
+			Claims: []syncwire.PluginUIClaim{{Placement: syncwire.PluginUIPlacementTag, Name: "demo-chart"}},
 		}},
 		Placement: syncwire.PluginPlacement{Mode: syncwire.PluginPlacementSession},
 	})
@@ -157,7 +160,7 @@ func installGoldenPluginSource(t *testing.T) {
 	previous := plugin_ui_svc.Default()
 	plugin_ui_svc.SetDefault(plugin_ui_svc.New(plugin_ui_svc.Config{
 		DataDir:   t.TempDir(),
-		Now:       func() int64 { return 1700000000000 },
+		Now:       func() int64 { return goldenPluginNowMs },
 		NewSyncID: func(int64) string { return goldenPluginSyncID },
 		RootCAs:   roots,
 		LookupIP: func(context.Context, string) ([]net.IPAddr, error) {
@@ -173,7 +176,7 @@ func installGoldenPluginSource(t *testing.T) {
 	market_svc.SetDefault(market_svc.New(
 		market_svc.Config{
 			SourceFetcher: plugin_ui_svc.DefaultIndexFetcher(),
-			Now:           func() int64 { return 1700000000000 },
+			Now:           func() int64 { return goldenPluginNowMs },
 		},
 		market_svc.NewHTTPUpstream(),
 		redis.Default(),

@@ -112,6 +112,9 @@ func TestCreatePlugin_HappyPathWritesSyncObjectAndBroadcasts(t *testing.T) {
 	assert.Equal(t, sync_entity.KindPlugin, saved.Kind)
 	assert.Equal(t, int64(7), saved.UserID)
 	assert.NoError(t, syncwire.GuardPayload(syncwire.KindPlugin, []byte(saved.Payload)))
+	var stored syncwire.PluginPayload
+	require.NoError(t, json.Unmarshal([]byte(saved.Payload), &stored))
+	assert.Equal(t, saved.Createtime, stored.ClaimedAt, "以后更新出界面时，按用户安装它的时间算")
 
 	calls := chanStub.recordedCalls()
 	require.Len(t, calls, 1)

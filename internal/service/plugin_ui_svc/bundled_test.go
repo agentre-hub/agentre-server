@@ -568,32 +568,26 @@ func TestEnsureBundled_ExistingLivePluginWithSameKeyIsLeftAlone(t *testing.T) {
 	assert.True(t, errors.Is(statErr, os.ErrNotExist), "只写记录时不需解包")
 }
 
-func TestEnsureBundled_ContentAlreadyClaimedCreatesDisabledRowAndLeavesOccupant(t *testing.T) {
-	p := makeBundledPlugin(t, "demo-widget", "1.0.0", "demo-box", false)
+// 内容已由用户选择的插件显示时，预装的照常启用着加入：它不算用户的选择，不抢；那个停用后才轮到它。
+func TestEnsureBundled_ContentShownByAnotherPluginStillJoinsEnabled(t *testing.T) {
+	p := makeBundledPlugin(t, "demo-widget", "1.0.0", "demo-chart", false)
 	f := newBundledTestFixture(t, p)
 	svc := f.svc(nil)
-	ctx := f.ctx
+	other := uiRow(t, "other-1", "Other", true, 1, tagDemo)
+	f.st.putRow(other)
 
-	occupant := &sync_entity.SyncObject{
-		UserID: bundledTestUserID, Kind: sync_entity.KindPlugin, SyncID: "other-1", Version: 3,
-		Payload: `{"key":"other-plugin","name":"Other","enabled":true,"manifest":{"ui":{"api":1,"claims":[{"placement":"tag","name":"demo-box"}]}}}`,
-	}
-	f.st.putRow(occupant)
+	require.NoError(t, svc.EnsureBundled(f.ctx, bundledTestUserID))
 
-	require.NoError(t, svc.EnsureBundled(ctx, bundledTestUserID))
-
-	row := f.st.row(bundledTestUserID, p.SyncID())
-	require.NotNil(t, row)
-	var payload syncwire.PluginPayload
-	require.NoError(t, json.Unmarshal([]byte(row.Payload), &payload))
-	assert.False(t, payload.Enabled, "占用者已启用时，预装的这份以停用状态加入")
+	payload := payloadOf(t, f.st.row(bundledTestUserID, p.SyncID()))
+	assert.True(t, payload.Enabled)
 	assert.True(t, payload.AutoGrant)
-
-	kept := f.st.row(bundledTestUserID, "other-1")
-	require.NotNil(t, kept)
-	assert.Equal(t, occupant.Payload, kept.Payload)
-	assert.Equal(t, occupant.Version, kept.Version)
+	assert.Zero(t, payload.ClaimedAt)
+	assert.Equal(t, other, f.st.row(bundledTestUserID, "other-1"))
 	assert.Equal(t, []int64{1}, f.takeBroadcasts())
+	assert.Equal(t, claimOwners{tagDemo: "other-1"}, f.owners(svc))
+
+	f.st.putRow(editRow(t, other, func(p *syncwire.PluginPayload) { p.Enabled = false }))
+	assert.Equal(t, claimOwners{tagDemo: p.SyncID()}, f.owners(svc))
 }
 
 func TestEnsureBundled_ConcurrentCallsProduceOneRowAndOneRecord(t *testing.T) {

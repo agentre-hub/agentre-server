@@ -144,18 +144,11 @@ func (s *pluginUISvc) storeBundled(ctx context.Context, userID int64, p bundled.
 	return preview, nil
 }
 
-// createBundled 写入预装的那一份，对全部 agent 可用；内容已由别的插件接管时停用着加入。
+// createBundled 写入预装的那一份，对全部 agent 可用；它不算用户的选择，不记选择时间。
 func createBundled(
 	ctx context.Context, userID int64, p bundled.Plugin, preview *syncwire.PluginPreview, nowMs int64,
 ) (int64, error) {
-	live, err := livePlugins(ctx, userID)
-	if err != nil {
-		return 0, err
-	}
-	req := syncwire.PluginInstallRequest{
-		Disabled: len(claimOccupants(live, p.SyncID(), preview.Manifest.UI)) > 0,
-	}
-	_, raw, err := buildNewPluginPayload(ctx, preview, req, true)
+	_, raw, err := buildNewPluginPayload(ctx, preview, syncwire.PluginInstallRequest{}, 0, true)
 	if err != nil {
 		return 0, err
 	}

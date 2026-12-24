@@ -38,6 +38,7 @@
           "version": "1.2.0",
           "description": "Draws charts",
           "enabled": true,
+          "claimed_at": 1700000000000,
           "source": {
             "type": "index",
             "url": "https://example.com/index.json",

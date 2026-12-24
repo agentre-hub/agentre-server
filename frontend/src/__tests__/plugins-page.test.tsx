@@ -474,7 +474,7 @@ describe("Console Plugins page (/plugins & /plugins/:pluginSyncId)", () => {
     expect(pluginsCallCount).toBe(3);
   });
 
-  it("installs a UI-only plugin from market with no device online, confirms claim replacement, and hides device states", async () => {
+  it("installs a UI-only plugin from market with no device online, names the plugin whose content it takes over, and hides device states", async () => {
     const existingUI = {
       sync_id: "plug-old-ui",
       version: 2,
@@ -539,10 +539,13 @@ describe("Console Plugins page (/plugins & /plugins/:pluginSyncId)", () => {
         placement: { mode: "session" },
         tool_modes: {},
         agent_sync_ids: [],
+        claimed_at: 1700000001000,
       },
     };
 
-    let currentPlugins: Array<typeof existingUI> = [existingUI];
+    let currentPlugins: Array<
+      Omit<typeof existingUI, "payload"> & { payload: object }
+    > = [existingUI];
     const installRequests: Array<Record<string, unknown>> = [];
 
     mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
@@ -562,7 +565,7 @@ describe("Console Plugins page (/plugins & /plugins/:pluginSyncId)", () => {
           description: "Next-gen chart plugin",
           source: newUI.payload.source,
           manifest: newUI.payload.manifest,
-          conflicts: [
+          takeovers: [
             {
               sync_id: "plug-old-ui",
               name: "Old Chart",
@@ -574,13 +577,7 @@ describe("Console Plugins page (/plugins & /plugins/:pluginSyncId)", () => {
       if (path === "/v1/plugins/install") {
         const body = init?.body ? JSON.parse(String(init.body)) : {};
         installRequests.push(body);
-        currentPlugins = [
-          {
-            ...existingUI,
-            payload: { ...existingUI.payload, enabled: false },
-          },
-          newUI,
-        ];
+        currentPlugins = [existingUI, newUI];
         return {
           sync_id: "plug-new-ui",
           version: 3,
@@ -617,17 +614,16 @@ describe("Console Plugins page (/plugins & /plugins/:pluginSyncId)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /^Install$/i }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText(/Will replace Old Chart/)).toBeTruthy();
+    expect(
+      within(dialog).getByText(/currently displayed by "Old Chart"/),
+    ).toBeTruthy();
 
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: /Install and replace/i }),
-    );
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Install$/i }));
 
     await waitFor(() =>
       expect(window.location.pathname).toBe("/plugins/plug-new-ui"),
     );
     expect(installRequests).toHaveLength(1);
-    expect(installRequests[0].replace_sync_ids).toEqual(["plug-old-ui"]);
     expect(
       await screen.findByRole("heading", { level: 1, name: "New Chart" }),
     ).toBeTruthy();

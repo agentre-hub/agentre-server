@@ -305,7 +305,7 @@ func (noPlugins) ListByKinds(context.Context, int64, []string) ([]*sync_entity.S
 	return nil, nil
 }
 
-// preview 在没有别的插件的账号里预览；关心占用者的用例直接调 svc.Preview。
+// preview 在没有别的插件的账号里预览；关心别的插件的用例直接调 svc.Preview。
 func (f *fixture) preview(req syncwire.PluginPreviewRequest) (*syncwire.PluginPreview, error) {
 	sync_repo.RegisterSyncObject(noPlugins{f.objects})
 	defer sync_repo.RegisterSyncObject(f.objects)

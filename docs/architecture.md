@@ -987,18 +987,27 @@ owned by `pkg/syncwire/plugin_ui.go`). Auth and the version header are in
 
 | Endpoint | Behaviour |
 | --- | --- |
-| `POST /v1/plugins/preview` | Fetches the source, checks it and answers what the user has to confirm, including who already holds the same content. Writes nothing |
+| `POST /v1/plugins/preview` | Fetches the source, checks it and answers what the user has to confirm, including which content it would take over and from whom. Writes nothing |
 | `POST /v1/plugins/install` | Installs or updates. The request carries the commit or archive hash and the file hashes from the preview; the server fetches again and answers `CodePluginPreviewStale` when anything differs. Files are stored first, then the plugin row is written and broadcast |
-| `POST /v1/plugins/enable` | Enables an installed plugin. Disabling and uninstalling need no confirmation and stay on the workspace and sync routes |
-| `GET /v1/plugins/ui` | The account's enabled interfaces with their claims, file hashes and non-secret configuration |
+| `POST /v1/plugins/enable` | Enables an installed plugin, or gives an enabled one back the content another plugin shows. Writes nothing when it is enabled and already shows everything it claims. Disabling and uninstalling need no confirmation and stay on the workspace and sync routes |
+| `GET /v1/plugins/ui` | The account's enabled interfaces with the claims each one shows right now, file hashes and non-secret configuration; one that shows nothing is left out |
 | `GET /v1/plugins/files/:sha256` | One interface file of this account by content hash; bytes are re-hashed before they are sent. The response is a download with `nosniff` and `Content-Security-Policy: sandbox`, so opening the address never runs it on the console's origin, and it is cacheable for a year |
 
-An account has at most one enabled plugin per claimed tag or language. Install, update and
-enable answer HTTP 200 with `conflicts` and change nothing until the request names every
-holder in `replace_sync_ids`; the holders are then disabled in the same transaction. A push or
-a workspace update cannot bypass this: `plugin_ui_svc/uiplugin` is the single rule for the
-fields a client may change (disable, grants, tool modes, configuration, placement and link),
-and `sync_svc` returns the merged row to a desktop that pushed something else.
+**Who shows what.** Each claimed tag or language is shown by one enabled plugin: the one the
+user installed or enabled last (`claimed_at`), ties going to the lower sync ID. The rule is
+`syncwire.ResolvePluginUIOwners`, shared with the desktop and agentred; the plugin page applies the same one in
+`frontend/src/lib/pluginUIOwners.ts` to say who shows what. Installing or enabling
+a plugin never changes another one, so disabling or uninstalling it gives the content back.
+`claimed_at` is taken in the transaction that writes the row, after the account sequence lock,
+and is always later than every existing one, so two replicas cannot tie. An install from the
+login merge carries the time recorded on the device, capped at the server's clock; an update
+never changes it, so a claim added by a new version stays with a plugin chosen later. Whether
+a file can be read or is kept depends on the plugin being in the account, not on what it shows.
+
+A push or a workspace update cannot bypass the plugin endpoints: `plugin_ui_svc/uiplugin` is
+the single rule for the fields a client may change (disable, grants, tool modes,
+configuration, placement and link; a push may also move `claimed_at` forward, up to the
+server's clock), and `sync_svc` returns the merged row to a desktop that pushed something else.
 
 **Fetching.** `internal/pkg/safefetch` accepts only HTTPS addresses without credentials,
 resolves the host again for every connection and redirect, refuses the lookup when any
@@ -1030,8 +1039,9 @@ purge transaction and its directory after it.
 **Bundled plugins.** The plugins shipped with the product are embedded in
 `pkg/pluginspec/bundled`, so preinstalling needs no network. `EnsureBundled` creates each once
 per account and records it in `plugin_preinstalls`; the record outlives the plugin and its
-tombstone, so a disabled or uninstalled one is never brought back. A bundled plugin whose
-content is already claimed is added disabled, and one whose key exists is not added.
+tombstone, so a disabled or uninstalled one is never brought back. A bundled plugin is
+added enabled with `claimed_at` 0, so it never takes content from a plugin the user chose; one
+whose key exists is not added.
 `user_svc` calls it after creating an account and never fails the login over it;
 `preinstall_bundled_plugins` runs two seconds after start and every five minutes for accounts
 that are still missing one.

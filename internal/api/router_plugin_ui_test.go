@@ -123,7 +123,7 @@ func (*pluginUIStub) BundledKeys() []string { return nil }
 
 const (
 	pluginPreviewBody = `{"sync_id":"p1","key":"demo","source":{"type":"git","url":"https://example.com/a.git"}}`
-	pluginInstallBody = `{"key":"demo","source":{"type":"git","url":"https://example.com/a.git","commit":"0123456789abcdef0123456789abcdef01234567"}}`
+	pluginInstallBody = `{"key":"demo","claimed_at":1700000000123,"source":{"type":"git","url":"https://example.com/a.git","commit":"0123456789abcdef0123456789abcdef01234567"}}`
 )
 
 func newPluginUIRouter(t *testing.T, stub *pluginUIStub) *gin.Engine {
@@ -274,6 +274,7 @@ func TestRouter_PluginInstallCallersAndErrors(t *testing.T) {
 	w := browserRequest(t, engine, 8, http.MethodPost, syncwire.PathPluginInstall, pluginInstallBody, true)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Equal(t, []int64{8}, stub.users)
+	assert.Equal(t, int64(1700000000123), stub.installReq.ClaimedAt)
 	assert.Equal(t, http.StatusForbidden,
 		browserRequest(t, engine, 8, http.MethodPost, syncwire.PathPluginInstall, pluginInstallBody, false).Code)
 
@@ -309,7 +310,7 @@ func TestRouter_PluginEnableCallersAndErrors(t *testing.T) {
 	device := func(kind string) string {
 		return bearertest.Issue(device_svc.Principal{AccountID: 7, DeviceID: 4, Kind: kind})
 	}
-	const body = `{"sync_id":"p1","replace_sync_ids":["p2"]}`
+	const body = `{"sync_id":"p1"}`
 	version := versionStr(syncwire.ContractVersion)
 	for name, tc := range map[string]struct {
 		token   string
@@ -338,7 +339,7 @@ func TestRouter_PluginEnableCallersAndErrors(t *testing.T) {
 	w := browserRequest(t, engine, 8, http.MethodPost, syncwire.PathPluginEnable, body, true)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Equal(t, []int64{8}, stub.users)
-	assert.Equal(t, syncwire.PluginEnableRequest{SyncID: "p1", ReplaceSyncIDs: []string{"p2"}}, stub.enableReq)
+	assert.Equal(t, syncwire.PluginEnableRequest{SyncID: "p1"}, stub.enableReq)
 	assert.Contains(t, w.Body.String(), `"data":{"version":9}`)
 	assert.Equal(t, http.StatusForbidden,
 		browserRequest(t, engine, 8, http.MethodPost, syncwire.PathPluginEnable, body, false).Code)

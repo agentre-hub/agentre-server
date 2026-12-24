@@ -80,14 +80,15 @@ type PluginUISvc interface {
 	// 文件用完即删。清单不合法时返回 *ManifestError。
 	Preview(ctx context.Context, userID int64, req syncwire.PluginPreviewRequest) (*syncwire.PluginPreview, error)
 	// Install 确认安装或更新一个插件：重新取回并核对预览给出的提交与文件哈希，先落盘界面
-	// 文件，再以同步对象写入插件定义并广播版本变更。接管内容已被别的启用中插件占用、又没有
-	// 全部得到同意时，什么都不改，只返回占用者。
+	// 文件，再以同步对象写入插件定义并广播版本变更。新安装的接管它声明的内容，更新不改变
+	// 选择时间；别的插件都不改动。
 	Install(ctx context.Context, userID int64, req syncwire.PluginInstallRequest) (*syncwire.PluginInstallResult, error)
-	// Enable 启用一个带界面的插件；占用者的处理同 Install。已经启用时不写入。
+	// Enable 启用一个带界面的插件，它声明的内容都改由它显示；已经启用且全由它显示时不写入。
 	Enable(ctx context.Context, userID int64, req syncwire.PluginEnableRequest) (*syncwire.PluginEnableResult, error)
 	// OpenFile 打开当前账号名下按内容哈希存放的界面文件，并在返回前核对磁盘字节的哈希。
 	OpenFile(ctx context.Context, userID int64, sha256Hex string) (*OpenedUIFile, error)
-	// ListEnabledUI 返回当前账号下所有启用中的界面插件及其接管声明、文件哈希与非密钥配置。
+	// ListEnabledUI 返回当前账号下启用中的界面插件及此刻由它显示的内容、文件哈希与非密钥
+	// 配置；一项都不显示的不列。
 	ListEnabledUI(ctx context.Context, userID int64) (*syncwire.PluginUIList, error)
 	// ReclaimUnreferenced 刷新所有已安装版本引用的界面文件时间戳，并回收 24 小时未被引用的
 	// 文件行与磁盘文件。
@@ -202,7 +203,7 @@ func (s *pluginUISvc) Preview(ctx context.Context, userID int64, req syncwire.Pl
 		if installed != nil {
 			out.Changes = pluginspec.Diff(installed.Manifest, out.Manifest)
 		}
-		// 停用着的插件更新后仍然停用，不参与接管。
+		// 停用着的插件更新后仍然停用，什么也不显示。
 		if out.Manifest.UI == nil || (installed != nil && !installed.Enabled) {
 			return nil
 		}
@@ -210,7 +211,15 @@ func (s *pluginUISvc) Preview(ctx context.Context, userID int64, req syncwire.Pl
 		if err != nil {
 			return err
 		}
-		out.Conflicts = conflictsOf(claimOccupants(live, req.SyncID, out.Manifest.UI))
+		plugins := enabledUIs(live)
+		holders := holdersOf(plugins)
+		candidate := syncwire.PluginUIHolder{SyncID: req.SyncID, UI: out.Manifest.UI}
+		if installed != nil {
+			candidate.ClaimedAt = installed.ClaimedAt
+		} else {
+			candidate.ClaimedAt = syncwire.NextPluginClaimedAt(s.now(), holders)
+		}
+		out.Takeovers = syncwire.PluginUITakeovers(holders, candidate, nameIn(plugins))
 		return nil
 	})
 	if err != nil {

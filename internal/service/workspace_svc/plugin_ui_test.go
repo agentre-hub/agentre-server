@@ -17,6 +17,7 @@ import (
 
 func uiPluginPayload() syncwire.PluginPayload {
 	p := validPluginPayload()
+	p.ClaimedAt = 1700000000123
 	p.Manifest.UI = &syncwire.PluginManifestUI{
 		API: 1, Entry: syncwire.PluginUIFile{Path: "ui/index.html", SHA256: "aa", Size: 1},
 		Claims: []syncwire.PluginUIClaim{{Placement: syncwire.PluginUIPlacementTag, Name: "demo-chart"}},
@@ -189,9 +190,9 @@ func TestUpdatePlugin_GivenOnlyTheAutoGrantSwitch_ThenExistingMembersKeepTheirAc
 
 func TestStripAgentFromPluginPayload_RemovesItFromBothGrantLists(t *testing.T) {
 	got, changed := stripAgentFromPluginPayload(
-		`{"auto_grant":true,"agent_sync_ids":["a","b"],"excluded_agent_sync_ids":["b","c"],"x":1}`, "b")
+		`{"auto_grant":true,"claimed_at":1700000000123,"agent_sync_ids":["a","b"],"excluded_agent_sync_ids":["b","c"],"x":1}`, "b")
 	assert.True(t, changed)
-	assert.JSONEq(t, `{"auto_grant":true,"agent_sync_ids":["a"],"excluded_agent_sync_ids":["c"],"x":1}`, got)
+	assert.JSONEq(t, `{"auto_grant":true,"claimed_at":1700000000123,"agent_sync_ids":["a"],"excluded_agent_sync_ids":["c"],"x":1}`, got)
 	_, changed = stripAgentFromPluginPayload(`{"excluded_agent_sync_ids":["c"]}`, "b")
 	assert.False(t, changed)
 }

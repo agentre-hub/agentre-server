@@ -53,6 +53,7 @@ func TestReclaimUnreferenced_RefreshesInstalledAndDeletesAfter24h(t *testing.T) 
 	hDeleted := strings.Repeat("3", 64)
 	hStale := strings.Repeat("4", 64)
 	hConcurrent := strings.Repeat("5", 64)
+	hShadowed := strings.Repeat("6", 64)
 
 	// 在磁盘上放好待删与并发保活两份文件，以及一新一旧两个临时文件。
 	stalePath := svc.filePath(7, hStale)
@@ -75,13 +76,14 @@ func TestReclaimUnreferenced_RefreshesInstalledAndDeletesAfter24h(t *testing.T) 
 	require.NoError(t, os.Chtimes(oldUnpack, oldTime, oldTime))
 	require.NoError(t, os.Chtimes(freshTmp, freshTime, freshTime))
 
-	pluginPayload := func(enabled bool, sha string) string {
+	pluginPayload := func(enabled bool, sha string, claimedAt int64) string {
 		b, err := json.Marshal(syncwire.PluginPayload{
-			Key: "p", Enabled: enabled,
+			Key: "p", Enabled: enabled, ClaimedAt: claimedAt,
 			Manifest: syncwire.PluginManifest{
 				UI: &syncwire.PluginManifestUI{
-					API:   1,
-					Entry: syncwire.PluginUIFile{Path: "ui/index.html", SHA256: sha, Size: 7},
+					API:    1,
+					Entry:  syncwire.PluginUIFile{Path: "ui/index.html", SHA256: sha, Size: 7},
+					Claims: []syncwire.PluginUIClaim{tagDemo},
 				},
 			},
 		})
@@ -90,12 +92,13 @@ func TestReclaimUnreferenced_RefreshesInstalledAndDeletesAfter24h(t *testing.T) 
 	}
 
 	syncMock.EXPECT().ListAllByKindAfter(gomock.Any(), sync_entity.KindPlugin, int64(0), reclaimBatchSize).Return([]*sync_entity.SyncObject{
-		{ID: 1, UserID: 7, Kind: sync_entity.KindPlugin, Payload: pluginPayload(true, hEnabled)},
-		{ID: 2, UserID: 7, Kind: sync_entity.KindPlugin, Payload: pluginPayload(false, hDisabled)}, // 已停用但仍安装：不得回收
-		{ID: 3, UserID: 7, Kind: sync_entity.KindPlugin, DeletedAt: nowMs - 1000, Payload: pluginPayload(true, hDeleted)},
+		{ID: 1, UserID: 7, Kind: sync_entity.KindPlugin, Payload: pluginPayload(true, hEnabled, 2)},
+		{ID: 2, UserID: 7, Kind: sync_entity.KindPlugin, Payload: pluginPayload(false, hDisabled, 3)}, // 已停用但仍安装：不得回收
+		{ID: 3, UserID: 7, Kind: sync_entity.KindPlugin, DeletedAt: nowMs - 1000, Payload: pluginPayload(true, hDeleted, 4)},
+		{ID: 4, UserID: 7, Kind: sync_entity.KindPlugin, Payload: pluginPayload(true, hShadowed, 1)}, // 内容都由别的插件显示：不得回收
 	}, nil)
 
-	fileMock.EXPECT().TouchReferencedBatch(gomock.Any(), int64(7), []string{hEnabled, hDisabled}, nowMs).Return(nil)
+	fileMock.EXPECT().TouchReferencedBatch(gomock.Any(), int64(7), []string{hEnabled, hDisabled, hShadowed}, nowMs).Return(nil)
 
 	fileMock.EXPECT().ListStaleAfter(gomock.Any(), cutoffMs, int64(0), reclaimBatchSize).Return([]*plugin_ui_entity.PluginUIFile{
 		{ID: 10, UserID: 7, SHA256: hStale, Size: 7, LastReferencedAt: cutoffMs - 1, Createtime: cutoffMs - 1000},
@@ -109,7 +112,7 @@ func TestReclaimUnreferenced_RefreshesInstalledAndDeletesAfter24h(t *testing.T) 
 	stats, err := svc.ReclaimUnreferenced(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.RefreshedAccounts)
-	assert.Equal(t, 2, stats.RefreshedHashes)
+	assert.Equal(t, 3, stats.RefreshedHashes)
 	assert.Equal(t, 1, stats.DeletedRows)
 	assert.Equal(t, 1, stats.RemovedFiles)
 	assert.Equal(t, 0, stats.MissingFiles)

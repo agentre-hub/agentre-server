@@ -114,13 +114,14 @@ func (s *workspaceSvc) CreatePlugin(ctx context.Context, in PluginCreateInput) (
 	if in.Payload.Manifest.UI != nil {
 		return nil, i18n.NewError(ctx, code.InvalidParameter)
 	}
+	now := time.Now().UnixMilli()
 	payload := normalizePluginPayload(in.Payload)
+	payload.ClaimedAt = now // 它以后更新出界面时，按用户安装它的时间决定内容由谁显示
 	raw, err := validateAndMarshalPluginPayload(ctx, payload)
 	if err != nil {
 		return nil, err
 	}
 
-	now := time.Now().UnixMilli()
 	obj := &sync_entity.SyncObject{
 		UserID:            in.UserID,
 		Kind:              sync_entity.KindPlugin,

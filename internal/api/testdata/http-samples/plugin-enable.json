@@ -3,10 +3,7 @@
     "method": "POST",
     "path": "/v1/plugins/enable",
     "body": {
-      "sync_id": "01JZ7W2A8KZ4R5T6Y7U8PLUG01",
-      "replace_sync_ids": [
-        "01JZ7W2A8KZ4R5T6Y7U8PLUG02"
-      ]
+      "sync_id": "01JZ7W2A8KZ4R5T6Y7U8PLUG01"
     }
   },
   "response": {
@@ -15,7 +12,7 @@
       "code": 0,
       "msg": "success",
       "data": {
-        "version": 16
+        "version": 15
       }
     }
   }

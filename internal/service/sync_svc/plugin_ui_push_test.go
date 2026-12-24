@@ -280,6 +280,42 @@ func pushPlugin(t *testing.T, base int64, stored, pushed syncwire.PluginPayload)
 	return out.Results[0], saved[0]
 }
 
+// 选择时间只增不减：陈旧的整份定义带来的旧值或缺省不能把它改小，比 server 时间晚的按此刻算。
+// 落库的与推上来的不同时要再发一次。
+func TestPush_GivenClaimedAtOnUIPlugin_ThenItOnlyMovesForwardAndNeverPastTheServerClock(t *testing.T) {
+	for name, tc := range map[string]struct {
+		stored, pushed, want int64
+	}{
+		"same":                          {testNow - 100, testNow - 100, testNow - 100},
+		"later choice on the device":    {testNow - 100, testNow - 50, testNow - 50},
+		"first choice of a preinstall":  {0, testNow - 50, testNow - 50},
+		"stale":                         {testNow - 50, testNow - 100, testNow - 50},
+		"missing":                       {testNow - 50, 0, testNow - 50},
+		"device clock ahead":            {testNow - 100, testNow + 60_000, testNow},
+		"stored already ahead of clock": {testNow + 5, testNow + 60_000, testNow + 5},
+	} {
+		t.Run(name, func(t *testing.T) {
+			at := func(ms int64) func(*syncwire.PluginPayload) {
+				return func(p *syncwire.PluginPayload) { p.ClaimedAt = ms }
+			}
+			// 停用一并上行：时间之外的规则不受影响，停用的也不会被重新启用。
+			stored := uiPluginPayload("2.0.0", at(tc.stored))
+			stored.Enabled = false
+			res, row := pushPlugin(t, 9, stored, uiPluginPayload("2.0.0", func(p *syncwire.PluginPayload) {
+				at(tc.pushed)(p)
+				p.Enabled = false
+			}))
+			got := decodePlugin(t, row.Payload)
+			assert.Equal(t, tc.want, got.ClaimedAt)
+			assert.False(t, got.Enabled)
+			assert.Equal(t, tc.want != tc.pushed, row.Version > res.Version)
+
+			_, row = pushPlugin(t, 9, stored, uiPluginPayload("2.0.0", at(tc.pushed)))
+			assert.False(t, decodePlugin(t, row.Payload).Enabled, "带着更晚的选择时间也不能重新启用")
+		})
+	}
+}
+
 // 绑定人员由接受绑定的设备写入并随上行到达；订阅、回调权限与绑定都以上行的为准。
 func TestPush_GivenLinkChangesOnUIPlugin_ThenTakenFromThePushedDefinition(t *testing.T) {
 	bob := syncwire.PluginBoundPerson{ExternalID: "u2", Name: "Bob", BoundAt: 1700000000456}

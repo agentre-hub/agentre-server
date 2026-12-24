@@ -23,31 +23,12 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/plugin_ui_svc/uiplugin"
 )
 
-// checkClaims 核对新安装的标识没有被占用，并找出还没有得到同意的接管占用者；enabled 为
-// false 时插件不参与接管。conflicts 为空时 occupants 是要随这次写入停用的插件。
-func checkClaims(
-	ctx context.Context, rows []*sync_entity.SyncObject, selfSyncID string, isNew, enabled bool,
-	preview *syncwire.PluginPreview, replaceSyncIDs []string,
-) (occupants []occupant, conflicts []syncwire.PluginClaimConflict, err error) {
-	if isNew {
-		for _, row := range rows {
-			if row == nil || row.IsDeleted() {
-				continue
-			}
-			var cur syncwire.PluginPayload
-			if json.Unmarshal([]byte(row.Payload), &cur) == nil && cur.Key == preview.Key {
-				return nil, nil, i18n.NewErrorWithStatus(ctx, http.StatusConflict, code.PluginKeyExists)
-			}
-		}
+// checkNewKey 核对新安装的标识没有被账号里的插件占用。
+func checkNewKey(ctx context.Context, rows []*sync_entity.SyncObject, key string) error {
+	if hasLivePluginKey(rows, key) {
+		return i18n.NewErrorWithStatus(ctx, http.StatusConflict, code.PluginKeyExists)
 	}
-	if !enabled {
-		return nil, nil, nil
-	}
-	occupants = claimOccupants(rows, selfSyncID, preview.Manifest.UI)
-	if !consented(occupants, replaceSyncIDs) {
-		return nil, conflictsOf(occupants), nil
-	}
-	return occupants, nil, nil
+	return nil
 }
 
 func (s *pluginUISvc) Install(
@@ -104,21 +85,14 @@ func (s *pluginUISvc) Install(
 			return errPreviewStale
 		}
 
-		// 撞上占用者时连界面文件也不写。没有加锁，写入时在事务里还要再核对一次。
-		if len(uiFiles) > 0 && (installed == nil || installed.Enabled) {
+		// 标识已被占用时连界面文件也不写。没有加锁，写入时在事务里还要再核对一次。
+		if len(uiFiles) > 0 && installed == nil {
 			live, err := livePlugins(ctx, userID)
 			if err != nil {
 				return err
 			}
-			_, conflicts, err := checkClaims(ctx, live, syncID, installed == nil,
-				installed != nil || !req.Disabled, preview, req.ReplaceSyncIDs)
-			if err != nil {
+			if err := checkNewKey(ctx, live, preview.Key); err != nil {
 				return err
-			}
-			if len(conflicts) > 0 {
-				outcome = "conflict"
-				result = &syncwire.PluginInstallResult{Conflicts: conflicts}
-				return nil
 			}
 		}
 
@@ -149,30 +123,21 @@ func (s *pluginUISvc) Install(
 				}
 			}
 
-			live, err := livePlugins(ctx, userID)
-			if err != nil {
-				return err
-			}
-
 			if existing == nil {
+				live, err := livePlugins(ctx, userID)
+				if err != nil {
+					return err
+				}
+				if err := checkNewKey(ctx, live, preview.Key); err != nil {
+					return err
+				}
 				targetSyncID := syncID
 				if targetSyncID == "" {
 					targetSyncID = s.newSyncID(nowMs)
 				}
-				payload, raw, err := buildNewPluginPayload(ctx, preview, req, false)
+				claimedAt := claimedAtForInstall(req, nowMs, holdersOf(enabledUIs(live)))
+				payload, raw, err := buildNewPluginPayload(ctx, preview, req, claimedAt, false)
 				if err != nil {
-					return err
-				}
-				occupants, conflicts, err := checkClaims(ctx, live, targetSyncID, true, payload.Enabled, preview, req.ReplaceSyncIDs)
-				if err != nil {
-					return err
-				}
-				if len(conflicts) > 0 {
-					outcome = "conflict"
-					result = &syncwire.PluginInstallResult{Conflicts: conflicts}
-					return nil
-				}
-				if err := disableOccupants(ctx, userID, occupants); err != nil {
 					return err
 				}
 				version, err := insertNewPluginRow(ctx, userID, targetSyncID, raw, nowMs)
@@ -191,18 +156,6 @@ func (s *pluginUISvc) Install(
 
 			payload, mergedRaw, err := buildUpdatedPluginPayload(ctx, existing.Payload, preview, req)
 			if err != nil {
-				return err
-			}
-			occupants, conflicts, err := checkClaims(ctx, live, existing.SyncID, false, payload.Enabled, preview, req.ReplaceSyncIDs)
-			if err != nil {
-				return err
-			}
-			if len(conflicts) > 0 {
-				outcome = "conflict"
-				result = &syncwire.PluginInstallResult{Conflicts: conflicts}
-				return nil
-			}
-			if err := disableOccupants(ctx, userID, occupants); err != nil {
 				return err
 			}
 			existing.Payload = mergedRaw
@@ -317,8 +270,20 @@ func sameUIFiles(expected, actual []syncwire.PluginUIFile) bool {
 	return true
 }
 
+// claimedAtForInstall 是新安装的选择时间：登录合并时沿用本机带来的，但不晚于此刻；不启用的
+// 安装不算一次选择。
+func claimedAtForInstall(req syncwire.PluginInstallRequest, nowMs int64, holders []syncwire.PluginUIHolder) int64 {
+	switch {
+	case req.ClaimedAt > 0:
+		return min(req.ClaimedAt, nowMs)
+	case req.Disabled:
+		return 0
+	}
+	return syncwire.NextPluginClaimedAt(nowMs, holders)
+}
+
 func buildNewPluginPayload(
-	ctx context.Context, preview *syncwire.PluginPreview, req syncwire.PluginInstallRequest, autoGrant bool,
+	ctx context.Context, preview *syncwire.PluginPreview, req syncwire.PluginInstallRequest, claimedAt int64, autoGrant bool,
 ) (syncwire.PluginPayload, []byte, error) {
 	placement, err := resolvePlacement(preview.Manifest, req.Placement, nil)
 	if err != nil {
@@ -331,6 +296,7 @@ func buildNewPluginPayload(
 		Description: preview.Description,
 		Icon:        preview.Icon,
 		Enabled:     !req.Disabled,
+		ClaimedAt:   claimedAt,
 		Source:      preview.Source,
 		Manifest:    preview.Manifest,
 		Config:      defaultConfig(preview.Manifest.Config),

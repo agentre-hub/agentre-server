@@ -61,11 +61,9 @@ import {
   PluginPortError,
   toPluginPortError,
 } from "@/lib/pluginRpcErrors";
+import { uiShownByOthers, uiTakeovers } from "@/lib/pluginUIOwners";
 import {
-  ClaimConflictError,
   PreviewStaleError,
-  computeLocalClaimConflicts,
-  conflictsCoveredByReplace,
   createServerPluginInstallClient,
   extractManifestUIFiles,
   isMissingRootManifestError,
@@ -75,11 +73,11 @@ import {
   mapPluginUIServerError,
   previewHasUnshownCapabilities,
   updatePreviewHasUnshownChanges,
-  wireClaimConflictsToView,
   wireManifestUIToView,
   wirePluginChangesToDiff,
-  type WirePluginClaimConflict,
+  wireTakeoversToView,
   type WirePluginManifestUI,
+  type WirePluginTakeover,
   type WireServerPreview,
   type WireServerSourceRef,
 } from "@/lib/pluginsPortServerInstall";
@@ -198,6 +196,7 @@ interface WirePluginPayload {
   description?: string;
   icon?: string;
   enabled: boolean;
+  claimed_at?: number;
   source: WirePluginSourceRef;
   manifest: WirePluginManifest;
   config?: Record<string, string>;
@@ -358,13 +357,7 @@ interface NormalizedGitPlugin {
   publisher?: string;
   manifest: WirePluginManifest;
   source: WirePluginSourceRef;
-  conflicts?: WirePluginClaimConflict[];
-}
-
-/** 等用户同意替换的预览；对话框此后显示的东西变了（basis 不同）就要重新预览。 */
-interface PendingPreview {
-  basis: string;
-  preview: WireServerPreview<WirePluginManifest>;
+  takeovers?: WirePluginTakeover[];
 }
 
 interface PreviewedUpdateOverride extends PreviewedCatalogOverride {
@@ -379,7 +372,6 @@ interface PreviewedCatalogOverride {
   commit?: string;
   manifest: WirePluginManifest;
   changes?: PluginUpdateDiffChange[];
-  conflicts?: ReturnType<typeof wireClaimConflictsToView>;
 }
 
 export interface ConsolePluginsPortOptions {
@@ -1021,8 +1013,8 @@ function catalogBasis(entry?: RawCatalogEntry, commit?: string): string {
 function computeUpdateAvailable(
   row: WorkspacePluginRow,
   entry: RawCatalogEntry | undefined,
-  commit?: string,
-  installedRows?: Iterable<WorkspacePluginRow>,
+  commit: string | undefined,
+  installedRows: Iterable<WorkspacePluginRow>,
   override?: PreviewedUpdateOverride,
 ): PluginUpdateAvailableView | undefined {
   if (
@@ -1031,22 +1023,13 @@ function computeUpdateAvailable(
     override.basis === catalogBasis(entry, commit)
   ) {
     const nextVersion = override.version || row.payload.version || "";
-    const conflicts =
-      override.conflicts ??
-      (row.payload.enabled && installedRows
-        ? computeLocalClaimConflicts(
-            override.manifest.ui,
-            installedRows,
-            row.sync_id,
-          )
-        : undefined);
     return {
       version: nextVersion,
       commit: override.commit || undefined,
       changes:
         override.changes ??
         diffManifests(row.payload.manifest, override.manifest),
-      conflicts,
+      takeovers: uiTakeovers(override.manifest.ui, installedRows, row),
     };
   }
   if (!entry) return undefined;
@@ -1067,19 +1050,11 @@ function computeUpdateAvailable(
     entry.sha256?.toLowerCase() !== row.payload.source.sha256?.toLowerCase();
 
   if (!versionChanged && !commitChanged && !shaChanged) return undefined;
-  const conflicts =
-    row.payload.enabled && installedRows
-      ? computeLocalClaimConflicts(
-          entry.manifest?.ui,
-          installedRows,
-          row.sync_id,
-        )
-      : undefined;
   return {
     version: nextVersion || row.payload.version || "",
     commit: nextCommit || undefined,
     changes: diffManifests(row.payload.manifest, entry.manifest),
-    conflicts,
+    takeovers: uiTakeovers(entry.manifest?.ui, installedRows, row),
   };
 }
 
@@ -1233,8 +1208,6 @@ export function createConsolePluginsPort(
     path: string;
     preview: WireServerPreview<WirePluginManifest>;
   } | null = null;
-  const marketPreviewCache = new Map<string, PendingPreview>();
-  const updatePreviewCache = new Map<string, PendingPreview>();
   /** 市场安装或更新预检发现实际能力超出目录展示时，暂存真实清单供刷新后展示与二次确认。 */
   const marketOverrideByKey = new Map<string, PreviewedCatalogOverride>();
   const updateOverrideBySyncId = new Map<string, PreviewedUpdateOverride>();
@@ -1547,6 +1520,7 @@ export function createConsolePluginsPort(
       link: wireLinkToView(p.link),
       devices: uiOnly ? [] : deviceStates,
       updateAvailable,
+      shownByOthers: uiShownByOthers(row, pluginsBySyncId.values()),
       updatedAt: row.updated_at || undefined,
     };
   };
@@ -1681,11 +1655,10 @@ export function createConsolePluginsPort(
               )
             : undefined;
         const uiView = wireManifestUIToView(manifest?.ui);
-        const conflicts =
-          marketOverride?.conflicts ??
-          (kind === "plugin" && !installed && manifest?.ui
-            ? computeLocalClaimConflicts(manifest.ui, installedByKey.values())
-            : undefined);
+        const takeovers =
+          kind === "plugin" && !installed
+            ? uiTakeovers(manifest?.ui, installedByKey.values())
+            : undefined;
 
         catalogEntryByItemId.set(id, {
           entry: effectiveEntry,
@@ -1732,7 +1705,7 @@ export function createConsolePluginsPort(
           installedVersion: installed?.payload.version,
           updateAvailable,
           ui: uiView,
-          conflicts,
+          takeovers,
           sourceSpec: {
             type: srcType,
             url: source.url,
@@ -1822,7 +1795,7 @@ export function createConsolePluginsPort(
       ...preview.source,
       url: preview.source.url || fallbackUrl,
     },
-    conflicts: preview.conflicts,
+    takeovers: preview.takeovers,
   });
 
   const normalizeDeviceGitEntry = (
@@ -1875,7 +1848,7 @@ export function createConsolePluginsPort(
         ? "device"
         : undefined,
       ui: wireManifestUIToView(manifest.ui),
-      conflicts: wireClaimConflictsToView(norm.conflicts),
+      takeovers: wireTakeoversToView(norm.takeovers),
       source: {
         type: toSourceType(norm.source.type),
         url: norm.source.url,
@@ -2236,9 +2209,6 @@ export function createConsolePluginsPort(
               source: serverPreviewMatch.source,
               files: extractManifestUIFiles(serverPreviewMatch.manifest.ui),
               ...(placement ? { placement } : {}),
-              ...(input.replaceSyncIds?.length
-                ? { replace_sync_ids: input.replaceSyncIds }
-                : {}),
             });
             lastServerGitPreview = null;
             if (!res.sync_id) {
@@ -2248,9 +2218,6 @@ export function createConsolePluginsPort(
             if (found) return found;
             throw new PluginPortError("plugin_not_found");
           } catch (err) {
-            if (err instanceof ClaimConflictError) {
-              throw err;
-            }
             if (isPreviewStaleError(err)) {
               lastServerGitPreview = null;
             }
@@ -2472,19 +2439,14 @@ export function createConsolePluginsPort(
           ...(item.sourceSyncId ? { source_sync_id: item.sourceSyncId } : {}),
         };
 
-        const previewBasis = JSON.stringify(previewSource);
-        const pending = marketPreviewCache.get(item.id);
-        let preview =
-          pending?.basis === previewBasis ? pending.preview : undefined;
-        if (!preview) {
-          try {
-            preview = await serverInstall.preview<WirePluginManifest>({
-              key: item.key,
-              source: previewSource,
-            });
-          } catch (err) {
-            throw mapPluginUIServerError(err);
-          }
+        let preview: WireServerPreview<WirePluginManifest>;
+        try {
+          preview = await serverInstall.preview<WirePluginManifest>({
+            key: item.key,
+            source: previewSource,
+          });
+        } catch (err) {
+          throw mapPluginUIServerError(err);
         }
 
         if (manifestRequiresDevice(preview.manifest) && !chosenFp) {
@@ -2508,22 +2470,8 @@ export function createConsolePluginsPort(
             version: preview.version,
             commit: preview.source.commit,
             manifest: preview.manifest,
-            conflicts: wireClaimConflictsToView(preview.conflicts),
           });
-          marketPreviewCache.delete(item.id);
           throw new PreviewStaleError();
-        }
-
-        if (
-          !conflictsCoveredByReplace(preview.conflicts, input.replaceSyncIds)
-        ) {
-          marketPreviewCache.set(item.id, {
-            basis: previewBasis,
-            preview,
-          });
-          throw new ClaimConflictError(
-            wireClaimConflictsToView(preview.conflicts) ?? [],
-          );
         }
 
         const placement = chosenFp
@@ -2535,25 +2483,11 @@ export function createConsolePluginsPort(
             source: preview.source,
             files: extractManifestUIFiles(preview.manifest.ui),
             ...(placement ? { placement } : {}),
-            ...(input.replaceSyncIds?.length
-              ? { replace_sync_ids: input.replaceSyncIds }
-              : {}),
           });
-          marketPreviewCache.delete(item.id);
           marketOverrideByKey.delete(`${item.sourceSyncId}:${item.key}`);
           await fetchPluginRows().catch(() => {});
           return { syncId: res.sync_id };
         } catch (err) {
-          if (err instanceof ClaimConflictError) {
-            marketPreviewCache.set(item.id, {
-              basis: previewBasis,
-              preview,
-            });
-            throw err;
-          }
-          if (isPreviewStaleError(err)) {
-            marketPreviewCache.delete(item.id);
-          }
           throw mapPluginUIServerError(err);
         }
       }
@@ -2651,10 +2585,7 @@ export function createConsolePluginsPort(
       }
     },
 
-    async updatePlugin(
-      syncId: string,
-      options?: { replaceSyncIds?: string[] },
-    ): Promise<PluginView> {
+    async updatePlugin(syncId: string): Promise<PluginView> {
       if (!pluginsBySyncId.has(syncId)) {
         await fetchPluginRows();
       }
@@ -2667,48 +2598,43 @@ export function createConsolePluginsPort(
         sourceOverride?: WireServerSourceRef,
       ): Promise<PluginView> => {
         const basis = catalogBasis(cachedEntry?.entry, cachedEntry?.commit);
-        const previewBasis = `${row.version}:${basis}`;
-        const pending = updatePreviewCache.get(syncId);
-        let preview =
-          pending?.basis === previewBasis ? pending.preview : undefined;
-        if (!preview) {
-          const baseSrc = sourceOverride ?? row.payload.source;
-          const nextEntry = cachedEntry?.entry;
-          const previewSource: WireServerSourceRef =
-            baseSrc.type === "index"
-              ? {
-                  type: "index",
-                  url: baseSrc.url || OFFICIAL_SOURCE_URL,
-                  ...(nextEntry?.archive || baseSrc.archive
-                    ? { archive: nextEntry?.archive || baseSrc.archive }
-                    : {}),
-                  ...(nextEntry?.sha256 || baseSrc.sha256
-                    ? { sha256: nextEntry?.sha256 || baseSrc.sha256 }
-                    : {}),
-                  ...(baseSrc.source_sync_id
-                    ? { source_sync_id: baseSrc.source_sync_id }
-                    : {}),
-                }
-              : {
-                  type: "git",
-                  url: baseSrc.url || OFFICIAL_SOURCE_URL,
-                  ...(baseSrc.ref ? { ref: baseSrc.ref } : {}),
-                  ...(nextEntry?.path || baseSrc.path
-                    ? { path: nextEntry?.path || baseSrc.path }
-                    : {}),
-                  ...(baseSrc.source_sync_id
-                    ? { source_sync_id: baseSrc.source_sync_id }
-                    : {}),
-                };
-          try {
-            preview = await serverInstall.preview<WirePluginManifest>({
-              sync_id: syncId,
-              key: row.payload.key,
-              source: previewSource,
-            });
-          } catch (err) {
-            throw mapPluginUIServerError(err);
-          }
+        const baseSrc = sourceOverride ?? row.payload.source;
+        const nextEntry = cachedEntry?.entry;
+        const previewSource: WireServerSourceRef =
+          baseSrc.type === "index"
+            ? {
+                type: "index",
+                url: baseSrc.url || OFFICIAL_SOURCE_URL,
+                ...(nextEntry?.archive || baseSrc.archive
+                  ? { archive: nextEntry?.archive || baseSrc.archive }
+                  : {}),
+                ...(nextEntry?.sha256 || baseSrc.sha256
+                  ? { sha256: nextEntry?.sha256 || baseSrc.sha256 }
+                  : {}),
+                ...(baseSrc.source_sync_id
+                  ? { source_sync_id: baseSrc.source_sync_id }
+                  : {}),
+              }
+            : {
+                type: "git",
+                url: baseSrc.url || OFFICIAL_SOURCE_URL,
+                ...(baseSrc.ref ? { ref: baseSrc.ref } : {}),
+                ...(nextEntry?.path || baseSrc.path
+                  ? { path: nextEntry?.path || baseSrc.path }
+                  : {}),
+                ...(baseSrc.source_sync_id
+                  ? { source_sync_id: baseSrc.source_sync_id }
+                  : {}),
+              };
+        let preview: WireServerPreview<WirePluginManifest>;
+        try {
+          preview = await serverInstall.preview<WirePluginManifest>({
+            sync_id: syncId,
+            key: row.payload.key,
+            source: previewSource,
+          });
+        } catch (err) {
+          throw mapPluginUIServerError(err);
         }
 
         const shownUpdate = computeUpdateAvailable(
@@ -2728,19 +2654,8 @@ export function createConsolePluginsPort(
             commit: preview.source.commit,
             manifest: preview.manifest,
             changes: wirePluginChangesToDiff(preview.changes),
-            conflicts: wireClaimConflictsToView(preview.conflicts),
           });
-          updatePreviewCache.delete(syncId);
           throw new PreviewStaleError();
-        }
-
-        if (
-          !conflictsCoveredByReplace(preview.conflicts, options?.replaceSyncIds)
-        ) {
-          updatePreviewCache.set(syncId, { basis: previewBasis, preview });
-          throw new ClaimConflictError(
-            wireClaimConflictsToView(preview.conflicts) ?? [],
-          );
         }
 
         try {
@@ -2749,20 +2664,9 @@ export function createConsolePluginsPort(
             key: preview.key,
             source: preview.source,
             files: extractManifestUIFiles(preview.manifest.ui),
-            ...(options?.replaceSyncIds?.length
-              ? { replace_sync_ids: options.replaceSyncIds }
-              : {}),
           });
-          updatePreviewCache.delete(syncId);
           updateOverrideBySyncId.delete(syncId);
         } catch (err) {
-          if (err instanceof ClaimConflictError) {
-            updatePreviewCache.set(syncId, { basis: previewBasis, preview });
-            throw err;
-          }
-          if (isPreviewStaleError(err)) {
-            updatePreviewCache.delete(syncId);
-          }
           throw mapPluginUIServerError(err);
         }
 
@@ -2901,9 +2805,6 @@ export function createConsolePluginsPort(
         try {
           const enableRes = await serverInstall.enable({
             sync_id: syncId,
-            ...(patch.replaceSyncIds?.length
-              ? { replace_sync_ids: patch.replaceSyncIds }
-              : {}),
           });
           if (enableRes.version !== undefined && enableRes.version > 0) {
             versionsBySyncId.set(syncId, enableRes.version);

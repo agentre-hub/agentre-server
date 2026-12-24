@@ -62,7 +62,19 @@
               "sidebar"
             ]
           }
-        }
+        },
+        "takeovers": [
+          {
+            "sync_id": "01JZ7W2A8KZ4R5T6Y7U8PLUG02",
+            "name": "Plugin other-chart",
+            "claims": [
+              {
+                "placement": "tag",
+                "name": "demo-chart"
+              }
+            ]
+          }
+        ]
       }
     }
   }

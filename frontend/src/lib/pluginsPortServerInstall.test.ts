@@ -1,8 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  extractClaimConflicts,
-  type MarketCatalogItemView,
-} from "@agentre-hub/agentre-ui";
+import { type MarketCatalogItemView } from "@agentre-hub/agentre-ui";
 
 import i18n from "@/i18n";
 import { api, ApiError, type ApiInit } from "@/lib/api";
@@ -10,10 +7,8 @@ import { deviceRoster } from "@/lib/devices";
 import { PLUGIN_UI_CODES } from "@/lib/errorCodes";
 import { createConsolePluginsPort } from "@/lib/pluginsPort";
 import {
-  PLUGIN_UI_API_VERSION,
   PLUGIN_UI_ERROR_MAP,
   PLUGIN_UI_SERVER_TIMEOUT_MS,
-  computeLocalClaimConflicts,
   mapPluginUIServerError,
   wirePluginChangesToDiff,
 } from "@/lib/pluginsPortServerInstall";
@@ -139,31 +134,6 @@ describe("wirePluginChangesToDiff", () => {
   });
 });
 
-describe("computeLocalClaimConflicts", () => {
-  it("an interface newer than supported neither replaces others nor holds content", () => {
-    const ui = (api: number) => ({
-      api,
-      entry: { path: "ui/index.html", sha256: "aa", size: 1 },
-      claims: [{ placement: "tag", name: "demo-chart" }],
-    });
-    const row = (api: number) => ({
-      sync_id: "plug-a",
-      payload: { name: "Chart A", enabled: true, manifest: { ui: ui(api) } },
-    });
-    const current = PLUGIN_UI_API_VERSION;
-
-    expect(
-      computeLocalClaimConflicts(ui(current), [row(current)]),
-    ).toHaveLength(1);
-    expect(
-      computeLocalClaimConflicts(ui(current + 1), [row(current)]),
-    ).toBeUndefined();
-    expect(
-      computeLocalClaimConflicts(ui(current), [row(current + 1)]),
-    ).toBeUndefined();
-  });
-});
-
 describe("pluginsPort server install path for UI plugins", () => {
   it("installs, updates, enables, disables, and uninstalls a UI-only plugin with no device online and hides device states", async () => {
     let currentRow: ReturnType<typeof makeSyncedUIPlugin> | null = null;
@@ -279,7 +249,6 @@ describe("pluginsPort server install path for UI plugins", () => {
         { path: "ui/bundle.js", sha256: "bbbb2222", size: 512 },
       ],
     });
-    expect(installBody.replace_sync_ids).toBeUndefined();
 
     // 3. Disable via /v1/workspace/plugins/update
     const disabled = await port.patchPlugin("plug-ui-1", { enabled: false });
@@ -300,134 +269,71 @@ describe("pluginsPort server install path for UI plugins", () => {
     expect(mockedWithRelayClient).not.toHaveBeenCalled();
   });
 
-  it("handles claim conflict then replace for install, update, and enable", async () => {
-    const conflictPayload = [
-      {
-        sync_id: "plug-existing",
-        name: "Existing Plot",
-        claims: [{ placement: "tag", name: "acme-plot" }],
-      },
-    ];
-    let currentRow = makeSyncedUIPlugin({
-      sync_id: "plug-ui-1",
-      payload: { ...makeSyncedUIPlugin().payload, enabled: false },
-    });
-
-    const installBodies: Array<Record<string, unknown>> = [];
-    const enableBodies: Array<Record<string, unknown>> = [];
-
+  it("Given another plugin shows the same content, Then the previews and the plugin page say so, installing and updating go straight through, and enabling an enabled plugin takes the content back", async () => {
+    const claims = [{ placement: "tag", name: "acme-plot" }];
+    const pluginOf = (
+      sync_id: string,
+      key: string,
+      name: string,
+      claimed_at: number,
+    ) =>
+      makeSyncedUIPlugin({
+        sync_id,
+        payload: { ...makeSyncedUIPlugin().payload, key, name, claimed_at },
+      });
+    let rows = [pluginOf("plug-old", "old-plot", "Old Plot", 50)];
+    const sent: Array<{ path: string; body: Record<string, unknown> }> = [];
     mockedApi.mockImplementation(async (path: string, init?: ApiInit) => {
       const body = init?.body ? JSON.parse(String(init.body)) : {};
       if (path === "/v1/devices") return { devices: [] };
       if (path === "/v1/devices/facts") return { devices: [] };
       if (path === "/v1/workspace/plugin-sources") return { sources: [] };
-      if (path === "/v1/workspace/plugins") return { plugins: [currentRow] };
+      if (path === "/v1/workspace/plugins") return { plugins: rows };
       if (path === "/v1/plugins/preview") {
-        return makeUIPluginPreview();
-      }
-      if (path === "/v1/plugins/install") {
-        installBodies.push(body);
-        if (!body.replace_sync_ids?.includes("plug-existing")) {
-          return { conflicts: conflictPayload };
-        }
-        currentRow = makeSyncedUIPlugin({
-          sync_id: "plug-ui-1",
-          version: currentRow.version + 1,
-          payload: { ...currentRow.payload, enabled: true, version: "1.2.1" },
+        return makeUIPluginPreview({
+          takeovers: [{ sync_id: "plug-old", name: "Old Plot", claims }],
         });
-        return {
-          sync_id: "plug-ui-1",
-          version: currentRow.version,
-          payload: currentRow.payload,
-        };
+      }
+      sent.push({ path, body });
+      if (path === "/v1/plugins/install") {
+        rows = [rows[0], pluginOf("plug-ui-1", "acme-plot", "Acme Plot", 60)];
+        return { sync_id: "plug-ui-1", version: 3 };
       }
       if (path === "/v1/plugins/enable") {
-        enableBodies.push(body);
-        if (!body.replace_sync_ids?.includes("plug-existing")) {
-          return { conflicts: conflictPayload };
-        }
-        currentRow = {
-          ...currentRow,
-          version: currentRow.version + 1,
-          payload: { ...currentRow.payload, enabled: true },
-        };
-        return { version: currentRow.version };
+        rows = [pluginOf("plug-old", "old-plot", "Old Plot", 70), rows[1]];
+        return { version: 4 };
       }
       throw new Error(`unexpected api: ${path}`);
     });
 
     const port = createConsolePluginsPort();
-
-    // Install: first call throws claim_conflict, second call sends replace_sync_ids
-    await port.inspectPluginSource!({
-      type: "git",
+    const source = {
+      type: "git" as const,
       url: "https://example.com/acme/plot",
       ref: "main",
-    });
-    let caught: unknown;
-    try {
-      await port.addPlugin({
-        type: "git",
-        url: "https://example.com/acme/plot",
-        ref: "main",
-      });
-    } catch (err) {
-      caught = err;
-    }
-    expect(extractClaimConflicts(caught)).toEqual({
-      conflicts: [
-        {
-          syncId: "plug-existing",
-          name: "Existing Plot",
-          claims: [{ placement: "tag", name: "acme-plot" }],
-        },
-      ],
-      localOverride: undefined,
-    });
-    expect(installBodies[0].replace_sync_ids).toBeUndefined();
+    };
+    const preview = await port.inspectPluginSource!(source);
+    expect(preview.takeovers).toEqual([
+      { syncId: "plug-old", name: "Old Plot", claims },
+    ]);
+    const added = await port.addPlugin(source);
+    expect(added.shownByOthers).toBeUndefined();
+    expect((await port.getPlugin("plug-old"))?.shownByOthers).toEqual([
+      { syncId: "plug-ui-1", name: "Acme Plot", claims },
+    ]);
+    await port.updatePlugin("plug-ui-1");
 
-    const added = await port.addPlugin({
-      type: "git",
-      url: "https://example.com/acme/plot",
-      ref: "main",
-      replaceSyncIds: ["plug-existing"],
-    });
-    expect(added.syncId).toBe("plug-ui-1");
-    expect(installBodies[1].replace_sync_ids).toEqual(["plug-existing"]);
-
-    // Update: conflict then replace
-    let updateErr: unknown;
-    try {
-      await port.updatePlugin("plug-ui-1");
-    } catch (err) {
-      updateErr = err;
-    }
-    expect(extractClaimConflicts(updateErr)?.conflicts[0].syncId).toBe(
-      "plug-existing",
-    );
-    const updated = await port.updatePlugin("plug-ui-1", {
-      replaceSyncIds: ["plug-existing"],
-    });
-    expect(updated.version).toBe("1.2.1");
-
-    // Enable: conflict then replace
-    let enableErr: unknown;
-    try {
-      await port.patchPlugin("plug-ui-1", { enabled: true });
-    } catch (err) {
-      enableErr = err;
-    }
-    expect(extractClaimConflicts(enableErr)?.conflicts[0].syncId).toBe(
-      "plug-existing",
-    );
-    expect(enableBodies[0].replace_sync_ids).toBeUndefined();
-
-    const enabled = await port.patchPlugin("plug-ui-1", {
-      enabled: true,
-      replaceSyncIds: ["plug-existing"],
-    });
-    expect(enabled.enabled).toBe(true);
-    expect(enableBodies[1].replace_sync_ids).toEqual(["plug-existing"]);
+    const back = await port.patchPlugin("plug-old", { enabled: true });
+    expect(back.shownByOthers).toBeUndefined();
+    expect((await port.getPlugin("plug-ui-1"))?.shownByOthers).toEqual([
+      { syncId: "plug-old", name: "Old Plot", claims },
+    ]);
+    expect(sent.map((r) => r.path)).toEqual([
+      "/v1/plugins/install",
+      "/v1/plugins/install",
+      "/v1/plugins/enable",
+    ]);
+    expect(sent[2].body).toEqual({ sync_id: "plug-old" });
   });
 
   it("handles stale preview (31608) by asking for a new preview and clearing cached preview", async () => {
@@ -945,154 +851,6 @@ describe("pluginsPort server install path for UI plugins", () => {
     const resReduced = await port.installFromMarket({ item: itemBefore });
     expect(resReduced).toEqual({ syncId: "plug-ui-1" });
     expect(installCalls).toBe(2);
-  });
-
-  it("Given a conflict was shown and cancelled, When the source publishes a newer version, Then the next confirmation installs what is on screen", async () => {
-    const holder = makeSyncedUIPlugin({
-      sync_id: "plug-old",
-      payload: {
-        ...makeSyncedUIPlugin().payload,
-        key: "old-plot",
-        name: "Old Plot",
-        source: { type: "git", url: "https://example.com/old/plot" },
-      },
-    });
-    let commit = "cat-1";
-    let version = "1.2.0";
-    const installs: Array<{ source: { commit?: string } }> = [];
-    mockedApi.mockImplementation(async (path: string, init?: ApiInit) => {
-      const body = init?.body ? JSON.parse(String(init.body)) : {};
-      if (path === "/v1/devices") return { devices: [] };
-      if (path === "/v1/devices/facts") return { devices: [] };
-      if (path === "/v1/workspace/plugin-sources") return { sources: [] };
-      if (path === "/v1/workspace/plugins") return { plugins: [holder] };
-      if (path === "/v1/market/official") {
-        return {
-          fetchedAt: 1700000000000,
-          catalog: {
-            commit,
-            plugins: [
-              {
-                id: "acme-plot",
-                display_name: "Acme Plot",
-                version,
-                path: "plugins/acme-plot",
-                manifest: makeUIPluginPreview().manifest,
-              },
-            ],
-          },
-        };
-      }
-      if (path === "/v1/plugins/preview") {
-        return makeUIPluginPreview({
-          version,
-          source: body.source,
-          conflicts: [
-            {
-              sync_id: "plug-old",
-              name: "Old Plot",
-              claims: [{ placement: "tag", name: "acme-plot" }],
-            },
-          ],
-        });
-      }
-      if (path === "/v1/plugins/install") {
-        installs.push(body);
-        return { sync_id: "plug-ui-1", version: 1 };
-      }
-      throw new Error(`unexpected api: ${path}`);
-    });
-
-    const port = createConsolePluginsPort();
-    const itemOf = async () =>
-      (await port.getCatalog()).items.find((i) => i.key === "acme-plot")!;
-    await expect(
-      port.installFromMarket({ item: await itemOf() }),
-    ).rejects.toMatchObject({ code: "claim_conflict" });
-
-    commit = "cat-2";
-    version = "1.3.0";
-    const item = await itemOf();
-    expect(item.version).toBe("1.3.0");
-    await port.installFromMarket({ item, replaceSyncIds: ["plug-old"] });
-
-    expect(installs.map((body) => body.source.commit)).toEqual(["cat-2"]);
-  });
-
-  it("Given an update conflict was shown and cancelled, When a newer version is published, Then the next confirmation previews again and installs that version", async () => {
-    const official = {
-      type: "git",
-      url: "https://github.com/agentre-hub/extensions",
-      commit: "old111",
-      path: "plugins/acme-plot",
-      source_sync_id: "__official__",
-    };
-    let row = makeSyncedUIPlugin({
-      payload: { ...makeSyncedUIPlugin().payload, source: official },
-    });
-    let commit = "cat-1";
-    let version = "1.3.0";
-    const installs: Array<{ source: { commit?: string } }> = [];
-    mockedApi.mockImplementation(async (path: string, init?: ApiInit) => {
-      const body = init?.body ? JSON.parse(String(init.body)) : {};
-      if (path === "/v1/devices") return { devices: [] };
-      if (path === "/v1/devices/facts") return { devices: [] };
-      if (path === "/v1/workspace/plugin-sources") return { sources: [] };
-      if (path === "/v1/workspace/plugins") return { plugins: [row] };
-      if (path === "/v1/market/official") {
-        return {
-          fetchedAt: 1700000000000,
-          catalog: {
-            commit,
-            plugins: [
-              {
-                id: "acme-plot",
-                version,
-                path: "plugins/acme-plot",
-                manifest: makeUIPluginPreview().manifest,
-              },
-            ],
-          },
-        };
-      }
-      if (path === "/v1/plugins/preview") {
-        return makeUIPluginPreview({
-          version,
-          source: { ...official, commit },
-          conflicts: [
-            {
-              sync_id: "plug-old",
-              name: "Old Plot",
-              claims: [{ placement: "tag", name: "acme-plot" }],
-            },
-          ],
-        });
-      }
-      if (path === "/v1/plugins/install") {
-        installs.push(body);
-        row = {
-          ...row,
-          version: row.version + 1,
-          payload: { ...row.payload, version, source: body.source },
-        };
-        return { sync_id: row.sync_id, version: row.version };
-      }
-      throw new Error(`unexpected api: ${path}`);
-    });
-
-    const port = createConsolePluginsPort();
-    await port.getCatalog();
-    await port.listPlugins();
-    await expect(port.updatePlugin("plug-ui-1")).rejects.toMatchObject({
-      code: "claim_conflict",
-    });
-
-    commit = "cat-2";
-    version = "1.4.0";
-    await port.getCatalog();
-    await port.updatePlugin("plug-ui-1", { replaceSyncIds: ["plug-old"] });
-
-    expect(installs.map((body) => body.source.commit)).toEqual(["cat-2"]);
   });
 
   it("Given a preview replaced what the market shows, When the source publishes a newer version, Then the market shows and installs that version", async () => {

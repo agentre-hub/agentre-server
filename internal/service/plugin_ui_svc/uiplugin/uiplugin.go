@@ -1,7 +1,7 @@
 // Package uiplugin 是「带界面的插件谁能改什么」的唯一一份规则，桌面端上行与控制台写入
 // 共用：来源、版本、清单与启用只能经插件的安装、更新与启用接口修改，客户端写入的只有停用、
-// 授权、工具设置、配置、运行位置与 link（事件订阅、回调权限与绑定人员）。只有纯函数，不访问
-// 数据库。
+// 授权、工具设置、配置、运行位置与 link（事件订阅、回调权限与绑定人员），桌面端上行还可以
+// 推后 claimed_at。只有纯函数，不访问数据库。
 package uiplugin
 
 import (
@@ -47,11 +47,12 @@ func valuesOf(object []byte, key string) []json.RawMessage {
 // UserFields 从客户端的整份定义 pushed 里取出它能改的字段，交给调用方合进 stored；其余
 // 字段一律保持 stored 的值。pushed 可能是旧版本的定义，因此：
 //   - 启停只取停用；
+//   - claimed_at 只增不减，也不晚于 server 的此刻 nowMs；
 //   - 配置只收 stored 的清单仍声明的普通项，pushed 的清单还不认识的项保持原值；
 //   - link 同理：只收 stored 的清单仍声明的事件、正文与回调，pushed 的清单还不认识的保持
 //     原值，绑定人员以 pushed 为准（见 mergeLink）；
 //   - 运行位置在 stored 的清单下不成立时保持原样。
-func UserFields(stored, pushed syncwire.PluginPayload) map[string]any {
+func UserFields(stored, pushed syncwire.PluginPayload, nowMs int64) map[string]any {
 	fields := map[string]any{
 		"enabled":                 stored.Enabled && pushed.Enabled,
 		"config":                  mergeConfig(stored, pushed),
@@ -59,6 +60,9 @@ func UserFields(stored, pushed syncwire.PluginPayload) map[string]any {
 		"agent_sync_ids":          append([]string{}, pushed.AgentSyncIDs...),
 		"auto_grant":              pushed.AutoGrant,
 		"excluded_agent_sync_ids": append([]string{}, pushed.ExcludedAgentSyncIDs...),
+	}
+	if claimedAt := min(pushed.ClaimedAt, nowMs); claimedAt > stored.ClaimedAt {
+		fields["claimed_at"] = claimedAt
 	}
 	if link := mergeLink(stored, pushed); link != nil || stored.Link != nil {
 		fields["link"] = link

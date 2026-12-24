@@ -3,15 +3,13 @@
  *
  * - 经 `api()` 发出请求并传入长于服务端 2 分钟上限的单次超时，保留 401 登出、CSRF 与信封解析；
  * - 对并发重复触发的安装 / 更新 / 启用请求按操作键合并为同一在途 Promise，防止按钮双击重发；
- * - 业务码 31603–31609 一律按码转成稳定本地化原因，绝不透出服务端原始 `msg`；
- * - 接管冲突通过 HTTP 200 返回 `conflicts`，在此转换为带 `code: "claim_conflict"` 的错误交给共享弹窗确认。
+ * - 业务码 31603–31609 一律按码转成稳定本地化原因，绝不透出服务端原始 `msg`。
  */
 import {
   AGENTRE_UI_NAMESPACE,
   formatPluginErrorText,
-  type PluginClaimConflictView,
   type PluginManifestUIView,
-  type PluginUIClaimView,
+  type PluginTakeoverView,
   type PluginUpdateDiffChange,
 } from "@agentre-hub/agentre-ui";
 
@@ -55,7 +53,7 @@ export interface WirePluginManifestUI {
   unsupported_placements?: string[];
 }
 
-export interface WirePluginClaimConflict {
+export interface WirePluginTakeover {
   sync_id: string;
   name: string;
   claims: WirePluginUIClaim[];
@@ -94,7 +92,7 @@ export interface WireServerPreview<TManifest = Record<string, unknown>> {
   source: WireServerSourceRef;
   manifest: TManifest & { ui?: WirePluginManifestUI };
   changes?: WirePluginChange[];
-  conflicts?: WirePluginClaimConflict[];
+  takeovers?: WirePluginTakeover[];
 }
 
 export interface WireServerInstallRequest {
@@ -107,41 +105,20 @@ export interface WireServerInstallRequest {
     device_fingerprint?: string;
   };
   disabled?: boolean;
-  replace_sync_ids?: string[];
 }
 
 export interface WireServerInstallResult<TPayload = unknown> {
   sync_id?: string;
   version?: number;
   payload?: TPayload;
-  conflicts?: WirePluginClaimConflict[];
 }
 
 export interface WireServerEnableRequest {
   sync_id: string;
-  replace_sync_ids?: string[];
 }
 
 export interface WireServerEnableResult {
   version?: number;
-  conflicts?: WirePluginClaimConflict[];
-}
-
-/** 带有 `conflicts` 载荷的接管冲突错误，供共享包 `extractClaimConflicts` 识别。 */
-export class ClaimConflictError extends PluginPortError {
-  readonly conflicts: PluginClaimConflictView[];
-
-  constructor(conflicts: PluginClaimConflictView[]) {
-    super(
-      "claim_conflict",
-      formatPluginErrorText(
-        "claim_conflict",
-        i18n.getFixedT(null, AGENTRE_UI_NAMESPACE),
-      ),
-    );
-    this.name = "ClaimConflictError";
-    this.conflicts = conflicts;
-  }
 }
 
 /** 预览后内容已变化（31608 或目录展示与实际预检能力不符），要求页面刷新后重新确认。 */
@@ -239,7 +216,6 @@ export function isMissingRootManifestError(err: unknown): boolean {
 }
 
 export function mapPluginUIServerError(err: unknown): PluginPortError {
-  if (err instanceof ClaimConflictError) return err;
   if (err instanceof PreviewStaleError) return err;
   if (err instanceof PluginPortError) return err;
   if (err instanceof ApiError) {
@@ -272,11 +248,11 @@ export function wireManifestUIToView(
   };
 }
 
-export function wireClaimConflictsToView(
-  conflicts?: readonly WirePluginClaimConflict[],
-): PluginClaimConflictView[] | undefined {
-  if (!conflicts?.length) return undefined;
-  return conflicts.map((c) => ({
+export function wireTakeoversToView(
+  takeovers?: readonly WirePluginTakeover[],
+): PluginTakeoverView[] | undefined {
+  if (!takeovers?.length) return undefined;
+  return takeovers.map((c) => ({
     syncId: c.sync_id,
     name: c.name,
     claims: (c.claims ?? []).map((cl) => ({
@@ -318,51 +294,6 @@ export function isUIOnlyManifest(
     !(manifest.callbacks && manifest.callbacks.length > 0) &&
     !link
   );
-}
-
-/** 界面接口版本高于当前支持的插件不运行，也就不占用任何内容。 */
-function runnableClaims(ui: WirePluginManifestUI | undefined) {
-  return ui && ui.api <= PLUGIN_UI_API_VERSION ? (ui.claims ?? []) : [];
-}
-
-/** 根据已同步的启用中插件，在市场目录 / 更新列表阶段预计算接管冲突。 */
-export function computeLocalClaimConflicts(
-  targetUI: WirePluginManifestUI | undefined,
-  installedRows: Iterable<{
-    sync_id: string;
-    payload: {
-      name: string;
-      enabled: boolean;
-      manifest?: { ui?: WirePluginManifestUI };
-    };
-  }>,
-  selfSyncId?: string,
-): PluginClaimConflictView[] | undefined {
-  const targetClaims = runnableClaims(targetUI);
-  if (targetClaims.length === 0) return undefined;
-  const targetKeys = new Set(
-    targetClaims.map((c) => `${c.placement}:${c.name.toLowerCase()}`),
-  );
-  const out: PluginClaimConflictView[] = [];
-  for (const row of installedRows) {
-    if (selfSyncId && row.sync_id === selfSyncId) continue;
-    if (!row.payload.enabled) continue;
-    const otherClaims = runnableClaims(row.payload.manifest?.ui);
-    const overlapping: PluginUIClaimView[] = [];
-    for (const c of otherClaims) {
-      if (targetKeys.has(`${c.placement}:${c.name.toLowerCase()}`)) {
-        overlapping.push({ placement: c.placement, name: c.name });
-      }
-    }
-    if (overlapping.length > 0) {
-      out.push({
-        syncId: row.sync_id,
-        name: row.payload.name,
-        claims: overlapping,
-      });
-    }
-  }
-  return out.length > 0 ? out : undefined;
 }
 
 export function wirePluginChangesToDiff(
@@ -505,16 +436,6 @@ export function updatePreviewHasUnshownChanges(
   return actual.some((ch) => !shownSet.has(diffChangeKey(ch)));
 }
 
-export function conflictsCoveredByReplace(
-  conflicts: readonly WirePluginClaimConflict[] | undefined,
-  replaceSyncIds: readonly string[] | undefined,
-): boolean {
-  if (!conflicts || conflicts.length === 0) return true;
-  if (!replaceSyncIds || replaceSyncIds.length === 0) return false;
-  const set = new Set(replaceSyncIds);
-  return conflicts.every((c) => set.has(c.sync_id));
-}
-
 export interface ServerPluginInstallClient {
   preview<TManifest = Record<string, unknown>>(
     req: WireServerPreviewRequest,
@@ -559,20 +480,11 @@ export function createServerPluginInstallClient(): ServerPluginInstallClient {
       req: WireServerInstallRequest,
     ): Promise<WireServerInstallResult<TPayload>> {
       return dedup(`install:${dedupKey}`, async () => {
-        const res = await api<WireServerInstallResult<TPayload>>(
-          PATH_PLUGIN_INSTALL,
-          {
-            method: "POST",
-            body: JSON.stringify(req),
-            timeoutMs: PLUGIN_UI_SERVER_TIMEOUT_MS,
-          },
-        );
-        if (res.conflicts && res.conflicts.length > 0) {
-          throw new ClaimConflictError(
-            wireClaimConflictsToView(res.conflicts) ?? [],
-          );
-        }
-        return res;
+        return api<WireServerInstallResult<TPayload>>(PATH_PLUGIN_INSTALL, {
+          method: "POST",
+          body: JSON.stringify(req),
+          timeoutMs: PLUGIN_UI_SERVER_TIMEOUT_MS,
+        });
       });
     },
 
@@ -580,17 +492,11 @@ export function createServerPluginInstallClient(): ServerPluginInstallClient {
       req: WireServerEnableRequest,
     ): Promise<WireServerEnableResult> {
       return dedup(`enable:${req.sync_id}`, async () => {
-        const res = await api<WireServerEnableResult>(PATH_PLUGIN_ENABLE, {
+        return api<WireServerEnableResult>(PATH_PLUGIN_ENABLE, {
           method: "POST",
           body: JSON.stringify(req),
           timeoutMs: PLUGIN_UI_SERVER_TIMEOUT_MS,
         });
-        if (res.conflicts && res.conflicts.length > 0) {
-          throw new ClaimConflictError(
-            wireClaimConflictsToView(res.conflicts) ?? [],
-          );
-        }
-        return res;
       });
     },
   };

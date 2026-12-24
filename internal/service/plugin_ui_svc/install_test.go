@@ -140,7 +140,6 @@ func TestInstall_NewUIPluginFromGitStoresFilesBeforeSyncObjectAndBroadcasts(t *t
 	})
 	require.NoError(t, err)
 	require.NotNil(t, got)
-	assert.Empty(t, got.Conflicts)
 	assert.NotEmpty(t, got.SyncID)
 	assert.Equal(t, int64(10), got.Version)
 	require.NotNil(t, got.Payload)
@@ -148,6 +147,7 @@ func TestInstall_NewUIPluginFromGitStoresFilesBeforeSyncObjectAndBroadcasts(t *t
 	assert.Equal(t, "Demo Chart", got.Payload.Name)
 	assert.Equal(t, "1.2.0", got.Payload.Version)
 	assert.True(t, got.Payload.Enabled)
+	assert.Equal(t, f.nowMs, got.Payload.ClaimedAt)
 	assert.Equal(t, syncwire.PluginPlacement{Mode: syncwire.PluginPlacementSession}, got.Payload.Placement)
 	assert.Equal(t, prev.Source, got.Payload.Source)
 	assert.Equal(t, prev.Manifest, got.Payload.Manifest)
@@ -289,7 +289,6 @@ func TestInstall_UpdateExistingPluginPreservesUserFields(t *testing.T) {
 	f.expectWriteTx(15)
 	rowCopy := *existingRow
 	f.objects.EXPECT().FindForUpdate(gomock.Any(), testUserID, "plug-1").Return(&rowCopy, nil)
-	f.objects.EXPECT().ListByKinds(gomock.Any(), testUserID, []string{sync_entity.KindPlugin}).Return([]*sync_entity.SyncObject{&rowCopy}, nil)
 	f.objects.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
 
 	got, err := f.svc.Install(context.Background(), testUserID, syncwire.PluginInstallRequest{

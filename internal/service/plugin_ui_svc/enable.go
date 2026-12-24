@@ -39,23 +39,22 @@ func (s *pluginUISvc) Enable(
 		if payload.Manifest.UI == nil {
 			return i18n.NewError(ctx, code.InvalidParameter)
 		}
-		if payload.Enabled {
-			result.Version = row.Version
-			return nil
-		}
 		live, err := livePlugins(ctx, userID)
 		if err != nil {
 			return err
 		}
-		occupants := claimOccupants(live, row.SyncID, payload.Manifest.UI)
-		if !consented(occupants, req.ReplaceSyncIDs) {
-			result.Conflicts = conflictsOf(occupants)
-			return nil
+		plugins := enabledUIs(live)
+		holders := holdersOf(plugins)
+		if payload.Enabled {
+			owners := syncwire.ResolvePluginUIOwners(holders)
+			if len(owners.ShownByOthers(row.SyncID, payload.Manifest.UI.Claims, nameIn(plugins))) == 0 {
+				result.Version = row.Version
+				return nil
+			}
 		}
-		if err := disableOccupants(ctx, userID, occupants); err != nil {
-			return err
-		}
-		if err := writeEnabled(ctx, userID, row, true); err != nil {
+		// 停用着的不在 holders 里，它自己上一次的时间也要算进去：claimed_at 只增不减。
+		self := enabledUI{syncID: row.SyncID, payload: payload}
+		if err := writeChoice(ctx, userID, row, syncwire.NextPluginClaimedAt(s.now(), append(holders, self.holder()))); err != nil {
 			return err
 		}
 		result.Version, written = row.Version, row.Version
@@ -66,6 +65,16 @@ func (s *pluginUISvc) Enable(
 	orgwrite.Broadcast(ctx, userID, written)
 	logger.Ctx(ctx).Info("plugin_ui_svc: plugin enable requested",
 		zap.Int64("userId", userID), zap.String("syncId", req.SyncID),
-		zap.Int64("version", written), zap.Int("conflictCount", len(result.Conflicts)))
+		zap.Int64("version", written))
 	return result, nil
+}
+
+// writeChoice 启用 row，并记下用户选择它的时间。
+func writeChoice(ctx context.Context, userID int64, row *sync_entity.SyncObject, claimedAt int64) error {
+	payload, err := orgwrite.MergeFields(row.Payload, map[string]any{"enabled": true, "claimed_at": claimedAt})
+	if err != nil {
+		return err
+	}
+	row.Payload = payload
+	return orgwrite.WriteRow(ctx, userID, row)
 }

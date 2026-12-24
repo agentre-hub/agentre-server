@@ -601,7 +601,7 @@ func (s *syncSvc) applyItem(
 	redeliver := false
 	if item.Kind == sync_entity.KindPlugin && item.DeletedAt == 0 {
 		var ok bool
-		if payload, redeliver, ok = resolvePluginPayload(ctx, userID, existing, item); !ok {
+		if payload, redeliver, ok = resolvePluginPayload(ctx, userID, now, existing, item); !ok {
 			res.Status, res.Reason = PushStatusRejected, PushRejectReasonPayload
 			if existing != nil {
 				res.Version = existing.Version
@@ -676,7 +676,7 @@ func (s *syncSvc) applyItem(
 // 要让上行的设备再拉一次。ok 为 false 表示拒收：带界面的插件只能经安装接口出现，上行既不能
 // 新建它，也不能把没有界面的插件换成它。
 func resolvePluginPayload(
-	ctx context.Context, userID int64, existing *sync_entity.SyncObject, item PushItem,
+	ctx context.Context, userID, now int64, existing *sync_entity.SyncObject, item PushItem,
 ) (payload string, redeliver, ok bool) {
 	reject := func(reason string) (string, bool, bool) {
 		logger.Ctx(ctx).Warn("sync_svc.Push: plugin definition refused",
@@ -694,7 +694,7 @@ func resolvePluginPayload(
 	if json.Unmarshal(item.Payload, &pushed) != nil {
 		return reject("unreadable payload")
 	}
-	merged, err := orgwrite.MergeFields(existing.Payload, uiplugin.UserFields(stored, pushed))
+	merged, err := orgwrite.MergeFields(existing.Payload, uiplugin.UserFields(stored, pushed, now))
 	if err != nil || syncwire.GuardPayload(item.Kind, []byte(merged)) != nil {
 		return reject("merged definition is invalid")
 	}

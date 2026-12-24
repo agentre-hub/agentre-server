@@ -193,9 +193,9 @@ export default function Plugins() {
           throw err;
         }
       },
-      async updatePlugin(syncId, options) {
+      async updatePlugin(syncId) {
         try {
-          const updated = await basePort.updatePlugin(syncId, options);
+          const updated = await basePort.updatePlugin(syncId);
           triggerRefresh();
           return updated;
         } catch (err) {

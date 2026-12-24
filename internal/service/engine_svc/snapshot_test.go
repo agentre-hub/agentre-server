@@ -168,7 +168,7 @@ func TestSnapshot_GivenMembers_ThenCarriesTheEffectiveEngineAndOverrideButNoKey(
 // 带完整载荷（不含密钥值），坏载荷与墓碑跳过。
 func TestSnapshot_GivenPlugins_ThenCarriesEnabledAndDisabledWithFullPayload(t *testing.T) {
 	enabledPayload := `{
-		"key":"github","name":"GitHub","version":"1.2.0","description":"GitHub MCP","enabled":true,
+		"key":"github","name":"GitHub","version":"1.2.0","description":"GitHub MCP","enabled":true,"claimed_at":1700000000123,
 		"source":{"type":"remote","url":"https://mcp.example/github"},
 		"manifest":{"servers":[{"name":"main","type":"http","url":"https://mcp.example/github","header_keys":["Authorization"]}],"config":[{"key":"API_BASE","secret":false},{"key":"TOKEN","secret":true}]},
 		"config":{"API_BASE":"https://api.github.com"},
@@ -197,6 +197,8 @@ func TestSnapshot_GivenPlugins_ThenCarriesEnabledAndDisabledWithFullPayload(t *t
 	assert.Equal(t, "plug-1", got.Plugins[0].SyncID)
 	assert.Equal(t, "github", got.Plugins[0].Key)
 	assert.True(t, got.Plugins[0].Enabled)
+	assert.Equal(t, int64(1700000000123), got.Plugins[0].ClaimedAt)
+	assert.Contains(t, snapshotJSON(t, got), `"claimed_at":1700000000123`)
 	assert.Equal(t, map[string]string{"API_BASE": "https://api.github.com"}, got.Plugins[0].Config)
 	assert.Equal(t, []string{"agent-1"}, got.Plugins[0].AgentSyncIDs)
 

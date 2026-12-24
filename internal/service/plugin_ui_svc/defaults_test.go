@@ -34,7 +34,7 @@ func TestNewPluginPayload_FillsTheSameDefaultsAsADesktopInstall(t *testing.T) {
 		},
 	}
 	got, raw, err := buildNewPluginPayload(context.Background(), previewOf(manifest),
-		syncwire.PluginInstallRequest{Placement: &pinnedPlacement}, false)
+		syncwire.PluginInstallRequest{Placement: &pinnedPlacement}, 0, false)
 	require.NoError(t, err)
 	assert.Equal(t, &syncwire.PluginLink{
 		Events: map[string]bool{"turn.ended": true, "turn.started": true}, IncludeBody: true,
@@ -53,13 +53,13 @@ func TestNewPluginPayload_FillsTheSameDefaultsAsADesktopInstall(t *testing.T) {
 	assert.Equal(t, got.Config, saved.Config)
 
 	manifest.EventBody, manifest.Callbacks = false, nil
-	got, _, err = buildNewPluginPayload(context.Background(), previewOf(manifest), syncwire.PluginInstallRequest{Placement: &pinnedPlacement}, false)
+	got, _, err = buildNewPluginPayload(context.Background(), previewOf(manifest), syncwire.PluginInstallRequest{Placement: &pinnedPlacement}, 0, false)
 	require.NoError(t, err)
 	assert.Equal(t, &syncwire.PluginLink{Events: map[string]bool{"turn.ended": true, "turn.started": true}}, got.Link)
 }
 
 func TestNewPluginPayload_WithoutEventsOrCallbacksHasNoLink(t *testing.T) {
-	got, raw, err := buildNewPluginPayload(context.Background(), previewOf(syncwire.PluginManifest{}), syncwire.PluginInstallRequest{}, false)
+	got, raw, err := buildNewPluginPayload(context.Background(), previewOf(syncwire.PluginManifest{}), syncwire.PluginInstallRequest{}, 0, false)
 	require.NoError(t, err)
 	assert.Nil(t, got.Link)
 	assert.NotContains(t, string(raw), `"link"`)

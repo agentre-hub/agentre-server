@@ -62,7 +62,7 @@ func (p *PluginUI) Install(c *gin.Context, req *api.InstallRequest) error {
 	return nil
 }
 
-// Enable 启用一个带界面的插件；接管内容被占用时应答列出占用者，没有启用。
+// Enable 启用一个带界面的插件，它声明的内容都改由它显示。
 func (p *PluginUI) Enable(c *gin.Context, req *api.EnableRequest) (*syncwire.PluginEnableResult, error) {
 	userID, err := ginctx.RequireUserID(c)
 	if err != nil {
@@ -71,7 +71,7 @@ func (p *PluginUI) Enable(c *gin.Context, req *api.EnableRequest) (*syncwire.Plu
 	return plugin_ui_svc.Default().Enable(c.Request.Context(), userID, req.PluginEnableRequest)
 }
 
-// ListUI 列出当前账号下启用中的界面插件及其接管声明与文件哈希。
+// ListUI 列出当前账号下启用中的界面插件、此刻由它显示的内容与文件哈希。
 func (p *PluginUI) ListUI(c *gin.Context, _ *api.ListUIRequest) error {
 	userID, err := ginctx.RequireUserID(c)
 	if err != nil {
