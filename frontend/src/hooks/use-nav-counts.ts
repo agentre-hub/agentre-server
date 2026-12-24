@@ -102,8 +102,8 @@ export function useNavCounts(): NavCounts {
     [reloadReviews],
   );
 
-  // 只订在线态这一类信号——别人发条消息不该让侧栏重取一遍设备。离线仍要等兜底轮询：
-  // server 那边的在线态是到期即离线的 Redis 键，没有下线信号。
+  // 只订在线态这一类信号——别人发条消息不该让侧栏重取一遍设备。离线的那一声要晚
+  // 半分钟左右：server 那边的在线态是到期即离线的 Redis 键，到期了才说。
   const [devices, setDevices] = useState<NavCounts["devices"]>(null);
   const [apps, setApps] = useState<number | null>(null);
   const reloadDevicesAndApps = useCallback(() => {

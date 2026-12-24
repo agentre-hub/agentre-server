@@ -223,10 +223,8 @@ func (s *relaySvc) RegisterDaemon(ctx context.Context, route Route) error {
 	if err := s.redis.Set(ctx, routeKey(route.AccountID, route.Fingerprint), routeValue(route), s.config.OnlineTTL).Err(); err != nil {
 		return fmt.Errorf("register relay daemon: %w", err)
 	}
-	// 登记完才出声，而且只有登记这一处出声：RenewDaemon 是心跳续期，不是状态变化，
-	// 跟着喊会让这个账号所有在线连接每 15 秒白拉一页设备列表。下线没有对应的一条
-	// ——在线态的模型就是「键到期即离线，不主动删除」（见 accountchan_svc
-	// .FrameTypeDevicePresence）。
+	// 登记完才出声；RenewDaemon 不出声：心跳续期不是状态变化，跟着喊会让这个账号所有
+	// 在线连接每 15 秒白拉一页设备列表。下线那一声在 signalWhenOffline。
 	accountchan_svc.BroadcastSignalBestEffort(ctx, route.AccountID, accountchan_svc.FrameTypeDevicePresence)
 	return nil
 }
@@ -389,7 +387,23 @@ func (s *relaySvc) AttachDaemon(ctx context.Context, target Route, writer FrameW
 	return func() {
 		closeFanout()
 		detach()
+		s.signalWhenOffline(context.WithoutCancel(ctx), target)
 	}, nil
+}
+
+// signalWhenOffline 等这台机器的在线登记到期，确实不在了就让账号的各端重读设备清单。
+//
+// 登记只会自己到期、不主动删除（见 accountchan_svc.FrameTypeDevicePresence），所以这里
+// 等满一个 TTL 再看：期间重连的那条连接会把键写回来，那时在线态没有变过，不出声。
+// 读不出来时照样说一声——多重读一次清单没有坏处，漏说会让开着的页面一直当它在线。
+// 本副本在等的时候退出，这一声就没了；那时各端的通道也断了，重连时会整份重读。
+func (s *relaySvc) signalWhenOffline(ctx context.Context, route Route) {
+	time.AfterFunc(s.config.OnlineTTL+s.config.OnlineTTL/10, func() {
+		if online, err := s.IsDaemonOnline(ctx, route.AccountID, route.Fingerprint); err == nil && online {
+			return
+		}
+		accountchan_svc.BroadcastSignalBestEffort(ctx, route.AccountID, accountchan_svc.FrameTypeDevicePresence)
+	})
 }
 
 func (s *relaySvc) AttachClient(ctx context.Context, target Route, writer FrameWriter) (string, func(), error) {
