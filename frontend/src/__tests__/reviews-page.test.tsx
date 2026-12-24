@@ -322,6 +322,38 @@ describe("审阅页面、侧栏角标与看板胶囊", () => {
     },
   );
 
+  it.each([true, false])(
+    "切到别的页再回来（手机=%s）：手机上筛选还在，桌面从「全部」开始",
+    async (mobile) => {
+      mockMobile = mobile;
+      const renderList = () =>
+        render(
+          <ThemeProvider>
+            <MemoryRouter initialEntries={["/reviews"]}>
+              <Routes>
+                <Route path="/reviews/:id?" element={<Reviews />} />
+              </Routes>
+            </MemoryRouter>
+          </ThemeProvider>,
+        );
+      const first = renderList();
+      await screen.findByText("重构登录流程");
+      fireEvent.click(screen.getByTestId("review-filter-merged"));
+      await waitFor(() =>
+        expect(screen.queryByText("重构登录流程")).toBeNull(),
+      );
+      first.unmount();
+
+      renderList();
+      await waitFor(() =>
+        expect(
+          screen.getByTestId("review-filter-pending").textContent,
+        ).toContain("1"),
+      );
+      expect(screen.queryByText("重构登录流程") === null).toBe(mobile);
+    },
+  );
+
   it("手机：详情只有页头一个返回，与系统返回同一条路，不再压一条列表", async () => {
     mockMobile = true;
     window.history.pushState(null, "", "/reviews");
