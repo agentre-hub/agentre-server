@@ -320,6 +320,11 @@ export function isUIOnlyManifest(
   );
 }
 
+/** 界面接口版本高于当前支持的插件不运行，也就不占用任何内容。 */
+function runnableClaims(ui: WirePluginManifestUI | undefined) {
+  return ui && ui.api <= PLUGIN_UI_API_VERSION ? (ui.claims ?? []) : [];
+}
+
 /** 根据已同步的启用中插件，在市场目录 / 更新列表阶段预计算接管冲突。 */
 export function computeLocalClaimConflicts(
   targetUI: WirePluginManifestUI | undefined,
@@ -333,8 +338,8 @@ export function computeLocalClaimConflicts(
   }>,
   selfSyncId?: string,
 ): PluginClaimConflictView[] | undefined {
-  const targetClaims = targetUI?.claims;
-  if (!targetClaims || targetClaims.length === 0) return undefined;
+  const targetClaims = runnableClaims(targetUI);
+  if (targetClaims.length === 0) return undefined;
   const targetKeys = new Set(
     targetClaims.map((c) => `${c.placement}:${c.name.toLowerCase()}`),
   );
@@ -342,8 +347,7 @@ export function computeLocalClaimConflicts(
   for (const row of installedRows) {
     if (selfSyncId && row.sync_id === selfSyncId) continue;
     if (!row.payload.enabled) continue;
-    const otherClaims = row.payload.manifest?.ui?.claims;
-    if (!otherClaims || otherClaims.length === 0) continue;
+    const otherClaims = runnableClaims(row.payload.manifest?.ui);
     const overlapping: PluginUIClaimView[] = [];
     for (const c of otherClaims) {
       if (targetKeys.has(`${c.placement}:${c.name.toLowerCase()}`)) {

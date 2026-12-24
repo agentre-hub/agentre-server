@@ -10,8 +10,10 @@ import { deviceRoster } from "@/lib/devices";
 import { PLUGIN_UI_CODES } from "@/lib/errorCodes";
 import { createConsolePluginsPort } from "@/lib/pluginsPort";
 import {
+  PLUGIN_UI_API_VERSION,
   PLUGIN_UI_ERROR_MAP,
   PLUGIN_UI_SERVER_TIMEOUT_MS,
+  computeLocalClaimConflicts,
   mapPluginUIServerError,
   wirePluginChangesToDiff,
 } from "@/lib/pluginsPortServerInstall";
@@ -134,6 +136,31 @@ describe("wirePluginChangesToDiff", () => {
         detail: "node a -> node b",
       },
     ]);
+  });
+});
+
+describe("computeLocalClaimConflicts", () => {
+  it("an interface newer than supported neither replaces others nor holds content", () => {
+    const ui = (api: number) => ({
+      api,
+      entry: { path: "ui/index.html", sha256: "aa", size: 1 },
+      claims: [{ placement: "tag", name: "demo-chart" }],
+    });
+    const row = (api: number) => ({
+      sync_id: "plug-a",
+      payload: { name: "Chart A", enabled: true, manifest: { ui: ui(api) } },
+    });
+    const current = PLUGIN_UI_API_VERSION;
+
+    expect(
+      computeLocalClaimConflicts(ui(current), [row(current)]),
+    ).toHaveLength(1);
+    expect(
+      computeLocalClaimConflicts(ui(current + 1), [row(current)]),
+    ).toBeUndefined();
+    expect(
+      computeLocalClaimConflicts(ui(current), [row(current + 1)]),
+    ).toBeUndefined();
   });
 });
 

@@ -61,9 +61,10 @@ func claimOccupants(rows []*sync_entity.SyncObject, selfSyncID string, ui *syncw
 	return out
 }
 
-// supportedClaims 是规范化后的接管内容；当前版本不认识的位置不参与登记。
+// supportedClaims 是规范化后的接管内容。界面接口版本高于当前支持的插件不运行，一项都不占；
+// 当前版本不认识的位置也不参与登记。
 func supportedClaims(ui *syncwire.PluginManifestUI) []syncwire.PluginUIClaim {
-	if ui == nil {
+	if ui == nil || !ui.APISupported() {
 		return nil
 	}
 	out := make([]syncwire.PluginUIClaim, 0, len(ui.Claims))

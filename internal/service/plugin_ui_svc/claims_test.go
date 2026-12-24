@@ -119,6 +119,26 @@ func TestPreviewAndInstall_ReportOccupantsAndChangeNothingWithoutConsent(t *test
 	})
 }
 
+// 接口版本高于当前支持的插件，界面不会运行：它既不该挤掉别人，也不该占着内容不让别人接管。
+func TestClaimOccupants_UnsupportedInterfaceTakesNothing(t *testing.T) {
+	newer := func(row *sync_entity.SyncObject) *sync_entity.SyncObject {
+		var p syncwire.PluginPayload
+		require.NoError(t, json.Unmarshal([]byte(row.Payload), &p))
+		p.Manifest.UI.API = syncwire.PluginUIAPIVersion + 1
+		raw, err := json.Marshal(p)
+		require.NoError(t, err)
+		row.Payload = string(raw)
+		return row
+	}
+	supported := &syncwire.PluginManifestUI{API: syncwire.PluginUIAPIVersion, Claims: []syncwire.PluginUIClaim{tagDemo}}
+	unsupported := &syncwire.PluginManifestUI{API: syncwire.PluginUIAPIVersion + 1, Claims: []syncwire.PluginUIClaim{tagDemo}}
+	current := uiRow(t, "plug-a", "Chart A", true, tagDemo)
+
+	assert.Len(t, claimOccupants([]*sync_entity.SyncObject{current}, "plug-1", supported), 1)
+	assert.Empty(t, claimOccupants([]*sync_entity.SyncObject{current}, "plug-1", unsupported))
+	assert.Empty(t, claimOccupants([]*sync_entity.SyncObject{newer(uiRow(t, "plug-b", "Chart B", true, tagDemo))}, "plug-1", supported))
+}
+
 // 旧的先停用、新的后写入，各占一个版本号，同一个事务里完成；广播最高的那个。
 func TestInstall_ReplacesConsentedOccupantsInOneTransaction(t *testing.T) {
 	h := newHub(t)
