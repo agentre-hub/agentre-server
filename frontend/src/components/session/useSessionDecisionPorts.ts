@@ -32,6 +32,11 @@ import type {
 import { loadCardDraft, saveCardDraft } from "@/lib/cardDrafts";
 import { formatPluginPageError, PluginPortError } from "@/lib/pluginRpcErrors";
 import type { RelayClient } from "@/lib/relayClient";
+import {
+  decisionTarget,
+  wireAnswers,
+  withTimeoutName,
+} from "@/lib/decisionRequests";
 import { isRelayRequestTimeout } from "@/lib/dispatch";
 import { createServerTranscriptPorts } from "@/lib/transcriptPorts";
 
@@ -58,23 +63,6 @@ function decodePluginPageResultJson(raw: unknown): unknown {
     }
   }
   return raw;
-}
-
-/**
- * 把中继的「等应答超时」改写成共享包认得的超时错误（名字带 Timeout）：包据此在审批卡 /
- * 停靠条上写「没收到确认，可能已经生效」，而不是「没成功」。别的失败原样冒泡。
- */
-async function withTimeoutName<T>(call: () => Promise<T>): Promise<T> {
-  try {
-    return await call();
-  } catch (error) {
-    if (isRelayRequestTimeout(error)) {
-      const timeout = new Error(error.message, { cause: error });
-      timeout.name = "RequestTimeoutError";
-      throw timeout;
-    }
-    throw error;
-  }
 }
 
 function withoutSettled(list: Waiters, ids: ReadonlySet<string>): Waiters {
@@ -184,8 +172,7 @@ export function useSessionDecisionPorts({
     if (!c) return null;
     try {
       const raw = await c.request(rpcMethods.sessionPendingWaiters, {
-        conversationId: sid,
-        ...(originRef.current ? { peerFingerprint: originRef.current } : {}),
+        ...decisionTarget(sid, originRef.current),
       });
       const res = decodeSessionPendingWaitersResult(raw);
       const next = withoutSettled(
@@ -297,10 +284,7 @@ export function useSessionDecisionPorts({
       async answerToolPermission(input) {
         await runPanelDecision(input.requestId, () =>
           clientRef.current!.request(rpcMethods.runtimeSubmitToolPermission, {
-            conversationId: sid,
-            ...(originRef.current
-              ? { peerFingerprint: originRef.current }
-              : {}),
+            ...decisionTarget(sid, originRef.current),
             requestId: input.requestId,
             allow: input.allow,
             alwaysAllowSession: input.alwaysAllowSession ?? false,
@@ -311,16 +295,9 @@ export function useSessionDecisionPorts({
       async answerUserQuestion(input) {
         await runPanelDecision(input.requestId, () =>
           clientRef.current!.request(rpcMethods.runtimeSubmitAnswer, {
-            conversationId: sid,
-            ...(originRef.current
-              ? { peerFingerprint: originRef.current }
-              : {}),
+            ...decisionTarget(sid, originRef.current),
             requestId: input.requestId,
-            answers: (input.answers ?? []).map((a) => ({
-              questionIndex: a.questionIndex,
-              labels: a.labels,
-              otherText: a.otherText ?? "",
-            })),
+            answers: wireAnswers(input.answers),
             skipped: input.skipped ?? false,
           }),
         );
@@ -355,8 +332,7 @@ export function useSessionDecisionPorts({
   }) {
     const res = await withTimeoutName(() =>
       clientRef.current!.request(rpcMethods.runtimeSubmitToolPermission, {
-        conversationId: sid,
-        ...(originRef.current ? { peerFingerprint: originRef.current } : {}),
+        ...decisionTarget(sid, originRef.current),
         requestId: input.requestId,
         allow: input.allow,
         alwaysAllowSession: input.alwaysAllowSession,
@@ -374,18 +350,13 @@ export function useSessionDecisionPorts({
   }) {
     const res = await withTimeoutName(() =>
       clientRef.current!.request(rpcMethods.runtimeSubmitAnswer, {
-        conversationId: sid,
-        ...(originRef.current ? { peerFingerprint: originRef.current } : {}),
+        ...decisionTarget(sid, originRef.current),
         requestId: input.requestId,
         // 包的端口用 camelCase，daemon 的 submitAnswer 收的是 PascalCase
         // （`AskAnswerSubmit`）。两边形状不同，所以这里显式搬字段而不是强转 ——
         // 强转能过 tsc，但发出去的是一份字段全是 undefined 的答案，表现是
         // 「提交成功了，那台机器上却还阻塞着」。
-        answers: (input.answers ?? []).map((a) => ({
-          questionIndex: a.questionIndex,
-          labels: a.labels,
-          otherText: a.otherText ?? "",
-        })),
+        answers: wireAnswers(input.answers),
         skipped: input.skipped ?? false,
       }),
     );
