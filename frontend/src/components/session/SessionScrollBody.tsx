@@ -396,8 +396,7 @@ export default function SessionScrollBody({
             */}
             <DecisionPanel
               sessionId={TranscriptSessionId}
-              toolPermissions={panelWaiters.toolPermissions}
-              askUserQuestions={panelWaiters.askUserQuestions}
+              requests={panelWaiters}
               handledRequestId={decisions.handledRequestId}
               ports={decisions.panelPorts}
             />

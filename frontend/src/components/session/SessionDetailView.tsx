@@ -1671,9 +1671,7 @@ export default function SessionDetailView({
    * 明说了它永不落库、每次现算）。差别只在新鲜度 —— 这一份跟着待决清单走，事件一到
    * 就重拉，而摘要那一份是上一次往返时的答案。
    */
-  const decisionPending =
-    decisions.waiters.toolPermissions.length > 0 ||
-    decisions.waiters.askUserQuestions.length > 0;
+  const decisionPending = decisions.waiters.length > 0;
 
   const status = deriveSessionViewStatus({
     relayState,
@@ -2654,7 +2652,9 @@ export default function SessionDetailView({
   const localPermissionIds =
     localPage?.sid === sid ? localPage.permissionIds : NO_IDS;
   const waitingIds = new Set(
-    decisions.waiters.toolPermissions.map((w) => w.RequestID ?? ""),
+    decisions.waiters
+      .filter((w) => w.kind === "permission")
+      .map((w) => w.requestId),
   );
   const notWaiting =
     decisions.waitersConfirmed && !waitingIds.has("")

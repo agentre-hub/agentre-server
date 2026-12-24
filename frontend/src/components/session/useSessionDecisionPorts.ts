@@ -1,7 +1,4 @@
-import {
-  decodeSessionPendingWaitersResult,
-  rpcMethods,
-} from "@agentre-hub/agentre-wire";
+import { rpcMethods } from "@agentre-hub/agentre-wire";
 import {
   useCallback,
   useEffect,
@@ -24,11 +21,6 @@ import type {
 } from "@agentre-hub/agentre-ui";
 
 import type { DecisionPanelPorts } from "@/components/session/DecisionPanel";
-import type {
-  PendingAskQuestionShape,
-  PendingWaiters as Waiters,
-  PendingToolPermissionShape,
-} from "@/lib/waiterBlocks";
 import { loadCardDraft, saveCardDraft } from "@/lib/cardDrafts";
 import { formatPluginPageError, PluginPortError } from "@/lib/pluginRpcErrors";
 import type { RelayClient } from "@/lib/relayClient";
@@ -39,6 +31,7 @@ import {
 } from "@/lib/decisionRequests";
 import { isRelayRequestTimeout } from "@/lib/dispatch";
 import { createServerTranscriptPorts } from "@/lib/transcriptPorts";
+import { waitingRequestsOf, type WaitingRequest } from "@/lib/waitingRequests";
 
 /**
  * 插件页面调工具等应答的上限。工具要等人审批，而审批没有时限；用普通请求的 30 秒
@@ -65,16 +58,13 @@ function decodePluginPageResultJson(raw: unknown): unknown {
   return raw;
 }
 
-function withoutSettled(list: Waiters, ids: ReadonlySet<string>): Waiters {
-  const waiting = (w: { RequestID?: string }) =>
-    !w.RequestID || !ids.has(w.RequestID);
-  const toolPermissions = list.toolPermissions.filter(waiting);
-  const askUserQuestions = list.askUserQuestions.filter(waiting);
+function withoutSettled(
+  list: WaitingRequest[],
+  ids: ReadonlySet<string>,
+): WaitingRequest[] {
+  const waiting = list.filter((w) => !ids.has(w.requestId));
   // 一条都没去掉就原样交回，补齐历史时不为每一帧重画。
-  return toolPermissions.length === list.toolPermissions.length &&
-    askUserQuestions.length === list.askUserQuestions.length
-    ? list
-    : { toolPermissions, askUserQuestions };
+  return waiting.length === list.length ? list : waiting;
 }
 
 export interface SessionDecisionPortsParams {
@@ -97,7 +87,7 @@ export interface SessionDecisionPortsParams {
 /** 详情视图从这一族拿到的东西。 */
 export interface SessionDecisionPorts {
   /** 那台机器此刻真正阻塞着的待决清单。 */
-  waiters: Waiters;
+  waiters: WaitingRequest[];
   /** 刚刚发现已被别的端回答过的那一条（R10）。 */
   handledRequestId: string | null;
   /**
@@ -112,7 +102,7 @@ export interface SessionDecisionPorts {
    * 重新问一次待决清单。返回 null = 这一次没问出来（不是「没有待决策」）。
    * 身份随 sid 变，可以直接进 effect 的依赖。
    */
-  refreshWaiters: () => Promise<Waiters | null>;
+  refreshWaiters: () => Promise<WaitingRequest[] | null>;
   /**
    * 给实时回调用的稳定入口。中继那几个回调在 useRelayChannel 首次调用时就定了型，
    * 拿不到后来渲染的 refreshWaiters —— 这一只每次都读最新那个。
@@ -149,10 +139,7 @@ export function useSessionDecisionPorts({
   useEffect(() => {
     sidRef.current = sid;
   }, [sid]);
-  const [waiters, setWaiters] = useState<Waiters>({
-    toolPermissions: [],
-    askUserQuestions: [],
-  });
+  const [waiters, setWaiters] = useState<WaitingRequest[]>([]);
   /**
    * 刚刚发现已被别的端回答过的那一条（R10）。
    *
@@ -167,28 +154,21 @@ export function useSessionDecisionPorts({
   /** 转录里已经定格的那几条。请求号不重复使用，换会话也不必清。 */
   const settled = useRef(new Set<string>());
 
-  const refreshWaiters = useCallback(async (): Promise<Waiters | null> => {
+  const refreshWaiters = useCallback(async (): Promise<
+    WaitingRequest[] | null
+  > => {
     const c = clientRef.current;
     if (!c) return null;
     try {
-      const raw = await c.request(rpcMethods.sessionPendingWaiters, {
+      const res = await c.request(rpcMethods.sessionPendingWaiters, {
         ...decisionTarget(sid, originRef.current),
       });
-      const res = decodeSessionPendingWaitersResult(raw);
-      const next = withoutSettled(
-        {
-          toolPermissions: (res.toolPermissions ??
-            []) as PendingToolPermissionShape[],
-          askUserQuestions: (res.askUserQuestions ??
-            []) as PendingAskQuestionShape[],
-        },
-        settled.current,
-      );
+      const next = withoutSettled(waitingRequestsOf(res), settled.current);
       setWaiters(next);
       setConfirmedFor(sid);
       // 「已被处理」是对**那一条**待决策的说明,不是页面的永久状态:新的待决策上来
       // 之后还挂着,就成了「已被处理」与一张真等着人批的卡并排自相矛盾。
-      if (next.toolPermissions.length > 0 || next.askUserQuestions.length > 0) {
+      if (next.length > 0) {
         setHandledRequestId(null);
       }
       return next;
@@ -232,9 +212,7 @@ export function useSessionDecisionPorts({
     // 已处理收场会把这次决策静默丢掉，而那边的工具还阻塞着。问不出来就照常提交，
     // 重复提交由 daemon 的幂等收敛（R8）。
     const answered =
-      before !== null &&
-      !before.toolPermissions.some((w) => w.RequestID === requestId) &&
-      !before.askUserQuestions.some((w) => w.RequestID === requestId);
+      before !== null && !before.some((w) => w.requestId === requestId);
     if (answered) {
       setHandledRequestId(requestId);
       return;
@@ -276,7 +254,7 @@ export function useSessionDecisionPorts({
 
   /**
    * 面板注入的两个端口。形状就是包的端口形状——`DecisionPanel` 不做转换，
-   * 转换（camelCase → daemon 的 PascalCase）在下面 `submitAnswerPort` 同一处。
+   * 答案的搬运与下面 `submitAnswerPort` 共用 `wireAnswers`。
    */
   const panelPorts = useMemo<DecisionPanelPorts>(
     () => ({
@@ -352,10 +330,6 @@ export function useSessionDecisionPorts({
       clientRef.current!.request(rpcMethods.runtimeSubmitAnswer, {
         ...decisionTarget(sid, originRef.current),
         requestId: input.requestId,
-        // 包的端口用 camelCase，daemon 的 submitAnswer 收的是 PascalCase
-        // （`AskAnswerSubmit`）。两边形状不同，所以这里显式搬字段而不是强转 ——
-        // 强转能过 tsc，但发出去的是一份字段全是 undefined 的答案，表现是
-        // 「提交成功了，那台机器上却还阻塞着」。
         answers: wireAnswers(input.answers),
         skipped: input.skipped ?? false,
       }),
@@ -468,7 +442,7 @@ export function useSessionDecisionPorts({
 
   /** 目标会话换了：待决清单与「已被别的端处理」都属于**那一条**，跟着重来。 */
   const reset = useCallback(() => {
-    setWaiters({ toolPermissions: [], askUserQuestions: [] });
+    setWaiters([]);
     setHandledRequestId(null);
     setConfirmedFor(null);
   }, []);
@@ -506,17 +480,10 @@ export function useSessionDecisionPorts({
  */
 export function selectPanelWaiters(
   messages: TranscriptMessage[],
-  waiters: Waiters,
-): Waiters {
+  waiters: WaitingRequest[],
+): WaitingRequest[] {
   const shown = interactiveRequestIds(messages);
-  return {
-    // RequestID 是 optional（daemon 的 omitempty）。没有 id 的待决对不上转录里
-    // 任何一张卡，所以一律留给 DecisionPanel —— 去重的前提是认得出是同一条。
-    toolPermissions: waiters.toolPermissions.filter(
-      (w) => !w.RequestID || !shown.has(w.RequestID),
-    ),
-    askUserQuestions: waiters.askUserQuestions.filter(
-      (w) => !w.RequestID || !shown.has(w.RequestID),
-    ),
-  };
+  // 没有请求号的对不上转录里任何一张卡，所以一律留给 DecisionPanel —— 去重的前提是
+  // 认得出是同一条。
+  return waiters.filter((w) => !w.requestId || !shown.has(w.requestId));
 }

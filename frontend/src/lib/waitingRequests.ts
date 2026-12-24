@@ -124,9 +124,14 @@ export async function readWaitingRequests(
     client.request(rpcMethods.sessionPendingWaiters, target, { signal }),
     signal,
   );
+  return waitingRequestsOf(response).filter((r) => r.requestId);
+}
+
+/** 机器回的待决清单 → 界面用的形状，一条不少（没带请求号的也在）。 */
+export function waitingRequestsOf(response: Response): WaitingRequest[] {
   return [
-    ...response.toolPermissions.filter((p) => p.requestId).map(toPermission),
-    ...response.askUserQuestions.filter((a) => a.requestId).map(toQuestion),
+    ...response.toolPermissions.map(toPermission),
+    ...response.askUserQuestions.map(toQuestion),
   ];
 }
 

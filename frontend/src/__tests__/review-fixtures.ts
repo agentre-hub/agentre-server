@@ -427,6 +427,11 @@ export function pbRun(
   return create(rpcMethods.runtimeRun.response, init);
 }
 
+/** 线上按 JSON 字节传的那几格（工具入参等）。 */
+export function jsonBytes(value: unknown): Uint8Array<ArrayBuffer> {
+  return new TextEncoder().encode(JSON.stringify(value));
+}
+
 export function pbPendingWaiters(
   init: MessageInitShape<typeof rpcMethods.sessionPendingWaiters.response>,
 ) {
