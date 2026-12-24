@@ -33,9 +33,9 @@ export function ConsoleNavItem({
   to: string;
   label: string;
   Icon: LucideIcon;
-  /** 需要你的对话条数：>0 才渲染琥珀徽标（见 NavBadge）。 */
+  /** 等人处理的件数：>0 才渲染琥珀徽标（见 NavBadge）。 */
   badge?: number | null;
-  /** 那个数是怎么来的（「N 条等你处理 · M 条未读」）。 */
+  /** 那个数是什么（「N 件事等你」「N 个应用等你授权」）。 */
   badgeLabel?: string | null;
   /** 设备在线/全部等 mono 元信息。 */
   meta?: string | null;
