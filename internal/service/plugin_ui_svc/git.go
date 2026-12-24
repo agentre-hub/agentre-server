@@ -156,6 +156,10 @@ func (g *gitRepo) extract(commit, subPath, dst string) error {
 		return err
 	}
 	extractErr := extractTar(ctx, stdout, treeDir, g.limits)
+	if extractErr == nil {
+		// tar 读到结束标记就停。Wait 等 git 退出才收管道，不读完后面补齐的零，git 可能一直卡在写上。
+		_, extractErr = io.Copy(io.Discard, stdout)
+	}
 	if extractErr != nil {
 		stop()
 	}

@@ -361,12 +361,20 @@ interface NormalizedGitPlugin {
   conflicts?: WirePluginClaimConflict[];
 }
 
+/** 等用户同意替换的预览；对话框此后显示的东西变了（basis 不同）就要重新预览。 */
+interface PendingPreview {
+  basis: string;
+  preview: WireServerPreview<WirePluginManifest>;
+}
+
 interface PreviewedUpdateOverride extends PreviewedCatalogOverride {
   /** 预检时那一行的同步版本；行变过（例如别的设备已更新）就不再适用。 */
   rowVersion: number;
 }
 
 interface PreviewedCatalogOverride {
+  /** 预检时目录里的那一条（catalogBasis）；目录发布了别的版本就不再适用。 */
+  basis: string;
   version: string;
   commit?: string;
   manifest: WirePluginManifest;
@@ -1000,6 +1008,16 @@ function diffManifests(
   return changes;
 }
 
+/** 目录里一条插件此刻是哪个版本。 */
+function catalogBasis(entry?: RawCatalogEntry, commit?: string): string {
+  return JSON.stringify([
+    commit ?? "",
+    entry?.version ?? "",
+    entry?.archive ?? "",
+    entry?.sha256 ?? "",
+  ]);
+}
+
 function computeUpdateAvailable(
   row: WorkspacePluginRow,
   entry: RawCatalogEntry | undefined,
@@ -1007,7 +1025,11 @@ function computeUpdateAvailable(
   installedRows?: Iterable<WorkspacePluginRow>,
   override?: PreviewedUpdateOverride,
 ): PluginUpdateAvailableView | undefined {
-  if (override && override.rowVersion === row.version) {
+  if (
+    override &&
+    override.rowVersion === row.version &&
+    override.basis === catalogBasis(entry, commit)
+  ) {
     const nextVersion = override.version || row.payload.version || "";
     const conflicts =
       override.conflicts ??
@@ -1197,7 +1219,12 @@ export function createConsolePluginsPort(
   const sourceStatusBySyncId = new Map<string, SourceStatus>();
   const catalogEntryByItemId = new Map<
     string,
-    { entry: RawCatalogEntry; commit?: string; source: MarketSourceView }
+    {
+      entry: RawCatalogEntry;
+      commit?: string;
+      source: MarketSourceView;
+      basis: string;
+    }
   >();
   let lastInspectCache: CachedInspectEntry | null = null;
   let lastServerGitPreview: {
@@ -1206,14 +1233,8 @@ export function createConsolePluginsPort(
     path: string;
     preview: WireServerPreview<WirePluginManifest>;
   } | null = null;
-  const marketPreviewCache = new Map<
-    string,
-    WireServerPreview<WirePluginManifest>
-  >();
-  const updatePreviewCache = new Map<
-    string,
-    WireServerPreview<WirePluginManifest>
-  >();
+  const marketPreviewCache = new Map<string, PendingPreview>();
+  const updatePreviewCache = new Map<string, PendingPreview>();
   /** 市场安装或更新预检发现实际能力超出目录展示时，暂存真实清单供刷新后展示与二次确认。 */
   const marketOverrideByKey = new Map<string, PreviewedCatalogOverride>();
   const updateOverrideBySyncId = new Map<string, PreviewedUpdateOverride>();
@@ -1608,10 +1629,15 @@ export function createConsolePluginsPort(
     ) => {
       for (const entry of entries ?? []) {
         const id = `${source.syncId}:${kind}:${entry.id}`;
-        const marketOverride =
-          kind === "plugin"
+        const installed =
+          kind === "plugin" ? installedByKey.get(entry.id) : undefined;
+        const basis = catalogBasis(entry, doc.commit);
+        const previewed =
+          kind === "plugin" && !installed
             ? marketOverrideByKey.get(`${source.syncId}:${entry.id}`)
             : undefined;
+        const marketOverride =
+          previewed?.basis === basis ? previewed : undefined;
         const effectiveEntry: RawCatalogEntry = marketOverride
           ? {
               ...entry,
@@ -1638,8 +1664,6 @@ export function createConsolePluginsPort(
           .filter((c) => c.required)
           .map((c) => c.title || c.key);
 
-        const installed =
-          kind === "plugin" ? installedByKey.get(effectiveEntry.id) : undefined;
         const updateAvailable =
           installed &&
           isSamePluginSource(
@@ -1667,6 +1691,7 @@ export function createConsolePluginsPort(
           entry: effectiveEntry,
           commit: effectiveCommit,
           source,
+          basis,
         });
 
         items.push({
@@ -2447,7 +2472,10 @@ export function createConsolePluginsPort(
           ...(item.sourceSyncId ? { source_sync_id: item.sourceSyncId } : {}),
         };
 
-        let preview = marketPreviewCache.get(item.id);
+        const previewBasis = JSON.stringify(previewSource);
+        const pending = marketPreviewCache.get(item.id);
+        let preview =
+          pending?.basis === previewBasis ? pending.preview : undefined;
         if (!preview) {
           try {
             preview = await serverInstall.preview<WirePluginManifest>({
@@ -2476,6 +2504,7 @@ export function createConsolePluginsPort(
           previewHasUnshownCapabilities(shownCapabilities, preview.manifest)
         ) {
           marketOverrideByKey.set(`${item.sourceSyncId}:${item.key}`, {
+            basis: cached?.basis ?? "",
             version: preview.version,
             commit: preview.source.commit,
             manifest: preview.manifest,
@@ -2488,7 +2517,10 @@ export function createConsolePluginsPort(
         if (
           !conflictsCoveredByReplace(preview.conflicts, input.replaceSyncIds)
         ) {
-          marketPreviewCache.set(item.id, preview);
+          marketPreviewCache.set(item.id, {
+            basis: previewBasis,
+            preview,
+          });
           throw new ClaimConflictError(
             wireClaimConflictsToView(preview.conflicts) ?? [],
           );
@@ -2513,7 +2545,10 @@ export function createConsolePluginsPort(
           return { syncId: res.sync_id };
         } catch (err) {
           if (err instanceof ClaimConflictError) {
-            marketPreviewCache.set(item.id, preview);
+            marketPreviewCache.set(item.id, {
+              basis: previewBasis,
+              preview,
+            });
             throw err;
           }
           if (isPreviewStaleError(err)) {
@@ -2631,7 +2666,11 @@ export function createConsolePluginsPort(
       const runServerUpdate = async (
         sourceOverride?: WireServerSourceRef,
       ): Promise<PluginView> => {
-        let preview = updatePreviewCache.get(syncId);
+        const basis = catalogBasis(cachedEntry?.entry, cachedEntry?.commit);
+        const previewBasis = `${row.version}:${basis}`;
+        const pending = updatePreviewCache.get(syncId);
+        let preview =
+          pending?.basis === previewBasis ? pending.preview : undefined;
         if (!preview) {
           const baseSrc = sourceOverride ?? row.payload.source;
           const nextEntry = cachedEntry?.entry;
@@ -2683,6 +2722,7 @@ export function createConsolePluginsPort(
           updatePreviewHasUnshownChanges(shownUpdate?.changes, preview.changes)
         ) {
           updateOverrideBySyncId.set(syncId, {
+            basis,
             rowVersion: row.version,
             version: preview.version,
             commit: preview.source.commit,
@@ -2697,7 +2737,7 @@ export function createConsolePluginsPort(
         if (
           !conflictsCoveredByReplace(preview.conflicts, options?.replaceSyncIds)
         ) {
-          updatePreviewCache.set(syncId, preview);
+          updatePreviewCache.set(syncId, { basis: previewBasis, preview });
           throw new ClaimConflictError(
             wireClaimConflictsToView(preview.conflicts) ?? [],
           );
@@ -2717,7 +2757,7 @@ export function createConsolePluginsPort(
           updateOverrideBySyncId.delete(syncId);
         } catch (err) {
           if (err instanceof ClaimConflictError) {
-            updatePreviewCache.set(syncId, preview);
+            updatePreviewCache.set(syncId, { basis: previewBasis, preview });
             throw err;
           }
           if (isPreviewStaleError(err)) {

@@ -376,11 +376,12 @@ export function wirePluginChangesToDiff(
         });
         break;
       case "server_changed":
+        // 与桌面端 plugin_svc 的 convertDiffChanges 相同：看得出是地址还是命令、从什么改成什么。
         out.push({
-          kind: "command",
-          action: "changed",
+          kind: /^https?:\/\//.test(ch.new ?? "") ? "url" : "command",
+          action: ch.old ? "changed" : "added",
           label: ch.target ?? "",
-          detail: ch.new || ch.old || undefined,
+          detail: ch.old ? `${ch.old} -> ${ch.new ?? ""}` : ch.new || undefined,
         });
         break;
       case "domain_added":

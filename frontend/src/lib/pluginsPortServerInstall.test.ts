@@ -13,6 +13,7 @@ import {
   PLUGIN_UI_ERROR_MAP,
   PLUGIN_UI_SERVER_TIMEOUT_MS,
   mapPluginUIServerError,
+  wirePluginChangesToDiff,
 } from "@/lib/pluginsPortServerInstall";
 import { withRelayClient } from "@/lib/relayClientPool";
 
@@ -110,6 +111,30 @@ beforeEach(async () => {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+describe("wirePluginChangesToDiff", () => {
+  it("says whether a server is new or changed, from what to what, and tells an address from a command", () => {
+    expect(
+      wirePluginChangesToDiff([
+        { kind: "server_changed", target: "api", new: "https://b.example/mcp" },
+        { kind: "server_changed", target: "cli", old: "node a", new: "node b" },
+      ]),
+    ).toEqual([
+      {
+        kind: "url",
+        action: "added",
+        label: "api",
+        detail: "https://b.example/mcp",
+      },
+      {
+        kind: "command",
+        action: "changed",
+        label: "cli",
+        detail: "node a -> node b",
+      },
+    ]);
+  });
 });
 
 describe("pluginsPort server install path for UI plugins", () => {
@@ -893,6 +918,211 @@ describe("pluginsPort server install path for UI plugins", () => {
     const resReduced = await port.installFromMarket({ item: itemBefore });
     expect(resReduced).toEqual({ syncId: "plug-ui-1" });
     expect(installCalls).toBe(2);
+  });
+
+  it("Given a conflict was shown and cancelled, When the source publishes a newer version, Then the next confirmation installs what is on screen", async () => {
+    const holder = makeSyncedUIPlugin({
+      sync_id: "plug-old",
+      payload: {
+        ...makeSyncedUIPlugin().payload,
+        key: "old-plot",
+        name: "Old Plot",
+        source: { type: "git", url: "https://example.com/old/plot" },
+      },
+    });
+    let commit = "cat-1";
+    let version = "1.2.0";
+    const installs: Array<{ source: { commit?: string } }> = [];
+    mockedApi.mockImplementation(async (path: string, init?: ApiInit) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      if (path === "/v1/devices") return { devices: [] };
+      if (path === "/v1/devices/facts") return { devices: [] };
+      if (path === "/v1/workspace/plugin-sources") return { sources: [] };
+      if (path === "/v1/workspace/plugins") return { plugins: [holder] };
+      if (path === "/v1/market/official") {
+        return {
+          fetchedAt: 1700000000000,
+          catalog: {
+            commit,
+            plugins: [
+              {
+                id: "acme-plot",
+                display_name: "Acme Plot",
+                version,
+                path: "plugins/acme-plot",
+                manifest: makeUIPluginPreview().manifest,
+              },
+            ],
+          },
+        };
+      }
+      if (path === "/v1/plugins/preview") {
+        return makeUIPluginPreview({
+          version,
+          source: body.source,
+          conflicts: [
+            {
+              sync_id: "plug-old",
+              name: "Old Plot",
+              claims: [{ placement: "tag", name: "acme-plot" }],
+            },
+          ],
+        });
+      }
+      if (path === "/v1/plugins/install") {
+        installs.push(body);
+        return { sync_id: "plug-ui-1", version: 1 };
+      }
+      throw new Error(`unexpected api: ${path}`);
+    });
+
+    const port = createConsolePluginsPort();
+    const itemOf = async () =>
+      (await port.getCatalog()).items.find((i) => i.key === "acme-plot")!;
+    await expect(
+      port.installFromMarket({ item: await itemOf() }),
+    ).rejects.toMatchObject({ code: "claim_conflict" });
+
+    commit = "cat-2";
+    version = "1.3.0";
+    const item = await itemOf();
+    expect(item.version).toBe("1.3.0");
+    await port.installFromMarket({ item, replaceSyncIds: ["plug-old"] });
+
+    expect(installs.map((body) => body.source.commit)).toEqual(["cat-2"]);
+  });
+
+  it("Given an update conflict was shown and cancelled, When a newer version is published, Then the next confirmation previews again and installs that version", async () => {
+    const official = {
+      type: "git",
+      url: "https://github.com/agentre-hub/extensions",
+      commit: "old111",
+      path: "plugins/acme-plot",
+      source_sync_id: "__official__",
+    };
+    let row = makeSyncedUIPlugin({
+      payload: { ...makeSyncedUIPlugin().payload, source: official },
+    });
+    let commit = "cat-1";
+    let version = "1.3.0";
+    const installs: Array<{ source: { commit?: string } }> = [];
+    mockedApi.mockImplementation(async (path: string, init?: ApiInit) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      if (path === "/v1/devices") return { devices: [] };
+      if (path === "/v1/devices/facts") return { devices: [] };
+      if (path === "/v1/workspace/plugin-sources") return { sources: [] };
+      if (path === "/v1/workspace/plugins") return { plugins: [row] };
+      if (path === "/v1/market/official") {
+        return {
+          fetchedAt: 1700000000000,
+          catalog: {
+            commit,
+            plugins: [
+              {
+                id: "acme-plot",
+                version,
+                path: "plugins/acme-plot",
+                manifest: makeUIPluginPreview().manifest,
+              },
+            ],
+          },
+        };
+      }
+      if (path === "/v1/plugins/preview") {
+        return makeUIPluginPreview({
+          version,
+          source: { ...official, commit },
+          conflicts: [
+            {
+              sync_id: "plug-old",
+              name: "Old Plot",
+              claims: [{ placement: "tag", name: "acme-plot" }],
+            },
+          ],
+        });
+      }
+      if (path === "/v1/plugins/install") {
+        installs.push(body);
+        row = {
+          ...row,
+          version: row.version + 1,
+          payload: { ...row.payload, version, source: body.source },
+        };
+        return { sync_id: row.sync_id, version: row.version };
+      }
+      throw new Error(`unexpected api: ${path}`);
+    });
+
+    const port = createConsolePluginsPort();
+    await port.getCatalog();
+    await port.listPlugins();
+    await expect(port.updatePlugin("plug-ui-1")).rejects.toMatchObject({
+      code: "claim_conflict",
+    });
+
+    commit = "cat-2";
+    version = "1.4.0";
+    await port.getCatalog();
+    await port.updatePlugin("plug-ui-1", { replaceSyncIds: ["plug-old"] });
+
+    expect(installs.map((body) => body.source.commit)).toEqual(["cat-2"]);
+  });
+
+  it("Given a preview replaced what the market shows, When the source publishes a newer version, Then the market shows and installs that version", async () => {
+    let commit = "cat-1";
+    let version = "1.2.0";
+    const manifest = makeUIPluginPreview().manifest;
+    const listed = {
+      ...manifest,
+      ui: { ...manifest.ui, actions: ["expand"] },
+    };
+    const installs: Array<{ source: { commit?: string } }> = [];
+    mockedApi.mockImplementation(async (path: string, init?: ApiInit) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      if (path === "/v1/devices") return { devices: [] };
+      if (path === "/v1/devices/facts") return { devices: [] };
+      if (path === "/v1/workspace/plugin-sources") return { sources: [] };
+      if (path === "/v1/workspace/plugins") return { plugins: [] };
+      if (path === "/v1/market/official") {
+        return {
+          fetchedAt: 1700000000000,
+          catalog: {
+            commit,
+            plugins: [
+              {
+                id: "acme-plot",
+                version,
+                path: "plugins/acme-plot",
+                manifest: commit === "cat-1" ? listed : manifest,
+              },
+            ],
+          },
+        };
+      }
+      if (path === "/v1/plugins/preview") {
+        return makeUIPluginPreview({ version, source: body.source });
+      }
+      if (path === "/v1/plugins/install") {
+        installs.push(body);
+        return { sync_id: "plug-ui-1", version: 1 };
+      }
+      throw new Error(`unexpected api: ${path}`);
+    });
+
+    const port = createConsolePluginsPort();
+    const itemOf = async () =>
+      (await port.getCatalog()).items.find((i) => i.key === "acme-plot")!;
+    await expect(
+      port.installFromMarket({ item: await itemOf() }),
+    ).rejects.toMatchObject({ code: "update_confirm_required" });
+    expect((await itemOf()).ui?.actions).toEqual(["expand", "message"]);
+
+    commit = "cat-2";
+    version = "1.3.0";
+    const item = await itemOf();
+    expect(item.version).toBe("1.3.0");
+    await port.installFromMarket({ item });
+    expect(installs.map((body) => body.source.commit)).toEqual(["cat-2"]);
   });
 
   it("refuses updatePlugin when preview.changes contains unshown changes, refreshes cached entry, and accepts after refresh", async () => {
