@@ -439,6 +439,12 @@ func TestApply_PreviewFrames_AreDroppedSilently(t *testing.T) {
 	for _, token := range []string{"你", "好", "呀"} {
 		require.NoError(t, r.mirror.Apply(ctx, previewNotification(conv42, token)))
 	}
+	// CLI 在轮次之间报的提示（下一句预测、改名）同样只在当下有用。
+	require.NoError(t, r.mirror.Apply(ctx, &agentrewire.RpcNotification{Payload: &agentrewire.RpcNotification_SessionHint{
+		SessionHint: &agentrewire.SessionHintNotification{
+			ConversationId: conv42, Hint: &agentrewire.SessionHintNotification_PromptSuggestion{PromptSuggestion: "跑一下测试"},
+		},
+	}}))
 
 	require.Empty(t, r.seqs(), "预览帧一行都不该落库")
 	require.Zero(t, logs.Len(), "预览帧不带 seq 是常态，不是异常，不该打告警")
