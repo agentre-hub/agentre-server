@@ -28,11 +28,11 @@ import {
   rpcMethods,
 } from "@agentre-hub/agentre-wire";
 import {
+  BrowserRouter,
   MemoryRouter,
   Route,
   Routes,
   useLocation,
-  useNavigate,
 } from "react-router-dom";
 import {
   afterAll,
@@ -3008,14 +3008,8 @@ describe("手机上新对话各步骤进历史", () => {
   const originalMatchMedia = window.matchMedia;
 
   function HistoryProbe() {
-    const navigate = useNavigate();
     const location = useLocation();
-    return (
-      <>
-        <span data-testid="history-path">{location.pathname}</span>
-        <button onClick={() => navigate(-1)}>system-back</button>
-      </>
-    );
+    return <span data-testid="history-path">{location.pathname}</span>;
   }
 
   beforeEach(() => {
@@ -3036,11 +3030,16 @@ describe("手机上新对话各步骤进历史", () => {
 
   afterEach(() => {
     window.matchMedia = originalMatchMedia;
+    window.history.replaceState(null, "", "/");
   });
 
+  // 真实的浏览器历史：弹层刚露面、它那条记号还没提交到页面时就按返回，靠 popstate 认，
+  // MemoryRouter 没有这个事件。
   function renderWithHistory() {
+    window.history.replaceState(null, "", "/prev");
+    window.history.pushState(null, "", "/chat");
     return render(
-      <MemoryRouter initialEntries={["/prev", "/chat"]} initialIndex={1}>
+      <BrowserRouter>
         <ThemeProvider>
           <HistoryProbe />
           <Routes>
@@ -3048,10 +3047,10 @@ describe("手机上新对话各步骤进历史", () => {
             <Route path="/chat/:conversationId?" element={<Chat />} />
           </Routes>
         </ThemeProvider>
-      </MemoryRouter>,
+      </BrowserRouter>,
     );
   }
-  const systemBack = () => fireEvent.click(screen.getByText("system-back"));
+  const systemBack = () => act(() => window.history.back());
   const historyPath = () => screen.getByTestId("history-path").textContent;
 
   async function openFromList() {
@@ -3093,7 +3092,7 @@ describe("手机上新对话各步骤进历史", () => {
     );
     expect(historyPath()).toBe("/chat");
     systemBack();
-    expect(historyPath()).toBe("/prev");
+    await waitFor(() => expect(historyPath()).toBe("/prev"));
   });
 
   it("页头 ‹ 回列表后，历史没有多留的一条：再返回就是上一页", async () => {
@@ -3103,7 +3102,7 @@ describe("手机上新对话各步骤进历史", () => {
       expect(screen.queryByTestId("draft-session")).toBeNull(),
     );
     systemBack();
-    expect(historyPath()).toBe("/prev");
+    await waitFor(() => expect(historyPath()).toBe("/prev"));
   });
 
   it("发出第一句落到会话页：草稿的记号被会话地址换掉，历史里没有带记号的残留", async () => {
@@ -3130,7 +3129,7 @@ describe("手机上新对话各步骤进历史", () => {
     await waitFor(() => expect(historyPath()).toBe("/chat"));
     expect(screen.queryByTestId("draft-session")).toBeNull();
     systemBack();
-    expect(historyPath()).toBe("/prev");
+    await waitFor(() => expect(historyPath()).toBe("/prev"));
   });
 
   it("桌面宽度不碰历史", async () => {
@@ -3140,7 +3139,7 @@ describe("手机上新对话各步骤进历史", () => {
     fireEvent.click(await agentChip());
     await screen.findByRole("listbox");
     systemBack();
-    expect(historyPath()).toBe("/prev");
+    await waitFor(() => expect(historyPath()).toBe("/prev"));
   });
 });
 

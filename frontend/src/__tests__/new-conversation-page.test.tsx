@@ -444,6 +444,27 @@ describe("打开就能写", () => {
 
       expect(screen.getByRole("listbox")).toBeTruthy();
     });
+
+    it("输入框刚摆出来就去开选择列表，列表不被随后的聚焦关掉", async () => {
+      phone();
+      renderAt("/chat?compose=1");
+      const chip = await agentChip();
+      // 轮询赶不上：输入框进到页面里的那一刻就点。
+      const clicked = new Promise<void>((resolve) => {
+        const observer = new MutationObserver(() => {
+          if (!document.querySelector("[contenteditable='true']")) return;
+          observer.disconnect();
+          fireEvent.click(chip);
+          resolve();
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+      });
+
+      await composerArrives();
+      await clicked;
+
+      expect(screen.getByRole("listbox")).toBeTruthy();
+    });
   });
 
   it("沿用本设备上次发出时的 Agent 与项目；记着的已经不在时跳到下一条规则", async () => {

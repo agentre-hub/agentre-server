@@ -192,13 +192,17 @@ export function DraftSession({
   const composerModule = useSessionComposerModule();
   /*
     输入框那一块是晚到的。到的时候人若已经在搜索框里打字，或打开了一个选择层，就不去
-    抢焦点（选择层失焦会被关掉）。只在它到的那一刻定一次。
+    抢焦点（选择层失焦会被关掉）。看和放在同一刻做：编辑器自己的自动聚焦晚一两帧，那
+    中间打开的选择层照样会被它关掉。
   */
   const [focusAtOpen] = useState(() => document.activeElement);
-  const [takesFocus, setTakesFocus] = useState<boolean | null>(null);
-  if (composerModule && takesFocus === null) {
-    setTakesFocus(!focusIsTaken(focusAtOpen));
-  }
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!composerModule || focusIsTaken(focusAtOpen)) return;
+    rootRef.current
+      ?.querySelector<HTMLElement>("[contenteditable='true']")
+      ?.focus();
+  }, [composerModule, focusAtOpen]);
   /**
    * 输入框整条草稿的句柄（那句话 + 贴的图）。
    *
@@ -992,6 +996,7 @@ export function DraftSession({
 
   return (
     <div
+      ref={rootRef}
       data-testid="draft-session"
       // 重算期间摆的还是上一份计划：读屏据此不把它当定论。
       aria-busy={(agentSyncId !== "" && !settled) || undefined}
@@ -1066,7 +1071,6 @@ export function DraftSession({
                   // 新对话草稿全账号一份：退出、重载都不丢，发出或清空才清除。
                   draftKey={NEW_CONVERSATION_DRAFT_KEY}
                   onDraftChange={onDraftChange}
-                  autoFocusOnMount={takesFocus === true}
                   // 手机用触屏档（回车换行、空时胶囊），与对话页同一个输入框形态。
                   touch={oneRow}
                   disabled={busy}

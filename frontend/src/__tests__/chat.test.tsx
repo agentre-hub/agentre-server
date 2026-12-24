@@ -3395,10 +3395,12 @@ describe("对话页：子项目的 ＋", () => {
 
     const draft = await screen.findByTestId("draft-session");
     expect(
-      within(draft).getByRole("button", { name: /^Agent: 后端 Agent$/ }),
+      await within(draft).findByRole("button", { name: /^Agent: 后端 Agent$/ }),
     ).toBeTruthy();
     expect(
-      within(draft).getByRole("button", { name: /^Project: .*frontend$/ }),
+      await within(draft).findByRole("button", {
+        name: /^Project: .*frontend$/,
+      }),
     ).toBeTruthy();
   });
 });
@@ -3427,7 +3429,7 @@ describe("对话页：Agent 组头的 ＋", () => {
     // 落到的是草稿本身（compose 的 draft 档），不是「挑一个 Agent」那一屏。
     const draft = await screen.findByTestId("draft-session");
     expect(
-      within(draft).getByRole("button", { name: /^Agent: 后端 Agent$/ }),
+      await within(draft).findByRole("button", { name: /^Agent: 后端 Agent$/ }),
     ).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
   });

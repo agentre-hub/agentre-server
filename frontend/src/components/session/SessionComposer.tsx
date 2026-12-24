@@ -109,7 +109,6 @@ export default function SessionComposer({
   onAppendEdited,
   draftKey: draftKeyProp,
   onDraftChange,
-  autoFocusOnMount,
   leadingSlot,
   trailingSlot,
 }: {
@@ -224,8 +223,6 @@ export default function SessionComposer({
   draftKey?: string;
   /** 草稿每次变化也报给宿主（新建对话页据此收起下方的内容）。 */
   onDraftChange?: (draft: Draft) => void;
-  /** 挂上就把焦点放进输入框。 */
-  autoFocusOnMount?: boolean;
   /** 整格替换底栏左侧（权限与模型那两颗）/ 右侧（计量与力度）。新建对话页用。 */
   leadingSlot?: ReactNode;
   trailingSlot?: ReactNode;
@@ -301,7 +298,6 @@ export default function SessionComposer({
           topSlot={queueSlot}
           disabled={disabled}
           sendBlocked={sendBlocked}
-          autoFocusOnMount={autoFocusOnMount}
           sending={sending}
           running={running}
           runningDelivery={runningDelivery}
