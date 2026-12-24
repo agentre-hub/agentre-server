@@ -58,6 +58,10 @@ func TestRelayDaemon_GivenTheSignalSubscriptionFails_ThenRPCForwardingStillWorks
 	require.Equal(t, relay_svc.SignalChannelID, closedChannel)
 	require.Empty(t, closedFrame)
 
+	// 那两帧在 AttachDaemon 之前就发出，读到它们不代表这台 daemon 已经挂上；抢在挂接
+	// 之前发出的请求永远到不了它这一侧。
+	receiveWithin(t, svc.registered, relayWait, "信号订阅失败之后 daemon 没有登记在线")
+
 	// 连接照常服务 RPC：普通通道开得起来、帧转发得出去。
 	client, response, err := protobufRelayDialer.Dial(wsURL(server.URL, "/v1/relay/client"),
 		http.Header{"Authorization": {"Bearer " + deviceToken(7, 4, device_entity.KindDesktop)}})
