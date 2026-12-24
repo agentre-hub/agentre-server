@@ -491,12 +491,18 @@ func TestAttentionCounts_AsksTheDatabaseToCountRatherThanFetching(t *testing.T) 
 
 	mSummary.EXPECT().CountAttention(ctx, agent_session_repo.SummaryQuery{UserID: 7}).
 		Return(agent_session_repo.AttentionCounts{NeedsAttention: 3, Unread: 5}, nil)
+	mSummary.EXPECT().CountWaitingByMachine(ctx, agent_session_repo.SummaryQuery{UserID: 7}).
+		Return(map[string]int64{"fp-a": 2, "fp-b": 1}, nil)
+	stub := stubPresence(t, map[string]bool{"fp-a": true, "fp-b": false}, nil)
 
 	got, err := svc.AttentionCounts(ctx, 7)
 
 	require.NoError(t, err)
 	assert.Equal(t, int64(3), got.NeedsAttention)
+	assert.Equal(t, int64(2), got.NeedsAttentionOnline)
 	assert.Equal(t, int64(5), got.Unread)
+	assert.Equal(t, 1, stub.calls)
+	assert.Equal(t, []string{"fp-a", "fp-b"}, stub.fingerprints)
 }
 
 // TestAttentionCounts_NothingWaitingIsZeroNotAnError 守空账号：0 是一个答案。
@@ -507,12 +513,15 @@ func TestAttentionCounts_NothingWaitingIsZeroNotAnError(t *testing.T) {
 
 	mSummary.EXPECT().CountAttention(ctx, gomock.Any()).
 		Return(agent_session_repo.AttentionCounts{}, nil)
+	stub := stubPresence(t, nil, nil)
 
 	got, err := svc.AttentionCounts(ctx, 7)
 
 	require.NoError(t, err)
 	assert.Zero(t, got.NeedsAttention)
+	assert.Zero(t, got.NeedsAttentionOnline)
 	assert.Zero(t, got.Unread)
+	assert.Zero(t, stub.calls, "没有等待中的对话时不该问在线态")
 }
 
 // 浏览器发起、落在 agentred 上的那条对话：位置那一半的指纹必须是**承载**它的那台

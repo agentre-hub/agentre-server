@@ -230,18 +230,23 @@ type AttentionCountRequest struct {
 	mux.Meta `path:"/v1/agent-sessions/attention-count" method:"GET"`
 }
 
-// AttentionCountResponse 回两个数。
+// AttentionCountResponse 回三个数。
 //
-// 两个而不是一个：角标只有一个数字位，但它底下是两件事——「有东西挡在那里等你按」
+// 前两个而不是一个：角标只有一个数字位，但它底下是两件事——「有东西挡在那里等你按」
 // 与「有东西你还没看过」。`title` 要把它们分开说（「N 条等你处理 · M 条未读」，
 // 与桌面端状态栏那颗胶囊同构），在服务端合成一个数交出来的话那句话就拆不回来了。
+//
+// NeedsAttentionOnline 是 NeedsAttention 的子集：所在设备此刻在线的等待对话数，
+// 首页标题的「N 件事等你」用它。原有两个数的含义不变。
 //
 // 判据与索引上那几个 chip 共用仓储的 attentionExpr：`unread` 与 `?filter=unread`
 // 数的是同一批行，因此侧栏与 chip 上那两个数**不可能**对不上。
 type AttentionCountResponse struct {
-	// NeedsAttention / Unread 都**没有 omitempty**：侧栏那颗角标只在 > 0 时才画，
-	// 所以 0 会让它整个不出现，那是对的；但字段必须在。省掉之后「没人等你」与
-	// 「这次没问出来」在线上长得一模一样，而前端对这两件事该做的不是同一件。
-	NeedsAttention int64 `json:"needs_attention"`
-	Unread         int64 `json:"unread"`
+	// NeedsAttention / NeedsAttentionOnline / Unread 都**没有 omitempty**：侧栏那颗
+	// 角标只在 > 0 时才画，所以 0 会让它整个不出现，那是对的；但字段必须在。省掉
+	// 之后「没人等你」与「这次没问出来」在线上长得一模一样，而前端对这两件事该做
+	// 的不是同一件。
+	NeedsAttention       int64 `json:"needs_attention"`
+	NeedsAttentionOnline int64 `json:"needs_attention_online"`
+	Unread               int64 `json:"unread"`
 }

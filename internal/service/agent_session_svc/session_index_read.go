@@ -18,6 +18,8 @@ import (
 	"strings"
 
 	"github.com/cago-frame/cago/pkg/i18n"
+	"github.com/cago-frame/cago/pkg/logger"
+	"go.uber.org/zap"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/agent_session_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
@@ -25,6 +27,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
+	"github.com/agentre-hub/agentre-server/internal/service/relay_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 )
 
@@ -725,7 +728,31 @@ func (s *sessionReadSvc) markRemovedDevices(
 	return nil
 }
 
-// AttentionCounts 把两档的判据原样交给仓储去数。
+// presenceProbe 读一批机器的在线态（relay_svc 的批量 DaemonsOnline）；读不出来的格答离线。
+// 做成变量只为测试可换；默认实现见 relayPresence。
+var presenceProbe = relayPresence
+
+func relayPresence(ctx context.Context, userID int64, fps []string) ([]bool, error) {
+	svc := relay_svc.Default()
+	if batch, ok := svc.(interface {
+		DaemonsOnline(ctx context.Context, accountID int64, fingerprints []string) ([]bool, error)
+	}); ok {
+		return batch.DaemonsOnline(ctx, userID, fps)
+	}
+	out := make([]bool, len(fps))
+	var firstErr error
+	for i, fp := range fps {
+		on, err := svc.IsDaemonOnline(ctx, userID, fp)
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+		out[i] = err == nil && on
+	}
+	return out, firstErr
+}
+
+// AttentionCounts 把两档的判据原样交给仓储去数，再把「等你处理」里所在设备在线的
+// 那部分数出来。
 //
 // 判据不在这里重写：attentionExpr 住在 agent_session_repo 那一侧，索引的 chip 与这颗
 // 角标因此必然是同一批行。在这里另写一遍 `WaitingForInput == true` 会让两者在下一次
@@ -733,9 +760,47 @@ func (s *sessionReadSvc) markRemovedDevices(
 func (s *sessionReadSvc) AttentionCounts(
 	ctx context.Context, userID int64,
 ) (agent_session_repo.AttentionCounts, error) {
-	return agent_session_repo.Summary().CountAttention(ctx, agent_session_repo.SummaryQuery{
-		UserID: userID,
-	})
+	q := agent_session_repo.SummaryQuery{UserID: userID}
+	summary := agent_session_repo.Summary()
+	counts, err := summary.CountAttention(ctx, q)
+	if err != nil {
+		return agent_session_repo.AttentionCounts{}, err
+	}
+	// 没有对话在等就不问在线态，也不重复查一次分组。
+	if counts.NeedsAttention == 0 {
+		return counts, nil
+	}
+	attentionRepo, ok := summary.(agent_session_repo.SummaryAttentionRepo)
+	if !ok {
+		return agent_session_repo.AttentionCounts{}, fmt.Errorf(
+			"agent_session_svc.AttentionCounts: summary repo lacks CountWaitingByMachine")
+	}
+	waiting, err := attentionRepo.CountWaitingByMachine(ctx, q)
+	if err != nil {
+		return agent_session_repo.AttentionCounts{}, err
+	}
+	var fps []string
+	for fp, n := range waiting {
+		if fp != "" && n > 0 {
+			fps = append(fps, fp)
+		}
+	}
+	if len(fps) == 0 {
+		return counts, nil
+	}
+	sort.Strings(fps)
+	online, perr := presenceProbe(ctx, userID, fps)
+	if perr != nil {
+		// 在线态只是把「等你」再分出一档：读不出来就按离线算，不挡端点。
+		logger.Ctx(ctx).Warn("agent_session_svc.AttentionCounts: presence unavailable",
+			zap.Int64("userId", userID), zap.Int("machines", len(fps)), zap.Error(perr))
+	}
+	for i, fp := range fps {
+		if perr == nil && i < len(online) && online[i] {
+			counts.NeedsAttentionOnline += waiting[fp]
+		}
+	}
+	return counts, nil
 }
 
 // LookupSaved 按一批 conversation_id 批量读账号里已保存对话的摘要（账号隔离、去重、忽略未知标识）。

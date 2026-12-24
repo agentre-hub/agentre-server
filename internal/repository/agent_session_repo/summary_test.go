@@ -521,6 +521,29 @@ func TestCountAttention_EmptyAccountIsZeroNotAnError(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
+// 「等你处理」按承载机器分组：首页标题要知道其中几台机器此刻在线，所以判据仍走
+// attentionExpr(AttentionNeedsAttention)，分组键与 CountSummariesByMachine 相同。
+func TestCountWaitingByMachine_GroupsWaitingByHostingMachine(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+	r := NewSummary().(SummaryAttentionRepo)
+
+	mock.ExpectQuery(regexp.QuoteMeta(
+		"SELECT " + machineFingerprintExpr + " AS group_key, count(*) AS total " +
+			"FROM `agent_sessions` " + savesJoinSQL +
+			" WHERE agent_sessions.user_id=? AND waiting_for_input=?" +
+			" GROUP BY " + machineFingerprintExpr,
+	)).
+		WithArgs(int64(7), true).
+		WillReturnRows(sqlmock.NewRows([]string{"group_key", "total"}).
+			AddRow("fp-agentred", int64(2)).
+			AddRow("fp-desktop", int64(1)))
+
+	got, err := r.CountWaitingByMachine(ctx, SummaryQuery{UserID: 7})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int64{"fp-agentred": 2, "fp-desktop": 1}, got)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
 // 五档 attention 的 SQL 判据与共享包 `computeAttention` 使用同一组事实。运行筛选
 // 是生命周期集合，因此可与 needs_attention 重叠；error / unread 仍按共享 attention
 // 优先级排除更强理由，避免侧栏 attention 计数重复。

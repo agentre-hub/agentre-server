@@ -219,6 +219,222 @@ func (mr *MockSummaryRepoMockRecorder) UpsertSummary(ctx, s any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpsertSummary", reflect.TypeOf((*MockSummaryRepo)(nil).UpsertSummary), ctx, s)
 }
 
+// MockSummaryAttentionRepo is a mock of SummaryAttentionRepo interface.
+type MockSummaryAttentionRepo struct {
+	ctrl     *gomock.Controller
+	recorder *MockSummaryAttentionRepoMockRecorder
+	isgomock struct{}
+}
+
+// MockSummaryAttentionRepoMockRecorder is the mock recorder for MockSummaryAttentionRepo.
+type MockSummaryAttentionRepoMockRecorder struct {
+	mock *MockSummaryAttentionRepo
+}
+
+// NewMockSummaryAttentionRepo creates a new mock instance.
+func NewMockSummaryAttentionRepo(ctrl *gomock.Controller) *MockSummaryAttentionRepo {
+	mock := &MockSummaryAttentionRepo{ctrl: ctrl}
+	mock.recorder = &MockSummaryAttentionRepoMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockSummaryAttentionRepo) EXPECT() *MockSummaryAttentionRepoMockRecorder {
+	return m.recorder
+}
+
+// CountAttention mocks base method.
+func (m *MockSummaryAttentionRepo) CountAttention(ctx context.Context, q agent_session_repo.SummaryQuery) (agent_session_repo.AttentionCounts, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CountAttention", ctx, q)
+	ret0, _ := ret[0].(agent_session_repo.AttentionCounts)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CountAttention indicates an expected call of CountAttention.
+func (mr *MockSummaryAttentionRepoMockRecorder) CountAttention(ctx, q any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountAttention", reflect.TypeOf((*MockSummaryAttentionRepo)(nil).CountAttention), ctx, q)
+}
+
+// CountSummaries mocks base method.
+func (m *MockSummaryAttentionRepo) CountSummaries(ctx context.Context, q agent_session_repo.SummaryQuery) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CountSummaries", ctx, q)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CountSummaries indicates an expected call of CountSummaries.
+func (mr *MockSummaryAttentionRepoMockRecorder) CountSummaries(ctx, q any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountSummaries", reflect.TypeOf((*MockSummaryAttentionRepo)(nil).CountSummaries), ctx, q)
+}
+
+// CountSummariesByAgent mocks base method.
+func (m *MockSummaryAttentionRepo) CountSummariesByAgent(ctx context.Context, q agent_session_repo.SummaryQuery) (map[string]int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CountSummariesByAgent", ctx, q)
+	ret0, _ := ret[0].(map[string]int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CountSummariesByAgent indicates an expected call of CountSummariesByAgent.
+func (mr *MockSummaryAttentionRepoMockRecorder) CountSummariesByAgent(ctx, q any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountSummariesByAgent", reflect.TypeOf((*MockSummaryAttentionRepo)(nil).CountSummariesByAgent), ctx, q)
+}
+
+// CountSummariesByMachine mocks base method.
+func (m *MockSummaryAttentionRepo) CountSummariesByMachine(ctx context.Context, q agent_session_repo.SummaryQuery) (map[string]int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CountSummariesByMachine", ctx, q)
+	ret0, _ := ret[0].(map[string]int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CountSummariesByMachine indicates an expected call of CountSummariesByMachine.
+func (mr *MockSummaryAttentionRepoMockRecorder) CountSummariesByMachine(ctx, q any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountSummariesByMachine", reflect.TypeOf((*MockSummaryAttentionRepo)(nil).CountSummariesByMachine), ctx, q)
+}
+
+// CountSummariesByProjectKey mocks base method.
+func (m *MockSummaryAttentionRepo) CountSummariesByProjectKey(ctx context.Context, q agent_session_repo.SummaryQuery) ([]agent_session_repo.SummaryProjectKeyCount, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CountSummariesByProjectKey", ctx, q)
+	ret0, _ := ret[0].([]agent_session_repo.SummaryProjectKeyCount)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CountSummariesByProjectKey indicates an expected call of CountSummariesByProjectKey.
+func (mr *MockSummaryAttentionRepoMockRecorder) CountSummariesByProjectKey(ctx, q any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountSummariesByProjectKey", reflect.TypeOf((*MockSummaryAttentionRepo)(nil).CountSummariesByProjectKey), ctx, q)
+}
+
+// CountWaitingByMachine mocks base method.
+func (m *MockSummaryAttentionRepo) CountWaitingByMachine(ctx context.Context, q agent_session_repo.SummaryQuery) (map[string]int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CountWaitingByMachine", ctx, q)
+	ret0, _ := ret[0].(map[string]int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CountWaitingByMachine indicates an expected call of CountWaitingByMachine.
+func (mr *MockSummaryAttentionRepoMockRecorder) CountWaitingByMachine(ctx, q any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountWaitingByMachine", reflect.TypeOf((*MockSummaryAttentionRepo)(nil).CountWaitingByMachine), ctx, q)
+}
+
+// DeleteSummary mocks base method.
+func (m *MockSummaryAttentionRepo) DeleteSummary(ctx context.Context, userID int64, conversationID string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteSummary", ctx, userID, conversationID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// DeleteSummary indicates an expected call of DeleteSummary.
+func (mr *MockSummaryAttentionRepoMockRecorder) DeleteSummary(ctx, userID, conversationID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteSummary", reflect.TypeOf((*MockSummaryAttentionRepo)(nil).DeleteSummary), ctx, userID, conversationID)
+}
+
+// ListImportedProviderSessions mocks base method.
+func (m *MockSummaryAttentionRepo) ListImportedProviderSessions(ctx context.Context, userID int64, fingerprint string) (map[string]string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListImportedProviderSessions", ctx, userID, fingerprint)
+	ret0, _ := ret[0].(map[string]string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListImportedProviderSessions indicates an expected call of ListImportedProviderSessions.
+func (mr *MockSummaryAttentionRepoMockRecorder) ListImportedProviderSessions(ctx, userID, fingerprint any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListImportedProviderSessions", reflect.TypeOf((*MockSummaryAttentionRepo)(nil).ListImportedProviderSessions), ctx, userID, fingerprint)
+}
+
+// ListSummariesByUser mocks base method.
+func (m *MockSummaryAttentionRepo) ListSummariesByUser(ctx context.Context, userID int64) ([]*agent_session_entity.SessionSummary, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListSummariesByUser", ctx, userID)
+	ret0, _ := ret[0].([]*agent_session_entity.SessionSummary)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListSummariesByUser indicates an expected call of ListSummariesByUser.
+func (mr *MockSummaryAttentionRepoMockRecorder) ListSummariesByUser(ctx, userID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListSummariesByUser", reflect.TypeOf((*MockSummaryAttentionRepo)(nil).ListSummariesByUser), ctx, userID)
+}
+
+// ListSummariesPage mocks base method.
+func (m *MockSummaryAttentionRepo) ListSummariesPage(ctx context.Context, q agent_session_repo.SummaryPageQuery) ([]*agent_session_entity.SessionSummary, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListSummariesPage", ctx, q)
+	ret0, _ := ret[0].([]*agent_session_entity.SessionSummary)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListSummariesPage indicates an expected call of ListSummariesPage.
+func (mr *MockSummaryAttentionRepoMockRecorder) ListSummariesPage(ctx, q any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListSummariesPage", reflect.TypeOf((*MockSummaryAttentionRepo)(nil).ListSummariesPage), ctx, q)
+}
+
+// ListSummaryStats mocks base method.
+func (m *MockSummaryAttentionRepo) ListSummaryStats(ctx context.Context, userID int64) ([]agent_session_repo.SummaryStatsRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListSummaryStats", ctx, userID)
+	ret0, _ := ret[0].([]agent_session_repo.SummaryStatsRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListSummaryStats indicates an expected call of ListSummaryStats.
+func (mr *MockSummaryAttentionRepoMockRecorder) ListSummaryStats(ctx, userID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListSummaryStats", reflect.TypeOf((*MockSummaryAttentionRepo)(nil).ListSummaryStats), ctx, userID)
+}
+
+// MarkSummaryRead mocks base method.
+func (m *MockSummaryAttentionRepo) MarkSummaryRead(ctx context.Context, userID int64, conversationID string, at int64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "MarkSummaryRead", ctx, userID, conversationID, at)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// MarkSummaryRead indicates an expected call of MarkSummaryRead.
+func (mr *MockSummaryAttentionRepoMockRecorder) MarkSummaryRead(ctx, userID, conversationID, at any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MarkSummaryRead", reflect.TypeOf((*MockSummaryAttentionRepo)(nil).MarkSummaryRead), ctx, userID, conversationID, at)
+}
+
+// UpsertSummary mocks base method.
+func (m *MockSummaryAttentionRepo) UpsertSummary(ctx context.Context, s *agent_session_entity.SessionSummary) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpsertSummary", ctx, s)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// UpsertSummary indicates an expected call of UpsertSummary.
+func (mr *MockSummaryAttentionRepoMockRecorder) UpsertSummary(ctx, s any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpsertSummary", reflect.TypeOf((*MockSummaryAttentionRepo)(nil).UpsertSummary), ctx, s)
+}
+
 // MockCleanupRepo is a mock of CleanupRepo interface.
 type MockCleanupRepo struct {
 	ctrl     *gomock.Controller
