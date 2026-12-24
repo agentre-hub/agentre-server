@@ -21,6 +21,7 @@ import {
   Routes,
   useLocation,
   useNavigate,
+  type InitialEntry,
 } from "react-router-dom";
 import {
   afterAll,
@@ -34,6 +35,7 @@ import {
 
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 
+import { phoneOpenedFrom } from "@/components/console/phoneNav";
 import { api, ApiError, ApiUnavailableError } from "@/lib/api";
 import { draftStore, useDraftKey } from "@/lib/drafts";
 import { bindAccount } from "@/lib/localStore";
@@ -316,7 +318,7 @@ function HistoryBack() {
   );
 }
 
-function renderChat(entry = "/chat", prev?: string) {
+function renderChat(entry: InitialEntry = "/chat", prev?: string) {
   return render(
     <MemoryRouter
       initialEntries={prev ? [prev, entry] : [entry]}
@@ -1398,6 +1400,30 @@ describe("手机首页：对话列表", () => {
     await waitFor(() =>
       expect(screen.getByTestId("chat-phone-list").scrollTop).toBe(120),
     );
+  });
+
+  it("从首页「全部进行中」进来，再点底部菜单的对话：回到这一页自己的筛选", async () => {
+    stubApi(all);
+    renderChat({
+      pathname: "/chat",
+      search: "?filter=running",
+      state: phoneOpenedFrom("/home"),
+    });
+    await screen.findByText("跑着呢");
+    const pressed = (chip: string) =>
+      screen.getByTestId(`filter-chip-${chip}`).getAttribute("aria-pressed");
+    expect(pressed("running")).toBe("true");
+
+    fireEvent.click(
+      within(
+        screen.getByRole("navigation", { name: "Main navigation" }),
+      ).getByRole("link", { name: /Chat/ }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("chat-location").textContent).toBe("/chat"),
+    );
+    expect(pressed("all")).toBe("true");
+    expect(pressed("running")).toBe("false");
   });
 
   /** 把「未读」那一档的列表请求扣在手里，由用例决定它何时回来、成功还是失败。 */

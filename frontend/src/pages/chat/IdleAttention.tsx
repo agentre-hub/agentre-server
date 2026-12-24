@@ -7,6 +7,7 @@ import { FailureNotice } from "@/components/console";
 import { SessionLine, useNewResults } from "@/components/session/SessionLine";
 import type { NewConvAgent } from "@/components/session/newconv/types";
 import { useAttentionItems } from "@/hooks/use-attention-items";
+import { useNow } from "@/hooks/use-now";
 import { useRecentSessions } from "@/hooks/use-recent-sessions";
 import { describeFailure } from "@/lib/describeFailure";
 import type { DeviceItem } from "@/lib/devices";
@@ -32,6 +33,7 @@ export function IdleAttention({
 }) {
   const { t } = useTranslation();
   const nav = useNavigate();
+  const now = useNow();
   const { search } = useLocation();
   const waiting = useAttentionItems({ active });
   const { items, count, status } = waiting;
@@ -60,6 +62,8 @@ export function IdleAttention({
           </h2>
           <div>
             <AttentionQueue
+              wide
+              now={now}
               items={items}
               readOnly={waiting.readOnly}
               onOpen={(item) => {
@@ -102,6 +106,7 @@ export function IdleAttention({
               key={result.id}
               line={result}
               to={sessionAddress(result.id, {}, search)}
+              now={now}
             />
           ))}
         </section>

@@ -1734,26 +1734,25 @@ describe("开着新对话时还回得去", () => {
 });
 
 /**
- * 项目组头上那颗 ＋ 问的是「**在这个项目里**开对话」（规格 2026-08-20 决策 10），
- * 不是「挑一个 Agent」。它落进草稿时项目必须已经填好——否则那颗 ＋ 与顶栏那颗
- * 「新对话」做的是同一件事，组头这个入口等于在说谎，用户还得再挑一次项目。
+ * 项目组头上那颗 ＋ 只知道项目（规格 2026-12-23「新建对话」）：带着项目直接打开新建对话
+ * 页，不先问 Agent——选哪个 Agent 按页内的规则，之后也在页内换。
  */
 describe("从项目组头的 ＋ 开对话", () => {
-  it("项目与挑的 Agent 一起带进来：计划按它们算，按钮上也是它们，已写的字还在", async () => {
+  it("带上项目直接打开，不先挑 Agent；没有用过的就取项目的成员，已写的字还在", async () => {
     stubReads({}, [{ ...mirroredSession, project_sync_id: "proj-1" }]);
     mockFetchPlan.mockResolvedValue(availablePlan);
     renderChat();
 
     await openDraft();
     await typeInDraft("先写了一句");
+    expect((await projectChip()).textContent).toContain("No project");
 
-    // Radix 的浮层开在 pointerdown 上，不是 click。
-    const add = await screen.findByTestId("project-add-proj-1");
-    fireEvent.pointerDown(add, { button: 0, ctrlKey: false });
-    fireEvent.click(add);
-    fireEvent.click(await screen.findByTestId("project-member-option-agent-1"));
+    fireEvent.click(await screen.findByTestId("project-add-proj-1"));
 
-    expect(await screen.findByTestId("draft-session")).toBeTruthy();
+    await waitFor(async () =>
+      expect((await projectChip()).textContent).toContain("frontend"),
+    );
+    expect(screen.queryByTestId("project-add-popover")).toBeNull();
     await waitFor(() =>
       expect(mockFetchPlan).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1762,7 +1761,6 @@ describe("从项目组头的 ＋ 开对话", () => {
         }),
       ),
     );
-    expect((await projectChip()).textContent).toContain("frontend");
     expect((await agentChip()).textContent).toContain("Backend Agent");
     expect(draftEditable().textContent).toContain("先写了一句");
   });

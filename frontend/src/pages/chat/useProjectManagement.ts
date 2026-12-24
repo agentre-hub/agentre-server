@@ -2,11 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { ProjectHeaderActionsProps } from "@agentre-hub/agentre-ui";
 
-import { membersOfProject } from "@/components/session/newconv/projectMembers";
-import type {
-  NewConvAgent,
-  NewConvProject,
-} from "@/components/session/newconv/types";
+import type { NewConvAgent } from "@/components/session/newconv/types";
 import { createProjectFsPort } from "@/lib/projectFsPort";
 import {
   createProjectCreatePorts,
@@ -28,14 +24,12 @@ import type { ProjectDialogsProps } from "@/pages/chat/ProjectDialogs";
 export interface ProjectManagementInput {
   /** 项目树。写成功后 `reloadProjects` 换的就是这一份。 */
   projects: ApiProject[];
-  /** 账号下的 Agent 名单：成员名、候选与组头那颗 ＋ 都要它。 */
+  /** 账号下的 Agent 名单：成员名与候选都要它。 */
   agents: NewConvAgent[];
-  /** 同一棵树的线上载荷形状（下划线键）；`membersOfProject` 认的是它。 */
-  newConvProjects: NewConvProject[];
   /** 写完之后重取项目树。 */
   reloadProjects: () => void;
-  /** 组头那颗 ＋ 挑定一个 Agent 之后去哪——「点了之后去哪」归页面。 */
-  onNewChat: (agent: NewConvAgent, projectSyncId: string) => void;
+  /** 点了组头那颗 ＋ 之后去哪，归页面。 */
+  onNewChat: (projectSyncId: string) => void;
 }
 
 /** 「对话」页与项目管理那一族之间的全部契约。 */
@@ -64,7 +58,6 @@ export interface ProjectManagement {
 export function useProjectManagement({
   projects,
   agents,
-  newConvProjects,
   reloadProjects,
   onNewChat,
 }: ProjectManagementInput): ProjectManagement {
@@ -185,46 +178,21 @@ export function useProjectManagement({
   );
 
   /**
-   * 组头上那三样动作要用的材料与去处。索引自己既不知道账号里有哪些 Agent，
-   * 也不该替这一页决定「点了之后去哪」，因此由这里给。
+   * 组头上那三样动作要用的材料与去处。索引不该替这一页决定
+   * 「点了之后去哪」，因此由这里给。
    */
   const handlers = useCallback(
     (projectSyncId: string): ProjectHeaderActionsProps | null => {
       const project = projects.find((p) => p.syncId === projectSyncId);
       if (!project) return null;
-      // ＋ 列的是「在这个项目里能找谁开对话」：直接成员 + 继承自祖先项目的成员，
-      // 与新建对话页的 Agent 清单同一条规则（membersOfProject），也与桌面端
-      // project-group-header.tsx 一致。只列直接成员的话，没加过人的子项目里那个 ＋
-      // 永远是一句「还没有成员」——而账号里明明有 Agent 管得着它。
-      const { direct, inherited } = membersOfProject(
-        projectSyncId,
-        newConvProjects,
-        agents,
-      );
-      const member = (a: NewConvAgent, isInherited: boolean) => ({
-        id: a.sync_id,
-        name: a.name,
-        color: a.avatar_color,
-        avatarIconKey: a.avatar_icon,
-        inherited: isInherited,
-      });
-      const members = [
-        ...direct.map((a) => member(a, false)),
-        ...inherited.map((a) => member(a, true)),
-      ];
       return {
         projectId: projectSyncId,
         projectName: project.name,
-        // 这一端手里已经有成员了，回一个已决议的 promise —— 包在**打开浮层之前**
-        // 调它，恰好一个成员时直接开对话、根本不弹。
-        loadMembers: async () => members,
         unconfigured: !project.configured,
         // 这一端既没有终端也没有合并，两条整条不出现（不是置灰）。
         capabilities: { terminal: false, merge: false },
-        onNewChat: (pid, agentSyncId) => {
-          const agent = agents.find((a) => a.sync_id === agentSyncId);
-          if (agent) onNewChat(agent, pid);
-        },
+        // 不给成员：＋ 直接打开新建对话页，Agent 在那一页里定。
+        onNewChat: (pid) => onNewChat(pid),
         onOpenSettings: (pid, focus) => setSettingsFor({ syncId: pid, focus }),
         onNewSubproject: () => openCreateFor(project),
         onDelete: () => {
@@ -239,7 +207,7 @@ export function useProjectManagement({
         },
       };
     },
-    [projects, newConvProjects, agents, onNewChat, openCreateFor],
+    [projects, onNewChat, openCreateFor],
   );
 
   const openCreate = useCallback(() => openCreateFor(null), [openCreateFor]);

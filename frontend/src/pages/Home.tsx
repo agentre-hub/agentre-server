@@ -1,6 +1,6 @@
 import { AttentionQueue, Button, Skeleton, cn } from "@agentre-hub/agentre-ui";
 import { LoaderCircle, Monitor } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 
@@ -26,6 +26,7 @@ import {
   type AttentionItemsState,
 } from "@/hooks/use-attention-items";
 import { useLiveRoster, type LiveRoster } from "@/hooks/use-live-roster";
+import { useNow } from "@/hooks/use-now";
 import {
   useRecentSessions,
   useRunningSessions,
@@ -191,16 +192,6 @@ function HomeContent({
   );
 }
 
-/** 页面开着时「几分钟前」与「今天」要跟着走。 */
-function useNow(): number {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
-}
-
 const statusOf = (source: LiveRoster<unknown>): RosterStatus => ({
   state: source.value ? "ready" : source.error !== null ? "failed" : "loading",
   onRetry: source.reload,
@@ -230,7 +221,6 @@ function Composer({
   const management = useProjectManagement({
     projects: projectList,
     agents: agentList,
-    newConvProjects,
     reloadProjects,
     // 只有对话列表的组头用得到。
     onNewChat: () => {},

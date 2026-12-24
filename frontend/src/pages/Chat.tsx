@@ -284,23 +284,24 @@ export default function Chat() {
    * 筛选胶囊。手机多一档「需要你」，端点不认它：向端点要的是 `dataFilter`，「需要你」
    * 「进行中」再在本地按状态收窄（见 phoneRows）。桌面只会落在端点认的三档里。
    */
-  const linkedRunning = searchParams.get("filter") === "running";
-  const [filter, setFilterState] = useKeptState<PhoneFilter>(
-    // 手机上切到别的页再回来，筛选还在；桌面每次进来从「全部」开始。首页「全部进行中」
-    // 的链接指定了筛选，不算这一页自己的，不记。
-    isMobile && !linkedRunning ? "chat.filter" : null,
-    () => (linkedRunning ? "running" : "all"),
+  // 手机上切到别的页再回来，筛选还在；桌面每次进来从「全部」开始。
+  const [ownFilter, setOwnFilter] = useKeptState<PhoneFilter>(
+    isMobile ? "chat.filter" : null,
+    () => "all",
   );
+  // 首页「全部进行中」的链接指定了筛选：地址上带着它时按它，不算这一页自己的。
+  const linkedRunning = searchParams.get("filter") === "running";
+  const filter = linkedRunning ? "running" : ownFilter;
   /** 自己换了筛选，地址上那个就不作数了。 */
   const setFilter = useCallback(
     (next: PhoneFilter) => {
-      setFilterState(next);
+      setOwnFilter(next);
       if (!linkedRunning) return;
       const params = new URLSearchParams(searchParams);
       params.delete("filter");
       setSearchParams(params, { replace: true });
     },
-    [setFilterState, linkedRunning, searchParams, setSearchParams],
+    [setOwnFilter, linkedRunning, searchParams, setSearchParams],
   );
   const dataFilter = dataFilterOf(filter);
   const [devices, setDevices] = useState<DeviceItem[]>([]);
@@ -706,12 +707,10 @@ export default function Chat() {
 
   /**
    * 项目的增删改整族住在 useProjectManagement 里：它与索引只在项目树、Agent 名单
-   * 这两份数据上碰头，因此借走它们，另外借一条「挑定 Agent 之后去哪」。
+   * 这两份数据上碰头，因此借走它们，另外借一条「点了组头的 ＋ 之后去哪」。
    */
   const onProjectNewChat = useCallback(
-    (agent: NewConvAgent, projectSyncId: string) => {
-      openComposeWith({ agentId: agent.sync_id, projectId: projectSyncId });
-    },
+    (projectSyncId: string) => openComposeWith({ projectId: projectSyncId }),
     [openComposeWith],
   );
   /**
@@ -725,7 +724,6 @@ export default function Chat() {
   const projectManagement = useProjectManagement({
     projects,
     agents,
-    newConvProjects,
     reloadProjects,
     onNewChat: onProjectNewChat,
   });

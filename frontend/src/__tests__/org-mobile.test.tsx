@@ -21,6 +21,7 @@ import { api, ApiError, ApiTimeoutError, ApiUnavailableError } from "@/lib/api";
 import * as accountChannel from "@/lib/accountChannel";
 import i18n from "@/i18n";
 import { ThemeProvider } from "@agentre-hub/agentre-ui";
+import { invalidateRosters } from "@/lib/rosterFetch";
 import Org from "@/pages/Org";
 import type { OrgChartResponse } from "@/pages/org/types";
 
@@ -125,6 +126,69 @@ describe("组织面移动形态：索引升整页，详情下钻", () => {
 
     const indexCol = screen.getByTestId("org-index-col");
     expect(indexCol.className).not.toContain("w-[320px]");
+  });
+
+  it("切到别的页再回来：筛选还在，名单的次序变了也还是筛着同一个人（规格 2026-12-23「切换」）", async () => {
+    mockMobileViewport();
+    const base = chart.agents[0];
+    let agents: OrgChartResponse["agents"] = [
+      { ...base, sync_id: "agent-lead", name: "Lead" },
+      base,
+      {
+        ...base,
+        sync_id: "agent-bob",
+        name: "Bob",
+        parent_agent_sync_id: "agent-lead",
+      },
+      {
+        ...base,
+        sync_id: "agent-carol",
+        name: "Carol",
+        parent_agent_sync_id: "agent-alice",
+      },
+    ];
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path === "/v1/workspace/org") return { ...chart, agents };
+      if (path === "/v1/workspace/agents")
+        return {
+          agents: agents.map(({ sync_id, name, effective_engine }) => ({
+            sync_id,
+            name,
+            runnable: false,
+            engine: effective_engine,
+            engine_follows: true,
+          })),
+        };
+      throw new Error(`unexpected request: ${path}`);
+    });
+    const rowOf = (name: string) =>
+      [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-slot="org-index-row"]',
+        ),
+      ].find((row) => row.textContent?.includes(name));
+    const first = renderOrgAt("/org");
+    await waitFor(() => expect(rowOf("Bob")).toBeTruthy());
+    fireEvent.pointerDown(
+      screen.getByRole("button", { name: "Filter agents" }),
+      { button: 0, ctrlKey: false },
+    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Lead" }));
+    fireEvent.click(screen.getByRole("button", { name: "Needs setup" }));
+    await waitFor(() => expect(rowOf("Carol")).toBeUndefined());
+    expect(rowOf("Bob")).toBeTruthy();
+    first.unmount();
+
+    agents = [agents[1], agents[0], agents[2], agents[3]];
+    invalidateRosters(null);
+    renderOrgAt("/org");
+    await waitFor(() => expect(rowOf("Bob")).toBeTruthy());
+    expect(rowOf("Carol")).toBeUndefined();
+    expect(
+      screen
+        .getByRole("button", { name: "Needs setup" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
   });
 
   it("点一行进详情页：索引让位，详情占满，且地址进到这一行", async () => {

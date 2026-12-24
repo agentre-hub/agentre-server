@@ -797,6 +797,32 @@ describe("对话页没选中对话时，下方的待处理与新结果", () => {
     expect(screen.getByTestId("attention-queue")).toBe(queue);
   });
 
+  it("宽度够：收起的行也写 Agent、项目、设备和时间；时间跟着走", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      attention([
+        waitingItem,
+        {
+          ...waitingItem,
+          id: "conversation:8",
+          title: "补一个测试",
+          projectName: "server",
+          deviceName: "Study Mini",
+          since: Date.now() - 2 * 60_000,
+        },
+      ]);
+      renderAt();
+
+      const row = await screen.findByRole("button", { name: /补一个测试/ });
+      expect(row.textContent).toContain("Backend Agent · server · Study Mini");
+      const before = row.textContent;
+      await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
+      expect(row.textContent).not.toBe(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("点标题打开那条对话，左栏的范围留着", async () => {
     attention([waitingItem]);
     renderAt("/chat?axis=agent");

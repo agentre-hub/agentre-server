@@ -3279,32 +3279,6 @@ describe("对话页：项目设置弹窗", () => {
     expect(fallback.querySelector("img, svg")).toBeNull();
   });
 
-  /** 项目组头那颗 ＋ 里的成员记号与设置弹窗同一条：同一个 Agent 在同一页两处不能两个样。 */
-  it("项目组头的 ＋ 里，成员记号也认预设 key", async () => {
-    stubProjectApi(
-      [
-        { sync_id: "pa-1", agent_sync_id: "ag-1" },
-        { sync_id: "pa-2", agent_sync_id: "ag-3" },
-      ],
-      presetAgents,
-    );
-    mockUseRelay.mockReturnValue(connectedRelay());
-    renderChat();
-
-    fireEvent.click(await screen.findByTestId("project-add-p-1"));
-    expect(
-      within(await screen.findByTestId("project-member-option-ag-1"))
-        .getByRole("img", { name: "后端 Agent" })
-        .querySelector("img")
-        ?.getAttribute("src"),
-    ).toContain("agent-tester");
-    const fallback = within(
-      screen.getByTestId("project-member-option-ag-3"),
-    ).getByRole("img", { name: "Ghost Agent" });
-    expect(fallback.textContent).toBe("G");
-    expect(fallback.querySelector("img, svg")).toBeNull();
-  });
-
   it("加一个成员之后，弹窗里的清单当场就变——它读的是重取回来的项目", async () => {
     stubProjectApi();
     mockUseRelay.mockReturnValue(connectedRelay());
@@ -3330,12 +3304,7 @@ describe("对话页：项目设置弹窗", () => {
 });
 
 /**
- * 子项目的 ＋ 要列出**继承自父项目**的成员（与桌面端 project-group-header.tsx
- * 同一条：直属 + 继承，继承那几条挂角标）。
- *
- * 此前这里只列 `project.members`，那是服务端如实回的**直接**成员——子项目自己没加
- * 过人时 ＋ 里是「这个项目还没有成员」，而同一个账号在「从项目里挑一个 Agent」那
- * 一屏（membersOfProject）却列得出父项目的 Agent。同一个产品两处口径不一致。
+ * 子项目的 ＋ 带的是**子项目**，选中的 Agent 可以是从父项目继承来的成员。
  */
 describe("对话页：子项目的 ＋", () => {
   /** 父项目 p-1 有一个成员，子项目 p-2 一个都没加。 */
@@ -3378,19 +3347,13 @@ describe("对话页：子项目的 ＋", () => {
     });
   }
 
-  it("继承来的那个成员点得到，且开出来的对话归子项目", async () => {
+  it("没有自己的成员：直接打开新建对话页，选中继承来的那个，项目是子项目", async () => {
     stubProjectTree();
     mockUseRelay.mockReturnValue(connectedRelay());
     renderChat();
 
     // 零对话的项目也出组头（规格 2026-08-21），子项目因此有自己的 ＋。
     await screen.findByText("frontend");
-    /*
-      这个子项目只继承到**一个**成员，所以 ＋ 直接开对话、不弹浮层（规格
-      2026-08-22 决策 10：弹出来只是多一次点击，没有可选项）。「继承」那枚角标与
-      两个以上时的浮层长相归共享包测，这里问的是本站独有的那一件事 ——
-      递进去的是继承后的成员集，且开出来的草稿归**子项目**而不是成员来自的父项目。
-    */
     fireEvent.click(screen.getByTestId("project-add-p-2"));
 
     const draft = await screen.findByTestId("draft-session");
