@@ -695,6 +695,19 @@ describe("「可能已送达」在转录里出现了就收起（K4）", () => {
   });
 });
 
+describe("旧版本留在本机的失败", () => {
+  it("「运行中发不了图片」这一档已经没有了：按「还没发出去」恢复，照样能重发", async () => {
+    await seed({
+      failed: [
+        { id: "f1", text: "看图", kind: "imageWhileRunning" as "notSent" },
+      ],
+    });
+    expect((await outboxStore.get(CID))?.failed).toEqual([
+      { id: "f1", text: "看图", kind: "notSent" },
+    ]);
+  });
+});
+
 describe("从失败气泡重发：不发两次（C3）", () => {
   it("两个实例对着同一条恢复出来的失败都点「重发」：只发一次，两边都不卡住", async () => {
     installLocks();

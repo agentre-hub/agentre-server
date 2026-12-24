@@ -1181,6 +1181,7 @@ function decodeNotification(
       turnToken: Number(body.turnToken),
       stopErrMsg: body.stopErrorMessage,
       stopErrCode: body.stopErrorCode,
+      ...(body.preempted ? { preempted: true } : {}),
       seq: body.seq,
     };
     return {
@@ -1194,6 +1195,7 @@ function decodeNotification(
       conversationId: body.conversationId,
       trigger: body.trigger,
       turnToken: Number(body.turnToken),
+      ...(body.queued ? { queued: body.queued } : {}),
       seq: body.seq,
     };
     return {
@@ -1279,6 +1281,19 @@ function runtimeEventToViewEvent(
   if (eventCase === "image" && "source" in fields) {
     fields.source = decodeImageSource(fields.source);
   }
+  if (eventCase === "steerConsumed" && Array.isArray(fields.steers)) {
+    fields.steers = fields.steers.map((steer: { images?: unknown }) =>
+      Array.isArray(steer.images)
+        ? {
+            ...steer,
+            images: steer.images.map((image: { source?: unknown }) => ({
+              ...image,
+              source: decodeImageSource(image.source),
+            })),
+          }
+        : steer,
+    );
+  }
   for (const [key, value] of Object.entries(fields)) {
     if (value instanceof Uint8Array) fields[key] = decodeRawJSON(value);
   }
@@ -1357,6 +1372,9 @@ function durableFromProtobuf(input: unknown): DurableNotification {
         seq,
         trigger: value.trigger,
         turnToken: Number(value.turnToken ?? 0),
+        ...(Array.isArray(value.queued) && value.queued.length > 0
+          ? { queued: value.queued }
+          : {}),
       },
     };
   }
@@ -1388,6 +1406,7 @@ function durableFromProtobuf(input: unknown): DurableNotification {
       // 镜像那条路上的停止原因读不出来。
       stopErrMsg: value.stopErrorMessage,
       stopErrCode: value.stopErrorCode,
+      ...(value.preempted ? { preempted: true } : {}),
       // 本轮统计。漏掉这三格只在**刷新之后**看得见:实时那一轮 meta 是全的,页面一刷、
       // 同一条消息从这条补齐路径重建出来,耗时就掉回 0.0s、首字与速率整行消失。
       durationMs: value.durationMs,
@@ -1438,6 +1457,7 @@ function durableToFrame(n: DurableNotification): ProtobufRpcFrame | null {
         seq: n.seq,
         trigger: str(value.trigger),
         turnToken: BigInt(num(value.turnToken)),
+        ...(Array.isArray(value.queued) ? { queued: value.queued } : {}),
       },
     } as ProtobufRpcFrame;
   }
@@ -1467,6 +1487,7 @@ function durableToFrame(n: DurableNotification): ProtobufRpcFrame | null {
       turnToken: BigInt(num(value.turnToken)),
       stopErrorMessage: str(value.stopErrMsg),
       stopErrorCode: num(value.stopErrCode),
+      ...(value.preempted ? { preempted: true } : {}),
       durationMs: num(value.durationMs),
       firstTokenMs: num(value.firstTokenMs),
       tokensPerSec: num(value.tokensPerSec),

@@ -77,6 +77,18 @@ async function withTimeoutName<T>(call: () => Promise<T>): Promise<T> {
   }
 }
 
+function withoutSettled(list: Waiters, ids: ReadonlySet<string>): Waiters {
+  const waiting = (w: { RequestID?: string }) =>
+    !w.RequestID || !ids.has(w.RequestID);
+  const toolPermissions = list.toolPermissions.filter(waiting);
+  const askUserQuestions = list.askUserQuestions.filter(waiting);
+  // 一条都没去掉就原样交回，补齐历史时不为每一帧重画。
+  return toolPermissions.length === list.toolPermissions.length &&
+    askUserQuestions.length === list.askUserQuestions.length
+    ? list
+    : { toolPermissions, askUserQuestions };
+}
+
 export interface SessionDecisionPortsParams {
   sid: string;
   clientRef: RefObject<RelayClient | null>;
@@ -118,6 +130,11 @@ export interface SessionDecisionPorts {
    * 拿不到后来渲染的 refreshWaiters —— 这一只每次都读最新那个。
    */
   requestWaitersRefresh: () => void;
+  /**
+   * 这一条不再等人了（答掉、撤回或作废）：从清单里去掉，还在路上的答复里有它也不算。
+   * 不去掉的话，转录里那张卡已经定格，这一条会被当成「转录画不出来」的又摆出一张能点的。
+   */
+  settleWaiter: (requestId: string) => void;
   /** 待决策面板注入的两个端口（带 R10 预检 + toast 收尾）。 */
   panelPorts: DecisionPanelPorts;
   /** 转录里那些能点的卡用的端口（不预检、不吞异常）。 */
@@ -159,6 +176,9 @@ export function useSessionDecisionPorts({
   /** 哪一条对话的待决清单答上来过。按 sid 记：换了对话，上一条的答复不算。 */
   const [confirmedFor, setConfirmedFor] = useState<string | null>(null);
 
+  /** 转录里已经定格的那几条。请求号不重复使用，换会话也不必清。 */
+  const settled = useRef(new Set<string>());
+
   const refreshWaiters = useCallback(async (): Promise<Waiters | null> => {
     const c = clientRef.current;
     if (!c) return null;
@@ -168,12 +188,15 @@ export function useSessionDecisionPorts({
         ...(originRef.current ? { peerFingerprint: originRef.current } : {}),
       });
       const res = decodeSessionPendingWaitersResult(raw);
-      const next: Waiters = {
-        toolPermissions: (res.toolPermissions ??
-          []) as PendingToolPermissionShape[],
-        askUserQuestions: (res.askUserQuestions ??
-          []) as PendingAskQuestionShape[],
-      };
+      const next = withoutSettled(
+        {
+          toolPermissions: (res.toolPermissions ??
+            []) as PendingToolPermissionShape[],
+          askUserQuestions: (res.askUserQuestions ??
+            []) as PendingAskQuestionShape[],
+        },
+        settled.current,
+      );
       setWaiters(next);
       setConfirmedFor(sid);
       // 「已被处理」是对**那一条**待决策的说明,不是页面的永久状态:新的待决策上来
@@ -483,6 +506,11 @@ export function useSessionDecisionPorts({
     void refreshWaitersRef.current();
   }, []);
 
+  const settleWaiter = useCallback((requestId: string) => {
+    const ids = settled.current.add(requestId);
+    setWaiters((prev) => withoutSettled(prev, ids));
+  }, []);
+
   return {
     waiters,
     handledRequestId,
@@ -490,6 +518,7 @@ export function useSessionDecisionPorts({
     reset,
     refreshWaiters,
     requestWaitersRefresh,
+    settleWaiter,
     panelPorts,
     transcriptPorts,
   };

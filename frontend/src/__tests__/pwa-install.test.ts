@@ -675,6 +675,24 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
     );
   });
 
+  it("壳的样式留在页面里，不许藏起应用里同名的属性：手机输入框也带 data-shape", () => {
+    vi.useFakeTimers();
+    const { doc } = boot({ path: "/chat/01JABCDEF" });
+    const composer = doc.createElement("form");
+    composer.setAttribute("data-shape", "pill");
+    doc.getElementById("root")!.append(composer);
+    const css = stripComments(
+      [...indexHtml.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)]
+        .map((m) => m[1])
+        .join("\n"),
+    );
+    const hiding = [...css.matchAll(/([^{}]+)\{[^{}]*display:\s*none[^{}]*\}/g)]
+      .map((m) => m[1].trim())
+      .filter((selector) => composer.matches(selector));
+
+    expect(hiding).toEqual([]);
+  });
+
   it("对话页的壳：返回、转录骨架、输入框占位（L2）", () => {
     vi.useFakeTimers();
     const conv = boot({ path: "/chat/01JABCDEF" }).doc.querySelector(

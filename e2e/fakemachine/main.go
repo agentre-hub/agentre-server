@@ -35,6 +35,9 @@ type recordedMessage struct {
 	ConversationID   string `json:"conversation_id"`
 	Text             string `json:"text"`
 	QueuedID         string `json:"queued_id,omitempty"`
+	Mode             string `json:"mode,omitempty"`
+	ChangeMode       bool   `json:"change_mode,omitempty"`
+	Images           int    `json:"images,omitempty"`
 	SourceDevice     string `json:"source_device,omitempty"`
 	SourceDeviceName string `json:"source_device_name,omitempty"`
 	At               int64  `json:"at"`
@@ -46,6 +49,7 @@ type machineState struct {
 
 	mu       sync.Mutex
 	messages []recordedMessage
+	session  *fakeSession
 }
 
 func newMachineState(fingerprint, allowedRoot string) *machineState {
@@ -109,14 +113,7 @@ func newRegistry(state *machineState) *protorpc.Registry {
 		},
 	)
 
-	protorpc.RegisterMethod(
-		reg,
-		uint32(agentrewire.RpcMethod_RPC_METHOD_SESSION_LIST),
-		func() *agentrewire.SessionListRequest { return &agentrewire.SessionListRequest{} },
-		func(_ context.Context, _ *agentrewire.SessionListRequest) (*agentrewire.SessionListResponse, error) {
-			return &agentrewire.SessionListResponse{}, nil
-		},
-	)
+	registerSessionMethods(reg, state)
 
 	protorpc.RegisterMethod(
 		reg,
@@ -131,6 +128,11 @@ func newRegistry(state *machineState) *protorpc.Registry {
 				SourceDeviceName: req.GetSourceDeviceName(),
 				At:               time.Now().UnixMilli(),
 			})
+			state.mu.Lock()
+			defer state.mu.Unlock()
+			if session := state.findSession(req.GetConversationId()); session != nil {
+				session.startTurn(req.GetUserText())
+			}
 			return &agentrewire.RuntimeRunResponse{
 				ConversationId: req.GetConversationId(),
 			}, nil
@@ -147,11 +149,22 @@ func newRegistry(state *machineState) *protorpc.Registry {
 				ConversationID: req.GetConversationId(),
 				Text:           req.GetText(),
 				QueuedID:       req.GetQueuedId(),
+				Mode:           req.GetMode(),
+				ChangeMode:     req.GetChangeMode(),
+				Images:         countImages(req.GetUserBlocks()),
 				At:             time.Now().UnixMilli(),
 			})
+			state.mu.Lock()
+			defer state.mu.Unlock()
+			if session := state.findSession(req.GetConversationId()); session != nil {
+				return session.steer(req)
+			}
+			// 没打开的会话只记录投递，回执照「等当前步骤结束」给。
 			return &agentrewire.RuntimeSteerResponse{
 				QueuedId:    req.GetQueuedId(),
 				Cancellable: true,
+				Mode:        defaultString(req.GetMode(), modeInsert),
+				State:       stateWaitingStep,
 			}, nil
 		},
 	)
@@ -358,6 +371,16 @@ func newRegistry(state *machineState) *protorpc.Registry {
 	return reg
 }
 
+func countImages(blocks []*agentrewire.StoredBlock) int {
+	count := 0
+	for _, block := range blocks {
+		if block.GetType() == "image" {
+			count++
+		}
+	}
+	return count
+}
+
 func defaultString(val, fallback string) string {
 	if strings.TrimSpace(val) != "" {
 		return val
@@ -504,6 +527,20 @@ func run(args []string) error {
 	mux.HandleFunc("/messages", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"messages": state.snapshotMessages()})
+	})
+	// 打开一条运行中会话 / 让它当前这一轮正常结束。
+	mux.HandleFunc("POST /session", func(w http.ResponseWriter, r *http.Request) {
+		var spec sessionSpec
+		if err := json.NewDecoder(r.Body).Decode(&spec); err != nil || spec.ConversationID == "" {
+			http.Error(w, "conversation_id is required", http.StatusBadRequest)
+			return
+		}
+		state.openSession(spec)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /session/finish-turn", func(w http.ResponseWriter, _ *http.Request) {
+		state.finishTurn()
+		w.WriteHeader(http.StatusNoContent)
 	})
 	ctrlSrv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {

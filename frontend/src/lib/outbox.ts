@@ -51,7 +51,12 @@ function normalize(value: Partial<OutboxEntry> | undefined): OutboxEntry {
   return {
     ...(value?.queued ? { queued: value.queued } : {}),
     handedOff: value?.handedOff ?? [],
-    failed: value?.failed ?? [],
+    // 旧版本存下的「运行中发不了图片」：那一档已经没有了，它同样一帧都没发出去。
+    failed: (value?.failed ?? []).map((failure) =>
+      (failure.kind as string) === "imageWhileRunning"
+        ? { ...failure, kind: "notSent" }
+        : failure,
+    ),
   };
 }
 
