@@ -143,7 +143,7 @@ describe("admin console entry", () => {
     ).toBeTruthy();
 
     fireEvent.click(screen.getByRole("link", { name: "Back to console" }));
-    await waitFor(() => expect(window.location.pathname).toBe("/overview"));
+    await waitFor(() => expect(window.location.pathname).toBe("/home"));
   });
 
   it("Given an admin at /admin, When the page loads, Then the admin container mounts", async () => {

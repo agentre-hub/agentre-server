@@ -26,10 +26,16 @@ import {
 import AppShell from "@/components/AppShell";
 import DeleteSessionDialog from "@/components/session/DeleteSessionDialog";
 import { DraftSession } from "@/components/session/newconv/DraftSession";
+import {
+  clearStarted,
+  peekStarted,
+  startedConversation,
+  type DraftSeed,
+} from "@/components/session/newconv/startedConversation";
 import type { DraftEntry } from "@/components/session/newconv/useDraftSelection";
-import type {
-  NewConvAgent,
-  NewConvProject,
+import {
+  toNewConvProjects,
+  type NewConvAgent,
 } from "@/components/session/newconv/types";
 import { useAliveEffect } from "@/hooks/use-alive-effect";
 import { backDismissLayerOf, useBackDismiss } from "@/hooks/use-back-dismiss";
@@ -151,25 +157,6 @@ import {
 /** 轴与范围都在 URL 上：设备下钻靠它重定向，链接也因此可分享。 */
 function readAxis(raw: string | null): IndexAxis {
   return INDEX_AXES.includes(raw as IndexAxis) ? (raw as IndexAxis) : "project";
-}
-
-/**
- * 刚从草稿页派发出去那一刻这一屏知道得比详情早的那几样（规格 2026-09-17-chat-session-url
- * 「Desktop」：这些种子不进地址，刷新后按正常路径重新获取）。
- *
- * 标题、刚说的那句话、挑的 Agent、没钉住的模型 / 力度说明、轮次开始的时刻，以及承载
- * 它的机器——那条对话此刻还不在索引里，不带机器的话右栏要先绕一趟认领才连得上。
- */
-interface DraftSeed {
-  conversationId: string;
-  deviceId: number;
-  peerFingerprint?: string;
-  title?: string;
-  userText?: string;
-  agent: NewConvAgent;
-  modelNote?: string;
-  effortNote?: string;
-  turnStartedAt: number;
 }
 
 /** 手机上「新对话」整屏页是历史里的一格，由这一格的 state 说它开着、是怎么来的。 */
@@ -297,10 +284,23 @@ export default function Chat() {
    * 筛选胶囊。手机多一档「需要你」，端点不认它：向端点要的是 `dataFilter`，「需要你」
    * 「进行中」再在本地按状态收窄（见 phoneRows）。桌面只会落在端点认的三档里。
    */
-  const [filter, setFilter] = useKeptState<PhoneFilter>(
-    // 手机上切到别的页再回来，筛选还在；桌面每次进来从「全部」开始。
-    isMobile ? "chat.filter" : null,
-    () => "all",
+  const linkedRunning = searchParams.get("filter") === "running";
+  const [filter, setFilterState] = useKeptState<PhoneFilter>(
+    // 手机上切到别的页再回来，筛选还在；桌面每次进来从「全部」开始。首页「全部进行中」
+    // 的链接指定了筛选，不算这一页自己的，不记。
+    isMobile && !linkedRunning ? "chat.filter" : null,
+    () => (linkedRunning ? "running" : "all"),
+  );
+  /** 自己换了筛选，地址上那个就不作数了。 */
+  const setFilter = useCallback(
+    (next: PhoneFilter) => {
+      setFilterState(next);
+      if (!linkedRunning) return;
+      const params = new URLSearchParams(searchParams);
+      params.delete("filter");
+      setSearchParams(params, { replace: true });
+    },
+    [setFilterState, linkedRunning, searchParams, setSearchParams],
   );
   const dataFilter = dataFilterOf(filter);
   const [devices, setDevices] = useState<DeviceItem[]>([]);
@@ -344,7 +344,9 @@ export default function Chat() {
    * 派发种子留在这一页的内存里、不进历史记录：浏览器刷新会保留 history.state，放在那里
    * 的话刷新之后还拿着派发那一刻的机器去连，绕过按地址认领（规格决策 4）。
    */
-  const [draftSeed, setDraftSeed] = useState<DraftSeed | null>(null);
+  const [draftSeed, setDraftSeed] = useState<DraftSeed | null>(
+    () => peekStarted(openConversationId)?.seed ?? null,
+  );
   /**
    * 地址换到另一条会话（点行、后退前进、派发落地）：上一次从分组「+」带来的选择与
    * 别的会话的派发种子都不再作数。
@@ -492,98 +494,34 @@ export default function Chat() {
     });
   }, [composeParam, searchParams, nav, navigationType]);
   /**
-   * 派发成功：这条对话已经进账号，直接去读它的实时流。
+   * 派发成功：直接去读它的实时流。
    *
    * 这条新对话从此与左栏里点开的任何一条没有分别，落地形态因此与 `onSelect` 同一
-   * 套：push 到它的会话地址。桌面端右栏就地嵌入它的真实详情，左栏那份上下文不动；
-   * 移动端单列没有第二栏可落，整屏换成它的详情。
-   *
-   * `peerFingerprint` 记的是**发起端**——从控制台派发出去的对话发起端是这个浏览器，
-   * 承载它的才是那台 agentred，两者不是同一个值（dispatch 那一步的保存也正是这么
-   * 分开报的）。它不再参与寻址（身份是 conversation_id），只在点名发起端的那几个
-   * wire 请求上用得到。
+   * 套：push 到它的会话地址；种子留在这一页里。落地要带什么见 `startedConversation`。
    */
   const onDraftStarted = useCallback(
-    (
-      {
-        deviceId,
-        deviceFingerprint,
-        conversationId,
-        peerFingerprint,
-        title,
-        userText,
-        modelPinned,
-        reasoningEffortPinned,
-        savedToAccount,
-      }: DispatchedSession,
-      /**
-       * 这条对话是**哪个 Agent** 的 —— 就是草稿页那一屏用户亲手挑的那个，调用点
-       * （新建对话页）手里现成。
-       *
-       * 递给落地那一屏当种子（`initialAgent`）：详情页自己解这件事要两条链式的异步
-       * （先由镜像行 / `session.list` 认出 agentSyncId，再拿它去账号清单换名字与头像），
-       * 而刚派发出去的这条账号里还没有那一行——整段空窗里抬头一个字都说不出。与
-       * `title` / `userText` 同一条路子：这一屏知道的，不让用户在下一屏重等一圈。
-       */
-      agent: NewConvAgent,
-    ) => {
-      // 钉不住不影响这条对话开起来（第一轮就是按所选模型跑的），但后续轮次会回到
-      // 跟随 Agent 绑定 —— 详情页必须如实说出来，否则它会显示成「跟随绑定」而
-      // 用户明明选过。
-      const modelNote = modelPinned
-        ? undefined
-        : t("session.composerControls.modelNotPinnedOnStart");
-      // 力度没钉住是同一件事的另一半：第一轮按所选档位跑了，后续轮次回到引擎配置。
-      const effortNote = reasoningEffortPinned
-        ? undefined
-        : t("session.composerControls.effortNotPinnedOnStart");
-      // 这一轮**刚刚**由这一屏派发出去。详情页装载时 attach 只看得到「对端已经在
-      // 跑」，而那种轮次它一律不计时（什么时候开的它不知道）——交出去，第一轮的耗时
-      // 才不必等它跑完才出数。
-      const turnStartedAt = Date.now();
-      // 桌面与移动同一步：push 到这条会话的地址；种子留在这一页里（不进地址，也不进
-      // 历史记录）。承载机器也在种子里——这条对话此刻还不在索引里，不带的话右栏要先
-      // 绕一趟认领。
-      setDraftSeed({
-        conversationId,
-        deviceId,
-        peerFingerprint,
-        title,
-        userText,
-        turnStartedAt,
-        agent,
-        modelNote,
-        effortNote,
-      });
+    (result: DispatchedSession, agent: NewConvAgent) => {
+      const started = startedConversation(result, agent, t);
+      setDraftSeed(started.seed);
       void nav(
-        sessionAddress(
-          conversationId,
-          savedToAccount ? {} : { device: deviceId },
-          locationRef.current.search,
-        ),
+        started.address(locationRef.current.search),
         // 手机上新建对话页自己占着历史里的一格，用会话地址把它换掉：一次返回就回到
         // 打开它的地方。
         { replace: isMobile },
       );
-      // 左栏还是派发之前那一份，里面没有这条刚写进账号的对话：右栏开着它、左栏
-      // 却列不出来，看上去就像它没进账号。重取一次让它落成一行。
-      //
-      // 但它**真的**没进账号时，重取是取不出来的：那一刻左栏的空白不是「还没取」，
-      // 而是一个事实，且与「派发根本没成功」长得一模一样。此前这里只有 refetch，
-      // 于是用户面对的就是那个无法证伪的画面。如实说出来，并把重试挂上去。
-      if (savedToAccount) {
-        refetch();
-        return;
-      }
-      reportUnsavedOnStart({
-        conversationId,
-        title: title ?? "",
-        machineFingerprint: deviceFingerprint,
-        peerFingerprint,
-      });
+      // 左栏还是派发之前那一份，重取一次让它落成一行。真的没进账号时重取是取不出来的：
+      // 如实说出来，并把重试挂上去。
+      if (started.unsaved) reportUnsavedOnStart(started.unsaved);
+      else refetch();
     },
     [isMobile, refetch, reportUnsavedOnStart, nav, t],
   );
+  // 在首页发出的：种子随初值进来了，没进账号的那一句在这里说，说完就不再留着。
+  useEffect(() => {
+    const started = peekStarted(locationRef.current.conversationId);
+    clearStarted();
+    if (started?.unsaved) reportUnsavedOnStart(started.unsaved);
+  }, [reportUnsavedOnStart]);
   /**
    * 右栏「打开即已读」回来了：把左栏那一行就地改掉。
    *
@@ -761,17 +699,8 @@ export default function Chat() {
    * 领域模型（驼峰键）。两边各取一次会取回同一份树，因此在这里转一道而不是再发
    * 一次请求——项目只有一个来源。
    */
-  const newConvProjects = useMemo<NewConvProject[]>(
-    () =>
-      projects.map((p) => ({
-        sync_id: p.syncId,
-        name: p.name,
-        color: p.color,
-        icon: p.icon,
-        parent_sync_id: p.parentSyncId,
-        sort_order: p.sortOrder,
-        default_device_fingerprint: p.defaultDeviceFingerprint,
-      })),
+  const newConvProjects = useMemo(
+    () => toNewConvProjects(projects),
     [projects],
   );
 

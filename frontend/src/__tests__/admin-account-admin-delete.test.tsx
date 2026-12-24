@@ -217,10 +217,7 @@ function renderAccount(id: number) {
       <MemoryRouter initialEntries={[`/admin/accounts/${id}`]}>
         <Routes>
           <Route path="/admin/accounts/:id?" element={<Accounts />} />
-          <Route
-            path="/overview"
-            element={<div data-testid="console-overview" />}
-          />
+          <Route path="/home" element={<div data-testid="console-home" />} />
         </Routes>
       </MemoryRouter>
     </ThemeProvider>,
@@ -372,7 +369,7 @@ describe("admin account role and delete", () => {
     reply = () => ({ status: 200, data: { is_admin: false } });
     fireEvent.click(within(dialog).getByTestId("account-revoke-admin-confirm"));
 
-    expect(await screen.findByTestId("console-overview")).toBeTruthy();
+    expect(await screen.findByTestId("console-home")).toBeTruthy();
     expect(writes).toEqual([
       { action: "revoke-admin", id: 1, body: undefined },
     ]);

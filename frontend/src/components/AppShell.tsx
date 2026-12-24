@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigationType } from "react-router-dom";
 import { ChevronLeft, ChevronRight, WifiOff } from "lucide-react";
 
 import AppControls from "@/components/AppControls";
@@ -84,6 +84,7 @@ export default function AppShell({
   ownStrip,
   immersive,
   phoneMenu = true,
+  phoneHeader = true,
   index,
   children,
 }: {
@@ -118,6 +119,11 @@ export default function AppShell({
    */
   phoneMenu?: boolean;
   /**
+   * 手机上不要页头条（首页：第一行就是「要做什么？」）。安全区、「网络不稳定」与新版本
+   * 那两条仍由壳摆；断线的出路由页面自己摆。桌面顶栏不受影响。
+   */
+  phoneHeader?: boolean;
+  /**
    * 页面布局声明：索引列 + 内容页。
    *
    * 不传 = 整页内容页：children 落在一张内容页上（总览、设备、设置、账户……）。
@@ -142,9 +148,14 @@ export default function AppShell({
   const showsPhoneMenu =
     isMobile && !immersive && phoneMenu && hasPhoneMenu(pathname);
   usePhonePlaceMemory(showsPhoneMenu);
+  // 桌面宽度只有首页记着位置，且只在返回时恢复；重新点进来从头看。
+  const returned = useNavigationType() === "POP";
+  const keepsScroll =
+    showsPhoneMenu || (!isMobile && normalizePath(pathname) === HOME_PATH);
   useKeptScroll(
     mainRef,
-    showsPhoneMenu ? normalizePath(pathname) + search : null,
+    keepsScroll ? normalizePath(pathname) + search : null,
+    showsPhoneMenu || returned,
   );
   // 收起态从本机偏好起手，而不是每次进来都从展开开始：这是每天要重做一遍的选择。
   const [navCollapsed, setNavCollapsed] = useState(readNavCollapsed);
@@ -351,7 +362,13 @@ export default function AppShell({
         )}
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {!ownHeader && !immersive && isMobile && (
+          {!ownHeader && !immersive && isMobile && !phoneHeader && (
+            <div
+              aria-hidden="true"
+              className="h-[env(safe-area-inset-top,0px)] shrink-0 bg-sheet"
+            />
+          )}
+          {!ownHeader && !immersive && isMobile && phoneHeader && (
             /* 手机顶栏就是统一手机页头的基准（PhonePageHeader）：自己画页头的页与它
                同一份尺寸。断线的出路落在右端：窄屏上一样要有；账号、主题与语言在
                「更多」里，页头没有。 */

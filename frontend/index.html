@@ -49,7 +49,7 @@
       // 启动壳的形状也在这里定（规格 L2、L3、L4）：壳要和**这次要打开的那一页**同形，
       // 而这只能看地址——身份与数据都在 IndexedDB 里，同步读不到。路由表与 App.tsx
       // 对齐（React Router 不分大小写）：
-      //   home  根地址：手机上 HomeRedirect 去对话索引、桌面去总览
+      //   home  首页（/home），根地址也去那里
       //   list  对话索引（/chat；/devices/<id>/sessions 也重定向到这里）
       //   conv  一条对话（/chat/<id>）：从通知、分享、书签直接进来
       //   page  其余控制台页
@@ -78,12 +78,12 @@
 
         var path = (location.pathname || "/").toLowerCase();
         var shape = "plain";
-        if (path === "/") shape = "home";
+        if (/^\/(home\/?)?$/.test(path)) shape = "home";
         else if (/^\/chat\/?$|^\/devices\/[^/]+\/sessions\/?$/.test(path))
           shape = "list";
         else if (/^\/chat\/[^/]+\/?$/.test(path)) shape = "conv";
         else if (
-          /^\/(home|more(\/menu)?|(devices|reviews|plugins|apps)(\/[^/]+)?|overview|issues|automations|org(\/[^/]+){0,2}|account|settings)\/?$/.test(
+          /^\/(more(\/menu)?|(devices|reviews|plugins|apps)(\/[^/]+)?|overview|issues|automations|org(\/[^/]+){0,2}|account|settings)\/?$/.test(
             path,
           )
         )
@@ -202,7 +202,7 @@
       html[data-boot="plain"] #boot-shell {
         background: var(--chrome);
       }
-      html[data-boot="home"] [data-shape="list"],
+      html[data-boot="home"] [data-shape="home"],
       html[data-boot="list"] [data-shape="list"],
       html[data-boot="conv"] [data-shape="conv"],
       html[data-boot="page"] [data-shape="page"] {
@@ -481,6 +481,55 @@
         height: 88px;
         border-radius: 12px;
       }
+      /* 首页：没有页头条，第一行就是「要做什么？」。与 pages/Home.tsx 同边距、同高。 */
+      .boot-home {
+        position: relative;
+        gap: 16px;
+        padding: calc(16px + env(safe-area-inset-top, 0px)) 8px 0;
+      }
+      .boot-home .boot-progress {
+        top: env(safe-area-inset-top, 0px);
+        bottom: auto;
+      }
+      .boot-home-composer {
+        display: flex;
+        height: 48px;
+        flex-shrink: 0;
+        align-items: center;
+        gap: 12px;
+        border-radius: 12px;
+        padding: 0 16px;
+        background: color-mix(in oklab, var(--foreground) 5%, transparent);
+        color: var(--muted-foreground);
+        font-size: 14px;
+      }
+      .boot-home-avatar {
+        width: 24px;
+        height: 24px;
+        flex-shrink: 0;
+        border-radius: 6px;
+      }
+      .boot-home-title {
+        width: 160px;
+        height: 28px;
+        flex-shrink: 0;
+        margin: 4px 16px;
+      }
+      .boot-home-card {
+        height: 152px;
+        flex-shrink: 0;
+        border-radius: 12px;
+      }
+      .boot-home-row {
+        display: flex;
+        height: 48px;
+        align-items: center;
+        gap: 12px;
+        padding: 0 16px;
+      }
+      .boot-desk-home {
+        display: none;
+      }
       .boot-slow {
         display: none;
         position: absolute;
@@ -516,7 +565,7 @@
         display: none;
       }
       /* 桌面宽度（规格 L4）：外框色上的侧栏 + 内容页，对话页多一列索引（宽度跟着拖过的
-         宽度）；根地址在桌面去总览，按其余页画；公开页只铺外框色。 */
+         宽度）；首页在内容页里再画几块；公开页只铺外框色。 */
       @media (min-width: 768px) {
         #boot-shell {
           flex-direction: row;
@@ -620,6 +669,21 @@
           border-radius: 12px;
           background: var(--sheet);
         }
+        html[data-boot="home"] .boot-desk-home {
+          display: flex;
+          max-width: 1200px;
+          flex-direction: column;
+          gap: 28px;
+          margin: 0 auto;
+          padding: 36px 32px 0;
+        }
+        .boot-desk-home .boot-home-composer {
+          border-radius: 16px;
+          padding: 0 14px;
+        }
+        .boot-desk-home .boot-home-card {
+          width: 52%;
+        }
       }
       @media (prefers-reduced-motion: reduce) {
         .boot-progress span,
@@ -649,6 +713,23 @@
       TranscriptSkeleton、触屏 ChatComposer、AppShell 的侧栏与 content-sheet。
     -->
     <div id="boot-shell">
+      <div class="boot-phone boot-home" data-shape="home" aria-hidden="true">
+        <span class="boot-progress" data-boot="progress"><span></span></span>
+        <div class="boot-home-composer" data-boot="home-composer">
+          <span class="boot-line boot-home-avatar"></span>
+          <span data-t="compose"></span>
+        </div>
+        <span class="boot-line boot-home-title" data-boot="home-title"></span>
+        <span class="boot-line boot-home-card" data-boot="home-card"></span>
+        <div class="boot-home-row" data-boot="home-row" style="opacity: 0.75">
+          <span class="boot-line boot-home-avatar"></span>
+          <span class="boot-line" style="width: 59%; height: 14px"></span>
+        </div>
+        <div class="boot-home-row" data-boot="home-row" style="opacity: 0.45">
+          <span class="boot-line boot-home-avatar"></span>
+          <span class="boot-line" style="width: 46%; height: 14px"></span>
+        </div>
+      </div>
       <div class="boot-phone" data-shape="list" aria-hidden="true">
         <div class="boot-header" data-boot="header">
           <div class="boot-bar">
@@ -963,7 +1044,22 @@
                 ><span class="boot-line" style="width: 64%; height: 12px"></span
               ></span>
             </div>
-            <div class="boot-sheet" data-boot="sheet"></div>
+            <div class="boot-sheet" data-boot="sheet">
+              <div class="boot-desk-home">
+                <div class="boot-home-composer" data-boot="home-composer">
+                  <span class="boot-line boot-home-avatar"></span>
+                  <span data-t="compose"></span>
+                </div>
+                <span
+                  class="boot-line boot-home-title"
+                  data-boot="home-title"
+                ></span>
+                <span
+                  class="boot-line boot-home-card"
+                  data-boot="home-card"
+                ></span>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -1003,9 +1099,10 @@
           } catch (e) {}
         }
         var zh = /^zh/i.test(stored || navigator.language || "");
-        // 与应用里同一份文案（chat.phone.scopeAll、SessionFilterChips、触屏输入框占位）。
+        // 与应用里同一份文案（chat.newPage.heading、chat.phone.scopeAll、SessionFilterChips、触屏输入框占位）。
         var T = zh
           ? {
+              compose: "要做什么？",
               all: "全部",
               needsYou: "需要你",
               running: "进行中",
@@ -1014,6 +1111,7 @@
               slow: "网络较慢，仍在加载…",
             }
           : {
+              compose: "What needs doing?",
               all: "All",
               needsYou: "Needs you",
               running: "In progress",

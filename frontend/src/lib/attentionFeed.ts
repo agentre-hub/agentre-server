@@ -15,7 +15,7 @@ import { attentionRoster } from "@/lib/attentionCount";
 import {
   reviewsNeedingMeRoster,
   waitingSessionsRoster,
-  type WaitingSessions,
+  type SessionScan,
 } from "@/lib/attentionSources";
 import { decisionTarget, withTimeoutName } from "@/lib/decisionRequests";
 import { deviceRoster, type DeviceItem } from "@/lib/devices";
@@ -167,7 +167,7 @@ function limiter(max: number) {
 }
 
 export class AttentionFeed {
-  private conversations = emptySide<WaitingSessions>();
+  private conversations = emptySide<SessionScan>();
   private reviews = emptySide<ReviewItemDTO[]>();
   private devices: DeviceItem[] | null = null;
   private agents: NewConvAgent[] | null = null;

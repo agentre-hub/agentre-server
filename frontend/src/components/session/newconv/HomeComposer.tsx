@@ -4,7 +4,7 @@ import {
   loadRecentCombos,
   resolveInitialSelection,
 } from "@agentre-hub/agentre-ui";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 
@@ -27,19 +27,23 @@ const PLAIN_ENTRY: DraftEntry = {};
  * 原地变成新建对话的输入框，没写字时按 Esc 或点别处收回；手机上点开整屏的新建对话页。
  * 草稿与新建对话页是同一份，写了一半的在这一行上看得到。
  */
-export function HomeComposer(
-  props: Pick<
-    DraftSessionProps,
-    | "agents"
-    | "agentsStatus"
-    | "projects"
-    | "projectsStatus"
-    | "onStarted"
-    | "onNewProject"
-    | "onOpenProjectPaths"
-    | "onProjectsChanged"
-  >,
-) {
+export function HomeComposer({
+  dialogs,
+  ...props
+}: Pick<
+  DraftSessionProps,
+  | "agents"
+  | "agentsStatus"
+  | "projects"
+  | "projectsStatus"
+  | "onStarted"
+  | "onNewProject"
+  | "onOpenProjectPaths"
+  | "onProjectsChanged"
+> & {
+  /** 从选择列表里打开的对话框（新建项目等）。摆在里面，它们开着时输入框才不会收。 */
+  dialogs?: ReactNode;
+}) {
   const { t } = useTranslation();
   const nav = useNavigate();
   const isMobile = useIsMobile();
@@ -110,10 +114,11 @@ export function HomeComposer(
         ref={boxRef}
         onPointerDownCapture={markInside}
         onFocusCapture={markInside}
-        onKeyDown={(event) => {
+        // 在捕获阶段接：编辑器对每一个 Esc 都 preventDefault，冒泡上来时分不清有没有人
+        // 用过它。没写字时编辑器里没有开着的菜单，不会抢了谁的。
+        onKeyDownCapture={(event) => {
           if (
             event.key !== "Escape" ||
-            event.defaultPrevented ||
             event.nativeEvent.isComposing ||
             !emptyRef.current ||
             // 弹层里的 Esc 只关弹层。
@@ -132,6 +137,7 @@ export function HomeComposer(
             emptyRef.current = empty;
           }}
         />
+        {dialogs}
       </div>
     );
   }

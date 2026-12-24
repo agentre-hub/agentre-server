@@ -48,6 +48,13 @@ test("真实 session 打开控制台并呈现隔离用户与真实空态", async
 }) => {
   const handoff = readHandoff();
   await authenticate(context);
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/home$/);
+  await expect(
+    page.getByRole("heading", {
+      name: /先连上一台设备|Connect a device first/,
+    }),
+  ).toBeVisible();
   await page.goto("/overview");
 
   await expect(page.getByText(`webe2e ${handoff.runID}`).first()).toBeVisible();
@@ -229,7 +236,7 @@ test("Chromium 虚拟认证器注册通行密钥，再用它重新登录", async
   await page
     .getByRole("button", { name: /用通行密钥登录|Sign in with a passkey/i })
     .click();
-  await page.waitForURL(/\/overview$/);
+  await page.waitForURL(/\/home$/);
 
   // 换一条不经浏览器 UI 的路径核实登录的真是这个账号，而不是相信页面自己的说法。
   // 必须显式写上 origin：相对路径会拼到全局 baseURL（127.0.0.1）上，而通行密钥
@@ -284,11 +291,17 @@ test("移动浏览器布局无水平溢出", async ({ context, page }) => {
   await assertCorePagesDoNotOverflow(context, page);
 });
 
-test("@mobile 登录后手机落在对话列表而不是总览", async ({ context, page }) => {
+test("@mobile 登录后手机落在首页", async ({ context, page }) => {
   await authenticate(context);
   await page.goto("/");
-  await expect(page).toHaveURL(/\/chat$/);
-  await expect(page.getByTestId("chat-phone-list")).toBeVisible();
+  await expect(page).toHaveURL(/\/home$/);
+  // 种子账号没有设备：首页只说先连上一台设备。
+  await expect(
+    page.getByRole("heading", {
+      name: /先连上一台设备|Connect a device first/,
+    }),
+  ).toBeVisible();
+  expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
   await expect(
     page.getByRole("navigation", { name: /主导航|Main navigation/ }),
   ).toBeVisible();

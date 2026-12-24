@@ -84,6 +84,11 @@ function editable() {
   >('[data-testid="session-detail-composer"] .ProseMirror');
 }
 
+/** 真浏览器的 Esc 带 keyCode；编辑器认它，没有它就测不到生产上的那条路。 */
+function pressEscape() {
+  fireEvent.keyDown(editable()!, { key: "Escape", keyCode: 27 });
+}
+
 async function open() {
   fireEvent.click(await entry());
   await waitFor(() => expect(document.activeElement).toBe(editable()));
@@ -131,7 +136,7 @@ describe("桌面宽度", () => {
   it("没写字：Esc 收回并把焦点还给那一行；点别处也收回", async () => {
     renderHome();
     await open();
-    fireEvent.keyDown(editable()!, { key: "Escape" });
+    pressEscape();
     expect(document.activeElement).toBe(await entry());
 
     await open();
@@ -145,7 +150,7 @@ describe("桌面宽度", () => {
     act(() => {
       editable()!.editor?.commands.setContent("<p>写到一半</p>");
     });
-    fireEvent.keyDown(editable()!, { key: "Escape" });
+    pressEscape();
     fireEvent.pointerDown(screen.getByText("elsewhere"));
     expect(editable()?.textContent).toContain("写到一半");
   });

@@ -805,14 +805,14 @@ describe("对话页没选中对话时，下方的待处理与新结果", () => {
     expect(path()).toBe("/chat/7?axis=agent");
   });
 
-  it("没有事等着：最多三条新结果，出错且没看过的在前、写明出错，再是未读的", async () => {
+  it("没有事等着：最多三条新结果，按活动时间倒序，出错的写明", async () => {
     sessions = [
       session("read"),
       session("u1", { last_message_at: 500, last_read_at: 0 }),
       session("u2", { last_message_at: 400, last_read_at: 0 }),
       session("u3", { last_message_at: 300, last_read_at: 0 }),
       session("bad", {
-        last_message_at: 100,
+        last_message_at: 450,
         last_read_at: 0,
         lifecycle_state: "failed",
       }),
@@ -823,12 +823,12 @@ describe("对话页没选中对话时，下方的待处理与新结果", () => {
     const section = await screen.findByRole("region", { name: "New results" });
     const rows = within(section).getAllByRole("link");
     expect(rows.map((r) => r.getAttribute("href"))).toEqual([
-      "/chat/bad",
       "/chat/u1",
+      "/chat/bad",
       "/chat/u2",
     ]);
-    expect(rows[0].textContent).toContain("Error");
-    expect(rows[0].textContent).toContain("Backend Agent");
+    expect(rows[1].textContent).toContain("Error");
+    expect(rows[1].textContent).toContain("Backend Agent");
 
     await type("写点什么");
     await waitFor(() => expect(section.closest("[hidden]")).not.toBeNull());

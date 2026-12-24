@@ -24,10 +24,10 @@ import {
   toMinimalWorkSummary,
   type ReviewItemDTO,
 } from "@/lib/reviews";
-import { createRoster } from "@/lib/rosterFetch";
+import { createRoster, type Roster } from "@/lib/rosterFetch";
 import type { IndexResponse, MirroredSession } from "@/pages/chat/chatRows";
 
-export interface WaitingSessions {
+export interface SessionScan {
   rows: MirroredSession[];
   /** 为假 = 账号里的对话太多没翻完，实际可能更多。 */
   complete: boolean;
@@ -37,7 +37,7 @@ export interface WaitingSessions {
 const PAGE = 200;
 const MAX_PAGES = 5;
 
-async function scan(filter: "running" | "all"): Promise<WaitingSessions> {
+async function scan(filter: "running" | "all"): Promise<SessionScan> {
   const rows: MirroredSession[] = [];
   let cursor = "";
   for (let page = 0; page < MAX_PAGES; page++) {
@@ -49,25 +49,37 @@ async function scan(filter: "running" | "all"): Promise<WaitingSessions> {
       ...(cursor ? { cursor } : {}),
     });
     const res = await api<IndexResponse>(`/v1/agent-sessions?${params}`);
-    rows.push(...(res.items ?? []).filter((s) => s.waiting_for_input));
+    rows.push(...(res.items ?? []));
     if (!res.has_more || !res.cursor) return { rows, complete: true };
     cursor = res.cursor;
   }
   return { rows, complete: false };
 }
 
+/** 账号里运行中的对话：首页的「进行中」与下面的等我处理共用这一次读取。 */
+export const runningSessionsRoster = createRoster(
+  () => scan("running"),
+  [AccountChannelMirrorChanged],
+  "roster-running-sessions",
+);
+
+const waitingIn = ({ rows, complete }: SessionScan): SessionScan => ({
+  rows: rows.filter((s) => s.waiting_for_input),
+  complete,
+});
+
 /**
  * 索引没有「等我处理」这一档筛选。等我的对话那一轮必定还没结束，所以翻「运行中」；
  * 计数说还有别的（状态与等待短暂对不上），再翻一遍全部。
  */
-async function fetchWaitingSessions(): Promise<WaitingSessions> {
+async function fetchWaitingSessions(): Promise<SessionScan> {
   const [running, counts] = await Promise.all([
-    scan("running"),
+    runningSessionsRoster.get().then(waitingIn),
     attentionRoster.fresh().catch(() => null),
   ]);
   if (!running.complete || !counts) return running;
   if (running.rows.length >= counts.needsAttention) return running;
-  const all = await scan("all");
+  const all = waitingIn(await scan("all"));
   const rows = new Map(
     [...all.rows, ...running.rows].map((s) => [s.conversation_id, s]),
   );
@@ -77,11 +89,20 @@ async function fetchWaitingSessions(): Promise<WaitingSessions> {
   };
 }
 
-export const waitingSessionsRoster = createRoster(
+const waitingRoster = createRoster(
   fetchWaitingSessions,
   [AccountChannelMirrorChanged],
   "roster-waiting-sessions",
 );
+
+export const waitingSessionsRoster: Roster<SessionScan> = {
+  ...waitingRoster,
+  // 它从「运行中」里挑：只作废自己的话，处理完重读拿到的还是处理之前那一份。
+  invalidate: () => {
+    runningSessionsRoster.invalidate();
+    waitingRoster.invalidate();
+  },
+};
 
 /** `fetchReviewNeedsMeCount` 数的那几份审阅本身。 */
 async function fetchReviewsNeedingMe(): Promise<ReviewItemDTO[]> {

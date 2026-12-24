@@ -14,13 +14,14 @@ interface Kept {
 }
 
 const kept = new Map<string, Kept>();
-/** 内容一直没撑到原来那么高，就不等了。 */
+/** 内容一直没撑到原来那么高，就不再跟了。 */
 const RESTORE_MS = 5_000;
 
-/** `key` 是这一页的地址；null 时不记也不恢复。 */
+/** `key` 是这一页的地址；null 时不记也不恢复。`restore` 为假 = 这次从头看。 */
 export function useKeptScroll(
   mainRef: RefObject<HTMLElement | null>,
   key: string | null,
+  restore = true,
 ): void {
   useEffect(() => {
     const main = mainRef.current;
@@ -39,21 +40,23 @@ export function useKeptScroll(
     };
     main.addEventListener("scroll", onScroll, { capture: true, passive: true });
 
+    if (!restore) kept.delete(key);
     const want = kept.get(key);
     let stop = () => {};
     if (want && want.top > 0) {
-      const restore = () => {
+      const apply = () => {
         const el =
           want.tag === ""
             ? main
             : [...main.querySelectorAll<HTMLElement>(want.tag)].find(
                 (node) => node.className === want.className,
               );
-        if (!el || el.scrollHeight - el.clientHeight < want.top) return;
+        if (!el) return;
+        // 还没撑到那么高就先停在底，撑开一点跟着下去一点：内容比原来短时也留在附近。
         el.scrollTop = want.top;
-        stop();
+        if (el.scrollHeight - el.clientHeight >= want.top) stop();
       };
-      const observer = new MutationObserver(restore);
+      const observer = new MutationObserver(apply);
       const gestures = ["pointerdown", "touchstart", "wheel", "keydown"];
       const timer = setTimeout(() => stop(), RESTORE_MS);
       stop = () => {
@@ -64,12 +67,14 @@ export function useKeptScroll(
       for (const g of gestures)
         main.addEventListener(g, stop, { passive: true });
       observer.observe(main, { childList: true, subtree: true });
-      restore();
+      apply();
     }
     return () => {
       main.removeEventListener("scroll", onScroll, { capture: true });
       stop();
     };
+    // 只看进来那一刻：之后换地址参数会改变导航类型，不该因此重来。
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 见上
   }, [mainRef, key]);
 }
 

@@ -33,6 +33,7 @@ import Settings from "./pages/Settings";
 import PluginOAuthCallback from "./pages/PluginOAuthCallback";
 import NotFound from "./pages/NotFound";
 import ComingSoon from "./pages/ComingSoon";
+import { HOME_PATH } from "./components/console/navDestinations";
 import { useIsMobile } from "./components/use-is-mobile";
 import RequireAuth from "./components/RequireAuth";
 import { lazyPage, warmPages } from "./lib/lazyPage";
@@ -64,15 +65,6 @@ function DeviceSessionsRedirect() {
   return <Navigate to={`/chat?${params.toString()}`} replace />;
 }
 
-/**
- * 入口落点：手机是对话列表（规格 2026-11-05：手机 App 以对话为中心），桌面是总览。
- * PWA 的 start_url 仍是 `/`，由这里按视口分流。
- */
-function HomeRedirect() {
-  const isMobile = useIsMobile();
-  return <Navigate to={isMobile ? "/chat" : "/overview"} replace />;
-}
-
 export default function App() {
   const { effectiveTheme } = useTheme();
   const isMobile = useIsMobile();
@@ -91,7 +83,8 @@ export default function App() {
     <TouchProvider touch={isMobile}>
       <BrowserRouter>
         <Routes>
-          <Route path="/" element={<HomeRedirect />} />
+          {/* 入口落点是首页，手机与桌面相同；PWA 的 start_url 也是 `/`。 */}
+          <Route path="/" element={<Navigate to={HOME_PATH} replace />} />
           <Route path="/login" element={<Login />} />
           <Route
             path="/device"

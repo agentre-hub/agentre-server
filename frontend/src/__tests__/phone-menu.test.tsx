@@ -116,11 +116,14 @@ function serve(
       };
     if (path === "/v1/devices")
       return {
-        devices: [
-          { id: 1, kind: "agentred", online: true },
-          { id: 2, kind: "agentred", online: true },
-          { id: 3, kind: "agentred", online: false },
-        ],
+        devices: [1, 2, 3].map((id) => ({
+          id,
+          name: `device ${id}`,
+          display_name: "",
+          kind: "agentred",
+          fingerprint: `fp-${id}`,
+          online: id < 3,
+        })),
       };
     if (path === "/v1/agent-sessions/attention-count") {
       if (attention instanceof Error) throw attention;
@@ -633,10 +636,34 @@ describe("滚动", () => {
     const again = screen.getByTestId("scroller");
     expect(again).not.toBe(el);
     // 内容晚一步才撑开：撑开之后放回去。
-    expect(again.scrollTop).toBe(0);
+    again.scrollTop = 0;
     sized(again);
     again.append(document.createElement("p"));
     await waitFor(() => expect(again.scrollTop).toBe(400));
+  });
+
+  it("回来时内容比原来短：停在够得着的最低处，不回到顶部", async () => {
+    renderAt("/chat");
+    const el = screen.getByTestId("scroller");
+    sized(el);
+    el.scrollTop = 400;
+    fireEvent.scroll(el);
+    fireEvent.click(barItem(/Home/));
+    fireEvent.click(barItem(/Chat/));
+    const again = screen.getByTestId("scroller");
+    // 真浏览器会把超出的位置收回到底：这里最多滚 250。
+    let top = 0;
+    Object.defineProperty(again, "scrollTop", {
+      configurable: true,
+      get: () => top,
+      set: (v: number) => {
+        top = Math.min(v, 250);
+      },
+    });
+    act(() => {
+      again.append(document.createElement("p"));
+    });
+    await waitFor(() => expect(again.scrollTop).toBe(250));
   });
 
   it("内容撑开之前人已经动手滚了，就不再替他挪", async () => {
@@ -648,6 +675,8 @@ describe("滚动", () => {
     fireEvent.click(barItem(/Home/));
     fireEvent.click(barItem(/Chat/));
     const again = screen.getByTestId("scroller");
+    // jsdom 不会把超出的位置收回来，先当作还没撑开时停在顶上。
+    again.scrollTop = 0;
     fireEvent.touchStart(again);
     sized(again);
     again.append(document.createElement("p"));

@@ -33,6 +33,8 @@ const agentList = createRoster(
  */
 export const agentRoster = {
   get: <T = NewConvAgent>(): Promise<T[]> => agentList.get() as Promise<T[]>,
+  fresh: <T = NewConvAgent>(): Promise<T[]> =>
+    agentList.fresh() as Promise<T[]>,
   invalidate: (): void => agentList.invalidate(),
   stored: <T = NewConvAgent>(): Promise<T[] | undefined> =>
     agentList.stored() as Promise<T[] | undefined>,

@@ -210,8 +210,10 @@ describe("PluginOAuthCallback", () => {
 
     expect(screen.queryByRole("button", { name: /close window/i })).toBeNull();
     expect(
-      screen.getByRole("link", { name: /return to console/i }),
-    ).toBeTruthy();
+      screen
+        .getByRole("link", { name: /return to console/i })
+        .getAttribute("href"),
+    ).toBe("/home");
   });
 
   it("completes normally under React StrictMode without double-sending", async () => {

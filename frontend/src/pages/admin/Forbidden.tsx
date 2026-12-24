@@ -23,7 +23,7 @@ export default function Forbidden() {
           body={t("adminShell.forbidden.body")}
           action={
             <Button asChild>
-              <Link to="/overview">{t("adminShell.forbidden.action")}</Link>
+              <Link to="/home">{t("adminShell.forbidden.action")}</Link>
             </Button>
           }
         />

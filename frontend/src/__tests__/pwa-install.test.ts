@@ -409,7 +409,7 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
     flushFrames();
   }
 
-  it("壳在 #root 之外、首页是首页的形状（页头 + 筛选条 + 列表骨架）", () => {
+  it("壳在 #root 之外、对话列表是列表的形状（页头 + 筛选条 + 列表骨架）", () => {
     vi.useFakeTimers();
     const { doc } = boot();
     const shell = doc.getElementById("boot-shell");
@@ -481,7 +481,7 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
   const visibleText = (el: Element | null) =>
     (el?.textContent ?? "").replace(/\s+/g, " ").trim();
 
-  it("首页的壳写真字：标题「全部」，筛选条「全部（选中）/ 需要你 / 进行中 / 未读」（L1）", () => {
+  it("对话列表的壳写真字：标题「全部」，筛选条「全部（选中）/ 需要你 / 进行中 / 未读」（L1）", () => {
     vi.useFakeTimers();
     const { doc } = boot();
     const list = doc.querySelector("[data-shape='list']")!;
@@ -502,7 +502,7 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
     ]);
   });
 
-  it("首页的壳与应用的行骨架同形：四行、每行带右侧时间占位，进度条在页头里（L1）", () => {
+  it("对话列表的壳与应用的行骨架同形：四行、每行带右侧时间占位，进度条在页头里（L1）", () => {
     vi.useFakeTimers();
     const { doc } = boot();
     const list = doc.querySelector("[data-shape='list']")!;
@@ -531,7 +531,7 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
     ).toEqual(["68%", "59%", "50%", "41%"]);
   });
 
-  it("英文环境下首页的壳也是英文（L1）", () => {
+  it("英文环境下对话列表的壳也是英文（L1）", () => {
     vi.useFakeTimers();
     const { doc } = boot({ storage: { "agentre.lang": "en" } });
     const list = doc.querySelector("[data-shape='list']")!;
@@ -545,15 +545,16 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
   });
 
   it.each([
-    // 根地址：手机上 HomeRedirect 去 /chat，桌面去 /overview，所以单独一种。
+    // 根地址去首页，两个地址同一种形状。
     ["/", "home"],
+    ["/home", "home"],
+    ["/home/", "home"],
     ["/chat", "list"],
     ["/chat/", "list"],
     ["/Chat", "list"],
     // 这条地址会被重定向到对话索引。
     ["/devices/3/sessions", "list"],
     ["/chat/01JABCDEF", "conv"],
-    ["/home", "page"],
     ["/more", "page"],
     ["/more/menu", "page"],
     ["/reviews", "page"],
@@ -584,6 +585,42 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
   ])("壳按地址选形状：%s → %s（L2、L3）", (path, shape) => {
     vi.useFakeTimers();
     expect(shapeOf(boot({ path }).doc)).toBe(shape);
+  });
+
+  it("首页的壳：手机是一行输入、标题、一张卡与几行；桌面在内容页里画同样几块", () => {
+    vi.useFakeTimers();
+    const { doc } = boot({ path: "/" });
+    const css = stripComments(
+      [...indexHtml.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)]
+        .map((m) => m[1])
+        .join("\n"),
+    );
+    // 根地址只露出首页那一块，不再借对话列表的。
+    expect(css).toContain('html[data-boot="home"] [data-shape="home"]');
+    expect(css).not.toContain('html[data-boot="home"] [data-shape="list"]');
+
+    const phone = doc.querySelector(".boot-phone[data-shape='home']")!;
+    expect(phone.querySelector("[data-boot='header']")).toBeNull();
+    expect(phone.querySelector("[data-boot='progress']")).toBeTruthy();
+    const sheet = doc.querySelector("[data-boot='sheet'] .boot-desk-home")!;
+    for (const root of [phone, sheet]) {
+      expect(
+        visibleText(root.querySelector("[data-boot='home-composer']")),
+      ).toBe("要做什么？");
+      expect(root.querySelector("[data-boot='home-title']")).toBeTruthy();
+      expect(root.querySelector("[data-boot='home-card']")).toBeTruthy();
+    }
+    expect(
+      phone.querySelectorAll("[data-boot='home-row']").length,
+    ).toBeGreaterThan(1);
+    expect(doc.documentElement.hasAttribute("data-boot-sub")).toBe(false);
+    expect(
+      visibleText(
+        boot({ path: "/home", language: "en-US" }).doc.querySelector(
+          ".boot-phone [data-boot='home-composer']",
+        ),
+      ),
+    ).toBe("What needs doing?");
   });
 
   it.each([

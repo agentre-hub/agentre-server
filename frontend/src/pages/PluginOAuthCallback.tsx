@@ -375,7 +375,7 @@ export default function PluginOAuthCallback() {
               </Button>
             ) : (
               <Link
-                to="/overview"
+                to="/home"
                 className={buttonVariants({
                   variant: exitVariant,
                   className: "w-full",

@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import { FailureNotice } from "@/components/console";
-import { NewResultRow, useNewResults } from "@/components/session/NewResults";
+import { SessionLine, useNewResults } from "@/components/session/SessionLine";
 import type { NewConvAgent } from "@/components/session/newconv/types";
 import { useAttentionItems } from "@/hooks/use-attention-items";
 import { useRecentSessions } from "@/hooks/use-recent-sessions";
@@ -40,11 +40,10 @@ export function IdleAttention({
   if (items.length > 0 && !shown) setShown(true);
 
   const nothingWaiting = status === "ready" && items.length === 0;
-  const results = useNewResults(useRecentSessions(active && nothingWaiting), {
-    agents,
-    projects,
-    devices,
-  }).slice(0, MAX_RESULTS);
+  const results = useNewResults(
+    useRecentSessions(active && nothingWaiting).value,
+    { agents, projects, devices },
+  ).slice(0, MAX_RESULTS);
   const failure = waiting.conversationsError ?? waiting.reviewsError;
 
   return (
@@ -99,9 +98,9 @@ export function IdleAttention({
             {t("chat.newPage.results")}
           </h2>
           {results.map((result) => (
-            <NewResultRow
+            <SessionLine
               key={result.id}
-              result={result}
+              line={result}
               to={sessionAddress(result.id, {}, search)}
             />
           ))}

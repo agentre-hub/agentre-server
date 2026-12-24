@@ -5,6 +5,8 @@
  * 不是界面自己的模型——刻意保持与线上载荷同名同形，省掉一层只会漂开的映射。
  */
 
+import type { ProjectNode } from "@/lib/projects";
+
 /** `/v1/workspace/agents` 的一项。 */
 export interface NewConvAgent {
   sync_id: string;
@@ -38,6 +40,21 @@ export interface NewConvProject {
   sort_order?: number;
   /** 项目默认设备的指纹（规格 2026-11-25「项目」）；空 / 缺席 = 没设。 */
   default_device_fingerprint?: string;
+}
+
+/** 项目面的领域模型（驼峰键）→ 上面那种线上载荷的形状：同一份树不为此再取一次。 */
+export function toNewConvProjects(
+  projects: readonly ProjectNode[],
+): NewConvProject[] {
+  return projects.map((p) => ({
+    sync_id: p.syncId,
+    name: p.name,
+    color: p.color,
+    icon: p.icon,
+    parent_sync_id: p.parentSyncId,
+    sort_order: p.sortOrder,
+    default_device_fingerprint: p.defaultDeviceFingerprint,
+  }));
 }
 
 /**
