@@ -441,9 +441,27 @@ forwarding untouched; share hosts never read or set console or port-forward cook
 `/__agentre/callback` is rejected on them.
 
 Every share visit checks availability first: unknown prefix, closed share, expired share,
-blocked owner account (`user_svc.Gate`), removed device (program shares) and deleted/tombstoned
-web apps all return the identical 404 static page (`noindex`, `no-store`, zh/en by
-`Accept-Language`, no account or device info). Share visits are rate-limited at two layers
+blocked owner account (`user_svc.Gate`), removed device (program shares), deleted/tombstoned
+web apps and apps that do not allow sharing all return the identical 404 static page (`noindex`,
+`no-store`, zh/en by `Accept-Language`, no account or device info); a failed lookup refuses too.
+
+Whether an app allows sharing is the app's own `shareable` value, read on every decision
+(`app_share_svc/shareable.go`). Program apps use `DeviceApp.Shareable` from the device's last
+facts report — still the last report when the device is offline — and are refused when the device
+never reported the app. Web apps use the synced `WebAppPayload.Shareable`; an account without
+that sync record yet may share, a tombstone may not. A `false` value refuses visits and refuses
+creating, reopening, rotating and content updates with `AppShareNotAllowed`; closing and deleting
+always work, and the share row is never touched, so the same link works again once the value
+returns to `true`.
+
+Program-share requests that are already open (WebSocket, streams, downloads, uploads) are
+re-checked every 15 seconds by `portforward_ctr.shareWatch`: one check per share per replica, no
+matter how many requests are open. An unavailable share cuts them all; a check that could not be
+completed cuts only after four in a row (about a minute). A response that was cut half-way ends as
+a broken connection, never as a complete body. A program app's change reaches the server with the
+device's facts upload, so visitors lose access at that upload plus at most 15 seconds.
+
+Share visits are rate-limited at two layers
 (both configurable in `app_share_svc.Config`): per `(share, client IP)` (default 300/min) plus
 a per-share ceiling (default 3000/min), returning `429` + `Retry-After`. Password-protected
 shares validate passwords as ≥ 6 runes and ≤ 72 bytes (`AppSharePasswordTooShort` /
@@ -465,11 +483,15 @@ author scripts — with a strict sandbox CSP (`sandbox allow-scripts allow-forms
 `connect-src 'none'`, `frame-ancestors 'self'`, `X-Content-Type-Options: nosniff`,
 `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex`). Program shares reuse
 `portforward_svc.Pool.Acquire` with the share owner's account and mapping, strip
-`Authorization`, all Agentre cookies and every inbound `X-Agentre-*` header, inject
+`Authorization`, all Agentre cookies and every inbound `X-Agentre-*` header (also spelled with
+`_` or other separators, and when named in `Connection`), inject
 `X-Agentre-Visitor: 1`, sanitize upstream `Set-Cookie` headers on share responses (stripping
 `Domain` so cookies stay host-only and dropping any cookie using an Agentre cookie name,
 leaving existing port-forward responses untouched), and route offline/unreachable failures to a
-visitor-safe 503 page with no device or console details. `open_count` increments once per
+visitor-safe 503 page with no device or console details. The app access key never passes through
+the server: the device drops any inbound copy and adds the key itself, for visitors as well as for
+the owner, so a shared app that enforces the key must tell visitors apart by
+`X-Agentre-Visitor: 1` (or declare `shareable: false`). `open_count` increments once per
 visitor browser session on top-level navigation (`__Host-agentre_share_seen` /
 `agentre_share_seen`), not on subresources or failed opens. Management endpoints
 (`/v1/app-shares*`) live under `SessionOrDeviceAuth` for both console (session + CSRF) and

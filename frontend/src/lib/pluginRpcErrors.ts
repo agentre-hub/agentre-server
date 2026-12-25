@@ -148,6 +148,7 @@ export const API_ERROR_CODE_TO_PLUGIN_ERROR_CODE: Readonly<
   [APP_SHARE_CODES.AppShareContentTooLarge]: "share_content_too_large",
   [APP_SHARE_CODES.AppShareContentRequired]: "share_content_required",
   [APP_SHARE_CODES.AppShareInvalidExpiry]: "share_invalid_expiry",
+  [APP_SHARE_CODES.AppShareNotAllowed]: "share_not_allowed",
 
   [PLUGIN_CODES.PluginKeyExists]: "duplicate_key",
   [PLUGIN_CODES.PluginVersionConflict]: "plugin_failed",

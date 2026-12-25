@@ -35,6 +35,9 @@ const (
 // ShareAccess 是匿名分享分支对服务层的全部需要（ISP），实现是 *app_share_svc.Shares。
 type ShareAccess interface {
 	ResolvePublic(ctx context.Context, prefix string) (*app_share_svc.PublicShare, error)
+	// CheckAvailable 复查一条已经放行的分享：确实不可用返回 app_share_svc.ErrPublicUnavailable，
+	// 这一次没查成返回别的错误。
+	CheckAvailable(ctx context.Context, prefix string) error
 	CheckRateLimit(ctx context.Context, shareID int64, clientIP string) (retryAfterSec int, allowed bool)
 	VerifyAuthToken(ctx context.Context, share *app_share_entity.AppShare, token string) (bool, error)
 	AuthenticatePassword(
@@ -49,15 +52,20 @@ type ShareHost struct {
 	fwd             *PortForward
 	access          ShareAccess
 	insecureCookies bool
+	watch           *shareWatch
 }
 
 // NewShareHost 构造匿名分享子域处理器。
 func NewShareHost(fwd *PortForward, access ShareAccess, insecureCookies bool) *ShareHost {
-	return &ShareHost{
+	host := &ShareHost{
 		fwd:             fwd,
 		access:          access,
 		insecureCookies: insecureCookies,
 	}
+	if access != nil {
+		host.watch = newShareWatch(access.CheckAvailable)
+	}
+	return host
 }
 
 func (s *ShareHost) authCookieName() string { return session.ShareCookieName(!s.insecureCookies) }
@@ -218,13 +226,19 @@ func (s *ShareHost) serveProgram(c *gin.Context, share *app_share_entity.AppShar
 	seenCookie := s.buildOpenCookie(c)
 	stripShareForwardHeaders(c.Request)
 	state := &shareRequestState{}
-	c.Request = c.Request.WithContext(withShareRequest(c.Request.Context(), state))
+	forwardCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	c.Request = c.Request.WithContext(withShareRequest(forwardCtx, state))
 	c.Writer.Header().Set("X-Robots-Tag", "noindex")
 	c.Status(http.StatusOK)
+	cut := &shareCut{cancel: cancel, w: c.Writer}
 	rw := newShareResponseWriter(c.Writer, seenCookie, state)
+	rw.cut = cut
+	defer s.watch.add(ctx, share.Prefix, cut)()
 	handler.ServeHTTP(rw, c.Request)
-	if seenCookie != "" && !state.proxyFailed {
-		s.incrementOpenCount(c.Request.Context(), share.ID)
+	wasCut := cut.finish(rw, c.Request)
+	if seenCookie != "" && !state.proxyFailed && !wasCut {
+		s.incrementOpenCount(ctx, share.ID)
 	}
 }
 
@@ -338,6 +352,7 @@ type shareResponseWriter struct {
 	w           http.ResponseWriter
 	seenCookie  string
 	state       *shareRequestState
+	cut         *shareCut
 	wroteHeader bool
 }
 
@@ -385,14 +400,20 @@ func (rw *shareResponseWriter) Flush() {
 }
 
 func (rw *shareResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	if hj, ok := rw.w.(http.Hijacker); ok {
-		return hj.Hijack()
+	hj, ok := rw.w.(http.Hijacker)
+	if !ok {
+		return nil, nil, http.ErrNotSupported
 	}
-	return nil, nil, http.ErrNotSupported
+	conn, buffered, err := hj.Hijack()
+	if err == nil && rw.cut != nil {
+		rw.cut.hijacked(conn)
+	}
+	return conn, buffered, err
 }
 
 // stripShareForwardHeaders 转发到程序应用前剥离本系统的凭据与 cookie，去掉访客伪造的
 // 所有 X-Agentre-* 头，再显式写入 X-Agentre-Visitor: 1。被转发应用自己的 cookie 原样保留。
+// 应用访问凭据由设备在交给应用之前写入，不经过 server。
 func stripShareForwardHeaders(r *http.Request) {
 	r.Header.Del("Authorization")
 	var kept []string
@@ -414,10 +435,40 @@ func stripShareForwardHeaders(r *http.Request) {
 		r.Header.Set("Cookie", strings.Join(kept, "; "))
 	}
 
-	for k := range r.Header {
-		if strings.HasPrefix(strings.ToLower(k), "x-agentre-") {
-			r.Header.Del(k)
+	for name := range r.Header {
+		if isAgentreHeader(name) {
+			delete(r.Header, name)
+		}
+	}
+	// 在 Connection 里点名会让应用前面的代理把我们写的那个头删掉。
+	connection := r.Header.Values("Connection")
+	r.Header.Del("Connection")
+	for _, line := range connection {
+		var names []string
+		for _, name := range strings.Split(line, ",") {
+			if name = strings.TrimSpace(name); name != "" && !isAgentreHeader(name) {
+				names = append(names, name)
+			}
+		}
+		if len(names) > 0 {
+			r.Header.Add("Connection", strings.Join(names, ", "))
 		}
 	}
 	r.Header.Set("X-Agentre-Visitor", "1")
+}
+
+// isAgentreHeader 按应用读到的样子认：不少框架把头名换成环境变量，字母数字以外的字符都成了
+// 下划线，X_Agentre_Visitor 与 X-Agentre-Visitor 因此是同一个。
+func isAgentreHeader(name string) bool {
+	normalized := strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			return r
+		case r >= 'A' && r <= 'Z':
+			return r + ('a' - 'A')
+		default:
+			return '-'
+		}
+	}, name)
+	return strings.HasPrefix(normalized, "x-agentre-")
 }

@@ -8,15 +8,15 @@ import (
 	"time"
 
 	"github.com/cago-frame/cago/database/redis"
-	"github.com/cago-frame/cago/pkg/consts"
 	"github.com/cago-frame/cago/pkg/utils/httputils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/agentre-hub/agentre/pkg/syncwire"
+
 	"github.com/agentre-hub/agentre-server/internal/model/entity/app_share_entity"
-	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/hashutil"
 	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
@@ -111,11 +111,10 @@ func TestDeleteByTarget_DeletesEvenWhenPortForwardDomainUnconfigured(t *testing.
 
 func TestOpen_ProgramRequiresAgentAckWhenNotVisitorAwareAndUsesAgents(t *testing.T) {
 	setForwardDomain(t, "apps.example.com")
-	ctx, svc, _, mDev := newTestService(t)
-
-	mDev.EXPECT().FindByFingerprint(gomock.Any(), int64(7), "fp-1").Return(&device_entity.Device{
-		ID: 1, UserID: 7, Fingerprint: "fp-1", Status: consts.ACTIVE,
-	}, nil)
+	f := newShareableFixture(t)
+	ctx, svc := f.ctx, f.svc
+	f.facts.EXPECT().FindByDevice(gomock.Any(), shareableDevice).
+		Return(factsRow(t, programApp("app-1", syncwire.AppKindProgram, true)), nil)
 
 	_, err := svc.Open(ctx, 7, OpenInput{
 		Kind:              app_share_entity.KindProgram,

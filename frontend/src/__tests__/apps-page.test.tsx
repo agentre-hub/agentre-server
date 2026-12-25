@@ -118,6 +118,7 @@ interface FixtureOptions {
   devices?: (typeof desktopDevice)[];
   pendingAgentAccess?: boolean;
   webHtml?: string;
+  webShareable?: boolean;
   shareContentSha256?: string;
   shareStatus?: "on" | "off";
   shares?: Record<string, unknown>[];
@@ -228,6 +229,7 @@ function setupApi(opts: FixtureOptions = {}) {
               icon: "calculator",
               html: webHtml,
               origin_conversation_id: "conv-1",
+              shareable: opts.webShareable,
             },
           },
         ],
@@ -498,6 +500,15 @@ describe("Console Apps page (/apps, /apps/:appId, /apps/web/:appId)", () => {
     const frame = await screen.findByTitle("Cost Calc");
     expect(frame.tagName).toBe("IFRAME");
     expect(frame.getAttribute("sandbox")).toContain("allow-scripts");
+  });
+
+  it("hides every share entry for an app that does not allow sharing", async () => {
+    setupApi({ shareStatus: "on", webShareable: false });
+    renderAt("/apps/web-calc");
+
+    await screen.findByText("Cost Calc");
+    await screen.findByRole("link", { name: /Open in new tab/i });
+    expect(screen.queryByRole("button", { name: /share|分享/i })).toBeNull();
   });
 
   it("supports web app share outdated detection and content snapshot refresh in ShareDialog", async () => {

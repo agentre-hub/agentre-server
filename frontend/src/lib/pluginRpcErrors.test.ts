@@ -237,6 +237,7 @@ describe("pluginRpcErrors", () => {
       "share_content_required",
     ],
     [APP_SHARE_CODES.AppShareInvalidExpiry, "share", "share_invalid_expiry"],
+    [APP_SHARE_CODES.AppShareNotAllowed, "share", "share_not_allowed"],
 
     // PLUGIN_CODES
     [PLUGIN_CODES.PluginKeyExists, "plugin", "duplicate_key"],

@@ -10,11 +10,13 @@
  * - 故意不提供 `registerDirectoryApp` / `pickDirectory`，让共享视图自动隐藏「登记本地目录」。
  */
 import {
+  APP_PANEL_PERMISSIONS,
   appOriginFromDevice,
   decodeProgramAppId,
   encodeProgramAppId,
   type AppAgentOption,
   type AppControlAction,
+  type AppPanelView,
   type AppRuntimeState,
   type AppShareExpiry,
   type AppShareUpdateInput,
@@ -75,6 +77,12 @@ interface WireDeviceAppAgentAccess {
   pending?: boolean;
 }
 
+interface WireAppPanel {
+  default_slot: string;
+  follow: boolean;
+  permissions?: string[];
+}
+
 interface WireDeviceApp {
   id: string;
   name: string;
@@ -90,6 +98,8 @@ interface WireDeviceApp {
   visitor_aware?: boolean;
   agent_access?: WireDeviceAppAgentAccess | null;
   entry?: string;
+  panel?: WireAppPanel;
+  shareable?: boolean;
   live?: LiveAppConfig;
 }
 
@@ -118,6 +128,9 @@ interface WireWebAppPayload {
   icon?: string;
   html: string;
   origin_conversation_id?: string;
+  /** 没写就是默认面板、可以分享。 */
+  panel?: WireAppPanel;
+  shareable?: boolean;
 }
 
 export interface WorkspaceWebAppRow {
@@ -422,6 +435,26 @@ function shareKey(kind: string, ref: string, fp = ""): string {
   return kind === "web" ? `web::${ref}` : `program::${fp}::${ref}`;
 }
 
+const PANEL_SLOTS: readonly AppPanelView["defaultSlot"][] = [
+  "rightTop",
+  "rightBottom",
+  "bottomLeft",
+  "bottomRight",
+];
+
+/** 认不得的位置按默认位置放，认不得的浏览器权限不放行。 */
+function panelToView(panel?: WireAppPanel): AppPanelView {
+  const permissions = APP_PANEL_PERMISSIONS.filter((p) =>
+    panel?.permissions?.includes(p),
+  );
+  return {
+    defaultSlot:
+      PANEL_SLOTS.find((slot) => slot === panel?.default_slot) ?? "rightTop",
+    follow: panel?.follow ?? true,
+    permissions: permissions.length > 0 ? permissions : undefined,
+  };
+}
+
 function protoAppToWire(p: ProtoDeviceApp): WireDeviceApp {
   return {
     id: p.id,
@@ -444,6 +477,14 @@ function protoAppToWire(p: ProtoDeviceApp): WireDeviceApp {
         }
       : undefined,
     entry: p.entry || undefined,
+    panel: p.panel
+      ? {
+          default_slot: p.panel.defaultSlot,
+          follow: p.panel.follow,
+          permissions: [...p.panel.permissions],
+        }
+      : undefined,
+    shareable: p.shareable,
     live: {
       configFields: (p.configFields ?? []).map((f) => ({
         key: f.key,
@@ -500,6 +541,8 @@ function buildProgramAppView(
     entry: raw.entry || undefined,
     usesAgents: Boolean(raw.uses_agents),
     visitorAware: Boolean(raw.visitor_aware),
+    panel: panelToView(raw.panel),
+    shareable: Boolean(raw.shareable),
     agentAccess: raw.agent_access
       ? {
           enabled: Boolean(raw.agent_access.enabled),
@@ -529,6 +572,8 @@ function buildWebAppView(
       originConversationId: row.payload.origin_conversation_id || undefined,
     },
     html,
+    panel: panelToView(row.payload.panel),
+    shareable: row.payload.shareable ?? true,
     share: share ? shareToView(share, html) : undefined,
     updatedAt: row.updated_at || undefined,
   };
