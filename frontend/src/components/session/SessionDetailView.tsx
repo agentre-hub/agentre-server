@@ -7,7 +7,6 @@ import {
   EventToolPermissionResolved,
   EventUsageRecorded,
   EventUserMessage,
-  sessionListFromProtobuf,
   SessionLifecycleIdle,
   SessionLifecycleInterrupted,
   SessionLifecycleRunning,
@@ -66,6 +65,7 @@ import SessionFilePreviewColumn from "@/components/session/SessionFilePreviewCol
 import SessionScrollBody from "@/components/session/SessionScrollBody";
 import { useConsoleToolWindows } from "@/components/session/toolwindows";
 import { CompactToolWindows } from "@/components/session/toolwindows/CompactToolWindows";
+import { useSummaryQuery } from "@/components/session/toolwindows/summary-query";
 import { ConsoleToolWindowLayout } from "@/components/session/toolwindows/ConsoleToolWindowLayout";
 import type { TranscriptHandle } from "@/components/session/Transcript";
 import {
@@ -1024,6 +1024,19 @@ export default function SessionDetailView({
     },
   });
 
+  const updateCwd = useCallback(
+    (cwd: string) =>
+      setSummary((s) => (s && s.cwd !== cwd ? { ...s, cwd } : s)),
+    [],
+  );
+  const { askSummary, refreshCwd } = useSummaryQuery({
+    sid,
+    client: relayState === "connected" ? client : null,
+    epoch: turnEpoch,
+    cwd: summary?.cwd ?? "",
+    onCwd: updateCwd,
+  });
+
   // 断线原因探测排在中继之后：它看的正是中继吐出来的 relayState。
   useReconnectProbe(target.probe, deviceId, relayState, relayTarget !== null);
 
@@ -1405,14 +1418,8 @@ export default function SessionDetailView({
       if (listed?.client === client) return;
       void (async () => {
         try {
-          // 点名要这一条,而不是把整台机器的清单翻一遍去找它:那台机器上可能有
-          // 几千条对话,而这里从头到尾只关心一条。
-          const listRaw = await client.request(rpcMethods.sessionList, {
-            conversationIds: [sid],
-          });
+          const s = await askSummary();
           if (!alive()) return;
-          const list = sessionListFromProtobuf(listRaw);
-          const s = list.sessions.find((x) => x.conversationId === sid) ?? null;
           setSummary(s);
           // 上一次问失败而挂着的提示，这一次答上来就收起。
           if (listFailuresRef.current > 0) setCatchUpFailed(false);
@@ -1429,7 +1436,7 @@ export default function SessionDetailView({
         }
       })();
     },
-    [client, relayState, ready, listed, sid],
+    [client, relayState, ready, listed, sid, askSummary],
   );
 
   /*
@@ -1624,14 +1631,7 @@ export default function SessionDetailView({
       const queuedBefore = queuedIds();
       void (async () => {
         try {
-          // 同上:每跑完一轮刷新摘要,点名要这一条 —— 此前这里每轮都把整台机器的
-          // 清单拉一遍,是这条路上最频繁的一次搬运。
-          const list = sessionListFromProtobuf(
-            await client.request(rpcMethods.sessionList, {
-              conversationIds: [sid],
-            }),
-          );
-          const fresh = list.sessions.find((x) => x.conversationId === sid);
+          const fresh = await askSummary();
           if (!fresh || !alive()) return;
           setSummary(fresh);
           // 闲下来的会话没有排着的消息：还挂着的那几条早已读过，「已取走」只走预览帧，
@@ -1643,7 +1643,16 @@ export default function SessionDetailView({
         }
       })();
     },
-    [turnEpoch, client, relayState, sid, markRead, queuedIds, dropQueued],
+    [
+      turnEpoch,
+      client,
+      relayState,
+      sid,
+      markRead,
+      queuedIds,
+      dropQueued,
+      askSummary,
+    ],
   );
 
   // 断线重连后刷新待决策：补齐只负责转录事件，pendingWaiters 需要重新拉一次（R10）。
@@ -2674,6 +2683,7 @@ export default function SessionDetailView({
     deviceOnline: machineOnline,
     client: relayState === "connected" ? client : null,
     cwd: summary?.cwd ?? "",
+    refreshCwd,
     openFile,
     turnEpoch,
   });

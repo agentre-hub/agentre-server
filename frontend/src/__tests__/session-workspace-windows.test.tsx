@@ -4,9 +4,11 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { ThemeProvider } from "@agentre-hub/agentre-ui";
 import { rpcMethods } from "@agentre-hub/agentre-wire";
+import { useCallback, useState } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -16,6 +18,7 @@ import {
   consoleToolWindowLayout,
   TOOL_WINDOW_LAYOUT_KEY,
 } from "@/components/session/toolwindows/layout";
+import { makeConsoleSession } from "@/components/session/toolwindows/__tests__/console-session";
 import type { ConsoleToolWindowSession } from "@/components/session/toolwindows/session";
 import i18n from "@/i18n";
 import type { RelayClient } from "@/lib/relayClient";
@@ -27,54 +30,6 @@ vi.mock("@/lib/reviewPorts", () => ({
     subscribe: () => () => {},
   }),
 }));
-
-function makeSession(
-  overrides: Partial<ConsoleToolWindowSession> = {},
-): ConsoleToolWindowSession {
-  return {
-    conversation: "019378a0-0000-7000-8000-000000000001",
-    hasProject: true,
-    savedToAccount: true,
-    messages: [],
-    events: [],
-    earlier: {
-      source: "mirror",
-      history: 0,
-      hasBefore: false,
-      loading: false,
-      capped: false,
-      failed: false,
-      failures: 0,
-      oldestSeq: 1,
-    },
-    loadEarlier: vi.fn(),
-    scrollRef: { current: null },
-    scrollToMessage: vi.fn(),
-    jumpToBottom: vi.fn(),
-    info: {
-      agent: null,
-      modelLabel: "",
-      reasoningEffort: "",
-      permissionMode: "",
-      contextWindow: 0,
-      cliSessionId: "",
-    },
-    arrange: {
-      context: {
-        conversationId: "019378a0-0000-7000-8000-000000000001",
-      } as never,
-      agentName: undefined,
-      sendNow: vi.fn(),
-    },
-    device: makeDevice({ fingerprint: "fp-1", online: true }),
-    deviceOnline: true,
-    client: null,
-    cwd: "/srv/work",
-    openFile: vi.fn(() => true),
-    turnEpoch: 0,
-    ...overrides,
-  };
-}
 
 function Harness({
   session,
@@ -155,7 +110,7 @@ describe("控制台变更与目录窗口", () => {
     consoleToolWindowLayout.getState().hide("directory");
 
     let latestWindows: ReturnType<typeof useConsoleToolWindows>["windows"] = [];
-    const session = makeSession({
+    const session = makeConsoleSession({
       client: { request } as unknown as RelayClient,
     });
     renderHarness(session, (ws) => {
@@ -207,7 +162,7 @@ describe("控制台变更与目录窗口", () => {
 
     const openFile = vi.fn(() => true);
     renderHarness(
-      makeSession({
+      makeConsoleSession({
         client: { request } as unknown as RelayClient,
         openFile,
       }),
@@ -260,7 +215,9 @@ describe("控制台变更与目录窗口", () => {
     });
 
     const client = { request } as unknown as RelayClient;
-    const { rerender } = renderHarness(makeSession({ client, turnEpoch: 0 }));
+    const { rerender } = renderHarness(
+      makeConsoleSession({ client, turnEpoch: 0 }),
+    );
 
     await waitFor(() => {
       expect(screen.getByText("first.ts")).toBeTruthy();
@@ -268,7 +225,7 @@ describe("控制台变更与目录窗口", () => {
 
     rerender(
       <MemoryRouter>
-        <Harness session={makeSession({ client, turnEpoch: 1 })} />
+        <Harness session={makeConsoleSession({ client, turnEpoch: 1 })} />
       </MemoryRouter>,
     );
 
@@ -285,7 +242,7 @@ describe("控制台变更与目录窗口", () => {
 
     rerender(
       <MemoryRouter>
-        <Harness session={makeSession({ client, turnEpoch: 2 })} />
+        <Harness session={makeConsoleSession({ client, turnEpoch: 2 })} />
       </MemoryRouter>,
     );
     await act(async () => {
@@ -316,7 +273,7 @@ describe("控制台变更与目录窗口", () => {
     });
 
     const { rerender } = renderHarness(
-      makeSession({
+      makeConsoleSession({
         device: makeDevice({ fingerprint: "fp-1", online: false }),
         deviceOnline: false,
         client: null,
@@ -333,7 +290,7 @@ describe("控制台变更与目录窗口", () => {
     rerender(
       <MemoryRouter>
         <Harness
-          session={makeSession({
+          session={makeConsoleSession({
             device: makeDevice({ fingerprint: "fp-1", online: true }),
             deviceOnline: true,
             client: { request } as unknown as RelayClient,
@@ -352,7 +309,7 @@ describe("控制台变更与目录窗口", () => {
   it("在线但拿不到 cwd 时给出空状态，不发请求且不一直加载", async () => {
     const request = vi.fn();
     renderHarness(
-      makeSession({
+      makeConsoleSession({
         deviceOnline: true,
         client: { request } as unknown as RelayClient,
         cwd: "",
@@ -403,7 +360,7 @@ describe("控制台变更与目录窗口", () => {
     } as unknown as RelayClient;
 
     const { rerender } = renderHarness(
-      makeSession({
+      makeConsoleSession({
         conversation: "019378a0-0000-7000-8000-000000000001",
         client: oldClient,
         cwd: "/srv/old",
@@ -414,7 +371,7 @@ describe("控制台变更与目录窗口", () => {
     rerender(
       <MemoryRouter>
         <Harness
-          session={makeSession({
+          session={makeConsoleSession({
             conversation: "019378a0-0000-7000-8000-000000000002",
             client: newClient,
             cwd: "/srv/new",
@@ -438,5 +395,112 @@ describe("控制台变更与目录窗口", () => {
 
     expect(screen.getByText("new-session.ts")).toBeTruthy();
     expect(screen.queryByText("stale-old-session.ts")).toBeNull();
+  });
+
+  it("显示、重试之前先重问会话目录：目录没变只取一次数，变了取新目录", async () => {
+    const roots: string[] = [];
+    let missing = false;
+    const request = vi.fn().mockImplementation(async (method, body) => {
+      if (method === rpcMethods.workspaceFsGitChanges) {
+        roots.push(body.root);
+        if (missing) throw new Error("no such directory");
+        return {
+          notARepo: false,
+          changes: [{ path: "src/a.ts", status: "modified" }],
+        };
+      }
+      return { path: "", entries: [], truncated: false, notARepo: true };
+    });
+    let cwd = "/srv/work";
+    const refreshCwd = vi.fn(async () => cwd);
+    const client = { request } as unknown as RelayClient;
+    renderHarness(makeConsoleSession({ client, cwd, refreshCwd }));
+    await screen.findByText("a.ts");
+    expect(roots).toEqual(["/srv/work"]);
+    expect(refreshCwd).toHaveBeenCalled();
+
+    // 桌面端把项目挪了地方：会话页还拿着旧目录，再打开窗口就读新的。
+    const toggle = (action: "show" | "hide") =>
+      act(() => consoleToolWindowLayout.getState()[action]("changes"));
+    toggle("hide");
+    cwd = "/srv/moved";
+    missing = true;
+    toggle("show");
+    const changes = () =>
+      document.querySelector<HTMLElement>('[data-tool-window="changes"]')!;
+    const retry = await waitFor(() =>
+      within(changes()).getByRole("button", { name: "重试" }),
+    );
+    expect(roots.at(-1)).toBe("/srv/moved");
+
+    cwd = "/srv/again";
+    missing = false;
+    fireEvent.click(retry);
+    await screen.findByText("a.ts");
+    expect(roots).toEqual(["/srv/work", "/srv/moved", "/srv/again"]);
+  });
+
+  it("目录还是空的：窗口显示出来就问一次设备，藏着不问", async () => {
+    const refreshCwd = vi.fn(async () => "");
+    consoleToolWindowLayout.getState().hide("changes");
+    consoleToolWindowLayout.getState().hide("directory");
+    renderHarness(
+      makeConsoleSession({
+        client: { request: vi.fn() } as unknown as RelayClient,
+        cwd: "",
+        refreshCwd,
+      }),
+    );
+    expect(refreshCwd).not.toHaveBeenCalled();
+    for (const id of ["changes", "directory"]) {
+      act(() => consoleToolWindowLayout.getState().show(id));
+      expect(refreshCwd).toHaveBeenCalledTimes(1);
+      act(() => consoleToolWindowLayout.getState().hide(id));
+      refreshCwd.mockClear();
+    }
+  });
+
+  it("目录没了（清掉本机路径、目录已删除）：回到空状态，不再读旧目录", async () => {
+    const request = vi.fn().mockResolvedValue({
+      path: "",
+      entries: [{ name: "README.md", isDir: false, size: 1n }],
+      changes: [{ path: "src/a.ts", status: "modified" }],
+    });
+    const client = { request } as unknown as RelayClient;
+    let current = "/srv/work";
+    function Page() {
+      const [cwd, setCwd] = useState(current);
+      const [turnEpoch, setTurnEpoch] = useState(0);
+      const refreshCwd = useCallback(async () => {
+        setCwd(current);
+        return current;
+      }, []);
+      return (
+        <>
+          <button onClick={() => setTurnEpoch((n) => n + 1)}>reload</button>
+          <Harness
+            session={makeConsoleSession({ client, cwd, refreshCwd, turnEpoch })}
+          />
+        </>
+      );
+    }
+    render(
+      <MemoryRouter>
+        <Page />
+      </MemoryRouter>,
+    );
+    await screen.findByText("a.ts");
+    await screen.findByText("README.md");
+
+    current = "";
+    request.mockClear();
+    fireEvent.click(screen.getByText("reload"));
+    await waitFor(() => {
+      expect(screen.queryByText("a.ts")).toBeNull();
+      expect(screen.queryByText("README.md")).toBeNull();
+    });
+    expect(screen.getByText("这个会话没有工作目录")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+    expect(request).not.toHaveBeenCalled();
   });
 });

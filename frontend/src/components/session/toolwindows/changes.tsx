@@ -9,14 +9,14 @@ import { GitCompareArrows } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { createWorkspacePort } from "@/lib/workspacePort";
-
 import type { ConsoleToolWindowSession } from "./session";
+import { useAskMissingCwd, useSessionWorkspacePort } from "./workspace";
 
 function ChangesContent({
   port,
   sourceKey,
   cwd,
+  refreshCwd,
   offline,
   refreshTick,
   fileActions,
@@ -25,11 +25,13 @@ function ChangesContent({
   port: WorkspacePort;
   sourceKey: string;
   cwd: string | undefined;
+  refreshCwd: ConsoleToolWindowSession["refreshCwd"];
   offline: boolean;
   refreshTick: number;
   fileActions: WorkspaceRowFileActions;
   onCountChange: (key: string, count: number | undefined) => void;
 }) {
+  useAskMissingCwd(cwd, refreshCwd);
   const git = useWorkspaceGitChanges({
     port,
     sourceKey,
@@ -58,15 +60,19 @@ function ChangesContent({
 }
 
 /** 「变更」：经中继列会话目录未提交改动，不可见时不请求，设备离线显示离线并可重试。 */
-export function useChangesWindow({
-  conversation,
-  device,
-  deviceOnline,
-  client,
-  cwd,
-  openFile,
-  turnEpoch,
-}: ConsoleToolWindowSession): ToolWindowDefinition {
+export function useChangesWindow(
+  session: ConsoleToolWindowSession,
+): ToolWindowDefinition {
+  const {
+    conversation,
+    device,
+    deviceOnline,
+    client,
+    cwd,
+    refreshCwd,
+    openFile,
+    turnEpoch,
+  } = session;
   const { t } = useTranslation();
 
   const offline = deviceOnline === false || !client;
@@ -90,10 +96,7 @@ export function useChangesWindow({
   const count =
     offline || countState.key !== sourceKey ? undefined : countState.count;
 
-  const port = useMemo(
-    () => createWorkspacePort({ client, cwd, deviceOnline }),
-    [client, cwd, deviceOnline],
-  );
+  const port = useSessionWorkspacePort(session);
 
   const fileActions = useMemo<WorkspaceRowFileActions>(
     () => ({
@@ -118,6 +121,7 @@ export function useChangesWindow({
           port={port}
           sourceKey={sourceKey}
           cwd={effectiveCwd}
+          refreshCwd={refreshCwd}
           offline={offline}
           refreshTick={turnEpoch}
           fileActions={fileActions}
@@ -131,6 +135,7 @@ export function useChangesWindow({
       port,
       sourceKey,
       effectiveCwd,
+      refreshCwd,
       offline,
       turnEpoch,
       fileActions,

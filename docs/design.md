@@ -905,6 +905,12 @@ console's:
 - **`session.ts` — `ConsoleToolWindowSession`** is everything `SessionDetailView` hands over.
   Window contents take props, not context: kept-alive content renders in a layer above the
   routes and cannot see the page's context.
+- **`summary-query.ts` — `refreshCwd()`**: the session's directory can change on the desktop
+  without a notification, so a window asks for it right before it reads. Concurrent and
+  back-to-back asks share one request, including the ones the page makes on open, reconnect
+  and turn end; when answers arrive out of order the latest question wins. An empty answer
+  means the directory is gone — never fall back to the old one. Changes and Directory get all
+  of this from `useSessionWorkspacePort` (`workspace.ts`).
 - **`layout.ts`** stores the layout in this browser (`agentre.console.toolWindowLayout`), one
   for all conversations; the right side is remembered separately for conversations without a
   project. Default order, slots and the windows open on the first visit match the desktop app:

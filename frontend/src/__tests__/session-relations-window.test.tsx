@@ -149,6 +149,7 @@ function makeSession(
     client: null,
     cwd: "",
     openFile: vi.fn(() => false),
+    refreshCwd: async () => "",
     turnEpoch: 0,
   };
 }

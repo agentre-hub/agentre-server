@@ -11,6 +11,7 @@ import {
   within,
 } from "@testing-library/react";
 import { ThemeProvider } from "@agentre-hub/agentre-ui";
+import { rpcMethods } from "@agentre-hub/agentre-wire";
 import {
   MemoryRouter,
   Route,
@@ -39,7 +40,14 @@ import { useIsMobile } from "@/components/use-is-mobile";
 import { useRelayChannel } from "@/hooks/use-relay";
 import i18n from "@/i18n";
 import { api } from "@/lib/api";
-import { makeDevice, makeMirrorRow, makeReviewList } from "./review-fixtures";
+import {
+  makeDevice,
+  makeMirrorRow,
+  makeReviewList,
+  pbCapabilities,
+  pbPendingWaiters,
+  pbSessionList,
+} from "./review-fixtures";
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
@@ -669,5 +677,76 @@ describe("占满一屏的窗口", () => {
     Object.assign(vv, { height: 768, offsetTop: 0 });
     act(() => listeners.forEach((l) => l()));
     expect(info.style.height).toBe("");
+  });
+});
+
+describe("会话目录在别处改了（设备在线）", () => {
+  it("空闲会话打开「目录」读新目录；一轮结束时会话页与窗口合起来只问一次", async () => {
+    let cwd = "/srv/old";
+    let now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const roots: string[] = [];
+    const request = vi.fn(async (method: unknown, body: { root: string }) => {
+      if (method === rpcMethods.sessionList)
+        return pbSessionList({
+          sessions: [{ conversationId: CONV, title: "修导出", cwd }],
+        });
+      if (method === rpcMethods.sessionPendingWaiters)
+        return pbPendingWaiters({});
+      if (method === rpcMethods.runtimeCapabilities) return pbCapabilities({});
+      if (method === rpcMethods.workspaceFsListDir) roots.push(body.root);
+      return { path: "", entries: [], truncated: false, notARepo: true };
+    });
+    const asked = () =>
+      request.mock.calls.filter(([m]) => m === rpcMethods.sessionList).length;
+    const client = {
+      request,
+      attach: vi.fn().mockResolvedValue({ latestSeq: 0 }),
+      catchUp: vi.fn().mockResolvedValue(undefined),
+      setCursor: vi.fn(),
+      getCursor: vi.fn(() => 0),
+      close: vi.fn(),
+    };
+    let relay: Parameters<typeof useRelayChannel>[1];
+    vi.mocked(useRelayChannel).mockImplementation((_target, opts) => {
+      relay = opts;
+      return {
+        client,
+        relayState: "connected",
+        relayTicket: null,
+        relayTicketError: null,
+        handshakeRejection: null,
+        reconnect: vi.fn(),
+      } as unknown as ReturnType<typeof useRelayChannel>;
+    });
+    const devices = { devices: [makeDevice({ online: true })] };
+    const rest = mockedApi.getMockImplementation()!;
+    mockedApi.mockImplementation(async (path, init) =>
+      path === "/v1/devices" ? devices : rest(path, init),
+    );
+
+    try {
+      render(view());
+      await waitFor(() => expect(client.catchUp).toHaveBeenCalled());
+      await act(async () => {});
+      expect(asked()).toBe(1);
+
+      cwd = "/srv/new";
+      now += 60_000;
+      fireEvent.click(icon("目录"));
+      await waitFor(() => expect(roots.at(-1)).toBe("/srv/new"));
+      await act(async () => {});
+      expect(roots).not.toContain("/srv/old");
+      expect(asked()).toBe(2);
+
+      const reads = roots.length;
+      await act(async () =>
+        relay?.onRunResultDone?.({ conversationId: CONV } as never, now),
+      );
+      await waitFor(() => expect(roots.length).toBe(reads + 1));
+      expect(asked()).toBe(3);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });

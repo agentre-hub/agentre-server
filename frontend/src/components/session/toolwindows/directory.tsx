@@ -1,5 +1,6 @@
 import {
   DirectoryPanel,
+  type DirectoryPanelProps,
   type ToolWindowDefinition,
   type WorkspaceRowFileActions,
 } from "@agentre-hub/agentre-ui";
@@ -7,30 +8,38 @@ import { FolderTree } from "lucide-react";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
-import { createWorkspacePort } from "@/lib/workspacePort";
-
 import type { ConsoleToolWindowSession } from "./session";
+import { useAskMissingCwd, useSessionWorkspacePort } from "./workspace";
+
+function DirectoryContent({
+  refreshCwd,
+  ...panel
+}: DirectoryPanelProps & Pick<ConsoleToolWindowSession, "refreshCwd">) {
+  useAskMissingCwd(panel.cwd, refreshCwd);
+  return <DirectoryPanel {...panel} />;
+}
 
 /** 「目录」：经中继浏览会话目录，不可见时不请求，设备离线显示离线并可重试。 */
-export function useDirectoryWindow({
-  conversation,
-  device,
-  deviceOnline,
-  client,
-  cwd,
-  openFile,
-  turnEpoch,
-}: ConsoleToolWindowSession): ToolWindowDefinition {
+export function useDirectoryWindow(
+  session: ConsoleToolWindowSession,
+): ToolWindowDefinition {
+  const {
+    conversation,
+    device,
+    deviceOnline,
+    client,
+    cwd,
+    refreshCwd,
+    openFile,
+    turnEpoch,
+  } = session;
   const { t } = useTranslation();
 
   const offline = deviceOnline === false || !client;
   const effectiveCwd = offline ? undefined : cwd;
   const sourceKey = `${conversation}:${device?.fingerprint ?? ""}`;
 
-  const port = useMemo(
-    () => createWorkspacePort({ client, cwd, deviceOnline }),
-    [client, cwd, deviceOnline],
-  );
+  const port = useSessionWorkspacePort(session);
 
   const fileActions = useMemo<WorkspaceRowFileActions>(
     () => ({
@@ -50,15 +59,16 @@ export function useDirectoryWindow({
       label: t("session.toolWindows.directory"),
       icon: FolderTree,
       content: (
-        <DirectoryPanel
+        <DirectoryContent
           port={port}
           sourceKey={sourceKey}
           cwd={effectiveCwd}
+          refreshCwd={refreshCwd}
           refreshTick={turnEpoch}
           fileActions={fileActions}
         />
       ),
     }),
-    [t, port, sourceKey, effectiveCwd, turnEpoch, fileActions],
+    [t, port, sourceKey, effectiveCwd, refreshCwd, turnEpoch, fileActions],
   );
 }

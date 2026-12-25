@@ -59,6 +59,8 @@ export interface ConsoleToolWindowSession {
   client: RelayClient | null;
   /** 会话目录，来自设备的实况（server 不下发它）：没连上时是空串。 */
   cwd: string;
+  /** 按目录取数之前调它：重问设备，交回此刻的目录。几个窗口一起调只问一次。 */
+  refreshCwd: () => Promise<string>;
   /** 用会话页的文件预览打开；此刻读不了文件时返回 false。 */
   openFile: (path: string, anchor?: PreviewAnchor) => boolean;
   /** 看着几轮跑完了：变一次，读设备的窗口重读一次。 */
