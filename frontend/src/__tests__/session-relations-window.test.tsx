@@ -1,4 +1,4 @@
-/** 控制台「关联」工具窗：本会话关联的看板任务，数据只来自账号，设备离线照常可用。 */
+/** 控制台「关联」工具窗：看板任务、派发记录与同一份代码，数据只来自账号，设备离线照常可用。 */
 import {
   act,
   fireEvent,
@@ -21,6 +21,7 @@ import {
 import type { ConsoleToolWindowSession } from "@/components/session/toolwindows/session";
 import i18n from "@/i18n";
 import {
+  AccountChannelMirrorChanged,
   AccountChannelSyncVersion,
   startAccountChannel,
 } from "@/lib/accountChannel";
@@ -56,10 +57,16 @@ let tasks: Task[];
 let links: Record<string, string[]>;
 let failReads: boolean;
 let failWrites: boolean;
+/** 派发记录与同一份代码：按会话给一份 server 的应答，没有就是三组全空。 */
+let related: Record<string, Record<string, unknown[]>>;
 
 function server(path: string, init?: RequestInit): unknown {
   const url = new URL(path, "http://x");
   const base = "/v1/workspace/session-issues";
+  if (url.pathname === "/v1/workspace/session-relations") {
+    const conv = url.searchParams.get("conversation_id")!;
+    return { dispatched_by: [], dispatched: [], sharing: [], ...related[conv] };
+  }
   if (!url.pathname.startsWith(base)) return {};
   if (init?.method !== "POST") {
     if (failReads) throw new Error("dial tcp: connection refused");
@@ -100,10 +107,15 @@ function server(path: string, init?: RequestInit): unknown {
   return { sync_id: "l1", version: 1 };
 }
 
-function makeSession(conversation = CONV): ConsoleToolWindowSession {
+function makeSession(
+  conversation = CONV,
+  savedToAccount = true,
+): ConsoleToolWindowSession {
   return {
     conversation,
+    savedToAccount,
     hasProject: true,
+    savedToAccount: true,
     messages: [],
     events: [],
     earlier: {
@@ -159,11 +171,11 @@ function Page({ session }: { session: ConsoleToolWindowSession }) {
   );
 }
 
-function view(conversation?: string) {
+function view(conversation?: string, savedToAccount?: boolean) {
   return (
     <ThemeProvider>
       <MemoryRouter initialEntries={["/chat"]}>
-        <Page session={makeSession(conversation)} />
+        <Page session={makeSession(conversation, savedToAccount)} />
         <Toaster />
       </MemoryRouter>
     </ThemeProvider>
@@ -188,13 +200,14 @@ beforeEach(async () => {
   links = { [CONV]: ["i1"], [OTHER]: ["i2"] };
   failReads = false;
   failWrites = false;
+  related = {};
   mockedApi.mockReset();
   mockedApi.mockImplementation(async (path, init) => server(path, init));
   await i18n.changeLanguage("zh-CN");
 });
 
 describe("关联窗口（设备离线）", () => {
-  it("列出本会话关联的任务；没接数据的组整组不出现", async () => {
+  it("列出本会话关联的任务；空着的组整组不出现", async () => {
     render(view());
     await relations().findByText("修导出");
     expect(relations().queryByText("补文档")).toBeNull();
@@ -263,5 +276,75 @@ describe("关联窗口（设备离线）", () => {
     rerender(view(OTHER));
     await relations().findByText("补文档");
     expect(relations().queryByText("修导出")).toBeNull();
+  });
+
+  it("派发记录写对方会话的标题、状态与耗时；没保存到账号的标出来、点不动", async () => {
+    related[CONV] = {
+      dispatched_by: [
+        {
+          sync_id: "d-1",
+          method: "agent_call",
+          status: "running",
+          started_at: 1000,
+          duration_ms: 1,
+        },
+      ],
+      dispatched: [
+        {
+          sync_id: "d-2",
+          conversation_id: OTHER,
+          title: "跑一遍测试",
+          method: "agrctl_send",
+          status: "completed",
+          started_at: 1000,
+          duration_ms: 185_000,
+        },
+      ],
+    };
+    render(view());
+    const unsaved = (
+      await relations().findByText("未保存到账号")
+    ).closest<HTMLButtonElement>("button")!;
+    expect(unsaved.disabled).toBe(true);
+    fireEvent.click(unsaved);
+    expect(screen.getByTestId("address").textContent).toBe("/chat");
+
+    const child = relations().getByText("跑一遍测试").closest("button")!;
+    expect(child.textContent).toContain("3m 05s");
+    fireEvent.click(child);
+    expect(screen.getByTestId("address").textContent).toBe(`/chat/${OTHER}`);
+  });
+
+  it("会话开始或不再运行时，同一份代码跟着变，任务不重取", async () => {
+    render(view());
+    await relations().findByText("修导出");
+    const taskReads = () =>
+      mockedApi.mock.calls.filter(([p]) => p.includes("/session-issues?"))
+        .length;
+    const before = taskReads();
+
+    related[CONV] = {
+      sharing: [{ conversation_id: OTHER, title: "同目录", status: "running" }],
+    };
+    const { onRefresh } = vi.mocked(startAccountChannel).mock.calls[0][0];
+    act(() => onRefresh(AccountChannelMirrorChanged));
+    await relations().findByText("同目录");
+    related[CONV] = {};
+    act(() => onRefresh(AccountChannelMirrorChanged));
+    await waitFor(() => expect(relations().queryByText("同目录")).toBeNull());
+    expect(taskReads()).toBe(before);
+  });
+
+  it("没保存到账号的会话没有这个窗口，也不发请求；保存之后出现", async () => {
+    const { rerender } = render(view(CONV, false));
+    await screen.findByTestId("tool-window-strip");
+    expect(screen.queryByRole("button", { name: "关联" })).toBeNull();
+    expect(document.querySelector('[data-tool-window="relations"]')).toBeNull();
+    expect(
+      mockedApi.mock.calls.filter(([p]) => p.includes("/workspace/session-")),
+    ).toEqual([]);
+
+    rerender(view(CONV, true));
+    await relations().findByText("修导出");
   });
 });
