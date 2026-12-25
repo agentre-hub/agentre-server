@@ -14,12 +14,18 @@ import { RelayError } from "@/lib/relayClient";
 import type { RelayListener } from "@/lib/relayClientPool";
 import { conversationTarget, machineTarget } from "@/lib/relayTarget";
 import { createReadonlyHostingPort } from "@/lib/gitHosting";
+import { resetMessageQueues } from "@/lib/messageQueueStore";
 import { createWebReviewPorts, resetSentDeliveryKeys } from "@/lib/reviewPorts";
 import {
   resetLiveSessionsCache,
   subscribeReviewLiveWaitingChanges,
   toMinimalWorkSummary,
 } from "@/lib/reviews";
+import {
+  makeMirrorRow,
+  pbCancelSteer,
+  relayClientWithQueue,
+} from "./review-fixtures";
 
 const apiMock = vi.fn();
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -241,6 +247,7 @@ describe("createWebReviewPorts", () => {
     });
     sessionStorage.clear();
     resetSentDeliveryKeys();
+    resetMessageQueues();
     resetLiveSessionsCache();
   });
 
@@ -726,7 +733,10 @@ describe("createWebReviewPorts", () => {
     expect(res?.delivery?.state).toBe("queued");
     expect(relayReq).toHaveBeenCalledWith(
       rpcMethods.runtimeSteer,
-      expect.objectContaining({ conversationId: "conv-origin-1" }),
+      expect.objectContaining({
+        conversationId: "conv-origin-1",
+        sourceDeviceName: "Test Browser",
+      }),
     );
   });
 
@@ -785,6 +795,7 @@ describe("createWebReviewPorts", () => {
 
     // 失败时不重试，返回 failed
     resetSentDeliveryKeys();
+    resetMessageQueues();
     sessionStorage.clear();
     fetchDispatchPlanMock.mockRejectedValueOnce(new Error("no online device"));
     const failed = await ports.submit("rev-1", {
@@ -1074,12 +1085,7 @@ describe("createWebReviewPorts", () => {
 
     // 1. 已被取走 → 报错且不 DELETE
     withRelayClientMock.mockImplementationOnce(async (_target, fn) =>
-      fn({
-        request: async (method: unknown) => {
-          expect(method).toBe(rpcMethods.runtimeCancelSteer);
-          return { removed: [] };
-        },
-      }),
+      fn(relayClientWithQueue(["q-1"], () => pbCancelSteer({ removed: [] }))),
     );
     const ports = createWebReviewPorts();
     await expect(ports.withdraw("rev-1", "c-queued")).rejects.toThrow();
@@ -1087,13 +1093,101 @@ describe("createWebReviewPorts", () => {
 
     // 2. 成功取消排队 → DELETE 并返回原文
     withRelayClientMock.mockImplementationOnce(async (_target, fn) =>
-      fn({
-        request: async () => ({ removed: ["q-1"] }),
-      }),
+      fn(
+        relayClientWithQueue(["q-1"], () =>
+          pbCancelSteer({ removed: ["q-1"] }),
+        ),
+      ),
     );
     const restored = await ports.withdraw("rev-1", "c-queued");
     expect(deleted).toEqual(["/v1/reviews/rev-1/comments/c-queued"]);
     expect(restored).toEqual({ body: "先别改了" });
+  });
+
+  it("别的界面排进去的评论：队列还列着它就显示「排队中」，送达后随之更新", async () => {
+    installBaseApi((path) => {
+      if (path === "/v1/reviews/rev-1") {
+        return {
+          ...SAMPLE_DETAIL_RESP,
+          plain_comments: [
+            {
+              sync_id: "c-queued",
+              review_sync_id: "rev-1",
+              actor_kind: "user",
+              body: "在桌面端写的",
+              delivered_conversation: "conv-origin-1",
+              delivered_queue_id: "q-other",
+              createtime: 1700000002000,
+            },
+          ],
+        };
+      }
+      if (path === "/v1/agent-sessions/lookup") {
+        return {
+          items: [
+            makeMirrorRow({
+              conversation_id: "conv-origin-1",
+              lifecycle_state: "running",
+            }),
+          ],
+        };
+      }
+      return undefined;
+    });
+    let listener: RelayListener = {};
+    acquireRelayClientMock.mockImplementation(
+      async (_target: string, l?: RelayListener) => {
+        if (l?.onMessageQueue) listener = l;
+        return {
+          client: {
+            state: "connected",
+            request: async () => ({ sessions: [] }),
+            attach: async () => ({ latestSeq: 0 }),
+          },
+          ticket: { peerFingerprint: "fp-web" },
+          release: vi.fn(),
+        };
+      },
+    );
+    const push = (revision: number, ...queued: string[]) =>
+      listener.onMessageQueue?.({
+        conversationId: "conv-origin-1",
+        snapshot: {
+          hostRunId: "run-1",
+          revision,
+          queued: queued.map((id) => ({
+            id,
+            text: id,
+            imageCount: 0,
+            source: {},
+            mode: "insert",
+            state: "waiting_step",
+            cancellable: true,
+            canSendNow: true,
+            canSwitchMode: true,
+            nowKeepsCommands: true,
+            imagesBlockInsert: false,
+          })),
+          undelivered: [],
+        },
+      });
+
+    const ports = createWebReviewPorts();
+    await ports.get("rev-1");
+    const changed = vi.fn();
+    const unsubscribe = ports.subscribeLive!(["conv-origin-1"], changed);
+    const queuedIds = async () =>
+      (await ports.liveSessions!(["conv-origin-1"]))["conv-origin-1"].queuedIds;
+    expect(await queuedIds()).toEqual([]);
+
+    push(1, "q-other");
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+    expect(await queuedIds()).toEqual(["q-other"]);
+
+    push(2);
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(2));
+    expect(await queuedIds()).toEqual([]);
+    unsubscribe();
   });
 
   it("diff 缓存：同一提交范围不重复经中继拉取 diff", async () => {
@@ -1383,13 +1477,17 @@ describe("createWebReviewPorts", () => {
         return { queuedId: "q-55", cancellable: true };
       }
       if (method === rpcMethods.runtimeCancelSteer) {
-        return { removed: ["q-55"] };
+        return pbCancelSteer({ removed: ["q-55"] });
       }
       return {};
     });
     withRelayClientMock.mockImplementation(async (target: string, fn) => {
       relayTargets.push(target);
-      return fn({ request: relayReq });
+      return fn(
+        relayClientWithQueue(["q-55", "q-legacy"], (method) =>
+          relayReq(method),
+        ),
+      );
     });
 
     const ports = createWebReviewPorts();
@@ -1529,13 +1627,17 @@ describe("createWebReviewPorts", () => {
 
     const relayReq = vi.fn(async (method: unknown) => {
       if (method === rpcMethods.runtimeCancelSteer) {
-        return { removed: ["q-legacy"] };
+        return pbCancelSteer({ removed: ["q-legacy"] });
       }
       return {};
     });
     withRelayClientMock.mockImplementation(async (target: string, fn) => {
       relayTargets.push(target);
-      return fn({ request: relayReq });
+      return fn(
+        relayClientWithQueue(["q-55", "q-legacy"], (method) =>
+          relayReq(method),
+        ),
+      );
     });
 
     const ports = createWebReviewPorts();

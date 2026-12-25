@@ -636,6 +636,39 @@ correctness — but *only* latency-tolerant work may rely on the backstop alone.
 not one of them: until the holder is told, its live frames write the conversation the account
 just deleted straight back in.
 
+**Telling every replica that a machine's connection is gone.** A client channel lives and
+dies with one daemon websocket (`relay_svc.Route.ConnID`), and the client may hang off any
+replica. When that websocket ends, `relay_ctr` closes every channel attached to it with the
+channel error frame `ChannelCodeTargetOffline` followed by the empty payload; both clients
+treat that code as transient and reopen with backoff. The mechanism is in
+`relay_svc/framebus_gone.go`:
+
+- The connection is declared gone by its own handler's teardown, or by the machine's next
+  `RegisterDaemon` when that comes first (a dead replica never tears down, and an abrupt drop
+  takes up to the 45-second read timeout to notice). Everything is keyed by `ConnID`, so a
+  late teardown cannot touch channels opened on the replacement.
+- Presence names one connection. `RenewDaemon` answers offline to any other, on the same replica
+  too, so a connection that is no longer named ends itself and the machine registers again.
+- Each replica with attached channels is listed in `relay:replicas:<link>` and gets a notice
+  on the frame stream it already consumes. A `relay:gone:<link>` tombstone refuses channels
+  that attach after the notice, while presence still names the old connection.
+- The backstop is the channel's presence renewal (every 5 seconds): it closes the channel when
+  the tombstone exists, or when the machine's presence has expired or names another
+  connection. A replica that dies for good together with its machine is therefore noticed
+  within the 30-second presence TTL plus one renewal.
+
+A `FrameWriter` opts in by implementing `DaemonGoneListener`. The server's own resident
+connections do not: `mirror_svc` compares `DaemonConnID` itself.
+
+**Live frames are not mirrored.** Preview frames, session hints and the message queue
+(protocol 0.14.0: the full list of queued and undelivered messages) carry no `seq`;
+`mirror_svc` recognises them and drops them without storing or logging their contents. The
+console reads the queue straight from the relay: `relayClient.ts` delivers it through
+`onMessageQueue`, converted to the shared package's snapshot shape, and keeps the newest one
+per conversation so that a view mounted after `session.attach` still gets it. When a later
+handshake reports a different `host_run_id`, the queues held for the old process are
+replaced by empty ones.
+
 **Startup one-shot work.** Work that must run exactly once across a concurrently-starting
 fleet — migrations are the current example — needs a distributed lock, not just an
 in-process guard. `migrations/migrations.go`'s `RunMigrations` takes a MySQL named

@@ -1,17 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  ErrCodeMethodNotFound,
-  EventSteerConsumed,
-  rpcMethods,
-  type EventFrame,
-  type RunResultDoneFrame,
-} from "@agentre-hub/agentre-wire";
+import { ErrCodeMethodNotFound, rpcMethods } from "@agentre-hub/agentre-wire";
 
 import { ApiError } from "@/lib/api";
 import {
   AccountChannelDevicePresence,
   AccountChannelMirrorChanged,
 } from "@/lib/accountChannel";
+import { resetMessageQueues } from "@/lib/messageQueueStore";
 import { RelayError } from "@/lib/relayClient";
 import type { RelayListener } from "@/lib/relayClientPool";
 import { createWebReviewPorts, resetSentDeliveryKeys } from "@/lib/reviewPorts";
@@ -34,6 +29,7 @@ import {
   pbGitMerge,
   pbGitRange,
   pbSteer,
+  relayClientWithQueue,
   SHA_ATT_1,
   SHA_ATT_2,
   SHA_ATT_3,
@@ -164,6 +160,7 @@ function installApi(override?: (path: string, init?: RequestInit) => unknown) {
 
 describe("reviewPorts 真实契约回归测试（items 1-15）", () => {
   beforeEach(() => {
+    resetMessageQueues();
     vi.clearAllMocks();
     sessionStorage.clear();
     signalListeners.clear();
@@ -263,9 +260,7 @@ describe("reviewPorts 真实契约回归测试（items 1-15）", () => {
 
     // removed 不含 q-42 → 拒绝且不 DELETE
     withRelayClientMock.mockImplementationOnce(async (_target, fn) =>
-      fn({
-        request: async () => pbCancelSteer({ removed: [] }),
-      }),
+      fn(relayClientWithQueue(["q-42"], () => pbCancelSteer({ removed: [] }))),
     );
     const ports = createWebReviewPorts();
     await expect(ports.withdraw("rev-sync-1", "c-q1")).rejects.toThrow();
@@ -273,9 +268,11 @@ describe("reviewPorts 真实契约回归测试（items 1-15）", () => {
 
     // removed 含 q-42 → DELETE 并返回正文
     withRelayClientMock.mockImplementationOnce(async (_target, fn) =>
-      fn({
-        request: async () => pbCancelSteer({ removed: ["q-42"] }),
-      }),
+      fn(
+        relayClientWithQueue(["q-42"], () =>
+          pbCancelSteer({ removed: ["q-42"] }),
+        ),
+      ),
     );
     const res = await ports.withdraw("rev-sync-1", "c-q1");
     expect(deleted).toEqual(["/v1/reviews/rev-sync-1/comments/c-q1"]);
@@ -862,7 +859,7 @@ describe("reviewPorts 真实契约回归测试（items 1-15）", () => {
     expect(deleted).toBe(2);
   });
 
-  it("12 & 13. subscribeLive 仅投影变化时回调；本浏览器排队的 queuedIds 随 steer_consumed / 轮末移除", async () => {
+  it("12 & 13. subscribeLive 仅投影变化时回调；排队中的 queuedIds 跟随执行端的队列（别处撤回即移除）", async () => {
     let waiting = false;
     let capturedListener: RelayListener | undefined;
     const leaseRelease = vi.fn();
@@ -924,7 +921,11 @@ describe("reviewPorts 真实契约回归测试（items 1-15）", () => {
             throw new RelayError(-32603, "busy", null);
           }
           if (method === rpcMethods.runtimeSteer) {
-            return pbSteer({ queuedId: "q-live-1", cancellable: true });
+            return pbSteer({
+              queuedId: "q-live-1",
+              cancellable: true,
+              queueRevision: 2n,
+            });
           }
           return {};
         },
@@ -938,13 +939,16 @@ describe("reviewPorts 真实契约回归测试（items 1-15）", () => {
     const live1 = await ports.liveSessions!(["conv-origin-1"]);
     expect(live1["conv-origin-1"].queuedIds).toEqual(["q-live-1"]);
 
-    // 收到 steer_consumed 预览帧后移出队列并释放租约
-    capturedListener?.onPreviewEvent?.({
-      event: {
-        kind: EventSteerConsumed,
-        steers: [{ queuedId: "q-live-1" }],
+    // 别的设备撤回了它：执行端推来的队列里不再有，审阅页随之更新，租约释放
+    capturedListener?.onMessageQueue?.({
+      conversationId: "conv-origin-1",
+      snapshot: {
+        hostRunId: "run-1",
+        revision: 3,
+        queued: [],
+        undelivered: [],
       },
-    } as unknown as EventFrame);
+    });
     const live2 = await ports.liveSessions!(["conv-origin-1"]);
     expect(live2["conv-origin-1"].queuedIds).toEqual([]);
     expect(leaseRelease).toHaveBeenCalled();
@@ -967,8 +971,6 @@ describe("reviewPorts 真实契约回归测试（items 1-15）", () => {
     await new Promise((r) => setTimeout(r, 10));
     expect(onLiveChange).toHaveBeenCalledTimes(1);
 
-    // 轮末事件也会清理残留 queuedIds
-    capturedListener?.onRunResultDone?.({} as RunResultDoneFrame);
     unsubLive();
   });
 

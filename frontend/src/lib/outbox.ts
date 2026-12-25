@@ -385,6 +385,9 @@ export function payloadBytes(message: ChatComposerSubmit): number {
   return bytes;
 }
 
+/** 这么大的消息才显示上传进度、放宽超时：小消息一眨眼就出门，进度环只会闪一下。 */
+export const UploadProgressMinBytes = 64 * 1024;
+
 /**
  * 按最慢还算能用的上行（约 32 KiB/s，弱 3G）估一帧要传多久，加在 RequestTimeoutMs 上
  * （C4）：一次正在进行的大图上传不该被一刀切的 30 秒判成超时。

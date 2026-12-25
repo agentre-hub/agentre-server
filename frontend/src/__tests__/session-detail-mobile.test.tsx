@@ -49,10 +49,13 @@ import { backDismissLayerOf } from "@/hooks/use-back-dismiss";
 import { FILE_PREVIEW_LAYER_STATE_KEY } from "@/components/session/useFilePreviewTabs";
 import { toTranscriptFrame } from "@/components/session/transcriptFrame";
 import { bindAccount } from "@/lib/localStore";
+import { resetMessageQueues } from "@/lib/messageQueueStore";
 import { relayRequestTimeoutError } from "@/lib/relayClient";
 import { transcriptCache } from "@/lib/transcriptCache";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { pbPendingWaiters } from "./review-fixtures";
+
+import { QueueHost } from "./helpers/queue-host";
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
@@ -126,6 +129,7 @@ beforeEach(async () => {
   fakeClient.catchUp.mockClear();
   fakeClient.setCursor.mockClear();
   fakeClient.getCursor.mockClear();
+  resetMessageQueues();
 });
 
 afterEach(() => {
@@ -928,7 +932,12 @@ describe("移动端会话详情：底部停靠区", () => {
 
 /** 认机器的那一段（ResolvedSessionDetail）：加载中 / 找不到 / 读不到 同样一层。 */
 describe("移动端会话详情：轮末插话放回", () => {
+  let host: QueueHost;
+
   function stubSteer() {
+    host = new QueueHost(CID, (frame) =>
+      act(() => pageOpts.onMessageQueue?.(frame)),
+    );
     mockedApi.mockImplementation(async (path) => {
       if (path === "/v1/devices") return { devices: [deviceRow] };
       if (path === "/v1/agent-sessions") return { items: [] };
@@ -939,14 +948,14 @@ describe("移动端会话详情：轮末插话放回", () => {
         return { frames: [], cursor: 0, has_more: false };
       throw new Error("unexpected: " + path);
     });
-    fakeClient.request.mockImplementation(async (method: unknown) => {
+    fakeClient.request.mockImplementation(async (method: unknown, params) => {
       if (method === rpcMethods.sessionList)
         return { sessions: [{ ...summary, lifecycleState: "running" }] };
       if (method === rpcMethods.sessionPendingWaiters)
         return { toolPermissions: [], askUserQuestions: [] };
-      if (method === rpcMethods.runtimeSteer)
-        return { queuedId: "q-1", cancellable: true };
-      if (method === rpcMethods.runtimeCancelSteer) return { removed: [] };
+      if (method === rpcMethods.runtimeSteer) return host.steer(params);
+      if (method === rpcMethods.runtimeCancelSteer)
+        return host.cancelSteer(params);
       if (method === rpcMethods.runtimeSubmitToolPermission) return {};
       if (method === rpcMethods.runtimeAbort) return {};
       throw new Error("unexpected: " + method);
@@ -971,7 +980,7 @@ describe("移动端会话详情：轮末插话放回", () => {
     text: string,
     draftBeforeEnd?: string,
     beforeEnd?: () => Promise<void>,
-    done: object = { stopErrMsg: "boom" },
+    done: { stopErrMsg?: string } = { stopErrMsg: "boom" },
   ) {
     await waitFor(() => expect(editorEl()?.editor).toBeTruthy());
     act(() => editorEl().editor?.commands.setContent(`<p>${text}</p>`));
@@ -983,6 +992,7 @@ describe("移动端会话详情：轮末插话放回", () => {
       );
     }
     await beforeEnd?.();
+    if (done.stopErrMsg) host.interrupt();
     act(() => pageOpts.onRunResultDone?.(done as never));
   }
 
@@ -1001,41 +1011,24 @@ describe("移动端会话详情：轮末插话放回", () => {
     ).toBeNull();
   });
 
-  it("放回之后其中一条才被取走：剩下那条不再放回一遍", async () => {
+  it("放回之后又有一条没送到：只接着放新的，说明写累计几条", async () => {
     mockMobileViewport();
     stubSteer();
-    const base = fakeClient.request.getMockImplementation()!;
-    let n = 0;
-    fakeClient.request.mockImplementation(async (method: unknown, ...rest) => {
-      if (method === rpcMethods.runtimeSteer) {
-        n += 1;
-        return { queuedId: `q-${n}`, cancellable: true };
-      }
-      return base(method, ...rest);
-    });
+    // 「第二条」也是这个页面发的，刷新之前。
+    sessionStorage.setItem(
+      `agentre:own-queued:${host.conversationId}`,
+      JSON.stringify(["b"]),
+    );
     renderPage();
-    await waitFor(() => expect(editorEl()?.editor).toBeTruthy());
-    act(() => editorEl().editor?.commands.setContent("<p>第一条</p>"));
-    fireEvent.click(await screen.findByTestId("session-detail-send"));
-    await screen.findByText("第一条");
-    await waitFor(() =>
-      expect(editorEl().getAttribute("contenteditable")).toBe("true"),
-    );
-    await steerAndEndTurn("第二条");
+    await steerAndEndTurn("第一条");
+    await waitFor(() => expect(paragraphs()).toEqual(["第一条"]));
+
+    host.change(() => host.undelivered.push({ id: "b", text: "第二条" }));
+
     await waitFor(() => expect(paragraphs()).toEqual(["第一条", "", "第二条"]));
-
-    act(() =>
-      pageOpts.onPreviewEvent?.({
-        conversationId: CID,
-        event: {
-          kind: "steer_consumed",
-          steers: [{ queuedId: "q-1", text: "第一条" }],
-        },
-      } as never),
-    );
-
-    expect(await screen.findByText(NOTICE)).toBeTruthy();
-    expect(paragraphs()).toEqual(["第一条", "", "第二条"]);
+    expect(
+      screen.getByText("2 steers not delivered, put back in the input"),
+    ).toBeTruthy();
   });
 
   it("一轮正常结束、那条还扣在执行端：仍排着，不放回输入框", async () => {
@@ -1087,7 +1080,7 @@ describe("移动端会话详情：轮末插话放回", () => {
       await screen.findByTestId("tool-permission-dock");
     });
 
-    // 没送到的那几条已经落进 dropped，输入框还被停靠占着。
+    // 没送到的还在执行端那里，输入框被停靠占着。
     await act(async () => {});
     // 停靠占着输入框：没有输入框可放，说明不能谎称「已放回」。
     expect(screen.queryByText(NOTICE)).toBeNull();
@@ -1230,13 +1223,15 @@ describe("移动端会话详情：轮末插话放回", () => {
 
     // daemon 的 Abort 先把信箱清走（报成「取走了」，只有预览帧），转录里落一行用户
     // 消息，然后才是被叫停的这一轮的终态。
+    const [{ id: queuedId }] = host.queued;
+    host.remove(queuedId);
     act(() => {
       pageOpts.onPreviewEvent?.(
         {
           conversationId: CID,
           event: {
             kind: "steer_consumed",
-            steers: [{ queuedId: "q-1", text }],
+            steers: [{ queuedId, text }],
           },
         } as never,
         0,

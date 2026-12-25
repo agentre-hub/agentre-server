@@ -9,10 +9,13 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/cago-frame/cago/pkg/logger"
 	"github.com/gorilla/websocket"
 	goredis "github.com/redis/go-redis/v9"
+	"go.uber.org/zap"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
@@ -169,6 +172,8 @@ type RelaySvc interface {
 	// 比成相等，一条已经作废的通道因此看不出换代。
 	DaemonConnID(ctx context.Context, accountID int64, fingerprint string) (string, error)
 	AttachDaemon(ctx context.Context, target Route, writer FrameWriter) (func(), error)
+	// AttachClient 把一条客户端通道接到 target 那条 daemon 连接上。那条连接没了的时候，
+	// writer 若实现了 DaemonGoneListener 会被叫一次；连接已经没了则交回 ErrDaemonOffline。
 	AttachClient(ctx context.Context, target Route, writer FrameWriter) (channelID string, detach func(), err error)
 	ForwardDaemon(ctx context.Context, target Route, messageType int, frame []byte) error
 	ForwardClient(ctx context.Context, target Route, channelID string, messageType int, frame []byte) error
@@ -220,13 +225,37 @@ func (s *relaySvc) PrepareDaemon(ctx context.Context, accountID, deviceID int64,
 }
 
 func (s *relaySvc) RegisterDaemon(ctx context.Context, route Route) error {
-	if err := s.redis.Set(ctx, routeKey(route.AccountID, route.Fingerprint), routeValue(route), s.config.OnlineTTL).Err(); err != nil {
+	previous, err := s.redis.SetArgs(ctx, routeKey(route.AccountID, route.Fingerprint), routeValue(route),
+		goredis.SetArgs{TTL: s.config.OnlineTTL, Get: true}).Result()
+	if err != nil && !errors.Is(err, goredis.Nil) {
 		return fmt.Errorf("register relay daemon: %w", err)
 	}
+	s.announceSuperseded(ctx, route, previous)
 	// 登记完才出声；RenewDaemon 不出声：心跳续期不是状态变化，跟着喊会让这个账号所有
 	// 在线连接每 15 秒白拉一页设备列表。下线那一声在 signalWhenOffline。
 	accountchan_svc.BroadcastSignalBestEffort(ctx, route.AccountID, accountchan_svc.FrameTypeDevicePresence)
 	return nil
+}
+
+// announceSuperseded 宣告被 route 顶替下来的那条旧连接没了。机器重连往往快过旧连接的
+// 收尾（读超时要 45 秒，旧连接所在的副本也可能已经死了），等旧 handler 自己宣告的话，
+// 开在它上面的通道会一直挂着。失败只记日志：新连接已经登记好了，不该为此断开它。
+func (s *relaySvc) announceSuperseded(ctx context.Context, route Route, previous string) {
+	instanceID, connID := splitRouteValue(previous)
+	if connID == "" || connID == route.ConnID {
+		return
+	}
+	forwarder, ok := s.forwarder.(AttachmentForwarder)
+	if !ok {
+		return // 不支持附着的帧总线上没有通道可通知。
+	}
+	superseded := route
+	superseded.InstanceID, superseded.ConnID = instanceID, connID
+	if err := forwarder.AnnounceDaemonGone(ctx, superseded); err != nil {
+		logger.Ctx(ctx).Warn("relay superseded daemon notice failed",
+			zap.Int64("accountId", route.AccountID), zap.String("fingerprint", route.Fingerprint),
+			zap.String("instanceId", route.InstanceID), zap.Error(err))
+	}
 }
 
 func (s *relaySvc) TouchDaemonSeen(ctx context.Context, deviceID int64) error {
@@ -242,9 +271,9 @@ func (s *relaySvc) RenewDaemon(ctx context.Context, route Route) error {
 	if err != nil {
 		return fmt.Errorf("get relay daemon: %w", err)
 	}
-	// 只比实例：判据仍是「这台机器此刻归不归本副本」。同一副本上新连接接替旧连接时,
-	// 迟到的那次续期续的是同一个值,只动 TTL,不改在线态。
-	if instanceID, _ := splitRouteValue(value); instanceID != route.InstanceID {
+	// 在线态必须还指着**这一条**连接。指着别的——哪怕也在本副本上——就断开自己：替别人
+	// 续期的话，两条连接登记乱了序之后，在线态会一直指着那条死的，而客户端只按它寻址。
+	if value != routeValue(route) {
 		return ErrDaemonOffline
 	}
 	if err := s.redis.Expire(ctx, key, s.config.OnlineTTL).Err(); err != nil {
@@ -411,11 +440,17 @@ func (s *relaySvc) AttachClient(ctx context.Context, target Route, writer FrameW
 	if err != nil {
 		return "", nil, err
 	}
-	detach, err := s.attach(ctx, target, PeerClient, channelID, writer)
+	link := &clientLink{FrameWriter: writer}
+	detach, err := s.attach(ctx, target, PeerClient, channelID, link)
 	if err != nil {
 		return "", nil, err
 	}
 	return channelID, func() {
+		if link.gone.Load() {
+			// 机器那侧随整条连接一起没了，没有谁可通知；照发只会白等一次投递超时。
+			detach()
+			return
+		}
 		// 客户端走了:先把「这条虚拟通道没了」告诉 daemon,再摘掉本地附着。
 		// 共享的 relay websocket 还开着,daemon 侧不会收到任何整链路断开事件,
 		// 只能靠这个逐通道信号避免留下幽灵对端(见 relay_test 的说明)。
@@ -425,6 +460,19 @@ func (s *relaySvc) AttachClient(ctx context.Context, target Route, writer FrameW
 		_ = s.ForwardClient(closeCtx, target, channelID, websocket.BinaryMessage, nil)
 		detach()
 	}, nil
+}
+
+// clientLink 记住这条通道的 daemon 连接是不是已经没了，再把通知转给真正的写端。
+type clientLink struct {
+	FrameWriter
+	gone atomic.Bool
+}
+
+func (l *clientLink) DaemonGone() {
+	l.gone.Store(true)
+	if listener, ok := l.FrameWriter.(DaemonGoneListener); ok {
+		listener.DaemonGone()
+	}
 }
 
 func (s *relaySvc) attach(ctx context.Context, target Route, peer Peer, channelID string, writer FrameWriter) (func(), error) {

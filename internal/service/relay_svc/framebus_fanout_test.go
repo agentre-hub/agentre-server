@@ -51,6 +51,8 @@ func (f *blockingForwarder) Attach(
 	return func() {}, nil
 }
 
+func (f *blockingForwarder) AnnounceDaemonGone(context.Context, Route) error { return nil }
+
 func (f *blockingForwarder) Forward(
 	_ context.Context, _ Route, _ Peer, channelID string, _ int, frame []byte,
 ) error {

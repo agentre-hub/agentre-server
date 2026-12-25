@@ -22,6 +22,8 @@ const (
 	stateAfterTurn   = "after_turn"
 	stateSent        = "sent"
 
+	scopeUndelivered = "undelivered"
+
 	fakeTurnReply = "好的，我继续。"
 )
 
@@ -39,27 +41,37 @@ type sessionSpec struct {
 }
 
 type queuedSteer struct {
-	id     string
-	text   string
-	images []*agentrewire.ImageBlock
-	mode   string
+	id         string
+	text       string
+	blocks     []*agentrewire.StoredBlock
+	images     []*agentrewire.ImageBlock
+	mode       string
+	source     string
+	sourceName string
 }
 
-// fakeSession 只演送达方式这一段：排队、改方式、撤回、轮末为排着的消息自开一轮。
+// fakeSession 只演送达方式这一段：排队、改方式、领取、轮末为排着的消息自开一轮，停下时把它们留在
+// 「未发送」。每次变化都把完整的队列发给挂上来的页面。
 // 它没有步骤可言，插入当前轮的消息会一直等到这一轮结束。所有字段由 machineState.mu 保护。
 type fakeSession struct {
-	spec       sessionSpec
-	running    bool
-	autonomous bool
-	queue      []queuedSteer
-	log        []*agentrewire.DurableNotification
-	conns      []*protorpc.Conn
+	spec        sessionSpec
+	hostRunID   string
+	running     bool
+	autonomous  bool
+	queue       []queuedSteer
+	undelivered []queuedSteer
+	revision    uint64
+	claims      map[string]*agentrewire.RuntimeCancelSteerResponse
+	log         []*agentrewire.DurableNotification
+	conns       []*protorpc.Conn
 }
 
 func (s *machineState) openSession(spec sessionSpec) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.session = &fakeSession{spec: spec}
+	s.session = &fakeSession{
+		spec: spec, hostRunID: s.hostRunID, claims: map[string]*agentrewire.RuntimeCancelSteerResponse{},
+	}
 	s.session.startTurn(spec.UserText)
 }
 
@@ -74,6 +86,7 @@ func (s *machineState) finishTurn() {
 	if queued := s.session.queue; len(queued) > 0 {
 		s.session.queue = nil
 		s.session.openQueuedTurn(queued)
+		s.session.queueChanged()
 	}
 }
 
@@ -178,6 +191,38 @@ func (s *fakeSession) openQueuedTurn(queued []queuedSteer) {
 	s.reply(fakeTurnReply)
 }
 
+// queueSnapshot 是此刻完整的队列，没有号，不进回放日志。
+func (s *fakeSession) queueSnapshot() *agentrewire.RpcNotification {
+	queue := &agentrewire.MessageQueueNotification{
+		ConversationId: s.spec.ConversationID, HostRunId: s.hostRunID, Revision: s.revision,
+	}
+	for _, q := range s.queue {
+		queue.Queued = append(queue.Queued, s.queuedMessage(q))
+	}
+	for _, q := range s.undelivered {
+		m := s.queuedMessage(q)
+		m.State, m.CanSendNow, m.CanSwitchMode = "", false, false
+		queue.Undelivered = append(queue.Undelivered, m)
+	}
+	return &agentrewire.RpcNotification{Payload: &agentrewire.RpcNotification_MessageQueue{MessageQueue: queue}}
+}
+
+func (s *fakeSession) queuedMessage(q queuedSteer) *agentrewire.QueuedMessage {
+	receipt := s.receipt(q)
+	return &agentrewire.QueuedMessage{
+		QueuedId: q.id, Text: q.text, ImageCount: int32(len(q.images)), //nolint:gosec // 几张图
+		SourceDevice: q.source, SourceDeviceName: q.sourceName,
+		Mode: receipt.GetMode(), State: receipt.GetState(), Cancellable: receipt.GetCancellable(),
+		CanSendNow: receipt.GetCanSendNow(), CanSwitchMode: receipt.GetCancellable(),
+	}
+}
+
+func (s *fakeSession) queueChanged() {
+	s.revision++
+	n := s.queueSnapshot()
+	s.conns = slices.DeleteFunc(s.conns, func(c *protorpc.Conn) bool { return c.Notify(n) != nil })
+}
+
 func (s *fakeSession) receipt(q queuedSteer) *agentrewire.RuntimeSteerResponse {
 	state := map[string]string{modeInsert: stateWaitingStep, modeAfterTurn: stateAfterTurn, modeNow: stateSent}[q.mode]
 	return &agentrewire.RuntimeSteerResponse{
@@ -200,7 +245,10 @@ func (s *fakeSession) steer(req *agentrewire.RuntimeSteerRequest) (*agentrewire.
 		if err != nil {
 			return nil, err
 		}
-		s.queue = append(s.queue, queuedSteer{id: req.GetQueuedId(), text: req.GetText(), images: images})
+		s.queue = append(s.queue, queuedSteer{
+			id: req.GetQueuedId(), text: req.GetText(), blocks: req.GetUserBlocks(), images: images,
+			source: req.GetSourceDevice(), sourceName: req.GetSourceDeviceName(),
+		})
 		at = len(s.queue) - 1
 	}
 	s.queue[at].mode = defaultString(req.GetMode(), modeInsert)
@@ -210,16 +258,44 @@ func (s *fakeSession) steer(req *agentrewire.RuntimeSteerRequest) (*agentrewire.
 		s.endTurn(&agentrewire.RunResultDoneNotification{Preempted: true})
 		s.openQueuedTurn([]queuedSteer{q})
 	}
-	return s.receipt(q), nil
+	s.queueChanged()
+	resp := s.receipt(q)
+	if !req.GetChangeMode() {
+		resp.QueueRevision = s.revision
+	}
+	return resp, nil
 }
 
-func (s *fakeSession) cancelSteer(queuedID string) (*agentrewire.RuntimeCancelSteerResponse, error) {
-	at := slices.IndexFunc(s.queue, func(q queuedSteer) bool { return q.id == queuedID })
-	if at < 0 {
+// cancelSteer 撤回一条（没有领取号），或把消息的完整内容交给领取它的那一处。同一个领取号重试交回同一份。
+func (s *fakeSession) cancelSteer(req *agentrewire.RuntimeCancelSteerRequest) (*agentrewire.RuntimeCancelSteerResponse, error) {
+	if known := s.claims[req.GetClaimId()]; known != nil {
+		return known, nil
+	}
+	from, ids := &s.queue, req.GetQueuedIds()
+	if req.GetClaimId() == "" {
+		ids = []string{req.GetQueuedId()}
+	} else if req.GetScope() == scopeUndelivered {
+		from = &s.undelivered
+	}
+	resp := &agentrewire.RuntimeCancelSteerResponse{}
+	*from = slices.DeleteFunc(slices.Clone(*from), func(q queuedSteer) bool {
+		if len(ids) > 0 && !slices.Contains(ids, q.id) {
+			return false
+		}
+		resp.Removed = append(resp.Removed, q.id)
+		if req.GetClaimId() != "" && !req.GetDiscard() {
+			resp.Contents = append(resp.Contents, &agentrewire.ClaimedMessage{QueuedId: q.id, Text: q.text, UserBlocks: q.blocks})
+		}
+		return true
+	})
+	if len(resp.Removed) == 0 && len(ids) > 0 && req.GetScope() != scopeUndelivered {
 		return nil, errSteerNotFound
 	}
-	s.queue = slices.Delete(s.queue, at, at+1)
-	return &agentrewire.RuntimeCancelSteerResponse{Removed: []string{queuedID}}, nil
+	if req.GetClaimId() != "" {
+		s.claims[req.GetClaimId()] = resp
+	}
+	s.queueChanged()
+	return resp, nil
 }
 
 func steerImages(blocks []*agentrewire.StoredBlock) ([]*agentrewire.ImageBlock, error) {
@@ -296,6 +372,9 @@ func registerSessionMethods(reg *protorpc.Registry, state *machineState) {
 		func(ctx context.Context, s *fakeSession, _ *agentrewire.SessionAttachRequest) (*agentrewire.SessionAttachResponse, error) {
 			if conn := protorpc.ConnFromContext(ctx); conn != nil && !slices.Contains(s.conns, conn) {
 				s.conns = append(s.conns, conn)
+				if err := conn.Notify(s.queueSnapshot()); err != nil {
+					return nil, err
+				}
 			}
 			return &agentrewire.SessionAttachResponse{
 				ConversationId: s.spec.ConversationID, BackendType: "claudecode",
@@ -319,7 +398,7 @@ func registerSessionMethods(reg *protorpc.Registry, state *machineState) {
 	onSession(reg, state, agentrewire.RpcMethod_RPC_METHOD_RUNTIME_CANCEL_STEER,
 		func() *agentrewire.RuntimeCancelSteerRequest { return &agentrewire.RuntimeCancelSteerRequest{} },
 		func(_ context.Context, s *fakeSession, req *agentrewire.RuntimeCancelSteerRequest) (*agentrewire.RuntimeCancelSteerResponse, error) {
-			return s.cancelSteer(req.GetQueuedId())
+			return s.cancelSteer(req)
 		})
 	onSession(reg, state, agentrewire.RpcMethod_RPC_METHOD_RUNTIME_ABORT,
 		func() *agentrewire.RuntimeAbortRequest { return &agentrewire.RuntimeAbortRequest{} },
@@ -327,10 +406,13 @@ func registerSessionMethods(reg *protorpc.Registry, state *machineState) {
 			if !s.running {
 				return nil, errNoActiveTurn
 			}
+			undelivered := len(s.queue)
+			s.undelivered = append(s.undelivered, s.queue...)
 			s.queue = nil
+			s.queueChanged()
 			s.endTurn(&agentrewire.RunResultDoneNotification{
 				StopErrorMessage: "aborted", StopErrorCode: rpcerror.CodeRuntimeAborted,
 			})
-			return &agentrewire.RuntimeAbortResponse{}, nil
+			return &agentrewire.RuntimeAbortResponse{Undelivered: int32(undelivered)}, nil //nolint:gosec // 几条消息
 		})
 }

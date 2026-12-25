@@ -155,18 +155,20 @@ export interface SessionComposerBandProps {
   textOnlyModelName?: string;
   /** 这一轮里排着的那几条插话；空队列时那一条自己不渲染。 */
   queued: QueuedItem[];
-  /** 轮末没被取走、等用户处置的那几条。 */
-  droppedQueue: QueuedItem[];
+  /** 没有送到、等用户处置的那几条。 */
+  undelivered: QueuedItem[];
   /** 此刻发出的消息默认怎么送达（见 useSessionDelivery）；发送键的提示据此写。 */
   runningDelivery?: "insert" | "after_turn";
   onCancelQueued: (id: string) => void;
-  /** 把这一条撤回到输入框：对端确认移除之后文字与图片接在草稿后面。 */
+  /** 把这一条撤回到输入框：从执行端领回来的文字与图片接在草稿后面。 */
   onWithdrawQueued: (id: string) => void;
   /** 改送达方式；`now` 即「立即」。 */
   onChangeQueuedMode: (id: string, mode: SteerDeliveryMode) => void;
   onClearQueued: () => void;
-  onRestoreDropped: () => void;
-  onDiscardDropped: () => void;
+  onRestoreUndelivered: () => void;
+  onDiscardUndelivered: () => void;
+  /** 手机：自动领回这几条没送到的；没领成为 false。 */
+  onPutBackUndelivered: (ids: string[]) => Promise<boolean>;
   /** 把整条草稿放回输入框的句柄（「恢复为草稿」用它）。 */
   composerHandleRef?: RefObject<ChatComposerHandle | null>;
   /**
@@ -230,14 +232,15 @@ export default function SessionComposerBand({
   reasoningEffortControl,
   textOnlyModelName,
   queued,
-  droppedQueue,
+  undelivered,
   runningDelivery,
   onCancelQueued,
   onWithdrawQueued,
   onChangeQueuedMode,
   onClearQueued,
-  onRestoreDropped,
-  onDiscardDropped,
+  onRestoreUndelivered,
+  onDiscardUndelivered,
+  onPutBackUndelivered,
   composerHandleRef,
   dockedPermission,
   decisionPorts,
@@ -256,10 +259,12 @@ export default function SessionComposerBand({
     !(dockedPermission && decisionPorts) &&
     !!composerModule;
   const putBack = usePutBackUndelivered({
-    enabled: isMobile,
+    sid,
+    auto: isMobile,
+    connected: status === "connected",
     composerMounted,
-    dropped: droppedQueue,
-    clearDropped: onDiscardDropped,
+    undelivered,
+    putBack: onPutBackUndelivered,
     composerHandleRef,
   });
 
@@ -472,10 +477,10 @@ export default function SessionComposerBand({
                 onModeChange={onChangeQueuedMode}
                 onSendNow={(id) => onChangeQueuedMode(id, "now")}
                 onClearAll={onClearQueued}
-                // 手机：未送达的自动放回输入框，只留一行说明；桌面照旧是横幅。
-                dropped={isMobile ? undefined : droppedQueue}
-                onRestoreDropped={onRestoreDropped}
-                onDiscardDropped={onDiscardDropped}
+                // 手机：没送到的自动放回输入框，只留一行说明；桌面照旧是横幅。
+                dropped={putBack.needsAction}
+                onRestoreDropped={onRestoreUndelivered}
+                onDiscardDropped={onDiscardUndelivered}
                 inputMode={isMobile ? "touch" : undefined}
                 undeliveredNotice={putBack.notice}
               />

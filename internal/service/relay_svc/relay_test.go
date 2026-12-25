@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"maps"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -430,7 +431,8 @@ func TestRedisForwarderFrameWithoutAcknowledgementDestinationIsNeverReportedAsDe
 	require.Equal(t, []string{"ack-good"}, acks)
 }
 
-func TestRedisForwarderRemoteMissingClientTargetReturnsForwardingErrorWithoutDeliveryAck(t *testing.T) {
+// 通道已经关了是正常情况，和它在本机时一样不算转发失败（见下一条）；帧照样删掉、不留投递回执。
+func TestRedisForwarderRemoteMissingClientTargetDropsObsoleteResponse(t *testing.T) {
 	mini := miniredis.RunT(t)
 	clientA := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
 	clientB := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
@@ -452,8 +454,7 @@ func TestRedisForwarderRemoteMissingClientTargetReturnsForwardingErrorWithoutDel
 	require.NoError(t, clientB.Set(
 		context.Background(), clientChannelKey(route, staleChannel), configB.InstanceID, time.Second,
 	).Err())
-	// 这条用例钉的是**帧总线**的契约（投不出去要如实报失败、且不写回执），所以直接
-	// 调它。svc.ForwardDaemon 现在只把帧排给那条虚拟通道就返回 —— 转发的成败发生在
+	// 这条用例钉的是**帧总线**的契约，所以直接调它。svc.ForwardDaemon 现在只把帧排给那条虚拟通道就返回 —— 转发的成败发生在
 	// worker 里，不再同步回到读循环（见 fanout.go）。服务层那一侧的契约由
 	// framebus_fanout_test.go 覆盖。
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
@@ -464,7 +465,8 @@ func TestRedisForwarderRemoteMissingClientTargetReturnsForwardingErrorWithoutDel
 	})
 	requireRelayStreamDrained(t, clientB, stream)
 	requireNoDeliveryAck(t, clientB, stream)
-	require.Error(t, forwardErr)
+	require.NoError(t, forwardErr)
+	require.Empty(t, writer.frames, "别的通道不该收到它")
 }
 
 func TestRedisForwarderLocalMissingClientTargetDropsObsoleteResponseWithoutStream(t *testing.T) {
@@ -591,7 +593,7 @@ func TestRedisForwarderLateClientPresenceRenewalCannotRecreateDetachedPresence(t
 	hook := newBlockingPresenceRenewalHook(presence)
 	client.AddHook(hook)
 
-	require.NoError(t, forwarder.registerClient(context.Background(), route, channelID))
+	require.NoError(t, forwarder.registerClient(context.Background(), route, &attachedPeer{channelID: channelID}))
 	hook.arm()
 	t.Cleanup(func() {
 		forwarder.unregisterClient(route, channelID)
@@ -648,20 +650,21 @@ func (h *blockingPresenceRenewalHook) DialHook(next goredis.DialHook) goredis.Di
 }
 
 func (h *blockingPresenceRenewalHook) ProcessHook(next goredis.ProcessHook) goredis.ProcessHook {
-	return func(ctx context.Context, cmd goredis.Cmder) error {
-		if !h.shouldBlock(cmd) {
-			return next(ctx, cmd)
+	return next
+}
+
+// 续期与登记副本、复查 daemon 连接同在一条 pipeline 里。
+func (h *blockingPresenceRenewalHook) ProcessPipelineHook(next goredis.ProcessPipelineHook) goredis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []goredis.Cmder) error {
+		if !slices.ContainsFunc(cmds, h.shouldBlock) {
+			return next(ctx, cmds)
 		}
 		close(h.started)
 		<-h.release
-		err := next(context.WithoutCancel(ctx), cmd)
+		err := next(context.WithoutCancel(ctx), cmds)
 		close(h.finished)
 		return err
 	}
-}
-
-func (h *blockingPresenceRenewalHook) ProcessPipelineHook(next goredis.ProcessPipelineHook) goredis.ProcessPipelineHook {
-	return next
 }
 
 func (h *blockingPresenceRenewalHook) shouldBlock(cmd goredis.Cmder) bool {
@@ -991,6 +994,8 @@ type attachableForwarder struct{ fakeForwarder }
 func (attachableForwarder) Attach(context.Context, Route, Peer, string, FrameWriter) (func(), error) {
 	return func() {}, nil
 }
+
+func (attachableForwarder) AnnounceDaemonGone(context.Context, Route) error { return nil }
 
 // Given 一台在线的 daemon;When 它断开、在线登记到期;Then 账号再收到一条 device_presence
 // —— 信号通道正常时页面不做兜底轮询，不说这一声，开着的页面会一直当它在线。

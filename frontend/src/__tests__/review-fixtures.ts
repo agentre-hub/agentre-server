@@ -521,3 +521,38 @@ export function makeDevice(overrides: Partial<DeviceItem> = {}): DeviceItem {
     ...overrides,
   };
 }
+
+/**
+ * 撤回时借到的那个客户端：接上就交回一份列着 `queued` 的队列，撤回与别的请求走 `request`。
+ */
+export function relayClientWithQueue(
+  queued: string[],
+  request: (method: unknown, params?: unknown) => unknown,
+) {
+  return {
+    request: async (method: unknown, params?: unknown) =>
+      request(method, params),
+    attach: async () => ({ latestSeq: 0 }),
+    messageQueue: () => ({
+      hostRunId: "run-1",
+      revision: 1,
+      queued: queued.map((id) => ({
+        id,
+        text: id,
+        imageCount: 0,
+        source: {},
+        mode: "insert",
+        state: "waiting_step",
+        cancellable: true,
+        canSendNow: true,
+        canSwitchMode: true,
+        nowKeepsCommands: true,
+        imagesBlockInsert: false,
+      })),
+      undelivered: [],
+    }),
+    isCatchingUp: () => false,
+    getCursor: () => 0,
+    setCursor: () => {},
+  };
+}

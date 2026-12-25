@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -46,6 +47,7 @@ type recordedMessage struct {
 type machineState struct {
 	fingerprint string
 	allowedRoot string
+	hostRunID   string
 
 	mu       sync.Mutex
 	messages []recordedMessage
@@ -64,6 +66,7 @@ func newMachineState(fingerprint, allowedRoot string) *machineState {
 	return &machineState{
 		fingerprint: fingerprint,
 		allowedRoot: cleanRoot,
+		hostRunID:   strconv.FormatInt(time.Now().UnixNano(), 36),
 	}
 }
 
@@ -109,6 +112,7 @@ func newRegistry(state *machineState) *protorpc.Registry {
 				InstanceUuid:    "fakemachine-" + state.fingerprint,
 				ProtocolVersion: protocolversion.Protocol(),
 				PeerFingerprint: state.fingerprint,
+				HostRunId:       state.hostRunID,
 			}, nil
 		},
 	)

@@ -12,7 +12,6 @@ import {
   useSessionSend,
   useTurnActivity,
 } from "@/components/session/useSessionSend";
-import { useSteerQueue } from "@/components/session/useSteerQueue";
 
 const summary = {
   conversationId: "A",
@@ -27,7 +26,6 @@ const client = { request: vi.fn(), catchUp: vi.fn(async () => {}) };
 
 function useSendWithoutTicket() {
   const turn = useTurnActivity("A");
-  const steerQueue = useSteerQueue();
   return useSessionSend({
     did: 1,
     sid: "A",
@@ -41,7 +39,6 @@ function useSendWithoutTicket() {
     effectiveTarget: { providerKey: "", modelKey: "" },
     effectivePermissionMode: "default",
     setPinnedAgentredUnavailable: () => {},
-    steerQueue,
   });
 }
 

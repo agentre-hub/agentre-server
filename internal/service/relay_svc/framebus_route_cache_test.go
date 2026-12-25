@@ -263,6 +263,77 @@ func TestForward_GivenOneDeviceIsGone_ThenOtherDevicesOnTheSameInstanceStillRece
 	require.NoError(t, here.Forward(ctx, healthy, PeerClient, "", 2, []byte("x")))
 }
 
+/*
+一条关掉的通道不该连累同一副本上接着同一台机器的别的通道。
+
+浏览器或命令行一断,执行端发给它的下一帧在那个副本上就没有收件人。那个副本活得好好的,
+当场说「没有」就行;要是不作声,发布方等满超时,再把整条 stream 熔断十秒 —— 这十秒里
+别的页面的帧全部被丢掉,界面停住。
+*/
+func TestForward_GivenOneChannelJustClosed_ThenOthersOnTheSameInstanceKeepReceiving(t *testing.T) {
+	mini := miniredis.RunT(t)
+	newForwarder := func(instanceID string) *redisForwarder {
+		client := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
+		t.Cleanup(func() { _ = client.Close() })
+		return NewRedisForwarder(Config{InstanceID: instanceID, OnlineTTL: 30 * time.Second}, client).(*redisForwarder)
+	}
+	here, there := newForwarder("server-a"), newForwarder("server-b")
+	route := Route{AccountID: 7, Fingerprint: "fp-daemon", InstanceID: "server-a", ConnID: "c1"}
+	ctx := context.Background()
+	detachDaemon, err := here.Attach(ctx, route, PeerDaemon, "", &discardingFrameWriter{})
+	require.NoError(t, err)
+	t.Cleanup(detachDaemon)
+	page := &recordingFrameWriter{frames: make(chan recordedFrame, 4)}
+	detachPage, err := there.Attach(ctx, route, PeerClient, "page", page)
+	require.NoError(t, err)
+	t.Cleanup(detachPage)
+	detachCLI, err := there.Attach(ctx, route, PeerClient, "cli", &discardingFrameWriter{})
+	require.NoError(t, err)
+	require.NoError(t, here.Forward(ctx, route, PeerDaemon, "cli", 2, []byte("x")))
+
+	detachCLI()
+	started := time.Now()
+	require.NoError(t, here.Forward(ctx, route, PeerDaemon, "cli", 2, []byte("x")), "关掉的通道是正常情况")
+	require.Less(t, time.Since(started), deliveryWaitTimeout/2, "那个副本活着,不该等满超时")
+
+	require.NoError(t, here.Forward(ctx, route, PeerDaemon, "page", 2, []byte("still here")))
+	select {
+	case got := <-page.frames:
+		require.Equal(t, []byte("still here"), got.frame)
+	case <-time.After(2 * time.Second):
+		t.Fatal("别的页面收不到了")
+	}
+}
+
+// 同上,但关掉的是那个副本上接着这台机器的最后一条通道:它的消费者随之停了,没有人回执。登记既然已经
+// 删掉,就不是那个副本够不着;熔断的话,紧接着在那里打开的页面连握手应答都收不到。
+func TestForward_GivenTheLastChannelOfAnInstanceClosed_ThenAPageOpenedNextStillReceives(t *testing.T) {
+	mini := miniredis.RunT(t)
+	newForwarder := func(instanceID string) *redisForwarder {
+		client := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
+		t.Cleanup(func() { _ = client.Close() })
+		return NewRedisForwarder(Config{InstanceID: instanceID, OnlineTTL: 30 * time.Second}, client).(*redisForwarder)
+	}
+	here, there := newForwarder("server-a"), newForwarder("server-b")
+	route := Route{AccountID: 7, Fingerprint: "fp-daemon", InstanceID: "server-a", ConnID: "c1"}
+	ctx := context.Background()
+	detachCLI, err := there.Attach(ctx, route, PeerClient, "cli", &discardingFrameWriter{})
+	require.NoError(t, err)
+	require.NoError(t, here.Forward(ctx, route, PeerDaemon, "cli", 2, []byte("x")))
+
+	detachCLI()
+	here.deliveryWait = 100 * time.Millisecond
+	require.NoError(t, here.Forward(ctx, route, PeerDaemon, "cli", 2, []byte("x")))
+	here.deliveryWait = deliveryWaitTimeout
+
+	page := &recordingFrameWriter{frames: make(chan recordedFrame, 1)}
+	detachPage, err := there.Attach(ctx, route, PeerClient, "page", page)
+	require.NoError(t, err)
+	t.Cleanup(detachPage)
+	require.NoError(t, here.Forward(ctx, route, PeerDaemon, "page", 2, []byte("hello")))
+	require.Equal(t, []byte("hello"), receiveRecordedFrame(t, page.frames).frame)
+}
+
 // 熔断是**短期**的:副本可能只是抖了一下,或者同一个实例 ID 重新上线。过了窗口
 // 就要重新试一次,否则一次瞬时故障会把这个目的地永久拉黑。
 func TestForward_GivenTheBreakerWindowPassed_ThenTriesTheInstanceAgain(t *testing.T) {

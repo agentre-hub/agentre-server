@@ -29,6 +29,7 @@ import type {
 
 import {
   RelayClient,
+  type MessageQueueFrame,
   type RelayClientOptions,
   type RelayState,
 } from "@/lib/relayClient";
@@ -76,6 +77,8 @@ export interface RelayListener {
   onTurnStarted?: (frame: TurnStartedFrame, createtime?: number) => void;
   /** 见 `NotificationHandlers.onBackgroundWork`。 */
   onBackgroundWork?: (frame: BackgroundWorkFrame) => void;
+  /** 见 `NotificationHandlers.onMessageQueue`；借到通道时手里的几份当场补一遍。 */
+  onMessageQueue?: (frame: MessageQueueFrame) => void;
   onStateChange?: (state: RelayState) => void;
   /** 对端按协议版本拒了这条通道的握手，见 `RelayClientOptions.onHandshakeRejected`。 */
   onHandshakeRejected?: (detail: string) => void;
@@ -207,6 +210,10 @@ export class RelayClientPool {
     listener.onStateChange?.(entry.client.state);
     // 倒计时同理：排着的那次重试早就报过了，新监听者等不到它。
     listener.onNextRetryAt?.(entry.client.nextRetryAt ?? null);
+    // 队列也是：执行端只在变化与接上时发，而接上每个客户端只做一次。
+    for (const frame of entry.client.messageQueues?.() ?? []) {
+      listener.onMessageQueue?.(frame);
+    }
 
     if (options.waitForConnect === false) return lease;
     // 已经连着就不必等那个早已落定的首次握手：它可能是一次**失败**的首次握手，
@@ -542,6 +549,7 @@ export class RelayClientPool {
       onBackgroundWork: fanout<[BackgroundWorkFrame]>(
         (l) => l.onBackgroundWork,
       ),
+      onMessageQueue: fanout<[MessageQueueFrame]>((l) => l.onMessageQueue),
       onStateChange: fanout<[RelayState]>((l) => l.onStateChange),
       onHandshakeRejected: fanout<[string]>((l) => l.onHandshakeRejected),
       onNextRetryAt: fanout<[number | null]>((l) => l.onNextRetryAt),

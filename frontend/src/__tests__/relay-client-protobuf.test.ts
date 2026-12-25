@@ -93,21 +93,77 @@ function setup(overrides: Partial<RelayClientOptions> = {}): {
 async function authenticate(
   client: RelayClient,
   socket: BinarySocket,
+  hostRunId = "",
 ): Promise<void> {
   const connected = client.connect();
   socket.open();
+  await answerAuth(socket, hostRunId);
+  await connected;
+}
+
+/** 等 auth.account 发出去,答成成功,并清掉已发的帧。 */
+async function answerAuth(
+  socket: BinarySocket,
+  hostRunId: string,
+): Promise<void> {
   await vi.waitFor(() => expect(socket.sent).toHaveLength(1));
   const request = ProtobufRpcCodec.decode(socket.sent[0]);
   expect(request.body.case).toBe("typedMethodRequest");
+  socket.sent = [];
   socket.receive(
     ProtobufRpcCodec.encodeTypedMethodResponse(
       request.id,
       rpcMethods.authAccount,
-      { ok: true },
+      { ok: true, hostRunId },
     ),
   );
-  await connected;
-  socket.sent = [];
+}
+
+/** 一帧队列通知:一条排队消息。 */
+function queueFrame(
+  hostRunId: string,
+  revision: number,
+  queuedId: string,
+  conversationId = CID,
+): Uint8Array {
+  return ProtobufRpcCodec.encode({
+    id: 0n,
+    body: {
+      case: "messageQueueNotification",
+      conversationId,
+      hostRunId,
+      revision,
+      queued: [
+        {
+          queuedId,
+          text: "第一句",
+          textTruncated: false,
+          imageCount: 2,
+          sourceDevice: "fp-9",
+          sourceDeviceName: "手机",
+          origin: { kind: "app", name: "agrctl", person: "" },
+          mode: "insert",
+          state: "queued",
+          cancellable: true,
+          canSendNow: true,
+          canSwitchMode: false,
+          nowKeepsCommands: true,
+          imagesBlockInsert: false,
+          surfaceReplies: [
+            {
+              message: 1,
+              surface: "form",
+              index: 0,
+              digest: "d",
+              values: new TextEncoder().encode('{"a":1}'),
+              text: "ok",
+            },
+          ],
+        },
+      ],
+      undelivered: [],
+    },
+  });
 }
 
 /**
@@ -459,6 +515,108 @@ describe("RelayClient Protobuf RPC boundary", () => {
     ]);
     expect(client.getCursor(CID)).toBe(0);
     expect(socket.sent).toHaveLength(0);
+  });
+
+  // Given 执行端整份推来排队与未发送的消息;Then 按共享包的快照形状交付(来源、回话值解开),
+  // 没有 seq 所以不碰游标;迟到的旧版本丢掉,换了执行端进程的照收;关掉客户端就忘掉。
+  it("delivers the message queue snapshot and keeps only the newest", async () => {
+    const frames: unknown[] = [];
+    const { client, socket } = setup({
+      onMessageQueue: (frame) => frames.push(frame),
+    });
+    await authenticate(client, socket);
+
+    socket.receive(queueFrame("run-1", 5, "q5"));
+    await vi.waitFor(() => expect(frames).toHaveLength(1));
+    expect(frames[0]).toEqual({
+      conversationId: CID,
+      snapshot: {
+        hostRunId: "run-1",
+        revision: 5,
+        queued: [
+          {
+            id: "q5",
+            text: "第一句",
+            imageCount: 2,
+            source: {
+              device: "fp-9",
+              name: "手机",
+              origin: { kind: "app", name: "agrctl" },
+            },
+            mode: "insert",
+            state: "queued",
+            cancellable: true,
+            canSendNow: true,
+            canSwitchMode: false,
+            nowKeepsCommands: true,
+            imagesBlockInsert: false,
+            surfaceReplies: [
+              {
+                message: 1,
+                surface: "form",
+                index: 0,
+                digest: "d",
+                values: { a: 1 },
+                text: "ok",
+              },
+            ],
+          },
+        ],
+        undelivered: [],
+      },
+    });
+    expect(client.getCursor(CID)).toBe(0);
+
+    socket.receive(queueFrame("run-1", 4, "old"));
+    socket.receive(queueFrame("run-1", 5, "again"));
+    await vi.waitFor(() => expect(frames).toHaveLength(2));
+    expect(client.messageQueue(CID)?.queued[0]?.id).toBe("again");
+
+    socket.receive(queueFrame("run-2", 1, "next"));
+    await vi.waitFor(() => expect(frames).toHaveLength(3));
+    expect(client.messageQueue(CID)).toMatchObject({
+      hostRunId: "run-2",
+      revision: 1,
+    });
+
+    client.close();
+    expect(client.messageQueue(CID)).toBeUndefined();
+  });
+
+  // Given 执行端重启过(重新握手报来新的进程号),而接管可能被拒、不会补发队列;Then 旧进程的
+  // 队列换成带新进程号的空快照;别的进程的队列(桌面端转发 agentred 的那份)原样留着。
+  it("empties the queues of a restarted host after the next handshake", async () => {
+    const forwardedCid = "22222222-2222-7222-8222-222222222222";
+    const frames: unknown[] = [];
+    const { client, socket } = setup({
+      onMessageQueue: (frame) => frames.push(frame),
+    });
+    await authenticate(client, socket, "run-1");
+    expect(client.hostRunId).toBe("run-1");
+    socket.receive(queueFrame("run-1", 5, "q"));
+    socket.receive(queueFrame("agentred-run", 2, "f", forwardedCid));
+    await vi.waitFor(() => expect(frames).toHaveLength(2));
+
+    socket.receive(new Uint8Array());
+    socket.channelId = "";
+    const reopened = client.reopen();
+    await answerAuth(socket, "run-2");
+    await reopened;
+
+    expect(client.hostRunId).toBe("run-2");
+    expect(frames.slice(2)).toEqual([
+      {
+        conversationId: CID,
+        snapshot: {
+          hostRunId: "run-2",
+          revision: 0,
+          queued: [],
+          undelivered: [],
+        },
+      },
+    ]);
+    expect(client.messageQueue(forwardedCid)?.hostRunId).toBe("agentred-run");
+    client.close();
   });
 
   // Given 补齐页里除了 runtime.event 还有轮次结束帧（`RpcNotification.run_result_done`，

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/cago-frame/cago/pkg/logger"
@@ -69,7 +70,8 @@ func (r *Relay) Drain() int {
 }
 
 // Daemon 接收 agentred 的出站连接。在线态只由 Redis TTL 表示；连接断开时
-// 不主动删除，进程失联后也会在最后一次续期后自动消失。
+// 不主动删除，进程失联后也会在最后一次续期后自动消失。附着在它上面的客户端通道不等
+// 那么久：detach 当场通知它们关闭（relay_svc 的 framebus_gone.go）。
 func (r *Relay) Daemon(c *gin.Context) {
 	// ctx 在这里取一次：心跳回调跑在另一个 goroutine 上，不能在那里碰 gin.Context。
 	ctx := c.Request.Context()
@@ -131,6 +133,7 @@ func (r *Relay) Daemon(c *gin.Context) {
 		logger.Ctx(ctx).Error("relay daemon attach failed", peer(zap.Error(err))...)
 		return
 	}
+	detach = sync.OnceFunc(detach)
 	defer detach()
 	if err := r.svc.RegisterDaemon(ctx, route); err != nil {
 		logger.Ctx(ctx).Error("relay daemon registration failed", peer(zap.Error(err))...)
@@ -147,6 +150,8 @@ func (r *Relay) Daemon(c *gin.Context) {
 	defer func() {
 		logRelayDisconnect(ctx, "relay daemon disconnected",
 			"relay daemon disconnected unexpectedly", exit, peer()...)
+		// 先摘附着再写库：摘附着会通知客户端这台机器没了，不能被一次慢的写库拖住。
+		detach()
 		// 断开那一刻的时间才是「最后在线」：正常 / 异常关闭都走这里。
 		r.touchLastSeen(ctx, deviceID, peer)
 	}()

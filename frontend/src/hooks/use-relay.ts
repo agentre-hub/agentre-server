@@ -10,7 +10,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useAliveEffect } from "@/hooks/use-alive-effect";
 import { RedialTimer } from "@/lib/redialTimer";
 import { backoffDelay } from "@/lib/relayBackoff";
-import type { RelayClient, RelayState } from "@/lib/relayClient";
+import type {
+  MessageQueueFrame,
+  RelayClient,
+  RelayState,
+} from "@/lib/relayClient";
 import {
   acquireRelayClient,
   relayClientPool,
@@ -45,6 +49,11 @@ export interface UseRelayChannelOptions {
   onTurnStarted?: (frame: TurnStartedFrame, createtime?: number) => void;
   /** 见 `NotificationHandlers.onBackgroundWork`。 */
   onBackgroundWork?: (frame: BackgroundWorkFrame) => void;
+  /**
+   * 见 `NotificationHandlers.onMessageQueue`。同一通道上换看另一条对话时不会补发，
+   * 读 `client.messageQueue(conversationId)`。
+   */
+  onMessageQueue?: (frame: MessageQueueFrame) => void;
 }
 
 export interface UseRelayChannelResult {
@@ -180,6 +189,7 @@ export function useRelayChannel(
         onTurnStarted: (frame, at) =>
           optsRef.current.onTurnStarted?.(frame, at),
         onBackgroundWork: (frame) => optsRef.current.onBackgroundWork?.(frame),
+        onMessageQueue: (frame) => optsRef.current.onMessageQueue?.(frame),
       };
       const tryAcquire = () => {
         acquireRelayClient(target, listener, { waitForConnect: false })

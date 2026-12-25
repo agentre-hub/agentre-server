@@ -18,10 +18,11 @@ import {
 import { acquireRelayClient, type RelayLease } from "@/lib/relayClientPool";
 import { conversationTarget } from "@/lib/relayTarget";
 import {
-  peekTrackedQueuedIds,
-  subscribeQueuedChanges,
-  trackQueuedSteer,
-} from "@/lib/reviewQueued";
+  getReviewQueuedIds,
+  peekReviewQueuedIds,
+  subscribeReviewQueue,
+  trackReviewDelivery,
+} from "@/lib/reviewQueueWatch";
 
 const STORAGE_KEY = "agentre:review-arranging";
 
@@ -97,7 +98,7 @@ function parseStored(conversation: string, value: unknown): Arrange | null {
   const { phase, queuedId, since } = value as Record<string, unknown>;
   if (phase === "queued") {
     return typeof queuedId === "string" &&
-      peekTrackedQueuedIds(conversation).includes(queuedId)
+      peekReviewQueuedIds(conversation).includes(queuedId)
       ? { phase, queuedId, sawBusy: false }
       : null;
   }
@@ -147,6 +148,8 @@ function watch(conversation: string): void {
   if (watches.has(conversation)) return;
   const holder: { lease: RelayLease | null } = { lease: null };
   watches.set(conversation, holder);
+  // 排着的那条还在不在，由它那本账接着看。
+  getReviewQueuedIds(conversation);
   const consumed = (refs: ReturnType<typeof consumedSteerRefs>) =>
     apply(conversation, {
       kind: "consumed",
@@ -188,14 +191,10 @@ function unwatch(conversation: string): void {
   holder?.lease?.release();
 }
 
-// 撤回，或查到会话已空闲：排着的那条不会再有人处理。取走也跟着记账走一遍——句柄一旦
-// 从那本账上摘下来，就再也等不到后两种通知；自己的租约已经看到过的话，这里是空操作。
-subscribeQueuedChanges((conversation, change) => {
-  if (change.kind === "consumed") {
-    apply(conversation, { kind: "consumed", ids: change.ids });
-    return;
-  }
-  if (change.kind !== "withdrawn" && change.kind !== "idle") return;
+// 排着的那条不在队列里了、又没看到它被取走（撤回、未发送、执行端重启）：不会再有人处理。
+// 被取走的那一帧与队列走同一条通道且在前，此时这里已经不是 queued。
+subscribeReviewQueue((conversation, change) => {
+  if (change.kind !== "gone") return;
   const record = records.get(conversation);
   if (record?.phase === "queued" && change.ids.includes(record.queuedId))
     write(conversation, null);
@@ -239,7 +238,7 @@ export function arrangeSent(conversation: string, queuedId?: string): void {
   );
   if (at < 0) {
     write(conversation, { phase: "queued", queuedId, sawBusy: false });
-    trackQueuedSteer(conversation, queuedId);
+    trackReviewDelivery(conversation, queuedId);
     return;
   }
   // 应答回来之前就已经被取走：把它之后看到的那几个信号补上。

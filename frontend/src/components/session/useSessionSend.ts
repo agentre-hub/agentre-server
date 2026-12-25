@@ -19,14 +19,12 @@ import {
   expectedSteerMode,
   isNativeCompactBackend,
   SLASH_COMPACT,
-  toSteerReceipt,
 } from "@agentre-hub/agentre-ui";
 import type {
   ChatComposerHandle,
   ChatComposerSubmit,
   SendSurfaceReplyInput,
   SteerDeliveryProfile,
-  SteerResponse,
   SurfaceReply,
 } from "@agentre-hub/agentre-ui";
 import type { ModelTarget, TranscriptMessage } from "@agentre-hub/agentre-ui";
@@ -34,7 +32,6 @@ import { useTranslation } from "react-i18next";
 
 import { deliveredFailureIds } from "@/components/session/deliveredSends";
 import type { FailedSend } from "@/components/session/SendFailureBubble";
-import type { SteerQueue } from "@/components/session/useSteerQueue";
 import { useAliveEffect } from "@/hooks/use-alive-effect";
 import { useTargetGuard } from "@/hooks/use-target-guard";
 import {
@@ -49,11 +46,13 @@ import {
   useDraftKey,
 } from "@/lib/drafts";
 import { forgetLiveTurn, noteLiveTurn, seedLiveTurn } from "@/lib/liveSessions";
+import { relayQueueActions } from "@/lib/messageQueueRpc";
 import {
   outboxStore,
   payloadBytes,
   requestTimeoutFor,
   subscribeOutbox,
+  UploadProgressMinBytes,
   type OutboxMessage,
 } from "@/lib/outbox";
 import { randomId } from "@/lib/randomId";
@@ -74,6 +73,8 @@ export interface TurnActivity {
   turnActive: boolean;
   /** 选路那一刻同步读的那一份，见下面 turnActiveRef 的说明。 */
   turnActiveRef: RefObject<boolean>;
+  turnsStartedRef: RefObject<number>;
+  ownRunPending: boolean;
   /**
    * `fromSnapshot` = 这一句来自 attach 那一刻的清单快照，不是一次亲眼看到的轮次
    * 边界。左栏据它分辨「刚有动静」与「打开时它就在跑」，见 `seedLiveTurn`。
@@ -150,8 +151,14 @@ export function useTurnActivity(conversationId: string): TurnActivity {
    * 所以快照的「没在跑」让位给它；一次亲眼看到的终点（终态帧 / 发送撤回）才放下。
    */
   const ownTurnRef = useRef(false);
+  /** 亲眼看到开始过几轮（清单快照不算）：问清单的那一刻记下它，答案回来时对不上，就是又开了新的一轮。 */
+  const turnsStartedRef = useRef(0);
+  /** 自己开的那一轮执行端还没应答：它说「没在跑」不算数。应答时又数一轮，问过的清单随之作废。 */
+  const [ownRunPending, setOwnRunPending] = useState(false);
   const markTurnActive = useCallback(
     (v: boolean, fromSnapshot?: boolean) => {
+      if (v && !fromSnapshot) turnsStartedRef.current += 1;
+      if (!fromSnapshot) setOwnRunPending(false);
       if (fromSnapshot && !v && ownTurnRef.current) v = true;
       if (!fromSnapshot && !v) ownTurnRef.current = false;
       setTurnActiveLocal(v);
@@ -185,16 +192,20 @@ export function useTurnActivity(conversationId: string): TurnActivity {
   const markOwnTurnStarted = useCallback(() => {
     ownTurnRef.current = true;
     markTurnActive(true);
+    setOwnRunPending(true);
   }, [markTurnActive]);
   const reset = useCallback(() => {
     ownTurnRef.current = false;
     setTurnActiveLocal(false);
+    setOwnRunPending(false);
     setPendingAssistant(false);
   }, [setTurnActiveLocal]);
 
   return {
     turnActive,
     turnActiveRef,
+    turnsStartedRef,
+    ownRunPending,
     markTurnActive,
     markOwnTurnStarted,
     pendingAssistant,
@@ -203,7 +214,7 @@ export function useTurnActivity(conversationId: string): TurnActivity {
   };
 }
 
-/** 那一轮收场时没送进去：这一条留在排队条的「未送达」里，不算失败、也不另挂气泡。 */
+/** 那一轮被停下或出错了：这一条留在排队条的「未发送」里，不算失败、也不另挂气泡。 */
 const UNDELIVERED = Symbol("undelivered");
 
 export interface SessionSendParams {
@@ -238,11 +249,6 @@ export interface SessionSendParams {
   targetDeviceKind?: string;
   /** 「钉住的 agentred 不可用」是会话级状态，归详情视图；这里只在发送时翻它。 */
   setPinnedAgentredUnavailable: Dispatch<SetStateAction<boolean>>;
-  /**
-   * 这一轮里排着的那几条插话。走 steer 的那条路由这里挂进去、换句柄、失败撤掉 ——
-   * 「这条消息是排进当前这一轮的」只有选路这一处知道。
-   */
-  steerQueue: SteerQueue;
   /** 这条会话运行中发的消息能怎么送达；还不知道时为 null。 */
   delivery?: SteerDeliveryProfile | null;
   /** 再问一次；问不到交回上一份，不抛错。 */
@@ -277,11 +283,6 @@ export interface SessionSendParams {
 
 /** `transcript` 的缺省值：模块级常量，免得每次渲染一个新数组让下面的 effect 重跑。 */
 const NoTranscript: readonly TranscriptMessage[] = [];
-
-/**
- * 这么大的消息才显示上传进度：小消息一眨眼就出门，进度环只会闪一下。
- */
-const UploadProgressMinBytes = 64 * 1024;
 
 /**
  * 自己刚发出去、回声还没到的那一条（弱网规格 2026-11-20 决策 12）。
@@ -391,7 +392,6 @@ export function useSessionSend({
   effectivePermissionMode,
   targetDeviceKind,
   setPinnedAgentredUnavailable,
-  steerQueue,
   delivery = null,
   loadDelivery = async () => delivery,
   onOwnTurnStarted,
@@ -424,7 +424,7 @@ export function useSessionSend({
   const [pendingSend, setPendingSend] = useState<OutboxMessage | null>(null);
   /**
    * 发出即见的那一条（弱网决策 12）。只在开新一轮的那条路上挂：插话那条由
-   * steerQueue 的 chip 当场承载，再挂一份就是同一句话出两遍。
+   * 排队条当场承载，再挂一份就是同一句话出两遍。
    *
    * 发送成功后**不**清：回声常常晚于 run 的应答，先清掉的话这句话会在两者之间的
    * 缝里消失一下。何时让位由详情视图按回声判（见那里的 `sendingShown`）。
@@ -552,126 +552,55 @@ export function useSessionSend({
   }
 
   /**
-   * 插话：把消息排进**正在跑的那一轮**（桌面端 internal/peer 与 agentred 都注册了
-   * runtime.steer）。origin 与 run 同样要带回：agentred 按 (发起端指纹, 会话 id) 解会话。
+   * 插话：把消息排进**正在跑的那一轮**，提交那一刻就出现在排队条里。不点名送达方式：由执行端
+   * 按这条会话的能力选，能插入就插入当前轮，否则完成后发送。
    *
-   * 不点名送达方式：由执行端按这条会话的能力选，能插入就插入当前轮，否则完成后发送。
+   * 交回它的编号；那一轮已经自己结束时交回 `null`，由调用方开新的一轮。被停下或出错收场的
+   * 不能自己开启新的一轮：留在「未发送」里、交回 `UNDELIVERED`；`keepUndelivered` 为假时
+   * 改为抛出原错误，由调用方自己恢复。
    *
-   * 对端没收下时抛出原错误，由调用方改成开新的一轮。例外是那一轮出错或被用户停下收场的：
-   * 停止之后没送到的消息不能自己开启新的一轮，这一条留在「未送达」里、交回 `UNDELIVERED`；
-   * `keepUndelivered` 为假时先报 `onTurnCutShort` 再抛出，由调用方自己恢复。
+   * 应答丢了的同样交回编号：它仍显示为正在发送，由重连后的队列与对话定去向，这里再发一遍或
+   * 挂一条失败气泡都可能变成两份。
    */
   async function steerTurn(
     c: import("@/lib/relayClient").RelayClient,
     message: ChatComposerSubmit,
-    opts: {
-      surfaceReply?: SurfaceReply;
-      keepUndelivered: boolean;
-      stillHere: () => boolean;
-      /** 对端收下了，这一轮还在跑。 */
-      onAccepted: () => void;
-      onTurnCutShort: () => void;
-    },
-  ): Promise<string | typeof UNDELIVERED> {
-    const { text, images = [] } = message;
-    // queuedId 是这条 steer 的不透明标识，**每条一个新的**。直连 agentred 的
-    // 目标按它记提交方（handlers/runtime.go 的 SteerSource，门槛就是非空），
-    // 等 backend 消费掉这条 steer 时把「来自 <设备>」盖回去；不传就没有归属，
-    // 而同一个人用 run 发的消息是有的 —— 同一会话里两条消息标注不一致。
-    //
-    // 它同时是这条 chip 的**本地句柄**：应答回来之前队列只认这个号。桌面端托管的
-    // 那条路上 chat_svc 会另造一个号（EnqueuePeerSession → enqueue 的
-    // newQueuedID），所以应答带回来的才是权威的那个，见下面的 adopt。
-    const localId = randomId();
-    const stopsBefore = steerQueue.stopCount();
-    // 提交那一刻就挂上去：输入框在提交时已经被清空，这一条此刻只存在于队列里。
-    steerQueue.enqueue({
-      id: localId,
-      text,
-      mode: expectedSteerMode(delivery, message),
-      ...(images.length > 0 ? { images } : {}),
-      ...(opts.surfaceReply ? { surfaceReply: opts.surfaceReply } : {}),
-    });
-    const userBlocks = encodeUserBlocks(images);
-    const bytes = payloadBytes(message);
-    const params = {
+    opts: { surfaceReply?: SurfaceReply; keepUndelivered: boolean },
+  ): Promise<string | typeof UNDELIVERED | null> {
+    // 每发一条再问一次能力，见 useSessionDelivery。
+    void loadDelivery();
+    const { id, status: outcome } = await relayQueueActions({
+      client: c,
       conversationId: sid,
-      ...(originRef.current ? { peerFingerprint: originRef.current } : {}),
-      queuedId: localId,
-      text,
-      ...(userBlocks ? { userBlocks } : {}),
-      ...(opts.surfaceReply
-        ? { surfaceReplies: [encodeSurfaceReply(opts.surfaceReply)] }
-        : {}),
-    };
-    // 能力与回执一起问，见 useSessionDelivery。
-    const profile = loadDelivery();
-    let response: SteerResponse & { queuedId: string };
-    try {
-      // 大图与开新一轮同一条规矩：等应答的上限按体积放宽。
-      response = (await (bytes < UploadProgressMinBytes
-        ? c.request(rpcMethods.runtimeSteer, params)
-        : c.request(rpcMethods.runtimeSteer, params, {
-            timeoutMs: requestTimeoutFor(bytes),
-          }))) as typeof response;
-    } catch (err) {
-      // 换了会话的话队列已经整份重来，看不出这一条的去向：照常交给调用方。
-      const taken =
-        opts.stillHere() && steerQueue.whereIs(localId) !== "queued";
-      const stopped = steerQueue.stopCount() !== stopsBefore;
-      if (taken || stopped) {
-        opts.onTurnCutShort();
-        if (opts.keepUndelivered) {
-          // 已经摆在「未送达」里，或被 AI 读走 / 用户领回去了：不再另挂一处。
-          if (taken) return UNDELIVERED;
-          if (classifySendFailure(err).kind === "rejected") {
-            steerQueue.undeliver(localId);
-            return UNDELIVERED;
-          }
-        }
-      }
-      // 这一条没排进去：chip 撤掉，那段字改由转录里的失败气泡（或新的一轮）承载。两处
-      // 同时挂着同一句会读成发了两遍。
-      steerQueue.drop([localId]);
-      throw err;
-    }
-    // 应答里没有号 = 那一端原样用调用方给的（见 wire 上 RuntimeSteerResponse 的说明）。
-    const queuedId = response.queuedId || localId;
-    if (steerQueue.whereIs(localId) === "queued") opts.onAccepted();
-    const receipt = toSteerReceipt(response, await profile, {
-      hasImages: images.length > 0,
-    });
-    const settled = steerQueue.whereIs(localId) === "dropped";
-    steerQueue.adopt(localId, { queuedId, ...receipt });
-    if (settled) {
-      // 应答比那一轮的收场晚到：它已经作为「未送达」交还用户，执行端若还留着一份就会送两遍。
-      void c
-        .request(rpcMethods.runtimeCancelSteer, {
-          conversationId: sid,
-          ...(originRef.current ? { peerFingerprint: originRef.current } : {}),
-          queuedId,
-        })
-        .catch(() => {});
-      return UNDELIVERED;
-    }
-    return queuedId;
+      origin: originRef.current,
+    }).submit(
+      {
+        text: message.text,
+        images: message.images ?? [],
+        mode: expectedSteerMode(delivery, message),
+        surfaceReply: opts.surfaceReply,
+        afterSeq: transcriptSeq(),
+      },
+      { keepUndelivered: opts.keepUndelivered },
+    );
+    if (outcome === "turn_ended") return null;
+    return outcome === "undelivered" ? UNDELIVERED : id;
   }
 
   /**
    * 按会话状态选路发送。走 steer 的那一条会由 `steerTurn` 挂进队列。
    *
-   * 「会话正忙」在协议上没有专属错误码：chat_svc 的 ChatSendInFlight 经
-   * daemon/rpc 落成 -32603 + 本地化 message。所以正忙不靠解析错误判定，而是
-   * 「选路 + 一次回落」——判定的那一瞬间轮次刚起或刚结束时，换另一条路再问一次，
-   * 由对端自己裁决。对端拒绝一次是干净的空操作（run 在 acquireTurnGate 之前不落
-   * 任何库，steer 在 Steer 之前不记任何来源），不会因此多出一条消息。
+   * 判定的那一瞬间轮次刚起或刚结束时，换另一条路再问一次，由对端自己裁决。「没有在跑的
+   * 一轮」有专属码；「会话正忙」没有（chat_svc 的 ChatSendInFlight 经 daemon/rpc 落成
+   * -32603 + 本地化 message），所以开轮被拒一律改为排队再问。对端拒绝一次是干净的空操作
+   * （run 在 acquireTurnGate 之前不落任何库），不会因此多出一条消息。
    *
    * `compact`：这一条是要走压缩调用的 `/compact`。选路与别的消息一样，只是「开新的
    * 一轮」换成压缩；在跑时排进队列，执行端会让它在这一轮之后单独占一轮，排在它后面的
    * 等它压完。
    *
-   * 交回排进去的那条的句柄；自己开了一轮时没有。没送进去、摆进「未送达」的交回
-   * `UNDELIVERED`（见 steerTurn）。
+   * 交回排进去的那条的编号；自己开了一轮时没有。留在「未发送」里的交回 `UNDELIVERED`
+   * （见 steerTurn）。
    */
   async function sendRouted(
     c: import("@/lib/relayClient").RelayClient,
@@ -731,22 +660,15 @@ export function useSessionSend({
         : startTurn(c, message, onUpload, opts.surfaceReply));
       noteStarted(true);
     };
-    // 收下那一刻就记，不等回执落定：晚一拍的话这一轮可能已经收场，又被点亮成在跑。
-    let cutShort = false;
-    const steer = () =>
-      steerTurn(c, message, {
-        ...opts,
-        stillHere,
-        onAccepted: () => noteStarted(false),
-        onTurnCutShort: () => {
-          cutShort = true;
-        },
-      });
+    if (running) {
+      const steered = await steerTurn(c, message, opts);
+      return steered ?? openTurn();
+    }
     try {
-      const queuedId = await (running ? steer() : openTurn());
+      await openTurn();
       if (shownAtOnce && stillHere())
         setSendingMessage((prev) => prev && { ...prev, acknowledged: true });
-      return queuedId;
+      return undefined;
     } catch (err) {
       if (shownAtOnce && stillHere()) {
         setSendingMessage(null);
@@ -755,14 +677,13 @@ export function useSessionSend({
       }
       // 只有对端真的收到并拒绝了，才值得换一条路重试。请求没走到对端（传输失败）
       // 时不回落：它可能已经送达，重发会多出一条消息。
-      if (cutShort || classifySendFailure(err).kind !== "rejected") throw err;
-      try {
-        return await (running ? openTurn() : steer());
-      } catch {
-        // 两条路都被拒 = 不是竞态。交出**第一条**（按选路本该走的那条）的说明：
-        // 它才是对当前状态的描述。
-        throw err;
-      }
+      if (classifySendFailure(err).kind !== "rejected") throw err;
+      const steered = await steerTurn(c, message, opts).catch(() => null);
+      // 两条路都被拒 = 不是竞态。交出**第一条**（按选路本该走的那条）的说明：
+      // 它才是对当前状态的描述。
+      if (steered === null) throw err;
+      if (steered !== UNDELIVERED) noteStarted(false);
+      return steered;
     }
   }
 
@@ -1030,7 +951,7 @@ export function useSessionSend({
       !relayTicket
     )
       return { ok: false };
-    // 没送进去就当场答「没发出去」，由调用方画：用户没写过这段字，不把它摆进「未送达」。
+    // 没送进去就当场答「没发出去」，由调用方画：用户没写过这段字，不把它摆进「未发送」。
     return deliver(text, undefined, undefined, false);
   }
 

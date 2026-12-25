@@ -55,18 +55,57 @@ type FrameConn interface {
 	WriteMessage(messageType int, data []byte) error
 }
 
+// clientChannel 是一条接上了机器的通道，同时是帧总线往它写帧的写端。
 type clientChannel struct {
+	writer *channelWriter
+	// onGone 在这条通道的 daemon 连接没了的时候跑，见 DaemonGone。
+	onGone func(*clientChannel)
+
+	// 以下三项由 openChannel 在登记进注册表之前写好，之后只读。
 	route    relay_svc.Route
 	daemonID string
 	detach   func()
+
+	// gone / ending 由 clientChannels.mu 保护。gone 记住「还没登记就已经没了」：通知可以
+	// 抢在 openChannel 登记之前到。ending 之后这条通道不再收客户端的帧，也不会再收一次场。
+	gone, ending bool
+
+	writeMu sync.Mutex
+	ended   bool
 }
+
+var errChannelEnded = errors.New("relay client channel has ended")
+
+// WriteMessage 把机器发来的一帧写给客户端。关闭帧写出之后一律拒收：空载荷必须是这条
+// 通道上的最后一帧。
+func (ch *clientChannel) WriteMessage(messageType int, frame []byte) error {
+	ch.writeMu.Lock()
+	defer ch.writeMu.Unlock()
+	if ch.ended {
+		return errChannelEnded
+	}
+	return ch.writer.WriteMessage(messageType, frame)
+}
+
+// writeEnd 写出这条通道的最后几帧。
+func (ch *clientChannel) writeEnd(write func()) {
+	ch.writeMu.Lock()
+	defer ch.writeMu.Unlock()
+	ch.ended = true
+	write()
+}
+
+// DaemonGone 实现 relay_svc.DaemonGoneListener。
+func (ch *clientChannel) DaemonGone() { ch.onGone(ch) }
+
+var _ relay_svc.DaemonGoneListener = (*clientChannel)(nil)
 
 func newClientChannels(svc relay_svc.RelaySvc, conn FrameConn, accountID int64) *clientChannels {
 	return &clientChannels{svc: svc, conn: conn, client: accountID, open: map[string]*clientChannel{}}
 }
 
 // handle 处理客户端发来的一帧。它由这条连接的读循环**顺序**调用，因此注册表的读写
-// 之间没有交错；锁留着是因为服务端主动开的保留通道（决策 13）会从别的 goroutine 来。
+// 之间没有交错；锁留着是因为机器断开时的收场（channelGone）会从别的 goroutine 来。
 //
 // 三条路，按「这条通道服务端认不认得」分：不认得且载荷非空 = 开通道，载荷就是目标
 // 声明；认得 = 数据，转发给这条通道自己的机器；载荷为空 = 关这条通道。
@@ -92,12 +131,17 @@ func (c *clientChannels) handle(ctx context.Context, channelID string, payload [
 		c.close(channelID)
 		return
 	}
-	if channel, ok := c.lookup(channelID); ok {
+	if channel, ending, ok := c.lookup(channelID); ok {
+		if ending {
+			// 正在收场，这一帧发往的机器已经够不着了：再转发只会让整条连接的读循环白等
+			// 一次投递超时。
+			return
+		}
 		if err := c.svc.ForwardClient(
 			ctx, channel.route, channel.daemonID, websocket.BinaryMessage, payload,
 		); err != nil {
 			// 转发失败是这条通道的目标出了问题：这一条报错关掉，别的通道照常收发。
-			c.fail(ctx, channelID, err)
+			c.end(ctx, channelID, channel, err)
 		}
 		return
 	}
@@ -130,27 +174,82 @@ func (c *clientChannels) openChannel(ctx context.Context, channelID, target stri
 		c.fail(ctx, channelID, err)
 		return
 	}
-	daemonID, detach, err := c.svc.AttachClient(ctx, route, &channelWriter{conn: c.conn, channelID: channelID})
+	channel := &clientChannel{
+		writer: &channelWriter{conn: c.conn, channelID: channelID},
+		route:  route,
+		onGone: func(ch *clientChannel) { c.channelGone(ctx, channelID, ch) },
+	}
+	channel.daemonID, channel.detach, err = c.svc.AttachClient(ctx, route, channel)
 	if err != nil {
 		c.fail(ctx, channelID, err)
 		return
 	}
 	c.mu.Lock()
-	c.open[channelID] = &clientChannel{route: route, daemonID: daemonID, detach: detach}
+	c.open[channelID] = channel
+	gone := channel.gone
 	c.mu.Unlock()
+	if gone {
+		c.end(ctx, channelID, channel, relay_svc.ErrDaemonOffline)
+	}
 }
 
-func (c *clientChannels) lookup(channelID string) (*clientChannel, bool) {
+// channelGone 在这条通道接着的 daemon 连接没了的时候收场：机器进程可能已经换了一个，
+// 新进程不认识这条通道，只有关掉它、让客户端重开才走得通。告诉客户端的是「目标离线」，
+// 两端客户端据那个码自己退避重开。
+func (c *clientChannels) channelGone(ctx context.Context, channelID string, channel *clientChannel) {
+	c.mu.Lock()
+	channel.gone = true
+	c.mu.Unlock()
+	// 还没登记进注册表的话这里什么都不做，由 openChannel 登记之后自己收场。
+	c.end(ctx, channelID, channel, relay_svc.ErrDaemonOffline)
+}
+
+// end 收掉一条接上过机器的通道：告诉客户端为什么，关掉它，再摘掉附着。
+//
+// 转发失败（读循环）与机器断开（帧总线的通知）可以同时判死同一条通道，只有第一个跑得
+// 进来，因此客户端恰好收到一份错误与一帧关闭。按指针认通道：同一个号在这期间可能已经
+// 是另一条新开的通道了。
+//
+// 注册表里的条目留到关闭帧写完才摘：先摘的话，这中间客户端发来的一帧数据会被当成新通道
+// 的目标声明，抢在离线错误前面回一帧「目标不成形」，客户端据那个码会放弃重开。
+func (c *clientChannels) end(ctx context.Context, channelID string, channel *clientChannel, err error) {
+	c.mu.Lock()
+	if channel.ending || c.open[channelID] != channel {
+		c.mu.Unlock()
+		return
+	}
+	channel.ending = true
+	c.mu.Unlock()
+
+	channel.writeEnd(func() { c.fail(ctx, channelID, err) })
+
+	c.mu.Lock()
+	// 整条连接在这期间收了尾的话，摘附着那一步由 closeAll 做。
+	registered := c.open[channelID] == channel
+	if registered {
+		delete(c.open, channelID)
+	}
+	c.mu.Unlock()
+	if registered {
+		channel.detach()
+	}
+}
+
+func (c *clientChannels) lookup(channelID string) (channel *clientChannel, ending, ok bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	channel, ok := c.open[channelID]
-	return channel, ok
+	channel, ok = c.open[channelID]
+	return channel, ok && channel.ending, ok
 }
 
+// take 摘下一条客户端自己要关的通道；正在收场的那条留给 end。
 func (c *clientChannels) take(channelID string) *clientChannel {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	channel := c.open[channelID]
+	if channel == nil || channel.ending {
+		return nil
+	}
 	delete(c.open, channelID)
 	return channel
 }
@@ -189,7 +288,8 @@ func signalUnavailable(ctx context.Context, conn FrameConn) {
 	_ = writer.WriteMessage(websocket.BinaryMessage, nil)
 }
 
-// fail 把一条通道判死：告诉客户端为什么，再关掉它。整条连接不受影响。
+// fail 告诉客户端一条通道为什么死了，再把它关掉。整条连接不受影响。它只写帧，不碰
+// 注册表：没接上机器的通道本来就不在里面，接上过的由 end 收场。
 func (c *clientChannels) fail(ctx context.Context, channelID string, err error) {
 	channelCode, businessCode := channelFailure(err)
 	// 记一行。客户端只拿得到一个码 + 一句语言包文案,而 default 分支恰恰是「谁也没
@@ -207,7 +307,6 @@ func (c *clientChannels) fail(ctx context.Context, channelID string, err error) 
 	// 空载荷 = 这条通道关了，与 daemon 那条链路上同一个约定。
 	_ = (&channelWriter{conn: c.conn, channelID: channelID}).
 		WriteMessage(websocket.BinaryMessage, nil)
-	c.close(channelID)
 }
 
 func (c *clientChannels) writeError(ctx context.Context, channelID string, channelCode int32, businessCode int) {

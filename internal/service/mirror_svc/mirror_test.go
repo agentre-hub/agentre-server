@@ -450,6 +450,28 @@ func TestApply_PreviewFrames_AreDroppedSilently(t *testing.T) {
 	require.Zero(t, logs.Len(), "预览帧不带 seq 是常态，不是异常，不该打告警")
 }
 
+// Given 协议 0.14.0 起执行端把排队与未发送的消息整份推给订阅者，镜像也在其中;When 队列帧
+// 到达;Then 不落库、不告警,任何级别的日志里都不出现正文(规格:server 只转发,不保存也不记)。
+func TestApply_MessageQueueFrame_IsNeitherStoredNorLogged(t *testing.T) {
+	r := newRig(t)
+	r.relay.sessions = []*agentrewire.SessionSummary{runningSession(conv42, "写个爬虫")}
+	require.NoError(t, r.mirror.Sync(context.Background(), []SavedSession{{ConversationID: conv42}}))
+	upserts := len(r.upserts)
+
+	core, logs := observer.New(zapcore.DebugLevel)
+	ctx := logger.WithContextLogger(context.Background(), zap.New(core))
+	require.NoError(t, r.mirror.Apply(ctx, &agentrewire.RpcNotification{Payload: &agentrewire.RpcNotification_MessageQueue{
+		MessageQueue: &agentrewire.MessageQueueNotification{
+			ConversationId: conv42, HostRunId: "run-1", Revision: 3,
+			Queued: []*agentrewire.QueuedMessage{{QueuedId: "q1", Text: "secret body"}},
+		},
+	}}))
+
+	require.Empty(t, r.seqs())
+	require.Len(t, r.upserts, upserts, "队列是现场状态,摘要也不改")
+	require.Zero(t, logs.Len())
+}
+
 // Given 一条刚保存、对端还没有持久帧的对话;When 接入之后三条实时通知按序到达;
 // Then 它们按 seq 各落一行(账号 + 发起端指纹 + 会话标识齐全,typed payload 原样),
 // 并且本 server 自己的游标跟着推进落库 —— 下一次断连重连才知道从哪儿接着拉。

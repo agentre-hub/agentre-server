@@ -94,8 +94,9 @@ The suite deliberately stays at these baseline categories:
     its tag and its code block in a mirrored conversation, and a plugin installed by address
     shows a code block in an existing conversation and stops doing so once uninstalled;
 11. messages sent while a conversation is running: text with an image is queued, its
-    timing is changed, one is withdrawn, one is sent now, and the rest go out in the
-    turn the machine opens. `e2e/fakemachine` plays the machine.
+    timing is changed, the queue is still there after a page reload, one is withdrawn, one
+    is sent now, the rest go out in the turn the machine opens, and one left over by a stop
+    is restored after a reload. `e2e/fakemachine` plays the machine and keeps the queue.
 
 It does **not** cover agentred, the Wails desktop app, relay/WebSocket delivery,
 multi-end synchronization, GitHub OAuth against GitHub, load/performance,

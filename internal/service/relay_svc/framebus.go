@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,6 +31,15 @@ const (
 
 var errLocalTargetMissing = errors.New("local relay target is missing")
 
+// errRemoteDeliveryFailed 是那个副本应答了：收件人在，但没写进去。
+var errRemoteDeliveryFailed = errors.New("relay destination could not write the frame")
+
+// 加在回执后面，表示那个副本收到了帧、但没交出去，以及为什么。旧副本不认识它们，照旧等满超时。
+const (
+	ackMissingSuffix = ":missing"
+	ackFailedSuffix  = ":failed"
+)
+
 // FrameWriter 抽象 websocket 的单帧写入，使帧总线不依赖 HTTP 控制器。
 type FrameWriter interface {
 	WriteMessage(messageType int, data []byte) error
@@ -39,6 +49,9 @@ type FrameWriter interface {
 // Forwarder 本身保持任务 10 定义的构造边界不变。
 type AttachmentForwarder interface {
 	Attach(ctx context.Context, target Route, peer Peer, channelID string, writer FrameWriter) (func(), error)
+	// AnnounceDaemonGone 宣告 target.ConnID 那条 daemon 连接没了，见 framebus_gone.go。
+	// daemon 附着的收尾会自己宣告，这个入口留给「别处得知它已被接替」的调用方。
+	AnnounceDaemonGone(ctx context.Context, target Route) error
 }
 
 type redisForwarder struct {
@@ -53,7 +66,7 @@ type redisForwarder struct {
 
 	// 等待投递回执的帧。所有在途的帧共用一条回执队列和一个分发协程,见 dispatchAcks。
 	ackMu       sync.Mutex
-	ackWaiters  map[string]chan struct{}
+	ackWaiters  map[string]chan error
 	ackDispatch bool
 
 	// 虚拟通道 → 浏览器所在副本的本地缓存,见 clientDestination。
@@ -119,6 +132,7 @@ type attachedPeer struct {
 	channelID string
 	writer    FrameWriter
 	mu        sync.Mutex
+	goneOnce  sync.Once
 }
 
 // NewRedisForwarder 创建以 Redis Stream 为后端的帧总线。每个目标实例拥有
@@ -133,7 +147,7 @@ func NewRedisForwarder(config Config, redisClient *goredis.Client) Forwarder {
 		attachments:  make(map[string]map[Peer]map[*attachedPeer]struct{}),
 		consumers:    make(map[string]context.CancelFunc),
 		presence:     make(map[string]context.CancelFunc),
-		ackWaiters:   make(map[string]chan struct{}),
+		ackWaiters:   make(map[string]chan error),
 		routes:       make(map[string]clientRoute),
 		routeTTL:     min(clientRouteCacheTTL, ttl),
 		now:          time.Now,
@@ -189,7 +203,7 @@ func (f *redisForwarder) Attach(ctx context.Context, target Route, peer Peer, ch
 	f.mu.Unlock()
 
 	if peer == PeerClient {
-		if err := f.registerClient(ctx, local, channelID); err != nil {
+		if err := f.registerClient(ctx, local, attachment); err != nil {
 			f.detach(stream, peer, attachment, local)
 			return nil, err
 		}
@@ -197,7 +211,13 @@ func (f *redisForwarder) Attach(ctx context.Context, target Route, peer Peer, ch
 
 	var once sync.Once
 	return func() {
-		once.Do(func() { f.detach(stream, peer, attachment, local) })
+		once.Do(func() {
+			f.detach(stream, peer, attachment, local)
+			// 被接替的附着迟到收尾时，这条连接上还有当前的 daemon，不能宣告它没了。
+			if peer == PeerDaemon && !f.hasAttachment(stream, PeerDaemon) {
+				f.announceDetached(ctx, local)
+			}
+		})
 	}, nil
 }
 
@@ -224,8 +244,24 @@ func (f *redisForwarder) dispatch(ctx context.Context, destination Route, peer P
 		return fmt.Errorf("relay destination on instance %q is unreachable", destination.InstanceID)
 	}
 	err := f.publishAndWait(ctx, destination, peer, channelID, messageType, frame)
+	if errors.Is(err, errLocalTargetMissing) || errors.Is(err, errRemoteDeliveryFailed) {
+		// 那个副本应答了，只是这一个收件人不在或写不进去：同一条 stream 上别的通道照常收发。
+		f.recordReachability(stream, nil)
+		return err
+	}
+	if err != nil && peer == PeerClient && f.clientGone(destination, channelID) {
+		// 那条通道是它在那个副本上的最后一条：消费者随它停了，没有人回执，但副本并没有够不着。
+		return errLocalTargetMissing
+	}
 	f.recordReachability(stream, err)
 	return err
+}
+
+// clientGone 回答这条通道的登记是不是已经删掉了；问不到就当还在。
+func (f *redisForwarder) clientGone(route Route, channelID string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	return errors.Is(f.redis.Get(ctx, clientChannelKey(route, channelID)).Err(), goredis.Nil)
 }
 
 // isUnreachable 回答「这个目的地此刻还在熔断窗口里吗」。
@@ -260,13 +296,14 @@ func (f *redisForwarder) recordReachability(stream string, err error) {
 //
 // 缓存靠**失败自愈**保正确,而不是靠猜:投不出去就是「这份答案过期了」的信号,清掉
 // 重解析一次再判成失败。这个信号是可靠的 —— 本机投递缺附着直接返回
-// errLocalTargetMissing;跨副本投递时对方即便读到帧、发现本地没有收件人,也**故意
-// 不写投递回执**(见 consume 里那段注释),发布方照常等到超时、如实收到失败。
+// errLocalTargetMissing;跨副本投递时对方读到帧、发现本地没有收件人,就回一份「交不出去」
+// 的回执(见 consumeOnce),这边得知同样的结果;对方副本没了则等满超时。
 // 于是陈旧至多代价一帧,不会持续错投。
 func (f *redisForwarder) forwardToClient(ctx context.Context, target Route, channelID string, messageType int, frame []byte) error {
 	key := clientChannelKey(target, channelID)
 	// 至多两轮:第一轮可能用了缓存,第二轮一定是刚从 Redis 读回来的。
 	var failed string
+	var missing bool
 	for attempt := 0; attempt < 2; attempt++ {
 		instanceID, cached, found, err := f.clientDestination(ctx, key)
 		if err != nil {
@@ -278,6 +315,9 @@ func (f *redisForwarder) forwardToClient(ctx context.Context, target Route, chan
 		// 重解析出来还是刚刚失败的那个副本:同一个答案、同一个死副本,不会有不同
 		// 的结果。再投一次只是白等一个投递超时。
 		if instanceID == failed {
+			if missing {
+				return nil // 那个副本说这条通道已经关了,只是登记还没来得及删
+			}
 			return fmt.Errorf("relay client instance %q is unreachable", instanceID)
 		}
 		destination := target
@@ -286,13 +326,13 @@ func (f *redisForwarder) forwardToClient(ctx context.Context, target Route, chan
 		if err == nil {
 			return nil
 		}
-		failed = instanceID
+		failed, missing = instanceID, errors.Is(err, errLocalTargetMissing)
 		if cached {
 			f.forgetClientRoute(key)
 			continue
 		}
 		// 通道已经不在了是正常情况(浏览器刚关掉),不往上报。
-		if errors.Is(err, errLocalTargetMissing) {
+		if missing {
 			return nil
 		}
 		return err
@@ -331,8 +371,8 @@ func (f *redisForwarder) publishAndWait(ctx context.Context, target Route, peer 
 // registerAckWaiter 登记一帧的回执等待,并保证本副本的回执分发协程已经在跑。
 // 必须在 XAdd **之前**调用:回执队列是持久的,所以先推后收不会丢,但等待登记要
 // 早于回执到达,否则分发协程找不到收件人、这一帧只能等满投递超时。
-func (f *redisForwarder) registerAckWaiter(ack string) (<-chan struct{}, func()) {
-	waiter := make(chan struct{})
+func (f *redisForwarder) registerAckWaiter(ack string) (<-chan error, func()) {
+	waiter := make(chan error, 1)
 	f.ackMu.Lock()
 	f.ackWaiters[ack] = waiter
 	if !f.ackDispatch {
@@ -347,7 +387,13 @@ func (f *redisForwarder) registerAckWaiter(ack string) (<-chan struct{}, func())
 	}
 }
 
-func (f *redisForwarder) completeAck(ack string) {
+func (f *redisForwarder) completeAck(receipt string) {
+	ack, outcome := receipt, error(nil)
+	if key, ok := strings.CutSuffix(receipt, ackMissingSuffix); ok {
+		ack, outcome = key, errLocalTargetMissing
+	} else if key, ok := strings.CutSuffix(receipt, ackFailedSuffix); ok {
+		ack, outcome = key, errRemoteDeliveryFailed
+	}
 	f.ackMu.Lock()
 	waiter, ok := f.ackWaiters[ack]
 	if ok {
@@ -355,7 +401,7 @@ func (f *redisForwarder) completeAck(ack string) {
 	}
 	f.ackMu.Unlock()
 	if ok {
-		close(waiter)
+		waiter <- outcome
 	}
 }
 
@@ -393,14 +439,14 @@ func (f *redisForwarder) dispatchAcks(ctx context.Context, key string) {
 	}
 }
 
-// waitForAck 等一帧的投递回执。正常路径是回执分发协程把 waiter 关掉——一次往返、
-// 零轮询。
-func (f *redisForwarder) waitForAck(ctx context.Context, budget time.Duration, acked <-chan struct{}) error {
+// waitForAck 等一帧的投递回执，交回那个副本投没投成。正常路径是回执分发协程写进
+// waiter——一次往返、零轮询。
+func (f *redisForwarder) waitForAck(ctx context.Context, budget time.Duration, acked <-chan error) error {
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	select {
-	case <-acked:
-		return nil
+	case err := <-acked:
+		return err
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -416,13 +462,11 @@ func (f *redisForwarder) startConsumerLocked(stream string) {
 	go f.renewStream(ctx, stream)
 }
 
-// renewKey 按固定节奏给一个 Redis 键续期，不挂在消费循环的每一轮上:那样「续期」的
-// 频率会被「阻塞窗口」绑死,窗口一拉长,TTL 就会断。节奏取 TTL 的一半、不低于
-// minInterval——两个使用者的下限不同（见各自的注释），键与 TTL 都现算。
-func (f *redisForwarder) renewKey(
-	ctx context.Context, key func() string, ttl func() time.Duration, minInterval time.Duration,
-) {
-	interval := ttl() / 2
+// renewEvery 按固定节奏续期，不挂在消费循环的每一轮上:那样「续期」的频率会被「阻塞
+// 窗口」绑死,窗口一拉长,TTL 就会断。节奏取 TTL 的一半、不低于 minInterval——两个
+// 使用者的下限不同（见各自的注释）。
+func renewEvery(ctx context.Context, ttl, minInterval time.Duration, renew func()) {
+	interval := ttl / 2
 	if interval < minInterval {
 		interval = minInterval
 	}
@@ -433,7 +477,7 @@ func (f *redisForwarder) renewKey(
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			_ = f.redis.Expire(ctx, key(), ttl()).Err()
+			renew()
 		}
 	}
 }
@@ -442,7 +486,9 @@ func (f *redisForwarder) renewKey(
 //
 // 下限取 200ms:stream 在用例里常配 1 秒 TTL,取半再封 1 秒会正好卡在过期边界上。
 func (f *redisForwarder) renewStream(ctx context.Context, stream string) {
-	f.renewKey(ctx, func() string { return stream }, func() time.Duration { return f.ttl }, 200*time.Millisecond)
+	renewEvery(ctx, f.ttl, 200*time.Millisecond, func() {
+		_ = f.redis.Expire(ctx, stream, f.ttl).Err()
+	})
 }
 
 // consume 的生命周期由 startConsumerLocked / detach 的 cancel 界定,**不是**由
@@ -591,6 +637,16 @@ func (f *redisForwarder) consumeOnce(ctx context.Context, stream string, onHealt
 		onHealthy()
 		for _, result := range streams {
 			for _, message := range result.Messages {
+				if isDaemonGoneNotice(message.Values) {
+					// 删不掉也照样通知：重读到同一条只会再通知一次，而通知本身是幂等的。
+					dropErr := f.dropFrame(ctx, stream, message.ID)
+					f.notifyDaemonGone(stream)
+					if dropErr != nil {
+						pending = true
+						break
+					}
+					continue
+				}
 				peer, channelID, messageType, frame, ack, ackTo, err := decodeFrame(message.Values)
 				if err == nil {
 					err = f.deliver(stream, peer, channelID, messageType, frame)
@@ -600,9 +656,10 @@ func (f *redisForwarder) consumeOnce(ctx context.Context, stream string, onHealt
 					// 投递变成成功，而发布方最多只等 deliveryWaitTimeout。把它留在 PEL
 					// 里重读只会让队头堵死整条 stream:pending 被置回 true,下一轮又只读
 					// "0"、又是同一条队头,">" 永远轮不到 —— 同一条 stream 上其它收件人
-					// (还连着的客户端通道)的帧从此一条也进不来。所以删掉并确认它、但**不**写
-					// 投递回执:发布方的 waitForAck 照常超时,如实收到转发失败。
-					if ackErr := f.dropFrame(ctx, stream, message.ID); ackErr != nil {
+					// (还连着的客户端通道)的帧从此一条也进不来。所以删掉并确认它,并回一份
+					// 「交不出去」的回执:本副本活着,让发布方等满超时、再把整条 stream 熔断,
+					// 只会连累别的通道。解不出回执地址的坏帧没法回,发布方照常超时。
+					if ackErr := f.refuseFrame(ctx, stream, message.ID, ack, ackTo, err); ackErr != nil {
 						pending = true
 						break
 					}
@@ -620,8 +677,19 @@ func (f *redisForwarder) consumeOnce(ctx context.Context, stream string, onHealt
 	}
 }
 
-// dropFrame 删帧并确认组消费，**不**写投递回执：本副本没把这一帧交给谁，发布方
-// 就该等满超时、如实收到失败。
+// refuseFrame 删帧、确认组消费，并告诉发布方本副本为什么没交出这一帧。
+func (f *redisForwarder) refuseFrame(ctx context.Context, stream, messageID, ack, ackTo string, reason error) error {
+	if ack == "" || ackTo == "" {
+		return f.dropFrame(ctx, stream, messageID)
+	}
+	suffix := ackFailedSuffix
+	if errors.Is(reason, errLocalTargetMissing) {
+		suffix = ackMissingSuffix
+	}
+	return f.acknowledgeFrame(ctx, stream, messageID, ack+suffix, ackTo)
+}
+
+// dropFrame 删帧并确认组消费，**不**写投递回执。
 func (f *redisForwarder) dropFrame(ctx context.Context, stream, messageID string) error {
 	_, err := f.redis.TxPipelined(ctx, func(pipe goredis.Pipeliner) error {
 		pipe.XDel(ctx, stream, messageID)
@@ -713,23 +781,27 @@ func (f *redisForwarder) clientTTL() time.Duration {
 	return min(clientPresenceTTL, f.ttl)
 }
 
-func (f *redisForwarder) registerClient(ctx context.Context, target Route, channelID string) error {
-	presence := clientChannelKey(target, channelID)
-	if err := f.redis.Set(ctx, presence, target.InstanceID, f.clientTTL()).Err(); err != nil {
-		return fmt.Errorf("register relay client channel: %w", err)
+func (f *redisForwarder) registerClient(ctx context.Context, target Route, attachment *attachedPeer) error {
+	if err := f.claimClient(ctx, target, attachment.channelID); err != nil {
+		return err
 	}
+	presence := clientChannelKey(target, attachment.channelID)
 	f.mu.Lock()
 	if _, ok := f.presence[presence]; !ok {
 		presenceCtx, cancel := context.WithCancel(context.Background())
 		f.presence[presence] = cancel
-		go f.renewClientPresence(presenceCtx, target, channelID)
+		go f.renewClientPresence(presenceCtx, target, attachment)
 	}
 	f.mu.Unlock()
 	return nil
 }
 
-func (f *redisForwarder) renewClientPresence(ctx context.Context, target Route, channelID string) {
-	f.renewKey(ctx, func() string { return clientChannelKey(target, channelID) }, f.clientTTL, time.Second)
+func (f *redisForwarder) renewClientPresence(ctx context.Context, target Route, attachment *attachedPeer) {
+	renewEvery(ctx, f.clientTTL(), time.Second, func() {
+		if f.renewClient(ctx, target, attachment.channelID) {
+			attachment.daemonGone()
+		}
+	})
 }
 
 func (f *redisForwarder) unregisterClient(target Route, channelID string) {

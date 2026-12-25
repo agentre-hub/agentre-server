@@ -1,7 +1,15 @@
-import { act, renderHook } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import {
+  applyQueueSnapshot,
+  noteDelivered,
+  noteTurnEnded,
+  type MessageQueueEntry,
+} from "@agentre-hub/agentre-ui";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { useSteerQueue } from "@/components/session/useSteerQueue";
+import {
+  messageQueueStore,
+  queuedSurfaceReplies,
+} from "@/lib/messageQueueStore";
 
 const reply = {
   message: 0,
@@ -12,44 +20,68 @@ const reply = {
   text: "8 TB",
 };
 
-function queued() {
-  const { result } = renderHook(() => useSteerQueue());
-  const replies = () => result.current.queuedSurfaceReplies.getSnapshot(1);
-  act(() => {
-    result.current.enqueue({ id: "local", text: "8 TB", surfaceReply: reply });
-    result.current.adopt("local", { queuedId: "q-1", cancellable: true });
-  });
-  expect(replies()).toEqual([reply]);
-  return { queue: result, replies };
-}
+const entry: MessageQueueEntry = {
+  id: "q-1",
+  text: "8 TB",
+  imageCount: 0,
+  source: { device: "fp-phone" },
+  mode: "insert",
+  state: "waiting_step",
+  cancellable: true,
+  canSendNow: true,
+  canSwitchMode: true,
+  nowKeepsCommands: true,
+  imagesBlockInsert: false,
+  surfaceReplies: [reply],
+};
+
+let conversation = 0;
+let sid = "";
+beforeEach(() => {
+  sid = `c-${++conversation}`;
+});
+
+const replies = () => queuedSurfaceReplies(sid).getSnapshot(1);
+const list = (
+  revision: number,
+  part: { queued?: MessageQueueEntry[]; undelivered?: MessageQueueEntry[] },
+) =>
+  messageQueueStore(sid).update((s) =>
+    applyQueueSnapshot(s, {
+      hostRunId: "run-1",
+      revision,
+      queued: [],
+      undelivered: [],
+      ...part,
+    }),
+  );
 
 describe("排着队的界面插件回话", () => {
-  it("被取走之后到这一轮结束仍算已答复：开轮帧先到，用户消息隔着执行端写库才到", () => {
-    const { queue, replies } = queued();
-    act(() => queue.current.consume([{ queuedId: "q-1", text: "8 TB" }]));
-    expect(queue.current.items).toEqual([]);
-    expect(replies()).toEqual([reply]);
+  it("别的界面排进去的也算已回答，订阅者当场知道；别的对话不算", () => {
+    const heard = vi.fn();
+    const stop = queuedSurfaceReplies(sid).subscribe(heard);
+    list(1, { queued: [entry] });
+    stop();
 
-    act(() => queue.current.endTurn(true));
-    expect(replies()).toEqual([]);
+    expect(heard).toHaveBeenCalled();
+    expect(replies()).toEqual([reply]);
+    expect(queuedSurfaceReplies("other").getSnapshot(1)).toEqual([]);
   });
 
-  it("已经列为没送达的又被取走，同样留到那一轮结束", () => {
-    const { queue, replies } = queued();
-    act(() => queue.current.endTurn(false));
-    expect(queue.current.dropped).toHaveLength(1);
-
-    act(() => queue.current.consume([{ queuedId: "q-1", text: "8 TB" }]));
-    expect(queue.current.dropped).toEqual([]);
+  it("没送到的仍算；被取走之后到执行端不再列出为止都算", () => {
+    list(1, { undelivered: [entry] });
     expect(replies()).toEqual([reply]);
 
-    act(() => queue.current.endTurn(true));
+    messageQueueStore(sid).update((s) => noteDelivered(s, ["q-1"]));
+    messageQueueStore(sid).update(noteTurnEnded);
+    expect(replies()).toEqual([reply]);
+    list(2, {});
     expect(replies()).toEqual([]);
   });
 
   it("撤回之后立刻可以重新回答", () => {
-    const { queue, replies } = queued();
-    act(() => queue.current.drop(["q-1"]));
+    list(1, { queued: [entry] });
+    list(2, {});
     expect(replies()).toEqual([]);
   });
 });

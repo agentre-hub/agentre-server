@@ -41,6 +41,7 @@ import i18n from "@/i18n";
 import { api, ApiError } from "@/lib/api";
 import { RelayError, type RelayState } from "@/lib/relayClient";
 import type { RelayListener } from "@/lib/relayClientPool";
+import { resetMessageQueues } from "@/lib/messageQueueStore";
 import { arrangeSent, beginArrange, resetArranging } from "@/lib/reviewArrange";
 import { resetSentDeliveryKeys } from "@/lib/reviewPorts";
 import {
@@ -56,17 +57,17 @@ import {
   makeReviewDetail,
   makeReviewItem,
   makeReviewList,
-  pbCancelSteer,
   pbCapabilities,
   pbPendingWaiters,
   pbRun,
   pbSessionList,
-  pbSteer,
   shortIdOf,
   steerConsumedFrame,
   textFrame,
   turnDoneFrame,
 } from "./review-fixtures";
+
+import { QueueHost } from "./helpers/queue-host";
 
 const channel = vi.hoisted(() => ({
   subs: new Set<{
@@ -186,6 +187,7 @@ interface Env {
 }
 
 let env: Env;
+let host: QueueHost;
 
 function callsTo(path: string) {
   return mockedApi.mock.calls.filter(([p]) => p === path).length;
@@ -212,6 +214,10 @@ function installEnv() {
     runError: null,
   };
 
+  resetMessageQueues();
+  host = new QueueHost(CONV, (frame) =>
+    act(() => viewOpts.onMessageQueue?.(frame)),
+  );
   fakeClient.request.mockReset();
   fakeClient.attach.mockReset().mockResolvedValue({ latestSeq: 0 });
   fakeClient.catchUp.mockReset().mockResolvedValue(undefined);
@@ -248,10 +254,10 @@ function installEnv() {
       }
       if (method === rpcMethods.runtimeSteer) {
         if (env.steerError) throw env.steerError;
-        return pbSteer({ queuedId: params.queuedId, cancellable: true });
+        return host.steer(params);
       }
       if (method === rpcMethods.runtimeCancelSteer)
-        return pbCancelSteer({ removed: [params.queuedId ?? ""] });
+        return host.cancelSteer(params);
       return {};
     },
   );
@@ -734,10 +740,9 @@ describe("「整理成审阅」", () => {
     await expectOrganizing(false);
   });
 
-  it("取走与轮末都没看到（监听还没挂上）：查到会话已空闲就恢复可点", async () => {
-    await arrangeWhileBusy();
-    env.rows = [makeMirrorRow({ conversation_id: CONV })];
-    emitSignal(AccountChannelMirrorChanged);
+  it("取走与轮末都没看到（监听还没挂上）：执行端队列里已经没有它就恢复可点", async () => {
+    const queuedId = await arrangeWhileBusy();
+    host.remove(queuedId);
     await expectOrganizing(false);
   });
 

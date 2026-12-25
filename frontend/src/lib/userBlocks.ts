@@ -36,6 +36,21 @@ export function encodeUserBlocks(
   }));
 }
 
+/** `encodeUserBlocks` 的反向：领取交回的附件里的图片。文字已经单独交回，别的块跳过。 */
+export function decodeUserImages(
+  blocks: readonly { type: string; data: Uint8Array }[],
+): { dataUrl: string }[] {
+  return blocks.flatMap(({ type, data }) => {
+    if (type !== "image") return [];
+    const { media_type: mediaType, source } = JSON.parse(
+      new TextDecoder().decode(data),
+    ) as { media_type?: string; source?: { inline?: string } };
+    return source?.inline
+      ? { dataUrl: `data:${mediaType};base64,${source.inline}` }
+      : [];
+  });
+}
+
 /** 把共享包的界面插件回话编码成 wire 的 `SurfaceReply` 消息体。 */
 export function encodeSurfaceReply(reply: SurfaceReply): SurfaceReplyValue {
   return {
