@@ -1,10 +1,9 @@
 /**
  * 控制台外壳（任务 2，正式节点 R969Y/ZC7pI；任务 9 把组织面加进主导航）：
  *   - 桌面 SideNav：Brand（logo + Agentre + 「控制台」副标）+
- *     10 个导航项（经由共享 ConsoleNavItem 渲染，第 4 项「审阅」去 /reviews、
- *     第 6 项「组织」去 /org、第 7 项「自动化」去 /automations、第 10 项「设置」去
- *     /settings）+ 底部账号区；
- *     移动 TabBar 不含设置。不包含审计：无后端。
+ *     11 个导航项（经由共享 ConsoleNavItem 渲染：首页 + 十个去处，规格 2026-12-23
+ *     「桌面宽度的导航」）+ 底部账号区。不包含审计：无后端。手机的底部菜单在
+ *     phone-menu.test.tsx。
  *   - 没有搜索框。
  *   - TopBar：title 槽（可选）+ right 槽（可选）+ AppControls；不传 title 时左侧空。
  *   - 锦上添花数据：/v1/devices、/v1/auth/me 取不到就隐藏对应元素，
@@ -82,17 +81,28 @@ const devices = [
 ];
 
 const REAL_NAV = [
-  "Activity stats",
+  "Home",
   "Chat",
   "Board",
   "Reviews",
-  "Devices",
-  "Org",
   "Automations",
+  "Devices",
+  "Organization",
   "Plugins",
   "Apps",
+  "Activity stats",
   "Settings",
 ];
+
+/** 侧栏「首页」那一项。 */
+const home = () => screen.getByRole("link", { name: /^Home/ });
+/** 等我处理的审阅一条都没有。 */
+const noReviews = {
+  items: [],
+  status_counts: {},
+  needs_me_count: 0,
+  open_count: 0,
+};
 
 function renderShell(
   ui: React.ReactElement = <AppShell>page content</AppShell>,
@@ -131,7 +141,7 @@ describe("桌面 SideNav（任务 2 外壳，R969Y）", () => {
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 
-  it("10 个导航项经由共享 ConsoleNavItem 渲染（文案在 item 内层 span，链接本身不带字阶）", async () => {
+  it("11 个导航项经由共享 ConsoleNavItem 渲染（文案在 item 内层 span，链接本身不带字阶）", async () => {
     renderShell();
     for (const label of REAL_NAV) {
       const link = screen.getByRole("link", { name: label });
@@ -147,14 +157,15 @@ describe("桌面 SideNav（任务 2 外壳，R969Y）", () => {
     expect(screen.queryByRole("link", { name: /audit/i })).toBeNull();
   });
 
-  it("导航顺序含组织（/org）、自动化（/automations）、插件（/plugins）与设置（/settings）", async () => {
+  it("导航顺序：首页打头，活跃统计与设置收尾", async () => {
     renderShell();
     const nav = screen.getByRole("navigation");
     const links = within(nav).getAllByRole("link");
     expect(links.map((link) => link.textContent?.trim())).toEqual(REAL_NAV);
-    expect(screen.getByRole("link", { name: "Org" }).getAttribute("href")).toBe(
-      "/org",
-    );
+    expect(home().getAttribute("href")).toBe("/home");
+    expect(
+      screen.getByRole("link", { name: "Organization" }).getAttribute("href"),
+    ).toBe("/org");
     expect(
       screen.getByRole("link", { name: "Automations" }).getAttribute("href"),
     ).toBe("/automations");
@@ -166,7 +177,7 @@ describe("桌面 SideNav（任务 2 外壳，R969Y）", () => {
     ).toBe("/settings");
   });
 
-  it("无数据态：对话 Badge、设备 Meta、账号区全部隐藏，不阻塞渲染", async () => {
+  it("无数据态：首页 Badge、设备 Meta、账号区全部隐藏，不阻塞渲染", async () => {
     renderShell();
     await screen.findByText("Console");
     expect(screen.queryByText("Personal · Free")).toBeNull();
@@ -175,20 +186,21 @@ describe("桌面 SideNav（任务 2 外壳，R969Y）", () => {
     expect(screen.getByText("page content")).toBeTruthy();
   });
 
-  it("有数据：对话导航挂「需要你」角标，设备 Meta 与账号区照常显示", async () => {
+  it("有数据：首页挂「N 件事等你」，对话不带数字，设备 Meta 与账号区照常显示", async () => {
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/v1/auth/me") return me;
       if (path === "/v1/devices") return { devices };
       if (path === "/v1/agent-sessions/attention-count")
-        return { needs_attention: 2, unread: 1 };
+        return { needs_attention: 4, needs_attention_online: 3, unread: 1 };
+      if (path === "/v1/reviews") return noReviews;
       throw new Error("unexpected: " + path);
     });
     renderShell();
     expect(await screen.findByText("2/3")).toBeTruthy(); // /v1/devices 在线/全部
-    // 角标数的是**需要你的那些**（等你处理 + 未读），不是已保存总数：后者摆在这里
-    // 会被读成「有 N 条新的」，而它其实一天都不会变。
-    const chat = screen.getByRole("link", { name: /^Chat/ });
-    expect(await within(chat).findByText("3")).toBeTruthy();
+    // 只数此刻处理得了的：设备离线的那 1 条与未读都不算。
+    expect(await within(home()).findByText("3")).toBeTruthy();
+    expect(within(home()).getByTitle("3 things need you")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Chat" }).textContent).toBe("Chat");
     // 为了一个数字拉一整页索引是这条路径上最贵的一件事——它每次进任何页面都跑。
     expect(
       mockedApi.mock.calls.some(([path]) =>
@@ -244,10 +256,13 @@ describe("桌面 SideNav（任务 2 外壳，R969Y）", () => {
     expect(screen.queryByText("1/3")).toBeNull();
   });
 
-  it("桌面无汉堡按钮、无抽屉", async () => {
+  it("桌面无汉堡按钮、无抽屉、无底部菜单", async () => {
     renderShell();
     expect(screen.queryByRole("button", { name: "Open menu" })).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
+    expect(
+      screen.queryByRole("navigation", { name: "Main navigation" }),
+    ).toBeNull();
   });
 });
 
@@ -279,25 +294,6 @@ describe("TopBar（任务 2）", () => {
  * __tests__/user-menu.test.tsx 单测；这里只确认 AppShell 把它接对了地方。
  */
 describe("账号菜单（任务 7）", () => {
-  const originalMatchMedia = window.matchMedia;
-
-  function mockMobileViewport() {
-    window.matchMedia = ((query: string) => ({
-      matches: query.includes("max-width: 767px"),
-      media: query,
-      onchange: null,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      addListener: () => {},
-      removeListener: () => {},
-      dispatchEvent: () => false,
-    })) as typeof window.matchMedia;
-  }
-
-  afterEach(() => {
-    window.matchMedia = originalMatchMedia;
-  });
-
   it("桌面：账号区是可键盘打开的菜单，含账号与安全（去 /account）、登出", async () => {
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/v1/auth/me") return me;
@@ -317,46 +313,6 @@ describe("账号菜单（任务 7）", () => {
 
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     expect(screen.queryByRole("menu")).toBeNull();
-  });
-
-  // 手机上它落在抽屉的「对话」项里：只数「需要你」，未读不并进去（规格 外壳与导航）。
-  it("手机抽屉的对话项只带「需要你」条数角标", async () => {
-    mockMobileViewport();
-    mockedApi.mockImplementation(async (path: string) => {
-      if (path === "/v1/auth/me") return me;
-      if (path === "/v1/devices") return { devices };
-      if (path === "/v1/agent-sessions/attention-count")
-        return { needs_attention: 2, unread: 1 };
-      throw new Error("unexpected: " + path);
-    });
-    renderShell();
-    fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
-
-    const chat = await screen.findByRole("link", { name: /Chat/ });
-    expect(await within(chat).findByText("2")).toBeTruthy();
-    expect(within(chat).getByTitle("2 conversations need you")).toBeTruthy();
-  });
-
-  it("手机抽屉：主导航 8 项（含审阅、自动化、插件与应用）+ 更多 2 项（统计、设置），不含已下线的审计", async () => {
-    mockMobileViewport();
-    renderShell();
-    fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
-
-    const drawer = await screen.findByRole("dialog");
-    const links = within(drawer).getAllByRole("link");
-    // 第一条是账号区（me 取不到时不画，此处无数据）。
-    expect(links.map((link) => link.textContent?.trim())).toEqual([
-      "Chat",
-      "Board",
-      "Reviews",
-      "Organization",
-      "Devices",
-      "Automations",
-      "Plugins",
-      "Apps",
-      "Activity stats",
-      "Settings",
-    ]);
   });
 });
 
@@ -423,6 +379,7 @@ describe("控制台外壳：设备数与角标共用名单取数", () => {
       if (path === "/v1/devices") return { devices };
       if (path === "/v1/agent-sessions/attention-count")
         return { needs_attention: 2, unread: 0 };
+      if (path === "/v1/reviews") return noReviews;
       throw new Error("unexpected: " + path);
     });
   });
@@ -432,12 +389,12 @@ describe("控制台外壳：设备数与角标共用名单取数", () => {
   it("换页重新挂载时复用刚取回的设备与角标，不再各打一遍", async () => {
     const first = renderShell();
     await screen.findByText("2/3");
-    await within(screen.getByRole("link", { name: /^Chat/ })).findByText("2");
+    await within(home()).findByText("2");
     first.unmount();
 
     renderShell();
     await screen.findByText("2/3");
-    await within(screen.getByRole("link", { name: /^Chat/ })).findByText("2");
+    await within(home()).findByText("2");
 
     expect(calls("/v1/devices")).toBe(1);
     expect(calls("/v1/agent-sessions/attention-count")).toBe(1);
@@ -446,7 +403,7 @@ describe("控制台外壳：设备数与角标共用名单取数", () => {
   it("重连（null）作废全部：设备与角标都重取", async () => {
     renderShell();
     await screen.findByText("2/3");
-    await within(screen.getByRole("link", { name: /^Chat/ })).findByText("2");
+    await within(home()).findByText("2");
 
     act(() => {
       mockedStartChannel.mock.calls.at(-1)![0].onRefresh(null);
@@ -459,97 +416,104 @@ describe("控制台外壳：设备数与角标共用名单取数", () => {
   });
 });
 
-describe("侧栏「对话」角标（等你处理 + 未读）", () => {
-  function serve(counts: unknown, unread = 0) {
+describe("侧栏「首页」角标（N 件事等你）", () => {
+  function serve(counts: unknown, reviews: unknown = noReviews) {
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/v1/auth/me") return me;
       if (path === "/v1/devices") return { devices };
+      if (path === "/v1/reviews") {
+        if (reviews instanceof Error) throw reviews;
+        return reviews;
+      }
       if (path === "/v1/agent-sessions/attention-count") {
         if (counts instanceof Error) throw counts;
-        return { needs_attention: counts, unread };
+        return {
+          needs_attention: 9,
+          needs_attention_online: counts,
+          unread: 7,
+        };
       }
       throw new Error("unexpected: " + path);
     });
   }
+  const attentionCalls = () =>
+    mockedApi.mock.calls.filter(
+      ([p]) => String(p) === "/v1/agent-sessions/attention-count",
+    ).length;
 
   it("0 条时整个不画——那是「没人等你」，不是一个要显示的 0", async () => {
     serve(0);
     renderShell();
 
     await screen.findByText("2/3");
-    const chat = screen.getByRole("link", { name: /^Chat/ });
-    expect(within(chat).queryByText("0")).toBeNull();
+    await waitFor(() => expect(attentionCalls()).toBe(1));
+    expect(within(home()).queryByText("0")).toBeNull();
   });
 
-  it("取不到时也不画，不退成 0", async () => {
-    // 一个编出来的 0 与「真的没人等你」长得一模一样，而它是错的。少说一句是安全的
-    // 那一侧：用户会去点进对话页，而不是以为自己已经处理完了。
-    serve(new Error("network down"));
+  // 一个编出来的 0、或只有一半的数，与真的数长得一模一样，而它是错的。
+  it.each([
+    ["对话", new Error("network down"), noReviews],
+    ["审阅", 2, new Error("network down")],
+  ])("%s那一半取不到时不画，也不画另一半", async (_which, counts, reviews) => {
+    serve(counts, reviews);
     renderShell();
 
     await screen.findByText("2/3");
-    const chat = screen.getByRole("link", { name: /^Chat/ });
-    expect(within(chat).queryByText(/^\d+$/)).toBeNull();
+    await act(async () => {});
+    expect(within(home()).queryByText(/^\d+$/)).toBeNull();
   });
 
   it("镜像变了就重数一遍——一个停在旧值上的角标比没有角标更糟", async () => {
     serve(3);
     renderShell();
-    const chat = screen.getByRole("link", { name: /^Chat/ });
-    expect(await within(chat).findByText("3")).toBeTruthy();
+    expect(await within(home()).findByText("3")).toBeTruthy();
 
     serve(1);
-    deliver(accountChannel.AccountChannelMirrorChanged);
+    act(() => deliver(accountChannel.AccountChannelMirrorChanged));
 
-    expect(await within(chat).findByText("1")).toBeTruthy();
+    expect(await within(home()).findByText("1")).toBeTruthy();
   });
 
-  // 侧栏与筛选 chip 此前各问各的：侧栏数 waiting_for_input，chip 数
-  // last_message_at>last_read_at，两个判据毫无关系。联调库上因此出现过侧栏说 1 条、
-  // 点进去未读筛选是 0 条。现在两个数由同一条端点的同一批行交出来，角标是它们的和，
-  // title 把它们分开说 —— 用户看得见 3 从哪来，而不是只看到一个对不上的数字。
-  it("角标是两件事之和，title 把它们分开说", async () => {
-    serve(2, 1);
-    renderShell();
-
-    const chat = screen.getByRole("link", { name: /^Chat/ });
-    expect(await within(chat).findByText("3")).toBeTruthy();
-    expect(
-      within(chat).getByTitle("2 conversations need you · 1 unread"),
-    ).toBeTruthy();
-  });
-
-  it("只有未读时 title 只说未读——不摆一句「0 条等你处理」", async () => {
-    serve(0, 4);
-    renderShell();
-
-    const chat = screen.getByRole("link", { name: /^Chat/ });
-    expect(await within(chat).findByText("4")).toBeTruthy();
-    expect(within(chat).getByTitle("4 unread")).toBeTruthy();
-  });
-
-  it("设备上下线不触发重数——那是另一类信号，各订各的", async () => {
+  it("设备上线也重数：等我的那条会话因此变成此刻能处理的", async () => {
     serve(3);
     renderShell();
-    await within(screen.getByRole("link", { name: /^Chat/ })).findByText("3");
-    const before = mockedApi.mock.calls.filter(
-      ([p]) => String(p) === "/v1/agent-sessions/attention-count",
-    ).length;
+    await within(home()).findByText("3");
 
-    deliver(accountChannel.AccountChannelDevicePresence);
+    serve(4);
+    act(() => deliver(accountChannel.AccountChannelDevicePresence));
 
-    await waitFor(() => expect(screen.getByText("2/3")).toBeTruthy());
-    expect(
-      mockedApi.mock.calls.filter(
-        ([p]) => String(p) === "/v1/agent-sessions/attention-count",
-      ).length,
-    ).toBe(before);
+    expect(await within(home()).findByText("4")).toBeTruthy();
+  });
+
+  it("与它无关的信号不重数", async () => {
+    serve(3);
+    renderShell();
+    await within(home()).findByText("3");
+    const before = attentionCalls();
+
+    act(() => deliver(accountChannel.AccountChannelSyncVersion));
+    await act(async () => {});
+    expect(attentionCalls()).toBe(before);
+  });
+
+  it("正在首页时不画：那一页的标题就是这个数", async () => {
+    serve(3);
+    render(
+      <MemoryRouter initialEntries={["/home"]}>
+        <ThemeProvider>
+          <AppShell>page content</AppShell>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByText("2/3");
+    await act(async () => {});
+    expect(home().textContent).toBe("Home");
   });
 });
 
-// 规格「等我回答（提问或等待批准）：…这份审阅算进「待我处理」」与「左侧导航「审阅」显示
-// 这个数量」：审阅者会话转入等我回答时，侧栏的审阅角标不能停在旧值上等下一次同步写入。
-describe("侧栏「审阅」角标跟住会话的等我回答", () => {
+// 规格「等我回答（提问或等待批准）：…这份审阅算进「待我处理」」与「「首页」的数里包含
+// 等我处理的审阅：审阅者会话转入等我回答时，那个数不能停在旧值上等下一次同步写入。
+describe("「首页」的数跟住审阅会话的等我回答", () => {
   let waiting = false;
   beforeEach(() => {
     waiting = false;
@@ -591,9 +555,7 @@ describe("侧栏「审阅」角标跟住会话的等我回答", () => {
       throw new Error("unexpected: " + path);
     });
   });
-  const reviews = () => screen.getByRole("link", { name: /^Reviews/ });
-
-  it("镜像会话转入等我回答（镜像信号）后，审阅角标重数", async () => {
+  it("镜像会话转入等我回答（镜像信号）后，首页的数重数", async () => {
     renderShell();
     await screen.findByText("1/1");
     await waitFor(() =>
@@ -603,17 +565,17 @@ describe("侧栏「审阅」角标跟住会话的等我回答", () => {
         ),
       ).toBe(true),
     );
-    expect(within(reviews()).queryByText("1")).toBeNull();
+    expect(within(home()).queryByText("1")).toBeNull();
 
     waiting = true;
     act(() => {
       deliver(accountChannel.AccountChannelMirrorChanged);
     });
 
-    expect(await within(reviews()).findByText("1")).toBeTruthy();
+    expect(await within(home()).findByText("1")).toBeTruthy();
   });
 
-  it("审阅页的实时查询看到会话转入等我回答（只在桌面端的会话没有镜像信号），审阅角标也跟上", async () => {
+  it("审阅页的实时查询看到会话转入等我回答（只在桌面端的会话没有镜像信号），首页的数也跟上", async () => {
     renderShell();
     await screen.findByText("1/1");
     await waitFor(() =>
@@ -623,7 +585,7 @@ describe("侧栏「审阅」角标跟住会话的等我回答", () => {
         ),
       ).toBe(true),
     );
-    expect(within(reviews()).queryByText("1")).toBeNull();
+    expect(within(home()).queryByText("1")).toBeNull();
 
     // 审阅页自己的实时轮询（这里直接调同一个查询）拿到了新状态，外壳没有收到任何账号信号。
     waiting = true;
@@ -631,7 +593,7 @@ describe("侧栏「审阅」角标跟住会话的等我回答", () => {
       await fetchLiveSessionsMap(["conv-rev-1"]);
     });
 
-    expect(await within(reviews()).findByText("1")).toBeTruthy();
+    expect(await within(home()).findByText("1")).toBeTruthy();
   });
 });
 
@@ -648,7 +610,7 @@ describe("侧栏「审阅」角标跟住会话的等我回答", () => {
  *      悬浮说明，不是丢掉；
  *   3. 记得住：这是每次进控制台都要重来一遍的选择，不该只活一屏。
  *
- * 移动端没有这条侧栏（主导航是底部 TabBar），因此也不该有这个按钮。
+ * 移动端没有这条侧栏（主导航是底部菜单），因此也不该有这个按钮。
  */
 describe("桌面 SideNav 收起", () => {
   beforeEach(() => {
@@ -664,6 +626,7 @@ describe("桌面 SideNav 收起", () => {
       if (path === "/v1/devices") return { devices };
       if (path === "/v1/agent-sessions/attention-count")
         return { needs_attention: 2, unread: 1 };
+      if (path === "/v1/reviews") return noReviews;
       throw new Error("unexpected: " + path);
     });
   }
@@ -680,7 +643,7 @@ describe("桌面 SideNav 收起", () => {
     ).toBeTruthy();
   });
 
-  it("收起：侧栏收成 56px 图标栏，六个目的地一个不少", async () => {
+  it("收起：侧栏收成 56px 图标栏，目的地一个不少", async () => {
     serveAll();
     renderShell();
     await screen.findByText("2/3");
@@ -703,10 +666,8 @@ describe("桌面 SideNav 收起", () => {
     expect(
       screen.getByRole("link", { name: /^Devices/ }).getAttribute("title"),
     ).toBe("Devices 2/3");
-    // 「等你处理」照挂：它是这条栏上唯一会变的东西，收窄不该把它变没。
-    expect(
-      within(screen.getByRole("link", { name: /^Chat/ })).getByText("3"),
-    ).toBeTruthy();
+    // 「N 件事等你」照挂：它是这条栏上唯一会变的东西，收窄不该把它变没。
+    expect(await within(home()).findByText("2")).toBeTruthy();
   });
 
   it("再点一次展开回来", async () => {
@@ -889,9 +850,9 @@ describe("沉浸形态（immersive）", () => {
 
   // 总览 / 设备 / 设置这些普通页（非 flush）只有 py-5：最后一行压在 home indicator
   // 那条横条下面（2026-11-19 手机形态排查）。底边留白至少让开安全区。
-  it("移动端普通页：主区底边至少让开 home indicator 那条安全区", () => {
+  it("移动端没有底部菜单的普通页：主区底边至少让开 home indicator 那条安全区", () => {
     mockMobileViewport();
-    renderShell(<AppShell>page content</AppShell>);
+    renderShell(<AppShell phoneMenu={false}>page content</AppShell>);
 
     const main = screen.getByRole("main");
     expect(main.className).toContain(
@@ -900,14 +861,14 @@ describe("沉浸形态（immersive）", () => {
     expect(main.className).not.toMatch(/(^|\s)py-5(\s|$)/);
   });
 
-  it("移动端不传时顶栏与 ☰ 照旧在（返回列表后恢复）", () => {
+  it("移动端不传时顶栏与底部菜单照旧在（返回列表后恢复）", () => {
     mockMobileViewport();
     renderShell(<AppShell flush>page content</AppShell>);
 
     expect(screen.getByTestId("app-topbar")).toBeTruthy();
-    // 手机没有底部 tab；顶栏左侧的 ☰ 在，抽屉默认关着。
-    expect(screen.queryByRole("navigation")).toBeNull();
-    expect(screen.getByRole("button", { name: "Open menu" })).toBeTruthy();
+    expect(
+      screen.getByRole("navigation", { name: "Main navigation" }),
+    ).toBeTruthy();
     expect(screen.getByRole("main").className).not.toContain("safe-area");
   });
 });
@@ -1003,7 +964,7 @@ describe("软键盘：外壳跟着 visualViewport 走", () => {
 /**
  * 外框 + 内容页（规格 2026-10-15「无边框改版」外壳一节）。
  *
- * 侧边导航、顶栏、移动端底部 Tab 都落在外框色（chrome）上，彼此之间、与工作区
+ * 侧边导航、顶栏、都落在外框色（chrome）上，彼此之间、与工作区
  * 之间不画线；工作区是一张内容页（sheet），桌面宽度下圆角、与外框留缝，手机上铺满。
  * 区块之间只靠色阶分开，所以每一块都断言「没画线」，而不只是「换了底色」。
  */
@@ -1029,6 +990,7 @@ describe("外框 + 内容页", () => {
       if (path === "/v1/devices") return { devices };
       if (path === "/v1/agent-sessions/attention-count")
         return { needs_attention: 2, unread: 1 };
+      if (path === "/v1/reviews") return noReviews;
       throw new Error("unexpected: " + path);
     });
   }
@@ -1116,7 +1078,7 @@ describe("外框 + 内容页", () => {
     expect(screen.getByRole("navigation").contains(sheet())).toBe(false);
   });
 
-  it("手机：内容页铺满宽度，不留缝、不圆角；顶栏在外框上、没有底部 Tab", () => {
+  it("手机：内容页铺满宽度，不留缝、不圆角；顶栏在外框上、底部菜单悬浮在页上", () => {
     mockMobileViewport();
     renderShell();
 
@@ -1126,7 +1088,8 @@ describe("外框 + 内容页", () => {
     expect(sheet().parentElement!.className).not.toMatch(/(^|\s)p[tx]?-\d/);
 
     expect(screen.getByTestId("app-topbar").className).toContain("bg-chrome");
-    expect(screen.queryByRole("navigation")).toBeNull();
+    // 悬浮的一条，不占版面：内容页仍铺到屏幕底边。
+    expect(screen.getByRole("navigation").className).toContain("absolute");
     // 「页面本身不滚、只有 main 滚」照旧。
     expect(screen.getByRole("main").className).toContain("overflow-y-auto");
   });

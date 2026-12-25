@@ -505,8 +505,9 @@ export function AddDeviceGuide({
 
         <div
           data-testid="add-device-footer"
-          // 下沿至少 12px：Safari 标签页里底部安全区是 0，按钮会贴着屏幕底边。
-          className="sticky bottom-0 -mx-4 bg-sheet px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom,0px))]"
+          // 下沿至少 12px：Safari 标签页里底部安全区是 0，按钮会贴着屏幕底边。三步就是
+          // 设备页正文时（一台都没有）底部菜单还在，再往上让开它。
+          className="sticky bottom-0 -mx-4 bg-sheet px-4 pt-3 pb-(--phone-menu-clearance,max(12px,env(safe-area-inset-bottom,0px)))"
         >
           {footerAction}
         </div>

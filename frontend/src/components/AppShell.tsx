@@ -1,78 +1,34 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  Building2,
-  ChevronLeft,
-  ChevronRight,
-  GitPullRequestArrow,
-  KanbanSquare,
-  LayoutDashboard,
-  LayoutGrid,
-  MessagesSquare,
-  Monitor,
-  Puzzle,
-  Settings as SettingsIcon,
-  WifiOff,
-  Zap,
-} from "lucide-react";
+import { useLocation, useNavigationType } from "react-router-dom";
+import { ChevronLeft, ChevronRight, WifiOff } from "lucide-react";
 
 import AppControls from "@/components/AppControls";
 import { ConnectionEscape } from "@/components/ConnectionStatus";
-import { ConsoleNavItem } from "@/components/console";
+import {
+  ConsoleNavItem,
+  MobileNavButton,
+  PhoneMenu,
+} from "@/components/console";
 import { PhonePageHeader } from "@/components/PhonePageHeader";
 import {
-  DrawerAccount,
-  DrawerSectionLabel,
-  MobileDrawer,
-  MobileDrawerProvider,
-  MobileNavButton,
-} from "@/components/console";
-import {
-  CHAT_PATH,
-  DRAWER_MAIN,
-  DRAWER_MORE,
+  DESTINATIONS,
+  HOME_ENTRY,
+  HOME_PATH,
+  hasPhoneMenu,
+  normalizePath,
+  type NavEntry,
 } from "@/components/console/navDestinations";
+import { usePhonePlaceMemory } from "@/components/console/phoneNav";
+import { scrollToTop, useKeptScroll } from "@/components/console/phoneScroll";
 import { useIsMobile } from "@/components/use-is-mobile";
 import { useKeyboardViewport } from "@/components/use-keyboard-viewport";
 import UpdateAvailableBar from "@/components/UpdateAvailableBar";
 import { UserMenu } from "@/components/UserMenu";
-import { useAccountChannel } from "@/hooks/use-account-channel";
-import { useAliveEffect } from "@/hooks/use-alive-effect";
 import { useMe } from "@/hooks/use-me";
-import {
-  AccountChannelDevicePresence,
-  AccountChannelMirrorChanged,
-  AccountChannelSyncVersion,
-} from "@/lib/accountChannel";
-import { fetchPendingAppAccessCount } from "@/lib/appAccess";
-import { deviceRoster, runsSessions } from "@/lib/devices";
+import { NavCountsProvider, useNavCounts } from "@/hooks/use-nav-counts";
 import { readNavCollapsed, writeNavCollapsed } from "@/lib/navCollapsed";
-import { attentionRoster, type AttentionCounts } from "@/lib/attentionCount";
-import {
-  reviewNeedsMeRoster,
-  subscribeReviewLiveWaitingChanges,
-} from "@/lib/reviews";
 import { agentreLogoUrl, cn } from "@agentre-hub/agentre-ui";
-
-/** /v1/devices 只取算设备 Meta 需要的字段。 */
-interface DeviceMeta {
-  online: number;
-  total: number;
-}
-
-interface NavItem {
-  to: string;
-  labelKey: string;
-  Icon: typeof LayoutDashboard;
-  /** 设备：/v1/devices 在线/全部，与总览 tile 同一口径（取到才渲染 Meta）。 */
-  meta?: DeviceMeta | null;
-  /** 手机抽屉里换用的名字（「Agent 与组织」「活跃统计」）；不写就沿用 labelKey。 */
-  drawerLabelKey?: string;
-  /** 对话：账号里此刻需要你的条数（取到且 > 0 才渲染角标）。 */
-  badge?: number | null;
-  /** 那个数是怎么来的（「N 条等你处理 · M 条未读」）。 */
-  badgeLabel?: string | null;
-}
 
 /**
  * 身份核对失败、用着本地身份时的「网络不稳定」细条（规格 2026-11-25 决策 A3，对比稿
@@ -96,12 +52,12 @@ export function IdentityUnstableStrip() {
 }
 
 /**
- * 账号级控制台的外壳：桌面 224px SideNav（R969Y：Brand / 6 导航项 /
- * 账号区）+ 52px TopBar（title 槽 + right 槽 + AppControls）+ 主区；移动（≤767px）
- * 主导航改为页头 ☰ 打开的左抽屉（规格 2026-11-05），没有底部 TabBar。
+ * 账号级控制台的外壳：桌面 224px SideNav（R969Y：Brand / 导航项 / 账号区）+ 52px
+ * TopBar（title 槽 + right 槽 + AppControls）+ 主区；移动（≤767px）主导航是底部的
+ * 悬浮菜单（PhoneMenu，规格 2026-12-23）。
  *
  * 侧栏可以收成 56px 的图标栏，选择记在这台机器上（navCollapsed）。收起的是
- * **文字**不是导航：六个目的地一个不少，可访问名、等你处理的角标都还在，
+ * **文字**不是导航：目的地一个不少，可访问名、等你处理的角标都还在，
  * 设备的在线/全部换到悬浮说明里（见 ConsoleNavItem 的 collapsed）。整条藏掉是
  * 另一回事——那会让「换个目的地」先要想起有个按钮，而这块屏最常见的动作正是换页。
  *
@@ -111,7 +67,7 @@ export function IdentityUnstableStrip() {
  * 导航项尾部数据（设备在线/全部 Meta、账号区）都是锦上添花：
  * 取不到就隐藏对应元素，绝不阻塞整体渲染。
  *
- * 外框 + 内容页（规格 2026-10-15「无边框改版」）：侧栏、顶栏、移动底部 TabBar 都
+ * 外框 + 内容页（规格 2026-10-15「无边框改版」）：侧栏与顶栏都
  * 落在外框色（chrome）上，彼此之间、与工作区之间一条线都不画，只靠色阶分开；工作区
  * 是一张内容页（sheet）——桌面宽度下圆角、右与下和外框留 8px 缝（共享包的
  * content-sheet），手机上铺满宽度、不留缝不圆角。页面的根节点因此不再自己涂底色。
@@ -127,6 +83,8 @@ export default function AppShell({
   ownHeader,
   ownStrip,
   immersive,
+  phoneMenu = true,
+  phoneHeader = true,
   index,
   children,
 }: {
@@ -150,11 +108,21 @@ export default function AppShell({
    */
   ownStrip?: boolean;
   /**
-   * 沉浸形态（移动端会话详情与新对话草稿）：顶栏与移动底部 tab 都不画，整屏只剩页面
+   * 沉浸形态（移动端会话详情与新对话草稿）：顶栏与底部菜单都不画，整屏只剩页面
    * 自己那一层头部（返回列表就回到带壳的页，两者恢复）。壳的两条都不在了，刘海与
    * 底部横条的安全区于是由主区自己让。桌面侧栏不受影响。
    */
   immersive?: boolean;
+  /**
+   * 手机底部菜单只在各页的顶层出现（按地址认）。同一个地址下又往里走了一步的页（设置的
+   * 某一节、插件市场、添加设备……）传 false。
+   */
+  phoneMenu?: boolean;
+  /**
+   * 手机上不要页头条（首页：第一行就是「要做什么？」）。安全区、「网络不稳定」与新版本
+   * 那两条仍由壳摆；断线的出路由页面自己摆。桌面顶栏不受影响。
+   */
+  phoneHeader?: boolean;
   /**
    * 页面布局声明：索引列 + 内容页。
    *
@@ -174,16 +142,21 @@ export default function AppShell({
   const isMobile = useIsMobile();
   const keyboard = useKeyboardViewport();
   const { me, status: identityStatus } = useMe();
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const openDrawer = useCallback(() => setDrawerOpen(true), []);
-  const [deviceMeta, setDeviceMeta] = useState<DeviceMeta | null>(null);
-  // 需要你的对话条数，按理由分开。null = 还没取到 / 取不到，那时角标整个不画——一个
-  // 停在旧值上的数字比没有数字更糟：它会让人以为没有新的东西在等自己。
-  const [attention, setAttention] = useState<AttentionCounts | null>(null);
-  // 待我处理的审阅条数（null = 还没取到 / 取不到，不画角标）。
-  const [reviewNeedsMe, setReviewNeedsMe] = useState<number | null>(null);
-  // 等授权的应用个数（null = 还没取到 / 取不到，不画角标）。
-  const [appAccess, setAppAccess] = useState<number | null>(null);
+  const { pathname, search } = useLocation();
+  const counts = useNavCounts();
+  const mainRef = useRef<HTMLElement>(null);
+  const showsPhoneMenu =
+    isMobile && !immersive && phoneMenu && hasPhoneMenu(pathname);
+  usePhonePlaceMemory(showsPhoneMenu);
+  // 桌面宽度只有首页记着位置，且只在返回时恢复；重新点进来从头看。
+  const returned = useNavigationType() === "POP";
+  const keepsScroll =
+    showsPhoneMenu || (!isMobile && normalizePath(pathname) === HOME_PATH);
+  useKeptScroll(
+    mainRef,
+    keepsScroll ? normalizePath(pathname) + search : null,
+    showsPhoneMenu || returned,
+  );
   // 收起态从本机偏好起手，而不是每次进来都从展开开始：这是每天要重做一遍的选择。
   const [navCollapsed, setNavCollapsed] = useState(readNavCollapsed);
   const toggleNav = useCallback(() => {
@@ -193,201 +166,33 @@ export default function AppShell({
     });
   }, []);
 
-  // 设备数与角标走共享名单（`@/lib/rosterFetch`）：每个页面各挂一份外壳，换页即重新
-  // 挂载，10 秒内复用刚取回的那一份；信号到来时 use-account-channel 先作废再喊这里。
-  useAliveEffect((alive) => {
-    deviceRoster
-      .get()
-      .then((list) => {
-        if (!alive()) return;
-        setDeviceMeta(deviceMetaOf(list));
-      })
-      .catch(() => {});
-  }, []);
-
-  // 侧栏那个「在线/全部」此前只在挂载时取一次：一台机器上线之后要整页刷新或者切
-  // 一次路由才看得到。只订在线态这一类信号——别人发条消息不该让侧栏重取一遍设备。
-  //
-  // 离线仍要等兜底轮询：server 那边的在线态是到期即离线的 Redis 键，没有下线信号
-  // （见 accountChannel 的 AccountChannelDevicePresence）。
-  const reloadDeviceMeta = useCallback(() => {
-    deviceRoster
-      .get()
-      .then((list) => {
-        setDeviceMeta(deviceMetaOf(list));
-      })
-      .catch(() => {});
-  }, []);
-  useAccountChannel([AccountChannelDevicePresence], reloadDeviceMeta);
-
-  // 「需要你」的条数跟着镜像变。它与上面那条各订各的种类：别人发条消息不该让侧栏
-  // 重取一遍设备，一台机器上下线也不该让它重数一遍对话。共用的是同一条 websocket
-  // （use-account-channel 的注释），多的只是一份订阅者名单。
-  const reloadAttention = useCallback(() => {
-    attentionRoster
-      .get()
-      .then(setAttention)
-      .catch(() => {});
-  }, []);
-  useAliveEffect((alive) => {
-    // 本地优先（规格 2026-11-25 决策 A1）：冷启动先画本机存的上一份角标，网络那一份
-    // 到了再替换；网络先到就不要存储里的。
-    let landed = false;
-    void attentionRoster.stored().then((counts) => {
-      if (!alive() || landed || !counts) return;
-      setAttention(counts);
-    });
-    attentionRoster
-      .get()
-      .then((counts) => {
-        landed = true;
-        if (!alive()) return;
-        setAttention(counts);
-      })
-      .catch(() => {});
-  }, []);
-  useAccountChannel([AccountChannelMirrorChanged], reloadAttention);
-
-  const reloadReviewNeedsMe = useCallback(() => {
-    reviewNeedsMeRoster
-      .get()
-      .then(setReviewNeedsMe)
-      .catch(() => {});
-  }, []);
-  useAliveEffect((alive) => {
-    let landed = false;
-    void reviewNeedsMeRoster.stored().then((count) => {
-      if (!alive() || landed || typeof count !== "number") return;
-      setReviewNeedsMe(count);
-    });
-    reviewNeedsMeRoster
-      .get()
-      .then((count) => {
-        landed = true;
-        if (!alive()) return;
-        setReviewNeedsMe(count);
-      })
-      .catch(() => {});
-  }, []);
-  // 与这份数的作废信号同一组：镜像会话转入等我回答、设备上下线都会改变它。
-  useAccountChannel(
-    [
-      AccountChannelSyncVersion,
-      AccountChannelMirrorChanged,
-      AccountChannelDevicePresence,
-    ],
-    reloadReviewNeedsMe,
-  );
-  // 只在桌面端的会话没有账号信号：审阅页的实时查询看到它进出等我回答时也重数。
-  useEffect(
-    () => subscribeReviewLiveWaitingChanges(reloadReviewNeedsMe),
-    [reloadReviewNeedsMe],
-  );
-
-  const reloadAppAccess = useCallback(() => {
-    fetchPendingAppAccessCount()
-      .then(setAppAccess)
-      .catch(() => {});
-  }, []);
-  useAliveEffect((alive) => {
-    fetchPendingAppAccessCount()
-      .then((count) => {
-        if (alive()) setAppAccess(count);
-      })
-      .catch(() => {});
-  }, []);
-  useAccountChannel([AccountChannelDevicePresence], reloadAppAccess);
-
-  /*
-    角标上那一个数字，与拆开说明它的那句话。
-
-    角标画的是**和**：它回答「还有几条要我管」，而「挡在那里等我按」与「跑出了新
-    东西我还没看」都属于这个问题。分成两颗并排的角标会让 34px 的一行开始排版，也
-    会逼用户在扫一眼导航时做加法。
-
-    但两件事不能就这么糊成一个数：拆开的那句话落在 title 与读屏文字上（NavBadge），
-    「3」从此说得出自己是 2 + 1 还是 0 + 3。0 的那一半不进这句话——一句「0 条等你
-    处理」是纯噪声。
-
-    counts 为 null（还没取到 / 取不到）时两样都是 null，角标整个不画。
-  */
-  const badge = attention ? attention.needsAttention + attention.unread : null;
-  const badgeLabel = attention
-    ? [
-        attention.needsAttention > 0
-          ? t("appShell.nav.chatBadge.needsAttention", {
-              count: attention.needsAttention,
-            })
-          : null,
-        attention.unread > 0
-          ? t("appShell.nav.chatBadge.unread", { count: attention.unread })
-          : null,
-      ]
-        .filter(Boolean)
-        .join(" · ")
-    : null;
-
-  // 第 4 项「组织」（规格 2026-08-18「server 端的组织管理面」）：与桌面端同形的
-  // 组织索引 + 详情，外壳仍是这份 224px 带文字 SideNav。审计无后端，不进主导航。
-  //
-  // 第 5 项是设置。设置刻意不进移动 TabBar：窄屏留给高频目的地，设置从 TopBar 的
-  // 用户菜单进入（与 /account 同一条可达路径）。移动 TabBar 由这个数组派生（见
-  // 下方 mobileTabs）。
-  const reviewBadge = reviewNeedsMe && reviewNeedsMe > 0 ? reviewNeedsMe : null;
-  const reviewBadgeLabel = reviewBadge
-    ? t("appShell.nav.reviewBadge.needsMe", { count: reviewBadge })
-    : null;
-
-  const NAV_ITEMS: NavItem[] = [
-    {
-      to: "/overview",
-      labelKey: "nav.stats",
-      Icon: LayoutDashboard,
-    },
-    {
-      to: "/chat",
-      labelKey: "nav.chat",
-      Icon: MessagesSquare,
-      badge,
-      badgeLabel,
-    },
-    // 第 3 项「看板」（规格 2026-08-27「看板：项目维度、筛选与呈现重构」）：与桌面端
-    // 同一族共享呈现件画的那块板，账号级任务与标签都住在 sync_objects 里。
-    { to: "/issues", labelKey: "nav.issues", Icon: KanbanSquare },
-    {
-      to: "/reviews",
-      labelKey: "nav.reviews",
-      Icon: GitPullRequestArrow,
-      badge: reviewBadge,
-      badgeLabel: reviewBadgeLabel,
-    },
-    {
-      to: "/devices",
-      labelKey: "nav.devices",
-      Icon: Monitor,
-      meta: deviceMeta,
-    },
-    {
-      to: "/org",
-      labelKey: "nav.org",
-      drawerLabelKey: "nav.orgAgents",
-      Icon: Building2,
-    },
-    // 自动化（规格 2026-12-10-automation）：与桌面端同一份共享页，图标与相对次序
-    // 也照桌面端（对话 → 看板 → 组织 → 自动化）。
-    { to: "/automations", labelKey: "nav.automations", Icon: Zap },
-    { to: "/plugins", labelKey: "nav.plugins", Icon: Puzzle },
-    {
-      to: "/apps",
-      labelKey: "nav.apps",
-      Icon: LayoutGrid,
-      badge: appAccess,
-      badgeLabel: appAccess
-        ? t("appShell.nav.appAccessBadge", { count: appAccess })
-        : null,
-    },
-    { to: "/settings", labelKey: "nav.settings", Icon: SettingsIcon },
-  ];
+  // 「N 件事等你」只挂在首页上，正在首页时不画（规格 2026-12-23 决策 9）。
+  const navItem = ({ key, to, labelKey, Icon }: NavEntry) => {
+    const badge =
+      key === "home" && normalizePath(pathname) !== HOME_PATH
+        ? { count: counts.home, labelKey: "appShell.nav.homeBadge" }
+        : key === "apps"
+          ? { count: counts.apps, labelKey: "appShell.nav.appAccessBadge" }
+          : null;
+    return (
+      <ConsoleNavItem
+        key={key}
+        to={to}
+        label={t(labelKey)}
+        Icon={Icon}
+        meta={
+          key === "devices" && counts.devices
+            ? `${counts.devices.online}/${counts.devices.total}`
+            : null
+        }
+        badge={badge?.count}
+        badgeLabel={
+          badge?.count ? t(badge.labelKey, { count: badge.count }) : null
+        }
+        collapsed={navCollapsed}
+      />
+    );
+  };
 
   /*
     Brand 带只剩标和字（开关钉去了右边框，见下方 navToggle）。收起时只留标并居中：
@@ -470,71 +275,15 @@ export default function AppShell({
 
   const navItems = (
     <div className="flex flex-col gap-0.5">
-      {NAV_ITEMS.map((item) => (
-        <ConsoleNavItem
-          key={item.to}
-          to={item.to}
-          label={t(item.labelKey)}
-          Icon={item.Icon}
-          meta={item.meta ? `${item.meta.online}/${item.meta.total}` : null}
-          badge={item.badge}
-          badgeLabel={item.badgeLabel}
-          collapsed={navCollapsed}
-        />
-      ))}
+      {navItem(HOME_ENTRY)}
+      {DESTINATIONS.map(navItem)}
     </div>
   );
 
-  // 账号数据取不到就整块隐藏，不伪造头像/名字。桌面侧栏与移动 TopBar 共用
-  // 同一个下拉菜单触发器（UserMenu）：可键盘打开/关闭，菜单项为账号信息
+  // 账号数据取不到就整块隐藏，不伪造头像/名字。桌面侧栏底部是
+  // 下拉菜单触发器（UserMenu）：可键盘打开/关闭，菜单项为账号信息
   // （只读）、账号与安全（去 /account）、登出。
   const account = me ? <UserMenu me={me} compact={navCollapsed} /> : null;
-
-  /*
-    手机的左抽屉（规格 2026-11-05「外壳与导航」）：账号区 → 主导航（对话、看板、
-    Agent 与组织、设备）→ 更多（活跃统计、设置）→ 底部主题与语言。角标与设备在线/
-    总数用的就是桌面侧栏那两份数据（attention / deviceMeta），不另取一遍。
-  */
-  // 抽屉的「对话」角标只数「需要你」，未读不并进去（规格「外壳与导航」）；侧栏的
-  // 角标是两者之和，两处各自说清自己数的是什么。
-  const needsYou = attention?.needsAttention ?? null;
-  const needsYouLabel =
-    attention && attention.needsAttention > 0
-      ? t("appShell.nav.chatBadge.needsAttention", {
-          count: attention.needsAttention,
-        })
-      : null;
-  const drawerItem = (to: string) => {
-    const item = NAV_ITEMS.find((i) => i.to === to)!;
-    return (
-      <ConsoleNavItem
-        key={item.to}
-        to={item.to}
-        label={t(item.drawerLabelKey ?? item.labelKey)}
-        Icon={item.Icon}
-        meta={item.meta ? `${item.meta.online}/${item.meta.total}` : null}
-        badge={to === CHAT_PATH ? needsYou : item.badge}
-        badgeLabel={to === CHAT_PATH ? needsYouLabel : item.badgeLabel}
-        touch
-      />
-    );
-  };
-  const mobileDrawer = isMobile ? (
-    <MobileDrawer
-      open={drawerOpen}
-      onOpenChange={setDrawerOpen}
-      title={t("appShell.drawer.title")}
-      account={
-        me ? <DrawerAccount name={me.display_name} email={me.email} /> : null
-      }
-    >
-      <div className="flex flex-col gap-0.5">{DRAWER_MAIN.map(drawerItem)}</div>
-      <DrawerSectionLabel>{t("appShell.drawer.more")}</DrawerSectionLabel>
-      <div className="flex flex-col gap-0.5">{DRAWER_MORE.map(drawerItem)}</div>
-      <div className="flex-1" />
-      <AppControls />
-    </MobileDrawer>
-  ) : null;
 
   /*
     没有顶栏的页（ownHeader）在桌面上把语言 / 主题交给侧栏底部：它们属于外框，
@@ -564,8 +313,8 @@ export default function AppShell({
     根是 h-dvh + overflow-hidden，非 flush 的页由 main 自己 overflow-y-auto。
 
     h-dvh（dynamic viewport height）而不是 h-screen：移动浏览器里 100vh 是**最大**
-    视口（地址栏收起来时的高度），页面渲染在地址栏还开着的那一帧，底部 TabBar 就
-    被浏览器自己的底栏盖住。100dvh 跟着当前可视高度变，TabBar 始终在可视区内。
+    视口（地址栏收起来时的高度），页面渲染在地址栏还开着的那一帧，底部菜单就
+    被浏览器自己的底栏盖住。100dvh 跟着当前可视高度变，它始终在可视区内。
 
     fixed inset-x-0 top-0：iOS 主屏幕 App 顶部有一层系统边缘模糊，WebKit 只在顶边命中
     的元素有一个 fixed/sticky、宽度不小于视口九成的祖先时才把它换成实色（全屏的也算）。
@@ -577,14 +326,19 @@ export default function AppShell({
     上面那条模糊判定照样成立；data-keyboard 让底部安全区留白收掉（键盘盖住了横条）。
   */
   return (
-    <MobileDrawerProvider value={{ open: openDrawer }}>
+    <NavCountsProvider value={counts}>
       <div
         data-testid="app-shell"
         data-keyboard={keyboard ? "open" : undefined}
         style={
           keyboard ? { height: keyboard.height, top: keyboard.top } : undefined
         }
-        className="group/shell fixed inset-x-0 top-0 flex h-dvh flex-col overflow-hidden bg-chrome md:flex-row"
+        className={cn(
+          "group/shell fixed inset-x-0 top-0 flex h-dvh flex-col overflow-hidden bg-chrome md:flex-row",
+          // 底部菜单占掉的高度，各处滚动区与贴底的条都引这一个数。
+          showsPhoneMenu &&
+            "[--phone-menu-clearance:calc(6rem_+_env(safe-area-inset-bottom,0px))]",
+        )}
       >
         {!isMobile && (
           <nav
@@ -608,10 +362,16 @@ export default function AppShell({
         )}
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {!ownHeader && !immersive && isMobile && (
+          {!ownHeader && !immersive && isMobile && !phoneHeader && (
+            <div
+              aria-hidden="true"
+              className="h-[env(safe-area-inset-top,0px)] shrink-0 bg-sheet"
+            />
+          )}
+          {!ownHeader && !immersive && isMobile && phoneHeader && (
             /* 手机顶栏就是统一手机页头的基准（PhonePageHeader）：自己画页头的页与它
-               同一份尺寸。断线的出路落在右端：窄屏上一样要有；账号、主题与语言都进了
-               抽屉，页头不再有。 */
+               同一份尺寸。断线的出路落在右端：窄屏上一样要有；账号、主题与语言在
+               「更多」里，页头没有。 */
             <PhonePageHeader
               testId="app-topbar"
               leading={<MobileNavButton />}
@@ -681,13 +441,23 @@ export default function AppShell({
               )}
             >
               <main
+                ref={mainRef}
                 className={cn(
                   "min-h-0 min-w-0 flex-1",
                   flush
                     ? "overflow-hidden"
                     : // 底边至少让开 home indicator：手机普通页的最后一行原本压在
                       // 那条横条下面。桌面 env() 为 0，md:py-6 照旧。
-                      "overflow-y-auto px-4 pt-5 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] md:px-8 md:py-6",
+                      cn(
+                        "overflow-y-auto px-4 pt-5 md:px-8 md:py-6",
+                        showsPhoneMenu
+                          ? "pb-(--phone-menu-clearance)"
+                          : "pb-[max(1.25rem,env(safe-area-inset-bottom,0px))]",
+                      ),
+                  // 页面自己分带时滚动区在它的树里（有几页在共享包里）：让位给到每个
+                  // 纵向滚动区，内容才滚得到底部菜单上方。
+                  showsPhoneMenu &&
+                    "[&_.overflow-y-auto]:pb-(--phone-menu-clearance)",
                   immersive &&
                     "pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)] group-data-[keyboard=open]/shell:pb-0",
                 )}
@@ -703,23 +473,13 @@ export default function AppShell({
             <UpdateAvailableBar className="pointer-events-auto" />
           </div>
         )}
+        {showsPhoneMenu && !keyboard ? (
+          <PhoneMenu
+            counts={counts}
+            onScrollTop={() => scrollToTop(mainRef.current)}
+          />
+        ) : null}
       </div>
-      {mobileDrawer}
-    </MobileDrawerProvider>
+    </NavCountsProvider>
   );
-}
-
-/**
- * 侧栏「设备 在线/全部」与总览同一口径：只数能跑会话的机器。agrctl 的 cli 设备是调用方，
- * 没有在线态，算进去就成了一台永远离线的设备。
- */
-function deviceMetaOf(list: { kind: string; online: boolean }[]): {
-  online: number;
-  total: number;
-} {
-  const machines = list.filter(runsSessions);
-  return {
-    online: machines.filter((d) => d.online).length,
-    total: machines.length,
-  };
 }

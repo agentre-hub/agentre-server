@@ -11,7 +11,6 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
   within,
 } from "@testing-library/react";
 import { Link, MemoryRouter, Route, Routes, useParams } from "react-router-dom";
@@ -179,17 +178,15 @@ describe("登录后的页面渲染出错", () => {
     expect(await screen.findByText("device 7 mount 1")).toBeTruthy();
   });
 
-  it("手机：☰ 还在，打开抽屉不把说明冲掉，从抽屉能走", async () => {
+  it("手机：底部菜单还在，从那里能走", async () => {
     mockMobileViewport();
     renderApp("/issues");
     expect(screen.getByRole("alert")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
-    const drawer = await screen.findByRole("dialog");
-    fireEvent.click(within(drawer).getByRole("link", { name: /Devices/ }));
+    const bar = screen.getByRole("navigation", { name: "Main navigation" });
+    fireEvent.click(within(bar).getByRole("link", { name: /Devices/ }));
 
     expect(await screen.findByText(/device list/)).toBeTruthy();
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });

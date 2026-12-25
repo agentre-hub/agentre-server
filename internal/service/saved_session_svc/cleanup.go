@@ -73,33 +73,13 @@ type CleanupResult struct {
 	Pending  []CleanupPendingMachine
 }
 
-// presenceProbe 读一批机器的在线态（relay_svc 的批量 DaemonsOnline）；读不出来的格答离线。
-// 做成变量只为测试可换；默认实现见 relayPresence。
-var presenceProbe = relayPresence
+// presenceProbe 读一批机器的在线态；读不出来的格答离线。做成变量只为测试可换。
+var presenceProbe = relay_svc.DaemonsOnline
 
 // projectMembers 解出某个项目名下的对话标识集合。项目归属的判法只有索引读侧那一份
 // （agentred 按位置、桌面按自报标识，已删项目落回未归，决策 12 / 13），这里原样复用它
 // 的项目分组读取，不另写一套。
 var projectMembers = indexProjectMembers
-
-func relayPresence(ctx context.Context, userID int64, fps []string) ([]bool, error) {
-	svc := relay_svc.Default()
-	if batch, ok := svc.(interface {
-		DaemonsOnline(ctx context.Context, accountID int64, fingerprints []string) ([]bool, error)
-	}); ok {
-		return batch.DaemonsOnline(ctx, userID, fps)
-	}
-	out := make([]bool, len(fps))
-	var firstErr error
-	for i, fp := range fps {
-		on, err := svc.IsDaemonOnline(ctx, userID, fp)
-		if err != nil && firstErr == nil {
-			firstErr = err
-		}
-		out[i] = err == nil && on
-	}
-	return out, firstErr
-}
 
 func indexProjectMembers(ctx context.Context, userID int64, projectSyncID string) (map[string]bool, error) {
 	members := map[string]bool{}

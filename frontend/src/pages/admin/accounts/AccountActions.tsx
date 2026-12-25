@@ -208,7 +208,7 @@ export default function AccountActions({
       self
         ? () => {
             refreshMe();
-            navigate("/overview");
+            navigate("/home");
           }
         : undefined,
     );

@@ -204,14 +204,19 @@ const (
 	AttentionUnread
 )
 
-// AttentionCounts 是侧栏那颗角标要的那两个数。
+// AttentionCounts 是侧栏那颗角标要的那两个数，外加首页标题要的「所在设备在线的
+// 等你处理数」。
 //
-// 两个而不是一个：角标只有一个数字位，但它底下是两件事，`title` 要把它们分开说
+// 前两个而不是一个：角标只有一个数字位，但它底下是两件事，`title` 要把它们分开说
 // （「N 条等你处理 · M 条未读」，与桌面端状态栏那颗胶囊同构）。合成一个数交出来的话，
 // 那句话就再也拆不回来了。
+//
+// NeedsAttentionOnline 是 NeedsAttention 的子集：由服务层读取中继在线态后算出，
+// 仓储的 CountAttention 只填前两个。
 type AttentionCounts struct {
-	NeedsAttention int64
-	Unread         int64
+	NeedsAttention       int64
+	NeedsAttentionOnline int64
+	Unread               int64
 }
 
 // SummaryQuery 是一次索引读取的全部判据。它只谈这张表自己的列：project_sync_id 在

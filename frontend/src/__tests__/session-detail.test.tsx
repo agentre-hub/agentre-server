@@ -42,6 +42,7 @@ import { syncVersionsDetails } from "./helpers/sync-versions";
 import { RELAY_TAIL_FRAMES } from "@/components/session/useTranscriptScrollback";
 import { writeReasoningEffortToOrigin } from "@/components/session/sessionMirror";
 import { resetLiveTurns, useLiveTurns } from "@/lib/liveSessions";
+import { jsonBytes, pbPendingWaiters } from "./review-fixtures";
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
@@ -1448,12 +1449,16 @@ describe("会话详情页", () => {
         if (waitersCall === 1) {
           return { toolPermissions: [], askUserQuestions: [] };
         }
-        return {
+        return pbPendingWaiters({
           toolPermissions: [
-            { RequestID: "tp-1", ToolName: "Bash", Input: { cmd: "ls" } },
+            {
+              requestId: "tp-1",
+              toolName: "Bash",
+              input: jsonBytes({ cmd: "ls" }),
+            },
           ],
           askUserQuestions: [],
-        };
+        });
       }
       throw new Error("unexpected: " + method);
     });
@@ -1501,12 +1506,16 @@ describe("会话详情页", () => {
         input: { cmd: "ls" },
       },
       resolved: "tool_permission_resolved",
-      waiters: {
+      waiters: pbPendingWaiters({
         toolPermissions: [
-          { RequestID: "w-1", ToolName: "Bash", Input: { cmd: "ls" } },
+          {
+            requestId: "w-1",
+            toolName: "Bash",
+            input: jsonBytes({ cmd: "ls" }),
+          },
         ],
         askUserQuestions: [],
-      },
+      }),
     },
     {
       name: "提问",
@@ -1519,21 +1528,21 @@ describe("会话详情页", () => {
         ],
       },
       resolved: "ask_user_question_answered",
-      waiters: {
+      waiters: pbPendingWaiters({
         toolPermissions: [],
         askUserQuestions: [
           {
-            RequestID: "w-1",
-            Questions: [
+            requestId: "w-1",
+            questions: [
               {
-                ID: "q",
-                Question: "用哪个?",
-                Options: [{ Label: "Option A" }],
+                id: "q",
+                question: "用哪个?",
+                options: [{ label: "Option A" }],
               },
             ],
           },
         ],
-      },
+      }),
     },
   ])(
     "引擎撤回一条$name：转录里那张标失效，待决面板不把它再摆成能点的一张",
@@ -1585,12 +1594,16 @@ describe("会话详情页", () => {
     fakeClient.request.mockImplementation(async (method) => {
       if (method === rpcMethods.sessionList) return { sessions: [summary] };
       if (method === rpcMethods.sessionPendingWaiters)
-        return {
+        return pbPendingWaiters({
           toolPermissions: [
-            { RequestID: "tp-1", ToolName: "Bash", Input: { cmd: "ls" } },
+            {
+              requestId: "tp-1",
+              toolName: "Bash",
+              input: jsonBytes({ cmd: "ls" }),
+            },
           ],
           askUserQuestions: [],
-        };
+        });
       if (method === rpcMethods.runtimeSubmitToolPermission) return {};
       throw new Error("unexpected: " + method);
     });
@@ -1627,10 +1640,10 @@ describe("会话详情页", () => {
       if (method === rpcMethods.sessionPendingWaiters) {
         waiterCalls += 1;
         if (waiterCalls === 1)
-          return {
-            toolPermissions: [{ RequestID: "tp-1", ToolName: "Bash" }],
+          return pbPendingWaiters({
+            toolPermissions: [{ requestId: "tp-1", toolName: "Bash" }],
             askUserQuestions: [],
-          };
+          });
         return { toolPermissions: [], askUserQuestions: [] };
       }
       throw new Error("unexpected: " + method);
@@ -1670,10 +1683,10 @@ describe("会话详情页:提交决策的失败路径", () => {
       if (method === rpcMethods.sessionPendingWaiters) {
         waiterCalls += 1;
         if (waiterCalls === 1)
-          return {
-            toolPermissions: [{ RequestID: "tp-1", ToolName: "Bash" }],
+          return pbPendingWaiters({
+            toolPermissions: [{ requestId: "tp-1", toolName: "Bash" }],
             askUserQuestions: [],
-          };
+          });
         // 预检这一次挂了。
         throw new Error("pendingWaiters unavailable");
       }
@@ -1709,10 +1722,10 @@ describe("会话详情页:提交决策的失败路径", () => {
     fakeClient.request.mockImplementation(async (method) => {
       if (method === rpcMethods.sessionList) return { sessions: [summary] };
       if (method === rpcMethods.sessionPendingWaiters)
-        return {
-          toolPermissions: [{ RequestID: "tp-1", ToolName: "Bash" }],
+        return pbPendingWaiters({
+          toolPermissions: [{ requestId: "tp-1", toolName: "Bash" }],
           askUserQuestions: [],
-        };
+        });
       if (method === rpcMethods.runtimeSubmitToolPermission)
         throw new Error("relay: 连接未就绪");
       throw new Error("unexpected: " + method);
@@ -1754,18 +1767,18 @@ describe("会话详情页:提交决策的失败路径", () => {
       if (method === rpcMethods.sessionPendingWaiters) {
         waiterCalls += 1;
         if (waiterCalls === 1)
-          return {
-            toolPermissions: [{ RequestID: "tp-1", ToolName: "Bash" }],
+          return pbPendingWaiters({
+            toolPermissions: [{ requestId: "tp-1", toolName: "Bash" }],
             askUserQuestions: [],
-          };
+          });
         // 预检:tp-1 已被别的端答过 → 就地说明已被处理。
         if (waiterCalls === 2)
           return { toolPermissions: [], askUserQuestions: [] };
         // 此后 daemon 又推来一条新的待决策。
-        return {
-          toolPermissions: [{ RequestID: "tp-2", ToolName: "Write" }],
+        return pbPendingWaiters({
+          toolPermissions: [{ requestId: "tp-2", toolName: "Write" }],
           askUserQuestions: [],
-        };
+        });
       }
       if (method === rpcMethods.runtimeSubmitToolPermission) return {};
       throw new Error("unexpected: " + method);
@@ -10128,16 +10141,16 @@ describe("会话详情页:头部状态跟着实时轮次走", () => {
       if (method === rpcMethods.sessionList)
         return { sessions: [{ ...summary, lifecycleState: "running" }] };
       if (method === rpcMethods.sessionPendingWaiters)
-        return {
+        return pbPendingWaiters({
           toolPermissions: [
             {
               requestId: "req-1",
               toolName: "Bash",
-              input: "{}",
+              input: jsonBytes({}),
             },
           ],
           askUserQuestions: [],
-        };
+        });
       throw new Error("unexpected: " + method);
     });
 
@@ -10165,12 +10178,12 @@ describe("会话详情页:头部状态跟着实时轮次走", () => {
         return { sessions: [{ ...summary, lifecycleState: "running" }] };
       if (method === rpcMethods.sessionPendingWaiters) {
         if (!pending) return { toolPermissions: [], askUserQuestions: [] };
-        return {
+        return pbPendingWaiters({
           toolPermissions: [
-            { requestId: "req-1", toolName: "Bash", input: "{}" },
+            { requestId: "req-1", toolName: "Bash", input: jsonBytes({}) },
           ],
           askUserQuestions: [],
-        };
+        });
       }
       throw new Error("unexpected: " + method);
     });

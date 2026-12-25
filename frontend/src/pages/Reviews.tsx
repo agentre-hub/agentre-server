@@ -8,13 +8,18 @@
 import * as React from "react";
 import { useTranslation } from "react-i18next";
 import { useParams, useSearchParams } from "react-router-dom";
-import { ReviewDetailPage, ReviewListPage } from "@agentre-hub/agentre-ui";
+import {
+  ReviewDetailPage,
+  ReviewListPage,
+  type ReviewListFilters,
+} from "@agentre-hub/agentre-ui";
 
 import AppShell from "@/components/AppShell";
 import { useMobileBack } from "@/components/console";
 import { PhoneHeaderSlot } from "@/components/PhoneHeaderSlot";
 import { ReviewHost, useReviewNav } from "@/components/reviews/ReviewHost";
 import { useIsMobile } from "@/components/use-is-mobile";
+import { useKeptState } from "@/lib/keptState";
 import { createWebReviewPorts } from "@/lib/reviewPorts";
 
 /** 差异从别的机器经中继取回来，可能要等上一阵；超过这么久就不再等。 */
@@ -56,6 +61,11 @@ function useScrollToReviewFile(id: string | undefined, file: string | null) {
 export default function Reviews() {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
+  // 手机上切到别的页再回来，筛选还在；桌面每次从「全部」开始。
+  const filterState = useKeptState<ReviewListFilters>(
+    isMobile ? "reviews.filters" : null,
+    () => ({ status: "all", projectId: null }),
+  );
   const { id } = useParams<{ id?: string }>();
   const [searchParams] = useSearchParams();
   const fileParam = searchParams.get("file");
@@ -103,6 +113,7 @@ export default function Reviews() {
                 <ReviewListPage
                   ports={ports}
                   nav={nav}
+                  filterState={filterState}
                   // 页名已经在页头上（桌面顶栏、手机页头都有）。
                   hideTitle
                   className="h-full"

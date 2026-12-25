@@ -2,7 +2,6 @@
   "runsWithEngine": "用「{{engine}}」",
   "noEngine": "还没有引擎配置",
   "noRunnableDevice": "现在没有能跑的设备",
-  "noAvailableTarget": "现在没有能跑的设备",
   "stats": {
     "range": {
       "label": "统计范围",

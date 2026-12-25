@@ -11,18 +11,22 @@ import { useBackDismiss } from "@/hooks/use-back-dismiss";
  * Esc——选择器在搜索框有字时把 Esc 当「先清空」吃掉，弹层不关，而历史上那一条记号
  * 已经退掉了，下一次返回就会直接离开页面。
  *
- * `root` 是包住选择器的元素，`triggerTestId` 是选择器触发器的 data-testid。返回弹层
- * 此刻开着没有。桌面宽度 useBackDismiss 自己不碰历史。
+ * `root` 是包住选择器的元素，`triggerTestId` 是选择器触发器的 data-testid；包没给
+ * 触发器标识时传 null，认 `root` 里第一个带 aria-expanded 的（一个 `root` 只包一颗）。
+ * 桌面宽度 useBackDismiss 自己不碰历史。
  */
 export function useTriggerBackDismiss(
   root: HTMLElement | null,
-  triggerTestId: string,
+  triggerTestId: string | null,
   enabled = true,
-): boolean {
+): void {
   const trigger = useCallback(
     () =>
-      root?.querySelector<HTMLElement>(`[data-testid="${triggerTestId}"]`) ??
-      null,
+      root?.querySelector<HTMLElement>(
+        triggerTestId === null
+          ? "[aria-expanded]"
+          : `[data-testid="${triggerTestId}"]`,
+      ) ?? null,
     [root, triggerTestId],
   );
   const subscribe = useCallback(
@@ -44,5 +48,4 @@ export function useTriggerBackDismiss(
     () => false,
   );
   useBackDismiss(enabled && expanded, () => trigger()?.click());
-  return expanded;
 }

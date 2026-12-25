@@ -49,11 +49,13 @@
       // 启动壳的形状也在这里定（规格 L2、L3、L4）：壳要和**这次要打开的那一页**同形，
       // 而这只能看地址——身份与数据都在 IndexedDB 里，同步读不到。路由表与 App.tsx
       // 对齐（React Router 不分大小写）：
-      //   home  根地址：手机上 HomeRedirect 去对话索引、桌面去总览
+      //   home  首页（/home），根地址也去那里
       //   list  对话索引（/chat；/devices/<id>/sessions 也重定向到这里）
       //   conv  一条对话（/chat/<id>）：从通知、分享、书签直接进来
-      //   page  其余控制台页；/devices/<id> 与 /account 在手机上是返回而不是 ☰
+      //   page  其余控制台页
       //   plain 公开页（登录、设备授权、条款……）与认不出的地址（NotFound）：没有控制台外壳
+      // 手机上另有两件事按地址定：页头有没有返回（data-boot-sub），有没有底部菜单、几格
+      // （data-boot-menu）。没放上底部菜单的页归「更多」，页头给返回（MobileNav.tsx）。
       // 侧栏收起与对话索引列的宽度同样只认本机偏好（lib/navCollapsed.ts、共享包
       // sidebar-width-state.ts 的同一个键、取值与量程）。
       (function () {
@@ -76,19 +78,52 @@
 
         var path = (location.pathname || "/").toLowerCase();
         var shape = "plain";
-        if (path === "/") shape = "home";
+        if (/^\/(home\/?)?$/.test(path)) shape = "home";
         else if (/^\/chat\/?$|^\/devices\/[^/]+\/sessions\/?$/.test(path))
           shape = "list";
         else if (/^\/chat\/[^/]+\/?$/.test(path)) shape = "conv";
         else if (
-          /^\/(devices(\/[^/]+)?|overview|issues|org(\/[^/]+){0,2}|account|settings)\/?$/.test(
+          /^\/(more(\/menu)?|(devices|reviews|plugins|apps)(\/[^/]+)?|overview|issues|automations|org(\/[^/]+){0,2}|account|settings)\/?$/.test(
             path,
           )
         )
           shape = "page";
         root.setAttribute("data-boot", shape);
-        if (/^\/(devices\/[^/]+|account)\/?$/.test(path))
-          root.setAttribute("data-boot-sub", "");
+
+        // 键与地址同 components/console/navDestinations.ts，选择的读法同 lib/phoneMenu.ts。
+        // prettier-ignore
+        var dests = {"chat":"/chat","issues":"/issues","reviews":"/reviews","automations":"/automations","devices":"/devices","org":"/org","plugins":"/plugins","apps":"/apps","stats":"/overview","settings":"/settings"};
+        var picked = null;
+        try {
+          picked = JSON.parse(read("agentre.console.phoneMenu"));
+        } catch (e) {}
+        if (!Array.isArray(picked)) picked = ["chat", "issues", "devices"];
+        picked = picked
+          .filter(function (key, i) {
+            return (
+              Object.prototype.hasOwnProperty.call(dests, key) &&
+              picked.indexOf(key) === i
+            );
+          })
+          .slice(0, 3);
+        var at = path.length > 1 ? path.replace(/\/+$/, "") : path;
+        var fixed = at === "/home" || at === "/more";
+        var onMenu =
+          fixed ||
+          shape === "home" ||
+          shape === "list" ||
+          picked.some(function (key) {
+            return dests[key] === at;
+          });
+        var topLevel =
+          onMenu ||
+          at === "/more/menu" ||
+          at === "/account" ||
+          Object.keys(dests).some(function (key) {
+            return dests[key] === at;
+          });
+        if (shape === "page" && !onMenu) root.setAttribute("data-boot-sub", "");
+        if (topLevel) root.setAttribute("data-boot-menu", picked.length + 2);
 
         if (read("agentre.console.navCollapsed") === "1")
           root.setAttribute("data-boot-nav", "collapsed");
@@ -116,6 +151,7 @@
       :root {
         --sheet: #ffffff;
         --chrome: #ececee;
+        --popover: #ffffff;
         --foreground: #18181b;
         --muted-foreground: #65656d;
         --muted: #f4f4f5;
@@ -129,6 +165,7 @@
       .dark {
         --sheet: #1b1c1f;
         --chrome: #111214;
+        --popover: #292a2e;
         --foreground: #e8e8e9;
         --muted-foreground: #909399;
         --muted: #202122;
@@ -165,7 +202,7 @@
       html[data-boot="plain"] #boot-shell {
         background: var(--chrome);
       }
-      html[data-boot="home"] [data-shape="list"],
+      html[data-boot="home"] [data-shape="home"],
       html[data-boot="list"] [data-shape="list"],
       html[data-boot="conv"] [data-shape="conv"],
       html[data-boot="page"] [data-shape="page"] {
@@ -379,8 +416,7 @@
         gap: 12px;
         padding: 0 16px;
       }
-      .boot-page-header .boot-back,
-      .boot-page-header .boot-menu {
+      .boot-page-header .boot-back {
         margin-left: -8px;
       }
       .boot-back {
@@ -389,8 +425,50 @@
       html[data-boot-sub] .boot-back {
         display: flex !important;
       }
-      html[data-boot-sub] .boot-menu {
-        display: none !important;
+      /* 底部菜单：与 PhoneMenu 同位置、同宽、同高。 */
+      .boot-phone-menu {
+        display: none;
+        position: absolute;
+        right: 0;
+        bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+        left: 0;
+        width: 328px;
+        max-width: calc(100% - 16px);
+        margin: 0 auto;
+        padding: 2px 6px;
+        border-radius: 9999px;
+        background: var(--popover);
+        box-shadow: 0 0 0 0.5px
+          color-mix(in oklab, var(--foreground) 10%, transparent);
+      }
+      html[data-boot-menu] .boot-phone-menu {
+        display: flex;
+      }
+      html[data-boot-menu="2"] .boot-phone-menu {
+        width: 160px;
+      }
+      html[data-boot-menu="3"] .boot-phone-menu {
+        width: 224px;
+      }
+      html[data-boot-menu="4"] .boot-phone-menu {
+        width: 272px;
+      }
+      .boot-phone-menu > span {
+        display: flex;
+        height: 48px;
+        flex: 1;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+      }
+      .boot-phone-menu .boot-line:first-child {
+        width: 20px;
+        height: 20px;
+      }
+      .boot-phone-menu .boot-line:last-child {
+        width: 24px;
+        height: 8px;
       }
       .boot-page-body {
         display: flex;
@@ -402,6 +480,55 @@
       .boot-card {
         height: 88px;
         border-radius: 12px;
+      }
+      /* 首页：没有页头条，第一行就是「要做什么？」。与 pages/Home.tsx 同边距、同高。 */
+      .boot-home {
+        position: relative;
+        gap: 16px;
+        padding: calc(16px + env(safe-area-inset-top, 0px)) 8px 0;
+      }
+      .boot-home .boot-progress {
+        top: env(safe-area-inset-top, 0px);
+        bottom: auto;
+      }
+      .boot-home-composer {
+        display: flex;
+        height: 48px;
+        flex-shrink: 0;
+        align-items: center;
+        gap: 12px;
+        border-radius: 12px;
+        padding: 0 16px;
+        background: color-mix(in oklab, var(--foreground) 5%, transparent);
+        color: var(--muted-foreground);
+        font-size: 14px;
+      }
+      .boot-home-avatar {
+        width: 24px;
+        height: 24px;
+        flex-shrink: 0;
+        border-radius: 6px;
+      }
+      .boot-home-title {
+        width: 160px;
+        height: 28px;
+        flex-shrink: 0;
+        margin: 4px 16px;
+      }
+      .boot-home-card {
+        height: 152px;
+        flex-shrink: 0;
+        border-radius: 12px;
+      }
+      .boot-home-row {
+        display: flex;
+        height: 48px;
+        align-items: center;
+        gap: 12px;
+        padding: 0 16px;
+      }
+      .boot-desk-home {
+        display: none;
       }
       .boot-slow {
         display: none;
@@ -438,13 +565,14 @@
         display: none;
       }
       /* 桌面宽度（规格 L4）：外框色上的侧栏 + 内容页，对话页多一列索引（宽度跟着拖过的
-         宽度）；根地址在桌面去总览，按其余页画；公开页只铺外框色。 */
+         宽度）；首页在内容页里再画几块；公开页只铺外框色。 */
       @media (min-width: 768px) {
         #boot-shell {
           flex-direction: row;
           background: var(--chrome);
         }
-        .boot-phone {
+        .boot-phone,
+        .boot-phone-menu {
           display: none !important;
         }
         html:not([data-boot="plain"]) .boot-desk {
@@ -541,6 +669,21 @@
           border-radius: 12px;
           background: var(--sheet);
         }
+        html[data-boot="home"] .boot-desk-home {
+          display: flex;
+          max-width: 1200px;
+          flex-direction: column;
+          gap: 28px;
+          margin: 0 auto;
+          padding: 36px 32px 0;
+        }
+        .boot-desk-home .boot-home-composer {
+          border-radius: 16px;
+          padding: 0 14px;
+        }
+        .boot-desk-home .boot-home-card {
+          width: 52%;
+        }
       }
       @media (prefers-reduced-motion: reduce) {
         .boot-progress span,
@@ -570,22 +713,28 @@
       TranscriptSkeleton、触屏 ChatComposer、AppShell 的侧栏与 content-sheet。
     -->
     <div id="boot-shell">
+      <div class="boot-phone boot-home" data-shape="home" aria-hidden="true">
+        <span class="boot-progress" data-boot="progress"><span></span></span>
+        <div class="boot-home-composer" data-boot="home-composer">
+          <span class="boot-line boot-home-avatar"></span>
+          <span data-t="compose"></span>
+        </div>
+        <span class="boot-line boot-home-title" data-boot="home-title"></span>
+        <span class="boot-line boot-home-card" data-boot="home-card"></span>
+        <div class="boot-home-row" data-boot="home-row" style="opacity: 0.75">
+          <span class="boot-line boot-home-avatar"></span>
+          <span class="boot-line" style="width: 59%; height: 14px"></span>
+        </div>
+        <div class="boot-home-row" data-boot="home-row" style="opacity: 0.45">
+          <span class="boot-line boot-home-avatar"></span>
+          <span class="boot-line" style="width: 46%; height: 14px"></span>
+        </div>
+      </div>
       <div class="boot-phone" data-shape="list" aria-hidden="true">
         <div class="boot-header" data-boot="header">
           <div class="boot-bar">
-            <span class="boot-icon"
-              ><svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <line x1="4" x2="20" y1="12" y2="12" />
-                <line x1="4" x2="20" y1="6" y2="6" />
-                <line x1="4" x2="20" y1="18" y2="18" /></svg
-            ></span>
+            <!-- 菜单上的页没有返回；占住那一格，标题照旧居中。 -->
+            <span class="boot-icon"></span>
             <span class="boot-title">
               <span class="boot-title-text"
                 ><span data-boot="title" data-t="all"></span
@@ -799,19 +948,7 @@
               >
                 <path d="m15 18-6-6 6-6" /></svg
             ></span>
-            <span class="boot-icon boot-menu"
-              ><svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <line x1="4" x2="20" y1="12" y2="12" />
-                <line x1="4" x2="20" y1="6" y2="6" />
-                <line x1="4" x2="20" y1="18" y2="18" /></svg
-            ></span>
+
             <span class="boot-line" style="width: 88px; height: 16px"></span>
           </div>
           <span class="boot-progress" data-boot="progress"><span></span></span>
@@ -907,10 +1044,30 @@
                 ><span class="boot-line" style="width: 64%; height: 12px"></span
               ></span>
             </div>
-            <div class="boot-sheet" data-boot="sheet"></div>
+            <div class="boot-sheet" data-boot="sheet">
+              <div class="boot-desk-home">
+                <div class="boot-home-composer" data-boot="home-composer">
+                  <span class="boot-line boot-home-avatar"></span>
+                  <span data-t="compose"></span>
+                </div>
+                <span
+                  class="boot-line boot-home-title"
+                  data-boot="home-title"
+                ></span>
+                <span
+                  class="boot-line boot-home-card"
+                  data-boot="home-card"
+                ></span>
+              </div>
+            </div>
           </div>
         </div>
       </div>
+      <div
+        class="boot-phone-menu"
+        data-boot="phone-menu"
+        aria-hidden="true"
+      ></div>
       <div class="boot-slow" role="status">
         <span class="boot-spinner" aria-hidden="true"></span>
         <span id="boot-slow-text"></span>
@@ -942,9 +1099,10 @@
           } catch (e) {}
         }
         var zh = /^zh/i.test(stored || navigator.language || "");
-        // 与应用里同一份文案（chat.phone.scopeAll、SessionFilterChips、触屏输入框占位）。
+        // 与应用里同一份文案（chat.newPage.heading、chat.phone.scopeAll、SessionFilterChips、触屏输入框占位）。
         var T = zh
           ? {
+              compose: "要做什么？",
               all: "全部",
               needsYou: "需要你",
               running: "进行中",
@@ -953,6 +1111,7 @@
               slow: "网络较慢，仍在加载…",
             }
           : {
+              compose: "What needs doing?",
               all: "All",
               needsYou: "Needs you",
               running: "In progress",
@@ -965,6 +1124,15 @@
           slots[i].textContent = T[slots[i].getAttribute("data-t")];
         }
         document.getElementById("boot-slow-text").textContent = T.slow;
+
+        var bar = shell.querySelector("[data-boot='phone-menu']");
+        var cells = document.documentElement.getAttribute("data-boot-menu");
+        for (var c = 0; c < Number(cells); c++) {
+          var cell = document.createElement("span");
+          cell.innerHTML =
+            '<span class="boot-line"></span><span class="boot-line"></span>';
+          bar.appendChild(cell);
+        }
 
         var slow = setTimeout(function () {
           shell.setAttribute("data-slow", "");

@@ -59,7 +59,7 @@ import {
   type WithdrawResult,
 } from "@agentre-hub/agentre-ui";
 
-import { orderProjectTree } from "@/components/session/newconv/ProjectAgentPane";
+import { orderProjectTree } from "@/components/session/newconv/projectTree";
 import type { NewConvAgent } from "@/components/session/newconv/types";
 import i18n from "@/i18n";
 import {

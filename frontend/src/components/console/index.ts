@@ -15,10 +15,10 @@ export { FailureNotice } from "./FailureNotice";
 export { InlineEmpty } from "./InlineEmpty";
 export { Metric } from "./Metric";
 export { NavBadge } from "./NavBadge";
+export { PhoneMenu } from "./PhoneMenu";
 export { StatusMark, type StatusTone } from "./StatusMark";
 export {
   DrawerAccount,
-  DrawerSectionLabel,
   MobileDrawer,
   MobileDrawerProvider,
   MobileNavButton,

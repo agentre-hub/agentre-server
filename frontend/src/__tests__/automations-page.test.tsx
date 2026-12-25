@@ -986,6 +986,9 @@ describe("执行设备与窄屏", () => {
     });
     expect(view.className).toContain("[&_main]:hidden");
     expect(screen.getByTestId("automations-mobile-header")).toBeTruthy();
+    const bar = () =>
+      screen.queryByRole("navigation", { name: "Main navigation" });
+    expect(bar()).toBeTruthy();
 
     fireEvent.click(await screen.findByText("review"));
     await waitFor(() => {
@@ -995,6 +998,10 @@ describe("执行设备与窄屏", () => {
           ?.getAttribute("data-mobile-view"),
       ).toBe("detail");
     });
+    expect(bar()).toBeNull();
+    expect(screen.getByTestId("app-shell").className).not.toContain(
+      "--phone-menu-clearance",
+    );
     // 详情里有一枚返回键（回列表，而不是离开这一页）。
     expect(screen.getByLabelText("Back")).toBeTruthy();
     fireEvent.click(screen.getByLabelText("Back"));

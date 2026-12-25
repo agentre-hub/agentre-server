@@ -278,6 +278,7 @@ export default function Plugins() {
       // 窄屏的页头由共享视图交代内容（名字、返回、操作），经 PhoneHeaderSlot 画。
       ownHeader={isMobile}
       ownStrip={isMobile}
+      phoneMenu={selected === null}
     >
       <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
         {isMobile ? null : notice}

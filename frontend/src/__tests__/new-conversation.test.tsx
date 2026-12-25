@@ -1,7 +1,8 @@
 /**
  * 从 web 发起新对话（R15 / R16 / R17，测试接缝 8 的 web 侧）。
  *
- * 形态是「挑一个 Agent → 一条还没发第一句的对话」，不再是三步弹层：
+ * 打开就是新建对话页，Agent、项目与设备都在页内换（选择与初始值的规则见
+ * new-conversation-page.test.tsx）：
  *   - R15：派发计划按序逐档给出原因；一档都不可用时不静默失败，逐档摆出来。
  *   - R17：发起前就说明 org / subagent / hook 在这个目标下能不能用——不是等
  *     工具调用失败了才报错。
@@ -13,6 +14,7 @@
  */
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -26,11 +28,11 @@ import {
   rpcMethods,
 } from "@agentre-hub/agentre-wire";
 import {
+  BrowserRouter,
   MemoryRouter,
   Route,
   Routes,
   useLocation,
-  useNavigate,
 } from "react-router-dom";
 import {
   afterAll,
@@ -52,7 +54,6 @@ import {
   fetchDispatchPlan,
   type DispatchPlan,
 } from "@/lib/dispatch";
-import { readRecentAgents } from "@/lib/recentAgents";
 import { ensureRelayTicket } from "@/lib/relayTicket";
 import { RelayError, relayRequestTimeoutError } from "@/lib/relayClient";
 import { installClipboard, restoreClipboardEnv } from "@/test/clipboard";
@@ -60,12 +61,6 @@ import { useRelayChannel } from "@/hooks/use-relay";
 import i18n from "@/i18n";
 import { ThemeProvider } from "@agentre-hub/agentre-ui";
 import Chat from "@/pages/Chat";
-import { NewConversationPane } from "@/components/session/newconv/NewConversationPane";
-import { ProjectAgentPane } from "@/components/session/newconv/ProjectAgentPane";
-import type {
-  NewConvAgent,
-  NewConvProject,
-} from "@/components/session/newconv/types";
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
@@ -359,15 +354,38 @@ function renderChat(entry = "/chat") {
   );
 }
 
-/** 走到「一条还没发第一句的对话」：点当前形态的新建入口 → 挑第一个 Agent。 */
+/**
+ * 走到新建对话页：桌面宽度没选中对话时右栏就是它，手机上点 ✎。等焦点落进输入框再
+ * 交回来——在那之前打开的弹层会因为失焦收起。
+ */
 async function openDraft() {
+  if (window.matchMedia("(max-width: 767px)").matches) {
+    fireEvent.click(
+      (await screen.findAllByRole("button", { name: "New conversation" }))[0],
+    );
+  }
+  const page = await screen.findByTestId("draft-session");
+  await waitFor(() => expect(document.activeElement).toBe(draftEditable()));
+  await screen.findByRole("button", { name: /^Agent: / });
+  return page;
+}
+
+const agentChip = () => screen.findByRole("button", { name: /^Agent: / });
+const projectChip = () => screen.findByRole("button", { name: /^Project: / });
+
+/** 选项的可读名里还带着头像或项目图标的字，按结尾认。 */
+async function pickFrom(chip: () => Promise<HTMLElement>, name: string) {
+  fireEvent.click(await chip());
   fireEvent.click(
-    await screen.findByRole("button", {
-      name: /^(Start your first conversation|New conversation)$/,
-    }),
+    await screen.findByRole("option", { name: new RegExp(`${name}$`) }),
   );
-  fireEvent.click(await screen.findByTestId("agent-pick-agent-1"));
-  return screen.findByTestId("draft-session");
+}
+
+/** 点开「模型与权限」：模型、力度与权限三颗控件在它里面。 */
+async function openOptions() {
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Model and permissions/ }),
+  );
 }
 
 /**
@@ -457,20 +475,19 @@ afterEach(() => {
  * 所以它靠 URL 说这件事，而不是靠一个层层往下递的回调。
  */
 describe("从别处进来的「新建一个会话」", () => {
-  it("Given /chat?compose=1, When 进页面, Then 直接停在挑 Agent 那一屏", async () => {
+  it("Given /chat?compose=1, When 进页面, Then 直接是新建对话页", async () => {
     stubReads();
     renderChat("/chat?compose=1");
 
-    expect(await screen.findByTestId("agent-pick-agent-1")).toBeTruthy();
+    expect(await screen.findByTestId("draft-session")).toBeTruthy();
   });
 
   it("Given 已经开了, When 看地址, Then compose 参数已经消掉", async () => {
-    // 留着的话，之后每一次刷新 / 前进后退都会把人重新丢回挑 Agent 那一屏——
-    // 它说的是「刚才要新建」这件一次性的事，不是页面此刻的范围。
+    // 留着的话，之后每一次刷新 / 前进后退都会再「新建」一次——它说的是「刚才要新建」这件一次性的事，不是页面此刻的范围。
     stubReads();
     renderChat("/chat?compose=1&axis=project");
 
-    await screen.findByTestId("agent-pick-agent-1");
+    await screen.findByTestId("draft-session");
     await waitFor(() => {
       const search = currentSearch();
       expect(search).not.toContain("compose");
@@ -481,136 +498,140 @@ describe("从别处进来的「新建一个会话」", () => {
 });
 
 /**
- * 「还没取到」不是「一个都没有」。
- *
- * `/v1/workspace/agents` 是页面挂载时才发的一次请求，而 `agents` 的初值是空数组
- * ——`/chat?compose=1` 直接落在挑 Agent 那一屏（会话详情「机器离线」横幅给的正是
- * 这个出口），于是那一个往返里屏幕上写的是「账号里还没有 Agent，去桌面端建一个」。
- * 那句话是**肯定的**，而此刻还没有任何依据说它。
- *
- * 与「切对话闪红横幅」「切机器摆旧机器状态」是同一类错：瞬态被说成了终态。这一档
- * 的正确表达是骨架——占住位置、说「在来」，不说任何一句可能是假的话。
+ * 「还没取到」不是「一个都没有」：Agent 名单是页面挂载时才发的一次请求，那一个往返里
+ * 不能说「账号里还没有 Agent」。这期间照样能写。
  */
-describe("挑 Agent：清单还在路上时不谎报「一个都没有」", () => {
-  it("Given Agent 清单还没回来, When 停在挑 Agent 那一屏, Then 摆骨架而不是空态", async () => {
+describe("名单还在路上时不谎报「一个都没有」", () => {
+  it("Given Agent 与项目都还没回来, When 点开选择列表, Then 摆骨架；输入框照常可写、不能发", async () => {
     mockedApi.mockImplementation(async (path: string) => {
       if (path.startsWith("/v1/agent-sessions?"))
         return { total: 0, groups: [] };
       if (path === "/v1/devices") return { devices: [] };
-      // 这一次永不落定：这就是「还没取到」的那一段。
-      if (path.startsWith("/v1/workspace/agents")) return new Promise(() => {});
-      if (path.startsWith("/v1/workspace/projects")) return { projects: [] };
+      // 永不落定：这就是「还没取到」的那一段。
+      if (path.startsWith("/v1/workspace/")) return new Promise(() => {});
       throw new Error("unexpected: " + path);
     });
+    renderChat();
+    await openDraft();
 
-    renderChat("/chat?compose=1");
-
-    await screen.findByTestId("new-conversation-pane");
-    expect(screen.queryByTestId("agent-pick-empty")).toBeNull();
-    expect(screen.getByTestId("agent-pick-skeleton")).toBeTruthy();
+    expect(screen.queryByTestId("draft-no-agents")).toBeNull();
+    for (const chip of [agentChip, projectChip]) {
+      fireEvent.click(await chip());
+      const list = await screen.findByRole("listbox");
+      expect(list.getAttribute("aria-busy")).toBe("true");
+      expect(within(list).queryAllByRole("option")).toHaveLength(0);
+      fireEvent.click(await chip());
+      await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+    }
+    await typeInDraft("先写着");
+    expect(draftEditable().textContent).toContain("先写着");
+    expect(
+      screen.getByTestId("session-detail-send").hasAttribute("disabled"),
+    ).toBe(true);
   });
 });
 
 describe("挑一个 Agent", () => {
-  it("有生效配置但此刻没有设备能跑的 Agent 仍可挑，行尾说清楚为什么", async () => {
+  const optionOf = (name: string) =>
+    screen.findByRole("option", { name: new RegExp(`${name}$`) });
+
+  it("有生效配置但此刻没有设备能跑的 Agent 仍可挑：原因在输入框下方逐台说", async () => {
     stubReads();
-    mockFetchPlan.mockResolvedValue(allUnavailablePlan);
+    mockFetchPlan.mockImplementation(async (input) =>
+      input.agentSyncId === "agent-2" ? allUnavailablePlan : availablePlan,
+    );
     renderChat();
+    await openDraft();
+    fireEvent.click(await agentChip());
 
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: "Start your first conversation",
-      }),
-    );
-
-    const blocked = await screen.findByTestId("agent-pick-agent-2");
-    expect(blocked.hasAttribute("disabled")).toBe(false);
-    // 名单只知道「此刻有没有设备能跑它」：原因说缺的是哪一环（逐台原因在派发计划里）。
-    expect(screen.getByTestId("agent-pick-agent-2-target").textContent).toBe(
-      "No device can run it right now",
-    );
-
+    const blocked = await optionOf("Docs Agent");
+    expect(blocked.getAttribute("aria-disabled")).toBeNull();
     fireEvent.click(blocked);
-    expect(await screen.findByTestId("draft-session")).toBeTruthy();
-  });
-
-  it("Agent 选过图标时清单里画的是那一枚，不是名字首字母", async () => {
-    stubReads();
-    renderChat();
-
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: "Start your first conversation",
-      }),
-    );
-
-    const row = await screen.findByTestId("agent-pick-agent-1");
     expect(
-      within(row)
-        .getByRole("img", { name: "Backend Agent" })
-        .querySelector("svg")
-        ?.getAttribute("class"),
-    ).toContain("lucide-bot");
+      await screen.findByTestId("new-session-device-problem"),
+    ).toBeTruthy();
   });
 
-  it("挑选 Agent 的清单认预设 key：预设图 / 图标 / 认不出退回首字母", async () => {
+  it("清单认图标与预设 key：预设图 / 图标 / 认不出退回首字母", async () => {
     stubReads({}, [], presetAgents);
     renderChat();
+    await openDraft();
+    fireEvent.click(await agentChip());
 
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: "Start your first conversation",
-      }),
-    );
-
-    const presetRow = await screen.findByTestId("agent-pick-agent-1");
     expect(
-      within(presetRow)
+      within(await optionOf("Backend Agent"))
         .getByRole("img", { name: "Backend Agent" })
         .querySelector("img")
         ?.getAttribute("src"),
     ).toContain("agent-tester");
     expect(
-      within(screen.getByTestId("agent-pick-agent-2"))
+      within(await optionOf("Docs Agent"))
         .getByRole("img", { name: "Docs Agent" })
         .querySelector("svg")
         ?.getAttribute("class"),
     ).toContain("lucide-terminal");
-    const fallback = within(screen.getByTestId("agent-pick-agent-3")).getByRole(
-      "img",
-      { name: "Ghost Agent" },
-    );
+    const fallback = within(await optionOf("Ghost Agent")).getByRole("img", {
+      name: "Ghost Agent",
+    });
     expect(fallback.textContent).toBe("GA");
     expect(fallback.querySelector("img, svg")).toBeNull();
+  });
+
+  it("搜不到时说没有匹配的，清掉搜索清单就回来", async () => {
+    stubReads();
+    renderChat();
+    await openDraft();
+    fireEvent.click(await agentChip());
+    const search = await screen.findByRole("combobox", {
+      name: "Search agents",
+    });
+    fireEvent.change(search, { target: { value: "zzz" } });
+    expect(screen.getByText("No matches")).toBeTruthy();
+    expect(screen.queryByRole("option")).toBeNull();
+    fireEvent.change(search, { target: { value: "" } });
+    expect(await optionOf("Backend Agent")).toBeTruthy();
   });
 
   it("只取一次光杆 Agent 清单，不为此把这台浏览器注册成设备", async () => {
     stubReads();
     renderChat();
-
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: "Start your first conversation",
-      }),
-    );
-    await screen.findByTestId("agent-pick-agent-1");
+    await openDraft();
     expect(
-      mockedApi.mock.calls.some(([path]) => path === "/v1/workspace/agents"),
-    ).toBe(true);
+      mockedApi.mock.calls.filter(([path]) => path === "/v1/workspace/agents"),
+    ).toHaveLength(1);
     expect(mockEnsureRelayTicket).not.toHaveBeenCalled();
   });
 });
 
+describe("账号里还没有 Agent", () => {
+  it("说清它们从哪来，给去设备页的出口，不摆一个发不出去的输入框", async () => {
+    stubReads({}, [], []);
+    renderChat();
+
+    const empty = await screen.findByTestId("draft-no-agents");
+    expect(empty.textContent).toContain("desktop");
+    expect(empty.textContent).not.toContain("chat.");
+    expect(
+      within(empty)
+        .getByRole("link", { name: "Go to devices" })
+        .getAttribute("href"),
+    ).toBe("/devices");
+    expect(screen.queryByTestId("session-detail-composer")).toBeNull();
+  });
+});
+
 describe("一条还没发第一句的对话", () => {
-  it("摆出「将在 X 上运行」，而且左栏不多出任何一行", async () => {
+  it("设备按钮写着会在哪台上跑，而且左栏不多出任何一行", async () => {
     stubReads();
     mockFetchPlan.mockResolvedValue(availablePlan);
     renderChat();
     await openDraft();
 
-    expect(
-      (await screen.findByTestId("new-session-device-line")).textContent,
-    ).toContain("Study Mini");
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("new-session-device-chip").textContent,
+      ).toContain("Study Mini"),
+    );
     // 还没发出去 = 还不是一条会话：列表里不该凭空多一行。
     //
     // 盯的是**会话行**（行是链接，带 data-nav-target），不是组头：项目轴的组头
@@ -660,8 +681,6 @@ describe("一条还没发第一句的对话", () => {
     // 地址跟着到这条新会话：已进账号的不带机器。刷新、新标签都回到它。
     expect(currentPath()).toBe("/chat/99");
     expect(currentSearch()).toBe("");
-    // 「最近用过」记在派发成功之后。
-    expect(readRecentAgents()).toEqual(["agent-1"]);
   });
 
   /**
@@ -1021,23 +1040,6 @@ describe("一条还没发第一句的对话", () => {
     expect(screen.queryByText("Continue the last migration")).toBeNull();
   });
 
-  it("派发失败时不记「最近用过」——开不起来的那次不算用过", async () => {
-    stubReads();
-    mockFetchPlan.mockResolvedValue(availablePlan);
-    mockEnsureRelayTicket.mockResolvedValue(relayTicket);
-    mockDispatch.mockRejectedValue(new Error("relay down"));
-    renderChat();
-    await openDraft();
-
-    await typeInDraft("hi");
-    const send = screen.getByTestId("session-detail-send");
-    await waitFor(() => expect(send.hasAttribute("disabled")).toBe(false));
-    fireEvent.click(send);
-
-    await waitFor(() => expect(mockDispatch).toHaveBeenCalled());
-    expect(readRecentAgents()).toEqual([]);
-  });
-
   it("计划取不到时不谎称「现在没有能跑的设备」，并给一条重试", async () => {
     stubReads();
     let calls = 0;
@@ -1377,7 +1379,7 @@ describe("在哪台设备上跑（共享包设备芯片）", () => {
     renderChat();
     await openDraft();
 
-    const block = await screen.findByTestId("new-session-no-device");
+    const block = await screen.findByTestId("new-session-device-problem");
     expect(block.textContent).toContain("has no device that can run it");
     expect(block.textContent).toContain("This computer isn't paired with it");
     expect(block.textContent).toContain("Offline");
@@ -1435,9 +1437,8 @@ describe("在哪台设备上跑（共享包设备芯片）", () => {
     renderChat();
     await openDraft();
 
-    fireEvent.click(await screen.findByTestId("draft-project-chip"));
-    fireEvent.click(await screen.findByTestId("draft-project-proj-1"));
-    const block = await screen.findByTestId("new-session-no-device");
+    await pickFrom(projectChip, "frontend");
+    const block = await screen.findByTestId("new-session-device-problem");
     fireEvent.click(within(block).getByRole("button", { name: "Add path" }));
 
     // 项目设置开着、机器清单已读回（有路径的那台照常列着）。
@@ -1478,7 +1479,7 @@ describe("在哪台设备上跑（共享包设备芯片）", () => {
     });
     fireEvent.click(use);
     await waitFor(() =>
-      expect(screen.queryByTestId("new-session-no-device")).toBeNull(),
+      expect(screen.queryByTestId("new-session-device-problem")).toBeNull(),
     );
     expect(screen.getByTestId("new-session-device-chip").textContent).toContain(
       "Study Mini",
@@ -1493,8 +1494,7 @@ describe("在哪台设备上跑（共享包设备芯片）", () => {
     renderChat();
     await openDraft();
 
-    fireEvent.click(await screen.findByTestId("draft-project-chip"));
-    fireEvent.click(await screen.findByTestId("draft-project-proj-1"));
+    await pickFrom(projectChip, "frontend");
     await waitFor(() =>
       expect(mockFetchPlan).toHaveBeenCalledWith(
         expect.objectContaining({ projectSyncId: "proj-1" }),
@@ -1540,7 +1540,7 @@ describe("新会话换引擎配置", () => {
     mockFetchPlan.mockResolvedValue(availablePlan);
     renderChat();
     await openDraft();
-    await awaitDraftComposer();
+    await openOptions();
 
     fireEvent.click(await screen.findByTestId("composer-model-target"));
     const section = await screen.findByRole("radiogroup", {
@@ -1562,27 +1562,22 @@ describe("新会话换引擎配置", () => {
 });
 
 describe("在哪个项目里跑", () => {
-  it("默认不指定项目；挑了项目就带着它重取计划，标题也跟着说", async () => {
+  it("默认不指定项目；挑了项目就带着它重取计划", async () => {
     stubReads();
     mockFetchPlan.mockResolvedValue(availablePlan);
     renderChat();
     await openDraft();
 
-    expect(
-      (await screen.findByTestId("draft-project-chip")).textContent,
-    ).toContain("No project");
+    expect((await projectChip()).textContent).toContain("No project");
 
-    fireEvent.click(screen.getByTestId("draft-project-chip"));
-    fireEvent.click(await screen.findByTestId("draft-project-proj-1"));
+    await pickFrom(projectChip, "frontend");
 
     await waitFor(() =>
       expect(mockFetchPlan).toHaveBeenCalledWith(
         expect.objectContaining({ projectSyncId: "proj-1" }),
       ),
     );
-    expect(
-      await screen.findByText(/Start a project conversation with/),
-    ).toBeTruthy();
+    expect((await projectChip()).textContent).toContain("frontend");
   });
 
   /**
@@ -1606,245 +1601,69 @@ describe("在哪个项目里跑", () => {
     });
     renderChat();
     await openDraft();
-    await screen.findByTestId("new-session-device-line");
-    await awaitDraftComposer();
+    await screen.findByText("Study Mini");
     const machineBefore = mockUseRelay.mock.calls.at(-1)?.[0];
 
-    fireEvent.click(screen.getByTestId("draft-project-chip"));
-    fireEvent.click(await screen.findByTestId("draft-project-proj-1"));
+    await pickFrom(projectChip, "frontend");
     await waitFor(() => expect(calls).toBe(2));
 
-    expect(screen.queryByTestId("new-session-device-line")).toBeTruthy();
-    // chip 上已经是新挑的那个项目：它是本地选择，不必等计划回来。
-    expect(screen.getByTestId("draft-project-chip").textContent).toContain(
-      "frontend",
+    expect(screen.getByTestId("new-session-device-chip").textContent).toContain(
+      "Study Mini",
     );
-    expect(screen.queryByTestId("composer-model-target")).toBeTruthy();
+    // chip 上已经是新挑的那个项目：它是本地选择，不必等计划回来。
+    expect((await projectChip()).textContent).toContain("frontend");
+    expect(
+      screen.queryByRole("button", { name: "Model and permissions" }),
+    ).toBeTruthy();
     // 换的是项目不是机器：这条连接没有任何理由断一次再连回来。
     expect(mockUseRelay.mock.calls.at(-1)?.[0]).toBe(machineBefore);
     expect(releaseSecond).toBeTruthy();
   });
 });
 
-describe("从项目里挑一个 Agent", () => {
-  it("直接成员与继承自父项目分成两组", async () => {
-    stubReads();
-    renderChat();
-
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: "Start your first conversation",
-      }),
-    );
-    fireEvent.click(await screen.findByTestId("new-conversation-from-project"));
-
-    // 树按父在前：默认停在根项目 agentre-server，它的直接成员是 Docs Agent。
-    expect(await screen.findByTestId("project-members-direct")).toBeTruthy();
-    expect(screen.getByTestId("project-agent-agent-2")).toBeTruthy();
-
-    // 换到子项目 frontend：Backend Agent 是直接成员，Docs Agent 从父项目继承。
-    fireEvent.click(screen.getByTestId("project-node-proj-1"));
-    expect(await screen.findByTestId("project-agent-agent-1")).toBeTruthy();
-    expect(screen.getByTestId("project-members-inherited")).toBeTruthy();
-  });
-
-  /**
-   * 一个项目都还没有时，右边那一半此前照样摆着「这个项目里还没有 Agent」——而根本
-   * 没有「这个项目」：左边写着「还没有项目」，右边同时在谈论一个不存在的项目。
-   * 两句话一起出现，用户读到的是「有个项目，只是空的」，于是去找那个项目。
-   *
-   * 空态要说的是真话：一个项目都没有，并且说清楚该去哪儿建。
-   */
-  it("一个项目都没有时:不谈论不存在的项目,并指出去哪儿建", async () => {
-    stubReads();
-    // stubReads 的 over 只兜住它自己没答的路径，项目那一条它先答了：这一条要的正是
-    // 「一个项目都没有」，所以把那一路单独盖掉。
+describe("项目清单", () => {
+  function withProjects(reply: () => unknown) {
     const base = mockedApi.getMockImplementation()!;
     mockedApi.mockImplementation(async (path, init) =>
-      path.startsWith("/v1/workspace/projects")
-        ? { projects: [] }
-        : base(path, init),
-    );
-    renderChat();
-
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: "Start your first conversation",
-      }),
-    );
-    fireEvent.click(await screen.findByTestId("new-conversation-from-project"));
-
-    await screen.findByTestId("project-agent-pane");
-    expect(screen.queryByTestId("project-agents-empty")).toBeNull();
-    expect(screen.getByTestId("project-none-yet")).toBeTruthy();
-  });
-
-  it("从项目里挑中一个照样进那条还没发第一句的对话", async () => {
-    stubReads();
-    mockFetchPlan.mockResolvedValue(availablePlan);
-    renderChat();
-
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: "Start your first conversation",
-      }),
-    );
-    fireEvent.click(await screen.findByTestId("new-conversation-from-project"));
-    fireEvent.click(screen.getByTestId("project-node-proj-1"));
-    fireEvent.click(await screen.findByTestId("project-agent-agent-1"));
-
-    expect(await screen.findByTestId("draft-session")).toBeTruthy();
-  });
-});
-
-/**
- * 「挑一个 Agent」的三种空，与会话索引空态同一条判据（`session-index.test.tsx`
- * 「空态与失败的出路」）：说清楚**什么**空了、外面还有什么、给一条回程。
- *
- * 此前这一格是一行 14px 灰字，而且账号里没有 Agent 时借的是**总览页**的
- * `overview.empty`。借键有两个后果：总览改一句文案会连带改这里；总览删/改名时
- * 这里不报错，只在运行时把裸键号印到界面上（`sessionIndex.search.empty` 已经
- * 这样咬过一次）。
- */
-describe("挑一个 Agent：空的时候说什么", () => {
-  const agent: NewConvAgent = {
-    sync_id: "a-1",
-    name: "Reviewer",
-    runnable: true,
-    engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
-    engine_follows: true,
-  };
-
-  function renderPane(agents: NewConvAgent[]) {
-    return render(
-      <MemoryRouter>
-        <ThemeProvider>
-          <NewConversationPane
-            agents={agents}
-            recentIds={[]}
-            onPick={vi.fn()}
-            onFromProject={vi.fn()}
-          />
-        </ThemeProvider>
-      </MemoryRouter>,
+      path.startsWith("/v1/workspace/projects") ? reply() : base(path, init),
     );
   }
 
-  it("账号里一个 Agent 都没有：这一句归自己，不借总览页的键", () => {
-    renderPane([]);
-
-    const empty = screen.getByTestId("agent-pick-empty");
-    expect(empty.textContent).not.toContain("overview.");
-    expect(empty.textContent).not.toContain("chat.");
-    // 只说「还没有 Agent」是半句：得说清楚它们从哪来，否则读者不知道下一步。
-    expect(empty.textContent).toContain("desktop");
-  });
-
-  // 说清「Agent 从哪来」还只是半条：读者读完知道要去登记设备，却仍不知道在哪儿
-  // 登记。这一屏与设置页那条「先登记一台设备」是同一个死角，那边给的正是「去设备页」。
-  it("账号里一个 Agent 都没有：给一条去设备页的出口，不止是描述桌面端", () => {
-    renderPane([]);
-
-    const empty = screen.getByTestId("agent-pick-empty");
-    const exit = within(empty).getByRole("link", { name: "Go to devices" });
-    expect(exit.getAttribute("href")).toBe("/devices");
-  });
-
-  it("搜索搜空了：说的是这次搜索,并给一条清除搜索的回程", () => {
-    renderPane([agent]);
-
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search agents" }), {
-      target: { value: "zzz" },
-    });
-
-    const empty = screen.getByTestId("agent-pick-empty");
-    expect(empty.textContent).toContain("No agents match your search");
-    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
-
-    // 清完之后清单回来了，空态收走。
-    expect(screen.queryByTestId("agent-pick-empty")).toBeNull();
-    expect(screen.getByText("Reviewer")).toBeTruthy();
-  });
-});
-
-/**
- * 「从项目里挑一个」的两种空与上面同一条。它们此前也是一行 14px 灰字——同一个
- * 「新建对话」流里三种空态三种形，读者读到的分量不一样，可它们说的是同一级别的事。
- */
-describe("从项目里挑：空的时候用同一种形", () => {
-  function renderProjectPane(
-    projects: NewConvProject[],
-    props: { onNewProject?: () => void } = {},
-  ) {
-    return render(
-      <ThemeProvider>
-        <ProjectAgentPane
-          projects={projects}
-          agents={[]}
-          onPick={vi.fn()}
-          onBack={vi.fn()}
-          {...props}
-        />
-      </ThemeProvider>,
-    );
-  }
-
-  it("一个项目都没有：走共享 EmptyState，且说清建完还要做什么", () => {
-    renderProjectPane([]);
-
-    const empty = screen.getByTestId("project-none-yet");
-    // 共享 EmptyState 的图标圈：证明这里不是第三种手搓形态。
-    expect(within(empty).getByTestId("empty-icon")).toBeTruthy();
-    // 建项目只是第一步：项目里没有成员时这一屏照样开不了对话。
-    expect(empty.textContent).toContain("add an agent");
-  });
-
-  // 这一句此前是「先在左栏的「项目」旁边新建一个项目」——那颗按钮并不在项目组头
-  // 旁边，它在索引控件行的右端，而且只在「项目」轴上出现。指路会随布局改错，
-  // 空态自己给一颗按钮不会。
-  it("一个项目都没有：空态自己给得出「新建项目」，不指路到别的栏", () => {
-    const onNewProject = vi.fn();
-    renderProjectPane([], { onNewProject });
-
-    const empty = screen.getByTestId("project-none-yet");
-    fireEvent.click(within(empty).getByRole("button", { name: "New project" }));
-
-    expect(onNewProject).toHaveBeenCalledTimes(1);
-  });
-
-  // 组件那颗按钮要真开得出弹窗，得页面把 `openCreate` 递下来——不递的话按钮连
-  // 渲染都不该渲染，而不是渲染出一颗点了没反应的。
-  it("Given 账号里一个项目都没有, When 在这一屏点「新建项目」, Then 新建项目弹窗开出来", async () => {
+  it("一个项目都没有：只有「无项目」，照样能新建", async () => {
     stubReads();
-    const base = mockedApi.getMockImplementation()!;
-    mockedApi.mockImplementation(async (path, init) =>
-      path.startsWith("/v1/workspace/projects")
-        ? { projects: [] }
-        : base(path, init),
-    );
+    withProjects(() => ({ projects: [] }));
     renderChat();
+    await openDraft();
+    fireEvent.click(await projectChip());
 
+    const list = await screen.findByRole("listbox");
+    expect(within(list).getAllByRole("option")).toHaveLength(1);
     fireEvent.click(
-      await screen.findByRole("button", {
-        name: "Start your first conversation",
-      }),
+      within(list.parentElement!).getByRole("button", { name: "New project" }),
     );
-    fireEvent.click(await screen.findByTestId("new-conversation-from-project"));
-    const empty = await screen.findByTestId("project-none-yet");
-    fireEvent.click(within(empty).getByRole("button", { name: "New project" }));
-
-    const dialog = await screen.findByRole("dialog");
-    expect(dialog.textContent).toContain("New project");
+    expect(
+      await screen.findByRole("dialog", { name: "New project" }),
+    ).toBeTruthy();
   });
 
-  it("项目选过图标时左树与右侧标题画的是同一枚：字形只有一种", () => {
-    // 这一屏上同一个项目出现两次（左边树里一次、右半屏标题上一次）。解 key 那一步
-    // 在共享包里，本站只要把 icon 一起递下去；漏递哪一处，那一处就退回项目名首字。
-    renderProjectPane([
-      { sync_id: "p-1", name: "server", color: "agent-3", icon: "code-xml" },
-    ]);
+  it("项目选过图标时清单与按钮上画的是同一枚", async () => {
+    stubReads();
+    withProjects(() => ({
+      projects: [{ ...projects[0], icon: "code-xml" }],
+    }));
+    renderChat();
+    await openDraft();
+    await pickFrom(projectChip, "agentre-server");
+    fireEvent.click(await projectChip());
 
-    const glyphs = screen.getAllByRole("img", { name: "server" });
+    await screen.findByRole("listbox");
+    const glyphs = within(screen.getByRole("listbox"))
+      .getAllByRole("img", { name: "agentre-server" })
+      .concat(
+        within(await projectChip()).getByRole("img", {
+          name: "agentre-server",
+        }),
+      );
     expect(glyphs).toHaveLength(2);
     for (const glyph of glyphs) {
       expect(glyph.querySelector("svg")?.getAttribute("class")).toContain(
@@ -1852,146 +1671,10 @@ describe("从项目里挑：空的时候用同一种形", () => {
       );
     }
   });
-
-  it("Agent 的图标在「从项目里挑」这一屏同样画得出来", () => {
-    render(
-      <ThemeProvider>
-        <ProjectAgentPane
-          projects={[{ sync_id: "proj-1", name: "server" }]}
-          agents={agents}
-          onPick={vi.fn()}
-          onBack={vi.fn()}
-        />
-      </ThemeProvider>,
-    );
-
-    const avatar = screen.getByRole("img", { name: "Backend Agent" });
-    expect(avatar.querySelector("svg")?.getAttribute("class")).toContain(
-      "lucide-bot",
-    );
-  });
-
-  it("「从项目里挑」认预设 key：预设图 / 图标 / 认不出退回首字母", () => {
-    render(
-      <ThemeProvider>
-        <ProjectAgentPane
-          projects={[{ sync_id: "proj-1", name: "server" }]}
-          agents={presetAgents}
-          onPick={vi.fn()}
-          onBack={vi.fn()}
-        />
-      </ThemeProvider>,
-    );
-
-    expect(
-      within(screen.getByTestId("project-agent-agent-1"))
-        .getByRole("img", { name: "Backend Agent" })
-        .querySelector("img")
-        ?.getAttribute("src"),
-    ).toContain("agent-tester");
-    expect(
-      within(screen.getByTestId("project-agent-agent-2"))
-        .getByRole("img", { name: "Docs Agent" })
-        .querySelector("svg")
-        ?.getAttribute("class"),
-    ).toContain("lucide-terminal");
-    const fallback = within(
-      screen.getByTestId("project-agent-agent-3"),
-    ).getByRole("img", { name: "Ghost Agent" });
-    expect(fallback.textContent).toBe("GA");
-    expect(fallback.querySelector("img, svg")).toBeNull();
-  });
-
-  it("项目里一个 Agent 都没有：同一种形，并说清 Agent 从哪来", () => {
-    renderProjectPane([{ sync_id: "p-1", name: "server" }]);
-
-    const empty = screen.getByTestId("project-agents-empty");
-    expect(within(empty).getByTestId("empty-icon")).toBeTruthy();
-    expect(empty.textContent).toContain("desktop");
-  });
-});
-
-/**
- * 项目树同样是「还没取到」与「一个都没有」共用一个空清单（`/v1/workspace/projects`
- * 单独取，`projects` 的初值是空数组）。两件事在这一屏上说的话完全不同，而且第二
- * 条错得更久：选中项是 `useState` 的**初值**，项目晚一步到的话它永远停在 null
- * ——左边树里项目都列出来了，右半屏还挂着「还没有项目，去建一个」，除非用户自己
- * 点一下。这不是闪一下，是卡住。
- */
-describe("从项目里挑：清单还在路上", () => {
-  function renderProjectPane(
-    projects: NewConvProject[],
-    props: { projectsSettled?: boolean } = {},
-  ) {
-    return render(
-      <ThemeProvider>
-        <ProjectAgentPane
-          projects={projects}
-          agents={[]}
-          onPick={vi.fn()}
-          onBack={vi.fn()}
-          {...props}
-        />
-      </ThemeProvider>,
-    );
-  }
-
-  it("Given 项目还没问回来, When 打开这一屏, Then 摆骨架而不是「还没有项目」", () => {
-    renderProjectPane([], { projectsSettled: false });
-
-    expect(screen.queryByTestId("project-none-yet")).toBeNull();
-    expect(screen.queryByText("No projects yet.")).toBeNull();
-    expect(screen.getByTestId("project-tree-skeleton")).toBeTruthy();
-  });
-
-  it("Given 项目晚一步才到, When 它到了, Then 选中跟上第一个,不永久停在空态", () => {
-    const { rerender } = renderProjectPane([], { projectsSettled: false });
-
-    rerender(
-      <ThemeProvider>
-        <ProjectAgentPane
-          projects={[{ sync_id: "p-1", name: "server" }]}
-          agents={[]}
-          onPick={vi.fn()}
-          onBack={vi.fn()}
-        />
-      </ThemeProvider>,
-    );
-
-    expect(screen.queryByTestId("project-none-yet")).toBeNull();
-    // 选中落在第一个项目上：右半屏谈的是它（这个项目里一个 Agent 都没有）。
-    expect(screen.getByTestId("project-agents-empty")).toBeTruthy();
-  });
-
-  // 上面两条钉的是组件自己；这一条钉的是**接线**——「问过了没有」这一格由页面持有，
-  // 不传下去的话组件那两条守卫一次都走不到（挑 Agent 那一处此前正是这么漏的）。
-  it("Given 页面上项目那一路还没回来, When 走到这一屏, Then 摆的是骨架", async () => {
-    stubReads();
-    const base = mockedApi.getMockImplementation()!;
-    mockedApi.mockImplementation(async (path, init) =>
-      path.startsWith("/v1/workspace/projects")
-        ? new Promise(() => {}) // 永不落定
-        : base(path, init),
-    );
-    renderChat();
-
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: "Start your first conversation",
-      }),
-    );
-    fireEvent.click(await screen.findByTestId("new-conversation-from-project"));
-
-    await screen.findByTestId("project-agent-pane");
-    expect(screen.queryByTestId("project-none-yet")).toBeNull();
-    expect(screen.getByTestId("project-tree-skeleton")).toBeTruthy();
-  });
 });
 
 describe("开着新对话时还回得去", () => {
-  // 桌面右栏被「新对话」接管之后，左栏那一列会话仍然点得动——点了就该回到那条
-  // 会话。不清掉 compose 的话，点哪一行右栏都纹丝不动，人被困在挑 Agent 那一屏，
-  // 除了真开一条对话没有别的出路。
+  // 右栏摆着新建对话页时，左栏那一列会话仍然点得动——点了就该打开那条会话。
   it("点左栏的一条会话，右栏从新对话回到那条会话", async () => {
     stubReads({}, [mirroredSession]);
     renderChat();
@@ -1999,13 +1682,14 @@ describe("开着新对话时还回得去", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "New conversation" }),
     );
-    expect(await screen.findByTestId("new-conversation-pane")).toBeTruthy();
+    expect(await screen.findByTestId("draft-session")).toBeTruthy();
 
-    fireEvent.click(await screen.findByText("重构登录页"));
+    fireEvent.click(await screen.findByRole("link", { name: /重构登录页/ }));
 
     await waitFor(() =>
-      expect(screen.queryByTestId("new-conversation-pane")).toBeNull(),
+      expect(screen.queryByTestId("draft-session")).toBeNull(),
     );
+    expect(await screen.findByTestId("session-detail-view")).toBeTruthy();
   });
 
   /*
@@ -2027,44 +1711,28 @@ describe("开着新对话时还回得去", () => {
         .textContent,
     ).toBe("重构登录页");
   });
-
-  it("从 draft 那一步点回一条会话同样回得去", async () => {
-    stubReads({}, [mirroredSession]);
-    mockFetchPlan.mockResolvedValue(availablePlan);
-    renderChat();
-
-    fireEvent.click(
-      await screen.findByRole("button", { name: "New conversation" }),
-    );
-    fireEvent.click(await screen.findByTestId("agent-pick-agent-1"));
-    expect(await screen.findByTestId("draft-session")).toBeTruthy();
-
-    fireEvent.click(screen.getByText("重构登录页"));
-
-    await waitFor(() =>
-      expect(screen.queryByTestId("draft-session")).toBeNull(),
-    );
-  });
 });
 
 /**
- * 项目组头上那颗 ＋ 问的是「**在这个项目里**开对话」（规格 2026-08-20 决策 10），
- * 不是「挑一个 Agent」。它落进草稿时项目必须已经填好——否则那颗 ＋ 与顶栏那颗
- * 「新对话」做的是同一件事，组头这个入口等于在说谎，用户还得再挑一次项目。
+ * 项目组头上那颗 ＋ 只知道项目（规格 2026-12-23「新建对话」）：带着项目直接打开新建对话
+ * 页，不先问 Agent——选哪个 Agent 按页内的规则，之后也在页内换。
  */
 describe("从项目组头的 ＋ 开对话", () => {
-  it("项目跟着一起带进草稿：计划按这个项目算，chip 上也是它", async () => {
+  it("带上项目直接打开，不先挑 Agent；没有用过的就取项目的成员，已写的字还在", async () => {
     stubReads({}, [{ ...mirroredSession, project_sync_id: "proj-1" }]);
     mockFetchPlan.mockResolvedValue(availablePlan);
     renderChat();
 
-    // Radix 的浮层开在 pointerdown 上，不是 click。
-    const add = await screen.findByTestId("project-add-proj-1");
-    fireEvent.pointerDown(add, { button: 0, ctrlKey: false });
-    fireEvent.click(add);
-    fireEvent.click(await screen.findByTestId("project-member-option-agent-1"));
+    await openDraft();
+    await typeInDraft("先写了一句");
+    expect((await projectChip()).textContent).toContain("No project");
 
-    expect(await screen.findByTestId("draft-session")).toBeTruthy();
+    fireEvent.click(await screen.findByTestId("project-add-proj-1"));
+
+    await waitFor(async () =>
+      expect((await projectChip()).textContent).toContain("frontend"),
+    );
+    expect(screen.queryByTestId("project-add-popover")).toBeNull();
     await waitFor(() =>
       expect(mockFetchPlan).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -2073,21 +1741,13 @@ describe("从项目组头的 ＋ 开对话", () => {
         }),
       ),
     );
-    expect(
-      (await screen.findByTestId("draft-project-chip")).textContent,
-    ).toContain("frontend");
-    // 页头 meta 里项目那一段是会截断的长名：共享包的段默认 shrink-0，这一段要声明
-    // 可缩，盒被压窄时省略号才出得来。
-    const projectPart = await screen.findByTestId("draft-header-meta-project");
-    expect(projectPart.textContent).toContain("frontend");
-    expect(projectPart.className).toMatch(/(^|\s)min-w-0(\s|$)/);
-    expect(projectPart.className).not.toMatch(/(^|\s)shrink-0(\s|$)/);
+    expect((await agentChip()).textContent).toContain("Backend Agent");
+    expect(draftEditable().textContent).toContain("先写了一句");
   });
 });
 
 /**
- * 窄屏没有第二栏可以落这条新会话：挑 Agent 是底部弹层、草稿占满整屏，派发成功
- * 之后只能下钻到会话页——那也正是移动端读一条已有对话的形态（索引行就是链接）。
+ * 窄屏没有第二栏可以落这条新会话：新建对话页占满整屏，派发成功之后只能下钻到会话页——那也正是移动端读一条已有对话的形态（索引行就是链接）。
  */
 describe("移动端派发成功后的落地", () => {
   const originalMatchMedia = window.matchMedia;
@@ -2280,7 +1940,7 @@ describe("草稿页的权限档位与模型控件", () => {
     stubMachine(fourModes);
     renderChat();
     await openDraft();
-    await awaitDraftComposer();
+    await openOptions();
 
     const pill = await screen.findByRole("button", { name: /Permission mode/ });
     // 账号侧没有预设（engineReads 里那一格是空串），此时起手值取执行端自己报的
@@ -2318,7 +1978,7 @@ describe("草稿页的权限档位与模型控件", () => {
     stubMachine(fourModes);
     renderChat();
     await openDraft();
-    await awaitDraftComposer();
+    await openOptions();
 
     // pill 这个**元素**随输入框一起渲染，而它脸上的字来自机器能力那条查询——
     // 等到元素不等于等到字。同步读会读到还没落定的那一版。
@@ -2366,7 +2026,7 @@ describe("草稿页的权限档位与模型控件", () => {
     });
     renderChat();
     await openDraft();
-    await awaitDraftComposer();
+    await openOptions();
 
     const pill = await screen.findByRole("button", { name: /Permission mode/ });
     expect(pill.textContent).toContain("Default");
@@ -2377,7 +2037,7 @@ describe("草稿页的权限档位与模型控件", () => {
     stubMachine(new Error("machine says no"));
     renderChat();
     await openDraft();
-    await awaitDraftComposer();
+    await openOptions();
 
     expect(
       screen.queryByRole("button", { name: /Permission mode/ }),
@@ -2399,7 +2059,7 @@ describe("草稿页的权限档位与模型控件", () => {
     });
     renderChat();
     await openDraft();
-    await awaitDraftComposer();
+    await openOptions();
 
     // 应答已消费：底栏要说的话此刻早该在了。
     await waitFor(() =>
@@ -2431,7 +2091,7 @@ describe("草稿页的权限档位与模型控件", () => {
     stubMachine(fourModes, undefined, "reconnecting");
     renderChat();
     await openDraft();
-    await awaitDraftComposer();
+    await openOptions();
 
     await typeInDraft("hi");
     const send = screen.getByTestId("session-detail-send");
@@ -2446,7 +2106,7 @@ describe("草稿页的权限档位与模型控件", () => {
     stubMachine(fourModes);
     renderChat();
     await openDraft();
-    await awaitDraftComposer();
+    await openOptions();
 
     const pill = await screen.findByRole("button", {
       name: /Provider and model/,
@@ -2462,7 +2122,7 @@ describe("草稿页的权限档位与模型控件", () => {
     stubMachine(fourModes);
     renderChat();
     await openDraft();
-    await awaitDraftComposer();
+    await openOptions();
 
     // 菜单项来自各自那条目录查询：把菜单点开不等于选项已经在里面了。
     fireEvent.click(
@@ -2499,7 +2159,7 @@ describe("草稿页的权限档位与模型控件", () => {
     stubMachine(fourModes);
     renderChat();
     await openDraft();
-    await awaitDraftComposer();
+    await openOptions();
 
     const modelPill = await screen.findByRole("button", {
       name: /Provider and model/,
@@ -2533,7 +2193,7 @@ describe("草稿页的权限档位与模型控件", () => {
     mockDispatch.mockRejectedValue(new Error("relay down"));
     renderChat();
     await openDraft();
-    await awaitDraftComposer();
+    await openOptions();
 
     const modelPill = await screen.findByRole("button", {
       name: /Provider and model/,
@@ -2567,7 +2227,7 @@ describe("草稿页的权限档位与模型控件", () => {
     stubMachine(capsWithEffort);
     renderChat();
     await openDraft();
-    await awaitDraftComposer();
+    await openOptions();
 
     fireEvent.click(
       await screen.findByRole("button", { name: /Reasoning effort/ }),
@@ -2587,7 +2247,7 @@ describe("草稿页的权限档位与模型控件", () => {
     const request = stubMachine(fourModes);
     renderChat();
     await openDraft();
-    await awaitDraftComposer();
+    await openOptions();
 
     await waitFor(() =>
       expect(request).toHaveBeenCalledWith(
@@ -2616,11 +2276,8 @@ describe("草稿页的权限档位与模型控件", () => {
       reasoningEffortPinned: true,
       savedToAccount: true,
     });
-    // 左栏已经有一行了，空态那颗主动作不在：走 compose 那个入口进草稿。
     renderChat("/chat?compose=1");
-    fireEvent.click(await screen.findByTestId("agent-pick-agent-1"));
-    await screen.findByTestId("draft-session");
-    await awaitDraftComposer();
+    await openDraft();
 
     await typeInDraft("跑一下失败的测试");
     const send = screen.getByTestId("session-detail-send");
@@ -2657,9 +2314,7 @@ describe("草稿页的权限档位与模型控件", () => {
       savedToAccount: true,
     });
     renderChat("/chat?compose=1");
-    fireEvent.click(await screen.findByTestId("agent-pick-agent-1"));
-    await screen.findByTestId("draft-session");
-    await awaitDraftComposer();
+    await openDraft();
 
     await typeInDraft("跑一下失败的测试");
     const send = screen.getByTestId("session-detail-send");
@@ -2705,9 +2360,7 @@ describe("草稿页的权限档位与模型控件", () => {
       savedToAccount: true,
     });
     renderChat("/chat?compose=1");
-    fireEvent.click(await screen.findByTestId("agent-pick-agent-1"));
-    await screen.findByTestId("draft-session");
-    await awaitDraftComposer();
+    await openDraft();
 
     await typeInDraft("跑一下失败的测试");
     const send = screen.getByTestId("session-detail-send");
@@ -2732,7 +2385,7 @@ describe("草稿页的权限档位与模型控件", () => {
     mockFetchPlan.mockResolvedValue(allUnavailablePlan);
     renderChat();
     await openDraft();
-    await screen.findByTestId("new-session-no-device");
+    await screen.findByTestId("new-session-device-problem");
 
     expect(screen.queryByTestId("composer-model-target")).toBeNull();
     expect(
@@ -2847,7 +2500,7 @@ describe("草稿页的 CLI 自带模型", () => {
   async function openPill() {
     renderChat();
     await openDraft();
-    await awaitDraftComposer();
+    await openOptions();
     const pill = await screen.findByRole("button", {
       name: /Provider and model/,
     });
@@ -2928,7 +2581,7 @@ describe("草稿页的 CLI 自带模型", () => {
     });
     renderChat();
     await openDraft();
-    await awaitDraftComposer();
+    await openOptions();
     await screen.findByRole("button", { name: /Provider and model/ });
     const input = await send();
     expect(input.cliModel?.mode ?? "").toBe("");
@@ -2963,8 +2616,7 @@ describe("交接那一拍：刚发出去的第一句不掉下去", () => {
 
   it("Given 转录两条来路都还没落地, When 右栏换成详情, Then 那句话与三点接着留在转录里", async () => {
     renderChat("/chat?compose=1");
-    fireEvent.click(await screen.findByTestId("agent-pick-agent-1"));
-    await screen.findByTestId("draft-session");
+    await openDraft();
     await typeInDraft("跑一下失败的测试");
     const send = screen.getByTestId("session-detail-send");
     await waitFor(() => expect(send.hasAttribute("disabled")).toBe(false));
@@ -3012,8 +2664,7 @@ describe("交接那一拍：刚发出去的第一句不掉下去", () => {
         : reads!(path, init),
     );
     renderChat("/chat?compose=1");
-    fireEvent.click(await screen.findByTestId("agent-pick-agent-1"));
-    await screen.findByTestId("draft-session");
+    await openDraft();
     await typeInDraft("跑一下失败的测试");
     const send = screen.getByTestId("session-detail-send");
     await waitFor(() => expect(send.hasAttribute("disabled")).toBe(false));
@@ -3051,49 +2702,31 @@ describe("草稿与详情共用同一条顶带", () => {
     }
   }
 
-  it("草稿的顶带与发出去之后那条同形：56px、顶带底色、身份是 meta 里的 14px 头像，桌面右栏只此一条带", async () => {
-    stubReads();
+  /** 交出去、还没落地：派发一直在飞。 */
+  async function sendAndHang() {
     mockFetchPlan.mockResolvedValue(availablePlan);
     mockEnsureRelayTicket.mockResolvedValue(relayTicket);
-    mockDispatch.mockResolvedValue({
-      conversationId: "99",
-      deviceId: 20,
-      deviceFingerprint: "fp-a",
-      peerFingerprint: "fp-web",
-      title: "跑一下失败的测试",
-      userText: "跑一下失败的测试",
-      modelPinned: true,
-      reasoningEffortPinned: true,
-      savedToAccount: true,
-    });
+    let land: () => void = () => {};
+    mockDispatch.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          land = () =>
+            resolve({
+              conversationId: "99",
+              deviceId: 20,
+              deviceFingerprint: "fp-a",
+              peerFingerprint: "fp-web",
+              title: "跑一下失败的测试",
+              userText: "跑一下失败的测试",
+              modelPinned: true,
+              reasoningEffortPinned: true,
+              savedToAccount: true,
+            });
+        }),
+    );
     renderChat();
     await openDraft();
-
-    const draftBand = screen.getByTestId("draft-header");
-    expect(draftBand.className).toMatch(/(^|\s)h-14(\s|$)/);
-    expect(draftBand.className).toContain("bg-sheet-header");
-    expect(draftBand.className).toContain("@container/header");
-    expectNoIdentityBlock(draftBand);
-    expect(
-      within(screen.getByTestId("draft-header-meta-agent")).getByRole("img", {
-        name: "Backend Agent",
-      }).className,
-    ).toContain("size-3.5");
-    // 草稿那条带**就是**右栏的顶带，chat-chrome 因此不再另画一条 —— 那正是发出
-    // 第一句时会凭空消失的那一条。
-    expect(screen.queryByTestId("chat-chrome")).toBeNull();
-    // 语言 / 主题属于外框（规格 2026-10-15「对话页没有顶栏」）：桌面上整页只有
-    // 侧栏底部那一对，草稿这条带里一个都没有。
-    expect(
-      within(draftBand).queryByRole("button", { name: /Language/i }),
-    ).toBeNull();
-    expect(
-      within(draftBand).queryByRole("button", { name: /Theme/i }),
-    ).toBeNull();
-    const languages = screen.getAllByRole("button", { name: /Language/i });
-    expect(languages).toHaveLength(1);
-    expect(languages[0].closest("nav")).not.toBeNull();
-
+    await pickFrom(projectChip, "frontend");
     await typeInDraft("跑一下失败的测试");
     await waitFor(() =>
       expect(
@@ -3101,7 +2734,39 @@ describe("草稿与详情共用同一条顶带", () => {
       ).toBe(false),
     );
     fireEvent.click(screen.getByTestId("session-detail-send"));
+    return { band: await screen.findByTestId("draft-header"), land };
+  }
 
+  it("还在写的时候没有顶带；交出去那一刻的顶带与落地后那条同形：56px、同底色、身份是 meta 里的 14px 头像", async () => {
+    stubReads();
+    renderChat();
+    await openDraft();
+    expect(screen.queryByTestId("draft-header")).toBeNull();
+    // 语言 / 主题属于外框：内容页里一个都没有。
+    expect(
+      within(screen.getByTestId("app-sheet")).queryByRole("button", {
+        name: /Language|Theme/i,
+      }),
+    ).toBeNull();
+    cleanup();
+
+    const { band, land } = await sendAndHang();
+    expect(band.className).toMatch(/(^|\s)h-14(\s|$)/);
+    expect(band.className).toContain("bg-sheet-header");
+    expect(band.className).toContain("@container/header");
+    expectNoIdentityBlock(band);
+    expect(
+      within(screen.getByTestId("draft-header-meta-agent")).getByRole("img", {
+        name: "Backend Agent",
+      }).className,
+    ).toContain("size-3.5");
+    // 长项目名截断而不挤掉邻段：共享包的段默认 shrink-0，这一段要声明可缩。
+    const projectPart = screen.getByTestId("draft-header-meta-project");
+    expect(projectPart.textContent).toContain("frontend");
+    expect(projectPart.className).toMatch(/(^|\s)min-w-0(\s|$)/);
+    expect(projectPart.className).not.toMatch(/(^|\s)shrink-0(\s|$)/);
+
+    act(land);
     await screen.findByTestId("session-detail-view");
     const liveBand = screen.getByTestId("session-detail-identity");
     expect(liveBand.className).toMatch(/(^|\s)h-14(\s|$)/);
@@ -3110,87 +2775,41 @@ describe("草稿与详情共用同一条顶带", () => {
     expectNoIdentityBlock(liveBand);
   });
 
-  it("标题槽先写「新对话 · Agent」；第一句一交出去就换成那句话本身", async () => {
+  it("标题就是刚交出去的那句话，状态点已经转绿", async () => {
     stubReads();
-    mockFetchPlan.mockResolvedValue(availablePlan);
-    mockEnsureRelayTicket.mockResolvedValue(relayTicket);
-    // 派发一直在飞：量的是「已经交出去、还没落地」的那一段。
-    mockDispatch.mockImplementation(() => new Promise(() => {}));
-    renderChat();
-    await openDraft();
-
-    const band = () => screen.getByTestId("draft-header");
-    expect(
-      within(band()).getByRole("heading", { name: "New chat · Backend Agent" }),
-    ).toBeTruthy();
-    // meta 行的第一段与详情那条同形同序：小头像 + Agent 名；还没交出去是空闲，
-    // 头像角上不挂状态点。
-    expect(screen.getByTestId("draft-header-meta").textContent).toContain(
-      "Backend Agent",
-    );
-    expect(screen.queryByTestId("draft-header-status-badge")).toBeNull();
-
-    await typeInDraft("跑一下失败的测试");
-    await waitFor(() =>
-      expect(
-        screen.getByTestId("session-detail-send").hasAttribute("disabled"),
-      ).toBe(false),
-    );
-    fireEvent.click(screen.getByTestId("session-detail-send"));
-
-    // 标题这一刻就是详情落地后会显示的那一个（同一个 deriveTitle 算的同一件事），
+    const { band } = await sendAndHang();
+    // 标题这一刻就是详情落地后会显示的那一个（同一个 deriveTitle 算的），
     // 于是右栏换成真详情时标题一个字都不动。
-    await waitFor(() =>
-      expect(
-        within(band()).getByRole("heading", { name: "跑一下失败的测试" }),
-      ).toBeTruthy(),
-    );
-    // 交出去那一刻就转绿：状态点挂到小头像右下角。
+    expect(
+      within(band).getByRole("heading", { name: "跑一下失败的测试" }),
+    ).toBeTruthy();
     const badge = within(
       screen.getByTestId("draft-header-meta-agent"),
     ).getByTestId("draft-header-status-badge");
     expect(badge.getAttribute("aria-label")).toBe("Running");
   });
 
-  /**
-   * 草稿这一屏的 Agent 记号也认预设（共享包 bf46e288，规格 2026-11-02「预置头像」）。
-   * 顶带与派发中那一段转录是两处独立的渲染，任何一处只递名字与颜色，它就会在
-   * 同一个 Agent 上退回一个首字。
-   */
-  it("草稿的顶带与派发中的转录都画 Agent 的预设图", async () => {
+  /** 顶带与派发中那一段转录是两处独立的渲染，漏递图标的那一处会退回首字。 */
+  it("顶带与派发中的转录都画 Agent 的预设图", async () => {
     stubReads({}, [], presetAgents);
-    mockFetchPlan.mockResolvedValue(availablePlan);
-    mockEnsureRelayTicket.mockResolvedValue(relayTicket);
-    // 派发一直在飞：量的是「已经交出去、还没落地」的那一段转录。
-    mockDispatch.mockImplementation(() => new Promise(() => {}));
-    renderChat();
-    await openDraft();
-
+    await sendAndHang();
     expect(
       within(screen.getByTestId("draft-header-meta-agent"))
         .getByRole("img", { name: "Backend Agent" })
         .querySelector("img")
         ?.getAttribute("src"),
     ).toContain("agent-tester");
-
-    await typeInDraft("跑一下失败的测试");
-    await waitFor(() =>
-      expect(
-        screen.getByTestId("session-detail-send").hasAttribute("disabled"),
-      ).toBe(false),
-    );
-    fireEvent.click(screen.getByTestId("session-detail-send"));
-
-    const pending = await screen.findByTestId("draft-pending");
     expect(
-      pending.querySelector('[role="img"] img')?.getAttribute("src"),
+      screen
+        .getByTestId("draft-pending")
+        .querySelector('[role="img"] img')
+        ?.getAttribute("src"),
     ).toContain("agent-tester");
   });
 });
 
 /**
- * 手机形态的新对话（规格 2026-11-05「新对话」、决策 4）：✎ 弹「选 Agent」，
- * 选定后新对话页与对话页同构——收件人页头、空态、同一个触屏输入框。
+ * 手机形态的新建对话页：整屏，三颗选择在输入框上方，与桌面同一套派发与失败处理。
  */
 describe("手机上的新对话", () => {
   const originalMatchMedia = window.matchMedia;
@@ -3215,22 +2834,11 @@ describe("手机上的新对话", () => {
     window.matchMedia = originalMatchMedia;
   });
 
-  async function openPhoneSheet() {
-    renderChat();
-    fireEvent.click(
-      await screen.findByRole("button", { name: "New conversation" }),
-    );
-    return screen.findByTestId("new-conversation-sheet");
-  }
-
   async function openPhoneDraft() {
-    const sheet = await openPhoneSheet();
-    fireEvent.click(within(sheet).getByTestId("agent-pick-agent-1"));
-    return screen.findByTestId("draft-session");
+    renderChat();
+    return openDraft();
   }
 
-  // 手机草稿页的三行事实替掉了桌面那一带，但计划「走不下去」仍要有出路：取不到计划给
-  // 重试，一台都跑不了逐设备给原因（手动挑的那台跑不了时服务端自己退回下一级）。
   it("计划取不到：手机上也有「重试」，点了重取，失败说明随之消失", async () => {
     let calls = 0;
     mockFetchPlan.mockImplementation(async () => {
@@ -3246,19 +2854,18 @@ describe("手机上的新对话", () => {
     await waitFor(() =>
       expect(screen.queryByTestId("draft-plan-failed")).toBeNull(),
     );
-    expect(
-      within(screen.getByTestId("draft-fact-target")).getByText("Study Mini"),
-    ).toBeTruthy();
+    expect(screen.getByTestId("new-session-device-chip").textContent).toContain(
+      "Study Mini",
+    );
   });
 
-  it("手机上「运行在」那一行就是共享包的设备芯片：挑一台只影响这一次", async () => {
+  it("设备按钮挑一台只影响这一次", async () => {
     mockFetchPlan.mockImplementation(async (input) =>
       input.device === "fp-b" ? pickedPlan : availablePlan,
     );
     await openPhoneDraft();
-
-    const row = await screen.findByTestId("draft-fact-target");
-    fireEvent.click(await within(row).findByTestId("new-session-device-chip"));
+    await screen.findByText("Study Mini");
+    fireEvent.click(screen.getByTestId("new-session-device-chip"));
     const picker = await screen.findByTestId("new-session-device-picker");
     fireEvent.click(within(picker).getByRole("radio", { name: /MacBook Pro/ }));
 
@@ -3267,61 +2874,47 @@ describe("手机上的新对话", () => {
         expect.objectContaining({ device: "fp-b" }),
       ),
     );
-    expect(
-      await within(screen.getByTestId("draft-fact-target")).findByText(
-        "MacBook Pro",
-      ),
-    ).toBeTruthy();
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("new-session-device-chip").textContent,
+      ).toContain("MacBook Pro"),
+    );
   });
 
   it("一台都跑不了：手机上也逐设备给原因", async () => {
     mockFetchPlan.mockResolvedValue(allUnavailablePlan);
     await openPhoneDraft();
 
-    const block = await screen.findByTestId("new-session-no-device");
+    const block = await screen.findByTestId("new-session-device-problem");
     expect(block.textContent).toContain("This computer isn't paired with it");
     expect(block.textContent).toContain("Offline");
   });
 
-  it("点收件人换 Agent：回到「选 Agent」弹层，列表的范围留在地址上", async () => {
+  it("换 Agent 时列表的范围留在地址上", async () => {
     renderChat("/chat?axis=agent&agent=agent-1");
-    fireEvent.click(
-      await screen.findByRole("button", { name: "New conversation" }),
-    );
-    const sheet = await screen.findByTestId("new-conversation-sheet");
-    fireEvent.click(within(sheet).getByTestId("agent-pick-agent-1"));
-    await screen.findByTestId("draft-session");
-
-    fireEvent.click(screen.getByTestId("draft-recipient"));
-    expect(await screen.findByTestId("new-conversation-sheet")).toBeTruthy();
-    await waitFor(() =>
-      expect(new URLSearchParams(currentSearch()).get("axis")).toBe("agent"),
-    );
-    expect(new URLSearchParams(currentSearch()).get("agent")).toBe("agent-1");
-    expect(new URLSearchParams(currentSearch()).get("compose")).toBeNull();
+    await openDraft();
+    await pickFrom(agentChip, "Docs Agent");
+    expect((await agentChip()).textContent).toContain("Docs Agent");
+    const params = new URLSearchParams(currentSearch());
+    expect(params.get("axis")).toBe("agent");
+    expect(params.get("agent")).toBe("agent-1");
+    expect(params.get("compose")).toBeNull();
   });
 
-  it("手机草稿页头只有返回与收件人，不摆语言/主题按钮（它们只在抽屉底部）", async () => {
+  it("页头只有返回与标题，不摆语言/主题", async () => {
     await openPhoneDraft();
     const header = screen.getByTestId("draft-header");
     expect(
-      within(header).queryAllByRole("button", { name: /Language|Theme/i }),
-    ).toHaveLength(0);
-    expect(within(header).queryByTestId("draft-recipient")).not.toBeNull();
-    expect(
       within(header)
         .getAllByRole("button")
-        .map(
-          (b) => b.getAttribute("data-testid") ?? b.getAttribute("aria-label"),
-        ),
-    ).toEqual(["Back", "draft-recipient"]);
+        .map((b) => b.getAttribute("aria-label")),
+    ).toEqual(["Back"]);
   });
 
   it("手机草稿页头与落地后的对话页头同高（52px）、返回同一枚 ‹：草稿换成真对话时页头不跳", async () => {
     await openPhoneDraft();
     const header = screen.getByTestId("draft-header");
     expect(header.className).toContain("h-[52px]");
-    expect(header.className).not.toContain("h-14");
     // 与落地后的手机对话页头同色：白底，不画分隔线。
     expect(header.className).toMatch(/(^|\s)bg-sheet(\s|$)/);
     expect(header.className).not.toMatch(/(^|\s)border-b(\s|$)/);
@@ -3331,148 +2924,20 @@ describe("手机上的新对话", () => {
     );
   });
 
-  it("手机「从项目里挑」页头只有返回与标题，不摆语言/主题按钮", async () => {
-    const sheet = await openPhoneSheet();
-    fireEvent.click(within(sheet).getByTestId("sheet-from-project"));
-    const pane = await screen.findByTestId("project-agent-pane");
-    const header = pane.querySelector("header");
-    expect(header).not.toBeNull();
-    expect(
-      within(header as HTMLElement).queryAllByRole("button", {
-        name: /Language|Theme/i,
-      }),
-    ).toHaveLength(0);
-  });
-
-  it("✎ 弹出的是共享包 DialogShell 的底部弹层，三段与「从项目里挑」都在，没有生效配置的不可点且写明原因", async () => {
-    const sheet = await openPhoneSheet();
-    expect(sheet.closest('[data-slot="dialog-shell-content"]')).not.toBeNull();
-    expect(within(sheet).getByTestId("agent-group-available")).toBeTruthy();
-    // agent-2 有生效配置，只是此刻没有设备能跑：仍可挑，原因写在行尾。
-    const blocked = within(sheet).getByTestId("agent-pick-agent-2");
-    expect(blocked.hasAttribute("disabled")).toBe(false);
-    expect(
-      within(sheet).getByTestId("agent-pick-agent-2-target").textContent,
-    ).toBe("No device can run it right now");
-    expect(
-      within(sheet).getByRole("button", { name: /Docs Agent/ }),
-    ).toBeTruthy();
-    expect(within(sheet).getByTestId("sheet-from-project")).toBeTruthy();
-  });
-
-  it("选定后页头是收件人：返回 · 头像 · 名字 ⌄ / 在线 · 新对话", async () => {
-    await openPhoneDraft();
-    const header = screen.getByTestId("draft-header");
-    expect(within(header).getByRole("button", { name: "Back" })).toBeTruthy();
-    const recipient = within(header).getByTestId("draft-recipient");
-    expect(recipient.textContent).toContain("Backend Agent");
-    await waitFor(() =>
-      expect(screen.getByTestId("draft-header-meta").textContent).toContain(
-        "Online",
-      ),
-    );
-    expect(screen.getByTestId("draft-header-meta").textContent).toContain(
-      "New chat",
-    );
-  });
-
-  it("空态：头像 + 一句话 + 项目 / 运行在 / 模型三行事实 + 接着最近的对话", async () => {
-    await openPhoneDraft();
-    const empty = await screen.findByTestId("draft-phone-empty");
-    expect(within(empty).getByTestId("draft-empty-avatar")).toBeTruthy();
-    expect(empty.textContent).toContain(
-      "Start a conversation with Backend Agent",
-    );
-    const facts = await screen.findByTestId("draft-facts");
-    expect(
-      within(facts).getByTestId("draft-fact-project").textContent,
-    ).toContain("No project");
-    await waitFor(() =>
-      expect(
-        within(facts).getByTestId("draft-fact-target").textContent,
-      ).toContain("Study Mini"),
-    );
-    expect(within(facts).getByTestId("draft-fact-model")).toBeTruthy();
-    expect(screen.getByTestId("draft-continue-recent")).toBeTruthy();
-  });
-
-  it("点「项目」那一行开项目选择，选定后事实行跟着换", async () => {
-    await openPhoneDraft();
-    await screen.findByTestId("draft-facts");
-    await waitFor(() =>
-      expect(
-        screen.getByTestId("draft-fact-project").hasAttribute("disabled"),
-      ).toBe(false),
-    );
-    fireEvent.click(screen.getByTestId("draft-fact-project"));
-    fireEvent.click(await screen.findByTestId("draft-project-proj-1"));
-    await waitFor(() =>
-      expect(screen.getByTestId("draft-fact-project").textContent).toContain(
-        "frontend",
-      ),
-    );
-  });
-
-  it("有字时空态收成只剩三行事实；清空后回来", async () => {
-    await openPhoneDraft();
-    await screen.findByTestId("draft-phone-empty");
-    await typeInDraft("手机上的看板");
-    await waitFor(() =>
-      expect(screen.queryByTestId("draft-phone-empty")).toBeNull(),
-    );
-    expect(screen.queryByTestId("draft-empty-avatar")).toBeNull();
-    expect(screen.queryByTestId("draft-continue-recent")).toBeNull();
-    expect(screen.getByTestId("draft-facts")).toBeTruthy();
-    await typeInDraft("");
-    expect(await screen.findByTestId("draft-phone-empty")).toBeTruthy();
-  });
-
   it("输入框是触屏档：回车换行（enterkeyhint=enter）", async () => {
     await openPhoneDraft();
-    await awaitDraftComposer();
     expect(draftEditable().getAttribute("enterkeyhint")).toBe("enter");
   });
 
-  it("输入框还空着（胶囊）时点「模型」那一行：直接开模型选择 sheet", async () => {
+  it("输入框还空着时也改得了模型：从「模型与权限」开模型选择 sheet", async () => {
     await openPhoneDraft();
-    await screen.findByTestId("draft-phone-empty");
-    await waitFor(() =>
-      expect(
-        screen.getByTestId("draft-fact-model").hasAttribute("disabled"),
-      ).toBe(false),
-    );
-    fireEvent.click(screen.getByTestId("draft-fact-model"));
+    await openOptions();
+    fireEvent.click(await screen.findByTestId("composer-model-target"));
     expect(await screen.findByTestId("model-target-sheet")).toBeTruthy();
   });
 
-  it("接着最近的对话：回到列表并按这个 Agent 收窄", async () => {
-    await openPhoneDraft();
-    fireEvent.click(await screen.findByTestId("draft-continue-recent"));
-    await waitFor(() => expect(currentSearch()).toContain("agent=agent-1"));
-    expect(currentSearch()).toContain("axis=agent");
-    expect(screen.queryByTestId("draft-session")).toBeNull();
-  });
-
-  it("点收件人名字可以换一个 Agent（再弹「选 Agent」）", async () => {
-    stubReads(
-      {},
-      [],
-      [...agents, { ...agents[0], sync_id: "agent-4", name: "Third Agent" }],
-    );
-    await openPhoneDraft();
-    fireEvent.click(screen.getByTestId("draft-recipient"));
-    const sheet = await screen.findByTestId("new-conversation-sheet");
-    fireEvent.click(within(sheet).getByTestId("agent-pick-agent-4"));
-    await waitFor(() =>
-      expect(screen.getByTestId("draft-recipient").textContent).toContain(
-        "Third Agent",
-      ),
-    );
-  });
-
-  /** 规格 G1：名单读失败时不说「还没有 Agent / 项目」，原位一行说明 + 44px 重试。 */
-  it("Agent 名单读失败：不出「还没有 Agent」，原位说明 + 44px 重试，重试后列出来", async () => {
-    stubReads();
+  /** 规格 G1：名单读失败时不说「还没有 Agent / 项目」，在选择列表里说明 + 44px 重试。 */
+  it("Agent 名单读失败：说明 + 44px 重试，重试后列出来", async () => {
     const succeed = mockedApi.getMockImplementation()!;
     let failing = true;
     mockedApi.mockImplementation(async (path: string, ...rest) => {
@@ -3480,50 +2945,49 @@ describe("手机上的新对话", () => {
         throw new ApiTimeoutError("/v1/workspace/agents", 15000);
       return succeed(path, ...rest);
     });
-    const sheet = await openPhoneSheet();
-    const failed = await within(sheet).findByTestId("agent-pick-failed");
-    expect(within(sheet).queryByTestId("agent-pick-empty")).toBeNull();
+    await openPhoneDraft();
+    expect(screen.queryByTestId("draft-no-agents")).toBeNull();
+    fireEvent.click(await agentChip());
+    const failed = await screen.findByTestId("new-conversation-picker-failed");
     expect(failed.textContent).not.toContain("timed out");
     const retry = within(failed).getByRole("button", { name: "Retry" });
     expect(retry.className).toContain("min-h-11");
     failing = false;
     fireEvent.click(retry);
-    expect(await within(sheet).findByTestId("agent-pick-agent-1")).toBeTruthy();
+    expect(
+      await screen.findByRole("option", { name: /Backend Agent$/ }),
+    ).toBeTruthy();
   });
 
-  it("项目树读失败：不出「还没有项目」，原位说明 + 重试", async () => {
-    stubReads();
+  it("项目树读失败：说明 + 重试，重试后列出来", async () => {
     const succeed = mockedApi.getMockImplementation()!;
+    let failing = true;
     mockedApi.mockImplementation(async (path: string, ...rest) => {
-      if (path.startsWith("/v1/workspace/projects"))
+      if (failing && path.startsWith("/v1/workspace/projects"))
         throw new ApiTimeoutError("/v1/workspace/projects", 15000);
       return succeed(path, ...rest);
     });
-    const sheet = await openPhoneSheet();
-    fireEvent.click(within(sheet).getByTestId("sheet-from-project"));
-    const pane = await screen.findByTestId("project-agent-pane");
-    const failed = await within(pane).findByTestId("project-tree-failed");
-    expect(pane.textContent).not.toContain(i18n.t("chat.noProjects"));
-    expect(within(failed).getByRole("button", { name: "Retry" })).toBeTruthy();
+    await openPhoneDraft();
+    fireEvent.click(await projectChip());
+    const failed = await screen.findByTestId("new-conversation-picker-failed");
+    failing = false;
+    fireEvent.click(within(failed).getByRole("button", { name: "Retry" }));
+    expect(
+      await screen.findByRole("option", { name: /frontend$/ }),
+    ).toBeTruthy();
   });
 });
 
 /**
- * 手机上新对话的各步骤进历史（规格 2026-11-25 D2）：挑 Agent 弹层、「从项目里挑」整屏、
- * 草稿整屏各有自己的历史项；系统返回 = 页头 ‹ 做的那件事，草稿按 C1 本来就保留。
+ * 手机上新建对话页是历史里的一格；页内的选择列表再各压一格。系统返回 = 页头 ‹ 做的
+ * 那件事，草稿按 C1 本来就保留。
  */
 describe("手机上新对话各步骤进历史", () => {
   const originalMatchMedia = window.matchMedia;
 
   function HistoryProbe() {
-    const navigate = useNavigate();
     const location = useLocation();
-    return (
-      <>
-        <span data-testid="history-path">{location.pathname}</span>
-        <button onClick={() => navigate(-1)}>system-back</button>
-      </>
-    );
+    return <span data-testid="history-path">{location.pathname}</span>;
   }
 
   beforeEach(() => {
@@ -3544,11 +3008,16 @@ describe("手机上新对话各步骤进历史", () => {
 
   afterEach(() => {
     window.matchMedia = originalMatchMedia;
+    window.history.replaceState(null, "", "/");
   });
 
+  // 真实的浏览器历史：弹层刚露面、它那条记号还没提交到页面时就按返回，靠 popstate 认，
+  // MemoryRouter 没有这个事件。
   function renderWithHistory() {
+    window.history.replaceState(null, "", "/prev");
+    window.history.pushState(null, "", "/chat");
     return render(
-      <MemoryRouter initialEntries={["/prev", "/chat"]} initialIndex={1}>
+      <BrowserRouter>
         <ThemeProvider>
           <HistoryProbe />
           <Routes>
@@ -3556,113 +3025,62 @@ describe("手机上新对话各步骤进历史", () => {
             <Route path="/chat/:conversationId?" element={<Chat />} />
           </Routes>
         </ThemeProvider>
-      </MemoryRouter>,
+      </BrowserRouter>,
     );
   }
-  const systemBack = () => fireEvent.click(screen.getByText("system-back"));
+  const systemBack = () => act(() => window.history.back());
   const historyPath = () => screen.getByTestId("history-path").textContent;
 
-  async function openSheet() {
+  async function openFromList() {
     renderWithHistory();
-    fireEvent.click(
-      await screen.findByRole("button", { name: "New conversation" }),
-    );
-    return screen.findByTestId("new-conversation-sheet");
+    await screen.findByTestId("chat-phone-list");
+    return openDraft();
   }
 
-  // 草稿页上的浮层（D1）：项目、运行在两行事实开出的选择弹层，系统返回先关它、停在草稿页。
   it.each([
-    ["draft-fact-project", "draft-project-none"],
-    ["new-session-device-chip", "new-session-device-picker"],
-  ])(
-    "草稿页上点 %s 开的选择弹层：系统返回只关弹层，草稿页还在",
-    async (fact, inside) => {
-      const sheet = await openSheet();
-      fireEvent.click(within(sheet).getByTestId("agent-pick-agent-1"));
-      await screen.findByTestId("draft-session");
-      await waitFor(() =>
-        expect(screen.getByTestId(fact).hasAttribute("disabled")).toBe(false),
-      );
-      fireEvent.click(screen.getByTestId(fact));
-      await screen.findByTestId(inside);
-
-      systemBack();
-
-      await waitFor(() => expect(screen.queryByTestId(inside)).toBeNull());
-      expect(screen.getByTestId("draft-session")).toBeTruthy();
-      expect(historyPath()).toBe("/chat");
-    },
-  );
-
-  it("挑 Agent 进草稿：系统返回回到列表（不是上一页、也不是弹层），再返回才离开", async () => {
-    const sheet = await openSheet();
-    fireEvent.click(within(sheet).getByTestId("agent-pick-agent-1"));
-    await screen.findByTestId("draft-session");
+    ["Agent", agentChip, "listbox"],
+    ["项目", projectChip, "listbox"],
+    [
+      "设备",
+      () => screen.findByRole("button", { name: /Study Mini/ }),
+      "radiogroup",
+    ],
+    [
+      "模型与权限",
+      () => screen.findByRole("button", { name: /^Model and permissions/ }),
+      "dialog",
+    ],
+  ])("点开%s：系统返回只关弹层，这一页还在", async (_name, trigger, role) => {
+    await openFromList();
+    fireEvent.click(await trigger());
+    await screen.findByRole(role);
 
     systemBack();
 
+    await waitFor(() => expect(screen.queryByRole(role)).toBeNull());
+    expect(screen.getByTestId("draft-session")).toBeTruthy();
+    expect(historyPath()).toBe("/chat");
+  });
+
+  it("从列表进来：系统返回回到列表（不是上一页），再返回才离开", async () => {
+    await openFromList();
+    systemBack();
     await waitFor(() =>
       expect(screen.queryByTestId("draft-session")).toBeNull(),
     );
-    expect(screen.queryByTestId("new-conversation-sheet")).toBeNull();
     expect(historyPath()).toBe("/chat");
-
     systemBack();
-    expect(historyPath()).toBe("/prev");
+    await waitFor(() => expect(historyPath()).toBe("/prev"));
   });
 
-  it("草稿页头 ‹ 回列表后，历史没有多留的一条：再返回就是上一页", async () => {
-    const sheet = await openSheet();
-    fireEvent.click(within(sheet).getByTestId("agent-pick-agent-1"));
-    await screen.findByTestId("draft-session");
-
+  it("页头 ‹ 回列表后，历史没有多留的一条：再返回就是上一页", async () => {
+    await openFromList();
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     await waitFor(() =>
       expect(screen.queryByTestId("draft-session")).toBeNull(),
     );
-
     systemBack();
-    expect(historyPath()).toBe("/prev");
-  });
-
-  it("「从项目里挑」整屏：系统返回回到挑 Agent 弹层，再返回回列表，再返回离开", async () => {
-    const sheet = await openSheet();
-    fireEvent.click(within(sheet).getByTestId("sheet-from-project"));
-    await screen.findByTestId("project-agent-pane");
-
-    systemBack();
-    expect(await screen.findByTestId("new-conversation-sheet")).toBeTruthy();
-    expect(screen.queryByTestId("project-agent-pane")).toBeNull();
-    expect(historyPath()).toBe("/chat");
-
-    systemBack();
-    await waitFor(() =>
-      expect(screen.queryByTestId("new-conversation-sheet")).toBeNull(),
-    );
-    expect(historyPath()).toBe("/chat");
-
-    systemBack();
-    expect(historyPath()).toBe("/prev");
-  });
-
-  it("草稿上点收件人换 Agent：系统返回先收选择器、草稿还在，再返回才回列表", async () => {
-    const sheet = await openSheet();
-    fireEvent.click(within(sheet).getByTestId("agent-pick-agent-1"));
-    await screen.findByTestId("draft-session");
-    fireEvent.click(screen.getByTestId("draft-recipient"));
-    await screen.findByTestId("new-conversation-sheet");
-
-    systemBack();
-    await waitFor(() =>
-      expect(screen.queryByTestId("new-conversation-sheet")).toBeNull(),
-    );
-    expect(screen.getByTestId("draft-session")).toBeTruthy();
-
-    systemBack();
-    await waitFor(() =>
-      expect(screen.queryByTestId("draft-session")).toBeNull(),
-    );
-    expect(historyPath()).toBe("/chat");
+    await waitFor(() => expect(historyPath()).toBe("/prev"));
   });
 
   it("发出第一句落到会话页：草稿的记号被会话地址换掉，历史里没有带记号的残留", async () => {
@@ -3677,9 +3095,7 @@ describe("手机上新对话各步骤进历史", () => {
       reasoningEffortPinned: true,
       savedToAccount: true,
     });
-    const sheet = await openSheet();
-    fireEvent.click(within(sheet).getByTestId("agent-pick-agent-1"));
-    await screen.findByTestId("draft-session");
+    await openFromList();
     await typeInDraft("跑一下失败的测试");
     const send = screen.getByTestId("session-detail-send");
     await waitFor(() => expect(send.hasAttribute("disabled")).toBe(false));
@@ -3691,21 +3107,17 @@ describe("手机上新对话各步骤进历史", () => {
     await waitFor(() => expect(historyPath()).toBe("/chat"));
     expect(screen.queryByTestId("draft-session")).toBeNull();
     systemBack();
-    expect(historyPath()).toBe("/prev");
+    await waitFor(() => expect(historyPath()).toBe("/prev"));
   });
 
   it("桌面宽度不碰历史", async () => {
     window.matchMedia = originalMatchMedia;
     renderWithHistory();
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: /^(Start your first conversation|New conversation)$/,
-      }),
-    );
-    fireEvent.click(await screen.findByTestId("agent-pick-agent-1"));
-    await screen.findByTestId("draft-session");
+    await openDraft();
+    fireEvent.click(await agentChip());
+    await screen.findByRole("listbox");
     systemBack();
-    expect(historyPath()).toBe("/prev");
+    await waitFor(() => expect(historyPath()).toBe("/prev"));
   });
 });
 
@@ -3855,7 +3267,7 @@ describe("新会话挂图与仅文本模型提示", () => {
     expect(screen.queryByText(/does not support image input/)).toBeNull();
   });
 
-  it("触屏新会话（PhoneDraft）：仅文本模型挂图同样显示提示", async () => {
+  it("触屏新会话：仅文本模型挂图同样显示提示", async () => {
     const originalMatchMedia = window.matchMedia;
     window.matchMedia = ((query: string) => ({
       matches: query.includes("max-width"),

@@ -114,13 +114,13 @@ describe("PhonePage 的 strip 槽", () => {
   });
 });
 
-describe("页标题与抽屉同名（F17）", () => {
+describe("页标题与导航同名（F17）", () => {
   it.each([
     ["en", "Organization"],
     ["zh-CN", "组织"],
-  ])("%s：抽屉里的「组织」与页标题是同一个名字", async (lng, name) => {
+  ])("%s：导航里的「组织」与页标题是同一个名字", async (lng, name) => {
     await i18n.changeLanguage(lng);
-    expect(i18n.t("nav.orgAgents")).toBe(name);
+    expect(i18n.t("nav.org")).toBe(name);
     expect(i18n.t("org.pageTitle")).toBe(name);
     await i18n.changeLanguage("en");
   });

@@ -19,6 +19,9 @@ import DeviceSuccess from "./pages/DeviceSuccess";
 import DeviceDenied from "./pages/DeviceDenied";
 import DeviceExpired from "./pages/DeviceExpired";
 import Devices from "./pages/Devices";
+import EditMenu from "./pages/EditMenu";
+import Home from "./pages/Home";
+import More from "./pages/More";
 import Overview from "./pages/Overview";
 import Issues from "./pages/Issues";
 import Automations from "./pages/Automations";
@@ -30,6 +33,7 @@ import Settings from "./pages/Settings";
 import PluginOAuthCallback from "./pages/PluginOAuthCallback";
 import NotFound from "./pages/NotFound";
 import ComingSoon from "./pages/ComingSoon";
+import { HOME_PATH } from "./components/console/navDestinations";
 import { useIsMobile } from "./components/use-is-mobile";
 import RequireAuth from "./components/RequireAuth";
 import { lazyPage, warmPages } from "./lib/lazyPage";
@@ -61,15 +65,6 @@ function DeviceSessionsRedirect() {
   return <Navigate to={`/chat?${params.toString()}`} replace />;
 }
 
-/**
- * 入口落点：手机是对话列表（规格 2026-11-05：手机 App 以对话为中心），桌面是总览。
- * PWA 的 start_url 仍是 `/`，由这里按视口分流。
- */
-function HomeRedirect() {
-  const isMobile = useIsMobile();
-  return <Navigate to={isMobile ? "/chat" : "/overview"} replace />;
-}
-
 export default function App() {
   const { effectiveTheme } = useTheme();
   const isMobile = useIsMobile();
@@ -88,7 +83,8 @@ export default function App() {
     <TouchProvider touch={isMobile}>
       <BrowserRouter>
         <Routes>
-          <Route path="/" element={<HomeRedirect />} />
+          {/* 入口落点是首页，手机与桌面相同；PWA 的 start_url 也是 `/`。 */}
+          <Route path="/" element={<Navigate to={HOME_PATH} replace />} />
           <Route path="/login" element={<Login />} />
           <Route
             path="/device"
@@ -114,6 +110,31 @@ export default function App() {
             element={
               <RequireAuth>
                 <DeviceSessionsRedirect />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/home"
+            element={
+              <RequireAuth>
+                <Home />
+              </RequireAuth>
+            }
+          />
+          {/* 手机底部菜单的「更多」与「编辑菜单」；桌面宽度没有这两页，回首页。 */}
+          <Route
+            path="/more"
+            element={
+              <RequireAuth>
+                <More />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/more/menu"
+            element={
+              <RequireAuth>
+                <EditMenu />
               </RequireAuth>
             }
           />

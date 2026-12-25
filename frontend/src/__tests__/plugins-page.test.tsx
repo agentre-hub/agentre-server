@@ -306,20 +306,24 @@ describe("Console Plugins page (/plugins & /plugins/:pluginSyncId)", () => {
     await waitFor(() => expect(factsCalls).toBeGreaterThan(initialCalls));
   });
 
-  it("mobile viewport shows top-level menu button on /plugins and Plugins link inside mobile drawer", async () => {
+  it("mobile viewport reaches /plugins from More: the bottom menu marks More and the header offers a way back", async () => {
     mockViewport(true);
     mockConsoleBackend();
     renderAt("/plugins");
 
     await screen.findByRole("button", { name: /GitHub/i });
-    const menuBtn = screen.getByRole("button", { name: "Open menu" });
-    fireEvent.click(menuBtn);
-    const drawer = await screen.findByRole("dialog");
+    const bar = screen.getByRole("navigation", { name: "Main navigation" });
     expect(
-      within(drawer)
-        .getByRole("link", { name: "Plugins" })
-        .getAttribute("href"),
-    ).toBe("/plugins");
+      within(bar)
+        .getByRole("link", { name: "More" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/more"));
+    const row = screen.getByRole("link", { name: "Plugins" });
+    expect(row.getAttribute("href")).toBe("/plugins");
+    fireEvent.click(row);
+    await waitFor(() => expect(window.location.pathname).toBe("/plugins"));
   });
 
   it("mobile viewport hides AppShell topbar when viewing plugin detail and returns to list via back button", async () => {
@@ -335,7 +339,7 @@ describe("Console Plugins page (/plugins & /plugins/:pluginSyncId)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     await waitFor(() => expect(window.location.pathname).toBe("/plugins"));
     expect(
-      await screen.findByRole("button", { name: "Open menu" }),
+      await screen.findByRole("navigation", { name: "Main navigation" }),
     ).toBeTruthy();
   });
 
@@ -361,6 +365,10 @@ describe("Console Plugins page (/plugins & /plugins/:pluginSyncId)", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Market/i }));
     fireEvent.click(await screen.findByText("Linear"));
     await screen.findByRole("heading", { level: 1, name: "Linear" });
+    // 市场是插件页里更深的一步，不带底部菜单。
+    expect(
+      screen.queryByRole("navigation", { name: "Main navigation" }),
+    ).toBeNull();
 
     act(() => window.history.back());
     await waitFor(() =>
@@ -370,6 +378,9 @@ describe("Console Plugins page (/plugins & /plugins/:pluginSyncId)", () => {
     );
     expect(window.location.search).toContain("view=market");
     expect(await screen.findByText("Linear")).toBeTruthy();
+    expect(
+      screen.queryByRole("navigation", { name: "Main navigation" }),
+    ).toBeNull();
 
     act(() => window.history.back());
     await waitFor(() => expect(window.location.search).toBe(""));

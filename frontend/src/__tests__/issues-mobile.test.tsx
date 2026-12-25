@@ -117,7 +117,7 @@ async function renderPhoneBoard() {
       };
     throw new Error(`unexpected request: ${path}`);
   });
-  render(
+  const view = render(
     <MemoryRouter initialEntries={["/prev", "/issues"]} initialIndex={1}>
       <HistoryProbe />
       <Issues />
@@ -125,6 +125,7 @@ async function renderPhoneBoard() {
     { wrapper: ThemeProvider },
   );
   await screen.findByTestId("issue-board");
+  return view;
 }
 
 beforeEach(async () => {
@@ -150,13 +151,14 @@ describe("看板手机形态", () => {
     expect(screen.queryByText("Fix the login redirect")).toBeNull();
   });
 
-  it("页头自己画：☰ · 项目范围作标题 · ＋ 新建；壳的顶栏让位", async () => {
+  it("页头自己画：项目范围作标题 · ＋ 新建，换页在底部菜单；壳的顶栏让位", async () => {
     await renderPhoneBoard();
 
     expect(screen.queryByTestId("app-topbar")).toBeNull();
     const header = screen.getByTestId("issues-mobile-header");
+    expect(within(header).queryByRole("button", { name: "Back" })).toBeNull();
     expect(
-      within(header).getByRole("button", { name: "Open menu" }),
+      screen.getByRole("navigation", { name: "Main navigation" }),
     ).toBeTruthy();
     // 范围选择器是弹层档，在页头里。
     expect(within(header).getByTestId("scope-trigger")).toBeTruthy();
@@ -166,6 +168,23 @@ describe("看板手机形态", () => {
     // 统一的手机页头（2026-11-20 第 14 项）：52px 外框色通栏，不是 44px 无底色。
     expect(header.getAttribute("data-slot")).toBe("phone-page-header");
     expect(header.className).toContain("bg-chrome");
+  });
+
+  it("切到别的页再回来，项目范围还在", async () => {
+    const view = await renderPhoneBoard();
+    fireEvent.click(screen.getByTestId("scope-trigger"));
+    const sheet = await screen.findByTestId("scope-sheet");
+    fireEvent.click(within(sheet).getByRole("button", { name: /Web/ }));
+    fireEvent.click(within(sheet).getByTestId("scope-sheet-apply"));
+    await waitFor(() =>
+      expect(screen.getByTestId("scope-trigger").textContent).toContain("Web"),
+    );
+    view.unmount();
+
+    await renderPhoneBoard();
+    await waitFor(() =>
+      expect(screen.getByTestId("scope-trigger").textContent).toContain("Web"),
+    );
   });
 
   it("筛选收进底部弹层，按钮写出会看到几条", async () => {

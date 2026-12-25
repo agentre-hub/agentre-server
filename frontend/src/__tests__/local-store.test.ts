@@ -9,6 +9,7 @@
  * IndexedDB 用 fake-indexeddb 的内存实现，每条用例一份新的工厂——等于每条都从一台
  * 从没打开过控制台的浏览器起。
  */
+import { loadRecentCombos, recordRecentCombo } from "@agentre-hub/agentre-ui";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -24,7 +25,6 @@ import {
   writeLocalIdentity,
 } from "@/lib/localStore";
 import { NAV_COLLAPSED_KEY, writeNavCollapsed } from "@/lib/navCollapsed";
-import { RECENT_AGENTS_KEY, rememberAgent } from "@/lib/recentAgents";
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
@@ -127,7 +127,7 @@ describe("wipeBusinessData", () => {
     setCsrfToken("csrf-of-2");
 
     // 界面偏好：最近 Agent、侧栏、主题、语言（后两个是共享包与 i18next 自己的键）。
-    rememberAgent("agent-1");
+    recordRecentCombo({ agentId: "agent-1", projectId: "" });
     writeNavCollapsed(true);
     localStorage.setItem("theme", "dark");
     localStorage.setItem("i18nextLng", "zh-CN");
@@ -142,7 +142,7 @@ describe("wipeBusinessData", () => {
       expect(await accountStore.get("list", "k")).toBeUndefined();
     }
     expect(snapshot(localStorage)).toEqual(prefsBefore);
-    expect(localStorage.getItem(RECENT_AGENTS_KEY)).toContain("agent-1");
+    expect(loadRecentCombos()).toEqual([{ agentId: "agent-1", projectId: "" }]);
     expect(localStorage.getItem(NAV_COLLAPSED_KEY)).toBe("1");
   });
 

@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { DESTINATIONS } from "@/components/console/navDestinations";
+
 /**
  * 安装性契约守卫。
  *
@@ -407,7 +409,7 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
     flushFrames();
   }
 
-  it("壳在 #root 之外、首页是首页的形状（页头 + 筛选条 + 列表骨架）", () => {
+  it("壳在 #root 之外、对话列表是列表的形状（页头 + 筛选条 + 列表骨架）", () => {
     vi.useFakeTimers();
     const { doc } = boot();
     const shell = doc.getElementById("boot-shell");
@@ -479,7 +481,7 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
   const visibleText = (el: Element | null) =>
     (el?.textContent ?? "").replace(/\s+/g, " ").trim();
 
-  it("首页的壳写真字：标题「全部」，筛选条「全部（选中）/ 需要你 / 进行中 / 未读」（L1）", () => {
+  it("对话列表的壳写真字：标题「全部」，筛选条「全部（选中）/ 需要你 / 进行中 / 未读」（L1）", () => {
     vi.useFakeTimers();
     const { doc } = boot();
     const list = doc.querySelector("[data-shape='list']")!;
@@ -500,7 +502,7 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
     ]);
   });
 
-  it("首页的壳与应用的行骨架同形：四行、每行带右侧时间占位，进度条在页头里（L1）", () => {
+  it("对话列表的壳与应用的行骨架同形：四行、每行带右侧时间占位，进度条在页头里（L1）", () => {
     vi.useFakeTimers();
     const { doc } = boot();
     const list = doc.querySelector("[data-shape='list']")!;
@@ -529,7 +531,7 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
     ).toEqual(["68%", "59%", "50%", "41%"]);
   });
 
-  it("英文环境下首页的壳也是英文（L1）", () => {
+  it("英文环境下对话列表的壳也是英文（L1）", () => {
     vi.useFakeTimers();
     const { doc } = boot({ storage: { "agentre.lang": "en" } });
     const list = doc.querySelector("[data-shape='list']")!;
@@ -543,14 +545,27 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
   });
 
   it.each([
-    // 根地址：手机上 HomeRedirect 去 /chat，桌面去 /overview，所以单独一种。
+    // 根地址去首页，两个地址同一种形状。
     ["/", "home"],
+    ["/home", "home"],
+    ["/home/", "home"],
     ["/chat", "list"],
     ["/chat/", "list"],
     ["/Chat", "list"],
     // 这条地址会被重定向到对话索引。
     ["/devices/3/sessions", "list"],
     ["/chat/01JABCDEF", "conv"],
+    ["/more", "page"],
+    ["/more/menu", "page"],
+    ["/reviews", "page"],
+    ["/reviews/7", "page"],
+    ["/automations", "page"],
+    ["/plugins", "page"],
+    ["/plugins/abc", "page"],
+    ["/apps", "page"],
+    ["/apps/web-1", "page"],
+    // 网页应用的独立查看器没有控制台外壳。
+    ["/apps/web/web-1", "plain"],
     ["/devices", "page"],
     ["/devices/3", "page"],
     ["/overview", "page"],
@@ -572,16 +587,117 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
     expect(shapeOf(boot({ path }).doc)).toBe(shape);
   });
 
+  it("首页的壳：手机是一行输入、标题、一张卡与几行；桌面在内容页里画同样几块", () => {
+    vi.useFakeTimers();
+    const { doc } = boot({ path: "/" });
+    const css = stripComments(
+      [...indexHtml.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)]
+        .map((m) => m[1])
+        .join("\n"),
+    );
+    // 根地址只露出首页那一块，不再借对话列表的。
+    expect(css).toContain('html[data-boot="home"] [data-shape="home"]');
+    expect(css).not.toContain('html[data-boot="home"] [data-shape="list"]');
+
+    const phone = doc.querySelector(".boot-phone[data-shape='home']")!;
+    expect(phone.querySelector("[data-boot='header']")).toBeNull();
+    expect(phone.querySelector("[data-boot='progress']")).toBeTruthy();
+    const sheet = doc.querySelector("[data-boot='sheet'] .boot-desk-home")!;
+    for (const root of [phone, sheet]) {
+      expect(
+        visibleText(root.querySelector("[data-boot='home-composer']")),
+      ).toBe("要做什么？");
+      expect(root.querySelector("[data-boot='home-title']")).toBeTruthy();
+      expect(root.querySelector("[data-boot='home-card']")).toBeTruthy();
+    }
+    expect(
+      phone.querySelectorAll("[data-boot='home-row']").length,
+    ).toBeGreaterThan(1);
+    expect(doc.documentElement.hasAttribute("data-boot-sub")).toBe(false);
+    expect(
+      visibleText(
+        boot({ path: "/home", language: "en-US" }).doc.querySelector(
+          ".boot-phone [data-boot='home-composer']",
+        ),
+      ),
+    ).toBe("What needs doing?");
+  });
+
   it.each([
-    ["/devices/3", true],
-    ["/account", true],
-    ["/devices", false],
-    ["/settings", false],
-  ])("手机上的二级页（%s）页头是返回而不是 ☰：%s（L2）", (path, sub) => {
+    // 首页、更多与放在底部菜单上的页没有返回；没放上去的与更深的页有。
+    ["/home", null, false],
+    ["/more", null, false],
+    ["/more/menu", null, true],
+    ["/account", null, true],
+    ["/devices", null, false],
+    ["/devices/3", null, true],
+    ["/settings", null, true],
+    ["/settings", '["settings"]', false],
+    ["/devices", '["settings"]', true],
+    ["/devices", "[]", true],
+    ["/overview", '["stats"]', false],
+    ["/devices", "{oops", false],
+  ])("手机页头有没有返回（%s，菜单 %s）：%s（L2）", (path, menu, sub) => {
     vi.useFakeTimers();
     expect(
-      boot({ path }).doc.documentElement.hasAttribute("data-boot-sub"),
+      boot({
+        path,
+        storage: menu ? { "agentre.console.phoneMenu": menu } : {},
+      }).doc.documentElement.hasAttribute("data-boot-sub"),
     ).toBe(sub);
+  });
+
+  it.each([
+    ["/", 5],
+    ["/chat", 5],
+    ["/home", 5],
+    ["/more", 5],
+    ["/more/menu", 5],
+    ["/account", 5],
+    ["/reviews", 5],
+    // 更深的页、对话与公开页没有底部菜单。
+    ["/chat/01JABCDEF", 0],
+    ["/devices/3", 0],
+    ["/reviews/7", 0],
+    ["/org/team/01JX", 0],
+    ["/login", 0],
+  ])("手机底部菜单与要打开的页一致：%s → %s 格", (path, cells) => {
+    vi.useFakeTimers();
+    const { doc } = boot({ path });
+    const html = doc.documentElement;
+    const bar = doc.querySelector("[data-boot='phone-menu']")!;
+    expect(html.hasAttribute("data-boot-menu")).toBe(cells > 0);
+    if (cells) expect(bar.children).toHaveLength(cells);
+  });
+
+  it.each([
+    ["[]", 2],
+    ['["apps"]', 3],
+    // 认不得的、重复的不算，与应用读出来的一致（lib/phoneMenu.ts）。
+    ['["apps","apps","gone","org"]', 4],
+    ['["apps","org","stats","chat"]', 5],
+    ['{"a":1}', 5],
+  ])("底部菜单的格数跟着本机的选择：%s → %s 格", (menu, cells) => {
+    vi.useFakeTimers();
+    const { doc } = boot({
+      storage: { "agentre.console.phoneMenu": menu },
+    });
+    expect(
+      doc.querySelector("[data-boot='phone-menu']")!.children,
+    ).toHaveLength(cells);
+  });
+
+  it("壳里认得的去处与应用同一份：键与地址逐个对上", () => {
+    const table = /var dests = (\{[^}]*\});/.exec(indexHtml)?.[1];
+    expect(JSON.parse(table!)).toEqual(
+      Object.fromEntries(DESTINATIONS.map((d) => [d.key, d.to])),
+    );
+  });
+
+  it("手机页头不再画 ☰", () => {
+    vi.useFakeTimers();
+    expect(boot().doc.querySelector(".boot-menu")).toBeNull();
+    expect(indexHtml).not.toContain('<line x1="4" x2="20" y1="12" y2="12" />');
   });
 
   it("地址里的 ?lang= 优先于存着的语言，与应用的语言探测同序（L1）", () => {
@@ -606,16 +722,13 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
     ).toBe("全部");
   });
 
-  it("其余页的手机页头：首颗可见按钮（☰ 或返回）都抵掉页头内边距的一半（-8px）", () => {
+  it("其余页的手机页头：返回抵掉页头内边距的一半（-8px）", () => {
     const css = stripComments(
       [...indexHtml.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)]
         .map((m) => m[1])
         .join("\n"),
     );
-    const block =
-      /\.boot-page-header \.boot-back,\s*\.boot-page-header \.boot-menu\s*\{([^}]*)\}/.exec(
-        css,
-      )?.[1];
+    const block = /\.boot-page-header \.boot-back\s*\{([^}]*)\}/.exec(css)?.[1];
     expect(block).toContain("margin-left: -8px");
   });
 

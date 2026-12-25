@@ -288,7 +288,7 @@ export default function SessionScrollBody({
            *
            * 走 URL 而不是回调：两种形态都挂在 `/chat/:conversationId` 下，但离
            * Chat 隔着好几层，没有回调递得过来。参数一变 Chat 就离开这条会话、
-           * 开挑 Agent 那一屏。
+           * 开新对话那一页。
            */
           onStartNew={() => nav("/chat?compose=1")}
         />
@@ -396,8 +396,7 @@ export default function SessionScrollBody({
             */}
             <DecisionPanel
               sessionId={TranscriptSessionId}
-              toolPermissions={panelWaiters.toolPermissions}
-              askUserQuestions={panelWaiters.askUserQuestions}
+              requests={panelWaiters}
               handledRequestId={decisions.handledRequestId}
               ports={decisions.panelPorts}
             />

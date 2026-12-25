@@ -21,6 +21,7 @@ import {
   Routes,
   useLocation,
   useNavigate,
+  type InitialEntry,
 } from "react-router-dom";
 import {
   afterAll,
@@ -34,10 +35,11 @@ import {
 
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 
-import { MobileDrawerProvider } from "@/components/console/MobileNav";
+import { phoneOpenedFrom } from "@/components/console/phoneNav";
 import { api, ApiError, ApiUnavailableError } from "@/lib/api";
 import { draftStore, useDraftKey } from "@/lib/drafts";
 import { bindAccount } from "@/lib/localStore";
+import { backDismissLayerOf } from "@/hooks/use-back-dismiss";
 import { useRelayChannel, type UseRelayChannelResult } from "@/hooks/use-relay";
 import { toast } from "sonner";
 import i18n from "@/i18n";
@@ -267,6 +269,13 @@ beforeEach(async () => {
   mockMobileViewport();
   mockedApi.mockReset();
   mockUseRelay.mockReset();
+  // 新对话那一页自己挂着通道 hook；没有目标时就是这副样子。
+  mockUseRelay.mockReturnValue({
+    ...connectedRelay(),
+    client: null,
+    relayState: "disconnected",
+    relayTicket: null,
+  });
 });
 
 afterAll(() => {
@@ -276,8 +285,23 @@ afterAll(() => {
 function LocationProbe() {
   const location = useLocation();
   return (
-    <p data-testid="chat-location">{location.pathname + location.search}</p>
+    <>
+      <p data-testid="chat-location">{location.pathname + location.search}</p>
+      <p data-testid="chat-layer">{backDismissLayerOf(location.state)}</p>
+    </>
   );
+}
+
+/** ✎ 直接打开整屏的「新对话」；等输入框拿到焦点，之后打开的弹层才不会被它关掉。 */
+async function openNewConversation(): Promise<HTMLElement> {
+  fireEvent.click(
+    await screen.findByRole("button", { name: "New conversation" }),
+  );
+  const page = await screen.findByTestId("draft-session");
+  await waitFor(() =>
+    expect(page.querySelector(".ProseMirror")).toBe(document.activeElement),
+  );
+  return page;
 }
 
 /** 浏览器的后退键：详情被替身顶掉了，它自己那颗返回不在屏上。 */
@@ -294,7 +318,7 @@ function HistoryBack() {
   );
 }
 
-function renderChat(entry = "/chat", prev?: string) {
+function renderChat(entry: InitialEntry = "/chat", prev?: string) {
   return render(
     <MemoryRouter
       initialEntries={prev ? [prev, entry] : [entry]}
@@ -378,63 +402,64 @@ describe("移动端对话页:决策 5/16 + 空态屏 32", () => {
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   });
 
-  it("底部弹层是 flex 列：Agent 清单那一格被限高、能滚，不被 grid 行撑出屏外", async () => {
+  it("✎ 直接开整屏的新对话：先写，中间不弹选择层；最近搭配排在上方", async () => {
     stubApi([waitingMirrored]);
     renderChat();
 
     expect(await screen.findByText("等你批")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
-    const sheet = await screen.findByTestId("new-conversation-sheet");
-    // DialogContent 默认是 grid：子项的 flex-1/min-h-0 不生效，清单那一格随内容长高，
-    // 整层溢出 82dvh 落到屏幕下面，Agent 一多就够不着。
-    expect(sheet.classList.contains("grid")).toBe(false);
-    expect(sheet.classList.contains("flex")).toBe(true);
-    expect(sheet.classList.contains("flex-col")).toBe(true);
+    const page = await openNewConversation();
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText("等你批")).toBeNull();
+    // Agent 一多也不把输入框挤出屏：清单在自己的选择层里，页内只有一行条目。
+    const chips = within(page).getByTestId("draft-chips");
+    expect(chips.className).toContain("overflow-x-auto");
+    expect(
+      within(chips).getByRole("button", { name: /^Agent: 后端 Agent$/ }),
+    ).toBeTruthy();
   });
 
-  it("挑 Agent 弹层：系统返回关掉它，停在列表；从界面关掉不多留一条历史", async () => {
+  it("新对话页：系统返回停在列表；从界面返回不多留一条历史", async () => {
     stubApi([waitingMirrored]);
     renderChat("/chat", "/prev");
     expect(await screen.findByText("等你批")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
-    await screen.findByTestId("new-conversation-sheet");
+    await openNewConversation();
     fireEvent.click(screen.getByTestId("history-back"));
     await waitFor(() =>
-      expect(screen.queryByTestId("new-conversation-sheet")).toBeNull(),
+      expect(screen.queryByTestId("draft-session")).toBeNull(),
     );
     expect(screen.getByTestId("chat-location").textContent).toBe("/chat");
     expect(screen.getByText("等你批")).toBeTruthy();
 
-    // 再开再从界面关：记号退掉，没有残留的一条。
-    fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
-    const sheet = await screen.findByTestId("new-conversation-sheet");
-    fireEvent.keyDown(sheet, { key: "Escape" });
-    await waitFor(() =>
-      expect(screen.queryByTestId("new-conversation-sheet")).toBeNull(),
-    );
-    fireEvent.click(screen.getByTestId("history-back"));
-    expect(screen.getByTestId("chat-location").textContent).toBe("/prev");
-  });
-
-  it("从弹层挑 Agent 进草稿，草稿的返回回到列表，不再把挑 Agent 的弹层升起来", async () => {
-    stubApi([waitingMirrored]);
-    mockUseRelay.mockReturnValue(connectedRelay());
-    renderChat();
-
-    expect(await screen.findByText("等你批")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
-    const sheet = await screen.findByTestId("new-conversation-sheet");
-    fireEvent.click(within(sheet).getByRole("button", { name: /后端 Agent/ }));
-    expect(await screen.findByTestId("draft-session")).toBeTruthy();
-
+    // 再开再从界面返回：记号退掉，没有残留的一条。
+    await openNewConversation();
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
-
     await waitFor(() =>
       expect(screen.queryByTestId("draft-session")).toBeNull(),
     );
-    expect(screen.queryByTestId("new-conversation-sheet")).toBeNull();
     expect(screen.getByText("等你批")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("history-back"));
+    await waitFor(() =>
+      expect(screen.getByTestId("chat-location").textContent).toBe("/prev"),
+    );
+  });
+
+  it("换 Agent 的选择层开着时，系统返回只关它，仍停在新对话页", async () => {
+    stubApi([waitingMirrored]);
+    renderChat();
+    const page = await openNewConversation();
+
+    fireEvent.click(within(page).getByRole("button", { name: /^Agent: / }));
+    await screen.findByRole("dialog");
+    // 弹层自己那一格历史落定之后再返回。
+    await waitFor(() =>
+      expect(screen.getByTestId("chat-layer").textContent).toBe("1"),
+    );
+    fireEvent.click(screen.getByTestId("history-back"));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByTestId("draft-session")).toBeTruthy();
   });
 
   it("真空账号开始搜索后挂共享搜索空态，并可清除搜索回到主空态", async () => {
@@ -615,125 +640,49 @@ describe("移动端对话页：顶部", () => {
 });
 
 /*
-  手机上新建对话的两屏（草稿、从项目挑 Agent）各占一整屏，盖住了索引那条页头；
-  壳走 ownHeader 不画顶栏，手机上又没有侧栏——语言/主题此前在这两屏上一颗都没有。
-  它们落在各自页头的右端，与索引页头同一组（AppControls），整屏只有一份。
+  手机上的新对话铺满整屏，盖住了索引那条页头：语言 / 主题只在外壳里，这条页头不带。
 */
 describe("移动端新建对话：语言/主题", () => {
-  function expectNoAppControlsIn(head: HTMLElement) {
+  it("新对话那一屏的页头不带语言/主题", async () => {
+    stubApi([waitingMirrored]);
+    renderChat();
+    await openNewConversation();
+
     expect(
-      within(head).queryAllByRole("button", { name: /Language|Theme/i }),
-    ).toHaveLength(0);
-  }
-
-  it("草稿那一屏的页头不带语言/主题（只在抽屉底部）", async () => {
-    stubApi([waitingMirrored]);
-    mockUseRelay.mockReturnValue(connectedRelay());
-    renderChat();
-
-    expect(await screen.findByText("等你批")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
-    const sheet = await screen.findByTestId("new-conversation-sheet");
-    fireEvent.click(within(sheet).getByRole("button", { name: /后端 Agent/ }));
-    await screen.findByTestId("draft-session");
-
-    expectNoAppControlsIn(screen.getByTestId("draft-header"));
-  });
-
-  it("「从项目里挑」那一屏的页头不带语言/主题（只在抽屉底部）", async () => {
-    stubApi([waitingMirrored]);
-    renderChat();
-
-    expect(await screen.findByText("等你批")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
-    const sheet = await screen.findByTestId("new-conversation-sheet");
-    fireEvent.click(
-      within(sheet).getByRole("button", {
-        name: "Pick an agent from a project",
+      within(screen.getByTestId("draft-header")).queryAllByRole("button", {
+        name: /Language|Theme/i,
       }),
-    );
-    const pane = await screen.findByTestId("project-agent-pane");
-
-    const head = pane.querySelector("header");
-    expect(head).not.toBeNull();
-    expectNoAppControlsIn(head as HTMLElement);
+    ).toHaveLength(0);
   });
 });
 
 /*
-  这两屏铺满整个手机屏，壳走 ownHeader 不画顶栏、也就不替它们让安全区：
-  viewport-fit=cover 之后页头会钻到刘海/状态栏底下。与索引页头同一个让法
-  （pt-[env(safe-area-inset-top,0px)]），只在手机整屏形态；桌面右栏不让——
-  它上面是外框，不贴屏幕顶。断言沿祖先链找：让在页头本身还是它那一格整屏
-  容器上都算，只要页头确实被推到安全区下面。
+  新对话铺满整个手机屏，页面不画顶栏：viewport-fit=cover 之后页头会钻到刘海/状态栏
+  底下，得让一次、也只让一次。桌面右栏不让——它不贴屏幕顶。断言沿祖先链找：让在页头
+  本身还是它那一格整屏容器上都算。
 */
 describe("移动端新建对话：顶部安全区", () => {
   const SAFE_TOP = "pt-[env(safe-area-inset-top,0px)]";
 
-  function insetHolder(el: HTMLElement): HTMLElement | null {
-    for (let n: HTMLElement | null = el; n; n = n.parentElement) {
-      if (typeof n.className === "string" && n.className.includes(SAFE_TOP)) {
-        return n;
-      }
-    }
-    return null;
-  }
-
-  async function openDraft() {
-    expect(await screen.findByText("等你批")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
-    const sheet = await screen.findByTestId("new-conversation-sheet");
-    fireEvent.click(within(sheet).getByRole("button", { name: /后端 Agent/ }));
-    await screen.findByTestId("draft-session");
-    return screen.getByTestId("draft-header");
-  }
-
-  async function openProjectPane() {
-    expect(await screen.findByText("等你批")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
-    const sheet = await screen.findByTestId("new-conversation-sheet");
-    fireEvent.click(
-      within(sheet).getByRole("button", {
-        name: "Pick an agent from a project",
-      }),
-    );
-    const pane = await screen.findByTestId("project-agent-pane");
-    return pane.querySelector("header") as HTMLElement;
-  }
-
-  it("草稿那一屏的页头让出顶部安全区", async () => {
-    stubApi([waitingMirrored]);
-    mockUseRelay.mockReturnValue(connectedRelay());
-    renderChat();
-
-    expect(insetHolder(await openDraft())).not.toBeNull();
-  });
-
-  it("草稿那一屏只让一次：壳的 immersive 已经让过，整屏容器不再叠一层", async () => {
-    stubApi([waitingMirrored]);
-    mockUseRelay.mockReturnValue(connectedRelay());
-    renderChat();
-
-    const head = await openDraft();
+  function insetHolders(el: HTMLElement): HTMLElement[] {
     const holders: HTMLElement[] = [];
-    for (let n: HTMLElement | null = head; n; n = n.parentElement) {
+    for (let n: HTMLElement | null = el; n; n = n.parentElement) {
       if (typeof n.className === "string" && n.className.includes(SAFE_TOP)) {
         holders.push(n);
       }
     }
-    expect(holders).toHaveLength(1);
-  });
+    return holders;
+  }
 
-  it("「从项目里挑」那一屏的页头让出顶部安全区", async () => {
+  it("手机：页头让出顶部安全区，只让一次", async () => {
     stubApi([waitingMirrored]);
     renderChat();
+    await openNewConversation();
 
-    const head = await openProjectPane();
-    expect(head).not.toBeNull();
-    expect(insetHolder(head)).not.toBeNull();
+    expect(insetHolders(screen.getByTestId("draft-header"))).toHaveLength(1);
   });
 
-  it("桌面右栏里的这两屏不让：它们不贴屏幕顶", async () => {
+  it("桌面右栏里的这一页不让：它不贴屏幕顶", async () => {
     window.matchMedia = ((query: string) => ({
       matches: false,
       media: query,
@@ -745,25 +694,11 @@ describe("移动端新建对话：顶部安全区", () => {
       dispatchEvent: () => false,
     })) as typeof window.matchMedia;
     stubApi([waitingMirrored]);
-    mockUseRelay.mockReturnValue(connectedRelay());
     renderChat();
 
-    expect(await screen.findByText("等你批")).toBeTruthy();
-    fireEvent.click(
-      screen.getAllByRole("button", { name: "New conversation" })[0],
+    expect(insetHolders(await screen.findByTestId("draft-session"))).toEqual(
+      [],
     );
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: "Pick an agent from a project",
-      }),
-    );
-    const pane = await screen.findByTestId("project-agent-pane");
-    expect(insetHolder(pane.querySelector("header") as HTMLElement)).toBeNull();
-
-    fireEvent.click(within(pane).getByRole("button", { name: "Back" }));
-    fireEvent.click(await screen.findByRole("button", { name: /后端 Agent/ }));
-    await screen.findByTestId("draft-session");
-    expect(insetHolder(screen.getByTestId("draft-header"))).toBeNull();
   });
 });
 
@@ -896,11 +831,8 @@ describe("移动端新对话草稿：一层头部", () => {
     });
     mockUseRelay.mockReturnValue(connectedRelay());
     renderChat();
-    fireEvent.click(
-      await screen.findByRole("button", { name: "New conversation" }),
-    );
-    fireEvent.click(await screen.findByTestId("agent-pick-ag-1"));
-    return screen.findByTestId("draft-header");
+    await openNewConversation();
+    return screen.getByTestId("draft-header");
   }
 
   it("底部 tab 与页面顶栏都不画", async () => {
@@ -912,34 +844,20 @@ describe("移动端新对话草稿：一层头部", () => {
     ).toBeNull();
   });
 
-  it("还没有标题时页头是收件人：返回 · 名字，副行是 在线 · 新对话", async () => {
+  it("页头是返回 · 新对话；交给谁、在哪台设备上跑写在输入框上方那一行", async () => {
     const band = await openMobileDraft();
 
     expect(within(band).getByRole("button", { name: "Back" })).toBeTruthy();
-    expect(within(band).getByTestId("draft-recipient").textContent).toContain(
-      "后端 Agent",
-    );
+    expect(within(band).getByRole("heading").textContent).toBe("New chat");
+    const chips = screen.getByTestId("draft-chips");
+    expect(
+      within(chips).getByRole("button", { name: /^Agent: 后端 Agent$/ }),
+    ).toBeTruthy();
     await waitFor(() =>
       expect(
-        within(band).getByTestId("draft-header-meta").textContent,
-      ).toContain("Online"),
+        within(chips).getByTestId("new-session-device-chip").textContent,
+      ).toContain("书房小主机"),
     );
-    expect(within(band).getByTestId("draft-header-meta").textContent).toContain(
-      "New chat",
-    );
-  });
-
-  // 「在线」在别处都是绿点（首页副行的 presence()）；这里此前写死灰点，读屏还念「空闲」。
-  // 旁边的字已经说了「在线」，点只是装饰，不再另念一遍。
-  it("副行「在线」配绿点，点不另念一个状态名", async () => {
-    const band = await openMobileDraft();
-
-    const status = await within(band).findByTestId("draft-header-status");
-    await waitFor(() => expect(status.textContent).toContain("Online"));
-    const dot = status.querySelector(".rounded-full") as HTMLElement;
-    expect(dot.className).toContain("bg-status-running");
-    expect(dot.getAttribute("aria-hidden")).toBe("true");
-    expect(dot.getAttribute("aria-label")).toBeNull();
   });
 });
 
@@ -1058,14 +976,6 @@ describe("草稿静默保留（C1）：新对话草稿与「换一个 Agent」",
     mockUseRelay.mockReturnValue(connectedRelay());
   }
 
-  async function openDraftWith(agentTestId: string) {
-    fireEvent.click(
-      await screen.findByRole("button", { name: "New conversation" }),
-    );
-    fireEvent.click(await screen.findByTestId(agentTestId));
-    await screen.findByTestId("draft-session");
-  }
-
   function editable(): HTMLElement & {
     editor?: { commands: { setContent: (v: string) => void } };
   } {
@@ -1099,7 +1009,7 @@ describe("草稿静默保留（C1）：新对话草稿与「换一个 Agent」",
   it("新对话草稿：写了字、贴了图就退回列表，再开一条新对话时它们还在", async () => {
     stubWithPlan();
     renderChat();
-    await openDraftWith("agent-pick-ag-1");
+    await openNewConversation();
     await typeAndAttach("写到一半的第一句");
 
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
@@ -1107,56 +1017,51 @@ describe("草稿静默保留（C1）：新对话草稿与「换一个 Agent」",
       expect(screen.queryByTestId("draft-session")).toBeNull(),
     );
 
-    await openDraftWith("agent-pick-ag-1");
+    await openNewConversation();
     await waitFor(() =>
       expect(editable().textContent).toBe("写到一半的第一句"),
     );
     await screen.findByAltText("shot.png");
   });
 
-  it("「换一个 Agent」：选择器浮在草稿上（草稿不卸载），选定后文字与图片带到新 Agent", async () => {
+  it("换 Agent：选择层浮在草稿上（草稿不卸载），选定后文字与图片都带着", async () => {
     stubWithPlan();
     renderChat();
-    await openDraftWith("agent-pick-ag-1");
+    await openNewConversation();
     await typeAndAttach("先写好再换人");
     const draftBefore = screen.getByTestId("draft-session");
+    const editorBefore = editable();
 
-    fireEvent.click(screen.getByTestId("draft-recipient"));
-    // 选择器是叠在草稿上的一层：草稿节点仍在，没有被换成挑选页。
-    await screen.findByTestId("new-conversation-sheet");
-    expect(screen.getByTestId("draft-session")).toBe(draftBefore);
-
-    fireEvent.click(await screen.findByTestId("agent-pick-ag-2"));
+    fireEvent.click(screen.getByRole("button", { name: /^Agent: / }));
+    fireEvent.click(await screen.findByRole("option", { name: /前端 Agent/ }));
 
     await waitFor(() =>
-      expect(screen.getByTestId("draft-recipient").textContent).toContain(
-        "前端 Agent",
-      ),
+      expect(
+        screen.getByRole("button", { name: /^Agent: 前端 Agent$/ }),
+      ).toBeTruthy(),
     );
-    await waitFor(() => expect(editable().textContent).toBe("先写好再换人"));
-    await screen.findByAltText("shot.png");
-    expect(screen.queryByTestId("new-conversation-sheet")).toBeNull();
+    expect(screen.getByTestId("draft-session")).toBe(draftBefore);
+    expect(editable()).toBe(editorBefore);
+    expect(editable().textContent).toBe("先写好再换人");
+    expect(screen.getByAltText("shot.png")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("「换一个 Agent」后关掉选择器：仍在原草稿上，字与图都在", async () => {
+  it("打开换 Agent 的选择层又关掉：仍是原来那个，字与图都在", async () => {
     stubWithPlan();
     renderChat();
-    await openDraftWith("agent-pick-ag-1");
+    await openNewConversation();
     await typeAndAttach("不换了");
 
-    fireEvent.click(screen.getByTestId("draft-recipient"));
-    await screen.findByTestId("new-conversation-sheet");
-    fireEvent.keyDown(document.activeElement ?? document.body, {
-      key: "Escape",
-    });
+    fireEvent.click(screen.getByRole("button", { name: /^Agent: / }));
+    fireEvent.keyDown(await screen.findByRole("dialog"), { key: "Escape" });
 
-    await waitFor(() =>
-      expect(screen.queryByTestId("new-conversation-sheet")).toBeNull(),
-    );
-    expect(screen.getByTestId("draft-recipient").textContent).toContain(
-      "后端 Agent",
-    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      screen.getByRole("button", { name: /^Agent: 后端 Agent$/ }),
+    ).toBeTruthy();
     expect(editable().textContent).toBe("不换了");
+    expect(screen.getByAltText("shot.png")).toBeTruthy();
   });
 
   it("手机首页：有草稿的对话副行以红色「[Draft]」开头，后面是草稿首行；没有草稿的照旧", async () => {
@@ -1212,14 +1117,15 @@ describe("手机首页：对话列表", () => {
   };
   const all = [waitingMirrored, runningMirrored, unreadToday, oldRead];
 
-  it("页头：☰ · 范围名 ⌄ 与「N / M 台机器在线」· ⌕ · ✎，没有浮动按钮", async () => {
+  it("页头：范围名 ⌄ 与「N / M 台机器在线」· ⌕ · ✎，没有浮动按钮", async () => {
     stubApi(all, [agentred, offlineMachine]);
     renderChat();
 
     await screen.findByText("等你批");
     const head = screen.getByTestId("chat-mobile-header");
+    expect(within(head).queryByRole("button", { name: "Back" })).toBeNull();
     expect(
-      within(head).getByRole("button", { name: "Open menu" }),
+      screen.getByRole("navigation", { name: "Main navigation" }),
     ).toBeTruthy();
     const scope = within(head).getByRole("button", {
       name: "Switch scope, current: All",
@@ -1235,7 +1141,7 @@ describe("手机首页：对话列表", () => {
     expect(compose).toHaveLength(1);
     expect(head.contains(compose[0])).toBe(true);
     fireEvent.click(compose[0]);
-    expect(await screen.findByTestId("new-conversation-sheet")).toBeTruthy();
+    expect(await screen.findByTestId("draft-session")).toBeTruthy();
   });
 
   it("长按「停止这一轮」：该行立即写「正在停止…」，请求成功后仍写着；失败则放下并在顶部提示重试", async () => {
@@ -1388,7 +1294,7 @@ describe("手机首页：对话列表", () => {
     expect(screen.getAllByText("No conversations yet.").length).toBe(1);
     expect(screen.getByText("Pick an agent to get started.")).toBeTruthy();
     fireEvent.click(primary);
-    expect(await screen.findByTestId("new-conversation-sheet")).toBeTruthy();
+    expect(await screen.findByTestId("draft-session")).toBeTruthy();
   });
 
   describe("离线副标题", () => {
@@ -1473,6 +1379,51 @@ describe("手机首页：对话列表", () => {
       screen.getByTestId("filter-chip-attention").getAttribute("aria-pressed"),
     ).toBe("true");
     await waitFor(() => expect(restored.scrollTop).toBe(120));
+  });
+
+  it("从底部菜单切到别的页再回来：筛选与滚动位置都还在", async () => {
+    stubApi(all);
+    const first = renderChat();
+    await screen.findByText("等你批");
+    fireEvent.click(screen.getByTestId("filter-chip-attention"));
+    await waitFor(() => expect(screen.queryByText("跑着呢")).toBeNull());
+    const list = screen.getByTestId("chat-phone-list");
+    list.scrollTop = 120;
+    fireEvent.scroll(list);
+    first.unmount();
+
+    renderChat();
+    await screen.findByText("等你批");
+    expect(
+      screen.getByTestId("filter-chip-attention").getAttribute("aria-pressed"),
+    ).toBe("true");
+    await waitFor(() =>
+      expect(screen.getByTestId("chat-phone-list").scrollTop).toBe(120),
+    );
+  });
+
+  it("从首页「全部进行中」进来，再点底部菜单的对话：回到这一页自己的筛选", async () => {
+    stubApi(all);
+    renderChat({
+      pathname: "/chat",
+      search: "?filter=running",
+      state: phoneOpenedFrom("/home"),
+    });
+    await screen.findByText("跑着呢");
+    const pressed = (chip: string) =>
+      screen.getByTestId(`filter-chip-${chip}`).getAttribute("aria-pressed");
+    expect(pressed("running")).toBe("true");
+
+    fireEvent.click(
+      within(
+        screen.getByRole("navigation", { name: "Main navigation" }),
+      ).getByRole("link", { name: /Chat/ }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("chat-location").textContent).toBe("/chat"),
+    );
+    expect(pressed("all")).toBe("true");
+    expect(pressed("running")).toBe("false");
   });
 
   /** 把「未读」那一档的列表请求扣在手里，由用例决定它何时回来、成功还是失败。 */
@@ -1932,32 +1883,27 @@ describe("手机对话页：返回、焦点与滚动记忆（D3、D5）", () => 
     await waitFor(() => expect(path()).toBe("/start"));
   });
 
-  function renderWithDrawer(entries: string[]) {
+  function renderWithDevice(entries: string[]) {
     return render(
       <MemoryRouter initialEntries={entries} initialIndex={entries.length - 1}>
         <ThemeProvider>
-          <MobileDrawerProvider value={{ open: () => {} }}>
-            <LocationProbe />
-            <Routes>
-              <Route path="/chat/:conversationId?" element={<Chat />} />
-              <Route path="/devices/:id" element={<p>device page</p>} />
-            </Routes>
-          </MobileDrawerProvider>
+          <LocationProbe />
+          <Routes>
+            <Route path="/chat/:conversationId?" element={<Chat />} />
+            <Route path="/devices/:id" element={<p>device page</p>} />
+          </Routes>
         </ThemeProvider>
       </MemoryRouter>,
     );
   }
 
-  it("从设备进的单台机器对话页：页头是 ‹ 不是 ☰，按下回设备（有上一处就退一步）", async () => {
+  it("从设备进的单台机器对话页：页头是 ‹，按下回设备（有上一处就退一步）", async () => {
     stubApi([], [agentred]);
     mockUseRelay.mockReturnValue(connectedRelay());
     window.history.replaceState({ idx: 1 }, "");
-    renderWithDrawer(["/devices/1", "/chat?axis=machine&machine=1"]);
+    renderWithDevice(["/devices/1", "/chat?axis=machine&machine=1"]);
 
     const head = await screen.findByTestId("chat-mobile-header");
-    expect(
-      within(head).queryByRole("button", { name: "Open menu" }),
-    ).toBeNull();
     fireEvent.click(within(head).getByRole("button", { name: "Back" }));
     await waitFor(() => expect(path()).toBe("/devices/1"));
   });
@@ -1965,23 +1911,23 @@ describe("手机对话页：返回、焦点与滚动记忆（D3、D5）", () => 
   it("没有上一处（深链）：‹ 以替换回设备详情", async () => {
     stubApi([], [agentred]);
     mockUseRelay.mockReturnValue(connectedRelay());
-    renderWithDrawer(["/chat?axis=machine&machine=1"]);
+    renderWithDevice(["/chat?axis=machine&machine=1"]);
 
     const head = await screen.findByTestId("chat-mobile-header");
     fireEvent.click(within(head).getByRole("button", { name: "Back" }));
     await waitFor(() => expect(path()).toBe("/devices/1"));
   });
 
-  it("从抽屉进的 /chat（含不收窄的机器轴）仍是 ☰", async () => {
+  it("从底部菜单进的 /chat（含不收窄的机器轴）没有返回", async () => {
     stubApi([], [agentred]);
     mockUseRelay.mockReturnValue(connectedRelay());
-    renderWithDrawer(["/chat?axis=machine"]);
+    renderWithDevice(["/chat?axis=machine"]);
 
     const head = await screen.findByTestId("chat-mobile-header");
-    expect(
-      within(head).getByRole("button", { name: "Open menu" }),
-    ).toBeTruthy();
     expect(within(head).queryByRole("button", { name: "Back" })).toBeNull();
+    expect(
+      screen.getByRole("navigation", { name: "Main navigation" }),
+    ).toBeTruthy();
   });
 
   it("列表 → 详情 → 返回：焦点回到刚打开的那一行", async () => {

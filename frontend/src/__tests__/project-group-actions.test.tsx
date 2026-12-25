@@ -1,7 +1,7 @@
 /**
  * 项目组头上的动作 —— 本站这一侧的**装配**（规格 2026-08-22 C 段）。
  *
- * 动作本身（条目全集、顺序、能力开关、＋ 的成员浮层、未配置角标）住在共享包里，
+ * 动作本身（条目全集、顺序、能力开关、未配置角标）住在共享包里，
  * 在那边测过 18 例。这里只留本站装配才证得了的两件事：
  *
  *   1. 显形类与组头外壳挂的组名**配得上对** —— 两件都在包里，但把它们摆到一起的是
@@ -18,11 +18,6 @@ import {
   type ProjectHeaderActionsProps,
 } from "@agentre-hub/agentre-ui";
 
-const MEMBERS = [
-  { id: "agent-a", name: "后端小助手", color: "agent-3" },
-  { id: "agent-b", name: "前端小助手", color: "agent-7" },
-];
-
 function handlers(
   over: Partial<ProjectHeaderActionsProps> = {},
 ): ProjectHeaderActionsProps {
@@ -30,8 +25,6 @@ function handlers(
     projectId: "proj-1",
     projectName: "agentre-server",
     unconfigured: false,
-    // 本站手里已经有成员，回一个已决议的 promise。
-    loadMembers: vi.fn(async () => MEMBERS),
     capabilities: { terminal: false, merge: false },
     onNewChat: vi.fn(),
     onOpenSettings: vi.fn(),
@@ -119,7 +112,7 @@ describe("本站的组头装配", () => {
     expect(menu.querySelectorAll("[role='separator']")).toHaveLength(1);
   });
 
-  it("点组头里的 ＋ 不把这一组收起来 —— 它嵌在那颗收放按钮里", async () => {
+  it("点组头里的 ＋ 不把这一组收起来 —— 它嵌在那颗收放按钮里", () => {
     const onToggle = vi.fn();
     const h = handlers();
     render(
@@ -129,9 +122,7 @@ describe("本站的组头装配", () => {
       </button>,
     );
     fireEvent.click(screen.getByTestId("project-add-proj-1"));
-    await screen.findByTestId("project-member-option-agent-a");
-    fireEvent.click(screen.getByTestId("project-member-option-agent-a"));
-    expect(h.onNewChat).toHaveBeenCalledWith("proj-1", "agent-a");
+    expect(h.onNewChat).toHaveBeenCalledWith("proj-1");
     expect(onToggle).not.toHaveBeenCalled();
   });
 });

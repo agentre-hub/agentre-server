@@ -17,19 +17,18 @@
  *   2. 把它的选择器列表**拿出来真的去 match 各种形状**——光断言字符串包含
  *      `button` 说明不了 `:not(:disabled)` 写对没有，也说明不了搜索框那种
  *      `<label><input type=search></label>` 有没有被误伤成手型。
- * 最后再拿真实组件（AgentPickList，就是报障那处）跑一遍闭环。
+ * 最后再拿真实组件（挑 Agent 那一处，就是报障的地方）跑一遍闭环。
  *
  * 读文件而不是 import CSS 的理由同 design-token-contract.test.ts：
  * vitest 没开 `css: true`，而且 jsdom 也不跑 Tailwind 的编译。
  */
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-import { AgentPickList } from "@/components/session/newconv/AgentPickList";
-import type { NewConvAgent } from "@/components/session/newconv/types";
+import { AgentPickerChip } from "@agentre-hub/agentre-ui";
 
 const FRONTEND_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -142,19 +141,19 @@ describe("手型光标的全局规则", () => {
   });
 });
 
-const AGENT: NewConvAgent = {
-  sync_id: "a1",
-  name: "Nova",
-  avatar_color: "#4f7cac",
-  runnable: true,
-  engine: { sync_id: "p-1", name: "Claude work", runtime: "claudecode" },
-  engine_follows: true,
-};
-
-describe("挑 Agent 的那张卡", () => {
-  it("整行落在手型规则里（报障那处：选 Agent 时还是箭头）", () => {
-    render(<AgentPickList agents={[AGENT]} recentIds={[]} onPick={() => {}} />);
-    const row = screen.getByTestId("agent-pick-a1");
-    expect(row.matches(pointerSelector())).toBe(true);
+describe("挑 Agent 的那一处", () => {
+  it("按钮与清单里的每一行都是手型（报障那处：选 Agent 时还是箭头）", async () => {
+    render(
+      <AgentPickerChip
+        agents={[{ id: "a1", name: "Reviewer", available: true }]}
+        value="a1"
+        onPick={() => {}}
+      />,
+    );
+    const chip = screen.getByRole("button");
+    expect(chip.matches(pointerSelector())).toBe(true);
+    fireEvent.click(chip);
+    const row = await screen.findByRole("option");
+    expect(row.className).toContain("cursor-pointer");
   });
 });

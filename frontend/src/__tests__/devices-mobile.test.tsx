@@ -245,9 +245,17 @@ describe("手机设备列表", () => {
     const header = screen.getByTestId("devices-mobile-header");
     expect(within(header).getByText("Devices")).toBeTruthy();
     expect(within(header).getByText("2 / 3 online")).toBeTruthy();
-    expect(within(header).getByRole("button", { name: "Open menu" }));
+    expect(within(header).queryByRole("button", { name: "Back" })).toBeNull();
+    const bar = () =>
+      screen.queryByRole("navigation", { name: "Main navigation" });
+    expect(bar()).toBeTruthy();
     fireEvent.click(within(header).getByRole("button", { name: "Add device" }));
     expect(screen.getByTestId("add-device-guide")).toBeTruthy();
+    // 整屏的三步不是这一页的顶层：底部菜单与它的让位都不在。
+    expect(bar()).toBeNull();
+    expect(screen.getByTestId("app-shell").className).not.toContain(
+      "--phone-menu-clearance",
+    );
   });
 
   it("页头是统一的手机页头，钉在滚动区外（2026-11-20 第 14 项）", async () => {
@@ -477,7 +485,7 @@ describe("手机添加设备：整屏三步", () => {
     expect(footer.className).toMatch(/(^|\s)sticky(\s|$)/);
     // 底栏下沿至少留 12px：Safari 里底部安全区为 0 时「已拿到设备码」不贴屏幕底边。
     expect(footer.className).toContain(
-      "pb-[max(12px,env(safe-area-inset-bottom,0px))]",
+      "max(12px,env(safe-area-inset-bottom,0px))",
     );
     // 页头是统一的 52px 手机页头，在滚动区外；不再用 -mt-2 往上顶（✕ 曾被顶出屏幕）。
     const guideHeader = within(guide).getByTestId("add-device-header");
@@ -542,12 +550,17 @@ describe("手机添加设备：整屏三步", () => {
     expect(text).toContain("agentred login");
   });
 
-  it("一台设备都没有时，三步就是这一页（不给 ✕），页头仍可开抽屉", async () => {
+  it("一台设备都没有时，三步就是这一页（不给 ✕），底部菜单照旧、不压住下面的按钮", async () => {
     mockConsole([]);
     renderAt("/devices");
     const guide = await screen.findByTestId("add-device-guide");
     expect(within(guide).queryByRole("button", { name: "Close" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Open menu" })).toBeTruthy();
+    expect(
+      screen.getByRole("navigation", { name: "Main navigation" }),
+    ).toBeTruthy();
+    expect(within(guide).getByTestId("add-device-footer").className).toContain(
+      "pb-(--phone-menu-clearance,",
+    );
   });
 
   it("进入第 2 步不先报「请填满 6 位代码」：没输入也没提交就不出错误态", async () => {

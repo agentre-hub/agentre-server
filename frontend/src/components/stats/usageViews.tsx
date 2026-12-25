@@ -20,8 +20,11 @@ import {
   useTokenUsage,
   type PriceFocus,
   type UsageDataPort,
+  type UsageRange,
 } from "@agentre-hub/agentre-ui";
 
+import { useIsMobile } from "@/components/use-is-mobile";
+import { useKeptState } from "@/lib/keptState";
 import { billPort, pricePort, usagePort } from "@/lib/usagePorts";
 
 export type UsageViewName = "tokens" | "bill" | "prices";
@@ -37,8 +40,18 @@ export function useUsageViews(view: UsageViewName | null) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
-  const usage = useTokenUsage(view === "tokens" ? usagePort : IDLE_PORT);
-  const bill = useBill(billPort, view === "bill");
+  // 手机上切到别的页再回来，所选的范围与月份还在；桌面每次从默认开始。
+  const isMobile = useIsMobile();
+  const range = useKeptState<UsageRange>(
+    isMobile ? "overview.usageRange" : null,
+    () => "30d",
+  );
+  const month = useKeptState<string | null>(
+    isMobile ? "overview.billMonth" : null,
+    () => null,
+  );
+  const usage = useTokenUsage(view === "tokens" ? usagePort : IDLE_PORT, range);
+  const bill = useBill(billPort, view === "bill", month);
   const prices = usePrices(pricePort, view === "prices");
 
   /** 账单「未定价」带过来的那一行；放在历史记录里，后退与刷新都认得。 */

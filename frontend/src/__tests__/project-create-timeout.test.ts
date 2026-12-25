@@ -191,7 +191,6 @@ describe("新建弹窗的每个入口都在打开时取基线", () => {
           },
         ],
         agents: [],
-        newConvProjects: [],
         reloadProjects: () => {},
         onNewChat: () => {},
       }),

@@ -52,6 +52,7 @@ import { bindAccount } from "@/lib/localStore";
 import { relayRequestTimeoutError } from "@/lib/relayClient";
 import { transcriptCache } from "@/lib/transcriptCache";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { pbPendingWaiters } from "./review-fixtures";
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
@@ -2072,10 +2073,12 @@ describe("移动端会话详情：本地先画（A1、A5、d9）", () => {
     ).toBe(true);
     await waitFor(() => expect(answer).toBeTypeOf("function"));
     await act(async () =>
-      answer({
-        toolPermissions: [{ RequestID: "tp-1", ToolName: "Bash" }],
-        askUserQuestions: [],
-      }),
+      answer(
+        pbPendingWaiters({
+          toolPermissions: [{ requestId: "tp-1", toolName: "Bash" }],
+          askUserQuestions: [],
+        }),
+      ),
     );
     await waitFor(() =>
       expect(

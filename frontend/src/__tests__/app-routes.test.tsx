@@ -105,20 +105,31 @@ describe("App shell wiring", () => {
   );
 
   describe("root redirect", () => {
-    it("lands a signed-in user at / on the console overview, not the device-code entry", async () => {
+    it("lands a signed-in user at / on the home page, not the device-code entry", async () => {
       await i18n.changeLanguage("en");
       mockSignedIn();
       renderAt("/");
-      // RequireAuth 通过后应落在 /overview 控制台，而不是设备授权码输入页。
-      // 认的是总览独有的范围分段控件：这一页此前靠 Agent 卡那个 h1 指认，而那张卡
-      // 已经换成以统计为主的版式，页面标题只剩顶栏那一处（与设备/对话/组织一致）。
+      // 空账号没有设备：首页说的是先连上一台设备。
       expect(
-        await screen.findByRole("tablist", { name: "Stats range" }),
+        await screen.findByRole("heading", {
+          level: 1,
+          name: "Connect a device first",
+        }),
       ).toBeTruthy();
+      expect(window.location.pathname).toBe("/home");
       expect(screen.queryByRole("button", { name: /Continue/i })).toBeNull();
     });
 
-    it("手机宽度下 / 落在对话列表 /chat（桌面仍是 /overview，见上一条）", async () => {
+    it("still serves the stats page at /overview", async () => {
+      await i18n.changeLanguage("en");
+      mockSignedIn();
+      renderAt("/overview");
+      expect(
+        await screen.findByRole("tablist", { name: "Stats range" }),
+      ).toBeTruthy();
+    });
+
+    it("手机宽度下 / 同样落在首页", async () => {
       await i18n.changeLanguage("en");
       mockSignedIn();
       const original = window.matchMedia;
@@ -136,7 +147,7 @@ describe("App shell wiring", () => {
         window.matchMedia = original;
       });
       renderAt("/");
-      await waitFor(() => expect(window.location.pathname).toBe("/chat"));
+      await waitFor(() => expect(window.location.pathname).toBe("/home"));
     });
 
     it("serves /chat/:conversationId as the chat page with that conversation open", async () => {

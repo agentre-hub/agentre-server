@@ -18,28 +18,34 @@
   "nav": {
     "collapse": "Collapse sidebar",
     "expand": "Expand sidebar",
-    "chatBadge": {
-      "needsAttention_one": "{{count}} conversation needs you",
-      "needsAttention_other": "{{count}} conversations need you",
-      "unread_one": "{{count}} unread",
-      "unread_other": "{{count}} unread"
-    },
-    "reviewBadge": {
-      "needsMe_one": "{{count}} review needs you",
-      "needsMe_other": "{{count}} reviews need you"
-    },
+    "homeBadge_one": "{{count}} thing needs you",
+    "homeBadge_other": "{{count}} things need you",
     "appAccessBadge_one": "{{count}} app is waiting for access",
     "appAccessBadge_other": "{{count}} apps are waiting for access"
   },
   "drawer": {
-    "title": "Navigation menu",
     "open": "Open menu",
-    "back": "Back",
-    "more": "More"
+    "back": "Back"
   },
   "unstable": "Network unstable · showing earlier content, retrying",
   "update": {
     "available": "A new version of the console is available",
     "dismiss": "Dismiss"
+  },
+  "phoneMenu": {
+    "title": "Main navigation",
+    "appearance": "Theme and language",
+    "reviewsWaiting_one": "{{count}} to review",
+    "reviewsWaiting_other": "{{count}} to review",
+    "devicesOnline": "{{online}} / {{total}} online",
+    "edit": "Edit menu",
+    "reset": "Reset to default",
+    "shown": "In the menu",
+    "underMore": "Under More",
+    "none": "Only Home and More are left",
+    "moveUp": "Move {{name}} up",
+    "remove": "Remove {{name}}",
+    "add": "Add {{name}}",
+    "addFull": "Add {{name}} — the menu already has {{max}}"
   }
 }

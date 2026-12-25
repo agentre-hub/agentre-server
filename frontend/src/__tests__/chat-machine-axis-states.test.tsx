@@ -3,7 +3,13 @@
  * 所以数据到达之前只能是骨架；离线 / 失败时说原因给重试；没有机器 / 没有对话各有空态。
  * 手机（390 宽）与桌面同一套判据。
  */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import {
@@ -333,17 +339,34 @@ describe("桌面：机器轴失败与空态", () => {
     renderChat("/chat?axis=machine");
     const banner = await screen.findByTestId("index-load-error");
     expect(banner.textContent).toContain("network seems to be down");
-    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(within(banner).getByRole("button", { name: "Retry" })).toBeTruthy();
     expect(screen.queryByText("No conversations yet.")).toBeNull();
   });
 
-  it("没有配对的机器：空态引导去 /devices", async () => {
+  it("没有配对的机器：新对话那一页引导去 /devices", async () => {
     stub({
       devices: [],
       machineIndex: async () => ({ total: 0, groups: [] }),
     });
+    const listing = mockedApi.getMockImplementation()!;
+    mockedApi.mockImplementation(async (path, ...rest) =>
+      String(path).startsWith("/v1/workspace/dispatch-target?")
+        ? {
+            agent_sync_id: "ag-1",
+            found: false,
+            chosen_by: "",
+            engine: agents[0].engine,
+            devices: [],
+            chosen: null,
+            projects: [],
+          }
+        : listing(path, ...rest),
+    );
     renderChat("/chat?axis=machine");
-    const empty = await screen.findByTestId("chat-empty-state");
-    expect(empty.querySelector('a[href="/devices"]')).not.toBeNull();
+    const page = await screen.findByTestId("draft-session");
+    const link = await within(page).findByRole("link", {
+      name: "Add a device",
+    });
+    expect(link.getAttribute("href")).toBe("/devices");
   });
 });

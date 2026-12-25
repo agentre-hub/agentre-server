@@ -2007,7 +2007,12 @@ export default function Devices() {
       return (
         // 整屏：页头由指引自己画（✕ · 添加设备），钉在滚动区外；flush 让它不落进主区
         // 内边距（此前 immersive 的上内边距是 0，页头的 -mt-2 把 ✕ 顶出了屏幕）。
-        <AppShell ownHeader flush title={t("device.add.open")}>
+        <AppShell
+          ownHeader
+          flush
+          phoneMenu={false}
+          title={t("device.add.open")}
+        >
           <AddDeviceGuide compact onClose={() => setGuideRequested(false)} />
         </AppShell>
       );
@@ -2047,7 +2052,8 @@ export default function Devices() {
               }
             />
           }
-          bodyClassName={noDevices ? "pb-0" : undefined}
+          // 三步的贴底按钮自己让开底部菜单，滚动区就不再留。
+          bodyClassName={noDevices ? "pb-0!" : undefined}
         >
           <div className="flex min-h-full flex-col gap-4">
             {listError}

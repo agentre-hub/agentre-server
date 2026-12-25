@@ -180,7 +180,7 @@ describe("审阅页面、侧栏角标与看板胶囊", () => {
     installApi();
   });
 
-  it("侧栏显示「审阅」入口与待我处理数量角标", async () => {
+  it("侧栏有「审阅」入口、不带数字；待我处理的算进「首页」", async () => {
     render(
       <ThemeProvider>
         <MemoryRouter initialEntries={["/reviews"]}>
@@ -193,9 +193,11 @@ describe("审阅页面、侧栏角标与看板胶囊", () => {
 
     const link = await screen.findByRole("link", { name: /审阅|Reviews/i });
     expect(link.getAttribute("href")).toBe("/reviews");
+    const home = screen.getByRole("link", { name: /首页|Home/i });
     await waitFor(() => {
-      expect(link.textContent).toContain("1");
+      expect(home.textContent).toContain("1");
     });
+    expect(link.textContent).not.toMatch(/\d/);
   });
 
   it("列表页与详情页正常渲染（含 TranscriptPortsProvider 内的 Markdown）", async () => {
@@ -317,6 +319,38 @@ describe("审阅页面、侧栏角标与看板胶囊", () => {
           .queryAllByRole("heading", { level: 1 })
           .filter((h) => !h.closest("[data-slot=phone-page-header]")),
       ).toEqual([]);
+    },
+  );
+
+  it.each([true, false])(
+    "切到别的页再回来（手机=%s）：手机上筛选还在，桌面从「全部」开始",
+    async (mobile) => {
+      mockMobile = mobile;
+      const renderList = () =>
+        render(
+          <ThemeProvider>
+            <MemoryRouter initialEntries={["/reviews"]}>
+              <Routes>
+                <Route path="/reviews/:id?" element={<Reviews />} />
+              </Routes>
+            </MemoryRouter>
+          </ThemeProvider>,
+        );
+      const first = renderList();
+      await screen.findByText("重构登录流程");
+      fireEvent.click(screen.getByTestId("review-filter-merged"));
+      await waitFor(() =>
+        expect(screen.queryByText("重构登录流程")).toBeNull(),
+      );
+      first.unmount();
+
+      renderList();
+      await waitFor(() =>
+        expect(
+          screen.getByTestId("review-filter-pending").textContent,
+        ).toContain("1"),
+      );
+      expect(screen.queryByText("重构登录流程") === null).toBe(mobile);
     },
   );
 

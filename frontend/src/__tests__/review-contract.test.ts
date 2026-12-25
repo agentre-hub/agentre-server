@@ -15,7 +15,11 @@ import {
 import { RelayError } from "@/lib/relayClient";
 import type { RelayListener } from "@/lib/relayClientPool";
 import { createWebReviewPorts, resetSentDeliveryKeys } from "@/lib/reviewPorts";
-import { fetchReviewNeedsMeCount } from "@/lib/reviews";
+import {
+  closeReview,
+  reviewNeedsMeRoster,
+  reviewsNeedingMeRoster,
+} from "@/lib/reviews";
 import {
   makeGitRepo,
   makeHostedHeads,
@@ -997,8 +1001,35 @@ describe("reviewPorts 真实契约回归测试（items 1-15）", () => {
       return undefined;
     });
 
-    const count = await fetchReviewNeedsMeCount();
+    const count = await reviewNeedsMeRoster.get();
     expect(count).toBe(1);
+  });
+
+  it("14b. 处理完一份审阅后，首页的列表与导航上的数一起变，不留在上一份", async () => {
+    let needsMe = true;
+    installApi((path, init) => {
+      if (path === "/v1/reviews") {
+        return makeReviewList([
+          makeReviewItem({
+            sync_id: "rev-1",
+            needs_me: needsMe,
+            origin_conversation: "",
+            reviewers: [],
+          }),
+        ]);
+      }
+      if (path === "/v1/reviews/rev-1/close" && init?.method === "POST") {
+        needsMe = false;
+        return {};
+      }
+      return undefined;
+    });
+    expect(await reviewsNeedingMeRoster.get()).toHaveLength(1);
+    expect(await reviewNeedsMeRoster.get()).toBe(1);
+
+    await closeReview("rev-1");
+    expect(await reviewNeedsMeRoster.get()).toBe(0);
+    expect(await reviewsNeedingMeRoster.get()).toEqual([]);
   });
 
   it("15. upstream.lastSync.at 取最新 upstream 动态时间；看板里找不到的任务不伪造 stage=todo", async () => {

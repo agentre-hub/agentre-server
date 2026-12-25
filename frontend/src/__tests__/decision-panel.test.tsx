@@ -36,6 +36,8 @@ import { relayRequestTimeoutError } from "@/lib/relayClient";
 import DecisionPanel from "@/components/session/DecisionPanel";
 import { edgeClasses } from "./helpers/edge-classes";
 import { waiterBlocks } from "@/lib/waiterBlocks";
+import { waitingRequestsOf } from "@/lib/waitingRequests";
+import { jsonBytes, pbPendingWaiters } from "./review-fixtures";
 
 const PORTS = {
   answerToolPermission: vi.fn().mockResolvedValue(undefined),
@@ -46,24 +48,23 @@ function renderPanel(
   props: Partial<React.ComponentProps<typeof DecisionPanel>>,
 ) {
   return render(
-    <DecisionPanel
-      sessionId={7}
-      toolPermissions={[]}
-      askUserQuestions={[]}
-      ports={PORTS}
-      {...props}
-    />,
+    <DecisionPanel sessionId={7} requests={[]} ports={PORTS} {...props} />,
   );
 }
 
+const bash = pbPendingWaiters({
+  toolPermissions: [
+    {
+      requestId: "tp-1",
+      toolName: "Bash",
+      input: jsonBytes({ command: "ls -la" }),
+    },
+  ],
+});
+
 describe("waiterBlocks：待决策 → 共享包的 canonical 块", () => {
-  it("Given 一条工具授权待决, When 归约, Then 产出 kind=tool.permission 的块", () => {
-    const blocks = waiterBlocks({
-      toolPermissions: [
-        { RequestID: "tp-1", ToolName: "Bash", Input: { command: "ls -la" } },
-      ],
-      askUserQuestions: [],
-    });
+  it("Given 机器回的一条工具授权待决, When 归约, Then 产出 kind=tool.permission 的块", () => {
+    const blocks = waiterBlocks(waitingRequestsOf(bash));
 
     expect(blocks).toHaveLength(1);
     expect(blocks[0].block.canonical).toEqual({
@@ -76,30 +77,30 @@ describe("waiterBlocks：待决策 → 共享包的 canonical 块", () => {
     });
   });
 
-  it("Given 一条提问待决, When 归约, Then PascalCase 的问题被搬成包要的 camelCase", () => {
-    // daemon 那边是 agentruntime 的结构体，没有 JSON tag，顶层是 PascalCase。
-    // 包的 AskQuestionDTO 是 camelCase —— 不搬字段的话卡片渲染出来每一问都是空的。
-    const blocks = waiterBlocks({
-      toolPermissions: [],
-      askUserQuestions: [
-        {
-          RequestID: "aq-1",
-          Questions: [
+  it("Given 机器回的一条提问待决, When 归约, Then 每一问与选项都在", () => {
+    const blocks = waiterBlocks(
+      waitingRequestsOf(
+        pbPendingWaiters({
+          askUserQuestions: [
             {
-              ID: "q1",
-              Question: "Which database?",
-              Header: "Storage",
-              MultiSelect: true,
-              IsOther: false,
-              Options: [
-                { Label: "Postgres", Description: "关系型" },
-                { Label: "Redis" },
+              requestId: "aq-1",
+              questions: [
+                {
+                  id: "q1",
+                  question: "Which database?",
+                  header: "Storage",
+                  multiSelect: true,
+                  options: [
+                    { label: "Postgres", description: "关系型" },
+                    { label: "Redis" },
+                  ],
+                },
               ],
             },
           ],
-        },
-      ],
-    });
+        }),
+      ),
+    );
 
     expect(blocks[0].block.canonical).toEqual({
       kind: "user.ask",
@@ -111,7 +112,6 @@ describe("waiterBlocks：待决策 → 共享包的 canonical 块", () => {
             question: "Which database?",
             header: "Storage",
             multiSelect: true,
-            isOther: false,
             options: [
               { label: "Postgres", description: "关系型" },
               { label: "Redis" },
@@ -122,24 +122,23 @@ describe("waiterBlocks：待决策 → 共享包的 canonical 块", () => {
     });
   });
 
-  it("Given 没有 RequestID 的待决, When 归约, Then 跳过它", () => {
-    // RequestID 是 optional（daemon 的 omitempty）。没有 id 就无从提交，
-    // 包的卡片自己也会 return null —— 与其渲染一张点不动的卡，不如不出。
-    const blocks = waiterBlocks({
-      toolPermissions: [{ ToolName: "Bash" }],
-      askUserQuestions: [{ Questions: [] }],
-    });
+  it("Given 没有请求号的待决, When 归约, Then 跳过它", () => {
+    // 没有请求号就无从提交，包的卡片自己也会 return null —— 与其渲染一张点不动的卡，不如不出。
+    const blocks = waiterBlocks(
+      waitingRequestsOf(
+        pbPendingWaiters({
+          toolPermissions: [{ toolName: "Bash" }],
+          askUserQuestions: [{ questions: [] }],
+        }),
+      ),
+    );
     expect(blocks).toHaveLength(0);
   });
 });
 
 describe("DecisionPanel：与转录里那张是同一张卡", () => {
   it("Given 一条工具授权待决, When 面板渲染, Then 出的是包的授权卡而不是本站自画的", () => {
-    renderPanel({
-      toolPermissions: [
-        { RequestID: "tp-1", ToolName: "Bash", Input: { command: "ls -la" } },
-      ],
-    });
+    renderPanel({ requests: waitingRequestsOf(bash) });
 
     // 包的卡片自带这个 testid（dist/transcript/canonical-tool/tool-permission/card.js）。
     expect(screen.getByTestId("tool-permission-card")).toBeTruthy();
@@ -160,11 +159,7 @@ describe("DecisionPanel：与转录里那张是同一张卡", () => {
 
   it("Given 用户点了「仅本次允许」, When 提交, Then 走宿主注入的端口", async () => {
     PORTS.answerToolPermission.mockClear();
-    renderPanel({
-      toolPermissions: [
-        { RequestID: "tp-1", ToolName: "Bash", Input: { command: "ls -la" } },
-      ],
-    });
+    renderPanel({ requests: waitingRequestsOf(bash) });
 
     fireEvent.click(screen.getByRole("button", { name: "Allow" }));
 
@@ -224,11 +219,7 @@ describe("DecisionPanel：手机上不画 ↵ / Esc 键帽", () => {
     })) as typeof window.matchMedia;
   }
 
-  const permission = {
-    toolPermissions: [
-      { RequestID: "tp-1", ToolName: "Bash", Input: { command: "ls -la" } },
-    ],
-  };
+  const permission = { requests: waitingRequestsOf(bash) };
 
   it("Given 手机宽度, When 面板渲染一张授权卡, Then 卡上没有键帽、按钮照常", () => {
     mockViewport(true);
@@ -258,13 +249,12 @@ describe("面板审批提交失败：toast 文案与不叠加", () => {
   function setup(submit: () => Promise<unknown>) {
     const request = vi.fn(async (method: unknown) => {
       if (method === rpcMethods.sessionPendingWaiters)
-        return {
+        return pbPendingWaiters({
           toolPermissions: [
-            { RequestID: "tp-1", ToolName: "Bash" },
-            { RequestID: "tp-2", ToolName: "Bash" },
+            { requestId: "tp-1", toolName: "Bash" },
+            { requestId: "tp-2", toolName: "Bash" },
           ],
-          askUserQuestions: [],
-        };
+        });
       return submit();
     });
     const clientRef = { current: { request } as never };

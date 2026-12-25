@@ -36,6 +36,9 @@
 import { configure } from "@testing-library/react";
 import { beforeEach } from "vitest";
 
+import { resetPhoneNavMemory } from "@/components/console/phoneNav";
+import { resetKeptScroll } from "@/components/console/phoneScroll";
+import { resetKeptState } from "@/lib/keptState";
 import { invalidateRosters } from "@/lib/rosterFetch";
 
 class MemoryStorage implements Storage {
@@ -179,7 +182,12 @@ configure({ asyncUtilTimeout: 5_000 });
 //
 // IndexedDB 这里不装：jsdom 没有它，本地存储于是按「不可用」静默退回每次联网；要测
 // 本地存储的用例自己装一份 fake-indexeddb。
+//
+// 手机各顶层页的来处、筛选与滚动位置也是模块级的，同样从头开始。
 beforeEach(async () => {
+  resetPhoneNavMemory();
+  resetKeptScroll();
+  resetKeptState();
   invalidateRosters(null);
   const identity = await import("@/hooks/use-me");
   // 整个替掉 use-me 的用例文件（vi.mock 不带 importOriginal）没有身份状态可清。
