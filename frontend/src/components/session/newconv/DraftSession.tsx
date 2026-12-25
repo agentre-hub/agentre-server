@@ -204,12 +204,18 @@ export function DraftSession({
   */
   const [focusAtOpen] = useState(() => document.activeElement);
   const rootRef = useRef<HTMLDivElement>(null);
+  /** 当场聚焦：编辑器自己的聚焦命令晚一帧，会关掉这期间又打开的选择层。 */
+  const focusComposer = useCallback(
+    () =>
+      rootRef.current
+        ?.querySelector<HTMLElement>("[contenteditable='true']")
+        ?.focus(),
+    [],
+  );
   useEffect(() => {
     if (!composerModule || focusIsTaken(focusAtOpen)) return;
-    rootRef.current
-      ?.querySelector<HTMLElement>("[contenteditable='true']")
-      ?.focus();
-  }, [composerModule, focusAtOpen]);
+    focusComposer();
+  }, [composerModule, focusAtOpen, focusComposer]);
   /**
    * 输入框整条草稿的句柄（那句话 + 贴的图）。
    *
@@ -227,13 +233,11 @@ export function DraftSession({
   }, []);
   /** 「重试」= 把输入框里此刻那一句再按一次发送（见 ComposerSubmitHandle）。 */
   const submitRef = useRef<ComposerSubmitHandle>(null);
-  /** 选完 Agent、项目或设备：接着写，不停在选择按钮上（再按空格会又打开它）。 */
-  const focusComposer = () => submitRef.current?.focus();
   /** 刚建好的项目。对话框开着时焦点出不去：等它随这次更新关上，再放回输入框。 */
   const [createdProject, setCreatedProject] = useState("");
   useEffect(() => {
-    if (createdProject) submitRef.current?.focus();
-  }, [createdProject]);
+    if (createdProject) focusComposer();
+  }, [createdProject, focusComposer]);
   /**
    * 「只影响这一次」手动指定的设备指纹；null = 由派发函数按顺序挑（手动 › 项目默认 ›
    * 账号设备顺序）。手动那台之后跑不了时服务端退回下一级，不用这边清。
@@ -806,6 +810,7 @@ export function DraftSession({
 
   const busy = starting !== null;
   // 交出去的那一段什么都改不了，选择按钮不摆。
+  // 选完就把焦点放回输入框，接着写；停在按钮上，再按空格会又打开它。
   const chips = busy ? null : (
     <>
       <BackDismissTrigger>

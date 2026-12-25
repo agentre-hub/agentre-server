@@ -795,6 +795,15 @@ describe("选完之后焦点回到输入框，能接着写", () => {
     await backInEditor();
   });
 
+  it("选完马上打开另一个选择列表：不被迟到的聚焦关掉", async () => {
+    await openPage();
+    const project = await projectChip();
+    await pick(agentChip, "Docs Agent");
+    fireEvent.click(project);
+    await act(() => new Promise((done) => setTimeout(done, 100)));
+    expect(screen.getByRole("listbox")).toBeTruthy();
+  });
+
   it("按 Esc 没选：焦点回到原来的按钮", async () => {
     await openPage();
     const chip = await agentChip();
