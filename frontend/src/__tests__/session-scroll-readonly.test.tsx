@@ -39,7 +39,7 @@ function transcriptReadOnly(status: SessionViewStatus) {
           decisions: {
             transcriptPorts: {},
             panelPorts: {},
-            waiters: { toolPermissions: [], askUserQuestions: [] },
+            waiters: [],
           },
           send: { failedSends: [] },
           onReconnect: () => {},
