@@ -1,4 +1,8 @@
 {
+  "toolWindows": {
+    "outline": "Outline",
+    "sessionInfo": "Session info"
+  },
   "composerControls": {
     "modelTarget": "Provider and model",
     "permissionUnavailable": "This machine cannot list permission modes right now",

@@ -1,0 +1,360 @@
+/**
+ * 控制台会话页的右侧栏：桌面宽度用共享骨架（图标条、停靠、浮动、最大化、布局记忆），
+ * 大纲与会话信息只读已保存的会话内容。
+ */
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { ThemeProvider } from "@agentre-hub/agentre-ui";
+import { MemoryRouter } from "react-router-dom";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import SessionDetailView from "@/components/session/SessionDetailView";
+import {
+  loadMirrorTail,
+  type MirrorSessionItem,
+} from "@/components/session/sessionMirror";
+import {
+  consoleToolWindowLayout,
+  TOOL_WINDOW_LAYOUT_KEY,
+} from "@/components/session/toolwindows/layout";
+import {
+  conversationCreatedAt,
+  sessionUsageTotals,
+} from "@/components/session/toolwindows/session-info";
+import type { SessionEventFrame } from "@/components/session/transcriptFrame";
+import { useIsMobile } from "@/components/use-is-mobile";
+import { useRelayChannel } from "@/hooks/use-relay";
+import i18n from "@/i18n";
+import { api } from "@/lib/api";
+import { makeDevice, makeMirrorRow, makeReviewList } from "./review-fixtures";
+
+vi.mock("@/lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api")>();
+  return { ...actual, api: vi.fn() };
+});
+vi.mock("@/lib/accountChannel", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/accountChannel")>();
+  return { ...actual, startAccountChannel: vi.fn(() => ({ stop: () => {} })) };
+});
+vi.mock("@/hooks/use-relay", () => ({ useRelayChannel: vi.fn() }));
+vi.mock("@/components/session/sessionMirror", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/components/session/sessionMirror")>();
+  return { ...actual, loadMirrorTail: vi.fn() };
+});
+vi.mock("@/components/use-is-mobile", () => ({
+  useIsMobile: vi.fn(() => false),
+}));
+
+const mockedApi = vi.mocked(api);
+const mockedTail = vi.mocked(loadMirrorTail);
+
+// 2024-11-29T21:20:00.000Z
+const CREATED_AT = 1_732_915_200_000;
+const CONV = `${CREATED_AT.toString(16)
+  .padStart(12, "0")
+  .replace(/^(.{8})/, "$1-")}-7000-8000-00000000c001`;
+
+let seq = 0;
+function frame(event: Record<string, unknown>): SessionEventFrame {
+  seq += 1;
+  return {
+    seq,
+    event,
+    sessionId: 1,
+    createtime: CREATED_AT + seq * 60_000,
+  } as unknown as SessionEventFrame;
+}
+
+function turns(): SessionEventFrame[] {
+  return [
+    frame({ kind: "user_message", text: "修一下导出" }),
+    frame({ kind: "text_delta", text: "改好了" }),
+    frame({
+      kind: "usage_recorded",
+      dedupeId: "u1",
+      model: "claude-sonnet-4-6",
+      inputTokens: 1200,
+      outputTokens: 300,
+      cacheReadTokens: 9000,
+    }),
+    frame({ kind: "done", model: "claude-sonnet-4-6" }),
+    frame({ kind: "user_message", text: "再补一条测试" }),
+    frame({ kind: "text_delta", text: "补好了" }),
+    frame({ kind: "done", model: "claude-sonnet-4-6" }),
+  ];
+}
+
+function mirrorTail(events: SessionEventFrame[], hasBefore = false) {
+  mockedTail.mockResolvedValue({
+    events,
+    lastSeq: seq,
+    oldestSeq: 1,
+    hasBefore,
+    frameCount: events.length,
+  });
+}
+
+/** 设备离线、中继没连上：窗口只有已保存的内容可用。 */
+function offline() {
+  vi.mocked(useRelayChannel).mockReturnValue({
+    client: null,
+    relayState: "disconnected",
+    relayTicket: null,
+    relayTicketError: null,
+    handshakeRejection: null,
+    reconnect: vi.fn(),
+  } as unknown as ReturnType<typeof useRelayChannel>);
+  mockedApi.mockImplementation(async (path: string) => {
+    if (path === "/v1/devices")
+      return { devices: [makeDevice({ online: false })] };
+    if (path === "/v1/workspace/agents")
+      return { agents: [{ sync_id: "agent-coder", name: "后端工程师" }] };
+    if (path === "/v1/workspace/projects") return { projects: [] };
+    if (path === "/v1/engine/providers") return { providers: [] };
+    if (path === "/v1/engine/profiles") return { profiles: [] };
+    if (path === "/v1/reviews") return makeReviewList([]);
+    return {};
+  });
+}
+
+function view(row: Partial<MirrorSessionItem> = {}) {
+  return (
+    <ThemeProvider>
+      <MemoryRouter initialEntries={["/chat"]}>
+        <SessionDetailView
+          deviceId={1}
+          conversationId={row.conversation_id ?? CONV}
+          initialRow={makeMirrorRow({
+            conversation_id: CONV,
+            agent_sync_id: "agent-coder",
+            ...row,
+          })}
+          form="embedded"
+        />
+      </MemoryRouter>
+    </ThemeProvider>
+  );
+}
+
+const icon = (name: string) =>
+  within(screen.getByTestId("tool-window-strip")).getByRole("button", { name });
+const shownWindow = (id: string) =>
+  document.querySelector<HTMLElement>(`[data-tool-window="${id}"]`);
+
+beforeEach(async () => {
+  vi.mocked(useIsMobile).mockReturnValue(false);
+  localStorage.clear();
+  consoleToolWindowLayout.rehydrate();
+  mockedApi.mockReset();
+  mockedTail.mockReset();
+  seq = 0;
+  await i18n.changeLanguage("zh-CN");
+  offline();
+  mirrorTail(turns());
+});
+
+describe("右侧栏骨架", () => {
+  it("图标条只列接上了数据的窗口：大纲、审阅、会话信息；第一次打开时收着", async () => {
+    render(view());
+    const strip = await screen.findByTestId("tool-window-strip");
+    expect(
+      within(strip)
+        .getAllByRole("button")
+        .map((b) => b.getAttribute("aria-label")),
+    ).toEqual(["大纲", "审阅", "会话信息"]);
+    expect(document.querySelector("[data-tool-window]")).toBeNull();
+  });
+
+  it("对话自己画内容页，工具窗与图标条在它旁边", async () => {
+    render(view());
+    const strip = await screen.findByTestId("tool-window-strip");
+    fireEvent.click(icon("大纲"));
+
+    const root = screen.getByTestId("session-detail-view");
+    expect(root.hasAttribute("data-own-sheet")).toBe(true);
+    const sheet = root.querySelector<HTMLElement>(".content-sheet")!;
+    expect(
+      sheet.contains(screen.getByTestId("session-detail-transcript")),
+    ).toBe(true);
+    expect(sheet.contains(strip)).toBe(false);
+    expect(sheet.contains(shownWindow("outline"))).toBe(false);
+  });
+
+  it("开着什么、放在哪、怎么放存在浏览器本地，刷新后照旧", async () => {
+    const first = render(view());
+    await screen.findByTestId("tool-window-strip");
+    fireEvent.click(icon("大纲"));
+    fireEvent.click(icon("会话信息"));
+    act(() => consoleToolWindowLayout.getState().setMode("outline", "float"));
+    first.unmount();
+    expect(localStorage.getItem(TOOL_WINDOW_LAYOUT_KEY)).not.toBeNull();
+
+    act(() => consoleToolWindowLayout.rehydrate());
+    render(view());
+    await screen.findByTestId("tool-window-strip");
+    expect(shownWindow("outline")?.dataset.floating).toBe("true");
+    expect(shownWindow("sessionInfo")).toBeTruthy();
+  });
+
+  it("有项目与没有项目的对话，右侧各记一份", async () => {
+    const { rerender } = render(view({ project_sync_id: "p1" }));
+    await screen.findByTestId("tool-window-strip");
+    fireEvent.click(icon("大纲"));
+    expect(shownWindow("outline")).toBeTruthy();
+
+    rerender(view({ conversation_id: `${CONV.slice(0, -1)}2` }));
+    expect(shownWindow("outline")).toBeNull();
+    fireEvent.click(icon("会话信息"));
+
+    rerender(view({ project_sync_id: "p1" }));
+    expect(shownWindow("outline")).toBeTruthy();
+    expect(shownWindow("sessionInfo")).toBeNull();
+  });
+
+  it("布局里不认识的窗口不显示，记录留着", async () => {
+    localStorage.setItem(
+      TOOL_WINDOW_LAYOUT_KEY,
+      JSON.stringify({
+        state: {
+          slotOf: { "app:gone": "rightBottom" },
+          shown: { rightBottom: "app:gone" },
+        },
+      }),
+    );
+    consoleToolWindowLayout.rehydrate();
+    render(view({ project_sync_id: "p1" }));
+    await screen.findByTestId("tool-window-strip");
+    expect(document.querySelector("[data-tool-window]")).toBeNull();
+    fireEvent.click(icon("大纲"));
+
+    const saved = JSON.parse(localStorage.getItem(TOOL_WINDOW_LAYOUT_KEY)!);
+    expect(saved.state.slotOf["app:gone"]).toBe("rightBottom");
+    expect(saved.state.shown).toMatchObject({
+      rightTop: "outline",
+      rightBottom: "app:gone",
+    });
+  });
+
+  it("焦点在窗口里：Esc 回到输入框、最大化组合键切换；⇧Esc 归浏览器，不拦", async () => {
+    render(view());
+    await screen.findByTestId("tool-window-strip");
+    fireEvent.click(icon("大纲"));
+    const frame = shownWindow("outline")!;
+    expect(document.activeElement).toBe(frame);
+
+    const maximize = { key: "'", code: "Quote", ctrlKey: true, shiftKey: true };
+    fireEvent.keyDown(frame, maximize);
+    expect(shownWindow("outline")?.dataset.maximized).toBe("true");
+    fireEvent.keyDown(shownWindow("outline")!, maximize);
+    expect(shownWindow("outline")?.dataset.maximized).toBe("false");
+
+    // fireEvent 返回 false = 有人 preventDefault 了。
+    expect(
+      fireEvent.keyDown(shownWindow("outline")!, {
+        key: "Escape",
+        shiftKey: true,
+      }),
+    ).toBe(true);
+    expect(fireEvent.keyDown(shownWindow("outline")!, { key: "Escape" })).toBe(
+      false,
+    );
+  });
+
+  it("手机宽度没有图标条与工具窗，对话不另画内容页", async () => {
+    vi.mocked(useIsMobile).mockReturnValue(true);
+    act(() => consoleToolWindowLayout.getState().show("outline"));
+    render(view());
+    await screen.findByText("改好了");
+    expect(screen.queryByTestId("tool-window-strip")).toBeNull();
+    expect(document.querySelector("[data-tool-window]")).toBeNull();
+    expect(document.querySelector(".content-sheet")).toBeNull();
+  });
+});
+
+describe("大纲（设备离线）", () => {
+  it("按轮列出用户消息，点一条把转录滚过去", async () => {
+    render(view());
+    await screen.findByText("改好了");
+    fireEvent.click(icon("大纲"));
+    const outline = within(shownWindow("outline")!);
+    expect(outline.getByText("修一下导出")).toBeTruthy();
+    expect(outline.getByText("第 2 轮").closest("[data-turns]")).toMatchObject({
+      dataset: { turns: "exact" },
+    });
+
+    const scrolled: (string | null)[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this.getAttribute("data-message-id"));
+    };
+    try {
+      fireEvent.click(outline.getByText("再补一条测试"));
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+    const row = screen
+      .getByTestId("session-detail-transcript")
+      .querySelector(`[data-message-id="${scrolled[0]}"]`);
+    expect(row?.textContent).toContain("再补一条测试");
+  });
+
+  it("只载入了后面一段时，不说「第 N 轮」", async () => {
+    mirrorTail(turns(), true);
+    render(view());
+    await screen.findByText("改好了");
+    fireEvent.click(icon("大纲"));
+    const holder = shownWindow("outline")!.querySelector("[data-turns]")!;
+    expect(holder.getAttribute("data-turns")).toBe("partial");
+    expect(holder.className).toContain(
+      "data-[turns=partial]:[&_[data-testid=outline-time-row]>span:nth-child(3)]:hidden",
+    );
+  });
+});
+
+describe("会话信息（设备离线）", () => {
+  const row = (key: string) =>
+    screen.queryByTestId(`session-info-row-${key}`)?.textContent;
+
+  it("显示已保存内容里有的，取不到的整行不出现，没有「复制启动命令」", async () => {
+    render(view());
+    await screen.findByText("改好了");
+    fireEvent.click(icon("会话信息"));
+
+    expect(row("agent")).toContain("后端工程师");
+    expect(row("model")).toContain("claude-sonnet-4-6");
+    expect(row("created")).toContain(new Date(CREATED_AT).toLocaleString());
+    expect(row("created")).toContain("2 轮");
+    expect(row("usage")).toMatch(/1\.2k.*300.*9(\.0)?k/i);
+    for (const key of ["engine", "memory", "location", "cliSession"])
+      expect(row(key)).toBeUndefined();
+    expect(
+      within(shownWindow("sessionInfo")!).queryByText(/启动命令/),
+    ).toBeNull();
+  });
+
+  it("历史没全载入时，不报轮数与累计用量", async () => {
+    mirrorTail(turns(), true);
+    render(view());
+    await screen.findByText("改好了");
+    fireEvent.click(icon("会话信息"));
+    expect(row("created")).not.toMatch(/\d 轮/);
+    expect(row("usage")).toBeUndefined();
+  });
+
+  it("创建时间取自会话号；不是 v7 的认不出", () => {
+    expect(conversationCreatedAt(CONV)).toBe(CREATED_AT);
+    expect(
+      conversationCreatedAt("0193a000-0000-4000-8000-00000000c001"),
+    ).toBeNull();
+    expect(conversationCreatedAt("42")).toBeNull();
+  });
+
+  it("累计用量：同一笔重送只算一次，子代理也算；一笔都没有是 null", () => {
+    const usage = (dedupeId: string, inputTokens: number, subagent = false) =>
+      frame({ kind: "usage_recorded", dedupeId, inputTokens, subagent });
+    expect(
+      sessionUsageTotals([usage("a", 10), usage("a", 10), usage("b", 5, true)]),
+    ).toEqual({ input: 15, output: 0, cacheHits: 0 });
+    expect(sessionUsageTotals([frame({ kind: "done" })])).toBeNull();
+  });
+});

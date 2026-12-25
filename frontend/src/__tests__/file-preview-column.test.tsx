@@ -75,6 +75,26 @@ describe("控制台的预览栏", () => {
     expect(column.className).toContain("bg-field-fill");
   });
 
+  /* 右侧工具窗拉宽时编辑区变窄：预览让出宽度，不把对话挤没。 */
+  it("Given 编辑区够宽 / 变窄 / 两边放不下，Then 预览 420px / 最多六成且给对话留 280px / 盖住对话", async () => {
+    renderColumn();
+
+    await screen.findByText("正文");
+    const classes = screen
+      .getByTestId("session-file-preview")
+      .className.split(" ");
+    expect(classes).toEqual(
+      expect.arrayContaining([
+        "w-[420px]",
+        "max-w-[min(60%,calc(100%-280px))]",
+        "@max-[560px]/session-body:absolute",
+        "@max-[560px]/session-body:inset-0",
+        "@max-[560px]/session-body:w-full",
+        "@max-[560px]/session-body:max-w-none",
+      ]),
+    );
+  });
+
   it("没有当前标签时整栏不渲染 —— 转录回到全宽由父级据此判定", () => {
     renderColumn({ activePath: null, tabs: [] });
 

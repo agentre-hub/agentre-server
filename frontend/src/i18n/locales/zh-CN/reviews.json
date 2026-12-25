@@ -18,7 +18,6 @@
   },
   "side": {
     "tabLabel": "审阅",
-    "close": "关闭审阅",
     "back": "返回对话",
     "arrangeUnavailable": {
       "offline": "还没连上承载这条会话的机器，暂时无法整理成审阅",

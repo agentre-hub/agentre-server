@@ -593,7 +593,11 @@ overflow-y-auto px-4 py-5 md:px-8 md:py-6`; each page owns its own `mx-auto w-fu
 max-w-[1200px]` column inside it. Pages that fill the sheet themselves pass **`flush`**:
 `main` then drops its padding and its scrollbar (`overflow-hidden`) and the page bands the
 space itself. Chat, Issues, Org and the full-screen session detail do this — that, not a
-negative margin, is how they sit flush against the sheet's edges.
+negative margin, is how they sit flush against the sheet's edges. A page that draws its own
+sheet marks its root **`data-own-sheet`**: on desktop the shell then drops its background,
+radius, shadow and margin (`has-[[data-own-sheet]]:…`) and leaves the bare chrome. Only the
+open conversation does this, because its tool windows sit beside the conversation as sheets
+of their own; loading and not-found keep the shell's sheet.
 
 ### The phone's bottom menu
 
@@ -866,7 +870,10 @@ bottom 888).
   `aria-modal` dialog role. Opening a file pushes one same-URL history entry with a marker in
   `location.state`. The back button and system `popstate` both close only the layer and keep
   the conversation tabs; closing the last tab pops that entry. A stale marker with no tabs
-  counts as closed. Desktop keeps the 420px right column and adds no history entries.
+  counts as closed. Desktop puts the preview in a right column inside the conversation's sheet and adds no
+  history entries: 420px, at most 60% of that sheet, always leaving the conversation 280px;
+  when the sheet is under 560px (tool windows dragged wide) the preview covers the
+  conversation until its tab is closed.
   A message you just sent is in the transcript at once, before `runtime.run` answers: its
   row is drawn by `PendingSendBubble state="sending"` (through `Transcript`'s
   `sendingRow`), the typing dots follow it and the header turns Running; Stop is offered
@@ -881,6 +888,41 @@ only once `runtime.run` answers, since before that there is no turn to stop. The
   end. See below. Approvals are **not** repeated
   here: the transcript already renders the card, and `interactiveRequestIds` dedupes the two
   sources.
+
+### The conversation's right sidebar
+
+At desktop width the conversation is wrapped in the shared tool window skeleton
+(`ToolWindowLayout`): the icon strip on the chrome at the far right, windows docked on the
+right or at the bottom, floating, or maximised. The skeleton, menus and window contents
+belong to the shared package; `components/session/toolwindows/` holds only what is the
+console's:
+
+- **`index.tsx` — `useConsoleToolWindows(session)`** is the one list of windows, used by the
+  desktop strip and by the phone. A window is one file exporting `useXxxWindow(session)`,
+  registered there. Outline, review and session info are registered, and all three read only
+  saved conversation content, so they work with the device offline. A window whose data is
+  not wired is not listed — no placeholder.
+- **`session.ts` — `ConsoleToolWindowSession`** is everything `SessionDetailView` hands over.
+  Window contents take props, not context: kept-alive content renders in a layer above the
+  routes and cannot see the page's context.
+- **`layout.ts`** stores the layout in this browser (`agentre.console.toolWindowLayout`), one
+  for all conversations; the right side is remembered separately for conversations without a
+  project. Default order and slots match the desktop app; the first visit shows nothing open.
+  A saved window that is not in the list keeps its record without being shown.
+- **Shortcuts** are bound only where browsers do not claim the keys: with focus in a window,
+  `Esc` returns to the composer and `⇧⌘'` / `Ctrl+Shift+'` maximises. The rest of the desktop
+  set is not bound (`ConsoleToolWindowLayout.tsx` lists which browser feature owns each).
+- **`KeepAliveProvider` sits above the routes** in `App.tsx`: switching conversations blanks
+  the detail before the next one mounts, and leaving `/chat` unmounts the page, so anywhere
+  lower would drop embedded pages. `AccountContent` removes kept content the moment the
+  account signs out or changes.
+
+Session info shows what is known and omits the rest: the pinned engine profile, carried
+memory and working location are never sent to the browser; turn count and total usage appear
+only once the whole history is loaded.
+
+On the phone the skeleton draws no strip and no windows; the header's 「审阅」 opens the
+review window as a full-screen layer that takes one history entry.
 
 ### The composer
 

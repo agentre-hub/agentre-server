@@ -18,7 +18,6 @@
   },
   "side": {
     "tabLabel": "Review",
-    "close": "Close review",
     "back": "Back to conversation",
     "arrangeUnavailable": {
       "offline": "Not connected to the machine that runs this conversation, so it can't be asked to prepare a review right now",

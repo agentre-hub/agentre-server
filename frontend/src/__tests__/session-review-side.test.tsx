@@ -31,6 +31,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import SessionDetailView from "@/components/session/SessionDetailView";
 import { useArrangeReview } from "@/components/session/SessionReviewPanel";
+import { consoleToolWindowLayout } from "@/components/session/toolwindows/layout";
 import { useIsMobile } from "@/components/use-is-mobile";
 import {
   useRelayChannel,
@@ -407,8 +408,14 @@ async function renderDetail(form: "embedded" | "page" = "embedded") {
   return view;
 }
 
+/** 桌面是图标条上的图标，手机是页头那颗。 */
 function toolButton() {
-  return screen.findByTestId("tool-window-btn-review");
+  return screen.findByRole("button", { name: "审阅" });
+}
+
+/** 桌面右侧那扇审阅窗。 */
+function pane() {
+  return document.querySelector<HTMLElement>('[data-tool-window="review"]');
 }
 
 async function openPanel() {
@@ -472,6 +479,7 @@ beforeEach(async () => {
   vi.mocked(useIsMobile).mockReturnValue(false);
   sessionStorage.clear();
   localStorage.clear();
+  consoleToolWindowLayout.rehydrate();
   resetArranging();
   resetSentDeliveryKeys();
   resetLiveSessionsCache();
@@ -500,16 +508,17 @@ describe("「审阅」工具窗：登记与圆点", () => {
 
     const btn = await toolButton();
     expect(btn.getAttribute("aria-pressed")).toBe("false");
-    expect(screen.queryByTestId("tool-window-pane")).toBeNull();
+    expect(pane()).toBeNull();
 
     fireEvent.click(btn);
-    await screen.findByTestId("tool-window-pane");
+    expect(pane()).toBeTruthy();
     expect(btn.getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(btn);
-    expect(screen.queryByTestId("tool-window-pane")).toBeNull();
+    expect(pane()).toBeNull();
     fireEvent.click(btn);
-    fireEvent.click(await screen.findByTestId("tool-window-close"));
-    expect(screen.queryByTestId("tool-window-pane")).toBeNull();
+    fireEvent.click(within(pane()!).getByRole("button", { name: "隐藏" }));
+    expect(pane()).toBeNull();
+    expect(document.activeElement).toBe(btn);
 
     fireEvent.click(btn);
     fireEvent.click(await screen.findByTestId("side-review-code-file"));
@@ -534,7 +543,7 @@ describe("「审阅」工具窗：登记与圆点", () => {
       expect(callsTo("/v1/agent-sessions/lookup")).toBeGreaterThan(0),
     );
     await settle();
-    expect(screen.queryByTestId("tool-window-dot-review")).toBeNull();
+    expect(screen.queryByTestId("tool-window-alert-dot")).toBeNull();
 
     env.rows = [
       makeMirrorRow({
@@ -544,12 +553,12 @@ describe("「审阅」工具窗：登记与圆点", () => {
       }),
     ];
     emitSignal(AccountChannelMirrorChanged);
-    expect(await screen.findByTestId("tool-window-dot-review")).toBeTruthy();
+    expect(await screen.findByTestId("tool-window-alert-dot")).toBeTruthy();
 
     env.reviews = makeReviewList([{ ...review, status: "merged" }], "2.1");
     emitSignal(AccountChannelSyncVersion);
     await waitFor(() =>
-      expect(screen.queryByTestId("tool-window-dot-review")).toBeNull(),
+      expect(screen.queryByTestId("tool-window-alert-dot")).toBeNull(),
     );
   });
 
@@ -565,7 +574,7 @@ describe("「审阅」工具窗：登记与圆点", () => {
     await renderDetail();
     await waitFor(() => expect(callsTo("/v1/reviews")).toBeGreaterThan(0));
     await settle();
-    expect(screen.queryByTestId("tool-window-dot-review")).toBeNull();
+    expect(screen.queryByTestId("tool-window-alert-dot")).toBeNull();
 
     env.reviews = makeReviewList(
       [
@@ -584,7 +593,7 @@ describe("「审阅」工具窗：登记与圆点", () => {
       "2.1",
     );
     emitSignal(AccountChannelSyncVersion);
-    expect(await screen.findByTestId("tool-window-dot-review")).toBeTruthy();
+    expect(await screen.findByTestId("tool-window-alert-dot")).toBeTruthy();
   });
 
   // page 形态外面还有外壳：侧栏角标读的是同一份列表。
@@ -1068,7 +1077,6 @@ describe("手机形态", () => {
 });
 
 async function openPanelIfClosed() {
-  if (!screen.queryByTestId("tool-window-pane"))
-    fireEvent.click(await toolButton());
+  if (!pane()) fireEvent.click(await toolButton());
   await screen.findByTestId("side-review-organize");
 }

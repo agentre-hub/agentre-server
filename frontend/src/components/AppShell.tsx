@@ -51,6 +51,10 @@ export function IdentityUnstableStrip() {
   );
 }
 
+/** 内容页由里面的页面自己画时（`data-own-sheet`）收回壳那张纸的底色、圆角、投影与缝。 */
+const OWN_SHEET =
+  "has-[[data-own-sheet]]:m-0 has-[[data-own-sheet]]:overflow-visible has-[[data-own-sheet]]:rounded-none has-[[data-own-sheet]]:bg-transparent has-[[data-own-sheet]]:shadow-none";
+
 /**
  * 账号级控制台的外壳：桌面 224px SideNav（R969Y：Brand / 导航项 / 账号区）+ 52px
  * TopBar（title 槽 + right 槽 + AppControls）+ 主区；移动（≤767px）主导航是底部的
@@ -432,12 +436,15 @@ export default function AppShell({
             内容页的底色。
 
             content-sheet 带 overflow-hidden 裁圆角，所以滚动放在里面的 main。
+
+            页里的内容带 data-own-sheet（开着的会话）时壳不画这张纸：对话与它旁边的工具窗
+            各是一张，由那一页自己画，壳只让出外框。
           */}
             <div
               data-testid="app-sheet"
               className={cn(
                 "flex min-h-0 min-w-0 flex-1 flex-col",
-                isMobile ? "bg-sheet" : "content-sheet",
+                isMobile ? "bg-sheet" : cn("content-sheet", OWN_SHEET),
               )}
             >
               <main
@@ -445,7 +452,10 @@ export default function AppShell({
                 className={cn(
                   "min-h-0 min-w-0 flex-1",
                   flush
-                    ? "overflow-hidden"
+                    ? cn(
+                        "overflow-hidden",
+                        !isMobile && "has-[[data-own-sheet]]:overflow-visible",
+                      )
                     : // 底边至少让开 home indicator：手机普通页的最后一行原本压在
                       // 那条横条下面。桌面 env() 为 0，md:py-6 照旧。
                       cn(

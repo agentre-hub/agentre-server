@@ -1,7 +1,10 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
+import { createRef } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import Transcript from "@/components/session/Transcript";
+import Transcript, {
+  type TranscriptHandle,
+} from "@/components/session/Transcript";
 import {
   createTranscriptProjector,
   reduceFrames,
@@ -489,6 +492,58 @@ describe("转录的行虚拟化", () => {
     expect(container.querySelectorAll("[data-index]").length).toBeGreaterThan(
       0,
     );
+    host.remove();
+  });
+
+  it("大纲跳转：开窗时交给虚拟器滚到那一条（它可能还没挂上 DOM）；没载入的不动", () => {
+    const messages = reduceFrames(
+      Array.from({ length: 60 }, (_, i) =>
+        f({ kind: "user_message", text: `行${i}` }),
+      ),
+      1,
+    );
+    const host = document.createElement("div");
+    for (const [prop, value] of [
+      ["clientHeight", 600],
+      ["clientWidth", 800],
+      ["offsetHeight", 600],
+      ["offsetWidth", 800],
+      ["scrollHeight", 100_000],
+    ] as const) {
+      Object.defineProperty(host, prop, { configurable: true, value });
+    }
+    // 每一行实测 100px 高（jsdom 量出来都是 0）。
+    const rowHeight = vi
+      .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+      .mockReturnValue(100);
+    const scrollTo = vi.fn();
+    host.scrollTo = scrollTo as never;
+    document.body.append(host);
+    const ref = createRef<TranscriptHandle>();
+    const { container } = render(
+      <Transcript
+        ref={ref}
+        messages={messages}
+        sessionId={1}
+        getScrollElement={() => host}
+      />,
+    );
+    // 列表上面还压着 116px 的东西（状态横幅）。
+    container.querySelector("[data-transcript-spacer]")!.getBoundingClientRect =
+      () => new DOMRect(0, 116, 800, 6_000);
+    const lastTop = () =>
+      (scrollTo.mock.calls.at(-1)![0] as ScrollToOptions).top!;
+
+    scrollTo.mockClear();
+    act(() => ref.current!.scrollToMessage(9_999));
+    expect(scrollTo).not.toHaveBeenCalled();
+
+    // 第一条：横幅的高度算进去，再让开上沿 18px 的渐隐。
+    act(() => ref.current!.scrollToMessage(messages[0].id));
+    expect(lastTop()).toBe(98);
+    act(() => ref.current!.scrollToMessage(messages[30].id));
+    expect(lastTop()).toBeGreaterThan(98);
+    rowHeight.mockRestore();
     host.remove();
   });
 });

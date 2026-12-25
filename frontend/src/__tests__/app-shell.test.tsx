@@ -11,6 +11,7 @@
  */
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -1076,6 +1077,22 @@ describe("外框 + 内容页", () => {
     expect(sheet().parentElement!.className).not.toMatch(/(^|\s)pt-2(\s|$)/);
     expect(screen.getByTestId("app-topbar").contains(sheet())).toBe(false);
     expect(screen.getByRole("navigation").contains(sheet())).toBe(false);
+  });
+
+  it("桌面：页面自己画内容页时，壳收回那张纸的底色、圆角、投影与缝；手机不受影响", () => {
+    const own = "has-[[data-own-sheet]]:";
+    renderShell(<AppShell flush>body</AppShell>);
+    for (const cls of ["m-0", "bg-transparent", "rounded-none", "shadow-none"])
+      expect(sheet().className).toContain(own + cls);
+    expect(screen.getByRole("main").className).toContain(
+      `${own}overflow-visible`,
+    );
+    cleanup();
+
+    mockMobileViewport();
+    renderShell(<AppShell flush>body</AppShell>);
+    expect(sheet().className).not.toContain(own);
+    expect(screen.getByRole("main").className).not.toContain(own);
   });
 
   it("手机：内容页铺满宽度，不留缝、不圆角；顶栏在外框上、底部菜单悬浮在页上", () => {

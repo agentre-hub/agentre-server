@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode, type RefObject } from "react";
+import { useMemo, type ReactNode, type Ref, type RefObject } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
@@ -22,7 +22,9 @@ import PendingSendBubble from "@/components/session/PendingSendBubble";
 import SendFailureBubble from "@/components/session/SendFailureBubble";
 import SessionStatusBanner from "@/components/session/SessionStatusBanner";
 import { TranscriptSessionId } from "@/components/session/transcriptFrame";
-import Transcript from "@/components/session/Transcript";
+import Transcript, {
+  type TranscriptHandle,
+} from "@/components/session/Transcript";
 import {
   selectPanelWaiters,
   type SessionDecisionPorts,
@@ -116,6 +118,8 @@ export interface SessionScrollBodyProps {
   dockDecisions?: boolean;
   /** 点击转录中审阅消息卡片的回调（打开侧边审阅并定位目标）。 */
   onOpenReviewMessage?: (target: ParsedReviewMessage) => void;
+  /** 大纲跳转用：把某一条滚到眼前。 */
+  transcriptRef?: Ref<TranscriptHandle>;
 }
 
 /**
@@ -164,6 +168,7 @@ export default function SessionScrollBody({
   send,
   dockDecisions = false,
   onOpenReviewMessage,
+  transcriptRef,
 }: SessionScrollBodyProps) {
   const { t } = useTranslation();
   const nav = useNavigate();
@@ -346,6 +351,7 @@ export default function SessionScrollBody({
                 </div>
               )}
             <Transcript
+              ref={transcriptRef}
               conversationId={conversationId}
               messages={messages}
               // 实况 cwd：转录里的文件路径靠它判「在不在 cwd 内」，判得出来才出

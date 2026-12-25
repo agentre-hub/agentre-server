@@ -1,4 +1,8 @@
 {
+  "toolWindows": {
+    "outline": "大纲",
+    "sessionInfo": "会话信息"
+  },
   "composerControls": {
     "modelTarget": "供应商与模型",
     "permissionUnavailable": "这台机器此刻列不出权限档位",

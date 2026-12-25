@@ -121,6 +121,10 @@ export interface TranscriptScrollback {
   jumpToBottom: () => void;
   /** 用户自己发了一条消息：重新跟住底部。 */
   pinToBottom: () => void;
+  /**
+   * 用户要去看某一条：滚动交给 `scroll`，之后不再自动跟到底部。滚完就在底部时照旧跟随。
+   */
+  scrollAway: (scroll: () => void) => void;
   /** 此刻在不在底部。输入带的上边界与药丸的可见性都读它。 */
   atBottom: boolean;
   /** 视口下沿那条消息；贴底 / 量不出来时为 null。 */
@@ -472,6 +476,26 @@ export function useTranscriptScrollback({
   }, []);
 
   /**
+   * 大纲里点一轮：先松开钉底再滚。写位置到它的 scroll 事件送到之间隔着一帧，流式输出
+   * 在这中间提交一次就会被钉回底部，所以不能等 onScroll 来松。
+   */
+  const scrollAway = useCallback((scroll: () => void) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    pinRef.current = false;
+    scroll();
+    lastTopRef.current = el.scrollTop;
+    // 更早的一页还在路上：前插补偿改从新位置算起，不然会把人带回原来那里。
+    if (restoreRef.current)
+      restoreRef.current = { height: el.scrollHeight, top: el.scrollTop };
+    const pinned =
+      el.scrollHeight - el.scrollTop - el.clientHeight <= AT_BOTTOM_SLACK;
+    pinRef.current = pinned;
+    setAtBottom(pinned);
+    setBottomVisibleId(pinned ? null : computeBottomVisibleMessageId(el));
+  }, []);
+
+  /**
    * 用户对这条滚动带动手了（滚轮 / 触摸 / 按键 / 摁下滚动条）。
    *
    * 记的是**时刻**而不是「这一下滚了多少」：浏览器把输入与它引起的滚动分成两拨事件
@@ -590,6 +614,7 @@ export function useTranscriptScrollback({
     noteUserScroll,
     jumpToBottom,
     pinToBottom,
+    scrollAway,
     atBottom,
     bottomVisibleId,
     earlier,
