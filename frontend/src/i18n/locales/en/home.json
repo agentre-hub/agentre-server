@@ -3,6 +3,7 @@
   "updating": "Updating",
   "failedCount_one": "{{count}} failed",
   "failedCount_other": "{{count}} failed",
+  "fresh": "No conversations yet",
   "waiting": {
     "none": "Nothing needs you",
     "unknown": "Waiting for you",
@@ -18,6 +19,10 @@
     "title": "In progress",
     "all": "All in progress",
     "failedWhat": "Couldn't load conversations in progress"
+  },
+  "recent": {
+    "title": "Recent conversations",
+    "all": "All conversations"
   },
   "device": {
     "all": "All devices",
@@ -39,7 +44,9 @@
     "dayTokens": "{{day}} tokens",
     "month": "This month",
     "week": "Tokens in the last 7 days",
-    "failedWhat": "Couldn't load usage"
+    "failedWhat": "Couldn't load usage",
+    "notEnabled": "Activity stats are off",
+    "enable": "Turn on"
   },
   "noDevice": {
     "title": "Connect a device first",

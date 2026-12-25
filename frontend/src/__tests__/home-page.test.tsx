@@ -28,6 +28,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AppShell from "@/components/AppShell";
 import { useRelayChannel } from "@/hooks/use-relay";
 import i18n from "@/i18n";
+import {
+  AccountChannelMirrorChanged,
+  startAccountChannel,
+} from "@/lib/accountChannel";
 import { api } from "@/lib/api";
 import {
   dispatchNewConversation,
@@ -125,6 +129,8 @@ const running = (id: string, over = {}) =>
   session(id, { lifecycle_state: "running", ...over });
 const unread = (id: string, over = {}) =>
   session(id, { last_read_at: 0, ...over });
+/** 看过的、没在跑的。 */
+const seen = (id: string, over = {}) => session(id, over);
 const failed = (id: string, over = {}) =>
   unread(id, { lifecycle_state: "failed", ...over });
 
@@ -462,6 +468,7 @@ describe("标题与待处理", () => {
   });
 
   it("没有事：写「没有要处理的」，不画卡片", async () => {
+    world.sessions = [seen("s1")];
     renderHome();
     await headline("没有要处理的");
     expect(screen.queryByTestId("attention-queue")).toBeNull();
@@ -656,16 +663,17 @@ describe("桌面宽度的三块", () => {
     expect(hrefs(autos)).toEqual(["/automations"]);
   });
 
-  it("今天没有自动化就没有这一块；没开活跃统计就没有用量", async () => {
+  it("今天没有自动化就没有这一块；没开活跃统计时用量给「去开启」", async () => {
     world.automations = [automation("a5", "没有计划")];
     world.usage = { status: "not_enabled" };
     world.bill = { status: "not_enabled" };
     renderHome();
     await block("设备");
-    await waitFor(() => {
-      noBlock("今天的自动化");
-      noBlock("用量");
-    });
+    const usage = await block("用量");
+    const enable = await within(usage).findByRole("link", { name: "去开启" });
+    expect(usage.textContent).toContain("还没开启活跃统计");
+    expect(enable.getAttribute("href")).toBe("/settings?section=privacy");
+    await waitFor(() => noBlock("今天的自动化"));
   });
 
   it("用量：今天的 Token、近七天每天一根、本月费用；悬停看那一天", async () => {
@@ -681,7 +689,8 @@ describe("桌面宽度的三块", () => {
     expect(callsTo("/v1/usage/overview", "range=7d")).toBe(1);
   });
 
-  it("手机上没有这三块，也不去读它们", async () => {
+  it("手机上内容够多时没有这三块，也不去读它们", async () => {
+    world.sessions = [unread("u1"), unread("u2"), running("r1")];
     world.automations = [automation("a1", "依赖更新检查", "0 18 * * *")];
     renderHome({ phone: true });
     await headline("没有要处理的");
@@ -690,6 +699,152 @@ describe("桌面宽度的三块", () => {
     noBlock("用量");
     expect(callsTo("/v1/usage/overview")).toBe(0);
     expect(callsTo("/v1/workspace/automations")).toBe(0);
+  });
+});
+
+describe("内容少的时候", () => {
+  const many = (n: number) =>
+    Array.from({ length: n }, (_, i) =>
+      seen(`s${i + 1}`, { last_message_at: NOW - (i + 1) * 60 * MIN }),
+    );
+  const ids = (from: number, to: number) =>
+    Array.from({ length: to - from + 1 }, (_, i) => `/chat/s${from + i}`);
+
+  it("只有事等我：旁边补最近对话，最多五条，不含等我的", async () => {
+    world.sessions = [waiting("w1"), ...many(9)];
+    renderHome();
+    await headline("1 件事等你");
+    const recent = await block("最近对话");
+    expect(rowHrefs(recent)).toEqual(ids(1, 5));
+    expect(
+      within(recent).getByRole("link", { name: "全部对话" }).textContent,
+    ).toBe("全部");
+  });
+
+  it("什么都没有：最近对话最多八条；手机五条，不能收起", async () => {
+    world.sessions = many(9);
+    const view = renderHome();
+    await headline("没有要处理的");
+    expect(rowHrefs(await block("最近对话"))).toEqual(ids(1, 8));
+    view.unmount();
+
+    renderHome({ phone: true });
+    const recent = await block("最近对话");
+    expect(rowHrefs(recent)).toEqual(ids(1, 5));
+    expect(within(recent).queryByRole("button")).toBeNull();
+  });
+
+  it("新结果与进行中合计不到三条才补，三块合计五条", async () => {
+    world.sessions = [unread("u1"), running("r1"), ...many(9)];
+    const view = renderHome();
+    expect(rowHrefs(await block("最近对话"))).toEqual(ids(1, 3));
+    expect(rowHrefs(await block("新结果"))).toEqual(["/chat/u1"]);
+    expect(rowHrefs(await block("进行中"))).toEqual(["/chat/r1"]);
+    view.unmount();
+
+    world.sessions = [unread("u1"), running("r1"), running("r2"), ...many(9)];
+    renderHome();
+    await waitFor(async () =>
+      expect(rowHrefs(await block("进行中"))).toHaveLength(2),
+    );
+    noBlock("最近对话");
+  });
+
+  it("进行中还没读到：先不摆最近对话", async () => {
+    world.sessions = many(3);
+    world.hang.add("/v1/agent-sessions?filter=running");
+    renderHome();
+    await waitFor(() =>
+      expect(callsTo("/v1/agent-sessions", "filter=all")).toBeGreaterThan(0),
+    );
+    await block("设备");
+    await act(async () => {});
+    noBlock("最近对话");
+  });
+
+  it("手机：待处理没有可列的，补自动化、用量、设备", async () => {
+    world.automations = [automation("a1", "依赖更新检查", "0 18 * * *")];
+    world.sessions = many(2);
+    renderHome({ phone: true });
+    await block("今天的自动化");
+    await block("用量");
+    await block("设备");
+    expect(
+      screen.getAllByRole("region").map((r) => r.getAttribute("aria-label")),
+    ).toEqual(["最近对话", "今天的自动化", "用量", "设备"]);
+  });
+
+  it("手机：有事等我时只补最近对话，那三块不摆也不读", async () => {
+    world.sessions = [waiting("w1"), ...many(2)];
+    renderHome({ phone: true });
+    await headline("1 件事等你");
+    await block("最近对话");
+    noBlock("设备");
+    noBlock("用量");
+    expect(callsTo("/v1/usage/overview")).toBe(0);
+  });
+
+  it("一条对话都没有：输入框展开、聚焦、不收起，不写「没有要处理的」", async () => {
+    renderHome();
+    await headline("要做什么？");
+    const editor = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>(
+        '[data-testid="session-detail-composer"] .ProseMirror',
+      );
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    await waitFor(() => expect(document.activeElement).toBe(editor));
+    fireEvent.keyDown(editor, { key: "Escape", keyCode: 27 });
+    fireEvent.pointerDown(document.body);
+    expect(editor.isConnected).toBe(true);
+    expect(document.body.textContent).not.toContain("没有要处理的");
+    noBlock("最近对话");
+    await block("设备");
+    await block("用量");
+  });
+
+  it("新账号写到一半时有了第一条对话：输入框与写的字都不动", async () => {
+    renderHome();
+    await headline("要做什么？");
+    const find = () =>
+      document.querySelector<
+        HTMLElement & {
+          editor?: { commands: { setContent: (v: string) => void } };
+        }
+      >('[data-testid="session-detail-composer"] .ProseMirror');
+    await waitFor(() => expect(find()).toBeTruthy());
+    const editor = find()!;
+    act(() => {
+      editor.editor?.commands.setContent("<p>写到一半</p>");
+    });
+
+    world.sessions = [running("r1")];
+    act(() =>
+      vi
+        .mocked(startAccountChannel)
+        .mock.calls.at(-1)![0]
+        .onRefresh(AccountChannelMirrorChanged),
+    );
+    await headline("没有要处理的");
+    await block("进行中");
+    expect(find()).toBe(editor);
+    expect(editor.textContent).toContain("写到一半");
+  });
+
+  it("手机上一条对话都没有：写「还没有对话」，那一行照常打开新建对话页", async () => {
+    renderHome({ phone: true });
+    await headline("还没有对话");
+    fireEvent.click(screen.getByTestId("new-conversation-entry"));
+    expect(path()).toBe("/chat?compose=1");
+  });
+
+  it("本机存的上一份说没有不算数；读不到时也不当成新账号", async () => {
+    await accountStore.put("roster-recent-sessions", "latest", []);
+    world.fail.add("/v1/agent-sessions?filter=all");
+    renderHome();
+    await within(await block("新结果")).findByRole("button", { name: "重试" });
+    await headline("没有要处理的");
   });
 });
 
@@ -823,6 +978,9 @@ describe("各种状态", () => {
 });
 
 describe("要做什么", () => {
+  beforeEach(() => {
+    world.sessions = [seen("s1")];
+  });
   const editable = () =>
     document.querySelector<
       HTMLElement & {

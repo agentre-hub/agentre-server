@@ -11,7 +11,7 @@ import { describeFailure } from "@/lib/describeFailure";
 /** 首页去别处的链接都带上它：手机上标记留在首页，那一页的页头给返回。 */
 export const FROM_HOME = phoneOpenedFrom(HOME_PATH);
 
-/** 标题右侧（手机在列表末尾）的去处。`label` 说清是什么的「全部」。 */
+/** 标题右侧或列表末尾的去处；手机上点按区不小于 44px。`label` 说清是什么的「全部」。 */
 export function HomeLink({
   to,
   label,
@@ -29,7 +29,7 @@ export function HomeLink({
       state={FROM_HOME}
       aria-label={label}
       className={cn(
-        "shrink-0 rounded text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:focus-outline",
+        "shrink-0 rounded text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:focus-outline max-md:flex max-md:min-h-11 max-md:items-center max-md:px-4",
         className,
       )}
     >
@@ -38,7 +38,7 @@ export function HomeLink({
   );
 }
 
-/** 桌面宽度的一块：标题、数、去处，下面是内容。 */
+/** 一块：标题、数、去处，下面是内容。 */
 export function HomeSection({
   title,
   count,
@@ -56,9 +56,9 @@ export function HomeSection({
   return (
     <section
       aria-label={title}
-      className={cn("flex min-w-0 flex-col", card && "flex-1 gap-1.5")}
+      className={cn("flex min-w-0 flex-col", card && "flex-1 md:gap-1.5")}
     >
-      <div className="flex h-7 items-center gap-2 px-4">
+      <div className="flex h-7 items-center gap-2 px-4 max-md:h-11 max-md:pr-0">
         <h2 className="truncate text-sm font-semibold">{title}</h2>
         {count != null ? <HomeCount>{count}</HomeCount> : null}
         <span className="flex-1" />

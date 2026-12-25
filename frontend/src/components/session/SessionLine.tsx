@@ -15,15 +15,15 @@ import { machineLabelLookup, type DeviceItem } from "@/lib/devices";
 import type { ProjectNode } from "@/lib/projects";
 import { toMirrorRow, type MirroredSession } from "@/pages/chat/chatRows";
 
-/** 新结果与进行中的一条对话。 */
+/** 新结果、进行中与最近对话的一条对话。 */
 export interface SessionLineView {
   id: string;
   title: string;
   agent: { name: string; color?: string; iconKey?: string };
   projectName?: string;
   deviceName?: string;
-  /** `failed` = 上一轮出错且还没看过。 */
-  state: "failed" | "unread" | "running";
+  /** `failed` = 上一轮出错且还没看过；`seen` = 看过了、没在跑。 */
+  state: "failed" | "unread" | "running" | "seen";
   updatedAt: number;
 }
 
@@ -51,7 +51,8 @@ function useSessionLines(
     return (sessions ?? [])
       .flatMap((s): SessionLineView[] => {
         const row = toMirrorRow(s, byFingerprint, t);
-        const state = STATE_OF[attentionReasonOf(row) ?? ""];
+        const reason = attentionReasonOf(row);
+        const state = reason === null ? "seen" : STATE_OF[reason];
         if (!state) return [];
         const agent = agents.find((a) => a.sync_id === row.agentSyncId);
         return [
@@ -81,7 +82,19 @@ export function useNewResults(
   names: SessionNames,
 ): SessionLineView[] {
   const lines = useSessionLines(sessions, names);
-  return useMemo(() => lines.filter((l) => l.state !== "running"), [lines]);
+  return useMemo(
+    () => lines.filter((l) => l.state === "failed" || l.state === "unread"),
+    [lines],
+  );
+}
+
+/** 最近对话：看过的、没在跑也不在等我的，按活动时间倒序。 */
+export function useSeenLines(
+  sessions: readonly MirroredSession[] | null,
+  names: SessionNames,
+): SessionLineView[] {
+  const lines = useSessionLines(sessions, names);
+  return useMemo(() => lines.filter((l) => l.state === "seen"), [lines]);
 }
 
 /** 进行中：在跑或后台仍有 Agent 在工作、又不在等我的。 */

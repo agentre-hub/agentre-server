@@ -86,11 +86,7 @@ export function SessionBlock({
     </>
   );
   const all = more ? (
-    <HomeLink
-      to={allTo}
-      label={allLabel}
-      className={phone ? "flex min-h-11 items-center px-4" : undefined}
-    >
+    <HomeLink to={allTo} label={allLabel}>
       {t("home.all")}
     </HomeLink>
   ) : null;
@@ -140,6 +136,50 @@ export function SessionBlock({
         ) : null}
       </div>
     </section>
+  );
+}
+
+/** 「最近对话」：上面几块内容少时补位，不能收起。`columns` = 只剩这一块，分两列。 */
+export function RecentBlock({
+  lines,
+  columns,
+  phone,
+  now,
+}: {
+  lines: readonly SessionLineView[];
+  columns: boolean;
+  phone: boolean;
+  now: number;
+}) {
+  const { t } = useTranslation();
+  if (lines.length === 0) return null;
+  return (
+    <HomeSection
+      title={t("home.recent.title")}
+      link={
+        <HomeLink to="/chat" label={t("home.recent.all")}>
+          {t("home.all")}
+        </HomeLink>
+      }
+    >
+      <div
+        className={cn(
+          "grid grid-cols-[minmax(0,1fr)]",
+          columns && "lg:grid-cols-2 lg:gap-x-5",
+        )}
+      >
+        {lines.map((line) => (
+          <SessionLine
+            key={line.id}
+            line={line}
+            to={sessionAddress(line.id)}
+            linkState={FROM_HOME}
+            compact={phone}
+            now={now}
+          />
+        ))}
+      </div>
+    </HomeSection>
   );
 }
 

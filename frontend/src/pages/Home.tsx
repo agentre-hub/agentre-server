@@ -19,6 +19,7 @@ import {
 import {
   useNewResults,
   useRunningLines,
+  useSeenLines,
 } from "@/components/session/SessionLine";
 import { useIsMobile } from "@/components/use-is-mobile";
 import {
@@ -49,6 +50,7 @@ import {
   UsageBlock,
 } from "./home/OverviewBlocks";
 import {
+  RecentBlock,
   SessionBlock,
   SessionLinesSkeleton,
   sessionBlockShown,
@@ -57,6 +59,15 @@ import {
 const PRESENCE = [AccountChannelDevicePresence];
 const SYNC = [AccountChannelSyncVersion];
 const NONE: never[] = [];
+/** 读到了，或者确知读不到。 */
+const settled = (source: LiveRoster<unknown>) =>
+  source.value !== null || source.error !== null;
+
+/** 新结果与进行中合计不到这么多条，就补「最近对话」。 */
+const FILL_BELOW = 3;
+/** 补上之后三块合计最多这么多条；桌面宽度只剩「最近对话」时放得下更多。 */
+const FILLED_ROWS = 5;
+const RECENT_ALONE_ROWS = 8;
 
 /** 控制台首页（规格 2026-12-23「首页」）：要做什么、待处理、新结果、进行中；桌面再加三块。 */
 export default function Home() {
@@ -121,74 +132,167 @@ function HomeContent({
   };
   const results = useNewResults(recent.value, names);
   const inProgress = useRunningLines(running.value?.rows ?? null, names);
-  const sideShown =
-    sessionBlockShown(results, recent) ||
-    sessionBlockShown(inProgress, running);
+  const seen = useSeenLines(recent.value, names);
+
+  // 对话与审阅都有了结果才摆：卡片摊开最先看到的那一件，先到的一半先摆就会摊错。摆出来
+  // 之后不再拆：处理完的几条要留在原位。
+  const [queueShown, setQueueShown] = useState(false);
+  if (!queueShown && waiting.items.length > 0 && waiting.status !== "loading")
+    setQueueShown(true);
+  /** 确知没有事等我，也没有可列的：标题缩成一行，下面的几块左右铺开。 */
+  const quiet =
+    !queueShown &&
+    waiting.count === 0 &&
+    waiting.conversationsError === null &&
+    waiting.reviewsError === null;
+  const live = results.length + inProgress.length;
+  /** 内容少。两边都有了结果才算，免得补上又撤走。 */
+  const sparse = settled(recent) && settled(running) && live < FILL_BELOW;
+  // 本机存的上一份说没有不算数。
+  const fresh =
+    quiet && live === 0 && recent.live && recent.value?.length === 0;
+  const resultsShown = sessionBlockShown(results, recent);
+  const runningShown = sessionBlockShown(inProgress, running);
+  const recentAlone = quiet && !phone && !resultsShown && !runningShown;
+  const fill = sparse
+    ? seen.slice(0, recentAlone ? RECENT_ALONE_ROWS : FILLED_ROWS - live)
+    : NONE;
+  const blocks = [resultsShown, runningShown, fill.length > 0].filter(
+    Boolean,
+  ).length;
   // 摆着的是上次的内容、最新的还在路上。取不到的不算，那一块自己会说。
   const updating =
     waiting.status === "stale" ||
     [recent, running].some((s) => s.value && !s.live && s.error === null);
 
+  const sessionBlocks = (
+    <>
+      <SessionBlock
+        name="results"
+        title={t("chat.newPage.results")}
+        allLabel={t("home.results.all")}
+        allTo="/chat"
+        failedWhat={t("home.results.failedWhat")}
+        lines={results}
+        source={recent}
+        phone={phone}
+        now={now}
+      />
+      <SessionBlock
+        name="running"
+        title={t("home.running.title")}
+        allLabel={t("home.running.all")}
+        allTo="/chat?filter=running"
+        failedWhat={t("home.running.failedWhat")}
+        lines={inProgress}
+        source={running}
+        phone={phone}
+        now={now}
+      />
+      <RecentBlock lines={fill} columns={recentAlone} phone={phone} now={now} />
+    </>
+  );
+  const devicesBlock = (
+    <DevicesBlock
+      source={devices}
+      machines={machines}
+      sessions={running.value?.rows ?? null}
+    />
+  );
+
   return (
     <div className="flex w-full flex-col gap-5 max-md:-mx-2 max-md:-mt-1 max-md:w-auto md:mx-auto md:max-w-[1200px] md:gap-7 md:py-3">
-      <div className="flex min-w-0 items-center gap-2">
-        <div className="min-w-0 flex-1">
-          <Composer agents={agents} projects={projects} />
-        </div>
-        {phone ? <ConnectionEscape variant="icon" /> : null}
-      </div>
+      {/* 输入框恒在这个位置：从「一条对话都没有」变回平常，写了一半的不重挂。 */}
       <div
         className={cn(
-          "grid min-w-0 grid-cols-[minmax(0,1fr)] gap-5 md:gap-7",
-          sideShown &&
-            "lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:gap-10",
+          "flex min-w-0 flex-col gap-5",
+          fresh &&
+            "mx-auto w-full max-w-2xl pt-[14vh] pb-3 md:pt-[9vh] md:pb-5",
         )}
       >
-        <Waiting
-          waiting={waiting}
-          updating={updating}
-          phone={phone}
-          now={now}
-        />
-        {sideShown ? (
-          <div className="flex min-w-0 flex-col gap-1 md:gap-4 md:pt-1">
-            <SessionBlock
-              name="results"
-              title={t("chat.newPage.results")}
-              allLabel={t("home.results.all")}
-              allTo="/chat"
-              failedWhat={t("home.results.failedWhat")}
-              lines={results}
-              source={recent}
-              phone={phone}
-              now={now}
-            />
-            <SessionBlock
-              name="running"
-              title={t("home.running.title")}
-              allLabel={t("home.running.all")}
-              allTo="/chat?filter=running"
-              failedWhat={t("home.running.failedWhat")}
-              lines={inProgress}
-              source={running}
-              phone={phone}
-              now={now}
+        {fresh ? (
+          <h1 className="text-center text-2xl font-semibold">
+            {phone ? t("home.fresh") : t("chat.newPage.heading")}
+          </h1>
+        ) : null}
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <Composer
+              agents={agents}
+              projects={projects}
+              expanded={fresh && !phone}
             />
           </div>
-        ) : null}
+          {phone ? <ConnectionEscape variant="icon" /> : null}
+        </div>
       </div>
-      {phone ? null : (
-        <div className="flex min-w-0 flex-col gap-7 lg:flex-row lg:gap-5">
-          <DevicesBlock
-            source={devices}
-            machines={machines}
-            sessions={running.value?.rows ?? null}
+      {fresh ? null : quiet ? (
+        <div className="flex min-w-0 flex-col gap-1 md:gap-4">
+          <div className="flex min-w-0 items-center gap-3 px-4 text-sm text-muted-foreground">
+            <h1 aria-live="polite">{t("home.waiting.none")}</h1>
+            {updating ? <Updating /> : null}
+          </div>
+          <div
+            className={cn(
+              "grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1 md:gap-4",
+              blocks > 1 && "lg:grid-cols-2 lg:gap-x-5",
+            )}
+          >
+            {sessionBlocks}
+          </div>
+        </div>
+      ) : (
+        <div
+          className={cn(
+            "grid min-w-0 grid-cols-[minmax(0,1fr)] gap-5 md:gap-7",
+            blocks > 0 &&
+              "lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:gap-10",
+          )}
+        >
+          <Waiting
+            waiting={waiting}
+            shown={queueShown}
+            updating={updating}
+            phone={phone}
+            now={now}
           />
+          {blocks > 0 ? (
+            <div className="flex min-w-0 flex-col gap-1 md:gap-4 md:pt-1">
+              {sessionBlocks}
+            </div>
+          ) : null}
+        </div>
+      )}
+      {phone ? (
+        // 手机上平时不放这三块，内容少时才补上。
+        quiet && sparse ? (
+          <div className="flex min-w-0 flex-col gap-3">
+            <AutomationsBlock now={now} />
+            <UsageBlock />
+            {devicesBlock}
+          </div>
+        ) : null
+      ) : (
+        <div className="flex min-w-0 flex-col gap-7 lg:flex-row lg:gap-5">
+          {devicesBlock}
           <AutomationsBlock now={now} />
           <UsageBlock />
         </div>
       )}
     </div>
+  );
+}
+
+function Updating() {
+  const { t } = useTranslation();
+  return (
+    <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+      <LoaderCircle
+        className="size-3 animate-spin motion-reduce:animate-none"
+        aria-hidden="true"
+      />
+      {t("home.updating")}
+    </span>
   );
 }
 
@@ -200,9 +304,11 @@ const statusOf = (source: LiveRoster<unknown>): RosterStatus => ({
 function Composer({
   agents,
   projects,
+  expanded,
 }: {
   agents: LiveRoster<NewConvAgent[]>;
   projects: LiveRoster<Awaited<ReturnType<typeof projectRoster.get>>>;
+  expanded: boolean;
 }) {
   const { t } = useTranslation();
   const nav = useNavigate();
@@ -237,6 +343,7 @@ function Composer({
   };
   return (
     <HomeComposer
+      expanded={expanded}
       agents={agentList}
       agentsStatus={statusOf(agents)}
       projects={newConvProjects}
@@ -253,11 +360,14 @@ function Composer({
 /** 标题与待处理卡片。标题就是结论；说不准时不写件数。 */
 function Waiting({
   waiting,
+  shown,
   updating,
   phone,
   now,
 }: {
   waiting: AttentionItemsState;
+  /** 卡片摆不摆。 */
+  shown: boolean;
   updating: boolean;
   phone: boolean;
   now: number;
@@ -265,10 +375,6 @@ function Waiting({
   const { t } = useTranslation();
   const nav = useNavigate();
   const { items, count, status } = waiting;
-  // 对话与审阅都有了结果才摆：卡片摊开最先看到的那一件，先到的一半先摆就会摊错。摆出来
-  // 之后不再拆：处理完的几条要留在原位。
-  const [shown, setShown] = useState(false);
-  if (!shown && items.length > 0 && status !== "loading") setShown(true);
   const loading = status === "loading" && !shown;
 
   const failures = [
@@ -297,15 +403,7 @@ function Waiting({
             t("appShell.nav.homeBadge", { count })
           )}
         </h1>
-        {updating ? (
-          <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
-            <LoaderCircle
-              className="size-3 animate-spin motion-reduce:animate-none"
-              aria-hidden="true"
-            />
-            {t("home.updating")}
-          </span>
-        ) : null}
+        {updating ? <Updating /> : null}
       </div>
       {loading ? (
         <div data-testid="home-loading">
@@ -343,7 +441,7 @@ function Waiting({
         <HomeLink
           to="/chat"
           label={t("home.waiting.all")}
-          className="self-start px-4 max-md:flex max-md:min-h-11 max-md:items-center"
+          className="self-start md:px-4"
         >
           {t("home.all")}
         </HomeLink>

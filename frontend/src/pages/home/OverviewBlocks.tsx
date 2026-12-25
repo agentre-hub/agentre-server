@@ -250,7 +250,7 @@ function lastSevenDays({ today, days }: UsageOverview) {
   });
 }
 
-/** 今天的 Token、近七天与本月费用；没开活跃统计时不画。 */
+/** 今天的 Token、近七天与本月费用；没开活跃统计时给去开启的入口。 */
 export function UsageBlock() {
   const { t } = useTranslation();
   const week = useLiveRoster(usageWeekRoster, USAGE, { poll: true });
@@ -258,7 +258,6 @@ export function UsageBlock() {
   const overview =
     week.value && !("notEnabled" in week.value) ? week.value : null;
   const cost = bill.value && !("notEnabled" in bill.value) ? bill.value : null;
-  if (week.value && !overview) return null;
 
   const failed = [week, bill].filter((s) => s.error !== null);
   return (
@@ -267,25 +266,46 @@ export function UsageBlock() {
       title={t("home.usage.title")}
       link={<HomeLink to="/overview">{t("nav.stats")}</HomeLink>}
     >
-      <div className="flex flex-col gap-3 p-2">
-        {failed.length > 0 ? (
-          <HomeFailure
-            error={failed[0].error}
-            what={t("home.usage.failedWhat")}
-            onRetry={() => failed.forEach((s) => s.reload())}
-            className="py-0"
-          />
-        ) : null}
-        {overview ? (
-          <UsageWeek
-            overview={overview}
-            month={cost ? formatMoney(cost.total) : null}
-          />
-        ) : week.error === null ? (
-          <Skeleton aria-hidden="true" className="h-24 rounded-lg" />
-        ) : null}
-      </div>
+      {week.value && !overview ? (
+        <UsageOff />
+      ) : (
+        <div className="flex flex-col gap-3 p-2">
+          {failed.length > 0 ? (
+            <HomeFailure
+              error={failed[0].error}
+              what={t("home.usage.failedWhat")}
+              onRetry={() => failed.forEach((s) => s.reload())}
+              className="py-0"
+            />
+          ) : null}
+          {overview ? (
+            <UsageWeek
+              overview={overview}
+              month={cost ? formatMoney(cost.total) : null}
+            />
+          ) : week.error === null ? (
+            <Skeleton aria-hidden="true" className="h-24 rounded-lg" />
+          ) : null}
+        </div>
+      )}
     </HomeSection>
+  );
+}
+
+function UsageOff() {
+  const { t } = useTranslation();
+  return (
+    <div className="flex min-h-9 items-center gap-2.5 pl-2 text-sm md:pr-2">
+      <span className="min-w-0 flex-1 truncate text-muted-foreground">
+        {t("home.usage.notEnabled")}
+      </span>
+      <HomeLink
+        to="/settings?section=privacy"
+        className="font-medium text-primary-text hover:text-primary-text hover:underline"
+      >
+        {t("home.usage.enable")}
+      </HomeLink>
+    </div>
   );
 }
 

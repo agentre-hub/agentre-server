@@ -29,6 +29,7 @@ const PLAIN_ENTRY: DraftEntry = {};
  */
 export function HomeComposer({
   dialogs,
+  expanded = false,
   ...props
 }: Pick<
   DraftSessionProps,
@@ -43,11 +44,14 @@ export function HomeComposer({
 > & {
   /** 从选择列表里打开的对话框（新建项目等）。摆在里面，它们开着时输入框才不会收。 */
   dialogs?: ReactNode;
+  /** 桌面宽度上直接展开、不收起；变回 false 后仍开着，照常按 Esc 或点别处才收。 */
+  expanded?: boolean;
 }) {
   const { t } = useTranslation();
   const nav = useNavigate();
   const isMobile = useIsMobile();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(expanded);
+  if (expanded && !open) setOpen(true);
   const boxRef = useRef<HTMLDivElement>(null);
   const rowRef = useRef<HTMLButtonElement>(null);
   /** 写了一半、或正在发出：不收。 */
@@ -84,7 +88,7 @@ export function HomeComposer({
   */
   const insideRef = useRef(false);
   useEffect(() => {
-    if (!open) return;
+    if (!open || expanded) return;
     const onOutside = () => {
       const inside = insideRef.current;
       insideRef.current = false;
@@ -96,7 +100,7 @@ export function HomeComposer({
       document.removeEventListener("pointerdown", onOutside);
       document.removeEventListener("focusin", onOutside);
     };
-  }, [open]);
+  }, [open, expanded]);
   const markInside = () => {
     insideRef.current = true;
   };
@@ -118,6 +122,7 @@ export function HomeComposer({
         // 用过它。没写字时编辑器里没有开着的菜单，不会抢了谁的。
         onKeyDownCapture={(event) => {
           if (
+            expanded ||
             event.key !== "Escape" ||
             event.nativeEvent.isComposing ||
             !emptyRef.current ||
