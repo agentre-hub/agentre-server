@@ -309,13 +309,13 @@ func (f *redisForwarder) publishAndWait(ctx context.Context, target Route, peer 
 	// 登记必须早于 XAdd,否则回执可能先于收件人到达。
 	acked, release := f.registerAckWaiter(ack)
 	defer release()
-	// Redis Stream fields 只承载 server-internal 路由 metadata；frame 以 base64 保持
-	// opaque bytes，不是 Agentre RPC envelope，也不在这里解析 Protobuf。
+	// Redis Stream fields 只承载 server-internal 路由 metadata；raw 原样存帧字节，
+	// 它不是 Agentre RPC envelope，也不在这里解析 Protobuf。
 	// ackto 告诉收件方把回执推回哪条队列——一条帧永远带着它，少了它的帧是坏帧，
 	// 收件方按投递失败处理（见 decodeFrame）。
 	if _, err := f.redis.XAdd(ctx, &goredis.XAddArgs{Stream: stream, Values: map[string]any{
 		"peer": string(peer), "channel": channelID, "type": strconv.Itoa(messageType),
-		"frame": base64.RawStdEncoding.EncodeToString(frame), "ack": ack, "ackto": f.instanceID,
+		"raw": frame, "ack": ack, "ackto": f.instanceID,
 	}}).Result(); err != nil {
 		return fmt.Errorf("publish relay frame: %w", err)
 	}
@@ -816,14 +816,11 @@ func decodeFrame(values map[string]any) (Peer, string, int, []byte, string, stri
 	if err != nil {
 		return "", "", 0, nil, "", "", fmt.Errorf("invalid relay frame type: %w", err)
 	}
-	encoded, ok := values["frame"].(string)
+	raw, ok := values["raw"].(string)
 	if !ok {
 		return "", "", 0, nil, "", "", errors.New("invalid relay frame payload")
 	}
-	frame, err := base64.RawStdEncoding.DecodeString(encoded)
-	if err != nil {
-		return "", "", 0, nil, "", "", fmt.Errorf("decode relay frame payload: %w", err)
-	}
+	frame := []byte(raw)
 	ack, ok := values["ack"].(string)
 	if !ok || ack == "" {
 		return "", "", 0, nil, "", "", errors.New("missing relay frame acknowledgement")

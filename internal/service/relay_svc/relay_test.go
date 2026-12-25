@@ -2,7 +2,6 @@ package relay_svc
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"maps"
 	"sync"
@@ -375,7 +374,7 @@ func TestRedisForwarderMalformedFrameIsDeletedAndAcknowledgedWithoutDeliveryAck(
 	_, err = client.XAdd(context.Background(), &goredis.XAddArgs{
 		Stream: stream,
 		Values: map[string]any{
-			"peer": "invalid", "channel": "", "type": "2", "frame": "frame", "ack": ack,
+			"peer": "invalid", "channel": "", "type": "2", "raw": "request", "ack": ack,
 		},
 	}).Result()
 	require.NoError(t, err)
@@ -404,7 +403,7 @@ func TestRedisForwarderFrameWithoutAcknowledgementDestinationIsNeverReportedAsDe
 	add := func(frame, ack string, extra map[string]any) {
 		values := map[string]any{
 			"peer": string(PeerDaemon), "channel": "channel-1", "type": "2",
-			"frame": base64.RawStdEncoding.EncodeToString([]byte(frame)), "ack": ack,
+			"raw": frame, "ack": ack,
 		}
 		maps.Copy(values, extra)
 		require.NoError(t, client.XAdd(context.Background(), &goredis.XAddArgs{Stream: stream, Values: values}).Err())
