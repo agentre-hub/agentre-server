@@ -184,6 +184,32 @@ export const PLUGIN_CODES = {
 } as const;
 
 /**
+ * 服务端插件预览、安装与更新端点（`/v1/plugins/*`）的业务失败码（31603–31609）。
+ *
+ * 权威编号定义在 `pkg/syncwire/plugin_ui.go`，`internal/pkg/code/code.go` 通过常量引用转发。
+ * 界面按码展示本地化原因，绝不透出服务端原始 `msg`。
+ */
+export const PLUGIN_UI_CODES = {
+  /** 来源地址不被接受：不是不含账号信息的 HTTPS，或指向本机、内网与云元数据。 */
+  PluginSourceRefused: 31603,
+  /** 服务端取不到来源：连不上、超时、需要凭据或指定版本不存在。 */
+  PluginSourceUnavailable: 31604,
+  /** 下载或解压后超过体积或文件数上限。 */
+  PluginSourceTooLarge: 31605,
+  /** 压缩包与市场给出的校验值不符。 */
+  PluginChecksumMismatch: 31606,
+  /** 清单不合法、文件缺失、路径越界或界面文件超限。 */
+  PluginManifestInvalid: 31607,
+  /** 来源在预览后已变化，本次未安装，需要重新预览。 */
+  PluginPreviewStale: 31608,
+  /** 账号的界面文件总大小已达上限。 */
+  PluginStorageFull: 31609,
+} as const;
+
+export type PluginUICode =
+  (typeof PLUGIN_UI_CODES)[keyof typeof PLUGIN_UI_CODES];
+
+/**
  * 自定义单价段位（31900 起）。保存被拒时 data.errors 指出字段与原因（规格
  * 2026-12-22-token-usage「单价」）。
  */

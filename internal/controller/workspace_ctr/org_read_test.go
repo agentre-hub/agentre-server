@@ -32,7 +32,6 @@ func TestOrgChart_ServesDepartmentsAndAgentsForBrowserSession(t *testing.T) {
 			AvatarColor: "#3B6896", AvatarIcon: "sparkles", SystemBadge: "default",
 			DepartmentSyncID: "dept-eng", SortOrder: 3,
 			PromptJSON: `{"text":"你是一个前端"}`, ToolsJSON: `{"granted":["org"]}`,
-			UIEnabled: true,
 			Engine: syncwire.AgentEnginePayload{
 				EngineProfileSyncID: "ep-1",
 				ExecConstraint:      syncwire.ExecConstraintPayload{Mode: "devices", Devices: []string{"fp-online"}},
@@ -87,7 +86,6 @@ func TestOrgChart_ServesDepartmentsAndAgentsForBrowserSession(t *testing.T) {
 			SortOrder         int    `json:"sort_order"`
 			PromptJSON        string `json:"prompt_json"`
 			ToolsJSON         string `json:"tools_json"`
-			UIEnabled         bool   `json:"ui_enabled"`
 			Engine            *struct {
 				EngineProfileSyncID string `json:"engine_profile_sync_id"`
 				ExecConstraint      struct {
@@ -153,7 +151,6 @@ func TestOrgChart_ServesDepartmentsAndAgentsForBrowserSession(t *testing.T) {
 	assert.Equal(t, 3, agent.SortOrder)
 	assert.Equal(t, `{"text":"你是一个前端"}`, agent.PromptJSON)
 	assert.Equal(t, `{"granted":["org"]}`, agent.ToolsJSON)
-	assert.True(t, agent.UIEnabled)
 
 	require.NotNil(t, agent.Engine)
 	assert.Equal(t, "ep-1", agent.Engine.EngineProfileSyncID)

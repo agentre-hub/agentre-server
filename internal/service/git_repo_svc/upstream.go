@@ -21,6 +21,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/git_repo_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
+	"github.com/agentre-hub/agentre-server/internal/pkg/safefetch"
 	"github.com/agentre-hub/agentre-server/internal/repository/git_repo_repo"
 )
 
@@ -343,14 +344,14 @@ func (s *gitRepoSvc) syncLocked(ctx context.Context, row *git_repo_entity.GitRep
 	}
 
 	now := s.now()
-	pinned, err := validateAndPinUpstreamURL(syncCtx, row.UpstreamURL, s.allowPrivateUpstream, s.lookupIP)
+	pinned, err := safefetch.Resolve(syncCtx, row.UpstreamURL, s.allowPrivateUpstream, s.lookupIP)
 	if err != nil {
 		errCode := UpstreamErrNetwork
 		detail := "upstream address validation failed"
-		if errors.Is(err, ErrPrivateUpstreamBlocked) {
+		if errors.Is(err, safefetch.ErrAddressBlocked) {
 			errCode = UpstreamErrRejected
 			detail = "private upstream address blocked"
-		} else if errors.Is(err, ErrInvalidUpstreamURL) {
+		} else if errors.Is(err, safefetch.ErrInvalidURL) {
 			errCode = UpstreamErrRejected
 			detail = "invalid upstream url"
 		}
@@ -378,7 +379,7 @@ func (s *gitRepoSvc) syncLocked(ctx context.Context, row *git_repo_entity.GitRep
 	if token != "" {
 		cred = &gitkit.Credential{Username: upstreamAuthUsername, Password: token}
 	}
-	pinnedEnv := pinned.gitEnv(s.extraGitConfigs())
+	pinnedEnv := pinnedGitEnv(pinned, s.extraGitConfigs())
 
 	branch := row.DefaultBranch
 	if branch == "" {
@@ -565,14 +566,14 @@ func (s *gitRepoSvc) pushBaseLocked(ctx context.Context, row *git_repo_entity.Gi
 	}
 
 	now := s.now()
-	pinned, err := validateAndPinUpstreamURL(pushCtx, row.UpstreamURL, s.allowPrivateUpstream, s.lookupIP)
+	pinned, err := safefetch.Resolve(pushCtx, row.UpstreamURL, s.allowPrivateUpstream, s.lookupIP)
 	if err != nil {
 		errCode := UpstreamErrNetwork
 		detail := "upstream address validation failed"
-		if errors.Is(err, ErrPrivateUpstreamBlocked) {
+		if errors.Is(err, safefetch.ErrAddressBlocked) {
 			errCode = UpstreamErrRejected
 			detail = "private upstream address blocked"
-		} else if errors.Is(err, ErrInvalidUpstreamURL) {
+		} else if errors.Is(err, safefetch.ErrInvalidURL) {
 			errCode = UpstreamErrRejected
 			detail = "invalid upstream url"
 		}
@@ -591,7 +592,7 @@ func (s *gitRepoSvc) pushBaseLocked(ctx context.Context, row *git_repo_entity.Gi
 	if token != "" {
 		cred = &gitkit.Credential{Username: upstreamAuthUsername, Password: token}
 	}
-	pinnedEnv := pinned.gitEnv(s.extraGitConfigs())
+	pinnedEnv := pinnedGitEnv(pinned, s.extraGitConfigs())
 	kit := s.bareKitRepo(row, pinnedEnv)
 	refspec := fmt.Sprintf("refs/heads/%s:refs/heads/%s", branch, branch)
 	if err := kit.Push(pushCtx, pinned.URL, []string{refspec}, cred); err != nil {

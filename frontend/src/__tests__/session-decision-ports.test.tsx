@@ -1,16 +1,15 @@
 import {
-  ErrCodeAccountServerUnreachable,
+  ErrCodePeerExecutionUnavailable,
+  PLUGIN_CALL_REFUSED_RPC_CODE,
   rpcMethods,
+  type RpcNotificationBody,
 } from "@agentre-hub/agentre-wire";
 import { renderHook } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useSessionDecisionPorts } from "@/components/session/useSessionDecisionPorts";
-import {
-  RelayError,
-  relayRequestTimeoutError,
-  type RelayClient,
-} from "@/lib/relayClient";
+import { surfaceCallErrors } from "@/lib/pluginCallErrors";
+import { RelayError, type RelayClient } from "@/lib/relayClient";
 import i18n from "@/i18n";
 
 /**
@@ -102,20 +101,70 @@ describe("useSessionDecisionPorts 的插件页面调用与卡片端口", () => {
     await i18n.changeLanguage("zh-CN");
   });
 
-  it("callPluginPage 发 PLUGIN_PAGE_CALL 到会话所在设备并解码 UTF-8 JSON 结果", async () => {
-    const request = vi.fn().mockResolvedValue({
-      resultJson: new TextEncoder().encode(
-        JSON.stringify({ content: [{ type: "text", text: "rows=3" }] }),
-      ),
-      isError: false,
-    });
-    const clientRef = { current: { request } as unknown as RelayClient };
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function createFakePageClient(request: ReturnType<typeof vi.fn>) {
+    const notificationListeners = new Set<
+      (notification: RpcNotificationBody) => void
+    >();
+    const disconnectListeners = new Set<() => void>();
+    const notify = vi.fn();
+    const client = {
+      state: "connected" as const,
+      request,
+      notify,
+      onNotification(listener: (notification: RpcNotificationBody) => void) {
+        notificationListeners.add(listener);
+        return () => notificationListeners.delete(listener);
+      },
+      onDisconnect(listener: () => void) {
+        disconnectListeners.add(listener);
+        return () => disconnectListeners.delete(listener);
+      },
+    } as unknown as RelayClient;
+    return {
+      client,
+      notify,
+      emitNotification(n: RpcNotificationBody) {
+        for (const l of [...notificationListeners]) l(n);
+      },
+      emitDisconnect() {
+        for (const l of [...disconnectListeners]) l();
+      },
+    };
+  }
+
+  const openOkResponse = {
+    heldOpen: false,
+    maxMessageBytes: BigInt(256 << 10),
+    windowBytes: BigInt(1 << 20),
+    windowMessages: BigInt(16),
+    connectionWindowBytes: BigInt(4 << 20),
+    connectionWindowMessages: BigInt(64),
+  };
+
+  it("callPluginPage 经 openPluginCall（origin=page）发往会话所在设备并解码 UTF-8 JSON 结果，且无执行超时", async () => {
+    vi.useFakeTimers();
+    let capturedCallId = "";
+    const request = vi.fn(
+      async (method: unknown, params: unknown, _options?: unknown) => {
+        if (method === rpcMethods.pluginCallOpen) {
+          capturedCallId = (params as { callId: string }).callId;
+          return openOkResponse;
+        }
+        return {};
+      },
+    );
+    const fake = createFakePageClient(request);
+    const clientRef = { current: fake.client as RelayClient | null };
     const originRef = { current: undefined as string | undefined };
     const { result } = renderHook(() =>
       useSessionDecisionPorts({ sid: "conv-9", clientRef, originRef }),
     );
 
-    const out = await result.current.transcriptPorts.callPluginPage!({
+    const pending = result.current.transcriptPorts.callPluginPage!({
       sessionId: 1,
       pluginSyncId: "plg-db",
       callId: "call-1",
@@ -124,14 +173,14 @@ describe("useSessionDecisionPorts 的插件页面调用与卡片端口", () => {
     });
 
     const call = request.mock.calls.find(
-      ([method]) => method === rpcMethods.pluginPageCall,
+      ([method]) => method === rpcMethods.pluginCallOpen,
     );
     expect(call).toBeDefined();
     expect(call?.[1]).toMatchObject({
       conversationId: "conv-9",
       pluginSyncId: "plg-db",
-      callId: "call-1",
       tool: "run_query",
+      origin: { case: "page", value: { callId: "call-1" } },
     });
     expect(
       JSON.parse(
@@ -140,19 +189,32 @@ describe("useSessionDecisionPorts 的插件页面调用与卡片端口", () => {
         ),
       ),
     ).toEqual({ sql: "SELECT 1" });
-    // 工具要等人审批，审批没有时限：不能用普通请求的等应答上限，且必须落在定时器
-    // 能表示的范围内（超过 2^31-1 毫秒会立刻触发）。
-    const timeoutMs = (call?.[2] as { timeoutMs?: number } | undefined)
-      ?.timeoutMs;
-    expect(timeoutMs).toBeGreaterThanOrEqual(60 * 60 * 1000);
-    expect(timeoutMs).toBeLessThan(2 ** 31);
-    expect(out).toEqual({
+    // 审批没有时限：必须以 timeoutMs: null 关闭客户端超时。
+    expect(
+      (call?.[2] as { timeoutMs?: number | null } | undefined)?.timeoutMs,
+    ).toBeNull();
+
+    // 推进很长时间模拟等待人工审批，调用不得自行超时。
+    await vi.advanceTimersByTimeAsync(2 * 60 * 60 * 1000);
+    fake.emitNotification({
+      case: "pluginCallEndNotification",
+      callId: capturedCallId,
+      reason: "result",
+      message: "",
+      resultJson: new TextEncoder().encode(
+        JSON.stringify({ content: [{ type: "text", text: "rows=3" }] }),
+      ),
+      isError: false,
+      messages: 0,
+    });
+
+    await expect(pending).resolves.toEqual({
       resultJson: { content: [{ type: "text", text: "rows=3" }] },
       isError: false,
     });
   });
 
-  it("callPluginPage 离线或收到插件错误码时抛出本地化文案，不泄露原始对端串或内部 ID", async () => {
+  it("callPluginPage 离线或收到拒绝码时抛出本地化文案，不泄露原始对端串或内部 ID", async () => {
     const offlineRef = { current: null as RelayClient | null };
     const originRef = { current: undefined as string | undefined };
     const { result: offlineHook } = renderHook(() =>
@@ -171,22 +233,33 @@ describe("useSessionDecisionPorts 的插件页面调用与卡片端口", () => {
         tool: "query",
         arguments: {},
       }),
-    ).rejects.toThrow(/离线/);
+    ).rejects.toThrow(surfaceCallErrors.text("device_offline"));
 
     const request = vi
       .fn()
       .mockRejectedValueOnce(
-        new RelayError(-32092, "raw peer: plugin plg-secret-id disabled", null),
+        new RelayError(
+          PLUGIN_CALL_REFUSED_RPC_CODE,
+          "raw peer: plugin plg-secret-id disabled",
+          new TextEncoder().encode(JSON.stringify({ reason: "disabled" })),
+        ),
       )
       .mockRejectedValueOnce(
         new RelayError(
-          ErrCodeAccountServerUnreachable,
+          ErrCodePeerExecutionUnavailable,
           "peer unreachable fp-secret",
           null,
         ),
       )
-      .mockRejectedValueOnce(relayRequestTimeoutError());
-    const clientRef = { current: { request } as unknown as RelayClient };
+      .mockRejectedValueOnce(
+        new RelayError(
+          PLUGIN_CALL_REFUSED_RPC_CODE,
+          "raw peer: page_refused secret-token",
+          new TextEncoder().encode(JSON.stringify({ reason: "page_refused" })),
+        ),
+      );
+    const fake = createFakePageClient(request);
+    const clientRef = { current: fake.client as RelayClient | null };
     const { result } = renderHook(() =>
       useSessionDecisionPorts({ sid: "conv-9", clientRef, originRef }),
     );
@@ -202,7 +275,7 @@ describe("useSessionDecisionPorts 的插件页面调用与卡片端口", () => {
     ).rejects.toSatisfy((err: unknown) => {
       const msg = err instanceof Error ? err.message : String(err);
       return (
-        msg.includes("已停用") &&
+        msg === surfaceCallErrors.text("disabled") &&
         !msg.includes("raw peer") &&
         !msg.includes("plg-secret-id")
       );
@@ -218,7 +291,10 @@ describe("useSessionDecisionPorts 的插件页面调用与卡片端口", () => {
       }),
     ).rejects.toSatisfy((err: unknown) => {
       const msg = err instanceof Error ? err.message : String(err);
-      return msg.includes("离线") && !msg.includes("fp-secret");
+      return (
+        msg === surfaceCallErrors.text("device_offline") &&
+        !msg.includes("fp-secret")
+      );
     });
 
     await expect(
@@ -231,19 +307,24 @@ describe("useSessionDecisionPorts 的插件页面调用与卡片端口", () => {
       }),
     ).rejects.toSatisfy((err: unknown) => {
       const msg = err instanceof Error ? err.message : String(err);
-      return msg.includes("超时") && !msg.includes("离线");
+      return (
+        msg === surfaceCallErrors.text("page_refused") &&
+        !msg.includes("secret-token")
+      );
     });
   });
 
-  it("callPluginPage 在途切换会话时忽略过期响应", async () => {
-    let settle!: (val: unknown) => void;
-    const request = vi.fn(
-      () =>
-        new Promise((resolve) => {
-          settle = resolve;
-        }),
-    );
-    const clientRef = { current: { request } as unknown as RelayClient };
+  it("callPluginPage 在途切换会话时以 ui_closed 结束并忽略过期响应", async () => {
+    let capturedCallId = "";
+    const request = vi.fn(async (method: unknown, params: unknown) => {
+      if (method === rpcMethods.pluginCallOpen) {
+        capturedCallId = (params as { callId: string }).callId;
+        return openOkResponse;
+      }
+      return {};
+    });
+    const fake = createFakePageClient(request);
+    const clientRef = { current: fake.client as RelayClient | null };
     const originRef = { current: undefined as string | undefined };
     const { result, rerender } = renderHook(
       ({ sid }) => useSessionDecisionPorts({ sid, clientRef, originRef }),
@@ -257,52 +338,52 @@ describe("useSessionDecisionPorts 的插件页面调用与卡片端口", () => {
       tool: "query",
       arguments: {},
     });
+    await Promise.resolve();
 
     rerender({ sid: "conv-new" });
-    settle({
+
+    // 切走会话后晚到的结果必须被忽略
+    fake.emitNotification({
+      case: "pluginCallEndNotification",
+      callId: capturedCallId,
+      reason: "result",
+      message: "",
       resultJson: new TextEncoder().encode(JSON.stringify({ stale: true })),
       isError: false,
+      messages: 0,
     });
 
-    await expect(pending).rejects.toThrow(/失败/);
+    await expect(pending).rejects.toThrow(surfaceCallErrors.text("ui_closed"));
   });
 
-  it("按会话隔离读写卡片草稿，并按 ref 透传 sendCardAnswer / fillComposer / openPluginSettings", async () => {
+  it("按会话隔离读写界面插件草稿，并透传 surfaces / fillComposer / openPluginSettings", async () => {
     const request = vi.fn().mockResolvedValue({});
     const clientRef = { current: { request } as unknown as RelayClient };
     const originRef = { current: undefined as string | undefined };
-    const sendCardAnswerRef = {
-      current: vi.fn().mockResolvedValue(undefined),
-    };
     const fillComposerRef = { current: vi.fn() };
     const openPluginSettingsRef = { current: vi.fn() };
 
     const { result } = renderHook(() =>
       useSessionDecisionPorts({
-        sid: "conv-cards",
+        sid: "conv-surfaces",
         clientRef,
         originRef,
-        sendCardAnswerRef,
         fillComposerRef,
         openPluginSettingsRef,
       }),
     );
 
-    result.current.transcriptPorts.saveCardDraft!("card-draft:1:2:d:0", {
+    expect(result.current.transcriptPorts.surfaces).toBeDefined();
+    const id = {
+      message: 2,
+      surface: "tag:demo-box",
+      index: 0,
+      digest: "d",
+    };
+    result.current.transcriptPorts.surfaceDrafts!.save(1, id, { tb: 16 });
+    expect(result.current.transcriptPorts.surfaceDrafts!.load(1, id)).toEqual({
       tb: 16,
     });
-    expect(
-      result.current.transcriptPorts.loadCardDraft!("card-draft:1:2:d:0"),
-    ).toEqual({ tb: 16 });
-
-    await result.current.transcriptPorts.sendCardAnswer!({
-      digest: "d",
-      index: 0,
-      action: "submit",
-      values: { tb: 16 },
-      text: "16 TB",
-    });
-    expect(sendCardAnswerRef.current).toHaveBeenCalledTimes(1);
 
     result.current.transcriptPorts.fillComposer!({
       text: "hello",

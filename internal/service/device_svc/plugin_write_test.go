@@ -106,6 +106,7 @@ func TestPluginWrite_AllowTool_SetsAllowPreservesOtherFieldsAndBroadcastsAfterCo
 		"key":"github",
 		"name":"GitHub",
 		"enabled":true,
+		"claimed_at":1700000000123,
 		"source":{"type":"remote","url":"https://mcp.example/github"},
 		"manifest":{"config":[{"key":"API_BASE"}]},
 		"config":{"API_BASE":"https://api.github.com"},
@@ -156,6 +157,7 @@ func TestPluginWrite_AllowTool_SetsAllowPreservesOtherFieldsAndBroadcastsAfterCo
 	assert.Equal(t, "allow", modes["create_issue"])
 	assert.Equal(t, "ask", modes["list_issues"])
 	assert.Equal(t, "off", modes["delete_repo"])
+	assert.Equal(t, json.Number("1700000000123"), doc["claimed_at"])
 	assert.Equal(t, map[string]any{"nested": json.Number("42")}, doc["future_field"])
 	link := doc["link"].(map[string]any)
 	people := link["people"].([]any)

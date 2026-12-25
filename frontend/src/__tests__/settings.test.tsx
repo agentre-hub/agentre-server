@@ -594,11 +594,33 @@ describe("Settings: 跟着账号通道走", () => {
   });
 
   it("同步版本信号让引擎配置面板重拉列表；设备上下线那一类不会", async () => {
+    // 列表里要有一份：空列表会触发自动添加，它随后还要重读列表，会混进下面的断言。
+    const base = mockedApi.getMockImplementation()!;
+    mockedApi.mockImplementation(async (path, init) =>
+      path === "/v1/engine/profiles"
+        ? {
+            profiles: [
+              {
+                sync_id: "profile-codex",
+                name: "My codex",
+                type: "codex",
+                provider_key: "",
+                model_key: "",
+                env_json: "{}",
+                reasoning_effort: "",
+                config: {},
+                account_default: true,
+                agent_count: 0,
+              },
+            ],
+          }
+        : base(path, init),
+    );
     renderSettings();
     fireEvent.click(
       await screen.findByRole("tab", { name: "Engine profiles" }),
     );
-    await screen.findByText("Add First Profile");
+    await screen.findByText("My codex");
     mockedApi.mockClear();
 
     deliver(accountChannel.AccountChannelDevicePresence);

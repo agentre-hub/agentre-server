@@ -1,0 +1,27 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/v1/plugins/preview",
+    "body": {
+      "key": "demo-chart",
+      "source": {
+        "type": "index",
+        "url": "https://example.com/index.json",
+        "archive": "https://example.com/b029d99debc2008ef411c8ac5d8d7260c7008cdaa1549a0b768c4de443057aa5.tar.gz",
+        "sha256": "b029d99debc2008ef411c8ac5d8d7260c7008cdaa1549a0b768c4de443057aa5"
+      }
+    }
+  },
+  "response": {
+    "status": 400,
+    "body": {
+      "code": 31607,
+      "data": {
+        "path": "plugin.json",
+        "field": "extensions.com.agentrehub.ui.entry",
+        "detail": "invalid field value: file does not exist: ui/index.html"
+      },
+      "msg": "插件清单或文件不符合要求"
+    }
+  }
+}

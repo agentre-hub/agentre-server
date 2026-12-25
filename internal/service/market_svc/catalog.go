@@ -29,8 +29,9 @@ var (
 	sha256HexPattern = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 )
 
-// Catalog 是官方市场目录的校验与缓存结构。
+// Catalog 是市场目录的校验与缓存结构。
 type Catalog struct {
+	Commit    string         `json:"commit,omitempty"`
 	FetchedAt int64          `json:"fetched_at"`
 	Plugins   []CatalogEntry `json:"plugins,omitempty"`
 	Apps      []CatalogEntry `json:"apps,omitempty"`

@@ -268,6 +268,7 @@ export function runtimePaths(e2eDir, runID) {
     cleanup: join(runtimeRoot, "cleanup.json"),
     tool: join(runtimeRoot, "webe2e"),
     fakeMachine: join(runtimeRoot, "fakemachine"),
+    pluginReplica: join(runtimeRoot, "pluginreplica"),
     dataDir: join(runtimeRoot, "data", "git"),
     handoff: join(e2eDir, ".drive", "serve-env.json"),
   };
@@ -406,6 +407,15 @@ function build(pathsForRun) {
       stdio: "inherit",
     },
   );
+  execFileSync(
+    "go",
+    ["build", "-o", pathsForRun.pluginReplica, "./e2e/pluginreplica"],
+    {
+      cwd: root,
+      env,
+      stdio: "inherit",
+    },
+  );
 }
 
 function toolInvocation(command, id, overrides = {}) {
@@ -419,6 +429,8 @@ function toolInvocation(command, id, overrides = {}) {
       WEBE2E_DSN: dsn,
       WEBE2E_REDIS_ADDR: redis.addr,
       WEBE2E_REDIS_PASSWORD: redis.password,
+      // 孤儿 cleanup 与测试没有本轮目录；只有 seed 用得到它。
+      WEBE2E_GIT_DATA_DIR: paths?.dataDir ?? "",
     },
   };
 }
@@ -638,6 +650,9 @@ async function main() {
     E2E_BASE_URL: baseURL,
     E2E_RUNTIME_DIR: paths.root,
     E2E_FAKEMACHINE_BIN: paths.fakeMachine,
+    E2E_PLUGIN_REPLICA_BIN: paths.pluginReplica,
+    E2E_CONFIG_PATH: config.configPath,
+    E2E_GIT_DATA_DIR: paths.dataDir,
     E2E_HANDOFF_PATH: paths.handoff,
     E2E_RUN_ID: seeded.run_id,
     E2E_RATE_LIMIT_IP: rateLimitClientIP(seeded.run_id),

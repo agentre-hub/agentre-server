@@ -1,7 +1,8 @@
 import type {
   ChatImageAttachment,
-  SendCardAnswerInput,
+  SurfaceReply,
 } from "@agentre-hub/agentre-ui";
+import type { SurfaceReplyValue } from "@agentre-hub/agentre-wire";
 
 /**
  * 把输入框贴上的图编码成 `runtime.run` 的 `userBlocks`。
@@ -35,22 +36,14 @@ export function encodeUserBlocks(
   }));
 }
 
-/** `runtime.run` / `runtime.steer` 随卡片回话携带的结构化答案（对齐 wire CardAnswer）。 */
-export interface WireCardAnswer {
-  digest: string;
-  index: number;
-  action: string;
-  buttonText: string;
-  valuesJson: Uint8Array;
-}
-
-/** 把共享包的卡片提交输入编码成 wire 的 CardAnswer 消息体。 */
-export function encodeCardAnswer(input: SendCardAnswerInput): WireCardAnswer {
+/** 把共享包的界面插件回话编码成 wire 的 `SurfaceReply` 消息体。 */
+export function encodeSurfaceReply(reply: SurfaceReply): SurfaceReplyValue {
   return {
-    digest: input.digest,
-    index: input.index,
-    action: input.action,
-    buttonText: input.buttonText ?? "",
-    valuesJson: new TextEncoder().encode(JSON.stringify(input.values ?? {})),
+    message: reply.message,
+    surface: reply.surface,
+    index: reply.index,
+    digest: reply.digest,
+    values: new TextEncoder().encode(JSON.stringify(reply.values ?? {})),
+    text: reply.text,
   };
 }

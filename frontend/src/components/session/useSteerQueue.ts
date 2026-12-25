@@ -5,22 +5,28 @@ import {
   dropSteers,
   emptySteerQueue,
   enqueueSteer,
+  landSteerReplies,
   markSteerChanging,
   markSteerNotCancellable,
   markSteerTaken,
   markSteerWithdrawing,
   settleSteerTurn,
   steerDraft,
+  steerSurfaceReplies,
   type ChatComposerHandle,
   type ConsumedSteerRef,
   type QueuedItem,
   type SteerDraft,
   type SteerQueueState,
   type SteerReceipt,
+  type SurfaceRepliesPort,
+  type SurfaceReply,
 } from "@agentre-hub/agentre-ui";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type RefObject,
@@ -49,7 +55,11 @@ export interface SteerQueue {
   /** 这一刻排着、应答已经回来的那几条的编号。 */
   queuedIds: () => string[];
   /** 提交那一刻先挂上去（本地句柄，还不可撤销）。 */
-  enqueue: (item: Pick<QueuedItem, "id" | "text" | "mode" | "images">) => void;
+  enqueue: (
+    item: Pick<QueuedItem, "id" | "text" | "mode" | "images" | "surfaceReply">,
+  ) => void;
+  /** 还没进入对话、仍排着队或待处置的界面插件回话（供 `SurfaceRepliesPort.queued` 订阅）。 */
+  queuedSurfaceReplies: NonNullable<SurfaceRepliesPort["queued"]>;
   /** 应答回来了：换成执行端认的那个句柄，填上回执。 */
   adopt: (localId: string, handle: { queuedId: string } & SteerReceipt) => void;
   /** 后端取走了这几条（`steer_consumed`）；已经挪进 dropped 的也一并摘掉。 */
@@ -92,12 +102,43 @@ type QueueWithDropped = {
 };
 
 const EMPTY: QueueWithDropped = { queue: emptySteerQueue, dropped: [] };
+const NO_SURFACE_REPLIES: readonly SurfaceReply[] = [];
 
 /** 记住的已取走编号条数上限，理由同共享包的同名记录。 */
 const CONSUMED_MEMORY = 64;
 
 export function useSteerQueue(): SteerQueue {
   const [state, setState] = useState<QueueWithDropped>(EMPTY);
+  const repliesSnapshotRef =
+    useRef<readonly SurfaceReply[]>(NO_SURFACE_REPLIES);
+  const repliesListenersRef = useRef<Set<() => void>>(new Set());
+
+  const replies = useMemo<readonly SurfaceReply[]>(() => {
+    const list = steerSurfaceReplies(state.queue, state.dropped);
+    return list.length === 0 ? NO_SURFACE_REPLIES : list;
+  }, [state.queue, state.dropped]);
+
+  useLayoutEffect(() => {
+    if (repliesSnapshotRef.current === replies) return;
+    repliesSnapshotRef.current = replies;
+    for (const listener of [...repliesListenersRef.current]) listener();
+  }, [replies]);
+
+  const queuedSurfaceReplies = useMemo<
+    NonNullable<SurfaceRepliesPort["queued"]>
+  >(
+    () => ({
+      getSnapshot: () => repliesSnapshotRef.current,
+      subscribe(listener) {
+        const listeners = repliesListenersRef.current;
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+    }),
+    [],
+  );
   // 异步应答回来时要读「此刻」的那一份，渲染那一份可能还没跟上；两者一律经 write 一起写。
   const latest = useRef<QueueWithDropped>(EMPTY);
   /**
@@ -192,7 +233,10 @@ export function useSteerQueue(): SteerQueue {
         }),
       ].slice(-CONSUMED_MEMORY);
       write((prev) => ({
-        queue: consumeSteers(prev.queue, consumed),
+        queue: landSteerReplies(
+          consumeSteers(prev.queue, consumed),
+          prev.dropped.filter((q) => ids.has(q.id)),
+        ),
         dropped: prev.dropped.some((q) => ids.has(q.id))
           ? prev.dropped.filter((q) => !ids.has(q.id))
           : prev.dropped,
@@ -288,6 +332,7 @@ export function useSteerQueue(): SteerQueue {
     find,
     queuedIds,
     enqueue,
+    queuedSurfaceReplies,
     adopt,
     consume,
     drop: remove,

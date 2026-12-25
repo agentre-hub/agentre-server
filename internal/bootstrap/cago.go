@@ -44,6 +44,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/mirror_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/oauth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/passkey_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/plugin_ui_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/portforward_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/relay_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/release_svc"
@@ -327,8 +328,15 @@ func RegisterDefaults(cfg *ServerConfig) {
 	attachment_svc.SetDefault(attachment_svc.New(attachment_svc.Config{
 		DataDir: attachment_svc.DataDirFromGitDir(cfg.Git.DataDir),
 	}))
+	plugin_ui_svc.SetDefault(plugin_ui_svc.New(plugin_ui_svc.Config{
+		DataDir: plugin_ui_svc.DataDirFromGitDir(cfg.Git.DataDir),
+	}))
+	user_svc.SetBundledPluginEnsurer(plugin_ui_svc.Default())
 	market_svc.SetDefault(market_svc.New(
-		market_svc.Config{OfficialIndexURL: cfg.Market.OfficialIndexURL},
+		market_svc.Config{
+			OfficialIndexURL: cfg.Market.OfficialIndexURL,
+			SourceFetcher:    plugin_ui_svc.DefaultIndexFetcher(),
+		},
 		market_svc.NewHTTPUpstream(),
 		redis.Default(),
 	))

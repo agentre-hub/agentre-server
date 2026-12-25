@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/cago-frame/cago/database/redis"
 	"github.com/cago-frame/cago/server/mux"
 	"github.com/gin-gonic/gin"
@@ -29,6 +30,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/controller/model_price_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/passkey_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/personal_token_ctr"
+	"github.com/agentre-hub/agentre-server/internal/controller/plugin_ui_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/portforward_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/relay_ctr"
 	"github.com/agentre-hub/agentre-server/internal/controller/relay_ctr/relayws"
@@ -228,6 +230,7 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 	statsCtr := stats_ctr.New()
 	releaseCtr := release_ctr.New()
 	marketCtr := market_ctr.New()
+	pluginUICtr := plugin_ui_ctr.New()
 	modelCatalogCtr := model_catalog_ctr.New()
 	modelPriceCtr := model_price_ctr.New()
 	usageCtr := usage_ctr.New()
@@ -326,8 +329,9 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		// 控制台的 latest 来源（决策 12）：只读、账号无关的全局事实，但眼下只有
 		// web 控制台会问它，与统计三条同组即可——不必新开一个鉴权面。
 		releaseCtr.Latest,
-		// 官方市场目录缓存：只读，控制台经浏览器会话拉取。
+		// 市场目录：官方目录缓存与账号自定义来源目录，只读，控制台经浏览器会话拉取。
 		marketCtr.OfficialCatalog,
+		marketCtr.SourceCatalog,
 		// 端口转发子域链接：对自己名下一台设备的一条映射 id 分配（或复用）一个转发
 		// 前缀（spec「分配前缀」）。写方法，本组已经强制 CSRF——与撤销设备、改名
 		// 同一形状。
@@ -509,6 +513,16 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		appShareCtr.UpdateContent,
 		appShareCtr.Delete,
 	)
+	// 带界面的插件（规格 2026-12-22-cards-as-plugin「server」）：控制台与桌面端共用。
+	pluginUI := g.Group("/", middleware.SessionOrDeviceAuth(bearer, consoleOrigins),
+		middleware.RequireDesktopOrSession(), deviceSyncVersion())
+	pluginUI.Bind(
+		pluginUICtr.Preview,
+		pluginUICtr.Install,
+		pluginUICtr.Enable,
+		pluginUICtr.ListUI,
+	)
+	pluginUI.GET(syncwire.PathPluginFile, pluginUICtr.GetFile)
 	// 托管 git 仓库读/合并/推回上游端点（契约 C5）：裸 gin 处理器以便将 gitkit.Error 写成
 	// 带 {code, detail, files} 的结构化错误信封。
 	gitOps := g.Group("/", middleware.SessionOrDeviceAuth(bearer, consoleOrigins))

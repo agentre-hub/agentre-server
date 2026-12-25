@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base32"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/cago-frame/cago/database/db"
+	"github.com/cago-frame/cago/database/redis"
 	goredis "github.com/redis/go-redis/v9"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
@@ -24,8 +26,11 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	serversession "github.com/agentre-hub/agentre-server/internal/pkg/session"
+	"github.com/agentre-hub/agentre-server/internal/repository/plugin_preinstall_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/plugin_ui_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/setting_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
+	"github.com/agentre-hub/agentre-server/internal/service/plugin_ui_svc"
 	"github.com/agentre-hub/agentre-server/migrations"
 )
 
@@ -103,6 +108,9 @@ func fixtureTables() []fixtureTable {
 		{"automation_runs", `DELETE FROM automation_runs WHERE user_id = ?`, `SELECT count(*) FROM automation_runs WHERE user_id = ?`},
 		{"automation_inbox_events", `DELETE FROM automation_inbox_events WHERE user_id = ?`, `SELECT count(*) FROM automation_inbox_events WHERE user_id = ?`},
 		{"automation_webhooks", `DELETE FROM automation_webhooks WHERE user_id = ?`, `SELECT count(*) FROM automation_webhooks WHERE user_id = ?`},
+		// 预装记录与插件界面文件没有指向 users 的外键；文件正文在本轮目录里，随它一起丢弃。
+		{"plugin_preinstalls", `DELETE FROM plugin_preinstalls WHERE user_id = ?`, `SELECT count(*) FROM plugin_preinstalls WHERE user_id = ?`},
+		{"plugin_ui_files", `DELETE FROM plugin_ui_files WHERE user_id = ?`, `SELECT count(*) FROM plugin_ui_files WHERE user_id = ?`},
 		{"devices", `DELETE FROM devices WHERE user_id = ?`, `SELECT count(*) FROM devices WHERE user_id = ?`},
 		{"user_identities", `DELETE FROM user_identities WHERE user_id = ?`, `SELECT count(*) FROM user_identities WHERE user_id = ?`},
 		{"users", `DELETE FROM users WHERE id = ?`, `SELECT count(*) FROM users WHERE id = ?`},
@@ -157,6 +165,8 @@ func main() {
 		err = runCleanup(os.Args[2:])
 	case "oracle":
 		err = runOracle(os.Args[2:])
+	case "conversation":
+		err = runConversation(os.Args[2:], os.Stdin)
 	default:
 		usage()
 		os.Exit(2)
@@ -174,6 +184,7 @@ func usage() {
   webe2e seed    --dsn DSN --redis-addr HOST:PORT [--redis-password PW --redis-db N] --run-id ID
   webe2e cleanup --dsn DSN --redis-addr HOST:PORT [--redis-password PW --redis-db N] --run-id ID
   webe2e oracle  --dsn DSN --run-id ID --user-id ID
+  webe2e conversation --dsn DSN --redis-addr HOST:PORT --run-id ID < conversation.json
 `)
 }
 
@@ -256,6 +267,10 @@ func runSeed(args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := preinstallBundled(context.Background(), gdb, rc, os.Getenv("WEBE2E_GIT_DATA_DIR"), out.UserID); err != nil {
+		_ = unseedAccount(context.Background(), gdb, out.UserID)
+		return err
+	}
 	const sessionTTL = 14 * 24 * time.Hour
 	if err := rc.Set(context.Background(), redisKeys(runID)[0], body, sessionTTL).Err(); err != nil {
 		_ = unseedAccount(context.Background(), gdb, out.UserID)
@@ -292,12 +307,32 @@ func seedAccount(ctx context.Context, gdb *gorm.DB, email, displayName string, n
 	return user.ID, nil
 }
 
-// unseedAccount removes what seedAccount created when a later seed step fails.
-// The seq row goes first and explicitly: cleanup finds a run through its users
-// row, so a seq row left behind here could never be reached again.
+// preinstallBundled 接着做生产建号之后的那一步（user_svc 经 BundledPluginEnsurer 调的同一个
+// 方法）：预装随产品附带的插件，界面文件写进正式 server 用的那个目录。
+func preinstallBundled(ctx context.Context, gdb *gorm.DB, rc *goredis.Client, gitDataDir string, userID int64) error {
+	if gitDataDir == "" {
+		return errors.New("WEBE2E_GIT_DATA_DIR is required to preinstall the bundled plugins")
+	}
+	redis.SetDefault(rc)
+	sync_repo.RegisterSyncObject(sync_repo.NewSyncObject())
+	sync_repo.RegisterSyncState(sync_repo.NewSyncState())
+	plugin_ui_repo.RegisterFile(plugin_ui_repo.NewFile())
+	plugin_preinstall_repo.RegisterPreinstall(plugin_preinstall_repo.NewPreinstall())
+	svc := plugin_ui_svc.New(plugin_ui_svc.Config{DataDir: plugin_ui_svc.DataDirFromGitDir(gitDataDir)})
+	if err := svc.EnsureBundled(db.WithContextDB(ctx, gdb), userID); err != nil {
+		return fmt.Errorf("preinstall bundled plugins: %w", err)
+	}
+	return nil
+}
+
+// unseedAccount removes what the earlier seed steps created when a later one fails.
+// The users row goes last: cleanup finds a run through it, so a row left behind
+// here could never be reached again.
 func unseedAccount(ctx context.Context, gdb *gorm.DB, userID int64) error {
-	if err := gdb.WithContext(ctx).Exec(`DELETE FROM sync_account_seqs WHERE user_id = ?`, userID).Error; err != nil {
-		return err
+	for _, table := range []string{"plugin_preinstalls", "plugin_ui_files", "sync_objects", "sync_account_seqs"} {
+		if err := gdb.WithContext(ctx).Exec("DELETE FROM "+table+" WHERE user_id = ?", userID).Error; err != nil {
+			return err
+		}
 	}
 	return gdb.WithContext(ctx).Exec(`DELETE FROM users WHERE id = ?`, userID).Error
 }
@@ -440,6 +475,14 @@ type cleanupResult struct {
 	Residue map[string]int64 `json:"residue"`
 }
 
+func runUserIDs(gdb *gorm.DB, runID string) ([]int64, error) {
+	var ids []int64
+	if err := gdb.Raw(`SELECT id FROM users WHERE email = ?`, accountEmail(runID)).Scan(&ids).Error; err != nil {
+		return nil, fmt.Errorf("find run user: %w", err)
+	}
+	return ids, nil
+}
+
 func runCleanup(args []string) error {
 	st, err := openStores("cleanup", "run id used at seed time", args)
 	if err != nil {
@@ -449,9 +492,9 @@ func runCleanup(args []string) error {
 	gdb, rc, runID := st.gdb, st.rc, st.runID
 
 	out := &cleanupResult{RunID: runID, Deleted: map[string]int64{}, Residue: map[string]int64{}}
-	var ids []int64
-	if err := gdb.Raw(`SELECT id FROM users WHERE email = ?`, accountEmail(runID)).Scan(&ids).Error; err != nil {
-		return fmt.Errorf("find run user: %w", err)
+	ids, err := runUserIDs(gdb, runID)
+	if err != nil {
+		return err
 	}
 	if len(ids) > 1 {
 		return fmt.Errorf("run has %d users; refusing ambiguous cleanup", len(ids))

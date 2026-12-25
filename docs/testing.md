@@ -32,6 +32,13 @@ the test pins a string the database will never receive, and the next reader conc
 service talks to a different engine than it does. If an expectation looks wrong against
 MySQL, the expectation is wrong.
 
+**Plugin sources.** The server refuses every address that is not public, so a test never
+points it at `127.0.0.1` and production has no switch for it. Pass `LookupIP`, `Dial`,
+`RootCAs` and `SSLCAInfo` in `plugin_ui_svc.Config` instead: the name resolves to a public
+address, the connection goes to a local TLS server, and every production check still runs.
+`plugin_ui_svc/hub_test.go` does this for service tests and `e2e/pluginreplica` for the
+browser journey.
+
 There is no cross-layer tier. A test that stands up its own `gin.New()` and hand-writes
 the `code`/`msg`/`data` envelope is not testing the wiring — it is testing a second
 implementation of it, one that stays green while the real `internal/api/router.go` breaks.
@@ -186,6 +193,7 @@ They live next to what they guard.
 | `internal/model/entity/schema_test.go` | Every writable entity field has a column in the baseline DDL, and every baseline table is claimed by an entity |
 | `internal/service/sync_svc/natural_key_schema_test.go` | `hasNaturalKey` and the kinds listed in `sync_objects.live_natural_key` are the same set |
 | `internal/repository/sync_repo/guard_test.go` | Statements against `sync_objects` / `sync_avatars` still go through the sync session (`internal/pkg/sqllog`), in this package and anywhere else under `internal/` |
+| `internal/guard/plugin_generality_test.go` | Production code names no concrete plugin tag, code language, skill package or content library, and no dependency list carries `simple-intelligent-ui`; self-tests cover violating samples and look-alikes |
 | `internal/api/http_golden_test.go` | The committed `/v1/sync/*` (including the 426 version-mismatch envelope), `/v1/engine/*`, device-facts, dispatch-target and healthz response samples still match what the real server emits |
 | `deploy/dockerfile_test.go` | The Dockerfile's web stage never uses corepack and never pins a pnpm version of its own: it derives the pnpm version from `frontend/package.json`'s `packageManager`, and runs that derivation once to prove it yields the pinned version |
 | `e2e/gotest` | The `go test -json` wrapper `make test-backend` and `test-cover` run through: readable output while the tests run, and on failure a per-package / per-test summary appended after the log, while `go test`'s own exit code (a named signal when killed) still decides the result |
@@ -226,7 +234,9 @@ and the caller's own per-runtime CLI paths but **no key**, and the provider leas
 (`POST /v1/engine/leases`) is the one engine response that carries a plaintext key, issued
 only to an agentred. The console's device order and labels (`GET /v1/engine/device-prefs`),
 device facts (`/v1/devices/facts`) and `GET /v1/workspace/dispatch-target` are recorded
-too.
+too. So are the plugin endpoints (`/v1/plugins/preview`, `install`, `enable` and `ui`, with
+their stale-preview and invalid-manifest answers) and the custom market source
+catalog, fetched from a local TLS server through the test seams of `plugin_ui_svc.Config`.
 
 Regenerate after any change to a request/response struct:
 

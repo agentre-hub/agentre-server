@@ -31,6 +31,9 @@ func TestPluginsEndpoints_ListCreateUpdateDelete(t *testing.T) {
 				},
 			},
 		},
+		pluginUIOwners: []workspace_svc.PluginUIOwnerView{{
+			Claim: syncwire.PluginUIClaim{Placement: syncwire.PluginUIPlacementTag, Name: "quill"}, SyncID: "plug-1",
+		}},
 	}
 	server := newWorkspaceTestServer(t, stub)
 	cookie, csrf := newSessionCookieWithCSRF(t, 7)
@@ -45,12 +48,14 @@ func TestPluginsEndpoints_ListCreateUpdateDelete(t *testing.T) {
 				UpdatedAt int64                  `json:"updated_at"`
 				Payload   syncwire.PluginPayload `json:"payload"`
 			} `json:"plugins"`
+			UIOwners []map[string]string `json:"ui_owners"`
 		}
 		testutils.DecodeEnvelope(t, resp, &got)
 		require.Len(t, got.Plugins, 1)
 		assert.Equal(t, "plug-1", got.Plugins[0].SyncID)
 		assert.Equal(t, int64(12), got.Plugins[0].Version)
 		assert.Equal(t, "github", got.Plugins[0].Payload.Key)
+		assert.Equal(t, []map[string]string{{"placement": "tag", "name": "quill", "sync_id": "plug-1"}}, got.UIOwners)
 	})
 
 	t.Run("POST /v1/workspace/plugins forwards payload with session user id", func(t *testing.T) {
@@ -81,7 +86,9 @@ func TestPluginsEndpoints_ListCreateUpdateDelete(t *testing.T) {
 		resp := testutils.PostJSON(t, server.URL+"/v1/workspace/plugins/update", cookie.Value, csrf, `{
 			"sync_id": "plug-1",
 			"expected_version": 12,
-			"enabled": false
+			"enabled": false,
+			"auto_grant": true,
+			"excluded_agent_sync_ids": ["agent-1"]
 		}`)
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
 		require.Len(t, stub.pluginUpdates, 1)
@@ -91,6 +98,10 @@ func TestPluginsEndpoints_ListCreateUpdateDelete(t *testing.T) {
 		assert.Equal(t, int64(12), *stub.pluginUpdates[0].ExpectedVersion)
 		require.NotNil(t, stub.pluginUpdates[0].Enabled)
 		assert.False(t, *stub.pluginUpdates[0].Enabled)
+		require.NotNil(t, stub.pluginUpdates[0].AutoGrant)
+		assert.True(t, *stub.pluginUpdates[0].AutoGrant)
+		require.NotNil(t, stub.pluginUpdates[0].ExcludedAgentSyncIDs)
+		assert.Equal(t, []string{"agent-1"}, *stub.pluginUpdates[0].ExcludedAgentSyncIDs)
 	})
 
 	t.Run("POST /v1/workspace/plugins/delete forwards sync_id", func(t *testing.T) {

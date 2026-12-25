@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"sync"
 	"time"
@@ -61,8 +62,8 @@ type redisForwarder struct {
 	routeTTL time.Duration
 	now      func() time.Time
 
-	// 投不出去的副本,见 unreachableInstanceTTL。与 routes 共用 routeMu:两者
-	// 都在同一条转发路径上被读写,分两把锁只会多一次加锁。
+	// 投不出去的目的地(按 streamKey),见 unreachableTTL。与 routes 共用 routeMu:
+	// 两者都在同一条转发路径上被读写,分两把锁只会多一次加锁。
 	unreachable map[string]time.Time
 
 	// deliveryWait 是等一帧投递回执的上限,默认 deliveryWaitTimeout。做成字段
@@ -87,8 +88,11 @@ const clientRouteCacheTTL = 5 * time.Second
 // 才发现过期」清不掉那些再也不会被问到的。
 const clientRouteSweepThreshold = 1024
 
-// unreachableInstanceTTL 是「这个副本此刻投不出去」这条判断的保鲜期,也就是熔断
-// 窗口。
+// unreachableTTL 是「这个目的地此刻投不出去」这条判断的保鲜期,也就是熔断窗口。
+//
+// 目的地是一条 stream(某个副本上某台设备的那条连接),不是整个副本:副本活着、只是
+// 其中一台设备掉线时,投往它的帧同样要等满超时,按副本记会让发给别的设备、别的账号的
+// 帧跟着失败。
 //
 // 为什么需要它:浏览器所在的副本**崩掉**(不是正常下线)时,它来不及发那条通道关闭
 // 帧,而 relay:client:* 的在线登记要到 TTL 才过期。这段窗口里 daemon 并不知道对面
@@ -96,8 +100,8 @@ const clientRouteSweepThreshold = 1024
 // 而这条路径是 daemon 读循环上的同步调用:那台机器上所有会话一起停摆。
 //
 // 发现一次就够了。窗口取得比投递超时略长:短于它等于没熔断,长得多则一次瞬时抖动
-// 会把一个已经恢复的副本一直拒在门外。一次成功投递立刻解除,不必等满。
-const unreachableInstanceTTL = 10 * time.Second
+// 会把一个已经恢复的目的地一直拒在门外。一次成功投递立刻解除,不必等满。
+const unreachableTTL = 10 * time.Second
 
 // clientPresenceTTL 是虚拟通道在线登记(relay:client:*)的保鲜期。
 //
@@ -108,7 +112,7 @@ const unreachableInstanceTTL = 10 * time.Second
 //
 // 所以它该短,短到什么程度由本地续期够不够得上决定(renewClientPresence 每 TTL/2
 // 一次),而不是由在线态那个数决定。副本崩溃后的误导窗口因此从 30 秒缩到 10 秒;
-// 窗口内的每一帧还有熔断兜着(见 unreachableInstanceTTL)。
+// 窗口内的每一帧还有熔断兜着(见 unreachableTTL)。
 const clientPresenceTTL = 10 * time.Second
 
 type attachedPeer struct {
@@ -214,41 +218,37 @@ func (f *redisForwarder) dispatch(ctx context.Context, destination Route, peer P
 	if destination.InstanceID == f.instanceID {
 		return f.deliver(streamKey(destination), peer, channelID, messageType, frame)
 	}
-	// 熔断:这个副本刚刚投不出去,窗口内直接判失败,不再进入等待。见
-	// unreachableInstanceTTL。
-	if f.isUnreachable(destination.InstanceID) {
-		return fmt.Errorf("relay instance %q is unreachable", destination.InstanceID)
+	// 熔断:这个目的地刚刚投不出去,窗口内直接判失败,不再进入等待。见 unreachableTTL。
+	stream := streamKey(destination)
+	if f.isUnreachable(stream) {
+		return fmt.Errorf("relay destination on instance %q is unreachable", destination.InstanceID)
 	}
 	err := f.publishAndWait(ctx, destination, peer, channelID, messageType, frame)
-	f.recordReachability(destination.InstanceID, err)
+	f.recordReachability(stream, err)
 	return err
 }
 
-// isUnreachable 回答「这个副本此刻还在熔断窗口里吗」。过期条目顺手删掉。
-func (f *redisForwarder) isUnreachable(instanceID string) bool {
+// isUnreachable 回答「这个目的地此刻还在熔断窗口里吗」。
+func (f *redisForwarder) isUnreachable(stream string) bool {
 	f.routeMu.Lock()
 	defer f.routeMu.Unlock()
-	at, ok := f.unreachable[instanceID]
-	if !ok {
-		return false
-	}
-	if f.now().Sub(at) < unreachableInstanceTTL {
-		return true
-	}
-	delete(f.unreachable, instanceID)
-	return false
+	at, ok := f.unreachable[stream]
+	return ok && f.now().Sub(at) < unreachableTTL
 }
 
-// recordReachability 按这一次投递的成败开合熔断。成功立刻解除:副本恢复了就该
-// 马上恢复投递,不必等满窗口。
-func (f *redisForwarder) recordReachability(instanceID string, err error) {
+// recordReachability 按这一次投递的成败开合熔断。成功立刻解除:恢复了就该马上恢复
+// 投递,不必等满窗口。
+func (f *redisForwarder) recordReachability(stream string, err error) {
 	f.routeMu.Lock()
 	defer f.routeMu.Unlock()
 	if err == nil {
-		delete(f.unreachable, instanceID)
+		delete(f.unreachable, stream)
 		return
 	}
-	f.unreachable[instanceID] = f.now()
+	now := f.now()
+	// 设备每次重连都换一条 stream,旧的不会再被问到,只能在这里清。
+	maps.DeleteFunc(f.unreachable, func(_ string, at time.Time) bool { return now.Sub(at) >= unreachableTTL })
+	f.unreachable[stream] = now
 }
 
 // forwardToClient 把 daemon 发来的一帧送到那条虚拟通道的浏览器那边。

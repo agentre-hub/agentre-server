@@ -61,6 +61,7 @@ import { createServerTranscriptPorts } from "@/lib/transcriptPorts";
  * （包的 `reduceFrames`），编一个出来等于对用户撒谎。
  */
 export default function Transcript({
+  conversationId,
   messages,
   sessionId,
   localFingerprint,
@@ -82,6 +83,8 @@ export default function Transcript({
   sendingRow,
   onOpenReviewMessage,
 }: {
+  /** 对话唯一标识：按对话挂载 TranscriptUIStateProvider，切会话时关闭界面插件并不混状态。 */
+  conversationId?: string;
   messages: TranscriptMessage[];
   sessionId: number;
   /**
@@ -465,7 +468,7 @@ export default function Transcript({
     // 三个 Provider 是包内组件的前置：端口（宿主能力）、转录局部 UI 态
     // （折叠/展开，按 uiStateKey 存活过重渲染）、会话级静态渲染依赖。
     <TranscriptPortsProvider ports={ports}>
-      <TranscriptUIStateProvider>
+      <TranscriptUIStateProvider key={conversationId ?? sessionId}>
         <TranscriptRenderContext.Provider value={renderCtx}>
           <div
             data-testid="session-detail-transcript"

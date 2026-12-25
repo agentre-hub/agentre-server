@@ -16,6 +16,7 @@ export default defineConfig({
   testDir: ".",
   testMatch: [
     "smoke.spec.ts",
+    "plugins.spec.ts",
     "review.spec.ts",
     "web-app-share.spec.ts",
     "queued-messages.spec.ts",

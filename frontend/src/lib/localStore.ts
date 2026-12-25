@@ -22,8 +22,27 @@
  * ——丢的只是一份缓存。
  */
 import { setCsrfToken } from "@/lib/api";
-import { clearAllCardDrafts } from "@/lib/cardDrafts";
+import { clearAllLocalDrafts } from "@/lib/localDrafts";
 import { invalidateRosters } from "@/lib/rosterFetch";
+
+const wipeHooks = new Set<() => void>();
+
+/** 注册「本机业务数据被清空或换账号」时的清理钩子，避免底层存储反向依赖上层模块。 */
+export function onBusinessDataWiped(hook: () => void): () => void {
+  wipeHooks.add(hook);
+  return () => {
+    wipeHooks.delete(hook);
+  };
+}
+
+function runWipeHooks(): void {
+  for (const hook of [...wipeHooks]) hook();
+}
+
+/** 仅供测试 setup 在每条用例前重置已加载的上层缓存，不触发未加载模块的动态 import。 */
+export function resetLoadedBusinessCachesForTest(): void {
+  runWipeHooks();
+}
 
 export const LOCAL_DB_NAME = "agentre-local";
 /** 标签页之间说「本机被清空了」的频道名。 */
@@ -44,6 +63,9 @@ let account: number | null = null;
 
 /** 之后的读写落在哪个账号下；`null` = 不读不写。 */
 export function bindAccount(next: number | null): void {
+  if (account !== null && next !== null && account !== next) {
+    runWipeHooks();
+  }
   account = next;
   if (next !== null) peers();
 }
@@ -72,6 +94,7 @@ function peers(): BroadcastChannel | null {
     account = null;
     setCsrfToken(null);
     invalidateRosters(null);
+    runWipeHooks();
     window.location.reload();
   });
   return peerChannel;
@@ -274,7 +297,8 @@ export async function wipeBusinessData(): Promise<void> {
   bindAccount(null);
   setCsrfToken(null);
   invalidateRosters(null);
-  clearAllCardDrafts();
+  clearAllLocalDrafts();
+  runWipeHooks();
   await run(
     [RECORDS, IDENTITY],
     "readwrite",

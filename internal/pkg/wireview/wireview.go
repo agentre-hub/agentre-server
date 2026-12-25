@@ -124,7 +124,7 @@ func RuntimeEvent(frame *agentrewire.RuntimeEventNotification) (map[string]any, 
 	case *agentrewire.RuntimeEventNotification_ToolApprovalRequested:
 		putRawJSON(event, "toolInput", value.ToolApprovalRequested.GetToolInput())
 	case *agentrewire.RuntimeEventNotification_UserMessage:
-		putCardAnswerValues(event, value.UserMessage.GetCardAnswer())
+		putSurfaceReplyValues(event, value.UserMessage.GetSurfaceReplies())
 	case *agentrewire.RuntimeEventNotification_SteerConsumed:
 		event["steers"] = consumedSteersView(value.SteerConsumed.GetSteers())
 	case *agentrewire.RuntimeEventNotification_PluginPage:
@@ -193,16 +193,19 @@ func consumedSteersView(steers []*agentrewire.ConsumedSteer) []any {
 	out := make([]any, 0, len(steers))
 	for _, steer := range steers {
 		entry := messageMap(steer.ProtoReflect())
-		putCardAnswerValues(entry, steer.GetCardAnswer())
+		putSurfaceReplyValues(entry, steer.GetSurfaceReplies())
 		out = append(out, entry)
 	}
 	return out
 }
 
-// putCardAnswerValues 还原 owner 里 cardAnswer 的字段值：它是 JSON，不能留成 base64。
-func putCardAnswerValues(owner map[string]any, answer *agentrewire.CardAnswer) {
-	if view, ok := owner["cardAnswer"].(map[string]any); ok {
-		putRawJSON(view, "valuesJson", answer.GetValuesJson())
+// putSurfaceReplyValues 还原 owner 里 surfaceReplies 每一条的 values：它是 JSON，不能留成 base64。
+func putSurfaceReplyValues(owner map[string]any, replies []*agentrewire.SurfaceReply) {
+	views, _ := owner["surfaceReplies"].([]any)
+	for i, view := range views {
+		if entry, ok := view.(map[string]any); ok {
+			putRawJSON(entry, "values", replies[i].GetValues())
+		}
 	}
 }
 

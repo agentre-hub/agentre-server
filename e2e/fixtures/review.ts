@@ -15,14 +15,6 @@ import {
   revokeDeviceFromBrowserSession,
 } from "./app";
 
-interface HandoffWithRedis {
-  serverURL: string;
-  cookieName: string;
-  dsn: string;
-  redis: { addr: string; password: string; db: number };
-  runID: string;
-}
-
 export interface IsolatedAccount {
   runID: string;
   userID: number;
@@ -39,7 +31,7 @@ export async function seedIsolatedAccount(
   context: BrowserContext,
   label: string,
 ): Promise<IsolatedAccount> {
-  const handoff = readHandoff() as unknown as HandoffWithRedis;
+  const handoff = readHandoff();
   const runtimeDir = process.env.E2E_RUNTIME_DIR;
   if (!runtimeDir) {
     throw new Error("E2E_RUNTIME_DIR is required; run through the E2E runner");
@@ -50,6 +42,7 @@ export async function seedIsolatedAccount(
     WEBE2E_DSN: handoff.dsn,
     WEBE2E_REDIS_ADDR: handoff.redis.addr,
     WEBE2E_REDIS_PASSWORD: handoff.redis.password,
+    WEBE2E_GIT_DATA_DIR: process.env.E2E_GIT_DATA_DIR ?? "",
   });
 
   const seedOut = execFileSync(

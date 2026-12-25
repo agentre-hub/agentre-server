@@ -39,6 +39,7 @@ import { beforeEach } from "vitest";
 import { resetPhoneNavMemory } from "@/components/console/phoneNav";
 import { resetKeptScroll } from "@/components/console/phoneScroll";
 import { resetKeptState } from "@/lib/keptState";
+import { resetLoadedBusinessCachesForTest } from "@/lib/localStore";
 import { invalidateRosters } from "@/lib/rosterFetch";
 
 class MemoryStorage implements Storage {
@@ -189,6 +190,7 @@ beforeEach(async () => {
   resetKeptScroll();
   resetKeptState();
   invalidateRosters(null);
+  resetLoadedBusinessCachesForTest();
   const identity = await import("@/hooks/use-me");
   // 整个替掉 use-me 的用例文件（vi.mock 不带 importOriginal）没有身份状态可清。
   if ("invalidateMe" in identity) identity.invalidateMe();

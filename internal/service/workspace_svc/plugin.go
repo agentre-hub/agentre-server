@@ -1,6 +1,7 @@
 package workspace_svc
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
+	"github.com/agentre-hub/agentre-server/internal/service/plugin_ui_svc/uiplugin"
 )
 
 var pluginKeyRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,47}$`)
@@ -30,6 +32,18 @@ type PluginRowView struct {
 	Version   int64
 	UpdatedAt int64
 	Payload   syncwire.PluginPayload
+}
+
+// PluginListView 是账号里的全部插件定义，与其中界面插件此刻各显示哪些内容。
+type PluginListView struct {
+	Plugins  []PluginRowView
+	UIOwners []PluginUIOwnerView
+}
+
+// PluginUIOwnerView 是一项内容此刻由哪个插件显示；没有插件显示的内容不列出。
+type PluginUIOwnerView struct {
+	Claim  syncwire.PluginUIClaim
+	SyncID string
 }
 
 // PluginCreateInput 是一次创建同步插件的入参；UserID 来自鉴权上下文。
@@ -54,6 +68,8 @@ type PluginUpdateInput struct {
 	Placement              *syncwire.PluginPlacement
 	ToolModes              *map[string]string
 	AgentSyncIDs           *[]string
+	AutoGrant              *bool
+	ExcludedAgentSyncIDs   *[]string
 	Link                   *syncwire.PluginLink
 	RemovePersonExternalID *string
 }
@@ -74,12 +90,13 @@ type PluginSourceCreateInput struct {
 	Ref    string
 }
 
-func (s *workspaceSvc) ListPlugins(ctx context.Context, userID int64) ([]PluginRowView, error) {
+func (s *workspaceSvc) ListPlugins(ctx context.Context, userID int64) (*PluginListView, error) {
 	rows, err := sync_repo.SyncObject().ListByKinds(ctx, userID, []string{sync_entity.KindPlugin})
 	if err != nil {
 		return nil, err
 	}
 	out := make([]PluginRowView, 0, len(rows))
+	var holders []syncwire.PluginUIHolder
 	for _, row := range rows {
 		if row == nil || row.IsDeleted() {
 			continue
@@ -87,6 +104,9 @@ func (s *workspaceSvc) ListPlugins(ctx context.Context, userID int64) ([]PluginR
 		var payload syncwire.PluginPayload
 		if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
 			continue
+		}
+		if holder, ok := uiplugin.Holder(row.SyncID, payload); ok {
+			holders = append(holders, holder)
 		}
 		out = append(out, PluginRowView{
 			SyncID:    row.SyncID,
@@ -103,17 +123,34 @@ func (s *workspaceSvc) ListPlugins(ctx context.Context, userID int64) ([]PluginR
 		}
 		return out[i].SyncID < out[j].SyncID
 	})
-	return out, nil
+	return &PluginListView{Plugins: out, UIOwners: pluginUIOwners(holders)}, nil
+}
+
+func pluginUIOwners(holders []syncwire.PluginUIHolder) []PluginUIOwnerView {
+	owners := syncwire.ResolvePluginUIOwners(holders)
+	out := make([]PluginUIOwnerView, 0, len(owners))
+	for claim, syncID := range owners {
+		out = append(out, PluginUIOwnerView{Claim: claim, SyncID: syncID})
+	}
+	slices.SortFunc(out, func(a, b PluginUIOwnerView) int {
+		return cmp.Or(strings.Compare(a.Claim.Placement, b.Claim.Placement), strings.Compare(a.Claim.Name, b.Claim.Name))
+	})
+	return out
 }
 
 func (s *workspaceSvc) CreatePlugin(ctx context.Context, in PluginCreateInput) (*OrgWriteResult, error) {
+	// 带界面的插件只能经插件的安装接口出现（plugin_ui_svc.Install）。
+	if in.Payload.Manifest.UI != nil {
+		return nil, i18n.NewError(ctx, code.InvalidParameter)
+	}
+	now := time.Now().UnixMilli()
 	payload := normalizePluginPayload(in.Payload)
+	payload.ClaimedAt = now // 它以后更新出界面时，按用户安装它的时间决定内容由谁显示
 	raw, err := validateAndMarshalPluginPayload(ctx, payload)
 	if err != nil {
 		return nil, err
 	}
 
-	now := time.Now().UnixMilli()
 	obj := &sync_entity.SyncObject{
 		UserID:            in.UserID,
 		Kind:              sync_entity.KindPlugin,
@@ -217,6 +254,25 @@ func (s *workspaceSvc) UpdatePlugin(ctx context.Context, in PluginUpdateInput) (
 		if in.AgentSyncIDs != nil {
 			fields["agent_sync_ids"] = dedupeTrimmedStrings(*in.AgentSyncIDs)
 		}
+		if in.ExcludedAgentSyncIDs != nil {
+			fields["excluded_agent_sync_ids"] = dedupeTrimmedStrings(*in.ExcludedAgentSyncIDs)
+		}
+		if in.AutoGrant != nil {
+			fields["auto_grant"] = *in.AutoGrant
+			// 只切换开关时，现有成员的可用状态不变。
+			if *in.AutoGrant != cur.AutoGrant && in.AgentSyncIDs == nil && in.ExcludedAgentSyncIDs == nil {
+				agents, err := sync_repo.SyncObject().ListByKinds(ctx, in.UserID, []string{sync_entity.KindAgent})
+				if err != nil {
+					return err
+				}
+				agentSyncIDs := make([]string, 0, len(agents))
+				for _, agent := range agents {
+					agentSyncIDs = append(agentSyncIDs, agent.SyncID)
+				}
+				fields["agent_sync_ids"], fields["excluded_agent_sync_ids"] = syncwire.TogglePluginAutoGrant(
+					cur.AutoGrant, cur.AgentSyncIDs, cur.ExcludedAgentSyncIDs, *in.AutoGrant, agentSyncIDs)
+			}
+		}
 		var nextLink *syncwire.PluginLink
 		if in.Link != nil {
 			copied := *in.Link
@@ -255,6 +311,11 @@ func (s *workspaceSvc) UpdatePlugin(ctx context.Context, in PluginUpdateInput) (
 
 		var merged syncwire.PluginPayload
 		if err := json.Unmarshal([]byte(mergedStr), &merged); err != nil {
+			return i18n.NewError(ctx, code.InvalidParameter)
+		}
+		// 带界面的插件，来源、版本、清单与启用只能经 plugin_ui_svc 修改。
+		gainsUI := cur.Manifest.UI == nil && merged.Manifest.UI != nil
+		if gainsUI || cur.Manifest.UI != nil && uiplugin.ChangesManagedFields(cur, merged) {
 			return i18n.NewError(ctx, code.InvalidParameter)
 		}
 		if err := validatePluginPayload(ctx, merged, []byte(mergedStr)); err != nil {
@@ -428,6 +489,7 @@ func normalizePluginPayload(p syncwire.PluginPayload) syncwire.PluginPayload {
 	p.Source = normalizePluginSource(p.Source)
 	p.Placement = normalizePluginPlacement(p.Placement)
 	p.AgentSyncIDs = dedupeTrimmedStrings(p.AgentSyncIDs)
+	p.ExcludedAgentSyncIDs = dedupeTrimmedStrings(p.ExcludedAgentSyncIDs)
 	return p
 }
 
@@ -499,12 +561,9 @@ func validatePluginPayload(ctx context.Context, p syncwire.PluginPayload, raw []
 		return i18n.NewError(ctx, code.InvalidParameter)
 	}
 
-	requiresDevice := p.Manifest.Placement == syncwire.PluginPlacementDevice ||
-		len(p.Manifest.Events) > 0 ||
-		len(p.Manifest.Callbacks) > 0
 	switch p.Placement.Mode {
 	case syncwire.PluginPlacementSession:
-		if requiresDevice {
+		if uiplugin.RequiresDevice(p.Manifest) {
 			return i18n.NewError(ctx, code.InvalidParameter)
 		}
 	case syncwire.PluginPlacementDevice:

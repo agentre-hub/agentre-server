@@ -94,6 +94,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/automation_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_facts_entity"
+	"github.com/agentre-hub/agentre-server/internal/model/entity/plugin_ui_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
@@ -104,6 +105,8 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo/mock_device_facts_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo/mock_device_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/plugin_ui_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/plugin_ui_repo/mock_plugin_ui_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo/mock_sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
@@ -153,15 +156,16 @@ const (
 
 // syncMocks 是这一次录制的数据层。service 之上的每一层都是真的，只有这里是 mock。
 type syncMocks struct {
-	object    *mock_sync_repo.MockSyncObjectRepo
-	state     *mock_sync_repo.MockSyncStateRepo
-	avatar    *mock_sync_repo.MockSyncAvatarRepo
-	localPath *mock_sync_repo.MockSyncLocalPathRepo
-	device    *mock_device_repo.MockDeviceRepo
-	facts     *mock_device_facts_repo.MockDeviceFactsRepo
-	runs      *mock_automation_repo.MockRunRepo
-	inbox     *mock_automation_repo.MockInboxRepo
-	webhook   *mock_automation_repo.MockWebhookRepo
+	object       *mock_sync_repo.MockSyncObjectRepo
+	state        *mock_sync_repo.MockSyncStateRepo
+	avatar       *mock_sync_repo.MockSyncAvatarRepo
+	localPath    *mock_sync_repo.MockSyncLocalPathRepo
+	device       *mock_device_repo.MockDeviceRepo
+	facts        *mock_device_facts_repo.MockDeviceFactsRepo
+	runs         *mock_automation_repo.MockRunRepo
+	inbox        *mock_automation_repo.MockInboxRepo
+	webhook      *mock_automation_repo.MockWebhookRepo
+	pluginUIFile *mock_plugin_ui_repo.MockFileRepo
 }
 
 // authKind 决定这次请求带哪一份 Authorization。token 本身不进样本。
@@ -988,6 +992,123 @@ func goldenExchanges() []exchange {
 			wantCode:   0,
 		},
 
+		// 自定义市场来源目录：server 按账号同步标识查找记录并经安全拉取器返回目录。
+		{
+			name:   "market-source-catalog",
+			method: http.MethodGet,
+			path:   "/v1/market/sources/" + goldenMarketSourceSyncID,
+			auth:   authBrowser,
+			arrange: func(m *syncMocks) {
+				m.object.EXPECT().Find(gomock.Any(), goldenUserID, goldenMarketSourceSyncID).
+					Return(goldenMarketSourceObject(), nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+
+		// 带界面插件的预览：真实的取回与清单核对，来源是本机的 TLS 服务。
+		{
+			// 预览只下载与核对，数据层只读一次别的插件的接管内容，不写。
+			name:    "plugin-preview",
+			method:  http.MethodPost,
+			path:    syncwire.PathPluginPreview,
+			body:    goldenPluginRequest(goldenPluginArchive(true)),
+			version: syncwire.ContractVersion,
+			arrange: func(m *syncMocks) {
+				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, []string{sync_entity.KindPlugin}).
+					Return([]*sync_entity.SyncObject{goldenClaimingPlugin("01JZ7W2A8KZ4R5T6Y7U8PLUG02", "other-chart", 14, true, goldenPluginNowMs-1000)}, nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+		{
+			// 清单不合法时 data 指出是哪一项。
+			name:       "plugin-preview-manifest-invalid",
+			method:     http.MethodPost,
+			path:       syncwire.PathPluginPreview,
+			body:       goldenPluginRequest(goldenPluginArchive(false)),
+			version:    syncwire.ContractVersion,
+			wantStatus: http.StatusBadRequest,
+			wantCode:   code.PluginManifestInvalid,
+		},
+		{
+			// 确认安装：核对预览钉下的来源与文件哈希、落盘界面文件并写入同步对象。
+			name:    "plugin-install",
+			method:  http.MethodPost,
+			path:    syncwire.PathPluginInstall,
+			body:    goldenPluginInstallRequest(goldenPluginArchive(true), false),
+			version: syncwire.ContractVersion,
+			arrange: func(m *syncMocks) {
+				m.pluginUIFile.EXPECT().FindBatch(gomock.Any(), goldenUserID, gomock.Any()).
+					Return(map[string]*plugin_ui_entity.PluginUIFile{}, nil)
+				m.pluginUIFile.EXPECT().SumSizeByUser(gomock.Any(), goldenUserID).Return(int64(0), nil)
+				m.pluginUIFile.EXPECT().Create(gomock.Any(), gomock.Any()).Times(2).Return(nil)
+				m.state.EXPECT().LockAccountSeq(gomock.Any(), goldenUserID).Return(nil)
+				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, []string{sync_entity.KindPlugin}).Return(nil, nil).Times(2)
+				m.state.EXPECT().NextVersion(gomock.Any(), goldenUserID, int64(1)).Return(int64(15), nil)
+				m.object.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+		{
+			// 确认安装时文件哈希与重新取回的结果不一致：答 PluginPreviewStale，什么都不写。
+			name:       "plugin-install-stale",
+			method:     http.MethodPost,
+			path:       syncwire.PathPluginInstall,
+			body:       goldenPluginInstallRequest(goldenPluginArchive(true), true),
+			version:    syncwire.ContractVersion,
+			wantStatus: http.StatusBadRequest,
+			wantCode:   code.PluginPreviewStale,
+		},
+		{
+			// 启用：只写这一条插件，应答是它新的版本号；内容原来由另一个插件显示也一样。
+			name:    "plugin-enable",
+			method:  http.MethodPost,
+			path:    syncwire.PathPluginEnable,
+			body:    `{"sync_id":"` + goldenPluginSyncID + `"}`,
+			version: syncwire.ContractVersion,
+			arrange: func(m *syncMocks) {
+				self := goldenClaimingPlugin(goldenPluginSyncID, "demo-chart", 13, false, 0)
+				m.state.EXPECT().LockAccountSeq(gomock.Any(), goldenUserID).Return(nil)
+				m.object.EXPECT().FindForUpdate(gomock.Any(), goldenUserID, goldenPluginSyncID).Return(self, nil)
+				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, []string{sync_entity.KindPlugin}).
+					Return([]*sync_entity.SyncObject{self, goldenClaimingPlugin("01JZ7W2A8KZ4R5T6Y7U8PLUG02", "other-chart", 14, true, goldenPluginNowMs-1000)}, nil)
+				m.state.EXPECT().NextVersion(gomock.Any(), goldenUserID, int64(1)).Return(int64(15), nil)
+				m.object.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
+		{
+			// 启用中的界面插件清单：每个只带此刻由它显示的内容；停用的不列。
+			name:    "plugin-ui-list",
+			method:  http.MethodGet,
+			path:    syncwire.PathPluginUIs,
+			version: syncwire.ContractVersion,
+			arrange: func(m *syncMocks) {
+				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, []string{sync_entity.KindPlugin}).Return([]*sync_entity.SyncObject{
+					{
+						UserID: goldenUserID, Kind: sync_entity.KindPlugin, SyncID: goldenPluginSyncID, Version: 15,
+						Payload: `{"key":"demo-chart","name":"Demo Chart","version":"1.2.0","enabled":true,` +
+							`"source":{"type":"index","url":"https://example.com/index.json"},` +
+							`"manifest":{"ui":{"api":1,"entry":{"path":"ui/index.html","sha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","size":15},` +
+							`"claims":[{"placement":"fence","name":"demo"},{"placement":"tag","name":"demo-chart"}],"actions":["expand"]}},` +
+							`"placement":{"mode":"session"}}`,
+					},
+					{
+						UserID: goldenUserID, Kind: sync_entity.KindPlugin, SyncID: "01JZ7W2A8KZ4R5T6Y7U8PLUG02", Version: 16,
+						Payload: `{"key":"disabled-chart","name":"Disabled","version":"1.0.0","enabled":false,` +
+							`"source":{"type":"index","url":"https://example.com/index.json"},` +
+							`"manifest":{"ui":{"api":1,"entry":{"path":"ui/index.html","sha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","size":15},` +
+							`"claims":[{"placement":"tag","name":"disabled-chart"}]}},"placement":{"mode":"session"}}`,
+					},
+					goldenClaimingPlugin("01JZ7W2A8KZ4R5T6Y7U8PLUG03", "other-chart", 17, true, goldenPluginNowMs),
+				}, nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
 		// 控制台审阅：列表（浏览器会话）、详情、提交「需修改」并返回 delivery。
 		{
 			name:   "reviews-list-browser",
@@ -1223,15 +1344,16 @@ func record(t *testing.T, ex exchange) []byte {
 	ctrl := gomock.NewController(t)
 	t.Cleanup(ctrl.Finish)
 	m := &syncMocks{
-		object:    mock_sync_repo.NewMockSyncObjectRepo(ctrl),
-		state:     mock_sync_repo.NewMockSyncStateRepo(ctrl),
-		avatar:    mock_sync_repo.NewMockSyncAvatarRepo(ctrl),
-		localPath: mock_sync_repo.NewMockSyncLocalPathRepo(ctrl),
-		device:    mock_device_repo.NewMockDeviceRepo(ctrl),
-		facts:     mock_device_facts_repo.NewMockDeviceFactsRepo(ctrl),
-		runs:      mock_automation_repo.NewMockRunRepo(ctrl),
-		inbox:     mock_automation_repo.NewMockInboxRepo(ctrl),
-		webhook:   mock_automation_repo.NewMockWebhookRepo(ctrl),
+		object:       mock_sync_repo.NewMockSyncObjectRepo(ctrl),
+		state:        mock_sync_repo.NewMockSyncStateRepo(ctrl),
+		avatar:       mock_sync_repo.NewMockSyncAvatarRepo(ctrl),
+		localPath:    mock_sync_repo.NewMockSyncLocalPathRepo(ctrl),
+		device:       mock_device_repo.NewMockDeviceRepo(ctrl),
+		facts:        mock_device_facts_repo.NewMockDeviceFactsRepo(ctrl),
+		runs:         mock_automation_repo.NewMockRunRepo(ctrl),
+		inbox:        mock_automation_repo.NewMockInboxRepo(ctrl),
+		webhook:      mock_automation_repo.NewMockWebhookRepo(ctrl),
+		pluginUIFile: mock_plugin_ui_repo.NewMockFileRepo(ctrl),
 	}
 	sync_repo.RegisterSyncObject(m.object)
 	sync_repo.RegisterSyncState(m.state)
@@ -1242,6 +1364,9 @@ func record(t *testing.T, ex exchange) []byte {
 	automation_repo.RegisterRun(m.runs)
 	automation_repo.RegisterInbox(m.inbox)
 	automation_repo.RegisterWebhook(m.webhook)
+	prevPluginUIFile := plugin_ui_repo.File()
+	plugin_ui_repo.RegisterFile(m.pluginUIFile)
+	t.Cleanup(func() { plugin_ui_repo.RegisterFile(prevPluginUIFile) })
 	previousKeys := providerkey.Default()
 	t.Cleanup(func() { providerkey.SetDefault(previousKeys) })
 	keys, err := providerkey.ParseKey(goldenEncryptionKey)
@@ -1261,6 +1386,7 @@ func record(t *testing.T, ex exchange) []byte {
 		automation_svc.SetWebhooks(previousHooks)
 		automation_svc.SetWebhookConfig(previousHookCfg)
 	})
+	installGoldenPluginSource(t)
 	engine_svc.SetDefault(engine_svc.New())
 	// 租约的到期时刻进了响应体：时钟钉死，样本才逐次可复现。
 	engine_svc.SetLeases(engine_svc.NewLeaseSvc(func() time.Time { return goldenLeaseNow }))

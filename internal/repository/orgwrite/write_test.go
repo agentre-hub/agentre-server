@@ -140,14 +140,3 @@ func TestNewPayload_GivenAutomation_ThenTheServerCreatedRowSatisfiesTheRequiredF
 		`"webhook_enabled":false,"source_enabled":false,`+
 		`"execution_device_fingerprint":"","session_device_fingerprint":""}`, payload)
 }
-
-// 服务端新建 Agent 缺省带 ui_enabled=true，显式传 false 时以入参为准。
-func TestNewPayload_GivenAgent_ThenDefaultsUIEnabledTrueAndHonorsExplicitFalse(t *testing.T) {
-	got, err := NewPayload(syncwire.KindAgent, map[string]any{"name": "Eva"})
-	require.NoError(t, err)
-	assert.JSONEq(t, `{"name":"Eva","memory_enabled":true,"ui_enabled":true,"engine":{"exec_constraint":{"mode":"any"}}}`, got)
-
-	disabled, err := NewPayload(syncwire.KindAgent, map[string]any{"name": "Eva", "ui_enabled": false})
-	require.NoError(t, err)
-	assert.JSONEq(t, `{"name":"Eva","memory_enabled":true,"ui_enabled":false,"engine":{"exec_constraint":{"mode":"any"}}}`, disabled)
-}

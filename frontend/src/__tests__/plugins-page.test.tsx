@@ -484,4 +484,302 @@ describe("Console Plugins page (/plugins & /plugins/:pluginSyncId)", () => {
     });
     expect(pluginsCallCount).toBe(3);
   });
+
+  it("installs a UI-only plugin from market with no device online, names the plugin whose content it takes over, and hides device states", async () => {
+    const existingUI = {
+      sync_id: "plug-old-ui",
+      version: 2,
+      updated_at: 1700000000000,
+      payload: {
+        key: "old-chart",
+        name: "Old Chart",
+        version: "1.0.0",
+        description: "Previous chart plugin",
+        enabled: true,
+        source: {
+          type: "git",
+          url: "https://github.com/agentre-hub/extensions",
+          commit: "old111",
+          path: "plugins/old-chart",
+          source_sync_id: "__official__",
+        },
+        manifest: {
+          display_name: "Old Chart",
+          placement: "session",
+          ui: {
+            api: 1,
+            entry: { path: "ui/index.html", sha256: "1111", size: 10 },
+            claims: [{ placement: "tag", name: "acme-chart" }],
+            actions: ["expand"],
+          },
+        },
+        config: {},
+        placement: { mode: "session" },
+        tool_modes: {},
+        agent_sync_ids: [],
+      },
+    };
+    const newUI = {
+      sync_id: "plug-new-ui",
+      version: 3,
+      updated_at: 1700000001000,
+      payload: {
+        key: "new-chart",
+        name: "New Chart",
+        version: "2.0.0",
+        description: "Next-gen chart plugin",
+        enabled: true,
+        source: {
+          type: "git",
+          url: "https://github.com/agentre-hub/extensions",
+          commit: "new222",
+          path: "plugins/new-chart",
+          source_sync_id: "__official__",
+        },
+        manifest: {
+          display_name: "New Chart",
+          placement: "session",
+          ui: {
+            api: 1,
+            entry: { path: "ui/index.html", sha256: "2222", size: 20 },
+            claims: [{ placement: "tag", name: "acme-chart" }],
+            actions: ["expand", "message"],
+          },
+        },
+        config: {},
+        placement: { mode: "session" },
+        tool_modes: {},
+        agent_sync_ids: [],
+      },
+    };
+
+    let currentPlugins: Array<
+      Omit<typeof existingUI, "payload"> & { payload: object }
+    > = [existingUI];
+    const installRequests: Array<Record<string, unknown>> = [];
+
+    mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/v1/auth/me") return signedInMe;
+      if (path === "/v1/agent-sessions/attention-count")
+        return { needs_attention: 0, unread: 0 };
+      if (path === "/v1/devices") return { devices: [] };
+      if (path === "/v1/devices/facts") return { devices: [] };
+      if (path === "/v1/workspace/plugins") {
+        const { sync_id } = currentPlugins[currentPlugins.length - 1];
+        return {
+          plugins: currentPlugins,
+          ui_owners: [{ placement: "tag", name: "acme-chart", sync_id }],
+        };
+      }
+      if (path === "/v1/workspace/plugin-sources") return { sources: [] };
+      if (path === "/v1/workspace/org") return { departments: [], agents: [] };
+      if (path === "/v1/plugins/preview") {
+        return {
+          key: "new-chart",
+          name: "New Chart",
+          version: "2.0.0",
+          description: "Next-gen chart plugin",
+          source: newUI.payload.source,
+          manifest: newUI.payload.manifest,
+          takeovers: [
+            {
+              sync_id: "plug-old-ui",
+              name: "Old Chart",
+              claims: [{ placement: "tag", name: "acme-chart" }],
+            },
+          ],
+        };
+      }
+      if (path === "/v1/plugins/install") {
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        installRequests.push(body);
+        currentPlugins = [existingUI, newUI];
+        return {
+          sync_id: "plug-new-ui",
+          version: 3,
+          payload: newUI.payload,
+        };
+      }
+      if (path === "/v1/market/official") {
+        return {
+          fetchedAt: 1700000000000,
+          catalog: {
+            commit: "new222",
+            fetched_at: 1700000000000,
+            plugins: [
+              {
+                id: "new-chart",
+                kind: "plugin",
+                display_name: "New Chart",
+                description: "Next-gen chart plugin",
+                version: "2.0.0",
+                path: "plugins/new-chart",
+                manifest: newUI.payload.manifest,
+              },
+            ],
+          },
+        };
+      }
+      throw new Error(`unexpected api call: ${path}`);
+    });
+
+    renderAt("/plugins");
+    fireEvent.click(await screen.findByRole("button", { name: /Market/i }));
+    fireEvent.click(await screen.findByText("New Chart"));
+    await screen.findByRole("heading", { level: 1, name: "New Chart" });
+
+    fireEvent.click(screen.getByRole("button", { name: /^Install$/i }));
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText(/currently displayed by "Old Chart"/),
+    ).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Install$/i }));
+
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/plugins/plug-new-ui"),
+    );
+    expect(installRequests).toHaveLength(1);
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "New Chart" }),
+    ).toBeTruthy();
+    expect(screen.queryByText(/No devices online/i)).toBeNull();
+  });
+
+  it("refreshes the page when market install preview reveals unshown capabilities so the user can confirm the real capabilities", async () => {
+    const catalogManifest = {
+      display_name: "Drift Chart",
+      placement: "session",
+      ui: {
+        api: 1,
+        entry: { path: "ui/index.html", sha256: "2222", size: 20 },
+        claims: [{ placement: "tag", name: "drift-chart" }],
+        actions: ["expand"],
+      },
+    };
+    const realManifest = {
+      ...catalogManifest,
+      ui: {
+        ...catalogManifest.ui,
+        actions: ["expand", "message"],
+      },
+    };
+    let catalogFetches = 0;
+    let installed = false;
+
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path === "/v1/auth/me") return signedInMe;
+      if (path === "/v1/agent-sessions/attention-count")
+        return { needs_attention: 0, unread: 0 };
+      if (path === "/v1/devices") return { devices: [] };
+      if (path === "/v1/devices/facts") return { devices: [] };
+      if (path === "/v1/workspace/plugins") {
+        return {
+          plugins: installed
+            ? [
+                {
+                  sync_id: "plug-drift",
+                  version: 1,
+                  updated_at: 1700000001000,
+                  payload: {
+                    key: "drift-chart",
+                    name: "Drift Chart",
+                    version: "1.0.0",
+                    enabled: true,
+                    source: {
+                      type: "git",
+                      url: "https://github.com/agentre-hub/extensions",
+                      commit: "drift1",
+                      path: "plugins/drift-chart",
+                      source_sync_id: "__official__",
+                    },
+                    manifest: realManifest,
+                    config: {},
+                    placement: { mode: "session" },
+                    tool_modes: {},
+                    agent_sync_ids: [],
+                  },
+                },
+              ]
+            : [],
+        };
+      }
+      if (path === "/v1/workspace/plugin-sources") return { sources: [] };
+      if (path === "/v1/workspace/org") return { departments: [], agents: [] };
+      if (path === "/v1/market/official") {
+        catalogFetches++;
+        return {
+          fetchedAt: 1700000000000,
+          catalog: {
+            commit: "drift1",
+            fetched_at: 1700000000000,
+            plugins: [
+              {
+                id: "drift-chart",
+                kind: "plugin",
+                display_name: "Drift Chart",
+                description: "Chart with drifting manifest",
+                version: "1.0.0",
+                path: "plugins/drift-chart",
+                manifest: catalogManifest,
+              },
+            ],
+          },
+        };
+      }
+      if (path === "/v1/plugins/preview") {
+        return {
+          key: "drift-chart",
+          name: "Drift Chart",
+          version: "1.0.0",
+          description: "Chart with drifting manifest",
+          source: {
+            type: "git",
+            url: "https://github.com/agentre-hub/extensions",
+            commit: "drift1",
+            path: "plugins/drift-chart",
+            source_sync_id: "__official__",
+          },
+          manifest: realManifest,
+        };
+      }
+      if (path === "/v1/plugins/install") {
+        installed = true;
+        return { sync_id: "plug-drift", version: 1, payload: {} };
+      }
+      throw new Error(`unexpected api call: ${path}`);
+    });
+
+    renderAt("/plugins");
+    fireEvent.click(await screen.findByRole("button", { name: /Market/i }));
+    fireEvent.click(await screen.findByText("Drift Chart"));
+    await screen.findByRole("heading", { level: 1, name: "Drift Chart" });
+
+    // 1. Open install confirm (only "expand", not "message") -> click Install -> refused + page refreshes catalog
+    fireEvent.click(screen.getByRole("button", { name: /^Install$/i }));
+    const dialog1 = await screen.findByRole("dialog");
+    const fetchesBefore = catalogFetches;
+    fireEvent.click(
+      within(dialog1).getByRole("button", { name: /^Install$/i }),
+    );
+
+    await waitFor(() => expect(catalogFetches).toBeGreaterThan(fetchesBefore));
+    expect(installed).toBe(false);
+
+    // 2. Close and reopen install confirm -> now shows the real "Sends messages directly" capability -> Install succeeds
+    fireEvent.click(within(dialog1).getByRole("button", { name: /Cancel/i }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: /^Install$/i }));
+    const dialog2 = await screen.findByRole("dialog");
+    expect(within(dialog2).getByText(/Sends messages directly/i)).toBeTruthy();
+
+    fireEvent.click(
+      within(dialog2).getByRole("button", { name: /^Install$/i }),
+    );
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/plugins/plug-drift"),
+    );
+    expect(installed).toBe(true);
+  });
 });

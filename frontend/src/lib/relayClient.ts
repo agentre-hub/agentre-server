@@ -27,6 +27,9 @@ import {
   type TurnStartedFrame,
   type BackgroundWorkFrame,
   type ProtobufRpcFrame,
+  type PluginCallConnection,
+  type PluginCallNotification,
+  type RpcNotificationBody,
   eventCaseOfKind,
   eventKindOfCase,
   NotifyAutonomousTurnDone,
@@ -190,9 +193,10 @@ export interface RelayRequestOptions {
   signal?: AbortSignal;
   /**
    * 这一条等应答的上限，默认 RequestTimeoutMs。一帧要传很久的请求（大图上传）用它
-   * 放宽，免得一次正在进行的上传被判成超时。
+   * 放宽，免得一次正在进行的上传被判成超时；传 `null` 表示不设执行超时（例如
+   * `pluginCallOpen`：工具可能等待人工审批，断线另由传输层收口）。
    */
-  timeoutMs?: number;
+  timeoutMs?: number | null;
   /**
    * 这一帧往外传的进度（规格 2026-11-25 决策 C4）。写出那一刻报一次，此后随 socket
    * 缓冲排空推进，`sent === total` 那一次是最后一次。连接报不出缓冲时写出即报满。
@@ -340,6 +344,10 @@ export class RelayClient {
   private connectionRetryAt: number | null = null;
   /** 对外报过的那个值，见 nextRetryAt。 */
   private publishedRetryAt: number | null = null;
+  private notificationListeners = new Set<
+    (notification: RpcNotificationBody) => void
+  >();
+  private disconnectListeners = new Set<() => void>();
 
   constructor(opts: RelayClientOptions) {
     this.opts = opts;
@@ -464,7 +472,38 @@ export class RelayClient {
     this.authenticating = null;
     this.handshaking = null;
     this.failPending(new RelayError(-1, "relay: 客户端已关闭", null));
+    this.notifyDisconnect();
     this.setState("disconnected");
+  }
+
+  /** 向通道对端发一帧单向通知（例如插件调用的消息、确认或结束帧）。 */
+  notify(notification: PluginCallNotification): void {
+    this.sendBytes(ProtobufRpcCodec.encode({ id: 0n, body: notification }));
+  }
+
+  /** 订阅通道收到的原始通知帧；返回注销函数。 */
+  onNotification(
+    listener: (notification: RpcNotificationBody) => void,
+  ): () => void {
+    this.notificationListeners.add(listener);
+    return () => {
+      this.notificationListeners.delete(listener);
+    };
+  }
+
+  /** 订阅通道或底层连接断开事件；返回注销函数。 */
+  onDisconnect(listener: () => void): () => void {
+    this.disconnectListeners.add(listener);
+    return () => {
+      this.disconnectListeners.delete(listener);
+    };
+  }
+
+  private notifyDisconnect(): void {
+    if (this.disconnectListeners.size === 0) return;
+    for (const listener of [...this.disconnectListeners]) {
+      listener();
+    }
   }
 
   request<M extends AnyRpcMethod>(
@@ -488,29 +527,33 @@ export class RelayClient {
         return;
       }
       options.signal?.addEventListener("abort", abort, { once: true });
-      // 等应答的上限，见 RequestTimeoutMs。落定成 transport（码 -1）而不是一个
-      // 「对端拒绝了」：这条请求可能已经送达，重发确实可能变成两条。
-      const expire = setTimeout(() => {
-        const entry = this.pending.get(String(id));
-        if (!entry) return;
-        this.pending.delete(String(id));
-        entry.cleanup?.();
-        try {
-          this.sendBytes(encodeRpcCancel(this.nextId++, id));
-        } catch {
-          // 通道此刻就没了：取消无处可发，而这条请求照样要落定。
-        }
-        reject(relayRequestTimeoutError());
-        // 连着两次等不到应答，连接据此判这条 socket 已死、换一条（E3）。
-        this.connection.noteRequestTimeout?.();
-      }, options.timeoutMs ?? RequestTimeoutMs);
+      // 等应答的上限，见 RequestTimeoutMs。传 null 表示不设执行超时（如 pluginCallOpen）。
+      // 落定成 transport（码 -1）而不是一个「对端拒绝了」：这条请求可能已经送达，
+      // 重发确实可能变成两条。
+      const expire =
+        options.timeoutMs === null
+          ? undefined
+          : setTimeout(() => {
+              const entry = this.pending.get(String(id));
+              if (!entry) return;
+              this.pending.delete(String(id));
+              entry.cleanup?.();
+              try {
+                this.sendBytes(encodeRpcCancel(this.nextId++, id));
+              } catch {
+                // 通道此刻就没了：取消无处可发，而这条请求照样要落定。
+              }
+              reject(relayRequestTimeoutError());
+              // 连着两次等不到应答，连接据此判这条 socket 已死、换一条（E3）。
+              this.connection.noteRequestTimeout?.();
+            }, options.timeoutMs ?? RequestTimeoutMs);
       let poll: ReturnType<typeof setInterval> | undefined;
       const entry: PendingRequest = {
         method,
         resolve: resolve as (value: unknown) => void,
         reject,
         cleanup: () => {
-          clearTimeout(expire);
+          if (expire !== undefined) clearTimeout(expire);
           clearInterval(poll);
           options.signal?.removeEventListener("abort", abort);
         },
@@ -523,7 +566,7 @@ export class RelayClient {
         this.sendBytes(frame);
       } catch (err) {
         this.pending.delete(String(id));
-        clearTimeout(expire);
+        if (expire !== undefined) clearTimeout(expire);
         options.signal?.removeEventListener("abort", abort);
         reject(err);
         return;
@@ -912,6 +955,7 @@ export class RelayClient {
       st.attaching = null;
     }
     this.failPending(new RelayError(-1, "relay: 连接已断开", null), true);
+    this.notifyDisconnect();
     this.setState(state);
   }
 
@@ -941,6 +985,7 @@ export class RelayClient {
       st.attaching = null;
     }
     this.failPending(new RelayError(-1, "relay: 通道已被服务端关闭", null));
+    this.notifyDisconnect();
     if (this.closedByUser) return;
     const code = this.lastChannelErrorCode;
     this.lastChannelErrorCode = null;
@@ -994,6 +1039,12 @@ export class RelayClient {
     }
     if (isNotification(frame)) {
       this.dispatchNotification(frame);
+      if (this.notificationListeners.size > 0) {
+        const body = frame.body as RpcNotificationBody;
+        for (const listener of [...this.notificationListeners]) {
+          listener(body);
+        }
+      }
       return;
     }
     const id = String(frame.id);
@@ -1516,6 +1567,30 @@ function viewEventToRuntimeEvent(
 
 function isNotification(frame: ProtobufRpcFrame): boolean {
   return frame.body.case.endsWith("Notification");
+}
+
+const pluginCallConnections = new WeakMap<RelayClient, PluginCallConnection>();
+
+/**
+ * 为一条 `RelayClient` 返回稳定的 `PluginCallConnection` 适配器：
+ * 同一条连接上的全部插件调用共用同一个适配器对象，以共享 `agentre-wire` 的
+ * 连接级流控预算与并发上限；`request` 显式关闭执行超时（`timeoutMs: null`）。
+ */
+export function getPluginCallConnection(
+  client: RelayClient,
+): PluginCallConnection {
+  let conn = pluginCallConnections.get(client);
+  if (!conn) {
+    conn = {
+      request: (method, params, options) =>
+        client.request(method, params, { ...options, timeoutMs: null }),
+      notify: (notification) => client.notify(notification),
+      onNotification: (listener) => client.onNotification(listener),
+      onDisconnect: (listener) => client.onDisconnect(listener),
+    };
+    pluginCallConnections.set(client, conn);
+  }
+  return conn;
 }
 
 /**

@@ -22,6 +22,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/passkey_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/plugin_ui_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/portforward_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/release_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/sync_svc"
@@ -520,4 +521,16 @@ func TestRegisterDefaults_DoesNotInstallProviderKeyCipher(t *testing.T) {
 		"RegisterDefaults 不再装供应商 key 的 Cipher，交给 InstallMasterKey")
 	assert.Nil(t, providerkey.CipherFor(providerkey.PurposeAutomationWebhook),
 		"RegisterDefaults 也不得装主密钥集")
+}
+
+func TestRegisterDefaults_InstallsPluginUIServiceOnSharedVolume(t *testing.T) {
+	testutils.Redis(t)
+	prev := plugin_ui_svc.Default()
+	plugin_ui_svc.SetDefault(nil)
+	t.Cleanup(func() { plugin_ui_svc.SetDefault(prev) })
+
+	gitDir := filepath.Join(t.TempDir(), "git")
+	RegisterDefaults(&ServerConfig{Git: GitConfig{DataDir: gitDir}})
+
+	require.NotNil(t, plugin_ui_svc.Default(), "RegisterDefaults 必须装配插件界面服务")
 }

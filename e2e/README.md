@@ -90,7 +90,10 @@ The suite deliberately stays at these baseline categories:
    app, cannot send messages, and gets 404 after sharing is turned off. It runs
    in the mobile project, whose account the desktop smoke's fresh-account assertions
    never see;
-10. messages sent while a conversation is running: text with an image is queued, its
+10. plugins with an interface, on accounts without any device: the bundled plugin draws
+    its tag and its code block in a mirrored conversation, and a plugin installed by address
+    shows a code block in an existing conversation and stops doing so once uninstalled;
+11. messages sent while a conversation is running: text with an image is queued, its
     timing is changed, one is withdrawn, one is sent now, and the rest go out in the
     turn the machine opens. `e2e/fakemachine` plays the machine.
 
@@ -100,15 +103,33 @@ browser matrices beyond Chromium, or destructive database lifecycle testing.
 Those require a separately scoped verification round; no compatibility alias for
 a removed full-chain route is kept here.
 
+## Installing a plugin without the public network
+
+The formal server refuses private addresses, so it cannot reach a plugin source on this
+machine, and no configuration changes that. `plugins.spec.ts` therefore starts
+`e2e/pluginreplica`: a second server replica with the same configuration, database, Redis
+and data directory and the production router, plus a local HTTPS git host. Only the host
+name lookup, the connection and the certificate of plugin sources are replaced, through
+`plugin_ui_svc.Config`; every other host fails to resolve. The spec sends
+`POST /v1/plugins/preview` and `/install` to that replica, as a load balancer would; the
+page, the list of enabled interfaces, the files and the uninstall stay on the formal server.
+
+`fixtures/plugins` is served as the plugin repository; `demo-checklist` and `demo-steps` in
+it are small plugins written for this suite. `demo-steps` claims only the diagrams that the
+preinstalled plugin also shows.
+
 ## Data isolation and cleanup
 
 Every invocation creates a unique run ID and one isolated user. The fixture tool
-seeds only the account/session state needed by the smoke or hand-driven run. API
-calls go directly to the formal server; there are no route mocks.
+seeds only the account/session state needed by the smoke or hand-driven run, including
+the bundled plugins production gives a new account; `webe2e conversation` adds a mirrored
+conversation whose machine is not in the account. API calls go directly to the formal
+server (plugin preview and install to its replica, see above); there are no route mocks.
 
 Cleanup is run-scoped and follows foreign-key order. It deletes only the current
 run's device tokens, device flows, synchronization data, saved sessions, passkeys, devices,
-automation runs, automation inbox events, automation webhooks, identity, user, Redis
+automation runs, automation inbox events, automation webhooks, plugin interface files,
+preinstall records, identity, user, Redis
 session, account session index, and the authorize rate-limit key created with the run's
 reserved fixture IP. It never issues `DROP
 DATABASE`, `TRUNCATE`, `FLUSHDB`, or `FLUSHALL`, and concurrent runs do not delete

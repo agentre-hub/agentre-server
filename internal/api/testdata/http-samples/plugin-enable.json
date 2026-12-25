@@ -1,0 +1,19 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/v1/plugins/enable",
+    "body": {
+      "sync_id": "01JZ7W2A8KZ4R5T6Y7U8PLUG01"
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "version": 15
+      }
+    }
+  }
+}

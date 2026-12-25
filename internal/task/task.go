@@ -19,6 +19,16 @@ import (
 // lockKeyPrefix 定时任务抢锁用的 Redis key 前缀，与其他业务锁隔离命名空间。
 const lockKeyPrefix = "task:cron"
 
+const (
+	bundledPreinstallCronKey = "preinstall_bundled_plugins"
+	bundledPreinstallSpec    = "*/5 * * * *"
+	bundledPreinstallTTL     = 4*time.Minute + 50*time.Second
+)
+
+// bundledPreinstallStartupDelay 是启动后立即补做一轮预装的等待时间，让进程与服务先就绪；
+// 测试会把它改短。
+var bundledPreinstallStartupDelay = 2 * time.Second
+
 // Task cago FuncComponent 入口。
 //
 // 注册的错误一条都不许吞：它们只有两种成因（spec 写错、cron 组件的状态不对），两种
@@ -73,7 +83,31 @@ func Task(ctx context.Context, _ *configs.Config) error {
 	add("*/10 * * * *", "expire_automation_inbox", 9*time.Minute, crontab.ExpireAutomationInbox)
 	// 官方市场目录索引：半小时拉一轮，多副本用 25 分钟锁防重复拉取。
 	add("*/30 * * * *", "pull_official_market_catalog", 25*time.Minute, crontab.PullOfficialMarketCatalog)
+	// 插件界面文件回收：未被引用的文件保留 24 小时，每小时扫一轮并在账号锁下条件删除；
+	// 锁 TTL 略短于 1 小时，确保多副本每小时仅跑一次。
+	add("37 * * * *", "reclaim_plugin_ui_files", 50*time.Minute, crontab.ReclaimPluginUIFiles)
+	// 附带插件预装：补上已有的账号、上次失败的与新版本增加的。启动后先跑一轮，两处共用周期锁。
+	bundledJob := withPeriodLock(bundledPreinstallCronKey, bundledPreinstallTTL, crontab.PreinstallBundledPlugins)
+	if _, err := c.AddFunc(bundledPreinstallSpec, bundledJob); err != nil {
+		failures = append(failures, fmt.Errorf("register cron task %s: %w", bundledPreinstallCronKey, err))
+	} else {
+		go runBundledPreinstallAfterStart(ctx, bundledJob)
+	}
 	return errors.Join(failures...)
+}
+
+// runBundledPreinstallAfterStart 在启动一小会儿后跑一轮预装；周期锁已经在 bundledJob 里。
+func runBundledPreinstallAfterStart(ctx context.Context, job func(context.Context) error) {
+	timer := time.NewTimer(bundledPreinstallStartupDelay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+		return
+	}
+	if err := job(ctx); err != nil {
+		logger.Ctx(ctx).Error("cron error", zap.String("key", bundledPreinstallCronKey), zap.Error(err))
+	}
 }
 
 // withPeriodLock 用 Redis 锁把 job 限制成整个副本集每个周期只真正执行一次。

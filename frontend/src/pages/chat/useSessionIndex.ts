@@ -14,6 +14,7 @@ import { useTargetGuard } from "@/hooks/use-target-guard";
 import { AccountChannelMirrorChanged } from "@/lib/accountChannel";
 import { attentionReasonOf } from "@/lib/attentionAdapter";
 import { api } from "@/lib/api";
+import { clearConversationSurfaceDrafts } from "@/lib/surfaceDrafts";
 import type { DeviceItem } from "@/lib/devices";
 import { accountStore } from "@/lib/localStore";
 import type { IndexAxis } from "@/lib/sessionAxes";
@@ -997,6 +998,7 @@ export function useSessionIndex({
       // 本机存储里各范围的那几份同理，从里面摘掉这一条（下次冷启动不闪回）。
       setRangeCache(new Map());
       void forgetStored(row.conversationId);
+      clearConversationSurfaceDrafts(row.conversationId);
       shiftTotals(row, -1);
       // 先收确认层（它的历史记号随之退掉），宿主的删后导航等层数回 0 再跑。
       deletedRef.current = row;

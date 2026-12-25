@@ -43,7 +43,7 @@ import {
   type ModelTarget,
   type PreviewAnchor,
   type ReasoningEffortValue,
-  type SendCardAnswerInput,
+  type SendSurfaceReplyInput,
 } from "@agentre-hub/agentre-ui";
 
 import AppShell, { IdentityUnstableStrip } from "@/components/AppShell";
@@ -159,6 +159,7 @@ import {
   useSteerQueue,
 } from "@/components/session/useSteerQueue";
 import { useSteerQueueActions } from "@/components/session/useSteerQueueActions";
+import { useSurfaceReplyPorts } from "@/components/session/useSurfaceReplyPorts";
 import {
   RELAY_TAIL_FRAMES,
   useTranscriptScrollback,
@@ -659,10 +660,17 @@ export default function SessionDetailView({
     };
   });
 
-  const sendCardAnswerRef = useRef<
-    (input: SendCardAnswerInput) => Promise<void>
+  /**
+   * 这一轮里排着的那几条插话（规格 2026-09-08-console-steer-queue）。它排在发送
+   * 那一族之前：走 steer 的那条路要往里挂条目，中继回调要从里面消费，界面插件的
+   * `surfaceReplies.queued` 也订阅它。
+   */
+  const steerQueue = useSteerQueue();
+
+  const sendSurfaceReplyRef = useRef<
+    (input: SendSurfaceReplyInput) => Promise<void>
   >(async () => {
-    throw new Error(t("session.card.notConnected"));
+    throw new Error(t("session.status.connecting"));
   });
   const fillComposerRef = useRef<(input: FillComposerInput) => void>(() => {});
   const openPluginSettingsRef = useRef<(pluginSyncId: string) => void>(
@@ -674,7 +682,6 @@ export default function SessionDetailView({
     clientRef,
     originRef,
     previewFileRef,
-    sendCardAnswerRef,
     fillComposerRef,
     openPluginSettingsRef,
   });
@@ -684,11 +691,6 @@ export default function SessionDetailView({
    * 它排在中继之前：onRunResultDone / onAutonomousTurnStarted 与 attach 都要写它。
    */
   const turn = useTurnActivity(sid);
-  /**
-   * 这一轮里排着的那几条插话（规格 2026-09-08-console-steer-queue）。它排在发送
-   * 那一族之前：走 steer 的那条路要往里挂条目，中继回调要从里面消费。
-   */
-  const steerQueue = useSteerQueue();
   /**
    * 这一轮跑到第几秒。共享包那条 meta 靠它才开表 —— 耗时 / 首字 / tok/s 在 wire 上
    * 只出现在终态帧（见 turnDone），不自己数的话，跑的那几十秒里那一格是死的。
@@ -2079,11 +2081,52 @@ export default function SessionDetailView({
     },
   });
 
-  // 在提交之后同步三个转录交互端口的 ref：端口对象本身只随 sid 变，不打掉下游 memo。
+  // 界面插件此刻能否发送：复用输入框与状态横幅的同一套真实原因，不另写第二套文案。
+  const surfaceReplyReady =
+    sendStatus === "connected" && Boolean(client && summary && relayTicket);
+  const surfaceReplyUnavailableReason = (() => {
+    switch (sendStatus) {
+      case "deviceRevoked":
+        return t("session.compose.readonly");
+      case "machineOffline":
+        return machineName
+          ? t("session.compose.waitingFor", { machine: machineName })
+          : t("session.compose.waitingForUnknown");
+      case "desktopAppNotRunning":
+        return machineName
+          ? t("session.banner.desktopAppNotRunning.title", {
+              machine: machineName,
+            })
+          : t("session.banner.desktopAppNotRunning.titleUnknown");
+      case "pinnedAgentredUnavailable":
+        return t("session.banner.pinnedAgentredUnavailable.title");
+      case "protocolMismatch":
+        return t("session.banner.protocolMismatch.title");
+      case "loggedOut":
+        return t("session.banner.loggedOut.title");
+      case "lost":
+        return t("session.banner.lost.title");
+      case "connecting":
+        return t("session.status.connecting");
+      case "reconnecting":
+        return t("session.status.reconnecting");
+      case "connected":
+        return surfaceReplyReady ? undefined : t("session.status.connecting");
+    }
+  })();
+
+  const transcriptPorts = useSurfaceReplyPorts(decisions.transcriptPorts, {
+    unavailableReason: surfaceReplyUnavailableReason,
+    status,
+    sendRef: sendSurfaceReplyRef,
+    queued: steerQueue.queuedSurfaceReplies,
+  });
+
+  // 在提交之后同步三个转录交互端口的 ref：端口对象本身不随渲染抖动，不打掉下游 memo。
   useEffect(() => {
-    sendCardAnswerRef.current = async (input) => {
+    sendSurfaceReplyRef.current = async (input) => {
       scrollback.pinToBottom();
-      await send.sendCardAnswer(input);
+      await send.sendSurfaceReply(input);
     };
     fillComposerRef.current = (input) => {
       composerHandleRef.current?.insertText(
@@ -2136,6 +2179,7 @@ export default function SessionDetailView({
           pending.text,
           TranscriptSessionId,
           pending.images,
+          pending.acknowledged ? pending.surfaceReplies : undefined,
         ),
         id: nextId,
         seq: messages.at(-1)?.seq ?? 0,
@@ -2672,6 +2716,7 @@ export default function SessionDetailView({
   /** 滚的只有这一带。转录、状态横幅与审批卡都在里面，头部与 Composer 都不在。 */
   const scrollBody = (
     <SessionScrollBody
+      conversationId={sid}
       cwd={summary?.cwd}
       backendType={summary?.backendType}
       scrollRef={scrollRef}
@@ -2708,7 +2753,7 @@ export default function SessionDetailView({
       liveRetry={sessionRuntime.retry}
       streaming={running}
       pendingAssistant={pendingAssistant}
-      decisions={decisions}
+      decisions={{ ...decisions, transcriptPorts }}
       send={send}
       // 收起的那张也不回到转录里（见 dockConfirming 那处）：按「第一条待决」判，而不是
       // 按此刻停靠的那条。

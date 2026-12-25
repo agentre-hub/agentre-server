@@ -28,6 +28,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/dberr"
 	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
 	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
+	"github.com/agentre-hub/agentre-server/internal/pkg/safefetch"
 	"github.com/agentre-hub/agentre-server/internal/repository/attachment_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/git_repo_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
@@ -115,7 +116,7 @@ type Config struct {
 	PAT                  PATResolver
 	Locker               PushLocker
 	UpstreamCipher       *providerkey.Cipher
-	LookupIP             LookupIPFunc
+	LookupIP             safefetch.LookupIPFunc
 	SSLCAInfo            string
 	SyncTimeout          time.Duration
 	CloneTimeout         time.Duration
@@ -166,7 +167,7 @@ type gitRepoSvc struct {
 	pat                  PATResolver
 	locker               PushLocker
 	cipher               *providerkey.Cipher
-	lookupIP             LookupIPFunc
+	lookupIP             safefetch.LookupIPFunc
 	sslCAInfo            string
 	syncTimeout          time.Duration
 	cloneTimeout         time.Duration
@@ -326,7 +327,7 @@ func (s *gitRepoSvc) Enable(ctx context.Context, userID int64, projectSyncID str
 		return nil, i18n.NewError(ctx, code.InvalidParameter)
 	}
 	if upstreamURL != "" {
-		pinned, err := validateAndPinUpstreamURL(ctx, upstreamURL, s.allowPrivateUpstream, s.lookupIP)
+		pinned, err := safefetch.Resolve(ctx, upstreamURL, s.allowPrivateUpstream, s.lookupIP)
 		if err != nil {
 			return nil, i18n.NewError(ctx, code.InvalidParameter)
 		}

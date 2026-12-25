@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8" />
+<ol id="items"></ol>
+<script>
+  const post = (message) =>
+    window.parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
+  let content;
+
+  function render() {
+    const items = [...content.text.matchAll(/\[(.+?)\]/g)].map(([, label]) => {
+      const item = document.createElement("li");
+      item.textContent = label;
+      return item;
+    });
+    document.getElementById("items").replaceChildren(...items);
+    post({
+      method: "ui/notifications/size-changed",
+      params: { height: document.documentElement.scrollHeight },
+    });
+  }
+
+  window.addEventListener("message", ({ source, data }) => {
+    if (source !== window.parent) return;
+    const next =
+      data.id === "ready" ? data.result?.state.content : data.params?.content;
+    if (!next) return;
+    content = next;
+    render();
+  });
+  post({
+    id: "ready",
+    method: "surface/ready",
+    params: { protocolVersion: 1 },
+  });
+</script>

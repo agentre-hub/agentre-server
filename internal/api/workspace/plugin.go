@@ -20,8 +20,18 @@ type ListPluginsRequest struct {
 	mux.Meta `path:"/v1/workspace/plugins" method:"GET"`
 }
 
+// PluginUIOwnerItem 是一项内容（位置加小写名称）此刻由哪个插件显示。
+type PluginUIOwnerItem struct {
+	Placement string `json:"placement"`
+	Name      string `json:"name"`
+	SyncID    string `json:"sync_id"`
+}
+
+// ListPluginsResponse 的 UIOwners 由 server 按 syncwire.ResolvePluginUIOwners 得出，浏览器不另算；
+// 没有插件显示的内容不在其中。
 type ListPluginsResponse struct {
-	Plugins []PluginItem `json:"plugins"`
+	Plugins  []PluginItem        `json:"plugins"`
+	UIOwners []PluginUIOwnerItem `json:"ui_owners"`
 }
 
 type CreatePluginRequest struct {
@@ -31,6 +41,10 @@ type CreatePluginRequest struct {
 
 // UpdatePluginRequest 按需覆盖本次请求的插件字段，未提到的键与对端新版本附加的未知键原样保留。
 // ExpectedVersion 非空时做修订号校验，不符即返回 409 冲突。
+//
+// 带界面的插件只接受停用、授权（agent_sync_ids / auto_grant / excluded_agent_sync_ids）、
+// 工具设置、配置、运行位置、link 与解绑人员；改动其余字段或启用时整个请求被拒，那些走 /v1/plugins/*。
+// 只给出 auto_grant 时，现有成员的可用状态不变。
 type UpdatePluginRequest struct {
 	mux.Meta               `path:"/v1/workspace/plugins/update" method:"POST"`
 	SyncID                 string                    `json:"sync_id" binding:"required,max=255"`
@@ -46,6 +60,8 @@ type UpdatePluginRequest struct {
 	Placement              *syncwire.PluginPlacement `json:"placement,omitempty"`
 	ToolModes              *map[string]string        `json:"tool_modes,omitempty"`
 	AgentSyncIDs           *[]string                 `json:"agent_sync_ids,omitempty"`
+	AutoGrant              *bool                     `json:"auto_grant,omitempty"`
+	ExcludedAgentSyncIDs   *[]string                 `json:"excluded_agent_sync_ids,omitempty"`
 	Link                   *syncwire.PluginLink      `json:"link,omitempty"`
 	RemovePersonExternalID *string                   `json:"remove_person_external_id,omitempty" binding:"omitempty,max=255"`
 }

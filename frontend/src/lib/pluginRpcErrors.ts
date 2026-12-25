@@ -4,18 +4,13 @@
  * 会话内插件页面、OAuth 回调页、插件页与应用页适配器共用这一份平铺映射表，
  * 避免错误码与分类散落成多套抄本，也避免任何已知错误码落到 `"unknown"`。
  */
-import {
-  AGENTRE_UI_NAMESPACE,
-  formatPluginErrorText,
-  type PluginErrorCode,
-} from "@agentre-hub/agentre-ui";
+import type { PluginErrorCode } from "@agentre-hub/agentre-ui";
 import {
   ErrCodeAccountServerUnreachable,
   ErrCodeInvalidParams,
   ErrCodeScopeDenied,
 } from "@agentre-hub/agentre-wire";
 
-import i18n from "@/i18n";
 import { ApiError, ApiTimeoutError, ApiUnavailableError } from "@/lib/api";
 import { isRelayRequestTimeout } from "@/lib/dispatch";
 import { APP_SHARE_CODES, FAILURE_CODES, PLUGIN_CODES } from "@/lib/errorCodes";
@@ -344,21 +339,4 @@ export function toPluginPortError(
     return new PluginPortError(fallback, error.message, { cause: error });
   }
   return new PluginPortError(fallback);
-}
-
-/**
- * 把会话内插件页面调用失败折成本地化文案，绝不透出对端原始错误串或内部 ID。
- * 中继请求超时使用控制台专属 `session.pluginPage.timedOut`（共享包无工具调用超时码，
- * 且超时不能误报为离线）；其余错误码统一走共享包 `formatPluginErrorText`。
- */
-export function formatPluginPageError(error: unknown): string {
-  if (isRelayRequestTimeout(error)) {
-    return i18n.t("session.pluginPage.timedOut");
-  }
-  const code = toPluginPortError(error, "plugin").code;
-  return formatPluginErrorText(
-    code,
-    i18n.getFixedT(null, AGENTRE_UI_NAMESPACE),
-    { subject: "plugin" },
-  );
 }

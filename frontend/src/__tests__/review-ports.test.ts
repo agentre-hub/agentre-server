@@ -9,7 +9,7 @@ import {
 
 import i18n from "@/i18n";
 import { ApiError } from "@/lib/api";
-import { clearAllCardDrafts } from "@/lib/cardDrafts";
+import { clearAllLocalDrafts } from "@/lib/localDrafts";
 import { RelayError } from "@/lib/relayClient";
 import type { RelayListener } from "@/lib/relayClientPool";
 import { conversationTarget, machineTarget } from "@/lib/relayTarget";
@@ -635,7 +635,7 @@ describe("createWebReviewPorts", () => {
       createWebReviewPorts().loadInputDraft?.("review:rev-1:submit"),
     ).toEqual({ body: "写了一半" });
 
-    clearAllCardDrafts();
+    clearAllLocalDrafts();
     expect(ports.loadInputDraft?.("review:rev-1:submit")).toBeUndefined();
   });
 

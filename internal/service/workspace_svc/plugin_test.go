@@ -76,14 +76,50 @@ func TestListPlugins_ReturnsActiveRowsSortedAndSkipsDeleted(t *testing.T) {
 		{SyncID: "plug-bad", Kind: sync_entity.KindPlugin, Version: 14, Payload: "{bad json"},
 	}, nil)
 
-	got, err := New().ListPlugins(ctx, 7)
+	list, err := New().ListPlugins(ctx, 7)
 	require.NoError(t, err)
+	assert.Empty(t, list.UIOwners)
+	got := list.Plugins
 	require.Len(t, got, 2)
 	assert.Equal(t, "plug-2", got[0].SyncID)
 	assert.Equal(t, int64(12), got[0].Version)
 	assert.Equal(t, "alpha", got[0].Payload.Key)
 	assert.Equal(t, "plug-1", got[1].SyncID)
 	assert.Equal(t, "github", got[1].Payload.Key)
+}
+
+// 控制台不自己算归属：每一项内容此刻由谁显示随列表返回，规则只有 syncwire 那一份。
+func TestListPlugins_TellsWhichPluginShowsEachContent(t *testing.T) {
+	ctx, _, _ := hubtest.Database(t)
+	objRepo, _, _ := setupPluginSvcTest(t)
+
+	row := func(id string, claimedAt int64, enabled bool, names ...string) *sync_entity.SyncObject {
+		p := validPluginPayload()
+		p.Key, p.Name, p.Enabled, p.ClaimedAt = id, id, enabled, claimedAt
+		p.Manifest.UI = &syncwire.PluginManifestUI{API: syncwire.PluginUIAPIVersion, Entry: syncwire.PluginUIFile{Path: "ui/index.html", SHA256: "aa"}}
+		for _, name := range names {
+			p.Manifest.UI.Claims = append(p.Manifest.UI.Claims, syncwire.PluginUIClaim{Placement: syncwire.PluginUIPlacementTag, Name: name})
+		}
+		raw, err := json.Marshal(p)
+		require.NoError(t, err)
+		return &sync_entity.SyncObject{SyncID: id, Kind: sync_entity.KindPlugin, Payload: string(raw)}
+	}
+	objRepo.EXPECT().ListByKinds(gomock.Any(), int64(7), []string{sync_entity.KindPlugin}).Return([]*sync_entity.SyncObject{
+		row("early", 1, true, "quill", "Ink"),
+		row("late", 2, true, "quill"),
+		row("off", 9, false, "quill", "blot"),
+	}, nil)
+
+	got, err := New().ListPlugins(ctx, 7)
+	require.NoError(t, err)
+	assert.Len(t, got.Plugins, 3)
+	tag := func(name string) syncwire.PluginUIClaim {
+		return syncwire.PluginUIClaim{Placement: syncwire.PluginUIPlacementTag, Name: name}
+	}
+	assert.Equal(t, []PluginUIOwnerView{
+		{Claim: tag("ink"), SyncID: "early"},
+		{Claim: tag("quill"), SyncID: "late"},
+	}, got.UIOwners)
 }
 
 func TestCreatePlugin_HappyPathWritesSyncObjectAndBroadcasts(t *testing.T) {
@@ -112,6 +148,9 @@ func TestCreatePlugin_HappyPathWritesSyncObjectAndBroadcasts(t *testing.T) {
 	assert.Equal(t, sync_entity.KindPlugin, saved.Kind)
 	assert.Equal(t, int64(7), saved.UserID)
 	assert.NoError(t, syncwire.GuardPayload(syncwire.KindPlugin, []byte(saved.Payload)))
+	var stored syncwire.PluginPayload
+	require.NoError(t, json.Unmarshal([]byte(saved.Payload), &stored))
+	assert.Equal(t, saved.Createtime, stored.ClaimedAt, "以后更新出界面时，按用户安装它的时间算")
 
 	calls := chanStub.recordedCalls()
 	require.Len(t, calls, 1)

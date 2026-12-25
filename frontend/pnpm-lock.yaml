@@ -186,11 +186,11 @@ importers:
   .:
     dependencies:
       '@agentre-hub/agentre-ui':
-        specifier: github:agentre-hub/agentre#c3141190f09ff17aa86379da5642610ee63007dd&path:/frontend/packages/agentre-ui
-        version: https://codeload.github.com/agentre-hub/agentre/tar.gz/c3141190f09ff17aa86379da5642610ee63007dd#path:/frontend/packages/agentre-ui(415ed182d80e4bdcf1da1814c96470a7)
+        specifier: github:agentre-hub/agentre#4b1e593f3d87205abf65e00dab2058dda15d6a65&path:/frontend/packages/agentre-ui
+        version: https://codeload.github.com/agentre-hub/agentre/tar.gz/4b1e593f3d87205abf65e00dab2058dda15d6a65#path:/frontend/packages/agentre-ui(415ed182d80e4bdcf1da1814c96470a7)
       '@agentre-hub/agentre-wire':
-        specifier: github:agentre-hub/agentre#c3141190f09ff17aa86379da5642610ee63007dd&path:/frontend/packages/agentre-wire
-        version: https://codeload.github.com/agentre-hub/agentre/tar.gz/c3141190f09ff17aa86379da5642610ee63007dd#path:/frontend/packages/agentre-wire
+        specifier: github:agentre-hub/agentre#4b1e593f3d87205abf65e00dab2058dda15d6a65&path:/frontend/packages/agentre-wire
+        version: https://codeload.github.com/agentre-hub/agentre/tar.gz/4b1e593f3d87205abf65e00dab2058dda15d6a65#path:/frontend/packages/agentre-wire
       '@bufbuild/protobuf':
         specifier: ^2.14.0
         version: 2.14.0
@@ -342,8 +342,8 @@ importers:
 
 packages:
 
-  '@agentre-hub/agentre-ui@https://codeload.github.com/agentre-hub/agentre/tar.gz/c3141190f09ff17aa86379da5642610ee63007dd#path:/frontend/packages/agentre-ui':
-    resolution: {gitHosted: true, integrity: sha512-sa+PHDoYWyadizFKg8qA8kktpeb1svDwftqQ+Mk0WuZofcPHZ7zTbaEw4MdpyvL3ydaS0u36ebq5Hj5L2Zw0XQ==, path: /frontend/packages/agentre-ui, tarball: https://codeload.github.com/agentre-hub/agentre/tar.gz/c3141190f09ff17aa86379da5642610ee63007dd}
+  '@agentre-hub/agentre-ui@https://codeload.github.com/agentre-hub/agentre/tar.gz/4b1e593f3d87205abf65e00dab2058dda15d6a65#path:/frontend/packages/agentre-ui':
+    resolution: {gitHosted: true, integrity: sha512-e9homZEoa8ReHB1RFzjTegx68ONKpOQW5t+YSofImIPfbT1x4bfas34Y6GNkAo2pzcznKrLXoEMeu0GiEqNRLQ==, path: /frontend/packages/agentre-ui, tarball: https://codeload.github.com/agentre-hub/agentre/tar.gz/4b1e593f3d87205abf65e00dab2058dda15d6a65}
     version: 0.1.0
     peerDependencies:
       '@iconify/react': ^6.0.0
@@ -363,9 +363,9 @@ packages:
       react-i18next: ^17.0.0
       sonner: ^2.0.0
 
-  '@agentre-hub/agentre-wire@https://codeload.github.com/agentre-hub/agentre/tar.gz/c3141190f09ff17aa86379da5642610ee63007dd#path:/frontend/packages/agentre-wire':
-    resolution: {gitHosted: true, integrity: sha512-sa+PHDoYWyadizFKg8qA8kktpeb1svDwftqQ+Mk0WuZofcPHZ7zTbaEw4MdpyvL3ydaS0u36ebq5Hj5L2Zw0XQ==, path: /frontend/packages/agentre-wire, tarball: https://codeload.github.com/agentre-hub/agentre/tar.gz/c3141190f09ff17aa86379da5642610ee63007dd}
-    version: 0.12.0
+  '@agentre-hub/agentre-wire@https://codeload.github.com/agentre-hub/agentre/tar.gz/4b1e593f3d87205abf65e00dab2058dda15d6a65#path:/frontend/packages/agentre-wire':
+    resolution: {gitHosted: true, integrity: sha512-e9homZEoa8ReHB1RFzjTegx68ONKpOQW5t+YSofImIPfbT1x4bfas34Y6GNkAo2pzcznKrLXoEMeu0GiEqNRLQ==, path: /frontend/packages/agentre-wire, tarball: https://codeload.github.com/agentre-hub/agentre/tar.gz/4b1e593f3d87205abf65e00dab2058dda15d6a65}
+    version: 0.13.0
 
   '@asamuzakjp/css-color@5.1.11':
     resolution: {integrity: sha512-KVw6qIiCTUQhByfTd78h2yD1/00waTmm9uy/R7Ck/ctUyAPj+AEDLkQIdJW0T8+qGgj3j5bpNKK7Q3G+LedJWg==}
@@ -3097,17 +3097,6 @@ packages:
   siginfo@2.0.0:
     resolution: {integrity: sha512-ybx0WO1/8bSBLEWXZvEd7gMW3Sn3JFlW3TvX1nREbDLRNQNaeNN8WK0meBwPdAaOI7TtRRRJn/Es1zhrrCHu7g==}
 
-  simple-intelligent-ui@0.2.1:
-    resolution: {integrity: sha512-Ku8Hw7uHmq16vaEUd4CG4ZgrAoROqROGUpfiDfteIb+eSlaMChSslNb30K/+ex60r8disz1GqEmA9FVSD7oByA==}
-    peerDependencies:
-      react: ^18.0.0 || ^19.0.0
-      react-dom: ^18.0.0 || ^19.0.0
-    peerDependenciesMeta:
-      react:
-        optional: true
-      react-dom:
-        optional: true
-
   sonner@2.0.8:
     resolution: {integrity: sha512-UM/ByIoFra8yzV75n1o0Puu0bw5U/9UNnDacrJNspekBewIfsQ3D6ez1nvlWpt7aTsO6rujQtifBpycwIivqlg==}
     peerDependencies:
@@ -3431,7 +3420,7 @@ packages:
 
 snapshots:
 
-  '@agentre-hub/agentre-ui@https://codeload.github.com/agentre-hub/agentre/tar.gz/c3141190f09ff17aa86379da5642610ee63007dd#path:/frontend/packages/agentre-ui(415ed182d80e4bdcf1da1814c96470a7)':
+  '@agentre-hub/agentre-ui@https://codeload.github.com/agentre-hub/agentre/tar.gz/4b1e593f3d87205abf65e00dab2058dda15d6a65#path:/frontend/packages/agentre-ui(415ed182d80e4bdcf1da1814c96470a7)':
     dependencies:
       '@bufbuild/protobuf': 2.14.0
       '@dnd-kit/core': 6.3.1(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
@@ -3463,7 +3452,6 @@ snapshots:
       react-markdown: 10.1.0(@types/react@19.2.14)(react@19.2.6)
       rehype-highlight: 7.0.2
       remark-gfm: 4.0.1
-      simple-intelligent-ui: 0.2.1(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       sonner: 2.0.8(@types/react@19.2.14)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       tailwind-merge: 3.6.0
     transitivePeerDependencies:
@@ -3471,7 +3459,7 @@ snapshots:
       - '@types/react'
       - supports-color
 
-  '@agentre-hub/agentre-wire@https://codeload.github.com/agentre-hub/agentre/tar.gz/c3141190f09ff17aa86379da5642610ee63007dd#path:/frontend/packages/agentre-wire':
+  '@agentre-hub/agentre-wire@https://codeload.github.com/agentre-hub/agentre/tar.gz/4b1e593f3d87205abf65e00dab2058dda15d6a65#path:/frontend/packages/agentre-wire':
     dependencies:
       '@bufbuild/protobuf': 2.14.0
 
@@ -6488,11 +6476,6 @@ snapshots:
       '@types/hast': 3.0.5
 
   siginfo@2.0.0: {}
-
-  simple-intelligent-ui@0.2.1(react-dom@19.2.6(react@19.2.6))(react@19.2.6):
-    optionalDependencies:
-      react: 19.2.6
-      react-dom: 19.2.6(react@19.2.6)
 
   sonner@2.0.8(@types/react@19.2.14)(react-dom@19.2.6(react@19.2.6))(react@19.2.6):
     dependencies:

@@ -1,18 +1,29 @@
-// Package market_svc 负责定时拉取并缓存官方市场目录索引，供控制台只读查询。
-// server 只拉取部署配置的官方索引地址，从不访问用户填写的自定义来源地址。
+// Package market_svc 负责定时拉取并缓存官方市场目录索引，以及按账号同步标识安全读取自定义市场来源目录。
+// 自定义来源地址仅从账号自身的 plugin_source 同步记录中查询，绝不接受客户端直接传入 URL，
+// 且复用 plugin_ui_svc 的地址校验、下载限额与并发控制规则。
 package market_svc
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/agentre-hub/agentre/pkg/syncwire"
+	"github.com/cago-frame/cago/pkg/i18n"
 	"github.com/cago-frame/cago/pkg/logger"
 	goredis "github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
+
+	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
+	"github.com/agentre-hub/agentre-server/internal/pkg/code"
+	"github.com/agentre-hub/agentre-server/internal/pkg/safefetch"
+	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
+	"github.com/agentre-hub/agentre-server/internal/service/plugin_ui_svc"
 )
 
 const (
@@ -27,30 +38,43 @@ const (
 	onDemandLockKey = "market:official:pull_lock"
 	onDemandLockTTL = 60 * time.Second
 
-	// ErrorNotConfigured 表示官方市场服务未装配。
+	// sourceCacheKeyPrefix 是自定义市场来源成功结果的 Redis 缓存前缀（按 url+ref 哈希，10 分钟过期）。
+	sourceCacheKeyPrefix = "market:source:"
+	sourceCacheTTL       = 10 * time.Minute
+
+	// ErrorNotConfigured 表示市场服务未装配。
 	ErrorNotConfigured = "not_configured"
 	// ErrorFetchFailed 表示拉取官方市场索引失败。
 	ErrorFetchFailed = "fetch_failed"
-	// ErrorInvalidIndex 表示官方市场索引校验失败。
+	// ErrorInvalidIndex 表示市场索引校验失败（已触达但内容非法）。
 	ErrorInvalidIndex = "invalid_index"
+	// ErrorUnreachable 表示 server 无法触达该自定义来源（网络不可达、超时、需要凭据或分支不存在）。
+	ErrorUnreachable = "unreachable"
+	// ErrorRefused 表示该自定义来源地址不符合 server 安全规则（非 HTTPS、含凭据或指向私网/本机/元数据地址）。
+	ErrorRefused = "refused"
+	// ErrorTooLarge 表示自定义来源索引体积超过上限。
+	ErrorTooLarge = "too_large"
 )
 
 // Config 是市场目录服务的配置。
 type Config struct {
 	OfficialIndexURL string
+	SourceFetcher    plugin_ui_svc.IndexFetcher
+	Now              func() int64
 }
 
-// Snapshot 是官方市场目录的当前视图（目录、最近成功时间、最近错误）。
+// Snapshot 是市场目录的当前视图（目录、最近成功时间、稳定错误码）。
 type Snapshot struct {
 	Catalog   *Catalog `json:"catalog,omitempty"`
 	FetchedAt int64    `json:"fetchedAt"`
 	Error     string   `json:"error,omitempty"`
 }
 
-// MarketSvc 提供官方市场目录的定时拉取与只读查询。
+// MarketSvc 提供官方市场目录的定时拉取与只读查询，以及账号自定义市场来源的安全读取。
 type MarketSvc interface {
 	Pull(ctx context.Context) error
 	OfficialCatalog(ctx context.Context) (Snapshot, error)
+	SourceCatalog(ctx context.Context, userID int64, syncID string, refresh bool) (Snapshot, error)
 }
 
 type cachedCatalog struct {
@@ -61,6 +85,8 @@ type cachedCatalog struct {
 type marketSvc struct {
 	officialIndexURL string
 	upstream         Upstream
+	sourceFetcher    plugin_ui_svc.IndexFetcher
+	now              func() int64
 	rc               *goredis.Client
 }
 
@@ -70,9 +96,15 @@ func New(cfg Config, upstream Upstream, rc *goredis.Client) MarketSvc {
 	if indexURL == "" {
 		indexURL = DefaultOfficialIndexURL
 	}
+	now := cfg.Now
+	if now == nil {
+		now = func() int64 { return time.Now().UnixMilli() }
+	}
 	return &marketSvc{
 		officialIndexURL: indexURL,
 		upstream:         upstream,
+		sourceFetcher:    cfg.SourceFetcher,
+		now:              now,
 		rc:               rc,
 	}
 }
@@ -187,5 +219,96 @@ func normalizeErrorCode(raw string) string {
 		return raw
 	default:
 		return ErrorFetchFailed
+	}
+}
+
+func (s *marketSvc) SourceCatalog(ctx context.Context, userID int64, syncID string, refresh bool) (Snapshot, error) {
+	syncID = strings.TrimSpace(syncID)
+	if syncID == "" {
+		return Snapshot{}, i18n.NewError(ctx, code.InvalidParameter)
+	}
+	row, err := sync_repo.SyncObject().Find(ctx, userID, syncID)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if row == nil || row.Kind != sync_entity.KindPluginSource || row.IsDeleted() {
+		return Snapshot{}, i18n.NewNotFoundError(ctx, code.OrgObjectNotFound)
+	}
+	var payload syncwire.PluginSourcePayload
+	if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
+		logger.Ctx(ctx).Warn("market_svc: custom source payload invalid",
+			zap.String("syncId", syncID), zap.String("reason", ErrorInvalidIndex))
+		return Snapshot{Error: ErrorInvalidIndex}, nil
+	}
+	sourceURL := strings.TrimSpace(payload.URL)
+	sourceRef := strings.TrimSpace(payload.Ref)
+	if sourceURL == "" {
+		logger.Ctx(ctx).Warn("market_svc: custom source url empty",
+			zap.String("syncId", syncID), zap.String("reason", ErrorRefused))
+		return Snapshot{Error: ErrorRefused}, nil
+	}
+
+	key := sourceCacheKey(sourceURL, sourceRef)
+	if !refresh && s.rc != nil {
+		if rawCached, err := s.rc.Get(ctx, key).Result(); err == nil {
+			var cached cachedCatalog
+			if json.Unmarshal([]byte(rawCached), &cached) == nil && cached.Catalog != nil {
+				return Snapshot{Catalog: cached.Catalog, FetchedAt: cached.FetchedAt}, nil
+			}
+		} else if !errors.Is(err, goredis.Nil) {
+			logger.Ctx(ctx).Warn("market_svc: custom source cache read failed",
+				zap.String("syncId", syncID), zap.String("reason", "cache_read_failed"))
+		}
+	}
+
+	if s.sourceFetcher == nil {
+		return Snapshot{Error: ErrorNotConfigured}, nil
+	}
+
+	raw, commit, err := s.sourceFetcher.FetchMarketIndex(ctx, sourceURL, sourceRef, MaxIndexBytes)
+	if err != nil {
+		reason := classifySourceFetchError(err)
+		logger.Ctx(ctx).Warn("market_svc: custom source fetch failed",
+			zap.String("syncId", syncID), zap.String("reason", reason))
+		return Snapshot{Error: reason}, nil
+	}
+
+	cat, err := ParseAndValidateCatalog(raw)
+	if err != nil {
+		logger.Ctx(ctx).Warn("market_svc: custom source index invalid",
+			zap.String("syncId", syncID), zap.String("reason", ErrorInvalidIndex))
+		return Snapshot{Error: ErrorInvalidIndex}, nil
+	}
+
+	nowMs := s.now()
+	cat.FetchedAt = nowMs
+	cat.Commit = commit
+
+	if s.rc != nil {
+		if data, err := json.Marshal(cachedCatalog{Catalog: cat, FetchedAt: nowMs}); err == nil {
+			if err := s.rc.Set(ctx, key, data, sourceCacheTTL).Err(); err != nil {
+				logger.Ctx(ctx).Warn("market_svc: custom source cache write failed",
+					zap.String("syncId", syncID), zap.String("reason", "cache_write_failed"))
+			}
+		}
+	}
+	return Snapshot{Catalog: cat, FetchedAt: nowMs}, nil
+}
+
+func sourceCacheKey(sourceURL, sourceRef string) string {
+	sum := sha256.Sum256([]byte(sourceURL + "\x00" + sourceRef))
+	return sourceCacheKeyPrefix + hex.EncodeToString(sum[:])
+}
+
+func classifySourceFetchError(err error) string {
+	switch {
+	case errors.Is(err, safefetch.ErrInvalidURL), errors.Is(err, safefetch.ErrAddressBlocked):
+		return ErrorRefused
+	case errors.Is(err, safefetch.ErrTooLarge):
+		return ErrorTooLarge
+	case errors.Is(err, plugin_ui_svc.ErrIndexMissing):
+		return ErrorInvalidIndex
+	default:
+		return ErrorUnreachable
 	}
 }

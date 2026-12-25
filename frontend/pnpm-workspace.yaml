@@ -10,5 +10,3 @@ allowBuilds:
 #
 # 钉 SHA 而不是分支：桌面端还在往包里搬组件，跟着分支走会让本站在毫无征兆的
 # 情况下随对面的改动而变。升级是一次显式的、可审阅的改动。
-minimumReleaseAgeExclude:
-  - simple-intelligent-ui@0.2.1

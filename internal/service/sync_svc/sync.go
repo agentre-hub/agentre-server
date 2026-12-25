@@ -26,6 +26,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/plugin_ui_svc/uiplugin"
 )
 
 // TombstoneWindow 是墓碑保留窗口，同时也是 R6a 的超窗口判据：距今超过它的设备
@@ -279,16 +280,15 @@ func (b *versionBlock) take(ctx context.Context, userID int64) (int64, error) {
 // highestWrittenVersion 从一批 Push 结果里挑出这一次操作实际烧到的最高版本号。
 // PushStatusRejected 要么在拿到新版本号之前就返回（校验不通过、类型不符、撞墓碑），
 // 要么只是回声 server 上早已存在的版本——两种情况都没有新写入，因此被排除；
-// Accepted 与 Conflict 都在 applyItem 里走过 NextVersion 与落库，Version 是新的。
+// Accepted 与 Conflict 都在 applyItem 里走过 NextVersion 与落库，Version 是新的；落库版本
+// 高于它时以 redeliveredVersion 为准。
 func highestWrittenVersion(results []PushItemResult) int64 {
 	var version int64
 	for _, res := range results {
 		if res.Status == PushStatusRejected {
 			continue
 		}
-		if res.Version > version {
-			version = res.Version
-		}
+		version = max(version, res.Version, res.redeliveredVersion)
 	}
 	return version
 }
@@ -596,6 +596,20 @@ func (s *syncSvc) applyItem(
 			res.Version = existing.Version
 			return res, nil
 		}
+	}
+	payload := payloadOrEmptyObject(item.Payload)
+	redeliver := false
+	if item.Kind == sync_entity.KindPlugin && item.DeletedAt == 0 {
+		var ok bool
+		if payload, redeliver, ok = resolvePluginPayload(ctx, userID, now, existing, item); !ok {
+			res.Status, res.Reason = PushStatusRejected, PushRejectReasonPayload
+			if existing != nil {
+				res.Version = existing.Version
+			}
+			return res, nil
+		}
+	}
+	if existing != nil {
 		// R4a：基版本不符判为冲突；基版本为空但同步标识已存在也算——否则两端会
 		// 各自「新建」出同一个标识，而「我的改动被覆盖了」与「他端后来又正常改了
 		// 一次」在数据上完全同形，R5 的追回承诺就无从兑现。
@@ -619,7 +633,7 @@ func (s *syncSvc) applyItem(
 		SyncID:              item.SyncID,
 		ScopeSyncID:         item.ScopeSyncID,
 		AgentredFingerprint: item.AgentredFingerprint,
-		Payload:             payloadOrEmptyObject(item.Payload),
+		Payload:             payload,
 		SyncUpdatedAt:       item.UpdatedAt,
 		OriginFingerprint:   originFingerprint,
 		Createtime:          now,
@@ -635,6 +649,14 @@ func (s *syncSvc) applyItem(
 		return nil, err
 	}
 	obj.Version = version
+	if redeliver {
+		// 桌面端把应答里的版本记成自己手上的版本，只收比它高的下行。落库的内容与它推上来的
+		// 不同时再取一个更高的号，它下一次拉取才会收下最终结果。
+		if obj.Version, err = versions.take(ctx, userID); err != nil {
+			return nil, err
+		}
+		res.redeliveredVersion = obj.Version
+	}
 
 	if err := s.mergeLocationNaturalKey(ctx, userID, now, obj, res, versions, view); err != nil {
 		return nil, err
@@ -643,7 +665,44 @@ func (s *syncSvc) applyItem(
 		return nil, err
 	}
 	res.Version = obj.Version
+	if redeliver {
+		res.Version = version
+	}
 	return res, nil
+}
+
+// resolvePluginPayload 给出一条插件上行该落库的正文。没有界面的插件原样照收；带界面的只取
+// 客户端能改的字段合进库里那一版（uiplugin.UserFields），redeliver 表示结果与推上来的不同，
+// 要让上行的设备再拉一次。ok 为 false 表示拒收：带界面的插件只能经安装接口出现，上行既不能
+// 新建它，也不能把没有界面的插件换成它。
+func resolvePluginPayload(
+	ctx context.Context, userID, now int64, existing *sync_entity.SyncObject, item PushItem,
+) (payload string, redeliver, ok bool) {
+	reject := func(reason string) (string, bool, bool) {
+		logger.Ctx(ctx).Warn("sync_svc.Push: plugin definition refused",
+			zap.Int64("userId", userID), zap.String("syncId", item.SyncID), zap.String("reason", reason))
+		return "", false, false
+	}
+	var stored syncwire.PluginPayload
+	if existing == nil || json.Unmarshal([]byte(existing.Payload), &stored) != nil || stored.Manifest.UI == nil {
+		if uiplugin.DeclaresUI(item.Payload) {
+			return reject("plugins with a UI are installed through the plugin endpoints")
+		}
+		return payloadOrEmptyObject(item.Payload), false, true
+	}
+	var pushed syncwire.PluginPayload
+	if json.Unmarshal(item.Payload, &pushed) != nil {
+		return reject("unreadable payload")
+	}
+	merged, err := orgwrite.MergeFields(existing.Payload, uiplugin.UserFields(stored, pushed, now))
+	if err != nil || syncwire.GuardPayload(item.Kind, []byte(merged)) != nil {
+		return reject("merged definition is invalid")
+	}
+	var final syncwire.PluginPayload
+	if json.Unmarshal([]byte(merged), &final) != nil {
+		return reject("merged definition is invalid")
+	}
+	return merged, !uiplugin.Same(final, pushed), true
 }
 
 // mergeLocationNaturalKey 落实 R4b：两端在互不知情的情况下为同一（项目, agentred

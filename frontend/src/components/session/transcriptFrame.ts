@@ -1,5 +1,6 @@
 import type {
   ChatImageAttachment,
+  SurfaceReply,
   TranscriptFrame,
   TranscriptMessage,
 } from "@agentre-hub/agentre-ui";
@@ -86,11 +87,13 @@ export function pendingUserMessage(
   text: string,
   sessionId: number,
   images?: readonly ChatImageAttachment[],
+  surfaceReplies?: readonly SurfaceReply[],
 ): TranscriptMessage {
   return {
     id: 1,
     sessionId,
     role: "user",
+    ...(surfaceReplies?.length ? { surfaceReplies: [...surfaceReplies] } : {}),
     /*
       正文在前、附件在后 —— 与两个宿主落库时的块序一致（桌面端
       `chat_svc.userBlocksForSend`、agentred `daemon.transcriptStore.StartTurn` 都是

@@ -146,8 +146,6 @@ type OrgAgentView struct {
 	// PromptJSON / ToolsJSON 是详情「行为」栏的两份 JSON 字符串，原样搬运。
 	PromptJSON string
 	ToolsJSON  string
-	// UIEnabled 是成员的「画界面」开关；同步载荷缺失时按开（true）处理。
-	UIEnabled bool
 	// Engine 是成员自己的执行设置（引擎配置引用、「在哪跑」约束、技能授权），原样搬运。
 	Engine syncwire.AgentEnginePayload
 	// EffectiveEngine 是生效的引擎配置（成员 › 部门链 › 账号默认），EngineFollows 为真 =
@@ -326,7 +324,7 @@ type WorkspaceSvc interface {
 	SetProjectLocation(ctx context.Context, in SetProjectLocationInput) (*OrgWriteResult, error)
 
 	// 插件与自定义市场来源（kind=plugin / plugin_source）的账号级读写。
-	ListPlugins(ctx context.Context, userID int64) ([]PluginRowView, error)
+	ListPlugins(ctx context.Context, userID int64) (*PluginListView, error)
 	CreatePlugin(ctx context.Context, in PluginCreateInput) (*OrgWriteResult, error)
 	UpdatePlugin(ctx context.Context, in PluginUpdateInput) (*OrgWriteResult, error)
 	DeletePlugin(ctx context.Context, userID int64, syncID string) (*OrgWriteResult, error)
@@ -801,8 +799,7 @@ func (s *workspaceSvc) OrgChart(ctx context.Context, userID int64) (*OrgChartVie
 			SystemBadge: chain.SystemBadge, DepartmentSyncID: chain.DepartmentSyncID,
 			ParentAgentSyncID: chain.ParentAgentSyncID, SortOrder: chain.SortOrder,
 			PromptJSON: chain.PromptJSON, ToolsJSON: chain.ToolsJSON,
-			UIEnabled: chain.Payload.UIEnabledOrDefault(),
-			Engine:    chain.Payload.Engine, EffectiveEngine: engine, EngineSource: source,
+			Engine: chain.Payload.Engine, EffectiveEngine: engine, EngineSource: source,
 			InheritedEngine: engineView(inherited.Profile), EngineFollows: follows,
 			ModelOverrideApplicable:           member.ModelOverridden,
 			ModelOverrideUnavailable:          member.ModelTargetUnavailable,
@@ -1128,8 +1125,8 @@ func cascadeAgentDelete(ctx context.Context, in OrgWriteInput, root *sync_entity
 	return nil
 }
 
-// stripAgentFromPluginPayload 从插件载荷的 agent_sync_ids、link.create_agent_sync_ids
-// 及 link.default_agent_sync_id 中摘除指定 Agent，载荷里其余键原样保留。载荷读不懂时返回 false。
+// stripAgentFromPluginPayload 从插件载荷的 agent_sync_ids、excluded_agent_sync_ids、
+// link.create_agent_sync_ids 及 link.default_agent_sync_id 中摘除指定 Agent，载荷里其余键原样保留。载荷读不懂时返回 false。
 func stripAgentFromPluginPayload(payload, agentSyncID string) (string, bool) {
 	if agentSyncID == "" || strings.TrimSpace(payload) == "" {
 		return payload, false
@@ -1139,9 +1136,11 @@ func stripAgentFromPluginPayload(payload, agentSyncID string) (string, bool) {
 		return payload, false
 	}
 	changed := false
-	if filtered, removed := filterAnyStringSlice(doc["agent_sync_ids"], agentSyncID); removed {
-		doc["agent_sync_ids"] = filtered
-		changed = true
+	for _, key := range []string{"agent_sync_ids", "excluded_agent_sync_ids"} {
+		if filtered, removed := filterAnyStringSlice(doc[key], agentSyncID); removed {
+			doc[key] = filtered
+			changed = true
+		}
 	}
 	if link, ok := doc["link"].(map[string]any); ok {
 		if filtered, removed := filterAnyStringSlice(link["create_agent_sync_ids"], agentSyncID); removed {

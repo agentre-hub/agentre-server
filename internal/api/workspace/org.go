@@ -82,8 +82,6 @@ type AgentFields struct {
 	// ——解析它就等于在两个仓库里各维护一份同一个结构。
 	PromptJSON *string `json:"prompt_json" binding:"omitempty,max=65535"`
 	ToolsJSON  *string `json:"tools_json" binding:"omitempty,max=65535"`
-	// UIEnabled 是成员的「画界面」开关；未传时新建默认开、更新保持原值。
-	UIEnabled *bool `json:"ui_enabled"`
 	// Engine 是成员的执行设置；只写请求提到的子键，其余子键原样留下。
 	Engine *AgentEngineFields `json:"engine"`
 }

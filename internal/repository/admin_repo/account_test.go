@@ -53,6 +53,10 @@ var wantPurgeExecs = []struct {
 	{"DELETE FROM `git_repos` WHERE user_id=? LIMIT ?", purgeBatchArgs},
 	// 审阅附件元数据
 	{"DELETE FROM `review_attachments` WHERE account_id=? LIMIT ?", purgeBatchArgs},
+	// 插件界面文件元数据
+	{"DELETE FROM `plugin_ui_files` WHERE user_id=? LIMIT ?", purgeBatchArgs},
+	// 附带插件的预装记录
+	{"DELETE FROM `plugin_preinstalls` WHERE user_id=? LIMIT ?", purgeBatchArgs},
 	// 设备：令牌没有 user_id 列，按它所属设备的 id 删；设备本身在令牌之后删。
 	{"DELETE FROM `device_tokens` WHERE device_id IN (SELECT `id` FROM `devices` WHERE user_id=?) LIMIT ?",
 		purgeBatchArgs},

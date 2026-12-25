@@ -127,6 +127,14 @@ var en = map[int]string{
 	PluginVersionConflict: "plugin settings were updated elsewhere; refresh and try again",
 	PluginSourceExists:    "this market source is already configured",
 
+	PluginSourceRefused:     "the source must be a public HTTPS address without credentials",
+	PluginSourceUnavailable: "the plugin source is unavailable; check the address and version, then try again",
+	PluginSourceTooLarge:    "the plugin exceeds the size or file count limit",
+	PluginChecksumMismatch:  "the downloaded plugin does not match its checksum",
+	PluginManifestInvalid:   "the plugin manifest or files are invalid",
+	PluginPreviewStale:      "the plugin source changed before confirmation; review it again before installing",
+	PluginStorageFull:       "this account has reached its plugin UI storage limit",
+
 	AutomationInboxFull: "this automation already has too many pending triggers; try again later",
 
 	AutomationWebhookUnavailable:   "this deployment cannot issue webhook addresses right now",

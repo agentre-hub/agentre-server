@@ -138,9 +138,9 @@ func TestSnapshot_GivenMembers_ThenCarriesTheEffectiveEngineAndOverrideButNoKey(
 				`"exec_constraint":{"mode":"any"},"model_override":{"source":"provider","provider_key":"p1","model_key":"m1"},` +
 				`"reasoning_effort_override":"high"}}`},
 		{UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-follow",
-			Payload: `{"name":"Zed","department_sync_id":"dept-1","ui_enabled":false,"engine":{"exec_constraint":{"mode":"any"}}}`},
+			Payload: `{"name":"Zed","department_sync_id":"dept-1","engine":{"exec_constraint":{"mode":"any"}}}`},
 		{UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-none",
-			Payload: `{"name":"Old","ui_enabled":true,"engine":{"exec_constraint":{"mode":"any"}}}`},
+			Payload: `{"name":"Old","engine":{"exec_constraint":{"mode":"any"}}}`},
 		// 坏载荷与墓碑：不泄也不 panic。
 		{UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-bad", Payload: `{not json`},
 		{UserID: 7, Kind: sync_entity.KindAgent, SyncID: "agent-dead", DeletedAt: 1, Payload: `{"name":"gone"}`},
@@ -151,15 +151,15 @@ func TestSnapshot_GivenMembers_ThenCarriesTheEffectiveEngineAndOverrideButNoKey(
 	require.NoError(t, err)
 	require.Len(t, got.Members, 3)
 	assert.Equal(t, syncwire.SnapshotMember{
-		SyncID: "agent-own", Name: "Eva", EngineProfileSyncID: "ep-account", UIEnabled: true,
+		SyncID: "agent-own", Name: "Eva", EngineProfileSyncID: "ep-account",
 		MemberOverride: syncwire.MemberOverride{
 			Model:           &syncwire.ModelOverride{Source: "provider", ProviderKey: "p1", ModelKey: "m1"},
 			ReasoningEffort: "high",
 		},
-	}, got.Members[0], "载荷缺失 ui_enabled 时按开（true）返回")
-	assert.Equal(t, syncwire.SnapshotMember{SyncID: "agent-follow", Name: "Zed", EngineProfileSyncID: "ep-dept", UIEnabled: false}, got.Members[1],
-		"没引用时沿部门链解析到部门默认，并保留显式 ui_enabled=false")
-	assert.Equal(t, syncwire.SnapshotMember{SyncID: "agent-none", Name: "Old", EngineProfileSyncID: "ep-account", UIEnabled: true}, got.Members[2],
+	}, got.Members[0])
+	assert.Equal(t, syncwire.SnapshotMember{SyncID: "agent-follow", Name: "Zed", EngineProfileSyncID: "ep-dept"}, got.Members[1],
+		"没引用时沿部门链解析到部门默认")
+	assert.Equal(t, syncwire.SnapshotMember{SyncID: "agent-none", Name: "Old", EngineProfileSyncID: "ep-account"}, got.Members[2],
 		"成员没引用、也不属于任何部门时落到账号默认（与派发、组织面同一份解析）")
 	assert.NotContains(t, snapshotJSON(t, got), "api_key")
 }
@@ -168,7 +168,7 @@ func TestSnapshot_GivenMembers_ThenCarriesTheEffectiveEngineAndOverrideButNoKey(
 // 带完整载荷（不含密钥值），坏载荷与墓碑跳过。
 func TestSnapshot_GivenPlugins_ThenCarriesEnabledAndDisabledWithFullPayload(t *testing.T) {
 	enabledPayload := `{
-		"key":"github","name":"GitHub","version":"1.2.0","description":"GitHub MCP","enabled":true,
+		"key":"github","name":"GitHub","version":"1.2.0","description":"GitHub MCP","enabled":true,"claimed_at":1700000000123,
 		"source":{"type":"remote","url":"https://mcp.example/github"},
 		"manifest":{"servers":[{"name":"main","type":"http","url":"https://mcp.example/github","header_keys":["Authorization"]}],"config":[{"key":"API_BASE","secret":false},{"key":"TOKEN","secret":true}]},
 		"config":{"API_BASE":"https://api.github.com"},
@@ -197,6 +197,8 @@ func TestSnapshot_GivenPlugins_ThenCarriesEnabledAndDisabledWithFullPayload(t *t
 	assert.Equal(t, "plug-1", got.Plugins[0].SyncID)
 	assert.Equal(t, "github", got.Plugins[0].Key)
 	assert.True(t, got.Plugins[0].Enabled)
+	assert.Equal(t, int64(1700000000123), got.Plugins[0].ClaimedAt)
+	assert.Contains(t, snapshotJSON(t, got), `"claimed_at":1700000000123`)
 	assert.Equal(t, map[string]string{"API_BASE": "https://api.github.com"}, got.Plugins[0].Config)
 	assert.Equal(t, []string{"agent-1"}, got.Plugins[0].AgentSyncIDs)
 
