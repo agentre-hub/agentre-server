@@ -499,7 +499,7 @@ describe("控制台变更与目录窗口", () => {
       expect(screen.queryByText("a.ts")).toBeNull();
       expect(screen.queryByText("README.md")).toBeNull();
     });
-    expect(screen.getByText("这个会话没有工作目录")).toBeTruthy();
+    expect(screen.getAllByText("这个会话没有工作目录")).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
     expect(request).not.toHaveBeenCalled();
   });

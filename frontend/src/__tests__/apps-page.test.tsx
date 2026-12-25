@@ -992,6 +992,7 @@ describe("Console Apps page (/apps, /apps/:appId, /apps/web/:appId)", () => {
     await act(async () => {
       window.dispatchEvent(
         new MessageEvent("message", {
+          origin: "null",
           data: {
             jsonrpc: "2.0",
             id: 1,
