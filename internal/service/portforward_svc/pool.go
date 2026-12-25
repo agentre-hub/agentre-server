@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -46,7 +47,7 @@ const (
 	// 借用是**按请求**的（取用 → ServeHTTP → 归还），所以一个开着却没有请求在飞的
 	// 标签页引用数就是零：这个数实际决定的是「读完一页再点一下链接，还算不算同一条
 	// 连接」。重拨一次要读一次 Redis 退避记号、签一张 JWT、查一次中继路由、attach、
-	// 再跑一次 auth.account 往返（mirror_svc/resident.go 的 dialWithTimeout）——把它
+	// 再跑一次 auth.account 往返（mirror_svc/resident.go 的 dialWithOptions）——把它
 	// 押在人从「页面渲染完」到「点下一个链接」之间是没有道理的。
 	//
 	// 取 60 秒：比人读一屏再点一下长得多，又短到没人用的转发不会白占着一条中继通道。
@@ -77,6 +78,13 @@ const (
 	// 最坏反应时间一样；闸门有缓存，每条连接每 15 秒一次的代价只是一次 Redis 读。
 	defaultRecheckInterval = 15 * time.Second
 )
+
+// maxStreamsPerConn 是一条连接上同时借出去多少次（一次借用就是一条转发流）。到了就另拨
+// 一条：中继上每条通道的积压上限按「流数 × 下行窗口」定（relay_svc.LosslessBacklogBytes），
+// 流数不封顶，守规矩的设备也能把它撑爆，连接上的流全部失败。
+//
+// 取 16：一个页面通常同时只有几条流在飞，不必多拨；同时乘出来的 64 MiB 副本也付得起。
+const maxStreamsPerConn = 16
 
 // Config 是连接池的运行期参数。两个都可注入：用例要把时间尺度压到毫秒。
 type Config struct {
@@ -130,7 +138,8 @@ type MachineDialer interface {
 	) (*protorpc.Conn, func(), error)
 }
 
-// machineKey 是一台机器：账号 + 它的设备指纹。连接按这个粒度复用。
+// machineKey 是一台机器：账号 + 它的设备指纹。连接按这个粒度复用，流多了才有第二条
+// （maxStreamsPerConn）。
 //
 // 账号进键是硬要求：连接是拿账号凭据握的手，两个账号共用一条就是拿 A 的身份替 B
 // 转发。
@@ -147,11 +156,11 @@ type Pool struct {
 	// mu 守着 conns 以及每条 pooledConn 的可变部分（引用数、端口表、空闲表、dead）。
 	// 一把锁足够：拨号、Proxy.Close 与收连接都在锁外跑。
 	mu      sync.Mutex
-	conns   map[machineKey]*pooledConn
+	conns   map[machineKey][]*pooledConn
 	stopped bool
 }
 
-// pooledConn 是一台机器上那条共用连接。
+// pooledConn 是一台机器上的一条共用连接。
 //
 // conn / release / dialErr 只由拨号那一位在 close(ready) 之前写一次，之后只读；
 // 其余可变字段由 Pool.mu 守着。
@@ -176,12 +185,17 @@ type pooledConn struct {
 
 // proxySlot 让撤销回调认得出「是我这一位」。回调在 NewProxy 内部就订上了通知，
 // 可能早于 NewProxy 返回，所以 proxy 字段的写与读都压在 Pool.mu 下。
+//
+// 借出去的也是它：它在代理外面守着「没送完的响应不能看起来像送完了」（interrupted.go）。
 type proxySlot struct {
-	proxy *portforwardhost.Proxy
+	pool      *Pool
+	entry     *pooledConn
+	mappingID int64
+	proxy     *portforwardhost.Proxy
 }
 
 func New(cfg Config, dialer MachineDialer) *Pool {
-	return &Pool{cfg: cfg.withDefaults(), dialer: dialer, conns: map[machineKey]*pooledConn{}}
+	return &Pool{cfg: cfg.withDefaults(), dialer: dialer, conns: map[machineKey][]*pooledConn{}}
 }
 
 // Acquire 借一条通往（账号, 设备）的连接上、这条映射的转发入口。
@@ -190,8 +204,8 @@ func New(cfg Config, dialer MachineDialer) *Pool {
 // 10）：目标变成了 (协议, 主机, 端口)，端口不再是一条映射的唯一身份，id 本来就是
 // 启停和删除用的主键。
 //
-// 同一台设备上的并发请求共用一条已握手的连接，同一条映射上的并发请求共用同一个
-// Proxy（它本就按 streamId 多路复用）。归还函数幂等，**必须**在请求收尾时调到，
+// 同一台设备上的并发请求共用一条已握手的连接（满 maxStreamsPerConn 条流另拨一条），同一条
+// 连接、同一条映射上的并发请求共用同一个 Proxy（它本就按 streamId 多路复用）。归还函数幂等，**必须**在请求收尾时调到，
 // 否则这条连接的引用永远不归零、也就永远不会被回收。
 //
 // 拨号失败原样上交（mirror_svc.ErrMachineOffline 因此透得到调用方手里，控制台据此
@@ -227,7 +241,7 @@ func (p *Pool) Acquire(
 	return handler, func() { once.Do(func() { p.releaseRef(entry) }) }, nil
 }
 
-// take 找出或建起这台机器的那条连接，并当场记上一次引用。第二个返回值是「这一位
+// take 找出这台机器上还有空位的一条连接，没有就建一条，并当场记上一次引用。第二个返回值是「这一位
 // 要负责去拨」。
 func (p *Pool) take(key machineKey) (*pooledConn, bool, error) {
 	p.mu.Lock()
@@ -235,7 +249,10 @@ func (p *Pool) take(key machineKey) (*pooledConn, bool, error) {
 	if p.stopped {
 		return nil, false, ErrStopped
 	}
-	if entry, ok := p.conns[key]; ok && !entry.dead {
+	for _, entry := range p.conns[key] {
+		if entry.dead || entry.refs >= maxStreamsPerConn {
+			continue
+		}
 		entry.refs++
 		p.disarmIdleLocked(entry)
 		return entry, false, nil
@@ -248,7 +265,7 @@ func (p *Pool) take(key machineKey) (*pooledConn, bool, error) {
 		proxies: map[int64]*proxySlot{},
 	}
 	// 先占位再干慢活：并发的取用因此都落到这一位身上等 ready，只拨一次。
-	p.conns[key] = entry
+	p.conns[key] = append(p.conns[key], entry)
 	return entry, true, nil
 }
 
@@ -269,9 +286,7 @@ func (p *Pool) dial(ctx context.Context, entry *pooledConn) {
 		// 失败不留痕：先从池里摘掉再放行等待者，晚到的取用因此重新拨，而不是一直
 		// 拿着这个失败答案。
 		p.mu.Lock()
-		if current, ok := p.conns[entry.key]; ok && current == entry {
-			delete(p.conns, entry.key)
-		}
+		p.removeLocked(entry)
 		entry.dead = true
 		p.mu.Unlock()
 		entry.dialErr = err
@@ -390,9 +405,9 @@ func (p *Pool) proxyFor(entry *pooledConn, mappingID int64) http.Handler {
 		return nil
 	}
 	if slot, ok := entry.proxies[mappingID]; ok {
-		return slot.proxy
+		return slot
 	}
-	slot := &proxySlot{}
+	slot := &proxySlot{pool: p, entry: entry, mappingID: mappingID}
 	// NewProxy 构造时就订上通知，撤销回调因此可能早于它返回——但回调是在自己的
 	// goroutine 里跑的（共享包的 Proxy.revoked），而这里正握着 Pool.mu，所以它必然
 	// 排在下面那次赋值之后。slot.proxy 的写与读都在这把锁下，没有竞态。
@@ -400,7 +415,7 @@ func (p *Pool) proxyFor(entry *pooledConn, mappingID int64) http.Handler {
 		p.revokeMapping(entry, mappingID, slot, reason)
 	}, p.proxyOptions()...)
 	entry.proxies[mappingID] = slot
-	return slot.proxy
+	return slot
 }
 
 // proxyOptions 是每一个 Proxy 都要带上的那几项。今天只有一项：宿主的失败渲染。
@@ -489,15 +504,23 @@ func (p *Pool) teardown(ctx context.Context, entry *pooledConn, reason string) {
 func (p *Pool) detachLocked(entry *pooledConn) []*proxySlot {
 	entry.dead = true
 	p.disarmIdleLocked(entry)
-	if current, ok := p.conns[entry.key]; ok && current == entry {
-		delete(p.conns, entry.key)
-	}
+	p.removeLocked(entry)
 	slots := make([]*proxySlot, 0, len(entry.proxies))
 	for _, slot := range entry.proxies {
 		slots = append(slots, slot)
 	}
 	entry.proxies = map[int64]*proxySlot{}
 	return slots
+}
+
+// removeLocked 只把这一条从池里摘掉，同一台机器上别的连接不动。调用方必须握着 p.mu。
+func (p *Pool) removeLocked(entry *pooledConn) {
+	rest := slices.DeleteFunc(p.conns[entry.key], func(other *pooledConn) bool { return other == entry })
+	if len(rest) == 0 {
+		delete(p.conns, entry.key)
+		return
+	}
+	p.conns[entry.key] = rest
 }
 
 // finishTeardown 是收尾里跑在锁外的那一半：退订通知（拿协议引擎的注册面锁）与摘掉
@@ -527,10 +550,10 @@ func (p *Pool) Stop(ctx context.Context) {
 	p.mu.Lock()
 	p.stopped = true
 	entries := make([]*pooledConn, 0, len(p.conns))
-	for _, entry := range p.conns {
-		entries = append(entries, entry)
+	for _, conns := range p.conns {
+		entries = append(entries, conns...)
 	}
-	p.conns = map[machineKey]*pooledConn{}
+	p.conns = map[machineKey][]*pooledConn{}
 	p.mu.Unlock()
 	for _, entry := range entries {
 		if !waitSettled(ctx, entry) {

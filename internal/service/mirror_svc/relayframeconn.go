@@ -101,7 +101,8 @@ func (c *relayFrameConn) WriteMessage(_ int, data []byte) error {
 	default:
 		// 信箱满意味着引擎的读循环被卡住了。丢帧比阻塞中继的投递 goroutine 好：
 		// 后者会把这台机器上其余通道一起堵死。丢掉的那一帧对调用方表现为一次超时，
-		// 对转录表现为一次跳号，两者都有既定的补齐路径。
+		// 对转录表现为一次跳号，两者都有既定的补齐路径。端口转发的分片没有这条路，
+		// 所以它用 losslessFrameConn，不走这里。
 		logger.Ctx(c.baseCtx()).Warn("mirror relay inbox is full, dropping a frame",
 			zap.String("channelId", c.channelID))
 		return nil

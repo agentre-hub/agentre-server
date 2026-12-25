@@ -192,10 +192,10 @@ func (s *Supervisor) Follow(ctx context.Context, userID int64, fingerprint strin
 func (s *Supervisor) dial(
 	ctx context.Context, key machineKey, onNotify func(*agentrewire.RpcNotification),
 ) (*machineConn, error) {
-	return s.dialWithTimeout(ctx, key, onNotify, s.cfg.CallTimeout)
+	return s.dialWithOptions(ctx, key, dialOptions{timeout: s.cfg.CallTimeout, onNotify: onNotify})
 }
 
-// dialWithTimeout 是 dial 的显式预算版本。会话 RPC 一律走 dial（Config.CallTimeout），
+// dialWithOptions 是 dial 的显式预算版本。会话 RPC 一律走 dial（Config.CallTimeout），
 // 只有本来就自己拨一条**专用短连接**的调用方才用得上它——目前只有一键升级：对端要先
 // 下载校验替换完才应答，沿用会话 RPC 的预算就会把一次成功的升级报成故障。
 //
@@ -207,8 +207,8 @@ func (s *Supervisor) dial(
 // 一键升级）正需要请求一走就把在飞的转发带走；而连接比请求活得久的两位——常驻的
 // follower.start 与端口转发那条池（portforward_svc/pool.go 的 dial）——各自在自己的
 // 拨号处 context.WithoutCancel，理由写在那两处。
-func (s *Supervisor) dialWithTimeout(
-	ctx context.Context, key machineKey, onNotify func(*agentrewire.RpcNotification), timeout time.Duration,
+func (s *Supervisor) dialWithOptions(
+	ctx context.Context, key machineKey, options dialOptions,
 ) (*machineConn, error) {
 	if s.protocolMismatchActive(ctx, key) {
 		return nil, ErrProtocolVersionMismatch
@@ -220,10 +220,7 @@ func (s *Supervisor) dialWithTimeout(
 	if err != nil {
 		return nil, fmt.Errorf("issue mirror relay credential: %w", err)
 	}
-	if onNotify == nil {
-		onNotify = func(*agentrewire.RpcNotification) {}
-	}
-	conn, response, err := dialMachine(ctx, s.relay, credential, key, timeout, onNotify)
+	conn, response, err := dialMachine(ctx, s.relay, credential, key, options)
 	if err != nil {
 		if errors.Is(err, relay_svc.ErrDaemonOffline) {
 			return nil, ErrMachineOffline
@@ -248,7 +245,7 @@ func (s *Supervisor) dialWithTimeout(
 func (s *Supervisor) withShortConn(
 	ctx context.Context, key machineKey, timeout time.Duration, fn func(*machineConn) error,
 ) error {
-	conn, err := s.dialWithTimeout(ctx, key, nil, timeout)
+	conn, err := s.dialWithOptions(ctx, key, dialOptions{timeout: timeout})
 	if err != nil {
 		return err
 	}
@@ -414,7 +411,7 @@ func (f *follower) start(ctx context.Context) (bool, error) {
 	// 而 keepalive 只碰租约与链路身份、一帧都不发 —— 租约照续、日志全绿、别的副本也
 	// 接不走。同一条纪律在 portforward_svc/pool.go 的 dial 上（那条池化连接同样比
 	// 单次请求活得久）。WithoutCancel 留下日志上下文，去掉取消与期限；这次拨号仍有
-	// 预算：它落在连接上（Config.CallTimeout，见 dialWithTimeout）。
+	// 预算：它落在连接上（Config.CallTimeout，见 dialWithOptions）。
 	conn, err := f.sup.dial(context.WithoutCancel(ctx), f.key, f.enqueue)
 	if err != nil {
 		f.stopFollowing(ctx)

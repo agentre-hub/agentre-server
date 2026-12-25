@@ -411,6 +411,9 @@ func (s *relaySvc) AttachClient(ctx context.Context, target Route, writer FrameW
 	if err != nil {
 		return "", nil, err
 	}
+	if _, ok := writer.(LosslessWriter); ok {
+		channelID = losslessChannelPrefix + channelID
+	}
 	detach, err := s.attach(ctx, target, PeerClient, channelID, writer)
 	if err != nil {
 		return "", nil, err
@@ -467,7 +470,7 @@ func (s *relaySvc) ForwardClient(ctx context.Context, target Route, channelID st
 
 func (s *relaySvc) forward(ctx context.Context, target Route, source Peer, channelID string, messageType int, frame []byte) error {
 	if err := s.forwarder.Forward(ctx, target, source, channelID, messageType, frame); err != nil {
-		return fmt.Errorf("%w: %v", ErrForwardFailed, err)
+		return fmt.Errorf("%w: %w", ErrForwardFailed, err)
 	}
 	return nil
 }

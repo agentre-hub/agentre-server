@@ -30,6 +30,9 @@ const (
 
 var errLocalTargetMissing = errors.New("local relay target is missing")
 
+// errClientChannelGone 只报给无损通道：这条通道此刻没有登记的客户端，这一帧没有交给谁。
+var errClientChannelGone = errors.New("relay client channel is gone")
+
 // FrameWriter 抽象 websocket 的单帧写入，使帧总线不依赖 HTTP 控制器。
 type FrameWriter interface {
 	WriteMessage(messageType int, data []byte) error
@@ -273,7 +276,7 @@ func (f *redisForwarder) forwardToClient(ctx context.Context, target Route, chan
 			return err
 		}
 		if !found {
-			return nil
+			return channelGone(channelID)
 		}
 		// 重解析出来还是刚刚失败的那个副本:同一个答案、同一个死副本,不会有不同
 		// 的结果。再投一次只是白等一个投递超时。
@@ -291,11 +294,20 @@ func (f *redisForwarder) forwardToClient(ctx context.Context, target Route, chan
 			f.forgetClientRoute(key)
 			continue
 		}
-		// 通道已经不在了是正常情况(浏览器刚关掉),不往上报。
 		if errors.Is(err, errLocalTargetMissing) {
-			return nil
+			return channelGone(channelID)
 		}
 		return err
+	}
+	return nil
+}
+
+// channelGone 是「这条通道没有客户端」该怎么答。通常它是正常情况(浏览器刚关掉),不往上
+// 报。无损通道例外:登记也可能只是续期断了一阵,客户端还在——不报,登记恢复之后的帧就会
+// 接在缺口后面送到。
+func channelGone(channelID string) error {
+	if isLosslessChannel(channelID) {
+		return errClientChannelGone
 	}
 	return nil
 }

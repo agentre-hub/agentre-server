@@ -45,9 +45,15 @@ type daemonFanout struct {
 	forward func(ctx context.Context, channelID string, frame []byte) error
 	target  Route
 
-	mu     sync.Mutex
-	queues map[string]*channelQueue
-	closed bool
+	mu       sync.Mutex
+	queues   map[string]*channelQueue
+	lossless map[string]*losslessQueue
+	closed   bool
+
+	// 下面三个只有用例会改，取值见各自的缺省常量。
+	losslessLimit   int
+	closeRetryDelay time.Duration
+	idleTimeout     time.Duration
 }
 
 type channelQueue struct {
@@ -60,7 +66,11 @@ func newDaemonFanout(
 	target Route,
 	forward func(ctx context.Context, channelID string, frame []byte) error,
 ) *daemonFanout {
-	return &daemonFanout{forward: forward, target: target, queues: map[string]*channelQueue{}}
+	return &daemonFanout{
+		forward: forward, target: target,
+		queues: map[string]*channelQueue{}, lossless: map[string]*losslessQueue{},
+		losslessLimit: LosslessBacklogBytes, closeRetryDelay: closeNoticeRetryDelay, idleTimeout: channelIdleTimeout,
+	}
 }
 
 // enqueue 把一帧排给某条虚拟通道，**永不阻塞**。
@@ -69,10 +79,14 @@ func newDaemonFanout(
 // 既给「不阻塞」封了顶（中继是网络入口，无上限缓冲等于让对面猛灌就能撑爆本副本），
 // 又把代价留在闯祸的那一条通道自己身上。
 //
-// 丢掉是可恢复的，而且是自愈的：通知帧上带 seq，客户端的闸门看到跳号会从游标发起
-// 一次补齐；在飞的 RPC 会超时，调用方重试。下一帧到来时这条通道重建一条新队列，
-// 于是一次瞬时拥塞的代价是一小段帧，而不是这条通道从此报废。
+// 丢掉对普通通道是可恢复的，而且是自愈的：会话通知带 seq，客户端的闸门看到跳号会从
+// 游标发起一次补齐；在飞的 RPC 会超时，调用方重试。下一帧到来时这条通道重建一条新队列，
+// 于是一次瞬时拥塞的代价是一小段帧，而不是这条通道从此报废。端口转发的分片没有 seq，
+// 谁也看不出缺了一段，所以它走无损通道（fanout_lossless.go），不走这里。
 func (f *daemonFanout) enqueue(ctx context.Context, channelID string, frame []byte) error {
+	if isLosslessChannel(channelID) {
+		return f.enqueueLossless(ctx, channelID, frame)
+	}
 	f.mu.Lock()
 	if f.closed {
 		f.mu.Unlock()
@@ -165,12 +179,20 @@ func (f *daemonFanout) retire(channelID string, queue *channelQueue) {
 // 再排队就是在给一条不存在的连接攒帧。
 func (f *daemonFanout) close() {
 	f.mu.Lock()
+	if f.closed {
+		f.mu.Unlock()
+		return
+	}
 	f.closed = true
 	queues := make([]*channelQueue, 0, len(f.queues))
 	for _, queue := range f.queues {
 		queues = append(queues, queue)
 	}
 	f.queues = map[string]*channelQueue{}
+	for _, queue := range f.lossless {
+		close(queue.stop)
+	}
+	f.lossless = map[string]*losslessQueue{}
 	f.mu.Unlock()
 	for _, queue := range queues {
 		queue.once.Do(func() { close(queue.stop) })
