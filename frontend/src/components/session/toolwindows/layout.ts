@@ -3,6 +3,8 @@ import {
   type SlotId,
 } from "@agentre-hub/agentre-ui";
 
+import { browserStorage } from "@/lib/browserStorage";
+
 /** 桌面宽度下右侧栏布局存在浏览器本地的键：按浏览器记，不随账号走。 */
 export const TOOL_WINDOW_LAYOUT_KEY = "agentre.console.toolWindowLayout";
 
@@ -25,15 +27,6 @@ const WINDOW_SLOTS = [
 export const APP_WINDOW_PREFIX = "app:";
 
 export type ConsoleToolWindowId = (typeof WINDOW_SLOTS)[number]["id"];
-
-/** 读 `localStorage` 这个属性本身就可能抛（浏览器禁用了存储）：那时布局只在内存里。 */
-function browserStorage(): Storage | null {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
 
 /** 控制台的右侧栏布局。第一次打开时与桌面端一样：有项目的对话上下两格是变更与目录。 */
 export const consoleToolWindowLayout = createToolWindowLayoutStore({

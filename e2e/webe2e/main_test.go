@@ -267,7 +267,7 @@ func TestSettingsCommandUpsertsRateLimitAndNetworkSectionsWithE2EValues(t *testi
 		WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()
 
-	out, err := applyRuntimeSettings(ctx, gdb)
+	out, err := applyRuntimeSettings(ctx, gdb, e2ePortForwardDomain)
 	if err != nil {
 		t.Fatalf("applyRuntimeSettings: %v", err)
 	}
@@ -305,7 +305,7 @@ func TestSettingsCommandSurfacesUpsertFailure(t *testing.T) {
 	mock.ExpectExec(regexp.QuoteMeta(settingsInsertSQL)).WillReturnError(errSeedBoom)
 	mock.ExpectRollback()
 
-	if _, err := applyRuntimeSettings(ctx, gdb); err == nil {
+	if _, err := applyRuntimeSettings(ctx, gdb, e2ePortForwardDomain); err == nil {
 		t.Fatal("applyRuntimeSettings succeeded, want the upsert error")
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
@@ -335,7 +335,7 @@ func TestSettingsCommandMigratesBeforeWritingTheSetting(t *testing.T) {
 		WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()
 
-	if _, err := applyRuntimeSettings(ctx, gdb); err != nil {
+	if _, err := applyRuntimeSettings(ctx, gdb, e2ePortForwardDomain); err != nil {
 		t.Fatalf("applyRuntimeSettings: %v", err)
 	}
 	if len(calls) != 1 {
@@ -352,7 +352,7 @@ func TestSettingsCommandReturnsMigrateErrorWithoutUpserting(t *testing.T) {
 	ctx, gdb, mock := testutils.Database(t)
 	stubMigrate(t, func(*gorm.DB) error { return errSeedBoom })
 
-	if _, err := applyRuntimeSettings(ctx, gdb); err == nil || !strings.Contains(err.Error(), "migrate") {
+	if _, err := applyRuntimeSettings(ctx, gdb, e2ePortForwardDomain); err == nil || !strings.Contains(err.Error(), "migrate") {
 		t.Fatalf("applyRuntimeSettings error = %v, want the migrate error", err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {

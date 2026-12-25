@@ -36,28 +36,33 @@ const shortcuts: ToolWindowShortcuts = {
  */
 export function ConsoleToolWindowLayout({
   windows,
-  hasProject,
+  stripEnd,
+  projectId,
   docked,
   children,
 }: {
   windows: ToolWindowDefinition[];
-  hasProject: boolean | undefined;
+  /** 图标条末尾的按钮（添加应用）。 */
+  stripEnd?: ReactNode;
+  /** 见 ConsoleToolWindowSession。 */
+  projectId: string | null | undefined;
   /** 会话区放得下停靠的窗口。 */
   docked: boolean;
   children: ReactNode;
 }) {
   // 在绘制前换好，免得右侧先闪一下另一边的窗口；还不知道属于哪边时保持原样。
   useLayoutEffect(() => {
-    if (hasProject === undefined) return;
+    if (projectId === undefined) return;
     consoleToolWindowLayout
       .getState()
-      .setScope(hasProject ? "project" : "free");
-  }, [hasProject]);
+      .setScope(projectId === null ? "free" : "project");
+  }, [projectId]);
 
   return (
     <ToolWindowLayout
       store={consoleToolWindowLayout}
       windows={windows}
+      stripEnd={stripEnd}
       hidden={!docked}
       shortcuts={shortcuts}
     >

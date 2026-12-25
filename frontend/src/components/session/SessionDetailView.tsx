@@ -2645,12 +2645,10 @@ export default function SessionDetailView({
     [scrollAway],
   );
   // 账号那一行没到时，「没有项目」可能只是还不知道。
-  const hasProject =
-    projectSyncId || initialRow?.project_sync_id
-      ? true
-      : initialRow || history.settled
-        ? false
-        : undefined;
+  const projectId =
+    projectSyncId ||
+    initialRow?.project_sync_id ||
+    (initialRow || history.settled ? null : undefined);
   const openFile = useCallback(
     (path: string, anchor?: PreviewAnchor) =>
       previewFileRef.current(path, anchor),
@@ -2659,7 +2657,7 @@ export default function SessionDetailView({
   /** 右侧栏：窗口清单与各窗口的内容都在 toolwindows/，这里只交出事实。 */
   const toolWindows = useConsoleToolWindows({
     conversation: sid,
-    hasProject,
+    projectId,
     savedToAccount: savedInAccount,
     messages: transcriptMessages,
     events,
@@ -2892,7 +2890,8 @@ export default function SessionDetailView({
     >
       <ConsoleToolWindowLayout
         windows={toolWindows.windows}
-        hasProject={hasProject}
+        stripEnd={toolWindows.apps.addButton}
+        projectId={projectId}
         docked={compact === false}
       >
         <div
@@ -2998,6 +2997,7 @@ export default function SessionDetailView({
           windows={toolWindows.windows}
           surface={surface}
           onSelect={toolWindows.selectWindow}
+          renderAppPicker={toolWindows.apps.renderPicker}
           triggerRef={toolsButtonRef}
         />
       ) : null}

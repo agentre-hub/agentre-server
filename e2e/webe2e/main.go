@@ -369,15 +369,19 @@ func e2eRateLimit() runtimesettings.RateLimit {
 // 做成变量是为了让单测能换掉它。
 var migrate = migrations.RunMigrations
 
-// runSettings 把 e2e 限流额度写进 rate_limit 分节。命令只用在专库上，且在正式 server
-// 启动前跑：设置由 server 启动时装载，写完只需一次。
+// runSettings 把 e2e 限流额度与转发域写进数据库。命令只用在专库上，且在正式 server 启动前
+// 跑：设置由 server 启动时装载，写完只需一次。WEBE2E_PORT_FORWARD_DOMAIN 换一个转发域。
 func runSettings(args []string) error {
 	st, err := openStores("settings", "id of the run these settings are prepared for", args)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = st.rc.Close() }()
-	out, err := applyRuntimeSettings(context.Background(), st.gdb)
+	domain := os.Getenv("WEBE2E_PORT_FORWARD_DOMAIN")
+	if domain == "" {
+		domain = e2ePortForwardDomain
+	}
+	out, err := applyRuntimeSettings(context.Background(), st.gdb, domain)
 	if err != nil {
 		return err
 	}
@@ -389,7 +393,7 @@ func runSettings(args []string) error {
 // RunMigrations 走 gormigrate 的账本和 MySQL named lock，幂等、可并发，随后的 server
 // 启动或另一轮并发 run 再跑一遍都是安全的。值与后台保存走同一套 ApplySection /
 // Validate，写过的值再写一遍同样幂等。
-func applyRuntimeSettings(ctx context.Context, gdb *gorm.DB) (settingsResult, error) {
+func applyRuntimeSettings(ctx context.Context, gdb *gorm.DB, portForwardDomain string) (settingsResult, error) {
 	if err := migrate(gdb); err != nil {
 		return settingsResult{}, fmt.Errorf("migrate e2e database: %w", err)
 	}
@@ -397,7 +401,7 @@ func applyRuntimeSettings(ctx context.Context, gdb *gorm.DB) (settingsResult, er
 	if err != nil {
 		return settingsResult{}, err
 	}
-	networkRaw, err := writeNetwork(ctx, gdb, e2ePortForwardDomain)
+	networkRaw, err := writeNetwork(ctx, gdb, portForwardDomain)
 	if err != nil {
 		return settingsResult{}, err
 	}

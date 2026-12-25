@@ -912,6 +912,15 @@ console's:
   means the directory is gone — never fall back to the old one. Changes and Directory get all
   of this from `useSessionWorkspacePort` (`workspace.ts`). Terminal asks when a tab is opened:
   the tab stays in that directory, and without one no tab opens. Web preview uses no directory.
+- **`app-panels.tsx` — `useAppPanels(session)`** adds the apps the user put beside the
+  conversation, one window each, plus the 「添加应用」 button and picker. Which apps, their
+  place and their device are kept in this browser per account and project; conversations
+  without a project share one set. `lib/appPanelsPort.ts` is the host port. A program app is
+  embedded only when `/v1/auth/me` says port forwarding is on and same-site with the page
+  address, because the browser drops the forward cookie in a cross-site frame; otherwise the
+  panel opens it in a new tab, or, with forwarding off, sends an administrator to the network
+  settings. Web apps come from the account and need no device. The forwarded address is as
+  good as a session: never log it, store it or put it in another DOM attribute.
 - **`layout.ts`** stores the layout in this browser (`agentre.console.toolWindowLayout`), one
   for all conversations; the right side is remembered separately for conversations without a
   project. Default order, slots and the windows open on the first visit match the desktop app:

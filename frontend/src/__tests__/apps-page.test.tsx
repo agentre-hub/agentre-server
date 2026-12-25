@@ -438,6 +438,22 @@ describe("Console Apps page (/apps, /apps/:appId, /apps/web/:appId)", () => {
     expect(screen.queryByText(/local directory|登记本地目录/i)).toBeNull();
   });
 
+  it("从别处带着「先看设置」过来：直接停在设置页签", async () => {
+    setupApi();
+    window.history.replaceState(
+      { usr: { appTab: "settings" } },
+      "",
+      `/apps/${encodeURIComponent(encodeProgramAppId("fp-desktop", "status-panel"))}`,
+    );
+    render(
+      <ThemeProvider>
+        <App />
+      </ThemeProvider>,
+    );
+    const tab = await screen.findByRole("tab", { name: "Settings" });
+    expect(tab.getAttribute("aria-selected")).toBe("true");
+  });
+
   it("opens a running program app in a new tab synchronously before awaiting APP_OPEN + port-forward link", async () => {
     setupApi();
     const callOrder: string[] = [];

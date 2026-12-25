@@ -11,7 +11,7 @@ export function makeConsoleSession(
   const cwd = overrides.cwd ?? "/srv/work";
   return {
     conversation: "019378a0-0000-7000-8000-000000000001",
-    hasProject: true,
+    projectId: "p1",
     savedToAccount: true,
     messages: [],
     events: [],

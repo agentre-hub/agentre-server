@@ -126,7 +126,7 @@ function Page({ session }: { session: ConsoleToolWindowSession }) {
       <output data-testid="address">{pathname + search}</output>
       <ConsoleToolWindowLayout
         windows={windows}
-        hasProject={session.hasProject}
+        projectId={session.projectId}
         docked={true}
       >
         <div>transcript</div>

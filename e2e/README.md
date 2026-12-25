@@ -98,7 +98,12 @@ The suite deliberately stays at these baseline categories:
     turn the machine opens. `e2e/fakemachine` plays the machine;
 12. the conversation's tool windows: docked from the icon strip on a wide viewport and
     kept after a reload; full screen from the header's Tools button on a phone, where
-    the back key closes the picker, then the window, then leaves the conversation.
+    the back key closes the picker, then the window, then leaves the conversation;
+13. apps beside a conversation: a program app is started from its panel, embedded and signed
+    in without a click, and not reloaded when the user switches conversations or comes back
+    within five minutes (Playwright's page clock moves the time); a web app keeps working
+    after the device goes offline; on a phone the back key closes the app before the
+    conversation. `e2e/fakemachine` plays the machine and serves the app's page.
 
 It does **not** cover agentred, the Wails desktop app, relay/WebSocket delivery,
 multi-end synchronization, GitHub OAuth against GitHub, load/performance,
@@ -120,6 +125,16 @@ page, the list of enabled interfaces, the files and the uninstall stay on the fo
 `fixtures/plugins` is served as the plugin repository; `demo-checklist` and `demo-steps` in
 it are small plugins written for this suite. `demo-steps` claims only the diagrams that the
 preinstalled plugin also shows.
+
+## Embedding a program app
+
+The console embeds a program app only when it is same-site with the port forwarding domain.
+Chromium treats neither an IP address nor `localhost` as same-site with `*.localhost`, so
+`app-panels.spec.ts` starts a second process of the formal server at
+`http://console.agentre.test:<port>` with `fw.agentre.test` as its forwarding domain, and
+its browser resolves `*.agentre.test` to loopback. That domain is written to the isolated
+database just before the process starts and put back when it stops; the shared server read its
+settings at startup and is not affected.
 
 ## Data isolation and cleanup
 

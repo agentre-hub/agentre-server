@@ -63,10 +63,10 @@ func TestMe_PortForwardStatus(t *testing.T) {
 			want:   portForwardBody{Enabled: true, SameSite: false},
 		},
 		{
-			name:   "localhost 与 fw.localhost 同站",
+			name:   "localhost 与 fw.localhost 不同站",
 			domain: "fw.localhost",
 			host:   "localhost:8443",
-			want:   portForwardBody{Enabled: true, SameSite: true},
+			want:   portForwardBody{Enabled: true, SameSite: false},
 		},
 		{
 			name:          "可信代理转发的 Host 参与判断",

@@ -2,6 +2,7 @@ import type { ToolWindowDefinition } from "@agentre-hub/agentre-ui";
 import { useCallback, useMemo, useState } from "react";
 
 import { AccountContent, accountEpoch } from "./account-content";
+import { useAppPanels, type ConsoleAppPanels } from "./app-panels";
 import { useChangesWindow } from "./changes";
 import { useDirectoryWindow } from "./directory";
 import { useOutlineWindow } from "./outline";
@@ -16,6 +17,8 @@ import { useWebPreviewWindow } from "./web-preview";
 export interface ConsoleToolWindows {
   /** 已接上数据的窗口。停靠时的图标条与「工具」弹层用同一份。 */
   windows: ToolWindowDefinition[];
+  /** 从哪里添加应用。 */
+  apps: Pick<ConsoleAppPanels, "addButton" | "renderPicker">;
   surface: ToolWindowSurface;
   /** 用户在「工具」弹层里选了一个窗口。 */
   selectWindow: (id: string) => void;
@@ -42,6 +45,7 @@ export function useConsoleToolWindows(
   const relations = useRelationsWindow(session);
   const sessionInfo = useSessionInfoWindow(session);
   const terminal = useTerminalWindow(session);
+  const apps = useAppPanels(session);
   const registered = [
     outline,
     changes,
@@ -51,6 +55,7 @@ export function useConsoleToolWindows(
     relations,
     sessionInfo,
     terminal,
+    apps.windows,
   ];
 
   const [epoch] = useState(accountEpoch);
@@ -75,6 +80,7 @@ export function useConsoleToolWindows(
 
   return {
     windows,
+    apps,
     surface,
     selectWindow,
     openReviewMessage: review.openMessage,

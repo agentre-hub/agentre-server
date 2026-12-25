@@ -135,6 +135,13 @@ function offline() {
     reconnect: vi.fn(),
   } as unknown as ReturnType<typeof useRelayChannel>);
   mockedApi.mockImplementation(async (path: string) => {
+    if (path === "/v1/auth/me")
+      return {
+        user_id: 1,
+        csrf_token: "t",
+        is_admin: false,
+        port_forward: { enabled: true, same_site: true },
+      };
     if (path === "/v1/devices")
       return { devices: [makeDevice({ online: false })] };
     if (path === "/v1/workspace/agents")
@@ -144,6 +151,25 @@ function offline() {
     if (path === "/v1/engine/profiles") return { profiles: [] };
     if (path === "/v1/reviews") return makeReviewList([]);
     return {};
+  });
+}
+
+/** 账号里有一个网页应用，设备都离线。 */
+function withWebApp() {
+  const base = mockedApi.getMockImplementation()!;
+  mockedApi.mockImplementation(async (path: string, init) => {
+    if (path === "/v1/workspace/web-apps")
+      return {
+        web_apps: [
+          {
+            sync_id: "notes",
+            version: 1,
+            updated_at: 1,
+            payload: { name: "便签", html: "<p>便签内容</p>" },
+          },
+        ],
+      };
+    return base(path, init);
   });
 }
 
@@ -200,14 +226,14 @@ beforeEach(async () => {
 });
 
 describe("右侧栏骨架", () => {
-  it("图标条只列接上了数据的窗口", async () => {
+  it("图标条只列接上了数据的窗口与「添加应用」", async () => {
     render(view());
     const strip = await screen.findByTestId("tool-window-strip");
     expect(
       within(strip)
         .getAllByRole("button")
         .map((b) => b.getAttribute("aria-label")),
-    ).toEqual(WINDOW_NAMES);
+    ).toEqual([...WINDOW_NAMES.slice(0, -1), "添加应用", "终端"]);
   });
 
   it("对话自己画内容页，工具窗与图标条在它旁边", async () => {
@@ -343,6 +369,29 @@ describe("右侧栏骨架", () => {
 
     rerender(page(makeMirrorRow({ conversation_id: CONV })));
     expect(saved()).toBe(true);
+  });
+
+  it("图标条末尾能加应用：选中就打开，别的项目里没有它", async () => {
+    withWebApp();
+    const { rerender } = render(view({ project_sync_id: "p1" }));
+    await screen.findByTestId("tool-window-strip");
+    fireEvent.click(await screen.findByRole("button", { name: "添加应用" }));
+    fireEvent.click(await screen.findByRole("button", { name: /便签/ }));
+    await waitFor(() => expect(shownWindow("app:web:notes")).toBeTruthy());
+    const page = await screen.findByTitle("便签");
+    expect(page.getAttribute("srcdoc")).toContain("便签内容");
+
+    rerender(
+      view({
+        project_sync_id: "p2",
+        conversation_id: `${CONV.slice(0, -1)}2`,
+      }),
+    );
+    expect(
+      within(screen.getByTestId("tool-window-strip")).queryByRole("button", {
+        name: "便签",
+      }),
+    ).toBeNull();
   });
 
   it("手机宽度没有图标条与工具窗，对话不另画内容页", async () => {
@@ -600,15 +649,16 @@ describe("占满一屏的窗口", () => {
     expect(screen.getByTestId("session-detail-transcript")).toBe(transcript);
   });
 
-  it("弹层列出全部窗口、没有空的应用组；直接换窗口；返回键先弹层、再窗口、再离开会话", async () => {
+  it("弹层列出全部窗口，应用组里只有「添加应用」；直接换窗口；返回键先弹层、再窗口、再离开会话", async () => {
     openAt(500);
     fireEvent.click(await tools());
     expect(
       within(sheet()!)
         .getAllByRole("button")
-        .map((b) => b.getAttribute("aria-label")),
-    ).toEqual(WINDOW_NAMES);
-    expect(within(sheet()!).queryByRole("group", { name: "应用" })).toBeNull();
+        .map((b) => b.getAttribute("aria-label") ?? b.textContent),
+    ).toEqual([...WINDOW_NAMES, "添加应用"]);
+    const apps = within(sheet()!).getByRole("group", { name: "应用" });
+    expect(within(apps).getAllByRole("button")).toHaveLength(1);
     back();
     await waitFor(() => expect(sheet()).toBeNull());
     expect(path()).toBe("/chat");
@@ -636,6 +686,44 @@ describe("占满一屏的窗口", () => {
     expect(path()).toBe("/chat");
     // 会话一直在底下：同一个转录，滚动位置与草稿都在。
     expect(screen.getByTestId("session-detail-transcript")).toBe(transcript);
+    back();
+    expect(path()).toBe("/prev");
+  });
+
+  it("从弹层里加应用：选中后占满一屏；返回键先收选择，再关窗口，最后离开会话", async () => {
+    withWebApp();
+    openAt(500);
+    const add = async () => {
+      fireEvent.click(await tools());
+      fireEvent.click(
+        await within(sheet()!).findByRole("button", { name: "添加应用" }),
+      );
+      return screen.findByRole("dialog", { name: "添加应用" });
+    };
+    await add();
+    back();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(path()).toBe("/chat");
+
+    fireEvent.click(
+      await within(await add()).findByRole("button", { name: /便签/ }),
+    );
+    expect(await screen.findByRole("dialog", { name: "便签" })).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "添加应用" })).toBeNull();
+    back();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(path()).toBe("/chat");
+
+    // 加过的应用就在弹层里，另成一组。
+    fireEvent.click(await tools());
+    expect(
+      within(within(sheet()!).getByRole("group", { name: "应用" })).getByRole(
+        "button",
+        { name: "便签" },
+      ),
+    ).toBeTruthy();
+    back();
+    await waitFor(() => expect(sheet()).toBeNull());
     back();
     expect(path()).toBe("/prev");
   });

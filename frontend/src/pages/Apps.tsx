@@ -35,7 +35,7 @@ import {
   AccountChannelSyncVersion,
 } from "@/lib/accountChannel";
 import { ApiError } from "@/lib/api";
-import { appDetailPath, webAppViewerPath } from "@/lib/appRoutes";
+import { appDetailPath, readAppTab, webAppViewerPath } from "@/lib/appRoutes";
 import {
   createConsoleAppsPort,
   type AppsListMeta,
@@ -528,6 +528,7 @@ export default function Apps() {
             selected={resolvedSelectedId}
             onSelect={handleSelect}
             refreshKey={refreshKey}
+            initialTab={readAppTab(location.state)}
             renderApp={(app) => (
               <ProgramAppLaunchPanel
                 key={app.id}

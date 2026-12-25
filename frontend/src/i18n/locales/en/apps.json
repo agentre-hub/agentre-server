@@ -19,5 +19,9 @@
     "sourceUnreachableOffline": "The server could not reach this source, and no device is online to read it.",
     "sourceInvalidIndex": "This source returned an invalid catalog index.",
     "sourceTooLarge": "This source's catalog index exceeds the size limit."
+  },
+  "panel": {
+    "add": "Add app",
+    "sessionDevice": "The conversation's device"
   }
 }

@@ -62,16 +62,16 @@ func TestStatusForHost(t *testing.T) {
 			want:   Status{Enabled: true, SameSite: false},
 		},
 		{
-			name:   "localhost 与 fw.localhost 同站（Chromium 规则）",
+			name:   "localhost 与 fw.localhost 不同站，浏览器不收内嵌页面的 cookie",
 			domain: "fw.localhost",
 			host:   "localhost:8443",
-			want:   Status{Enabled: true, SameSite: true},
+			want:   Status{Enabled: true, SameSite: false},
 		},
 		{
-			name:   "localhost 的子域之间同站（Chromium 规则）",
+			name:   "localhost 的不同子域之间不同站",
 			domain: "fw.localhost",
 			host:   "app.localhost:5173",
-			want:   Status{Enabled: true, SameSite: true},
+			want:   Status{Enabled: true, SameSite: false},
 		},
 		{
 			name:   "localhost 与普通域名不同站",

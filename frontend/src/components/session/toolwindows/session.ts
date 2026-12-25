@@ -16,8 +16,11 @@ import type { RelayClient } from "@/lib/relayClient";
  */
 export interface ConsoleToolWindowSession {
   conversation: string;
-  /** 这条对话有没有项目；undefined = 还不知道。右侧的布局按它分两份记。 */
-  hasProject: boolean | undefined;
+  /**
+   * 这条对话的项目（同步标识）；null = 没有项目，undefined = 还不知道。右侧的布局按有没有
+   * 项目分两份记，应用按项目记。
+   */
+  projectId: string | null | undefined;
   /** 账号里有这条对话。false 也包括还没问到、没读到：账号侧的内容只在 true 时给。 */
   savedToAccount: boolean;
   /** 转录里此刻画着的消息。历史是分页的：只有已载入的那些。 */

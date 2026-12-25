@@ -72,7 +72,7 @@ function Session() {
     <div ref={areaRef} data-own-sheet="">
       <ConsoleToolWindowLayout
         windows={windows}
-        hasProject={false}
+        projectId={null}
         docked={compact === false}
       >
         <button ref={triggerRef} onClick={() => surface.setSheetOpen(true)}>
@@ -83,6 +83,7 @@ function Session() {
         <CompactToolWindows
           windows={windows}
           surface={surface}
+          renderAppPicker={null}
           onSelect={surface.reveal}
           triggerRef={triggerRef}
         />

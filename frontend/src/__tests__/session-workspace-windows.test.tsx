@@ -46,7 +46,7 @@ function Harness({
     <ThemeProvider>
       <ConsoleToolWindowLayout
         windows={windows}
-        hasProject={session.hasProject}
+        projectId={session.projectId}
         docked={true}
       >
         <div>transcript</div>

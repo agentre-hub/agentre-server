@@ -33,11 +33,7 @@ func sameSite(domain, requestHost string) bool {
 	if isIP(a) || isIP(b) {
 		return false
 	}
-	// Chromium 把 localhost 与它的子域（开发环境 e2e 用的 fw.localhost）视为同站。
-	aLocal, bLocal := isLocalhost(a), isLocalhost(b)
-	if aLocal || bLocal {
-		return aLocal && bLocal
-	}
+	// localhost 没有可注册域名，与 *.localhost 也不同站：浏览器不收内嵌页面写的 cookie。
 	aSite, err := publicsuffix.EffectiveTLDPlusOne(a)
 	if err != nil {
 		return false
@@ -65,8 +61,4 @@ func normalizeHost(hostport string) string {
 func isIP(host string) bool {
 	_, err := netip.ParseAddr(host)
 	return err == nil
-}
-
-func isLocalhost(host string) bool {
-	return host == "localhost" || strings.HasSuffix(host, ".localhost")
 }
