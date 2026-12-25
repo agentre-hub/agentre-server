@@ -271,36 +271,42 @@ describe("pluginsPort server install path for UI plugins", () => {
 
   it("Given another plugin shows the same content, Then the previews and the plugin page say so, installing and updating go straight through, and enabling an enabled plugin takes the content back", async () => {
     const claims = [{ placement: "tag", name: "acme-plot" }];
-    const pluginOf = (
-      sync_id: string,
-      key: string,
-      name: string,
-      claimed_at: number,
-    ) =>
+    const pluginOf = (sync_id: string, key: string, name: string) =>
       makeSyncedUIPlugin({
         sync_id,
-        payload: { ...makeSyncedUIPlugin().payload, key, name, claimed_at },
+        payload: { ...makeSyncedUIPlugin().payload, key, name },
       });
-    let rows = [pluginOf("plug-old", "old-plot", "Old Plot", 50)];
+    let rows = [pluginOf("plug-old", "old-plot", "Old Plot")];
+    let owner = "plug-old";
     const sent: Array<{ path: string; body: Record<string, unknown> }> = [];
     mockedApi.mockImplementation(async (path: string, init?: ApiInit) => {
       const body = init?.body ? JSON.parse(String(init.body)) : {};
       if (path === "/v1/devices") return { devices: [] };
       if (path === "/v1/devices/facts") return { devices: [] };
       if (path === "/v1/workspace/plugin-sources") return { sources: [] };
-      if (path === "/v1/workspace/plugins") return { plugins: rows };
+      if (path === "/v1/workspace/plugins") {
+        return {
+          plugins: rows,
+          ui_owners: owner
+            ? claims.map((claim) => ({ ...claim, sync_id: owner }))
+            : [],
+        };
+      }
       if (path === "/v1/plugins/preview") {
-        return makeUIPluginPreview({
-          takeovers: [{ sync_id: "plug-old", name: "Old Plot", claims }],
-        });
+        return makeUIPluginPreview(
+          owner === "plug-old"
+            ? { takeovers: [{ sync_id: "plug-old", name: "Old Plot", claims }] }
+            : {},
+        );
       }
       sent.push({ path, body });
       if (path === "/v1/plugins/install") {
-        rows = [rows[0], pluginOf("plug-ui-1", "acme-plot", "Acme Plot", 60)];
+        rows = [rows[0], pluginOf("plug-ui-1", "acme-plot", "Acme Plot")];
+        owner = "plug-ui-1";
         return { sync_id: "plug-ui-1", version: 3 };
       }
       if (path === "/v1/plugins/enable") {
-        rows = [pluginOf("plug-old", "old-plot", "Old Plot", 70), rows[1]];
+        owner = "plug-old";
         return { version: 4 };
       }
       throw new Error(`unexpected api: ${path}`);
@@ -334,6 +340,9 @@ describe("pluginsPort server install path for UI plugins", () => {
       "/v1/plugins/enable",
     ]);
     expect(sent[2].body).toEqual({ sync_id: "plug-old" });
+
+    owner = "";
+    expect((await port.getPlugin("plug-ui-1"))?.shownByOthers).toBeUndefined();
   });
 
   it("handles stale preview (31608) by asking for a new preview and clearing cached preview", async () => {
@@ -1037,6 +1046,100 @@ describe("pluginsPort server install path for UI plugins", () => {
     const updated = await port.updatePlugin("plug-ui-1");
     expect(updated.version).toBe("1.3.0");
     expect(installCalls).toBe(1);
+  });
+
+  it("Given an update would show content another plugin shows now, Then it is refused until the user has seen that, and goes through afterwards", async () => {
+    const claims = [
+      { placement: "tag", name: "acme-plot" },
+      { placement: "tag", name: "Ink" },
+    ];
+    const base = makeUIPluginPreview().manifest;
+    const manifest = { ...base, ui: { ...base.ui, claims } };
+    const source = {
+      type: "git",
+      url: "https://github.com/agentre-hub/extensions",
+      commit: "old111",
+      path: "plugins/acme-plot",
+      source_sync_id: "__official__",
+    };
+    const mine = makeSyncedUIPlugin({
+      payload: { ...makeSyncedUIPlugin().payload, version: "1.2.0", source },
+    });
+    const other = makeSyncedUIPlugin({
+      sync_id: "plug-ink",
+      payload: { ...mine.payload, key: "ink", name: "Ink" },
+    });
+    let installs = 0;
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path === "/v1/devices") return { devices: [] };
+      if (path === "/v1/devices/facts") return { devices: [] };
+      if (path === "/v1/workspace/plugin-sources") return { sources: [] };
+      if (path === "/v1/workspace/plugins") {
+        return {
+          plugins: [mine, other],
+          ui_owners: [
+            { placement: "tag", name: "acme-plot", sync_id: "plug-ui-1" },
+            { placement: "tag", name: "ink", sync_id: "plug-ink" },
+          ],
+        };
+      }
+      if (path === "/v1/plugins/preview") {
+        return makeUIPluginPreview({
+          version: "1.3.0",
+          manifest,
+          changes: [{ kind: "claim_added", target: "tag:Ink" }],
+          takeovers: [
+            { sync_id: "plug-ink", name: "Ink", claims: [claims[1]] },
+          ],
+        });
+      }
+      if (path === "/v1/plugins/install") {
+        installs++;
+        return { sync_id: "plug-ui-1", version: 4 };
+      }
+      if (path === "/v1/market/official") {
+        const entry = {
+          id: "acme-plot",
+          display_name: "Acme Plot",
+          version: "1.3.0",
+          path: "plugins/acme-plot",
+          manifest,
+        };
+        return {
+          fetchedAt: 1,
+          catalog: {
+            commit: "c",
+            plugins: [entry, { ...entry, id: "fresh", manifest }],
+          },
+        };
+      }
+      throw new Error(`unexpected api: ${path}`);
+    });
+
+    const port = createConsolePluginsPort();
+    const catalog = await port.getCatalog();
+    // 市场里还没装的：装上就是最近一次选择的，现在有主的内容都会换由它显示。
+    const fresh = catalog.items.find((item) => item.key === "fresh");
+    expect(fresh?.takeovers).toEqual([
+      { syncId: "plug-ink", name: "Ink", claims: [claims[1]] },
+      { syncId: "plug-ui-1", name: "Acme Plot", claims: [claims[0]] },
+    ]);
+
+    const seen = async () =>
+      (await port.getPlugin("plug-ui-1"))?.updateAvailable;
+    expect((await seen())?.changes).toHaveLength(1);
+    expect((await seen())?.takeovers).toBeUndefined();
+
+    await expect(port.updatePlugin("plug-ui-1")).rejects.toMatchObject({
+      code: "update_confirm_required",
+    });
+    expect(installs).toBe(0);
+    expect((await seen())?.takeovers).toEqual([
+      { syncId: "plug-ink", name: "Ink", claims: [claims[1]] },
+    ]);
+
+    await port.updatePlugin("plug-ui-1");
+    expect(installs).toBe(1);
   });
 
   it("handles missing root plugin.json (31607): re-previews solo subdir, lists multi-plugin subdirs, asks for subdir when offline, and rejects invalid existing manifest", async () => {

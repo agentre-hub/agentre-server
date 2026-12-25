@@ -37,6 +37,7 @@ import {
   type PluginServerSummary,
   type PluginSourceType,
   type PluginToolMode,
+  type PluginTakeoverView,
   type PluginToolView,
   type PluginUpdateAvailableView,
   type PluginUpdateDiffChange,
@@ -61,9 +62,10 @@ import {
   PluginPortError,
   toPluginPortError,
 } from "@/lib/pluginRpcErrors";
-import { uiShownByOthers, uiTakeovers } from "@/lib/pluginUIOwners";
 import {
+  PLUGIN_UI_API_VERSION,
   PreviewStaleError,
+  claimKey,
   createServerPluginInstallClient,
   extractManifestUIFiles,
   isMissingRootManifestError,
@@ -73,11 +75,13 @@ import {
   mapPluginUIServerError,
   previewHasUnshownCapabilities,
   updatePreviewHasUnshownChanges,
+  updatePreviewHasUnshownTakeovers,
   wireManifestUIToView,
   wirePluginChangesToDiff,
   wireTakeoversToView,
   type WirePluginManifestUI,
   type WirePluginTakeover,
+  type WirePluginUIClaim,
   type WireServerPreview,
   type WireServerSourceRef,
 } from "@/lib/pluginsPortServerInstall";
@@ -196,7 +200,6 @@ interface WirePluginPayload {
   description?: string;
   icon?: string;
   enabled: boolean;
-  claimed_at?: number;
   source: WirePluginSourceRef;
   manifest: WirePluginManifest;
   config?: Record<string, string>;
@@ -363,6 +366,7 @@ interface NormalizedGitPlugin {
 interface PreviewedUpdateOverride extends PreviewedCatalogOverride {
   /** 预检时那一行的同步版本；行变过（例如别的设备已更新）就不再适用。 */
   rowVersion: number;
+  takeovers?: PluginTakeoverView[];
 }
 
 interface PreviewedCatalogOverride {
@@ -1014,7 +1018,6 @@ function computeUpdateAvailable(
   row: WorkspacePluginRow,
   entry: RawCatalogEntry | undefined,
   commit: string | undefined,
-  installedRows: Iterable<WorkspacePluginRow>,
   override?: PreviewedUpdateOverride,
 ): PluginUpdateAvailableView | undefined {
   if (
@@ -1029,7 +1032,7 @@ function computeUpdateAvailable(
       changes:
         override.changes ??
         diffManifests(row.payload.manifest, override.manifest),
-      takeovers: uiTakeovers(override.manifest.ui, installedRows, row),
+      takeovers: override.takeovers,
     };
   }
   if (!entry) return undefined;
@@ -1054,7 +1057,6 @@ function computeUpdateAvailable(
     version: nextVersion || row.payload.version || "",
     commit: nextCommit || undefined,
     changes: diffManifests(row.payload.manifest, entry.manifest),
-    takeovers: uiTakeovers(entry.manifest?.ui, installedRows, row),
   };
 }
 
@@ -1213,6 +1215,8 @@ export function createConsolePluginsPort(
   const updateOverrideBySyncId = new Map<string, PreviewedUpdateOverride>();
   const serverInstall = createServerPluginInstallClient();
   const oauthResponders = new Map<string, () => void>();
+  /** 每一项内容此刻由哪个插件显示，随插件列表由 server 给出。 */
+  const uiOwnerByClaim = new Map<string, string>();
   let pluginRowsSeq = 0;
   let appliedPluginRowsSeq = 0;
   let factsSeq = 0;
@@ -1248,9 +1252,10 @@ export function createConsolePluginsPort(
 
   const fetchPluginRows = async (): Promise<WorkspacePluginRow[]> => {
     const seq = ++pluginRowsSeq;
-    const res = await api<{ plugins?: WorkspacePluginRow[] }>(
-      "/v1/workspace/plugins",
-    );
+    const res = await api<{
+      plugins?: WorkspacePluginRow[];
+      ui_owners?: Array<WirePluginUIClaim & { sync_id: string }>;
+    }>("/v1/workspace/plugins");
     const rows = res.plugins ?? [];
     // 乱序到达的旧响应不得覆盖较新的版本与定义快照。
     if (seq < appliedPluginRowsSeq) {
@@ -1263,7 +1268,33 @@ export function createConsolePluginsPort(
       versionsBySyncId.set(row.sync_id, row.version);
       pluginsBySyncId.set(row.sync_id, row);
     }
+    uiOwnerByClaim.clear();
+    for (const owner of res.ui_owners ?? []) {
+      uiOwnerByClaim.set(claimKey(owner), owner.sync_id);
+    }
     return rows;
+  };
+
+  /** `ui` 接管的内容里，此刻由 `selfId` 以外的插件显示的；由谁显示以 server 的答复为准。 */
+  const shownNowByOthers = (
+    ui: WirePluginManifestUI | undefined,
+    selfId?: string,
+  ): PluginTakeoverView[] | undefined => {
+    if (!ui || ui.api > PLUGIN_UI_API_VERSION) return undefined;
+    const byOwner = new Map<string, PluginTakeoverView>();
+    for (const { placement, name } of ui.claims ?? []) {
+      const syncId = uiOwnerByClaim.get(claimKey({ placement, name }));
+      if (!syncId || syncId === selfId) continue;
+      const view = byOwner.get(syncId) ?? {
+        syncId,
+        name: pluginsBySyncId.get(syncId)?.payload.name ?? "",
+        claims: [],
+      };
+      view.claims.push({ placement, name });
+      byOwner.set(syncId, view);
+    }
+    if (byOwner.size === 0) return undefined;
+    return [...byOwner.values()].sort((a, b) => (a.syncId < b.syncId ? -1 : 1));
   };
 
   const fetchCustomSources = async (): Promise<WorkspacePluginSourceRow[]> => {
@@ -1477,7 +1508,6 @@ export function createConsolePluginsPort(
       row,
       cachedUpdateSource?.entry,
       cachedUpdateSource?.commit,
-      pluginsBySyncId.values(),
       updateOverrideBySyncId.get(row.sync_id),
     );
 
@@ -1520,7 +1550,9 @@ export function createConsolePluginsPort(
       link: wireLinkToView(p.link),
       devices: uiOnly ? [] : deviceStates,
       updateAvailable,
-      shownByOthers: uiShownByOthers(row, pluginsBySyncId.values()),
+      shownByOthers: p.enabled
+        ? shownNowByOthers(p.manifest.ui, row.sync_id)
+        : undefined,
       updatedAt: row.updated_at || undefined,
     };
   };
@@ -1650,14 +1682,13 @@ export function createConsolePluginsPort(
                 installed,
                 effectiveEntry,
                 effectiveCommit,
-                installedByKey.values(),
                 updateOverrideBySyncId.get(installed.sync_id),
               )
             : undefined;
         const uiView = wireManifestUIToView(manifest?.ui);
         const takeovers =
           kind === "plugin" && !installed
-            ? uiTakeovers(manifest?.ui, installedByKey.values())
+            ? shownNowByOthers(manifest?.ui)
             : undefined;
 
         catalogEntryByItemId.set(id, {
@@ -2641,11 +2672,17 @@ export function createConsolePluginsPort(
           row,
           cachedEntry?.entry,
           cachedEntry?.commit,
-          pluginsBySyncId.values(),
           updateOverrideBySyncId.get(syncId),
         );
         if (
-          updatePreviewHasUnshownChanges(shownUpdate?.changes, preview.changes)
+          updatePreviewHasUnshownChanges(
+            shownUpdate?.changes,
+            preview.changes,
+          ) ||
+          updatePreviewHasUnshownTakeovers(
+            shownUpdate?.takeovers,
+            preview.takeovers,
+          )
         ) {
           updateOverrideBySyncId.set(syncId, {
             basis,
@@ -2654,6 +2691,7 @@ export function createConsolePluginsPort(
             commit: preview.source.commit,
             manifest: preview.manifest,
             changes: wirePluginChangesToDiff(preview.changes),
+            takeovers: wireTakeoversToView(preview.takeovers),
           });
           throw new PreviewStaleError();
         }

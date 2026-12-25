@@ -11,12 +11,12 @@ import (
 func (w *Workspace) ListPlugins(
 	c *gin.Context, _ *api.ListPluginsRequest,
 ) (*api.ListPluginsResponse, error) {
-	rows, err := workspace_svc.Default().ListPlugins(c.Request.Context(), ginctx.UserID(c))
+	list, err := workspace_svc.Default().ListPlugins(c.Request.Context(), ginctx.UserID(c))
 	if err != nil {
 		return nil, err
 	}
-	items := make([]api.PluginItem, 0, len(rows))
-	for _, row := range rows {
+	items := make([]api.PluginItem, 0, len(list.Plugins))
+	for _, row := range list.Plugins {
 		items = append(items, api.PluginItem{
 			SyncID:    row.SyncID,
 			Version:   row.Version,
@@ -24,7 +24,11 @@ func (w *Workspace) ListPlugins(
 			Payload:   row.Payload,
 		})
 	}
-	return &api.ListPluginsResponse{Plugins: items}, nil
+	owners := make([]api.PluginUIOwnerItem, 0, len(list.UIOwners))
+	for _, o := range list.UIOwners {
+		owners = append(owners, api.PluginUIOwnerItem{Placement: o.Claim.Placement, Name: o.Claim.Name, SyncID: o.SyncID})
+	}
+	return &api.ListPluginsResponse{Plugins: items, UIOwners: owners}, nil
 }
 
 func (w *Workspace) CreatePlugin(

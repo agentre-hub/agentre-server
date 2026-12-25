@@ -43,6 +43,10 @@ export interface WirePluginUIClaim {
   name: string;
 }
 
+/** 一项接管的键；名称不分大小写。 */
+export const claimKey = (c: WirePluginUIClaim) =>
+  `${c.placement}:${c.name.toLowerCase()}`;
+
 export interface WirePluginManifestUI {
   api: number;
   entry: WirePluginUIFile;
@@ -406,8 +410,8 @@ export function previewHasUnshownCapabilities(
   }
   if (
     hasExtraInSet(
-      shown.ui?.claims?.map((c) => `${c.placement}:${c.name.toLowerCase()}`),
-      actual.ui?.claims?.map((c) => `${c.placement}:${c.name.toLowerCase()}`),
+      shown.ui?.claims?.map(claimKey),
+      actual.ui?.claims?.map(claimKey),
     )
   ) {
     return true;
@@ -434,6 +438,16 @@ export function updatePreviewHasUnshownChanges(
   const actual = wirePluginChangesToDiff(previewChanges);
   const shownSet = new Set((shownChanges ?? []).map(diffChangeKey));
   return actual.some((ch) => !shownSet.has(diffChangeKey(ch)));
+}
+
+/** 核对更新后换由它显示的内容是否都已告诉过用户；目录算不出这一项，以预检为准。 */
+export function updatePreviewHasUnshownTakeovers(
+  shown: readonly PluginTakeoverView[] | undefined,
+  previewed: readonly WirePluginTakeover[] | undefined,
+): boolean {
+  const keys = (list: readonly PluginTakeoverView[] = []) =>
+    list.flatMap((t) => t.claims.map((c) => `${t.syncId}:${claimKey(c)}`));
+  return hasExtraInSet(keys(shown), keys(wireTakeoversToView(previewed)));
 }
 
 export interface ServerPluginInstallClient {

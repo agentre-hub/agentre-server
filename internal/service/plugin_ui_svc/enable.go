@@ -53,8 +53,8 @@ func (s *pluginUISvc) Enable(
 			}
 		}
 		// 停用着的不在 holders 里，它自己上一次的时间也要算进去：claimed_at 只增不减。
-		self := enabledUI{syncID: row.SyncID, payload: payload}
-		if err := writeChoice(ctx, userID, row, syncwire.NextPluginClaimedAt(s.now(), append(holders, self.holder()))); err != nil {
+		self := syncwire.PluginUIHolder{SyncID: row.SyncID, ClaimedAt: payload.ClaimedAt}
+		if err := writeChoice(ctx, userID, row, syncwire.NextPluginClaimedAt(s.now(), append(holders, self))); err != nil {
 			return err
 		}
 		result.Version, written = row.Version, row.Version

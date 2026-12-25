@@ -52,6 +52,7 @@ type stubWorkspaceSvc struct {
 	availability        []workspace_svc.EngineProfileDeviceView
 	availabilityIn      []string
 	plugins             []workspace_svc.PluginRowView
+	pluginUIOwners      []workspace_svc.PluginUIOwnerView
 	pluginCreates       []workspace_svc.PluginCreateInput
 	pluginUpdates       []workspace_svc.PluginUpdateInput
 	pluginDeletes       []string
@@ -152,8 +153,8 @@ func (s *stubWorkspaceSvc) recordOrgWrite(
 	return &workspace_svc.OrgWriteResult{SyncID: "written-1", Version: 42}, nil
 }
 
-func (s *stubWorkspaceSvc) ListPlugins(_ context.Context, _ int64) ([]workspace_svc.PluginRowView, error) {
-	return s.plugins, nil
+func (s *stubWorkspaceSvc) ListPlugins(_ context.Context, _ int64) (*workspace_svc.PluginListView, error) {
+	return &workspace_svc.PluginListView{Plugins: s.plugins, UIOwners: s.pluginUIOwners}, nil
 }
 
 func (s *stubWorkspaceSvc) CreatePlugin(_ context.Context, in workspace_svc.PluginCreateInput) (*workspace_svc.OrgWriteResult, error) {

@@ -161,6 +161,7 @@ function createImmediateEndHandle(
 ): SurfaceCallHandle {
   let delivered = false;
   return {
+    opened: Promise.resolve(null),
     onMessage() {},
     onEnd(listener) {
       if (delivered) return;
@@ -205,6 +206,7 @@ function adaptWireCallHandle(
   });
 
   return {
+    opened: wireHandle.opened,
     onMessage(listener) {
       wireHandle.onMessage((message) => {
         if (ended) return;

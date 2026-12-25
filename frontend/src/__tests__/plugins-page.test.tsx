@@ -550,7 +550,6 @@ describe("Console Plugins page (/plugins & /plugins/:pluginSyncId)", () => {
         placement: { mode: "session" },
         tool_modes: {},
         agent_sync_ids: [],
-        claimed_at: 1700000001000,
       },
     };
 
@@ -565,7 +564,13 @@ describe("Console Plugins page (/plugins & /plugins/:pluginSyncId)", () => {
         return { needs_attention: 0, unread: 0 };
       if (path === "/v1/devices") return { devices: [] };
       if (path === "/v1/devices/facts") return { devices: [] };
-      if (path === "/v1/workspace/plugins") return { plugins: currentPlugins };
+      if (path === "/v1/workspace/plugins") {
+        const { sync_id } = currentPlugins[currentPlugins.length - 1];
+        return {
+          plugins: currentPlugins,
+          ui_owners: [{ placement: "tag", name: "acme-chart", sync_id }],
+        };
+      }
       if (path === "/v1/workspace/plugin-sources") return { sources: [] };
       if (path === "/v1/workspace/org") return { departments: [], agents: [] };
       if (path === "/v1/plugins/preview") {

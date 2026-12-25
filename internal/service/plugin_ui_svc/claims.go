@@ -8,6 +8,7 @@ import (
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
+	"github.com/agentre-hub/agentre-server/internal/service/plugin_ui_svc/uiplugin"
 )
 
 // 登记：一项内容（位置加名称）由谁显示，只取决于各插件落库的启停与 claimed_at，规则是
@@ -24,6 +25,7 @@ func livePlugins(ctx context.Context, userID int64) ([]*sync_entity.SyncObject, 
 type enabledUI struct {
 	syncID  string
 	payload syncwire.PluginPayload
+	holder  syncwire.PluginUIHolder
 }
 
 func enabledUIs(rows []*sync_entity.SyncObject) []enabledUI {
@@ -33,22 +35,20 @@ func enabledUIs(rows []*sync_entity.SyncObject) []enabledUI {
 			continue
 		}
 		var p syncwire.PluginPayload
-		if json.Unmarshal([]byte(row.Payload), &p) != nil || !p.Enabled || p.Manifest.UI == nil {
+		if json.Unmarshal([]byte(row.Payload), &p) != nil {
 			continue
 		}
-		out = append(out, enabledUI{syncID: row.SyncID, payload: p})
+		if holder, ok := uiplugin.Holder(row.SyncID, p); ok {
+			out = append(out, enabledUI{syncID: row.SyncID, payload: p, holder: holder})
+		}
 	}
 	return out
-}
-
-func (e enabledUI) holder() syncwire.PluginUIHolder {
-	return syncwire.PluginUIHolder{SyncID: e.syncID, UI: e.payload.Manifest.UI, ClaimedAt: e.payload.ClaimedAt}
 }
 
 func holdersOf(plugins []enabledUI) []syncwire.PluginUIHolder {
 	out := make([]syncwire.PluginUIHolder, 0, len(plugins))
 	for _, p := range plugins {
-		out = append(out, p.holder())
+		out = append(out, p.holder)
 	}
 	return out
 }

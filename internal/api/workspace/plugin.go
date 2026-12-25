@@ -20,8 +20,18 @@ type ListPluginsRequest struct {
 	mux.Meta `path:"/v1/workspace/plugins" method:"GET"`
 }
 
+// PluginUIOwnerItem 是一项内容（位置加小写名称）此刻由哪个插件显示。
+type PluginUIOwnerItem struct {
+	Placement string `json:"placement"`
+	Name      string `json:"name"`
+	SyncID    string `json:"sync_id"`
+}
+
+// ListPluginsResponse 的 UIOwners 由 server 按 syncwire.ResolvePluginUIOwners 得出，浏览器不另算；
+// 没有插件显示的内容不在其中。
 type ListPluginsResponse struct {
-	Plugins []PluginItem `json:"plugins"`
+	Plugins  []PluginItem        `json:"plugins"`
+	UIOwners []PluginUIOwnerItem `json:"ui_owners"`
 }
 
 type CreatePluginRequest struct {

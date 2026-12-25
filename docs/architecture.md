@@ -995,8 +995,9 @@ owned by `pkg/syncwire/plugin_ui.go`). Auth and the version header are in
 
 **Who shows what.** Each claimed tag or language is shown by one enabled plugin: the one the
 user installed or enabled last (`claimed_at`), ties going to the lower sync ID. The rule is
-`syncwire.ResolvePluginUIOwners`, shared with the desktop and agentred; the plugin page applies the same one in
-`frontend/src/lib/pluginUIOwners.ts` to say who shows what. Installing or enabling
+`syncwire.ResolvePluginUIOwners`, shared with the desktop and agentred. The browser never applies it:
+`GET /v1/workspace/plugins` answers with `ui_owners`, and what an update would take over comes from the
+preview, so the plugin page asks for a second confirmation when that was not on screen yet. Installing or enabling
 a plugin never changes another one, so disabling or uninstalling it gives the content back.
 `claimed_at` is taken in the transaction that writes the row, after the account sequence lock,
 and is always later than every existing one, so two replicas cannot tie. An install from the

@@ -15,6 +15,14 @@ import (
 	"github.com/agentre-hub/agentre/pkg/syncwire"
 )
 
+// Holder 是一个启用中的界面插件在决定内容归谁时的那一份；停用着或没有界面时 ok 为 false。
+func Holder(syncID string, p syncwire.PluginPayload) (holder syncwire.PluginUIHolder, ok bool) {
+	if !p.Enabled || p.Manifest.UI == nil {
+		return syncwire.PluginUIHolder{}, false
+	}
+	return syncwire.PluginUIHolder{SyncID: syncID, UI: p.Manifest.UI, ClaimedAt: p.ClaimedAt}, true
+}
+
 // DeclaresUI 报告一份插件载荷的正文是否声明了界面。
 //
 // 键名不分大小写、逐个看：解码时大小写不同的键落进同一个字段、以后出现的为准，而 JSON 列

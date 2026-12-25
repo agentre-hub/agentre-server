@@ -324,7 +324,7 @@ type WorkspaceSvc interface {
 	SetProjectLocation(ctx context.Context, in SetProjectLocationInput) (*OrgWriteResult, error)
 
 	// 插件与自定义市场来源（kind=plugin / plugin_source）的账号级读写。
-	ListPlugins(ctx context.Context, userID int64) ([]PluginRowView, error)
+	ListPlugins(ctx context.Context, userID int64) (*PluginListView, error)
 	CreatePlugin(ctx context.Context, in PluginCreateInput) (*OrgWriteResult, error)
 	UpdatePlugin(ctx context.Context, in PluginUpdateInput) (*OrgWriteResult, error)
 	DeletePlugin(ctx context.Context, userID int64, syncID string) (*OrgWriteResult, error)

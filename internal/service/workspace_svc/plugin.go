@@ -1,6 +1,7 @@
 package workspace_svc
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -31,6 +32,18 @@ type PluginRowView struct {
 	Version   int64
 	UpdatedAt int64
 	Payload   syncwire.PluginPayload
+}
+
+// PluginListView 是账号里的全部插件定义，与其中界面插件此刻各显示哪些内容。
+type PluginListView struct {
+	Plugins  []PluginRowView
+	UIOwners []PluginUIOwnerView
+}
+
+// PluginUIOwnerView 是一项内容此刻由哪个插件显示；没有插件显示的内容不列出。
+type PluginUIOwnerView struct {
+	Claim  syncwire.PluginUIClaim
+	SyncID string
 }
 
 // PluginCreateInput 是一次创建同步插件的入参；UserID 来自鉴权上下文。
@@ -77,12 +90,13 @@ type PluginSourceCreateInput struct {
 	Ref    string
 }
 
-func (s *workspaceSvc) ListPlugins(ctx context.Context, userID int64) ([]PluginRowView, error) {
+func (s *workspaceSvc) ListPlugins(ctx context.Context, userID int64) (*PluginListView, error) {
 	rows, err := sync_repo.SyncObject().ListByKinds(ctx, userID, []string{sync_entity.KindPlugin})
 	if err != nil {
 		return nil, err
 	}
 	out := make([]PluginRowView, 0, len(rows))
+	var holders []syncwire.PluginUIHolder
 	for _, row := range rows {
 		if row == nil || row.IsDeleted() {
 			continue
@@ -90,6 +104,9 @@ func (s *workspaceSvc) ListPlugins(ctx context.Context, userID int64) ([]PluginR
 		var payload syncwire.PluginPayload
 		if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
 			continue
+		}
+		if holder, ok := uiplugin.Holder(row.SyncID, payload); ok {
+			holders = append(holders, holder)
 		}
 		out = append(out, PluginRowView{
 			SyncID:    row.SyncID,
@@ -106,7 +123,19 @@ func (s *workspaceSvc) ListPlugins(ctx context.Context, userID int64) ([]PluginR
 		}
 		return out[i].SyncID < out[j].SyncID
 	})
-	return out, nil
+	return &PluginListView{Plugins: out, UIOwners: pluginUIOwners(holders)}, nil
+}
+
+func pluginUIOwners(holders []syncwire.PluginUIHolder) []PluginUIOwnerView {
+	owners := syncwire.ResolvePluginUIOwners(holders)
+	out := make([]PluginUIOwnerView, 0, len(owners))
+	for claim, syncID := range owners {
+		out = append(out, PluginUIOwnerView{Claim: claim, SyncID: syncID})
+	}
+	slices.SortFunc(out, func(a, b PluginUIOwnerView) int {
+		return cmp.Or(strings.Compare(a.Claim.Placement, b.Claim.Placement), strings.Compare(a.Claim.Name, b.Claim.Name))
+	})
+	return out
 }
 
 func (s *workspaceSvc) CreatePlugin(ctx context.Context, in PluginCreateInput) (*OrgWriteResult, error) {
