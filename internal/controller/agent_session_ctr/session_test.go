@@ -495,7 +495,9 @@ func postJSON(t *testing.T, url, cookie, csrf, body string) *http.Response {
 // 把「数谁的对话」交给了调用方，而这条端点每次进任何页面都会被调到。
 func TestAttentionCount_CountsForTheAuthenticatedAccountOnly(t *testing.T) {
 	stub := &stubWorkspaceSvc{
-		attentionCounts: agent_session_repo.AttentionCounts{NeedsAttention: 3, Unread: 5},
+		attentionCounts: agent_session_repo.AttentionCounts{
+			NeedsAttention: 3, NeedsAttentionOnline: 2, Unread: 5,
+		},
 	}
 	server := newMirrorTestServer(t, stub)
 
@@ -511,6 +513,7 @@ func TestAttentionCount_CountsForTheAuthenticatedAccountOnly(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	assert.Equal(t, int64(7), stub.attentionCountUserID)
 	assert.Contains(t, string(body), `"needs_attention":3`)
+	assert.Contains(t, string(body), `"needs_attention_online":2`)
 	assert.Contains(t, string(body), `"unread":5`)
 }
 
@@ -533,6 +536,7 @@ func TestAttentionCount_ZeroIsAnAnswerNotAnOmission(t *testing.T) {
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	assert.Contains(t, string(body), `"needs_attention":0`)
+	assert.Contains(t, string(body), `"needs_attention_online":0`)
 	assert.Contains(t, string(body), `"unread":0`)
 }
 

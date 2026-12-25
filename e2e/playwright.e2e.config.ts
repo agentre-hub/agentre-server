@@ -9,7 +9,7 @@ if (!appBaseUrl) {
 }
 
 // 只在手机视口跑的用例：溢出检查，加上标题带 @mobile 标签的手机壳用例。
-// 桌面 project 反过来排除它们（桌面登录后落在 /overview，断言不同）。
+// 桌面 project 反过来排除它们（手机与桌面的外壳不同）。
 const MOBILE_ONLY = /移动浏览器布局无水平溢出|@mobile/;
 
 export default defineConfig({

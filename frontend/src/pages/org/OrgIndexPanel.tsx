@@ -49,6 +49,7 @@ import {
 import { InlineEmpty } from "@/components/console";
 import { useBackDismissOpen } from "@/hooks/use-back-dismiss";
 import type { NewConvAgent } from "@/components/session/newconv/types";
+import { useKeptState } from "@/lib/keptState";
 
 import { filterRowsByEngine, type OrgIdMaps } from "./adapter";
 import type { OrgEngineProfileItem } from "./engine";
@@ -79,9 +80,23 @@ export interface OrgIndexPanelProps {
 export function OrgIndexPanel(props: OrgIndexPanelProps) {
   const { t } = useTranslation();
   const { departments, agents, engineProfiles, agentBySync, maps } = props;
-  const [search, setSearch] = React.useState("");
-  const [engineSyncId, setEngineSyncId] = React.useState("");
-  const [reportsToId, setReportsToId] = React.useState(0);
+  // 手机上切到别的页再回来，筛选还在（规格 2026-12-23「切换」）。
+  const keep = (name: string) => (props.isMobile ? `org.${name}` : null);
+  const [search, setSearch] = useKeptState(keep("search"), () => "");
+  const [engineSyncId, setEngineSyncId] = useKeptState(
+    keep("engine"),
+    () => "",
+  );
+  const [needsSetup, setNeedsSetup] = useKeptState(
+    keep("needsSetup"),
+    () => false,
+  );
+  // 按同步标识记：数字 id 每份快照各自分配，回来时可能已经是另一个人的。
+  const [reportsToSyncId, setReportsToSyncId] = useKeptState(
+    keep("reportsTo"),
+    () => "",
+  );
+  const reportsToId = maps.agentIdOf(reportsToSyncId);
   // 收起哪些部门归宿主（共享包的组头只画三角、把点击原样发回来，见它的
   // onToggleExpanded 注释）。默认全展开：一进来就看见全貌，收起是用户做的减法。
   // 按**部门数字 id** 记，而那套 id 每份快照各自分配（见 adapter.ts 顶部）——刷新
@@ -97,7 +112,6 @@ export function OrgIndexPanel(props: OrgIndexPanelProps) {
     });
   }, []);
 
-  const [needsSetup, setNeedsSetup] = React.useState(false);
   // 空态里的动作键：手机点按区 44px（J1），桌面保持原来的紧凑尺寸。
   const emptyActionClass = props.isMobile
     ? "h-11 px-4 text-sm"
@@ -185,7 +199,7 @@ export function OrgIndexPanel(props: OrgIndexPanelProps) {
       ? {
           key: "reportsTo",
           label: t("org.index.filters.reportsToLabel", { name: reportsToName }),
-          clear: () => setReportsToId(0),
+          clear: () => setReportsToSyncId(""),
         }
       : null,
     needsSetup
@@ -202,7 +216,7 @@ export function OrgIndexPanel(props: OrgIndexPanelProps) {
   const clearAll = () => {
     setSearch("");
     setEngineSyncId("");
-    setReportsToId(0);
+    setReportsToSyncId("");
     setNeedsSetup(false);
   };
 
@@ -223,7 +237,7 @@ export function OrgIndexPanel(props: OrgIndexPanelProps) {
       heading: t("org.index.filters.reportsToAria"),
       icon: <CornerDownRight className="size-3.5" aria-hidden="true" />,
       value: reportsToId > 0 ? String(reportsToId) : "",
-      onValueChange: (v) => setReportsToId(Number(v)),
+      onValueChange: (v) => setReportsToSyncId(maps.agentSyncOf(Number(v))),
       options: reportsToOptions.map((a) => ({
         value: String(a.id),
         label: a.name,

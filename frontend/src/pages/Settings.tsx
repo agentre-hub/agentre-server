@@ -382,6 +382,7 @@ export default function Settings() {
         ownHeader
         ownStrip={!editorOwnsHeader}
         flush
+        phoneMenu={phoneSection === null}
         title={t("nav.settings")}
       >
         <PhonePage

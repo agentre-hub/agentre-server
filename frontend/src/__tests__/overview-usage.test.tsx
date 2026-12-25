@@ -272,6 +272,49 @@ describe("总览：视图与地址", () => {
     expect(address()).toBe("/overview");
   });
 
+  it.each([
+    [true, "range=7d", "month=2026-11"],
+    [false, "range=30d", ""],
+  ])(
+    "切到别的页再回来（手机=%s）：手机上所选的范围与月份还在，桌面从默认开始",
+    async (phone, range, month) => {
+      serve();
+      const tokens = renderAt("/overview?view=tokens", { phone });
+      await screen.findByTestId("token-usage");
+      fireEvent.click(screen.getByRole("tab", { name: "Last 7 days" }));
+      await waitFor(() =>
+        expect(calls("/v1/usage/overview").at(-1)).toContain("range=7d"),
+      );
+      tokens.unmount();
+      mockedApi.mockClear();
+      const again = renderAt("/overview?view=tokens", { phone });
+      await waitFor(() =>
+        expect(calls("/v1/usage/overview")[0]).toContain(range),
+      );
+      again.unmount();
+
+      const bill = renderAt("/overview?view=bill", { phone });
+      const previous = await screen.findByRole("button", {
+        name: "Previous month",
+      });
+      await waitFor(() =>
+        expect((previous as HTMLButtonElement).disabled).toBe(false),
+      );
+      fireEvent.click(previous);
+      await waitFor(() =>
+        expect(calls("/v1/usage/bill").at(-1)).toContain("month=2026-11"),
+      );
+      bill.unmount();
+      mockedApi.mockClear();
+      renderAt("/overview?view=bill", { phone });
+      await waitFor(() =>
+        expect(calls("/v1/usage/bill")[0]).toBe(
+          `/v1/usage/bill${month ? `?${month}` : ""}`,
+        ),
+      );
+    },
+  );
+
   it("右上角的控件随视图变化：范围、月份、单价没有", async () => {
     serve();
     renderAt("/overview?view=tokens");

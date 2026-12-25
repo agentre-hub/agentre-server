@@ -134,7 +134,7 @@ describe("admin shell", () => {
       within(nav)
         .getByRole("link", { name: "Back to console" })
         .getAttribute("href"),
-    ).toBe("/overview");
+    ).toBe("/home");
     expect(
       within(nav)
         .getByRole("link", { name: "Accounts" })
@@ -161,7 +161,7 @@ describe("admin shell", () => {
     ).toBe("page");
   });
 
-  it("Given the shell, When Back to console is clicked, Then it goes to /overview", async () => {
+  it("Given the shell, When Back to console is clicked, Then it goes to /home", async () => {
     renderAdmin("/admin/overview");
     const nav = await screen.findByRole("navigation", {
       name: "Admin navigation",
@@ -170,7 +170,7 @@ describe("admin shell", () => {
     fireEvent.click(within(nav).getByRole("link", { name: "Back to console" }));
 
     await waitFor(() =>
-      expect(screen.getByTestId("where").textContent).toBe("/overview"),
+      expect(screen.getByTestId("where").textContent).toBe("/home"),
     );
   });
 

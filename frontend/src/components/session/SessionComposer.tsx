@@ -65,6 +65,8 @@ import { useComposerDraft, useDraftKey, type Draft } from "@/lib/drafts";
  */
 export interface ComposerSubmitHandle {
   submit: () => void;
+  /** 把焦点放进输入框。 */
+  focus: () => void;
 }
 
 /** @ 菜单里可提及的 Agent。项目那一维不给，理由见文件头。 */
@@ -82,6 +84,7 @@ export default function SessionComposer({
   agents,
   disabled,
   disabledReason,
+  sendBlocked,
   sending,
   onSubmit,
   running,
@@ -105,8 +108,9 @@ export default function SessionComposer({
   touch = false,
   onAppendEdited,
   draftKey: draftKeyProp,
-  initialDraft,
   onDraftChange,
+  leadingSlot,
+  trailingSlot,
 }: {
   backendType?: string;
   /**
@@ -120,6 +124,8 @@ export default function SessionComposer({
   disabled: boolean;
   /** 发不出去时的如实说明（离线 / 设备已移除 / 两端版本不一致）。 */
   disabledReason?: string | null;
+  /** 现在不能发、但照常可写（新建对话还没定下 Agent 或设备）。 */
+  sendBlocked?: boolean;
   /**
    * 发送 RPC 在途。包据此把提交键转成 spinner。
    *
@@ -215,10 +221,11 @@ export default function SessionComposer({
    * 即清除。不给时取外面 `DraftKeyContext` 给的；都没有 = 不保留草稿。
    */
   draftKey?: string;
-  /** 开场就放进输入框的草稿（换 Agent 时带过来的），优先于库里存的。 */
-  initialDraft?: Draft;
-  /** 草稿每次变化也报给宿主（新对话换 Agent 要带走它）。 */
+  /** 草稿每次变化也报给宿主（新建对话页据此收起下方的内容）。 */
   onDraftChange?: (draft: Draft) => void;
+  /** 整格替换底栏左侧（权限与模型那两颗）/ 右侧（计量与力度）。新建对话页用。 */
+  leadingSlot?: ReactNode;
+  trailingSlot?: ReactNode;
 }) {
   const { t } = useTranslation();
   // 手机键盘升起时可视区只剩一小块：输入框最高约 1/3，剩下的留给转录与发送键
@@ -240,7 +247,6 @@ export default function SessionComposer({
   const reportDraft = useComposerDraft({
     draftKey,
     handleRef: ownHandleRef,
-    seed: initialDraft,
     onDraftChange,
   });
   // 发送按钮走输入框自己的 submit：只有它知道富文本里的提及要序列化成什么。
@@ -253,6 +259,7 @@ export default function SessionComposer({
     submitHandleRef,
     () => ({
       submit: () => rootRef.current?.querySelector("form")?.requestSubmit(),
+      focus: () => ownRef.current?.focus(),
     }),
     [],
   );
@@ -290,6 +297,7 @@ export default function SessionComposer({
           inputHandleRef={inputRef}
           topSlot={queueSlot}
           disabled={disabled}
+          sendBlocked={sendBlocked}
           sending={sending}
           running={running}
           runningDelivery={runningDelivery}
@@ -349,47 +357,50 @@ export default function SessionComposer({
           // `min-w-0` 让位者）都是 1 时计量器会跟着按比例被裁；系数拉开后缺口先落在
           // 这一格，计量器只在 chip 收无可收时才让位。
           leadingControls={
-            <div
-              data-testid="composer-leading-controls"
-              className="flex min-w-0 shrink-[999] items-center gap-1"
-            >
-              {permissionModeMeta !== undefined && onPermissionModeChange ? (
-                permissionModeMeta === null ? (
-                  <span
-                    data-testid="composer-permission-slot"
-                    className="shrink-0 text-2xs text-muted-foreground"
-                  >
-                    {t("session.composerControls.permissionUnavailable")}
-                  </span>
-                ) : permissionModeMeta.allowedModes.length === 0 ? null : (
-                  // 共享包的 PermissionModePill 按钮自己没有 shrink-0（不像旁边的
-                  // 思考力度控件），得由宿主这层钉住：一旦外层能收缩，权限控件
-                  // 若不设防就会被挤压算法一起吃掉，与「权限控件永不收缩」相悖。
-                  <span
-                    data-testid="composer-permission-slot"
-                    className="shrink-0"
-                  >
-                    <PermissionModePill
-                      mode={permissionMode || permissionModeMeta.defaultMode}
-                      modes={permissionModeMeta.order}
-                      onSelect={onPermissionModeChange}
-                      errorMessage={permissionError}
-                      runtimeKey={permissionRuntimeKey}
-                      hasActiveSession={permissionHasActiveSession}
-                    />
-                  </span>
-                )
-              ) : null}
-              {modelControl}
-            </div>
+            leadingSlot ?? (
+              <div
+                data-testid="composer-leading-controls"
+                className="flex min-w-0 shrink-[999] items-center gap-1"
+              >
+                {permissionModeMeta !== undefined && onPermissionModeChange ? (
+                  permissionModeMeta === null ? (
+                    <span
+                      data-testid="composer-permission-slot"
+                      className="shrink-0 text-2xs text-muted-foreground"
+                    >
+                      {t("session.composerControls.permissionUnavailable")}
+                    </span>
+                  ) : permissionModeMeta.allowedModes.length === 0 ? null : (
+                    // 共享包的 PermissionModePill 按钮自己没有 shrink-0（不像旁边的
+                    // 思考力度控件），得由宿主这层钉住：一旦外层能收缩，权限控件
+                    // 若不设防就会被挤压算法一起吃掉，与「权限控件永不收缩」相悖。
+                    <span
+                      data-testid="composer-permission-slot"
+                      className="shrink-0"
+                    >
+                      <PermissionModePill
+                        mode={permissionMode || permissionModeMeta.defaultMode}
+                        modes={permissionModeMeta.order}
+                        onSelect={onPermissionModeChange}
+                        errorMessage={permissionError}
+                        runtimeKey={permissionRuntimeKey}
+                        hasActiveSession={permissionHasActiveSession}
+                      />
+                    </span>
+                  )
+                ) : null}
+                {modelControl}
+              </div>
+            )
           }
           trailingControls={
-            contextMeter || reasoningEffortControl ? (
+            trailingSlot ??
+            (contextMeter || reasoningEffortControl ? (
               <>
                 {contextMeter}
                 {reasoningEffortControl}
               </>
-            ) : null
+            ) : null)
           }
         />
       </div>

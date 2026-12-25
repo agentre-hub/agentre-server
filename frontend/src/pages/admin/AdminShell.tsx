@@ -26,7 +26,7 @@ import { agentreLogoUrl, cn } from "@agentre-hub/agentre-ui";
  * 自己接管时传 `flushMobile`（只影响手机）。导航、账号区与「管理」标记由外壳统一
  * 摆，页面不再各自拼一遍。
  *
- * 侧栏底部的「返回控制台」是普通导航项（去 /overview）；下面的用户菜单沿用控制台
+ * 侧栏底部的「返回控制台」是普通导航项（去 /home）；下面的用户菜单沿用控制台
  * 那一份，管理员身份、连接状态与登出都在里面。
  */
 export default function AdminShell({
@@ -87,7 +87,7 @@ export default function AdminShell({
 
   const backToConsole = (touch: boolean) => (
     <ConsoleNavItem
-      to="/overview"
+      to="/home"
       label={t("adminShell.backToConsole")}
       Icon={ArrowLeft}
       touch={touch}

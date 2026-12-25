@@ -1,0 +1,55 @@
+{
+  "all": "All",
+  "updating": "Updating",
+  "failedCount_one": "{{count}} failed",
+  "failedCount_other": "{{count}} failed",
+  "fresh": "No conversations yet",
+  "waiting": {
+    "none": "Nothing needs you",
+    "unknown": "Waiting for you",
+    "all": "All waiting",
+    "conversationsFailedWhat": "Couldn't load the conversations waiting for you",
+    "reviewsFailedWhat": "Couldn't load the reviews waiting for you"
+  },
+  "results": {
+    "all": "All new results",
+    "failedWhat": "Couldn't load new results"
+  },
+  "running": {
+    "title": "In progress",
+    "all": "All in progress",
+    "failedWhat": "Couldn't load conversations in progress"
+  },
+  "recent": {
+    "title": "Recent conversations",
+    "all": "All conversations"
+  },
+  "device": {
+    "all": "All devices",
+    "online": "Online",
+    "offline": "Offline",
+    "running_one": "{{count}} running",
+    "running_other": "{{count}} running",
+    "failedWhat": "Couldn't load devices"
+  },
+  "automation": {
+    "title": "Automations today",
+    "all": "All automations",
+    "next": "Upcoming",
+    "failedWhat": "Couldn't load automations"
+  },
+  "usage": {
+    "title": "Usage",
+    "today": "Today",
+    "dayTokens": "{{day}} tokens",
+    "month": "This month",
+    "week": "Tokens in the last 7 days",
+    "failedWhat": "Couldn't load usage",
+    "notEnabled": "Activity stats are off",
+    "enable": "Turn on"
+  },
+  "noDevice": {
+    "title": "Connect a device first",
+    "body": "Agents run on your own computer or server."
+  }
+}

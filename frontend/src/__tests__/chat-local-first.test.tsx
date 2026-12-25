@@ -32,7 +32,9 @@ vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
   return { ...actual, api: vi.fn() };
 });
-vi.mock("@/hooks/use-relay", () => ({ useRelayChannel: vi.fn() }));
+vi.mock("@/hooks/use-relay", () => ({
+  useRelayChannel: () => ({ client: null, relayState: "disconnected" }),
+}));
 vi.mock("@/components/session/SessionDetailView", () => ({
   default: () => <div data-testid="mobile-session-detail" />,
 }));
@@ -413,7 +415,9 @@ describe("桌面", () => {
     holdNetwork();
     renderChat();
 
-    expect(await screen.findByText("等你批")).toBeTruthy();
+    // 右栏的「新结果」也可能列着同一条，这里问的是左列。
+    const list = await screen.findByTestId("chat-list-col");
+    expect(await within(list).findByText("等你批")).toBeTruthy();
     expect(screen.queryByText("Syncing")).toBeNull();
     expect(document.querySelector("[data-stale]")).toBeNull();
   });

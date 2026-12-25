@@ -103,7 +103,7 @@ export function liveDraftOf(handle: ChatComposerHandle): Draft | undefined {
 }
 
 /**
- * 把一个输入框接到草稿库：挂载后恢复（`seed` 优先，其次库里的），随后输入框每次报告
+ * 把一个输入框接到草稿库：挂载后恢复，随后输入框每次报告
  * 草稿就防抖保存；空了立即删；卸载、页面被藏起来（pagehide / 切后台）时冲刷未落库的。
  *
  * 返回要接到输入框 `onDraftChange` 的回调。
@@ -114,14 +114,11 @@ export function liveDraftOf(handle: ChatComposerHandle): Draft | undefined {
 export function useComposerDraft({
   draftKey,
   handleRef,
-  seed,
   onDraftChange,
 }: {
   draftKey: string | undefined;
   handleRef: RefObject<ChatComposerHandle | null>;
-  /** 开场就该放进输入框的草稿（换 Agent 时带过来的那份），优先于库里的。 */
-  seed?: Draft;
-  /** 每次草稿变化也告诉宿主（换 Agent 要带走它）。 */
+  /** 每次草稿变化也告诉宿主。 */
   onDraftChange?: (draft: Draft) => void;
 }): (draft: Draft) => void {
   /** 用户（或输入框）已经报过草稿：恢复晚到时不能盖掉它。 */
@@ -180,7 +177,7 @@ export function useComposerDraft({
     if (!draftKey) return;
     let alive = true;
     void (async () => {
-      const draft = seed ?? (await draftStore.get(draftKey));
+      const draft = await draftStore.get(draftKey);
       if (!alive || !draft || touched.current || isEmptyDraft(draft)) return;
       const src = draft.source?.trim() || undefined;
       sourceRef.current = src;
@@ -196,8 +193,6 @@ export function useComposerDraft({
     return () => {
       alive = false;
     };
-    // seed 只在开场用一次；之后的变化不该再次覆盖输入框。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftKey, handleRef]);
 
   // 冲刷：页面被藏起来（iOS 主屏幕 App 被划掉前多半只会触发这两个之一）与卸载。

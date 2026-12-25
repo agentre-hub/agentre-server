@@ -17,6 +17,7 @@ import common from "./common.json";
 import composer from "./composer.json";
 import console from "./console.json";
 import device from "./device.json";
+import home from "./home.json";
 import issues from "./issues.json";
 import legal from "./legal.json";
 import login from "./login.json";
@@ -56,6 +57,7 @@ export default {
   composer,
   console,
   device,
+  home,
   issues,
   legal,
   login,

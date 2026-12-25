@@ -1150,9 +1150,8 @@ inbox event through `automation_svc.Inbox().Enqueue`. Its success outcome is `se
 the execution device's name and online state; an unknown automation is 404, an automation
 without an execution device is 422, a full inbox is 429.
 
-**The console page.** `/automations` is the sixth sidebar entry, right after Org and with the
-desktop's bolt icon, so both hosts list the same destinations in the same relative order
-(Chat → Board → Org → Automations). The page itself is the shared `AutomationPage` /
+**The console page.** `/automations` is the fifth sidebar entry, right after Reviews and with
+the desktop's bolt icon (`components/console/navDestinations.ts`). The page itself is the shared `AutomationPage` /
 `AutomationEditor` pinned from `@agentre-hub/agentre-ui`; this repository owns only the
 adapter: `frontend/src/pages/automations/useAutomationsPage.ts` (state and fetching) over
 `frontend/src/lib/automations.ts` (wire shapes, the HTTP calls, and the wire ↔ draft

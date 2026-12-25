@@ -1,4 +1,5 @@
 import {
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -138,6 +139,17 @@ afterEach(() => {
 });
 
 describe("Settings on a phone", () => {
+  it("底部菜单只在分类那一层出现，进了某一节就收起", async () => {
+    renderSettings();
+    const bar = () =>
+      screen.queryByRole("navigation", { name: "Main navigation" });
+    expect(bar()).toBeTruthy();
+    cleanup();
+    renderSettings("/settings?section=privacy");
+    await screen.findByTestId("settings-header");
+    expect(bar()).toBeNull();
+  });
+
   it("opens on a grouped list instead of the segmented control", async () => {
     renderSettings();
     for (const name of [

@@ -11,13 +11,14 @@ import {
 } from "@agentre-hub/agentre-ui";
 import { useBackDismiss } from "@/hooks/use-back-dismiss";
 import { PHONE_HEADER_BUTTON_CLASS } from "@/components/PhonePageHeader";
-import { ACCOUNT_PATH, isTopLevelPath } from "./navDestinations";
+import { ACCOUNT_PATH, hasPhoneMenu, isAdminTopLevel } from "./navDestinations";
+import { usePhonePlace } from "./phoneNav";
 
 /**
- * 手机外壳的导航件（规格 2026-11-05 手机 PWA「外壳与导航」）：左抽屉取代底部 TabBar。
+ * 手机页头左侧的返回 / ☰，以及管理后台自己的左抽屉。控制台没有抽屉：换页用底部菜单
+ * （PhoneMenu，规格 2026-12-23）。
  *
- * 抽屉的开合状态由 AppShell 持有，经这里的 context 递给页头上的 ☰：自己画页头的页
- * （对话列表、对话页）同样用 `MobileNavButton`，不必各自再造一个开关。
+ * 抽屉的开合状态由 AdminShell 持有，经这里的 context 递给页头上的 ☰。
  */
 const MobileDrawerContext = createContext<{ open: () => void } | null>(null);
 
@@ -26,7 +27,7 @@ export const MobileDrawerProvider = MobileDrawerContext.Provider;
 /**
  * `/chat?axis=machine&machine=<设备>` 是从设备详情「查看这台机器的对话」下钻进来的
  * （App.tsx 的 DeviceSessionsRedirect 落成这个地址）：它虽在 /chat 下，却是设备的子页，
- * 页头给 ‹ 回设备（D3、I20）。不带 `machine` 的机器轴是抽屉进来的整页范围，仍是 ☰。
+ * 页头给 ‹ 回设备（D3、I20）。不带 `machine` 的机器轴是整页范围，按 /chat 自己算。
  */
 function deviceDrillDownOf(pathname: string, search: string): string | null {
   if (pathname.replace(/\/+$/, "") !== "/chat") return null;
@@ -68,15 +69,24 @@ export function useMobileBack(): (fallback: To) => void {
 // 与手机页头其它图标键同一份（PhonePageHeader），贴左那一颗抵掉页头内边距的一半。
 const BUTTON_CLASS = cn(PHONE_HEADER_BUTTON_CLASS, "-ml-2");
 
-/** 页头左侧：顶层页 ☰（开抽屉），非顶层页返回。命中区 44px。 */
-export function MobileNavButton() {
+/**
+ * 页头左侧。管理后台的顶层页给 ☰（开它自己的抽屉）；控制台里底部菜单上的页、首页与
+ * 更多什么都不给，从首页或更多点进来的页与更深的页给返回。命中区 44px。
+ */
+export function MobileNavButton({
+  placeholder = false,
+}: {
+  /** 没有按钮时仍占住那一格：标题居中的页头（对话）靠它不偏。 */
+  placeholder?: boolean;
+}) {
   const { t } = useTranslation();
   const { pathname, search } = useLocation();
   const back = useMobileBack();
   const drawer = useContext(MobileDrawerContext);
+  const place = usePhonePlace();
   const drillDownParent = deviceDrillDownOf(pathname, search);
 
-  if (isTopLevelPath(pathname) && drawer && !drillDownParent) {
+  if (drawer && isAdminTopLevel(pathname)) {
     return (
       <button
         type="button"
@@ -88,11 +98,20 @@ export function MobileNavButton() {
       </button>
     );
   }
+  const topLevel = hasPhoneMenu(pathname);
+  if (topLevel && !drillDownParent && place.origin === null) {
+    return placeholder ? (
+      <span aria-hidden="true" className="-ml-2 size-11 shrink-0" />
+    ) : null;
+  }
+  const parent =
+    drillDownParent ??
+    (topLevel && place.origin ? place.origin : parentOf(pathname));
   return (
     <button
       type="button"
       aria-label={t("appShell.drawer.back")}
-      onClick={() => back(drillDownParent ?? parentOf(pathname))}
+      onClick={() => back(parent)}
       className={BUTTON_CLASS}
     >
       <ChevronLeft className="size-5" aria-hidden="true" />
@@ -110,8 +129,7 @@ export interface MobileDrawerAccount {
  * 动画只在 motion-safe 下挂，「减弱动态效果」时直接出现。
  *
  * 用共享包的 Dialog 当底座（焦点陷阱、Escape、遮罩点击都是它的），这里只换定位。
- * 内容由 AppShell 摆（导航项要它手里的角标与设备数），点到任一链接即关：
- * 外层 onClick 接住冒泡上来的链接点击。
+ * 内容由 AdminShell 摆，点到任一链接即关：外层 onClick 接住冒泡上来的链接点击。
  */
 export function MobileDrawer({
   open,
@@ -178,15 +196,6 @@ export function MobileDrawer({
         {children}
       </DialogContent>
     </Dialog>
-  );
-}
-
-/** 抽屉里的分组小标题。 */
-export function DrawerSectionLabel({ children }: { children: ReactNode }) {
-  return (
-    <div className="px-2.5 pt-2 text-3xs font-semibold uppercase tracking-wide text-muted-foreground">
-      {children}
-    </div>
   );
 }
 

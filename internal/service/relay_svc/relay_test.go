@@ -985,6 +985,49 @@ func TestRegisterDaemon_SignalsThatPresenceChanged(t *testing.T) {
 	}, signals.recorded())
 }
 
+// attachableForwarder 只补上挂接，让 AttachDaemon 走得通。
+type attachableForwarder struct{ fakeForwarder }
+
+func (attachableForwarder) Attach(context.Context, Route, Peer, string, FrameWriter) (func(), error) {
+	return func() {}, nil
+}
+
+// Given 一台在线的 daemon;When 它断开、在线登记到期;Then 账号再收到一条 device_presence
+// —— 信号通道正常时页面不做兜底轮询，不说这一声，开着的页面会一直当它在线。
+func TestDaemonDisconnect_SignalsOnceItsPresenceExpires(t *testing.T) {
+	svc, redis, _ := newRelayForTest(t, attachableForwarder{})
+	svc.(*relaySvc).config.OnlineTTL = 50 * time.Millisecond
+	signals := recordPresenceSignals(t)
+	route := Route{AccountID: 7, Fingerprint: "fp-daemon", InstanceID: "server-a", ConnID: "conn-1"}
+	detach, err := svc.AttachDaemon(context.Background(), route, nil)
+	require.NoError(t, err)
+	require.NoError(t, svc.RegisterDaemon(context.Background(), route))
+
+	detach()
+	redis.FastForward(time.Second)
+
+	require.Eventually(t, func() bool { return len(signals.recorded()) == 2 }, 2*time.Second, 5*time.Millisecond)
+	require.Equal(t, accountchan_svc.FrameTypeDevicePresence, signals.recorded()[1].Type)
+}
+
+// Given 一台 daemon 断开;When 登记到期之前它已经重连;Then 不说离线 —— 在线态没有变过。
+func TestDaemonDisconnect_StaysQuietWhenItReconnectsInTime(t *testing.T) {
+	svc, _, _ := newRelayForTest(t, attachableForwarder{})
+	svc.(*relaySvc).config.OnlineTTL = 20 * time.Millisecond
+	signals := recordPresenceSignals(t)
+	route := Route{AccountID: 7, Fingerprint: "fp-daemon", InstanceID: "server-a", ConnID: "conn-1"}
+	detach, err := svc.AttachDaemon(context.Background(), route, nil)
+	require.NoError(t, err)
+	require.NoError(t, svc.RegisterDaemon(context.Background(), route))
+
+	detach()
+	relinked := route
+	relinked.ConnID = "conn-2"
+	require.NoError(t, svc.RegisterDaemon(context.Background(), relinked))
+
+	require.Never(t, func() bool { return len(signals.recorded()) > 2 }, 200*time.Millisecond, 10*time.Millisecond)
+}
+
 // Given 一台已经在线的 daemon;When 心跳续期;Then 一声不出。续期不是状态变化,
 // 每 15 秒喊一次会让这个账号所有在线连接跟着白拉一页设备列表。
 // Given 一台 daemon 在线;When 它断开重连(handler 把 PrepareDaemon + RegisterDaemon

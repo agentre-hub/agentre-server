@@ -30,7 +30,7 @@ export default function DeviceDenied() {
               {t("device.deniedScreen.retry")}
             </Link>
             <Link
-              to="/overview"
+              to="/home"
               className={buttonVariants({
                 variant: "outline",
                 className: "h-11 w-full",
@@ -79,7 +79,7 @@ export default function DeviceDenied() {
           {t("device.deniedScreen.retry")}
         </Link>
         <Link
-          to="/overview"
+          to="/home"
           className="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
         >
           {t("device.deniedScreen.console")}

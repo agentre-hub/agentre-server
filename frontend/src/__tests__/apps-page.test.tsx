@@ -645,18 +645,22 @@ describe("Console Apps page (/apps, /apps/:appId, /apps/web/:appId)", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("mobile viewport shows top-level menu on /apps, Apps link in drawer, and single header in detail", async () => {
+  it("mobile viewport reaches /apps from More, and shows a single header in detail", async () => {
     mockViewport(true);
     setupApi();
     renderAt("/apps");
 
     await screen.findByText("Cost Calc");
-    fireEvent.click(screen.getByRole("button", { name: /open menu/i }));
-    const drawer = await screen.findByRole("dialog");
-    expect(
-      within(drawer).getByRole("link", { name: "Apps" }).getAttribute("href"),
-    ).toBe("/apps");
-    fireEvent.click(within(drawer).getByRole("link", { name: "Apps" }));
+    fireEvent.click(
+      within(
+        screen.getByRole("navigation", { name: "Main navigation" }),
+      ).getByRole("link", { name: /^More/ }),
+    );
+    await waitFor(() => expect(window.location.pathname).toBe("/more"));
+    const row = screen.getByRole("link", { name: /^Apps/ });
+    expect(row.getAttribute("href")).toBe("/apps");
+    fireEvent.click(row);
+    await screen.findByText("Cost Calc");
 
     // 进入详情后隐藏 AppShell 顶栏（不双顶栏）。
     fireEvent.click(screen.getByText("Cost Calc"));
@@ -957,7 +961,7 @@ describe("Console Apps page (/apps, /apps/:appId, /apps/web/:appId)", () => {
       }),
     );
 
-    expect(await screen.findByTestId("new-conversation-pane")).toBeTruthy();
+    expect(await screen.findByTestId("draft-session")).toBeTruthy();
   });
 
   it("WebAppViewer button fills new conversation draft with source and opens /chat?compose=1", async () => {
@@ -998,6 +1002,6 @@ describe("Console Apps page (/apps, /apps/:appId, /apps/web/:appId)", () => {
         source: "Cost Calc",
       });
     });
-    expect(await screen.findByTestId("new-conversation-pane")).toBeTruthy();
+    expect(await screen.findByTestId("draft-session")).toBeTruthy();
   });
 });

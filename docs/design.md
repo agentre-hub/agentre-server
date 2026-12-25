@@ -96,7 +96,7 @@ that one class string is never legal in one host and banned in the other:
 The console is borderless: areas are told apart by the surface ladder and by fills, never
 by a line. Three surfaces make the ladder (all from the shared package, no local values):
 
-- **`chrome`** — the frame: SideNav, TopBar, the mobile left drawer, the index column
+- **`chrome`** — the frame: SideNav, TopBar, the admin console's phone drawer, the index column
   of a page that declares one, and the auth screens' page background.
 - **`sheet`** — the work page that floats on the chrome (`content-sheet` on desktop,
   `bg-sheet` full-bleed on mobile), and the auth card.
@@ -182,8 +182,8 @@ Two groups do not line up, and both are intentional:
   from the shared package, and `--code-surface` keeps only the command/hook output
   surfaces. `--sidebar` still exists in the package for the desktop's own sidebar family,
   but no console surface is drawn on it. `warn-fg` has its own token,
-  `--status-waiting-foreground`, the dark-brown text on the amber badge, shared by the
-  SideNav chat badge and the unread chip.
+  `--status-waiting-foreground`, the dark-brown text on the amber badge, shared by
+  `NavBadge` and the unread chip.
 - `--heat-0`…`--heat-4` are also shared-package tokens. The heatmap itself is the shared
   package's `Heatmap`; it paints an empty day with `bg-button-fill`, which follows the
   surface under it, and levels 1–4 with `bg-heat-1…4`.
@@ -314,8 +314,7 @@ That rule exists because **Tailwind v4 dropped v3's preflight line**
 `button, [role="button"] { cursor: pointer }` in favour of the browser's own
 `cursor: default`. Nothing about the upgrade announces this: the DOM is unchanged, no
 style errors, the suite stays green, and every button on the site quietly reverts to an
-arrow. It is only visible to a mouse. The agent picker — "choose an Agent and start
-chatting" — is what surfaced it: a full-width card that looked like a dead panel.
+arrow. It is only visible to a mouse: a full-width clickable card reads as a dead panel.
 
 Per-component `cursor-pointer` was the other option and it is the wrong one. The shared
 package `@agentre-hub/agentre-ui` does it that way (every button class string carries its
@@ -409,8 +408,8 @@ use, and it adds to the mobile shape rather than replacing it.
 
 `@/components/AppShell` is the frame for signed-in console pages. It is a **chrome frame
 holding a sheet**: on desktop a 224px SideNav plus a TopBar/work-area column, on mobile a
-single column whose TopBar opens a left drawer (☰) — there is no bottom tab bar. SideNav, TopBar and
-drawer all sit on `bg-chrome` with no line between them or between them and the work area;
+single column with a floating bottom menu (see [The phone's bottom menu](#the-phones-bottom-menu)).
+SideNav and TopBar sit on `bg-chrome` with no line between them or between them and the work area;
 the work area is one `sheet` page. See [The shell](#the-shell). The auth screens keep `AuthLayout`
 (above); the two shells never nest.
 
@@ -447,11 +446,12 @@ described in [architecture.md](architecture.md#shared-frontend-packages).
 
 | Component | Board node | Shape (what it fixes, so no one re-measures) | Used by |
 | --- | --- | --- | --- |
-| `ConsoleNavItem` | `ZC7pI` nav item | `h-[34px] rounded-md px-2.5`, 17px icon, 13px label; active = `bg-raised text-primary-text`, idle = `text-muted-foreground hover:bg-rail-accent hover:text-foreground`; trailing `badge` (> 0 only) / `meta` / `dot` are honest — the caller passes them only with real data | `AppShell` desktop SideNav (all six items) |
-| `MobileDrawer` / `MobileNavButton` | spec 2026-11-05 "外壳与导航" | Left drawer on the shared `Dialog`: `w-[84%] max-w-[320px]`, `bg-chrome`, 220ms `ease-out` slide-in under `motion-safe:` only. `MobileNavButton` is the TopBar's left control — ☰ on a top-level path, back (‹) elsewhere, both 44px; pages that draw their own header reuse it. Drawer rows are `ConsoleNavItem touch` (44px) | `AppShell` mobile nav |
+| `ConsoleNavItem` | `ZC7pI` nav item | `h-[34px] rounded-md px-2.5`, 17px icon, 13px label; active = `bg-raised text-primary-text`, idle = `text-muted-foreground hover:bg-rail-accent hover:text-foreground`; trailing `badge` (> 0 only) / `meta` are honest — the caller passes them only with real data | `AppShell` desktop SideNav, `AdminShell` |
+| `PhoneMenu` | spec 2026-12-23 「手机底部菜单」 | The floating bottom menu; geometry and behaviour in [its section](#the-phones-bottom-menu) | `AppShell` on a phone |
+| `MobileDrawer` / `MobileNavButton` | spec 2026-11-05 "外壳与导航" | The drawer is the admin console's only: on the shared `Dialog`, `w-[84%] max-w-[320px]`, `bg-chrome`, 220ms `ease-out` slide-in under `motion-safe:`, rows `ConsoleNavItem touch` (44px). `MobileNavButton` is a phone header's 44px left control: ☰ on an admin top-level path, nothing on a console top-level page reached from the menu, back (‹) elsewhere | `AdminShell`; pages that draw their own header |
 | `StatusMark` | `zF5jv` status pill | `rounded-full px-2.5 py-[5px]`, 6px dot + `text-xs font-semibold` text in the same token; `tone` maps to `running`/`waiting`/`idle`/`error` semantic tokens only; the label is always visible text — colour is never the only signal | `Devices` row status |
 | `Metric` | `IhldU` stat card | `rounded-md bg-field-fill px-3.5 py-3` (a fill, no edge), label `text-[11.5px]` + 13px icon, value `text-[23px] leading-none font-bold` + `text-xs` unit, sub `text-[10.5px]`; a data-less block renders `value="—"`, never a made-up number | `Overview` four stat tiles |
-| `EmptyState` | the formal empty boards | 62px icon circle (`bg-primary-soft text-primary-text`, or warn), `text-lg font-bold` title, `text-[12.5px] leading-[22px]` body, optional action; only the shared hierarchy — page-specific content is assembled by the page from real data | `Overview` (the three distributions + the stats-unavailable state), `Devices` (no devices), `Chat` (desktop unselected + mobile empty) |
+| `EmptyState` | the formal empty boards | 62px icon circle (`bg-primary-soft text-primary-text`, or warn), `text-lg font-bold` title, `text-[12.5px] leading-[22px]` body, optional action; only the shared hierarchy — page-specific content is assembled by the page from real data | `Overview` (the three distributions + the stats-unavailable state), `Devices` (no devices), the phone conversation index |
 | `InlineEmpty` | an index column's empty state | `m-2.5 rounded-lg bg-field-fill p-6 text-center`, top-aligned (not vertically centred), 24px icon + `text-sm font-semibold` title + `text-2xs` body + optional action; a fill, no dashed frame; the action is omitted when the host gives no callback | `OrgIndexPanel` |
 
 `frontend/src/__tests__/console-primitives.test.tsx` pins the sizes, states and the
@@ -490,21 +490,20 @@ the TopBar, so it has no right border: it ends where the sheet begins. Selected 
   here and means bold inside an input, and this is a console you visit, not an editor you
   live in. The TopBar is not an option either: `ownHeader` pages draw no shell header, so
   the sidebar's way back would depend on which page you are on.
-- **Nav.** Six items rendered through the shared `ConsoleNavItem` (board `ZC7pI`), in
-  this order: Overview, Chat, Issues, Devices, Org, Settings. Audit is not among them — it
-  has no backend. Trailing data is best-effort
-  and honest — none of it blocks the shell and none is invented:
-  - **Chat** carries an amber badge — conversations waiting for you plus unread ones —
-    `bg-status-waiting text-status-waiting-foreground`, `h-[17px] min-w-[17px]
-    rounded-full text-[10px] font-semibold`, rendered only when it is > 0. The number is
-    `needsAttention + unread` from `GET /v1/agent-sessions/attention-count`
-    (`lib/attentionCount.ts`) — its own endpoint, because the shell fetches it on every page
-    and a page of the index would carry nothing it uses. `NavBadge` says the two halves
-    separately in the title and screen-reader text, leaving out a half that is zero.
-  - **Devices** carries a mono `online/total` Meta (`font-mono text-[10px]
-    text-subtle-foreground`) — rows of `/v1/devices` (the same set as the Overview
-    **Devices online** tile; the list no longer includes web) — rendered only when that
-    list resolves.
+- **Nav.** Home, then the ten `DESTINATIONS` of `components/console/navDestinations.ts`, through
+  the shared `ConsoleNavItem`: Home, Chat, Board, Reviews, Automations, Devices, Org,
+  Plugins, Apps, Activity stats, Settings. Audit is not among them — it has no backend.
+  Trailing data is best-effort and honest (`hooks/use-nav-counts.ts`) — none of it blocks
+  the shell and none is invented:
+  - **Home** carries the "N things waiting for you" badge (`NavBadge`, hidden at 0 and while
+    on `/home`, where the title says it): `needs_attention_online` from
+    `GET /v1/agent-sessions/attention-count` (conversations waiting on a device that is
+    online, no unread) plus the reviews that need you. Without both halves there is no
+    number. Chat and Reviews carry none.
+  - **Devices** carries a mono `online/total` Meta over the devices that run sessions
+    (`runsSessions`), rendered only when `/v1/devices` resolves.
+  - **Apps** carries the number of apps waiting for authorization.
+  `app-shell.test.tsx` pins the order and the badges.
 - A flexible spacer (the gap, not a divider line), then — only on `ownHeader` pages —
   `AppControls`, then `ConnectionEscape`, then **Account**: `h-[42px] rounded-md px-1.5` with a
   28px `rounded-full bg-primary-soft` avatar holding the first character of `display_name`
@@ -529,10 +528,11 @@ the TopBar, so it has no right border: it ends where the sheet begins. Selected 
 bg-chrome px-4` — the chrome colour, no bottom border and not `bg-card`: it is the same
 surface as the SideNav, so the SideNav and TopBar read as one L-shaped frame around the
 sheet. (The connection pip's ring is `ring-chrome` for the same reason.) Left to right: a title slot at `text-[15px] font-bold` (the page's `nav.*` label), a
-flexible spacer, the page's `right` slot, then — on mobile only — the account chip, then
-`AppControls`. Both `title` and `right` are optional. `right` holds page controls — Overview's range
-segment is the one user. A bare count does not go there: a number with no label next to it
-cannot be read as what it counts, so conversation and device totals live on the SideNav,
+flexible spacer, the page's `right` slot, then `AppControls`. On a phone the bar ends at
+`right` and the disconnected escape (account, language and theme are on 「更多」), and the
+home page passes `phoneHeader={false}`: no bar, its composer row is first. Both `title` and `right` are optional. `right` holds page controls, such as
+Overview's range segment. A bare count does not go there: a number with no label next to it
+cannot be read as what it counts, so the waiting count and device totals live on the SideNav,
 where the destination names them. Liveness has exactly one outlet too, the pip on the
 account block; no TopBar indicator repeats "some machine is online", which the SideNav's
 Devices meta, the Devices page and Overview's online tile already answer.
@@ -574,27 +574,13 @@ mobile there is no room for side-by-side, so `index` is not rendered: the shell 
 detail. Pages therefore never paint their own root background.
 
 **Mobile session detail and draft: `immersive`** — when `immersive={true}` the shell hides
-the TopBar, and `main` handles safe-area insets at top and bottom.
+the TopBar and the bottom menu, and `main` handles safe-area insets at top and bottom.
 The conversation detail page (`/chat/:conversationId`) and new-conversation draft render this
 way on mobile, so a session occupies the full viewport with a single fixed 52px header band
 (see [The detail's three bands](#the-details-three-bands)). Desktop and embedded forms ignore
 `immersive`. Loading / not-found / error states keep the back link through the header band. A page rendered
 `immersive` must not add its own top inset as well — the new-conversation draft therefore
-leaves it to the shell, while the "pick from a project" screen (not immersive) still adds it.
-
-**Mobile left drawer (spec 2026-11-05 "外壳与导航").** Below `md` the SideNav is removed and there
-is no bottom tab bar. A top-level page — every destination the drawer lists, `/account`, and
-the admin navigation, all declared once in `components/console/navDestinations.ts` — has a
-TopBar of `MobileNavButton` (☰) · title · page actions; any deeper
-path (a conversation, an Agent detail) shows a back control instead of ☰, so every level has a
-visible way back. ☰ opens the drawer, top to bottom: the account block (avatar, name, email →
-`/account`); the main destinations Chat (the same "needs you" badge as the SideNav, hidden at 0),
-Board, Agents & org, Devices (online/total); "More": Activity stats, Settings; and at the bottom
-`AppControls` (theme and language, which therefore leave the TopBar). The current page is
-highlighted; picking any link closes the drawer. The badge and device counts reuse the data
-`AppShell` already fetches for the desktop SideNav. On a phone `/` redirects to `/chat`; on
-desktop it stays `/overview`. There is no bottom tab bar.
-`app-shell.test.tsx`, `app-routes.test.tsx` and `mobile-nav-drawer.test.tsx` pin the split.
+leaves it to the shell.
 
 **Main (the sheet).** The work area is `data-testid="app-sheet"`, holding `main`. On desktop
 it is the shared `content-sheet` utility: `--sheet` background, 12px radius, `overflow:
@@ -608,6 +594,57 @@ max-w-[1200px]` column inside it. Pages that fill the sheet themselves pass **`f
 `main` then drops its padding and its scrollbar (`overflow-hidden`) and the page bands the
 space itself. Chat, Issues, Org and the full-screen session detail do this — that, not a
 negative margin, is how they sit flush against the sheet's edges.
+
+### The phone's bottom menu
+
+Below `md` there is no SideNav and no drawer: `components/console/PhoneMenu.tsx` floats over
+the page. 「首页」 is leftmost and 「更多」 rightmost; between them sit up to three
+destinations the user picks (default Chat, Board, Devices), stored per browser under
+`agentre.console.phoneMenu` (`lib/phoneMenu.ts`: unknown and repeated entries are skipped,
+an unreadable value means the default, an empty list is a valid choice).
+
+- **`/more`** (`pages/More.tsx`): account, every destination not on the menu (reviews waiting,
+  devices online/total, apps waiting), then theme and language. **`/more/menu`**
+  (`pages/EditMenu.tsx`) adds, removes, moves up and resets; changes apply at once. Both
+  redirect to `/home` at desktop width.
+- **Where it shows:** `/home`, `/more`, `/more/menu`, `/account` and each destination's
+  top-level path (`hasPhoneMenu`). Not on deeper paths, on an `immersive` page or a page
+  passing `phoneMenu={false}`, while the soft keyboard is up, or under an overlay. The shell
+  sets `--phone-menu-clearance` so scrolled content clears it.
+- **Switching:** menu destinations replace each other in history; a page opened from Home or
+  「更多」 pushes one entry, keeps the mark there and gets a back button
+  (`console/phoneNav.ts`; a page not on the menu and opened directly belongs to 「更多」).
+  Tapping the current page scrolls to the top, and each top-level page keeps its scroll and
+  filters (`console/phoneScroll.ts`, `lib/keptState.ts`).
+- **Numbers:** Home carries the waiting count (not while on it), Apps its pending count, and
+  「更多」 a dot when Apps is waiting and not on the menu.
+- **Geometry:** `popover` pill above the home indicator, cells at least 44px, width by cell
+  count so five fit 320px.
+
+`phone-menu.test.tsx` pins the behaviour; `app-routes.test.tsx` pins that `/` lands on `/home` at
+every width. The admin console keeps its own drawer (`admin-shell.test.tsx`).
+
+### Home (`/home`)
+
+`pages/Home.tsx` is the landing page at every width (`/` and login go there). Top to bottom:
+
+- **「要做什么？」** (`newconv/HomeComposer.tsx`): one row with the Agent's avatar, or the
+  kept draft. On desktop it opens in place into `DraftSession` (`variant="inline"`), closing
+  on Esc or an outside press only while empty; on a phone it opens `/chat?compose=1`.
+- **Title and waiting cards.** 「N 件事等你」 counts waiting conversations on online devices
+  plus reviews that need you; no unread, and no number unless both were read in full. The
+  cards are the shared `AttentionQueue` (at most 20, offline ones last), fed by
+  `hooks/use-attention-items.ts` over `lib/attentionFeed.ts`, which reads each online device
+  only while the page is visible. Stored content shows first and is read-only until current.
+- **New results** (failed-and-unseen or unread, from the 50 latest conversations) and
+  **in progress** (running or background work, not waiting): at most 3 rows each on desktop,
+  5 on a phone, where each block folds. An empty block is not drawn.
+- **Desktop only:** devices, today's automations (absent when none) and usage (absent with
+  activity statistics off), from `pages/home/OverviewBlocks.tsx`.
+
+Each block fails and retries on its own. An account with no device that runs sessions sees
+only 「先连上一台设备」. Desktop restores the scroll position on return. `home-page.test.tsx`,
+`home-composer.test.tsx` and `attention-items.test.tsx` pin this.
 
 ### Overview (board `r5xRl` / `XwJfx` dark)
 
@@ -737,7 +774,7 @@ column and no persistent "撤销这台设备" explainer card**.
 - TopBar: nothing of its own. The total is the SideNav's Devices meta, and "is a machine
   online" is what every row on this page already answers.
 
-### Chat (desktop `X9Mjl` / `uqEha` / `kpP7A`, mobile `IC5sH` / `C87ty` / `j571mC` / `eh9zO`)
+### Chat (desktop `X9Mjl` / `uqEha`, mobile `IC5sH` / `C87ty` / `j571mC` / `eh9zO`)
 
 The desktop form fills the shell's work area (`AppShell` gets `flush ownHeader` and an
 `index`, so there is no padding to cancel, no negative margin, and no shell TopBar — see
@@ -748,8 +785,8 @@ The desktop form fills the shell's work area (`AppShell` gets `flush ownHeader` 
   sheet. 320px is its starting width, draggable between 220 and 640 and remembered per
   machine. Its header is a 56px band (`h-14 shrink-0`, the same height as the detail
   header) with no line under it — whitespace separates it from the list: a **real search
-  input** plus a 30px "new conversation" button (`chat.startNew`) that hands the **right
-  pane** over to the agent picker. The list scrolls below it, and it never grows a row for a
+  input** plus a 30px "new conversation" button (`chat.startNew`) that puts the **right
+  pane** back on the new-conversation page. The list scrolls below it, and it never grows a row for a
   conversation that has not been started — a draft is not a session.
 - **The search box** is the shared `SearchInput`, labelled `chat.searchSessions` ("Search
   conversations"), a fill with no edge like every field. The copy says "conversations", not
@@ -759,33 +796,25 @@ The desktop form fills the shell's work area (`AppShell` gets `flush ownHeader` 
   `SessionDetailView` (`form="embedded"`) — the same implementation the mobile full-screen
   detail uses, so status, transcript, approval and composer behaviour are shared, never a
   static placeholder. Which conversation is open is the address, `/chat/:conversationId`
-  (plus `?device=` for one not saved to the account). With nothing selected (or no sessions) it shows
-  the `kpP7A` empty state. Its secondary exit stays on this page: with an online machine on the
-  account it is 「按机器看设备上的对话」 (`setAxis("machine")`, on desktop and mobile alike); with none
-  it is 「添加设备」 linking to `/devices`. Both read the device list the shell already fetched — the
-  empty state adds no request. Starting a new conversation takes over this same pane — first
-  `NewConversationPane` (pick an agent), then `DraftSession` (a conversation with nothing
-  said yet). **Desktop needs no dialog**: this pane was already idle, and covering the screen
-  to ask one question costs more than filling the space that was already there.
-  `DraftSession`'s top band **is** the detail's band (the same `SessionHeaderBand`), so
-  `chat-chrome` is not drawn above it — sending the first message swaps content inside one
-  56px band instead of collapsing two into one. None of these panes (`NewConversationPane`,
-  `ProjectAgentPane`, `DraftSession`) paints a background or a `bg-card` band of its own:
-  they are the detail, and the detail is the sheet.
-  Its title reads `New chat · <agent>` until the message is handed off, then becomes
-  `deriveTitle(message)` — the same value dispatch puts on the wire and the landed detail
-  shows, so the title does not change again when the real detail takes over.
-- TopBar: nothing of its own. The bare count moved to the SideNav badge, "find
-  conversations on your devices" is gone — the machine axis answers that question **on this
-  page**, and its online group headers carry a 「在这台机器上找」 affordance — and the
-  Fresh dot went with the rest of them (see [TopBar](#the-console-shell)).
+  (plus `?device=` for one not saved to the account).
+- **Nothing selected = the new-conversation page** (`newconv/DraftSession.tsx`, no dialog):
+  a centred title and the composer, with Agent, project, device and model changed inside it
+  without touching the text. Below it `pages/chat/IdleAttention.tsx` shows the waiting cards,
+  or up to three new results when nothing is waiting, and folds once you type. Group "+"
+  buttons preselect their Agent or project. Sending turns the top band into the detail's
+  `SessionHeaderBand`, titled `deriveTitle(message)` — the value dispatch puts on the wire —
+  so the landed detail does not move or retitle. The page paints no background of its own.
+  `new-conversation-page.test.tsx` pins it.
+- TopBar: nothing of its own. The machine axis finds conversations on your devices **on this
+  page**; its online group headers carry a 「在这台机器上找」 affordance.
 - **Mobile** keeps the list → detail flow, never the two-pane layout (spec 2026-11-05
-  "首页（对话列表）"). The index page owns its top band (`ownHeader`): ☰ · scope name ⌄ with a
+  "首页（对话列表）"). The index page owns its top band (`ownHeader`): scope name ⌄ with a
   one-line status subtitle · ⌕ · ✎ (new chat — there is no FAB). Under it the filter chips
   (All / Needs you / Running / Unread, counts only when > 0) and the list grouped by
   `phaseSections` (Needs you → Running → Today → Earlier) in `SessionRow variant="phone"` rows;
-  the scope title raises the `ScopeList` sheet (project / Agent / machine). Picking an agent in
-  the ✎ sheet replaces the whole screen with `DraftSession`, laid out like the detail page.
+  the scope title raises the `ScopeList` sheet (project / Agent / machine). ✎ opens the
+  full-screen `DraftSession` as its own history entry, laid out like the detail page; back
+  returns to where it was opened from.
 
   Viewing a saved conversation opens `/chat/:conversationId` as a full-screen detail page
   (`AppShell immersive`, no TopBar, safe-area insets in `main`). The new-chat
@@ -926,8 +955,8 @@ desktop app group and draw a conversation the same way.
   and written by `POST /v1/agent-sessions/read` when you open a conversation **and again at
   every turn boundary while it stays open** — a single stamp taken at open is overtaken by the
   very turn you are watching finish, and the row you are reading goes unread in front of you.
-  A conversation you have read but which is parked waiting for input is not unread, so the
-  SideNav badge counts both while the chip counts unread only. The chip shows an amber count
+  A conversation you have read but which is parked waiting for input is not unread: it counts
+  on Home, not on this chip. The chip shows an amber count
   (`bg-status-waiting text-status-waiting-foreground`) when unread > 0, whichever chip is
   selected. The only place the predicate runs client-side is the machine axis (that list
   comes live off the device and never passed through the server), and there it carries one
@@ -977,7 +1006,7 @@ this with one column at a time (index → detail → back).
 ### Settings
 
 `/settings` is the last desktop SideNav destination and is also linked from `UserMenu`;
-it is reachable from the mobile drawer's "More" section. The page has three sections —
+on a phone it is on 「更多」 unless put on the bottom menu. The page has three sections —
 **LLM providers**, **Engine profiles** and **Privacy**. The first two are the shared
 `@agentre-hub/agentre-ui` engine panels (`LlmProvidersPanel`, `EngineProfilesPanel`); this host
 supplies only the account shell, section navigation, sync notice and `EngineSettingsPorts`
@@ -1039,19 +1068,19 @@ session cards that render account session details.
 | Formal UI vs design commentary | Only elements that serve a real task with real data and real actions enter the product; notes/callouts/rule lines/explainer cards are deleted from the contract | The boards mix product and review commentary; only the four-part test above separates them |
 | Shared console primitives | The repeated shapes (nav item, nav badge, status pill, metric, empty state, inline empty) are one implementation in `components/console/`; pages compose, never re-measure | A single contract stops per-page drift and lets pages be built in parallel |
 | One index on both forms | Desktop and mobile render the same `SessionIndex` — same axes, same groups, same shared row; mobile only adds a localized status label at the row end | The shared dot's accessible name is an English status code, so a phone row needs one visible localized status; on the 320px desktop column the dot carries it and a second badge only narrows the row |
-| Mobile navigation is a left drawer of real destinations, not a mirror of desktop | Below `md` the SideNav is replaced by a ☰ drawer: Chat / Board / Agents & org / Devices, then Activity stats / Settings under "More", theme and language at the bottom (spec 2026-11-05) | Five bottom tabs took permanent screen height and had no "needs you" entry point; the drawer keeps every destination one tap away on a chat-first phone shell |
+| Mobile navigation is a floating bottom menu the user edits | Home and 「更多」 are fixed, up to three destinations between them are chosen per browser (spec 2026-12-23) | A drawer made every page change two taps; the floating bar carries the waiting number and the user decides how much of it there is |
 | Honest empty states | `—` in tiles and data-less cards, and the shared `EmptyState` in data-less sections; a missing source renders the real layout, never a fabricated number | A made-up number reads as a product promise that has to be un-made later |
-| The overview is stats-first | `GET /v1/stats/overview` backs all four tiles, the heatmap and the three distributions; the action strip moved to the SideNav badge and the three data-less cards are gone | Two of four tiles rendered `—` and half the page said "no data"; the endpoint made the honest layout possible, and a page whose job is to say "here is what happened" should not be mostly absence |
+| The overview is stats-first | `GET /v1/stats/overview` backs all four tiles, the heatmap and the three distributions; waiting actions live on Home and the three data-less cards are gone | Two of four tiles rendered `—` and half the page said "no data"; the endpoint made the honest layout possible, and a page whose job is to say "here is what happened" should not be mostly absence |
 | A failed stats fetch is not a summary of zeros | The whole stats area is replaced by an alert with a real Retry plus a warn `EmptyState` naming what is unaffected | Zeros are a claim the user cannot falsify; "could not load" is one they can act on |
 | The heatmap skeleton is the heatmap | Before data arrives the same grid is already painted in `heat-0` | An 845px block that appears at fetch time shoves the whole page down once per visit |
 | Never fake a backend | Only actions with a real endpoint exist: revoke on devices, allow/deny/reply in the session detail, save/delete on the list — **no rename, no delete, no fake success, no disabled-looking future controls**. No audit route, nav item, or dead "go to audit" link | A button that claims success it cannot deliver is worse than no button |
 | Revoke lives in the row menu | Revoke is a shared-package `DropdownMenu` item → confirm `Dialog` → real `POST /v1/oauth/token/revoke`, with failure keeping the dialog and success refreshing the list; no persistent explainer card | A dangerous action must be discoverable without dominating the page |
-| Desktop chat embeds the real detail | The right pane renders `SessionDetailView` (`form="embedded"`), the same implementation the mobile full-screen detail at `/chat/:conversationId` uses; unselected shows the `kpP7A` empty state | A static placeholder would drift from the real page; one implementation keeps relay/approval/composer behaviour shared |
+| Desktop chat embeds the real detail | The right pane renders `SessionDetailView` (`form="embedded"`), the same implementation the mobile full-screen detail at `/chat/:conversationId` uses; unselected is the new-conversation page | A static placeholder would drift from the real page; one implementation keeps relay/approval/composer behaviour shared |
 | Search is honest | Chat's list search really filters rows, server-side and by title only, and its copy says exactly that | A search affordance that promises more than it matches is a fake control either way |
 | Unread is a real column, not a relabel | `last_read_at` on the mirror row; opening a conversation writes it, and so does every turn that lands while it is open; the chip filters on `last_message_at > last_read_at` | "Unread" over a waiting-for-input predicate would be a relabel; a real read state makes the name true, and it matches what the desktop app already means by "unread" |
 | The composer is pinned, not appended | `SessionDetailView` bands header / transcript / composer; only the middle scrolls, and `AppShell` stops the page scrolling at all | Measured: 2145px page against a 900px viewport put the input 1245px below the fold, and the transcript kept growing under it |
 | The placeholder states capabilities, not a backend | `AIChatInput` derives it from what this render wired up; the host passes no `placeholder` | A `backendType` table promises `@ / !` to hosts that wired neither — the desktop app had a call site hand-writing a replacement string for exactly that reason |
-| The frame is one surface, not three | Nav, TopBar and the mobile drawer are all `bg-chrome`; the work area is `sheet` | Borderless redesign (spec 2026-10-15): a nav `--sidebar` plus a `bg-card` bar left two surfaces that had to be told apart with lines |
+| The frame is one surface, not three | Nav, TopBar and the admin console's phone drawer are all `bg-chrome`; the work area is `sheet` | Borderless redesign (spec 2026-10-15): a nav `--sidebar` plus a `bg-card` bar left two surfaces that had to be told apart with lines |
 | Shell data is best-effort | Badge, Meta and Account render only when their source resolves | The shell must not block the page on a number it cannot get |
 
 ## Theming
@@ -1090,7 +1119,7 @@ Both form factors are supported, so build mobile-first and add `sm:`/`md:` upwar
   without the shell. Do not add a `min-h-screen` inside main: main is already the viewport
   minus the bars, so such a child only gives every page a scrollbar worth the TopBar.
 - **The console's mobile form is a different tree, not a squeezed desktop.** Below `md` the
-  SideNav is replaced by the ☰ left drawer of real destinations; device and chat
+  SideNav is replaced by the floating bottom menu; device and chat
   rows regroup (devices by their own mobile row shape, chat by status); Overview's stat
   grid goes 2-up and its two-column row stacks.
   Each page reorders without horizontal overflow (`overview.test.tsx`).
@@ -1212,16 +1241,17 @@ original address; a 5xx switches it to the server variant. Its 「重试」 butt
 **The boot shell covers the screen until the app's first real screen is painted.**
 `index.html` carries `#boot-shell`, outside `#root` and fixed above it. It has the shape
 of the page being opened, picked from the address by the head script before first paint
-(`<html data-boot>`, matched case-insensitively against the routes in `App.tsx`): the
-conversation index for `/chat` (the phone home, with the real title 「全部」 and the real
-filter chips, the `SessionRowSkeleton` phone geometry and a progress line on the header's
-bottom edge); a conversation for `/chat/<id>` (back, `TranscriptSkeleton`, the touch
-composer); a `PhonePageHeader`-shaped header and cards for the other console pages (back
-instead of ☰ on `/devices/<id>` and `/account`); and only the `chrome` background for the
-public pages and unknown addresses, which render in `AuthLayout`. `/` is the index on a
-phone and the overview at desktop width, as `HomeRedirect` decides. At desktop width it
-draws the rail (56px when `agentre.console.navCollapsed` says collapsed) and the content
-sheet, plus the index column on `/chat` at the width stored in `agentre.sidebarWidth.chat`.
+(`<html data-boot>`, matched case-insensitively against the routes in `App.tsx`): home for
+`/` and `/home` (the composer row, a title, a card and rows); the conversation index for
+`/chat` (the real title 「全部」 and the real filter chips, the `SessionRowSkeleton` phone
+geometry and a progress line on the header's bottom edge); a conversation for `/chat/<id>`
+(back, `TranscriptSkeleton`, the touch composer); a `PhonePageHeader`-shaped header and cards
+for the other console pages; and only the `chrome` background for the public pages and
+unknown addresses, which render in `AuthLayout`. On a phone it also draws the bottom menu
+with the stored number of cells (`data-boot-menu`) on top-level addresses, and the header's
+back button on pages that are not on it (`data-boot-sub`). At desktop width it draws the
+rail (56px when `agentre.console.navCollapsed` says collapsed) and the content sheet, plus
+the index column on `/chat` at the width stored in `agentre.sidebarWidth.chat`.
 Its words follow the app's language detection order (`?lang=`, `agentre.lang`, the
 browser). Its geometry is measured against those real components; when one of them
 changes shape, change the shell with it. An inline script removes it two
@@ -1419,10 +1449,9 @@ Two kits come out of `@agentre-hub/agentre-ui`, and which one you reach for is n
 matter of taste:
 
 - **`DialogShell` — use this for anything new.** It is the spec below.
-- The bare `Dialog` / `DialogContent` primitives — the older single-size shell. One place
-  still reaches for them, and deliberately: `NewConversationSheet` wants a bottom sheet at
-  **every** width, while `DialogShell`'s sheet form only holds below `sm:`. That is a
-  reason, not debt. Anywhere else, use `DialogShell`.
+- The bare `Dialog` / `DialogContent` primitives — the older single-size shell. Still used by
+  `MobileDrawer` (which repositions it into a side drawer), the board's label panel
+  (`pages/Issues.tsx`) and `pages/issues/TaskFormDialog.tsx`. Use `DialogShell` elsewhere.
 
 ### The spec
 
@@ -1489,10 +1518,10 @@ real device.
 ## Async state
 
 **There is no shared query layer.** Each page or feature hook owns its own `loading` /
-`error` state and calls `api()` directly. The exception is the four account rosters that
-one screen asks for from several places — devices, agents, projects and the "needs you"
-count. They go through `frontend/src/lib/rosterFetch.ts` (`deviceRoster`, `agentRoster`,
-`projectRoster`, `attentionRoster`): callers at the same moment share one in-flight
+`error` state and calls `api()` directly. The exception is the lists that are asked for from
+several places or painted from the last stored copy — devices, agents, projects, the waiting
+count, Home's sources and the like. They go through `frontend/src/lib/rosterFetch.ts`
+(`createRoster`; `useLiveRoster` is the page-side reader): callers at the same moment share one in-flight
 request, and a result is reused for 10 seconds. It is deliberately not a library or a
 cache of arbitrary endpoints, and its invalidation is part of the contract — the matching
 account-channel signal (`use-account-channel` invalidates before it wakes subscribers),
@@ -1507,25 +1536,23 @@ it prevents. Mount-guard + loading + error are deliberately *not* folded into a 
 read hook: `Promise.all`, relay calls and post-success work each need a different shape,
 and forcing them through one only adds a shell.
 
-**Pending → empty → data, at the container that changed.** `ProjectAgentPane`:
+**Pending → empty → data, at the container that changed.** `Account`'s passkey card:
 
 ```tsx
-<nav aria-label={t('chat.projects')} aria-busy={projectsPending || undefined}>
-  {projectsPending ? (
-    <ProjectTreeSkeleton stacked={stacked} />
-  ) : ordered.length === 0 ? (
-    <p className="px-2 py-1.5 text-[11.5px] text-muted-foreground">
-      {t('chat.noProjects')}
-    </p>
-  ) : (
-    ordered.map(/* … */)
-  )}
-</nav>
+{passkeysError ? (
+  <CardLoadError /* … */ />
+) : passkeys === null ? (
+  <CardListSkeleton rows={2} />
+) : passkeys.length === 0 ? (
+  <EmptyState /* … */ />
+) : (
+  <ul className="flex flex-col gap-1">{/* … */}</ul>
+)}
 ```
 
 **Skeleton for a first paint, spinner for something in flight.** A list or grid whose
-shape is already known paints that shape — `SessionListSkeleton`, `AgentPickList`,
-`ProjectTreeSkeleton`, `DeviceListSkeleton`, `CardListSkeleton`, `OrgIndexSkeleton`,
+shape is already known paints that shape — `SessionRowSkeleton`, `SessionLinesSkeleton`,
+`DeviceListSkeleton`, `CardListSkeleton`, `OrgIndexSkeleton`,
 `OrgDetailSkeleton`, `ActivityStatsSkeleton`, the `Overview` tiles and heatmap. A spinner
 is only ever a small marker on a live control or status: `SessionConnectionIndicator`, the
 transient state in `SessionIndex`, `OrgDetailHeader`'s save state, `DialogShellSubmit busy`,
@@ -1599,7 +1626,7 @@ what the reader wrote, and offer the retry.
 **Never encode meaning in colour alone.** Selection carries `aria-pressed`
 (`AddDeviceGuide`'s device/OS buttons, the `SessionIndex` filter, the `Overview` range),
 position in a flow carries `aria-current` (`"step"` on `AddDeviceGuide`'s step bar,
-`"true"` on `ProjectAgentPane`'s project tree), and a collapsible row carries
+`"page"` on the bottom menu's marked item), and a collapsible row carries
 `aria-expanded` (`Devices`, `Account`).
 
 **A control with nothing behind it is not rendered** — not as a disabled button, and not
@@ -1619,8 +1646,7 @@ When the change has no visible text of its own, add an `sr-only` announcer, as
 `DeviceApproval` does.
 
 **Fetching is announced once, by the container being filled.** `aria-busy` sits on that
-region — `ProjectAgentPane`'s nav and list, `SessionScrollBody`, `Chat`'s panes,
-`NewConversationSheet`, `NewConversationPane`, the `Overview` tile grid and its three
+region — Home's title, the new-conversation page, `SessionScrollBody`, `Chat`'s panes, the `Overview` tile grid and its three
 distribution cards, the device list and each expanded device panel, `Account`'s two cards,
 the privacy panel, `Org`'s index and detail columns, and the group overflow popover — and
 the skeleton inside it stays silent. A dozen grey bars read aloud add nothing the container

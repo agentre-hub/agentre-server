@@ -5,10 +5,15 @@ import {
 } from "@agentre-hub/agentre-wire";
 import {
   AgentAvatar,
+  AgentPickerChip,
+  ComposerOptionsButton,
+  fallbackPermissionModeMetaUI,
   MESSAGE_AVATAR_CLASS,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
+  PERMISSION_MODE_META_UI,
+  PermissionModePill,
+  ProjectPickerChip,
+  RecentComboChips,
+  recordRecentCombo,
   type ChatComposerHandle,
   type ChatImageAttachment,
   recordRecentTarget,
@@ -23,34 +28,30 @@ import {
   normalizePermissionMode,
   resolveProviderPillState,
   resolveTextOnlyModelName,
-  StatusDot,
   type SessionHeaderMetaPart,
-  NewSessionDeviceLine,
+  NewSessionDeviceChip,
+  NewSessionDeviceProblem,
   type NewSessionAlternativeEngine,
   type NewSessionDeviceFix,
   type NewSessionDeviceView,
   type NewSessionPlanState,
   type PickerEngineSection,
+  useUiTranslation,
 } from "@agentre-hub/agentre-ui";
+import { Bot, ChevronLeft } from "lucide-react";
 import {
-  ArrowLeft,
-  ChevronLeft,
-  ChevronDown,
-  FolderTree,
-  Sparkles,
-} from "lucide-react";
-import {
-  type ComponentProps,
   type ReactNode,
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
-import { FailureNotice } from "@/components/console";
+import { EmptyState, FailureNotice } from "@/components/console";
 import type { ComposerSubmitHandle } from "@/components/session/SessionComposer";
 import SessionModelControl from "@/components/session/SessionModelControl";
 import SessionReasoningEffortControl from "@/components/session/SessionReasoningEffortControl";
@@ -60,7 +61,6 @@ import { useSessionCLIModel } from "@/components/session/useSessionCLIModel";
 import { useSessionComposerModule } from "@/components/session/useSessionComposerModule";
 import { useAccountChannel } from "@/hooks/use-account-channel";
 import { useAliveEffect } from "@/hooks/use-alive-effect";
-import { useBackDismiss } from "@/hooks/use-back-dismiss";
 import { useTriggerBackDismiss } from "@/hooks/use-trigger-back-dismiss";
 import { useIsMobile } from "@/components/use-is-mobile";
 import { useRelayChannel } from "@/hooks/use-relay";
@@ -71,7 +71,12 @@ import {
   type PermissionModeMeta,
 } from "@/lib/backendCapabilities";
 import { describeFailure } from "@/lib/describeFailure";
-import { NEW_CONVERSATION_DRAFT_KEY, type Draft } from "@/lib/drafts";
+import {
+  draftStore,
+  isEmptyDraft,
+  NEW_CONVERSATION_DRAFT_KEY,
+  type Draft,
+} from "@/lib/drafts";
 import { useEngineCatalog } from "@/lib/engineCatalog";
 import {
   deriveTitle,
@@ -84,69 +89,51 @@ import {
 } from "@/lib/dispatch";
 import { devicePagePath } from "@/lib/deviceFocus";
 import { updateProject } from "@/lib/projects";
-import { rememberAgent } from "@/lib/recentAgents";
 import { toAgentStatus } from "@/lib/sessionView";
 import { ensureRelayTicket } from "@/lib/relayTicket";
 
-import { FactRow, PhoneDraftBody, useComposerHasDraft } from "./PhoneDraft";
-import type { NewConvAgent, NewConvProject } from "./types";
-
-/** meta 行各段之间的点：排版符号不是文案，不进 i18n（与 AgentPickList 的 COUNT_SEPARATOR 同理）。 */
-const META_SEPARATOR = "·";
+import { toPickerAgents, toPickerProjects } from "./pickerOptions";
+import { canPickAgent, type NewConvAgent, type NewConvProject } from "./types";
+import { useDraftSelection, type DraftEntry } from "./useDraftSelection";
 
 /** 两格皆空 = 跟随 Agent 绑定。模块级常量：稳定的引用，不让 start 回调每次渲染换身份。 */
 const EMPTY_MODEL_TARGET: ModelTarget = { providerKey: "", modelKey: "" };
 
-/**
- * 一条还没发第一句的对话。
- *
- * 形态与真会话详情同一套骨架（头 / 空转录 / 输入框），因为它**就是**一条对话，
- * 只是还没说话——旧弹层把「第一句」做成一次性的单行输入，发完还要跳一次页，
- * 用户打字的地方和之后一直用的地方是两个东西。
- *
- * 「将在 X 上运行」与桌面端空会话态同一行（共享的 NewSessionDeviceLine）：一行小字
- * 加一枚可点的 chip，落在标题下面，不占顶栏。
- *
- * 派发前不落任何东西：没有草稿会话、左栏也不多一行——它还不是一条会话。
- */
-export function DraftSession({
-  agent,
-  agents,
-  projects,
-  initialProjectSyncId,
-  onStarted,
-  onBack,
-  onChangeRecipient,
-  initialDraft,
-  onDraftChange,
-  onOpenProjectPaths,
-  onProjectsChanged,
-}: {
-  agent: NewConvAgent;
-  /** 账号里全部 Agent，供输入框的 @ 菜单用（第一句同样能提及别人）。 */
+/** 一份名单读到哪了；失败时给重读的入口。 */
+export interface RosterStatus {
+  state: "ready" | "loading" | "failed";
+  onRetry?: () => void;
+}
+
+export interface DraftSessionProps {
+  /** 账号里全部 Agent：可选的那些，也供输入框的 @ 菜单用。 */
   agents: NewConvAgent[];
-  /** 账号项目树，只用来把 sync_id 翻成名字（派发计划里的项目只有名字，没有颜色）。 */
+  agentsStatus: RosterStatus;
+  /** 账号项目树。 */
   projects: NewConvProject[];
+  projectsStatus: RosterStatus;
+  /** 打开它的入口指定的 Agent 或项目；换一个对象就按它重新选，已写的内容不动。 */
+  entry: DraftEntry;
+  /** 变一次就把焦点放回输入框（已经在这一页时又点了「+」）。 */
+  focusToken?: number;
+  /** `inline` = 嵌在别的页里：没有标题与「最近用过」，高度随内容。 */
+  variant?: "page" | "inline";
   /**
-   * 开这条草稿时就已经定下的项目（项目组头上那颗 ＋ 走的正是这一条）。默认不指定
-   * ——从顶栏进来的是一条不钉项目的自由会话。仍然改得动：它是初值，不是锁。
+   * `agent` 是这条对话的 Agent：落地那一屏拿它当种子，不必再问一圈。`stillHere` 为假 =
+   * 发出期间人已经离开这一页，别再换掉他眼前的那一页。
    */
-  initialProjectSyncId?: string;
-  onStarted: (result: DispatchedSession) => void;
-  /** 移动端的返回；桌面右栏里不给（左栏一直都在，没有「返回」这一说）。 */
+  onStarted: (
+    result: DispatchedSession,
+    agent: NewConvAgent,
+    stillHere: boolean,
+  ) => void;
+  /** 手机页头的返回；不给就不画。 */
   onBack?: () => void;
-  /**
-   * 手机页头点收件人：回到「选 Agent」。由宿主就地切回挑选态——走 `?compose=1`
-   * 的话那条 effect 会用只剩 compose 的地址替掉当前地址，列表的范围随之丢掉。
-   */
-  onChangeRecipient?: () => void;
-  /** 换 Agent 时带过来的草稿（文字 + 图片），优先于库里存的那份。 */
-  initialDraft?: Draft;
-  /** 草稿每次变化都报上去，宿主换 Agent 时据此带走它。 */
-  onDraftChange?: (draft: Draft) => void;
+  /** 打开新建项目，建好后把它交回来选中；缺席 = 列表底部没有这一项。 */
+  onNewProject?: (created: (projectSyncId: string) => void) => void;
   /**
    * 无处可跑里「添加路径」：打开这个项目的设置并直落到那台设备的路径框（设备指纹）。
-   * 缺席 = 这一处没有项目设置可开，那颗按钮就不摆。
+   * 缺席 = 这一处没有项目设置可开。
    */
   onOpenProjectPaths?: (
     projectSyncId: string,
@@ -154,19 +141,81 @@ export function DraftSession({
   ) => void;
   /** 「设为项目默认设备」写成功后通知宿主重取项目树（默认设备在项目上）。 */
   onProjectsChanged?: () => void;
-}) {
+  /** 有没有写了一半的内容（正在发出的也算有）变了。 */
+  onEmptyChange?: (empty: boolean) => void;
+  /** 输入框下方的内容；写了字就收起、清空再出现。`active` = 此刻摆着。 */
+  below?: (active: boolean) => ReactNode;
+}
+
+/**
+ * 新建对话页（规格 2026-12-23-home-redesign「新建对话页」）：一条还没发第一句的对话。
+ *
+ * 输入框就是会话详情那一个，Agent、项目、设备与模型都在它里面改，改哪一样都不动已写
+ * 的内容。派发前不落任何东西：没有草稿会话、左栏也不多一行——它还不是一条会话。
+ */
+export function DraftSession({
+  agents,
+  agentsStatus,
+  projects,
+  projectsStatus,
+  entry,
+  focusToken = 0,
+  variant = "page",
+  onStarted,
+  onBack,
+  onNewProject,
+  onOpenProjectPaths,
+  onProjectsChanged,
+  onEmptyChange,
+  below,
+}: DraftSessionProps) {
   const { t } = useTranslation();
-  /**
-   * 移动端整屏：与会话详情的沉浸形态同一层头部（规格 2026-09-21-server-mobile-gaps
-   * 决策 3）。壳的顶栏与底部 tab 都不在，副行因此要说全 Agent · 项目 · 机器，且窄屏
-   * 只截断不收起；标题只写「新对话」，Agent 名已经在副行上。
-   */
   const oneRow = useIsMobile();
+  const inline = variant === "inline";
   const nav = useNavigate();
-  /** 输入框外面那一格：手机上靠它观察「有没有字」，决定空态收不收（见 useComposerHasDraft）。 */
-  const composerAreaRef = useRef<HTMLDivElement>(null);
-  const hasDraft = useComposerHasDraft(composerAreaRef);
+  const pickerAgents = useMemo(() => toPickerAgents(agents, t), [agents, t]);
+  const pickerProjects = useMemo(
+    () => toPickerProjects(projects, agents),
+    [projects, agents],
+  );
+  const selection = useDraftSelection({
+    entry,
+    agents: pickerAgents,
+    projects: pickerProjects,
+    settled: agentsStatus.state === "ready" && projectsStatus.state === "ready",
+  });
+  const agentSyncId = selection.agentId;
+  const projectSyncId = selection.projectId || null;
+  /** 选中的那个；还没有能用的 Agent 时是 undefined，此时能写不能发。 */
+  const agent = useMemo(
+    () => agents.find((a) => a.sync_id === agentSyncId),
+    [agents, agentSyncId],
+  );
+  const [hasDraft, setHasDraft] = useState(false);
+  const onDraftChange = useCallback(
+    (draft: Draft) => setHasDraft(!isEmptyDraft(draft)),
+    [],
+  );
   const composerModule = useSessionComposerModule();
+  /*
+    输入框那一块是晚到的。到的时候人若已经在搜索框里打字，或打开了一个选择层，就不去
+    抢焦点（选择层失焦会被关掉）。看和放在同一刻做：编辑器自己的自动聚焦晚一两帧，那
+    中间打开的选择层照样会被它关掉。
+  */
+  const [focusAtOpen] = useState(() => document.activeElement);
+  const rootRef = useRef<HTMLDivElement>(null);
+  /** 当场聚焦：编辑器自己的聚焦命令晚一帧，会关掉这期间又打开的选择层。 */
+  const focusComposer = useCallback(
+    () =>
+      rootRef.current
+        ?.querySelector<HTMLElement>("[contenteditable='true']")
+        ?.focus(),
+    [],
+  );
+  useEffect(() => {
+    if (!composerModule || focusIsTaken(focusAtOpen)) return;
+    focusComposer();
+  }, [composerModule, focusAtOpen, focusComposer]);
   /**
    * 输入框整条草稿的句柄（那句话 + 贴的图）。
    *
@@ -174,11 +223,21 @@ export function DraftSession({
    * `ChatComposer` 自己的 state 里 —— 用它还原,派发失败之后字回来了、图没回来。
    */
   const composerRef = useRef<ChatComposerHandle>(null);
+  /** 人还在不在这一页：派发要走一个来回，期间可能已经去了别处。 */
+  const hereRef = useRef(false);
+  useEffect(() => {
+    hereRef.current = true;
+    return () => {
+      hereRef.current = false;
+    };
+  }, []);
   /** 「重试」= 把输入框里此刻那一句再按一次发送（见 ComposerSubmitHandle）。 */
   const submitRef = useRef<ComposerSubmitHandle>(null);
-  const [projectSyncId, setProjectSyncId] = useState<string | null>(
-    initialProjectSyncId ?? null,
-  );
+  /** 刚建好的项目。对话框开着时焦点出不去：等它随这次更新关上，再放回输入框。 */
+  const [createdProject, setCreatedProject] = useState("");
+  useEffect(() => {
+    if (createdProject) focusComposer();
+  }, [createdProject, focusComposer]);
   /**
    * 「只影响这一次」手动指定的设备指纹；null = 由派发函数按顺序挑（手动 › 项目默认 ›
    * 账号设备顺序）。手动那台之后跑不了时服务端退回下一级，不用这边清。
@@ -217,15 +276,12 @@ export function DraftSession({
    * 上一组入参的响应晚于新的一组回来时，它带的 key 已经不是当前这组，覆盖不上。
    */
   /** 手动重试的轮次。并进 planKey：按一次就对不上，界面当场回到「还在算」。 */
-  /**
-   * 手机上「模型」那一行在输入框还是空胶囊时没有 pill 可点：每点一次加一，据此挂一只
-   * 开着选择器的实例（key 变就重挂重开）；选择器关掉时由它回调收掉（置 0）。
-   */
-  const [modelSheetToken, setModelSheetToken] = useState(0);
   const [planAttempt, setPlanAttempt] = useState(0);
-  const planKey = `${agent.sync_id}|${projectSyncId ?? ""}|${manualDevice ?? ""}|${engineSyncId ?? ""}|${planAttempt}`;
+  const planKey = `${agentSyncId}|${projectSyncId ?? ""}|${manualDevice ?? ""}|${engineSyncId ?? ""}|${planAttempt}`;
   const [planState, setPlanState] = useState<{
     key: string;
+    /** 这份计划是替哪个 Agent 算的。 */
+    agentSyncId?: string;
     plan?: DispatchPlan;
     error?: unknown;
   }>({ key: "" });
@@ -242,22 +298,23 @@ export function DraftSession({
 
   useAliveEffect(
     (alive) => {
+      if (!agentSyncId) return;
       void (async () => {
         try {
           const next = await fetchDispatchPlan({
-            agentSyncId: agent.sync_id,
+            agentSyncId,
             projectSyncId: projectSyncId ?? undefined,
             device: manualDevice ?? undefined,
             engineSyncId: engineSyncId ?? undefined,
           });
-          if (alive()) setPlanState({ key: planKey, plan: next });
+          if (alive()) setPlanState({ key: planKey, agentSyncId, plan: next });
         } catch (e: unknown) {
           if (alive()) setPlanState({ key: planKey, error: e });
         }
       })();
     },
     [
-      agent.sync_id,
+      agentSyncId,
       planKey,
       projectSyncId,
       manualDevice,
@@ -266,7 +323,7 @@ export function DraftSession({
     ],
   );
 
-  const settled = planState.key === planKey;
+  const settled = agentSyncId !== "" && planState.key === planKey;
   /**
    * 屏幕上摆的那一份：重算期间**留着上一份**，只把这一带标成 busy。
    *
@@ -276,9 +333,10 @@ export function DraftSession({
    * 整个右栏拆了重搭。
    *
    * 上一份仍然是**这个 Agent 在这台机器上**的答案，只是还没算进刚改的那一维；
-   * 新的一份一到就整份换掉。
+   * 新的一份一到就整份换掉。换了 Agent 就不是了：另一个 Agent 的设备与引擎不能摆着。
    */
-  const plan = planState.plan ?? null;
+  const plan =
+    planState.agentSyncId === agentSyncId ? (planState.plan ?? null) : null;
   const planError = settled ? (planState.error ?? null) : null;
 
   const chosen = plan?.chosen ?? null;
@@ -327,7 +385,23 @@ export function DraftSession({
    */
   const [reasoningEffort, setReasoningEffort] = useState("");
 
-  const probeKey = `${chosen?.device_fingerprint ?? ""}|${chosen?.runtime ?? ""}`;
+  /*
+    换了 Agent：模型、力度、权限与换用的引擎配置都是对着上一个 Agent 选的，回到新的
+    这一个的默认；上一次没发成的说明也不再成立。手动挑的设备留着，仍能用就还用它。
+  */
+  const [optionsAgent, setOptionsAgent] = useState(agentSyncId);
+  if (optionsAgent !== agentSyncId) {
+    setOptionsAgent(agentSyncId);
+    setEngineSyncId(null);
+    setPermissionModeMeta(undefined);
+    setPermissionMode("");
+    setModelTarget(null);
+    setSupportsReasoningEffort(false);
+    setReasoningEffort("");
+    setStartFailure(null);
+  }
+
+  const probeKey = `${agentSyncId}|${chosen?.device_fingerprint ?? ""}|${chosen?.runtime ?? ""}`;
   useAliveEffect(
     (alive) => {
       if (!client || relayState !== "connected" || !chosen?.runtime) return;
@@ -347,7 +421,7 @@ export function DraftSession({
           setPermissionModeMeta(null);
           setSupportsReasoningEffort(false);
         });
-      // probeKey 覆盖了 chosen 的两个字段：换机器 / 换运行时都要重问。
+      // probeKey 覆盖了 Agent 与 chosen 的两个字段：换 Agent / 机器 / 运行时都要重问。
     },
     [client, relayState, chosen?.runtime, probeKey],
   );
@@ -441,11 +515,11 @@ export function DraftSession({
     cli.clear();
   }
 
-  const project = useMemo(
+  const selectedProject = useMemo(
     () => projects.find((p) => p.sync_id === projectSyncId) ?? null,
     [projects, projectSyncId],
   );
-  const projectName = project?.name ?? null;
+  const projectName = selectedProject?.name ?? null;
   /**
    * 刚在弹层里「设为项目默认设备」的那一台：写成功后宿主重取项目树之前，这一屏先按它
    * 标「项目默认」（项目树那一份回来时两者一致）。
@@ -457,7 +531,7 @@ export function DraftSession({
   const projectDefault =
     defaultWritten && defaultWritten.project === projectSyncId
       ? defaultWritten.fingerprint
-      : (project?.default_device_fingerprint ?? "");
+      : (selectedProject?.default_device_fingerprint ?? "");
 
   /**
    * 无处可跑时找一份**能跑的**引擎配置（按引擎配置列表顺序第一份），点「这次改用」只改
@@ -477,7 +551,7 @@ export function DraftSession({
           if (profile.sync_id === blockedEngine) continue;
           try {
             const next = await fetchDispatchPlan({
-              agentSyncId: agent.sync_id,
+              agentSyncId,
               projectSyncId: projectSyncId ?? undefined,
               engineSyncId: profile.sync_id,
             });
@@ -499,12 +573,12 @@ export function DraftSession({
         }
       })();
     },
-    [agent.sync_id, profiles, blockedEngine, planKey, projectSyncId],
+    [agentSyncId, profiles, blockedEngine, planKey, projectSyncId],
   );
   const alternativeEngine =
     alternative && alternative.key === planKey ? alternative.engine : null;
 
-  /** 共享包「将在 [设备] 上运行」/「无处可跑」的入参：派发计划直接翻过去。 */
+  /** 共享包设备 chip /「没有设备能跑」的入参：派发计划直接翻过去。 */
   const deviceState: NewSessionPlanState = planError
     ? { kind: "failed" }
     : plan
@@ -547,24 +621,28 @@ export function DraftSession({
         void nav(devicePagePath(device.fingerprint));
         return;
       case "constraint":
-        void nav(`/org/agent/${agent.sync_id}`);
+        void nav(`/org/agent/${agentSyncId}`);
         return;
     }
   };
 
   /** 「只影响这一次」：手动挑的那台作为 ?device= 重算（cwd 只在 chosen 上）。 */
-  const deviceLineProps = {
+  const deviceProps = {
     state: deviceState,
-    agentName: agent.name,
+    agentName: agent?.name ?? "",
     projectName: projectName ?? undefined,
     projectDefault,
-    onPickDevice: (fingerprint: string) => setManualDevice(fingerprint),
+    onPickDevice: (fingerprint: string) => {
+      setManualDevice(fingerprint);
+      focusComposer();
+    },
     onSetProjectDefault: setProjectDefault,
     onFix: fixDevice,
     alternative: alternativeEngine,
     onUseAlternative: (id: string) => {
       setManualDevice(null);
-      setEngineSyncId(id === agent.engine?.sync_id ? null : id);
+      setEngineSyncId(id === agent?.engine?.sync_id ? null : id);
+      focusComposer();
     },
     onRetry: () => setPlanAttempt((k) => k + 1),
   };
@@ -576,7 +654,7 @@ export function DraftSession({
   const engineSection = useMemo<PickerEngineSection | undefined>(() => {
     const selected = plan?.engine.sync_id;
     if (!selected || profiles.length === 0) return undefined;
-    const memberDefault = agent.engine?.sync_id || undefined;
+    const memberDefault = agent?.engine?.sync_id || undefined;
     return {
       options: profiles.map((b) => ({
         id: b.sync_id,
@@ -595,13 +673,14 @@ export function DraftSession({
         setEngineSyncId(id === memberDefault ? null : id);
       },
     };
-  }, [agent.engine?.sync_id, profiles, plan?.engine.sync_id, providers]);
+  }, [agent?.engine?.sync_id, profiles, plan?.engine.sync_id, providers]);
 
   const start = useCallback(
     async (message: string, images?: ChatImageAttachment[]) => {
       // 只贴图不打字同样算「说了一句」:提交键在有图时就是启用的,只认文本的话按
       // 下去一声不吭什么都没发生。会话详情那条路早就是这么判的。
-      if (!readyPlan?.chosen || (!message.trim() && !images?.length)) return;
+      if (!agent || !readyPlan?.chosen || (!message.trim() && !images?.length))
+        return;
       setStarting({ text: message, images });
       setStartFailure(null);
       try {
@@ -638,11 +717,19 @@ export function DraftSession({
           reasoningEffort: supportsReasoningEffort ? reasoningEffort : "",
         });
         // 记在派发**成功之后**：开不起来的那次不算「用过」。
-        rememberAgent(agent.sync_id);
+        recordRecentCombo({
+          agentId: agent.sync_id,
+          projectId: projectSyncId ?? "",
+        });
         // 挑的模型同一条规则：它此刻才随会话落库。本站选择器不分执行位置（空串）。
         recordRecentTarget("chat", "", effectiveTarget);
-        onStarted(out);
+        onStarted(out, agent, hereRef.current);
       } catch (e: unknown) {
+        // 人已经离开这一页：没有输入框可还，留作草稿，下次打开还在。
+        if (!hereRef.current) {
+          void keepUnsentDraft({ text: message, images: images ?? [] });
+          return;
+        }
         setStartFailure({ error: e, machine: readyPlan.chosen.device_name });
         // 提交那一刻输入框已经被清空，而占位是唯一显示这句话的地方——占位一撤，
         // 用户写的整段话就没了。把它还回输入框：字留在屏幕上、改得动、重发只差
@@ -655,7 +742,8 @@ export function DraftSession({
       }
     },
     [
-      agent.sync_id,
+      agent,
+      projectSyncId,
       cli.choice,
       cli.enabled,
       client,
@@ -684,42 +772,523 @@ export function DraftSession({
     [agents],
   );
 
-  /*
-    meta 行：与详情那条同序（Agent → 项目），说得出哪几维就摆哪几维。桌面上机器不进
-    这一行——它在下面那枚可点的 chip 上，而那枚 chip 是**选择器**，不是一段陈述（桌面
-    端空会话态同此：机器在 NewSessionDeviceLine 上，不在头部）。移动端这一层就是
-    整屏唯一的头部，副行与详情同样说到机器（派发选中的设备必然可用，即在线）。
-  */
-  const phoneMeta: SessionHeaderMetaPart[] = [
-    {
-      key: "status",
-      node: (
-        <span
-          data-testid="draft-header-status"
-          className="inline-flex min-w-0 items-center gap-1.5"
-        >
-          {/* 「在线」与首页副行同一枚绿点；字已经说了在线，点只是装饰，不另念状态名。 */}
-          {chosen && (
-            <StatusDot
-              status="running"
-              size="xs"
-              aria-hidden="true"
-              aria-label={undefined}
-            />
-          )}
-          <span className="truncate">
-            {chosen
-              ? t("chat.draftOnline")
-              : planError || (settled && plan)
-                ? t("overview.noAvailableTarget")
-                : t("common.loading")}
-          </span>
-        </span>
+  const empty = !hasDraft && starting === null;
+  const onEmptyChangeRef = useRef(onEmptyChange);
+  useEffect(() => {
+    onEmptyChangeRef.current = onEmptyChange;
+  });
+  useEffect(() => onEmptyChangeRef.current?.(empty), [empty]);
+
+  const seenFocusToken = useRef(focusToken);
+  useEffect(() => {
+    if (seenFocusToken.current === focusToken) return;
+    seenFocusToken.current = focusToken;
+    submitRef.current?.focus();
+  }, [focusToken]);
+
+  /**
+   * 选择按钮与「模型与权限」画进输入框底栏的这两格（桌面宽度）。走 portal 是为了让它们
+   * 留在输入框的表单之外：弹层里按回车不会冒泡成提交，输入框也不用跟着重渲染。
+   */
+  const [chipSlot, setChipSlot] = useState<HTMLElement | null>(null);
+  const [optionsSlot, setOptionsSlot] = useState<HTMLElement | null>(null);
+  const leadingSlot = useMemo(
+    () => (
+      <div
+        ref={setChipSlot}
+        data-testid="composer-leading-controls"
+        // 放不下时让名字截断，发送键永远留在框内。
+        className="flex min-w-0 shrink-[999] items-center gap-0.5 [&_button]:min-w-0 [&_button]:shrink"
+      />
+    ),
+    [],
+  );
+  const trailingSlot = useMemo(
+    () => <div ref={setOptionsSlot} className="flex shrink-0 items-center" />,
+    [],
+  );
+
+  const busy = starting !== null;
+  // 交出去的那一段什么都改不了，选择按钮不摆。
+  // 选完就把焦点放回输入框，接着写；停在按钮上，再按空格会又打开它。
+  const chips = busy ? null : (
+    <>
+      <BackDismissTrigger>
+        <AgentPickerChip
+          agents={pickerAgents}
+          value={agentSyncId}
+          memberIds={
+            pickerProjects.find((p) => p.id === selection.projectId)?.memberIds
+          }
+          state={agents.length > 0 ? "ready" : agentsStatus.state}
+          onRetry={agentsStatus.onRetry}
+          onConfigure={(id) => void nav(`/org/agent/${id}`)}
+          onPick={(agentId) => {
+            selection.select({ agentId });
+            focusComposer();
+          }}
+          touch={oneRow}
+        />
+      </BackDismissTrigger>
+      <BackDismissTrigger>
+        <ProjectPickerChip
+          projects={pickerProjects}
+          value={selection.projectId}
+          state={projects.length > 0 ? "ready" : projectsStatus.state}
+          onRetry={projectsStatus.onRetry}
+          onCreate={
+            onNewProject &&
+            (() =>
+              onNewProject((projectId) => {
+                selection.selectCreated(projectId);
+                setCreatedProject(projectId);
+              }))
+          }
+          onPick={(projectId) => {
+            selection.select({ projectId });
+            focusComposer();
+          }}
+          touch={oneRow}
+        />
+      </BackDismissTrigger>
+      {agent && (
+        <BackDismissTrigger>
+          <NewSessionDeviceChip {...deviceProps} touch={oneRow} />
+        </BackDismissTrigger>
+      )}
+    </>
+  );
+
+  const modelPill = resolveProviderPillState({
+    boundProviderKey,
+    boundModelKey,
+    catalog,
+    target: effectiveTarget,
+  });
+  const engineOverride = engineSyncId
+    ? (engineProfile?.name ?? plan?.engine.name)
+    : undefined;
+  /** 这台机器上这个 Agent 的默认档：与它不同才算改过。 */
+  const defaultPermissionMode = permissionModeMeta
+    ? normalizePermissionMode(
+        "",
+        permissionModeMeta.allowedModes,
+        permissionModeMeta.defaultMode,
+        engineProfile?.config?.defaultPermissionMode,
+      )
+    : "";
+  /** 「模型与权限」里的几项；没有选中的机器就没有「哪个后端」这一问，整颗不摆。 */
+  const options = [];
+  if (chosen) {
+    options.push({
+      id: "model",
+      label: t("chat.newPage.optionModel"),
+      value: [
+        engineOverride,
+        (effectiveTarget.providerKey ? undefined : cli.pillState?.modelLabel) ||
+          modelPill.modelLabel ||
+          modelPill.providerLabel ||
+          chosen.runtime,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      changed:
+        !!engineSyncId ||
+        effectiveTarget.providerKey !== "" ||
+        cli.choice.mode !== "",
+      control: (
+        <SessionModelControl
+          backendType={chosen.runtime}
+          catalog={catalog}
+          engineSection={engineSection}
+          boundProviderKey={boundProviderKey}
+          boundModelKey={boundModelKey}
+          target={effectiveTarget}
+          onChange={changeModelTarget}
+          cliModels={cli.cliModels}
+          cliPillState={effectiveTarget.providerKey ? undefined : cli.pillState}
+          cliBound={{
+            resolutionLabel: cli.boundResolutionLabel,
+            modelId: cli.boundModelId,
+          }}
+          deviceLabel={chosen.device_name}
+        />
       ),
-    },
-    { key: "kind", node: <span>{t("chat.draftTitle")}</span> },
-  ];
-  const metaParts: SessionHeaderMetaPart[] = [
+    });
+    if (supportsReasoningEffort) {
+      options.push({
+        id: "reasoning",
+        label: t("chat.newPage.optionReasoning"),
+        value: reasoningEffort,
+        changed: reasoningEffort !== "",
+        control: (
+          <SessionReasoningEffortControl
+            value={reasoningEffort}
+            backendValue={profileReasoningEffort}
+            onChange={setReasoningEffort}
+          />
+        ),
+      });
+    }
+    if (permissionModeMeta === null) {
+      // 问不出档位：说明为什么这里空着，不冒充「没有权限门」。
+      options.push({
+        id: "permission",
+        label: t("chat.newPage.optionPermission"),
+        value: "",
+        changed: false,
+        control: (
+          <span
+            data-testid="composer-permission-slot"
+            className="text-2xs text-muted-foreground"
+          >
+            {t("session.composerControls.permissionUnavailable")}
+          </span>
+        ),
+      });
+    } else if (permissionModeMeta && permissionModeMeta.allowedModes.length) {
+      options.push({
+        id: "permission",
+        label: t("chat.newPage.optionPermission"),
+        value: (
+          PERMISSION_MODE_META_UI[effectivePermissionMode] ??
+          fallbackPermissionModeMetaUI(effectivePermissionMode)
+        ).label,
+        changed: effectivePermissionMode !== defaultPermissionMode,
+        control: (
+          <span data-testid="composer-permission-slot">
+            <PermissionModePill
+              mode={effectivePermissionMode}
+              modes={permissionModeMeta.order}
+              onSelect={setPermissionMode}
+              runtimeKey={chosen.runtime}
+              // 这条对话还没启动过：bypass 锁死规则的另一半在这里恒为假。
+              hasActiveSession={false}
+            />
+          </span>
+        ),
+      });
+    }
+  }
+  const optionsButton = busy ? null : (
+    <BackDismissTrigger>
+      <ComposerOptionsButton items={options} touch={oneRow} />
+    </BackDismissTrigger>
+  );
+
+  const recents = (
+    <RecentComboChips
+      layout={oneRow ? "rows" : "chips"}
+      combos={selection.recents}
+      agents={pickerAgents}
+      projects={pickerProjects}
+      selected={selection}
+      onPick={(combo) => {
+        selection.select(combo);
+        focusComposer();
+      }}
+    />
+  );
+
+  /** 「可能已经开始了」的出路：到列表里按这个 Agent 找那条对话。 */
+  const onCheckList = () =>
+    void nav(
+      `/chat?${new URLSearchParams({ axis: "agent", agent: agentSyncId })}`,
+      // 手机上这一页就是历史里的一格：换掉它，返回不会又回到这里。
+      { replace: oneRow },
+    );
+
+  const noAgents = agents.length === 0 && agentsStatus.state === "ready";
+  /*
+    交出去之后的标题就是那句话本身：派发送过线的、账号里落库的、落地后详情显示的都是
+    deriveTitle 算的这一个值，换成真详情时一个字都不动。只贴图时没有第一句话可派生。
+  */
+  const startedTitle = starting?.text.trim()
+    ? deriveTitle(starting.text)
+    : t("chat.newSessionTitle", { name: agent?.name ?? "" });
+
+  let header: ReactNode = null;
+  if (oneRow && !inline) {
+    header = (
+      <div
+        data-testid="draft-header"
+        // 与落地后的手机对话页头同高（52px）、同色、同一枚 ‹：换成真对话时页头不跳。
+        className="flex h-[52px] shrink-0 items-center gap-1 bg-sheet px-5"
+      >
+        {onBack && (
+          <button
+            type="button"
+            aria-label={t("chat.back")}
+            className="-ml-2 flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent"
+            onClick={onBack}
+          >
+            <ChevronLeft aria-hidden="true" className="size-5" />
+          </button>
+        )}
+        <h1 className="min-w-0 truncate text-prose font-semibold">
+          {starting ? startedTitle : t("chat.draftTitle")}
+        </h1>
+      </div>
+    );
+  } else if (starting && !inline) {
+    // 与会话详情同一副顶带（共享包的 SessionHeaderBand）：落地时转录不上跳。
+    header = (
+      <SessionHeaderBand
+        testId="draft-header"
+        metaTestId="draft-header-meta"
+        className="px-5"
+        title={startedTitle}
+        meta={startedMeta(agent, projectName)}
+      />
+    );
+  }
+
+  return (
+    <div
+      ref={rootRef}
+      data-testid="draft-session"
+      // 重算期间摆的还是上一份计划：读屏据此不把它当定论。
+      aria-busy={(agentSyncId !== "" && !settled) || undefined}
+      // 不自涂底色：与落地后的会话详情同一张纸——壳给的内容页（规格 2026-10-15）。
+      className={cn(
+        "flex min-h-0 flex-col",
+        !inline && "h-full",
+        !inline && !oneRow && !starting && "overflow-y-auto",
+      )}
+    >
+      {header}
+      {starting && agent ? (
+        <DraftPending
+          agent={agent}
+          text={starting.text}
+          images={starting.images}
+        />
+      ) : inline ? null : oneRow ? (
+        <div className="flex min-h-0 flex-1 flex-col justify-end overflow-y-auto px-2 pb-3">
+          {!noAgents && recents}
+        </div>
+      ) : (
+        // 离顶的距离是定值、不居中：下方的内容收起或出现时，正在写的输入框不挪。
+        <h1 className="shrink-0 px-7 pt-[16vh] pb-5 text-center text-2xl font-semibold">
+          {t("chat.newPage.heading")}
+        </h1>
+      )}
+
+      {/* 输入框恒在这个位置：从写到发出、换 Agent，它都不重挂。 */}
+      <div
+        className={cn(
+          "shrink-0",
+          !inline && (oneRow ? "px-3 pb-3" : "px-7"),
+          !inline && !oneRow && starting && "px-5 py-3",
+        )}
+      >
+        <div
+          className={cn(
+            "mx-auto flex w-full flex-col gap-2.5",
+            !inline && (starting ? "max-w-measure" : "max-w-2xl"),
+          )}
+        >
+          {noAgents ? (
+            <NoAgents touch={oneRow} />
+          ) : (
+            <>
+              {oneRow && !starting ? (
+                <div
+                  data-testid="draft-chips"
+                  className="-mx-3 flex items-center gap-2 overflow-x-auto px-3 scrollbar-none"
+                >
+                  {chips}
+                  {optionsButton}
+                </div>
+              ) : null}
+              {!oneRow && chipSlot ? createPortal(chips, chipSlot) : null}
+              {!oneRow && optionsSlot
+                ? createPortal(optionsButton, optionsSlot)
+                : null}
+              {/* 与会话详情**同一个**输入框组件：第一句和第二句是同一件事。backendType
+                  来自挑中的那一档：斜杠命令菜单按它过滤。 */}
+              {composerModule && (
+                <composerModule.default
+                  backendType={chosen?.runtime}
+                  // Skill 补全按这次挑出来的那台机器问，换一台就重问。
+                  agentSyncId={plan?.agent_sync_id}
+                  targetFingerprint={chosen?.device_fingerprint}
+                  cwd={chosen?.cwd}
+                  agents={mentionAgents}
+                  composerHandleRef={composerRef}
+                  submitHandleRef={submitRef}
+                  // 新对话草稿全账号一份：退出、重载都不丢，发出或清空才清除。
+                  draftKey={NEW_CONVERSATION_DRAFT_KEY}
+                  onDraftChange={onDraftChange}
+                  // 手机用触屏档（回车换行、空时胶囊），与对话页同一个输入框形态。
+                  touch={oneRow}
+                  disabled={busy}
+                  sending={busy}
+                  // 只认**这一组入参**算出来的计划：没选定、没有设备能跑、还在重算时
+                  // 都能写、不能发。
+                  sendBlocked={!readyPlan?.chosen}
+                  leadingSlot={oneRow ? null : leadingSlot}
+                  trailingSlot={oneRow ? null : trailingSlot}
+                  textOnlyModelName={textOnlyModelName}
+                  onSubmit={(text, images) => void start(text, images)}
+                  feedback={
+                    startFailure ? (
+                      <div
+                        role="alert"
+                        className="flex flex-wrap items-center gap-2 px-3.5 py-1.5 text-xs text-destructive-text"
+                      >
+                        {startFailure.error instanceof DispatchTimeoutError ? (
+                          // 派发等应答超时：那条对话可能已经在那台机器上开了。不给「重试」
+                          // （重发会铸新编号，一条变两条），引导去列表看；字已还回输入框，
+                          // 看过之后要重发仍是用户自己按发送。
+                          <>
+                            <span className="min-w-0">
+                              {t("chat.startMaybeStarted")}
+                            </span>
+                            <span className="flex-1" />
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              className={oneRow ? "min-h-11 px-4" : undefined}
+                              onClick={onCheckList}
+                            >
+                              {t("chat.startMaybeStartedAction")}
+                            </Button>
+                          </>
+                        ) : (
+                          <FailureNotice
+                            failure={describeFailure(startFailure.error, {
+                              t,
+                              what: t("chat.startFailedWhat", {
+                                machine: startFailure.machine,
+                              }),
+                              machine: startFailure.machine,
+                            })}
+                            // 计划重算期间这一条还交不出去，按钮先停着。
+                            retryDisabled={!readyPlan?.chosen}
+                            onRetry={() => submitRef.current?.submit()}
+                          />
+                        )}
+                      </div>
+                    ) : undefined
+                  }
+                />
+              )}
+              {planError ? (
+                // 取不到计划：这条 effect 只在入参变化时重跑，重试是唯一的就地出路。
+                <Alert variant="destructive" data-testid="draft-plan-failed">
+                  <AlertDescription className="flex min-w-0 flex-wrap items-center gap-3">
+                    <FailureNotice
+                      failure={describeFailure(planError, {
+                        t,
+                        what: t("chat.planFailedWhat"),
+                      })}
+                      onRetry={() => setPlanAttempt((k) => k + 1)}
+                    />
+                  </AlertDescription>
+                </Alert>
+              ) : (
+                <>
+                  <NewSessionDeviceProblem {...deviceProps} touch={oneRow} />
+                  {agent && plan && !chosen && plan.devices.length === 0 ? (
+                    <MissingStepLink agent={agent} touch={oneRow} />
+                  ) : null}
+                </>
+              )}
+              {!inline && !oneRow && !starting ? recents : null}
+            </>
+          )}
+        </div>
+      </div>
+
+      {below ? (
+        // 收起时只藏不拆：待处理卡片上写了一半的回复、展开的那一件都还在。
+        <div hidden={!empty} className="shrink-0 px-7 pt-8 pb-10">
+          <div className="mx-auto w-full max-w-2xl">{below(empty)}</div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** 没发出去的那一句放回新对话草稿；这期间又写了别的就不盖掉。 */
+async function keepUnsentDraft(draft: Draft): Promise<void> {
+  if (await draftStore.get(NEW_CONVERSATION_DRAFT_KEY)) return;
+  await draftStore.put(NEW_CONVERSATION_DRAFT_KEY, draft);
+}
+
+/** 包住一颗自己管开关的选择按钮：手机上弹层开着时系统返回先关它（D1）。 */
+function BackDismissTrigger({ children }: { children: ReactNode }) {
+  const [root, setRoot] = useState<HTMLElement | null>(null);
+  useTriggerBackDismiss(root, null);
+  return (
+    <span ref={setRoot} className="contents">
+      {children}
+    </span>
+  );
+}
+
+/**
+ * 焦点此刻是不是正被人用着。打开这一页的那个菜单（项目组的 ＋）自己还留着焦点，不算。
+ */
+function focusIsTaken(focusAtOpen: Element | null): boolean {
+  const active = document.activeElement;
+  if (active?.closest("input, textarea, [contenteditable='true']")) return true;
+  return (
+    active !== focusAtOpen &&
+    !!active?.closest("[role='dialog'], [role='menu'], [role='listbox']")
+  );
+}
+
+/** 派发计划一台设备都没列出来，就没有逐台的修复：给它缺的那一步的去处。 */
+function MissingStepLink({
+  agent,
+  touch,
+}: {
+  agent: NewConvAgent;
+  touch: boolean;
+}) {
+  const { t } = useTranslation();
+  const { t: tUi } = useUiTranslation();
+  const [to, label] = canPickAgent(agent)
+    ? ["/devices", t("chat.addDevice")]
+    : [`/org/agent/${agent.sync_id}`, tUi("newConversation.agent.configure")];
+  return (
+    <Button asChild variant="outline" size="xs" touch={touch} className="w-fit">
+      <Link to={to}>{label}</Link>
+    </Button>
+  );
+}
+
+/** 账号里一个 Agent 都没有：没有可以交代的对象，给去处而不是一个发不出去的输入框。 */
+function NoAgents({ touch }: { touch: boolean }) {
+  const { t } = useTranslation();
+  return (
+    <EmptyState
+      icon={Bot}
+      testId="draft-no-agents"
+      title={t("chat.noAgentsTitle")}
+      body={t("chat.noAgentsBody")}
+      action={
+        <Button
+          asChild
+          size={touch ? "lg" : "sm"}
+          className={touch ? "h-11" : undefined}
+        >
+          <Link to="/devices">{t("chat.noAgentsAction")}</Link>
+        </Button>
+      }
+    />
+  );
+}
+
+/** 交出去之后顶带的 meta 行：与详情那条同序（Agent → 项目），状态点已经转绿。 */
+function startedMeta(
+  agent: NewConvAgent | undefined,
+  projectName: string | null,
+): SessionHeaderMetaPart[] {
+  if (!agent) return [];
+  const parts: SessionHeaderMetaPart[] = [
     {
       key: "agent",
       node: (
@@ -727,15 +1296,11 @@ export function DraftSession({
           data-testid="draft-header-status"
           className="inline-flex shrink-0 items-center gap-1.5"
         >
-          {/* 小头像 + 角上的状态点，与详情那条同形。交出去那一刻就转绿：转录里三点
-              已经在转了，两处说的是同一件事；还没交出去是空闲，角上不挂点。 */}
           <SessionHeaderAgentMark
             name={agent.name}
             color={agent.avatar_color}
             iconKey={agent.avatar_icon}
-            status={toAgentStatus({
-              lifecycleState: starting ? "running" : "idle",
-            })}
+            status={toAgentStatus({ lifecycleState: "running" })}
             badgeTestId="draft-header-status-badge"
           />
           {agent.name}
@@ -744,448 +1309,15 @@ export function DraftSession({
     },
   ];
   if (projectName) {
-    metaParts.push({
+    parts.push({
       key: "project",
-      // 与详情那条同一个断点：项目在别处（下面那枚 chip、左栏的行上）还说得出。
+      // 与详情那条同一个断点。
       hideAt: "@max-[420px]/header:hidden",
-      // 长项目名截断而不挤掉邻段：声明可缩（共享包的段默认 shrink-0）。
       shrink: true,
       node: <span className="truncate">{projectName}</span>,
     });
   }
-
-  /*
-    手机的收件人页头（规格「新对话」）：与对话页页头同一副形（52px、顶带底色、返回在左），
-    中间是一颗按钮「头像 · 名字 ⌄ / 在线 · 新对话」，点开重新挑 Agent。
-    共享包的 SessionHeaderBand 标题只收字符串、装不下可点的收件人，所以这一副手摆。
-    重挑走已有的 `/chat?compose=1` 出口（Chat 按它直接进「选 Agent」弹层），不在这一层
-    另起一套：Chat 那边的落地种子认的是它自己手里挑中的那个 Agent。
-  */
-  const phoneHeader = (
-    <div
-      data-testid="draft-header"
-      // 与落地后的手机对话页头同高（52px）、同色（白底）、同一枚 ‹：草稿换成真对话时页头不跳。
-      className="flex h-[52px] shrink-0 items-center gap-1 bg-sheet px-5"
-    >
-      {onBack && (
-        <button
-          type="button"
-          aria-label={t("chat.back")}
-          className="-ml-2 flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent"
-          onClick={onBack}
-        >
-          <ChevronLeft aria-hidden="true" className="size-5" />
-        </button>
-      )}
-      <button
-        type="button"
-        data-testid="draft-recipient"
-        aria-label={t("chat.changeAgentAria", { name: agent.name })}
-        onClick={onChangeRecipient}
-        className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 text-left"
-      >
-        <AgentAvatar
-          name={agent.name}
-          color={agent.avatar_color}
-          iconKey={agent.avatar_icon}
-          size="md"
-        />
-        <span className="flex min-w-0 flex-col">
-          <span className="flex min-w-0 items-center gap-1 text-sm font-semibold leading-snug">
-            <span className="truncate">{agent.name}</span>
-            <ChevronDown
-              aria-hidden="true"
-              className="size-4 shrink-0 text-muted-foreground"
-            />
-          </span>
-          <span
-            data-testid="draft-header-meta"
-            className="mt-0.5 flex min-w-0 items-center gap-x-1.5 overflow-hidden font-mono text-2xs whitespace-nowrap text-muted-foreground"
-          >
-            {phoneMeta.map((part, i) => (
-              <span
-                key={part.key}
-                className="inline-flex min-w-0 items-center gap-x-1.5"
-              >
-                {i > 0 && (
-                  <span aria-hidden="true" className="text-border-strong">
-                    {META_SEPARATOR}
-                  </span>
-                )}
-                {part.node}
-              </span>
-            ))}
-          </span>
-        </span>
-      </button>
-    </div>
-  );
-
-  /**
-   * 计划走不下去的三种情形，桌面那一带与手机三行事实下面摆的是同一份：取不到计划给
-   * 重试（这条 effect 只在 agent/项目/执行档变化时重跑，没有这颗按钮的话用户唯一的
-   * 出路是去换个项目再换回来）；问到了但没挑出机器时，挑定的那台跑不了给「交回自动
-   * 挑」，一档都不可用逐档给原因。
-   */
-  const planFailed = planError ? (
-    <Alert variant="destructive" data-testid="draft-plan-failed">
-      <AlertDescription className="flex min-w-0 flex-wrap items-center gap-3">
-        <FailureNotice
-          failure={describeFailure(planError, {
-            t,
-            what: t("chat.planFailedWhat"),
-          })}
-          onRetry={() => setPlanAttempt((k) => k + 1)}
-        />
-      </AlertDescription>
-    </Alert>
-  ) : null;
-  /**
-   * 设备那一行（共享包）：有能跑的设备时是「将在 [设备] 上运行」，一台都不通过时是逐设备
-   * 原因与就地修复。手机上弹层开着时系统返回先关它（D1）。
-   */
-  const [deviceLineRoot, setDeviceLineRoot] = useState<HTMLElement | null>(
-    null,
-  );
-  useTriggerBackDismiss(deviceLineRoot, "new-session-device-chip", oneRow);
-  const deviceLine = (
-    <div ref={setDeviceLineRoot} data-testid="draft-device-line">
-      <NewSessionDeviceLine {...deviceLineProps} />
-    </div>
-  );
-
-  const renderModelControl = (
-    extra?: Partial<ComponentProps<typeof SessionModelControl>>,
-  ) =>
-    chosen ? (
-      <SessionModelControl
-        {...extra}
-        backendType={chosen.runtime}
-        catalog={catalog}
-        engineSection={engineSection}
-        boundProviderKey={boundProviderKey}
-        boundModelKey={boundModelKey}
-        target={effectiveTarget}
-        onChange={changeModelTarget}
-        cliModels={cli.cliModels}
-        cliPillState={effectiveTarget.providerKey ? undefined : cli.pillState}
-        cliBound={{
-          resolutionLabel: cli.boundResolutionLabel,
-          modelId: cli.boundModelId,
-        }}
-        deviceLabel={chosen.device_name}
-      />
-    ) : undefined;
-  const modelControlEl = renderModelControl();
-
-  /** 回到列表并按这个 Agent 收窄；先收掉草稿再改地址：Chat 的草稿态不随地址变，留着它会盖住列表。 */
-  const goToList = () => {
-    onBack?.();
-    void nav(
-      `/chat?${new URLSearchParams({ axis: "agent", agent: agent.sync_id })}`,
-    );
-  };
-  const onCheckList = goToList;
-
-  /** 手机的三行事实：每一行都可点，选择语义与桌面那两枚 chip 同一份。 */
-  const modelPill = resolveProviderPillState({
-    boundProviderKey,
-    boundModelKey,
-    catalog,
-    target: effectiveTarget,
-  });
-  const modelLabel =
-    (effectiveTarget.providerKey ? undefined : cli.pillState?.modelLabel) ||
-    modelPill.modelLabel ||
-    modelPill.providerLabel ||
-    chosen?.runtime ||
-    t("chat.draftModelDefault");
-  const phoneFacts = (
-    <>
-      {plan && chosen ? (
-        <ProjectChip
-          plan={plan}
-          projectSyncId={projectSyncId}
-          projectName={projectName}
-          onPick={setProjectSyncId}
-          trigger={
-            <FactRow
-              data-testid="draft-fact-project"
-              icon={<FolderTree aria-hidden="true" className="size-4" />}
-              label={t("chat.draftFactProject")}
-              value={projectName ?? t("chat.noProject")}
-            />
-          }
-        />
-      ) : (
-        <FactRow
-          data-testid="draft-fact-project"
-          disabled
-          icon={<FolderTree aria-hidden="true" className="size-4" />}
-          label={t("chat.draftFactProject")}
-          value={projectName ?? t("chat.noProject")}
-        />
-      )}
-      {/* 「运行在」那一行就是共享包的设备行：芯片与弹层同一份，触屏上照样点得开。 */}
-      <div
-        data-testid="draft-fact-target"
-        className="flex min-h-11 items-center justify-center"
-      >
-        {plan ? (
-          deviceLine
-        ) : (
-          <span className="text-xs text-muted-foreground">
-            {t("common.loading")}
-          </span>
-        )}
-      </div>
-      <FactRow
-        data-testid="draft-fact-model"
-        disabled={!chosen}
-        icon={<Sparkles aria-hidden="true" className="size-4" />}
-        label={t("chat.draftFactModel")}
-        value={<span className="truncate">{modelLabel}</span>}
-        // 模型选择器就是输入框底栏那颗 pill：这一行只是把它递到拇指够得着的地方。
-        onClick={() => {
-          const pill = composerAreaRef.current?.querySelector<HTMLElement>(
-            '[data-testid="composer-model-target"]',
-          );
-          // 输入框还是空胶囊时那颗 pill 没有渲染：不能指望点它，直接挂一只开着的选择器。
-          if (pill) pill.click();
-          else setModelSheetToken((n) => n + 1);
-        }}
-      />
-    </>
-  );
-
-  return (
-    <div
-      data-testid="draft-session"
-      // 不自涂底色：与落地后的会话详情同一张纸——壳给的内容页（规格 2026-10-15）。
-      className="flex h-full min-h-0 flex-col"
-    >
-      {/*
-        顶带与会话详情**是同一副**（共享包的 SessionHeaderBand）：固定 56px、顶带
-        底色、一行标题、一行 mono meta（Agent 那一段打头一枚小头像）。桌面端
-        chat-panel-header 的「四态同一副外壳」就是这一条 —— 这里此前是另一副（py-3 +
-        24px 头像），右栏顶上还另叠着一条 chat-chrome，第一句一发出去两条塌成一条，
-        转录整体上跳。草稿这条带**就是**右栏的顶带，与详情落地后那条同一个位置。
-      */}
-      {oneRow ? (
-        phoneHeader
-      ) : (
-        <SessionHeaderBand
-          testId="draft-header"
-          metaTestId="draft-header-meta"
-          className="px-5"
-          leading={
-            onBack && (
-              <button
-                type="button"
-                aria-label={t("chat.back")}
-                className="-ml-1 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent"
-                onClick={onBack}
-              >
-                <ArrowLeft aria-hidden="true" className="size-4" />
-              </button>
-            )
-          }
-          /*
-          标题：还没交出去时是「新对话 · <Agent>」（与桌面端 newSessionTitle 同一句），
-          交出去之后就换成**那句话本身**。第一句的标题由 deriveTitle 算，派发送过线
-          的、账号里落库的、以及右栏落地后详情显示的都是同一个值 —— 所以这一刻换上
-          去，右栏换成真详情时标题一个字都不动。
-        */
-          title={
-            // 只贴图不打字那一档没有「第一句话」可派生（`deriveTitle("")` 是空串），
-            // 照着它写的话标题槽整个空掉。这条对话此刻还没有别的名字,就还叫它开头
-            // 那个名字 —— 摆一个空标题不是更诚实,只是更少信息。
-            starting?.text.trim()
-              ? deriveTitle(starting.text)
-              : t("chat.newSessionTitle", { name: agent.name })
-          }
-          meta={metaParts}
-        />
-      )}
-
-      {oneRow && !starting ? (
-        <PhoneDraftBody
-          agent={agent}
-          sentence={
-            projectName
-              ? t("chat.startWithAgentInProject", {
-                  agent: agent.name,
-                  project: projectName,
-                })
-              : t("chat.startWithAgent", { agent: agent.name })
-          }
-          hasDraft={hasDraft}
-          facts={phoneFacts}
-          notice={planFailed}
-          busy={!settled}
-          onContinueRecent={goToList}
-        />
-      ) : starting ? (
-        <DraftPending
-          agent={agent}
-          text={starting.text}
-          images={starting.images}
-        />
-      ) : (
-        <div
-          // 重算期间这一带摆的还是上一份计划：说出来，读屏据此不把它当定论
-          // （屏幕上不换成骨架 —— 上一份仍然是同一个 Agent、同一台机器的答案）。
-          aria-busy={!settled || undefined}
-          className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 px-6 py-8 text-center"
-        >
-          <p className="text-sm font-semibold text-foreground">
-            {projectName
-              ? t("chat.startWithAgentInProject", {
-                  agent: agent.name,
-                  project: projectName,
-                })
-              : t("chat.startWithAgent", { agent: agent.name })}
-          </p>
-
-          {planFailed ??
-            (!plan ? (
-              <p className="text-xs text-muted-foreground">
-                {t("common.loading")}
-              </p>
-            ) : (
-              <>
-                {deviceLine}
-                {chosen ? (
-                  <ProjectChip
-                    plan={plan}
-                    projectSyncId={projectSyncId}
-                    projectName={projectName}
-                    onPick={setProjectSyncId}
-                  />
-                ) : null}
-              </>
-            ))}
-        </div>
-      )}
-
-      {modelSheetToken > 0 && chosen ? (
-        // 只为打开选择器而挂的那一只：不占版面（sr-only），关掉即卸。
-        <div key={modelSheetToken} className="sr-only">
-          {renderModelControl({
-            openOnMount: true,
-            onSheetClosed: () => setModelSheetToken(0),
-          })}
-        </div>
-      ) : null}
-
-      <div
-        ref={composerAreaRef}
-        className={cn("shrink-0 px-5 py-3", oneRow && "px-3")}
-      >
-        <div className="mx-auto flex w-full max-w-measure flex-col gap-2.5">
-          {/* 与会话详情**同一个**输入框组件：第一句和第二句该是同一件事 ——
-              @ 提及、/ 命令、快捷键提示、发送键的启停规则，一份实现。
-              backendType 来自挑中的那一档：斜杠命令菜单要按它过滤。 */}
-          {composerModule && (
-            <composerModule.default
-              backendType={chosen?.runtime}
-              // Skill 补全按**这次挑出来的那一档**问：草稿页的机器还会变，换一台
-              // 就该重问一次（三个值都进 hook 的依赖）。
-              agentSyncId={plan?.agent_sync_id}
-              targetFingerprint={chosen?.device_fingerprint}
-              cwd={chosen?.cwd}
-              agents={mentionAgents}
-              composerHandleRef={composerRef}
-              submitHandleRef={submitRef}
-              // 新对话草稿全账号一份：退出、重载、换 Agent 都不丢，发出或清空才清除。
-              draftKey={NEW_CONVERSATION_DRAFT_KEY}
-              initialDraft={initialDraft}
-              onDraftChange={onDraftChange}
-              // 手机用触屏档（回车换行、空时胶囊），与对话页底部停靠区同一个输入框形态。
-              touch={oneRow}
-              // 停用认的是**这一组入参**算出来的那一份：重算期间上面那些控件照旧
-              // 摆着（它们是同一台机器的答案），但这一句要发到哪儿还没定。
-              disabled={!readyPlan?.chosen || starting !== null}
-              // 两颗控件只在**有选中的机器**时摆：没有机器就没有「哪个后端」这一
-              // 问，此刻摆一颗禁用的 pill 是在暗示「有台机器只是暂时答不上来」。
-              permissionModeMeta={chosen ? permissionModeMeta : undefined}
-              permissionMode={effectivePermissionMode}
-              permissionRuntimeKey={chosen?.runtime}
-              // 这条对话还没启动过 —— bypass 锁死规则的另一半在这里恒为假。
-              permissionHasActiveSession={false}
-              onPermissionModeChange={setPermissionMode}
-              // 力度控件在**右侧**、紧邻提交键（规格 2026-09-01 决策 9）；同样只在
-              // 有选中的机器、且那台机器报了这项能力时才摆。
-              reasoningEffortControl={
-                chosen && supportsReasoningEffort ? (
-                  <SessionReasoningEffortControl
-                    value={reasoningEffort}
-                    backendValue={profileReasoningEffort}
-                    onChange={setReasoningEffort}
-                  />
-                ) : undefined
-              }
-              modelControl={modelControlEl}
-              textOnlyModelName={textOnlyModelName}
-              // 发不出去时如实说是哪一种：还在算计划、这次没问到、还是问到了但
-              // 一档都不可用。后两者是两件事，合并等于替服务端下一个它没下的结论。
-              disabledReason={
-                readyPlan?.chosen
-                  ? null
-                  : planError
-                    ? t("chat.planFailed")
-                    : !settled || !plan
-                      ? t("common.loading")
-                      : t("overview.noAvailableTarget")
-              }
-              onSubmit={(text, images) => void start(text, images)}
-              feedback={
-                startFailure ? (
-                  <div
-                    role="alert"
-                    className="flex flex-wrap items-center gap-2 px-3.5 py-1.5 text-xs text-destructive-text"
-                  >
-                    {startFailure.error instanceof DispatchTimeoutError ? (
-                      // 派发等应答超时：那条对话可能已经在那台机器上开了。不给「重试」
-                      // （重发会铸新编号，一条变两条），引导去列表看；字已还回输入框，
-                      // 看过之后要重发仍是用户自己按发送。
-                      <>
-                        <span className="min-w-0">
-                          {t("chat.startMaybeStarted")}
-                        </span>
-                        <span className="flex-1" />
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          className={oneRow ? "min-h-11 px-4" : undefined}
-                          onClick={onCheckList}
-                        >
-                          {t("chat.startMaybeStartedAction")}
-                        </Button>
-                      </>
-                    ) : (
-                      <FailureNotice
-                        failure={describeFailure(startFailure.error, {
-                          t,
-                          what: t("chat.startFailedWhat", {
-                            machine: startFailure.machine,
-                          }),
-                          machine: startFailure.machine,
-                        })}
-                        // 计划重算期间这一条还交不出去（start 会原地返回），按钮先停着。
-                        retryDisabled={!readyPlan?.chosen}
-                        onRetry={() => submitRef.current?.submit()}
-                      />
-                    )}
-                  </div>
-                ) : undefined
-              }
-            />
-          )}
-        </div>
-      </div>
-    </div>
-  );
+  return parts;
 }
 
 /**
@@ -1244,92 +1376,5 @@ function DraftPending({
         />
       </div>
     </div>
-  );
-}
-
-/** 「不指定项目 / <项目名>」。项目清单来自选中那台机器上已配好路径的那些。 */
-function ProjectChip({
-  plan,
-  projectSyncId,
-  projectName,
-  onPick,
-  trigger,
-}: {
-  plan: DispatchPlan;
-  projectSyncId: string | null;
-  projectName: string | null;
-  onPick: (syncId: string | null) => void;
-  /** 手机的事实行替换默认那枚 chip；浮层内容与选择语义不变。 */
-  trigger?: ReactNode;
-}) {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  // 手机草稿页上是浮层：系统返回先关它、停在草稿页（D1）。
-  useBackDismiss(open, () => setOpen(false));
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        {trigger ?? (
-          <button
-            type="button"
-            data-testid="draft-project-chip"
-            className="inline-flex items-center gap-1.5 rounded-md bg-secondary px-2 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-accent"
-          >
-            <FolderTree aria-hidden="true" className="size-3" />
-            {projectName ?? t("chat.noProject")}
-            <ChevronDown aria-hidden="true" className="size-3" />
-          </button>
-        )}
-      </PopoverTrigger>
-      <PopoverContent align="center" className="w-72 p-1">
-        <p className="px-2 pb-1.5 pt-1 text-xs font-semibold text-foreground">
-          {t("chat.pickProjectTitle")}
-        </p>
-        <ul className="flex flex-col">
-          <li>
-            <button
-              type="button"
-              data-testid="draft-project-none"
-              className={cn(
-                "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] hover:bg-accent",
-                !projectSyncId && "bg-sidebar-selected-bg",
-              )}
-              onClick={() => {
-                onPick(null);
-                setOpen(false);
-              }}
-            >
-              <span className="text-foreground">{t("chat.noProject")}</span>
-              <span className="ml-auto text-[10.5px] text-muted-foreground">
-                {t("chat.freeSession")}
-              </span>
-            </button>
-          </li>
-          {plan.projects.map((p) => (
-            <li key={p.sync_id}>
-              <button
-                type="button"
-                data-testid={`draft-project-${p.sync_id}`}
-                className={cn(
-                  "flex w-full items-center rounded-md px-2 py-1.5 text-left text-[12.5px] text-foreground hover:bg-accent",
-                  projectSyncId === p.sync_id && "bg-sidebar-selected-bg",
-                )}
-                onClick={() => {
-                  onPick(p.sync_id);
-                  setOpen(false);
-                }}
-              >
-                {p.name}
-              </button>
-            </li>
-          ))}
-        </ul>
-        {plan.projects.length === 0 && (
-          <p className="px-2 pb-1 pt-1.5 text-[10.5px] leading-[1.55] text-muted-foreground">
-            {t("chat.noProjectsOnMachine")}
-          </p>
-        )}
-      </PopoverContent>
-    </Popover>
   );
 }

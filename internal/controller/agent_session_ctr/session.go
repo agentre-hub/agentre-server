@@ -186,7 +186,8 @@ func (m *AgentSession) AttentionCount(
 		return nil, err
 	}
 	return &api.AttentionCountResponse{
-		NeedsAttention: counts.NeedsAttention,
-		Unread:         counts.Unread,
+		NeedsAttention:       counts.NeedsAttention,
+		NeedsAttentionOnline: counts.NeedsAttentionOnline,
+		Unread:               counts.Unread,
 	}, nil
 }

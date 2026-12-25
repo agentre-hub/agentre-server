@@ -186,7 +186,7 @@ describe("DeviceDenied", () => {
       screen
         .getByRole("link", { name: "Go to the console" })
         .getAttribute("href"),
-    ).toBe("/overview");
+    ).toBe("/home");
   });
 
   // spec「失败路径」：「这一屏是中性收尾，不使用 destructive 色。」

@@ -12,6 +12,7 @@ import { useTranslation } from "react-i18next";
 
 import { useIsMobile } from "@/components/use-is-mobile";
 import { waiterBlocks } from "@/lib/waiterBlocks";
+import type { WaitingRequest } from "@/lib/waitingRequests";
 
 /**
  * R10 决策面板：会话停在等待用户输入时，把那些**转录自己画不出来**的待决摆出来。
@@ -26,8 +27,7 @@ import { waiterBlocks } from "@/lib/waiterBlocks";
  * 机器此刻真正阻塞在哪些请求上。镜像被裁剪、或浏览器从中途接进来时，只有后者
  * 兜得住。消掉的是画法，不是来源。
  *
- * 形态转换在 `lib/waiterBlocks.ts`（纯函数，单独测）：daemon 的 PascalCase
- * （agentruntime 结构体没有 JSON tag）搬成包的 camelCase DTO。
+ * 形态转换在 `lib/waiterBlocks.ts`（纯函数，单独测）。
  *
  * ## 「按下去会发生什么」全部由宿主给
  *
@@ -62,8 +62,8 @@ function unreachable(action: string): never {
 export interface DecisionPanelProps {
   /** 提交时要带上的会话 id。包的卡片没有它就不提交。 */
   sessionId: number;
-  toolPermissions: import("@/lib/waiterBlocks").PendingToolPermissionShape[];
-  askUserQuestions: import("@/lib/waiterBlocks").PendingAskQuestionShape[];
+  /** 转录画不出来的那几条，授权在前、提问在后。 */
+  requests: readonly WaitingRequest[];
   /** 刚刚发现已被别的端回答过的那一条（R10）。见文件头为什么它在这一级。 */
   handledRequestId?: string | null;
   ports: DecisionPanelPorts;
@@ -71,8 +71,7 @@ export interface DecisionPanelProps {
 
 export default function DecisionPanel({
   sessionId,
-  toolPermissions,
-  askUserQuestions,
+  requests,
   handledRequestId,
   ports,
 }: DecisionPanelProps) {
@@ -80,10 +79,7 @@ export default function DecisionPanel({
   // 手机上卡片不画 ↵ / Esc 键帽：没有键盘可按。这些卡不在转录的渲染上下文里，
   // 隐藏键帽的开关只能由面板自己给（不传 = 沿用外层，桌面照旧）。
   const isMobile = useIsMobile();
-  const blocks = useMemo(
-    () => waiterBlocks({ toolPermissions, askUserQuestions }),
-    [toolPermissions, askUserQuestions],
-  );
+  const blocks = useMemo(() => waiterBlocks(requests), [requests]);
 
   const transcriptPorts = useMemo<TranscriptPorts>(
     () => ({

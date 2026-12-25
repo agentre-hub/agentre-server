@@ -39,7 +39,7 @@ import {
   peekTrackedQueuedIds,
   settleQueuedOnIdle,
 } from "@/lib/reviewQueued";
-import { createRoster } from "@/lib/rosterFetch";
+import { createRoster, type Roster } from "@/lib/rosterFetch";
 import {
   loadMirrorTail,
   type MirrorSessionItem,
@@ -298,7 +298,7 @@ function write<T>(
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   }).finally(() => {
     reviewListRoster.invalidate();
-    reviewNeedsMeRoster.invalidate();
+    reviewsNeedingMeRoster.invalidate();
   });
 }
 
@@ -578,8 +578,8 @@ export function subscribeReviewLiveWaitingChanges(cb: () => void): () => void {
 }
 
 function notifyWaitingChanged(): void {
-  // 角标那份数在 10 秒复用窗口里，不作废就会拿回旧数。
-  reviewNeedsMeRoster.invalidate();
+  // 那份名单在 10 秒复用窗口里，不作废就会拿回旧数。
+  reviewsNeedingMeRoster.invalidate();
   for (const cb of [...waitingChangeListeners]) cb();
 }
 
@@ -1469,52 +1469,52 @@ export const reviewListRoster = createRoster(
 );
 
 /**
- * 侧栏「审阅」待处理数量：与列表页「等你处理 · N」口径一致，同时计入后端 `needs_me`
- * 以及关联 agent 会话正在等待我回答（`waiting`）的审阅。
+ * 等我处理的那几份审阅，与列表页「等你处理 · N」口径一致：后端说的 `needs_me`，加上关联
+ * 会话正在等待我回答（`waiting`）的。
  */
-export async function fetchReviewNeedsMeCount(): Promise<number> {
-  const res = await reviewListRoster.get();
-  const items = res.items ?? [];
-  if (items.length === 0) return res.needs_me_count ?? 0;
-
-  let count = 0;
-  const candidates: ReviewSummary[] = [];
-  const convSet = new Set<string>();
+async function fetchReviewsNeedingMe(): Promise<ReviewItemDTO[]> {
+  const items = (await reviewListRoster.get()).items ?? [];
+  const candidates = new Map<string, ReviewSummary>();
+  const conversations = new Set<string>();
   const deviceByConv = new Map<string, string>();
   for (const item of items) {
-    if (item.needs_me) {
-      count += 1;
+    if (item.needs_me || item.status === "merged" || item.status === "closed")
       continue;
-    }
-    if (item.status === "merged" || item.status === "closed") continue;
     const summary = toMinimalWorkSummary(item);
-    const convs = collectWorkConversations(summary);
-    if (convs.length > 0) {
-      candidates.push(summary);
-      collectReviewConversationDevices(item, deviceByConv);
-      for (const c of convs) convSet.add(c);
-    }
+    const ids = collectWorkConversations(summary);
+    if (ids.length === 0) continue;
+    candidates.set(item.sync_id, summary);
+    collectReviewConversationDevices(item, deviceByConv);
+    for (const id of ids) conversations.add(id);
   }
-  if (candidates.length > 0 && convSet.size > 0) {
-    const live = await fetchLiveSessionsMap(Array.from(convSet), deviceByConv);
-    for (const summary of candidates) {
-      if (needsMe(summary, deriveWork(summary, live))) {
-        count += 1;
-      }
-    }
-  }
-  return count;
+  const live =
+    conversations.size > 0
+      ? await fetchLiveSessionsMap([...conversations], deviceByConv)
+      : {};
+  return items.filter((item) => {
+    if (item.needs_me) return true;
+    const summary = candidates.get(item.sync_id);
+    return !!summary && needsMe(summary, deriveWork(summary, live));
+  });
 }
 
-export const reviewNeedsMeRoster = createRoster(
-  fetchReviewNeedsMeCount,
+/** 首页「待处理」列的是它本身，导航上的数是它的条数：同一份，不会一个变了另一个没变。 */
+export const reviewsNeedingMeRoster = createRoster(
+  fetchReviewsNeedingMe,
   [
     AccountChannelSyncVersion,
     AccountChannelMirrorChanged,
     AccountChannelDevicePresence,
   ],
-  "roster-review-needs-me",
+  "roster-reviews-needing-me",
 );
+
+export const reviewNeedsMeRoster: Roster<number> = {
+  get: async () => (await reviewsNeedingMeRoster.get()).length,
+  fresh: async () => (await reviewsNeedingMeRoster.fresh()).length,
+  invalidate: () => reviewsNeedingMeRoster.invalidate(),
+  stored: async () => (await reviewsNeedingMeRoster.stored())?.length,
+};
 
 // ─── 附件上传与下载 ──────────────────────────────────────────────────────────
 

@@ -18,28 +18,34 @@
   "nav": {
     "collapse": "收起侧栏",
     "expand": "展开侧栏",
-    "chatBadge": {
-      "needsAttention_one": "{{count}} 条等你处理",
-      "needsAttention_other": "{{count}} 条等你处理",
-      "unread_one": "{{count}} 条未读",
-      "unread_other": "{{count}} 条未读"
-    },
-    "reviewBadge": {
-      "needsMe_one": "{{count}} 条审阅等你处理",
-      "needsMe_other": "{{count}} 条审阅等你处理"
-    },
+    "homeBadge_one": "{{count}} 件事等你",
+    "homeBadge_other": "{{count}} 件事等你",
     "appAccessBadge_one": "{{count}} 个应用等你授权",
     "appAccessBadge_other": "{{count}} 个应用等你授权"
   },
   "drawer": {
-    "title": "导航菜单",
     "open": "打开菜单",
-    "back": "返回",
-    "more": "更多"
+    "back": "返回"
   },
   "unstable": "网络不稳定 · 显示的是刚才的内容，正在重试",
   "update": {
     "available": "控制台有新版本",
     "dismiss": "关闭提示"
+  },
+  "phoneMenu": {
+    "title": "主导航",
+    "appearance": "主题与语言",
+    "reviewsWaiting_one": "{{count}} 条待审",
+    "reviewsWaiting_other": "{{count}} 条待审",
+    "devicesOnline": "{{online}} / {{total}} 在线",
+    "edit": "编辑菜单",
+    "reset": "恢复默认",
+    "shown": "底部显示",
+    "underMore": "更多里",
+    "none": "只剩首页和更多",
+    "moveUp": "上移{{name}}",
+    "remove": "移除{{name}}",
+    "add": "加上{{name}}",
+    "addFull": "加上{{name}}，已放满 {{max}} 个"
   }
 }

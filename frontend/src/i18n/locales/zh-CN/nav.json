@@ -1,4 +1,5 @@
 {
+  "home": "首页",
   "chat": "对话",
   "issues": "看板",
   "reviews": "审阅",
@@ -9,5 +10,5 @@
   "apps": "应用",
   "settings": "设置",
   "stats": "活跃统计",
-  "orgAgents": "组织"
+  "more": "更多"
 }

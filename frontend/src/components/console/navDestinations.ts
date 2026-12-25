@@ -1,41 +1,163 @@
 import {
+  BarChart3,
+  Building2,
   Cable,
   CircleDollarSign,
+  Ellipsis,
+  GitPullRequestArrow,
   HardDrive,
+  House,
+  KanbanSquare,
   LayoutDashboard,
+  LayoutGrid,
+  MessagesSquare,
   Monitor,
+  Puzzle,
   ScrollText,
   Settings as SettingsIcon,
   Users,
+  Zap,
   type LucideIcon,
 } from "lucide-react";
 
 /**
- * 菜单去得到哪些页，只在这里写一份：AppShell / AdminShell 照它画抽屉与导航，
- * MobileNavButton 照它判断页头左侧该是 ☰ 还是返回。
+ * 控制台去得到哪些页，只在这里写一份：桌面侧栏、手机底部菜单、「更多」与「编辑菜单」
+ * 都照它画，页头左侧要不要返回也照它判断。
  *
- * 单独成文件是为了不绕圈：两个外壳都引用 MobileNav，MobileNav 不能再反过来引用外壳。
+ * 单独成文件是为了不绕圈：外壳引用 MobileNav / PhoneMenu，它们不能再反过来引用外壳。
  */
 
-export const CHAT_PATH = "/chat";
-
-/** 手机抽屉里的两组目的地（规格 2026-11-05「外壳与导航」），顺序即显示顺序。 */
-export const DRAWER_MAIN: readonly string[] = [
-  CHAT_PATH,
-  "/issues",
-  "/reviews",
-  "/org",
-  "/devices",
-  "/automations",
-  "/plugins",
-  "/apps",
-];
-export const DRAWER_MORE: readonly string[] = ["/overview", "/settings"];
-
-/** 抽屉顶部的账号区去的那一页。 */
+export const HOME_PATH = "/home";
+export const MORE_PATH = "/more";
+export const MENU_EDIT_PATH = "/more/menu";
+/** 「更多」顶上那一块去的页。 */
 export const ACCOUNT_PATH = "/account";
 
-/** 管理后台的导航项，桌面侧栏与手机抽屉同一份。 */
+export type DestinationKey =
+  | "chat"
+  | "issues"
+  | "reviews"
+  | "automations"
+  | "devices"
+  | "org"
+  | "plugins"
+  | "apps"
+  | "stats"
+  | "settings";
+
+export interface NavEntry<K extends string = string> {
+  key: K;
+  to: string;
+  labelKey: string;
+  Icon: LucideIcon;
+}
+
+export interface Destination extends NavEntry<DestinationKey> {
+  /** 「更多」里分成几张卡：同号的在一张上。 */
+  group: 1 | 2 | 3;
+}
+
+/** 首页与更多固定在底部菜单两端；桌面侧栏只有首页。 */
+export const HOME_ENTRY: NavEntry<"home"> = {
+  key: "home",
+  to: HOME_PATH,
+  labelKey: "nav.home",
+  Icon: House,
+};
+export const MORE_ENTRY: NavEntry<"more"> = {
+  key: "more",
+  to: MORE_PATH,
+  labelKey: "nav.more",
+  Icon: Ellipsis,
+};
+
+/** 首页之外的十个去处，顺序即侧栏、「更多」与「编辑菜单」的顺序。 */
+export const DESTINATIONS: readonly Destination[] = [
+  {
+    key: "chat",
+    to: "/chat",
+    labelKey: "nav.chat",
+    Icon: MessagesSquare,
+    group: 1,
+  },
+  {
+    key: "issues",
+    to: "/issues",
+    labelKey: "nav.issues",
+    Icon: KanbanSquare,
+    group: 1,
+  },
+  {
+    key: "reviews",
+    to: "/reviews",
+    labelKey: "nav.reviews",
+    Icon: GitPullRequestArrow,
+    group: 1,
+  },
+  {
+    key: "automations",
+    to: "/automations",
+    labelKey: "nav.automations",
+    Icon: Zap,
+    group: 1,
+  },
+  {
+    key: "devices",
+    to: "/devices",
+    labelKey: "nav.devices",
+    Icon: Monitor,
+    group: 2,
+  },
+  { key: "org", to: "/org", labelKey: "nav.org", Icon: Building2, group: 2 },
+  {
+    key: "plugins",
+    to: "/plugins",
+    labelKey: "nav.plugins",
+    Icon: Puzzle,
+    group: 2,
+  },
+  {
+    key: "apps",
+    to: "/apps",
+    labelKey: "nav.apps",
+    Icon: LayoutGrid,
+    group: 2,
+  },
+  {
+    key: "stats",
+    to: "/overview",
+    labelKey: "nav.stats",
+    Icon: BarChart3,
+    group: 3,
+  },
+  {
+    key: "settings",
+    to: "/settings",
+    labelKey: "nav.settings",
+    Icon: SettingsIcon,
+    group: 3,
+  },
+];
+
+/** 去掉末尾的斜杠；根地址原样。 */
+export function normalizePath(pathname: string): string {
+  return pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+}
+
+const PHONE_MENU_PATHS: ReadonlySet<string> = new Set([
+  HOME_PATH,
+  MORE_PATH,
+  MENU_EDIT_PATH,
+  ACCOUNT_PATH,
+  ...DESTINATIONS.map((d) => d.to),
+]);
+
+/** 手机上带底部菜单的页：首页、更多、编辑菜单、账号与各去处的顶层。 */
+export function hasPhoneMenu(pathname: string): boolean {
+  return PHONE_MENU_PATHS.has(normalizePath(pathname));
+}
+
+/** 管理后台的导航项，桌面侧栏与它自己的手机抽屉同一份。 */
 export const ADMIN_NAV: readonly {
   to: string;
   labelKey: string;
@@ -67,16 +189,8 @@ export const ADMIN_NAV: readonly {
   { to: "/admin/audit", labelKey: "adminShell.nav.audit", Icon: ScrollText },
 ];
 
-const TOP_LEVEL_PATHS: ReadonlySet<string> = new Set([
-  ...DRAWER_MAIN,
-  ...DRAWER_MORE,
-  ACCOUNT_PATH,
-  ...ADMIN_NAV.map((item) => item.to),
-]);
-
-/** 手机顶层页：菜单里去得到的每一页。其余（对话、Agent 详情等）页头给返回。 */
-export function isTopLevelPath(pathname: string): boolean {
-  const normalized =
-    pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
-  return TOP_LEVEL_PATHS.has(normalized);
+/** 管理后台菜单里去得到的页：手机页头给 ☰，更深的给返回。 */
+export function isAdminTopLevel(pathname: string): boolean {
+  const path = normalizePath(pathname);
+  return ADMIN_NAV.some((item) => item.to === path);
 }

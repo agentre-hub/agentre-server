@@ -320,7 +320,6 @@ async function sendFromDraft() {
       </ThemeProvider>
     </MemoryRouter>,
   );
-  fireEvent.click(await screen.findByTestId("agent-pick-agent-1"));
   await screen.findByTestId("draft-session");
   await waitFor(() => {
     if (

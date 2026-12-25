@@ -1,0 +1,55 @@
+{
+  "all": "全部",
+  "updating": "正在更新",
+  "failedCount_one": "{{count}} 条出错",
+  "failedCount_other": "{{count}} 条出错",
+  "fresh": "还没有对话",
+  "waiting": {
+    "none": "没有要处理的",
+    "unknown": "待处理",
+    "all": "全部待处理",
+    "conversationsFailedWhat": "没能读到等你处理的对话",
+    "reviewsFailedWhat": "没能读到等你处理的审阅"
+  },
+  "results": {
+    "all": "全部新结果",
+    "failedWhat": "没能读到新结果"
+  },
+  "running": {
+    "title": "进行中",
+    "all": "全部进行中",
+    "failedWhat": "没能读到进行中的对话"
+  },
+  "recent": {
+    "title": "最近对话",
+    "all": "全部对话"
+  },
+  "device": {
+    "all": "全部设备",
+    "online": "在线",
+    "offline": "离线",
+    "running_one": "{{count}} 条在跑",
+    "running_other": "{{count}} 条在跑",
+    "failedWhat": "没能读到设备"
+  },
+  "automation": {
+    "title": "今天的自动化",
+    "all": "全部自动化",
+    "next": "待运行",
+    "failedWhat": "没能读到自动化"
+  },
+  "usage": {
+    "title": "用量",
+    "today": "今天",
+    "dayTokens": "{{day}} Token",
+    "month": "本月",
+    "week": "近 7 天 Token",
+    "failedWhat": "没能读到用量",
+    "notEnabled": "还没开启活跃统计",
+    "enable": "去开启"
+  },
+  "noDevice": {
+    "title": "先连上一台设备",
+    "body": "Agent 在你自己的电脑或服务器上运行。"
+  }
+}
