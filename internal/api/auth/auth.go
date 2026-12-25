@@ -37,6 +37,13 @@ type MeResponse struct {
 	IsAdmin     bool   `json:"is_admin"`
 	CSRFToken   string `json:"csrf_token,omitempty"`
 	DeviceID    int64  `json:"device_id,omitempty"`
+	// PortForward 说明端口转发是否开启、转发域与当前访问地址是否同站。
+	PortForward PortForwardStatus `json:"port_forward"`
+}
+
+type PortForwardStatus struct {
+	Enabled  bool `json:"enabled"`
+	SameSite bool `json:"same_site"`
 }
 
 // ListSessionsRequest 读出当前账号的全部登录会话。

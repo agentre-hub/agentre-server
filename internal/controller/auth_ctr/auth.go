@@ -18,6 +18,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/session"
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/oauth_svc"
+	"github.com/agentre-hub/agentre-server/internal/service/portforward_svc"
 	"github.com/agentre-hub/agentre-server/internal/service/user_svc"
 )
 
@@ -199,6 +200,11 @@ func (a *Auth) Me(c *gin.Context, _ *api.MeRequest) (*api.MeResponse, error) {
 
 	resp.CSRFToken = ginctx.CSRFToken(c)
 	resp.DeviceID = ginctx.DeviceID(c)
+	portForward := portforward_svc.StatusForHost(requestHost(c))
+	resp.PortForward = api.PortForwardStatus{
+		Enabled:  portForward.Enabled,
+		SameSite: portForward.SameSite,
+	}
 	return resp, nil
 }
 

@@ -24,6 +24,13 @@ export interface Me {
   csrf_token: string;
   /** 管理员可进 /admin 管理后台（规格「管理员与入口」）。 */
   is_admin: boolean;
+  /** 端口转发是否开启、转发域与当前访问地址是否同站。 */
+  port_forward?: PortForwardStatus;
+}
+
+export interface PortForwardStatus {
+  enabled: boolean;
+  same_site: boolean;
 }
 
 /**
