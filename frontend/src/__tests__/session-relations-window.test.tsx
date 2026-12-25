@@ -115,7 +115,6 @@ function makeSession(
     conversation,
     savedToAccount,
     hasProject: true,
-    savedToAccount: true,
     messages: [],
     events: [],
     earlier: {

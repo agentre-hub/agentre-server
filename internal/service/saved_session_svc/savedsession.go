@@ -267,15 +267,20 @@ func (s *savedSessionSvc) deleteCopies(ctx context.Context, ref SessionRef) (del
 	return out, nil
 }
 
-// removeFromAccount 把这一条撤出名单，并在同一个事务里删掉它关联的任务记录。关联是同步对象，
+// removeFromAccount 把这一条撤出名单，并在同一个事务里删掉它的任务关联与派发记录。两者都是同步对象，
 // 提交后广播一次，桌面端与控制台据此来拉。
 func removeFromAccount(ctx context.Context, ref SessionRef) error {
 	var version int64
 	if err := orgwrite.WithTx(ctx, ref.UserID, func(ctx context.Context) error {
-		var err error
-		if version, err = orgwrite.TombstoneLinksOfSession(ctx, ref.UserID, ref.ConversationID); err != nil {
+		links, err := orgwrite.TombstoneLinksOfSession(ctx, ref.UserID, ref.ConversationID)
+		if err != nil {
 			return err
 		}
+		dispatches, err := orgwrite.TombstoneDispatchesOfSession(ctx, ref.UserID, ref.ConversationID)
+		if err != nil {
+			return err
+		}
+		version = max(links, dispatches)
 		return agent_session_repo.Save().Delete(ctx, ref.UserID, ref.ConversationID)
 	}); err != nil {
 		return err

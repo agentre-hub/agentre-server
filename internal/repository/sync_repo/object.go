@@ -4,6 +4,7 @@ package sync_repo
 import (
 	"context"
 
+	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"gorm.io/gorm/clause"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
@@ -50,6 +51,9 @@ type SyncObjectRepo interface {
 	// fingerprint 由调用方保证非空（空串是「当前这台桌面端」的相对引用，见
 	// sync_svc.PurgeDeviceSyncObjects）。
 	ListLiveByFingerprint(ctx context.Context, userID int64, fingerprint string, kinds []string) ([]*sync_entity.SyncObject, error)
+	// ListSessionDispatches 取账号下任一端是这条会话的全部存活派发记录，先落库的在前。记录只增
+	// 不减，挑选放在查询里，不把整个账号的记录读回来。
+	ListSessionDispatches(ctx context.Context, userID int64, conversationID string) ([]*sync_entity.SyncObject, error)
 	// ListAllByKindAfter 跨账号取这个类型里主键大于 afterID 的行，按主键升序、至多 limit
 	// 行，**墓碑也返回**——墓碑保留着最后一版载荷。调用方拿本页最后一行的 ID 当下一页的
 	// afterID，逐页扫完全表。它只服务启动期的供应商密钥检查，不是某个账号的读路径。
@@ -254,6 +258,20 @@ func (r *objectRepo) ListByKinds(ctx context.Context, userID int64, kinds []stri
 	var out []*sync_entity.SyncObject
 	if err := objectSession(ctx, userID, "", "").Where("user_id=? AND kind IN ? AND deleted_at=0", userID, kinds).
 		Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (r *objectRepo) ListSessionDispatches(
+	ctx context.Context, userID int64, conversationID string,
+) ([]*sync_entity.SyncObject, error) {
+	var out []*sync_entity.SyncObject
+	if err := objectSession(ctx, userID, "", syncwire.KindSessionDispatch).Where(
+		"user_id=? AND kind=? AND deleted_at=0 AND "+
+			"(payload->>'$.dispatcher_conversation_id'=? OR payload->>'$.dispatched_conversation_id'=?)",
+		userID, syncwire.KindSessionDispatch, conversationID, conversationID,
+	).Order("id ASC").Find(&out).Error; err != nil {
 		return nil, err
 	}
 	return out, nil

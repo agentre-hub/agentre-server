@@ -1,0 +1,43 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/v1/workspace/session-relations?conversation_id=3f2d1b7a-5c44-7a10-9e3b-6a1f0c2d4e88"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "code": 0,
+      "msg": "success",
+      "data": {
+        "dispatched_by": [
+          {
+            "sync_id": "01JZ7W2A8KZ4R5T6Y7U8DISP01",
+            "conversation_id": "0190d3a1-0000-7000-8000-00000000b055",
+            "title": "Plan the release",
+            "agent_name": "Planner",
+            "method": "agrctl_send",
+            "status": "completed",
+            "started_at": 1700000000000,
+            "duration_ms": 90000
+          }
+        ],
+        "dispatched": [
+          {
+            "sync_id": "01JZ7W2A8KZ4R5T6Y7U8DISP02",
+            "method": "agrctl_send",
+            "status": "failed",
+            "started_at": 1700000000000,
+            "duration_ms": 5000
+          }
+        ],
+        "sharing": [
+          {
+            "conversation_id": "0190d3a1-0000-7000-8000-00000000beef",
+            "title": "Fix login flow",
+            "status": "waiting"
+          }
+        ]
+      }
+    }
+  }
+}

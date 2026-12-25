@@ -7,6 +7,7 @@ import (
 
 	"github.com/agentre-hub/agentre/pkg/syncwire"
 
+	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 )
 
@@ -41,13 +42,33 @@ func tombstoneSessionLinks(
 	if err != nil {
 		return 0, err
 	}
+	var picked []*sync_entity.SyncObject
+	for _, row := range rows {
+		var p syncwire.SessionIssueLinkPayload
+		if json.Unmarshal([]byte(row.Payload), &p) == nil && pick(p) {
+			picked = append(picked, row)
+		}
+	}
+	return tombstoneRows(ctx, userID, picked)
+}
+
+// TombstoneDispatchesOfSession 把任一端是这条会话的派发记录全部落墓碑，其余同
+// TombstoneLinksOfSession。另一端还保存着也一样删：记录说的是两条会话之间的事。
+func TombstoneDispatchesOfSession(ctx context.Context, userID int64, conversationID string) (int64, error) {
+	if conversationID == "" {
+		return 0, nil
+	}
+	rows, err := sync_repo.SyncObject().ListSessionDispatches(ctx, userID, conversationID)
+	if err != nil {
+		return 0, err
+	}
+	return tombstoneRows(ctx, userID, rows)
+}
+
+func tombstoneRows(ctx context.Context, userID int64, rows []*sync_entity.SyncObject) (int64, error) {
 	now := time.Now().UnixMilli()
 	var last int64
 	for _, row := range rows {
-		var p syncwire.SessionIssueLinkPayload
-		if json.Unmarshal([]byte(row.Payload), &p) != nil || !pick(p) {
-			continue
-		}
 		version, err := sync_repo.SyncState().NextVersion(ctx, userID, 1)
 		if err != nil {
 			return last, err

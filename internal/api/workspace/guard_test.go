@@ -185,13 +185,17 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 		"SessionIssueItem":               {"SyncID", "Title", "Stage", "OtherSessionCount"},
 		"SessionIssueCandidatesResponse": {"Issues"},
 		"SessionIssueCandidateItem":      {"SyncID", "Title", "Stage", "Linked"},
-		"ListPluginsResponse":            {"Plugins", "UIOwners"},
-		"PluginUIOwnerItem":              {"Placement", "Name", "SyncID"},
-		"PluginItem":                     {"SyncID", "Version", "UpdatedAt", "Payload"},
-		"ListPluginSourcesResponse":      {"Sources"},
-		"PluginSourceItem":               {"SyncID", "Version", "UpdatedAt", "Payload"},
-		"ListWebAppsResponse":            {"WebApps"},
-		"WebAppItem":                     {"SyncID", "Version", "UpdatedAt", "Payload"},
+		// 会话之间的关系：只有对方会话的标识、标题与 Agent 名。「同一份代码」按目录算，但目录不出现。
+		"SessionRelationsResponse":  {"DispatchedBy", "Dispatched", "Sharing"},
+		"SessionDispatchItem":       {"SyncID", "ConversationID", "Title", "AgentName", "Method", "Status", "StartedAt", "DurationMs"},
+		"SharingSessionItem":        {"ConversationID", "Title", "AgentName", "Status"},
+		"ListPluginsResponse":       {"Plugins", "UIOwners"},
+		"PluginUIOwnerItem":         {"Placement", "Name", "SyncID"},
+		"PluginItem":                {"SyncID", "Version", "UpdatedAt", "Payload"},
+		"ListPluginSourcesResponse": {"Sources"},
+		"PluginSourceItem":          {"SyncID", "Version", "UpdatedAt", "Payload"},
+		"ListWebAppsResponse":       {"WebApps"},
+		"WebAppItem":                {"SyncID", "Version", "UpdatedAt", "Payload"},
 	}
 
 	// 禁词的两处显式例外，逐个字段登记（不是把词从禁词表里删掉——那等于给所有类型
@@ -238,6 +242,7 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 		api.IssueBoardResponse{},
 		api.SessionIssuesResponse{},
 		api.SessionIssueCandidatesResponse{},
+		api.SessionRelationsResponse{},
 		api.ListPluginsResponse{},
 		api.ListPluginSourcesResponse{},
 		api.ListWebAppsResponse{},

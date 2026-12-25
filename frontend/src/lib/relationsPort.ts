@@ -1,9 +1,10 @@
 /**
- * 「关联」工具窗的控制台端口：本会话关联的看板任务，读写都走 server，设备离线照常可用。
+ * 「关联」工具窗的控制台端口：看板任务、派发记录与同一份代码上在跑的会话，都走 server，
+ * 设备离线照常可用。
  *
  * 任务一律用同步标识（`sync_id`）指代；桌面端本机的任务编号不下发，所以不给
- * `displayNumber`。派发记录与「同一份代码上在跑」还没有来源，那三组恒为空——面板对空组
- * 整组不显示。
+ * `displayNumber`。被派发的会话是不是隔离的也不给：面板对隔离的那一行展开最后一条回复，
+ * 而控制台没有这份内容。
  */
 import type { RelationsPort } from "@agentre-hub/agentre-ui";
 
@@ -27,9 +28,34 @@ interface SessionIssueCandidateItem {
   linked: boolean;
 }
 
+/** 对方没有保存在当前账号里时，没有 `conversation_id` 与 `title`。 */
+interface SessionDispatchItem {
+  sync_id: string;
+  conversation_id?: string;
+  title?: string;
+  agent_name?: string;
+  method: string;
+  status: string;
+  started_at: number;
+  duration_ms: number;
+}
+
+interface SessionRelationsResponse {
+  dispatched_by: SessionDispatchItem[];
+  dispatched: SessionDispatchItem[];
+  sharing: {
+    conversation_id: string;
+    title?: string;
+    agent_name?: string;
+    status: string;
+  }[];
+}
+
+/** `untitled`：对方保存了、只是还没有标题时显示的名字。 */
 export function createRelationsPort(
   conversationId: string,
   navigate: (to: string) => void,
+  untitled: string,
 ): RelationsPort {
   const query = (extra: Record<string, string> = {}) =>
     new URLSearchParams({ conversation_id: conversationId, ...extra });
@@ -38,6 +64,26 @@ export function createRelationsPort(
       method: "POST",
       body: JSON.stringify({ conversation_id: conversationId, ...fields }),
     });
+
+  // 面板同一刻分三次来要，server 一次答完。只并这一刻的：在途的那次可能问在变化之前，之后的
+  // 刷新不能复用它。
+  let batch: Promise<SessionRelationsResponse> | null = null;
+  const fetchRelations = () =>
+    (batch ??= Promise.resolve().then(() => {
+      batch = null;
+      return api<SessionRelationsResponse>(
+        `/v1/workspace/session-relations?${query()}`,
+      );
+    }));
+  const dispatch = (d: SessionDispatchItem) => ({
+    dispatchId: d.sync_id,
+    sessionId: d.conversation_id,
+    title: d.conversation_id ? d.title || untitled : "",
+    agentName: d.agent_name,
+    method: d.method,
+    createdAt: d.started_at,
+    savedToAccount: Boolean(d.conversation_id),
+  });
 
   return {
     async listTasks() {
@@ -51,9 +97,24 @@ export function createRelationsPort(
         otherSessionCount: i.other_session_count,
       }));
     },
-    listDispatchedBy: async () => [],
-    listDispatched: async () => [],
-    listSharing: async () => [],
+    async listDispatchedBy() {
+      return (await fetchRelations()).dispatched_by.map(dispatch);
+    },
+    async listDispatched() {
+      return (await fetchRelations()).dispatched.map((d) => ({
+        ...dispatch(d),
+        status: d.status,
+        durationMs: d.duration_ms,
+      }));
+    },
+    async listSharing() {
+      return (await fetchRelations()).sharing.map((s) => ({
+        sessionId: s.conversation_id,
+        title: s.title || untitled,
+        agentName: s.agent_name,
+        status: s.status,
+      }));
+    },
 
     openTask: (taskId) =>
       navigate(`/issues?task=${encodeURIComponent(taskId)}`),

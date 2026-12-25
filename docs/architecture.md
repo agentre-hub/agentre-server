@@ -824,7 +824,9 @@ applied once in `sync_entity` (`NewModelPrice`, `ParseModelPrice`, `ModelPriceKe
 Deleting a provider or turning activity statistics off leaves the prices; deleting the
 account removes them with the rest of its sync data.
 
-## Session–issue links
+## Session relations
+
+### Session–issue links
 
 A link between a saved session and a board issue is a `sync_objects` row of
 `kind=session_issue_link`; the payload and natural key (`syncwire.SessionIssueLinkKey`) come
@@ -841,6 +843,22 @@ from `syncwire`. It never changes the issue's stage.
   candidates, link, create, delete). Only sessions saved to the account have links: reads of
   any other session are empty, writes answer 404. The check runs under the account sequence
   lock, so a link cannot land after its session was deleted.
+
+### Dispatch records and shared directories
+
+`kind=session_dispatch` records that one session handed work to another. Only desktops write
+it; the console reads.
+
+- It has no natural key: a record is updated by its `sync_id`. An empty conversation id means
+  that end is not saved to the account and is stored as is; the desktop fills it in later on
+  the same `sync_id`. `syncwire.GuardPayload` refuses any extra key, so task text never arrives.
+- `orgwrite.TombstoneDispatchesOfSession` removes every record naming a session, at either end,
+  in the transaction that removes the saved session.
+- `GET /v1/workspace/session-relations` (`agent_session_svc.Relations()`) answers both
+  directions plus the sessions sharing the code: same machine, same mirrored `cwd`, running by
+  the index's own predicate. An end the account does not hold has neither `conversation_id` nor
+  `title`. The directory is only compared. A session without one gets an empty list, the same
+  answer as when nothing else is running.
 
 ## Engine profiles, devices and dispatch
 

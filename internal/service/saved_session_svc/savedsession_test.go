@@ -94,8 +94,9 @@ type savedFixture struct {
 	device *mock_device_repo.MockDeviceRepo
 	object *mock_sync_repo.MockSyncObjectRepo
 	state  *mock_sync_repo.MockSyncStateRepo
-	// links 是账号里存活的会话关联；broadcasts 是广播过的版本号。
+	// links 是账号里存活的会话关联，dispatches 是牵涉 conversationA 的派发记录；broadcasts 是广播过的版本号。
 	links      []*sync_entity.SyncObject
+	dispatches []*sync_entity.SyncObject
 	broadcasts []int64
 	mirror     *stubMirror
 	peer       *stubPeer
@@ -132,6 +133,8 @@ func setupSavedSessionTest(t *testing.T) *savedFixture {
 	device_repo.RegisterDevice(f.device)
 	f.object.EXPECT().ListByKinds(gomock.Any(), int64(7), []string{syncwire.KindSessionIssueLink}).AnyTimes().DoAndReturn(
 		func(context.Context, int64, []string) ([]*sync_entity.SyncObject, error) { return f.links, nil })
+	f.object.EXPECT().ListSessionDispatches(gomock.Any(), int64(7), gomock.Any()).AnyTimes().DoAndReturn(
+		func(context.Context, int64, string) ([]*sync_entity.SyncObject, error) { return f.dispatches, nil })
 	f.state.EXPECT().LockAccountSeq(gomock.Any(), int64(7)).Return(nil).AnyTimes()
 	sync_repo.RegisterSyncObject(f.object)
 	sync_repo.RegisterSyncState(f.state)
@@ -243,7 +246,7 @@ func TestDelete_PeerOnline_BothCopiesGone(t *testing.T) {
 
 // 会话关联的任务跟着一起删：与移出名单同一个事务，提交后广播，桌面与控制台据此来拉；别的会话
 // 的关联不动。移出名单失败时一起回滚，不广播。
-func TestDelete_TombstonesItsIssueLinksWithTheSaveInOneTransaction(t *testing.T) {
+func TestDelete_TombstonesItsLinksAndDispatchesWithTheSaveInOneTransaction(t *testing.T) {
 	for name, saveErr := range map[string]error{"deleted": nil, "the save cannot be removed": errors.New("db down")} {
 		t.Run(name, func(t *testing.T) {
 			f := setupSavedSessionTest(t)
@@ -251,12 +254,16 @@ func TestDelete_TombstonesItsIssueLinksWithTheSaveInOneTransaction(t *testing.T)
 				{ID: 31, Kind: syncwire.KindSessionIssueLink, Payload: `{"conversation_id":"` + conversationA + `","issue_sync_id":"i-1"}`},
 				{ID: 32, Kind: syncwire.KindSessionIssueLink, Payload: `{"conversation_id":"` + conversationB + `","issue_sync_id":"i-1"}`},
 			}
-			f.state.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(int64(90), nil)
-			f.object.EXPECT().Tombstone(gomock.Any(), int64(31), int64(90), gomock.Any()).DoAndReturn(
-				func(ctx context.Context, _, _, _ int64) (int64, error) {
-					assert.True(t, hubtest.InTransaction(ctx))
-					return 1, nil
-				})
+			f.dispatches = []*sync_entity.SyncObject{{ID: 41, Kind: syncwire.KindSessionDispatch}}
+			for i, id := range []int64{31, 41} {
+				version := int64(90 + i)
+				f.state.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(version, nil)
+				f.object.EXPECT().Tombstone(gomock.Any(), id, version, gomock.Any()).DoAndReturn(
+					func(ctx context.Context, _, _, _ int64) (int64, error) {
+						assert.True(t, hubtest.InTransaction(ctx))
+						return 1, nil
+					})
+			}
 			f.follow.EXPECT().Delete(gomock.Any(), int64(7), conversationA).DoAndReturn(
 				func(ctx context.Context, _ int64, _ string) error {
 					assert.True(t, hubtest.InTransaction(ctx))
@@ -272,7 +279,7 @@ func TestDelete_TombstonesItsIssueLinksWithTheSaveInOneTransaction(t *testing.T)
 				return
 			}
 			assert.Equal(t, []string{hubtest.TxBegin, hubtest.TxCommit}, f.tx.Events())
-			assert.Equal(t, []int64{90}, f.broadcasts)
+			assert.Equal(t, []int64{91}, f.broadcasts)
 		})
 	}
 }

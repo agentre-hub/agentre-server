@@ -206,6 +206,21 @@ func (mr *MockSyncObjectRepoMockRecorder) ListLiveByFingerprint(ctx, userID, fin
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListLiveByFingerprint", reflect.TypeOf((*MockSyncObjectRepo)(nil).ListLiveByFingerprint), ctx, userID, fingerprint, kinds)
 }
 
+// ListSessionDispatches mocks base method.
+func (m *MockSyncObjectRepo) ListSessionDispatches(ctx context.Context, userID int64, conversationID string) ([]*sync_entity.SyncObject, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListSessionDispatches", ctx, userID, conversationID)
+	ret0, _ := ret[0].([]*sync_entity.SyncObject)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListSessionDispatches indicates an expected call of ListSessionDispatches.
+func (mr *MockSyncObjectRepoMockRecorder) ListSessionDispatches(ctx, userID, conversationID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListSessionDispatches", reflect.TypeOf((*MockSyncObjectRepo)(nil).ListSessionDispatches), ctx, userID, conversationID)
+}
+
 // ListSince mocks base method.
 func (m *MockSyncObjectRepo) ListSince(ctx context.Context, userID, cursor int64, limit int) ([]*sync_entity.SyncObject, error) {
 	m.ctrl.T.Helper()

@@ -69,6 +69,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -171,6 +172,7 @@ type syncMocks struct {
 	pluginUIFile *mock_plugin_ui_repo.MockFileRepo
 	saves        *mock_agent_session_repo.MockSaveRepo
 	savedList    *mock_agent_session_repo.MockCleanupRepo
+	summaries    *mock_agent_session_repo.MockSummaryRepo
 }
 
 // authKind 决定这次请求带哪一份 Authorization。token 本身不进样本。
@@ -1134,6 +1136,38 @@ func goldenExchanges() []exchange {
 			wantStatus: http.StatusOK,
 			wantCode:   0,
 		},
+		// 控制台关联窗的另外三组。对方没有保存在账号里时不带 conversation_id 与 title；库里那几行
+		// 带着会话目录，响应里没有。
+		{
+			name:   "workspace-session-relations",
+			method: http.MethodGet,
+			path:   "/v1/workspace/session-relations?conversation_id=" + goldenRunConversation,
+			auth:   authBrowser,
+			arrange: func(m *syncMocks) {
+				const boss, peer = "0190d3a1-0000-7000-8000-00000000b055", "0190d3a1-0000-7000-8000-00000000beef"
+				payload := func(dispatcher, dispatched, status string, finished int64) string {
+					return fmt.Sprintf(`{"dispatcher_conversation_id":%q,"dispatched_conversation_id":%q,"method":"agrctl_send",`+
+						`"isolated":false,"status":%q,"started_at":1700000000000,"finished_at":%d}`, dispatcher, dispatched, status, finished)
+				}
+				m.object.EXPECT().ListSessionDispatches(gomock.Any(), goldenUserID, goldenRunConversation).Return([]*sync_entity.SyncObject{
+					{SyncID: "01JZ7W2A8KZ4R5T6Y7U8DISP01", Payload: payload(boss, goldenRunConversation, "completed", 1700000090000)},
+					{SyncID: "01JZ7W2A8KZ4R5T6Y7U8DISP02", Payload: payload(goldenRunConversation, "", "failed", 1700000005000)},
+				}, nil)
+				m.savedList.EXPECT().ListSavedByConversationIDs(gomock.Any(), goldenUserID, gomock.Any()).
+					Return([]*agent_session_entity.SessionSummary{
+						{ConversationID: goldenRunConversation, MachineFingerprint: "fp-1", Cwd: "/srv/secret-dir"},
+						{ConversationID: boss, Title: "Plan the release", AgentSyncID: "01JZ7W2A8KZ4R5T6Y7U8AGNT01"},
+					}, nil)
+				m.summaries.EXPECT().ListSummariesPage(gomock.Any(), gomock.Any()).Return([]*agent_session_entity.SessionSummary{
+					{ConversationID: peer, Title: "Fix login flow", Cwd: "/srv/secret-dir", WaitingForInput: true},
+				}, nil)
+				m.object.EXPECT().FindMany(gomock.Any(), goldenUserID, gomock.Any()).Return(map[string]*sync_entity.SyncObject{
+					"01JZ7W2A8KZ4R5T6Y7U8AGNT01": {Kind: sync_entity.KindAgent, Payload: `{"name":"Planner"}`},
+				}, nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
 		// 控制台审阅：列表（浏览器会话）、详情、提交「需修改」并返回 delivery。
 		{
 			name:   "reviews-list-browser",
@@ -1381,6 +1415,7 @@ func record(t *testing.T, ex exchange) []byte {
 		pluginUIFile: mock_plugin_ui_repo.NewMockFileRepo(ctrl),
 		saves:        mock_agent_session_repo.NewMockSaveRepo(ctrl),
 		savedList:    mock_agent_session_repo.NewMockCleanupRepo(ctrl),
+		summaries:    mock_agent_session_repo.NewMockSummaryRepo(ctrl),
 	}
 	sync_repo.RegisterSyncObject(m.object)
 	sync_repo.RegisterSyncState(m.state)
@@ -1391,12 +1426,14 @@ func record(t *testing.T, ex exchange) []byte {
 	automation_repo.RegisterRun(m.runs)
 	automation_repo.RegisterInbox(m.inbox)
 	automation_repo.RegisterWebhook(m.webhook)
-	prevSaves, prevSavedList := agent_session_repo.Save(), agent_session_repo.Cleanup()
+	prevSaves, prevSavedList, prevSummaries := agent_session_repo.Save(), agent_session_repo.Cleanup(), agent_session_repo.Summary()
 	agent_session_repo.RegisterSave(m.saves)
 	agent_session_repo.RegisterCleanup(m.savedList)
+	agent_session_repo.RegisterSummary(m.summaries)
 	t.Cleanup(func() {
 		agent_session_repo.RegisterSave(prevSaves)
 		agent_session_repo.RegisterCleanup(prevSavedList)
+		agent_session_repo.RegisterSummary(prevSummaries)
 	})
 	prevPluginUIFile := plugin_ui_repo.File()
 	plugin_ui_repo.RegisterFile(m.pluginUIFile)

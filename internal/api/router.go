@@ -437,6 +437,8 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		workspaceCtr.LinkSessionIssue,
 		workspaceCtr.CreateSessionIssue,
 		workspaceCtr.UnlinkSessionIssue,
+		// 会话之间的派发记录与同一份代码上在跑的会话：只读。
+		workspaceCtr.SessionRelations,
 		// 自动化的网页控制台（规格 2026-12-10「网页端差异」）：读两条、写五条，与上面
 		// 同一条通道。Webhook 开关在这里可写；地址与签名密钥走 /v1/automations/webhook，
 		// 密钥环境变量的值只存在执行设备上。

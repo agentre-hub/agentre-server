@@ -73,6 +73,25 @@ func TestTombstoneSessionLinks_GivenNothingToMatch_ThenNoQueryAndErrorsPropagate
 	require.ErrorIs(t, err, boom)
 }
 
+// 派发记录在任一端的会话移出账号时整条删掉：挑哪几条由仓储的查询定，这里全部落墓碑。
+func TestTombstoneDispatchesOfSession_TombstonesEveryRecordNamingIt(t *testing.T) {
+	mObj, mState := registerLinkMocks(t)
+	mObj.EXPECT().ListSessionDispatches(gomock.Any(), int64(9), "c1").Return([]*sync_entity.SyncObject{{ID: 1}, {ID: 2}}, nil)
+	var version int64 = 100
+	mState.EXPECT().NextVersion(gomock.Any(), int64(9), int64(1)).DoAndReturn(
+		func(context.Context, int64, int64) (int64, error) { version++; return version, nil }).Times(2)
+	mObj.EXPECT().Tombstone(gomock.Any(), int64(1), int64(101), gomock.Any()).Return(int64(1), nil)
+	mObj.EXPECT().Tombstone(gomock.Any(), int64(2), int64(102), gomock.Any()).Return(int64(1), nil)
+
+	last, err := TombstoneDispatchesOfSession(context.Background(), 9, "c1")
+	require.NoError(t, err)
+	assert.EqualValues(t, 102, last)
+
+	last, err = TombstoneDispatchesOfSession(context.Background(), 9, "")
+	require.NoError(t, err)
+	assert.Zero(t, last)
+}
+
 func registerLinkMocks(t *testing.T) (*mock_sync_repo.MockSyncObjectRepo, *mock_sync_repo.MockSyncStateRepo) {
 	t.Helper()
 	ctrl := gomock.NewController(t)
