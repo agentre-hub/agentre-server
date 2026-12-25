@@ -63,6 +63,7 @@ func newLosslessFanout(t *testing.T, script *scriptedForward) *daemonFanout {
 	t.Helper()
 	fanout := newDaemonFanout(daemonRouteForTest(), script.forward)
 	fanout.closeRetryDelay = time.Millisecond
+	fanout.budget = newBacklogBudget(ReplicaBacklogBytes)
 	t.Cleanup(fanout.close)
 	return fanout
 }
@@ -96,7 +97,7 @@ func TestFanout_GivenALosslessChannelStalls_WhenManySmallFramesQueue_ThenEveryFr
 func TestFanout_GivenALosslessChannelExceedsItsLimit_ThenTheChannelIsClosedAndNothingAfterTheGapArrives(t *testing.T) {
 	script := &scriptedForward{gate: make(chan struct{})}
 	fanout := newLosslessFanout(t, script)
-	fanout.losslessLimit = 10 * (4 + losslessFrameOverhead)
+	fanout.losslessLimit = 10 * (4 + backlogFrameOverhead)
 	enqueueNumbered(t, fanout, losslessTestChannel, 0, 40)
 	enqueueNumbered(t, fanout, "ordinary", 0, 3)
 	close(script.gate)
@@ -181,14 +182,14 @@ func TestFanout_GivenAnOrdinaryChannelOverflows_ThenItKeepsFlowingWithoutAClose(
 }
 
 func TestLosslessBacklog_GivenTinyFrames_ThenPerFrameOverheadCountsTowardsTheLimit(t *testing.T) {
-	backlog := NewLosslessBacklog(10 * (1 + losslessFrameOverhead))
+	backlog := newLosslessBacklog(newBacklogBudget(1<<20), 7, 10*(1+backlogFrameOverhead))
 	for range 10 {
 		require.True(t, backlog.Push([]byte{1}))
 	}
-	assert.False(t, backlog.Push([]byte{1}))
 	_, ok := backlog.Pop()
 	require.True(t, ok)
-	assert.True(t, backlog.Push([]byte{1}), "取走一帧就该腾出它的位置")
+	require.True(t, backlog.Push([]byte{1}), "取走一帧就该腾出它的位置")
+	assert.False(t, backlog.Push([]byte{1}))
 }
 
 type losslessFrameWriter struct{ discardingFrameWriter }
@@ -209,12 +210,12 @@ func TestAttachClient_GivenALosslessWriter_ThenOnlyItsChannelIDIsMarked(t *testi
 	assert.False(t, isLosslessChannel(plain))
 }
 
-// 通道的在线登记不见了（客户端走了，或它的续期断过一阵）：普通通道当作「对面走了」不报错；
-// 无损通道必须报，否则登记恢复之后，后面的帧会接在缺口后面送到。
-func TestForward_GivenTheClientRegistrationIsMissing_ThenOnlyALosslessChannelReportsIt(t *testing.T) {
+// 通道的在线登记不见了（客户端走了，或它的续期断过一阵）：会话帧当作「对面走了」不报错；
+// 端口转发的帧必须报，否则登记恢复之后，后面的帧会接在缺口后面送到。
+func TestForward_GivenTheClientRegistrationIsMissing_ThenOnlyAStrictDeliveryReportsIt(t *testing.T) {
 	f, _, route, _, _, cleanup := localRig(t)
 	defer cleanup()
 
 	require.NoError(t, f.Forward(t.Context(), route, PeerDaemon, "chan-gone", 2, []byte("x")))
-	require.ErrorIs(t, f.Forward(t.Context(), route, PeerDaemon, losslessTestChannel, 2, []byte("x")), errClientChannelGone)
+	require.ErrorIs(t, f.Forward(withStrictDelivery(t.Context()), route, PeerDaemon, "chan-gone", 2, []byte("x")), errClientChannelGone)
 }

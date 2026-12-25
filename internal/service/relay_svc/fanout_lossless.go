@@ -17,15 +17,13 @@ const (
 	closeNoticeRetryMax = 5 * time.Second
 )
 
-// losslessQueue 是一条无损通道在这条 daemon 链路上的积压与它的 worker。除 backlog 自己
-// 带锁外，其余字段由 daemonFanout.mu 守着。
+// losslessQueue 是一条无损通道在这条 daemon 链路上的积压与它的 worker。
 type losslessQueue struct {
+	// backlog 失败即这条通道已经缺了帧：不再投任何数据，只剩「告诉客户端通道没了」。
 	backlog *LosslessBacklog
-	// failed 关掉即这条通道已经缺了帧：不再投任何数据，只剩「告诉客户端通道没了」。
-	failed    chan struct{}
-	hasFailed bool
 	// stop 在整条 daemon 链路收工时关掉。
-	stop      chan struct{}
+	stop chan struct{}
+	// lastFrame 由 daemonFanout.mu 守着。
 	lastFrame time.Time
 }
 
@@ -43,37 +41,24 @@ func (f *daemonFanout) enqueueLossless(ctx context.Context, channelID string, fr
 	queue, ok := f.lossless[channelID]
 	if !ok {
 		queue = &losslessQueue{
-			backlog: NewLosslessBacklog(f.losslessLimit),
-			failed:  make(chan struct{}),
+			backlog: newLosslessBacklog(f.budget, f.target.AccountID, f.losslessLimit),
 			stop:    make(chan struct{}),
 		}
 		f.lossless[channelID] = queue
 		go f.serveLossless(context.WithoutCancel(ctx), channelID, queue)
 	}
 	queue.lastFrame = time.Now()
-	overflowed := !queue.hasFailed && !queue.backlog.Push(frame)
-	if overflowed {
-		queue.failLocked()
-	}
+	queue.backlog.Push(frame)
 	f.mu.Unlock()
-	if overflowed {
-		f.warnLossless(ctx, channelID, "relay fanout: lossless channel exceeded its backlog, closing it", nil)
-	}
 	return nil
 }
 
-func (q *losslessQueue) failLocked() {
-	if !q.hasFailed {
-		q.hasFailed = true
-		q.backlog.Drop()
-		close(q.failed)
-	}
-}
-
 func (f *daemonFanout) serveLossless(ctx context.Context, channelID string, queue *losslessQueue) {
+	ctx = withStrictDelivery(ctx)
 	if f.pumpLossless(ctx, channelID, queue) {
 		return
 	}
+	queue.backlog.Fail()
 	f.announceClosed(ctx, channelID, queue)
 	f.forgetWhenQuiet(channelID, queue)
 }
@@ -84,15 +69,13 @@ func (f *daemonFanout) pumpLossless(ctx context.Context, channelID string, queue
 		select {
 		case <-queue.stop:
 			return false
-		case <-queue.failed:
+		case <-queue.backlog.Failed():
+			f.warnLossless(ctx, channelID, "relay fanout: lossless channel exceeded its backlog, closing it", nil)
 			return false
 		default:
 		}
 		if frame, ok := queue.backlog.Pop(); ok {
 			if err := f.forward(ctx, channelID, frame); err != nil {
-				f.mu.Lock()
-				queue.failLocked()
-				f.mu.Unlock()
 				f.warnLossless(ctx, channelID, "relay fanout: lossless frame could not be delivered, closing the channel", err)
 				return false
 			}
@@ -101,7 +84,7 @@ func (f *daemonFanout) pumpLossless(ctx context.Context, channelID string, queue
 		idle := time.NewTimer(f.idleTimeout)
 		select {
 		case <-queue.stop:
-		case <-queue.failed:
+		case <-queue.backlog.Failed():
 		case <-queue.backlog.Ready():
 		case <-idle.C:
 			if f.retireLosslessIfQuiet(channelID, queue) {

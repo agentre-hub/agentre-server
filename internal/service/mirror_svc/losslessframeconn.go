@@ -20,7 +20,7 @@ type losslessFrameConn struct {
 func newLosslessFrameConn(conn *relayFrameConn) *losslessFrameConn {
 	return &losslessFrameConn{
 		relayFrameConn: conn,
-		backlog:        relay_svc.NewLosslessBacklog(relay_svc.LosslessBacklogBytes),
+		backlog:        relay_svc.NewLosslessBacklog(conn.route.AccountID, relay_svc.LosslessBacklogBytes),
 	}
 }
 
@@ -31,6 +31,8 @@ func (c *losslessFrameConn) ReadFrame() ([]byte, error) {
 	for {
 		select {
 		case <-c.done:
+			// 没读完的积压不会再有人要，把它从副本的总账上还清。
+			c.backlog.Fail()
 			return nil, io.EOF
 		default:
 		}
@@ -39,8 +41,10 @@ func (c *losslessFrameConn) ReadFrame() ([]byte, error) {
 		}
 		select {
 		case <-c.backlog.Ready():
+		case <-c.backlog.Failed():
+			// 副本的积压到顶时，断掉的可能是这一处而不是正在写的那一处。
+			c.closeWithoutWaiting()
 		case <-c.done:
-			return nil, io.EOF
 		}
 	}
 }
@@ -71,7 +75,7 @@ func (c *losslessFrameConn) WriteMessage(_ int, data []byte) error {
 func (c *losslessFrameConn) closeWithoutWaiting() {
 	c.once.Do(func() {
 		close(c.done)
-		c.backlog.Drop()
+		c.backlog.Fail()
 		if c.detach != nil {
 			go c.detach()
 		}

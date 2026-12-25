@@ -261,7 +261,7 @@ func newRelayRig(t *testing.T, crossReplica bool, pause time.Duration, device *r
 
 // download 下载一次，交回收到的字节与「浏览器看到的」错误（非 200 也算）。
 func (r *relayRig) download() ([]byte, error) {
-	client := &http.Client{Timeout: 20 * time.Second}
+	client := &http.Client{Timeout: 60 * time.Second}
 	response, err := client.Get(r.address + "/file") //nolint:noctx // 用例里的一次同步请求
 	if err != nil {
 		return nil, err

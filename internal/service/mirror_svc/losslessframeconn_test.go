@@ -18,7 +18,7 @@ func newLosslessConnForTest(limit int) (*losslessFrameConn, chan struct{}) {
 	detached := make(chan struct{})
 	base.detach = func() { close(detached) }
 	conn := newLosslessFrameConn(base)
-	conn.backlog = relay_svc.NewLosslessBacklog(limit)
+	conn.backlog = relay_svc.NewLosslessBacklog(testUserID, limit)
 	return conn, detached
 }
 
@@ -52,6 +52,24 @@ func TestLosslessFrameConn_WhenTheBacklogIsFull_ThenTheConnectionClosesInsteadOf
 	_, err := conn.ReadFrame()
 	require.ErrorIs(t, err, io.EOF)
 	require.ErrorIs(t, conn.WriteMessage(websocket.BinaryMessage, []byte{1}), ErrConnClosed)
+	awaitDetached(t, detached)
+}
+
+// 副本的积压到顶时，断掉这一处的是别的 goroutine，这条连接当时可能正等着下一帧。
+func TestLosslessFrameConn_GivenItIsWaiting_WhenItsBacklogIsShed_ThenTheConnectionCloses(t *testing.T) {
+	conn, detached := newLosslessConnForTest(1 << 10)
+	ended := make(chan error, 1)
+	go func() {
+		_, err := conn.ReadFrame()
+		ended <- err
+	}()
+	conn.backlog.Fail()
+	select {
+	case err := <-ended:
+		require.ErrorIs(t, err, io.EOF)
+	case <-time.After(5 * time.Second):
+		t.Fatal("积压已经被断掉，连接还在等下一帧")
+	}
 	awaitDetached(t, detached)
 }
 

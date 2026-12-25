@@ -185,13 +185,8 @@ type pooledConn struct {
 
 // proxySlot 让撤销回调认得出「是我这一位」。回调在 NewProxy 内部就订上了通知，
 // 可能早于 NewProxy 返回，所以 proxy 字段的写与读都压在 Pool.mu 下。
-//
-// 借出去的也是它：它在代理外面守着「没送完的响应不能看起来像送完了」（interrupted.go）。
 type proxySlot struct {
-	pool      *Pool
-	entry     *pooledConn
-	mappingID int64
-	proxy     *portforwardhost.Proxy
+	proxy *portforwardhost.Proxy
 }
 
 func New(cfg Config, dialer MachineDialer) *Pool {
@@ -405,9 +400,9 @@ func (p *Pool) proxyFor(entry *pooledConn, mappingID int64) http.Handler {
 		return nil
 	}
 	if slot, ok := entry.proxies[mappingID]; ok {
-		return slot
+		return slot.proxy
 	}
-	slot := &proxySlot{pool: p, entry: entry, mappingID: mappingID}
+	slot := &proxySlot{}
 	// NewProxy 构造时就订上通知，撤销回调因此可能早于它返回——但回调是在自己的
 	// goroutine 里跑的（共享包的 Proxy.revoked），而这里正握着 Pool.mu，所以它必然
 	// 排在下面那次赋值之后。slot.proxy 的写与读都在这把锁下，没有竞态。
@@ -415,7 +410,7 @@ func (p *Pool) proxyFor(entry *pooledConn, mappingID int64) http.Handler {
 		p.revokeMapping(entry, mappingID, slot, reason)
 	}, p.proxyOptions()...)
 	entry.proxies[mappingID] = slot
-	return slot
+	return slot.proxy
 }
 
 // proxyOptions 是每一个 Proxy 都要带上的那几项。今天只有一项：宿主的失败渲染。
