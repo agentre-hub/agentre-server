@@ -18,6 +18,7 @@ import {
   consoleToolWindowLayout,
   TOOL_WINDOW_LAYOUT_KEY,
 } from "@/components/session/toolwindows/layout";
+import { makeConsoleSession } from "@/components/session/toolwindows/__tests__/console-session";
 import type { ConsoleToolWindowSession } from "@/components/session/toolwindows/session";
 import i18n from "@/i18n";
 import {
@@ -107,51 +108,14 @@ function server(path: string, init?: RequestInit): unknown {
   return { sync_id: "l1", version: 1 };
 }
 
-function makeSession(
-  conversation = CONV,
-  savedToAccount = true,
-): ConsoleToolWindowSession {
-  return {
+function makeSession(conversation = CONV, savedToAccount = true) {
+  return makeConsoleSession({
     conversation,
     savedToAccount,
-    hasProject: true,
-    messages: [],
-    events: [],
-    earlier: {
-      source: "mirror",
-      history: 1,
-      oldestSeq: 1,
-      hasBefore: false,
-      loading: false,
-      capped: false,
-      failed: false,
-      failures: 0,
-    },
-    loadEarlier: vi.fn(),
-    scrollRef: { current: null },
-    scrollToMessage: vi.fn(),
-    jumpToBottom: vi.fn(),
-    info: {
-      agent: null,
-      modelLabel: "",
-      reasoningEffort: "",
-      permissionMode: "",
-      contextWindow: 0,
-      cliSessionId: "",
-    },
-    arrange: {
-      context: {} as never,
-      agentName: undefined,
-      sendNow: vi.fn(),
-    },
     device: null,
     deviceOnline: false,
-    client: null,
     cwd: "",
-    openFile: vi.fn(() => false),
-    refreshCwd: async () => "",
-    turnEpoch: 0,
-  };
+  });
 }
 
 function Page({ session }: { session: ConsoleToolWindowSession }) {

@@ -171,7 +171,16 @@ function view(row: Partial<MirrorSessionItem> = {}) {
 }
 
 /** 已登记的窗口，按默认槽位的顺序。 */
-const WINDOW_NAMES = ["大纲", "变更", "审阅", "目录", "关联", "会话信息"];
+const WINDOW_NAMES = [
+  "大纲",
+  "变更",
+  "审阅",
+  "网页预览",
+  "目录",
+  "关联",
+  "会话信息",
+  "终端",
+];
 
 const icon = (name: string) =>
   within(screen.getByTestId("tool-window-strip")).getByRole("button", { name });

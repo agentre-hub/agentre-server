@@ -40,7 +40,6 @@ function ChangesContent({
     refreshTick,
   });
 
-  const gitAvailable = cwd !== "" && !git.notARepo;
   const nextCount = offline ? undefined : (git.count ?? undefined);
 
   useEffect(() => {
@@ -53,7 +52,7 @@ function ChangesContent({
       cwd={cwd}
       state={git.state}
       onRetry={git.reload}
-      gitAvailable={gitAvailable}
+      gitAvailable={!git.notARepo}
       fileActions={fileActions}
     />
   );

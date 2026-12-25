@@ -4,7 +4,9 @@
     "changes": "Changes",
     "directory": "Directory",
     "relations": "Relations",
-    "sessionInfo": "Session info"
+    "sessionInfo": "Session info",
+    "terminal": "Terminal",
+    "webPreview": "Web preview"
   },
   "composerControls": {
     "modelTarget": "Provider and model",

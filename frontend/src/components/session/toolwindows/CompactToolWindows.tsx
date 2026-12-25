@@ -1,6 +1,6 @@
 import { ToolWindowScreen, ToolWindowSheet } from "@agentre-hub/agentre-ui";
 import type { ToolWindowDefinition } from "@agentre-hub/agentre-ui";
-import { useLayoutEffect, type RefObject } from "react";
+import type { RefObject } from "react";
 
 import { useKeyboardViewport } from "@/components/use-keyboard-viewport";
 
@@ -23,7 +23,8 @@ export function CompactToolWindows({
 }) {
   const window = windows.find((w) => w.id === screen);
   const isApp = (w: ToolWindowDefinition) => w.id.startsWith(APP_WINDOW_PREFIX);
-  useScreenAboveKeyboard(window !== undefined);
+  // iOS 弹键盘时 dvh 不缩，只把可视区往上推：窗口对齐到键盘以上那一块。
+  const viewport = useKeyboardViewport();
   return (
     <>
       {window ? (
@@ -32,6 +33,7 @@ export function CompactToolWindows({
           onClose={closeScreen}
           onSwitchWindow={() => setSheetOpen(true)}
           triggerRef={triggerRef}
+          viewport={viewport}
         />
       ) : null}
       <ToolWindowSheet
@@ -44,27 +46,4 @@ export function CompactToolWindows({
       />
     </>
   );
-}
-
-/**
- * iOS 弹键盘时 dvh 不缩、只把可视区往上推，整屏窗口底部（终端的按键条）会被盖住：把它
- * 对齐到键盘以上那一块，与 AppShell 的根同一个做法。
- *
- * TODO: 共享的 ToolWindowScreen 有了 viewport 参数后整个删掉，改传 useKeyboardViewport()。
- */
-function useScreenAboveKeyboard(open: boolean) {
-  const keyboard = useKeyboardViewport();
-  useLayoutEffect(() => {
-    if (!open || !keyboard) return;
-    const el = document.querySelector<HTMLElement>(
-      '[data-slot="tool-window-screen"]',
-    );
-    if (!el) return;
-    el.style.height = `${keyboard.height}px`;
-    el.style.top = `${keyboard.top}px`;
-    return () => {
-      el.style.height = "";
-      el.style.top = "";
-    };
-  }, [open, keyboard]);
 }

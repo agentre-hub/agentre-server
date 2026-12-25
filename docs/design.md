@@ -910,7 +910,8 @@ console's:
   back-to-back asks share one request, including the ones the page makes on open, reconnect
   and turn end; when answers arrive out of order the latest question wins. An empty answer
   means the directory is gone — never fall back to the old one. Changes and Directory get all
-  of this from `useSessionWorkspacePort` (`workspace.ts`).
+  of this from `useSessionWorkspacePort` (`workspace.ts`). Terminal asks when a tab is opened:
+  the tab stays in that directory, and without one no tab opens. Web preview uses no directory.
 - **`layout.ts`** stores the layout in this browser (`agentre.console.toolWindowLayout`), one
   for all conversations; the right side is remembered separately for conversations without a
   project. Default order, slots and the windows open on the first visit match the desktop app:

@@ -46,6 +46,7 @@ type recordedMessage struct {
 type machineState struct {
 	fingerprint string
 	allowedRoot string
+	terminals   *fakeTerminalRegistry
 
 	mu       sync.Mutex
 	messages []recordedMessage
@@ -64,6 +65,7 @@ func newMachineState(fingerprint, allowedRoot string) *machineState {
 	return &machineState{
 		fingerprint: fingerprint,
 		allowedRoot: cleanRoot,
+		terminals:   newFakeTerminalRegistry(),
 	}
 }
 
@@ -115,6 +117,7 @@ func newRegistry(state *machineState) *protorpc.Registry {
 
 	registerSessionMethods(reg, state)
 	registerWorkspaceFsMethods(reg, state)
+	registerTerminalAndProcessMethods(reg, state)
 
 	protorpc.RegisterMethod(
 		reg,

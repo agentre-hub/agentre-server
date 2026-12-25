@@ -4,7 +4,9 @@
     "changes": "变更",
     "directory": "目录",
     "relations": "关联",
-    "sessionInfo": "会话信息"
+    "sessionInfo": "会话信息",
+    "terminal": "终端",
+    "webPreview": "网页预览"
   },
   "composerControls": {
     "modelTarget": "供应商与模型",

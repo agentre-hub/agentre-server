@@ -10,6 +10,8 @@ import { useReviewWindow, type ReviewWindow } from "./review";
 import { useSessionInfoWindow } from "./session-info";
 import type { ConsoleToolWindowSession } from "./session";
 import { useToolWindowSurface, type ToolWindowSurface } from "./surface";
+import { useTerminalWindow } from "./terminal";
+import { useWebPreviewWindow } from "./web-preview";
 
 export interface ConsoleToolWindows {
   /** 已接上数据的窗口。停靠时的图标条与「工具」弹层用同一份。 */
@@ -35,16 +37,20 @@ export function useConsoleToolWindows(
   const outline = useOutlineWindow(session);
   const changes = useChangesWindow(session);
   const review = useReviewWindow(session, surface.reveal);
+  const webPreview = useWebPreviewWindow(session);
   const directory = useDirectoryWindow(session);
   const relations = useRelationsWindow(session);
   const sessionInfo = useSessionInfoWindow(session);
+  const terminal = useTerminalWindow(session);
   const registered = [
     outline,
     changes,
     review.window,
+    webPreview,
     directory,
     relations,
     sessionInfo,
+    terminal,
   ];
 
   const [epoch] = useState(accountEpoch);
