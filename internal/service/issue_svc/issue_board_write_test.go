@@ -342,6 +342,7 @@ func TestDeleteIssue_ThenTheCardAndItsLabelLinksAreTombstoned(t *testing.T) {
 	mObj.EXPECT().ListByKinds(gomock.Any(), boardUser, boardWriteKinds).
 		Return([]*sync_entity.SyncObject{target, mine, others}, nil)
 	mObj.EXPECT().ListByKinds(gomock.Any(), boardUser, []string{sync_entity.KindReview}).Return(nil, nil)
+	mObj.EXPECT().ListByKinds(gomock.Any(), boardUser, []string{syncwire.KindSessionIssueLink}).Return(nil, nil)
 	mState.EXPECT().NextVersion(gomock.Any(), boardUser, int64(1)).Return(int64(360), nil).Times(2)
 	mObj.EXPECT().Tombstone(gomock.Any(), int64(12), int64(360), gomock.Any()).Return(int64(1), nil)
 	var saved []*sync_entity.SyncObject
@@ -644,6 +645,10 @@ func TestDeleteIssue_ThenTheWholeCascadeIsOneTransaction(t *testing.T) {
 	mObj.EXPECT().ListByKinds(gomock.Any(), boardUser, boardWriteKinds).
 		Return([]*sync_entity.SyncObject{target, mine}, nil)
 	mObj.EXPECT().ListByKinds(gomock.Any(), boardUser, []string{sync_entity.KindReview}).Return(nil, nil)
+	sessionLink := sessionLinkRow("sl-1", "conv-1", "i-1")
+	sessionLink.ID = 13
+	mObj.EXPECT().ListByKinds(gomock.Any(), boardUser, []string{syncwire.KindSessionIssueLink}).
+		Return([]*sync_entity.SyncObject{sessionLink}, nil)
 
 	var version int64 = 700
 	var allocatedInTx []bool
@@ -654,11 +659,13 @@ func TestDeleteIssue_ThenTheWholeCascadeIsOneTransaction(t *testing.T) {
 			return version, nil
 		}).AnyTimes()
 	var tombstonedInTx []bool
-	mObj.EXPECT().Tombstone(gomock.Any(), int64(12), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(ctx context.Context, _, _, _ int64) (int64, error) {
-			tombstonedInTx = append(tombstonedInTx, hubtest.InTransaction(ctx))
-			return 1, nil
-		})
+	for _, id := range []int64{12, 13} {
+		mObj.EXPECT().Tombstone(gomock.Any(), id, gomock.Any(), gomock.Any()).DoAndReturn(
+			func(ctx context.Context, _, _, _ int64) (int64, error) {
+				tombstonedInTx = append(tombstonedInTx, hubtest.InTransaction(ctx))
+				return 1, nil
+			})
+	}
 	savedInTx := false
 	mObj.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(ctx context.Context, _ *sync_entity.SyncObject) error {
@@ -671,7 +678,7 @@ func TestDeleteIssue_ThenTheWholeCascadeIsOneTransaction(t *testing.T) {
 
 	assert.Equal(t, []string{hubtest.TxBegin, hubtest.TxCommit}, txLog.Events(),
 		"关联与卡是一次删除，不是两次各自提交的写入")
-	assert.Len(t, tombstonedInTx, 1)
+	assert.Len(t, tombstonedInTx, 2, "标签关联与会话关联")
 	assert.NotContains(t, tombstonedInTx, false, "级联的每一行都要落在那个事务里")
 	assert.True(t, savedInTx, "卡自己的墓碑也在同一个事务里")
 	assert.NotContains(t, allocatedInTx, false, "版本号也要取在事务里")
@@ -839,6 +846,7 @@ func TestDeleteIssue_ClearsIssueSyncIDOnLinkedReviewsInSameTx(t *testing.T) {
 
 	mObj.EXPECT().FindForUpdate(gomock.Any(), boardUser, "i-1").Return(target, nil)
 	mObj.EXPECT().ListByKinds(gomock.Any(), boardUser, boardWriteKinds).Return([]*sync_entity.SyncObject{target}, nil)
+	mObj.EXPECT().ListByKinds(gomock.Any(), boardUser, []string{syncwire.KindSessionIssueLink}).Return(nil, nil)
 	mObj.EXPECT().ListByKinds(gomock.Any(), boardUser, []string{sync_entity.KindReview}).
 		Return([]*sync_entity.SyncObject{revLinked, revOther}, nil)
 

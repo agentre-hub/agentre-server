@@ -22,6 +22,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 )
 
 type SavedSessionSvc interface {
@@ -248,7 +249,7 @@ func (s *savedSessionSvc) deleteCopies(ctx context.Context, ref SessionRef) (del
 	if err := sessionMirror.Purge(ctx, ref); err != nil {
 		return out, err
 	}
-	if err := agent_session_repo.Save().Delete(ctx, ref.UserID, ref.ConversationID); err != nil {
+	if err := removeFromAccount(ctx, ref); err != nil {
 		return out, err
 	}
 	// 到这里 server 那一份已经没了：它立刻从索引里消失，没有「已删除但还在」的中间态。
@@ -264,6 +265,23 @@ func (s *savedSessionSvc) deleteCopies(ctx context.Context, ref SessionRef) (del
 		return deleteResult{}, err
 	}
 	return out, nil
+}
+
+// removeFromAccount 把这一条撤出名单，并在同一个事务里删掉它关联的任务记录。关联是同步对象，
+// 提交后广播一次，桌面端与控制台据此来拉。
+func removeFromAccount(ctx context.Context, ref SessionRef) error {
+	var version int64
+	if err := orgwrite.WithTx(ctx, ref.UserID, func(ctx context.Context) error {
+		var err error
+		if version, err = orgwrite.TombstoneLinksOfSession(ctx, ref.UserID, ref.ConversationID); err != nil {
+			return err
+		}
+		return agent_session_repo.Save().Delete(ctx, ref.UserID, ref.ConversationID)
+	}); err != nil {
+		return err
+	}
+	orgwrite.Broadcast(ctx, ref.UserID, version)
+	return nil
 }
 
 // activeDevice 取账号里这个指纹对应的在用设备；不是本账号的设备 / 已移除返回 nil。

@@ -233,8 +233,8 @@ shape, the Device JWT engine snapshot carries provider metadata, engine profiles
 and the caller's own per-runtime CLI paths but **no key**, and the provider lease
 (`POST /v1/engine/leases`) is the one engine response that carries a plaintext key, issued
 only to an agentred. The console's device order and labels (`GET /v1/engine/device-prefs`),
-device facts (`/v1/devices/facts`) and `GET /v1/workspace/dispatch-target` are recorded
-too. So are the plugin endpoints (`/v1/plugins/preview`, `install`, `enable` and `ui`, with
+device facts (`/v1/devices/facts`), `GET /v1/workspace/dispatch-target` and
+`GET /v1/workspace/session-issues` are recorded too. So are the plugin endpoints (`/v1/plugins/preview`, `install`, `enable` and `ui`, with
 their stale-preview and invalid-manifest answers) and the custom market source
 catalog, fetched from a local TLS server through the test seams of `plugin_ui_svc.Config`.
 

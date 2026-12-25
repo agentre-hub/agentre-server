@@ -105,9 +105,10 @@ func (s *syncSvc) Push(ctx context.Context, in PushInput) (*PushOutput, error) {
 	items := append([]PushItem(nil), in.Items...)
 	var needs int64
 	for i := range items {
-		// 单价的自然键由载荷算出，不采信上行带来的那一个；后面的校验、查重与落库都用这一份。
-		if items[i].Kind == syncwire.KindModelPrice {
-			items[i] = withModelPriceKey(items[i])
+		// 单价与会话关联的自然键由载荷算出，不采信上行带来的那一个；后面的校验、查重与落库
+		// 都用这一份。
+		if keyFromPayload(items[i].Kind) {
+			items[i] = withPayloadKey(items[i])
 		}
 		item := items[i]
 		// 校验不通过只拒这一条：整批拒会把上行端的队列永久堵死，见
@@ -140,6 +141,7 @@ func (s *syncSvc) Push(ctx context.Context, in PushInput) (*PushOutput, error) {
 
 	out := &PushOutput{Results: make([]PushItemResult, 0, len(in.Items))}
 	var revocations []leaseRevocation
+	var cascaded int64
 	err = db.Ctx(ctx).Transaction(func(tx *gorm.DB) error {
 		txCtx := db.WithContextDB(ctx, tx)
 		// 整批的版本号一次取完,取在**外层事务里**、写入之前。
@@ -191,17 +193,38 @@ func (s *syncSvc) Push(ctx context.Context, in PushInput) (*PushOutput, error) {
 				revocations = append(revocations, r)
 			}
 		}
-		return view.flush(txCtx)
+		if err := view.flush(txCtx); err != nil {
+			return err
+		}
+		// 排在 flush 之后：同一批里新建的关联此时也在库里。
+		cascaded, err = orgwrite.TombstoneLinksOfIssues(txCtx, in.UserID, deletedIssues(items, out.Results))
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	accountchan_svc.BroadcastBestEffort(ctx, in.UserID, highestWrittenVersion(out.Results))
+	accountchan_svc.BroadcastBestEffort(ctx, in.UserID, max(highestWrittenVersion(out.Results), cascaded))
 	// 吊销同样在提交之后：提交之前发出去，agentred 立刻重新申请时拿到的还是旧 key。
 	for _, r := range revocations {
 		accountchan_svc.RevokeLeasesBestEffort(ctx, in.UserID, r.devices, []string{r.providerKey})
 	}
 	return out, nil
+}
+
+// deletedIssues 是这一批受理了的任务删除。关联跟着任务一起删，不等推送的那台设备自己来删：
+// 控制台刚建的关联它可能还没拉到。
+func deletedIssues(items []PushItem, results []PushItemResult) map[string]bool {
+	var out map[string]bool
+	for i, item := range items {
+		if item.Kind != sync_entity.KindIssue || item.DeletedAt <= 0 || results[i].Status == PushStatusRejected {
+			continue
+		}
+		if out == nil {
+			out = map[string]bool{}
+		}
+		out[item.SyncID] = true
+	}
+	return out
 }
 
 // leaseRevocation 是一条上行改写让哪些已发给 agentred 的供应商租约作废。
@@ -322,9 +345,10 @@ func rejectReason(ctx context.Context, item PushItem) string {
 	// 自然键合并；而桌面端的 buildPushItem 删除分支刻意不读本地行（行可能已经软删），
 	// 因此路径记录的墓碑上行本来就不带 project_sync_id。
 	if item.DeletedAt == 0 && !hasNaturalKeyColumns(item.Kind, item.ScopeSyncID, item.AgentredFingerprint) {
-		// 单价的键是从载荷算出来的（withModelPriceKey），算不出就是载荷不合法。
-		if item.Kind == syncwire.KindModelPrice {
-			logger.Ctx(ctx).Warn("sync model price rejected", zap.String("syncId", item.SyncID))
+		// 键是从载荷算出来的（withPayloadKey），算不出就是载荷不合法。
+		if keyFromPayload(item.Kind) {
+			logger.Ctx(ctx).Warn("sync item rejected: no natural key in its payload",
+				zap.String("kind", item.Kind), zap.String("syncId", item.SyncID))
 			return PushRejectReasonPayload
 		}
 		return PushRejectReasonKind
@@ -343,15 +367,28 @@ func rejectReason(ctx context.Context, item PushItem) string {
 	return ""
 }
 
-// withModelPriceKey 把一条单价上行的自然键换成服务端从载荷算出的那一个。墓碑与不合法的
-// 载荷没有键：墓碑不占自然键，不合法的随后被 rejectReason 拒掉。
-func withModelPriceKey(item PushItem) PushItem {
+// keyFromPayload 报告这个 kind 的自然键是不是由服务端从载荷算出（withPayloadKey）。
+func keyFromPayload(kind string) bool {
+	return kind == syncwire.KindModelPrice || kind == syncwire.KindSessionIssueLink
+}
+
+// withPayloadKey 把一条上行的自然键换成服务端从载荷算出的那一个。墓碑与不合法的载荷没有键：
+// 墓碑不占自然键，不合法的随后被 rejectReason 拒掉。
+func withPayloadKey(item PushItem) PushItem {
 	item.ScopeSyncID, item.AgentredFingerprint = "", ""
 	if item.DeletedAt > 0 {
 		return item
 	}
-	if price, err := sync_entity.ParseModelPrice(item.Payload); err == nil {
-		item.ScopeSyncID = sync_entity.ModelPriceKey(price.ProviderKey, price.Name)
+	switch item.Kind {
+	case syncwire.KindModelPrice:
+		if price, err := sync_entity.ParseModelPrice(item.Payload); err == nil {
+			item.ScopeSyncID = sync_entity.ModelPriceKey(price.ProviderKey, price.Name)
+		}
+	case syncwire.KindSessionIssueLink:
+		var link syncwire.SessionIssueLinkPayload
+		if json.Unmarshal(item.Payload, &link) == nil {
+			item.ScopeSyncID = syncwire.SessionIssueLinkKey(link.ConversationID, link.IssueSyncID)
+		}
 	}
 	return item
 }
@@ -410,12 +447,12 @@ type viewRow struct {
 // hasNaturalKey 报告这个 kind 是否受 R4b 的账号内自然键约束。
 //
 // 名单与 sync_objects.live_natural_key 生成列里的 kind 完全相同
-// （migrations/202612010103_sync_baseline.go，natural_key_schema_test.go 核对）：两边漏一个，
+// （以最后一次改写它的迁移为准，natural_key_schema_test.go 核对）：两边漏一个，
 // 要么撞键不合并、直接让整批 INSERT 撞唯一键，要么合并了库里却不拦。
 func hasNaturalKey(kind string) bool {
 	switch kind {
 	case sync_entity.KindProjectLocation, syncwire.KindDevicePref, syncwire.KindDeviceCLIPath,
-		syncwire.KindModelPrice:
+		syncwire.KindModelPrice, syncwire.KindSessionIssueLink:
 		return true
 	}
 	return false
@@ -426,14 +463,15 @@ func hasNaturalKey(kind string) bool {
 //   - project_location（项目, 设备）、device_cli_path（运行时类型, 设备）：ScopeSyncID 与
 //     AgentredFingerprint 都要有；
 //   - device_pref 的自然键只有设备指纹，ScopeSyncID 恒空；
-//   - model_price 的自然键只有 ScopeSyncID（syncwire.ModelPriceKey），指纹恒空。
+//   - model_price 与 session_issue_link 的自然键只有 ScopeSyncID（syncwire.ModelPriceKey /
+//     SessionIssueLinkKey），指纹恒空。
 func hasNaturalKeyColumns(kind, scopeSyncID, fingerprint string) bool {
 	switch kind {
 	case syncwire.KindDevicePref:
 		return fingerprint != ""
 	case sync_entity.KindProjectLocation, syncwire.KindDeviceCLIPath:
 		return scopeSyncID != "" && fingerprint != ""
-	case syncwire.KindModelPrice:
+	case syncwire.KindModelPrice, syncwire.KindSessionIssueLink:
 		return scopeSyncID != ""
 	}
 	return true

@@ -91,6 +91,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/api"
 	"github.com/agentre-hub/agentre-server/internal/bootstrap"
 	"github.com/agentre-hub/agentre-server/internal/middleware/bearertest"
+	"github.com/agentre-hub/agentre-server/internal/model/entity/agent_session_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/automation_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_facts_entity"
@@ -99,6 +100,8 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
 	"github.com/agentre-hub/agentre-server/internal/pkg/session"
+	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo/mock_agent_session_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/automation_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/automation_repo/mock_automation_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo"
@@ -166,6 +169,8 @@ type syncMocks struct {
 	inbox        *mock_automation_repo.MockInboxRepo
 	webhook      *mock_automation_repo.MockWebhookRepo
 	pluginUIFile *mock_plugin_ui_repo.MockFileRepo
+	saves        *mock_agent_session_repo.MockSaveRepo
+	savedList    *mock_agent_session_repo.MockCleanupRepo
 }
 
 // authKind 决定这次请求带哪一份 Authorization。token 本身不进样本。
@@ -1109,6 +1114,26 @@ func goldenExchanges() []exchange {
 			wantStatus: http.StatusOK,
 			wantCode:   0,
 		},
+		// 控制台关联窗：一条会话关联的任务。任务只有标识、标题与阶段，会话的目录与本机编号
+		// 不出现。
+		{
+			name:   "workspace-session-issues-list",
+			method: http.MethodGet,
+			path:   "/v1/workspace/session-issues?conversation_id=" + goldenRunConversation,
+			auth:   authBrowser,
+			arrange: func(m *syncMocks) {
+				m.saves.EXPECT().FindByIdentity(gomock.Any(), goldenUserID, goldenRunConversation).
+					Return(&agent_session_entity.SessionSave{UserID: goldenUserID, ConversationID: goldenRunConversation}, nil)
+				m.object.EXPECT().ListByKinds(gomock.Any(), goldenUserID, gomock.Any()).Return([]*sync_entity.SyncObject{
+					{Kind: sync_entity.KindIssue, SyncID: "01JZ7W2A8KZ4R5T6Y7U8ISSU01", Payload: `{"title":"Fix login flow","stage":"doing"}`},
+					{Kind: syncwire.KindSessionIssueLink, SyncID: "01JZ7W2A8KZ4R5T6Y7U8LINK01",
+						Payload: `{"conversation_id":"` + goldenRunConversation + `","issue_sync_id":"01JZ7W2A8KZ4R5T6Y7U8ISSU01"}`},
+				}, nil)
+				m.savedList.EXPECT().ListSavedByConversationIDs(gomock.Any(), goldenUserID, gomock.Any()).Return(nil, nil)
+			},
+			wantStatus: http.StatusOK,
+			wantCode:   0,
+		},
 		// 控制台审阅：列表（浏览器会话）、详情、提交「需修改」并返回 delivery。
 		{
 			name:   "reviews-list-browser",
@@ -1354,6 +1379,8 @@ func record(t *testing.T, ex exchange) []byte {
 		inbox:        mock_automation_repo.NewMockInboxRepo(ctrl),
 		webhook:      mock_automation_repo.NewMockWebhookRepo(ctrl),
 		pluginUIFile: mock_plugin_ui_repo.NewMockFileRepo(ctrl),
+		saves:        mock_agent_session_repo.NewMockSaveRepo(ctrl),
+		savedList:    mock_agent_session_repo.NewMockCleanupRepo(ctrl),
 	}
 	sync_repo.RegisterSyncObject(m.object)
 	sync_repo.RegisterSyncState(m.state)
@@ -1364,6 +1391,13 @@ func record(t *testing.T, ex exchange) []byte {
 	automation_repo.RegisterRun(m.runs)
 	automation_repo.RegisterInbox(m.inbox)
 	automation_repo.RegisterWebhook(m.webhook)
+	prevSaves, prevSavedList := agent_session_repo.Save(), agent_session_repo.Cleanup()
+	agent_session_repo.RegisterSave(m.saves)
+	agent_session_repo.RegisterCleanup(m.savedList)
+	t.Cleanup(func() {
+		agent_session_repo.RegisterSave(prevSaves)
+		agent_session_repo.RegisterCleanup(prevSavedList)
+	})
 	prevPluginUIFile := plugin_ui_repo.File()
 	plugin_ui_repo.RegisterFile(m.pluginUIFile)
 	t.Cleanup(func() { plugin_ui_repo.RegisterFile(prevPluginUIFile) })

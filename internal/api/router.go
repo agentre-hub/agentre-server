@@ -430,6 +430,13 @@ func (r *RouterDeps) Router(ctx context.Context, root *mux.Router) error {
 		workspaceCtr.CreateIssueLabel,
 		workspaceCtr.UpdateIssueLabel,
 		workspaceCtr.DeleteIssueLabel,
+		// 会话 ↔ 任务的关联（规格 2026-12-22-app-panels「关联」）：同一条通道，载荷只有会话与
+		// 任务两个标识。
+		workspaceCtr.SessionIssues,
+		workspaceCtr.SessionIssueCandidates,
+		workspaceCtr.LinkSessionIssue,
+		workspaceCtr.CreateSessionIssue,
+		workspaceCtr.UnlinkSessionIssue,
 		// 自动化的网页控制台（规格 2026-12-10「网页端差异」）：读两条、写五条，与上面
 		// 同一条通道。Webhook 开关在这里可写；地址与签名密钥走 /v1/automations/webhook，
 		// 密钥环境变量的值只存在执行设备上。

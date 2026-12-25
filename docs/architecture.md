@@ -119,7 +119,7 @@ before cago starts.
 
 Everything the server writes into `sync_objects` itself — the console's organization,
 project and issue-board pages, engine profiles, providers, device prefs, CLI paths,
-custom model prices, automations, and `agrctl` — goes through one channel in **`internal/repository/orgwrite`**:
+custom model prices, session–issue links, automations, and `agrctl` — goes through one channel in **`internal/repository/orgwrite`**:
 
 ```go
 orgwrite.WithTx(ctx, userID, func(ctx context.Context) error { … })   // one write
@@ -823,6 +823,24 @@ applied once in `sync_entity` (`NewModelPrice`, `ParseModelPrice`, `ModelPriceKe
 
 Deleting a provider or turning activity statistics off leaves the prices; deleting the
 account removes them with the rest of its sync data.
+
+## Session–issue links
+
+A link between a saved session and a board issue is a `sync_objects` row of
+`kind=session_issue_link`; the payload and natural key (`syncwire.SessionIssueLinkKey`) come
+from `syncwire`. It never changes the issue's stage.
+
+- **One row per pair.** The kind is in `live_natural_key`. `sync_svc` derives `scope_sync_id`
+  from the payload and rejects an item whose key cannot be derived. On a device push the last
+  write wins and the other row is tombstoned at a lower version; the console returns the
+  existing link instead of writing a second one.
+- **Links go with what they point at.** `orgwrite.TombstoneLinksOfSession` and
+  `TombstoneLinksOfIssues` run in the transaction that removes the saved session
+  (`saved_session_svc`) or the issue (`issue_svc`, and `sync_svc` for a device's deletion).
+- **Console.** `issue_svc.SessionLinks()` serves `/v1/workspace/session-issues` (list,
+  candidates, link, create, delete). Only sessions saved to the account have links: reads of
+  any other session are empty, writes answer 404. The check runs under the account sequence
+  lock, so a link cannot land after its session was deleted.
 
 ## Engine profiles, devices and dispatch
 

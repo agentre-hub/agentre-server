@@ -175,7 +175,7 @@ func TestCleanup_RechecksEachAndDeletesThroughDelete(t *testing.T) {
 	expectDeletableRow(f, cvOld2, "fp-agentred-1")
 	f.todo.EXPECT().AddDeleteTodo(gomock.Any(), gomock.Any()).Return(nil)
 
-	got, err := f.svc.Cleanup(context.Background(), 7, 0,
+	got, err := f.svc.Cleanup(f.ctx, 7, 0,
 		[]string{cvOld1, cvRunning, cvWaiting, cvGone, cvOld1, cvOld2})
 
 	require.NoError(t, err)
@@ -203,7 +203,7 @@ func TestCleanup_OneFailureDoesNotStopTheRest(t *testing.T) {
 	// cvOld2 的待办没记下来：这条删除没走完，算失败；cvOld1 照删不误。
 	f.todo.EXPECT().AddDeleteTodo(gomock.Any(), gomock.Any()).Return(errors.New("db down"))
 
-	got, err := f.svc.Cleanup(context.Background(), 7, 0, []string{cvOld2, cvOld1})
+	got, err := f.svc.Cleanup(f.ctx, 7, 0, []string{cvOld2, cvOld1})
 
 	require.NoError(t, err)
 	assert.Equal(t, 1, got.Deleted)
@@ -222,7 +222,7 @@ func TestCleanup_MethodNotFoundLeavesTheDeletePending(t *testing.T) {
 	expectDeletableRow(f, cvOld2, "fp-agentred-1")
 	f.todo.EXPECT().AddDeleteTodo(gomock.Any(), gomock.Any()).Return(nil)
 
-	got, err := f.svc.Cleanup(context.Background(), 7, 0, []string{cvOld2})
+	got, err := f.svc.Cleanup(f.ctx, 7, 0, []string{cvOld2})
 
 	require.NoError(t, err)
 	assert.Empty(t, got.Failed, "「方法不存在」不是永久失败")
@@ -236,7 +236,7 @@ func TestCleanup_DeleteInternalError_ReasonIsGeneric(t *testing.T) {
 		[]*agent_session_entity.SessionSummary{sum(cvOld1, "fp-desktop-1", "idle", false)}, nil)
 	f.follow.EXPECT().FindByIdentity(gomock.Any(), int64(7), cvOld1).Return(nil, errors.New("db down"))
 
-	got, err := f.svc.Cleanup(context.Background(), 7, 0, []string{cvOld1})
+	got, err := f.svc.Cleanup(f.ctx, 7, 0, []string{cvOld1})
 
 	require.NoError(t, err)
 	assert.Equal(t, []CleanupFailure{{ConversationID: cvOld1, Reason: CleanupReasonInternal}}, got.Failed)
@@ -252,7 +252,7 @@ func TestCleanup_PassesCallerDeviceToDelete(t *testing.T) {
 	f.device.EXPECT().Find(gomock.Any(), int64(1)).Return(
 		&device_entity.Device{ID: 1, UserID: 7, Fingerprint: "fp-desktop-1"}, nil)
 
-	got, err := f.svc.Cleanup(context.Background(), 7, 1, []string{cvOld1})
+	got, err := f.svc.Cleanup(f.ctx, 7, 1, []string{cvOld1})
 
 	require.NoError(t, err)
 	assert.Equal(t, 1, got.Deleted)
@@ -274,7 +274,7 @@ func TestCleanup_RowVanished_NoDialNoEmptyFingerprintTodo(t *testing.T) {
 				&device_entity.Device{ID: caller, UserID: 7, Fingerprint: "fp-desktop-1", Kind: device_entity.KindDesktop, Status: 1}, nil)
 		}
 
-		got, err := f.svc.Cleanup(context.Background(), 7, caller, []string{cvOld1})
+		got, err := f.svc.Cleanup(f.ctx, 7, caller, []string{cvOld1})
 
 		require.NoError(t, err)
 		assert.Equal(t, 1, got.Deleted)
@@ -288,7 +288,7 @@ func TestCleanup_RowVanished_NoDialNoEmptyFingerprintTodo(t *testing.T) {
 func TestCleanup_RecheckReadFails_ReturnsError(t *testing.T) {
 	f := setupCleanupTest(t)
 	f.summary.EXPECT().ListSavedByConversationIDs(gomock.Any(), int64(7), gomock.Any()).Return(nil, errors.New("db down"))
-	_, err := f.svc.Cleanup(context.Background(), 7, 0, []string{cvOld1})
+	_, err := f.svc.Cleanup(f.ctx, 7, 0, []string{cvOld1})
 	require.Error(t, err)
 }
 
@@ -334,7 +334,7 @@ func TestCleanup_InitiatorDesktopOffline_ReportedPending(t *testing.T) {
 		&device_entity.Device{ID: 1, UserID: 7, Fingerprint: "fp-desktop-1", Kind: device_entity.KindDesktop, Status: 1}, nil)
 	f.todo.EXPECT().AddDeleteTodo(gomock.Any(), gomock.Any()).Return(nil)
 
-	got, err := f.svc.Cleanup(context.Background(), 7, 0, []string{cvOld1})
+	got, err := f.svc.Cleanup(f.ctx, 7, 0, []string{cvOld1})
 
 	require.NoError(t, err)
 	assert.Equal(t, 1, got.Deleted)
@@ -352,7 +352,7 @@ func TestCleanup_NoActiveDevicesLeft_RemovedMachineNotListedPending(t *testing.T
 	expectDeletableRow(f, cvRemoved, "fp-removed")
 	f.todo.EXPECT().AddDeleteTodo(gomock.Any(), gomock.Any()).Return(nil)
 
-	got, err := f.svc.Cleanup(context.Background(), 7, 0, []string{cvRemoved})
+	got, err := f.svc.Cleanup(f.ctx, 7, 0, []string{cvRemoved})
 
 	require.NoError(t, err)
 	assert.Equal(t, 1, got.Deleted)
