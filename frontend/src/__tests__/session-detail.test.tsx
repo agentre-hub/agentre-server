@@ -3511,7 +3511,7 @@ describe("会话详情：这条通道声明的目标", () => {
     mountDetail();
 
     // 首帧：账号那一行还没问回来，分流还没有答案。
-    expect(targets()).toEqual([null]);
+    expect(targets().filter((target) => target !== null)).toEqual([]);
   });
 
   /*

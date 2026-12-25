@@ -18,7 +18,6 @@
   },
   "side": {
     "tabLabel": "审阅",
-    "back": "返回对话",
     "arrangeUnavailable": {
       "offline": "还没连上承载这条会话的机器，暂时无法整理成审阅",
       "removed": "承载这条会话的设备已从账号移除，无法整理成审阅",

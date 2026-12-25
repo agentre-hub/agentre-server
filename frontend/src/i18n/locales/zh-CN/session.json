@@ -1,6 +1,9 @@
 {
   "toolWindows": {
     "outline": "大纲",
+    "changes": "变更",
+    "directory": "目录",
+    "relations": "关联",
     "sessionInfo": "会话信息"
   },
   "composerControls": {

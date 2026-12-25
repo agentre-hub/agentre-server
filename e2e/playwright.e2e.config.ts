@@ -20,6 +20,7 @@ export default defineConfig({
     "review.spec.ts",
     "web-app-share.spec.ts",
     "queued-messages.spec.ts",
+    "toolwindows.spec.ts",
   ],
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,

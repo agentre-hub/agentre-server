@@ -1,23 +1,22 @@
 import type { ToolWindowDefinition } from "@agentre-hub/agentre-ui";
-import { useCallback, useState } from "react";
-
-import { useIsMobile } from "@/components/use-is-mobile";
-import { useBackDismiss } from "@/hooks/use-back-dismiss";
+import { useCallback, useMemo, useState } from "react";
 
 import { AccountContent, accountEpoch } from "./account-content";
-import { consoleToolWindowLayout, type ConsoleToolWindowId } from "./layout";
+import { useChangesWindow } from "./changes";
+import { useDirectoryWindow } from "./directory";
 import { useOutlineWindow } from "./outline";
+import { useRelationsWindow } from "./relations";
 import { useReviewWindow, type ReviewWindow } from "./review";
 import { useSessionInfoWindow } from "./session-info";
 import type { ConsoleToolWindowSession } from "./session";
+import { useToolWindowSurface, type ToolWindowSurface } from "./surface";
 
 export interface ConsoleToolWindows {
-  /** 已接上数据的窗口。桌面的图标条与手机的「工具」弹层用同一份。 */
+  /** 已接上数据的窗口。停靠时的图标条与「工具」弹层用同一份。 */
   windows: ToolWindowDefinition[];
-  /** 手机上此刻占满一屏的窗口；null = 没开着。桌面宽度不看它。 */
-  phoneWindow: string | null;
-  openPhoneWindow: (id: string) => void;
-  closePhoneWindow: () => void;
+  surface: ToolWindowSurface;
+  /** 用户在「工具」弹层里选了一个窗口。 */
+  selectWindow: (id: string) => void;
   /** 对话里的审阅消息：打开审阅并定位到它说的那一份。 */
   openReviewMessage: ReviewWindow["openMessage"];
 }
@@ -28,26 +27,28 @@ export interface ConsoleToolWindows {
  * 没接上的不登记。
  */
 export function useConsoleToolWindows(
-  session: ConsoleToolWindowSession,
+  page: ConsoleToolWindowSession,
 ): ConsoleToolWindows {
-  const isMobile = useIsMobile();
-  const [phoneWindow, setPhoneWindow] = useState<string | null>(null);
-
-  const reveal = useCallback(
-    (id: ConsoleToolWindowId) => {
-      if (isMobile) setPhoneWindow(id);
-      else consoleToolWindowLayout.getState().show(id);
-    },
-    [isMobile],
-  );
-  const hidePhoneWindow = useCallback(() => setPhoneWindow(null), []);
+  const surface = useToolWindowSurface();
+  const session = useReturningSession(page, surface);
 
   const outline = useOutlineWindow(session);
-  const review = useReviewWindow(session, { reveal, hidePhoneWindow });
+  const changes = useChangesWindow(session);
+  const review = useReviewWindow(session, surface.reveal);
+  const directory = useDirectoryWindow(session);
+  const relations = useRelationsWindow(session);
   const sessionInfo = useSessionInfoWindow(session);
+  const registered = [
+    outline,
+    changes,
+    review.window,
+    directory,
+    relations,
+    sessionInfo,
+  ];
 
   const [epoch] = useState(accountEpoch);
-  const windows = [outline, review.window, sessionInfo].flat().map((w) =>
+  const windows = registered.flat().map((w) =>
     w.keepAlive === undefined
       ? w
       : {
@@ -57,25 +58,58 @@ export function useConsoleToolWindows(
   );
 
   const { forgetTarget } = review;
-  const openPhoneWindow = useCallback(
+  const { reveal } = surface;
+  const selectWindow = useCallback(
     (id: string) => {
       forgetTarget();
-      setPhoneWindow(id);
+      reveal(id);
     },
-    [forgetTarget],
+    [forgetTarget, reveal],
   );
-  const closePhoneWindow = useCallback(() => {
-    forgetTarget();
-    setPhoneWindow(null);
-  }, [forgetTarget]);
-  // 手机上这一屏占一格历史，系统返回先收它；桌面宽度下这只 hook 什么都不做。
-  useBackDismiss(phoneWindow !== null, closePhoneWindow);
 
   return {
     windows,
-    phoneWindow,
-    openPhoneWindow,
-    closePhoneWindow,
+    surface,
+    selectWindow,
     openReviewMessage: review.openMessage,
   };
+}
+
+/** 窗口里的动作要用户回去看对话或文件时，先收起占满一屏的窗口。 */
+function useReturningSession(
+  page: ConsoleToolWindowSession,
+  { screen, closeScreen, afterScreen }: ToolWindowSurface,
+): ConsoleToolWindowSession {
+  const { scrollToMessage, jumpToBottom, openFile, cwd } = page;
+  const covered = screen !== null;
+  const actions = useMemo(
+    () =>
+      covered
+        ? {
+            scrollToMessage: (id: number) => {
+              closeScreen();
+              scrollToMessage(id);
+            },
+            jumpToBottom: () => {
+              closeScreen();
+              jumpToBottom();
+            },
+            openFile: ((path, anchor) => {
+              if (!cwd) return false;
+              afterScreen(() => openFile(path, anchor));
+              return true;
+            }) satisfies ConsoleToolWindowSession["openFile"],
+          }
+        : { scrollToMessage, jumpToBottom, openFile },
+    [
+      covered,
+      closeScreen,
+      afterScreen,
+      scrollToMessage,
+      jumpToBottom,
+      openFile,
+      cwd,
+    ],
+  );
+  return { ...page, ...actions };
 }

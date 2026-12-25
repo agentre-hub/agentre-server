@@ -63,9 +63,9 @@ import SessionComposerBand, {
   pickDockedPermission,
 } from "@/components/session/SessionComposerBand";
 import SessionFilePreviewColumn from "@/components/session/SessionFilePreviewColumn";
-import { SessionReviewLayer } from "@/components/session/SessionReviewPanel";
 import SessionScrollBody from "@/components/session/SessionScrollBody";
 import { useConsoleToolWindows } from "@/components/session/toolwindows";
+import { CompactToolWindows } from "@/components/session/toolwindows/CompactToolWindows";
 import { ConsoleToolWindowLayout } from "@/components/session/toolwindows/ConsoleToolWindowLayout";
 import type { TranscriptHandle } from "@/components/session/Transcript";
 import {
@@ -2651,10 +2651,12 @@ export default function SessionDetailView({
   const toolWindows = useConsoleToolWindows({
     conversation: sid,
     hasProject,
+    savedToAccount: savedInAccount,
     messages: transcriptMessages,
     events,
     earlier: scrollback.earlier,
     loadEarlier: scrollback.retryEarlier,
+    scrollRef,
     scrollToMessage,
     jumpToBottom: scrollback.jumpToBottom,
     info: toolWindowInfo,
@@ -2675,9 +2677,9 @@ export default function SessionDetailView({
     openFile,
     turnEpoch,
   });
-  const phoneWindow = isMobile
-    ? toolWindows.windows.find((w) => w.id === toolWindows.phoneWindow)
-    : undefined;
+  const { surface } = toolWindows;
+  const { areaRef, compact } = surface;
+  const toolsButtonRef = useRef<HTMLButtonElement | null>(null);
 
   /*
     三带：头部 / 转录 / Composer。
@@ -2720,14 +2722,13 @@ export default function SessionDetailView({
       syncing={syncing}
       unreachable={unreachable}
       onRetry={reconnect}
-      reviewButton={
-        isMobile
+      toolsButton={
+        compact
           ? {
-              open: phoneWindow?.id === "review",
-              needsMe: toolWindows.windows.some(
-                (w) => w.id === "review" && w.alert === true,
-              ),
-              onToggle: () => toolWindows.openPhoneWindow("review"),
+              ref: toolsButtonRef,
+              open: surface.sheetOpen,
+              alert: toolWindows.windows.some((w) => w.alert === true),
+              onOpen: () => surface.setSheetOpen(true),
             }
           : undefined
       }
@@ -2874,6 +2875,7 @@ export default function SessionDetailView({
     // data-own-sheet：桌面宽度下壳不画那张内容页（见 AppShell 的 app-sheet），由对话自己
     // 画——工具窗与图标条在它旁边，落在外框上。
     <div
+      ref={areaRef}
       data-testid="session-detail-view"
       data-own-sheet=""
       className="flex h-full min-h-0 flex-col"
@@ -2881,6 +2883,7 @@ export default function SessionDetailView({
       <ConsoleToolWindowLayout
         windows={toolWindows.windows}
         hasProject={hasProject}
+        docked={compact === false}
       >
         <div
           className={cn(
@@ -2980,10 +2983,13 @@ export default function SessionDetailView({
           </div>
         </div>
       </ConsoleToolWindowLayout>
-      {phoneWindow ? (
-        <SessionReviewLayer onClose={toolWindows.closePhoneWindow}>
-          {phoneWindow.content}
-        </SessionReviewLayer>
+      {compact ? (
+        <CompactToolWindows
+          windows={toolWindows.windows}
+          surface={surface}
+          onSelect={toolWindows.selectWindow}
+          triggerRef={toolsButtonRef}
+        />
       ) : null}
     </div>
   );

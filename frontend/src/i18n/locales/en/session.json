@@ -1,6 +1,9 @@
 {
   "toolWindows": {
     "outline": "Outline",
+    "changes": "Changes",
+    "directory": "Directory",
+    "relations": "Relations",
     "sessionInfo": "Session info"
   },
   "composerControls": {

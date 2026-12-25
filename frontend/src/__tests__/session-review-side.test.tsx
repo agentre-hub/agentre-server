@@ -408,7 +408,6 @@ async function renderDetail(form: "embedded" | "page" = "embedded") {
   return view;
 }
 
-/** 桌面是图标条上的图标，手机是页头那颗。 */
 function toolButton() {
   return screen.findByRole("button", { name: "审阅" });
 }
@@ -1044,21 +1043,33 @@ describe("对话里的审阅消息", () => {
 });
 
 describe("手机形态", () => {
-  it("页头入口带圆点；点开是整屏一层，返回收起；整理中照常", async () => {
+  it("从页头「工具」进；占满一屏，返回收起、焦点回到入口；整理中照常；待处理时入口带圆点", async () => {
     vi.mocked(useIsMobile).mockReturnValue(true);
     await renderDetail("page");
     expect(screen.queryByTestId("tool-window-strip")).toBeNull();
+    const tools = await screen.findByRole("button", { name: "工具" });
+    const transcript = screen.getByTestId("session-detail-scroll");
+    expect(screen.queryByTestId("session-tools-alert")).toBeNull();
 
-    fireEvent.click(await toolButton());
+    fireEvent.click(tools);
+    fireEvent.click(
+      within(await screen.findByRole("dialog", { name: "工具" })).getByRole(
+        "button",
+        { name: "审阅" },
+      ),
+    );
     const layer = await screen.findByRole("dialog", { name: "审阅" });
     await clickArrange();
     await expectOrganizing(true);
     expect(within(layer).getByTestId("review-side-panel")).toBeTruthy();
 
-    fireEvent.click(within(layer).getByRole("button", { name: "返回对话" }));
+    fireEvent.click(within(layer).getByRole("button", { name: "返回" }));
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "审阅" })).toBeNull(),
     );
+    expect(document.activeElement).toBe(tools);
+    // 会话没有卸载：还是那条滚动带，滚动位置与草稿都在。
+    expect(screen.getByTestId("session-detail-scroll")).toBe(transcript);
 
     env.reviews = makeReviewList(
       [
@@ -1072,7 +1083,12 @@ describe("手机形态", () => {
       "2.1",
     );
     emitSignal(AccountChannelSyncVersion);
-    expect(await screen.findByTestId("tool-window-dot-review")).toBeTruthy();
+    expect(await screen.findByTestId("session-tools-alert")).toBeTruthy();
+    // 圆点对读屏有文字。
+    expect(
+      document.getElementById(tools.getAttribute("aria-describedby")!)
+        ?.textContent,
+    ).toBe("需要留意");
   });
 });
 

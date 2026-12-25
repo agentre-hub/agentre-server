@@ -1,3 +1,5 @@
+import type { RefObject } from "react";
+
 import type { PreviewAnchor, TranscriptMessage } from "@agentre-hub/agentre-ui";
 
 import type { ArrangeContext } from "@/components/session/SessionReviewPanel";
@@ -16,6 +18,8 @@ export interface ConsoleToolWindowSession {
   conversation: string;
   /** 这条对话有没有项目；undefined = 还不知道。右侧的布局按它分两份记。 */
   hasProject: boolean | undefined;
+  /** 账号里有这条对话。false 也包括还没问到、没读到：账号侧的内容只在 true 时给。 */
+  savedToAccount: boolean;
   /** 转录里此刻画着的消息。历史是分页的：只有已载入的那些。 */
   messages: TranscriptMessage[];
   /** 上面那些消息的来源帧；用量记账帧只在这里。 */
@@ -24,6 +28,8 @@ export interface ConsoleToolWindowSession {
   earlier: EarlierState;
   /** 接着往回读一页。 */
   loadEarlier: () => void;
+  /** 转录的滚动带：大纲据它认此刻看着哪一轮。 */
+  scrollRef: RefObject<HTMLElement | null>;
   /** 把转录滚到这条已载入的消息，并不再自动跟到底部。 */
   scrollToMessage: (messageId: number) => void;
   jumpToBottom: () => void;

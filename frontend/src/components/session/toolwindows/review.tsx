@@ -37,14 +37,8 @@ export interface ReviewWindow {
 /** 「审阅」：图标圆点说有没有在等我的；从对话里的审阅消息也能打开并定位。 */
 export function useReviewWindow(
   session: ConsoleToolWindowSession,
-  {
-    reveal,
-    hidePhoneWindow,
-  }: {
-    /** 把窗口摆到用户眼前（桌面显示、手机整屏打开）。 */
-    reveal: (id: ConsoleToolWindowId) => void;
-    hidePhoneWindow: () => void;
-  },
+  /** 把窗口摆到用户眼前。 */
+  reveal: (id: ConsoleToolWindowId) => void,
 ): ReviewWindow {
   const { conversation, arrange, jumpToBottom } = session;
   const { t } = useTranslation();
@@ -60,11 +54,8 @@ export function useReviewWindow(
     context: arrange.context,
     agentName: arrange.agentName,
     sendNow: arrange.sendNow,
-    // 那条消息就在转录末尾（排着时在输入框上沿）；手机上得先把盖住它的这一屏收起来。
-    onFocusMessage: () => {
-      hidePhoneWindow();
-      jumpToBottom();
-    },
+    // 那条消息就在转录末尾（排着时在输入框上沿）。
+    onFocusMessage: jumpToBottom,
   });
 
   const definition: ToolWindowDefinition = {

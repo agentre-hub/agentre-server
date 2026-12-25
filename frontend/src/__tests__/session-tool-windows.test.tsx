@@ -2,16 +2,30 @@
  * 控制台会话页的右侧栏：桌面宽度用共享骨架（图标条、停靠、浮动、最大化、布局记忆），
  * 大纲与会话信息只读已保存的会话内容。
  */
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { ThemeProvider } from "@agentre-hub/agentre-ui";
-import { MemoryRouter } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import SessionDetailView from "@/components/session/SessionDetailView";
 import {
   loadMirrorTail,
   type MirrorSessionItem,
 } from "@/components/session/sessionMirror";
+import { useConsoleToolWindows } from "@/components/session/toolwindows";
 import {
   consoleToolWindowLayout,
   TOOL_WINDOW_LAYOUT_KEY,
@@ -40,6 +54,14 @@ vi.mock("@/components/session/sessionMirror", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@/components/session/sessionMirror")>();
   return { ...actual, loadMirrorTail: vi.fn() };
+});
+vi.mock("@/components/session/toolwindows", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/components/session/toolwindows")>();
+  return {
+    ...actual,
+    useConsoleToolWindows: vi.fn(actual.useConsoleToolWindows),
+  };
 });
 vi.mock("@/components/use-is-mobile", () => ({
   useIsMobile: vi.fn(() => false),
@@ -117,24 +139,31 @@ function offline() {
   });
 }
 
+function detail(row: Partial<MirrorSessionItem> = {}) {
+  return (
+    <SessionDetailView
+      deviceId={1}
+      conversationId={row.conversation_id ?? CONV}
+      initialRow={makeMirrorRow({
+        conversation_id: CONV,
+        agent_sync_id: "agent-coder",
+        ...row,
+      })}
+      form="embedded"
+    />
+  );
+}
+
 function view(row: Partial<MirrorSessionItem> = {}) {
   return (
     <ThemeProvider>
-      <MemoryRouter initialEntries={["/chat"]}>
-        <SessionDetailView
-          deviceId={1}
-          conversationId={row.conversation_id ?? CONV}
-          initialRow={makeMirrorRow({
-            conversation_id: CONV,
-            agent_sync_id: "agent-coder",
-            ...row,
-          })}
-          form="embedded"
-        />
-      </MemoryRouter>
+      <MemoryRouter initialEntries={["/chat"]}>{detail(row)}</MemoryRouter>
     </ThemeProvider>
   );
 }
+
+/** 已登记的窗口，按默认槽位的顺序。 */
+const WINDOW_NAMES = ["大纲", "变更", "审阅", "目录", "关联", "会话信息"];
 
 const icon = (name: string) =>
   within(screen.getByTestId("tool-window-strip")).getByRole("button", { name });
@@ -154,15 +183,14 @@ beforeEach(async () => {
 });
 
 describe("右侧栏骨架", () => {
-  it("图标条只列接上了数据的窗口：大纲、审阅、会话信息；第一次打开时收着", async () => {
+  it("图标条只列接上了数据的窗口", async () => {
     render(view());
     const strip = await screen.findByTestId("tool-window-strip");
     expect(
       within(strip)
         .getAllByRole("button")
         .map((b) => b.getAttribute("aria-label")),
-    ).toEqual(["大纲", "审阅", "会话信息"]);
-    expect(document.querySelector("[data-tool-window]")).toBeNull();
+    ).toEqual(WINDOW_NAMES);
   });
 
   it("对话自己画内容页，工具窗与图标条在它旁边", async () => {
@@ -217,7 +245,7 @@ describe("右侧栏骨架", () => {
       JSON.stringify({
         state: {
           slotOf: { "app:gone": "rightBottom" },
-          shown: { rightBottom: "app:gone" },
+          shown: { rightTop: null, rightBottom: "app:gone" },
         },
       }),
     );
@@ -260,6 +288,46 @@ describe("右侧栏骨架", () => {
     );
   });
 
+  it("第一次打开与桌面端一样：有项目的对话显示变更与目录，没有项目的收着", async () => {
+    const shown = () =>
+      [...document.querySelectorAll<HTMLElement>("[data-tool-window]")].map(
+        (el) => el.dataset.toolWindow,
+      );
+    const { unmount } = render(view({ project_sync_id: "p1" }));
+    await screen.findByTestId("tool-window-strip");
+    expect(shown()).toEqual(["changes", "directory"]);
+    unmount();
+
+    render(view());
+    await screen.findByTestId("tool-window-strip");
+    expect(shown()).toEqual([]);
+  });
+
+  it("交给窗口「在不在账号里」：没有这一行时是否，存进来之后是", async () => {
+    const saved = () =>
+      vi.mocked(useConsoleToolWindows).mock.lastCall?.[0].savedToAccount;
+    const page = (row?: MirrorSessionItem) => (
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/chat"]}>
+          <SessionDetailView
+            deviceId={1}
+            conversationId={CONV}
+            initialRow={row}
+            form="embedded"
+          />
+        </MemoryRouter>
+      </ThemeProvider>
+    );
+    mirrorTail([]);
+    const { rerender } = render(page());
+    await waitFor(() => expect(mockedTail).toHaveBeenCalled());
+    await act(async () => {});
+    expect(saved()).toBe(false);
+
+    rerender(page(makeMirrorRow({ conversation_id: CONV })));
+    expect(saved()).toBe(true);
+  });
+
   it("手机宽度没有图标条与工具窗，对话不另画内容页", async () => {
     vi.mocked(useIsMobile).mockReturnValue(true);
     act(() => consoleToolWindowLayout.getState().show("outline"));
@@ -278,9 +346,7 @@ describe("大纲（设备离线）", () => {
     fireEvent.click(icon("大纲"));
     const outline = within(shownWindow("outline")!);
     expect(outline.getByText("修一下导出")).toBeTruthy();
-    expect(outline.getByText("第 2 轮").closest("[data-turns]")).toMatchObject({
-      dataset: { turns: "exact" },
-    });
+    expect(outline.getByText("第 2 轮")).toBeTruthy();
 
     const scrolled: (string | null)[] = [];
     const original = Element.prototype.scrollIntoView;
@@ -298,16 +364,59 @@ describe("大纲（设备离线）", () => {
     expect(row?.textContent).toContain("再补一条测试");
   });
 
-  it("只载入了后面一段时，不说「第 N 轮」", async () => {
+  it("只载入了后面一段时，不说「第 N 轮」；「加载更早的」读完整段后才说", async () => {
     mirrorTail(turns(), true);
     render(view());
     await screen.findByText("改好了");
     fireEvent.click(icon("大纲"));
-    const holder = shownWindow("outline")!.querySelector("[data-turns]")!;
-    expect(holder.getAttribute("data-turns")).toBe("partial");
-    expect(holder.className).toContain(
-      "data-[turns=partial]:[&_[data-testid=outline-time-row]>span:nth-child(3)]:hidden",
+    const outline = within(shownWindow("outline")!);
+    expect(outline.getByText("修一下导出")).toBeTruthy();
+    expect(outline.queryByText(/第 \d 轮/)).toBeNull();
+
+    mirrorTail([
+      { ...frame({ kind: "user_message", text: "最早的一句" }), seq: 0 },
+    ]);
+    fireEvent.click(outline.getByRole("button", { name: /更早/ }));
+    expect(await outline.findByText("最早的一句")).toBeTruthy();
+    expect(outline.getByText("第 3 轮")).toBeTruthy();
+    expect(outline.queryByRole("button", { name: /更早/ })).toBeNull();
+  });
+
+  it("高亮此刻看着的那一轮：看着回答时算在它的提问上", async () => {
+    let report: IntersectionObserverCallback = () => {};
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(cb: IntersectionObserverCallback) {
+          report = cb;
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
     );
+    try {
+      render(view());
+      await screen.findByText("补好了");
+      fireEvent.click(icon("大纲"));
+      const answer = screen
+        .getByText("补好了")
+        .closest<HTMLElement>("[data-message-id]")!;
+      act(() =>
+        report(
+          [{ isIntersecting: true, target: answer }] as never,
+          {} as IntersectionObserver,
+        ),
+      );
+      expect(
+        within(shownWindow("outline")!)
+          .getByText("再补一条测试")
+          .closest("button")
+          ?.getAttribute("aria-current"),
+      ).toBe("true");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
@@ -356,5 +465,209 @@ describe("会话信息（设备离线）", () => {
       sessionUsageTotals([usage("a", 10), usage("a", 10), usage("b", 5, true)]),
     ).toEqual({ input: 15, output: 0, cacheHits: 0 });
     expect(sessionUsageTotals([frame({ kind: "done" })])).toBeNull();
+  });
+});
+
+/** 会话区放不下「对话 + 停靠的窗口」：手机、窄的桌面窗口。 */
+describe("占满一屏的窗口", () => {
+  let areaWidth = 0;
+  let observers: { cb: () => void; el?: Element }[] = [];
+
+  function LocationProbe() {
+    const location = useLocation();
+    const navigate = useNavigate();
+    return (
+      <>
+        <span data-testid="path">{location.pathname}</span>
+        <button onClick={() => navigate(-1)}>system-back</button>
+      </>
+    );
+  }
+
+  function openAt(width: number, row: Partial<MirrorSessionItem> = {}) {
+    areaWidth = width;
+    return render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/prev", "/chat"]} initialIndex={1}>
+          <LocationProbe />
+          <Routes>
+            <Route path="/chat" element={detail(row)} />
+            <Route path="*" element={null} />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+  }
+
+  function resize(width: number) {
+    areaWidth = width;
+    act(() => {
+      for (const o of observers) if (o.el?.matches("[data-own-sheet]")) o.cb();
+    });
+  }
+
+  const tools = () => screen.findByRole("button", { name: "工具" });
+  const sheet = () => screen.queryByRole("dialog", { name: "工具" });
+  const back = () => fireEvent.click(screen.getByText("system-back"));
+  const path = () => screen.getByTestId("path").textContent;
+  async function open(name: string) {
+    fireEvent.click(await tools());
+    fireEvent.click(within(sheet()!).getByRole("button", { name }));
+    return screen.findByRole("dialog", { name });
+  }
+
+  beforeEach(() => {
+    observers = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        entry: { cb: () => void; el?: Element };
+        constructor(cb: () => void) {
+          this.entry = { cb };
+          observers.push(this.entry);
+        }
+        observe(el: Element) {
+          this.entry.el = el;
+        }
+        unobserve() {}
+        disconnect() {
+          observers = observers.filter((o) => o !== this.entry);
+        }
+      },
+    );
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(
+      function (this: HTMLElement) {
+        return this.hasAttribute("data-own-sheet") ? areaWidth : 0;
+      },
+    );
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("分界按会话区的宽度：618px 起停靠，再窄就从页头「工具」进，什么都不自动弹出", async () => {
+    act(() => consoleToolWindowLayout.getState().show("outline"));
+    openAt(617, { project_sync_id: "p1" });
+    await tools();
+    expect(screen.queryByTestId("tool-window-strip")).toBeNull();
+    expect(shownWindow("outline")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    resize(618);
+    expect(screen.getByTestId("tool-window-strip")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "工具" })).toBeNull();
+    // 停靠着的窗口记录没丢，变宽就回来。
+    expect(shownWindow("outline")).toBeTruthy();
+  });
+
+  it("占满一屏的窗口变宽后停靠回来，历史里那一格退掉；最大化的变窄后接着占满一屏", async () => {
+    openAt(500);
+    await open("大纲");
+    resize(900);
+    expect(screen.queryByRole("dialog", { name: "大纲" })).toBeNull();
+    expect(shownWindow("outline")).toBeTruthy();
+
+    act(() => consoleToolWindowLayout.getState().toggleMaximize("outline"));
+    resize(500);
+    expect(await screen.findByRole("dialog", { name: "大纲" })).toBeTruthy();
+    resize(900);
+    back();
+    expect(path()).toBe("/prev");
+  });
+
+  it("跨过分界：对话不重挂", async () => {
+    openAt(900);
+    const transcript = await screen.findByTestId("session-detail-transcript");
+    resize(500);
+    expect(screen.getByTestId("session-detail-transcript")).toBe(transcript);
+  });
+
+  it("弹层列出全部窗口、没有空的应用组；直接换窗口；返回键先弹层、再窗口、再离开会话", async () => {
+    openAt(500);
+    fireEvent.click(await tools());
+    expect(
+      within(sheet()!)
+        .getAllByRole("button")
+        .map((b) => b.getAttribute("aria-label")),
+    ).toEqual(WINDOW_NAMES);
+    expect(within(sheet()!).queryByRole("group", { name: "应用" })).toBeNull();
+    back();
+    await waitFor(() => expect(sheet()).toBeNull());
+    expect(path()).toBe("/chat");
+
+    const transcript = screen.getByTestId("session-detail-transcript");
+    const outline = await open("大纲");
+    fireEvent.click(within(outline).getByRole("button", { name: "切换窗口" }));
+    fireEvent.click(within(sheet()!).getByRole("button", { name: "会话信息" }));
+    expect(
+      await screen.findByRole("dialog", { name: "会话信息" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "大纲" })).toBeNull();
+
+    fireEvent.click(
+      within(screen.getByRole("dialog", { name: "会话信息" })).getByRole(
+        "button",
+        { name: "切换窗口" },
+      ),
+    );
+    back();
+    await waitFor(() => expect(sheet()).toBeNull());
+    expect(screen.getByRole("dialog", { name: "会话信息" })).toBeTruthy();
+    back();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(path()).toBe("/chat");
+    // 会话一直在底下：同一个转录，滚动位置与草稿都在。
+    expect(screen.getByTestId("session-detail-transcript")).toBe(transcript);
+    back();
+    expect(path()).toBe("/prev");
+  });
+
+  it("从窗口页头返回：焦点回到「工具」，历史不多一格", async () => {
+    openAt(500);
+    const info = await open("会话信息");
+    fireEvent.click(within(info).getByRole("button", { name: "返回" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const button = await tools();
+    await waitFor(() => expect(document.activeElement).toBe(button));
+    back();
+    expect(path()).toBe("/prev");
+  });
+
+  it("在大纲里点一轮：窗口收起，转录滚过去", async () => {
+    openAt(500);
+    const outline = await open("大纲");
+    const scrolled = vi.spyOn(Element.prototype, "scrollIntoView");
+    fireEvent.click(within(outline).getByText("再补一条测试"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      scrolled.mock.contexts.some((el) =>
+        (el as HTMLElement).textContent?.includes("再补一条测试"),
+      ),
+    ).toBe(true);
+    expect(path()).toBe("/chat");
+    back();
+    expect(path()).toBe("/prev");
+  });
+
+  it("iOS 弹键盘：整屏窗口对齐到键盘以上那一块", async () => {
+    const listeners = new Set<() => void>();
+    const vv = {
+      height: 768,
+      offsetTop: 0,
+      scale: 1,
+      addEventListener: (_: string, l: () => void) => listeners.add(l),
+      removeEventListener: (_: string, l: () => void) => listeners.delete(l),
+    };
+    vi.stubGlobal("visualViewport", vv);
+    openAt(390);
+    const info = await open("会话信息");
+    Object.assign(vv, { height: 420, offsetTop: 40 });
+    act(() => listeners.forEach((l) => l()));
+    expect(info.style.height).toBe("420px");
+    expect(info.style.top).toBe("40px");
+    Object.assign(vv, { height: 768, offsetTop: 0 });
+    act(() => listeners.forEach((l) => l()));
+    expect(info.style.height).toBe("");
   });
 });

@@ -114,6 +114,7 @@ func newRegistry(state *machineState) *protorpc.Registry {
 	)
 
 	registerSessionMethods(reg, state)
+	registerWorkspaceFsMethods(reg, state)
 
 	protorpc.RegisterMethod(
 		reg,

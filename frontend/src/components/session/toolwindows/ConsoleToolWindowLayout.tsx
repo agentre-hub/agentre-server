@@ -5,8 +5,6 @@ import type {
 } from "@agentre-hub/agentre-ui";
 import { useLayoutEffect, type ReactNode } from "react";
 
-import { useIsMobile } from "@/components/use-is-mobile";
-
 import { consoleToolWindowLayout } from "./layout";
 
 const isMac = /mac/i.test(navigator.platform);
@@ -33,19 +31,21 @@ const shortcuts: ToolWindowShortcuts = {
 };
 
 /**
- * 会话页的右侧栏：共享骨架接上控制台的布局存储与快捷键。手机上只收起图标条与窗口，对话
- * 仍在树里同一个位置，跨过断点时输入框与草稿不重挂。
+ * 会话页的右侧栏：共享骨架接上控制台的布局存储与快捷键。放不下时只收起图标条与窗口，
+ * 对话仍在树里同一个位置，跨过分界时输入框与草稿不重挂。
  */
 export function ConsoleToolWindowLayout({
   windows,
   hasProject,
+  docked,
   children,
 }: {
   windows: ToolWindowDefinition[];
   hasProject: boolean | undefined;
+  /** 会话区放得下停靠的窗口。 */
+  docked: boolean;
   children: ReactNode;
 }) {
-  const isMobile = useIsMobile();
   // 在绘制前换好，免得右侧先闪一下另一边的窗口；还不知道属于哪边时保持原样。
   useLayoutEffect(() => {
     if (hasProject === undefined) return;
@@ -58,7 +58,7 @@ export function ConsoleToolWindowLayout({
     <ToolWindowLayout
       store={consoleToolWindowLayout}
       windows={windows}
-      hidden={isMobile}
+      hidden={!docked}
       shortcuts={shortcuts}
     >
       {children}

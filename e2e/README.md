@@ -95,7 +95,10 @@ The suite deliberately stays at these baseline categories:
     shows a code block in an existing conversation and stops doing so once uninstalled;
 11. messages sent while a conversation is running: text with an image is queued, its
     timing is changed, one is withdrawn, one is sent now, and the rest go out in the
-    turn the machine opens. `e2e/fakemachine` plays the machine.
+    turn the machine opens. `e2e/fakemachine` plays the machine;
+12. the conversation's tool windows: docked from the icon strip on a wide viewport and
+    kept after a reload; full screen from the header's Tools button on a phone, where
+    the back key closes the picker, then the window, then leaves the conversation.
 
 It does **not** cover agentred, the Wails desktop app, relay/WebSocket delivery,
 multi-end synchronization, GitHub OAuth against GitHub, load/performance,

@@ -1,11 +1,9 @@
 /**
  * 对话侧边的「审阅」工具窗在控制台这一侧的装配层。
  *
- * 面板本身在共享包里（`ReviewSidePanel`）；这里只做宿主的事：手机上占满一屏的那一层、
- * 图标圆点、「整理成审阅」那颗按钮此刻能不能按与在不在整理中、以及对话里那条审阅消息
- * 指的是哪一份审阅。桌面摆在右侧栏里，开关与定位见 toolwindows/review.tsx。
+ * 面板本身在共享包里（`ReviewSidePanel`）；这里只做宿主的事：图标圆点、「整理成审阅」那颗按钮此刻能不能按与在不在整理中、以及对话里那条审阅消息
+ * 指的是哪一份审阅。摆在哪、开关与定位见 toolwindows/。
  */
-import { ArrowLeft } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -13,7 +11,6 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
@@ -333,42 +330,5 @@ export function SessionReviewContent({
         />
       </ReviewHost>
     </div>
-  );
-}
-
-/** 手机上的「审阅」：占满一屏。 */
-export function SessionReviewLayer({
-  onClose,
-  children,
-}: {
-  onClose: () => void;
-  children: ReactNode;
-}) {
-  const { t } = useTranslation();
-  const label = t("reviews.side.tabLabel");
-  return (
-    <section
-      role="dialog"
-      aria-modal="true"
-      aria-label={label}
-      data-testid="session-review-layer"
-      // 与文件预览那一层同一个做法：盖住会话而不卸载它，滚动位置与草稿都留着。
-      className="fixed inset-0 z-50 flex flex-col bg-sheet pb-[env(safe-area-inset-bottom,0px)] pt-[env(safe-area-inset-top,0px)]"
-    >
-      <header className="flex shrink-0 items-center gap-1 py-1.5 pl-1 pr-4">
-        <button
-          type="button"
-          aria-label={t("reviews.side.back")}
-          onClick={onClose}
-          className="flex size-10 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-        >
-          <ArrowLeft className="size-5" aria-hidden="true" />
-        </button>
-        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
-          {label}
-        </h2>
-      </header>
-      {children}
-    </section>
   );
 }
