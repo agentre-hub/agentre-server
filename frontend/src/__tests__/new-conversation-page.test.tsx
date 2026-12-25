@@ -745,6 +745,65 @@ describe("页内换 Agent、项目、设备", () => {
   });
 });
 
+describe("选完之后焦点回到输入框，能接着写", () => {
+  /** 浮层收完、焦点落定之后仍在输入框里。 */
+  async function backInEditor() {
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(editable()));
+  }
+
+  it.each([
+    ["桌面宽度", () => {}],
+    ["手机", phone],
+  ])("%s：Agent、项目、设备", async (_name, setup) => {
+    setup();
+    await openPage("/chat?compose=1");
+    await pick(agentChip, "Docs Agent");
+    await backInEditor();
+    await pick(projectChip, "server");
+    await backInEditor();
+    fireEvent.click(await screen.findByTestId("new-session-device-chip"));
+    fireEvent.click(await screen.findByRole("radio", { name: /MacBook Pro/ }));
+    await backInEditor();
+  });
+
+  it("「最近用过」", async () => {
+    recordRecentCombo({ agentId: "agent-2", projectId: "proj-root" });
+    recordRecentCombo({ agentId: "agent-1", projectId: "" });
+    await openPage();
+    const recent = await screen.findByRole("button", {
+      name: /Docs Agent · server$/,
+    });
+    recent.focus();
+    fireEvent.click(recent);
+    await backInEditor();
+  });
+
+  it("从选择列表新建项目，建好关上对话框之后", async () => {
+    await openPage();
+    fireEvent.click(await projectChip());
+    const list = (await screen.findByRole("listbox")).parentElement!;
+    fireEvent.click(within(list).getByRole("button", { name: "New project" }));
+    const dialog = await screen.findByRole("dialog", { name: "New project" });
+    fireEvent.change(within(dialog).getAllByRole("textbox")[0], {
+      target: { value: "fresh" },
+    });
+    fireEvent.click(within(dialog).getByTestId("project-create-submit"));
+    await waitFor(async () =>
+      expect((await projectChip()).textContent).toContain("fresh"),
+    );
+    await backInEditor();
+  });
+
+  it("按 Esc 没选：焦点回到原来的按钮", async () => {
+    await openPage();
+    const chip = await agentChip();
+    fireEvent.click(chip);
+    fireEvent.keyDown(await screen.findByRole("combobox"), { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(chip));
+  });
+});
+
 describe("发出之后", () => {
   it("发成了才记「最近用过」", async () => {
     mockDispatch.mockRejectedValueOnce(new Error("relay down"));

@@ -227,6 +227,13 @@ export function DraftSession({
   }, []);
   /** 「重试」= 把输入框里此刻那一句再按一次发送（见 ComposerSubmitHandle）。 */
   const submitRef = useRef<ComposerSubmitHandle>(null);
+  /** 选完 Agent、项目或设备：接着写，不停在选择按钮上（再按空格会又打开它）。 */
+  const focusComposer = () => submitRef.current?.focus();
+  /** 刚建好的项目。对话框开着时焦点出不去：等它随这次更新关上，再放回输入框。 */
+  const [createdProject, setCreatedProject] = useState("");
+  useEffect(() => {
+    if (createdProject) submitRef.current?.focus();
+  }, [createdProject]);
   /**
    * 「只影响这一次」手动指定的设备指纹；null = 由派发函数按顺序挑（手动 › 项目默认 ›
    * 账号设备顺序）。手动那台之后跑不了时服务端退回下一级，不用这边清。
@@ -621,13 +628,17 @@ export function DraftSession({
     agentName: agent?.name ?? "",
     projectName: projectName ?? undefined,
     projectDefault,
-    onPickDevice: (fingerprint: string) => setManualDevice(fingerprint),
+    onPickDevice: (fingerprint: string) => {
+      setManualDevice(fingerprint);
+      focusComposer();
+    },
     onSetProjectDefault: setProjectDefault,
     onFix: fixDevice,
     alternative: alternativeEngine,
     onUseAlternative: (id: string) => {
       setManualDevice(null);
       setEngineSyncId(id === agent?.engine?.sync_id ? null : id);
+      focusComposer();
     },
     onRetry: () => setPlanAttempt((k) => k + 1),
   };
@@ -807,7 +818,10 @@ export function DraftSession({
           state={agents.length > 0 ? "ready" : agentsStatus.state}
           onRetry={agentsStatus.onRetry}
           onConfigure={(id) => void nav(`/org/agent/${id}`)}
-          onPick={(agentId) => selection.select({ agentId })}
+          onPick={(agentId) => {
+            selection.select({ agentId });
+            focusComposer();
+          }}
           touch={oneRow}
         />
       </BackDismissTrigger>
@@ -818,9 +832,17 @@ export function DraftSession({
           state={projects.length > 0 ? "ready" : projectsStatus.state}
           onRetry={projectsStatus.onRetry}
           onCreate={
-            onNewProject && (() => onNewProject(selection.selectCreated))
+            onNewProject &&
+            (() =>
+              onNewProject((projectId) => {
+                selection.selectCreated(projectId);
+                setCreatedProject(projectId);
+              }))
           }
-          onPick={(projectId) => selection.select({ projectId })}
+          onPick={(projectId) => {
+            selection.select({ projectId });
+            focusComposer();
+          }}
           touch={oneRow}
         />
       </BackDismissTrigger>
@@ -956,7 +978,10 @@ export function DraftSession({
       agents={pickerAgents}
       projects={pickerProjects}
       selected={selection}
-      onPick={(combo) => selection.select(combo)}
+      onPick={(combo) => {
+        selection.select(combo);
+        focusComposer();
+      }}
     />
   );
 
