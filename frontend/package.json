@@ -14,8 +14,8 @@
     "typecheck": "tsc -b --noEmit"
   },
   "dependencies": {
-    "@agentre-hub/agentre-ui": "github:agentre-hub/agentre#64437c30c763e9cca071547e5836b8ecd4c1d044&path:/frontend/packages/agentre-ui",
-    "@agentre-hub/agentre-wire": "github:agentre-hub/agentre#64437c30c763e9cca071547e5836b8ecd4c1d044&path:/frontend/packages/agentre-wire",
+    "@agentre-hub/agentre-ui": "github:agentre-hub/agentre#41ea364c84f63b742f314f2ea9507be8cb7251c8&path:/frontend/packages/agentre-ui",
+    "@agentre-hub/agentre-wire": "github:agentre-hub/agentre#41ea364c84f63b742f314f2ea9507be8cb7251c8&path:/frontend/packages/agentre-wire",
     "@bufbuild/protobuf": "^2.14.0",
     "@iconify/react": "^6.0.0",
     "@tanstack/react-virtual": "^3.14.10",
