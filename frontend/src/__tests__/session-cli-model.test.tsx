@@ -264,9 +264,7 @@ const pill = () => screen.getByRole("button", { name: /Provider and model/ });
 
 /** 等到 CLI 目录落地（脸上出现解析出来的展示名）。 */
 async function awaitFace(text: string) {
-  await waitFor(() => expect(pill().textContent).toContain(text), {
-    timeout: 3_000,
-  });
+  await waitFor(() => expect(pill().textContent).toContain(text));
 }
 
 async function pickOption(name: RegExp) {
