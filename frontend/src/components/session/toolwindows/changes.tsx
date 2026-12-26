@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { ConsoleToolWindowSession } from "./session";
-import { useAskMissingCwd, useSessionWorkspacePort } from "./workspace";
+import { useAskMissingCwd, useSessionWorkspace } from "./workspace";
 
 function ChangesContent({
   port,
@@ -62,21 +62,11 @@ function ChangesContent({
 export function useChangesWindow(
   session: ConsoleToolWindowSession,
 ): ToolWindowDefinition {
-  const {
-    conversation,
-    device,
-    deviceOnline,
-    client,
-    cwd,
-    refreshCwd,
-    openFile,
-    turnEpoch,
-  } = session;
+  const { refreshCwd, turnEpoch } = session;
   const { t } = useTranslation();
 
-  const offline = deviceOnline === false || !client;
-  const effectiveCwd = offline ? undefined : cwd;
-  const sourceKey = `${conversation}:${device?.fingerprint ?? ""}`;
+  const { offline, cwd, sourceKey, port, fileActions } =
+    useSessionWorkspace(session);
 
   const [countState, setCountState] = useState<{
     key: string;
@@ -95,20 +85,6 @@ export function useChangesWindow(
   const count =
     offline || countState.key !== sourceKey ? undefined : countState.count;
 
-  const port = useSessionWorkspacePort(session);
-
-  const fileActions = useMemo<WorkspaceRowFileActions>(
-    () => ({
-      onPreview: (path) => {
-        openFile(path);
-      },
-      onPreviewInNewTab: (path) => {
-        openFile(path);
-      },
-    }),
-    [openFile],
-  );
-
   return useMemo(
     () => ({
       id: "changes",
@@ -119,7 +95,7 @@ export function useChangesWindow(
         <ChangesContent
           port={port}
           sourceKey={sourceKey}
-          cwd={effectiveCwd}
+          cwd={cwd}
           refreshCwd={refreshCwd}
           offline={offline}
           refreshTick={turnEpoch}
@@ -133,7 +109,7 @@ export function useChangesWindow(
       count,
       port,
       sourceKey,
-      effectiveCwd,
+      cwd,
       refreshCwd,
       offline,
       turnEpoch,

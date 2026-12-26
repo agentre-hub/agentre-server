@@ -23,7 +23,8 @@ import {
   type PortForwardDeclaration,
   type PortForwardLink,
 } from "@/lib/portForward";
-import { RelayError, type RelayCaller } from "@/lib/relayClient";
+import type { RelayCaller } from "@/lib/relayClient";
+import { isDeviceUnreachable } from "@/lib/relayOffline";
 
 export interface LocalPagesPortOps {
   listPortForwards: (fingerprint: string) => Promise<PortForwardDeclaration[]>;
@@ -64,13 +65,6 @@ function offlineError(): Error & { kind: "offline" } {
   return Object.assign(new Error("device offline"), {
     kind: "offline" as const,
   });
-}
-
-function isOfflineRelayError(err: unknown): boolean {
-  return (
-    err instanceof RelayError &&
-    (err.code === -1 || err.timedOut || err.notSent)
-  );
 }
 
 function isLoopbackHost(host: string): boolean {
@@ -144,7 +138,7 @@ export function createLocalPagesPort(deps: LocalPagesPortDeps): LocalPagesPort {
         }
         return entries;
       } catch (err: unknown) {
-        if (isOfflineRelayError(err)) {
+        if (isDeviceUnreachable(err)) {
           throw offlineError();
         }
         throw err;

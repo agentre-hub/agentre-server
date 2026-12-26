@@ -273,6 +273,22 @@ func TestTransferLane_GivenAStreamWasInterrupted_ThenItsLateFramesAreRefusedUnti
 	assert.Zero(t, budget.used)
 }
 
+// Given 一条忙着的通道上有过上千条已经投空、却没等到收尾的流（设备的上行确认可能排在收尾之后）,
+// When 又来一条新的流, Then 它照常收下：投空的流什么都不占，不能把通道永远占满。
+func TestTransferLane_GivenManyDrainedStreams_ThenANewStreamIsStillAccepted(t *testing.T) {
+	lane := newTransferLane(newBacklogBudget(ReplicaBacklogBytes), 1, LosslessBacklogBytes)
+	for i := range maxStreamsPerLane {
+		require.True(t, lane.push(transferData, fmt.Sprintf("s%d", i), []byte("ack")))
+		_, ok := lane.pop()
+		require.True(t, ok)
+	}
+
+	require.True(t, lane.push(transferData, "fresh", []byte("head")))
+	frame, ok := lane.pop()
+	require.True(t, ok)
+	assert.Equal(t, "fresh", frame.streamID)
+}
+
 // ── 副本总上限 ──────────────────────────────────────────────────────────
 
 // Given 一个账号在几条机器链路上开了几千条通道，全都收不动，把副本的积压灌满，When 另一个账号

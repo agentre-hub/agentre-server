@@ -33,6 +33,7 @@ import {
   type RelayCaller,
   type RelayClient,
 } from "@/lib/relayClient";
+import { isDeviceUnreachable } from "@/lib/relayOffline";
 
 export type TerminalRelayClient = RelayCaller &
   Pick<RelayClient, "onNotification" | "onDisconnect">;
@@ -70,13 +71,6 @@ function normalizeExitReason(reason: string): TerminalExitReason {
   return VALID_EXIT_REASONS.has(reason as TerminalExitReason)
     ? (reason as TerminalExitReason)
     : "error";
-}
-
-function isOfflineRelayError(err: unknown): boolean {
-  return (
-    err instanceof RelayError &&
-    (err.code === -1 || err.timedOut || err.notSent)
-  );
 }
 
 function makeTerminalId(seq: number): string {
@@ -249,7 +243,8 @@ export function createConsoleSessionTerminals(
           rows,
         });
       } catch (err: unknown) {
-        liveIds.delete(terminalId);
+        // 还没开出来就关了标签，或断了线：那边已经收拾过，这里不是打不开。
+        if (!liveIds.delete(terminalId)) return;
         const notAllowed =
           err instanceof RelayError && err.code === ErrCodeTerminalNotAllowed;
         // 整个窗口换成说明会把别的终端一起关掉：还有别的标签时，只报给打不开的这一个。
@@ -265,7 +260,7 @@ export function createConsoleSessionTerminals(
             reason: "terminal_disabled",
             ...(deps.deviceName ? { deviceName: deps.deviceName } : {}),
           };
-        } else if (isOfflineRelayError(err)) {
+        } else if (isDeviceUnreachable(err)) {
           unavailable = { reason: "offline" };
         } else {
           unavailable = { reason: "error" };

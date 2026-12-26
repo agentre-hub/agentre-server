@@ -2,14 +2,13 @@ import {
   DirectoryPanel,
   type DirectoryPanelProps,
   type ToolWindowDefinition,
-  type WorkspaceRowFileActions,
 } from "@agentre-hub/agentre-ui";
 import { FolderTree } from "lucide-react";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { ConsoleToolWindowSession } from "./session";
-import { useAskMissingCwd, useSessionWorkspacePort } from "./workspace";
+import { useAskMissingCwd, useSessionWorkspace } from "./workspace";
 
 function DirectoryContent({
   refreshCwd,
@@ -23,35 +22,10 @@ function DirectoryContent({
 export function useDirectoryWindow(
   session: ConsoleToolWindowSession,
 ): ToolWindowDefinition {
-  const {
-    conversation,
-    device,
-    deviceOnline,
-    client,
-    cwd,
-    refreshCwd,
-    openFile,
-    turnEpoch,
-  } = session;
+  const { refreshCwd, turnEpoch } = session;
   const { t } = useTranslation();
 
-  const offline = deviceOnline === false || !client;
-  const effectiveCwd = offline ? undefined : cwd;
-  const sourceKey = `${conversation}:${device?.fingerprint ?? ""}`;
-
-  const port = useSessionWorkspacePort(session);
-
-  const fileActions = useMemo<WorkspaceRowFileActions>(
-    () => ({
-      onPreview: (path) => {
-        openFile(path);
-      },
-      onPreviewInNewTab: (path) => {
-        openFile(path);
-      },
-    }),
-    [openFile],
-  );
+  const { cwd, sourceKey, port, fileActions } = useSessionWorkspace(session);
 
   return useMemo(
     () => ({
@@ -62,13 +36,13 @@ export function useDirectoryWindow(
         <DirectoryContent
           port={port}
           sourceKey={sourceKey}
-          cwd={effectiveCwd}
+          cwd={cwd}
           refreshCwd={refreshCwd}
           refreshTick={turnEpoch}
           fileActions={fileActions}
         />
       ),
     }),
-    [t, port, sourceKey, effectiveCwd, refreshCwd, turnEpoch, fileActions],
+    [t, port, sourceKey, cwd, refreshCwd, turnEpoch, fileActions],
   );
 }

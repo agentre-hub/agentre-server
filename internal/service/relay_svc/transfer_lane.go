@@ -79,6 +79,9 @@ func (l *transferLane) pushLocked(
 		stream = l.streams[streamID]
 		if stream == nil {
 			if len(l.streams) >= maxStreamsPerLane {
+				l.forgetDrainedLocked()
+			}
+			if len(l.streams) >= maxStreamsPerLane {
 				return false, refused
 			}
 			stream = &transferStream{}
@@ -127,6 +130,16 @@ func (l *transferLane) endLocked(kind transferKind, streamID string, stream *tra
 	}
 }
 
+// forgetDrainedLocked 忘掉已经投空、也没被断掉的流：它们的记录与没记过是一样的。设备的上行
+// 确认可能排在收尾之后，那条流会重新记上，却再也等不到第二次收尾。
+func (l *transferLane) forgetDrainedLocked() {
+	for id, stream := range l.streams {
+		if stream.queued == 0 && !stream.cut {
+			delete(l.streams, id)
+		}
+	}
+}
+
 // pop 取出最早的一帧。
 func (l *transferLane) pop() (transferFrame, bool) {
 	l.mu.Lock()
@@ -168,7 +181,7 @@ func (l *transferLane) undelivered(frame transferFrame) {
 	case stream != nil:
 		freed = l.cutLocked(frame.streamID, true)
 	default:
-		// 没投出去的正是它的收尾。
+		// 没投出去的正是它的收尾，或这条流刚被忘掉（forgetDrainedLocked）。
 		l.noticeLocked(frame.streamID, true)
 	}
 	l.mu.Unlock()

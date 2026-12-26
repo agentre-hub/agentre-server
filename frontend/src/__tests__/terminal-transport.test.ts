@@ -529,6 +529,27 @@ describe("createConsoleSessionTerminals", () => {
     expect(h.ctrl.getSnapshot().tabs).toEqual([]);
   });
 
+  it("还没开出来就关掉唯一的标签：设备回的「已取消」不当成打不开", async () => {
+    const h = terminals("/repo/work");
+    let cancelled: (err: Error) => void = () => {};
+    h.fake.setRequestImpl((method) =>
+      method === "terminalOpen"
+        ? new Promise((_, reject) => (cancelled = reject))
+        : Promise.resolve({}),
+    );
+    await h.ctrl.create();
+    const id = h.ctrl.getSnapshot().activeId!;
+    const opening = h.open(id);
+    await h.ctrl.close(id);
+    cancelled(new RelayError(-32000, "terminal open cancelled"));
+    await opening;
+    expect(h.ctrl.getSnapshot()).toEqual({
+      tabs: [],
+      activeId: null,
+      unavailable: null,
+    });
+  });
+
   it("新标签打不开：报给它自己的面板，已开的标签不收起", async () => {
     const h = terminals("/repo/work");
     await h.ctrl.create();

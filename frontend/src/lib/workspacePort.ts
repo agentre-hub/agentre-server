@@ -17,7 +17,8 @@ import {
 } from "@agentre-hub/agentre-ui";
 import { rpcMethods } from "@agentre-hub/agentre-wire";
 
-import { RelayError, type RelayCaller } from "@/lib/relayClient";
+import type { RelayCaller } from "@/lib/relayClient";
+import { isDeviceUnreachable } from "@/lib/relayOffline";
 
 export interface WorkspacePortDeps {
   client: RelayCaller | null;
@@ -28,13 +29,7 @@ export interface WorkspacePortDeps {
 }
 
 function classifyWorkspaceError(err: unknown): Error & WorkspaceFailure {
-  if (
-    err instanceof RelayError &&
-    (err.code === -1 || err.timedOut || err.notSent)
-  ) {
-    return createWorkspaceError("offline");
-  }
-  return createWorkspaceError("error");
+  return createWorkspaceError(isDeviceUnreachable(err) ? "offline" : "error");
 }
 
 function requireReady(

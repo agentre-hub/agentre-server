@@ -200,7 +200,7 @@ func (a *Auth) Me(c *gin.Context, _ *api.MeRequest) (*api.MeResponse, error) {
 
 	resp.CSRFToken = ginctx.CSRFToken(c)
 	resp.DeviceID = ginctx.DeviceID(c)
-	portForward := portforward_svc.StatusForHost(requestHost(c))
+	portForward := portforward_svc.StatusForHost(ginctx.RequestHost(c))
 	resp.PortForward = api.PortForwardStatus{
 		Enabled:  portForward.Enabled,
 		SameSite: portForward.SameSite,
