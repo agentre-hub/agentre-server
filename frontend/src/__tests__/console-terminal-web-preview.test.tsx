@@ -17,9 +17,10 @@ describe("控制台终端与网页预览窗口", () => {
   it("useConsoleToolWindows 登记了 terminal 和 webPreview，且 webPreview 声明 keepAlive", () => {
     let ids: string[] = [];
     let webPreviewKeepAlive: unknown;
+    const session = makeConsoleSession();
 
     function Probe() {
-      const { windows } = useConsoleToolWindows(makeConsoleSession());
+      const { windows } = useConsoleToolWindows(session);
       ids = windows.map((w) => w.id);
       webPreviewKeepAlive = windows.find(
         (w) => w.id === "webPreview",
@@ -38,7 +39,7 @@ describe("控制台终端与网页预览窗口", () => {
     expect(ids).toContain("terminal");
     expect(ids).toContain("webPreview");
     expect(webPreviewKeepAlive).toMatchObject({
-      key: `webPreview:${makeConsoleSession().conversation}`,
+      key: `webPreview:${session.conversation}`,
     });
   });
 

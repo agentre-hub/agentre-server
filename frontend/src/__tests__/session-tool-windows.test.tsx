@@ -890,6 +890,54 @@ describe("设备在线", () => {
     );
   });
 
+  it("「变更」没打开也有计数：打开会话只取一次，打开窗口不多取，一轮结束刷新", async () => {
+    let changes = [{ path: "a.ts", status: "modified" }];
+    const { client, sent, endTurn } = connect(
+      () => ({ cwd: "/srv/work" }),
+      () => ({ notARepo: false, changes }),
+    );
+    const reads = () => sent(rpcMethods.workspaceFsGitChanges).length;
+    render(view());
+    await waitFor(() => expect(client.catchUp).toHaveBeenCalled());
+    await waitFor(() => expect(icon("变更").textContent).toContain("1"));
+    await act(async () => {});
+    expect(reads()).toBe(1);
+    expect(sent(rpcMethods.sessionList)).toHaveLength(1);
+
+    fireEvent.click(icon("变更"));
+    await within(shownWindow("changes")!).findByText("a.ts");
+    fireEvent.click(icon("变更"));
+    expect(shownWindow("changes")).toBeNull();
+    expect(reads()).toBe(1);
+
+    changes = [...changes, { path: "b.ts", status: "added" }];
+    await endTurn();
+    await waitFor(() => expect(icon("变更").textContent).toContain("2"));
+    expect(reads()).toBe(2);
+    expect(sent(rpcMethods.sessionList)).toHaveLength(2);
+  });
+
+  it("手机「工具」弹层里的「变更」带计数", async () => {
+    vi.mocked(useIsMobile).mockReturnValue(true);
+    connect(
+      () => ({ cwd: "/srv/work" }),
+      () => ({
+        notARepo: false,
+        changes: [
+          { path: "a.ts", status: "modified" },
+          { path: "b.ts", status: "added" },
+        ],
+      }),
+    );
+    render(view());
+    fireEvent.click(await screen.findByRole("button", { name: "工具" }));
+    const tile = within(screen.getByRole("dialog", { name: "工具" })).getByRole(
+      "button",
+      { name: "变更" },
+    );
+    await waitFor(() => expect(tile.textContent).toContain("2"));
+  });
+
   it("「网页预览」随页面一起打开：等认出发起端再列，不先问错一次", async () => {
     consoleToolWindowLayout.getState().setScope("project");
     consoleToolWindowLayout.getState().show("webPreview");

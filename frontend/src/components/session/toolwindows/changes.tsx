@@ -2,49 +2,35 @@ import {
   ChangesPanel,
   useWorkspaceGitChanges,
   type ToolWindowDefinition,
-  type WorkspacePort,
+  type WorkspaceGitChanges,
   type WorkspaceRowFileActions,
 } from "@agentre-hub/agentre-ui";
 import { GitCompareArrows } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { ConsoleToolWindowSession } from "./session";
 import { useAskMissingCwd, useSessionWorkspace } from "./workspace";
 
 function ChangesContent({
-  port,
+  git,
   sourceKey,
   cwd,
   refreshCwd,
-  offline,
-  refreshTick,
   fileActions,
-  onCountChange,
 }: {
-  port: WorkspacePort;
+  git: WorkspaceGitChanges;
   sourceKey: string;
   cwd: string | undefined;
   refreshCwd: ConsoleToolWindowSession["refreshCwd"];
-  offline: boolean;
-  refreshTick: number;
   fileActions: WorkspaceRowFileActions;
-  onCountChange: (key: string, count: number | undefined) => void;
 }) {
   useAskMissingCwd(cwd, refreshCwd);
-  const git = useWorkspaceGitChanges({
-    port,
-    sourceKey,
-    cwd,
-    enabled: true,
-    refreshTick,
-  });
-
-  const nextCount = offline ? undefined : (git.count ?? undefined);
-
+  // 打开窗口不重取改动，但目录可能在别处改过了：问一次，变了自然按新目录取。
+  const opened = useRef(Boolean(cwd));
   useEffect(() => {
-    onCountChange(sourceKey, nextCount);
-  }, [onCountChange, sourceKey, nextCount]);
+    if (opened.current) void refreshCwd();
+  }, [refreshCwd]);
 
   return (
     <ChangesPanel
@@ -58,32 +44,37 @@ function ChangesContent({
   );
 }
 
-/** 「变更」：经中继列会话目录未提交改动，不可见时不请求，设备离线显示离线并可重试。 */
+/**
+ * 「变更」：经中继列会话目录未提交的改动，设备离线显示离线并可重试。窗口没打开也取，图标条与
+ * 「工具」弹层要显示计数；窗口内容用同一份结果。
+ */
 export function useChangesWindow(
   session: ConsoleToolWindowSession,
 ): ToolWindowDefinition {
-  const { refreshCwd, turnEpoch } = session;
+  const { conversation, refreshCwd, turnEpoch } = session;
   const { t } = useTranslation();
 
   const { offline, cwd, sourceKey, port, fileActions } =
     useSessionWorkspace(session);
 
-  const [countState, setCountState] = useState<{
-    key: string;
-    count: number | undefined;
-  }>({ key: sourceKey, count: undefined });
-
-  const handleCountChange = useCallback(
-    (key: string, next: number | undefined) => {
-      setCountState((prev) =>
-        prev.key === key && prev.count === next ? prev : { key, count: next },
-      );
-    },
-    [],
-  );
-
+  const git = useWorkspaceGitChanges({
+    port,
+    // 设备清单可能比中继晚到，不能因此重取；真换了设备，port 会跟着换。
+    sourceKey: conversation,
+    cwd,
+    refreshTick: turnEpoch,
+  });
+  // 换会话的那一次渲染里，git 还是上一条的（它在 effect 里才清掉），不能拿来计数。
+  const [entered, setEntered] = useState<{
+    conversation: string;
+    leftover: WorkspaceGitChanges["state"] | null;
+  }>({ conversation, leftover: null });
+  if (entered.conversation !== conversation)
+    setEntered({ conversation, leftover: git.state });
   const count =
-    offline || countState.key !== sourceKey ? undefined : countState.count;
+    offline || git.state === entered.leftover
+      ? undefined
+      : (git.count ?? undefined);
 
   return useMemo(
     () => ({
@@ -93,28 +84,14 @@ export function useChangesWindow(
       count,
       content: (
         <ChangesContent
-          port={port}
+          git={git}
           sourceKey={sourceKey}
           cwd={cwd}
           refreshCwd={refreshCwd}
-          offline={offline}
-          refreshTick={turnEpoch}
           fileActions={fileActions}
-          onCountChange={handleCountChange}
         />
       ),
     }),
-    [
-      t,
-      count,
-      port,
-      sourceKey,
-      cwd,
-      refreshCwd,
-      offline,
-      turnEpoch,
-      fileActions,
-      handleCountChange,
-    ],
+    [t, count, git, sourceKey, cwd, refreshCwd, fileActions],
   );
 }

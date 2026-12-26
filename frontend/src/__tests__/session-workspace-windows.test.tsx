@@ -8,7 +8,7 @@ import {
 } from "@testing-library/react";
 import { ThemeProvider } from "@agentre-hub/agentre-ui";
 import { rpcMethods } from "@agentre-hub/agentre-wire";
-import { useCallback, useState } from "react";
+import { useCallback, useLayoutEffect, useState } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -41,7 +41,10 @@ function Harness({
   ) => void;
 }) {
   const { windows } = useConsoleToolWindows(session);
-  onWindows?.(windows);
+  // 只看真正画出来的那些渲染。
+  useLayoutEffect(() => {
+    onWindows?.(windows);
+  });
   return (
     <ThemeProvider>
       <ConsoleToolWindowLayout
@@ -79,7 +82,7 @@ describe("控制台变更与目录窗口", () => {
     vi.clearAllMocks();
   });
 
-  it("窗口不可见时不发请求；显示后才取数，且变更计数与桌面端口径一致", async () => {
+  it("「变更」没打开也有计数，打开不再多取一次；「目录」显示后才取数", async () => {
     const request = vi.fn().mockImplementation(async (method) => {
       if (method === rpcMethods.workspaceFsGitChanges) {
         return {
@@ -117,11 +120,11 @@ describe("控制台变更与目录窗口", () => {
       latestWindows = ws;
     });
 
-    // 不可见时不请求
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(request).not.toHaveBeenCalled();
+    const count = () => latestWindows.find((w) => w.id === "changes")?.count;
+    await waitFor(() => expect(count()).toBe(2));
+    expect(request.mock.calls.map(([method]) => method)).toEqual([
+      rpcMethods.workspaceFsGitChanges,
+    ]);
 
     // 切显示变更与目录
     act(() => {
@@ -134,8 +137,12 @@ describe("控制台变更与目录窗口", () => {
       expect(screen.getByText("README.md")).toBeTruthy();
     });
 
-    const changesWin = latestWindows.find((w) => w.id === "changes");
-    expect(changesWin?.count).toBe(2);
+    expect(count()).toBe(2);
+    expect(
+      request.mock.calls.filter(
+        ([method]) => method === rpcMethods.workspaceFsGitChanges,
+      ),
+    ).toHaveLength(1);
     expect(screen.getByText("main")).toBeTruthy();
   });
 
@@ -189,7 +196,7 @@ describe("控制台变更与目录窗口", () => {
     ).toBeNull();
   });
 
-  it("turnEpoch 变化时刷新可见窗口；窗口隐藏时不刷新", async () => {
+  it("一轮结束：显示着的都刷新；藏起来的「目录」不刷新，「变更」刷新计数", async () => {
     let callCount = 0;
     const request = vi.fn().mockImplementation(async (method) => {
       if (method === rpcMethods.workspaceFsGitChanges) {
@@ -233,22 +240,23 @@ describe("控制台变更与目录窗口", () => {
       expect(screen.getByText("second.ts")).toBeTruthy();
     });
 
-    // 隐藏后再变 turnEpoch，不应再请求
+    // 隐藏后再变 turnEpoch
     act(() => {
       consoleToolWindowLayout.getState().hide("changes");
       consoleToolWindowLayout.getState().hide("directory");
     });
-    const callsBeforeHide = request.mock.calls.length;
+    request.mockClear();
 
     rerender(
       <MemoryRouter>
         <Harness session={makeConsoleSession({ client, turnEpoch: 2 })} />
       </MemoryRouter>,
     );
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(request.mock.calls.length).toBe(callsBeforeHide);
+    await waitFor(() => expect(request).toHaveBeenCalled());
+    await act(async () => {});
+    expect(request.mock.calls.map(([method]) => method)).toEqual([
+      rpcMethods.workspaceFsGitChanges,
+    ]);
   });
 
   it("设备离线（即使 cwd 为空）显示离线与重试；设备重新上线后自动恢复", async () => {
@@ -412,9 +420,25 @@ describe("控制台变更与目录窗口", () => {
       return { path: "", entries: [], truncated: false, notARepo: true };
     });
     let cwd = "/srv/work";
-    const refreshCwd = vi.fn(async () => cwd);
+    const refreshCwd = vi.fn();
     const client = { request } as unknown as RelayClient;
-    renderHarness(makeConsoleSession({ client, cwd, refreshCwd }));
+    function Page() {
+      const [known, setKnown] = useState(cwd);
+      refreshCwd.mockImplementation(async () => {
+        setKnown(cwd);
+        return cwd;
+      });
+      return (
+        <Harness
+          session={makeConsoleSession({ client, cwd: known, refreshCwd })}
+        />
+      );
+    }
+    render(
+      <MemoryRouter>
+        <Page />
+      </MemoryRouter>,
+    );
     await screen.findByText("a.ts");
     expect(roots).toEqual(["/srv/work"]);
     expect(refreshCwd).toHaveBeenCalled();
@@ -437,7 +461,11 @@ describe("控制台变更与目录窗口", () => {
     missing = false;
     fireEvent.click(retry);
     await screen.findByText("a.ts");
-    expect(roots).toEqual(["/srv/work", "/srv/moved", "/srv/again"]);
+    expect([...new Set(roots)]).toEqual([
+      "/srv/work",
+      "/srv/moved",
+      "/srv/again",
+    ]);
   });
 
   it("目录还是空的：窗口显示出来就问一次设备，藏着不问", async () => {
@@ -458,6 +486,97 @@ describe("控制台变更与目录窗口", () => {
       act(() => consoleToolWindowLayout.getState().hide(id));
       refreshCwd.mockClear();
     }
+  });
+
+  it("还没准备好时「变更」不请求、没有计数；设备状态晚到不重取", async () => {
+    const request = vi.fn().mockResolvedValue({
+      notARepo: false,
+      changes: [{ path: "src/a.ts", status: "modified" }],
+    });
+    const connected = { request } as unknown as RelayClient;
+    consoleToolWindowLayout.getState().hide("changes");
+    consoleToolWindowLayout.getState().hide("directory");
+    let count: number | null | undefined;
+    const refreshCwd = vi.fn(async () => "/srv/work");
+    const page = (over: Partial<ConsoleToolWindowSession>) => (
+      <MemoryRouter>
+        <Harness
+          session={makeConsoleSession({ refreshCwd, ...over })}
+          onWindows={(windows) => {
+            count = windows.find((w) => w.id === "changes")?.count;
+          }}
+        />
+      </MemoryRouter>
+    );
+    const { rerender } = render(
+      page({ client: null, cwd: "", device: null, deviceOnline: null }),
+    );
+    for (const over of [
+      { client: null, cwd: "/srv/work" },
+      { client: connected, cwd: "" },
+      { client: connected, cwd: "/srv/work", deviceOnline: false },
+    ]) {
+      rerender(page(over));
+      await act(async () => {});
+      expect(count).toBeUndefined();
+    }
+    expect(request).not.toHaveBeenCalled();
+    expect(refreshCwd).not.toHaveBeenCalled();
+
+    // 中继先连上，设备清单后到。
+    const online = { client: connected, cwd: "/srv/work" };
+    rerender(page({ ...online, device: null, deviceOnline: null }));
+    await waitFor(() => expect(count).toBe(1));
+    rerender(page(online));
+    await act(async () => {});
+    expect(count).toBe(1);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("换会话：上一条的计数一次都不出现在下一条上", async () => {
+    let answer: (changes: unknown[]) => void = () => {};
+    const client = {
+      request: vi.fn(
+        () =>
+          new Promise((resolve) => {
+            answer = (changes) => resolve({ notARepo: false, changes });
+          }),
+      ),
+    } as unknown as RelayClient;
+    consoleToolWindowLayout.getState().hide("changes");
+    consoleToolWindowLayout.getState().hide("directory");
+    const seen: [string, number | null | undefined][] = [];
+    const refreshCwd = async () => "/srv/work";
+    const page = (conversation: string) => (
+      <MemoryRouter>
+        <Harness
+          session={makeConsoleSession({ client, conversation, refreshCwd })}
+          onWindows={(windows) =>
+            seen.push([
+              conversation,
+              windows.find((w) => w.id === "changes")?.count,
+            ])
+          }
+        />
+      </MemoryRouter>
+    );
+    // 两条会话在同一台机器的同一个目录里：中继与目录都不变。
+    const { rerender } = render(page("a"));
+    await act(async () => {});
+    await act(async () => answer([{ path: "x.ts", status: "modified" }]));
+    expect(seen.at(-1)).toEqual(["a", 1]);
+
+    const late = answer;
+    rerender(page("b"));
+    await act(async () => {});
+    await act(async () => late([{ path: "x.ts" }, { path: "y.ts" }]));
+    expect(seen.filter(([id]) => id === "b").map(([, n]) => n)).not.toContain(
+      1,
+    );
+    await act(async () =>
+      answer([{ path: "1" }, { path: "2" }, { path: "3" }]),
+    );
+    expect(seen.at(-1)).toEqual(["b", 3]);
   });
 
   it("目录没了（清掉本机路径、目录已删除）：回到空状态，不再读旧目录", async () => {
