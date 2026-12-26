@@ -94,8 +94,9 @@ The suite deliberately stays at these baseline categories:
     its tag and its code block in a mirrored conversation, and a plugin installed by address
     shows a code block in an existing conversation and stops doing so once uninstalled;
 11. messages sent while a conversation is running: text with an image is queued, its
-    timing is changed, one is withdrawn, one is sent now, and the rest go out in the
-    turn the machine opens. `e2e/fakemachine` plays the machine;
+    timing is changed, the queue is still there after a page reload, one is withdrawn, one
+    is sent now, the rest go out in the turn the machine opens, and one left over by a stop
+    is restored after a reload. `e2e/fakemachine` plays the machine and keeps the queue;
 12. the conversation's tool windows: docked from the icon strip on a wide viewport and
     kept after a reload; full screen from the header's Tools button on a phone, where
     the back key closes the picker, then the window, then leaves the conversation;

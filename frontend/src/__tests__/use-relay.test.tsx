@@ -38,6 +38,8 @@ const fake = vi.hoisted(() => {
     rejectHandshake: (detail: string) => void;
     /** 演一次「下一次自动重试排在这个时刻」。 */
     emitRetryAt: (at: number | null) => void;
+    /** 演一次「执行端推来一份队列」。 */
+    emitQueue: (frame: unknown) => void;
   }[] = [];
   class FakeRelayClient {
     private readonly onStateChange: (s: string) => void;
@@ -66,11 +68,17 @@ const fake = vi.hoisted(() => {
       this.nextRetryAt = at;
       this.onNextRetryAt?.(at);
     };
+    private readonly onMessageQueue?: (frame: unknown) => void;
+    emitQueue = (frame: unknown) => {
+      this.onMessageQueue?.(frame);
+    };
     constructor(opts: {
+      onMessageQueue?: (frame: unknown) => void;
       onStateChange: (s: string) => void;
       onHandshakeRejected?: (detail: string) => void;
       onNextRetryAt?: (at: number | null) => void;
     }) {
+      this.onMessageQueue = opts.onMessageQueue;
       this.onStateChange = opts.onStateChange;
       this.onHandshakeRejected = opts.onHandshakeRejected;
       this.onNextRetryAt = opts.onNextRetryAt;
@@ -277,6 +285,18 @@ describe("useRelayChannel 的连接状态", () => {
       await flush();
       expect(mockedEnsureRelayTicket).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("通道送来的队列快照原样交给页面", async () => {
+    mockedEnsureRelayTicket.mockResolvedValue(TICKET);
+    const onMessageQueue = vi.fn();
+    renderHook(() => useRelayChannel("machine:fp-queue", { onMessageQueue }));
+    await waitFor(() => expect(fake.instances.length).toBeGreaterThan(0));
+    const frame = { conversationId: "c-1", snapshot: {} };
+
+    act(() => fake.instances.at(-1)!.emitQueue(frame));
+
+    expect(onMessageQueue).toHaveBeenCalledWith(frame);
   });
 
   it("通道交出的下一次自动重试时刻原样交给页面", async () => {

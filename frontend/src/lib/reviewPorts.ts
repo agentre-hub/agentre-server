@@ -100,11 +100,12 @@ import { withRelayClient } from "@/lib/relayClientPool";
 import { conversationTarget, machineTarget } from "@/lib/relayTarget";
 import { browserDisplayName, ensureRelayTicket } from "@/lib/relayTicket";
 import {
-  resetTrackedQueuedSteers,
-  subscribeQueuedChanges,
-  trackQueuedSteer,
-  untrackQueuedSteer,
-} from "@/lib/reviewQueued";
+  expectReviewDelivery,
+  resetReviewQueueWatch,
+  subscribeReviewQueue,
+  trackReviewDelivery,
+  withdrawReviewDelivery,
+} from "@/lib/reviewQueueWatch";
 import {
   addReviewReviewer,
   closeReview,
@@ -200,7 +201,7 @@ function recordSentDeliveryKey(key: string): void {
 /** 仅单测隔离用。 */
 export function resetSentDeliveryKeys(): void {
   sentDeliveryMemory.clear();
-  resetTrackedQueuedSteers();
+  resetReviewQueueWatch();
   resetLiveSessionsCache();
   try {
     sessionStorage.removeItem(SENT_DELIVERY_STORAGE_KEY);
@@ -1093,6 +1094,11 @@ function serializeLiveMap(map: LiveSessionsMap): string {
   );
 }
 
+const reviewComments = (resp: ReviewDetailResponseDTO): ReviewCommentDTO[] => [
+  ...(resp.plain_comments ?? []),
+  ...(resp.threads ?? []).flatMap((t) => t.comments ?? []),
+];
+
 // ─── 适配器工厂 ─────────────────────────────────────────────────────────────
 
 export function createWebReviewPorts(): ReviewPorts {
@@ -1135,6 +1141,20 @@ export function createWebReviewPorts(): ReviewPorts {
   function rememberReviewMeta(item: ReviewItemDTO): void {
     lastReviewMeta.set(item.sync_id, item);
     collectReviewConversationDevices(item, conversationDevices);
+  }
+
+  /** 评论上写着编号的那几条可能还排着，不论是谁、在哪个界面排进去的。 */
+  function expectReviewDeliveries(resp: ReviewDetailResponseDTO): void {
+    for (const c of reviewComments(resp)) {
+      const conv = c.delivered_conversation;
+      if (conv && c.delivered_queue_id) {
+        expectReviewDelivery(
+          conv,
+          c.delivered_queue_id,
+          conversationDevices.get(conv),
+        );
+      }
+    }
   }
 
   function notifyListeners(): void {
@@ -1240,7 +1260,7 @@ export function createWebReviewPorts(): ReviewPorts {
         void refreshAllLiveSubs();
       },
     );
-    liveQueueUnsub ??= subscribeQueuedChanges((convId) => {
+    liveQueueUnsub ??= subscribeReviewQueue((convId) => {
       void refreshAllLiveSubs(convId);
     });
   }
@@ -1273,6 +1293,7 @@ export function createWebReviewPorts(): ReviewPorts {
     const req = fetchReviewDetail(id)
       .then((resp) => {
         rememberReviewMeta(resp.review);
+        expectReviewDeliveries(resp);
         lastHostByReview.set(id, {
           projectSyncId: resp.review.project_sync_id,
           hostKind: resp.review.host_kind ?? "",
@@ -1564,9 +1585,13 @@ export function createWebReviewPorts(): ReviewPorts {
           conversationId,
           queuedId: localId,
           text,
+          sourceDeviceName: browserDisplayName(),
         });
         const qid = steer.queuedId || localId;
-        trackQueuedSteer(conversationId, qid, deviceFingerprint);
+        trackReviewDelivery(conversationId, qid, {
+          deviceFingerprint,
+          queueRevision: Number(steer.queueRevision),
+        });
         return {
           state: "queued" as const,
           queuedId: qid,
@@ -2261,11 +2286,7 @@ export function createWebReviewPorts(): ReviewPorts {
 
     async withdraw(id: string, messageId: string): Promise<WithdrawResult> {
       const resp = await loadDetailShared(id);
-      const allComments: ReviewCommentDTO[] = [
-        ...(resp.plain_comments ?? []),
-        ...(resp.threads ?? []).flatMap((t) => t.comments ?? []),
-      ];
-      const comment = allComments.find((c) => c.sync_id === messageId);
+      const comment = reviewComments(resp).find((c) => c.sync_id === messageId);
       if (!comment?.delivered_conversation || !comment.delivered_queue_id) {
         throw new Error(i18n.t("reviews.withdraw.alreadyTaken"));
       }
@@ -2273,16 +2294,12 @@ export function createWebReviewPorts(): ReviewPorts {
       const qid = comment.delivered_queue_id;
       const fp = findConversationDeviceFingerprint(resp.review, conv);
       const relayTarget = fp ? machineTarget(fp) : conversationTarget(conv);
-      const cancelRes = await withRelayClient(relayTarget, (client) =>
-        client.request(rpcMethods.runtimeCancelSteer, {
-          conversationId: conv,
-          queuedId: qid,
-        }),
+      const removed = await withRelayClient(relayTarget, (client) =>
+        withdrawReviewDelivery(client, conv, qid),
       );
-      if (!cancelRes.removed.includes(qid)) {
+      if (!removed) {
         throw new Error(i18n.t("reviews.withdraw.alreadyTaken"));
       }
-      untrackQueuedSteer(conv, qid);
       await deleteReviewComment(id, messageId);
       emit();
       return {

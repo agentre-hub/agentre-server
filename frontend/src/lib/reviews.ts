@@ -34,11 +34,13 @@ import {
 } from "@/lib/relayClientPool";
 import { machineTarget } from "@/lib/relayTarget";
 import { noteArrangeLookup } from "@/lib/reviewArrange";
+import { getReviewQueuedIds } from "@/lib/reviewQueueWatch";
 import {
-  getTrackedQueuedIds,
-  peekTrackedQueuedIds,
-  settleQueuedOnIdle,
-} from "@/lib/reviewQueued";
+  resetSessionViewCursors,
+  sessionViewOwnsCursor,
+} from "@/lib/sessionViewCursor";
+
+export { retainSessionViewCursor } from "@/lib/sessionViewCursor";
 import { createRoster, type Roster } from "@/lib/rosterFetch";
 import {
   loadMirrorTail,
@@ -543,27 +545,6 @@ export function retainRelayStepSubscriptions(
 }
 
 /**
- * 正在会话详情页打开中的 conversation（引用计数）：这些会话的共享 RelayClient 游标由
- * SessionDetailView 自己接管与补齐，审阅侧的旁路拉取不得推进其游标，避免打断转录补齐。
- */
-const sessionViewCursorRefs = new Map<string, number>();
-
-/** 声明某条会话正由会话详情页主导共享 RelayClient 游标，返回幂等释放函数。 */
-export function retainSessionViewCursor(conversationId: string): () => void {
-  const conv = conversationId.trim();
-  if (!conv) return () => {};
-  sessionViewCursorRefs.set(conv, (sessionViewCursorRefs.get(conv) ?? 0) + 1);
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    const next = (sessionViewCursorRefs.get(conv) ?? 0) - 1;
-    if (next <= 0) sessionViewCursorRefs.delete(conv);
-    else sessionViewCursorRefs.set(conv, next);
-  };
-}
-
-/**
  * 有会话进出「等我回答」时要报信的地方（侧栏「审阅」角标）。只在桌面端的会话没有任何账号
  * 信号，审阅页的实时查询看到它转入等待时，角标只能从这里知道该重数了。
  */
@@ -1006,7 +987,7 @@ async function fetchRelayLiveByDevice(
                 const hasCursorAPI =
                   typeof client.getCursor === "function" &&
                   typeof client.setCursor === "function";
-                const viewOwnsCursor = () => sessionViewCursorRefs.has(conv);
+                const viewOwnsCursor = () => sessionViewOwnsCursor(conv);
                 const canAdvanceCursor = () =>
                   hasCursorAPI && !viewOwnsCursor() && !isCatchingUp();
                 // 共享 RelayClient 正在 catchUp，或会话详情页挂载中且游标仍在 0（尚未完成接管补齐）时，
@@ -1117,11 +1098,7 @@ async function runBatchLookup(
   deviceByConv?: ReadonlyMap<string, string>,
 ): Promise<void> {
   if (ids.length === 0) return;
-  // 发请求那一刻排着的是哪几条：应答在路上时又排进去的，这次应答说不着它们。
   const requestedAt = Date.now();
-  const queuedAtRequest = new Map(
-    ids.map((conv) => [conv, peekTrackedQueuedIds(conv)]),
-  );
   const [devices, items] = await Promise.all([
     fetchDevices(),
     (async () => {
@@ -1206,7 +1183,6 @@ async function runBatchLookup(
         relayActiveConvs.delete(conv);
         relayStepSeen.delete(conv);
         unwatchRelayStep(conv);
-        settleQueuedOnIdle(conv, queuedAtRequest.get(conv) ?? []);
       }
       noteArrangeLookup(conv, relay.state, requestedAt);
       lastKnownLive.set(conv, {
@@ -1215,7 +1191,10 @@ async function runBatchLookup(
         ...(relay.step ? { step: relay.step } : {}),
         ...(relay.ask ? { ask: relay.ask } : {}),
         sessionId: conv,
-        queuedIds: getTrackedQueuedIds(conv),
+        queuedIds: getReviewQueuedIds(
+          conv,
+          relay.state === "running" || relay.state === "waiting",
+        ),
       });
       continue;
     }
@@ -1227,9 +1206,6 @@ async function runBatchLookup(
       lastKnownLive.set(conv, { state: "unknown", since: 0, queuedIds: [] });
       continue;
     }
-    if (state === "idle") {
-      settleQueuedOnIdle(conv, queuedAtRequest.get(conv) ?? []);
-    }
     noteArrangeLookup(conv, state, requestedAt);
     const step = state === "running" ? stepByConv.get(conv) : undefined;
     const ask = state === "waiting" ? askByConv.get(conv) : undefined;
@@ -1239,7 +1215,7 @@ async function runBatchLookup(
       ...(step ? { step } : {}),
       ...(ask ? { ask } : {}),
       sessionId: conv,
-      queuedIds: getTrackedQueuedIds(conv),
+      queuedIds: getReviewQueuedIds(conv, state !== "idle"),
     });
   }
   for (const [conv, prev] of before) {
@@ -1302,7 +1278,7 @@ export function resetLiveSessionsCache(): void {
   relayLiveWatches.clear();
   relayWatchFpByConv.clear();
   relayStepSubRefs.clear();
-  sessionViewCursorRefs.clear();
+  resetSessionViewCursors();
   lookupInFlight = null;
   lookupPendingIds = new Set();
   lookupPendingDevices = new Map();
@@ -1330,7 +1306,7 @@ export async function fetchLiveSessionsMap(
       out[conv] =
         known.state === "unknown"
           ? known
-          : { ...known, queuedIds: getTrackedQueuedIds(conv) };
+          : { ...known, queuedIds: getReviewQueuedIds(conv) };
     } else {
       out[conv] = { state: "unknown", since: 0, queuedIds: [] };
     }

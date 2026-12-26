@@ -21,7 +21,6 @@ import {
   useSessionSend,
   useTurnActivity,
 } from "@/components/session/useSessionSend";
-import { useSteerQueue } from "@/components/session/useSteerQueue";
 import { RelayError } from "@/lib/relayClient";
 
 const relayTicket = {
@@ -51,7 +50,6 @@ function useSendFor(opts: {
   permissionMode?: string;
 }) {
   const turn = useTurnActivity("conv-pi-1");
-  const steerQueue = useSteerQueue();
   const send = useSessionSend({
     did: 40,
     sid: "conv-pi-1",
@@ -66,7 +64,6 @@ function useSendFor(opts: {
     effectivePermissionMode: opts.permissionMode ?? "default",
     targetDeviceKind: opts.targetDeviceKind,
     setPinnedAgentredUnavailable: () => {},
-    steerQueue,
   });
   return { turn, send };
 }

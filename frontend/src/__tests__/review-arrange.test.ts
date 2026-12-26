@@ -2,6 +2,7 @@
  * 「整理中」的记账：一条消息从按下到处理它的那一轮结束。帧的先后照 agentred 真实的
  * 发送次序（handlers/runtime.go 的 fanout：轮末先发「取走了」，再发前一轮的终态）。
  */
+import { applyQueueSnapshot } from "@agentre-hub/agentre-ui";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { RelayListener } from "@/lib/relayClientPool";
@@ -14,12 +15,11 @@ import {
   resetArranging,
   subscribeArranging,
 } from "@/lib/reviewArrange";
+import { resetMessageQueues, messageQueueStore } from "@/lib/messageQueueStore";
 import {
-  peekTrackedQueuedIds,
-  resetTrackedQueuedSteers,
-  settleQueuedOnIdle,
-  untrackQueuedSteer,
-} from "@/lib/reviewQueued";
+  peekReviewQueuedIds,
+  resetReviewQueueWatch,
+} from "@/lib/reviewQueueWatch";
 import {
   steerConsumedFrame,
   textFrame,
@@ -55,14 +55,41 @@ const turnEnded = (stopErrMsg = "") => {
   for (const l of [...listeners])
     l.onRunResultDone?.(turnDoneFrame(CONV, { stopErrMsg }));
 };
+let revision = 0;
+/** 执行端推来的一份队列。 */
+const queueNow = (queued: string[], undelivered: string[] = []) => {
+  const entry = (id: string) => ({
+    id,
+    text: id,
+    imageCount: 0,
+    source: {},
+    mode: "insert",
+    state: "waiting_step",
+    cancellable: true,
+    canSendNow: true,
+    canSwitchMode: true,
+    nowKeepsCommands: true,
+    imagesBlockInsert: false,
+  });
+  messageQueueStore(CONV).update((s) =>
+    applyQueueSnapshot(s, {
+      hostRunId: "run-1",
+      revision: ++revision,
+      queued: queued.map(entry),
+      undelivered: undelivered.map(entry),
+    }),
+  );
+};
 const leases = () => new Promise((r) => setTimeout(r, 0));
 
 beforeEach(() => {
   vi.useRealTimers();
   sessionStorage.clear();
   resetArranging();
-  resetTrackedQueuedSteers();
+  resetReviewQueueWatch();
+  resetMessageQueues();
   listeners.clear();
+  revision = 0;
 });
 
 describe("「整理中」", () => {
@@ -88,7 +115,7 @@ describe("「整理中」", () => {
     turnEnded();
     turnEnded("boom");
     expect(isArranging(CONV)).toBe(true);
-    expect(peekTrackedQueuedIds(CONV)).toEqual(["q-1"]);
+    expect(peekReviewQueuedIds(CONV)).toEqual(["q-1"]);
   });
 
   it("轮末取走：紧跟着的终态是前一轮的，下一轮结束才止", async () => {
@@ -108,6 +135,7 @@ describe("「整理中」", () => {
     beginArrange(CONV);
     arrangeSent(CONV, "q-1");
     await leases();
+    queueNow(["q-1"]);
     turnEnded();
     for (const l of [...listeners])
       l.onAutonomousTurnStarted?.({
@@ -115,7 +143,8 @@ describe("「整理中」", () => {
         trigger: "queued_message",
         queued: [{ queuedId: "q-1", text: "整理成审阅" }],
       });
-    expect(peekTrackedQueuedIds(CONV)).toEqual([]);
+    queueNow([]);
+    expect(peekReviewQueuedIds(CONV)).toEqual([]);
     expect(isArranging(CONV)).toBe(true);
     turnEnded();
     expect(isArranging(CONV)).toBe(false);
@@ -136,23 +165,40 @@ describe("「整理中」", () => {
     consumed("q-1");
     output();
     arrangeSent(CONV, "q-1");
-    expect(peekTrackedQueuedIds(CONV)).toEqual([]);
+    expect(peekReviewQueuedIds(CONV)).toEqual([]);
     expect(isArranging(CONV)).toBe(true);
     turnEnded();
     expect(isArranging(CONV)).toBe(false);
   });
 
-  it("被撤回、或查到会话空闲：止；别的消息被撤回不算", () => {
+  it("执行端队列里不再有它（别处撤回、重启）：止；别的消息被撤回不算", () => {
     beginArrange(CONV);
     arrangeSent(CONV, "q-1");
-    untrackQueuedSteer(CONV, "q-other");
+    queueNow(["q-1", "q-other"]);
+    queueNow(["q-1"]);
     expect(isArranging(CONV)).toBe(true);
-    untrackQueuedSteer(CONV, "q-1");
+    queueNow([]);
     expect(isArranging(CONV)).toBe(false);
+  });
 
+  it("没送到、转为未发送：止", () => {
     beginArrange(CONV);
     arrangeSent(CONV, "q-2");
-    settleQueuedOnIdle(CONV, ["q-2"]);
+    queueNow(["q-2"]);
+    queueNow([], ["q-2"]);
+    expect(isArranging(CONV)).toBe(false);
+  });
+
+  it("队列先看到它被取走之后：转录里的那一帧已经记过，仍等那一轮结束", async () => {
+    beginArrange(CONV);
+    arrangeSent(CONV, "q-1");
+    await leases();
+    queueNow(["q-1"]);
+    consumed("q-1");
+    queueNow([]);
+    expect(isArranging(CONV)).toBe(true);
+    output();
+    turnEnded();
     expect(isArranging(CONV)).toBe(false);
   });
 

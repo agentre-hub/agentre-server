@@ -3,7 +3,7 @@ import {
   sessionListFromProtobuf,
   type SessionSummary,
 } from "@agentre-hub/agentre-wire";
-import { useCallback, useLayoutEffect, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef, type RefObject } from "react";
 
 import type { RelayClient } from "@/lib/relayClient";
 
@@ -19,6 +19,8 @@ interface Target {
 }
 
 interface Query extends Target {
+  /** 发问那一刻看到开始过几轮。 */
+  turnsStarted: number;
   answer: Promise<SessionSummary | null>;
   /** 还没答是 null。 */
   answeredAt: number | null;
@@ -42,9 +44,12 @@ export function useSummaryQuery({
   sid,
   client,
   epoch,
+  turnsStartedRef,
   cwd,
   onCwd,
 }: Target & {
+  /** 看着几轮开始了：之前问的说不出新的这一轮在不在跑，不能再用。 */
+  turnsStartedRef: RefObject<number>;
   cwd: string;
   /** 重问得到的目录；只会是眼下这条会话的。 */
   onCwd: (cwd: string) => void;
@@ -64,10 +69,12 @@ export function useSummaryQuery({
   const askSummary = useCallback(() => {
     const { sid, client, epoch } = now.current;
     if (!client) return Promise.reject(new Error("not connected"));
+    const turnsStarted = turnsStartedRef.current;
     const prev = last.current;
     if (
       prev?.sid === sid &&
       prev.epoch === epoch &&
+      prev.turnsStarted === turnsStarted &&
       (prev.answeredAt === null || Date.now() - prev.answeredAt < REUSE_MS)
     )
       return prev.answer;
@@ -93,6 +100,7 @@ export function useSummaryQuery({
       sid,
       client,
       epoch,
+      turnsStarted,
       answeredAt: null,
       answer: read(),
     };
@@ -101,7 +109,7 @@ export function useSummaryQuery({
       if (last.current === query) last.current = null;
     });
     return query.answer;
-  }, []);
+  }, [turnsStartedRef]);
 
   const refreshCwd = useCallback(async () => {
     const asked = now.current;

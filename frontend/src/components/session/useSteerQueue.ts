@@ -1,354 +1,158 @@
 import {
-  adoptSteerHandle,
-  applySteerReceipt,
-  consumeSteers,
-  dropSteers,
-  emptySteerQueue,
-  enqueueSteer,
-  landSteerReplies,
-  markSteerChanging,
-  markSteerNotCancellable,
-  markSteerTaken,
-  markSteerWithdrawing,
-  settleSteerTurn,
-  steerDraft,
-  steerSurfaceReplies,
+  applyQueueSnapshot,
+  queueView,
+  settleMissing,
   type ChatComposerHandle,
   type ConsumedSteerRef,
+  type DeliveredRow,
+  type MessageQueueSnapshot,
+  type MessageQueueViewer,
   type QueuedItem,
   type SteerDraft,
-  type SteerQueueState,
-  type SteerReceipt,
-  type SurfaceRepliesPort,
-  type SurfaceReply,
 } from "@agentre-hub/agentre-ui";
+import { EventImage, EventUserMessage } from "@agentre-hub/agentre-wire";
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type RefObject,
 } from "react";
 
+import type { SessionEventFrame } from "@/components/session/transcriptFrame";
+import { useAliveEffect } from "@/hooks/use-alive-effect";
+import { draftStore, useDraftKey } from "@/lib/drafts";
+import {
+  leaveMessageQueue,
+  messageQueueStore,
+  takeReturnedDraft,
+  useMessageQueue,
+  useReturnedDraft,
+} from "@/lib/messageQueueStore";
+import type { RelayClient } from "@/lib/relayClient";
+
 /**
- * 这一轮里排着的那几条插话（规格 2026-09-08-console-steer-queue）。
- *
- * 状态迁移全在共享包的 steer-queue 那份纯归约里，两端同一套规矩；这只 hook 只做
- * 宿主自己那两件事：**按 (设备, 会话) 持有**，以及轮末被丢弃的那几条暂存在哪。发请求
- * 的那几个动作在 useSteerQueueActions 与 useSessionSend 里。
- *
- * 队列是**这一屏本地的乐观状态**：协议上没有「列出未消费 steer」这一问，所以别的
- * 端排进去的消息在被消费之前这里看不见（消费事件到时它的句柄对不上任何一条 chip，
- * 归约会原样放过）。
+ * 一条对话排队中与未发送的消息（规格 agentre 2026-12-24-shared-message-queue）：以执行端推来的
+ * 快照为准，状态在 `@/lib/messageQueueStore`，规则在共享包。排队条上的动作在
+ * useSteerQueueActions，发进正在跑的一轮在 useSessionSend。
  */
-export interface SteerQueue {
-  /** 此刻排着的那几条。 */
-  items: QueuedItem[];
-  /** 轮末没被取走、暂存起来等用户处置的那几条；空 = 没有。 */
-  dropped: QueuedItem[];
-  /** 这一刻这条在哪（异步应答回来时现读，不看渲染那一份）；都不在为 null。 */
-  whereIs: (id: string) => "queued" | "dropped" | null;
-  /** 这一刻的这一条；已经不在了为 undefined。 */
-  find: (id: string) => QueuedItem | undefined;
-  /** 这一刻排着、应答已经回来的那几条的编号。 */
-  queuedIds: () => string[];
-  /** 提交那一刻先挂上去（本地句柄，还不可撤销）。 */
-  enqueue: (
-    item: Pick<QueuedItem, "id" | "text" | "mode" | "images" | "surfaceReply">,
-  ) => void;
-  /** 还没进入对话、仍排着队或待处置的界面插件回话（供 `SurfaceRepliesPort.queued` 订阅）。 */
-  queuedSurfaceReplies: NonNullable<SurfaceRepliesPort["queued"]>;
-  /** 应答回来了：换成执行端认的那个句柄，填上回执。 */
-  adopt: (localId: string, handle: { queuedId: string } & SteerReceipt) => void;
-  /** 后端取走了这几条（`steer_consumed`）；已经挪进 dropped 的也一并摘掉。 */
-  consume: (consumed: ConsumedSteerRef[]) => void;
-  /** 撤回成功、或这条根本没发出去。 */
-  drop: (ids: string[]) => void;
-  /** 这一条不会送达了：挪进 dropped 等用户处置。 */
-  undeliver: (id: string) => void;
-  /** 撤回被对端拒了：这条留在原位、转成撤不掉，并挂上对端那句话。 */
-  refuseCancel: (id: string, note?: string) => void;
-  /** 引擎那边已经没有这一条：多半刚被读走，等消费事件来收。 */
-  markTaken: (id: string) => void;
-  /** 「撤回到输入框」在途：挂上 / 摘掉这一条的撤回中标记。 */
-  markWithdrawing: (id: string, withdrawing: boolean) => void;
-  /** 改送达方式在途：挂上 / 摘掉（null）标记。 */
-  markChanging: (id: string, changing: "mode" | "now" | null) => void;
-  /** 改送达方式成了：按新回执更新这一条。 */
-  applyReceipt: (id: string, receipt: SteerReceipt) => void;
-  /**
-   * 一轮结束（`ok` = 正常结束）：没送达的挪进 dropped 等用户处置，不静默清掉。哪几条
-   * 算没送达由共享包判（`settleSteerTurn`）。
-   */
-  endTurn: (ok: boolean) => void;
-  /** 用户点了停止。要在请求发出之前调。 */
-  noteStop: () => void;
-  /** 点过几次停止：停止之后没送到的不能自己开启新的一轮，据此认出「其间停过」。 */
-  stopCount: () => number;
-  /** 取走被丢弃的那几条，交回它们的文字与图片。 */
-  takeDropped: () => SteerDraft;
-  /** 用户把被丢弃的那几条领回去了（或选择丢弃）。 */
-  clearDropped: () => void;
-  /** 换了会话：整份重来。 */
-  reset: () => void;
+export function useSteerQueue(
+  sid: string,
+  { localFingerprint, host, resolveDeviceName }: MessageQueueViewer,
+): { queued: QueuedItem[]; undelivered: QueuedItem[] } {
+  const queue = useMessageQueue(sid);
+  return useMemo(
+    () => queueView(queue, { localFingerprint, host, resolveDeviceName }),
+    [queue, localFingerprint, host, resolveDeviceName],
+  );
 }
 
-/** 队列与「被丢弃的那一份」放在同一格里：轮末那一步要一次挪完。 */
-type QueueWithDropped = {
-  queue: SteerQueueState;
-  dropped: QueuedItem[];
-};
+/** 收下执行端的一份快照。 */
+export function receiveQueueSnapshot(
+  sid: string,
+  snapshot: MessageQueueSnapshot,
+): void {
+  messageQueueStore(sid).update((s) => applyQueueSnapshot(s, snapshot));
+}
 
-const EMPTY: QueueWithDropped = { queue: emptySteerQueue, dropped: [] };
-const NO_SURFACE_REPLIES: readonly SurfaceReply[] = [];
+/**
+ * 推送之外的几件事：同一条通道上换看这条对话时读客户端手里那份；去向不明的消息等对话补齐后
+ * 核对；离开时放下。
+ */
+export function useSteerQueueSync({
+  sid,
+  client,
+  live,
+  hostedByAgentred,
+  originRef,
+  frames,
+}: {
+  sid: string;
+  client: RelayClient | null;
+  /** 连着，而且这条对话已经接上、补齐过一遍。 */
+  live: boolean;
+  /** 队列就由这条通道对面的进程保管；桌面端可能是在转发 agentred 的。 */
+  hostedByAgentred: boolean;
+  originRef: RefObject<string | undefined>;
+  /** 对话里的持久帧。 */
+  frames: readonly SessionEventFrame[];
+}): void {
+  const store = useMemo(() => messageQueueStore(sid), [sid]);
+  const missing = useMessageQueue(sid).local.some((m) => m.phase === "missing");
 
-/** 记住的已取走编号条数上限，理由同共享包的同名记录。 */
-const CONSUMED_MEMORY = 64;
+  useEffect(() => {
+    const snapshot = client?.messageQueue?.(sid);
+    if (snapshot) receiveQueueSnapshot(sid, snapshot);
+  }, [client, sid]);
+  useEffect(() => () => leaveMessageQueue(sid), [sid]);
 
-export function useSteerQueue(): SteerQueue {
-  const [state, setState] = useState<QueueWithDropped>(EMPTY);
-  const repliesSnapshotRef =
-    useRef<readonly SurfaceReply[]>(NO_SURFACE_REPLIES);
-  const repliesListenersRef = useRef<Set<() => void>>(new Set());
-
-  const replies = useMemo<readonly SurfaceReply[]>(() => {
-    const list = steerSurfaceReplies(state.queue, state.dropped);
-    return list.length === 0 ? NO_SURFACE_REPLIES : list;
-  }, [state.queue, state.dropped]);
-
-  useLayoutEffect(() => {
-    if (repliesSnapshotRef.current === replies) return;
-    repliesSnapshotRef.current = replies;
-    for (const listener of [...repliesListenersRef.current]) listener();
-  }, [replies]);
-
-  const queuedSurfaceReplies = useMemo<
-    NonNullable<SurfaceRepliesPort["queued"]>
-  >(
-    () => ({
-      getSnapshot: () => repliesSnapshotRef.current,
-      subscribe(listener) {
-        const listeners = repliesListenersRef.current;
-        listeners.add(listener);
-        return () => {
-          listeners.delete(listener);
-        };
-      },
-    }),
-    [],
-  );
-  // 异步应答回来时要读「此刻」的那一份，渲染那一份可能还没跟上；两者一律经 write 一起写。
-  const latest = useRef<QueueWithDropped>(EMPTY);
-  /**
-   * 取走事件先于应答到达的那些编号。共享归约里也记着一份，但一轮出错收场时那份随队列一起
-   * 清空，而那条还等着应答的消息已经挪进 dropped。
-   */
-  const consumedEarly = useRef<string[]>([]);
-  /**
-   * 挪进 dropped 之后应答才到的那几条：执行端的编号 → 本地编号。dropped 里的编号不换 ——
-   * 手机按编号记着哪几条已经放回输入框，换了会再放一遍。
-   */
-  const droppedAliases = useRef(new Map<string, string>());
-  const stops = useRef(0);
-
-  const write = useCallback(
-    (fn: (prev: QueueWithDropped) => QueueWithDropped) => {
-      const prev = latest.current;
-      const next = fn(prev);
-      if (next.queue === prev.queue && next.dropped === prev.dropped) return;
-      latest.current = next;
-      setState(next);
-    },
-    [],
-  );
-  const update = useCallback(
-    (fn: (queue: SteerQueueState) => SteerQueueState) =>
-      write((prev) => ({ ...prev, queue: fn(prev.queue) })),
-    [write],
-  );
-
-  const find = useCallback((id: string) => {
-    const { queue, dropped } = latest.current;
-    return [...queue.items, ...dropped].find((q) => q.id === id);
-  }, []);
-  const whereIs = useCallback((id: string) => {
-    const { queue, dropped } = latest.current;
-    if (queue.items.some((q) => q.id === id)) return "queued";
-    return dropped.some((q) => q.id === id) ? "dropped" : null;
-  }, []);
-
-  const queuedIds = useCallback(
-    () => latest.current.queue.items.filter((q) => !q.pending).map((q) => q.id),
-    [],
-  );
-
-  const enqueue = useCallback<SteerQueue["enqueue"]>(
-    (item) => update((queue) => enqueueSteer(queue, item)),
-    [update],
-  );
-
-  const remove = useCallback(
-    (ids: string[]) =>
-      write((prev) => ({
-        queue: prev.queue.items.some((q) => ids.includes(q.id))
-          ? dropSteers(prev.queue, ids)
-          : prev.queue,
-        dropped: prev.dropped.some((q) => ids.includes(q.id))
-          ? prev.dropped.filter((q) => !ids.includes(q.id))
-          : prev.dropped,
-      })),
-    [write],
-  );
-
-  const adopt = useCallback<SteerQueue["adopt"]>(
-    (localId, handle) => {
-      if (consumedEarly.current.includes(handle.queuedId)) {
-        remove([localId]);
+  // agentred 重启打断的会话接不回来，不会再推队列：进程号换了就是空的。
+  useAliveEffect(
+    (alive) => {
+      if (!client || !live || !hostedByAgentred) return;
+      const { snapshot, local } = store.get();
+      if (client.messageQueue?.(sid) || (!snapshot && local.length === 0))
         return;
-      }
-      if (whereIs(localId) === "dropped") {
-        droppedAliases.current.set(handle.queuedId, localId);
-        return;
-      }
-      update((queue) => adoptSteerHandle(queue, localId, handle));
-    },
-    [remove, update, whereIs],
-  );
-
-  const consume = useCallback(
-    (consumed: ConsumedSteerRef[]) => {
-      if (consumed.length === 0) return;
-      const ids = new Set(
-        consumed.flatMap(({ queuedId: id }) =>
-          id ? [id, droppedAliases.current.get(id) ?? id] : [],
-        ),
+      client.catchUp(sid, originRef.current).then(
+        () => {
+          const { hostRunId } = client;
+          if (!alive() || !hostRunId || client.messageQueue?.(sid)) return;
+          receiveQueueSnapshot(sid, {
+            hostRunId,
+            revision: 0,
+            queued: [],
+            undelivered: [],
+          });
+        },
+        () => {},
       );
-      consumedEarly.current = [
-        ...consumedEarly.current,
-        ...[...ids].filter((id) => {
-          const item = find(id);
-          return !item || !!item.pending;
-        }),
-      ].slice(-CONSUMED_MEMORY);
-      write((prev) => ({
-        queue: landSteerReplies(
-          consumeSteers(prev.queue, consumed),
-          prev.dropped.filter((q) => ids.has(q.id)),
-        ),
-        dropped: prev.dropped.some((q) => ids.has(q.id))
-          ? prev.dropped.filter((q) => !ids.has(q.id))
-          : prev.dropped,
-      }));
     },
-    [find, write],
+    [client, live, hostedByAgentred, sid, store],
   );
 
-  const undeliver = useCallback(
-    (id: string) =>
-      write((prev) => ({
-        queue: dropSteers(prev.queue, [id]),
-        dropped: [
-          ...prev.dropped,
-          ...prev.queue.items.filter((q) => q.id === id),
-        ],
-      })),
-    [write],
+  /** 每补齐一次换一个新的。 */
+  const [caughtUp, setCaughtUp] = useState({});
+  useAliveEffect(
+    (alive) => {
+      if (!missing || !client || !live) return;
+      client.catchUp(sid, originRef.current).then(
+        () => {
+          if (alive()) setCaughtUp({});
+        },
+        // 补不齐就等下一次重连。
+        () => {},
+      );
+    },
+    [missing, client, live, sid],
   );
+  const checkedWith = useRef(caughtUp);
+  useEffect(() => {
+    // 对话没补齐之前核对，送达了的会被当成没送到。
+    if (missing && checkedWith.current === caughtUp) return;
+    checkedWith.current = caughtUp;
+    const open = store
+      .get()
+      .local.some(
+        (m) =>
+          m.phase === "missing" || (m.phase === "undelivered" && !m.certain),
+      );
+    if (open) store.update((s) => settleMissing(s, deliveredRows(frames)));
+  }, [missing, caughtUp, frames, store]);
+}
 
-  const refuseCancel = useCallback(
-    (id: string, note?: string) =>
-      update((queue) => markSteerNotCancellable(queue, id, note)),
-    [update],
-  );
-  const markTaken = useCallback(
-    (id: string) => update((queue) => markSteerTaken(queue, id)),
-    [update],
-  );
-  const markWithdrawing = useCallback(
-    (id: string, withdrawing: boolean) =>
-      update((queue) => markSteerWithdrawing(queue, id, withdrawing)),
-    [update],
-  );
-  const markChanging = useCallback<SteerQueue["markChanging"]>(
-    (id, changing) => update((queue) => markSteerChanging(queue, id, changing)),
-    [update],
-  );
-  const applyReceipt = useCallback<SteerQueue["applyReceipt"]>(
-    (id, receipt) => update((queue) => applySteerReceipt(queue, id, receipt)),
-    [update],
-  );
-
-  /*
-    轮末残留不静默清掉：用户刚敲完的那段字凭空消失、且无从补救，比多一条横幅糟得多
-    （规格决策 4）。已经有一份暂存着时接在它后面。没有残留时队列照样可能变了：引擎说已经
-    没有了的那几条此刻离开队列（见 settleSteerTurn）。
-  */
-  const endTurn = useCallback(
-    (ok: boolean) =>
-      write((prev) => {
-        const { queue, undelivered } = settleSteerTurn(prev.queue, ok);
-        return {
-          queue,
-          dropped:
-            undelivered.length > 0
-              ? [...prev.dropped, ...undelivered]
-              : prev.dropped,
-        };
-      }),
-    [write],
-  );
-
-  const clearDropped = useCallback(
-    () =>
-      write((prev) =>
-        prev.dropped.length === 0 ? prev : { ...prev, dropped: [] },
-      ),
-    [write],
-  );
-  const takeDropped = useCallback(() => {
-    const draft = steerDraft(latest.current.dropped);
-    clearDropped();
-    return draft;
-  }, [clearDropped]);
-
-  const noteStop = useCallback(() => {
-    stops.current += 1;
-  }, []);
-  const stopCount = useCallback(() => stops.current, []);
-
-  const reset = useCallback(() => {
-    latest.current = EMPTY;
-    consumedEarly.current = [];
-    droppedAliases.current.clear();
-    setState(EMPTY);
-  }, []);
-
-  return {
-    items: state.queue.items,
-    dropped: state.dropped,
-    whereIs,
-    find,
-    queuedIds,
-    enqueue,
-    queuedSurfaceReplies,
-    adopt,
-    consume,
-    drop: remove,
-    undeliver,
-    refuseCancel,
-    markTaken,
-    markWithdrawing,
-    markChanging,
-    applyReceipt,
-    endTurn,
-    noteStop,
-    stopCount,
-    takeDropped,
-    clearDropped,
-    reset,
-  };
+/** 对话里的用户消息。只有图片的那条没有 `user_message`，由它的第一张图起头。 */
+function deliveredRows(frames: readonly SessionEventFrame[]): DeliveredRow[] {
+  return frames.flatMap(({ seq, event }) => {
+    const { kind, text, startsMessage } = event as {
+      kind?: string;
+      text?: string;
+      startsMessage?: boolean;
+    };
+    if (seq === undefined) return [];
+    if (kind === EventUserMessage) return { seq, text: text ?? "" };
+    return kind === EventImage && startsMessage ? { seq, text: "" } : [];
+  });
 }
 
 /**
@@ -364,13 +168,17 @@ export function consumedSteerRefs(event: unknown): ConsumedSteerRef[] {
 
 /**
  * 引擎为排队消息自开的一轮回答了哪几条（开轮帧的 `queued`）。这几条没有单独的
- * `steer_consumed`，排队清单只能凭这一格清掉。
+ * `steer_consumed`。
  */
 export function queuedTurnRefs(
   frame: { queued?: unknown } | undefined,
 ): ConsumedSteerRef[] {
   return steerRefs(frame?.queued);
 }
+
+/** 这几条进了对话的消息的编号。 */
+export const deliveredIds = (refs: readonly ConsumedSteerRef[]): string[] =>
+  refs.flatMap(({ queuedId }) => queuedId || []);
 
 function steerRefs(steers: unknown): ConsumedSteerRef[] {
   if (!Array.isArray(steers)) return [];
@@ -383,66 +191,121 @@ function steerRefs(steers: unknown): ConsumedSteerRef[] {
   });
 }
 
+/** 自动放回输入框、用户还没动过的那一段。 */
+type PutBack = SteerDraft & { sid: string; count: number };
+
 /**
- * 手机上轮末没送到的插话：不挂「恢复为草稿 / 丢弃」条，而是按「恢复为草稿」同一条规矩
- * （appendDraft：空行分隔、接在后面不覆盖，图片一并放回）自动放回输入框，由一行说明告知（规格
- * 2026-11-05 对话页「排队与放回」）。
+ * 撤回、恢复交回来的内容落进输入框（appendDraft：空行分隔、接在后面不覆盖，图片一并放回）。
  *
- * - `dropped` 里每一条（按编号）放回一次：后来又有一批没送到只放新的，其中一条后来才
- *   被取走也不会把剩下的再放一遍。换会话时队列整份重置，dropped 随之清空，不会把上一条
- *   的字放进新会话的输入框。
- * - 输入框不在树上（只读带、审批停靠）时 dropped 原样留着，等它回来再放；放回之后
- *   输入框被摘下又装回（那段字随旧的输入框一起没了）时重新放一次 —— 说明还写着
- *   「已放回」，输入框里就得真有。
- * - 放回之后用户动了输入框（包里的 `onAppendEdited`，交给输入框接上），说明就收起，
- *   从此没有「清掉」。清掉与收起都是把 dropped 清空，说明由 `dropped` 是否为空推出。
+ * `auto`（手机）：这个页面自己发出、没送到的不挂「恢复为草稿 / 丢弃」条，自动从执行端领回来放好，
+ * 由一行说明告知（规格 2026-11-05 对话页「排队与放回」）。别处发来的，以及没领成的（不反复试），
+ * 留在 `needsAction` 里照横幅处理。
  *
- * `notice.onClear` 只撤掉这次放回的那一段（输入框自那次追加后没变才撤得动）。
+ * - 输入框不在树上（只读带、审批停靠）时不领，等它回来；放回之后输入框被摘下又装回（那段字随旧的
+ *   输入框一起没了）时重新放一次 —— 说明还写着「已放回」，输入框里就得真有。
+ * - 放回之后用户动了输入框（包里的 `onAppendEdited`），说明就收起，从此没有「清掉」。
+ *   `notice.onClear` 只撤掉这次放回的那一段（输入框自那次追加后没变才撤得动）。
  */
 export function usePutBackUndelivered({
-  enabled,
+  sid,
+  auto,
+  connected,
   composerMounted,
-  dropped,
-  clearDropped,
+  undelivered,
+  putBack,
   composerHandleRef,
 }: {
-  enabled: boolean;
-  /** 输入框此刻在树上。不在（只读带、审批停靠）时 dropped 原样留着，等它回来再放回。 */
+  sid: string;
+  auto: boolean;
+  /** 连着才领得回来。 */
+  connected: boolean;
+  /** 输入框此刻在树上。 */
   composerMounted: boolean;
-  dropped: QueuedItem[];
-  clearDropped: () => void;
+  undelivered: QueuedItem[];
+  /** 领回这几条交给输入框；没领成为 false。 */
+  putBack: (ids: string[]) => Promise<boolean>;
   composerHandleRef?: RefObject<ChatComposerHandle | null>;
 }): {
   notice: { count: number; onClear: () => void } | null;
-  /** 接到输入框的 `onAppendEdited` 上；桌面（未启用）不接。 */
+  /** 接到输入框的 `onAppendEdited` 上；桌面不接。 */
   onAppendEdited: (() => void) | undefined;
+  /** 要用户自己处置的那几条。 */
+  needsAction: QueuedItem[];
 } {
-  const putBack = useRef(new Set<string>());
+  const [failed, setFailed] = useState<readonly string[]>([]);
+  const [landed, setLanded] = useState<PutBack | null>(null);
+  if (landed && landed.sid !== sid) setLanded(null);
+
+  const tried = useRef(new Set<string>());
   useEffect(() => {
-    if (!enabled || !composerMounted) {
-      // 输入框不在：下次装回来的是一只空的，那一批要重新放。
-      putBack.current.clear();
+    if (!auto || !connected || !composerMounted) return;
+    const fresh = undelivered
+      .filter((q) => q.own && !tried.current.has(q.id))
+      .map((q) => q.id);
+    if (fresh.length === 0) return;
+    for (const id of fresh) tried.current.add(id);
+    void putBack(fresh).then((ok) => {
+      if (!ok) setFailed((ids) => [...ids, ...fresh]);
+    });
+  }, [auto, connected, composerMounted, undelivered, putBack]);
+
+  const returned = useReturnedDraft(sid);
+  const draftKey = useDraftKey();
+  /** 说明里的那一段在不在眼下这只输入框里。 */
+  const inComposer = useRef(false);
+  useAliveEffect(
+    (alive) => {
+      if (!returned || !composerMounted) return;
+      // 刚挂上的输入框先恢复存着的草稿；抢在它前面放，那一份就不恢复了。
+      const restored = draftKey ? draftStore.get(draftKey) : Promise.resolve();
+      void restored.then(() => {
+        const handle = composerHandleRef?.current;
+        const draft = alive() && handle ? takeReturnedDraft(sid) : undefined;
+        if (!handle || !draft) return;
+        const { text, images, undelivered: count } = draft;
+        handle.appendDraft(text, images);
+        if (count === 0) return;
+        inComposer.current = true;
+        setLanded((was) => ({
+          sid,
+          count: (was?.count ?? 0) + count,
+          ...joinDrafts(was, draft),
+        }));
+      });
+    },
+    [returned, composerMounted, sid, draftKey],
+  );
+  useEffect(() => {
+    if (!composerMounted) {
+      inComposer.current = false;
       return;
     }
-    const fresh = dropped.filter((q) => !putBack.current.has(q.id));
     const handle = composerHandleRef?.current;
-    if (fresh.length === 0 || !handle) return;
-    for (const q of fresh) putBack.current.add(q.id);
-    const { text, images } = steerDraft(fresh);
-    handle.appendDraft(text, images);
-  }, [enabled, composerMounted, dropped, composerHandleRef]);
+    if (!landed || !handle || inComposer.current) return;
+    inComposer.current = true;
+    handle.appendDraft(landed.text, landed.images);
+  }, [landed, composerMounted, composerHandleRef]);
 
-  const shown = enabled && composerMounted && dropped.length > 0;
+  const settle = useCallback(() => setLanded(null), []);
   return {
-    notice: shown
-      ? {
-          count: dropped.length,
-          onClear: () => {
-            composerHandleRef?.current?.removeLastAppend();
-            clearDropped();
-          },
-        }
-      : null,
-    onAppendEdited: enabled ? clearDropped : undefined,
+    notice:
+      landed && composerMounted
+        ? {
+            count: landed.count,
+            onClear: () => {
+              composerHandleRef?.current?.removeLastAppend();
+              settle();
+            },
+          }
+        : null,
+    onAppendEdited: auto ? settle : undefined,
+    needsAction: auto
+      ? undelivered.filter((q) => !q.own || failed.includes(q.id))
+      : undelivered,
   };
 }
+
+const joinDrafts = (a: SteerDraft | null, b: SteerDraft): SteerDraft => ({
+  text: [a?.text, b.text].filter(Boolean).join("\n\n"),
+  images: [...(a?.images ?? []), ...b.images],
+});

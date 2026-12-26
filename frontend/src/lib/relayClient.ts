@@ -26,6 +26,8 @@ import {
   type AutonomousTurnStartedFrame,
   type TurnStartedFrame,
   type BackgroundWorkFrame,
+  type MessageQueueNotificationFrame,
+  type QueuedMessageValue,
   type ProtobufRpcFrame,
   type PluginCallConnection,
   type PluginCallNotification,
@@ -43,6 +45,10 @@ import {
   encodeRpcMethodRequest,
   rpcMethods,
 } from "@agentre-hub/agentre-wire";
+import type {
+  MessageQueueEntry,
+  MessageQueueSnapshot,
+} from "@agentre-hub/agentre-ui";
 import type { MessageInitShape, MessageShape } from "@bufbuild/protobuf";
 import { base64Encode } from "@bufbuild/protobuf/wire";
 
@@ -105,6 +111,12 @@ export function disconnected(): RelayError {
   return notSentError(null);
 }
 
+/** 一条对话此刻排队中与未发送的消息，总是完整的一份。 */
+export interface MessageQueueFrame {
+  conversationId: string;
+  snapshot: MessageQueueSnapshot;
+}
+
 /**
  * 通知的三个投递口。RelayClientOptions 自己就是它的一个实现 —— 因此 server 镜像交出
  * 的历史帧走的是**与实时同一条**解帧与投递路径(applyDurableFrames),而不是另写一份。
@@ -150,6 +162,11 @@ export interface NotificationHandlers {
   onTurnStarted?: (frame: TurnStartedFrame, createtime?: number) => void;
   /** 主对话之外还在跑的工作变了，总是完整的当前值；没有号，接上时必来一次。 */
   onBackgroundWork?: (frame: BackgroundWorkFrame) => void;
+  /**
+   * 排队消息变了；没有号，接上时必来一次。只走实时这一路，比手里那份旧的已经丢掉。
+   * 后来才挂上的读者读 `RelayClient.messageQueue`。
+   */
+  onMessageQueue?: (frame: MessageQueueFrame) => void;
 }
 export interface RelayClientOptions extends NotificationHandlers {
   /**
@@ -318,6 +335,13 @@ export class RelayClient {
    * 的那条赢」这种取舍。
    */
   private sessions = new Map<string, SessionState>();
+  /**
+   * 每条对话最后一份队列。attach 按客户端缓存，执行端不会为后来的读者补发，
+   * 所以由这里留着。
+   */
+  private queues = new Map<string, MessageQueueSnapshot>();
+  /** 上一次握手时对端的进程号；空串 = 还不知道。 */
+  private peerRunId = "";
   private closedByUser = false;
   private authenticating: Promise<void> | null = null;
   /** 正在飞的那一次握手，见 handshake。 */
@@ -366,11 +390,71 @@ export class RelayClient {
    * 逐字相等,空版本同样被拒。
    * 版本取自 wire 包导出的常量,与本次编译进来的 schema 同源。
    */
-  private async authenticate(): Promise<unknown> {
+  private async authenticate(): Promise<
+    MessageShape<(typeof rpcMethods.authAccount)["response"]>
+  > {
     return this.request(rpcMethods.authAccount, {
       credential: await this.opts.credential(),
       protocolVersion: PROTOCOL_VERSION,
     });
+  }
+
+  /**
+   * 对端正在跑的那个进程的号（握手应答带回，对端重启就换新）；握手前或对端没报时是
+   * 空串。
+   */
+  get hostRunId(): string {
+    return this.peerRunId;
+  }
+
+  /** 一条对话最后一份队列；没收到过是 undefined。 */
+  messageQueue(conversationId: string): MessageQueueSnapshot | undefined {
+    return this.queues.get(conversationId);
+  }
+
+  /** 手里全部对话的队列，给后来的读者补发。 */
+  messageQueues(): MessageQueueFrame[] {
+    return [...this.queues].map(([conversationId, snapshot]) => ({
+      conversationId,
+      snapshot,
+    }));
+  }
+
+  private keepMessageQueue(frame: MessageQueueFrame): void {
+    const { conversationId, snapshot } = frame;
+    const last = this.queues.get(conversationId);
+    // 同版本照交：重连后的补发可能和手里这份同版本，页面正等着它。
+    if (
+      last?.hostRunId === snapshot.hostRunId &&
+      snapshot.revision < last.revision
+    ) {
+      return;
+    }
+    this.queues.set(conversationId, snapshot);
+    this.opts.onMessageQueue?.(frame);
+  }
+
+  /**
+   * 对端换了进程：旧进程里的队列没了。不等接管 —— 被重启打断的会话拒绝接管，
+   * 不会再补发。别的进程的队列（桌面端转发 agentred 的那份）不动。
+   */
+  private noteHostRun(run: string): void {
+    const previous = this.peerRunId;
+    if (!run) return;
+    this.peerRunId = run;
+    if (!previous || previous === run) return;
+    for (const [conversationId, snapshot] of this.queues) {
+      if (snapshot.hostRunId !== previous) continue;
+      this.keepMessageQueue({
+        conversationId,
+        snapshot: {
+          hostRunId: run,
+          revision: 0,
+          queued: [],
+          undelivered: [],
+        },
+      });
+    }
   }
 
   get state(): RelayState {
@@ -471,6 +555,7 @@ export class RelayClient {
     this.channel = null;
     this.authenticating = null;
     this.handshaking = null;
+    this.queues.clear();
     this.failPending(new RelayError(-1, "relay: 客户端已关闭", null));
     this.notifyDisconnect();
     this.setState("disconnected");
@@ -883,7 +968,7 @@ export class RelayClient {
 
   private async handshakeOnce(): Promise<void> {
     try {
-      await this.authenticate();
+      this.noteHostRun((await this.authenticate()).hostRunId);
     } catch (err) {
       if (err instanceof RelayError && err.code === ErrCodeProtocolVersion) {
         this.setState("disconnected");
@@ -1087,6 +1172,10 @@ export class RelayClient {
     createtime?: number,
     pulled = false,
   ): void {
+    if (frame.body.case === "messageQueueNotification") {
+      this.keepMessageQueue(messageQueueFrameOf(frame.body));
+      return;
+    }
     const decoded = decodeNotification(frame);
     if (!decoded) {
       return;
@@ -1276,6 +1365,62 @@ function decodeNotification(
     };
   }
   return null;
+}
+
+/** wire 的队列帧换成共享包的快照；本站只在这里换。 */
+function messageQueueFrameOf(
+  body: MessageQueueNotificationFrame,
+): MessageQueueFrame {
+  return {
+    conversationId: body.conversationId,
+    snapshot: {
+      hostRunId: body.hostRunId,
+      revision: body.revision,
+      queued: body.queued.map(messageQueueEntryOf),
+      undelivered: body.undelivered.map(messageQueueEntryOf),
+    },
+  };
+}
+
+/** proto3 的零值（空串、空清单）在快照里是「没有这一格」。 */
+function messageQueueEntryOf(m: QueuedMessageValue): MessageQueueEntry {
+  return {
+    id: m.queuedId,
+    text: m.text,
+    imageCount: m.imageCount,
+    source: {
+      ...(m.sourceDevice ? { device: m.sourceDevice } : {}),
+      ...(m.sourceDeviceName ? { name: m.sourceDeviceName } : {}),
+      ...(m.origin
+        ? {
+            origin: {
+              kind: m.origin.kind,
+              name: m.origin.name,
+              ...(m.origin.person ? { person: m.origin.person } : {}),
+            },
+          }
+        : {}),
+    },
+    mode: m.mode,
+    state: m.state,
+    cancellable: m.cancellable,
+    canSendNow: m.canSendNow,
+    canSwitchMode: m.canSwitchMode,
+    nowKeepsCommands: m.nowKeepsCommands,
+    imagesBlockInsert: m.imagesBlockInsert,
+    ...(m.surfaceReplies.length > 0
+      ? {
+          surfaceReplies: m.surfaceReplies.map((reply) => ({
+            message: reply.message,
+            surface: reply.surface,
+            index: reply.index,
+            digest: reply.digest,
+            values: decodeRawJSON(reply.values),
+            text: reply.text,
+          })),
+        }
+      : {}),
+  };
 }
 
 /**

@@ -1,6 +1,6 @@
 /**
- * 运行中发消息：送出、排队条上的操作、轮末与停止的去向，以及引擎为排队消息自开的一轮
- * （规格 agentre 2026-12-23-running-message-delivery）。
+ * 运行中发消息：送出、排队条上的操作、未发送的去向，以及引擎为排队消息自开的一轮
+ * （规格 agentre 2026-12-23-running-message-delivery、2026-12-24-shared-message-queue）。
  */
 import {
   act,
@@ -13,7 +13,7 @@ import {
 import {
   ErrCodeAborted,
   ErrCodeNoActiveTurn,
-  ErrCodeSteerNotFound,
+  ErrCodeOutcomeUnknown,
   rpcMethods,
   type AnyRpcMethod,
 } from "@agentre-hub/agentre-wire";
@@ -30,7 +30,14 @@ import {
 import i18n from "@/i18n";
 import { api } from "@/lib/api";
 import { resetLiveTurns } from "@/lib/liveSessions";
-import { RelayError } from "@/lib/relayClient";
+import {
+  RelayError,
+  relayRequestTimeoutError,
+  type RelayState,
+} from "@/lib/relayClient";
+import { browserDisplayName } from "@/lib/relayTicket";
+
+import { QueueHost } from "./helpers/queue-host";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
@@ -42,7 +49,12 @@ vi.mock("@/hooks/use-account-channel", async (importOriginal) => ({
   useAccountChannel: () => {},
 }));
 
-const CID = "11111111-1111-7111-8111-111111111111";
+const OTHER = "22222222-2222-7222-8222-222222222222";
+/** 每个用例一条新会话：队列按会话留在模块里。 */
+let CID = "";
+let conversations = 0;
+let host: QueueHost;
+let relayState: RelayState;
 
 /** 执行端答的那条会话；用例要它闲着时改这里。 */
 let lifecycleState = "running";
@@ -69,6 +81,10 @@ const client = {
   setCursor: vi.fn(),
   getCursor: vi.fn(() => 0),
   close: vi.fn(),
+  hostRunId: "",
+  messageQueue: vi.fn((id: string) =>
+    id === CID ? host.frame().snapshot : undefined,
+  ),
 };
 
 const originalMatchMedia = window.matchMedia;
@@ -76,22 +92,25 @@ const originalMatchMedia = window.matchMedia;
 beforeEach(async () => {
   await i18n.changeLanguage("zh-CN");
   resetLiveTurns();
+  CID = `11111111-1111-7111-8111-${String(++conversations).padStart(12, "0")}`;
+  host = new QueueHost(CID, (frame) => act(() => page.onMessageQueue?.(frame)));
+  relayState = "connected";
   client.request.mockClear();
+  client.catchUp.mockReset().mockResolvedValue(undefined);
+  client.hostRunId = host.hostRunId;
   lifecycleState = "running";
   answers = new Map<AnyRpcMethod, (p: Record<string, unknown>) => unknown>([
     [
       rpcMethods.sessionList,
-      () => ({
-        sessions: [
-          {
-            conversationId: CID,
-            title: "重构登录页",
-            cwd: "/home/agent/proj",
-            backendType: "claudecode",
-            lifecycleState,
-            latestSeq: 0,
-          },
-        ],
+      (p) => ({
+        sessions: (p.conversationIds as string[]).map((conversationId) => ({
+          conversationId,
+          title: "重构登录页",
+          cwd: "/home/agent/proj",
+          backendType: "claudecode",
+          lifecycleState,
+          latestSeq: 0,
+        })),
       }),
     ],
     [
@@ -102,17 +121,8 @@ beforeEach(async () => {
       rpcMethods.runtimeCapabilities,
       () => ({ capabilities: [], delivery: claude }),
     ],
-    [
-      rpcMethods.runtimeSteer,
-      (p) => ({
-        queuedId: p.queuedId,
-        mode: p.mode || "insert",
-        state: p.mode === "after_turn" ? "after_turn" : "waiting_step",
-        cancellable: true,
-        canSendNow: true,
-      }),
-    ],
-    [rpcMethods.runtimeCancelSteer, (p) => ({ removed: [p.queuedId] })],
+    [rpcMethods.runtimeSteer, (p) => host.steer(p)],
+    [rpcMethods.runtimeCancelSteer, (p) => host.cancelSteer(p)],
     [rpcMethods.runtimeRun, () => ({})],
     [rpcMethods.runtimeAbort, () => ({})],
   ]);
@@ -129,6 +139,13 @@ beforeEach(async () => {
             status: 1,
             online: true,
           },
+          {
+            id: 2,
+            name: "mbp.local",
+            display_name: "客厅电脑",
+            kind: "desktop",
+            fingerprint: "fp-3",
+          },
         ],
       };
     throw new Error("unexpected: " + path);
@@ -137,7 +154,7 @@ beforeEach(async () => {
     page = opts ?? {};
     return {
       client: client as never,
-      relayState: "connected",
+      relayState,
       relayTicket: {
         peerFingerprint: "fp-web",
         clientName: "Browser",
@@ -183,19 +200,34 @@ function editor(): HTMLElement & {
 const paragraphs = () =>
   Array.from(editor().querySelectorAll("p")).map((p) => p.textContent ?? "");
 
+const view = (id: string) => (
+  <MemoryRouter initialEntries={[`/chat/${id}`]}>
+    <ThemeProvider>
+      <SessionDetailView deviceId={1} conversationId={id} form="page" />
+    </ThemeProvider>
+  </MemoryRouter>
+);
+
 async function open() {
-  render(
-    <MemoryRouter initialEntries={[`/chat/${CID}`]}>
-      <ThemeProvider>
-        <SessionDetailView deviceId={1} conversationId={CID} form="page" />
-      </ThemeProvider>
-    </MemoryRouter>,
-  );
+  const page = render(view(CID));
   await waitFor(() =>
     expect(editor().getAttribute("contenteditable")).toBe("true"),
   );
   await waitFor(() => expect(client.catchUp).toHaveBeenCalled());
   await act(async () => {});
+  /** 右栏同实例换到另一条会话。 */
+  const show = async (id: string) => {
+    client.catchUp.mockClear();
+    page.rerender(view(id));
+    await waitFor(() => expect(client.catchUp).toHaveBeenCalled());
+    await act(async () => {});
+  };
+  const connection = async (state: RelayState) => {
+    relayState = state;
+    page.rerender(view(CID));
+    await act(async () => {});
+  };
+  return { ...page, show, connection };
 }
 
 async function send(text: string, ...files: string[]) {
@@ -223,7 +255,16 @@ const requests = (method: AnyRpcMethod) =>
     .filter(([m]) => m === method)
     .map(([, params]) => params as Record<string, unknown>);
 
+/** 输入框里贴着的那张 PNG。 */
+const attachedImages = () =>
+  document.querySelectorAll(
+    '[data-testid="session-detail-composer"] img[src="data:image/png;base64,AQID"]',
+  );
+
 const queueBar = () => screen.queryByRole("region", { name: "排队中的消息" });
+
+const row = (text: string) =>
+  within(within(queueBar()!).getByText(text).closest("li")!);
 
 const button = (name: string) => screen.findByRole("button", { name });
 
@@ -256,57 +297,111 @@ const pngBlock = {
   ),
 };
 
+const pending = (method: AnyRpcMethod) => {
+  let accept: (value?: unknown) => void = () => {};
+  let refuse: (err: unknown) => void = () => {};
+  answers.set(
+    method,
+    (p) =>
+      new Promise((resolve, reject) => {
+        accept = (value) =>
+          resolve(
+            value ??
+              (method === rpcMethods.runtimeSteer
+                ? host.steer(p)
+                : host.cancelSteer(p)),
+          );
+        refuse = reject;
+      }),
+  );
+  return {
+    accept: (value?: unknown) => act(async () => accept(value)),
+    refuse: (err: unknown) => act(async () => refuse(err)),
+  };
+};
+
+const pressStop = () =>
+  fireEvent.click(
+    within(screen.getByTestId("session-composer-band")).getByRole("button", {
+      name: "停止",
+    }),
+  );
+
 describe("运行中发送", () => {
   it("文字与图片直接排队，不选送达方式；排队条写明会怎么送达", async () => {
     await open();
     await send("看这张图", "shot.png");
 
-    await waitFor(() =>
-      expect(requests(rpcMethods.runtimeSteer)).toHaveLength(1),
-    );
-    const [sent] = requests(rpcMethods.runtimeSteer);
+    const [sent, ...rest] = requests(rpcMethods.runtimeSteer);
+    expect(rest).toEqual([]);
     expect(sent).toMatchObject({
       conversationId: CID,
+      queuedId: expect.stringMatching(/.+/),
       text: "看这张图",
       userBlocks: [pngBlock],
+      // 账号连接不带设备名；不写明，桌面端只能显示一串指纹。
+      sourceDeviceName: browserDisplayName(),
     });
     expect(sent).not.toHaveProperty("mode");
     expect(requests(rpcMethods.runtimeRun)).toHaveLength(0);
     expect(screen.queryByTestId("send-failure")).toBeNull();
 
     const bar = within(queueBar()!);
-    expect(bar.getByText("看这张图")).toBeTruthy();
+    expect(bar.getAllByText("看这张图")).toHaveLength(1);
     expect(bar.getByRole("img", { name: "1 张图片" })).toBeTruthy();
     expect(await button("当前步骤结束后插入，点击改为完成后发送")).toBeTruthy();
     expect(paragraphs()).toEqual([""]);
     expect(screen.queryByAltText("shot.png")).toBeNull();
   });
 
+  it("按下发送就显示正在发送；快照先于应答到达时只显示一次", async () => {
+    const steer = pending(rpcMethods.runtimeSteer);
+    await open();
+    await send("先显示出来");
+    expect(
+      row("先显示出来").getByRole("img", { name: "正在发送…" }),
+    ).toBeTruthy();
+
+    const [{ queuedId }] = requests(rpcMethods.runtimeSteer);
+    host.receive({ id: queuedId as string, text: "先显示出来" });
+    expect(within(queueBar()!).getAllByText("先显示出来")).toHaveLength(1);
+    expect(await button("撤回到输入框")).toBeTruthy();
+
+    await steer.accept({ queuedId, queueRevision: 1n });
+    expect(within(queueBar()!).getAllByText("先显示出来")).toHaveLength(1);
+  });
+
+  it("应答之前就被读走：应答回来也不再挂着", async () => {
+    const steer = pending(rpcMethods.runtimeSteer);
+    await open();
+    await send("马上读走");
+    const [{ queuedId }] = requests(rpcMethods.runtimeSteer);
+    host.receive({ id: queuedId as string, text: "马上读走" });
+    consumed(queuedId as string);
+    host.remove(queuedId as string);
+
+    await steer.accept({ queuedId, queueRevision: 1n });
+    expect(queueBar()).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("只有图片也能发", async () => {
     await open();
     await send("", "a.png", "b.png");
 
-    await waitFor(() =>
-      expect(requests(rpcMethods.runtimeSteer)[0]).toMatchObject({
-        text: "",
-        userBlocks: [pngBlock, pngBlock],
-      }),
-    );
+    expect(requests(rpcMethods.runtimeSteer)[0]).toMatchObject({
+      text: "",
+      userBlocks: [pngBlock, pngBlock],
+    });
     expect(within(queueBar()!).getByText("2 张图片")).toBeTruthy();
   });
 
-  it("能力按这条会话问；当前轮收不了图片的引擎，带图的一条写明完成后发送", async () => {
+  it("能力按这条会话问；当前轮收不了图片的引擎，等应答时就写明完成后发送", async () => {
     answers.set(rpcMethods.runtimeCapabilities, () => ({
       capabilities: [],
       delivery: { ...claude, imagesMidTurn: false },
     }));
-    answers.set(rpcMethods.runtimeSteer, (p) => ({
-      queuedId: p.queuedId,
-      mode: "after_turn",
-      state: "after_turn",
-      cancellable: true,
-      canSendNow: true,
-    }));
+    pending(rpcMethods.runtimeSteer);
     await open();
     expect(requests(rpcMethods.runtimeCapabilities)).toContainEqual({
       backendType: "claudecode",
@@ -314,11 +409,7 @@ describe("运行中发送", () => {
     });
     await send("看图", "shot.png");
 
-    expect(
-      await screen.findByRole("img", {
-        name: "图片插不进当前轮，完成后发送",
-      }),
-    ).toBeTruthy();
+    expect(await screen.findByRole("img", { name: "完成后发送" })).toBeTruthy();
   });
 
   it("发送键的提示跟着这条会话的能力走", async () => {
@@ -355,10 +446,8 @@ describe("运行中发送", () => {
   });
 
   it("那一轮刚好自己结束：改为开新的一轮，图片一起带上，排队条撤掉", async () => {
-    answers.set(rpcMethods.runtimeSteer, () => {
-      throw new RelayError(ErrCodeNoActiveTurn, "no active turn");
-    });
     await open();
+    host.running = false;
     await send("继续", "shot.png");
 
     await waitFor(() =>
@@ -370,13 +459,10 @@ describe("运行中发送", () => {
     expect(queueBar()).toBeNull();
   });
 
-  it("图片太大被对端拒收：与开新一轮时同一句说法，图文都留着", async () => {
+  it("图片太大被对端拒收：说出原因，图文都留着，不再换一条路重发", async () => {
     const refusal = "attachments exceed the 6990506 byte budget";
     answers.set(rpcMethods.runtimeSteer, () => {
       throw new RelayError(-32602, refusal);
-    });
-    answers.set(rpcMethods.runtimeRun, () => {
-      throw new RelayError(-32603, "busy");
     });
     await open();
     await send("看图", "shot.png");
@@ -386,11 +472,101 @@ describe("运行中发送", () => {
     expect(bubble.textContent).toContain(refusal);
     expect(within(bubble).getByAltText("shot.png")).toBeTruthy();
     expect(queueBar()).toBeNull();
+    expect(requests(rpcMethods.runtimeRun)).toHaveLength(0);
+  });
+});
+
+describe("每个界面看到同一份", () => {
+  it("别处发来的一条立刻出现并标明来源；控制台自己与执行端那台机器各按各的标", async () => {
+    await open();
+    host.receive(
+      {
+        id: "ctl",
+        text: "脚本插的话",
+        source: { origin: { kind: "agrctl", name: "agrctl" } },
+      },
+      {
+        id: "phone",
+        text: "手机发的",
+        source: { device: "fp-web", name: "Browser" },
+      },
+      {
+        id: "peer",
+        text: "另一台电脑发的",
+        source: { device: "fp-2", name: "办公室" },
+      },
+      { id: "unnamed", text: "没报名字的电脑发的", source: { device: "fp-3" } },
+      { id: "typed", text: "在小主机上敲的" },
+    );
+
+    expect(row("脚本插的话").getByText("来自 agrctl")).toBeTruthy();
+    expect(row("手机发的").queryByText(/^来自/)).toBeNull();
+    expect(row("另一台电脑发的").getByText("来自 办公室")).toBeTruthy();
+    expect(row("没报名字的电脑发的").getByText("来自 客厅电脑")).toBeTruthy();
+    expect(row("在小主机上敲的").getByText("来自 书房小主机")).toBeTruthy();
+  });
+
+  it("打开时就有的队列与未发送立刻显示；换会话再回来也一样", async () => {
+    host.queued.push({ id: "a", text: "刷新前排的" });
+    host.undelivered.push({ id: "b", text: "刷新前没送到的" });
+    const { show } = await open();
+    expect(row("刷新前排的")).toBeTruthy();
+    expect(
+      within(screen.getByRole("alert")).getByText("刷新前没送到的"),
+    ).toBeTruthy();
+
+    await show(OTHER);
+    expect(queueBar()).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // 离开期间在别处处理掉了一条。
+    host.muted = true;
+    host.remove("a");
+    await show(CID);
+    expect(screen.queryByText("刷新前排的")).toBeNull();
+    expect(screen.getByText("刷新前没送到的")).toBeTruthy();
+  });
+
+  it("别的会话的队列不进这一屏", async () => {
+    await open();
+    act(() =>
+      page.onMessageQueue?.({
+        conversationId: OTHER,
+        snapshot: {
+          ...host.frame().snapshot,
+          revision: 9,
+          queued: [
+            {
+              ...new QueueHost(OTHER, () => {}).frame().snapshot.queued[0],
+              id: "x",
+              text: "别人的",
+              imageCount: 0,
+              source: {},
+            },
+          ] as never,
+        },
+      }),
+    );
+    expect(queueBar()).toBeNull();
+  });
+
+  it("在别处处理了：排队条与横幅跟着消失，不报错", async () => {
+    const error = vi.spyOn(toast, "error");
+    await open();
+    host.receive({ id: "a", text: "排着的" });
+    host.change(() => host.undelivered.push({ id: "b", text: "没送到的" }));
+    expect(screen.getByRole("alert")).toBeTruthy();
+
+    host.remove("a", "b");
+    expect(queueBar()).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(error).not.toHaveBeenCalled();
+    expect(paragraphs()).toEqual([""]);
   });
 });
 
 describe("排队条上的操作", () => {
-  it("点行首图标改为完成后发送：带编号与 changeMode，图标随新回执变", async () => {
+  it("点行首图标改为完成后发送：带编号与 changeMode，图标随新快照变", async () => {
     await open();
     await send("先别动数据库");
     const [{ queuedId }] = requests(rpcMethods.runtimeSteer);
@@ -408,14 +584,10 @@ describe("排队条上的操作", () => {
   });
 
   it("「立即」连点只发一次，写明会不会中止命令", async () => {
-    let settle: (value: unknown) => void = () => {};
     await open();
     await send("看这里");
     const now = await button("立即插入");
-    answers.set(
-      rpcMethods.runtimeSteer,
-      () => new Promise((resolve) => (settle = resolve)),
-    );
+    const steer = pending(rpcMethods.runtimeSteer);
     fireEvent.click(now);
     fireEvent.click(now);
     await act(async () => {});
@@ -423,137 +595,349 @@ describe("排队条上的操作", () => {
     expect(
       requests(rpcMethods.runtimeSteer).filter((p) => p.changeMode),
     ).toEqual([expect.objectContaining({ mode: "now" })]);
-    await act(async () =>
-      settle({ mode: "now", state: "sent", cancellable: false }),
-    );
+    await steer.accept();
     expect(screen.queryByRole("button", { name: "立即插入" })).toBeNull();
   });
 
   it("命令会被中止的引擎写「停止当前步骤并发送」", async () => {
-    answers.set(rpcMethods.runtimeCapabilities, () => ({
-      capabilities: [],
-      delivery: { ...claude, nowKeepsCommands: false },
-    }));
+    host.nowKeepsCommands = false;
     await open();
     await send("看这里");
     expect(await button("停止当前步骤并发送")).toBeTruthy();
   });
 
-  it("撤回：对端确认之后文字和图片一起回到输入框，接在草稿后面", async () => {
+  it("撤回别处发来的长消息：领到完整正文与原图，接在草稿后面", async () => {
     await open();
-    await send("看这张图", "shot.png");
+    host.receive({
+      id: "long",
+      text: "很长的一段，后面还有很多",
+      excerpt: "很长的一段…",
+      userBlocks: [{ type: "text", data: new Uint8Array() }, pngBlock],
+      source: { device: "fp-2", name: "办公室" },
+    });
     act(() => editor().editor?.commands.setContent("<p>还没写完</p>"));
     fireEvent.click(await button("撤回到输入框"));
 
     await waitFor(() =>
-      expect(paragraphs()).toEqual(["还没写完", "", "看这张图"]),
+      expect(paragraphs()).toEqual([
+        "还没写完",
+        "",
+        "很长的一段，后面还有很多",
+      ]),
     );
-    expect(await screen.findByAltText("shot.png")).toBeTruthy();
+    expect(requests(rpcMethods.runtimeCancelSteer)).toEqual([
+      {
+        conversationId: CID,
+        claimId: expect.stringMatching(/.+/),
+        scope: "queued",
+        queuedIds: ["long"],
+      },
+    ]);
+    await waitFor(() => expect(attachedImages()).toHaveLength(1));
     expect(queueBar()).toBeNull();
   });
 
-  it("撤回或改方式时刚好被读走：不放回输入框，锁住等它进转录", async () => {
-    await open();
-    await send("先别动数据库");
-    answers.set(rpcMethods.runtimeCancelSteer, () => {
-      throw new RelayError(ErrCodeSteerNotFound, "steer not found");
-    });
-    fireEvent.click(await button("撤回到输入框"));
-
-    expect(
-      await screen.findByRole("img", { name: "已送出，撤不回" }),
-    ).toBeTruthy();
-    expect(paragraphs()).toEqual([""]);
-    // 没有等来消费事件（别的设备撤的）：这一轮不论怎么结束都不算没送达。
-    endTurn();
-    await waitFor(() => expect(queueBar()).toBeNull());
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
-
-  it("断线没说成的撤回：放开还能再点，并说出来", async () => {
+  it("撤回时刚好被读走或在别处处理了：不放回输入框，不报错，等快照来收", async () => {
     const error = vi.spyOn(toast, "error");
     await open();
     await send("先别动数据库");
-    answers.set(rpcMethods.runtimeCancelSteer, () => {
-      throw new RelayError(-1, "relay: 请求超时");
+    const withdraw = await button("撤回到输入框");
+    host.muted = true;
+    host.remove(requests(rpcMethods.runtimeSteer)[0].queuedId as string);
+    fireEvent.click(withdraw);
+    await act(async () => {});
+    host.muted = false;
+    host.publish();
+
+    expect(paragraphs()).toEqual([""]);
+    expect(queueBar()).toBeNull();
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("撤回的应答丢了：条目留着并说出来；再点用同一个领取号，内容拿得回来", async () => {
+    const error = vi.spyOn(toast, "error");
+    await open();
+    await send("先别动数据库");
+    // 执行端已经交出内容，应答没回来。
+    answers.set(rpcMethods.runtimeCancelSteer, (p) => {
+      host.cancelSteer(p);
+      throw relayRequestTimeoutError();
     });
     fireEvent.click(await button("撤回到输入框"));
 
     await waitFor(() => expect(error).toHaveBeenCalledTimes(1));
-    expect(((await button("撤回到输入框")) as HTMLButtonElement).disabled).toBe(
-      false,
-    );
+    expect(row("先别动数据库")).toBeTruthy();
+    expect(paragraphs()).toEqual([""]);
+
+    answers.set(rpcMethods.runtimeCancelSteer, (p) => host.cancelSteer(p));
+    fireEvent.click(await button("撤回到输入框"));
+    await waitFor(() => expect(paragraphs()).toEqual(["先别动数据库"]));
+    expect(
+      new Set(requests(rpcMethods.runtimeCancelSteer).map((p) => p.claimId))
+        .size,
+    ).toBe(1);
+    expect(queueBar()).toBeNull();
   });
 
-  it("删除连点只发一次；清空带空编号，按对端说的移除", async () => {
+  describe("断线时点的撤回，重连后自动核对", () => {
+    /** 点撤回时断了线；`arrived` 是请求其实到了执行端。 */
+    const withdrawOffline = async (arrived: boolean) => {
+      vi.spyOn(toast, "error");
+      const { connection } = await open();
+      host.receive({ id: "a", text: "先别动数据库" });
+      answers.set(rpcMethods.runtimeCancelSteer, (p) => {
+        host.muted = true;
+        if (arrived) host.cancelSteer(p);
+        throw new RelayError(-1, "relay: 连接已断开");
+      });
+      fireEvent.click(await button("撤回到输入框"));
+      await act(async () => {});
+      await connection("reconnecting");
+      expect(row("先别动数据库")).toBeTruthy();
+      vi.mocked(toast.error).mockClear();
+      answers.set(rpcMethods.runtimeCancelSteer, (p) => host.cancelSteer(p));
+      return async () => {
+        await connection("connected");
+        host.muted = false;
+        host.publish();
+        await act(async () => {});
+      };
+    };
+    const claimIds = () =>
+      requests(rpcMethods.runtimeCancelSteer).map((p) => p.claimId);
+
+    it("执行端已经交出来了：用同一个领取号要回，放进输入框", async () => {
+      const reconnect = await withdrawOffline(true);
+      await reconnect();
+
+      await waitFor(() => expect(paragraphs()).toEqual(["先别动数据库"]));
+      expect(new Set(claimIds()).size).toBe(1);
+      expect(queueBar()).toBeNull();
+    });
+
+    it("期间在别处处理掉了：那一行消失，不放回输入框也不报错", async () => {
+      const reconnect = await withdrawOffline(false);
+      host.remove("a");
+      await reconnect();
+
+      await waitFor(() => expect(queueBar()).toBeNull());
+      expect(paragraphs()).toEqual([""]);
+      expect(toast.error).not.toHaveBeenCalled();
+    });
+
+    it("执行端还列着它：不替用户补撤，照常排着", async () => {
+      const reconnect = await withdrawOffline(false);
+      const asked = claimIds().length;
+      await reconnect();
+
+      expect(row("先别动数据库")).toBeTruthy();
+      expect(claimIds()).toHaveLength(asked);
+      expect(paragraphs()).toEqual([""]);
+    });
+  });
+
+  it("撤回途中换了会话：不落进眼下的输入框，回到原会话时放进去", async () => {
+    const { show } = await open();
+    await send("先别动数据库");
+    const cancel = pending(rpcMethods.runtimeCancelSteer);
+    fireEvent.click(await button("撤回到输入框"));
+    await show(OTHER);
+    await cancel.accept();
+    expect(paragraphs()).toEqual([""]);
+
+    await show(CID);
+    await waitFor(() => expect(paragraphs()).toEqual(["先别动数据库"]));
+  });
+
+  it("删除连点只发一次、不要内容；清空交给执行端按它此刻的队列", async () => {
     await open();
     await send("第一条");
     await send("第二条");
-    const [first, second] = requests(rpcMethods.runtimeSteer).map(
-      (p) => p.queuedId as string,
-    );
-    const [remove] = await screen.findAllByRole("button", {
+    const [first] = requests(rpcMethods.runtimeSteer).map((p) => p.queuedId);
+    const remove = row("第一条").getByRole("button", {
       name: "删除这条排队消息",
     });
     fireEvent.click(remove);
     fireEvent.click(remove);
     await waitFor(() => expect(screen.queryByText("第一条")).toBeNull());
     expect(requests(rpcMethods.runtimeCancelSteer)).toEqual([
-      { conversationId: CID, queuedId: first },
+      {
+        conversationId: CID,
+        claimId: expect.any(String),
+        scope: "queued",
+        queuedIds: [first],
+        discard: true,
+      },
     ]);
 
-    answers.set(rpcMethods.runtimeCancelSteer, () => ({ removed: [second] }));
     fireEvent.click(await button("清空排队消息"));
     await waitFor(() => expect(queueBar()).toBeNull());
     expect(requests(rpcMethods.runtimeCancelSteer).at(-1)).toEqual({
       conversationId: CID,
-      queuedId: "",
+      claimId: expect.any(String),
+      scope: "queued",
+      discard: true,
     });
+    expect(paragraphs()).toEqual([""]);
+  });
+
+  it("执行端说撤不掉的一条：照画，不摆撤回与删除", async () => {
+    await open();
+    host.receive({ id: "a", text: "已经交出去的", cancellable: false });
+
+    expect(
+      row("已经交出去的").getByRole("img", { name: "已送出，撤不回" }),
+    ).toBeTruthy();
+    expect(row("已经交出去的").queryAllByRole("button")).toEqual([]);
+  });
+
+  it("对端说这一条撤不了：锁在原位并挂上它的说明", async () => {
+    await open();
+    await send("先别动数据库");
+    answers.set(rpcMethods.runtimeCancelSteer, () => {
+      throw new RelayError(-32603, "这条已经撤不回了");
+    });
+    fireEvent.click(await button("撤回到输入框"));
+
+    expect(
+      await screen.findByRole("img", { name: "这条已经撤不回了" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "撤回到输入框" })).toBeNull();
+    expect(paragraphs()).toEqual([""]);
   });
 });
 
-describe("一轮结束与停止", () => {
+describe("未发送", () => {
   it("正常结束：没赶上的仍排着，等执行端接着送", async () => {
     await open();
     await send("做完再看这个");
-    await button("撤回到输入框");
     endTurn();
 
     expect(queueBar()).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(requests(rpcMethods.runtimeRun)).toHaveLength(0);
+    expect(requests(rpcMethods.runtimeCancelSteer)).toHaveLength(0);
   });
 
-  it("被停止：没送达的图文进「未发送」，恢复时一起回到输入框", async () => {
+  it("被停止：不论谁发的都进「未发送」，恢复时完整内容一起回到输入框", async () => {
     await open();
     await send("看这张图", "shot.png");
-    await button("撤回到输入框");
+    host.receive({ id: "ctl", text: "脚本插的话" });
+    host.interrupt();
     endTurn(stopped);
 
     const banner = await screen.findByRole("alert");
     expect(within(banner).getByText("看这张图")).toBeTruthy();
+    expect(within(banner).getByText("脚本插的话")).toBeTruthy();
+    // 执行端保管着，浏览器不再自己去撤。
+    expect(requests(rpcMethods.runtimeCancelSteer)).toHaveLength(0);
+
     fireEvent.click(await button("恢复为草稿"));
-    await waitFor(() => expect(paragraphs()).toEqual(["看这张图"]));
-    expect(await screen.findByAltText("shot.png")).toBeTruthy();
+    await waitFor(() =>
+      expect(paragraphs()).toEqual(["看这张图", "", "脚本插的话"]),
+    );
+    await waitFor(() => expect(attachedImages()).toHaveLength(1));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(requests(rpcMethods.runtimeCancelSteer)).toMatchObject([
+      { scope: "undelivered" },
+    ]);
+  });
+
+  it("一个应答装不下：换新的领取号接着领，中途丢了应答从那一页重试", async () => {
+    await open();
+    host.pageSize = 1;
+    host.change(() =>
+      host.undelivered.push(
+        { id: "a", text: "第一条" },
+        { id: "b", text: "第二条" },
+        { id: "c", text: "第三条" },
+      ),
+    );
+    let calls = 0;
+    answers.set(rpcMethods.runtimeCancelSteer, (p) => {
+      const answer = host.cancelSteer(p);
+      if (++calls === 2) throw relayRequestTimeoutError();
+      return answer;
+    });
+    fireEvent.click(await button("恢复为草稿"));
+
+    await waitFor(() =>
+      expect(paragraphs()).toEqual(["第一条", "", "第二条", "", "第三条"]),
+    );
+    const claims = requests(rpcMethods.runtimeCancelSteer).map(
+      (p) => p.claimId,
+    );
+    expect(claims).toHaveLength(4);
+    expect(claims[1]).toBe(claims[2]);
+    expect(new Set(claims).size).toBe(3);
+  });
+
+  it("分几页领、自动重试还没答完队列又变了：同一页要了两遍，内容也只放回一次", async () => {
+    vi.spyOn(toast, "error");
+    const { connection } = await open();
+    host.pageSize = 1;
+    host.change(() =>
+      host.undelivered.push(
+        { id: "a", text: "第一条" },
+        { id: "b", text: "第二条" },
+        { id: "c", text: "第三条" },
+      ),
+    );
+    // 第一页到手；第二页执行端交了出来，应答丢了。
+    let calls = 0;
+    answers.set(rpcMethods.runtimeCancelSteer, (p) => {
+      const answer = host.cancelSteer(p);
+      if (++calls > 1) throw new RelayError(-1, "relay: 连接已断开");
+      return answer;
+    });
+    fireEvent.click(await button("恢复为草稿"));
+    await waitFor(() => expect(calls).toBe(3));
+
+    const held: (() => void)[] = [];
+    answers.set(rpcMethods.runtimeCancelSteer, async (p) => {
+      await new Promise<void>((resolve) => held.push(resolve));
+      return host.cancelSteer(p);
+    });
+    await connection("reconnecting");
+    await connection("connected");
+    host.receive({ id: "d", text: "别处发来的" });
+    await waitFor(() => expect(held).toHaveLength(2));
+    while (held.length > 0) {
+      const now = held.splice(0);
+      await act(async () => now.forEach((answer) => answer()));
+    }
+
+    expect(paragraphs()).toEqual(["第一条", "", "第二条"]);
+    expect(host.undelivered.map((m) => m.id)).toEqual(["c"]);
+  });
+
+  it("已经摆进横幅的一条又被读走：从横幅摘掉", async () => {
+    await open();
+    host.change(() => host.undelivered.push({ id: "a", text: "其实读到了" }));
+    expect(screen.getByRole("alert")).toBeTruthy();
+
+    consumed("a");
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("丢弃：执行端不交回内容，所有界面一起消失", async () => {
+    await open();
+    host.change(() => host.undelivered.push({ id: "a", text: "不要了" }));
+    fireEvent.click(await button("丢弃"));
+
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(requests(rpcMethods.runtimeCancelSteer)).toMatchObject([
+      { scope: "undelivered", discard: true },
+    ]);
+    expect(paragraphs()).toEqual([""]);
+  });
+
   it("点了停止之后对端才说没有在跑的一轮：留在「未发送」，不自己开新的一轮", async () => {
-    let refuse: (err: unknown) => void = () => {};
-    answers.set(
-      rpcMethods.runtimeSteer,
-      () => new Promise((_, reject) => (refuse = reject)),
-    );
+    const steer = pending(rpcMethods.runtimeSteer);
     await open();
     await send("这条别自己跑");
-    fireEvent.click(
-      within(screen.getByTestId("session-composer-band")).getByRole("button", {
-        name: "停止",
-      }),
-    );
-    await act(async () =>
-      refuse(new RelayError(ErrCodeNoActiveTurn, "no active turn")),
-    );
+    pressStop();
+    await steer.refuse(new RelayError(ErrCodeNoActiveTurn, "no active turn"));
 
     const banner = await screen.findByRole("alert");
     expect(within(banner).getByText("这条别自己跑")).toBeTruthy();
@@ -561,64 +945,220 @@ describe("一轮结束与停止", () => {
     expect(screen.queryByTestId("send-failure")).toBeNull();
   });
 
-  it("应答比出错收场晚到：交还用户的同时撤掉执行端那一份", async () => {
-    let accept: (value: unknown) => void = () => {};
-    answers.set(
-      rpcMethods.runtimeSteer,
-      () => new Promise((resolve) => (accept = resolve)),
-    );
+  it("发送途中那一轮出错收场：同样留在「未发送」", async () => {
+    const steer = pending(rpcMethods.runtimeSteer);
     await open();
     await send("晚一步");
     endTurn({ stopErrMsg: "boom" });
-    await act(async () =>
-      accept({ queuedId: "host-1", mode: "insert", cancellable: true }),
-    );
+    await steer.refuse(new RelayError(ErrCodeNoActiveTurn, "no active turn"));
 
     expect(
       within(await screen.findByRole("alert")).getByText("晚一步"),
     ).toBeTruthy();
-    await waitFor(() =>
-      expect(requests(rpcMethods.runtimeCancelSteer)).toEqual([
-        { conversationId: CID, queuedId: "host-1" },
-      ]),
-    );
-    // 执行端其实已经读走了它：横幅跟着收起。
-    consumed("host-1");
-    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(requests(rpcMethods.runtimeRun)).toHaveLength(0);
+  });
+});
+
+describe("断线与重启", () => {
+  it("断线时留着最后看到的队列，重连后以执行端那一份为准", async () => {
+    const { connection } = await open();
+    host.receive({ id: "a", text: "断线前排的" });
+    await connection("reconnecting");
+    expect(row("断线前排的")).toBeTruthy();
+
+    host.muted = true;
+    host.remove("a");
+    host.muted = false;
+    await connection("connected");
+    host.publish();
+    expect(queueBar()).toBeNull();
   });
 
-  it("应答与出错收场挤在同一次渲染里：照样撤掉执行端那一份", async () => {
-    let accept: (value: unknown) => void = () => {};
-    answers.set(
-      rpcMethods.runtimeSteer,
-      () => new Promise((resolve) => (accept = resolve)),
-    );
-    await open();
-    await send("挤在一起");
-    const onRunResultDone = page.onRunResultDone;
-    await act(async () => {
-      accept({ queuedId: "host-1", mode: "insert", cancellable: true });
-      await new Promise((resolve) => setTimeout(resolve));
-      onRunResultDone?.({ conversationId: CID, stopErrMsg: "boom" } as never);
-    });
+  it("应答丢了：仍显示正在发送，不挂失败气泡；重连后执行端列着它就接着排", async () => {
+    const steer = pending(rpcMethods.runtimeSteer);
+    const { connection } = await open();
+    await send("说不清到没到");
+    const [{ queuedId }] = requests(rpcMethods.runtimeSteer);
+    await connection("reconnecting");
+    await steer.refuse(new RelayError(-1, "relay: 连接已断开"));
 
     expect(
-      within(await screen.findByRole("alert")).getByText("挤在一起"),
+      row("说不清到没到").getByRole("img", { name: "正在发送…" }),
     ).toBeTruthy();
-    expect(requests(rpcMethods.runtimeCancelSteer)).toEqual([
-      { conversationId: CID, queuedId: "host-1" },
-    ]);
+    expect(screen.queryByTestId("send-failure")).toBeNull();
+    expect(requests(rpcMethods.runtimeRun)).toHaveLength(0);
+
+    await connection("connected");
+    host.receive({ id: queuedId as string, text: "说不清到没到" });
+    expect(await button("撤回到输入框")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("「已取走」在断线期间错过：会话闲下来之后不再挂着", async () => {
-    await open();
-    await send("先别动数据库");
-    await button("撤回到输入框");
-    lifecycleState = "idle";
-    endTurn();
+  it("重连后队列里没有它：补齐的对话里有就是送达了，没有才列为未发送", async () => {
+    const { connection } = await open();
+    answers.set(rpcMethods.runtimeSteer, () => {
+      throw new RelayError(-1, "relay: 连接已断开");
+    });
+    await send("送到了的");
+    await send("没送到的");
+    await connection("reconnecting");
 
-    await waitFor(() => expect(queueBar()).toBeNull());
+    // 补齐回来之前不下结论。
+    let caughtUp: () => void = () => {};
+    client.catchUp.mockImplementation(
+      () => new Promise<void>((resolve) => (caughtUp = resolve)),
+    );
+    await connection("connected");
+    host.publish();
+    await act(async () => {});
     expect(screen.queryByRole("alert")).toBeNull();
+
+    event(8, { kind: "user_message", text: "送到了的" });
+    await act(async () => caughtUp());
+    const banner = await screen.findByRole("alert");
+    expect(within(banner).getByText("没送到的")).toBeTruthy();
+    expect(within(banner).queryByText("送到了的")).toBeNull();
+    expect(queueBar()).toBeNull();
+  });
+
+  it("等应答超时而连接还在：再看一次执行端的队列，没有就按对话核对", async () => {
+    const steer = pending(rpcMethods.runtimeSteer);
+    await open();
+    await send("石沉大海");
+    await steer.refuse(relayRequestTimeoutError());
+
+    expect(
+      within(await screen.findByRole("alert")).getByText("石沉大海"),
+    ).toBeTruthy();
+  });
+
+  it("桌面端说结果不明：等它的下一份队列，不拿手里那份下结论", async () => {
+    const steer = pending(rpcMethods.runtimeSteer);
+    await open();
+    await send("转交途中断了");
+    await steer.refuse(
+      new RelayError(ErrCodeOutcomeUnknown, "outcome unknown"),
+    );
+    await act(async () => {});
+
+    expect(
+      row("转交途中断了").getByRole("img", { name: "正在发送…" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByTestId("send-failure")).toBeNull();
+  });
+
+  it("执行端重启：自己发的列为未发送，内容还在本页；别处发的不保留", async () => {
+    await open();
+    await send("重启前排的", "shot.png");
+    host.receive({ id: "ctl", text: "脚本插的话" });
+    host.restart();
+
+    const banner = await screen.findByRole("alert");
+    expect(within(banner).getByText("重启前排的")).toBeTruthy();
+    expect(screen.queryByText("脚本插的话")).toBeNull();
+    fireEvent.click(await button("恢复为草稿"));
+    await waitFor(() => expect(paragraphs()).toEqual(["重启前排的"]));
+    expect(await screen.findByAltText("shot.png")).toBeTruthy();
+    expect(requests(rpcMethods.runtimeCancelSteer)).toHaveLength(0);
+  });
+
+  const stopKey = () =>
+    within(screen.getByTestId("session-composer-band")).queryByRole("button", {
+      name: "停止",
+    });
+
+  it("执行端重启后重连：那一轮已经不在跑，停止键跟着收起", async () => {
+    const { connection } = await open();
+    expect(stopKey()).toBeTruthy();
+    await connection("reconnecting");
+    lifecycleState = "interrupted";
+    await connection("connected");
+
+    await waitFor(() => expect(stopKey()).toBeNull());
+  });
+
+  it("重连后它还在跑：停止键一直都在", async () => {
+    const { connection } = await open();
+    await connection("reconnecting");
+    await connection("connected");
+    await act(async () => {});
+    expect(stopKey()).toBeTruthy();
+  });
+
+  it.each([
+    ["它还在跑：停止键留着", "running", true],
+    ["它是断线期间开的、也随重启没了：照样收起", "interrupted", false],
+  ])("问完之后又看到开了一轮，再问一次，%s", async (_, then, shown) => {
+    const { connection } = await open();
+    await connection("reconnecting");
+    lifecycleState = "interrupted";
+    let caughtUp: () => void = () => {};
+    client.catchUp.mockImplementation(
+      () => new Promise<void>((resolve) => (caughtUp = resolve)),
+    );
+    await connection("connected");
+    act(() =>
+      page.onAutonomousTurnStarted?.({
+        conversationId: CID,
+        trigger: "queued_message",
+      } as never),
+    );
+    lifecycleState = then;
+    client.catchUp.mockResolvedValue(undefined);
+    await act(async () => caughtUp());
+    if (shown) {
+      await act(async () => {});
+      expect(stopKey()).toBeTruthy();
+    } else await waitFor(() => expect(stopKey()).toBeNull());
+  });
+
+  it("重连后马上发了一条、执行端还没应答：清单还说没在跑，也不把它收掉", async () => {
+    lifecycleState = "idle";
+    const { connection } = await open();
+    await connection("reconnecting");
+    const answerList = answers.get(rpcMethods.sessionList)!;
+    let listed: () => void = () => {};
+    answers.set(rpcMethods.sessionList, async (p) => {
+      answers.set(rpcMethods.sessionList, answerList);
+      await new Promise<void>((resolve) => (listed = resolve));
+      return answerList(p);
+    });
+    const run = pending(rpcMethods.runtimeRun);
+    await connection("connected");
+    await send("重连后马上发的");
+    // 应答之前提交位是「发送中」，这一轮在不在跑看头部。
+    const running = () => screen.queryAllByText("运行中").length > 0;
+    expect(running()).toBe(true);
+    await act(async () => listed());
+    await act(async () => {});
+    expect(running()).toBe(true);
+
+    lifecycleState = "running";
+    await run.accept({});
+    await act(async () => {});
+    expect(running()).toBe(true);
+    expect(stopKey()).toBeTruthy();
+  });
+
+  it("离开期间执行端重启、会话又接不回来：回来时按重启处理", async () => {
+    const { show } = await open();
+    await send("重启前排的");
+    await show(OTHER);
+    host.muted = true;
+    host.restart();
+    client.hostRunId = host.hostRunId;
+    client.messageQueue.mockImplementation(() => undefined);
+    try {
+      await show(CID);
+      expect(
+        within(await screen.findByRole("alert")).getByText("重启前排的"),
+      ).toBeTruthy();
+    } finally {
+      client.messageQueue.mockImplementation((id: string) =>
+        id === CID ? host.frame().snapshot : undefined,
+      );
+    }
   });
 });
 
@@ -626,7 +1166,6 @@ describe("引擎为排队消息自开的一轮", () => {
   it("开轮帧清掉它回答的那几条，用户的话只画一遍，图片也在", async () => {
     await open();
     await send("看这张图", "shot.png");
-    await button("撤回到输入框");
     const [{ queuedId }] = requests(rpcMethods.runtimeSteer);
     event(1, { kind: "text_delta", text: "上一段回复" });
     endTurn({ seq: 2 });
@@ -725,22 +1264,72 @@ describe("手机", () => {
     );
   });
 
-  it("停止后没送达的图文自动放回输入框，只放一遍", async () => {
+  it("停止后没送达的图文从执行端领回、自动放回输入框，只放一遍", async () => {
     phone();
-    let accept: (value: unknown) => void = () => {};
-    answers.set(
-      rpcMethods.runtimeSteer,
-      () => new Promise((resolve) => (accept = resolve)),
-    );
     await open();
     await send("看这张图", "shot.png");
+    host.interrupt();
     endTurn(stopped);
 
     await waitFor(() => expect(paragraphs()).toEqual(["看这张图"]));
-    // 执行端换了编号的应答这时才到：不能当成新的一条再放一遍。
-    await act(async () => accept({ queuedId: "host-1", cancellable: true }));
-    expect(paragraphs()).toEqual(["看这张图"]);
-    expect(screen.getAllByAltText("shot.png")).toHaveLength(1);
     expect(screen.getByText("1 条插话没送到，已放回输入框")).toBeTruthy();
+    expect(host.undelivered).toEqual([]);
+    host.publish();
+    await act(async () => {});
+    expect(paragraphs()).toEqual(["看这张图"]);
+    expect(attachedImages()).toHaveLength(1);
+    expect(requests(rpcMethods.runtimeCancelSteer)).toHaveLength(1);
+  });
+
+  it("只自动放回本页发出的；别处发来的摆横幅，由用户决定", async () => {
+    phone();
+    await open();
+    await send("手机上发的");
+    host.receive({ id: "ctl", text: "脚本插的话" });
+    host.interrupt();
+
+    await waitFor(() => expect(paragraphs()).toEqual(["手机上发的"]));
+    const banner = await screen.findByRole("alert");
+    expect(within(banner).getByText("脚本插的话")).toBeTruthy();
+    expect(within(banner).queryByText("手机上发的")).toBeNull();
+    expect(host.undelivered.map((m) => m.id)).toEqual(["ctl"]);
+
+    fireEvent.click(await button("恢复为草稿"));
+    await waitFor(() =>
+      expect(paragraphs().filter(Boolean)).toEqual([
+        "手机上发的",
+        "脚本插的话",
+      ]),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("刷新之后仍认得哪些是本页发的，照样自动放回", async () => {
+    phone();
+    sessionStorage.setItem(`agentre:own-queued:${CID}`, JSON.stringify(["a"]));
+    host.undelivered.push({ id: "a", text: "刷新前发的" });
+    await open();
+
+    await waitFor(() => expect(paragraphs()).toEqual(["刷新前发的"]));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("没领成：不反复重试，改为横幅由用户处理", async () => {
+    phone();
+    const error = vi.spyOn(toast, "error");
+    await open();
+    await send("没领回来的");
+    answers.set(rpcMethods.runtimeCancelSteer, () => {
+      throw new RelayError(-32603, "磁盘写满了");
+    });
+    host.interrupt();
+
+    expect(
+      within(await screen.findByRole("alert")).getByText("没领回来的"),
+    ).toBeTruthy();
+    host.publish();
+    await act(async () => {});
+    expect(requests(rpcMethods.runtimeCancelSteer)).toHaveLength(1);
+    expect(error).toHaveBeenCalledTimes(1);
   });
 });

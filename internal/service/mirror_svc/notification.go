@@ -13,6 +13,7 @@ const (
 	notifyAutonomousTurnDone    = "runtime.autonomousTurn.done"
 	notifyTurnStarted           = "runtime.turnStarted"
 	notifyBackgroundWork        = "runtime.backgroundWork"
+	notifyMessageQueue          = "runtime.messageQueue"
 	notifySessionHint           = "runtime.sessionHint"
 )
 
@@ -35,6 +36,8 @@ func notificationHead(notification *agentrewire.RpcNotification) (string, int64,
 		return payload.TurnStarted.GetConversationId(), payload.TurnStarted.GetSeq(), notifyTurnStarted
 	case *agentrewire.RpcNotification_BackgroundWork:
 		return payload.BackgroundWork.GetConversationId(), 0, notifyBackgroundWork
+	case *agentrewire.RpcNotification_MessageQueue:
+		return payload.MessageQueue.GetConversationId(), 0, notifyMessageQueue
 	case *agentrewire.RpcNotification_SessionHint:
 		return payload.SessionHint.GetConversationId(), 0, notifySessionHint
 	default:
@@ -42,20 +45,22 @@ func notificationHead(notification *agentrewire.RpcNotification) (string, int64,
 	}
 }
 
-// isPreviewNotification 报这条通知是不是**预览帧**（协议 0.2.0）。
+// isPreviewNotification 报这条通知是不是**不进镜像**的现场帧：预览帧（协议 0.2.0）、会话
+// 提示与排队队列。
 //
 // 预览帧是逐片段增量与过场状态：不带 seq、不入对端转录、丢失即丢失，只用于即时呈现。
 // daemon 把它扇给这条会话的全部订阅者（portForLocked 返回 fanoutNotifier），镜像 attach
 // 之后也在其中 —— 所以镜像必须自己认出它并原样放过，而不是当成「没有号的持久帧」。
 //
 // 会话提示（CLI 预测的下一句、改名）是同一种东西：没有号，只在当下有用。
+// 排队与未发送的消息（协议 0.14.0）也一样：server 只转发，不保存，也不写进日志。
 func isPreviewNotification(notification *agentrewire.RpcNotification) bool {
 	switch payload := notification.GetPayload().(type) {
 	case *agentrewire.RpcNotification_RuntimeEvent:
 		return payload.RuntimeEvent.GetPreview()
 	case *agentrewire.RpcNotification_AutonomousTurnEvent:
 		return payload.AutonomousTurnEvent.GetPreview()
-	case *agentrewire.RpcNotification_SessionHint:
+	case *agentrewire.RpcNotification_SessionHint, *agentrewire.RpcNotification_MessageQueue:
 		return true
 	default:
 		return false

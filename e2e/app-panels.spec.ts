@@ -120,11 +120,10 @@ test("@mobile 手机上从「工具」加应用：整屏打开，返回键先关
       .getByRole("button", { name: PROGRAM_APP })
       .click();
     await expect(program).toBeVisible();
-    expect(await program.boundingBox()).toMatchObject({
-      x: 0,
-      y: 0,
-      ...page.viewportSize(),
-    });
+    // 窗口从右侧滑入，等它停稳再量。
+    await expect
+      .poll(() => program.boundingBox())
+      .toMatchObject({ x: 0, y: 0, ...page.viewportSize() });
     await page.getByRole("button", { name: START }).click();
     await expect(
       programFrame(page).getByRole("heading", { name: PROGRAM_APP }),
@@ -138,6 +137,8 @@ test("@mobile 手机上从「工具」加应用：整屏打开，返回键先关
     await expect(added).toBeVisible();
 
     // Playwright 的 click 是鼠标，长按只认手指，所以直接发触摸事件。
+    // 弹层从底部滑入，trial 只等图标停稳、不点它。
+    await added.click({ trial: true });
     const tile = (await added.boundingBox())!;
     const touch = await context.newCDPSession(page);
     await touch.send("Input.dispatchTouchEvent", {

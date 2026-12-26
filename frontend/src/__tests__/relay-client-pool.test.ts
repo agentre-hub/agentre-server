@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { RelayClient, RelayClientOptions } from "@/lib/relayClient";
+import type {
+  MessageQueueFrame,
+  RelayClient,
+  RelayClientOptions,
+} from "@/lib/relayClient";
 import { RelayClientPool } from "@/lib/relayClientPool";
 import type { RelayConnection } from "@/lib/relayConnection";
 import { machineTarget } from "@/lib/relayTarget";
@@ -65,6 +69,10 @@ class FakeClient {
   }
   state = "connecting";
   nextRetryAt: number | null = null;
+  queues: MessageQueueFrame[] = [];
+  messageQueues(): MessageQueueFrame[] {
+    return this.queues;
+  }
 }
 
 const ticket: RelayTicket = {
@@ -167,6 +175,32 @@ describe("RelayClientPool", () => {
     built[0].opts.onEvent?.(frame, 1700000000111);
     expect(first).toHaveBeenCalledWith(frame, 1700000000111);
     expect(second).toHaveBeenCalledWith(frame, 1700000000111);
+  });
+
+  // attach 按客户端缓存，第二个视图收不到执行端的补发：借到通道时把最后一份补给它。
+  it("后来的监听者当场拿到每条对话最后一份队列，此后与先来的一起收", async () => {
+    const { pool, built } = setup();
+    const first = vi.fn();
+    await pool.acquire(FP1, { onMessageQueue: first });
+    const frame: MessageQueueFrame = {
+      conversationId: "c-1",
+      snapshot: {
+        hostRunId: "run-1",
+        revision: 3,
+        queued: [],
+        undelivered: [],
+      },
+    };
+    built[0].queues = [frame];
+
+    const second = vi.fn();
+    await pool.acquire(FP1, { onMessageQueue: second });
+    expect(second.mock.calls).toEqual([[frame]]);
+    expect(first).not.toHaveBeenCalled();
+
+    built[0].opts.onMessageQueue?.(frame);
+    expect(first).toHaveBeenCalledWith(frame);
+    expect(second).toHaveBeenCalledTimes(2);
   });
 
   it("release 之后这个监听者不再收到通知，别人照收", async () => {

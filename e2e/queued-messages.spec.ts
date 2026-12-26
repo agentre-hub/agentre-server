@@ -12,7 +12,7 @@ import {
   uniqueID,
 } from "./fixtures/review";
 
-test("运行中发的图文先排队，可改时机、撤回；这一轮结束后由机器自开一轮送出", async ({
+test("运行中发的图文先排队，刷新后还在，可改时机、撤回；这一轮结束后由机器自开一轮送出", async ({
   context,
   page,
 }) => {
@@ -99,6 +99,17 @@ test("运行中发的图文先排队，可改时机、撤回；这一轮结束�
       })
       .toEqual([true, "after_turn"]);
 
+    // 刷新：队列由机器给回来，改过的时机也在。
+    await page.reload();
+    await expect(
+      row("对照这张图改").getByRole("img", { name: /1 张图片|1 image/i }),
+    ).toBeVisible();
+    await expect(
+      row("顺便改下标题").getByRole("button", {
+        name: /点击改为插入当前轮|Click to insert into this turn/i,
+      }),
+    ).toBeVisible();
+
     // 撤回：原文回输入框，条上那一行消失。
     await editor.fill("别改配色");
     await editor.press("Enter");
@@ -124,7 +135,7 @@ test("运行中发的图文先排队，可改时机、撤回；这一轮结束�
     await expect(queue).toBeHidden();
     await expect(page.getByText("对照这张图改")).toHaveCount(1);
 
-    // 停止：还排着的不送出去，也不丢，能放回输入框。
+    // 停止：还排着的不送出去，也不丢；刷新之后仍能从机器领回输入框。
     await editor.fill("停之前排的一句");
     await editor.press("Enter");
     await expect(row("停之前排的一句")).toBeVisible();
@@ -132,10 +143,14 @@ test("运行中发的图文先排队，可改时机、撤回；这一轮结束�
       .getByRole("button", { name: /^(停止|Stop)$/i })
       .last()
       .click();
-    await page
-      .getByRole("button", { name: /恢复为草稿|Restore as draft/i })
-      .click();
+    const restore = page.getByRole("button", {
+      name: /恢复为草稿|Restore as draft/i,
+    });
+    await expect(restore).toBeVisible();
+    await page.reload();
+    await restore.click();
     await expect(editor).toContainText("停之前排的一句");
+    await expect(restore).toHaveCount(0);
   } finally {
     await machine.stop();
     repo.cleanup();

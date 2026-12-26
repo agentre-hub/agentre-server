@@ -85,11 +85,10 @@ test("@mobile 手机上从「工具」打开整屏窗口，直接换窗口，返
     await page.getByRole("button", { name: TOOLS }).click();
     await sheet.getByRole("button", { name: OUTLINE }).click();
     await expect(outline.getByText(FIRST)).toBeVisible();
-    expect(await outline.boundingBox()).toMatchObject({
-      x: 0,
-      y: 0,
-      ...page.viewportSize(),
-    });
+    // 窗口从右侧滑入，等它停稳再量。
+    await expect
+      .poll(() => outline.boundingBox())
+      .toMatchObject({ x: 0, y: 0, ...page.viewportSize() });
 
     await outline.getByRole("button", { name: SWITCH }).click();
     await sheet.getByRole("button", { name: SESSION_INFO }).click();

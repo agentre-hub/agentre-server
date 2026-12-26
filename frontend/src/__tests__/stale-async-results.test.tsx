@@ -23,7 +23,6 @@ import {
   useSessionSend,
   useTurnActivity,
 } from "@/components/session/useSessionSend";
-import { useSteerQueue } from "@/components/session/useSteerQueue";
 import { useTranscriptScrollback } from "@/components/session/useTranscriptScrollback";
 import type { SessionEventFrame } from "@/components/session/transcriptFrame";
 import { useSessionIndex } from "@/pages/chat/useSessionIndex";
@@ -90,9 +89,6 @@ const sendClient = { request: vi.fn(), catchUp: vi.fn(async () => {}) };
 /** 两只 hook 在详情视图里是前后脚跑的，测试也照那个顺序装起来。 */
 function useSend(sid: string, withSummary = true) {
   const turn = useTurnActivity(sid);
-  // 队列是这一屏本地的乐观状态，走 steer 的那条路会往里挂条目；这几条用例测的是
-  // 发送本身，真接一只就够（不桩它，免得漏掉「chip 没挂上」这类回归）。
-  const steerQueue = useSteerQueue();
   const send = useSessionSend({
     did: 1,
     sid,
@@ -106,7 +102,6 @@ function useSend(sid: string, withSummary = true) {
     effectiveTarget: { providerKey: "", modelKey: "" },
     effectivePermissionMode: "default",
     setPinnedAgentredUnavailable: () => {},
-    steerQueue,
   });
   return { turn, send };
 }

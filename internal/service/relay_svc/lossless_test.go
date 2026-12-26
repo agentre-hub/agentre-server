@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
+	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -218,4 +220,27 @@ func TestForward_GivenTheClientRegistrationIsMissing_ThenOnlyAStrictDeliveryRepo
 
 	require.NoError(t, f.Forward(t.Context(), route, PeerDaemon, "chan-gone", 2, []byte("x")))
 	require.ErrorIs(t, f.Forward(withStrictDelivery(t.Context()), route, PeerDaemon, "chan-gone", 2, []byte("x")), errClientChannelGone)
+}
+
+// 登记还在，那个副本却说没有这条通道（刚关掉、登记还没删，或登记是别的连接留下的）：同样只有
+// 端口转发的帧要报。第一次投递现查路由，第二次先用缓存、再查到同一个副本，两条路都要报。
+func TestForward_GivenAnotherReplicaSaysTheChannelIsMissing_ThenOnlyAStrictDeliveryReportsIt(t *testing.T) {
+	mini := miniredis.RunT(t)
+	newForwarder := func(instanceID string) *redisForwarder {
+		client := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
+		t.Cleanup(func() { _ = client.Close() })
+		return NewRedisForwarder(Config{InstanceID: instanceID, OnlineTTL: 30 * time.Second}, client).(*redisForwarder)
+	}
+	here, there := newForwarder("server-a"), newForwarder("server-b")
+	route := Route{AccountID: 7, Fingerprint: "fp-daemon", InstanceID: "server-a", ConnID: "c1"}
+	detach, err := there.Attach(t.Context(), route, PeerClient, "page", &discardingFrameWriter{})
+	require.NoError(t, err)
+	t.Cleanup(detach)
+	require.NoError(t, here.redis.Set(t.Context(), clientChannelKey(route, "chan-gone"), "server-b", time.Minute).Err())
+
+	strict := withStrictDelivery(t.Context())
+	for _, attempt := range []string{"现查路由", "缓存的路由"} {
+		require.ErrorIs(t, here.Forward(strict, route, PeerDaemon, "chan-gone", 2, []byte("x")), errClientChannelGone, attempt)
+	}
+	require.NoError(t, here.Forward(t.Context(), route, PeerDaemon, "chan-gone", 2, []byte("x")))
 }

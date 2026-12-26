@@ -134,7 +134,7 @@ func BenchmarkRelayRenewDaemon(b *testing.B) {
 	route := Route{AccountID: 7, Fingerprint: "fp-daemon", InstanceID: config.InstanceID}
 	ctx := context.Background()
 	if err := client.Set(ctx, routeKey(route.AccountID, route.Fingerprint),
-		route.InstanceID, config.OnlineTTL).Err(); err != nil {
+		routeValue(route), config.OnlineTTL).Err(); err != nil {
 		b.Fatalf("register: %v", err)
 	}
 

@@ -36,6 +36,7 @@ function setup(over: Partial<Props> = {}) {
     sid: "a",
     client: m.client,
     epoch: 0,
+    turnsStartedRef: { current: 0 },
     cwd: "/old",
     onCwd,
     ...over,
@@ -86,6 +87,22 @@ describe("重问会话摘要", () => {
     h.set({ epoch: 1, client: null });
     h.set({ epoch: 1 });
     void h.result.current.refreshCwd();
+    expect(h.request).toHaveBeenCalledTimes(3);
+  });
+
+  it("问过之后又开了一轮：还没答的、刚答的都说不出它在不在跑，重新问", async () => {
+    const turnsStartedRef = { current: 0 };
+    const h = setup({ turnsStartedRef });
+    void h.result.current.askSummary();
+    turnsStartedRef.current = 1;
+    void h.result.current.askSummary();
+    expect(h.request).toHaveBeenCalledTimes(2);
+    await act(async () => h.asked[1].answer("/old"));
+
+    void h.result.current.askSummary();
+    expect(h.request).toHaveBeenCalledTimes(2);
+    turnsStartedRef.current = 2;
+    void h.result.current.askSummary();
     expect(h.request).toHaveBeenCalledTimes(3);
   });
 

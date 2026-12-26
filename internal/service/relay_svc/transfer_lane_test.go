@@ -112,7 +112,10 @@ func TestClassifyTransfer_RecognisesOnlyPortForwardNotifications(t *testing.T) {
 		"撤销": {notificationFrame(t, &agentrewire.RpcNotification{Payload: &agentrewire.RpcNotification_PortForwardRevoked{
 			PortForwardRevoked: &agentrewire.PortForwardRevokedNotification{MappingId: 4},
 		}}), transferRevoked, ""},
-		"会话事件":  {sessionFrame(t, 1), transferNone, ""},
+		"会话事件": {sessionFrame(t, 1), transferNone, ""},
+		"排队的消息": {notificationFrame(t, &agentrewire.RpcNotification{Payload: &agentrewire.RpcNotification_MessageQueue{
+			MessageQueue: &agentrewire.MessageQueueNotification{ConversationId: "s-1", HostRunId: "run-1", Revision: 3},
+		}}), transferNone, ""},
 		"请求":    {request, transferNone, ""},
 		"没有流号":  {dataFrame(t, "", []byte("x")), transferNone, ""},
 		"截断的帧":  {data[:len(data)/2], transferNone, ""},

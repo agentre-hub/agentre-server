@@ -181,7 +181,7 @@ describe("RelayClient 二进制终端通知解码", () => {
     const received: RpcNotificationBody[] = [];
     client.onNotification((n) => received.push(n));
 
-    for (const field of [9, 10, 11, 12, 18, 19]) {
+    for (const field of [9, 10, 11, 12, 19, 20]) {
       const notif = new BinaryWriter();
       notif.tag(field, WireType.LengthDelimited).bytes(new Uint8Array());
       const frame = new BinaryWriter();
