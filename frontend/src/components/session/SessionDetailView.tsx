@@ -985,7 +985,7 @@ export default function SessionDetailView({
       setSummary((s) => (s && s.cwd !== cwd ? { ...s, cwd } : s)),
     [],
   );
-  const { askSummary, refreshCwd } = useSummaryQuery({
+  const { askSummary, refreshCwd, askOrigin } = useSummaryQuery({
     sid,
     client: relayState === "connected" ? client : null,
     epoch: turnEpoch,
@@ -2693,6 +2693,7 @@ export default function SessionDetailView({
     client: relayState === "connected" ? client : null,
     cwd: summary?.cwd ?? "",
     refreshCwd,
+    askOrigin,
     openFile,
     turnEpoch,
   });

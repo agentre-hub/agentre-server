@@ -47,6 +47,7 @@ export function makeConsoleSession(
     client: null,
     cwd,
     refreshCwd: async () => cwd,
+    askOrigin: async () => "",
     openFile: vi.fn(() => true),
     turnEpoch: 0,
     ...overrides,

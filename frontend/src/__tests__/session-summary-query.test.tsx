@@ -11,16 +11,18 @@ type Props = Parameters<typeof useSummaryQuery>[0];
 /** 由用例决定每一次答复何时、答什么的设备。 */
 function machine() {
   const asked: {
-    answer: (cwd: string, sid?: string) => void;
+    answer: (cwd: string, sid?: string, peerFingerprint?: string) => void;
     fail: () => void;
   }[] = [];
   const request = vi.fn(
     () =>
       new Promise((resolve, reject) => {
         asked.push({
-          answer: (cwd, sid = "a") =>
+          answer: (cwd, sid = "a", peerFingerprint = "") =>
             resolve(
-              pbSessionList({ sessions: [{ conversationId: sid, cwd }] }),
+              pbSessionList({
+                sessions: [{ conversationId: sid, cwd, peerFingerprint }],
+              }),
             ),
           fail: () => reject(new Error("timeout")),
         });
@@ -132,6 +134,23 @@ describe("重问会话摘要", () => {
     h.asked[0].answer("/new");
     expect(await old).toBe("/new");
     expect(h.onCwd).not.toHaveBeenCalled();
+  });
+
+  it("发起端：跟着正在问的那一次等，问到过就不再问；换了会话是另一个", async () => {
+    const h = setup();
+    const page = h.result.current.askSummary();
+    const origin = h.result.current.askOrigin();
+    h.asked[0].answer("/old", "a", "fp-desktop");
+    await page;
+    expect(await origin).toBe("fp-desktop");
+    vi.advanceTimersByTime(60_000);
+    expect(await h.result.current.askOrigin()).toBe("fp-desktop");
+    expect(h.request).toHaveBeenCalledTimes(1);
+
+    h.set({ sid: "b" });
+    const other = h.result.current.askOrigin();
+    h.asked[1].answer("/b", "b");
+    expect(await other).toBe("");
   });
 
   it("没连上时不问；问不到时沿用手上的目录，下一次照常再问", async () => {

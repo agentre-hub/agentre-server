@@ -777,25 +777,25 @@ describe("占满一屏的窗口", () => {
   });
 });
 
-describe("会话目录在别处改了（设备在线）", () => {
-  it("空闲会话打开「目录」读新目录；一轮结束时会话页与窗口合起来只问一次", async () => {
-    let cwd = "/srv/old";
-    let now = Date.now();
-    vi.spyOn(Date, "now").mockImplementation(() => now);
-    const roots: string[] = [];
-    const request = vi.fn(async (method: unknown, body: { root: string }) => {
-      if (method === rpcMethods.sessionList)
-        return pbSessionList({
-          sessions: [{ conversationId: CONV, title: "修导出", cwd }],
-        });
-      if (method === rpcMethods.sessionPendingWaiters)
-        return pbPendingWaiters({});
-      if (method === rpcMethods.runtimeCapabilities) return pbCapabilities({});
-      if (method === rpcMethods.workspaceFsListDir) roots.push(body.root);
-      return { path: "", entries: [], truncated: false, notARepo: true };
-    });
-    const asked = () =>
-      request.mock.calls.filter(([m]) => m === rpcMethods.sessionList).length;
+describe("设备在线", () => {
+  /** 会话页接上设备；`answer` 答窗口自己的请求，会话页要的那几样这里答。 */
+  function connect(
+    session: () => Record<string, unknown>,
+    answer: (method: unknown, body: Record<string, unknown>) => unknown,
+  ) {
+    const request = vi.fn(
+      async (method: unknown, body: Record<string, unknown>) => {
+        if (method === rpcMethods.sessionList)
+          return pbSessionList({
+            sessions: [{ conversationId: CONV, title: "修导出", ...session() }],
+          });
+        if (method === rpcMethods.sessionPendingWaiters)
+          return pbPendingWaiters({});
+        if (method === rpcMethods.runtimeCapabilities)
+          return pbCapabilities({});
+        return answer(method, body);
+      },
+    );
     const client = {
       request,
       attach: vi.fn().mockResolvedValue({ latestSeq: 0 }),
@@ -821,29 +821,92 @@ describe("会话目录在别处改了（设备在线）", () => {
     mockedApi.mockImplementation(async (path, init) =>
       path === "/v1/devices" ? devices : rest(path, init),
     );
+    return {
+      client,
+      sent: (method: unknown) =>
+        request.mock.calls.filter(([m]) => m === method).map(([, b]) => b),
+      endTurn: () =>
+        act(async () =>
+          relay?.onRunResultDone?.(
+            { conversationId: CONV } as never,
+            Date.now(),
+          ),
+        ),
+    };
+  }
 
-    try {
-      render(view());
-      await waitFor(() => expect(client.catchUp).toHaveBeenCalled());
-      await act(async () => {});
-      expect(asked()).toBe(1);
+  afterEach(() => void vi.restoreAllMocks());
 
-      cwd = "/srv/new";
-      now += 60_000;
-      fireEvent.click(icon("目录"));
-      await waitFor(() => expect(roots.at(-1)).toBe("/srv/new"));
-      await act(async () => {});
-      expect(roots).not.toContain("/srv/old");
-      expect(asked()).toBe(2);
+  it("会话目录在别处改了：打开「目录」读新目录；一轮结束时会话页与窗口合起来只问一次", async () => {
+    let cwd = "/srv/old";
+    let now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const { client, sent, endTurn } = connect(
+      () => ({ cwd }),
+      () => ({ path: "", entries: [], truncated: false, notARepo: true }),
+    );
+    const asked = () => sent(rpcMethods.sessionList).length;
+    const roots = () => sent(rpcMethods.workspaceFsListDir).map((b) => b.root);
 
-      const reads = roots.length;
-      await act(async () =>
-        relay?.onRunResultDone?.({ conversationId: CONV } as never, now),
-      );
-      await waitFor(() => expect(roots.length).toBe(reads + 1));
-      expect(asked()).toBe(3);
-    } finally {
-      vi.restoreAllMocks();
-    }
+    render(view());
+    await waitFor(() => expect(client.catchUp).toHaveBeenCalled());
+    await act(async () => {});
+    expect(asked()).toBe(1);
+
+    cwd = "/srv/new";
+    now += 60_000;
+    fireEvent.click(icon("目录"));
+    await waitFor(() => expect(roots().at(-1)).toBe("/srv/new"));
+    await act(async () => {});
+    expect(roots()).not.toContain("/srv/old");
+    expect(asked()).toBe(2);
+
+    const reads = roots().length;
+    await endTurn();
+    await waitFor(() => expect(roots().length).toBe(reads + 1));
+    expect(asked()).toBe(3);
+  });
+
+  it.each([
+    [
+      "桌面端、命令行发起的带上发起端",
+      { peerFingerprint: "fp-desktop" },
+      "fp-desktop",
+    ],
+    ["控制台自己发起的不点名", {}, ""],
+  ])("「网页预览」列会话的端口：%s", async (_, session, origin) => {
+    const { client, sent } = connect(
+      () => ({ cwd: "/srv/work", ...session }),
+      () => ({ processes: [{ pid: 1, command: "vite", ports: [5173] }] }),
+    );
+    render(view());
+    await waitFor(() => expect(client.catchUp).toHaveBeenCalled());
+    fireEvent.click(icon("网页预览"));
+
+    await waitFor(() =>
+      expect(sent(rpcMethods.runtimeListSessionProcesses)).toEqual([
+        { conversationId: CONV, peerFingerprint: origin },
+      ]),
+    );
+  });
+
+  it("「网页预览」随页面一起打开：等认出发起端再列，不先问错一次", async () => {
+    consoleToolWindowLayout.getState().setScope("project");
+    consoleToolWindowLayout.getState().show("webPreview");
+    const { sent } = connect(
+      () => ({ cwd: "/srv/work", peerFingerprint: "fp-desktop" }),
+      () => ({ processes: [] }),
+    );
+    render(view({ project_sync_id: "p1" }));
+    await waitFor(() =>
+      expect(
+        sent(rpcMethods.runtimeListSessionProcesses).length,
+      ).toBeGreaterThan(0),
+    );
+    expect(
+      sent(rpcMethods.runtimeListSessionProcesses).map(
+        (b) => b.peerFingerprint,
+      ),
+    ).not.toContain("");
   });
 });

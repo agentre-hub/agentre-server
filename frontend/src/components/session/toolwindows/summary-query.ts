@@ -34,7 +34,15 @@ export interface SummaryQuery {
    * 路径不会通知过来，空闲的会话全靠取数之前这一问。
    */
   refreshCwd: () => Promise<string>;
+  /**
+   * 会话的发起端：设备按 (发起端, 会话) 认会话，桌面端、命令行发起的要点名。空串 = 这个
+   * 浏览器自己发起的。发起端不会变，问到过就不再问。
+   */
+  askOrigin: () => Promise<string>;
 }
+
+const originOf = (summary: SessionSummary | null) =>
+  summary?.peerFingerprint?.trim() ?? "";
 
 /**
  * 重问会话摘要。会话页（打开、重连、每轮结束）与读目录的窗口共用：正在问的、刚问到的只有
@@ -57,7 +65,7 @@ export function useSummaryQuery({
   const now = useRef({ sid, client, epoch, cwd, onCwd });
   const last = useRef<Query | null>(null);
   const issued = useRef(0);
-  const newest = useRef({ sid: "", order: 0, cwd: "" });
+  const newest = useRef({ sid: "", order: 0, cwd: "", origin: "" });
 
   // 窗口在自己的 effect 里取数，那时已经要读到这一次渲染的会话与连接。
   useLayoutEffect(() => {
@@ -93,7 +101,12 @@ export function useSummaryQuery({
       if (!summary) return null;
       if (newest.current.sid === sid && newest.current.order > order)
         return { ...summary, cwd: newest.current.cwd };
-      newest.current = { sid, order, cwd: summary.cwd ?? "" };
+      newest.current = {
+        sid,
+        order,
+        cwd: summary.cwd ?? "",
+        origin: originOf(summary),
+      };
       return summary;
     };
     const query: Query = {
@@ -122,5 +135,10 @@ export function useSummaryQuery({
     return fresh;
   }, [askSummary]);
 
-  return { askSummary, refreshCwd };
+  const askOrigin = useCallback(async () => {
+    if (newest.current.sid === now.current.sid) return newest.current.origin;
+    return originOf(await askSummary());
+  }, [askSummary]);
+
+  return { askSummary, refreshCwd, askOrigin };
 }

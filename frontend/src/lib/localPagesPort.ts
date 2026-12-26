@@ -47,6 +47,8 @@ export interface LocalPagesPortOps {
 
 export interface LocalPagesPortDeps {
   conversationId: string;
+  /** 会话的发起端指纹；空串 = 这个浏览器自己发起的。 */
+  askOrigin: () => Promise<string>;
   device: { id: number; fingerprint: string } | null;
   deviceOnline: boolean | null;
   client: RelayCaller | null;
@@ -124,7 +126,7 @@ export function createLocalPagesPort(deps: LocalPagesPortDeps): LocalPagesPort {
           rpcMethods.runtimeListSessionProcesses,
           {
             conversationId: deps.conversationId,
-            peerFingerprint: "",
+            peerFingerprint: await deps.askOrigin(),
           },
         );
         const seen = new Set<number>();

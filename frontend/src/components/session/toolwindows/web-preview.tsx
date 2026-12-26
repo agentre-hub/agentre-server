@@ -21,6 +21,7 @@ export function useWebPreviewWindow({
   device,
   deviceOnline,
   client,
+  askOrigin,
 }: ConsoleToolWindowSession): ToolWindowDefinition {
   const { t } = useTranslation();
   const { me } = useMe();
@@ -30,6 +31,7 @@ export function useWebPreviewWindow({
     () =>
       createLocalPagesPort({
         conversationId: conversation,
+        askOrigin,
         device: device
           ? { id: device.id, fingerprint: device.fingerprint }
           : null,
@@ -37,7 +39,7 @@ export function useWebPreviewWindow({
         client,
         portForward,
       }),
-    [conversation, device, deviceOnline, client, portForward],
+    [conversation, askOrigin, device, deviceOnline, client, portForward],
   );
 
   const handleOpenExternal = useCallback((url: string) => {

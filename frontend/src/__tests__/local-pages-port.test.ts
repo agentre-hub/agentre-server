@@ -30,6 +30,7 @@ describe("createLocalPagesPort", () => {
 
     const port = createLocalPagesPort({
       conversationId: "conv-1",
+      askOrigin: async () => "fp-desktop",
       device: { id: 7, fingerprint: "fp-1" },
       deviceOnline: true,
       client: caller,
@@ -44,13 +45,14 @@ describe("createLocalPagesPort", () => {
     ]);
     expect(caller.request).toHaveBeenCalledWith(
       rpcMethods.runtimeListSessionProcesses,
-      { conversationId: "conv-1", peerFingerprint: "" },
+      { conversationId: "conv-1", peerFingerprint: "fp-desktop" },
     );
   });
 
   it("设备离线时 list() 抛 offline 错误，resolve() 返回 offline", async () => {
     const port = createLocalPagesPort({
       conversationId: "conv-1",
+      askOrigin: async () => "fp-desktop",
       device: { id: 7, fingerprint: "fp-1" },
       deviceOnline: false,
       client: null,
@@ -67,6 +69,7 @@ describe("createLocalPagesPort", () => {
   it("端口转发未开启时 resolve() 返回 port_forward_disabled", async () => {
     const port = createLocalPagesPort({
       conversationId: "conv-1",
+      askOrigin: async () => "fp-desktop",
       device: { id: 7, fingerprint: "fp-1" },
       deviceOnline: true,
       client: fakeCaller(async () => ({})),
@@ -100,6 +103,7 @@ describe("createLocalPagesPort", () => {
 
     const port = createLocalPagesPort({
       conversationId: "conv-1",
+      askOrigin: async () => "fp-desktop",
       device: { id: 7, fingerprint: "fp-1" },
       deviceOnline: true,
       client: fakeCaller(async () => ({})),
@@ -147,6 +151,7 @@ describe("createLocalPagesPort", () => {
 
     const port = createLocalPagesPort({
       conversationId: "conv-1",
+      askOrigin: async () => "fp-desktop",
       device: { id: 7, fingerprint: "fp-1" },
       deviceOnline: true,
       client: fakeCaller(async () => ({})),
@@ -171,6 +176,7 @@ describe("createLocalPagesPort", () => {
   it("分配链接返回 503 时归类为 port_forward_disabled；中继断线归类为 offline", async () => {
     const port503 = createLocalPagesPort({
       conversationId: "conv-1",
+      askOrigin: async () => "fp-desktop",
       device: { id: 7, fingerprint: "fp-1" },
       deviceOnline: true,
       client: fakeCaller(async () => ({})),
@@ -199,6 +205,7 @@ describe("createLocalPagesPort", () => {
 
     const portOffline = createLocalPagesPort({
       conversationId: "conv-1",
+      askOrigin: async () => "fp-desktop",
       device: { id: 7, fingerprint: "fp-1" },
       deviceOnline: true,
       client: fakeCaller(async () => {
