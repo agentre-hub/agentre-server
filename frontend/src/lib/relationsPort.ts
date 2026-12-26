@@ -81,6 +81,8 @@ export function createRelationsPort(
     title: d.conversation_id ? d.title || untitled : "",
     agentName: d.agent_name,
     method: d.method,
+    status: d.status,
+    durationMs: d.duration_ms,
     createdAt: d.started_at,
     savedToAccount: Boolean(d.conversation_id),
   });
@@ -101,11 +103,7 @@ export function createRelationsPort(
       return (await fetchRelations()).dispatched_by.map(dispatch);
     },
     async listDispatched() {
-      return (await fetchRelations()).dispatched.map((d) => ({
-        ...dispatch(d),
-        status: d.status,
-        durationMs: d.duration_ms,
-      }));
+      return (await fetchRelations()).dispatched.map(dispatch);
     },
     async listSharing() {
       return (await fetchRelations()).sharing.map((s) => ({
