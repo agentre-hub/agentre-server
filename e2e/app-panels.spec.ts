@@ -101,7 +101,7 @@ test("宽屏上加程序应用：内嵌并自动登录，换对话或离开几�
   }
 });
 
-test("@mobile 手机上从「工具」加应用：整屏打开，返回键先关窗口再离开对话", async ({
+test("@mobile 手机上从「工具」加应用：整屏打开，返回键先关窗口再离开对话，长按可移除", async ({
   context,
   page,
 }) => {
@@ -134,9 +134,30 @@ test("@mobile 手机上从「工具」加应用：整屏打开，返回键先关
     await expect(program).toHaveCount(0);
     await expect(page).toHaveURL(inConversation);
     await page.getByRole("button", { name: TOOLS }).click();
-    await expect(
-      sheet.getByRole("button", { name: PROGRAM_APP }),
-    ).toBeVisible();
+    const added = sheet.getByRole("button", { name: PROGRAM_APP, exact: true });
+    await expect(added).toBeVisible();
+
+    // Playwright 的 click 是鼠标，长按只认手指，所以直接发触摸事件。
+    const tile = (await added.boundingBox())!;
+    const touch = await context.newCDPSession(page);
+    await touch.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [
+        { x: tile.x + tile.width / 2, y: tile.y + tile.height / 2 },
+      ],
+    });
+    const remove = page.getByRole("menuitem", {
+      name: /^(从右侧移除|Remove from side)$/,
+    });
+    await expect(remove).toBeVisible();
+    await touch.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+    await expect(program).toHaveCount(0);
+    await remove.click();
+    await expect(added).toHaveCount(0);
+    await expect(sheet).toBeVisible();
     await page.goBack();
     await expect(sheet).toHaveCount(0);
     await page.goBack();
