@@ -298,15 +298,17 @@ func (r *desktopRig) talkWhile(run func()) int64 {
 	stop, stopped := make(chan struct{}), make(chan int64)
 	go func() {
 		var seq int64
+		pause := time.Millisecond // 第一句要赶在下载结束之前，下载可能只有几十毫秒
 		for {
 			select {
 			case <-stop:
 				stopped <- seq
 				return
-			case <-time.After(50 * time.Millisecond):
+			case <-time.After(pause):
 				if r.machine.ready() {
 					seq++
 					r.machine.say(seq)
+					pause = 50 * time.Millisecond
 				}
 			}
 		}

@@ -259,7 +259,7 @@ func newRelayRig(t *testing.T, crossReplica bool, pause time.Duration, device *r
 	return &relayRig{address: server.URL, device: device, unplug: detach}
 }
 
-// download 下载一次，交回收到的字节与「浏览器看到的」错误（非 200 也算）。
+// download 下载一次，交回收到的文件字节与「浏览器看到的」错误（非 200 也算，那时正文是错误说明，不算文件字节）。
 func (r *relayRig) download() ([]byte, error) {
 	client := &http.Client{Timeout: 60 * time.Second}
 	response, err := client.Get(r.address + "/file") //nolint:noctx // 用例里的一次同步请求
@@ -269,7 +269,7 @@ func (r *relayRig) download() ([]byte, error) {
 	defer func() { _ = response.Body.Close() }()
 	got, err := io.ReadAll(response.Body)
 	if err == nil && response.StatusCode != http.StatusOK {
-		err = fmt.Errorf("%s %s", response.Status, strings.TrimSpace(string(got)))
+		return nil, fmt.Errorf("%s %s", response.Status, strings.TrimSpace(string(got)))
 	}
 	return got, err
 }
