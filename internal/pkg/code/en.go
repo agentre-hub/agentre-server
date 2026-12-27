@@ -122,6 +122,7 @@ var en = map[int]string{
 	AppShareContentRequired:     "web app content is required to open sharing",
 	AppShareInvalidExpiry:       "invalid share expiry; choose 1d, 7d, 30d, or forever",
 	AppSharePasswordTooLong:     "share password must be at most 72 bytes",
+	AppShareNotAllowed:          "this app does not allow sharing",
 
 	PluginKeyExists:       "a plugin with this key is already installed; uninstall it first",
 	PluginVersionConflict: "plugin settings were updated elsewhere; refresh and try again",

@@ -19,15 +19,16 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/app_share_entity"
+	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
-	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 	"github.com/agentre-hub/agentre-server/internal/service/user_svc"
 )
 
 const shareRateLimitWindowSeconds = 60
 
 var (
-	// ErrPublicUnavailable 表示分享不存在、已关闭、已过期、所属账号被停用、所属设备被移除或应用已删除。
+	// ErrPublicUnavailable 表示分享不存在、已关闭、已过期、所属账号被停用、所属设备被移除、
+	// 应用已删除或不允许分享。
 	// 所有情形统一回同一个错误，访客侧据此给出完全一致的状态码与静态页面。
 	ErrPublicUnavailable = errors.New("app share: unavailable")
 	// ErrPasswordInvalid 表示分享密码错误。
@@ -80,41 +81,55 @@ return {1, count}
 `)
 
 // ResolvePublic 按分享前缀解析可用分享。任何不可用原因（不存在、关闭、过期、账号停用、
-// 设备被移除、网页应用已删除或无内容）都返回 ErrPublicUnavailable。
+// 设备被移除、网页应用已删除或无内容、应用不允许分享）都返回 ErrPublicUnavailable；
+// 查不成也一样，新请求不能因为拿不到结论就放行。
 func (s *Shares) ResolvePublic(ctx context.Context, prefix string) (*PublicShare, error) {
+	public, err := s.resolvePublic(ctx, prefix)
+	if err != nil {
+		return nil, ErrPublicUnavailable
+	}
+	return public, nil
+}
+
+// CheckAvailable 给已经放行的长连接复查：分享确实不可用返回 ErrPublicUnavailable，
+// 这一次没查成返回别的错误。
+func (s *Shares) CheckAvailable(ctx context.Context, prefix string) error {
+	_, err := s.resolvePublic(ctx, prefix)
+	return err
+}
+
+func (s *Shares) resolvePublic(ctx context.Context, prefix string) (*PublicShare, error) {
 	if !app_share_entity.IsValidPrefix(prefix) {
 		return nil, ErrPublicUnavailable
 	}
 	share, err := s.shareRepo().FindByPrefix(ctx, prefix)
 	if err != nil {
 		logger.Ctx(ctx).Warn("app share lookup failed", zap.Error(err))
-		return nil, ErrPublicUnavailable
+		return nil, err
 	}
 	if !share.IsActive(s.now()) {
 		return nil, ErrPublicUnavailable
 	}
-	if gate := user_svc.Gate(); gate != nil && gate.Check(ctx, share.UserID) != nil {
-		return nil, ErrPublicUnavailable
+	if err := checkOwner(ctx, share.UserID); err != nil {
+		return nil, err
 	}
 
 	switch share.Kind {
 	case app_share_entity.KindWeb:
-		if syncRepo := sync_repo.SyncObject(); syncRepo != nil {
-			obj, err := syncRepo.Find(ctx, share.UserID, share.Ref)
-			if err != nil {
-				logger.Ctx(ctx).Warn("app share web app sync lookup failed",
-					zap.Int64("shareId", share.ID), zap.Error(err))
-				return nil, ErrPublicUnavailable
-			}
-			if obj != nil && obj.DeletedAt > 0 {
-				return nil, ErrPublicUnavailable
-			}
+		allowed, err := webShareable(ctx, share.UserID, share.Ref)
+		if err != nil {
+			logger.Ctx(ctx).Warn("app share web app sync lookup failed",
+				zap.Int64("shareId", share.ID), zap.Error(err))
+			return nil, err
+		}
+		if !allowed {
+			return nil, ErrPublicUnavailable
 		}
 		content, err := s.shareRepo().FindContent(ctx, share.ID)
 		if err != nil {
 			logger.Ctx(ctx).Warn("app share content lookup failed",
 				zap.Int64("shareId", share.ID), zap.Error(err))
-			return nil, ErrPublicUnavailable
+			return nil, err
 		}
 		if content == nil || content.HTML == "" {
 			return nil, ErrPublicUnavailable
@@ -130,9 +145,18 @@ func (s *Shares) ResolvePublic(ctx context.Context, prefix string) (*PublicShare
 		if err != nil {
 			logger.Ctx(ctx).Warn("app share device lookup failed",
 				zap.Int64("shareId", share.ID), zap.Error(err))
-			return nil, ErrPublicUnavailable
+			return nil, err
 		}
 		if !d.UsableBy(share.UserID) {
+			return nil, ErrPublicUnavailable
+		}
+		allowed, err := programShareable(ctx, d.ID, share.Ref)
+		if err != nil {
+			logger.Ctx(ctx).Warn("app share device facts lookup failed",
+				zap.Int64("shareId", share.ID), zap.Error(err))
+			return nil, err
+		}
+		if !allowed {
 			return nil, ErrPublicUnavailable
 		}
 		return &PublicShare{Share: share}, nil
@@ -140,6 +164,24 @@ func (s *Shares) ResolvePublic(ctx context.Context, prefix string) (*PublicShare
 	default:
 		return nil, ErrPublicUnavailable
 	}
+}
+
+// checkOwner 看分享的主人还能不能用这个账号。闸门查不成时回的是 code.Unauthorized，
+// 账号真的不可用时回的是具体原因。
+func checkOwner(ctx context.Context, userID int64) error {
+	gate := user_svc.Gate()
+	if gate == nil {
+		return nil
+	}
+	err := gate.Check(ctx, userID)
+	if err == nil {
+		return nil
+	}
+	var coded *httputils.Error
+	if errors.As(err, &coded) && coded.Code == code.Unauthorized {
+		return err
+	}
+	return ErrPublicUnavailable
 }
 
 // CheckRateLimit 对单个分享执行两层通用频率限制：先按 (shareID, clientIP) 限制单访客频率，

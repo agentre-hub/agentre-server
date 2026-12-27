@@ -20,12 +20,23 @@ import {
   cn,
 } from "@agentre-hub/agentre-ui";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useMemo, useState } from "react";
+import {
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { useIsMobile } from "@/components/use-is-mobile";
 
 import type { LiveTurnTiming } from "@/components/session/liveTurnTiming";
 import { createServerTranscriptPorts } from "@/lib/transcriptPorts";
+
+export interface TranscriptHandle {
+  /** 把已载入的这条消息滚到视口上沿；没有它时什么都不做。 */
+  scrollToMessage: (messageId: number) => void;
+}
 
 /**
  * R8 转录渲染。**整条路径与桌面端同源**：消息经 `buildSettledTranscriptRows`
@@ -82,7 +93,9 @@ export default function Transcript({
   getScrollElement,
   sendingRow,
   onOpenReviewMessage,
+  ref,
 }: {
+  ref?: Ref<TranscriptHandle>;
   /** 对话唯一标识：按对话挂载 TranscriptUIStateProvider，切会话时关闭界面插件并不混状态。 */
   conversationId?: string;
   messages: TranscriptMessage[];
@@ -400,6 +413,11 @@ export default function Transcript({
     [settled, settledMessages, liveByMessageId, sourceByMessageId, rowCache],
   );
 
+  // 行的位置从列表自己的顶边算起，而滚动带里列表上面还有东西（状态横幅、「加载更早的」）：
+  // 跳到某一条时要把这一段加回去，不然会停在它上面一截。只在跳转那一刻量。
+  const listRef = useRef<HTMLDivElement>(null);
+  const [listTop, setListTop] = useState(0);
+
   /**
    * 行虚拟化。一条长对话有上千行，此前全部常驻 DOM —— 内存与每次强制同步布局
    * （详情页的钉底 effect 每帧要读一次 scrollHeight）都按行数线性增长。
@@ -432,6 +450,7 @@ export default function Transcript({
     overscan: TRANSCRIPT_OVERSCAN,
     anchorTo: "end",
     scrollEndThreshold: AT_BOTTOM_SLACK_PX,
+    scrollPaddingStart: -listTop,
   });
 
   /**
@@ -453,6 +472,37 @@ export default function Transcript({
         .map((item) => ({ index: item.index, offset: item.start }))
     : rows.map((_, index) => ({ index, offset: null as number | null }));
 
+  useImperativeHandle(
+    ref,
+    () => ({
+      scrollToMessage: (messageId) => {
+        const index = rows.findIndex((row) => row.messageId === messageId);
+        if (index === -1) return;
+        const el = getScrollElement?.();
+        const list = listRef.current;
+        if (windowed && el && list) {
+          const top =
+            list.getBoundingClientRect().top -
+            el.getBoundingClientRect().top +
+            el.scrollTop -
+            JUMP_GAP_PX;
+          setListTop(top);
+          virtualizer.setOptions({
+            ...virtualizer.options,
+            scrollPaddingStart: -top,
+          });
+          // 目标多半还没挂上 DOM：位置由虚拟器给，落定后它按实测行高再校一次。
+          virtualizer.scrollToIndex(index, { align: "start" });
+          return;
+        }
+        el?.querySelector(`[data-message-id="${messageId}"]`)?.scrollIntoView({
+          block: "start",
+        });
+      },
+    }),
+    [rows, windowed, virtualizer, getScrollElement],
+  );
+
   // 判空看的是 `displayMessages` 而不是 `messages`：一条刚开的对话在第一帧回来
   // 之前 `messages` 就是空的，而此刻正是最该出三点的时候。看 `messages` 的话
   // 占位消息根本走不到渲染，用户发完第一句面对的是「还没说过话」。
@@ -471,6 +521,7 @@ export default function Transcript({
       <TranscriptUIStateProvider key={conversationId ?? sessionId}>
         <TranscriptRenderContext.Provider value={renderCtx}>
           <div
+            ref={listRef}
             data-testid="session-detail-transcript"
             data-transcript-spacer={windowed ? "" : undefined}
             style={
@@ -570,6 +621,9 @@ const TRANSCRIPT_OVERSCAN = 6;
  * 内容却被钉着往下走」这种自相矛盾的形态。
  */
 const AT_BOTTOM_SLACK_PX = 24;
+
+/** 跳到某一条时它与视口上沿之间留的缝：让开上沿那 18px 渐隐。 */
+const JUMP_GAP_PX = 18;
 
 const EMPTY_IDS: ReadonlySet<number> = new Set<number>();
 

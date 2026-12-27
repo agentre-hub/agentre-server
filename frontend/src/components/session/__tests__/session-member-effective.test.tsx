@@ -237,9 +237,7 @@ const pill = () => screen.getByRole("button", { name: /Provider and model/ });
 const effort = () => screen.getByTestId("composer-reasoning-effort");
 
 async function expectFace(get: () => HTMLElement, has: string, not?: string) {
-  await waitFor(() => expect(get().textContent).toContain(has), {
-    timeout: 3_000,
-  });
+  await waitFor(() => expect(get().textContent).toContain(has));
   if (not) expect(get().textContent).not.toContain(not);
 }
 

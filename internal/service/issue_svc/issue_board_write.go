@@ -36,7 +36,7 @@ import (
 //     账号下存活的桌面端或 agentred；
 //   - stage 与 closed_at 联动——状态轴本轮消失，关闭时刻完全由阶段推导；
 //   - 新卡落在目标列末尾、拖动落在相邻两卡之间；
-//   - 删一张卡 / 一个标签时，它身上的关联行一并落墓碑。
+//   - 删一张卡 / 一个标签时，它身上的关联行（卡还有它的会话关联）一并落墓碑。
 //
 // 任务的执行归属（规格 2026-11-25「看板任务」）是可选的引擎配置与可选的设备：前者引用账号
 // 里已有的引擎配置，后者是一台参与派发的设备的指纹。
@@ -400,6 +400,9 @@ func (s *issueBoardSvc) deleteBoardRow(
 		}
 		if kind == sync_entity.KindIssue {
 			if _, err := orgwrite.ClearIssueFromReviews(ctx, userID, syncID); err != nil {
+				return 0, err
+			}
+			if _, err := orgwrite.TombstoneLinksOfIssues(ctx, userID, map[string]bool{syncID: true}); err != nil {
 				return 0, err
 			}
 		}

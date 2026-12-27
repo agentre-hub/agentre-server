@@ -7,7 +7,6 @@ import {
   EventToolPermissionResolved,
   EventUsageRecorded,
   EventUserMessage,
-  sessionListFromProtobuf,
   SessionLifecycleInterrupted,
   SessionLifecycleRunning,
   type SessionSummary,
@@ -18,6 +17,7 @@ import { useNavigate } from "react-router-dom";
 
 import {
   AgentAvatar,
+  cn,
   DecisionCardEnvProvider,
   MESSAGE_AVATAR_CLASS,
   createTranscriptProjector,
@@ -57,14 +57,12 @@ import SessionComposerBand, {
   pickDockedPermission,
 } from "@/components/session/SessionComposerBand";
 import SessionFilePreviewColumn from "@/components/session/SessionFilePreviewColumn";
-import {
-  SessionReviewPane,
-  SessionReviewToolStrip,
-  useArrangeReview,
-  useConversationReviews,
-  useReviewWindow,
-} from "@/components/session/SessionReviewPanel";
 import SessionScrollBody from "@/components/session/SessionScrollBody";
+import { useConsoleToolWindows } from "@/components/session/toolwindows";
+import { CompactToolWindows } from "@/components/session/toolwindows/CompactToolWindows";
+import { useSummaryQuery } from "@/components/session/toolwindows/summary-query";
+import { ConsoleToolWindowLayout } from "@/components/session/toolwindows/ConsoleToolWindowLayout";
+import type { TranscriptHandle } from "@/components/session/Transcript";
 import {
   useFilePreviewLayer,
   useFilePreviewTabs,
@@ -78,9 +76,7 @@ import {
   useSessionTargetDevice,
 } from "@/components/session/useSessionTargetDevice";
 import { useAliveEffect } from "@/hooks/use-alive-effect";
-import { useBackDismiss } from "@/hooks/use-back-dismiss";
 import { useRelayChannel } from "@/hooks/use-relay";
-import { createWebReviewPorts } from "@/lib/reviewPorts";
 import {
   messageQueueStore,
   queuedSurfaceReplies,
@@ -369,13 +365,6 @@ export default function SessionDetailView({
   // 移动端的整屏形态走沉浸：壳的顶栏与底部 tab 都不画，头部合成一层（决策 3）。
   const isMobile = useIsMobile();
   const immersive = isPage && isMobile;
-
-  // 对话侧边的「审阅」工具窗：桌面是右栏加图标条，手机是页头入口加整屏一层。
-  const reviewPorts = useMemo(() => createWebReviewPorts(), []);
-  const conversationReviews = useConversationReviews(sid, reviewPorts);
-  const reviewWindow = useReviewWindow(sid);
-  // 手机上这一层占一格历史，系统返回先收它；桌面宽度下这只 hook 什么都不做。
-  useBackDismiss(reviewWindow.open, reviewWindow.close);
 
   /** 这条会话所属 Agent 的名字与调色板色，按 summary.agentSyncId 解。 */
   const [agents, setAgents] = useState<WorkspaceAgent[]>([]);
@@ -991,6 +980,20 @@ export default function SessionDetailView({
     },
   });
 
+  const updateCwd = useCallback(
+    (cwd: string) =>
+      setSummary((s) => (s && s.cwd !== cwd ? { ...s, cwd } : s)),
+    [],
+  );
+  const { askSummary, refreshCwd, askOrigin } = useSummaryQuery({
+    sid,
+    client: relayState === "connected" ? client : null,
+    epoch: turnEpoch,
+    turnsStartedRef: turn.turnsStartedRef,
+    cwd: summary?.cwd ?? "",
+    onCwd: updateCwd,
+  });
+
   // 断线原因探测排在中继之后：它看的正是中继吐出来的 relayState。
   useReconnectProbe(target.probe, deviceId, relayState, relayTarget !== null);
 
@@ -1374,14 +1377,8 @@ export default function SessionDetailView({
       const turnsStarted = ready ? turnsStartedRef.current : undefined;
       void (async () => {
         try {
-          // 点名要这一条,而不是把整台机器的清单翻一遍去找它:那台机器上可能有
-          // 几千条对话,而这里从头到尾只关心一条。
-          const listRaw = await client.request(rpcMethods.sessionList, {
-            conversationIds: [sid],
-          });
+          const s = await askSummary();
           if (!alive()) return;
-          const list = sessionListFromProtobuf(listRaw);
-          const s = list.sessions.find((x) => x.conversationId === sid) ?? null;
           setSummary(s);
           // 上一次问失败而挂着的提示，这一次答上来就收起。
           if (listFailuresRef.current > 0) setCatchUpFailed(false);
@@ -1398,7 +1395,7 @@ export default function SessionDetailView({
         }
       })();
     },
-    [client, relayState, ready, listed, sid, turnsStartedRef],
+    [client, relayState, ready, listed, sid, turnsStartedRef, askSummary],
   );
 
   /*
@@ -1623,14 +1620,7 @@ export default function SessionDetailView({
       markRead(sid);
       void (async () => {
         try {
-          // 同上:每跑完一轮刷新摘要,点名要这一条 —— 此前这里每轮都把整台机器的
-          // 清单拉一遍,是这条路上最频繁的一次搬运。
-          const list = sessionListFromProtobuf(
-            await client.request(rpcMethods.sessionList, {
-              conversationIds: [sid],
-            }),
-          );
-          const fresh = list.sessions.find((x) => x.conversationId === sid);
+          const fresh = await askSummary();
           if (!fresh || !alive()) return;
           setSummary(fresh);
         } catch {
@@ -1638,7 +1628,7 @@ export default function SessionDetailView({
         }
       })();
     },
-    [turnEpoch, client, relayState, sid, markRead],
+    [turnEpoch, client, relayState, sid, markRead, askSummary],
   );
 
   // 断线重连后刷新待决策：补齐只负责转录事件，pendingWaiters 需要重新拉一次（R10）。
@@ -2080,23 +2070,6 @@ export default function SessionDetailView({
     composerHandleRef,
     // 「可能已送达」的那几条据它收起（K4）。
     transcript: messages,
-  });
-
-  const arrangeReview = useArrangeReview({
-    conversation: sid,
-    context: {
-      removed: Boolean(removed),
-      ready: sendStatus === "connected" && summary !== null,
-      backendType: identity?.backendType,
-      sandbox: engineProfile?.config?.sandbox,
-    },
-    agentName: sessionAgent?.name,
-    sendNow: send.sendNow,
-    // 那条消息就在转录末尾（排着时在输入框上沿）；手机上得先把盖住它的这一层收起来。
-    onFocusMessage: () => {
-      if (isMobile) reviewWindow.close();
-      scrollback.jumpToBottom();
-    },
   });
 
   // 界面插件此刻能否发送：复用输入框与状态横幅的同一套真实原因，不另写第二套文案。
@@ -2646,6 +2619,88 @@ export default function SessionDetailView({
     />
   ) : null;
 
+  // 模型、力度、权限与输入框旁那几颗控件同一份状态。
+  const modelFace = effectiveTarget.providerKey
+    ? modelPill
+    : (cli.pillState ?? modelPill);
+  const modelLabel = !identity
+    ? ""
+    : (modelFace.mode !== "invalid" && modelFace.modelLabel) || fallbackModel;
+  const reasoningEffortLabel = supportsReasoningEffort
+    ? sessionReasoningEffort || profileReasoningEffort
+    : "";
+  const cliSessionId = summary?.providerSessionId ?? "";
+  const toolWindowInfo = useMemo(
+    () => ({
+      agent,
+      modelLabel,
+      reasoningEffort: reasoningEffortLabel,
+      permissionMode: effectivePermissionMode,
+      contextWindow,
+      cliSessionId,
+    }),
+    [
+      agent,
+      modelLabel,
+      reasoningEffortLabel,
+      effectivePermissionMode,
+      contextWindow,
+      cliSessionId,
+    ],
+  );
+  const transcriptRef = useRef<TranscriptHandle | null>(null);
+  const { scrollAway } = scrollback;
+  const scrollToMessage = useCallback(
+    (messageId: number) =>
+      scrollAway(() => transcriptRef.current?.scrollToMessage(messageId)),
+    [scrollAway],
+  );
+  // 账号那一行没到时，「没有项目」可能只是还不知道。
+  const projectId =
+    projectSyncId ||
+    initialRow?.project_sync_id ||
+    (initialRow || history.settled ? null : undefined);
+  const openFile = useCallback(
+    (path: string, anchor?: PreviewAnchor) =>
+      previewFileRef.current(path, anchor),
+    [],
+  );
+  /** 右侧栏：窗口清单与各窗口的内容都在 toolwindows/，这里只交出事实。 */
+  const toolWindows = useConsoleToolWindows({
+    conversation: sid,
+    projectId,
+    savedToAccount: savedInAccount,
+    messages: transcriptMessages,
+    events,
+    earlier: scrollback.earlier,
+    loadEarlier: scrollback.retryEarlier,
+    scrollRef,
+    scrollToMessage,
+    jumpToBottom: scrollback.jumpToBottom,
+    info: toolWindowInfo,
+    arrange: {
+      context: {
+        removed: Boolean(removed),
+        ready: sendStatus === "connected" && summary !== null,
+        backendType: identity?.backendType,
+        sandbox: engineProfile?.config?.sandbox,
+      },
+      agentName: sessionAgent?.name,
+      sendNow: send.sendNow,
+    },
+    device,
+    deviceOnline: machineOnline,
+    client: relayState === "connected" ? client : null,
+    cwd: summary?.cwd ?? "",
+    refreshCwd,
+    askOrigin,
+    openFile,
+    turnEpoch,
+  });
+  const { surface } = toolWindows;
+  const { areaRef, compact } = surface;
+  const toolsButtonRef = useRef<HTMLButtonElement | null>(null);
+
   /*
     三带：头部 / 转录 / Composer。
 
@@ -2687,12 +2742,13 @@ export default function SessionDetailView({
       syncing={syncing}
       unreachable={unreachable}
       onRetry={reconnect}
-      reviewButton={
-        isMobile
+      toolsButton={
+        compact
           ? {
-              open: reviewWindow.open,
-              needsMe: conversationReviews.needsMe,
-              onToggle: reviewWindow.toggle,
+              ref: toolsButtonRef,
+              open: surface.sheetOpen,
+              alert: toolWindows.windows.some((w) => w.alert === true),
+              onOpen: () => surface.setSheetOpen(true),
             }
           : undefined
       }
@@ -2777,7 +2833,8 @@ export default function SessionDetailView({
       // 收起的那张也不回到转录里（见 dockConfirming 那处）：按「第一条待决」判，而不是
       // 按此刻停靠的那条。
       dockDecisions={firstPending !== null}
-      onOpenReviewMessage={reviewWindow.openMessage}
+      onOpenReviewMessage={toolWindows.openReviewMessage}
+      transcriptRef={transcriptRef}
     />
   );
 
@@ -2836,111 +2893,127 @@ export default function SessionDetailView({
   );
 
   const bands = (
-    /* 不自涂底色：三带落在壳给的那张内容页上（规格 2026-10-15）。 */
+    // data-own-sheet：桌面宽度下壳不画那张内容页（见 AppShell 的 app-sheet），由对话自己
+    // 画——工具窗与图标条在它旁边，落在外框上。
     <div
+      ref={areaRef}
       data-testid="session-detail-view"
+      data-own-sheet=""
       className="flex h-full min-h-0 flex-col"
     >
-      {header}
-      {/*
+      <ConsoleToolWindowLayout
+        windows={toolWindows.windows}
+        stripEnd={toolWindows.apps.addButton}
+        projectId={projectId}
+        docked={compact === false}
+      >
+        <div
+          className={cn(
+            "flex min-h-0 min-w-0 flex-1 flex-col",
+            !isMobile && "content-sheet",
+          )}
+        >
+          {header}
+          {/*
         等设备回来：已移除的等重新配对，离线的等上线。配对那次信号到的时候设备还没
         连上，读到的是离线，所以离线时也要听，否则这一屏就停在「离线」上。
       */}
-      {deviceId !== null && (removed || machineOnline === false) ? (
-        <DevicePresenceWatcher onSignal={target.refresh} />
-      ) : null}
-      {/* 页头下的两条细条：连不上时的重试倒计时；手机沉浸页上壳不替我们摆
+          {deviceId !== null && (removed || machineOnline === false) ? (
+            <DevicePresenceWatcher onSignal={target.refresh} />
+          ) : null}
+          {/* 页头下的两条细条：连不上时的重试倒计时；手机沉浸页上壳不替我们摆
           「网络不稳定」（ownStrip），它跟在页头后面而不是压在转录顶上。 */}
-      {isPage && immersive && identityStatus === "unstable" ? (
-        <IdentityUnstableStrip />
-      ) : null}
-      {unreachable ? <RetryCountdownStrip nextRetryAt={nextRetryAt} /> : null}
-      {/*
+          {isPage && immersive && identityStatus === "unstable" ? (
+            <IdentityUnstableStrip />
+          ) : null}
+          {unreachable ? (
+            <RetryCountdownStrip nextRetryAt={nextRetryAt} />
+          ) : null}
+          {/*
         设备名单读失败（规格 G1、W8）：只在头带下加一条横幅，转录与输入区原样留着——
         此前它换掉整页，转录被吞。横幅在滚动区之外，转录上沿的渐隐碰不到它。
       */}
-      {deviceError ? (
-        <div
-          role="alert"
-          data-testid="session-roster-failure"
-          className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 bg-destructive-soft px-5 py-2 text-xs text-destructive-text"
-        >
-          <FailureNotice
-            failure={describeFailure(deviceError, {
-              t,
-              what: t("device.manage.loadError"),
-            })}
-            onRetry={retryDevice}
-          />
-        </div>
-      ) : null}
-      {/*
+          {deviceError ? (
+            <div
+              role="alert"
+              data-testid="session-roster-failure"
+              className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 bg-destructive-soft px-5 py-2 text-xs text-destructive-text"
+            >
+              <FailureNotice
+                failure={describeFailure(deviceError, {
+                  t,
+                  what: t("device.manage.loadError"),
+                })}
+                onRetry={retryDevice}
+              />
+            </div>
+          ) : null}
+          {/*
         分栏切在头带**之下**（设计源 agentre.pen 的 B1）：头带横跨整列，转录与
         输入带一起留在左栏，预览栏定宽 420 贴右。没有当前标签时右栏整个不渲染，
         转录自动回到全宽 —— 不另设一个「收起」状态。
       */}
-      <div className="flex min-h-0 flex-1 flex-row">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {scrollBody}
-          {composerBand}
+          <div
+            className={cn(
+              "flex min-h-0 flex-1 flex-row",
+              // 手机不给：老浏览器里容器会成为 fixed 的参照，预览那一层就铺不满屏。
+              !isMobile && "relative @container/session-body",
+            )}
+          >
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              {scrollBody}
+              {composerBand}
+            </div>
+            <SessionFilePreviewColumn
+              sid={sid}
+              cwd={summary?.cwd ?? ""}
+              client={client}
+              // 已移除时不给设备名：共享面板有名字就画在线点，灰点读出来是「离线」。
+              deviceName={removed ? undefined : machineName}
+              /*
+               * 这枚点目前**只能**取账号侧那条设备记录，而它是慢节奏的。
+               *
+               * 运行期实测（2026-09-08，把那台机器的 agentred 停掉）：内容区已经写着
+               * 「这台机器现在够不着」，这枚点仍然绿着，`machineOnline` 同样 90 秒没翻
+               * —— 两个候选来源都不反映「此刻读得到读不到」。唯一当场知道这件事的是
+               * 面板自己那次 offline 失败，而那个事实在包内部，宿主拿不到。
+               *
+               * 真正的修法是让共享面板用它自己的失败态点亮这枚点（跨仓一轮）；在那之前
+               * 这里如实保留账号视角，并把偏离记在验证报告里。
+               */
+              deviceOnline={device?.online}
+              tabs={preview.tabs}
+              activePath={preview.activePath}
+              segment={preview.activeSegment}
+              // 轮次一落定就重读：预览的正是 agent 刚改过的那些文件（桌面端接的
+              // doneTick 同一条口径）。turnEpoch 只认实时那一遍，补齐不点火。
+              refreshToken={turnEpoch}
+              revealTarget={preview.activeReveal ?? undefined}
+              onActivate={preview.open}
+              onPromote={preview.promote}
+              onTogglePin={preview.togglePin}
+              onSegmentChange={preview.setSegment}
+              onClose={preview.close}
+              onCloseOthers={preview.closeOthers}
+              onCloseAll={preview.closeAll}
+              layer={
+                isMobile
+                  ? { shown: previewLayer.shown, onBack: previewLayer.hide }
+                  : undefined
+              }
+            />
+          </div>
         </div>
-        <SessionFilePreviewColumn
-          sid={sid}
-          cwd={summary?.cwd ?? ""}
-          client={client}
-          // 已移除时不给设备名：共享面板有名字就画在线点，灰点读出来是「离线」。
-          deviceName={removed ? undefined : machineName}
-          /*
-           * 这枚点目前**只能**取账号侧那条设备记录，而它是慢节奏的。
-           *
-           * 运行期实测（2026-09-08，把那台机器的 agentred 停掉）：内容区已经写着
-           * 「这台机器现在够不着」，这枚点仍然绿着，`machineOnline` 同样 90 秒没翻
-           * —— 两个候选来源都不反映「此刻读得到读不到」。唯一当场知道这件事的是
-           * 面板自己那次 offline 失败，而那个事实在包内部，宿主拿不到。
-           *
-           * 真正的修法是让共享面板用它自己的失败态点亮这枚点（跨仓一轮）；在那之前
-           * 这里如实保留账号视角，并把偏离记在验证报告里。
-           */
-          deviceOnline={device?.online}
-          tabs={preview.tabs}
-          activePath={preview.activePath}
-          segment={preview.activeSegment}
-          // 轮次一落定就重读：预览的正是 agent 刚改过的那些文件（桌面端接的
-          // doneTick 同一条口径）。turnEpoch 只认实时那一遍，补齐不点火。
-          refreshToken={turnEpoch}
-          revealTarget={preview.activeReveal ?? undefined}
-          onActivate={preview.open}
-          onPromote={preview.promote}
-          onTogglePin={preview.togglePin}
-          onSegmentChange={preview.setSegment}
-          onClose={preview.close}
-          onCloseOthers={preview.closeOthers}
-          onCloseAll={preview.closeAll}
-          layer={
-            isMobile
-              ? { shown: previewLayer.shown, onBack: previewLayer.hide }
-              : undefined
-          }
+      </ConsoleToolWindowLayout>
+      {compact ? (
+        <CompactToolWindows
+          windows={toolWindows.windows}
+          surface={surface}
+          onSelect={toolWindows.selectWindow}
+          renderAppPicker={toolWindows.apps.renderPicker}
+          triggerRef={toolsButtonRef}
         />
-        {reviewWindow.open ? (
-          <SessionReviewPane
-            conversation={sid}
-            ports={reviewPorts}
-            arrange={arrangeReview}
-            focusTarget={reviewWindow.focusTarget}
-            onClose={reviewWindow.close}
-            besidePreview={preview.activePath !== null}
-            layer={isMobile}
-          />
-        ) : null}
-        {isMobile ? null : (
-          <SessionReviewToolStrip
-            open={reviewWindow.open}
-            needsMe={conversationReviews.needsMe}
-            onToggle={reviewWindow.toggle}
-          />
-        )}
-      </div>
+      ) : null}
     </div>
   );
 

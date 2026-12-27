@@ -21,6 +21,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/app_share_entity"
+	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/dberr"
 	"github.com/agentre-hub/agentre-server/internal/pkg/hashutil"
@@ -267,12 +268,15 @@ func (s *Shares) Open(ctx context.Context, userID int64, in OpenInput) (*ShareVi
 		if err := validateWebHTML(ctx, in.HTML); err != nil {
 			return nil, err
 		}
+		if err := s.requireShareable(ctx, userID, in.Kind, ref, ""); err != nil {
+			return nil, err
+		}
 	case app_share_entity.KindProgram:
 		fp = strings.TrimSpace(in.DeviceFingerprint)
 		if fp == "" || len(fp) > app_share_entity.MaxFingerprintLen || in.MappingID <= 0 {
 			return nil, i18n.NewError(ctx, code.InvalidParameter)
 		}
-		if err := s.requireActiveDevice(ctx, userID, fp); err != nil {
+		if err := s.requireShareable(ctx, userID, in.Kind, ref, fp); err != nil {
 			return nil, err
 		}
 		if !in.VisitorAware && in.UsesAgents && !in.AgentAck {
@@ -529,15 +533,16 @@ func (s *Shares) Update(ctx context.Context, userID, shareID int64, in UpdateInp
 		return nil, i18n.NewErrorWithStatus(ctx, http.StatusServiceUnavailable, code.AppShareDomainNotConfigured)
 	}
 
-	if updated.Status == app_share_entity.StatusOn && updated.Kind == app_share_entity.KindProgram {
-		if opening {
-			if err := s.requireActiveDevice(ctx, userID, updated.DeviceFingerprint); err != nil {
-				return nil, err
-			}
+	// 关闭总是允许；会让应用继续或重新被访客看到的改动，都要应用允许分享。
+	closing := in.Status != nil && *in.Status == app_share_entity.StatusOff
+	if !closing && (opening || in.RotatePrefix || in.HTML != nil) {
+		if err := s.requireShareable(ctx, userID, updated.Kind, updated.Ref, updated.DeviceFingerprint); err != nil {
+			return nil, err
 		}
-		if updated.RequiresAgentAck() && !updated.AgentAck {
-			return nil, i18n.NewError(ctx, code.AppShareAgentAckRequired)
-		}
+	}
+
+	if updated.Status == app_share_entity.StatusOn && updated.RequiresAgentAck() && !updated.AgentAck {
+		return nil, i18n.NewError(ctx, code.AppShareAgentAckRequired)
 	}
 
 	var writeHTML *string
@@ -564,7 +569,6 @@ func (s *Shares) Update(ctx context.Context, userID, shareID int64, in UpdateInp
 	}
 
 	updated.Updatetime = nowMs
-	closing := in.Status != nil && *in.Status == app_share_entity.StatusOff
 	switch updated.Kind {
 	case app_share_entity.KindWeb:
 		if closing {
@@ -635,6 +639,9 @@ func (s *Shares) UpdateContent(ctx context.Context, userID, shareID int64, html 
 	if row.Kind != app_share_entity.KindWeb || row.Status != app_share_entity.StatusOn {
 		return nil, i18n.NewError(ctx, code.InvalidParameter)
 	}
+	if err := s.requireShareable(ctx, userID, row.Kind, row.Ref, ""); err != nil {
+		return nil, err
+	}
 	nowMs := s.now()
 	updated := *row
 	updated.ContentSHA256 = hashutil.SHA256Hex(html)
@@ -701,19 +708,21 @@ func (s *Shares) PurgeDeviceShares(ctx context.Context, userID int64, deviceFing
 	return s.shareRepo().DeleteByDevice(ctx, userID, deviceFingerprint)
 }
 
-func (s *Shares) requireActiveDevice(ctx context.Context, userID int64, fingerprint string) error {
+func (s *Shares) requireActiveDevice(
+	ctx context.Context, userID int64, fingerprint string,
+) (*device_entity.Device, error) {
 	repo := device_repo.Device()
 	if repo == nil {
-		return i18n.NewNotFoundError(ctx, code.DeviceNotFound)
+		return nil, i18n.NewNotFoundError(ctx, code.DeviceNotFound)
 	}
 	d, err := repo.FindByFingerprint(ctx, userID, fingerprint)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !d.UsableBy(userID) {
-		return i18n.NewNotFoundError(ctx, code.DeviceNotFound)
+		return nil, i18n.NewNotFoundError(ctx, code.DeviceNotFound)
 	}
-	return nil
+	return d, nil
 }
 
 func (s *Shares) hashPassword(ctx context.Context, password string) (string, error) {

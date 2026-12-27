@@ -1,4 +1,5 @@
 import {
+  KeepAliveProvider,
   TouchProvider,
   useAutoHideScrollbars,
   useTheme,
@@ -82,186 +83,192 @@ export default function App() {
     // 桌面宽度保持包的默认形态。
     <TouchProvider touch={isMobile}>
       <BrowserRouter>
-        <Routes>
-          {/* 入口落点是首页，手机与桌面相同；PWA 的 start_url 也是 `/`。 */}
-          <Route path="/" element={<Navigate to={HOME_PATH} replace />} />
-          <Route path="/login" element={<Login />} />
-          <Route
-            path="/device"
-            element={
-              <RequireAuth>
-                <Device />
-              </RequireAuth>
-            }
-          />
-          <Route
-            // 设备号是**可选段**（与 /org 同一条做法）：手机上点一行逐层进入独立详情页
-            // （规格 2026-11-05 决策 15），列表与详情是同一个 Devices 实例，返回列表时
-            // 不重拉、不闪 loading。桌面宽度仍是原地展开，带设备号的地址回落到列表。
-            path="/devices/:deviceId?"
-            element={
-              <RequireAuth>
-                <Devices />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/devices/:deviceId/sessions"
-            element={
-              <RequireAuth>
-                <DeviceSessionsRedirect />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/home"
-            element={
-              <RequireAuth>
-                <Home />
-              </RequireAuth>
-            }
-          />
-          {/* 手机底部菜单的「更多」与「编辑菜单」；桌面宽度没有这两页，回首页。 */}
-          <Route
-            path="/more"
-            element={
-              <RequireAuth>
-                <More />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/more/menu"
-            element={
-              <RequireAuth>
-                <EditMenu />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/overview"
-            element={
-              <RequireAuth>
-                <Overview />
-              </RequireAuth>
-            }
-          />
-          <Route
-            // 会话只经这一个地址寻址（规格 2026-09-17-chat-session-url）：可选的
-            // 会话号决定右栏（移动端是整屏）开着哪一条，同一个 Chat 实例接着用。
-            path="/chat/:conversationId?"
-            element={
-              <RequireAuth>
-                <ChatPage />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/issues"
-            element={
-              <RequireAuth>
-                <Issues />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/reviews/:id?"
-            element={
-              <RequireAuth>
-                <ReviewsPage />
-              </RequireAuth>
-            }
-          />
-          <Route
-            // 自动化（规格 2026-12-10-automation）：与桌面端同一个共享页，网页端只接
-            // 数据与平台操作。窄屏的列表 → 详情在这一页内部，地址只有这一条。
-            path="/automations"
-            element={
-              <RequireAuth>
-                <Automations />
-              </RequireAuth>
-            }
-          />
-          <Route
-            // 选中哪一行写在地址里：移动端下钻靠它让手机的返回键有用，深链接也因此
-            // 白拿（与会话地址 /chat/:conversationId 同一条做法）。
-            // 两段是**可选段**而不是另开一条 Route —— 分成两条的话，在「没选中」与
-            // 「选中了」之间导航会换掉 element，整个页面卸载重挂：useOrgData 重拉一遍，
-            // 并且闪一下 loading。一条路由则只是 params 变了。
-            path="/org/:kind?/:syncId?"
-            element={
-              <RequireAuth>
-                <Org />
-              </RequireAuth>
-            }
-          />
-          <Route
-            // 可选段让列表、市场与指定插件详情共用同一个 Plugins 实例，深链与返回都不卸载重拉。
-            path="/plugins/:pluginSyncId?"
-            element={
-              <RequireAuth>
-                <Plugins />
-              </RequireAuth>
-            }
-          />
-          <Route
-            // 网页应用的独立隔离查看器（新标签页打开）。
-            path="/apps/web/:appId"
-            element={
-              <RequireAuth>
-                <WebAppViewer />
-              </RequireAuth>
-            }
-          />
-          <Route
-            // 可选段让应用列表与指定应用详情共用同一个 Apps 实例，深链与返回都不卸载重拉。
-            path="/apps/:appId?"
-            element={
-              <RequireAuth>
-                <Apps />
-              </RequireAuth>
-            }
-          />
-          {/* /account 只从左下角用户菜单进（规格「用户菜单与 /account」）：受
+        {/*
+          右侧栏的常驻层（应用面板、网页预览的内嵌页）放在路由之上：换会话、去看板再回来都
+          不重新加载。换会话时详情会先回到空白再挂新的一条，放低了就跟着没了。
+        */}
+        <KeepAliveProvider>
+          <Routes>
+            {/* 入口落点是首页，手机与桌面相同；PWA 的 start_url 也是 `/`。 */}
+            <Route path="/" element={<Navigate to={HOME_PATH} replace />} />
+            <Route path="/login" element={<Login />} />
+            <Route
+              path="/device"
+              element={
+                <RequireAuth>
+                  <Device />
+                </RequireAuth>
+              }
+            />
+            <Route
+              // 设备号是**可选段**（与 /org 同一条做法）：手机上点一行逐层进入独立详情页
+              // （规格 2026-11-05 决策 15），列表与详情是同一个 Devices 实例，返回列表时
+              // 不重拉、不闪 loading。桌面宽度仍是原地展开，带设备号的地址回落到列表。
+              path="/devices/:deviceId?"
+              element={
+                <RequireAuth>
+                  <Devices />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/devices/:deviceId/sessions"
+              element={
+                <RequireAuth>
+                  <DeviceSessionsRedirect />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/home"
+              element={
+                <RequireAuth>
+                  <Home />
+                </RequireAuth>
+              }
+            />
+            {/* 手机底部菜单的「更多」与「编辑菜单」；桌面宽度没有这两页，回首页。 */}
+            <Route
+              path="/more"
+              element={
+                <RequireAuth>
+                  <More />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/more/menu"
+              element={
+                <RequireAuth>
+                  <EditMenu />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/overview"
+              element={
+                <RequireAuth>
+                  <Overview />
+                </RequireAuth>
+              }
+            />
+            <Route
+              // 会话只经这一个地址寻址（规格 2026-09-17-chat-session-url）：可选的
+              // 会话号决定右栏（移动端是整屏）开着哪一条，同一个 Chat 实例接着用。
+              path="/chat/:conversationId?"
+              element={
+                <RequireAuth>
+                  <ChatPage />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/issues"
+              element={
+                <RequireAuth>
+                  <Issues />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/reviews/:id?"
+              element={
+                <RequireAuth>
+                  <ReviewsPage />
+                </RequireAuth>
+              }
+            />
+            <Route
+              // 自动化（规格 2026-12-10-automation）：与桌面端同一个共享页，网页端只接
+              // 数据与平台操作。窄屏的列表 → 详情在这一页内部，地址只有这一条。
+              path="/automations"
+              element={
+                <RequireAuth>
+                  <Automations />
+                </RequireAuth>
+              }
+            />
+            <Route
+              // 选中哪一行写在地址里：移动端下钻靠它让手机的返回键有用，深链接也因此
+              // 白拿（与会话地址 /chat/:conversationId 同一条做法）。
+              // 两段是**可选段**而不是另开一条 Route —— 分成两条的话，在「没选中」与
+              // 「选中了」之间导航会换掉 element，整个页面卸载重挂：useOrgData 重拉一遍，
+              // 并且闪一下 loading。一条路由则只是 params 变了。
+              path="/org/:kind?/:syncId?"
+              element={
+                <RequireAuth>
+                  <Org />
+                </RequireAuth>
+              }
+            />
+            <Route
+              // 可选段让列表、市场与指定插件详情共用同一个 Plugins 实例，深链与返回都不卸载重拉。
+              path="/plugins/:pluginSyncId?"
+              element={
+                <RequireAuth>
+                  <Plugins />
+                </RequireAuth>
+              }
+            />
+            <Route
+              // 网页应用的独立隔离查看器（新标签页打开）。
+              path="/apps/web/:appId"
+              element={
+                <RequireAuth>
+                  <WebAppViewer />
+                </RequireAuth>
+              }
+            />
+            <Route
+              // 可选段让应用列表与指定应用详情共用同一个 Apps 实例，深链与返回都不卸载重拉。
+              path="/apps/:appId?"
+              element={
+                <RequireAuth>
+                  <Apps />
+                </RequireAuth>
+              }
+            />
+            {/* /account 只从左下角用户菜单进（规格「用户菜单与 /account」）：受
             RequireAuth 保护，但刻意不进 AppShell 的四项主导航。 */}
-          <Route
-            path="/account"
-            element={
-              <RequireAuth>
-                <Account />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/settings"
-            element={
-              <RequireAuth>
-                <Settings />
-              </RequireAuth>
-            }
-          />
-          {/* 管理员入口在左下角用户菜单；非管理员直接进来由 AdminApp 画 403。 */}
-          <Route
-            path="/admin/*"
-            element={
-              <RequireAuth>
-                <AdminPage />
-              </RequireAuth>
-            }
-          />
-          <Route path="/device/success" element={<DeviceSuccess />} />
-          <Route path="/device/denied" element={<DeviceDenied />} />
-          <Route path="/device/expired" element={<DeviceExpired />} />
-          {/* 不经 RequireAuth：必须首帧挂载立刻抹掉地址栏里的 code/state，防止重定向到 /login?next=... 泄漏授权码。 */}
-          <Route
-            path="/oauth/plugin/callback"
-            element={<PluginOAuthCallback />}
-          />
-          <Route path="/terms" element={<ComingSoon page="terms" />} />
-          <Route path="/privacy" element={<ComingSoon page="privacy" />} />
-          <Route path="/status" element={<ComingSoon page="status" />} />
-          <Route path="*" element={<NotFound />} />
-        </Routes>
+            <Route
+              path="/account"
+              element={
+                <RequireAuth>
+                  <Account />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/settings"
+              element={
+                <RequireAuth>
+                  <Settings />
+                </RequireAuth>
+              }
+            />
+            {/* 管理员入口在左下角用户菜单；非管理员直接进来由 AdminApp 画 403。 */}
+            <Route
+              path="/admin/*"
+              element={
+                <RequireAuth>
+                  <AdminPage />
+                </RequireAuth>
+              }
+            />
+            <Route path="/device/success" element={<DeviceSuccess />} />
+            <Route path="/device/denied" element={<DeviceDenied />} />
+            <Route path="/device/expired" element={<DeviceExpired />} />
+            {/* 不经 RequireAuth：必须首帧挂载立刻抹掉地址栏里的 code/state，防止重定向到 /login?next=... 泄漏授权码。 */}
+            <Route
+              path="/oauth/plugin/callback"
+              element={<PluginOAuthCallback />}
+            />
+            <Route path="/terms" element={<ComingSoon page="terms" />} />
+            <Route path="/privacy" element={<ComingSoon page="privacy" />} />
+            <Route path="/status" element={<ComingSoon page="status" />} />
+            <Route path="*" element={<NotFound />} />
+          </Routes>
+        </KeepAliveProvider>
         {/*
         手机上 toast 落在顶部：贴底时它正好盖住输入框与发送 / 停止键，一挂 5–7 秒。
         `mobileOffset` 让开状态栏那条安全区（sonner 在窄视口下把 top-* 拍成贴顶全宽）。

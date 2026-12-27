@@ -47,11 +47,13 @@ type recordedMessage struct {
 type machineState struct {
 	fingerprint string
 	allowedRoot string
+	terminals   *fakeTerminalRegistry
 	hostRunID   string
 
 	mu       sync.Mutex
 	messages []recordedMessage
 	session  *fakeSession
+	apps     []fakeApp
 }
 
 func newMachineState(fingerprint, allowedRoot string) *machineState {
@@ -66,6 +68,7 @@ func newMachineState(fingerprint, allowedRoot string) *machineState {
 	return &machineState{
 		fingerprint: fingerprint,
 		allowedRoot: cleanRoot,
+		terminals:   newFakeTerminalRegistry(),
 		hostRunID:   strconv.FormatInt(time.Now().UnixNano(), 36),
 	}
 }
@@ -118,6 +121,9 @@ func newRegistry(state *machineState) *protorpc.Registry {
 	)
 
 	registerSessionMethods(reg, state)
+	registerWorkspaceFsMethods(reg, state)
+	registerTerminalAndProcessMethods(reg, state)
+	registerAppMethods(reg, state)
 
 	protorpc.RegisterMethod(
 		reg,
@@ -544,6 +550,16 @@ func run(args []string) error {
 	})
 	mux.HandleFunc("POST /session/finish-turn", func(w http.ResponseWriter, _ *http.Request) {
 		state.finishTurn()
+		w.WriteHeader(http.StatusNoContent)
+	})
+	// 换掉这台机器上装着的程序应用。
+	mux.HandleFunc("POST /apps", func(w http.ResponseWriter, r *http.Request) {
+		var apps []fakeApp
+		if err := json.NewDecoder(r.Body).Decode(&apps); err != nil {
+			http.Error(w, "an app list is required", http.StatusBadRequest)
+			return
+		}
+		state.setApps(apps)
 		w.WriteHeader(http.StatusNoContent)
 	})
 	ctrlSrv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}

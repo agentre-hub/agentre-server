@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/agentre-hub/agentre/pkg/wire/portforwardhost"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/cago-frame/cago/database/redis"
@@ -30,11 +31,15 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/middleware/bearertest"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/app_share_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
+	"github.com/agentre-hub/agentre-server/internal/model/entity/device_facts_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
+	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/pkg/session"
 	"github.com/agentre-hub/agentre-server/internal/repository/app_share_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/app_share_repo/mock_app_share_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/device_facts_repo/mock_device_facts_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo/mock_device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/portforward_link_repo/mock_portforward_link_repo"
@@ -114,7 +119,9 @@ type shareHarness struct {
 	presence  *stubPresence
 	app       *shareRecordingApp
 	svc       *app_share_svc.Shares
-	https     bool
+	// apps 是设备最后一次上报的应用。
+	apps  []syncwire.DeviceApp
+	https bool
 }
 
 func newShareHarness(t *testing.T, https bool, rateLimit int64) *shareHarness {
@@ -136,6 +143,10 @@ func newShareHarness(t *testing.T, https bool, rateLimit int64) *shareHarness {
 	syncObjs := mock_sync_repo.NewMockSyncObjectRepo(ctrl)
 	sync_repo.RegisterSyncObject(syncObjs)
 	t.Cleanup(func() { sync_repo.RegisterSyncObject(nil) })
+
+	facts := mock_device_facts_repo.NewMockDeviceFactsRepo(ctrl)
+	device_facts_repo.RegisterDeviceFacts(facts)
+	t.Cleanup(func() { device_facts_repo.RegisterDeviceFacts(nil) })
 
 	shareRepo := mock_app_share_repo.NewMockAppShareRepo(ctrl)
 	app_share_repo.RegisterShare(shareRepo)
@@ -174,7 +185,17 @@ func newShareHarness(t *testing.T, https bool, rateLimit int64) *shareHarness {
 		app:       app,
 		svc:       svc,
 		https:     https,
+		apps: []syncwire.DeviceApp{
+			{ID: "status-app", Kind: syncwire.AppKindProgram, Shareable: true},
+			{ID: "cookie-app", Kind: syncwire.AppKindProgram, Shareable: true},
+			{ID: "app-1", Kind: syncwire.AppKindProgram, Shareable: true},
+		},
 	}
+	facts.EXPECT().FindByDevice(gomock.Any(), deviceID).DoAndReturn(
+		func(context.Context, int64) (*device_facts_entity.DeviceFacts, error) {
+			raw, err := json.Marshal(syncwire.DeviceFactsReport{Apps: h.apps})
+			return &device_facts_entity.DeviceFacts{DeviceID: deviceID, Report: string(raw)}, err
+		}).AnyTimes()
 	deps := &api.RouterDeps{
 		Cfg: &bootstrap.ServerConfig{
 			PublicURL:       publicURL,
@@ -432,11 +453,71 @@ func TestShare_UnifiedUnavailablePageAcrossAllInvalidReasons(t *testing.T) {
 			UserID: userID, SyncID: "web-del", DeletedAt: time.Now().UnixMilli(),
 		}, nil)
 	})
+	runCase("program app disallows sharing", func(h *shareHarness) {
+		h.apps = []syncwire.DeviceApp{{ID: "app-1", Name: "机密应用", Kind: syncwire.AppKindProgram}}
+		h.shares.EXPECT().FindByPrefix(gomock.Any(), sharePrefixA).Return(&app_share_entity.AppShare{
+			ID: 1, UserID: userID, Kind: app_share_entity.KindProgram, Ref: "app-1", Title: "机密应用",
+			DeviceFingerprint: fingerprint, MappingID: mappingID, Prefix: sharePrefixA, Status: app_share_entity.StatusOn,
+		}, nil)
+		h.devices.EXPECT().FindByFingerprint(gomock.Any(), userID, fingerprint).Return(&device_entity.Device{
+			ID: deviceID, UserID: userID, Fingerprint: fingerprint, Status: consts.ACTIVE,
+		}, nil)
+	})
+	runCase("web app disallows sharing", func(h *shareHarness) {
+		h.shares.EXPECT().FindByPrefix(gomock.Any(), sharePrefixA).Return(&app_share_entity.AppShare{
+			ID: 1, UserID: userID, Kind: app_share_entity.KindWeb, Ref: "web-1", Title: "机密应用",
+			Prefix: sharePrefixA, Status: app_share_entity.StatusOn,
+		}, nil)
+		h.syncObjs.EXPECT().Find(gomock.Any(), userID, "web-1").Return(&sync_entity.SyncObject{
+			UserID: userID, SyncID: "web-1", Kind: sync_entity.KindWebApp,
+			Payload: `{"name":"机密应用","html":"<p>","shareable":false}`,
+		}, nil)
+	})
 
-	require.Len(t, bodies, 6)
+	require.Len(t, bodies, 8)
 	for i := 1; i < len(bodies); i++ {
 		assert.Equal(t, bodies[0], bodies[i], "所有失效原因必须返回完全一致的页面")
 	}
+}
+
+// 应用不再允许分享：已有的链接当场打不开，也开不出新的；改回来之后同一条链接照常可用。
+func TestShare_GivenTheAppStopsAllowingSharing_ThenLinksCloseAndNoneCanBeOpened(t *testing.T) {
+	h := newShareHarness(t, true, 120)
+	h.shares.EXPECT().FindByPrefix(gomock.Any(), sharePrefixA).Return(&app_share_entity.AppShare{
+		ID: 21, UserID: userID, Kind: app_share_entity.KindProgram, Ref: "app-1",
+		DeviceFingerprint: fingerprint, MappingID: mappingID, Prefix: sharePrefixA, Status: app_share_entity.StatusOn,
+	}, nil).AnyTimes()
+	h.devices.EXPECT().FindByFingerprint(gomock.Any(), userID, fingerprint).Return(&device_entity.Device{
+		ID: deviceID, UserID: userID, Fingerprint: fingerprint, Status: consts.ACTIVE,
+	}, nil).AnyTimes()
+	h.shares.EXPECT().IncrementOpenCount(gomock.Any(), int64(21)).Return(nil).AnyTimes()
+	visit := func() int { return h.do(navRequest(sharePrefixA+"."+baseDomain, "/")).Code }
+
+	require.Equal(t, http.StatusOK, visit())
+	h.apps[2].Shareable = false
+	require.Equal(t, http.StatusNotFound, visit())
+
+	body, err := json.Marshal(map[string]any{
+		"kind": "program", "ref": "app-1", "device_fingerprint": fingerprint, "mapping_id": mappingID,
+	})
+	require.NoError(t, err)
+	request := httptest.NewRequest(http.MethodPost, "https://console.test/v1/app-shares", bytes.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Authorization", "Bearer "+bearertest.Issue(device_svc.Principal{
+		AccountID: userID, DeviceID: deviceID, Kind: device_entity.KindDesktop, PeerFingerprint: fingerprint,
+	}))
+	refused := h.do(request)
+	assert.Equal(t, http.StatusBadRequest, refused.Code)
+	var envelope struct {
+		Code int    `json:"code"`
+		Msg  string `json:"msg"`
+	}
+	require.NoError(t, json.Unmarshal(refused.Body.Bytes(), &envelope))
+	assert.Equal(t, code.AppShareNotAllowed, envelope.Code)
+	assert.Equal(t, "这个应用不允许分享", envelope.Msg)
+
+	h.apps[2].Shareable = true
+	assert.Equal(t, http.StatusOK, visit())
 }
 
 func TestShare_ProgramOfflineAndFailureRendererHideDeviceInfo(t *testing.T) {

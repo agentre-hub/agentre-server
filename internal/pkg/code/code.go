@@ -295,6 +295,8 @@ const (
 	AppShareInvalidExpiry = 31506
 	// AppSharePasswordTooLong 分享密码超过 bcrypt 可完整处理的 72 字节上限。
 	AppSharePasswordTooLong = 31507
+	// AppShareNotAllowed 应用的 shareable 为 false，或在 server 上查不到它可以分享。
+	AppShareNotAllowed = 31508
 )
 
 // 插件与市场来源工作区写通道 31600~31699

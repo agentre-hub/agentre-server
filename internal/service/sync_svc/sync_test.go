@@ -1690,7 +1690,8 @@ func newMemObjectRepo(rows ...*sync_entity.SyncObject) *memObjectRepo {
 }
 
 func isNaturalKind(kind string) bool {
-	return kind == sync_entity.KindProjectLocation || kind == syncwire.KindDeviceCLIPath
+	return kind == sync_entity.KindProjectLocation || kind == syncwire.KindDeviceCLIPath ||
+		kind == syncwire.KindSessionIssueLink
 }
 
 func (r *memObjectRepo) visible(userID int64, syncID string) *sync_entity.SyncObject {

@@ -42,6 +42,23 @@ type machineConn struct {
 	transport *relayFrameConn
 }
 
+// relayTransport 是一条中继通道的两面：协议引擎读写它，中继往里投帧。
+type relayTransport interface {
+	protorpc.FrameConn
+	relay_svc.FrameWriter
+}
+
+// dialOptions 是一次拨号里随用途变的那几项。
+type dialOptions struct {
+	// timeout 是调用预算，也是中继那一跳的期限（见 Supervisor.dialWithOptions）。
+	timeout time.Duration
+	// onNotify 收这条连接上的实时通知；nil 即不收。
+	onNotify func(*agentrewire.RpcNotification)
+	// lossless 为真时这条连接不丢帧，跟不上就整条断开（losslessFrameConn）。只有端口转发
+	// 要它：其余用途靠 seq 与超时补齐，断开反而更糟。
+	lossless bool
+}
+
 // dialMachine 不收「本副本的对端指纹」:身份不在请求体里(决策 8),它由对端核验
 // 凭据时从 server 的记录里取,所以本副本出示什么身份完全取决于 Supervisor.dial 为
 // 凭据记下了什么(见下面 AuthAccount 处的注释)。
@@ -49,26 +66,30 @@ type machineConn struct {
 // 自报的构建版本刷回 devices.version（spec「控制台呈现与 latest 来源」一节，决策 14）。
 func dialMachine(
 	ctx context.Context, relay RelayDialer, credential string,
-	m machineKey, timeout time.Duration, onNotify func(*agentrewire.RpcNotification),
+	m machineKey, options dialOptions,
 ) (*machineConn, *agentrewire.AuthAccountResponse, error) {
 	route, err := relay.ConnectClient(ctx, m.userID, m.fingerprint)
 	if err != nil {
 		return nil, nil, fmt.Errorf("connect relay client: %w", err)
 	}
-	transport := newRelayFrameConn(ctx, relay, route, timeout)
+	transport := newRelayFrameConn(ctx, relay, route, options.timeout)
+	var frames relayTransport = transport
+	if options.lossless {
+		frames = newLosslessFrameConn(transport)
+	}
 	registry := protorpc.NewRegistry()
-	if onNotify != nil {
+	if options.onNotify != nil {
 		registry.RegisterNotification(func(_ context.Context, notification *agentrewire.RpcNotification) {
-			onNotify(notification)
+			options.onNotify(notification)
 		})
 	}
-	channelID, detach, err := relay.AttachClient(ctx, route, transport)
+	channelID, detach, err := relay.AttachClient(ctx, route, frames)
 	if err != nil {
 		return nil, nil, fmt.Errorf("attach relay client: %w", err)
 	}
 	transport.channelID, transport.detach = channelID, detach
 
-	c := &machineConn{transport: transport, conn: protorpc.NewConn(transport, registry, protorpc.WithCallTimeout(timeout))}
+	c := &machineConn{transport: transport, conn: protorpc.NewConn(frames, registry, protorpc.WithCallTimeout(options.timeout))}
 	go c.conn.Serve(ctx)
 
 	// ProtocolVersion 是握手的必填项:对端按**精确匹配**校验,并且把空版本判成

@@ -19,5 +19,9 @@
     "sourceUnreachableOffline": "服务器无法访问此来源，且当前没有在线设备可代为读取。",
     "sourceInvalidIndex": "此来源返回的目录索引格式无效。",
     "sourceTooLarge": "此来源的目录索引超过大小限制。"
+  },
+  "panel": {
+    "add": "添加应用",
+    "sessionDevice": "会话所在设备"
   }
 }

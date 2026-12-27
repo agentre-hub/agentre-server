@@ -9,14 +9,20 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"github.com/agentre-hub/agentre/pkg/syncwire"
 	"github.com/agentre-hub/agentre/pkg/wire/rpcerror"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/agent_session_entity"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
+	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo/mock_agent_session_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo/mock_device_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
+	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
+	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo/mock_sync_repo"
+	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
 // stubMirror 是镜像那一侧的假实现：记下每一次调用的次序与目标，并可以让开始 /
@@ -80,20 +86,32 @@ func (s *stubPeer) DeleteOnMachine(_ context.Context, ref SessionRef) error {
 }
 
 type savedFixture struct {
+	ctx    context.Context
+	tx     *hubtest.TxLog
 	calls  []string
 	follow *mock_agent_session_repo.MockSaveRepo
 	todo   *mock_agent_session_repo.MockDeleteTodoRepo
 	device *mock_device_repo.MockDeviceRepo
-	mirror *stubMirror
-	peer   *stubPeer
-	svc    *savedSessionSvc
+	object *mock_sync_repo.MockSyncObjectRepo
+	state  *mock_sync_repo.MockSyncStateRepo
+	// links 是账号里存活的会话关联，dispatches 是牵涉 conversationA 的派发记录；broadcasts 是广播过的版本号。
+	links      []*sync_entity.SyncObject
+	dispatches []*sync_entity.SyncObject
+	broadcasts []int64
+	mirror     *stubMirror
+	peer       *stubPeer
+	svc        *savedSessionSvc
 }
 
 func setupSavedSessionTest(t *testing.T) *savedFixture {
 	t.Helper()
 	ctrl := gomock.NewController(t)
 	t.Cleanup(ctrl.Finish)
+	ctx, txLog := hubtest.TxDatabase(t)
 	f := &savedFixture{
+		ctx: ctx, tx: txLog,
+		object: mock_sync_repo.NewMockSyncObjectRepo(ctrl),
+		state:  mock_sync_repo.NewMockSyncStateRepo(ctrl),
 		follow: mock_agent_session_repo.NewMockSaveRepo(ctrl),
 		todo:   mock_agent_session_repo.NewMockDeleteTodoRepo(ctrl),
 		device: mock_device_repo.NewMockDeviceRepo(ctrl),
@@ -113,11 +131,22 @@ func setupSavedSessionTest(t *testing.T) *savedFixture {
 	agent_session_repo.RegisterSave(f.follow)
 	agent_session_repo.RegisterDeleteTodo(f.todo)
 	device_repo.RegisterDevice(f.device)
+	f.object.EXPECT().ListByKinds(gomock.Any(), int64(7), []string{syncwire.KindSessionIssueLink}).AnyTimes().DoAndReturn(
+		func(context.Context, int64, []string) ([]*sync_entity.SyncObject, error) { return f.links, nil })
+	f.object.EXPECT().ListSessionDispatches(gomock.Any(), int64(7), gomock.Any()).AnyTimes().DoAndReturn(
+		func(context.Context, int64, string) ([]*sync_entity.SyncObject, error) { return f.dispatches, nil })
+	f.state.EXPECT().LockAccountSeq(gomock.Any(), int64(7)).Return(nil).AnyTimes()
+	sync_repo.RegisterSyncObject(f.object)
+	sync_repo.RegisterSyncState(f.state)
+	orgwrite.SetBroadcaster(func(_ context.Context, _, version int64) { f.broadcasts = append(f.broadcasts, version) })
 	SetSessionMirror(f.mirror)
 	SetMachineSessionDeleter(f.peer)
 	t.Cleanup(func() {
 		SetSessionMirror(nil)
 		SetMachineSessionDeleter(nil)
+		sync_repo.RegisterSyncObject(nil)
+		sync_repo.RegisterSyncState(nil)
+		orgwrite.SetBroadcaster(nil)
 	})
 	f.svc = newSavedSessionSvc()
 	return f
@@ -143,7 +172,7 @@ func TestSave_EntersAccountThenMirroringBegins(t *testing.T) {
 		},
 	)
 
-	require.NoError(t, f.svc.Save(context.Background(), ref7()))
+	require.NoError(t, f.svc.Save(f.ctx, ref7()))
 	assert.Equal(t, []SessionRef{ref7()}, f.mirror.begun)
 	assert.Equal(t, []string{"account:add", "mirror:begin"}, f.calls)
 }
@@ -155,7 +184,7 @@ func TestSave_MirrorRefusesToStart_SurfacesError(t *testing.T) {
 	f.mirror.beginErr = errors.New("relay unavailable")
 	f.follow.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
 
-	require.Error(t, f.svc.Save(context.Background(), ref7()))
+	require.Error(t, f.svc.Save(f.ctx, ref7()))
 }
 
 // Given 一条 web 控制台派发出去的对话：身份的发起端那一半是**浏览器**，承载它的是
@@ -177,7 +206,7 @@ func TestDelete_WebDispatchedConversation_ResolvesItsMachineFromTheAccount(t *te
 	// 发起端是浏览器：不是已登记的桌面，不通知。
 	f.device.EXPECT().FindByFingerprint(gomock.Any(), int64(7), browser).Return(nil, nil)
 
-	outcome, err := f.svc.Delete(context.Background(), SessionRef{
+	outcome, err := f.svc.Delete(f.ctx, SessionRef{
 		UserID: 7, ConversationID: conversationB,
 	})
 
@@ -203,7 +232,7 @@ func TestDelete_PeerOnline_BothCopiesGone(t *testing.T) {
 		},
 	)
 
-	outcome, err := f.svc.Delete(context.Background(), ref7())
+	outcome, err := f.svc.Delete(f.ctx, ref7())
 	require.NoError(t, err)
 	assert.Equal(t, MachineDeleted, outcome)
 	assert.Equal(t, []SessionRef{ref7()}, f.mirror.purged)
@@ -213,6 +242,46 @@ func TestDelete_PeerOnline_BothCopiesGone(t *testing.T) {
 	// 改变 server 这边已经删干净的事实。
 	assert.Equal(t, []string{"mirror:purge", "account:remove", "peer:delete:fp-desktop-1"}, f.calls)
 	// 不留待办：这一份已经删掉了，没有什么要等那台机器回来做。
+}
+
+// 会话关联的任务跟着一起删：与移出名单同一个事务，提交后广播，桌面与控制台据此来拉；别的会话
+// 的关联不动。移出名单失败时一起回滚，不广播。
+func TestDelete_TombstonesItsLinksAndDispatchesWithTheSaveInOneTransaction(t *testing.T) {
+	for name, saveErr := range map[string]error{"deleted": nil, "the save cannot be removed": errors.New("db down")} {
+		t.Run(name, func(t *testing.T) {
+			f := setupSavedSessionTest(t)
+			f.links = []*sync_entity.SyncObject{
+				{ID: 31, Kind: syncwire.KindSessionIssueLink, Payload: `{"conversation_id":"` + conversationA + `","issue_sync_id":"i-1"}`},
+				{ID: 32, Kind: syncwire.KindSessionIssueLink, Payload: `{"conversation_id":"` + conversationB + `","issue_sync_id":"i-1"}`},
+			}
+			f.dispatches = []*sync_entity.SyncObject{{ID: 41, Kind: syncwire.KindSessionDispatch}}
+			for i, id := range []int64{31, 41} {
+				version := int64(90 + i)
+				f.state.EXPECT().NextVersion(gomock.Any(), int64(7), int64(1)).Return(version, nil)
+				f.object.EXPECT().Tombstone(gomock.Any(), id, version, gomock.Any()).DoAndReturn(
+					func(ctx context.Context, _, _, _ int64) (int64, error) {
+						assert.True(t, hubtest.InTransaction(ctx))
+						return 1, nil
+					})
+			}
+			f.follow.EXPECT().Delete(gomock.Any(), int64(7), conversationA).DoAndReturn(
+				func(ctx context.Context, _ int64, _ string) error {
+					assert.True(t, hubtest.InTransaction(ctx))
+					return saveErr
+				})
+
+			_, err := f.svc.Delete(f.ctx, ref7())
+
+			require.ErrorIs(t, err, saveErr)
+			if saveErr != nil {
+				assert.Equal(t, []string{hubtest.TxBegin, hubtest.TxRollback}, f.tx.Events())
+				assert.Empty(t, f.broadcasts)
+				return
+			}
+			assert.Equal(t, []string{hubtest.TxBegin, hubtest.TxCommit}, f.tx.Events())
+			assert.Equal(t, []int64{91}, f.broadcasts)
+		})
+	}
 }
 
 // 删除 + 机器离线：server 那份**当场**清掉（索引里立刻消失，没有「已删除但还在」
@@ -237,7 +306,7 @@ func TestDelete_PeerOffline_ServerCopyGoneNowAndTodoRecorded(t *testing.T) {
 		},
 	)
 
-	outcome, err := f.svc.Delete(context.Background(), ref7())
+	outcome, err := f.svc.Delete(f.ctx, ref7())
 	require.NoError(t, err)
 	assert.Equal(t, MachineDeletePending, outcome)
 	assert.Equal(t, []SessionRef{ref7()}, f.mirror.purged)
@@ -253,7 +322,7 @@ func TestDelete_PeerMethodNotFound_LeavesTodo(t *testing.T) {
 	f.follow.EXPECT().Delete(gomock.Any(), int64(7), conversationA).Return(nil)
 	f.todo.EXPECT().AddDeleteTodo(gomock.Any(), gomock.Any()).Return(nil)
 
-	outcome, err := f.svc.Delete(context.Background(), ref7())
+	outcome, err := f.svc.Delete(f.ctx, ref7())
 	require.NoError(t, err)
 	assert.Equal(t, MachineDeletePending, outcome)
 	// server 那份照样删干净了。
@@ -267,7 +336,7 @@ func TestDelete_PeerFailedThisTime_LeavesTodo(t *testing.T) {
 	f.follow.EXPECT().Delete(gomock.Any(), int64(7), conversationA).Return(nil)
 	f.todo.EXPECT().AddDeleteTodo(gomock.Any(), gomock.Any()).Return(nil)
 
-	outcome, err := f.svc.Delete(context.Background(), ref7())
+	outcome, err := f.svc.Delete(f.ctx, ref7())
 	require.NoError(t, err)
 	assert.Equal(t, MachineDeletePending, outcome)
 }
@@ -280,7 +349,7 @@ func TestDelete_TodoNotRecorded_ReportsError(t *testing.T) {
 	f.follow.EXPECT().Delete(gomock.Any(), int64(7), conversationA).Return(nil)
 	f.todo.EXPECT().AddDeleteTodo(gomock.Any(), gomock.Any()).Return(errors.New("db down"))
 
-	_, err := f.svc.Delete(context.Background(), ref7())
+	_, err := f.svc.Delete(f.ctx, ref7())
 	require.Error(t, err)
 }
 
@@ -290,11 +359,11 @@ func TestDelete_Twice_IsNotAnError(t *testing.T) {
 	f := setupSavedSessionTest(t)
 	f.follow.EXPECT().Delete(gomock.Any(), int64(7), conversationA).Return(nil).Times(2)
 
-	outcome, err := f.svc.Delete(context.Background(), ref7())
+	outcome, err := f.svc.Delete(f.ctx, ref7())
 	require.NoError(t, err)
 	assert.Equal(t, MachineDeleted, outcome)
 
-	outcome, err = f.svc.Delete(context.Background(), ref7())
+	outcome, err = f.svc.Delete(f.ctx, ref7())
 	require.NoError(t, err)
 	assert.Equal(t, MachineDeleted, outcome)
 }
@@ -306,7 +375,7 @@ func TestDelete_ServerCopyNotPurged_StopsAndReports(t *testing.T) {
 	f.mirror.purgeErr = errors.New("db down")
 	// 名单不撤、执行端不通知、待办不记：三个 mock / 桩都未登记这些调用。
 
-	_, err := f.svc.Delete(context.Background(), ref7())
+	_, err := f.svc.Delete(f.ctx, ref7())
 	require.Error(t, err)
 	assert.Equal(t, []string{"mirror:purge"}, f.calls)
 	assert.Empty(t, f.peer.deleted)
@@ -336,7 +405,7 @@ func TestDelete_InitiatorDesktop_AlsoNotifiedAfterCarrier(t *testing.T) {
 	expectRowB(f, "fp-desktop-2")
 	expectDevice(f, "fp-desktop-2", device_entity.KindDesktop, 1)
 
-	outcome, err := f.svc.Delete(context.Background(), refB())
+	outcome, err := f.svc.Delete(f.ctx, refB())
 	require.NoError(t, err)
 	assert.Equal(t, MachineDeleted, outcome)
 	assert.Equal(t, []string{"mirror:purge", "peer:delete:fp-agentred-1", "peer:delete:fp-desktop-2"}, f.calls)
@@ -354,7 +423,7 @@ func TestDelete_InitiatorDesktopOffline_TodoForThatMachineOnly_ResponseDescribes
 			return nil
 		})
 
-	outcome, err := f.svc.Delete(context.Background(), refB())
+	outcome, err := f.svc.Delete(f.ctx, refB())
 	require.NoError(t, err)
 	assert.Equal(t, MachineDeleted, outcome, "应答只说承载端那一份")
 }
@@ -366,7 +435,7 @@ func TestDelete_InitiatorTodoNotRecorded_ReportsError(t *testing.T) {
 	expectDevice(f, "fp-desktop-2", device_entity.KindDesktop, 1)
 	f.todo.EXPECT().AddDeleteTodo(gomock.Any(), gomock.Any()).Return(errors.New("db down"))
 
-	_, err := f.svc.Delete(context.Background(), refB())
+	_, err := f.svc.Delete(f.ctx, refB())
 	require.Error(t, err)
 }
 
@@ -384,7 +453,7 @@ func TestDelete_InitiatorNotADesktop_SkippedSilently(t *testing.T) {
 			f := setupSavedSessionTest(t)
 			expectRowB(f, "fp-browser")
 			arrange(f)
-			outcome, err := f.svc.Delete(context.Background(), refB())
+			outcome, err := f.svc.Delete(f.ctx, refB())
 			require.NoError(t, err)
 			assert.Equal(t, MachineDeleted, outcome)
 			assert.Equal(t, []string{"mirror:purge", "peer:delete:fp-agentred-1"}, f.calls)
@@ -400,7 +469,7 @@ func TestDelete_CallerIsInitiator_NotNotifiedBack(t *testing.T) {
 
 	ref := refB()
 	ref.CallerDeviceID = 2
-	outcome, err := f.svc.Delete(context.Background(), ref)
+	outcome, err := f.svc.Delete(f.ctx, ref)
 	require.NoError(t, err)
 	assert.Equal(t, MachineDeleted, outcome)
 	assert.Equal(t, []string{"mirror:purge", "peer:delete:fp-agentred-1"}, f.calls)
@@ -414,7 +483,7 @@ func TestDelete_CallerIsCarrier_NotNotifiedBackAndOutcomeDeleted(t *testing.T) {
 
 	ref := ref7()
 	ref.CallerDeviceID = 1
-	outcome, err := f.svc.Delete(context.Background(), ref)
+	outcome, err := f.svc.Delete(f.ctx, ref)
 	require.NoError(t, err)
 	assert.Equal(t, MachineDeleted, outcome)
 	assert.Equal(t, []string{"mirror:purge"}, f.calls)
@@ -432,7 +501,7 @@ func TestDelete_NoRow_MachineFingerprintOfOwnDeviceIsTheCarrier(t *testing.T) {
 
 	ref := refB()
 	ref.MachineFingerprint = "fp-agentred-1"
-	outcome, err := f.svc.Delete(context.Background(), ref)
+	outcome, err := f.svc.Delete(f.ctx, ref)
 	require.NoError(t, err)
 	assert.Equal(t, MachineDeleted, outcome)
 	assert.Equal(t, []string{"mirror:purge", "peer:delete:fp-agentred-1"}, f.calls)
@@ -445,7 +514,7 @@ func TestDelete_NoRow_MachineFingerprintNotInAccountIsIgnored(t *testing.T) {
 
 	ref := refB()
 	ref.MachineFingerprint = "fp-someone-else"
-	_, err := f.svc.Delete(context.Background(), ref)
+	_, err := f.svc.Delete(f.ctx, ref)
 	require.NoError(t, err)
 	for _, c := range f.calls {
 		assert.NotContains(t, c, "fp-someone-else", "别的账号的机器不能被这条请求点到")
@@ -459,7 +528,7 @@ func TestDelete_NoRow_MachineFingerprintNotInAccountIsIgnored(t *testing.T) {
 func assertDeletedWithoutCarrier(t *testing.T, f *savedFixture, ref SessionRef) {
 	t.Helper()
 	f.peer.err = ErrMachineOffline // 误拨就会走到 AddDeleteTodo，而 todo mock 没有任何预期
-	outcome, err := f.svc.Delete(context.Background(), ref)
+	outcome, err := f.svc.Delete(f.ctx, ref)
 	require.NoError(t, err)
 	assert.Equal(t, MachineDeleted, outcome)
 	assert.Equal(t, []string{"mirror:purge"}, f.calls, "不拨任何机器")
@@ -515,7 +584,7 @@ func TestDelete_RowWithCarrier_Offline_StillQueuesTodoForCarrier(t *testing.T) {
 			return nil
 		})
 
-	outcome, err := f.svc.Delete(context.Background(), refB())
+	outcome, err := f.svc.Delete(f.ctx, refB())
 	require.NoError(t, err)
 	assert.Equal(t, MachineDeletePending, outcome)
 }
@@ -526,7 +595,7 @@ func TestDelete_RowExists_MachineFingerprintHintIsNotConsulted(t *testing.T) {
 
 	ref := refB()
 	ref.MachineFingerprint = "fp-hint"
-	_, err := f.svc.Delete(context.Background(), ref)
+	_, err := f.svc.Delete(f.ctx, ref)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"mirror:purge", "peer:delete:fp-agentred-1"}, f.calls)
 }

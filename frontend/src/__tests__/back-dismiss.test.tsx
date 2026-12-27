@@ -10,7 +10,13 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { useLayoutEffect, useState, type ReactNode } from "react";
+import {
+  StrictMode,
+  useLayoutEffect,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { vi } from "vitest";
 import {
   DropdownMenu,
@@ -41,7 +47,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { ConfirmSheet } from "@/components/console/ConfirmSheet";
-import { useBackDismiss } from "@/hooks/use-back-dismiss";
+import { useBackDismiss, useDropOrphanLayers } from "@/hooks/use-back-dismiss";
 
 const originalMatchMedia = window.matchMedia;
 
@@ -200,6 +206,112 @@ describe("useBackDismiss", () => {
     expect(screen.getByTestId("navtype").textContent).toBe("POP");
     act(() => back());
     expect(path()).toBe("/prev");
+  });
+});
+
+describe("useBackDismiss 的 enabled", () => {
+  function Forced({ on }: { on: boolean }) {
+    const [open, setOpen] = useState(false);
+    useBackDismiss(open, () => setOpen(false), on);
+    return (
+      <>
+        <button onClick={() => setOpen(true)}>open-forced</button>
+        {open ? <div data-testid="forced" /> : null}
+      </>
+    );
+  }
+  const page = (on: boolean) => (
+    <MemoryRouter initialEntries={["/prev", "/page"]} initialIndex={1}>
+      <Probe />
+      <Forced on={on} />
+    </MemoryRouter>
+  );
+
+  it("桌面宽度也能占一格；中途不再占满一屏时那一格退掉，浮层自己不关", () => {
+    setViewport(false);
+    const { rerender } = render(page(true));
+    fireEvent.click(screen.getByText("open-forced"));
+    back();
+    expect(screen.queryByTestId("forced")).toBeNull();
+    expect(path()).toBe("/page");
+
+    fireEvent.click(screen.getByText("open-forced"));
+    rerender(page(false));
+    expect(screen.getByTestId("forced")).toBeTruthy();
+    back();
+    expect(path()).toBe("/prev");
+  });
+});
+
+describe("useDropOrphanLayers：没有浮层认领的记号", () => {
+  function Page() {
+    useDropOrphanLayers();
+    return <Overlay name="a" />;
+  }
+  const page = (entries: unknown[], index: number) => (
+    <StrictMode>
+      <MemoryRouter
+        initialEntries={
+          entries as ComponentProps<typeof MemoryRouter>["initialEntries"]
+        }
+        initialIndex={index}
+      >
+        <Probe />
+        <Forward />
+        <Page />
+      </MemoryRouter>
+    </StrictMode>
+  );
+  function Forward() {
+    const navigate = useNavigate();
+    return <button onClick={() => navigate(1)}>system-forward</button>;
+  }
+  const layered = (level: number) => ({
+    pathname: "/page",
+    state: { agentreBackDismiss: level },
+  });
+
+  it("浮层开着时刷新：记号收掉，再返回直接回上一页", () => {
+    setViewport(true);
+    render(page(["/prev", "/page", layered(1), layered(2)], 3));
+    expect(screen.queryByTestId("overlay-a")).toBeNull();
+    back();
+    expect(path()).toBe("/prev");
+  });
+
+  it("关掉之后按前进：回到原处，浮层照样能开能关", () => {
+    setViewport(true);
+    render(page(["/prev", "/page"], 1));
+    fireEvent.click(screen.getByText("open-a"));
+    back();
+    fireEvent.click(screen.getByText("system-forward"));
+    fireEvent.click(screen.getByText("system-forward"));
+    expect(screen.queryByTestId("overlay-a")).toBeNull();
+    fireEvent.click(screen.getByText("open-a"));
+    expect(screen.getByTestId("overlay-a")).toBeTruthy();
+    back();
+    expect(screen.queryByTestId("overlay-a")).toBeNull();
+    expect(path()).toBe("/page");
+    back();
+    expect(path()).toBe("/prev");
+  });
+
+  it("浮层正开着、或正从界面关掉：不多退一格", () => {
+    setViewport(true);
+    render(page(["/prev", "/page"], 1));
+    fireEvent.click(screen.getByText("open-a"));
+    expect(screen.getByTestId("overlay-a")).toBeTruthy();
+    fireEvent.click(screen.getByText("close-a"));
+    expect(path()).toBe("/page");
+    back();
+    expect(path()).toBe("/prev");
+  });
+
+  it("直接打开地址：不碰历史", () => {
+    setViewport(true);
+    render(page(["/page"], 0));
+    expect(screen.getByTestId("navtype").textContent).toBe("POP");
+    expect(path()).toBe("/page");
   });
 });
 

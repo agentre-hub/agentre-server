@@ -172,6 +172,7 @@ async function attachSurfaceIframe(
     act(() => {
       window.dispatchEvent(
         new MessageEvent("message", {
+          origin: "null",
           source: fakeWin,
           data: {
             jsonrpc: "2.0",
@@ -771,6 +772,7 @@ describe("SessionDetailView 界面插件与端口接线", () => {
     act(() => {
       window.dispatchEvent(
         new MessageEvent("message", {
+          origin: "null",
           source: fakeWin,
           data: {
             jsonrpc: "2.0",
@@ -944,6 +946,7 @@ describe("SessionDetailView 界面插件与端口接线", () => {
     act(() => {
       window.dispatchEvent(
         new MessageEvent("message", {
+          origin: "null",
           source: fakeWin,
           data: {
             jsonrpc: "2.0",

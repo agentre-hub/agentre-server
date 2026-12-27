@@ -1,4 +1,13 @@
 {
+  "toolWindows": {
+    "outline": "Outline",
+    "changes": "Changes",
+    "directory": "Directory",
+    "relations": "Relations",
+    "sessionInfo": "Session info",
+    "terminal": "Terminal",
+    "webPreview": "Web preview"
+  },
   "composerControls": {
     "modelTarget": "Provider and model",
     "permissionUnavailable": "This machine cannot list permission modes right now",

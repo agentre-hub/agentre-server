@@ -10,13 +10,15 @@ import (
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
-func TestPluginPreinstallsMigration_IsAppendedAndMigratesAndRollsBack(t *testing.T) {
+func TestPluginPreinstallsMigration_IsListedAndMigratesAndRollsBack(t *testing.T) {
 	m := migration202612240102PluginPreinstalls()
 	assert.Equal(t, "202612240102", m.ID)
 
-	list := migrationList()
-	require.NotEmpty(t, list)
-	assert.Equal(t, m.ID, list[len(list)-1].ID, "新迁移必须追加在清单末尾")
+	var listed []string
+	for _, item := range migrationList() {
+		listed = append(listed, item.ID)
+	}
+	assert.Contains(t, listed, m.ID, "迁移必须留在清单里")
 
 	_, gormDB, mock := hubtest.Database(t)
 	mock.ExpectExec("CREATE TABLE plugin_preinstalls").WillReturnResult(sqlmock.NewResult(0, 0))

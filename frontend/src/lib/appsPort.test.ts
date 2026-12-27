@@ -280,6 +280,147 @@ describe("createConsoleAppsPort", () => {
     });
   });
 
+  it("carries each app's side panel and whether it allows sharing, from facts, live APP_LIST and synced web apps", async () => {
+    const program = { name: "App", kind: "program", state: "running" };
+    mockedApi.mockImplementation(async (path: string) => {
+      if (path === "/v1/devices") return { devices: sampleDevices };
+      if (path === "/v1/devices/facts") {
+        return {
+          devices: [
+            {
+              device_id: 12,
+              fingerprint: "fp-offline",
+              name: "Build Box",
+              kind: "agentred",
+              reported: true,
+              reported_at: 1699990000000,
+              report: {
+                apps: [
+                  {
+                    ...program,
+                    id: "declared",
+                    panel: {
+                      default_slot: "bottomLeft",
+                      follow: false,
+                      permissions: ["clipboard-read"],
+                    },
+                    shareable: true,
+                  },
+                  {
+                    ...program,
+                    id: "private",
+                    panel: { default_slot: "rightTop", follow: true },
+                    shareable: false,
+                  },
+                  { ...program, id: "silent" },
+                ],
+              },
+            },
+          ],
+        };
+      }
+      if (path === "/v1/workspace/web-apps") {
+        const row = { version: 1, updated_at: 1 };
+        return {
+          web_apps: [
+            { ...row, sync_id: "web-plain", payload: { name: "P", html: "" } },
+            {
+              ...row,
+              sync_id: "web-private",
+              payload: {
+                name: "S",
+                html: "",
+                panel: {
+                  default_slot: "rightBottom",
+                  follow: true,
+                  permissions: ["fullscreen", "camera"],
+                },
+                shareable: false,
+              },
+            },
+          ],
+        };
+      }
+      if (path === "/v1/app-shares") return { shares: [] };
+      throw new Error(`unexpected api: ${path}`);
+    });
+    mockedWithRelayClient.mockImplementation(async (_target, fn) =>
+      fn({
+        request: vi.fn(async () => ({
+          apps: [
+            {
+              ...program,
+              id: "live",
+              panel: {
+                defaultSlot: "bottomRight",
+                follow: false,
+                permissions: ["fullscreen"],
+              },
+              shareable: true,
+            },
+            {
+              ...program,
+              id: "live-private",
+              panel: {
+                defaultSlot: "somewhere",
+                follow: true,
+                permissions: [],
+              },
+              shareable: false,
+            },
+          ],
+        })),
+      } as never),
+    );
+
+    const apps = await createConsoleAppsPort().listApps();
+    const seen = (id: string) => {
+      const app = apps.find((a) => a.id === id);
+      return { panel: app?.panel, shareable: app?.shareable };
+    };
+    const standard = { defaultSlot: "rightTop", follow: true };
+
+    expect(seen(encodeProgramAppId("fp-offline", "declared"))).toEqual({
+      panel: {
+        defaultSlot: "bottomLeft",
+        follow: false,
+        permissions: ["clipboard-read"],
+      },
+      shareable: true,
+    });
+    expect(seen(encodeProgramAppId("fp-offline", "private"))).toEqual({
+      panel: standard,
+      shareable: false,
+    });
+    // 设备没说可以分享就不能分享，与 server 的判定一致。
+    expect(seen(encodeProgramAppId("fp-offline", "silent"))).toEqual({
+      panel: standard,
+      shareable: false,
+    });
+    expect(seen(encodeProgramAppId("fp-desktop", "live"))).toEqual({
+      panel: {
+        defaultSlot: "bottomRight",
+        follow: false,
+        permissions: ["fullscreen"],
+      },
+      shareable: true,
+    });
+    expect(seen(encodeProgramAppId("fp-desktop", "live-private"))).toEqual({
+      panel: standard,
+      shareable: false,
+    });
+    expect(seen("web-plain")).toEqual({ panel: standard, shareable: true });
+    // 认不得的浏览器权限不放行。
+    expect(seen("web-private")).toEqual({
+      panel: {
+        defaultSlot: "rightBottom",
+        follow: true,
+        permissions: ["fullscreen"],
+      },
+      shareable: false,
+    });
+  });
+
   it("opens program app via APP_OPEN mapping + port-forward link allocation and joins entry path", async () => {
     const linkCalls: unknown[] = [];
     mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
