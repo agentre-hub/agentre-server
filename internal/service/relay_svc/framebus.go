@@ -76,7 +76,9 @@ type redisForwarder struct {
 	mu          sync.Mutex
 	attachments map[string]map[Peer]map[*attachedPeer]struct{}
 	consumers   map[string]context.CancelFunc
-	presence    map[string]context.CancelFunc
+	// delivered 与 attachments 同生同灭，见 deliveredFrames。
+	delivered map[string]*deliveredFrames
+	presence  map[string]context.CancelFunc
 
 	// 等待投递回执的帧。所有在途的帧共用一条回执队列和一个分发协程,见 dispatchAcks。
 	ackMu       sync.Mutex
@@ -163,6 +165,7 @@ func NewRedisForwarder(config Config, redisClient *goredis.Client) Forwarder {
 		redis: redisClient, instanceID: config.InstanceID, ttl: ttl,
 		attachments:  make(map[string]map[Peer]map[*attachedPeer]struct{}),
 		consumers:    make(map[string]context.CancelFunc),
+		delivered:    make(map[string]*deliveredFrames),
 		presence:     make(map[string]context.CancelFunc),
 		ackWaiters:   make(map[string]chan error),
 		routes:       make(map[string]clientRoute),
@@ -203,6 +206,7 @@ func (f *redisForwarder) Attach(ctx context.Context, target Route, peer Peer, ch
 	f.mu.Lock()
 	if f.attachments[stream] == nil {
 		f.attachments[stream] = make(map[Peer]map[*attachedPeer]struct{})
+		f.delivered[stream] = newDeliveredFrames()
 	}
 	if peer == PeerDaemon {
 		// 同一(account, fingerprint, instance)只能有一条当前 daemon websocket。
@@ -677,7 +681,7 @@ func (f *redisForwarder) consumeOnce(ctx context.Context, stream string, pending
 				}
 				peer, channelID, messageType, frame, ack, ackTo, err := decodeFrame(message.Values)
 				if err == nil {
-					err = f.deliver(stream, peer, channelID, messageType, frame)
+					err = f.deliverOnce(stream, ack, peer, channelID, messageType, frame)
 				}
 				if err != nil {
 					// 本实例没有目标 websocket、目标写入失败或帧无法解码时，重试不会让当前
@@ -795,6 +799,7 @@ func (f *redisForwarder) detach(stream string, peer Peer, attachment *attachedPe
 	lastForStream := len(f.attachments[stream]) == 0
 	if lastForStream {
 		delete(f.attachments, stream)
+		delete(f.delivered, stream)
 		if cancel, ok := f.consumers[stream]; ok {
 			cancel()
 			delete(f.consumers, stream)

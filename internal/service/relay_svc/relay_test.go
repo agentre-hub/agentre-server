@@ -821,13 +821,11 @@ func TestRedisForwarderRecoversPendingFrameWhenAcknowledgementTransactionFails(t
 			context.Background(), route, PeerClient, "", 2, []byte("request"))
 	}()
 
-	for delivery := 1; delivery <= 2; delivery++ {
-		select {
-		case received := <-writer.frames:
-			require.Equal(t, []byte("request"), received.frame)
-		case <-time.After(time.Second):
-			t.Fatalf("pending relay frame was not delivered for attempt %d", delivery)
-		}
+	select {
+	case received := <-writer.frames:
+		require.Equal(t, []byte("request"), received.frame)
+	case <-time.After(time.Second):
+		t.Fatal("relay frame was not delivered")
 	}
 	select {
 	case <-hook.failed:
@@ -841,6 +839,7 @@ func TestRedisForwarderRecoversPendingFrameWhenAcknowledgementTransactionFails(t
 		t.Fatal("forward did not recover after the transient acknowledgement failure")
 	}
 	requireRelayStreamDrained(t, clientB, streamKey(route))
+	require.Empty(t, writer.frames, "重读只该补上回执，不能把同一帧再投一次")
 }
 
 // 消费循环的生命周期是「本实例还有 websocket 附着在这条 stream 上」，由 detach
