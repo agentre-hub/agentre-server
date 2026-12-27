@@ -20,6 +20,9 @@ import (
 const (
 	frameBusGroup       = "relay"
 	deliveryWaitTimeout = 5 * time.Second
+	// settleTimeout 是收下一帧之后删帧、确认、回执的期限。它不随消费循环取消（见 settle），
+	// 所以要自己封顶；发布方也只等 deliveryWaitTimeout，再久的回执没有人要。
+	settleTimeout = deliveryWaitTimeout
 	// ackDispatchBlock 是回执分发器每次 BLPOP 的阻塞时长。它只影响「多久回一次
 	// 循环顶端去看 ctx」,不影响回执的到达延迟——有回执时 BLPOP 立刻返回。
 	ackDispatchBlock = time.Second
@@ -30,6 +33,17 @@ const (
 )
 
 var errLocalTargetMissing = errors.New("local relay target is missing")
+
+// errClientChannelGone：这条通道此刻没有登记的客户端，这一帧没有交给谁。只在 ctx 带着
+// withStrictDelivery 时才报。
+var errClientChannelGone = errors.New("relay client channel is gone")
+
+type strictDeliveryKey struct{}
+
+// withStrictDelivery 标出一帧端口转发的投递：「没有客户端」也算没送到。
+func withStrictDelivery(ctx context.Context) context.Context {
+	return context.WithValue(ctx, strictDeliveryKey{}, true)
+}
 
 // errRemoteDeliveryFailed 是那个副本应答了：收件人在，但没写进去。
 var errRemoteDeliveryFailed = errors.New("relay destination could not write the frame")
@@ -62,7 +76,9 @@ type redisForwarder struct {
 	mu          sync.Mutex
 	attachments map[string]map[Peer]map[*attachedPeer]struct{}
 	consumers   map[string]context.CancelFunc
-	presence    map[string]context.CancelFunc
+	// delivered 与 attachments 同生同灭，见 deliveredFrames。
+	delivered map[string]*deliveredFrames
+	presence  map[string]context.CancelFunc
 
 	// 等待投递回执的帧。所有在途的帧共用一条回执队列和一个分发协程,见 dispatchAcks。
 	ackMu       sync.Mutex
@@ -82,6 +98,9 @@ type redisForwarder struct {
 	// deliveryWait 是等一帧投递回执的上限,默认 deliveryWaitTimeout。做成字段
 	// 只为让用例不必真的等满 —— 超时时长本身不是那些用例要钉的东西。
 	deliveryWait time.Duration
+
+	// settleWait 是一帧收尾的期限,见 settleTimeout。做成字段的理由同上。
+	settleWait time.Duration
 }
 
 // clientRoute 是「这条虚拟通道的浏览器连在哪个副本」的一份本地答案,以及它何时作废。
@@ -146,6 +165,7 @@ func NewRedisForwarder(config Config, redisClient *goredis.Client) Forwarder {
 		redis: redisClient, instanceID: config.InstanceID, ttl: ttl,
 		attachments:  make(map[string]map[Peer]map[*attachedPeer]struct{}),
 		consumers:    make(map[string]context.CancelFunc),
+		delivered:    make(map[string]*deliveredFrames),
 		presence:     make(map[string]context.CancelFunc),
 		ackWaiters:   make(map[string]chan error),
 		routes:       make(map[string]clientRoute),
@@ -153,6 +173,7 @@ func NewRedisForwarder(config Config, redisClient *goredis.Client) Forwarder {
 		now:          time.Now,
 		unreachable:  make(map[string]time.Time),
 		deliveryWait: deliveryWaitTimeout,
+		settleWait:   settleTimeout,
 	}
 }
 
@@ -185,6 +206,7 @@ func (f *redisForwarder) Attach(ctx context.Context, target Route, peer Peer, ch
 	f.mu.Lock()
 	if f.attachments[stream] == nil {
 		f.attachments[stream] = make(map[Peer]map[*attachedPeer]struct{})
+		f.delivered[stream] = newDeliveredFrames()
 	}
 	if peer == PeerDaemon {
 		// 同一(account, fingerprint, instance)只能有一条当前 daemon websocket。
@@ -310,13 +332,13 @@ func (f *redisForwarder) forwardToClient(ctx context.Context, target Route, chan
 			return err
 		}
 		if !found {
-			return nil
+			return channelGone(ctx)
 		}
 		// 重解析出来还是刚刚失败的那个副本:同一个答案、同一个死副本,不会有不同
 		// 的结果。再投一次只是白等一个投递超时。
 		if instanceID == failed {
 			if missing {
-				return nil // 那个副本说这条通道已经关了,只是登记还没来得及删
+				return channelGone(ctx) // 那个副本说这条通道已经关了,只是登记还没来得及删
 			}
 			return fmt.Errorf("relay client instance %q is unreachable", instanceID)
 		}
@@ -331,11 +353,20 @@ func (f *redisForwarder) forwardToClient(ctx context.Context, target Route, chan
 			f.forgetClientRoute(key)
 			continue
 		}
-		// 通道已经不在了是正常情况(浏览器刚关掉),不往上报。
 		if missing {
-			return nil
+			return channelGone(ctx)
 		}
 		return err
+	}
+	return nil
+}
+
+// channelGone 是「这条通道没有客户端」该怎么答。通常它是正常情况(浏览器刚关掉),不往上
+// 报。端口转发的帧例外:登记也可能只是续期断了一阵,客户端还在——不报,登记恢复之后的帧就
+// 会接在缺口后面送到。
+func channelGone(ctx context.Context) error {
+	if ctx.Value(strictDeliveryKey{}) != nil {
+		return errClientChannelGone
 	}
 	return nil
 }
@@ -349,13 +380,13 @@ func (f *redisForwarder) publishAndWait(ctx context.Context, target Route, peer 
 	// 登记必须早于 XAdd,否则回执可能先于收件人到达。
 	acked, release := f.registerAckWaiter(ack)
 	defer release()
-	// Redis Stream fields 只承载 server-internal 路由 metadata；frame 以 base64 保持
-	// opaque bytes，不是 Agentre RPC envelope，也不在这里解析 Protobuf。
+	// Redis Stream fields 只承载 server-internal 路由 metadata；raw 原样存帧字节，
+	// 它不是 Agentre RPC envelope，也不在这里解析 Protobuf。
 	// ackto 告诉收件方把回执推回哪条队列——一条帧永远带着它，少了它的帧是坏帧，
 	// 收件方按投递失败处理（见 decodeFrame）。
 	if _, err := f.redis.XAdd(ctx, &goredis.XAddArgs{Stream: stream, Values: map[string]any{
 		"peer": string(peer), "channel": channelID, "type": strconv.Itoa(messageType),
-		"frame": base64.RawStdEncoding.EncodeToString(frame), "ack": ack, "ackto": f.instanceID,
+		"raw": frame, "ack": ack, "ackto": f.instanceID,
 	}}).Result(); err != nil {
 		return fmt.Errorf("publish relay frame: %w", err)
 	}
@@ -499,8 +530,10 @@ func (f *redisForwarder) renewStream(ctx context.Context, stream string) {
 func (f *redisForwarder) consume(ctx context.Context, stream string) {
 	outage := &consumerOutage{stream: stream, instanceID: f.instanceID, now: f.now}
 	healthy := func() { outage.recovered(ctx) }
-	for ctx.Err() == nil {
-		err := f.consumeOnce(ctx, stream, healthy)
+	// 刚起的循环不重读：此刻还没确认的帧属于收了工的上一个循环，它正在收尾（见 settle），
+	// 再读一遍就投了两次。
+	for pending := false; ctx.Err() == nil; pending = true {
+		err := f.consumeOnce(ctx, stream, pending, healthy)
 		if err == nil {
 			return
 		}
@@ -602,17 +635,16 @@ func sleepContext(ctx context.Context, delay time.Duration) bool {
 }
 
 // consumeOnce 跑一轮消费,交回打断它的 Redis 错误;nil 表示 ctx 结束、正常收工。
-// 重新进入时 pending 从 true 起步,先把本消费者 PEL 里没确认的帧重读一遍。
+// 被打断后重新进入时 pending 为 true,先把本消费者 PEL 里没确认的帧重读一遍。
 //
 // 错误必须交回而不是就地咽掉:调用方要拿它记账并写进日志,否则一次故障在服务端的
 // 全部痕迹就只剩「每一帧都等满 deliveryWaitTimeout」。onHealthy 在每一次 Redis 正常
 // 应答之后调用,是「这段故障结束了」的唯一判据——建组成功不算数,那时读还没发生。
-func (f *redisForwarder) consumeOnce(ctx context.Context, stream string, onHealthy func()) error {
+func (f *redisForwarder) consumeOnce(ctx context.Context, stream string, pending bool, onHealthy func()) error {
 	if err := f.redis.XGroupCreateMkStream(ctx, stream, frameBusGroup, "0").Err(); err != nil && !goredis.HasErrorPrefix(err, "BUSYGROUP") {
 		return fmt.Errorf("create relay frame bus group: %w", err)
 	}
 	_ = f.redis.Expire(ctx, stream, f.ttl).Err()
-	pending := true
 	for {
 		select {
 		case <-ctx.Done():
@@ -649,7 +681,7 @@ func (f *redisForwarder) consumeOnce(ctx context.Context, stream string, onHealt
 				}
 				peer, channelID, messageType, frame, ack, ackTo, err := decodeFrame(message.Values)
 				if err == nil {
-					err = f.deliver(stream, peer, channelID, messageType, frame)
+					err = f.deliverOnce(stream, ack, peer, channelID, messageType, frame)
 				}
 				if err != nil {
 					// 本实例没有目标 websocket、目标写入失败或帧无法解码时，重试不会让当前
@@ -689,8 +721,19 @@ func (f *redisForwarder) refuseFrame(ctx context.Context, stream, messageID, ack
 	return f.acknowledgeFrame(ctx, stream, messageID, ack+suffix, ackTo)
 }
 
+// settle 交出一帧收尾用的 ctx：已经读到手的帧要处理完，不随消费循环一起取消。
+//
+// 最后一条通道关掉时循环被取消，可它挂在 Redis 上的读收不回来，最多还要挂满 consumerBlock，
+// 这期间新开的通道的帧照样归它。收尾用取消了的 ctx 就回不了执，发布方会等满超时、再把整条
+// stream 熔断。
+func (f *redisForwarder) settle(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), f.settleWait)
+}
+
 // dropFrame 删帧并确认组消费，**不**写投递回执。
 func (f *redisForwarder) dropFrame(ctx context.Context, stream, messageID string) error {
+	ctx, cancel := f.settle(ctx)
+	defer cancel()
 	_, err := f.redis.TxPipelined(ctx, func(pipe goredis.Pipeliner) error {
 		pipe.XDel(ctx, stream, messageID)
 		pipe.XAck(ctx, stream, frameBusGroup, messageID)
@@ -704,6 +747,8 @@ func (f *redisForwarder) dropFrame(ctx context.Context, stream, messageID string
 // ackTo 是发布方的实例 ID:推进它那条回执队列,发布方那个阻塞中的分发协程立刻醒来。
 // 两个参数都由 decodeFrame 保证非空——decodeFrame 不放进来坏帧。
 func (f *redisForwarder) acknowledgeFrame(ctx context.Context, stream, messageID, ack, ackTo string) error {
+	ctx, cancel := f.settle(ctx)
+	defer cancel()
 	_, err := f.redis.TxPipelined(ctx, func(pipe goredis.Pipeliner) error {
 		pipe.XDel(ctx, stream, messageID)
 		pipe.XAck(ctx, stream, frameBusGroup, messageID)
@@ -754,6 +799,7 @@ func (f *redisForwarder) detach(stream string, peer Peer, attachment *attachedPe
 	lastForStream := len(f.attachments[stream]) == 0
 	if lastForStream {
 		delete(f.attachments, stream)
+		delete(f.delivered, stream)
 		if cancel, ok := f.consumers[stream]; ok {
 			cancel()
 			delete(f.consumers, stream)
@@ -888,14 +934,11 @@ func decodeFrame(values map[string]any) (Peer, string, int, []byte, string, stri
 	if err != nil {
 		return "", "", 0, nil, "", "", fmt.Errorf("invalid relay frame type: %w", err)
 	}
-	encoded, ok := values["frame"].(string)
+	raw, ok := values["raw"].(string)
 	if !ok {
 		return "", "", 0, nil, "", "", errors.New("invalid relay frame payload")
 	}
-	frame, err := base64.RawStdEncoding.DecodeString(encoded)
-	if err != nil {
-		return "", "", 0, nil, "", "", fmt.Errorf("decode relay frame payload: %w", err)
-	}
+	frame := []byte(raw)
 	ack, ok := values["ack"].(string)
 	if !ok || ack == "" {
 		return "", "", 0, nil, "", "", errors.New("missing relay frame acknowledgement")

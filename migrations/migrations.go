@@ -176,6 +176,7 @@ func migrationList() []*gormigrate.Migration {
 		migration202612230701(),
 		migration202612240101PluginUIFiles(),
 		migration202612240102PluginPreinstalls(),
+		migration202612260101(),
 	)
 	return list
 }

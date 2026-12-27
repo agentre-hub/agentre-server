@@ -1,11 +1,11 @@
 import type { SessionSummary } from "@agentre-hub/agentre-wire";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode, type Ref } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   ArrowLeft,
   ChevronLeft,
-  GitPullRequestArrow,
+  LayoutGrid,
   Monitor,
   MoreHorizontal,
   Square,
@@ -131,12 +131,8 @@ export interface SessionDetailHeaderProps {
    */
   unreachable?: boolean;
   onRetry?: () => void;
-  /** 手机页头的「审阅」工具窗入口及待处理圆点。桌面端在右侧图标条渲染，不读它。 */
-  reviewButton?: {
-    open: boolean;
-    needsMe: boolean;
-    onToggle: () => void;
-  };
+  /** 「工具」入口：窗口放不下停靠时才给（手机、窄的会话区）；停靠时入口是图标条。 */
+  toolsButton?: ToolsButtonProps;
 }
 
 /** meta 行小头像要的那三样：与账号 Agent 清单（/v1/workspace/agents）同名同形。 */
@@ -378,7 +374,7 @@ function PhoneSessionHeader({
   syncing = false,
   unreachable = false,
   onRetry,
-  reviewButton,
+  toolsButton,
 }: SessionDetailHeaderProps) {
   const { t, i18n } = useTranslation();
   const { t: uiT } = useUiTranslation();
@@ -519,26 +515,7 @@ function PhoneSessionHeader({
         actions={
           <>
             <SessionConnectionIndicator status={status} barOnly />
-            {reviewButton ? (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="relative size-11 cursor-pointer"
-                aria-label={t("reviews.side.tabLabel")}
-                aria-pressed={reviewButton.open}
-                data-testid="tool-window-btn-review"
-                onClick={reviewButton.onToggle}
-              >
-                <GitPullRequestArrow aria-hidden="true" className="size-5" />
-                {reviewButton.needsMe ? (
-                  <span
-                    data-testid="tool-window-dot-review"
-                    aria-hidden="true"
-                    className="absolute top-2 right-2 size-2 rounded-full bg-primary"
-                  />
-                ) : null}
-              </Button>
-            ) : null}
+            {toolsButton ? <ToolsButton {...toolsButton} touch /> : null}
             <Button
               variant="ghost"
               size="icon-sm"
@@ -602,6 +579,59 @@ function PhoneSessionHeader({
   );
 }
 
+interface ToolsButtonProps {
+  ref: Ref<HTMLButtonElement>;
+  /** 弹层开着。 */
+  open: boolean;
+  /** 有窗口要留意：按钮上带圆点。 */
+  alert: boolean;
+  onOpen: () => void;
+}
+
+function ToolsButton({
+  ref,
+  open,
+  alert,
+  onOpen,
+  touch = false,
+}: ToolsButtonProps & { touch?: boolean }) {
+  const { t: uiT } = useUiTranslation();
+  const label = uiT("toolWindowSheet.title");
+  const alertLabel = uiT("toolWindowSheet.alert");
+  const alertId = useId();
+  return (
+    <Button
+      ref={ref}
+      variant="ghost"
+      size="icon-sm"
+      className={cn("relative cursor-pointer", touch && "size-11")}
+      aria-label={label}
+      aria-haspopup="dialog"
+      aria-expanded={open}
+      aria-describedby={alert ? alertId : undefined}
+      data-testid="session-tools-button"
+      onClick={onOpen}
+    >
+      <LayoutGrid aria-hidden="true" className={touch ? "size-5" : "size-4"} />
+      {alert ? (
+        <>
+          <span
+            data-testid="session-tools-alert"
+            aria-hidden="true"
+            className={cn(
+              "absolute size-2 rounded-full bg-status-waiting",
+              touch ? "top-2 right-2" : "top-0.5 right-0.5",
+            )}
+          />
+          <span id={alertId} className="sr-only">
+            {alertLabel}
+          </span>
+        </>
+      ) : null}
+    </Button>
+  );
+}
+
 /**
  * 主对话那一轮之外还有 AI 在干活（子代理、派出去的任务）。状态同样是「运行中」，但没有轮次
  * 可停，所以不并进 `running`。
@@ -635,6 +665,7 @@ function DesktopSessionHeader({
   stopping,
   unreachable = false,
   onRetry,
+  toolsButton,
 }: SessionDetailHeaderProps) {
   const { t, i18n } = useTranslation();
   const bgRunning = agentsWorking(identity);
@@ -858,6 +889,7 @@ function DesktopSessionHeader({
                 {t("session.abort")}
               </Button>
             )}
+            {toolsButton ? <ToolsButton {...toolsButton} /> : null}
             {/* 更多操作。形态跟桌面端 chat-panel-header 同一套：**点击**打开的下拉。
                 右键那份在左栏的行上（SessionIndex 的 RowContextMenu），而右栏正读着
                 这条对话时没有「哪一行」可点。

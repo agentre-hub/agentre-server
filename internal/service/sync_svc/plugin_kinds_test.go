@@ -49,6 +49,9 @@ func TestPush_GivenPluginSourcePluginMaxWebAppAndAgent_ThenAllAccepted(t *testin
 	webAppPayload, err := json.Marshal(syncwire.WebAppPayload{
 		Name: "Big Calculator",
 		HTML: strings.Repeat("a", syncwire.MaxWebAppHTMLBytes),
+
+		Panel:     syncwire.DefaultAppPanel(),
+		Shareable: true,
 	})
 	require.NoError(t, err)
 

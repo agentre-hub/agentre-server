@@ -593,7 +593,11 @@ overflow-y-auto px-4 py-5 md:px-8 md:py-6`; each page owns its own `mx-auto w-fu
 max-w-[1200px]` column inside it. Pages that fill the sheet themselves pass **`flush`**:
 `main` then drops its padding and its scrollbar (`overflow-hidden`) and the page bands the
 space itself. Chat, Issues, Org and the full-screen session detail do this — that, not a
-negative margin, is how they sit flush against the sheet's edges.
+negative margin, is how they sit flush against the sheet's edges. A page that draws its own
+sheet marks its root **`data-own-sheet`**: on desktop the shell then drops its background,
+radius, shadow and margin (`has-[[data-own-sheet]]:…`) and leaves the bare chrome. Only the
+open conversation does this, because its tool windows sit beside the conversation as sheets
+of their own; loading and not-found keep the shell's sheet.
 
 ### The phone's bottom menu
 
@@ -819,7 +823,7 @@ The desktop form fills the shell's work area (`AppShell` gets `flush ownHeader` 
   Viewing a saved conversation opens `/chat/:conversationId` as a full-screen detail page
   (`AppShell immersive`, no TopBar, safe-area insets in `main`). The new-chat
   draft also renders immersive when accessed on mobile. The phone session header is one row
-  — back · 1-line title · ⋯ — with a subtitle 「● status · Agent · machine」; there is no stop
+  — back · 1-line title · 工具 · ⋯ — with a subtitle 「● status · Agent · machine」; there is no stop
   button in it (stop, approvals and the read-only strip for an offline or removed device live in the bottom dock), and
   ⋯ opens the 「对话信息」 `DialogShell` (project, runs on, model, last active; copy id,
   delete). Loading / not-found / error states keep a back link through the header.
@@ -866,7 +870,10 @@ bottom 888).
   `aria-modal` dialog role. Opening a file pushes one same-URL history entry with a marker in
   `location.state`. The back button and system `popstate` both close only the layer and keep
   the conversation tabs; closing the last tab pops that entry. A stale marker with no tabs
-  counts as closed. Desktop keeps the 420px right column and adds no history entries.
+  counts as closed. Desktop puts the preview in a right column inside the conversation's sheet and adds no
+  history entries: 420px, at most 60% of that sheet, always leaving the conversation 280px;
+  when the sheet is under 560px (tool windows dragged wide) the preview covers the
+  conversation until its tab is closed.
   A message you just sent is in the transcript at once, before `runtime.run` answers: its
   row is drawn by `PendingSendBubble state="sending"` (through `Transcript`'s
   `sendingRow`), the typing dots follow it and the header turns Running; Stop is offered
@@ -881,6 +888,71 @@ only once `runtime.run` answers, since before that there is no turn to stop. The
   end. See below. Approvals are **not** repeated
   here: the transcript already renders the card, and `interactiveRequestIds` dedupes the two
   sources.
+
+### The conversation's right sidebar
+
+Where there is room the conversation is wrapped in the shared tool window skeleton
+(`ToolWindowLayout`): the icon strip on the chrome at the far right, windows docked on the
+right or at the bottom, floating, or maximised. The skeleton, menus and window contents
+belong to the shared package; `components/session/toolwindows/` holds only what is the
+console's:
+
+- **`index.tsx` — `useConsoleToolWindows(session)`** is the one list of windows, used by the
+  strip and by the header's 「工具」 picker. A window is one file exporting `useXxxWindow(session)`,
+  registered there. Outline, review and session info read only saved conversation content,
+  so they work with the device offline. A window whose data is
+  not wired is not listed — no placeholder.
+- **`session.ts` — `ConsoleToolWindowSession`** is everything `SessionDetailView` hands over.
+  Window contents take props, not context: kept-alive content renders in a layer above the
+  routes and cannot see the page's context.
+- **`summary-query.ts` — `refreshCwd()`**: the session's directory can change on the desktop
+  without a notification, so a window asks for it right before it reads. Concurrent and
+  back-to-back asks share one request, including the ones the page makes on open, reconnect
+  and turn end; when answers arrive out of order the latest question wins. An empty answer
+  means the directory is gone — never fall back to the old one. Changes and Directory get all
+  of this from `useSessionWorkspacePort` (`workspace.ts`). Terminal asks when a tab is opened:
+  the tab stays in that directory, and without one no tab opens. Web preview uses no directory.
+- **`app-panels.tsx` — `useAppPanels(session)`** adds the apps the user put beside the
+  conversation, one window each, plus the 「添加应用」 button and picker. Which apps, their
+  place and their device are kept in this browser per account and project; conversations
+  without a project share one set. `lib/appPanelsPort.ts` is the host port. A program app is
+  embedded only when `/v1/auth/me` says port forwarding is on and same-site with the page
+  address, because the browser drops the forward cookie in a cross-site frame; otherwise the
+  panel opens it in a new tab, or, with forwarding off, sends an administrator to the network
+  settings. Web apps come from the account and need no device. The forwarded address is as
+  good as a session: never log it, store it or put it in another DOM attribute.
+- **`layout.ts`** stores the layout in this browser (`agentre.console.toolWindowLayout`), one
+  for all conversations; the right side is remembered separately for conversations without a
+  project. Default order, slots and the windows open on the first visit match the desktop app:
+  Changes above Directory for a conversation with a project, nothing for one without.
+  A saved window that is not in the list keeps its record without being shown.
+- **Shortcuts** are bound only where browsers do not claim the keys: with focus in a window,
+  `Esc` returns to the composer and `⇧⌘'` / `Ctrl+Shift+'` maximises. The rest of the desktop
+  set is not bound (`ConsoleToolWindowLayout.tsx` lists which browser feature owns each).
+- **`KeepAliveProvider` sits above the routes** in `App.tsx`: switching conversations blanks
+  the detail before the next one mounts, and leaving `/chat` unmounts the page, so anywhere
+  lower would drop embedded pages. `AccountContent` removes kept content the moment the
+  account signs out or changes.
+
+Session info shows what is known and omits the rest: the pinned engine profile, carried
+memory and working location are never sent to the browser; turn count and total usage appear
+only once the whole history is loaded.
+
+**Docked or full screen is decided by the conversation area, not the viewport**
+(`toolwindows/surface.ts`). Below 618px — 360 for a readable conversation, 220 for the
+narrowest right window, 38 for the strip — and always on a phone, the strip and docked windows
+give way to 「工具」 in the header, with a dot when a window needs attention. It opens the shared
+`ToolWindowSheet`; picking a window fills the screen with the shared `ToolWindowScreen`, whose
+header can switch to another one. Nothing opens by itself in this form. Crossing the boundary
+keeps the conversation mounted: docked windows keep their record and return when there is room,
+a maximised one becomes the full-screen one, and a full-screen one docks.
+
+- The picker and the window are one `useBackDismiss` layer each, so the back key closes the
+  picker, then the window, then leaves the conversation. Open state lives in memory only;
+  `useDropOrphanLayers` removes the entry a refresh or the forward key lands on.
+- An action that needs the conversation (jump to a message, open a file) closes the window
+  first — `useReturningSession` in `index.tsx`, so a window does not handle it.
+- A window whose id starts with `app:` is listed in the picker's 「应用」 group.
 
 ### The composer
 

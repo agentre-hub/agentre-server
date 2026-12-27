@@ -422,6 +422,21 @@ func TestListLiveByFingerprint_GivenFingerprint_ThenOnlyLiveRowsOfThoseKinds(t *
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
+// 派发记录按会话取：两端任一端是它就算，账号、类型与存活三个条件都在语句里。
+func TestListSessionDispatches_GivenAConversation_ThenEitherEndMatchesWithinTheAccount(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+
+	mock.ExpectQuery(regexp.QuoteMeta("WHERE user_id=? AND kind=? AND deleted_at=0 AND "+
+		"(payload->>'$.dispatcher_conversation_id'=? OR payload->>'$.dispatched_conversation_id'=?) ORDER BY id ASC")).
+		WithArgs(int64(7), syncwire.KindSessionDispatch, "conv-1", "conv-1").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "sync_id"}).AddRow(int64(3), "d-1"))
+
+	got, err := NewSyncObject().ListSessionDispatches(ctx, 7, "conv-1")
+	assert.NoError(t, err)
+	assert.Len(t, got, 1)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
 // 上报组整份替换：先清掉这台设备的旧清单，再写新的。两步跟着**调用方**的那个事务走
 // ——中途失败会让服务端的清单空掉，而调用方还要在同一段事务里清默认设备。自己再开一个
 // 事务（gorm 会套成 SAVEPOINT）既不是另一个事务边界，也让「删了却写不进去」的那一半

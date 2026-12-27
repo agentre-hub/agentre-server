@@ -194,11 +194,13 @@ export default function SessionFilePreviewColumn({
   return (
     <aside
       data-testid="session-file-preview"
-      // 420 定宽、不可拖（上游规格决策 8：详情列 896 = 转录 476 + 预览 420）。
+      // 420 宽、不可拖（上游规格决策 8：详情列 896 = 转录 476 + 预览 420）。右侧工具窗
+      // 拉宽后编辑区变窄：这一列最多占六成，且给对话至少留 280px；连两边各 280px 都放不下
+      // 时盖住对话，关掉标签就回来（容器 session-body 在 SessionDetailView 的分栏上）。
       //
       // 与转录同在一张内容页上：靠一块填充分开，不画左边线（规格 2026-10-15
       // 「无边框改版」）。
-      className="flex w-[420px] shrink-0 flex-col overflow-hidden bg-field-fill"
+      className="flex w-[420px] max-w-[min(60%,calc(100%-280px))] shrink-0 flex-col overflow-hidden bg-field-fill @max-[560px]/session-body:absolute @max-[560px]/session-body:inset-0 @max-[560px]/session-body:z-10 @max-[560px]/session-body:w-full @max-[560px]/session-body:max-w-none @max-[560px]/session-body:bg-sheet"
     >
       {panel}
     </aside>

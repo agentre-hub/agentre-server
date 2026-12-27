@@ -23,6 +23,9 @@ const BACK_DISMISS_STATE_KEY = "agentreBackDismiss";
  */
 let pendingPop: { key: string } | null = null;
 
+/** 正在退掉的那条没人认的记号（见 useDropOrphanLayers）：落地之前不再退第二次。 */
+let orphanPop: string | null = null;
+
 interface Entry {
   level: number;
   landed: boolean;
@@ -86,13 +89,17 @@ function canHandOver(ref: EntryRef, here: Location): boolean {
  *     不再多退一格；
  *   - 浮层开着时页面自己 replace 了地址（换筛选、换范围；记号随之被换掉）：浮层
  *     不是被返回键关的，留着；历史收回成「新地址 + 记号」两格，不多一条；
- *   - 桌面宽度从不碰 history。
+ *   - 桌面宽度从不碰 history；按别的条件换成整屏形态的浮层自己给 `enabled`。
  *
  * 与 useFilePreviewLayer 同一路子（location.state 里的记号 + navigate(-1)）；
  * 记号用 ref 跟着，所以 StrictMode 下挂载时的「装、卸、再装」不会压出两条。
  */
-export function useBackDismiss(open: boolean, close: () => void): void {
-  const enabled = useIsMobile();
+export function useBackDismiss(
+  open: boolean,
+  close: () => void,
+  enabled?: boolean,
+): void {
+  const isMobile = useIsMobile();
   const location = useLocation();
   const navigationType = useNavigationType();
   const navigate = useNavigate();
@@ -134,7 +141,7 @@ export function useBackDismiss(open: boolean, close: () => void): void {
     [navigate],
   );
 
-  const active = open && enabled;
+  const active = open && (enabled ?? isMobile);
   useLayoutEffect(() => {
     const here = locationRef.current;
     if (active) {
@@ -292,6 +299,32 @@ export function useBackDismiss(open: boolean, close: () => void): void {
       }
     }
   }, [layer, location, navigationType, navigate, push]);
+}
+
+/**
+ * 收掉没有浮层认领的记号。浮层的开关只在内存里：开着时刷新、关掉后又按前进、从别的页
+ * 退回来，都会站到一条记号上而浮层并没开，不收的话多按一次返回才动。退到眼下真开着的
+ * 那一层为止。由会话页调用一次。
+ */
+export function useDropOrphanLayers(): void {
+  const location = useLocation();
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (orphanPop !== location.key) orphanPop = null;
+    const layer = backDismissLayerOf(location.state);
+    if (layer === 0 || orphanPop !== null || pendingPop?.key === location.key)
+      return;
+    let top = 0;
+    for (const { current: entry } of liveEntries) {
+      if (!entry) continue;
+      // 那一层正在自己调整历史。
+      if (entry.deferred || entry.collapse || entry.adopt !== undefined) return;
+      top = Math.max(top, entry.level);
+    }
+    if (layer <= top) return;
+    orphanPop = location.key;
+    void navigate(top - layer);
+  }, [location, navigate]);
 }
 
 /**

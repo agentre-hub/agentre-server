@@ -2,7 +2,6 @@ package relay_svc
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"maps"
 	"slices"
@@ -376,7 +375,7 @@ func TestRedisForwarderMalformedFrameIsDeletedAndAcknowledgedWithoutDeliveryAck(
 	_, err = client.XAdd(context.Background(), &goredis.XAddArgs{
 		Stream: stream,
 		Values: map[string]any{
-			"peer": "invalid", "channel": "", "type": "2", "frame": "frame", "ack": ack,
+			"peer": "invalid", "channel": "", "type": "2", "raw": "request", "ack": ack,
 		},
 	}).Result()
 	require.NoError(t, err)
@@ -405,7 +404,7 @@ func TestRedisForwarderFrameWithoutAcknowledgementDestinationIsNeverReportedAsDe
 	add := func(frame, ack string, extra map[string]any) {
 		values := map[string]any{
 			"peer": string(PeerDaemon), "channel": "channel-1", "type": "2",
-			"frame": base64.RawStdEncoding.EncodeToString([]byte(frame)), "ack": ack,
+			"raw": frame, "ack": ack,
 		}
 		maps.Copy(values, extra)
 		require.NoError(t, client.XAdd(context.Background(), &goredis.XAddArgs{Stream: stream, Values: values}).Err())
@@ -822,13 +821,11 @@ func TestRedisForwarderRecoversPendingFrameWhenAcknowledgementTransactionFails(t
 			context.Background(), route, PeerClient, "", 2, []byte("request"))
 	}()
 
-	for delivery := 1; delivery <= 2; delivery++ {
-		select {
-		case received := <-writer.frames:
-			require.Equal(t, []byte("request"), received.frame)
-		case <-time.After(time.Second):
-			t.Fatalf("pending relay frame was not delivered for attempt %d", delivery)
-		}
+	select {
+	case received := <-writer.frames:
+		require.Equal(t, []byte("request"), received.frame)
+	case <-time.After(time.Second):
+		t.Fatal("relay frame was not delivered")
 	}
 	select {
 	case <-hook.failed:
@@ -842,6 +839,7 @@ func TestRedisForwarderRecoversPendingFrameWhenAcknowledgementTransactionFails(t
 		t.Fatal("forward did not recover after the transient acknowledgement failure")
 	}
 	requireRelayStreamDrained(t, clientB, streamKey(route))
+	require.Empty(t, writer.frames, "重读只该补上回执，不能把同一帧再投一次")
 }
 
 // 消费循环的生命周期是「本实例还有 websocket 附着在这条 stream 上」，由 detach

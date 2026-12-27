@@ -97,7 +97,12 @@
                       "agent-1"
                     ]
                   },
-                  "entry": "/"
+                  "entry": "/",
+                  "panel": {
+                    "default_slot": "",
+                    "follow": false
+                  },
+                  "shareable": false
                 }
               ]
             }

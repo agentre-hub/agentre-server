@@ -118,6 +118,7 @@ interface FixtureOptions {
   devices?: (typeof desktopDevice)[];
   pendingAgentAccess?: boolean;
   webHtml?: string;
+  webShareable?: boolean;
   shareContentSha256?: string;
   shareStatus?: "on" | "off";
   shares?: Record<string, unknown>[];
@@ -228,6 +229,7 @@ function setupApi(opts: FixtureOptions = {}) {
               icon: "calculator",
               html: webHtml,
               origin_conversation_id: "conv-1",
+              shareable: opts.webShareable,
             },
           },
         ],
@@ -436,6 +438,22 @@ describe("Console Apps page (/apps, /apps/:appId, /apps/web/:appId)", () => {
     expect(screen.queryByText(/local directory|登记本地目录/i)).toBeNull();
   });
 
+  it("从别处带着「先看设置」过来：直接停在设置页签", async () => {
+    setupApi();
+    window.history.replaceState(
+      { usr: { appTab: "settings" } },
+      "",
+      `/apps/${encodeURIComponent(encodeProgramAppId("fp-desktop", "status-panel"))}`,
+    );
+    render(
+      <ThemeProvider>
+        <App />
+      </ThemeProvider>,
+    );
+    const tab = await screen.findByRole("tab", { name: "Settings" });
+    expect(tab.getAttribute("aria-selected")).toBe("true");
+  });
+
   it("opens a running program app in a new tab synchronously before awaiting APP_OPEN + port-forward link", async () => {
     setupApi();
     const callOrder: string[] = [];
@@ -498,6 +516,15 @@ describe("Console Apps page (/apps, /apps/:appId, /apps/web/:appId)", () => {
     const frame = await screen.findByTitle("Cost Calc");
     expect(frame.tagName).toBe("IFRAME");
     expect(frame.getAttribute("sandbox")).toContain("allow-scripts");
+  });
+
+  it("hides every share entry for an app that does not allow sharing", async () => {
+    setupApi({ shareStatus: "on", webShareable: false });
+    renderAt("/apps/web-calc");
+
+    await screen.findByText("Cost Calc");
+    await screen.findByRole("link", { name: /Open in new tab/i });
+    expect(screen.queryByRole("button", { name: /share|分享/i })).toBeNull();
   });
 
   it("supports web app share outdated detection and content snapshot refresh in ShareDialog", async () => {
@@ -981,6 +1008,7 @@ describe("Console Apps page (/apps, /apps/:appId, /apps/web/:appId)", () => {
     await act(async () => {
       window.dispatchEvent(
         new MessageEvent("message", {
+          origin: "null",
           data: {
             jsonrpc: "2.0",
             id: 1,

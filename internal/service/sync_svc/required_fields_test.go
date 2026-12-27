@@ -64,6 +64,8 @@ func TestPush_GivenDeletionsWithoutAPayload_ThenRequiredFieldsDoNotApply(t *test
 	m.state.EXPECT().NextVersion(gomock.Any(), testUserID, int64(len(items))).Return(int64(len(items)), nil)
 	var saved []*sync_entity.SyncObject
 	captureCreateBatch(m, &saved)
+	// 删任务连带它的会话关联，这里一条都没有。
+	m.object.EXPECT().ListByKinds(gomock.Any(), testUserID, []string{syncwire.KindSessionIssueLink}).Return(nil, nil)
 
 	out, err := svc.Push(ctx, PushInput{UserID: testUserID, DeviceID: testDeviceID, Items: items})
 

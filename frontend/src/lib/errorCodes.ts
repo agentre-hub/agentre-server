@@ -169,6 +169,8 @@ export const APP_SHARE_CODES = {
   AppShareInvalidExpiry: 31506,
   /** 分享密码超过 72 字节上限。 */
   AppSharePasswordTooLong: 31507,
+  /** 应用自己声明不允许分享。 */
+  AppShareNotAllowed: 31508,
 } as const;
 
 /**

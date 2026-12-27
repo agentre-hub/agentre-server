@@ -165,7 +165,7 @@ type IssueBoardSvc interface {
 	UpdateIssue(ctx context.Context, in IssueWriteInput) (*workspace_svc.OrgWriteResult, error)
 	// MoveIssue 拖一张卡：改 stage 与 position，关闭时刻随 stage 推导。
 	MoveIssue(ctx context.Context, in IssueMoveInput) (*workspace_svc.OrgWriteResult, error)
-	// DeleteIssue 落墓碑，并把这张卡身上的标签关联一并落。
+	// DeleteIssue 落墓碑，并把这张卡身上的标签关联与会话关联一并落。
 	DeleteIssue(ctx context.Context, userID int64, syncID string) (*workspace_svc.OrgWriteResult, error)
 	CreateLabel(ctx context.Context, in LabelWriteInput) (*workspace_svc.OrgWriteResult, error)
 	UpdateLabel(ctx context.Context, in LabelWriteInput) (*workspace_svc.OrgWriteResult, error)
