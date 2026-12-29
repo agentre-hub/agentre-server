@@ -1,8 +1,15 @@
+import type { ComponentPropsWithRef } from "react";
 import { NavLink } from "react-router-dom";
 import type { LucideIcon } from "lucide-react";
 
 import { NavBadge } from "@/components/console/NavBadge";
-import { cn } from "@agentre-hub/agentre-ui";
+import {
+  cn,
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@agentre-hub/agentre-ui";
 
 /**
  * 控制台导航项（Pencil 正式组件 ZC7pI NavItem）。
@@ -17,19 +24,34 @@ import { cn } from "@agentre-hub/agentre-ui";
  *   - 文案退成 sr-only 而不是删掉——图标不是名字，链接的可访问名不能因为
  *     视觉上收窄就没了；
  *   - badge 挪到图标角上：它是这条栏上唯一会变的东西，收窄不该把它变没；
- *   - meta（设备在线/全部）进 title：一行 mono 数字在 56px 里排不下，
+ *   - meta（设备在线/全部）进悬浮说明：一行 mono 数字在 56px 里排不下，
  *     但「丢掉」和「换个地方说」是两回事。
+ *
+ * 收起后的说明用共享包的 Tooltip、不等待：11 个图标光看认不全，浏览器自带的 title
+ * 要停近一秒才出来。展开时文案就在旁边，不再弹一遍。
  */
-export function ConsoleNavItem({
-  to,
-  label,
-  Icon,
-  badge,
-  badgeLabel,
-  meta,
-  collapsed = false,
-  touch = false,
-}: {
+export function ConsoleNavItem(props: ConsoleNavItemProps) {
+  if (!props.collapsed) return <NavItemLink {...props} />;
+  const { label, badge, badgeLabel, meta } = props;
+  const notes = [badge ? badgeLabel : null, meta].filter(Boolean).join(" ");
+  return (
+    <TooltipProvider delayDuration={0}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <NavItemLink {...props} />
+        </TooltipTrigger>
+        <TooltipContent side="right" className="px-2.5 py-1.5">
+          <span className="font-medium">{label}</span>
+          {notes ? (
+            <span className="text-muted-foreground"> {notes}</span>
+          ) : null}
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  );
+}
+
+interface ConsoleNavItemProps {
   to: string;
   label: string;
   Icon: LucideIcon;
@@ -43,15 +65,26 @@ export function ConsoleNavItem({
   collapsed?: boolean;
   /** 管理后台手机抽屉里的一档：行高 44px（触屏命中区），其余不变。 */
   touch?: boolean;
-}) {
+}
+
+/**
+ * 链接本体。`rest` 接的是 TooltipTrigger 递下来的事件与 aria-describedby。className 在
+ * 这里面定：NavLink 的 className 是函数，写在 Trigger 的直接子元素上会被它拼成字符串。
+ */
+function NavItemLink({
+  to,
+  label,
+  Icon,
+  badge,
+  badgeLabel,
+  meta,
+  collapsed = false,
+  touch = false,
+  ...rest
+}: ConsoleNavItemProps &
+  Omit<ComponentPropsWithRef<typeof NavLink>, keyof ConsoleNavItemProps>) {
   return (
-    <NavLink
-      to={to}
-      // 收起后鼠标停上去才说得出这是哪一项；展开时文案就在旁边，再挂一个
-      // title 只会在光标下重复一遍。
-      title={collapsed ? [label, meta].filter(Boolean).join(" ") : undefined}
-      className={navItemClass(collapsed, touch)}
-    >
+    <NavLink {...rest} to={to} className={navItemClass(collapsed, touch)}>
       <Icon className="size-[17px] shrink-0" aria-hidden="true" />
       <span
         className={cn(
@@ -64,6 +97,7 @@ export function ConsoleNavItem({
       <NavBadge
         count={badge}
         label={badgeLabel}
+        nativeHint={!collapsed}
         className={cn(
           collapsed && "absolute right-0.5 top-0 h-[15px] min-w-[15px] px-1",
         )}

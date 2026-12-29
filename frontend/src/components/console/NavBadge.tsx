@@ -17,16 +17,19 @@ import { cn } from "@agentre-hub/agentre-ui";
 export function NavBadge({
   count,
   label,
+  nativeHint = true,
   className,
 }: {
   count?: number | null;
   label?: string | null;
+  /** 外层已经有自己的悬浮说明时关掉 `title`，否则同一处会弹两个。 */
+  nativeHint?: boolean;
   className?: string;
 }) {
   if (typeof count !== "number" || count <= 0) return null;
   return (
     <span
-      title={label ?? undefined}
+      title={(nativeHint && label) || undefined}
       className={cn(
         "flex h-[17px] min-w-[17px] shrink-0 items-center justify-center rounded-full",
         "bg-status-waiting px-1.5 text-3xs font-semibold text-status-waiting-foreground",

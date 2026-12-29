@@ -12,13 +12,13 @@
  *   - 旁白不得成为组件：渲染任意共享组件都不应带出设计旁白文案。
  */
 import { statusConfig } from "@agentre-hub/agentre-ui";
-import { render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import i18n from "@/i18n";
 import { ApiError } from "@/lib/api";
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Gauge, Laptop, LayoutDashboard, ListFilter } from "lucide-react";
 
 import { edgeClasses } from "./helpers/edge-classes";
@@ -272,7 +272,7 @@ describe("ConsoleNavItem（ZC7pI）", () => {
 
       文案 → sr-only：图标不是名字。视觉上收窄之后链接的可访问名要是也没了，
              读屏用户看到的就是六个「link」。
-      meta → title：一行 mono 数字在 56px 里排不下，但「丢掉」和「换个地方说」
+      meta → 悬浮说明：一行 mono 数字在 56px 里排不下，但「丢掉」和「换个地方说」
              不是一回事。
       badge → 图标角上：它是这条栏上唯一会变的东西。
   */
@@ -285,7 +285,64 @@ describe("ConsoleNavItem（ZC7pI）", () => {
     expect(within(link).getByText("Overview").className).toContain("sr-only");
     // meta 不再占一行，改由悬浮说明承接。
     expect(screen.queryByText("2/3")).toBeNull();
-    expect(link.getAttribute("title")).toBe("Overview 2/3");
+    fireEvent.focus(link);
+    expect(screen.getByRole("tooltip").textContent).toBe("Overview 2/3");
+  });
+
+  /*
+    图标栏上的 11 个图标光看认不全，名字得一停就出来。浏览器自带的 title 要等
+    近一秒，而且样式不由我们定；换成共享包的 Tooltip，不等待。
+  */
+  describe("collapsed 的悬浮说明", () => {
+    afterEach(() => vi.useRealTimers());
+
+    const hover = (el: Element) => {
+      fireEvent.pointerMove(el, { pointerType: "mouse" });
+      act(() => void vi.advanceTimersByTime(0));
+    };
+
+    it("鼠标一停就显示名称，不等浏览器自带提示的那一下", () => {
+      vi.useFakeTimers();
+      renderNav({ route: "/chat", to: "/overview", collapsed: true });
+      const link = screen.getByRole("link", { name: "Overview" });
+      expect(screen.queryByRole("tooltip")).toBeNull();
+
+      hover(link);
+
+      expect(screen.getByRole("tooltip").textContent).toBe("Overview");
+    });
+
+    it("说得出角标数的是什么；同一处不再叠一个浏览器自带提示", () => {
+      vi.useFakeTimers();
+      const { container } = renderNav({
+        route: "/chat",
+        to: "/home",
+        collapsed: true,
+        badge: 3,
+        badgeLabel: "3 things need you",
+      });
+
+      hover(screen.getByRole("link", { name: /^Overview/ }));
+
+      expect(screen.getByRole("tooltip").textContent).toBe(
+        "Overview 3 things need you",
+      );
+      expect(container.querySelector("[title]")).toBeNull();
+    });
+
+    it("选中态照旧：包了一层说明不影响 active 的样式与 aria-current", () => {
+      renderNav({ route: "/overview", collapsed: true });
+      const link = screen.getByRole("link", { name: "Overview" });
+      expect(link.getAttribute("aria-current")).toBe("page");
+      expect(link.className).toContain("bg-raised");
+    });
+
+    it("展开时不弹：文案就在旁边", () => {
+      vi.useFakeTimers();
+      renderNav({ route: "/chat", to: "/overview" });
+      hover(screen.getByRole("link", { name: "Overview" }));
+      expect(screen.queryByRole("tooltip")).toBeNull();
+    });
   });
 
   it("collapsed 的 badge 挪到图标角上，数字本身不变", () => {

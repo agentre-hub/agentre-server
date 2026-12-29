@@ -664,9 +664,8 @@ describe("桌面 SideNav 收起", () => {
     expect(screen.queryByText("Console")).toBeNull();
     expect(screen.queryByText("2/3")).toBeNull();
     // 但在线/全部不是被丢掉，而是收进那一项的悬浮说明里。
-    expect(
-      screen.getByRole("link", { name: /^Devices/ }).getAttribute("title"),
-    ).toBe("Devices 2/3");
+    fireEvent.focus(screen.getByRole("link", { name: /^Devices/ }));
+    expect(screen.getByRole("tooltip").textContent).toBe("Devices 2/3");
     // 「N 件事等你」照挂：它是这条栏上唯一会变的东西，收窄不该把它变没。
     expect(await within(home()).findByText("2")).toBeTruthy();
   });
