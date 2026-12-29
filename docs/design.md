@@ -31,7 +31,7 @@ alias of the same name would silently shadow the package's.
 --subtle-foreground             the third text level, below muted
 --border / --border-strong / --input
 --destructive / --destructive-foreground / --destructive-soft
---status-running / -bg, --status-waiting / -bg / -foreground, --status-idle, --status-error
+--status-running / -bg, --status-waiting / -bg / -foreground / -badge, --status-idle, --status-error
 --code-surface / --code-foreground / --code-muted-foreground
 --chrome / --sheet / --raised   the surface ladder: the frame, the work page, the selected item
 --sheet-shadow                  the work page's lift (light theme only)  → content-sheet
@@ -182,8 +182,9 @@ Two groups do not line up, and both are intentional:
   from the shared package, and `--code-surface` keeps only the command/hook output
   surfaces. `--sidebar` still exists in the package for the desktop's own sidebar family,
   but no console surface is drawn on it. `warn-fg` has its own token,
-  `--status-waiting-foreground`, the dark-brown text on the amber badge, shared by
-  `NavBadge` and the unread chip.
+  `--status-waiting-foreground`, the near-black text on an amber fill. `NavBadge` fills with
+  `--status-waiting-badge`, the bright amber in both themes: light `--status-waiting` is
+  darkened for small dots and reads as brown over a badge.
 - `--heat-0`…`--heat-4` are also shared-package tokens. The heatmap itself is the shared
   package's `Heatmap`; it paints an empty day with `bg-button-fill`, which follows the
   surface under it, and levels 1–4 with `bg-heat-1…4`.

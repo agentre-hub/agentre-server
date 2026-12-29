@@ -345,6 +345,13 @@ describe("ConsoleNavItem（ZC7pI）", () => {
     });
   });
 
+  it("badge 用计数角标自己的亮琥珀，不用为小圆点压深过的那一档", () => {
+    renderNav({ route: "/chat", badge: 3 });
+    const classes = screen.getByText("3").className.split(" ");
+    expect(classes).toContain("bg-status-waiting-badge");
+    expect(classes).not.toContain("bg-status-waiting");
+  });
+
   it("collapsed 的 badge 挪到图标角上，数字本身不变", () => {
     renderNav({ route: "/chat", collapsed: true, badge: 3 });
 
