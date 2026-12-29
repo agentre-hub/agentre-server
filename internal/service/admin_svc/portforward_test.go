@@ -171,3 +171,12 @@ func TestClosePortForward_GivenAlreadyClosed_Then404AndTheAuditRollsBack(t *test
 	requireHTTPError(t, err, http.StatusNotFound, code.NotFound)
 	assert.Equal(t, []string{hubtest.TxBegin, hubtest.TxRollback}, txlog.Events())
 }
+
+func TestForwardAddress_GivenSameLabelPattern(t *testing.T) {
+	prev := runtimesettings.Current()
+	t.Cleanup(func() { runtimesettings.Set(prev) })
+	v := prev
+	v.PortForwardDomain = "*-fw.example.com"
+	runtimesettings.Set(v)
+	assert.Equal(t, "abcdefghijkl-fw.example.com", forwardAddress("abcdefghijkl"))
+}

@@ -356,6 +356,9 @@ const LESS_THAN: Partial<Record<FieldKey, FieldKey>> = {
 const GIB = 1024 ** 3;
 
 const DOMAIN_RE = /^(?!-)[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
+/** 端口转发域名还可以写成 `*-后缀.域名`：前缀与后缀同在一段，`*.域名` 的证书就能覆盖。 */
+const FORWARD_DOMAIN_RE =
+  /^(\*-[a-z0-9]|(?!-)[a-z0-9-])[a-z0-9-]*(\.[a-z0-9-]+)+$/i;
 const IPV4 =
   /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}(\/(3[0-2]|[12]?\d))?$/;
 const IPV6 = /^[0-9a-f:]+:[0-9a-f:]*(\/(12[0-8]|1[01]\d|\d?\d))?$/i;
@@ -764,7 +767,7 @@ export function validateSection(
       }
     }
     const domain = draft.network.port_forward_domain.trim();
-    if (domain !== "" && !DOMAIN_RE.test(domain)) {
+    if (domain !== "" && !FORWARD_DOMAIN_RE.test(domain)) {
       errors.port_forward_domain = t("adminSettings.errors.domain");
     }
   }

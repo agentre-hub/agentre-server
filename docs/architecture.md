@@ -374,8 +374,11 @@ collapses into the proxy's one address.
 ### The port-forward trust boundary
 
 A port-forward mapping is served at `<prefix>.<base_domain>` (spec
-`2026-09-21-port-forward-subdomain`): a stable 12-character lowercase base32 prefix per
-`(device_id, mapping_id)`, allocated by `POST /v1/port-forwards/links` (browser session +
+`2026-09-21-port-forward-subdomain`), or at `<prefix>-fw.example.com` when the setting is
+written `*-fw.example.com`. The second form keeps the prefix and the suffix in one DNS label,
+so a certificate for `*.example.com` covers it; `portforward_svc/domain.go` is the only place
+that builds or recognises either form. The prefix is a stable 12-character lowercase base32
+string per `(device_id, mapping_id)`, allocated by `POST /v1/port-forwards/links` (browser session +
 CSRF; ownership through `device_svc.OwnedDevice`, so a foreign, revoked or missing device
 answers the identical 404). `portforward_svc.Links` returns the same prefix on repeat calls
 (`port_forward_links`, unique key `uk_pfl_device_mapping`) and keeps the row when the mapping
@@ -386,7 +389,9 @@ unset `base_domain` turns the feature off: allocation answers `code.PortForwardL
 **Host dispatch.** `Router` installs `portforward_ctr.Host.Dispatch` with `engine.Use` before
 it registers anything, so the dispatcher heads the chain of every console route and of the SPA
 `NoRoute` fallback (`Use` rebuilds it). A request whose Host (port ignored, case-insensitive) is
-`base_domain` or ends in `.<base_domain>` is handled there and aborted: console handlers,
+`base_domain` or ends in `.<base_domain>` (with `*-fw.example.com`: every name under
+`example.com` except `server.public_url`'s host, because the gateway then has to route
+`*.example.com` here; a name without the suffix answers 404) is handled there and aborted: console handlers,
 `SessionAuth`, CSRF and the SPA never run. A label that is not a well-formed prefix answers the
 same 404 as "not your device". `Router` also turns off gin's `RedirectTrailingSlash`, which
 gin applies before any middleware and would otherwise 301 a forwarded path that differs from a

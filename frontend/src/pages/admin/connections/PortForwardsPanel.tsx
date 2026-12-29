@@ -38,8 +38,11 @@ import { ActionCell, ConnectionsSkeleton, TD, TH } from "./table";
 
 const PAGE_SIZE = 20;
 
+/** 转发域有两种写法：`fw.example.com` 与 `*-fw.example.com`（前缀顶替星号）。 */
 function addressOf(item: PortForwardItem, baseDomain: string): string {
-  return `${item.prefix}.${baseDomain}`;
+  return baseDomain.startsWith("*")
+    ? `${item.prefix}${baseDomain.slice(1)}`
+    : `${item.prefix}.${baseDomain}`;
 }
 
 /**

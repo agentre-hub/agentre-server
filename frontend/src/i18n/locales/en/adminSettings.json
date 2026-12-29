@@ -79,6 +79,6 @@
   "releaseBaseUrlHint": "Empty uses GitHub Releases",
   "requestSeen": "This request came from {{remote}}, X-Forwarded-For: {{xff}}",
   "requestSeenNoXff": "This request came from {{remote}}, no X-Forwarded-For",
-  "portForwardDomainHint": "Empty turns port forwarding off",
+  "portForwardDomainHint": "Empty turns port forwarding off. Use fw.example.com or *-fw.example.com",
   "gitQuotaHint": "Lowering the quota never deletes existing repositories; pushes over it are refused."
 }

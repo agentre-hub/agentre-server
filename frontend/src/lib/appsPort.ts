@@ -52,6 +52,7 @@ import { allocatePortForwardLink } from "@/lib/portForward";
 import { RelayError } from "@/lib/relayClient";
 import { withRelayClient } from "@/lib/relayClientPool";
 import { machineTarget } from "@/lib/relayTarget";
+import { isRemovedAppEcho, markAppRemoved } from "@/lib/removedApps";
 import { sha256Hex } from "@/lib/sha256";
 
 const APP_LIST_TIMEOUT_MS = 15_000;
@@ -743,9 +744,11 @@ export function createConsoleAppsPort(
         needsUpgrade?: boolean;
       },
       sourceTimestamp: number,
+      askedAt: number | null,
     ) => {
       if (raw.kind === "web") return;
       const compositeId = encodeProgramAppId(dev.fingerprint, raw.id);
+      if (isRemovedAppEcho(compositeId, askedAt)) return;
       if (seenProgramIds.has(compositeId)) return;
       seenProgramIds.add(compositeId);
 
@@ -782,6 +785,7 @@ export function createConsoleAppsPort(
             needsUpgrade: false,
           },
           live.startedAt,
+          live.startedAt,
         );
       }
     }
@@ -801,6 +805,7 @@ export function createConsoleAppsPort(
             needsUpgrade: upgradeFps.has(dev.fingerprint),
           },
           entry.reported_at ?? 0,
+          null,
         );
       }
     }
@@ -1101,6 +1106,9 @@ export function createConsoleAppsPort(
       } catch (err) {
         throw toPluginPortError(err, "app");
       }
+      markAppRemoved(
+        encodeProgramAppId(target.deviceFingerprint, target.rawAppId),
+      );
       appsById.delete(id);
       liveAppOverlay.delete(id);
       const last = lastLiveByFp.get(target.deviceFingerprint);

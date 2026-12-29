@@ -13,6 +13,7 @@ import { deviceRoster } from "@/lib/devices";
 import { APP_SHARE_CODES } from "@/lib/errorCodes";
 import { RelayError } from "@/lib/relayClient";
 import { withRelayClient } from "@/lib/relayClientPool";
+import { clearAppRemoved } from "@/lib/removedApps";
 import { sha256Hex } from "@/lib/sha256";
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -69,6 +70,8 @@ describe("createConsoleAppsPort", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     deviceRoster.invalidate();
+    // 删除记录在模块里，不清会带进下一个用例。
+    clearAppRemoved(encodeProgramAppId("fp-desktop", "panel"));
   });
 
   it("merges device facts, live APP_LIST for online devices, synced web apps, and shares with contentOutdated via content_sha256", async () => {
@@ -1540,6 +1543,73 @@ describe("createConsoleAppsPort", () => {
       expect(port.getLastListMeta().pendingDeviceFps).toEqual(
         new Set(["fp-desktop"]),
       );
+    });
+
+    describe("刚删掉的应用", () => {
+      const panelId = encodeProgramAppId("fp-desktop", "panel");
+
+      /** 列一次（设备答 `panel` 在）再删掉它；上报里始终还是删除之前的样子。 */
+      async function listThenDelete() {
+        const ctx = setupSlowDevice({
+          factsApps: [programApp("panel", "running")],
+          webApps: [webApp],
+        });
+        const initial = ctx.port.listApps();
+        await vi.advanceTimersByTimeAsync(0);
+        ctx.answers[0]({ apps: [programApp("panel", "running")] });
+        await initial;
+        const deleting = ctx.port.deleteApp(panelId);
+        await vi.advanceTimersByTimeAsync(0);
+        ctx.answers[1]({ apps: [] });
+        await deleting;
+        return ctx;
+      }
+
+      it("重新打开应用页、设备还没应答时，不从旧上报里冒回来", async () => {
+        const { answers } = await listThenDelete();
+        const reopened = createConsoleAppsPort();
+        let list: Array<{ id: string }> | null = null;
+        void reopened.listApps().then((v) => (list = v));
+        await vi.advanceTimersByTimeAsync(300);
+        expect(list!.map((a) => a.id)).toEqual(["web-1"]);
+        expect(answers).toHaveLength(3);
+      });
+
+      it("删除之前发出的列表晚到时，也不把它带回来", async () => {
+        const ctx = setupSlowDevice({
+          factsApps: [programApp("panel", "running")],
+          webApps: [webApp],
+        });
+        void ctx.port.listApps();
+        await vi.advanceTimersByTimeAsync(300);
+        const deleting = ctx.port.deleteApp(panelId);
+        await vi.advanceTimersByTimeAsync(10);
+        ctx.answers[1]({ apps: [] });
+        await deleting;
+        ctx.answers[0]({ apps: [programApp("panel", "running")] });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(ctx.late.at(-1)!.map((a) => a.id)).toEqual(["web-1"]);
+      });
+
+      it("从市场重新装上后，不等设备应答就显示", async () => {
+        const { port } = await listThenDelete();
+        clearAppRemoved(panelId);
+        const reopened = createConsoleAppsPort();
+        let list: Array<{ id: string }> | null = null;
+        void reopened.listApps().then((v) => (list = v));
+        await vi.advanceTimersByTimeAsync(300);
+        expect(list!.map((a) => a.id)).toContain(panelId);
+        port.dispose();
+      });
+
+      it("删掉之后又装回来，设备一答就显示", async () => {
+        const { port, answers } = await listThenDelete();
+        await vi.advanceTimersByTimeAsync(10);
+        const listing = port.listApps();
+        await vi.advanceTimersByTimeAsync(0);
+        answers[2]({ apps: [programApp("panel", "running")] });
+        expect((await listing).map((a) => a.id)).toContain(panelId);
+      });
     });
   });
 

@@ -31,6 +31,7 @@ import {
   PLUGIN_OAUTH_STORAGE_PREFIX,
 } from "@/pages/pluginOAuthPending";
 import { deviceRoster } from "@/lib/devices";
+import { isRemovedAppEcho, markAppRemoved } from "@/lib/removedApps";
 
 vi.mock("sonner", () => ({
   toast: {
@@ -500,6 +501,8 @@ describe("createConsolePluginsPort", () => {
       "https://auth.example.com/authorize?state=st-1",
     );
 
+    const statusPanelId = encodeProgramAppId("fp-online", "status-panel");
+    markAppRemoved(statusPanelId);
     const appRes = await port.installFromMarket({
       deviceFingerprint: "fp-online",
       item: {
@@ -522,9 +525,9 @@ describe("createConsolePluginsPort", () => {
         },
       },
     });
-    expect(appRes).toEqual({
-      appId: encodeProgramAppId("fp-online", "status-panel"),
-    });
+    expect(appRes).toEqual({ appId: statusPanelId });
+    // 刚删过又装上：不再当成删除之前的旧话。
+    expect(isRemovedAppEcho(statusPanelId, null)).toBe(false);
     expect(relayReq).toHaveBeenCalledWith(
       rpcMethods.appInstall,
       expect.objectContaining({

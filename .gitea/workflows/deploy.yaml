@@ -122,8 +122,8 @@ jobs:
           AUTO_SCALING: ${{ env.ENV=='prod' && 'true' || 'false' }}
           AUTO_SCALING_MIN_REPLICAS: ${{ env.ENV=='prod' && '2' || '1' }}
           ETCD_PASSWORD: ${{ secrets.ETCD_CONFIG_PASSWORD }}
-          # 端口转发子域只在 prod 挂，与 etcd 的 server.port_forward.base_domain 成对
-          FORWARD_HOST: ${{ env.ENV=='prod' && '*.fw.agentrehub.com' || '' }}
+          # 端口转发只在 prod 挂；后台「设置 › 网络」里的端口转发域名是 *-fw.agentrehub.com
+          FORWARD_HOST: ${{ env.ENV=='prod' && '*.agentrehub.com' || '' }}
         run: |
           helm upgrade --install "$RELEASE" ./deploy/helm \
             --namespace "$NAMESPACE" \
