@@ -46,18 +46,14 @@
       "title": "活跃热力",
       "settings": "统计设置 →",
       "weeksShown": "近 {{weeks}} 周",
-      "mobileHint": "更长的历史在桌面端看。",
       "readout": {
         "count_one": "{{count}} 个对话",
         "count_other": "{{count}} 个对话",
         "empty": "没有对话"
       },
-      "greyNote": "这一片灰是「那天没有活动」，不是坏了。",
       "busiest": "最活跃的一天",
       "avg": "平均每活跃日",
-      "avgSub": "按有活动的天算",
-      "timeZone": "按{{zone}}统计。",
-      "timeZoneUnknown": "按服务器时区的自然日统计。"
+      "timeZone": "按{{zone}}统计。"
     },
     "agents": {
       "title": "Agent 使用排行",

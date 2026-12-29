@@ -188,3 +188,13 @@ export function isAdminTopLevel(pathname: string): boolean {
   const path = normalizePath(pathname);
   return ADMIN_NAV.some((item) => item.to === path);
 }
+
+/** 手机上能下拉刷新的页：首页、活跃统计与各数据列表；设置、更多、编辑菜单没有要重读的东西。 */
+export function isRefreshablePath(pathname: string): boolean {
+  const path = normalizePath(pathname);
+  return (
+    path === HOME_PATH ||
+    path === STATS_PATH ||
+    DESTINATIONS.some((d) => d.key !== "settings" && d.to === path)
+  );
+}

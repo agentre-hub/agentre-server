@@ -270,7 +270,10 @@ export function OrgIndexPanel(props: OrgIndexPanelProps) {
       {/* 工具条只有一行：搜索框 + **一个**筛选入口 + ＋（决策 12「筛选不常驻占位」，
           mockup `.idx-search` 也是这三样）。命中之后才多出下面那排可清除的 chip。 */}
       <div
-        className="flex shrink-0 flex-col gap-2 p-2.5"
+        className={cn(
+          "flex shrink-0 flex-col gap-2",
+          props.isMobile ? "px-4 pt-2 pb-2.5" : "p-2.5",
+        )}
         data-testid="org-index-toolbar"
       >
         <div className="flex items-center gap-1.5">
@@ -310,7 +313,7 @@ export function OrgIndexPanel(props: OrgIndexPanelProps) {
           <div
             // chip 的点按区靠 ::before 上下各撑 6px；横向滚动会把纵向溢出一起裁掉，所以容器
             // 上下各留 6px，再用负外边距抵掉，排版不变。
-            className="-mx-2.5 -my-1.5 flex gap-2 overflow-x-auto px-2.5 py-1.5"
+            className="-mx-4 -my-1.5 flex gap-2 overflow-x-auto px-4 py-1.5"
             data-testid="org-index-filter-chips"
           >
             <FilterChip
@@ -516,7 +519,7 @@ export function OrgAddMenu(props: {
           type="button"
           variant="ghost"
           size="icon"
-          className="-mr-2 size-11"
+          className="-mr-4 size-11"
           aria-label={t("org.index.addMenuAria")}
           title={t("org.index.addMenuAria")}
           data-testid="org-index-add-trigger"

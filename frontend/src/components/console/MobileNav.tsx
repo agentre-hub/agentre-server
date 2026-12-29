@@ -10,8 +10,11 @@ import {
   cn,
 } from "@agentre-hub/agentre-ui";
 import { useBackDismiss } from "@/hooks/use-back-dismiss";
-import { PHONE_HEADER_BUTTON_CLASS } from "@/components/PhonePageHeader";
 import { ACCOUNT_PATH, hasPhoneMenu, isAdminTopLevel } from "./navDestinations";
+import {
+  PHONE_HEADER_BUTTON_CLASS,
+  PHONE_HEADER_EDGE_CLASS,
+} from "./phoneHeaderButton";
 import { usePhonePlace } from "./phoneNav";
 
 /**
@@ -66,8 +69,21 @@ export function useMobileBack(): (fallback: To) => void {
   );
 }
 
-// 与手机页头其它图标键同一份（PhonePageHeader），贴左那一颗抵掉页头内边距的一半。
-const BUTTON_CLASS = cn(PHONE_HEADER_BUTTON_CLASS, "-ml-2");
+const BUTTON_CLASS = cn(
+  PHONE_HEADER_BUTTON_CLASS,
+  PHONE_HEADER_EDGE_CLASS.start,
+);
+
+/** 此刻这一页是不是从底部菜单直接来的一级页：没有返回键，标题用大字。 */
+export function useIsMenuPage(): boolean {
+  const { pathname, search } = useLocation();
+  const place = usePhonePlace();
+  return (
+    hasPhoneMenu(pathname) &&
+    place.origin === null &&
+    deviceDrillDownOf(pathname, search) === null
+  );
+}
 
 /**
  * 页头左侧。管理后台的顶层页给 ☰（开它自己的抽屉）；控制台里底部菜单上的页、首页与
@@ -85,6 +101,7 @@ export function MobileNavButton({
   const drawer = useContext(MobileDrawerContext);
   const place = usePhonePlace();
   const drillDownParent = deviceDrillDownOf(pathname, search);
+  const menuPage = useIsMenuPage();
 
   if (drawer && isAdminTopLevel(pathname)) {
     return (
@@ -99,7 +116,7 @@ export function MobileNavButton({
     );
   }
   const topLevel = hasPhoneMenu(pathname);
-  if (topLevel && !drillDownParent && place.origin === null) {
+  if (menuPage) {
     return placeholder ? (
       <span aria-hidden="true" className="-ml-2 size-11 shrink-0" />
     ) : null;

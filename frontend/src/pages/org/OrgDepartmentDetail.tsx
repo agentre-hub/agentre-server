@@ -165,7 +165,7 @@ export function OrgDepartmentDetail(props: OrgDepartmentDetailProps) {
 
       {props.alert}
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-5">
         <div className="flex max-w-md min-w-0 flex-col gap-4">
           {isMobile && (
             <section

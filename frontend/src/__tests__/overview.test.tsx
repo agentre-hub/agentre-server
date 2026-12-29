@@ -787,31 +787,35 @@ describe("overview: 只覆盖已保存的对话", () => {
     ).toBe("/settings?section=privacy");
   });
 
-  it("说人话写出按哪个时区的自然日统计，不再说「日界」", async () => {
-    // 统计的日子是服务端机器的时区切的，不是浏览器的。不写出来的话，一个在另一个
-    // 时区的用户只会觉得自己的「今天」错了一格。服务端给了 time_zone 就点名它。
-    serve({
-      "/v1/stats/overview": statsResponse({ time_zone: "Asia/Shanghai" }),
-    });
-    renderOverview();
-
-    const note = await screen.findByTestId("heatmap-timezone");
-    // 规格 J5「按北京时间统计」类说人话的说法：写时区的人话名字，不露 IANA 标识。
-    expect(note.textContent).toBe("Days are counted in China Standard Time.");
-    expect(note.textContent).not.toMatch(/cut|boundary|Asia\/Shanghai/i);
+  it("你的时钟和服务器一致、或服务端没说时区：不写时区", async () => {
+    for (const time_zone of [
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+      "",
+    ]) {
+      serve({ "/v1/stats/overview": statsResponse({ time_zone }) });
+      const { unmount } = renderOverview();
+      await awaitStats();
+      expect(screen.queryByTestId("heatmap-timezone")).toBeNull();
+      unmount();
+    }
   });
 
-  it("中文文案：「按中国标准时间统计」，不露「服务器时区」与 IANA 标识", async () => {
-    await i18n.changeLanguage("zh-CN");
+  it("时钟和服务器不一致：说人话写出按哪个时区，不露 IANA 标识", async () => {
+    // 日子是服务端机器的时区切的：不写的话，另一个时区的人会觉得「今天」错了一格。
     serve({
-      "/v1/stats/overview": statsResponse({ time_zone: "Asia/Shanghai" }),
+      "/v1/stats/overview": statsResponse({ time_zone: "Pacific/Kiritimati" }),
     });
-    renderOverview();
+    const { unmount } = renderOverview();
+    expect((await screen.findByTestId("heatmap-timezone")).textContent).toBe(
+      "Days are counted in Line Islands Time.",
+    );
+    unmount();
 
-    const note = await screen.findByTestId("heatmap-timezone");
-    expect(note.textContent).toBe("按中国标准时间统计。");
-    expect(note.textContent).not.toContain("日界");
-    expect(note.textContent).not.toContain("Asia/Shanghai");
+    await i18n.changeLanguage("zh-CN");
+    renderOverview();
+    expect((await screen.findByTestId("heatmap-timezone")).textContent).toBe(
+      "按莱恩群岛时间统计。",
+    );
   });
 
   it("Intl 叫不出名字的标识：原样写出它，不吞掉", async () => {
@@ -819,18 +823,8 @@ describe("overview: 只覆盖已保存的对话", () => {
       "/v1/stats/overview": statsResponse({ time_zone: "Not/AZone" }),
     });
     renderOverview();
-
-    const note = await screen.findByTestId("heatmap-timezone");
-    expect(note.textContent).toBe("Days are counted in Not/AZone.");
-  });
-
-  it("服务端没给时区：仍说是按服务器时区的自然日，不编一个名字", async () => {
-    serve({ "/v1/stats/overview": statsResponse({ time_zone: "" }) });
-    renderOverview();
-
-    const note = await screen.findByTestId("heatmap-timezone");
-    expect(note.textContent).toBe(
-      "Days are counted as calendar days in the server's timezone.",
+    expect((await screen.findByTestId("heatmap-timezone")).textContent).toBe(
+      "Days are counted in Not/AZone.",
     );
   });
 
@@ -1042,18 +1036,14 @@ describe("overview: 非稳态", () => {
         .getAttribute("href"),
     ).toBe("/devices");
 
-    // 网格照常铺满，但全是 heat-0，并且明写这不是坏了。
+    // 网格照常铺满，但全是 heat-0；不另写一句解释灰格子。
     const grid = screen.getByTestId("heatmap-grid");
     expect(
       within(grid)
         .getAllByTestId("heat-cell")
         .every((c) => c.getAttribute("data-level") === "0"),
     ).toBe(true);
-    expect(
-      screen.getByText(
-        "This grey means there was no activity on that day — nothing is broken.",
-      ),
-    ).toBeTruthy();
+    expect(screen.queryByText(/nothing is broken/)).toBeNull();
   });
 
   it("账号有数据时不出现全新账号引导", async () => {
@@ -1068,7 +1058,7 @@ describe("overview: 非稳态", () => {
 describe("overview: 移动端", () => {
   // 周数按常量断言而不是抄一个字面量：那个数是按卡片宽度预算算出来的
   // （heatmap-grid.test.ts 守着那笔账），抄进来只会在它变了之后各说各的。
-  it("热力图只出窄屏那一档的周数，并把更长的历史指向桌面端", async () => {
+  it("热力图只出窄屏那一档的周数，图下不写解释", async () => {
     setViewport(true);
     serve();
     renderOverview();
@@ -1076,9 +1066,7 @@ describe("overview: 移动端", () => {
     await screen.findByTestId("heatmap-grid");
     expect(screen.getAllByTestId("heat-week").length).toBe(HEATMAP_TOUCH_WEEKS);
     expect(screen.getByText(`Last ${HEATMAP_TOUCH_WEEKS} weeks`)).toBeTruthy();
-    expect(
-      screen.getByText("A longer history is on the desktop app."),
-    ).toBeTruthy();
+    expect(screen.queryByText(/longer history|Tap a day/)).toBeNull();
   });
 
   it("窄屏页头自己画：‹（回首页）· 标题；范围分段在内容顶部、视图切换之下", async () => {
@@ -1156,9 +1144,8 @@ describe("overview: 移动端", () => {
     renderOverview();
 
     await awaitStats();
-    expect(screen.getByTestId("heatmap-readout").textContent).toBe(
-      "Tap a day to see it",
-    );
+    // 没点时不写操作说明，图例就在这一行。
+    expect(screen.getByTestId("heatmap-readout").textContent).toBe("");
 
     // 默认响应里 2026-08-28（周五）有 11 条，2026-08-26（周三）不在 days 列表里，
     // 落在 to 之前，算 0 条。

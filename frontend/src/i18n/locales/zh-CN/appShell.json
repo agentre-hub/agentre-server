@@ -32,6 +32,7 @@
     "available": "控制台有新版本",
     "dismiss": "关闭提示"
   },
+  "refreshing": "正在刷新…",
   "phoneMenu": {
     "title": "主导航",
     "appearance": "主题与语言",

@@ -54,11 +54,7 @@ import {
 } from "@agentre-hub/agentre-ui";
 import { toast } from "sonner";
 import { Card } from "@/components/ui/card";
-import {
-  CardLoadError,
-  MobileNavButton,
-  StatusMark,
-} from "@/components/console";
+import { CardLoadError, StatusMark } from "@/components/console";
 import type { StatusTone } from "@/components/console";
 import { AddDeviceGuide } from "@/components/AddDeviceGuide";
 import { DevicePortForward } from "@/components/devices/DevicePortForward";
@@ -979,7 +975,7 @@ function MobileSection({
   const id = useId();
   return (
     <section aria-labelledby={id} className="flex flex-col gap-1.5">
-      <h2 id={id} className="px-1 text-xs font-medium text-muted-foreground">
+      <h2 id={id} className="text-xs font-medium text-muted-foreground">
         {label}
       </h2>
       <div className="flex flex-col gap-0.5 overflow-hidden rounded-lg">
@@ -1079,7 +1075,6 @@ function MobileDeviceDetail({
       header={
         <PhonePageHeader
           testId="device-detail-header"
-          leading={<MobileNavButton />}
           title={deviceDisplayName(d)}
           subtitle={
             <span
@@ -1990,10 +1985,7 @@ export default function Devices() {
               locale={locale}
             />
           ) : (
-            <PhonePage
-              strip={unstableStrip}
-              header={<PhonePageHeader leading={<MobileNavButton />} />}
-            >
+            <PhonePage strip={unstableStrip} header={<PhonePageHeader />}>
               {listError ?? <DeviceDetailSkeleton />}
             </PhonePage>
           )}
@@ -2027,7 +2019,6 @@ export default function Devices() {
           header={
             <PhonePageHeader
               testId="devices-mobile-header"
-              leading={<MobileNavButton />}
               title={t("nav.devices")}
               subtitle={
                 listKnown && devices.length > 0

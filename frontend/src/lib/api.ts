@@ -71,6 +71,13 @@ export type ApiInit = RequestInit & {
   timeoutMs?: number;
 };
 
+let inFlight = 0;
+
+/** 还没答完的请求数。下拉刷新据此知道各页的重读什么时候都落定了。 */
+export function apiInFlight(): number {
+  return inFlight;
+}
+
 export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
   const { timeoutMs = API_TIMEOUT_MS, ...fetchInit } = init;
   const method = (fetchInit.method ?? "GET").toUpperCase();
@@ -96,6 +103,7 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
   }, timeoutMs);
   let envelope: ApiEnvelope<T>;
   let res: Response;
+  inFlight++;
   try {
     // 响应体也在计时之内：头到了、体不来同样是卡住。
     res = await fetch(path, {
@@ -124,6 +132,7 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
   } catch (err) {
     throw timedOut ?? err;
   } finally {
+    inFlight--;
     clearTimeout(timer);
     callerSignal?.removeEventListener("abort", onCallerAbort);
   }

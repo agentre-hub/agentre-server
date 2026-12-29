@@ -20,6 +20,7 @@ import type {
 
 import { useAliveEffect } from "@/hooks/use-alive-effect";
 import { ApiTimeoutError } from "@/lib/api";
+import { subscribePullRefresh } from "@/lib/pullRefresh";
 import { localizeTransportFailure } from "@/lib/writeFailure";
 import {
   findSubmittedIssue,
@@ -182,6 +183,8 @@ export function useBoard(
       setRefreshing(false);
     }
   }, [runFetch]);
+
+  React.useEffect(() => subscribePullRefresh(() => void reload()), [reload]);
 
   const viewModel = React.useMemo<BoardViewModel>(
     () => ({

@@ -587,7 +587,7 @@ describe("移动端会话详情：底部停靠区", () => {
     input: { command: "pnpm add left-pad" },
   };
 
-  it("空闲：停靠区是触屏档输入框，软键盘回车键标成换行", async () => {
+  it("空闲：停靠区是触屏档输入框，宿主不把软键盘回车键改标成换行", async () => {
     mockMobileViewport();
     stubDock();
     renderPage();
@@ -600,8 +600,8 @@ describe("移动端会话详情：底部停靠区", () => {
     });
     // 触屏档的外壳带 data-shape（空时胶囊）；桌面档不带。
     expect(band.querySelector("[data-shape='pill']")).toBeTruthy();
-    // 触屏上回车只换行（决策 9）：键面写「换行」，不写一个按下去做不到的「发送」。
-    expect(editor.getAttribute("enterkeyhint")).toBe("enter");
+    // 触屏上回车就是发送（2026-12-29，换行有单独一颗键）：键面由共享包标，这里不改写。
+    expect(editor.getAttribute("enterkeyhint")).not.toBe("enter");
   });
 
   it("等你审批：审批停靠在输入框的位置，转录里不再画那张卡，也没有键帽", async () => {

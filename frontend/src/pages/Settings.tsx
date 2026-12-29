@@ -11,7 +11,18 @@ import {
   useTheme,
   type AppThemePreference,
 } from "@agentre-hub/agentre-ui";
-import { Check, ChevronLeft, ChevronRight, Cloud } from "lucide-react";
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Cloud,
+  Cpu,
+  Languages,
+  Plug,
+  ShieldCheck,
+  SunMoon,
+  type LucideIcon,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
@@ -24,7 +35,7 @@ import {
 import { ENGINE_CREATE_PARAM } from "@/lib/engineProfileCreate";
 import { ActivityStatsPanel } from "@/components/settings/ActivityStatsPanel";
 import { SessionCleanupPanel } from "@/components/settings/SessionCleanupPanel";
-import { MobileNavButton, useMobileBack } from "@/components/console";
+import { useMobileBack } from "@/components/console";
 import { useIsMobile } from "@/components/use-is-mobile";
 import { useAccountChannel } from "@/hooks/use-account-channel";
 import { LANGUAGE_LABELS, SUPPORTED_LANGUAGES } from "@/i18n";
@@ -72,6 +83,52 @@ const PHONE_GROUPS: readonly (readonly PhoneSection[])[] = [
   ["providers", "engine-profiles", "privacy"],
   ["appearance", "language"],
 ];
+
+const PHONE_SECTION_ICONS: Record<PhoneSection, LucideIcon> = {
+  providers: Plug,
+  "engine-profiles": Cpu,
+  privacy: ShieldCheck,
+  appearance: SunMoon,
+  language: Languages,
+};
+
+/** 手机设置首页的一行：图标、名字，外观与语言在行尾写当前选的是哪个。 */
+function PhoneSectionRow({ section }: { section: PhoneSection }) {
+  const { t, i18n } = useTranslation();
+  const { themePreference } = useTheme();
+  const Icon = PHONE_SECTION_ICONS[section];
+  const current =
+    section === "appearance"
+      ? t(`settings.theme.${themePreference}`)
+      : section === "language"
+        ? LANGUAGE_LABELS[
+            SUPPORTED_LANGUAGES.find((l) => l === i18n.resolvedLanguage) ?? "en"
+          ]
+        : null;
+  return (
+    <Link
+      to={{ search: `?section=${section}` }}
+      className="flex min-h-12 items-center gap-3 bg-field-fill px-3 text-sm text-foreground outline-none hover:bg-rail-accent focus-visible:focus-outline"
+    >
+      <Icon
+        className="size-5 shrink-0 text-muted-foreground"
+        aria-hidden="true"
+      />
+      <span className="min-w-0 flex-1 truncate">
+        {t(`settings.sections.${section}`)}
+      </span>
+      {current ? (
+        <span className="shrink-0 text-xs text-muted-foreground">
+          {current}
+        </span>
+      ) : null}
+      <ChevronRight
+        className="size-4 shrink-0 text-muted-foreground"
+        aria-hidden="true"
+      />
+    </Link>
+  );
+}
 
 const THEME_CHOICES: readonly AppThemePreference[] = [
   "system",
@@ -302,19 +359,7 @@ export default function Settings() {
               className="flex flex-col gap-0.5 overflow-hidden rounded-lg"
             >
               {group.map((key) => (
-                <Link
-                  key={key}
-                  to={{ search: `?section=${key}` }}
-                  className="flex min-h-11 items-center justify-between gap-3 bg-field-fill px-4 text-sm text-foreground outline-none hover:bg-rail-accent focus-visible:focus-outline"
-                >
-                  <span className="min-w-0 truncate">
-                    {t(`settings.sections.${key}`)}
-                  </span>
-                  <ChevronRight
-                    className="size-4 shrink-0 text-muted-foreground"
-                    aria-hidden="true"
-                  />
-                </Link>
+                <PhoneSectionRow key={key} section={key} />
               ))}
             </div>
           ))}
@@ -396,9 +441,7 @@ export default function Settings() {
               <PhonePageHeader
                 testId="settings-header"
                 leading={
-                  phoneSection === null ? (
-                    <MobileNavButton />
-                  ) : (
+                  phoneSection === null ? undefined : (
                     <PhoneHeaderButton
                       edge="start"
                       aria-label={t("appShell.drawer.back")}

@@ -13,7 +13,6 @@ import {
 } from "@agentre-hub/agentre-ui";
 
 import { IdentityUnstableStrip } from "@/components/AppShell";
-import { MobileNavButton } from "@/components/console";
 import {
   PhoneHeaderButton,
   PhonePageHeader,
@@ -50,9 +49,7 @@ export function PhoneSlotHeader({
             >
               <ChevronLeft className="size-5" aria-hidden="true" />
             </PhoneHeaderButton>
-          ) : (
-            <MobileNavButton />
-          )
+          ) : undefined
         }
         title={title}
         trailing={actions}

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as accountChannel from "@/lib/accountChannel";
 import type { AccountChannelState } from "@/lib/accountChannel";
 import {
+  refreshAccountData,
   retryAccountChannel,
   useAccountChannel,
   useAccountChannelState,
@@ -54,6 +55,22 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+describe("自己动手刷新（下拉刷新）", () => {
+  it("喊醒所有订阅者，不论它们认哪一类信号", () => {
+    const presence = vi.fn();
+    const sync = vi.fn();
+    render(
+      <>
+        <Subscriber types={[PRESENCE]} onRefresh={presence} />
+        <Subscriber types={[SYNC]} onRefresh={sync} />
+      </>,
+    );
+    act(() => refreshAccountData());
+    expect(presence).toHaveBeenCalledTimes(1);
+    expect(sync).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("useAccountChannel", () => {

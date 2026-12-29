@@ -4,7 +4,7 @@ import type { LucideIcon } from "lucide-react";
  * 统计项（Pencil 总览 IhldU 统计卡提炼）。
  *
  * 尺寸契约：label 11.5px + 13px 图标、value 23px bold、unit 12px、
- * sub 10.5px；圆角 md、padding 14/12（无数据源区块用 value="—" 的诚实空态，
+ * sub 10.5px（手机上 label 与 sub 都是 12px）；圆角 md、padding 14/12（无数据源区块用 value="—" 的诚实空态，
  * 不编数字）。
  *
  * 是一块填充，不画边：`bg-field-fill` 相对脚下的面压暗一档，落在内容页或另一块
@@ -34,7 +34,7 @@ export function Metric({
         {Icon ? (
           <Icon className="size-[13px] shrink-0" aria-hidden="true" />
         ) : null}
-        <span className="truncate text-[11.5px]">{label}</span>
+        <span className="truncate text-[11.5px] max-md:text-xs">{label}</span>
       </div>
       <div className="flex items-end gap-1.5">
         <span
@@ -55,7 +55,7 @@ export function Metric({
       {sub ? (
         <span
           data-testid="metric-sub"
-          className="truncate text-[10.5px] text-muted-foreground"
+          className="truncate text-[10.5px] text-muted-foreground max-md:text-2xs"
         >
           {sub}
         </span>

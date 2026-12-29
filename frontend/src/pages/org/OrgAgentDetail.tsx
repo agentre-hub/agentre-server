@@ -324,7 +324,7 @@ export function OrgAgentDetail(props: OrgAgentDetailProps) {
       */}
       <div
         data-testid="org-detail-scroll"
-        className="@container relative min-h-0 min-w-0 flex-1 overflow-y-auto px-5 py-5"
+        className="@container relative min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:px-5"
       >
         <div
           className="grid min-w-0 grid-cols-1 items-start gap-6 @xl:grid-cols-2 @3xl:grid-cols-3"

@@ -34,7 +34,6 @@ import {
 } from "@agentre-hub/agentre-ui";
 
 import AppShell from "@/components/AppShell";
-import { MobileNavButton } from "@/components/console";
 import {
   PhoneHeaderButton,
   PhonePageHeader,
@@ -329,22 +328,22 @@ export default function Automations() {
                 >
                   <ChevronLeft className="size-5" aria-hidden="true" />
                 </PhoneHeaderButton>
-              ) : (
-                <MobileNavButton />
-              )
+              ) : undefined
             }
             title={
               page.selectedId !== null ? selectedName : t("nav.automations")
             }
             titleAs="span"
             trailing={
-              <PhoneHeaderButton
-                edge="end"
-                aria-label={tUi("automation.list.create")}
-                onClick={() => page.onCreate()}
-              >
-                <Plus className="size-5" aria-hidden="true" />
-              </PhoneHeaderButton>
+              detailOpen ? null : (
+                <PhoneHeaderButton
+                  edge="end"
+                  aria-label={tUi("automation.list.create")}
+                  onClick={() => page.onCreate()}
+                >
+                  <Plus className="size-5" aria-hidden="true" />
+                </PhoneHeaderButton>
+              )
             }
           />
         ) : null}

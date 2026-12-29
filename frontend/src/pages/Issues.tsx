@@ -12,7 +12,7 @@
  * 任务的引擎配置与设备两项由本站画（`pages/issues/EnginePill.tsx` / `DevicePill.tsx`）。
  */
 import * as React from "react";
-import { Plus } from "lucide-react";
+import { Plus, Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -53,7 +53,7 @@ import { AccountChannelSyncVersion } from "@/lib/accountChannel";
 import { fetchAgents } from "@/lib/agents";
 import { reviewListRoster, type ReviewItemDTO } from "@/lib/reviews";
 import { createSyncIdRegistry, scopeShowsGlyphs } from "@/lib/boardWire";
-import { FailureNotice, MobileNavButton } from "@/components/console";
+import { FailureNotice } from "@/components/console";
 import {
   PhoneHeaderButton,
   PhonePageHeader,
@@ -125,6 +125,8 @@ export default function Issues() {
   useBackDismiss(labelsOpen, () => setLabelsOpen(false));
   // 筛选 / 范围弹层、卡片 ⋯ 菜单同理：包经受控开合告知开关，宿主登记返回记号（D1）。
   const [filterOpen, setFilterOpen] = React.useState(false);
+  /** 手机：搜索与筛选那一行点搜索才出来。 */
+  const [filterRowOpen, setFilterRowOpen] = React.useState(false);
   useBackDismiss(filterOpen, () => setFilterOpen(false));
   const [scopeOpen, setScopeOpen] = React.useState(false);
   useBackDismiss(scopeOpen, () => setScopeOpen(false));
@@ -234,6 +236,7 @@ export default function Issues() {
   }, [reviewItems]);
 
   const board = useBoard(query, ids, projectOf, reviewsByIssue);
+  const filterRow = filterRowOpen || board.viewModel.filtering;
 
   // 审阅页点关联任务跳到 /issues?task=<syncId> 时，直接派生出待编辑的任务值（避免在 effect 里同步 setState）。
   const taskParam = searchParams.get("task");
@@ -339,7 +342,8 @@ export default function Issues() {
           <>
             <PhonePageHeader
               testId="issues-mobile-header"
-              leading={<MobileNavButton />}
+              // 标题是项目切换器，与对话页的范围切换同一个样子。
+              centered
               titleAs="div"
               title={
                 <ProjectScopePicker
@@ -353,38 +357,51 @@ export default function Issues() {
                   onScopeChange={(scope) =>
                     setQuery((current) => ({ ...current, scope }))
                   }
-                  className="max-w-full"
+                  className="max-w-full bg-transparent text-prose font-bold hover:bg-transparent"
                 />
               }
               trailing={
-                <PhoneHeaderButton
-                  edge="end"
-                  aria-label={t("issues.actions.newTask")}
-                  onClick={() =>
-                    openCreate(initialTaskFormValue({ scope: query.scope }))
-                  }
-                >
-                  <Plus className="size-5" aria-hidden="true" />
-                </PhoneHeaderButton>
+                <>
+                  <PhoneHeaderButton
+                    aria-label={t("issues.searchPlaceholder")}
+                    aria-expanded={filterRow}
+                    onClick={() => setFilterRowOpen((open) => !open)}
+                  >
+                    <Search className="size-5" aria-hidden="true" />
+                  </PhoneHeaderButton>
+                  <PhoneHeaderButton
+                    edge="end"
+                    className="text-primary-text"
+                    aria-label={t("issues.actions.newTask")}
+                    onClick={() =>
+                      openCreate(initialTaskFormValue({ scope: query.scope }))
+                    }
+                  >
+                    <Plus className="size-5" aria-hidden="true" />
+                  </PhoneHeaderButton>
+                </>
               }
             />
             {identityStatus === "unstable" ? <IdentityUnstableStrip /> : null}
-            <div className="flex min-h-12 shrink-0 items-center gap-2 px-4 py-1">
-              <BoardFilterBar
-                sheet
-                open={filterOpen}
-                onOpenChange={setFilterOpen}
-                query={query}
-                labels={board.labels}
-                projects={scopeProjects}
-                matchedCount={board.matchedCount}
-                searching={board.searching}
-                searchPlaceholder={t("issues.searchPlaceholder")}
-                ports={{ onQueryChange: setQuery }}
-                onManageLabels={() => setLabelsOpen(true)}
-                className="min-w-0 flex-1"
-              />
-            </div>
+            {/* 搜索与筛选平时收着；有条件在生效时恒显示，不然看不出列表被收窄了。 */}
+            {filterRow ? (
+              <div className="flex min-h-12 shrink-0 items-center gap-2 px-4 py-1">
+                <BoardFilterBar
+                  sheet
+                  open={filterOpen}
+                  onOpenChange={setFilterOpen}
+                  query={query}
+                  labels={board.labels}
+                  projects={scopeProjects}
+                  matchedCount={board.matchedCount}
+                  searching={board.searching}
+                  searchPlaceholder={t("issues.searchPlaceholder")}
+                  ports={{ onQueryChange: setQuery }}
+                  onManageLabels={() => setLabelsOpen(true)}
+                  className="min-w-0 flex-1"
+                />
+              </div>
+            ) : null}
           </>
         ) : (
           <>

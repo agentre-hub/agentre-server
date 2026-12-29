@@ -706,7 +706,7 @@ export function PhoneChatIndex({
             </Button>
           </div>
         ) : (
-          <div className="flex h-[52px] items-center gap-1 px-3">
+          <div className="flex h-[52px] items-center gap-1 px-4">
             {/* 菜单上的页没有返回；占住那一格，标题照旧居中。 */}
             <MobileNavButton placeholder />
             <button
@@ -758,7 +758,7 @@ export function PhoneChatIndex({
             <Button
               variant="ghost"
               size="icon"
-              className="size-11 text-primary-text"
+              className="-mr-4 size-11 text-primary-text"
               aria-label={t("chat.startNew")}
               onClick={onCompose}
             >

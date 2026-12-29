@@ -46,18 +46,14 @@
       "title": "Activity heatmap",
       "settings": "Stats settings →",
       "weeksShown": "Last {{weeks}} weeks",
-      "mobileHint": "A longer history is on the desktop app.",
       "readout": {
         "count_one": "{{count}} conversation",
         "count_other": "{{count}} conversations",
         "empty": "No conversations"
       },
-      "greyNote": "This grey means there was no activity on that day — nothing is broken.",
       "busiest": "Busiest day",
       "avg": "Average per active day",
-      "avgSub": "Counted over days with activity",
-      "timeZone": "Days are counted in {{zone}}.",
-      "timeZoneUnknown": "Days are counted as calendar days in the server's timezone."
+      "timeZone": "Days are counted in {{zone}}."
     },
     "agents": {
       "title": "Agent usage",

@@ -35,6 +35,7 @@ import AppShell from "@/components/AppShell";
 import { useMobileBack } from "@/components/console/MobileNav";
 import SessionConnectionIndicator from "@/components/session/SessionConnectionIndicator";
 import { stopReachable } from "@/components/session/useTurnStop";
+import { PHONE_HEADER_EDGE_CLASS } from "@/components/console/phoneHeaderButton";
 import { useIsMobile } from "@/components/use-is-mobile";
 import { useBackDismiss } from "@/hooks/use-back-dismiss";
 import {
@@ -267,7 +268,11 @@ export function SessionPageStateShell({
       <div className="flex h-full min-h-0 flex-col">
         {/* 与落地后的手机页头同高（52px）同色：认出来之后换成真头部时它不跳。 */}
         <div className="flex h-[52px] shrink-0 items-center bg-sheet px-5">
-          <SessionBackLink to={backTo} className="-ml-2 size-11" phone />
+          <SessionBackLink
+            to={backTo}
+            className={cn("size-11", PHONE_HEADER_EDGE_CLASS.start)}
+            phone
+          />
         </div>
         {/* 与非 flush 壳的主区同一副内边距与滚动：这几态原本就排在那里面。 */}
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-5">
@@ -508,7 +513,11 @@ function PhoneSessionHeader({
         metaTestId="session-detail-meta"
         className="h-[52px] bg-sheet"
         leading={
-          <SessionBackLink to={backTo} className="-ml-2 size-11" phone />
+          <SessionBackLink
+            to={backTo}
+            className={cn("size-11", PHONE_HEADER_EDGE_CLASS.start)}
+            phone
+          />
         }
         title={displayTitle}
         meta={metaParts}
@@ -519,7 +528,7 @@ function PhoneSessionHeader({
             <Button
               variant="ghost"
               size="icon-sm"
-              className="-mr-2 size-11"
+              className="-mr-4 size-11"
               aria-label={t("session.menu.more")}
               data-testid="session-detail-menu-trigger"
               onClick={() => setInfoOpen(true)}

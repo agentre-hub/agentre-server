@@ -36,7 +36,7 @@ export default function More() {
         <Button
           asChild
           variant="ghost"
-          className="-mr-2 h-11 shrink-0 px-3 text-sm"
+          className="-mr-3 h-11 shrink-0 px-3 text-sm"
         >
           <Link to={MENU_EDIT_PATH} state={FROM_MORE}>
             {t("appShell.phoneMenu.edit")}

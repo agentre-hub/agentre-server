@@ -156,8 +156,9 @@ describe("Settings on a phone", () => {
       "LLM providers",
       "Engine profiles",
       "Privacy",
-      "Appearance",
-      "Language",
+      // 外观与语言在行尾写着当前选的是哪个，不用点进去才知道。
+      /^Appearance\s*System$/,
+      /^Language\s*English$/,
     ]) {
       expect(await screen.findByRole("link", { name })).toBeTruthy();
     }
@@ -166,14 +167,14 @@ describe("Settings on a phone", () => {
 
   it("pins a full-bleed phone header outside the scrolling body", async () => {
     renderSettings();
-    await screen.findByRole("link", { name: "Language" });
+    await screen.findByRole("link", { name: /^Language/ });
     // 统一的手机页头（2026-11-20 第 5 / 14 项）：不落进主区内边距、不随正文滚走。
     const header = screen.getByTestId("settings-header");
     expect(header.getAttribute("data-slot")).toBe("phone-page-header");
     expect(header.closest('[data-slot="phone-page-body"]')).toBeNull();
     expect(
       screen
-        .getByRole("link", { name: "Language" })
+        .getByRole("link", { name: /^Language/ })
         .closest('[data-slot="phone-page-body"]'),
     ).not.toBeNull();
   });
@@ -211,7 +212,7 @@ describe("Settings on a phone", () => {
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.getByTestId("where").textContent).toBe("");
-    expect(screen.getByRole("link", { name: "Language" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /^Language/ })).toBeTruthy();
   });
 
   it("going back up a level steps back through history instead of pushing the parent again", async () => {
@@ -380,7 +381,7 @@ describe("Settings on desktop", () => {
     setMobile(false);
     renderSettings();
     expect(await screen.findByRole("tab", { name: "Privacy" })).toBeTruthy();
-    expect(screen.queryByRole("link", { name: "Appearance" })).toBeNull();
+    expect(screen.queryByRole("link", { name: /^Appearance/ })).toBeNull();
   });
 });
 

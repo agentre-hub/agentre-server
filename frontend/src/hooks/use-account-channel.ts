@@ -79,6 +79,11 @@ function fanOut(signalType: string | null): void {
   }
 }
 
+/** 人自己要求刷新（下拉刷新）：与重连同一路，在场的各页都把数据重读一遍。 */
+export function refreshAccountData(): void {
+  fanOut(null);
+}
+
 function fanOutState(state: AccountChannelState): void {
   const recovered = state === "connected" && channelState !== "connected";
   channelState = state;

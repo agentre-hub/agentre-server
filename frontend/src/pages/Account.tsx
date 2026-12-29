@@ -409,7 +409,8 @@ export default function Account() {
       {me ? (
         <div
           data-testid="account-page"
-          className="mx-auto flex w-full max-w-[840px] flex-col gap-8"
+          // 手机：各节自带的 16px 内边距与主区的叠成 32px，这里抵掉外面那一层。
+          className="mx-auto flex w-full max-w-[840px] flex-col gap-8 max-md:-mx-4 max-md:-mt-3 max-md:w-auto max-md:gap-5"
         >
           {/* 账号卡：github_login 第一次有地方显示。 */}
           <SectionCard title={t("account.profile.title")}>
