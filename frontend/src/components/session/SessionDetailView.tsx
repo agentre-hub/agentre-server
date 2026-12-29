@@ -2798,6 +2798,7 @@ export default function SessionDetailView({
       contentRef={scrollback.contentRef}
       onScroll={scrollback.onScroll}
       onUserScroll={scrollback.noteUserScroll}
+      onTouchStart={scrollback.onTouchStart}
       getScrollElement={scrollback.getScrollElement}
       atBottom={scrollback.atBottom}
       bottomVisibleId={scrollback.bottomVisibleId}

@@ -2924,9 +2924,10 @@ describe("手机上的新对话", () => {
     );
   });
 
-  it("输入框是触屏档：回车换行（enterkeyhint=enter）", async () => {
+  it("输入框是触屏档，宿主不把回车键改标成「换行」", async () => {
     await openPhoneDraft();
-    expect(draftEditable().getAttribute("enterkeyhint")).toBe("enter");
+    expect(draftEditable().getAttribute("enterkeyhint")).not.toBe("enter");
+    expect(document.querySelector("[data-shape='pill']")).toBeTruthy();
   });
 
   it("输入框还空着时也改得了模型：从「模型与权限」开模型选择 sheet", async () => {

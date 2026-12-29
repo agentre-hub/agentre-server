@@ -57,7 +57,7 @@ export default function EditMenu() {
       right={
         <Button
           variant="ghost"
-          className="-mr-2 h-11 shrink-0 px-3 text-sm"
+          className="-mr-3 h-11 shrink-0 px-3 text-sm"
           disabled={isDefault}
           onClick={() => writePhoneMenu(PHONE_MENU_DEFAULT)}
         >
@@ -67,7 +67,7 @@ export default function EditMenu() {
     >
       <div ref={listRef} className="flex flex-col gap-5">
         <section className="flex flex-col gap-1.5">
-          <h2 className="px-4 text-sm font-semibold text-foreground">
+          <h2 className="text-sm font-semibold text-foreground">
             {t("appShell.phoneMenu.shown")}
             <span className="ml-2 text-xs font-normal text-muted-foreground tabular-nums">
               {`${menu.length}/${PHONE_MENU_MAX}`}
@@ -103,13 +103,13 @@ export default function EditMenu() {
               })}
             </div>
           ) : (
-            <p className="px-4 text-sm text-muted-foreground">
+            <p className="text-sm text-muted-foreground">
               {t("appShell.phoneMenu.none")}
             </p>
           )}
         </section>
         <section className="flex flex-col gap-1.5">
-          <h2 className="px-4 text-sm font-semibold text-foreground">
+          <h2 className="text-sm font-semibold text-foreground">
             {t("appShell.phoneMenu.underMore")}
           </h2>
           <div className={CARD}>

@@ -5,28 +5,27 @@ import { ChevronLeft, ChevronRight, WifiOff } from "lucide-react";
 
 import AppControls from "@/components/AppControls";
 import { ConnectionEscape } from "@/components/ConnectionStatus";
-import {
-  ConsoleNavItem,
-  MobileNavButton,
-  PhoneMenu,
-} from "@/components/console";
+import { ConsoleNavItem, PhoneMenu } from "@/components/console";
 import { PhonePageHeader } from "@/components/PhonePageHeader";
 import {
   DESTINATIONS,
   HOME_ENTRY,
   HOME_PATH,
   hasPhoneMenu,
+  isRefreshablePath,
   normalizePath,
   type NavEntry,
 } from "@/components/console/navDestinations";
 import { usePhonePlaceMemory } from "@/components/console/phoneNav";
 import { scrollToTop, useKeptScroll } from "@/components/console/phoneScroll";
+import { PullToRefresh } from "@/components/console/PullToRefresh";
 import { useIsMobile } from "@/components/use-is-mobile";
 import { useKeyboardViewport } from "@/components/use-keyboard-viewport";
 import UpdateAvailableBar from "@/components/UpdateAvailableBar";
 import { UserMenu } from "@/components/UserMenu";
 import { useMe } from "@/hooks/use-me";
 import { NavCountsProvider, useNavCounts } from "@/hooks/use-nav-counts";
+import { pullRefresh } from "@/lib/pullRefresh";
 import { readNavCollapsed, writeNavCollapsed } from "@/lib/navCollapsed";
 import { agentreLogoUrl, cn } from "@agentre-hub/agentre-ui";
 
@@ -381,7 +380,6 @@ export default function AppShell({
                「更多」里，页头没有。 */
             <PhonePageHeader
               testId="app-topbar"
-              leading={<MobileNavButton />}
               title={title || null}
               titleAs="span"
               trailing={
@@ -497,6 +495,9 @@ export default function AppShell({
             <UpdateAvailableBar className="pointer-events-auto" />
           </div>
         )}
+        {showsPhoneMenu && isRefreshablePath(pathname) ? (
+          <PullToRefresh targetRef={mainRef} onRefresh={pullRefresh} />
+        ) : null}
         {showsPhoneMenu && !keyboard ? (
           <PhoneMenu
             counts={counts}

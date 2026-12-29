@@ -1093,7 +1093,7 @@ describe("外框 + 内容页", () => {
     expect(screen.getByRole("main").className).not.toContain(own);
   });
 
-  it("手机：内容页铺满宽度，不留缝、不圆角；顶栏在外框上、底部菜单悬浮在页上", () => {
+  it("手机：内容页铺满宽度，不留缝、不圆角；顶栏与内容页同一张白底、底部菜单悬浮在页上", () => {
     mockMobileViewport();
     renderShell();
 
@@ -1102,7 +1102,7 @@ describe("外框 + 内容页", () => {
     expect(sheet().className).not.toMatch(/rounded/);
     expect(sheet().parentElement!.className).not.toMatch(/(^|\s)p[tx]?-\d/);
 
-    expect(screen.getByTestId("app-topbar").className).toContain("bg-chrome");
+    expect(screen.getByTestId("app-topbar").className).toContain("bg-sheet");
     // 悬浮的一条，不占版面：内容页仍铺到屏幕底边。
     expect(screen.getByRole("navigation").className).toContain("absolute");
     // 「页面本身不滚、只有 main 滚」照旧。

@@ -7,6 +7,7 @@ import {
   type Dispatch,
   type RefObject,
   type SetStateAction,
+  type TouchEvent,
 } from "react";
 
 import {
@@ -117,6 +118,8 @@ export interface TranscriptScrollback {
   onScroll: () => void;
   /** 用户对这条滚动带动手了。滚轮 / 触摸 / 按键 / 摁下都接到它。 */
   noteUserScroll: () => void;
+  /** 手指落在这条滚动带上：到全部抬起为止，不改写滚动位置。 */
+  onTouchStart: (event: TouchEvent) => void;
   /** 「回到底部」那枚药丸按下去做的事。 */
   jumpToBottom: () => void;
   /** 用户自己发了一条消息：重新跟住底部。 */
@@ -209,6 +212,16 @@ export function useTranscriptScrollback({
    * 他动的手」，由滚轮 / 触摸 / 按键 / 摁下这几件事作证。
    */
   const userIntentUntilRef = useRef(0);
+  /**
+   * 手指正按着：按下时的位置，与撤掉那几个监听的函数；没按着时为 null。
+   *
+   * 按着的时候谁都不写滚动位置。对话在输出（或刚进来正在补齐）时每长一截就要钉一次
+   * 底，而慢慢往上翻的头 24px 还算「在底部」：每走两三像素就被写回去，永远翻不出那段
+   * 容差；iOS 上那次写还会直接掐断正在进行的手势。
+   *
+   * 「往上翻了没有」也与按下时的位置比：翻得很慢时每个滚动事件只差 1px，逐个比看不出来。
+   */
+  const touchRef = useRef<{ top: number; release: () => void } | null>(null);
   /**
    * `pinRef` 的可渲染镜像。输入带的上边界要跟着「在不在底部」变（规格 2026-08-23
    * 决策 6），而 ref 改了不重渲染 —— 布局仍然只读 `pinRef`（同步、不掉帧），
@@ -361,7 +374,7 @@ export function useTranscriptScrollback({
    */
   useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (!el || !pinRef.current) return;
+    if (!el || !pinRef.current || touchRef.current) return;
     restoreRef.current = null;
     el.scrollTop = el.scrollHeight;
     lastTopRef.current = el.scrollTop;
@@ -386,7 +399,7 @@ export function useTranscriptScrollback({
     if (!node) return;
     const observer = new ResizeObserver(() => {
       const el = scrollRef.current;
-      if (!el || !pinRef.current) return;
+      if (!el || !pinRef.current || touchRef.current) return;
       // 量不出视口就什么都不做：那是「不知道」，不是「内容为零」——此刻把
       // scrollTop 推到一个 0 高度的底，等它显示出来就停在顶上了。
       if (el.clientHeight === 0) return;
@@ -505,15 +518,49 @@ export function useTranscriptScrollback({
     userIntentUntilRef.current = performance.now() + USER_INTENT_MS;
   }, []);
 
+  /**
+   * 手指落下。抬起要听**按下的那个元素**，不能靠冒泡：触摸事件从头到尾都发给它，而它
+   * 可能中途被换掉（骨架换成转录、虚拟列表收走那一行），离开文档之后就冒不上来了。
+   */
+  const onTouchStart = useCallback(
+    (event: TouchEvent) => {
+      noteUserScroll();
+      touchRef.current?.release();
+      const target = event.target;
+      const release = () => {
+        target.removeEventListener("touchend", onEnd);
+        target.removeEventListener("touchcancel", onEnd);
+        touchRef.current = null;
+      };
+      const onEnd = (end: Event) => {
+        if ((end as globalThis.TouchEvent).touches.length > 0) return;
+        release();
+        // 惯性滚动还要走一段，照旧算他的手笔。
+        noteUserScroll();
+        // 没翻走：把按住期间长出来的内容补上。
+        const el = scrollRef.current;
+        if (!el || !pinRef.current) return;
+        el.scrollTop = el.scrollHeight;
+        lastTopRef.current = el.scrollTop;
+      };
+      target.addEventListener("touchend", onEnd);
+      target.addEventListener("touchcancel", onEnd);
+      touchRef.current = { top: scrollRef.current?.scrollTop ?? 0, release };
+    },
+    [noteUserScroll],
+  );
+  useEffect(() => () => touchRef.current?.release(), []);
+
   /** 滚动：维护「在不在底部」，并在距顶两屏以内时预取下一页。 */
   const onScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
     const top = el.scrollTop;
-    const prevTop = lastTopRef.current;
+    const prevTop = touchRef.current?.top ?? lastTopRef.current;
     lastTopRef.current = top;
     const now = performance.now();
-    const byUser = now <= userIntentUntilRef.current;
+    const byUser =
+      touchRef.current !== null || now <= userIntentUntilRef.current;
     // 用户在场时，这一串滚动（惯性、拖着滚动条）整段都算他的。
     if (byUser) userIntentUntilRef.current = now + USER_INTENT_MS;
     // 位置只是入参之一：解除跟随还要求这一下是**用户往回滚**。内容长高把底部推远
@@ -612,6 +659,7 @@ export function useTranscriptScrollback({
     getScrollElement,
     onScroll,
     noteUserScroll,
+    onTouchStart,
     jumpToBottom,
     pinToBottom,
     scrollAway,

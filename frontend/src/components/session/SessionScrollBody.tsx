@@ -1,4 +1,10 @@
-import { useMemo, type ReactNode, type Ref, type RefObject } from "react";
+import {
+  useMemo,
+  type ReactNode,
+  type Ref,
+  type RefObject,
+  type TouchEvent,
+} from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
@@ -48,6 +54,8 @@ export interface SessionScrollBodyProps {
    * 往回挪，和上滚在位置上同形（见 useTranscriptScrollback 的 userIntentUntilRef）。
    */
   onUserScroll: () => void;
+  /** 手指落下：按着期间不改写滚动位置（见 useTranscriptScrollback 的 touchRef）。 */
+  onTouchStart: (event: TouchEvent) => void;
   getScrollElement: () => HTMLDivElement | null;
   atBottom: boolean;
   /** 视口下沿那条消息；「下面还有 N 轮」从它之后数起。 */
@@ -134,6 +142,7 @@ export default function SessionScrollBody({
   contentRef,
   onScroll,
   onUserScroll,
+  onTouchStart,
   getScrollElement,
   atBottom,
   bottomVisibleId,
@@ -263,6 +272,7 @@ export default function SessionScrollBody({
       onScroll={onScroll}
       // 这四件事就是「他动的手」的全部证人：滚轮、触摸、按键，以及摁在滚动条上拖。
       onWheel={onUserScroll}
+      onTouchStart={onTouchStart}
       onTouchMove={onUserScroll}
       onKeyDown={onUserScroll}
       onPointerDown={onUserScroll}

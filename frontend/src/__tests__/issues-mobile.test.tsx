@@ -73,6 +73,10 @@ const board = {
   project_counts: [{ project_sync_id: "proj-web", count: 2 }],
 };
 
+/** 搜索与筛选那一行收在页头的搜索键里。 */
+const openFilterRow = () =>
+  fireEvent.click(screen.getByRole("button", { name: "Search tasks…" }));
+
 function lastWrite(path: string): Record<string, unknown> {
   const call = mockedApi.mock.calls.filter(([p]) => p === path).at(-1);
   if (!call) throw new Error(`没有请求打到 ${path}`);
@@ -165,9 +169,34 @@ describe("看板手机形态", () => {
     expect(
       within(header).getByRole("button", { name: "New task" }),
     ).toBeTruthy();
-    // 统一的手机页头（2026-11-20 第 14 项）：52px 外框色通栏，不是 44px 无底色。
+    // 统一的手机页头；标题是项目切换器，与对话页一样居中。
     expect(header.getAttribute("data-slot")).toBe("phone-page-header");
-    expect(header.className).toContain("bg-chrome");
+    expect(header.getAttribute("data-layout")).toBe("center");
+  });
+
+  it("搜索与筛选平时收着，点搜索才出来，再点收回；有条件在生效时收不掉", async () => {
+    await renderPhoneBoard();
+    expect(screen.queryByTestId("board-search")).toBeNull();
+    const toggle = screen.getByRole("button", { name: "Search tasks…" });
+
+    fireEvent.click(toggle);
+    expect(screen.getByTestId("board-search")).toBeTruthy();
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(toggle);
+    expect(screen.queryByTestId("board-search")).toBeNull();
+
+    fireEvent.click(toggle);
+    fireEvent.change(screen.getByPlaceholderText("Search tasks…"), {
+      target: { value: "login" },
+    });
+    // 关键词过了防抖才生效；生效之后收起也还在，不然看不出列表被收窄了。
+    await waitFor(() =>
+      expect(
+        mockedApi.mock.calls.some(([path]) => String(path).includes("login")),
+      ).toBe(true),
+    );
+    fireEvent.click(toggle);
+    expect(screen.getByTestId("board-search")).toBeTruthy();
   });
 
   it("切到别的页再回来，项目范围还在", async () => {
@@ -190,6 +219,7 @@ describe("看板手机形态", () => {
   it("筛选收进底部弹层，按钮写出会看到几条", async () => {
     await renderPhoneBoard();
 
+    openFilterRow();
     fireEvent.click(screen.getByTestId("filter-trigger"));
     const sheet = await screen.findByTestId("filter-sheet");
     expect(within(sheet).getByTestId("filter-sheet-apply").textContent).toMatch(
@@ -264,6 +294,7 @@ describe("看板卡片与搜索框（J3、F20 宿主侧）", () => {
 
   it("搜索框占位是「搜索任务…」，不提编号；44px 高，计数带标签", async () => {
     await renderPhoneBoard();
+    openFilterRow();
 
     const input = screen.getByPlaceholderText("Search tasks…");
     expect(input.getAttribute("aria-label")).toBe("Search tasks…");
@@ -560,6 +591,7 @@ describe("任务整屏页的历史与未保存改动（D2、F4）", () => {
 describe("看板手机浮层：系统返回先关浮层（D1）", () => {
   it("标签管理框：返回关掉它，停在看板", async () => {
     await renderPhoneBoard();
+    openFilterRow();
     fireEvent.click(screen.getByTestId("filter-trigger"));
     const sheet = await screen.findByTestId("filter-sheet");
     fireEvent.click(
@@ -575,6 +607,7 @@ describe("看板手机浮层：系统返回先关浮层（D1）", () => {
 
   it("筛选弹层：返回只关它，停在看板；选项里改的不会留下多余历史", async () => {
     await renderPhoneBoard();
+    openFilterRow();
     fireEvent.click(screen.getByTestId("filter-trigger"));
     await screen.findByTestId("filter-sheet");
     systemBack();

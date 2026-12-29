@@ -429,6 +429,10 @@ describe("新建标签超时（F5、W13）", () => {
 
   const openLabels = async (name: string) => {
     await renderBoard(true);
+    // 手机上筛选收在页头的搜索键里。
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Search tasks…" }),
+    );
     fireEvent.pointerDown(screen.getByTestId("filter-trigger"), {
       button: 0,
       ctrlKey: false,
@@ -495,6 +499,10 @@ describe("新建标签超时（F5、W13）", () => {
 
   it("POST 不等任何读：基线用内存里的名单，读被挂住时 POST 也已发出", async () => {
     await renderBoard(true);
+    // 手机上筛选收在页头的搜索键里。
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Search tasks…" }),
+    );
     fireEvent.pointerDown(screen.getByTestId("filter-trigger"), {
       button: 0,
       ctrlKey: false,
@@ -533,6 +541,10 @@ describe("标签写失败的说法（G2）", () => {
         throw new ApiUnavailableError(path, 502, "<html>");
       return base(path, init);
     });
+    // 手机上筛选收在页头的搜索键里。
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Search tasks…" }),
+    );
     fireEvent.pointerDown(screen.getByTestId("filter-trigger"), {
       button: 0,
       ctrlKey: false,

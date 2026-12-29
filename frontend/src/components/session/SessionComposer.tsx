@@ -209,8 +209,8 @@ export default function SessionComposer({
   /** 想在输入框之外触发一次「按发送」时给（见 ComposerSubmitHandle）。 */
   submitHandleRef?: RefObject<ComposerSubmitHandle | null>;
   /**
-   * 触屏档（手机）：回车只换行、只有按钮发送，空时是胶囊（共享包 `inputMode="touch"`）。
-   * 软键盘的回车键因此标成「换行」—— 标成「发送」就是按下去做不到的事。
+   * 触屏档（手机）：软键盘的回车就是「发送」，换行用底栏那颗 ↵ 键，发出后键盘收起，
+   * 空时是胶囊（共享包 `inputMode="touch"`）。
    * 不给 = 桌面档，与以前一致。
    */
   touch?: boolean;
@@ -310,7 +310,6 @@ export default function SessionComposer({
           inputMode={touch ? "touch" : undefined}
           maxHeight={maxHeight}
           onAppendEdited={onAppendEdited}
-          enterKeyHint={touch ? "enter" : undefined}
           slashCommands={slashCommands}
           mentionSources={mentionSources}
           // 两个都给才启用 / 菜单（包的既定条件）。literal_text 由包自己填回编辑器，

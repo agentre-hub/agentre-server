@@ -630,12 +630,12 @@ describe("Agent 详情手机页头与分区顺序", () => {
     }
   });
 
-  it("页头是统一的手机页头：‹ 与 •••、52px 外框色通栏；保存态 idle 时副行塌掉，标题居中", async () => {
+  it("页头是统一的手机页头：‹ 与 •••、52px 白底通栏；保存态 idle 时副行塌掉，标题居中", async () => {
     mockMobileViewport();
     renderOrgAt("/org/agent/agent-alice");
     const header = await screen.findByTestId("org-detail-header");
     expect(header.getAttribute("data-slot")).toBe("phone-page-header");
-    expect(header.className).toContain("bg-chrome");
+    expect(header.className).toContain("bg-sheet");
     expect(
       within(header)
         .getByRole("button", { name: "Back" })

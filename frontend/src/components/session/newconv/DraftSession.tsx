@@ -47,6 +47,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { PHONE_HEADER_EDGE_CLASS } from "@/components/console/phoneHeaderButton";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
@@ -1019,7 +1020,10 @@ export function DraftSession({
           <button
             type="button"
             aria-label={t("chat.back")}
-            className="-ml-2 flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent"
+            className={cn(
+              "flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent",
+              PHONE_HEADER_EDGE_CLASS.start,
+            )}
             onClick={onBack}
           >
             <ChevronLeft aria-hidden="true" className="size-5" />

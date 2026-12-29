@@ -12,12 +12,7 @@ import {
   Monitor,
 } from "lucide-react";
 
-import {
-  CardLoadError,
-  EmptyState,
-  Metric,
-  MobileNavButton,
-} from "@/components/console";
+import { CardLoadError, EmptyState, Metric } from "@/components/console";
 import {
   Button,
   Heatmap,
@@ -639,7 +634,7 @@ export default function Overview() {
                 {stats?.scope === "saved" ? null : (
                   <Link
                     to={PRIVACY_SETTINGS_PATH}
-                    className="text-xs font-medium text-primary-text hover:underline"
+                    className="relative text-xs font-medium text-primary-text before:absolute before:-inset-x-2 before:-inset-y-3.5 hover:underline"
                   >
                     {t("overview.stats.heatmap.settings")}
                   </Link>
@@ -663,38 +658,23 @@ export default function Overview() {
                   weeks={heatmapWeeks}
                   days={heatDays}
                   formatCount={heatReading}
+                  legend={isMobile}
                 />
-                <HeatmapLegend />
-                {isMobile ? (
-                  <p className="text-2xs text-muted-foreground">
-                    {t("overview.stats.heatmap.mobileHint")}
-                  </p>
-                ) : null}
-                {stats !== null && stats.heatmap.days.length === 0 ? (
-                  <p className="text-2xs text-muted-foreground">
-                    {t("overview.stats.heatmap.greyNote")}
-                  </p>
-                ) : null}
-                {/* 统计的日子按服务端机器的时区切，不是按浏览器的。不写出来的话，一个在
-                      另一个时区的用户只会觉得自己的「今天」错了一格。时区名服务端没给
-                      就只说「服务器时区」，不替它编一个。 */}
-                {stats !== null ? (
+                {isMobile ? null : <HeatmapLegend />}
+                {/* 统计的日子按服务端机器的时区切。只在它和你的时钟不一致时才说：那时
+                      「今天」会错开一格，其余时候这句话没有用处。 */}
+                {stats?.time_zone && !sameClock(stats.time_zone) ? (
                   <p
                     data-testid="heatmap-timezone"
                     className="text-2xs text-muted-foreground"
                   >
-                    {stats.time_zone
-                      ? t("overview.stats.heatmap.timeZone", {
-                          zone: timeZoneDisplayName(
-                            stats.time_zone,
-                            i18n.language,
-                          ),
-                        })
-                      : t("overview.stats.heatmap.timeZoneUnknown")}
+                    {t("overview.stats.heatmap.timeZone", {
+                      zone: timeZoneDisplayName(stats.time_zone, i18n.language),
+                    })}
                   </p>
                 ) : null}
               </div>
-              <div className="flex shrink-0 flex-col gap-4 lg:w-[240px] lg:pl-5">
+              <div className="flex shrink-0 gap-8 lg:w-[240px] lg:flex-col lg:gap-4 lg:pl-5">
                 {stats?.heatmap.busiest_day &&
                 stats.heatmap.busiest_day.count > 0 ? (
                   <Highlight
@@ -713,7 +693,6 @@ export default function Overview() {
                     value={t("overview.stats.unit.conversations", {
                       count: stats.heatmap.avg_per_active_day,
                     })}
-                    sub={t("overview.stats.heatmap.avgSub")}
                   />
                 ) : null}
               </div>
@@ -868,7 +847,6 @@ export default function Overview() {
           header={
             <PhonePageHeader
               testId="overview-mobile-header"
-              leading={<MobileNavButton />}
               title={t("nav.stats")}
             />
           }
@@ -902,6 +880,19 @@ function timeZoneDisplayName(zone: string, locale: string): string {
   }
 }
 
+/** 那个时区此刻的钟面与这台设备是否一致。认不得的标识算不一致。 */
+function sameClock(zone: string): boolean {
+  try {
+    const now = new Date();
+    return (
+      now.toLocaleString("en-US", { timeZone: zone }) ===
+      now.toLocaleString("en-US")
+    );
+  } catch {
+    return false;
+  }
+}
+
 function todayUTC(): string {
   return new Date().toISOString().slice(0, 10);
 }
@@ -914,7 +905,7 @@ function Highlight({
 }: {
   label: string;
   value: string;
-  sub: string;
+  sub?: string;
   testId: string;
 }) {
   return (
@@ -923,7 +914,9 @@ function Highlight({
       <span className="text-prose leading-none font-bold text-foreground">
         {value}
       </span>
-      <span className="truncate text-2xs text-muted-foreground">{sub}</span>
+      {sub ? (
+        <span className="truncate text-2xs text-muted-foreground">{sub}</span>
+      ) : null}
     </div>
   );
 }

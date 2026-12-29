@@ -1,31 +1,30 @@
 /**
- * 手机页头：所有自己画页头的手机页（ownHeader）与外壳顶栏共用这一份。
+ * 手机页头：所有手机页（自己画页头的与外壳顶栏）共用这一份。
  *
- * 此前每页各写一条：对话页 ← + •••、56px；Agent 详情 ‹ + ⋮、56px；设备详情的页头缩在
- * 主区内边距里、⋮ 只有 32px；看板 44px 没有底色。只有外壳顶栏（组织、账号）是 52px
- * 外框色通栏——它就是基准，这里照它的尺寸收成一处：
+ * - 52px，加 `env(safe-area-inset-top)` 往下推；白底（`bg-sheet`）——主屏幕 App 的系统
+ *   状态栏是纯白的，页头用外框色就会在两块白之间夹出一条灰；
+ * - 两种样子：底部菜单上的一级页没有返回键，标题靠左用大字；从别处点进来的页给 ‹，
+ *   标题居中。标题本身是切换器的页（看板）恒为居中，与对话页一样；
+ * - 左右按钮 44×44、图标 20px，图标的笔画对齐正文 16px 的左右沿；返回是 ‹
+ *   （ChevronLeft），更多是 •••（Ellipsis）；
+ * - 副行只在有内容时占位（保存态 idle 时渲染出空，`empty:hidden` 塌掉）。
  *
- * - 52px，加 `env(safe-area-inset-top)` 往下推（无刘海或 default 状态栏时为 0）；
- * - 通栏外框色底（`bg-chrome`），放在滚动区外面（见 `PhonePage`）；
- * - 左右按钮 44×44，图标 20px；返回是 ‹（ChevronLeft），更多是 •••（Ellipsis）；
- * - 副行只在有内容时占位：副行组件渲染出空（保存态 idle）时那一格 `empty:hidden`
- *   塌掉，标题回到垂直正中，而不是贴在页头上沿。
- *
- * 顶部模糊那条不变量（AppShell 根 `fixed inset-x-0 top-0 h-dvh`）由外壳担：页头落在
- * 根里，顶边命中链上就有那个全宽 fixed 容器，这里不用再自己 sticky。
+ * 顶部模糊那条不变量（AppShell 根 `fixed inset-x-0 top-0 h-dvh`）由外壳担。
  */
 import { forwardRef, type ComponentProps, type ReactNode } from "react";
 
 import { cn } from "@agentre-hub/agentre-ui";
 
-/** 页头左右两端的 44px 图标键（☰、‹、＋、•••）。MobileNavButton 也用这一份。 */
-export const PHONE_HEADER_BUTTON_CLASS =
-  "relative flex size-11 shrink-0 items-center justify-center rounded-md text-foreground outline-none hover:bg-rail-accent focus-visible:focus-outline";
+import { MobileNavButton, useIsMenuPage } from "@/components/console/MobileNav";
+import {
+  PHONE_HEADER_BUTTON_CLASS,
+  PHONE_HEADER_EDGE_CLASS,
+} from "@/components/console/phoneHeaderButton";
 
 export const PhoneHeaderButton = forwardRef<
   HTMLButtonElement,
   ComponentProps<"button"> & {
-    /** 贴左 / 贴右的那一颗抵掉页头 16px 内边距的一半，图标与正文左沿对齐。 */
+    /** 贴左 / 贴右的那一颗：图标与正文的左右沿对齐（见 PHONE_HEADER_EDGE_CLASS）。 */
     edge?: "start" | "end";
   }
 >(function PhoneHeaderButton({ edge, className, type, ...rest }, ref) {
@@ -35,8 +34,7 @@ export const PhoneHeaderButton = forwardRef<
       type={type ?? "button"}
       className={cn(
         PHONE_HEADER_BUTTON_CLASS,
-        edge === "start" && "-ml-2",
-        edge === "end" && "-mr-2",
+        edge && PHONE_HEADER_EDGE_CLASS[edge],
         className,
       )}
       {...rest}
@@ -52,9 +50,11 @@ export function PhonePageHeader({
   subtitle,
   subtitleTestId,
   trailing,
+  centered = false,
   className,
 }: {
   testId?: string;
+  /** 不给 = 这一页自己的返回键（`MobileNavButton`）；底部菜单上的一级页没有返回键。 */
   leading?: ReactNode;
   title?: ReactNode;
   /** 外壳顶栏用 span（页面正文可能自己有 h1）；标题是控件（看板的项目范围）时用 div。 */
@@ -62,37 +62,68 @@ export function PhonePageHeader({
   subtitle?: ReactNode;
   subtitleTestId?: string;
   trailing?: ReactNode;
+  /** 一级页也用居中的小标题：标题本身是切换器的页（看板的项目范围，同对话页）。 */
+  centered?: boolean;
   /** 个别页面需要叠加的类名。 */
   className?: string;
 }) {
   const Title = titleAs;
+  const menuPage = useIsMenuPage();
+  const large = menuPage && leading === undefined && !centered;
+  const subtitleNode =
+    subtitle != null && subtitle !== false ? (
+      <div
+        data-testid={subtitleTestId}
+        data-slot="phone-page-header-subtitle"
+        className={cn(
+          "flex max-w-full min-w-0 items-center truncate text-muted-foreground empty:hidden",
+          large ? "text-xs" : "text-3xs leading-tight",
+        )}
+      >
+        {subtitle}
+      </div>
+    ) : null;
   return (
     <header
       data-testid={testId}
       data-slot="phone-page-header"
+      data-layout={large ? "large" : "center"}
       className={cn(
-        "flex h-[calc(52px_+_env(safe-area-inset-top,0px))] shrink-0 items-center gap-3 bg-chrome px-4 pt-[env(safe-area-inset-top,0px)]",
+        "flex h-[calc(52px_+_env(safe-area-inset-top,0px))] shrink-0 items-center gap-1 bg-sheet px-4 pt-[env(safe-area-inset-top,0px)]",
         className,
       )}
     >
-      {leading}
-      <div className="flex min-w-0 flex-1 flex-col justify-center">
-        {title != null && title !== false ? (
-          <Title className="truncate text-prose font-bold text-foreground">
+      {large ? (
+        <div className="flex min-w-0 flex-1 items-baseline gap-2">
+          <Title className="truncate text-2xl leading-tight font-bold text-foreground">
             {title}
           </Title>
-        ) : null}
-        {subtitle != null && subtitle !== false ? (
-          <div
-            data-testid={subtitleTestId}
-            data-slot="phone-page-header-subtitle"
-            className="flex min-w-0 items-center truncate text-xs text-muted-foreground empty:hidden"
-          >
-            {subtitle}
+          {subtitleNode}
+        </div>
+      ) : (
+        <>
+          {/* 左右两格等宽，标题才落在屏幕正中；标题太长时两格先让。 */}
+          <div className="flex flex-1 basis-0 items-center">
+            {leading === undefined ? <MobileNavButton /> : leading}
           </div>
-        ) : null}
+          <div className="flex min-w-0 flex-col items-center justify-center gap-0.5">
+            {title != null && title !== false ? (
+              <Title className="max-w-full truncate text-prose leading-tight font-bold text-foreground">
+                {title}
+              </Title>
+            ) : null}
+            {subtitleNode}
+          </div>
+        </>
+      )}
+      <div
+        className={cn(
+          "flex items-center justify-end",
+          !large && "flex-1 basis-0",
+        )}
+      >
+        {trailing}
       </div>
-      {trailing}
     </header>
   );
 }

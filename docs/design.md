@@ -552,18 +552,42 @@ head and 56px detail band stay on one horizontal line instead of sitting 8px apa
 **Phone page headers are one component.** On mobile every `ownHeader` page — Board, Agent and
 department detail, Devices, Overview, Settings — draws its header with `PhonePageHeader`
 (`frontend/src/components/PhonePageHeader.tsx`), and the shell's own mobile TopBar is the same
-component, so all of them share the TopBar's geometry: 52px plus `env(safe-area-inset-top)`,
-full-bleed `bg-chrome`, 44×44 buttons with 20px icons, back is ‹ (`ChevronLeft`) and more is
-••• (`Ellipsis`). The subtitle slot collapses when it renders nothing (an idle save status), so
+component. It is 52px plus `env(safe-area-inset-top)`, full-bleed `bg-sheet`, with 44×44 buttons
+and 20px icons; back is ‹ (`ChevronLeft`) and more is ••• (`Ellipsis`). White, because an
+installed iOS app draws its `default` status bar pure white, and any other fill between that bar
+and the white page reads as a broken grey strip. It has two layouts, chosen from where the page
+was opened:
+
+- **Large** — a page on the bottom menu, opened from the menu. No back button; a left-aligned
+  `text-2xl` title, the subtitle after it on the same baseline.
+- **Centred** — anything opened from another page (back on the left), and pages whose title is
+  itself a switcher (`centered`: the board's project picker, like the chat list's scope).
+
+**The 16px gutter is measured to the ink.** Header icons sit in 44px buttons, so the button is
+pulled outwards until the icon's stroke lines up with the content edge: `PHONE_HEADER_EDGE_CLASS`
+here, `PageHeaderAction` in the shared package. Phone pages use `px-4`; a list whose rows carry
+their own padding subtracts it.
+
+The subtitle slot collapses when it renders nothing (an idle save status), so
 the title stays vertically centred. Wrap the page in `PhonePage` under `AppShell flush ownHeader`
 so the header sits outside the scroll area instead of inside `main`'s padding, where it would
-render as an inset grey box that scrolls away. The conversation and draft bands are also 52px
-with ‹ but paint `bg-sheet`, the transcript's own white: an installed iOS app draws its
-`default` status bar pure white, so a `bg-sheet-header` band between that bar and the white
-transcript read as a broken grey strip (2026-11-20). There is still no divider — text that
+render as an inset box that scrolls away. The conversation and draft bands are also 52px
+with ‹ on `bg-sheet`. There is still no divider — text that
 scrolls up under the band is faded out by the scroll area's `transcript-fade-top`. Their meta
 line is `status · agent` only; the machine name lives in the ••• info sheet, because the three
 parts shrink in proportion to their width and a long host name left the status as "空..".
+
+**Pull to refresh.** Home, activity statistics and the data lists (`isRefreshablePath`) refresh
+when pulled down from the top: an app on the home screen has no browser reload button. The shell
+owns the gesture (`PullToRefresh`), so pages do nothing. The list itself moves with the finger,
+with increasing resistance, and the ring is drawn in the gap it leaves, never over content; a
+full ring means letting go will refresh. `pullRefresh` wakes every account-channel subscriber,
+the same path as a reconnect; a page that does not subscribe registers with
+`subscribePullRefresh`.
+
+**Small text is 1px larger on phones.** `text-2xs` and `text-3xs` are 11px and 10px on desktop,
+12px and 11px below `md`, through the package's `--ui-text-2xs` / `--ui-text-3xs`. Do not write
+literal sizes below 12px.
 
 **Page layout is declared to the shell.** A page is either a *whole sheet* (the default) or
 an *index column plus a sheet*. The second is declared with **`index`**, a `ReactNode`
@@ -706,8 +730,8 @@ The rest of this section is the **Sessions** view, driven by
   `/settings?section=privacy`. Under `saved` that link is dropped: the page-level notice above
   already links to the same place. Two side highlights (busiest day, average per active day)
   render only when the response carries them, **with their unit** — a bare `11` next to
-  "Busiest day" reads like an index. A footnote names the timezone the day boundaries were cut
-  in: they are the server machine's.
+  "Busiest day" reads like an index. The card carries no explanatory notes; the one exception
+  names the server's timezone, and only when its clock differs from the reader's.
   - **A cell counts the conversations *started* that day**, not the ones active that day
     (`docs/architecture.md`'s activity-statistics section owns why). A week-long
     conversation lights only its first cell.
@@ -717,9 +741,8 @@ The rest of this section is the **Sessions** view, driven by
   - **`heat-0` means "nothing started that day", not "no data".** Which is why the skeleton is
     the same grid: before the fetch resolves the grid is already there in `heat-0`, so an
     845px block does not appear out of nowhere and shove the page down.
-  - **Phones never scroll horizontally.** They get as many weeks as fit, the card points at
-    the desktop app for a longer history, and tapping a cell shows that day on a fixed line
-    under the grid (desktop uses a hover tooltip).
+  - **Phones never scroll horizontally.** They get as many weeks as fit, and tapping a cell shows that
+    day on a fixed line under the grid, beside the legend (desktop uses a hover tooltip).
 - **`scope`** has two values and both carry real data. `full` = activity reporting is on.
   `saved` = it is off, and the numbers cover only conversations saved to the account; a
   single `bg-primary-soft` notice at the top of the page says so once (not per card) and
