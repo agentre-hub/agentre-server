@@ -179,6 +179,8 @@ export interface AppsListMeta {
 }
 
 export interface ConsoleAppsPort extends AppsPort {
+  /** 一台设备此刻的程序应用，由它亲口答；联系不上时抛 `device_offline`。 */
+  listAppsOn(deviceFingerprint: string): Promise<AppView[]>;
   /** 解析程序应用的端口转发打开地址（APP_OPEN → /v1/port-forwards/links → 拼入口路径）。 */
   resolveProgramOpenUrl(id: string): Promise<string>;
   /** 标记账号同步的网页应用缓存失效，下次 listApps 时重新拉取。 */
@@ -1012,6 +1014,30 @@ export function createConsoleAppsPort(
 
       // 过期响应守卫：较晚发起的 listApps 已开始时，不覆盖更新后的缓存。
       return assemble(seq === listSeq);
+    },
+
+    async listAppsOn(deviceFingerprint: string): Promise<AppView[]> {
+      const dev = await requireOnlineDevice(deviceFingerprint);
+      try {
+        const res = await withRelayClient(
+          machineTarget(deviceFingerprint),
+          (c) =>
+            c.request(
+              rpcMethods.appList,
+              {},
+              { timeoutMs: APP_LIST_TIMEOUT_MS },
+            ),
+        );
+        return (res.apps ?? []).map((app) =>
+          buildProgramAppView(protoAppToWire(app), {
+            fingerprint: deviceFingerprint,
+            name: deviceDisplayName(dev),
+            online: true,
+          }),
+        );
+      } catch (err) {
+        throw toPluginPortError(err, "app");
+      }
     },
 
     async getApp(id: string): Promise<AppView | null> {

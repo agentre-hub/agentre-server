@@ -544,6 +544,19 @@ describe("createConsolePluginsPort", () => {
     openSpy.mockRestore();
   });
 
+  it("lists installed apps through the given apps port, asking a single device when one is named", async () => {
+    const apps = {
+      listApps: vi.fn(async () => []),
+      listAppsOn: vi.fn(async () => []),
+    };
+    const port = createConsolePluginsPort({ apps });
+    await port.listInstalledApps!();
+    expect(apps.listApps).toHaveBeenCalledTimes(1);
+    await port.listInstalledApps!("fp-online");
+    expect(apps.listAppsOn).toHaveBeenCalledWith("fp-online");
+    expect(createConsolePluginsPort().listInstalledApps).toBeUndefined();
+  });
+
   it("loads official catalog from server and custom source catalog via PLUGIN_CATALOG on an online device, resolving commit+manifest on git install", async () => {
     let createdPayload: Record<string, unknown> | null = null;
     const customCatalogJson = new TextEncoder().encode(

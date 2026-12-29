@@ -1545,6 +1545,28 @@ describe("createConsoleAppsPort", () => {
       );
     });
 
+    it("只问一台设备：要它此刻的实情，不拿上报顶替；离线就说离线", async () => {
+      const { port, answers } = setupSlowDevice({
+        factsApps: [programApp("old", "running")],
+      });
+      let apps: Array<{ id: string; deviceName?: string }> | null = null;
+      void port.listAppsOn("fp-desktop").then((list) => (apps = list));
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(apps).toBeNull();
+      answers[0]({ apps: [programApp("panel", "starting")] });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(apps).toMatchObject([
+        {
+          id: encodeProgramAppId("fp-desktop", "panel"),
+          state: "starting",
+          deviceName: "Home Mac",
+        },
+      ]);
+      await expect(port.listAppsOn("fp-offline")).rejects.toMatchObject({
+        code: "device_offline",
+      });
+    });
+
     describe("刚删掉的应用", () => {
       const panelId = encodeProgramAppId("fp-desktop", "panel");
 

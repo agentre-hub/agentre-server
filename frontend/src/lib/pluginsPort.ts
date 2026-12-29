@@ -87,6 +87,7 @@ import {
 } from "@/lib/pluginsPortServerInstall";
 import { RelayError } from "@/lib/relayClient";
 import { withRelayClient } from "@/lib/relayClientPool";
+import type { ConsoleAppsPort } from "@/lib/appsPort";
 import { machineTarget } from "@/lib/relayTarget";
 import { clearAppRemoved } from "@/lib/removedApps";
 import {
@@ -380,6 +381,8 @@ interface PreviewedCatalogOverride {
 }
 
 export interface ConsolePluginsPortOptions {
+  /** 应用页的端口；市场据此认出装过的应用、看安装走到哪一步。 */
+  apps?: Pick<ConsoleAppsPort, "listApps" | "listAppsOn">;
   /** 官方来源显示名称（支持随语言切换）。 */
   getOfficialSourceName?: () => string;
   onOpenApp?: (appId: string) => void;
@@ -2617,6 +2620,13 @@ export function createConsolePluginsPort(
         throw toPluginPortError(err);
       }
     },
+
+    listInstalledApps: options.apps
+      ? (deviceFingerprint?: string) =>
+          deviceFingerprint
+            ? options.apps!.listAppsOn(deviceFingerprint)
+            : options.apps!.listApps()
+      : undefined,
 
     async updatePlugin(syncId: string): Promise<PluginView> {
       if (!pluginsBySyncId.has(syncId)) {

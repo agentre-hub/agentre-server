@@ -34,6 +34,7 @@ import {
   AccountChannelSyncVersion,
 } from "@/lib/accountChannel";
 import { appDetailPath } from "@/lib/appRoutes";
+import { createConsoleAppsPort } from "@/lib/appsPort";
 import { pluginSettingsPath } from "@/lib/pluginRoutes";
 import { createConsolePluginsPort } from "@/lib/pluginsPort";
 import { isPreviewStalePortError } from "@/lib/pluginsPortServerInstall";
@@ -110,13 +111,17 @@ export default function Plugins() {
   // 从条目详情去别的页时换掉它那条历史记号，否则返回会先落在一条空的市场上。
   const replaceMarker = isMobile && marketItemId !== null;
 
+  const appsPort = React.useMemo(() => createConsoleAppsPort(), []);
+  React.useEffect(() => () => appsPort.dispose(), [appsPort]);
+
   const basePort = React.useMemo(
     () =>
       createConsolePluginsPort({
+        apps: appsPort,
         getOfficialSourceName: () => i18n.t("plugins.officialSourceName"),
         onOpenApp: (id) => navigate(appDetailPath(id)),
       }),
-    [navigate],
+    [appsPort, navigate],
   );
 
   // 合并高频后台刷新（如设备在线态抖动）：同时最多 1 个在途 + 1 个排队。
@@ -236,10 +241,13 @@ export default function Plugins() {
     [back, isMobile, navigate, replaceMarker],
   );
 
-  useAccountChannel(
-    [AccountChannelSyncVersion, AccountChannelDevicePresence],
-    triggerRefresh,
-  );
+  // 网页应用随账号同步：失效要排在重读前面，市场才认得出刚装好的那一个。
+  const triggerSyncRefresh = React.useCallback(() => {
+    appsPort.invalidateWebApps();
+    triggerRefresh();
+  }, [appsPort, triggerRefresh]);
+  useAccountChannel([AccountChannelSyncVersion], triggerSyncRefresh);
+  useAccountChannel([AccountChannelDevicePresence], triggerRefresh);
 
   React.useEffect(() => {
     if (typeof BroadcastChannel === "undefined") return;

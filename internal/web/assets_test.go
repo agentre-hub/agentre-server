@@ -125,7 +125,9 @@ func TestAssets_MissingAssetStill404s(t *testing.T) {
 	convey.Convey("缺失的 /assets/ 仍是 404", t, func() {
 		w := serve(t, "/assets/does-not-exist.js", nil)
 		convey.So(w.Code, convey.ShouldEqual, http.StatusNotFound)
-		convey.So(w.Header().Get("Cache-Control"), convey.ShouldNotContainSubstring, "immutable")
+		// 前面的 CDN 对没写缓存头的 404 会自己存上几分钟：滚动更新时一次落到旧副本的
+		// 请求，就会让所有人在那几分钟里都拿不到新脚本。
+		convey.So(w.Header().Get("Cache-Control"), convey.ShouldEqual, "no-store")
 	})
 }
 

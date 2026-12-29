@@ -2,6 +2,7 @@ import { Fragment, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "react-router-dom";
 
+import { InstallNoticesHost } from "@/components/InstallNoticesHost";
 import { PageErrorBoundary } from "@/components/RenderErrorBoundary";
 import { ServerUnreachable } from "@/components/ServerUnreachable";
 import { useMe } from "@/hooks/use-me";
@@ -31,6 +32,7 @@ export default function RequireAuth({ children }: { children: ReactNode }) {
     return (
       <Fragment key={me.user_id}>
         <PageErrorBoundary>{children}</PageErrorBoundary>
+        <InstallNoticesHost account={me.user_id} />
       </Fragment>
     );
   }
