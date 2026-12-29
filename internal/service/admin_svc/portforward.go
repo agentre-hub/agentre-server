@@ -139,11 +139,11 @@ func (s *adminSvc) ClosePortForward(ctx context.Context, actor Actor, linkID int
 	})
 }
 
-// forwardAddress 拼出审计对象名：有转发域时是完整地址 <前缀>.<转发域>，没有时退回前缀
+// forwardAddress 拼出审计对象名：有转发域时是完整的主机名，没有时退回前缀
 // 本身（不写一个半截地址）。
 func forwardAddress(prefix string) string {
-	if domain := portforward_svc.PortForwardDomain(); domain != "" {
-		return prefix + "." + domain
+	if host := portforward_svc.ForwardHostname(prefix); host != "" {
+		return host
 	}
 	return prefix
 }

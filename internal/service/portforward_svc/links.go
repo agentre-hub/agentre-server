@@ -16,7 +16,6 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/portforward_link_entity"
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 	"github.com/agentre-hub/agentre-server/internal/pkg/dberr"
-	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 	"github.com/agentre-hub/agentre-server/internal/repository/portforward_link_repo"
 )
 
@@ -25,12 +24,6 @@ type LinkConfig struct {
 	// PublicURL 是这个部署对外的地址；转发地址的 scheme 与端口跟着它走，只有 host
 	// 换成 "<前缀>.<转发域>"。转发域本身来自运行设置，每次使用时读。
 	PublicURL string
-}
-
-// PortForwardDomain 返回此刻生效的转发域：运行设置里的 network.port_forward_domain，
-// 小写、去掉结尾的点。空串表示这个部署不提供端口转发。
-func PortForwardDomain() string {
-	return strings.TrimSuffix(strings.ToLower(runtimesettings.Current().PortForwardDomain), ".")
 }
 
 // Link 是分配 / 复用的结果：前缀本身，以及拼好的完整地址。
@@ -136,7 +129,7 @@ func (l *Links) toLink(row *portforward_link_entity.PortForwardLink) *Link {
 	return &Link{Prefix: row.Prefix, URL: l.ForwardURL(row.Prefix)}
 }
 
-// ForwardURL 拼出 "<前缀>.<转发域>" 的完整地址：scheme 与端口跟着 PublicURL
+// ForwardURL 拼出一个前缀在转发域上（ForwardHostname）的完整地址：scheme 与端口跟着 PublicURL
 // 走（spec「配置」），端口留空则回落到 scheme 的缺省端口（url.URL 的通常语义）。
 func (l *Links) ForwardURL(prefix string) string {
 	scheme := "http"
@@ -145,7 +138,7 @@ func (l *Links) ForwardURL(prefix string) string {
 		scheme = pub.Scheme
 		port = pub.Port()
 	}
-	host := prefix + "." + PortForwardDomain()
+	host := ForwardHostname(prefix)
 	if port != "" {
 		host += ":" + port
 	}

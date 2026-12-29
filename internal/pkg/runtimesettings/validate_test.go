@@ -296,6 +296,23 @@ func TestValidate_GivenPortForwardDomain_ThenRules(t *testing.T) {
 			func(v *Values) { v.PortForwardDomain = "Example.com" }, "APP.EXAMPLE.COM", fieldErrors("port_forward_domain", CodeSameAsPublicHost)},
 		{"given a domain that only shares a suffix string when validated then valid", SectionNetwork,
 			func(v *Values) { v.PortForwardDomain = "ample.com" }, "app.example.com", nil},
+		// 「*-后缀.域名」：前缀与后缀同在一段标签里，*.域名 的证书就能覆盖。
+		{"given a same-label pattern when validated then valid", SectionNetwork,
+			func(v *Values) { v.PortForwardDomain = "*-fw.example.com" }, "app.example.com", nil},
+		{"given a pattern without a hyphen when validated then invalid", SectionNetwork,
+			func(v *Values) { v.PortForwardDomain = "*fw.example.com" }, "app.example.com", fieldErrors("port_forward_domain", CodeInvalid)},
+		{"given a pattern with an empty suffix when validated then invalid", SectionNetwork,
+			func(v *Values) { v.PortForwardDomain = "*-.example.com" }, "app.example.com", fieldErrors("port_forward_domain", CodeInvalid)},
+		{"given a pattern without a parent domain when validated then invalid", SectionNetwork,
+			func(v *Values) { v.PortForwardDomain = "*-fw" }, "app.example.com", fieldErrors("port_forward_domain", CodeInvalid)},
+		{"given two wildcards when validated then invalid", SectionNetwork,
+			func(v *Values) { v.PortForwardDomain = "*-*.example.com" }, "app.example.com", fieldErrors("port_forward_domain", CodeInvalid)},
+		{"given a suffix that leaves no room for a share label when validated then invalid", SectionNetwork,
+			func(v *Values) { v.PortForwardDomain = "*-" + strings.Repeat("a", 41) + ".example.com" }, "app.example.com", fieldErrors("port_forward_domain", CodeInvalid)},
+		{"given the longest suffix a share label still fits when validated then valid", SectionNetwork,
+			func(v *Values) { v.PortForwardDomain = "*-" + strings.Repeat("a", 40) + ".example.com" }, "app.example.com", nil},
+		{"given a pattern matching the public host when validated then same as public host", SectionNetwork,
+			func(v *Values) { v.PortForwardDomain = "*-fw.example.com" }, "App-FW.example.com", fieldErrors("port_forward_domain", CodeSameAsPublicHost)},
 	})
 }
 

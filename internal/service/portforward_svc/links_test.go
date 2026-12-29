@@ -190,3 +190,39 @@ func TestForwardURL_GivenDomainChanges_ReadsTheSettingOnEveryCall(t *testing.T) 
 	setPortForwardDomain(t, "FW.New.Example.")
 	assert.Equal(t, "http://abcdefghijkl.fw.new.example:8443/", l.ForwardURL("abcdefghijkl"))
 }
+
+// 「*-后缀.域名」把前缀与后缀拼进同一段标签，一张 *.域名 的证书就能覆盖。
+func TestForwardURL_GivenSameLabelPattern_ThenPrefixReplacesTheStar(t *testing.T) {
+	setPortForwardDomain(t, "*-FW.agentrehub.com.")
+	l, _ := newLinksForTest(t, LinkConfig{PublicURL: "https://app.agentrehub.com"})
+	assert.Equal(t, "https://abcdefghijkl-fw.agentrehub.com/", l.ForwardURL("abcdefghijkl"))
+}
+
+func TestForwardLabel(t *testing.T) {
+	tests := []struct {
+		name, domain, host, label string
+		ok                        bool
+	}{
+		{"子域写法取前缀", "fw.example.com", "ABC.fw.example.com.:8443", "abc", true},
+		{"子域写法的转发域本身也接走", "fw.example.com", "fw.example.com", "", true},
+		{"子域写法不碰别的主机", "fw.example.com", "other.example.com", "", false},
+		{"同段写法取前缀", "*-fw.example.com", "ABC-fw.example.com:8443", "abc", true},
+		{"同段写法取分享标签", "*-fw.example.com", "s-abc-fw.example.com", "s-abc", true},
+		{"同段写法放行控制台", "*-fw.example.com", "App.example.com:443", "", false},
+		{"同段写法接走父域下别的名字，不让它们掉进控制台", "*-fw.example.com", "other.example.com", "", true},
+		{"同段写法接走多段的名字", "*-fw.example.com", "abc-fw.x.example.com", "", true},
+		{"多段标签不当成前缀", "*-fw.example.com", "a.b-fw.example.com", "", true},
+		{"同段写法不碰父域本身", "*-fw.example.com", "example.com", "", false},
+		{"同段写法不碰别的域", "*-fw.example.com", "abc-fw.example.org", "", false},
+		{"同段写法不碰 IP（健康检查）", "*-fw.example.com", "10.0.0.8:8443", "", false},
+		{"没设置时谁都不接", "", "abc-fw.example.com", "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setPortForwardDomain(t, tt.domain)
+			label, ok := ForwardLabel(tt.host, "app.example.com")
+			assert.Equal(t, tt.ok, ok)
+			assert.Equal(t, tt.label, label)
+		})
+	}
+}

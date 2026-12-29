@@ -78,7 +78,7 @@ helm upgrade --install agentre-server ./deploy/helm \
 
 Chart 只部署 server。除 ConfigMap 中的 etcd 引导信息外，其余部署期配置必须预先写入 `/config/<env>/agentre-server/`；缺键不会回退默认值。运行设置（限流、有效期、可信代理、端口转发域名等）不写进 etcd，部署后由管理员在后台「设置」里改。服务端主密钥由 chart 生成的 Secret 以 `AGENTRE_SERVER_ENCRYPTION_KEY` 注入（见[主密钥的存放](#主密钥的存放)），不需要写进 etcd。用 `helm status`、`kubectl get pods` 和 `/v1/healthz` 验证。模板见 [`helm/values.yaml`](helm/values.yaml)。
 
-路由用 Gateway API HTTPRoute（`templates/httproute.yaml`），挂到集群入口 Gateway `gateway/public`（Traefik，由 codfrm/k3s-deployment 的 `gateway/` 管理）。证书按 SNI 在网关上选，chart 不再引用证书 secret；HSTS `max-age=31536000; includeSubDomains` 由网关全局下发。端口转发子域挂在同一条路由上：`--set-string httpRoute.forwardHost='*.fw.agentrehub.com'`，并在后台「设置 › 网络」里填端口转发域名（与 host 去掉 `*.` 一致）；两者都不配则不提供转发。通配证书（DNS-01，放在 gateway 命名空间并加进 Gateway 的 certificateRefs）与通配 DNS 是部署前提，不由 chart 创建。dev 上的转发域是 `*.fw.agentre.docker.local`，由 docker.local 上的 AdGuard 解析，同样要在后台「设置 › 网络」里填这个域名。
+路由用 Gateway API HTTPRoute（`templates/httproute.yaml`），挂到集群入口 Gateway `gateway/public`（Traefik，由 codfrm/k3s-deployment 的 `gateway/` 管理）。证书按 SNI 在网关上选，chart 不再引用证书 secret；HSTS `max-age=31536000; includeSubDomains` 由网关全局下发。端口转发子域挂在同一条路由上：`--set-string httpRoute.forwardHost='*.fw.agentrehub.com'`，并在后台「设置 › 网络」里填端口转发域名（与 host 去掉 `*.` 一致）；两者都不配则不提供转发。域名还可以写成 `*-fw.agentrehub.com`：地址是 `<前缀>-fw.agentrehub.com`，`*.agentrehub.com` 的证书就能覆盖（Cloudflare 免费证书只到一级子域）。这时 `forwardHost` 要填 `*.agentrehub.com`（Gateway 的通配只能是整段标签），通配 DNS 同样是 `*.agentrehub.com`；这个域下除控制台地址和带 `-fw` 后缀的名字以外，到达服务的请求一律答 404，所以给同一个服务配了别的控制台域名时不要用这种写法。通配证书（DNS-01，放在 gateway 命名空间并加进 Gateway 的 certificateRefs）与通配 DNS 是部署前提，不由 chart 创建。dev 上的转发域是 `*.fw.agentre.docker.local`，由 docker.local 上的 AdGuard 解析，同样要在后台「设置 › 网络」里填这个域名。
 
 ## 主密钥的存放
 

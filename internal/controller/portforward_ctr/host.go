@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"mime"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -83,12 +82,18 @@ type Host struct {
 	cfg      HostConfig
 	// devicesURL 是失败页「回到设备」的去处：控制台设备页的绝对地址。
 	devicesURL string
+	// consoleHost 是控制台自己的主机名：同段写法的转发域不能把它一起接走。
+	consoleHost string
 }
 
 // NewHost 装配。links / sessions 为 nil 时 Dispatch 与 Authorize 答「此刻提供不了
 // 端口转发」；转发域本身每次请求都从运行设置读。
 func NewHost(fwd *PortForward, links PrefixResolver, sessions ForwardSessions, cfg HostConfig) *Host {
-	return &Host{fwd: fwd, links: links, sessions: sessions, cfg: cfg, devicesURL: ConsoleDevicesURL(cfg.PublicURL)}
+	h := &Host{fwd: fwd, links: links, sessions: sessions, cfg: cfg, devicesURL: ConsoleDevicesURL(cfg.PublicURL)}
+	if pub, err := url.Parse(cfg.PublicURL); err == nil {
+		h.consoleHost = pub.Hostname()
+	}
+	return h
 }
 
 // SetShares 装配匿名分享子域分支。
@@ -103,7 +108,7 @@ func (h *Host) answer(c *gin.Context, kind failureKind) { answer(c, kind, h.devi
 
 // Dispatch 是全局中间件：转发域上的请求在这里处理完并 Abort，其余放行给控制台。
 func (h *Host) Dispatch(c *gin.Context) {
-	label, ok := h.forwardLabel(c.Request.Host)
+	label, ok := portforward_svc.ForwardLabel(c.Request.Host, h.consoleHost)
 	if !ok {
 		c.Next()
 		return
@@ -137,26 +142,6 @@ func (h *Host) Dispatch(c *gin.Context) {
 	default:
 		h.forward(c, label)
 	}
-}
-
-// forwardLabel 判 Host 是不是落在转发域上，是的话交回转发域之前的那一段。
-// 端口忽略、大小写不敏感；转发域本身与多段标签也算落在转发域上（交回的标签
-// 形状不对，由调用方答 404）——它们不该掉回控制台。
-func (h *Host) forwardLabel(hostport string) (string, bool) {
-	domain := portforward_svc.PortForwardDomain()
-	if domain == "" {
-		return "", false
-	}
-	host := hostport
-	if hh, _, err := net.SplitHostPort(hostport); err == nil {
-		host = hh
-	}
-	host = strings.TrimSuffix(strings.ToLower(host), ".")
-	if host == domain {
-		return "", true
-	}
-	label, ok := strings.CutSuffix(host, "."+domain)
-	return label, ok
 }
 
 func validPrefix(label string) bool {

@@ -26,6 +26,12 @@ func TestStatusForHost(t *testing.T) {
 			want:   Status{Enabled: true, SameSite: true},
 		},
 		{
+			name:   "同段写法与控制台同属一个可注册域名",
+			domain: "*-fw.example.com",
+			host:   "app.example.com",
+			want:   Status{Enabled: true, SameSite: true},
+		},
+		{
 			name:   "同站但端口不同",
 			domain: "fw.example.com:8443",
 			host:   "APP.Example.COM.:443",

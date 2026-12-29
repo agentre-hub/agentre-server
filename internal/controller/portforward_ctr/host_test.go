@@ -59,3 +59,13 @@ func TestHostDispatch_GivenEmptyDomain_ThenNothingIsIntercepted(t *testing.T) {
 
 	assert.Equal(t, http.StatusNoContent, dispatchStatus(t, h, "abcdefghijkl.fw.example"))
 }
+
+// 同段写法下网关把 *.<父域> 整个送进来：控制台照常放行，转发前缀接走，其余名字答 404，
+// 不在一个没人用的名字上打开控制台。
+func TestHostDispatch_GivenSameLabelPattern_ThenOnlyTheConsoleHostPasses(t *testing.T) {
+	setPortForwardDomain(t, "*-fw.test")
+	h := newDispatchHost()
+	assert.Equal(t, http.StatusNoContent, dispatchStatus(t, h, "console.test"))
+	assert.Equal(t, http.StatusServiceUnavailable, dispatchStatus(t, h, "abcdefghijkl-fw.test"))
+	assert.Equal(t, http.StatusServiceUnavailable, dispatchStatus(t, h, "other.test"))
+}

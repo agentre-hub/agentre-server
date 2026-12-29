@@ -454,3 +454,9 @@ func TestOpen_ReopenExpiredShareWithEmptyExpiryClearsExpiredTimestamp(t *testing
 	assert.Equal(t, int64(0), v.ExpiresAt)
 	assert.NoError(t, sqlMock.ExpectationsWereMet())
 }
+
+func TestShareURL_GivenSameLabelPattern(t *testing.T) {
+	setForwardDomain(t, "*-fw.example.com")
+	svc := New(Config{PublicURL: "https://app.example.com"}, nil, nil)
+	assert.Equal(t, "https://s-abc-fw.example.com/", svc.ShareURL("s-abc"))
+}
