@@ -75,8 +75,10 @@ func newNoRouteHandlerFS(sub fs.FS) (gin.HandlerFunc, error) {
 		// 拿着新副本的 index.html 向旧副本要新文件，或者浏览器试探性地要一枚并不
 		// 存在的图标。回落 index.html 会返回 200 + text/html：浏览器把 HTML 当 JS
 		// 解析报错，或者把 HTML 当图片静默丢弃，而 200 不会被任何监控计成失败；
-		// 直接 404 才让这次缺失可见、刷新即可自愈。
+		// 直接 404 才让这次缺失可见、刷新即可自愈。no-store 是给前面的 CDN 看的：不写
+		// 缓存头它会把 404 存上几分钟，刷新也好不了。
 		if strings.HasPrefix(path, "/assets/") || strings.HasPrefix(path, "/icons/") {
+			c.Writer.Header().Set("Cache-Control", "no-store")
 			c.AbortWithStatus(http.StatusNotFound)
 			return
 		}
