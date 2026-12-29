@@ -32,7 +32,7 @@ export function NavBadge({
       title={(nativeHint && label) || undefined}
       className={cn(
         "flex h-[17px] min-w-[17px] shrink-0 items-center justify-center rounded-full",
-        "bg-status-waiting px-1.5 text-3xs font-semibold text-status-waiting-foreground",
+        "bg-status-waiting-badge px-1.5 text-3xs font-semibold text-status-waiting-foreground",
         className,
       )}
     >
