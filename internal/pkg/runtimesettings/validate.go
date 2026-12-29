@@ -162,7 +162,7 @@ func validateNetwork(v Values, publicHost string) []FieldError {
 	}
 
 	if v.PortForwardDomain != "" {
-		if !validDNSName(v.PortForwardDomain) {
+		if !validForwardDomain(v.PortForwardDomain) {
 			errs = append(errs, FieldError{Field: "port_forward_domain", Code: CodeInvalid})
 		} else if coversHost(v.PortForwardDomain, publicHost) {
 			// 端口转发域不能等于公开地址、也不能是它的上级域：转发分发按 Host 落在转发域
@@ -173,10 +173,28 @@ func validateNetwork(v Values, publicHost string) []FieldError {
 	return errs
 }
 
-// coversHost 判 host 是否落在 domain 上：相等，或者是它的子域。大小写不敏感。
+// longestForwardLabel 是会拼进转发域的最长标签：分享标签 "s-" 加 20 位。
+const longestForwardLabel = 22
+
+// validForwardDomain 判转发域的写法：一个域名，或者「*-后缀.域名」（标签与后缀同在一段，
+// 见 portforward_svc/domain.go）。后者把 * 换成最长的标签之后仍须是合法域名。
+func validForwardDomain(domain string) bool {
+	suffix, sameLabel := strings.CutPrefix(domain, "*")
+	if !sameLabel {
+		return validDNSName(domain)
+	}
+	return strings.HasPrefix(suffix, "-") && !strings.HasPrefix(suffix, "-.") &&
+		validDNSName(strings.Repeat("a", longestForwardLabel)+suffix)
+}
+
+// coversHost 判 host 是否落在 domain 上：相等，或者是它的子域；「*-后缀.域名」则是带着
+// 这个后缀。大小写不敏感。
 func coversHost(domain, host string) bool {
 	domain = strings.ToLower(domain)
 	host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if suffix, ok := strings.CutPrefix(domain, "*"); ok {
+		return strings.HasSuffix(host, suffix)
+	}
 	return host != "" && (host == domain || strings.HasSuffix(host, "."+domain))
 }
 

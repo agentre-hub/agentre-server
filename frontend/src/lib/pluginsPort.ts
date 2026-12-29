@@ -88,6 +88,7 @@ import {
 import { RelayError } from "@/lib/relayClient";
 import { withRelayClient } from "@/lib/relayClientPool";
 import { machineTarget } from "@/lib/relayTarget";
+import { clearAppRemoved } from "@/lib/removedApps";
 import {
   PLUGIN_OAUTH_CALLBACK_PATH,
   registerPendingPluginOAuthResponder,
@@ -2428,9 +2429,10 @@ export function createConsolePluginsPort(
             ),
           );
           const rawAppId = res.app?.id || item.key;
-          return {
-            appId: isWebApp ? rawAppId : encodeProgramAppId(fp, rawAppId),
-          };
+          if (isWebApp) return { appId: rawAppId };
+          const appId = encodeProgramAppId(fp, rawAppId);
+          clearAppRemoved(appId);
+          return { appId };
         } catch (err) {
           throw toPluginPortError(err, "app");
         }

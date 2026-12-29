@@ -79,6 +79,6 @@
   "releaseBaseUrlHint": "留空使用 GitHub Releases",
   "requestSeen": "你这次的连接来自 {{remote}}，X-Forwarded-For: {{xff}}",
   "requestSeenNoXff": "你这次的连接来自 {{remote}}，没有 X-Forwarded-For",
-  "portForwardDomainHint": "留空则不提供端口转发",
+  "portForwardDomainHint": "留空则不提供端口转发。可填 fw.example.com 或 *-fw.example.com",
   "gitQuotaHint": "降低配额不会删除已有仓库，只拒绝超出配额的推送。"
 }

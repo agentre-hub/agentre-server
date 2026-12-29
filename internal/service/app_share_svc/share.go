@@ -162,8 +162,8 @@ func (s *Shares) shareRepo() app_share_repo.AppShareRepo {
 
 // ShareURL 拼出分享访问地址；未配置应用域名时返回空串。
 func (s *Shares) ShareURL(prefix string) string {
-	domain := portforward_svc.PortForwardDomain()
-	if domain == "" || prefix == "" {
+	host := portforward_svc.ForwardHostname(prefix)
+	if host == "" || prefix == "" {
 		return ""
 	}
 	scheme := "http"
@@ -172,7 +172,6 @@ func (s *Shares) ShareURL(prefix string) string {
 		scheme = pub.Scheme
 		port = pub.Port()
 	}
-	host := prefix + "." + domain
 	if port != "" {
 		host += ":" + port
 	}

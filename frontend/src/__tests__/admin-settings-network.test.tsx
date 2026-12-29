@@ -459,6 +459,15 @@ describe("admin settings · network", () => {
     expect(putBodies[0].values.port_forward_domain).toBe("fw.example.com");
   });
 
+  it("Given a *-suffix pattern, Then it is accepted", async () => {
+    serve();
+    await openNetwork();
+    fireEvent.change(inputIn("port_forward_domain"), {
+      target: { value: "*-fw.example.com" },
+    });
+    expect(within(row("port_forward_domain")).queryByRole("alert")).toBeNull();
+  });
+
   it("Given a name that is not a domain, Then the field errors and Save is disabled", async () => {
     serve();
     await openNetwork();

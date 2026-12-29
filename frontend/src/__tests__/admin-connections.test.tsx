@@ -182,6 +182,18 @@ afterEach(() => {
 });
 
 describe("admin connections", () => {
+  it("Given a *-suffix forward domain, Then the prefix takes the star's place", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) =>
+      requestPath(input) === "/v1/admin/port-forwards"
+        ? forwardsResponse(FORWARDS, FORWARDS.length, true, "*-fw.example.com")
+        : tokensResponse(),
+    );
+    renderConnections();
+
+    const row = await screen.findByTestId("forward-row-31");
+    expect(within(row).getByText("studio-fw.example.com")).toBeTruthy();
+  });
+
   it("Given forwarded pages exist, When the page opens, Then the forwarding tab is selected and each row shows address, account link, device and creation", async () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL) =>
       requestPath(input) === "/v1/admin/port-forwards"
