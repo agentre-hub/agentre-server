@@ -636,6 +636,10 @@ describe("Console Plugins page (/plugins & /plugins/:pluginSyncId)", () => {
 
     fireEvent.click(within(dialog).getByRole("button", { name: /^Install$/i }));
 
+    // 装完停在弹窗里，点「打开」才去它的页面。
+    fireEvent.click(
+      await within(dialog).findByRole("button", { name: /^Open$/i }),
+    );
     await waitFor(() =>
       expect(window.location.pathname).toBe("/plugins/plug-new-ui"),
     );
@@ -776,6 +780,10 @@ describe("Console Plugins page (/plugins & /plugins/:pluginSyncId)", () => {
 
     fireEvent.click(
       within(dialog2).getByRole("button", { name: /^Install$/i }),
+    );
+    // 装完停在弹窗里，点「打开」才去它的页面。
+    fireEvent.click(
+      await within(dialog2).findByRole("button", { name: /^Open$/i }),
     );
     await waitFor(() =>
       expect(window.location.pathname).toBe("/plugins/plug-drift"),

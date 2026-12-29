@@ -131,6 +131,7 @@ export function consoleAppPanels(account: number): AppPanels {
   drop();
   const apps = createConsoleAppsPort();
   const market = createConsolePluginsPort({
+    apps,
     getOfficialSourceName: () => i18n.t("plugins.officialSourceName"),
   });
   const panels = createAppPanels({
