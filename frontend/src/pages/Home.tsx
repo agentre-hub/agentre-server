@@ -43,12 +43,9 @@ import { projectRoster } from "@/lib/projects";
 import { ProjectDialogs } from "@/pages/chat/ProjectDialogs";
 import { useProjectManagement } from "@/pages/chat/useProjectManagement";
 
+import { ActivityBlock } from "./home/ActivityBlock";
 import { FROM_HOME, HomeFailure, HomeLink } from "./home/HomeSection";
-import {
-  AutomationsBlock,
-  DevicesBlock,
-  UsageBlock,
-} from "./home/OverviewBlocks";
+import { AutomationsBlock, DevicesBlock } from "./home/OverviewBlocks";
 import {
   RecentBlock,
   SessionBlock,
@@ -69,7 +66,10 @@ const FILL_BELOW = 3;
 const FILLED_ROWS = 5;
 const RECENT_ALONE_ROWS = 8;
 
-/** 控制台首页（规格 2026-12-23「首页」）：要做什么、待处理、新结果、进行中；桌面再加三块。 */
+/**
+ * 控制台首页（规格 2026-12-23「首页」）：要做什么、待处理、新结果、进行中；桌面再加设备与今天的
+ * 自动化。最后总是活跃统计（规格 2026-12-29）。
+ */
 export default function Home() {
   const { t } = useTranslation();
   const phone = useIsMobile();
@@ -264,11 +264,10 @@ function HomeContent({
         </div>
       )}
       {phone ? (
-        // 手机上平时不放这三块，内容少时才补上。
+        // 手机上平时不放这两块，内容少时才补上。
         quiet && sparse ? (
           <div className="flex min-w-0 flex-col gap-3">
             <AutomationsBlock now={now} />
-            <UsageBlock />
             {devicesBlock}
           </div>
         ) : null
@@ -276,9 +275,9 @@ function HomeContent({
         <div className="flex min-w-0 flex-col gap-7 lg:flex-row lg:gap-5">
           {devicesBlock}
           <AutomationsBlock now={now} />
-          <UsageBlock />
         </div>
       )}
+      <ActivityBlock phone={phone} />
     </div>
   );
 }

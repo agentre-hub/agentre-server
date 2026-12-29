@@ -220,6 +220,24 @@ describe("设置 · 隐私", () => {
     expect(within(saved).getByText("128 conversations")).toBeTruthy();
   });
 
+  it.each([true, false])(
+    "开启与否（%s）都有「查看活跃统计」，去完整统计",
+    async (enabled) => {
+      serve({
+        "/v1/stats/settings": settingsResponse({
+          activity_stats_enabled: enabled,
+        }),
+      });
+      renderSettings("/settings?section=privacy");
+      const panel = await screen.findByTestId("privacy-activity-panel");
+      expect(
+        within(panel)
+          .getByRole("link", { name: "View activity stats" })
+          .getAttribute("href"),
+      ).toBe("/home/stats");
+    },
+  );
+
   it("服务端没交出逐台进度时不画那一段，不摆一排「未知」", async () => {
     serve({ "/v1/stats/settings": settingsResponse({ devices: undefined }) });
     renderSettings("/settings?tab=privacy");
@@ -332,7 +350,7 @@ describe("设置 · 隐私：开启", () => {
     expect(within(dialog).getByText("File paths and cwd")).toBeTruthy();
     // 面板上的说明也要带上 token 用量与账单。
     expect(panel.textContent).toContain(
-      "Each of your machines reports its conversation counts and token usage every day. The overview stats and bills run on it.",
+      "Each of your machines reports its conversation counts and token usage every day. Your activity stats and bills run on it.",
     );
     const backfill = within(dialog).getByRole("checkbox", {
       name: "Also backfill the history already on each machine",

@@ -38,8 +38,21 @@
     "next": "Upcoming",
     "failedWhat": "Couldn't load automations"
   },
+  "activity": {
+    "details": "Details",
+    "detailsLabel": "Activity stats details",
+    "week_one": "<b>{{count}}</b> conversation in the last 7 days",
+    "week_other": "<b>{{count}}</b> conversations in the last 7 days",
+    "streak_one": "<b>{{count}}</b>-day streak",
+    "streak_other": "<b>{{count}}</b>-day streak",
+    "streakShort_one": "<b>{{count}}</b>-day streak",
+    "streakShort_other": "<b>{{count}}</b>-day streak",
+    "todayTokens": "Today <b>{{tokens}}</b> tokens",
+    "savedOnly": "Only conversations saved to your account are counted now. Turn on activity stats to see tokens and cost too.",
+    "enableUsage": "Turn on tokens and cost",
+    "failedWhat": "Couldn't load your activity"
+  },
   "usage": {
-    "title": "Usage",
     "today": "Today",
     "dayTokens": "{{day}} tokens",
     "month": "This month",

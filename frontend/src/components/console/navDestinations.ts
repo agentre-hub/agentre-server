@@ -1,5 +1,4 @@
 import {
-  BarChart3,
   Building2,
   Cable,
   CircleDollarSign,
@@ -30,6 +29,8 @@ import {
 export const HOME_PATH = "/home";
 export const MORE_PATH = "/more";
 export const MENU_EDIT_PATH = "/more/menu";
+/** 完整的活跃统计：首页下面的一页，不是单独的去处（规格 2026-12-29）。 */
+export const STATS_PATH = "/home/stats";
 /** 「更多」顶上那一块去的页。 */
 export const ACCOUNT_PATH = "/account";
 
@@ -42,7 +43,6 @@ export type DestinationKey =
   | "org"
   | "plugins"
   | "apps"
-  | "stats"
   | "settings";
 
 export interface NavEntry<K extends string = string> {
@@ -71,7 +71,7 @@ export const MORE_ENTRY: NavEntry<"more"> = {
   Icon: Ellipsis,
 };
 
-/** 首页之外的十个去处，顺序即侧栏、「更多」与「编辑菜单」的顺序。 */
+/** 首页之外的九个去处，顺序即侧栏、「更多」与「编辑菜单」的顺序。 */
 export const DESTINATIONS: readonly Destination[] = [
   {
     key: "chat",
@@ -124,13 +124,6 @@ export const DESTINATIONS: readonly Destination[] = [
     group: 2,
   },
   {
-    key: "stats",
-    to: "/overview",
-    labelKey: "nav.stats",
-    Icon: BarChart3,
-    group: 3,
-  },
-  {
     key: "settings",
     to: "/settings",
     labelKey: "nav.settings",
@@ -149,10 +142,11 @@ const PHONE_MENU_PATHS: ReadonlySet<string> = new Set([
   MORE_PATH,
   MENU_EDIT_PATH,
   ACCOUNT_PATH,
+  STATS_PATH,
   ...DESTINATIONS.map((d) => d.to),
 ]);
 
-/** 手机上带底部菜单的页：首页、更多、编辑菜单、账号与各去处的顶层。 */
+/** 手机上带底部菜单的页：首页与它下面的统计、更多、编辑菜单、账号与各去处的顶层。 */
 export function hasPhoneMenu(pathname: string): boolean {
   return PHONE_MENU_PATHS.has(normalizePath(pathname));
 }

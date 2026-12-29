@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { useLocation, useNavigationType } from "react-router-dom";
+import { Link, useLocation, useNavigationType } from "react-router-dom";
 import { ChevronLeft, ChevronRight, WifiOff } from "lucide-react";
 
 import AppControls from "@/components/AppControls";
@@ -82,6 +82,7 @@ const OWN_SHEET =
  */
 export default function AppShell({
   title,
+  parent,
   right,
   flush,
   ownHeader,
@@ -93,6 +94,8 @@ export default function AppShell({
   children,
 }: {
   title?: string;
+  /** 这一页在哪一页下面：桌面顶栏写成「上一层 › 标题」，上一层可点。手机页头有返回，不写。 */
+  parent?: Pick<NavEntry, "to" | "labelKey">;
   right?: ReactNode;
   /**
    * 页面自己接管整块主区（对话页与会话详情）：不给内边距，也不让主区滚——
@@ -397,6 +400,17 @@ export default function AppShell({
                env() 为 0，这条与改动前逐像素相同。 */
               className="flex h-[calc(52px_+_env(safe-area-inset-top,0px))] shrink-0 items-center gap-3 bg-chrome px-4 pt-[env(safe-area-inset-top,0px)]"
             >
+              {parent ? (
+                <span className="-mr-1.5 flex shrink-0 items-center gap-1.5 text-prose text-muted-foreground">
+                  <Link
+                    to={parent.to}
+                    className="rounded outline-none hover:text-foreground focus-visible:focus-outline"
+                  >
+                    {t(parent.labelKey)}
+                  </Link>
+                  <ChevronRight className="size-3.5" aria-hidden="true" />
+                </span>
+              ) : null}
               {title ? (
                 <span className="truncate text-prose font-bold text-foreground">
                   {title}

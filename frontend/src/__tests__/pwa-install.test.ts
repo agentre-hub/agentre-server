@@ -568,7 +568,10 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
     ["/apps/web/web-1", "plain"],
     ["/devices", "page"],
     ["/devices/3", "page"],
-    ["/overview", "page"],
+    ["/home/stats", "page"],
+    // 旧首页的地址转去首页（App.tsx 的 LegacyOverviewRedirect）。
+    ["/overview", "home"],
+    ["/overview/", "home"],
     ["/issues", "page"],
     ["/org/team/01JX", "page"],
     ["/account", "page"],
@@ -585,6 +588,20 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
   ])("壳按地址选形状：%s → %s（L2、L3）", (path, shape) => {
     vi.useFakeTimers();
     expect(shapeOf(boot({ path }).doc)).toBe(shape);
+  });
+
+  it.each([
+    ["?view=bill", "page"],
+    ["?x=1&view=tokens", "page"],
+    ["?view=prices", "page"],
+    ["?view=sessions", "home"],
+    ["?view=billing", "home"],
+  ])("旧的统计地址带视图时去完整统计：/overview%s → %s", (search, shape) => {
+    vi.useFakeTimers();
+    const html = boot({ path: "/overview", search }).doc.documentElement;
+    expect(html.getAttribute("data-boot")).toBe(shape);
+    expect(html.hasAttribute("data-boot-sub")).toBe(shape === "page");
+    expect(html.hasAttribute("data-boot-menu")).toBe(true);
   });
 
   it("首页的壳：手机是一行输入、标题、一张卡与几行；桌面在内容页里画同样几块", () => {
@@ -635,7 +652,8 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
     ["/settings", '["settings"]', false],
     ["/devices", '["settings"]', true],
     ["/devices", "[]", true],
-    ["/overview", '["stats"]', false],
+    ["/home/stats", null, true],
+    ["/overview", null, false],
     ["/devices", "{oops", false],
   ])("手机页头有没有返回（%s，菜单 %s）：%s（L2）", (path, menu, sub) => {
     vi.useFakeTimers();
@@ -655,6 +673,8 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
     ["/more/menu", 5],
     ["/account", 5],
     ["/reviews", 5],
+    ["/home/stats", 5],
+    ["/overview", 5],
     // 更深的页、对话与公开页没有底部菜单。
     ["/chat/01JABCDEF", 0],
     ["/devices/3", 0],
@@ -675,7 +695,8 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
     ['["apps"]', 3],
     // 认不得的、重复的不算，与应用读出来的一致（lib/phoneMenu.ts）。
     ['["apps","apps","gone","org"]', 4],
-    ['["apps","org","stats","chat"]', 5],
+    ['["apps","org","reviews","chat"]', 5],
+    ['["apps","stats"]', 3],
     ['{"a":1}', 5],
   ])("底部菜单的格数跟着本机的选择：%s → %s 格", (menu, cells) => {
     vi.useFakeTimers();

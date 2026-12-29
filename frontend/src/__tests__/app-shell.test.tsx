@@ -1,7 +1,7 @@
 /**
  * 控制台外壳（任务 2，正式节点 R969Y/ZC7pI；任务 9 把组织面加进主导航）：
  *   - 桌面 SideNav：Brand（logo + Agentre + 「控制台」副标）+
- *     11 个导航项（经由共享 ConsoleNavItem 渲染：首页 + 十个去处，规格 2026-12-23
+ *     10 个导航项（经由共享 ConsoleNavItem 渲染：首页 + 九个去处，规格 2026-12-23
  *     「桌面宽度的导航」）+ 底部账号区。不包含审计：无后端。手机的底部菜单在
  *     phone-menu.test.tsx。
  *   - 没有搜索框。
@@ -91,7 +91,6 @@ const REAL_NAV = [
   "Organization",
   "Plugins",
   "Apps",
-  "Activity stats",
   "Settings",
 ];
 

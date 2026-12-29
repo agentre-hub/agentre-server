@@ -7,6 +7,7 @@ import {
   DESTINATIONS,
   HOME_PATH,
   MORE_PATH,
+  STATS_PATH,
   hasPhoneMenu,
   normalizePath,
 } from "./navDestinations";
@@ -72,8 +73,9 @@ export function usePhonePlace(): PhonePlace {
   const onMenu = DESTINATIONS.some(
     (d) => d.to === path && menu.includes(d.key),
   );
-  // 没放上底部菜单的页都归「更多」，直接打开链接进来的也一样。
-  const origin = from ?? (onMenu ? null : MORE_PATH);
+  // 统计是首页下面的一页；其余没放上底部菜单的都归「更多」。直接打开链接进来的也一样。
+  const home = path === STATS_PATH ? HOME_PATH : null;
+  const origin = from ?? home ?? (onMenu ? null : MORE_PATH);
   return { path, origin, marked: origin ?? path };
 }
 

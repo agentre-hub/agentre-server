@@ -647,7 +647,7 @@ describe("Console Apps page (/apps, /apps/:appId, /apps/web/:appId)", () => {
 
     it("不在应用页时，导航「应用」上有等授权的条数", async () => {
       setupPendingRequest();
-      renderAt("/overview");
+      renderAt("/home/stats");
       const badge = await screen.findByTitle("1 app is waiting for access");
       expect(badge.closest("a")?.getAttribute("href")).toBe("/apps");
     });

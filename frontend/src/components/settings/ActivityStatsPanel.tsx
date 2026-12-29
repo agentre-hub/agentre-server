@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, MessagesSquare, X } from "lucide-react";
+import { Link } from "react-router-dom";
 
 import {
   Button,
@@ -19,6 +20,7 @@ import {
 
 import { CardLoadError } from "@/components/console";
 import { ConfirmSheet } from "@/components/console/ConfirmSheet";
+import { STATS_PATH } from "@/components/console/navDestinations";
 import { useIsMobile } from "@/components/use-is-mobile";
 import { useAliveEffect } from "@/hooks/use-alive-effect";
 import { useBackDismiss } from "@/hooks/use-back-dismiss";
@@ -226,6 +228,13 @@ export function ActivityStatsPanel({
               : t("settings.privacy.activity.statusOn")
             : t("settings.privacy.activity.statusOff")}
         </p>
+        {/* 没有设备时首页不摆统计，已有的统计与账单从这里看（规格 2026-12-29）。 */}
+        <Link
+          to={STATS_PATH}
+          className="self-start rounded text-xs font-medium text-primary-text outline-none hover:underline focus-visible:focus-outline max-md:flex max-md:min-h-11 max-md:items-center"
+        >
+          {t("settings.privacy.activity.view")}
+        </Link>
 
         {(settings.devices ?? []).length > 0 ? (
           <ul className="flex min-w-0 flex-col gap-1.5">

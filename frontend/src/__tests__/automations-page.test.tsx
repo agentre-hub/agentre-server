@@ -1243,7 +1243,7 @@ describe("手机：有未保存修改时按系统返回", () => {
   async function openDirtyDraft() {
     mockMobileViewport();
     mockApi();
-    window.history.replaceState({}, "", "/overview");
+    window.history.replaceState({}, "", "/home/stats");
     window.history.pushState({}, "", "/automations");
     render(<App />, { wrapper: ThemeProvider });
     const header = await screen.findByTestId("automations-mobile-header");

@@ -24,7 +24,8 @@
   "privacy": {
     "activity": {
       "title": "Activity stats",
-      "body": "Each of your machines reports its conversation counts and token usage every day. The overview stats and bills run on it.",
+      "body": "Each of your machines reports its conversation counts and token usage every day. Your activity stats and bills run on it.",
+      "view": "View activity stats",
       "statusOn": "On",
       "statusOnAt": "On · last reported {{time}}",
       "statusOff": "Off · stats cover only conversations saved to your account",

@@ -1,7 +1,8 @@
 /**
- * 首页桌面宽度那三块的数据（规格 2026-12-23「设备、今天的自动化、用量」）。
+ * 首页「今天的自动化」与「活跃统计」的数据（规格 2026-12-23、2026-12-29）。
  */
 import {
+  AccountChannelMirrorChanged,
   AccountChannelSyncVersion,
   AccountChannelUsageUpdated,
 } from "@agentre-hub/agentre-wire";
@@ -13,6 +14,7 @@ import {
 } from "@/lib/automations";
 import { nextCronRun } from "@/lib/cronNext";
 import { createRoster } from "@/lib/rosterFetch";
+import { fetchStatsOverview } from "@/lib/stats";
 import { billPort, usagePort } from "@/lib/usagePorts";
 
 export interface HomeAutomation {
@@ -108,6 +110,12 @@ export function automationsToday(
     .slice(0, limit)
     .sort((a, b) => b.at - a.at);
 }
+
+/** 一年的热力图、近七天的对话数与连续天数。 */
+export const activityWeekRoster = createRoster(
+  () => fetchStatsOverview("7d"),
+  [AccountChannelMirrorChanged, AccountChannelUsageUpdated],
+);
 
 export const usageWeekRoster = createRoster(
   () => usagePort.loadOverview("7d"),

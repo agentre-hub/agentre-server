@@ -28,10 +28,12 @@ import {
   Skeleton,
   cn,
   orgRuntimeLabel,
+  tokenToCssColor,
   useHeatmapWeeks,
   useUiTranslation,
 } from "@agentre-hub/agentre-ui";
 import AppShell, { IdentityUnstableStrip } from "@/components/AppShell";
+import { HOME_ENTRY } from "@/components/console/navDestinations";
 import { PhonePage, PhonePageHeader } from "@/components/PhonePageHeader";
 import { useUsageViews } from "@/components/stats/usageViews";
 import { useIsMobile } from "@/components/use-is-mobile";
@@ -59,19 +61,14 @@ import {
   type StatsOverview,
   type StatsRange,
 } from "@/lib/stats";
+import {
+  STATS_VIEWS,
+  statsViewOf,
+  type StatsView as View,
+} from "@/lib/statsViews";
 
 /** 设置页的隐私页签：热力卡头与 scope 说明条都指到这里。 */
 const PRIVACY_SETTINGS_PATH = "/settings?section=privacy";
-
-/** 总览的四个视图；`sessions` 是默认，不写进地址。 */
-const VIEWS = ["sessions", "tokens", "bill", "prices"] as const;
-type View = (typeof VIEWS)[number];
-
-function viewOf(value: string | null): View {
-  return (VIEWS as readonly string[]).includes(value ?? "")
-    ? (value as View)
-    : "sessions";
-}
 
 /**
  * `/v1/workspace/agents` 的一行：成员生效的引擎配置（成员 › 部门链 › 账号默认）与派发规则
@@ -112,7 +109,7 @@ function ViewSwitch({
       value={value}
       onValueChange={(next) => onChange(next as View)}
     >
-      {VIEWS.map((view) => (
+      {STATS_VIEWS.map((view) => (
         <SegmentedControlItem
           key={view}
           value={view}
@@ -323,7 +320,7 @@ export default function Overview() {
   const { status: identityStatus } = useMe();
 
   const [searchParams, setSearchParams] = useSearchParams();
-  const view = viewOf(searchParams.get("view"));
+  const view = statsViewOf(searchParams.get("view"));
   const showView = (next: View) => {
     if (next === view) return;
     setSearchParams(next === "sessions" ? {} : { view: next });
@@ -858,6 +855,7 @@ export default function Overview() {
       // 手机页头自己画，「网络不稳定」细条由 PhonePage 的 strip 槽摆在页头正下方。
       ownStrip={isMobile}
       title={t("nav.stats")}
+      parent={HOME_ENTRY}
       // 窄屏顶栏摆不下时间控件（390 宽放不下「标题 + 三档范围」），它下沉到内容顶部。
       right={isMobile ? undefined : rangeControl}
       flush={isMobile}
@@ -962,7 +960,13 @@ function AgentRankRow({
           .filter(Boolean)
           .join(" · ")
       : "";
-  const color = agent?.avatar_color;
+  // 名单给的是调色板的名字；早先存过色值的照旧认。neutral 是选得到的灰，不是没设颜色。
+  // 都不是就用主色。
+  const raw = agent?.avatar_color;
+  const color =
+    raw === "neutral"
+      ? "var(--muted-foreground)"
+      : (tokenToCssColor(raw) ?? (raw?.startsWith("#") ? raw : null));
 
   return (
     <li

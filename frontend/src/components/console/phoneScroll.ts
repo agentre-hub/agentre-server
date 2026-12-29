@@ -14,7 +14,7 @@ interface Kept {
 }
 
 const kept = new Map<string, Kept>();
-/** 内容一直没撑到原来那么高，就不再跟了。 */
+/** 返回后跟这么久：各块陆续取到、高度还在变，够高了也可能再变。 */
 const RESTORE_MS = 5_000;
 
 /** `key` 是这一页的地址；null 时不记也不恢复。`restore` 为假 = 这次从头看。 */
@@ -27,7 +27,10 @@ export function useKeptScroll(
     const main = mainRef.current;
     if (!main || key === null) return;
 
+    let restoring = false;
     const onScroll = (e: Event) => {
+      // 恢复途中的位置不是人停的，不记。
+      if (restoring) return;
       const el = e.target;
       // 只认占了大半屏的那一个，页里的小滚动框不算。
       if (!(el instanceof HTMLElement)) return;
@@ -44,6 +47,8 @@ export function useKeptScroll(
     const want = kept.get(key);
     let stop = () => {};
     if (want && want.top > 0) {
+      restoring = true;
+      let anchored: HTMLElement | null = null;
       const apply = () => {
         const el =
           want.tag === ""
@@ -52,20 +57,25 @@ export function useKeptScroll(
                 (node) => node.className === want.className,
               );
         if (!el) return;
+        // 上面的骨架换成内容时浏览器会跟着内容挪位置，恢复期间由这里说了算。
+        anchored = el;
+        el.style.overflowAnchor = "none";
         // 还没撑到那么高就先停在底，撑开一点跟着下去一点：内容比原来短时也留在附近。
         el.scrollTop = want.top;
-        if (el.scrollHeight - el.clientHeight >= want.top) stop();
       };
       const observer = new MutationObserver(apply);
       const gestures = ["pointerdown", "touchstart", "wheel", "keydown"];
       const timer = setTimeout(() => stop(), RESTORE_MS);
       stop = () => {
+        restoring = false;
         observer.disconnect();
         clearTimeout(timer);
-        for (const g of gestures) main.removeEventListener(g, stop);
+        if (anchored) anchored.style.overflowAnchor = "";
+        for (const g of gestures) window.removeEventListener(g, stop, true);
       };
+      // 人一动手就停，点底部菜单回到顶部也算，所以听整个窗口。
       for (const g of gestures)
-        main.addEventListener(g, stop, { passive: true });
+        window.addEventListener(g, stop, { passive: true, capture: true });
       observer.observe(main, { childList: true, subtree: true });
       apply();
     }

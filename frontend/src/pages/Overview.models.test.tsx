@@ -64,7 +64,7 @@ function serve(models: unknown[], providers: unknown) {
 
 function renderOverview() {
   return render(
-    <MemoryRouter initialEntries={["/overview"]}>
+    <MemoryRouter initialEntries={["/home/stats"]}>
       <Overview />
     </MemoryRouter>,
     { wrapper: ThemeProvider },

@@ -164,7 +164,7 @@ function LocationProbe() {
 const address = () => screen.getByTestId("address").textContent;
 const goBack = () => fireEvent.click(screen.getByTestId("back"));
 
-function renderAt(entry = "/overview", { phone = false } = {}) {
+function renderAt(entry = "/home/stats", { phone = false } = {}) {
   if (phone) setViewport(true);
   return render(
     <ThemeProvider>
@@ -239,7 +239,7 @@ describe("总览：视图与地址", () => {
 
   it("带 view 的地址直接打开那个视图（刷新与分享）", async () => {
     serve();
-    renderAt("/overview?view=tokens");
+    renderAt("/home/stats?view=tokens");
 
     expect(await screen.findByTestId("token-usage")).toBeTruthy();
     expect(tab("Tokens").getAttribute("aria-selected")).toBe("true");
@@ -251,7 +251,7 @@ describe("总览：视图与地址", () => {
 
   it("认不出的 view 落在会话视图", async () => {
     serve();
-    renderAt("/overview?view=nonsense");
+    renderAt("/home/stats?view=nonsense");
     await screen.findByTestId("tile-conversations");
     expect(tab("Sessions").getAttribute("aria-selected")).toBe("true");
   });
@@ -262,14 +262,14 @@ describe("总览：视图与地址", () => {
     await screen.findByTestId("tile-conversations");
 
     fireEvent.click(tab("Tokens"));
-    expect(address()).toBe("/overview?view=tokens");
+    expect(address()).toBe("/home/stats?view=tokens");
     fireEvent.click(tab("Bill"));
-    expect(address()).toBe("/overview?view=bill");
+    expect(address()).toBe("/home/stats?view=bill");
     goBack();
-    expect(address()).toBe("/overview?view=tokens");
+    expect(address()).toBe("/home/stats?view=tokens");
     expect(tab("Tokens").getAttribute("aria-selected")).toBe("true");
     fireEvent.click(tab("Sessions"));
-    expect(address()).toBe("/overview");
+    expect(address()).toBe("/home/stats");
   });
 
   it.each([
@@ -279,7 +279,7 @@ describe("总览：视图与地址", () => {
     "切到别的页再回来（手机=%s）：手机上所选的范围与月份还在，桌面从默认开始",
     async (phone, range, month) => {
       serve();
-      const tokens = renderAt("/overview?view=tokens", { phone });
+      const tokens = renderAt("/home/stats?view=tokens", { phone });
       await screen.findByTestId("token-usage");
       fireEvent.click(screen.getByRole("tab", { name: "Last 7 days" }));
       await waitFor(() =>
@@ -287,13 +287,13 @@ describe("总览：视图与地址", () => {
       );
       tokens.unmount();
       mockedApi.mockClear();
-      const again = renderAt("/overview?view=tokens", { phone });
+      const again = renderAt("/home/stats?view=tokens", { phone });
       await waitFor(() =>
         expect(calls("/v1/usage/overview")[0]).toContain(range),
       );
       again.unmount();
 
-      const bill = renderAt("/overview?view=bill", { phone });
+      const bill = renderAt("/home/stats?view=bill", { phone });
       const previous = await screen.findByRole("button", {
         name: "Previous month",
       });
@@ -306,7 +306,7 @@ describe("总览：视图与地址", () => {
       );
       bill.unmount();
       mockedApi.mockClear();
-      renderAt("/overview?view=bill", { phone });
+      renderAt("/home/stats?view=bill", { phone });
       await waitFor(() =>
         expect(calls("/v1/usage/bill")[0]).toBe(
           `/v1/usage/bill${month ? `?${month}` : ""}`,
@@ -317,7 +317,7 @@ describe("总览：视图与地址", () => {
 
   it("右上角的控件随视图变化：范围、月份、单价没有", async () => {
     serve();
-    renderAt("/overview?view=tokens");
+    renderAt("/home/stats?view=tokens");
     await screen.findByTestId("token-usage");
     const banner = screen.getByRole("banner");
 
@@ -352,7 +352,7 @@ describe("总览：视图与地址", () => {
 describe("总览：账号数据", () => {
   it("Token 视图画出整个账号的数字，带设备排行", async () => {
     serve();
-    renderAt("/overview?view=tokens");
+    renderAt("/home/stats?view=tokens");
     const view = await screen.findByTestId("token-usage");
 
     expect(
@@ -369,7 +369,7 @@ describe("总览：账号数据", () => {
     const answer = structuredClone(usageOverviewAnswer);
     answer.overview.devices.forEach((d) => (d.name = "coding"));
     serve({ "/v1/usage/overview": answer });
-    renderAt("/overview?view=tokens");
+    renderAt("/home/stats?view=tokens");
     const card = await screen.findByRole("region", { name: "Devices" });
 
     expect(await within(card).findByText("coding (agentred)")).toBeTruthy();
@@ -377,7 +377,7 @@ describe("总览：账号数据", () => {
 
   it("账单视图画出金额与设备排行", async () => {
     serve();
-    renderAt("/overview?view=bill");
+    renderAt("/home/stats?view=bill");
     const view = await screen.findByTestId("usage-bill");
 
     expect(await within(view).findByText("$119.42")).toBeTruthy();
@@ -392,7 +392,7 @@ describe("总览：账号数据", () => {
         "/v1/usage/overview": usageNotEnabledAnswer,
         "/v1/usage/bill": usageNotEnabledAnswer,
       });
-      renderAt(`/overview?view=${view}`);
+      renderAt(`/home/stats?view=${view}`);
 
       expect(
         await screen.findByText(
@@ -409,7 +409,7 @@ describe("总览：账号数据", () => {
       "/v1/usage/overview": usageNotEnabledAnswer,
       "/v1/usage/bill": usageNotEnabledAnswer,
     });
-    renderAt("/overview?view=prices");
+    renderAt("/home/stats?view=prices");
 
     const view = await screen.findByTestId("usage-prices");
     expect(await within(view).findByText("gpt-6.2-sol")).toBeTruthy();
@@ -419,7 +419,7 @@ describe("总览：账号数据", () => {
     "没有登记设备（%s）：沿用「先登记一台设备」的提示",
     async (view) => {
       serve({ "/v1/devices": { devices: [] } });
-      renderAt(`/overview?view=${view}`);
+      renderAt(`/home/stats?view=${view}`);
       const guide = await screen.findByTestId("stats-new-account");
       expect(
         within(guide)
@@ -431,7 +431,7 @@ describe("总览：账号数据", () => {
 
   it("账单的「未定价」跳到单价视图并展开那一行", async () => {
     serve();
-    renderAt("/overview?view=bill");
+    renderAt("/home/stats?view=bill");
     const bill = await screen.findByTestId("usage-bill");
 
     fireEvent.click(
@@ -440,7 +440,7 @@ describe("总览：账号数据", () => {
       }),
     );
 
-    expect(address()).toBe("/overview?view=prices");
+    expect(address()).toBe("/home/stats?view=prices");
     const prices = await screen.findByTestId("usage-prices");
     expect(
       await within(prices).findByRole("button", { name: "Save" }),
@@ -455,7 +455,7 @@ describe("总览：账号数据", () => {
 
 describe("总览：单价读写", () => {
   async function editUnpriced() {
-    renderAt("/overview?view=prices");
+    renderAt("/home/stats?view=prices");
     fireEvent.click(
       await screen.findByRole("button", {
         name: "Edit prices for example-preview",
@@ -528,7 +528,7 @@ describe("总览：单价读写", () => {
         return priceList;
       },
     });
-    renderAt("/overview?view=prices");
+    renderAt("/home/stats?view=prices");
     fireEvent.click(
       await screen.findByRole("button", {
         name: "Restore list price for gpt-6.2-sol",
@@ -559,7 +559,7 @@ describe("总览：单价读写", () => {
 describe("总览：跟着更新", () => {
   it("用量通知重取用量；账号同步版本不动它", async () => {
     serve();
-    renderAt("/overview?view=tokens");
+    renderAt("/home/stats?view=tokens");
     await screen.findByRole("region", { name: "Devices" });
     mockedApi.mockClear();
 
@@ -577,7 +577,7 @@ describe("总览：跟着更新", () => {
   ] as const)("%s 到了，打开着的视图重取 %s", async (signal, path) => {
     serve();
     const view = path === "/v1/model-prices" ? "prices" : "bill";
-    renderAt(`/overview?view=${view}`);
+    renderAt(`/home/stats?view=${view}`);
     await screen.findByTestId(view === "bill" ? "usage-bill" : "usage-prices");
     await waitFor(() => expect(calls(path).length).toBe(1));
     mockedApi.mockClear();
@@ -589,7 +589,7 @@ describe("总览：跟着更新", () => {
   it("开着且看得见时每分钟取一次，页面藏起来不取", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     serve();
-    renderAt("/overview?view=tokens");
+    renderAt("/home/stats?view=tokens");
     await screen.findByRole("region", { name: "Devices" });
     mockedApi.mockClear();
 
@@ -605,7 +605,7 @@ describe("总览：跟着更新", () => {
   it("离开视图之后不再取它", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     serve();
-    renderAt("/overview?view=tokens");
+    renderAt("/home/stats?view=tokens");
     await screen.findByRole("region", { name: "Devices" });
     fireEvent.click(tab("Sessions"));
     mockedApi.mockClear();
@@ -619,7 +619,7 @@ describe("总览：跟着更新", () => {
 describe("总览：手机", () => {
   it("视图切换与时间控件在内容顶部各占一行，页头只剩标题，点按区 44px", async () => {
     serve();
-    renderAt("/overview?view=tokens", { phone: true });
+    renderAt("/home/stats?view=tokens", { phone: true });
     await screen.findByTestId("token-usage");
 
     const header = screen.getByTestId("overview-mobile-header");

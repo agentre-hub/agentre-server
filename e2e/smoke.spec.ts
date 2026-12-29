@@ -36,8 +36,8 @@ test("未登录鉴权走真实 401 envelope 并保留目标跳到登录页", asy
   expect(me.status()).toBe(401);
   expect(await me.json()).toMatchObject({ code: 30004, data: null });
 
-  await page.goto("/overview", { waitUntil: "commit" });
-  await expect(page).toHaveURL(/\/login\?next=%2Foverview$/);
+  await page.goto("/home/stats", { waitUntil: "commit" });
+  await expect(page).toHaveURL(/\/login\?next=%2Fhome%2Fstats$/);
   await assertIsAppUnderTest(page);
   await expect(page.getByRole("button", { name: /GitHub/i })).toBeVisible();
 });
@@ -55,7 +55,7 @@ test("真实 session 打开控制台并呈现隔离用户与真实空态", async
       name: /先连上一台设备|Connect a device first/,
     }),
   ).toBeVisible();
-  await page.goto("/overview");
+  await page.goto("/home/stats");
 
   await expect(page.getByText(`webe2e ${handoff.runID}`).first()).toBeVisible();
   await expect(page.getByTestId("overview-tiles")).toBeVisible();
@@ -229,7 +229,8 @@ test("Chromium 虚拟认证器注册通行密钥，再用它重新登录", async
   // 清掉浏览器 cookie 是纯客户端动作、不触达服务端：种子会话在服务端仍然活着，
   // 后面「登录 → /account → 登出」那条用例还要用它。
   await context.clearCookies();
-  await page.goto(`${origin}/login`);
+  // 掉线时停在旧首页的地址上：登录后到首页，不是统计页（规格 2026-12-29）。
+  await page.goto(`${origin}/login?next=%2Foverview`);
   // 通行密钥登录按钮在同意框勾选之前一直是 disabled（Login.tsx 的 consented
   // 门槛），先勾同意框、再点通行密钥登录。
   await page.getByRole("checkbox").click();
@@ -268,7 +269,7 @@ async function assertCorePagesDoNotOverflow(
   expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
 
   await authenticate(context);
-  await page.goto("/overview");
+  await page.goto("/home/stats");
   await expect(page.getByTestId("overview-tiles")).toBeVisible();
   expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
 
@@ -381,7 +382,7 @@ test("登录后经用户菜单打开 /account，看见当前登录会话并能�
   // 会在它名下真的再建一个会话。撤掉其它会话之后「名下只剩当前这一个」才是本
   // 用例自己说了算的事实，而不是上一条用例收尾收干净了的副产物。
   await revokeOtherSessions(page);
-  await page.goto("/overview");
+  await page.goto("/home/stats");
   await expect(page.getByTestId("overview-tiles")).toBeVisible();
 
   await openAccountFromUserMenu(page);

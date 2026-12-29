@@ -10,6 +10,7 @@ import {
   Routes,
   Route,
   Navigate,
+  useLocation,
   useParams,
 } from "react-router-dom";
 import { Toaster } from "sonner";
@@ -34,10 +35,11 @@ import Settings from "./pages/Settings";
 import PluginOAuthCallback from "./pages/PluginOAuthCallback";
 import NotFound from "./pages/NotFound";
 import ComingSoon from "./pages/ComingSoon";
-import { HOME_PATH } from "./components/console/navDestinations";
+import { HOME_PATH, STATS_PATH } from "./components/console/navDestinations";
 import { useIsMobile } from "./components/use-is-mobile";
 import RequireAuth from "./components/RequireAuth";
 import { lazyPage, warmPages } from "./lib/lazyPage";
+import { statsViewOf } from "./lib/statsViews";
 
 // 对话页背后是整套转录渲染，切出入口 chunk（见 lazyPage）。导出是给
 // app-routes 的接线用例认预热这条线用的，路由本身只用它当 element。
@@ -64,6 +66,22 @@ function DeviceSessionsRedirect() {
   const params = new URLSearchParams({ axis: "machine" });
   if (deviceId) params.set("machine", deviceId);
   return <Navigate to={`/chat?${params.toString()}`} replace />;
+}
+
+/**
+ * `/overview` 是旧首页的地址，后来成了统计页：旧标签页、收藏与重新登录都会带着它进来，
+ * 一律去首页（规格 2026-12-29）。只有指名某个视图的旧链接去完整统计。index.html 的启动壳
+ * 按同一条规则选形状。
+ */
+function LegacyOverviewRedirect() {
+  const { search } = useLocation();
+  const view = statsViewOf(new URLSearchParams(search).get("view"));
+  return (
+    <Navigate
+      to={view === "sessions" ? HOME_PATH : `${STATS_PATH}?view=${view}`}
+      replace
+    />
+  );
 }
 
 export default function App() {
@@ -127,6 +145,7 @@ export default function App() {
                 </RequireAuth>
               }
             />
+            <Route path="/overview" element={<LegacyOverviewRedirect />} />
             {/* 手机底部菜单的「更多」与「编辑菜单」；桌面宽度没有这两页，回首页。 */}
             <Route
               path="/more"
@@ -145,7 +164,7 @@ export default function App() {
               }
             />
             <Route
-              path="/overview"
+              path={STATS_PATH}
               element={
                 <RequireAuth>
                   <Overview />

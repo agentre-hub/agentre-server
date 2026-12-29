@@ -38,8 +38,21 @@
     "next": "待运行",
     "failedWhat": "没能读到自动化"
   },
+  "activity": {
+    "details": "详情",
+    "detailsLabel": "活跃统计详情",
+    "week_one": "近 7 天 <b>{{count}}</b> 条对话",
+    "week_other": "近 7 天 <b>{{count}}</b> 条对话",
+    "streak_one": "连续活跃 <b>{{count}}</b> 天",
+    "streak_other": "连续活跃 <b>{{count}}</b> 天",
+    "streakShort_one": "连续 <b>{{count}}</b> 天",
+    "streakShort_other": "连续 <b>{{count}}</b> 天",
+    "todayTokens": "今天 <b>{{tokens}}</b> Token",
+    "savedOnly": "现在只统计已保存到账号的对话。开启活跃统计后，还能看到 Token 与费用。",
+    "enableUsage": "开启 Token 与费用统计",
+    "failedWhat": "没能读到活跃情况"
+  },
   "usage": {
-    "title": "用量",
     "today": "今天",
     "dayTokens": "{{day}} Token",
     "month": "本月",

@@ -77,13 +77,21 @@
         root.style.colorScheme = dark ? "dark" : "light";
 
         var path = (location.pathname || "/").toLowerCase();
+        var at = path.length > 1 ? path.replace(/\/+$/, "") : path;
+        // 旧首页的地址转去首页，带视图的转去完整统计（App.tsx 的 LegacyOverviewRedirect）。
+        if (at === "/overview")
+          at = /[?&]view=(tokens|bill|prices)(&|$)/.test(location.search)
+            ? "/home/stats"
+            : "/home";
+        var stats = at === "/home/stats";
         var shape = "plain";
-        if (/^\/(home\/?)?$/.test(path)) shape = "home";
+        if (at === "/" || at === "/home") shape = "home";
         else if (/^\/chat\/?$|^\/devices\/[^/]+\/sessions\/?$/.test(path))
           shape = "list";
         else if (/^\/chat\/[^/]+\/?$/.test(path)) shape = "conv";
         else if (
-          /^\/(more(\/menu)?|(devices|reviews|plugins|apps)(\/[^/]+)?|overview|issues|automations|org(\/[^/]+){0,2}|account|settings)\/?$/.test(
+          stats ||
+          /^\/(more(\/menu)?|(devices|reviews|plugins|apps)(\/[^/]+)?|issues|automations|org(\/[^/]+){0,2}|account|settings)\/?$/.test(
             path,
           )
         )
@@ -92,7 +100,7 @@
 
         // 键与地址同 components/console/navDestinations.ts，选择的读法同 lib/phoneMenu.ts。
         // prettier-ignore
-        var dests = {"chat":"/chat","issues":"/issues","reviews":"/reviews","automations":"/automations","devices":"/devices","org":"/org","plugins":"/plugins","apps":"/apps","stats":"/overview","settings":"/settings"};
+        var dests = {"chat":"/chat","issues":"/issues","reviews":"/reviews","automations":"/automations","devices":"/devices","org":"/org","plugins":"/plugins","apps":"/apps","settings":"/settings"};
         var picked = null;
         try {
           picked = JSON.parse(read("agentre.console.phoneMenu"));
@@ -106,7 +114,6 @@
             );
           })
           .slice(0, 3);
-        var at = path.length > 1 ? path.replace(/\/+$/, "") : path;
         var fixed = at === "/home" || at === "/more";
         var onMenu =
           fixed ||
@@ -117,6 +124,7 @@
           });
         var topLevel =
           onMenu ||
+          stats ||
           at === "/more/menu" ||
           at === "/account" ||
           Object.keys(dests).some(function (key) {

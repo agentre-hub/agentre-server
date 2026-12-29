@@ -192,7 +192,7 @@ function renderOverview() {
   const touch = window.matchMedia("(max-width: 767px)").matches;
   return render(
     <TouchProvider touch={touch}>
-      <MemoryRouter initialEntries={["/overview"]}>
+      <MemoryRouter initialEntries={["/home/stats"]}>
         <Overview />
       </MemoryRouter>
     </TouchProvider>,
@@ -355,6 +355,22 @@ describe("overview: 摘要四格", () => {
 
 // ── 顶栏：Fresh 指示与范围分段控件 ───────────────────────────────────────
 describe("overview: 顶栏", () => {
+  it("页头写明它在首页下面：桌面「首页 › 活跃统计」，首页可点；侧栏标着首页", async () => {
+    serve();
+    renderOverview();
+    const header = await screen.findByTestId("app-topbar");
+    expect(header.textContent).toContain("Activity stats");
+    const home = within(header).getByRole("link", { name: "Home" });
+    expect(home.getAttribute("href")).toBe("/home");
+    const nav = screen.getByRole("navigation");
+    expect(
+      within(nav)
+        .getByRole("link", { name: "Home" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
+    expect(within(nav).queryByRole("link", { name: /stats/i })).toBeNull();
+  });
+
   /*
     顶栏此前有一条绿点 + 「桌面端已连接」。它说的是**有没有机器在线**，而账号块上
     那颗痣说的是**这一屏还是不是实时的** —— 两件事，同一种绿点、同一族措辞，还会
@@ -566,6 +582,32 @@ describe("overview: 分布卡", () => {
     expect(within(first).getByText("42")).toBeTruthy();
     // 能跑时写它生效的引擎配置与运行时；在哪跑由派发规则在发起时决定。
     expect(within(first).getByText("Main Claude · Claude Code")).toBeTruthy();
+  });
+
+  // 名单给的是调色板的名字，不是 CSS 颜色：原样写进 style 浏览器不认，色点与占比条就是透明的。
+  it.each([
+    ["调色板的名字", "agent-11", "var(--agent-11)"],
+    ["选了灰色", "neutral", "var(--muted-foreground)"],
+    ["旧的色值", "#4f46e5", "rgb(79, 70, 229)"],
+    ["没设颜色", undefined, ""],
+    ["认不得的名字", "agent-99", ""],
+  ])("排行的色点与占比条看得见：%s", async (_name, color, css) => {
+    serve({
+      "/v1/workspace/agents": {
+        agents: [{ ...agents[0], avatar_color: color }],
+      },
+    });
+    renderOverview();
+    const row = (await screen.findAllByTestId("agent-rank-row"))[0];
+    await within(row).findByText("Backend Agent");
+    const marks = [
+      row.querySelector<HTMLElement>("span.size-2")!,
+      row.querySelector<HTMLElement>("span.bg-muted > span")!,
+    ];
+    for (const mark of marks) {
+      expect(mark.style.backgroundColor).toBe(css);
+      expect(mark.className.includes("bg-primary")).toBe(css === "");
+    }
   });
 
   it("此刻没有设备能跑的 Agent 不编一个落点出来", async () => {
@@ -1039,7 +1081,7 @@ describe("overview: 移动端", () => {
     ).toBeTruthy();
   });
 
-  it("窄屏页头自己画：‹（回更多）· 标题；范围分段在内容顶部、视图切换之下", async () => {
+  it("窄屏页头自己画：‹（回首页）· 标题；范围分段在内容顶部、视图切换之下", async () => {
     setViewport(true);
     serve();
     renderOverview();

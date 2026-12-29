@@ -247,7 +247,14 @@ describe("放什么", () => {
 
   it.each([
     ["无效的项跳过，重复的只留一个", '["gone","apps","apps",3]', ["apps"]],
-    ["多出来的不要", '["apps","org","stats","chat"]', ["apps", "org", "stats"]],
+    [
+      "多出来的不要",
+      '["apps","org","reviews","chat"]',
+      ["apps", "org", "reviews"],
+    ],
+    // 活跃统计不再是一个去处：存过它的那一格消失，不补默认的（规格 2026-12-29）。
+    ["放过活跃统计的", '["chat","stats","devices"]', ["chat", "devices"]],
+    ["只放了活跃统计的", '["stats"]', []],
     ["空列表是有效的选择", "[]", []],
     ["读不出时用默认", "{oops", ["chat", "issues", "devices"]],
     ["不是列表时用默认", '{"a":1}', ["chat", "issues", "devices"]],
@@ -280,7 +287,7 @@ describe("放什么", () => {
   it.each([
     ["默认", null],
     ["一个不放", "[]"],
-    ["放满别的", '["apps","settings","stats"]'],
+    ["放满别的", '["apps","settings","org"]'],
   ])("入口一个不少也不重复（%s）", async (_name, raw) => {
     if (raw) localStorage.setItem(PHONE_MENU_KEY, raw);
     renderAt("/more");
@@ -294,7 +301,7 @@ describe("放什么", () => {
     expect([...all].sort()).toEqual(
       ["/home", "/more", ACCOUNT_PATH, ...DESTINATIONS.map((d) => d.to)].sort(),
     );
-    // 抽屉时代的十个去处逐个点名，防止目的地表自己漏了一项还「自洽」。
+    // 抽屉时代的去处逐个点名，防止目的地表自己漏了一项还「自洽」。
     for (const to of [
       "/chat",
       "/issues",
@@ -304,11 +311,11 @@ describe("放什么", () => {
       "/automations",
       "/plugins",
       "/apps",
-      "/overview",
       "/settings",
     ]) {
       expect(all).toContain(to);
     }
+    expect(all.some((to) => /overview|stats/.test(to))).toBe(false);
   });
 });
 
@@ -421,7 +428,7 @@ describe("出现的位置与页头左侧", () => {
     },
   );
 
-  it.each(["/reviews", "/overview", "/settings", "/org", "/account"])(
+  it.each(["/reviews", "/settings", "/org", "/account"])(
     "%s 没放上去：有底部菜单、更多被标记，页头给返回；没有上一处时回更多",
     (at) => {
       renderAt(at);
@@ -430,6 +437,13 @@ describe("出现的位置与页头左侧", () => {
       expect(path()).toBe("/more");
     },
   );
+
+  it("/home/stats 是首页下面的一页：有底部菜单、首页被标记，没有上一处时回首页", () => {
+    renderAt("/home/stats");
+    expect(current()).toEqual(["home"]);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(path()).toBe("/home");
+  });
 
   it.each([
     "/chat/42",
@@ -651,6 +665,57 @@ describe("滚动", () => {
     sized(again);
     again.append(document.createElement("p"));
     await waitFor(() => expect(again.scrollTop).toBe(400));
+  });
+
+  it("够高之后上面的骨架才换成内容、位置被带偏：再放回去，也不把带偏的位置记下来", async () => {
+    renderAt("/chat");
+    const el = screen.getByTestId("scroller");
+    sized(el);
+    el.scrollTop = 400;
+    fireEvent.scroll(el);
+    fireEvent.click(barItem(/Home/));
+    fireEvent.click(barItem(/Chat/));
+    const again = screen.getByTestId("scroller");
+    sized(again);
+    again.append(document.createElement("p"));
+    await waitFor(() => expect(again.scrollTop).toBe(400));
+    // 上面几块变矮，浏览器跟着内容挪了位置。
+    again.scrollTop = 250;
+    fireEvent.scroll(again);
+    again.append(document.createElement("p"));
+    await waitFor(() => expect(again.scrollTop).toBe(400));
+
+    again.scrollTop = 250;
+    fireEvent.scroll(again);
+    fireEvent.click(barItem(/Home/));
+    fireEvent.click(barItem(/Chat/));
+    const third = screen.getByTestId("scroller");
+    sized(third);
+    third.append(document.createElement("p"));
+    await waitFor(() => expect(third.scrollTop).toBe(400));
+  });
+
+  it("放回去之后再点当前页：回到顶部，内容再变也不拉回去", async () => {
+    renderAt("/chat");
+    const el = screen.getByTestId("scroller");
+    sized(el);
+    el.scrollTop = 400;
+    fireEvent.scroll(el);
+    fireEvent.click(barItem(/Home/));
+    fireEvent.click(barItem(/Chat/));
+    const again = screen.getByTestId("scroller");
+    sized(again);
+    again.append(document.createElement("p"));
+    await waitFor(() => expect(again.scrollTop).toBe(400));
+    again.scrollTo = ((o: ScrollToOptions) => {
+      again.scrollTop = o.top ?? 0;
+    }) as typeof again.scrollTo;
+    fireEvent.pointerDown(barItem(/Chat/));
+    fireEvent.click(barItem(/Chat/));
+    expect(again.scrollTop).toBe(0);
+    again.append(document.createElement("p"));
+    await act(async () => {});
+    expect(again.scrollTop).toBe(0);
   });
 
   it("回来时内容比原来短：停在够得着的最低处，不回到顶部", async () => {

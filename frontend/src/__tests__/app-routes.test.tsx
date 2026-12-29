@@ -86,7 +86,7 @@ describe("App shell wiring", () => {
       vi.restoreAllMocks();
     });
 
-    renderAt("/overview");
+    renderAt("/home/stats");
     await screen.findByRole("tablist", { name: "Stats range" });
 
     await waitFor(() => expect(chat).toHaveBeenCalledTimes(1));
@@ -120,13 +120,36 @@ describe("App shell wiring", () => {
       expect(screen.queryByRole("button", { name: /Continue/i })).toBeNull();
     });
 
-    it("still serves the stats page at /overview", async () => {
+    it("serves the full stats at /home/stats", async () => {
       await i18n.changeLanguage("en");
       mockSignedIn();
-      renderAt("/overview");
+      renderAt("/home/stats");
       expect(
         await screen.findByRole("tablist", { name: "Stats range" }),
       ).toBeTruthy();
+      expect(window.location.pathname).toBe("/home/stats");
+    });
+
+    // 旧首页的地址：旧标签页、收藏与重新登录都从这里进来（规格 2026-12-29「登录与旧地址」）。
+    it.each([
+      ["/overview", "/home"],
+      ["/overview/", "/home"],
+      ["/overview?view=sessions", "/home"],
+      ["/overview?view=nope", "/home"],
+      ["/overview?view=tokens", "/home/stats?view=tokens"],
+      ["/overview?view=bill", "/home/stats?view=bill"],
+      ["/overview?view=prices", "/home/stats?view=prices"],
+    ])("旧地址 %s 转到 %s，不在历史里留一格", async (from, to) => {
+      await i18n.changeLanguage("en");
+      mockSignedIn();
+      window.history.pushState({}, "", "/account");
+      const before = window.history.length;
+      renderAt(from);
+      await waitFor(() =>
+        expect(window.location.pathname + window.location.search).toBe(to),
+      );
+      // renderAt 自己压了一格；转走是换掉它，不再多一格。
+      expect(window.history.length).toBe(before + 1);
     });
 
     it("手机宽度下 / 同样落在首页", async () => {
@@ -237,7 +260,7 @@ describe("App shell wiring", () => {
         throw new Error(`unexpected api call: ${path}`);
       });
       // 先落地址再替 location：BrowserRouter 读的是替换后那份的 pathname。
-      window.history.pushState({}, "", "/overview");
+      window.history.pushState({}, "", "/home/stats");
       const realLocation = window.location;
       const replace = vi.fn();
       Object.defineProperty(window, "location", {
@@ -256,7 +279,7 @@ describe("App shell wiring", () => {
       render(<App />, { wrapper: ThemeProvider });
 
       await waitFor(() =>
-        expect(replace).toHaveBeenCalledWith("/login?next=%2Foverview"),
+        expect(replace).toHaveBeenCalledWith("/login?next=%2Fhome%2Fstats"),
       );
     });
 

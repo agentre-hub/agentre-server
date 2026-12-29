@@ -30,6 +30,7 @@ import { useRelayChannel } from "@/hooks/use-relay";
 import i18n from "@/i18n";
 import {
   AccountChannelMirrorChanged,
+  AccountChannelUsageUpdated,
   startAccountChannel,
 } from "@/lib/accountChannel";
 import { api } from "@/lib/api";
@@ -202,6 +203,38 @@ const billReady = {
   },
 };
 
+const statsReady = (over: Record<string, unknown> = {}) => ({
+  activity_stats_enabled: true,
+  scope: "full",
+  time_zone: "Asia/Shanghai",
+  summary: {
+    conversations: 30,
+    conversations_total: 486,
+    streak_days: 12,
+    longest_streak_days: 23,
+    active_days: 7,
+    window_days: 7,
+    devices_online: 1,
+    devices_total: 1,
+  },
+  heatmap: {
+    from: "2025-12-25",
+    to: "2026-12-24",
+    days: [{ day: "2026-12-24", count: 4 }],
+  },
+  agents: [],
+  backends: [],
+  models: [],
+  projects: [],
+  ...over,
+});
+const noConversations = {
+  ...statsReady().summary,
+  conversations: 0,
+  conversations_total: 0,
+  streak_days: 0,
+};
+
 const automation = (id: string, name: string, cron = "", over = {}) => ({
   sync_id: id,
   name,
@@ -218,6 +251,7 @@ const world = {
   reviews: [] as ReturnType<typeof makeReviewItem>[],
   automations: [] as ReturnType<typeof automation>[],
   lastRuns: [] as Record<string, unknown>[],
+  stats: statsReady() as unknown,
   usage: usageReady as unknown,
   bill: billReady as unknown,
   /** 这些路径取不到；写成 `路径?片段` 时只有带那一段的才取不到。 */
@@ -305,6 +339,8 @@ function serve() {
         return { automations: world.automations };
       case "/v1/automations/last-runs":
         return { runs: world.lastRuns };
+      case "/v1/stats/overview":
+        return world.stats;
       case "/v1/usage/overview":
         return world.usage;
       case "/v1/usage/bill":
@@ -399,6 +435,7 @@ beforeEach(async () => {
     reviews: [],
     automations: [],
     lastRuns: [],
+    stats: statsReady(),
     usage: usageReady,
     bill: billReady,
   });
@@ -613,7 +650,7 @@ describe("新结果与进行中", () => {
   });
 });
 
-describe("桌面宽度的三块", () => {
+describe("设备与今天的自动化", () => {
   it("设备：在线的在前，写在跑几条，最多五台", async () => {
     world.devices = [
       device(1, "fp-off", "旧笔记本", { online: false }),
@@ -663,42 +700,254 @@ describe("桌面宽度的三块", () => {
     expect(hrefs(autos)).toEqual(["/automations"]);
   });
 
-  it("今天没有自动化就没有这一块；没开活跃统计时用量给「去开启」", async () => {
+  it("今天没有自动化就没有这一块", async () => {
     world.automations = [automation("a5", "没有计划")];
-    world.usage = { status: "not_enabled" };
-    world.bill = { status: "not_enabled" };
     renderHome();
     await block("设备");
-    const usage = await block("用量");
-    const enable = await within(usage).findByRole("link", { name: "去开启" });
-    expect(usage.textContent).toContain("还没开启活跃统计");
-    expect(enable.getAttribute("href")).toBe("/settings?section=privacy");
     await waitFor(() => noBlock("今天的自动化"));
   });
 
-  it("用量：今天的 Token、近七天每天一根、本月费用；悬停看那一天", async () => {
-    renderHome();
-    const usage = await block("用量");
-    await within(usage).findByText("2.5M");
-    expect(usage.textContent).toContain("$182.50");
-    const bars = within(usage).getAllByTestId("usage-week-bar");
-    expect(bars).toHaveLength(7);
-    fireEvent.mouseEnter(bars[0]);
-    expect(within(usage).getByText("4.0M")).toBeTruthy();
-    expect(hrefs(usage)).toEqual(["/overview"]);
-    expect(callsTo("/v1/usage/overview", "range=7d")).toBe(1);
-  });
-
-  it("手机上内容够多时没有这三块，也不去读它们", async () => {
+  it("手机上内容够多时没有这两块，也不去读自动化", async () => {
     world.sessions = [unread("u1"), unread("u2"), running("r1")];
     world.automations = [automation("a1", "依赖更新检查", "0 18 * * *")];
     renderHome({ phone: true });
     await headline("没有要处理的");
     noBlock("设备");
     noBlock("今天的自动化");
-    noBlock("用量");
-    expect(callsTo("/v1/usage/overview")).toBe(0);
     expect(callsTo("/v1/workspace/automations")).toBe(0);
+  });
+});
+
+describe("活跃统计", () => {
+  const STATS = "/home/stats";
+  const PRIVACY = "/settings?section=privacy";
+  const regions = () =>
+    screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"));
+  const off = (over = {}) => {
+    world.stats = statsReady({
+      activity_stats_enabled: false,
+      scope: "saved",
+      ...over,
+    });
+    world.usage = { status: "not_enabled" };
+    world.bill = { status: "not_enabled" };
+  };
+  /** 上了色的格子：有活动的那几天。 */
+  const lit = (root: HTMLElement) =>
+    root.querySelectorAll(
+      '[data-testid="heat-cell"][data-level]:not([data-level="0"])',
+    ).length;
+
+  it("桌面：最后一块，热力图写近七天与连续天数，右边是近七天用量；悬停看那一天", async () => {
+    world.automations = [automation("a1", "依赖更新检查", "0 18 * * *")];
+    renderHome();
+    const stats = await block("活跃统计");
+    await within(stats).findByText("2.5M");
+    await waitFor(() =>
+      expect(stats.textContent).toContain("近 7 天 30 条对话 · 连续活跃 12 天"),
+    );
+    expect(within(stats).getByTestId("heatmap-grid")).toBeTruthy();
+    expect(lit(stats)).toBe(1);
+    expect(within(stats).getByTestId("heat-legend")).toBeTruthy();
+    expect(stats.textContent).toContain("$182.50");
+    const bars = within(stats).getAllByTestId("usage-week-bar");
+    expect(bars).toHaveLength(7);
+    fireEvent.mouseEnter(bars[0]);
+    expect(within(stats).getByText("4.0M")).toBeTruthy();
+    expect(hrefs(stats)).toEqual([STATS]);
+    await block("今天的自动化");
+    expect(regions().slice(-3)).toEqual(["设备", "今天的自动化", "活跃统计"]);
+    noBlock("用量");
+    expect(callsTo("/v1/usage/overview", "range=7d")).toBe(1);
+    expect(callsTo("/v1/stats/overview", "range=7d")).toBe(1);
+  });
+
+  it.each([
+    ["忙的时候", () => [waiting("w1"), unread("u1"), running("r1")]],
+    ["内容少的时候", () => [seen("s1")]],
+    ["一条对话都没有", () => []],
+  ])("手机：%s都在最下面，只有热力图与一行数字", async (_name, rows) => {
+    world.sessions = rows();
+    renderHome({ phone: true });
+    const stats = await block("活跃统计");
+    await waitFor(() =>
+      expect(stats.textContent).toContain(
+        "连续 12 天今天 2.5M Token · 本月 $182.50",
+      ),
+    );
+    await screen.findByRole("heading", { level: 1 });
+    expect(regions().at(-1)).toBe("活跃统计");
+    expect(within(stats).getByTestId("heatmap-grid")).toBeTruthy();
+    expect(within(stats).queryByTestId("heat-legend")).toBeNull();
+    expect(within(stats).queryAllByTestId("usage-week-bar")).toEqual([]);
+    expect(stats.textContent).not.toContain("点一格");
+    // 读屏与键盘只有「详情」一个去处；热力图整张可点，格子不进焦点顺序。
+    expect(
+      within(stats)
+        .getAllByRole("link")
+        .map((a) => a.getAttribute("aria-label")),
+    ).toEqual(["活跃统计详情"]);
+    expect(
+      within(stats).getByTestId("heatmap-grid").closest("[inert]"),
+    ).toBeTruthy();
+    fireEvent.click(within(stats).getByTestId("heatmap-grid").closest("a")!);
+    expect(path()).toBe(STATS);
+    expect(screen.getByTestId("state").textContent).toBe(
+      JSON.stringify({ phoneFrom: "/home" }),
+    );
+  });
+
+  it("没开启但有存过的对话：热力图照画，说清还差什么，给去处", async () => {
+    off();
+    const view = renderHome();
+    let stats = await block("活跃统计");
+    const enable = await within(stats).findByRole("link", { name: "去开启" });
+    expect(enable.getAttribute("href")).toBe(PRIVACY);
+    expect(stats.textContent).toContain("只统计已保存到账号的对话");
+    await waitFor(() => expect(lit(stats)).toBe(1));
+    expect(stats.textContent).toContain("连续活跃 12 天");
+    expect(stats.textContent).not.toContain("Token ·");
+    view.unmount();
+
+    renderHome({ phone: true });
+    stats = await block("活跃统计");
+    const link = await within(stats).findByRole("link", {
+      name: "开启 Token 与费用统计",
+    });
+    expect(link.getAttribute("href")).toBe(PRIVACY);
+    await waitFor(() => expect(stats.textContent).toContain("连续 12 天"));
+  });
+
+  it("没开启时本来就没有账单：它取不到不报错", async () => {
+    off();
+    world.fail.add("/v1/usage/bill");
+    renderHome();
+    const stats = await block("活跃统计");
+    await within(stats).findByRole("link", { name: "去开启" });
+    await waitFor(() => expect(lit(stats)).toBe(1));
+    expect(callsTo("/v1/usage/bill")).toBe(1);
+    expect(stats.textContent).not.toContain("没能读到用量");
+    expect(within(stats).queryByRole("button", { name: "重试" })).toBeNull();
+  });
+
+  it.each([false, true])(
+    "没开启也没有对话：只有一行，不画热力图（手机 %s）",
+    async (phone) => {
+      off({ summary: noConversations });
+      renderHome({ phone });
+      const stats = await block("活跃统计");
+      await within(stats).findByText("还没开启活跃统计");
+      expect(
+        within(stats)
+          .getByRole("link", { name: "去开启" })
+          .getAttribute("href"),
+      ).toBe(PRIVACY);
+      expect(within(stats).queryByTestId("heatmap-grid")).toBeNull();
+    },
+  );
+
+  it("开启了还没有数据：空的格子，数字是 0", async () => {
+    world.stats = statsReady({
+      summary: noConversations,
+      heatmap: { from: "2025-12-25", to: "2026-12-24", days: [] },
+    });
+    renderHome();
+    const stats = await block("活跃统计");
+    await waitFor(() =>
+      expect(stats.textContent).toContain("近 7 天 0 条对话 · 连续活跃 0 天"),
+    );
+    expect(lit(stats)).toBe(0);
+  });
+
+  it("还没取到：先画没有颜色的格子，不写数字", async () => {
+    world.hang.add("/v1/stats/overview");
+    world.hang.add("/v1/usage/overview");
+    renderHome();
+    const stats = await block("活跃统计");
+    expect(within(stats).getByTestId("heatmap-grid")).toBeTruthy();
+    expect(lit(stats)).toBe(0);
+    expect(stats.textContent).not.toMatch(/条对话|天 0|Token/);
+  });
+
+  it.each([false, true])(
+    "只有本月费用还没取到：别的数照写，那一处是骨架（手机 %s）",
+    async (phone) => {
+      world.hang.add("/v1/usage/bill");
+      renderHome({ phone });
+      const stats = await block("活跃统计");
+      await waitFor(() => expect(stats.textContent).toMatch(/连续.*2\.5M/));
+      expect(stats.textContent).toContain("本月");
+      expect(stats.textContent).not.toContain("$");
+      expect(stats.querySelectorAll(".animate-pulse")).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    ["热力图", "/v1/stats/overview", "没能读到活跃情况", "2.5M", "连续"],
+    ["用量", "/v1/usage/overview", "没能读到用量", "连续", "2.5M"],
+  ])(
+    "%s取不到：另一半照常，不写成 0，可以重试",
+    async (_name, route, message, kept, lost) => {
+      for (const phone of [false, true]) {
+        world.fail.add(route);
+        const view = renderHome({ phone });
+        const stats = await block("活跃统计");
+        const retry = await within(stats).findByRole("button", {
+          name: "重试",
+        });
+        expect(stats.textContent).toContain(message);
+        await waitFor(() => expect(stats.textContent).toContain(kept));
+        expect(stats.textContent).not.toContain(lost);
+        world.fail.clear();
+        fireEvent.click(retry);
+        await waitFor(() => expect(stats.textContent).toContain(lost));
+        expect(
+          within(stats).queryByRole("button", { name: "重试" }),
+        ).toBeNull();
+        view.unmount();
+      }
+    },
+  );
+
+  describe("有变化就自动更新", () => {
+    const signal = (type: string) =>
+      act(() =>
+        vi.mocked(startAccountChannel).mock.calls.at(-1)![0].onRefresh(type),
+      );
+    const streak = (days: number) => ({
+      summary: { ...statsReady().summary, streak_days: days },
+    });
+
+    it("开启时跟着用量更新；会话镜像变了数字不会变，不重取", async () => {
+      renderHome();
+      const stats = await block("活跃统计");
+      await waitFor(() =>
+        expect(stats.textContent).toContain("连续活跃 12 天"),
+      );
+      const asked = callsTo("/v1/stats/overview");
+      signal(AccountChannelMirrorChanged);
+      expect(callsTo("/v1/stats/overview")).toBe(asked);
+
+      world.stats = statsReady(streak(13));
+      signal(AccountChannelUsageUpdated);
+      await waitFor(() =>
+        expect(stats.textContent).toContain("连续活跃 13 天"),
+      );
+    });
+
+    it("没开启时数的是存过的对话，跟着会话镜像更新", async () => {
+      off();
+      renderHome();
+      const stats = await block("活跃统计");
+      await waitFor(() =>
+        expect(stats.textContent).toContain("连续活跃 12 天"),
+      );
+      off(streak(13));
+      signal(AccountChannelMirrorChanged);
+      await waitFor(() =>
+        expect(stats.textContent).toContain("连续活跃 13 天"),
+      );
+    });
   });
 });
 
@@ -762,26 +1011,25 @@ describe("内容少的时候", () => {
     noBlock("最近对话");
   });
 
-  it("手机：待处理没有可列的，补自动化、用量、设备", async () => {
+  it("手机：待处理没有可列的，补自动化与设备，排在活跃统计上面", async () => {
     world.automations = [automation("a1", "依赖更新检查", "0 18 * * *")];
     world.sessions = many(2);
     renderHome({ phone: true });
     await block("今天的自动化");
-    await block("用量");
     await block("设备");
     expect(
       screen.getAllByRole("region").map((r) => r.getAttribute("aria-label")),
-    ).toEqual(["最近对话", "今天的自动化", "用量", "设备"]);
+    ).toEqual(["最近对话", "今天的自动化", "设备", "活跃统计"]);
   });
 
-  it("手机：有事等我时只补最近对话，那三块不摆也不读", async () => {
+  it("手机：有事等我时只补最近对话，设备与自动化不摆也不读", async () => {
     world.sessions = [waiting("w1"), ...many(2)];
     renderHome({ phone: true });
     await headline("1 件事等你");
     await block("最近对话");
     noBlock("设备");
-    noBlock("用量");
-    expect(callsTo("/v1/usage/overview")).toBe(0);
+    noBlock("今天的自动化");
+    expect(callsTo("/v1/workspace/automations")).toBe(0);
   });
 
   it("一条对话都没有：输入框展开、聚焦、不收起，不写「没有要处理的」", async () => {
@@ -801,7 +1049,7 @@ describe("内容少的时候", () => {
     expect(document.body.textContent).not.toContain("没有要处理的");
     noBlock("最近对话");
     await block("设备");
-    await block("用量");
+    await block("活跃统计");
   });
 
   it("新账号写到一半时有了第一条对话：输入框与写的字都不动", async () => {
@@ -942,7 +1190,7 @@ describe("各种状态", () => {
   it.each([
     ["新结果", "/v1/agent-sessions?filter=all"],
     ["今天的自动化", "/v1/automations/last-runs"],
-    ["用量", "/v1/usage/overview"],
+    ["活跃统计", "/v1/usage/overview"],
   ])("%s 取不到只影响它自己，可以重试", async (name, route) => {
     world.sessions = [unread("u1"), running("r1")];
     world.automations = [automation("a1", "依赖更新检查", "0 18 * * *")];
@@ -950,7 +1198,13 @@ describe("各种状态", () => {
     renderHome();
     const broken = await block(name);
     const retry = await within(broken).findByRole("button", { name: "重试" });
-    for (const other of ["进行中", "新结果", "今天的自动化", "用量", "设备"]) {
+    for (const other of [
+      "进行中",
+      "新结果",
+      "今天的自动化",
+      "活跃统计",
+      "设备",
+    ]) {
       if (other === name) continue;
       expect(
         within(await block(other)).queryByRole("button", { name: "重试" }),
@@ -974,6 +1228,7 @@ describe("各种状态", () => {
     expect(screen.queryByTestId("new-conversation-entry")).toBeNull();
     noBlock("新结果");
     noBlock("设备");
+    noBlock("活跃统计");
   });
 });
 

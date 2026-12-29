@@ -491,9 +491,10 @@ the TopBar, so it has no right border: it ends where the sheet begins. Selected 
   here and means bold inside an input, and this is a console you visit, not an editor you
   live in. The TopBar is not an option either: `ownHeader` pages draw no shell header, so
   the sidebar's way back would depend on which page you are on.
-- **Nav.** Home, then the ten `DESTINATIONS` of `components/console/navDestinations.ts`, through
+- **Nav.** Home, then the nine `DESTINATIONS` of `components/console/navDestinations.ts`, through
   the shared `ConsoleNavItem`: Home, Chat, Board, Reviews, Automations, Devices, Org,
-  Plugins, Apps, Activity stats, Settings. Audit is not among them — it has no backend.
+  Plugins, Apps, Settings. Activity stats is a page under Home, not a destination. Audit is
+  not among them — it has no backend.
   Trailing data is best-effort and honest (`hooks/use-nav-counts.ts`) — none of it blocks
   the shell and none is invented:
   - **Home** carries the "N things waiting for you" badge (`NavBadge`, hidden at 0 and while
@@ -612,15 +613,17 @@ an unreadable value means the default, an empty list is a valid choice).
   devices online/total, apps waiting), then theme and language. **`/more/menu`**
   (`pages/EditMenu.tsx`) adds, removes, moves up and resets; changes apply at once. Both
   redirect to `/home` at desktop width.
-- **Where it shows:** `/home`, `/more`, `/more/menu`, `/account` and each destination's
+- **Where it shows:** `/home`, `/home/stats`, `/more`, `/more/menu`, `/account` and each destination's
   top-level path (`hasPhoneMenu`). Not on deeper paths, on an `immersive` page or a page
   passing `phoneMenu={false}`, while the soft keyboard is up, or under an overlay. The shell
   sets `--phone-menu-clearance` so scrolled content clears it.
 - **Switching:** menu destinations replace each other in history; a page opened from Home or
   「更多」 pushes one entry, keeps the mark there and gets a back button
-  (`console/phoneNav.ts`; a page not on the menu and opened directly belongs to 「更多」).
+  (`console/phoneNav.ts`; opened directly, `/home/stats` belongs to Home and any other page
+  not on the menu to 「更多」).
   Tapping the current page scrolls to the top, and each top-level page keeps its scroll and
-  filters (`console/phoneScroll.ts`, `lib/keptState.ts`).
+  filters (`console/phoneScroll.ts`, `lib/keptState.ts`). On return the position is held for
+  5 s, or until the user touches anything, because blocks change height as they load.
 - **Numbers:** Home carries the waiting count (not while on it), Apps its pending count, and
   「更多」 a dot when Apps is waiting and not on the menu.
 - **Geometry:** `popover` pill above the home indicator, cells at least 44px, width by cell
@@ -644,14 +647,27 @@ every width. The admin console keeps its own drawer (`admin-shell.test.tsx`).
 - **New results** (failed-and-unseen or unread, from the 50 latest conversations) and
   **in progress** (running or background work, not waiting): at most 3 rows each on desktop,
   5 on a phone, where each block folds. An empty block is not drawn.
-- **Desktop only:** devices, today's automations (absent when none) and usage (absent with
-  activity statistics off), from `pages/home/OverviewBlocks.tsx`.
+- **Devices and today's automations** (absent when none), from `pages/home/OverviewBlocks.tsx`.
+  On a phone only when nothing waits and there is little else to show.
+- **Activity stats** (`pages/home/ActivityBlock.tsx`), always last. Desktop: one row with the
+  shared `Heatmap`, conversations in 7 days and the streak on the left; today's tokens, seven
+  bars and this month's cost on the right. Phone: the heatmap at the 13px cell size (the whole
+  picture opens `/home/stats`, single days are read there) and one line of figures, the same
+  whether or not the page is busy. The heatmap (`/v1/stats/overview`) and usage
+  (`/v1/usage/*`) load and fail separately. With activity statistics off the heatmap still
+  covers saved conversations and the usage half says how to turn it on; with no conversation
+  either, one row says so.
 
 Each block fails and retries on its own. An account with no device that runs sessions sees
 only 「先连上一台设备」. Desktop restores the scroll position on return. `home-page.test.tsx`,
 `home-composer.test.tsx` and `attention-items.test.tsx` pin this.
 
-### Overview (board `r5xRl` / `XwJfx` dark)
+### Activity stats (`/home/stats`, `pages/Overview.tsx`; board `r5xRl` / `XwJfx` dark)
+
+A page under Home: the desktop TopBar reads 「首页 › 活跃统计」 (`AppShell`'s `parent`), the phone
+header has a back button, and the nav keeps Home marked. The former address `/overview` was once
+the landing page, so it redirects to `/home`; only `?view=tokens|bill|prices` goes to the same
+view here (`App.tsx`, repeated by the boot shell in `index.html`).
 
 `mx-auto w-full max-w-[1200px] space-y-4`. Four views share the page, switched by a segment
 at the top of the content and named in the address (`?view=tokens|bill|prices`, the default
@@ -1109,6 +1125,8 @@ An unknown value opens the default section.
 `GET`/`PUT /v1/stats/settings`. It is fetched **only when the tab is opened** — the other
 two sections must not pay a request for a page they do not show.
 
+- **"View activity stats"**, on or off, goes to `/home/stats`: with no device Home shows no
+  statistics, so this is where existing ones stay reachable.
 - **Activity stats**: a `Switch`, the one-line explanation of what is reported daily, the
   current state, and the per-machine reporting progress. Everything the response omits is
   simply not drawn — no per-machine list means no section, not a row of "unknown".
@@ -1205,7 +1223,7 @@ Both form factors are supported, so build mobile-first and add `sm:`/`md:` upwar
   than labelled ones so it fits a narrow viewport.
 
 The e2e suite runs **every spec against `desktop-chromium` and `mobile-chromium`**, and
-one spec asserts no horizontal overflow on `/login`, `/overview`, `/device` and `/account` —
+one spec asserts no horizontal overflow on `/login`, `/home/stats`, `/device` and `/account` —
 under the mobile project, that is the assertion that catches a card sitting edge-to-edge
 or a flex row that refuses to shrink. A desktop-only pass tells you nothing about mobile,
 and a jsdom unit test tells you nothing at all here: it computes no layout.
