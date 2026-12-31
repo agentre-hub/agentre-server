@@ -60,12 +60,11 @@
   "deleteFailedWhat": "Deleting the conversation didn't work",
   "newPage": {
     "heading": "What needs doing?",
-    "optionModel": "Model",
-    "optionReasoning": "Reasoning effort",
-    "optionPermission": "Permission mode",
     "waiting": "Waiting for you",
     "waitingFailedWhat": "Couldn't load what's waiting for you",
     "results": "New results",
-    "draft": "Draft"
+    "draft": "Draft",
+    "placeholder": "Describe the task",
+    "permissionUnavailable": "Permissions unavailable"
   }
 }

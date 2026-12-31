@@ -381,13 +381,6 @@ async function pickFrom(chip: () => Promise<HTMLElement>, name: string) {
   );
 }
 
-/** 点开「模型与权限」：模型、力度与权限三颗控件在它里面。 */
-async function openOptions() {
-  fireEvent.click(
-    await screen.findByRole("button", { name: /^Model and permissions/ }),
-  );
-}
-
 /**
  * 草稿里的输入框就是共享包的 `AIChatInput`（TipTap），驱动方式与会话详情那边
  * 一模一样：`fireEvent.change` / `.value` 都对它不成立，从 `editor.view.dom.editor`
@@ -1540,7 +1533,6 @@ describe("新会话换引擎配置", () => {
     mockFetchPlan.mockResolvedValue(availablePlan);
     renderChat();
     await openDraft();
-    await openOptions();
 
     fireEvent.click(await screen.findByTestId("composer-model-target"));
     const section = await screen.findByRole("radiogroup", {
@@ -1612,9 +1604,7 @@ describe("在哪个项目里跑", () => {
     );
     // chip 上已经是新挑的那个项目：它是本地选择，不必等计划回来。
     expect((await projectChip()).textContent).toContain("frontend");
-    expect(
-      screen.queryByRole("button", { name: "Model and permissions" }),
-    ).toBeTruthy();
+    expect(screen.queryByTestId("composer-model-target")).toBeTruthy();
     // 换的是项目不是机器：这条连接没有任何理由断一次再连回来。
     expect(mockUseRelay.mock.calls.at(-1)?.[0]).toBe(machineBefore);
     expect(releaseSecond).toBeTruthy();
@@ -1940,7 +1930,6 @@ describe("草稿页的权限档位与模型控件", () => {
     stubMachine(fourModes);
     renderChat();
     await openDraft();
-    await openOptions();
 
     const pill = await screen.findByRole("button", { name: /Permission mode/ });
     // 账号侧没有预设（engineReads 里那一格是空串），此时起手值取执行端自己报的
@@ -1978,7 +1967,6 @@ describe("草稿页的权限档位与模型控件", () => {
     stubMachine(fourModes);
     renderChat();
     await openDraft();
-    await openOptions();
 
     // pill 这个**元素**随输入框一起渲染，而它脸上的字来自机器能力那条查询——
     // 等到元素不等于等到字。同步读会读到还没落定的那一版。
@@ -2026,7 +2014,6 @@ describe("草稿页的权限档位与模型控件", () => {
     });
     renderChat();
     await openDraft();
-    await openOptions();
 
     const pill = await screen.findByRole("button", { name: /Permission mode/ });
     expect(pill.textContent).toContain("Default");
@@ -2037,7 +2024,6 @@ describe("草稿页的权限档位与模型控件", () => {
     stubMachine(new Error("machine says no"));
     renderChat();
     await openDraft();
-    await openOptions();
 
     expect(
       screen.queryByRole("button", { name: /Permission mode/ }),
@@ -2059,7 +2045,6 @@ describe("草稿页的权限档位与模型控件", () => {
     });
     renderChat();
     await openDraft();
-    await openOptions();
 
     // 应答已消费：底栏要说的话此刻早该在了。
     await waitFor(() =>
@@ -2091,7 +2076,6 @@ describe("草稿页的权限档位与模型控件", () => {
     stubMachine(fourModes, undefined, "reconnecting");
     renderChat();
     await openDraft();
-    await openOptions();
 
     await typeInDraft("hi");
     const send = screen.getByTestId("session-detail-send");
@@ -2106,7 +2090,6 @@ describe("草稿页的权限档位与模型控件", () => {
     stubMachine(fourModes);
     renderChat();
     await openDraft();
-    await openOptions();
 
     const pill = await screen.findByRole("button", {
       name: /Provider and model/,
@@ -2122,7 +2105,6 @@ describe("草稿页的权限档位与模型控件", () => {
     stubMachine(fourModes);
     renderChat();
     await openDraft();
-    await openOptions();
 
     // 菜单项来自各自那条目录查询：把菜单点开不等于选项已经在里面了。
     fireEvent.click(
@@ -2159,7 +2141,6 @@ describe("草稿页的权限档位与模型控件", () => {
     stubMachine(fourModes);
     renderChat();
     await openDraft();
-    await openOptions();
 
     const modelPill = await screen.findByRole("button", {
       name: /Provider and model/,
@@ -2193,7 +2174,6 @@ describe("草稿页的权限档位与模型控件", () => {
     mockDispatch.mockRejectedValue(new Error("relay down"));
     renderChat();
     await openDraft();
-    await openOptions();
 
     const modelPill = await screen.findByRole("button", {
       name: /Provider and model/,
@@ -2227,7 +2207,6 @@ describe("草稿页的权限档位与模型控件", () => {
     stubMachine(capsWithEffort);
     renderChat();
     await openDraft();
-    await openOptions();
 
     fireEvent.click(
       await screen.findByRole("button", { name: /Reasoning effort/ }),
@@ -2247,7 +2226,6 @@ describe("草稿页的权限档位与模型控件", () => {
     const request = stubMachine(fourModes);
     renderChat();
     await openDraft();
-    await openOptions();
 
     await waitFor(() =>
       expect(request).toHaveBeenCalledWith(
@@ -2500,7 +2478,6 @@ describe("草稿页的 CLI 自带模型", () => {
   async function openPill() {
     renderChat();
     await openDraft();
-    await openOptions();
     const pill = await screen.findByRole("button", {
       name: /Provider and model/,
     });
@@ -2581,7 +2558,6 @@ describe("草稿页的 CLI 自带模型", () => {
     });
     renderChat();
     await openDraft();
-    await openOptions();
     await screen.findByRole("button", { name: /Provider and model/ });
     const input = await send();
     expect(input.cliModel?.mode ?? "").toBe("");
@@ -2864,7 +2840,11 @@ describe("手机上的新对话", () => {
       input.device === "fp-b" ? pickedPlan : availablePlan,
     );
     await openPhoneDraft();
-    await screen.findByText("Study Mini");
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("new-session-device-chip").textContent,
+      ).toContain("Study Mini"),
+    );
     fireEvent.click(screen.getByTestId("new-session-device-chip"));
     const picker = await screen.findByTestId("new-session-device-picker");
     fireEvent.click(within(picker).getByRole("radio", { name: /MacBook Pro/ }));
@@ -2901,14 +2881,14 @@ describe("手机上的新对话", () => {
     expect(params.get("compose")).toBeNull();
   });
 
-  it("页头只有返回与标题，不摆语言/主题", async () => {
+  it("页头只有返回与「谁、在哪做」，不摆语言/主题", async () => {
     await openPhoneDraft();
     const header = screen.getByTestId("draft-header");
     expect(
       within(header)
         .getAllByRole("button")
         .map((b) => b.getAttribute("aria-label")),
-    ).toEqual(["Back"]);
+    ).toEqual(["Back", expect.stringMatching(/^Change who does it/)]);
   });
 
   it("手机草稿页头与落地后的对话页头同高（52px）、返回同一枚 ‹：草稿换成真对话时页头不跳", async () => {
@@ -2930,9 +2910,8 @@ describe("手机上的新对话", () => {
     expect(document.querySelector("[data-shape='pill']")).toBeTruthy();
   });
 
-  it("输入框还空着时也改得了模型：从「模型与权限」开模型选择 sheet", async () => {
+  it("输入框还空着时也改得了模型：点一下就是模型选择 sheet", async () => {
     await openPhoneDraft();
-    await openOptions();
     fireEvent.click(await screen.findByTestId("composer-model-target"));
     expect(await screen.findByTestId("model-target-sheet")).toBeTruthy();
   });
@@ -3043,14 +3022,11 @@ describe("手机上新对话各步骤进历史", () => {
     ["项目", projectChip, "listbox"],
     [
       "设备",
-      () => screen.findByRole("button", { name: /Study Mini/ }),
+      () => screen.findByTestId("new-session-device-chip"),
       "radiogroup",
     ],
-    [
-      "模型与权限",
-      () => screen.findByRole("button", { name: /^Model and permissions/ }),
-      "dialog",
-    ],
+    ["模型", () => screen.findByTestId("composer-model-target"), "dialog"],
+    ["页头", () => screen.findByTestId("new-conversation-place"), "dialog"],
   ])("点开%s：系统返回只关弹层，这一页还在", async (_name, trigger, role) => {
     await openFromList();
     fireEvent.click(await trigger());

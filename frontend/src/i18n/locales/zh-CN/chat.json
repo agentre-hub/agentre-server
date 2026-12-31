@@ -60,12 +60,11 @@
   "deleteFailedWhat": "删除对话没成",
   "newPage": {
     "heading": "要做什么？",
-    "optionModel": "模型",
-    "optionReasoning": "思考力度",
-    "optionPermission": "权限模式",
     "waiting": "等你处理",
     "waitingFailedWhat": "没能读到等你处理的事",
     "results": "新结果",
-    "draft": "草稿"
+    "draft": "草稿",
+    "placeholder": "写下任务",
+    "permissionUnavailable": "权限不可用"
   }
 }

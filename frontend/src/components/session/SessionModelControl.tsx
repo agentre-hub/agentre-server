@@ -69,6 +69,7 @@ export default function SessionModelControl({
   cliBound,
   deviceLabel,
   engineSection,
+  appearance,
 }: {
   backendType: string;
   catalog: PickerProvider[];
@@ -92,6 +93,8 @@ export default function SessionModelControl({
    * 详情：引擎配置第一轮发出后就钉住了）。
    */
   engineSection?: PickerEngineSection;
+  /** `"chip"` = 手机新建对话页按钮行里的一颗：只写模型名。 */
+  appearance?: "chip";
 }) {
   const { t } = useTranslation();
   // 手机：底部 sheet，打开不聚焦搜索框（键盘不自动弹起）；系统返回先关它。
@@ -107,8 +110,14 @@ export default function SessionModelControl({
     cliPillState ?? resolveProviderPillState({ ...bound, target });
 
   return (
-    <div ref={setRoot} className="flex min-w-0 items-center gap-1">
+    <div
+      ref={setRoot}
+      className={
+        appearance === "chip" ? "contents" : "flex min-w-0 items-center gap-1"
+      }
+    >
       <ModelTargetPicker
+        appearance={appearance}
         presentation={isMobile ? "sheet" : undefined}
         scenario="chat"
         backendType={backendType}
@@ -144,8 +153,11 @@ export default function SessionModelControl({
         triggerLabel={
           <ProviderPillTrigger
             state={pillState}
+            face={appearance === "chip" ? "model" : undefined}
             shortName={
-              isMobile ? modelShortName(pillState.modelId ?? "") : undefined
+              isMobile && appearance !== "chip"
+                ? modelShortName(pillState.modelId ?? "")
+                : undefined
             }
           />
         }
@@ -155,7 +167,11 @@ export default function SessionModelControl({
         // 里面的 `truncate`（provider-pill-trigger.tsx）虽然写好了，可 flex item
         // 默认的 `min-width:auto` 顶住不让它比整段文案更窄，省略号从没生效过。
         // 窄屏（如「跟随 Agent 绑定 · CLI 自身登录态」）就是靠这一格才收得下去。
-        className="h-[26px] w-auto min-w-0 cursor-pointer gap-1.5 rounded-md bg-field-fill px-2.5 text-2xs font-medium text-foreground hover:bg-field-fill-hover"
+        className={
+          appearance === "chip"
+            ? undefined
+            : "h-[26px] w-auto min-w-0 cursor-pointer gap-1.5 rounded-md bg-field-fill px-2.5 text-2xs font-medium text-foreground hover:bg-field-fill-hover"
+        }
       />
       {note ? (
         <span

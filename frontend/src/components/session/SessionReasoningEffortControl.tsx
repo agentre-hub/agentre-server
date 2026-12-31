@@ -22,6 +22,7 @@ export default function SessionReasoningEffortControl({
   onChange,
   note,
   errorText,
+  appearance,
 }: {
   /**
    * 会话行上的值（空串 = 跟随引擎配置）。它同时是共享控件的 no-op 判据：会话行为空
@@ -38,13 +39,21 @@ export default function SessionReasoningEffortControl({
    * 错误行，与桌面端（单机只有一次写）同一处置；不落进上面那条 sibling note。
    */
   errorText?: string | null;
+  /** `"chip"` = 手机新建对话页按钮行里的一颗。 */
+  appearance?: "chip";
 }) {
   // 弹层在手机上是浮层：系统返回先关它、停在原页（D1）。包不对外报开关，认触发器。
   const [root, setRoot] = useState<HTMLElement | null>(null);
   useTriggerBackDismiss(root, TRIGGER_TESTID);
   return (
-    <div ref={setRoot} className="flex min-w-0 items-center gap-1">
+    <div
+      ref={setRoot}
+      className={
+        appearance === "chip" ? "contents" : "flex min-w-0 items-center gap-1"
+      }
+    >
       <ReasoningEffortPicker
+        appearance={appearance}
         // 两格在 wire / REST 上都是裸 string（写入前已由执行端按那张六档表校验），
         // 窄化的做法与引擎配置编辑器里那一处一致。
         value={value as ReasoningEffortValue}

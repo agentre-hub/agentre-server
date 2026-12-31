@@ -81,14 +81,6 @@ function draftOf(agent: NewConvAgent) {
   );
 }
 
-/** 模型与力度收在「模型与权限」里。 */
-async function openOptions() {
-  await waitFor(() =>
-    expect(document.activeElement?.className).toContain("ProseMirror"),
-  );
-  fireEvent.click(await screen.findByRole("button", { name: /^模型与权限/ }));
-}
-
 function setupRelay() {
   const request = vi.fn((method: unknown) => {
     if (method === rpcMethods.runtimeCapabilities) {
@@ -272,7 +264,6 @@ describe("DraftSession: 新会话跟随成员覆盖值（规格 2026-12-10）", 
       </ThemeProvider>,
     );
 
-    await openOptions();
     // 模型胶囊显示成员覆盖后的 Opus 4.5（而非引擎配置的 Sonnet 4.5）
     await waitFor(() => {
       expect(screen.getByTestId("composer-model-target").textContent).toContain(
@@ -338,7 +329,6 @@ describe("DraftSession: 新会话跟随成员覆盖值（规格 2026-12-10）", 
       </ThemeProvider>,
     );
 
-    await openOptions();
     await waitFor(() => {
       expect(screen.getByTestId("composer-model-target").textContent).toContain(
         "Claude Opus 4.7",

@@ -172,6 +172,40 @@ function planFor(agentSyncId: string, device = "fp-a"): DispatchPlan {
   };
 }
 
+/** 连上的执行端：报两档权限；`capabilities` 里带 reasoning_effort 才有力度。 */
+function connectedRelay({
+  capabilities = [{ name: "reasoning_effort", enabled: true }],
+  answer,
+}: {
+  capabilities?: unknown[];
+  /** 覆盖能力查询的应答（问不出、一直没回来）。 */
+  answer?: () => Promise<unknown>;
+} = {}) {
+  vi.mocked(useRelayChannel).mockReturnValue({
+    client: {
+      request: vi.fn(async (method: unknown) =>
+        method === rpcMethods.runtimeCapabilities
+          ? answer
+            ? answer()
+            : {
+                permissionMode: {
+                  allowedModes: ["default", "plan", "bypassPermissions"],
+                  defaultMode: "default",
+                  order: ["default", "plan", "bypassPermissions"],
+                },
+                capabilities,
+              }
+          : {},
+      ),
+    } as never,
+    relayState: "connected",
+    relayTicket: null,
+    relayTicketError: null,
+    handshakeRejection: null,
+    reconnect: vi.fn(),
+  });
+}
+
 function blockedPlan(agentSyncId: string): DispatchPlan {
   return {
     ...planFor(agentSyncId),
@@ -697,50 +731,33 @@ describe("页内换 Agent、项目、设备", () => {
     expect(exit.getAttribute("href")).toBe(href);
   });
 
-  it("模型、力度与权限收进一个按钮；改了哪一项，按钮上读得出来；换 Agent 后回到默认", async () => {
-    vi.mocked(useRelayChannel).mockReturnValue({
-      client: {
-        request: vi.fn(async (method: unknown) =>
-          method === rpcMethods.runtimeCapabilities
-            ? {
-                permissionMode: {
-                  allowedModes: ["default", "plan"],
-                  defaultMode: "default",
-                  order: ["default", "plan"],
-                },
-                capabilities: [],
-              }
-            : {},
-        ),
-      } as never,
-      relayState: "connected",
-      relayTicket: null,
-      relayTicketError: null,
-      handshakeRejection: null,
-      reconnect: vi.fn(),
-    });
+  it("模型与权限直接摆在输入框底行、写着当前值，点一次就能改；没有的项不列；换 Agent 后回到默认", async () => {
+    connectedRelay({ capabilities: [] });
     await openPage();
-
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Model and permissions" }),
-    );
-    const row = await screen.findByTestId("new-conversation-option-permission");
+    const mode = await screen.findByRole("button", {
+      name: /^Permission mode.*Default/,
+    });
+    expect(screen.getByTestId("composer-model-target")).toBeTruthy();
     // 这个后端没有力度这一项：不列。
-    expect(
-      screen.queryByTestId("new-conversation-option-reasoning"),
-    ).toBeNull();
-    fireEvent.click(within(row).getByRole("button"));
-    fireEvent.click(await screen.findByRole("option", { name: /Plan/ }));
+    expect(screen.queryByTestId("composer-reasoning-effort")).toBeNull();
+    // 顶行是谁、在哪做；底行是怎么做。
+    const before = (el: Element) =>
+      Boolean(
+        el.compareDocumentPosition(editable()) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+    expect(before(await agentChip())).toBe(true);
+    expect(before(mode)).toBe(false);
 
+    fireEvent.click(mode);
+    fireEvent.click(await screen.findByRole("option", { name: /Plan/ }));
     expect(
-      await screen.findByRole("button", {
-        name: /^Model and permissions, changed: Permission mode/,
-      }),
+      await screen.findByRole("button", { name: /^Permission mode.*Plan/ }),
     ).toBeTruthy();
 
     await pick(agentChip, "Docs Agent");
     expect(
-      await screen.findByRole("button", { name: "Model and permissions" }),
+      await screen.findByRole("button", { name: /^Permission mode.*Default/ }),
     ).toBeTruthy();
   });
 });
@@ -991,7 +1008,7 @@ describe("对话页没选中对话时，下方的待处理与新结果", () => {
 describe("手机：整屏的新建对话页", () => {
   beforeEach(phone);
 
-  it("点 ✎ 直接是整屏页：返回与「New chat」，没有底部菜单，最近用过在上、三颗选择在输入框上方", async () => {
+  it("点 ✎ 直接是整屏页：页头写谁在哪做，没有底部菜单，标题与最近用过在上、按钮行在输入框上方", async () => {
     recordRecentCombo({ agentId: "agent-2", projectId: "proj-root" });
     renderAt();
     fireEvent.click(
@@ -999,8 +1016,13 @@ describe("手机：整屏的新建对话页", () => {
     );
 
     const head = await screen.findByTestId("draft-header");
+    await waitFor(() =>
+      expect(
+        within(head).getByTestId("new-conversation-place").textContent,
+      ).toContain("server · Study Mini"),
+    );
     expect(
-      within(head).getByRole("heading", { name: "New chat" }),
+      screen.getByRole("heading", { name: "What needs doing?" }),
     ).toBeTruthy();
     expect(screen.queryByRole("navigation", { name: /menu/i })).toBeNull();
     expect(
@@ -1015,6 +1037,131 @@ describe("手机：整屏的新建对话页", () => {
     fireEvent.click(within(head).getByRole("button", { name: "Back" }));
     await screen.findByTestId("chat-phone-list");
     expect(path()).toBe("/chat");
+  });
+
+  const strip = () => screen.getByTestId("draft-chips");
+  const stripLabels = () =>
+    within(strip())
+      .getAllByRole("button")
+      .map((b) => b.getAttribute("aria-label") ?? "");
+
+  it("按钮行：模型、力度、权限在最前，之后是 Agent、项目、设备，各写当前值", async () => {
+    connectedRelay();
+    renderAt("/chat?compose=1");
+    await within(await screen.findByTestId("draft-chips")).findByRole(
+      "button",
+      { name: /^Permission mode/ },
+    );
+    const labels = stripLabels();
+    expect(labels).toHaveLength(6);
+    [
+      /model/i,
+      /reasoning effort/i,
+      /^Permission mode.*Default/,
+      /^Agent: /,
+      /^Project: /,
+      /Study Mini/,
+    ].forEach((name, i) => expect(labels[i]).toMatch(name));
+  });
+
+  it("从底部列表改一项：即时生效、列表关上，写了一半的还在；页头与按钮行一致", async () => {
+    connectedRelay();
+    renderAt("/chat?compose=1");
+    await type("写到一半");
+    fireEvent.click(await agentChip());
+    const sheet = await screen.findByRole("dialog");
+    fireEvent.click(within(sheet).getByRole("option", { name: /Docs Agent$/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByTestId("new-conversation-place").textContent).toContain(
+      "Docs Agent",
+    );
+
+    // 反过来从页头改。
+    fireEvent.click(screen.getByTestId("new-conversation-place"));
+    const place = await screen.findByRole("dialog");
+    fireEvent.click(within(place).getByRole("tab", { name: "Project" }));
+    fireEvent.click(within(place).getByRole("option", { name: /zeta$/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      within(strip()).getByRole("button", { name: "Project: zeta" }),
+    ).toBeTruthy();
+    expect(editable().textContent).toBe("写到一半");
+
+    fireEvent.click(
+      await within(strip()).findByRole("button", { name: /^Permission mode/ }),
+    );
+    fireEvent.click(await screen.findByRole("option", { name: /Bypass/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      within(strip()).getByRole("button", { name: /^Permission mode.*Bypass/ }),
+    ).toBeTruthy();
+  });
+
+  it("没有设备能跑：页头与设备按钮都写明，模型、力度、权限先不显示，仍能写不能发", async () => {
+    connectedRelay();
+    mockFetchPlan.mockImplementation(async ({ agentSyncId }) =>
+      blockedPlan(agentSyncId),
+    );
+    renderAt("/chat?compose=1");
+    await type("先写着");
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("new-conversation-place").textContent,
+      ).toContain("No device can run it"),
+    );
+    expect(
+      within(strip()).getByTestId("new-session-device-chip").textContent,
+    ).toContain("No device can run it");
+    expect(stripLabels()).toHaveLength(3);
+    expect(
+      screen.getByTestId("session-detail-send").hasAttribute("disabled"),
+    ).toBe(true);
+  });
+
+  it("执行端列不出权限档位：权限按钮写「不可用」，点不开", async () => {
+    connectedRelay({ answer: () => Promise.reject(new Error("nope")) });
+    renderAt("/chat?compose=1");
+    const chip = await screen.findByTestId("composer-permission-unavailable");
+    expect(chip.textContent).toContain("Permissions unavailable");
+    expect(chip.hasAttribute("disabled")).toBe(true);
+  });
+
+  it("还没问到能力时先占位，问到后换成按钮", async () => {
+    let answer: (v: unknown) => void = () => {};
+    connectedRelay({
+      answer: () => new Promise((resolve) => (answer = resolve)),
+    });
+    renderAt("/chat?compose=1");
+    expect(await screen.findByTestId("strip-pending")).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.getByTestId("composer-model-target")).toBeTruthy(),
+    );
+    await act(async () =>
+      answer({
+        permissionMode: {
+          allowedModes: ["default", "plan"],
+          defaultMode: "default",
+          order: ["default", "plan"],
+        },
+        capabilities: [],
+      }),
+    );
+    expect(screen.queryByTestId("strip-pending")).toBeNull();
+    expect(
+      within(strip()).getByRole("button", { name: /^Permission mode/ }),
+    ).toBeTruthy();
+  });
+
+  it("输入提示是「写下任务」，不是「回复」", async () => {
+    renderAt("/chat?compose=1");
+    await waitFor(() => editable());
+    await waitFor(() =>
+      expect(
+        document
+          .querySelector("[data-placeholder]")
+          ?.getAttribute("data-placeholder"),
+      ).toBe("Describe the task"),
+    );
   });
 
   it("从别的页面打开：返回与系统返回都回到那一页", async () => {

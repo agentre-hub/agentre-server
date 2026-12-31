@@ -844,11 +844,13 @@ describe("移动端新对话草稿：一层头部", () => {
     ).toBeNull();
   });
 
-  it("页头是返回 · 新对话；交给谁、在哪台设备上跑写在输入框上方那一行", async () => {
+  it("页头是返回 · 交给谁、在哪做；输入框上方那一行也改得了", async () => {
     const band = await openMobileDraft();
 
     expect(within(band).getByRole("button", { name: "Back" })).toBeTruthy();
-    expect(within(band).getByRole("heading").textContent).toBe("New chat");
+    expect(
+      within(band).getByTestId("new-conversation-place").textContent,
+    ).toContain("后端 Agent");
     const chips = screen.getByTestId("draft-chips");
     expect(
       within(chips).getByRole("button", { name: /^Agent: 后端 Agent$/ }),

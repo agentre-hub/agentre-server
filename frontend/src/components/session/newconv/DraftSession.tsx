@@ -6,10 +6,8 @@ import {
 import {
   AgentAvatar,
   AgentPickerChip,
-  ComposerOptionsButton,
-  fallbackPermissionModeMetaUI,
   MESSAGE_AVATAR_CLASS,
-  PERMISSION_MODE_META_UI,
+  NewConversationPlaceButton,
   PermissionModePill,
   ProjectPickerChip,
   RecentComboChips,
@@ -26,7 +24,6 @@ import {
   SessionHeaderBand,
   cn,
   normalizePermissionMode,
-  resolveProviderPillState,
   resolveTextOnlyModelName,
   type SessionHeaderMetaPart,
   NewSessionDeviceChip,
@@ -93,6 +90,7 @@ import { updateProject } from "@/lib/projects";
 import { toAgentStatus } from "@/lib/sessionView";
 import { ensureRelayTicket } from "@/lib/relayTicket";
 
+import { PhoneChipStrip } from "./PhoneChipStrip";
 import { toPickerAgents, toPickerProjects } from "./pickerOptions";
 import { canPickAgent, type NewConvAgent, type NewConvProject } from "./types";
 import { useDraftSelection, type DraftEntry } from "./useDraftSelection";
@@ -149,7 +147,8 @@ export interface DraftSessionProps {
 }
 
 /**
- * 新建对话页（规格 2026-12-23-home-redesign「新建对话页」）：一条还没发第一句的对话。
+ * 新建对话页（规格 2026-12-23-home-redesign「新建对话页」；按钮的排布见
+ * 2026-12-31-new-chat-options）：一条还没发第一句的对话。
  *
  * 输入框就是会话详情那一个，Agent、项目、设备与模型都在它里面改，改哪一样都不动已写
  * 的内容。派发前不落任何东西：没有草稿会话、左栏也不多一行——它还不是一条会话。
@@ -788,194 +787,156 @@ export function DraftSession({
   }, [focusToken]);
 
   /**
-   * 选择按钮与「模型与权限」画进输入框底栏的这两格（桌面宽度）。走 portal 是为了让它们
-   * 留在输入框的表单之外：弹层里按回车不会冒泡成提交，输入框也不用跟着重渲染。
+   * 三颗选择按钮画进输入框文字上方的这一行（桌面宽度）。走 portal 是为了让它们留在输入框
+   * 的表单之外：弹层里按回车不会冒泡成提交，输入框也不用跟着重渲染。
    */
   const [chipSlot, setChipSlot] = useState<HTMLElement | null>(null);
-  const [optionsSlot, setOptionsSlot] = useState<HTMLElement | null>(null);
-  const leadingSlot = useMemo(
+  const contextSlot = useMemo(
     () => (
       <div
         ref={setChipSlot}
-        data-testid="composer-leading-controls"
-        // 放不下时让名字截断，发送键永远留在框内。
-        className="flex min-w-0 shrink-[999] items-center gap-0.5 [&_button]:min-w-0 [&_button]:shrink"
+        data-testid="composer-context-controls"
+        // 放不下时让名字截断，不换行。
+        className="flex min-w-0 items-center gap-0.5 [&_button]:min-w-0 [&_button]:shrink"
       />
     ),
     [],
   );
-  const trailingSlot = useMemo(
-    () => <div ref={setOptionsSlot} className="flex shrink-0 items-center" />,
-    [],
-  );
 
   const busy = starting !== null;
-  // 交出去的那一段什么都改不了，选择按钮不摆。
+  // 三份列表的入参：输入框上的按钮与手机页头的面板各用一次。
   // 选完就把焦点放回输入框，接着写；停在按钮上，再按空格会又打开它。
+  const agentList = {
+    agents: pickerAgents,
+    value: agentSyncId,
+    memberIds: pickerProjects.find((p) => p.id === selection.projectId)
+      ?.memberIds,
+    state: agents.length > 0 ? ("ready" as const) : agentsStatus.state,
+    onRetry: agentsStatus.onRetry,
+    onConfigure: (id: string) => void nav(`/org/agent/${id}`),
+    onPick: (agentId: string) => {
+      selection.select({ agentId });
+      focusComposer();
+    },
+  };
+  const projectList = {
+    projects: pickerProjects,
+    value: selection.projectId,
+    state: projects.length > 0 ? ("ready" as const) : projectsStatus.state,
+    onRetry: projectsStatus.onRetry,
+    onCreate:
+      onNewProject &&
+      (() =>
+        onNewProject((projectId) => {
+          selection.selectCreated(projectId);
+          setCreatedProject(projectId);
+        })),
+    onPick: (projectId: string) => {
+      selection.select({ projectId });
+      focusComposer();
+    },
+  };
+  const presentation = oneRow ? ("sheet" as const) : undefined;
+  // 交出去的那一段什么都改不了，选择按钮不摆。
   const chips = busy ? null : (
     <>
       <BackDismissTrigger>
         <AgentPickerChip
-          agents={pickerAgents}
-          value={agentSyncId}
-          memberIds={
-            pickerProjects.find((p) => p.id === selection.projectId)?.memberIds
-          }
-          state={agents.length > 0 ? "ready" : agentsStatus.state}
-          onRetry={agentsStatus.onRetry}
-          onConfigure={(id) => void nav(`/org/agent/${id}`)}
-          onPick={(agentId) => {
-            selection.select({ agentId });
-            focusComposer();
-          }}
+          {...agentList}
           touch={oneRow}
+          presentation={presentation}
         />
       </BackDismissTrigger>
       <BackDismissTrigger>
         <ProjectPickerChip
-          projects={pickerProjects}
-          value={selection.projectId}
-          state={projects.length > 0 ? "ready" : projectsStatus.state}
-          onRetry={projectsStatus.onRetry}
-          onCreate={
-            onNewProject &&
-            (() =>
-              onNewProject((projectId) => {
-                selection.selectCreated(projectId);
-                setCreatedProject(projectId);
-              }))
-          }
-          onPick={(projectId) => {
-            selection.select({ projectId });
-            focusComposer();
-          }}
+          {...projectList}
           touch={oneRow}
+          presentation={presentation}
         />
       </BackDismissTrigger>
       {agent && (
         <BackDismissTrigger>
-          <NewSessionDeviceChip {...deviceProps} touch={oneRow} />
+          <NewSessionDeviceChip
+            {...deviceProps}
+            touch={oneRow}
+            presentation={presentation}
+          />
         </BackDismissTrigger>
       )}
     </>
   );
 
-  const modelPill = resolveProviderPillState({
-    boundProviderKey,
-    boundModelKey,
-    catalog,
-    target: effectiveTarget,
-  });
-  const engineOverride = engineSyncId
-    ? (engineProfile?.name ?? plan?.engine.name)
-    : undefined;
-  /** 这台机器上这个 Agent 的默认档：与它不同才算改过。 */
-  const defaultPermissionMode = permissionModeMeta
-    ? normalizePermissionMode(
-        "",
-        permissionModeMeta.allowedModes,
-        permissionModeMeta.defaultMode,
-        engineProfile?.config?.defaultPermissionMode,
-      )
-    : "";
-  /** 「模型与权限」里的几项；没有选中的机器就没有「哪个后端」这一问，整颗不摆。 */
-  const options = [];
-  if (chosen) {
-    options.push({
-      id: "model",
-      label: t("chat.newPage.optionModel"),
-      value: [
-        engineOverride,
-        (effectiveTarget.providerKey ? undefined : cli.pillState?.modelLabel) ||
-          modelPill.modelLabel ||
-          modelPill.providerLabel ||
-          chosen.runtime,
-      ]
-        .filter(Boolean)
-        .join(" · "),
-      changed:
-        !!engineSyncId ||
-        effectiveTarget.providerKey !== "" ||
-        cli.choice.mode !== "",
-      control: (
-        <SessionModelControl
-          backendType={chosen.runtime}
-          catalog={catalog}
-          engineSection={engineSection}
-          boundProviderKey={boundProviderKey}
-          boundModelKey={boundModelKey}
-          target={effectiveTarget}
-          onChange={changeModelTarget}
-          cliModels={cli.cliModels}
-          cliPillState={effectiveTarget.providerKey ? undefined : cli.pillState}
-          cliBound={{
-            resolutionLabel: cli.boundResolutionLabel,
-            modelId: cli.boundModelId,
-          }}
-          deviceLabel={chosen.device_name}
+  const appearance = oneRow ? ("chip" as const) : undefined;
+  // 没有选中的机器就没有「哪个后端」这一问，三颗都不摆。
+  const settable = !busy && chosen !== null;
+  const modelControl =
+    settable && chosen ? (
+      <SessionModelControl
+        appearance={appearance}
+        backendType={chosen.runtime}
+        catalog={catalog}
+        engineSection={engineSection}
+        boundProviderKey={boundProviderKey}
+        boundModelKey={boundModelKey}
+        target={effectiveTarget}
+        onChange={changeModelTarget}
+        cliModels={cli.cliModels}
+        cliPillState={effectiveTarget.providerKey ? undefined : cli.pillState}
+        cliBound={{
+          resolutionLabel: cli.boundResolutionLabel,
+          modelId: cli.boundModelId,
+        }}
+        deviceLabel={chosen.device_name}
+      />
+    ) : null;
+  const effortControl =
+    settable && supportsReasoningEffort ? (
+      <SessionReasoningEffortControl
+        appearance={appearance}
+        value={reasoningEffort}
+        backendValue={profileReasoningEffort}
+        onChange={setReasoningEffort}
+      />
+    ) : null;
+  /** 手机按钮行里的权限那颗；桌面宽度由输入框自己画。 */
+  let permissionChip: ReactNode = null;
+  if (settable && chosen && permissionModeMeta === null) {
+    // 问不出档位：说明为什么这里空着，不冒充「没有权限门」。
+    permissionChip = (
+      <button
+        type="button"
+        disabled
+        data-testid="composer-permission-unavailable"
+        title={t("session.composerControls.permissionUnavailable")}
+        className="h-11 shrink-0 rounded-xl bg-button-fill px-3 text-sm whitespace-nowrap text-muted-foreground"
+      >
+        {t("chat.newPage.permissionUnavailable")}
+      </button>
+    );
+  } else if (settable && chosen && permissionModeMeta?.allowedModes.length) {
+    permissionChip = (
+      <BackDismissTrigger>
+        <PermissionModePill
+          appearance="chip"
+          mode={effectivePermissionMode}
+          modes={permissionModeMeta.order}
+          onSelect={setPermissionMode}
+          runtimeKey={chosen.runtime}
+          // 这条对话还没启动过：bypass 锁死规则的另一半在这里恒为假。
+          hasActiveSession={false}
         />
-      ),
-    });
-    if (supportsReasoningEffort) {
-      options.push({
-        id: "reasoning",
-        label: t("chat.newPage.optionReasoning"),
-        value: reasoningEffort,
-        changed: reasoningEffort !== "",
-        control: (
-          <SessionReasoningEffortControl
-            value={reasoningEffort}
-            backendValue={profileReasoningEffort}
-            onChange={setReasoningEffort}
-          />
-        ),
-      });
-    }
-    if (permissionModeMeta === null) {
-      // 问不出档位：说明为什么这里空着，不冒充「没有权限门」。
-      options.push({
-        id: "permission",
-        label: t("chat.newPage.optionPermission"),
-        value: "",
-        changed: false,
-        control: (
-          <span
-            data-testid="composer-permission-slot"
-            className="text-2xs text-muted-foreground"
-          >
-            {t("session.composerControls.permissionUnavailable")}
-          </span>
-        ),
-      });
-    } else if (permissionModeMeta && permissionModeMeta.allowedModes.length) {
-      options.push({
-        id: "permission",
-        label: t("chat.newPage.optionPermission"),
-        value: (
-          PERMISSION_MODE_META_UI[effectivePermissionMode] ??
-          fallbackPermissionModeMetaUI(effectivePermissionMode)
-        ).label,
-        changed: effectivePermissionMode !== defaultPermissionMode,
-        control: (
-          <span data-testid="composer-permission-slot">
-            <PermissionModePill
-              mode={effectivePermissionMode}
-              modes={permissionModeMeta.order}
-              onSelect={setPermissionMode}
-              runtimeKey={chosen.runtime}
-              // 这条对话还没启动过：bypass 锁死规则的另一半在这里恒为假。
-              hasActiveSession={false}
-            />
-          </span>
-        ),
-      });
-    }
+      </BackDismissTrigger>
+    );
   }
-  const optionsButton = busy ? null : (
-    <BackDismissTrigger>
-      <ComposerOptionsButton items={options} touch={oneRow} />
-    </BackDismissTrigger>
-  );
+  /** 还会冒出几颗设置：计划没算出来，或选中的机器还没答能力。连不上就不等了。 */
+  const settingsPending =
+    agentSyncId !== "" &&
+    (plan === null
+      ? !settled
+      : chosen !== null &&
+        permissionModeMeta === undefined &&
+        relayState !== "disconnected" &&
+        relayState !== "signedOut");
 
   const recents = (
     <RecentComboChips
@@ -1029,9 +990,19 @@ export function DraftSession({
             <ChevronLeft aria-hidden="true" className="size-5" />
           </button>
         )}
-        <h1 className="min-w-0 truncate text-prose font-semibold">
-          {starting ? startedTitle : t("chat.draftTitle")}
-        </h1>
+        {agent && !starting ? (
+          <BackDismissTrigger>
+            <NewConversationPlaceButton
+              agent={agentList}
+              project={projectList}
+              device={deviceProps}
+            />
+          </BackDismissTrigger>
+        ) : (
+          <h1 className="min-w-0 truncate text-prose font-semibold">
+            {starting ? startedTitle : t("chat.draftTitle")}
+          </h1>
+        )}
       </div>
     );
   } else if (starting && !inline) {
@@ -1068,8 +1039,14 @@ export function DraftSession({
           images={starting.images}
         />
       ) : inline ? null : oneRow ? (
-        <div className="flex min-h-0 flex-1 flex-col justify-end overflow-y-auto px-2 pb-3">
-          {!noAgents && recents}
+        // 标题与「最近用过」是一组，在页头与按钮行之间居中；键盘升起、高度不够时标题让位。
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 py-3">
+          <div className="my-auto [@media(max-height:560px)]:mb-0">
+            <h2 className="pb-6 text-center text-2xl font-semibold [@media(max-height:560px)]:hidden">
+              {t("chat.newPage.heading")}
+            </h2>
+            {!noAgents && recents}
+          </div>
         </div>
       ) : (
         // 离顶的距离是定值、不居中：下方的内容收起或出现时，正在写的输入框不挪。
@@ -1097,18 +1074,20 @@ export function DraftSession({
           ) : (
             <>
               {oneRow && !starting ? (
-                <div
-                  data-testid="draft-chips"
-                  className="-mx-3 flex items-center gap-2 overflow-x-auto px-3 scrollbar-none"
+                <PhoneChipStrip
+                  pending={settingsPending}
+                  settings={
+                    <>
+                      {modelControl}
+                      {effortControl}
+                      {permissionChip}
+                    </>
+                  }
                 >
                   {chips}
-                  {optionsButton}
-                </div>
+                </PhoneChipStrip>
               ) : null}
               {!oneRow && chipSlot ? createPortal(chips, chipSlot) : null}
-              {!oneRow && optionsSlot
-                ? createPortal(optionsButton, optionsSlot)
-                : null}
               {/* 与会话详情**同一个**输入框组件：第一句和第二句是同一件事。backendType
                   来自挑中的那一档：斜杠命令菜单按它过滤。 */}
               {composerModule && (
@@ -1131,8 +1110,20 @@ export function DraftSession({
                   // 只认**这一组入参**算出来的计划：没选定、没有设备能跑、还在重算时
                   // 都能写、不能发。
                   sendBlocked={!readyPlan?.chosen}
-                  leadingSlot={oneRow ? null : leadingSlot}
-                  trailingSlot={oneRow ? null : trailingSlot}
+                  // 桌面宽度：顶行是谁、在哪做，底行与对话里的输入框同一排设置。
+                  contextSlot={oneRow || busy ? undefined : contextSlot}
+                  placeholder={
+                    oneRow ? t("chat.newPage.placeholder") : undefined
+                  }
+                  permissionMode={effectivePermissionMode}
+                  permissionModeMeta={
+                    settable && !oneRow ? permissionModeMeta : undefined
+                  }
+                  permissionRuntimeKey={chosen?.runtime}
+                  permissionHasActiveSession={false}
+                  onPermissionModeChange={setPermissionMode}
+                  modelControl={oneRow ? undefined : modelControl}
+                  reasoningEffortControl={oneRow ? undefined : effortControl}
                   textOnlyModelName={textOnlyModelName}
                   onSubmit={(text, images) => void start(text, images)}
                   feedback={
