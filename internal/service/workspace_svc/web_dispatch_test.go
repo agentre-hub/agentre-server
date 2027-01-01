@@ -22,7 +22,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo/mock_sync_repo"
 )
 
-// 派发计划（规格 2026-11-25「派发规则」）：控制台与 agrctl 账号模式用共享派发函数
+// 派发计划：控制台与 agrctl 账号模式用共享派发函数
 // dispatch.Evaluate 判每台设备，输入是成员生效的引擎配置、「在哪跑」约束、账号设备顺序
 // 与标签（device_pref）、已存的设备情况、在线态、供应商可达范围与项目路径。
 
@@ -255,7 +255,7 @@ func TestWebDispatchPlan_GivenManualDevice_ThenItWinsAndIneligibleFallsBack(t *t
 }
 
 // 引擎配置会用到的每一家供应商（主供应商与模型分级里的）都要可用：存在、已启用、这台设备连
-// 得到；坏的「谁能连到」没有一台设备连得到（规格 2026-11-30「统一判断」）。
+// 得到；坏的「谁能连到」没有一台设备连得到。
 func TestWebDispatchPlan_GivenAProviderTheEngineUsesIsUnusable_ThenTheDeviceIsRefusedWithTheReason(t *testing.T) {
 	reachable := syncwire.LLMProviderReach{Mode: "any"}
 	main := syncwire.LLMProviderPayload{Name: "Main", Enabled: true, Reach: reachable}
@@ -461,7 +461,7 @@ func TestWebDispatchPlan_GivenTwoFlaggedDefaults_ThenHighestVersionWinsRegardles
 	}
 }
 
-// 成员覆盖的跟随值（规格 2026-12-10「会话」）：派发计划用的是成员生效的那份配置时，带上成员覆盖后的
+// 成员覆盖的跟随值：派发计划用的是成员生效的那份配置时，带上成员覆盖后的
 // 模型与力度；会话换用另一份配置、或成员覆盖对当前生效配置不适用时，回落到该引擎配置自己的值。
 func TestWebDispatchPlan_GivenMemberOverride_ThenFollowValuesReflectEffectiveOverride(t *testing.T) {
 	f := newDispatchFixture(t)

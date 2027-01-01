@@ -75,7 +75,7 @@ export function lazyPage(load: () => Promise<PageModule>): PreloadablePage {
       };
     }, []);
     if (mod) return <mod.default />;
-    // 没取到（规格 2026-11-25 决策 B3）：原位说清楚并给「重新加载」。页面自己带外壳，
+    // 没取到：原位说清楚并给「重新加载」。页面自己带外壳，
     // 留空的话空掉的是整个视口，用户只能杀掉 App 重开。重新加载而不是原地重取：多半
     // 是撞上了换版本，旧外壳引用的分包已经不在了，要的是新外壳（SW 已在后台存好）。
     if (failed) return <PageLoadFailed />;

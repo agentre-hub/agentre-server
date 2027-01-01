@@ -5,7 +5,7 @@ import {
   rpcMethods,
 } from "@agentre-hub/agentre-wire";
 /**
- * 桌面端本机路径的写入通路（规格 2026-08-21 决策 1）。
+ * 桌面端本机路径的写入通路。
  *
  * 打桩点与目录选择器同一个：**`RelayClient.request` 这一个公开方法**。整条通路是
  * 浏览器 → `/v1/relay/client` → 那台桌面端的 `project.*`，服务端只做字节透传，

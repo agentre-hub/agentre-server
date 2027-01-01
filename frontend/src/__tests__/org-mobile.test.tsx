@@ -110,12 +110,12 @@ afterEach(() => {
 });
 
 /**
- * 移动形态（mockup `11-mobile.png`）：索引升整页，点一行下钻到详情页，详情头部带
+ * 移动形态：索引升整页，点一行下钻到详情页，详情头部带
  * 返回。窄屏没有并排的空间——桌面那套「320px 索引 + 详情」并排在 390px 上会把详情
  * 挤到只剩几十像素。
  */
 describe("组织面移动形态：索引升整页，详情下钻", () => {
-  it("移动端不并排：没选中时只有索引，索引不再是固定 320px 的一列", async () => {
+  it("移动端不并排：没选中时只有索引，索引不是固定 320px 的一列", async () => {
     mockMobileViewport();
     renderOrgAt("/org");
     await screen.findByText("Alice");
@@ -128,7 +128,7 @@ describe("组织面移动形态：索引升整页，详情下钻", () => {
     expect(indexCol.className).not.toContain("w-[320px]");
   });
 
-  it("切到别的页再回来：筛选还在，名单的次序变了也还是筛着同一个人（规格 2026-12-23「切换」）", async () => {
+  it("切到别的页再回来：筛选还在，名单的次序变了也还是筛着同一个人", async () => {
     mockMobileViewport();
     const base = chart.agents[0];
     let agents: OrgChartResponse["agents"] = [
@@ -249,7 +249,7 @@ describe("组织面移动形态：索引升整页，详情下钻", () => {
 });
 
 /**
- * 详情列可滚、失败提示跟着当前这一屏、工具栏「+」在移动端变两项菜单（决策 5、6）。
+ * 详情列可滚、失败提示跟着当前这一屏、工具栏「+」在移动端变两项菜单。
  */
 describe("组织面移动形态：详情列可滚、失败跟随当前屏、工具栏「+」两项菜单", () => {
   it("看详情时详情列带 min-h-0，详情自己的滚动容器才生效", async () => {
@@ -391,7 +391,7 @@ describe("组织面移动形态：详情列可滚、失败跟随当前屏、工�
 });
 
 /**
- * 手机形态（规格「Agent 与组织」）：两行索引行、组头摘要、chips 筛选、
+ * 手机形态：两行索引行、组头摘要、chips 筛选、
  * 详情页头「‹ · 名字 · ⋯」与 身份 → 系统提示词 → 在哪儿跑 → 工具。
  */
 describe("组织面手机形态：索引两行、摘要、chips", () => {
@@ -514,12 +514,12 @@ describe("组织面手机形态：索引两行、摘要、chips", () => {
     const chips = screen.getByTestId("org-index-filter-chips");
     const needs = within(chips).getByRole("button", { name: "Needs setup" });
     // 视觉 32px（h-8），透明 ::before 上下各撑 6px 回到 44px 的点按区；与对话首页的共享
-    // SessionFilterChips 同一口径（2026-11-19 选定的 B 稿）。
+    // SessionFilterChips 同一口径。
     expect(needs.className).toContain("h-8");
     expect(needs.className).toContain("before:-inset-y-1.5");
     expect(needs.className).not.toContain("min-h-11");
     // 横向滚动容器会把纵向溢出一起裁掉：容器得留出上下 6px，撑出来的点按区才不被裁；
-    // 负外边距抵掉这 6px，排版与稿子一致。
+    // 负外边距抵掉这 6px，排版不变。
     expect(chips.className).toContain("py-1.5");
     expect(chips.className).toContain("-my-1.5");
     expect(needs.getAttribute("aria-pressed")).toBe("false");
@@ -532,7 +532,7 @@ describe("组织面手机形态：索引两行、摘要、chips", () => {
     expect(await screen.findByText("Alice")).toBeTruthy();
   });
 
-  // 第 11 项（2026-11-20 定稿 B）：搜索框与「筛选」手机上 36px，筛选的点按区由透明
+  // 搜索框与「筛选」手机上 36px，筛选的点按区由透明
   // ::before 上下各撑 4px 到 44px；桌面仍是 32px 一排。
   it("搜索框与「筛选」手机上 36px，筛选点按区撑到 44px", async () => {
     mockMobileViewport();
@@ -588,7 +588,7 @@ describe("Agent 详情手机页头与分区顺序", () => {
       within(header).getByRole("button", { name: "More actions" }),
     ).toBeTruthy();
     expect(within(header).queryByRole("button", { name: "Close" })).toBeNull();
-    // 这一页的页头就是它：壳的「☰/‹ · 组织」顶栏不再叠在上面，整页只有一颗返回。
+    // 这一页的页头就是它：壳的「☰/‹ · 组织」顶栏不叠在上面，整页只有一颗返回。
     expect(screen.queryByTestId("app-topbar")).toBeNull();
     expect(screen.getAllByRole("button", { name: "Back" })).toHaveLength(1);
     // 页头动作的命中区 ≥44px。
@@ -659,8 +659,8 @@ describe("Agent 详情手机页头与分区顺序", () => {
 });
 
 /**
- * 部门详情手机页头（2026-11-20 第 1 项）：与 Agent 详情同形——自带「‹ · 部门名 · •••」，
- * 壳的「‹ · 组织」不再叠在上面；身份编辑挪进正文「身份」段，没有 ✕。
+ * 部门详情手机页头：与 Agent 详情同形——自带「‹ · 部门名 · •••」，
+ * 壳的「‹ · 组织」不叠在上面；身份编辑在正文「身份」段，没有 ✕。
  */
 describe("部门详情手机页头", () => {
   it("只有一条页头：‹ · Engineering · •••，没有 ✕；身份在正文", async () => {
@@ -725,10 +725,10 @@ function setHistoryIdx(idx: number | undefined) {
 }
 
 /**
- * 页头 ‹ = 回到上一处（规格 2026-11-25 D3）：有上一处就退一步，否则以替换方式回到
+ * 页头 ‹ = 回到上一处：有上一处就退一步，否则以替换方式回到
  * 上级；两种情况历史都不能变长。
  */
-describe("Agent / 部门详情 ‹ 不 push（D3、I11）", () => {
+describe("Agent / 部门详情 ‹ 不 push", () => {
   afterEach(() => setHistoryIdx(undefined));
 
   it("有上一处：‹ 退一步，随后系统返回直接到更早的一页，不会回到刚离开的 Agent", async () => {
@@ -781,10 +781,10 @@ describe("Agent / 部门详情 ‹ 不 push（D3、I11）", () => {
 });
 
 /**
- * Agent 系统提示词与描述离开页面时自动保存（F4、I12）：返回、卸载、页面进后台
+ * Agent 系统提示词与描述离开页面时自动保存：返回、卸载、页面进后台
  * （pagehide）都先存一次；没改过不存，已经存过不重复存。
  */
-describe("Agent 系统提示词与描述离开即存（F4、I12）", () => {
+describe("Agent 系统提示词与描述离开即存", () => {
   const updates = () =>
     mockedApi.mock.calls
       .filter((c) => c[0] === "/v1/workspace/org/agents/update")
@@ -932,7 +932,7 @@ describe("Agent 系统提示词与描述离开即存（F4、I12）", () => {
   });
 });
 
-describe("Agent / 部门新建超时：刷新看看（F5、W13 组织侧）", () => {
+describe("Agent / 部门新建超时：刷新看看", () => {
   const timeout = () => new ApiTimeoutError("/v1/workspace/org/agents", 15000);
   let serverChart: OrgChartResponse;
   let postFails = true;
@@ -1114,7 +1114,7 @@ describe("Agent / 部门新建超时：刷新看看（F5、W13 组织侧）", ()
   });
 });
 
-describe("组织索引空态按钮手机 44px（J1、F18）", () => {
+describe("组织索引空态按钮手机 44px", () => {
   it("没有部门时「新建部门 / 添加 Agent」与筛空时「清除筛选」点按区 44px", async () => {
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/v1/workspace/org")
@@ -1144,7 +1144,7 @@ describe("组织索引空态按钮手机 44px（J1、F18）", () => {
   });
 });
 
-describe("组织页读失败统一呈现（G1、G2）", () => {
+describe("组织页读失败统一呈现", () => {
   function failOrgWith(err: unknown) {
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/v1/workspace/org") throw err;
@@ -1196,10 +1196,10 @@ describe("组织页读失败统一呈现（G1、G2）", () => {
 });
 
 /**
- * 组织面手机上的浮层（规格 2026-11-25 D1、F3）：页头 •••、工具栏 ＋ 菜单、新建弹层、
+ * 组织面手机上的浮层：页头 •••、工具栏 ＋ 菜单、新建弹层、
  * 提示词展开框、执行目标的添加菜单，系统返回都先关它、停在原页；删除确认是底部 sheet。
  */
-describe("组织面手机浮层：系统返回先关浮层（D1）、删除走底部 sheet（F3）", () => {
+describe("组织面手机浮层：系统返回先关浮层、删除走底部 sheet", () => {
   const where = () => screen.getByTestId("path").textContent;
   const press = (el: HTMLElement) =>
     fireEvent.pointerDown(el, { button: 0, ctrlKey: false });
@@ -1268,7 +1268,7 @@ describe("组织面手机浮层：系统返回先关浮层（D1）、删除走�
   });
 });
 
-describe("组织详情字段保存失败的说法（F5、G2）", () => {
+describe("组织详情字段保存失败的说法", () => {
   it("超时不露英文原文；手机上「重试」44px", async () => {
     mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
       if (path === "/v1/workspace/org" && !init?.method) return chart;

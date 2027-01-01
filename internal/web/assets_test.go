@@ -51,8 +51,8 @@ func serve(t *testing.T, path string, header http.Header) *httptest.ResponseReco
 // TestAssets_HashedAssetsAreCachedImmutably
 //
 // /assets/ 下是 vite 带内容 hash 的产物,内容一变文件名就变 —— 它们可以、也应该被
-// 永久缓存。此前一个缓存头都没有:embed.FS 的 ModTime 是零值,http.ServeContent
-// 因此连 Last-Modified 都不发,Go 也不会自动生成 ETag。结果是**每次打开页面都把
+// 永久缓存。不显式给缓存头的话,embed.FS 的 ModTime 是零值,http.ServeContent
+// 连 Last-Modified 都不发,Go 也不会自动生成 ETag,**每次打开页面都会把
 // 整个 2.2MB 的 bundle 重新下一遍**。
 func TestAssets_HashedAssetsAreCachedImmutably(t *testing.T) {
 	convey.Convey("带 hash 的资源必须可永久缓存", t, func() {
@@ -80,7 +80,7 @@ func TestAssets_IndexHTMLMustRevalidate(t *testing.T) {
 }
 
 // TestAssets_CompressibleAssetsAreGzipped 压缩是这里最大的一笔:2.2MB 的 JS
-// gzip 之后是几百 KB 量级,而此前一个字节都没压过。
+// gzip 之后是几百 KB 量级。
 func TestAssets_CompressibleAssetsAreGzipped(t *testing.T) {
 	convey.Convey("接受 gzip 的客户端拿到压缩过的 JS/CSS", t, func() {
 		w := serve(t, "/assets/index-abc123.js", http.Header{"Accept-Encoding": []string{"gzip"}})

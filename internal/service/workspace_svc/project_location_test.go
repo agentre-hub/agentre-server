@@ -14,13 +14,13 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 )
 
-// ── 项目 × 机器的路径（规格 2026-08-20「路径与 R19」「选目录时会看到什么」）────────
+// ── 项目 × 机器的路径────────
 //
-// 这是本轮唯一动到 R19 的地方，收窄成按对象的三条：镜像会话的 cwd 与引擎配置的
+// 机器本地路径只在这一处下发，按对象分三条：镜像会话的 cwd 与引擎配置的
 // env_json 仍然不在这一屏下发（引擎设置另有 /v1/engine 下的端点），只有
 // project_location.path 在项目设置这一处逐条下发——**改不了一个看不见的值**。
 //
-// 两类设备的路径存在不同的地方，因此这一屏对它们的口径也不同（决策 4）：
+// 两类设备的路径存在不同的地方，因此这一屏对它们的口径也不同：
 // agentred 的路径是账号级同步对象，可读可写；桌面端的本机路径只在上报组、整份快照
 // 替换，因此只给「已配置」这个布尔，一个字符都不多，也写不进去。
 
@@ -102,14 +102,14 @@ func TestProjectMachines_GivenAgentredWithoutAPath_ThenNotConfiguredAndStillList
 	assert.False(t, got[0].Online, "离线的机器留在列表里并禁用，隐藏会让人以为它没配对")
 }
 
-// 桌面端的路径正文照给（规格 2026-08-21 决策 5）：这一屏上它现在改得动，而**改不了
-// 一个看不见的值**——这正是 2026-08-20 决策 4 当初拒绝给它按钮的那条理由。
+// 桌面端的路径正文照给：这一屏上它改得动，而**改不了
+// 一个看不见的值**。
 //
 // 但正文只能来自**上报组**：同步组里就算有一行指纹撞上这台桌面端，也不该拿它当
 // 桌面端的路径。两组数据的流动性不同，混用取到的不是「少几行」而是错的。
 //
 // `LocationSyncID` 仍然为空：桌面端在同步组里没有那样一行，「移除路径」经中继喊
-// 那台机器自己去做，不是删服务端的一行记录（决策 6）。
+// 那台机器自己去做，不是删服务端的一行记录。
 func TestProjectMachines_GivenDesktop_ThenCarriesTheReportedPathButNothingToDelete(t *testing.T) {
 	ctx, mObj, mPath, mDev, svc := setupWorkspaceTest(t)
 	SetOnlineChecker(fakeOnlineChecker{online: map[string]bool{"fp-d": true}})
@@ -205,7 +205,7 @@ func TestProjectMachines_GivenSeveralMachines_ThenOrderIsStable(t *testing.T) {
 // ── 写路径 ──────────────────────────────────────────────────────────────────
 
 // 这台机器上还没有这个项目的路径：新建一行，自然键落在**两个列**上而不是载荷里，
-// 因为 R4b 的合并与那个部分唯一索引认的都是列。
+// 因为自然键合并与那个部分唯一索引认的都是列。
 func TestSetProjectLocation_GivenNoExistingRow_ThenCreatesWithTheNaturalKeyOnColumns(t *testing.T) {
 	ctx, mObj, _, mDev, svc := setupWorkspaceTest(t)
 	mState := registerSyncStateMock(t)
@@ -266,7 +266,7 @@ func TestSetProjectLocation_GivenExistingRow_ThenUpdatesItInPlace(t *testing.T) 
 	assert.Equal(t, "保留我", payloadKey(t, saved.Payload, "future_key_from_a_newer_desktop"))
 }
 
-// 桌面端的路径不能从 web 配（决策 4）：往上报组写一行，下一次那台桌面端上报整份快照
+// 桌面端的路径不能从 web 配：往上报组写一行，下一次那台桌面端上报整份快照
 // 就把它冲掉了——给一个按了不生效的按钮比不给还糟。判在服务端，因为禁用按钮拦不住
 // 直接打端点的请求。
 func TestSetProjectLocation_GivenADesktopFingerprint_ThenRefusedBeforeWriting(t *testing.T) {
@@ -292,7 +292,7 @@ func TestSetProjectLocation_GivenAnUnknownFingerprint_ThenRefused(t *testing.T) 
 
 // 缺项目同步标识、缺指纹、缺路径都在碰仓储之前就拒（mock 是严格的：任何一次仓储调用
 // 都会让这条测试红）。缺项目那一条尤其要紧：同步协议自己就挡它
-// （sync_svc.rejectReason），因为没有它就没有账号内自然键，R4b 的合并无从谈起——
+// （sync_svc.rejectReason），因为没有它就没有账号内自然键，合并无从谈起——
 // 但写入侧必须先挡住，不能靠下游。
 func TestSetProjectLocation_GivenAMissingPiece_ThenRefusedBeforeTouchingTheRepo(t *testing.T) {
 	cases := map[string]SetProjectLocationInput{
@@ -395,11 +395,11 @@ func TestCreateOrgObject_GivenProjectLocationWithoutItsNaturalKey_ThenRejected(t
 	}
 }
 
-// R19 收窄的边界：只有这一个视图带得动路径，别的一个都不许。
+// 只有这一个视图带得动路径，别的一个都不许。
 func TestProjectMachineView_IsTheOnlyViewCarryingAPath(t *testing.T) {
 	assert.Equal(t, []string{"Path"},
 		machineLocalFields(reflect.TypeOf(ProjectMachineView{})),
-		"这一处是 R19 本轮唯一新开的口子：只有 Path，没有 cli / env")
+		"这一处只为路径开口子：只有 Path，没有 cli / env")
 
 	// 收窄不外溢：设备展开的项目一项仍然只回布尔，会话索引的项目节点仍然什么都不带。
 	for _, view := range []any{ProjectView{}, ProjectNodeView{}, DeviceDetailView{}} {
@@ -409,7 +409,7 @@ func TestProjectMachineView_IsTheOnlyViewCarryingAPath(t *testing.T) {
 	}
 }
 
-// ── 「这个项目算不算未配置」（规格 2026-08-20 决策 9）────────────────────────────
+// ── 「这个项目算不算未配置」────────────────────────────
 //
 // 组头上那枚「未配置」角标是索引上唯一一处说得出「该配路径了」的地方，判据必须在
 // 服务端：浏览器手里只有项目树，它答不出「哪台机器上有这个项目的路径」。
@@ -483,13 +483,12 @@ func TestAccountProjects_GivenNoAgentredAtAll_ThenEveryProjectIsUnconfigured(t *
 
 // ── 「未配置」角标与「网页真能不能派活」必须是同一个判据 ──────────────────────
 //
-// 决策 9 当初写的判据是「桌面端不参与，因为 web 派活时桌面端那一档本来就跳过」。
-// **那句依据是错的**：派发规则并不因为一台设备是桌面端就跳过它。一台已配对、在线、
+// 派发规则并不因为一台设备是桌面端就跳过它。一台已配对、在线、
 // 上报过本项目本机路径的桌面端，在 WebDispatchPlan 里同样是 eligible 的一档，cwd
 // 就取自上报组（locationsFor）。
 //
-// 于是同一个项目在同一个控制台里给出两句互相矛盾的话：项目设置里那台桌面端打着绿勾
-// 「已配置」，索引组头上却挂着「未配置」。下面两个测试把这条矛盾钉死。
+// 判据不一致时，同一个项目会给出两句互相矛盾的话：项目设置里那台桌面端打着绿勾
+// 「已配置」，索引组头上却挂着「未配置」。
 
 func TestAccountProjects_GivenOnlyADesktopReportedPath_ThenConfigured(t *testing.T) {
 	ctx, mObj, mPath, mDev, svc := setupWorkspaceTest(t)
@@ -534,7 +533,7 @@ func TestAccountProjects_GivenDesktopReportedAnEmptyPath_ThenStillUnconfigured(t
 	assert.False(t, got[0].Configured)
 }
 
-// 项目设置「机器与路径」给默认那台挂「默认」标记（规格 2026-11-25「项目」）：
+// 项目设置「机器与路径」给默认那台挂「默认」标记：
 // 判据是项目载荷上的 default_device_fingerprint，别的机器一律不是默认。
 func TestProjectMachines_GivenProjectDefaultDevice_ThenOnlyThatMachineIsDefault(t *testing.T) {
 	ctx, mObj, _, mDev, svc := setupWorkspaceTest(t)

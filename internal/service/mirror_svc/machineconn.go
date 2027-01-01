@@ -59,11 +59,11 @@ type dialOptions struct {
 	lossless bool
 }
 
-// dialMachine 不收「本副本的对端指纹」:身份不在请求体里(决策 8),它由对端核验
+// dialMachine 不收「本副本的对端指纹」:身份不在请求体里,它由对端核验
 // 凭据时从 server 的记录里取,所以本副本出示什么身份完全取决于 Supervisor.dial 为
 // 凭据记下了什么(见下面 AuthAccount 处的注释)。
 // dialMachine 的第二个返回值是握手应答本身：调用方（Supervisor.dial）据此把这台机器
-// 自报的构建版本刷回 devices.version（spec「控制台呈现与 latest 来源」一节，决策 14）。
+// 自报的构建版本刷回 devices.version。
 func dialMachine(
 	ctx context.Context, relay RelayDialer, credential string,
 	m machineKey, options dialOptions,
@@ -95,8 +95,7 @@ func dialMachine(
 	// ProtocolVersion 是握手的必填项:对端按**精确匹配**校验,并且把空版本判成
 	// 「对端太旧」(proto3 下缺字段与显式空串同为零值)。不带它 = 每一台机器都在
 	// auth.account 上被拒 = 一条会话都镜像不下来。
-	// 对端身份**不在请求体里**：它由对端核验凭据时从 server 的记录里取
-	// （2026-08-31-conversation-centric-addressing.md 决策 8）。本副本出示什么身份，因此
+	// 对端身份**不在请求体里**：它由对端核验凭据时从 server 的记录里取。本副本出示什么身份，因此
 	// 完全取决于 Supervisor.dial 为凭据记下了什么。
 	response, err := c.AuthAccount(ctx, &agentrewire.AuthAccountRequest{
 		Credential: credential, ProtocolVersion: wireversion.Protocol,
@@ -142,7 +141,7 @@ func (c *machineConn) SessionDelete(ctx context.Context, request *agentrewire.Se
 	return wirecall.SessionDelete(ctx, c, request)
 }
 
-// AgentredSelfUpdate 让那台机器把自己换成新版本（规格 2026-09-03「远程一键升级」）。
+// AgentredSelfUpdate 让那台机器把自己换成新版本。
 //
 // 应答只说「受理了没有」：受理之后 daemon 就会重启，这条连接随即断开，升级过程本身
 // 在 wire 上不可观察。因此这里没有、也不该有「等它升完」的语义。
@@ -152,7 +151,7 @@ func (c *machineConn) AgentredSelfUpdate(
 	return wirecall.AgentredSelfUpdate(ctx, c, request)
 }
 
-// ── transcriptimport.*（导入本地会话，规格 2026-08-26）─────────────────────
+// ── transcriptimport.*（导入本地会话）─────────────────────
 //
 // 对端回的错误不折成「这台机器上没有会话」。错误由业务层直接上交，这里只管把 typed 请求
 // 送出去、把 typed 应答解回来。

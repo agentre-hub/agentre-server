@@ -1,12 +1,10 @@
 /**
- * 移动端会话详情页（屏 22 / 48c）：「关注 / 取消关注」这个概念已经作废
- * （2026-08-18-server-session-mirror.md 决策 5），详情页顶栏因此不再有那个开关。
+ * 移动端会话详情页：没有「关注 / 取消关注」这个概念，详情页顶栏也没有那个开关。
  *   - 移动端顶栏没有 Follow / Unfollow，也不对 /v1/saved-sessions 这一族发任何请求。
  *   - 桌面（非移动）与右栏嵌入形态同样没有。
  *
- * 收进账号现在叫**保存**，入口在索引的机器轴那一档（决策 11），而且第一次保存要先
- * 把「内容会存在服务器上」说清楚（决策 2）——一个顶栏书签图标表达不了这件事，
- * 它调的那两个写端点（POST /v1/follows、POST /v1/follows/unfollow）也已经不在了。
+ * 收进账号叫**保存**，入口在索引的机器轴那一档，而且第一次保存要先
+ * 把「内容会存在服务器上」说清楚——一个顶栏书签图标表达不了这件事。
  */
 import {
   act,
@@ -86,7 +84,7 @@ function mockMobileViewport() {
   })) as typeof window.matchMedia;
 }
 
-/** 这条对话的身份（决策 1）。 */
+/** 这条对话的身份。 */
 const CID = "11111111-1111-7111-8111-111111111111";
 
 const deviceRow = {
@@ -203,7 +201,7 @@ function stubApi() {
   });
 }
 
-describe("移动端会话详情:「关注」已经作废(决策 5)", () => {
+describe("移动端会话详情:「关注」已经作废", () => {
   it("顶栏没有关注开关,也不对 /v1/saved-sessions 发任何请求", async () => {
     mockMobileViewport();
     stubApi();
@@ -214,7 +212,7 @@ describe("移动端会话详情:「关注」已经作废(决策 5)", () => {
     // 索引的机器轴上,而且第一次保存要先说清楚内容会被存下来。
     expect(screen.queryByRole("button", { name: "Follow" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Unfollow" })).toBeNull();
-    // 顶栏也不碰接替它的那一族端点:保存的入口在索引的机器轴上(决策 11),详情页
+    // 顶栏也不碰接替它的那一族端点:保存的入口在索引的机器轴上,详情页
     // 既不保存、不删除,也不去读名单——留着一个静默失败的书签比没有按钮更糟。
     const savedSessionCalls = mockedApi.mock.calls.filter((c) =>
       String(c[0]).startsWith("/v1/saved-sessions"),
@@ -247,9 +245,8 @@ describe("移动端会话详情：返回", () => {
 });
 
 /**
- * 一层头部（规格 2026-09-21-server-mobile-gaps 决策 3、问题 6）：此前手机上是页面
- * 顶栏（标题单行截断）+ 机器行（返回 + 机器 + 在线）+ 身份行三层约 190px，底部 tab
- * 仍常驻；窄于 420 时项目与机器整段被收掉，项目在详情屏哪里都看不到。
+ * 一层头部：手机上不能叠页面顶栏 + 机器行 + 身份行三层；窄于 420 时项目与机器
+ * 也不能整段收掉，否则项目在详情屏哪里都看不到。
  */
 describe("移动端会话详情：一层头部", () => {
   const workspaceAgents = [
@@ -301,7 +298,7 @@ describe("移动端会话详情：一层头部", () => {
     expect(
       screen.queryByRole("navigation", { name: "Agentre Server" }),
     ).toBeNull();
-    // 返回也在这一层里，不再单占一行。
+    // 返回也在这一层里，不单占一行。
     expect(screen.queryByRole("navigation", { name: "Back" })).toBeNull();
   });
 
@@ -317,9 +314,9 @@ describe("移动端会话详情：一层头部", () => {
     });
     expect(title.className).toContain("line-clamp-1");
     const head = screen.getByTestId("session-detail-header");
-    // 手机页头统一 52px（2026-11-20 第 14 项）；返回是 ‹ 不是 ←。
+    // 手机页头统一 52px；返回是 ‹ 不是 ←。
     // 底色与 iOS 主屏幕 App 的白状态栏、转录区同一个白（--sheet）：灰的 sheet-header
-    // 夹在白状态栏与白转录之间是一条断开的色带。不画分隔线（无边框规则），正文滚到
+    // 夹在白状态栏与白转录之间是一条断开的色带。不画分隔线，正文滚到
     // 页头底下时由滚动带上沿的渐隐淡掉。
     expect(head.className).toMatch(/(^|\s)h-\[52px\](\s|$)/);
     expect(head.className).toMatch(/(^|\s)bg-sheet(\s|$)/);
@@ -410,7 +407,7 @@ describe("移动端会话详情：一层头部", () => {
     expect(within(band).getAllByText("Connecting")).toHaveLength(1);
   });
 
-  // 规格 2026-11-25 H5：页头只写「离线」，「N 分钟前」是对话最后活动、与机器最后在线对不上。
+  // 页头只写「离线」，「N 分钟前」是对话最后活动、与机器最后在线对不上。
   it("机器离线时状态字只写「Offline」，不带时间", async () => {
     mockMobileViewport();
     stubWithIdentity({ online: false });
@@ -537,7 +534,7 @@ describe("移动端会话详情：一层头部", () => {
 });
 
 /**
- * 底部停靠区（规格 2026-11-05「对话页 · 底部停靠区」，决策 7 / 8 / 9）：同一位置按
+ * 底部停靠区：同一位置按
  * 状态换内容 —— 输入框（触屏档）/ 审批停靠 / 离线只读带。只在手机宽度。
  */
 describe("移动端会话详情：底部停靠区", () => {
@@ -600,7 +597,7 @@ describe("移动端会话详情：底部停靠区", () => {
     });
     // 触屏档的外壳带 data-shape（空时胶囊）；桌面档不带。
     expect(band.querySelector("[data-shape='pill']")).toBeTruthy();
-    // 触屏上回车就是发送（2026-12-29，换行有单独一颗键）：键面由共享包标，这里不改写。
+    // 触屏上回车就是发送（换行有单独一颗键）：键面由共享包标，这里不改写。
     expect(editor.getAttribute("enterkeyhint")).not.toBe("enter");
   });
 
@@ -618,7 +615,7 @@ describe("移动端会话详情：底部停靠区", () => {
     // 输入框让位：同一位置只有一样东西。
     expect(band.querySelector(".ProseMirror")).toBeNull();
     expect(screen.queryByTestId("session-detail-composer")).toBeNull();
-    // 转录里不再内联这张审批卡（决策 7），键帽也不画（触屏）。
+    // 转录里不再内联这张审批卡，键帽也不画（触屏）。
     expect(
       within(screen.getByTestId("session-detail-scroll")).queryByTestId(
         "tool-permission-card",
@@ -899,7 +896,7 @@ describe("移动端会话详情：底部停靠区", () => {
     expect(screen.getByTestId("transcript-jump-pending").textContent).toBe(
       "1 pending",
     );
-    // 规格「↓ N 项待处理」：有待处理时药丸只说这一句，不再并写「回到底部」/轮数。
+    // 有待处理时药丸只说这一句，不再并写「回到底部」/轮数。
     expect(screen.getByTestId("transcript-jump-control").textContent).toBe(
       "1 pending",
     );
@@ -1325,7 +1322,7 @@ describe("移动端按地址打开：加载 / 未找到 / 出错", () => {
   });
 });
 
-describe("SessionDetailView embedded 形态(任务 5 重构边界)", () => {
+describe("SessionDetailView embedded 形态", () => {
   it("embedded 形态:移动视口下也不渲染关注按钮(关注入口不属于右栏嵌入详情)", async () => {
     mockMobileViewport();
     stubApi();
@@ -1363,7 +1360,7 @@ describe("SessionDetailView embedded 形态(任务 5 重构边界)", () => {
 });
 
 describe("桌面端会话详情(非移动)", () => {
-  it("详情页顶栏同样没有关注开关(决策 5:这个概念作废了)", async () => {
+  it("详情页顶栏同样没有关注开关(这个概念作废了)", async () => {
     // 不 mock 移动视口 → 默认桌面。
     stubApi();
     renderPage();
@@ -1399,9 +1396,8 @@ describe("桌面端会话详情(非移动)", () => {
 });
 
 /**
- * 会话里打开文件（规格 2026-09-21-server-mobile-gaps「会话中的文件预览（移动端）」、
- * 决策 2 与 4、问题 3）：此前预览是 420 定宽列，390 屏上转录与输入框被挤成 0 宽。
- * 移动端改为整屏一层，占一条 history；返回按钮与系统返回都只关这一层。
+ * 会话里打开文件：预览不能是 420 定宽列，390 屏上转录与输入框会被挤成 0 宽。
+ * 移动端是整屏一层，占一条 history；返回按钮与系统返回都只关这一层。
  */
 describe("移动端会话里的文件预览：整屏一层", () => {
   let capturedOpts: UseRelayChannelOptions = {};
@@ -1710,7 +1706,7 @@ describe("移动端会话里的文件预览：整屏一层", () => {
 });
 
 /*
-  弱网规格 2026-11-20 决策 13：手机上真用户消息排在右侧（#38），「发送中」与「排队」
+  手机上真用户消息排在右侧，「发送中」与「排队」
   那两条跟它同一列 —— 区别只在边与小字，不在位置。
 */
 describe("移动端会话详情：还不是正式消息的那两条与真消息同列", () => {
@@ -1766,14 +1762,14 @@ describe("移动端会话详情：还不是正式消息的那两条与真消息�
 });
 
 /**
- * 最近打开的对话从本地立即显示（规格 2026-11-25 决策 A1 对话部分、A5、d9 审批）：
+ * 最近打开的对话从本地立即显示：
  *   - 本地那一页先画出来，页头状态置灰「同步中」，新的到了按序号合并、不重复不跳号；
  *   - 补齐的游标接在真正画到的那一格之后（镜像读到了按镜像，读不到按本地那一页）；
  *   - 本地停在待审批卡上：停靠条置灰「正在确认是否还在等你」，确认仍在等才可点，
  *     不再等就收起；连不上（离线打开）一直置灰；
  *   - 别处删掉了这条对话：本地那一页撤掉、缓存一并丢掉。
  */
-describe("移动端会话详情：本地先画（A1、A5、d9）", () => {
+describe("移动端会话详情：本地先画", () => {
   const g = globalThis as Record<string, unknown>;
 
   beforeEach(() => {
@@ -2176,8 +2172,8 @@ describe("移动端会话详情：本地先画（A1、A5、d9）", () => {
   });
 
   /**
-   * 2026-12-24 实测：从新对话一路看着跑完两轮，第一次刷新时整段历史画了两遍。
-   * 本机那一页只有最后几帧（页长 = 打开时镜像那一页，当时只有一句），填不满一屏，
+   * 从新对话一路看着跑完两轮再刷新，整段历史不能画两遍。
+   * 本机那一页只有最后几帧（页长 = 打开时镜像那一页，那时只有一句），填不满一屏，
    * 于是一画出来就去读更早的；镜像整段先到、把它换掉之后，那次读取才回来。
    */
   it("从头看到尾的对话刷新：本机那一页去读的「更早的」晚于镜像整段回来，历史不重复", async () => {
@@ -2399,11 +2395,11 @@ describe("移动端会话详情：本地先画（A1、A5、d9）", () => {
 });
 
 /**
- * 手机上的输入框与模型选择（规格 H2、H4）：模型选择是底部 sheet、打开不聚焦搜索框、
+ * 手机上的输入框与模型选择：模型选择是底部 sheet、打开不聚焦搜索框、
  * 系统返回先关它；工具条上模型以短名代替人形图标；键盘升起时输入框最高约可视高度的 1/3。
- * 桌面一律不变。
+ * 桌面没有这几条。
  */
-describe("移动端：模型选择 sheet 与输入框（H2、H4）", () => {
+describe("移动端：模型选择 sheet 与输入框", () => {
   const catalog = [
     {
       providerKey: "k-anthropic",

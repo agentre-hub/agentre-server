@@ -22,7 +22,7 @@ export interface Me {
   avatar_url: string;
   github_login: string;
   csrf_token: string;
-  /** 管理员可进 /admin 管理后台（规格「管理员与入口」）。 */
+  /** 管理员可进 /admin 管理后台。 */
   is_admin: boolean;
   /** 端口转发是否开启、转发域与当前访问地址是否同站。 */
   port_forward?: PortForwardStatus;
@@ -64,8 +64,8 @@ const INITIAL: MeState = {
 const RETRY_BACKOFF = { baseMs: 1_000, capMs: 30_000 };
 
 /*
-  身份是这个标签页的状态，不是哪个组件的（规格 2026-11-25 决策 A4）：全局只取一次，
-  外壳、授权屏、账户页共用同一份；换页重挂不再重取。
+  身份是这个标签页的状态，不是哪个组件的：全局只取一次，
+  外壳、授权屏、账户页共用同一份；换页重挂不重取。
 
   `round` 是这一轮的编号：invalidateMe 换轮之后，上一轮在飞的回调一律作废。
 */
@@ -100,7 +100,7 @@ function start(): void {
 }
 
 /**
- * 有本地身份就先用它进入，不等网络（决策 A3）；核对随后在后台跑。
+ * 有本地身份就先用它进入，不等网络；核对随后在后台跑。
  *
  * CSRF token 与 `me` 的先后是有意义的：`RequireAuth` 拿 `me` 当闸门，放行的那一次
  * 提交里整棵子树一起挂上来，子树里「一挂上就发写请求」的（账号通道的取票 POST）会
@@ -108,7 +108,7 @@ function start(): void {
  * 冷启动时 sessionStorage 里没有副本，就先用它；核对回来再换成服务端给的。
  *
  * 核对与读本地**同时**起跑：本地存储可能一直不应答（旧版 iOS，见 localStore 的打开
- * 超时），没有本地身份可等时不该为它多等那几秒（决策 A6）。两边谁先到都要对：
+ * 超时），没有本地身份可等时不该为它多等那几秒。两边谁先到都要对：
  *
  *  - 本地先到：照旧先用它进入，核对回来再替换；
  *  - 核对先成功：直接进入；本地随后到了、却是另一个账号——上一个账号的东西照样清掉；
@@ -173,7 +173,7 @@ async function accept(mine: number, got: Me): Promise<void> {
 
 async function fail(mine: number, err: unknown): Promise<void> {
   if (mine !== round) return;
-  // 只有 401 才算登出（决策 A3）；api() 那一层已经喊过 onUnauthorized，这里只是
+  // 只有 401 才算登出；api() 那一层已经喊过 onUnauthorized，这里只是
   // 不把它当成网络问题去重试。
   if (err instanceof ApiError && err.status === 401) {
     void signOutLocally();
@@ -216,7 +216,7 @@ function onUnauthorized(): void {
 
 /**
  * 主动登出（`@/lib/signOut`）：这一轮作废、重试停掉。之后晚到的核对结果一律丢掉——
- * 不然一次在飞的 /auth/me 在清空之后回来，会把身份与 CSRF 副本又写回本机（决策 A2）。
+ * 不然一次在飞的 /auth/me 在清空之后回来，会把身份与 CSRF 副本又写回本机。
  * 不发布新状态：登出由整页跳转收尾，这里不抢在它前面把路由带去登录页。
  */
 export function abandonMe(): void {
@@ -234,7 +234,7 @@ export function retryMe(): void {
 
 /**
  * 身份在服务端变了（撤掉了自己的管理员）：立即再核对一次，结果照常替换当前身份，
- * 不等下次打开页面（规格 2026-12-03「管理员与入口」：非管理员看不到「管理后台」）。
+ * 不等下次打开页面（非管理员看不到「管理后台」）。
  */
 export function refreshMe(): void {
   if (!started || signingOut || state.status === "signedOut") return;
@@ -272,7 +272,7 @@ function subscribe(listener: () => void): () => void {
 
 const getSnapshot = () => state;
 
-/** 当前登录的人与身份状态。整个标签页共用一次取数（决策 A4）。 */
+/** 当前登录的人与身份状态。整个标签页共用一次取数。 */
 export function useMe(): MeState & { retry: () => void } {
   const snap = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   return { ...snap, retry: retryMe };

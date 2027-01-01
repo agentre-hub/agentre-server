@@ -22,7 +22,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/model_catalog_svc"
 )
 
-// 谁能读模型资料（规格 2026-12-22-token-usage「读取」）：桌面端、agentred 与控制台会话可以，
+// 谁能读模型资料：桌面端、agentred 与控制台会话可以，
 // cli 设备与个人令牌 403。
 func TestRouter_ModelCatalogReaders(t *testing.T) {
 	h := newVersionHarness(t, 100)

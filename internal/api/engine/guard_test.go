@@ -61,8 +61,8 @@ func TestBrowserEngineProfileDTO_CannotCarryACPLaunchIdentity(t *testing.T) {
 	}
 }
 
-// 引擎快照就是共享契约 syncwire.EngineSnapshot 本身（规格 2026-11-25「凭据 › agentred：
-// 按需租用」）：不在这一层再抄一份形状，agentred 那一侧按同一个类型解。
+// 引擎快照就是共享契约 syncwire.EngineSnapshot 本身：不在这一层再抄一份形状，agentred 那一侧按同一
+// 个类型解。
 //
 // 它对**任何**设备都不带 key——桌面端、agentred 拉到的是同一个类型，类型层就没有装得下
 // key 的字段：从 SnapshotResponse 出发能走到的每一个结构体字段都过一遍凭据探测器。key 只经
@@ -183,9 +183,9 @@ func TestBrowserModelDTO_CarriesTextOnlyField(t *testing.T) {
 	}
 }
 
-// 供应商租约（规格 2026-11-25「凭据 › agentred：按需租用」）是 server 上除账号同步之外
+// 供应商租约是 server 上除账号同步之外
 // **唯一**交出 key 明文的出口，而且只给 agentred：路径与形状都归共享契约 syncwire（agentred
-// 的 leases 客户端按同一个常量与类型发、解），这一层不再抄一份。
+// 的 leases 客户端按同一个常量与类型发、解），这一层不另抄一份。
 //
 // 请求体只有「哪个供应商、做什么用」，没有任何身份或凭据字段——哪台设备由凭据决定。应答
 // 是刻意携带 api_key 的那一个类型，正向钉住：它要是不带了，agentred 就租不到 key。

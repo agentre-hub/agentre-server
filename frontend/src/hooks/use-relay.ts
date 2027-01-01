@@ -106,7 +106,7 @@ export function useRelayChannel(
 
     所以初值按有没有目标给,换目标时用 React 官方的「prop 变化时重置 state」
     渲染期调整模式跟着改(不能在 effect 里裸调 setState —— lint 禁止)。
-    "disconnected" 从此只有一种来路:连过又放弃了(close 之后)、或票根本没换到。
+    "disconnected" 只有一种来路:连过又放弃了(close 之后)、或票根本没换到。
   */
   const initialState = (value: string | null): RelayState =>
     value ? "connecting" : "disconnected";
@@ -173,7 +173,7 @@ export function useRelayChannel(
       const retry = new RedialTimer();
       let failures = 0;
       // waitForConnect:false —— 拿到 client 就挂上去，首次连不上交给 RelayClient
-      // 自己退避重连，页面靠 relayState 的 reconnecting 去探测原因（R11）。等连上
+      // 自己退避重连，页面靠 relayState 的 reconnecting 去探测原因。等连上
       // 再交付会把这条路堵死：首次失败当场被说成 disconnected。
       const listener: RelayListener = {
         onStateChange: setRelayState,
@@ -208,7 +208,7 @@ export function useRelayChannel(
             setRelayTicketError(e);
             // 走到这里只有一种来路：票没换到（waitForConnect:false 不看握手成败），
             // 于是还没有连接替我们重试。401 是终态（已登出）；其余——网络错误、超时、
-            // 5xx——只是这一次没成，自己退避再取，永不进终态（E1）。
+            // 5xx——只是这一次没成，自己退避再取，永不进终态。
             if (isSignedOutError(e)) {
               setNextRetryAt(null);
               setRelayState("signedOut");
@@ -230,7 +230,7 @@ export function useRelayChannel(
           });
       };
       /*
-        联网、回到前台时立即重试（规格 E「网络恢复（online）、回到前台时立即重试」）。
+        联网、回到前台时立即重试。
         连接建出来之后这件事归池子的前台监听（RelayClientPool.watchForeground）；票都
         没换到时还没有连接，那份监听也还没装上，所以退避中的这一段由这里自己听。
         只在排着重取时才动：取票途中再取一次只是多发一个请求。

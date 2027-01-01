@@ -1,7 +1,7 @@
 // Package apierr 是「在处理链中途终止，并写出本仓的错误信封」这一件事的唯一出口。
 //
 // 绝大多数端点的信封由 cago 的 mux 绑定层自动套上；中间件与裸 websocket handler
-// 在绑定层之外终止，得自己写。这段 {code, msg, data:null} 曾在 6 处各写一遍，
+// 在绑定层之外终止，得自己写。这段 {code, msg, data:null} 若各处各写一遍，
 // 键名写错不会有编译错误，只会让前端 api.ts 解不出 code 而把一次 401 当成成功。
 //
 // 注意别顺手换成 cago 的 httputils.HandleError：它写的是

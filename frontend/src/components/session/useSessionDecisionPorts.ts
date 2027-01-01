@@ -72,12 +72,12 @@ export interface SessionDecisionPortsParams {
 export interface SessionDecisionPorts {
   /** 那台机器此刻真正阻塞着的待决清单。 */
   waiters: WaitingRequest[];
-  /** 刚刚发现已被别的端回答过的那一条（R10）。 */
+  /** 刚刚发现已被别的端回答过的那一条。 */
   handledRequestId: string | null;
   /**
    * 这条对话的待决清单**问到过**没有（至少一次答上来了）。`waiters` 的初值是空清单，
-   * 与「问过了，没有」长得一样：本地先画出来的那张审批卡要等这一格为真才算确认过
-   * （规格 2026-11-25 d9）。问失败不算。
+   * 与「问过了，没有」长得一样：本地先画出来的那张审批卡要等这一格为真才算确认过。
+   * 问失败不算。
    */
   waitersConfirmed: boolean;
   /** 目标会话换了。由详情视图的渲染期重置调用。 */
@@ -97,7 +97,7 @@ export interface SessionDecisionPorts {
    * 不去掉的话，转录里那张卡已经定格，这一条会被当成「转录画不出来」的又摆出一张能点的。
    */
   settleWaiter: (requestId: string) => void;
-  /** 待决策面板注入的两个端口（带 R10 预检 + toast 收尾）。 */
+  /** 待决策面板注入的两个端口（带预检 + toast 收尾）。 */
   panelPorts: DecisionPanelPorts;
   /** 转录里那些能点的卡用的端口（不预检、不吞异常）。 */
   transcriptPorts: ReturnType<typeof createServerTranscriptPorts>;
@@ -150,7 +150,7 @@ export function useSessionDecisionPorts({
   }, [sid]);
   const [waiters, setWaiters] = useState<WaitingRequest[]>([]);
   /**
-   * 刚刚发现已被别的端回答过的那一条（R10）。
+   * 刚刚发现已被别的端回答过的那一条。
    *
    * 它是**页面级**的，不是那张卡自己的错误态：预检要刷一次 waiters，而「已被别的
    * 端答过」的直接后果就是这条待决从清单里消失、卡片随之卸载。挂在卡上等于挂在
@@ -201,12 +201,12 @@ export function useSessionDecisionPorts({
    * 它与转录里那些卡打的是同两个 RPC（见下面的 `transcriptPorts`），但**多做两件
    * 宿主该做的事**，而这两件正是它不能与转录共用一个端口对象的原因：
    *
-   *  1. **R10 预检**：提交前先确认这条待决还在。已被别的端回答过 → 抛出那句话，
+   *  1. **预检**：提交前先确认这条待决还在。已被别的端回答过 → 抛出那句话，
    *     由卡片就地显示，而不是让 daemon 回一句 "no waiting tool permission"
    *     原样漏到界面上。
-   *  2. **决策 8**：提交**失败**走 toast + 重试，**不**在版面里长出一行红字。
-   *     所以这一层吞掉异常、不再抛给卡片——包的契约是「包内不吞」，宿主怎么处理
-   *     是宿主的产品决策，而这一条早已裁过。
+   *  2. 提交**失败**走 toast + 重试，**不**在版面里长出一行红字。
+   *     所以这一层吞掉异常、不抛给卡片——包的契约是「包内不吞」，宿主怎么处理
+   *     是宿主的产品决策。
    *
    * 转录里的卡不走这条：它的只读态由 `tool_permission_resolved` 回填，不需要预检；
    * 失败也该冒泡给它自己的错误态（那张卡在流里，toast 与它离得远）。
@@ -219,7 +219,7 @@ export function useSessionDecisionPorts({
     const before = await refreshWaiters();
     // before 为 null = 预检这一次没问出来（RPC 失败），不是「已经被处理」。当成
     // 已处理收场会把这次决策静默丢掉，而那边的工具还阻塞着。问不出来就照常提交，
-    // 重复提交由 daemon 的幂等收敛（R8）。
+    // 重复提交由 daemon 的幂等收敛。
     const answered =
       before !== null && !before.some((w) => w.requestId === requestId);
     if (answered) {
@@ -233,12 +233,12 @@ export function useSessionDecisionPorts({
         提交没发出去（socket 刚断等）：**要出声**——按钮点下去什么都不发生会让用户
         以为批准生效了，而工具还阻塞在那台机器上。
 
-        走 toast 而不是在版面里长出一行 11px 红字（规格 2026-08-21 决策 8）：
-        这是对**刚才那一次点击**的回执，属于时间不属于版面。而且此前那行字出现时
+        走 toast 而不是在版面里长出一行 11px 红字：
+        这是对**刚才那一次点击**的回执，属于时间不属于版面。那行字出现时
         按钮还亮着，用户不确定该不该再点；toast 自带的「重试」把那件事说清楚。
 
         吞掉而不是继续抛：抛上去卡片会**再**把同一件事印在自己的错误态里，
-        同一次失败说两遍，其中一遍正是决策 8 要去掉的那一行。
+        同一次失败说两遍。
       */
       // 超时是「没收到确认」，请求可能已经送达：说「什么都没发出」会诱导用户重发。
       // id 按请求号定：同一条审批连续失败只留一条提示，后来的顶替前面的，不叠加。
@@ -300,7 +300,7 @@ export function useSessionDecisionPorts({
    * 转录里那些**能点**的卡用的端口。
    *
    * 与上面 `panelPorts` 打的是同两个 RPC，但**不共用**它：那一层为待决策面板做了
-   * R10 预检、并把失败收进 toast（决策 8）。这里两件都不该做 —— 卡片的只读态由
+   * 预检、并把失败收进 toast。这里两件都不该做 —— 卡片的只读态由
    * `tool_permission_resolved` 回填，不需要预检；失败要冒泡给它自己的错误态
    * （包的契约：「包内不吞异常、不做 toast，提示文案属于宿主的产品决策」），
    * 因为这张卡在转录流里，可能已经滚出视野，toast 与它离得远。
@@ -365,8 +365,7 @@ export function useSessionDecisionPorts({
       c.request(rpcMethods.toolApprovalAnswer, {
         conversationId: sid,
         requestId: input.requestId,
-        allow: input.allow,
-        ...(input.decision ? { decision: input.decision } : {}),
+        decision: input.decision,
       }),
     );
   }
@@ -477,7 +476,7 @@ export function useSessionDecisionPorts({
 /**
  * 交给 DecisionPanel 的，只剩**转录自己画不出来**的那些待决。
  *
- * 转录里的审批卡与提问卡现在是能点的（归约器产出 canonical 之后），所以两边
+ * 转录里的审批卡与提问卡是能点的（归约器产出 canonical），所以两边
  * 都显示同一条待决 = 同一个审批在屏幕上出现两次。但 DecisionPanel 不能删：
  * 两份清单来源不同 —— 卡来自事件流（浏览器手上有那一帧才画得出来），waiters
  * 来自一次 RPC（那台机器此刻真正阻塞着的是哪些）。镜像帧被裁剪、或浏览器

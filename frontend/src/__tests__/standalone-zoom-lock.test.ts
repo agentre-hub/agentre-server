@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { lockZoomWhenStandalone } from "@/lib/standaloneZoomLock";
 
 /**
- * 主屏幕 App（display-mode: standalone）里禁止缩放，更像原生 App（2026-11-19 用户要求）。
+ * 主屏幕 App（display-mode: standalone）里禁止缩放，更像原生 App。
  * Safari 标签页里照常能缩放：index.html 的 viewport 不写死，只在独立窗口里运行时改写。
  *
  * iOS 从 10 起不认 user-scalable=no 的双指缩放，所以另外拦 WebKit 专有的 gesturestart /

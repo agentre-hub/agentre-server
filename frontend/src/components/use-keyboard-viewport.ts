@@ -6,7 +6,7 @@ import { useMemo, useSyncExternalStore } from "react";
  *
  * iOS 弹键盘不缩布局视口（`interactive-widget=resizes-content` 只有 Android Chrome
  * 认），只把可视区往上推：钉在顶边、高 100dvh 的外壳根整个被推上去，页头出了屏幕。
- * 外壳拿这里的值把自己对齐到键盘以上那一块（2026-11-20 用户截图）。
+ * 外壳拿这里的值把自己对齐到键盘以上那一块。
  *
  * Android 按 resizes-content 已经把布局视口一起缩了，两者差不出键盘高度，这里恒为
  * null，不重复处理。双指放大也会缩小可视区，scale 不是 1 时不当键盘。

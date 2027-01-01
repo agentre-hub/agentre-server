@@ -20,7 +20,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/ctl_svc/mock_ctl_svc"
 )
 
-// CtlAttachmentPut / CtlAttachmentGet 是审阅附件内容的分块收发（契约 C4）：与 HTTP 附件接口
+// CtlAttachmentPut / CtlAttachmentGet 是审阅附件内容的分块收发：与 HTTP 附件接口
 // 同一套上限、配额与范围，分块先落在按账号分隔的暂存区，收齐后才交给附件服务。
 
 // attachmentPut / attachmentGet 包附件分块请求。

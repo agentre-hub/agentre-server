@@ -328,9 +328,7 @@ claim.
 
 Cookie-authenticated writes clear CSRF in every console group: a Bearer caller carries no
 cookie and is exempt, a session caller is not. The forward host is not a console group at
-all — it never sees the console cookie — see the trust boundary described next. The console
-host has no `/fw/*` route; `router.go` answers it with a plain 404 so an API-shaped path never
-falls through to the SPA.
+all — it never sees the console cookie — see the trust boundary described next.
 
 CSRF token possession is not the only judge of a cookie-authenticated write: `middleware.CSRF`
 and the session branch of `SessionOrDeviceAuth` both also require `Sec-Fetch-Site` to be
@@ -348,9 +346,8 @@ goes through it — nothing else hardcodes the name. `bootstrap.RegisterDefaults
 `AuthSvc.SetSecureCookies(!cfg.InsecureCookies)` once at startup (the same `InsecureCookies` fact
 that drives `Secure`), so under https it is `session.HostCookieName` (`__Host-server_session` —
 `__Host-` requires `Secure`, `Path=/`, no `Domain`, exactly what `SetCookie` already sends), and
-under http (dev) it stays `session.CookieName` (`server_session`). The old name is never read
-once the new one is in effect, so shipping this once logs out every existing session — an
-accepted, one-time cost. `session.ClearCookie` derives `Secure` from the name's `__Host-` prefix
+under http (dev) it stays `session.CookieName` (`server_session`). Only the name in effect is
+read, so switching a deployment between http and https logs out every session. `session.ClearCookie` derives `Secure` from the name's `__Host-` prefix
 rather than taking it as a parameter, because browsers reject a `__Host-` `Set-Cookie` without
 `Secure` — logout must still actually clear the cookie under both deployments.
 
@@ -373,8 +370,7 @@ collapses into the proxy's one address.
 
 ### The port-forward trust boundary
 
-A port-forward mapping is served at `<prefix>.<base_domain>` (spec
-`2026-09-21-port-forward-subdomain`), or at `<prefix>-fw.example.com` when the setting is
+A port-forward mapping is served at `<prefix>.<base_domain>`, or at `<prefix>-fw.example.com` when the setting is
 written `*-fw.example.com`. The second form keeps the prefix and the suffix in one DNS label,
 so a certificate for `*.example.com` covers it; `portforward_svc/domain.go` is the only place
 that builds or recognises either form. The prefix is a stable 12-character lowercase base32
@@ -395,8 +391,7 @@ it registers anything, so the dispatcher heads the chain of every console route 
 `SessionAuth`, CSRF and the SPA never run. A label that is not a well-formed prefix answers the
 same 404 as "not your device". `Router` also turns off gin's `RedirectTrailingSlash`, which
 gin applies before any middleware and would otherwise 301 a forwarded path that differs from a
-console route only by a trailing `/` (the console registers both `/fw` and `/fw/*rest` so
-paths under `/fw` still answer a plain 404 instead of the SPA). cago's own `GET /health` and `GET /metrics` are registered
+console route only by a trailing `/`. cago's own `GET /health` and `GET /metrics` are registered
 before `Router`, so they still answer on the forward host; a forwarded app's own paths with
 those names are unreachable, like `/__agentre/`.
 
@@ -405,13 +400,11 @@ forward host has its own ticket. A request without a valid one gets, for a top-l
 navigation, a 302 to `<public_url>/v1/port-forwards/authorize?prefix=…&return=<path+query>`;
 anything else a plain 401. What counts as a top-level navigation: if the request carries any
 `Sec-Fetch-*` header, only `GET` + `Sec-Fetch-Mode: navigate` counts (`Accept` is ignored); if
-it carries none at all — real for http origins that are not `localhost`, verified against dev
-on 2026-09-22 — it falls back to a non-upgrade `GET` whose `Accept` (all lines) accepts the `text/html` media
+it carries none at all — real for http origins that are not `localhost` — it falls back to a non-upgrade `GET` whose `Accept` (all lines) accepts the `text/html` media
 type with `q` > 0 (`*/*`, `text/html;q=0`, a missing `Accept`, `application/json`, an
 `Upgrade` request and non-`GET` all answer 401). That fallback can
 be forged by a script that sets `Accept` explicitly, but the resulting 302 only points at the
-console's `authorize` and is cross-origin, so the script cannot read the result (spec 安全,
-residual risk 5). `authorize` sends a browser without a console session to `/login?next=<itself>`; for a
+console's `authorize` and is cross-origin, so the script cannot read the result. `authorize` sends a browser without a console session to `/login?next=<itself>`; for a
 prefix the account owns it stores a one-shot code in Redis (`pf_code:*`, 60 s, `GETDEL`, bound
 to prefix + console session id) and 302s to `<prefix>.<base_domain>/__agentre/callback`; for a
 foreign or unknown prefix it answers 404 and issues nothing. The callback redeems the code
@@ -433,7 +426,21 @@ server deletes `Authorization` and removes only its own forward cookie from the 
 header; the app's own cookies, path and query pass through unchanged. The forward origin is a
 different origin from the console, so it cannot read console responses or obtain a CSRF token,
 and its same-site writes to the console are stopped by the `Sec-Fetch-Site` / `Origin` check
-above. The residual same-site risks are recorded in the spec's 安全 section.
+above.
+
+**Accepted residual risks of forwarding.** Recorded here only; no UI shows them.
+
+1. The forward domain and the console are the same *site*, so anything browsers key by site
+   (`SameSite`, some partitioned caches and storage) does not separate them. Only a separately
+   registered domain would.
+2. A forwarded app can set a cookie with `Domain=` for the shared parent domain and affect any
+   same-site cookie that does not use the `__Host-` prefix.
+3. Declaring a mapping authorizes it: a mapping can use the device as a way into its network.
+   That equals the terminal access the device's account already has, and holds only while the
+   device's own account is the only one that can declare. Re-evaluate it before opening the
+   console to teams.
+4. On http (dev) neither `__Host-` nor `Secure` applies and browsers send no `Sec-Fetch-*`, so
+   only origin isolation and the `Origin` check remain.
 
 The route-tree tests in `internal/api/portforward/forward_test.go` drive all of this through the
 real router, session store and SPA fallback.
@@ -688,7 +695,7 @@ A `FrameWriter` opts in by implementing `DaemonGoneListener`. The server's own r
 connections do not: `mirror_svc` compares `DaemonConnID` itself.
 
 **Live frames are not mirrored.** Preview frames, session hints and the message queue
-(protocol 0.14.0: the full list of queued and undelivered messages) carry no `seq`;
+(the full list of queued and undelivered messages) carry no `seq`;
 `mirror_svc` recognises them and drops them without storing or logging their contents. The
 console reads the queue straight from the relay: `relayClient.ts` delivers it through
 `onMessageQueue`, converted to the shared package's snapshot shape, and keeps the newest one
@@ -922,8 +929,7 @@ it; the console reads.
 
 ## Engine profiles, devices and dispatch
 
-Spec `2026-11-25-decouple-member-engine-device` split "who a member is" from "what runs it"
-and "where it runs". The server keeps the account-level half of that model in
+"Who a member is", "what runs it" and "where it runs" are separate. The server keeps the account-level half of that model in
 `sync_objects`, so desktops receive it through `/v1/sync/*` like any other kind; the console
 reads and writes it through its own browser-session routes. There is no per-device engine
 object: that kind is not in the pinned `pkg/syncwire`, so a push of one is rejected like any
@@ -1073,8 +1079,7 @@ response from this endpoint — including 400, 401, 403, 429 and a recovered 500
 A plugin may declare an interface (`manifest.ui`): web files the desktop and the console run
 in a sandboxed frame to draw a tag or a code block in a conversation. The server owns the
 source, version, manifest and enabled state of such a plugin and stores its interface files,
-so the console needs no device to show it (spec `2026-12-22-cards-as-plugin` in the desktop
-repository). It never runs plugin code, never proxies network requests for a plugin and never
+so the console needs no device to show it. It never runs plugin code, never proxies network requests for a plugin and never
 interprets what a plugin draws. Plugins without an interface keep the ordinary sync path.
 
 **Endpoints** (`plugin_ui_ctr`, `plugin_ui_svc`; request, response and path constants are
@@ -1387,8 +1392,7 @@ A webhook is **one row per automation** in `automation_webhooks`: the address to
 SHA-256 digest (unique, and the only way the public ingress finds the row — the request
 carries no account), the token and the optional signing secret as `providerkey` ciphertexts,
 and the timestamps. The plaintext token is never stored: a nonce-bearing ciphertext is what
-makes the address visible forever (decision 9 of the automation spec: "the address stays
-visible and copyable"), and the digest is what a lookup can be indexed on.
+keeps the address visible and copyable forever, and the digest is what a lookup can be indexed on.
 
 **Encryption binding.** Both ciphertexts are sealed under their **own purpose**
 (`providerkey.PurposeAutomationWebhook`) *and* a reference that binds (account, automation,
@@ -1458,6 +1462,21 @@ records `URL.Path` as the *first* handler in the chain, before any business midd
 `/v1/automations/hook/<redacted>` while gin's route parameter keeps the real token for the
 handler. Business logs in this area never print the token, the ciphertexts, the signing
 secret, the request headers or the body.
+
+## Product invariants
+
+Rules that hold across features. A change that breaks one needs the user's agreement first.
+
+- **Administrators see metadata only** — never conversations, project or agent names, working directories, synced payloads or provider names, addresses and keys. Device names, User-Agents, IPs and token names are operational metadata and are visible. Every administrator write is audited; if the audit record cannot be written, the write does not happen.
+- The encryption master key and the GitHub OAuth secret are never in the database or in a response.
+- The server runs no agent, automation, script or plugin, stores no plugin secret and proxies no request for a plugin. The desktop's message queue passes through the relay without being stored or logged.
+- Activity statistics are off by default. For an account that has not turned them on, no usage is requested from its machines and none is stored. Usage carries dates, dimensions and numbers only.
+- Turning the account signals off entirely leaves every feature correct, only slower (the 30-second fallback poll). `refresh(null)` — on connect, reconnect and fallback — is therefore never batched while the page is visible.
+- A mirrored frame is never lost on write: what cannot be projected is stored with its original bytes.
+- An account's sync version numbers are allocated and committed in one transaction, so version order is commit order; a device's cursor would otherwise pass a write it never received.
+- A forwarded app never obtains the console's session, CSRF token or relay ticket, and a forwarding host answers nothing but forwarding. A visitor of a shared app reaches that app only.
+- The console never sends a message twice: one that may have left the browser is not resent automatically. What the user typed is stored and sent unchanged.
+- Only a 401 means signed out; network errors, timeouts and 5xx do not. After sign-out, a 401 or an account switch, nothing of the previous account stays in the browser.
 
 ## How to add an X
 

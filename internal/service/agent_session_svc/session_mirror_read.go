@@ -1,5 +1,5 @@
 // session_mirror_read.go 是账号镜像里**详情页**那一半的读侧：一条对话按游标翻的
-// 转录（2026-08-18-server-session-mirror.md 「索引与详情读到什么」）。索引那一半在
+// 转录。索引那一半在
 // session_index_read.go——它按组分页，两者的游标是两回事（一个数 seq，一个数
 // (updated_at, id)）。本文件只读 agent_session_repo，写路径在 mirror_svc。
 package agent_session_svc
@@ -22,7 +22,7 @@ const (
 	// maxTranscriptLimit 是服务端夹的上限，防止一次翻页请求整段日志。
 	maxTranscriptLimit = 500
 
-	// ── 反向读的预算（规格 2026-08-21-transcript-tail-loading 决策 7）──────
+	// ── 反向读的预算──────
 	//
 	// 一页的量**不按帧数**定。payload 是 json 列而不是 text，理由写在
 	// migrations/202612010104_session_baseline.go：「text 的 64KB 上限会悄悄截断
@@ -88,7 +88,7 @@ func (s *sessionReadSvc) Transcript(ctx context.Context, in TranscriptQuery) (Tr
 	return page, nil
 }
 
-// transcriptTail 从最新往回按预算取一页（规格 2026-08-21-transcript-tail-loading）。
+// transcriptTail 从最新往回按预算取一页。
 //
 // 走法是「一轮一轮地收」：从最新那条往回读，遇到 user_message 就说明**刚收完一轮**
 // （它是那一轮的起帧），这时候才判预算。判在轮次边界上，因此不会把一轮劈成两半。
@@ -99,8 +99,7 @@ func (s *sessionReadSvc) transcriptTail(ctx context.Context, in TranscriptQuery)
 		// turns 是已经收完的那些轮次，投影过、每一轮内部升序，**最新的一轮在前**。
 		turns [][]TranscriptFrameView
 		// pending 是正在收的那一轮，**已投影**的视图，最新在前。存视图而不是原始行,
-		// 是因为轮次边界与最终下行要的是同一份投影 —— 一页里同一行只解一次
-		// （规格 2026-09-07-journal-payload-json.md 问题 3）。
+		// 是因为轮次边界与最终下行要的是同一份投影 —— 一页里同一行只解一次。
 		pending   []TranscriptFrameView
 		newestSeq int64
 		oldestSeq int64
@@ -190,7 +189,7 @@ func (s *sessionReadSvc) transcriptTail(ctx context.Context, in TranscriptQuery)
 // 边界：猜错边界会把两轮并成一轮，而收不到边界最多是多读一批。
 //
 // 它收视图而不是原始行：调用方投影一次就把这一份一路带到下行,同一行不会为了读一个
-// event.kind 再解一遍（规格 2026-09-07-journal-payload-json.md 问题 3）。
+// event.kind 再解一遍。
 func isTurnStart(view TranscriptFrameView) bool {
 	kind, _, ok := decodeEventKind(view)
 	return ok && kind == eventKindUserMessage
@@ -199,9 +198,8 @@ func isTurnStart(view TranscriptFrameView) bool {
 // durableFrameView 把库里的一行投影成下行视图。**它不会失败**：读不懂的那一行交出
 // 一个 methodUndecodableFrame 的缺口帧。
 //
-// 从前它把错误一路交回给调用方，而三个调用方都是 `return TranscriptPage{}, err` ——
-// 一条坏帧于是把整条对话的详情页变成一次请求错误。坏的是一帧，让整页跟着塌掉既救不
-// 回那一帧，又把它前后那些好帧一起藏了。
+// 错误不能交回给调用方：一条坏帧会把整条对话的详情页变成一次请求错误。坏的是一帧，
+// 让整页跟着塌掉既救不回那一帧，又把它前后那些好帧一起藏了。
 //
 // 解不开的原件仍在库里那一行，没有任何东西被丢弃；能不能读懂它是**这一侧**的事，
 // 换个版本的服务端再读同一行仍可能读得懂。

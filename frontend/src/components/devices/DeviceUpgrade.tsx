@@ -21,7 +21,7 @@ import {
 import type { DeviceItem } from "@/lib/devices";
 
 /**
- * 设备卡上的版本判断与升级出口（规格 2026-09-03「控制台呈现与 latest 来源」）。
+ * 设备卡上的版本判断与升级出口。
  *
  * 与桌面端同构：真版本 + 弱徽标 + 一键升级 + 命令卡兜底。判定不在这里做，它在
  * lib/agentredVersion —— 这里只决定每个状态画成什么样。
@@ -44,10 +44,10 @@ export function deviceVersionState(
 }
 
 /**
- * 副行上那段版本文字（决策 17：版本挂在 `平台 · 版本 · 最后在线` 那一行）。
+ * 副行上那段版本文字（版本挂在 `平台 · 版本 · 最后在线` 那一行）。
  *
  * 开发构建如实说是开发构建：它自称的版本号（未注入构建变量时是 1.0.0）不可比，
- * 原样摆出来只会让人以为这台机器跑着一个比正式版还新的东西（决策 5）。桌面端的
+ * 原样摆出来只会让人以为这台机器跑着一个比正式版还新的东西。桌面端的
  * 设备行说的是同一句话（remoteDevices.upgrade.devBuild）—— 两端对同一台机器的
  * 说法必须一致。
  */
@@ -60,11 +60,11 @@ export function deviceVersionText(
 }
 
 /**
- * 副行上的那枚徽标（决策 17：挂在 `平台 · 版本 · 最后在线` 那一行，不进标题行）。
+ * 副行上的那枚徽标（挂在 `平台 · 版本 · 最后在线` 那一行，不进标题行）。
  *
  * 只有两种情形出徽标：可升级（弱，复用等待色）与协议不匹配（强，复用故障色）。
- * 「已是最新」与「拿不到最新版信息」都不出——后者尤其不能借「没有徽标」冒充前者
- * （决策 19），它们的差别在展开区里说。不新增设计 token（决策 16）。
+ * 「已是最新」与「拿不到最新版信息」都不出——后者尤其不能借「没有徽标」冒充前者，它们的差别在展开区
+ * 里说。不新增设计 token。
  */
 export function DeviceVersionBadge({
   state,
@@ -117,8 +117,7 @@ function actionLabel(
     };
   }
   // 有对话在跑：降为次要样式、改口「仍要升级」，但**不禁用** —— 禁用会让一台整天
-  // 有对话在跑的机器彻底没有出口，而决策 8 要的是「越过必须显式」，不是「不可越过」
-  // （决策 21）。拦截由二次确认承担。
+  // 有对话在跑的机器彻底没有出口，要的是「越过必须显式」，不是「不可越过」。拦截由二次确认承担。
   if (phase.kind === "active-turns") {
     return {
       label: t("device.upgrade.action.forceLabel"),
@@ -126,8 +125,8 @@ function actionLabel(
       secondary: true,
     };
   }
-  // 开发构建：入口同样保留，但禁用 —— 永不劝升（决策 5），而隐藏入口会让人怀疑
-  // 自己记错了位置（决策 20 的同一条理由）。
+  // 开发构建：入口同样保留，但禁用 —— 永不劝升，而隐藏入口会让人怀疑
+  // 自己记错了位置。
   if (state.kind === "dev-build") {
     return {
       label: t("device.upgrade.action.default"),
@@ -135,7 +134,7 @@ function actionLabel(
       secondary: true,
     };
   }
-  // 已是最新：入口保留为禁用态并注明版本，不隐藏（决策 20）。
+  // 已是最新：入口保留为禁用态并注明版本，不隐藏。
   if (state.kind === "current") {
     return {
       label: t("device.upgrade.action.upToDate", { version: state.version }),
@@ -289,7 +288,7 @@ function UpgradeFailure({
   );
 }
 
-/** 这一态的标题与那一行事实；「拿不到最新版信息」两句都不说（决策 19）。 */
+/** 这一态的标题与那一行事实；「拿不到最新版信息」两句都不说。 */
 function UpgradeHeadline({ state }: { state: AgentredVersionState }) {
   const { t } = useTranslation();
   if (state.kind === "protocol-mismatch") {
@@ -333,7 +332,7 @@ function UpgradeHeadline({ state }: { state: AgentredVersionState }) {
 
 /**
  * 设备卡展开区里的升级出口：一键升级与可复制的命令**始终并列**在这一处，不按状态
- * 二选一（决策 18）—— 协议不匹配那一态下一键升级必然够不着（握手都没过），命令是
+ * 二选一—— 协议不匹配那一态下一键升级必然够不着（握手都没过），命令是
  * 唯一出口；始终并列则只有一套布局，用户也能自己选。
  */
 export function DeviceUpgradePanel({
@@ -347,7 +346,7 @@ export function DeviceUpgradePanel({
   /** 轮询期间取到的新设备清单：交给页面，卡上的版本因此跟着变。 */
   onDevices?: (devices: DeviceItem[]) => void;
   /**
-   * 手机详情页顶上的「一行动作」（规格 2026-11-05「设备 · 详情」）：可以一键升级时
+   * 手机详情页顶上的「一行动作」：可以一键升级时
    * 只摆「有新版本 · 升级」一行，进行中的状态在它下面；人在手机上，到那台机器上去
    * 执行的命令卡不摆。一键够不着（协议不匹配）时命令是唯一出口，仍是整张面板。
    * 没有可升级的也没在升级时整块不画；点过升级之后留到这次有结论为止 —— 版本翻新的
@@ -419,7 +418,7 @@ export function DeviceUpgradePanel({
         />
       )}
 
-      {/* 二次确认（决策 8/21）：只有在这里点了「仍然升级」，force=true 才真的出现
+      {/* 二次确认：只有在这里点了「仍然升级」，force=true 才真的出现
           在请求里 —— 点主动作那一下只打开这个框。 */}
       <DialogShell
         open={phase.kind === "active-turns" && phase.confirmOpen}

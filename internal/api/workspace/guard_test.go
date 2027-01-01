@@ -11,12 +11,12 @@ import (
 	api "github.com/agentre-hub/agentre-server/internal/api/workspace"
 )
 
-// 硬不变量守卫（R19）：workspace 与 mirror 两个包的响应载荷都不带项目路径 /
+// 硬不变量守卫：workspace 与 mirror 两个包的响应载荷都不带项目路径 /
 // CLIPath / EnvJSON。包注释把它写成了「这些字段在视图对象里根本不存在」——这里让
 // 那句话有牙齿：一旦有人往任何一个响应结构体（含嵌套的档 / 项目 / Agent / 摘要 /
 // 转录帧条目）里加一个这类字段，下面的白名单比较会立刻红，而不是靠调用方自觉不填。
 //
-// mirror 包的两个响应根（决策 12：项目归属判定整个移到服务端的镜像上，cwd 存在
+// mirror 包的两个响应根（项目归属判定整个移到服务端的镜像上，cwd 存在
 // server 上但不出现在任何发往浏览器的响应里）与 workspace 走的是同一份守卫——两个
 // 包各自都会产生「账号里保存的对话」这一类载荷，分开守就会有两份容易漂开的白名单。
 //
@@ -45,7 +45,7 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 		"AgentItem": {
 			"SyncID", "Name", "AvatarColor", "AvatarIcon", "ProjectSyncIDs",
 			"DepartmentName", "Engine", "EngineFollows", "Runnable",
-			// 成员这一层之后实际跑的模型与力度（规格 2026-12-10）：模型 / 力度的名字，与读组织的
+			// 成员这一层之后实际跑的模型与力度：模型 / 力度的名字，与读组织的
 			// 那两个同一类。
 			"EffectiveModel", "EffectiveReasoningEffort",
 		},
@@ -61,7 +61,7 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 		// 原因的参数是界面要说出来的名字（运行时、标签、项目名、供应商名、引擎配置名）与上次
 		// 在线时刻，不是路径或凭据。
 		"DispatchReasonItem": {"Code", "LastSeen", "Runtime", "Labels", "Project", "Provider", "Engine"},
-		// Cwd 是 R19 红线在主动派活场景下的唯一显式例外：选中那台机器上的项目路径，
+		// Cwd 是「路径不下发」在主动派活场景下的唯一显式例外：选中那台机器上的项目路径，
 		// 没有它 runtime.run 无处落脚。EngineSyncID 是这一轮引擎配置的**非敏感身份**；
 		// 执行端按它从账号引擎快照补全配置，ACP 启动身份与 config 正文一个字都不下发。
 		"DispatchChoiceItem": {
@@ -75,19 +75,19 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 		"OrgWriteResponse": {"SyncID", "Version"},
 		// 会话索引的项目轴：项目树只回「指向」。
 		"AccountProjectsResponse": {"Projects"},
-		// Description 与 Members 是 2026-08-20 那一轮新长出来的两块：项目设置要改简介，
+		// Description 与 Members：项目设置要改简介，
 		// 组头的 ＋ 要列成员。两者都只是「指向」——简介是项目数据本身，成员是一对同步
 		// 标识，路径一个字段都没多。
 		"ProjectNodeItem": {"SyncID", "Name", "Icon", "Color", "Description",
 			"ParentSyncID", "SortOrder", "Configured", "Members",
-			// 项目默认设备是一个设备指纹（规格 2026-11-25「项目」），与 GET /v1/devices 同一个值。
+			// 项目默认设备是一个设备指纹，与 GET /v1/devices 同一个值。
 			"DefaultDeviceFingerprint"},
 		// 成员一项带的是**这条成员关系自己**的同步标识（删成员按它定位）与 Agent 的
 		// 同步标识，两个都是指向。
 		"ProjectMemberItem": {"SyncID", "AgentSyncID"},
-		// R19 收窄的**唯一**一处（规格 2026-08-20「路径与 R19」，2026-08-21 扩了一次
-		// 口径）：项目设置的「机器与路径」那一节按项目逐条下发路径正文，理由是用户要
-		// 改的就是它，而改不了一个看不见的值。**两类机器都带**——桌面端那一行现在也
+		// 「路径不下发」收窄的**唯一**一处：
+		// 项目设置的「机器与路径」那一节按项目逐条下发路径正文，理由是用户要
+		// 改的就是它，而改不了一个看不见的值。**两类机器都带**——桌面端那一行也
 		// 改得动，只是写不经服务端（浏览器经中继喊那台机器自己写）。Fingerprint 是
 		// **机器的身份**，与 DispatchDeviceItem 那一处同理，不是新开的口子。
 		"ProjectMachinesResponse": {"Machines"},
@@ -96,10 +96,10 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 			// 这台是不是项目默认设备：一个布尔。
 			"IsDefault"},
 		// 账号镜像的摘要：项目归属只回同步标识，cwd 到 service 边界就为止了；发起端
-		// 指纹与会话标识是身份键（决策 17），必须带出去，否则详情页发不出消息。
+		// 指纹与会话标识是身份键，必须带出去，否则详情页发不出消息。
 		// DeviceFingerprint 是承载它的账号设备指纹：与 GET /v1/devices 已下行的
 		// fingerprint 同类，不是路径或凭据；浏览器发起时详情靠它选择实际连接目标。
-		// 索引分页（2026-08-19-session-index-pagination.md）：组骨架、游标与两个
+		// 索引分页：组骨架、游标与两个
 		// 计数都不带路径。Scope 是组的身份，项目那一档里是**项目同步标识**而不是
 		// 它的位置——路径不因为换了个字段名就可以出网。
 		"SavedSessionsResponse": {"Groups", "Items", "Cursor", "HasMore", "Total"},
@@ -114,7 +114,7 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 		// 不是 API Key（供应商凭据从不离开服务端，这里带的只是它的标识）。带出去是
 		// 因为机器离线时详情页仍要显示得出这条对话用的是哪个模型，而那正是「已保存」
 		// 承诺的一部分。
-		// ConversationID 取代了 SessionID：它是这条对话的全局标识（UUIDv7 / 存量的
+		// ConversationID 是这条对话的全局标识（UUIDv7 / 存量的
 		// UUIDv5），同 AgentSyncID / ProjectSyncID 一样是不透明标识，不是路径也不是凭据。
 		"SavedSessionItem": {
 			"ConversationID", "PeerFingerprint", "DeviceFingerprint", "Title",
@@ -142,7 +142,7 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 			"SystemBadge", "DepartmentSyncID", "ParentAgentSyncID", "SortOrder",
 			"PromptJSON", "ToolsJSON", "Engine", "EffectiveEngine", "EngineSource",
 			"InheritedEngine", "EngineFollows",
-			// 成员的模型 / 力度覆盖（规格 2026-12-10）：存着的覆盖适不适用于生效的引擎
+			// 成员的模型 / 力度覆盖：存着的覆盖适不适用于生效的引擎
 			// 配置，以及成员这一层之后实际跑的值。全是模型 / 力度的名字与布尔，没有
 			// 一个字段能装下机器上的东西。
 			"ModelOverrideApplicable", "ReasoningEffortOverrideApplicable",
@@ -151,7 +151,7 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 			"EffectiveModel", "EffectiveReasoningEffort"},
 		"OrgAgentEngineItem": {"EngineProfileSyncID", "ExecConstraint", "SkillGrantsRuntime", "SkillGrantsJSON",
 			"ModelOverride", "ReasoningEffortOverride"},
-		// 存着的模型覆盖（规格 2026-12-10）：它是在哪个模型来源上选的。引用全是字符串
+		// 存着的模型覆盖：它是在哪个模型来源上选的。引用全是字符串
 		// （供应商 key、模型 key、运行时类型、CLI 的模型值），不是数字 id，也不是路径。
 		"OrgAgentModelOverrideItem": {"Source", "ProviderKey", "ModelKey", "Runtime", "CLIModel"},
 		// 生效的模型三项：绑供应商时看前两项（模型 key 空 = 供应商默认），走 CLI 自身
@@ -159,17 +159,17 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 		"OrgAgentEffectiveModelItem": {"ProviderKey", "ModelKey", "ModelName", "CLIModel"},
 		"ExecConstraintItem":         {"Mode", "Labels", "Devices"},
 		// 转录：原始帧本身（seq/method/params）不是「机器上的东西」，是对话内容
-		// 本身（决策 4）——渲染的保真度不留例外（决策 14），因此不受这份白名单约束
+		// 本身——渲染的保真度不留例外，因此不受这份白名单约束
 		// 到 Params 内部；这里只守 TranscriptResponse/TranscriptFrameItem 自己的
 		// 字段集不长出 cwd 这一类新字段。
-		// OldestSeq / HasBefore 是反向读那一页的两个数（规格 2026-08-21-transcript-
-		// tail-loading 决策 2）：都是 seq 与布尔，不带任何机器上的东西。
+		// OldestSeq / HasBefore 是反向读那一页的两个数：
+		// 都是 seq 与布尔，不带任何机器上的东西。
 		// Createtime 是这一帧发生的时刻（Unix 毫秒），同样只是一个数：它说的是「什么
 		// 时候」，不是「在哪台机器上的哪个路径」。浏览器的转录从帧现折，每条消息头上
 		// 那个 HH:mm 只有这一个来源。
 		"TranscriptResponse":  {"Frames", "Cursor", "HasMore", "OldestSeq", "HasBefore"},
 		"TranscriptFrameItem": {"Seq", "Method", "Params", "Createtime"},
-		// 看板（规格 2026-08-27）：卡片、标签目录与两套计数。整族只有「指向」——
+		// 看板：卡片、标签目录与两套计数。整族只有「指向」——
 		// 标题、描述、阶段、位置，以及项目 / Agent / 引擎配置的**同步标识**与设备指纹。
 		// EngineProfileSyncID 是那个标识本身，不是配置的正文：cli_path 与 env_json
 		// 在这一族里同样一个字段都没有。
@@ -203,19 +203,18 @@ func TestWorkspaceResponses_NeverCarryPathsOrSecrets_Guard(t *testing.T) {
 	//
 	//   - DispatchChoiceItem.Cwd 见上面。
 	//   - OrgAgentItem.PromptJSON 是**系统提示词**，web 组织面本来就管它（写方向同样
-	//     收得下，见下面那条守卫的注释）。R19 守的是「机器上的东西」——本机可执行
+	//     收得下，见下面那条守卫的注释）。这里守的是「机器上的东西」——本机可执行
 	//     文件路径与透传环境变量；提示词是组织数据本身，不在其列。cli / env / path
 	//     这三个词一个都没放开。
-	//   - ProjectMachineItem.Path 是 R19 按对象收窄的那一条（规格 2026-08-20
-	//     「路径与 R19」，2026-08-21 决策 5 把它从「只有 agentred」扩成「任何机器上
-	//     这个项目的路径」）：**仍然只有项目设置这一处**带得动它。cwd 与 cli_path /
+	//   - ProjectMachineItem.Path 是按对象收窄的那一条（任何机器上
+	//     这个项目的路径）：**仍然只有项目设置这一处**带得动它。cwd 与 cli_path /
 	//     env_json 一条都没松——它们各自的类型上仍然没有那个字段。
 	//   - SavedSessionItem.CLIModelMode / CLIModel 是会话选的 **CLI 自带模型**（模式 +
 	//     模型 id，如 "fixed" / "claude-opus-4-7"），与 ProviderKey / ModelKey 同类：
 	//     不透明的选择标识，不是本机可执行文件路径（cli_path）也不是环境变量。名字里的
 	//     "cli" 指「CLI 后端的模型」，不是「机器上的 CLI」。
 	//   - OrgAgentModelOverrideItem.CLIModel 与 OrgAgentEffectiveModelItem.CLIModel 是
-	//     成员覆盖 / 生效值里那个 **CLI 模型名**（规格 2026-12-10），与上一条同一类：
+	//     成员覆盖 / 生效值里那个 **CLI 模型名**，与上一条同一类：
 	//     它交给 CLI 自己认，不是那台机器上的可执行文件路径。
 	exempt := map[string]bool{
 		"OrgAgentItem.PromptJSON":             true,
@@ -323,15 +322,15 @@ func walkResponseStruct(
 		lower := strings.ToLower(field.Name)
 		for _, f := range forbidden {
 			if strings.Contains(lower, f) && !exempt[name+"."+field.Name] {
-				t.Errorf("%s.%s 命中禁词 %q：R19 硬不变量被破坏", name, field.Name, f)
+				t.Errorf("%s.%s 命中禁词 %q：机器本地路径 / 环境变量不许下发", name, field.Name, f)
 			}
 		}
 		walkResponseStruct(t, field.Type, allowed, forbidden, exempt, pkgPaths, seen)
 	}
 }
 
-// 写方向的同一条红线（规格 2026-08-18「后端是机器的，浏览器只能引用，不能创建或编辑」；
-// 2026-11-25 之后机器上的东西是 CLI 路径与环境变量，引擎配置本身走 /v1/engine/profiles）。
+// 写方向的同一条红线（机器上的东西是 CLI 路径与环境变量，浏览器只能引用，不能创建或编辑；
+// 引擎配置本身走 /v1/engine/profiles）。
 //
 // 读方向由上面那条守卫钉住；这一条钉写方向：**浏览器连表达一次「建 / 改引擎配置」的
 // 请求都做不到**。做法同样是结构性的——不是端点收到之后拒绝，而是契约里根本没有
@@ -365,9 +364,9 @@ func TestOrgWriteRequests_CannotExpressAnEngineProfileOrAMachineLocalKey_Guard(t
 			[]string{"SyncID", "Name", "Description", "AvatarColor", "AvatarIcon", "DepartmentSyncID",
 				"ParentAgentSyncID", "PromptJSON", "ToolsJSON", "Engine"}},
 		{api.DeleteAgentRequest{}, "/v1/workspace/org/agents/delete", []string{"SyncID"}},
-		// 项目一族（规格 2026-08-20）。**这里没有 path**：项目的绝对路径不是项目
+		// 项目一族。**这里没有 path**：项目的绝对路径不是项目
 		// 自己的字段，它按「项目 × agentred」逐条存在 project_location 上，另有入口。
-		// DefaultDeviceFingerprint 是默认设备的身份（规格 2026-11-25「项目」）。
+		// DefaultDeviceFingerprint 是默认设备的身份。
 		{api.CreateProjectRequest{}, "/v1/workspace/org/projects",
 			[]string{"Name", "Description", "Icon", "Color", "ParentSyncID", "SortOrder", "DefaultDeviceFingerprint"}},
 		{api.UpdateProjectRequest{}, "/v1/workspace/org/projects/update",
@@ -379,7 +378,7 @@ func TestOrgWriteRequests_CannotExpressAnEngineProfileOrAMachineLocalKey_Guard(t
 			[]string{"ProjectSyncID", "AgentSyncID"}},
 		{api.DeleteProjectMemberRequest{}, "/v1/workspace/org/project-members/delete",
 			[]string{"SyncID"}},
-		// 路径：**只有 agentred 的路径写得进去**（决策 4），因此请求里带的是目标机器
+		// 路径：**只有 agentred 的路径写得进去**，因此请求里带的是目标机器
 		// 的指纹而不是 device_id——桌面端的本机路径住在上报组、整份快照替换，写一行
 		// 进去下次上报就冲掉了。禁词表里没有 path：这条通道就是用来写它的，禁的是
 		// cli / env 那两个「机器上的东西」。
@@ -387,7 +386,7 @@ func TestOrgWriteRequests_CannotExpressAnEngineProfileOrAMachineLocalKey_Guard(t
 			[]string{"ProjectSyncID", "DeviceFingerprint", "Path"}},
 		{api.DeleteProjectLocationRequest{}, "/v1/workspace/org/project-locations/delete",
 			[]string{"SyncID"}},
-		// 看板一族（规格 2026-08-27）。**这里没有 position、没有 closed_at、没有
+		// 看板一族。**这里没有 position、没有 closed_at、没有
 		// status**：位置由服务端在相邻两卡之间算（交给浏览器算，两个标签页同时拖就会
 		// 算出两个互相覆盖的值），关闭时刻完全由 stage 推导，标签的存活由建 / 删两条
 		// 路径决定。EngineProfileSyncID 是**引用**——浏览器挑的是账号里已有的引擎配置；

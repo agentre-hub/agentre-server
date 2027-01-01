@@ -36,8 +36,7 @@ const (
 // refreshKeyPrefix 之后是账号 id。键在 = 这个账号这一分钟的一轮已经有副本认领。
 const refreshKeyPrefix = "activity:usage_refresh:"
 
-// UsageRefresher 在有人看用量时，到后台向账号的在线机器拉一轮 token 用量（规格
-// 2026-12-22-token-usage「即时更新」）。
+// UsageRefresher 在有人看用量时，到后台向账号的在线机器拉一轮 token 用量。
 type UsageRefresher interface {
 	// Trigger 立刻返回；同一个账号一分钟内各副本合计只拉一轮，多余的触发什么都不做。
 	// 有机器的数字变了就通知这个账号打开着的页面。调用方先判过活跃统计开着。

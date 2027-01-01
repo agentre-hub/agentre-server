@@ -26,7 +26,7 @@ import (
 )
 
 // stubMirror 是镜像那一侧的假实现：记下每一次调用的次序与目标，并可以让开始 /
-// 清除失败。真实实现在 mirror_svc（后续任务接线），本层只依赖这个窄接口。
+// 清除失败。真实实现在 mirror_svc，本层只依赖这个窄接口。
 type stubMirror struct {
 	calls    *[]string
 	begun    []SessionRef
@@ -35,7 +35,7 @@ type stubMirror struct {
 	purgeErr error
 }
 
-// 两条对话的 conversation_id（决策 1 的规范形式）。
+// 两条对话的 conversation_id（规范形式）。
 const (
 	conversationA = "3f2d1b7a-5c44-7a10-9e3b-6a1f0c2d4e88"
 	conversationB = "5b8c9d2e-1f30-7c55-b214-9d7e3a6b0c11"
@@ -156,8 +156,8 @@ func ref7() SessionRef {
 	return SessionRef{UserID: 7, MachineFingerprint: "fp-desktop-1", ConversationID: conversationA}
 }
 
-// 保存：一条还没在账号里的对话进入账号，镜像随即对它开始（规格「保存与删除」）。
-// 顺序是有意的——先进名单再开镜像：范围就是隐私开关（决策 2），内容绝不能先于
+// 保存：一条还没在账号里的对话进入账号，镜像随即对它开始。
+// 顺序是有意的——先进名单再开镜像：范围就是隐私开关，内容绝不能先于
 // 「用户保存过它」这件事落库。
 func TestSave_EntersAccountThenMirroringBegins(t *testing.T) {
 	f := setupSavedSessionTest(t)
@@ -238,7 +238,7 @@ func TestDelete_PeerOnline_BothCopiesGone(t *testing.T) {
 	assert.Equal(t, []SessionRef{ref7()}, f.mirror.purged)
 	assert.Equal(t, []SessionRef{ref7()}, f.peer.deleted)
 	// 内容先清、名单后撤：反过来一旦清理失败，库里就会留下一条「没人保存过」的
-	// 对话的转录——决策 2 的隐私边界正是破在这里。执行端最后说，它答什么都不
+	// 对话的转录——隐私边界正是破在这里。执行端最后说，它答什么都不
 	// 改变 server 这边已经删干净的事实。
 	assert.Equal(t, []string{"mirror:purge", "account:remove", "peer:delete:fp-desktop-1"}, f.calls)
 	// 不留待办：这一份已经删掉了，没有什么要等那台机器回来做。
@@ -285,7 +285,7 @@ func TestDelete_TombstonesItsLinksAndDispatchesWithTheSaveInOneTransaction(t *te
 }
 
 // 删除 + 机器离线：server 那份**当场**清掉（索引里立刻消失，没有「已删除但还在」
-// 的中间态），那台机器记一条待办，它下次上线时补删（决策 6）。
+// 的中间态），那台机器记一条待办，它下次上线时补删。
 func TestDelete_PeerOffline_ServerCopyGoneNowAndTodoRecorded(t *testing.T) {
 	f := setupSavedSessionTest(t)
 	f.peer.err = ErrMachineOffline
@@ -381,7 +381,7 @@ func TestDelete_ServerCopyNotPurged_StopsAndReports(t *testing.T) {
 	assert.Empty(t, f.peer.deleted)
 }
 
-// ---- 任务 9：发起端桌面也要收到删除；调用方自己不回头通知 ----
+// ---- 发起端桌面也要收到删除；调用方自己不回头通知 ----
 
 // expectRow 让 conversationB 的名单行是：执行端 agentred、发起端 initiator。
 func expectRowB(f *savedFixture, initiator string) {
@@ -521,7 +521,7 @@ func TestDelete_NoRow_MachineFingerprintNotInAccountIsIgnored(t *testing.T) {
 	}
 }
 
-// 决策 17：没有名单行、也没有可用的执行端指纹时，没有任何一台机器是已知的承载端。
+// 没有名单行、也没有可用的执行端指纹时，没有任何一台机器是已知的承载端。
 // 调用方设备（它已经删了自己那份）顶上；连设备调用方都没有（浏览器、未知 / 已移除
 // 的指纹）就没有人可通知。三种都答「已删除」，不拨号、不记待办——空指纹的待办
 // 重放 cron 永远清不掉。对端设成离线，是为了让误拨 / 误记待办立刻在这里暴露。
@@ -573,7 +573,7 @@ func TestDelete_NoRow_BrowserCallerNoDevice_NoDialNoTodo(t *testing.T) {
 	assertDeletedWithoutCarrier(t, f, refB())
 }
 
-// 有名单行时的老行为不变：承载端离线仍记它的待办（指纹非空）。
+// 有名单行时：承载端离线仍记它的待办（指纹非空）。
 func TestDelete_RowWithCarrier_Offline_StillQueuesTodoForCarrier(t *testing.T) {
 	f := setupSavedSessionTest(t)
 	f.peer.err = ErrMachineOffline

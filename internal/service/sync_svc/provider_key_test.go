@@ -17,7 +17,7 @@ import (
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
-// 规格 2026-11-25「凭据 › server」：供应商 key 以应用层加密后存储，账号同步照旧把明文
+// 供应商 key 以应用层加密后存储，账号同步照旧把明文
 // 交给账号下的**桌面端**。sync_objects 里落的是密文；桌面端下行（以及冲突应答里被覆盖
 // 的那一版）拿到明文；别的设备拿到的载荷里没有 api_key。
 
@@ -185,7 +185,7 @@ func TestPull_GivenEmptyAPIKey_ThenDeliveredVerbatimEvenWithoutEncryptionKey(t *
 	assert.Equal(t, payload, string(out.Items[0].Payload))
 }
 
-// 冲突应答带回的被覆盖正文同样只给桌面端明文（R5 追回要的是那把 key 本身），别的设备
+// 冲突应答带回的被覆盖正文同样只给桌面端明文（追回要的是那把 key 本身），别的设备
 // 拿到的里面没有 api_key——与下行同一条规矩。
 func TestPush_GivenConflictOnEncryptedLLMProvider_ThenOverwrittenPayloadFollowsTheDeviceKind(t *testing.T) {
 	cases := []struct {

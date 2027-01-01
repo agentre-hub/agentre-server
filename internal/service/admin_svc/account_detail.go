@@ -83,7 +83,7 @@ type AccountData struct {
 	Providers         int64
 }
 
-// AccountDetail 是后台账号详情的全部内容（规格 2026-12-03「账号」详情）。
+// AccountDetail 是后台账号详情的全部内容。
 type AccountDetail struct {
 	Account      AccountProfile
 	AdminCount   int64

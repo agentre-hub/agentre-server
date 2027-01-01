@@ -1,9 +1,9 @@
 /**
  * 账号级实时信号在浏览器这一侧。
  *
- * 它**不再有自己的 socket**：`/v1/account/channel` 已经删除，信号跑在那条账号级中继
- * 连接的**保留通道**上（决策 13 / 14）。合并的是传输，不是总线——服务端每副本一份
- * Redis Pub/Sub 订阅原样保留，这里只是换了个到达口。
+ * 它**没有自己的 socket**：信号跑在那条账号级中继
+ * 连接的**保留通道**上。合并的是传输，不是总线——服务端每副本一份
+ * Redis Pub/Sub 订阅，这里只是它的到达口。
  *
  * 这条信号路的设计前提仍然是**它可以不可靠**：
  *
@@ -210,7 +210,7 @@ export function startAccountChannel(
    *    没人看的视图；
    *  - 页面不可见：看不见的页面上没有任何人在等这份数据。信号与兜底轮询一起挡在
    *    这里，只挡轮询的话后台标签页仍会被每一条信号逐条唤醒，省不下什么。隐藏期间
-   *    落下的所有变更由恢复可见时的那一次 refresh(null) 一次补齐（决策 4）。
+   *    落下的所有变更由恢复可见时的那一次 refresh(null) 一次补齐。
    */
   function refresh(signalType: string | null): void {
     if (stopped || !visible()) return;
@@ -220,7 +220,7 @@ export function startAccountChannel(
   /**
    * 攒批窗口此刻的样子：开着的那个定时器，以及窗口里被压住的种类。
    *
-   * 只压**按种类分发**的那一路。`refresh(null)` 不进这里（决策 3）：它说的是
+   * 只压**按种类分发**的那一路。`refresh(null)` 不进这里：它说的是
    * 「你可能已经落后了」，是「不丢变更」的依据，押进窗口等于给补齐加延迟。
    */
   let windowTimer: ReturnType<typeof setTimeout> | null = null;
@@ -276,14 +276,14 @@ export function startAccountChannel(
    * 窗口（分屏、并排对照）用户确实在看，拿 blur/focus 判会让并排看两个标签页的
    * 用户看到其中一个停止更新。
    *
-   * 转为可见时先**清空窗口**再补齐（决策 6）：否则这一次 refresh(null) 之后，窗口
+   * 转为可见时先**清空窗口**再补齐：否则这一次 refresh(null) 之后，窗口
    * 里可能还压着隐藏期间攒下的尾补，几百毫秒后再无谓地重拉一遍。清空之后语义干净
    * ——恢复可见 = 一次完整补齐，窗口从零开始。
    */
   function onVisibilityChange(): void {
     if (stopped || !visible()) return;
     closeWindow();
-    // 池子正在换连接（决策 4）：换成功后「连上」那次 refresh(null) 拿到的才是新数据，
+    // 池子正在换连接：换成功后「连上」那次 refresh(null) 拿到的才是新数据，
     // 这里再补一次就是全页刷新两遍。让出去，但留兜底：换连接失败时仍要刷新一次。
     if (source.isResuming?.()) {
       deferResumeRefresh();
@@ -318,7 +318,7 @@ export function startAccountChannel(
   }
 
   /**
-   * 兜底轮询：**信号不在时**的那一档，通着的时候让路；**离线时**也停（E5）——那时
+   * 兜底轮询：**信号不在时**的那一档，通着的时候让路；**离线时**也停——那时
    * 每喊一次，每个订阅页面都各失败一遍，换不来任何东西。网络回来时连接按 `online`
    * 立即重连，连上那一次 refresh(null) 补齐离线期间的变更。
    *
@@ -328,7 +328,7 @@ export function startAccountChannel(
    * 服务端会推信号，而信号那条路是按种类分发的。
    *
    * 代价说清楚：通着但服务端漏发了信号时，页面会停在旧数据上直到下一条信号或用户
-   * 自己刷新，不再有 30 秒把它拉回来。
+   * 自己刷新。
    */
   const poll = setInterval(() => {
     if (live || offline()) return;

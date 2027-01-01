@@ -2,9 +2,7 @@
  * 「这条会话需不需要你」在本站的**宿主适配层**。
  *
  * 判定、投影与文案都住在共享包（`@agentre-hub/agentre-ui` 的 session-index/attention），
- * 与桌面端逐字同源。此前本站各画了一份缩水的：`toAgentStatus` 只是
- * `reasonToDisplayStatus` 的一半，「未读」只剩 chip 上一个总数（看得见「有 3 条未读」
- * 却看不出是哪三条），attention 气泡里的 rank 干脆硬写成 `"waiting"`。
+ * 与桌面端逐字同源。
  *
  * 留在这里的只有「事实从哪来」：本站的事实是账号镜像的那一行（wire 的
  * `SessionSummary` 投影），不是桌面端的 store。
@@ -61,7 +59,7 @@ export function attentionReasonOf(
  * 是两端唯一的一份），这里只是把本站行上的那几格喂进去。
  *
  * 它住在 attention 这一层而不是 `lib/sessionView`：`sessionView` 的
- * `matchesSessionFilter` 现在要问 `attentionReasonOf`，而后者又要 agentStatus——
+ * `matchesSessionFilter` 要问 `attentionReasonOf`，而后者又要 agentStatus——
  * 反过来放会绕成一个环。`sessionView` 从这里再导出一次，调用点一个都不用改。
  */
 export function toAgentStatus(s: {

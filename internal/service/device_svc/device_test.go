@@ -195,8 +195,8 @@ func TestExchangeToken(t *testing.T) {
 			_, err := svc.ExchangeToken(ctx, "dc-x")
 			assert.Contains(t, err.Error(), "authorization_pending")
 		})
-		// 限速判定曾经是「先读 last_polled_at 判间隔、再无条件 UPDATE」的 check-then-act：
-		// 两个并发或重复的轮询都能读到「还没到点」为假、都往下走。条件 UPDATE 把
+		// 限速判定不能是「先读 last_polled_at 判间隔、再无条件 UPDATE」的 check-then-act：
+		// 两个并发或重复的轮询会都读到「已经到点」、都往下走。条件 UPDATE 把
 		// 判定收进数据库自己的一条语句，0 行受影响就是这次没抢到，必须 slow_down，
 		// 且不能再往下判 IsAuthorized（没有轮到它决定）。
 		convey.Convey("并发/重复轮询在限速间隔内只有一个通过，另一个 slow_down", func() {
@@ -422,7 +422,7 @@ func TestRefresh(t *testing.T) {
 	})
 }
 
-// S1：access token 是不含任何可解析内容的随机串，server 只存它的摘要。
+// access token 是不含任何可解析内容的随机串，server 只存它的摘要。
 // 反例是一枚 JWT —— 三段、带签名、载荷可解码；以及把明文原样写进库。
 func TestExchangeToken_IssuesOpaqueAccessTokenStoredOnlyAsDigest(t *testing.T) {
 	ctx, mD, mT, mF, svc, mock := setupDeviceTest(t)
@@ -480,7 +480,7 @@ func TestRevokeAllTokens_RepositoryFailureSurfaces(t *testing.T) {
 
 func TestRevoke(t *testing.T) {
 	convey.Convey("Revoke", t, func() {
-		// S4：撤销立即生效——该设备名下的 access token（含刷新轮换出的旧令牌）当场解析
+		// 撤销立即生效——该设备名下的 access token（含刷新轮换出的旧令牌）当场解析
 		// 不出身份。判据是库里的设备状态，撤销既不写、也不读 Redis。
 		convey.Convey("撤销后该设备名下的 access token 立即失效，且不经 Redis", func() {
 			mini := hubtest.Redis(t)
@@ -520,7 +520,7 @@ func TestRevoke(t *testing.T) {
 			convey.So(mini.Keys(), convey.ShouldBeEmpty)
 		})
 
-		// R19「解除授权」的可观察后果：撤销后该设备无法再刷新。黑名单只覆盖已签发
+		// 「解除授权」的可观察后果：撤销后该设备无法再刷新。黑名单只覆盖已签发
 		// access token 的 AccessTTL 窗口，真正让设备回不来的是 devices 行被置为
 		// 已撤销后 Refresh 的这道判定 —— 少了它，撤销一台设备只是让它等 15 分钟。
 		convey.Convey("撤销后该设备手上未过期的 refresh token 也换不到新凭据", func() {
@@ -619,11 +619,11 @@ func TestRevoke_PurgesDeviceAppShares(t *testing.T) {
 	})
 }
 
-// TestRevoke_ClearsImpossibleSessionDeleteTodos 会话镜像决策 7：删除一条对话时那台
+// TestRevoke_ClearsImpossibleSessionDeleteTodos：删除一条对话时那台
 // 机器要是离线，server 那份当场清掉、给机器留一条待办；设备一旦被撤销，那条指令
 // 永远执行不了——它随撤销一并消失。账号里那些对话本身不受影响：留着、读得到、只读。
 func TestRevoke_ClearsImpossibleSessionDeleteTodos(t *testing.T) {
-	convey.Convey("撤销设备时清掉挂在它上面、永远执行不了的删除待办（决策 7）", t, func() {
+	convey.Convey("撤销设备时清掉挂在它上面、永远执行不了的删除待办", t, func() {
 		hubtest.Redis(t)
 		ctx, mD, mT, _, svc, _ := setupDeviceTest(t)
 		mD.EXPECT().ListActiveChildren(gomock.Any(), int64(42)).Return(nil, nil).AnyTimes()
@@ -677,10 +677,10 @@ func TestRevoke_ClearsImpossibleSessionDeleteTodos(t *testing.T) {
 	})
 }
 
-// TestRevoke_PurgesReportedLocalPaths 工作区多端同步 R18：用户在 web 端删除
+// TestRevoke_PurgesReportedLocalPaths：用户在 web 端删除
 // （撤销）一台设备时，该设备上报的本机路径清单一并消失。
 func TestRevoke_PurgesReportedLocalPaths(t *testing.T) {
-	convey.Convey("撤销设备时清掉它上报的本机路径清单（R18）", t, func() {
+	convey.Convey("撤销设备时清掉它上报的本机路径清单", t, func() {
 		hubtest.Redis(t)
 		ctx, mD, mT, _, svc, _ := setupDeviceTest(t)
 		mD.EXPECT().ListActiveChildren(gomock.Any(), int64(42)).Return(nil, nil).AnyTimes()
@@ -827,7 +827,7 @@ func TestListUserDevices(t *testing.T) {
 		callerDev := int64(42)
 		userID := int64(7)
 
-		// 在线态来自 Redis 中继登记（R20），而非 devices.status：用 miniredis 支撑真实 relay_svc。
+		// 在线态来自 Redis 中继登记，而非 devices.status：用 miniredis 支撑真实 relay_svc。
 		mini := miniredis.RunT(t)
 		redisClient := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
 		t.Cleanup(func() { require.NoError(t, redisClient.Close()) })
@@ -855,7 +855,7 @@ func TestListUserDevices(t *testing.T) {
 		convey.So(items[0].ID, convey.ShouldEqual, int64(42))
 		convey.So(items[0].IsThisDevice, convey.ShouldBeTrue)
 		convey.So(items[1].IsThisDevice, convey.ShouldBeFalse)
-		// 在线态 = Redis 中继登记存在，与 devices.status 无关（R20）
+		// 在线态 = Redis 中继登记存在，与 devices.status 无关
 		convey.So(items[1].Online, convey.ShouldBeTrue)
 		convey.So(items[0].Online, convey.ShouldBeFalse)
 	})
@@ -897,10 +897,8 @@ func seedDaemonBuild(mini *miniredis.Miniredis, userID int64, fingerprint, commi
 	mini.Set("mirror:daemon-build:"+seedMirrorHandshakeKey(userID, fingerprint), commit)
 }
 
-// Given 镜像握手记下了「这台机器上一次握手被协议拒绝」的共享状态(mirror_svc 决策 14 /
-// spec「控制台呈现与 latest 来源」一节最后一段);When 列出设备;
-// Then 那台机器的这一行透出这件事,没被记录的机器不受影响 —— 这是设备读端点让协议
-// 不匹配「读得到」的地方,渲染留给后续任务。
+// Given 镜像握手记下了「这台机器上一次握手被协议拒绝」的共享状态;When 列出设备;
+// Then 那台机器的这一行透出这件事,没被记录的机器不受影响。
 func TestListUserDevices_ReportsProtocolMismatch(t *testing.T) {
 	convey.Convey("ListUserDevices 透出镜像记下的协议不匹配状态", t, func() {
 		ctx, mD, _, _, svc, _ := setupDeviceTest(t)
@@ -927,8 +925,8 @@ func TestListUserDevices_ReportsProtocolMismatch(t *testing.T) {
 	})
 }
 
-// Given 镜像握手记下了这台机器自报的短 commit(spec「协议：版本窗口与自报版本」：
-// 「短 commit 为空 = 非发布构建」，决策 5 据此判定「显示为开发构建，永不劝升」);
+// Given 镜像握手记下了这台机器自报的短 commit(短 commit 为空 = 非发布构建,显示为开发构建、
+// 永不劝升);
 // When 列出设备;Then 那一行既带出 commit 本身，也带出「server 到底知不知道这台机器
 // 的构建」—— 两者必须分开：没记录过的机器不能被当成「commit 为空」，那会把一台正式版
 // 机器说成开发构建。
@@ -1051,7 +1049,7 @@ func presenceWorld(t *testing.T) (*miniredis.Miniredis, relay_svc.RelaySvc, *mir
 // Given 账号下 5 台机器，在线登记、协议不匹配、握手自报的 commit 各有几台有记录；
 // When 列出设备；
 // Then 每一行的在线态 / 协议不匹配 / 构建与逐台读取时相同，而 Redis 上没有一条单发命令：
-// 中继在线态、镜像握手状态各一次 pipeline 读完，往返次数与设备台数无关（要求 10）。
+// 中继在线态、镜像握手状态各一次 pipeline 读完，往返次数与设备台数无关。
 func TestListUserDevices_GivenManyDevices_ThenPresenceIsReadInBatchesNotPerDevice(t *testing.T) {
 	ctx, mD, _, _, svc, _ := setupDeviceTest(t)
 	userID := int64(7)
@@ -1252,7 +1250,7 @@ func TestDeny(t *testing.T) {
 }
 
 // TestExchangeToken_GivenADevice_ThenTheAccessTokenResolvesToTheDeviceFingerprint
-// 决策 8：对端身份取自 server 对凭据的解析，不再看请求体。设备 access token 解析出的
+// 对端身份取自 server 对凭据的解析，不再看请求体。设备 access token 解析出的
 // 对端指纹必须是该设备自己那条 devices.fingerprint —— 少了它，这条路上的账号握手会被
 // 对端全数拒绝。
 func TestExchangeToken_GivenADevice_ThenTheAccessTokenResolvesToTheDeviceFingerprint(t *testing.T) {
@@ -1478,7 +1476,7 @@ func TestExchangeToken_SignalsThatTheDeviceRowNowExists(t *testing.T) {
 	}, signals.sent)
 }
 
-// S2：Bearer 按摘要查到它的账号、设备、类型与对端指纹。未知、已过期、所属设备已撤销
+// Bearer 按摘要查到它的账号、设备、类型与对端指纹。未知、已过期、所属设备已撤销
 // 一律答同一种无效；查库失败是另一回事，不能冒充成「令牌无效」。
 func TestResolveBearer(t *testing.T) {
 	const frozen int64 = 1_700_000_000_000
@@ -1740,7 +1738,7 @@ func TestListUserDevices_CLIDeviceIsNeverOnlineAndKeepsLastUsed(t *testing.T) {
 	})
 }
 
-// ---- 桌面代签 cli 子设备（规格 2026-11-25「身份与登录 → 桌面代签」） ----
+// ---- 桌面代签 cli 子设备 ----
 
 const (
 	desktopFP = "sha256:desktop-own-fingerprint"
@@ -1903,7 +1901,7 @@ func TestRevoke_ChildListFailureSurfacesSoTheRevokeCanBeRetried(t *testing.T) {
 	require.Error(t, svc.Revoke(ctx, 10))
 }
 
-// 规格 2026-11-25「凭据 › agentred：按需租用」：设备被移除时，经账号通道通知那台 agentred
+// 设备被移除时，经账号通道通知那台 agentred
 // 立即丢弃内存里缓存的全部供应商 key（作用域 = 这台设备、全部供应商）。撤销本身已经让续租
 // 失败，但已缓存的租约还要等到期——这条信号把那段窗口关掉；被移除那台的连接多半已断，其它
 // 副本上还挂着的那条连接照样收得到。
@@ -2048,7 +2046,7 @@ func setDeviceAuthSettings(t *testing.T, mutate func(*runtimesettings.Values)) {
 	t.Cleanup(func() { runtimesettings.Set(runtimesettings.Defaults()) })
 }
 
-// 规格 2026-12-03「设置 › 登录与令牌」：设备授权码有效期与轮询间隔取**开流程那一刻**
+// 设备授权码有效期与轮询间隔取**开流程那一刻**
 // 的生效值（服务是先构造好的，证明值不是在构造期定死）；已经开出去的流程按它自己那一
 // 行上的 expires_at 到期，改设置不许回写。
 func TestAuthorize_GivenANewCodeTTLAndPollInterval_ThenTheFlowUsesThem(t *testing.T) {
@@ -2151,7 +2149,7 @@ func TestRefresh_GivenTheRefreshTTLChangedAfterIssue_ThenTheOldRowKeepsItsExpiry
 	assert.Equal(t, nowMs+(2*time.Hour).Milliseconds(), old.RefreshExpiresAt, "旧行上的到期时刻不动")
 }
 
-// 规格 2026-12-03「设置」：有效期类改动只影响之后新签发的凭据。access token 的到期时刻
+// 有效期类改动只影响之后新签发的凭据。access token 的到期时刻
 // 落在这枚令牌自己那一行上（签发时生效的 AccessTTL），之后改设置既不续命也不提前作废。
 func TestResolveBearer_GivenTheAccessTTLChangedAfterIssue_ThenTheTokenKeepsItsIssuedExpiry(t *testing.T) {
 	const frozen int64 = 1_700_000_000_000

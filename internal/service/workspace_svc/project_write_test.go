@@ -16,9 +16,9 @@ import (
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
-// ── 浏览器直写项目一族（规格 2026-08-20「项目在 web 上成为一件可管理的事」）──────
+// ── 浏览器直写项目一族──────
 //
-// 项目与成员关系走的是与部门 / Agent 完全同一条写通道（决策 2）：同一套
+// 项目与成员关系走的是与部门 / Agent 完全同一条写通道：同一套
 // 「校验 → 载荷 → NextVersion → Save → 广播」。这些测试因此只钉项目**自己那几条**
 // 判据，共用语义（来源记空串、跨账号取不到、墓碑不复活、广播）由 workspace_test.go 里
 // 那批按 kind 遍历的测试覆盖。
@@ -105,7 +105,7 @@ func TestCreateOrgObject_GivenProjectWithoutName_ThenRejectedBeforeWriting(t *te
 	}
 }
 
-// 成员关系两端都必填：缺一端的行在每一端都解析不出引用，按 R2a 一直暂缓。
+// 成员关系两端都必填：缺一端的行在每一端都解析不出引用，会一直暂缓。
 func TestCreateOrgObject_GivenProjectMemberMissingAnEnd_ThenRejectedBeforeWriting(t *testing.T) {
 	cases := map[string]map[string]any{
 		"没有项目":     {"agent_sync_id": "agent-1"},
@@ -285,7 +285,7 @@ func TestCreateOrgObject_GivenProjectMemberAlreadyThere_ThenRejected(t *testing.
 }
 
 // 删项目：这一行与它的**全部子项目**都落墓碑，各自名下的成员关系与路径记录一并跟着走
-// （决策 13，与桌面端 projectAdapter.children 同一份清单）。对话一条都不删——项目归属
+// （与桌面端 projectAdapter.children 同一份清单）。对话一条都不删——项目归属
 // 是判出来的，项目行没了那些对话自然回到「未归项目」。
 func TestDeleteOrgObject_GivenProjectWithSubtree_ThenDescendantsMembersAndLocationsGoToo(t *testing.T) {
 	ctx, mObj, _, _, svc := setupWorkspaceTest(t)
@@ -412,8 +412,7 @@ func TestDeleteOrgObject_GivenProjectMember_ThenNoCascade(t *testing.T) {
 
 // ── 项目读侧新长出来的两块：描述与成员 ────────────────────────────────────────
 
-// 描述此前在服务端整条链上都不存在（当时那份私有抄本没声明这个键，json.Unmarshal
-// 直接把它丢掉）。项目设置要改它，就得先读得到它。
+// 描述要读得到，项目设置才改得了它。
 func TestAccountProjects_GivenDescriptionInPayload_ThenItIsCarried(t *testing.T) {
 	ctx, mObj, _, mDev, svc := setupWorkspaceTest(t)
 	mObj.EXPECT().ListByKinds(ctx, int64(7), []string{
@@ -424,7 +423,7 @@ func TestAccountProjects_GivenDescriptionInPayload_ThenItIsCarried(t *testing.T)
 				"name": "后端", "description": "服务端那一半"}),
 			orgRow(t, sync_entity.KindProject, "proj-2", map[string]any{"name": "前端"}),
 		}, nil)
-	// 「未配置」的判据要问账号里有哪些 agentred（决策 9）。
+	// 「未配置」的判据要问账号里有哪些 agentred。
 	mDev.EXPECT().ListByUser(ctx, int64(7)).Return(nil, nil)
 
 	got, err := svc.AccountProjects(ctx, 7)
@@ -438,7 +437,7 @@ func TestAccountProjects_GivenDescriptionInPayload_ThenItIsCarried(t *testing.T)
 	assert.Empty(t, byID["proj-2"].Description)
 }
 
-// 组头的 ＋ 只列这个项目的成员（决策 10），因此项目树
+// 组头的 ＋ 只列这个项目的成员，因此项目树
 // 这一份材料要逐项目带上成员：每条成员关系带**它自己的同步标识**，删成员按它定位。
 func TestAccountProjects_GivenMemberships_ThenEachProjectCarriesItsOwnMembers(t *testing.T) {
 	ctx, mObj, _, mDev, svc := setupWorkspaceTest(t)
@@ -453,7 +452,7 @@ func TestAccountProjects_GivenMemberships_ThenEachProjectCarriesItsOwnMembers(t 
 			orgRow(t, sync_entity.KindProjectAgent, "pa-2", map[string]any{
 				"project_sync_id": "proj-1", "agent_sync_id": "agent-a"}),
 		}, nil)
-	// 「未配置」的判据要问账号里有哪些 agentred（决策 9）。
+	// 「未配置」的判据要问账号里有哪些 agentred。
 	mDev.EXPECT().ListByUser(ctx, int64(7)).Return(nil, nil)
 
 	got, err := svc.AccountProjects(ctx, 7)
@@ -485,7 +484,7 @@ func TestAccountProjects_GivenDuplicateMembership_ThenTheAgentAppearsOnce(t *tes
 			orgRow(t, sync_entity.KindProjectAgent, "pa-aa", map[string]any{
 				"project_sync_id": "proj-1", "agent_sync_id": "agent-a"}),
 		}, nil)
-	// 「未配置」的判据要问账号里有哪些 agentred（决策 9）。
+	// 「未配置」的判据要问账号里有哪些 agentred。
 	mDev.EXPECT().ListByUser(ctx, int64(7)).Return(nil, nil)
 
 	got, err := svc.AccountProjects(ctx, 7)
@@ -496,12 +495,12 @@ func TestAccountProjects_GivenDuplicateMembership_ThenTheAgentAppearsOnce(t *tes
 }
 
 // 项目一族的读侧一样不带路径：ProjectNodeView 上没有任何一个字段能装下它
-// （R19 的结构性守法），成员关系的载荷里也从来没有路径。
+// （结构性守法），成员关系的载荷里也没有路径。
 func TestProjectNodeView_HasNoFieldThatCouldHoldAPath(t *testing.T) {
 	for _, view := range []any{ProjectNodeView{}, ProjectMemberView{}} {
 		typ := reflect.TypeOf(view)
 		assert.Empty(t, machineLocalFields(typ),
-			"%s 上出现了能装下机器本地路径的字段：R19 的守法是结构性的", typ.Name())
+			"%s 上出现了能装下机器本地路径的字段：守法必须是结构性的", typ.Name())
 	}
 }
 
@@ -593,7 +592,7 @@ func TestDeleteOrgObject_GivenProjectWithSubtree_ThenTheWholeCascadeIsOneTransac
 	assert.NotContains(t, allocatedInTx, false, "版本号也要取在事务里")
 }
 
-// 项目默认设备（规格 2026-11-25「项目」）：控制台的新会话芯片要标出「项目默认」、
+// 项目默认设备：控制台的新会话芯片要标出「项目默认」、
 // 项目设置要给默认那台挂「默认」标记，读侧就得带上它。没设过的项目如实为空。
 func TestAccountProjects_GivenDefaultDeviceInPayload_ThenItIsCarried(t *testing.T) {
 	ctx, mObj, _, mDev, svc := setupWorkspaceTest(t)

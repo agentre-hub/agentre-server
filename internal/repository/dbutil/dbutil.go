@@ -20,7 +20,7 @@ func ContainsPattern(s string) string {
 //
 // 「查不到不是错误」是本仓所有 FindXxx 的既有约定：服务层据此写 `if x == nil`，
 // 而不是去判错误类型。这段 if err != nil { if RecordNotFound → nil,nil } 的样板
-// 曾在 9 个 repo 里出现 15 次；漏掉里层那个 RecordNotFound 分支，调用方就会把一次
+// 只该写一次；漏掉里层那个 RecordNotFound 分支，调用方就会把一次
 // 正常的「不存在」当成 500，反过来在错误分支里返回零值实体，则会把一次连库失败当成
 // 「不存在」而静默走进创建分支。所以它只保留这一份。
 //

@@ -109,7 +109,7 @@ function TotalBar({ total, max }: { total: number; max: number }) {
 }
 
 /**
- * 用量（规格「用量」）：服务端只有「此刻」的总量（按需计算、最多缓存 10 分钟），
+ * 用量：服务端只有「此刻」的总量（按需计算、最多缓存 10 分钟），
  * 没有历史，所以只有四格合计（同步数据、保存的对话、Git 仓库、合计）、统计时间与
  * 「占用最多的账号」；排行按返回顺序摆。
  */
@@ -124,7 +124,7 @@ export default function Usage() {
   const top = data?.top ?? [];
   const max = top[0]?.total_bytes ?? 0;
 
-  /** 一行「保存的对话」的条数（规格「用量」：保存的对话是条数与大小）。 */
+  /** 一行「保存的对话」的条数（保存的对话是条数与大小）。 */
   const savedCount = (item: UsageTopItem) =>
     t("adminUsage.top.savedCount", {
       count: item.saved_sessions,

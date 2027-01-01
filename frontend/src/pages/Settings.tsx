@@ -251,17 +251,17 @@ export default function Settings() {
   }, []);
   const syncedDevices =
     loadedDevices?.filter(
-      // agrctl 的 cli 设备拿不到 sync（决策 15），不算「已同步」的设备。
+      // agrctl 的 cli 设备拿不到 sync，不算「已同步」的设备。
       (device) =>
         device.kind !== "web" &&
         device.kind !== "browser" &&
         device.kind !== "cli",
     ).length ?? null;
 
-  // 供应商 / 引擎配置是同步对象，其它设备写入会推账号通道的同步版本信号（Problem 9：
-  // 页面停留期间不跟着刷新的话，浏览器缓存的陈旧状态会在下一次保存时把它们的
+  // 供应商 / 引擎配置是同步对象，其它设备写入会推账号通道的同步版本信号（页面停留期间不跟着刷新的
+  // 话，浏览器缓存的陈旧状态会在下一次保存时把它们的
   // 改动撤回）。两个面板各自只在 refreshSignal 变化时重拉列表，且不打断正在
-  // 打开的编辑弹窗（共享包 D5 已经测过这一半）；这里只需要把信号接上去。
+  // 打开的编辑弹窗；这里只需要把信号接上去。
   const [refreshSignal, setRefreshSignal] = React.useState(0);
   useAccountChannel([AccountChannelSyncVersion], () =>
     setRefreshSignal((value) => value + 1),
@@ -317,7 +317,7 @@ export default function Settings() {
       const search = new URLSearchParams(parent).toString();
       back({ search: search ? `?${search}` : "" });
     };
-    // 供应商详情层：页头标题是供应商名（2026-11-20 第 5 项），由面板传送进标题格。
+    // 供应商详情层：页头标题是供应商名，由面板传送进标题格。
     const providerDetail =
       phoneSection === "providers" &&
       rawId !== null &&
@@ -421,8 +421,8 @@ export default function Settings() {
     }
 
     return (
-      // flush：页头钉在滚动区外、通栏（与账号、对话一致），正文自己滚——此前页头落进
-      // 主区的 px-4 py-5 里，缩成一块灰框并跟着正文滚走（2026-11-20 第 5 项）。
+      // flush：页头钉在滚动区外、通栏（与账号、对话一致），正文自己滚——落进
+      // 主区的 px-4 py-5 里，页头会缩成一块灰框并跟着正文滚走。
       <AppShell
         ownHeader
         ownStrip={!editorOwnsHeader}

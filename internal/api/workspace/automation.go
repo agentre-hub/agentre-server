@@ -2,7 +2,7 @@ package workspace
 
 import "github.com/cago-frame/cago/server/mux"
 
-// ---------- 自动化（规格 2026-12-10-automation「网页端差异」）----------
+// ---------- 自动化----------
 //
 // 定义住在 sync_objects 里，与组织面 / 看板同一条写通道。这里只留 HTTP 信封：
 // 密钥环境变量在 server 上只有键与「是否密钥」，值永远不写、也不回显；Webhook 的开关

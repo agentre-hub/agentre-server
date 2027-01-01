@@ -7,7 +7,7 @@ import { useIsMobile } from "@/components/use-is-mobile";
 import type { Failure } from "@/lib/describeFailure";
 
 /**
- * 一次失败摆出来的样子（规格 2026-11-05-ux-polish W5）：`describeFailure` 给的那句话，
+ * 一次失败摆出来的样子：`describeFailure` 给的那句话，
  * 加上它给的出口，再加一颗「复制诊断信息」。只出一行的内容（文字 + 弹簧 + 按钮），
  * 外框（Alert / 提示条）由调用方按自己的位置给。
  *
@@ -17,7 +17,7 @@ import type { Failure } from "@/lib/describeFailure";
  *   全局 401 处理（`setUnauthorizedHandler`）通常已经在清本地、送去登录页；这颗键是
  *   它走完之前、或没有处理器的场合（嵌入页、登录页自己）的就地出口，只跳转、不再清
  *   一遍——两者同时发生只是两次去同一个地方，不冲突；
- * - 手机上这几颗键都是 44px（规格 G1），桌面保持原尺寸；
+ * - 手机上这几颗键都是 44px，桌面保持原尺寸；
  * - 原文只走剪贴板，不上屏。复制走共享包的 `copyTextWithToast`：本站常在 http 上，
  *   那里 Clipboard API 整个不存在，包里那层有 `execCommand` 兜底；回执是 toast。
  */

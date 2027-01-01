@@ -21,7 +21,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
 )
 
-// FactsSvc 是设备情况上报（规格 2026-11-25「设备情况上报」）的服务端：每台设备只留
+// FactsSvc 是设备情况上报的服务端：每台设备只留
 // 最后一份上报与 server 收到它的时刻，离线的设备照样交出它最后那一份。
 //
 // 刻意不并进 DeviceSvc：那是 Device Flow 与凭据生命周期的宽接口，别的包里有逐方法手写

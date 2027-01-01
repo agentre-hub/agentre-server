@@ -1,5 +1,5 @@
 /**
- * 看板在本站**唯一**的取数口（规格 2026-08-27「`agentre-server` 端」）。
+ * 看板在本站**唯一**的取数口。
  *
  * 六个筛选条件翻成一次 `GET /v1/workspace/issues`，回来的响应摊成共享呈现件吃的视图
  * 模型；建 / 改 / 移 / 删与标签增删改从这里出去，各自写完就地重拉。与桌面端那份
@@ -326,13 +326,13 @@ export function useBoard(
             if (!(err instanceof ApiTimeoutError))
               throw localizeTransportFailure(err);
             // 超时：请求可能已经写进去了。不自动重读——记下基线、原样抛出超时，面板
-            // 换成「网络超时」+「刷新看看」，由按钮经 recheckLabelCreate 核实（F5）。
+            // 换成「网络超时」+「刷新看看」，由按钮经 recheckLabelCreate 核实。
             timedOutLabelRef.current = knownBefore;
             throw err;
           }
           break;
         }
-        // 传输层失败的原文是英文诊断：换成当前语言的一句话（F5、G2）。
+        // 传输层失败的原文是英文诊断：换成当前语言的一句话。
         case "update":
           await updateIssueLabel(ids.syncIdOf(mutation.id), {
             name: mutation.name,

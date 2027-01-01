@@ -491,8 +491,7 @@ func TestMe_IsAdminLookupErrorFails(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
 }
 
-// setRateLimits 把限流配额装进运行设置（路由每请求从这里读，规格 2026-12-03
-// 决策 9），并把原值装回去——用例之间不互相污染。
+// setRateLimits 把限流配额装进运行设置（路由每请求从这里读），并把原值装回去——用例之间不互相污染。
 func setRateLimits(t *testing.T, edit func(*runtimesettings.RateLimit)) {
 	t.Helper()
 	prev := runtimesettings.Current()
@@ -574,9 +573,8 @@ func TestGithubCallback_RateLimitByIP(t *testing.T) {
 	assert.NotEmpty(t, resp.Header.Get("Retry-After"), "应该带 Retry-After 头")
 }
 
-// https 部署下旧名字（session.CookieName，即 "server_session"）的 cookie 不再被
-// 读取——上线后已有的登录会被登出一次，这是已知代价；session.HostCookieName
-// （__Host-server_session）才认得出。
+// https 部署下名为 session.CookieName（即 "server_session"）的 cookie 不会被
+// 读取；session.HostCookieName（__Host-server_session）才认得出。
 func TestUnderHTTPS_SessionCookie_OldNameNotReadNewNameWorks(t *testing.T) {
 	server := newAuthTestServerSecure(t)
 	sid, _ := startSession(t, 8101)
@@ -690,7 +688,7 @@ func githubCallbackOnce(t *testing.T, server *httptest.Server, profile oauth_svc
 	return resp
 }
 
-// 规格「设置」：注册关掉时，本来要新建账号的 GitHub 登录被拒，登录页显示
+// 注册关掉时，本来要新建账号的 GitHub 登录被拒，登录页显示
 // 「这个服务器暂不开放注册」。
 func TestGithubCallback_RegistrationClosed_RedirectsToLoginError(t *testing.T) {
 	server := newAuthTestServer(t)
@@ -705,7 +703,7 @@ func TestGithubCallback_RegistrationClosed_RedirectsToLoginError(t *testing.T) {
 	assert.Equal(t, "/login?err=registration_closed", resp.Header.Get("Location"))
 }
 
-// 规格「设置」：设了域名名单时，邮箱域名不在名单里的新账号被拒，登录页显示
+// 设了域名名单时，邮箱域名不在名单里的新账号被拒，登录页显示
 // 「这个邮箱不能在这个服务器注册」。
 func TestGithubCallback_EmailDomainNotAllowed_RedirectsToLoginError(t *testing.T) {
 	server := newAuthTestServer(t)

@@ -42,7 +42,7 @@ beforeEach(async () => {
 });
 afterEach(cleanup);
 
-describe("设备码输入 · 输入法整段插入（I21）", () => {
+describe("设备码输入 · 输入法整段插入", () => {
   it("整段文字插入第一格：六格填满，焦点留在最后一格", () => {
     render(<Harness />);
     const ev = beforeInput(boxes()[0], {
@@ -82,7 +82,7 @@ describe("设备码输入 · 输入法整段插入（I21）", () => {
   });
 });
 
-describe("设备码输入 · Android 退格（I21）", () => {
+describe("设备码输入 · Android 退格", () => {
   it("空格上的 deleteContentBackward 清上一格并回到上一格", () => {
     render(<Harness initial="K7Q" />);
     boxes()[3].focus();

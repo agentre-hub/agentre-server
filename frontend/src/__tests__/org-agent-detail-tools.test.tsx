@@ -11,12 +11,11 @@ import Org from "@/pages/Org";
 import type { OrgChartResponse } from "@/pages/org/types";
 
 /**
- * 任务 S6（规格 2026-09-17「backend config sync」，served requirement:
- * 「组织页切换一个工具开关只改该工具，其它工具项（含 web 不认识的）原样保留」）。
+ * 组织页切换一个工具开关只改该工具，其它工具项（含 web 不认识的）原样保留。
  *
- * OrgAgentDetail.toggleTool 此前按 ORG_TOOL_KEYS（固定 3 个已知 key）重建
- * tools_json，桌面端写进去的、web 不认识的 key 在下一次保存时就被丢了。回归覆盖：
- * 存量 tools_json 带一个未知 key 时，切一个已知开关必须原样保留那个未知条目
+ * OrgAgentDetail.toggleTool 不能按 ORG_TOOL_KEYS（固定 3 个已知 key）重建 tools_json：
+ * 桌面端写进去的、web 不认识的 key 在下一次保存时就丢了。这里守的是：存量 tools_json 带一个未知
+ * key 时，切一个已知开关必须原样保留那个未知条目
  * （连同它的额外字段与次序），只改被点的那一项；已知但缺席的 key 被点时按「追加」
  * 处理，不去补全其余已知 key。
  */

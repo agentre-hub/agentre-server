@@ -8,14 +8,14 @@ import PageTitle from "@/components/PageTitle";
 import { useIsMobile } from "@/components/use-is-mobile";
 
 /**
- * 终态页：设备码在授权完成前过期（决策 9）——`ApiError.code === 30202`，
- * 或确认屏倒计时归零。导航到这条路由由 /device 负责，本任务只落地这条
- * 路由本身能不能独立打开、独立工作。
+ * 终态页：设备码在授权完成前过期——`ApiError.code === 30202`，
+ * 或确认屏倒计时归零。导航到这条路由由 /device 负责，
+ * 这条路由本身能独立打开、独立工作。
  */
 export default function DeviceExpired() {
   const { t } = useTranslation();
   const mobile = useIsMobile();
-  // 手机：与输码页、批准页同一版式（规格 J6）——「✕ 授权设备」页头、内容靠上，
+  // 手机：与输码页、批准页同一版式——「✕ 授权设备」页头、内容靠上，
   // 「重新输入代码」钉底，没有卡片与页脚。
   if (mobile) {
     return (

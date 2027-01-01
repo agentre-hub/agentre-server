@@ -1,6 +1,5 @@
 /**
- * 设备卡展开区的「端口转发」小节（规格 2026-09-21-port-forward-subdomain
- * 「控制台界面」）。
+ * 设备卡展开区的「端口转发」小节。
  *
  * 声明族（list / create / setEnabled / delete）的桩打在**中继客户端那一层**
  * （`@/lib/relayClient` 的 RelayClient），不是在组件上塞一个已经贴好结果的假地址：
@@ -330,7 +329,7 @@ describe("设备卡的端口转发小节", () => {
     });
   });
 
-  it("Given 设备用 -32076 回绝新增（主机语法有问题，表单挡不住）, When 提交, Then 报共享包 @agentre-hub/agentre-ui 持有的那句「无效目标」，与表单即时校验同一句话（规格「映射与目标」声明 + 决策 15）", async () => {
+  it("Given 设备用 -32076 回绝新增（主机语法有问题，表单挡不住）, When 提交, Then 报共享包 @agentre-hub/agentre-ui 持有的那句「无效目标」，与表单即时校验同一句话", async () => {
     listed = [];
     relay.request.mockImplementation(async (method: unknown) => {
       if (method === rpcMethods.sessionCounts) {

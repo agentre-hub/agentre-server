@@ -1,5 +1,5 @@
 /**
- * 网页控制台的 `/automations`（规格 2026-12-10-automation「界面」「网页端差异」）。
+ * 网页控制台的 `/automations`。
  *
  * 壳、左栏、头部、运行记录页签与设置编辑器**全部**是 `@agentre-hub/agentre-ui` 的
  * `AutomationPage` / `AutomationEditor`：与桌面端渲染同一份。这一页只做宿主那一段——

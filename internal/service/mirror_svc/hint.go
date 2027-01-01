@@ -32,7 +32,7 @@ import (
 // 可以先发后收。
 const (
 	// hintSaved：这台机器上又有对话被保存了。属主重读一次保存名单即可，名单是范围的
-	// 唯一权威（决策 2），提示里那个 conversation_id 只用来记日志。
+	// 唯一权威，提示里那个 conversation_id 只用来记日志。
 	hintSaved = "saved"
 	// hintDeleted：这条对话被删了。它**不能**靠重读名单来兑现：删除的次序是「先清
 	// server 那一份、再把这一条撤出账号」（saved_session_svc.Delete），提示到达时
@@ -108,7 +108,7 @@ func (s *Supervisor) hintOwner(ctx context.Context, key machineKey, hint machine
 // 那条刚保存的对话又得等一轮对账。
 //
 // 订不上就让这次认领失败：一个没有提示订阅的 follower 会静静地退回「几分钟才看见新
-// 保存」，而它自己一声不吭——那正是本轮要修掉的形态。租约当场交还，下一轮对账重来。
+// 保存」，而它自己一声不吭。租约当场交还，下一轮对账重来。
 func (f *follower) subscribeHints(ctx context.Context) error {
 	if f.sup.redis == nil {
 		return nil
@@ -174,7 +174,7 @@ func (f *follower) closeHints() {
 // applyHint 兑现一条提示。它跑在常驻循环那条 goroutine 上，因此与 Apply / Sync
 // 天然不并发——两个分支都依赖这一点。
 func (f *follower) applyHint(ctx context.Context, hint machineHint) {
-	// 循环的 ctx 永不到期，兑现提示时的库调用要自己带截止（db-perf-fixes 要求 14），否则
+	// 循环的 ctx 永不到期，兑现提示时的库调用要自己带截止，否则
 	// 一次网络黑洞式的慢库调用会占住这条循环与连接池里的一个连接。提示只读写库、不碰
 	// 对端，所以整条提示共用一个 Config.CallTimeout 就是给它的库调用扣的截止。
 	dbCtx, cancel := context.WithTimeout(ctx, f.sup.cfg.CallTimeout)

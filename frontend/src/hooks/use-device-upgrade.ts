@@ -10,8 +10,7 @@ import { api } from "@/lib/api";
 import { fetchDevices, type DeviceItem } from "@/lib/devices";
 
 /**
- * 控制台这一侧的取数适配（规格 2026-09-03「远程一键升级」+「控制台呈现与 latest
- * 来源」）。
+ * 控制台这一侧的取数适配。
  *
  * 状态机本身归共享包的 `useAgentredUpgrade` —— 两端对同一台机器的同一次升级，看到
  * 的态与它们之间的迁移必须一模一样。这里只把它接到本站这条线上：受理调用走

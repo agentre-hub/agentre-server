@@ -1,20 +1,17 @@
 /**
- * 设备卡展开区的「端口转发」小节（规格 2026-09-21-port-forward-subdomain「控制台
- * 界面」）。
+ * 设备卡展开区的「端口转发」小节。
  *
  * 这一层只做宿主专属的几件事：经中继调声明族、按需向本站分配转发子域地址、拉一个
  * 新标签页 / 摸剪贴板。**行与新增表单的渲染规则全在共享包 `PortForwardSection`
  * 里**（哪个控件在什么条件下出现、空态、离线句、更多操作菜单、目标写法校验、
- * https 才出的「忽略证书错误」勾选框），两个宿主共用同一份 —— 这里一行都不重画
- * （规格「控制台界面」最后一条）。
+ * https 才出的「忽略证书错误」勾选框），两个宿主共用同一份 —— 这里一行都不重画。
  *
  * 与桌面端那一半（`agentre` 仓的 `device-port-forward.tsx`）的结构性差别：
  *
- *  1. **地址要向服务端要，不是拼出来的**。此前 `/fw/<设备>/<端口>/` 是路由算出来的
- *     常量，随时可用；按 Host 分发的转发域取代了那条路由之后，地址由
- *     `POST /v1/port-forwards/links` 分配（S2），对同一条映射幂等——第一次用到
+ *  1. **地址要向服务端要，不是拼出来的**。地址由
+ *     `POST /v1/port-forwards/links` 分配，对同一条映射幂等——第一次用到
  *     「打开」或「复制地址」时才去要，要到之后缓存在 `addresses` 里，往后两个动作
- *     显示 / 复制的都是同一个串（规格「控制台界面」第一条）。这一点与桌面端等
+ *     显示 / 复制的都是同一个串。这一点与桌面端等
  *     `PortForwardOpen` 绑本机监听的 `addresses` 缓存同构，但网络对端不同：那边打
  *     的是那台设备，这里打的是服务端自己。
  *  2. **「打开」是新标签页**，不是拉系统浏览器：用户已经在浏览器里。
@@ -49,7 +46,7 @@ import {
 } from "@/lib/portForward";
 
 /**
- * 端口映射这一块的失败提示：分类给的一句话 + 出口 + 「复制诊断信息」（规格 W5）。
+ * 端口映射这一块的失败提示：分类给的一句话 + 出口 + 「复制诊断信息」。
  * 「重试」只给读取失败（重读一次有意义；动作失败重来要用户自己点那一行）；本组件就在
  * 设备页里，不再放「去设备页」。
  */
@@ -86,16 +83,16 @@ export function DevicePortForward({
   offlineDetail?: string;
 }) {
   const { t } = useTranslation();
-  // 「无效目标」这一句由共享包 `@agentre-hub/agentre-ui` 持有（规格「映射与目标」
-  // 声明 + 决策 15）：表单即时校验与设备 -32076 回绝说的是同一句话，本站不再自己
-  // 存一份译文（此前 `device.portForward.add.invalidTarget` 的重复已删）。
+  // 「无效目标」这一句由共享包 `@agentre-hub/agentre-ui` 持有：
+  // 表单即时校验与设备 -32076 回绝说的是同一句话，本站不自己
+  // 存一份译文。
   const { t: tUi } = useUiTranslation();
   const alive = useRef(true);
   const isMobile = useIsMobile();
   /**
    * 手机上「打开」拿到地址后就地给的一个链接（点它才开新页）。iOS 主屏幕 App 里
    * `await` 之后的 `window.open` 不算用户手势，提前开的空白页也可能留成空白——
-   * 所以不开页，只把地址摆出来，由用户这一下点击来开（F7）。
+   * 所以不开页，只把地址摆出来，由用户这一下点击来开。
    */
   const [openLink, setOpenLink] = useState<{
     name: string;
@@ -124,7 +121,7 @@ export function DevicePortForward({
   /**
    * 列举。
    *
-   * **设备离线时一个字节都不发**：声明存在被访问的那台设备上（上游决策 1），够不着
+   * **设备离线时一个字节都不发**：声明存在被访问的那台设备上，够不着
    * 就读不到那份声明，拨过去只是让一条注定失败的握手在池子里空转一遍。本站既有的
    * 同一条口径见 `enginePorts` 的探测（离线设备直接给理由，不拨号）。已经列出来的
    * 行照旧留着 —— 它们只是打不开，不是不存在。
@@ -171,7 +168,7 @@ export function DevicePortForward({
     void load();
   }, [load]);
 
-  /** 一次动作真的到了那台设备：此前记下的「够不着」就此作废。 */
+  /** 一次动作真的到了那台设备：先前记下的「够不着」就此作废。 */
   const markReached = useCallback(() => setUnreachable(false), []);
 
   /** 三种「不是这一次动作本身的错」在这里统一收口——都是打那台设备的动作用这条。 */
@@ -246,8 +243,7 @@ export function DevicePortForward({
 
   /**
    * 分配（或复用缓存的）这条映射的转发地址。「打开」「复制地址」共用这一条——第一次
-   * 用到任意一个都会走到这里分配一次，之后两个动作显示 / 复制的都是同一个串
-   * （规格「控制台界面」第一条）。
+   * 用到任意一个都会走到这里分配一次，之后两个动作显示 / 复制的都是同一个串。
    */
   const ensureAddress = useCallback(
     async (mapping: PortForwardMappingView): Promise<string> => {
@@ -390,7 +386,7 @@ export function DevicePortForward({
         setUnreachable(true);
         return;
       }
-      // 判定权威恒在设备侧(规格「映射与目标」决策 8):两个码都指着目标那一格,
+      // 判定权威恒在设备侧:两个码都指着目标那一格,
       // 但出路不同——一个换个目标,一个把写法改对。
       if (failure.kind === "targetTaken") {
         throw new Error(t("device.portForward.add.targetTaken"), {
@@ -433,7 +429,7 @@ export function DevicePortForward({
     >
       {/*
         取列表期间是**骨架**，不是一句「正在读取端口映射」：这一屏其余各处
-        （设备列表、展开区正文）早就是骨架，状态由占位形状自己说；再叠一句解释性
+        （设备列表、展开区正文）都是骨架，状态由占位形状自己说；再叠一句解释性
         的话既多一条要翻译的文案，又在数据落地时把内容顶下去。骨架自己 aria-hidden，
         「正在取」这件事由容器上的 aria-busy 说 —— 与 DeviceDetailSkeleton 同一套。
       */}
@@ -462,7 +458,7 @@ export function DevicePortForward({
           onOpen={handleOpen}
           onCopyAddress={handleCopy}
           // 离线时收起来的只有**新增入口**：它领向一张填完必然提交失败的表单。
-          // 已经列出来的那些行整行保留、只是打不开（上游规格「三种非常态」）。
+          // 已经列出来的那些行整行保留、只是打不开。
           onCreate={isOffline ? undefined : handleCreate}
           onToggleEnabled={handleToggle}
           onRemove={handleRemove}

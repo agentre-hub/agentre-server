@@ -128,7 +128,7 @@ func (s *relayStub) ResolveTarget(ctx context.Context, accountID int64, target s
 	return s.ConnectClient(ctx, accountID, target)
 }
 
-// 票据认得出账号，而目标由通道自己声明（决策 10）：URL 上不再有 daemon_fingerprint，
+// 票据认得出账号，而目标由通道自己声明：URL 上不再有 daemon_fingerprint，
 // 两者在通道开通那一刻汇合。
 func TestRelayClientAcceptsSessionTicketFromSubprotocol(t *testing.T) {
 	testutils.Redis(t)
@@ -274,7 +274,7 @@ func TestRelayEndpointsRequireDeviceJWTAndDaemonRenewsOnHeartbeat(t *testing.T) 
 		t.Fatal("daemon frame did not reach the forwarding seam")
 	}
 	// 上面那个 ping 刚续过一次,紧跟着的这一帧因此被节流掉:在线态续期挂在心跳上,
-	// 不再逐帧重复(逐帧那次给每帧多加两次串行 Redis 往返,而转发就跑在读循环上)。
+	// 不逐帧重复(逐帧会给每帧多加两次串行 Redis 往返,而转发就跑在读循环上)。
 	// 节流本身由 TestRelayDaemonThrottlesOnlineRenewalAcrossFrames 单独钉住。
 	select {
 	case <-stub.renewed:
@@ -840,7 +840,7 @@ func newRelayServerWithDeps(
 }
 
 // newRelayServerWithAccountChan 换掉账号信号那一路的实现：中继客户端连接现在同时
-// 承载保留通道上的账号信号（决策 13），所以它是这个端点装配的一部分。
+// 承载保留通道上的账号信号，所以它是这个端点装配的一部分。
 func newRelayServerWithAccountChan(
 	t *testing.T, svc relay_svc.RelaySvc,
 	accountChan accountchan_svc.AccountChanSvc,
@@ -962,10 +962,10 @@ func (d *daemonRegistrations) await(t *testing.T, fingerprint string) {
 // relayWait 是这个包里「等一件本该立刻到达的事」的统一死线：一帧转发、一条登记、
 // 一行日志。它只是上限，不是任何用例的正常耗时。
 //
-// 取 10s 而不是原先散落各处的 2s：这些都是 wall-clock，CI 的双核 runner 上
-// goroutine 被挤开就会超时。但要说清楚，间歇红的**根因不是它**——真正的原因是
-// daemon 握手完成与服务端登记完之间那段窗口，现在由 daemonRegistrations 挡住
-// (见 channel_test.go)。放宽只是给慢机器留余量，不指望它治竞态：一条等不到的
+// 取 10s：这些都是 wall-clock，CI 的双核 runner 上
+// goroutine 被挤开就会超时。它只给慢机器留余量，不治竞态：
+// daemon 握手完成与服务端登记完之间那段窗口由 daemonRegistrations 挡住
+// (见 channel_test.go)。一条等不到的
 // 帧，等 2 秒和等 10 秒一样红。
 //
 // 代价：真卡住的用例要 10 秒才报出来。刻意不动的是那些「断言某件事不该发生」的
@@ -1025,8 +1025,8 @@ func TestRelayDaemonClosesWhenAccountBannedAfterConnect(t *testing.T) {
 	requireRelayPeerAlive(t, keptDaemon, "封一个账号不能踢掉另一个账号的连接")
 }
 
-// 封禁要立即断开这个账号已经建好的中继连接，在**每个**副本上，而不是等各自的 15 秒心跳
-// （决策 15）。封禁提交后发一条「复查连接」信号，挂着这个账号连接的副本收到就当场重跑
+// 封禁要立即断开这个账号已经建好的中继连接，在**每个**副本上，而不是等各自的 15 秒心跳。封禁提交后
+// 发一条「复查连接」信号，挂着这个账号连接的副本收到就当场重跑
 // 连接守卫——判据还是那一份，所以闸门仍放行时信号什么都不断。
 //
 // 两个副本共用一份 miniredis（账号通道的 Pub/Sub），信号从第三个客户端发出，就像封禁落在

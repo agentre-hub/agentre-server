@@ -3,7 +3,7 @@
  *
  * 画这一格的是共享包的 `MessageMeta`，两端同一份组件；它靠 `liveTurn` 才开表
  * （`transcript-row-view` 里 `useNow(liveTurn != null)` 那条 200ms 心跳）。桌面端
- * 从 `chat-streams-store` 上摘出这份计时交给它，本站此前一样都不交 —— 于是耗时
+ * 从 `chat-streams-store` 上摘出这份计时交给它；本站不交的话，耗时
  * 只有终态帧 `durationMs` 一条来路，**一轮跑完才出数**，跑的过程里那一格是死的。
  *
  * 这一组从页面进：轮次由中继的实时信号开起来，时钟由 `Date` 推进，断言的是用户

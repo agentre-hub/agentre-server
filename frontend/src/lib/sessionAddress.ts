@@ -1,5 +1,5 @@
 /**
- * 会话的地址（规格 2026-09-17-chat-session-url「Address contract」）。
+ * 会话的地址。
  *
  * 一条会话只有 `/chat/:conversationId` 这一个入口：身份就是全局唯一的
  * conversation_id，已保存的会话凭它就认得出承载机器（账号镜像那一行的

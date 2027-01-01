@@ -242,7 +242,7 @@ func TestProjectTranscriptFrames_MergedTextSurvivesEscaping(t *testing.T) {
 // 合并出来的那一段正文,时刻取这一段**第一**帧 —— 与 seq 取最后一帧刻意相反。
 //
 // 两个字段回答的不是同一个问题:seq 是「调用方接着从哪读」(取第一帧会让随后每条实时
-// 帧都被判成跳号,见 dropCursorAboveHighWater 那条注释记的事故),时刻是「这条消息什么
+// 帧都被判成跳号,见 dropCursorAboveHighWater 那条注释),时刻是「这条消息什么
 // 时候开始的」(取最后一帧会让一段跑了两分钟的回答显示成它结束的那一刻)。
 func TestProjectTranscriptFrames_MergedRunTakesTheFirstFramesCreatetime(t *testing.T) {
 	first := ev(1, "text_delta", "我把")

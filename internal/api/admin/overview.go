@@ -1,4 +1,4 @@
-// 后台概览的契约（规格 2026-12-03「概览」）。
+// 后台概览的契约。
 package admin
 
 import "github.com/cago-frame/cago/server/mux"
@@ -65,7 +65,7 @@ type OverviewKeyStatus struct {
 
 // OverviewServiceResponse 是概览「服务」一块：服务端版本、最新发布、数据库与 Redis
 // 状态、公开地址、加密密钥状态、旧密钥把数与 GitHub 登录是否配好。只有状态，没有
-// 任何密钥、校验值或 OAuth 凭据（规格「隐私与安全」）。
+// 任何密钥、校验值或 OAuth 凭据。
 type OverviewServiceResponse struct {
 	Version      string            `json:"version"`
 	ReleaseCheck bool              `json:"release_check"`

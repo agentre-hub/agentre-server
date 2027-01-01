@@ -16,7 +16,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
 )
 
-// ReportFacts 收下调用方设备的整份情况上报（规格 2026-11-25「设备情况上报」）。
+// ReportFacts 收下调用方设备的整份情况上报。
 //
 // 上报的是哪台设备只由凭据决定：账号、设备号与形态取自鉴权中间件放进上下文的身份，
 // 请求体就是那份情况本身。路由组已经拒掉 cli 设备与个人 token；形态再由服务层判一次。

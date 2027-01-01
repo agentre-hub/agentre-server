@@ -192,7 +192,7 @@ func main() {
 			return git_repo_svc.EnsureUpstreamTokens(ctx)
 		})).
 		// 运行设置存库，因此必须排在迁移之后；装进进程内持有人并起刷新循环，
-		// 让所有副本在 10 秒内看到别处的保存（规格 2026-12-03 决策 9）。
+		// 让所有副本在 10 秒内看到别处的保存。
 		Registry(cago.FuncComponent(func(ctx context.Context, _ *configs.Config) error {
 			if err := setting_svc.Setting().Load(ctx); err != nil {
 				return err

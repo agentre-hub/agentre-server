@@ -28,7 +28,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
-// 概览（规格 2026-12-03「概览」）：四个统计、客户端版本分布、服务状态。三块各自
+// 概览：四个统计、客户端版本分布、服务状态。三块各自
 // 取数，某一块失败只影响那一块。
 
 type overviewRepos struct {
@@ -251,7 +251,7 @@ func TestService_ReportsDeploymentFactsWithoutAnySecret(t *testing.T) {
 		Github:       true,
 	}, got)
 
-	// 硬性约束（规格「隐私与安全」）：这一格只有状态，没有密钥、校验值或任何凭据。
+	// 硬性约束：这一格只有状态，没有密钥、校验值或任何凭据。
 	raw, err := json.Marshal(got)
 	require.NoError(t, err)
 	for name, secret := range map[string]string{

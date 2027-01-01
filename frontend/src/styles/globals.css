@@ -12,8 +12,8 @@
       所以上面那句只能用文字描述，别贴原文。 */
 @import "tailwindcss" source(none);
 @import "tw-animate-css";
-/* 共享 UI 包的 design tokens。本站**不再声明任何同名 token**，包是唯一真源
-   （提交 c585856 起，守卫在 src/__tests__/design-token-contract.test.ts）。
+/* 共享 UI 包的 design tokens。本站**不声明任何同名 token**，包是唯一真源
+   （守卫在 src/__tests__/design-token-contract.test.ts）。
    下面几份都引 token，所以必须排在这条之后。 */
 @import "@agentre-hub/agentre-ui/tokens.css";
 /* 宿主外壳的基线：body 字体与底色、`border` 的默认色、可点元素的手型、滚动条
@@ -49,21 +49,21 @@
 @source not "../../node_modules/@agentre-hub/agentre-ui/src/**/*.test.tsx";
 @source not "../../node_modules/@agentre-hub/agentre-ui/src/**/__tests__/**";
 
-/* Tailwind v4 没有 darkMode: 'class' 配置项了，改成显式声明 dark 变体。
+/* Tailwind v4 没有 darkMode: 'class' 配置项，在这里显式声明 dark 变体。
    下面 `.dark { ... }` 那整块 token 靠这一行才生效——删掉它不会报错，
    只是深色模式静默失效。共享包的 ThemeProvider 负责把 .dark 挂到 <html> 上。 */
 @custom-variant dark (&:is(.dark *));
 
 /* 色值 token 全部来自共享包 `@agentre-hub/agentre-ui/tokens.css`（上面那条 import）。
-   本站**刻意不再声明任何同名 token**：此前这里复制了一份 34 个同名色值，值逐字节
-   相同，于是「两端同源」只存在于注释里——桌面端改了流不过来，而本仓守卫照样全绿。
-   现在包是唯一真源，`src/__tests__/design-token-contract.test.ts` 机械地拦住复制。
+   本站**刻意不声明任何同名 token**：复制一份的话「两端同源」只存在于注释里——
+   桌面端改了流不过来，而本仓守卫照样全绿。
+   包是唯一真源，`src/__tests__/design-token-contract.test.ts` 机械地拦住复制。
    真要分叉，去那份守卫的 DIVERGENCES 里显式登记理由（目前是空的）。 */
 
-/* JetBrains Mono，仅拉丁子集自托管（design decision 6）。正文仍是系统字体栈，
+/* JetBrains Mono，仅拉丁子集自托管。正文是系统字体栈，
    不自托管 Inter——两端肉眼差异很小，而这份产物要 //go:embed 进 Go 二进制，
    每 KB 都进镜像。等宽在这一屏有功能意义：user_code / 设备指纹 / platform·version
-   要等宽对齐，稿子的大号确认码还用到 600 字重，所以两档字重都留。
+   要等宽对齐，大号确认码还用到 600 字重，所以两档字重都留。
    文件取自 @fontsource/jetbrains-mono 5.3.0 的 latin-400 / latin-600 子集
    （OFL-1.1，见同目录 LICENSE），未带 unicode-range：这两个文件本身已经只含
    拉丁字形，没有其它子集可供浏览器挑选，加了也不改变行为。 */
@@ -85,18 +85,14 @@
     format("woff2");
 }
 
-/* Tailwind v4 的工具类由这里生成，取代了 v3 的 tailwind.config.ts。
-   **颜色的 --color-* 别名全部由共享包的 @theme inline 提供**，本站不再复制一份；
-   圆角四档同理——2026-08-19 撤销了本站那套 6/10/14 的分叉，改跟包的
-   calc(var(--radius) ± n) = 4/6/8/12，与桌面端同值。撤销的理由是它让**每一个共享
-   包组件**在本站都比桌面端圆约 1.7 倍：包的 MESSAGE_AVATAR_CLASS 是
+/* Tailwind v4 的工具类由这里生成。
+   **颜色的 --color-* 别名（含热力格子图的 --color-heat-*）全部由共享包的 @theme inline
+   提供**，本站不复制；圆角四档同理，跟包的 calc(var(--radius) ± n) = 4/6/8/12，与桌面端
+   同值。本站若分叉圆角，**每一个共享包组件**都会比桌面端更圆：包的 MESSAGE_AVATAR_CLASS 是
    `size-7 rounded-lg`，28px 配 14px 半径恰好是正圆，桌面端那里是个圆角方块。
    而 @theme inline 会把字面量编进工具类、不产出 --radius-* 自定义属性，
    所以一旦分叉就没法再按子树覆盖回来——包组件与本站组件只能一起圆或一起不圆。
-   这里因此只剩自托管等宽字体：热力格子图那五档 --color-heat-*（连同它们指向的
-   --heat-0…4 深浅值）2026-09 也从本站升进了共享包的 :root/.dark/@theme inline
-   ——活跃热力图不再是服务端独有的一屏，桌面端弹层成了第二个消费者，色阶因此
-   变成两端共用的 token，本站不再持有任何一条。
+   这里因此只剩自托管等宽字体。
    多写一条同名别名不会报错，只会让包里那条失效——所以别加回来。 */
 @theme inline {
   /* 字体命名空间是 --font-*，直接量声明即生成 font-mono 工具类；不像颜色
@@ -116,8 +112,8 @@
   }
 }
 
-/* 不定量进度条：连接中那条（规格 2026-08-21 决策 2），以及会话列表换范围在途
-   那条（IndexRefreshBar，弱网规格 2026-11-20 决策 5）——同一种「在取、量不出
+/* 不定量进度条：连接中那条，以及会话列表换范围在途
+   那条（IndexRefreshBar）——同一种「在取、量不出
    多久」，因此共用一份关键帧。
    写在这里而不是 `@theme` 的 --animate-*：那条命名空间生成的是
    `animate-<名字>` 工具类，而这两处都用 `animate-[...]` 的任意值语法直接引它
@@ -132,7 +128,7 @@
   }
 }
 
-/* 转录骨架的出场延迟（2026-09-07）。
+/* 转录骨架的出场延迟。
 
    骨架说的是「在等，而且等得值」。切一条对话时要等的是账号镜像那一趟 HTTP，
    局域网上 100ms 就回来了 —— 骨架在这 100ms 里铺满整条转录带再消失，读起来
@@ -150,7 +146,4 @@
   }
 }
 
-/* 可点元素的手型规则已经搬进包的 base.css，两端共用同一份。
-   本站那份逐字保留在了那里（含两处刻意的排除：禁用态不给手型、label 只在
-   里面是勾选框/单选框时才算可点）—— 桌面端此前没有这条，只靠包里每个按钮
-   自带 cursor-pointer，它自己写的 [role="button"] 覆盖不到。 */
+/* 可点元素的手型规则在包的 base.css 里，两端共用同一份。 */

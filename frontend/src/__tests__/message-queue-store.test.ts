@@ -1,6 +1,5 @@
 /**
- * 这个页面发出过哪几条，刷新之后仍要认得（规格 agentre 2026-12-24-shared-message-queue
- * 「未发送」）。
+ * 这个页面发出过哪几条，刷新之后仍要认得。
  */
 import * as ui from "@agentre-hub/agentre-ui";
 import {

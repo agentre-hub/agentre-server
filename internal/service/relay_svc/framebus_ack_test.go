@@ -72,7 +72,7 @@ func (h *commandLogHook) countMatching(name, substring string) int {
 // TestRedisForwarderDoesNotPollForDeliveryAcknowledgement 钉住这条性质:等一帧的
 // 投递回执**不产生任何**针对回执键的读命令。
 //
-// 从前的实现是 10ms 一次 GET,一帧最坏空转 500 次;而这条路径由 daemon 的读循环
+// 按 10ms 一次 GET 轮询的话,一帧最坏空转 500 次;而这条路径由 daemon 的读循环
 // 同步调用,于是每帧的等待时间直接成了单条 daemon 连接的吞吐上限。往返次数是这里
 // 真正的代价,它只能从「发出了哪些命令」上断言,断言返回值看不出区别。
 func TestRedisForwarderDoesNotPollForDeliveryAcknowledgement(t *testing.T) {
@@ -107,8 +107,8 @@ func TestRedisForwarderDoesNotPollForDeliveryAcknowledgement(t *testing.T) {
 }
 
 // TestRedisForwarderDeliveryAcknowledgementLeavesNoKeys 钉住回执用完即消失。
-// 从前每帧生成一个一次性回执键、命中后不删,只靠 TTL 自然过期:1000 帧/秒时
-// Redis 里常驻着几万个已经没人看的键。
+// 每帧生成一个一次性回执键、命中后不删,只靠 TTL 自然过期的话:1000 帧/秒时
+// Redis 里会常驻几万个已经没人看的键。
 func TestRedisForwarderDeliveryAcknowledgementLeavesNoKeys(t *testing.T) {
 	mini := miniredis.RunT(t)
 	clientA := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
@@ -142,7 +142,7 @@ func TestRedisForwarderDeliveryAcknowledgementLeavesNoKeys(t *testing.T) {
 
 // TestRedisForwarderIdleConsumerDoesNotBusyPoll 钉住空闲消费循环的命令速率。
 //
-// 从前这条循环每轮发一条 EXPIRE 再 XREADGROUP 阻塞 100ms,于是**每条 stream 每秒
+// 每轮发一条 EXPIRE 再 XREADGROUP 阻塞 100ms 的话,**每条 stream 每秒
 // 恒定 20 条命令**,与有没有业务流量无关。每个(账号,机器指纹,副本)只要有 websocket
 // 附着就跑一条,1000 台在线机器就是 2 万条命令/秒的地板噪音。
 //

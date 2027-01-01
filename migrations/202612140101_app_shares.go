@@ -1,19 +1,18 @@
 package migrations
 
-import (
-	"github.com/go-gormigrate/gormigrate/v2"
-	"gorm.io/gorm"
-)
-
-// appSharesMigration 新建应用分享表与网页内容快照表。
+// appShareBaseline 建应用分享与网页内容快照。
 //
-// DDL 须兼容 MySQL 8.4：不用 9.x 专有语法，字符集与排序规则与四份基线一致；
-// 所有不透明标识（kind / ref / device_fingerprint / prefix / status）统一用
-// utf8mb4_0900_bin 逐字节判等，device_fingerprint 与 devices.fingerprint 保持同宽同序。
-func appSharesMigration() *gormigrate.Migration {
-	statements := []string{
+// 不透明标识（kind / ref / device_fingerprint / prefix / status）逐字节判等，device_fingerprint
+// 与 devices.fingerprint 同宽同序。
+var appShareBaseline = baseline{
+	id: "202612140101",
+	tables: []string{
+		"app_shares",
+		"app_share_contents",
+	},
+	sql: []string{
 		`
-		CREATE TABLE app_shares (
+		CREATE TABLE IF NOT EXISTS app_shares (
 		  id                 bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
 		  user_id            bigint NOT NULL,
 		  kind               varchar(16) COLLATE utf8mb4_0900_bin NOT NULL,
@@ -38,7 +37,7 @@ func appSharesMigration() *gormigrate.Migration {
 		  KEY idx_app_shares_user_device (user_id, device_fingerprint)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
 		`
-		CREATE TABLE app_share_contents (
+		CREATE TABLE IF NOT EXISTS app_share_contents (
 		  id         bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
 		  share_id   bigint NOT NULL,
 		  user_id    bigint NOT NULL,
@@ -47,24 +46,5 @@ func appSharesMigration() *gormigrate.Migration {
 		  UNIQUE KEY uk_app_share_contents_share (share_id),
 		  KEY idx_app_share_contents_user (user_id)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
-	}
-	return &gormigrate.Migration{
-		ID: "202612140101",
-		Migrate: func(tx *gorm.DB) error {
-			for _, stmt := range statements {
-				if err := tx.Exec(stmt).Error; err != nil {
-					return err
-				}
-			}
-			return nil
-		},
-		Rollback: func(tx *gorm.DB) error {
-			for _, table := range []string{"app_share_contents", "app_shares"} {
-				if err := tx.Exec("DROP TABLE IF EXISTS " + table).Error; err != nil {
-					return err
-				}
-			}
-			return nil
-		},
-	}
+	},
 }

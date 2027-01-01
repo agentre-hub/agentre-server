@@ -206,7 +206,7 @@ export interface BrowserEngineSettingsMessages {
   noRunnableDeviceReason: string;
   /**
    * agentred 拿不到这个供应商的凭据租约（ErrCodeProviderLeaseUnavailable）：供应商测试与
-   * 模型发现报规格「凭据」一节的同一句原因，不露线上的英文原文。
+   * 模型发现报同一句原因，不露线上的英文原文。
    */
   providerLeaseUnavailableReason: string;
 }
@@ -301,10 +301,8 @@ function modelBody(input: Record<string, unknown>): ModelDTO {
 }
 
 /**
- * 单模型 PATCH（S3 端点）只带调用方实际给了的那几个字段——服务端按「带则替换、
- * 缺省保留」处理，其它模型与这一个模型未提的字段都不受影响。不再像旧
- * `updateModelBody` 那样拿当前值补全整条：那是给「发一整条 ModelDTO」这件事
- * 准备的，单模型端点不需要。
+ * 单模型 PATCH 只带调用方实际给了的那几个字段——服务端按「带则替换、
+ * 缺省保留」处理，其它模型与这一个模型未提的字段都不受影响，不需要拿当前值补全整条。
  */
 function modelPatchBody(
   input: Record<string, unknown>,
@@ -382,8 +380,7 @@ function configBody(input: Record<string, unknown>): Record<string, unknown> {
 
 /**
  * 新建：整份草稿已填好的字段照实发；config 只在这个类型确有独占设置时才带——全空即缺席，
- * 服务端新建行本来就以 {} 起手（engine_svc.newProfileDoc）。引擎配置没有设备与 CLI 路径
- * （规格 2026-11-25 决策 2）。
+ * 服务端新建行本来就以 {} 起手（engine_svc.newProfileDoc）。引擎配置没有设备与 CLI 路径。
  */
 function createProfileBody(
   input: Record<string, unknown>,
@@ -548,8 +545,8 @@ export function createBrowserEngineSettingsPorts(
   }
 
   /**
-   * 单模型写入端点（S3）。每一个都返回整个供应商，调用方据此刷新缓存——但请求体
-   * 只带这一个模型的字段，绝不带同供应商其它模型的数组（规格「模型开关」：启停/
+   * 单模型写入端点。每一个都返回整个供应商，调用方据此刷新缓存——但请求体
+   * 只带这一个模型的字段，绝不带同供应商其它模型的数组（启停/
    * 编辑单个模型只影响该模型，其它模型，含页面打开后其它设备新增或改动的，保持
    * 服务端当前值）。
    */
@@ -1081,7 +1078,7 @@ export function createBrowserEngineSettingsPorts(
     },
   };
 
-  // 写失败不露英文原文（规格 F5、G2）：超时、非 JSON 响应、断网换成当前语言的一句话，
+  // 写失败不露英文原文：超时、非 JSON 响应、断网换成当前语言的一句话，
   // 原值挂在 cause 上；服务端给的业务原因（ApiError）照旧原样交给包。
   for (const name of WRITE_PORTS) {
     const original = ports[name] as (...args: unknown[]) => Promise<unknown>;

@@ -16,7 +16,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 )
 
-// ServerOriginFingerprint 是服务端直写这些行时记的来源标识（决策 21）：**空串**，
+// ServerOriginFingerprint 是服务端直写这些行时记的来源标识：**空串**，
 // 因为这些行不来自任何一台机器。
 //
 // 空串空得出来：这一列建表时的缺省值就是空串，建表注释写明「空串 = 服务端直写」
@@ -70,10 +70,9 @@ func WriteRow(ctx context.Context, userID int64, row *sync_entity.SyncObject) er
 // MergeFields 把这次请求涉及的键合进原载荷，**其余的键原样留下**。
 //
 // 必须走 map[string]any 往返，不能解进一个 Go 结构体：sync_objects 是整行
-// last-write-wins（前置规格决策 4 把字段级合并列为非目标），任何结构体都只声明得出
+// last-write-wins，没有字段级合并，任何结构体都只声明得出
 // 这一侧当下认识的键，解进去再 marshal 回来就把别的键——桌面端新版本刚加的、
-// 本轮没人读的——静默抹掉了。这不是假想的失误：此前照着读路径的结构体写写路径，
-// 差点把 skills_json 抹掉。
+// 这一侧没人读的（如 skills_json）——静默抹掉了。
 //
 // 例外只有成员的执行设置 engine：它是一个嵌套对象，浏览器每次只改其中一块（引擎卡、在哪跑、
 // 技能授权），所以按子键合进原对象，没提到的子键同样留下。
@@ -147,8 +146,8 @@ func KeysOf(fields map[string]any) []string {
 	return slices.Sorted(maps.Keys(fields))
 }
 
-// NewSyncID 给服务端直写的新行分配同步标识：与桌面端同一种形状（ULID，
-// 前置规格决策 3），单调时钟源 + 加密随机熵，两个副本同时新建也不会撞。
+// NewSyncID 给服务端直写的新行分配同步标识：与桌面端同一种形状（ULID），
+// 单调时钟源 + 加密随机熵，两个副本同时新建也不会撞。
 func NewSyncID(nowMs int64) string {
 	return ulid.MustNew(ulid.Timestamp(time.UnixMilli(nowMs)), rand.Reader).String()
 }

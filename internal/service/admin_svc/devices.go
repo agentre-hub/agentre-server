@@ -12,7 +12,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/release_svc"
 )
 
-// DeviceQuery 是后台设备清单的筛选条件与分页窗口（规格 2026-12-03「设备」）。Page 从
+// DeviceQuery 是后台设备清单的筛选条件与分页窗口。Page 从
 // 1 开始；Size 为 0 取缺省（50），超过上限（100）按上限。Kind/Status 是 HTTP 的取值，
 // 空串表示全部。
 type DeviceQuery struct {
@@ -53,7 +53,7 @@ type DeviceVersionCount struct {
 }
 
 // LatestRelease 是最新发布版本。Known=false 涵盖「没开版本检查」「还没有过一次成功
-// 拉取」「读缓存失败」——三种情形都不标旧版本（规格 2026-12-03「概览」）。
+// 拉取」「读缓存失败」——三种情形都不标旧版本。
 type LatestRelease struct {
 	Known   bool
 	Version string
@@ -77,7 +77,7 @@ const (
 	adminDevicePresenceCap = 5000
 )
 
-// Devices 交出后台设备清单的一页（规格 2026-12-03「设备」）。版本分布与最新发布不
+// Devices 交出后台设备清单的一页。版本分布与最新发布不
 // 跟着筛选条件走：页面上要用完整的版本列表做筛选项，标旧版本也要看全站的最新发布。
 func (s *adminSvc) Devices(ctx context.Context, q DeviceQuery) (DevicePage, error) {
 	page, size := devicePaging(q.Page, q.Size)

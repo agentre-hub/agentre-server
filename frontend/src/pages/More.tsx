@@ -25,7 +25,7 @@ const ROW =
   "flex min-w-0 items-center gap-3 rounded-lg px-3 outline-none hover:bg-field-fill-hover focus-visible:focus-outline-inset";
 const FROM_MORE = phoneOpenedFrom(MORE_PATH);
 
-/** 手机「更多」：账号、没放上底部菜单的页、主题与语言（规格 2026-12-23）。 */
+/** 手机「更多」：账号、没放上底部菜单的页、主题与语言。 */
 export default function More() {
   const { t } = useTranslation();
   if (!useIsMobile()) return <Navigate to={HOME_PATH} replace />;

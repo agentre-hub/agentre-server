@@ -26,7 +26,7 @@ const CID = "11111111-1111-7111-8111-111111111111";
 /**
  * 一条假 socket。
  *
- * 它现在收发的是**信封**（决策 10：一条连接多条通道），而这一族用例问的是通道
+ * 它现在收发的是**信封**（一条连接多条通道），而这一族用例问的是通道
  * 里面那一层 RPC，所以信封在这里拆开：`sent` 只收载荷，通道开通那一帧（目标声明）
  * 不计——它是连接那一层的事，`relay-socket-count` 与服务端的通道用例各自守着它。
  */
@@ -240,7 +240,7 @@ describe("RelayClient Protobuf RPC boundary", () => {
     // access log / history / Referer（见 relayUrl.ts）。
     expect(protocols).toEqual(["agentre-protobuf", "agentre.bearer.jwt"]);
 
-    // 通道开通那一帧声明的就是这台机器（决策 10/11）。
+    // 通道开通那一帧声明的就是这台机器。
     expect(socket.target).toBe("machine:fp-daemon");
 
     const list = client.request(rpcMethods.sessionList, {});
@@ -354,13 +354,12 @@ describe("RelayClient Protobuf RPC boundary", () => {
     await expect(pending).resolves.toMatchObject({ sessions: [] });
   });
 
-  // Given 0.2.0 把帧分成两级：预览帧（逐 token 增量，不带 seq、不入转录）与持久帧
+  // Given 帧分成两级：预览帧（逐 token 增量，不带 seq、不入转录）与持久帧
   // （块级，带 seq）。持久文本块投影出来的还是 text_delta，载荷是**整段**文本，而
   // 本站的归约器对 text_delta 一律追加。
   // When 一条预览帧到达；
-  // Then 它不能进转录 —— 否则同一段话被追加两次（桌面端实测过的
-  // "onetwoonetwothreefourfive"）。本站暂时整条丢掉预览帧：正文因此按块刷新而不是
-  // 逐 token，但它是对的；逐 token 呈现要单开一条预览通道，那是另一轮。
+  // Then 它不能进转录 —— 否则同一段话被追加两次（"onetwoonetwothreefourfive"
+  // 这种）。预览帧走自己的那条通道。
   it("routes preview frames to their own port so the transcript is not appended twice", async () => {
     const events: unknown[] = [];
     const previews: unknown[] = [];
@@ -443,7 +442,7 @@ describe("RelayClient Protobuf RPC boundary", () => {
       ]),
     );
   });
-  // Given daemon 现在会在客户端要的一轮开始时先发一条 turnStarted（seq 1）；
+  // Given daemon 会在客户端要的一轮开始时先发一条 turnStarted（seq 1）；
   // When 本轮第一条事件跟在它后面（seq 2）到达；
   // Then 开始帧投给 onTurnStarted，事件照常交付 —— 序号闸门必须把开始帧也算进游标。
   //
@@ -892,9 +891,8 @@ describe("RelayClient Protobuf RPC boundary", () => {
   // 结束、自主续轮的起/事件/止）；When 补齐把这一页翻成中间形状再投递；Then 六种
   // 都要落到各自那一口。
   //
-  // 这一条是「按形态穷举」的守卫，不是又一条用例：上面那条 run-result-done 的红
-  // 之所以能长期存在，正是因为补齐路径此前只被 textDelta 一种形态测过。少了这条，
-  // 另外三种自主续轮的形态仍然是同一个坑，只是还没有人踩到。
+  // 这一条是「按形态穷举」的守卫，不是又一条用例：只测 textDelta
+  // 一种形态的话，其余形态漏接了也不会红。
   it("catches up every RpcNotification shape a durable frame can hold", async () => {
     const events: unknown[] = [];
     const done: unknown[] = [];
@@ -1120,8 +1118,7 @@ describe("运行中发的消息经中继回来的那几帧", () => {
  * `durableFromProtobuf` 是这三份终态帧投影里的第三份（另两份是实时的
  * `decodeNotification` 与 server 镜像的 `wireview.doneView`），一样是逐字段手写的。
  * 漏一格的表现只在**刷新之后**看得见：实时那一轮 meta 是全的，页面一刷、同一条
- * 消息从补齐路径重建出来，耗时就掉回 0.0s、首字与速率整行消失。2026-08-31 在一台
- * 内网 http 部署上就是这么撞出来的。
+ * 消息从补齐路径重建出来，耗时就掉回 0.0s、首字与速率整行消失。
  */
 describe("catch-up 的终态帧", () => {
   it("给定补齐页里的终态帧带本轮统计，当补齐，则一格都不丢", async () => {
@@ -1191,8 +1188,8 @@ describe("catch-up 的终态帧", () => {
 
 describe("RelayClient 通道级失败", () => {
   /*
-    规格「按对话寻址 · 失败按通道隔离」：单条通道的目标不存在 / 离线 / 转发失败
-    改由通道开通应答里的可区分错误码作答，「客户端据此只把那一条通道标为不可达」。
+    单条通道的目标不存在 / 离线 / 转发失败由通道开通应答里的可区分错误码作答，
+    客户端据此只把那一条通道标为不可达。
 
     「标为不可达」有两层，缺一不可：
       1. 状态要说实话。`reconnecting` 在这个宿主里的意思是「有人正在重试」
@@ -1201,9 +1198,6 @@ describe("RelayClient 通道级失败", () => {
          「正在重连」上，而那条对话其实已经死了。
       2. 它必须重开得起来。用户按「重新连接」走的是 pool.reconnect → 换 socket，
          而被关掉的这条通道已经不在连接的通道表里了，换 socket 带不回它。
-
-    RED 之前：handleChannelClosed 置 reconnecting 且没有任何重开路径，于是这条对话
-    在这个标签页里永久死亡，而横幅还在说它在重试。
   */
   it("把被服务端关掉的通道标为不可达，而不是谎称还在重连", async () => {
     const { client, socket } = setup();
@@ -1226,7 +1220,7 @@ describe("RelayClient 通道级失败", () => {
     await vi.waitFor(() =>
       expect(socket.sent.length).toBeGreaterThanOrEqual(1),
     );
-    // 目标声明永远是一条通道的第一帧（决策 10）。
+    // 目标声明永远是一条通道的第一帧。
     expect(new TextDecoder().decode(socket.sent[0])).toBe(
       machineTarget("fp-daemon"),
     );
@@ -1239,9 +1233,9 @@ describe("RelayClient 通道级失败", () => {
     存在；服务端因此判死这条通道：一帧 -32012（转发失败）+ 一帧空载荷。
 
     这一档与「目标不存在 / 不许寻址」不是同一件事，所以不能共用「不再重试」那条
-    结论：机器还在、账号也没变，缺的只是一条新通道，而它下一秒就开得起来。此前
-    这里一律落到 disconnected，于是用户看到的是「连接断了，已经不再自动重试」——
-    而唯一能走的路是刷新整页（联调机 2026-09-08 实测）。
+    结论：机器还在、账号也没变，缺的只是一条新通道，而它下一秒就开得起来。
+    落到 disconnected 的话，用户看到的是「连接断了，已经不再自动重试」，
+    唯一能走的路是刷新整页。
 
     重试排上了，`reconnecting` 这句话才是真的（use-relay.ts 的状态注释：它的意思
     是「有人正在重试」）。**没带码的那种关闭仍旧落 disconnected** —— 那时谁也说不
@@ -1394,7 +1388,7 @@ describe("RelayConnection 的重连退让", () => {
     const sockets: BinarySocket[] = [];
     const delays: number[] = [];
     const timers: Array<() => void> = [];
-    // 拨号超时（E3：不开不关的拨号也要落回退避）是另一只表，这组只量退让的节奏。
+    // 拨号超时（不开不关的拨号也要落回退避）是另一只表，这组只量退让的节奏。
     const DIAL_TIMEOUT = 987_654;
     vi.spyOn(globalThis, "setTimeout").mockImplementation(((
       fn: () => void,
@@ -1427,7 +1421,7 @@ describe("RelayConnection 的重连退让", () => {
     };
   }
 
-  // 退让本身的纪律在后台时看得最清楚：可见时的第一次重拨不等退避（决策 2），见下面那几条。
+  // 退让本身的纪律在后台时看得最清楚：可见时的第一次重拨不等退避，见下面那几条。
   it("连上之后立刻被断开不算一次成功，退让继续增长", async () => {
     setVisibility("hidden");
     const { sockets, delays, fire, connection } = connectionWithSockets();
@@ -1464,7 +1458,7 @@ describe("RelayConnection 的重连退让", () => {
   });
 
   /*
-    决策 2：页面可见时意外断线，第一次重拨不等退避；之后失败照旧退避。退避是为了
+    页面可见时意外断线，第一次重拨不等退避；之后失败照旧退避。退避是为了
     不在服务端出问题时猛拨，可见时那一次立即重试不改变这个性质——但只能是「一次」：
     连上就断的循环里每次都立即重拨，就成了每秒猛拨。
   */

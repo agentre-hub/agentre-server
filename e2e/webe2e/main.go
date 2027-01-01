@@ -95,7 +95,7 @@ func fixtureTables() []fixtureTable {
 		// 留在专库里，账号却已经不存在了。
 		{"webauthn_credentials", `DELETE FROM webauthn_credentials WHERE user_id = ?`, `SELECT count(*) FROM webauthn_credentials WHERE user_id = ?`},
 		// port_forward_links（设备基线 202612010102）也没有指向 users 的外键，同一个理由：
-		// 不在这里删一次，前缀行就永久留在专库里（本轮已实证一轮 run 留下 5 行残留）。
+		// 不在这里删一次，前缀行就永久留在专库里。
 		{"port_forward_links", `DELETE FROM port_forward_links WHERE user_id = ?`, `SELECT count(*) FROM port_forward_links WHERE user_id = ?`},
 		// 应用分享与网页内容同样没有指向 users 的外键，清理时需显式按 user_id 回收。
 		{"app_share_contents", `DELETE FROM app_share_contents WHERE user_id = ?`, `SELECT count(*) FROM app_share_contents WHERE user_id = ?`},
@@ -215,8 +215,8 @@ type stores struct {
 }
 
 // openStores 解析 seed / cleanup 共用的三件套（--dsn / --run-id / redis），连上
-// MySQL 与 Redis 并各 ping 一次。两处前奏此前逐字重复，漏掉一次 ping 的后果是
-// 后面每个查询各报一次「连不上」。
+// MySQL 与 Redis 并各 ping 一次。漏掉一次 ping 的后果是后面每个查询
+// 各报一次「连不上」。
 func openStores(name, runIDUsage string, args []string) (*stores, error) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	dsn := fs.String("dsn", os.Getenv("WEBE2E_DSN"), "MySQL DSN")

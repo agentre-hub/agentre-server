@@ -30,7 +30,7 @@ const (
 	expireBatchSize = 500
 	maxExpireBatch  = 20
 	// inboxAutomationScanLimit 是「收件箱里还有事件的那些自动化」每轮扫多少条。自动化已经
-	// 删除的事件要尽早丢掉（规格「删除自动化：收件箱里未处理的事件丢弃」），但这条扫描不该
+	// 删除的事件要尽早丢掉，但这条扫描不该
 	// 把全库一次读进内存；一轮清不完，下一轮接着清。
 	inboxAutomationScanLimit = 500
 )
@@ -235,8 +235,8 @@ func (s *inboxSvc) Ack(ctx context.Context, in AckInboxInput) error {
 // 没变，重跑的那一轮因此不会写第二条记录。
 func (s *inboxSvc) Expire(ctx context.Context) (InboxExpiryResult, error) {
 	var total InboxExpiryResult
-	// 先清掉已删除自动化的遗留事件：它们既不该占着事件上限，也不该等到 24 小时后才消失
-	// （规格「删除自动化」）。这一步不写运行记录——那条自动化已经打不开了。
+	// 先清掉已删除自动化的遗留事件：它们既不该占着事件上限，也不该等到 24 小时后才消失。这一步不写
+	// 运行记录——那条自动化已经打不开了。
 	dropped, err := s.dropDeletedAutomations(ctx)
 	if err != nil {
 		return total, err
@@ -491,7 +491,7 @@ type inboxGroup struct {
 }
 
 // groupByAutomation 按自动化分组，组内保持 LockExpired 交回的先后（按 expires_at）。同一条
-// 自动化在一批里只写一条「已过期」记录（规格「一次运行」的合并语义）。
+// 自动化在一批里只写一条「已过期」记录。
 func groupByAutomation(events []*automation_entity.InboxEvent) []inboxGroup {
 	index := make(map[string]int)
 	var groups []inboxGroup

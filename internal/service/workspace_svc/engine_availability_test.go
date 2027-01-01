@@ -11,7 +11,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 )
 
-// 引擎配置编辑框「各设备上」（规格 2026-11-25「引擎配置」）：不带成员约束、不带项目，按账号
+// 引擎配置编辑框「各设备上」：不带成员约束、不带项目，按账号
 // 设备顺序逐台判这份配置能不能跑，并带上那台设备上报的该运行时版本。
 func TestEngineProfileAvailability_GivenProfile_ThenEveryDispatchDeviceInAccountOrderWithVersion(t *testing.T) {
 	f := newDispatchFixture(t)

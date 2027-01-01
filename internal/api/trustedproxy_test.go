@@ -18,8 +18,7 @@ import (
 
 // setTrustedProxies 装一份只有可信代理名单不同的运行设置，用完装回去。
 //
-// 名单是后台可改的运行设置（规格 2026-12-03「设置」·网络），不再是
-// server.trusted_proxies 那份装配期配置。
+// 名单是后台可改的运行设置，不是装配期配置。
 func setTrustedProxies(t *testing.T, proxies []string) {
 	t.Helper()
 	prev := runtimesettings.Current()

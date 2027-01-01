@@ -98,7 +98,7 @@ func TestDaemonsOnline_GivenSeveralMachines_ThenOnePipelineAnswersAsIsDaemonOnli
 	assert.Equal(t, singleOnline(ctx, svc, 7, fingerprints), got)
 }
 
-// Given 登记会过期（R20：无人续期即离线）；Then 批量读取同样认过期，与逐台读取相同。
+// Given 登记会过期（无人续期即离线）；Then 批量读取同样认过期，与逐台读取相同。
 func TestDaemonsOnline_GivenARegistrationExpired_ThenThatMachineIsOffline(t *testing.T) {
 	ctx := context.Background()
 	svc, mini, _ := newPresenceRelay(t)

@@ -52,14 +52,14 @@ export const KNOWN_ERRORS = [
 /**
  * 后端信封业务码 → 通行密钥登录这条路上的 err 码。
  *
- * 规格「通行密钥 · 失败」：「challenge 过期或不匹配、origin 不在允许列表、凭证
+ * 「challenge 过期或不匹配、origin 不在允许列表、凭证
  * 不属于任何可用账号、认证器被用户取消、计数器回退——每一种给各自的错误码与
  * 文案，不压成一句「登录失败」」。后端确实给了各自的码，但那是信封里的**数字**
  * （`{code,msg,data}` 的 code），进不了 URL 的 err 参数——err 参数是小写标识符。
  * 这张表就是那一次翻译：不翻，所有非取消的失败都会并成一条。
  *
- * user_banned 复用 GitHub 那条路已有的码与文案：闸门排在建立会话之前（规格
- * 「账号闸门 · 登录路径」），两条登录路径上被封账号读到的该是同一句话。
+ * user_banned 复用 GitHub 那条路已有的码与文案：闸门排在建立会话之前，两条登录路径上被封账号读到的
+ * 该是同一句话。
  */
 const CODE_TO_ERR: ReadonlyArray<readonly [number, string]> = [
   [PASSKEY_LOGIN_CODES.PasskeyChallengeInvalid, "passkey_challenge_invalid"],
@@ -159,20 +159,20 @@ export default function Login() {
    * 「我已阅读并同意」勾没勾。
    *
    * 不落盘、不预勾、不记上一次：同意是**这一次**登录时做出的表示，不是账号上的
-   * 一个设置。此前这里是一句「继续即表示你同意」的旁白，把同意藏进点登录这个
-   * 动作的副作用里 —— 用户没有表示过任何东西，我们却当他表示了。
+   * 一个设置。「继续即表示你同意」这类旁白把同意藏进点登录这个
+   * 动作的副作用里 —— 用户没有表示过任何东西，不能当他表示了。
    */
   const [consented, setConsented] = useState(false);
   /**
-   * 没勾同意就点了登录。手机上按钮始终可点（决策 14）：禁用的按钮读不出原因，
-   * 指尖点了没反应。点下去不发起登录，只把勾选框点亮并在旁边说原因。桌面宽度的
-   * 交互不变（规格 Hard invariants）：那里按钮仍在勾选前禁用。
+   * 没勾同意就点了登录。手机上按钮始终可点：禁用的按钮读不出原因，
+   * 指尖点了没反应。点下去不发起登录，只把勾选框点亮并在旁边说原因。桌面宽度
+   * 按钮在勾选前禁用。
    */
   const [consentMissed, setConsentMissed] = useState(false);
   const consentHintId = useId();
   /**
    * 已经把浏览器交给 GitHub 去授权。整页跳转要等网络，弱网下这段时间页面纹丝不动，
-   * 用户会以为没点上而再点（I26）：进等待态、按钮不可再点。
+   * 用户会以为没点上而再点：进等待态、按钮不可再点。
    */
   const [githubPending, setGithubPending] = useState(false);
   // 从 GitHub 点系统返回会命中 bfcache，页面连同这个 state 原样复活：不解除就永远卡在等待。
@@ -308,7 +308,7 @@ export default function Login() {
       data-testid="login-consent"
       className={cn(
         "flex items-start gap-2.5 text-left",
-        // 手机：整行至少 44px、垂直居中；点行内任何非控件处都勾选（J4）。
+        // 手机：整行至少 44px、垂直居中；点行内任何非控件处都勾选。
         mobile && "min-h-11 items-center",
       )}
       onClick={mobile ? onConsentRowClick : undefined}

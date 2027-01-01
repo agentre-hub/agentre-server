@@ -18,7 +18,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 )
 
-// device_pref 是一台设备的账号级偏好（规格 2026-11-25「设备页」）：AgentredFingerprint 装设备
+// device_pref 是一台设备的账号级偏好：AgentredFingerprint 装设备
 // 指纹（账号内自然键，sync_svc.hasNaturalKey），正文是 syncwire.DevicePrefPayload
 // {labels, sort_order}。控制台没有「这台电脑」，也没有本机优先开关——设备顺序就是账号顺序，
 // 共享派发函数（workspace_svc 的派发计划）读的是同一份。

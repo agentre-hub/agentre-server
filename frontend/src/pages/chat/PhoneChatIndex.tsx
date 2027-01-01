@@ -66,8 +66,8 @@ import {
 } from "@/pages/chat/phoneRows";
 
 /**
- * 手机首页的滚动位置，按「范围 + 筛选」记（规格 2026-11-05「首页」返回恢复；2026-11-25
- * D5：换筛选不能冲掉别的筛选的位置，「全部」滚到 1082 → 进行中 → 回全部要回到 1082）。
+ * 手机首页的滚动位置，按「范围 + 筛选」记（换筛选不能冲掉别的筛选的位置：「全部」
+ * 滚到 1082 → 进行中 → 回全部要回到 1082）。
  *
  * 打开一条对话时这一屏整个让给详情（Chat 在手机上不留第二栏），列表的 DOM 随之卸掉；
  * 返回时把位置放回去。模块级而不是组件状态：卸掉的组件留不住任何东西。
@@ -76,7 +76,7 @@ import {
 const scrollMemory = new Map<string, number>();
 
 /**
- * 刚打开的那一行（D5）：返回列表时焦点回到它。同样要跨组件卸载，所以放模块里；
+ * 刚打开的那一行：返回列表时焦点回到它。同样要跨组件卸载，所以放模块里；
  * 回焦一次就清掉，不会在之后无关的重绘里再抢焦点。
  */
 let lastOpenedRow: string | null = null;
@@ -85,7 +85,7 @@ let lastOpenedRow: string | null = null;
 const LEAVE_MS = 200;
 
 /**
- * 本地数据换成新数据的那一刻（规格 2026-11-25 决策 A5）。
+ * 本地数据换成新数据的那一刻。
  *
  * 旧样子的那批行在 `stale` 期间一直记着；`stale` 落下时与新的一批比一次：多出来的
  * 行淡入，走掉的行原地淡出、`LEAVE_MS` 之后拿掉，其余行就是原来那几个节点。
@@ -139,12 +139,12 @@ export interface PhoneChatIndexProps {
   /** 这一范围的结论到了没有。没到时摆骨架。 */
   settled: boolean;
   /**
-   * 换了范围（范围 / 筛选 / 搜索）、新的还没回来，`rows` 是上一范围的旧行（弱网规格
-   * 2026-11-20 决策 5）：留在原位变淡、仍点得开，列表 aria-busy，筛选条下出细进度条。
+   * 换了范围（范围 / 筛选 / 搜索）、新的还没回来，`rows` 是上一范围的旧行：
+   * 留在原位变淡、仍点得开，列表 aria-busy，筛选条下出细进度条。
    */
   refreshing?: boolean;
   /**
-   * 摆着的是本机存储里上次的样子（规格 2026-11-25 决策 A5）：行上的实时标记（等你 /
+   * 摆着的是本机存储里上次的样子：行上的实时标记（等你 /
    * 运行中 / 出错）与页头的在线点置灰，直到新数据到达。
    */
   stale?: boolean;
@@ -176,11 +176,11 @@ export interface PhoneChatIndexProps {
   onDelete: (row: MirrorIndexRow) => void;
   onSave: (row: MirrorIndexRow) => void;
 
-  /** 一条都没有、也没在搜/筛时的出口（规格「空态」）。 */
+  /** 一条都没有、也没在搜/筛时的出口。 */
   hasOnlineMachine: boolean;
   onFindOnMachine: () => void;
   /**
-   * 设备名单**已知**且一台都没有（首次使用，J1）：主按钮换成「添加设备」。名单还没
+   * 设备名单**已知**且一台都没有（首次使用）：主按钮换成「添加设备」。名单还没
    * 到、或取数失败时不传 / 传 false——空数组说不出是「没有设备」还是「还不知道」。
    */
   noDevice?: boolean;
@@ -394,13 +394,13 @@ export function PhoneChatIndex({
     [counts, t],
   );
 
-  // 搜索态是一层浮层（D1）：系统返回先退出搜索，不离开页面。
+  // 搜索态是一层浮层：系统返回先退出搜索，不离开页面。
   const closeSearch = () => {
     onSearchChange("");
     setSearchOpen(false);
   };
   useBackDismiss(searchOpen, closeSearch);
-  // 「取消」把搜索框连同触发它的 🔍 一起卸掉了，焦点会落到 body（D5）：退出后
+  // 「取消」把搜索框连同触发它的 🔍 一起卸掉了，焦点会落到 body：退出后
   // 把焦点交给重新出现的 🔍。首次渲染就在搜索态（搜索词还在）时不抢焦点。
   const searchButtonRef = useRef<HTMLButtonElement>(null);
   const wasSearchOpen = useRef(searchOpen);
@@ -409,7 +409,7 @@ export function PhoneChatIndex({
     wasSearchOpen.current = searchOpen;
   }, [searchOpen]);
 
-  // 长按菜单是一层浮层（D1）：开着时系统返回只关菜单、停在原页。菜单自己不进历史，
+  // 长按菜单是一层浮层：开着时系统返回只关菜单、停在原页。菜单自己不进历史，
   // 由包的 onMenuOpenChange 告知开关，宿主登记记号；返回键里把 menuOpen 置 false，
   // 包随之关掉那一个菜单。同一时刻只会有一行的菜单开着，状态记行键即可。
   const [menuRowKey, setMenuRowKey] = useState<string | null>(null);
@@ -439,7 +439,7 @@ export function PhoneChatIndex({
       draft: drafts.get(conversationDraftKey(row.conversationId)),
       pending: outbox.get(row.conversationId),
     });
-    // 长按「停止这一轮」后这一行立即写「正在停止…」，直到它不再是运行中（F2）。
+    // 长按「停止这一轮」后这一行立即写「正在停止…」，直到它不再是运行中。
     const stopping =
       stoppingRows.has(row.conversationId) &&
       row.lifecycleState === SessionLifecycle.running;
@@ -506,7 +506,7 @@ export function PhoneChatIndex({
           renderLink={renderLink}
           menuOpen={menuRowKey === row.key}
           onMenuOpenChange={(open) => onRowMenuOpenChange(row.key, open)}
-          // 长按时这一行浮起来，菜单贴着它（规格「长按」）；长按不弹系统的链接预览。
+          // 长按时这一行浮起来，菜单贴着它；长按不弹系统的链接预览。
           className="px-4 select-none [-webkit-touch-callout:none] data-[state=open]:relative data-[state=open]:z-10 data-[state=open]:bg-raised data-[state=open]:shadow-overlay"
           onStopTurn={afterMenuClosed(stopTurnOf(row))}
           onFilterAgent={afterMenuClosed(filterAgentOf(row))}
@@ -540,7 +540,7 @@ export function PhoneChatIndex({
       </div>
     );
   } else if (rows.length === 0 && loadFailed) {
-    // 原因与出口经分类（规格 G1、G2）：502 / 门户页说「服务暂时不可用（状态码）」，
+    // 原因与出口经分类：502 / 门户页说「服务暂时不可用（状态码）」，
     // 401 的出口是重新登录——重试只会再得一个 401。原文不上屏。
     const failure =
       loadError === undefined
@@ -628,7 +628,7 @@ export function PhoneChatIndex({
     );
   } else {
     body = (
-      // 换范围在途时整块变淡但不禁用：旧行照样点得开（决策 5）。
+      // 换范围在途时整块变淡但不禁用：旧行照样点得开。
       <div
         data-testid="chat-phone-rows"
         className={cn(

@@ -13,7 +13,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 )
 
-// 自定义单价的上行（规格 2026-12-22-token-usage「单价」）：账号内自然键由服务端从载荷算出，
+// 自定义单价的上行：账号内自然键由服务端从载荷算出，
 // 不合法的单条拒收，同一个键最后一次为准，删除是墓碑。
 
 func priceItem(syncID, payload string) PushItem {

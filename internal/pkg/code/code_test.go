@@ -36,7 +36,7 @@ func TestT_GivenExplicitLanguage_ThenResolvesInThatLanguage(t *testing.T) {
 		i18n.T(i18n.WithLanguage(context.Background(), "en"), DeviceNotFound))
 }
 
-// 英文包如今会被取到（middleware.Language，agrctl 点名 en）：任一语言包里登记过的码，
+// 英文包会被取到（middleware.Language，agrctl 点名 en）：任一语言包里登记过的码，
 // 两种语言都要有文案。只遍历中文包时，一个只写了英文的码在默认（中文）路径上取回空串
 // 而不被发现；漏一个，对应那一端拿到的就是空的 msg。
 func TestT_GivenEitherLanguage_ThenEveryRegisteredCodeResolvesInBoth(t *testing.T) {

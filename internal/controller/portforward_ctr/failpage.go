@@ -13,14 +13,11 @@ import (
 
 // 这个文件是本仓**唯一**的服务端渲染 HTML，也是唯一一处用户可见文案不走 t()。
 //
-// # i18n 豁免（规格 2026-09-09-console-port-forward-host 决策 8，射程由
-// 2026-09-09-console-forward-failure-pages 决策 8、2026-09-21-port-forward-subdomain
-// 「失败的呈现」扩到六张页）
+// # i18n 豁免
 //
 // AGENTS.md 第 3 条要求用户文案一律来自 t()。这六张页显式豁免，理由写在这里：
 //
-//   - 用户此刻在**转发地址自己的 origin 上**（曾经是 /fw/<设备>/<端口>/...，
-//     2026-09-21-port-forward-subdomain 决策 13 之后是 <前缀>.<base_domain>），不在 SPA
+//   - 用户此刻在**转发地址自己的 origin 上**（<前缀>.<base_domain>），不在 SPA
 //     路由里，四周没有控制台的外壳。跳到控制台的错误页会改掉地址栏，也会改掉「刷新」的
 //     语义——刷新之后重试的必须是原来那条转发地址，而不是错误页自己。
 //   - 本仓服务端渲染 HTML 无先例、无 i18n 通路：cago/pkg/i18n 只服务 JSON 错误信封，
@@ -35,7 +32,7 @@ import (
 //
 //   - 没有外部资源（CDN、字体、图片、脚本）。这一页的宿主是**被转发的那个应用**的源，
 //     控制台的静态资源在那里不一定拉得到，拉不到就只剩一张没样式的裸页。
-//   - 没有同源风险提示。那是规格「安全」一节唯一的记录处，界面上不常驻它（上游决策 13）。
+//   - 没有同源风险提示，界面上不常驻它。
 //   - 没有「正在读取…」这类解释性状态横幅。状态由两个出口本身表达。
 //   - 没有请求里的任何东西被回显：「刷新」用的是空 href（浏览器把它解析成当前地址），
 //     请求路径不会反射回页面里。唯一的变量是「目标连不上」三张页点名的那个目标——它
@@ -48,16 +45,15 @@ type failurePage struct {
 	heading string
 	// detail 说清下一步该做什么。不点名目标：设备没在回绝里说出目标时用它。
 	detail string
-	// namedDetail 非空表示这一页能把话说到具体的目标上（规格 2026-09-21-port-forward-
-	// subdomain「失败的呈现」：「<目标> 上没有服务在监听」「设备解析不了 <主机>」
+	// namedDetail 非空表示这一页能把话说到具体的目标上
+	// （「<目标> 上没有服务在监听」「设备解析不了 <主机>」
 	// 「<目标> 的证书没有通过校验」）。两个参数都已经 html 转义过。
 	namedDetail func(target, host string) string
 }
 
-// 六张页。**区别必须说得出来**（上游规格「失败与恢复」）：一张要去重新建映射、一张要去
+// 六张页。**区别必须说得出来**：一张要去重新建映射、一张要去
 // 把映射启用、三张「目标连不上」各自说清原因、一张要等机器回来。每一张都对应共享包
-// 已经判好的一种失败，本层不再自己猜（规格 2026-09-09-console-forward-failure-pages
-// 决策 3/4，三张「目标连不上」见 2026-09-21-port-forward-subdomain「失败的呈现」）。
+// 已经判好的一种失败，本层不自己猜。
 var (
 	// notDeclaredPage 是 portforwardhost.FailureNotDeclared：设备上没有这条映射。
 	// 措辞指向**控制台**——用户刚刚就是在这里建的映射，而他未必装了桌面端。
@@ -109,7 +105,7 @@ var (
 )
 
 // failurePages 是「哪几种失败值得一整张页」。六种都是用户**照着页面能做成一件事**的：
-// 去建映射、去启用、去起服务/查主机名/勾选忽略证书错误、去等机器（规格决策 5）。
+// 去建映射、去启用、去起服务/查主机名/勾选忽略证书错误、去等机器。
 var failurePages = map[portforwardhost.FailureKind]failurePage{
 	portforwardhost.FailureNotDeclared:       notDeclaredPage,
 	portforwardhost.FailureDisabled:          disabledPage,
@@ -119,7 +115,7 @@ var failurePages = map[portforwardhost.FailureKind]failurePage{
 	portforwardhost.FailureDeviceUnreachable: offlinePage,
 }
 
-// 其余三种给一句话（规格决策 6）：要么是瞬时的、要么用户无从下手，一整张页给不出比
+// 其余三种给一句话：要么是瞬时的、要么用户无从下手，一整张页给不出比
 // 一句话更多的东西——两个出口里「刷新」是它们唯一说得通的动作，而那正是浏览器自己
 // 就有的按钮。措辞仍是控制台自己的，不用共享包那份桌面端口径的默认值。
 var failureTexts = map[portforwardhost.FailureKind]string{
@@ -139,11 +135,10 @@ const incompleteText = "这次转发没有完成。刷新这一页重试。"
 // 绝对地址（见 ConsoleDevicesURL）。
 //
 // 它**只**在代理自己的失败上被调用：被转发应用自己的响应（含它自己答的 4xx/5xx）
-// 一个字节都不经过这里，这是共享包对宿主的承诺（上游规格
-// 2026-09-09-forward-failure-attribution 要求 1，已由真设备探针实测）。因此本层不按
+// 一个字节都不经过这里，这是共享包对宿主的承诺。因此本层不按
 // 状态码嗅探改写响应：状态码分不开「谁答的」，会把应用自己的 502 也改写掉。
 //
-// 状态码照用共享包为该种类选定的那一个：本轮不改任何一种失败的状态码。
+// 状态码照用共享包为该种类选定的那一个。
 //
 // 钩子不带任何请求态：代理按映射 id 缓存、跨请求共用，装在构造处的钩子必须对每一次
 // 请求都成立。
@@ -188,7 +183,7 @@ func namedDetail(page failurePage, target string) string {
 	return page.namedDetail(html.EscapeString(target), html.EscapeString(host))
 }
 
-// devicesPath 是控制台设备页的路径（规格「失败的呈现」的「回到设备」）。
+// devicesPath 是控制台设备页的路径。
 const devicesPath = "/devices"
 
 // ConsoleDevicesURL 是「回到设备」那个出口的地址：控制台的设备页，按 publicURL 拼成

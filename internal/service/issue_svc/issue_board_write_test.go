@@ -16,7 +16,7 @@ import (
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
-// ── 浏览器直写看板（规格 2026-08-27-issues-board-project-scope「`agentre-server` 端」）──
+// ── 浏览器直写看板──
 //
 // 三类看板对象走的是与组织面 / 项目面**完全同一条**写通道：账号级单调序列分配版本号、
 // 删除落墓碑、来源指纹记空串、写入范围只由鉴权上下文里的账号圈定。这些测试因此钉的是
@@ -125,7 +125,7 @@ func TestCreateIssue_GivenLabels_ThenEachLinkIsItsOwnSyncObject(t *testing.T) {
 }
 
 // 引用不到的标签当场拒：落下去就是一条指向不存在标签的关联，在每一台机器上
-// 都按 R2a 一直暂缓，用户只看到「这张卡同步不过去」。
+// 都一直暂缓，用户只看到「这张卡同步不过去」。
 func TestCreateIssue_GivenDanglingReferences_ThenRejected(t *testing.T) {
 	cases := map[string]IssueWriteInput{
 		"项目": {UserID: boardUser, Fields: map[string]any{
@@ -355,7 +355,7 @@ func TestDeleteIssue_ThenTheCardAndItsLabelLinksAreTombstoned(t *testing.T) {
 	assert.Equal(t, sync_entity.KindIssue, saved[0].Kind)
 }
 
-// 删除不复活（R6），跨账号取不到（Find 按（账号, 同步标识）取），类型不符与
+// 删除不复活，跨账号取不到（Find 按（账号, 同步标识）取），类型不符与
 // 「不存在」共用一个码——分开就等于给出一个跨账号的存在性探测器。
 func TestIssueWrites_GivenMissingDeletedOrForeignRow_ThenRefused(t *testing.T) {
 	t.Run("不存在或不属于本账号", func(t *testing.T) {
@@ -684,7 +684,7 @@ func TestDeleteIssue_ThenTheWholeCascadeIsOneTransaction(t *testing.T) {
 	assert.NotContains(t, allocatedInTx, false, "版本号也要取在事务里")
 }
 
-// ── 看板写入与设备上行的并发（问题 7）────────────────────────────────────────
+// ── 看板写入与设备上行的并发 ─────────────────────────────────────────────────
 //
 // 与 workspace_svc.UpdateOrgObject 同一条理由：「读 → 合并 → 写」必须同在写入的那个事务里、
 // 读带行锁。读在事务外时，设备在读与写之间推上来的那一版会被旧副本整行覆盖。替身因此
@@ -793,7 +793,7 @@ func TestBoardWrites_GivenRowTombstonedUnderTheLock_ThenRefusedAndRolledBack(t *
 	}
 }
 
-// 任务的设备（规格 2026-11-25「看板任务」）是一台参与派发的设备：账号下存活的桌面端或
+// 任务的设备是一台参与派发的设备：账号下存活的桌面端或
 // agentred。指不到、已撤销或是 cli 的指纹当场拒；空串是「不指定」，不核对。
 func TestCreateIssue_GivenDevice_ThenOnlyAnActiveDispatchDeviceIsAccepted(t *testing.T) {
 	for name, dev := range map[string]*device_entity.Device{

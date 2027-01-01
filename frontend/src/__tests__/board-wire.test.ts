@@ -16,7 +16,7 @@ import type { IssueBoardResponse } from "@/lib/issues";
 import { EMPTY_BOARD_QUERY } from "@agentre-hub/agentre-ui";
 
 /**
- * 看板宿主那一半的**纯翻译层**（规格 2026-08-27「`agentre-server` 端」）。
+ * 看板宿主那一半的**纯翻译层**。
  *
  * 共享包说的是数字 id（桌面端的本地自增主键），账号这一侧说的是同步标识。两者之间
  * 的换算与六个筛选条件翻成 query string 全在这里 —— 没有一行 React、没有一次
@@ -61,8 +61,7 @@ describe("board query string", () => {
     expect(params.get("project_sync_id")).toBe("proj-web");
   });
 
-  // 「今天」与自定义两档此前一次都没被调用过：把「今天」算成当下这一刻（而不是
-  // 当天零点），或者把自定义区间的两端调换，整套用例照样绿。
+  // 「今天」是当天零点而不是当下这一刻；自定义区间的两端也不能调换。
   it("turns 「今天」 into that day's midnight and leaves the upper end open", () => {
     const nowMs = new Date("2026-08-27T15:42:11").getTime();
     const midnight = new Date("2026-08-27T00:00:00").getTime();
@@ -146,7 +145,7 @@ describe("board query string", () => {
       toBoardQueryString(EMPTY_BOARD_QUERY, nowMs, registry()),
     );
 
-    // 决策 10「不给看板加排序」：没有第二种次序可选，也就没有一个要说的参数。
+    // 没有第二种次序可选，也就没有一个要说的参数。
     expect(params.has("sort")).toBe(false);
   });
 });
@@ -261,7 +260,7 @@ describe("response → view model", () => {
     // 未归属在表单里说的是 null，不是 0。
     expect(value.projectId).toBeNull();
     expect(ids.syncIdOf(value.assigneeAgentId ?? 0)).toBe("agent-a");
-    // 引擎配置与设备两项（规格 2026-11-25「看板任务」）：都可空，空 = 跟随成员 / 按派发规则。
+    // 引擎配置与设备两项：都可空，空 = 跟随成员 / 按派发规则。
     expect(ids.syncIdOf(value.engineProfileId ?? 0)).toBe("profile-1");
     expect(value.deviceFingerprint).toBe("fp-nuc");
     expect(value.llmProviderKey).toBe("p");

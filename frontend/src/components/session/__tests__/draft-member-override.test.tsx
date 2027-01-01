@@ -211,7 +211,7 @@ async function typeAndSend(text: string) {
   fireEvent.click(send);
 }
 
-describe("DraftSession: 新会话跟随成员覆盖值（规格 2026-12-10）", () => {
+describe("DraftSession: 新会话跟随成员覆盖值", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     await i18n.changeLanguage("zh-CN");

@@ -36,8 +36,8 @@ export interface EngineProvider {
 }
 
 /**
- * GET /v1/engine/profiles 的一行：引擎配置绑定的供应商 / 模型 / 默认档位（规格 2026-11-25
- * 决策 2）。字段名与 syncwire.EngineProfilePayload 一致。
+ * GET /v1/engine/profiles 的一行：引擎配置绑定的供应商 / 模型 / 默认档位。字段名与
+ * syncwire.EngineProfilePayload 一致。
  */
 export interface EngineProfile {
   sync_id: string;

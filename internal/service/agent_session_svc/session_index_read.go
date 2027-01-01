@@ -1,11 +1,10 @@
-// session_index_read.go 是「对话」页那个索引的读侧
-// （2026-08-19-session-index-pagination.md「索引读到什么」）：一次读取由**要哪一套组**
+// session_index_read.go 是「对话」页那个索引的读侧：一次读取由**要哪一套组**
 // （轴）、**要不要只看其中一组**（scope）、**位置与大小**（游标 / 每页 / 每组）与
 // **范围**（搜索词 / 状态筛选）四组正交的入参决定。
 //
-// 这一层是唯一认识「组」这个词的地方：仓储只谈自己的列（决策 1 把项目那一维留在这里，
-// 因为项目归属是拿 (指纹, cwd) 与账号项目树比出来的，决策 12），控制器只搬数据。
-// cwd 在这里参与比较后就地出局，一个字段都不往上传（R19）。
+// 这一层是唯一认识「组」这个词的地方：仓储只谈自己的列（项目归属是拿 (指纹, cwd)
+// 与账号项目树比出来的，所以项目那一维留在这里），控制器只搬数据。
+// cwd 在这里参与比较后就地出局，一个字段都不往上传。
 package agent_session_svc
 
 import (
@@ -36,7 +35,7 @@ const (
 	defaultIndexLimit = 50
 	maxIndexLimit     = 200
 	// defaultPerGroup / defaultTimePerGroup 是**不带 scope**时每组先给几条：分组轴
-	// 上组头吃掉纵向空间，时间轴没有组头因此可以多给（与桌面端同值，决策 4）。
+	// 上组头吃掉纵向空间，时间轴没有组头因此可以多给（与桌面端同值）。
 	defaultPerGroup     = 5
 	defaultTimePerGroup = 30
 	maxPerGroup         = 50
@@ -89,7 +88,7 @@ type SessionIndexQuery struct {
 	Axis SessionIndexAxis
 	// Scope 为空表示「要这个轴的全部组」。
 	Scope string
-	// Search 只按标题匹配（决策 8）。它是用户敲的字符，不是一段模式。
+	// Search 只按标题匹配。它是用户敲的字符，不是一段模式。
 	Search string
 	Filter SessionFilter
 	// ConversationID 非空时走精确认领：不分组、不分页。conversation_id 全局唯一，
@@ -120,7 +119,7 @@ type SessionIndexPage struct {
 	Items   []SavedSessionSummaryView
 	Cursor  string
 	HasMore bool
-	// Total 是**当前搜索与筛选下**账号里的条数，与已加载多少无关（决策 10）。
+	// Total 是**当前搜索与筛选下**账号里的条数，与已加载多少无关。
 	Total int64
 }
 
@@ -185,8 +184,8 @@ func baseQuery(in SessionIndexQuery) agent_session_repo.SummaryQuery {
 	return q
 }
 
-// projectAffinityKinds 是判一次项目归属要读的两类对象：位置（agentred 那条路，
-// 决策 12）与项目行本身（判对端报上来的标识还指不指得着一个活着的项目，决策 13）。
+// projectAffinityKinds 是判一次项目归属要读的两类对象：位置（agentred 那条路）与项目行本身（判对端
+// 报上来的标识还指不指得着一个活着的项目）。
 // 两类一次读齐——它们服务于同一个判定，分两次读只会多一次往返，还可能读到两个时刻。
 var projectAffinityKinds = []string{sync_entity.KindProject, sync_entity.KindProjectLocation}
 
@@ -195,7 +194,7 @@ type projectAffinity struct {
 	// byLocation 是账号项目树上的全部位置：(承载机器指纹, cwd) → 项目同步标识。
 	byLocation map[string]string
 	// liveProjects 是账号里还活着的项目同步标识。对端报上来的标识要先过这一关：
-	// 项目删了以后指着它的对话落回「随手对话」（决策 13），而不是变成一个只有标识、
+	// 项目删了以后指着它的对话落回「随手对话」，而不是变成一个只有标识、
 	// 没有名字的幽灵组。
 	liveProjects map[string]bool
 }
@@ -208,7 +207,7 @@ type projectAffinity struct {
 //     按项目本机路径现算的——而且它的本机路径存在另一张表（device_local_paths、按
 //     上报设备分命名空间）里，压根不在 byLocation 这份名单中。不认它的话，桌面端的
 //     每一条对话都只能落进「随手对话」。
-//   - agentred 不报项目，拿它的落地位置去跟账号项目树上的路径比（决策 12）。位置的
+//   - agentred 不报项目，拿它的落地位置去跟账号项目树上的路径比。位置的
 //     指纹那一半是**承载**这条对话的机器，不是发起端：目录长在承载机器上，账号项目
 //     树上的位置也是按 agentred 指纹配的。控制台派活时发起端是浏览器的中继标识，拿
 //     它去比的话，用户明明选了项目的对话一条都配不上位置。
@@ -235,8 +234,8 @@ func (a projectAffinity) projectOf(reported, machineFingerprint, cwd string) str
 // 折算成项目、把「某个项目」翻成一组位置、以及给行判项目归属。
 //
 // **位置只留还活着的项目那些**：项目行没了（删了 / 还没同步过来）而它的位置还在，
-// 是常态（删除的级联由另一端入队，路上有时差）。留着的话，报了这个标识的对话按
-// 决策 13 落回随手对话，落在它目录里的对话却被判进一个只有标识、没有名字的幽灵组
+// 是常态（删除的级联由另一端入队，路上有时差）。留着的话，报了这个标识的对话
+// 落回随手对话，落在它目录里的对话却被判进一个只有标识、没有名字的幽灵组
 // ——同一个不存在的项目两种答案。在这里筛掉，下游三处就都不必再各判一次活性。
 func (s *sessionReadSvc) projectLocations(ctx context.Context, userID int64) (projectAffinity, error) {
 	rows, err := sync_repo.SyncObject().ListByKinds(ctx, userID, projectAffinityKinds)
@@ -294,7 +293,7 @@ func splitLocationKey(key string) agent_session_repo.SummaryLocation {
 }
 
 // liveProjectSyncIDs 是账号里还活着的项目标识，供未归项目那一组的判据用
-// （报了名单外标识的那些也是未归，决策 13）。排序固定：这份名单进 SQL 语句文本，
+// （报了名单外标识的那些也是未归）。排序固定：这份名单进 SQL 语句文本，
 // map 的遍历序会让同一次查询每次拼出不一样的语句（查询缓存、日志与测试断言都跟着抖）。
 func (a projectAffinity) liveProjectSyncIDs() []string {
 	return slices.Sorted(maps.Keys(a.liveProjects))
@@ -429,7 +428,7 @@ func (s *sessionReadSvc) SessionIndex(ctx context.Context, in SessionIndexQuery)
 		return SessionIndexPage{}, i18n.NewError(ctx, code.InvalidParameter)
 	}
 
-	// 按对话标识精确认领（决策 13）：要的不是一页，因此不分组、不排序也不限条数。
+	// 按对话标识精确认领：要的不是一页，因此不分组、不排序也不限条数。
 	if in.ConversationID != "" {
 		rows, err := agent_session_repo.Summary().ListSummariesPage(
 			ctx, agent_session_repo.SummaryPageQuery{SummaryQuery: base})
@@ -506,7 +505,7 @@ func (s *sessionReadSvc) pageOf(
 }
 
 // axisSkeleton 摆出这个轴的全部组：每组的身份、它在当前范围下的真数、以及先给的那
-// 几条。只摆有对话的组——空组不在本轮范围内。
+// 几条。只摆有对话的组，空组不摆。
 //
 // 每组的头几条各是一次查询。组数由账号里的项目 / Agent / 机器数决定（个位到几十），
 // 这条代价换来的是每组各自的真数与「查看全部 N」能真的翻完那一组。
@@ -615,7 +614,7 @@ func (s *sessionReadSvc) projectGroupSpecs(
 		return nil, err
 	}
 	// SQL 只数得出判据，折算成项目在这里：报了项目的按它报的算，没报的拿位置去比，
-	// 同一个项目的两拨合到一起，哪一头都对不上的进「未归项目」（决策 12 / 13）。
+	// 同一个项目的两拨合到一起，哪一头都对不上的进「未归项目」。
 	byProject := map[string]int64{}
 	var unassigned int64
 	for _, c := range counts {
@@ -641,7 +640,7 @@ func (s *sessionReadSvc) projectGroupSpecs(
 	return specs, nil
 }
 
-// viewsOf 把镜像行变成索引一行的材料，顺带就地判项目归属（决策 12）。
+// viewsOf 把镜像行变成索引一行的材料，顺带就地判项目归属。
 //
 // 一行都没有、或没有任何一行带得出项目归属的判据（cwd 与对端报的项目标识都空）时
 // 不去查那两份名单：那次查询的结果只可能被用来判归属，没有判据就没有可判的东西。
@@ -691,7 +690,7 @@ func (s *sessionReadSvc) viewsOf(
 				Person: r.OriginPerson,
 			}
 		}
-		// Cwd 只在这里参与一次比较，判完立刻出局——它本身永不进入 View（R19）。
+		// Cwd 只在这里参与一次比较，判完立刻出局——它本身永不进入 View。
 		view.ProjectSyncID = affinity.projectOf(r.ProjectSyncID, r.MachineFingerprint, r.Cwd)
 		out = append(out, view)
 	}
@@ -736,7 +735,7 @@ var presenceProbe = relay_svc.DaemonsOnline
 //
 // 判据不在这里重写：attentionExpr 住在 agent_session_repo 那一侧，索引的 chip 与这颗
 // 角标因此必然是同一批行。在这里另写一遍 `WaitingForInput == true` 会让两者在下一次
-// 判据演化时悄悄分家 —— 2026-09-04 之前正是这样：chip 改判据的那一轮，侧栏没跟上。
+// 判据演化时悄悄分家。
 func (s *sessionReadSvc) AttentionCounts(
 	ctx context.Context, userID int64,
 ) (agent_session_repo.AttentionCounts, error) {

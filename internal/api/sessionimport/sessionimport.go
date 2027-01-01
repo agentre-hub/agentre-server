@@ -1,10 +1,9 @@
-// Package sessionimport 定义「导入本地会话」那三个端点的请求与响应
-// （规格 2026-08-26 的远端一半）。
+// Package sessionimport 定义「导入本地会话」那三个端点的请求与响应。
 //
 // # 为什么这三个响应带得动 cwd
 //
 // 账号镜像那一族（internal/api/agentsession、internal/api/workspace）有一条硬不变量
-// R19：项目路径与工作目录不出现在任何发往浏览器的响应里，而且由那两个包的守卫
+// 项目路径与工作目录不出现在任何发往浏览器的响应里，而且由那两个包的守卫
 // 反射深走地守着。本包**故意**在守卫之外：导入的第一维筛选问的就是工作目录，
 // 候选清单靠它才认得出「哪一条是我要的那条」——挑不了一个看不见的值，与项目设置
 // 「机器与路径」那一处收窄同理（见 internal/api/workspace 上它自己的注释）。
@@ -40,7 +39,7 @@ type CandidateItem struct {
 	Backend           string `json:"backend"`
 	ProviderSessionID string `json:"provider_session_id"`
 	Title             string `json:"title,omitempty"`
-	// Cwd 是这份转录记的工作目录，见包注释：它是 R19 在本包上的显式例外。
+	// Cwd 是这份转录记的工作目录，见包注释：路径不下发，这里是显式例外。
 	Cwd       string `json:"cwd,omitempty"`
 	StartedAt int64  `json:"started_at,omitempty"`
 	EndedAt   int64  `json:"ended_at,omitempty"`
@@ -132,7 +131,7 @@ type RunRequest struct {
 	DeviceID int64  `json:"device_id" binding:"required"`
 	Backend  string `json:"backend" binding:"required,max=64"`
 	Locator  string `json:"locator" binding:"required,max=4096"`
-	// ConversationID 是浏览器为这条对话铸的全局标识（决策 1）。
+	// ConversationID 是浏览器为这条对话铸的全局标识。
 	ConversationID string `json:"conversation_id" binding:"required,uuid"`
 	// AgentSyncID 是这条会话挂在哪个 Agent 名下（账号级标识）。空 = 不挂。
 	AgentSyncID string `json:"agent_sync_id" binding:"omitempty,max=255"`

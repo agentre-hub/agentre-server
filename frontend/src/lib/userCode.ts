@@ -19,7 +19,7 @@ export const CODE_LENGTH = 6;
  *
  * 名字里是「解析」而不是「归一化」：它同时是一道闸和一个格式化器。归一化听着
  * 像总能给出一个结果，而它的主业之一是**拒绝**——长度不对、含字母表外字符都
- * 返回 null，二者都按就地校验处理（spec「失败路径」），不发请求；通过的那些
+ * 返回 null，二者都按就地校验处理，不发请求；通过的那些
  * 还会被重排成 `ABC-DEF`，入参 `ABCDEF` 与出参并不是同一个串。
  */
 export function parseUserCode(input: string): string | null {

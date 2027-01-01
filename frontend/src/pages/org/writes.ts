@@ -71,7 +71,7 @@ export function deleteAgent(syncId: string): Promise<OrgWriteResponse> {
   return post("/v1/workspace/org/agents/delete", { sync_id: syncId });
 }
 
-// ---------- 新建超时后认「刚提交的那条」（规格 F5）----------
+// ---------- 新建超时后认「刚提交的那条」----------
 
 /**
  * 多条同时符合时取最新的：这两份读里没有 created_at，新建的排在同级末尾，

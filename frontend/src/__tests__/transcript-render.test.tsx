@@ -17,9 +17,8 @@ import "@/i18n";
 /**
  * 转录正文由共享包 `@agentre-hub/agentre-ui` 渲染后的行为守卫。
  *
- * 改之前这个组件把助手消息塞进 `<p>`、把工具入参塞进裸 `<pre>` —— 而它当时
- * **一条渲染用例都没有**，所以换成共享组件时没有任何测试变红。这份用例把那段
- * 空白补上，锁住「正文走共享渲染器」这件事本身。
+ * 锁住「正文走共享渲染器」这件事本身，而不是把助手消息塞进 `<p>`、把工具入参塞进
+ * 裸 `<pre>`。
  *
  * 输入刻意是 **wire 事件帧**而不是手搓的消息对象：本站真实的输入就是帧，
  * 归约与渲染合起来才是「用户看到什么」。中间那层单独的单元测试在
@@ -43,15 +42,14 @@ describe("Transcript", () => {
       f({ kind: "text_delta", text: "hello **world**" }),
     );
 
-    // <strong> 存在才说明 markdown 真的跑了；此前是 `<p>{text}</p>`，
-    // 星号会原样显示给用户。
+    // <strong> 存在才说明 markdown 真的跑了；`<p>{text}</p>` 会把
+    // 星号原样显示给用户。
     expect(container.querySelector("strong")?.textContent).toBe("world");
   });
 
   it("给定用户消息含 markdown 记号，当渲染，则与助手消息一样解析成 markdown", () => {
-    // 本站此前刻意让用户消息保持字面量（理由是「用户输入的原样就是它的意思」），
-    // 而桌面端一直按 markdown 渲染 —— 包里的 MessageBody 对所有 text 块一视同仁，
-    // 没有按角色分支。接入共享渲染器时对齐到桌面端那一侧。
+    // 用户消息同样按 markdown 渲染，与桌面端一致 —— 包里的 MessageBody 对所有
+    // text 块一视同仁，没有按角色分支。
     const { container } = renderFrames(
       f({ kind: "user_message", text: "a **b** c" }),
     );
@@ -84,8 +82,7 @@ describe("Transcript", () => {
    * 如果不明显大于消息内部的行距，读者就分不出「这还是刚才那条」还是「换人了」。
    *
    * 桌面端 chat.tsx:rowWrapperPad 是 `isLastRowOfMessage ? pb-7 : pb-2.5`
-   * （28px / 10px）。本站此前是一律 space-y-3（12px）—— 两档压成一档，
-   * 于是整段转录糊成一片。
+   * （28px / 10px）。两档压成一档的话，整段转录会糊成一片。
    */
   it("给定一条助手消息摊成多行，当渲染，则消息内用 pb-2.5、消息末行用 pb-7", () => {
     const { container } = renderFrames(
@@ -119,11 +116,9 @@ describe("Transcript", () => {
   });
 
   /**
-   * 这一组钉住的是本轮修掉的那个症状本身。
-   *
-   * 此前记账帧（usage / runtime_status / context_window_updated /
-   * tool_permission_resolved）会各自铺成一张「未知事件」JSON 卡，**并且**每铺
-   * 一张就切一次消息段 —— 于是一轮助手被劈成好几条，各自长出一个头像 +
+   * 记账帧（usage / runtime_status / context_window_updated /
+   * tool_permission_resolved）不能各自铺成一张「未知事件」JSON 卡：每铺
+   * 一张就切一次消息段，一轮助手会被劈成好几条，各自长出一个头像 +
    * 「Assistant」抬头，而那些卡又不在包的对话列里。
    */
   it("给定一轮里夹着记账帧，当渲染，则不出现「未知事件」卡，一轮仍是一条消息", () => {
@@ -140,7 +135,7 @@ describe("Transcript", () => {
 
     expect(container.textContent).not.toContain("Unknown");
     expect(container.textContent).not.toContain("usage");
-    // 一条消息 = 一个头像抬头。此前这里会是四条。
+    // 一条消息 = 一个头像抬头。
     expect(screen.getAllByText("Assistant").length).toBe(1);
   });
 
@@ -164,7 +159,7 @@ describe("Transcript", () => {
    * 都还是 shell 的，卡片只凭 overlay 的 origin=agrctl 认出来。落库之后那张卡投影成帧
    * 只剩一条 subagent_done 快照（agentre internal/pkg/transcript/projection.go），
    * 镜像转录页（/v1/agent-sessions/transcript）把这一帧送下来，这里就该画成卡；
-   * 少了它就只是一行普通的 Bash —— 那正是镜像投影曾经削掉它时用户看到的样子。
+   * 镜像投影削掉它的话，就只是一行普通的 Bash。
    */
   it("给定 agrctl send 升级的 shell 调用带 subagent_done 快照，当渲染，则画成子代理卡而不是 Bash 行", () => {
     const shell = f({
@@ -201,9 +196,8 @@ describe("Transcript", () => {
   });
 
   /**
-   * 本站自渲染的块曾经横在对话列外面：包的内容列是 `max-w-measure`（720px），
-   * 本站那些块是外层容器的整宽（768px），左右各探出去一截。现在没有本站自渲染的
-   * 块了，所以每一行都该在包的列里。
+   * 包的内容列是 `max-w-measure`（720px），外层容器是 768px；本站没有自渲染的块，
+   * 所以每一行都该在包的列里，不左右各探出去一截。
    */
   it("给定各种形态混在一段里，当渲染，则每一行都在包的对话列内", () => {
     const { container } = renderFrames(
@@ -228,9 +222,8 @@ describe("Transcript", () => {
   /**
    * 「这一轮还在跑」的三点。
    *
-   * 此前这里恒为 false，理由写在 `Transcript.tsx` 的文件头：「本站没有流式增量
-   * 渲染，live 系列 props 恒为静态空值」。那句话对**正文**成立（中转事件流是
-   * 到一条画一条），对**指示器**不成立：三点说的是「对端还在生成」，与正文是不是
+   * live 系列 props 恒为静态空值只对**正文**成立（中转事件流是到一条画一条），
+   * 对**指示器**不成立：三点说的是「对端还在生成」，与正文是不是
    * 一帧一帧长出来无关。少了它，用户发完一条消息后对着一段不动的转录，分不清是
    * 在跑还是发丢了。
    *
@@ -348,9 +341,8 @@ describe("Transcript 的行缓存", () => {
  * 增量投影与行缓存必须合起来仍然渲染出最新正文。
  *
  * 两者各自都有用例，但各自都看不见对方：transcript-frames 那份只断言消息对象的
- * 引用，这份此前一直用 `reduceFrames` 现造消息（每次都是新对象，缓存必然 miss，
- * 等于没开缓存）。真正的线上组合是「投影器保持引用稳定 + 包按消息对象缓存行」，
- * 那条路径此前没有任何用例走过。
+ * 引用，用 `reduceFrames` 现造消息则每次都是新对象、缓存必然 miss，等于没开缓存。
+ * 真正的线上组合是「投影器保持引用稳定 + 包按消息对象缓存行」，这一组走的是它。
  */
 describe("增量投影 + 行缓存", () => {
   it("逐帧追加时,转录渲染的是最新正文而不是缓存里的旧行", () => {
@@ -435,8 +427,8 @@ describe("流式正文的增量渲染", () => {
 /**
  * 行虚拟化。
  *
- * 一条长对话有上千行，此前全部常驻 DOM：内存与每次强制同步布局（详情页的钉底
- * effect 每帧要读一次 scrollHeight）都按行数线性增长。开窗之后只挂视口内的那些。
+ * 一条长对话有上千行，全部常驻 DOM 的话，内存与每次强制同步布局（详情页的钉底
+ * effect 每帧要读一次 scrollHeight）都按行数线性增长。所以只挂视口内的那些。
  *
  * 回落是有意的，而且与详情页「够不够一屏」那条 effect 同一条原则：量不出视口高度
  * 时那是**「不知道」而不是「视口为零」**——判成后者会一行都画不出来。jsdom 里没有
@@ -551,10 +543,9 @@ describe("转录的行虚拟化", () => {
 /**
  * 一轮的 meta（模型 · ↑↓ · 首字 · 耗时 · 速率）。
  *
- * 画这一行的 `TranscriptMessageMeta` 一直就是共享包的 —— 本站从来没有自己的一份。
- * 它此前全是空值，是因为数据没上过 wire：模型只在终态帧 `runtime.runResultDone`
- * 上（`usage` 帧根本没有这个字段），计时由 agentred 就着它扇出的同一条事件流量出
- * 来。宿主把那一帧压成一条空的 `done` 标记，于是 meta 恒为「模型 —、耗时 0.0s」。
+ * 画这一行的 `TranscriptMessageMeta` 是共享包的。模型只在终态帧 `runtime.runResultDone`
+ * 上（`usage` 帧没有这个字段），计时由 agentred 就着它扇出的同一条事件流量出来。
+ * 宿主若把那一帧压成一条空的 `done` 标记，meta 就恒为「模型 —、耗时 0.0s」。
  *
  * 这一组从**帧**进（本站真实的输入就是帧），钉住那条链路真的通到了像素。
  */
@@ -595,8 +586,8 @@ describe("Transcript 的一轮 meta", () => {
 
   /**
    * 一轮还在跑时终态帧还没来 —— 而这一轮用的是哪个模型，本站此刻就知道（底栏那颗
-   * pill 正显示着它）。桌面端把它作为 `fallbackModel` 交给行渲染器，本站此前不交，
-   * 于是流式期间模型那一格是空的，等 done 到了才「跳」出一个名字。
+   * pill 正显示着它）。与桌面端一样把它作为 `fallbackModel` 交给行渲染器，
+   * 不交的话流式期间模型那一格是空的，等 done 到了才「跳」出一个名字。
    */
   it("给定还没收到终态帧，当渲染，则模型退到会话此刻钉的那一个", async () => {
     render(
@@ -615,8 +606,8 @@ describe("Transcript 的一轮 meta", () => {
  * 每条消息头上的时间。
  *
  * 这一侧的转录是从帧现折的,时刻只能由帧带来 —— 桌面端读的是自己库里的
- * chat_messages.createtime,浏览器没有那张表。此前帧上根本没有这一格,于是共享包
- * 的 `formatHHmm(0)` 返回空串,控制台上每条消息都没有时间,而同一条对话在桌面端有。
+ * chat_messages.createtime,浏览器没有那张表。帧上缺这一格时共享包
+ * 的 `formatHHmm(0)` 返回空串,消息就没有时间。
  */
 describe("Transcript 的时间戳", () => {
   it("给定帧带 createtime，当渲染，则消息头上出这条消息开始的 HH:mm", () => {
@@ -656,11 +647,9 @@ describe("Transcript 的时间戳", () => {
 /**
  * 上游重试提示。
  *
- * 这一侧此前**根本画不出它**：`Transcript` 里 `liveRetry` 写死 `null`，理由（当时
- * 写在文件头上）是「中转事件流没有已落库/未落库那条分界」。可那条分界管的是
- * `liveBlocks` —— 正文块归谁；retry 从来不落块，它是转录末行那张卡，两件事被
- * 一句话捆在了一起。结果是 agentre 上游连不上时，桌面端有一张转着圈的黄卡说
- * 「Retrying 1/3」，控制台这边转录一动不动，用户分不清是在重试还是发丢了。
+ * 中转事件流没有已落库/未落库那条分界，但那条分界管的是 `liveBlocks` —— 正文块归谁；
+ * retry 不落块，它是转录末行那张卡，所以 `liveRetry` 照样要给。写死 `null` 的话上游
+ * 连不上时转录一动不动，用户分不清是在重试还是发丢了。
  *
  * 提示本身由共享包的 `reduceSessionState` 算（帧的寿命规则在那里，两个宿主同一份）；
  * 这一层负责的只有两件事：**挂在哪一行**、**此刻还信不信这一轮在跑**。
@@ -725,7 +714,7 @@ describe("Transcript 的重试提示", () => {
 });
 
 /*
-  弱网规格 2026-11-20 决策 12：自己刚发出去、回声还没到的那一条站在转录**里面**，
+  自己刚发出去、回声还没到的那一条站在转录**里面**，
   三点挂在它之后 —— 回声一到，正式那条落在同一格上，不换位置、不出两条。宿主把
   那一格画成什么由它自己给（发送中的虚线气泡），行模型与测量照旧归这里。
 */
@@ -756,7 +745,7 @@ describe("Transcript 的发送中那一格", () => {
     );
 
     const node = screen.getByTestId("sending-node");
-    // 包那一行不再画：同一句话不出两遍。
+    // 包那一行不画：同一句话不出两遍。
     expect(screen.queryByText("刚发的")).toBeNull();
     // 其余消息照旧。
     expect(screen.getByText("上一轮说完了")).toBeTruthy();

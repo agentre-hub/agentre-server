@@ -1,4 +1,4 @@
-// 全站设备清单契约（规格 2026-12-03「设备」「概览 · 客户端版本」）。
+// 全站设备清单契约。
 package admin
 
 import "github.com/cago-frame/cago/server/mux"

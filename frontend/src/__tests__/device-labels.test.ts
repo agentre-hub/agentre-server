@@ -4,7 +4,7 @@ import { deviceLabelLookup } from "@/lib/devices";
 import type { DeviceItem } from "@/lib/devices";
 
 /**
- * 控制台自己算标签时只走这一个入口（规格 2026-11-30「同名设备」）：
+ * 控制台自己算标签时只走这一个入口：
  * 名称是账号名（备注名优先），后缀来自**整份**名单 —— 收窄名单不改变名字。
  *
  * 同名分组、加哪种后缀这套算法归共享包（packages/agentre-ui/src/device/device-label），

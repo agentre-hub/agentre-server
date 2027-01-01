@@ -14,7 +14,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 )
 
-// ── 账号模式 agrctl 的成员模型 / 力度覆盖（规格 2026-12-10「agrctl」）──────────
+// ── 账号模式 agrctl 的成员模型 / 力度覆盖──────────
 //
 // 读：get agent 带上存着的覆盖、它对**生效**引擎配置适不适用，以及成员这一层之后实际跑的
 // 值（模型换回 server 侧的数字 id，供应商默认是 0）。

@@ -299,7 +299,7 @@ func TestBan_GivenTheAuditFails_ThenTheTransactionRollsBackAndNothingIsRevoked(t
 }
 
 // 封禁提交之后叫每个副本立即复查这个账号已经建好的连接（中继、端口转发），不等下一次
-// 心跳（决策 15「断开它的中继与端口转发」）。信号必须排在清闸门缓存之后：各副本收到就去
+// 心跳。信号必须排在清闸门缓存之后：各副本收到就去
 // 问闸门，先发信号的话问到的还是缓存里那条「可用」。
 func TestBan_GivenItCommits_ThenEveryReplicaIsToldToRecheckTheAccountsConnections(t *testing.T) {
 	f := newBanFixture(t)

@@ -12,12 +12,11 @@ import { cn, statusConfig, type AgentStatus } from "@agentre-hub/agentre-ui";
  * 「这一屏看到的东西是不是实时的」在界面上的全部呈现件。
  *
  * 报的是**账号级那条中继连接**（一个标签页一条，见 `@/lib/relayClientPool`）此刻的
- * 状态。它挂在账号块上而不是自成一行（规格「控制台呈现」V2）：账号块在收起 56px
+ * 状态。它挂在账号块上而不是自成一行：账号块在收起 56px
  * 与移动 TopBar 里都还在，所以那颗痣白拿了两个形态，而稳态下侧栏一行都不多占。
  *
  * 三态的**色与调**在这里定一次，两处画法（触发器上那一行、菜单里那一段）都读它。
- * 类名取自共享包的 `statusConfig`，本站不留第二份映射（与 StatusMark 同一条理由：
- * 手抄那份四档全错，而且错在同一处——把点的颜色当文字颜色用了）。
+ * 类名取自共享包的 `statusConfig`，本站不留第二份映射（与 StatusMark 同一条理由）。
  */
 export const connectionCopy: Record<
   AccountChannelState,
@@ -74,9 +73,8 @@ export function ConnectionPip({ state }: { state: AccountChannelState }) {
 /**
  * 断线时的出路：说得出后果，**一下点到重连**。
  *
- * 「未连接」此前只有两个说法：账号块第二行顶掉邮箱的一行灰字（不可点，点下去只是
- * 把菜单打开），和账号菜单第三段里的「重新连接」（要先知道那个菜单里有这么一项）。
- * 收起成 56px 之后更彻底：只剩一颗灰痣，与正常态几乎没有分别。
+ * 只靠账号菜单第三段里的「重新连接」不够：要先知道那个菜单里有这么一项，而收起成
+ * 56px 之后只剩一颗灰痣，与正常态几乎没有分别。
  *
  * 只画不会自愈的那一态。`connecting` 正在退避重拨，按一下只会打断它自己的节奏
  * （见 relayConnection 的 handleClose）；`connected` 没有可修的东西。

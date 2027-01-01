@@ -1,10 +1,10 @@
 /**
- * 任务表单执行段的**引擎配置**那一颗（规格 2026-11-25「看板任务」）：可选，
+ * 任务表单执行段的**引擎配置**那一颗：可选，
  * 不选 = 跟随成员生效的那份；从任务开会话时它就是本会话的引擎配置。候选是账号里的引擎配置
  * （`/v1/engine/profiles`，与设置 › 引擎配置同一份）。
  *
  * 胶囊本身是共享包的 BoardEnginePill；这里只把本站的引擎配置换成它的候选，并把弹层挂到
- * 系统返回上（D1）。
+ * 系统返回上。
  */
 import * as React from "react";
 
@@ -37,7 +37,7 @@ export function BoardEnginePill({
   disabled,
 }: BoardEnginePillProps) {
   const [open, setOpen] = React.useState(false);
-  // 手机任务页上的弹层：系统返回先关它，任务页留着（D1）。
+  // 手机任务页上的弹层：系统返回先关它，任务页留着。
   useBackDismiss(open, () => setOpen(false));
   const options = React.useMemo<BoardEngineOption[]>(
     () =>

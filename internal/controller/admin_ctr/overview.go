@@ -6,7 +6,7 @@ import (
 	api "github.com/agentre-hub/agentre-server/internal/api/admin"
 )
 
-// OverviewStats 交出概览的四个统计（规格 2026-12-03「概览」）。
+// OverviewStats 交出概览的四个统计。
 func (a *Admin) OverviewStats(c *gin.Context, _ *api.OverviewStatsRequest) (*api.OverviewStatsResponse, error) {
 	view, err := a.svc.Stats(c.Request.Context())
 	if err != nil {

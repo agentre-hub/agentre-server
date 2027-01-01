@@ -20,8 +20,8 @@ import (
 // 断了的账号会显示「最近一次上报：半年前」——那句话的每一个字都不对。这里给两个不同
 // 的时刻，正是为了让顶替这件事测得出来。
 //
-// 「已保存对话数」走 CountByUser 而不是 ListByUser：设置页要的只是一个数字
-// （要求 9），读整张名单只为了 len() 是一次没人要求的全表扫描。
+// 「已保存对话数」走 CountByUser 而不是 ListByUser：设置页要的只是一个数字，
+// 读整张名单只为了 len() 是一次没人要求的全表扫描。
 func TestSettings_ReportsTheStoredSwitch(t *testing.T) {
 	f := setup(t)
 	f.settings.EXPECT().Get(gomock.Any(), testUserID).Return(user_entity.Settings{

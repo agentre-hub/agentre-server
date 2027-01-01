@@ -12,8 +12,8 @@ import (
 )
 
 // Dockerfile 的前端编译段只会在真正打镜像时才被执行，Go 测试和 Vitest 都覆盖不到它。
-// 曾经这里写死 `corepack enable`，而基础镜像是 node:26-alpine —— Node 26 已不再随包附带
-// corepack，整个镜像构建断在第一步。这个测试守住两件事：不用 corepack，pnpm 版本只在
+// 不能写 `corepack enable`：基础镜像是 node:26-alpine，Node 26 不随包附带
+// corepack，整个镜像构建会断在第一步。这个测试守住两件事：不用 corepack，pnpm 版本只在
 // frontend/package.json 的 packageManager 里维护。
 
 const (

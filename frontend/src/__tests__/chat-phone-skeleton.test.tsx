@@ -8,8 +8,8 @@ import i18n from "@/i18n";
 import { PhoneChatIndex } from "@/pages/chat/PhoneChatIndex";
 
 /**
- * 审计第 15e 项：手机对话首页加载时的骨架用的是桌面行的几何（小圆点头像、窄行），
- * 加载完列表会跳一下。要用共享包的 phone 形态（64px 行、44px 圆角头像），和真实行一致。
+ * 手机对话首页加载时的骨架要用共享包的 phone 形态（64px 行、44px 圆角头像），和真实
+ * 行一致；用桌面行的几何（小圆点头像、窄行）的话，加载完列表会跳一下。
  */
 beforeEach(async () => {
   await i18n.changeLanguage("zh-CN");

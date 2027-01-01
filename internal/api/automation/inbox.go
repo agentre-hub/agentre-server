@@ -6,8 +6,8 @@ import (
 	"github.com/agentre-hub/agentre/pkg/syncwire"
 )
 
-// 触发收件箱的三个端点：远程立即运行（任意一台桌面端 / 浏览器）、执行设备认领与确认
-// （spec 2026-12-10-automation「触发收件箱」）。线上结构归共享 module pkg/syncwire 所有
+// 触发收件箱的三个端点：远程立即运行（任意一台桌面端 / 浏览器）、执行设备认领与确认。线上结构归共享
+// module pkg/syncwire 所有
 // （桌面端与 server 消费同一份），这里只留带 mux.Meta 的路由信封；路径与 syncwire 的常量
 // 逐字对上（inbox_test.go 守着）。
 

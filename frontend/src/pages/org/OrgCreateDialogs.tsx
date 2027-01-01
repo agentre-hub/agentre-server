@@ -111,7 +111,7 @@ export function CreateDepartmentDialog(props: {
   onCreate: (draft: CreateIdentityDraft) => void;
 }) {
   const { t } = useTranslation();
-  // 手机上是浮层：系统返回先关它、停在原页（D1）。
+  // 手机上是浮层：系统返回先关它、停在原页。
   useBackDismiss(props.open, () => props.onOpenChange(false));
   return (
     <DialogShell open={props.open} onOpenChange={props.onOpenChange} size="sm">

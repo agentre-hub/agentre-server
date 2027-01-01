@@ -33,7 +33,7 @@ import {
 import type { RelayClient } from "@/lib/relayClient";
 
 /**
- * 一条对话排队中与未发送的消息（规格 agentre 2026-12-24-shared-message-queue）：以执行端推来的
+ * 一条对话排队中与未发送的消息：以执行端推来的
  * 快照为准，状态在 `@/lib/messageQueueStore`，规则在共享包。排队条上的动作在
  * useSteerQueueActions，发进正在跑的一轮在 useSessionSend。
  */
@@ -198,7 +198,7 @@ type PutBack = SteerDraft & { sid: string; count: number };
  * 撤回、恢复交回来的内容落进输入框（appendDraft：空行分隔、接在后面不覆盖，图片一并放回）。
  *
  * `auto`（手机）：这个页面自己发出、没送到的不挂「恢复为草稿 / 丢弃」条，自动从执行端领回来放好，
- * 由一行说明告知（规格 2026-11-05 对话页「排队与放回」）。别处发来的，以及没领成的（不反复试），
+ * 由一行说明告知。别处发来的，以及没领成的（不反复试），
  * 留在 `needsAction` 里照横幅处理。
  *
  * - 输入框不在树上（只读带、审批停靠）时不领，等它回来；放回之后输入框被摘下又装回（那段字随旧的

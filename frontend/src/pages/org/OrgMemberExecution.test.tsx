@@ -279,7 +279,7 @@ function renderExec(
   );
 }
 
-describe("OrgMemberExecution: 模型与力度两行（规格 2026-12-10）", () => {
+describe("OrgMemberExecution: 模型与力度两行", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     await i18n.changeLanguage("zh-CN");

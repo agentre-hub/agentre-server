@@ -43,8 +43,8 @@ test-backend: prepare-web-dist
 	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	  go build -o "$$tmp/gotest" ./e2e/gotest && "$$tmp/gotest" ./...
 
-# typecheck 与 vitest 一起跑:vitest 走 esbuild 只转译不查类型,而 tsc 此前只挂在
-# build 上 —— 于是 make test / make lint 全绿、make build 红,类型闸形同虚设。
+# typecheck 与 vitest 一起跑:vitest 走 esbuild 只转译不查类型,而 tsc 只挂在
+# build 上的话 make test / make lint 全绿、make build 红,类型闸形同虚设。
 # relay-event-vocabulary 那张 Record<RuntimeEventCase, ...> 正是靠 tsc 才发难的。
 test-frontend:
 	cd frontend && pnpm install --frozen-lockfile --silent && pnpm typecheck && pnpm test

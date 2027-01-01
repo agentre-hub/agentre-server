@@ -7,15 +7,15 @@ import type { SessionViewStatus } from "@/lib/sessionView";
 import { cn } from "@agentre-hub/agentre-ui";
 
 /**
- * A 档（瞬态自愈）的落点（规格 2026-08-21 决策 2）：详情头部的一枚状态芯片，
+ * A 档（瞬态自愈）的落点：详情头部的一枚状态芯片，
  * 外加钉在头部底边上的一条不定量进度条。
  *
- * 它接的是此前由横幅承担的 `connecting` / `reconnecting`。搬出来有两个理由：
+ * `connecting` / `reconnecting` 不由横幅承担，有两个理由：
  *
  *  1. **不占内容区。** 打开每一条对话都要经过这一段，几百毫秒后它自己就好了；
  *     为它把转录往下顶一格是不成比例的。
- *  2. **不用错误色。** 横幅的 variant 默认是 destructive，于是这两个状态一直是
- *     红的 —— 红色因此变廉价，真出事时不再有人当回事。
+ *  2. **不用错误色。** 横幅的 variant 默认是 destructive，而这两个状态画成
+ *     红的会让红色变廉价，真出事时没有人当回事。
  *
  * 渲染的是**两个兄弟节点**而不是一个：芯片站在头部那一行里，进度条要横跨整条
  * 底边。塞进芯片里的话，那条线就只有一枚小胶囊那么宽，读不出「整个头部在等」。
@@ -36,7 +36,7 @@ const SHAPE: Record<string, { chip: string; bar: string; copyKey: string }> = {
   },
 };
 
-/** 「正在连接」持续这么久还没连上，就改口说「连不上」（规格 E1，对比稿 d2 B）。 */
+/** 「正在连接」持续这么久还没连上，就改口说「连不上」。 */
 export const UNREACHABLE_AFTER_MS = 20_000;
 
 /**
@@ -113,7 +113,7 @@ export default function SessionConnectionIndicator({
   barOnly?: boolean;
   /**
    * 连了约 20 秒仍没连上：芯片改成可点的「连不上 · 立即重试」（接 `onRetry`）。
-   * 没有 `onRetry` 就还是原来的「连接中」——一颗点了没反应的按钮比没有更坏。
+   * 没有 `onRetry` 就还是「连接中」——一颗点了没反应的按钮比没有更坏。
    */
   unreachable?: boolean;
   onRetry?: () => void;

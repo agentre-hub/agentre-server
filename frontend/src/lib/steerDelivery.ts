@@ -9,9 +9,6 @@ import type {
   SteerDeliveryMode,
   SteerDeliveryProfile,
 } from "@agentre-hub/agentre-ui";
-import { ErrCodeSteerNotFound } from "@agentre-hub/agentre-wire";
-
-import { RelayError } from "@/lib/relayClient";
 
 /** 解 `runtime.capabilities` 的 `delivery` 那一格；没答时为 null。 */
 export function decodeDeliveryProfile(
@@ -29,9 +26,4 @@ export function decodeDeliveryProfile(
     nowKeepsCommands: d.nowKeepsCommands ?? false,
     imagesMidTurn: d.imagesMidTurn ?? false,
   };
-}
-
-/** 引擎那边已经没有这一条：刚被 AI 读走，或在别处撤回了。 */
-export function isSteerGone(err: unknown): boolean {
-  return err instanceof RelayError && err.code === ErrCodeSteerNotFound;
 }

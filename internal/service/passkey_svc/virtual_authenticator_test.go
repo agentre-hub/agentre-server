@@ -30,7 +30,7 @@ const (
 // 公钥。所以要在单测里走通「begin → 认证器 → finish」，只能在测试侧真的做一次注册。
 //
 // 生产代码一行都不共用它：验签、CBOR/COSE 解析、origin 与 challenge 比对全部在
-// go-webauthn 里（决策 11）。这里只负责把浏览器该发过来的那段 JSON 拼出来。
+// go-webauthn 里。这里只负责把浏览器该发过来的那段 JSON 拼出来。
 type virtualAuthenticator struct {
 	credentialID   []byte
 	aaguid         []byte

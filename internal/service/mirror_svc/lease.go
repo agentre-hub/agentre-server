@@ -35,7 +35,7 @@ type machineLease struct {
 //
 // 分成 GET + EXPIRE / GET + DEL 两步下发是不对的：两步之间租约可能刚好过期并被别的
 // 副本认领，于是 EXPIRE 延的、DEL 删的都是**别人**那份。无条件 DEL 会删掉别人刚抢到
-// 的租约，正是 2026-08-07-multi-instance-safety.md 决策 6 点名的那个缺陷。
+// 的租约。
 // （Lua 里 GET 一个不存在的 key 返回 false，与任何 ARGV 都不相等，因此天然落到 0。）
 var renewIfHeldScript = goredis.NewScript(`
 if redis.call("GET", KEYS[1]) == ARGV[1] then

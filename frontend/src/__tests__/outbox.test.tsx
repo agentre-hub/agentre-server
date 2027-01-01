@@ -1,5 +1,5 @@
 /**
- * 排队与失败的消息跟着对话保存（规格 2026-11-25 决策 C2、C3、C4、H8；审计 I1）。
+ * 排队与失败的消息跟着对话保存。
  *
  *   - 排着的那一条离开对话、重载之后仍在，连上只发一次；
  *   - 一旦真的交给中继（「已交出」），App 在拿到结果前被杀，恢复后落「可能已送达」，
@@ -286,7 +286,7 @@ function seed(entry: Partial<OutboxEntry>) {
   });
 }
 
-describe("排队那一条跟着对话走（C2、I1）", () => {
+describe("排队那一条跟着对话走", () => {
   it("重连中排队 → 离开对话 → 回来仍在 → 连上只发一次，发完库里清掉", async () => {
     relayState = "reconnecting";
     stubRun(() => ({}));
@@ -402,7 +402,7 @@ describe("排队那一条跟着对话走（C2、I1）", () => {
   });
 });
 
-describe("已交出（C3）：不发两次", () => {
+describe("已交出：不发两次", () => {
   it("排着的那条连上时：先认领并记下「已交出」，之后才写出请求", async () => {
     let seen: OutboxEntry | undefined;
     stubRun(async () => {
@@ -452,7 +452,7 @@ describe("已交出（C3）：不发两次", () => {
       timeout: 5000,
     });
     expect(bubble.getAttribute("data-failure-kind")).toBe("transport");
-    // 标题说的是「可能已送达」，不是「没送到」（C3）。
+    // 标题说的是「可能已送达」，不是「没送到」。
     expect(bubble.textContent).toContain("May have reached");
     expect(bubble.textContent).not.toContain("Did not reach");
     expect(bubble.textContent).toContain("这条可能已经到了");
@@ -509,11 +509,11 @@ describe("已交出（C3）：不发两次", () => {
 });
 
 /**
- * 「可能已送达」看得见了就收起（规格 2026-11-25 K4）：同一对话的转录里出现了内容一致
+ * 「可能已送达」看得见了就收起：同一对话的转录里出现了内容一致
  * （文字相同、图片数相同）且时间不早于交出时刻的用户消息时，气泡与库里那条一起撤掉；
  * 对不上就一直留着，永不自动重发。
  */
-describe("「可能已送达」在转录里出现了就收起（K4）", () => {
+describe("「可能已送达」在转录里出现了就收起", () => {
   /** 镜像里这条对话的转录：几条用户消息，各带发生时刻。 */
   function serveTranscript(messages: { text: string; at: number }[]) {
     mockedApi.mockImplementation(async (path) => {
@@ -695,20 +695,7 @@ describe("「可能已送达」在转录里出现了就收起（K4）", () => {
   });
 });
 
-describe("旧版本留在本机的失败", () => {
-  it("「运行中发不了图片」这一档已经没有了：按「还没发出去」恢复，照样能重发", async () => {
-    await seed({
-      failed: [
-        { id: "f1", text: "看图", kind: "imageWhileRunning" as "notSent" },
-      ],
-    });
-    expect((await outboxStore.get(CID))?.failed).toEqual([
-      { id: "f1", text: "看图", kind: "notSent" },
-    ]);
-  });
-});
-
-describe("从失败气泡重发：不发两次（C3）", () => {
+describe("从失败气泡重发：不发两次", () => {
   it("两个实例对着同一条恢复出来的失败都点「重发」：只发一次，两边都不卡住", async () => {
     installLocks();
     let finish: () => void = () => {};
@@ -762,7 +749,7 @@ describe("从失败气泡重发：不发两次（C3）", () => {
   });
 });
 
-describe("失败的那一条跟着对话走（C2、H8）", () => {
+describe("失败的那一条跟着对话走", () => {
   it("被拒的消息：离开再回来仍是失败气泡，手机上与发送中同侧（右）；丢弃后库里清掉", async () => {
     stubRun(() => Promise.reject(new RelayError(-32603, "会话正忙")));
     const first = mount();
@@ -862,7 +849,7 @@ describe("失败的那一条跟着对话走（C2、H8）", () => {
   });
 });
 
-describe("大图发送（C4）", () => {
+describe("大图发送", () => {
   /** 约 300 KB 的图。 */
   const big = {
     ...shot,
@@ -915,7 +902,7 @@ describe("大图发送（C4）", () => {
   });
 });
 
-describe("手机首页行：「待发送」优先于「[草稿]」（C2）", () => {
+describe("手机首页行：「待发送」优先于「[草稿]」", () => {
   const row: MirrorIndexRow = {
     key: CID,
     conversationId: CID,

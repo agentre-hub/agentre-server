@@ -39,23 +39,21 @@ export interface TranscriptHandle {
 }
 
 /**
- * R8 转录渲染。**整条路径与桌面端同源**：消息经 `buildSettledTranscriptRows`
+ * 转录渲染。**整条路径与桌面端同源**：消息经 `buildSettledTranscriptRows`
  * 排成行、`TranscriptRowView` 渲染，与桌面端是同一批组件、同一个函数。
  *
  * 输入是包的 `TranscriptMessage[]`，由共享包 `@agentre-hub/agentre-ui` 的
  * `reduceFrames()` 从 wire 事件帧归约而来 —— 桌面端喂进来的是 Go 侧 chat_svc
  * 落库后的块，两边形状对上了，组件就通用。
  *
- * 这里因此**没有**本站自己的渲染分支。此前有一整套：本站先归约成一个自造的扁平
- * `TranscriptItem`，再把包认不出的形态「切段交还本站」自己画（raw JSON 卡、决策
- * 条、孤儿工具结果、轮次分隔线）。那些块不在包的对话列里（包 720px、本站 768px），
+ * 这里因此**没有**本站自己的渲染分支：把包认不出的形态「切段交还本站」自己画的话，
+ * 那些块不在包的对话列里（包 720px、本站 768px），
  * 而且每切一段就重开一条消息 —— 一轮助手被劈成好几条，各自长出一个头像抬头。
- * 归约目标换成包的 DTO 之后，这两件事一起没了，不是分别修好的。
  *
  * 中转事件流是「到一条画一条」，没有桌面端那种「已落库 / 未落库」的分界，所以
  * `liveBlocks` 恒为空值 —— 它表达的正是那条分界。
  *
- * `liveRetry` **不**在此列，此前跟着它一起写死成 null 是搭错了车：重试提示从来不
+ * `liveRetry` **不**在此列：重试提示从来不
  * 落块（桌面端的原话是「只 emit 不落 block」），它是末行那张卡，与「块归谁」无关。
  * 归约由共享包的 `reduceSessionState` 做，寿命规则两个宿主同一份；这一层只决定
  * **挂哪一行**与**此刻还信不信这一轮在跑** —— 两件事都由 `liveMessageId` 一并答了。
@@ -145,7 +143,7 @@ export default function Transcript({
    *
    * 给了它，包里那条 meta 才会开表：耗时自己走、首帧没回来时说「已经等了多久」、
    * tok/s 现算。不给（历史转录、以及接进来时对端已经在跑的那种轮次）就只画终态帧
-   * 上的那几个数 —— 那正是此前的样子：一轮跑完才出数。
+   * 上的那几个数，一轮跑完才出数。
    *
    * 只是计时那一半。token 列从消息自己身上取（`usage` 帧逐跳喂进来的那一列），
    * 正在长的正文取 `liveTail`：两样这里都有，不必让宿主再送一遍。
@@ -203,7 +201,7 @@ export default function Transcript({
   dockDecisions?: boolean;
   getScrollElement?: () => HTMLElement | null;
   /**
-   * 自己刚发出去、回声还没到的那一条（弱网规格 2026-11-20 决策 12）。
+   * 自己刚发出去、回声还没到的那一条。
    *
    * 它是 `messages` 里的一条普通用户消息，所以行模型、三点的宿主判据与虚拟器的
    * 测量都照旧 —— 三点因此挂在它**之后**，回声一到正式那条落在同一格。只有画法
@@ -239,7 +237,7 @@ export default function Transcript({
       onOpenReviewMessage,
       ...(readOnly ? { readOnly: true } : null),
       // 手机：统计行一行紧凑档、用户消息排到右侧、卡上不画键帽（触屏没有键盘
-      // 可按）；审批停靠时转录不再画待决的那张卡（桌面不传 = 与以前一致）。
+      // 可按）；审批停靠时转录不再画待决的那张卡（桌面不传）。
       ...(isMobile
         ? ({
             metaDensity: "compact",
@@ -292,8 +290,8 @@ export default function Transcript({
   }, [messages, pendingAssistant, sessionId, streaming]);
 
   /**
-   * 三点的宿主。规则归共享包所有 —— 桌面端 `chat.tsx` 挂的是同一条，此前两端各写
-   * 一份，而本站这份已经漂开过：它「从后往前找最后一条助手消息」，会越过中间的
+   * 三点的宿主。规则归共享包所有 —— 桌面端 `chat.tsx` 挂的是同一条。「从后往前找
+   * 最后一条助手消息」是错的：会越过中间的
    * 用户消息挂到**上一轮**的回复上。判据见包里 `generating-indicator.ts`。
    *
    * 喂进去的是 `displayMessages` 而不是 `messages`：末条是用户消息时该出现的是
@@ -319,7 +317,7 @@ export default function Transcript({
     () => new WeakMap<TranscriptMessage, TranscriptRow[]>(),
   );
 
-  // 从前这张表是在下面的 useMemo 里现建的，于是每次渲染都是新引用，settled 的
+  // 不能在下面的 useMemo 里现建：每次渲染都是新引用，settled 的
   // memo 等于没设。
   const sourceByMessageId = useMemo(
     () => buildSourceByMessageId(messages, localFingerprint),
@@ -419,7 +417,7 @@ export default function Transcript({
   const [listTop, setListTop] = useState(0);
 
   /**
-   * 行虚拟化。一条长对话有上千行，此前全部常驻 DOM —— 内存与每次强制同步布局
+   * 行虚拟化。一条长对话有上千行，全部常驻 DOM 的话，内存与每次强制同步布局
    * （详情页的钉底 effect 每帧要读一次 scrollHeight）都按行数线性增长。
    *
    * 两条与滚动相关的配置都不是可选项：
@@ -585,11 +583,11 @@ export default function Transcript({
                           ? liveTurn
                           : null
                       }
-                      // 「这一轮此刻在不在跑」如实交给包（共享包 0db63218 起的入参）。
-                      // 包原本从 `liveBlocks !== undefined || liveTail 非空` 反推运行态,
+                      // 「这一轮此刻在不在跑」如实交给包。
+                      // 不给时包从 `liveBlocks !== undefined || liveTail 非空` 反推运行态,
                       // 那说的是「宿主有没有喂还没落库的内容」—— 桌面端恰好恒真,本站
                       // 没有这条分界（liveBlocks 恒 undefined）、活动块当末行时正文又
-                      // 不在流,两个条件同时为假,于是活动块在这一端永远不自动展开。
+                      // 不在流,两个条件同时为假,活动块在这一端就永远不自动展开。
                       // 这一格给的是**轮次级**事实,「是不是这一轮的末行」仍归行模型。
                       turnRunning={row.messageId === liveMessageId}
                       showIndicator={

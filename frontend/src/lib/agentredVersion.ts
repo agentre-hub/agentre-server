@@ -1,6 +1,5 @@
 /**
- * 「这台 agentred 跑的是哪一版，要不要劝它升级」这件事的全部判定
- * （规格 2026-09-03-client-upgrade-guidance「控制台呈现与 latest 来源」）。
+ * 「这台 agentred 跑的是哪一版，要不要劝它升级」这件事的全部判定。
  *
  * 呈现层只读这里的结论，不自己比版本号——一处比法，两处画法（宽屏与窄屏）。
  */
@@ -75,12 +74,12 @@ function comparePrerelease(a: string, b: string): number {
  * 一台 agentred 在版本这件事上的状态。
  *
  * 「拿不到最新版信息」与「已是最新」是**两个**状态，不是同一个的两种说法：拿不到
- * 就是拿不到，界面上不能借「没有徽标」冒充「已是最新」（决策 19）。
+ * 就是拿不到，界面上不能借「没有徽标」冒充「已是最新」。
  */
 export type AgentredVersionState =
   /** 还没读到版本（还没握过手，或者没有自报）：什么都不说。 */
   | { kind: "unknown" }
-  /** 短 commit 为空 = 非发布构建：如实显示，永不劝升（决策 5）。 */
+  /** 短 commit 为空 = 非发布构建：如实显示，永不劝升。 */
   | { kind: "dev-build"; version: string }
   /** 已是最新。 */
   | { kind: "current"; version: string }
@@ -88,7 +87,7 @@ export type AgentredVersionState =
   | { kind: "latest-unknown"; version: string }
   /** 旧于最新版：弱徽标 + 升级出口。 */
   | { kind: "upgradable"; version: string; latest: string }
-  /** 握手被判定协议版本不合：强提示，出口只有可复制的命令（决策 13/18）。 */
+  /** 握手被判定协议版本不合：强提示，出口只有可复制的命令。 */
   | { kind: "protocol-mismatch"; version: string };
 
 export type AgentredVersionInput = {
@@ -105,7 +104,7 @@ export type AgentredVersionInput = {
    * 版本号（本地构建自称的 1.0.0）在不知道构建的前提下既不「过期」也不「已是最新」。
    */
   buildKnown: boolean;
-  /** 服务端缓存的最新发布版本；空串 = 服务端也不知道（决策 12）。 */
+  /** 服务端缓存的最新发布版本；空串 = 服务端也不知道。 */
   latest: string;
 };
 
@@ -119,13 +118,12 @@ export function agentredVersionState(
   }
   if (!input.version) return { kind: "unknown" };
   // 「不知道这台机器的构建」与「commit 是空串」是两件事，不能混：前者没有答案，
-  // 后者是 daemon 给的确定答案。不知道时一律不下判断（决策 19：拿不到就是拿不到），
+  // 后者是 daemon 给的确定答案。不知道时一律不下判断（拿不到就是拿不到），
   // 否则一台本地构建的机器（自称 1.0.0，比任何 0.x 正式版都「新」）会被判成已是最新。
   if (!input.buildKnown) {
     return { kind: "latest-unknown", version: input.version };
   }
-  // 短 commit 为空 = 非发布构建：显示出来，但不参与「可升级」判定，也不出徽标
-  // （决策 5，spec「协议：版本窗口与自报版本」）。
+  // 短 commit 为空 = 非发布构建：显示出来，但不参与「可升级」判定，也不出徽标。
   if (!input.commit) return { kind: "dev-build", version: input.version };
   if (!input.latest) return { kind: "latest-unknown", version: input.version };
   const order = compareVersions(input.version, input.latest);

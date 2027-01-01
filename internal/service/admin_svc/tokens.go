@@ -15,7 +15,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/personal_token_svc"
 )
 
-// 后台「连接 · 个人令牌」两件事（规格 2026-12-03「连接」）：全站令牌的一页清单，以及
+// 后台「连接 · 个人令牌」两件事：全站令牌的一页清单，以及
 // 吊销一枚令牌。
 //
 // 吊销走所有者那条吊销的同一个结果（personal_token_svc.RevokeByID）：删掉那一行之后
@@ -58,7 +58,7 @@ const (
 	maxTokenPageSize     = 100
 )
 
-// Tokens 交出后台个人令牌清单的一页（规格 2026-12-03「连接 · 个人令牌」），创建时间
+// Tokens 交出后台个人令牌清单的一页，创建时间
 // 倒序。
 func (s *adminSvc) Tokens(ctx context.Context, q TokenQuery) (TokenPage, error) {
 	page, size := tokenPaging(q.Page, q.Size)
@@ -85,8 +85,8 @@ func (s *adminSvc) Tokens(ctx context.Context, q TokenQuery) (TokenPage, error) 
 	return out, nil
 }
 
-// RevokeToken 吊销任意账号的一枚令牌（规格 2026-12-03「连接」）：效果与所有者在控制台
-// 吊销相同。审计与删除在同一个事务里（决策 17：记不下就不删）；并发下另一次吊销已经把
+// RevokeToken 吊销任意账号的一枚令牌：效果与所有者在控制台
+// 吊销相同。审计与删除在同一个事务里（记不下就不删）；并发下另一次吊销已经把
 // 行删掉时删除是 0 行，事务回滚、这次答 404——不为一次没有发生的吊销留一条日志。
 func (s *adminSvc) RevokeToken(ctx context.Context, actor Actor, tokenID int64) error {
 	row, err := personal_token_repo.PersonalToken().Find(ctx, tokenID)
@@ -127,7 +127,7 @@ func (s *adminSvc) RevokeToken(ctx context.Context, actor Actor, tokenID int64) 
 	})
 }
 
-// tokenAuditName 拼出审计对象名：令牌名 · 所有者邮箱（规格 2026-12-03「审计日志」）。
+// tokenAuditName 拼出审计对象名：令牌名 · 所有者邮箱。
 func tokenAuditName(name, email string) string { return name + " · " + email }
 
 func tokenPaging(page, size int) (int, int) {

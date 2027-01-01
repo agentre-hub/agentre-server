@@ -1,5 +1,5 @@
 /**
- * 随机标识守卫（2026-08-30 的「连不上 coding，请重试。」）。
+ * 随机标识守卫。
  *
  * 本站是**用 http 部署**的（`http://<内网主机>:8443`），那是一个非安全上下文，
  * 而 `crypto.randomUUID` 在规范里带 `[SecureContext]`：它在那里根本不存在，调用
@@ -35,7 +35,7 @@ describe("randomId", () => {
     spy.mockRestore();
   });
 
-  // 这一条是本轮的回归断言：非安全上下文里不能抛，也不能给出空串或恒等值。
+  // 非安全上下文里不能抛，也不能给出空串或恒等值。
   it("非安全上下文里 crypto.randomUUID 缺席时照常给出唯一标识", () => {
     insecureContext();
     expect(typeof crypto.randomUUID).toBe("undefined");

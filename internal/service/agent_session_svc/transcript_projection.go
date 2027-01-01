@@ -1,16 +1,15 @@
 // transcript_projection.go 是转录**读侧**的一层投影：把镜像里原样存着的持久
-// 帧削成浏览器真正会用到的那些，再交出去（规格 2026-08-21-transcript-tail-loading
-// 决策 4/5/6）。
+// 帧削成浏览器真正会用到的那些，再交出去。
 //
 // # 它破了什么，以及为什么只破在这里
 //
 // 镜像的既定承诺是「存的是**整**帧，不是解析后的转录行——渲染层怎么演进，老数据都
-// 解得出来」（决策 4，见 agent_session_entity 的注释）。这层投影要求服务端**读得懂
+// 解得出来」（见 agent_session_entity 的注释）。这层投影要求服务端**读得懂
 // 载荷**，那条承诺因此有了一个缺口。
 //
 // 缺口只开在读侧是有意的：`agent_session_durable_frames` 里存的仍是整帧。
-// 2026-09-07-journal-payload-json.md 之后那一行是 wireview 的全字段 JSON 视图而不再是
-// protobuf 字节，但一个字段都没削（投不出来的字节走 $b64 / $proto 逃生路），所以投影
+// 那一行是 wireview 的全字段 JSON 视图，一个字段都没削（投不出来的字节走
+// $b64 / $proto 逃生路），所以投影
 // 没了或改了之后，老数据照样解得出来。写入时就削的话，丢掉的就真的没了。
 //
 // # 谁是真源
@@ -110,10 +109,10 @@ func decodeText(body eventBody) string {
 //
 // 合并出来那条的 seq 取该段**最后**一帧：调用方拿一页里最大的 seq 预置中继游标，
 // 取第一帧的话游标会停在这一段中间，随后每条实时帧都被判成跳号（见
-// dropCursorAboveHighWater 那条注释记的事故）。
+// dropCursorAboveHighWater 那条注释）。
 //
 // 本函数不改任何计数：这一页的 cursor / oldest_seq / has_before 都是按**原始行**
-// 在调用它之前就定好的（规格的 Hard invariant）。
+// 在调用它之前就定好的。
 func projectTranscriptFrames(in []TranscriptFrameView) []TranscriptFrameView {
 	out := make([]TranscriptFrameView, 0, len(in))
 	// 正在攒的那一段 delta：kind、载荷模板（取最后一帧的）、已拼好的文本、最后的 seq。

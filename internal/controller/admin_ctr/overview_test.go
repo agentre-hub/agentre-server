@@ -23,7 +23,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
-// 概览三块的 HTTP 契约（规格 2026-12-03「概览」）：字段名与形状，以及服务块里只有
+// 概览三块的 HTTP 契约：字段名与形状，以及服务块里只有
 // 状态、没有任何密钥、校验值或 OAuth 凭据。
 
 // overviewKey 造一把 32 字节的 base64 主密钥。
@@ -208,7 +208,7 @@ func TestOverviewService_RendersStatusFields(t *testing.T) {
 	assert.True(t, envelope.Data.Github)
 }
 
-// 硬性约束（规格「隐私与安全」）：真的主密钥、校验值与 OAuth 凭据都在进程里时，服务块
+// 硬性约束：真的主密钥、校验值与 OAuth 凭据都在进程里时，服务块
 // 的响应体里一个都找不到。用真的服务层跑一遍，而不是让桩返回一份「已经干净」的数据。
 func TestOverviewService_NeverReturnsKeyMaterialOrOAuthSecrets(t *testing.T) {
 	current, old := overviewKey('a'), overviewKey('b')

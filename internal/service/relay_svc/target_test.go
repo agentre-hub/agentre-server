@@ -140,7 +140,7 @@ func TestResolveTarget_GivenAnUnknownForm_ThenInvalid(t *testing.T) {
 	}
 }
 
-// 决策 14：服务端分配的通道号取自 base64url，保留前缀由构造撞不上，因此保留号
+// 服务端分配的通道号取自 base64url，保留前缀由构造撞不上，因此保留号
 // 不需要重试或注册表。
 func TestNewChannelID_NeverCollidesWithTheReservedPrefix(t *testing.T) {
 	for range 256 {

@@ -24,7 +24,7 @@ export interface NewConvAgent {
   engine: { sync_id: string; name: string; runtime: string };
   /** 为真 = 成员自己没引用引擎配置，跟随部门链或账号默认。 */
   engine_follows: boolean;
-  /** 成员这一层之后实际跑的模型（成员覆盖 > 引擎配置，规格 2026-12-10）；老服务端缺席。 */
+  /** 成员这一层之后实际跑的模型（成员覆盖 > 引擎配置）。 */
   effective_model?: { provider_key?: string; model_key?: string };
   /** 派发规则（不带项目）判下来此刻有没有一台设备能跑它。 */
   runnable: boolean;
@@ -38,7 +38,7 @@ export interface NewConvProject {
   icon?: string;
   parent_sync_id?: string;
   sort_order?: number;
-  /** 项目默认设备的指纹（规格 2026-11-25「项目」）；空 / 缺席 = 没设。 */
+  /** 项目默认设备的指纹；空 / 缺席 = 没设。 */
   default_device_fingerprint?: string;
 }
 
@@ -58,7 +58,7 @@ export function toNewConvProjects(
 }
 
 /**
- * 能不能挑这名成员开新对话：只看有没有生效的引擎配置（规格 2026-11-25「派发 › 能否对话」）。
+ * 能不能挑这名成员开新对话：只看有没有生效的引擎配置。
  * 此刻有没有设备能跑由派发结果决定，不在这里挡住挑选。
  */
 export function canPickAgent(agent: NewConvAgent): boolean {

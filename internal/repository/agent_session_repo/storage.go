@@ -6,7 +6,7 @@ import (
 	"github.com/cago-frame/cago/database/db"
 )
 
-// 保存的对话占用的帧载荷字节（规格 2026-12-03「账号」「用量」）。JOIN 保存名单是
+// 保存的对话占用的帧载荷字节。JOIN 保存名单是
 // 口径的一半：帧表里可能有没进名单的对话，它们不算「保存的对话」。
 const savedSessionBytesByUsersSQL = "SELECT f.user_id AS user_id, COALESCE(SUM(LENGTH(f.payload)),0) AS bytes " +
 	"FROM agent_session_durable_frames AS f " +
@@ -33,7 +33,7 @@ func (r *durableFrameRepo) SavedSessionBytesByUsers(
 	return out, nil
 }
 
-// 用量页的全站口径：保存名单 JOIN 帧之后按账号分组，不再传账号名单；
+// 用量页的全站口径：保存名单 JOIN 帧之后按账号分组，不传账号名单；
 // 条数是一条 COUNT，不把名单读回来。
 const savedSessionBytesAllUsersSQL = "SELECT f.user_id AS user_id, COALESCE(SUM(LENGTH(f.payload)),0) AS bytes " +
 	"FROM agent_session_durable_frames AS f " +

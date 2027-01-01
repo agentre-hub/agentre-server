@@ -19,7 +19,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/portforward_link_repo"
 )
 
-// LinkConfig 是端口转发子域链接的部署配置（spec「地址与路由」的「配置」一节）。
+// LinkConfig 是端口转发子域链接的部署配置。
 type LinkConfig struct {
 	// PublicURL 是这个部署对外的地址；转发地址的 scheme 与端口跟着它走，只有 host
 	// 换成 "<前缀>.<转发域>"。转发域本身来自运行设置，每次使用时读。
@@ -32,7 +32,7 @@ type Link struct {
 	URL    string
 }
 
-// linkPrefixLength 是前缀的字符数（决策 1：12 位小写 base32，不带设备号和端口）。
+// linkPrefixLength 是前缀的字符数（12 位小写 base32，不带设备号和端口）。
 const linkPrefixLength = 12
 
 // uniqueKeyPrefix / uniqueKeyDeviceMapping 是 port_forward_links 两个唯一键的名字
@@ -43,8 +43,8 @@ const (
 	maxPrefixCollisions    int = 5
 )
 
-// Links 是端口转发子域链接的分配器：按 (设备, 映射 id) 幂等分配一个前缀（决策 2：
-// 控制台第一次打开时分配，映射在就不变）。
+// Links 是端口转发子域链接的分配器：按 (设备, 映射 id) 幂等分配一个前缀（控制台第一次打开时分配，映
+// 射在就不变）。
 //
 // 设备归属判定**不在这里**：调用方（portforward_ctr）先用 device_svc.OwnedDevice
 // 判过「这台设备是不是这个账号的」，走到这里时归属已经成立，这里只管前缀本身
@@ -70,7 +70,7 @@ func SetDefaultLinks(l *Links) { defaultLinks = l }
 
 // Link 按 (userID, deviceID, mappingID) 幂等分配一个前缀。
 //
-// 已有行直接复用（决策 2）；没有则生成一个新的随机前缀落库，撞在
+// 已有行直接复用；没有则生成一个新的随机前缀落库，撞在
 // uk_pfl_device_mapping 上说明并发的另一次分配刚刚写完，回读那一行；撞在
 // uk_pfl_prefix 上则是码空间内的常规碰撞，换一个前缀重试。
 func (l *Links) Link(ctx context.Context, userID, deviceID, mappingID int64) (*Link, error) {
@@ -119,7 +119,7 @@ func (l *Links) Link(ctx context.Context, userID, deviceID, mappingID int64) (*L
 	}
 }
 
-// FindByPrefix 按前缀反查那一行（S4 的 Host 分发），查不到返回 (nil, nil)。前缀归不
+// FindByPrefix 按前缀反查那一行（供 Host 分发），查不到返回 (nil, nil)。前缀归不
 // 归当前账号由调用方拿行上的 UserID 判。
 func (l *Links) FindByPrefix(ctx context.Context, prefix string) (*portforward_link_entity.PortForwardLink, error) {
 	return l.repo.FindByPrefix(ctx, prefix)
@@ -130,7 +130,7 @@ func (l *Links) toLink(row *portforward_link_entity.PortForwardLink) *Link {
 }
 
 // ForwardURL 拼出一个前缀在转发域上（ForwardHostname）的完整地址：scheme 与端口跟着 PublicURL
-// 走（spec「配置」），端口留空则回落到 scheme 的缺省端口（url.URL 的通常语义）。
+// 走，端口留空则回落到 scheme 的缺省端口（url.URL 的通常语义）。
 func (l *Links) ForwardURL(prefix string) string {
 	scheme := "http"
 	var port string
@@ -145,7 +145,7 @@ func (l *Links) ForwardURL(prefix string) string {
 	return (&url.URL{Scheme: scheme, Host: host, Path: "/"}).String()
 }
 
-// randomPrefix 生成一个 12 位小写 base32 随机串（决策 1）。
+// randomPrefix 生成一个 12 位小写 base32 随机串。
 //
 // base32 每个字符编 5 位，12 个字符需要至少 60 位随机量；取 8 字节（64 位）编码，
 // 去掉 padding 后恰好交出 13 个字符，截取前 12 个——丢掉的最后一个字符只携带 4 位

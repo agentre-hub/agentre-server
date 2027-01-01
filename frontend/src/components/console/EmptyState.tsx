@@ -4,10 +4,10 @@ import type { ReactNode } from "react";
 import { cn } from "@agentre-hub/agentre-ui";
 
 /**
- * 通用空态（Pencil 正式空态画板提炼）。
+ * 通用空态。
  *
  * 只保留重复的信息层级：62px 图标圈（brand/warn 两种语义底色）+ 标题 +
- * 正文 + 可选动作。不带画板里的机器清单/CTA 讲解等页面特有内容——
+ * 正文 + 可选动作。不带机器清单/CTA 讲解等页面特有内容——
  * 那是各页面用真实数据拼装的部分。无数据源的区块必须给诚实空态，
  * 禁止编数字或示例。
  */

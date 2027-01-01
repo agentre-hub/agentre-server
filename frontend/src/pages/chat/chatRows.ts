@@ -26,12 +26,11 @@ import type { ResolvedMachine } from "@/pages/chat/useMachineReachability";
 /** 一条账号镜像里的会话（线上载荷形状，下划线键）。 */
 export interface MirroredSession {
   /**
-   * 这条对话的身份，全局唯一（决策 1）。索引行、URL、转录、标记已读、删除都拿它
-   * 寻址——从前的身份是 (发起端指纹, 那一端的会话号) 一对。
+   * 这条对话的身份，全局唯一。索引行、URL、转录、标记已读、删除都拿它寻址。
    */
   conversation_id: string;
   /**
-   * 发起这条对话那一端的设备指纹。它**不再是身份的一半**，留作来源标注与授权
+   * 发起这条对话那一端的设备指纹。它**不是身份的一部分**，用于来源标注与授权
    * （某些 wire 请求要点名发起端，见 ResolveSessionPeer）。
    */
   peer_fingerprint: string;
@@ -55,7 +54,7 @@ export interface MirroredSession {
 /**
  * 索引行加两维：这条对话的**身份**，以及「读到哪了」。
  *
- * `conversationId` 是本站行的真身份（决策 1）。共享包的 `IndexRow` 上仍有一格
+ * `conversationId` 是本站行的真身份。共享包的 `IndexRow` 上仍有一格
  * `sessionId: number`——那是它按旧身份（各端本地自增的会话号）留下的一列，本宿主
  * 的每一行都填 0 并且**从不读它**：本站的行身份是 `key` / `conversationId`。轴投影
  * （`buildAxisGroups`）不看这一格，共享的 SessionRow 认的是宿主给的 `id`（= key），
@@ -107,7 +106,7 @@ export interface IndexGroupPayload {
 }
 
 /**
- * 一次索引读取的应答（规格 2026-08-19「索引读到什么」）。groups 与 items 互斥：
+ * 一次索引读取的应答。groups 与 items 互斥：
  * 不带 scope 时给组骨架，带 scope 时给那一组的行。total 是**当前搜索与筛选下**
  * 账号里的条数，与已加载多少无关。
  */
@@ -123,16 +122,15 @@ export interface IndexResponse {
 type Translate = (key: string, opts?: Record<string, unknown>) => string;
 
 /**
- * 机器那一档先列几条。与其余轴的每组条数同一个量级（规格决策 4）：这一档同样是
+ * 机器那一档先列几条。与其余轴的每组条数同一个量级：这一档同样是
  * 「一台机器 = 一组」，没有理由比项目组铺得更开。
  */
 const MACHINE_PAGE_SIZE = 5;
 
 /**
- * 账号里一条对话的身份：`conversation_id` 一个值（决策 1）。
+ * 账号里一条对话的身份：`conversation_id` 一个值。
  *
- * 从前是（发起端指纹, 那一端的会话号）一对，因为会话号是各端本地自增的。现在这个
- * 值全局唯一，所以键就是它本身——留一层函数是为了让「行的身份是什么」只有一处答案。
+ * 它全局唯一，所以键就是它本身——留一层函数是为了让「行的身份是什么」只有一处答案。
  */
 export function rowKey(conversationId: string): string {
   return conversationId;
@@ -240,7 +238,7 @@ export function toMachineRow(
     machineFingerprint: device.fingerprint,
     ...(carrierFingerprint ? { carrierFingerprint } : {}),
     agentSyncId: s.agentSyncId?.trim() ?? "",
-    // 项目归属由服务端在镜像上判（决策 12）：还没保存的对话 server 手里没有
+    // 项目归属由服务端在镜像上判：还没保存的对话 server 手里没有
     // 它的任何东西，因此这一维如实空着，而不是拿 cwd 在浏览器里猜一个。
     projectSyncId: "",
     updatedAt: s.lastMessageAt ?? 0,
@@ -408,8 +406,7 @@ export function toMachineRows(input: {
 }
 
 /**
- * 机器轴上每台在线机器**手上那一页**（规格 2026-08-21 决策 1，口径沿用
- * 2026-08-19 决策 11 / 12，只是从「选中的那一台」扩到「每一台」）。
+ * 机器轴上每台在线机器**手上那一页**。
  *
  * 在线的机器以它自己上报的那份为准：镜像里发起自这台机器、但机器本地已经没有了的
  * 那些不在其中——它们不在这个问题的答案里（其余三个轴上照常在）。离线的机器压根
@@ -451,7 +448,7 @@ export function buildMachineRows(input: {
 }
 
 /**
- * 组键 → 这一组在当前范围下的真数（决策 6）。服务端按**它自己的**组身份说话
+ * 组键 → 这一组在当前范围下的真数。服务端按**它自己的**组身份说话
  * （`agent:<id>` / `machine:<指纹>`…），索引按客户端的组键分组，这里是两套词汇
  * 唯一的翻译处。认不出机器的那些行在客户端并成一组，因此它们的数要相加。
  */

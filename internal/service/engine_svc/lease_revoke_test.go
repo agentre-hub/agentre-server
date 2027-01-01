@@ -17,8 +17,7 @@ import (
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
-// 规格「设备被移除、供应商被删除或改了 key 时……经账号中继通知 agentred 立即丢弃已缓存的
-// key」：控制台（与 agrctl，它走同一条 engine_svc 写路径）删掉供应商、改了 key 或端点时，
+// 控制台（与 agrctl，它走同一条 engine_svc 写路径）删掉供应商、改了 key 或端点时，
 // 在写入**提交之后**发一条 lease_revoked，圈定这个供应商、账号下每一台设备。只改名、改模型
 // 这种元数据编辑不发——agentred 手里的 key 仍然是对的。
 

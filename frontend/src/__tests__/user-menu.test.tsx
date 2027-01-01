@@ -1,5 +1,5 @@
 /**
- * 用户菜单（任务 7，规格「用户菜单与 /account」菜单段）：桌面侧栏与移动 TopBar
+ * 用户菜单：桌面侧栏与移动 TopBar
  * 共用同一个下拉菜单触发器，可键盘打开/关闭：账号信息只读，另有「账号与安全」
  * （去 /account）、「设置」（去 /settings）与「登出」（真调用
  * POST /v1/auth/logout 并落地登录页，而不是一个死按钮）。
@@ -65,8 +65,8 @@ describe("UserMenu", () => {
 
     const menu = screen.getByRole("menu");
     // 只读账号信息：显示名 + 邮箱都出现在**菜单里**，但不是菜单项。
-    // 原来写的是 `getAllByText(...).length > 0`——getAllByText 找不到时自己就抛，
-    // 所以那个 expect 永远不会红，「在菜单里」和「不是菜单项」两件事都没被验到。
+    // 不能写 `getAllByText(...).length > 0`——getAllByText 找不到时自己就抛，
+    // 那个 expect 永远不会红，「在菜单里」和「不是菜单项」两件事都验不到。
     expect(within(menu).getByText("Dev User")).toBeTruthy();
     expect(within(menu).getByText("dev@agentre.dev")).toBeTruthy();
     expect(
@@ -78,7 +78,7 @@ describe("UserMenu", () => {
     expect(screen.getAllByRole("menuitem")).toHaveLength(3);
   });
 
-  // W7b：紧凑触发器视觉仍是 px-1 py-1 + 28px 头像（36px），伪元素每边外扩 4px 到 44×44。
+  // 紧凑触发器视觉仍是 px-1 py-1 + 28px 头像（36px），伪元素每边外扩 4px 到 44×44。
   it("紧凑头像触发器的命中区是 44×44：视觉 padding 不变，伪元素每边外扩 4px", () => {
     renderMenu(true);
     const trigger = screen.getByRole("button", { name: "Account menu" });
@@ -101,8 +101,7 @@ describe("UserMenu", () => {
   it("紧凑形态（移动 TopBar）：触发器名字在窄屏隐藏、不显示邮箱；菜单内容不变", () => {
     renderMenu(true);
     expect(screen.getByText("D")).toBeTruthy(); // 首字母头像
-    // 名字沿用原 mobileAccount 的做法：DOM 里在，但 hidden + sm:inline——
-    // 390 宽手机上不可见，与 mockups/shots/mobile-menu.png 一致；不断言
+    // 名字 DOM 里在，但 hidden + sm:inline——390 宽手机上不可见；不断言
     // DOM 缺席（jsdom 不算 CSS），断言的是这道响应式类本身还在。
     const name = screen.getByText("Dev User");
     expect(name.className).toContain("hidden");

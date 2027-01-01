@@ -2,7 +2,7 @@
 //
 // 协议版本的主人是协议 module 自己：它写在 .proto 的 (agentre.wire.protocol_version)
 // 文件选项上，由 pkg/wire/protocolversion 从 descriptor 读出来。本仓库钉一个不可变
-// revision 消费那个 module，schema 与它的版本号因此一同进来 —— Go 侧不再复述一份，
+// revision 消费那个 module，schema 与它的版本号因此一同进来 —— Go 侧不复述一份，
 // Protocol 只是把它转出去，没有会漂的抄本。
 //
 // 上游的对应物是桌面仓的 internal/pkg/wireversion。本仓库只**出示**版本（server 是

@@ -11,7 +11,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/dbutil"
 )
 
-// AdminDeviceQuery 是后台设备清单的筛选条件与分页窗口（规格 2026-12-03「设备」）。
+// AdminDeviceQuery 是后台设备清单的筛选条件与分页窗口。
 // 空串表示不按这一格过滤；Offset/Limit 由服务层夹好，仓储按收到的值原样下推。
 type AdminDeviceQuery struct {
 	// Q 匹配设备自报名、账号级备注名或所属账号邮箱（LIKE，通配符会被转义成字面量）。

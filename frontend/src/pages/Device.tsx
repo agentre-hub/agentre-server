@@ -21,7 +21,7 @@ import { parseUserCode, toChars } from "@/lib/userCode";
  */
 type CodeError = "incomplete" | "invalid";
 
-/** 授权请求已过期：无论出现在哪一步，都落到 /device/expired（决策 9）。 */
+/** 授权请求已过期：无论出现在哪一步，都落到 /device/expired。 */
 function isExpired(e: unknown): boolean {
   return (
     e instanceof ApiError && e.code === DEVICE_FLOW_CODES.DeviceFlowExpiredToken
@@ -56,7 +56,7 @@ export default function Device() {
   }, [initial]);
 
   /**
-   * 失败经 `describeFailure` 分类说原因（规格 W5）：离线说断网、登录失效说登录失效，
+   * 失败经 `describeFailure` 分类说原因：离线说断网、登录失效说登录失效，
    * 认不出的只说「操作没有完成」。必须说出来——静默吞掉会让用户对着一个没反应的
    * 按钮点第二次。原文与恒为中文的 `ApiError.message` 都不上屏。
    */
@@ -97,7 +97,7 @@ export default function Device() {
     // 解析不过就地报错，一个请求都不发。
     if (!norm) {
       setCodeError("incomplete");
-      // 焦点去第一个空格：报错后用户要补的就是那一格（I22）。
+      // 焦点去第一个空格：报错后用户要补的就是那一格。
       codeInputRef.current?.focusFirstEmpty();
       return;
     }
@@ -152,8 +152,8 @@ export default function Device() {
     }
   }
 
-  // 过期在哪一步冒出来都一样：查 pending、点允许、点拒绝，全部落到终态页
-  // （决策 9）。放在渲染里判一次，三条 catch 就都不必各自跳一遍。
+  // 过期在哪一步冒出来都一样：查 pending、点允许、点拒绝，全部落到终态页。放在渲染里判一次，三条
+  // catch 就都不必各自跳一遍。
   if (isExpired(failure)) return <Navigate to="/device/expired" replace />;
 
   if (info) {

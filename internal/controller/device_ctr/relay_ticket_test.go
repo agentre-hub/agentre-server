@@ -48,7 +48,7 @@ func TestRelayTicket_FromSessionWithoutCreatingDevice(t *testing.T) {
 	require.Equal(t, 120, envelope.Data.ExpiresIn)
 }
 
-// S1：票据是 server 记录的随机串，不带任何可解析的内容——没有分段、没有可解码的载荷。
+// 票据是 server 记录的随机串，不带任何可解析的内容——没有分段、没有可解码的载荷。
 func TestRelayTicket_IsAnOpaqueRandomString(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	testutils.Redis(t)
@@ -73,8 +73,8 @@ func TestRelayTicket_IsAnOpaqueRandomString(t *testing.T) {
 }
 
 // TestRelayTicket_GivenTheSameAccountOnAnotherBrowser_ThenCarriesTheSamePeerFingerprint
-// 决策 8/9：网页对端身份记在票据背后，由账号派生。同一账号换一个会话（等价于清空站点
-// 数据、换一台设备重新登录）取票，拿到的必须是同一个 pfp —— 否则此前从网页发起的
+// 网页对端身份记在票据背后，由账号派生。同一账号换一个会话（等价于清空站点
+// 数据、换一台设备重新登录）取票，拿到的必须是同一个 pfp —— 否则之前从网页发起的
 // 对话在账号镜像里当场没了身份键的一半。它同时必须原样交给浏览器：浏览器要拿它当
 // 自己的对端指纹，而不是自己再生成一个。
 func TestRelayTicket_GivenTheSameAccountOnAnotherBrowser_ThenCarriesTheSamePeerFingerprint(t *testing.T) {

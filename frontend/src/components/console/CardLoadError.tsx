@@ -9,10 +9,9 @@ import { describeFailure } from "@/lib/describeFailure";
  * 卡片读取失败：说出原因，并给一条回程。
  *
  * 没有这颗按钮的话，用户唯一的出路是刷新整页——而这一页另外两张卡此刻可能好好的。
- * 三处消费（`/account` 的两张卡、设备详情、总览统计）此前各写一遍同一条
- * destructive Alert + 文案 + 弹簧 + 重试按钮，收成一份。
+ * 三处消费（`/account` 的两张卡、设备详情、总览统计）共用这一份。
  *
- * 文案经 `describeFailure` 分类（规格 2026-11-05-ux-polish W5）：调用方只给「什么没取到」
+ * 文案经 `describeFailure` 分类：调用方只给「什么没取到」
  * 那半句（`what`），原因与出口由分类给；原文与恒为中文的 `ApiError.message` 只进
  * 「复制诊断信息」。
  */

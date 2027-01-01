@@ -1,10 +1,10 @@
 // Package agent_session_svc 是账号会话镜像的**读侧**：「对话」页的索引与详情。
 //
-// 它按域从 workspace_svc 分出来（工作区规约「一个域一套包」）：索引分页、镜像转录、
-// 转录投影与已读标记合起来是一个自成一体的域，与组织面 / 派发计划没有共用的判据。
+// 索引分页、镜像转录、转录投影与已读标记合起来是一个自成一体的域，与组织面 / 派发计划
+// 没有共用的判据。
 // 写侧不在这里——镜像收帧落库由 mirror_svc 负责，本包只读 agent_session_repo。
 //
-// R19 在这一侧同样成立：镜像的 cwd 只参与「这条对话归哪个项目」的比较，比完就地出局，
+// 镜像的 cwd 只参与「这条对话归哪个项目」的比较，比完就地出局，
 // 一个字段都不进发往浏览器的视图。
 package agent_session_svc
 
@@ -17,8 +17,8 @@ import (
 
 // SavedSessionSummaryView 是 web 统一会话索引一行的数据源：账号里已保存的一条
 // 对话，机器在线与否都在（内容来自镜像，不再逐台机器经中继解析）。ProjectSyncID
-// 由服务端就地判定（决策 12）——镜像的 cwd 与账号项目树上的路径比对，配不上时留
-// 空（未归项目），cwd 本身永不下行（R19）。
+// 由服务端就地判定——镜像的 cwd 与账号项目树上的路径比对，配不上时留
+// 空（未归项目），cwd 本身永不下行。
 type SavedSessionSummaryView struct {
 	// ConversationID 是这条对话的全局标识，也是它在镜像库里的身份。
 	ConversationID string
@@ -46,7 +46,7 @@ type SavedSessionSummaryView struct {
 	LastReadAt int64
 	// ProviderKey / ModelKey 是这条对话自己钉的 LLM ModelTarget（两者皆空 = 跟随
 	// Agent 绑定）。镜像自发起端那两列，机器离线时详情页据此仍显示得出模型 ——
-	// 这正是「已保存」承诺的一部分。两者都是不透明稳定 key，不是路径（R19 不受影响）。
+	// 这正是「已保存」承诺的一部分。两者都是不透明稳定 key，不是路径。
 	ProviderKey string
 	ModelKey    string
 	// CLIModelMode / CLIModel 是 CLI 自带模型选择（空 = 跟随 Agent 绑定），镜像自发起端。
@@ -81,7 +81,7 @@ type TranscriptQuery struct {
 	AfterSeq       int64
 	Limit          int
 	// Backward 为 true 时改成**从最新往回**按预算取一页（详情页打开一条对话时要的
-	// 是它最后那一段，规格 2026-08-21-transcript-tail-loading 决策 7）。此时
+	// 是它最后那一段）。此时
 	// AfterSeq 与 Limit 都不参与：这个方向的一页有多大由预算说了算。
 	Backward bool
 	// BeforeSeq 是反向读的**排他上界**，0 表示从最新往回。它与 AfterSeq 分开而不是
@@ -91,7 +91,7 @@ type TranscriptQuery struct {
 
 // TranscriptFrameView 是给 Web HTTP API 的 JSON 投影视图。
 //
-// 它与镜像帧表里那一行**同形**：2026-09-07-journal-payload-json.md 之后
+// 它与镜像帧表里那一行**同形**：
 // agent_session_durable_frames.payload 存的就是 {method, params} 的 JSON，
 // 读取边界只是把它取出来（wireview.DecodeStoredFrame），不再解一次 Protobuf。
 // 这一侧读不懂的那一行在这里出场为 methodUndecodableFrame 的缺口帧。
@@ -138,11 +138,10 @@ type SessionReadSvc interface {
 	// Transcript 按游标翻一条对话的镜像转录：seq 严格大于 in.AfterSeq 的帧，按 seq
 	// 升序，翻页用。scoped by in.UserID——读到别的账号的转录就是一次跨账号泄漏。
 	Transcript(ctx context.Context, in TranscriptQuery) (TranscriptPage, error)
-	// SessionIndex 是「对话」页那个索引的读侧
-	// （2026-08-19-session-index-pagination.md）：不带 scope 时给出该轴全部组的骨架
+	// SessionIndex 是「对话」页那个索引的读侧：不带 scope 时给出该轴全部组的骨架
 	// （组身份 + 每组在当前范围下的真数 + 每组先给的那几条），带 scope 时按游标翻
 	// 那一组。搜索只按标题、筛选按状态，两者与分页复合；项目归属仍就地判定，
-	// cwd 一路只参与比较（R19）。
+	// cwd 一路只参与比较。
 	SessionIndex(ctx context.Context, in SessionIndexQuery) (SessionIndexPage, error)
 	// MarkSessionRead 记下「这个账号此刻读到这条对话为止」，供索引的「未读」那一档
 	// 判定（unread = updated_at > last_read_at，与桌面端 attention-store 同一条）。

@@ -123,8 +123,8 @@ func (d *Device) Refresh(c *gin.Context, req *api.TokenRefreshRequest) (*api.Tok
 // RelayTicket 用浏览器登录 session 换取只可连接 relay client 的短效凭据。
 //
 // 票据是 server 记下账号、类型与对端身份的随机串（auth_svc.IssueRelayTicket），挂在这次
-// 会话名下：登出之后新连接认不下它，已建连接在下一次心跳复查时断开。对端身份由账号派生
-// （决策 8/9）：agentred 的 auth.account 从凭据的记录取身份，浏览器在请求体里报不了自己是谁。
+// 会话名下：登出之后新连接认不下它，已建连接在下一次心跳复查时断开。对端身份由账号派生：agentred 的
+// auth.account 从凭据的记录取身份，浏览器在请求体里报不了自己是谁。
 func (d *Device) RelayTicket(c *gin.Context, _ *api.RelayTicketRequest) (*api.RelayTicketResponse, error) {
 	ctx := c.Request.Context()
 	userID, err := ginctx.RequireUserID(c)
@@ -181,8 +181,8 @@ func (d *Device) Revoke(c *gin.Context, req *api.TokenRevokeRequest) (*api.Token
 // ownedDevice 取调用方账号下一台在用的设备，供撤销与升级判归属：按 id 取那一行，
 // 不读整份设备列表（列表要为每台机器读一遍在线态，判归属用不上）。
 //
-// 答复沿用改用它之前的两个出口，API 形状不变（db-perf-fixes 决策 10）：不归他 /
-// 已撤销 / 查不到（服务层同一个 DeviceNotFound）回 403 Forbidden；查库失败回 500
+// 答复有两个出口：不归他 / 已撤销 / 查不到（服务层同一个 DeviceNotFound）回 403 Forbidden；查库
+// 失败回 500
 // DeviceListFailed。
 func ownedDevice(ctx context.Context, userID, deviceID int64) (*device_entity.Device, error) {
 	device, err := device_svc.Default().OwnedDevice(ctx, userID, deviceID)
@@ -238,14 +238,13 @@ func toListDevicesItem(view device_svc.DeviceView) api.ListDevicesItem {
 //
 // 这个端点存在的理由：设备名是 claim 时那台机器自报的主机名，同一台 Mac 上的三个
 // checkout 在账号里就是三行一模一样的名字，要撤销其中一台时用户分不出该点哪一个。
-// 桌面端此前那个「重命名」只写它自己的本地表，控制台和别的桌面端都看不见——所以这件
+// 桌面端本地表里的名字，控制台和别的桌面端都看不见——所以这件
 // 事只能在服务端解决，写在账号上。
 //
 // 归属与长度判定都在服务层（Rename → OwnedDevice + NormalizeDisplayName）：这里既不
 // 提前查一遍设备，也不重写它的出口。改别人账号下的设备、改一台已撤销的设备，与「根本
 // 没有这台设备」同一个答复 404 DeviceNotFound —— 区分它们等于告诉调用方这台设备存在、
-// 只是不归他。它与撤销 / 升级的 403 形状不同：那两个端点的 403 是改用 OwnedDevice 之前
-// 就有的出口，沿用是为了不动既有 API；这是条新路由，没有要沿用的历史。
+// 只是不归他。它与撤销 / 升级的 403 形状不同。
 //
 // 鉴权面与设备列表同一组（会话 + CSRF，或设备 access token）：能读到这份清单的调用方
 // 就能给清单里的行起名字。这与撤销不同——撤销动的是凭据，设备 JWT 只许撤自己；备注名
@@ -263,14 +262,13 @@ func (d *Device) Rename(c *gin.Context, req *api.RenameDeviceRequest) (*api.Rena
 	return &api.RenameDeviceResponse{DisplayName: name}, nil
 }
 
-// Upgrade 让控制台点名的那台 agentred 把自己升上去（规格 2026-09-03
-// 「控制台呈现与 latest 来源」）。
+// Upgrade 让控制台点名的那台 agentred 把自己升上去。
 //
 // 鉴权：浏览器会话 + CSRF、cli 设备或带 devices:write 的个人 token 圈定账号，归属判定
-// 圈定机器——升级借的是那台机器上**已经鉴权的**镜像连接，本身不引入新的授权面（决策 15）。
+// 圈定机器——升级借的是那台机器上**已经鉴权的**镜像连接，本身不引入新的授权面。
 //
 // 受理判定完全归 daemon：这里既不判「有没有对话在跑」，也不重写它给出的那句人话
-// （决策 22）——两端与命令行对同一件事只说一句话，前提是中间这几层谁都不改口。
+// ——两端与命令行对同一件事只说一句话，前提是中间这几层谁都不改口。
 func (d *Device) Upgrade(c *gin.Context, req *api.DeviceUpgradeRequest) (*api.DeviceUpgradeResponse, error) {
 	ctx := c.Request.Context()
 	userID, err := ginctx.RequireUserID(c)
@@ -317,7 +315,7 @@ func (d *Device) Upgrade(c *gin.Context, req *api.DeviceUpgradeRequest) (*api.De
 }
 
 // MintCLIChild 让桌面设备为自己代签一台 agrctl（cli）子设备，无需浏览器批准：调用方凭
-// 自己的设备 access token 就是账号授权过的（规格 2026-11-25「身份与登录 → 桌面代签」）。
+// 自己的设备 access token 就是账号授权过的。
 //
 // 路由组已经在绑定请求体之前拒掉 cli 设备与个人 token；其余不是桌面的设备（agentred 等）
 // 由服务层按调用设备的库内 kind 拒掉。账号与调用设备只取自令牌身份。

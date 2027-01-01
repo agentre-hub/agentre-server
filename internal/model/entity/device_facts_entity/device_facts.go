@@ -1,4 +1,4 @@
-// Package device_facts_entity 是设备情况上报(规格 2026-11-25「设备情况上报」)在
+// Package device_facts_entity 是设备情况上报在
 // server 一侧的落点:每台设备只留**最后一份**上报与 server 收到它的时刻。
 //
 // 设备情况是事实,不是意图:不进 sync_objects、没有版本号、不参与冲突合并。每次上报

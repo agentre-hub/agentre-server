@@ -13,10 +13,10 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 )
 
-// ── 一条会话与别的会话的关系（规格 2026-12-22-app-panels「关联」）──
+// ── 一条会话与别的会话的关系──
 //
 // 派发记录由桌面端写进同步对象，这里只读；「同一份代码」按承载机器与会话目录就地算，目录只参与
-// 比较（R19），不进视图、错误或日志。
+// 比较，不进视图、错误或日志。
 
 // RelatedSession 是关系另一头的那条会话。零值 = 它没有保存在当前账号里：标识与标题都不给。
 type RelatedSession struct {

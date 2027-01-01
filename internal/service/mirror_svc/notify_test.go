@@ -143,7 +143,7 @@ func TestMirrorChangesSingletonUsesTheProductionWindow(t *testing.T) {
 		"两个 mirrorChangeWindow 过去了还没补发：单例接的窗口比这个常量长得多，或者压根没接")
 
 	// 定时器只会在到点**之后**触发，所以「补发时至少过了整整一个窗口」是可以逐字断言
-	// 的下沿。单例要是接了个更短的窗口（还是旧的一秒、或者写死了一个数），实测时长就
+	// 的下沿。单例要是接了个更短的窗口（比如写死了一个数），实测时长就
 	// 够不上 mirrorChangeWindow；而机器卡顿只会让实测时长更长，永远不会让这条假红。
 	require.GreaterOrEqual(t, time.Since(armed), mirrorChangeWindow,
 		"尾补来得比 mirrorChangeWindow 早：单例实际用的窗口跟不上这个常量")

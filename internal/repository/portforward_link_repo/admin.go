@@ -10,7 +10,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/dbutil"
 )
 
-// 后台端口转发清单（规格 2026-12-03「连接 · 端口转发」）：管理员要在一页里看到全站
+// 后台端口转发清单：管理员要在一页里看到全站
 // 每一条前缀的地址、所属账号、设备与创建时间，所以账号与设备的身份事实在同一条 SQL
 // 里 JOIN 出来，不按行回查。
 //

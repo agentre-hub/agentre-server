@@ -14,7 +14,7 @@ import (
 	agentrewire "github.com/agentre-hub/agentre/pkg/wire/agentrewire"
 )
 
-// conversationID 是一条对话的全局标识（UUIDv7），线格式上取代了原先的 int64 会话号。
+// conversationID 是一条对话的全局标识（UUIDv7）。
 const conversationID = "3f2d1b7a-5c44-7a10-9e3b-6a1f0c2d4e88"
 
 func TestNotificationViewProjectsTypedRuntimeEvent(t *testing.T) {
@@ -368,9 +368,8 @@ func TestNotificationViewProjectsTurnStarted(t *testing.T) {
 // Given 一个本该装 JSON 的 bytes 字段里装的不是合法 JSON；When 投射成视图；
 // Then 该字段以 {"$b64": ...} 出现，字节一个不丢。
 //
-// 从前这里是**静默丢键**：putRawJSON 解不动就什么都不写，页面上那次工具调用于是
-// 没有 input，而且哪儿都不报错。载荷改为 JSON 落库之后，同一条路径丢掉的就不再是
-// 一次渲染，而是库里再也找不回来的原件。
+// 不能**静默丢键**：putRawJSON 解不动就什么都不写的话，页面上那次工具调用会
+// 没有 input，而且哪儿都不报错；载荷以 JSON 落库，丢掉的还是库里再也找不回来的原件。
 func TestNotificationViewWrapsNonJSONBytesInsteadOfDroppingTheKey(t *testing.T) {
 	_, params, err := Notification(&agentrewire.RpcNotification{Payload: &agentrewire.RpcNotification_RuntimeEvent{RuntimeEvent: &agentrewire.RuntimeEventNotification{
 		ConversationId: conversationID, Seq: 11, Event: &agentrewire.RuntimeEventNotification_ToolCall{
@@ -409,22 +408,10 @@ var rawJSONByteFields = map[string]bool{
 // 记在这里的代价与下面那半个守卫写的一字不差，它们**全部成立**：落进 JSON 列的图片
 // 字节就是一大段 base64，搜不到，会把这张唯一的无界表撑大，而且不会有任何报错。
 //
-// 认下来的理由：
-//
-//  1. **今天就是这样，不是本轮引入的。** 图片块的载荷此前经 UnrecognizedBlock.data
-//     过来 —— 那个字段在上面的白名单里，而块的 JSON
-//     （{"media_type":...,"source":{"inline":"<base64>"}}）确实是合法 JSON，于是守卫
-//     从来没看见过它。字节一直在这张表里，只是漏网，不是获准。给 image 建了一等的
-//     判别值之后它才显形。删掉这一条不会让字节消失，只会让守卫重新看不见。
-//  2. **外置是另一件事，且已被明确排除在本轮之外。** 把字节挪出帧要新增存储后端、
-//     上传路径、取图端点与删除时的引用清点，跨两个仓；规格
-//     2026-09-07-attachment-render-and-send-budget 的 Out of scope 已经把它记成
-//     「已知且被接受的代价」。
-//
-// 也就是说这一条不改变任何运行时事实，它只是把一个已经存在的决定从「漏网」写成
-// 「记录在案」。真要收掉这个代价，收的是存储形态，不是这张表。
+// 认下来的理由：把字节挪出帧要新增存储后端、上传路径、取图端点与删除时的引用清点，
+// 跨两个仓；这是已知且被接受的代价。真要收掉它，收的是存储形态，不是这张表。
 var acceptedBinaryFields = map[string]bool{
-	// 用户消息里图片附件的字节。见上面第 1 条：它一直在这张表里。
+	// 用户消息里图片附件的字节。
 	"agentre.wire.BlobSource.inline": true,
 }
 
@@ -538,7 +525,7 @@ func TestStoredFrameRoundTripsTheProjectedView(t *testing.T) {
 // Given 一条这一侧投影不出来的通知；When 编码落库；Then 它走 $proto 逃生路，且**读**
 // 的时候再投影一次 —— 换一个认得它的版本读同一行仍然读得出来。
 //
-// 这是决策 4「存的是原始帧」在写侧的兑现方式：写入时投不出来不等于这一行作废。
+// 这是「存的是原始帧」在写侧的兑现方式：写入时投不出来不等于这一行作废。
 func TestStoredFrameEscapesWhatItCannotProject(t *testing.T) {
 	opaque := &agentrewire.RpcNotification{Payload: &agentrewire.RpcNotification_TerminalData{
 		TerminalData: &agentrewire.TerminalDataNotification{TerminalId: "t1", Data: []byte{0x00, 0x01}},
@@ -582,10 +569,10 @@ func TestStoredFrameRejectsAShapeItDoesNotRecognise(t *testing.T) {
 // Given 一个 tool_call 的 input 里带着超出 float64 精度的整数与一个写作 1.0 的小数；
 // When 投射成视图；Then 两个数都原样出现。
 //
-// putRawJSON 从前把载荷解成 any 再重编：JSON 数字一律经 float64 中转，19 位的整数
-// （纳秒时刻、雪花 ID、大文件偏移）于是被改成**另一个值**并写成科学计数法。载荷改
-// 为 JSON 落库之后这份视图就是库里那一行，原件不再另存一份 —— 改掉的位再也找不
-// 回来。同一条路径上的 transcript_projection.go 早就为这件事开了 UseNumber。
+// putRawJSON 不能把载荷解成 any 再重编：JSON 数字会一律经 float64 中转，19 位的整数
+// （纳秒时刻、雪花 ID、大文件偏移）被改成**另一个值**并写成科学计数法。
+// 这份视图就是库里那一行，原件不另存一份 —— 改掉的位再也找不
+// 回来。transcript_projection.go 同样用 UseNumber。
 func TestNotificationViewKeepsRawJSONNumbersExact(t *testing.T) {
 	_, params, err := Notification(&agentrewire.RpcNotification{Payload: &agentrewire.RpcNotification_RuntimeEvent{RuntimeEvent: &agentrewire.RuntimeEventNotification{
 		ConversationId: conversationID, Seq: 13, Event: &agentrewire.RuntimeEventNotification_ToolCall{

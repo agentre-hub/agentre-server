@@ -1,5 +1,5 @@
 /**
- * 名单共享取数（规格 2026-11-20 决策 8）。
+ * 名单共享取数。
  *
  * 设备、Agent、项目名单与「需要你」计数：同一时刻多个调用方共用一个在飞请求，结果
  * 在约 10 秒内复用；收到对应的账号信号、`refresh(null)`、写操作或用户的重试时作废。
@@ -50,7 +50,7 @@ function serve() {
       case "/v1/workspace/projects":
         return { projects: [{ sync_id: `p${n}`, name: "p" }] };
       case "/v1/agent-sessions/attention-count":
-        return { needs_attention: n, unread: 0 };
+        return { needs_attention: n, needs_attention_online: n, unread: 0 };
       case "/v1/devices/1":
         return { display_name: "x" };
       case "/v1/workspace/org/projects":
@@ -264,7 +264,7 @@ describe("作废", () => {
 });
 
 /**
- * 本地优先（规格 2026-11-25 决策 A1、A5、A6）：每份名单最近一次成功的结果落进按账号
+ * 本地优先：每份名单最近一次成功的结果落进按账号
  * 隔离的本机存储，冷启动时对话页先拿它铺上来。`get()` 的语义不变——它从不交出存储里
  * 的旧数据，外壳、详情、目标设备那几处照旧只认网络。
  */

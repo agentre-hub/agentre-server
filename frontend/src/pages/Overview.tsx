@@ -67,7 +67,7 @@ const PRIVACY_SETTINGS_PATH = "/settings?section=privacy";
 
 /**
  * `/v1/workspace/agents` 的一行：成员生效的引擎配置（成员 › 部门链 › 账号默认）与派发规则
- * （不带项目）判下来此刻有没有设备能跑它。R19：path / cli_path / env_json 在这一层就没有对应
+ * （不带项目）判下来此刻有没有设备能跑它。path / cli_path / env_json 在这一层就没有对应
  * 字段，所以即使响应里混进来也无处渲染。
  */
 interface AgentItem {
@@ -149,7 +149,7 @@ function RangeSwitch({
 }: {
   value: StatsRange;
   onChange: (next: StatsRange) => void;
-  /** 手机：每一段都是 44px 的点按区（任务 30 / F21）；桌面不撑高。 */
+  /** 手机：每一段都是 44px 的点按区；桌面不撑高。 */
   touch?: boolean;
 }) {
   const { t } = useTranslation();
@@ -335,7 +335,7 @@ export default function Overview() {
    * 这一轮的答复回来了没有，以及屏幕上那组数字是哪个范围的。
    *
    * 不另立一个 `loading` 标志：那种写法要在 effect 体里 setState（本仓禁），而且
-   * 「置真」漏一次就永远转不完。改成拿答复自带的轮次与当前这一轮比——换范围、按
+   * 「置真」漏一次就永远转不完。这里拿答复自带的轮次与当前这一轮比——换范围、按
    * 重试，key 当场对不上，界面自动回到「在取」。
    *
    * `loadedRange` 只在成功时落。标签跟着它走而不是跟着 `range` 走，否则点下「7 天」
@@ -628,7 +628,7 @@ export default function Overview() {
                         weeks: heatmapWeeks,
                       })}
                 </span>
-                {/* scope 为 saved 时不再给这条链接：页顶那条说明条上已经有一条
+                {/* scope 为 saved 时不给这条链接：页顶那条说明条上已经有一条
                       「开启完整活跃统计 →」指向同一处，一屏两条同去处的链接只是
                       让人多读一遍。 */}
                 {stats?.scope === "saved" ? null : (
@@ -863,7 +863,7 @@ export default function Overview() {
 /** 今天（UTC）的 `YYYY-MM-DD`：还没取到数时用它把骨架网格的右端钉住。 */
 /**
  * 时区标识（`Asia/Shanghai`）的人话名字（「中国标准时间」/ "China Standard Time"），
- * 规格 J5「按北京时间统计」类的说法。Intl 认不得或叫不出名字时原样交回标识——
+ * 用来说「按北京时间统计」。Intl 认不得或叫不出名字时原样交回标识——
  * 宁可露一个标识，也不替它编一个名字。
  */
 function timeZoneDisplayName(zone: string, locale: string): string {
@@ -1126,7 +1126,7 @@ function BackendsBody({
   );
 }
 
-/** 项目分布。空 `sync_id` = 未归属项目（cwd 两个方向都不出服务端，R19）。 */
+/** 项目分布。空 `sync_id` = 未归属项目（cwd 两个方向都不出服务端）。 */
 function ProjectsBody({
   rows,
   nameOf,

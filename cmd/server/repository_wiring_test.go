@@ -67,7 +67,7 @@ func TestEveryRepositoryRegistrarIsWiredIntoStartup(t *testing.T) {
 // 「声明了两个单例、启动路径只注册了其中一个」的样本，确认漏掉的那个会被点名。
 //
 // 缺了这一条，上面那个测试在扫描逻辑写错（比如选择器匹配从来不命中）时会安静地全绿，
-// 和「确实都注册了」长得一模一样——正是本轮要修的那个失败模式本身。
+// 和「确实都注册了」长得一模一样。
 func TestRepositoryWiringGuardReportsAMissingRegistration(t *testing.T) {
 	root := t.TempDir()
 	repositoryRoot := filepath.Join(root, "internal", "repository")

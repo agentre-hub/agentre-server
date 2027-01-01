@@ -14,10 +14,8 @@ import "@/i18n";
 /**
  * 转录里那些**能点**的卡，点下去要真的打到中继上。
  *
- * 这份用例是归约器换成包 DTO 的直接后果：在那之前本站一个 canonical 都不产，
- * 包里的交互卡从来渲染不出来，于是 `transcriptPorts.ts` 五个必需端口全是抛错的
- * 桩，注释还写着「这条链路上它们不可达」。换完之后前提就反了 —— 授权卡与提问卡
- * 会带着能点的按钮渲染出来，桩再留着就是给用户一个点下去必炸的按钮。
+ * 归约器产出包的 DTO（带 canonical），授权卡与提问卡会带着能点的按钮渲染出来；
+ * `transcriptPorts.ts` 的端口若是抛错的桩，就是给用户一个点下去必炸的按钮。
  *
  * 所以这里钉两件事：按钮真的存在，且点下去调到宿主注入的那个动作上。
  */
@@ -95,7 +93,7 @@ describe("转录里的交互卡接到中继上", () => {
 
   it("给定已决议的授权，当渲染，则不再有可点的决策按钮", () => {
     // 决议由 tool_permission_resolved 回填到同一张卡上，卡切只读态。
-    // 这正是用户此前看到「未知事件 · tool_permission_resolved」的那一条。
+    // 接不上就会铺成「未知事件 · tool_permission_resolved」。
     renderWith(
       [
         {
@@ -171,7 +169,7 @@ describe("转录里的交互卡接到中继上", () => {
 
   /**
    * 内置写工具的审批卡（`tool_approval`：org、ctl…）经通用的 relay 方法
-   * `toolApproval.answer` 作答（spec 2026-09-22 决策 13），所有 toolKey 共用一条。
+   * `toolApproval.answer` 作答，所有 toolKey 共用一条。
    */
   function approvalMessage(
     toolKey: string,
@@ -227,7 +225,7 @@ describe("转录里的交互卡接到中继上", () => {
       },
     ],
   ] as const)(
-    "给定待批的 %s 审批卡，当点「批准」，则以该 requestId 提交 allow=true",
+    "给定待批的 %s 审批卡，当点「批准」，则以该 requestId 提交「允许一次」",
     async (toolKey, toolName, toolInput) => {
       const submitToolApproval = vi.fn().mockResolvedValue(undefined);
       render(
@@ -247,7 +245,7 @@ describe("转录里的交互卡接到中继上", () => {
       await waitFor(() => expect(submitToolApproval).toHaveBeenCalledTimes(1));
       expect(submitToolApproval.mock.calls[0][0]).toMatchObject({
         requestId: `${toolKey}-1`,
-        allow: true,
+        decision: "once",
       });
     },
   );
@@ -263,7 +261,7 @@ describe("转录里的交互卡接到中继上", () => {
       ports.answerToolApproval({
         sessionId: 1,
         requestId: "ctl-1",
-        allow: false,
+        decision: "deny",
       }),
     ).rejects.toThrow("expired");
   });

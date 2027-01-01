@@ -1,5 +1,5 @@
 /**
- * server 控制台的组织面（规格 2026-08-18「server 端的组织管理面」）：第 5 个导航项，
+ * server 控制台的组织面：第 5 个导航项，
  * 与桌面端同形的组织索引 + 详情，外壳仍是这份 224px 带文字 SideNav
  * （`AppShell.tsx` 的 `NAV_ITEMS`）。
  *
@@ -118,7 +118,7 @@ export default function Org() {
   } = useOrgData();
   const isMobile = useIsMobile();
   const navigate = useNavigate();
-  // ‹ = 回到上一处（D3）：有上一处退一步、没有则以替换回 /org；不 push，历史不变长。
+  // ‹ = 回到上一处：有上一处退一步、没有则以替换回 /org；不 push，历史不变长。
   const back = useMobileBack();
   const params = useParams<{ kind?: string; syncId?: string }>();
 
@@ -177,7 +177,7 @@ export default function Org() {
     [t],
   );
 
-  // 新建超时（F5）：请求可能已经写进去了。一行提示 + 「刷新看看」——先重读整份名单，
+  // 新建超时：请求可能已经写进去了。一行提示 + 「刷新看看」——先重读整份名单，
   // 认出刚提交的那条就直接打开，认不出才允许再提交。基线取自内存里已有的那份 chart
   // （不另发读），所以提交本身不等任何读；提交时 POST 与之后的一切都不被基线拖慢。
   type PendingCreate = {
@@ -239,7 +239,7 @@ export default function Org() {
     write: () => Promise<{ sync_id: string }>,
   ) => {
     // 刷新在途、或上一次超时还没核实：先等核实；认出来了就不再发 POST。核实的那次读
-    // 本身失败（refreshFailed）仍是「不知道建没建」，也不发——找不到才允许再提交（F5）。
+    // 本身失败（refreshFailed）仍是「不知道建没建」，也不发——找不到才允许再提交。
     if (refreshRef.current && (await refreshRef.current)) return;
     const unverified = () => {
       const phase = createNoticeRef.current?.phase;
@@ -346,7 +346,7 @@ export default function Org() {
    * 首屏的两档非稳态。**两列共用**，因为它们说的是同一件事：整份组织架构是一次性
    * 拉全的，没到就是两列都没到。
    *
-   * 此前 `loading && !chart` 只守了索引列，详情列照样走到最后一档——带
+   * `loading && !chart` 不能只守索引列：详情列会照样走到最后一档——带
    * `/org/agent/<sync>` 的深链接（这条路径就是为深链接设计的）会先看到「没选中任何
    * 一行，来新建吧」，一句在那一刻确定为假的话；移动端更糟：有 selection 时索引列
    * 整个不渲染，那唯一一处 loading 提示也不存在。
@@ -381,7 +381,7 @@ export default function Org() {
       </Button>
     </span>
   ) : null;
-  // 读失败（规格 G1）：原因与出口由 describeFailure 分类——原位一行 + 重试（手机 44px），
+  // 读失败：原因与出口由 describeFailure 分类——原位一行 + 重试（手机 44px），
   // 401 给「重新登录」；原文只进「复制诊断信息」。首次失败与「已有数据时刷新失败」同一句。
   const loadFailureNotice =
     error !== null ? (
@@ -410,7 +410,7 @@ export default function Org() {
       </p>
     ) : undefined;
 
-  // 索引列 320px（mockup `.index`）直接落在外框（bg-chrome）上，不画自己的底色
+  // 索引列 320px，直接落在外框（bg-chrome）上，不画自己的底色
   // 与右边线：行与组头的选中面是 bg-raised，就是照外框这个底调的。桌面经外壳的
   // `index` 槽摆到内容页左侧；移动端外壳不渲染它，它自己当整页（宽度交出去）。
   const indexColumn = showIndex ? (
@@ -465,16 +465,16 @@ export default function Org() {
 
   return (
     /* 两栏要顶到主区的四条边，所以壳整块交出来（flush，与 Chat / Issues 同）。
-       此前是壳照常留 padding、这里再用 `-mx-4 -my-5` 去抵消：横向凑巧对得上，
+       不能让壳照常留 padding、这里再用 `-mx-4 -my-5` 去抵消：横向凑巧对得上，
        纵向不行——`h-full` 量的是 main 的**内容盒**（已扣掉上下 padding），整块再
        上移一个 padding，底边就停在内容区底部往上两个 padding 处，页面底部空出
-       一条与 padding 同色的白带（1440×900 实测 48px）。两列自己都在滚
+       一条与 padding 同色的白带。两列自己都在滚
        （OrgIndexPanel / 两个详情），交出 overflow 是安全的。 */
     <AppShell
       title={t("org.pageTitle")}
       flush
-      // 手机上 Agent / 部门详情自己就是页头「‹ · 名字 · •••」（规格 2026-11-05「Agent
-      // 与组织」；部门 2026-11-20 第 1 项）：壳的「‹ · 组织」顶栏不再叠在它上面。
+      // 手机上 Agent / 部门详情自己就是页头「‹ · 名字 · •••」：壳的「‹ ·
+      // 组织」顶栏不叠在它上面。
       ownHeader={
         isMobile &&
         Boolean(
@@ -496,7 +496,7 @@ export default function Org() {
         data-testid="org-layout"
         className={cn(
           // 桌面：索引列由外壳摆在外框上（`index` 槽），这里只剩详情这一页。
-          // 窄屏没有并排的空间（mockup `11-mobile.png`）：外壳不渲染 `index`，
+          // 窄屏没有并排的空间：外壳不渲染 `index`，
           // 一次只摆一页——索引升整页，点一行下钻到详情，返回回索引。
           "flex h-full min-h-0 min-w-0 flex-col",
         )}
@@ -581,7 +581,7 @@ export default function Org() {
                 onClose={() => setSelection(null)}
               />
             ) : (
-              // 没选中任何一行时主区交白卷（mockup `09-empty` ①）：不是一行灰字，而是
+              // 没选中任何一行时主区交白卷：不是一行灰字，而是
               // 带出路的空态——按钮只放这一页真的到得了的两个动作，两个建弹层都在下面。
               <div className="flex min-h-0 flex-1 items-center justify-center p-6">
                 <EmptyState

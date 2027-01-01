@@ -303,7 +303,7 @@ func TestHostDispatch_SignedInForwardRequestsToConsolePathsReachTheApp(t *testin
 		{http.MethodGet, "/some-frontend-route"},
 		{http.MethodGet, "/"},
 		{http.MethodPost, "/v1/auth/logout"},
-		{http.MethodGet, "/fw/12/3000"},
+		{http.MethodGet, "/git/a/b.git/info/refs"},
 	} {
 		rec := h.do(h.withForwardCookie(fwReq(c.method, prefixA, c.path), token))
 		require.Equal(t, http.StatusOK, rec.Code, "%s %s: %s", c.method, c.path, rec.Body.String())
@@ -313,7 +313,7 @@ func TestHostDispatch_SignedInForwardRequestsToConsolePathsReachTheApp(t *testin
 	for _, r := range h.app.requests() {
 		uris = append(uris, r.requestURI)
 	}
-	assert.Equal(t, []string{"/v1/auth/me", "/some-frontend-route", "/", "/v1/auth/logout", "/fw/12/3000"}, uris)
+	assert.Equal(t, []string{"/v1/auth/me", "/some-frontend-route", "/", "/v1/auth/logout", "/git/a/b.git/info/refs"}, uris)
 	calls, released := h.forwarder.snapshot()
 	require.Len(t, calls, 5)
 	assert.Equal(t, acquireCall{userID, fingerprint, mappingID}, calls[0], "按映射 id 借出")
@@ -377,7 +377,6 @@ func TestHostDispatch_ConsoleHostStillServesConsoleAndSPA(t *testing.T) {
 	h := newHarness(t, false)
 
 	assert.True(t, isSPAShell(h.do(consoleReq(http.MethodGet, "/some-frontend-route"))))
-	assert.Equal(t, http.StatusNotFound, h.do(consoleReq(http.MethodGet, "/fw/12/3000")).Code)
 	me := h.do(consoleReq(http.MethodGet, "/v1/auth/me"))
 	assert.Equal(t, http.StatusUnauthorized, me.Code)
 	assert.Contains(t, me.Header().Get("Content-Type"), "application/json")
@@ -417,7 +416,7 @@ func TestForwardLogin_NonNavigationAnswers401PlainText(t *testing.T) {
 	assert.Empty(t, h.app.requests())
 }
 
-// —— 未登录，一个 Sec-Fetch-* 头都不带：按 Accept 兜底判导航（决策 14）——
+// —— 未登录，一个 Sec-Fetch-* 头都不带：按 Accept 兜底判导航——
 
 func TestForwardLogin_NoSecFetchHeadersAtAll_GetWithHTMLAcceptRedirects(t *testing.T) {
 	h := newHarness(t, true)
@@ -822,7 +821,7 @@ func TestHostDispatch_TrailingSlashVariantsOfConsoleRoutesStillReachTheApp(t *te
 	h.ownedDevice()
 	token := h.forwardLogin(t, userID, prefixA, h.consoleLogin(t, userID))
 
-	for _, path := range []string{"/v1/auth/me/", "/fw", "/v1/devices/"} {
+	for _, path := range []string{"/v1/auth/me/", "/git", "/v1/devices/"} {
 		rec := h.do(h.withForwardCookie(fwReq(http.MethodGet, prefixA, path), token))
 		require.Equal(t, http.StatusOK, rec.Code, "GET %s: %s", path, rec.Header().Get("Location"))
 		assert.Equal(t, "hello from the device", rec.Body.String(), path)

@@ -84,7 +84,7 @@ function installApi() {
   apiMock.mockImplementation(async (path: string) => {
     if (path === "/v1/devices") return { devices: [] };
     if (path === "/v1/agent-sessions/attention-count") {
-      return { needs_attention: 0, unread: 0 };
+      return { needs_attention: 0, needs_attention_online: 0, unread: 0 };
     }
     if (path === "/v1/workspace/projects") {
       return {

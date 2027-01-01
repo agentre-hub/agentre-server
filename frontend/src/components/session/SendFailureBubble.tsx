@@ -15,23 +15,18 @@ import { syncVersionMismatchText } from "@/lib/syncVersionMismatch";
 import type { SyncVersions } from "@/lib/syncVersionMismatch";
 
 /**
- * 一条没发出去的消息（规格 2026-08-21 决策 7）。
+ * 一条没发出去的消息。
  *
- * 它取代的是输入框下沿那行 11px 小红字。三处不同：
+ * 三条规矩：
  *
- *  1. **用户写的字留在屏幕上**，复制得走。此前 `AIChatInput` 在提交时就把输入
- *     清空了（`composerText()` 断言的就是这件事），而文案却说「草稿已保留」——
- *     那句话是假的。
- *  2. **按分类给不同的主动作。** `classifySendFailure` 早就分出了 transport 与
+ *  1. **用户写的字留在屏幕上**，复制得走：`AIChatInput` 在提交时就把输入
+ *     清空了（`composerText()` 断言的就是这件事），输入框里已经没有草稿。
+ *  2. **按分类给不同的主动作。** `classifySendFailure` 分出 transport 与
  *     rejected，而 `sessionView.ts` 的注释写明 transport **不能**直接重发：请求
- *     可能已经送达，重发会多出一条消息。此前两类共用一句「…请重试」。
- *  3. 它站在转录流里，跟别的消息同一个位置——那条消息本来就属于那里。
- *
- * 「同一个位置」这一条现在是**真的**了：外壳换成共享包的 `ChatMessage
- * variant="user"`，与转录里一条真用户消息同一个组件——同样的「我」头像、同样的
- * 行首对齐。此前它虽然站在流里，却是一枚右对齐气泡（`max-w-[84%] self-end`），
- * 而包的转录里一条消息都不贴右；「没发出去的那句」与「发出去了的那句」因此在同
- * 一列里长得不是一个东西。换的只有外壳，下面三类的分工一个字没动。
+ *     可能已经送达，重发会多出一条消息。
+ *  3. 它站在转录流里，跟别的消息同一个位置——那条消息本来就属于那里。外壳是共享包的
+ *     `ChatMessage variant="user"`，与转录里一条真用户消息同一个组件：「没发出去的
+ *     那句」与「发出去了的那句」在同一列里长得是一个东西。
  *
  * `executionUnavailable` 不走这里：它已经有自己的横幅（B 档），再来一个气泡就是
  * 同一件事说两遍。
@@ -43,7 +38,7 @@ export interface FailedSend {
    * `executionUnavailable` 由横幅承接，不进这里。
    *
    * `notSent` 不来自 `classifySendFailure`：它是**一次请求都没发出去**——重连期间
-   * 排着队、而连接最后彻底断了（决策 6）。与 `transport` 分开是要紧的：那一类
+   * 排着队、而连接最后彻底断了。与 `transport` 分开是要紧的：那一类
    * 「可能已经送达」，这一类明确没有，所以重发是干净的。
    *
    * `sessionRunning` 是 agentred 明说的「会话运行中」（-32016）：这条会话上已经有一轮
@@ -75,8 +70,8 @@ export interface FailedSend {
   images?: ChatImageAttachment[];
   /**
    * 这条消息交给中继的那一刻（Unix 毫秒，本机钟）。只有 `transport` 带它：转录里出现
-   * 内容一致、时间不早于它的用户消息时，这条「可能已送达」就收起（规格 2026-11-25
-   * K4，见 deliveredFailureIds）。没有这一格的一直留着。
+   * 内容一致、时间不早于它的用户消息时，这条「可能已送达」就收起（见 deliveredFailureIds）。没有这
+   * 一格的一直留着。
    */
   handedOffAt?: number;
 }
@@ -110,7 +105,7 @@ export default function SendFailureBubble({
   machineName?: string;
   busy?: boolean;
   /**
-   * 与发送中那一条同一个对齐（规格 2026-11-25 H8：手机 `end`）。发送失败时它就站在
+   * 与发送中那一条同一个对齐（手机 `end`）。发送失败时它就站在
    * 发送中那一条原来的位置上，不该跳到另一侧。不传 = 起始侧。
    */
   align?: "start" | "end";
@@ -118,7 +113,7 @@ export default function SendFailureBubble({
   onDiscard: () => void;
 }) {
   const { t } = useTranslation();
-  // 手机上点按区 44px（规格 2026-11-25 硬约束）；桌面照旧。
+  // 手机上点按区 44px；桌面照旧。
   const touchTarget = useIsMobile() ? "min-h-11" : undefined;
 
   /**
@@ -214,7 +209,7 @@ export default function SendFailureBubble({
       }
     >
       {/* 红底只占正文这一列，不把头像一起圈进去；红底自己就够说「没发出去」，
-          不再围一圈红边（规格 2026-10-15「无边框改版」）。 */}
+          不围红边。 */}
       <div className="rounded-lg bg-destructive-soft px-3 py-2">
         <p className="mb-1 flex items-center gap-1.5 text-2xs font-semibold text-destructive-text">
           <Icon aria-hidden="true" className="size-3 shrink-0" />

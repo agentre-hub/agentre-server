@@ -1,5 +1,5 @@
 /**
- * 各页读失败的统一呈现（规格 2026-11-25 G1、G2、G3；审计 W8、W10、W21、W23、W32）：
+ * 各页读失败的统一呈现：
  * 原位一行说明 + 44px「重试」；失败时不出「还没有…」空态；对话页名单失败只在顶部加
  * 横幅、保留转录；401 给「重新登录」；吸顶横幅不被转录上沿渐隐遮挡。
  */
@@ -124,7 +124,7 @@ describe("失败提示的出口（FailureNotice 经 CardLoadError）", () => {
   });
 });
 
-describe("设备页读失败（W21）", () => {
+describe("设备页读失败", () => {
   const device = {
     id: 1,
     name: "ws",
@@ -184,7 +184,7 @@ describe("设备页读失败（W21）", () => {
   );
 });
 
-describe("看板读失败（W21）", () => {
+describe("看板读失败", () => {
   it("读不到：只有失败一行与重试，不同时摆「没有任务」空态", async () => {
     mockedApi.mockImplementation(async (path: string) => {
       if (path.startsWith("/v1/workspace/issues"))
@@ -212,7 +212,7 @@ describe("看板读失败（W21）", () => {
   });
 });
 
-describe("对话页：设备名单读失败（W8、G3）", () => {
+describe("对话页：设备名单读失败", () => {
   const deviceRow = {
     id: 1,
     name: "书房小主机",
@@ -335,7 +335,7 @@ describe("对话页：设备名单读失败（W8、G3）", () => {
     ).toBeTruthy();
   });
 
-  it("滚动区在带吸顶横幅时让渐隐退场（W32）", async () => {
+  it("滚动区在带吸顶横幅时让渐隐退场", async () => {
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/v1/devices") return { devices: [deviceRow] };
       if (path === "/v1/workspace/agents") return { agents: [] };

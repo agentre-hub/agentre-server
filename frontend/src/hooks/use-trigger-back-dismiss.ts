@@ -3,8 +3,8 @@ import { useCallback, useSyncExternalStore } from "react";
 import { useBackDismiss } from "@/hooks/use-back-dismiss";
 
 /**
- * 共享包的模型选择器把开关收在自己里面、不对外报，而系统返回要关它得先知道它开着
- * （规格 2026-11-25 D1）：触发器的 aria-expanded 就是它对外的事实，订阅它
+ * 共享包的模型选择器把开关收在自己里面、不对外报，而系统返回要关它得先知道它开着：触发器的
+ * aria-expanded 就是它对外的事实，订阅它
  * （MutationObserver）比往包里加一个只为本站用的受控入参便宜。
  *
  * 关法是点一下触发器（Radix 的触发器就是开关），走选择器自己的关闭路径。不用合成

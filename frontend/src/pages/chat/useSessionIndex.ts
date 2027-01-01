@@ -31,15 +31,15 @@ import {
 /**
  * 机器轴上向镜像要的每组条数（服务端上限，超了它自己夹住）。
  *
- * 这一档的镜像行**不渲染**，只用来回答「这条在账号里有没有」与补项目归属
- * （规格 2026-08-21 决策 8）。默认那 5 条不够回答它：一台机器上保存过的第 6 条起
+ * 这一档的镜像行**不渲染**，只用来回答「这条在账号里有没有」与补项目归属。默认那 5 条不够回答它：一
+ * 台机器上保存过的第 6 条起
  * 会被标成「还没保存」、行尾多出一颗「保存」。按上限要过来，代价只是这一档的
  * 响应体大一点——它本来就不上屏。
  */
 const MIRROR_MAX_PER_GROUP = "50";
 
 /**
- * 列表在本机存储里的类别名（规格 2026-11-25 决策 A1）：键是范围键，值是 `StoredRange`。
+ * 列表在本机存储里的类别名：键是范围键，值是 `StoredRange`。
  * 每个看过的「范围 + 筛选 + 搜索词」各存一份第一页；带搜索词的只留最近的若干份
  * （`persistRange`）。
  */
@@ -79,7 +79,7 @@ export interface SessionIndexInput {
  * 一条对话没能存进账号这件事，连同把它重做一遍的那条路。
  *
  * 两条来路合流到同一格：行尾按下的「保存」（kind: "manual"），以及从这一端派发
- * 新对话时的发起即保存（kind: "onStart"，R16）。两者的**后果**是同一个——账号里
+ * 新对话时的发起即保存（kind）。两者的**后果**是同一个——账号里
  * 没有它，于是左栏列不出它——所以只该有一处说明和一颗重试，而不是两套。
  *
  * 两者说的话仍要分开：手动保存那条路，用户知道自己刚点了什么；发起即保存那条路，
@@ -108,15 +108,15 @@ export type SaveFailure = {
 );
 
 /**
- * 一个范围（轴 + scope + 搜索词 + 筛选）上一次取回来的结果，按范围键存在本页内存里
- * （决策 6）：切回看过的组合时先摆它，同时后台静默重取。只存第一页——翻页出来的
+ * 一个范围（轴 + scope + 搜索词 + 筛选）上一次取回来的结果，按范围键存在本页内存里：切回看过的组合
+ * 时先摆它，同时后台静默重取。只存第一页——翻页出来的
  * 那几页属于那一次浏览，不属于这个范围。
  */
 interface RangeSnapshot {
   groups: IndexGroupPayload[];
   unreadTotal: number;
   /**
-   * 这一份是从本机存储读回来的（决策 A5）时，它当初取回的时刻；本页内存里取回的
+   * 这一份是从本机存储读回来的时，它当初取回的时刻；本页内存里取回的
    * 没有这一格。有它就是「新数据到达之前的旧样子」：实时标记置灰、标「同步中」。
    */
   savedAt?: number;
@@ -145,7 +145,7 @@ export interface SessionIndexData {
   /** 这一次取数成功过没有（或者手上已有从本机存储读回的这一范围，见 `stale`）。 */
   loaded: boolean;
   /**
-   * 摆着的是从本机存储读回来的这一范围（规格 2026-11-25 决策 A5）：这一遍取数还没
+   * 摆着的是从本机存储读回来的这一范围：这一遍取数还没
    * 落地，行上的实时标记（等你 / 运行中 / 出错）说的是上次的样子。落地即为假；取数
    * 失败时仍为真（旧样子还在屏上）。机器轴恒为假：那一档不落盘。
    */
@@ -160,10 +160,10 @@ export interface SessionIndexData {
    */
   rangePending: boolean;
   /**
-   * 换了范围、新的还没回来，手上摆的是**上一范围**的旧行（弱网规格 2026-11-20
-   * 决策 5）：它们留在原位变淡、列表 aria-busy、筛选条下出进度条，新数据到了整体
+   * 换了范围、新的还没回来，手上摆的是**上一范围**的旧行：
+   * 它们留在原位变淡、列表 aria-busy、筛选条下出进度条，新数据到了整体
    * 替换。本页看过的组合不算（直接显示缓存）；新范围失败了也不算（旧行恢复正常，
-   * 由失败横幅说，决策 7）。机器轴恒为假：那一档的行来自机器快照，另有一套呈现。
+   * 由失败横幅说）。机器轴恒为假：那一档的行来自机器快照，另有一套呈现。
    */
   refreshing: boolean;
   /** 这一次取数的错。设备名单那一路取数失败也落在同一条横幅上，因此可写。 */
@@ -244,7 +244,7 @@ export interface SessionIndexData {
 }
 
 /**
- * 上一次删除没成功的原因（规格 2026-11-25 F2）。确认层（`DeleteSessionDialog`）在页面里
+ * 上一次删除没成功的原因。确认层（`DeleteSessionDialog`）在页面里
  * 与这只 hook 隔着一层，原因经这一格流过去：同一时刻只有一个删除确认挡着，不会串。
  * 开始删除 / 取消 / 成功都清空；确认层留在原地、按钮恢复可点，原因写在层内一行。
  */
@@ -297,17 +297,17 @@ export function useSessionIndex({
   const [indexGroups, setIndexGroups] = useState<IndexGroupPayload[]>([]);
   /**
    * 索引重取的计数器。范围（轴 / 搜索 / 筛选）没变、但账号里的会话集合变了时，
-   * 加一下让取数那一遍重跑——现在只有「新对话派发成功」这一处用得上它。
+   * 加一下让取数那一遍重跑——只有「新对话派发成功」这一处用得上它。
    */
   const [indexNonce, setIndexNonce] = useState(0);
-  /** 时间轴上「加载更多」追加进来的页。分组轴的溢出走各组自己的入口（任务 4）。 */
+  /** 时间轴上「加载更多」追加进来的页。分组轴的溢出走各组自己的入口。 */
   const [appended, setAppended] = useState<MirroredSession[]>([]);
   /** 「未读」chip 上那个数，同样是服务端在完整集合上数出来的。 */
   const [unreadTotal, setUnreadTotal] = useState(0);
   /** 平铺那一档的翻页位置。null = 没有下一页。 */
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
-  /** 取下一页失败：已列出的行留在原地，就地给一条可重试的提示（决策 16）。 */
+  /** 取下一页失败：已列出的行留在原地，就地给一条可重试的提示。 */
   const [loadMoreFailed, setLoadMoreFailed] = useState(false);
   /** 上一次保存没写成的那一条（两条来路合流，见 SaveFailure）。 */
   const [saveFailure, setSaveFailure] = useState<SaveFailure | null>(null);
@@ -346,7 +346,7 @@ export function useSessionIndex({
   const [deleting, setDeleting] = useState(false);
   /**
    * 删成了、等确认层的历史记号退干净再通知宿主的那一条。手机上确认 sheet 开着时在历史里
-   * 压了一条同地址的记号；宿主的删后导航（退回列表 / replace，D3）必须在记号退掉之后
+   * 压了一条同地址的记号；宿主的删后导航（退回列表 / replace）必须在记号退掉之后
    * 才跑，否则它们会和记号抢退格，落到错的一页。见下面的 effect。
    */
   const deletedRef = useRef<MirrorIndexRow | null>(null);
@@ -354,8 +354,8 @@ export function useSessionIndex({
   const [searchQuery, setSearchQuery] = useState("");
 
   /**
-   * 每个范围上一次的结果（决策 6）。本页内存里的这一份是快路；本机存储里的那一份
-   * （决策 A1）只在内存里还没有这一范围时读回来补上，并带着 savedAt 标成旧的。
+   * 每个范围上一次的结果。本页内存里的这一份是快路；本机存储里的那一份
+   * 只在内存里还没有这一范围时读回来补上，并带着 savedAt 标成旧的。
    * 放 state 而不是 ref：切回看过的范围时渲染就要读它。
    */
   const [rangeCache, setRangeCache] = useState<Map<string, RangeSnapshot>>(
@@ -365,10 +365,10 @@ export function useSessionIndex({
   /**
    * 这一范围有一轮取数在飞，以及它在飞期间有没有人要过重取。
    *
-   * 重取（镜像变更的信号、回前台补齐、横幅上的重试）**不作废**在飞的那一轮（弱网
-   * 规格 2026-11-20 决策 4）：此前它直接加 indexNonce，effect 的依赖一变那一轮当场
-   * 作废、再重发一遍。信号在一轮对话跑着时一秒一条，弱网下一轮往返比一秒长，列表
-   * 于是可能永远落不了地。现在在飞期间的重取只记一笔，那一轮回来后补取**一次**。
+   * 重取（镜像变更的信号、回前台补齐、横幅上的重试）**不作废**在飞的那一轮：
+   * 直接加 indexNonce 的话，effect 的依赖一变那一轮当场
+   * 作废、再重发一遍，而信号在一轮对话跑着时一秒一条，弱网下一轮往返比一秒长，列表
+   * 可能永远落不了地。在飞期间的重取只记一笔，那一轮回来后补取**一次**。
    * 换范围照旧作废旧的那一轮——问的已经是另一批了。
    */
   const roundInFlightRef = useRef(false);
@@ -381,8 +381,8 @@ export function useSessionIndex({
     setIndexNonce((n) => n + 1);
   }, []);
 
-  // 这一页是最容易撞见「没实时同步」的地方：索引此前只在范围（轴 / 搜索 / 筛选）
-  // 变化或本端派发之后才重取，别的端跑出来的新消息一律要刷新整页才看得到。
+  // 索引不能只在范围（轴 / 搜索 / 筛选）
+  // 变化或本端派发之后才重取：别的端跑出来的新消息会要刷新整页才看得到。
   //
   // 三份数据各订各的那一类。重取走 indexNonce 而不是另开一条取数路径：范围、分页
   // 游标、乐观增删那一整套状态都挂在那一个 effect 上（见下面 rangeParams 那一带），
@@ -438,9 +438,9 @@ export function useSessionIndex({
   /** 平铺那一档的组身份：收了 scope 就是那一组，否则是时间轴那唯一的一组。 */
   const flatScope = scope ?? "time";
 
-  // 本机存储里这一范围上次的样子（决策 A1、A5）：内存里还没有它时读回来先摆上，不等
+  // 本机存储里这一范围上次的样子：内存里还没有它时读回来先摆上，不等
   // 这一遍取数。网络先回来了就不要它（内存里已有这一范围、且是新的）。存储不可用、
-  // 换了账号时读到的是 undefined，照旧骨架等网络（A6）。机器轴不读：那一档不落盘。
+  // 换了账号时读到的是 undefined，照旧骨架等网络。机器轴不读：那一档不落盘。
   useEffect(() => {
     if (axis === "machine") return;
     let current = true;
@@ -459,12 +459,12 @@ export function useSessionIndex({
   // 新控件会短暂配上旧行，A→B→A 也可能被 B 留下的布尔状态永久卡住。
   const rangePending = appliedRangeKey !== rangeKey;
   const visibleLoadError = loadErrorRangeKey === rangeKey ? loadError : null;
-  // 网络恢复 / 回前台 / 通道重连时，取不出来的这一范围自己再取一次（规格 2026-11-25
-  // K3）。已有一轮在飞就让它答：它答完会清掉（或换上）这条失败。
+  // 网络恢复 / 回前台 / 通道重连时，取不出来的这一范围自己再取一次。已有一轮在飞就让它答：它答完会
+  // 清掉（或换上）这条失败。
   useRetryOnRecovery(visibleLoadError, () => {
     if (!roundInFlightRef.current) refetch();
   });
-  // 切回本页看过的组合：这一遍落地之前先摆上一次的结果（决策 6）。机器轴不用它，
+  // 切回本页看过的组合：这一遍落地之前先摆上一次的结果。机器轴不用它，
   // 那一档的行等这一遍的镜像落地后才与机器快照对账，行为保持原样。
   const cached =
     rangePending && axis !== "machine" ? rangeCache.get(rangeKey) : undefined;
@@ -627,7 +627,7 @@ export function useSessionIndex({
           setLoaded(true);
           // 这一遍成功了，上一次失败留下的那条红横幅就该收起来。不清的话，一次
           // 网络抖动之后它会挂在一份**正确**的列表上方直到整页刷新
-          // （设备页的 applyList 早就是这么写的）。
+          // （设备页的 applyList 同理）。
           setLoadError(null);
           setLoadErrorRangeKey(null);
           setRangeCache((prev) =>
@@ -636,7 +636,7 @@ export function useSessionIndex({
               unreadTotal: unread.total ?? 0,
             }),
           );
-          // 下一次冷启动先摆这一份（决策 A1）。机器轴的行来自机器快照，不落盘。
+          // 下一次冷启动先摆这一份。机器轴的行来自机器快照，不落盘。
           if (axis !== "machine") {
             void persistRange(rangeKey, {
               groups,
@@ -649,7 +649,7 @@ export function useSessionIndex({
         })
         .catch((e: unknown) => {
           if (!alive()) return;
-          // 新范围没取回来时**不清**服务端给过的旧行（决策 7）：清掉之后用户既看不到
+          // 新范围没取回来时**不清**服务端给过的旧行：清掉之后用户既看不到
           // 旧的也看不到新的。旧行恢复正常显示（refreshing 随错误落下），由失败横幅说。
           //
           // 但上一范围的翻页那一套不跟过来：游标与「下一页失败」的重试指的都是旧
@@ -761,8 +761,7 @@ export function useSessionIndex({
    * 当前这批行的一份 ref。markRead 要回答「这一条本来算不算未读」，答案就在这批行
    * 里，但它**不能**因此把 mirrorRows 钉进依赖数组——那个回调会一路传到
    * SessionDetailView，落进它那条「session.list + attach + 补齐」effect 的依赖里。
-   * 行一变它就换一次引用，正开着的那条对话于是每次索引重取都重跑一遍 attach 与补齐：
-   * 本轮是来省请求的，那样反而给它添了往返。
+   * 行一变它就换一次引用，正开着的那条对话于是每次索引重取都重跑一遍 attach 与补齐。
    *
    * 所以行走 ref，回调本身恒定（依赖数组是空的）。它只在事件回调里被调用，那时提交
    * 早已结束，ref 里就是最新的一批。
@@ -782,8 +781,8 @@ export function useSessionIndex({
   /**
    * 「打开即已读」落到索引这一侧：把那一行的已读时刻就地盖上，未读徽标跟着搬一格。
    *
-   * 这条路此前是 refetch()——重取一遍整页索引外加一次完整集合上的未读数探测，两条
-   * 请求，而**每次点进一条对话**都会走一遍。服务端已经把新的已读时刻回给了客户端
+   * 不能 refetch()：那会重取一遍整页索引外加一次完整集合上的未读数探测，两条
+   * 请求，而**每次点进一条对话**都会走一遍。服务端把新的已读时刻回给了客户端
    * （MarkSessionReadResponse.last_read_at「供客户端就地覆盖那一行」），够改这一行了。
    *
    * 徽标只在这一条**本来算未读**时才减：重复标记同一条不会连着减两次（第一次盖上
@@ -797,7 +796,7 @@ export function useSessionIndex({
       (r) => r.conversation_id === conversationId,
     );
     // 「本来算不算未读」不在这里判：判据是共享包 computeAttention 那一档，服务端
-    // 数这个徽标时用的也是它（attentionExpr）。此前这里自写了一遍两列相比，于是
+    // 数这个徽标时用的也是它（attentionExpr）。自写一遍两列相比的话，
     // 打开一条**在跑的**对话会把徽标减一——而它压根就没被数进去。
     const wasUnread =
       row !== undefined &&
@@ -842,7 +841,7 @@ export function useSessionIndex({
   }, []);
 
   /**
-   * 把一条对话保存进账号（决策 5）：镜像随即对它开始。本地乐观更新，失败即回滚
+   * 把一条对话保存进账号：镜像随即对它开始。本地乐观更新，失败即回滚
    * ——行尾那个动作不能说谎。
    */
   const doSave = useCallback(
@@ -906,7 +905,7 @@ export function useSessionIndex({
   );
 
   /**
-   * 发起即保存那一路没写成（R16）：只记下事实，重做交给 retrySave。
+   * 发起即保存那一路没写成：只记下事实，重做交给 retrySave。
    */
   const reportUnsavedOnStart = useCallback(
     (session: {
@@ -980,7 +979,7 @@ export function useSessionIndex({
   }, []);
 
   /**
-   * 删除（决策 6）：账号那份当场清掉，执行端那份由服务端负责（在线即删、离线记
+   * 删除：账号那份当场清掉，执行端那份由服务端负责（在线即删、离线记
    * 待办）。应答一到手这条对话在界面上就没了——不留「已删除但还在」的中间态。
    */
   const confirmDelete = useCallback(async () => {

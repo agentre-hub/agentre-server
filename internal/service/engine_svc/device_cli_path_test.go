@@ -20,7 +20,7 @@ import (
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
-// ── 每设备 CLI 路径（规格 2026-11-25「设置 › 设备」：仅此设备的覆盖，空 = 自动探测）────
+// ── 每设备 CLI 路径（仅此设备的覆盖，空 = 自动探测）────
 //
 // 一条 device_cli_path 是（运行时类型, 设备）上的一个可执行文件路径：ScopeSyncID 装运行时，
 // AgentredFingerprint 装设备，正文只有 cli_path。「空 = 自动探测」就是没有这一行——与桌面端

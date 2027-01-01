@@ -1,5 +1,5 @@
 /**
- * 新建任务超时（规格 2026-11-25 F5 看板部分、W13）：请求发出去了、可能已经建好。
+ * 新建任务超时：请求发出去了、可能已经建好。
  * 错误块只写「网络超时，可能已经建好了」+「刷新看看」，不露英文原文；点「刷新看看」先
  * 重读看板——认得出刚提交的那条就直接打开它，认不出才允许再提交；刷新在途不能再发
  * 第二个 POST。
@@ -292,7 +292,7 @@ describe.each([
   });
 });
 
-describe("看板有筛选时的超时查找（F5）", () => {
+describe("看板有筛选时的超时查找", () => {
   const filterBy = async (keyword: string) => {
     fireEvent.change(screen.getByPlaceholderText("Search tasks…"), {
       target: { value: keyword },
@@ -356,7 +356,7 @@ describe("看板有筛选时的超时查找（F5）", () => {
  * 与 POST 同时发出，它完全可能在 POST 落库之后才被处理——那份「提交前」里已经有了刚建的
  * 那条，刷新时它就成了「早就在的」，界面说没找到、允许再提交，再提交就建出第二条。
  */
-describe("基线读不能晚于 POST 被处理（F5）", () => {
+describe("基线读不能晚于 POST 被处理", () => {
   /** POST 落库（服务端已经有了这条）然后才超时；此后的读都看得见它。 */
   const commitThenTimeout = () => {
     const base = mockedApi.getMockImplementation()!;
@@ -419,7 +419,7 @@ describe("基线读不能晚于 POST 被处理（F5）", () => {
   });
 });
 
-describe("新建标签超时（F5、W13）", () => {
+describe("新建标签超时", () => {
   const labelPosts = () =>
     mockedApi.mock.calls.filter(
       ([p, init]) =>
@@ -518,7 +518,7 @@ describe("新建标签超时（F5、W13）", () => {
   });
 });
 
-describe("编辑任务超时（F5、G2）", () => {
+describe("编辑任务超时", () => {
   it("保存超时不露英文原文", async () => {
     await renderBoard(true);
     fireEvent.click(await screen.findByText("Old one"));
@@ -532,7 +532,7 @@ describe("编辑任务超时（F5、G2）", () => {
   });
 });
 
-describe("标签写失败的说法（G2）", () => {
+describe("标签写失败的说法", () => {
   it("新建标签遇到 502 门户页：说服务暂时不可用（502），不露 non-JSON 原文", async () => {
     await renderBoard(true);
     const base = mockedApi.getMockImplementation()!;

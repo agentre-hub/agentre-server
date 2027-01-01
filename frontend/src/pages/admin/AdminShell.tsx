@@ -18,7 +18,7 @@ import { useMe } from "@/hooks/use-me";
 import { agentreLogoUrl, cn } from "@agentre-hub/agentre-ui";
 
 /**
- * 管理后台外壳（规格「管理员与入口」）：与控制台同一条「外框 + 内容页」——
+ * 管理后台外壳：与控制台同一条「外框 + 内容页」——
  * 桌面 224px 侧栏、52px 顶栏；手机顶栏的 ☰ / ‹ 打开抽屉或回到上一层。
  *
  * 页面 API：每页把自己的标题交给 `title`，标题下钻时手机用 `mobileTitle` 换一个

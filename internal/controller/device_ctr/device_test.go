@@ -465,7 +465,7 @@ func TestAuthorize_AcceptsLongNightlyVersion(t *testing.T) {
 	assert.Equal(t, version, stub.authorizeInputs[0].Version)
 }
 
-// ── 控制台的一键升级（规格 2026-09-03「控制台呈现与 latest 来源」）─────────────
+// ── 控制台的一键升级─────────────
 
 // stubUpgrader 顶替 mirror_svc 那一侧：控制器这一层只证明「点名的是哪台机器、
 // force 有没有原样过去、daemon 说了什么就原样回什么」。
@@ -595,7 +595,7 @@ func TestDeviceUpgrade_GivenUnexpectedFailure_ThenInternalErrorIsLogged(t *testi
 }
 
 // Given 那台机器上还有对话在跑；Then 拒绝原因与 daemon 那句人话逐字回到浏览器
-// ——界面照抄它，不另编一套措辞（决策 22）。
+// ——界面照抄它，不另编一套措辞。
 func TestDeviceUpgrade_RelaysTheDaemonRefusalVerbatim(t *testing.T) {
 	const daemonWording = "this machine has 2 running conversation(s); upgrading would interrupt them"
 	stub := &stubDeviceSvc{userDevices: upgradeDeviceList()}
@@ -685,10 +685,10 @@ func TestDeviceUpgrade_RejectsMissingCSRFToken(t *testing.T) {
 	assert.Empty(t, upgrader.calls)
 }
 
-// ── 撤销 / 升级的归属判定（要求 11，决策 10）────────────────────────────────
+// ── 撤销 / 升级的归属判定 ──────────────────────────────────────────────
 //
 // 判定一台设备归不归调用方，只需要按 id 取那一行；设备列表每台机器都要读一遍在线态，
-// 拿它来找一台设备是白读。非本账号、已撤销的设备仍回与从前逐字节相同的 403。
+// 拿它来找一台设备是白读。非本账号、已撤销的设备回同一个 403。
 
 // forbiddenBody 是归属判定失败时的响应体（code.Forbidden，默认语言），逐字节钉住。
 const forbiddenBody = `{"code":30005,"msg":"无权访问"}`
@@ -733,7 +733,7 @@ func TestRevoke_ForBrowserSession_ChecksOwnershipWithoutListingDevices(t *testin
 	assert.Equal(t, []ownedCall{{userID: 7, deviceID: 1}}, stub.ownedCalls)
 }
 
-// Given 目标是别的账号的设备，或本账号已撤销的设备；Then 403，响应体与从前逐字节相同，
+// Given 目标是别的账号的设备，或本账号已撤销的设备；Then 403，响应体逐字节相同，
 // 什么都不撤。
 func TestRevoke_ForBrowserSession_ForeignOrRevokedDeviceIsForbiddenAsBefore(t *testing.T) {
 	for name, deviceID := range map[string]string{"foreign": "99", "revoked": "3"} {
@@ -752,7 +752,7 @@ func TestRevoke_ForBrowserSession_ForeignOrRevokedDeviceIsForbiddenAsBefore(t *t
 	}
 }
 
-// Given 判定归属时查库失败；Then 与从前一样回 500 + DeviceListFailed，什么都不撤。
+// Given 判定归属时查库失败；Then 回 500 + DeviceListFailed，什么都不撤。
 func TestRevoke_ForBrowserSession_OwnershipLookupFailureAnswersAsBefore(t *testing.T) {
 	stub := &stubDeviceSvc{userDevices: ownershipDeviceList(), dbErr: errors.New("db down")}
 	server := newDeviceTestServer(t, stub)
@@ -784,8 +784,8 @@ func TestDeviceUpgrade_ChecksOwnershipWithoutListingDevices(t *testing.T) {
 	assert.Equal(t, []ownedCall{{userID: 7, deviceID: 1}}, stub.ownedCalls)
 }
 
-// Given 目标是别的账号的设备、本账号已撤销的设备，或者不是 agentred；Then 403，响应体与
-// 从前逐字节相同，一次升级调用都不发。
+// Given 目标是别的账号的设备、本账号已撤销的设备，或者不是 agentred；Then 403，响应体
+// 逐字节相同，一次升级调用都不发。
 func TestDeviceUpgrade_ForeignRevokedOrNonAgentredDeviceIsForbiddenAsBefore(t *testing.T) {
 	for name, deviceID := range map[string]string{"foreign": "99", "revoked": "3", "desktop": "2"} {
 		t.Run(name, func(t *testing.T) {
@@ -804,7 +804,7 @@ func TestDeviceUpgrade_ForeignRevokedOrNonAgentredDeviceIsForbiddenAsBefore(t *t
 	}
 }
 
-// Given 判定归属时查库失败；Then 与从前一样回 500 + DeviceListFailed，一次升级调用都不发。
+// Given 判定归属时查库失败；Then 回 500 + DeviceListFailed，一次升级调用都不发。
 func TestDeviceUpgrade_OwnershipLookupFailureAnswersAsBefore(t *testing.T) {
 	stub := &stubDeviceSvc{userDevices: ownershipDeviceList(), dbErr: errors.New("db down")}
 	upgrader := &stubUpgrader{}

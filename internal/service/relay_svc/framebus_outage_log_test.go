@@ -17,9 +17,8 @@ import (
 // 消费循环的退避重试本身已经有用例钉住（TestRedisForwarderConsumerRecoversFrom
 // TransientRedisFailure）。这里钉的是另一件事：它退避的时候得说出来。
 //
-// 从前 consumeOnce 只交回一个 bool，Redis 的错误连函数都出不去，于是一次主从切换
-// 的现场是「每一帧都等满 deliveryWaitTimeout，服务端一行日志都没有」——排查的人
-// 手上只有「慢」，没有「为什么慢」。
+// 不说的话，一次主从切换的现场是「每一帧都等满 deliveryWaitTimeout，服务端一行日志
+// 都没有」——排查的人手上只有「慢」，没有「为什么慢」。
 
 // attachedForwarderForOutage 起一个只服务本用例的 forwarder，并让它的 stream key
 // 带上用例名：日志观测点是全进程共用的，用例之间必须靠字段分得开。

@@ -61,7 +61,7 @@ type Store struct {
 
 func New(rc *goredis.Client) *Store { return &Store{redis: rc} }
 
-// IssueRelayClient 为一次浏览器登录会话签发中继票据，对端指纹由账号派生（决策 9）。
+// IssueRelayClient 为一次浏览器登录会话签发中继票据，对端指纹由账号派生。
 // 没有会话的票登出撤不掉，因此不发。
 func (s *Store) IssueRelayClient(ctx context.Context, accountID int64, sessionID string) (string, error) {
 	if accountID <= 0 || sessionID == "" {

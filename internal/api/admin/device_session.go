@@ -1,4 +1,4 @@
-// 设备与单条网页登录的写操作契约（规格 2026-12-03「账号」「设备」）。
+// 设备与单条网页登录的写操作契约。
 package admin
 
 import "github.com/cago-frame/cago/server/mux"

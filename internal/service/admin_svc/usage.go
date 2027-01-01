@@ -19,14 +19,14 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/user_repo"
 )
 
-// 后台「用量」页（规格 2026-12-03「用量」）：全站合计与占用最多的账号，按需计算，
+// 后台「用量」页：全站合计与占用最多的账号，按需计算，
 // 结果最多缓存 10 分钟，页面上显示统计时间。
 
 const (
 	// usageCacheKey 是全站用量的唯一缓存键：合计与排行来自同一次计算，不能分开缓存
-	// 成两份互相矛盾的数字。键里的 v3 是审阅附件与仓库合并计入同一存储桶时换的。
+	// 成两份互相矛盾的数字。载荷的口径变了就换版本号。
 	usageCacheKey = "admin_usage:totals:v3"
-	// usageCacheTTL 是缓存能活多久的上界（规格：最多 10 分钟）。
+	// usageCacheTTL 是缓存能活多久的上界（最多 10 分钟）。
 	usageCacheTTL = 10 * time.Minute
 	// usageTopAccounts 是「占用最多的账号」表的大小。
 	usageTopAccounts = 20
@@ -159,7 +159,7 @@ func computeUsage(ctx context.Context) (UsageView, error) {
 	if err != nil {
 		return UsageView{}, err
 	}
-	// 保存的对话是「条数与大小」（规格「用量」）：条数只按排行里这至多 20 个账号问。
+	// 保存的对话是「条数与大小」：条数只按排行里这至多 20 个账号问。
 	ids := make([]int64, len(top))
 	for i, item := range top {
 		ids[i] = item.Account.ID

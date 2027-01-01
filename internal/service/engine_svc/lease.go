@@ -17,7 +17,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/device_repo"
 )
 
-// LeaseTTL 是一份供应商租约的寿命（规格 2026-11-25「凭据 › agentred：按需租用」）。agentred
+// LeaseTTL 是一份供应商租约的寿命。agentred
 // 在剩三分之一时续租；续租就是再申请一次。
 const LeaseTTL = 30 * time.Minute
 

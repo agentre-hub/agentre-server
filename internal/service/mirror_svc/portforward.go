@@ -15,7 +15,7 @@ import (
 // dev server 页面就是几十个请求，每个都签一张 JWT、读一次 Redis、查一次中继路由、
 // 再跑一次 auth.account 往返（dialWithOptions），体验上等于「每张图片一次 SSH 登录」。
 // 所以这一条按（账号, 设备）复用，而**复用的账在 internal/service/portforward_svc**
-// —— 那条池刻意不要 Redis 租约（规格 2026-09-09-console-port-forward-host 决策 3），
+// —— 那条池刻意不要 Redis 租约，
 // 与这个包里那份常驻的排他性不变量（resident.go 的 machineLease）正相反，混住会让
 // 下一个读者以为它也受租约管辖。
 //
@@ -23,7 +23,7 @@ import (
 //
 // timeout 是这条连接上的调用预算，同时也是中继那一跳的期限（relayframeconn.go 的
 // WriteFrame 没有 ctx 可用）。转发另给一个预算、不沿用会话 RPC 那 15 秒，理由与取值
-// 都在 portforward_svc 的 defaultCallTimeout 上（决策 9），照一键升级的做法
+// 都在 portforward_svc 的 defaultCallTimeout 上，照一键升级的做法
 // （upgradeCallTimeout）。
 //
 // ctx 是这条连接的**基座**：协议引擎的读循环与中继那一跳的 WriteFrame 都挂在它上面。

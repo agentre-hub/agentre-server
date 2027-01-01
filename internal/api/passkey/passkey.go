@@ -37,8 +37,8 @@ type FinishRegistrationResponse struct {
 	Passkey PasskeyItem `json:"passkey"`
 }
 
-// BeginLoginRequest 取登录选项。**没有任何字段**，这不是疏忽：登录不要求任何标识
-// （决策 10），allowCredentials 留空、由浏览器自己弹选择器。要一个邮箱输入框就等于
+// BeginLoginRequest 取登录选项。**没有任何字段**，这不是疏忽：登录不要求任何标识，allowCredentials
+// 留空、由浏览器自己弹选择器。要一个邮箱输入框就等于
 // 白送一个账号枚举面——回应快慢或文案差异都能泄漏「这个邮箱在不在册」。
 type BeginLoginRequest struct {
 	mux.Meta `path:"/v1/passkeys/login/begin" method:"POST"`

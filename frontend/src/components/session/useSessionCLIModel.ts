@@ -316,7 +316,7 @@ export function useSessionCLIModel({
         就以它启动 / 热切过去（上一轮报的是历史，刷新之后也不得顶掉它）；
       - 跟随 CLI 默认、跟随一个没绑值的 Agent：上一轮终态帧报的（换了选择、新一轮还
         没收场时不作数，页内看 hideActual、刷新后看转录里的切换 notice），否则 CLI
-        生效配置里的那个——规格写明这一态的显示值就是它。
+        生效配置里的那个。
     挂起时交的是 local.runningModelId：第一次挂起那一刻 faceModelId 的快照。
   */
   const followsCLIDefault =

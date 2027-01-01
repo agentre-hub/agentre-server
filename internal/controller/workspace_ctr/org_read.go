@@ -9,7 +9,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 )
 
-// 组织面的读端点（规格 2026-08-18「server 端的组织管理面」）。与写通道同理：
+// 组织面的读端点。与写通道同理：
 // 账号取自鉴权上下文，请求里没有身份字段；判定一概在 workspace_svc。
 
 // OrgChart 回索引与详情的全部材料：部门（含空部门与父子关系）与 Agent（含完整

@@ -222,9 +222,9 @@ func TestDeviceSnapshot_IsTheSharedContractWithoutAnyKeyForEveryDeviceKind(t *te
 	}
 }
 
-// 已撤销的设备不该再拉得到引擎快照——快照里带着 ACP 启动身份与本机路径。这条判定曾在
-// engine_ctr 漏掉：它只判「设备归不归你」，不判「设备还能不能用」，而
-// relay_svc 与 workspace_svc 的同一条判定都判了（device_entity.UsableBy）。
+// 已撤销的设备不该再拉得到引擎快照——快照里带着 ACP 启动身份与本机路径。
+// 只判「设备归不归你」不够，还要判「设备还能不能用」，与
+// relay_svc、workspace_svc 是同一条判定（device_entity.UsableBy）。
 func TestDeviceSnapshot_RevokedDeviceIsRejected(t *testing.T) {
 	stub := &stubEngineSvc{}
 	server := newEngineServer(t, stub)

@@ -1,12 +1,11 @@
 /**
- * 详情主区的头部（mockup `01-index-detail` / `06-detail-states` / `07-detail-department`
- * 的 `mhead`）：共享身份区 + 保存态 + `⋮` 溢出菜单 + 关闭。
+ * 详情主区的头部：共享身份区 + 保存态 + `⋮` 溢出菜单 + 关闭。
  * Agent 详情与部门详情共用这一份——两处的头部在图上是同一个形状，各写一遍必然分叉。
  *
  * **头部那条保存态不是装饰。** 这两份表单都是 onBlur 静默提交（改完一个字段就发一个
  * 只带这一个键的 POST），既没有提交按钮，也没有任何「存进去了」的落点：用户改完一个
  * 字段，界面上什么都不变，他分辨不出「已经落库」与「点错地方压根没发出去」。失败时
- * 更要紧——原先写失败只在索引列底部冒一行小字，离被编辑的那个字段隔着大半个屏幕。
+ * 更要紧——写失败只在索引列底部冒一行小字的话，离被编辑的那个字段隔着大半个屏幕。
  *
  * 危险动作（删除）收进 `⋮`：与本仓设备页同一条既有做法（共享包的下拉菜单 + 确认框），
  * 可发现，但不主导版面。没有任何可做的动作时**整个菜单不画**——不画一个禁用的删除
@@ -44,9 +43,8 @@ import { useIsMobile } from "@/components/use-is-mobile";
 /**
  * `⋮` 里的一项。
  *
- * 这一层数据形状留在宿主（规格 2026-08-22 E 段）：它只是「一行字 + 一个回调 +
- * 危不危险」，没有任何值得进共享包的东西；而**菜单本身**已经归包了——此前本站那份
- * 手写实现自己算坐标、自己管键盘，没有最大高度也没有碰撞翻转。
+ * 这一层数据形状留在宿主：它只是「一行字 + 一个回调 +
+ * 危不危险」，没有任何值得进共享包的东西；**菜单本身**归包。
  *
  * 生产者是 `OrgAgentDetail` 与 `OrgDepartmentDetail`，它们从这里取型。
  */
@@ -75,7 +73,7 @@ export interface OrgSaveController {
   retry: () => void;
 }
 
-/** 服务端给的业务原因照旧原样；传输层失败的英文诊断换成当前语言的一句话（F5、G2）。 */
+/** 服务端给的业务原因照旧原样；传输层失败的英文诊断换成当前语言的一句话。 */
 function saveFailureText(e: unknown, fallback: string): string {
   return (
     transportFailureText(e) ??
@@ -129,7 +127,7 @@ export function useOrgSaveState(): OrgSaveController {
     };
   });
   /*
-    离开即存（F4）的那一次是在详情卸载时派发的：它失败时页头已经不在了，失败只记在
+    离开即存的那一次是在详情卸载时派发的：它失败时页头已经不在了，失败只记在
     这份 state 里就等于静默丢掉用户刚写的字。卸载之后的失败改在顶部出声，「重试」
     拿同一个动作（同一份文字）再存一次。
   */
@@ -151,7 +149,7 @@ export function useOrgSaveState(): OrgSaveController {
           failedRef.current.delete(key);
         } catch (e) {
           // 服务端给的业务原因照旧原样；超时、非 JSON、断网这类传输层失败的原文是
-          // 英文诊断，换成当前语言的一句话（F5、G2）。
+          // 英文诊断，换成当前语言的一句话。
           const message = saveFailureText(e, fallbackRef.current);
           failedRef.current.set(key, { action, message });
           if (!mountedRef.current) {
@@ -252,7 +250,7 @@ function SaveStatus({
           <Button
             variant="outline"
             size="xs"
-            // 手机上点按区 44px（规格「重试」按钮 44px）；桌面保持紧凑。
+            // 手机上点按区 44px；桌面保持紧凑。
             className={isMobile ? "min-h-11 shrink-0 px-4" : "shrink-0"}
             onClick={onRetry}
           >
@@ -307,7 +305,7 @@ function OverflowMenu({
   touch?: boolean;
 }) {
   const { t } = useTranslation();
-  // 手机上它是浮层：系统返回先关菜单、停在原页（D1）。
+  // 手机上它是浮层：系统返回先关菜单、停在原页。
   const menu = useBackDismissOpen();
   if (items.length === 0) return null;
   return (

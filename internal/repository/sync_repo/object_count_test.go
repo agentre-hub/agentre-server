@@ -13,7 +13,7 @@ import (
 )
 
 // 后台账号详情只报「供应商个数」，因此只数行、不读载荷：把每一家的名字、地址和 key
-// 读上来看一眼再丢掉，正是 Hard invariant 要避免的那种读（规格 2026-12-03「账号」）。
+// 读上来看一眼再丢掉，正是 Hard invariant 要避免的那种读。
 const countLiveByKindSQL = "SELECT count(*) FROM `sync_objects` " +
 	"WHERE user_id=? AND kind=? AND deleted_at=0"
 

@@ -12,12 +12,12 @@ import type { SupportedLanguage } from "@/i18n";
 const HIT_AREA_34 = "before:absolute before:-inset-[5px] before:content-['']";
 
 /**
- * 主题 / 语言切换。挂在 AuthLayout 与控制台外壳的顶栏里，随文档流走，不再 fixed
+ * 主题 / 语言切换。挂在 AuthLayout 与控制台外壳的顶栏里，随文档流走，不 fixed
  * 悬浮——顶栏本身就是一段普通内容，不用跟它抢屏幕角落。没有顶栏的控制台页由外壳
  * 摆到侧栏底部（外框上），收起成 56px 时用竖排。
  * 移动端也要够得着，所以用 icon 尺寸而不是带文字的按钮。
  *
- * 尺寸写死 34：稿子的 IconButton 是 34×34，而 shadcn 的 icon-sm 是 32。
+ * 尺寸写死 34，而 shadcn 的 icon-sm 是 32。
  * 仍然带上 size="icon-sm"，是为了拿它那份 padding/图标尺寸，只覆写宽高。
  */
 export default function AppControls({
@@ -59,7 +59,7 @@ export default function AppControls({
         <Languages />
       </Button>
       {/* 主题按钮整件（图标、三态顺序、无障碍文案）来自共享包；这里只把外壳
-          尺寸传进去 —— 稿子的 IconButton 是 34×34，包里那份默认 36。 */}
+          尺寸传进去 —— 34×34，包里那份默认 36。 */}
       <ThemeToggle className={cn("size-[34px]", HIT_AREA_34)} />
     </div>
   );

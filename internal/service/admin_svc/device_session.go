@@ -20,7 +20,7 @@ import (
 // 原样进审计会把一条记录撑到 512 字节（会话的存储宽度）。
 const maxSessionNameRunes = 120
 
-// RevokeDevice 撤销一台设备（规格 2026-12-03「设备」）：效果与所有者在控制台里
+// RevokeDevice 撤销一台设备：效果与所有者在控制台里
 // 撤销同一台设备相同。审计先在一个事务里写下，提交之后才真正撤销——记不下就不撤。
 func (s *adminSvc) RevokeDevice(ctx context.Context, actor Actor, deviceID int64) error {
 	d, err := device_repo.Device().Find(ctx, deviceID)
@@ -61,7 +61,7 @@ func (s *adminSvc) RevokeDevice(ctx context.Context, actor Actor, deviceID int64
 	return devices.Revoke(ctx, deviceID)
 }
 
-// EndSession 结束一个账号的一条网页登录（规格 2026-12-03「账号」）：按句柄找回
+// EndSession 结束一个账号的一条网页登录：按句柄找回
 // 那一条会话，审计提交之后才删除。管理员自己正在用的那一条拒绝——那等于当场把
 // 自己登出后台，页面上也从不提供这一项。
 func (s *adminSvc) EndSession(

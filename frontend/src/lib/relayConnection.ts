@@ -1,14 +1,13 @@
 /**
- * 账号级中继连接：**一个账号一条 WebSocket**（决策 10 + 13）。
+ * 账号级中继连接：**一个账号一条 WebSocket**。
  *
- * 从前一台机器一条：URL 上带 `daemon_fingerprint`，于是同时看三台机器上的对话就是
- * 三条 socket，再加账号信号那条独立连接，一共四条。目标下沉到通道之后连接本身不再
- * 有目标——每条虚拟通道开通时自己声明 `conversation:<uuid>` 或 `machine:<fingerprint>`
+ * 连接本身没有
+ * 目标——每条虚拟通道开通时自己声明 `conversation:<uuid>` 或 `machine:<fingerprint>`
  * （见 relayTarget），所以同一条 socket 上的两条通道可以落在两台不同的机器上。
  *
  * 这条连接同时承担两件事：普通通道承载 RPC，服务端主动开的保留通道
- * （`~signal`，决策 14）承载账号信号。因此**服务端主动开通道**这件事是新的：从前
- * 客户端那条链路上的通道全部由客户端 `open()`。
+ * （`~signal`）承载账号信号。因此通道有两种来路：客户端 `open()` 的，与
+ * 服务端主动开的这一条。
  *
  * 失败按通道隔离：单条通道的目标不存在 / 离线 / 转发失败只答复给那一条通道一帧
  * 通道级错误，随后关掉那一条；整条连接只在鉴权失效时被服务端关掉。信号订阅建不
@@ -41,21 +40,20 @@ function pageVisible(): boolean {
  *
  * 终态只有两种来历：`disconnected`（主动关掉了 / 协议版本不符 / 目标永远开不起来）与
  * `signedOut`（取票 401：会话已登出，再拨也只会再拿一次 401）。超时、断开、5xx 等网络
- * 错误一律停在 `reconnecting` 持续退避重试，永不进终态（E1）。
+ * 错误一律停在 `reconnecting` 持续退避重试，永不进终态。
  */
 export type RelayState =
   "connecting" | "connected" | "disconnected" | "reconnecting" | "signedOut";
 
 /**
- * 这次失败说的是「账号已登出」吗。只有 401 才算：网络错误、超时、5xx、403 都不算
- * （spec 的硬约束「只有 401 才算登出」）。
+ * 这次失败说的是「账号已登出」吗。只有 401 才算：网络错误、超时、5xx、403 都不算。
  */
 export function isSignedOutError(err: unknown): boolean {
   return err instanceof ApiError && err.status === 401;
 }
 
 /**
- * 页面可见时连着这么多次请求等不到应答，就不信这条 socket 还活着了（E3）。
+ * 页面可见时连着这么多次请求等不到应答，就不信这条 socket 还活着了。
  *
  * 浏览器发不了 WebSocket ping，一条死掉的 socket 要等很久才自己报关闭；一次超时可能
  * 只是对端慢，两次之间没有任何一帧回来才说明是这条线死了。
@@ -64,7 +62,7 @@ const DEAD_AFTER_TIMEOUTS = 2;
 
 /**
  * 一次拨号最多等多久（默认）。lie-fi 下 socket 可能既不 open 也不 close：不设上限就永远
- * 停在「连接中」、也排不出下一次重试（E1「持续退避重试」）。等满即按一次拨号失败退避。
+ * 停在「连接中」、也排不出下一次重试。等满即按一次拨号失败退避。
  */
 const DIAL_TIMEOUT_MS = 15_000;
 
@@ -124,7 +122,7 @@ export interface RelaySignalListener {
 }
 
 export interface RelayConnectionOptions {
-  /** ws(s)://host/v1/relay/client —— URL 上没有目标（决策 10）。 */
+  /** ws(s)://host/v1/relay/client —— URL 上没有目标。 */
   url: string;
   /** 短效票据，走子协议携带（见 relayUrl）。 */
   jwt: string;
@@ -183,7 +181,7 @@ export class RelayConnection {
   /** 当前这条 socket 是什么时候连上的；没连上时为 null。见 stableConnectionMs。 */
   private connectedAt: number | null = null;
   /**
-   * 可见时意外断线那一次「不等退避」的重拨还能不能用（决策 2）。
+   * 可见时意外断线那一次「不等退避」的重拨还能不能用。
    *
    * 只能用一次：连上就断的循环里每次都立即重拨，就是对着一个不健康的服务端猛拨。
    * 用掉之后要等一条连接活满 stableConnectionMs（或一次全新的 reconnect）才再给。
@@ -217,7 +215,7 @@ export class RelayConnection {
   }
 
   /**
-   * 已经交给 socket、还没交给网络的字节数（规格 2026-11-25 决策 C4：大图上传的进度
+   * 已经交给 socket、还没交给网络的字节数（大图上传的进度
    * 由它排空推出）。
    *
    * 当前 socket **自己断了**之后，报的是它断时还剩的那些：浏览器不会再发它们，对端
@@ -240,7 +238,7 @@ export class RelayConnection {
   /**
    * 这条连接上有一条请求等满了上限也没等到应答（RelayClient 报上来）。
    *
-   * 页面可见时连着两次、期间这条 socket 一帧都没送回来：判它已死，换一条新连接（E3）。
+   * 页面可见时连着两次、期间这条 socket 一帧都没送回来：判它已死，换一条新连接。
    * 隐藏时不算——后台里定时器被节流，超时本身就不可信，回到前台由池子按「在后台待了
    * 多久」换连接。没连着时也不算：那时重拨已经在途。
    */
@@ -349,7 +347,7 @@ export class RelayConnection {
     // 「立即重试」：排着的那次作废，倒计时由这一次的结果重新给。
     this.cancelRedial();
     const generation = this.closeGeneration;
-    // 换连接从这一刻起就是「连接中」（E3）：取票期间旧 socket 还挂着，但它已被判
+    // 换连接从这一刻起就是「连接中」：取票期间旧 socket 还挂着，但它已被判
     // 不可信，发送据此走排队，而不是写进一条可能早已死掉的线。
     // 它缓冲里那些字节关闭时仍可能发出去：从此刻起报不出「没发出去」。
     this.replacing = true;
@@ -391,7 +389,7 @@ export class RelayConnection {
    *
    * 通道号是**客户端自己那个命名空间**里的号：它只在这条连接里有效，服务端分配给
    * daemon 那条链路的号由服务端翻译，所以撞不到、也猜不到别人那条通道。保留前缀
-   * `~` 不在这里生成的字母表内（决策 14）。
+   * `~` 不在这里生成的字母表内。
    */
   openChannel(
     target: string,
@@ -434,7 +432,7 @@ export class RelayConnection {
 
   private declare(channel: Channel): void {
     if (channel.declared) return;
-    // 目标是这条通道的第一帧（决策 10）。写不出去就不标记，下一次再补。
+    // 目标是这条通道的第一帧。写不出去就不标记，下一次再补。
     this.writeEnvelope(channel.id, new TextEncoder().encode(channel.target));
     channel.declared = true;
   }
@@ -510,8 +508,8 @@ export class RelayConnection {
     if (this.currentState === "signedOut") return;
     this.setState("reconnecting");
     if (this.redial.pending) return;
-    // 页面可见时意外断线：用户正看着，第一次重拨不等退避（决策 2）。不动失败计数，
-    // 这一次若又没成，接下来就是今天那条阶梯。后台里断的照旧退避——回到前台时由
+    // 页面可见时意外断线：用户正看着，第一次重拨不等退避。不动失败计数，
+    // 这一次若又没成，接下来走退避阶梯。后台里断的照旧退避——回到前台时由
     // 池子换连接（RelayClientPool.watchForeground）。
     if (wasOpen && this.quickRedial && pageVisible()) {
       this.quickRedial = false;
@@ -563,7 +561,7 @@ export class RelayConnection {
 
   /**
    * 取票失败。401 是终态：停拨、转登出态；其余（网络错误、超时、5xx）都只是这一次
-   * 没成，照退避接着试，永不进终态（E1）。
+   * 没成，照退避接着试，永不进终态。
    */
   private failCredentials(err: unknown): void {
     if (isSignedOutError(err)) {

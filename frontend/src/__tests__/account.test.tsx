@@ -31,11 +31,11 @@ vi.mock("@/lib/signOut", () => ({ signOut: vi.fn() }));
 const mockedSignOut = vi.mocked(signOut);
 
 /**
- * 规格「用户菜单与 /account」：三张卡（账号 / 通行密钥 / 登录会话），单列纵向
+ * 三张卡（账号 / 通行密钥 / 登录会话），单列纵向
  * 堆叠，桌面与移动同一条流；空态走共享 EmptyState；删除密钥与登出其它全部都
  * 要二次确认；UA 原样展示、整行可点展开/收起，展开态属于该行自己；不支持
  * WebAuthn 时「添加通行密钥」禁用并给出理由，空态换成不含行动号召的措辞。
- * 全部数据虚构，账号「林薇」不对应任何真人（沿用 mockup 数据集）。
+ * 全部数据虚构，账号「林薇」不对应任何真人。
  */
 
 const ME = {
@@ -123,8 +123,7 @@ afterEach(() => {
   // isSecureContext 那条用 spyOn 换掉取值器，不还原会活到后面的用例里。
   vi.restoreAllMocks();
   // beforeEach 无条件删掉了这个属性，所以「本来就没有」的那一支已经没什么可做；
-  // 要还原的恰恰是「本来有」的那一支——原来的判据写反了，于是唯一需要还原的情形
-  // 从来没被还原过。
+  // 要还原的恰恰是「本来有」的那一支。
   if (hadPublicKeyCredential) {
     Object.defineProperty(window, "PublicKeyCredential", {
       value: function PublicKeyCredential() {},
@@ -200,8 +199,8 @@ describe("Account page: a card that fails to load says so and offers a way back"
     });
     renderAccount();
 
-    // 此前 `passkeys === null` 排在错误分支前面，而失败路径不写 passkeys：
-    // 于是这张卡永远停在「加载中…」，那条已经翻译好的错误文案永远渲染不到。
+    // `passkeys === null` 不能排在错误分支前面：失败路径不写 passkeys，
+    // 那样这张卡会永远停在「加载中…」，错误文案渲染不到。
     expect(
       await screen.findByText("Could not load your passkeys."),
     ).toBeTruthy();
@@ -506,9 +505,8 @@ describe("Account page: unsupported browsers disable add and change the empty-st
   // ——但不解释 http 与 https。
   //
   // 两句话各有各的去留理由。「不是你的浏览器」要留：省下的是用户挨个换浏览器
-  // 再试一遍的功夫，而此前这里一律写「这个浏览器不支持通行密钥 · 换用较新的
-  // Chrome、Safari 或 Edge 即可添加」，浏览器明明支持得好好的。「换成 https
-  // （或用 localhost）访问即可添加」要去：看账号页的人改不了本站怎么架，
+  // 再试一遍的功夫，浏览器明明支持得好好的。「换成 https
+  // （或用 localhost）访问即可添加」不写：看账号页的人改不了本站怎么架，
   // 那句话读完无事可做。
   it("blames the address, not the browser, without lecturing about HTTP", async () => {
     vi.spyOn(window, "isSecureContext", "get").mockReturnValue(false);
@@ -548,7 +546,7 @@ describe("Account page: unsupported browsers disable add and change the empty-st
     expect(
       await screen.findByText(/switch to a browser that supports passkeys/i),
     ).toBeTruthy();
-    // 不含号召此刻做不到的动作那句（决策 18）。
+    // 不含号召此刻做不到的动作那句。
     expect(screen.queryByText(/get in when GitHub is down/i)).toBeNull();
   });
 
@@ -696,7 +694,7 @@ describe("Account page: registering a passkey performs the WebAuthn ceremony cor
     expect(new Uint8Array(passedOptions.excludeCredentials[0].id)).toEqual(
       new Uint8Array([11, 11, 11, 11, 11]),
     );
-    // 可发现凭证（决策 10）：登录不要求任何标识，全靠认证器自己记得住这把密钥
+    // 可发现凭证：登录不要求任何标识，全靠认证器自己记得住这把密钥
     // 属于谁。解码时把 authenticatorSelection 丢掉，注册出来的就是一把普通凭证
     // ——通行密钥登录从此静默失效，而清单上看不出任何区别。
     expect(passedOptions.authenticatorSelection).toEqual({
@@ -781,8 +779,8 @@ describe("Account page: mobile layout on 390px screen", () => {
     expect(emailElement.textContent).toBe("lin.wei@example.com");
   });
 
-  // 此前这一条只断言值所在的 div 带 flex 或 grid——桌面那一档同样满足，什么也没锚住。
-  // 换成移动端真正改了的那一处：GitHub 登录名与邮箱一样不截断，且各自与标签同一行。
+  // 只断言值所在的 div 带 flex 或 grid 锚不住什么——桌面那一档同样满足。
+  // 要断言移动端真正不同的那一处：GitHub 登录名与邮箱一样不截断，且各自与标签同一行。
   it("displays the GitHub login completely next to its label on mobile", async () => {
     markWebauthnSupported();
     mockDefaultApi();
@@ -913,8 +911,7 @@ describe("Account page: no structural lines — sections are separated by space,
   });
 });
 
-// 决策 13 只落在手机宽度（规格 Hard invariants：桌面不变）：桌面那一侧仍是原样的
-// UA 与完整时间，由上面那几组守。
+// 只落在手机宽度：桌面那一侧是原样的 UA 与完整时间，由上面那几组守。
 describe("Account page (phone): sessions read as device · browser with relative times", () => {
   const HOUR = 60 * 60 * 1000;
   const originalMatchMedia = window.matchMedia;
@@ -964,7 +961,7 @@ describe("Account page (phone): sessions read as device · browser with relative
     expect(screen.queryByText(UA_MOBILE)).toBeNull();
   });
 
-  // 规格 2026-11-25 K6：认不出设备 / 浏览器时折叠行给兜底名称，原始 UA 只在展开的详情里。
+  // 认不出设备 / 浏览器时折叠行给兜底名称，原始 UA 只在展开的详情里。
   it("names an unrecognised UA with the fallback name and keeps the raw UA for the expanded detail", async () => {
     markWebauthnSupported();
     mockedApi.mockImplementation(async (path: string) => {
@@ -1077,8 +1074,8 @@ describe("Account page: sign-out sits at the bottom on mobile only", () => {
   });
 });
 
-// ── 任务 30：J7（会话图标按设备类型、时间不显示秒）与 I3/F10（44px 点按区） ──
-describe("Account page: sessions and times (task 30)", () => {
+// ── 会话图标按设备类型、时间不显示秒、44px 点按区 ──
+describe("Account page: sessions and times", () => {
   const originalMatchMedia = window.matchMedia;
 
   function setViewport(mobile: boolean) {
@@ -1203,11 +1200,11 @@ describe("Account page: sessions and times (task 30)", () => {
 });
 
 /**
- * 手机上的浮层与危险确认（规格 2026-11-25 D1、F3）：添加通行密钥、删除通行密钥、登出其它
+ * 手机上的浮层与危险确认：添加通行密钥、删除通行密钥、登出其它
  * 全部在手机上都是浮层，系统返回先关它、停在原页；两个危险确认走底部 sheet（44px 满宽、
- * 危险键在上），桌面仍是原来的对话框。
+ * 危险键在上），桌面是对话框。
  */
-describe("Account page: phone overlays and back (D1, F3)", () => {
+describe("Account page: phone overlays and back", () => {
   const originalMatchMedia = window.matchMedia;
   function setViewport(mobile: boolean) {
     window.matchMedia = ((query: string) => ({

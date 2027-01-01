@@ -356,7 +356,7 @@ func setSessionTTLSetting(t *testing.T, ttl time.Duration) {
 	t.Cleanup(func() { runtimesettings.Set(runtimesettings.Defaults()) })
 }
 
-// 规格 2026-12-03「设置 › 登录与令牌」：网页登录有效期在**签发那一刻**从运行设置读，
+// 网页登录有效期在**签发那一刻**从运行设置读，
 // 不再由构造期定死——改完之后新登录立刻按新值到期，不必重启。
 func TestCreate_GivenANewSessionTTL_ThenTheNewSessionUsesIt(t *testing.T) {
 	mini := testutils.Redis(t)
@@ -368,7 +368,7 @@ func TestCreate_GivenANewSessionTTL_ThenTheNewSessionUsesIt(t *testing.T) {
 	assert.Equal(t, 2*time.Hour, mini.TTL("session:"+sid))
 }
 
-// 规格 2026-12-03「设置」：有效期类改动只影响之后新签发的凭据，已签发的按签发时的
+// 有效期类改动只影响之后新签发的凭据，已签发的按签发时的
 // 有效期到期。一次登录是在登录那一刻签发的；之后的滑动不是新签发，仍按它自己的有效期滑。
 func TestGet_GivenTheTTLChangedAfterCreate_ThenTheSessionKeepsItsIssuedLifetime(t *testing.T) {
 	mini := testutils.Redis(t)

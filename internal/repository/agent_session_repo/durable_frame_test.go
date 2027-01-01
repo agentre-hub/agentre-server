@@ -160,7 +160,7 @@ func TestDeleteFrames_GivenBatchError_ThenReturnsError(t *testing.T) {
 }
 
 // ListFramesBefore 是**反向**读：详情页打开一条对话时要的是它最后那一段，而不是
-// 从头翻（规格 2026-08-21-transcript-tail-loading）。
+// 从头翻。
 //
 // 三条形状缺一不可：
 //   - seq 严格小于上界（排他，与正向那条的 seq> 对称），0 表示从最新往回；

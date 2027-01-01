@@ -234,7 +234,7 @@ func TestDeviceDetail_GivenForeignOrMissingDevice_ThenNotFound(t *testing.T) {
 
 // ── 「改在哪跑」：按指定档重算 Chosen ─────────────────────────────────────────
 
-// ── R15 派发计划：从 web 给「某 Agent + 某项目」派活，落到哪台 agentred ────────
+// ── 派发计划：从 web 给「某 Agent + 某项目」派活，落到哪台 agentred ────────
 
 func registerSyncStateMock(t *testing.T) *mock_sync_repo.MockSyncStateRepo {
 	t.Helper()
@@ -256,11 +256,11 @@ func payloadKey(t *testing.T, payload, key string) any {
 	return m[key]
 }
 
-// ── 会话的项目归属（web 统一会话索引，规格 2026-08-17 决策 4）─────────────────
+// ── 会话的项目归属（web 统一会话索引）─────────────────
 
 // 归属判定的正例与两条边界：cwd 与**这台机器上**某个项目的路径相等才算命中；
 // 同一条路径挂在别的机器上不算；配不上任何项目的会话不产出条目（由调用方归入
-// 「未归项目」）。R19 守卫：回给浏览器的东西里一条路径都没有——判定是在这一层
+// 「未归项目」）。回给浏览器的东西里一条路径都没有——判定是在这一层
 // 用路径做的，路径本身到此为止。
 // 项目轴要把项目递归成树，因此除了名字还要父标识、颜色与排序——这几个键同步载荷
 // 本来就带（agentre 侧 adapter_project.go），这一侧要把它们都解出来，不能只解 name。
@@ -277,7 +277,7 @@ func TestAccountProjects_GivenNestedProjects_ThenCarriesParentColorAndOrder(t *t
 				"name": "agentre-server", "color": "#10B981",
 				"parent_sync_id": "proj-parent", "sort_order": 2})},
 		}, nil)
-	// 「未配置」的判据要问账号里有哪些 agentred（决策 9）。
+	// 「未配置」的判据要问账号里有哪些 agentred。
 	mDev.EXPECT().ListByUser(ctx, int64(7)).Return(nil, nil)
 
 	got, err := svc.AccountProjects(ctx, 7)
@@ -311,7 +311,7 @@ func TestAccountProjects_GivenIconInPayload_ThenCarriesIconAndEmptyWhenAbsent(t 
 			{Kind: sync_entity.KindProject, SyncID: "proj-no-icon", Payload: mustJSON(t, map[string]any{
 				"name": "前端", "color": "#10B981"})},
 		}, nil)
-	// 「未配置」的判据要问账号里有哪些 agentred（决策 9）。
+	// 「未配置」的判据要问账号里有哪些 agentred。
 	mDev.EXPECT().ListByUser(ctx, int64(7)).Return(nil, nil)
 
 	got, err := svc.AccountProjects(ctx, 7)
@@ -326,7 +326,7 @@ func TestAccountProjects_GivenIconInPayload_ThenCarriesIconAndEmptyWhenAbsent(t 
 	assert.Empty(t, byID["proj-no-icon"].Icon)
 }
 
-// ── 浏览器直写组织面（规格 2026-08-18「server 端的组织管理面」）─────────────────
+// ── 浏览器直写组织面─────────────────
 
 // assertWriteCode 断言一次被拒的写入带的是这个业务码：写通道的每一种拒绝都要能被
 // 浏览器分辨（「不能建后端」与「这行不是你的」在界面上是两种完全不同的交代）。
@@ -346,7 +346,7 @@ func liveOrgRow(id int64, kind, syncID, payload string) *sync_entity.SyncObject 
 }
 
 // 建：三类对象各自由 server 分配同步标识与版本号，落在调用方账号下，来源记空串
-// （决策 21：0 = 服务端直写，不是任何一台设备推上来的）。
+// （0 = 服务端直写，不是任何一台设备推上来的）。
 func TestCreateOrgObject_GivenWritableKinds_ThenServerAllocatesIDVersionAndRecordsItselfAsSource(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -446,10 +446,9 @@ func TestCreateOrgObject_GivenTwoCalls_ThenSyncIDsDiffer(t *testing.T) {
 
 // 改部门：**载荷里没被这次请求提到的键必须原样活下来**。
 //
-// sync_objects 是整行 last-write-wins（前置规格决策 4 把字段级合并列为非目标），
-// 把载荷解进一个 Go 结构体再 marshal 回去，结构体没声明的键会被静默抹掉——这正是
-// 已删的执行目标重排写路径踩过一次的那个坑。因此每一条新写
-// 路径各来一份守卫，且都刻意在载荷里放一个**任何 Go 结构体都没声明**的键。
+// sync_objects 是整行 last-write-wins，没有字段级合并；
+// 把载荷解进一个 Go 结构体再 marshal 回去，结构体没声明的键会被静默抹掉。因此每一条
+// 写路径各来一份守卫，且都刻意在载荷里放一个**任何 Go 结构体都没声明**的键。
 func TestUpdateOrgObject_GivenDepartmentRename_ThenUntouchedKeysSurvive(t *testing.T) {
 	ctx, mObj, _, _, svc := setupWorkspaceTest(t)
 	mState := registerSyncStateMock(t)
@@ -483,7 +482,7 @@ func TestUpdateOrgObject_GivenDepartmentRename_ThenUntouchedKeysSurvive(t *testi
 	assert.Zero(t, saved.DeletedAt)
 }
 
-// 改 Agent 的名字不抹掉系统提示词与工具授权（规格点名的两个键），也不抹掉一个
+// 改 Agent 的名字不抹掉系统提示词与工具授权，也不抹掉一个
 // 任何 Go 结构体都没声明的键。
 func TestUpdateOrgObject_GivenAgentRename_ThenPromptToolsAndUndeclaredKeysSurvive(t *testing.T) {
 	ctx, mObj, _, _, svc := setupWorkspaceTest(t)
@@ -614,8 +613,7 @@ func TestOrgWrite_GivenRejectedBeforeWriting_ThenNoBroadcast(t *testing.T) {
 	assert.Empty(t, stub.recordedCalls())
 }
 
-// 广播失败只记录、不回滚已经落库的写入——写入的权威性在数据库，不在通道
-// （规格「失败处理」）。web 组织面的写入必须照常成功返回。
+// 广播失败只记录、不回滚已经落库的写入——写入的权威性在数据库，不在通道。web 组织面的写入必须照常成功返回。
 func TestUpdateOrgObject_GivenBroadcastFails_ThenWriteStillSucceeds(t *testing.T) {
 	ctx, mObj, _, _, svc := setupWorkspaceTest(t)
 	mState := registerSyncStateMock(t)
@@ -642,7 +640,7 @@ func TestUpdateOrgObject_GivenBroadcastFails_ThenWriteStillSucceeds(t *testing.T
 // 各有自己的端点（/v1/engine），在这里跟不认识的类型一样被拒。建 / 改 / 删三个动作
 // 都必须在碰仓储之前就拒掉（mock 是严格的：任何一次仓储调用都会让这条测试红）。
 //
-// 项目一族自 2026-08-20 那一轮起**在**这条通道里（它们的载荷全是「指向」，没有一件
+// 项目一族**在**这条通道里（它们的载荷全是「指向」，没有一件
 // 是机器上的东西），因此不在这份清单里；它们自己的判据在 project_write_test.go 与
 // project_location_test.go。
 func TestOrgWrite_GivenNonWritableKind_ThenRefusedBeforeTouchingTheRepo(t *testing.T) {
@@ -699,7 +697,7 @@ func TestUpdateOrgObject_GivenKindMismatch_ThenNotFound(t *testing.T) {
 	assertWriteCode(t, err, code.OrgObjectNotFound)
 }
 
-// 墓碑不复活（R6）：已经被删掉的行，改与删都明确拒绝，且都不再吃版本号。
+// 墓碑不复活：已经被删掉的行，改与删都明确拒绝，且都不再吃版本号。
 func TestOrgWrite_GivenTombstonedObject_ThenRefusedAsDeleted(t *testing.T) {
 	for _, op := range []string{"update", "delete"} {
 		t.Run(op, func(t *testing.T) {
@@ -737,7 +735,7 @@ func TestCreateOrgObject_GivenMissingRequiredField_ThenRejectedBeforeWriting(t *
 	}
 }
 
-// ── 浏览器读组织面（规格 2026-08-18「server 端的组织管理面」）─────────────────
+// ── 浏览器读组织面─────────────────
 //
 // 写通道在上面，读侧在这里：浏览器仅凭会话就要读到索引与详情要画的全部材料。
 // 索引要部门（含空部门与父子关系）与 Agent 行，详情要 Agent 的完整组织字段。
@@ -748,7 +746,7 @@ func orgRow(t *testing.T, kind, syncID string, payload map[string]any) *sync_ent
 	return &sync_entity.SyncObject{Kind: kind, SyncID: syncID, Payload: mustJSON(t, payload)}
 }
 
-// 空部门照常摆组头（规格「索引」决策 13）：一个部门有没有 Agent 与它在不在索引里
+// 空部门照常摆组头：一个部门有没有 Agent 与它在不在索引里
 // 无关——按「有 Agent 的部门」反推组头，空部门就会从界面上整个消失，用户也就再也
 // 拖不进去东西。父子关系同样必须读得到：组头按 parent 递归缩进。
 func TestOrgChart_GivenEmptyAndNestedDepartments_ThenAllOfThemAreReadableWithHierarchy(t *testing.T) {
@@ -790,7 +788,7 @@ func TestOrgChart_GivenEmptyAndNestedDepartments_ThenAllOfThemAreReadableWithHie
 	assert.Equal(t, "dept-eng", got.Departments[2].ParentSyncID, "子部门缩在父部门里")
 }
 
-// 详情的字段集合与桌面端一致（规格「详情」：没有新增也没有删除）——身份栏的名称 /
+// 详情的字段集合与桌面端一致（没有新增也没有删除）——身份栏的名称 /
 // 简介 / 头像 / 配色 / 归属，行为栏的系统提示词与工具授权，一个都不能少，
 // 否则 server 那一面画不出同形的详情。归属二选一的两个键都要如实带出：
 // 界面靠它们把下拉停在正确的那一组上。
@@ -836,9 +834,9 @@ func TestOrgChart_GivenAgent_ThenCarriesEveryFieldTheDetailEdits(t *testing.T) {
 	assert.Equal(t, "default", byID["agent-system"].SystemBadge, "系统 Agent 单独置顶一行")
 }
 
-// R19 守卫（值这一侧）：即便后端载荷里就摆着 cli_path 与 env_json，组织面读侧
+// 值这一侧的守卫：即便后端载荷里就摆着 cli_path 与 env_json，组织面读侧
 // 序列化后也绝不能带出这两个键或它们的值——因为这几个视图类型一开始就没有能装下
-// 它们的字段。挑后端的那个清单是本轮最吃紧的一处：它是**专门**用来呈现后端的。
+// 它们的字段。挑后端的那个清单最吃紧：它是**专门**用来呈现后端的。
 func TestOrgReads_NeverCarryCLIPathOrEnvJSON(t *testing.T) {
 	ctx, mObj, _, _, svc := setupWorkspaceTest(t)
 	mObj.EXPECT().ListByKinds(ctx, int64(7), gomock.Any()).Return([]*sync_entity.SyncObject{
@@ -865,8 +863,8 @@ func assertNoMachineLocalSecret(t *testing.T, out string) {
 	assert.NotContains(t, out, "env_json")
 }
 
-// R19 守卫（类型这一侧，规格点名的那条「本轮新增的每一个发往浏览器的视图都要沿用
-// 同一种守法」）：守的不是「这一次没填」，而是**类型上根本没有能装下它的字段**。
+// 类型这一侧的守卫，每一个发往浏览器的视图都要沿用
+// 同一种守法：守的不是「这一次没填」，而是**类型上根本没有能装下它的字段**。
 // 上面那条值守卫只看这一次的取值，给视图加一个 CLIPath 字段而这次恰好为空，它照样
 // 绿；这一条不会——它逐字段扫类型本身。
 //
@@ -879,7 +877,7 @@ func TestOrgViews_HaveNoFieldThatCouldHoldAMachineLocalSecret(t *testing.T) {
 		typ := reflect.TypeOf(view)
 		t.Run(typ.Name(), func(t *testing.T) {
 			assert.Empty(t, machineLocalFields(typ),
-				"%s 上出现了能装下机器本地路径 / 环境变量的字段：R19 的守法是结构性的", typ.Name())
+				"%s 上出现了能装下机器本地路径 / 环境变量的字段：守法必须是结构性的", typ.Name())
 		})
 	}
 
@@ -894,11 +892,11 @@ func TestOrgViews_HaveNoFieldThatCouldHoldAMachineLocalSecret(t *testing.T) {
 		"扫描器自己必须能抓到违规字段")
 }
 
-// machineLocalFieldExempt 是 R19 扫描器里逐个字段登记的**显式**例外，不是把词从禁词表里
+// machineLocalFieldExempt 是上面那个扫描器里逐个字段登记的**显式**例外，不是把词从禁词表里
 // 删掉——那等于给所有类型都开了口子：
 //
 //   - ModelOverride.CLIModel / EffectiveModelView.CLIModel 是成员的模型覆盖与它生效值里那个
-//     **CLI 的模型名**（如 claude-opus-4-7，规格 2026-12-10）。与 SavedSessionItem.CLIModel
+//     **CLI 的模型名**（如 claude-opus-4-7）。与 SavedSessionItem.CLIModel
 //     同一类：交给 CLI 自己认的不透明选择标识，不是本机可执行文件路径（cli_path），也不是
 //     透传环境变量。
 var machineLocalFieldExempt = map[string]bool{
@@ -907,8 +905,7 @@ var machineLocalFieldExempt = map[string]bool{
 }
 
 // machineLocalFields 深走一个视图类型，回所有「名字就说明它装的是机器上的东西」的
-// 字段。禁词只有这三个：R19 的红线是**本机可执行文件路径与透传环境变量**
-// （规格「后端是机器的」），不是「凡是敏感的都不许」。
+// 字段。禁词只有这三个：红线是**本机可执行文件路径与透传环境变量**，不是「凡是敏感的都不许」。
 func machineLocalFields(typ reflect.Type) []string {
 	for typ.Kind() == reflect.Pointer || typ.Kind() == reflect.Slice {
 		typ = typ.Elem()
@@ -967,10 +964,10 @@ func TestOrgReads_GivenAnotherAccount_ThenNothingIsReadable(t *testing.T) {
 
 }
 
-// ── 系统 Agent 在 web 写通道上的不可变性（复核补） ────────────────────────────
+// ── 系统 Agent 在 web 写通道上的不可变性 ──────────────────────────────────────
 //
 // 桌面端把「系统 Agent 不能删、不能挪」判在服务端（agent_svc.Delete / Move 的
-// AgentSystemImmutable），web 这条写通道此前只有一个禁用按钮拦着。禁用按钮不是
+// AgentSystemImmutable），web 这条写通道不能只靠一个禁用按钮拦着。禁用按钮不是
 // 判据：`curl` 一下就绕过去了，而落下去的那一条墓碑会经下行游标到达每一台桌面端，
 // 在那里走 adapter.remove → agent_repo.Delete —— 那条路**不过** IsSystem() 那道闸。
 // 后果是账号里的 CEO 助手在所有设备上一起消失，且再也建不回来（system_badge 只由
@@ -1261,7 +1258,7 @@ func TestOrgWrite_ThenVersionIsAllocatedInsideTheWriteTransaction(t *testing.T) 
 	}
 }
 
-// web 改一行时，「读 → 合并 → 写」必须落在同一个事务里、并且读要带行锁（问题 7）。
+// web 改一行时，「读 → 合并 → 写」必须落在同一个事务里、并且读要带行锁。
 //
 // 读在事务外时，设备在读与写之间推上来的那一版会被整行覆盖：合并是在旧副本上做的，
 // 而 orgwrite.WriteRow 取到的新版本号更大，Save 的版本条件照样成立。替身因此给两份行：

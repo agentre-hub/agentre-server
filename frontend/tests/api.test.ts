@@ -34,7 +34,7 @@ describe("api()", () => {
     await expect(api("/v1/x")).rejects.toBeInstanceOf(ApiError);
   });
 
-  describe("响应不是 JSON（规格 2026-11-25 G2）", () => {
+  describe("响应不是 JSON", () => {
     const notJson = (status: number) => ({
       ok: status >= 200 && status < 300,
       status,

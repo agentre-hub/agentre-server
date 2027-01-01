@@ -11,7 +11,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 )
 
-// ── OpenClaw 引擎配置的 config（规格 2026-09-22 agrctl-resource-management，修正轮 3）──
+// ── OpenClaw 引擎配置的 config ─────────────────────────────────────────────
 //
 // 桌面端按 engine_profile_entity 的规则收同步行（agentre 仓库
 // internal/model/entity/engine_profile_entity/backend.go 的

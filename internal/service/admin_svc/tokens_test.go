@@ -146,7 +146,7 @@ func TestRevokeToken_GivenAlreadyRevoked_Then404AndTheAuditRollsBack(t *testing.
 	assert.Equal(t, []string{hubtest.TxBegin, hubtest.TxRollback}, txlog.Events())
 }
 
-// 审计写不进去就整笔回滚：那一行必须还在（决策 17）。
+// 审计写不进去就整笔回滚：那一行必须还在。
 func TestRevokeToken_GivenAuditFails_ThenNothingIsRevoked(t *testing.T) {
 	f := newTokenFixture(t)
 	f.audit.err = assert.AnError

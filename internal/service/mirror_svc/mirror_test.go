@@ -34,7 +34,7 @@ const (
 	testUserID  = int64(7)
 	testMachine = "fp-daemon-1"
 
-	// 几条对话的 conversation_id（决策 1 的规范形式）。它们全局唯一：conv42 与
+	// 几条对话的 conversation_id（规范形式）。它们全局唯一：conv42 与
 	// conv77 出现在两个不同的发起端名下时，仍然是两条互不相干的对话。
 	conv42  = "3f2d1b7a-5c44-7a10-9e3b-6a1f0c2d4e88"
 	conv77  = "5b8c9d2e-1f30-7c55-b214-9d7e3a6b0c11"
@@ -451,7 +451,7 @@ func TestApply_PreviewFrames_AreDroppedSilently(t *testing.T) {
 }
 
 // Given 协议 0.14.0 起执行端把排队与未发送的消息整份推给订阅者，镜像也在其中;When 队列帧
-// 到达;Then 不落库、不告警,任何级别的日志里都不出现正文(规格:server 只转发,不保存也不记)。
+// 到达;Then 不落库、不告警,任何级别的日志里都不出现正文(server 只转发,不保存也不记)。
 func TestApply_MessageQueueFrame_IsNeitherStoredNorLogged(t *testing.T) {
 	r := newRig(t)
 	r.relay.sessions = []*agentrewire.SessionSummary{runningSession(conv42, "写个爬虫")}
@@ -503,8 +503,8 @@ func TestApply_LiveNotifications_LandKeyedBySeq(t *testing.T) {
 // Given 一条镜像中的对话此刻在跑;When 它这一轮的终态帧(runtime.runResultDone)到达;
 // Then 落库的摘要必须已经是 idle。
 //
-// 元数据此前只由 Sync 改（清单快照）:一轮跑完之后没有任何东西让镜像重新问一次清单,
-// 那一行就一直停在 running —— 左栏于是把一条早就结束的对话长期显示成「运行中」,
+// 只靠 Sync（清单快照）改元数据的话,一轮跑完之后没有任何东西让镜像重新问一次清单,
+// 那一行会一直停在 running —— 左栏把一条早就结束的对话长期显示成「运行中」,
 // 「运行中」这个 chip 也一直把它筛出来,直到别的事情碰巧触发了一次 Sync。
 //
 // 拿终态帧当判据不是猜:daemon 是**先**把行落回 idle、**再**发这一帧的
@@ -524,16 +524,15 @@ func TestApply_TurnDone_MirrorsIdleWithoutWaitingForTheNextSync(t *testing.T) {
 		"一轮跑完了,镜像里那一行不能还停在 running")
 }
 
-// 线上的轮次边界帧**不带 seq**。daemon 的 sessionEmitter 早已「不再落库」（见
+// 线上的轮次边界帧**不带 seq**。daemon 的 sessionEmitter 不落库（见
 // agentre/internal/daemon/handlers/runtime.go 的 sessionEmitter 说明）：取号只发生在
 // turnTranscript.publishDurable 那一路的块级帧上，而 turnStarted / runResultDone /
 // autonomousTurn.{started,done} 是 em.emit 直接推出去的，四条一律 Seq == 0。
 //
-// 上面那几个用例给这些帧手填了一个非零 seq，测的是线上从不存在的形状：Apply 里
-// 「持久帧居然没有号」那道闸门因此从没被走到，而它恰恰挡在 followTurn 之前，把唯一
-// 能把行推回 idle 的信号整条吞掉（线上实测：01a07ada… 那条对话 07:52 收到
-// runResultDone，日志只留下一条 "carries no seq, cannot be keyed"，行钉死在 running
-// 直到下一次 Sync 被别的事情碰巧踢起来）。
+// 上面那几个用例给这些帧手填了一个非零 seq，测的是线上不存在的形状。Apply 里
+// 「持久帧居然没有号」那道闸门若挡在 followTurn 之前，就会把唯一
+// 能把行推回 idle 的信号整条吞掉，行钉死在 running
+// 直到下一次 Sync 被别的事情碰巧踢起来。
 func TestApply_TurnBoundaryCarriesNoSeq_StillMovesLifecycle(t *testing.T) {
 	r := newRig(t)
 	r.relay.sessions = []*agentrewire.SessionSummary{runningSession(conv42, "写个爬虫")}
@@ -563,13 +562,9 @@ func TestApply_TurnStartedCarriesNoSeq_StillMovesLifecycle(t *testing.T) {
 	assert.Equal(t, relaywire.SessionLifecycleRunning, r.lastLifecycle(t))
 }
 
-// 轮次边界同时把「最后活动时刻」推到当下 —— 生命周期已经跟着帧走了,这一格没跟上
-// 的代价是控制台左栏那一行永远不动:行按 last_message_at 排序(共享包的 byRecent),
+// 轮次边界同时把「最后活动时刻」推到当下 —— 不推的话控制台左栏那一行永远不动:
+// 行按 last_message_at 排序(共享包的 byRecent),
 // 时间不前移 = 发了消息也不置顶、时间戳还停在上一次 Sync。
-//
-// 联调机 2026-09-08 实测:向一条对话发一句话,行的状态点亮了又灭,而 last_message_at
-// 从 05:47:59 一直没动过,直到 server 重启才被一次 Sync 刷新 —— 用户看到的正是
-// 「得消息结束才更新」,其实是「得下一次 Sync 才更新」。
 //
 // 取的是**本 server 的钟**,不是对端的:轮次边界帧上没有对端时刻(TurnStartedFrame
 // 只有 conversationId)。它是个近似值,而下一次 Sync 的快照会拿对端的真值把它盖掉;
@@ -705,7 +700,7 @@ func TestApply_SeqGap_PullsTheHole(t *testing.T) {
 }
 
 // Given 一条本账号没保存过的对话(它在对端的清单里,但不在保存名单里);
-// When 它的实时通知到达;Then 一个字都不落库(决策 2 的隐私边界)。
+// When 它的实时通知到达;Then 一个字都不落库(隐私边界)。
 // 清单里还有一条**别的发起端**的对话,它同样不在名单里:范围判定只认 conversation_id。
 func TestApply_UnsavedSession_WritesNothing(t *testing.T) {
 	r := newRig(t)
@@ -868,7 +863,7 @@ func TestSync_AttachFails_StillMirrorsHistory(t *testing.T) {
 
 // ── 高水位低于自己的游标 = 对端整条删过,游标必须复位 ────────────────────────
 
-// 这是 context 点名的那次静默冻结的唯一防线(桌面端 reconnect.go 的
+// 这是静默冻结的唯一防线(桌面端 reconnect.go 的
 // dropCursorAboveHighWater 同一条规则):对端的帧编号倒退回去(整段被清、从 1 重排)
 // 时,本 server 的游标却停在旧高水位,此后每条实时通知都满足 seq <= 游标被当成重复
 // 丢弃:不跳号、不报错、会话再也不出字。
@@ -971,9 +966,8 @@ func TestSync_PeerHighWaterAboveCursor_KeepsCursor(t *testing.T) {
 // Given 同一条连接上两条保存过的对话,发起端不同(一条本机、一条浏览器派发);
 // When 两条的实时通知先后到达;Then 各落各的行,按各自的 conversation_id 归位。
 //
-// 这里替下来的是旧的「同号歧义」用例:会话号从前是各端本地自增的,跨发起端必然重号,
-// 而实时帧的载荷里只有那个号,于是镜像只能宁可不写。conversation_id 全局唯一之后那种
-// 歧义**由构造消失** —— 不是防得更好了,是没有了,所以这里断言的是正面行为。
+// 实时帧的载荷里只有 conversation_id,它全局唯一,所以跨发起端的歧义
+// **由构造不存在**,这里断言的是正面行为。
 func TestApply_TwoOriginsOnOneConnection_EachFrameLandsOnItsOwnConversation(t *testing.T) {
 	other := runningSession(conv77, "浏览器派发的那条")
 	other.PeerFingerprint = "fp-browser-9"
@@ -1396,8 +1390,8 @@ func TestRevive_StillInterrupted_ListsButDoesNotAttach(t *testing.T) {
 // Given 一条在跑的会话;When 它的终态帧跳着号到达（seq > 游标 + 1，实时投递漏了
 // 中间那几条）;Then 补完洞之后那一行必须已经是 idle。
 //
-// 补洞分支此前拉完就 saveSummary，而 saveSummary 写的是**清单快照**里的生命周期
-// ——那一份还停在 running。于是「轮次跑完了」这件事只在实时帧恰好连号时才看得见，
+// 补洞分支不能拉完只 saveSummary:它写的是**清单快照**里的生命周期
+// ——那一份还停在 running。「轮次跑完了」这件事就只在实时帧恰好连号时才看得见，
 // 漏一帧就把这条对话永久钉在「运行中」。
 func TestApply_TurnDoneArrivesThroughAGap_StillLandsIdle(t *testing.T) {
 	r := newRig(t)
@@ -1420,9 +1414,8 @@ func TestApply_TurnDoneArrivesThroughAGap_StillLandsIdle(t *testing.T) {
 // Given 一条闲着的会话;When 用户在别处（控制台 / 手机）对它发了一条消息,
 // daemon 发出这一轮的开始通知;Then 镜像那一行立刻变成 running。
 //
-// 此前镜像只认得轮次的**结束**：用户自己发起的那一轮在协议上没有开始通知，所以
-// 「我刚发了一条消息」在左栏是看不出来的 —— 点是灰的，等这一轮跑完了才被推回
-// idle（还是灰的）。整轮里那条对话从头到尾显示成闲着。
+// 镜像只认得轮次的**结束**的话,「我刚发了一条消息」在左栏是看不出来的 ——
+// 整轮里点都是灰的。
 func TestApply_UserTurnStarted_MovesLifecycleToRunning(t *testing.T) {
 	r := newRig(t)
 	idle := runningSession(conv42, "写个爬虫")
@@ -1541,7 +1534,7 @@ func TestApply_UserAsk_TracksWaitingForInput(t *testing.T) {
 // Given 一条正等着审批的会话;When 这一轮结束了(用户中断 / 后端自己收场),而那次审批
 // 从来没有一条落定帧;Then 镜像那一行不再说「等你处理」。
 //
-// waiter 是**进程内、按轮**的（daemon 的 R11：落库的等待标志会活过重启，变成一个
+// waiter 是**进程内、按轮**的（落库的等待标志会活过重启，变成一个
 // 没人能回答的问题）。轮次一结束它就不可能还活着，所以终态帧就是这一列的兜底出口
 // ——否则一次没有落定帧的中断会把那一行永久钉在「等你处理」。
 func TestApply_TurnDone_ClearsWaitingForInput(t *testing.T) {
@@ -1599,8 +1592,8 @@ func runResultAborted(sid string, seq int64) *agentrewire.RpcNotification {
 
 // Given 一条在跑的会话;When 它以故障收场;Then 镜像那一行是 failed。
 //
-// followTurn 此前把**每一条**终态帧都翻译成 idle:哪怕 agentred 刚把自己那一行落成
-// failed,紧接着的这次镜像写入也会原地把它冲回 idle —— 跑挂在控制台的列表里因此照样
+// followTurn 不能把**每一条**终态帧都翻译成 idle:agentred 刚把自己那一行落成
+// failed,紧接着的这次镜像写入会原地把它冲回 idle —— 跑挂在控制台的列表里就
 // 看不出来。判据走共享 module 的 turnstate.IsFailure,与 agentred 落行时用的是同一句话。
 func TestApply_TurnFailed_LandsFailedLifecycle(t *testing.T) {
 	r := newRig(t)
@@ -1671,8 +1664,7 @@ func TestApply_TurnFailed_ClearsWaitingForInput(t *testing.T) {
 // Given 对端发来一帧转录事件；When 镜像把它落库；Then payload 是 {method, params}
 // 的 JSON，而不是不透明的 protobuf 字节。
 //
-// 这是本轮改动的全部理由：库里那一行要能被一条 SQL 读懂
-// （规格 2026-09-07-journal-payload-json.md）。
+// 库里那一行要能被一条 SQL 读懂。
 func TestWriteFrames_StoresTheViewAsJSON(t *testing.T) {
 	r := newRig(t)
 	r.relay.sessions = []*agentrewire.SessionSummary{runningSession(conv42, "写个爬虫")}
@@ -1699,7 +1691,7 @@ func TestWriteFrames_StoresTheViewAsJSON(t *testing.T) {
 // 且这一批里其余的帧照常落库。
 //
 // 写侧拒绝一帧会让这条对话的镜像卡在原地反复重试；丢弃它则违反「存的是原始帧」那条
-// 承诺（transcript_projection.go 包头记的决策 4）。逃生路两头都不占。
+// 承诺（见 transcript_projection.go 包头）。逃生路两头都不占。
 func TestWriteFrames_UnprojectableFrameKeepsItsProtoBytes(t *testing.T) {
 	r := newRig(t)
 	r.relay.sessions = []*agentrewire.SessionSummary{runningSession(conv42, "写个爬虫")}
@@ -1732,8 +1724,8 @@ func TestWriteFrames_UnprojectableFrameKeepsItsProtoBytes(t *testing.T) {
 
 // assertStoredFrameIs 断言这一行存的就是那条通知。
 //
-// 比的是**落库形态**（wireview 的视图），因为 payload 已经不是 protobuf 字节了
-// （2026-09-07-journal-payload-json.md）。两边都走生产那一侧的编解码：形状漂了这里
+// 比的是**落库形态**（wireview 的视图），因为 payload 已经不是 protobuf 字节了。两边都走生产那一侧
+// 的编解码：形状漂了这里
 // 会红，而不是靠测试自己抄一份形状。
 func assertStoredFrameIs(t *testing.T, want *agentrewire.RpcNotification, payload string) {
 	t.Helper()

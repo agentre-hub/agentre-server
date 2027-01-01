@@ -1,5 +1,4 @@
-// Package admin 是管理后台的 HTTP 契约（`/v1/admin/*`，规格 2026-12-03「管理员与
-// 入口」「审计日志」）。后台只认浏览器会话 + 管理员身份，这一组路由由
+// Package admin 是管理后台的 HTTP 契约（`/v1/admin/*`）。后台只认浏览器会话 + 管理员身份，这一组路由由
 // internal/api/router_admin.go 统一挂载。
 package admin
 

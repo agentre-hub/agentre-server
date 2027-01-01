@@ -65,7 +65,7 @@ func (s *Sessions) Begin(ctx context.Context, userID int64, machineFingerprint, 
 //
 // **摘得到的只有本副本那条连接**。跟着这台机器的是别的副本时（N 个副本下这是常态），
 // 那边那个仍然活着的 follower 名单里还留着这条对话，下一帧照常落库——用户刚删掉的
-// 摘要与转录悄悄回来，决策 2 的隐私边界正是破在这里。所以本副本摘不到时，这件事要
+// 摘要与转录悄悄回来，隐私边界正是破在这里。所以本副本摘不到时，这件事要
 // 送到真正的属主那儿去（hint.go）。
 func (s *Sessions) Purge(ctx context.Context, userID int64, machineFingerprint, conversationID string) error {
 	if !s.sup.forgetSession(userID, machineFingerprint, conversationID) {
@@ -86,7 +86,7 @@ func (s *Sessions) Purge(ctx context.Context, userID int64, machineFingerprint, 
 // purgeStoredCopy 清掉 server 上这条对话的全部内容。幂等——清一条早已不在的不是错误。
 //
 // 帧在摘要之前：清帧失败时摘要还在，这条对话仍列在索引里、调用方收到错误可以重试；
-// 反过来清则会留下一段读不到、也没人知道还在的转录——决策 2 的隐私边界正是破在这里。
+// 反过来清则会留下一段读不到、也没人知道还在的转录——隐私边界正是破在这里。
 //
 // 两个调用方共用同一份实现：接住删除请求的那个副本（Sessions.Purge），以及属主副本
 // 在摘掉这条对话之后补的那一次（follower.applyHint）。
@@ -110,7 +110,7 @@ func (s *Sessions) DeleteOnMachine(ctx context.Context, userID int64, machineFin
 	return s.sup.withShortConn(ctx, machineKey{userID: userID, fingerprint: machineFingerprint}, s.sup.cfg.CallTimeout,
 		func(conn *machineConn) error {
 			// peerFingerprint 有意不填：这是账号鉴权的连接，对端没点名发起端时按对话删
-			// 这条会话，不论它是哪个发起端的（agentre spec 2026-11-12 决策 16）。
+			// 这条会话，不论它是哪个发起端的。
 			// 应答里的 deleted 有意不看：契约是**后置条件**——「那一端已经没有这条会话了」，
 			// 而不是「这一次删掉了几行」。对面回 deleted:false（它那儿早就没有了）与
 			// deleted:true 对调用方是同一件事，重复删除因此照样成功。
@@ -127,8 +127,8 @@ func (s *Sessions) DeleteOnMachine(ctx context.Context, userID int64, machineFin
 }
 
 // ReplayPendingDeletes 把攒下的删除待办补做掉：删除在机器离线时照样生效，server
-// 那一份当场就没了，而执行端那一份欠在待办里等它回来（决策 6）。这一步就是「回来」
-// 那一刻——没有它，本轮删除最常见的那个情形（机器离线）只兑现一半。
+// 那一份当场就没了，而执行端那一份欠在待办里等它回来。这一步就是「回来」
+// 那一刻——没有它，删除最常见的那个情形（机器离线）只兑现一半。
 //
 // 它由周期巡检触发，取材是**待办表本身**而不是保存名单：删掉一台离线机器上最后一
 // 条对话之后，那台机器再也不出现在保存名单里，而它恰恰还欠着一条删除。
@@ -230,7 +230,7 @@ func (s *Sessions) replayMachineDeletes(ctx context.Context, m agent_session_rep
 }
 
 // PurgeMachineDeleteTodos 清掉挂在一台机器上的全部删除待办。设备被撤销之后那些
-// 指令永远执行不了——那台机器已经不归这个账号管（决策 7）。账号里那些对话本身不动：
+// 指令永远执行不了——那台机器已经不归这个账号管。账号里那些对话本身不动：
 // 它们留着、读得到，只是此后只读。
 func (s *Sessions) PurgeMachineDeleteTodos(ctx context.Context, userID int64, peerFingerprint string) error {
 	if err := agent_session_repo.DeleteTodo().RemoveDeleteTodosByDevice(ctx, userID, peerFingerprint); err != nil {
@@ -242,7 +242,7 @@ func (s *Sessions) PurgeMachineDeleteTodos(ctx context.Context, userID int64, pe
 // savedOnMachine 读出账号在这台机器上保存的全部对话。
 //
 // 名单（agent_session_saves）是镜像范围的唯一来源，也就是隐私开关本身：没保存过的
-// 对话一个字都不会落在 server 上（决策 2）。
+// 对话一个字都不会落在 server 上。
 //
 // fingerprint 是**承载**这条对话的那台机器（要连的就是它）；交回去的是每条对话的
 // conversation_id，Mirror.Sync 拿它跟执行端报的清单逐条比对。
@@ -252,7 +252,7 @@ func (s *Sessions) PurgeMachineDeleteTodos(ctx context.Context, userID int64, pe
 // 出来：这条路径的调用方（Begin、hint.go 的 hintSaved、
 // releaseEmptyMachines）每次都只关心一台机器，而它们各自被调用的频率与账号里的
 // 机器数无关——按账号取全量名单只为了挑出一台会随账号规模变成一次没人要求的全表
-// 扫描（要求 9）。savedByMachine 仍然保留给 Reconcile 的主循环：那里本来就要按
+// 扫描。savedByMachine 仍然保留给 Reconcile 的主循环：那里本来就要按
 // 账号把全部机器分组，一次账号级读取换来的是「不必对每台机器各查一次」。
 func savedOnMachine(ctx context.Context, userID int64, fingerprint string) ([]SavedSession, error) {
 	ids, err := agent_session_repo.Save().ListConversationIDsByMachine(ctx, userID, fingerprint)
@@ -276,8 +276,8 @@ func savedOnMachine(ctx context.Context, userID int64, fingerprint string) ([]Sa
 //   - SavedSession.ConversationID = 这条对话本身。Mirror.Sync 拿它跟执行端报回来
 //     的清单比对，决定这条对话在不在镜像范围里。
 //
-// 发起端指纹此前兼任身份的一半，那一段（以及它在 web 派发场景下的失配）随
-// conversation_id 落地一并消失：两条不同的对话由构造不可能同号，比对因此只有一个键。
+// 发起端指纹不参与身份：
+// 两条不同的对话由构造不可能同号，比对因此只有一个键。
 func savedByMachine(ctx context.Context, userID int64) (map[string][]SavedSession, error) {
 	rows, err := agent_session_repo.Save().ListByUser(ctx, userID)
 	if err != nil {

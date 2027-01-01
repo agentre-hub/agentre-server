@@ -2,13 +2,13 @@
  * 一个账号一条中继 WebSocket，一个目标一条虚拟通道。
  *
  * 为什么需要它:`RelayClient` 自己在一条通道上按 request id 多路复用，可那是
- * **一条通道之内**的复用；跨功能没有任何东西在管。此前详情页、目录选择器、技能面板、
- * 引擎设置、派发各自 `new RelayClient`，于是同一台 agentred 在同一个页面上会有好几条
+ * **一条通道之内**的复用；跨功能没有任何东西在管。详情页、目录选择器、技能面板、
+ * 引擎设置、派发各自 `new RelayClient` 的话，同一台 agentred 在同一个页面上会有好几条
  * 物理连接，每条都要重取一次票、重升级一次 WS、再重握一次 `auth.account`。
  *
- * 本轮把这件事推到底（决策 10 + 13）：目标从连接级降到通道级之后，连接本身不再有
- * 目标，于是**同时观察 N 台机器上的对话也只有一条 socket**，账号信号那条从前独立的
- * 连接也并进来（保留通道）。池子因此按**账号**索引连接、按**目标**索引通道。
+ * 目标是通道级的，连接本身没有
+ * 目标，于是**同时观察 N 台机器上的对话也只有一条 socket**，账号信号也
+ * 走这条连接（保留通道）。池子因此按**账号**索引连接、按**目标**索引通道。
  *
  * 空闲宽限只管普通通道：最后一个使用方走了之后那条**通道**留一段宽限再关，一次性
  * 调用（点开一次技能面板）因此不会在通道刚开好就把它关掉。**连接不受宽限管**——
@@ -16,7 +16,7 @@
  * （closeAll）才收掉它。
  *
  * 关的权力只在池子手里。使用方拿到的是一份租约，`release()` 说的是「我不用了」，
- * 不是「关掉它」——旧代码里那些 `finally { client.close() }` 一旦共享就会把别人正在
+ * 不是「关掉它」——共享之后 `finally { client.close() }` 会把别人正在
  * 收事件的通道关掉。
  */
 import type {
@@ -52,7 +52,7 @@ const DEFAULT_IDLE_GRACE_MS = 30_000;
 const TICKET_RENEW_MARGIN_MS = 30_000;
 
 /**
- * 在后台待满这么久回来，就不信那条连接还活着了（决策 1）。
+ * 在后台待满这么久回来，就不信那条连接还活着了。
  *
  * 中继协议里没有服务端自己应答的消息，浏览器也发不了 WebSocket ping，判不了一条
  * 自称 connected 的 socket 是不是早已死掉；而 iOS 把页面放进后台时断连是常态，死连接
@@ -96,7 +96,7 @@ export interface RelayLease {
 export interface RelayClientPoolDeps {
   idleGraceMs?: number;
   ensureTicket?: () => Promise<RelayTicket>;
-  /** 账号级连接的 URL。上面没有目标（决策 10）。 */
+  /** 账号级连接的 URL。上面没有目标。 */
   connectionUrl?: () => string;
   createConnection?: (opts: RelayConnectionOptions) => RelayConnection;
   createClient?: (opts: RelayClientOptions) => RelayClient;
@@ -206,7 +206,7 @@ export class RelayClientPool {
     // 状态变化是**事件**，而这条通道可能早就连上了（切走再切回来时借到的正是它）：
     // `RelayClient.setState` 相同值直接早退，此后再也不会说话，于是新监听者永远停在
     // 自己的初值「连接中」。所以交出租约时把当下的状态当场补一遍——信号那一路
-    // （subscribeSignals）早就这么做了，普通通道漏了这一下。
+    // （subscribeSignals）同理。
     listener.onStateChange?.(entry.client.state);
     // 倒计时同理：排着的那次重试早就报过了，新监听者等不到它。
     listener.onNextRetryAt?.(entry.client.nextRetryAt ?? null);
@@ -276,7 +276,7 @@ export class RelayClientPool {
   }
 
   /**
-   * 订阅账号信号那条保留通道（决策 13）。
+   * 订阅账号信号那条保留通道。
    *
    * 它是这条连接的**永不释放的使用方**：订阅会把连接建起来，退订**不**关掉它。
    * 「零台机器在线时 socket 总数仍是 1」就是这么来的——空闲宽限只管普通通道。
@@ -306,7 +306,7 @@ export class RelayClientPool {
 
   /**
    * 回到前台的那次换连接是否已判定或正在途中：从判定那一刻起，到新连接连上或建
-   * 不起来为止（决策 4 的依据）。
+   * 不起来为止。
    *
    * 「已判定」包括池子还没来得及处理的那一下：页面刚从后台转为可见、可见性事件还
    * 排在别的监听者后面时，这里按池子即将做出的判断作答——账号通道的
@@ -375,8 +375,8 @@ export class RelayClientPool {
    * 或网络恢复（`online`）时立即重连，不等退避——后台里 socket 多半已死、定时器也被
    * 节流；断网期间攒下的退避则能长到 15–30 秒。
    *
-   * 在后台待满 FOREGROUND_REPLACE_AFTER_MS 回来的，连着的也换（决策 1）；不足的信它，
-   * 只重连不是 open 的那条——之后它若断开，页面可见，连接自己立即重拨（决策 2）。
+   * 在后台待满 FOREGROUND_REPLACE_AFTER_MS 回来的，连着的也换；不足的信它，
+   * 只重连不是 open 的那条——之后它若断开，页面可见，连接自己立即重拨。
    * 每次重连都在 refreshCredentials 里现换一张票：一张票只换一条连接。
    * 各通道在新 socket 上走原有的 onOpen 补齐路径。
    * 只在连接建出来时装一次，`closeAll` 时拆掉。
@@ -521,7 +521,7 @@ export class RelayClientPool {
    * 覆盖掉。
    */
   private build(entry: Entry, connection: RelayConnection): RelayClient {
-    // 变参而不是单参：事件那三口现在还带一个「这一帧什么时候发生的」，而
+    // 变参而不是单参：事件那三口还带一个「这一帧什么时候发生的」，而
     // onStateChange 仍是单参 —— 转发原样把收到的实参转出去，不逐个数。
     const fanout =
       <A extends unknown[]>(
@@ -590,8 +590,7 @@ export function acquireRelayClient(
 /**
  * 借一条通道跑一次请求，跑完还回去。
  *
- * 一次性调用的那几处（技能面板 / 引擎设置 / 本地路径 / 写模型目标）用它：与此前
- * `new RelayClient(...) → connect → request → close` 的差别只有一个——它不关通道，
+ * 一次性调用的那几处（技能面板 / 引擎设置 / 本地路径 / 写模型目标）用它：它不关通道，
  * 所以详情页开着的时候这些调用直接搭现成的那条。
  */
 export async function withRelayClient<T>(

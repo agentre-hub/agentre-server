@@ -1,12 +1,11 @@
 /**
  * `portForward.*` 的**声明族**（list / create / setEnabled / delete），经中继裸传。
  *
- * **服务端一行代码都不需要改**，与 `remotefs.ts` 同一条路：这四个方法早就注册在
+ * **服务端一行代码都不需要改**，与 `remotefs.ts` 同一条路：这四个方法注册在
  * agentred 与桌面端两侧的静态 registry 上（`@agentre-hub/agentre-wire` 的
  * `host-contract.gen.ts` 把它们同时列进两类对端的可答方法），中继是字节级透传。
  * 浏览器 → `/v1/relay/client` → 那台机器 → 原路回来，服务端不解析、不落库 ——
- * 这条能力因此**不改变 R19 的守卫面**：那道守卫走的是响应结构体的反射面，中继帧
- * 不在那个面上。
+ * 路径因此不经过任何响应结构体，只在中继帧里。
  *
  * **流族（open / write / close / ack）刻意不在这里。** 那四个是连接级的转发流，
  * 由服务端那一侧的 Go 代理与设备对接；浏览器发出的是普通 HTTP 请求，一个字节都
@@ -14,10 +13,8 @@
  *
  * 方法名与错误码都由 `@agentre-hub/agentre-wire` 供给，这个文件不自己抄一份。
  *
- * **地址不再是拼出来的。**（规格 2026-09-21「地址与路由」）此前 `portForwardAddress`
- * 用 `${origin}/fw/${deviceId}/${port}/` 现算一条路径；那条路由已经不存在——按
- * Host 分发的转发域 `<前缀>.<base_domain>` 取代了它。地址现在要向服务端要
- * （`allocatePortForwardLink`），这个文件因此多了一段与四个声明方法**不同源**的
+ * **地址不是拼出来的**：转发域是按 Host 分发的 `<前缀>.<base_domain>`，要向服务端要
+ * （`allocatePortForwardLink`）。这个文件因此有一段与四个声明方法**不同源**的
  * 逻辑：那四个是中继裸传到设备，这一段是打本站自己的 `/v1/port-forwards/links`
  * （会话 + CSRF，见 `@/lib/api`）。两段错误也因此分两套分辨函数，不能用同一个
  * `classify*`：一个认的是 wire 错误码，一个认的是 HTTP 状态码。
@@ -44,7 +41,7 @@ import { machineTarget } from "@/lib/relayTarget";
  *
  * `target` 是设备规范化之后的目标（形如 `"http://127.0.0.1:3000"`），总是带着
  * 端口；行上按共享包的 `formatPortForwardTarget` 显示——环回目标只显示端口，
- * 其余显示完整目标（规格「控制台界面」）。
+ * 其余显示完整目标。
  */
 export interface PortForwardDeclaration {
   id: string;
@@ -92,8 +89,7 @@ export async function listPortForwards(
 
 /**
  * 新增一条声明。目标接受三种写法（纯端口 / `host:port` / `http(s)://host[:port]`），
- * `insecure` 只对显式 https 目标有意义——判定权威恒在设备侧，这里原样透传
- * （规格「映射与目标」决策 8）。
+ * `insecure` 只对显式 https 目标有意义——判定权威恒在设备侧，这里原样透传。
  */
 export async function createPortForward(
   fingerprint: string,
@@ -142,9 +138,8 @@ export async function deletePortForward(
  * `gone` 与 `disabled` 说的是「手上这份列表已经旧了」——别的客户端刚改过；调用方据此
  * 重取，而不是把一句机器原话摆到用户面前。
  *
- * `targetTaken` / `invalidTarget` 是 2026-09-21 从「端口」改收「目标」之后的叫法
- * （原 `portTaken` / `invalidPort`）：`ErrCodePortForwardPortTaken` 这个码名字沿用
- * 历史（见设备侧 `portforward.ErrPortTaken` 的注释），语义已经是「目标已经声明过」。
+ * `targetTaken` 对应 `ErrCodePortForwardPortTaken`（见设备侧 `portforward.ErrPortTaken`
+ * 的注释），语义是「目标已经声明过」。
  */
 export type PortForwardFailureKind =
   | "gone"
@@ -186,9 +181,8 @@ export function classifyPortForwardError(err: unknown): PortForwardFailure {
 // ── 分配前缀（`/v1/port-forwards/links`） ────────────────────────────────────
 
 /**
- * `POST /v1/port-forwards/links` 的响应（S2 `internal/api/portforwardlink.
- * CreateResponse`）：对同一个 (设备, 映射 id) 重复调用，拿到的永远是同一个前缀
- * （规格「地址与路由」的「分配前缀」）。
+ * `POST /v1/port-forwards/links` 的响应（`internal/api/portforwardlink.
+ * CreateResponse`）：对同一个 (设备, 映射 id) 重复调用，拿到的永远是同一个前缀。
  */
 export interface PortForwardLink {
   prefix: string;

@@ -1,6 +1,6 @@
 import { adminGet, adminSend } from "@/lib/adminApi";
 
-/** 账号清单（task 17）的响应契约：页面自己的类型留在这里，不放进共享取数层。 */
+/** 账号清单的响应契约：页面自己的类型留在这里，不放进共享取数层。 */
 export interface AccountLastOnline {
   online: boolean;
   /** 在线时为 null：在线期间 last_seen_at 不刷新。 */
@@ -108,7 +108,7 @@ export function fetchAccounts(query: AccountsQuery): Promise<AccountsResponse> {
   });
 }
 
-/** 一个账号的只读详情（task 34）。 */
+/** 一个账号的只读详情。 */
 export function fetchAccountDetail(id: number): Promise<AccountDetailResponse> {
   return adminGet<AccountDetailResponse>(`/accounts/${id}`);
 }
@@ -123,7 +123,7 @@ export interface SignOutAllResponse {
   ended_sessions: number;
 }
 
-/** 封禁（task 35）：原因只进审计，省略就不带请求体。 */
+/** 封禁：原因只进审计，省略就不带请求体。 */
 export function banAccount(
   id: number,
   reason: string,
@@ -136,37 +136,37 @@ export function banAccount(
   );
 }
 
-/** 解封（task 35）：只恢复登录能力，设备仍需在设备上重新登录。 */
+/** 解封：只恢复登录能力，设备仍需在设备上重新登录。 */
 export function unbanAccount(id: number): Promise<AccountStatusResponse> {
   return adminSend<AccountStatusResponse>("POST", `/accounts/${id}/unban`);
 }
 
-/** 退出所有登录（task 35）：自己的账号由服务端保留当前这条会话。 */
+/** 退出所有登录：自己的账号由服务端保留当前这条会话。 */
 export function signOutAllAccount(id: number): Promise<SignOutAllResponse> {
   return adminSend<SignOutAllResponse>("POST", `/accounts/${id}/sign-out-all`);
 }
 
-/** 授予/撤销管理员之后的角色（task 36）。 */
+/** 授予/撤销管理员之后的角色。 */
 export interface AccountRoleResponse {
   is_admin: boolean;
 }
 
-/** 设为管理员（task 36）：已封禁的账号会被服务端拒绝。 */
+/** 设为管理员：已封禁的账号会被服务端拒绝。 */
 export function grantAdminAccount(id: number): Promise<AccountRoleResponse> {
   return adminSend<AccountRoleResponse>("POST", `/accounts/${id}/grant-admin`);
 }
 
-/** 取消管理员（task 36）：最后一位管理员会被服务端拒绝。 */
+/** 取消管理员：最后一位管理员会被服务端拒绝。 */
 export function revokeAdminAccount(id: number): Promise<AccountRoleResponse> {
   return adminSend<AccountRoleResponse>("POST", `/accounts/${id}/revoke-admin`);
 }
 
-/** 撤销一台设备（task 37）：效果与账号所有者在自己的控制台里撤销相同。 */
+/** 撤销一台设备：效果与账号所有者在自己的控制台里撤销相同。 */
 export function revokeAccountDevice(id: number): Promise<{ revoked: boolean }> {
   return adminSend<{ revoked: boolean }>("POST", `/devices/${id}/revoke`);
 }
 
-/** 结束一条网页登录（task 37）：管理员自己正在用的那条服务端会拒绝。 */
+/** 结束一条网页登录：管理员自己正在用的那条服务端会拒绝。 */
 export function endAccountSession(
   accountId: number,
   handle: string,
@@ -177,7 +177,7 @@ export function endAccountSession(
   );
 }
 
-/** 撤销一个个人令牌（task 37）：已发给脚本的那份立即失去访问权限。 */
+/** 撤销一个个人令牌：已发给脚本的那份立即失去访问权限。 */
 export function revokeAccountToken(id: number): Promise<{ revoked: boolean }> {
   return adminSend<{ revoked: boolean }>("POST", `/tokens/${id}/revoke`);
 }
@@ -188,7 +188,7 @@ export interface DeleteAccountResponse {
 }
 
 /**
- * 永久删除一个账号（task 36）：确认邮箱放在正文里，服务端再比一次
+ * 永久删除一个账号：确认邮箱放在正文里，服务端再比一次
  * （不区分大小写、裁掉两侧空白）。
  */
 export function deleteAccount(

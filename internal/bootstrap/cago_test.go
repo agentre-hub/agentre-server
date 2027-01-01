@@ -1,9 +1,7 @@
 package bootstrap
 
 import (
-	"bytes"
 	"context"
-	"log"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -29,8 +27,8 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/user_svc"
 )
 
-// 规格 2026-12-03 决策 8：有效期与每账号上限只由运行设置（后台）决定，配置文件里不再
-// 有这些键。字段留着就是一条「配了也不生效」的死路，这里按 yaml 键名钉死。
+// 有效期与每账号上限只由运行设置（后台）决定，配置文件里没有这些键。
+// 字段留着就是一条「配了也不生效」的死路，这里按 yaml 键名钉死。
 func TestServerConfig_HasNoCredentialTTLOrPasskeyCapKeys(t *testing.T) {
 	yamlKeys := func(v any) []string {
 		typ := reflect.TypeOf(v)
@@ -48,92 +46,18 @@ func TestServerConfig_HasNoCredentialTTLOrPasskeyCapKeys(t *testing.T) {
 	assert.NotContains(t, serverKeys, "device_flow", "设备授权码有效期与轮询间隔只在运行设置里")
 	assert.NotContains(t, serverKeys, "token", "设备令牌有效期只在运行设置里")
 	assert.NotContains(t, yamlKeys(WebAuthnConfig{}), "max_per_account", "每账号上限只在运行设置里")
-	// 规格 2026-12-03「设置」的版本检查三行（开关、来源地址、缓存时长）：三项都只在
-	// 后台改，配置文件里不该再有 release 这一节。
+	// 版本检查的开关、来源地址、缓存时长都只在后台改，配置文件里不该有 release 这一节。
 	assert.NotContains(t, serverKeys, "release", "版本检查三项只在运行设置里")
 	assert.NotContains(t, serverKeys, "account_gate", "闸门缓存时长是固定常量，不再是配置")
-	// 规格 2026-12-03「配置文件」：限流、可信代理、端口转发域都只在后台改，配置文件里
+	// 限流、可信代理、端口转发域都只在后台改，配置文件里
 	// 不该再有这些节。留着字段就是一条「配了也不生效」的死路。
 	assert.NotContains(t, serverKeys, "rate_limit", "八项限流只在运行设置里")
 	assert.NotContains(t, serverKeys, "trusted_proxies", "可信代理只在运行设置里")
 	assert.NotContains(t, serverKeys, "port_forward", "端口转发域名只在运行设置里")
 }
 
-// captureLog 把标准库日志收进缓冲区：LoadServerConfig 跑在 component.Core() 之前，
-// 那时还没有 cago 的 logger，启动期只用得到 stdlib log。
-func captureLog(t *testing.T) *bytes.Buffer {
-	t.Helper()
-	var buf bytes.Buffer
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
-	return &buf
-}
-
-// 规格 2026-12-03「配置文件」：配置里仍写着已搬进后台的旧键时，启动照常，但只打一条
-// 警告，把这些键名一起列出来并说明它们改在管理后台设置——部署者才看得见自己填错了地方。
-func TestLoadServerConfig_WarnsOnceAboutKeysMovedToTheAdminConsole(t *testing.T) {
-	out := captureLog(t)
-
-	got := loadServerYAML(t, `  public_url: "https://server.agentre.dev"
-  session:
-    ttl: 999h
-  token:
-    access_ttl: 999h
-    refresh_ttl: 999h
-  device_flow:
-    device_flow_ttl: 999h
-    poll_interval: 1s
-  webauthn:
-    max_per_account: 99
-  rate_limit:
-    authorize_per_ip_per_min: 9
-  account_gate:
-    cache_ttl: 60s
-  trusted_proxies:
-    - "10.0.0.1"
-  release:
-    enabled: true
-    cache_ttl: 1h
-  port_forward:
-    base_domain: "fw.example.com"
-`)
-
-	// 启动照常：残留的键没有作用是件好事，不能因为旧配置就起不来。
-	assert.Equal(t, "https://server.agentre.dev", got.PublicURL)
-
-	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	require.Len(t, lines, 1, "一条警告列出全部搬走的键，不要每个键一条")
-	for _, key := range []string{
-		"rate_limit", "session", "token", "device_flow", "webauthn.max_per_account",
-		"release", "account_gate", "trusted_proxies", "port_forward",
-	} {
-		assert.Contains(t, lines[0], key, "警告要列出这个键名")
-	}
-	assert.Contains(t, lines[0], "admin console", "要说明这些键已改在管理后台设置")
-}
-
-// 精简后的配置（只剩部署时必须填的几项）不该有任何警告：警告是给仍然留着旧键的人看的，
-// 每次启动都响一声就等于没有警告。
-func TestLoadServerConfig_DoesNotWarnForASlimConfig(t *testing.T) {
-	out := captureLog(t)
-
-	got := loadServerYAML(t, `  public_url: "https://server.agentre.dev"
-  oauth:
-    github:
-      client_id: ""
-      client_secret: ""
-  webauthn:
-    rp_id: "localhost"
-    origins:
-      - "http://localhost:5174"
-`)
-
-	assert.Equal(t, "https://server.agentre.dev", got.PublicURL)
-	assert.Empty(t, out.String(), "只写部署期的键时不应有警告")
-}
-
 // 交给部署者的两份配置模板必须自己能起来：它们就是「配置文件只剩这些键」的样板，
-// 多一个已搬进后台的键、少一个必填的键，都要在这里现形。
+// 多一个只归后台管的键、少一个必填的键，都要在这里现形。
 func TestSlimConfigFilesLoad(t *testing.T) {
 	for _, path := range []string{
 		"../../configs/config.example.yaml",
@@ -142,34 +66,12 @@ func TestSlimConfigFilesLoad(t *testing.T) {
 		t.Run(filepath.Base(path), func(t *testing.T) {
 			cfg, err := configs.NewConfig("agentre-server", configs.WithConfigFile(path))
 			require.NoError(t, err)
-			out := captureLog(t)
 
 			got := LoadServerConfig(context.Background(), cfg)
 
 			assert.NotEmpty(t, got.PublicURL, "示例文件要留一个能看懂的公开地址")
-			assert.Empty(t, out.String(), "示例文件里不应再有搬进后台的键")
 		})
 	}
-}
-
-// 已经删掉的键照旧写在 yaml 里：不能让启动失败（mapstructure 忽略不认识的键），也不该
-// 有任何作用——它们只由后台改，残留的取值只是没人读的死配置。
-func TestLoadServerConfig_IgnoresRemovedCredentialTTLKeys(t *testing.T) {
-	got := loadServerYAML(t, `  public_url: "https://server.agentre.dev"
-  session:
-    ttl: 999h
-  device_flow:
-    device_flow_ttl: 999h
-    poll_interval: 999h
-  token:
-    access_ttl: 999h
-    refresh_ttl: 999h
-  webauthn:
-    max_per_account: 99
-`)
-
-	assert.Equal(t, "https://server.agentre.dev", got.PublicURL)
-	assert.Equal(t, "server.agentre.dev", got.WebAuthn.RPID)
 }
 
 // 令牌有效期读的是 server.token.{access_ttl,refresh_ttl}。配置中心由部署方维护，里面
@@ -245,7 +147,7 @@ func TestRegisterDefaults_InstallsOrgWritePorts(t *testing.T) {
 	assert.True(t, sync_svc.ProjectDefaultDeviceClearerInstalled(), "RegisterDefaults 必须装配清除项目默认设备")
 }
 
-// S6：服务启动不再需要任何密钥文件。配置里没有任何签名密钥，默认实例照常装配，
+// 服务启动不需要任何密钥文件。配置里没有任何签名密钥，默认实例照常装配，
 // 浏览器票据照常签发、照常由 server 的记录核验。
 func TestRegisterDefaults_NeedsNoKeyMaterial(t *testing.T) {
 	testutils.Redis(t)
@@ -328,7 +230,7 @@ func TestLoadServerConfig_WebAuthnDefaultsDeriveFromPublicURL(t *testing.T) {
 }
 
 // 走真实 YAML 文件源，把键名钉住：开发态前端在 5174、后端在 8443，e2e 又是另一组
-// 端口，只按 public_url 推一个 origin 会让本地与 e2e 全部验不过（决策 15）。运维
+// 端口，只按 public_url 推一个 origin 会让本地与 e2e 全部验不过。运维
 // 必须能把多个 origin 写进配置，键名对不上就等于这条路根本不存在。
 func TestLoadServerConfig_WebAuthnIsConfigurable(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
@@ -390,7 +292,7 @@ func TestLoadServerConfig_InsecureCookiesFollowPublicURLScheme(t *testing.T) {
 	assert.False(t, load(t, "  public_url: \"\"\n").InsecureCookies)
 }
 
-// 写请求的来源校验（规格 2026-09-21-port-forward-subdomain「控制台加固」）缺
+// 写请求的来源校验缺
 // Sec-Fetch-Site 时退回校验 Origin：「必须等于控制台自己的 origin 或已配置的
 // origins」。两者是并集——配了 webauthn.origins（开发态的 5174、e2e 端口）不能把
 // public_url 自己那个 origin 挤出去，否则控制台自己发的写请求在不带 Fetch Metadata
@@ -407,7 +309,7 @@ func TestServerConfig_ConsoleOriginsAreThePublicOriginPlusConfiguredOnes(t *test
 		"public_url 没配时只剩配置里那几条")
 }
 
-// 供应商 key 的加密密钥（规格 2026-11-25「凭据 › server」）：来自 server 配置、不进
+// 供应商 key 的加密密钥：来自 server 配置、不进
 // 数据库。走真实 YAML 文件源把键名钉住；env 覆盖给 compose / k8s secret 那条路。
 const (
 	testProviderKey      = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=" // base64("0123456789abcdef0123456789abcdef")
@@ -481,8 +383,8 @@ func TestServerConfig_GivenOldKeysWrittenAsAList_ThenTheErrorDoesNotEchoThem(t *
 	assert.NotContains(t, err.Error(), testOldProviderKey[:4])
 }
 
-// 改名后只认新名字：旧名字写进配置文件或 env 都不再被读取（也不报错）。旧名字写成分片
-// 拼接，免得旧配置名重新出现在仓库里（验收用 grep 守着）。
+// 旧名字写进配置文件或 env 都不会被读取（也不报错）。旧名字写成分片
+// 拼接，免得它重新出现在仓库里。
 func TestLoadServerConfig_GivenThePreviousEncryptionKeyNames_ThenTheyAreNotRead(t *testing.T) {
 	oldYAML := "provider_key_" + "encryption_key"
 	oldOldYAML := "provider_key_" + "encryption_old_keys"

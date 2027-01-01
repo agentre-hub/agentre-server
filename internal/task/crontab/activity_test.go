@@ -348,8 +348,8 @@ func TestPullActivityRollups_OneMachineFails_TheOthersStillRun(t *testing.T) {
 	}, rig.puller.pulled())
 }
 
-// Given 设备清单现在是按这一整批账号一次批量读取；When 那次读取本身失败；
-// Then 整轮直接失败、一台机器都不拨——批量之后不再有「这个账号的名单单独读不出来，
+// Given 设备清单按这一整批账号一次批量读取；When 那次读取本身失败；
+// Then 整轮直接失败、一台机器都不拨——没有「这个账号的名单单独读不出来，
 // 其他账号照跑」这件事：任一块查询失败，这一批就整体读不出来。
 func TestPullActivityRollups_DeviceBatchQueryFails_RoundFailsAndDialsNothing(t *testing.T) {
 	rig := newActivityRig(t)

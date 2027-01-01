@@ -1,4 +1,4 @@
-// 账号清单契约（规格 2026-12-03「账号」、决策 16）。
+// 账号清单契约。
 package admin
 
 import "github.com/cago-frame/cago/server/mux"
@@ -32,7 +32,7 @@ type AccountsRequest struct {
 	PageSize int    `form:"page_size" binding:"omitempty,min=1"`
 }
 
-// AccountLastOnline 是账号的「设备最后在线」（决策 16）。在线时 at 是显式的 null：
+// AccountLastOnline 是账号的「设备最后在线」。在线时 at 是显式的 null：
 // 在线期间 last_seen_at 不刷新，拿它当在线时间会一直是旧值。
 type AccountLastOnline struct {
 	Online bool   `json:"online"`
@@ -66,7 +66,7 @@ type AccountDetailRequest struct {
 	ID       int64 `uri:"id" binding:"required,min=1"`
 }
 
-// DeleteAccountRequest 永久删除一个账号（规格 2026-12-03「账号」删除账号）。
+// DeleteAccountRequest 永久删除一个账号。
 //
 // ConfirmEmail 必须等于这个账号的邮箱（不区分大小写、两侧空白裁掉）：删除不可撤销，
 // 所以要管理员亲手抄一遍。它是正文而不是查询参数，比较与拒绝都在服务层。
@@ -127,7 +127,7 @@ type AccountToken struct {
 }
 
 // AccountData 是账号占用的数据量：同步数据大小、保存的对话条数与大小、供应商个数。
-// 全是数字，没有正文、标题、供应商名称与地址（规格 2026-12-03 Hard invariant）。
+// 全是数字，没有正文、标题、供应商名称与地址。
 type AccountData struct {
 	SyncBytes         int64 `json:"sync_bytes"`
 	SavedSessions     int64 `json:"saved_sessions"`
@@ -147,7 +147,7 @@ type AccountDetailResponse struct {
 	Data         AccountData      `json:"data"`
 }
 
-// BanAccountRequest 封禁一个账号。reason 只进审计（规格 2026-12-03「账号」），
+// BanAccountRequest 封禁一个账号。reason 只进审计，
 // 省略或空白都表示没有原因。
 type BanAccountRequest struct {
 	mux.Meta `path:"/v1/admin/accounts/:id/ban" method:"POST"`
@@ -166,7 +166,7 @@ type AccountStatusResponse struct {
 	Status string `json:"status"`
 }
 
-// SignOutAllAccountRequest 让一个账号退出所有登录（规格 2026-12-03「账号」）。
+// SignOutAllAccountRequest 让一个账号退出所有登录。
 type SignOutAllAccountRequest struct {
 	mux.Meta `path:"/v1/admin/accounts/:id/sign-out-all" method:"POST"`
 	ID       int64 `uri:"id" binding:"required,min=1"`
@@ -177,7 +177,7 @@ type SignOutAllAccountResponse struct {
 	EndedSessions int `json:"ended_sessions"`
 }
 
-// GrantAdminAccountRequest 授予管理员身份（规格 2026-12-03「账号」、决策 5）。
+// GrantAdminAccountRequest 授予管理员身份。
 type GrantAdminAccountRequest struct {
 	mux.Meta `path:"/v1/admin/accounts/:id/grant-admin" method:"POST"`
 	ID       int64 `uri:"id" binding:"required,min=1"`

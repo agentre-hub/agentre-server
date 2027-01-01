@@ -20,7 +20,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/review_svc"
 )
 
-// 审阅是 ctl 的一类资源与一组动作（契约 C4）：执行者只做传输与映射，状态机、拒绝条件
+// 审阅是 ctl 的一类资源与一组动作：执行者只做传输与映射，状态机、拒绝条件
 // 全部由 review_svc / pkg/syncwire/review 决定。
 
 // reviewAction 包一个审阅动作请求（ref 在动作里）。
@@ -184,7 +184,7 @@ func TestListReviews_GivenProjectAndStatus_ThenFiltersGoToTheServiceAndNamesAreF
 	assert.Equal(t, "approved", rv.GetStatus())
 	assert.Equal(t, int32(2), rv.GetRound())
 	assert.Equal(t, review.HostServer, rv.GetHost().GetKind())
-	// 有来源会话就显示为 session（契约 C5 的 UI 规则）。
+	// 有来源会话就显示为 session。
 	assert.Equal(t, review.OriginSession, rv.GetOrigin().GetKind())
 	assert.Equal(t, "Eva", rv.GetOrigin().GetAgentName())
 	require.Len(t, rv.GetReviewers(), 1)

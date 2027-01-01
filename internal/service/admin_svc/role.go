@@ -15,7 +15,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/audit_svc"
 )
 
-// GrantAdmin 授予管理员身份（规格 2026-12-03「账号」、决策 5）。本身已是管理员的
+// GrantAdmin 授予管理员身份。本身已是管理员的
 // 账号再授予一次是空操作：不开事务、不写审计。已封禁的账号不能当管理员，先解封。
 func (s *adminSvc) GrantAdmin(ctx context.Context, actor Actor, accountID int64) error {
 	target, err := s.roleTarget(ctx, accountID)

@@ -5,7 +5,7 @@ type TextKey = "name" | "description";
 type UpdateText = (patch: Partial<Record<TextKey, string>>) => Promise<void>;
 
 /**
- * 离开页面前先存一次（规格 2026-11-25 F4）：组件卸载（‹、系统返回、换去别的页）与页面
+ * 离开页面前先存一次：组件卸载（‹、系统返回、换去别的页）与页面
  * 进后台（`pagehide`、切走标签页 / 被杀前的 `visibilitychange`）都调 `flush`。
  * `flush` 自己负责「没改就不存、存过不重复存」；iOS 点 ‹ 不一定先失焦，所以不能只靠 blur。
  */

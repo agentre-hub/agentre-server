@@ -115,9 +115,8 @@ describe("design token guardrail", () => {
     expect(ruleIds(messages)).not.toContain("no-restricted-syntax");
   });
 
-  // Tailwind v4 之后没有 tailwind.config.ts 了，token 定义在 globals.css 的 @theme 块里，
-  // 而 eslint 不 lint CSS——原先那条「豁免 tailwind.config.ts」的断言失去了对象。
-  // 换成反方向断言：配置文件也不再有写死颜色的特权，守卫只增不减。
+  // token 定义在 globals.css 的 @theme 块里（Tailwind v4 没有 tailwind.config.ts），
+  // 而 eslint 不 lint CSS。配置文件因此没有写死颜色的特权。
   it("does not exempt config files any more; tokens live in CSS", async () => {
     const messages = await lintAs(
       "vite.config.ts",
@@ -282,7 +281,7 @@ describe("native control guardrail", () => {
 describe("secure context guardrail", () => {
   // 本站用 http 部署（`http://<内网主机>:8443`），那是非安全上下文：
   // `crypto.randomUUID` 在规范里带 [SecureContext]，在那里根本不存在，调用直接抛
-  // TypeError。2026-08-30 它就抛在派发逻辑里，被草稿页译成了「连不上 coding」。
+  // TypeError；抛在派发逻辑里会被草稿页译成「连不上」那台机器。
   // 随机标识只有 `@/lib/randomId` 一处实现，它退到没有这层门槛的 getRandomValues。
   it.each([
     ["direct call", `export const a = crypto.randomUUID();`],
@@ -325,7 +324,7 @@ export const a = randomId();`,
 describe("alert slot guardrail", () => {
   // Alert 是两列 grid：第一列留给图标，没有图标时宽度是 0，只有 AlertTitle /
   // AlertDescription 带 col-start-2。文案直接摆进 <Alert> 就落在那条 0 宽的列里，
-  // 2026-08-30 在真实控制台上量到「补齐失败」那句被压成 28px 宽、457px 高的竖排字。
+  // 被压成一列竖排字。
   // jsdom 算不出布局，所以这一档只能由 lint 在源码形态上拦。
   it.each([
     [

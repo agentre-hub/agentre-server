@@ -16,14 +16,14 @@ import { loadMonaco } from "@/lib/monacoLoader";
 import type { RelayClient } from "@/lib/relayClient";
 
 /**
- * 预览栏在控制台这一侧的装配根（规格 2026-09-08「预览开在哪」）。
+ * 预览栏在控制台这一侧的装配根。
  *
  * 面板、标签条与四类视图都在共享包里；这一层只做三件宿主的事：把中继裹成取数
  * 端口、把「这是哪条会话的哪个工作根」交给面板当身份、把「正文来自哪台机器」
- * 交上去。设计源是 `agentre.pen` 的 `B1`：定宽 420，不可拖。
+ * 交上去。定宽 420，不可拖。
  *
- * 移动端（传了 `layer`）改为整屏一层盖住整个会话（规格 2026-09-21-server-mobile-gaps
- * 决策 2）：顶部返回 + 文件名 + 目录与机器副行，下面是同一块共享面板。层开不开由
+ * 移动端（传了 `layer`）改为整屏一层盖住整个会话：顶部返回 + 文件名 + 目录与机器副行，下面是同一块
+ * 共享面板。层开不开由
  * 宿主答（见 useFilePreviewLayer），关着时组件仍挂着，Monaco 不必重装。
  */
 export default function SessionFilePreviewColumn({
@@ -108,7 +108,7 @@ export default function SessionFilePreviewColumn({
     };
   }, [needsMonaco]);
 
-  // 换会话或换工作根就是换了一个取数目标，此前在途的结果一律作废 —— 面板拿这个
+  // 换会话或换工作根就是换了一个取数目标，先前在途的结果一律作废 —— 面板拿这个
   // 键判定，两条会话恰好开着同一条 relPath 时才不会把上一条的正文提交出去一帧。
   const sourceKey = `${sid}\n${cwd}`;
 
@@ -194,12 +194,11 @@ export default function SessionFilePreviewColumn({
   return (
     <aside
       data-testid="session-file-preview"
-      // 420 宽、不可拖（上游规格决策 8：详情列 896 = 转录 476 + 预览 420）。右侧工具窗
+      // 420 宽、不可拖（详情列 896 = 转录 476 + 预览 420）。右侧工具窗
       // 拉宽后编辑区变窄：这一列最多占六成，且给对话至少留 280px；连两边各 280px 都放不下
       // 时盖住对话，关掉标签就回来（容器 session-body 在 SessionDetailView 的分栏上）。
       //
-      // 与转录同在一张内容页上：靠一块填充分开，不画左边线（规格 2026-10-15
-      // 「无边框改版」）。
+      // 与转录同在一张内容页上：靠一块填充分开，不画左边线。
       className="flex w-[420px] max-w-[min(60%,calc(100%-280px))] shrink-0 flex-col overflow-hidden bg-field-fill @max-[560px]/session-body:absolute @max-[560px]/session-body:inset-0 @max-[560px]/session-body:z-10 @max-[560px]/session-body:w-full @max-[560px]/session-body:max-w-none @max-[560px]/session-body:bg-sheet"
     >
       {panel}

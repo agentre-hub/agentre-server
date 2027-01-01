@@ -131,7 +131,7 @@ export function PhonePageHeader({
 /**
  * 手机整页：页头钉在上面不随内容滚，正文自己滚。配 `AppShell flush ownHeader` 用——
  * 非 flush 的主区自带 `px-4 py-5` 与滚动，页头落进去就成了一块内缩的灰框、跟着内容
- * 滚走（设置页第 5 项、设备页的问题）。
+ * 滚走。
  */
 export function PhonePage({
   header,

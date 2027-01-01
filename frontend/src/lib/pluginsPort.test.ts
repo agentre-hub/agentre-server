@@ -961,7 +961,7 @@ describe("createConsolePluginsPort", () => {
     expect(toastMsg).not.toContain("super-secret-value-xyz");
   });
 
-  // ── 回归测试 C：设备原因码映射 + missingCommand 提取（真机原文表驱动测试） ───
+  // ── 回归测试 C：设备原因码映射 + missingCommand 提取（设备原文表驱动测试） ───
   it.each([
     {
       name: "Go exec.LookPath missing node in missing_runtime",

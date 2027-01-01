@@ -67,8 +67,8 @@ const FILLED_ROWS = 5;
 const RECENT_ALONE_ROWS = 8;
 
 /**
- * 控制台首页（规格 2026-12-23「首页」）：要做什么、待处理、新结果、进行中；桌面再加设备与今天的
- * 自动化。最后总是活跃统计（规格 2026-12-29）。
+ * 控制台首页：要做什么、待处理、新结果、进行中；桌面再加设备与今天的
+ * 自动化。最后总是活跃统计。
  */
 export default function Home() {
   const { t } = useTranslation();

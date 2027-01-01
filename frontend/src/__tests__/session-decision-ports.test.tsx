@@ -14,7 +14,7 @@ import i18n from "@/i18n";
 
 /**
  * 转录里的审批卡（`tool_approval`：org、ctl…）按下去，要打到那条会话所在机器的
- * `toolApproval.answer` 上（spec 2026-09-22 决策 13）：一条通用方法，按
+ * `toolApproval.answer` 上：一条通用方法，按
  * conversation_id + request_id 指代那张卡。
  */
 describe("useSessionDecisionPorts 的审批卡作答", () => {
@@ -26,14 +26,14 @@ describe("useSessionDecisionPorts 的审批卡作答", () => {
     );
   }
 
-  it("给定会话里一张待批的审批卡，当批准，则以会话 id、requestId 与 allow 调 toolApproval.answer", async () => {
+  it("给定会话里一张待批的审批卡，当批准，则以会话 id、requestId 与 decision 调 toolApproval.answer", async () => {
     const request = vi.fn().mockResolvedValue({});
     const { result } = setup(request);
 
     await result.current.transcriptPorts.answerToolApproval({
       sessionId: 7,
       requestId: "ctl-1",
-      allow: true,
+      decision: "once",
     });
 
     const call = request.mock.calls.find(
@@ -42,7 +42,7 @@ describe("useSessionDecisionPorts 的审批卡作答", () => {
     expect(call?.[1]).toEqual({
       conversationId: "conv-7",
       requestId: "ctl-1",
-      allow: true,
+      decision: "once",
     });
   });
 
@@ -59,26 +59,20 @@ describe("useSessionDecisionPorts 的审批卡作答", () => {
       result.current.transcriptPorts.answerToolApproval({
         sessionId: 7,
         requestId: "ctl-1",
-        allow: false,
+        decision: "deny",
       }),
     ).rejects.toThrow("no pending tool approval");
   });
 
-  it.each([
-    [true, "once"],
-    [true, "session"],
-    [true, "always"],
-    [false, "deny"],
-  ] as const)(
-    "给定四选审批卡，当选择 allow=%s decision=%s，则把 decision 带到 toolApproval.answer",
-    async (allow, decision) => {
+  it.each(["once", "session", "always", "deny"] as const)(
+    "给定四选审批卡，当选择 %s，则把 decision 带到 toolApproval.answer",
+    async (decision) => {
       const request = vi.fn().mockResolvedValue({});
       const { result } = setup(request);
 
       await result.current.transcriptPorts.answerToolApproval({
         sessionId: 7,
         requestId: "plg-req-1",
-        allow,
         decision,
       });
 
@@ -88,7 +82,6 @@ describe("useSessionDecisionPorts 的审批卡作答", () => {
       expect(call?.[1]).toEqual({
         conversationId: "conv-7",
         requestId: "plg-req-1",
-        allow,
         decision,
       });
     },

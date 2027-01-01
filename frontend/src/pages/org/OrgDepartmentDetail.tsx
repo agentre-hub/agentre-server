@@ -1,10 +1,10 @@
 /**
  * 详情主区，选中一个部门组头时出现：名称、简介、图标 key、强调色、上级部门、
  * 负责人。上级部门候选按 `isValidOrgDepartmentDrop` 过滤掉自己与自己的后代——
- * 判据与拖拽的非法落点同一条（规格「详情」：置灰判据与拖拽非法落点同一条；这里
+ * 判据与拖拽的非法落点同一条（置灰判据与拖拽非法落点同一条；这里
  * 没有拖拽，但成环这条硬约束不因为换了交互方式就不管）。
  *
- * 负责人下面是「成员默认引擎」（规格 2026-11-25「部门」）：与成员同一张共享引擎卡，第一项
+ * 负责人下面是「成员默认引擎」：与成员同一张共享引擎卡，第一项
  * 跟随上级部门（顶层跟随账号默认）。
  */
 import * as React from "react";
@@ -154,7 +154,7 @@ export function OrgDepartmentDetail(props: OrgDepartmentDetailProps) {
     >
       <OrgDetailHeader
         identity={renderIdentity}
-        // 手机上与 Agent 详情同形（2026-11-20 第 1 项）：页头「‹ · 部门名 · •••」，
+        // 手机上与 Agent 详情同形：页头「‹ · 部门名 · •••」，
         // 身份编辑挪进正文「身份」段；桌面不传，形态不变。
         compactTitle={isMobile ? identityText.name : undefined}
         save={saveState}

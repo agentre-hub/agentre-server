@@ -20,8 +20,8 @@ import (
 // providerKeyScanBatch 是启动检查一页读多少行。每行带着整份载荷，页不宜大。
 const providerKeyScanBatch = 100
 
-// InstallMasterKey 是迁移之后、任何会读写密文的组件之前的那一步（规格 2026-12-03
-// 「加密密钥」）：按「配置 → data/secret.key → 都没有且库里没有校验值时生成」确定
+// InstallMasterKey 是迁移之后、任何会读写密文的组件之前的那一步：按「配置 → data/secret.key → 都没
+// 有且库里没有校验值时生成」确定
 // 主密钥，用库里的校验值确认它还是这套库当初用的那一把，然后才装上供应商 key 的
 // Cipher。返回错误即启动失败：
 //
@@ -96,7 +96,7 @@ func verifyCheckValue(
 	}
 }
 
-// CheckProviderKeys 是启动期供应商 key 密文检查的第一阶段（规格 2026-11-30「加密密钥」）：
+// CheckProviderKeys 是启动期供应商 key 密文检查的第一阶段：
 // 把全部 llm_provider 行（墓碑也带着密文）逐页查一遍，什么都不写。有一段密文的密钥没有
 // 配置（包括根本没配密钥）就返回错误阻止启动；不是密文的值与打不开的密文原样保留，只以
 // 账号与供应商标识打一条警告。交回是否至少有一行仍在使用旧密钥。

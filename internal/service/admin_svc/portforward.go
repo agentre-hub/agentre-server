@@ -15,7 +15,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/portforward_svc"
 )
 
-// 后台「连接 · 端口转发」两件事（规格 2026-12-03「连接」）：全站前缀的一页清单，以及
+// 后台「连接 · 端口转发」两件事：全站前缀的一页清单，以及
 // 关闭一条链接。关闭就是删掉那一行——转发域上的每一次请求都按前缀回查这一行
 // （portforward_ctr.Host → portforward_svc.Links.FindByPrefix），所以已经打开的转发页在
 // 下一个请求上就失效，没有缓存需要失效。
@@ -65,7 +65,7 @@ const (
 	maxPortForwardPageSize     = 100
 )
 
-// PortForwards 交出后台端口转发清单的一页（规格 2026-12-03「连接 · 端口转发」）。
+// PortForwards 交出后台端口转发清单的一页。
 func (s *adminSvc) PortForwards(ctx context.Context, q PortForwardQuery) (PortForwardPage, error) {
 	page, size := portForwardPaging(q.Page, q.Size)
 	rows, total, err := portforward_link_repo.Link().ListAll(ctx, portforward_link_repo.AdminLinkQuery{

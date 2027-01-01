@@ -1,5 +1,4 @@
-// Package providerkey 持有 server 的主加密密钥，并按用途派生子密钥（规格 2026-11-25
-// 「组织成员与执行位置解耦」›「凭据 › server」、2026-12-03「加密密钥」）：主密钥来自
+// Package providerkey 持有 server 的主加密密钥，并按用途派生子密钥：主密钥来自
 // server 配置（server.encryption_key 与 encryption_old_keys），不进数据库——只拿到库
 // 的人读不出任何一把 key。
 //

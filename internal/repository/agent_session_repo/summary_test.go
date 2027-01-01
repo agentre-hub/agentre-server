@@ -126,7 +126,7 @@ func TestListSummariesByUser_AccountScoped(t *testing.T) {
 }
 
 // DeleteSummary 撤掉一条对话的摘要：删除时账号里这一份连同它的转录一起消失，
-// 索引里立刻看不到它（决策 6：界面上不留「已删除但还在」的中间态）。
+// 索引里立刻看不到它（界面上不留「已删除但还在」的中间态）。
 // 身份键两列齐全，理由与 DeleteFrames 相同。
 func TestDeleteSummary_ScopedToTheWholeIdentity(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
@@ -142,7 +142,7 @@ func TestDeleteSummary_ScopedToTheWholeIdentity(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-// ── 索引的分页读（2026-08-19-session-index-pagination.md 决策 1 / 7） ──────────
+// ── 索引的分页读 ──────────
 
 // 第一页：没有游标就不该出现游标判据，但排序与 LIMIT 必须在——少了 LIMIT 这条读
 // 就还是「一次拿全份」，分页等于没做。
@@ -182,7 +182,7 @@ func TestListSummariesPage_WithCursor_TakesStrictlyAfterIt(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-// 搜索只按标题（决策 8），筛选按生命周期与「在等输入」（决策 9）——两者与账号范围
+// 搜索只按标题，筛选按生命周期与「在等输入」——两者与账号范围
 // 复合，不是三选一。
 func TestListSummariesPage_TitleSearchAndWaitingFilterCompose(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
@@ -256,7 +256,7 @@ func TestListSummariesPage_AgentScope_EmptyStringIsTheUnnamedGroup(t *testing.T)
 }
 
 // 项目轴的一组有两拨会话，判据因此是**或**：对端自己报了这个项目的（桌面端），
-// 以及没报项目、但位置落在该项目任一位置上的（agentred，决策 12）。
+// 以及没报项目、但位置落在该项目任一位置上的（agentred）。
 //
 // 位置是 (承载机器指纹, cwd) 这个**对**，不是 cwd 单独一列：同一个路径在两台机器上是
 // 两个不同的地方。两半写成**与**的话这一组一条都取不到——没有哪条会话两边都占。
@@ -285,8 +285,8 @@ func TestListSummariesPage_ProjectScope_MatchesReportedOrLocated(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-// 一台 agentred 都没配路径的项目（web 上建出来、还没挑工作目录的那种，2026-08-20
-// 决策 7）照样有对话：桌面端点了名的那些。位置名单空着不等于这一组是空的。
+// 一台 agentred 都没配路径的项目（web 上建出来、还没挑工作目录的那种）照样有对话：桌面端点了名的那
+// 些。位置名单空着不等于这一组是空的。
 func TestListSummariesPage_ProjectScopeWithNoLocations_StillMatchesReported(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	r := NewSummary()
@@ -343,7 +343,7 @@ func TestListSummariesPage_ProjectScopeWithNoCriteria_MatchesNothing(t *testing.
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-// 详情页按对话标识精确查（决策 13）：它要的不是一页，而是「这条在不在」，
+// 详情页按对话标识精确查：它要的不是一页，而是「这条在不在」，
 // 所以既不排序也不限条数。
 func TestListSummariesPage_ConversationIDIsExactAndUnpaged(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
@@ -392,7 +392,7 @@ func TestCountSummariesByAgent_GroupsInSQL(t *testing.T) {
 }
 
 // 项目轴的每组计数**不能**在 SQL 里直接按项目分组：报上来的标识可能指着一个已经被
-// 删掉的项目（决策 13），位置要拿去跟账号项目树比（决策 12），两件事都要账号的项目
+// 删掉的项目，位置要拿去跟账号项目树比，两件事都要账号的项目
 // 名单才判得了。SQL 数得出的只是判据本身，折算成项目是服务层的事。
 func TestCountSummariesByProjectKey_GroupsByReportedProjectAndLocation(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
@@ -415,11 +415,11 @@ func TestCountSummariesByProjectKey_GroupsByReportedProjectAndLocation(t *testin
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-// ── 已读状态（2026-08-20 对话页 UI/UX 改版）─────────────────────────────────
+// ── 已读状态 ───────────────────────────────────────────────────────────────
 //
 // 「未读」有自己的列 last_read_at，判据与桌面端 attention-store 逐字一致：
 // unread = lastMessageAt > lastReadAt。它与判据为 waiting_for_input 的「等你处理」
-// 是两档（规格 2026-08-17 决策 3）。
+// 是两档。
 
 // 标记已读只碰 last_read_at 一列，WHERE 与 upsert 的冲突判定同一组身份键，外加一条
 // `last_read_at<?` —— 已读时刻**只往前走**：同一条对话在两个标签页里打开时，后到的
@@ -449,8 +449,8 @@ func TestMarkSummaryRead_TouchesOnlyLastReadAtAndOnlyMovesForward(t *testing.T) 
 // 「未读」的判据与共享包 `computeAttention` 的 `unread` 那一档**逐字对应**：它是最弱
 // 的一档，在跑的、等你按的、跑挂的各有更强的理由，都不算未读。
 //
-// 此前这里只有 `last_message_at>last_read_at` 一句：chip 上那个数因此把在跑与等你按
-// 的行一起数了进去，点进去列出来的行却各自写着「running」「等你处理」，一个带
+// 只有 `last_message_at>last_read_at` 一句的话，chip 上那个数会把在跑与等你按
+// 的行一起数进去，点进去列出来的行却各自写着「running」「等你处理」，一个带
 // 「未读」记号的都没有——数字与看得见的东西对不上。
 func TestScoped_UnreadFilter(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
@@ -470,8 +470,8 @@ func TestScoped_UnreadFilter(t *testing.T) {
 
 // 「等你处理」与「未读」是**两个数**，一次问出来。
 //
-// 侧栏那颗角标要说的是「有多少条在等你」，它此前只数 waiting_for_input——与索引上
-// 那个「未读」chip 是完全不同的判据，于是侧栏说 1 条、点进去筛选是 0 条。两个数
+// 侧栏那颗角标要说的是「有多少条在等你」。只数 waiting_for_input 的话，与索引上
+// 那个「未读」chip 是完全不同的判据，侧栏会说 1 条、点进去筛选是 0 条。两个数
 // 由同一条 SQL 的两个 SUM 交出来，用的还是 attentionExpr 那一处判据，因此不可能
 // 与 chip 分家。
 func TestCountAttention_BothNumbersInOneQuery(t *testing.T) {
@@ -587,16 +587,15 @@ func TestAttentionExpr_MirrorsTheSharedPackagePriority(t *testing.T) {
 }
 
 // 这条钉的不是某个调用点，而是**实体本身**：GORM 的自动时间戳认的是 Go 的**字段名**
-// UpdatedAt（不是列名）。这个实体的那个字段从前正叫 UpdatedAt，于是任何一条普通
-// Updates 都会被顺手追加一列 =<当前 Unix 秒>；实体上因此不得不挂 autoUpdateTime:false
-// 当防线。
+// UpdatedAt（不是列名）。这个实体的那个字段若叫 UpdatedAt，任何一条普通
+// Updates 都会被顺手追加一列 =<当前 Unix 秒>。
 //
 // 那一列记的是发起端上报的活动时刻（毫秒），同时是索引 idx_..._recent 的排序键、
 // 分页游标的一半、以及「未读」判据 last_message_at>last_read_at 的一边。被改成秒级当前
 // 时间，这条对话的排序位置与游标当场作废，而且不报任何错。
 //
-// 决策 10 把字段改名 LastMessageAt，陷阱随之消失，那条标签也撤掉了——**这条用例就是
-// 撤掉标签的依据**：它对着裸 Updates 断言 SET 子句里只有点名的那一列。谁把字段改回
+// 字段叫 LastMessageAt，所以没有这个陷阱，也不需要 autoUpdateTime:false。
+// 这条用例对着裸 Updates 断言 SET 子句里只有点名的那一列。谁把字段改成
 // UpdatedAt（或新加一个同名字段），它立刻红。
 func TestSessionSummaryEntity_PlainUpdatesNeverRewritesLastMessageAt(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
@@ -664,11 +663,11 @@ func TestListSummariesPage_MachineScope_FiltersByTheCarryingMachine(t *testing.T
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-// 「未归项目」有**两拨**（决策 12 / 13）：没报项目、位置也配不上任何已知位置的，
+// 「未归项目」有**两拨**：没报项目、位置也配不上任何已知位置的，
 // 以及报了项目、但那个标识在账号项目名单里已经不在了的（删了 / 还没同步过来）。
 //
-// 第二拨从前不在这条判据里：服务层折算计数时把它们算进未归，翻这一组时 SQL 又只认
-// 「没报项目」那一句，于是那些行在项目轴上哪一组都进不去——组头写着 2 条，底下只
+// 第二拨也必须进这条判据：服务层折算计数时把它们算进未归，翻这一组时 SQL 若只认
+// 「没报项目」那一句，那些行在项目轴上哪一组都进不去——组头写着 2 条，底下只
 // 摆得出 1 行。「还活着的项目」这份名单只有账号项目树答得出，因此由服务层传进来。
 func TestListSummariesPage_UnassignedProjectScope_AlsoTakesReportedProjectsThatAreGone(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)

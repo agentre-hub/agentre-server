@@ -20,7 +20,7 @@ describe("AppControls", () => {
     expect(container?.className).not.toMatch(/\bfixed\b/);
   });
 
-  // spec「认证外壳」：顶栏「右侧是语言与主题两个 34px 图标按钮」。
+  // 顶栏「右侧是语言与主题两个 34px 图标按钮」。
   // Button 的 icon-sm 是 32px，差两像素——不写死就会跟着 shadcn 的尺寸走。
   it.each([/Language/i, /Theme/i])(
     "renders %s at the shell's 34px",
@@ -33,7 +33,7 @@ describe("AppControls", () => {
     },
   );
 
-  // W7b：视觉仍是 34px，命中区靠透明伪元素外扩到 44×44（每边 5px），
+  // 视觉仍是 34px，命中区靠透明伪元素外扩到 44×44（每边 5px），
   // 不改共享包 ThemeToggle，只在宿主侧的 className 里加。
   it.each([/Language/i, /Theme/i])(
     "%s 的命中区是 44×44：34px 视觉尺寸不变，伪元素每边外扩 5px",

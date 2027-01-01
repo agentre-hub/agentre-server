@@ -265,7 +265,7 @@ describe("设置 · 隐私", () => {
     });
     renderSettings("/settings?tab=privacy");
 
-    // 此前这一档整个返回 null：页签行和标题之下一个像素都没有，数据落地时两张卡
+    // 这一档不能整个返回 null：页签行和标题之下一个像素都没有，数据落地时两张卡
     // 一次性撑开；而且它和「这个账号没有隐私设置」长得一模一样。
     const holder = await screen.findByTestId("privacy-activity-loading");
     expect(holder.getAttribute("aria-busy")).toBe("true");
@@ -532,7 +532,7 @@ describe("设置 · 隐私：关闭并删除", () => {
     expect(screen.queryByTestId("privacy-danger-zone")).toBeNull();
   });
 
-  describe("清理完成后已保存对话数跟着刷新（问题 10）", () => {
+  describe("清理完成后已保存对话数跟着刷新", () => {
     /** stats 设置按调用次序给：第一次 128，之后按 later 给。 */
     function serveCleanup(later: () => unknown) {
       let reads = 0;
@@ -713,8 +713,8 @@ describe("设置 · 隐私：关闭并删除", () => {
   });
 });
 
-// ── 任务 30：ActivityStatsPanel 的读失败走 CardLoadError，触屏控件 44px ──
-describe("设置 · 隐私：读失败与触屏点按区（任务 30）", () => {
+// ── ActivityStatsPanel 的读失败走 CardLoadError，触屏控件 44px ──
+describe("设置 · 隐私：读失败与触屏点按区", () => {
   const originalMatchMedia = window.matchMedia;
 
   function setViewport(mobile: boolean) {
@@ -805,10 +805,10 @@ describe("设置 · 隐私：读失败与触屏点按区（任务 30）", () => 
 });
 
 /**
- * 手机上的两个确认（规格 2026-11-25 D1、F3）：系统返回先关它、停在设置页；关闭并删除
- * 是危险确认，走底部 sheet（危险键在上、44px 满宽），桌面仍是对话框。
+ * 手机上的两个确认：系统返回先关它、停在设置页；关闭并删除
+ * 是危险确认，走底部 sheet（危险键在上、44px 满宽），桌面是对话框。
  */
-describe("设置 · 隐私：手机上的确认与返回（D1、F3）", () => {
+describe("设置 · 隐私：手机上的确认与返回", () => {
   const originalMatchMedia = window.matchMedia;
   beforeEach(() => {
     window.matchMedia = ((query: string) => ({
@@ -898,7 +898,7 @@ describe("设置 · 隐私：手机上的确认与返回（D1、F3）", () => {
 });
 
 /**
- * 同名设备（规格 2026-11-30）：统计里的逐台行只有 device_id，类型与指纹从共享的
+ * 同名设备：统计里的逐台行只有 device_id，类型与指纹从共享的
  * 设备名单补；名单没到、取失败或里面没有这台时照旧只写名字。
  */
 describe("设置 · 隐私 · 同名设备", () => {

@@ -90,7 +90,7 @@ func TestListByUser(t *testing.T) {
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
-// 轮换只改密钥与期限：名字、范围、对端指纹不在 SET 里（决策 19）；且只在密钥仍是轮换前
+// 轮换只改密钥与期限：名字、范围、对端指纹不在 SET 里；且只在密钥仍是轮换前
 // 那一枚时写（并发轮换的后到者不覆盖先到者）。
 func TestUpdateSecret_ChangesOnlySecretAndExpiry(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)

@@ -19,7 +19,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 )
 
-// 派发计划（规格 2026-11-25「派发规则」）：判哪台设备跑这条会话的是共享派发函数
+// 派发计划：判哪台设备跑这条会话的是共享派发函数
 // dispatch.Evaluate，与桌面端同一份；这里只负责把账号里的数据拼成它的输入。
 //
 // 与桌面端的差别只在「调用方是谁」：控制台与 agrctl 账号模式没有「本机」，也就没有本机
@@ -327,7 +327,7 @@ func (s *workspaceSvc) WebDispatchPlan(
 	if err != nil {
 		return nil, err
 	}
-	// 新会话「跟随 Agent」的模型与力度（规格 2026-12-10 决策 3/4）：用的是成员生效的那份引擎配置
+	// 新会话「跟随 Agent」的模型与力度：用的是成员生效的那份引擎配置
 	// 时按共享规则叠上成员覆盖；会话换用另一份配置时按那份配置本身的值。
 	var pp syncwire.EngineProfilePayload
 	_ = json.Unmarshal([]byte(engineRow.Payload), &pp)

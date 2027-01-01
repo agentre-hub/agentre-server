@@ -1,12 +1,12 @@
 /**
- * `/automations` 的状态与取数编排（规格 2026-12-10-automation「网页端差异」）。
+ * `/automations` 的状态与取数编排。
  *
  * 壳与编辑器都是共享包的（`AutomationPage` / `AutomationEditor`），这一层只做宿主那
  * 一段：五条读（列表 / 详情 / 运行记录 / 最近一次运行 / Webhook 地址）、七条写（建 /
  * 改 / 启停 / 删 / 立即运行 / 换地址 / 签名密钥），全都经会话与 CSRF 打 server 的
  * HTTP 端点（`lib/automations.ts`）。
  *
- * 与桌面端那份 `use-automations-page` 对齐的几条保证（那边过过评审，这里一条不少）：
+ * 与桌面端那份 `use-automations-page` 对齐的几条保证：
  *
  * - **迟到的响应丢掉**：列表 / 运行记录 / Webhook 各有一个请求代号，切走之后回来的
  *   结果不许写状态；
@@ -85,7 +85,7 @@ import { errorText } from "@/lib/errorText";
 /** 运行记录页签一次读多少条：与 server 的保留条数一致。 */
 const RUNS_LIMIT = 200;
 
-/** 有未收尾的运行记录时，隔多久再读一次（规格「按运行状态轮询」）。 */
+/** 有未收尾的运行记录时，隔多久再读一次。 */
 const RUN_POLL_MS = 5_000;
 
 /**

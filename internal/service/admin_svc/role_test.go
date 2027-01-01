@@ -163,7 +163,7 @@ func TestRevokeAdmin_GivenAnotherAdminExists_ThenItWritesRoleAndAudit(t *testing
 	assert.Empty(t, entry.Detail)
 }
 
-// 撤销自己不是最后一位时是允许的（决策 5）：另有管理员就把自己降级。
+// 撤销自己不是最后一位时是允许的：另有管理员就把自己降级。
 func TestRevokeAdmin_GivenAnotherAdminExists_ThenRevokingYourselfIsAllowed(t *testing.T) {
 	f := newRoleFixture(t)
 	ctx, _ := hubtest.TxDatabase(t)

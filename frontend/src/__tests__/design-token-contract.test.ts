@@ -9,19 +9,12 @@ import { describe, expect, it } from "vitest";
  *
  * 和 eslint-guardrails.test.ts 分工：那条测「不许写字面色值」，
  * 这条测「token 从哪来、齐不齐、用法有没有越出声明」。
- * 两者都不测「颜色好不好看」——那是设计稿的事。
+ * 两者都不测「颜色好不好看」。
  *
- * **这条守卫在 2026-08-19 换过判据，值得说明为什么。**
- *
- * 此前它把三十多个色值**逐字节钉在本仓的 globals.css 里**，注释写着「值取自
- * agentre 桌面端，两端同源」。但那个「同源」只存在于注释和这张手工维护的表里：
- * 本站先 import 共享包的 tokens.css，再用自己的 :root/.dark 把同名 token 全部
- * 覆盖一遍。于是桌面端改了流不过来，而本仓的守卫**照样全绿**——它守的是
- * 「本站声明齐不齐」，不是「两端一不一致」。漂移就是这么发生的。
- *
- * 现在判据反过来：**共享包是唯一真源，本站不许重复声明包里已有的色值 token**。
- * 真要分叉就在 DIVERGENCES 里显式登记（目前是空的）。这样桌面端一改、bump SHA
- * 就自动流过来，谁手滑把值复制回来会被这里拦住。
+ * **共享包是唯一真源，本站不许重复声明包里已有的色值 token。** 不能把色值逐字节钉在
+ * 本仓的 globals.css 里：那样桌面端改了流不过来，而守卫照样全绿——它守的是「本站
+ * 声明齐不齐」，不是「两端一不一致」。真要分叉就在 DIVERGENCES 里显式登记（目前是
+ * 空的）。这样桌面端一改、bump SHA 就自动流过来，谁手滑把值复制回来会被这里拦住。
  *
  * 为什么读文件而不是 import CSS：
  * vitest.config.ts 没开 `css: true`，CSS import 在测试里是被 stub 掉的，
@@ -95,12 +88,10 @@ const packageTheme = decls(blockIn(packageCss, "@theme"));
  * 本站有意与共享包分叉的 token：`[token 名, 为什么]`。
  *
  * **空的是正确状态。** 往里加一条之前先问：这真的是本站独有的需求，还是包里
- * 那个值本来就该改？后者就去桌面端改包，别在这里分叉——那正是上一轮埋雷的方式。
+ * 那个值本来就该改？后者就去桌面端改包，别在这里分叉。
  *
- * 历史记录：曾经有三条暗色分叉（--destructive-foreground #1a0b0c、
- * --destructive-soft #2a1315、--code-surface #111316），2026-08-19 全部撤销。
- * 其中 --destructive-foreground 那条是有害的：本站按钮 dark:bg-destructive/60
- * 实际混出 #a05153，压 #1a0b0c 深字只有 3.46，而包里的 #fafafa 是 5.53。
+ * 尤其别分叉暗色的 --destructive-foreground：本站按钮 dark:bg-destructive/60
+ * 实际混出 #a05153，压深字对比度不够，包里的 #fafafa 是 5.53。
  */
 const DIVERGENCES: Array<[string, string]> = [];
 
@@ -210,10 +201,10 @@ describe("Tailwind 能扫描共享包的组件类名", () => {
 /**
  * 圆角三档的期望值，从**包的声明算出来**而不是手抄一张表。
  *
- * 本站曾经用 6/10/14（写死在自己的 `@theme inline` 里，旧 design decision 5），
- * 于是每一个共享包组件在本站都比桌面端圆约 1.7 倍 —— 最扎眼的是转录头像：
+ * 不能在本站的 `@theme inline` 里写死（比如 6/10/14）：每一个共享包组件在本站都会比
+ * 桌面端圆约 1.7 倍 —— 最扎眼的是转录头像：
  * 包的 `MESSAGE_AVATAR_CLASS` 是 `size-7 rounded-lg`，28px 配 14px 半径恰好是正圆，
- * 桌面端那里是个 8px 的圆角方块。2026-08-19 撤销这处分叉，改为跟随包。
+ * 桌面端那里是个 8px 的圆角方块。
  *
  * 期望值算出来而不是钉死：包哪天调 `--radius`，这里跟着变，只有「本站又分叉了」
  * 或者「包把 calc 链拆了」才会红。
@@ -268,8 +259,7 @@ describe("本站独有的 @theme 声明", () => {
 
 describe("从包里继承来的关键工具类仍然成立", () => {
   it("shadow-overlay 有对应的 --shadow-*", () => {
-    // Dialog / Sheet 的投影。2026-08-19 之前这是本站独有的 token，
-    // 现在在包里（桌面端 dialog.tsx 那条字面阴影和它逐字节相同）。
+    // Dialog / Sheet 的投影，在包里（桌面端 dialog.tsx 那条字面阴影和它逐字节相同）。
     expect(packageTheme["--shadow-overlay"]).toBe("var(--overlay-shadow)");
   });
 
@@ -349,9 +339,8 @@ describe("源码只用已声明的 token", () => {
   const ROOTS = new Set([...VOCAB].map((n) => n.split("-")[0]));
   /*
     名字里允许有数字：token 家族里有两组是编号的（包的 --agent-1…16、本站的
-    --heat-0…4）。此前捕获组是 `[a-z][a-z-]*`，`bg-heat-4` 只能捕到 `heat-`，
-    于是**每一处编号 token 的用法都被判成越界**——这条守卫实际上把整整两组 token
-    禁掉了，而它们本来就是声明过的。加上数字之后 `bg-heat-4` 对得上 VOCAB 里的
+    --heat-0…4）。捕获组写成 `[a-z][a-z-]*` 的话 `bg-heat-4` 只能捕到 `heat-`，
+    **每一处编号 token 的用法都会被判成越界**。带上数字，`bg-heat-4` 对得上 VOCAB 里的
     `heat-4`，而写错的 `bg-heat-9` 仍然红。
   */
   const UTILITIES =

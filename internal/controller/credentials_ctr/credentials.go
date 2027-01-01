@@ -1,5 +1,4 @@
-// Package credentials_ctr 实现 POST /v1/credentials/introspect（规格
-// 2026-09-11-opaque-credentials-auto-direct，S5）。
+// Package credentials_ctr 实现 POST /v1/credentials/introspect。
 package credentials_ctr
 
 import (

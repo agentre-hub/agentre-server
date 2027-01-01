@@ -21,8 +21,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// 决策 8/9：对端身份由服务端从账号派生并签进票里，浏览器只是把它读出来用。
-// 自己生成一个存在 localStorage 里的随机数，清一次站点数据就换人，此前从网页发起
+// 对端身份由服务端从账号派生并签进票里，浏览器只是把它读出来用。
+// 自己生成一个存在 localStorage 里的随机数，清一次站点数据就换人，之前从网页发起
 // 的对话在账号镜像里当场成为孤儿。
 it("takes its peer fingerprint from the ticket the server issued", async () => {
   mockedApi.mockResolvedValue({

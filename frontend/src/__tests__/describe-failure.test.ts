@@ -1,5 +1,5 @@
 /**
- * 失败分类（规格 2026-11-05-ux-polish W5）。
+ * 失败分类。
  *
  * 一次失败给用户的是三样东西：一句说得出事实的话、一个对的出口、以及一份只进剪贴板
  * 的原文。这里钉的是「认的是结构化信号」——ApiError 的码 / 状态、RelayError 的 wire 码、
@@ -97,7 +97,7 @@ describe("describeFailure · 离线 / 断网", () => {
   });
 });
 
-describe("describeFailure · 服务暂时不可用（G2）", () => {
+describe("describeFailure · 服务暂时不可用", () => {
   it("非 JSON 响应：说服务暂时不可用并带状态码，给重试，不露解析报错", () => {
     const raw = "Unexpected token '<'";
     const f = describeFailure(
@@ -181,7 +181,7 @@ describe("describeFailure · 权限", () => {
   });
 });
 
-describe("describeFailure · 登录失效（G1）", () => {
+describe("describeFailure · 登录失效", () => {
   it("HTTP 401：出口是「重新登录」，不是没有出口", () => {
     const err = new ApiError(30004, "未登录", 401);
     const f = describeFailure(err, zhCtx);

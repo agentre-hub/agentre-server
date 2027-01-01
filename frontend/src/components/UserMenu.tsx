@@ -31,14 +31,14 @@ import type { Me } from "@/hooks/use-me";
 import { signOut } from "@/lib/signOut";
 
 /**
- * 账号块 = 下拉菜单触发器（规格「用户菜单与 /account」菜单段）：桌面侧栏左下
+ * 账号块 = 下拉菜单触发器：桌面侧栏左下
  * 与移动端 TopBar 共用同一个组件，只是 compact 形态收起名字/邮箱副行。
  *
  * 菜单包含账号信息（显示名 + 邮箱，只读，不可聚焦）、「账号与安全」
  * （去 /account）、「设置」（去 /settings）与「登出」（真调用 POST /v1/auth/logout，
  * 无论成败都落地登录页——会话多半已经失效，留在原地才是假象）。
  *
- * 账号块同时是**那条账号级中继连接**的状态出口（规格「控制台呈现」V2）：头像右下角
+ * 账号块同时是**那条账号级中继连接**的状态出口：头像右下角
  * 一颗痣，菜单里一段「状态 + 后果」，不会自愈的那一态另给一项「重新连接」。挂在这里
  * 而不是自成一行，是因为账号块在收起 56px 与移动 TopBar 里都还在——那两个形态因此
  * 白拿，而稳态下侧栏一行都不多占。
@@ -64,7 +64,7 @@ export function UserMenu({
   const connectionLabel = t(copy.labelKey);
   const connectionTone = statusConfig[copy.tone];
 
-  // 手机上退出登录先过一道底部确认 sheet（F3）；桌面仍是一下直登出，下拉菜单不变。
+  // 手机上退出登录先过一道底部确认 sheet；桌面是一下直登出。
   const isMobile = useIsMobile();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const handleLogout = () => (isMobile ? setConfirmOpen(true) : signOut());
@@ -101,9 +101,7 @@ export function UserMenu({
         >
           {avatar}
           {compact ? (
-            // 紧凑形态延续原移动 TopBar 账号块的做法（AppShell.tsx 原 mobileAccount）：
-            // 名字随 DOM 一起渲染，只在 ≥sm 断点显示——390 宽的手机上只剩头像，
-            // 与 mockups/shots/mobile-menu.png 一致。
+            // 紧凑形态：名字随 DOM 一起渲染，只在 ≥sm 断点显示——390 宽的手机上只剩头像。
             <span className="hidden max-w-[96px] truncate text-xs font-semibold text-foreground sm:inline">
               {me.display_name}
             </span>
@@ -113,9 +111,8 @@ export function UserMenu({
                 <div className="truncate text-xs font-semibold text-foreground">
                   {me.display_name}
                 </div>
-                {/* 三态都是邮箱。这一行曾经在断线时让位给状态，因为那时「未连接」
-                    在侧栏上没有别的地方可说；现在它自己占一块（AppShell 的
-                    ConnectionEscape），账号身份就不必再跟它抢这一行。 */}
+                {/* 三态都是邮箱：「未连接」自己占一块（AppShell 的
+                    ConnectionEscape），账号身份不必跟它抢这一行。 */}
                 <div className="truncate text-3xs text-muted-foreground">
                   {me.email}
                 </div>
@@ -189,7 +186,7 @@ export function UserMenu({
               {t("appShell.userMenu.account")}
             </Link>
           </DropdownMenuItem>
-          {/* 管理后台只对管理员显示（规格「管理员与入口」）。 */}
+          {/* 管理后台只对管理员显示。 */}
           {me.is_admin && (
             <DropdownMenuItem asChild>
               <Link to="/admin">

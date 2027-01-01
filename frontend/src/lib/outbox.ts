@@ -1,15 +1,15 @@
 /**
- * 发件箱（规格 2026-11-25 决策 C2、C3）：排着队的那一条与没发出去的那些，跟着对话存在
+ * 发件箱：排着队的那一条与没发出去的那些，跟着对话存在
  * 本机，离开对话、重载、杀 App 之后回来仍在。
  *
  * 存在 `accountStore`（kind = `outbox`），每条对话一条记录，键就是对话号：按账号隔离，
  * 登出 / 401 / 换账号时随业务数据一起清掉；存储不可用时每个操作都静默成空操作，页面
- * 退回今天的内存行为。内容**原样**存（不改动用户发送的任何内容）：字与图就是输入框交出
+ * 退回只在内存里保留。内容**原样**存（不改动用户发送的任何内容）：字与图就是输入框交出
  * 来的那份，IndexedDB 的结构化克隆保证读回逐字节一致。
  *
  * 一条记录里三样：
  *   - `queued`：排着队等连接的那一条（每条对话只排一条，新来的把旧的挤成失败）。
- *   - `handedOff`：已经交给中继、结果还没回来的那几条（C3）。**写出请求之前**先记进来；
+ *   - `handedOff`：已经交给中继、结果还没回来的那几条。**写出请求之前**先记进来；
  *     拿到结果再撤掉。App 在两者之间被杀，下次打开时它们落成「可能已送达」，永不自动
  *     再发（不变量「不会把一条消息发两次」）。
  *   - `failed`：失败气泡（`FailedSend`），保留「重发 / 复制 / 丢弃」。
@@ -36,7 +36,7 @@ export interface OutboxMessage extends ChatComposerSubmit {
   id: string;
   /**
    * 交给中继的那一刻（只有「已交出」的带）。恢复成「可能已送达」时随之带进失败，
-   * 转录里看得见它了据此收起（规格 2026-11-25 K4）。
+   * 转录里看得见它了据此收起。
    */
   handedOffAt?: number;
 }
@@ -51,12 +51,7 @@ function normalize(value: Partial<OutboxEntry> | undefined): OutboxEntry {
   return {
     ...(value?.queued ? { queued: value.queued } : {}),
     handedOff: value?.handedOff ?? [],
-    // 旧版本存下的「运行中发不了图片」：那一档已经没有了，它同样一帧都没发出去。
-    failed: (value?.failed ?? []).map((failure) =>
-      (failure.kind as string) === "imageWhileRunning"
-        ? { ...failure, kind: "notSent" }
-        : failure,
-    ),
+    failed: value?.failed ?? [],
   };
 }
 
@@ -287,7 +282,7 @@ export const outboxStore = {
   },
 
   /**
-   * 交出：写出请求之前记下「已交出」（C3）。
+   * 交出：写出请求之前记下「已交出」。
    *
    * `claimQueued` = 这一条就是排着的那条：比较并交换，库里那条还是它才认领得到；确认
    * 见过而库里已经没有了 = 别的实例认领走了，返回 false，调用方不发。`replacing` =
@@ -355,7 +350,7 @@ export const outboxStore = {
 /**
  * 手机首页：每条有待发送消息的对话 → 它的正文（挂载时读一次）。排着队的那条优先；
  * 没有排队、只有没发出去（失败）的，取最近那条失败——它同样还没到对端手里，等着用户
- * 回去重发（规格 2026-11-25 C2）。
+ * 回去重发。
  */
 export function useOutboxMap(): Map<string, PendingSend> {
   const [pending, setPending] = useState<Map<string, PendingSend>>(
@@ -389,8 +384,8 @@ export function payloadBytes(message: ChatComposerSubmit): number {
 export const UploadProgressMinBytes = 64 * 1024;
 
 /**
- * 按最慢还算能用的上行（约 32 KiB/s，弱 3G）估一帧要传多久，加在 RequestTimeoutMs 上
- * （C4）：一次正在进行的大图上传不该被一刀切的 30 秒判成超时。
+ * 按最慢还算能用的上行（约 32 KiB/s，弱 3G）估一帧要传多久，加在 RequestTimeoutMs 上：一次正在进行
+ * 的大图上传不该被一刀切的 30 秒判成超时。
  */
 const SlowestUploadBytesPerMs = 32.768;
 

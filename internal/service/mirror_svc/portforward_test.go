@@ -47,7 +47,7 @@ func TestSupervisor_DialPortForward_HandsOutALiveHandshakenConnection(t *testing
 }
 
 // Given 一次端口转发的拨号带着自己的预算；When 连接建起来；
-// Then 那个预算落在**连接**上（决策 9），不是会话 RPC 那个 15 秒。
+// Then 那个预算落在**连接**上，不是会话 RPC 那个 15 秒。
 func TestSupervisor_DialPortForward_UsesTheCallerBudgetNotTheSessionOne(t *testing.T) {
 	rig := newResidentRig(t)
 	a := rig.replica(t, replicaA)

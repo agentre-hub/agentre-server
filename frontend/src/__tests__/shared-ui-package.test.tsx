@@ -30,7 +30,7 @@ const FRONTEND_ROOT = path.resolve(
 /**
  * 共享包 `@agentre-hub/agentre-ui` 在**浏览器端**的接入证明。
  *
- * 这份用例存在的理由：包是从 Wails 桌面端抽出来的，桌面端跑得通**证明不了**
+ * 这份用例存在的理由：桌面端跑得通**证明不了**
  * 它在这边跑得通 —— 桌面端有 vite 别名、有 wailsjs 生成物、有 zustand store，
  * 而这里一样都没有。真正的验收只有一条：在 server 前端里 import 它、渲染它、
  * 拿到人话文案而不是原始 key。
@@ -91,19 +91,14 @@ describe("shared UI package integration", () => {
 /**
  * 本站不得留着共享包已经发布的那些组件的**副本**。
  *
- * 这条守的失败很安静：副本与包里那份此刻逐字节相同（`ui/button.tsx`、
- * `ui/input.tsx` 曾经就是，除 import 路径外一字不差），所以什么都不会红；
+ * 这条守的失败很安静：副本刚留下时与包里那份逐字节相同，所以什么都不会红；
  * 等包那边改了一处 —— 加一档 size、换一个 focus ring、改一个语义 token ——
  * 桌面端跟着走，本站还留在原地，而两边的 `git log` 各看各的，没人会发现。
  *
- * `components/console/StatusMark.tsx` 已经这么漂过一次，四档状态色全部走偏，
- * 浅色下对比度掉到 2.07:1。那次是手抄一份映射，这次是手抄整个组件，同一类。
- *
  * 判据两条：
  *   1. 包已发布的名字，本站 `src/components/ui/` 下**根本不该有同名文件**。
- *      转发层曾经是有意保留的过渡物（`@/components/ui/*` 是本仓的 shadcn 约定），
- *      过渡结束后它只剩两种可能：要么是副本，要么是一层什么都不做的间接 ——
- *      而它的存在会让本仓同时有两种 import 写法，下一个人不知道该学哪种。
+ *      有的话要么是副本，要么是一层什么都不做的间接 —— 而它的存在会让本仓同时有两种 import
+ *      写法，下一个人不知道该学哪种。
  *   2. 万一还是留了一份（KEEP_LOCAL 登记过的除外），它必须是从包 re-export。
  *
  * 第 2 条单独存在时是**会空过的**：文件删掉之后 `it.each` 一个用例都不生成，
@@ -133,7 +128,7 @@ describe("共享包已发布的组件，本站不留副本", () => {
     expect(packaged.size).toBeGreaterThan(0);
   });
 
-  it("包已发布的名字，本站不再有同名文件", () => {
+  it("包已发布的名字，本站没有同名文件", () => {
     const shadowed = fs
       .readdirSync(UI_DIR)
       .filter((f) => f.endsWith(".tsx"))
@@ -160,9 +155,7 @@ describe("共享包已发布的组件，本站不留副本", () => {
  * 于是「字号 + 文字颜色」写在一起时，字号被静默丢掉 —— 不报错，不警告，
  * 只是字变大了一号。
  *
- * 本站此前是裸 twMerge。当时还咬不到（本站源码一个 text-aux 都没用），
- * 但包里那句注释点名说了「不要在单个组件文件里再建局部 cn()」，本站整份就是
- * 那个局部 cn；转录接上包的排版之后它就会开始咬。
+ * 所以本站也不能自留一份裸 twMerge：转录用的是包的排版，会撞上它。
  */
 describe("cn 走包里那一份", () => {
   it.each([
@@ -180,11 +173,9 @@ describe("cn 走包里那一份", () => {
 /**
  * 会话索引的**呈现件**也得用包里那一份。
  *
- * 上面那条 `components/ui` 的守卫只盖 shadcn 原语（`dist/ui`），射程止步于此 ——
- * 而漂得最久的恰恰是它够不着的地方：包 `60e7d4d4`「收下会话索引的契约、轴投影与
- * 六个呈现件」发布之后，`dist/session-index` 里的六件本站一件没接，索引照旧自己画
- * 行首字形、第二行、轴选择器。谁都没红，因为副本本来就跑得通 —— 直到包那边改了
- * 一处（轴选择器长出图标、第二行补上「随手对话」那一维），两端才开始各长各的。
+ * 上面那条 `components/ui` 的守卫只盖 shadcn 原语（`dist/ui`），够不着
+ * `dist/session-index`。索引自己画行首字形、第二行、轴选择器的话谁都不会红，因为
+ * 副本本来就跑得通 —— 直到包那边改了一处，两端才开始各长各的。
  *
  * 判据：包在 `dist/session-index` 里发布的每一件，`SessionIndex.tsx` 要么用它，
  * 要么在 `KEEP_LOCAL` 里写下不用的理由。理由要说的是「包里那份为什么不够用」，
@@ -220,9 +211,8 @@ describe("会话索引的呈现件用包里那一份", () => {
   /**
    * 本站暂时用不上的那几件，连同理由。
    *
-   * `FreeGroupHeader` 曾经也在这份名单里，理由是「共享投影只在有 orphan 行时才摆
-   * 这一组，桌面端那个是常驻组头」——那说的是**组什么时候存在**，不是**组头长什么
-   * 样**。组存在的那些时候，画它的就该是同一件（2026-08-22「组头归一」）。
+   * 「这一组只在某些时候存在」不是理由：那说的是**组什么时候存在**，不是**组头长
+   * 什么样**。组存在的那些时候，画它的就该是同一件。
    */
   const KEEP_LOCAL: Array<[(typeof PRESENTATIONAL)[number], string]> = [
     [
@@ -289,7 +279,7 @@ describe("会话索引的呈现件用包里那一份", () => {
     ).toBe(true);
   });
 
-  it("本站不再自己声明共享呈现与投影补丁", () => {
+  it("本站不自己声明共享呈现与投影补丁", () => {
     for (const name of [
       "Glyph",
       "ProjectGlyph",
@@ -319,11 +309,8 @@ describe("会话索引的呈现件用包里那一份", () => {
 });
 
 /**
- * 身份方块（规格 ../agentre/docs/specs/2026-08-21-index-glyph-and-machine-axis.md）。
- *
- * 这一枚记号此前有三份实现：桌面端的 AgentAvatar、包内私有的 Glyph、本站的
- * AgentGlyph —— 三份的兜底规则各不相同，同一个 Agent 在三处长成三个样子。
- * 现在只剩包里那一份，本站连一个同名副本都不该再有。
+ * 身份方块只有包里那一份（AgentAvatar），本站连一个同名副本都不该有：兜底规则各写
+ * 一份的话，同一个 Agent 会在几处长成几个样子。
  */
 /** src 下的全部 ts/tsx，用来做「仓内再无某个名字」这类文本扫描。 */
 function sourceFiles(dir: string): string[] {
@@ -391,9 +378,8 @@ describe("滚动条的两半都接上了", () => {
 /**
  * 加载骨架只有一份。
  *
- * 它原本是这一端的私有件（`components/session/TranscriptSkeleton.tsx`），桌面端
- * 另有一份四条静止灰块的手搓版。2026-08-23 那一轮以**这一份**为准收进共享包，
- * 两端此后共用；这里守的是本地那份没有偷偷长回来。
+ * 两端共用共享包的那一份；这里守的是本地没有偷偷长出
+ * `components/session/TranscriptSkeleton.tsx`。
  */
 describe("转录骨架只剩共享包那一份", () => {
   it("本地副本已删除，转录体从包里取", () => {
@@ -406,8 +392,8 @@ describe("转录骨架只剩共享包那一份", () => {
       ),
     ).toBe(false);
 
-    // 骨架随转录体一起从 SessionDetailView 搬进了 SessionScrollBody，守的是
-    // 「本地那份没长回来」，跟着渲染它的那个组件走。
+    // 骨架由 SessionScrollBody 渲染，守的是「本地那份没长回来」，跟着渲染它的
+    // 那个组件走。
     const body = fs.readFileSync(
       path.join(FRONTEND_ROOT, "src/components/session/SessionScrollBody.tsx"),
       "utf8",
@@ -419,16 +405,15 @@ describe("转录骨架只剩共享包那一份", () => {
 });
 
 /**
- * 2026-08-26 那一轮收进包的四件：wire 事件归约、主题、图标词表、上下文用量。
+ * 只在包里的四件：wire 事件归约、主题、图标词表、上下文用量。
  *
- * 这四件此前本站各有一份完整实现，而包里那份是**同一份代码**（归约器是从本站反向
- * 搬进包的，逐字节相同）。副本删掉之后什么都不会红 —— 它本来就跑得通 —— 所以这里
- * 守的是它没有偷偷长回来：文件不在了，且宿主是从包里取的。
+ * 本站留一份副本什么都不会红 —— 它跑得通 —— 所以这里守的是：
+ * 文件不在，且宿主是从包里取的。
  *
  * 图标词表那一条尤其不是「样式一致」的问题：`key` 是持久化的 `avatar_icon` 列值，
  * 两端存的是同一行数据，各留一张清单的后果是一边认得、另一边渲染成空头像。
  */
-describe("2026-08-26 收进共享包的四件，本站不留副本", () => {
+describe("只在共享包里的四件，本站不留副本", () => {
   const read = (rel: string) =>
     fs.readFileSync(path.join(FRONTEND_ROOT, rel), "utf8");
   const exists = (rel: string) => fs.existsSync(path.join(FRONTEND_ROOT, rel));
@@ -469,7 +454,7 @@ describe("2026-08-26 收进共享包的四件，本站不留副本", () => {
     expect(read("src/lib/importPorts.ts")).toMatch(/\breduceFrames\b/);
   });
 
-  it("主题由 main/App/AppControls 从包里取，本站不再自己排三态与图标", () => {
+  it("主题由 main/App/AppControls 从包里取，本站不自己排三态与图标", () => {
     expect(read("src/main.tsx")).toMatch(
       /import\s*\{[^}]*\bThemeProvider\b[^}]*\}\s*from\s*"@agentre-hub\/agentre-ui"/s,
     );
@@ -486,7 +471,7 @@ describe("2026-08-26 收进共享包的四件，本站不留副本", () => {
     expect(controls).not.toContain("THEME_ICON");
   });
 
-  it("组织详情身份区由共享包提供，本站不再保留图标与色板选择器", () => {
+  it("组织详情身份区由共享包提供，本站不留图标与色板选择器", () => {
     expect(exists("src/pages/org/orgPickers.tsx")).toBe(false);
 
     // 文案跟着清单走：留一棵 org.detail.icons 子树在这边，就又是两份会漂的表。
@@ -509,14 +494,13 @@ describe("2026-08-26 收进共享包的四件，本站不留副本", () => {
 });
 
 /**
- * 骨架的那一条占位归包所有（agentre bf911fe5）。
+ * 骨架的那一条占位归包所有。
  *
- * 这一条守的是「副本没有偷偷长回来」：本站此前在总览、隐私、账户、设备、组织各写了
- * 一份逐字相同的 SKELETON_BAR，会话列表骨架又内联了一遍同样的类。删掉之后什么都不会
- * 红——它们本来就跑得通——所以只能靠守卫。
+ * 这一条守的是「副本没有偷偷长回来」：各页自写一份 SKELETON_BAR 什么都不会红，
+ * 只能靠守卫。
  *
- * 尤其是取色：桌面端曾有两处漂成 `bg-muted`（浅色下几乎不显影，静止的灰块读起来像
- * 渲染坏了），正是「同一个概念各留一份」的结果。
+ * 尤其是取色：各留一份容易漂成 `bg-muted`（浅色下几乎不显影，静止的灰块读起来像
+ * 渲染坏了）。
  */
 describe("骨架那条占位只剩包里那一份", () => {
   const read = (rel: string) =>
@@ -529,7 +513,7 @@ describe("骨架那条占位只剩包里那一份", () => {
     "src/components/settings/ActivityStatsPanel.tsx",
   ];
 
-  it("本站不再自建占位条：既没有各自的常量，也没有内联那串类", () => {
+  it("本站不自建占位条：既没有各自的常量，也没有内联那串类", () => {
     for (const site of SITES) {
       const src = read(site);
       expect(src, `${site} 还留着自己的占位常量`).not.toContain("SKELETON_BAR");
@@ -562,7 +546,7 @@ describe("shared UI package mobile-shell exports", () => {
 });
 
 /**
- * 触屏档与复制提示的宿主侧开关（规格 H7 / I1 / I2）。
+ * 触屏档与复制提示的宿主侧开关。
  * 包默认是桌面形态；手机壳由本站显式套 TouchProvider，桌面宽度不套。
  */
 describe("手机形态下的触屏档与复制提示", () => {

@@ -7,9 +7,8 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// TestDefaults_GivenNothingStored_ThenEqualTodaysCodeDefaults 把 LoadServerConfig 里今天
-// 的缺省值抄成预期值：这个包是那些值的唯一真相来源之后，本测试就是「搬家没搬错」的
-// 那一颗钉子。
+// TestDefaults_GivenNothingStored_ThenEqualTodaysCodeDefaults 把缺省值抄成预期值：
+// 这个包是那些值的唯一真相来源，改动任何一个缺省值都要在这里现形。
 func TestDefaults_GivenNothingStored_ThenEqualTodaysCodeDefaults(t *testing.T) {
 	want := Values{
 		RegistrationOpen: true,

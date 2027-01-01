@@ -261,23 +261,6 @@ func TestUsage_GitOnlyAccountJoinsTotalsAndTop(t *testing.T) {
 	assert.Equal(t, int64(175), got.Top[1].TotalBytes)
 }
 
-// Given 旧版本把用量写在了旧的缓存键上；Then 这份载荷不被当成新口径读出来（新结果
-// 现算，旧键即使还在也不参与）。
-func TestUsage_LegacyCacheKeyIsIgnored(t *testing.T) {
-	f := newUsageFixture(t)
-	legacy := UsageView{ComputedAt: 1, SyncBytes: 42, TotalBytes: 42}
-	raw, err := json.Marshal(legacy)
-	require.NoError(t, err)
-	f.mini.Set("admin_usage:totals", string(raw))
-
-	f.git.bytes = map[int64]int64{}
-	got, err := f.svc.Usage(context.Background())
-	require.NoError(t, err)
-	assert.NotEqual(t, legacy.ComputedAt, got.ComputedAt, "旧缓存载荷不能被误读")
-	assert.Zero(t, got.SyncBytes)
-	assert.True(t, f.mini.Exists(usageCacheKey), "新口径写在自己的缓存键上")
-}
-
 // Given 排行那几个账号的条数读不出来；Then 整次计算失败（不缓存一份缺列的结果）。
 func TestUsage_SavedCountsFailureFailsTheComputation(t *testing.T) {
 	f := newUsageFixture(t)

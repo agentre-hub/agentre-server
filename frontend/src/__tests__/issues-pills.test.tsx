@@ -23,8 +23,8 @@ vi.mock("@/lib/dispatch", async (importOriginal) => ({
 }));
 
 /**
- * 审计第 13 项：看板任务页的几颗执行 pill 跟随态原来写的是同一句，只能靠 aria-label 区分。
- * 现在各说各的：引擎配置 =「跟随成员」，设备 =「自动选设备」，模型 =「Cpu 图标 · 模型 ·
+ * 看板任务页的几颗执行 pill 跟随态各说各的，不能写成同一句、只靠 aria-label 区分：
+ * 引擎配置 =「跟随成员」，设备 =「自动选设备」，模型 =「Cpu 图标 · 模型 ·
  * 跟随 Agent」。
  */
 beforeEach(async () => {
@@ -86,10 +86,10 @@ describe("看板任务的两颗 pill：跟随态分得清", () => {
 });
 
 /**
- * 任务整屏页上的两颗 pill 在手机上开出的是浮层（规格 2026-11-25 D1）：系统返回先关
+ * 任务整屏页上的两颗 pill 在手机上开出的是浮层：系统返回先关
  * 选择器，任务页（它自己也压着一条记号）仍开着；再返回才关任务页。
  */
-describe("任务页上的选择器：系统返回先关选择器（D1）", () => {
+describe("任务页上的选择器：系统返回先关选择器", () => {
   const originalMatchMedia = window.matchMedia;
   beforeEach(() => {
     window.matchMedia = ((query: string) => ({

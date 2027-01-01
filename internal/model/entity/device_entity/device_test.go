@@ -42,10 +42,9 @@ func TestDisplayName(t *testing.T) {
 	})
 }
 
-// UsableBy 是「这台设备存在、属于这个账号、而且还能用」这一条判定。它曾在
-// engine_ctr、relay_svc、workspace_svc 三处各写一遍，且已经漂了：engine_ctr 那份
-// 只判归属、不判可用，一台已撤销的设备照样能拉引擎快照。判定收敛到实体上，条件
-// 才不会再各自演化。
+// UsableBy 是「这台设备存在、属于这个账号、而且还能用」这一条判定。
+// 只判归属、不判可用的话，一台已撤销的设备照样能拉引擎快照。判定收敛到实体上，
+// engine_ctr、relay_svc、workspace_svc 三处的条件才不会各自演化。
 func TestUsableBy(t *testing.T) {
 	active := &Device{UserID: 7, Status: consts.ACTIVE}
 

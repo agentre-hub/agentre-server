@@ -1,4 +1,4 @@
-// Package modelprice 是控制台读写账号自定义单价（规格 2026-12-22-token-usage「单价」）的
+// Package modelprice 是控制台读写账号自定义单价的
 // HTTP 契约。形状对应共享界面包的 PricePort；匹配与取价都已在服务端算好。单价单位是美元 /
 // 百万 token。
 package modelprice

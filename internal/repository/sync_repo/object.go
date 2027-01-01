@@ -15,7 +15,7 @@ import (
 
 type SyncObjectRepo interface {
 	// Find 按（账号, 同步标识）取一行，查不到返回 (nil, nil)。墓碑也会被取到——
-	// R6 靠它挡住复活。
+	// 复活守卫靠它。
 	Find(ctx context.Context, userID int64, syncID string) (*sync_entity.SyncObject, error)
 	// FindForUpdate 与 Find 同口径（墓碑也取回），但对这一行加排他锁（SELECT … FOR UPDATE），
 	// 锁持到事务提交。**只能在事务里调用**：服务端直写的「读 → 合并 → 写」据此与设备上行
@@ -42,7 +42,7 @@ type SyncObjectRepo interface {
 	ListSince(ctx context.Context, userID, cursor int64, limit int) ([]*sync_entity.SyncObject, error)
 	// ListByKinds 取账号下这些类型里全部存活的行（墓碑不返回），不分页——
 	// web 控制台读账号级快照（总览页的 Agent 清单、设备展开的项目清单）要的是
-	// 当前状态的完整集合，不是同步用的增量游标。R6 的级联删除同样用它取回账号下
+	// 当前状态的完整集合，不是同步用的增量游标。级联删除同样用它取回账号下
 	// 的存活行，再在 Go 里按载荷里的引用挑出引用者（见 workspace_svc.tombstoneCascade）。
 	ListByKinds(ctx context.Context, userID int64, kinds []string) ([]*sync_entity.SyncObject, error)
 	// ListLiveByFingerprint 取账号下这些类型里、agentred_fingerprint 命中某台机器的
@@ -63,7 +63,7 @@ type SyncObjectRepo interface {
 	// 加密），并且必须在用 FindForUpdate 锁住这一行的同一个事务里调用：payload 是 JSON
 	// 列，MySQL 会把文本规范化，拿旧载荷的文本当 WHERE 条件挡不住并发改写。
 	ReplacePayload(ctx context.Context, id int64, payload string) error
-	// DeleteTombstonesBefore 真正删掉删除时间早于 cutoff 的墓碑行（决策 9），
+	// DeleteTombstonesBefore 真正删掉删除时间早于 cutoff 的墓碑行，
 	// 返回删掉的行数。cutoff 由 service 按墓碑窗口算出：窗口内的墓碑必须留着，
 	// 它是尚未拉取的设备赖以知道「这行被删了」的唯一凭据。
 	DeleteTombstonesBefore(ctx context.Context, cutoff int64) (int64, error)
@@ -74,8 +74,7 @@ type SyncObjectRepo interface {
 	// 账号名单。用量页的合计与排行都要跨账号读，不能按账号逐条查。
 	StorageBytesByAllUsers(ctx context.Context) (map[int64]int64, error)
 	// CountLiveByKind 数出账号名下某一类存活对象的行数，**不解载荷**：后台账号详情
-	// 只报「供应商个数」，把每一家的名字、地址和 key 读上来看一眼再丢掉，正是
-	// 2026-12-03 规格 Hard invariant 要避免的那种读。
+	// 只报「供应商个数」，不该把每一家的名字、地址和 key 读上来看一眼再丢掉。
 	CountLiveByKind(ctx context.Context, userID int64, kind string) (int64, error)
 }
 
@@ -126,7 +125,7 @@ func (r *objectRepo) FindLocationByNaturalKey(
 // **为什么不是一条 INSERT … ON DUPLICATE KEY UPDATE。** MySQL 的 ON DUPLICATE KEY
 // 命中的是**任意**唯一键，而 sync_objects 上有两个：uk_sync_objects_identity、
 // uk_sync_objects_natural。自然键被另一个 sync_id
-// 占着时（R4b 竞态的兜底），那条
+// 占着时（自然键竞态的兜底），那条
 // 语句不会报错，而是去 UPDATE 别人那一行——身份键留旧的、内容换成新的，本次上行的
 // sync_id 从来没落库，调用方却拿到成功。客户端于是永远重推同一个 sync_id，每次都
 // 把别人那行再覆盖一遍。gorm 的 clause.OnConflict{Columns: …} 在 MySQL 方言下只是
@@ -140,7 +139,7 @@ func (r *objectRepo) FindLocationByNaturalKey(
 //     createtime 不在赋值列里：命中已有行时保留它首次落地的时间。
 //  2. UPDATE 没命中说明行还不存在（或已被并发插入抢先），走一条**不带**
 //     ON DUPLICATE 的 INSERT，让唯一键自己说话。两个唯一键撞上了都原样上抛：
-//     撞 uk_sync_objects_natural 是 R4b 的兜底（自然键上另一行还活着）；
+//     撞 uk_sync_objects_natural 是自然键合并的兜底（自然键上另一行还活着）；
 //     撞 uk_sync_objects_identity 则说明这一行在库里的版本不比本次小，而版本号是在
 //     写入事务里从账号序列取的（sync_svc.Push），那一行的排他锁持到提交——先取到号的
 //     一定先提交，落后的那次版本号更大、UPDATE 必然命中。所以它出现就是个坏掉的不变量。
@@ -246,7 +245,7 @@ func (r *objectRepo) ListSince(ctx context.Context, userID, cursor int64, limit 
 
 // DeleteTombstonesBefore 的两个条件都是必须的：deleted_at>0 把存活的行排除在外，
 // deleted_at<cutoff 把还在窗口内的墓碑排除在外。少任何一个都不是「回收」而是数据
-// 丢失——存活行被删，或者删除本身在到达所有端之前就消失了（R6）。
+// 丢失——存活行被删，或者删除本身在到达所有端之前就消失了。
 //
 // 一条语句扫全表、不分账号：每一行都只按它自己的 user_id 归属被删，一个账号的
 // 回收不可能碰到另一个账号的行。

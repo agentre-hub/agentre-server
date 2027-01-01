@@ -15,14 +15,14 @@ import { describeFailure } from "@/lib/describeFailure";
 import { useDeleteFailure } from "@/pages/chat/useSessionIndex";
 
 /**
- * 删除一条已保存的对话的确认（规格 2026-08-18 决策 6 / 16）。
+ * 删除一条已保存的对话的确认。
  *
  * 删除是**一次**确认，文案要说清楚两边都会被清掉：
  *   - 执行机在线：两份当场一起清掉；
  *   - 执行机离线：账号那份当场清掉，那台机器下次上线时补删——界面上不留
  *     「已删除但还在」这种中间态，所以离线那一版不是把按钮变灰，而是把
  *     「什么时候清掉机器上那份」如实说一句。
- *   - 执行端是**桌面端**时（决策 16 的已知代价）：那台电脑上被清掉的是这条对话
+ *   - 执行端是**桌面端**时：那台电脑上被清掉的是这条对话
  *     本身，不是一份执行记录——同一个动作在桌面端上的破坏力远大于 agentred，
  *     确认里必须说明这一点。
  *   - 认不出执行端那台机器时（发起端指纹不在设备名单里）：不替它编在线与否，
@@ -71,7 +71,7 @@ export default function DeleteSessionDialog({
   const { t } = useTranslation();
   const isMobile = useIsMobile();
   const failure = useDeleteFailure();
-  // 上一次删除没成：原因写在确认层里一行，按钮恢复可点（F2）。
+  // 上一次删除没成：原因写在确认层里一行，按钮恢复可点。
   const error =
     failure === null
       ? null
@@ -83,7 +83,7 @@ export default function DeleteSessionDialog({
     machine: machineName,
   });
   if (isMobile) {
-    // 手机：底部确认 sheet，危险键在上、44px 满宽堆叠（F3）。
+    // 手机：底部确认 sheet，危险键在上、44px 满宽堆叠。
     return (
       <ConfirmSheet
         open={open}

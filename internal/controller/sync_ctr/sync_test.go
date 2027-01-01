@@ -112,7 +112,7 @@ func TestPush_TakesIdentityFromJWTClaims(t *testing.T) {
 	require.Equal(t, int64(5), stub.pushInputs[0].Items[0].BaseVersion)
 	require.JSONEq(t, `{"name":"a"}`, string(stub.pushInputs[0].Items[0].Payload))
 
-	// 被覆盖的版本与来源设备要原样出现在应答里：上行端靠它落 R5 的「被覆盖」记录。
+	// 被覆盖的版本与来源设备要原样出现在应答里：上行端靠它落「被覆盖」记录。
 	var envelope struct {
 		Code int `json:"code"`
 		Data struct {

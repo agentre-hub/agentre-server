@@ -10,7 +10,7 @@ import (
 
 // SetCookie 下发会话 cookie。lifetime 是浏览器保留这张票的时长：控制台会话传它签发时
 // 的有效期（Session.Lifetime），否则设成比 14 天更长的网页登录有效期会在第 14 天被
-// 浏览器自己掐断（规格 2026-12-03「设置」）。它与 Store 的滑动 TTL 是两回事：这个数
+// 浏览器自己掐断。它与 Store 的滑动 TTL 是两回事：这个数
 // 决定浏览器什么时候丢掉这张票，那个数决定 Redis 什么时候丢掉会话本身。
 //
 // 每条能建立会话的路径都调它，一个都不许自己抄一份：GitHub 回调与通行密钥登录
@@ -36,8 +36,7 @@ func ClearCookie(c *gin.Context, name string) {
 	c.SetCookie(name, "", -1, "/", "", secure, true)
 }
 
-// forwardCookieBase 是端口转发票的基础名（规格 2026-09-21-port-forward-subdomain
-// 「转发登录」第 4 步）。它写在 <前缀>.<base_domain> 上、host-only，与控制台会话
+// forwardCookieBase 是端口转发票的基础名。它写在 <前缀>.<base_domain> 上、host-only，与控制台会话
 // cookie 永远不在同一个 host 上相遇。
 const forwardCookieBase = "agentre_fw"
 

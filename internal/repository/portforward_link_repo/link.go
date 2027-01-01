@@ -1,5 +1,4 @@
-// Package portforward_link_repo 是端口转发子域前缀表的数据访问层（规格
-// 2026-09-21-port-forward-subdomain「地址与路由」）。
+// Package portforward_link_repo 是端口转发子域前缀表的数据访问层。
 package portforward_link_repo
 
 import (
@@ -16,9 +15,9 @@ import (
 type PortForwardLinkRepo interface {
 	// FindByDeviceMapping 按 (device_id, mapping_id) 查一行，查不到返回 (nil, nil)。
 	// 幂等分配的第一步：portforward_svc 先查这一条，命中就直接复用，不生成新的
-	// 随机前缀（决策 2：每条映射一个固定前缀）。
+	// 随机前缀（每条映射一个固定前缀）。
 	FindByDeviceMapping(ctx context.Context, deviceID, mappingID int64) (*portforward_link_entity.PortForwardLink, error)
-	// FindByPrefix 按前缀查一行，查不到返回 (nil, nil)。S4 的 Host 分发从这里把
+	// FindByPrefix 按前缀查一行，查不到返回 (nil, nil)。Host 分发从这里把
 	// 前缀反查回 (账号, 设备, 映射 id)。
 	FindByPrefix(ctx context.Context, prefix string) (*portforward_link_entity.PortForwardLink, error)
 	// Create 插入一行新的前缀记录。prefix 或 (device_id, mapping_id) 撞了唯一键时

@@ -1,10 +1,9 @@
 // Package saved_session_svc 编排账号里保存的对话：保存把一条对话收进账号、镜像随即对它
-// 开始；删除清掉账号里的这一份，并让执行那条对话的机器也删掉它自己那一份
-// （规格 2026-08-18-server-session-mirror「保存与删除」，决策 5 / 6）。
+// 开始；删除清掉账号里的这一份，并让执行那条对话的机器也删掉它自己那一份。
 //
 // 账号归属：userID 一律来自调用方上下文（会话 / 设备 JWT），不由入参提供。
 //
-// 「账号里保存过的对话」这个集合**就是**镜像的范围，也就是隐私开关（决策 2）：
+// 「账号里保存过的对话」这个集合**就是**镜像的范围，也就是隐私开关：
 // 没保存过的对话，一个字都不会落在 server 上。本包因此只表达范围的进出（Save /
 // Delete），内容怎么存、存在哪，全在 mirror_svc 那一侧——边界由
 // internal/api/savedsession/guard_test.go 机械守住。
@@ -28,7 +27,7 @@ import (
 type SavedSessionSvc interface {
 	// Save 把一条对话收进账号并让镜像对它开始（幂等）。账号取自调用方上下文。
 	Save(ctx context.Context, ref SessionRef) error
-	// Delete 删掉账号里的这条对话，并让执行端也删（决策 6）。server 那一份在返回
+	// Delete 删掉账号里的这条对话，并让执行端也删。server 那一份在返回
 	// 时一定已经没了；执行端那一份的去向由 MachineDeleteOutcome 如实交代。幂等：
 	// 删一条早已删过的对话不是错误。
 	Delete(ctx context.Context, ref SessionRef) (MachineDeleteOutcome, error)
@@ -43,8 +42,7 @@ type SavedSessionSvc interface {
 // SessionRef 指向一条对话：账号 + 它的 **conversation_id** + 承载它的机器 + 发起它
 // 的那一端。UserID 来自调用方上下文，不由调用方填。
 //
-// **身份只有 ConversationID 一个**
-// （2026-08-31-conversation-centric-addressing.md「会话身份」）。另外两个指纹回答
+// **身份只有 ConversationID 一个**。另外两个指纹回答
 // 的是别的问题：
 //
 //   - MachineFingerprint 回答「去连哪一台」，对得上 devices.fingerprint。它是这
@@ -105,7 +103,7 @@ type SessionMirror interface {
 // MachineSessionDeleter 把删除传播到执行那条对话的机器上：中继 wire 的
 // runtime.session.delete（params {conversationId, peerFingerprint?}，result 带 deleted）。
 // agentred 上删的是会话行与它的全部转录，桌面端上删的是那台电脑自己那条对话
-// 本体，两种端一视同仁（决策 16）。
+// 本体，两种端一视同仁。
 //
 // wire 上的错误码只该出现在会说 wire 的那一层（对照桌面端的
 // wire.SessionDeleteCallError），本层只认下面两个判据——「方法不存在」也是「这一次没
@@ -167,8 +165,8 @@ func SetDefault(s SavedSessionSvc) { defaultSvc = s }
 
 func newSavedSessionSvc() *savedSessionSvc { return &savedSessionSvc{} }
 
-// Save 先把这一条写进账号，再让镜像开始——顺序是有意的：范围就是隐私开关
-// （决策 2），内容绝不能先于「用户保存过它」这件事落库。
+// Save 先把这一条写进账号，再让镜像开始——顺序是有意的：范围就是隐私开关，内容绝不能先于「用户保存过
+// 它」这件事落库。
 //
 // 镜像开不起来时如实报错：账号里那一条留着（巡检会替它接上），但调用方不能被告知
 // 「已经在存了」。
@@ -195,10 +193,9 @@ func (s *savedSessionSvc) Save(ctx context.Context, ref SessionRef) error {
 // Delete 的次序：先清 server 上的内容，再把这一条撤出账号，最后才通知执行端。
 //
 //   - 内容先清、名单后撤：反过来一旦清理失败，库里就会留下一条「没人保存过」的
-//     对话的标题与转录——决策 2 的隐私边界正是破在这里。
-//   - 执行端最后说，而且它答什么都不改变 server 这边已经删干净的事实：本轮的主
-//     场景恰恰是机器离线，要求两边都成功才算删，等于在最常见的情形下删不掉东西
-//     （决策 6）。
+//     对话的标题与转录——隐私边界正是破在这里。
+//   - 执行端最后说，而且它答什么都不改变 server 这边已经删干净的事实：最常见的
+//     场景恰恰是机器离线，要求两边都成功才算删，等于在这种情形下删不掉东西。
 func (s *savedSessionSvc) Delete(ctx context.Context, ref SessionRef) (MachineDeleteOutcome, error) {
 	d, err := s.deleteCopies(ctx, ref)
 	if err != nil {

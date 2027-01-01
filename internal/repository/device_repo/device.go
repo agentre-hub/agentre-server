@@ -36,7 +36,7 @@ type DeviceRepo interface {
 	// ListActiveByUsers 一次查一批账号的在用设备，含义与逐个调用 ListByUser 相同
 	// （同样的 status=ACTIVE 过滤、同样按 last_seen_at DESC 排序），只是把发往数据库
 	// 的往返次数从「账号数」摊平成「每 listByUsersBatchSize 个账号一条 SELECT」——
-	// activity 定时任务按批读取账号名单时用它，不再为每个账号各发一条 SELECT。任一块
+	// activity 定时任务按批读取账号名单时用它。任一块
 	// 失败整批返回错误。
 	ListActiveByUsers(ctx context.Context, userIDs []int64) (map[int64][]*device_entity.Device, error)
 	// StatsByUsers 一次给出这些账号各自的在用设备数与最后在线时间（按账号分组的
@@ -46,7 +46,7 @@ type DeviceRepo interface {
 	// 中继在线态。与 StatsByUsers 同一口径（status=ACTIVE）。
 	FingerprintsByUsers(ctx context.Context, userIDs []int64) (map[int64][]string, error)
 	// ListForAdmin 交出后台设备清单的一页：只列用户认得的机器设备（desktop /
-	// agentred），带所属账号，最新在线在前（规格 2026-12-03「设备」）。
+	// agentred），带所属账号，最新在线在前。
 	ListForAdmin(ctx context.Context, q AdminDeviceQuery) ([]*AdminDevice, error)
 	// CountForAdmin 与 ListForAdmin 同一段筛选条件下的总台数（不带分页窗口）。
 	CountForAdmin(ctx context.Context, q AdminDeviceQuery) (int64, error)

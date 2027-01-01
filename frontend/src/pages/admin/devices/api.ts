@@ -51,7 +51,7 @@ export interface DevicesQuery {
 }
 
 /**
- * 设备清单（task 24）。`version` 是精确的版本号；从版本分布里选中一条时，页面同时
+ * 设备清单。`version` 是精确的版本号；从版本分布里选中一条时，页面同时
  * 带上它所属的 kind（版本分布按类型分开）。
  */
 export function fetchDevices(query: DevicesQuery): Promise<DevicesResponse> {

@@ -2,12 +2,12 @@
  * 「这个浏览器能不能用通行密钥，不能的话是哪一种不能」。
  *
  * 分两种是因为它们的**补救办法相反**：浏览器太老要换浏览器；源不是安全上下文
- * （本站有时用 http 提供）要换成 https，换几个浏览器都一样。此前两处调用点各写
- * 一句 `"PublicKeyCredential" in window`，只答得出「不能」，于是账号页对着一个
+ * （本站有时用 http 提供）要换成 https，换几个浏览器都一样。只写
+ * 一句 `"PublicKeyCredential" in window` 只答得出「不能」，账号页就会对着一个
  * 完全支持通行密钥的浏览器说「这个浏览器不支持」。
  *
  * `PublicKeyCredential` 与 `navigator.credentials` 在规范里都带 [SecureContext]，
- * 在 http 源上整个不存在 —— 实测同一个 Chromium：
+ * 在 http 源上整个不存在 —— 同一个 Chromium：
  *   http://<lan-ip>:7391/  → isSecureContext=false, PublicKeyCredential=false
  *   http://127.0.0.1:7391/ → isSecureContext=true,  PublicKeyCredential=true
  */
@@ -53,9 +53,8 @@ describe("passkeySupport", () => {
     expect(passkeySupport()).toBe("available");
   });
 
-  // 键在、值是 undefined 的情形：登录页此前用的就是真值判断（`!!window.
-  // PublicKeyCredential`），账号页用的是 `"PublicKeyCredential" in window`。两处
-  // 口径不一，统一到严的那一边——一个 undefined 的构造器谁也调不动。
+  // 键在、值是 undefined 的情形：按真值判断，不按 `"PublicKeyCredential" in window`
+  // ——一个 undefined 的构造器谁也调不动。
   it("键在但值是 undefined 时不算能用", () => {
     Object.defineProperty(window, "PublicKeyCredential", {
       value: undefined,

@@ -39,7 +39,7 @@ import { createProjectFsPort } from "@/lib/projectFsPort";
 import { relayClientPool } from "@/lib/relayClientPool";
 
 /**
- * 本站这一侧的 `ProjectFsPort`（规格 2026-08-22 D 段）。
+ * 本站这一侧的 `ProjectFsPort`。
  *
  * 共用的那份选择器已经在包里测过了；这里只测**接缝**——中继那条通路翻成 port 时
  * 有没有翻对。包的测试全绿证明不了这一层接对了。
@@ -230,7 +230,7 @@ const {
 } = await import("@/lib/projectPorts");
 
 /**
- * REST 那一侧的接缝（规格 2026-08-22 B 段）。三个弹窗本身住在包里；这里问的是
+ * REST 那一侧的接缝。三个弹窗本身住在包里；这里问的是
  * 「写往哪去」有没有分对 —— 那正是本站与桌面端形状最不同的一处。
  */
 describe("本站的项目 ports", () => {
@@ -411,7 +411,7 @@ describe("本站的项目 ports", () => {
     );
   });
 
-  // 项目默认设备（规格 2026-11-25「项目」）：「设为默认」写在项目上，「取消」写空串；
+  // 项目默认设备：「设为默认」写在项目上，「取消」写空串；
   // 默认那台在清单上带标记。
   it("默认设备：清单带标记，设为默认 / 取消写在项目的 default_device_fingerprint 上", async () => {
     restMocks.updateProject.mockResolvedValue({});

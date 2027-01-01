@@ -23,7 +23,7 @@ import (
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
-// 写入要照常推进同步版本、广播账号信号（spec「server 执行者」），桌面端与控制台据此
+// 写入要照常推进同步版本、广播账号信号，桌面端与控制台据此
 // 实时刷新。这里不替换写端口：默认执行者经真实的 workspace_svc / engine_svc 落库，只有
 // 仓储是 mock——断言的是那两条既有写路径真的被走到了，而不是 ctl 自己又写了一遍。
 

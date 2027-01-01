@@ -13,7 +13,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 )
 
-// 派发记录的上行（规格 2026-12-22-app-panels「关联」）：没有自然键，按同步标识更新；未保存的
+// 派发记录的上行：没有自然键，按同步标识更新；未保存的
 // 一端原样留空，之后由同一个标识补上。
 
 func dispatchItem(syncID, dispatcher, dispatched, status string) PushItem {

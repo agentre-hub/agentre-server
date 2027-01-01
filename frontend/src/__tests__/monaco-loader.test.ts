@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * Monaco 装载器（规格 2026-09-08 决策 6）。
+ * Monaco 装载器。
  *
  * 三个 chunk 全是网络来的，测的是**缓存这一格**：装成之后不重复装，装砸了之后
  * 还能再装。真实 monaco 在这里全部换成桩 —— 这一层要证明的是装载器自己的缓存

@@ -132,7 +132,7 @@ func (w *Workspace) DeviceDetail(c *gin.Context, req *api.DeviceDetailRequest) (
 }
 
 // ListProjectMachines 回「这个项目在每台机器上落在哪」（项目设置的「机器与路径」）。
-// **agentred 逐条带路径正文**——R19 本轮唯一收窄的一处，见 api 那一侧的注释；
+// **agentred 逐条带路径正文**——「路径不下发」唯一收窄的一处，见 api 那一侧的注释；
 // 桌面端只回布尔。
 func (w *Workspace) ListProjectMachines(
 	c *gin.Context, req *api.ProjectMachinesRequest,

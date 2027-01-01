@@ -19,40 +19,13 @@ type SessionIndexProps = ComponentProps<typeof SessionIndex>;
 
 /**
  * 这一次取数**有结论了**——成功或失败都算。索引的外壳（轴选择器、筛选 chips、
- * 搜索框）据此渲染：它们回答的是各自的问题，不该陪着行一起消失（决策 14）。
+ * 搜索框）据此渲染：它们回答的是各自的问题，不该陪着行一起消失。
  */
 export function indexSettled(sessionIndex: SessionIndexData): boolean {
   return sessionIndex.loaded || !!sessionIndex.loadError;
 }
 
-// 主空态说的是「你还没有对话」，判据因此是**账号里**一条都没有，而不是这次
-// 搜索/筛选下一条都不剩——后者由索引自己那句「没有匹配这次搜索」承接。
-//
-// 分组轴的权威名单本身也是答案：机器 / 项目 / Agent 任一名单非空时，空组及其组头
-// 仍要展示。项目轴的随手对话组是常驻兜底，不算一个已知项目；项目数为 0 且没有会话
-// 时仍走页面真空态。时间轴没有权威空组，零会话始终走页面真空态。
-export function isAccountEmpty(input: {
-  accountTotal: number | null;
-  axis: IndexAxis;
-  machineCount: number;
-  projectCount: number;
-  agentCount: number;
-}): boolean {
-  if (input.accountTotal !== 0) return false;
-
-  switch (input.axis) {
-    case "machine":
-      return input.machineCount === 0;
-    case "project":
-      return input.projectCount === 0;
-    case "agent":
-      return input.agentCount === 0;
-    case "time":
-      return true;
-  }
-}
-
-/* 真实搜索：判据在服务端（决策 8，只按标题）。两处形态共用一份，只差尺寸。 */
+/* 真实搜索：判据在服务端（只按标题）。两处形态共用一份，只差尺寸。 */
 export function ChatSearchField({
   size,
   value,
@@ -76,15 +49,14 @@ export function ChatSearchField({
 }
 
 /*
-  TopBar 只剩「桌面端已连接」这一样（取不到就隐藏，不谎报）。另外两样去掉了：
+  TopBar 只有「桌面端已连接」这一样（取不到就隐藏，不谎报）。刻意不放两样：
 
-  - 那个**没有标签的裸数字**：读者认不出它说的是「这个账号有几条对话」，
-    放到导航项右侧又会被误读成未读数，因此不再渲染。`accountTotal` 仍只用于第一次保存
+  - 「这个账号有几条对话」的**裸数字**：没有标签读者认不出它说的是什么，
+    放到导航项右侧又会被误读成未读数。`accountTotal` 只用于第一次保存
     判断与保存 / 删除的乐观更新。
   - 「去设备上找对话」：它指向 /devices 再下钻，而**机器轴就在这一页**回答同一个
     问题——选中一台在线机器，索引直接从那台机器实时拉清单，没进账号的行尾就是
-    「保存」。留着它是让人绕一次路去做同一件事。索引的机器组头上现在有
-    「在这台机器上找」，那才是这个入口该在的位置。
+    「保存」。索引的机器组头上有「在这台机器上找」，那才是这个入口该在的位置。
 */
 
 /**
@@ -142,7 +114,7 @@ export function IndexBanners({
   showLoadError?: boolean;
 }) {
   const { t } = useTranslation();
-  /** 索引取数失败给用户看的那一句：经分类说原因，原文不上屏（规格 W5）。 */
+  /** 索引取数失败给用户看的那一句：经分类说原因，原文不上屏。 */
   const indexFailure = sessionIndex.loadError
     ? describeFailure(sessionIndex.loadError, {
         t,
@@ -153,10 +125,10 @@ export function IndexBanners({
   const { pathname, search } = useLocation();
 
   /**
-   * 索引这一次没取回来（规格 2026-08-21 决策 14）。
+   * 索引这一次没取回来。
    *
-   * 此前它 `return` 掉整页：侧栏还在，内容区一无所有，连个重试都没有，只能刷新
-   * 浏览器。可失败的只是「列哪些行」这一件事——轴选择器、筛选 chips、搜索框都还
+   * 不能 `return` 掉整页：侧栏还在，内容区会一无所有，连个重试都没有。
+   * 失败的只是「列哪些行」这一件事——轴选择器、筛选 chips、搜索框都还
    * 答得出各自的问题，没有理由陪葬。
    */
   const indexError =
@@ -169,7 +141,7 @@ export function IndexBanners({
         <TriangleAlert aria-hidden="true" className="size-4 shrink-0" />
         <span className="min-w-0 flex-1">{indexFailure?.message}</span>
         {indexFailure?.exit === "signIn" ? (
-          // 登录失效：重试只会再得一个 401，出口是重新登录（W23，规格 G1）。
+          // 登录失效：重试只会再得一个 401，出口是重新登录。
           <Button
             asChild
             variant="outline"
@@ -199,12 +171,11 @@ export function IndexBanners({
     ) : null;
 
   /**
-   * 上一次保存没写成（规格 2026-08-18 决策 2 的收尾动作失败时）。
+   * 上一次保存没写成。
    *
    * 与上面那条取数横幅同形、同一处落位，因为它们说的是同一类事实：**左栏这份列表
-   * 此刻不完整，原因在这里，出路在这里**。此前这两条路都是空 catch —— 手动保存的
-   * 行闪一下撤回、发起即保存干脆一声不吭，而后者的画面（右栏开着、左栏没有）与
-   * 「这条对话根本没开起来」无法区分。
+   * 此刻不完整，原因在这里，出路在这里**。不说的话，发起即保存失败的画面
+   * （右栏开着、左栏没有）与「这条对话根本没开起来」无法区分。
    *
    * 它不吃掉列表：账号里已经有的那些照常列着，失败的只是新加进去这一条。
    */
@@ -284,12 +255,12 @@ export function ChatIndexPanel({
         // 「已知的可见变化」3：移动端行尾保留本地化的状态文字徽标。
         rowStatusLabel={rowStatusLabel}
         narrowed={view.narrowed}
-        // 换范围在途：旧行留着变淡，筛选条下出进度条（弱网规格 2026-11-20 决策 5）。
+        // 换范围在途：旧行留着变淡，筛选条下出进度条。
         refreshing={sessionIndex.refreshing}
         filter={filter}
         onFilterChange={onFilterChange}
         unreadCount={sessionIndex.unreadTotal}
-        // 空态要说得出「东西还在，只是这一档不收」，也要给得出回程（决策 12）。
+        // 空态要说得出「东西还在，只是这一档不收」，也要给得出回程。
         accountTotal={sessionIndex.accountTotal ?? undefined}
         machineNotes={reach.machineNotes}
         onRetryMachine={reach.retryMachine}
@@ -304,7 +275,7 @@ export function ChatIndexPanel({
         selectedKey={selectedKey}
         onSelect={onSelect}
         projectHandlers={projectManagement.handlers}
-        // 建**顶层**项目：父项目留空（规格 2026-08-21-root-project-entry 决策 3）。
+        // 建**顶层**项目：父项目留空。
         // 组头菜单那条「新建子项目…」覆盖的是「往某个项目底下建」，这一颗补的
         // 正是它覆盖不到的那一半——账号里一个项目都没有时的第一个，以及与现有
         // 项目平级的那种。

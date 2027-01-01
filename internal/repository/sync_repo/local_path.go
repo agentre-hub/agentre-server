@@ -16,12 +16,12 @@ type SyncLocalPathRepo interface {
 	// 调用方（sync_svc.ReportLocalPaths）把路径替换与默认设备清除放在同一个事务里，
 	// 两者要么都生效要么都不生效。
 	ReplaceSnapshot(ctx context.Context, userID, deviceID int64, items []*sync_entity.DeviceLocalPath) error
-	// DeleteByDevice 删除某台设备名下全部本机路径记录（R18：设备记录被删除时，
+	// DeleteByDevice 删除某台设备名下全部本机路径记录（设备记录被删除时，
 	// 它的上报清单一并消失）。device_id 是全局自增主键，天然只属于一个账号，
 	// 不需要再传 user_id 校验归属。
 	DeleteByDevice(ctx context.Context, deviceID int64) error
 	// ListByDevice 取某台设备上报的整份本机路径清单，供设备展开页判断
-	// 「这台机器上哪些项目已配置」——只看归属，不对外暴露路径正文（R19）。
+	// 「这台机器上哪些项目已配置」——只看归属，不对外暴露路径正文。
 	ListByDevice(ctx context.Context, userID, deviceID int64) ([]*sync_entity.DeviceLocalPath, error)
 }
 

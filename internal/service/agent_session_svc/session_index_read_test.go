@@ -16,9 +16,8 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/agent_session_repo"
 )
 
-// 这一组测试盯的是「索引读到什么」那一节的契约
-// （2026-08-19-session-index-pagination.md）。判据全部落在**服务端交给仓储的判据**
-// 与**回给调用方的形状**上：cwd 一路只参与比较、不进任何返回值（R19）。
+// 这一组测试盯的是「索引读到什么」那一节的契约。判据全部落在**服务端交给仓储的判据**
+// 与**回给调用方的形状**上：cwd 一路只参与比较、不进任何返回值。
 
 // 时间轴是一个平铺组：它没有组头，因此组的 total 就是账号级 total，两者必须是同一个数。
 func TestSessionIndex_TimeAxis_IsOneFlatGroupCarryingTheAccountTotal(t *testing.T) {
@@ -71,7 +70,7 @@ func TestSessionIndex_AgentAxis_GroupPerAgentIncludingTheUnnamedOne(t *testing.T
 }
 
 // 项目轴的每组计数只能由服务端折算：SQL 数得出的是位置 (指纹, cwd)，把位置折成项目
-// 是决策 12 的判据。配不上任何项目位置的那些落进「未归项目」。
+// 是服务端自己的判据。配不上任何项目位置的那些落进「未归项目」。
 func TestSessionIndex_ProjectAxis_FoldsLocationCountsIntoProjects(t *testing.T) {
 	ctx, mSummary, _, mObj, svc := setupMirrorReadTest(t)
 
@@ -165,7 +164,7 @@ func TestSessionIndex_ClampsLimitAndPerGroup(t *testing.T) {
 }
 
 // 搜索与筛选是**范围**：它们必须同时进到计数与翻页的判据里，否则「这一组显示 N 条,
-// 翻出来却是另一批」。搜索只按标题（决策 8）。
+// 翻出来却是另一批」。搜索只按标题。
 func TestSessionIndex_SearchAndFilterReachBothCountAndPage(t *testing.T) {
 	ctx, mSummary, _, _, svc := setupMirrorReadTest(t)
 
@@ -192,7 +191,7 @@ func TestSessionIndex_DeprecatedWaitingFilterDoesNotMapToAttention(t *testing.T)
 	assert.Equal(t, agent_session_repo.AttentionAny, got.Attention)
 }
 
-// 按对话标识精确认领（决策 13）：它要的不是一页，因此不分组、不限条数。
+// 按对话标识精确认领：它要的不是一页，因此不分组、不限条数。
 // conversation_id 全局唯一，所以这条路至多命中一行——「同号多条由调用方判歧义」
 // 那件事随身份收缩消失了。
 func TestSessionIndex_ConversationIDLookup_IgnoresGroupingAndPaging(t *testing.T) {
@@ -344,7 +343,7 @@ func TestSessionIndex_AxisSkeleton_ReadsProjectLocationsOnce(t *testing.T) {
 
 // 桌面端在会话清单里直接点名这条对话属于哪个项目，服务端就用它，不再去比路径。
 //
-// 拿 (指纹, cwd) 比 agentred 项目路径的那条老路（决策 12）在桌面端上恒判不出结果：
+// 拿 (指纹, cwd) 比 agentred 项目路径的那条老路在桌面端上恒判不出结果：
 // 桌面端根本没有「这条会话的 cwd」这一列可报（工作目录是每轮按项目本机路径现算的），
 // 而且它的本机路径存在另一张表（device_local_paths）里、压根不在这份名单中。两头
 // 都对不上，于是它的每一条对话都掉进「随手对话」——这条测试盯的就是那个缺口。
@@ -367,7 +366,7 @@ func TestSessionIndex_RowReportedByDesktop_UsesTheProjectItNamed(t *testing.T) {
 		"对端点了名，服务端不该再去猜一个别的答案")
 }
 
-// 项目被删之后，指着它的那些对话落回「随手对话」——决策 13 明写「删项目一条对话都
+// 项目被删之后，指着它的那些对话落回「随手对话」：删项目一条对话都
 // 不删，它们回到未归项目组」。存下来的那个标识不能凭自己就把一个已经不存在的项目
 // 变回来：那样索引上会长出一个只有标识、没有名字的幽灵组。
 func TestSessionIndex_ReportedProjectThatNoLongerExists_FallsBackToUnassigned(t *testing.T) {
@@ -388,8 +387,8 @@ func TestSessionIndex_ReportedProjectThatNoLongerExists_FallsBackToUnassigned(t 
 }
 
 // agentred 那条路一步没变：它不报项目，服务端照旧拿 (指纹, cwd) 去比项目路径。
-// 两种判法在同一次读取里共存，不是后者替掉前者。项目归属就地判定（决策 12），
-// 且 cwd 只参与比较：View 上根本没有能装它的字段（R19，由 internal/api/workspace
+// 两种判法在同一次读取里共存，不是后者替掉前者。项目归属就地判定，
+// 且 cwd 只参与比较：View 上根本没有能装它的字段（由 internal/api/workspace
 // 的反射守卫在响应根上再守一道）。
 func TestSessionIndex_RowFromAgentred_StillResolvedByLocation(t *testing.T) {
 	ctx, mSummary, _, mObj, svc := setupMirrorReadTest(t)
@@ -482,7 +481,7 @@ func TestSessionIndex_ProjectScope_AsksForBothReportedAndLocated(t *testing.T) {
 //
 // 判据与索引上那几个 chip 是**同一个**（都走 attentionExpr），这一点必须由仓储判据
 // 本身保证而不是靠两处各写一遍：侧栏说有 3 条等你，点进去筛选却是 2 条，是一种没有
-// 任何地方会报错、而用户一眼就能看见的错——那正是 2026-09-04 之前的实况。
+// 任何地方会报错、而用户一眼就能看见的错。
 //
 // 走 CountAttention 而不是拉一页回来数长度：这条路在每一次进入任何页面时都会跑一遍，
 // 而拉回来的那些标题、转录游标、项目归属，一个都不会被用到。
@@ -630,9 +629,8 @@ func TestSessionIndex_MachineScope_PagesTheCarryingMachinesSessions(t *testing.T
 // 报了一个账号里不存在的项目（删了 / 还没同步过来）的那些对话，既要被数进「随手
 // 对话」，也要真的能从那一组里翻出来——两件事必须由**同一条判据**回答。
 //
-// 从前只有前一半：折算计数时它们落进未归项目，而翻这一组的判据只认「没报项目」，
-// 于是它们哪一组都进不去。界面上就是组头写着「查看全部 2 个会话」、底下只摆得出
-// 一行，那条对话在项目轴上凭空消失。
+// 只兑现前一半的话，折算计数时它们落进未归项目，而翻这一组的判据只认「没报项目」，
+// 它们就哪一组都进不去：组头写着「查看全部 2 个会话」、底下只摆得出一行。
 func TestSessionIndex_UnassignedProjectScope_TakesRowsReportingAProjectThatIsGone(t *testing.T) {
 	ctx, mSummary, _, mObj, svc := setupMirrorReadTest(t)
 

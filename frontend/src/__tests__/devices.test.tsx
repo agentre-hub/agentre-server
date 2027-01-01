@@ -105,16 +105,16 @@ describe("device page design alignment", () => {
     renderDevices();
     await screen.findByText("nuc-01");
 
-    // 顶栏此前挂着一个设备总数。列表就在下面一屏之内，数字只是把它数了一遍，
-    // 还容易被读成「在线几台」——它数的其实是全部，离线的也算。
+    // 顶栏不挂设备总数。列表就在下面一屏之内，数字只是把它数了一遍，
+    // 还容易被读成「在线几台」。
     expect(screen.queryByTestId("devices-count")).toBeNull();
-    // 顶栏此前还有一条绿点 +「桌面端已连接」，说的是有没有机器在线；账号块那颗痣
+    // 顶栏也不摆绿点 +「桌面端已连接」：它说的是有没有机器在线，账号块那颗痣
     // 说的是这一屏还是不是实时的。同一种绿点、同一族措辞讲两件事，还会互相矛盾。
-    // 实时性收成一个出口之后这条撤了 —— 在线/离线本来就是这一页每一行的正文。
+    // 在线/离线本来就是这一页每一行的正文。
     expect(screen.queryByText("Desktop connected")).toBeNull();
   });
 
-  it("没有在线 agentred 时顶栏也一样没有连接说法（撤掉之前它就该是诚实的）", async () => {
+  it("没有在线 agentred 时顶栏也一样没有连接说法", async () => {
     mockedApi.mockImplementation(async (path) => {
       if (path === "/v1/devices")
         return {
@@ -142,7 +142,7 @@ describe("device page design alignment", () => {
     expect(screen.queryByText("Desktop connected")).toBeNull();
   });
 
-  // 规格「设备」节：不渲染右侧常驻撤销说明卡；真实撤销进入每台可撤销设备的
+  // 不渲染右侧常驻撤销说明卡；真实撤销进入每台可撤销设备的
   // 行级更多菜单，随后出现确认对话框。
   it("常驻『撤销这台设备』旁白卡不存在，撤销只出现在行级更多菜单", async () => {
     mockedApi.mockImplementation(async (path) => {
@@ -154,7 +154,7 @@ describe("device page design alignment", () => {
     await screen.findByText("nuc-01");
 
     // 危险卡标题/正文都不该出现（revokeCardTitle='Revoke this device' 无问号；
-    // 对话框标题现在是点名的 'Revoke nuc-01?'，此刻未打开）。
+    // 对话框标题是点名的 'Revoke nuc-01?'，此刻未打开）。
     expect(screen.queryByText("Revoke this device")).toBeNull();
     expect(screen.queryByText(/can no longer refresh/i)).toBeNull();
 
@@ -385,8 +385,7 @@ describe("device page design alignment", () => {
       await screen.findByText("nuc-01");
 
       const row = screen.getByTestId("device-row-1");
-      // 信息顺序：设备图标方框 + 名 + 类型 chip +「在线 · 版本」（规格 2026-11-05：
-      // 平台挪进详情页头，行上只写状态）
+      // 信息顺序：设备图标方框 + 名 + 类型 chip +「在线 · 版本」（平台挪进详情页头，行上只写状态）
       expect(within(row).getByTestId("device-icon-1")).toBeTruthy();
       expect(within(row).getByText(/Compute node/)).toBeTruthy();
       expect(within(row).getByText(/Online/)).toBeTruthy();
@@ -406,7 +405,7 @@ describe("device page design alignment", () => {
   });
 });
 
-// 规格「web 控制台：设备页 · 入口与展开条件」：整页只有一个「添加设备」入口，
+// 整页只有一个「添加设备」入口，
 // 点它就地在列表上方展开三步引导；空态默认展开并取代那句孤立的空句；
 // 列表加载失败时只留既有错误 —— 不展开引导，也不改口说没有设备。
 describe("设备页的非稳态", () => {
@@ -417,8 +416,8 @@ describe("设备页的非稳态", () => {
     });
     renderDevices();
 
-    // 加载期间此前只有一行字：动作行、引导、计数角标全不渲染，数据落地时一次性
-    // 把内容顶下去。骨架占的正是最终布局的位置。
+    // 骨架占的正是最终布局的位置：加载期间只写一行字的话，数据落地时会一次性
+    // 把内容顶下去。
     const holder = await screen.findByTestId("device-list-loading");
     expect(holder.getAttribute("aria-busy")).toBe("true");
     expect(
@@ -533,7 +532,7 @@ describe("add-device entry and guide expansion", () => {
 });
 
 describe("设备页跟着通道走", () => {
-  // 设备列表此前只在挂载时取一次：一台机器上线要整页刷新或者切走再切回来才看得到。
+  // 设备列表不能只在挂载时取一次：一台机器上线要整页刷新或者切走再切回来才看得到。
   // 只订在线态那一类信号 —— 组织架构改了、别人发了条消息，都不该让这一页重取。
   it("设备上线的信号一到就重取整张列表", async () => {
     mockedApi.mockImplementation(async (path) => {
@@ -571,7 +570,7 @@ describe("设备页跟着通道走", () => {
   });
 });
 
-// ── 版本可见与升级出口（规格 2026-09-03「控制台呈现与 latest 来源」）─────────
+// ── 版本可见与升级出口─────────
 
 const AGENTRED_UPGRADABLE = {
   id: 1,
@@ -589,7 +588,7 @@ const AGENTRED_UPGRADABLE = {
   daemon_build_known: true,
 };
 
-/** daemon 那句拒绝的原文（cmd/agentred 与桌面端说的是同一句 —— 决策 22）。 */
+/** daemon 那句拒绝的原文（cmd/agentred 与桌面端说的是同一句 ）。 */
 const DAEMON_ACTIVE_TURNS_WORDING =
   "this machine has 2 running conversation(s); upgrading would interrupt them";
 
@@ -601,7 +600,7 @@ type UpgradeReply = {
   target_version?: string;
 };
 
-/** 本轮四条真实端点的桩：设备清单（可变）、latest、设备详情、一键升级。 */
+/** 四条真实端点的桩：设备清单（可变）、latest、设备详情、一键升级。 */
 function mockConsole(opts: {
   devices: () => unknown[];
   latest?: { known: boolean; version?: string };
@@ -647,7 +646,7 @@ describe("设备卡的版本与升级出口", () => {
     await screen.findByText("build-box-02");
     expect(screen.getByTestId("device-row-1").textContent).toContain("0.5.2");
 
-    // 握手写回把 devices.version 刷新了（T8）：下一次列表重取，卡上就是新版本。
+    // 握手写回把 devices.version 刷新了：下一次列表重取，卡上就是新版本。
     version = "0.6.0";
     mockedStartChannel.mock.calls[0][0].onRefresh(
       accountChannel.AccountChannelDevicePresence,
@@ -697,7 +696,7 @@ describe("设备卡的版本与升级出口", () => {
     // 不冒充「已是最新」，也不编一个「有新版本」。
     expect(screen.queryByText(/Up to date/)).toBeNull();
     expect(screen.queryByText(/New version/)).toBeNull();
-    // 出口仍在：一键升级与命令卡始终并列（决策 18）。
+    // 出口仍在：一键升级与命令卡始终并列。
     const action = screen.getByTestId("device-upgrade-action-1");
     expect((action as HTMLButtonElement).disabled).toBe(false);
     expect(
@@ -705,7 +704,7 @@ describe("设备卡的版本与升级出口", () => {
     ).toContain("agentred update");
   });
 
-  // 决策 5：「可升级」判定只在短 commit 非空（发布构建）时做；commit 为空的机器显示
+  // 「可升级」判定只在短 commit 非空（发布构建）时做；commit 为空的机器显示
   // 为开发构建，永不劝升。它的依据正是这条用例的取值：未注入版本的构建自称 1.0.0，
   // 比任何 0.x 正式版都「新」——不加这道闸，这台机器会被判成「已是最新」。
   it("开发构建：如实说是开发构建，不出徽标、不劝升，也不冒充「已是最新」", async () => {
@@ -733,13 +732,13 @@ describe("设备卡的版本与升级出口", () => {
       (screen.getByTestId("device-upgrade-action-1") as HTMLButtonElement)
         .disabled,
     ).toBe(true);
-    // 出口仍在：命令卡与一键升级始终并列（决策 18）。
+    // 出口仍在：命令卡与一键升级始终并列。
     expect(
       screen.getByTestId("device-upgrade-command-1").textContent,
     ).toContain("agentred update");
   });
 
-  // 「知不知道这台机器的构建」与「commit 是空串」是两件事（决策 19：拿不到就是拿不到）。
+  // 「知不知道这台机器的构建」与「commit 是空串」是两件事（拿不到就是拿不到）。
   // 从没跟这台机器握过手时，server 说不出它是不是发布构建 —— 此时不能借「commit 为空」
   // 把它说成开发构建，也不能拿一个不可比的版本号判它「已是最新」。
   it("server 还不知道这台机器的构建：既不说开发构建，也不下版本判断", async () => {
@@ -807,7 +806,7 @@ describe("一键升级走完整条路", () => {
 
   /**
    * 假时钟下不用 findBy*：testing-library 的 waitFor 自己要跑真定时器，与被冻住的
-   * 时钟互相等。这里改成「推一格时钟 + 同步查询」，等待关系因此完全显式。
+   * 时钟互相等。这里用「推一格时钟 + 同步查询」，等待关系因此完全显式。
    */
   async function renderAndExpand() {
     renderDevices();
@@ -885,7 +884,7 @@ describe("一键升级走完整条路", () => {
     await advance(0);
     expect(upgradeCalls).toEqual([{ device_id: 1, force: false }]);
 
-    // 不禁用：禁用了这台整天有对话在跑的机器就彻底没有出口（决策 21）。
+    // 不禁用：禁用了这台整天有对话在跑的机器就彻底没有出口。
     const action = screen.getByTestId(
       "device-upgrade-action-1",
     ) as HTMLButtonElement;
@@ -914,10 +913,9 @@ describe("一键升级走完整条路", () => {
   });
 
   /**
-   * 拒绝原因是 daemon 给的结构化枚举（reject_reason），界面据它说人话。此前这一档
-   * 只有一句中文标题「升级没能开始」，下面直接跟 daemon 的 Go 原话——中文界面上
-   * 出现的是「cannot replace /usr/local/bin/agentred: permission denied; re-run
-   * with enough privileges to write /usr/local/bin」。
+   * 拒绝原因是 daemon 给的结构化枚举（reject_reason），界面据它说人话，
+   * 不能在中文标题下面直接跟 daemon 的 Go 原话（「cannot replace
+   * /usr/local/bin/agentred: permission denied; …」）。
    */
   it("认得出的拒绝原因用本站的话说，daemon 原话降为技术细节", async () => {
     const daemonWording =
@@ -1056,7 +1054,7 @@ describe("窄屏也要成立", () => {
 });
 
 /**
- * 同名设备（规格 2026-11-30）：整页所有行（含下面那些不参与派发的登录）都用
+ * 同名设备：整页所有行（含下面那些不参与派发的登录）都用
  * 整份名单算出的标签；撤销确认里也写标签，用户看得见自己点的是哪一台。
  */
 describe("设备页的同名设备", () => {

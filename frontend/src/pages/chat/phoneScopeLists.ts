@@ -20,7 +20,7 @@ import type { MirrorIndexRow } from "@/pages/chat/chatRows";
 import type { PhoneScope } from "@/pages/chat/phoneScope";
 
 /**
- * 范围弹层的三份清单（规格 2026-11-05「首页」·范围弹层）。
+ * 范围弹层的三份清单。
  *
  * 控制台不存业务数据、也没有「每个项目 / Agent / 机器有几条」的端点：每项的数来自
  * **已载入的行**（一次时间轴取数的结果），「有事等你」是这些行里有没有等你输入的。

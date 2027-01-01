@@ -20,7 +20,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 )
 
-// ── 会话 ↔ 任务的关联（规格 2026-12-22-app-panels「关联」）──
+// ── 会话 ↔ 任务的关联──
 //
 // 关联是一种同步对象（kind=session_issue_link），桌面端与控制台都能增删，走看板同一条写通道。
 // 账号内自然键是（会话, 任务）：写之前在账号序列锁里按键查一次，同一对只留一行。它从不改变

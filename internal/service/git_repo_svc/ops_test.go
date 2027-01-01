@@ -165,8 +165,8 @@ func TestOps_MergeWithoutUpstream_SquashAndConflict(t *testing.T) {
 	assert.ErrorIs(t, err, gitkit.ErrSourceMoved)
 }
 
-// 规格「停用托管：只停止同步与新审阅使用托管，不删除仓库」「以后再启用托管：已存在的审阅留在原宿主」：
-// 停用后已有审阅照常看 diff、照常合并，但不再与上游同步（不拉也不推）。
+// 停用托管只停止同步与新审阅使用托管，不删除仓库；已存在的审阅留在原宿主：
+// 照常看 diff、照常合并，但不再与上游同步（不拉也不推）。
 func TestOps_DisabledRepo_ExistingReviewsStillWork_NoUpstreamSync(t *testing.T) {
 	d := newTestSvc(t)
 	ctx := context.Background()

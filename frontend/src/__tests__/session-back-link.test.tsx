@@ -5,11 +5,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { SessionBackLink } from "@/components/session/SessionDetailHeader";
 
 /**
- * 手机会话页左上角的返回（2026-11-19 手机形态排查）。
+ * 手机会话页左上角的返回。
  *
- * 它此前是一个 `<Link to="/chat…">`：每点一次返回都**压一格**列表进历史，历史变成
+ * 它不能是 `<Link to="/chat…">`：每点一次返回都**压一格**列表进历史，历史变成
  * 列表 → 对话 → 列表 → 对话……之后系统的侧滑返回 / 安卓返回键会把人带回刚离开的那条
- * 对话。手机页头的其余返回（MobileNav 的 useMobileBack）早已是「有本站历史就退一格」。
+ * 对话。手机页头的其余返回（MobileNav 的 useMobileBack）同样是「有本站历史就退一格」。
  */
 const originalMatchMedia = window.matchMedia;
 

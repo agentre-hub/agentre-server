@@ -20,8 +20,8 @@ import {
  * 为什么不只是 `{ kind: "done" }`：这一帧是本轮 meta 的**唯一**来路。模型、耗时、
  * 首字与速率在 wire 上只出现在这里 —— `usage` 帧上根本没有 model 字段，而计时是
  * agentred 就着它自己扇出的那条事件流量出来的（口径与桌面端 chat_svc 共用
- * `internal/pkg/turnstats`），落库那一份过不了 wire。三处从前把这一帧压成一条空
- * 标记，控制台的 meta 就永远是「模型 —、耗时 0.0s」。
+ * `internal/pkg/turnstats`），落库那一份过不了 wire。压成一条空标记的话，
+ * 控制台的 meta 就永远是「模型 —、耗时 0.0s」。
  *
  * 零值一律**不出现**，不补进事件里：共享包把 0 读作「有这个数，值是 0」，
  * `durationMs: 0` 会画出一条「0.0s」——那是在替对端撒谎，而对端真实的
@@ -99,8 +99,7 @@ export function turnDoneFrames(
     agentred 做宿主时，fanout 把每条 runtime 事件都当预览帧扇出（`Preview: true`）
     —— 不带 seq、不入库、不参与补齐。于是 `context_window_updated` 只在「恰好开着
     并且恰好收到过那一帧」的窗口里存在，页面一刷新底栏那条进度条就没了分母。
-    终态帧本来就有这一格（wire 的 `RunResultDoneFrame.ContextWindow`），此前只是
-    没人读。
+    终态帧本来就有这一格（wire 的 `RunResultDoneFrame.ContextWindow`）。
 
     翻成一条独立的 `context_window_updated`，而不是往 `done` 上加一格：共享包的
     `reduceSessionState` 只认 `context_window_updated` 与 `usage.contextWindow`，

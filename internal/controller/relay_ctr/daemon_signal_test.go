@@ -19,12 +19,12 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/relay_svc"
 )
 
-// 账号信号走 daemon 那条连接（决策 13）：agentred 不单开信号连接，保留通道
+// 账号信号走 daemon 那条连接：agentred 不单开信号连接，保留通道
 // relay_svc.SignalChannelID 由服务端在它的 /v1/relay/daemon 连接上主动推送——与
 // Client() 那一路对称。
 //
-// 这是补上的回归（T9 note）：Daemon() 从前只订阅设备归属，从不订阅账号信号，一台
-// 在线 agentred 因此只能靠下一次中继重连才刷新引擎快照。
+// Daemon() 必须订阅账号信号，只订阅设备归属的话，一台
+// 在线 agentred 只能靠下一次中继重连才刷新引擎快照。
 func TestRelayDaemon_GivenAnAccountBroadcast_ThenItArrivesOnTheReservedChannel(t *testing.T) {
 	harness := newSignalHarness(t)
 	alpha := harness.machine(t, 9, "fp-alpha", device_entity.KindAgentred)
@@ -124,7 +124,7 @@ func (s *daemonForwardingRelayStub) ForwardClient(
 
 var _ relay_svc.RelaySvc = (*daemonForwardingRelayStub)(nil)
 
-// 供应商租约吊销（规格 2026-11-25「凭据 › agentred：按需租用」）只落在**被点名的那台**
+// 供应商租约吊销只落在**被点名的那台**
 // daemon 连接上，编码成 wire 的 Notification.account_lease_revoked{provider_keys}：别的
 // 机器收不到它（下一条同步信号先到），浏览器 / 桌面端的客户端连接也收不到。Devices 为空
 // 是「账号下每一台」。

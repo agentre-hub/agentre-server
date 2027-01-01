@@ -1,10 +1,9 @@
 package migrations
 
-// deviceBaseline 是首发基线之一：设备领域（设备、令牌、Device Flow 状态机、情况上报、
-// 端口转发前缀、本机路径清单）。通用约定见 202612010101_account_baseline.go。
+// deviceBaseline 建设备领域的表：设备、令牌、Device Flow 状态机、情况上报、端口转发前缀、
+// 本机路径清单。通用约定见 202612010101_account_baseline.go。
 //
-// devices.parent_device_id 与 idx_devices_parent 曾由补丁迁移加列加索引，这里直接写进
-// 建表语句：0 表示没有上级（Device Flow 授权出来的设备与桌面代签的子设备之外都是 0）。
+// devices.parent_device_id 为 0 表示没有上级：只有桌面代签的子设备不是 0。
 
 var deviceBaseline = baseline{
 	id: "202612010102",
@@ -35,7 +34,7 @@ var deviceBaseline = baseline{
 		// 重新配对都会把用户改的名字原样覆盖回去——同一台电脑上的多个桌面端因此在账号里是
 		// 一串一模一样的主机名，用户想撤销其中一台时分不清该点哪个。
 		`
-		CREATE TABLE devices (
+		CREATE TABLE IF NOT EXISTS devices (
 		  id                bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
 		  user_id           bigint NOT NULL,
 		  name              varchar(255) NOT NULL,
@@ -66,7 +65,7 @@ var deviceBaseline = baseline{
 		//
 		// access_expires_at 是这一行签发的 access token 失效的时刻（unix 毫秒）。签发时
 		// 按当时生效的访问令牌有效期算好写进来，判定只读它：之后把设置改大或改小，都只
-		// 影响之后新签发的令牌（规格 2026-12-03「设置」）。
+		// 影响之后新签发的令牌。
 		//
 		// idx_dtokens_device_active 把 revoked_at 放进键里代替 PG 的
 		// `WHERE revoked_at = 0`，理由同 devices：一条复合索引就能服务查询，不必为此加
@@ -79,7 +78,7 @@ var deviceBaseline = baseline{
 		// 走（CleanupDeviceTokens），没有任何一条路径顺着它往回走。真要做轮换链审计时，
 		// 它要连同读取点一起加回来。
 		`
-		CREATE TABLE device_tokens (
+		CREATE TABLE IF NOT EXISTS device_tokens (
 		  id                  bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
 		  device_id           bigint NOT NULL,
 		  access_token_hash   varchar(64) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT '',
@@ -118,7 +117,7 @@ var deviceBaseline = baseline{
 		// 这条路径是设备每 5 秒一次的轮询和 approve/deny 两条 UPDATE，没有索引就是全表扫，
 		// 而全表扫的 UPDATE 在 InnoDB 下还会把 next-key 锁铺满整张表。
 		`
-		CREATE TABLE device_flow_codes (
+		CREATE TABLE IF NOT EXISTS device_flow_codes (
 		  id                  bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
 		  device_code         varchar(64) COLLATE utf8mb4_0900_bin NOT NULL,
 		  user_code           varchar(16) COLLATE utf8mb4_0900_as_ci NOT NULL,
@@ -154,7 +153,7 @@ var deviceBaseline = baseline{
 		//     max_allowed_packet 的上限。json 列不能带字面量默认值，写入方每次都给整份。
 		//   - reported_at 是 server 收到这份上报的时刻（Unix 毫秒），不是设备的探测时刻。
 		`
-		CREATE TABLE device_facts (
+		CREATE TABLE IF NOT EXISTS device_facts (
 		  id          bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
 		  user_id     bigint NOT NULL,
 		  device_id   bigint NOT NULL,
@@ -180,7 +179,7 @@ var deviceBaseline = baseline{
 		//   - uk_pfl_device_mapping 服务幂等分配——「每条映射一个固定前缀」靠它实现：
 		//     第一次调用插入新行，之后的调用查到已有行直接复用，不会生成第二个前缀。
 		`
-		CREATE TABLE port_forward_links (
+		CREATE TABLE IF NOT EXISTS port_forward_links (
 		  id          bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
 		  prefix      varchar(12) COLLATE utf8mb4_0900_bin NOT NULL,
 		  user_id     bigint NOT NULL,
@@ -192,7 +191,7 @@ var deviceBaseline = baseline{
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
 		// ── device_local_paths（每台设备上报的本地路径清单）──
 		`
-		CREATE TABLE device_local_paths (
+		CREATE TABLE IF NOT EXISTS device_local_paths (
 		  id              bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
 		  user_id         bigint NOT NULL,
 		  device_id       bigint NOT NULL,

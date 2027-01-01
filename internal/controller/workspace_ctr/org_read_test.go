@@ -12,7 +12,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
-// 组织面读端点的 controller 层（规格 2026-08-18「server 端的组织管理面」）：
+// 组织面读端点的 controller 层：
 // 浏览器仅凭会话就要读到索引与详情的全部材料。
 
 // 索引与详情一次取回：空部门照常在场、父子关系读得到、Agent 带着详情要编辑的
@@ -36,7 +36,7 @@ func TestOrgChart_ServesDepartmentsAndAgentsForBrowserSession(t *testing.T) {
 				EngineProfileSyncID: "ep-1",
 				ExecConstraint:      syncwire.ExecConstraintPayload{Mode: "devices", Devices: []string{"fp-online"}},
 				SkillGrantsRuntime:  "codex", SkillGrantsJSON: `{"granted":["web-search"]}`,
-				// 存着的模型 / 力度覆盖（规格 2026-12-10）。
+				// 存着的模型 / 力度覆盖。
 				MemberOverride: syncwire.MemberOverride{
 					Model:           &syncwire.ModelOverride{Source: "provider", ProviderKey: "prov-1", ModelKey: "mk-2"},
 					ReasoningEffort: "high",
@@ -94,7 +94,7 @@ func TestOrgChart_ServesDepartmentsAndAgentsForBrowserSession(t *testing.T) {
 				} `json:"exec_constraint"`
 				SkillGrantsRuntime string `json:"skill_grants_runtime"`
 				SkillGrantsJSON    string `json:"skill_grants_json"`
-				// 存着的模型 / 力度覆盖（规格 2026-12-10）：引用全是字符串，不是数字 id。
+				// 存着的模型 / 力度覆盖：引用全是字符串，不是数字 id。
 				ModelOverride *struct {
 					Source      string `json:"source"`
 					ProviderKey string `json:"provider_key"`

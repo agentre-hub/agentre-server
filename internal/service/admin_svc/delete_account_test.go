@@ -261,7 +261,7 @@ func TestDeleteAccount_GivenThePurgeFails_ThenTheTransactionRollsBack(t *testing
 }
 
 // 删除提交之后叫每个副本立即复查这个账号已经建好的连接（中继、端口转发），不等下一次
-// 心跳（规格「删除账号」：断开其全部连接）。信号排在清闸门缓存之后、在事务之外：各副本
+// 心跳（断开其全部连接）。信号排在清闸门缓存之后、在事务之外：各副本
 // 收到就去问闸门，先发信号的话问到的还是缓存里那条「可用」。
 func TestDeleteAccount_GivenItCommits_ThenEveryReplicaIsToldToRecheckTheAccountsConnections(t *testing.T) {
 	f := newDeleteFixture(t)

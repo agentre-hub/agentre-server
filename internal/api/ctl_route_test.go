@@ -17,7 +17,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
 )
 
-// agrctl 资源接口（spec 2026-09-22「server 执行者」）只认设备 Bearer：没有凭据、或只
+// agrctl 资源接口只认设备 Bearer：没有凭据、或只
 // 拿着浏览器会话 cookie 的请求一律 401；设备令牌能打到它（不是「没有这条路由」的 404）。
 func TestRouter_CtlResourcesAcceptsOnlyDeviceBearer(t *testing.T) {
 	testMux := muxtest.NewTestMux()
@@ -44,8 +44,8 @@ func TestRouter_CtlResourcesAcceptsOnlyDeviceBearer(t *testing.T) {
 	require.NotEqual(t, http.StatusUnauthorized, code)
 }
 
-// `agrctl send` 不再经过 server：控制台会话里的 send 由会话所在的那台 agentred 执行
-// （规格 2026-11-25 决策 12）。/v1/ctl/send 因此是一条不存在的路由 —— 设备令牌也打不到
+// `agrctl send` 不经过 server：控制台会话里的 send 由会话所在的那台 agentred 执行。/v1/ctl/send
+// 因此是一条不存在的路由 —— 设备令牌也打不到
 // 它，答的是普通 404，不是 421、也不是资源接口。
 func TestRouter_CtlSendPathIsGone(t *testing.T) {
 	testMux := muxtest.NewTestMux()

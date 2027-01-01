@@ -174,7 +174,6 @@ interface WorkspaceAgent {
   engine?: { sync_id: string; runtime: string };
   /**
    * 成员这一层之后实际跑的模型 / 力度（成员覆盖 > 引擎配置，覆盖的固定模型失效时已回落）。
-   * 老服务端没有这两个键：缺席时退回引擎配置自身的值。
    */
   effective_model?: {
     provider_key?: string;
@@ -202,21 +201,22 @@ function permissionRequestIds(frames: readonly SessionEventFrame[]): string[] {
 }
 
 /**
- * 会话详情视图的导航形态（任务 5 重构边界）：
+ * 会话详情视图的导航形态：
  *   - "page"：整屏形态（移动端 `/chat/:conversationId`）。包 AppShell（TopBar 标题 +
  *     SideNav），带返回行（返回列表 + 机器名与在线状态）。
  *   - "embedded"：桌面 Chat 右栏嵌入形态。不包 AppShell、无返回行；只渲染真实详情
- *     （标题/状态/转录/审批/Composer），由外层容器给尺寸。保存 / 删除两端都不在这里——它们的入口在索引的行上（决策 5 / 11）。
+ *     （标题/状态/转录/审批/Composer），由外层容器给尺寸。保存 / 删除两端都不在这里——它们的入口在索
+ *     引的行上。
  */
 export type SessionDetailViewForm = "page" | "embedded";
 
 export interface SessionDetailViewProps {
   /** 目标设备（agentred）在账号下的 id；null = 已移除，没有可连的设备。 */
   deviceId: number | null;
-  /** 这条对话的身份，全局唯一（决策 1）。URL、索引行与镜像都拿它寻址。 */
+  /** 这条对话的身份，全局唯一。URL、索引行与镜像都拿它寻址。 */
   conversationId: string;
   /**
-   * 这条对话的**发起端**指纹。它不再是身份的一半，但仍是请求参数：wire 的
+   * 这条对话的**发起端**指纹。它不是身份的一部分，但仍是请求参数：wire 的
    * `ResolveSessionPeer` 省略它就是「调用方自己的对端」。索引行直接知道它
    * （/v1/agent-sessions 的 peer_fingerprint），传进来就省掉一次认领。
    */
@@ -318,7 +318,7 @@ export interface SessionDetailViewProps {
    */
   onMarkedRead?: (conversationId: string, lastReadAt: number) => void;
   /**
-   * 手机整屏：页头 ⋯「对话信息」弹层里的「删除」（规格 2026-11-05：长按菜单的每一项
+   * 手机整屏：页头 ⋯「对话信息」弹层里的「删除」（长按菜单的每一项
    * 在别处都有看得见的入口，删除的那一处是对话页 ⋯）。确认层与删除本身归宿主（与
    * 列表行同一个）；不给就不摆。桌面页头不读它。
    */
@@ -326,17 +326,13 @@ export interface SessionDetailViewProps {
 }
 
 /**
- * 可复用真实会话详情视图：attach + 按 seq 游标补齐（origin 原样带回 R4/R6）、
- * 实时事件、待审批/提问决策（R10）、发新消息（R9）、七类不可达状态（R11）都在这
- * 一份实现里，路由页与桌面右栏共用，不回退。
+ * 可复用真实会话详情视图：attach + 按 seq 游标补齐（origin 原样带回）、
+ * 实时事件、待审批/提问决策、发新消息、七类不可达状态都在这
+ * 一份实现里，路由页与桌面右栏共用。
  *
- * 详情头部对齐正式画板（X9Mjl/uqEha 的 DetailHeader）：标题 + 状态标记 + 机器 meta。
- * 画板中无协议支持的「分享链接」、文件改动面板、自动挂起倒计时、权限模式、会话轮次、
- * 快速提示词一律不渲染（规格「任务必要性 + 真实能力」双重判定）。
- *
- * 「more」那颗按钮曾经也在这份不渲染的名单上，同一条理由：点开全是灰项不如不摆。
- * 现在它摆了 —— 因为菜单里终于有了一条不需要任何协议支持的真项目（复制会话号，
- * 见 SessionDetailHeader）。名单上其余几样仍然成立，判据没有松动。
+ * 详情头部：标题 + 状态标记 + 机器 meta。
+ * 无协议支持的「分享链接」、文件改动面板、自动挂起倒计时、会话轮次、
+ * 快速提示词一律不渲染。
  */
 export default function SessionDetailView({
   deviceId,
@@ -362,7 +358,7 @@ export default function SessionDetailView({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const isPage = form === "page";
-  // 移动端的整屏形态走沉浸：壳的顶栏与底部 tab 都不画，头部合成一层（决策 3）。
+  // 移动端的整屏形态走沉浸：壳的顶栏与底部 tab 都不画，头部合成一层。
   const isMobile = useIsMobile();
   const immersive = isPage && isMobile;
 
@@ -382,7 +378,7 @@ export default function SessionDetailView({
   const [projects, setProjects] = useState<ProjectNode[]>([]);
   /**
    * 两份名单各自最近一次读失败的原值（成功即清）。只给恢复信号看：网络回来、回前台、
-   * 通道重连时失败的那份自己再取一次（规格 2026-11-25 K3），名字随之补上。
+   * 通道重连时失败的那份自己再取一次，名字随之补上。
    */
   const [agentsError, setAgentsError] = useState<unknown>(null);
   const [projectsError, setProjectsError] = useState<unknown>(null);
@@ -411,14 +407,14 @@ export default function SessionDetailView({
     initialModelNote ?? null,
   );
   /**
-   * 这个后端支不支持会话级思考力度（执行端自报的能力位，规格 2026-09-01 决策 6）。
+   * 这个后端支不支持会话级思考力度（执行端自报的能力位）。
    * 为假时整颗控件不渲染 —— 不置灰、也不解释一个用户改不了的事实。
    */
   const [supportsReasoningEffort, setSupportsReasoningEffort] = useState(false);
   /**
-   * 这个后端停不停得下一轮（同一份能力应答，规格 2026-11-06 A2 决策）。三态：
+   * 这个后端停不停得下一轮（同一份能力应答）。三态：
    * 只有 `false`（执行端明确报告停不了）才收起两处停止键；`null` = 还没问到 / 问不到，
-   * 维持一直以来的样子——照旧摆着。
+   * 照旧摆着。
    */
   const [abortSupport, setAbortSupport] = useState<boolean | null>(null);
   /** 用户这一次选的力度；null = 还没选过，按落库那一份显示。 */
@@ -429,7 +425,7 @@ export default function SessionDetailView({
   );
   /**
    * 两台都没写成时的原因。这才是控件自己的失败，交给共享 Picker 的
-   * `errorText`，让它出现在弹层底部的错误行里（spec「失败与恢复」），
+   * `errorText`，让它出现在弹层底部的错误行里，
    * 不进旁边那条如实说明的 sibling note。
    */
   const [reasoningEffortError, setReasoningEffortError] = useState<
@@ -437,7 +433,7 @@ export default function SessionDetailView({
   >(null);
   const [summary, setSummary] = useState<SessionSummary | null>(null);
   /**
-   * 装载那一遍的执行端清单答过没有、答的是什么（弱网决策 10）。
+   * 装载那一遍的执行端清单答过没有、答的是什么。
    *
    * 清单与镜像转录并行去问，两边谁先回来都行；游标对齐、attach 与补齐要两边都答过
    * 才跑（见 attach effect）。所以清单的答复要先存下来等镜像，而不是在同一趟异步
@@ -445,10 +441,10 @@ export default function SessionDetailView({
    *
    * 记着是在**哪一个客户端**上问的：通道在 ready 之前换了客户端，上一个客户端答的
    * 那一份不算数（origin 与游标都是那条连接上的账）。连接一断就作废（见中继 hook
-   * 之后那一段渲染期重置）——与从前一样，重连回来从清单起整趟再走一遍。
+   * 之后那一段渲染期重置）——重连回来从清单起整趟再走一遍。
    *
    * `summary` 不能顶这一格：清单里没有这一条时 summary 如实是 null，而「还没答」
-   * 与「答了但没有」对发送是两回事——前者排队等它，后者是「还没发出去」（决策 11）。
+   * 与「答了但没有」对发送是两回事——前者排队等它，后者是「还没发出去」。
    */
   const [listed, setListed] = useState<
     | {
@@ -466,7 +462,7 @@ export default function SessionDetailView({
    *
    * 与 summary 分开存，不合成一个：中继的摘要是执行端此刻的实况，镜像那一行是账号
    * 里记下的上一次。合成一个的话，两条 effect 谁后落地谁说了算，机器在线时头部会
-   * 被一份旧快照盖回去。分开之后先后次序不再要紧 —— 渲染时永远实况优先（identity）。
+   * 被一份旧快照盖回去。分开之后先后次序不要紧 —— 渲染时永远实况优先（identity）。
    */
   const [mirrorSummary, setMirrorSummary] = useState<SessionSummary | null>(
     null,
@@ -498,14 +494,14 @@ export default function SessionDetailView({
    */
   const [history, setHistory] = useState({ settled: false, loaded: false });
   /**
-   * 本机存着的那一页（规格 2026-11-25 决策 A1 对话部分）画出来了没有、新的到了没有。
+   * 本机存着的那一页画出来了没有、新的到了没有。
    *
    * 最近打开的 30 条对话各存一页（`transcriptCache`）：点进来先画它，镜像那一页到了
    * 再按 seq 合并（见镜像那只 effect）。`fresh` = 镜像那一页已经到了；在那之前
-   * （以及中继补齐落定之前）手机页头说「同步中」（A5）。
+   * （以及中继补齐落定之前）手机页头说「同步中」。
    *
    * `permissionIds` 是这一页里那几条工具审批：本地停在待审批卡上时，那台机器是不是
-   * 还在等要问过才知道，问到之前停靠条置灰（d9）。
+   * 还在等要问过才知道，问到之前停靠条置灰。
    *
    * 按 sid 记：右栏换对话是同实例换 props，上一条的这一格不能漏到下一条上。
    */
@@ -530,7 +526,7 @@ export default function SessionDetailView({
      */
     pageSize: number;
   } | null>(null);
-  /** 从这台机器补齐失败（此前是 catch {} 静默吞掉的）。 */
+  /** 从这台机器补齐失败。 */
   const [catchUpFailed, setCatchUpFailed] = useState(false);
   /**
    * 已经看着几轮落定了。0 = 装载之后还没有过轮次边界。
@@ -546,7 +542,7 @@ export default function SessionDetailView({
     null,
   );
   /**
-   * 别的对端发起的会话（R4：清单列的是这台机器上的**全部**会话）在 daemon 上的键是
+   * 别的对端发起的会话（清单列的是这台机器上的**全部**会话）在 daemon 上的键是
    * (发起端指纹, 会话 id)。清单在 summary.peerFingerprint 上交出这个 origin，此后
    * 每一次 attach / pull / 控制请求与 runtime.run 都要原样带回 —— 省略即
    * 「调用方自己的对端」，操作的会是本浏览器名下那条同号空会话。
@@ -555,7 +551,7 @@ export default function SessionDetailView({
   /** 输入框的整条草稿句柄：排队消息撤回、恢复时往里放。 */
   const composerHandleRef = useRef<ChatComposerHandle | null>(null);
   /**
-   * 已经为哪一条对话记过「读到这里」了。键就是 `conversation_id`（决策 1）。
+   * 已经为哪一条对话记过「读到这里」了。键就是 `conversation_id`。
    * 同一条重渲染不再记一次；换一条才再记。
    */
   const markedReadRef = useRef<string | null>(null);
@@ -608,13 +604,13 @@ export default function SessionDetailView({
   // react-hooks/refs —— 规则看不出成员访问取到的是 ref 对象本身还是它的值。
   const { scrollRef } = scrollback;
   /**
-   * 转录里点开的文件预览（规格 2026-09-08）。标签状态住在宿主，取数经中继。
+   * 转录里点开的文件预览。标签状态住在宿主，取数经中继。
    *
    * `previewFileRef` 让端口对象不必随 cwd / 连接状态重建：能不能预览是**点下去
    * 那一刻**的事实，由 ref 后面这个函数当场回答。答 false 时包不会开面板。
    */
   const preview = useFilePreviewTabs();
-  // 移动端预览是整屏一层、占一条 history（决策 2、4）；桌面照旧是 420 右栏。
+  // 移动端预览是整屏一层、占一条 history；桌面照旧是 420 右栏。
   const previewLayer = useFilePreviewLayer({
     enabled: isMobile,
     activePath: preview.activePath,
@@ -738,7 +734,7 @@ export default function SessionDetailView({
     removedLabel?.text ?? (device ? deviceDisplayName(device) : undefined);
 
   /**
-   * 这条通道声明的目标（决策 11 的入口分流）。
+   * 这条通道声明的目标。
    *
    * 账号里**有**这条对话（宿主递下来那一行，或本页自己认出来的那一行）时按对话寻址
    * ——服务端查名单解析出承载它的机器，这一页全程不需要知道那是哪一台。账号里没有
@@ -749,14 +745,14 @@ export default function SessionDetailView({
    * 如何都要问一次，等它一个往返比猜一次再改口干净。
    *
    * 但「认领落定」说的是**这条对话在不在账号里**有了答案，不是「转录读回来了」。
-   * 这两件事此前共用 `history.settled` 一格，而它要等 `/v1/agent-sessions/transcript`
-   * 整趟回来才翻真 —— 账号那一行早在这之前就到手了（宿主直接递下来的话渲染期就有）。
-   * 于是每切一条对话都白等一趟 HTTP 才开始连，而 `deriveSessionViewStatus` 把「目标
+   * 后者要等 `/v1/agent-sessions/transcript`
+   * 整趟回来（`history.settled`）—— 账号那一行早在这之前就到手了（宿主直接递下来的话渲染期就有）。
+   * 拿它当门就是每切一条对话都白等一趟 HTTP 才开始连，而 `deriveSessionViewStatus` 把「目标
    * 还没定下来」读作 connecting，头部整段摆着一枚转圈的芯片和一条扫过底边的进度条，
-   * 说着一件此刻根本没在发生的事（联调机上实测 120ms）。所以答得出的时候就走：
+   * 说着一件此刻根本没在发生的事。所以答得出的时候就走：
    * 账号里有这一行是**肯定**的答案，不会再被那一趟转录改口。
    *
-   * 排序因此翻了过来 —— 只有「按机器寻址」那一支还等 `history.settled`：它是**否定**
+   * 只有「按机器寻址」那一支等 `history.settled`：它是**否定**
    * 的答案（账号里没有这一行），而否定要等那一趟真的问完才成立。
    *
    * 补齐的先后不受影响：attach 那只 effect 自己也守着 `history.settled`（镜像那一段
@@ -789,13 +785,13 @@ export default function SessionDetailView({
    *     daemon 把用户自己那句话回声回来,拿它撤占位等于对端还没说话就把三点熄了,而
    *     这一轮再没有别的东西能重新点亮它。
    *
-   * 后者此前只接在持久那一路上,而助手开口的第一帧**几乎总是预览帧** —— 一段两千多
-   * 字的思考,从第一个 token 到那一块定稿隔着十几秒。这十几秒里屏幕上是**两条**助手
-   * 消息:上面那条正逐字长出思考,下面那条空占位转着三点、还挂着这一轮的耗时。用户
-   * 看到的就是「一次回复分成了两个气泡,而上面那个好像还在写」。
+   * 后者两路都要接:助手开口的第一帧**几乎总是预览帧** —— 一段两千多
+   * 字的思考,从第一个 token 到那一块定稿隔着十几秒。只接持久那一路,这十几秒里屏幕上是**两条**助手
+   * 消息:上面那条正逐字长出思考,下面那条空占位转着三点、还挂着这一轮的耗时,
+   * 看起来就是「一次回复分成了两个气泡,而上面那个好像还在写」。
    *
-   * 转录本来就把两级喂进同一个投影器(`framesForProjection`),这里只是让判据接到
-   * 同一份输入上,而不是各认各的一路。
+   * 转录把两级喂进同一个投影器(`framesForProjection`),判据也接到
+   * 同一份输入上,不各认各的一路。
    */
   const noteFrameArrived = (frame: SessionEventFrame) => {
     liveTurn.noteFrame((frame.event as { kind?: string } | undefined)?.kind);
@@ -807,7 +803,7 @@ export default function SessionDetailView({
    * 排着的那几条此刻已经进转录了。可能先于应答与队列快照到。
    *
    * 预览与持久两路都要认:agentred 的「取走了」**只走预览帧**(fanout 一律
-   * Preview: true,持久那一份落成转录里的一行 user_message,不再是 steer_consumed)。
+   * Preview: true,持久那一份落成转录里的一行 user_message,不是 steer_consumed)。
    */
   const noteDeliveredFrame = (f: { event?: unknown }) => {
     const kind = (f.event as { kind?: string } | undefined)?.kind;
@@ -849,14 +845,13 @@ export default function SessionDetailView({
           );
         /*
             回声 = 一轮开起来了。`user_message` 是 daemon 在「开新一轮」事件流开头
-            注入的发起方标记(R18),不是转录里随便一条用户消息。
+            注入的发起方标记,不是转录里随便一条用户消息。
 
             这一屏未必是发送方:同一个账号的两个窗口(或桌面与手机)都上过这条会话
-            时,daemon 把这一轮的事件**扇给两边**,而「有一轮跑起来了」此前只有发送
-            方自己知道 —— `turnActive` 转真的另外两条路都不成立:起始通知只在**自主
+            时,daemon 把这一轮的事件**扇给两边**。旁观的那个窗口要靠它才知道有一轮
+            跑起来了:起始通知只在**自主
             续轮**时发(daemon 的 forwardAutonomousTurn),别人一次普通的 runtime.run
-            什么都不发;attach 那一刻的清单快照说的是打开这一屏的那一瞬。于是旁观的
-            那个窗口从按下发送到回复到齐全程一动不动,回复就那么突然冒出来。
+            什么都不发;attach 那一刻的清单快照说的是打开这一屏的那一瞬。
 
             **只认实时帧**(ready 之后):补齐会把历史里的每一轮都回放一遍,拿回放去
             点亮等于刚打开一条闲置会话就闪一下 Running。ready 之前那一段自有归宿 ——
@@ -881,7 +876,7 @@ export default function SessionDetailView({
       if (f.conversationId === sid) noteDeliveredFrame(f);
       // 审批/提问事件到达时刷新待决策:DecisionPanel 的数据源是 pendingWaiters,
       // 不是事件流 —— 不主动重拉,审批卡就永远不出现(fake runtime 阻塞在审批上,
-      // run 不会结束,onRunResultDone 那一条刷新路径到不了;R10)。
+      // run 不会结束,onRunResultDone 那一条刷新路径到不了)。
       if (kind === "tool_permission_request" || kind === "ask_user_question") {
         decisions.requestWaitersRefresh();
       }
@@ -964,8 +959,8 @@ export default function SessionDetailView({
       decisions.requestWaitersRefresh();
     },
     onTurnStarted: () => {
-      // 客户端要的那一轮开始了(wire 2026-09-02 新增)。此前这一路一个信号都没有:
-      // **别的端**在这条会话上发消息时,这一屏只看得到轮次结束,整轮里头部都是
+      // 客户端要的那一轮开始了。少了这一路,**别的端**在这条会话上发消息时,
+      // 这一屏只看得到轮次结束,整轮里头部都是
       // 灰的、「停止」也摆不出来。
       //
       // daemon 把它扇给这条会话的**全部**订阅者,发起方自己也在里面,而补齐还会
@@ -997,18 +992,17 @@ export default function SessionDetailView({
   // 断线原因探测排在中继之后：它看的正是中继吐出来的 relayState。
   useReconnectProbe(target.probe, deviceId, relayState, relayTarget !== null);
 
-  // 清单的答复属于**那一条**连接：断了就作废，重连回来装载那一遍从清单起整趟重走
-  // （与从前清单、attach、补齐写在同一趟里时一样）。渲染期重置，理由同上面换目标
-  // 那一段：effect 里禁 setState。
+  // 清单的答复属于**那一条**连接：断了就作废，重连回来装载那一遍从清单起整趟重走。
+  // 渲染期重置，理由同上面换目标那一段：effect 里禁 setState。
   if (listed !== null && relayState !== "connected") setListed(null);
 
   // 流式尾巴也只属于那一条连接：断线时没定稿的那半截不留着——重连后新增量接在它后面，
-  // 中间缺的那一段永远补不上（W28）。定稿的转录由补齐照常接回。
+  // 中间缺的那一段永远补不上。定稿的转录由补齐照常接回。
   if (previewTail.length > 0 && relayState !== "connected") setPreviewTail([]);
 
   /*
-    读不到清单（session.list 超时 / 报错）之后的退避重问（W16）。此前失败的那一格会一直
-    挂到 socket 下一次断开，而连接本身好好的——页面于是永远停在「读不到这条对话」。
+    读不到清单（session.list 超时 / 报错）之后的退避重问。不重问的话，失败的那一格会一直
+    挂到 socket 下一次断开，而连接本身好好的——页面永远停在「读不到这条对话」。
     2s 起、翻倍、30s 封顶；成功后计数归零。timer 回调里才写 state，effect 体内不写。
   */
   const listFailuresRef = useRef(0);
@@ -1109,12 +1103,10 @@ export default function SessionDetailView({
   );
 
   /**
-   * 历史从 server 镜像取 —— 机器在不在线都跑，这正是本轮的目的（规格「机器离线时
-   * 只读」）。
+   * 历史从 server 镜像取 —— 机器在不在线都跑。
    *
-   * 从前这里还要**认发起端**：镜像的身份键是 (发起端指纹, 那一端的会话号)，而 URL
-   * 上只有会话号，于是要逐级退让地猜。`conversation_id` 全局唯一之后这一整段没有
-   * 了——URL、索引行与镜像三处是同一个值，转录按它直取。
+   * `conversation_id` 全局唯一：URL、索引行与镜像三处是同一个值，转录按它直取，
+   * 不需要认发起端。
    */
   useAliveEffect(
     (alive) => {
@@ -1123,7 +1115,7 @@ export default function SessionDetailView({
       localFramesRef.current = new WeakSet();
       mirrorRowRef.current = undefined;
       /*
-        本机那一页与镜像**并行**去读（A1）：本机的几毫秒就到，先画；镜像那一页到了
+        本机那一页与镜像**并行**去读：本机的几毫秒就到，先画；镜像那一页到了
         以它为准。镜像先到（或已经到了）就不再画本机那一页 —— 拿旧的盖新的。
       */
       let fresh = false;
@@ -1165,7 +1157,7 @@ export default function SessionDetailView({
           // 那时照旧自己认。
           const row = initialRow ?? (await fetchMirrorRow(sid));
           if (!alive()) return;
-          // 认领落空（端点抖动 / 账号里还没有这一行）不挡住读转录：那两件事现在
+          // 认领落空（端点抖动 / 账号里还没有这一行）不挡住读转录：那两件事
           // 各走各的，头部只是少一份替补摘要。
           if (row) {
             mirrorRowRef.current = row;
@@ -1271,9 +1263,7 @@ export default function SessionDetailView({
    * 把「这个账号读到这条对话为止」记到服务端，并把服务端盖回来的时刻交给宿主
    * （索引那一行的未读徽标在它手上）。
    *
-   * 身份就是 conversation_id 一个值（决策 1）——从前这里要按「索引行给的 → 机器
-   * 报的 → 镜像认出来的 → 这台机器」四格去凑发起端指纹，凑错就把已读记在一条账号
-   * 里不存在的对话上。时刻由服务端就地取，客户端的钟不可信。
+   * 身份就是 conversation_id 一个值，不需要发起端指纹。时刻由服务端就地取，客户端的钟不可信。
    *
    * 记不上不影响读这条对话：它只让「未读」那一档多留一条，比拿一次失败去打断阅读
    * 要好。所以这里既不重试也不报错面。
@@ -1296,12 +1286,12 @@ export default function SessionDetailView({
   /**
    * 打开即已读，**与中继无关**。
    *
-   * 这一发从前埋在下面那只 attach effect 里：门是 `relayState === "connected"`，而且
+   * 不能埋进下面那只 attach effect：那里门是 `relayState === "connected"`，而且
    * 还排在一次 `session.list` 往返**后面**。两道门都是那台机器的事，而已读只是 server
    * 上的一次写（身份是 conversation_id，时刻由服务端就地取）——机器离线时转录照样从
-   * 账号镜像读得到，已读却记不上：那条对话读完了仍一直亮着未读，刷新还在，侧栏那颗
+   * 账号镜像读得到，已读却记不上的话，那条对话读完了仍一直亮着未读，刷新还在，侧栏那颗
    * 角标里也一直垫着它。机器在线但这一次 `session.list` 失败（超时、会话已不在它那儿）
-   * 时同样漏记。
+   * 时同样会漏记。
    *
    * 所以只跟着 `sid` 走：这一屏认得出是哪条对话，就够记这一笔了。同一条只记第一次
    * （`markedReadRef`），此后每一轮落定时再补一次，见下面那只轮次边界的 effect。
@@ -1361,17 +1351,17 @@ export default function SessionDetailView({
   /**
    * 已连接 → 取会话摘要（装载那一遍的第一步）。
    *
-   * 与镜像转录**并行**（弱网决策 10）：两者没有数据依赖，从前排在 `history.settled`
-   * 之后只是写成了先后，弱网下就是白等一整趟 HTTP 才开始问机器。镜像那边只决定补齐
+   * 与镜像转录**并行**：两者没有数据依赖，排成先后在弱网下就是白等一整趟 HTTP
+   * 才开始问机器。镜像那边只决定补齐
    * 从哪儿接，这一份先回来就先存着（`listed`），attach effect 等两边都答过再走。
    *
    * 摘要先落地还有一层用处：输入框在握手完成时就能用，清单没回来之前的那一次发送排
-   * 着队（决策 11），等的就是这里的 `setSummary`。
+   * 着队，等的就是这里的 `setSummary`。
    */
   useAliveEffect(
     (alive) => {
-      // 不再挡 `ready`：重连之后清单的答复已作废（上面渲染期那一行），摘要要重问一次，
-      // 否则头部与在跑与否停在断线前那一刻（规格 E4「重连后重问清单」）。
+      // 不挡 `ready`：重连之后清单的答复已作废（上面渲染期那一行），摘要要重问一次，
+      // 否则头部与在跑与否停在断线前那一刻。
       if (!client || relayState !== "connected") return;
       if (listed?.client === client) return;
       const turnsStarted = ready ? turnsStartedRef.current : undefined;
@@ -1401,7 +1391,7 @@ export default function SessionDetailView({
   /*
     同一个客户端上重连：补齐由 RelayClient.reconnect 对 watched 会话做，它失败了只是
     吞掉（relayClient 的 catch），页面于是不知道——断线期间漏掉的终止帧补不回来，
-    「在跑」与三个点就永远挂着（W18）。这里在每次「重新连上」时自己再问一遍：正在飞的
+    「在跑」与三个点就永远挂着。这里在每次「重新连上」时自己再问一遍：正在飞的
     那一串会被复用，失败则出声，成功则收起上次的失败提示。换了客户端的那条路
     （reattachOnNewClient）自己已经会出声。
   */
@@ -1456,7 +1446,7 @@ export default function SessionDetailView({
     [client, listed, sid, turnActiveRef, turnsStartedRef, ownRunPending],
   );
 
-  // 清单 + 镜像都答过 → attach（显式接管）→ 按 seq 游标补齐转录（R6）。
+  // 清单 + 镜像都答过 → attach（显式接管）→ 按 seq 游标补齐转录。
   useAliveEffect(
     (alive) => {
       // 镜像历史先落地：它不走客户端的游标去重，补齐若抢在前面，同一段转录会被两条
@@ -1499,7 +1489,7 @@ export default function SessionDetailView({
           // 而重复由 `appendFrames` 按 seq 挡掉，洞没有任何东西补得上。
           //
           // 起点 0 与「游标未知」是两回事，不能拿真值把它跳过：镜像 0 帧（刚新建、
-          // 落库慢一拍，草稿页那 0.6 秒就是这一档）而共享客户端早已把 seq 1..4 消费完
+          // 落库慢一拍）而共享客户端早已把 seq 1..4 消费完
           // 时，游标停在 4、屏幕上一条都没有 —— 补齐只拉游标之后，首屏缺回复，刷新
           // （新客户端游标从 0 起）才回来。0 是个合法的起点，对齐照做。
           if (client.getCursor(sid, origin) !== mirrorSeqRef.current) {
@@ -1568,7 +1558,7 @@ export default function SessionDetailView({
           }
         } catch {
           // 补齐失败不打断重连（重连后会自动再走一遍 attach + catchUp），但**要出声**：
-          // 此前这里是空的 catch，页面就停在一条空转录上，用户读到的是「这条对话没说过
+          // 空的 catch 会让页面停在一条空转录上，用户读到的是「这条对话没说过
           // 话」，而事实是没读到。
           if (alive()) setCatchUpFailed(true);
         }
@@ -1598,16 +1588,16 @@ export default function SessionDetailView({
   /**
    * 一轮落定之后：把摘要重取一遍，并把已读推到这一轮之后。
    *
-   * **摘要**从前只在 attach 那一刻取一次、此后永不刷新，头部于是只有「在不在跑」
+   * **摘要**只在 attach 那一刻取一次的话，头部只有「在不在跑」
    * 这一维是活的，其余各维停在打开那一瞬。而 agentred 每次重启都会把非终态会话整批
-   * 标成 interrupted，于是一条打开时是中断态的对话，你在它上面跑完一轮之后头部又退
-   * 回红点的「已中断」，而账号镜像那一行早就是 idle 了 —— 同一条对话在左栏与头部同
-   * 时摆出两种颜色，而两边说的都是自己那份事实。
+   * 标成 interrupted，于是一条打开时是中断态的对话，在它上面跑完一轮之后头部又退
+   * 回红点的「已中断」，而账号镜像那一行已是 idle —— 同一条对话在左栏与头部同
+   * 时摆出两种颜色。
    *
-   * **已读**同理只在装载那一遍记过一次，而「未读」的判据是
-   * `last_message_at > last_read_at`：你正盯着它跑完的这一轮把活动时刻推到了那次已读
-   * 之后，左栏那一行于是当着你的面重新亮起「未读」。桌面端同一处的做法是 lastMessageAt
-   * 每推进一次就补记一次（`chat-panel` 的 mark-read effect），这一端缺的就是这一档。
+   * **已读**同理：「未读」的判据是
+   * `last_message_at > last_read_at`，你正盯着它跑完的这一轮把活动时刻推到了装载时那次已读
+   * 之后，不补记的话左栏那一行会当着你的面重新亮起「未读」。桌面端同一处的做法是 lastMessageAt
+   * 每推进一次就补记一次（`chat-panel` 的 mark-read effect）。
    *
    * 跟着轮次边界走而不是开一条定时轮询：这几维真变的时刻就是它 —— 生命周期落定、
    * 待决清单结算、标题在首轮之后才有。
@@ -1631,7 +1621,7 @@ export default function SessionDetailView({
     [turnEpoch, client, relayState, sid, markRead, askSummary],
   );
 
-  // 断线重连后刷新待决策：补齐只负责转录事件，pendingWaiters 需要重新拉一次（R10）。
+  // 断线重连后刷新待决策：补齐只负责转录事件，pendingWaiters 需要重新拉一次。
   // 取的是这一只函数而不是整只 decisions：后者每次渲染都是新对象，列进依赖会让这个
   // effect 每渲染跑一遍，待决清单被反复重拉。
   const { refreshWaiters } = decisions;
@@ -1674,10 +1664,10 @@ export default function SessionDetailView({
   });
 
   /*
-    换连接（规格 E3「换连接取票期间状态即为「连接中」，此时发送走排队」）：这条对话连上
+    换连接（取票期间状态即为「连接中」，此时发送走排队）：这条对话连上
     过之后又落回「连接中」——池子判死连接换 socket、页面「立即重试」——取票这一段里
     输入框照常可用、发送走与重连同一条排队路，连上只发一次。从没连上过的首拨不算：
-    那时排进去的是一个不知道会不会到的承诺（决策 6 只对重连排队）。
+    那时排进去的是一个不知道会不会到的承诺。
     「连上过」按 (did, sid) 记，换对话从头算（渲染期调整，不在 effect 里 setState）。
   */
   const [connectedOnce, setConnectedOnce] = useState({
@@ -1702,7 +1692,7 @@ export default function SessionDetailView({
 
   /*
     「正在连接 / 重连」满约 20 秒仍没连上：页头改口「连不上 · 立即重试」，页头下写
-    「下次自动重试 N 秒后」（E1）。只在这两档里成立——机器离线、401、版本不符各有各的
+    「下次自动重试 N 秒后」。只在这两档里成立——机器离线、401、版本不符各有各的
     话；连上或换了档立刻撤掉，下一段重新计时。
   */
   const unreachable = useDelayedFlag(
@@ -1786,11 +1776,11 @@ export default function SessionDetailView({
    *     亲手派发的（草稿页交出 `turnStartedAt` 的那一刻），这件事没有比此刻更确定
    *     的时候。
    *
-   * 交接那一段**必须**由后者一路兜到 attach 落定为止。此前这里兜底的是 `seeded`，
-   * 而它是个**渲染**判据（「投影出来的转录还是空的」）：第一帧一落地它就到期，而
+   * 交接那一段**必须**由后者一路兜到 attach 落定为止，不能拿 `seeded` 兜底：
+   * 它是个**渲染**判据（「投影出来的转录还是空的」），第一帧一落地它就到期，而
    * 第一帧恒早于补齐结束 —— daemon 把用户那句话回声回来是这一轮的第一帧，补齐还在
-   * 往返。中间那段空窗谁都不认账，于是三点、头上那颗点与「停止」一起熄掉再亮：
-   * 用户看到的就是「AI 生成中」闪了一下。
+   * 往返。中间那段空窗谁都不认账，三点、头上那颗点与「停止」会一起熄掉再亮，
+   * 看起来就是「AI 生成中」闪了一下。
    *
    * 落定认 `ready || catchUpFailed` 而不只是 `ready`：补齐失败时 `ready` 永远不为真，
    * 只认它的话这一格会一直亮着，而那时页面已经在说读不到了。
@@ -1846,7 +1836,7 @@ export default function SessionDetailView({
    *     交接过来的那一条（DraftSession 自己派发了 run，右栏换成详情时这一轮已经在
    *     跑）、以及轮次中途刷新页面 —— 两种情形下 attach 只把 `turnActive` 按
    *     session.list 的 lifecycleState 接回来，占位没有任何东西会去设。少了这一半，
-   *     用户对着自己刚发的那句话干等到助手开口为止（联调机上实测 88 秒）。
+   * 用户对着自己刚发的那句话干等到助手开口为止。
    *
    * 助手一开口两半同时落下：`opensAssistantMessage` 撤掉前者，后者的宿主变成那条
    * 助手消息。转录只在 `streaming` 也为真时才用它（见 Transcript 的 displayMessages）。
@@ -1861,9 +1851,9 @@ export default function SessionDetailView({
   /**
    * 头部认这条对话用的摘要：中继的实况优先，没有时退到账号镜像那一行。
    *
-   * 此前头部只认 summary，而它只有 session.list 一条来路 —— 机器一离线就永远是
-   * null，于是标题退成 `#<会话号>`、Agent 名与头像一并消失，转录明明就在下面。
-   * 账号镜像那一行本来就带着标题与 Agent 身份，不该丢在半路上。
+   * 只认 summary 不行：它只有 session.list 一条来路，机器一离线就永远是
+   * null，标题会退成 `#<会话号>`、Agent 名与头像一并消失，转录明明就在下面。
+   * 账号镜像那一行本来就带着标题与 Agent 身份。
    *
    * 只有「这条对话是谁」这一类用它。**控制**（停止那一轮）与**发送**照旧只认
    * summary：那两件事要的是执行端此刻的实况，一份离线快照回答不了。
@@ -1877,9 +1867,9 @@ export default function SessionDetailView({
     ? engineProfiles.find((profile) => profile.sync_id === engineProfileSyncID)
     : undefined;
   /**
-   * 「跟随 Agent」实际跟的值（规格 2026-12-10 决策 3）：成员覆盖 > 引擎配置，与新会话草稿、
+   * 「跟随 Agent」实际跟的值：成员覆盖 > 引擎配置，与新会话草稿、
    * agentred 这一轮同一口径。这里的引擎配置就是成员生效的那份（控制台看不到会话钉在另一份
-   * 配置上的情形：会话摘要里没有引擎钉，行为与以前相同）；服务端没带生效值时退回配置自身。
+   * 配置上的情形：会话摘要里没有引擎钉）；服务端没带生效值时退回配置自身。
    */
   const memberModel = sessionAgent?.effective_model;
   const boundProviderKey = memberModel
@@ -1943,8 +1933,8 @@ export default function SessionDetailView({
    * 两者皆空 = **跟随 Agent 绑定**、provider 非空 + model 空 = 该供应商当前默认、
    * 两者都非空 = 固定模型。
    *
-   * 此前这里在用户没选时**静默回落**到 engineProfile 的 provider/model，界面上与
-   * 「用户显式选了那个模型」完全一样——「继承」根本表达不出来。现在不回落：空就是
+   * 用户没选时**不**回落到 engineProfile 的 provider/model：那样界面上与
+   * 「用户显式选了那个模型」完全一样，「继承」根本表达不出来。空就是
    * 空，而空是一个用户可以主动选回去的显式项。
    *
    * 两台机器都报了值且不一致时以**发起端**为准：identity 就是「实况优先、否则镜像」，
@@ -1996,7 +1986,7 @@ export default function SessionDetailView({
   const lastUsedModel = lastUsedModelId(messages);
 
   /**
-   * 模型 pill 的 CLI 自带模型段（规格 2026-10-26）。列表问的是**承载这条会话的
+   * 模型 pill 的 CLI 自带模型段。列表问的是**承载这条会话的
    * 机器**；写入走 persistCLIModel 的两处写；与供应商目标互斥——这边选成了就把本地
    * 的供应商目标清回跟随（承载机那边已经一并清了）。
    *
@@ -2057,7 +2047,7 @@ export default function SessionDetailView({
     onOwnTurnStarted: () => liveTurn.beginTurn(Date.now()),
     // 「发送中」那一条的回声判据从这一刻的 seq 算起。只在发送那一刻读（提交后快照）。
     //
-    // 清单的高水位一并算进去：清单先回来就能发送（弱网决策 10），那时镜像那一段可能
+    // 清单的高水位一并算进去：清单先回来就能发送，那时镜像那一段可能
     // 还在路上、转录是空的。它后到时里面的旧用户消息 seq 都不超过清单那一刻执行端的
     // 高水位，不能被当成这一条的回声；这一条的回声只会在那之后。
     transcriptSeq: () => {
@@ -2068,7 +2058,7 @@ export default function SessionDetailView({
       return shown;
     },
     composerHandleRef,
-    // 「可能已送达」的那几条据它收起（K4）。
+    // 「可能已送达」的那几条据它收起。
     transcript: messages,
   });
 
@@ -2132,7 +2122,7 @@ export default function SessionDetailView({
   });
 
   /**
-   * 「发送中」那一条此刻还该不该摆（弱网决策 12）。
+   * 「发送中」那一条此刻还该不该摆。
    *
    * 让位的判据是**回声**：发送那一刻之后到的一帧 `user_message`（持久与预览两路都
    * 认，见 `framesForProjection`）—— 它就是这一条的正式版本，再摆一次就是同一句话
@@ -2458,8 +2448,8 @@ export default function SessionDetailView({
 
   /**
    * 这条对话叫什么。派生走 lib/sessionView 的 sessionTitle —— 索引与总览都走那一处，
-   * 详情页不另立一套：没有标题的会话叫「未命名对话」，这里此前却写死 `#<会话号>`，
-   * 同一条对话于是在列表里叫一个名字、点进去叫另一个。
+   * 详情页不另立一套：没有标题的会话叫「未命名对话」，否则
+   * 同一条对话会在列表里叫一个名字、点进去叫另一个。
    *
    * 摘要两条来路都还没落地时先用宿主给的那个名字（`initialTitle`：左栏那一行的
    * 标题、或草稿刚派发出去的第一句）—— 那一刻标题还没到，这个名字是现成的、也是对的。
@@ -2480,7 +2470,7 @@ export default function SessionDetailView({
   const resolvedAgent = identity?.agentSyncId
     ? (agents.find((a) => a.sync_id === identity.agentSyncId) ?? null)
     : null;
-  // 宿主没给种子时，本机那一页存着的 Agent 顶上（A1：名字也存在本机）。
+  // 宿主没给种子时，本机那一页存着的 Agent 顶上（名字也存在本机）。
   const agentSeed =
     initialAgent ?? (localPage?.sid === sid ? localPage.agent : undefined);
   const seededAgent =
@@ -2491,7 +2481,7 @@ export default function SessionDetailView({
   const agent = resolvedAgent ?? seededAgent;
 
   /**
-   * 存回本机（A1）：最近一页 —— 首屏那一页的帧数，实时到的帧把最老的挤出去（见
+   * 存回本机：最近一页 —— 首屏那一页的帧数，实时到的帧把最老的挤出去（见
    * savePage.pageSize）。更早的（往上翻读回来的）不存。停手 LOCAL_SAVE_DEBOUNCE_MS 才写；离开时（换对话、
    * 卸载）把还没写的那一次补上。
    *
@@ -2554,7 +2544,7 @@ export default function SessionDetailView({
   );
 
   /**
-   * 页头「同步中」（A5）：画的是本机那一页，镜像那一页还没到、中继也还没补齐。
+   * 页头「同步中」：画的是本机那一页，镜像那一页还没到、中继也还没补齐。
    * 两者任一到了就是新的。
    */
   const syncing = localPage?.sid === sid && !localPage.fresh && !ready;
@@ -2564,7 +2554,7 @@ export default function SessionDetailView({
    *
    * 两条来路各答各的，所以不是简单地跟着 identity 走：中继摘要上那一格是**发起端
    * 自己报的**（桌面端开的对话有，agentred 开的多半没有），镜像那一行上的是**服务端
-   * 按 cwd 与项目树就地判定的**（决策 12）。实况优先、空了退到镜像 —— 两边都空才是
+   * 按 cwd 与项目树就地判定的**。实况优先、空了退到镜像 —— 两边都空才是
    * 「这条对话不属于任何项目」。
    *
    * 解不出名字（项目树还没落地、或那个项目已不在账号里）时不摆这一维：拿 sync id
@@ -2602,10 +2592,9 @@ export default function SessionDetailView({
    * 排版。尺寸套包的 MESSAGE_AVATAR_CLASS 与行排版对齐。头部那一枚是 meta 行里的
    * 14px 小头像，由 SessionDetailHeader 按同一个 `agent` 自己画。
    *
-   * 此前这里是就地手搓的一枚方块，缺的正是包里那条兜底：**没设过颜色**的 Agent
+   * 不能就地手搓：**没设过颜色**的 Agent
    * （同步载荷里根本没有 avatar_color，桌面端不逼用户选色）拿不到 backgroundColor，
-   * 方块透明、白字落在深色底上 —— 看着就是一枚黑方块，而同一个 Agent 在左栏索引
-   * 里是蓝的（那边一直走 AgentAvatar，缺色退回 agent-1）。
+   * 方块透明、白字落在深色底上 —— 看着就是一枚黑方块；AgentAvatar 缺色时退回 agent-1。
    */
   const rowAvatar = agent ? (
     <AgentAvatar
@@ -2704,10 +2693,9 @@ export default function SessionDetailView({
   /*
     三带：头部 / 转录 / Composer。
 
-    此前是一整块滚动区，头部、转录、审批、Composer 依次排下来共用一个
-    `overflow-y-auto`——转录一长，Composer 就跟着被卷出屏幕（量下来页面高 2145px、
-    视口 900px，输入框在折线以下 1245px）。要回复得先滚到底，而转录还在往下长，
-    等于永远追不上。现在头部与 Composer 各自 shrink-0 钉住，只有中间那一带滚。
+    不能是一整块滚动区（头部、转录、审批、Composer 依次排下来共用一个
+    `overflow-y-auto`）：转录一长，Composer 就跟着被卷出屏幕，要回复得先滚到底，
+    而转录还在往下长，等于永远追不上。头部与 Composer 各自 shrink-0 钉住，只有中间那一带滚。
   */
   const header = (
     <SessionDetailHeader
@@ -2756,7 +2744,7 @@ export default function SessionDetailView({
   );
 
   /**
-   * 手机上停靠到输入框位置的那条审批（规格 2026-11-05 决策 7）。转录与停靠区读的是
+   * 手机上停靠到输入框位置的那条审批。转录与停靠区读的是
    * 同一个结果：一处画了，另一处就不画。只读条占着那一位时（机器离线等）不停靠，
    * 待决照旧留在转录里看得见。
    */
@@ -2931,8 +2919,8 @@ export default function SessionDetailView({
             <RetryCountdownStrip nextRetryAt={nextRetryAt} />
           ) : null}
           {/*
-        设备名单读失败（规格 G1、W8）：只在头带下加一条横幅，转录与输入区原样留着——
-        此前它换掉整页，转录被吞。横幅在滚动区之外，转录上沿的渐隐碰不到它。
+        设备名单读失败：只在头带下加一条横幅，转录与输入区原样留着。
+        横幅在滚动区之外，转录上沿的渐隐碰不到它。
       */}
           {deviceError ? (
             <div
@@ -2950,7 +2938,7 @@ export default function SessionDetailView({
             </div>
           ) : null}
           {/*
-        分栏切在头带**之下**（设计源 agentre.pen 的 B1）：头带横跨整列，转录与
+        分栏切在头带**之下**：头带横跨整列，转录与
         输入带一起留在左栏，预览栏定宽 420 贴右。没有当前标签时右栏整个不渲染，
         转录自动回到全宽 —— 不另设一个「收起」状态。
       */}
@@ -2974,13 +2962,13 @@ export default function SessionDetailView({
               /*
                * 这枚点目前**只能**取账号侧那条设备记录，而它是慢节奏的。
                *
-               * 运行期实测（2026-09-08，把那台机器的 agentred 停掉）：内容区已经写着
-               * 「这台机器现在够不着」，这枚点仍然绿着，`machineOnline` 同样 90 秒没翻
-               * —— 两个候选来源都不反映「此刻读得到读不到」。唯一当场知道这件事的是
+               * 那台机器的 agentred 停掉后，内容区已经写着「这台机器现在够不着」，这枚点
+               * 仍会绿着，`machineOnline` 过 90 秒也不翻 —— 两个候选来源都不反映
+               * 「此刻读得到读不到」。唯一当场知道这件事的是
                * 面板自己那次 offline 失败，而那个事实在包内部，宿主拿不到。
                *
-               * 真正的修法是让共享面板用它自己的失败态点亮这枚点（跨仓一轮）；在那之前
-               * 这里如实保留账号视角，并把偏离记在验证报告里。
+               * 真正的修法是让共享面板用它自己的失败态点亮这枚点；在那之前
+               * 这里如实保留账号视角。
                */
               deviceOnline={device?.online}
               tabs={preview.tabs}

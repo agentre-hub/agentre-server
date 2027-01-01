@@ -26,12 +26,12 @@ import (
 )
 
 const (
-	// 上游推回状态（契约 C5）。
+	// 上游推回状态。
 	UpstreamResultNone   = "none"
 	UpstreamResultOK     = "ok"
 	UpstreamResultFailed = "failed"
 
-	// 上游失败分类码（契约 C5）。
+	// 上游失败分类码。
 	UpstreamErrDiverged   = "diverged"
 	UpstreamErrAuthFailed = "auth_failed"
 	UpstreamErrNetwork    = "network"

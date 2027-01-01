@@ -27,7 +27,7 @@ import (
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
-// 规格 2026-11-25「凭据 › agentred：按需租用」：agentred 用自己的设备凭据申请某个供应商的
+// agentred 用自己的设备凭据申请某个供应商的
 // 租约。server 只在这些条件**同时**满足时发放：设备类型为 agentred、未被移除、属于该账号；
 // 这台设备在该供应商的「谁能连到」范围内。租约 = key + 端点 + 30 分钟后的到期时刻。续租就是
 // 再申请一次，条件每次重判：设备移除、供应商删除时拒绝，改了 key 时给新值。

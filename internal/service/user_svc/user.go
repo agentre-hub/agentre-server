@@ -34,7 +34,7 @@ func SetBundledPluginEnsurer(e BundledPluginEnsurer) { defaultBundledPluginEnsur
 
 // uk_users_email_active、uk_user_identities_provider_uid：两个并发的同邮箱 /
 // 同 GitHub identity 首次登录都会走到路径 3（全新建号），必然有一个撞上这两个
-// 唯一键之一（要求 6）。两者都不是真正的错误——只是对方先提交，赢家已经把号建好
+// 唯一键之一。两者都不是真正的错误——只是对方先提交，赢家已经把号建好
 // 了——回查找路径重新走一遍就能拿到那一行。
 var retryableDuplicateKeys = []string{
 	"uk_users_email_active",
@@ -104,7 +104,7 @@ func (s *userSvc) findOrCreateFromGithubOnce(ctx context.Context, p GithubProfil
 
 	// 路径 1：identity 已存在。按 user_id 取账号行且不过滤状态——identity 行存在是被封
 	// 账号的常态，用会过滤 status=ACTIVE 的 Find 会把封禁行当成「不存在」返回 (nil, nil)，
-	// 调用方随后对 nil 解引用。这里改用 FindIgnoreStatus + Check，让封禁/其它不可用状态
+	// 调用方随后对 nil 解引用。这里用 FindIgnoreStatus + Check，让封禁/其它不可用状态
 	// 变成一个可辨认的错误，而不是悄悄丢账号。
 	if ident != nil {
 		u, err := user_repo.User().FindIgnoreStatus(ctx, ident.UserID)
@@ -131,14 +131,14 @@ func (s *userSvc) findOrCreateFromGithubOnce(ctx context.Context, p GithubProfil
 
 	// 路径 3：全新 user + 序列行 + identity（一个事务）。
 	//
-	// 注册规则只管新建账号（规格 2026-12-03「设置」）：路径 1、2 都是已有账号登录，
+	// 注册规则只管新建账号：路径 1、2 都是已有账号登录，
 	// 不受注册开关与域名名单影响。判定必须在开事务之前——被挡住就什么也不该写。
 	if err := checkRegistrationRules(ctx, p.Email); err != nil {
 		return nil, err
 	}
 
 	// 序列行紧随 user 行预建：
-	// 缺行的两个新账号并发首次取号会在 NextVersion 的回落分支上死锁（决策 20）。
+	// 缺行的两个新账号并发首次取号会在 NextVersion 的回落分支上死锁。
 	now := time.Now().UnixMilli()
 	display := p.DisplayName
 	if display == "" {
@@ -186,7 +186,7 @@ func (s *userSvc) findOrCreateFromGithubOnce(ctx context.Context, p GithubProfil
 	return newUser, nil
 }
 
-// checkRegistrationRules 判定这条「全新账号」登录是否被注册规则挡住（规格「设置」）。
+// checkRegistrationRules 判定这条「全新账号」登录是否被注册规则挡住。
 // 域名名单不区分大小写、精确匹配；空名单表示不限。
 func checkRegistrationRules(ctx context.Context, email string) error {
 	v := runtimesettings.Current()

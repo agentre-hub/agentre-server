@@ -1,5 +1,5 @@
-// Package personal_token_ctr 实现 /v1/personal-tokens*（规格 2026-11-25-agrctl-account-peer
-// 「个人 token 与范围」）。谁能管理 token 由 personal_token_svc 判，这里只搬运身份与映射形状。
+// Package personal_token_ctr 实现 /v1/personal-tokens*。谁能管理 token 由 personal_token_svc 判，这
+// 里只搬运身份与映射形状。
 package personal_token_ctr
 
 import (

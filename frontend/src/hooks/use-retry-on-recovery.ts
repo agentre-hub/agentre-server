@@ -4,7 +4,7 @@ import { ApiError } from "@/lib/api";
 import { subscribeRecovery } from "@/lib/recoverySignal";
 
 /**
- * 读失败之后，网络恢复 / 回前台 / 执行端通道重连时自动重试一次（规格 2026-11-25 K3）。
+ * 读失败之后，网络恢复 / 回前台 / 执行端通道重连时自动重试一次。
  *
  * `failure` 是这份读此刻的失败态：空值（null / undefined / false）= 没有失败，信号来了
  * 什么都不做。401 不重试——那是登出，由 api 层的全局处理清空并去登录页，再问一遍只会

@@ -12,8 +12,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
-// 项目一族写通道的 controller 层守卫（规格 2026-08-20「项目在 web 上成为一件可管理
-// 的事」）。判据与组织面那三族逐字同形：账号只由鉴权圈定、没提到的键不翻成零值、
+// 项目一族写通道的 controller 层守卫。判据与组织面那三族逐字同形：账号只由鉴权圈定、没提到的键不翻成零值、
 // 删只带标识。
 
 // 写入范围只由鉴权上下文圈定：请求体里那两个身份字段是伪造的，端点一个都不认。
@@ -37,7 +36,7 @@ func TestCreateProject_TakesAccountFromAuthContextAndIgnoresBodyIdentity(t *test
 	}, stub.orgInputs[0].Fields)
 }
 
-// 新建时不给父项目、不给路径都是正当的（决策 7）：路径根本不是项目的字段，
+// 新建时不给父项目、不给路径都是正当的：路径根本不是项目的字段，
 // 父项目不传即挂在根上。两者都不该被翻成一个空值送下去。
 func TestCreateProject_GivenOnlyAName_ThenNothingElseIsSentDown(t *testing.T) {
 	stub := &stubWorkspaceSvc{}
@@ -53,7 +52,7 @@ func TestCreateProject_GivenOnlyAName_ThenNothingElseIsSentDown(t *testing.T) {
 }
 
 // 请求没提到的键不能被翻成零值送下去——送下去就等于让服务端把它写空，
-// 而「不提」在这条通道上的含义是「别动它」。项目设置是即时保存（决策 8），
+// 而「不提」在这条通道上的含义是「别动它」。项目设置是即时保存，
 // 每次 blur 只提交改动的那一个字段，这条判据因此比别处更吃紧。
 func TestUpdateProject_SendsOnlyTheKeysTheRequestMentioned(t *testing.T) {
 	stub := &stubWorkspaceSvc{}
@@ -184,7 +183,7 @@ func TestProjectWrite_RejectsUnauthenticatedAndCSRFLess(t *testing.T) {
 }
 
 // 项目树的读侧：简介与成员都要到得了浏览器，成员一项带的是**这条成员关系自己的**
-// 同步标识（删成员按它定位）。路径仍然一个字段都没有（R19）。
+// 同步标识（删成员按它定位）。路径仍然一个字段都没有。
 func TestListProjects_CarriesDescriptionAndMembers(t *testing.T) {
 	stub := &stubWorkspaceSvc{projects: []workspace_svc.ProjectNodeView{
 		{
@@ -223,9 +222,9 @@ func TestListProjects_CarriesDescriptionAndMembers(t *testing.T) {
 	assert.Empty(t, got.Projects[1].Members, "没有成员的项目如实给空，不借别人的")
 }
 
-// ── 机器与路径（规格 2026-08-20「路径与 R19」）────────────────────────────────
+// ── 机器与路径────────────────────────────────
 
-// 读那一节：两类机器都带路径正文（规格 2026-08-21 决策 5），但只有 agentred 带
+// 读那一节：两类机器都带路径正文，但只有 agentred 带
 // `location_sync_id`——桌面端在同步组里没有那样一行，「移除」经中继喊它自己去做。
 func TestListProjectMachines_CarriesPathsForBothKindsButOnlyAgentredCanBeDeletedHere(t *testing.T) {
 	stub := &stubWorkspaceSvc{machines: []workspace_svc.ProjectMachineView{

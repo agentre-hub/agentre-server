@@ -52,13 +52,13 @@ function pluginApprovalMessage(
 
 describe("createServerTranscriptPorts 新端口与四选审批", () => {
   it.each([
-    ["Allow", true, "once"],
-    ["Always Allow This Session", true, "session"],
-    ["Always Allow", true, "always"],
-    ["Reject", false, "deny"],
+    ["Allow", "once"],
+    ["Always Allow This Session", "session"],
+    ["Always Allow", "always"],
+    ["Reject", "deny"],
   ] as const)(
-    "给定插件四选审批卡，当点「%s」，则把 allow=%s 与 decision=%s 传给 submitToolApproval",
-    async (label, allow, decision) => {
+    "给定插件四选审批卡，当点「%s」，则把 %s 传给 submitToolApproval",
+    async (label, decision) => {
       const submitToolApproval = vi.fn().mockResolvedValue(undefined);
       render(
         <Transcript
@@ -79,7 +79,6 @@ describe("createServerTranscriptPorts 新端口与四选审批", () => {
       await waitFor(() => expect(submitToolApproval).toHaveBeenCalledTimes(1));
       expect(submitToolApproval.mock.calls[0][0]).toMatchObject({
         requestId: "req-plug-1",
-        allow,
         decision,
       });
     },

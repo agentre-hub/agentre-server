@@ -11,9 +11,9 @@ import Org from "@/pages/Org";
 import type { OrgChartResponse } from "@/pages/org/types";
 
 /**
- * 审计第 10 项：Agent 详情里工具的控件在手机上太小。共享包的 OrgToolList 有 touch 档
+ * Agent 详情里工具的控件：共享包的 OrgToolList 有 touch 档
  * （✕ 44×44、授权视觉 28px 点按区 44px），宿主在手机上要把它打开。
- * 桌面不传 touch，保持原样。
+ * 桌面不传 touch。
  */
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
@@ -89,7 +89,7 @@ afterEach(() => {
   window.matchMedia = originalMatchMedia;
 });
 
-describe("Agent / 部门详情：描述与系统提示词输入 16px（I3、F8）", () => {
+describe("Agent / 部门详情：描述与系统提示词输入 16px", () => {
   it("手机上系统提示词与描述都是 16px（iOS 聚焦不放大），桌面仍是 12px", async () => {
     mockViewport(true);
     const { unmount } = renderAgent();

@@ -147,8 +147,7 @@ export interface DraftSessionProps {
 }
 
 /**
- * 新建对话页（规格 2026-12-23-home-redesign「新建对话页」；按钮的排布见
- * 2026-12-31-new-chat-options）：一条还没发第一句的对话。
+ * 新建对话页：一条还没发第一句的对话。
  *
  * 输入框就是会话详情那一个，Agent、项目、设备与模型都在它里面改，改哪一样都不动已写
  * 的内容。派发前不落任何东西：没有草稿会话、左栏也不多一行——它还不是一条会话。
@@ -327,10 +326,10 @@ export function DraftSession({
   /**
    * 屏幕上摆的那一份：重算期间**留着上一份**，只把这一带标成 busy。
    *
-   * 此前这里是 `settled ? plan : null`，而这一屏底下每一样都挂在它上面 —— 设备
-   * 那一行、项目 chip、模型 / 档位 / 力度三颗控件一起卸掉，`useRelayChannel` 的目标
+   * 不能是 `settled ? plan : null`：这一屏底下每一样都挂在它上面 —— 设备
+   * 那一行、项目 chip、模型 / 档位 / 力度三颗控件会一起卸掉，`useRelayChannel` 的目标
    * 也跟着变 null，连着的那台机器白断一次再连回来。换项目根本不换机器，一次往返里
-   * 整个右栏拆了重搭。
+   * 整个右栏会拆了重搭。
    *
    * 上一份仍然是**这个 Agent 在这台机器上**的答案，只是还没算进刚改的那一维；
    * 新的一份一到就整份换掉。换了 Agent 就不是了：另一个 Agent 的设备与引擎不能摆着。
@@ -354,12 +353,12 @@ export function DraftSession({
    * 开局就连上选中那台机器。
    *
    * 权限档位只能问执行端本人——服务端不掌握任何后端的档位集合，本站也不按
-   * backendType 猜（那正是详情页上一轮改掉的东西）。顺带把「这台机器其实连不上」
+   * backendType 猜。顺带把「这台机器其实连不上」
    * 提前到用户打字之前暴露，而不是等他写完一整句再说。
    *
    * 这条连接随后**就是**派发用的那一条：再开一条等于同一台机器上两条会话连接。
    */
-  // 按**机器**寻址（决策 11）：这条对话还不存在，服务端解析不出承载它的机器，
+  // 按**机器**寻址：这条对话还不存在，服务端解析不出承载它的机器，
   // 而机器正是用户刚在派发计划里选定的那一台。
   const { client, relayState } = useRelayChannel(
     chosen ? machineTarget(chosen.device_fingerprint) : null,
@@ -465,7 +464,7 @@ export function DraftSession({
     : permissionMode;
 
   /**
-   * 新会话「跟随 Agent」实际跑的模型与力度（规格 2026-12-10 决策 3/4）：派发计划已按共享规则
+   * 新会话「跟随 Agent」实际跑的模型与力度：派发计划已按共享规则
    * 叠好成员覆盖（换用别的引擎配置时则是那份配置本身的值）；保持跟随时首轮不把它们当会话
    * 覆盖发出（发空，由 agentred 按快照解析）。计划还没带这些字段时回落到引擎配置自身。
    */
@@ -492,7 +491,7 @@ export function DraftSession({
   );
 
   /**
-   * 模型 pill 的 CLI 自带模型段（规格 2026-10-26）。草稿没有会话行，所以不传 persist：
+   * 模型 pill 的 CLI 自带模型段。草稿没有会话行，所以不传 persist：
    * 选择只存本地，随第一句过线、由派发在 ack 之后补钉。本地状态按「机器 + 引擎配置」归属，
    * 换了设备或引擎配置就重来 —— 上一台机器的目录里挑的值在这一台上没有意义。
    * 与供应商目标互斥：这边选成了就清掉供应商目标，反之亦然（见 changeModelTarget）。
@@ -648,7 +647,7 @@ export function DraftSession({
   };
 
   /**
-   * 模型胶囊顶部的「引擎配置」一节（规格 2026-11-25「会话」）：默认是成员生效的那份，可为
+   * 模型胶囊顶部的「引擎配置」一节：默认是成员生效的那份，可为
    * 本会话换一份；第一轮发出后这一屏就换成会话详情，那里不再给换。
    */
   const engineSection = useMemo<PickerEngineSection | undefined>(() => {
@@ -678,7 +677,7 @@ export function DraftSession({
   const start = useCallback(
     async (message: string, images?: ChatImageAttachment[]) => {
       // 只贴图不打字同样算「说了一句」:提交键在有图时就是启用的,只认文本的话按
-      // 下去一声不吭什么都没发生。会话详情那条路早就是这么判的。
+      // 下去一声不吭什么都没发生。会话详情那条路判法相同。
       if (!agent || !readyPlan?.chosen || (!message.trim() && !images?.length))
         return;
       setStarting({ text: message, images });
@@ -1024,7 +1023,7 @@ export function DraftSession({
       data-testid="draft-session"
       // 重算期间摆的还是上一份计划：读屏据此不把它当定论。
       aria-busy={(agentSyncId !== "" && !settled) || undefined}
-      // 不自涂底色：与落地后的会话详情同一张纸——壳给的内容页（规格 2026-10-15）。
+      // 不自涂底色：与落地后的会话详情同一张纸——壳给的内容页。
       className={cn(
         "flex min-h-0 flex-col",
         !inline && "h-full",
@@ -1212,7 +1211,7 @@ async function keepUnsentDraft(draft: Draft): Promise<void> {
   await draftStore.put(NEW_CONVERSATION_DRAFT_KEY, draft);
 }
 
-/** 包住一颗自己管开关的选择按钮：手机上弹层开着时系统返回先关它（D1）。 */
+/** 包住一颗自己管开关的选择按钮：手机上弹层开着时系统返回先关它。 */
 function BackDismissTrigger({ children }: { children: ReactNode }) {
   const [root, setRoot] = useState<HTMLElement | null>(null);
   useTriggerBackDismiss(root, null);
@@ -1329,8 +1328,8 @@ const DraftSessionId = 0;
  * 右栏就地换成真会话详情时，用户刚说的那句话与三点是**接着**长下去的，不是从
  * 另一个形态跳过去的。
  *
- * 此前这里是空态原样留着、底下补一行小字「正在开始…」：输入框在提交那一刻已被
- * 清空，屏幕上一个字都没有他刚说的话。
+ * 空态原样留着、底下补一行小字「正在开始…」不够：输入框在提交那一刻已被
+ * 清空，屏幕上会一个字都没有他刚说的话。
  */
 function DraftPending({
   agent,

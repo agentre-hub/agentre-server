@@ -1,5 +1,5 @@
 /**
- * 项目面的读写端点（规格 2026-08-20）。
+ * 项目面的读写端点。
  *
  * 写方向与组织面那九个同一种形状（见 `pages/org/writes.ts`）：每族三个 POST
  * （建 / `/update` / `/delete`），字段一律可选、指针语义——**不传 = 「这次请求没提到
@@ -33,10 +33,10 @@ export interface ProjectNode {
   description: string;
   parentSyncId: string;
   sortOrder: number;
-  /** 至少有一台 agentred 配了这个项目的路径。判据在服务端（决策 9）。 */
+  /** 至少有一台 agentred 配了这个项目的路径。判据在服务端。 */
   configured: boolean;
   members: ProjectMember[];
-  /** 项目默认设备的指纹（规格 2026-11-25「项目」）；空 = 没设。 */
+  /** 项目默认设备的指纹；空 = 没设。 */
   defaultDeviceFingerprint: string;
 }
 
@@ -44,7 +44,7 @@ export interface ProjectNode {
  * 项目设置「机器与路径」那一节的一行。
  *
  * `path` 只有 agentred 才有正文，**桌面端恒为空**：它的本机路径住在上报组、
- * 整份快照替换，从 web 写一行进去下次上报就被冲掉（决策 4）。`locationSyncId` 同理
+ * 整份快照替换，从 web 写一行进去下次上报就被冲掉。`locationSyncId` 同理
  * ——桌面端没有可删的那一行。
  */
 export interface ProjectMachine {
@@ -70,7 +70,7 @@ export interface ProjectFields {
   parent_sync_id?: string;
   sort_order?: number;
   /**
-   * 项目默认设备（规格 2026-11-25「项目」）：必须是这个项目上有路径的桌面端或 agentred；
+   * 项目默认设备：必须是这个项目上有路径的桌面端或 agentred；
    * 空串 = 取消默认。
    */
   default_device_fingerprint?: string;
@@ -131,7 +131,7 @@ export const projectRoster = createRoster(
 );
 
 /**
- * 新建超时（F5）：请求发出去了，可能已经建好。**不自动重读**——抛这个，界面上是一行
+ * 新建超时：请求发出去了，可能已经建好。**不自动重读**——抛这个，界面上是一行
  * 「网络超时，可能已经建好了」+「刷新看看」，由按钮经 `verifyProjectCreate` 去核实。
  * 消息里的 timed out 是包认超时的标记，不上屏。
  */

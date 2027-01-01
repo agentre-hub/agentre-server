@@ -3,9 +3,9 @@
  *
  * 发送这条路上有三处会把用户刚贴的图弄丢,而三处都**不报错**:
  *
- *   1. 重连期间排的那一条(决策 6)只排了 `body` 一个字符串,连上之后重发的那条是
+ *   1. 重连期间排的那一条只排了 `body` 一个字符串,连上之后重发的那条是
  *      纯文本 —— 图在排队那一瞬间就没了;
- *   2. 任何一次发送失败,失败气泡(决策 7)只留文本。而输入框在提交那一刻已经被
+ *   2. 任何一次发送失败,失败气泡只留文本。而输入框在提交那一刻已经被
  *      `ChatComposer` 清空,图既不在气泡里、也不在输入框里,那颗「重发」发出去的
  *      是一条**和用户写的不一样**的消息;
  *   3. 选路回落（以为闲着、其实在跑）只带着文字换到 `runtime.steer`:图静默丢了,
@@ -157,7 +157,7 @@ describe("发送路径上的附件", () => {
         images: [shot],
       });
     });
-    // 排着队时一帧都不该发出去（决策 6）。
+    // 排着队时一帧都不该发出去。
     expect(client.request).not.toHaveBeenCalled();
 
     await act(async () => {
@@ -218,7 +218,7 @@ describe("发送路径上的附件", () => {
     expect(options.timeoutMs).toBeGreaterThan(RequestTimeoutMs);
   });
 
-  it("Given 没带图, When run 被拒, Then 回落去 steer 这条路一如从前", async () => {
+  it("Given 没带图, When run 被拒, Then 照样回落去 steer 这条路", async () => {
     client.request.mockImplementation(async (method) => {
       if (method === rpcMethods.runtimeRun) {
         throw new RelayError(-32001, "a turn is already running");
@@ -242,12 +242,11 @@ describe("发送路径上的附件", () => {
   /**
    * 一条消息在屏幕上只该有一个去处。
    *
-   * 「重发失败时**原地更新**那一条」是这条流的既定规矩（决策 7 的注释里写着:同一段
-   * 字在流里出现两次只会让人以为自己发了两遍）。而 `sendMessage` 里那两档「一帧都
-   * 没发出去」的早退 —— 重连排队与「还没就绪」—— 都没有把 `replacing` 往下传:
-   * 从一条失败气泡上按「重发」而这时连接正在重连,那一条会被排进队,**同时**原来
-   * 那条气泡还留在流里。同一条消息于是同时以两个身份摆在屏幕上,一个说排着队、
-   * 一个说没发出去,而它们其实是同一条。
+   * 「重发失败时**原地更新**那一条」是这条流的既定规矩（同一段
+   * 字在流里出现两次只会让人以为自己发了两遍）。`sendMessage` 里那两档「一帧都
+   * 没发出去」的早退 —— 重连排队与「还没就绪」—— 也必须把 `replacing` 往下传:
+   * 否则从一条失败气泡上按「重发」而这时连接正在重连,那一条会被排进队,**同时**原来
+   * 那条气泡还留在流里,同一条消息以两个身份摆在屏幕上。
    */
   it("Given 从失败气泡重发, When 这时正在重连, Then 它排进队而不是另外再留一条旧气泡", async () => {
     client.request.mockRejectedValue(new Error("boom"));
@@ -288,7 +287,7 @@ describe("排队与失败那两条气泡里的附件", () => {
     expect(within(row).getByAltText("shot.png").getAttribute("src")).toBe(
       shot.dataUrl,
     );
-    // 「还没出去」靠时钟与那行标题说，气泡与缩略图都不再描边（无边框改版）。
+    // 「还没出去」靠时钟与那行标题说，气泡与缩略图都不描边。
     expect(edgeClasses(row)).toEqual([]);
   });
 
@@ -310,7 +309,7 @@ describe("排队与失败那两条气泡里的附件", () => {
     expect(within(row).getByAltText("shot.png").getAttribute("src")).toBe(
       shot.dataUrl,
     );
-    // 红底说「没发出去」，气泡与缩略图都不再描边（无边框改版）。
+    // 红底说「没发出去」，气泡与缩略图都不描边。
     expect(edgeClasses(row)).toEqual([]);
   });
 });

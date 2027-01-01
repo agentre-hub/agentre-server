@@ -142,7 +142,7 @@ describe("Settings", () => {
   it("contains only the LLM provider and engine profile sections backed by shared panels", async () => {
     renderSettings();
 
-    // 页名只在顶栏说一次，正文不再重复一个大标题。
+    // 页名只在顶栏说一次，正文不重复一个大标题。
     const topbar = await screen.findByTestId("app-topbar");
     expect(within(topbar).getByText("Settings")).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Settings" })).toBeNull();
@@ -164,11 +164,10 @@ describe("Settings", () => {
 
   // 透传环境变量表在控制台里编辑得动，与桌面端同一个编辑器（共享包的 EnvJsonField）。
   //
-  // 它曾经被挡在外面：这张表不下发浏览器，读不到现有的键就不能整体保存——那会把用户
-  // 自填的键连同密钥一起抹掉，而他还看不见。整表下发之后前提没了，同一份配置不该再
-  // 因为入口不同而给出两种能力。
+  // 前提是整表下发：读不到现有的键就不能整体保存——那会把用户自填的键连同密钥一起
+  // 抹掉，而他还看不见。
   //
-  // builtin 是另一回事，仍然不给建：内置后端只跑在本机，控制台建出来的必然用不了。
+  // builtin 是另一回事，不给建：内置后端只跑在本机，控制台建出来的必然用不了。
   it("offers the same EnvJSON editor as the desktop in the console backend form", async () => {
     renderSettings();
 
@@ -330,7 +329,7 @@ describe("Settings", () => {
     ).toBeTruthy();
   });
 
-  // 引擎配置不绑设备（规格 2026-11-25 决策 2）：账号里一台设备都没有也能先建好配置，
+  // 引擎配置不绑设备：账号里一台设备都没有也能先建好配置，
   // 设备登记后再按派发规则决定在哪跑。
   it("offers the create entry even before the account has any device", async () => {
     const base = mockedApi.getMockImplementation()!;
@@ -369,7 +368,7 @@ describe("Settings", () => {
     ).toBeNull();
   });
 
-  // 规格 2026-12-18「自动添加 · 控制台」：账号从没有过引擎配置时，打开这一页就按在线设备
+  // 账号从没有过引擎配置时，打开这一页就按在线设备
   // 已装的 CLI 建好；判断与默认值在共享包，这里只守「页面真的接上了」。
   it("Given an account without engine profiles and an online device with claude, When the page opens, Then a profile is created and the notice names the device", async () => {
     const base = mockedApi.getMockImplementation()!;
@@ -571,9 +570,9 @@ describe("Settings", () => {
   });
 });
 
-// ── 跟着账号通道走（S5：Problem 9「陈旧页面整表覆盖」的另一半）──────────────
+// ── 跟着账号通道走 ──────────────────────────────────────────────────────────
 //
-// 供应商/后端面板本身只在 refreshSignal 变化时重拉（共享包 D5 已经测过「重拉不
+// 供应商/后端面板本身只在 refreshSignal 变化时重拉（共享包已经测过「重拉不
 // 打断正在编辑的弹窗」）；这里只验证控制台把哪类信号接到了 refreshSignal 上。
 describe("Settings: 跟着账号通道走", () => {
   it("同步版本信号让供应商面板重拉列表；设备上下线那一类不会", async () => {

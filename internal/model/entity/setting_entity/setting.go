@@ -1,5 +1,5 @@
 // Package setting_entity 是管理后台改的运行设置（server_settings）：一个分节一行，
-// 没存过的分节取 runtimesettings.Defaults（规格 2026-12-03「设置」、决策 8）。
+// 没存过的分节取 runtimesettings.Defaults。
 package setting_entity
 
 // Setting 是 server_settings 的一行。value 存该分节的 JSON 原文，解释交给

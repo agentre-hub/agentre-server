@@ -108,8 +108,7 @@ describe("账号块上的实时连接状态", () => {
     renderMenu();
     drive("disconnected");
 
-    // 邮箱曾经在这一态被顶掉，换成一行不可点的灰字——点下去只是把菜单打开。
-    // 出路现在自己占一块（AppShell 的 ConnectionEscape），这一行就没有理由再让位：
+    // 邮箱在这一态不能被顶掉：出路自己占一块（AppShell 的 ConnectionEscape），
     // 「我登的是哪个账号」与「我看到的东西有多旧」不必抢同一行。
     expect(screen.getByText("dev@agentre.dev")).toBeTruthy();
     expect(screen.queryByText("Not connected · every 30s")).toBeNull();
@@ -134,8 +133,7 @@ describe("账号块上的实时连接状态", () => {
 
     const menu = openMenu();
     expect(within(menu).getByText("Live")).toBeTruthy();
-    // 底下曾经还有一行「变更会立刻出现在这一页」。那是把标签换个说法再说一遍：
-    // 读完它，用户对这一屏有多新的了解和读之前一样多。
+    // 底下不摆「变更会立刻出现在这一页」：那是把标签换个说法再说一遍。
     expect(
       within(menu).queryByText("Changes show up here as they happen"),
     ).toBeNull();

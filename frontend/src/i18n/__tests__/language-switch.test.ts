@@ -42,9 +42,8 @@ describe("language switching", () => {
   });
 
   it("shared console copy differs per language", async () => {
-    // task 1 共享控制台组件唯一的自有文案：行级菜单触发按钮的 aria-label。
-    // 生产只用带名字的那条（`console.aria.rowActionsNamed`，Devices.tsx 传入
-    // 行名），不带名字的 `rowActions` 是无人引用的遗留键，已删除。
+    // 行级菜单触发按钮的 aria-label：只用带名字的那条（`console.aria.rowActionsNamed`，
+    // Devices.tsx 传入行名）。
     await i18n.changeLanguage("en");
     const en = i18n.t("console.aria.rowActionsNamed", { name: "demo" });
     await i18n.changeLanguage("zh-CN");
@@ -55,7 +54,7 @@ describe("language switching", () => {
     expect(zh).not.toBe(en);
   });
 
-  it("审计页已下线：audit.* 不再是产品文案键", async () => {
+  it("没有审计页：audit.* 不是产品文案键", async () => {
     await i18n.changeLanguage("en");
     expect(i18n.exists("audit.filters.all")).toBe(false);
     expect(i18n.exists("nav.audit")).toBe(false);

@@ -20,8 +20,8 @@ const CID = "11111111-1111-7111-8111-111111111111";
  * 终态帧（`runtime.runResultDone`）→ 转录里的那条结束标记。
  *
  * 三条读取路径（实时推送、重连补齐、镜像回放）都要经这里，所以它自己一份用例。
- * 从前三处各写了一句 `push({ kind: "done" })`，把帧上的模型与本轮计时原地扔掉 ——
- * 于是控制台的 meta 永远是「模型 —、耗时 0.0s」，首字与速率整行不出。
+ * 只写一句 `push({ kind: "done" })` 会把帧上的模型与本轮计时原地扔掉 ——
+ * meta 就永远是「模型 —、耗时 0.0s」，首字与速率整行不出。
  *
  * 归约那一半不在这里：帧上的字段落到哪条消息、用量怎么合并，都归共享包的
  * `frames.ts`（连同它自己的用例）。这里只负责「一个字段都不丢」。
@@ -236,8 +236,7 @@ describe("turnDoneFrames：出错收场的那一轮", () => {
 });
 
 /**
- * 端到端的那一格：这是用户报的现象本身 —— 「我发起对话，只有发送的内容，没有回复」。
- * 一轮在对端启动就失败（`eventKinds={UserMessage:1}`、`hasStopError=true`），
+ * 端到端的那一格：一轮在对端启动就失败（`eventKinds={UserMessage:1}`、`hasStopError=true`），
  * 归约完必须有一条助手消息带着 errorText，而不是只剩用户那一条。
  */
 describe("失败轮次的归约结果", () => {
@@ -275,7 +274,7 @@ describe("失败轮次的归约结果", () => {
 });
 
 /**
- * 回归（用户报的现象）：出错的一轮在控制台上画出**两条**助手消息，同一句报错显示两次。
+ * 回归：出错的一轮不能在控制台上画出**两条**助手消息、同一句报错显示两次。
  *
  * 前一格（「只有用户消息与出错终态帧」）的一轮是在对端**启动就失败**的，事件流里
  * 一条助手事件都没有。真正跑起来之后才失败的那一轮不是这样：runtime 自己就 emit 了
@@ -285,7 +284,7 @@ describe("失败轮次的归约结果", () => {
  * 不认 ErrorEvent，`protowire` 有 `error` 分支）—— 所以事件流里已经有一条 `error` 了，
  * 终态帧上的 `stopErrMsg` 说的是**同一件事**。
  *
- * 于是共享包收到两条 `error`：第一条落 errorText 并 `st.open = null`，第二条
+ * 照搬的话共享包收到两条 `error`：第一条落 errorText 并 `st.open = null`，第二条
  * `openAssistant()` 见 `st.open` 已空，**新起一条助手消息**再落一次 errorText。
  */
 describe("回归：事件流里已经有 error 的失败轮次", () => {
@@ -337,8 +336,8 @@ describe("回归：事件流里已经有 error 的失败轮次", () => {
  * 补齐。于是 `context_window_updated` 一刷新就没了，底栏那条进度条永远没有分母。
  *
  * 终态帧是这条路上唯一带号的载体，它本来就有 `contextWindow` 这一格（wire 的
- * `RunResultDoneFrame.ContextWindow` → `wireview.doneView`），中继也一路解出来了 ——
- * 此前只是没人读。翻成共享包认得的那条 `context_window_updated` 事件由宿主来做，
+ * `RunResultDoneFrame.ContextWindow` → `wireview.doneView`），中继也一路解出来了。
+ * 翻成共享包认得的那条 `context_window_updated` 事件由宿主来做，
  * 与上面把 `stopErrMsg` 翻成 `error` 是同一道工序、同一个理由。
  *
  * 为什么翻成独立一条而不是挂在 `done` 上：共享包的 `reduceSessionState` 只认

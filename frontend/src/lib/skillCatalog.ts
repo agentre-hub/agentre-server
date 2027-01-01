@@ -2,10 +2,10 @@ import { rpcMethods } from "@agentre-hub/agentre-wire";
 /**
  * 技能目录：经中继问**成员会派到的那台设备**「你上面装了哪些技能包」。
  *
- * 这一块替掉的是「手打 skill id」——浏览器此前没有任何办法知道那台机器上到底装了
- * 什么，只能让用户凭记忆敲一串 id 进去。桌面端一直是从本机实际装了什么里挑的
+ * 不能让用户「手打 skill id」：浏览器自己不知道那台机器上到底装了
+ * 什么。桌面端从本机实际装了什么里挑
  * （`agentre` 的 `use-skill-catalog.ts` + `capability-picker.tsx`），这一侧走的是
- * 同一条判据，只是取数从 Wails 换成中继。
+ * 同一条判据，只是取数走中继而不是 Wails。
  *
  * 两处协议上的刻意设计（`MethodSkillsCatalog` 的注释是单一事实源）：
  *
@@ -18,7 +18,7 @@ import { rpcMethods } from "@agentre-hub/agentre-wire";
  *     带回空 `packs`；把空目录读成「这台机器没有技能」是协议注释点名不许的一步，
  *     因此认不出的取值一律降级成 `unavailable` 而不是 `ok`。
  *
- * 目标是**逐通道**声明的（决策 10）：技能目录是机器作用域的操作，所以它开的通道
+ * 目标是**逐通道**声明的：技能目录是机器作用域的操作，所以它开的通道
  * 声明 `machine:<fingerprint>`（见 `relayTarget.ts`；URL 上已经没有
  * `daemon_fingerprint` 了）。那个指纹是调用方选定的设备（组织面「技能」卡在能跑这名
  * 成员的设备里挑的那一台）。

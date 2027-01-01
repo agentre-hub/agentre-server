@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 规格 2026-12-03「加密密钥 › 来源顺序」：显式配置优先，其次 data/secret.key，都没有且库里
+// 显式配置优先，其次 data/secret.key，都没有且库里
 // 没有校验值时才生成一把写进 data/secret.key（0600）。库里已有校验值说明在别的副本或之前
 // 已经用过一把密钥，这时绝不生成新的，否则已有密文永远打不开。
 

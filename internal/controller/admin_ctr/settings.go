@@ -19,7 +19,7 @@ import (
 // maxSettingsBody 是一次保存的正文上限：最大的分节是八个限流配额，几 KB 绰绰有余。
 const maxSettingsBody = 64 << 10
 
-// Settings 交出全部运行设置的当前值、缺省值与这次请求的来源（规格 2026-12-03「设置」）。
+// Settings 交出全部运行设置的当前值、缺省值与这次请求的来源。
 // remote 用 c.RemoteIP() 而不是 ginctx.ClientIP：这一栏是给管理员填「可信代理」用的，
 // 要的是实际连上来的那一端，不是转发头里那个由请求方自己填的地址。
 func (a *Admin) Settings(c *gin.Context, _ *api.SettingsRequest) (*api.SettingsResponse, error) {
@@ -34,7 +34,7 @@ func (a *Admin) Settings(c *gin.Context, _ *api.SettingsRequest) (*api.SettingsR
 	}, nil
 }
 
-// SaveSettings 保存一个分节（规格 2026-12-03「设置」）。
+// SaveSettings 保存一个分节。
 //
 // 它是一条自己写信封的裸 gin 处理器：校验失败要回 400 并在 data.errors 里逐字段给原因，
 // 而 mux 的错误信封没有 data（详见 internal/api/admin 的 SettingsPath）。成功与 5xx 仍然

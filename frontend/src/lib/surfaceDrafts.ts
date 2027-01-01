@@ -7,19 +7,10 @@
 import {
   clearSurfaceDraftsByScope,
   createSurfaceDraftsPort,
-  formatSurfaceDraftKey,
   type SurfaceDraftsPort,
-  type SurfaceIdentity,
 } from "@agentre-hub/agentre-ui";
 
 import { localDraftStore } from "@/lib/localDrafts";
-
-export function surfaceDraftKey(
-  conversationId: string,
-  identity: SurfaceIdentity,
-): string {
-  return formatSurfaceDraftKey(conversationId, identity);
-}
 
 export function createConsoleSurfaceDraftsPort(
   conversationId: string,

@@ -12,7 +12,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
-// 组织面写通道的 controller 层守卫（规格 2026-08-18「server 端的组织管理面」）。
+// 组织面写通道的 controller 层守卫。
 
 // 写入范围只由鉴权上下文圈定：请求体里那两个身份字段是伪造的，端点必须一个都不认，
 // 落到 service 的账号只能是会话里的那个。
@@ -211,7 +211,7 @@ func TestUpdateDepartmentAndProject_GivenDefaults_ThenSentAsTheirPayloadKeys(t *
 	assert.Equal(t, map[string]any{"default_device_fingerprint": ""}, stub.orgInputs[1].Fields)
 }
 
-// 成员的模型 / 力度覆盖（规格 2026-12-10）：两项与别的执行设置同在 engine 对象里。
+// 成员的模型 / 力度覆盖：两项与别的执行设置同在 engine 对象里。
 //
 // 与这条通道上的其它指针字段不同，这两个键必须分清「没提到」与「显式 null」：**不发 =
 // 别动它，null = 清除覆盖**（回到跟随引擎配置）。力度用空串表达同一个意思。

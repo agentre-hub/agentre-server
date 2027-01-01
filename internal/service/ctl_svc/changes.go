@@ -246,7 +246,7 @@ func (st *state) refName(kind agentrewire.CtlKind, id int64) string {
 	return m.Get(m.Descriptor().Fields().ByName("name")).String()
 }
 
-// label 是资源在变更清单里的名字；模型写成 提供方/ModelID（决策 9）。
+// label 是资源在变更清单里的名字；模型写成 提供方/ModelID。
 func (st *state) label(r *agentrewire.CtlResource) string {
 	if m := r.GetModel(); m != nil {
 		return st.refName(agentrewire.CtlKind_CTL_KIND_PROVIDER, m.GetProviderId()) + "/" + m.GetModelId()

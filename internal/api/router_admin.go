@@ -10,16 +10,16 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/admin_svc"
 )
 
-// bindAdmin 挂管理后台的路由组（规格 2026-12-03「管理员与入口」「隐私与安全」）：
+// bindAdmin 挂管理后台的路由组：
 // 浏览器会话 + CSRF + 管理员身份，三层缺一不可。
 //
-// 这里刻意不用 SessionOrDeviceAuth 或任何接受 Bearer 的中间件（决策 7）：管理操作
+// 这里刻意不用 SessionOrDeviceAuth 或任何接受 Bearer 的中间件：管理操作
 // 只从浏览器发起，被偷的 agrctl / 个人令牌不能变成管理员权限。新增一条后台路由
 // 必须同时进 internal/api/router_admin_test.go 的守卫表。
 func (r *RouterDeps) bindAdmin(g *mux.Router, consoleOrigins []string) {
 	admin := admin_ctr.New(admin_svc.Admin())
 	models := model_catalog_ctr.New()
-	// 概览「服务」块要的两格部署期事实留在配置文件里（决策 10），在这里从 ServerConfig
+	// 概览「服务」块要的两格部署期事实留在配置文件里，在这里从 ServerConfig
 	// 交进控制器：公开地址，以及 GitHub 登录是否配好（只看两项都非空，值本身不出这一层）。
 	admin.SetServiceEnv(admin_svc.ServiceEnv{
 		PublicURL:        r.Cfg.PublicURL,

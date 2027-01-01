@@ -2,7 +2,7 @@ package workspace
 
 import "github.com/cago-frame/cago/server/mux"
 
-// ---------- 看板（规格 2026-08-27-issues-board-project-scope「`agentre-server` 端」）----------
+// ---------- 看板----------
 //
 // **不新增任何表。** 任务、标签与两者的关联全部住在既有的 sync_objects 里，靠 kind
 // 区分；这一族端点走的是与组织面、项目面完全同一条鉴权与写入模式：账号取自鉴权
@@ -11,14 +11,14 @@ import "github.com/cago-frame/cago/server/mux"
 // 读一条、写七条。写那七条与组织面同形：建（`/…`）、改（`/…/update`）、删
 // （`/…/delete`），加上拖动自己那一条（`/v1/workspace/issues/move`）。
 //
-// 任务的执行归属（规格 2026-11-25「看板任务」）是可选的引擎配置（引用已有配置的同步标识）
+// 任务的执行归属是可选的引擎配置（引用已有配置的同步标识）
 // 与可选的设备（一台桌面端或 agentred 的指纹）。
 //
 // **指针 = 「这次请求没提到这个键」**，与组织面同一口径：服务端只覆盖明确涉及的键，
 // 载荷里其余的原值原样留下。省略与显式传 null 是同一件事，都不改。
 
 // IssueBoardRequest 一次取回看板要画的全部材料：卡、标签目录、列头的两套计数、
-// 项目选择器的子树计数。六个筛选条件全部在这里表达，服务端在 Go 里算（决策 15）。
+// 项目选择器的子树计数。六个筛选条件全部在这里表达，服务端在 Go 里算。
 type IssueBoardRequest struct {
 	mux.Meta `path:"/v1/workspace/issues" method:"GET"`
 	// Scope / ProjectSyncID 是「项目」那一条：all（默认）/ unassigned / project。
@@ -52,8 +52,8 @@ type LabelItem struct {
 
 // IssueItem 是板上的一张卡。
 //
-// **没有 state**：状态轴本轮消失，它完全由 stage 推导（stage=done 即已完成），
-// 两端各自算，不进载荷也不进这个响应。执行归属三个字段本轮没有任何路径读，但必须
+// **没有 state**：它完全由 stage 推导（stage=done 即已完成），
+// 两端各自算，不进载荷也不进这个响应。执行归属三个字段没有任何路径读，但必须
 // 带出去——表单打开时那三颗 pill 要停在原来的位置上。
 type IssueItem struct {
 	SyncID      string  `json:"sync_id"`

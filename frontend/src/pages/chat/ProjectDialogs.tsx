@@ -27,7 +27,7 @@ export interface ProjectCreateDialogState {
   parent: { syncId: string; name: string } | null | false;
   parentOptions: ParentOption[];
   ports: ProjectCreatePorts;
-  /** 新建超时后的「刷新看看」：找到返回项目 id，确定没有返回 null（F5）。 */
+  /** 新建超时后的「刷新看看」：找到返回项目 id，确定没有返回 null。 */
   onTimeoutRecheck?: React.ComponentProps<
     typeof ProjectCreateDialog
   >["onTimeoutRecheck"];
@@ -65,14 +65,14 @@ export interface ProjectDialogsProps {
   deletion: ProjectDeleteDialogState;
 }
 
-/** 项目管理的三个弹窗（规格 2026-08-20）。入口全在项目组头上。 */
+/** 项目管理的三个弹窗。入口全在项目组头上。 */
 export function ProjectDialogs({
   create,
   settings,
   deletion,
 }: ProjectDialogsProps) {
   const { t } = useTranslation();
-  // 三个弹窗在手机上都是浮层：系统返回先关它、停在原页（D1）。
+  // 三个弹窗在手机上都是浮层：系统返回先关它、停在原页。
   useBackDismiss(create.parent !== false, create.close);
   useBackDismiss(settings.project !== null, settings.close);
   useBackDismiss(deletion.project !== null, deletion.close);

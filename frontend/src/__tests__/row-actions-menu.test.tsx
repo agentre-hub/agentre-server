@@ -1,10 +1,8 @@
 /**
- * 行级「更多操作」菜单（规格 2026-08-22 E 段）。
+ * 行级「更多操作」菜单。
  *
- * 此前本站有**两套**菜单实现：项目组头那份用共享包的 Radix `DropdownMenu`，而
- * `components/console/RowMenu.tsx` 自己用 `getBoundingClientRect()` 算坐标 +
- * `position: fixed` 摆位，自己实现 ↑↓ / Home / End / Escape / 外部点击。手写那份
- * **没有**最大高度、没有内部滚动、没有碰撞翻转——菜单一长就越出视口。
+ * 只用共享包的 Radix `DropdownMenu`：手写一份的话最大高度、内部滚动、碰撞翻转都要
+ * 自己补，缺一样菜单一长就越出视口。
  *
  * 这里钉的是**结构契约**：真实调用点开出来的必须是包那份视口感知的 content，
  * 而不是一个手写的 `<div role="menu">`。为什么不直接断言「它待在视口里」——
@@ -27,9 +25,9 @@ import { OrgDetailHeader } from "@/pages/org/OrgDetailHeader";
 import "@/i18n";
 
 /**
- * 把菜单打开，**不假定它是哪一份实现**：Radix 开在 pointerdown 上，手写那份开在
+ * 把菜单打开，**不假定它是哪一份实现**：Radix 开在 pointerdown 上，手写的多半开在
  * click 上。两下都发，好让这组断言的红点精确落在「开出来的是什么」，而不是
- * 「我按对了没有」——夹具不匹配造成的红不算 RED。
+ * 「我按对了没有」。
  */
 function openMenu() {
   const trigger = screen.getByTestId("org-detail-menu-trigger");
@@ -42,7 +40,7 @@ function renderHeader(
 ) {
   const onOpen = over.onOpen ?? vi.fn();
   const onDelete = over.onDelete ?? vi.fn();
-  // 头部的 ••• 菜单经 useBackDismiss 接系统返回（D1），要在 Router 里。
+  // 头部的 ••• 菜单经 useBackDismiss 接系统返回，要在 Router 里。
   render(
     <MemoryRouter>
       <OrgDetailHeader
@@ -115,7 +113,7 @@ describe("行级菜单用共享包那一份", () => {
 });
 
 /**
- * 手机会话行的长按菜单（规格 I1）：控制台在手机形态套 TouchProvider，菜单行因此是
+ * 手机会话行的长按菜单：控制台在手机形态套 TouchProvider，菜单行因此是
  * 44px / 15px。jsdom 不算布局，量不了像素，这里钉的是包为触屏档写的那组类。
  */
 describe("手机会话行的长按菜单", () => {

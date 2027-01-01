@@ -857,8 +857,8 @@ func TestWrite_GivenLeafProject_ThenDeleteGoesThrough(t *testing.T) {
 
 // ---- CLI 路径覆盖不在本 spec 内 ----
 
-// 实测：agentred 会话里 `agrctl create engine --type openclaw`（没给 --config）经 server
-// 建出了网关地址为空的行，桌面端永远收不下它。网关地址与桌面端同一规则，在预览（审批卡
+// `agrctl create engine --type openclaw` 不给 --config 时，经 server 会
+// 建出网关地址为空的行，桌面端永远收不下它。网关地址与桌面端同一规则，在预览（审批卡
 // 出现之前）就拒绝，写端口一次都不碰；拒绝带着说明原因的专属码。
 func TestWrite_GivenOpenClawEngineWithInvalidGateway_ThenRejectedInPreviewAndNoWrite(t *testing.T) {
 	rows := append(fixtureRows(), &sync_entity.SyncObject{

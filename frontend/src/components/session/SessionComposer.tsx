@@ -1,9 +1,8 @@
 /**
  * 详情页钉在底上的那一带：输入框 + 单行底栏。
  *
- * 输入框是共享包的 `AIChatInput`（TipTap），与桌面端**同一个组件** —— 此前这里是
- * 一个裸 `<textarea>`：没有 @ 提及、没有 / 命令，也没有任何关于「按什么键发出去」
- * 的提示。形状与桌面端 `chat.tsx` 的 `ChatComposer` 同构：提示在框里，底栏一行摆
+ * 输入框是共享包的 `AIChatInput`（TipTap），与桌面端**同一个组件**。
+ * 形状与桌面端 `chat.tsx` 的 `ChatComposer` 同构：提示在框里，底栏一行摆
  * 快捷键提示与右侧的发送。
  *
  * **这一端接得上什么、接不上什么**是有依据的，不照抄桌面端那张表：
@@ -14,11 +13,10 @@
  *                读到时，只有指纹还指得回同一台。这一端没有「本机」那一档：浏览器
  *                不是一台机器。
  *                **项目**提及不摆：它的 XML 带 `path` 属性，而服务端响应里一条路径
- *                都没有（R19），摆上去就是个空 path 的假引用。
+ *                都没有，摆上去就是个空 path 的假引用。
  *   / 触发命令    接得上 —— 清单在共享包里（`useSlashCommands`），与桌面端同一份。
- *   $ 调用 Skill  **现在接得上**了 —— 此前这里写着「要列 skill 目录，那是桌面端的
- *                Wails 绑定」，那是当时的事实：wire 上没有对应方法。`skills.commands`
- *                补上之后，浏览器与桌面端问的是同一台机器、同一个方法（见
+ *   $ 调用 Skill  接得上 —— 经 wire 的 `skills.commands`
+ *                浏览器与桌面端问的是同一台机器、同一个方法（见
  *                `useSessionSkillCommands`）。前缀按 backend 分 —— codex 是 `$`，
  *                claudecode / Pi 是 `/`，与它们的内置命令同一个键。
  *   ! 执行终端命令 接不上 —— wire 上没有任何 PTY / 本地执行方法。而 `AIChatInput`
@@ -26,8 +24,8 @@
  *                只是拿来挡一下、如实说一句（见下面的 localCommandsEnabled）。
  *
  * 占位文案不在这里拼：`AIChatInput` 自己按上面这几样接上没有推（省略 `placeholder`
- * 时生效）——Skill 接上之后，`/` 那一句会自动变成「/ 触发命令和 Skill」。原先两端各按 backendType 查一张表，而 backendType 与「宿主接没接那些
- * 能力」无关，照抄就是许诺做不到的事。
+ * 时生效）——Skill 接上时 `/` 那一句是「/ 触发命令和 Skill」。不能按 backendType 查表：
+ * 它与「宿主接没接那些能力」无关，那样就是许诺做不到的事。
  *
  * 审批**不**在这一带：对话流里已经有审批卡了，底下再摆一条是同一件事说两遍。
  */
@@ -186,12 +184,12 @@ export default function SessionComposer({
    *
    * 它要的东西（目录、解析出的四态、写入与回滚、两台机器的写入结果）全在宿主手上；
    * 把它们逐个搬过这道边界，只会让这个组件多知道一堆它不参与的事。`feedback` 与
-   * `queueSlot` 那两格早就是这么办的。
+   * `queueSlot` 那两格同理。
    */
   modelControl?: ReactNode;
   /**
    * 思考力度控件整块同样由宿主递进来（理由同 modelControl）。它排在**右侧**、紧邻
-   * 提交键（规格 2026-09-01 决策 9）：底栏左边是「怎么跑」，右边是「这一轮花多少」，
+   * 提交键：底栏左边是「怎么跑」，右边是「这一轮花多少」，
    * 思考力度属于后者。后端不支持时宿主根本不递，这一格连同它的空档一起消失。
    */
   reasoningEffortControl?: ReactNode;
@@ -211,7 +209,7 @@ export default function SessionComposer({
   /**
    * 触屏档（手机）：软键盘的回车就是「发送」，换行用底栏那颗 ↵ 键，发出后键盘收起，
    * 空时是胶囊（共享包 `inputMode="touch"`）。
-   * 不给 = 桌面档，与以前一致。
+   * 不给 = 桌面档。
    */
   touch?: boolean;
   /** 最近一次 `appendDraft` 放进去的字被改动过（见包的 `onAppendEdited`）。 */
@@ -229,8 +227,8 @@ export default function SessionComposer({
   placeholder?: string;
 }) {
   const { t } = useTranslation();
-  // 手机键盘升起时可视区只剩一小块：输入框最高约 1/3，剩下的留给转录与发送键
-  // （规格 H4）。键盘没弹（或桌面）时不传，沿用包的默认上限。
+  // 手机键盘升起时可视区只剩一小块：输入框最高约 1/3，剩下的留给转录与发送键。
+  // 键盘没弹（或桌面）时不传，沿用包的默认上限。
   const keyboard = useKeyboardViewport();
   const maxHeight =
     touch && keyboard ? Math.floor(keyboard.height / 3) : undefined;
@@ -349,10 +347,10 @@ export default function SessionComposer({
           }
           // 设置项跟在提示后，计量器贴着发送键 —— 与桌面端同一顺序。
           //
-          // 这一整格此前是 `shrink-0`：在窄屏（390/360）下，权限控件满宽 + 模型
-          // chip 满宽文案（如「跟随 Agent 绑定 · CLI 自身登录态」，231px）从不给
-          // composer-bar 的挤压算法让路，把发送键顶出输入框可视区（规格
-          // 2026-09-21 决策 7 / 问题 2）。改成 `min-w-0` 让这一整格能收缩，
+          // 这一整格不能是 `shrink-0`：在窄屏（390/360）下，权限控件满宽 + 模型
+          // chip 满宽文案（如「跟随 Agent 绑定 · CLI 自身登录态」，231px）会不给
+          // composer-bar 的挤压算法让路，把发送键顶出输入框可视区。
+          // `min-w-0` 让这一整格能收缩，
           // 挤压落到内部——权限控件自己用 `shrink-0` 钉住不参与，模型 chip
           // （`SessionModelControl` 已带 `min-w-0`）先收缩并截断。`shrink-[999]` 管
           // 顺序：flex 按「shrink × 基准宽」分摊缺口，外层与右侧计量器（共享包里的

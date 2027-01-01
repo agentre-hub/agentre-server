@@ -874,7 +874,6 @@ describe("SessionDetailView 界面插件与端口接线", () => {
       expect(call?.[1]).toEqual({
         conversationId: "42",
         requestId: "req-4way",
-        allow: true,
         decision: "session",
       });
     });

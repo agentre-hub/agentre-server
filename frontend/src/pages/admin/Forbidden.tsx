@@ -8,7 +8,7 @@ import { EmptyState } from "@/components/console";
 
 /**
  * 非管理员进 /admin：留在控制台外壳里，给一个 403 空态和回控制台的按钮。
- * 不画管理导航（规格「管理员与入口」）。
+ * 不画管理导航。
  */
 export default function Forbidden() {
   const { t } = useTranslation();

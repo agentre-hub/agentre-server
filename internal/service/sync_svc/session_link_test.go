@@ -12,7 +12,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 )
 
-// 会话关联的上行（规格 2026-12-22-app-panels「关联」）：账号内自然键由服务端从载荷算出，
+// 会话关联的上行：账号内自然键由服务端从载荷算出，
 // 算不出的单条拒收，同一对只留一行，删任务时它的关联一并落墓碑。
 
 func linkItem(syncID, conversationID, issueSyncID string) PushItem {

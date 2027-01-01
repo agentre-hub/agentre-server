@@ -17,7 +17,7 @@ type SyncAvatarRepo interface {
 	// Save 按（账号, 内容哈希）落库；同一份内容重复上传不产生第二行。
 	Save(ctx context.Context, a *sync_entity.SyncAvatar) error
 	// DeleteUnreferencedBefore 回收 createtime 早于 cutoff、且在同一账号下没有任何
-	// 存活 Agent 引用的头像正文（R16a），返回删掉的行数。
+	// 存活 Agent 引用的头像正文，返回删掉的行数。
 	DeleteUnreferencedBefore(ctx context.Context, cutoff int64) (int64, error)
 }
 
@@ -40,7 +40,7 @@ func (r *avatarRepo) Save(ctx context.Context, a *sync_entity.SyncAvatar) error 
 	return avatarSession(ctx, a.UserID, a.ContentHash).Clauses(clause.OnConflict{DoNothing: true}).Create(a).Error
 }
 
-// deleteUnreferencedAvatarsSQL 是 R16a 的「无人引用即可回收」。
+// deleteUnreferencedAvatarsSQL 回收无人引用的头像。
 //
 // 写成一条相关子查询而不是「先查引用集合、再删」有两个原因：引用集合与删除之间的
 // 空档里会有新的 Agent 上行，分两步就会误删刚被引用上的那一份；以及 o.user_id =
@@ -57,7 +57,7 @@ func (r *avatarRepo) Save(ctx context.Context, a *sync_entity.SyncAvatar) error 
 // idx_sync_objects_avatar (user_id, kind, deleted_at, avatar_hash) 上。
 //
 // createtime < cutoff 是安全垫：cutoff 取的是墓碑窗口，一台离线设备最多可以在窗口
-// 内才上行（R6a），正文先到、引用它的 Agent 后到这个次序因此是允许的，窗口内的
+// 内才上行，正文先到、引用它的 Agent 后到这个次序因此是允许的，窗口内的
 // 头像一律留着。
 const deleteUnreferencedAvatarsSQL = `
 DELETE FROM sync_avatars AS a

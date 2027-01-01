@@ -1,13 +1,13 @@
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { rpcMethods } from "@agentre-hub/agentre-wire";
 /**
- * R15 / R16 的派发逻辑单测（测试接缝 8 的 web 侧）：
- *   - R15d 守卫：从 web 派发时跳过 device_id 为空的「本机」档，只在 agentred 里按
+ * 派发逻辑单测：
+ *   - 从 web 派发时跳过 device_id 为空的「本机」档，只在 agentred 里按
  *     顺序取第一档可用的；全部不可用时返回 null（前端逐档渲染原因，不静默失败）。
- *   - R16：runtime.run 成功后立刻把这条对话保存进账号（POST /v1/saved-sessions），
- *     于是新对话不经手动保存就出现在「对话」页——发起即保存（2026-08-18-server-
- *     session-mirror 决策 2），镜像随即对它开始。
- *   - R17：派发的 RunParams 不注入 mcpServers —— org / subagent / hook 用不了这件事
+ *   - runtime.run 成功后立刻把这条对话保存进账号（POST /v1/saved-sessions），
+ *     于是新对话不经手动保存就出现在「对话」页——发起即保存，
+ *     镜像随即对它开始。
+ *   - 派发的 RunParams 不注入 mcpServers —— org / subagent / hook 用不了这件事
  *     在发起前由界面说明，逻辑层不注入这三个内置工具。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -40,8 +40,8 @@ vi.mock("@/lib/relayTicket", async (importOriginal) => {
   return {
     ...actual,
     browserDisplayName: () => "Chrome · macOS",
-    // 自建连接那一路现在向 relayClientPool 借，票由池子取（此前是直接用调用方
-    // sourceClient 手里那张）。两者是同一张票：peerFingerprint 都来自 localStorage。
+    // 自建连接那一路向 relayClientPool 借，票由池子取，与调用方 sourceClient 手里那张
+    // 是同一张：peerFingerprint 都来自 localStorage。
     ensureRelayTicket: vi.fn(),
   };
 });
@@ -127,7 +127,7 @@ const availablePlan = chosenPlan({
   ],
 });
 
-// R17：选中的是桌面端时（kind=desktop），发起前界面据此说明 org/subagent/hook 可用
+// 选中的是桌面端时（kind=desktop），发起前界面据此说明 org/subagent/hook 可用
 // （见 newconv/DraftSession）。逻辑层照常用 runtime.run 把对话建到那台桌面端上，不注入
 // mcpServers。
 const desktopPlan = chosenPlan({
@@ -237,11 +237,10 @@ describe("标题", () => {
 /**
  * Pi 那三步的假执行端：把调用方报的会话号**原样回声**回去。
  *
- * 此前这几条用例靠 `vi.spyOn(Math, "random")` 把号摆到 7001/7002/7003 —— 那等于在
- * 测试里复刻取号函数的内部算法，取号方式一换（随机 → 雪花）就全红，而它们真正
- * 断言的是「三步用的是同一代身份」，跟号是几无关。daemon 本来就是回声的
- * （`handlers/runtime.go` 的 `wire.RunAck{SessionID: p.SessionID}`），假的照它来，
- * 顺带比钉常量更像真的。
+ * 不靠 `vi.spyOn(Math, "random")` 摆号 —— 那等于在测试里复刻取号函数的内部算法，
+ * 取号方式一换就全红，而这几条断言的是「三步用的是同一代身份」，跟号是几无关。
+ * daemon 本来就是回声的（`handlers/runtime.go` 的 `wire.RunAck{SessionID: p.SessionID}`），
+ * 假的照它来。
  */
 function echoedConversationId(params: unknown): string {
   return (params as { conversationId: string }).conversationId;
@@ -254,11 +253,11 @@ function runConversationIds(client: ReturnType<typeof fakeClient>): unknown[] {
     .map(([, value]) => (value as Record<string, unknown>).conversationId);
 }
 
-/** 浏览器铸的 UUIDv7（决策 1）的规范形式。 */
+/** 浏览器铸的 UUIDv7的规范形式。 */
 const CONVERSATION_ID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-describe("dispatchNewConversation（R15 派发 + R16 发起即保存）", () => {
+describe("dispatchNewConversation（派发 + 发起即保存）", () => {
   it("交回执行端 ack 里那个对话身份，并按它保存进账号", async () => {
     const client = fakeClient();
     MockRelayClient.mockImplementation(function () {
@@ -280,7 +279,7 @@ describe("dispatchNewConversation（R15 派发 + R16 发起即保存）", () => 
     });
   });
 
-  it("向选中的 agentred 发 runtime.run，随后立刻把这条对话保存进账号（R16）", async () => {
+  it("向选中的 agentred 发 runtime.run，随后立刻把这条对话保存进账号", async () => {
     const client = fakeClient();
     MockRelayClient.mockImplementation(function () {
       return client;
@@ -292,7 +291,7 @@ describe("dispatchNewConversation（R15 派发 + R16 发起即保存）", () => 
       sourceClient,
     });
 
-    // 通道声明的目标是选中那一档（决策 11：新建对话按机器寻址——对话还不存在，
+    // 通道声明的目标是选中那一档（新建对话按机器寻址——对话还不存在，
     // 服务端解析不出承载它的机器）。
     //
     // 票来自 relayClientPool 而不是调用方手里那张：连接是**账号级共享**的，谁的
@@ -315,10 +314,10 @@ describe("dispatchNewConversation（R15 派发 + R16 发起即保存）", () => 
     expect(p.engineProfileSyncId).toBe("eng-1");
     expect(p.sourceDevice).toBe("fp-web");
     expect(p.sourceDeviceName).toBe("Chrome · macOS");
-    // R17：不注入 mcpServers —— org / subagent / hook 用不了。
+    // 不注入 mcpServers —— org / subagent / hook 用不了。
     expect(p.mcpServers).toBeUndefined();
 
-    // R16：run 成功后立刻 POST /v1/saved-sessions，让这条对话保存进账号（发起即保存）。
+    // run 成功后立刻 POST /v1/saved-sessions，让这条对话保存进账号（发起即保存）。
     //
     // 身份的两半分开报：承载它的是那台 agentred，发起它的是这个浏览器。合成一个
     // 值的话这条对话在镜像里永远匹配不上 —— 账号里保存了，左栏却一行都没有。
@@ -410,7 +409,7 @@ describe("dispatchNewConversation（R15 派发 + R16 发起即保存）", () => 
     expect(mockedApi).not.toHaveBeenCalled();
   });
 
-  // R17：目标是桌面端时，同一套 runtime.run 把对话建到那台桌面端上——带着第一句、
+  // 目标是桌面端时，同一套 runtime.run 把对话建到那台桌面端上——带着第一句、
   // 发起方身份与那台机器上的项目路径；不注入 mcpServers（org/subagent/hook 是桌面端
   // 本机内置工具，可用性由发起前的界面按 kind=desktop 如实说明，不由浏览器注入）。
   it("目标是桌面端时向桌面端发 runtime.run 建会话（不注入 mcpServers）", async () => {
@@ -444,7 +443,7 @@ describe("dispatchNewConversation（R15 派发 + R16 发起即保存）", () => 
     expect(p.sourceDeviceName).toBe("Chrome · macOS");
     expect(p.mcpServers).toBeUndefined();
 
-    // R16：桌面端建会话成功后同样立刻把这条保存进账号。目标换成桌面端不改变这件事：
+    // 桌面端建会话成功后同样立刻把这条保存进账号。目标换成桌面端不改变这件事：
     // 发起端仍是这个浏览器，承载它的是那台桌面机。
     expect(mockedApi).toHaveBeenCalledWith("/v1/saved-sessions", {
       method: "POST",
@@ -471,16 +470,15 @@ describe("dispatchNewConversation（R15 派发 + R16 发起即保存）", () => 
     expect(client.close).not.toHaveBeenCalled();
   });
 
-  // R16 的发起即保存是**派发成功之后**的收尾动作:runtime.run 一旦返回 ack,那台机器上
+  // 发起即保存是**派发成功之后**的收尾动作:runtime.run 一旦返回 ack,那台机器上
   // 就已经真真切切多了一条会话。此时把保存写失败(网络抖动 / server 500)报成派发
   // 失败,界面会说「联系不上这台机器,请重试」——用户一重试就凭空又开一条真会话,
   // 而第一条还留在机器上跑。保存写不进去只是这条不会自动出现在「对话」页,不该
   // 把已经成功的派发说成失败。
   //
   // 但「不算失败」不等于「不必说」：这一格与隔壁 modelPinned / reasoningEffortPinned
-  // 同一条规矩——钉不住不算派发失败,**但要如实回报**。此前这里是个空 catch,于是
-  // 用户看到的是右栏开着这条对话、左栏一行都没有,而界面一声不吭(2026-09-05 dev 库
-  // 漂移那次,server 连着三次 500,控制台完全无感)。
+  // 同一条规矩——钉不住不算派发失败,**但要如实回报**。不说的话
+  // 用户看到的是右栏开着这条对话、左栏一行都没有,而界面一声不吭。
   it("保存写失败不把已经成功的派发报成失败(否则重试会开出第二条真会话),但如实报回 savedToAccount:false", async () => {
     const client = fakeClient();
     MockRelayClient.mockImplementation(function () {
@@ -621,8 +619,8 @@ describe("dispatchNewConversation（R15 派发 + R16 发起即保存）", () => 
   // `crypto.randomUUID` 带 [SecureContext] 门槛、根本不存在）/ When 往 agentred 上的
   // Pi 派发 / Then 三步照常走完。
   //
-  // 回归：这一代身份此前直接调 `crypto.randomUUID()`，在 http 部署上抛 TypeError。
-  // 它既不是 DispatchRunError 也不是 DispatchConnectionError，草稿页于是落到兜底那
+  // 这一代身份不能直接调 `crypto.randomUUID()`，它在 http 部署上抛 TypeError。
+  // 它既不是 DispatchRunError 也不是 DispatchConnectionError，草稿页会落到兜底那
   // 一支，对着一台连得上的机器说「连不上 coding，请重试」——而一帧中继都没发出去。
   it("非安全上下文里（http 部署，没有 crypto.randomUUID）Pi 派发照常完成", async () => {
     const realCrypto = globalThis.crypto;
@@ -706,10 +704,9 @@ describe("dispatchNewConversation（R15 派发 + R16 发起即保存）", () => 
   /**
    * 第一句话里贴的图必须跟着这一次派发过线。
    *
-   * 此前 `DispatchInput` 上根本没有这一维：草稿页的输入框把图片按钮摆着、缩略图
-   * 也贴上了,按下发送时 `ChatComposer` 把 `images` 交了出来 —— 而这里只接得住
-   * `message`。于是第一句话是纯文本发出去的,屏幕上不报一个字,用户拿不到任何
-   * 「图没送到」的迹象。编码与会话详情那条路共用 `encodeUserBlocks`:同一个
+   * 草稿页的输入框摆着图片按钮,`ChatComposer` 会把 `images` 交出来 —— 只接 `message`
+   * 的话第一句话是纯文本发出去的,屏幕上不报一个字,用户拿不到任何「图没送到」的迹象。编码与会话详
+   * 情那条路共用 `encodeUserBlocks`:同一个
    * `runtime.run` 字段不该有两种拼法。
    */
   it("第一句话里贴的图随这一次派发过线（userBlocks）", async () => {
@@ -900,7 +897,7 @@ describe("fetchDispatchPlan", () => {
 
 /**
  * 共享包「将在 [设备] 上运行」那一行的视图（NewSessionPlanView）：直接由派发计划翻过去，
- * 设备顺序、原因码与参数一个不丢，路径只有选中的那台有（R19 的例外只开给它）。
+ * 设备顺序、原因码与参数一个不丢，路径只有选中的那台有。
  */
 describe("toNewSessionPlanView", () => {
   const plan: DispatchPlan = {
@@ -1019,7 +1016,7 @@ describe("toNewSessionPlanView", () => {
 });
 
 /**
- * 草稿页上定下的档位与模型（规格 2026-08-24「草稿页的两颗控件」）。
+ * 草稿页上定下的档位与模型。
  *
  * 两件事在协议上是分开的：档位随 `runtime.run` 过线就地生效，而模型目标过线只
  * 管当轮 —— daemon 的 run 按轮 resolveTarget，不写 `daemon_sessions` 的那两列。
@@ -1113,7 +1110,7 @@ describe("dispatchNewConversation：草稿页定下的档位与模型", () => {
   });
 
   /**
-   * 思考力度与模型目标同形（规格 2026-09-01「agentre-server 宿主」）：随第一句
+   * 思考力度与模型目标同形：随第一句
    * 过线让这一轮就按它跑，ack 之后再补钉一次 —— 只过线不钉住的话，用户选的档位
    * 第一轮生效、随后打开详情页却读回「跟随引擎配置」。
    */
@@ -1197,7 +1194,7 @@ describe("dispatchNewConversation：草稿页定下的档位与模型", () => {
   });
 
   /**
-   * 草稿页的 CLI 自带模型（规格 2026-10-26）：与供应商目标同形 —— 随第一句过线让首轮
+   * 草稿页的 CLI 自带模型：与供应商目标同形 —— 随第一句过线让首轮
    * 就按它启动 CLI，ack 之后再用 setSessionCLIModel 补钉；空 = 跟随 Agent 绑定，什么都不带。
    */
   it("选了 CLI 自带模型：随第一句过线，ack 之后补钉一次", async () => {
@@ -1363,7 +1360,7 @@ describe("dispatchNewConversation：草稿页定下的档位与模型", () => {
   });
 
   // 派发已经成功，那台机器上真真切切多了一条按所选模型跑起来的会话。把钉不住
-  // 报成派发失败，用户一重试就凭空再开一条 —— 与 R16 保存失败同一条规矩。
+  // 报成派发失败，用户一重试就凭空再开一条 —— 与保存失败同一条规矩。
   it("钉不住不算派发失败，如实回报没钉住", async () => {
     const client = fakeClient();
     client.request.mockImplementation(

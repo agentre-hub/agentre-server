@@ -8,7 +8,7 @@ import { ServerUnreachable } from "@/components/ServerUnreachable";
 import { useMe } from "@/hooks/use-me";
 
 /**
- * 受保护页的闸门（规格 2026-11-25 决策 A3）：
+ * 受保护页的闸门：
  *
  * - 有身份（本地的或刚确认的）就放行，不等核对；核对失败的「网络不稳定」细条归外壳画。
  * - 只有 401（`signedOut`，本地此时已清空）才去登录页，并带上原地址。

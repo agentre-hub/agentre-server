@@ -111,8 +111,8 @@ func doLinkRequest(t *testing.T, url, cookie, body string, csrf ...string) *http
 	if len(csrf) > 0 && csrf[0] != "" {
 		req.Header.Set("X-CSRF-Token", csrf[0])
 	}
-	// S1 加固之后同源写请求必须带这个头，否则 CSRF 中间件按 Sec-Fetch-Site 直接拒绝
-	// ——这是在真实生产路径上跑，不是绕过它（memory: feedback_tests_must_hit_production_path）。
+	// 同源写请求必须带这个头，否则 CSRF 中间件按 Sec-Fetch-Site 直接拒绝
+	// ——这是在真实生产路径上跑，不是绕过它。
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
@@ -157,7 +157,7 @@ func TestCreateLink_WorksForBrowserSession_OwnedDevice(t *testing.T) {
 	assert.Equal(t, linksMappingID, h.links.calls[0].mappingID)
 }
 
-// 重复调用拿到同一个前缀（决策 2）：控制器本身不缓存，交回的是分配器给的值——真正的
+// 重复调用拿到同一个前缀：控制器本身不缓存，交回的是分配器给的值——真正的
 // 幂等由 portforward_svc.Links 保证，这里断言控制器把它如实转发，且每次都真的问了
 // 分配器（不会自己短路第二次调用）。
 func TestCreateLink_RepeatCallsReturnTheAllocatorsIdempotentPrefix(t *testing.T) {
@@ -243,7 +243,7 @@ func TestCreateLink_GivenNoDomain_ReturnsUnavailable(t *testing.T) {
 }
 
 // 写操作必须过 CSRF：会话 cookie 没配 X-CSRF-Token 一律 403——这条端点走的是「浏览器
-// session」那个中间件组，与 S1 既有约定同一条。
+// session」那个中间件组。
 func TestCreateLink_ForBrowserSession_RejectsMissingCSRFToken(t *testing.T) {
 	h := newLinksHarness(t)
 	cookie, _ := newSessionCookie(t, linksUserID)

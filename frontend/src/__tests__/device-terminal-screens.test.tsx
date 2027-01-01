@@ -64,7 +64,7 @@ describe("DeviceSuccess · agentred 收尾（第 3 步）", () => {
     ).toBeTruthy();
   });
 
-  // 规格 W1：「步骤条（01✓ 02✓ 03）+ 标题 + 一句正文 + 命令卡」——按这个次序，
+  // 步骤条（01✓ 02✓ 03）+ 标题 + 一句正文 + 命令卡——按这个次序，
   // 正文紧跟标题、只有一句。
   it("步骤条在标题之前，标题下面紧跟一句正文，再往下才是命令卡", () => {
     renderAtState(<DeviceSuccess />, "/device/success", info);
@@ -189,7 +189,7 @@ describe("DeviceDenied", () => {
     ).toBe("/home");
   });
 
-  // spec「失败路径」：「这一屏是中性收尾，不使用 destructive 色。」
+  // 「这一屏是中性收尾，不使用 destructive 色。」
   // 拒绝是用户自己的决定，不是一次报错——整屏一个 destructive 色都不该上身，
   // 包括图标底板那圈。只断按钮 variant 拦不住写在 className 里的红色。
   //

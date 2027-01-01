@@ -34,7 +34,7 @@ import {
 } from "@/lib/waitingRequests";
 import type { MirroredSession } from "@/pages/chat/chatRows";
 
-/** 一次最多列几件（规格「首页 › 待处理」）。 */
+/** 一次最多列几件。 */
 const MAX_ITEMS = 20;
 /** 同时连几台设备、一台设备上同时问几条对话。 */
 const DEVICES_AT_ONCE = 4;

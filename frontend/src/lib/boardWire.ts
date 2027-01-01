@@ -1,5 +1,5 @@
 /**
- * 看板宿主那一半的**纯翻译层**（规格 2026-08-27「`agentre-server` 端」）。
+ * 看板宿主那一半的**纯翻译层**。
  *
  * 共享包描述「要什么」（`BoardQuery`）与「画什么」（`BoardViewModel`），线上说的是
  * `/v1/workspace/issues` 那一族的载荷。两者之间隔着两道换算：六个筛选条件翻成 query
@@ -131,7 +131,7 @@ export function toBoardQueryString(
   put("created_to", created.to);
   put("done_within_days", DONE_RETENTION_DAYS[query.doneRetention] ?? 30);
 
-  // 没有排序参数：看板的顺序是人拖出来的 position（决策 10），线上再没有第二种
+  // 没有排序参数：看板的顺序是人拖出来的 position，线上再没有第二种
   // 次序可选，也就没有一个「按什么排」要说。
   return params.toString();
 }
@@ -275,7 +275,7 @@ export function toIssueFields(
 }
 
 /**
- * 新建超时后，在重读的结果里认出「刚提交的那条」（规格 F5）。
+ * 新建超时后，在重读的结果里认出「刚提交的那条」。
  *
  * 规则：`sync_id` 不在提交前看板上已有的集合里，且标题（去空白）、项目、Agent 与提交
  * 的一致。用「提交前没见过」代替「建立时间晚于提交时刻」——`created_at` 是服务端钟，

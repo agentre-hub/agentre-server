@@ -1,9 +1,9 @@
 /**
  * 一条**虚拟通道**上的中继客户端:对通道那一头的那台机器说 wire 协议。
  *
- * socket 不归它:账号级连接由 RelayConnection 持有,一个账号一条(决策 10 + 13),
+ * socket 不归它:账号级连接由 RelayConnection 持有,一个账号一条,
  * 这里只借它开一条通道并声明目标(`conversation:<uuid>` 或 `machine:<fingerprint>`)。
- * 从前这里自己拨 socket,于是同时看三台机器就是三条物理连接。
+ * 自己拨 socket 的话,同时看三台机器就是三条物理连接。
  *
  * 职责(测试接缝 2,Go 侧对照 internal/daemon/client/client_test.go):
  *  1. 多路复用:一条通道上并发多个 typed Protobuf RPC 请求,按 id 路由响应,不串道。
@@ -153,7 +153,7 @@ export interface NotificationHandlers {
     createtime?: number,
   ) => void;
   /**
-   * 客户端要的那一轮开始了（wire 2026-09-02 新增）。
+   * 客户端要的那一轮开始了。
    *
    * 与 `onAutonomousTurnStarted` 分开一口，因为两者说的不是同一件事：那一条是后台
    * 任务替用户开的一轮，这一条可能就是**本浏览器**刚发的那条消息（daemon 扇给这条
@@ -170,8 +170,7 @@ export interface NotificationHandlers {
 }
 export interface RelayClientOptions extends NotificationHandlers {
   /**
-   * 共用的那条账号级连接。这个客户端跑在它的**一条虚拟通道**上（决策 10）：
-   * 从前每个客户端自己开一条 socket，于是同时看三台机器就是三条。
+   * 共用的那条账号级连接。这个客户端跑在它的**一条虚拟通道**上。
    */
   connection: RelayConnectionLike;
   /**
@@ -215,7 +214,7 @@ export interface RelayRequestOptions {
    */
   timeoutMs?: number | null;
   /**
-   * 这一帧往外传的进度（规格 2026-11-25 决策 C4）。写出那一刻报一次，此后随 socket
+   * 这一帧往外传的进度。写出那一刻报一次，此后随 socket
    * 缓冲排空推进，`sent === total` 那一次是最后一次。连接报不出缓冲时写出即报满。
    *
    * 传了它，这条请求还多一层判据：帧还没发完时 socket 自己断了，对端不可能收到整帧，
@@ -253,7 +252,7 @@ export const TransientChannelCodes = new Set([-32011, -32012]);
  *
  * 有这个数是因为**没有它的时候请求永不落定**：帧总线在拥塞时会把一条通道排着的帧
  * 整个丢掉（`relay_svc/fanout.go` 的 enqueue），它给自己的交代是「在飞的 RPC 会
- * 超时，调用方重试」——而这一侧此前压根没有超时，那句交代对浏览器不成立。丢掉的若
+ * 超时，调用方重试」——这一侧没有超时的话那句交代对浏览器就不成立。丢掉的若
  * 是装载那一遍的 `session.list`，这一屏的 `summary` 就永远停在 null，而输入框照常
  * 可用：发出去的每一条都落进「还没发出去」，页面上没有任何东西在动。
  *
@@ -291,10 +290,9 @@ interface PendingRequest {
 /**
  * 一条对话在本客户端这边的全部状态。
  *
- * 身份就是 `conversationId` 一个值（决策 1）：它全局唯一，所以「同一条连接上换看
- * 同号的另一条对话」那类并轨**由构造消失**——从前的键是 (origin, sessionId) 一对，
- * 因为会话号是各端本地自增的。origin 留下来只作**请求参数**（wire 的
- * ResolveSessionPeer：省略 = 调用方自己的对端），不再是身份的一半。
+ * 身份就是 `conversationId` 一个值：它全局唯一，所以「同一条连接上换看
+ * 同号的另一条对话」那类并轨**由构造不存在**。origin 只作**请求参数**（wire 的
+ * ResolveSessionPeer：省略 = 调用方自己的对端），不是身份的一半。
  */
 interface SessionState {
   readonly conversationId: string;
@@ -329,9 +327,9 @@ export class RelayClient {
   /**
    * 每条对话在本客户端这边的全部状态，按 `conversation_id` 索引。
    *
-   * 一个值就够了：`conversation_id` 全局唯一（决策 1），所以「同一条连接上换看同号
-   * 的另一条对话会读到上一条的游标与 attach 结果」那条路径由构造消失，不是防得更
-   * 好了，是没有了。实时通知也因此认得出自己属于哪一条，不再需要「最后一次 attach
+   * 一个值就够了：`conversation_id` 全局唯一，所以「同一条连接上换看同号
+   * 的另一条对话会读到上一条的游标与 attach 结果」那条路径由构造
+   * 不存在。实时通知也因此认得出自己属于哪一条，不需要「最后一次 attach
    * 的那条赢」这种取舍。
    */
   private sessions = new Map<string, SessionState>();
@@ -383,8 +381,7 @@ export class RelayClient {
    * daemon/client 的中继路径同一握手)。必须在任何 runtime.* 与 session.* 之前完成 ——
    * daemon 对非 auth.* 方法一律 requireAuth。
    *
-   * 请求体里**不再给对端身份**（决策 8：`AuthAccountRequest.device_fingerprint`
-   * 已删）——身份必须来自被验证的凭据，而不是请求体里的一句自报。
+   * 请求体里**不给对端身份**——身份必须来自被验证的凭据，而不是请求体里的一句自报。
    *
    * protocolVersion 是握手的一部分而不是可选装饰:对端要求两端版本
    * 逐字相等,空版本同样被拒。
@@ -494,9 +491,9 @@ export class RelayClient {
    *
    * 「connected」只在握手成功后才对外暴露,connect() 也只在此时 resolve;消费者的
    * session.* 请求因此必然晚于握手完成,不会抢在 auth.account 之前到达 daemon 被
-   * Unauthorized 拒掉(实测竞态)。
+   * Unauthorized 拒掉。
    *
-   * 通道**先于**等连接开出来（W2）：首拨失败时 `connection.connect()` 抛出，而连接随后
+   * 通道**先于**等连接开出来：首拨失败时 `connection.connect()` 抛出，而连接随后
    * 自己退避重连上时只重新声明通道表里的那些。先等再开的话这一条从没进过表，页面停在
    * 「连接中」直到刷新。先开了，它就随连接的每一次 onOpen 声明目标、重做握手。
    */
@@ -629,7 +626,7 @@ export class RelayClient {
                 // 通道此刻就没了：取消无处可发，而这条请求照样要落定。
               }
               reject(relayRequestTimeoutError());
-              // 连着两次等不到应答，连接据此判这条 socket 已死、换一条（E3）。
+              // 连着两次等不到应答，连接据此判这条 socket 已死、换一条。
               this.connection.noteRequestTimeout?.();
             }, options.timeoutMs ?? RequestTimeoutMs);
       let poll: ReturnType<typeof setInterval> | undefined;
@@ -1053,8 +1050,8 @@ export class RelayClient {
    *  - **下一秒可能就好了**（离线 / 转发失败，见 TransientChannelCodes）：自己排一次
    *    重开并置 `reconnecting` —— 那个状态在这个宿主里的意思正是「有人正在重试」
    *    （use-relay.ts），排上了它才是真话。agentred 重启走的就是这一档：机器几秒后
-   *    就回来，缺的只是一条新通道。此前这一档也落 disconnected，于是控制台停在
-   *    「连接断了，已经不再自动重试」，唯一的出路是刷新整页（联调机 2026-09-08 实测）。
+   *    就回来，缺的只是一条新通道。落 disconnected 的话控制台会停在
+   *    「连接断了，已经不再自动重试」，唯一的出路是刷新整页。
    *  - **其余**（目标不存在 / 不成形 / 不许寻址，以及没带码的那种关闭）：仍旧
    *    `disconnected`。重开一万次也换不来别的答案，而没带码时谁也说不出还值不值得
    *    再试——那一格正是这个宿主里「连过又放弃了」，页面据它给出「重新连接」的入口。
@@ -1249,7 +1246,7 @@ export class RelayClient {
 
   /**
    * 让所有在飞的请求落定。`socketLost` = 连接断了：那时还有字节没交给网络的那一帧，
-   * 对端不可能收到整帧，确定「还没发出去」（规格 2026-11-25 决策 C4）。
+   * 对端不可能收到整帧，确定「还没发出去」。
    */
   private failPending(err: RelayError, socketLost = false): void {
     for (const [, entry] of this.pending) {
@@ -1446,14 +1443,14 @@ function decodeRawJSON(value: Uint8Array): unknown {
 /**
  * 图片附件的字节还原成 base64。
  *
- * `decodeRawJSON` 那条路的前提是「事件里每一个 bytes 都是 json.RawMessage」——
- * `ImageBlock.source.inline` 上线之后这句话不再成立:它是**真二进制**,不是 JSON。
+ * `decodeRawJSON` 那条路的前提是「事件里每一个 bytes 都是 json.RawMessage」，
+ * 而 `ImageBlock.source.inline` 不是:它是**真二进制**,不是 JSON。
  * 拿 JSON 那把尺子量它,`JSON.parse` 抛出后按缺失处理,图就此凭空消失;而它嵌在
  * `source` 里,上面那个只走顶层字段的循环根本够不着 —— 于是它原样是 Uint8Array,
  * `JSON.stringify` 把它铺成 `{"0":137,"1":80,…}` 这种按字节下标编号的对象。
  *
  * 这正是 Go 侧 wireview 里两张表的分野:`rawJSONByteFields` 说「这不是二进制,是
- * JSON」,`acceptedBinaryFields` 说「这确实是二进制」。本站此前只有前一半。
+ * JSON」,`acceptedBinaryFields` 说「这确实是二进制」。
  *
  * 归约器要的是 `data:<mediaType>;base64,<inline>` 里那一段,所以这里交出 base64
  * 字符串。用 wire 运行时的 `base64Encode` 而不是 `btoa(String.fromCharCode(...))`:

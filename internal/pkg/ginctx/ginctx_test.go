@@ -13,8 +13,8 @@ func newCtx() *gin.Context {
 	return c
 }
 
-// 鉴权中间件写进去、控制器读出来，这一进一出必须是同一把键。以前两侧各写字面量
-// "user_id"，改一处漏一处不会有任何编译错误，所以键只能有这一个来源。
+// 鉴权中间件写进去、控制器读出来，这一进一出必须是同一把键。两侧各写字面量
+// "user_id" 的话，改一处漏一处不会有任何编译错误，所以键只能有这一个来源。
 func TestSetThenGet_RoundTrips(t *testing.T) {
 	c := newCtx()
 

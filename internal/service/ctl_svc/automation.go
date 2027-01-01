@@ -133,7 +133,7 @@ func (s *ctlSvc) afterRead(ctx context.Context, userID int64, kind agentrewire.C
 }
 
 // automationRunFromReport 是运行记录摘要：状态、来源、时间、条目数、原因与会话；提示词不
-// 重复下发（spec「agrctl」：最近 5 条运行记录带原因、不带提示词）。
+// 重复下发（最近 5 条运行记录带原因、不带提示词）。
 func automationRunFromReport(run syncwire.AutomationRunReport) *agentrewire.CtlAutomationRun {
 	return &agentrewire.CtlAutomationRun{
 		RunUid: run.RunUID, Status: run.Status, Trigger: run.Trigger, FiredAt: run.FiredAt,

@@ -1,9 +1,9 @@
 /**
- * 管理后台 · 用量（规格「用量」）：四格合计（同步数据、保存的对话大小与条数、Git
+ * 管理后台 · 用量：四格合计（同步数据、保存的对话大小与条数、Git
  * 仓库、合计）、统计时间，以及「占用最多的账号」表（按返回顺序，可点到账号）；没有
  * 数据与加载失败各有状态，手机上逐行堆叠。
  *
- * 数据全部虚构；网络层用 fetch 桩，响应形状与 task 27 的接口一致。
+ * 数据全部虚构；网络层用 fetch 桩，响应形状与真实接口一致。
  */
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -202,7 +202,7 @@ describe("admin usage", () => {
     const farah = rows[0];
     expect(within(farah).getByText("2.2 GB")).toBeTruthy();
     expect(within(farah).getByText("794 MB")).toBeTruthy();
-    // 保存的对话是条数与大小（规格「用量」），每行也带条数。
+    // 保存的对话是条数与大小，每行也带条数。
     expect(within(farah).getByText("1,240 conversations")).toBeTruthy();
     expect(within(farah).getByText("2.0 GB")).toBeTruthy();
     expect(within(farah).getByText("5.0 GB")).toBeTruthy();

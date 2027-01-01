@@ -178,7 +178,7 @@ palette fix lands once and both products get it. Holding a board, read across:
 
 Two groups do not line up, and both are intentional:
 
-- `chrome` is no longer split: the console's nav, bars and index columns are `--chrome`
+- `chrome` is one tone: the console's nav, bars and index columns are `--chrome`
   from the shared package, and `--code-surface` keeps only the command/hook output
   surfaces. `--sidebar` still exists in the package for the desktop's own sidebar family,
   but no console surface is drawn on it. `warn-fg` has its own token,
@@ -357,13 +357,11 @@ same family as the console's chrome.
 plus the product name at `text-[15px] font-semibold`, a flexible spacer, then `AppControls`
 — the language and theme toggles, `Button size="icon-sm"` with the width and height
 overridden to the board's 34px (`icon-sm` alone is 32). It sits **in the document
-flow**. `AppControls` used to be a `fixed right-3 top-3 z-50` overlay mounted outside the
-router, floating over whatever each page happened to draw in that corner;
-`frontend/src/__tests__/auth-layout.test.tsx` asserts the header is not `fixed`, so it
-cannot drift back.
+flow**. `frontend/src/__tests__/auth-layout.test.tsx` asserts the header is not `fixed`: an
+overlay would float over whatever each page draws in that corner.
 
 **Main.** `flex flex-1 items-center justify-center px-6` — centred both ways, and it owns
-the horizontal safe margin each page used to supply for itself. The wrapper is
+the horizontal safe margin for every page. The wrapper is
 `min-h-screen`, not `h-screen`: content taller than the viewport makes the whole page
 scroll instead of being clipped at the bottom.
 
@@ -448,8 +446,8 @@ described in [architecture.md](architecture.md#shared-frontend-packages).
 | Component | Board node | Shape (what it fixes, so no one re-measures) | Used by |
 | --- | --- | --- | --- |
 | `ConsoleNavItem` | `ZC7pI` nav item | `h-[34px] rounded-md px-2.5`, 17px icon, 13px label; active = `bg-raised text-primary-text`, idle = `text-muted-foreground hover:bg-rail-accent hover:text-foreground`; trailing `badge` (> 0 only) / `meta` are honest — the caller passes them only with real data. `collapsed` (the 56px rail): the label goes `sr-only`, the badge moves to the icon's corner, and the shared `Tooltip` on the right shows label, badge meaning and meta with no delay — no native `title` beside it | `AppShell` desktop SideNav, `AdminShell` |
-| `PhoneMenu` | spec 2026-12-23 「手机底部菜单」 | The floating bottom menu; geometry and behaviour in [its section](#the-phones-bottom-menu) | `AppShell` on a phone |
-| `MobileDrawer` / `MobileNavButton` | spec 2026-11-05 "外壳与导航" | The drawer is the admin console's only: on the shared `Dialog`, `w-[84%] max-w-[320px]`, `bg-chrome`, 220ms `ease-out` slide-in under `motion-safe:`, rows `ConsoleNavItem touch` (44px). `MobileNavButton` is a phone header's 44px left control: ☰ on an admin top-level path, nothing on a console top-level page reached from the menu, back (‹) elsewhere | `AdminShell`; pages that draw their own header |
+| `PhoneMenu` | [its section](#the-phones-bottom-menu) | The floating bottom menu; geometry and behaviour in [its section](#the-phones-bottom-menu) | `AppShell` on a phone |
+| `MobileDrawer` / `MobileNavButton` | — | The drawer is the admin console's only: on the shared `Dialog`, `w-[84%] max-w-[320px]`, `bg-chrome`, 220ms `ease-out` slide-in under `motion-safe:`, rows `ConsoleNavItem touch` (44px). `MobileNavButton` is a phone header's 44px left control: ☰ on an admin top-level path, nothing on a console top-level page reached from the menu, back (‹) elsewhere | `AdminShell`; pages that draw their own header |
 | `StatusMark` | `zF5jv` status pill | `rounded-full px-2.5 py-[5px]`, 6px dot + `text-xs font-semibold` text in the same token; `tone` maps to `running`/`waiting`/`idle`/`error` semantic tokens only; the label is always visible text — colour is never the only signal | `Devices` row status |
 | `Metric` | `IhldU` stat card | `rounded-md bg-field-fill px-3.5 py-3` (a fill, no edge), label `text-[11.5px]` + 13px icon, value `text-[23px] leading-none font-bold` + `text-xs` unit, sub `text-[10.5px]`; a data-less block renders `value="—"`, never a made-up number | `Overview` four stat tiles |
 | `EmptyState` | the formal empty boards | 62px icon circle (`bg-primary-soft text-primary-text`, or warn), `text-lg font-bold` title, `text-[12.5px] leading-[22px]` body, optional action; only the shared hierarchy — page-specific content is assembled by the page from real data | `Overview` (the three distributions + the stats-unavailable state), `Devices` (no devices), the phone conversation index |
@@ -485,9 +483,9 @@ the TopBar, so it has no right border: it ends where the sheet begins. Selected 
   sidebar's right edge (`absolute top-5 -right-3 z-10`), holding a
   `ChevronLeft` / `ChevronRight`. It is transparent until the pointer enters the nav
   (`group-hover/nav`) or it takes focus (`focus-visible`), so a settled sidebar spends no
-  space on it. It is a child of `nav`, **not of the brand row**: it used to live there, and
-  collapsing restacked that row from 40px to 72px, moving every destination down and the
-  control itself with it. There is no keyboard shortcut for it: ⌘B belongs to the browser
+  space on it. It is a child of `nav`, **not of the brand row**: there,
+  collapsing would restack that row from 40px to 72px and move every destination and the
+  control itself down. There is no keyboard shortcut for it: ⌘B belongs to the browser
   here and means bold inside an input, and this is a console you visit, not an editor you
   live in. The TopBar is not an option either: `ownHeader` pages draw no shell header, so
   the sidebar's way back would depend on which page you are on.
@@ -689,9 +687,7 @@ only 「先连上一台设备」. Desktop restores the scroll position on return
 ### Activity stats (`/home/stats`, `pages/Overview.tsx`; board `r5xRl` / `XwJfx` dark)
 
 A page under Home: the desktop TopBar reads 「首页 › 活跃统计」 (`AppShell`'s `parent`), the phone
-header has a back button, and the nav keeps Home marked. The former address `/overview` was once
-the landing page, so it redirects to `/home`; only `?view=tokens|bill|prices` goes to the same
-view here (`App.tsx`, repeated by the boot shell in `index.html`).
+header has a back button, and the nav keeps Home marked.
 
 `mx-auto w-full max-w-[1200px] space-y-4`. Four views share the page, switched by a segment
 at the top of the content and named in the address (`?view=tokens|bill|prices`, the default
@@ -802,9 +798,8 @@ column and no persistent "撤销这台设备" explainer card**.
   "Revoke", which opens a confirm `Dialog` before calling `POST /v1/oauth/token/revoke`.
   Failure keeps the dialog context open and shows the real error; success closes it and
   refreshes the device list. Revoked devices render no revoke action. The row menu is the
-  *only* revoke entry — the old right-side explainer card is gone, and the short danger
-  consequence copy lives in the dialog, where it supports the decision instead of occupying
-  the page.
+  *only* revoke entry; the short danger consequence copy lives in the dialog, where it
+  supports the decision.
 - **No fake capabilities.** No accept-work toggle, no concurrency load bar, no server-side
   device path — elements with no real backend are not rendered, not even as disabled
   controls (`devices.test.tsx`, `device-expand.test.tsx`).
@@ -833,9 +828,8 @@ The desktop form fills the shell's work area (`AppShell` gets `flush ownHeader` 
   pane** back on the new-conversation page. The list scrolls below it, and it never grows a row for a
   conversation that has not been started — a draft is not a session.
 - **The search box** is the shared `SearchInput`, labelled `chat.searchSessions` ("Search
-  conversations"), a fill with no edge like every field. The copy says "conversations", not
-  "agents, devices, and records": search is title-only and server-side; two of the three
-  things the old string promised are not searchable any more.
+  conversations"), a fill with no edge like every field. The copy promises only
+  conversations because search is title-only and server-side.
 - **Right — the detail pane**, in the sheet, `flex min-w-0 flex-1 flex-col`, embedding the real
   `SessionDetailView` (`form="embedded"`) — the same implementation the mobile full-screen
   detail uses, so status, transcript, approval and composer behaviour are shared, never a
@@ -851,8 +845,7 @@ The desktop form fills the shell's work area (`AppShell` gets `flush ownHeader` 
   `new-conversation-page.test.tsx` pins it.
 - TopBar: nothing of its own. The machine axis finds conversations on your devices **on this
   page**; its online group headers carry a 「在这台机器上找」 affordance.
-- **Mobile** keeps the list → detail flow, never the two-pane layout (spec 2026-11-05
-  "首页（对话列表）"). The index page owns its top band (`ownHeader`): scope name ⌄ with a
+- **Mobile** keeps the list → detail flow, never the two-pane layout. The index page owns its top band (`ownHeader`): scope name ⌄ with a
   one-line status subtitle · ⌕ · ✎ (new chat — there is no FAB). Under it the filter chips
   (All / Needs you / Running / Unread, counts only when > 0) and the list grouped by
   `phaseSections` (Needs you → Running → Today → Earlier) in `SessionRow variant="phone"` rows;
@@ -899,10 +892,9 @@ bottom 888).
   carrying the status dot as a corner badge, none when idle (the shared package's
   `SessionHeaderAgentMark`, used by the detail, the draft and the desktop header); when the agent can't be resolved the part keeps a plain
   status dot and falls back to the visible status text. A **Stop** button appears only while the turn is actually
-  running, and sends the real `runtime.abort`. Project used to be absent here because
-  `SessionSummary` carried no project field; the wire added `projectSyncId` and the account
-  mirror row carries the server's own `project_sync_id`, so the segment is shown when the
-  name resolves and omitted when it doesn't — never guessed.
+  running, and sends the real `runtime.abort`. The project segment is shown when the name
+  resolves (`projectSyncId` on the wire, `project_sync_id` on the account mirror row) and
+  omitted when it doesn't — never guessed.
 - **Transcript** (`min-h-0 flex-1 overflow-y-auto`), `max-w-measure` centred. Its top 18px
   fades in (`transcript-fade-top`), so text scrolling under the header is not cut in half. On mobile,
   opening a file from transcript content renders a full-screen preview layer (fixed `inset-0`)
@@ -1011,8 +1003,7 @@ appending to a string outside it would not reach.
 
 **The placeholder is not written here.** `AIChatInput` derives it from what this render
 actually wired up — omit the `placeholder` prop and you get a string that is true by
-construction. That derivation used to be duplicated on both sides, keyed on `backendType`,
-which is unrelated to whether the host wired any of those triggers; it now lives in the
+construction. The derivation lives in the
 package (`chat-input/placeholder.ts`) with its copy in the `agentreUi` namespace. Here the
 inputs resolve to: `@` yes (agent mentions), `/` yes (`chat-input/slash/registry.ts`,
 the package's `useSlashCommands`), `$` no
@@ -1177,12 +1168,15 @@ session cards that render account session details.
 
 ### Decisions
 
+The status and copy rules shared with the desktop (no explanatory banners, no machine text, what a
+setup guide contains) are in the desktop repository's `docs/design.md`, section 9.
+
 | Decision | What the code does | Why |
 | --- | --- | --- |
 | Formal UI vs design commentary | Only elements that serve a real task with real data and real actions enter the product; notes/callouts/rule lines/explainer cards are deleted from the contract | The boards mix product and review commentary; only the four-part test above separates them |
 | Shared console primitives | The repeated shapes (nav item, nav badge, status pill, metric, empty state, inline empty) are one implementation in `components/console/`; pages compose, never re-measure | A single contract stops per-page drift and lets pages be built in parallel |
 | One index on both forms | Desktop and mobile render the same `SessionIndex` — same axes, same groups, same shared row; mobile only adds a localized status label at the row end | The shared dot's accessible name is an English status code, so a phone row needs one visible localized status; on the 320px desktop column the dot carries it and a second badge only narrows the row |
-| Mobile navigation is a floating bottom menu the user edits | Home and 「更多」 are fixed, up to three destinations between them are chosen per browser (spec 2026-12-23) | A drawer made every page change two taps; the floating bar carries the waiting number and the user decides how much of it there is |
+| Mobile navigation is a floating bottom menu the user edits | Home and 「更多」 are fixed, up to three destinations between them are chosen per browser | A drawer made every page change two taps; the floating bar carries the waiting number and the user decides how much of it there is |
 | Honest empty states | `—` in tiles and data-less cards, and the shared `EmptyState` in data-less sections; a missing source renders the real layout, never a fabricated number | A made-up number reads as a product promise that has to be un-made later |
 | The overview is stats-first | `GET /v1/stats/overview` backs all four tiles, the heatmap and the three distributions; waiting actions live on Home and the three data-less cards are gone | Two of four tiles rendered `—` and half the page said "no data"; the endpoint made the honest layout possible, and a page whose job is to say "here is what happened" should not be mostly absence |
 | A failed stats fetch is not a summary of zeros | The whole stats area is replaced by an alert with a real Retry plus a warn `EmptyState` naming what is unaffected | Zeros are a claim the user cannot falsify; "could not load" is one they can act on |
@@ -1194,7 +1188,7 @@ session cards that render account session details.
 | Unread is a real column, not a relabel | `last_read_at` on the mirror row; opening a conversation writes it, and so does every turn that lands while it is open; the chip filters on `last_message_at > last_read_at` | "Unread" over a waiting-for-input predicate would be a relabel; a real read state makes the name true, and it matches what the desktop app already means by "unread" |
 | The composer is pinned, not appended | `SessionDetailView` bands header / transcript / composer; only the middle scrolls, and `AppShell` stops the page scrolling at all | Measured: 2145px page against a 900px viewport put the input 1245px below the fold, and the transcript kept growing under it |
 | The placeholder states capabilities, not a backend | `AIChatInput` derives it from what this render wired up; the host passes no `placeholder` | A `backendType` table promises `@ / !` to hosts that wired neither — the desktop app had a call site hand-writing a replacement string for exactly that reason |
-| The frame is one surface, not three | Nav, TopBar and the admin console's phone drawer are all `bg-chrome`; the work area is `sheet` | Borderless redesign (spec 2026-10-15): a nav `--sidebar` plus a `bg-card` bar left two surfaces that had to be told apart with lines |
+| The frame is one surface, not three | Nav, TopBar and the admin console's phone drawer are all `bg-chrome`; the work area is `sheet` | A nav `--sidebar` plus a `bg-card` bar would be two surfaces that have to be told apart with lines |
 | Shell data is best-effort | Badge, Meta and Account render only when their source resolves | The shell must not block the page on a number it cannot get |
 
 ## Theming
@@ -1265,7 +1259,7 @@ tracks the open row through `onMenuOpenChange` / `menuOpen` and `useBackDismiss`
 a menu open closes only the menu and stays on the page, and picking an item (the menu closes
 before its action runs) leaves no stray history entry. Desktop never passes these props and
 the menu keeps opening at the pointer. The phone index's load-failure Retry is 44px tall. Copy
-toasts no longer pick their own position; the host's `Toaster` does: `top-center` on the
+toasts do not pick their own position; the host's `Toaster` does: `top-center` on the
 phone (a bottom toast would cover the composer for 5–7 seconds), `bottom-right` on desktop.
 
 The same controlled-open pattern covers the board's package overlays (`Issues`,
@@ -1313,8 +1307,7 @@ The console is installable. The whole surface is:
 `dist` like any other asset and the Go handler must send it as `application/manifest+json`
 (the extension is not in Go's MIME table).
 
-**The shell is cache-first, and a new version is announced, never forced** (spec
-2026-11-25, decisions B1–B3). Identity and lists live on the device (the account-scoped
+**The shell is cache-first, and a new version is announced, never forced.** Identity and lists live on the device (the account-scoped
 local store), so a cached shell is enough to open the console with no network. `sw.js`
 therefore:
 
@@ -1398,7 +1391,7 @@ browsers can still zoom. When the page runs as a Home Screen app (`display-mode:
 standalone`), `src/lib/standaloneZoomLock.ts` appends `maximum-scale=1, user-scalable=no`
 to the viewport, cancels WebKit's `gesturestart`/`gesturechange` (iOS ignores
 `user-scalable=no` for pinch since iOS 10) and sets `touch-action: manipulation` on the root
-to stop double-tap zoom — a 2026-11-19 product decision to make the installed app feel
+to stop double-tap zoom, so the installed app feels
 native; the trade-off is that pinch-zoom is unavailable there (the OS-level Zoom
 accessibility feature still works). iOS's focus auto-zoom is a separate thing and is avoided by
 keeping every focusable control at 16px on small screens; that floor belongs to the shared

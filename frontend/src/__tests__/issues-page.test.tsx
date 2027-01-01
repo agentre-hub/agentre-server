@@ -1,5 +1,5 @@
 /**
- * 控制台 /issues（规格 2026-08-27「`agentre-server` 端」）。
+ * 控制台 /issues。
  *
  * 这一页**没有自己的呈现件**：板、筛选、范围选择器、任务表单与标签管理全是
  * `@agentre-hub/agentre-ui` 的看板一族，两端渲染同一份。所以这里钉的是宿主那一半
@@ -386,7 +386,7 @@ describe("the six filters travel to the server", () => {
     mockBoardApi();
     await renderBoard();
 
-    // 决策 10「不给看板加排序」：线上再没有一条能盖掉 position 的次序。
+    // 线上再没有一条能盖掉 position 的次序。
     expect(lastBoardQuery().has("sort")).toBe(false);
   });
 
@@ -519,7 +519,7 @@ describe("the task form writes what the browser is allowed to write", () => {
     });
   });
 
-  // 引擎配置与设备两项（规格 2026-11-25「看板任务」）：都可空；设备候选与能否运行来自派发
+  // 引擎配置与设备两项：都可空；设备候选与能否运行来自派发
   // 函数，按任务的成员、项目与所选引擎配置算，跑不了的留在列表里写原因、不可选。
   it("saves the picked engine profile and device; the device list comes from dispatch for that profile", async () => {
     mockBoardApi();
@@ -591,11 +591,11 @@ describe("the task form writes what the browser is allowed to write", () => {
 });
 
 /**
- * 看板上的 Agent 记号（共享包 bf46e288，规格 2026-11-02「预置头像」）。
+ * 看板上的 Agent 记号。
  *
  * 任务里的 Agent 选择是共享包 `TaskExecPills` 画的，`BoardAgentOption.avatarIcon`
- * 就是 `avatar_icon` 原样。本站此前只递名字和颜色，于是同一个 Agent 在组织面画得出
- * 预设、在任务的 Agent 选择里退回首字母。
+ * 就是 `avatar_icon` 原样。只递名字和颜色的话，同一个 Agent 在组织面画得出
+ * 预设、在任务的 Agent 选择里会退回首字母。
  */
 describe("任务里的 Agent 选择认预设 key", () => {
   const pickerAgents = [

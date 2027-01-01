@@ -1,4 +1,4 @@
-// 后台「用量」的契约（规格 2026-12-03「用量」）。
+// 后台「用量」的契约。
 package admin
 
 import "github.com/cago-frame/cago/server/mux"

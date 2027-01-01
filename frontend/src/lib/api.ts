@@ -17,7 +17,7 @@ export function loadCsrfToken() {
 }
 
 /**
- * 任何请求回 401 时喊谁（规格 2026-11-25 决策 A2/A3：只有 401 才算登出）。由身份模块
+ * 任何请求回 401 时喊谁（只有 401 才算登出）。由身份模块
  * 注册——它决定要不要清空本地、去登录页；这里只负责「看到了 401」，不认识登录页。
  */
 let unauthorizedHandler: (() => void) | null = null;
@@ -39,7 +39,7 @@ export class ApiError extends Error {
 /**
  * 服务端回的不是 JSON（502 的 HTML、门户页、网关错误页）：服务暂时不可用，与「业务上
  * 被拒」不是一回事。带上状态码（门户页常常是 200），解析报错原文只进 `raw` 给诊断，
- * 不上屏（规格 2026-11-25 G2）。
+ * 不上屏。
  */
 export class ApiUnavailableError extends Error {
   constructor(

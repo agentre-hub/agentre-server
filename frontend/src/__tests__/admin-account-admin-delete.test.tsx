@@ -1,12 +1,12 @@
 /**
- * 管理后台 · 账号的 ⋯ 菜单（规格「账号」）：设为管理员 / 取消管理员、删除账号。
+ * 管理后台 · 账号的 ⋯ 菜单：设为管理员 / 取消管理员、删除账号。
  *
  * 覆盖：按目标出哪几项（普通账号 / 别的管理员）、最后一位管理员不能取消且原因
  * 读得清、删除对自己与管理员禁用并就地写原因、授予与撤销发出的请求与成功后的
  * 刷新、撤销自己的管理员之后落回控制台、删除框要原样输入邮箱才可点、确认邮箱
  * 按契约放进请求体、成功回到列表并刷新，以及服务端业务码就地显示。
  *
- * 数据全部虚构；网络层用 fetch 桩，响应形状与 task 21 / task 22 的接口一致。
+ * 数据全部虚构；网络层用 fetch 桩，响应形状与真实接口一致。
  */
 import {
   fireEvent,
@@ -460,7 +460,7 @@ describe("admin account role and delete", () => {
     expect(screen.getByRole("dialog")).toBeTruthy();
   });
 
-  // 规格「账号」：不能做的操作显示为禁用并就地写原因。已封禁的账号不能设为管理员。
+  // 不能做的操作显示为禁用并就地写原因。已封禁的账号不能设为管理员。
   it("Given a banned account, Then make-admin is disabled with the unban-first reason", async () => {
     await openAccount(profile({ status: "banned" }));
 

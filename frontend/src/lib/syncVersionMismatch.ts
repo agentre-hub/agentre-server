@@ -5,7 +5,7 @@ import { ErrCodeSyncVersionMismatch } from "@agentre-hub/agentre-wire";
 import i18n from "@/i18n";
 
 /**
- * -32009：agentred 与 server 的同步契约版本不一致（规格 2026-11-30「协议与同步版本」）。
+ * -32009：agentred 与 server 的同步契约版本不一致。
  *
  * agentred 在需要账号数据的那一步才答它（一轮对话、供应商测试、模型发现），再试一次
  * 不会换个答案 —— 只会在两端都换到同一版本之后成功。

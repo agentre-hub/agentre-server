@@ -16,7 +16,7 @@ import (
 // 租约照 relay_svc.RegisterDaemon / RenewDaemon 的形状复刻:Redis key 存 InstanceID
 // + TTL,续期前先确认持有者还是自己。它**不是** internal/task 的 withPeriodLock ——
 // 那把锁只 TryLock 不 Unlock、没有持有者标识、也不续期,跑得久的常驻连接会被第二个
-// 副本重复认领,正是本轮要避免的事。
+// 副本重复认领。
 
 const (
 	replicaA = "replica-a"
@@ -109,8 +109,7 @@ func TestMachineLease_ReleaseHandsOverImmediately(t *testing.T) {
 }
 
 // Given 租约已经易主给 B(A 那份过期了、B 刚认领);When A 走它的收尾路径释放;
-// Then B 的租约纹丝不动 —— 无条件 DEL 会把别人刚抢到的租约删掉,那正是
-// 2026-08-07-multi-instance-safety.md 决策 6 点名的缺陷。
+// Then B 的租约纹丝不动 —— 无条件 DEL 会把别人刚抢到的租约删掉。
 func TestMachineLease_ReleaseNeverDropsAnotherHoldersClaim(t *testing.T) {
 	rdb := leaseRedis(t)
 	ctx := context.Background()

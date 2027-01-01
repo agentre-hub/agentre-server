@@ -29,7 +29,7 @@ import (
 // 调用方始终是账号本人（账号 token 或 agrctl 登录），所以写入一律是用户身份；结果里的
 // deliveries 由浏览器/agrctl 负责投递，server 从不自己发消息。
 
-// refusalNeedsHost 是「执行者读不到宿主」的稳定拒绝码（契约 C4）。
+// refusalNeedsHost 是「执行者读不到宿主」的稳定拒绝码。
 const refusalNeedsHost = "needs_host"
 
 // reviewNameKinds 是 CtlReview 里需要显示名字的关联行：项目、Agent 与关联任务。
@@ -132,7 +132,7 @@ func (s *ctlSvc) reviewView(ctx context.Context, userID int64, ref string) (*age
 // reviewAction 执行一个审阅动作。全部动作都是写入，因此一律要 resources:write；merge 在
 // 托管宿主上还要 git:write（个人 token 才有范围，设备调用方不看范围）。
 //
-// 拒绝走 CtlReviewActionResult.refusal（契约 C4）：审阅规则拒绝、git 宿主的合并拒绝与业务
+// 拒绝走 CtlReviewActionResult.refusal：审阅规则拒绝、git 宿主的合并拒绝与业务
 // 错误都翻成稳定的 code + detail，让 agrctl 在每个执行端打印同一句原因。
 func (s *ctlSvc) reviewAction(
 	ctx context.Context, caller Caller, action *agentrewire.CtlReviewAction, preview bool,
@@ -679,7 +679,7 @@ func refusalFromError(err error) *agentrewire.CtlReviewActionRefusal {
 // ── 宿主 ────────────────────────────────────────────────────────────────────
 
 // isHostedProject 报告项目在 server 上有没有启用的托管仓库：有就是 server 当宿主，否则由
-// 项目目录所在的机器当宿主（规格「宿主与通路」）。
+// 项目目录所在的机器当宿主。
 func (s *ctlSvc) isHostedProject(ctx context.Context, userID int64, projectSyncID string) (bool, error) {
 	repos, err := s.gitHost().List(ctx, userID)
 	if err != nil {
@@ -909,7 +909,7 @@ func toCtlReview(v review_svc.ReviewView, names *reviewNames) *agentrewire.CtlRe
 	return out
 }
 
-// toCtlOrigin 翻发起方。来源会话非空时按契约 C5 的 UI 规则显示为 session（桌面端与网页端
+// toCtlOrigin 翻发起方。来源会话非空时显示为 session（桌面端与网页端
 // 同一口径，agrctl 的输出也是同一个视图）。
 func toCtlOrigin(v review_svc.ReviewView, names *reviewNames) *agentrewire.CtlReviewOrigin {
 	kind := v.OriginKind

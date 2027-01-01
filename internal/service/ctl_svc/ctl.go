@@ -1,9 +1,8 @@
-// Package ctl_svc 是 agrctl 资源管理在 server 上的执行者（规格 2026-09-22
-// agrctl-resource-management「server 执行者」）。
+// Package ctl_svc 是 agrctl 资源管理在 server 上的执行者。
 //
 // 控制台派发到 agentred 的会话里，agent 调 agrctl，agentred 在会话里审批后把请求转给
 // 这里。契约是 pkg/wire 的 Ctl* 消息：执行者只接受按 id 的操作与字段集合，名字解析、
-// flag 与输出格式都在 agrctl 客户端（决策 7）。字段前后值由这里对照当前数据自己算，
+// flag 与输出格式都在 agrctl 客户端。字段前后值由这里对照当前数据自己算，
 // 密钥只标记「已写入」，从不回显明文。
 //
 // 读直接取同步组的行（id 就是 sync_objects.id；模型没有自己的行，id 由「提供方同步
@@ -60,7 +59,7 @@ func (c Caller) requireScope(scopes ...string) error {
 }
 
 // CtlSvc 执行一次 ctl 请求。preview 为真时写请求只算变更清单、不落库——agentred 在
-// 会话里出审批卡之前用它拿到真实的前后值（决策 6、7）。
+// 会话里出审批卡之前用它拿到真实的前后值。
 type CtlSvc interface {
 	Handle(ctx context.Context, caller Caller, req *agentrewire.CtlRequest, preview bool) (*agentrewire.CtlResponse, error)
 	// RunAutomation 是 agrctl 账号模式的「立即运行」：只把一次 remote 触发写进收件箱，
@@ -102,8 +101,7 @@ func NewWithReview(
 
 var defaultSvc CtlSvc = New(nil, nil, nil)
 
-func Default() CtlSvc     { return defaultSvc }
-func SetDefault(s CtlSvc) { defaultSvc = s }
+func Default() CtlSvc { return defaultSvc }
 
 func (s *ctlSvc) orgWriter() OrgWriter {
 	if s.org != nil {

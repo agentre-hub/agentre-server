@@ -28,7 +28,7 @@ func (t *DeviceToken) IsExpired(nowMs int64) bool {
 // AccessValidAt 判定这一行的 access token 在 nowMs 是否还在有效期内，到点即失效。
 //
 // 只读行上签发时记下的 access_expires_at：之后把访问令牌有效期改大或改小，都不能改变
-// 已经签发出去的这一枚（规格 2026-12-03「设置」）。
+// 已经签发出去的这一枚。
 //
 // revoked_at 刻意不参与：Refresh 轮换时会置位它，而轮换出的旧 access token 在过期前
 // 照常可用。让一台设备名下的令牌立即失效的是设备撤销，不是这一格。

@@ -47,8 +47,7 @@ function LocationProbe() {
 }
 
 /**
- * 页内三步引导的内容契约（规格「web 控制台：设备页 · 三步 / 第 1 步 · 装好并
- * 登录 / 第 2 步 · 输码批准 / 第 3 步 · 让它常驻后台」）。
+ * 页内三步引导的内容契约。
  *
  * 三步的顺序是被 agentred 的落盘时序钉死的，不是排版偏好：
  *
@@ -65,8 +64,7 @@ function LocationProbe() {
  * LaunchAgent 杀不掉，用户陷入死循环。
  *
  * 这个文件的 jsdom URL 被换成了一个虚构域名：登录命令里的服务器地址必须是
- * **当前控制台自己的地址**，写死任何域名（包括 mockup 里的 hub.agentre.ai）
- * 都会在这里红掉。
+ * **当前控制台自己的地址**，写死任何域名都会在这里红掉。
  */
 function renderGuide() {
   return render(
@@ -98,7 +96,7 @@ function values() {
 }
 
 /**
- * 步骤条格子由共享步骤条渲染，序号进了可及名（`Step 2: …`），不再挂 testid ——
+ * 步骤条格子由共享步骤条渲染，序号进了可及名（`Step 2: …`），不挂 testid ——
  * 序号是这一格的身份，第 3 格因此不会和正文里的按钮同名。
  */
 const STEP_CELL = [
@@ -204,8 +202,7 @@ describe("add-device guide · steps and commands", () => {
     );
 
     const body = screen.getByTestId("add-device-step-body").textContent ?? "";
-    // 命令自己会印 `User code: XXXXXX` 与授权 URL，引导不复述（规格「引导只给
-    // 要执行的命令」）。这里守的是反面：不许把终端输出抄进界面。
+    // 命令自己会印 `User code: XXXXXX` 与授权 URL，引导不复述。这里守的是反面：不许把终端输出抄进界面。
     expect(body).not.toMatch(/User code/);
     // 有效期可配置：这一屏不许写死任何时长
     expect(body).not.toMatch(/\d+\s*(minutes?|分钟)/);
@@ -502,8 +499,8 @@ describe("add-device guide · steps and commands", () => {
 });
 
 /**
- * 第 2 步只负责把设备码交出去；「这个代码存不存在」由既有的授权确认屏回答
- * （规格「不新增第二份批准界面」）。这条用例走真 router 的整段交接，证明
+ * 第 2 步只负责把设备码交出去；「这个代码存不存在」由既有的授权确认屏回答。这条用例走真 router 的整
+ * 段交接，证明
  * 交出去的形态那一屏收得下：代码不存在时它沿用既有文案就地标红，
  * 六格里的字符一个不丢。
  */

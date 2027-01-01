@@ -1,5 +1,5 @@
 /**
- * 本站这一侧的 `ProjectFsPort`（规格 2026-08-22 D 段，决策 7 / 11）。
+ * 本站这一侧的 `ProjectFsPort`。
  *
  * 包里的目录选择器不认识中继，也不认识 wails —— 它只认 `ProjectFsPort`。这份 adapter
  * 把「浏览器 → `/v1/relay/client` → 那台机器的 `remotefs.*`」那条通路裹成那个契约。

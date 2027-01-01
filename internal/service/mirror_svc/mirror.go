@@ -10,8 +10,7 @@
 // connection and its account handshake, holds the per-(account, machine)
 // lease that keeps one machine followed by exactly one replica, and lets both
 // go again. *Which* machines are worth following is still nobody's business
-// here: the caller decides and calls Supervisor.Follow
-// (2026-08-18-server-session-mirror.md 「镜像的范围与写入路径」).
+// here: the caller decides and calls Supervisor.Follow.
 //
 // # What it guarantees
 //
@@ -94,7 +93,7 @@ type frameStore interface {
 
 // deadlineSummaryStore / deadlineFrameStore 给每一次库调用各扣一个截止时间。
 //
-// 常驻镜像用它们（follower.start，db-perf-fixes 决策 14）：循环的 ctx 永不到期，没有这
+// 常驻镜像用它们（follower.start）：循环的 ctx 永不到期，没有这
 // 一层时一次网络黑洞式的慢库调用会一直悬着，占住循环那条 goroutine 与连接池里的一个
 // 连接。截止扣在库调用上而不是循环的一整轮上：一轮 Sync / Apply / Revive 里还夹着对端
 // 的 attach 与翻页 pull，每一次 RPC 已经各有自己的 CallTimeout，而翻页数不封顶——拿一个
@@ -144,13 +143,12 @@ func (m *Mirror) boundStoreCalls(timeout time.Duration) {
 
 // SavedSession identifies one conversation the account has saved: its
 // conversation_id, the one value that names it in all three databases and on
-// the wire (2026-08-31-conversation-centric-addressing.md 决策 1).
+// the wire.
 //
-// It used to be a pair (originating peer + that peer's local session id),
-// because those ids were locally assigned and the same number turned up under
-// several origins on one connection. A conversation_id is globally unique by
-// construction, so that whole failure mode is gone — not defended against
-// better, gone.
+// A pair (originating peer + that peer's local session id) cannot serve here:
+// those ids are locally assigned and the same number turns up under several
+// origins on one connection. A conversation_id is globally unique by
+// construction.
 type SavedSession struct {
 	ConversationID string
 }
@@ -183,7 +181,7 @@ type Mirror struct {
 	// tracked holds one entry per mirrored conversation, keyed by the same
 	// conversation_id the rows are keyed by and the same one a live
 	// notification carries in its payload. One map, because routing a live
-	// frame and finding the storage identity are now the same lookup.
+	// frame and finding the storage identity are the same lookup.
 	tracked map[string]*trackedSession
 }
 
@@ -192,8 +190,8 @@ type trackedSession struct {
 	// conversationID is the storage identity, whole.
 	conversationID string
 	// owner is what lands in the peer_fingerprint column: the peer that
-	// originated this conversation. It no longer carries identity — it is
-	// provenance and authorization (决策 8), and the machine-axis grouping.
+	// originated this conversation. It does not carry identity — it is
+	// provenance and authorization, and the machine-axis grouping.
 	owner string
 	// origin is the wire value, echoed verbatim — empty means "this
 	// connection's own peer", which is not the same statement as naming it.
@@ -310,7 +308,7 @@ func (m *Mirror) Sync(ctx context.Context, saved []SavedSession) error {
 		return nil
 	}
 	// 点名要保存过的那几条,而不是把整台机器的清单拉回来再筛掉其余的:机器上可能有
-	// 几千条对话,而这一侧只会为名单里的那些落库(决策 2),其余的全是白搬。
+	// 几千条对话,而这一侧只会为名单里的那些落库,其余的全是白搬。
 	wantedIDs := make([]string, 0, len(saved))
 	for _, s := range saved {
 		if s.ConversationID != "" {
@@ -343,7 +341,7 @@ func (m *Mirror) Sync(ctx context.Context, saved []SavedSession) error {
 			continue
 		}
 		if !wanted[s.GetConversationId()] {
-			// 没保存过的对话一个字都不落库(决策 2)。
+			// 没保存过的对话一个字都不落库。
 			continue
 		}
 		if err := m.catchUp(ctx, m.track(s, storedCursors)); err != nil {
@@ -493,12 +491,12 @@ func (m *Mirror) Apply(ctx context.Context, notification *agentrewire.RpcNotific
 	case seq == 0:
 		// 轮次边界帧**线上就是不带号的**,这是协议定死的,不是异常。
 		//
-		// daemon 的 sessionEmitter 已经「不再落库」:取号只发生在 turnTranscript
+		// daemon 的 sessionEmitter 不落库:取号只发生在 turnTranscript
 		// .publishDurable 那一路的块级帧上,而 turnStarted / runResultDone /
-		// autonomousTurn.{started,done} 是 em.emit 直接推出去的。从前这道闸门一律
-		// 当成「持久帧居然没有号」挡掉,恰好挡在跟随之前,于是唯一能把行推回 idle
-		// 的信号被整条吞掉:一条早就结束的对话在左栏长期是绿的,直到别的事情碰巧
-		// 踢起一次 Sync（新建一条对话就够——保存名单一变就重同步）。
+		// autonomousTurn.{started,done} 是 em.emit 直接推出去的。把它们当成
+		// 「持久帧居然没有号」挡在跟随之前,就吞掉了唯一能把行推回 idle
+		// 的信号:一条早就结束的对话在左栏长期是绿的,直到别的事情碰巧
+		// 踢起一次 Sync。
 		//
 		// 没有号 = 没有落库的位置,所以这一档只落摘要、不进转录、不推游标。
 		if !followed {
@@ -534,15 +532,14 @@ func (m *Mirror) Apply(ctx context.Context, notification *agentrewire.RpcNotific
 
 // follow 让镜像里这条会话的**元数据**跟着这一帧走,回答「这一帧说出了元数据吗」。
 //
-// 它与上面那条 seq 闸门是**正交**的两件事,分开是这一轮重构的全部内容:
+// 它与上面那条 seq 闸门是**正交**的两件事:
 //
 //   - **帧的编号路径** —— 落转录、去重、补洞、推游标。它要号,没有号就无从谈起。
 //   - **元数据的跟随** —— 生命周期与「正在等你处理」。它一个号都不需要:帧本身
 //     就是事实,daemon 的次序保证（先落行、再发帧）让收到的这一刻就是对端此刻的值。
 //
-// 从前两者挤在同一条 switch 里,于是前者的前置条件（必须有号）顺带成了后者的前置
-// 条件,而线上的轮次边界帧恰恰不带号 —— followTurn 那两个终态分支因此从未在生产
-// 上执行过一次,它自己注释里担心的「一条早就结束的对话长期显示成运行中」原样发生了。
+// 两者不能挤在同一条 switch 里:前者的前置条件（必须有号）会顺带成为后者的前置
+// 条件,而线上的轮次边界帧恰恰不带号,followTurn 那两个终态分支就永远不会执行。
 func (ts *trackedSession) follow(
 	notification *agentrewire.RpcNotification, method string, now int64,
 ) bool {
@@ -574,16 +571,15 @@ func (ts *trackedSession) followBackgroundWork(notification *agentrewire.RpcNoti
 //
 // 元数据的另一条来路是 Sync 的清单快照，而一轮跑完之后没有任何东西让镜像重新问一次
 // 清单：那一行会一直停在 running，左栏于是把一条早就结束的对话长期显示成「运行中」，
-// 直到别的事情碰巧触发了一次 Sync（实测能挂十几分钟以上）。
+// 直到别的事情碰巧触发了一次 Sync。
 //
 // 拿这四个方法当判据不是猜，而是对端自己的次序保证：daemon **先**把行落回 idle /
 // 推回 running，**再**发这一帧（handlers.RuntimeHandlers.Run / fanout 与
 // forwardAutonomousTurn，理由正是「客户端收到终态帧后立刻查清单必须已经看到 idle」）。
 // 所以收到帧的这一刻，对端那边就是这个值。
 //
-// 客户端自己发起的那一轮此前没有开始通知（协议上就没有），所以「我刚发了一条消息」
-// 在左栏看不出来：整轮里那条对话都是灰的，跑完了被推回 idle，还是灰的。turnStarted
-// （wire 2026-09-02 新增）补的正是这一半。
+// 客户端自己发起的那一轮由 turnStarted 说明开始；少了它，「我刚发了一条消息」
+// 在左栏看不出来：整轮里那条对话都是灰的，跑完了被推回 idle，还是灰的。
 //
 // 轮次**怎么收的场**同样只有帧说得出来：agentred 已经把自己那一行落成 failed 了
 // （handlers.settleSession），但清单快照要等下一次 Sync 才来，而这里紧接着的一次
@@ -621,10 +617,9 @@ func (ts *trackedSession) followTurn(
 	next := proto.Clone(ts.summary).(*agentrewire.SessionSummary)
 	next.LifecycleState = state
 	// 「最后活动时刻」跟着同两个边界走：一轮开起来 = 刚落了一条用户消息，一轮跑完
-	// = 刚落了一段回复。它与生命周期是同一条来路上的同一件事，此前只跟了一半 ——
+	// = 刚落了一段回复。它与生命周期是同一条来路上的同一件事 ——
 	// 而左栏是按这一格排序的（共享包 byRecent），不动它就等于「发了消息也不置顶、
-	// 时间戳停在上一次 Sync」（联调机 2026-09-08 实测：状态点亮了又灭，时间一动
-	// 没动，直到 server 重启踢起一次 Sync）。
+	// 时间戳停在上一次 Sync」。
 	//
 	// 取的是**本 server 的钟**：轮次边界帧上没有对端时刻（TurnStartedFrame 只有
 	// conversationId）。它是个近似值，下一次 Sync 的快照会拿对端的真值盖回来；与
@@ -636,7 +631,7 @@ func (ts *trackedSession) followTurn(
 		next.LastMessageAt = now
 	}
 	// 轮次一结束，那一轮的待决就不可能还有人能回答：waiter 是**进程内、按轮**的
-	// （daemon 的 R11：落库的等待标志会活过重启，变成一个没人能回答的问题）。终态帧
+	// （落库的等待标志会活过重启，变成一个没人能回答的问题）。终态帧
 	// 因此是这一列的兜底出口 —— 少了它，一次没有落定帧的收场（用户中断、后端自己
 	// 断掉）会把那一行永久钉在「等你处理」。
 	if state == relaywire.SessionLifecycleIdle || state == relaywire.SessionLifecycleFailed {
@@ -696,7 +691,7 @@ func (ts *trackedSession) followWaiter(notification *agentrewire.RpcNotification
 // 降噪，不是给每次变更加一个窗口的延迟），窗口内的压住，窗口结束时补一次把这一轮
 // 最终的游标带出去。
 //
-// 为什么这里可以攒批 —— Apply 的注释原本说「没有一个诚实的攒批点」：
+// 为什么这里可以攒批：
 //
 //   - 摘要那一行在 Apply 这条路上会变的字段只有游标、生命周期（followTurn）与
 //     「等你处理」（followWaiter）三格。窗口里被压住的那些次写的是同一行的同一个
@@ -864,8 +859,7 @@ func (m *Mirror) writeFrames(ctx context.Context, ts *trackedSession, ns []*agen
 		}
 		payload := proto.Clone(n.GetPayload()).(*agentrewire.RpcNotification)
 		setNotificationSeq(payload, n.GetSeq())
-		// 落的是**视图**而不是 protobuf 字节：库里那一行要能被一条 SQL 读懂
-		// （规格 2026-09-07-journal-payload-json.md）。这一侧投影不出来的帧由
+		// 落的是**视图**而不是 protobuf 字节：库里那一行要能被一条 SQL 读懂。这一侧投影不出来的帧由
 		// EncodeStoredFrame 走 $proto 逃生路，原件一个字节不丢。
 		encoded, err := wireview.EncodeStoredFrame(payload)
 		if err != nil {
@@ -1029,7 +1023,7 @@ func (m *Mirror) Forget(ref SavedSession) {
 // saved. It is how a delete performed on **another replica** converges here:
 // that replica cleared the rows, and this connection would otherwise keep
 // writing the conversation back from its live stream. The saved list handed to
-// Sync is the authority; anything outside it is out of scope (decision 2).
+// Sync is the authority; anything outside it is out of scope.
 func (m *Mirror) pruneUnwanted(wanted map[string]bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1059,13 +1053,11 @@ func (m *Mirror) liveSession(conversationID string) (*trackedSession, bool) {
 }
 
 // buildStoredCursors 把 ListSummariesByUser 一次读回的整批摘要,按 conversation
-// id 建成一张 map,好让 Sync 里对每条会话的游标查找是常数时间——原先的线性扫描
-// 让整个 Sync 是 O(sessions × summaries),两边行数都会随账号使用量涨。
+// id 建成一张 map,好让 Sync 里对每条会话的游标查找是常数时间——线性扫描
+// 会让整个 Sync 是 O(sessions × summaries),两边行数都会随账号使用量涨。
 //
-// 与原来的线性扫描保持同一条语义:同一 conversation id 出现多行时先到先得（扫描
-// 遇到第一行匹配就返回,这里遇到第一行匹配就写进 map、后面的不再覆盖）;userID
-// 不匹配的行照样被跳过,尽管 ListSummariesByUser 本身已经按账号作用域读,这一层
-// 校验只是不改变原有的防御姿态。
+// 同一 conversation id 出现多行时先到先得;userID
+// 不匹配的行照样被跳过,尽管 ListSummariesByUser 本身已经按账号作用域读。
 func buildStoredCursors(
 	stored []*agent_session_entity.SessionSummary, userID int64,
 ) map[string]int64 {

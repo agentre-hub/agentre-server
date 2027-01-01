@@ -137,7 +137,7 @@ function mockConsoleBackend(
   mockedApi.mockImplementation(async (path: string) => {
     if (path === "/v1/auth/me") return signedInMe;
     if (path === "/v1/agent-sessions/attention-count")
-      return { needs_attention: 0, unread: 0 };
+      return { needs_attention: 0, needs_attention_online: 0, unread: 0 };
     if (path === "/v1/devices") return { devices: sampleDevices };
     if (path === "/v1/devices/facts") {
       factsCalls++;
@@ -437,7 +437,11 @@ describe("Console Plugins page (/plugins & /plugins/:pluginSyncId)", () => {
     mockedApi.mockImplementation((path: string) => {
       if (path === "/v1/auth/me") return Promise.resolve(signedInMe);
       if (path === "/v1/agent-sessions/attention-count")
-        return Promise.resolve({ needs_attention: 0, unread: 0 });
+        return Promise.resolve({
+          needs_attention: 0,
+          needs_attention_online: 0,
+          unread: 0,
+        });
       if (path === "/v1/devices")
         return Promise.resolve({ devices: sampleDevices });
       if (path === "/v1/devices/facts") return Promise.resolve({ devices: [] });
@@ -561,7 +565,7 @@ describe("Console Plugins page (/plugins & /plugins/:pluginSyncId)", () => {
     mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
       if (path === "/v1/auth/me") return signedInMe;
       if (path === "/v1/agent-sessions/attention-count")
-        return { needs_attention: 0, unread: 0 };
+        return { needs_attention: 0, needs_attention_online: 0, unread: 0 };
       if (path === "/v1/devices") return { devices: [] };
       if (path === "/v1/devices/facts") return { devices: [] };
       if (path === "/v1/workspace/plugins") {
@@ -674,7 +678,7 @@ describe("Console Plugins page (/plugins & /plugins/:pluginSyncId)", () => {
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/v1/auth/me") return signedInMe;
       if (path === "/v1/agent-sessions/attention-count")
-        return { needs_attention: 0, unread: 0 };
+        return { needs_attention: 0, needs_attention_online: 0, unread: 0 };
       if (path === "/v1/devices") return { devices: [] };
       if (path === "/v1/devices/facts") return { devices: [] };
       if (path === "/v1/workspace/plugins") {

@@ -133,10 +133,10 @@ export function useTurnActivity(conversationId: string): TurnActivity {
   /**
    * 除了这两份，还往 `@/lib/liveSessions` 记一笔：**左栏**据它在账号镜像之上叠一层。
    *
-   * 左栏此前只有镜像一条来路，于是「我刚发了一条消息」要等一个来回才看得出来
-   * （联调机 2026-09-08 实测 2s），而镜像对一条 `interrupted` 的会话有意不 attach ——
-   * 那时它整轮一次都不亮。桌面端一直不吃这个亏（`session-status-store` 在发送成功
-   * 那一刻乐观置 running，"不依赖后端在 turn 起手时 emit session_status"）。
+   * 左栏只有镜像一条来路的话，「我刚发了一条消息」要等一个来回才看得出来，
+   * 而镜像对一条 `interrupted` 的会话有意不 attach ——
+   * 那时它整轮一次都不亮。桌面端同样在发送成功那一刻乐观置 running
+   * （`session-status-store`）。
    *
    * 记在**这里**而不是各个调用点：`markTurnActive` 已经是这件事唯一的写入口
    * （自己发送 / 回声 / 开轮帧 / 自主续轮 / attach 时的清单快照，五条路都经过它），
@@ -145,7 +145,7 @@ export function useTurnActivity(conversationId: string): TurnActivity {
   /**
    * 自己开的那一轮还没见到终点。
    *
-   * 清单与镜像转录并行之后（弱网决策 10），清单先回来就能发送，而 attach 收尾按的
+   * 清单与镜像转录并行取，清单先回来就能发送，而 attach 收尾按的
    * 仍是**发送之前**问到的那份快照：它说「idle」时，此刻在跑的正是自己刚开的这一轮
    * ——照它收回，三点与 Running 就在这一轮跑着的时候灭掉，直到它跑完都不再亮。
    * 所以快照的「没在跑」让位给它；一次亲眼看到的终点（终态帧 / 发送撤回）才放下。
@@ -180,8 +180,8 @@ export function useTurnActivity(conversationId: string): TurnActivity {
   /**
    * 目标会话换了：这一族说的全是**那一条**会话的事，跟着重来。
    *
-   * 「在不在跑」也在其中,而它此前留在这里没清 —— 桌面右栏切换是同实例换 props
-   * (没有 key 强制重挂),于是从在跑的 A 切到空闲的 B,B 一打开就摆着 A 那一份:
+   * 「在不在跑」也在其中：桌面右栏切换是同实例换 props
+   * (没有 key 强制重挂),不清的话从在跑的 A 切到空闲的 B,B 一打开就摆着 A 那一份:
    * 头部画出「停止」、状态点是绿的,而 B 根本没在跑,要等 attach 按 B 的清单快照
    * 把它改回来。同一份还被 `turnActiveRef` 拿去做发送选路(在跑走 steer 插话,
    * 空闲走 run 开新一轮),这一段里往 B 发消息会当成插话发给一轮并不存在的 turn。
@@ -222,12 +222,12 @@ export interface SessionSendParams {
   did: number;
   sid: string;
   originProp: string | undefined;
-  /** 七类不可达状态。排队与回落都按它判（R11）。 */
+  /** 七类不可达状态。排队与回落都按它判。 */
   status: SessionViewStatus;
   /** 执行端此刻的实况。run 的参数从它上面拿——一份离线快照拼不出来。 */
   summary: SessionSummary | null;
   /**
-   * 执行端清单在这条连接上还没答（弱网决策 11）。连着而它为真时发送排队等清单，
+   * 执行端清单在这条连接上还没答。连着而它为真时发送排队等清单，
    * 不报「还没发出去」；清单答了（失败，或里面没有这一条）而 `summary` 仍空时，
    * 排着的那条才交给失败气泡。缺省为假：调用方没有「清单在路上」这一档。
    */
@@ -269,13 +269,13 @@ export interface SessionSendParams {
    */
   transcriptSeq?: () => number;
   /**
-   * 输入框的句柄。排着的那条被「撤销」时，整条消息（字与图，原样）从这里放回输入框
-   * （规格 2026-11-25 C 节）。不给 = 撤销只撤不放回。
+   * 输入框的句柄。排着的那条被「撤销」时，整条消息（字与图，原样）从这里放回输入框。
+   * 不给 = 撤销只撤不放回。
    */
   composerHandleRef?: RefObject<ChatComposerHandle | null>;
   /**
    * 这一屏投影出来的转录。「可能已送达」的那几条在这里看得见了（内容一致、时间不早于
-   * 交出时刻的用户消息）就收起，连同发件箱里那一条（规格 2026-11-25 K4）。缺省为空：
+   * 交出时刻的用户消息）就收起，连同发件箱里那一条。缺省为空：
    * 什么都不收。
    */
   transcript?: readonly TranscriptMessage[];
@@ -285,7 +285,7 @@ export interface SessionSendParams {
 const NoTranscript: readonly TranscriptMessage[] = [];
 
 /**
- * 自己刚发出去、回声还没到的那一条（弱网规格 2026-11-20 决策 12）。
+ * 自己刚发出去、回声还没到的那一条。
  *
  * 它不进 `events`，理由与失败气泡同一条：那一份是对端说过的话。详情视图把它接在
  * 投影出来的转录末尾，三点挂在它之后；回声一到就让位给正式那条。
@@ -296,7 +296,7 @@ export interface SendingMessage extends ChatComposerSubmit {
   /** runtime.run 已经应答：这一轮被对端接下了。在此之前没有一轮可停。 */
   acknowledged: boolean;
   /**
-   * 这一帧还在往外传（大图，规格 2026-11-25 C4）：已传 / 共。传完即撤；没有「取消」
+   * 这一帧还在往外传（大图）：已传 / 共。传完即撤；没有「取消」
    * ——已经交给 WebSocket 的帧浏览器撤不回。
    */
   upload?: UploadProgress;
@@ -319,9 +319,9 @@ export type SendMessageOutcome =
 export interface SessionSend {
   /** 这一次发送在飞。输入框与失败气泡的按钮都读它。 */
   sending: boolean;
-  /** 排着队等连接的那一条（决策 6）。 */
+  /** 排着队等连接的那一条。 */
   pendingSend: ChatComposerSubmit | null;
-  /** 已经发出去、回声还没到的那一条（弱网决策 12）。 */
+  /** 已经发出去、回声还没到的那一条。 */
   sendingMessage: SendingMessage | null;
   /**
    * 「在跑」已经提前亮了，但 runtime.run 还没应答 —— 这一轮还没被对端接下。停止键
@@ -330,7 +330,7 @@ export interface SessionSend {
   awaitingRun: boolean;
   /** 用户自己撤掉排着的那一条：整条放回输入框。 */
   cancelPendingSend: () => void;
-  /** 没发出去的那些消息（决策 7）。 */
+  /** 没发出去的那些消息。 */
   failedSends: FailedSend[];
   sendMessage: (
     submitted: ChatComposerSubmit | string,
@@ -408,12 +408,12 @@ export function useSessionSend({
   } = turn;
   const [sending, setSending] = useState(false);
   /**
-   * 没发出去的那些消息（决策 7）。它们不进 `events`：转录那一份是**对端说过的
+   * 没发出去的那些消息。它们不进 `events`：转录那一份是**对端说过的
    * 话**，一条根本没到对端的消息混进去会让下一次按 seq 拼接对不上号。
    */
   const [failedSends, setFailedSends] = useState<FailedSend[]>([]);
   /**
-   * 排着队等连接的那一条（决策 6）。只留**一条**：重连期间连着敲好几段话，一个
+   * 排着队等连接的那一条。只留**一条**：重连期间连着敲好几段话，一个
    * 一个排进去、连上时一股脑发出去，读起来像自己被顶替了 —— 新的一条来时把旧的
    * 交给失败气泡，让用户自己决定。
    *
@@ -423,7 +423,7 @@ export function useSessionSend({
    */
   const [pendingSend, setPendingSend] = useState<OutboxMessage | null>(null);
   /**
-   * 发出即见的那一条（弱网决策 12）。只在开新一轮的那条路上挂：插话那条由
+   * 发出即见的那一条。只在开新一轮的那条路上挂：插话那条由
    * 排队条当场承载，再挂一份就是同一句话出两遍。
    *
    * 发送成功后**不**清：回声常常晚于 run 的应答，先清掉的话这句话会在两者之间的
@@ -460,8 +460,8 @@ export function useSessionSend({
   const guardTarget = useTargetGuard(`${did}|${sid}|${originProp ?? ""}`);
 
   /*
-    打开（或换到）一条对话：从本机发件箱恢复它排着的那条与失败的那些（C2）。发送方已经
-    不在了的「已交出」由发件箱落成「可能已送达」（C3）。之后本页别处（离开前那一屏还在
+    打开（或换到）一条对话：从本机发件箱恢复它排着的那条与失败的那些。发送方已经
+    不在了的「已交出」由发件箱落成「可能已送达」。之后本页别处（离开前那一屏还在
     飞的发送）写进来的失败随通知并进来。
   */
   useAliveEffect(
@@ -487,8 +487,8 @@ export function useSessionSend({
     [sid],
   );
 
-  /** 开新一轮（R9）。这一轮要落在**发起端**那条会话上，才续得上它的上下文、也才
-   *  扇出给同一条会话的其余订阅者（R6 / R18）。 */
+  /** 开新一轮。这一轮要落在**发起端**那条会话上，才续得上它的上下文、也才
+   *  扇出给同一条会话的其余订阅者。 */
   function startTurn(
     c: import("@/lib/relayClient").RelayClient,
     message: ChatComposerSubmit,
@@ -520,7 +520,7 @@ export function useSessionSend({
       // 运行时类型随引擎配置那一格过线；执行端按会话钉住的那份引擎配置补全设置。
       engineProfile: { type: summary?.backendType },
     };
-    // 大消息（C4）：等应答的上限按体积放宽，并报上传进度。小消息照旧，请求形状不变。
+    // 大消息：等应答的上限按体积放宽，并报上传进度。小消息照旧，请求形状不变。
     const bytes = payloadBytes(message);
     const timeoutMs =
       bytes < UploadProgressMinBytes ? undefined : requestTimeoutFor(bytes);
@@ -627,13 +627,13 @@ export function useSessionSend({
       }
     };
     /*
-      发出即见（弱网决策 12）：开新一轮的这条路上，不等 run 应答就把这条摆出来、
-      点亮三点与头部的 Running。弱网下这一两秒里用户此前看不到任何东西，分不清
+      发出即见：开新一轮的这条路上，不等 run 应答就把这条摆出来、
+      点亮三点与头部的 Running。弱网下这一两秒里用户否则看不到任何东西，分不清
       发没发出去。
 
       在**选路之后**才点亮：`running` 已经按此刻的 ref 读过了，这里改它不影响这一次
       的路由。失败时（被拒 / 没发出去 / 断开）一并撤回 —— 撤回的就是这里点亮的那
-      一份，此前它是灭的（`running` 为假才走到这一支）。
+      一份（`running` 为假才走到这一支，点亮之前它是灭的）。
 
       压缩那一轮没有用户消息：摆出来的「/compact」等不到回声，会一直挂着。
      */
@@ -718,11 +718,11 @@ export function useSessionSend({
     return c.request(rpcMethods.runtimeRun, params);
   }
 
-  // R9：给会话发新消息（不需要发起端在线；上下文由 agentred 侧的
-  // providerSessionID 续上，决策 8）。
+  // 给会话发新消息（不需要发起端在线；上下文由 agentred 侧的
+  // providerSessionID 续上）。
   //
   // `fromQueue` = 这一条就是排着的那条（下面那只 effect 连上时交进来）：交出时要从
-  // 发件箱里**认领**它，别的实例（标签页）先认领走了就不发（C3，不发两次）。
+  // 发件箱里**认领**它，别的实例（标签页）先认领走了就不发（不发两次）。
   async function deliver(
     submitted: ChatComposerSubmit | string,
     replacing?: string,
@@ -740,17 +740,17 @@ export function useSessionSend({
     const body = message.text;
     if (!body && !message.images?.length) return { ok: false };
     /*
-      重连期间不往一条断了的连接上扔（决策 6）：排一条看得见的队，连上自动发出。
+      重连期间不往一条断了的连接上扔：排一条看得见的队，连上自动发出。
       判据是 `status`，不是 `c` 在不在——重连时 client 还在，只是发不出去。
 
       只对 `reconnecting` 这么做。`lost` 与 B / C 档不排队：那几档要么已经不再
       自动重连、要么等的是那台机器，排进去就是许一个不会到的承诺。
 
-      握手完成而清单还在路上（弱网决策 11）走同一条路：输入框此刻已经可用，清单
+      握手完成而清单还在路上走同一条路：输入框此刻已经可用，清单
       到了这一条自动发出；清单失败或里面没有这一条时，下面那只 effect 把它交给
       失败气泡。
 
-      排着的这条同时存进本机发件箱（C2）：离开对话、重载、杀 App 之后回来仍在。
+      排着的这条同时存进本机发件箱：离开对话、重载、杀 App 之后回来仍在。
     */
     if (
       status === "reconnecting" ||
@@ -783,7 +783,7 @@ export function useSessionSend({
 
         `replacing` 要往下传：从一条失败气泡上重发而这时还没就绪的话，不传就成了
         同一条消息在流里挂两条气泡 —— 与下面那句「重发失败时原地更新那一条」同一
-        条规矩，只是这一档此前漏了。
+        条规矩。
       */
       const failure = queueFailedSend(message, "notSent", undefined, replacing);
       void outboxStore.putFailure(sid, failure);
@@ -811,7 +811,7 @@ export function useSessionSend({
       body === `/${SLASH_COMPACT}` &&
       !isNativeCompactBackend(summary.backendType);
     /*
-      交出（C3）：把这一条记成「已交出」（同时拿住它的发送锁）。App 在拿到结果之前被
+      交出：把这一条记成「已交出」（同时拿住它的发送锁）。App 在拿到结果之前被
       杀，下次打开时它落「可能已送达」，永不自动再发。
 
       排着的那条与从失败气泡重发的那条，库里还摆着它的另一个身份（排队 / 失败）：
@@ -822,7 +822,7 @@ export function useSessionSend({
     */
     const outboxId = replacing ?? fromQueue?.id ?? randomId();
     /*
-      交出时刻（K4）：转录里出现内容一致、不早于它的用户消息时，「可能已送达」收起。
+      交出时刻：转录里出现内容一致、不早于它的用户消息时，「可能已送达」收起。
       从一条「可能已送达」上重发的沿用它最初那次交出：那一次就可能已经送到了，转录里
       出现的也可能是那一份。
     */
@@ -909,7 +909,7 @@ export function useSessionSend({
         setPinnedAgentredUnavailable(true);
         if (replacing) dropFailedSend(replacing);
       } else {
-        // 这一条没发出去：把用户写的那段字留在流里（决策 7）。静默吞掉会让人以为
+        // 这一条没发出去：把用户写的那段字留在流里。静默吞掉会让人以为
         // 已经发了；而输入框早在提交那一刻就被 AIChatInput 清空了，字不留在这里
         // 就真的没了。对端自己的说明（已本地化）原样转述，不替换成我们编的故事。
         //
@@ -956,7 +956,7 @@ export function useSessionSend({
   }
 
   /*
-    排着的那一条的两个去处（决策 6）：连上了就发出去，彻底断了就交给失败气泡。
+    排着的那一条的两个去处：连上了就发出去，彻底断了就交给失败气泡。
 
     放在 effect 里而不是 `sendMessage` 里：它等的是**状态变化**，不是某一次点击。
     依赖只列 status —— `sendMessage` 每次渲染都是新函数，列进去这个 effect 会每
@@ -972,7 +972,7 @@ export function useSessionSend({
     // 「连上了但还没就绪」的缝里被静默丢掉。
     //
     // 但只等**还会来**的那一份：清单已经答过（失败，或里面没有这一条）而摘要仍空，
-    // 这一条就再也拼不出参数了（弱网决策 11），落到下面的失败气泡。
+    // 这一条就再也拼不出参数了，落到下面的失败气泡。
     const ready =
       status === "connected" && clientRef.current && summary && relayTicket;
     if (status === "connected" && !ready && (summary || summaryPending)) return;
@@ -1019,7 +1019,7 @@ export function useSessionSend({
       ...(syncVersions ? { syncVersions } : {}),
       ...(handedOffAt ? { handedOffAt } : {}),
     };
-    // 这一条又挂回流里了：它不再算「已丢弃」。重发途中被收起（K4）或被丢弃的那条重发
+    // 这一条又挂回流里了：它不再算「已丢弃」。重发途中被收起或被丢弃的那条重发
     // 又失败时，不撤掉这一笔的话下面那次收起永远跳过它。
     dismissedRef.current.delete(next.id);
     setFailedSends((prev) =>
@@ -1031,7 +1031,7 @@ export function useSessionSend({
   }
 
   /*
-    「可能已送达」在转录里看得见了：收起气泡，连同发件箱里那一条（规格 2026-11-25 K4）。
+    「可能已送达」在转录里看得见了：收起气泡，连同发件箱里那一条。
     判据见 deliveredFailureIds——对不上的一律留着。只撤不发：这里从不重发任何东西。
 
     气泡的 state 在发件箱那一笔落库之后才改（回调里写，effect 体内不写）；记进
@@ -1080,7 +1080,7 @@ export function useSessionSend({
   }
 
   /*
-    撤销排着的那一条：整条消息（字与图，原样）放回输入框（规格 2026-11-25 C 节）。
+    撤销排着的那一条：整条消息（字与图，原样）放回输入框。
 
     输入框里此刻若已经有别的字（排队之后又写了一段），不盖掉它：纯文字接在后面
     （appendDraft：空行分隔），带图的把两份并成一份放回。「输入框此刻的那一份」取它

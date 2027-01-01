@@ -1,5 +1,5 @@
 /**
- * 控制台审阅页面的 ReviewPorts 适配器（契约 C4 / C5 / C6）。
+ * 控制台审阅页面的 ReviewPorts 适配器。
  *
  * - 审阅元数据与写入走 `/v1/reviews…`，附件走 `/v1/attachments/:sha256`；
  * - 托管审阅的分支、diff、文件内容与合并走 `/v1/git/repos/:project/…`；
@@ -301,7 +301,7 @@ function toReviewOrigin(
   agentMap: ReadonlyMap<string, ReviewAgent>,
   deviceMap: ReadonlyMap<string, DeviceItem>,
 ): ReviewOrigin {
-  // 契约 C5：origin_conversation 非空时一律按 session 展示，无论 origin_kind 写什么。
+  // origin_conversation 非空时一律按 session 展示，无论 origin_kind 写什么。
   if (item.origin_conversation) {
     const agent = item.origin_agent_sync_id
       ? resolvePerson("agent", item.origin_agent_sync_id, agentMap)

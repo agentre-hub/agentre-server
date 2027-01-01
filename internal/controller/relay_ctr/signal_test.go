@@ -22,8 +22,8 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/relay_svc"
 )
 
-// 账号信号并入同一条中继连接（决策 13）：浏览器与桌面端不再单开一条信号连接，
-// 信号从保留通道（决策 14）抵达，与普通通道共用这一条 socket。
+// 账号信号走同一条中继连接：浏览器与桌面端不单开信号连接，
+// 信号从保留通道抵达，与普通通道共用这一条 socket。
 func TestRelayClient_GivenAnAccountBroadcast_ThenItArrivesOnTheReservedChannel(t *testing.T) {
 	harness := newSignalHarness(t)
 	link := harness.client(t)
@@ -81,7 +81,7 @@ func TestRelayClient_GivenTheSignalSubscriptionFails_ThenOnlyTheSignalChannelDeg
 	link.open(t, "c-alpha", "machine:fp-alpha")
 	request := []byte{0x08, 0x01, 0x12, 0x01, 0x7f}
 	link.send(t, "c-alpha", request)
-	// daemon 那条链路同样订阅了这份（失败的）账号信号（决策 13 对称），alpha 自己
+	// daemon 那条链路同样订阅了这份（失败的）账号信号，alpha 自己
 	// 的保留通道也会收到同一个通道级错误；跳过它才是要断言的 RPC 转发帧。
 	_, frame := readDaemonEnvelopeSkippingSignal(t, alpha, "信号订阅失败连坐了同一条连接上的 RPC")
 	require.Equal(t, request, frame)
@@ -154,13 +154,13 @@ func TestRelayClient_GivenTheSignalStreamStops_ThenOnlyTheSignalChannelCloses(t 
 
 	link.open(t, "c-alpha", "machine:fp-alpha")
 	link.send(t, "c-alpha", []byte{0x08, 0x09})
-	// daemon 那条链路同样订阅了这份信号（决策 13 对称），流关闭同样会给 alpha 自己
+	// daemon 那条链路同样订阅了这份信号，流关闭同样会给 alpha 自己
 	// 的保留通道写一帧空载荷；跳过它才是要断言的 RPC 转发帧。
 	_, frame := readDaemonEnvelopeSkippingSignal(t, alpha, "信号源没了连坐了整条连接")
 	require.Equal(t, []byte{0x08, 0x09}, frame)
 }
 
-// /v1/account/channel 已不存在（决策 13）：合并的是传输，路由不再留一个空壳。
+// 没有 /v1/account/channel 这条路由：账号信号只走中继连接。
 func TestAccountChannelEndpointIsGone(t *testing.T) {
 	harness := newSignalHarness(t)
 	request, err := http.NewRequest(http.MethodGet, harness.server.URL+"/v1/account/channel", nil)

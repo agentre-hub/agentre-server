@@ -1,4 +1,4 @@
-// Package attachment_ctr 提供审阅附件的 HTTP 上传与下载处理器（契约 C5）。
+// Package attachment_ctr 提供审阅附件的 HTTP 上传与下载处理器。
 package attachment_ctr
 
 import (

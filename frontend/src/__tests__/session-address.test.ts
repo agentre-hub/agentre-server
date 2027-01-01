@@ -1,5 +1,5 @@
 /**
- * 会话地址（规格 2026-09-17-chat-session-url「Address contract」）：
+ * 会话地址：
  *   - 会话只经 `/chat/:conversationId` 寻址，未保存的会话带 `?device=`。
  *   - 索引范围参数（axis / machine …）在打开、切换、关闭会话时原样保留；`device`
  *     只属于会话寻址，`compose` 是一次性的，两者都不随范围带走。

@@ -22,7 +22,7 @@ function leafValues(obj: Json): string[] {
 }
 
 /**
- * 设计旁白（spec「视觉真源与旁白判定」明确排除的文案）。locale 值里出现任何
+ * 设计旁白。locale 值里出现任何
  * 一条都说明有人把评审说明/能力解释当成了产品文案。常驻「撤销这台设备」说明卡
  * 是旁白，它的 revokeCard* 键由专项断言检查（不能放进 NARRATION_PHRASES：
  * 授权确认页的 fineprint 里也含该词组，但那句是真实产品文案）。
@@ -85,7 +85,7 @@ describe("locale parity", () => {
     }
   });
 
-  it("审计页已下线：bundle 不含 audit 区段或 nav.audit", () => {
+  it("没有审计页：bundle 不含 audit 区段或 nav.audit", () => {
     expect(en, "en 仍有 audit 区段").not.toHaveProperty("audit");
     expect(zhCN, "zh-CN 仍有 audit 区段").not.toHaveProperty("audit");
     const leftover = flatten(en as Json).filter(
@@ -109,7 +109,7 @@ describe("locale parity", () => {
   });
 
   it("设备页常驻「撤销这台设备」旁白卡已删：不为其创建 locale 键", () => {
-    // spec 明确排除设备页常驻撤销说明卡，且旁白不为其创建 locale 键。
+    // 设备页没有常驻撤销说明卡，且旁白不为其创建 locale 键。
     // 专项断言键本身（而不查词组），避免误伤授权确认页 fineprint 里合法的同一词组。
     for (const [lang, bundle] of Object.entries({ en, "zh-CN": zhCN })) {
       const dead = flatten(bundle as Json).filter((k) =>

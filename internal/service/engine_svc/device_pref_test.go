@@ -19,7 +19,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo/mock_sync_repo"
 )
 
-// ── 设备顺序与标签（规格 2026-11-25「设备页」：控制台没有「这台电脑」与本机优先开关，设备
+// ── 设备顺序与标签（控制台没有「这台电脑」与本机优先开关，设备
 // 顺序即账号顺序）──────────────────────────────────────────────────────────────────
 //
 // 一台设备的账号级偏好是一行 device_pref：AgentredFingerprint 装设备指纹（自然键），正文是

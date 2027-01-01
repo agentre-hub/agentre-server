@@ -4,8 +4,7 @@ import { sessionAddress } from "@/lib/sessionAddress";
 import type { NewConvAgent } from "./types";
 
 /**
- * 刚发出去那一刻这一屏知道得比详情早的那几样（规格 2026-09-17-chat-session-url
- * 「Desktop」：这些种子不进地址，刷新后按正常路径重新获取）。
+ * 刚发出去那一刻这一屏知道得比详情早的那几样（这些种子不进地址，刷新后按正常路径重新获取）。
  *
  * 标题、刚说的那句话、挑的 Agent、没钉住的模型 / 力度说明、轮次开始的时刻，以及承载
  * 它的机器——那条对话此刻还不在索引里，不带机器的话右栏要先绕一趟认领才连得上。

@@ -16,7 +16,7 @@ import type { RelayTicket } from "@/lib/relayTicket";
  * relay-client-protobuf 那一份用例的事）。所以连接与客户端整个被替成能数出
  * 「建了几条、关了几条」的替身。
  *
- * socket 总数那一条单独住在 relay-socket-count 里——它是本轮的目标数字。
+ * socket 总数那一条单独住在 relay-socket-count 里。
  */
 class FakeConnection {
   closed = 0;
@@ -241,7 +241,7 @@ describe("RelayClientPool", () => {
    * 不到那一句，屏幕上停在自己的初值「连接中…」。
    *
    * 交出租约时把当下的状态补给新监听者，这条路才闭合——`subscribeSignals` 那侧
-   * 早就这么做了，普通通道漏了。
+   * 同理。
    */
   it("借到一条早就连上的通道时，当场把状态补给新监听者", async () => {
     const { pool, built } = setup();
@@ -276,7 +276,7 @@ describe("RelayClientPool", () => {
 
     vi.advanceTimersByTime(30_000);
     expect(built[0].closed).toBe(1);
-    // 关的是通道不是 socket：宽限只管普通通道的关闭时机（决策 13）。
+    // 关的是通道不是 socket：宽限只管普通通道的关闭时机。
     expect(sockets[0].closed).toBe(0);
 
     // 关掉之后再来的人拿到的是新的一条。
@@ -406,26 +406,22 @@ describe("RelayClientPool", () => {
   });
 
   /*
-    规格「按对话寻址 · 失败按通道隔离」：通道级失败（目标不存在 / 离线 / 转发失败）
-    只判死那一条通道，「客户端据此只把那一条通道标为不可达」。
+    通道级失败（目标不存在 / 离线 / 转发失败）只判死那一条通道。
 
     被判死之后它必须还能被重新开出来——用户按「重新连接」走的正是 pool.reconnect。
     换 socket 只会把连接**通道表里还在**的那些重新声明一遍，被服务端关掉的这一条
     已经不在表里了，所以池子得显式让它重开。
 
-    RED 之前：reconnect 只换 socket 就返回 true，use-relay 据此不再退回「整只
-    effect 重跑」那条兜底路，于是那条对话在这个标签页里永久死亡。
+    reconnect 只换 socket 就返回 true 的话，use-relay 据此不会退回「整只
+    effect 重跑」那条兜底路，那条对话在这个标签页里就永久死亡。
   */
   /*
     握手的凭据由池子现给，不是建通道那一刻记下来的那张。
 
     中继票只活两分钟（server 的 relayTicketTTL），而这条 socket 在登录期间常驻：
     页面开着不动几分钟，再点开一条此前没开过的对话，那条通道的 auth.account 用的
-    要是建它那一刻手上这张，agentred 回的就是 `account credential expired`——真机
-    上复现出来正是「重连中…」永远转下去。
-
-    RED 之前：`build` 把 `ticket.accessToken` 记进客户端，池子这边换多少次票都与
-    它无关。
+    要是建它那一刻手上这张，agentred 回的就是 `account credential expired`，
+    「重连中…」会永远转下去。
   */
   it("通道握手现取凭据：手上那张过期了就换一张", async () => {
     const { pool, built, tickets } = setup({ agingTickets: true });
@@ -512,8 +508,8 @@ describe("RelayClientPool", () => {
       pool.closeAll();
     });
 
-    // 断网后恢复（地铁、换 Wi-Fi）：此前只认 visibilitychange / pageshow，页面一直在
-    // 前台时重连要等退避攒到的 15–30 秒，页头早已撤掉「没有网络」，转录却还停着。
+    // 断网后恢复（地铁、换 Wi-Fi）：只认 visibilitychange / pageshow 的话，页面一直在
+    // 前台时重连要等退避攒到的 15–30 秒，页头已撤掉「没有网络」，转录却还停着。
     it("网络恢复（online）同样立即重连", async () => {
       const { pool, sockets } = setup();
       await pool.acquire(FP1);
@@ -566,7 +562,7 @@ describe("RelayClientPool", () => {
     });
 
     /*
-      决策 1：回到前台按「在后台待了多久」判连接死活。iOS 后台断连是常态，而浏览器发
+      回到前台按「在后台待了多久」判连接死活。iOS 后台断连是常态，而浏览器发
       不了 WebSocket ping——一条自称 connected 的 socket 可能早已死掉，等它自己报关闭
       最多要 45 秒。所以隐藏满 5 秒回来一律换新连接，不足 5 秒才信它。
     */
@@ -650,7 +646,7 @@ describe("RelayClientPool", () => {
     });
 
     /*
-      isResuming 给账号通道用（决策 4）：有换连接在途时，它那次「切回可见」的全页
+      isResuming 给账号通道用：有换连接在途时，它那次「切回可见」的全页
       刷新让给「重连成功」那次。账号通道的 visibilitychange 监听装得比池子早，会先
       跑——所以页面一变可见、池子还没处理那个事件时，它就得答 true。
     */

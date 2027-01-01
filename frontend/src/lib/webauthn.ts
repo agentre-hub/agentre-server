@@ -9,12 +9,12 @@
  * 认证器给的是 ArrayBuffer，两个 finish 端点要的还是同一种 base64url 字符串，
  * 而 JSON.stringify 会把 ArrayBuffer 悄悄变成 `{}`。
  *
- * 只按决策 17 的 `window.PublicKeyCredential` 探测支持与否，因此不能假设
+ * 只按 `window.PublicKeyCredential` 探测支持与否，因此不能假设
  * `PublicKeyCredential.parseCreationOptionsFromJSON` / `parseRequestOptionsFromJSON`
  * / `credential.toJSON()` 这类更新的便利方法一定存在，这里手写转换。
  *
- * 注册与登录两条路径共用这一份：两边各抄一份的结果已经付过一次代价——注册那边写对了、
- * 登录那边直接透传，真实浏览器上必失败，而桩住 navigator.credentials 的单测照样绿。
+ * 注册与登录两条路径共用这一份：各抄一份时漏转的那一边直接透传，
+ * 真实浏览器上必失败，而桩住 navigator.credentials 的单测照样绿。
  */
 
 export function base64UrlToBuffer(s: string): ArrayBuffer {
@@ -56,7 +56,7 @@ export interface RawCreationOptions {
 /**
  * `POST /v1/passkeys/login/begin` 回应里的 publicKey。
  *
- * `allowCredentials` 声明成可选不是保守：可发现凭证登录（决策 10）下服务端
+ * `allowCredentials` 声明成可选不是保守：可发现凭证登录下服务端
  * `BeginDiscoverableLogin` 根本不发这个字段，由浏览器自己弹选择器。
  */
 export interface RawRequestOptions {

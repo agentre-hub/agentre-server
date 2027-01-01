@@ -87,7 +87,7 @@ export function refreshAccountData(): void {
 function fanOutState(state: AccountChannelState): void {
   const recovered = state === "connected" && channelState !== "connected";
   channelState = state;
-  // 执行端那条连接（重）连上了：失败的读该再试一次（规格 2026-11-25 K3）。
+  // 执行端那条连接（重）连上了：失败的读该再试一次。
   if (recovered) noteRecovery();
   for (const notify of [...stateSubscribers]) notify(state);
 }

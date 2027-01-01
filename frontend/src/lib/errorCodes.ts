@@ -22,7 +22,7 @@ export const DEVICE_FLOW_CODES = {
  * 那些码；守卫测试只逐条比对本表声明的名字，段位整体变长不会牵连这里。
  */
 export const PASSKEY_CODES = {
-  /** 该账号的通行密钥数量已达上限（决策 9：超出时明确拒绝）。 */
+  /** 该账号的通行密钥数量已达上限（超出时明确拒绝）。 */
   PasskeyLimitReached: 30600,
   /** challenge 不存在、已过期，或不属于当前浏览器会话。 */
   PasskeyChallengeInvalid: 30601,
@@ -35,8 +35,8 @@ export const PASSKEY_CODES = {
 } as const;
 
 /**
- * 通行密钥段位里**登录**这条路上的失败码。登录页要按它们分支：规格「通行密钥 ·
- * 失败」写明「每一种给各自的错误码与文案，不压成一句「登录失败」」，而后端的
+ * 通行密钥段位里**登录**这条路上的失败码。登录页要按它们分支：每一种给各自的错误码
+ * 与文案，不压成一句「登录失败」，而后端的
  * 裁决只以信封里那个数字业务码出现——不在这里把码抠出来，前端就只能把所有
  * 非取消的失败并成一条。
  *
@@ -52,14 +52,14 @@ export const PASSKEY_LOGIN_CODES = {
   PasskeyOriginNotAllowed: 30605,
   /** 这把通行密钥不属于任何可用账号（已被删、或者换了一套服务端）。 */
   PasskeyCredentialUnknown: 30606,
-  /** 签名计数器回退：认证器可能被克隆了（决策 13）。 */
+  /** 签名计数器回退：认证器可能被克隆了。 */
   PasskeyCounterRollback: 30607,
 } as const;
 
 /**
  * 账号段位（30100 起）里登录路径要分支的那个。
  *
- * 账号闸门排在通行密钥登录建立会话之前（规格「账号闸门 · 登录路径」），被封账号
+ * 账号闸门排在通行密钥登录建立会话之前，被封账号
  * 在那条路上拿到的就是 UserBanned；GitHub 那条路由后端重定向成
  * `/login?err=user_banned`，通行密钥这条路没有重定向，只能由前端按码翻。
  */
@@ -97,7 +97,7 @@ export const ADMIN_CODES = {
 } as const;
 
 /**
- * 自动化段位（31700 起）里网页控制台要按码处置的那几个（规格 2026-12-10-automation）。
+ * 自动化段位（31700 起）里网页控制台要按码处置的那几个。
  *
  * 定义被拒的 31704–31721 每一条都落到编辑器的一个字段上（见 `lib/automations.ts`
  * 的 `FIELD_BY_ERROR_CODE`）；31700 与 31701 不是字段错误，它们是「这次触发没送出去」
@@ -132,7 +132,7 @@ export const AUTOMATION_CODES = {
 } as const;
 
 /**
- * `describeFailure` 按码分类的那几个（规格 2026-11-05-ux-polish W5）。
+ * `describeFailure` 按码分类的那几个。
  *
  * 散在两个段位里：通用段位（30000 起）的未登录 / 无权限，中继段位（30400 起）的
  * 「那台设备不在线 / 不在册」。分类只认这几个数字，其余业务码一律归 unknown，由
@@ -212,8 +212,7 @@ export type PluginUICode =
   (typeof PLUGIN_UI_CODES)[keyof typeof PLUGIN_UI_CODES];
 
 /**
- * 自定义单价段位（31900 起）。保存被拒时 data.errors 指出字段与原因（规格
- * 2026-12-22-token-usage「单价」）。
+ * 自定义单价段位（31900 起）。保存被拒时 data.errors 指出字段与原因。
  */
 export const MODEL_PRICE_CODES = {
   /** 单价或系列写法不合法。 */

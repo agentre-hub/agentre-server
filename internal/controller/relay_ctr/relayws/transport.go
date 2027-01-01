@@ -46,7 +46,7 @@ type Hooks struct {
 // 1009 并让读循环出错,于是**整条物理连接**被拆掉,而 daemon 那条链路上跑着那台
 // 机器的全部虚拟通道,所有会话一起断线重连。
 //
-// **两个端点都要加信封那一份余量。** 目标下沉到通道之后(决策 10),客户端那条连接
+// **两个端点都要加信封那一份余量。** 目标下沉到通道之后,客户端那条连接
 // 上同时跑着多条通道,它自己也开始收发信封 —— 少给这一份,一份刚好顶格的合法载荷会
 // 只因为带了信封就被 1009 打掉,而打掉的是整条连接,上面所有通道一起陪葬。
 const ReadLimit = wirelimits.MaxPayloadBytes + relayenvelope.MaxEnvelopeBytes
@@ -276,7 +276,7 @@ func (p *connection) peerActivity() error {
 }
 
 // terminate 断开连接。凭据被撤销时先发一个关闭帧，让对端知道是服务端主动断的、
-// 而不是网络抖动；其余错误沿用原来的直接关闭。
+// 而不是网络抖动；其余错误直接关闭。
 func (p *connection) terminate(err error) {
 	if errors.Is(err, ErrCredentialRevoked) {
 		_ = p.writeControl(websocket.CloseMessage,

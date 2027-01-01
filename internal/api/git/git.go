@@ -1,4 +1,4 @@
-// Package git 定义 git 托管管理端点、短期凭据端点以及托管仓库读写接口的传输契约（契约 C5）。
+// Package git 定义 git 托管管理端点、短期凭据端点以及托管仓库读写接口的传输契约。
 package git
 
 import "github.com/cago-frame/cago/server/mux"
@@ -99,7 +99,7 @@ type HeadsRequest struct {
 	Project  string `uri:"project" binding:"required"`
 }
 
-// HeadsResponse 返回托管仓库分支头列表与默认基线（与 C4 同形，snake_case）。
+// HeadsResponse 返回托管仓库分支头列表与默认基线（snake_case）。
 type HeadsResponse struct {
 	Heads       []HeadItem `json:"heads"`
 	DefaultBase string     `json:"default_base"`
@@ -199,7 +199,7 @@ type PushUpstreamResponse struct {
 	Upstream UpstreamPushStatus `json:"upstream"`
 }
 
-// GitErrorData 是 gitkit 结构化错误在错误信封 data 字段中的载荷（契约 C5）。
+// GitErrorData 是 gitkit 结构化错误在错误信封 data 字段中的载荷。
 type GitErrorData struct {
 	Code   string   `json:"code"`
 	Detail string   `json:"detail,omitempty"`

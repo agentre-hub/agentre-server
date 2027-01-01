@@ -19,7 +19,7 @@ export function deviceKindLabel(
 }
 
 /**
- * device_kind → 设备行图标（Pencil 设备页 R1 的 lucide 图标语义）。
+ * device_kind → 设备行图标。
  *
  * 桌面/移动设备行都要画同一个 kind 的同一枚图标，集中在这里避免两处漂移。
  * 装饰图标一律 aria-hidden（accessibility：不制造重复朗读）。

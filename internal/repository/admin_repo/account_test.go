@@ -112,7 +112,7 @@ func TestPurgeAccount_DeletesEveryTableInOrderInsideTheCallersTransaction(t *tes
 }
 
 // 审计日志、admin_bootstrap、server_settings、server_key_checks 都不在这个账号名下：
-// 前者的记录要活过账号（规格「审计日志保留当时的邮箱作为对象名」），后三者是部署级的。
+// 前者的记录要活过账号，后三者是部署级的。
 func TestPurgeAccount_LeavesTablesThatOutliveTheAccount(t *testing.T) {
 	for _, kept := range []string{"admin_audit_logs", "admin_bootstrap", "server_settings", "server_key_checks"} {
 		for _, want := range wantPurgeExecs {

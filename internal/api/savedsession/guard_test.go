@@ -16,7 +16,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/agent_session_entity"
 )
 
-// 隐私边界守卫（本规格决策 2）：**镜像的范围就是隐私开关**——账号里保存过的对话
+// 隐私边界守卫：**镜像的范围就是隐私开关**——账号里保存过的对话
 // 才有内容落在 server 上，没保存过的一个字都不落库。
 //
 // 保存过的对话，其标题与整条转录存在 server 上；未保存的对话不得落库。因此，
@@ -47,7 +47,7 @@ func TestUnsavedConversation_LeavesNoContentInDatabase_Guard(t *testing.T) {
 
 	t.Run("镜像内容以「保存过的那条对话」为身份键", func(t *testing.T) {
 		// 保存名单那一条的身份：账号 + 这条对话的 conversation_id
-		// （2026-08-31-conversation-centric-addressing.md「会话身份」：身份键收缩为
+		// （身份键收缩为
 		// 一列，peer_fingerprint 退出身份、降级为来源标注）。
 		// device_fingerprint 不是身份的一半，是「去连哪一台」这个属性，但它必须在：
 		// 没有它就补删不了执行端那一份。

@@ -1,13 +1,12 @@
 // Package agent_session_entity holds the account-scoped copy of the
-// conversations the user has explicitly saved (2026-08-18-server-session-mirror.md
-// decision 1): their summaries, the raw durable frames replayed off the peer
+// conversations the user has explicitly saved: their summaries, the raw durable
+// frames replayed off the peer
 // that originated them, the delete todos left behind when the peer that must
-// also purge its own copy was offline at delete time (decision 6), and the
+// also purge its own copy was offline at delete time, and the
 // saves list that decides which conversations are copied here at all.
 //
 // The domain is named for what these rows *are* — an agent's sessions as this
-// account sees them — not for the implementation that fills them
-// (2026-08-27-schema-overhaul.md decision 19). "Mirror" survives only as a verb
+// account sees them — not for the implementation that fills them. "Mirror" is only a verb
 // on mirror_svc, the service that claims a machine, attaches and pulls frames;
 // "saved" is a property of one list, not of the domain, and "came from a peer"
 // is a property of one column. Neither belongs in a table name: the server will
@@ -16,8 +15,7 @@
 //
 // Identity across all four tables is **(account, conversation_id)** — the
 // conversation's own global id, minted once by whoever created it and identical
-// in all three databases and on the wire
-// (2026-08-31-conversation-centric-addressing.md decisions 1/2). It is never the
+// in all three databases and on the wire. It is never the
 // machine currently carrying the connection: the same conversation can have a
 // copy on both the desktop and agentred, and which machine carries it can change
 // without changing the conversation. PeerFingerprint survives as an ordinary
@@ -35,7 +33,7 @@ package agent_session_entity
 // cwd / 后端类型 / 生命周期状态 / 是否在等用户 / 最后活动时刻 / 最新 seq, per the
 // spec's "存什么"). Cwd is stored so the server can resolve project affinity
 // itself (decision 12), but it is a hard invariant that it never leaves the
-// server in any response (R19) — callers must not add it to a DTO.
+// server in any response — callers must not add it to a DTO.
 type SessionSummary struct {
 	ID int64 `gorm:"column:id;primaryKey;autoIncrement"`
 	// UserID + ConversationID 是这一行的身份键（uk_agent_sessions_identity）。
@@ -43,14 +41,14 @@ type SessionSummary struct {
 	// ConversationID 是这条对话的全局标识，由发起端铸 UUIDv7，桌面端、agentred
 	// 与本库因此指的是同一个值。
 	ConversationID string `gorm:"column:conversation_id"`
-	// PeerFingerprint 是**发起**这条对话那一端。它已退出身份键（决策 7 / 8），
+	// PeerFingerprint 是**发起**这条对话那一端。它已退出身份键，
 	// 留下来承担来源标注（索引里按对端分组的那一轴）与授权。
 	PeerFingerprint string `gorm:"column:peer_fingerprint"`
 	// MachineFingerprint 是索引读取时从 agent_session_saves 投影出的承载机器指纹。
 	// 它不是摘要表的一列，也不是会话身份的一半；只读标签防止摘要 upsert 写它。
 	MachineFingerprint string `gorm:"column:machine_fingerprint;->"`
-	// Title / AgentSyncID / ProviderSessionID mirror wire.SessionSummary's R7 +
-	// decision-8 fields. The peer carries them on every turn and overwrites them
+	// Title / AgentSyncID / ProviderSessionID mirror the same-named
+	// wire.SessionSummary fields. The peer carries them on every turn and overwrites them
 	// idempotently, so they stay blank until it has reported one — a session that
 	// has not run its first turn has no title yet, because the title is derived
 	// from the first message. Kept as-is: never guessed, never a placeholder.
@@ -60,14 +58,14 @@ type SessionSummary struct {
 	Cwd               string `gorm:"column:cwd;default:''"`
 	// ProjectSyncID is the project the peer named for itself. Only the desktop
 	// reports it — it has no per-session cwd to report, so the (fingerprint,
-	// cwd) comparison decision 12 uses for agentred can never resolve one of
+	// cwd) comparison used for agentred can never resolve one of
 	// its conversations. Blank on agentred and on peers that predate the
 	// field, and blank means "derive it from cwd", not "no project": the two
 	// derivations coexist (see workspace_svc's projectOfRow).
 	//
 	// Unlike Cwd this one is not a path and does leave the server — it is the
 	// same opaque sync id the index already returns as
-	// SavedSessionSummaryView.ProjectSyncID, so R19 is untouched.
+	// SavedSessionSummaryView.ProjectSyncID.
 	ProjectSyncID   string `gorm:"column:project_sync_id;default:''"`
 	BackendType     string `gorm:"column:backend_type;default:''"`
 	LifecycleState  string `gorm:"column:lifecycle_state;default:''"`
@@ -81,11 +79,9 @@ type SessionSummary struct {
 	// reported one. It is the sort key of the paging index, half of the paging
 	// cursor, and one side of the "unread" predicate.
 	//
-	// 这一列此前叫 updated_at，于是 GORM 把它认作自己的自动时间戳列，任何一条普通
+	// 这一列不能叫 updated_at / UpdatedAt：GORM 会把它认作自己的自动时间戳列，任何一条普通
 	// Updates 都会被追加 `updated_at`=<当前 Unix 秒>，把发起端上报的毫秒活动时刻
-	// 悄悄改写掉；实体上因此不得不挂 autoUpdateTime:false 当防线。改名之后那条陷阱
-	// 是由列名招来的这件事随之消失（2026-08-27-schema-overhaul.md 决策 10），标签
-	// 也就撤掉了。守卫见 agent_session_repo 的
+	// 悄悄改写掉。守卫见 agent_session_repo 的
 	// TestSessionSummaryEntity_PlainUpdatesNeverRewritesLastMessageAt。
 	LastMessageAt int64 `gorm:"column:last_message_at;default:0"`
 	// LastReadAt is when this account last opened the conversation (Unix ms), 0
@@ -125,13 +121,12 @@ func (*SessionSummary) TableName() string { return "agent_sessions" }
 //
 // Payload is a JSON object — {"method": ..., "params": {...}} — so that a row can
 // be read and searched with plain SQL (JSON_EXTRACT), which is the whole reason
-// this column is not the opaque Protobuf frame it used to be
-// (docs/specs/2026-09-07-journal-payload-json.md). A frame this side cannot
+// this column is not an opaque Protobuf frame. A frame this side cannot
 // project is stored under a "$proto" key instead, carrying the original bytes
 // verbatim; wireview owns both directions of that shape.
 //
 // The wire is unaffected: peers still exchange Protobuf. Storage encoding is a
-// per-database decision (2026-09-05-transcript-storage-alignment.md 决策 7).
+// per-database decision.
 //
 // 这三列是身份键，落在唯一索引上；行身份由自增 ID 承担
 // （migrations/202612010104_session_baseline.go）。尾部读取因此是二级唯一索引扫一段、
@@ -182,8 +177,8 @@ type DeleteTodo struct {
 	// migrations/202612010104_session_baseline.go。
 	ConversationID string `gorm:"column:conversation_id"`
 	// DeviceFingerprint 是**要拨给谁**（补删时拨的那台机器），也是身份键的第三列——
-	// 见 ListPendingMachines 与 saved_session_svc.Delete。它曾经叫
-	// peer_fingerprint，而那个名字说的是发起端：两个角色的取值范围重叠（本机开的
+	// 见 ListPendingMachines 与 saved_session_svc.Delete。它不叫
+	// peer_fingerprint，那个名字说的是发起端：两个角色的取值范围重叠（本机开的
 	// 对话两者同值），拿错了列不会有任何一处报错，只会把待办拨给一台从来没跑过这
 	// 条对话的机器。这个名字的理由见 migrations/202612010104_session_baseline.go。
 	DeviceFingerprint string `gorm:"column:device_fingerprint"`

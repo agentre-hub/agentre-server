@@ -16,7 +16,7 @@ import { machineTarget } from "@/lib/relayTarget";
  * （±60s，`daemon/auth` 的 VerifyAccountCredential）。**握手不是只做一次**：每次
  * 换 socket 要重做，通道被单独关掉后重开也要重做，同一条连接上后开的每条通道各做
  * 一次。把建通道那一刻的票记在客户端上、以后每次都出示同一张，是这条线上唯一会
- * 随时间腐坏的东西——对着真机复现出来就是「Connecting…/重连中… 永远转下去」，
+ * 随时间腐坏的东西——屏幕上就是「Connecting…/重连中… 永远转下去」，
  * 线上回的那一帧写着 `account credential expired`。
  *
  * 所以凭据在这里是**一个现取的来源**而不是一个值。这一族用例钉的就是这件事，外加

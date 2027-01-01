@@ -24,7 +24,7 @@ func newStore(t *testing.T) (*credstore.Store, *miniredis.Miniredis) {
 	return credstore.New(client), mini
 }
 
-// S1：浏览器票据是随机串，server 记下账号、类型与由账号派生的对端指纹，有效期 2 分钟。
+// 浏览器票据是随机串，server 记下账号、类型与由账号派生的对端指纹，有效期 2 分钟。
 // Redis 里只有摘要，没有明文。
 func TestIssueRelayClient_RecordsAccountKindAndPeerForTwoMinutes(t *testing.T) {
 	store, mini := newStore(t)
@@ -58,7 +58,7 @@ func TestIssueRelayClient_RecordsAccountKindAndPeerForTwoMinutes(t *testing.T) {
 	}
 }
 
-// S1：server 自用的镜像 / 端口转发凭据是另一种类型，对端指纹由调用方（本副本）给出，
+// server 自用的镜像 / 端口转发凭据是另一种类型，对端指纹由调用方（本副本）给出，
 // 不挂在任何浏览器会话上。
 func TestIssueServerMirror_RecordsTheGivenPeerUnderItsOwnKind(t *testing.T) {
 	store, _ := newStore(t)
@@ -75,7 +75,7 @@ func TestIssueServerMirror_RecordsTheGivenPeerUnderItsOwnKind(t *testing.T) {
 	assert.Empty(t, got.SessionID)
 }
 
-// S3：有效期内一张凭据可以被任意次解析；过期之后解析不到，记录与连接记号都不留在 Redis 里。
+// 有效期内一张凭据可以被任意次解析；过期之后解析不到，记录与连接记号都不留在 Redis 里。
 func TestResolve_RepeatableUntilExpiry(t *testing.T) {
 	store, mini := newStore(t)
 	ctx := t.Context()
@@ -134,7 +134,7 @@ func TestResolve_RecordPastItsExpiryIsNotFound(t *testing.T) {
 	assert.ErrorIs(t, err, credstore.ErrNotFound)
 }
 
-// S3：连接中继的认领只成功一次，逐凭据独立。
+// 连接中继的认领只成功一次，逐凭据独立。
 func TestClaimRelayConnect_SucceedsOncePerCredential(t *testing.T) {
 	store, _ := newStore(t)
 	ctx := t.Context()
@@ -214,8 +214,8 @@ func TestStore_FailsClosedWhenRedisIsUnavailable(t *testing.T) {
 	assert.False(t, claimed)
 }
 
-// 账号的网页对端身份迁出 pkg/jwt 时值不能变：变一次等于全账号的网页对端集体换人，
-// 此前从网页发起的对话在镜像里当场成为孤儿。
+// 账号的网页对端身份的值不能变：变一次等于全账号的网页对端集体换人，
+// 之前从网页发起的对话在镜像里当场成为孤儿。
 func TestAccountPeerFingerprint_KeepsItsValue(t *testing.T) {
 	assert.Equal(t, "sha256:877365ac4443ed41bd25b19d25108ddc23ca4debacc1c6f8cb35230201a84db1",
 		credstore.AccountPeerFingerprint(7))

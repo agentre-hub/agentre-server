@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { AUTOMATION_PATHS } from "@/lib/automations";
 
 /**
- * 自动化端点契约守卫（规格 2026-12-10-automation「网页端差异」）。
+ * 自动化端点契约守卫。
  *
  * 网页端这七条读写与三条 Webhook、三条运行记录端点的路径在 Go 那边是 `mux.Meta` 的
  * 字面量，前端只能用字符串。改一边不会让另一边编译不过——它只会让整页安静地 404。

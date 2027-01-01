@@ -16,8 +16,8 @@ import (
 // 通过请求体改名）；新增时 ModelKey 是待建模型的键，由请求体给出。
 //
 // 其余字段都是可选指针：nil 表示这次不改那个键，与 ProviderWriteInput /
-// EngineProfileWriteInput 同一套「缺席即不改」的约定（规格问题 9：整页旧状态整体保存
-// 的反面——单模型端点只送用户这次真正改动的那几个键）。
+// EngineProfileWriteInput 同一套「缺席即不改」的约定（单模型端点只送用户这次真正改动的
+// 那几个键，不把整页旧状态整体存回去）。
 type ModelWriteInput struct {
 	UserID        int64
 	ProviderKey   string
@@ -31,8 +31,8 @@ type ModelWriteInput struct {
 }
 
 // modelDoc 是内嵌在供应商载荷 models 数组里单个模型的 JSON 键表，规矩与 providerDoc /
-// engineProfileDoc 相同：只改请求涉及的键，本元素服务端不认识的键原样保留（规格
-// 「模型开关」：只改一个模型，同一供应商的其它模型——含页面打开后其它设备新增或
+// engineProfileDoc 相同：只改请求涉及的键，本元素服务端不认识的键原样保留（只改一个模型，同一供应商
+// 的其它模型——含页面打开后其它设备新增或
 // 改动的——保持服务端当前值，因此数组里除目标元素外的每一项都不解码、不重编，
 // 原始字节直接搬运）。
 type modelDoc map[string]json.RawMessage
@@ -172,8 +172,8 @@ func (s *engineSvc) DeleteProviderModel(ctx context.Context, userID int64, provi
 
 // writeProviderModels 在锁住的供应商行内改 models 数组；mutate 只改数组本身，数组里
 // 每个模型元素的原始字节原样保留——不解进 syncwire.LLMProviderModel 再整体编码，那样
-// 会抹掉服务端不认识的每模型键，也会连带牵动没被这次请求点名的模型（规格
-// 「模型开关」；读、合并、写在同一个锁住的事务里，见 writeLockedProvider，问题 7）。
+// 会抹掉服务端不认识的每模型键，也会连带牵动没被这次请求点名的模型（读、合并、写在同一个锁住的事务
+// 里，见 writeLockedProvider）。
 func (s *engineSvc) writeProviderModels(
 	ctx context.Context, userID int64, providerKey string,
 	mutate func(ctx context.Context, models []json.RawMessage) ([]json.RawMessage, error),

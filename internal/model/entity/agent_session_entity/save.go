@@ -1,12 +1,10 @@
 package agent_session_entity
 
-// SessionSave 是账号里**保存的对话**这份名单的一条（R12 后端 / R14；「关注 / 取消
-// 关注」这两个词已随 2026-08-18-server-session-mirror 决策 5 作废，换成保存 / 删除，
-// followed_at 这一列名早于那条决策，语义以服务层为准）。
+// SessionSave 是账号里**保存的对话**这份名单的一条（followed_at 记的是保存时间）。
 //
 // 这张表只存指向：承载它的机器、发起它的那一端、会话标识与保存时间，不存标题、
 // 消息或转录——那些在本包另外三张表里。名单本身因此仍然只有指针，但它**就是镜像的
-// 范围**（决策 2）：名单里的每一条，其摘要与整条转录都存在 server 上；没保存过的
+// 范围**：名单里的每一条，其摘要与整条转录都存在 server 上；没保存过的
 // 对话一个字都不落库。这条边界由 internal/api/savedsession/guard_test.go 守。
 type SessionSave struct {
 	ID     int64 `gorm:"column:id;primaryKey;autoIncrement"`
@@ -17,8 +15,7 @@ type SessionSave struct {
 	// DeviceFingerprint 是**承载**这条对话的那台机器（对得上 devices.fingerprint），
 	// 也就是镜像该去连哪一台。
 	DeviceFingerprint string `gorm:"column:device_fingerprint"`
-	// PeerFingerprint 是**发起**这条对话的那一端。它已退出身份键
-	// （2026-08-31-conversation-centric-addressing.md「会话身份」），留作来源标注。
+	// PeerFingerprint 是**发起**这条对话的那一端。它已退出身份键，留作来源标注。
 	//
 	// 恒有值，不用空串表示「就是这台机器自己」：在本机 daemon 上开的对话（桌面端）
 	// 这一列就等于 DeviceFingerprint，写进去而不是留空，按身份查才写得成一条等值

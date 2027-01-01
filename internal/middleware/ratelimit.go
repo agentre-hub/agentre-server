@@ -17,8 +17,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/ginctx"
 )
 
-// quotaFunc 每次请求取一次当前配额。限流配额是后台可改的运行设置（规格 2026-12-03
-// 决策 9），因此它不能和中间件一样建一次就定死。
+// quotaFunc 每次请求取一次当前配额。限流配额是后台可改的运行设置，因此它不能和中间件一样建一次就定死。
 type quotaFunc func() int64
 
 // perKeyLimit 是本文件全部限流中间件的**唯一**实现。
@@ -43,7 +42,7 @@ func perKeyLimit(prefix string, quota quotaFunc, keyOf func(*gin.Context) (strin
 // windowSeconds 是所有端点共用的计数窗口，也是 429 里 Retry-After 的取值来源。
 const windowSeconds = 60
 
-// periodTaker 是 perKeyLimitWith 对限流器的全部需求。抽出来是为了让判定逻辑
+// periodTaker 是 perKeyLimitWith 对限流器的全部需求。单列成接口是为了让判定逻辑
 // 能脱开 Redis 单独测——尤其是下面那条 fail-open。
 type periodTaker interface {
 	Take(ctx context.Context, key string) (func() error, error)
@@ -124,7 +123,7 @@ func PasskeyRegisterBeginPerAccountLimit(quota quotaFunc) gin.HandlerFunc {
 
 // PasskeyLoginBeginPerIPLimit：通行密钥**登录** begin 端点的 IP 限流。
 //
-// 只有按 IP 这一道：登录不要求任何标识（决策 10），此刻还没有账号可以按。计数前缀
+// 只有按 IP 这一道：登录不要求任何标识，此刻还没有账号可以按。计数前缀
 // 与注册那道分开——共用一个计数器，一次登录洪水就会把注册一起锁死，而这两件事的
 // 发起方完全不同。
 func PasskeyLoginBeginPerIPLimit(quota quotaFunc) gin.HandlerFunc {

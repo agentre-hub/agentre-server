@@ -61,7 +61,7 @@ func (s *stubSavedSessionSvc) Cleanup(
 	return s.result, nil
 }
 
-// 两条对话的 conversation_id（决策 1 的 UUIDv7 规范形式）。
+// 两条对话的 conversation_id（UUIDv7 规范形式）。
 const (
 	conversationNine  = "3f2d1b7a-5c44-7a10-9e3b-6a1f0c2d4e88"
 	conversationEight = "5b8c9d2e-1f30-7c55-b214-9d7e3a6b0c11"

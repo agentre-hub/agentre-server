@@ -233,7 +233,7 @@ afterEach(() => {
   window.matchMedia = realMatchMedia;
 });
 
-// ── 摘要四格（设计稿 r5xRl 摘要行） ──────────────────────────────────────
+// ── 摘要四格 ─────────────────────────────────────────────────────────────
 describe("overview: 摘要四格", () => {
   it("四格全部长在共享 Metric 上，数字来自 /v1/stats/overview", async () => {
     serve();
@@ -372,12 +372,12 @@ describe("overview: 顶栏", () => {
   });
 
   /*
-    顶栏此前有一条绿点 + 「桌面端已连接」。它说的是**有没有机器在线**，而账号块上
+    顶栏不摆绿点 + 「桌面端已连接」。它说的是**有没有机器在线**，而账号块上
     那颗痣说的是**这一屏还是不是实时的** —— 两件事，同一种绿点、同一族措辞，还会
-    互相矛盾（通道断了，顶栏照说「已连接」）。实时性收成一个出口之后这条就撤了；
-    在线机器数本来就有更好的落点：这一页的「Devices online」tile 与侧栏的 2/3。
+    互相矛盾（通道断了，顶栏照说「已连接」）。在线机器数的落点是这一页的
+    「Devices online」tile 与侧栏的 2/3。
   */
-  it("顶栏不再有第二个连接说法", async () => {
+  it("顶栏没有第二个连接说法", async () => {
     serve();
     renderOverview();
     expect(
@@ -453,7 +453,7 @@ describe("overview: 活跃热力", () => {
     await awaitStats();
     expect(screen.getByText("Busiest day")).toBeTruthy();
     expect(screen.getByText("Average per active day")).toBeTruthy();
-    // 带单位：稿子上是「11 条」「5.4 条」。一个光秃秃的 11 挨着「最活跃的一天」，
+    // 带单位（「11 条」「5.4 条」）。一个光秃秃的 11 挨着「最活跃的一天」，
     // 读起来像是某个编号。
     const busiest = screen.getByTestId("heat-highlight-busiest");
     expect(within(busiest).getByText("11 conversations")).toBeTruthy();
@@ -492,7 +492,7 @@ describe("overview: 热力图接线", () => {
     Element.prototype,
     "clientWidth",
   )!;
-  /** jsdom 没有布局，clientWidth 恒为 0；把真机上量到的那个值摆进去。 */
+  /** jsdom 没有布局，clientWidth 恒为 0；把要测的那个值摆进去。 */
   function measure(width: number) {
     Object.defineProperty(Element.prototype, "clientWidth", {
       configurable: true,
@@ -622,7 +622,7 @@ describe("overview: 分布卡", () => {
     expect(within(qa).queryByTestId("agent-rank-target")).toBeNull();
   });
 
-  it("总览不再摆逐档排序控件（那一页在组织）", async () => {
+  it("总览不摆逐档排序控件（那一页在组织）", async () => {
     serve();
     renderOverview();
 
@@ -655,7 +655,7 @@ describe("overview: 分布卡", () => {
 
   // 这一格读的是**排行**（这段时间跑过对话的 Agent），不是账号里的 Agent 名单。
   // 说成「还没有 Agent」在有 Agent、只是这段时间没跑的账号上就是一句假话，而且
-  // 它顺着假话把人送去登记设备——设备早就登记好了。
+  // 它顺着假话把人送去登记设备——设备已经登记好了。
   it("账号里有 Agent、只是这段时间没跑过：空态说的是没跑过对话", async () => {
     serve({ "/v1/stats/overview": statsResponse({ agents: [] }) });
     renderOverview();
@@ -686,7 +686,7 @@ describe("overview: 分布卡", () => {
     }
   });
 
-  // R19：路径/CLIPath/EnvJSON 一个字都不能渲染出来，哪怕后端回归、把它们发了过来。
+  // 路径/CLIPath/EnvJSON 一个字都不能渲染出来，哪怕后端回归、把它们发了过来。
   it("即便响应里混进路径 / cli_path / env_json，页面上也一个字都不出现", async () => {
     serve({
       "/v1/workspace/agents": {
@@ -757,7 +757,7 @@ describe("overview: 只覆盖已保存的对话", () => {
     ).toBe("4");
   });
 
-  it("saved 态下热力卡头不再重复给一条「统计设置 →」", async () => {
+  it("saved 态下热力卡头不重复给一条「统计设置 →」", async () => {
     // 页顶那条说明条上已经有一条「开启完整活跃统计 →」指向同一处。一屏两条同去处的
     // 链接不是多一个入口，只是让人多读一遍、多犹豫一次点哪个。
     serve({
@@ -836,7 +836,7 @@ describe("overview: 只覆盖已保存的对话", () => {
   });
 });
 
-// ── 三种非稳态（设计稿 l2U9p） ───────────────────────────────────────────
+// ── 三种非稳态 ───────────────────────────────────────────────────────────
 describe("overview: 非稳态", () => {
   it("加载中：热力网格先按空格子铺满整张网，摘要走骨架", async () => {
     let release: (v: unknown) => void = () => {};
@@ -1054,7 +1054,7 @@ describe("overview: 非稳态", () => {
   });
 });
 
-// ── 移动端（设计稿 SoTuq） ───────────────────────────────────────────────
+// ── 移动端 ───────────────────────────────────────────────────────────────
 describe("overview: 移动端", () => {
   // 周数按常量断言而不是抄一个字面量：那个数是按卡片宽度预算算出来的
   // （heatmap-grid.test.ts 守着那笔账），抄进来只会在它变了之后各说各的。
@@ -1135,8 +1135,8 @@ describe("overview: 移动端", () => {
   });
 
   /**
-   * 手指会挡住浮层：窄屏下热力图的读数换成图下方固定的一行，点一格更新一次
-   * （设计决策 8）。宽屏悬停那条既有覆盖没变，这里只补移动端这条新路径。
+   * 手指会挡住浮层：窄屏下热力图的读数换成图下方固定的一行，点一格更新一次。宽屏悬停那条既有覆盖没
+   * 变，这里只补移动端这条新路径。
    */
   it("窄屏点一格热力格子：固定行报出日期、星期与条数；0 条时说没有对话", async () => {
     setViewport(true);
@@ -1308,7 +1308,7 @@ describe("overview: 跟着通道走", () => {
   });
 });
 
-// ── 无边框改版：总览不再用结构线划区 ─────────────────────────────────────
+// ── 总览不用结构线划区 ───────────────────────────────────────────────────
 describe("overview: 无边框", () => {
   it("摘要四格、卡片、范围分段控件、侧栏要点都没有结构线", async () => {
     serve();
@@ -1358,7 +1358,7 @@ describe("overview: 无边框", () => {
     expect(guide.className).toContain("bg-status-waiting-bg");
   });
 
-  it("热力图「没有活动」的格子取相对前景的填充，不再是固定色 heat-0", async () => {
+  it("热力图「没有活动」的格子取相对前景的填充，不是固定色 heat-0", async () => {
     serve();
     renderOverview();
     const grid = await screen.findByTestId("heatmap-grid");
@@ -1375,7 +1375,7 @@ describe("overview: 无边框", () => {
   });
 });
 
-// ── 手机触屏档（任务 30：J5、F15、F21） ───────────────────────────────────
+// ── 手机触屏档 ───────────────────────────────────────────────────────────
 describe("overview: 触屏热力格与分段", () => {
   it("手机：格子 20px、列内与列间缝隙 2px，约 13 周；桌面仍是 13px / 3px", async () => {
     setViewport(true);
@@ -1507,7 +1507,7 @@ describe("overview: 已删除的 Agent / 项目", () => {
   });
 });
 
-describe("overview: 网络不稳定细条（任务 21 遗留）", () => {
+describe("overview: 网络不稳定细条", () => {
   it("手机：细条紧贴页头下方，只有一条", async () => {
     meStatus = "unstable";
     setViewport(true);

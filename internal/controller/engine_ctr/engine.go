@@ -138,7 +138,7 @@ func (e *Engine) Snapshot(c *gin.Context, _ *api.SnapshotRequest) (*api.Snapshot
 	return engine_svc.Default().Snapshot(ctx, ginctx.UserID(c), d.Fingerprint)
 }
 
-// Lease 向调用方这台设备发一份供应商租约（规格 2026-11-25「凭据 › agentred：按需租用」）。
+// Lease 向调用方这台设备发一份供应商租约。
 // 账号与设备只取自凭据；路由组已经挡掉 cli 设备与个人 token，设备类型、归属、「谁能连到」
 // 由租约服务判。
 func (e *Engine) Lease(c *gin.Context, req *api.LeaseRequest) (*api.LeaseResponse, error) {

@@ -63,16 +63,16 @@ type DeviceSvc interface {
 // 设备不在了就没有意义」的那些数据，不需要认得 sync_svc 的其余方法。
 // device_svc 不 import sync_svc——由 bootstrap 用 sync_svc.Default() 满足这个接口。
 //
-// 两件事的归属维度不同，因此是两个方法而不是一个：上报组按 device_id 分命名空间
-// （R18），账号级同步对象按（账号, agentred 指纹）圈定（R14）。
+// 两件事的归属维度不同，因此是两个方法而不是一个：上报组按 device_id 分命名空间，账号级同步对象按（
+// 账号, agentred 指纹）圈定。
 type DeviceDataPurger interface {
-	// PurgeDeviceLocalPaths 清掉该设备上报的本机路径清单（R18）。
+	// PurgeDeviceLocalPaths 清掉该设备上报的本机路径清单。
 	PurgeDeviceLocalPaths(ctx context.Context, deviceID int64) error
 	// PurgeDeviceSyncObjects 把只属于这台机器的账号级同步对象（它上面的项目路径、
 	// 按（运行时, 设备）存的 CLI 覆盖）落墓碑。
 	PurgeDeviceSyncObjects(ctx context.Context, userID int64, fingerprint string) error
-	// PurgeDeviceDeleteTodos 清掉挂在这台机器上、永远执行不了的会话删除待办
-	// （会话镜像决策 7）。删除一条对话时机器要是离线，server 那份当场清掉、给那台
+	// PurgeDeviceDeleteTodos 清掉挂在这台机器上、永远执行不了的会话删除待办。
+	// 删除一条对话时机器要是离线，server 那份当场清掉、给那台
 	// 机器留一条待办等它回来补删；设备被撤销之后它再也不会替这个账号执行任何东西，
 	// 那条指令因此没有意义。账号里那些对话本身不动——留着、读得到、此后只读。
 	PurgeDeviceDeleteTodos(ctx context.Context, userID int64, fingerprint string) error
@@ -148,7 +148,7 @@ func New(cfg Config) *deviceSvc {
 	return &deviceSvc{cfg: cfg, now: func() int64 { return time.Now().UnixMilli() }}
 }
 
-// 有效期与轮询间隔在**用到的那一刻**从运行设置读（规格 2026-12-03 决策 8）：管理员改完
+// 有效期与轮询间隔在**用到的那一刻**从运行设置读：管理员改完
 // 立刻对新签发 / 新开的流程生效，已经签发的按它自己落库 / 落 Redis 的那个时刻到期。
 func (s *deviceSvc) accessTTL() time.Duration  { return runtimesettings.Current().AccessTTL }
 func (s *deviceSvc) refreshTTL() time.Duration { return runtimesettings.Current().RefreshTTL }
@@ -414,9 +414,9 @@ func (s *deviceSvc) ExchangeToken(ctx context.Context, dc string) (*TokenOutput,
 
 // issueTokenPair 在事务内为设备签发一对令牌并落库：两枚都是不含任何可解析内容的
 // 随机串，库里只存各自的 sha256 摘要，明文只在本次响应中返回。调用方身份（账号、
-// 设备、对端指纹）由 ResolveBearer 按摘要从库里查出，不再写进令牌。
+// 设备、对端指纹）由 ResolveBearer 按摘要从库里查出，不写进令牌。
 //
-// txCtx 用于落库，必须是事务里的那个；IP / UA 仍从外层 ctx 取，与抽出前一致。
+// txCtx 用于落库，必须是事务里的那个；IP / UA 从外层 ctx 取。
 func (s *deviceSvc) issueTokenPair(
 	txCtx, ctx context.Context, d *device_entity.Device, nowMs int64,
 ) (*TokenOutput, error) {
@@ -637,12 +637,12 @@ func (s *deviceSvc) Revoke(ctx context.Context, deviceID int64) error {
 	// 或落库失败，都不该让「设备与刷新链已撤销」这个已经生效的结果回滚，
 	// 一律只记日志（与既有的 PurgeDeviceLocalPaths 同一失效方向）。
 	//
-	// 工作区多端同步 R18：该设备上报的本机路径清单跟着一并消失。
+	// 该设备上报的本机路径清单跟着一并消失。
 	if err := deviceDataPurger.PurgeDeviceLocalPaths(ctx, deviceID); err != nil {
 		logger.Ctx(ctx).Warn("device_svc.Revoke: purge reported local paths failed",
 			zap.Int64("deviceId", deviceID), zap.Error(err))
 	}
-	// 设备情况上报（规格 2026-11-25）同样按 device_id 归属：同一指纹重新配对会复用同一行
+	// 设备情况上报同样按 device_id 归属：同一指纹重新配对会复用同一行
 	// devices，留着旧上报就会让刚回来的机器顶着撤销前的情况出现。
 	if err := device_facts_repo.DeviceFacts().DeleteByDevice(ctx, deviceID); err != nil {
 		logger.Ctx(ctx).Warn("device_svc.Revoke: delete device facts failed",
@@ -658,8 +658,8 @@ func (s *deviceSvc) Revoke(ctx context.Context, deviceID int64) error {
 	return nil
 }
 
-// RevokeAllTokens 撤销一个账号名下全部设备的凭据，但保留设备行（规格 2026-12-03
-// 决策 15：封禁立即作废全部设备令牌，解封后设备需要重新登录）。
+// RevokeAllTokens 撤销一个账号名下全部设备的凭据，但保留设备行（封禁立即作废全部设备令牌，解封后设
+// 备需要重新登录）。
 func (s *deviceSvc) RevokeAllTokens(ctx context.Context, userID int64) error {
 	return device_token_repo.DeviceToken().RevokeAllForUser(ctx, userID, s.now())
 }
@@ -673,7 +673,7 @@ func (s *deviceSvc) revokeCredentials(ctx context.Context, deviceID, nowMs int64
 }
 
 // MintCLIChild 让一台在用的桌面设备为自己签发一台 cli 子设备，省掉浏览器批准：调用方凭
-// 自己的设备身份就已经是账号授权过的（规格「身份与登录 → 桌面代签」）。
+// 自己的设备身份就已经是账号授权过的。
 //
 // 子设备用**它自己的指纹**（桌面生成）：devices 按 (user_id, fingerprint) 做 upsert 并会
 // 覆盖 kind，复用桌面指纹会把桌面那一行改写成 cli。因此指纹与调用方相同、或已被别的设备
@@ -743,12 +743,12 @@ func (s *deviceSvc) MintCLIChild(ctx context.Context, in MintCLIChildInput) (*To
 
 // purgeDeviceScopedData 让「只属于这台设备」的东西跟着它一起离开账号：它的 CLI 路径
 // 覆盖与它上面的项目路径（落墓碑，取值见 sync_svc.deviceScopedKinds），挂在它上面、
-// 此后永远执行不了的会话删除待办（直接清掉，会话镜像决策 7），以及 agentred 手里缓存的
+// 此后永远执行不了的会话删除待办（直接清掉），以及 agentred 手里缓存的
 // 供应商租约（经账号通道吊销）。工作区不动——projects /
 // agents / departments 一行也不碰，它们属于账号而不属于某台机器；账号里那些已保存的
 // 对话同样留着，只是变成只读。
 //
-// **引擎配置也不在此列**：它不带设备（规格 2026-11-25 决策 2），撤销一台机器碰不到它，
+// **引擎配置也不在此列**：它不带设备，撤销一台机器碰不到它，
 // 也就没有「改指到另一台机器」这回事。
 //
 // 这里要多读一次 devices：这两件事都按（账号, agentred 指纹）圈定，而 Revoke 的入参
@@ -776,7 +776,7 @@ func (s *deviceSvc) purgeDeviceScopedData(ctx context.Context, deviceID int64) *
 		logger.Ctx(ctx).Warn("device_svc.Revoke: purge device app shares failed",
 			zap.Int64("deviceId", deviceID), zap.Int64("userId", d.UserID), zap.Error(err))
 	}
-	// agentred 内存里缓存的供应商租约（规格 2026-11-25「凭据 › agentred：按需租用」）：撤销
+	// agentred 内存里缓存的供应商租约：撤销
 	// 之后续租已经会被拒，这条信号让它立即丢掉手里那份，不必等到期。只有 agentred 租 key；
 	// 没有指纹就不发——空设备作用域的意思是「账号下每一台」。
 	if d.Kind == device_entity.KindAgentred && d.Fingerprint != "" {
@@ -791,7 +791,7 @@ func (s *deviceSvc) purgeDeviceScopedData(ctx context.Context, deviceID int64) *
 // 形状，把它当服务层返回值等于让「改一个 tag」变成「改服务层签名」。wire 形状归 api
 // 层，由 controller 做这层映射（见 device_ctr 的 toListDevicesItem）。
 //
-// DaemonCommit / DaemonBuildKnown 的语义（空串不等于开发构建，见决策 19）在 wire 那一
+// DaemonCommit / DaemonBuildKnown 的语义（空串不等于开发构建）在 wire 那一
 // 侧解释，这里只是搬运。
 type DeviceView struct {
 	ID int64
@@ -827,10 +827,9 @@ type handshakeStateBatch interface {
 }
 
 // ListUserDevices returns all devices for a user, marking the caller's row and
-// reporting the real relay presence (R20) as the online state.
+// reporting the real relay presence as the online state.
 //
-// 每台机器的在线态与握手状态各由一次批量读取答完，Redis 往返次数与设备台数无关
-// （db-perf-fixes 决策 9）。
+// 每台机器的在线态与握手状态各由一次批量读取答完，Redis 往返次数与设备台数无关。
 func (s *deviceSvc) ListUserDevices(ctx context.Context, userID, callerDeviceID int64) ([]DeviceView, error) {
 	rows, err := device_repo.Device().ListByUser(ctx, userID)
 	if err != nil {
@@ -841,8 +840,8 @@ func (s *deviceSvc) ListUserDevices(ctx context.Context, userID, callerDeviceID 
 		fingerprints[i] = d.Fingerprint
 	}
 	online := daemonsOnline(ctx, userID, fingerprints)
-	// 协议不匹配是镜像握手记下的共享状态（mirror_svc 决策 14）；短 commit 同样来自
-	// 握手（决策 5：commit 为空的机器显示为开发构建、永不劝升），Known 是「知不知道」
+	// 协议不匹配是镜像握手记下的共享状态；短 commit 同样来自
+	// 握手（commit 为空的机器显示为开发构建、永不劝升），Known 是「知不知道」
 	// ——没握过手时不能把「没有答案」读成「commit 为空」。未装配镜像时
 	// mirror_svc.Default() 为 nil，HandshakeStates 自己对 nil 接收者兜底，与在线态同一
 	// fail-open 习惯。
@@ -873,7 +872,7 @@ func (s *deviceSvc) ListUserDevices(ctx context.Context, userID, callerDeviceID 
 
 // daemonsOnline 读一批机器的中继在线态，与 fingerprints 逐格对应。
 //
-// 在线态来自 daemon 的 Redis 中继登记（R20），不是 devices.status。Redis 抖动时按离线
+// 在线态来自 daemon 的 Redis 中继登记，不是 devices.status。Redis 抖动时按离线
 // 对待（fail-open）：在线态只是列表的增强列，不应拖垮整个设备列表——读不出来的那几格
 // 已经答离线，错误本身在这里丢弃。未装配中继时 relay_svc.Default() 是占位实现、
 // 答不了批量，同样一律离线。

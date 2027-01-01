@@ -26,7 +26,7 @@ import { RelayError } from "@/lib/relayClient";
 import Devices from "@/pages/Devices";
 
 /**
- * 设备页手机形态（规格 2026-11-05「设备」，决策 15）：在线 / 离线分组的列表、
+ * 设备页手机形态：在线 / 离线分组的列表、
  * 逐层进入的独立详情页（替代原地展开）、整屏三步的添加设备。
  */
 
@@ -218,7 +218,7 @@ describe("手机设备列表", () => {
     expect(screen.queryByTestId("device-expand-1")).toBeNull();
   });
 
-  it("同名设备：行上带类型后缀（规格 2026-11-30）", async () => {
+  it("同名设备：行上带类型后缀", async () => {
     mockConsole([
       { ...workstation, display_name: "Studio" },
       { ...laptop, name: "Studio" },
@@ -258,7 +258,7 @@ describe("手机设备列表", () => {
     );
   });
 
-  it("页头是统一的手机页头，钉在滚动区外（2026-11-20 第 14 项）", async () => {
+  it("页头是统一的手机页头，钉在滚动区外", async () => {
     mockConsole();
     renderAt("/devices");
     await screen.findByText("Workstation");
@@ -291,7 +291,7 @@ describe("手机设备详情页", () => {
     expect(within(header).getByRole("button", { name: "Back" })).toBeTruthy();
     expect(within(header).getByText("Workstation")).toBeTruthy();
     expect(within(header).getByText(/Online · 0\.5\.2 · linux/)).toBeTruthy();
-    // 行菜单（改名 / 解除授权）在页头：统一的 •••、44px 键（2026-11-20 第 14 项）。
+    // 行菜单（改名 / 解除授权）在页头：统一的 •••、44px 键。
     const menu = within(header).getByTestId("device-menu-1-trigger");
     expect(menu.className).toContain("size-11");
     expect(menu.querySelector("svg.lucide-ellipsis")).not.toBeNull();
@@ -487,7 +487,7 @@ describe("手机添加设备：整屏三步", () => {
     expect(footer.className).toContain(
       "max(12px,env(safe-area-inset-bottom,0px))",
     );
-    // 页头是统一的 52px 手机页头，在滚动区外；不再用 -mt-2 往上顶（✕ 曾被顶出屏幕）。
+    // 页头是统一的 52px 手机页头，在滚动区外；不能用 -mt-2 往上顶，✕ 会被顶出屏幕。
     const guideHeader = within(guide).getByTestId("add-device-header");
     expect(guideHeader.getAttribute("data-slot")).toBe("phone-page-header");
     expect(guideHeader.className).not.toContain("-mt-2");
@@ -612,7 +612,7 @@ describe("手机添加设备：整屏三步", () => {
   });
 });
 
-describe("设备页头下的「网络不稳定」细条（任务 10 遗留）", () => {
+describe("设备页头下的「网络不稳定」细条", () => {
   it("列表页：细条紧贴页头下方、只有一条", async () => {
     meStatus = "unstable";
     mockConsole();
@@ -648,10 +648,10 @@ describe("设备页头下的「网络不稳定」细条（任务 10 遗留）", 
 });
 
 /**
- * 详情页上的浮层（规格 2026-11-25 D1、F3）：••• 菜单、改名框、解除授权确认在手机上
+ * 详情页上的浮层：••• 菜单、改名框、解除授权确认在手机上
  * 都是浮层，系统返回先关它、停在原页；解除授权是危险确认，走底部 sheet。
  */
-describe("手机设备详情页：浮层与返回（D1、F3）", () => {
+describe("手机设备详情页：浮层与返回", () => {
   function SystemBack() {
     const navigate = useNavigate();
     return (

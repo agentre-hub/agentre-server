@@ -34,7 +34,7 @@ type PushItem struct {
 	UpdatedAt int64
 	// DeletedAt 非零表示这是一条墓碑，值是**发起端记下的删除时刻**（Unix 毫秒）。
 	// 它不是布尔：时刻在桌面端库、线格式与 server 库三处本来就是时刻，压成布尔
-	// 之后落地只能另行编造一个删除时间（2026-08-27-schema-overhaul.md 决策 20）。
+	// 之后落地只能另行编造一个删除时间。
 	DeletedAt           int64
 	AgentredFingerprint string
 	// ScopeSyncID 见 sync_entity.SyncObject.ScopeSyncID：装什么取决于 kind。
@@ -62,11 +62,11 @@ type PushItemResult struct {
 	// Status 为 conflict 时有值：被这次上行覆盖掉的是哪一版、来自哪台机器、正文是什么。
 	//
 	// 正文必须由 server 带回去：上行端手上那一份是**覆盖别人的**那一份，它不持有
-	// 被覆盖掉的内容。R5 承诺的「追回被覆盖的那一版」只有这一条路。
+	// 被覆盖掉的内容。「追回被覆盖的那一版」只有这一条路。
 	OverwrittenVersion           int64
 	OverwrittenOriginFingerprint string
 	OverwrittenPayload           string
-	// MergedSyncID / MergedVersion / MergedOriginFingerprint 只在 R4b 的自然键合并
+	// MergedSyncID / MergedVersion / MergedOriginFingerprint 只在自然键合并
 	// 发生时有值：落败的那一份的同步标识、版本与来源机器，它已在 server 落墓碑。
 	MergedSyncID            string
 	MergedVersion           int64
@@ -96,9 +96,9 @@ type PullItem struct {
 	Payload             []byte
 	Version             int64
 	UpdatedAt           int64
-	// OriginFingerprint 是最后一次修改来自哪台机器（决策 14）；空串 = 服务端直写。
+	// OriginFingerprint 是最后一次修改来自哪台机器；空串 = 服务端直写。
 	OriginFingerprint string
-	// DeletedAt 非零 = 墓碑，值是删除时刻（Unix 毫秒，决策 20）。
+	// DeletedAt 非零 = 墓碑，值是删除时刻（Unix 毫秒）。
 	DeletedAt int64
 }
 

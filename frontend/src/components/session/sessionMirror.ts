@@ -18,23 +18,23 @@ import { withRelayClient } from "@/lib/relayClientPool";
 import { machineTarget } from "@/lib/relayTarget";
 
 /**
- * GET /v1/agent-sessions 的一行。第一列是身份（`conversation_id`，决策 1），其余是
+ * GET /v1/agent-sessions 的一行。第一列是身份（`conversation_id`），其余是
  * 这条对话在**账号**里记着的样子 —— 机器离线时中继给不出摘要，头部认得出这条对话
  * 全靠它。
  *
- * cwd 不在这里，而且永远不会在（R19：路径不下行），所以由它派生的摘要上没有 cwd。
+ * cwd 不在这里，而且永远不会在（路径不下行），所以由它派生的摘要上没有 cwd。
  */
 export interface MirrorSessionItem {
   conversation_id: string;
-  /** 发起这条对话那一端的指纹。留作来源标注与授权，不再是身份的一半。 */
+  /** 发起这条对话那一端的指纹。用于来源标注与授权，不是身份的一部分。 */
   peer_fingerprint: string;
   /** 当前承载这条对话的机器；与发起端可以不同。 */
   device_fingerprint: string;
   title?: string;
   agent_sync_id?: string;
   /**
-   * 这条对话归哪个项目。服务端按镜像的 cwd 与账号项目树上的路径就地判定（决策 12），
-   * 配不上时留空 —— 路径本身永不下行（R19），所以这里能拿到的只有这个标识。
+   * 这条对话归哪个项目。服务端按镜像的 cwd 与账号项目树上的路径就地判定，
+   * 配不上时留空 —— 路径本身永不下行，所以这里能拿到的只有这个标识。
    *
    * 它是 agentred 那种自己不记项目的发起端唯一说得出项目的来路：中继摘要上那一格
    * 是发起端自己报的，两处各答各的。
@@ -107,9 +107,7 @@ export interface MirrorTranscriptPage {
 /**
  * 取这条对话在账号镜像里的那一行。
  *
- * 从前这里有一整段**猜**：身份是 (发起端指纹, 那一端的会话号) 一对，而 URL 上只有
- * 会话号，于是要按「索引行给了发起端就认那一行、否则先认这台机器自己发起的、再否则
- * 认账号里唯一一条同号的」逐级退让。`conversation_id` 全局唯一之后没有可猜的余地：
+ * `conversation_id` 全局唯一：
  * 按它精确查，至多命中一行（服务端 `SavedSessionsRequest.conversation_id` 那条路
  * 不分组、不分页）。
  *
@@ -133,7 +131,7 @@ export async function fetchMirrorRow(
 /**
  * 同一次精确认领，但**失败照抛**：undefined 只表示「账号里没有这一行」。
  *
- * 按地址打开会话时要靠这一行认出承载机器（规格 2026-09-17-chat-session-url），
+ * 按地址打开会话时要靠这一行认出承载机器，
  * 那里「没有这一行」会落到 `?device=` 或「找不到」，而端点抖了一下只该让人重试——
  * 两者混成一个 undefined，一次网络失败就会被说成这条对话不存在。
  */
@@ -150,7 +148,7 @@ export async function readMirrorRow(
  * 账号镜像那一行 → 详情头部认得动的摘要。
  *
  * 它是**离线时的替补**，不是中继摘要的等价物：latestSeq 只有承载这条会话的执行端
- * 才知道（这里填 0，补齐的游标另有 mirrorSeqRef 一路），cwd 则永不下行（R19）。
+ * 才知道（这里填 0，补齐的游标另有 mirrorSeqRef 一路），cwd 则永不下行。
  * 缺的字段一律如实留空，不猜、不填占位。
  */
 export function mirrorRowToSummary(row: MirrorSessionItem): SessionSummary {
@@ -166,9 +164,8 @@ export function mirrorRowToSummary(row: MirrorSessionItem): SessionSummary {
     // 账号里只记「有没有」，摘要上那一格是计数；读者也只问有没有。
     ...(row.bg_running ? { backgroundWork: { agents: 1 } } : {}),
     // `lastMessageAt` 才是 `SessionSummary` 上那一格（头部的最后活动时间读它）。
-    // 此前这里写的是 `updatedAt` —— 索引那一行的叫法，摘要上没有这个键，而
-    // `WireObject` 的索引签名让它连个类型错误都不报：多出来的键静静躺着没人读，
-    // 于是切对话时这一段要等中继的摘要回来才出现，机器离线时则永远不出现。
+    // 不能写 `updatedAt`（索引那一行的叫法）：摘要上没有这个键，而
+    // `WireObject` 的索引签名让它连个类型错误都不报，多出来的键静静躺着没人读。
     lastMessageAt: row.last_message_at,
     latestSeq: 0,
     providerKey: row.provider_key,
@@ -209,7 +206,7 @@ export async function writeModelTargetToOrigin(
 }
 
 /**
- * 把这条会话的思考力度也写到**发起端**那一台（规格 2026-09-01）。
+ * 把这条会话的思考力度也写到**发起端**那一台。
  *
  * 与上面那一跳逐字同构，理由也同一条：两边各有一份自己的会话行，只写承载者的话，
  * 用户在发起端打开会看到旧档位。`reasoningEffort` 空串是**要写下去的值**（改回
@@ -229,7 +226,7 @@ export async function writeReasoningEffortToOrigin(
 }
 
 /**
- * 把这条会话的 CLI 自带模型选择也写到**发起端**那一台（规格 2026-10-26）。
+ * 把这条会话的 CLI 自带模型选择也写到**发起端**那一台。
  *
  * 与上面两跳同构：`mode` 空串是「跟随 Agent 绑定」，同样是要写下去的值。够不着时
  * **抛出**，由调用方折进「只写成一台」。
@@ -260,13 +257,12 @@ async function writeToOriginMachine<M extends AnyRpcMethod>(
 }
 
 /**
- * 从 server 镜像取这条对话**最后那一段**（规格 2026-08-21-transcript-tail-loading）。
+ * 从 server 镜像取这条对话**最后那一段**。
  *
  * beforeSeq=0 是首屏（从最新往回）；往上滚续读时传手上最老那条的 seq，服务端按它
  * 作排他上界再给一页。一页有多大由服务端的预算说了算，这边不传 limit。
  *
- * 入参只有 `conversation_id`：端点的身份键换成它之后不再需要发起端指纹——那正是
- * 从前那段猜测存在的理由。
+ * 入参只有 `conversation_id`，不需要发起端指纹。
  *
  * 交回的 lastSeq 是这一页里**最新**那条原始行的 seq（服务端的 cursor，按原始行算，
  * 与投影削掉了多少无关）：首屏拿它预置中继游标，实时流从它之后接上。

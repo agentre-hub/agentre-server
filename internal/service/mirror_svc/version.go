@@ -13,10 +13,9 @@ import (
 )
 
 // refreshDeviceVersion 把这台机器刚刚在握手里自报的构建版本刷回 devices.version
-// （spec「控制台呈现与 latest 来源」一节：「devices.version 改为每次镜像握手成功后
-// 按新值刷新」；决策 14：「值不同才写」）。
+// （「值不同才写」）。
 //
-// 判定在这里做，UpdateVersion 本身不再带条件：读出当前值、与自报值比过再决定要不要
+// 判定在这里做，UpdateVersion 本身不带条件：读出当前值、与自报值比过再决定要不要
 // 调写方法，这样「版本没变就不写」在服务层就能直接断言——落到一条带 WHERE 的 UPDATE
 // 上就只能靠 RowsAffected，而调用方要的是「这次调用有没有发生」，不是「这一行有没有
 // 被改」。
@@ -53,7 +52,7 @@ func (s *Supervisor) refreshDeviceVersion(ctx context.Context, key machineKey, r
 	}
 }
 
-// ── 这台机器自报的短 commit（spec「协议：版本窗口与自报版本」，决策 5）──────────
+// ── 这台机器自报的短 commit──────────
 //
 // 版本号落 devices.version（上面那条），短 commit 落这里的共享状态：它不是设备的
 // 登记信息，而是「最近一次握手时这台机器跑的是不是发布构建」这一个瞬时事实，加一列
@@ -106,7 +105,7 @@ type HandshakeState struct {
 }
 
 // HandshakeStates 是设备读端点读握手状态的唯一入口：一个账号下一批机器，一个 pipeline
-// 读完，往返次数与台数无关（device_svc.ListUserDevices，db-perf-fixes 决策 9）。
+// 读完，往返次数与台数无关（device_svc.ListUserDevices）。
 //
 // 答案与入参逐格对应：未装配镜像或没有 Redis 时每格零值；某一条读不出来只让它那一格
 // 退回「没有不匹配 / 不知道构建」，不牵连同批的其余机器。

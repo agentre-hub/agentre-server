@@ -21,7 +21,7 @@ type Principal struct {
 	DeviceID int64
 	// Kind 是调用方形态；设备凭据即 devices.kind。
 	Kind string
-	// PeerFingerprint 是这枚凭据说了算的对端身份（决策 8）；设备凭据即该设备的
+	// PeerFingerprint 是这枚凭据说了算的对端身份；设备凭据即该设备的
 	// devices.fingerprint。
 	PeerFingerprint string
 	// ExpiresAt 是凭据失效的时刻（unix 毫秒）。
@@ -60,7 +60,7 @@ func (s *deviceSvc) ResolveBearer(ctx context.Context, token string) (*Principal
 	if err != nil {
 		return nil, err
 	}
-	// 到期时刻是签发那一刻写进这一行的那一个（规格 2026-12-03「设置」：有效期类改动只影响
+	// 到期时刻是签发那一刻写进这一行的那一个（有效期类改动只影响
 	// 之后新签发的凭据）：此刻的运行设置改了，既不续命也不提前作废。
 	if !row.AccessValidAt(s.now()) {
 		return nil, ErrBearerInvalid

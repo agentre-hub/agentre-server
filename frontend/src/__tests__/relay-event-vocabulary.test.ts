@@ -4,13 +4,12 @@
  * ## 为什么必须整条穿过去
  *
  * 本站在 `relayClient` 里把 Protobuf 的 oneof case 名（`toolCall`）翻成转录归约
- * 认的 kind 判别值（`tool_use_start`）。这一跳此前没有任何测试覆盖 —— 已有的
+ * 认的 kind 判别值（`tool_use_start`）。别处的测试都盖不到这一跳 ——
  * `relay-client-protobuf.test.ts` 只喂 `textDelta`，而 `textDelta` 恰好是两边拼法
  * 一致的那一档；`transcript-frames.test.ts` 又直接手写 `{kind:"tool_use_start"}`
  * 对象喂给归约器，根本不过那张翻译表。
  *
- * 结果是四条映射写错了（`tool_call` / `user_ask_request` / `user_ask_resolved` /
- * `usage_update` 都不在 `EventKind` 词表里）也全绿：类型上 `kindOf` 是断言不是
+ * 映射写错了（写出一个不在 `EventKind` 词表里的 kind）它们照样全绿：类型上 `kindOf` 是断言不是
  * 校验，`never` 穷尽检查够不着；运行期落进 `default` 分支被当未知事件铺成一坨
  * JSON notice。编译器绿、测试绿、界面坏。
  *
@@ -88,7 +87,7 @@ class BinarySocket {
   onclose: (() => void) | null = null;
   onerror: (() => void) | null = null;
 
-  /** 通道号：第一帧是目标声明（决策 10），它属于连接那一层，这里不计。 */
+  /** 通道号：第一帧是目标声明，它属于连接那一层，这里不计。 */
   channelId = "";
 
   send(data: unknown): void {
@@ -284,12 +283,12 @@ const SAMPLES: Record<
     source: { inline: PNG_BYTES },
   },
   // 后端的反向请求 Agentre 无卡承接、已在传输层立即回绝：只带一个只读用途分类，
-  // 从不带协议方法名或原始参数（spec 2026-09-17 "Unsupported Hermes requests"）。
+  // 从不带协议方法名或原始参数。
   unsupportedRequestNotice: {
     case: "unsupportedRequestNotice",
     purpose: "sudo_password",
   },
-  // ctl 变更清单卡的请求帧（spec 2026-09-22 决策 6/13）：toolInput 是一段 JSON
+  // ctl 变更清单卡的请求帧：toolInput 是一段 JSON
   // 字节，装的是完整命令加每项变更的操作/类型/名字/字段前后值。
   toolApprovalRequested: {
     case: "toolApprovalRequested",
@@ -482,8 +481,8 @@ describe("relay 事件词表", () => {
   // Given 用户在这条对话里贴了一张图；When 帧穿过 relayClient 走到转录归约；Then
   // 应当是**用户**名下的一张图,而不是助手名下的一坨 base64。
   //
-  // 这一档正是本站报的那个缺陷:此前 wire 上没有 image,宿主投影不出来只好走
-  // unrecognized_block 兜底,而那一支的落点是助手消息上的 JSON notice。断言落在
+  // 投影不出来就会走 unrecognized_block 兜底,而那一支的落点是助手消息上的
+  // JSON notice。断言落在
   // 最终块与 role 上 —— 只对 kind 断言的话,归错人、或者 inline 这一格
   // (wire 上是 bytes)没还原成 base64,照样测不出来。
   it("用户贴的图画成用户名下的图块,不是助手名下的 base64", async () => {
@@ -502,12 +501,12 @@ describe("relay 事件词表", () => {
     ]);
   });
 
-  // Given 中继转发了一张 ctl 审批卡的请求帧（agrctl 一次写操作触发的服务端审批，
-  // spec 2026-09-22 决策 6/13），随后那台机器又发来终态；When 两帧一路穿过真实
+  // Given 中继转发了一张 ctl 审批卡的请求帧（agrctl 一次写操作触发的服务端审批），随后那台机器又发
+  // 来终态；When 两帧一路穿过真实
   // Protobuf 解码、relayClient 的视图适配、归约器；Then 控制台转录上得到**一张**
   // tool_approval 块，toolInput 是解析后的变更清单对象（不是 bytes 的默认投射
-  // base64）——这正是本轮把 desktop 侧新事件接进 server 时要修的缺口：wireview
-  // 一侧的镜像投影漏了 toolInput 这个 case 会把它落成 base64，而这里钉的是
+  // base64）。wireview
+  // 一侧的镜像投影漏了 toolInput 这个 case 也会把它落成 base64，而这里钉的是
   // server 前端自己的实时中继路径（relayClient 通用的 Uint8Array→JSON 还原，
   // 见 decodeRawJSON），两条路径分别验证。
   it("ctl 审批卡请求帧穿真实协议，合成带解析后变更清单的卡；终态帧回填 status/result", async () => {
@@ -578,10 +577,10 @@ describe("relay 事件词表", () => {
   // 汇到同一个 `{method, params}` 中间形状）；When 这一页经 applyDurableFrames
   // 回放；Then 每一帧必须与它当初实时穿过来时**一模一样**。
   //
-  // 回放要把中间形状翻回 oneof case 名，那是 EVENT_KINDS 的反向。它此前是按
-  // snake_case → camelCase **猜**的，而 EVENT_KINDS 自己的注释就写着两边没有可
+  // 回放要把中间形状翻回 oneof case 名，那是 EVENT_KINDS 的反向。不能按
+  // snake_case → camelCase **猜**：两边没有可
   // 推导的规则（`tool_use_start` 的 case 是 `toolCall`）。猜错的那几种翻回来是
-  // 词表外的判别值，归约器的 switch 落进 default —— 历史里的工具卡与提问卡就此
+  // 词表外的判别值，归约器的 switch 落进 default —— 历史里的工具卡与提问卡会
   // 铺成一坨 JSON，而同一条对话正在跑的那一轮（不过回放）是好的。
   //
   // 断言整帧相等而不只是 kind：载荷也要原样，少一层就是卡片空着。

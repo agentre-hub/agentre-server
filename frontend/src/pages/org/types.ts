@@ -3,7 +3,7 @@
  *
  * 与 `internal/api/workspace/org.go` / `org_read.go` 逐字段对应 —— 那两个文件才是
  * 单一事实源，这里只是给前端一份类型。**任何一个类型都不带 cli_path / env_json**：
- * 这是服务端的结构性红线（R19），这一侧只是如实照抄字段集合，不是另开一道守法。
+ * 这是服务端的结构性红线，这一侧只是如实照抄字段集合，不是另开一道守法。
  */
 
 // ---------- 读：GET /v1/workspace/org ----------
@@ -31,7 +31,7 @@ export interface OrgExecConstraintItem {
   devices?: string[];
 }
 
-/** 存着的成员模型覆盖（规格 2026-12-10）：在哪个模型来源上选的。 */
+/** 存着的成员模型覆盖：在哪个模型来源上选的。 */
 export interface OrgAgentModelOverrideItem {
   source: string;
   provider_key?: string;

@@ -16,7 +16,7 @@ type LinkAllocator interface {
 	Link(ctx context.Context, userID, deviceID, mappingID int64) (*portforward_svc.Link, error)
 }
 
-// Links 是 /v1/port-forwards/links 的控制器（spec「地址与路由」的「分配前缀」）。
+// Links 是 /v1/port-forwards/links 的控制器。
 type Links struct {
 	devices DeviceLookup
 	links   LinkAllocator
@@ -24,7 +24,7 @@ type Links struct {
 
 // NewLinks 装配控制器。devices 复用 Forward 控制器同一个窄接口（DeviceLookup），
 // 保证「设备不是这个账号的 / 已撤销 / 不存在」三种情形答同一个 404——与 /fw/
-// 今天的口径相同（spec「分配前缀」）。
+// 今天的口径相同。
 func NewLinks(devices DeviceLookup, links LinkAllocator) *Links {
 	return &Links{devices: devices, links: links}
 }

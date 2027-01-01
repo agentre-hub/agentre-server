@@ -21,7 +21,7 @@ import (
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
-// 规格 2026-11-25「凭据 › server」：供应商 key 以应用层加密后存储，加密密钥来自 server
+// 供应商 key 以应用层加密后存储，加密密钥来自 server
 // 配置。控制台读写对调用方透明——视图上的掩码尾四位、租约用的 openedProvider 都来自
 // 解开的明文（引擎快照不带 key，见 snapshot_test.go）——而落进 sync_objects 的只有密文。
 

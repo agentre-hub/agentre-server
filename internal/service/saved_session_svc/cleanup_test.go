@@ -259,7 +259,7 @@ func TestCleanup_PassesCallerDeviceToDelete(t *testing.T) {
 	assert.Empty(t, f.peer.deleted, "调用方就是承载端：它本机已删，不回头通知")
 }
 
-// 决策 17 的批量面：清理时那条保存记录已经不在了（两次读之间被删），没有承载端可
+// 批量清理时那条保存记录已经不在了（两次读之间被删），没有承载端可
 // 通知——不拨号、不记空指纹待办，也不出现在 pending 里。
 func TestCleanup_RowVanished_NoDialNoEmptyFingerprintTodo(t *testing.T) {
 	for _, caller := range []int64{0, 1} {
@@ -342,7 +342,7 @@ func TestCleanup_InitiatorDesktopOffline_ReportedPending(t *testing.T) {
 }
 
 // 账号里已经一台在用设备都没有（唯一的执行端被移除了）：执行端那份照样记了待办，但它
-// 不在账号里，结果不单列它（决策 13）——不能因为设备清单是空的，就把它当成「名字取不到」
+// 不在账号里，结果不单列它——不能因为设备清单是空的，就把它当成「名字取不到」
 // 而以空名字列出来。
 func TestCleanup_NoActiveDevicesLeft_RemovedMachineNotListedPending(t *testing.T) {
 	f := setupCleanupTestWithDevices(t, []*device_entity.Device{})

@@ -62,7 +62,7 @@ const STEP_KEYS = ["login", "code", "service"] as const;
 /**
  * 登录命令里的服务器地址 = **这个控制台自己的地址**。
  *
- * 写死域名（哪怕是 mockup 里的占位域名）会让自建部署的用户照抄一条连不上的命令，
+ * 写死域名会让自建部署的用户照抄一条连不上的命令，
  * 而错误要等到那台机器上才暴露。控制台知道自己的地址，用户不该手抄。
  */
 function consoleOrigin(): string {
@@ -161,7 +161,7 @@ export function AddDeviceGuide({
 }: {
   onClose?: () => void;
   /**
-   * 手机整屏档（规格 2026-11-05「设备 · 添加设备」）：顶上 ✕ + 标题、进度条、
+   * 手机整屏档：顶上 ✕ + 标题、进度条、
    * 每屏一句说明 + chips + 命令卡 +「发到电脑上」，下一步钉在底部。省略即今天的
    * 页内卡片。
    */
@@ -181,7 +181,7 @@ export function AddDeviceGuide({
   const codeErrorId = useId();
 
   /*
-    手机整屏三步进历史（规格 2026-11-25 D2）：整屏本身压一条记号，第 2、3 步各再压一条，
+    手机整屏三步进历史：整屏本身压一条记号，第 2、3 步各再压一条，
     系统返回由内向外——第 3 步回第 2 步、第 2 步回第 1 步、第 1 步回到它盖住的列表。
     第 k 步的记号要等第 k-1 层落地才压（`layer >= k - 1`），从步骤条一下跳到第 3 步时
     两条才不会同时按同一个层数压出来。
@@ -225,7 +225,7 @@ export function AddDeviceGuide({
    * 「这个代码存不存在 / 是不是已经用过」不在这里问：那一屏拿到 user_code
    * 就会自己查 pending，查不到时用同一套 device.entry.errors 就地标红且
    * 保留已填字符。在这里再查一遍等于把那一屏的错误呈现复制第二份，
-   * 而两份安全界面必然漂移（规格「不新增第二份批准界面」）。
+   * 而两份安全界面必然漂移。
    */
   function submitCode(e: FormEvent) {
     e.preventDefault();
@@ -425,7 +425,7 @@ export function AddDeviceGuide({
               {kindChoice}
               {isAgentred ? (
                 <>
-                  {/* 每屏一张命令卡（规格「添加设备」）：登录并进安装那一张，装在上、
+                  {/* 每屏一张命令卡：登录并进安装那一张，装在上、
                       登录在下，一次复制、一次「发到电脑上」。 */}
                   <AgentredInstallSection
                     compact

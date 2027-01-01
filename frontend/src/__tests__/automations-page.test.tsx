@@ -1,5 +1,5 @@
 /**
- * 网页控制台 `/automations`（规格 2026-12-10-automation「界面」「网页端差异」）。
+ * 网页控制台 `/automations`。
  *
  * 这一页**没有自己的呈现件**：壳、左栏、头部、运行记录页签与设置编辑器都是
  * `@agentre-hub/agentre-ui` 的自动化一族，两端渲染同一份。所以这里钉的是宿主那一半：
@@ -307,7 +307,7 @@ function mockApi(options: MockOptions = {}) {
       };
     }
     if (path === "/v1/agent-sessions/attention-count")
-      return { needs_attention: 0, unread: 0 };
+      return { needs_attention: 0, needs_attention_online: 0, unread: 0 };
     if (path.startsWith("/v1/workspace/issues"))
       return {
         issues: [],

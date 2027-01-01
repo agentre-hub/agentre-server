@@ -7,10 +7,10 @@ import { conversationTarget, machineTarget } from "@/lib/relayTarget";
 import type { RelayTicket } from "@/lib/relayTicket";
 
 /**
- * 本轮的目标数字（决策 10 + 13）：**一个账号一条 WebSocket**。
+ * **一个账号一条 WebSocket**。
  *
  * 断言的是池子里的 socket 数本身，不是「东西还能用」——按机器建池时这一屏照样
- * 能用，只是开了 N 条连接，而那正是要修的东西。
+ * 能用，只是开了 N 条连接，而那正是要避免的。
  */
 class FakeConnection {
   closed = 0;
@@ -106,7 +106,7 @@ describe("一个账号一条 WebSocket", () => {
 
     expect(sockets).toHaveLength(1);
     expect(openSockets(sockets)).toBe(1);
-    // 四个目标 = 同一条连接上的四条虚拟通道（决策 10 的入口分流）。
+    // 四个目标 = 同一条连接上的四条虚拟通道。
     expect(openChannels(clients)).toBe(4);
     expect(clients).toHaveLength(4);
   });

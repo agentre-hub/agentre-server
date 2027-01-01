@@ -72,7 +72,7 @@ func get(t *testing.T, url, sessionID, cookieName string) *http.Response {
 }
 
 // Given 服务层如实答「不知道」；When 浏览器读端点；Then 响应体是 known:false 且不带
-// version——不能借「没有值」冒充「已是最新」（决策 19）。
+// version——不能借「没有值」冒充「已是最新」。
 func TestLatest_ServiceAnswersUnknown_ResponseSaysUnknown(t *testing.T) {
 	server, sid, cookieName := serve(t, &stubRelease{found: false})
 

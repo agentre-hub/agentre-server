@@ -114,7 +114,7 @@ func (s *sessionImportSvc) machine(ctx context.Context, userID, deviceID int64) 
 // 变（文件被移动、重命名），而 provider 会话身份是那条会话自己的名字。
 // 只认这台机器名下那些：同一份转录可能在两台机器上各导过一次，而候选清单问的是
 // 「**这台**机器上这条导过没有」——指向另一台机器那条的话，点「打开」会跳到一条
-// 别处的会话。这两个条件都在查询里，不再把账号的全部摘要读回来自己筛。
+// 别处的会话。这两个条件都在查询里，不把账号的全部摘要读回来自己筛。
 func (s *sessionImportSvc) importedByProviderSession(
 	ctx context.Context, userID int64, fingerprint string,
 ) (map[string]string, error) {

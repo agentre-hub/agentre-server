@@ -63,7 +63,7 @@ func TestIsDaemonOnline(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, online)
 
-	// 过期自动消失（R20，无人续期）→ 离线
+	// 过期自动消失（无人续期）→ 离线
 	mini.FastForward(2 * time.Second)
 	online, err = svc.IsDaemonOnline(ctx, 7, "fp-daemon")
 	require.NoError(t, err)
@@ -129,7 +129,7 @@ func requireNoDeliveryAck(t *testing.T, client *goredis.Client, stream string) {
 
 // 中转客户端断开时,daemon 必须收到该通道的「空载荷信封」。共享的 relay websocket
 // 还开着,所以整链路的断开事件不会触发 —— 没有这个逐通道信号,daemon 侧就留下一个
-// 幽灵对端:MCP 隧道(R11)会把工具请求发给一条永远不会回应的通道,调用方只能干等到
+// 幽灵对端:MCP 隧道会把工具请求发给一条永远不会回应的通道,调用方只能干等到
 // 自己的 ctx 超时,而不是立刻拿到「发起端不在线」的语义错误。
 func TestAttachClientDetachSignalsChannelCloseToDaemon(t *testing.T) {
 	mini := miniredis.RunT(t)
@@ -453,8 +453,9 @@ func TestRedisForwarderRemoteMissingClientTargetDropsObsoleteResponse(t *testing
 	require.NoError(t, clientB.Set(
 		context.Background(), clientChannelKey(route, staleChannel), configB.InstanceID, time.Second,
 	).Err())
-	// 这条用例钉的是**帧总线**的契约，所以直接调它。svc.ForwardDaemon 现在只把帧排给那条虚拟通道就返回 —— 转发的成败发生在
-	// worker 里，不再同步回到读循环（见 fanout.go）。服务层那一侧的契约由
+	// 这条用例钉的是**帧总线**的契约，所以直接调它。svc.ForwardDaemon 只把帧排给那条虚拟通道就返回
+	// —— 转发的成败发生在
+	// worker 里，不同步回到读循环（见 fanout.go）。服务层那一侧的契约由
 	// framebus_fanout_test.go 覆盖。
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()

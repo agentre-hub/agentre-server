@@ -6,7 +6,7 @@ import (
 	api "github.com/agentre-hub/agentre-server/internal/api/admin"
 )
 
-// Usage 交出全站存储合计与占用最多的账号（规格 2026-12-03「用量」）。数字由服务层
+// Usage 交出全站存储合计与占用最多的账号。数字由服务层
 // 按需计算并缓存，这里只把结果映射成契约。
 func (a *Admin) Usage(c *gin.Context, _ *api.UsageRequest) (*api.UsageResponse, error) {
 	view, err := a.svc.Usage(c.Request.Context())

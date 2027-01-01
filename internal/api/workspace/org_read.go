@@ -2,7 +2,7 @@ package workspace
 
 import "github.com/cago-frame/cago/server/mux"
 
-// ---------- 组织面的读通道（规格 2026-08-18「server 端的组织管理面」）----------
+// ---------- 组织面的读通道----------
 //
 // 浏览器仅凭会话就要读到索引与详情要画的全部材料：部门（含空部门与父子关系、成员默认
 // 引擎）与 Agent 的完整组织字段（含执行设置与生效的引擎配置）。
@@ -52,7 +52,7 @@ type OrgAgentEngineItem struct {
 	ExecConstraint      ExecConstraintItem `json:"exec_constraint"`
 	SkillGrantsRuntime  string             `json:"skill_grants_runtime,omitempty"`
 	SkillGrantsJSON     string             `json:"skill_grants_json,omitempty"`
-	// ModelOverride 是存着的模型覆盖（规格 2026-12-10）；缺席 = 跟随引擎配置。
+	// ModelOverride 是存着的模型覆盖；缺席 = 跟随引擎配置。
 	ModelOverride *OrgAgentModelOverrideItem `json:"model_override,omitempty"`
 	// ReasoningEffortOverride 是存着的力度覆盖；缺席 = 跟随引擎配置。
 	ReasoningEffortOverride string `json:"reasoning_effort_override,omitempty"`
@@ -78,8 +78,8 @@ type OrgAgentEffectiveModelItem struct {
 	CLIModel    string `json:"cli_model,omitempty"`
 }
 
-// OrgAgentItem 是索引的一行，同时是详情要编辑的那一份字段集合（规格「详情」：
-// 与桌面端一致，没有新增也没有删除）。字段与写方向的 AgentFields 一一对应，
+// OrgAgentItem 是索引的一行，同时是详情要编辑的那一份字段集合（与桌面端一致，没有新增也没有删除）。
+// 字段与写方向的 AgentFields 一一对应，
 // 多出的两个只读键是 SyncID 与 SystemBadge。
 type OrgAgentItem struct {
 	SyncID      string `json:"sync_id"`

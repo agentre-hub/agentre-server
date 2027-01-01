@@ -1,7 +1,7 @@
 /**
- * 移动端「对话」页（规格 2026-08-17 决策 5 / 16，屏 20/32）：
+ * 移动端「对话」页（屏 20/32）：
  *   - 与桌面**同一套四个轴**：移动端不再有一份只属于自己的「按状态分组」。
- *   - 行同样来自账号镜像（规格 2026-08-18 决策 9），行尾不摆动作：账号里的每一条
+ *   - 行同样来自账号镜像，行尾不摆动作：账号里的每一条
  *     都已经保存过了，「保存」只出现在机器轴选中一台在线机器时列出的那些行上。
  *   - 空态沿用屏 32：文案与「开始第一个对话」主按钮原样不动。
  *   - 头部搜索是真实过滤（屏 20），空态时也一样可触达、且不制造结果。
@@ -179,10 +179,10 @@ function stubApi(
 ) {
   mockedApi.mockImplementation(async (path) => {
     if (path.startsWith("/v1/agent-sessions?")) {
-      // 端点现在按轴给组骨架（规格 2026-08-19）：不带 scope 时一组一组地给。
+      // 端点现在按轴给组骨架：不带 scope 时一组一组地给。
       // 「等你处理」那个数由页面单独探一次，探测请求不该把行也发回去。
       const params = new URLSearchParams(path.split("?")[1] ?? "");
-      // 搜索与筛选现在都在服务端做（规格 2026-08-19 决策 8 / 9），替身照做：
+      // 搜索与筛选现在都在服务端做，替身照做：
       // 搜索只按标题，「未读」看 last_message_at > last_read_at，「运行中」收完整
       // running 生命周期集合（包含 waiting_for_input）。
       const q = params.get("q") ?? "";
@@ -335,11 +335,11 @@ function renderChat(entry: InitialEntry = "/chat", prev?: string) {
   );
 }
 
-describe("移动端对话页:决策 5/16 + 空态屏 32", () => {
+describe("移动端对话页:机器轴与空态", () => {
   /**
    * 机器轴上「账号里一条都没保存过」说明不了这一轴有没有东西——它列的是**机器上**
-   * 的清单（规格 2026-08-21）。移动端把索引整块让给主空态的判据此前只看账号，于是
-   * 这一轴在窄屏上是一片空白：机器明明交出了清单，屏幕上却写着「你还没有对话」。
+   * 的清单。移动端把索引整块让给主空态的判据只看账号的话，
+   * 这一轴在窄屏上会是一片空白：机器明明交出了清单，屏幕上却写着「你还没有对话」。
    */
   it("机器轴:账号里一条都没保存过,机器上的清单照样列得出来", async () => {
     stubApi([], [agentred]);
@@ -494,7 +494,7 @@ describe("移动端对话页:决策 5/16 + 空态屏 32", () => {
 
   // 共享 chip 视觉 32px、点按区靠 ::before 上下各撑 6px；它们排在横向滚动的容器里，
   // overflow-x:auto 会把纵向溢出一起裁掉，所以容器得自己留出上下 6px（上边用负外边距
-  // 抵掉，排版与 2026-11-19 选定的 B 稿一致）。
+  // 抵掉，排版不变）。
   it("筛选 chip 的横向滚动容器上下各留 6px，撑出来的 44px 点按区不被裁掉", async () => {
     stubApi([waitingMirrored]);
     renderChat();
@@ -561,8 +561,8 @@ describe("移动端对话页:决策 5/16 + 空态屏 32", () => {
     expect(empty.textContent).toContain("No matching sessions");
   });
 
-  // 取数失败时手上的空列表说明不了「没有对话」：此前红横幅下面紧跟着「还没有对话 ·
-  // 新对话」，看起来像数据没了。整块换成错误态，横幅不再叠一条，重试是满宽大按钮。
+  // 取数失败时手上的空列表说明不了「没有对话」：红横幅下面紧跟着「还没有对话 ·
+  // 新对话」，看起来就像数据没了。整块换成错误态，横幅不再叠一条，重试是满宽大按钮。
   it("取数失败且一条都没有：不谎报「还没有对话」，整块换成可重试的错误态", async () => {
     stubApi([waitingMirrored]);
     const succeed = mockedApi.getMockImplementation()!;
@@ -582,7 +582,7 @@ describe("移动端对话页:决策 5/16 + 空态屏 32", () => {
     );
     const retry = within(failed).getByRole("button", { name: "Retry" });
     expect(retry.className).toContain("w-full");
-    // G1：触屏点击目标 44px（Button lg 只有 h-10）。
+    // 触屏点击目标 44px（Button lg 只有 h-10）。
     expect(retry.className).toContain("h-11");
 
     failing = false;
@@ -593,7 +593,7 @@ describe("移动端对话页:决策 5/16 + 空态屏 32", () => {
   });
 });
 
-describe("手机首页：列表取数失败的原因与出口（G1、G2）", () => {
+describe("手机首页：列表取数失败的原因与出口", () => {
   function failIndexWith(err: unknown) {
     stubApi([waitingMirrored]);
     const succeed = mockedApi.getMockImplementation()!;
@@ -624,7 +624,7 @@ describe("手机首页：列表取数失败的原因与出口（G1、G2）", () 
 
 /**
  * 移动端顶部：这一带由页面自己排（壳的 ownHeader），手机上是「☰ · 范围名 · ⌕ · ✎」
- * 一行（规格 2026-11-05「首页」）；账号、语言与主题都进了抽屉。
+ * 一行；账号、语言与主题都进了抽屉。
  */
 describe("移动端对话页：顶部", () => {
   it("页面自己画顶栏，壳不再另画一条——整页只有一条 header", async () => {
@@ -703,7 +703,7 @@ describe("移动端新建对话：顶部安全区", () => {
 });
 
 /**
- * 移动端的会话地址（规格 2026-09-17-chat-session-url「Mobile」）：会话号在地址上时
+ * 移动端的会话地址：会话号在地址上时
  * 整屏是那条会话的详情，返回回到进来时那份范围的列表。
  */
 describe("移动端对话页：会话地址", () => {
@@ -780,7 +780,7 @@ describe("移动端对话页：会话地址", () => {
 });
 
 /**
- * 移动端新对话草稿（规格 2026-09-21-server-mobile-gaps 决策 3）：与会话详情同一种
+ * 移动端新对话草稿：与会话详情同一种
  * 沉浸形态——底部 tab 不画，只剩草稿自己的一层头部；还没有标题时叫「新对话」，副行
  * 说得出 Agent 与将在哪台机器上跑。
  */
@@ -863,7 +863,7 @@ describe("移动端新对话草稿：一层头部", () => {
   });
 });
 
-describe("移动端对话页:空态 W8 页内切机器轴", () => {
+describe("移动端对话页:空态页内切机器轴", () => {
   it("账号空且有在线机器:页内按钮切到机器轴,不再去设备页", async () => {
     stubApi([], [agentred]);
     mockUseRelay.mockReturnValue(connectedRelay());
@@ -904,11 +904,11 @@ describe("移动端对话页:空态 W8 页内切机器轴", () => {
 });
 
 /**
- * 手机首页（规格 2026-11-05-mobile-pwa-shell「首页（对话列表）」）：页头
+ * 手机首页：页头
  * ☰ · 范围名 ⌄（副标题）· ⌕ · ✎；筛选胶囊；按 需要你 / 进行中 / 今天 / 更早 分段；
  * 手机行；搜索与高亮；长按菜单；空态出口；离线副标题；返回恢复。
  */
-describe("草稿静默保留（C1）：新对话草稿与「换一个 Agent」", () => {
+describe("草稿静默保留：新对话草稿与「换一个 Agent」", () => {
   const g = globalThis as Record<string, unknown>;
   const twoAgents = [
     ...agents,
@@ -1221,7 +1221,7 @@ describe("手机首页：对话列表", () => {
     ).toBeTruthy();
   });
 
-  describe("首次使用没有设备（J1、F3）", () => {
+  describe("首次使用没有设备", () => {
     it("设备名单已知且为空：主按钮是「添加设备」指向 /devices，正文说先在电脑上装执行端，不再有「新对话」", async () => {
       stubApi([], []);
       renderChat();
@@ -1453,7 +1453,7 @@ describe("手机首页：对话列表", () => {
     return { release: () => release() };
   }
 
-  /** 弱网规格 2026-11-20 决策 5：换筛选时旧行留着变淡，不回到骨架。 */
+  /** 换筛选时旧行留着变淡，不回到骨架。 */
   it("换筛选：旧行留着变淡、仍可点开，列表 aria-busy、筛选条下有进度条，新数据到了整体替换", async () => {
     const held = holdUnreadPage("release");
     renderChat();
@@ -1491,7 +1491,7 @@ describe("手机首页：对话列表", () => {
     expect(screen.queryByTestId("index-refresh-bar")).toBeNull();
   });
 
-  /** 决策 7：新范围取失败时旧行不清空，恢复正常显示，上面挂既有的失败横幅与重试。 */
+  /** 新范围取失败时旧行不清空，恢复正常显示，上面挂既有的失败横幅与重试。 */
   it("换筛选失败：旧行留着、不再变淡，上面是失败横幅与重试，不是整块错误态", async () => {
     holdUnreadPage("fail");
     renderChat();
@@ -1501,7 +1501,7 @@ describe("手机首页：对话列表", () => {
 
     const banner = await screen.findByTestId("index-load-error");
     expect(within(banner).getByRole("button", { name: "Retry" })).toBeTruthy();
-    // 手机上横幅里的「重试」点按区 44px（G1）。
+    // 手机上横幅里的「重试」点按区 44px。
     expect(
       within(banner).getByRole("button", { name: "Retry" }).className,
     ).toContain("min-h-11");
@@ -1517,7 +1517,7 @@ describe("手机首页：对话列表", () => {
 });
 
 /**
- * 范围弹层（规格 2026-11-05「首页」·范围弹层）：点标题升起底部弹层，三档 项目 / Agent /
+ * 范围弹层：点标题升起底部弹层，三档 项目 / Agent /
  * 机器 + 搜索 + 置顶「全部对话」；选中即换整页范围并关闭。
  */
 describe("手机首页：范围弹层", () => {
@@ -1602,7 +1602,7 @@ describe("手机首页：范围弹层", () => {
   });
 
   // 随手对话（不属于任何项目的对话）排在项目档最后，与桌面左栏的项目轴一致。
-  // 此前手机上没有这一档，一条随手对话只能在「全部」里翻（2026-11-19 用户反馈）。
+  // 没有这一档的话，一条随手对话只能在「全部」里翻。
   it("项目档末尾有「随手对话」，带数；选中换到它（地址、标题、端点 scope）", async () => {
     stub();
     const sheet = await open();
@@ -1687,7 +1687,7 @@ describe("手机首页：范围弹层", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("同名设备：清单行和收到这台机器之后的页头标题都带后缀（规格 2026-11-30）", async () => {
+  it("同名设备：清单行和收到这台机器之后的页头标题都带后缀", async () => {
     stubApi(
       rows,
       [
@@ -1812,10 +1812,10 @@ describe("手机首页：范围弹层", () => {
 });
 
 /**
- * 返回与焦点（规格 2026-11-25 D3、D5）：删除不留重复历史项、设备进的机器轴有 ‹ 回设备、
+ * 返回与焦点：删除不留重复历史项、设备进的机器轴有 ‹ 回设备、
  * 列表 → 详情 → 返回焦点回刚打开的那一行、滚动位置按「范围 + 筛选」分别记。
  */
-describe("手机对话页：返回、焦点与滚动记忆（D3、D5）", () => {
+describe("手机对话页：返回、焦点与滚动记忆", () => {
   const path = () => screen.getByTestId("chat-location").textContent;
   const all = [waitingMirrored, runningMirrored];
 

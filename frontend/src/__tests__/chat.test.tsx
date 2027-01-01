@@ -1,13 +1,12 @@
 /**
- * 「对话」页 = 这一端唯一的会话索引（规格 2026-08-17 决策 1），数据源改镜像
- * （规格 2026-08-18 决策 9）：
- *   - 行来自 server 的镜像（GET /v1/agent-sessions），不再逐台机器经中继实时
- *     解析，也不再上送 (机器指纹, cwd) 探针——项目归属随摘要一起下来（决策 12）。
+ * 「对话」页 = 这一端唯一的会话索引，数据源是镜像：
+ *   - 行来自 server 的镜像（GET /v1/agent-sessions），不逐台机器经中继实时
+ *     解析——项目归属随摘要一起下来。
  *   - 机器离线只是行上的一个状态（第二行末尾一段字），标题 / 状态 / 归属照常，
- *     行照常点得进去；「暂时看不到」那一整类行不再存在（决策 10）。
+ *     行照常点得进去。
  *   - 机器轴选中一台**在线**机器时，索引额外列出那台机器上有、账号里还没保存的
- *     对话，行尾是「保存」（决策 11）。
- *   - 删除在行的右键菜单里，一次确认，文案按执行机在线与否分两套（决策 6 / 16）。
+ *     对话，行尾是「保存」。
+ *   - 删除在行的右键菜单里，一次确认，文案按执行机在线与否分两套。
  *   - 这个账号第一次保存时先把「内容会存在 server 上」说清楚（隐私与承诺的变更）。
  */
 import {
@@ -47,7 +46,7 @@ vi.mock("@/lib/accountChannel", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/accountChannel")>();
   return { ...actual, startAccountChannel: vi.fn(() => ({ stop: () => {} })) };
 });
-// 桌面右栏嵌的是 task 5 的真实 SessionDetailView（其真实 relay/审批行为由
+// 桌面右栏嵌的是真实 SessionDetailView（其真实 relay/审批行为由
 // session-detail.test.tsx 守）；本文件把真实详情 mock 成探针，只断言 Chat 以正确的
 // deviceId/conversationId/form 消费它。
 /**
@@ -146,7 +145,7 @@ const agents = [
   },
 ];
 
-/** 镜像里的一条：身份是（发起端指纹, 那一端的会话标识），没有 cwd（R19）。 */
+/** 镜像里的一条：身份是（发起端指纹, 那一端的会话标识），没有 cwd。 */
 function mirrored(over: Record<string, unknown> = {}) {
   return {
     peer_fingerprint: "fp-1",
@@ -216,7 +215,7 @@ function idleRelay(): UseRelayChannelResult {
 }
 
 /**
- * 机器轴一进来就对**每台在线机器**各开一条中继连接（规格 2026-08-21 决策 1），
+ * 机器轴一进来就对**每台在线机器**各开一条中继连接，
  * 因此替身要按指纹分：两台机器共用一个 fake client 的话，两组列出来的是同一份。
  * 客户端按指纹缓存住——每次渲染现造一个的话，解析器会被它自己的依赖变化反复叫醒。
  */
@@ -224,7 +223,7 @@ const clientsByFingerprint = new Map<string, typeof fakeClient>();
 
 function relayByMachine(sessionsByFingerprint: Record<string, unknown[]>) {
   mockUseRelay.mockImplementation((target) => {
-    // hook 的入参现在是**通道目标**（决策 10/11）：机器轴走 machine:<fingerprint>。
+    // hook 的入参是**通道目标**：机器轴走 machine:<fingerprint>。
     const fp = (target ?? "").replace(/^machine:/, "");
     let client = clientsByFingerprint.get(fp);
     if (!client) {
@@ -358,7 +357,7 @@ beforeEach(async () => {
 });
 
 /**
- * 地址探针：会话选中的真源是地址（规格 2026-09-17-chat-session-url 决策 5），
+ * 地址探针：会话选中的真源是地址，
  * 断言要读得到 pathname + search，也要按得动浏览器的后退 / 前进。
  */
 let historyGo: (delta: number) => void = () => {};
@@ -431,7 +430,7 @@ describe("对话页 = 统一会话索引", () => {
     // 桌面档的这一页自己画顶带：壳那条 52px 顶栏不再叠在上面，页标题也不重复
     // ——左侧导航同一时刻正高亮着「对话」。
     expect(screen.queryByTestId("app-topbar")).toBeNull();
-    // 桌面形态:320px 左会话列表列 + 右侧详情区。宽度现在是内联的（可拖拽调），
+    // 桌面形态:320px 左会话列表列 + 右侧详情区。宽度是内联的（可拖拽调），
     // 320 只是没拖过时的起点。
     const listCol = screen.getByTestId("chat-list-col");
     expect(listCol.style.width).toBe("320px");
@@ -448,14 +447,11 @@ describe("对话页 = 统一会话索引", () => {
   });
 
   /*
-    转录上方此前叠着两条带：壳的 52px 顶栏（只放一个与侧栏高亮重复的「Chat」
-    标题 + 连接态 + 语言/主题）和 89px 的详情头部，合计 141px 只承载了一行标题
-    与一行 meta。两条并成一条：这一页自己画顶带，左列顶行与它同高（56px，与共享包
-    SessionHeaderBand 同一档，2026-10-20）。
+    转录上方只有一条带：这一页自己画顶带，左列顶行与它同高（56px，与共享包
+    SessionHeaderBand 同一档）。
 
-    无边框改版（规格 2026-10-15「对话页没有顶栏」）：语言 / 主题属于外框，不能
-    落进内容页的角上——壳在侧栏底部摆了那一对，这一页不再自己摆第二份。两条
-    顶行也不再各画一条底线，靠留白与色阶分开。
+    语言 / 主题属于外框，不能落进内容页的角上——壳在侧栏底部摆了那一对，这一页
+    不摆第二份。两条顶行也不画底线，靠留白与色阶分开。
   */
   it("桌面顶带：两列顶行同为 56px、不画线；语言/主题只在外框的侧栏上", async () => {
     stubApi({ mirror: [mirrored()], devices: [agentred] });
@@ -467,7 +463,7 @@ describe("对话页 = 统一会话索引", () => {
     const listHead = screen.getByTestId("chat-list-head");
     expect(listHead.className).toMatch(/(^|\s)h-14(\s|$)/);
     expect(edgeClasses(listHead)).toEqual([]);
-    // 右栏不再单独压一条带：第一样东西就是新对话那一页。
+    // 右栏不单独压一条带：第一样东西就是新对话那一页。
     const page = await screen.findByTestId("draft-session");
     expect(within(page).queryByTestId("draft-header")).toBeNull();
 
@@ -485,8 +481,8 @@ describe("对话页 = 统一会话索引", () => {
   });
 
   /*
-    页面布局由外壳声明（规格 2026-10-15「页面布局由外壳声明」）：会话列表列是
-    索引列，交给壳摆在外框上；详情才是内容页。列自己不再涂 bg-card。
+    页面布局由外壳声明：会话列表列是
+    索引列，交给壳摆在外框上；详情才是内容页。列自己不涂 bg-card。
   */
   it("会话列表列落在外框的索引槽里，详情在内容页里", async () => {
     stubApi({ mirror: [mirrored()], devices: [agentred] });
@@ -536,8 +532,8 @@ describe("对话页 = 统一会话索引", () => {
   });
 
   /**
-   * 决策 9：行来自镜像。首屏因此不等中继，也不再有「保存名单只有指向」那条链路——
-   * 三个旧请求（GET /v1/saved-sessions、逐台 session.list、cwd 探针）一个都不该再发。
+   * 行来自镜像。首屏因此不等中继：
+   * GET /v1/saved-sessions、逐台 session.list、cwd 探针一个都不该发。
    */
   it("行来自镜像：只问 /v1/agent-sessions，不问保存名单、不连中继、不上送 cwd 探针", async () => {
     stubApi({ mirror: [mirrored()], devices: [agentred] });
@@ -599,9 +595,9 @@ describe("对话页 = 统一会话索引", () => {
   });
 
   /**
-   * 本轮的主场景（决策 10）：执行机关掉之后，那条对话回到它该在的项目组里，
-   * 标题 / 状态 / 归属一应俱全，「离线」退化成第二行末尾的一段字——不再是
-   * 「暂时看不到」那一组里一条读不出标题、点不动的灰行。
+   * 执行机关掉之后，那条对话回到它该在的项目组里，
+   * 标题 / 状态 / 归属一应俱全，「离线」只是第二行末尾的一段字——不是
+   * 一条读不出标题、点不动的灰行。
    */
   it("机器离线时对话回到它该在的组里：标题/归属照常，只在第二行标离线，且点得进去", async () => {
     stubApi({
@@ -642,7 +638,7 @@ describe("对话页 = 统一会话索引", () => {
     expect(mockUseRelay.mock.calls.every(([target]) => !target)).toBe(true);
   });
 
-  it("项目归属随摘要下来（决策 12）：project_sync_id 就是项目轴的组键，没有探针", async () => {
+  it("项目归属随摘要下来：project_sync_id 就是项目轴的组键，没有探针", async () => {
     stubApi({
       mirror: [mirrored({ project_sync_id: "p-1" })],
       devices: [agentred],
@@ -666,7 +662,7 @@ describe("对话页 = 统一会话索引", () => {
     ).toBe(false);
   });
 
-  it("判不出项目的会话进「随手对话」（决策 7：三个兜底组各自独立）", async () => {
+  it("判不出项目的会话进「随手对话」（三个兜底组各自独立）", async () => {
     stubApi({ mirror: [mirrored()], devices: [agentred] });
     renderChat();
 
@@ -734,7 +730,7 @@ describe("对话页 = 统一会话索引", () => {
       devices: [agentred],
       index: (params) => {
         if (isWaitingProbe(params)) return { total: 0 };
-        // 服务端只按标题匹配（规格 2026-08-19 决策 8）：敲 Agent 名一条都不收。
+        // 服务端只按标题匹配：敲 Agent 名一条都不收。
         const q = params.get("q");
         const items = !q || "重构登录页".includes(q) ? [mirrored()] : [];
         return {
@@ -775,10 +771,9 @@ describe("对话页 = 统一会话索引", () => {
   });
 });
 
-// 规格 2026-08-21：机器轴**一进来**就是每台在线机器此刻自己的清单——不再有
+// 机器轴**一进来**就是每台在线机器此刻自己的清单——没有
 // 「在这台机器上找」那一层，也没有机器选择器。索引因此列出那些机器上有、账号里
-// 还没保存的对话，行尾是「保存」（决策 11 的口径从「选中的那一台」扩到「每一台」）。
-// 设备下钻带过来的 `?machine=` 只收**范围**，不是把那一层选择器请回来。
+// 还没保存的对话，行尾是「保存」。设备下钻带过来的 `?machine=` 只收**范围**。
 describe("对话页:机器轴", () => {
   const stranger = {
     ...summary,
@@ -790,7 +785,7 @@ describe("对话页:机器轴", () => {
     stubApi({ mirror: over.mirror ?? [], devices: [agentred] });
     mockUseRelay.mockReturnValue(connectedRelay());
     // 关键词由**机器**筛（wire 的 SessionListRequest.keyword），假机器照做：
-    // 客户端不再在收到之后重筛一遍，重筛会把机器按 agent 名 / 项目名命中的丢掉。
+    // 客户端收到之后不重筛一遍，重筛会把机器按 agent 名 / 项目名命中的丢掉。
     fakeClient.request.mockImplementation(
       async (method: unknown, params: unknown) => {
         if (method !== rpcMethods.sessionList) {
@@ -817,13 +812,12 @@ describe("对话页:机器轴", () => {
     // 已经在账号里的那条只出现一次，且不摆保存。
     expect(screen.getAllByText("重构登录页").length).toBe(1);
     expect(screen.getAllByRole("button", { name: "Save" }).length).toBe(1);
-    // 挑一台机器这件事不再存在：它就是索引里的一个组。
+    // 不用挑一台机器：它就是索引里的一个组。
     expect(screen.queryByTestId("machine-picker")).toBeNull();
   });
 
   /**
-   * 这一条是本轮的主张本身：进机器轴**不用再点任何东西**，每台在线机器各自一组、
-   * 各列各自此刻上报的那份。此前一次只看得见选中的那一台。
+   * 进机器轴**不用再点任何东西**，每台在线机器各自一组、各列各自此刻上报的那份。
    */
   it("多台在线机器：各自一组，各列各自实时上报的那份", async () => {
     stubApi({ mirror: [], devices: [agentred, desktop] });
@@ -883,8 +877,7 @@ describe("对话页:机器轴", () => {
 
   /**
    * 桌面端列出的会话可能其实是它旁边那台 agentred 在执行（SessionSummary 的
-   * carrierFingerprint）。保存时承载端记的是执行它的那台，而不是列出它的那台
-   * （规格 2026-11-12 决策 18 消费端；已保存的旧行不回填，决策 19）。
+   * carrierFingerprint）。保存时承载端记的是执行它的那台，而不是列出它的那台。
    */
   describe("保存时的承载端", () => {
     async function saveDesktopListed(carrierFingerprint?: string) {
@@ -943,10 +936,10 @@ describe("对话页:机器轴", () => {
   });
 
   /**
-   * 保存写失败此前是一个空 catch：乐观行撤回、界面一声不吭。用户按下「保存」，
+   * 保存写失败不能只把乐观行撤回、界面一声不吭：用户按下「保存」，
    * 行闪一下就没了 —— 与「我大概没点中」长得一模一样，而真相是 server 拒了这次写。
    *
-   * 撤回本身是对的（账号里确实没有它）。缺的是把这件事说出来，并给一条重试的路：
+   * 撤回本身是对的（账号里确实没有它），但要把这件事说出来，并给一条重试的路：
    * 失败的原因十有八九是一次抖动，而重新找到那一行再点一次是纯粹的额外劳动。
    */
   it("保存写失败：说出来并给重试，不再默默把行撤回", async () => {
@@ -970,7 +963,7 @@ describe("对话页:机器轴", () => {
     // 说出来：那一条为什么没进账号。
     const alert = await screen.findByTestId("index-save-error");
     expect(alert.textContent).toContain("临时跑一下 benchmark");
-    // 失败条靠红底说话，不再围一圈红边（无边框改版）。
+    // 失败条靠红底说话，不围一圈红边。
     expect(edgeClasses(alert)).toEqual([]);
     // 行回到「还没保存」那一档 —— 账号里确实没有它，界面不装作有。
     expect(screen.getByTestId("row-save-77")).toBeTruthy();
@@ -1080,7 +1073,7 @@ describe("对话页:机器轴", () => {
     expect(screen.queryByTestId("row-save-99")).toBeNull();
   });
 
-  it("离线的机器:组头在、标离线、一行都不列(规格 2026-08-19 决策 11)", async () => {
+  it("离线的机器:组头在、标离线、一行都不列", async () => {
     stubApi({
       mirror: [
         mirrored({
@@ -1176,7 +1169,7 @@ describe("对话页:机器轴", () => {
     ).toBe(true);
   });
 
-  it("机器那一档的 chips 也就地过滤这份清单(规格 2026-08-19 决策 12)", async () => {
+  it("机器那一档的 chips 也就地过滤这份清单", async () => {
     const running = {
       ...summary,
       conversationId: "78",
@@ -1535,7 +1528,7 @@ describe("对话页:机器轴", () => {
     expect(await screen.findByText("机器上第 7 条")).toBeTruthy();
   });
 
-  // 机器轴此前整份取:session.list 不带 limit,那台机器上有多少条就过线多少条,
+  // 机器轴不能整份取:session.list 不带 limit 的话,那台机器上有多少条就过线多少条,
   // 「查看全部」再把它们一次性画出来 —— 几千条时页面就卡在那儿。页因此下推给机器。
   it("机器轴按页问机器要清单,不再一次要整份", async () => {
     stubMachineScope();
@@ -1731,7 +1724,7 @@ describe("对话页:机器轴", () => {
   });
 
   /**
-   * 这一档的镜像行不再渲染，只用来标「已保存」与补项目归属（决策 8）：每组默认
+   * 这一档的镜像行不渲染，只用来标「已保存」与补项目归属：每组默认
    * 只回 5 条的话，一台机器上保存过第 6 条起就会被标成「还没保存」。
    */
   it("机器轴那一次镜像请求把每组条数提到服务端上限", async () => {
@@ -1900,9 +1893,9 @@ describe("对话页:机器轴", () => {
   });
 
   /**
-   * 机器选择器下线了（决策 5），但**范围**没有：`?machine=<设备标识>` 把这一轴收
+   * 没有机器选择器，但**范围**有：`?machine=<设备标识>` 把这一轴收
    * 到一台上，`/devices/:deviceId/sessions`（「查看这台机器的对话」）重定向过来
-   * 时带的就是它。收范围的是地址，不是页面里的一个控件——选择器仍然不存在。
+   * 时带的就是它。收范围的是地址，不是页面里的一个控件。
    */
   it("地址上带着 ?machine= 就只列那一台机器", async () => {
     stubApi({ mirror: [], devices: [agentred, desktop] });
@@ -2151,7 +2144,7 @@ describe("对话页:第一次保存时的说明", () => {
 });
 
 /**
- * 删除（决策 6 / 16）：行的右键菜单 → 一次确认 → 两边一起清。确认文案按执行机
+ * 删除：行的右键菜单 → 一次确认 → 两边一起清。确认文案按执行机
  * 在线与否分两套；执行端是桌面端时说明被删掉的是那台电脑上这条对话本身。
  */
 function stubDelete(over: Partial<{ mirror: unknown[]; devices: unknown[] }>) {
@@ -2172,7 +2165,7 @@ function stubDelete(over: Partial<{ mirror: unknown[]; devices: unknown[] }>) {
 }
 
 describe("对话页:删除一条对话", () => {
-  // 同名设备（规格 2026-11-30）：确认里点名的那台机器用账号名（备注名优先）。
+  // 同名设备：确认里点名的那台机器用账号名（备注名优先）。
   it("设备起过备注名:确认里说的是账号名,不是自报的主机名", async () => {
     stubDelete({
       devices: [{ ...agentred, display_name: "办公室的 Mac" }],
@@ -2206,7 +2199,7 @@ describe("对话页:删除一条对话", () => {
 
     fireEvent.click(screen.getByTestId("delete-session-confirm"));
     await waitFor(() =>
-      // 只要身份：承载它的机器与发起端都由服务端自己查出来（决策 1）。
+      // 只要身份：承载它的机器与发起端都由服务端自己查出来。
       expect(posted).toEqual([{ conversation_id: "42" }]),
     );
     await waitFor(() => expect(screen.queryByText("重构登录页")).toBeNull());
@@ -2247,7 +2240,7 @@ describe("对话页:删除一条对话", () => {
     expect(body).toContain("next time it comes online");
   });
 
-  it("执行端是桌面端:确认里说明被删掉的是那台电脑上这条对话本身（决策 16）", async () => {
+  it("执行端是桌面端:确认里说明被删掉的是那台电脑上这条对话本身", async () => {
     stubDelete({
       mirror: [mirrored({ peer_fingerprint: "fp-desktop" })],
       devices: [desktop],
@@ -2265,7 +2258,7 @@ describe("对话页:删除一条对话", () => {
   });
 
   /**
-   * 弱网规格 2026-11-20 决策 6 的缓存不能把删掉的那条带回来：它按范围存着上一次的
+   * 范围缓存不能把删掉的那条带回来：它按范围存着上一次的
    * 结果，删掉之后切到另一个看过的范围，那份缓存里还有它。
    */
   it("删掉一条之后切到看过的另一个筛选：那份缓存里的它不再闪回来", async () => {
@@ -2371,9 +2364,8 @@ describe("对话页:删除一条对话", () => {
 });
 
 /**
- * 索引分页（规格 2026-08-19）：行、计数、搜索与筛选全部由服务端按当前轴给出。
- * 这一组守的是「浏览器不再自己在整份行上算」——那正是分页之后会悄悄变成半个谎的
- * 三件事。
+ * 索引分页：行、计数、搜索与筛选全部由服务端按当前轴给出。
+ * 这一组守的是「浏览器不自己在整份行上算」——分页之后那样算出来的只是半个谎。
  */
 describe("索引按轴分页", () => {
   it("首屏按当前轴要组骨架，行来自 groups", async () => {
@@ -2480,9 +2472,9 @@ describe("索引按轴分页", () => {
   });
 
   /**
-   * 弱网规格 2026-11-20 决策 5：换范围时旧行留在原位、变淡，筛选条下一条细进度条、
-   * 列表 aria-busy；新数据到了整体替换。骨架只留给第一次加载——此前这里整块换回
-   * 骨架，弱网下每点一次筛选就闪一次。
+   * 换范围时旧行留在原位、变淡，筛选条下一条细进度条、
+   * 列表 aria-busy；新数据到了整体替换。骨架只留给第一次加载——整块换回
+   * 骨架的话，弱网下每点一次筛选就闪一次。
    */
   it("非机器轴切换筛选时旧行留着变淡、仍可点开，新范围到了整体替换", async () => {
     let release!: (value: unknown) => void;
@@ -2545,7 +2537,7 @@ describe("索引按轴分页", () => {
     ).toBeNull();
   });
 
-  /** 决策 6：本页看过的组合立即显示（不变淡），同时后台静默刷新，有变化再替换。 */
+  /** 本页看过的组合立即显示（不变淡），同时后台静默刷新，有变化再替换。 */
   it("切回本页看过的筛选：立即显示上次的结果、不变淡，静默刷新后替换", async () => {
     let release!: (value: unknown) => void;
     const pending = new Promise((resolve) => {
@@ -2617,8 +2609,8 @@ describe("索引按轴分页", () => {
   });
 
   /**
-   * 决策 4：刷新信号不作废在飞的那一轮列表请求——它回来照常落地；在飞期间又来的
-   * 信号攒成**一次**补取，等它回来再发。此前每条信号都当场作废上一轮再重发，弱网下
+   * 刷新信号不作废在飞的那一轮列表请求——它回来照常落地；在飞期间又来的
+   * 信号攒成**一次**补取，等它回来再发。每条信号都当场作废上一轮再重发的话，弱网下
    * 信号一秒一条，列表可能永远落不了地。
    */
   it("刷新信号不作废在飞的列表请求：它照常落地，之后只补取一次", async () => {
@@ -2836,7 +2828,7 @@ describe("索引按轴分页", () => {
 });
 
 /**
- * 组的真数与按组翻页（规格 2026-08-19 决策 6）：N 由服务端给，点开之后按这一组的
+ * 组的真数与按组翻页：N 由服务端给，点开之后按这一组的
  * scope 继续翻，范围参数一并带上。
  */
 describe("索引：每组的真数与「查看全部 N」", () => {
@@ -2877,9 +2869,9 @@ describe("索引：每组的真数与「查看全部 N」", () => {
 
   /*
     索引在**每一条** mirror_changed 上重取（一轮对话跑起来时约每秒一条），而弹层
-    的首页 effect 认的是 `loadGroupPage` 的身份。那个回调此前把
-    `sessionIndex.mirrorRows` 列进了依赖 —— 它是一个 useMemo，每次取数都换成新
-    数组，于是弹层每秒把自己叫醒重跑一次第一页，用户已经翻进来的行跟着被扔掉。
+    的首页 effect 认的是 `loadGroupPage` 的身份。那个回调不能把
+    `sessionIndex.mirrorRows` 列进依赖 —— 它是一个 useMemo，每次取数都换成新
+    数组，弹层会每秒把自己叫醒重跑一次第一页，用户已经翻进来的行跟着被扔掉。
   */
   it("索引重取不把「查看全部」弹层里已经翻进来的行扔掉", async () => {
     stubApi({
@@ -2932,16 +2924,13 @@ describe("索引：每组的真数与「查看全部 N」", () => {
 });
 
 /**
- * 顶栏与搜索框（2026-08-20 对话页 UI/UX 改版）。
+ * 顶栏与搜索框。
  *
- * 顶栏此前摆了三样东西，其中两样各自有问题：一个**没有标签的裸数字**（读者认不出
- * 它是「这个账号有几条对话」），和一颗「去设备上找对话」（它指向 /devices 再下钻，
- * 而机器轴就在这一页回答同一个问题）。对话总数放到导航项右侧容易被误读成未读数，
- * 因此顶栏和侧栏都不再渲染它。
+ * 顶栏不摆**没有标签的裸数字**（读者认不出它是「这个账号有几条对话」），也不摆
+ * 「去设备上找对话」（机器轴就在这一页回答同一个问题）。对话总数放到导航项右侧
+ * 容易被误读成未读数，因此顶栏和侧栏都不渲染它。
  *
- * 搜索框的文案则是**过期**的：规格 2026-08-19 决策 8 把搜索收窄成只按标题，而
- * appShell.searchPlaceholder 还写着「搜索 Agent、设备、记录」——承诺的三样有两样
- * 已经搜不到了。
+ * 搜索只按标题，搜索框的文案不能承诺别的。
  */
 describe("对话页：顶栏与搜索框", () => {
   it("顶栏和侧栏都不渲染对话总数", async () => {
@@ -2984,7 +2973,7 @@ describe("对话页：顶栏与搜索框", () => {
     ).toBeNull();
   });
 
-  it("搜索框说的是「搜索对话」——搜索只按标题（决策 8），旧文案承诺的三样有两样搜不到", async () => {
+  it("搜索框说的是「搜索对话」——搜索只按标题，旧文案承诺的三样有两样搜不到", async () => {
     stubApi({ mirror: [mirrored()], devices: [agentred] });
     mockUseRelay.mockReturnValue(connectedRelay());
     renderChat();
@@ -3002,12 +2991,10 @@ describe("对话页：顶栏与搜索框", () => {
 });
 
 /**
- * 已读状态（2026-08-20 对话页 UI/UX 改版）。
+ * 已读状态。
  *
- * 「未读」此前不是一件真事：那一档叫过「未读」，判据却一直是 waitingForInput，
- * 规格 2026-08-17 决策 3 因此把名字改成了「等你处理」。现在它有了自己的列
- * （migration 202608200001 的 last_read_at），判据与桌面端 attention-store 的
- * lastMessageAt > lastReadAt 逐字一致。
+ * 「未读」有自己的列（last_read_at），判据与桌面端 attention-store 的
+ * lastMessageAt > lastReadAt 逐字一致，与 waitingForInput（「等你处理」）无关。
  */
 describe("对话页：未读", () => {
   it("第三个 chip 是「未读」，点了带 filter=unread 去服务端", async () => {
@@ -3050,9 +3037,6 @@ describe("对话页：未读", () => {
    * 服务端为此专门把新的已读时刻回给了客户端（MarkSessionReadResponse.last_read_at
    * 「供客户端就地覆盖那一行」），页面据此改自己手里那一行就够了——重取一遍索引
    * 拿回来的是同一份数据，只是多了两条请求（当前范围一条、完整集合上的未读数一条）。
-   *
-   * 这一条此前叫「详情确认标记已读后**立即重取索引**并清掉旧的未读数」：用户可见的
-   * 那一半（未读数掉下来）原样留着，换掉的是它拿什么去兑现。
    */
   it("详情确认标记已读后就地清掉未读数，不再重取一遍索引", async () => {
     stubApi({
@@ -3087,8 +3071,8 @@ describe("对话页：未读", () => {
   /**
    * 点一行进右栏时，索引取回来的**那一行**要整个递下去。
    *
-   * 详情拿它当替补摘要（标题 / Agent 身份 / 离线时的模型那一格），此前是详情自己
-   * 回头向服务端要一遍 `/v1/agent-sessions?conversation_id=`——一条纯重复的请求，而且
+   * 详情拿它当替补摘要（标题 / Agent 身份 / 离线时的模型那一格）。详情自己
+   * 回头向服务端要一遍 `/v1/agent-sessions?conversation_id=` 是一条纯重复的请求，而且
    * 头部要等它往返回来才认得出这是哪条对话。「详情拿到之后怎么用」由
    * session-detail.test.tsx 守，这里守的是宿主确实给了。
    */
@@ -3110,10 +3094,7 @@ describe("对话页：未读", () => {
    * 真实详情把它列进了「session.list + attach + 按游标补齐」那条 effect 的依赖数组
    * （SessionDetailView 里那一处）。换一次引用，正开着的那条对话就重跑一遍那整套握手
    * ——而索引一收到镜像变更信号就会重取，也就是说对面每说一句话，这边正在读的这条
-   * 对话都要重新 attach 一次。本轮是来省请求的，那样是反着加。
-   *
-   * 此前这个 prop 是 refetch（useCallback 空依赖，恒定），换成就地标记之后很容易
-   * 顺手把行钉进依赖——这条就是钉住那件事的。
+   * 对话都要重新 attach 一次。就地标记很容易顺手把行钉进依赖——这条就是钉住那件事的。
    */
   it("递给详情的已读回调引用恒定：索引重取不会让它重新 attach", async () => {
     stubApi({ mirror: [mirrored()], devices: [agentred] });
@@ -3137,7 +3118,7 @@ describe("对话页：未读", () => {
 
 /**
  * 项目设置弹窗读的必须是**重取回来的**项目，不是打开那一刻的快照
- * （规格 2026-08-20「项目上能改什么」：加/删一个成员之后，弹窗显示的是服务端
+ * （加/删一个成员之后，弹窗显示的是服务端
  * 确认过的状态）。快照的话，加完成员这一屏一动不动——用户看到的是「加不上」。
  */
 describe("对话页：项目设置弹窗", () => {
@@ -3214,9 +3195,9 @@ describe("对话页：项目设置弹窗", () => {
   });
 
   /**
-   * 预设头像（共享包 bf46e288，规格 2026-11-02「预置头像」）：`avatar_icon` 里存的是
-   * `preset:<组>-<名字>`。本站此前把 key 先过一遍 `iconNode` 再当节点递下去，而节点
-   * 会盖过 `avatarIconKey` —— 成员行与候选行因此永远画不出预设。
+   * 预设头像：`avatar_icon` 里存的是
+   * `preset:<组>-<名字>`。不能把 key 先过一遍 `iconNode` 再当节点递下去：节点
+   * 会盖过 `avatarIconKey`，成员行与候选行就永远画不出预设。
    */
   const presetAgents = [
     {
@@ -3286,7 +3267,7 @@ describe("对话页：项目设置弹窗", () => {
 
     await screen.findByText("agentre-server");
     // ⋮ →「项目设置…」：Radix 的菜单开在 pointerdown 上。「成员…」那条深链已经
-    // 并回设置（2026-08-27），成员这一节就在弹窗里。
+    // 并回设置，成员这一节就在弹窗里。
     fireEvent.pointerDown(screen.getByTestId("project-menu-p-1"), {
       button: 0,
       ctrlKey: false,
@@ -3352,7 +3333,7 @@ describe("对话页：子项目的 ＋", () => {
     mockUseRelay.mockReturnValue(connectedRelay());
     renderChat();
 
-    // 零对话的项目也出组头（规格 2026-08-21），子项目因此有自己的 ＋。
+    // 零对话的项目也出组头，子项目因此有自己的 ＋。
     await screen.findByText("frontend");
     fireEvent.click(screen.getByTestId("project-add-p-2"));
 
@@ -3399,10 +3380,8 @@ describe("对话页：Agent 组头的 ＋", () => {
 });
 
 /**
- * 索引取不出来时不再顶掉整页（规格 2026-08-21 决策 14）。
- *
- * 此前是 `if (loadError) return <AppShell><Alert/></AppShell>`：侧栏还在，内容区
- * 一无所有，连个重试都没有，只能刷新浏览器。而失败的只是「列哪些行」这一件事。
+ * 索引取不出来时不能顶掉整页：失败的只是「列哪些行」这一件事，内容区一无所有、
+ * 连个重试都没有的话，只能刷新浏览器。
  */
 describe("对话页：索引取数失败", () => {
   /** /v1/agent-sessions 头一次失败，之后成功。 */
@@ -3434,7 +3413,7 @@ describe("对话页：索引取数失败", () => {
     expect(screen.getByRole("group", { name: "Filter sessions" })).toBeTruthy();
   });
 
-  // 规格 W5：失败的是对话列表，不该说成「无法加载你的设备列表」（张冠李戴的兜底）。
+  // 失败的是对话列表，不该说成「无法加载你的设备列表」。
   it("失败条说的是对话列表，不是设备列表", async () => {
     stubFailingIndex();
     renderChat();
@@ -3445,7 +3424,7 @@ describe("对话页：索引取数失败", () => {
   });
 
   /**
-   * 决策 7：新范围没取回来时旧行不清空——清空之后用户既看不到旧的也看不到新的。
+   * 新范围没取回来时旧行不清空——清空之后用户既看不到旧的也看不到新的。
    * 旧行恢复正常显示（不再变淡），上面挂既有的失败横幅与重试。
    */
   it("新筛选请求失败时旧行留着、恢复正常显示，上面是失败横幅与重试", async () => {
@@ -3475,7 +3454,7 @@ describe("对话页：索引取数失败", () => {
     expect(screen.queryByTestId("index-refresh-bar")).toBeNull();
   });
 
-  // W23：登录失效时横幅说「请重新登录」，出口就得是重新登录，而不是一颗按了也没用的重试。
+  // 登录失效时横幅说「请重新登录」，出口就得是重新登录，而不是一颗按了也没用的重试。
   it("401：给「重新登录」链接（带 next），不给重试", async () => {
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/v1/devices") return { devices: [] };
@@ -3493,7 +3472,7 @@ describe("对话页：索引取数失败", () => {
     expect(within(banner).queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
-  // 规格 2026-11-25 K3：网络回来（online）、回到前台时，失败的列表自己再取一次。
+  // 网络回来（online）、回到前台时，失败的列表自己再取一次。
   it("网络恢复：失败的列表自动重取一次，成功即撤掉横幅", async () => {
     stubFailingIndex();
     renderChat();
@@ -3572,7 +3551,7 @@ describe("对话页：索引取数失败", () => {
     renderChat();
 
     const banner = await screen.findByTestId("index-load-error");
-    // 失败条靠红底说话，不再围一圈红边（无边框改版）。
+    // 失败条靠红底说话，不围一圈红边。
     expect(edgeClasses(banner)).toEqual([]);
     const before = indexRequests.length;
     await act(async () => {
@@ -3589,9 +3568,7 @@ describe("对话页：索引取数失败", () => {
 });
 
 /**
- * 首屏改骨架（规格 2026-08-21 决策 12）。
- *
- * 此前三处各一行 `common.loading`「加载中…」：左列、右栏、移动端。版面全空，
+ * 首屏用骨架（左列、右栏、移动端三处）：只写一行「加载中…」的话版面全空，
  * 数据回来时整列跳一次。
  */
 describe("对话页：首屏", () => {
@@ -3637,10 +3614,8 @@ describe("对话页：首屏", () => {
 });
 
 /**
- * 规格 2026-08-21-root-project-entry 决策 1 / 3。
- *
- * 在此之前，能建项目的只有组头菜单的「新建子项目…」，它必定带一个父项目。
- * 控件行这一颗是**唯一**能建出顶层项目的地方——账号里一个项目都没有时，
+ * 组头菜单的「新建子项目…」必定带一个父项目，控件行这一颗是**唯一**能建出顶层项目的地方——账号里
+ * 一个项目都没有时，
  * 第一个项目也从这里建。
  */
 describe("对话页：从控件行建顶层项目", () => {
@@ -3676,8 +3651,8 @@ describe("对话页跟着通道走", () => {
     last_message_at: 1754000000000,
   };
 
-  // 这一页是用户最容易撞见「没实时同步」的地方：会话索引此前只在范围（轴 / 搜索 /
-  // 筛选）变化或本端派发之后才重取，别的端跑出来的新消息一律要刷新整页才看得到。
+  // 这一页是用户最容易撞见「没实时同步」的地方：会话索引只在范围（轴 / 搜索 /
+  // 筛选）变化或本端派发之后才重取的话，别的端跑出来的新消息要刷新整页才看得到。
   it("镜像变更的信号一到，索引当场重取", async () => {
     stubApi({ devices: [agentred] });
     renderChat();
@@ -3736,7 +3711,7 @@ describe("对话页跟着通道走", () => {
  * 高亮也该跟着落到它身上。
  */
 /**
- * 会话的地址（规格 2026-09-17-chat-session-url）：右栏开着哪一条由地址决定。
+ * 会话的地址：右栏开着哪一条由地址决定。
  * 用户主动打开 push，系统性离开（删除当前这条、进新对话、保存后去掉 device）replace。
  */
 describe("对话页：会话地址", () => {
@@ -3800,7 +3775,7 @@ describe("对话页：会话地址", () => {
   });
 
   /**
-   * 承载设备已从账号移除（spec 2026-11-30）：镜像里还有这一条，/v1/devices 却认不出
+   * 承载设备已从账号移除：镜像里还有这一条，/v1/devices 却认不出
    * 它的机器。已保存的行凭会话号就有地址，点开照常 push，详情自己去认领那一条。
    */
   it("承载设备已移除的已保存行仍点得开：push 到 /chat/:id，带着范围、不带 device", async () => {
@@ -4047,7 +4022,7 @@ describe("对话页：左栏高亮跟着右栏走", () => {
 });
 
 /**
- * 左列可拖拽调宽（本轮 UI/UX）。
+ * 左列可拖拽调宽。
  *
  * 320px 对两类人都不对：只列着几条短标题的人希望它让位给转录，而按项目分组、
  * 标题写满一行的人在 320px 里读到的全是省略号。这是个人偏好，不是能挑出一个

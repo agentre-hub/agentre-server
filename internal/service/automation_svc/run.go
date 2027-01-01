@@ -1,6 +1,5 @@
 // Package automation_svc 是「自动化」在 server 一侧的服务层：运行记录的收下、落库与读取，
-// 触发收件箱，以及 Webhook 地址的管理与公开入口（规格 2026-12-10-automation「运行记录
-// 上报与查看」「触发收件箱」「Webhook」）。
+// 触发收件箱，以及 Webhook 地址的管理与公开入口。
 //
 // server 不执行自动化、不开会话、不跑脚本：运行记录由执行设备产生并上报，这里只做三件事
 // ——按 revision 收敛成一行、按上限保留、把已经属于另一台设备的记录交回 gone；触发收件箱
@@ -28,7 +27,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 )
 
-// 列表的默认与上限（spec「运行记录上报与查看」：默认 50，最多 200）。上限就是保留条数
+// 列表的默认与上限（默认 50，最多 200）。上限就是保留条数
 // ——再要更多也只能在同一批里翻。
 const (
 	DefaultRunListLimit = 50

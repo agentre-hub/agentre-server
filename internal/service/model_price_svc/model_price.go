@@ -1,5 +1,5 @@
-// Package model_price_svc 是控制台对账号自定义单价的读写（规格 2026-12-22-token-usage
-// 「单价」）。单价是账号同步数据的一种（kind=model_price），控制台直写 sync_objects，与设备
+// Package model_price_svc 是控制台对账号自定义单价的读写。单价是账号同步数据的一种（
+// kind=model_price），控制台直写 sync_objects，与设备
 // 上行同一张表、同一个账号级版本序列；校验归 sync_entity，匹配与取价归 usagekit。
 package model_price_svc
 

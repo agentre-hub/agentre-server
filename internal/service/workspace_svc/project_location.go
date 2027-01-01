@@ -16,11 +16,11 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 )
 
-// ── 项目 × 机器的路径（规格 2026-08-20「路径与 R19」）────────────────────────────
+// ── 项目 × 机器的路径────────────────────────────
 //
-// **这是 R19 本轮唯一收窄的地方，收窄的边界就是这个文件。**
+// **机器本地路径不出现在发往浏览器的响应里，本文件是例外，边界就是这个文件。**
 //
-// 收窄成按对象的三条：镜像会话的 cwd 永不下发（服务端为判项目归属自己存的，用户
+// 按对象分三条：镜像会话的 cwd 永不下发（服务端为判项目归属自己存的，用户
 // 从没要过）；引擎配置的 env_json 与（运行时, 设备）上的 cli_path 不在这一屏下发
 // （它们各自有 /v1/engine 下的端点，见 api/engine 的守卫）；只有 project_location.path
 // 在项目设置这一处、按项目逐条下发——理由只有一条：**用户要改的就是它，而改不了一个
@@ -28,9 +28,9 @@ import (
 // 「已配置 / 未配置」这个布尔支撑得起设备展开那一屏（它问的是「这台机器准备好了
 // 吗」），支撑不起「把这个项目的路径从 A 改成 B」。
 //
-// 收窄不外溢：设备展开的 ProjectView 仍然只回布尔，会话索引、派发计划、组织面一个
-// 路径字段都没多。守卫在 internal/api/workspace/guard_test.go——那里只多了**一处**
-// 显式例外，形状与已经在里面的 DispatchChoiceItem.Cwd 完全一样。
+// 例外不外溢：设备展开的 ProjectView 仍然只回布尔，会话索引、派发计划、组织面一个
+// 路径字段都没有。守卫在 internal/api/workspace/guard_test.go——那里为它开了**一处**
+// 显式例外，形状与 DispatchChoiceItem.Cwd 完全一样。
 
 // ProjectMachineView 是「机器与路径」那一节的一行：账号里的一台机器，以及这个项目
 // 在它上面的落脚点。
@@ -45,13 +45,13 @@ type ProjectMachineView struct {
 	Fingerprint string
 	Online      bool
 	Configured  bool
-	// Path 是这个项目在这台机器上的路径正文。两类机器都有（规格 2026-08-21 决策 5），
+	// Path 是这个项目在这台机器上的路径正文。两类机器都有，
 	// 但来源不同：agentred 取自同步组 project_location，桌面端取自上报组
-	// device_local_paths。这是 R19 收窄后唯一带得动路径的字段。
+	// device_local_paths。这是唯一带得动路径的字段。
 	Path string
 	// LocationSyncID 是这一行路径记录自己的同步标识，移除一条 agentred 路径按它定位。
 	// **桌面端恒为空**：它在同步组里没有这样一行，移除经中继喊那台机器自己去做
-	// （决策 6）——删不掉的东西不该长成能删的样子。
+	// ——删不掉的东西不该长成能删的样子。
 	LocationSyncID string
 	// IsDefault 为真即这台是项目默认设备（项目载荷的 default_device_fingerprint）。
 	IsDefault bool
@@ -63,7 +63,7 @@ type SetProjectLocationInput struct {
 	UserID        int64
 	ProjectSyncID string
 	// Fingerprint 是目标 agentred 的指纹。桌面端的指纹一律拒——不是因为它的路径
-	// 不能从 web 配（2026-08-21 起可以），而是因为那份数据不在这条通道能写的地方。
+	// 不能从 web 配，而是因为那份数据不在这条通道能写的地方。
 	Fingerprint string
 	Path        string
 }
@@ -117,9 +117,9 @@ func (s *workspaceSvc) ProjectMachines(
 		// 桌面端：**只问上报组**。同步组里就算有一行指纹撞上它也不认——那两组数据的
 		// 流动性不同，混用取到的不是「少几行」而是错的。
 		//
-		// 路径正文照给（规格 2026-08-21 决策 5）：这一行现在改得动，而改不了一个看不见
+		// 路径正文照给：这一行现在改得动，而改不了一个看不见
 		// 的值。但 LocationSyncID 仍然不给——桌面端在同步组里没有那样一行，「移除」
-		// 经中继喊那台机器自己去做（决策 6），不是删服务端的一行记录。
+		// 经中继喊那台机器自己去做，不是删服务端的一行记录。
 		localPaths, err := sync_repo.SyncLocalPath().ListByDevice(ctx, userID, dev.ID)
 		if err != nil {
 			return nil, err
@@ -197,7 +197,7 @@ func (s *workspaceSvc) SetProjectLocation(
 // checkLocationNaturalKey 挡住没有账号内自然键的路径记录。
 //
 // 同步协议自己也挡这一条（sync_svc.rejectReason：「没有项目同步标识就没有自然键，
-// R4b 的合并也就无从谈起」），但**写入侧必须先挡住，不能靠下游**——服务端直写这条
+// 合并也就无从谈起」），但**写入侧必须先挡住，不能靠下游**——服务端直写这条
 // 路径根本不经过那道校验。指纹同理：一条不知道属于哪台机器的路径记录谁也用不上。
 func checkLocationNaturalKey(ctx context.Context, in OrgWriteInput) error {
 	if in.Kind != sync_entity.KindProjectLocation {
@@ -212,10 +212,10 @@ func checkLocationNaturalKey(ctx context.Context, in OrgWriteInput) error {
 // projectsWithARunnablePath 回「哪些项目在账号里至少有一台机器配了路径」——也就是
 // 「从网页在这个项目里开得出对话吗」。
 //
-// 这是决策 9 那枚「未配置」角标的判据，它必须与 WebDispatchPlan 的判据同源：
+// 这是「未配置」角标的判据，它必须与 WebDispatchPlan 的判据同源：
 // 组头说「未配置」而派发说「可用」，用户看到的就是控制台自己跟自己打架。
 //
-// 两类设备的路径存在不同的地方，因此按种类各取各的（决策 4、6、7）：
+// 两类设备的路径存在不同的地方，因此按种类各取各的：
 //
 //   - **agentred**：路径是账号级同步对象 `project_location`。指纹必须对得上账号里
 //     一台存活的 agentred——指向一台已经撤销 / 从未配对的机器的路径记录谁也用不上，
@@ -226,7 +226,7 @@ func checkLocationNaturalKey(ctx context.Context, in OrgWriteInput) error {
 //   - **路径为空的行不算**：一行解不出路径的记录与没有这一行是同一件事。两类设备
 //     同一条口径。
 //
-// 只回布尔，路径正文一步都不往外带（R19）。
+// 只回布尔，路径正文一步都不往外带。
 func projectsWithARunnablePath(
 	ctx context.Context, userID int64,
 	rows []*sync_entity.SyncObject, devices []*device_entity.Device,

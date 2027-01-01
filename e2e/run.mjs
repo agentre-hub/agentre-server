@@ -33,7 +33,7 @@ export function parseRunnerArgs(argv) {
 
 /**
  * e2e 配置只走 `source: file` 这一条路，且只认少量已知标量块。用真 YAML 解析器
- * 替掉手写子集，是为了不再维护一遍缩进与引号规则；校验层保持原来的白名单与逐值
+ * 而不是手写子集，是为了不维护一遍缩进与引号规则；校验层只认白名单并逐值
  * 断言，解析器多出来的 YAML 特性不会顺带放宽 runner 接受什么。
  */
 function configMapping(text, label) {
@@ -460,7 +460,7 @@ export function runTool(command, id, overrides = {}, execute = execFileSync) {
 }
 
 /**
- * 把 e2e 限流余量写进本轮数据库的 rate_limit 分节。限流现在是运行设置而不是配置键，
+ * 把 e2e 限流余量写进本轮数据库的 rate_limit 分节。限流是运行设置而不是配置键，
  * 生产缺省（设备授权 3 次/分）跑不完一轮桌面 + 手机冒烟；写失败就让这一轮失败，不带着
  * 生产限额继续。
  */

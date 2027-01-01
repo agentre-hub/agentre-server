@@ -1,5 +1,5 @@
 /**
- * 已有会话的「跟随 Agent」要和新会话、agentred 的这一轮同一口径（规格 2026-12-10 决策 3）：
+ * 已有会话的「跟随 Agent」要和新会话、agentred 的这一轮同一口径：
  * `/v1/workspace/agents` 带成员这一层之后实际跑的模型与力度（effective_model /
  * effective_reasoning_effort），详情页的模型胶囊、力度控件、CLI 跟随值与流式中的型号标签
  * 都按它显示；会话自己设过的值照旧最优先。服务端没带这两个键时退回引擎配置自身的值。

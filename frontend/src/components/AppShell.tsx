@@ -30,8 +30,8 @@ import { readNavCollapsed, writeNavCollapsed } from "@/lib/navCollapsed";
 import { agentreLogoUrl, cn } from "@agentre-hub/agentre-ui";
 
 /**
- * 身份核对失败、用着本地身份时的「网络不稳定」细条（规格 2026-11-25 决策 A3，对比稿
- * d1 B 帧 3）：不换页、不挡操作，只说一句屏上是刚才的内容、正在重试。
+ * 身份核对失败、用着本地身份时的「网络不稳定」细条：
+ * 不换页、不挡操作，只说一句屏上是刚才的内容、正在重试。
  *
  * 只此一份：外壳自己摆它，自画页头、页头又高过 52px 的页（手机对话首页）拿 `ownStrip`
  * 接过去，摆进自己的页头下方。
@@ -57,7 +57,7 @@ const OWN_SHEET =
 /**
  * 账号级控制台的外壳：桌面 224px SideNav（R969Y：Brand / 导航项 / 账号区）+ 52px
  * TopBar（title 槽 + right 槽 + AppControls）+ 主区；移动（≤767px）主导航是底部的
- * 悬浮菜单（PhoneMenu，规格 2026-12-23）。
+ * 悬浮菜单（PhoneMenu）。
  *
  * 侧栏可以收成 56px 的图标栏，选择记在这台机器上（navCollapsed）。收起的是
  * **文字**不是导航：目的地一个不少，可访问名、等你处理的角标都还在，
@@ -66,14 +66,14 @@ const OWN_SHEET =
  *
  * 审计无后端，不进主导航。
  *
- * title / right 可选（向后兼容）：不传时 TopBar 左侧空、右侧仍渲染 AppControls。
+ * title / right 可选：不传时 TopBar 左侧空、右侧仍渲染 AppControls。
  * 导航项尾部数据（设备在线/全部 Meta、账号区）都是锦上添花：
  * 取不到就隐藏对应元素，绝不阻塞整体渲染。
  *
- * 外框 + 内容页（规格 2026-10-15「无边框改版」）：侧栏与顶栏都
+ * 外框 + 内容页：侧栏与顶栏都
  * 落在外框色（chrome）上，彼此之间、与工作区之间一条线都不画，只靠色阶分开；工作区
  * 是一张内容页（sheet）——桌面宽度下圆角、右与下和外框留 8px 缝（共享包的
- * content-sheet），手机上铺满宽度、不留缝不圆角。页面的根节点因此不再自己涂底色。
+ * content-sheet），手机上铺满宽度、不留缝不圆角。页面的根节点因此不自己涂底色。
  *
  * 页面布局由这里声明，而不是由页面各自摆：不传 `index` 是「整页内容页」，传了是
  * 「索引列 + 内容页」（对话、组织）——索引列由外壳摆在外框上、内容页左侧，children
@@ -172,7 +172,7 @@ export default function AppShell({
     });
   }, []);
 
-  // 「N 件事等你」只挂在首页上，正在首页时不画（规格 2026-12-23 决策 9）。
+  // 「N 件事等你」只挂在首页上，正在首页时不画。
   const navItem = ({ key, to, labelKey, Icon }: NavEntry) => {
     const badge =
       key === "home" && normalizePath(pathname) !== HOME_PATH
@@ -243,11 +243,11 @@ export default function AppShell({
   /*
     收放开关钉在侧栏右边框上，而不是长在 brand 带里。
 
-    此前它在 brand 带里：展开时贴右端，收起时那一带改成上下排，于是 brand 区从
-    40px 变成 72px、整列导航跟着下移——收放两次，眼睛要重新找两次开关。它是这条栏
-    上唯一一个会改变自身位置的控件，偏偏又是那个「要能马上找回来」的。
+    在 brand 带里的话：展开时贴右端，收起时那一带要改成上下排，brand 区从
+    40px 变成 72px、整列导航跟着下移——收放两次，眼睛要重新找两次开关，而它偏偏是
+    那个「要能马上找回来」的控件。
 
-    钉在边框上之后，两态同一个 y（相对侧栏定位，不随内边距变），稳态下侧栏一个像素
+    钉在边框上，两态同一个 y（相对侧栏定位，不随内边距变），稳态下侧栏一个像素
     都不给它：平时透明，鼠标进这条栏或键盘聚焦到它时才显形。显形时是一颗填充的小
     胶囊（button-fill，相对脚下的面取色），不画边、不投影：它跨在外框与内容页的
     交界上，一圈描边会在两种底色上各断一截。顶栏那个位置不能用——
@@ -306,7 +306,7 @@ export default function AppShell({
     自己的树里，外壳插不进它后面。压着的那一条不接指针，点按照旧落到下面。页头更高的
     页（ownStrip）自己摆。
 
-    「控制台有新版本 · 重新加载」（决策 B1，对比稿 d8 B）跟它同一个位置、排在它下面；
+    「控制台有新版本 · 重新加载」跟它同一个位置、排在它下面；
     压着的时候只有这一条接指针——它有按钮，且可关闭。
   */
   const shellHeader = !ownHeader && !immersive;
@@ -468,7 +468,7 @@ export default function AppShell({
                         "overflow-hidden",
                         !isMobile && "has-[[data-own-sheet]]:overflow-visible",
                       )
-                    : // 底边至少让开 home indicator：手机普通页的最后一行原本压在
+                    : // 底边至少让开 home indicator，否则手机普通页的最后一行压在
                       // 那条横条下面。桌面 env() 为 0，md:py-6 照旧。
                       cn(
                         "overflow-y-auto px-4 pt-5 md:px-8 md:py-6",

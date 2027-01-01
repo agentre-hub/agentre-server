@@ -1,9 +1,5 @@
 /**
- * 弹窗规范的构件（规格 2026-08-20「弹窗规范」，决策 11）。
- *
- * 现在的 `ui/dialog.tsx` 是写死的 `max-w-[520px]` 居中浮卡 + `max-h-[70vh]` 内滚，
- * 头脚与 body 同在一个 grid 里一起滚，窄屏没有任何断点分支，写失败的反馈落在页面级
- * 而不是弹窗里。这一批构件逐条对上那几个毛病：
+ * 弹窗规范的构件：
  *
  *   - 三档尺寸（sm 420 / md 560 / lg 760），由用途决定，不由调用点临时塞 className；
  *   - <640px 换成贴底 sheet：**基础样式就是 sheet，`sm:` 才把它变回浮卡**——反过来
@@ -13,8 +9,6 @@
  *   - 主按钮自带 busy，**busy 期间 Esc 与点遮罩都不关窗**；
  *   - 危险确认是一种形态；
  *   - 即时保存的弹窗保存态在头部，脚部因此没有「保存」。
- *
- * 本轮只新增构件、不迁移现有三处弹窗（决策 12）。
  */
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -31,9 +25,6 @@ import i18n from "@/i18n";
 /**
  * 外壳的文案归包所有（组件走 `useUiTranslation()` = `agentreUi` namespace），
  * 所以断言也去问包，而不是问本站的 `translation`。
- *
- * 这不是把断言放宽：本站曾有一份逐字节相同的 `ui/dialog-shell.tsx` 副本，那时
- * 两个 namespace 恰好都有同名 key，问谁都对。副本退役之后只有包那份还算数。
  *
  * 已知的一处不一致：包的 `common.saving` 是「保存中...」（三个点），而包里另外
  * 23 条文案与本站全部 22 条用的都是真省略号「…」。那是包里的笔误，该在包里修；

@@ -227,7 +227,7 @@ const STRUCTURAL_LINE_HINT =
   "卡片、代码块、设置分组靠填充（bg-button-fill、bg-field-fill 一族）。" +
   " 允许出现的线只有焦点环、复选框 / 单选 / 开关的边（border-control-border）、状态色条与拖放落点。" +
   " 确属保留项而类名表认不出时，就地写 // eslint-disable-next-line no-restricted-syntax -- <理由>。" +
-  " 见 docs/design.md#structural-lines 与 docs/specs/2026-10-15-borderless-ui.md。";
+  " 见 docs/design.md#structural-lines。";
 
 const FIELD_EDGE_HINT =
   "字段（输入框、文本域、下拉、搜索框）与 outline 按钮都没有边：字段静止态 bg-field-fill、" +

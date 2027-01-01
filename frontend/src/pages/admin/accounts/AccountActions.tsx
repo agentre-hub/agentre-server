@@ -61,10 +61,10 @@ type ActionDialog =
   | "delete";
 
 /**
- * 账号详情的动作条（task 35）：封禁 / 解封、退出所有登录；⋯ 菜单（task 36）：
+ * 账号详情的动作条：封禁 / 解封、退出所有登录；⋯ 菜单：
  * 设为 / 取消管理员、删除账号。
  *
- * 不能做的情形就地写原因（规格「账号」）：自己「不能对自己操作」、别的管理员
+ * 不能做的情形就地写原因：自己「不能对自己操作」、别的管理员
  * 「先取消管理员」、最后一位管理员「至少要保留一位管理员」；已封禁的账号「先解封」
  * 才能设为管理员，它的登录封禁时已全部结束。封禁带可选原因，原因只进审计；删除要
  * 原样输入该账号的邮箱。成功之后详情与列表都由 `onChanged` 重新取；撤销自己的
@@ -100,7 +100,7 @@ export default function AccountActions({
     : account.is_admin
       ? t("adminAccounts.actions.reasonAdmin")
       : null;
-  // 最后一位管理员不能取消自己，否则后台就再没人能进（规格决策 5）。
+  // 最后一位管理员不能取消自己，否则后台就再没人能进。
   const lastAdmin = account.is_admin && detail.admin_count <= 1;
   const tall = isMobile ? "min-h-11 flex-1" : undefined;
   const deleteEnabled =
@@ -220,7 +220,7 @@ export default function AccountActions({
     }, onDeleted);
 
   /**
-   * 删除框要列的六条数量（规格「删除账号」）。设备从详情的设备列表数，同步数据给
+   * 删除框要列的六条数量。设备从详情的设备列表数，同步数据给
    * 大小，其余给条数。
    */
   const deleteItems: Array<[string, string]> = [

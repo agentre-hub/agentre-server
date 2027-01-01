@@ -1,6 +1,5 @@
 // Package automation_entity 是「自动化」的运行记录在 server 一侧的落点：一次运行的一份
-// 快照，由执行设备上报，server 只存与展示（规格 2026-12-10-automation「运行记录上报与
-// 查看」）。
+// 快照，由执行设备上报，server 只存与展示。
 //
 // 运行记录是**追加型日志**，不是可编辑实体：不进 sync_objects、没有版本号、不参与冲突
 // 合并，身份是 (账号, run_uid)，同一 uid 的重复上报按 revision 只前进不后退。线上结构归
@@ -22,7 +21,7 @@ import (
 	"github.com/oklog/ulid/v2"
 )
 
-// 运行状态（与桌面端 automation_entity 的跨端词表逐字相同，spec「一次运行」）。上报的
+// 运行状态（与桌面端 automation_entity 的跨端词表逐字相同）。上报的
 // 原样字符串就是这里的值；server 不翻译、不改写。
 const (
 	RunStatusQueued         = "queued"          // 排队中
@@ -159,7 +158,7 @@ func NewRun(userID int64, reporter string, report syncwire.AutomationRunReport, 
 		return nil, invalid("items")
 	}
 	for _, item := range report.Items {
-		// 标题是条目唯一必填的一格（spec「数据源脚本」）：空标题的条目在桌面端就被丢掉了。
+		// 标题是条目唯一必填的一格：空标题的条目在桌面端就被丢掉了。
 		if strings.TrimSpace(item.Title) == "" {
 			return nil, invalid("items")
 		}

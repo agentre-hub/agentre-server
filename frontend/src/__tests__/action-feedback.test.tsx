@@ -1,5 +1,5 @@
 /**
- * 操作反馈与确认（规格 2026-11-25 F2 / F3 / F7，对比稿 a6 B、a7 B）：
+ * 操作反馈与确认：
  *   - 长按「停止这一轮」：行上立即「正在停止…」，失败顶部「没停下来 · 重试」；
  *   - 输入框 ■ 的停止失败同样出声；
  *   - 删除失败：对话框内一行原因、按钮恢复可点；
@@ -110,7 +110,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("长按停止：行上的「正在停止…」与失败提示（F2）", () => {
+describe("长按停止：行上的「正在停止…」与失败提示", () => {
   it("点下去立即标记这一行在停止；重复点不再发第二次", async () => {
     let release!: () => void;
     mockedWithClient.mockImplementation(
@@ -175,7 +175,7 @@ describe("长按停止：行上的「正在停止…」与失败提示（F2）",
   });
 });
 
-describe("输入框 ■ 的停止失败（F2）", () => {
+describe("输入框 ■ 的停止失败", () => {
   it("请求失败：停止键放开，顶部提示「没停下来」带重试；重试再发一次", async () => {
     const request = vi
       .fn()
@@ -207,7 +207,7 @@ describe("输入框 ■ 的停止失败（F2）", () => {
   });
 });
 
-describe("删除失败：对话框内一行原因，按钮恢复可点（F2）", () => {
+describe("删除失败：对话框内一行原因，按钮恢复可点", () => {
   function renderDialog() {
     const onConfirm = vi.fn();
     render(
@@ -269,7 +269,7 @@ describe("删除失败：对话框内一行原因，按钮恢复可点（F2）",
   });
 });
 
-describe("退出登录确认（F3）", () => {
+describe("退出登录确认", () => {
   const me = {
     user_id: 1,
     email: "dev@agentre.dev",
@@ -324,7 +324,7 @@ describe("退出登录确认（F3）", () => {
   });
 });
 
-describe("端口转发「打开」（F7）", () => {
+describe("端口转发「打开」", () => {
   beforeEach(() => {
     vi.mocked(listPortForwards).mockResolvedValue([
       {

@@ -18,7 +18,7 @@ const (
 	CodeUnknownSection   = "unknown_section"
 )
 
-// 取值范围（规格 2026-12-03「设置」表）。
+// 取值范围。
 const (
 	minSessionTTL = time.Hour
 	maxSessionTTL = 90 * 24 * time.Hour

@@ -48,7 +48,7 @@ func withStubSyncSvc(t *testing.T, stub *stubSyncSvc) {
 	t.Cleanup(func() { sync_svc.SetDefault(orig) })
 }
 
-// 决策 9 + R16a 的服务端那一半得真有人按周期触发，否则墓碑与无人引用的头像
+// 回收得真有人按周期触发，否则墓碑与无人引用的头像
 // 只会一直堆着。这条锁住「定时任务确实走到了 service」这个连接。
 func TestReclaimSyncGarbage_ThenDelegatesToSyncSvc(t *testing.T) {
 	stub := &stubSyncSvc{}

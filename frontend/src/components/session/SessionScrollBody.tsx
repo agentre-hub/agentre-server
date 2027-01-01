@@ -84,9 +84,9 @@ export interface SessionScrollBodyProps {
    * 它算「有东西可画」：骨架说的是「什么都还没有」，而这里手上正拿着用户几百毫秒前
    * 说的那句话。「正在从这台机器读取…」那句同样让位 —— 三点已经在说在等了。
    *
-   * 它管到 attach 落定为止，而不是管到第一帧落地为止：此前这里收的是
-   * `seeded`（「此刻画的是不是那条接力消息」），回声一到它就到期，可那时补齐还在
-   * 往返 —— 整段转录被换成读取骨架，一拍之后再换回来。
+   * 它管到 attach 落定为止，而不是管到第一帧落地为止：收 `seeded`
+   * （「此刻画的是不是那条接力消息」）的话，回声一到它就到期，可那时补齐还在
+   * 往返 —— 整段转录会被换成读取骨架，一拍之后再换回来。
    */
   handedOver: boolean;
   ready: boolean;
@@ -94,7 +94,7 @@ export interface SessionScrollBodyProps {
 
   messages: TranscriptMessage[];
   /**
-   * `messages` 末尾那条「发送中」的编号（弱网决策 12）。有值时转录把那一格画成
+   * `messages` 末尾那条「发送中」的编号。有值时转录把那一格画成
    * 发送中的气泡（`send.sendingMessage`），三点照旧挂在它之后。
    */
   sendingMessageId?: number;
@@ -220,7 +220,7 @@ export default function SessionScrollBody({
     status === "desktopAppNotRunning" ||
     status === "deviceRevoked";
 
-  // 转录有两个来源：server 镜像里的历史（机器离线照样有——本轮的目的），与中继接上
+  // 转录有两个来源：server 镜像里的历史（机器离线照样有），与中继接上
   // 之后的实时补齐。账号登出时两者都不算数：那时页面只剩重新登录这一条路。
   //
   // 交接过来的那一段排在两者之前：那句话就在手上，不必等任何一条来路。但只在机器
@@ -257,7 +257,7 @@ export default function SessionScrollBody({
     history.settled && !history.loaded && !showTranscript && unreachable;
 
   /**
-   * 还没有内容、但**有理由认为它会来**：这一段摆骨架（决策 2）。
+   * 还没有内容、但**有理由认为它会来**：这一段摆骨架。
    *
    * 读不到的那几档（离线 / 已移除）不在其中——它们由 `historyUnavailable` 那句如实
    * 说明，摆骨架等于承诺一个不会到的东西。账号登出同理：那一屏只剩重新登录。
@@ -277,12 +277,12 @@ export default function SessionScrollBody({
       onKeyDown={onUserScroll}
       onPointerDown={onUserScroll}
       data-testid="session-detail-scroll"
-      // 「下面还会变」由这一条说，读屏据此不必把半截内容当成全部（决策 17）。
+      // 「下面还会变」由这一条说，读屏据此不必把半截内容当成全部。
       aria-busy={awaitingTranscript || undefined}
       // transcript-fade-top：上沿 18px 渐隐，滚到顶带下面的正文不被一刀切成半行
-      // （与桌面端 chat-panel 的转录区同一条，2026-10-20）。
+      // （与桌面端 chat-panel 的转录区同一条）。
       // 带吸顶状态横幅（[data-session-status]）时渐隐退场：蒙版会把贴着上沿的横幅
-      // 吃掉一半（W32）。横幅是 sticky 的，渐隐只在没有横幅时才有意义。
+      // 吃掉一半。横幅是 sticky 的，渐隐只在没有横幅时才有意义。
       className="transcript-fade-top has-[[data-session-status]]:[-webkit-mask-image:none] has-[[data-session-status]]:[mask-image:none] min-h-0 flex-1 overflow-y-auto px-5 pt-4 pb-2"
     >
       <div
@@ -310,7 +310,7 @@ export default function SessionScrollBody({
           onStartNew={() => nav("/chat?compose=1")}
         />
 
-        {/* 补齐失败：此前是静默吞掉的，页面停在一条空转录上不出声。 */}
+        {/* 补齐失败要出声，否则页面停在一条空转录上。 */}
         {catchUpFailed && (
           <Alert
             role="status"
@@ -423,7 +423,7 @@ export default function SessionScrollBody({
           </>
         )}
         {/*
-          用户自己写的那两类气泡——没发出去的（决策 7）与排着队的（决策 6）。
+          用户自己写的那两类气泡——没发出去的与排着队的。
 
           它们在 `showTranscript` **之外**：转录读不读得出来是另一件事，而这两条
           是这个人刚刚敲进去的字。转录没加载出来就把它们一起藏掉，等于把人写的话
@@ -434,7 +434,7 @@ export default function SessionScrollBody({
           <SendFailureBubble
             key={failure.id}
             failure={failure}
-            // 与发送中那一条同侧（H8）：手机排在尾侧，桌面不传。
+            // 与发送中那一条同侧：手机排在尾侧，桌面不传。
             align={isMobile ? "end" : undefined}
             machineName={machineName}
             busy={send.sending}
@@ -444,7 +444,7 @@ export default function SessionScrollBody({
         ))}
         {send.pendingSend && (
           <PendingSendBubble
-            // 手机上与真用户消息同一列（弱网决策 13），桌面跟真消息在起始侧。
+            // 手机上与真用户消息同一列，桌面跟真消息在起始侧。
             align={isMobile ? "end" : undefined}
             text={send.pendingSend.text}
             images={send.pendingSend.images}
@@ -473,8 +473,8 @@ export default function SessionScrollBody({
             {t("session.transcript.readingFromMachine")}
           </p>
         )}
-        {/* 在等内容：摆骨架，不摆一行「正在加载转录…」。那行字与此前头上那条红色的
-            「连接中…」横幅说的是同一件事，而且不占位置——内容落地时版面整块下跳。
+        {/* 在等内容：摆骨架，不摆一行「正在加载转录…」。那行字与头上的连接状态
+            说的是同一件事，而且不占位置——内容落地时版面整块下跳。
             上面 readingFromMachine 那句留着：它说的是**在等哪台机器**，骨架说不出。 */}
         {/* 出场延迟见 globals.css 的 transcript-skeleton-in：镜像那一趟在局域网上
             100ms 就回来，骨架铺满再消失只会读成「闪了一下」。`motion-reduce` 下
@@ -488,7 +488,7 @@ export default function SessionScrollBody({
             )}
           />
         )}
-        {/* 往回翻之后的出口（2026-08-24）。这一端此前根本没有它：长对话滚上去只能
+        {/* 往回翻之后的出口：少了它，长对话滚上去只能
             自己拖回来。控件与桌面端同一个实现，形状只有药丸一种。
             这一端没有「补齐」那套账，因此不传 catchUp，药丸就写「回到底部」。 */}
         {atBottom ? null : (
@@ -496,8 +496,7 @@ export default function SessionScrollBody({
             onJump={jumpToBottom}
             turnsBelow={turnsBelow}
             pendingBelow={pendingBelow}
-            // 手机：下面有未决审批 / 提问时只写「↓ N 项待处理」（规格 2026-11-05
-            // 「待处理药丸」）；没有时仍是普通的回到底部。桌面不传，不变。
+            // 手机：下面有未决审批 / 提问时只写「↓ N 项待处理」；没有时仍是普通的回到底部。桌面不传，不变。
             pendingOnly={isMobile}
           />
         )}

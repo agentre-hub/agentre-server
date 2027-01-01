@@ -168,7 +168,7 @@ describe("Settings on a phone", () => {
   it("pins a full-bleed phone header outside the scrolling body", async () => {
     renderSettings();
     await screen.findByRole("link", { name: /^Language/ });
-    // 统一的手机页头（2026-11-20 第 5 / 14 项）：不落进主区内边距、不随正文滚走。
+    // 统一的手机页头：不落进主区内边距、不随正文滚走。
     const header = screen.getByTestId("settings-header");
     expect(header.getAttribute("data-slot")).toBe("phone-page-header");
     expect(header.closest('[data-slot="phone-page-body"]')).toBeNull();
@@ -194,7 +194,7 @@ describe("Settings on a phone", () => {
       expect(screen.getByTestId("where").textContent).toContain("id="),
     );
     expect(await screen.findByText("claude-sonnet-4")).toBeTruthy();
-    // 详情层的页头标题是供应商名，不再挂「新增供应商」（2026-11-20 第 5 项）。
+    // 详情层的页头标题是供应商名，不挂「新增供应商」。
     const detailHeader = screen.getByTestId("settings-header");
     expect(
       within(detailHeader).getByRole("heading", { name: "Anthropic" }),
@@ -385,7 +385,7 @@ describe("Settings on desktop", () => {
   });
 });
 
-describe("Settings 供应商（W9、F10、F22）", () => {
+describe("Settings 供应商", () => {
   it("供应商读失败：出读失败提示 + 重试，不出「还没有配置任何供应商」空态，不露原始报错", async () => {
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/v1/engine/providers")

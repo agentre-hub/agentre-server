@@ -1,5 +1,5 @@
 // Package audit_entity 维护管理后台的审计日志（admin_audit_logs）：每一次管理员写操作一条，
-// 与被审计的改动写在同一个事务里，记不下就不执行（规格 2026-12-03 决策 17）。
+// 与被审计的改动写在同一个事务里，记不下就不执行。
 package audit_entity
 
 import (
@@ -20,7 +20,7 @@ const (
 	ActionRevokeToken    = "revoke_token"
 	ActionCloseForward   = "close_forward"
 	ActionUpdateSettings = "update_settings"
-	// 模型资料（规格 2026-12-22-token-usage「管理后台 · 模型」）。删除一条待生效的价格
+	// 模型资料。删除一条待生效的价格
 	// 属于「更正」。
 	ActionAddModel           = "add_model"
 	ActionRepriceModel       = "reprice_model"

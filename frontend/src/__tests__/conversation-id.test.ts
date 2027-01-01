@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { isConversationId, newConversationId } from "@/lib/conversationId";
 
 /**
- * `conversation_id` 在浏览器这一侧的铸法（决策 1）。
+ * `conversation_id` 在浏览器这一侧的铸法。
  *
  * 号由**发起端**在建档那一刻铸——浏览器发起的对话就在这里铸。这一族守的是三件事：
  * 版本位真的是 7（不是 `crypto.randomUUID()` 的 v4）、同一毫秒连着铸不撞、
@@ -27,7 +27,7 @@ describe("newConversationId", () => {
   /*
     同一毫秒内连发。
 
-    这不是假想：`importPorts.ts` 的批量导入就是在一个循环里连着要号。v7 的低位
+    `importPorts.ts` 的批量导入就是在一个循环里连着要号。v7 的低位
     取自 CSPRNG（74 位随机），所以同一毫秒里也无需任何协调。
   */
   it("同一毫秒内连发 5000 个互不相同", () => {

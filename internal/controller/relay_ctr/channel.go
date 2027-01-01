@@ -21,7 +21,7 @@ import (
 
 // clientChannels 是一条中继客户端连接上的虚拟通道注册表。
 //
-// 目标从连接级降到通道级之后（决策 10），一条连接上的通道可以分别落在不同的机器
+// 目标从连接级降到通道级之后，一条连接上的通道可以分别落在不同的机器
 // 上，所以「这条连接接的是谁」这个问题不再有答案——只有「这条**通道**接的是谁」。
 // 注册表是连接级的连接状态，因此归控制器，不归服务层。
 //
@@ -113,7 +113,7 @@ func newClientChannels(svc relay_svc.RelaySvc, conn FrameConn, accountID int64) 
 // 它**不返回错误**：通道级的失败只答复给那一条通道，绝不牵连同一连接上的其它通道。
 // 唯一能关掉整条连接的是鉴权失效（连接守卫，见 Client）。
 func (c *clientChannels) handle(ctx context.Context, channelID string, payload []byte) {
-	// 保留通道只出不进（决策 13/14）：号归服务端，客户端往它写任何东西——包括普通
+	// 保留通道只出不进：号归服务端，客户端往它写任何东西——包括普通
 	// 通道上表示「关掉这条」的空载荷——都是协议违例。判在最前面而不是开通道那一步：
 	// 服务端已经开着的那条保留通道在注册表里没有条目，落到 lookup 之后会被当成
 	// 「客户端要开一条新通道」，那时再拒就把两种违例混成一种。
@@ -261,7 +261,7 @@ func (c *clientChannels) close(channelID string) {
 	}
 }
 
-// pumpSignals 把账号信号写进一条共享中继连接的保留通道（决策 13）。两种对端
+// pumpSignals 把账号信号写进一条共享中继连接的保留通道。两种对端
 // 落点不同、机制相同（浏览器/桌面端的 Client，agentred 的 Daemon），因此这里不
 // 认识调用方是哪一种连接，只认一个能写帧的 FrameConn。
 //
@@ -367,9 +367,8 @@ func (w *channelWriter) WriteMessage(messageType int, frame []byte) error {
 
 // channelFailure 把服务层的失败翻成一个通道级错误码 + 一个业务码。
 //
-// 业务码沿用 upgrade 前那一版（internal/pkg/code 的 Relay 段与 Forbidden）：换的
-// 只是投递方式，不是这些失败的含义。文案因此照旧由中英语言包给出，通道级与
-// HTTP 级不会各说一套。
+// 业务码取 internal/pkg/code 的 Relay 段与 Forbidden，与 upgrade 前的 HTTP 级失败
+// 同一套：文案由中英语言包给出，通道级与 HTTP 级不会各说一套。
 func channelFailure(err error) (int32, int) {
 	switch {
 	case errors.Is(err, relay_svc.ErrTargetInvalid):

@@ -1,11 +1,11 @@
 // Package agent_session_repo is the data access layer for the account-scoped
-// agent sessions (2026-08-18-server-session-mirror.md "存什么"): a summary per
+// agent sessions: a summary per
 // conversation, its raw durable frames, the delete todos left behind when a
 // peer was offline at delete time, and the saves list that decides which
 // conversations are carried here at all.
 //
-// The package is named for the rows, not for the mechanism that fills them
-// (2026-08-27-schema-overhaul.md 决策 19); mirroring is a verb and lives on
+// The package is named for the rows, not for the mechanism that fills them; mirroring is a verb and
+// lives on
 // mirror_svc.
 package agent_session_repo
 
@@ -49,11 +49,10 @@ type SummaryRepo interface {
 	// 转录游标这些列，而它们恰好是这张表上最占字节的几列。热力图问的是整段历史
 	// （连续天数只有全量答得出），行数省不掉，那就至少别把用不上的文本搬一遍。
 	ListSummaryStats(ctx context.Context, userID int64) ([]SummaryStatsRow, error)
-	// ListSummariesPage 按游标读一页摘要，判据全在 SummaryPageQuery 里
-	// （2026-08-19-session-index-pagination.md 决策 1 / 7）。Limit ≤ 0 时不限条数
+	// ListSummariesPage 按游标读一页摘要，判据全在 SummaryPageQuery 里。Limit ≤ 0 时不限条数
 	// ——那是「按会话号精确查」那条路径要的形状，它要的不是一页。
 	ListSummariesPage(ctx context.Context, q SummaryPageQuery) ([]*agent_session_entity.SessionSummary, error)
-	// CountSummaries 数出同一组判据下的条数——顶栏那个「这个账号有几条」（决策 10）。
+	// CountSummaries 数出同一组判据下的条数——顶栏那个「这个账号有几条」。
 	// 它必须是 COUNT：把行拉回来再 len() 等于绕过分页又读一次全份。
 	CountSummaries(ctx context.Context, q SummaryQuery) (int64, error)
 	// CountAttention 一次数出「等你处理」与「未读」两档——侧栏那颗角标底下的两件事。
@@ -66,8 +65,8 @@ type SummaryRepo interface {
 	// project_sync_id，加上 (承载机器指纹, cwd) 这个位置。
 	//
 	// 折算成项目仍然是**服务层**的事，SQL 一步都不做：报上来的标识可能指着一个已经
-	// 被删掉的项目（决策 13：那样的对话落回未归项目），而位置要拿去跟账号项目树比
-	// （决策 12）。两件事都要账号里的项目名单才判得了，仓储不认识项目。
+	// 被删掉的项目（那样的对话落回未归项目），而位置要拿去跟账号项目树比。两件事都要账号里的项目名
+	// 单才判得了，仓储不认识项目。
 	CountSummariesByProjectKey(ctx context.Context, q SummaryQuery) ([]SummaryProjectKeyCount, error)
 	// MarkSummaryRead 记下「这个账号此刻读到这条对话为止」。身份键与 UpsertSummary
 	// 的冲突判定同一组，碰的只有 last_read_at 一列 —— 发起端上报的是活动，它并不
@@ -78,7 +77,7 @@ type SummaryRepo interface {
 	// 一行都没命中仍然成功——没镜像过的对话没有「读到哪」这回事。
 	MarkSummaryRead(ctx context.Context, userID int64, conversationID string, at int64) error
 	// DeleteSummary 撤掉一条对话的摘要，按同一个身份键 (user_id, conversation_id)。
-	// 账号里删掉这条对话时它与转录一起消失，索引里当场就没了（决策 6：不留
+	// 账号里删掉这条对话时它与转录一起消失，索引里当场就没了（不留
 	// 「已删除但还在」的中间态）。
 	// 从来没镜像过的对话删不到行，仍然成功——删除幂等。
 	DeleteSummary(ctx context.Context, userID int64, conversationID string) error
@@ -136,8 +135,8 @@ type SummaryLocation struct {
 //
 //   - ProjectSyncID：桌面端自己点的名。它没有「这条会话的 cwd」这种东西（工作目录
 //     是每轮按项目本机路径现算的），项目同步标识才是它手里真实存在的那一维。
-//   - MachineFingerprint + Cwd：agentred 的落地位置，拿去跟账号项目树上的路径比
-//     （决策 12）。**指纹是这个键的一半**，而且是承载机器那一半，理由见 SummaryLocation。
+//   - MachineFingerprint + Cwd：agentred 的落地位置，拿去跟账号项目树上的路径比。**指纹是这个键的一
+//     半**，而且是承载机器那一半，理由见 SummaryLocation。
 //
 // 一条对话上只会有一半非空。非空的那一半就是它的判据，两者不相加也不互相覆盖。
 type SummaryProjectKey struct {
@@ -172,11 +171,11 @@ const (
 // AttentionFilter 是索引筛选与 attention 判据在 SQL 侧共用的词汇。needs_attention /
 // error / unread 与共享包 `@agentre-hub/agentre-ui` 的 `session-index/attention` 那族
 // `AttentionReason` **逐字对应**；running 是公开索引的生命周期筛选，会与
-// needs_attention 重叠（waiting_for_input=true 的 running 会话仍属于运行中）。它从前叫
-// `LifecycleFilter`，但其余几档问的从来不是生命周期：`waiting_for_input` 不在生命周期
-// 那条链上，而「未读」两列相比更与它无关。名字对不上判据的代价 2026-09-04 兑现
-// 了一次——「未读」当时只写了 `last_message_at>last_read_at`，把在跑的、等你按的行
-// 一起数了进去，chip 上的数与列表里带「未读」记号的行对不上。
+// needs_attention 重叠（waiting_for_input=true 的 running 会话仍属于运行中）。
+// 它不叫 `LifecycleFilter`：其余几档问的不是生命周期，`waiting_for_input` 不在生命周期
+// 那条链上，而「未读」两列相比更与它无关。「未读」不能只写
+// `last_message_at>last_read_at`：那样会把在跑的、等你按的行
+// 一起数进去，chip 上的数与列表里带「未读」记号的行对不上。
 //
 // **判据只有 attentionExpr 一处**：分页、三种分组计数、以及侧栏那两个数全从它出发。
 type AttentionFilter uint8
@@ -221,14 +220,14 @@ type AttentionCounts struct {
 
 // SummaryQuery 是一次索引读取的全部判据。它只谈这张表自己的列：project_sync_id 在
 // 这里只是一个不透明的值，「这个标识还指着一个活着的项目吗」「这些位置属于哪个项目」
-// 都要账号的项目名单才答得出，那是服务层的事（决策 12 / 13），仓储不认识项目。
+// 都要账号的项目名单才答得出，那是服务层的事，仓储不认识项目。
 type SummaryQuery struct {
 	UserID int64
-	// TitleLike 是搜索词的原文（决策 8：只按标题）。LIKE 的元字符在这里转义，
+	// TitleLike 是搜索词的原文（只按标题）。LIKE 的元字符在这里转义，
 	// 调用方传的是用户敲的那几个字符，不是一段模式。
 	TitleLike string
 	Attention AttentionFilter
-	// ConversationID 非空时按对话标识精确匹配（决策 13，详情页认领用）。
+	// ConversationID 非空时按对话标识精确匹配（详情页认领用）。
 	ConversationID string
 	// 指针区分“不按该字段过滤”和“过滤为空字符串”。机器指纹指向承载机器。
 	AgentSyncID        *string
@@ -238,7 +237,7 @@ type SummaryQuery struct {
 	Locations     []SummaryLocation
 	ProjectMode   ProjectMode
 	// LiveProjectSyncIDs 是账号里**还活着**的项目标识，只有 ProjectUnassigned 读它：
-	// 报了名单外标识的那些对话也算未归项目（决策 13）。这份名单在账号项目树里，
+	// 报了名单外标识的那些对话也算未归项目。这份名单在账号项目树里，
 	// SQL 自己答不出，因此由服务层传进来；顺序由调用方定死（进语句文本）。
 	LiveProjectSyncIDs []string
 }
@@ -342,9 +341,9 @@ func (r *summaryRepo) ListSummariesByUser(ctx context.Context, userID int64) ([]
 // 项目位置的判据，所以只有这一份 —— 两处各写一遍就会在下一次演化里分家，而分家的
 // 那一天索引会安静地把对话分错组。
 //
-// 它曾经是一条相关子查询。子查询进 WHERE / GROUP BY 意味着 MySQL 要对
+// 它不能写成相关子查询。子查询进 WHERE / GROUP BY 意味着 MySQL 要对
 // agent_sessions 的**每一行**各跑一次，而且没有任何一条 agent_sessions 上的索引能
-// 先把候选集收窄；换成 JOIN 之后优化器可以反过来以 agent_session_saves 当驱动表。
+// 先把候选集收窄；用 JOIN 优化器可以反过来以 agent_session_saves 当驱动表。
 //
 // 外面套 COALESCE 是因为这个式子也进 WHERE：名单里没有这条对话时 LEFT JOIN 给
 // NULL，而 `(NULL, cwd) NOT IN (…)` 判出的是 NULL 而不是真——那条对话会同时掉出
@@ -352,7 +351,7 @@ func (r *summaryRepo) ListSummariesByUser(ctx context.Context, userID int64) ([]
 // 老老实实落进「未归项目」。
 //
 // **等值过滤不走这个式子**（见 scoped 里的 MachineFingerprint 分支）：COALESCE 是
-// 函数谓词，优化器在它上面定位不到索引，那样 JOIN 也白换。
+// 函数谓词，优化器在它上面定位不到索引，JOIN 也就白用了。
 const machineFingerprintExpr = "COALESCE(agent_session_saves.device_fingerprint, '')"
 
 // joinSaves 把保存名单接上来。至多一行：agent_session_saves 的唯一键正是
@@ -515,7 +514,7 @@ func (r *summaryRepo) scopedFor(ctx context.Context, q SummaryQuery, withSaves b
 			tx = tx.Where("1=0")
 		}
 	case ProjectUnassigned:
-		// 未归项目有**两拨**（决策 12 / 13），它们是或的关系：没报项目、位置也配不上
+		// 未归项目有**两拨**，它们是或的关系：没报项目、位置也配不上
 		// 任何已知位置的；以及报了项目、但那个标识在账号项目名单里已经不在的（删了 /
 		// 还没同步过来）。第二拨少了的话，服务层把它们数进这一组、这里又取不出来，
 		// 那些对话在项目轴上哪一组都进不去。

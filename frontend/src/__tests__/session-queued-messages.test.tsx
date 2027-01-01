@@ -1,6 +1,5 @@
 /**
- * 运行中发消息：送出、排队条上的操作、未发送的去向，以及引擎为排队消息自开的一轮
- * （规格 agentre 2026-12-23-running-message-delivery、2026-12-24-shared-message-queue）。
+ * 运行中发消息：送出、排队条上的操作、未发送的去向，以及引擎为排队消息自开的一轮。
  */
 import {
   act,
@@ -829,7 +828,7 @@ describe("未发送", () => {
     const banner = await screen.findByRole("alert");
     expect(within(banner).getByText("看这张图")).toBeTruthy();
     expect(within(banner).getByText("脚本插的话")).toBeTruthy();
-    // 执行端保管着，浏览器不再自己去撤。
+    // 执行端保管着，浏览器不自己去撤。
     expect(requests(rpcMethods.runtimeCancelSteer)).toHaveLength(0);
 
     fireEvent.click(await button("恢复为草稿"));

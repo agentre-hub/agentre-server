@@ -1,13 +1,13 @@
 /**
- * 状态横幅（规格 2026-08-21「连接态与失败态」决策 1 / 3 / 4 / 17）。
+ * 状态横幅。
  *
- * 断言的是**三档形态**，不再是「九个状态各一段红字」：
- *  A 瞬态自愈（connecting / reconnecting）—— 横幅一个字都不渲染，它搬去了详情头部。
+ * 断言的是**三档形态**，不是「九个状态各一段红字」：
+ *  A 瞬态自愈（connecting / reconnecting）—— 横幅一个字都不渲染，它归详情头部。
  *  B 阻断可恢复（lost / machineOffline / desktopAppNotRunning /
  *    pinnedAgentredUnavailable）—— 结论 + 后果 + 至多一个出口。
  *  C 终态只读（deviceRevoked / loggedOut）—— 中性色，loggedOut 就地给「重新登录」。
  *
- * 仍然钉住此前那两条不变量：每个状态的文案互不相同（不折叠成同一个错误），
+ * 另有两条不变量：每个状态的文案互不相同（不折叠成同一个错误），
  * 状态不只靠颜色（每一档都有可见文字 + 图标）。
  */
 import { fireEvent, render, screen, within } from "@testing-library/react";
@@ -114,7 +114,7 @@ describe("状态横幅:三档形态", () => {
     expect(tierOf("loggedOut")).toBe("final");
   });
 
-  it("A 档与正常态一个字都不渲染——过程态不占内容区(决策 2)", () => {
+  it("A 档与正常态一个字都不渲染——过程态不占内容区", () => {
     for (const status of [
       "connected",
       "connecting",
@@ -161,7 +161,7 @@ describe("状态横幅:三档形态", () => {
     }
   });
 
-  it("B / C 两档走 role=alert + assertive(A 档已经不渲染,不再有 status 角色)", () => {
+  it("B / C 两档走 role=alert + assertive(A 档不渲染,没有 status 角色)", () => {
     for (const status of BANNER_STATUSES) {
       renderStatus(status);
       const root = bannerOf(status) as HTMLElement;
@@ -194,14 +194,14 @@ describe("状态横幅:三档形态", () => {
     expect(revoked).not.toContain("status-waiting");
   });
 
-  it("横幅吸顶:往下读一屏,输入框为什么灰着的解释还在(决策 3)", () => {
+  it("横幅吸顶:往下读一屏,输入框为什么灰着的解释还在", () => {
     renderStatus("machineOffline");
     expect((bannerOf("machineOffline") as HTMLElement).className).toContain(
       "sticky",
     );
   });
 
-  it("账号登出就地给「重新登录」,用的是早就写好、却从没被引用过的那个键", () => {
+  it("账号登出就地给「重新登录」,用的是 session.relogin 那个键", () => {
     renderStatus("loggedOut");
     const root = bannerOf("loggedOut") as HTMLElement;
     const link = within(root).getByRole("link", {
@@ -211,9 +211,8 @@ describe("状态横幅:三档形态", () => {
   });
 
   it("目标机不在时给「查看设备」,并且至多一个动作", () => {
-    // machineOffline 不在这里：它的出口已经统一成「新建一个会话」（见下一条）。
-    // 剩下这两档仍旧是「查看设备」——同一类「目标够不着」给了两种出路，是本轮
-    // 没裁的口子，记在这里而不是假装它不存在。
+    // machineOffline 不在这里：它的出口是「新建一个会话」（见下一条）。
+    // 剩下这两档是「查看设备」——同一类「目标够不着」给了两种出路。
     for (const status of [
       "desktopAppNotRunning",
       "pinnedAgentredUnavailable",
@@ -229,12 +228,11 @@ describe("状态横幅:三档形态", () => {
   });
 
   /**
-   * 「机器离线」这一档整个搬去了共享包（`MachineOfflineBanner`）：桌面端与本站
-   * 原本各画过一份，说的还不是同一件事——桌面端讲「为什么不会自动换机器」，本站
-   * 讲「历史还读得到、消息不会排队」。同一个用户在两端遇到同一件事得到两种解释，
-   * 所以正文取并集，住进包里。本站在这里只剩「按下去往哪走」。
+   * 「机器离线」这一档整个在共享包里（`MachineOfflineBanner`），两端对同一件事只有一种
+   * 解释：「为什么不会自动换机器」与「历史还读得到、消息不会排队」都在正文里。
+   * 本站在这里只管「按下去往哪走」。
    */
-  it("机器离线说的是包里那套并集文案,本站不再自留一份", () => {
+  it("机器离线说的是包里那套文案,本站不自留一份", () => {
     renderStatus("machineOffline", { machineName: "mac-mini" });
     const root = bannerOf("machineOffline") as HTMLElement;
     const body = within(root).getByTestId("status-banner-body").textContent!;
@@ -296,9 +294,8 @@ describe("状态横幅:三档形态", () => {
   });
 
   /**
-   * 最后在线用的是**相对**时间。此前横幅里是 `toLocaleString()` 的完整机器格式
-   * （`2026/8/21 14:32:07`），而同一屏别处的时间都是「3 小时前」——两套时间口径
-   * 并存，读者要自己换算。
+   * 最后在线用的是**相对**时间，与同一屏别处的「3 小时前」一致；用 `toLocaleString()` 的
+   * 完整机器格式（`2026/8/21 14:32:07`）的话两套时间口径并存，读者要自己换算。
    */
   it("最后在线跟随全站的相对时间口径,精确时刻挂在 title 上备查", () => {
     vi.useFakeTimers();
@@ -328,7 +325,7 @@ describe("状态横幅:三档形态", () => {
   });
 
   /**
-   * A 档搬去了详情头部（决策 2）。横幅不渲染它之后，这个指示器就是它唯一的落点：
+   * A 档归详情头部。横幅不渲染它，这个指示器就是它唯一的落点：
    * 少了它，「正在连接」这件事在屏幕上一个记号都没有。
    */
   describe("A 档:详情头部的连接指示", () => {
@@ -376,8 +373,8 @@ describe("状态横幅:三档形态", () => {
     });
 
     /**
-     * 这一条是本轮的由头：`connecting` 与 `reconnecting` 此前走的是横幅的
-     * destructive —— 每打开一条对话都要经过、几百毫秒后自己就好的状态被画成故障。
+     * `connecting` 与 `reconnecting` 不能走横幅的 destructive —— 每打开一条对话都要
+     * 经过、几百毫秒后自己就好的状态会被画成故障。
      */
     it("过程态不得用错误色:首连走 primary,重连走 status-waiting", () => {
       const cls = (status: SessionViewStatus) => {
@@ -529,10 +526,9 @@ describe("状态横幅:三档形态", () => {
 
   /**
    * 页面刚挂载那一段：`relayState` 的初值是 "disconnected"（`use-relay.ts`），
-   * 而 `/v1/devices` 还没回来，所以 `machineOnline` 还是 null。此前这两件事凑在
-   * 一起会走进 switch 的 default 判成 "lost" —— 于是**每一次打开任何一条对话**，
-   * 都先闪一条红色的「连接断了，已经不再自动重试」，横跨取设备 + 取中继票两个
-   * 往返。最刺眼的那一档警报变成了必经画面，红色因此贬值。
+   * 而 `/v1/devices` 还没回来，所以 `machineOnline` 还是 null。这两件事凑在
+   * 一起不能判成 "lost" —— 否则**每一次打开任何一条对话**，
+   * 都先闪一条红色的「连接断了，已经不再自动重试」，横跨取设备 + 取中继票两个往返。
    *
    * "lost" 的含义是「连过又放弃了」，那要求先知道机器是在线的。机器在不在线都
    * 还没问出来时，正确的说法是「还在连」。
@@ -701,8 +697,8 @@ describe("sessionView 纯函数(筛选 / 搜索 / 标题 / 状态点)", () => {
   it("matchesSessionFilter:unread=共享包 computeAttention 的 unread 那一档,本地不另写一遍", () => {
     // 判据不在这里：机器轴那一档在本地筛(那份清单是机器实时报的,没经过服务端),
     // 但它用的必须是**同一条**判定 —— 服务端 attentionExpr 与共享包 computeAttention
-    // 的 unread 那一档。此前这里自写了一遍 `updatedAt > lastReadAt`,于是同一批行在
-    // 机器轴与其余三个轴上筛出来的结果不一样。
+    // 的 unread 那一档。自写一遍 `updatedAt > lastReadAt` 的话,同一批行在
+    // 机器轴与其余三个轴上筛出来的结果会不一样。
     const unread = { lifecycleState: "idle", updatedAt: 200, lastReadAt: 100 };
     const read = { lifecycleState: "idle", updatedAt: 100, lastReadAt: 200 };
     const neverOpened = { lifecycleState: "idle", updatedAt: 200 };
@@ -733,8 +729,8 @@ describe("sessionView 纯函数(筛选 / 搜索 / 标题 / 状态点)", () => {
   });
 
   // 「未读」是 computeAttention 最弱的一档:在跑的、等你按的、跑挂的各有更强的理由,
-  // 都不算未读。这三条正是此前 chip 上那个数与列表里带「未读」记号的行对不上的来源
-  // —— 数把它们算了进去,行上写的却是 running / 等你处理 / 出错。
+  // 都不算未读。把它们算进去的话,chip 上那个数会与列表里带「未读」记号的行对不上
+  // —— 行上写的是 running / 等你处理 / 出错。
   it("matchesSessionFilter:更强的理由压过未读——在跑的、等你按的、跑挂的都不算", () => {
     const withNews = { updatedAt: 200, lastReadAt: 100 };
     expect(
@@ -819,7 +815,7 @@ describe("sessionView 纯函数(筛选 / 搜索 / 标题 / 状态点)", () => {
         t,
       ),
     ).toBe("Untitled conversation");
-    // 工作目录到不了本端，不再拼「— · 后端 · 状态」：统一叫「未命名对话」（H6）。
+    // 工作目录到不了本端，不拼「— · 后端 · 状态」：统一叫「未命名对话」。
     expect(
       sessionTitle(
         { title: "", cwd: "", backendType: "", lifecycleState: "weird" },
@@ -830,10 +826,7 @@ describe("sessionView 纯函数(筛选 / 搜索 / 标题 / 状态点)", () => {
 
   /**
    * 状态归哪一档只判一次（`toAgentStatus`），类名由包的 `statusConfig` 从那一档给出。
-   *
-   * 此前 `statusDotClass` 是同一套判定的第二个投影（判定 + 取色），靠「并排放着」
-   * 维持一致 —— 那不是机械保证。收掉它之后判定只剩 `toAgentStatus` 一处：等待/运行/
-   * 其余各自归位，「正在等输入」盖过生命周期。
+   * 等待/运行/其余各自归位，「正在等输入」盖过生命周期。
    */
   it("toAgentStatus:等待/运行/其余各自归位", () => {
     expect(
@@ -848,10 +841,8 @@ describe("sessionView 纯函数(筛选 / 搜索 / 标题 / 状态点)", () => {
   /**
    * 「上一轮跑挂了」在列表里必须说得出来。
    *
-   * 此前 agentred 无论那一轮怎么收的场都把会话落回 idle，跑挂与跑成功在列表里长得
-   * 一模一样；桌面端记了（AgentStatus="error"），但过线时编码成 `interrupted`，
-   * 而消费方对 interrupted 的纪律是不去 attach——跑挂一次就再也接不上实时流。
-   * `failed` 是这两件事共同的出路。
+   * 落回 idle 的话，跑挂与跑成功在列表里长得一模一样；编码成 `interrupted` 也不行，
+   * 消费方对 interrupted 的纪律是不去 attach——跑挂一次就再也接不上实时流。
    */
   it("failed:状态点是出错这一档，文字是它自己的说法", () => {
     expect(toAgentStatus({ lifecycleState: "failed" })).toBe("error");
@@ -869,10 +860,10 @@ describe("sessionView 纯函数(筛选 / 搜索 / 标题 / 状态点)", () => {
    *
    * wire 上这两个值是**两件事**（remote/wire 生命周期常量那一段说得很死）：`failed`
    * 是「上一轮的结局是错误」，`interrupted` 是「这条会话此刻接不回实时流」——后者
-   * 是 agentred 每次重启后所有非终态会话的**常态**（daemon.New 的 R10 整批标记），
-   * 不是任何一次故障。把它折进出错那一档的代价在联调机上量得到：重启一次，账号里
-   * 29 条对话在同一个 305 毫秒窗口里全变红且永不复原（`Mirror.Revive` 对仍是
-   * interrupted 的会话刻意不试接入），于是红色变廉价，真跑挂的那条没人再当回事。
+   * 是 agentred 每次重启后所有非终态会话的**常态**（daemon.New 的整批标记），
+   * 不是任何一次故障。把它折进出错那一档的话，重启一次账号里的对话会一起变红且永不
+   * 复原（`Mirror.Revive` 对仍是 interrupted 的会话刻意不试接入），红色变廉价，真跑挂
+   * 的那条没人再当回事。
    *
    * 桌面端的同一处判定就是这么分的（remote-devices/desktop-device-row 的
    * SessionLifecycleBadge）：`interrupted` 是中性徽标 + 它自己的文字，只有 `failed`
@@ -893,8 +884,7 @@ describe("sessionView 纯函数(筛选 / 搜索 / 标题 / 状态点)", () => {
 
 /**
  * token 数字的格式与桌面端 `chat.tsx` 的 `formatTokens` 逐档一致：同一个量在两端
- * 读出来必须是同一串字符（此前本站用 `Intl.NumberFormat` 显示 41,200，桌面端显示
- * 41.2k）。
+ * 读出来必须是同一串字符（41.2k，不是 `Intl.NumberFormat` 的 41,200）。
  */
 describe("formatTokens", () => {
   it("千位以下原样，不强行加单位", () => {
@@ -915,7 +905,7 @@ describe("formatTokens", () => {
 });
 
 /**
- * 上下文用量（2026-08-20 对话页 UI/UX 改版）。与桌面端
+ * 上下文用量。与桌面端
  * `chat-panel-context-usage.ts` 同一条判据：窗口 <=0 整块不显示，用量取最后一条
  * 报得出 totalInputTokens 的助手消息。
  */
@@ -991,10 +981,10 @@ describe("formatRelativeTime 的格式化器复用", () => {
   });
 });
 
-describe("设备已移除的横幅（spec 2026-11-30）", () => {
+describe("设备已移除的横幅", () => {
   const fp = `sha256:${"0123456789ab".padEnd(64, "c")}`;
 
-  it("标题是「<设备> 已移除」，正文按规格，出口只有「新建一个会话」", () => {
+  it("标题是「<设备> 已移除」，出口只有「新建一个会话」", () => {
     const onStartNew = vi.fn();
     renderStatus("deviceRevoked", {
       machineName: "build-box",

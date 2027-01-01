@@ -23,21 +23,17 @@ import (
 )
 
 // 这一批用例盯的是**失败的措辞**：共享代理判出「是哪一件事」（九种），控制台按种类
-// 决定说什么——六种各一张完整的页，三种一句话（规格
-// 2026-09-09-console-forward-failure-pages 决策 5/6，三张「目标连不上」见
-// 2026-09-21-port-forward-subdomain「失败的呈现」）。
+// 决定说什么——六种各一张完整的页，三种一句话。
 //
-// 判据是**种类**，不是状态码：上一轮那层按纯状态码嗅探的改写 writer 分不开「谁答的」，
-// 把被转发应用自己的 502 也改写掉了（Problem 1，有运行期截图）。所以这里的失败是让
+// 判据是**种类**，不是状态码：按纯状态码嗅探分不开「谁答的」，
+// 会把被转发应用自己的 502 也改写掉。所以这里的失败是让
 // 共享包**真的**判出来的：一条真的 protorpc.Conn，对面一个真的按领域码回绝 open 的
 // 设备，钩子按生产上那样装在 NewProxy 上。给一个已经贴好类别的假失败就等于把判据本身
 // 绕过去了。
 //
-// 上一轮这个包还兼着 /fw/ 那条路由的控制器（Forward），整条真实路由树的用例因此住在
-// internal/api/portforward/。规格 2026-09-21-port-forward-subdomain 决策 13 把 /fw/
-// 整条路径删掉，本包不再挂路由（见 portforward.go 的包注释）：这里因此改成直接把
-// portforwardhost.Proxy 当 http.Handler 调，不再经过任何 gin 路由树——钩子本身与路由
-// 无关，这样测反而更直接。
+// 本包不挂路由（见 portforward.go 的包注释）：这里直接把
+// portforwardhost.Proxy 当 http.Handler 调，不经过任何 gin 路由树——钩子本身与路由
+// 无关。
 
 // consoleURL 是这批用例里控制台的地址；renderFailure 是生产装配同一个构造出来的钩子。
 const consoleURL = "https://console.test"
@@ -141,7 +137,7 @@ func assertFailurePage(t *testing.T, rec *httptest.ResponseRecorder) string {
 	// 被转发应用自己那里。
 	assert.Contains(t, body, `href="`+consoleURL+`/devices"`, "缺「回到设备」这个出口")
 	// 不引外部资源：这一页的宿主是被转发的那个应用，拉不到控制台的静态资源也要能看。
-	// 判的是「加载」的形状——正文会点名映射的目标（规格「失败的呈现」），「回到设备」
+	// 判的是「加载」的形状——正文会点名映射的目标，「回到设备」
 	// 是一次导航，它们都不是加载。
 	for _, forbidden := range []string{`src=`, "<link", "url(", "<img", "<script"} {
 		assert.NotContains(t, body, forbidden, "失败页不得引入外部资源")
@@ -152,7 +148,7 @@ func assertFailurePage(t *testing.T, rec *httptest.ResponseRecorder) string {
 // ── 六种出页，三种出一句话 ──────────────────────────────────────────────
 
 // 这一条钉的是**种类到答复**那张表本身：九种一个不落，外加共享包将来长出的第十种。
-// 状态码原样照用共享包为该种类定的那一个（本轮不改任何一种失败的状态码）。
+// 状态码原样照用共享包为该种类定的那一个。
 func TestRenderFailure_GivenEachKind_ThenTheAnswerItsUserCanActOn(t *testing.T) {
 	for _, c := range []struct {
 		name     string
@@ -169,7 +165,7 @@ func TestRenderFailure_GivenEachKind_ThenTheAnswerItsUserCanActOn(t *testing.T) 
 		{
 			name: "映射已停用", kind: portforwardhost.FailureDisabled,
 			status: http.StatusForbidden, page: true,
-			// 指向控制台而不是桌面端：用户刚刚就是在控制台里停用的（Problem 2）。
+			// 指向控制台而不是桌面端：用户刚刚就是在控制台里停用的。
 			contains: []string{"已停用", "控制台的设备页", "启用"},
 		},
 		{
@@ -238,7 +234,7 @@ func TestRenderFailure_GivenEachKind_ThenTheAnswerItsUserCanActOn(t *testing.T) 
 }
 
 // 六张页说的是六件不同的事：区别必须在页面上说得出来，不然用户不知道该做哪一件。
-// 三张「目标连不上」共用同一个标题（规格「失败的呈现」：同一类，三种原因），但正文
+// 三张「目标连不上」共用同一个标题（同一类，三种原因），但正文
 // 必须彼此不同——这条钉的正是「共用标题不等于说的是同一件事」。
 func TestRenderFailure_TheSixPagesSayDifferentThings(t *testing.T) {
 	seen := map[string]portforwardhost.FailureKind{}
@@ -261,7 +257,7 @@ func TestRenderFailure_TheSixPagesSayDifferentThings(t *testing.T) {
 	}
 }
 
-// 「目标连不上」三张页把话说到具体的目标上（规格「失败的呈现」）：连接被拒说
+// 「目标连不上」三张页把话说到具体的目标上：连接被拒说
 // 「<目标> 上没有服务在监听」，名字解析失败说「设备解析不了 <主机>」，证书校验失败说
 // 「<目标> 的证书没有通过校验」并提示勾选「忽略证书错误」。目标是设备在回绝里说出的
 // 那一条（Failure.Target）；它来自用户自己的声明，写进 HTML 之前要转义。

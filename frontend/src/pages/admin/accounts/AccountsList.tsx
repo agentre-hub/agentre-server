@@ -64,7 +64,7 @@ function readPage(raw: string | null): number {
   return Number.isInteger(page) && page > 0 ? page : 1;
 }
 
-/** 「设备最后在线」（规格决策 16）：在线、相对时间、没有设备三种说法。 */
+/** 「设备最后在线」：在线、相对时间、没有设备三种说法。 */
 function LastOnline({ value }: { value: AccountLastOnline }) {
   const { t, i18n } = useTranslation();
   if (value.online) {

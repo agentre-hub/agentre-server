@@ -1,5 +1,5 @@
 /**
- * 写失败里**传输层**那一类该怎么说（规格 2026-11-25 F5、G2）。
+ * 写失败里**传输层**那一类该怎么说。
  *
  * `ApiTimeoutError` / `ApiUnavailableError` / fetch 自己的 TypeError 的 message 是给诊断看
  * 的英文原文（「request timed out after 15000ms: /v1/…」「non-JSON response (502): …」），

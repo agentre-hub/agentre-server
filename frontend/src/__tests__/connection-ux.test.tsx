@@ -1,5 +1,5 @@
 /**
- * 执行端连接的界面呈现（规格 2026-11-25 E1 / E4 / E5 去抖 / H5，对比稿 d2 B、v10 B）：
+ * 执行端连接的界面呈现：
  *   - 连不上约 20 秒：页头「连不上 · 立即重试」+ 页头下「下次自动重试 N 秒后」；19 秒连上不出现。
  *   - 401（signedOut）：只给重新登录，永不出重试。
  *   - 读不到这条对话的清单：退避重问；重连后重问；补齐失败说出来；断线清掉流式尾巴。
@@ -223,7 +223,7 @@ async function advance(ms: number) {
 
 const RETRY_CHIP = /can.t connect · retry now/i;
 
-describe("E1：约 20 秒连不上 → 页头「连不上 · 立即重试」+ 倒计时", () => {
+describe("约 20 秒连不上 → 页头「连不上 · 立即重试」+ 倒计时", () => {
   it("19 秒时连上了：从不出现；20 秒仍连不上：出现，点它立即重试", async () => {
     stubApi();
     stubClient();
@@ -288,7 +288,7 @@ describe("E1：约 20 秒连不上 → 页头「连不上 · 立即重试」+ �
   });
 });
 
-describe("E4：清单、补齐与流式尾巴", () => {
+describe("清单、补齐与流式尾巴", () => {
   it("读不到这条对话的清单：退避重问，答上来后失败提示收起", async () => {
     stubApi();
     let calls = 0;
@@ -377,11 +377,11 @@ describe("E4：清单、补齐与流式尾巴", () => {
   });
 });
 
-describe("H5：离线只留一处说明", () => {
+describe("离线只留一处说明", () => {
   it("手机页头离线只写「Offline」，不带「N 分钟前」", async () => {
     mockMobileViewport();
-    // 账号镜像里有这条对话的最后活动时间：此前页头会拿它写成「离线 · 3 分钟前」，
-    // 与机器最后在线的时间对不上（F12）。
+    // 账号镜像里有这条对话的最后活动时间：页头不能拿它写成「离线 · 3 分钟前」，
+    // 那与机器最后在线的时间对不上。
     stubApi({ ...deviceRow, online: false }, [
       {
         peer_fingerprint: "fp-1",
@@ -413,7 +413,7 @@ describe("细条位置：对话页的「网络不稳定」落在页头之下", (
   });
 });
 
-describe("E5：机器「不可达」去抖约 3 秒", () => {
+describe("机器「不可达」去抖约 3 秒", () => {
   const machine: DeviceItem = {
     id: 7,
     name: "mac",
@@ -535,7 +535,7 @@ describe("E5：机器「不可达」去抖约 3 秒", () => {
   });
 });
 
-describe("E1：首页页头副行", () => {
+describe("首页页头副行", () => {
   it("执行端连不上（去抖后）：副行写「执行端连不上」并保留机器在线数", async () => {
     mockMobileViewport();
     mockedApi.mockImplementation(async (path: string) => {
@@ -592,7 +592,7 @@ describe("E1：首页页头副行", () => {
   });
 });
 
-describe("E1：首页副行不依赖机器轴（账号级通道）", () => {
+describe("首页副行不依赖机器轴（账号级通道）", () => {
   function mountHome() {
     mockMobileViewport();
     mockedApi.mockImplementation(async (path: string) => {
@@ -666,7 +666,7 @@ describe("E1：首页副行不依赖机器轴（账号级通道）", () => {
   });
 });
 
-describe("H5：离线时只留底部只读带（手机）", () => {
+describe("离线时只留底部只读带（手机）", () => {
   const appDevice = { ...deviceRow, kind: "desktop", online: false };
 
   it("只读带写「最后在线 …」，手机上不再挂顶部横幅", async () => {

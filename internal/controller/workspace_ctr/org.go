@@ -12,7 +12,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 )
 
-// 组织面的写端点（规格 2026-08-18「server 端的组织管理面」）。
+// 组织面的写端点。
 //
 // 这一层只做两件事：把「这次请求提到了哪些键」翻成 service 要的 map，以及从鉴权
 // 上下文里取账号。**账号不来自请求体**——请求结构体里根本没有那个字段，跨账号因此
@@ -196,7 +196,7 @@ func (w *Workspace) DeleteAgent(
 		sync_entity.KindAgent, req.SyncID, nil)
 }
 
-// ---------- 项目（规格 2026-08-20「项目在 web 上成为一件可管理的事」）----------
+// ---------- 项目----------
 
 func (w *Workspace) CreateProject(
 	c *gin.Context, req *api.CreateProjectRequest,

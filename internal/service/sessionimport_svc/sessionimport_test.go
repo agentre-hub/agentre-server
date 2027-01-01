@@ -203,7 +203,7 @@ func TestListCandidates_AlreadyMirroredProviderSession_IsMarkedImported(t *testi
 	// 永远用不尽,直接再 EXPECT 一条是盖不住它的。
 	summaries := mock_agent_session_repo.NewMockSummaryRepo(gomock.NewController(t))
 	// 判重只关心 (provider 会话身份 → conversation_id) 这一对,而且只在这台机器名下 ——
-	// 两个条件都在查询里,不再把账号的全部摘要读回来自己筛。
+	// 两个条件都在查询里,不把账号的全部摘要读回来自己筛。
 	summaries.EXPECT().ListImportedProviderSessions(gomock.Any(), testUserID, testFingerprint).
 		Return(map[string]string{"prov-1": storedConversation}, nil).AnyTimes()
 	agent_session_repo.RegisterSummary(summaries)

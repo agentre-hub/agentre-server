@@ -13,7 +13,7 @@ import (
 )
 
 // FindByDeviceMapping 是幂等分配的第一步：已经存在的一行直接复用，不生成新的
-// 随机前缀（spec「分配前缀」：对同一个 (设备, 映射 id) 重复调用永远拿到同一个前缀）。
+// 随机前缀（对同一个 (设备, 映射 id) 重复调用永远拿到同一个前缀）。
 func TestFindByDeviceMapping_ReturnsTheExistingRow(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	r := NewLink()
@@ -45,8 +45,7 @@ func TestFindByDeviceMapping_MissingRowIsNilNil(t *testing.T) {
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
-// FindByPrefix 是 S4 的 Host 分发用来把前缀反查回 (账号, 设备, 映射 id) 的入口
-// （interfaces: 「S2: link repo FindByPrefix + ForwardURL(prefix)」）。
+// FindByPrefix 是 Host 分发用来把前缀反查回 (账号, 设备, 映射 id) 的入口。
 func TestFindByPrefix_ReturnsTheOwningRow(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	r := NewLink()

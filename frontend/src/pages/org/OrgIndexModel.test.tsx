@@ -25,7 +25,7 @@ function makeAgent(overrides: Partial<OrgAgentItem>): OrgAgentItem {
   };
 }
 
-describe("组织索引行尾型号（规格 2026-12-10）", () => {
+describe("组织索引行尾型号", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("zh-CN");
   });

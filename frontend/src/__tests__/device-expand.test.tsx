@@ -115,7 +115,7 @@ describe("device row expand", () => {
     expect(within(card).getByText("agentre-server")).toBeTruthy();
   });
 
-  // 界面（mockup 帧 47）：设备页展开一台 agentred 时多一节「对话」，给出条数、
+  // 设备页展开一台 agentred 时多一节「对话」，给出条数、
   // 等待处理数与「查看这台机器的对话」入口。条数与等待数要真去问那台机器。
   it("expanding an agentred row shows the conversation counts from that machine", async () => {
     mockedApi.mockImplementation(async (path) => {
@@ -316,7 +316,7 @@ describe("device row expand", () => {
     expect(calls).toBe(2);
   });
 
-  // R19 守卫：项目行只展示名字与「已配置」这个布尔事实。即便 API 响应里意外
+  // 项目行只展示名字与「已配置」这个布尔事实。即便 API 响应里意外
   // 带了路径字段，页面渲染出的文本也绝不能出现它。
   it("never renders a path value even if the detail response carries one", async () => {
     mockedApi.mockImplementation(async (path) => {
@@ -372,7 +372,7 @@ describe("device row expand", () => {
     });
 
     /*
-      手机上一行不再原地展开（规格 2026-11-05 决策 15）：点进独立详情页，项目数、
+      手机上一行不原地展开：点进独立详情页，项目数、
       在跑的对话、Agent 都在那一页上（devices-mobile.test.tsx）。行本身只剩一行名字。
     */
     it("has no in-place expand control; the row is a link into the detail page", async () => {

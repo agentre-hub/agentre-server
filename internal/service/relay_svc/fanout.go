@@ -342,7 +342,7 @@ func (s *relaySvc) fanoutFor(target Route) (*daemonFanout, bool) {
 //
 // 收尾按**指针**判等：重连期间旧 handler 的 detach 可能迟到，而那时新连接的分派器
 // 已经登记进来了 —— 按 Route 盲删会把新连接的分派器摘掉，那台机器上所有会话当场
-// 停止收帧。同一个坑帧总线的 Attach 也踩过，注释在那边。
+// 停止收帧。帧总线的 Attach 是同一个坑，注释在那边。
 func (s *relaySvc) registerFanout(target Route) func() {
 	fanout := newDaemonFanout(target, func(ctx context.Context, channelID string, frame []byte) error {
 		return s.forward(ctx, target, PeerDaemon, channelID, websocket.BinaryMessage, frame)

@@ -18,7 +18,7 @@ import { DEVICE_KIND_ICONS, deviceKindLabel } from "@/lib/deviceKind";
 /**
  * 授权批准那一步（`/device` 拿到的 pending 记录）已经知道的设备信息，
  * 靠 router state 带到这一屏——不落 URL、不落 storage，刷新或直接访问
- * 这条路由时天然拿不到，此时整块面板不渲染（决策 13）。
+ * 这条路由时天然拿不到，此时整块面板不渲染。
  *
  * `method` 只在从「添加设备」引导来时才有；CLI 直接打开的授权没有这个信息。
  */
@@ -84,7 +84,7 @@ export default function DeviceSuccess() {
   const method: AgentredInstallMethod = info?.method ?? "native";
 
   // 手机：一屏。紧凑步骤条 → 标题 → 一句正文 → 一张命令卡，「完成」钉底；
-  // 不再列设备卡、查看状态与重启两张卡。
+  // 不列设备卡、查看状态与重启两张卡。
   if (mobile) {
     return (
       <AuthLayout
@@ -138,7 +138,7 @@ export default function DeviceSuccess() {
   return (
     <AuthLayout>
       <div className="flex w-full max-w-[28rem] flex-col items-center gap-6 rounded-2xl bg-sheet p-6 text-center shadow-overlay sm:p-10">
-        {/* agentred 的引导次序：步骤条 → 标题 + 一句正文 → 命令卡（规格 W1）。 */}
+        {/* agentred 的引导次序：步骤条 → 标题 + 一句正文 → 命令卡。 */}
         {finishService && (
           <div className="w-full overflow-hidden rounded-lg bg-field-fill text-left">
             <GuideStepRail

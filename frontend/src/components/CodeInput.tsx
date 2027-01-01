@@ -13,7 +13,7 @@ import { cn } from "@agentre-hub/agentre-ui";
 import { CODE_LENGTH, parseUserCode, sanitize } from "@/lib/userCode";
 
 /**
- * 六格设备码输入（画板 06）。
+ * 六格设备码输入。
  *
  * 六个真实的 input，不是一个伪装成六格的输入框：屏幕阅读器要能逐位念出
  * 「第几位」，移动端软键盘要能一格一格地退，浏览器的短信验证码自动填充
@@ -217,7 +217,7 @@ export default function CodeInput({
             onFocus={(e) => e.currentTarget.select()}
             className={cn(
               // 移动端 390 宽下六个 54px 的格子放不下，所以格子等分伸缩、
-              // 上限锁在画板的 54px：够宽时就是画板的 54×66 并整排居中，
+              // 上限锁在 54px：够宽时就是 54×66 并整排居中，
               // 窄屏自动缩小。min-w-0 是必须的，否则 flex 项不肯缩到内容以下，
               // 整排会顶出横向滚动条。
               "h-14 min-w-0 max-w-[54px] flex-1 rounded-md text-center font-mono text-[22px] font-semibold text-foreground outline-none",

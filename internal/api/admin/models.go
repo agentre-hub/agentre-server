@@ -6,7 +6,7 @@ import (
 	"github.com/agentre-hub/agentre/pkg/usagekit"
 )
 
-// 模型资料的后台接口（规格 2026-12-22-token-usage「管理后台 · 模型」）。
+// 模型资料的后台接口。
 //
 // 单价单位是美元 / 百万 token；留空的缓存格是 null，按输入价计。日期一律 YYYY-MM-DD。
 // version 不透明：写请求原样带回列表给出的那个值，别人先保存过就答 409。

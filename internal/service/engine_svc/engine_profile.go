@@ -17,7 +17,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 )
 
-// 引擎配置（kind=engine_profile，规格 2026-11-25「组织成员与执行位置解耦」决策 2）是账号级的配置：
+// 引擎配置（kind=engine_profile）是账号级的配置：
 // 按 sync_id 寻址、类型不可改，永远至多一份带「账号默认」标记。每设备的 CLI 路径
 // 自成 device_cli_path（device_cli_path.go）。
 //

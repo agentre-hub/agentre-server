@@ -6,7 +6,7 @@ import (
 	"github.com/agentre-hub/agentre/pkg/syncwire"
 )
 
-// 设备情况上报(规格 2026-11-25「设备情况上报」)的三个端点。线上结构归共享 module
+// 设备情况上报的三个端点。线上结构归共享 module
 // pkg/syncwire 所有,本包只留带 mux.Meta 的路由信封;路径与 syncwire 的常量逐字对上
 // (facts_test.go 守着)。
 

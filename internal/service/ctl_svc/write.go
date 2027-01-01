@@ -24,7 +24,7 @@ import (
 )
 
 // write 先对照当前数据算出变更清单，再（非预览时）经现有服务落库。审批不在这里：
-// agentred 在拥有会话的那一端出卡，批准后才调过来（决策 4），所以这里直接执行。
+// agentred 在拥有会话的那一端出卡，批准后才调过来，所以这里直接执行。
 func (s *ctlSvc) write(
 	ctx context.Context, caller Caller, req *agentrewire.CtlWriteRequest, preview bool,
 ) (*agentrewire.CtlWriteResponse, error) {

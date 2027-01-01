@@ -12,8 +12,8 @@ const TRIGGER_TESTID = "composer-reasoning-effort";
  * 输入框底栏右侧那颗「思考力度」控件。会话详情与「还没发第一句」的草稿共用同一个 ——
  * 与旁边的模型 pill 同一条理由：第一句和第二句该是同一件事。
  *
- * 视图、六档词表、有效档位的合成与 no-op 判据整个住在共享包里（规格 2026-09-01
- * 决策 8）；这里只把宿主手上的东西喂进去：会话行上的值、引擎配置那一档、一个回调，
+ * 视图、六档词表、有效档位的合成与 no-op 判据整个住在共享包里；这里只把宿主手上的东西喂进去：会话行
+ * 上的值、引擎配置那一档、一个回调，
  * 外加双写的结果如实说一句。
  */
 export default function SessionReasoningEffortControl({
@@ -42,7 +42,7 @@ export default function SessionReasoningEffortControl({
   /** `"chip"` = 手机新建对话页按钮行里的一颗。 */
   appearance?: "chip";
 }) {
-  // 弹层在手机上是浮层：系统返回先关它、停在原页（D1）。包不对外报开关，认触发器。
+  // 弹层在手机上是浮层：系统返回先关它、停在原页。包不对外报开关，认触发器。
   const [root, setRoot] = useState<HTMLElement | null>(null);
   useTriggerBackDismiss(root, TRIGGER_TESTID);
   return (

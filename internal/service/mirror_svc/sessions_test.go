@@ -24,8 +24,8 @@ type fakeSaves struct {
 	rows []agent_session_entity.SessionSave
 
 	// listByUserCalls 数的是「读整个账号名单」被调用了几次——按机器取范围的路径
-	// (Begin、releaseEmptyMachines 等) 改用 ListConversationIDsByMachine 之后,
-	// 这个数字不该再随它们的调用次数往上走(要求 9)。
+	// (Begin、releaseEmptyMachines 等) 走 ListConversationIDsByMachine,
+	// 这个数字不该随它们的调用次数往上走。
 	listByUserCalls int
 
 	// deadlineMachineLists 数带着截止时间的 ListConversationIDsByMachine 调用:请求路径
@@ -119,7 +119,7 @@ func (f *fakeSaves) listByUserCallCount() int {
 }
 
 // resetListByUserCalls 清零那个计数器，供只想看「接下来这一步」触发了几次的用例用
-// ——Reconcile 主循环那次账号级读取是有意保留的（决策见 reconcile.go），不该混进
+// ——Reconcile 主循环那次账号级读取是有意保留的（见 reconcile.go），不该混进
 // releaseEmptyMachines 那一段的计数里。
 func (f *fakeSaves) resetListByUserCalls() {
 	f.mu.Lock()
@@ -287,10 +287,10 @@ func TestBegin_SavedConversationOnOnlineMachine_StartsMirroringIt(t *testing.T) 
 // session.list 也照样报回来);When 保存路径要求镜像开始;Then 它照样被镜像下来,
 // 且落在**发起端**那把身份键上。
 //
-// 此前这条永远进不来:名单里那一列既当「去连哪台机器」又当身份键的 owner 那一半,
-// 而这两者对 web 派发根本不是同一个值 —— Sync 的 wanted 判定于是永远不相等,每一轮
-// 巡检都把它当成「你没保存过的、别人的对话」跳过去。用户那一侧看到的是:对话在机器
-// 上真的建起来了、账号里也真的保存了,左栏却一行都没有。
+// 名单里那一列是「去连哪台机器」,不能兼作身份键的 owner 那一半:
+// 这两者对 web 派发根本不是同一个值 —— Sync 的 wanted 判定会永远不相等,每一轮
+// 巡检都把它当成「你没保存过的、别人的对话」跳过去,对话在机器
+// 上建起来了、账号里也保存了,左栏却一行都没有。
 func TestBegin_WebDispatchedConversation_MirroredUnderItsInitiator(t *testing.T) {
 	const browser = "991b9464868dfb6340bd09eeef14f196"
 	rig := newResidentRig(t)
@@ -310,8 +310,7 @@ func TestBegin_WebDispatchedConversation_MirroredUnderItsInitiator(t *testing.T)
 
 // Given 账号在很多台机器上存了对话,这次保存只涉及其中一台;When 保存路径要求镜像
 // 开始;Then 它按机器取这台机器上的名单(ListConversationIDsByMachine),一次都不
-// 读整个账号的保存名单——请求路径上每一次保存都不该为了一台机器把全账号名单扫一遍
-// （要求 9）。
+// 读整个账号的保存名单——请求路径上每一次保存都不该为了一台机器把全账号名单扫一遍。
 func TestBegin_DoesNotListTheWholeAccount(t *testing.T) {
 	rig := newResidentRig(t)
 	saves := newFakeSaves(
@@ -398,7 +397,7 @@ func TestDeleteOnMachine_OnlineMachine_SendsSessionDelete(t *testing.T) {
 }
 
 // Given 那台机器现在联系不上;When 把删除传过去;Then 报「机器离线」——
-// 调用方据此留一条待办,等它回来补删(决策 6)。
+// 调用方据此留一条待办,等它回来补删。
 func TestDeleteOnMachine_MachineOffline_ReportsOffline(t *testing.T) {
 	rig := newResidentRig(t)
 	newFakeSaves()
@@ -431,7 +430,7 @@ func TestDeleteOnMachine_MethodNotFound_PreservesProtocolError(t *testing.T) {
 // Given 一台机器上压着两条删除待办、别的机器上也有一条,而这台机器上还有一条已经
 // 镜像下来的对话;
 // When 这台设备被撤销,连带清理跑过来;Then 只有这台机器上的待办没了 —— 它已经不归
-// 这个账号管,那些指令永远执行不了(决策 7);别的机器一条都不许动,而**账号里那条
+// 这个账号管,那些指令永远执行不了;别的机器一条都不许动,而**账号里那条
 // 对话原封不动地留着**:摘要与转录都读得到,它只是从此只读。
 func TestPurgeMachineDeleteTodos_ClearsTodosOfThatMachineAndKeepsItsConversations(t *testing.T) {
 	rig := newResidentRig(t)
@@ -463,8 +462,8 @@ func TestPurgeMachineDeleteTodos_ClearsTodosOfThatMachineAndKeepsItsConversation
 // 而这台机器现在回来了;
 // When 巡检补做待办;Then 两条都被送到那台机器上删掉,待办随之勾掉。
 //
-// 没有这一步,「删了就是删了」在**最常见的那个情形**下只兑现一半:本轮删除的主场景
-// 恰恰是机器离线(决策 6 就是为它才允许先删 server 那份),而待办要是没人重放,
+// 没有这一步,「删了就是删了」在**最常见的那个情形**(机器离线)下只兑现一半:
+// 待办要是没人重放,
 // 执行端上那一份就永远留着。
 func TestReplayPendingDeletes_MachineBack_DeletesOnPeerAndClearsTodos(t *testing.T) {
 	rig := newResidentRig(t)
@@ -651,7 +650,7 @@ func TestBegin_SaveLandsOnAnotherReplica_OwnerPicksItUpAtOnce(t *testing.T) {
 //
 // 非属主副本只摘得到自己那条连接(Supervisor.forgetSession 在 B 上是个 no-op),而 A
 // 那个仍然活着的 follower 名单里还留着这条对话:下一帧照常落库,用户刚删掉的东西
-// 悄悄回来 —— 决策 2 的隐私边界正是破在这里。
+// 悄悄回来 —— 隐私边界正是破在这里。
 func TestPurge_DeleteLandsOnAnotherReplica_OwnerStopsMaterializingIt(t *testing.T) {
 	rig := newResidentRig(t)
 	newFakeSaves(saved(testUserID, testMachine, conv42))
@@ -679,7 +678,7 @@ func TestPurge_DeleteLandsOnAnotherReplica_OwnerStopsMaterializingIt(t *testing.
 		200*time.Millisecond, 5*time.Millisecond, "摘掉之后的实时帧一个字都不该再落库")
 }
 
-// ── 常驻循环兑现提示时的库调用同样带 Config.CallTimeout 截止（要求 14）────────────
+// ── 常驻循环兑现提示时的库调用同样带 Config.CallTimeout 截止 ────────────────────
 //
 // 提示与实时帧、重同步同跑在常驻循环那一条 goroutine 上,而循环的 ctx 永不到期:兑现
 // 提示时一次网络黑洞式的慢库调用,会把这条循环连同连接池里的一个连接一起拖到 TCP

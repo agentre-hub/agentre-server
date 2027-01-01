@@ -46,7 +46,7 @@
       // 主题在首帧之前定下（与应用同一个偏好 agentre.theme：light / dark / system），
       // 启动壳因此一开始就是对的深浅色；ThemeProvider 起来后写的是同一套 class。
       //
-      // 启动壳的形状也在这里定（规格 L2、L3、L4）：壳要和**这次要打开的那一页**同形，
+      // 启动壳的形状也在这里定：壳要和**这次要打开的那一页**同形，
       // 而这只能看地址——身份与数据都在 IndexedDB 里，同步读不到。路由表与 App.tsx
       // 对齐（React Router 不分大小写）：
       //   home  首页（/home），根地址也去那里
@@ -78,11 +78,6 @@
 
         var path = (location.pathname || "/").toLowerCase();
         var at = path.length > 1 ? path.replace(/\/+$/, "") : path;
-        // 旧首页的地址转去首页，带视图的转去完整统计（App.tsx 的 LegacyOverviewRedirect）。
-        if (at === "/overview")
-          at = /[?&]view=(tokens|bill|prices)(&|$)/.test(location.search)
-            ? "/home/stats"
-            : "/home";
         var stats = at === "/home/stats";
         var shape = "plain";
         if (at === "/" || at === "/home") shape = "home";
@@ -151,7 +146,7 @@
       })();
     </script>
     <!--
-      启动壳的样式（规格 2026-11-25 决策 B2）。颜色是共享包 tokens.css 里同名 token 的
+      启动壳的样式。颜色是共享包 tokens.css 里同名 token 的
       抄本——这一段在应用样式表到达之前就要画出来，用不了 Tailwind；pwa-install.test.ts
       逐个对回包里的值，除 :root / .dark 两块之外不许出现色值字面量。
     -->
@@ -572,7 +567,7 @@
       .boot-desk {
         display: none;
       }
-      /* 桌面宽度（规格 L4）：外框色上的侧栏 + 内容页，对话页多一列索引（宽度跟着拖过的
+      /* 桌面宽度：外框色上的侧栏 + 内容页，对话页多一列索引（宽度跟着拖过的
          宽度）；首页在内容页里再画几块；公开页只铺外框色。 */
       @media (min-width: 768px) {
         #boot-shell {
@@ -710,7 +705,7 @@
   </head>
   <body>
     <!--
-      启动壳（规格 2026-11-25 决策 B2、L1–L5，审计 W31）：与这次要打开的那一页同形的骨架，
+      启动壳：与这次要打开的那一页同形的骨架，
       HTML 一到就画，不等脚本。它在 #root 之外、盖在上面，应用第一屏画出来之前一直
       留着——「加载中…」占位、切出去的页还没取到时的空白都被它盖住，不会闪一下再空。
       8 秒仍没起来，底部出一行「网络较慢，仍在加载…」。撤掉它的判据在下面的脚本里。

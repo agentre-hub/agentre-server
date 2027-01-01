@@ -2,7 +2,7 @@
 /*
  * Agentre web console 的 service worker（classic，非 module）。
  *
- * 规格 2026-11-25 决策 B1、B3。应用的身份与列表已经存在本机（任务 10 的本地存储），
+ * 应用的身份与列表已经存在本机，
  * 有外壳就能在没网时打开；这份 SW 因此把外壳做成缓存优先：
  *
  * - 外壳（index.html）缓存优先。所有应用路由回的都是同一份 index.html，缓存在同一个
@@ -21,7 +21,7 @@
  * - API 与 /v1/ 一律不碰，也绝不缓存 JSON；账号中继是 WebSocket，SW 不拦截它。
  */
 
-// 换缓存策略就换一个新名字，旧缓存由 activate 清掉（v1 是 network-first 那一代）。
+// 换缓存策略就换一个新名字，旧缓存由 activate 清掉。
 const CACHE = "agentre-static-v2";
 const KEEP = [CACHE];
 const OFFLINE_URL = "/offline.html";

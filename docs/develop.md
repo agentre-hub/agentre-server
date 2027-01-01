@@ -108,16 +108,13 @@ A migration that has shipped is never edited. `migrations/migrations.go` holds
 `migrationList()`; new entries go at the **end**. To correct an earlier migration, add a
 patch migration. Prefer native SQL for DDL.
 
-The first release starts from four baseline migrations, one per domain — account
-(`202612010101`), device (`202612010102`), sync (`202612010103`) and session
-(`202612010104`) — merged once from the twelve earlier time-ordered migrations; an empty
-database ends up with exactly the schema that chain produced. Until the first release is
-deployed the baselines may still be edited: the first version has one schema, so new
-tables and columns go into them. From the first deployed release on they are frozen like
-any other migration and every change is a patch migration. Their DDL is plain
-`CREATE TABLE` with no `IF NOT EXISTS`, and the very first statement creates `users`: a
-server started against a pre-baseline database therefore fails on that first statement
-and changes nothing. The code does not detect, convert or clear old databases.
+The schema is one file per domain: account, device, sync, session, app shares, review,
+automation, usage and plugin. Each creates its final tables directly, with no `ALTER` chain
+and no backfill. Until the first release is deployed they may still be edited, and new tables
+and columns go into the file of their domain; a database that already ran that file then needs
+the change applied by hand or has to be recreated. From the first deployed release on they are
+frozen and every change is a patch migration. Every `CREATE TABLE` says `IF NOT EXISTS`: MySQL
+DDL is not transactional, so a migration interrupted halfway has to be able to run again.
 
 A patch migration's DDL states `ALGORITHM` and `LOCK` explicitly so MySQL cannot silently
 fall back to a blocking table copy. For generated columns, prefer `VIRTUAL`: adding it can

@@ -93,7 +93,7 @@ func (d ownedDevices) OwnedDevice(context.Context, int64, int64) (*device_entity
 	return &device_entity.Device{}, nil
 }
 
-// S4：设备凭据背后的连接跟着设备走。设备 access token 不在 Redis 里留任何痕迹，撤销的
+// 设备凭据背后的连接跟着设备走。设备 access token 不在 Redis 里留任何痕迹，撤销的
 // 事实只落在库里的设备状态上，所以复查问的是「这台设备还归这个账号在用吗」：不再可用
 // （撤销、删号）就断开；库判不出来就不断开——那只是一次早已生效的撤销的收尾。
 func TestWatch_DeviceCredentialFollowsTheDevice(t *testing.T) {

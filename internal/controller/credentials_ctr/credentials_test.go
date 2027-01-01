@@ -38,7 +38,7 @@ func newIntrospectServer(t *testing.T, quota int64) *httptest.Server {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	testutils.Redis(t)
-	// 按账号的限流配额从运行设置读（规格 2026-12-03 决策 9），配置文件里没有这项。
+	// 按账号的限流配额从运行设置读，配置文件里没有这项。
 	setIntrospectQuota(t, quota)
 	auth_svc.SetDefault(auth_svc.New(redis.Default(), session.New(redis.Default())))
 	testMux := muxtest.NewTestMux()
@@ -129,7 +129,7 @@ func issueRelayTicket(t *testing.T, server *httptest.Server, accountID int64) st
 	return envelope.Data.AccessToken
 }
 
-// S5 同账号：设备 access token 核验出完整身份与剩余有效期。
+// 同账号：设备 access token 核验出完整身份与剩余有效期。
 func TestIntrospect_DeviceToken_SameAccount_ReturnsIdentity(t *testing.T) {
 	server := newIntrospectServer(t, 100)
 	caller := bearertest.Issue(device_svc.Principal{AccountID: 7, DeviceID: 1, Kind: "desktop", PeerFingerprint: "caller-pfp", Handle: "1"})
@@ -149,7 +149,7 @@ func TestIntrospect_DeviceToken_SameAccount_ReturnsIdentity(t *testing.T) {
 }
 
 // 个人 token 核验出 personal_token 形态、它被授予的范围、名字与它自己的对端指纹（不是
-// 创建它的那台设备的）：agentred 据此在 relay RPC 上按范围裁决（规格 2026-11-25 决策 16）。
+// 创建它的那台设备的）：agentred 据此在 relay RPC 上按范围裁决。
 func TestIntrospect_PersonalToken_ReturnsKindScopesAndName(t *testing.T) {
 	server := newIntrospectServer(t, 100)
 	caller := bearertest.Issue(device_svc.Principal{AccountID: 7, DeviceID: 1, Kind: "agentred", PeerFingerprint: "caller-pfp", Handle: "1"})
@@ -203,7 +203,7 @@ func TestIntrospect_ValidTokenWithUnderASecondLeft_ReportsOneSecondNotZero(t *te
 	assert.Equal(t, int64(1), decodeIntrospect(t, resp).Data.ExpiresIn)
 }
 
-// S5 同账号：中继票据（浏览器 relay_client）核验出 device_id=0、kind=relay_client。
+// 同账号：中继票据（浏览器 relay_client）核验出 device_id=0、kind=relay_client。
 func TestIntrospect_RelayTicket_SameAccount_ReturnsIdentity(t *testing.T) {
 	server := newIntrospectServer(t, 100)
 	caller := bearertest.Issue(device_svc.Principal{AccountID: 7, DeviceID: 1, Kind: "desktop", Handle: "1"})
@@ -219,7 +219,7 @@ func TestIntrospect_RelayTicket_SameAccount_ReturnsIdentity(t *testing.T) {
 	assert.InDelta(t, 120, envelope.Data.ExpiresIn, 5)
 }
 
-// S5 同账号：server 自用（镜像/端口转发）凭据同样核验得出，kind=server_mirror。
+// 同账号：server 自用（镜像/端口转发）凭据同样核验得出，kind=server_mirror。
 func TestIntrospect_ServerMirrorCredential_SameAccount_ReturnsIdentity(t *testing.T) {
 	server := newIntrospectServer(t, 100)
 	caller := bearertest.Issue(device_svc.Principal{AccountID: 7, DeviceID: 1, Kind: "desktop", Handle: "1"})
@@ -235,7 +235,7 @@ func TestIntrospect_ServerMirrorCredential_SameAccount_ReturnsIdentity(t *testin
 	assert.Equal(t, "server-mirror:a", envelope.Data.PeerFingerprint)
 }
 
-// S5 跨账号：核验出的账号与调用方不同——统一答无效，不透出「这令牌其实属于别的账号」。
+// 跨账号：核验出的账号与调用方不同——统一答无效，不透出「这令牌其实属于别的账号」。
 func TestIntrospect_CrossAccountDeviceToken_ReturnsInvalidCode(t *testing.T) {
 	server := newIntrospectServer(t, 100)
 	caller := bearertest.Issue(device_svc.Principal{AccountID: 7, DeviceID: 1, Kind: "desktop", Handle: "1"})

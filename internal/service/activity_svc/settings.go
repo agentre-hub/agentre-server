@@ -20,7 +20,7 @@ import (
 // 按摘要数它会凭空少掉一条，而那一条正是用户此刻最想确认还在不在的。
 //
 // 这里只要一个数字，因此是一次计数查询（CountByUser），不是读回整张名单再 len()——
-// 后者是一次没人要求的全表扫描（要求 9）。
+// 后者是一次没人要求的全表扫描。
 func (s *activitySvc) Settings(ctx context.Context, userID int64) (SettingsView, error) {
 	settings, err := user_repo.Settings().Get(ctx, userID)
 	if err != nil {

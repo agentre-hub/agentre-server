@@ -1,11 +1,11 @@
 /**
- * 管理后台 · 账号动作（规格「账号」）：封禁 / 解封 / 退出所有登录。
+ * 管理后台 · 账号动作：封禁 / 解封 / 退出所有登录。
  *
  * 覆盖：自己与管理员两种禁用原因、封禁带原因发出的请求体与成功后的刷新（详情与
  * 列表那一行）、解封、别人账号的「退出所有登录」与自己账号的「退出其它登录」、
  * 以及服务端 403 业务码就地显示在仍然打开的确认框里。
  *
- * 数据全部虚构；网络层用 fetch 桩，响应形状与 task 18 / task 20 的接口一致。
+ * 数据全部虚构；网络层用 fetch 桩，响应形状与真实接口一致。
  */
 import {
   fireEvent,
@@ -298,7 +298,7 @@ describe("admin account actions", () => {
     expect(toastSuccess).toHaveBeenCalledWith("Banned Bob Stone");
   });
 
-  // 规格「账号」：不能做的操作显示为禁用并就地写原因。封禁已经结束了它的全部登录。
+  // 不能做的操作显示为禁用并就地写原因。封禁已经结束了它的全部登录。
   it("Given a banned account, Then sign-out is disabled with the reason that the ban already did it", async () => {
     await openAccount(profile({ status: "banned" }));
 

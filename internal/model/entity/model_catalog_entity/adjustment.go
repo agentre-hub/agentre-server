@@ -1,5 +1,5 @@
 // Package model_catalog_entity 是管理员对模型资料（官方价与上下文长度）的调整
-// （model_catalog_adjustments，规格 2026-12-22-token-usage「管理后台 · 模型」）。
+// （model_catalog_adjustments）。
 // 随程序自带的初始资料不落库：没调整过的一项跟随正在运行的版本，库里只有后台动过的部分。
 package model_catalog_entity
 

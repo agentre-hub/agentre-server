@@ -10,10 +10,10 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/sync_entity"
 )
 
-// ── 单条隔离：一条坏行不再把整批拒掉 ────────────────────────────────────────
+// ── 单条隔离：一条坏行不把整批拒掉 ──────────────────────────────────────────
 
 // 整批拒是一个永久性的堵：桌面端整批失败时一行都不出队，同一批下一轮再发、再被
-// 同一条拒掉，那台机器的上行队列从此不动——连带 R6 的删除也传不出去。
+// 同一条拒掉，那台机器的上行队列从此不动——连带删除也传不出去。
 func TestPush_GivenOnePoisonItem_ThenOnlyThatOneIsRejected(t *testing.T) {
 	convey.Convey("一批里混进一条坏行", t, func() {
 		convey.Convey("对象类型不属于同步组", func() {
@@ -84,7 +84,7 @@ func TestPush_GivenOnePoisonItem_ThenOnlyThatOneIsRejected(t *testing.T) {
 	})
 }
 
-// R5 要「追回被覆盖的那一版」，追回的对象只能是**被覆盖掉的正文**。它只在 server
+// 要「追回被覆盖的那一版」，追回的对象只能是**被覆盖掉的正文**。它只在 server
 // 手上：上行端手上那一份是覆盖别人的那一份。冲突应答因此把它一并带回去。
 func TestPush_GivenConflict_ThenCarriesTheOverwrittenPayload(t *testing.T) {
 	convey.Convey("冲突应答带回被覆盖的正文", t, func() {
@@ -109,11 +109,11 @@ func TestPush_GivenConflict_ThenCarriesTheOverwrittenPayload(t *testing.T) {
 	})
 }
 
-// ── R6a 的 30 天窗口量的是「游标追平」，不是「最近联系过」 ────────────────────
+// ── 重同步的 30 天窗口量的是「游标追平」，不是「最近联系过」 ───────────────────
 
-// 上行不刷新窗口：只会推、从不消费的设备正是 R6a 要拦的那一类。
+// 上行不刷新窗口：只会推、从不消费的设备正是这个窗口要拦的那一类。
 func TestPush_ThenDoesNotRefreshTheResyncWindow(t *testing.T) {
-	convey.Convey("上行不刷新 R6a 的窗口", t, func() {
+	convey.Convey("上行不刷新重同步窗口", t, func() {
 		ctx, m, svc := setupSyncTest(t)
 		onlineDevice(m)
 		expectTx(m)

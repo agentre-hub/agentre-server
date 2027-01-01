@@ -14,7 +14,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 )
 
-// 供应商 key 的应用层加密（规格 2026-11-25「凭据 › server」）在这一层是两道边界：
+// 供应商 key 的应用层加密在这一层是两道边界：
 // 读出一行 llm_provider 时解开（openProviderPayload），写回之前加密
 // （sealProviderPayload）。中间的一切——providerDoc 的键合并、掩码尾四位、掩码占位符
 // 的识别——都只见明文，与加密之前一字不差。密文绑定在（账号, 供应商同步标识）上。

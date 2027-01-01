@@ -1,5 +1,5 @@
 /**
- * 手机上的「步骤」进历史（规格 2026-11-25 D2）：添加设备的各步骤有自己的历史项，
+ * 手机上的「步骤」进历史：添加设备的各步骤有自己的历史项，
  * 系统返回回到上一步、最后回到列表；从界面（✕）关闭则把压进去的几条一并退掉，
  * 历史不会越点越长。用 MemoryRouter 的 navigate(-1) 当「系统返回」。
  */
@@ -77,7 +77,7 @@ const stepOf = () =>
   screen.getByTestId("add-device-step-body").querySelector("h2, h3, p")
     ?.textContent;
 
-describe("添加设备各步骤进历史（D2）", () => {
+describe("添加设备各步骤进历史", () => {
   it("系统返回逐步回到上一步，第 1 步再返回回到列表而不是离开设备页", async () => {
     setViewport(true);
     renderGuide();

@@ -15,7 +15,7 @@ import (
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
-// ── 供应商「谁能连到」（规格 2026-11-25 决策 14、凭据 › agentred：按需租用）──────────────
+// ── 供应商「谁能连到」──────────────────────────────────────────────────────
 //
 // 控制台读写同一份 llm_provider 载荷里的 reach。收窄时已经发出的租约随之
 // 作废（判据 ProviderLeaseRevocation，与桌面端同步上行同一份）；列表里只能是本账号存活的

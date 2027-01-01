@@ -86,7 +86,7 @@ function ListSkeleton() {
 }
 
 /**
- * 管理后台 · 模型（规格 2026-12-22-token-usage「管理后台 · 模型」）：官方价与上下文
+ * 管理后台 · 模型：官方价与上下文
  * 长度。匹配、价格选取与「会不会改旧账」都问服务端，页面不自己算。
  */
 export default function Models() {

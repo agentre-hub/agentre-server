@@ -8,11 +8,9 @@ import PageTitle from "@/components/PageTitle";
 import { useIsMobile } from "@/components/use-is-mobile";
 
 /**
- * 终态页：用户主动拒绝了这次设备授权（决策 9）。
- * 中性收尾，不用 destructive 色——这是用户自己的选择，不是一次报错
- * （spec「失败路径」原话：「这一屏是中性收尾，不使用 destructive 色」；
- * 画板 18 的那张缩略卡画的是红圈，以 spec 为准）。导航到这条路由由 /device
- * 的拒绝流程负责，本任务只落地这条路由本身能不能独立打开、独立工作。
+ * 终态页：用户主动拒绝了这次设备授权。
+ * 中性收尾，不用 destructive 色——这是用户自己的选择，不是一次报错。
+ * 导航到这条路由由 /device 的拒绝流程负责，这一页要能独立打开、独立工作。
  */
 export default function DeviceDenied() {
   const { t } = useTranslation();

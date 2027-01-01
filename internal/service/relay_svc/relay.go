@@ -121,7 +121,7 @@ type Route struct {
 	InstanceID  string
 	// ConnID 标识 daemon 的**这一条** websocket，每次 PrepareDaemon 现取一个。
 	//
-	// 在线态原本只答得出「这台机器在线吗」，答不出「还是不是原来那条连接」。而
+	// 在线态只答得出「这台机器在线吗」，答不出「还是不是原来那条连接」。而
 	// daemon 侧的虚拟通道连同它的鉴权状态都活在那条链路上，链路一换就都没了：中继
 	// 按指纹寻址，旧通道 id 的帧照样投给新接上的那条 websocket，daemon 对没见过的
 	// 通道 id 新建一条**未鉴权**通道，于是那条通道上的 session.* 从此一律
@@ -159,8 +159,8 @@ type RelaySvc interface {
 	// UPDATE，多副本同时写也只会前进。
 	TouchDaemonSeen(ctx context.Context, deviceID int64) error
 	ConnectClient(ctx context.Context, accountID int64, fingerprint string) (Route, error)
-	// ResolveTarget 解析一条**虚拟通道**声明的目标。中继连接本身不再有目标
-	// （决策 10），所以这件事逐通道发生，一条连接上的两条通道可以落在两台
+	// ResolveTarget 解析一条**虚拟通道**声明的目标。中继连接本身不再有目标，所以这件事逐通道发生，
+	// 一条连接上的两条通道可以落在两台
 	// 不同的机器上。
 	ResolveTarget(ctx context.Context, accountID int64, target string) (Route, error)
 	IsDaemonOnline(ctx context.Context, accountID int64, fingerprint string) (bool, error)
@@ -310,7 +310,7 @@ func (s *relaySvc) ConnectClient(ctx context.Context, accountID int64, fingerpri
 	return route, nil
 }
 
-// IsDaemonOnline 报告 daemon 的在线登记是否存在（R20 在线态）：
+// IsDaemonOnline 报告 daemon 的在线登记是否存在：
 // Redis 路由键存在即在线（带 TTL，断连或进程消失后自动过期），与 devices.status 无关。
 func (s *relaySvc) IsDaemonOnline(ctx context.Context, accountID int64, fingerprint string) (bool, error) {
 	n, err := s.redis.Exists(ctx, routeKey(accountID, fingerprint)).Result()
@@ -321,7 +321,7 @@ func (s *relaySvc) IsDaemonOnline(ctx context.Context, accountID int64, fingerpr
 }
 
 // DaemonsOnline 是 IsDaemonOnline 的批量形态：一个账号下一批机器的在线态，一个
-// pipeline 读完，往返次数与台数无关（设备列表用它，db-perf-fixes 决策 9）。
+// pipeline 读完，往返次数与台数无关（设备列表用它）。
 //
 // 它刻意不进 RelaySvc 接口：只有真实实现能一次读一批，消费方按自己声明的窄接口取用。
 // 答案与入参逐格对应、判据与 IsDaemonOnline 相同。某一格读不出来时那一格答离线、
@@ -492,7 +492,7 @@ func (s *relaySvc) attach(ctx context.Context, target Route, peer Peer, channelI
 // 就等于让一台机器上所有会话的每一个 token 排同一条队(见 fanout.go 开头)。
 //
 // 信封解不开是**协议违例**,不是转发失败:它照旧同步报上去,控制器据此拆掉这条链路。
-// 而转发本身的失败发生在 worker 里,不再连坐这条共享的物理连接。
+// 而转发本身的失败发生在 worker 里,不连坐这条共享的物理连接。
 func (s *relaySvc) ForwardDaemon(ctx context.Context, target Route, messageType int, frame []byte) error {
 	if messageType != websocket.BinaryMessage {
 		return errors.New("relay daemon envelope must be a binary websocket message")

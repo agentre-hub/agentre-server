@@ -242,7 +242,7 @@ func TestList_OnePassCountsAndFilters(t *testing.T) {
 	assert.Equal(t, 2, it.ChecklistCount)
 }
 
-// 规格「「待我处理」：…或者我发起 / 审阅过、状态为已通过但未合并」：我在会话里手动发起、只指派了 agent
+// …或者我发起 / 审阅过、状态为已通过但未合并」：我在会话里手动发起、只指派了 agent
 // 审阅者并由它通过的带代码审阅，网页端与桌面端一样算进待我处理（桌面端按我的任何活动、评论与清单标记计）。
 func TestList_NeedsMe_ApprovedReviewIStartedOrMarked(t *testing.T) {
 	approved := func(syncID string) syncwire.ReviewPayload {
@@ -996,7 +996,7 @@ func TestMapReviewError_AllCodes(t *testing.T) {
 	}
 }
 
-// ── 回归与补齐测试（TDD Red → Green） ────────────────────────────────────────
+// ── 边界与补齐用例 ──────────────────────────────────────────────────────────
 
 func TestSubmit_ChangesWithFixAgentStartsNewSessionEvenWithOriginConversation(t *testing.T) {
 	env := newTestEnv(t, true)
@@ -1269,7 +1269,7 @@ func TestSubmit_CarriesOlderRoundDraftMarksAndTombstonesStale(t *testing.T) {
 		return nil
 	}).AnyTimes()
 
-	// 第 1 轮未变条目上的「认可」草稿随本次提交带到当前轮（规格「认可过的条目在下一轮内容没变时保持认可」）。
+	// 第 1 轮未变条目上的「认可」草稿随本次提交带到当前轮。
 	res, err := New().Submit(env.ctx, SubmitInput{
 		UserID: testUID, ReviewRef: testRevID, Verdict: review.VerdictChanges, Summary: "请再改一下",
 	})
@@ -1282,7 +1282,7 @@ func TestSubmit_CarriesOlderRoundDraftMarksAndTombstonesStale(t *testing.T) {
 	assert.Contains(t, res.Deliveries[0].Text, "Same")
 }
 
-// ── 从 v1 移植的必保回归用例 ────────────────────────────────────────────────
+// ── 创建与改写的边界 ────────────────────────────────────────────────────────
 
 func newRollbackEnv(t *testing.T) *testEnv {
 	t.Helper()

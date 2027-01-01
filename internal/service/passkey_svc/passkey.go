@@ -1,10 +1,10 @@
 // Package passkey_svc 编排通行密钥（WebAuthn）的注册、登录与管理。
 //
 // 密码学部分一行都不自己写：attestation / COSE / CBOR 解析、origin 与 challenge 比对、
-// 签名校验全部交给 github.com/go-webauthn/webauthn（决策 11）。这里只负责四件事——
+// 签名校验全部交给 github.com/go-webauthn/webauthn。这里只负责四件事——
 // 谁能注册、状态存在哪、怎么落库、以及一把验过的密钥背后是哪个账号、那个账号还能不能用。
 //
-// 两步之间的 challenge 存 Redis 而不是进程内存（决策 14）：多副本部署下 begin 与
+// 两步之间的 challenge 存 Redis 而不是进程内存：多副本部署下 begin 与
 // finish 必然会落在不同副本上，进程内的 map 在第二跳一定找不到。
 package passkey_svc
 
@@ -55,8 +55,8 @@ func challengeKey(sessionID string) string { return challengeKeyPrefix + session
 
 // loginChallengeKeyPrefix 按 **challenge 本身**归集登录的 challenge。
 //
-// 注册那条路上可以按会话归集，登录这条路上没有会话可用：此刻还没人登录，而这正是
-// 决策 10 的要求——不要求任何标识。challenge 是服务端现生成的一段随机字节，认证器
+// 注册那条路上可以按会话归集，登录这条路上没有会话可用：此刻还没人登录，
+// 也不要求任何标识。challenge 是服务端现生成的一段随机字节，认证器
 // 会原样带回 clientDataJSON，因此它既是查询键也是那份「有没有发出过这一次」的凭据。
 // 取走即删（GETDEL），重放不成立。
 const loginChallengeKeyPrefix = "webauthn_login_challenge:"
@@ -71,11 +71,11 @@ var (
 	errCredentialLookup  = errors.New("passkey credential lookup failed")
 )
 
-// Config 是通行密钥的 Relying Party 配置。RPID 与 Origins 一律从配置来（决策 15）：
+// Config 是通行密钥的 Relying Party 配置。RPID 与 Origins 一律从配置来：
 // 开发态前端在 5174、后端在 8443，e2e 又是另一组端口，只按 PublicURL 推一个
 // origin 会让本地与 e2e 全部验不过。
 //
-// 每账号上限**不在这里**（规格 2026-12-03 决策 8）：它由后台改，每次判定从
+// 每账号上限**不在这里**：它由后台改，每次判定从
 // runtimesettings 取当时生效的值。
 type Config struct {
 	RPID          string
@@ -107,7 +107,7 @@ type PasskeySvc interface {
 	BeginRegistration(ctx context.Context, userID int64, sessionID string) (json.RawMessage, error)
 	// FinishRegistration 校验认证器的回应并落库。
 	FinishRegistration(ctx context.Context, in FinishRegistration) (*Passkey, error)
-	// BeginLogin 生成登录选项：**不要求任何标识**，allowCredentials 留空（决策 10），
+	// BeginLogin 生成登录选项：**不要求任何标识**，allowCredentials 留空，
 	// challenge 存 Redis。
 	BeginLogin(ctx context.Context) (json.RawMessage, error)
 	// FinishLogin 校验认证器的回应、按凭证 ID 反查账号、过账号闸门，返回该账号 id。
@@ -115,7 +115,7 @@ type PasskeySvc interface {
 	FinishLogin(ctx context.Context, response []byte) (int64, error)
 	// List 列出该账号全部通行密钥。
 	List(ctx context.Context, userID int64) ([]Passkey, error)
-	// Delete 删掉一把；允许删到零把——GitHub 登录始终是回退路径（决策 9）。
+	// Delete 删掉一把；允许删到零把——GitHub 登录始终是回退路径。
 	Delete(ctx context.Context, userID, id int64) error
 }
 
@@ -144,7 +144,7 @@ func New(rc *goredis.Client, cfg Config) PasskeySvc {
 		// 校验方，却会在部分平台上多弹一次「是否允许透露设备型号」。
 		AttestationPreference: protocol.PreferNoAttestation,
 		AuthenticatorSelection: protocol.AuthenticatorSelection{
-			// 可发现凭证（决策 10）：登录时不要求任何标识、allowCredentials 留空，
+			// 可发现凭证：登录时不要求任何标识、allowCredentials 留空，
 			// 全靠认证器自己记得住这把密钥属于谁。
 			ResidentKey:        protocol.ResidentKeyRequirementRequired,
 			RequireResidentKey: protocol.ResidentKeyRequired(),
@@ -276,7 +276,7 @@ func (s *passkeySvc) BeginLogin(ctx context.Context) (json.RawMessage, error) {
 	if err := s.ready(ctx); err != nil {
 		return nil, err
 	}
-	// BeginDiscoverableLogin：allowCredentials 留空，浏览器自己弹选择器（决策 10）。
+	// BeginDiscoverableLogin：allowCredentials 留空，浏览器自己弹选择器。
 	// 这一步一次库都不查——查库就意味着按某个标识找账号，而那正是这条路径要避免的
 	// 账号枚举面。
 	assertion, session, err := s.wa.BeginDiscoverableLogin()
@@ -366,7 +366,7 @@ func (s *passkeySvc) FinishLogin(ctx context.Context, response []byte) (int64, e
 	return row.UserID, nil
 }
 
-// checkSignCount 实现决策 13：只在**双方都非零**且这次没有前进时拒绝。
+// checkSignCount 只在**双方都非零**且这次没有前进时拒绝。
 //
 // 同步型认证器（iCloud 钥匙串、各家密码管理器）恒返回 0，把 0 当回退会让这类密钥
 // 第二次登录就失败——而它们正是绝大多数用户手里的那一种。判得出来的时候才判。
@@ -565,7 +565,7 @@ func (s *passkeySvc) registrationUser(ctx context.Context, userID int64) (
 	return &webauthnUser{
 		handle: handle,
 		// name / displayName 照常给邮箱与显示名：它们本来就是给用户在密码管理器里
-		// 认出「这把密钥是哪个账号的」用的。决策 12 管的是 **handle**，不是这两项。
+		// 认出「这把密钥是哪个账号的」用的。不能带身份信息的是 **handle**，不是这两项。
 		name:        u.Email,
 		displayName: u.DisplayName,
 		credentials: credentials,

@@ -9,7 +9,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 )
 
-// 看板的八个端点（规格 2026-08-27-issues-board-project-scope「`agentre-server` 端」）。
+// 看板的八个端点。
 //
 // 与组织面同理：这一层只把「这次请求提到了哪些键」翻成 service 要的 map，账号从鉴权
 // 上下文里取。**账号不来自请求体**——请求结构体里根本没有那个字段，跨账号因此在契约上

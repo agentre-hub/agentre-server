@@ -2,15 +2,14 @@
  * 手型光标守卫：**可点的东西必须看起来可点**。
  *
  * 为什么需要这条守卫——Tailwind v4 把 preflight 里那条
- * `button, [role="button"] { cursor: pointer }` 删了（v3 有），改成跟浏览器
- * UA 默认一致的 `cursor: default`。升级过来之后，本站自己写的每一个 `<button>`
+ * `button, [role="button"] { cursor: pointer }` 删了（v3 有），跟浏览器
+ * UA 默认一致用 `cursor: default`。不补的话，本站自己写的每一个 `<button>`
  * 都静默退回箭头光标：DOM 没变、样式没报错、测试全绿，只有鼠标划过去的人知道。
- * 「挑一个 Agent 直接开聊」那张卡就是这么变成一块不像能点的板子的。
  *
  * 修法只有一种是对的：**在 base 层补一条全局规则**，而不是给每个组件挂
  * `cursor-pointer`。后者是共享包 `@agentre-hub/agentre-ui` 的做法（它的每个
  * 按钮类名里都带一份），但那意味着「可点」这条语义要靠每个作者记得抄一遍，
- * 漏一个就是一处静默回归——正是本仓 AGENTS.md 那条「一个概念一处实现」。
+ * 漏一个就是一处静默回归。
  *
  * 于是这里测两层：
  *   1. globals.css 的 base 层确实有那条 `cursor: pointer` 规则；
@@ -36,11 +35,11 @@ const FRONTEND_ROOT = path.resolve(
 );
 const GLOBALS_CSS = path.join(FRONTEND_ROOT, "src/styles/globals.css");
 /**
- * 规则本身已经搬进共享包（spec 2026-08-21-cross-host-ui-alignment）：两端都要
- * 「可点的东西看起来可点」，它就不该在两个宿主各写一份。本站的职责因此变成
+ * 规则本身在共享包里：两端都要
+ * 「可点的东西看起来可点」，它就不该在两个宿主各写一份。本站的职责因此是
  * **import 它**，那一半由 design-token-contract.test.ts 按包的 exports 逐个点名。
  *
- * 这里把两份拼起来读，而不是改成只读包里那份：本站将来若要就地覆盖某一档，
+ * 这里把两份拼起来读，而不是只读包里那份：本站将来若要就地覆盖某一档，
  * 覆盖写在 globals.css 里，只读包就会漏看。判据始终是「这个宿主最终有没有这条
  * 规则」，而不是「它写在哪个文件里」。
  */

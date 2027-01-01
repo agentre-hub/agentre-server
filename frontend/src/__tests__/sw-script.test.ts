@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * public/sw.js 的行为（规格 2026-11-25 决策 B1、B3）。
+ * public/sw.js 的行为。
  *
  * sw.js 是一份 public/ 下的纯 JS，不经打包器、不能 import。这里把脚本原文读进来，
  * 用 `new Function` 在一组注入的假 `self` / `caches` / `fetch` 上执行一遍，再往

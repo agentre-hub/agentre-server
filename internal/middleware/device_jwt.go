@@ -61,7 +61,7 @@ type RelayTicketClaimer interface {
 // tokens 在生产上是 auth_svc.CredentialResolver：设备 access token 与 DeviceJWT 走同一条
 // 摘要解析、判据逐条相同；不属于任何设备的身份只有个人 token 与浏览器票据进得来，server
 // 自用凭据（server_mirror）进不来。个人 token 的范围不在这里判：relay 上的 RPC 内容 server
-// 看不到，范围由 agentred 经凭据自省拿到后自己判（规格 2026-11-25 决策 16）。
+// 看不到，范围由 agentred 经凭据自省拿到后自己判。
 func RelayClientJWT(tokens BearerResolver, tickets RelayTicketClaimer) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		token, _ := bearerToken(c)

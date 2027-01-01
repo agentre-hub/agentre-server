@@ -30,7 +30,7 @@ type UserRepo interface {
 	// SetWebAuthnHandleIfEmpty 只在该列仍为空时写入，返回是否由本次写入落定。
 	// 多副本同时首次注册通行密钥时，由数据库裁决谁先写成，竞败方拿 false 回头再读一次。
 	SetWebAuthnHandleIfEmpty(ctx context.Context, id int64, handle []byte) (bool, error)
-	// ListForAdmin 交出后台账号清单的一页与过滤后的总数（规格 2026-12-03「账号」）。
+	// ListForAdmin 交出后台账号清单的一页与过滤后的总数。
 	ListForAdmin(ctx context.Context, q ListQuery) ([]*user_entity.User, int64, error)
 	// CountsForAdmin 交出概览的账号三格：总数、sinceMs 之后注册的（createtime 是毫秒）
 	// 与已封禁数，一条查询读完。
@@ -53,7 +53,7 @@ type ListQuery struct {
 	Limit     int
 }
 
-// AdminUserCounts 是概览「账号」一格的三个数字（规格 2026-12-03「概览」）。
+// AdminUserCounts 是概览「账号」一格的三个数字。
 type AdminUserCounts struct {
 	Total  int64 `gorm:"column:total"`
 	New7d  int64 `gorm:"column:new_7d"`

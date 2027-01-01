@@ -27,7 +27,7 @@ export interface PhoneScopeSheetProps extends Pick<
 }
 
 /**
- * 范围弹层（规格 2026-11-05「首页」）：共享包的 `DialogShell`（640px 以下是底部
+ * 范围弹层：共享包的 `DialogShell`（640px 以下是底部
  * sheet）里放共享包的 `ScopeList`。清单与计数由宿主算好带进来。
  */
 export function PhoneScopeSheet({
@@ -39,7 +39,7 @@ export function PhoneScopeSheet({
   ...list
 }: PhoneScopeSheetProps) {
   const { t } = useTranslation();
-  // 系统返回先关范围弹层（D1）。
+  // 系统返回先关范围弹层。
   useBackDismiss(open, () => onOpenChange(false));
   return (
     <DialogShell open={open} onOpenChange={onOpenChange} className="h-[80dvh]">

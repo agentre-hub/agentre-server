@@ -11,10 +11,10 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/orgwrite"
 )
 
-// ── 看板读路径（规格 2026-08-27-issues-board-project-scope「`agentre-server` 端」）──
+// ── 看板读路径──
 //
 // 一次 ListByKinds 取回账号下的 project / label / issue / issue_label，六个条件、
-// 列头的「命中 / 全部」与项目选择器的子树计数**全部在 Go 里算**（决策 15）。
+// 列头的「命中 / 全部」与项目选择器的子树计数**全部在 Go 里算**。
 // 这些测试因此只喂同步对象、只断言算出来的东西，没有任何投影表可以偷懒。
 
 const boardUser = int64(7)
@@ -469,7 +469,7 @@ func TestIssueBoard_GivenSoftDeletedLabel_ThenItLeavesTheCatalogueAndTheCards(t 
 	assert.Equal(t, "l-live", view.Issues[0].Labels[0].SyncID)
 }
 
-// 次序只有一种：按列、列内按 position（决策 10「不给看板加排序」），并且稳定。
+// 次序只有一种：按列、列内按 position，并且稳定。
 func TestIssueBoard_GivenAnyBoard_ThenColumnOrderIsPositionOnly(t *testing.T) {
 	rows := func(t *testing.T) []*sync_entity.SyncObject {
 		return []*sync_entity.SyncObject{
@@ -491,7 +491,7 @@ func TestIssueBoard_GivenAnyBoard_ThenColumnOrderIsPositionOnly(t *testing.T) {
 	assert.Equal(t, []string{"i-c", "i-a", "i-b"}, issueSyncIDs(view))
 }
 
-// 执行归属三个字段原样往返：本轮没有任何路径读它们，但它们必须能被看见与保存，
+// 执行归属三个字段原样往返：没有任何路径读它们，但它们必须能被看见与保存，
 // 否则表单打开时那三颗 pill 会是空的。
 func TestIssueBoard_ThenExecutionAssignmentSurvivesTheReadPath(t *testing.T) {
 	ctx, mObj := setupBoardTest(t)

@@ -3,7 +3,7 @@ import type { TranscriptMessage } from "@agentre-hub/agentre-ui";
 import type { FailedSend } from "@/components/session/SendFailureBubble";
 
 /**
- * 哪几条「可能已送达」的气泡已经在转录里看得见了，可以收起（规格 2026-11-25 K4）。
+ * 哪几条「可能已送达」的气泡已经在转录里看得见了，可以收起。
  *
  * 判据只有一条，而且只朝「不收」那一侧放宽：同一对话的转录里有一条**用户**消息，
  * 文字相同、图片数相同、时间不早于这条消息交出的那一刻。任何一样对不上——文字改过、

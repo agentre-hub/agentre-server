@@ -123,7 +123,7 @@ describe("listCLIModelsOn", () => {
     expect(relay.request).toHaveBeenCalledTimes(2);
   });
 
-  // 规格「模型列表与解析的获取」：引擎配置变化（CLI 路径、环境变量、绑定）使缓存失效。
+  // 引擎配置变化（CLI 路径、环境变量、绑定）使缓存失效。
   it.each([
     ["the CLI path", { ...profile }, "/other/codex"],
     ["the environment", { ...profile, env_json: '{"A":"2"}' }, ""],

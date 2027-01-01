@@ -24,7 +24,7 @@ export function AuthMobileHeader({
   label: string;
   title: string;
   /**
-   * 给了就由它决定去哪（如「回到上一处」，D3）：链接仍指向 `to`（长按 / 新开页照旧），
+   * 给了就由它决定去哪（如「回到上一处」）：链接仍指向 `to`（长按 / 新开页照旧），
    * 点按交给它。
    */
   onBack?: () => void;
@@ -58,7 +58,7 @@ export function AuthMobileHeader({
 /**
  * 认证流与 404 共用的三段外壳：品牌顶栏 / 居中主区 / 页脚。
  *
- * 顶栏在文档流里（不再是 AppControls 过去那个 `fixed` 悬浮层），
+ * 顶栏在文档流里（不是 `fixed` 悬浮层），
  * 主区双向居中且只设 min-h-screen（不是 h-screen），
  * 内容比视口高时页面自然从顶部往下排、整页滚动，不会被裁掉。
  */

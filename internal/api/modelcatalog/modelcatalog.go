@@ -1,5 +1,5 @@
-// Package modelcatalog 是模型资料下发（官方价与上下文长度，规格 2026-12-22-token-usage
-// 「读取」）的 HTTP 契约。形状归共享 module syncwire 所有，桌面端、agentred 与本仓同一份。
+// Package modelcatalog 是模型资料下发（官方价与上下文长度）的 HTTP 契约。形状归共享 module syncwire
+// 所有，桌面端、agentred 与本仓同一份。
 package modelcatalog
 
 import (

@@ -5,7 +5,7 @@ import type { DeviceItem } from "@/lib/devices";
 import { useMachineReachability } from "@/pages/chat/useMachineReachability";
 
 /**
- * 同名设备（规格 2026-11-30）：机器轴的组头与导入用的机器清单都取这一份。
+ * 同名设备：机器轴的组头与导入用的机器清单都取这一份。
  * 标签按**整份**能跑会话的设备算，所以收了范围（machineScope）之后名字不会变。
  */
 

@@ -1,8 +1,8 @@
 // Package runtimesettings 定义管理后台可改的全部运行设置：每一项的缺省值、取值范围、
 // 每个分节的 JSON 形状，以及一个进程内持有人（其它包每次使用时读它）。
 //
-// 这些值不再从配置文件读（规格 2026-12-03 决策 8）：数据库里没存过的项取 Defaults，
-// 存过的由设置服务装进持有人，所有副本在 10 秒内看到同一份（决策 9）。
+// 这些值不从配置文件读：数据库里没存过的项取 Defaults，
+// 存过的由设置服务装进持有人，所有副本在 10 秒内看到同一份。
 package runtimesettings
 
 import "time"
@@ -52,8 +52,7 @@ type Values struct {
 	GitQuotaBytes       int64
 }
 
-// 缺省值。它们只在库里没存过这一项时生效：配置文件里没有对应的键（规格 2026-12-03
-// 「配置文件」），部署者改了也不会有任何效果。
+// 缺省值。它们只在库里没存过这一项时生效：配置文件里没有对应的键，部署者改了也不会有任何效果。
 const (
 	// 网页登录有效期：14 天。
 	defaultSessionTTL = 14 * 24 * time.Hour
@@ -87,7 +86,7 @@ const (
 	// 租约按已认证的设备限流：够一分钟内重租 60 个供应商，也把偷来的令牌压在平均
 	// 每秒一次以内。
 	defaultEngineLeasePerDevice = 60
-	// Webhook 入口按 token 限流：规格给的缺省是一条地址每分钟 60 次（GitHub 的正常投递
+	// Webhook 入口按 token 限流：缺省是一条地址每分钟 60 次（GitHub 的正常投递
 	// 远达不到），超了答 429 让来源退避。
 	defaultAutomationHookPerToken = 60
 	// Webhook 入口按 IP 限流：同一个出口后面可能是一个组织的很多条地址，配额比按 token

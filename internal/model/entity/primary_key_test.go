@@ -79,8 +79,8 @@ func allEntities() []any {
 // TestEveryEntityHasAutoIncrementIDPrimaryKey 钉死一条库级约定：每一张表都以单列自增
 // `id` 为主键。
 //
-// 复合主键与自然主键都不算数 —— 一张表的行身份必须是一个与业务取值无关的数字。原来的
-// 复合键/自然键降级为 UNIQUE KEY，它们表达的唯一性照旧成立。GORM 会从主键推 WHERE
+// 复合主键与自然主键都不算数 —— 一张表的行身份必须是一个与业务取值无关的数字。
+// 复合键/自然键一律是 UNIQUE KEY，它们表达的唯一性照旧成立。GORM 会从主键推 WHERE
 // （Save / First / Delete(&e{})），实体上的主键声明与 DDL 差一格，同一段代码就会在内存
 // 里和库里各认一套行身份。
 func TestEveryEntityHasAutoIncrementIDPrimaryKey(t *testing.T) {

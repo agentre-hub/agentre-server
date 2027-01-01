@@ -1,4 +1,4 @@
-// Package agent_session_repo 是账号级关注名单的数据访问层（R12 后端 / R14）。
+// Package agent_session_repo 是账号级保存名单与会话镜像的数据访问层。
 package agent_session_repo
 
 import (
@@ -15,9 +15,9 @@ import (
 
 type SaveRepo interface {
 	// Save 把一条对话收进账号的名单；同 (user_id, conversation_id) 已存在时是
-	// no-op（R12 幂等），保留首次保存时间。
+	// no-op（幂等），保留首次保存时间。
 	Save(ctx context.Context, f *agent_session_entity.SessionSave) error
-	// Delete 把一条移出名单；从未保存过时是 no-op（R12 幂等），不触碰别的条目。
+	// Delete 把一条移出名单；从未保存过时是 no-op（幂等），不触碰别的条目。
 	//
 	// 按身份删，不按机器：身份是 (账号, conversation_id)，承载它的机器是这条
 	// 记录的属性而不是它的一半。
@@ -30,20 +30,19 @@ type SaveRepo interface {
 		ctx context.Context, userID int64, conversationID string,
 	) (*agent_session_entity.SessionSave, error)
 	// ListByUser 返回账号里保存的全部对话。只按账号过滤、不按在线态过滤：机器离线时
-	// 该条仍在名单里（R13）。
+	// 该条仍在名单里。
 	//
 	// 不承诺顺序：调用方要么按机器分组（savedByMachine），要么当集合比较
-	// （sameSavedSet），没有谁读它排出来的序（决策 8）。只要账号里保存的对话数不小，
+	// （sameSavedSet），没有谁读它排出来的序。只要账号里保存的对话数不小，
 	// 一次全表扫描 + ORDER BY 就是一次 filesort；真要读某台机器上的名单用
 	// ListConversationIDsByMachine，真要数条数用 CountByUser。
 	ListByUser(ctx context.Context, userID int64) ([]*agent_session_entity.SessionSave, error)
 	// CountByUser 数出账号保存名单的条数，不读整张名单——设置页「已保存对话数」只
-	// 要这一个数字（要求 9）。
+	// 要这一个数字。
 	CountByUser(ctx context.Context, userID int64) (int64, error)
 	// ListConversationIDsByMachine 交出账号在**一台机器**上保存的对话 id，走
 	// idx_agent_session_saves_machine(user_id, device_fingerprint)。供镜像巡检按
-	// 机器取范围用：巡检要连的是一台机器，不该为此读回整个账号的保存名单
-	// （要求 9）。
+	// 机器取范围用：巡检要连的是一台机器，不该为此读回整个账号的保存名单。
 	ListConversationIDsByMachine(ctx context.Context, userID int64, deviceFingerprint string) ([]string, error)
 	// ListMachines 交出全库范围内「有账号保存过对话」的机器，按
 	// (user_id, device_fingerprint) 去重。
@@ -88,7 +87,7 @@ func (r *saveRepo) Delete(ctx context.Context, userID int64, conversationID stri
 func (r *saveRepo) FindByIdentity(
 	ctx context.Context, userID int64, conversationID string,
 ) (*agent_session_entity.SessionSave, error) {
-	// 没保存过不是错误：删一条早已删过的对话照样是成功（R12 幂等）。
+	// 没保存过不是错误：删一条早已删过的对话照样是成功。
 	return dbutil.FindOne[agent_session_entity.SessionSave](db.Ctx(ctx).Where(
 		"user_id=? AND conversation_id=?", userID, conversationID,
 	))

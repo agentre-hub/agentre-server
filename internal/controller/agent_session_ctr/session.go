@@ -1,6 +1,6 @@
 // Package agent_session_ctr 是账号里 agent 会话那几个端点的控制器：取调用方账号、转 service
-// 入参、把视图对象转回响应结构，不做任何判定。业务逻辑（含项目归属就地判定，
-// 决策 12）全在 workspace_svc——本包只搬数据。
+// 入参、把视图对象转回响应结构，不做任何判定。业务逻辑（含项目归属就地判定）全在 agent_session_svc——
+// 本包只搬数据。
 package agent_session_ctr
 
 import (
@@ -16,7 +16,7 @@ type AgentSession struct{}
 func New() *AgentSession { return &AgentSession{} }
 
 // savedSessionItems 把服务层的视图搬成响应项。cwd 在视图上就没有字段，这里因此
-// 想漏也漏不出去（R19）。
+// 想漏也漏不出去。
 func savedSessionItems(views []agent_session_svc.SavedSessionSummaryView) []api.SavedSessionItem {
 	items := make([]api.SavedSessionItem, 0, len(views))
 	for _, it := range views {
@@ -84,7 +84,7 @@ func (m *AgentSession) LookupSessions(
 }
 
 // SavedSessions 是 web 会话索引的主数据源：不带 scope 时给该轴全部组的骨架，
-// 带 scope 时按游标翻那一组（2026-08-19-session-index-pagination.md）。
+// 带 scope 时按游标翻那一组。
 //
 // Axis 不填按时间轴：那是「一个平铺组、按最后活动时间倒序」，也是没有偏好时最不会
 // 出错的一档。其余入参一律原样转给服务层，判定（夹取、scope 认不认得、游标合不合法）

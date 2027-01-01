@@ -8,7 +8,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/admin_svc"
 )
 
-// PortForwards 交出后台端口转发清单的一页（规格 2026-12-03「连接 · 端口转发」）。
+// PortForwards 交出后台端口转发清单的一页。
 func (a *Admin) PortForwards(c *gin.Context, req *api.PortForwardsRequest) (
 	*api.PortForwardsResponse, error) {
 	page, err := a.svc.PortForwards(c.Request.Context(), admin_svc.PortForwardQuery{
@@ -38,7 +38,7 @@ func (a *Admin) PortForwards(c *gin.Context, req *api.PortForwardsRequest) (
 	return resp, nil
 }
 
-// ClosePortForward 关闭一条端口转发链接（规格 2026-12-03「连接」）：删掉那一行，已经
+// ClosePortForward 关闭一条端口转发链接：删掉那一行，已经
 // 打开的转发页在下一个请求上就失效。审计由服务层在同一个事务里写入。
 func (a *Admin) ClosePortForward(c *gin.Context, req *api.ClosePortForwardRequest) (
 	*api.ClosePortForwardResponse, error) {

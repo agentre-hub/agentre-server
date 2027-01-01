@@ -35,9 +35,9 @@ export interface RelayTicket {
    */
   expiresAt: number;
   /**
-   * 这个账号的网页对端身份，由服务端从账号派生并签在票的 pfp claim 里（决策 8/9）。
+   * 这个账号的网页对端身份，由服务端从账号派生并签在票的 pfp claim 里。
    * 浏览器只读不写。被否掉的是「浏览器自己生成一个存 localStorage 的随机数」：
-   * 那样清一次站点数据就换人，此前从网页发起的对话会在账号镜像里当场成为孤儿。
+   * 那样清一次站点数据就换人，之前从网页发起的对话会在账号镜像里当场成为孤儿。
    */
   peerFingerprint: string;
   clientName: string;

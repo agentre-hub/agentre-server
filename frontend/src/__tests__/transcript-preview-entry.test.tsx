@@ -8,7 +8,7 @@ import { reduceFrames, type TranscriptFrame } from "@agentre-hub/agentre-ui";
 import "@/i18n";
 
 /**
- * 转录里的文件路径能不能点开预览（规格 2026-09-08「入口」）。
+ * 转录里的文件路径能不能点开预览。
  *
  * 两道判定都在包里，本站不新增口径；这里测的是**接缝**：宿主有没有把实况 cwd
  * 交给转录、有没有把 `previewFile` 接上。cwd 缺席时链接必须维持死文本 —— 那

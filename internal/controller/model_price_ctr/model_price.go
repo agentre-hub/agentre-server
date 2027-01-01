@@ -1,4 +1,4 @@
-// Package model_price_ctr 把账号自定义单价接到控制台（规格 2026-12-22-token-usage「单价」）。
+// Package model_price_ctr 把账号自定义单价接到控制台。
 // 账号只从浏览器会话取。
 package model_price_ctr
 

@@ -1,8 +1,7 @@
 // Package issue_svc 是议题看板这一个域：卡、标签、两者的关联，以及浏览器对它们的
 // 直写。
 //
-// 它按域从 workspace_svc 分出来（工作区规约「一个域一套包」）。写入走的仍是那一条
-// 「服务端直写 sync_objects」的通道——版本号、墓碑、来源指纹与广播都由
+// 写入走的是「服务端直写 sync_objects」的通道——版本号、墓碑、来源指纹与广播都由
 // orgwrite 给出（orgwrite.SaveRow 等），本包只写看板自己的判据。单向依赖，orgwrite 与
 // workspace_svc 都不认识本包。
 //
@@ -26,11 +25,11 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 )
 
-// ── 看板的读路径（规格 2026-08-27-issues-board-project-scope「`agentre-server` 端」）──
+// ── 看板的读路径──
 //
 // **不新增任何表。** 任务、标签与两者的关联全部住在既有的 sync_objects 里，靠 kind
 // 区分；一次 ListByKinds 取回账号下的 project / label / issue / issue_label，六个
-// 筛选条件、列头的「命中 / 全部」与项目选择器的子树计数**全部在 Go 里算**（决策 15）。
+// 筛选条件、列头的「命中 / 全部」与项目选择器的子树计数**全部在 Go 里算**。
 // 没有投影表、没有第二个查询层——账号级的这几百到几千行在内存里过一遍就够了，而一张
 // 投影表要多一条与同步下行竞争的写路径。
 //
@@ -42,7 +41,7 @@ import (
 // 创建时间同理：载荷里没有「桌面端那一行是什么时候建的」，这一侧用的是
 // sync_objects.createtime，也就是**这个账号第一次见到这张卡**的时刻。
 
-// 项目范围的三档（规格「项目范围」）。空串等同 IssueScopeAll。
+// 项目范围的三档。空串等同 IssueScopeAll。
 const (
 	IssueScopeAll        = "all"        // 全部项目：不加任何项目条件
 	IssueScopeUnassigned = "unassigned" // 未归属：project_sync_id 为空的那一档
@@ -111,7 +110,7 @@ type IssueLabelView struct {
 	UsageCount int64
 }
 
-// IssueCardView 是板上的一张卡。执行归属三个字段本轮没有任何路径读，但必须往返得了
+// IssueCardView 是板上的一张卡。执行归属三个字段没有任何路径读，但必须往返得了
 // ——表单打开时那三颗 pill 要停在原来的位置上。
 type IssueCardView struct {
 	SyncID        string
@@ -485,8 +484,8 @@ func uniqueStrings(in []string) []string {
 
 // sortIssueCards 只有一种次序：按列、列内按位置。
 //
-// 看板的顺序是人拖出来的 `position`（决策 10「不给看板加排序」），所以这里没有第二
-// 个次序可挑，也就没有一个「按什么排」的参数——列表视图在决策 3 里已经删掉了。以
+// 看板的顺序是人拖出来的 `position`，所以这里没有第二
+// 个次序可挑，也就没有一个「按什么排」的参数。以
 // 同步标识收尾，同一份数据每次取回的顺序因此是稳定的。
 func sortIssueCards(cards []IssueCardView) {
 	sort.SliceStable(cards, func(i, j int) bool {

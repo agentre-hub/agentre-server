@@ -6,8 +6,8 @@ import (
 	"github.com/agentre-hub/agentre/pkg/syncwire"
 )
 
-// Webhook 管理端的三个端点：查看 / 开启地址、重新生成地址、设置 / 清除签名密钥（规格
-// 2026-12-10-automation「Webhook」）。线上结构归共享 module pkg/syncwire 所有，本包只留
+// Webhook 管理端的三个端点：查看 / 开启地址、重新生成地址、设置 / 清除签名密钥。线上结构归共享
+// module pkg/syncwire 所有，本包只留
 // 带 mux.Meta 的路由信封；路径与 syncwire 的常量逐字对上（webhook_test.go 守着）。
 //
 // 三条都只给浏览器会话（带 CSRF）与账号里的桌面端：地址即凭证，cli 设备与个人 token 在

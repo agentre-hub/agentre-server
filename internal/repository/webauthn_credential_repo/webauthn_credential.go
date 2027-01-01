@@ -31,7 +31,7 @@ type WebAuthnCredentialRepo interface {
 	CountByUser(ctx context.Context, userID int64) (int64, error)
 	// FindByCredentialID 按凭证 ID 反查密钥行；认不出来的凭证返回 (nil, nil)。
 	//
-	// 登录不要求任何标识（决策 10），这是唯一的入口：凭证 ID 上有全局唯一索引，
+	// 登录不要求任何标识，这是唯一的入口：凭证 ID 上有全局唯一索引，
 	// 因此至多一行。刻意不带 user_id ——带上就等于要求登录方先说自己是谁。
 	FindByCredentialID(ctx context.Context, credentialID []byte) (
 		*webauthn_credential_entity.WebAuthnCredential, error)

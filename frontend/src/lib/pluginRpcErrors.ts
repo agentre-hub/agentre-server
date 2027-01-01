@@ -35,7 +35,7 @@ export const ERR_CODE_APP_START_FAILED = -32104;
 export const ERR_CODE_APP_MISSING_CONFIG = -32105;
 export const ERR_CODE_APP_MISSING_RUNTIME = -32106;
 
-/** JSON-RPC 2.0 Method not found（旧版设备尚未实现插件 / 应用方法）。 */
+/** JSON-RPC 2.0 Method not found。 */
 export const ERR_CODE_RPC_METHOD_NOT_FOUND = -32601;
 
 export type KnownPluginErrorCode = Exclude<PluginErrorCode, "unknown">;

@@ -132,9 +132,9 @@ export interface DeviceApprovalProps {
 }
 
 /**
- * 设备授权确认（画板 10 / 12）。
+ * 设备授权确认。
  *
- * 是 /device 里的一块整页区域，不是对话框（决策 8）：内容量超出对话框的
+ * 是 /device 里的一块整页区域，不是对话框：内容量超出对话框的
  * 合理体量，而 role="dialog" 会让屏幕阅读器把整页当成模态。
  */
 export default function DeviceApproval({
@@ -316,7 +316,7 @@ export default function DeviceApproval({
       {errorAlert}
 
       {/* DOM 顺序把主操作放在前面（读屏与 Tab 先到「允许授权」），
-          桌面端再用 row-reverse 摆回画板 10 的「拒绝在左、允许在右」。 */}
+          桌面端再用 row-reverse 摆回「拒绝在左、允许在右」。 */}
       <div className="flex flex-col gap-3 sm:flex-row-reverse">
         <Button
           type="button"

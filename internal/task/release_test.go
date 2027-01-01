@@ -25,8 +25,7 @@ func (u *countingUpstream) LatestVersion(context.Context) (string, error) {
 }
 
 // TestTask_PullLatestRelease_TwoReplicasProduceOneUpstreamFetch 是多副本正确性的
-// 决定性用例（规格「控制台呈现与 latest 来源」第一段：「这条链路必须满足：多副本下
-// 不重复拉取、缓存共享」）。
+// 决定性用例：多副本下不重复拉取、缓存共享。
 //
 // 用两次独立调用同一把 withPeriodLock 包出来的 job 模拟同一周期内两个副本各跑一次：
 // 生产上 task.Task 在每个副本的进程里各注册一次这个 cron func，副本之间只共享同一个
@@ -40,7 +39,7 @@ func TestTask_PullLatestRelease_TwoReplicasProduceOneUpstreamFetch(t *testing.T)
 	orig := release_svc.Release()
 	release_svc.SetDefault(release_svc.New(upstream, client))
 	t.Cleanup(func() { release_svc.SetDefault(orig) })
-	// 版本检查的开关与缓存时长都在运行设置里（规格 2026-12-03「设置」），Pull 每次
+	// 版本检查的开关与缓存时长都在运行设置里，Pull 每次
 	// 现读，因此这里改运行设置而不是构造参数。
 	prev := runtimesettings.Current()
 	t.Cleanup(func() { runtimesettings.Set(prev) })

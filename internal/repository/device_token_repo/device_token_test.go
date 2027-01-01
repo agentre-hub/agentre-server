@@ -151,16 +151,16 @@ func TestFindByAccessHash_NotFound(t *testing.T) {
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
-// 每小时一次的令牌清理从前是一条语句:
+// 每小时一次的令牌清理不能写成一条语句:
 //
 //	(revoked_at != 0 AND revoked_at < ?) OR refresh_expires_at < ?
 //
-// 两个毛病叠在一起。其一,OR 只要有一侧定位不了,整条就退化成全表扫——而
-// refresh_expires_at 当时不在任何索引里(现在有 idx_dtokens_refresh_expiry)。其二,不分批:
+// OR 只要有一侧定位不了,整条就退化成全表扫;
+// 也不能不分批:
 // 这张表的增长很快(access TTL 15 分钟、refresh 每次轮换插一行,90 天窗口下稳态几
 // 百万行),一次删掉几十万行会把 next-key 锁铺满整张表,期间所有设备都刷不了令牌。
 //
-// 拆成两条各自带索引的语句,行集合与原来完全相同:同时满足两侧的行由第一条删走,
+// 拆成两条各自带索引的语句:同时满足两侧的行由第一条删走,
 // 第二条自然找不到它。
 func TestDeleteRevokedBefore_ThenEachSideIsItsOwnBoundedRangeScan(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)

@@ -23,7 +23,7 @@ import (
 // 与公开入口一条（POST /v1/automations/hook/<token>）。
 //
 // 管理端走 mux 的标准信封；入口是公开的裸 gin 处理器——它答 `{"eventId": …}` 这一份裸
-// JSON 与那个唯一的 404，都是契约明文规定的形状（规格 2026-12-10-automation「Webhook」），
+// JSON 与那个唯一的 404，都是契约明文规定的形状，
 // 套上 code/msg/data 就不对了。入口不读任何凭据，也不做 CORS。
 
 // HookPathPattern 是公开入口的路由（token 是 gin 的路径参数）。前缀与拼地址用的是同一个

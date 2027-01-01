@@ -51,8 +51,7 @@ type AuthSvc interface {
 	WatchRelayCredential(ctx context.Context, handle string) RelayCredentialWatch
 	// CookieName 是这次部署该用的会话 cookie 名字：https 下是 session.HostCookieName
 	// （__Host- 前缀），http（dev）下是 session.CookieName。读 cookie 的每一处
-	// （middleware、auth_ctr、passkey_ctr、device_ctr）都只认它这一个答案——旧名字
-	// 不会被另外读一遍，这正是「上线后已有登录被登出一次」的来处。
+	// （middleware、auth_ctr、passkey_ctr、device_ctr）都只认它这一个答案。
 	CookieName() string
 	// SetSecureCookies 配置 CookieName() 的答案：只在 bootstrap.RegisterDefaults 里、
 	// New 之后调一次，取 !cfg.InsecureCookies（PublicURL 的 scheme 推出的同一个事实，

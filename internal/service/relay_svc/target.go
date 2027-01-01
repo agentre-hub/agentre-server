@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// 一条虚拟通道声明目标的两种形式（决策 11 的入口分流）。
+// 一条虚拟通道声明目标的两种形式。
 //
 // 已保存的对话走 TargetPrefixConversation：服务端查名单解析出承载它的机器，
 // 客户端全程不知道那是哪一台。机器轴（目录选择器、引擎设置、session.list、
@@ -16,7 +16,7 @@ const (
 	TargetPrefixMachine      = "machine:"
 )
 
-// ReservedChannelPrefix 是保留通道号的前缀（决策 14）。通道 id 两端各自生成，
+// ReservedChannelPrefix 是保留通道号的前缀。通道 id 两端各自生成，
 // 服务端取 base64url（randomID）、daemon 侧取 hex，两套字母表都不含它，
 // 所以保留号由构造不可能与随机分配的通道相撞，不需要重试或注册表。
 //
@@ -25,7 +25,7 @@ const (
 // 对端 daemon 可通知。客户端也不许自己开保留号，见 relay_ctr。
 const ReservedChannelPrefix = "~"
 
-// SignalChannelID 是账号信号那条保留通道（决策 13）。一条中继客户端连接上只有
+// SignalChannelID 是账号信号那条保留通道。一条中继客户端连接上只有
 // 这一条：普通通道承载 RPC，它承载 sync_version / mirror_changed / device_presence。
 //
 // 它**只出不进**：服务端开、服务端写，客户端往它写任何东西（包括普通通道上表示
@@ -35,8 +35,8 @@ const SignalChannelID = ReservedChannelPrefix + "signal"
 // ResolveTarget 把一条通道声明的目标解析成路由。
 //
 // 两种形式最终都汇到 ConnectClient，那是有意的：那里握着这个账号能不能寻址这台
-// 机器的全部判据（归属、活跃、device_entity.RunsSessions、在线登记、帧总线可达）。目标从
-// 连接级降到通道级之后，这些判据必须**逐通道**重跑一遍——conversation: 解析出来的
+// 机器的全部判据（归属、活跃、device_entity.RunsSessions、在线登记、帧总线可达）。目标是
+// 通道级的，这些判据必须**逐通道**重跑一遍——conversation: 解析出来的
 // 机器同样要过，否则「浏览器 device kind 不得成为中继目标」这道闸就等于删掉了。
 func (s *relaySvc) ResolveTarget(ctx context.Context, accountID int64, target string) (Route, error) {
 	switch {
@@ -66,7 +66,7 @@ func (s *relaySvc) ResolveTarget(ctx context.Context, accountID int64, target st
 	}
 }
 
-// 通道级失败的错误码。目标从连接级降到通道级之后（决策 10），这些失败不再能用
+// 通道级失败的错误码。目标是通道级的，这些失败不能用
 // HTTP 状态码作答——upgrade 早就发生过了，而整条连接上还跑着别的通道。它们改由
 // 通道自己收到一帧 RpcFrame.error，客户端据此只把那一条通道标为不可达。
 //
@@ -105,9 +105,9 @@ const (
 	ChannelCodeTargetInvalid int32 = -32013
 	// ChannelCodeTargetForbidden 目标存在但这个账号不许把它当中继目标。
 	ChannelCodeTargetForbidden int32 = -32016
-	// ChannelCodeSignalUnavailable 保留通道（账号信号，决策 13）建不起来。
+	// ChannelCodeSignalUnavailable 保留通道（账号信号）建不起来。
 	ChannelCodeSignalUnavailable int32 = -32014
-	// ChannelCodeReserved 客户端试图自己开一个保留号（决策 14）。保留号归服务端。
+	// ChannelCodeReserved 客户端试图自己开一个保留号。保留号归服务端。
 	ChannelCodeReserved int32 = -32015
 	// ChannelCodeInternal 与桌面仓 rpcerror.CodeInternal 同值：客户端已经认得它。
 	ChannelCodeInternal int32 = -32603

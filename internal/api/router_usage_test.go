@@ -54,7 +54,7 @@ var usageReads = map[string]struct {
 	"bill":     {syncwire.PathUsageBill + "?month=2026-12", syncwiretest.UsageBill, usageRead{"bill", 7, "2026-12"}},
 }
 
-// 谁能读用量与账单（规格 2026-12-22-token-usage「读取」）：控制台会话与账号的桌面端可以，
+// 谁能读用量与账单：控制台会话与账号的桌面端可以，
 // agentred、cli 设备与个人令牌 403。账号只取自凭据，参数里塞别的账号没有用。
 func TestRouter_UsageReaders(t *testing.T) {
 	for name, read := range usageReads {

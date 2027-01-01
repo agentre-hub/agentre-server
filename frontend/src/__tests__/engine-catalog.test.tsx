@@ -15,7 +15,7 @@ beforeEach(() => {
   mockedApi.mockReset();
 });
 
-// 账号侧的引擎目录：供应商 + 引擎配置（规格 2026-11-25 决策 2）。
+// 账号侧的引擎目录：供应商 + 引擎配置。
 describe("useEngineCatalog", () => {
   it("reads providers and engine profiles, never the removed per-device endpoint", async () => {
     mockedApi.mockImplementation(async (path: string) => {

@@ -113,7 +113,7 @@ func newServerTrusting(
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	testutils.Redis(t)
-	// 限流配额与可信代理都从运行设置读（规格 2026-12-03 决策 9），并把原值装回去。
+	// 限流配额与可信代理都从运行设置读，并把原值装回去。
 	prevSettings := runtimesettings.Current()
 	t.Cleanup(func() { runtimesettings.Set(prevSettings) })
 	v := runtimesettings.Defaults()
@@ -369,7 +369,7 @@ func TestBeginRegistration_RateLimitedPerAccount(t *testing.T) {
 
 // ---- 登录 ----
 
-// 两个登录端点是公开的：此刻还没有会话，也不要求任何标识（决策 10）。
+// 两个登录端点是公开的：此刻还没有会话，也不要求任何标识。
 // 裸请求就该拿到 200，而不是 401/403——挂错分组的话，通行密钥登录永远走不通。
 func TestPasskeyLoginEndpoints_ArePublic(t *testing.T) {
 	stub := newStubPasskeySvc()
@@ -481,7 +481,7 @@ func TestFinishLogin_SessionCookieCarriesTheSameAttributesAsGithubLogin(t *testi
 	assert.Equal(t, http.SameSiteLaxMode, ck.SameSite)
 }
 
-// 会话 cookie 的寿命跟着签发那一刻的「网页登录有效期」（规格 2026-12-03「设置」）：
+// 会话 cookie 的寿命跟着签发那一刻的「网页登录有效期」：
 // 固定 14 天的 cookie 会让设成 30 天的有效期在第 14 天被浏览器自己掐断。
 func TestFinishLogin_SessionCookieLivesAsLongAsTheSessionLifetimeSetting(t *testing.T) {
 	stub := newStubPasskeySvc()

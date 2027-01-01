@@ -13,7 +13,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/code"
 )
 
-// ── 成员的模型与思考力度覆盖（规格 2026-12-10）──────────────────────────────
+// ── 成员的模型与思考力度覆盖──────────────────────────────
 //
 // 控制台写成员时只合并它发来的那几个子键；覆盖能不能落在成员**生效**的引擎配置上由共享
 // 规则 dispatch.ApplyMemberOverride 判——这一侧不重写那份规则，只把拒绝翻成这条通道的
@@ -251,7 +251,7 @@ func TestUpdateOrgObject_GivenEngineChangeAndOverrideTogether_ThenCheckedAgainst
 }
 
 // Given 成员存着一个供应商来源的模型覆盖与力度覆盖 When 控制台只换了引擎配置（没提覆盖）
-// Then 模型覆盖随新引擎的模型来源走（与桌面端 SetMemberEngine 同一条，规格决策 7）：新生效的
+// Then 模型覆盖随新引擎的模型来源走（与桌面端 SetMemberEngine 同一条）：新生效的
 // 那份对不上就清掉，对得上就留下；力度覆盖与来源无关，一律留下。
 func TestUpdateOrgObject_GivenEngineChangeOnly_ThenModelOverrideFollowsTheNewEnginesModelSource(t *testing.T) {
 	cases := map[string]struct {
@@ -552,7 +552,7 @@ func TestOrgChart_GivenProviderCatalog_ThenResolvesEffectiveModelName(t *testing
 }
 
 // Given 成员覆盖的固定模型已停用 / 已删 / 供应商已删 When 读组织面 Then 标为失效目标：不适用，
-// 生效模型是引擎配置的模型，力度覆盖照用（规格 2026-12-10 决策 8 与「不适用的判定」末段）。
+// 生效模型是引擎配置的模型，力度覆盖照用。
 func TestOrgChart_GivenFixedModelDisabledOrDeleted_ThenUnavailableAndEngineModelEffective(t *testing.T) {
 	ctx, mObj, _, _, svc := setupWorkspaceTest(t)
 	member := func(name, providerKey, modelKey string) map[string]any {

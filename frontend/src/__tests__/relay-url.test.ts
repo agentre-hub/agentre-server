@@ -4,7 +4,7 @@
  * 票**不在** URL 上：它走 Sec-WebSocket-Protocol（`agentre.bearer.<token>` 伪子协议），
  * 因此不会落进 ingress access log、反代日志、浏览器 history 与 Referer。
  *
- * 目标也不在 URL 上：它从连接级降到了通道级（决策 10），`daemon_fingerprint` 随之
+ * 目标也不在 URL 上：它从连接级降到了通道级，`daemon_fingerprint` 随之
  * 取消——一个账号一条连接，每条虚拟通道开通时自己声明目标。
  */
 import { describe, expect, it, vi } from "vitest";

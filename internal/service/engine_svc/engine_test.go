@@ -116,7 +116,7 @@ func expectTracedWrite(trace *engineTxTrace, objects *mock_sync_repo.MockSyncObj
 	)
 }
 
-// 要求 3：控制台对账号级引擎对象的每一条写路径，取号与落库在同一个事务里提交，账号
+// 控制台对账号级引擎对象的每一条写路径，取号与落库在同一个事务里提交，账号
 // 广播在提交之后发出。
 //
 // 取号与落库分开时，sync_account_seqs 那一行的锁在落库之前就放掉了：并发的一次 Push

@@ -14,11 +14,11 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
 )
 
-// ── 引擎快照（规格 2026-11-25「凭据 › agentred：按需租用」）──────────────────────
+// ── 引擎快照──────────────────────
 //
 // agentred 拉到的是共享契约 syncwire.EngineSnapshot：账号下的供应商元数据（含「谁能
 // 连到」）、全部引擎配置、这台设备按运行时的 CLI 路径。**里面没有 key**——key 只经
-// 租约（任务 22）按需发放，从不落 agentred 的磁盘。
+// 租约按需发放，从不落 agentred 的磁盘。
 
 var snapshotKinds = []string{
 	sync_entity.KindLLMProvider, syncwire.KindEngineProfile, syncwire.KindDeviceCLIPath,
@@ -124,7 +124,7 @@ func TestSnapshot_GivenNothingConfigured_ThenEveryListIsEmptyNotNull(t *testing.
 	assert.JSONEq(t, `{"providers":[],"engine_profiles":[],"cli_paths":[],"members":[],"plugins":[]}`, snapshotJSON(t, got))
 }
 
-// 成员一节（规格 2026-12-10「同步契约与协议」）：每名成员一行，带它**生效**的引擎配置
+// 成员一节：每名成员一行，带它**生效**的引擎配置
 // 〔成员 › 部门链 › 账号默认，与派发、组织面同一份共享规则〕与它存着的覆盖。只点名引擎
 // 配置的一轮据此补上成员那一层。快照里仍然一个 key 都没有。
 func TestSnapshot_GivenMembers_ThenCarriesTheEffectiveEngineAndOverrideButNoKey(t *testing.T) {

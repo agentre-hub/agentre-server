@@ -1,4 +1,4 @@
-// Package usage_svc 算账号的 token 用量与账单（规格 2026-12-22-token-usage「读取」）。数字来自
+// Package usage_svc 算账号的 token 用量与账单。数字来自
 // 各台机器上报的日滚存（activity_svc 负责拉取与落库）；答复的形状、次序、折叠与舍入归共享
 // 契约 syncwire/usage.go，模型名整理、取价与金额归 usagekit。桌面端算「本机」用同一套规则。
 package usage_svc

@@ -16,7 +16,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/relay_svc"
 )
 
-// 后台概览（规格 2026-12-03「概览」）：四个统计、客户端版本分布、服务状态。三块各读
+// 后台概览：四个统计、客户端版本分布、服务状态。三块各读
 // 各的数据，某一块取数失败只让那一块显示错误与重试，其余照常。
 
 const (
@@ -49,7 +49,7 @@ type OverviewStats struct {
 }
 
 // OverviewVersions 是概览「客户端版本」一块：版本检查开没开、最新发布与按设备类型分组
-// 的版本台数（规格 2026-12-03「概览」）。
+// 的版本台数。
 type OverviewVersions struct {
 	ReleaseCheck bool
 	Latest       LatestRelease
@@ -57,7 +57,7 @@ type OverviewVersions struct {
 }
 
 // ServiceEnv 是服务块要的两格部署期事实：公开地址与 GitHub 登录是否配好。它们留在配置
-// 文件里（决策 10），由路由装配时从 ServerConfig 交进来——OAuth 的 client id / secret
+// 文件里，由路由装配时从 ServerConfig 交进来——OAuth 的 client id / secret
 // 与密钥本身从不经过这里，也永不进响应。
 type ServiceEnv struct {
 	PublicURL        string
@@ -65,7 +65,7 @@ type ServiceEnv struct {
 }
 
 // ServiceKeyStatus 是加密密钥的状态：配没配、来自部署配置还是自动生成的文件、后者给出
-// 文件路径（规格 2026-12-03「加密密钥」）。密钥与校验值都不在这里。
+// 文件路径。密钥与校验值都不在这里。
 type ServiceKeyStatus struct {
 	Configured bool
 	Source     string
@@ -74,7 +74,7 @@ type ServiceKeyStatus struct {
 
 // OverviewService 是概览「服务」一块：服务端版本、版本检查与最新发布、数据库与 Redis
 // 状态、公开地址、加密密钥状态、旧密钥把数与 GitHub 登录。只有状态，没有任何密钥、
-// 校验值或凭据（规格「隐私与安全」）。
+// 校验值或凭据。
 type OverviewService struct {
 	Version      string
 	ReleaseCheck bool

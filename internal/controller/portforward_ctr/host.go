@@ -23,8 +23,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/user_svc"
 )
 
-// 这个文件是端口转发子域的两端（规格 2026-09-21-port-forward-subdomain「地址与路由」
-// 「转发登录」）：
+// 这个文件是端口转发子域的两端：
 //
 //   - Dispatch 装在整棵路由树最前面：Host 是 <前缀>.<转发域> 的请求整条归它，
 //     不经过控制台的任何路由、SPA 兜底或 CSRF 中间件；
@@ -33,17 +32,17 @@ import (
 const (
 	// AuthorizePath 是控制台上签发授权码的那一条。
 	AuthorizePath = "/v1/port-forwards/authorize"
-	// reservedPrefix 是转发域上归本系统所有的路径（spec「保留路径」）：被转发应用自己
+	// reservedPrefix 是转发域上归本系统所有的路径：被转发应用自己
 	// 的这个路径访问不到，这是已知代价。
 	reservedPrefix = "/__agentre/"
 	// callbackPath 是转发域上拿授权码换转发票的那一条。
 	callbackPath = reservedPrefix + "callback"
-	// prefixLength / prefixAlphabet 是前缀的形状（决策 1：12 位小写 base32）。
+	// prefixLength / prefixAlphabet 是前缀的形状（12 位小写 base32）。
 	prefixLength   = 12
 	prefixAlphabet = "abcdefghijklmnopqrstuvwxyz234567"
 )
 
-// 本层自己出的两句纯文本（规格「失败的呈现」）。与 failpage.go 同一条 i18n 豁免：用户
+// 本层自己出的两句纯文本。与 failpage.go 同一条 i18n 豁免：用户
 // 在转发域上，四周没有控制台外壳。
 const (
 	unauthenticatedBody = "请先回控制台打开这条端口转发。"
@@ -128,7 +127,7 @@ func (h *Host) Dispatch(c *gin.Context) {
 		h.answer(c, failureUnavailable)
 		return
 	}
-	// 形状不对与「不是你的」答同一个 404（spec「按 Host 分发」）。
+	// 形状不对与「不是你的」答同一个 404。
 	if !validPrefix(label) {
 		h.answer(c, failureNotFound)
 		return
@@ -156,7 +155,7 @@ func validPrefix(label string) bool {
 	return true
 }
 
-// forward 是每次请求的判定（spec，有顺序）：转发会话有效 → 依附的控制台会话还活着
+// forward 是每次请求的判定（有顺序）：转发会话有效 → 依附的控制台会话还活着
 // → 账号闸门放行 → 前缀属于这个账号 → 设备归属仍然成立 → 设备在线 → 借连接、按映射 id 打开。
 func (h *Host) forward(c *gin.Context, prefix string) {
 	ctx := c.Request.Context()
@@ -219,11 +218,11 @@ func (h *Host) ownedLink(
 // unauthenticated 是转发登录第 1 步：顶层导航 302 回控制台 authorize，其余（子资源、
 // fetch、WebSocket 升级）答 401 纯文本、不跳转。
 //
-// 顶层导航的判据（spec「转发登录」步骤 1、决策 14）：请求带了任意一个 Sec-Fetch-*
+// 顶层导航的判据：请求带了任意一个 Sec-Fetch-*
 // 头时，只认 GET + Sec-Fetch-Mode: navigate（这时 Accept 不看）；请求一个 Sec-Fetch-*
-// 头都不带时——浏览器对 http 非 localhost 的源就是这样，2026-09-22 dev 运行期验证
-// 过——退回到非升级的 GET + Accept 以 q>0 接受 text/html。这个兜底可以被脚本伪造，但伪造出的 302 只
-// 指向控制台 authorize、且跨源，脚本读不到结果（spec「安全」残余风险 5）。
+// 头都不带时——浏览器对 http 非 localhost 的源就是这样
+// ——退回到非升级的 GET + Accept 以 q>0 接受 text/html。这个兜底可以被脚本伪造，但伪造出的 302 只
+// 指向控制台 authorize、且跨源，脚本读不到结果。
 func (h *Host) unauthenticated(c *gin.Context, prefix string) {
 	if !isTopLevelNavigation(c.Request) {
 		writeFailureText(c.Writer, http.StatusUnauthorized, unauthenticatedBody)

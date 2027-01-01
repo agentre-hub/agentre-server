@@ -23,7 +23,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/workspace_svc"
 )
 
-// ── 浏览器直写看板（规格 2026-08-27-issues-board-project-scope「`agentre-server` 端」）──
+// ── 浏览器直写看板──
 //
 // 走的是与组织面 / 项目面**完全同一条**写通道：账号级单调序列分配版本号
 // （sync_repo.SyncState().NextVersion）、删除落墓碑、来源指纹记空串
@@ -34,11 +34,11 @@ import (
 //
 //   - 三个引用（项目 / Agent / 引擎配置）与标签必须都是账号里存活的对象，指定的设备必须是
 //     账号下存活的桌面端或 agentred；
-//   - stage 与 closed_at 联动——状态轴本轮消失，关闭时刻完全由阶段推导；
+//   - stage 与 closed_at 联动——关闭时刻完全由阶段推导；
 //   - 新卡落在目标列末尾、拖动落在相邻两卡之间；
 //   - 删一张卡 / 一个标签时，它身上的关联行（卡还有它的会话关联）一并落墓碑。
 //
-// 任务的执行归属（规格 2026-11-25「看板任务」）是可选的引擎配置与可选的设备：前者引用账号
+// 任务的执行归属是可选的引擎配置与可选的设备：前者引用账号
 // 里已有的引擎配置，后者是一台参与派发的设备的指纹。
 
 // issueTones 是设计系统的 8 档**颜色名**（不是用途名），取值与桌面端
@@ -200,7 +200,7 @@ func (s *issueBoardSvc) MoveIssue(ctx context.Context, in IssueMoveInput) (*work
 }
 
 // DeleteIssue 落墓碑而不是物理删除：删除本身要能被下行游标带到每一台机器上，物理
-// 删除只会让还没拉取的设备把它当成「从未存在」而重新推上来（R6）。
+// 删除只会让还没拉取的设备把它当成「从未存在」而重新推上来。
 func (s *issueBoardSvc) DeleteIssue(
 	ctx context.Context, userID int64, syncID string,
 ) (*workspace_svc.OrgWriteResult, error) {
@@ -294,7 +294,7 @@ func (s *issueBoardSvc) loadBoardWriteData(ctx context.Context, userID int64) (*
 // lockBoardRow 在写入事务里**带行锁**取出要写的那一行，并把三条拒绝判在写入之前，
 // 与组织面的 lockOrgRowForWrite 逐条同口径：行在**当前账号**下不存在（跨账号的那一行
 // 正落在这里，按（账号, 同步标识）取）、类型与端点不符（与「不存在」共用一个码，分开
-// 就等于给出一个跨账号的存在性探测器）、行已是墓碑（删除不复活，R6）。
+// 就等于给出一个跨账号的存在性探测器）、行已是墓碑（删除不复活）。
 //
 // **只能在事务里调用**（boardWrite）：锁持到提交，「读 → 合并 → 写」才与设备上行串行。
 // 读在事务外时，设备在读与写之间推上来的那一版会被旧副本整行覆盖——orgwrite.WriteRow 取到的
@@ -537,7 +537,7 @@ func checkIssueFields(ctx context.Context, fields map[string]any) error {
 
 // checkIssueReferences 落实「三个引用与标签都得指到账号里存活的对象」。
 //
-// 指不到的一端在每一台机器上都解析不出引用，按 R2a 一直暂缓，用户只看到「这张卡
+// 指不到的一端在每一台机器上都解析不出引用、一直暂缓，用户只看到「这张卡
 // 同步不过去」；而它在界面上与一张正常的卡长得一模一样。请求没提到某个引用时不核对。
 func checkIssueReferences(
 	ctx context.Context, userID int64, data *boardData, fields map[string]any, labelSyncIDs *[]string,

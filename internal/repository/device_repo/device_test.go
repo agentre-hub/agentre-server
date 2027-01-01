@@ -40,8 +40,8 @@ func TestUpsert_AtomicWriteThenReadsFinalRow(t *testing.T) {
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
-// UpdateVersion 是镜像握手成功后按新值刷新 devices.version 的写入侧（spec「控制台呈现
-// 与 latest 来源」一节：值不同才写）。调用方（mirror_svc）自己先比过版本才落到这里，
+// UpdateVersion 是镜像握手成功后按新值刷新 devices.version 的写入侧（值不同才写）。调用方（
+// mirror_svc）自己先比过版本才落到这里，
 // 因此这条 UPDATE 本身不必再带条件——它只管把这一次决定要写的值写进去。
 func TestUpdateVersion_WritesVersionAndUpdatetime(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
@@ -56,10 +56,10 @@ func TestUpdateVersion_WritesVersionAndUpdatetime(t *testing.T) {
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
-// ListActiveByUsers 是设备清单的批量入口（activity 定时任务规格「要求 13」）：一批
-// 账号一次查询，而不是每个账号各发一条 SELECT——过滤与排序要跟原来逐账号查询
+// ListActiveByUsers 是设备清单的批量入口：一批
+// 账号一次查询，而不是每个账号各发一条 SELECT——过滤与排序跟逐账号查询
 // （ListByUser：user_id=? AND status=? ORDER BY last_seen_at DESC）保持同一个含义，
-// 只是把 user_id 从等值换成 IN。
+// 只是 user_id 用 IN 而不是等值。
 func TestListActiveByUsers_OneQueryFiltersActiveAndOrdersByLastSeen(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	r := NewDevice()

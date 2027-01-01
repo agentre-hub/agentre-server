@@ -2,7 +2,6 @@ package migrations
 
 import (
 	"regexp"
-	"strings"
 	"testing"
 	"time"
 
@@ -127,9 +126,8 @@ func TestWithMigrationLock_TreatsNullAsNotAcquired(t *testing.T) {
 	assert.False(t, ran, "NULL 不是「拿到锁」，迁移绝不能在这种情况下开跑")
 }
 
-// 迁移清单只许**追加**：已经跑过的迁移改一个字，线上那套库就再也不会重跑它，两边的
-// DDL 从此分叉且没有任何东西会报错。这条守卫盯住清单本身的形状——编号唯一、严格
-// 递增，于是「往中间插一条」和「改一条已有的编号」都会在这里变红。
+// gormigrate 按编号跳过已执行过的迁移：编号重复会让其中一条永远不跑，乱序会让新旧库的执行
+// 次序不同。
 func TestMigrationList_IDsAreUniqueAndStrictlyAscending(t *testing.T) {
 	list := migrationList()
 	seen := make(map[string]bool, len(list))
@@ -142,85 +140,28 @@ func TestMigrationList_IDsAreUniqueAndStrictlyAscending(t *testing.T) {
 	}
 }
 
-// 首发基线把 12 份迁移按领域合并成 4 份：账号、设备、同步、会话。编号必须全部是全新的
-// ——gormigrate 只跳过迁移记录里已有的 ID，沿用旧编号会让旧库「跳过」基线、然后在下一张
-// 表或下一条语句上失败得不明不白；新编号则让旧库在第一条 CREATE TABLE 上就失败。
-func TestMigrationList_IsTheFirstReleaseBaseline(t *testing.T) {
-	want := []string{"202612010101", "202612010102", "202612010103", "202612010104"}
-	var got []string
-	for _, m := range migrationList() {
-		got = append(got, m.ID)
-	}
-	require.GreaterOrEqual(t, len(got), len(want))
-	// 只固定开头四份：基线之后照常在末尾追加迁移。
-	assert.Equal(t, want, got[:len(want)], "清单必须以账号、设备、同步、会话四份基线开头")
-}
-
-// createTableUsers 匹配整个迁移链的第一条语句：建 users。
-var createTableUsers = regexp.MustCompile(`(?s)^\s*CREATE TABLE users \(`)
-
-// 基线只用 CREATE TABLE、不带 IF NOT EXISTS：表已存在时第一条语句就报错，迁移整体失败，
-// 旧库的表、数据和迁移记录都不变。带上 IF NOT EXISTS 会让旧库静默跳过这张表、在更后面的
-// 语句上才失败，失败点与原因都对不上。
-func TestBaselines_CreateTablesWithoutIfNotExists(t *testing.T) {
-	require.NotEmpty(t, baselines)
+// MySQL 的 DDL 不是事务性的：建到一半中断后会整份重跑，少一个 IF NOT EXISTS 就再也起不来。
+// 回滚按 tables 回收，漏登记的表会留下来。
+func TestBaselines_StatementsAreRerunnableAndEveryTableIsListed(t *testing.T) {
+	createTable := regexp.MustCompile(`^\s*CREATE TABLE IF NOT EXISTS (\w+) \(`)
 	for _, b := range baselines {
-		require.NotEmptyf(t, b.sql, "%s 一条建表语句都没有", b.id)
+		var created []string
 		for _, statement := range b.sql {
-			assert.NotContainsf(t, strings.ToUpper(statement), "IF NOT EXISTS",
-				"%s 的建表语句不能带 IF NOT EXISTS", b.id)
+			match := createTable.FindStringSubmatch(statement)
+			require.NotNilf(t, match, "%s 的语句必须是 CREATE TABLE IF NOT EXISTS：%.60s", b.id, statement)
+			created = append(created, match[1])
 		}
+		assert.Equalf(t, created, b.tables, "%s 登记的表与建表语句不一致", b.id)
 	}
 }
 
-// 第一条语句建 users：现存库里一定已经有这张表，于是用旧库启动时会停在第一步，
-// 什么也不改（迁移既不识别也不转换旧库）。
-func TestBaselines_FirstStatementCreatesUsers(t *testing.T) {
-	require.NotEmpty(t, baselines)
-	first := baselines[0]
-	require.NotEmptyf(t, first.sql, "%s 一条建表语句都没有", first.id)
-	assert.Regexp(t, createTableUsers, first.sql[0], "整个链的第一条语句必须建 users")
-}
-
-// TestSessionOriginMigration_MigrateAndRollback 断言会话来源迁移可正常执行与回滚，
-// 且已经追加进 migrationList()。
-func TestSessionOriginMigration_MigrateAndRollback(t *testing.T) {
-	m := sessionOriginMigration()
-	assert.Equal(t, "202612150101", m.ID)
-
-	list := migrationList()
-	require.NotEmpty(t, list)
-	ids := make([]string, 0, len(list))
-	for _, item := range list {
-		ids = append(ids, item.ID)
-	}
-	assert.Contains(t, ids, m.ID)
-
+func TestBaseline_MigrateRunsEveryStatementAndRollbackDropsInReverse(t *testing.T) {
+	b := baseline{id: "1", tables: []string{"a", "b"}, sql: []string{"CREATE a", "CREATE b"}}
 	_, gormDB, mock := hubtest.Database(t)
-	mock.ExpectExec("ALTER TABLE agent_sessions").WillReturnResult(sqlmock.NewResult(0, 0))
-	require.NoError(t, m.Migrate(gormDB))
-
-	mock.ExpectExec("ALTER TABLE agent_sessions").WillReturnResult(sqlmock.NewResult(0, 0))
-	require.NoError(t, m.Rollback(gormDB))
-	assert.NoError(t, mock.ExpectationsWereMet())
-}
-
-// TestModelPriceNaturalKeyMigration_MigrateAndRollback 断言自定义单价进自然键的迁移可执行、
-// 可回滚，且已经追加进 migrationList()。
-func TestModelPriceNaturalKeyMigration_MigrateAndRollback(t *testing.T) {
-	m := migration202612230701()
-	list := migrationList()
-	ids := make([]string, 0, len(list))
-	for _, item := range list {
-		ids = append(ids, item.ID)
+	for _, want := range []string{"CREATE a", "CREATE b", "DROP TABLE IF EXISTS b", "DROP TABLE IF EXISTS a"} {
+		mock.ExpectExec(want).WillReturnResult(sqlmock.NewResult(0, 0))
 	}
-	assert.Contains(t, ids, m.ID)
-
-	_, gormDB, mock := hubtest.Database(t)
-	mock.ExpectExec(`ALTER TABLE sync_objects[\s\S]*'model_price'`).WillReturnResult(sqlmock.NewResult(0, 0))
-	require.NoError(t, m.Migrate(gormDB))
-
-	mock.ExpectExec(`ALTER TABLE sync_objects[\s\S]*'device_cli_path'\)`).WillReturnResult(sqlmock.NewResult(0, 0))
-	require.NoError(t, m.Rollback(gormDB))
+	require.NoError(t, b.migration().Migrate(gormDB))
+	require.NoError(t, b.migration().Rollback(gormDB))
 	assert.NoError(t, mock.ExpectationsWereMet())
 }

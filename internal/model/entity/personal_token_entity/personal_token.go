@@ -1,5 +1,5 @@
 // Package personal_token_entity 维护个人 token：账号下带范围、可轮换、可吊销的长期凭据，
-// 给外部工具（CI、脚本、agrctl acp）在没有人值守时使用（规格 2026-11-25 决策 7、8、19）。
+// 给外部工具（CI、脚本、agrctl acp）在没有人值守时使用。
 package personal_token_entity
 
 import (
@@ -11,13 +11,13 @@ import (
 )
 
 // 范围。一枚 token 能做什么全由它们决定；server 在 HTTP 接口上判，agentred 在 relay RPC
-// 上判（决策 16），两边按这几个字面量对齐。
+// 上判，两边按这几个字面量对齐。
 const (
 	// ScopeRead 读资源、设备、会话、消息、待处理项，跟随会话输出。
 	ScopeRead = "read"
 	// ScopeChat 发起对话；对这枚 token 自己发起的会话继续、插话、停止、回答提问。
 	ScopeChat = "chat"
-	// ScopeApprove 对这枚 token 自己发起的会话批准或拒绝工具权限与审批卡。默认不给（决策 8）。
+	// ScopeApprove 对这枚 token 自己发起的会话批准或拒绝工具权限与审批卡。默认不给。
 	ScopeApprove = "approve"
 	// ScopeResourcesWrite 创建、修改、删除资源；测试供应商连接；导入模型。
 	ScopeResourcesWrite = "resources:write"
@@ -60,7 +60,7 @@ type PersonalToken struct {
 	TokenHash string `gorm:"column:token_hash"`
 	// Scopes 是逗号连接的范围，按 canonicalScopes 的次序。
 	Scopes string `gorm:"column:scopes;default:''"`
-	// PeerFingerprint 是这枚 token 自己的对端身份：创建时生成，轮换不变（决策 19）——
+	// PeerFingerprint 是这枚 token 自己的对端身份：创建时生成，轮换不变——
 	// agentred 按它认定「这枚 token 自己发起的会话」。
 	PeerFingerprint string `gorm:"column:peer_fingerprint"`
 	// CreatedByDeviceID 是创建它的设备；浏览器会话创建的为 0。只用于展示。

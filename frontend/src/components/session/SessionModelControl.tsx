@@ -48,10 +48,10 @@ function modelShortName(modelId: string): string | undefined {
  * 第一句和第二句该是同一件事，这与两处共用同一个输入框是同一条理由。
  *
  * 四态的推导住在共享包（`resolveProviderPillState`）：它是 `ProviderPillTrigger`
- * 那两格的入参算法，本站与桌面端此前各算一份，已经漂成两套失效判定与两种模型脸。
+ * 那两格的入参算法，与桌面端共用一份。
  * 这里只负责把宿主手上的东西喂进去：目录来自账号侧 REST，绑定值来自引擎配置行。
  *
- * CLI 自带模型段（规格 2026-10-26）由 `useSessionCLIModel` 算好递进来：段本身、
+ * CLI 自带模型段由 `useSessionCLIModel` 算好递进来：段本身、
  * 段出现时 pill 的脸、「跟随 Agent 绑定」那一项的解析。接法与桌面端
  * `provider-pill.tsx` 逐项相同——那一项的首图标是解析模型的品牌标识，解析不出时
  * 退到后端标识。

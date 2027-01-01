@@ -1,5 +1,5 @@
 /**
- * 看板的手机形态（规格 2026-11-05 手机 PWA「看板」）：阶段标签、满宽卡片、项目范围进
+ * 看板的手机形态：阶段标签、满宽卡片、项目范围进
  * 标题、新建进页头 ＋、筛选与范围走底部弹层、移动靠 ⋯ / 长按、任务详情整屏。
  * 桌面形态由 issues-page / issues-edges 守，这里只钉手机这一棵树。
  */
@@ -283,7 +283,7 @@ describe("看板手机形态", () => {
   });
 });
 
-describe("看板卡片与搜索框（J3、F20 宿主侧）", () => {
+describe("看板卡片与搜索框（宿主侧）", () => {
   it("卡片上没有 #N：那是本页的临时代号，不是稳定编号", async () => {
     await renderPhoneBoard();
 
@@ -305,7 +305,7 @@ describe("看板卡片与搜索框（J3、F20 宿主侧）", () => {
   });
 });
 
-describe("看板页头下的「网络不稳定」细条（任务 10 遗留）", () => {
+describe("看板页头下的「网络不稳定」细条", () => {
   it("细条紧贴页头下方、只有一条，不压在筛选条或卡片上", async () => {
     meStatus = "unstable";
     await renderPhoneBoard();
@@ -323,7 +323,7 @@ describe("看板页头下的「网络不稳定」细条（任务 10 遗留）", 
   });
 });
 
-describe("任务整屏页的历史与未保存改动（D2、F4）", () => {
+describe("任务整屏页的历史与未保存改动", () => {
   const openFirstTask = async () => {
     fireEvent.click(screen.getAllByTestId(/^board-card-body-/)[0]);
     return screen.findByTestId("task-form");
@@ -585,10 +585,10 @@ describe("任务整屏页的历史与未保存改动（D2、F4）", () => {
 });
 
 /**
- * 看板手机上的浮层（规格 2026-11-25 D1）：标签管理框系统返回先关它、停在看板。
+ * 看板手机上的浮层：标签管理框系统返回先关它、停在看板。
  * 任务页上的机器与模型选择见 issues-pills.test.tsx。
  */
-describe("看板手机浮层：系统返回先关浮层（D1）", () => {
+describe("看板手机浮层：系统返回先关浮层", () => {
   it("标签管理框：返回关掉它，停在看板", async () => {
     await renderPhoneBoard();
     openFilterRow();

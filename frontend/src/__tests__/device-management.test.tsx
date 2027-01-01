@@ -20,7 +20,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
 
 const mockedApi = vi.mocked(api);
 
-// Devices 现在也套 AuthLayout，顶栏里的 AppControls 要从 context 取主题。
+// Devices 也套 AuthLayout，顶栏里的 AppControls 要从 context 取主题。
 function renderDevices() {
   return render(
     <MemoryRouter>
@@ -60,7 +60,7 @@ const listResponse = {
 };
 
 /**
- * 撤销入口在行级更多菜单（规格「设备」节）：打开某行菜单 → 点「撤销」→ 确认框。
+ * 撤销入口在行级更多菜单：打开某行菜单 → 点「撤销」→ 确认框。
  */
 async function openRevokeDialog(deviceName: string) {
   const row = screen
@@ -104,13 +104,13 @@ describe("device management page", () => {
     expect(within(nucCard).getByText("linux")).toBeTruthy();
     expect(within(laptopCard).getByText("Desktop")).toBeTruthy();
     expect(within(laptopCard).getByText("darwin")).toBeTruthy();
-    // 在线态来自 API 的 online 字段（真实中继在线态），不是 status 推算（R20）：
+    // 在线态来自 API 的 online 字段（真实中继在线态），不是 status 推算：
     // 逐行断言；desktop 离线要表达 App 未运行，而不是笼统的机器离线。
     expect(within(nucCard).getByLabelText("Online")).toBeTruthy();
     expect(within(laptopCard).getByText(/Agentre isn't running/)).toBeTruthy();
   });
 
-  it("revoke confirmation carries the R4 delay note, then revokes and removes the device", async () => {
+  it("revoke confirmation carries the delay note, then revokes and removes the device", async () => {
     let revoked = false;
     mockedApi.mockImplementation(async (path) => {
       if (path === "/v1/devices") {
@@ -157,7 +157,7 @@ describe("device management page", () => {
 
   // 列表加载失败必须说出来。只认 ApiError 会让「代理返回非 JSON 的 502」「浏览器离线」
   // 这类 SyntaxError / TypeError 被静默吞掉，而 finally 照样把 loading 置 false ——
-  // 空态如今就是自动展开的添加引导，于是名下设备一台没少的用户会被请去加第一台。
+  // 空态就是自动展开的添加引导，于是名下设备一台没少的用户会被请去加第一台。
   it("reports a load failure instead of rendering the empty state", async () => {
     mockedApi.mockImplementation(async () => {
       throw new SyntaxError("Unexpected token '<' ... is not valid JSON");
@@ -198,7 +198,7 @@ describe("device management page", () => {
     expect(screen.getByText("nuc-01")).toBeTruthy();
   });
 
-  // 规格「设备」节：不可撤销的设备不显示撤销动作。已撤销（status≠ACTIVE）的
+  // 不可撤销的设备不显示撤销动作。已撤销（status≠ACTIVE）的
   // 设备没有可撤销的凭据，行级菜单里不能出现「撤销」。
   it("a revoked device shows no revoke action in its row menu", async () => {
     mockedApi.mockImplementation(async (path) => {

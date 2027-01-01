@@ -1,5 +1,5 @@
 /**
- * 手机上的浮层进历史（规格 2026-11-25 D1）：浮层开着时历史里有一条它的记号，
+ * 手机上的浮层进历史：浮层开着时历史里有一条它的记号，
  * 系统返回退掉这一条 = 关浮层、停在原页；从界面关掉浮层则把这一条退掉，历史不变长。
  * 用 MemoryRouter 的 navigate(-1) 当「系统返回」。
  */
@@ -601,7 +601,7 @@ describe("各处浮层接上了返回键", () => {
     expect(path()).toBe("/prev");
   });
 
-  // 长按菜单（D1 / I1 收尾）：菜单是 Radix 的，自己不进历史；宿主用包的
+  // 长按菜单：菜单是 Radix 的，自己不进历史；宿主用包的
   // onMenuOpenChange 登记记号，返回键走 menuOpen={false} 关掉它。
   const phoneRow = (key: string, title: string) =>
     ({

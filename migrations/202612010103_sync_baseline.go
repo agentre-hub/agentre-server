@@ -1,6 +1,6 @@
 package migrations
 
-// syncBaseline 是首发基线之一：同步领域（同步组、账号版本序列、设备同步时间、头像）。
+// syncBaseline 建同步领域的表：同步组、账号版本序列、设备同步时间、头像。
 // 通用约定见 202612010101_account_baseline.go。
 
 var syncBaseline = baseline{
@@ -48,16 +48,16 @@ var syncBaseline = baseline{
 		// (user_id, scope_sync_id, agentred_fingerprint) 这个最左前缀。
 		//
 		// idx_sync_objects_fingerprint 让指纹能直接 join 到 devices.fingerprint：web 控制台
-		// 不需要额外的映射表就能说出「这条配置属于哪台机器」。PG 那边它带一个「指纹非空」的
-		// 条件，MySQL 这里收全部行——多收的是空指纹那一批，不值得为此再加一个生成列。
+		// 不需要额外的映射表就能说出「这条配置属于哪台机器」。它收全部行——
+		// 多收的是空指纹那一批，不值得为此再加一个生成列。
 		//
-		// avatar_hash 是 payload 里那个头像哈希的生成列。R16a 的回收语句要回答「还有谁引用
-		// 着这份头像」，原本写成 JSON_UNQUOTE(JSON_EXTRACT(payload,'$.avatar_hash')) =
+		// avatar_hash 是 payload 里那个头像哈希的生成列。回收语句要回答「还有谁引用
+		// 着这份头像」，写成 JSON_UNQUOTE(JSON_EXTRACT(payload,'$.avatar_hash')) =
 		// content_hash——函数谓词落不到任何索引上，于是每一个候选头像行都要把该账号的全部
-		// sync_objects 读上来逐行解 JSON。提成列之后它才有地方落，idx_sync_objects_avatar
+		// sync_objects 读上来逐行解 JSON。提成列它才有地方落，idx_sync_objects_avatar
 		// 的前三列 (user_id, kind, deleted_at) 顺带也服务 objectRepo.ListByKinds。
 		`
-		CREATE TABLE sync_objects (
+		CREATE TABLE IF NOT EXISTS sync_objects (
 		  id                   bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
 		  user_id              bigint NOT NULL,
 		  kind                 varchar(32) COLLATE utf8mb4_0900_bin NOT NULL,
@@ -66,13 +66,12 @@ var syncBaseline = baseline{
 		  agentred_fingerprint varchar(255) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT '',
 		  payload              json NOT NULL DEFAULT ('{}'),
 		  version              bigint NOT NULL,
-		  -- 客户端提交的最后修改时间。这张表是同步元数据的专表，前缀冗余
-		  -- （2026-08-27-schema-overhaul.md 决策 13）；实体那一侧的字段刻意不叫
+		  -- 客户端提交的最后修改时间。这张表是同步元数据的专表，前缀冗余；实体那一侧的字段刻意不叫
 		  -- UpdatedAt，见 sync_entity.SyncObject 上的注释。
 		  updated_at           bigint NOT NULL DEFAULT 0,
 		  -- 最后一次修改来自哪台机器。存**指纹**而不是 devices.id：数值是这个
 		  -- server 的本地主键，桌面端离线创建的行没有它，而工作区里其余跨机引用
-		  -- 一律用指纹（决策 14）。空串 = 服务端直写（决策 21）。
+		  -- 一律用指纹。空串 = 服务端直写。
 		  origin_fingerprint   varchar(128) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT '',
 		  deleted_at           bigint NOT NULL DEFAULT 0,
 		  createtime           bigint NOT NULL DEFAULT 0,
@@ -82,9 +81,9 @@ var syncBaseline = baseline{
 		  -- 在同一条键上互不相撞。
 		  live_natural_key     varchar(32) COLLATE utf8mb4_0900_bin
 		    GENERATED ALWAYS AS (IF(deleted_at = 0 AND
-		    kind IN ('project_location', 'device_pref', 'device_cli_path'), kind, NULL)) STORED,
+		    kind IN ('project_location', 'device_pref', 'device_cli_path', 'model_price', 'session_issue_link'), kind, NULL)) STORED,
 		  -- 头像哈希从 payload 里提出来单独成列，是为了让它有地方落索引：
-		  -- 回收语句的引用检查原本写成 JSON_EXTRACT(...) = content_hash，
+		  -- 回收语句的引用检查若写成 JSON_EXTRACT(...) = content_hash，
 		  -- 那是个函数谓词，优化器定位不了任何索引（见上面的注释）。
 		  -- 排序规则必须跟 sync_avatars.content_hash 一致，两列要直接比较；
 		  -- 不显式写的话它会继承 JSON 那一族的默认排序规则，而那一档是
@@ -105,12 +104,12 @@ var syncBaseline = baseline{
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
 		// ── sync_account_seqs（账号级版本序列）──
 		//
-		// 一个账号一行，由建号在同一个事务里紧随 users 行预建（user_svc 的 EnsureSeq，
-		// 决策 20）：缺行的两个新账号并发首次取号，会在 NextVersion 的回落分支上各持一把
+		// 一个账号一行，由建号在同一个事务里紧随 users 行预建（user_svc 的 EnsureSeq）：缺行的两个
+		// 新账号并发首次取号，会在 NextVersion 的回落分支上各持一把
 		// 间隙锁、随后的 INSERT 互等而 ERROR 1213。这张表刻意没有实体，取号全部走原生 SQL
 		// （见 sync_entity 的注释与 internal/model/entity/schema_test.go 的白名单）。
 		`
-		CREATE TABLE sync_account_seqs (
+		CREATE TABLE IF NOT EXISTS sync_account_seqs (
 		  id          bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
 		  user_id     bigint NOT NULL,
 		  version_seq bigint NOT NULL DEFAULT 0,
@@ -119,7 +118,7 @@ var syncBaseline = baseline{
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
 		// ── sync_device_states（每台设备最近一次成功同步的时间）──
 		`
-		CREATE TABLE sync_device_states (
+		CREATE TABLE IF NOT EXISTS sync_device_states (
 		  id           bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
 		  user_id      bigint NOT NULL,
 		  device_id    bigint NOT NULL,
@@ -137,7 +136,7 @@ var syncBaseline = baseline{
 		// （sync_svc.MaxAvatarBytes），回收按引用计数走（idx_sync_objects_avatar），两条路
 		// 都不看它；正文就在同一行上，长度随时算得出来。
 		`
-		CREATE TABLE sync_avatars (
+		CREATE TABLE IF NOT EXISTS sync_avatars (
 		  id           bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
 		  user_id      bigint NOT NULL,
 		  content_hash varchar(64) COLLATE utf8mb4_0900_bin NOT NULL,

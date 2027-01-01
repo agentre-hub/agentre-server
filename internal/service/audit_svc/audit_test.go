@@ -50,7 +50,7 @@ func TestRecord_WritesThroughTheCallersContext(t *testing.T) {
 	assert.JSONEq(t, `{"reason":"spam"}`, got.Detail)
 }
 
-// 记不下就把仓储的错误原样交回去，让调用方的整个事务回滚（决策 17）。
+// 记不下就把仓储的错误原样交回去，让调用方的整个事务回滚。
 func TestRecord_ReturnsTheRepositoryErrorUnchanged(t *testing.T) {
 	m, ctx := setupAuditTest(t)
 	m.EXPECT().Create(gomock.Any(), gomock.Any()).Return(assert.AnError)

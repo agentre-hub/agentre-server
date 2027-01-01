@@ -2,11 +2,11 @@
  * 这个浏览器**亲眼看到**的轮次，按对话记着。左栏据它在镜像之上叠一层。
  *
  * 为什么需要它：控制台索引的行只有一条来路 —— server 的账号镜像。那条路要一个来回
- * （实测 2s），而且**可能整个不通**：镜像对一条 `interrupted` 的会话有意不 attach，
+ * （约 2s），而且**可能整个不通**：镜像对一条 `interrupted` 的会话有意不 attach，
  * 于是收不到任何实时帧，那一行整轮都是灰的（agentred 重启后这是常态，靠 `Mirror.Revive`
  * 每分钟一档慢慢捞回来）。而正在看着这一屏的人手里有更强的事实：这一轮就是他发的。
  *
- * 桌面端早就是这么干的 —— `session-status-store` 在发送成功那一刻乐观置 running，
+ * 桌面端同样如此 —— `session-status-store` 在发送成功那一刻乐观置 running，
  * 「不依赖后端在 turn 起手时 emit session_status」。这里是同一条路子在本站的落法。
  *
  * **它只做加法**：说得出「在跑」，说不出「没在跑」。轮次一结束就把那半句收回去，
@@ -57,9 +57,9 @@ function publish(next: ReadonlyMap<string, LiveTurn>): void {
  *
  *   - 同一轮里这句话会被喊好几遍（run 的应答、daemon 扇回来的回声、开轮帧各一次）。
  *     每次都重记，时间会在一轮里反复往前跳。
- *   - 「此前没说过它在跑，现在说它没在跑」压根不是一件发生过的事 —— attach 那一刻
+ *   - 「先前没说过它在跑，现在说它没在跑」压根不是一件发生过的事 —— attach 那一刻
  *     的清单快照、以及补齐回放里的每一个终态帧都长这样。记下来就等于**点开一条
- *     对话就把它顶到列表最前面并标成未读**（联调机上实测到的那一版就是这样）。
+ *     对话就把它顶到列表最前面并标成未读**。
  */
 export function noteLiveTurn(conversationId: string, running: boolean): void {
   if (!conversationId) return;

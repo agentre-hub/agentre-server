@@ -103,8 +103,7 @@ func registerAccountChanStub(t *testing.T) *stubAccountChan {
 const (
 	testUserID   = int64(7)
 	testDeviceID = int64(2)
-	// pushingFingerprint 是这台上行设备自己的指纹：origin_fingerprint 记的就是它
-	// （决策 14）。
+	// pushingFingerprint 是这台上行设备自己的指纹：origin_fingerprint 记的就是它。
 	pushingFingerprint = "fp-2"
 	testNow            = int64(1_700_000_000_000)
 )
@@ -143,7 +142,7 @@ func setupSyncTest(t *testing.T) (context.Context, *syncMocks, *syncSvc) {
 		deviceErrors:       map[int64]error{},
 	}
 	device_repo.RegisterDevice(m.device)
-	// 每一次 Push 都要把上行这台机器的**指纹**记进 origin_fingerprint（决策 14），
+	// 每一次 Push 都要把上行这台机器的**指纹**记进 origin_fingerprint，
 	// 凭据里只有设备号，所以它一律解得出一行来。装在这里而不是逐个用例里：它是这条
 	// 路径上的常量，不是任何一条用例的判据。
 	m.device.EXPECT().Find(gomock.Any(), gomock.Any()).DoAndReturn(
@@ -206,7 +205,7 @@ func expectTx(m *syncMocks) {
 	m.sql.ExpectCommit()
 }
 
-// onlineDevice 让这台设备刚刚同步过，不落进 R6a 的超窗口分支。
+// onlineDevice 让这台设备刚刚同步过，不落进超窗口分支。
 func onlineDevice(m *syncMocks) {
 	m.state.EXPECT().FindDeviceState(gomock.Any(), testUserID, testDeviceID).
 		Return(&sync_entity.DeviceSyncState{UserID: testUserID, DeviceID: testDeviceID, LastSyncAt: testNow - 60_000}, nil)
@@ -287,7 +286,7 @@ func projectItem(syncID string, base int64) PushItem {
 	}
 }
 
-// R4a 第一条：基版本等于该行当前版本 → 正常接受，分配新版本号。
+// 基版本等于该行当前版本 → 正常接受，分配新版本号。
 func TestPush_GivenBaseVersionMatchesCurrent_ThenAccepted(t *testing.T) {
 	convey.Convey("基版本与当前版本相符", t, func() {
 		ctx, m, svc := setupSyncTest(t)
@@ -317,8 +316,8 @@ func TestPush_GivenBaseVersionMatchesCurrent_ThenAccepted(t *testing.T) {
 	})
 }
 
-// R4a 第二条：基版本与当前版本不符 → 判为冲突，本次上行照常生效，
-// 但要回报被覆盖的是哪一版、来自哪台设备（R5 的追回承诺靠它兑现）。
+// 基版本与当前版本不符 → 判为冲突，本次上行照常生效，
+// 但要回报被覆盖的是哪一版、来自哪台设备（追回靠它兑现）。
 func TestPush_GivenStaleBaseVersion_ThenAcceptedAndReportsOverwritten(t *testing.T) {
 	convey.Convey("基版本落后于当前版本", t, func() {
 		ctx, m, svc := setupSyncTest(t)
@@ -345,7 +344,7 @@ func TestPush_GivenStaleBaseVersion_ThenAcceptedAndReportsOverwritten(t *testing
 	})
 }
 
-// R4a 第三条：基版本为空但该同步标识在 server 上已存在 → 同样按冲突处理，
+// 基版本为空但该同步标识在 server 上已存在 → 同样按冲突处理，
 // 否则两端会各自「新建」出同一个标识。
 func TestPush_GivenEmptyBaseVersionOnExistingSyncID_ThenTreatedAsConflict(t *testing.T) {
 	convey.Convey("基版本为空但同步标识已存在", t, func() {
@@ -389,7 +388,7 @@ func TestPush_GivenBrandNewSyncID_ThenAcceptedWithoutConflict(t *testing.T) {
 	})
 }
 
-// R6 / R5a：server 上已是墓碑时，任何非删除的上行都被拒——否则一台持有旧副本的
+// server 上已是墓碑时，任何非删除的上行都被拒——否则一台持有旧副本的
 // 桌面端把它推上来就复活了。恢复动作据此得到「该对象已被删除」而不是悄悄生效。
 func TestPush_GivenTombstonedRow_ThenNonDeletePushIsRejected(t *testing.T) {
 	convey.Convey("上行撞墓碑", t, func() {
@@ -419,7 +418,7 @@ func TestPush_GivenTombstonedRow_ThenNonDeletePushIsRejected(t *testing.T) {
 	})
 }
 
-// 重复投递的删除照常受理：离线队列恢复后同一条可能被投两次（R7），
+// 重复投递的删除照常受理：离线队列恢复后同一条可能被投两次，
 // 第二次不该变成一条被拒记录。
 func TestPush_GivenTombstonedRow_ThenRepeatedDeleteIsAccepted(t *testing.T) {
 	convey.Convey("重复删除", t, func() {
@@ -444,10 +443,10 @@ func TestPush_GivenTombstonedRow_ThenRepeatedDeleteIsAccepted(t *testing.T) {
 	})
 }
 
-// 决策 20 让墓碑携带**发起端记下的**删除时刻，但同一列同时是 ReclaimExpired 的唯一
+// 墓碑携带**发起端记下的**删除时刻，但同一列同时是 ReclaimExpired 的唯一
 // 回收判据（deleted_at < now - 30d）。桌面端的墙钟因此不能直接决定 server 的保留期：
 // 一台落后 30 天的机器（或任何写 deleted_at:1 的客户端）推来的墓碑会在下一轮回收里
-// 立刻被删掉，而还没拉到它的离线端把活行推回来时，R6 的复活守卫已经无行可查——整个
+// 立刻被删掉，而还没拉到它的离线端把活行推回来时，复活守卫已经无行可查——整个
 // 账号的删除被撤销。反向偏差（时刻在未来）则让墓碑永不过期。
 // 落库的时刻必须被夹回 [now-30d, now]。
 func TestPush_GivenTombstoneInstantOutsideRetentionWindow_ThenClampedToServerClock(t *testing.T) {
@@ -482,7 +481,7 @@ func TestPush_GivenTombstoneInstantOutsideRetentionWindow_ThenClampedToServerClo
 	})
 }
 
-// R4b：两端在互不知情的情况下为同一（项目, agentred 指纹）各建了一行路径记录，
+// 两端在互不知情的情况下为同一（项目, agentred 指纹）各建了一行路径记录，
 // 由 server 在上行时合并成一行——落败的那份落墓碑，胜者沿用自己的同步标识。
 func TestPush_GivenSameProjectFingerprintFromBothEnds_ThenMergedIntoOneRow(t *testing.T) {
 	convey.Convey("同一 (账号, 项目, 指纹) 上两个同步标识", t, func() {
@@ -519,8 +518,8 @@ func TestPush_GivenSameProjectFingerprintFromBothEnds_ThenMergedIntoOneRow(t *te
 	})
 }
 
-// R4 的兜底：自然键上那行版本更高时，胜者是它，本次上行落墓碑并让位。
-// 序列单调之下走不到这一支（本次上行的版本必然更大），但胜负只能由 R4 决定，
+// 兜底：自然键上那行版本更高时，胜者是它，本次上行落墓碑并让位。
+// 序列单调之下走不到这一支（本次上行的版本必然更大），但胜负只能由版本号决定，
 // 不能靠「后到的那个一定赢」这个隐含假设。
 func TestPush_GivenIncomingLosesNaturalKeyMerge_ThenItIsTheOneTombstoned(t *testing.T) {
 	convey.Convey("本次上行在自然键合并里落败", t, func() {
@@ -596,7 +595,7 @@ func TestPush_GivenDeletedLocation_ThenNoNaturalKeyLookup(t *testing.T) {
 
 // 墓碑没有自然键可言：桌面端的 buildPushItem 删除分支不读本地行（行可能已经软删），
 // 因此路径记录的墓碑上行**不带** project_sync_id。把「缺自然键」的守卫套到它头上，
-// 这条墓碑就会被单独拒掉——删一个带路径记录的项目，那条删除永远传不到别的设备（R6）。
+// 这条墓碑就会被单独拒掉——删一个带路径记录的项目，那条删除永远传不到别的设备。
 func TestPush_GivenDeletedLocationWithoutProjectSyncID_ThenAccepted(t *testing.T) {
 	convey.Convey("路径记录的墓碑不带项目同步标识", t, func() {
 		ctx, m, svc := setupSyncTest(t)
@@ -620,7 +619,7 @@ func TestPush_GivenDeletedLocationWithoutProjectSyncID_ThenAccepted(t *testing.T
 	})
 }
 
-// R6a：距上次成功同步超过墓碑保留窗口的设备，上行一律被拒，必须先拉全量快照。
+// 距上次成功同步超过墓碑保留窗口的设备，上行一律被拒，必须先拉全量快照。
 func TestPush_GivenDeviceBeyondTombstoneWindow_ThenRejectedWithResyncRequired(t *testing.T) {
 	convey.Convey("设备离线超窗口", t, func() {
 		ctx, m, svc := setupSyncTest(t)
@@ -640,7 +639,7 @@ func TestPush_GivenDeviceBeyondTombstoneWindow_ThenRejectedWithResyncRequired(t 
 	})
 }
 
-// R6a 末句：首次登录的设备在 server 上没有「最近一次成功同步」的记录，不算超窗口。
+// 首次登录的设备在 server 上没有「最近一次成功同步」的记录，不算超窗口。
 func TestPush_GivenFirstLoginDeviceWithoutLastSyncAt_ThenNotOverWindow(t *testing.T) {
 	convey.Convey("没有 last_sync_at 记录的首次登录设备", t, func() {
 		ctx, m, svc := setupSyncTest(t)
@@ -660,7 +659,7 @@ func TestPush_GivenFirstLoginDeviceWithoutLastSyncAt_ThenNotOverWindow(t *testin
 	})
 }
 
-// 决策 19/27 守卫：版本号只来自账号级单调序列，客户端提交的时间戳一律不参与胜负。
+// 版本号只来自账号级单调序列，客户端提交的时间戳一律不参与胜负。
 func TestPush_GivenClientTimestamps_ThenVersionComesOnlyFromAccountSequence(t *testing.T) {
 	convey.Convey("客户端时间戳不参与胜负", t, func() {
 		ctx, m, svc := setupSyncTest(t)
@@ -688,7 +687,7 @@ func TestPush_GivenClientTimestamps_ThenVersionComesOnlyFromAccountSequence(t *t
 	})
 }
 
-// R4：任意到达顺序下所有端收敛到同一个版本——server 是唯一时钟源，后到者胜。
+// 任意到达顺序下所有端收敛到同一个版本——server 是唯一时钟源，后到者胜。
 func TestPush_GivenBothArrivalOrders_ThenLastArrivalWins(t *testing.T) {
 	convey.Convey("两种到达顺序", t, func() {
 		run := func(t *testing.T, firstPayload, secondPayload string) *sync_entity.SyncObject {
@@ -852,7 +851,7 @@ func TestPush_GivenMultipleItems_ThenVersionsStrictlyIncrease(t *testing.T) {
 }
 
 // 设备上行是「谁发信号」三处之一：落库之后要把账号级实时通道推进到这一版，另一台
-// 桌面端才不必等 30 秒轮询（规格「账号级实时通道」）。
+// 桌面端才不必等 30 秒轮询。
 func TestPush_GivenAcceptedItem_ThenBroadcastsAccountVersion(t *testing.T) {
 	convey.Convey("上行成功后广播账号版本", t, func() {
 		ctx, m, svc := setupSyncTest(t)
@@ -874,7 +873,7 @@ func TestPush_GivenAcceptedItem_ThenBroadcastsAccountVersion(t *testing.T) {
 }
 
 // 一批里多条各自烧了版本号时，只广播这一批里最新的那个版本——信号只携带版本号，
-// 待发的信号可以合并成最新的一条（规格「合并」），没必要一条一条发。
+// 待发的信号可以合并成最新的一条，没必要一条一条发。
 func TestPush_GivenMultipleAcceptedItems_ThenBroadcastsOnlyTheHighestVersion(t *testing.T) {
 	convey.Convey("一次上行多条只广播最高版本", t, func() {
 		ctx, m, svc := setupSyncTest(t)
@@ -914,8 +913,7 @@ func TestPush_GivenAllItemsRejectedByValidation_ThenNoBroadcast(t *testing.T) {
 	})
 }
 
-// 广播失败只记录、不回滚已经落库的写入——写入的权威性在数据库，不在通道
-// （规格「失败处理」）。Push 本身必须照常成功返回。
+// 广播失败只记录、不回滚已经落库的写入——写入的权威性在数据库，不在通道。Push 本身必须照常成功返回。
 func TestPush_GivenAccountChannelBroadcastFails_ThenPushStillSucceeds(t *testing.T) {
 	convey.Convey("广播失败不影响已经落库的写入", t, func() {
 		ctx, m, svc := setupSyncTest(t)
@@ -937,7 +935,7 @@ func TestPush_GivenAccountChannelBroadcastFails_ThenPushStillSucceeds(t *testing
 	})
 }
 
-// R3 下行：按版本游标增量，墓碑也在其中（R6 的删除靠它到达各端）。
+// 下行：按版本游标增量，墓碑也在其中（删除靠它到达各端）。
 func TestPull_GivenCursor_ThenReturnsIncrementInVersionOrder(t *testing.T) {
 	convey.Convey("按游标下行", t, func() {
 		ctx, m, svc := setupSyncTest(t)
@@ -991,7 +989,7 @@ func TestPull_GivenEmptyPage_ThenCursorStaysPut(t *testing.T) {
 	})
 }
 
-// 超窗口的设备照样能下行——R6a 要求它先拉一份全量快照，拉取本身不能被拦。
+// 超窗口的设备照样能下行——它必须先拉一份全量快照，拉取本身不能被拦。
 func TestPull_GivenDeviceBeyondWindow_ThenStillAllowed(t *testing.T) {
 	convey.Convey("超窗口设备拉全量", t, func() {
 		ctx, m, svc := setupSyncTest(t)
@@ -1008,7 +1006,7 @@ func TestPull_GivenDeviceBeyondWindow_ThenStillAllowed(t *testing.T) {
 // 服务端库被重建（或用户换了一套自建服务端）之后，账号的版本序列从头开始，而设备
 // 手上的游标还停在上一套历史的某个大数上。ListSince 是 `version > cursor`，于是每
 // 一轮下行都返回空页——空页在这里被当成「这台设备已经把增量消费干净」并刷新
-// last_sync_at，R6a 的超窗口判定读的正是它，30500 因此永不发出：设备没有任何理由
+// last_sync_at，超窗口判定读的正是它，30500 因此永不发出：设备没有任何理由
 // 重同步，界面上也没有任何错误可循，两台机器从此互相看不见。
 //
 // 「游标超出本账号序列的头」在语义上就是「我不认识你说的那段历史」，必须明确说
@@ -1018,7 +1016,7 @@ func TestPull_GivenCursorBeyondAccountSequence_ThenCursorUnknown(t *testing.T) {
 		ctx, m, svc := setupSyncTest(t)
 		m.object.EXPECT().ListSince(gomock.Any(), testUserID, int64(500), DefaultPullLimit).Return(nil, nil)
 		m.state.EXPECT().CurrentVersion(gomock.Any(), testUserID).Return(int64(3), nil)
-		// TouchDeviceState 刻意没有 EXPECT：窗口一旦被刷新，R6a 就永远不会触发。
+		// TouchDeviceState 刻意没有 EXPECT：窗口一旦被刷新，超窗口就永远不会触发。
 
 		out, err := svc.Pull(ctx, PullInput{UserID: testUserID, DeviceID: testDeviceID, Cursor: 500})
 
@@ -1028,7 +1026,7 @@ func TestPull_GivenCursorBeyondAccountSequence_ThenCursorUnknown(t *testing.T) {
 }
 
 // 反向守卫：游标正好站在序列头上就是「已消费干净」，窗口照常刷新——sync.go 里那段
-// 注释说的原本意图（防止卡住的设备拿陈旧基版本把已回收的删除推回来）必须保住。
+// 注释说的意图（防止卡住的设备拿陈旧基版本把已回收的删除推回来）必须保住。
 func TestPull_GivenCursorAtSequenceHead_ThenWindowStillRefreshes(t *testing.T) {
 	convey.Convey("游标正好站在序列头上", t, func() {
 		ctx, m, svc := setupSyncTest(t)
@@ -1043,7 +1041,7 @@ func TestPull_GivenCursorAtSequenceHead_ThenWindowStillRefreshes(t *testing.T) {
 	})
 }
 
-// R16：上报组整份快照替换，且不碰同步组的任何一行（项目行只读，默认设备与这次
+// 上报组整份快照替换，且不碰同步组的任何一行（项目行只读，默认设备与这次
 // 上报的项目都在，没有要清的东西）。
 func TestReportLocalPaths_GivenSnapshot_ThenReplacesDeviceScopedList(t *testing.T) {
 	convey.Convey("本机路径整份上报", t, func() {
@@ -1081,7 +1079,7 @@ func TestReportLocalPaths_GivenEmptySnapshot_ThenClearsTheList(t *testing.T) {
 	})
 }
 
-// R16a：头像按内容哈希存放，与设备无关；哈希对不上就是坏数据，直接拒。
+// 头像按内容哈希存放，与设备无关；哈希对不上就是坏数据，直接拒。
 func TestPutAvatar_GivenContent_ThenStoredUnderItsContentHash(t *testing.T) {
 	convey.Convey("头像按内容哈希落库", t, func() {
 		ctx, m, svc := setupSyncTest(t)
@@ -1109,7 +1107,7 @@ func TestPutAvatar_GivenContent_ThenStoredUnderItsContentHash(t *testing.T) {
 // server 必须存得下」。
 const desktopMaxDecodedAvatarBytes = 2 * 1024 * 1024
 
-// R16a 承诺「换头像照常触发同步」。桌面端按解码后 2 MiB 判上限，而过机的是
+// 换头像要照常触发同步。桌面端按解码后 2 MiB 判上限，而过机的是
 // base64 data URL 整串（按 4/3 膨胀，再加 data:image/png;base64, 前缀）——server
 // 的上限若比它小，一张桌面端明明接受了的头像就永远同步不上去，那个 Agent 在别的
 // 端上会一直退回占位字母头像。
@@ -1166,10 +1164,9 @@ func TestGetAvatar_GivenUnknownHash_ThenNotFound(t *testing.T) {
 	})
 }
 
-// 决策 9「超期由服务端与本地各自回收」+ R16a「无人引用即可回收」：服务端这一半
-// 是一次周期性清扫，两处回收共用同一个 30 天窗口。窗口以 server 时钟为准（它是
+// 服务端的回收是一次周期性清扫，两处回收共用同一个 30 天窗口。窗口以 server 时钟为准（它是
 // 唯一时钟源），墓碑早于窗口才删——提前删等于让还没拉取过的设备把已删除的对象
-// 重新推回来，R6 的「删除不会被复活」当场失效。
+// 重新推回来，「删除不会被复活」当场失效。
 func TestReclaimExpired_GivenTombstoneWindow_ThenSweepsBothWithTheSameCutoff(t *testing.T) {
 	convey.Convey("周期性回收超期墓碑与无人引用的头像", t, func() {
 		ctx, m, svc := setupSyncTest(t)
@@ -1286,7 +1283,7 @@ func expectProjectsOnly(m *syncMocks, rows []*sync_entity.SyncObject) {
 //
 // 必须是墓碑，不能是硬删：这些对象每台桌面端都有一份副本，硬删的话它们永远学不到，
 // 那台机器上还留着旧的 CLI 覆盖、下游游标也指不到这次删除；更糟的是任一台桌面端
-// 一旦编辑它，就会被当成新对象重新推上来复活，直接违反 R6。
+// 一旦编辑它，就会被当成新对象重新推上来复活。
 func TestPurgeDeviceSyncObjects_GivenFingerprint_ThenTombstonesOnlyThatDevicesCLIOverlaysAndLocations(t *testing.T) {
 	convey.Convey("设备离开账号时，该指纹的 CLI 覆盖与项目路径落墓碑", t, func() {
 		ctx, _, m, svc := setupSyncTxTest(t)
@@ -1332,7 +1329,7 @@ func TestPurgeDeviceSyncObjects_GivenFingerprint_ThenBroadcastsHighestVersion(t 
 	})
 }
 
-// 空指纹是「当前这台桌面端」这个**相对**引用（决策 14），不指代任何一台具体机器。
+// 空指纹是「当前这台桌面端」这个**相对**引用，不指代任何一台具体机器。
 // 拿它当过滤条件会把账号下每一个本机 CLI 覆盖一次全部落墓碑 —— 这是这条清理里唯一
 // 一种能把好数据成片删掉的失效方式，因此在服务层直接短路，一次查询都不发。
 func TestPurgeDeviceSyncObjects_GivenEmptyFingerprint_ThenTouchesNothing(t *testing.T) {
@@ -1477,7 +1474,7 @@ func TestPurgeDeviceSyncObjects_GivenOnlyLocationsScoped_ThenOnlyProjectsAreRead
 	})
 }
 
-// 要求 2：撤销一台设备时，所有墓碑在**一个**事务里落库，版本号一次取完、连续递增，
+// 撤销一台设备时，所有墓碑在**一个**事务里落库，版本号一次取完、连续递增，
 // 账号广播在提交之后发出。
 //
 // 逐行「取一个号、落一块墓碑」而不开事务时，每次取号的行锁在落墓碑之前就放掉了：并发
@@ -1530,7 +1527,7 @@ func TestPurgeDeviceSyncObjects_GivenThreeScopedRows_ThenOneAllocationAndAllTomb
 	})
 }
 
-// 要求 2 的另一半：任一步失败都不留下部分墓碑——已经落下的那几块随事务一起回滚，
+// 任一步失败都不留下部分墓碑——已经落下的那几块随事务一起回滚，
 // 错误如实上抛，也不广播（没有提交就没有可拉的变更）。
 func TestPurgeDeviceSyncObjects_GivenTombstoneFails_ThenWholeBatchRollsBackWithoutBroadcast(t *testing.T) {
 	convey.Convey("第二块墓碑落库失败时整批回滚、不广播", t, func() {
@@ -1568,12 +1565,12 @@ func TestGetAvatar_GivenStoredHash_ThenReturnsContent(t *testing.T) {
 
 // 一次 Push 只能从账号序列取一次版本号。
 //
-// 从前是每条 item 各取一次，而 NextVersion 自己是一个嵌套事务(SAVEPOINT)加两条
-// 语句(INSERT … ON DUPLICATE KEY UPDATE … LAST_INSERT_ID 再 SELECT LAST_INSERT_ID)。
-// api/sync 允许一批 500 条，于是一次 Push 在**同一个外层事务里**要发上千次往返。
+// 每条 item 各取一次的话，NextVersion 自己是一个嵌套事务(SAVEPOINT)加两条
+// 语句(INSERT … ON DUPLICATE KEY UPDATE … LAST_INSERT_ID 再 SELECT LAST_INSERT_ID)，
+// 而 api/sync 允许一批 500 条，一次 Push 在**同一个外层事务里**要发上千次往返。
 //
-// NextVersion(ctx, userID, n) 的批量参数本来就是为这件事准备的(它返回这一批里最大
-// 的那个版本号),只是从没被用过。整批只取一次,往返于是只剩一次。
+// NextVersion(ctx, userID, n) 的批量参数就是为这件事准备的：它返回这一批里最大
+// 的那个版本号，整批只取一次。
 //
 // 取号本身仍在外层事务里,那一条不能省(见
 // TestPush_ThenVersionsAreAllocatedInsideTheCommittingTransaction):行锁持到提交是
@@ -1912,7 +1909,7 @@ func TestPush_GivenSameSyncIDTwiceInOneBatch_ThenSecondIsConflictAgainstTheFirst
 	})
 }
 
-// R4b 合并在库里的结果：自然键上原来那行落墓碑（拿较小的号），本次上行以更大的号存活。
+// 自然键合并在库里的结果：自然键上原来那行落墓碑（拿较小的号），本次上行以更大的号存活。
 // 两种带自然键的 kind 同一套规则。
 func TestPush_GivenNaturalKeyTakenByStoredRow_ThenStoredRowTombstonedAndIncomingLives(t *testing.T) {
 	for _, kind := range []string{sync_entity.KindProjectLocation, syncwire.KindDeviceCLIPath} {
@@ -1979,7 +1976,7 @@ func TestPush_GivenTwoNewRowsOnOneNaturalKeyInOneBatch_ThenFirstIsTombstonedBySe
 	})
 }
 
-// 同一批里前一条把库里那行合并成墓碑，后一条又拿着那行的旧副本推非删除：R6 的复活
+// 同一批里前一条把库里那行合并成墓碑，后一条又拿着那行的旧副本推非删除：复活
 // 守卫看到的必须是这一批里刚落下的墓碑，照拒，并回报墓碑的版本。
 func TestPush_GivenRowTombstonedEarlierInTheBatch_ThenLaterRevivalIsRejected(t *testing.T) {
 	convey.Convey("同批先合并成墓碑、后复活", t, func() {
@@ -2049,7 +2046,7 @@ func TestPush_GivenInsertHitsUniqueKey_ThenWholePushFailsWithThatError(t *testin
 	})
 }
 
-// 要求 7：一次 Push 在持锁事务里的往返次数不随 item 数线性增长。取号之后，已有行一条
+// 一次 Push 在持锁事务里的往返次数不随 item 数线性增长。取号之后，已有行一条
 // `sync_id IN` 读回、自然键一条批量查重、新对象一条多行 INSERT——整批满载（api/sync
 // 允许 500 条）时也是这几条。逐条的 Find / FindLocationByNaturalKey / Save 没有
 // EXPECT，调用一次 gomock 就判失败。

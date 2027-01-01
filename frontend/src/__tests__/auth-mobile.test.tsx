@@ -83,8 +83,7 @@ afterEach(() => {
   });
 });
 
-// 决策 14 只改手机：桌面宽度的交互不变（Hard invariants），按钮仍在勾选前禁用，
-// 那一侧由 login.test.tsx 守。
+// 只落在手机：桌面宽度按钮在勾选前禁用，那一侧由 login.test.tsx 守。
 describe("登录 · 未勾同意（手机）", () => {
   beforeEach(() => setMobile(true));
 
@@ -170,7 +169,7 @@ describe("登录 · 桌面不变", () => {
     expect(screen.queryByTestId("auth-pinned")).toBeNull();
   });
 
-  it("没勾同意前两颗登录按钮仍是禁用的（决策 14 只落在手机）", () => {
+  it("没勾同意前两颗登录按钮仍是禁用的", () => {
     renderLogin();
     expect(
       (

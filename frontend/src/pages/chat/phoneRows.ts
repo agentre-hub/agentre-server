@@ -4,7 +4,7 @@ import type { SessionFilter } from "@/lib/sessionView";
 import type { MirrorIndexRow } from "@/pages/chat/chatRows";
 
 /**
- * 手机首页的筛选胶囊：全部 / 需要你 / 进行中 / 未读（规格 2026-11-05「首页」）。
+ * 手机首页的筛选胶囊：全部 / 需要你 / 进行中 / 未读。
  *
  * 「需要你」与「进行中」在这一页上与分段同一个口径（`lifecycleToAgentStatus`）：
  * 需要你 = 等你输入，进行中 = 在跑**且不在等你**。端点只认 全部 / 运行中 / 未读，
@@ -94,7 +94,7 @@ function firstLine(text: string): string {
 }
 
 /**
- * 手机首页行的副行（规格 2026-11-25 C1/C2）：「待发送」＞「[草稿]」＞ 内容。
+ * 手机首页行的副行：「待发送」＞「[草稿]」＞ 内容。
  * 前缀文案（红色「[草稿]」等）归界面，这里只判哪一档、取哪一行字。
  */
 export function rowSubline(

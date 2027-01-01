@@ -20,8 +20,7 @@ describe("compareVersions", () => {
   });
 
   // 预发布段按 `.` 分节比，数字节按数值比：字面比法会把 beta.10 排在 beta.2 之前，
-  // 于是一台跑 beta.2 的机器在 beta.10 已经发布之后被判成「已是最新」——正是决策 19
-  // 不许发生的那种「借一个结论冒充另一个」。
+  // 于是一台跑 beta.2 的机器在 beta.10 已经发布之后被判成「已是最新」。
   it("orders pre-release counters numerically", () => {
     expect(compareVersions("0.6.0-beta.2", "0.6.0-beta.10")).toBeLessThan(0);
     expect(compareVersions("0.6.0-beta.10", "0.6.0-beta.2")).toBeGreaterThan(0);
@@ -69,7 +68,7 @@ describe("agentredVersionState", () => {
     });
   });
 
-  // 决策 19：拿不到最新版信息与「已是最新」是两个状态，不能借「没有徽标」冒充。
+  // 拿不到最新版信息与「已是最新」是两个状态，不能借「没有徽标」冒充。
   it("keeps 'latest unknown' apart from 'already current'", () => {
     expect(agentredVersionState({ ...release, latest: "" })).toEqual({
       kind: "latest-unknown",
@@ -77,7 +76,7 @@ describe("agentredVersionState", () => {
     });
   });
 
-  // 决策 5：未注入构建变量的本地构建自称 1.0.0，比任何 0.x 正式版都「新」。
+  // 未注入构建变量的本地构建自称 1.0.0，比任何 0.x 正式版都「新」。
   it("never nudges a build with no short commit", () => {
     expect(
       agentredVersionState({ ...release, commit: "", latest: "0.6.0" }),

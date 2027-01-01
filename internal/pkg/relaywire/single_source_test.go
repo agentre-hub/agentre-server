@@ -15,16 +15,14 @@ import (
 
 // sharedWirePackage 是 wire 生成代码唯一被允许的来源：桌面仓拥有 .proto 并把生成的 Go
 // 发布为独立 module github.com/agentre-hub/agentre/pkg/wire，本仓只钉一个已推送的
-// revision，不再自己留一份。
+// revision，不自己留一份。
 const sharedWirePackage = "github.com/agentre-hub/agentre/pkg/wire/agentrewire"
 
 // TestWireTypesComeFromTheSharedModule 守住 wire 类型确实来自共享 module 而非本仓副本。
 //
-// 本仓曾长期维护 internal/gen/agentrewire —— 一份手工从桌面仓拷来的 wire.pb.go，其唯一
-// 守卫是一张手写的 enum 名单。那份拷贝在一次仓库改名的 sed 里被改坏过：rawDesc 是长度前缀
-// 的 protobuf 字节串，字符串被改长而长度前缀没动，descriptor 解析越界，所有 import 它的包
-// 在 init 阶段 panic，而 `go build ./...` 全程是绿的。副本消失后那张名单也不必再手工维护，
-// 改由这里断言来源。
+// 手工拷一份 wire.pb.go 的危险在于它坏得没有声音：rawDesc 是长度前缀
+// 的 protobuf 字节串，一次改名的 sed 会把字符串改长而长度前缀没动，descriptor 解析越界，
+// 所有 import 它的包在 init 阶段 panic，而 `go build ./...` 全程是绿的。
 func TestWireTypesComeFromTheSharedModule(t *testing.T) {
 	t.Parallel()
 
@@ -32,7 +30,7 @@ func TestWireTypesComeFromTheSharedModule(t *testing.T) {
 		"wire 类型必须来自共享 module，而不是本仓重新长出来的副本")
 }
 
-// TestRepositoryShipsNoGeneratedWireCopy 守住本仓不会再长出第二份生成代码。
+// TestRepositoryShipsNoGeneratedWireCopy 守住本仓没有第二份生成代码。
 //
 // 只断言类型来源是不够的：本仓完全可以再放一份 wire.pb.go 而让部分调用点改指它，
 // 那样两份会在编译期同时合法，漂移只在两端同时上线时才暴露。

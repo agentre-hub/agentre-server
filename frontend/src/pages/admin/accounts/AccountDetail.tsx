@@ -35,11 +35,11 @@ import {
 const META_SEP = " · ";
 
 /**
- * 账号详情（task 34）：头部身份 + 登录方式 / 设备 / 网页登录 / 个人令牌 / 数据五节。
+ * 账号详情：头部身份 + 登录方式 / 设备 / 网页登录 / 个人令牌 / 数据五节。
  *
- * 头部动作（封禁 / 解封、退出所有登录）由 `AccountActions` 接在动作条里（task 35），
- * ⋯ 菜单（设为 / 取消管理员、删除账号）也在那里（task 36）；设备、网页登录、个人
- * 令牌三节的每一行尾部各有一个逐条撤销（task 37，先确认再写）。
+ * 头部动作（封禁 / 解封、退出所有登录）由 `AccountActions` 接在动作条里，
+ * ⋯ 菜单（设为 / 取消管理员、删除账号）也在那里；设备、网页登录、个人
+ * 令牌三节的每一行尾部各有一个逐条撤销（先确认再写）。
  * 写成功之后详情自己重取，`onChanged` 把列表那一行也交给上层刷新。桌面是列表右侧的
  * 面板（`onClose` 给关闭 ✕），手机是独立页（返回由外壳的页头给）。
  */
@@ -148,7 +148,7 @@ export default function AccountDetail({
         ) : null}
       </header>
 
-      {/* 动作条：封禁 / 解封、退出所有登录（task 35），⋯ 菜单（task 36）。 */}
+      {/* 动作条：封禁 / 解封、退出所有登录，⋯ 菜单。 */}
       <div
         data-slot="account-detail-actions"
         data-testid="account-detail-actions"
@@ -290,7 +290,7 @@ function Section({
   );
 }
 
-/** 一行：正文 + 右侧动作槽（撤销设备 / 退出网页登录 / 撤销令牌，task 37）。 */
+/** 一行：正文 + 右侧动作槽（撤销设备 / 退出网页登录 / 撤销令牌）。 */
 function Line({
   children,
   action,
@@ -313,7 +313,7 @@ function Empty({ children }: { children: ReactNode }) {
 }
 
 /**
- * 一行的尾部动作（task 37）：文字按钮 → 一句后果的确认 → 写 → 成功刷新详情并
+ * 一行的尾部动作：文字按钮 → 一句后果的确认 → 写 → 成功刷新详情并
  * 弹 toast。失败的原因就在确认框里，关了它才算放弃。
  */
 function RowRevoke({

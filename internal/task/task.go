@@ -58,7 +58,7 @@ func Task(ctx context.Context, _ *configs.Config) error {
 	// 那台机器上的新内容一直没人镜像。锁的 TTL 照例略短于周期。
 	add("* * * * *", "reconcile_session_mirrors", 50*time.Second, crontab.ReconcileSessionMirrors)
 	// 攒下的删除待办同样每分钟补做一轮：删除在机器离线时当场只清掉 server 那份，
-	// 执行端那份欠着等它回来（决策 6），而「回来」就是这一轮看出来的。与上面那轮
+	// 执行端那份欠着等它回来，而「回来」就是这一轮看出来的。与上面那轮
 	// 分开一把锁：它扫的是待办表而不是保存名单——删掉一台离线机器上最后一条对话
 	// 之后，那台机器再也不在名单里，它欠的那条删除却还在。
 	add("* * * * *", "replay_session_deletes", 50*time.Second, crontab.ReplayPendingSessionDeletes)
@@ -66,7 +66,7 @@ func Task(ctx context.Context, _ *configs.Config) error {
 	// 而每分钟去问每台在线机器一遍，换来的只是同一天的计数被反复覆盖。锁的 TTL
 	// 照例略短于周期。
 	add("*/10 * * * *", "pull_activity_rollups", 9*time.Minute, crontab.PullActivityRollups)
-	// 控制台的 latest 来源（规格 2026-09-03-client-upgrade-guidance 决策 12）：半小时
+	// 控制台的 latest 来源：半小时
 	// 一轮足够——发布本来就不是分钟级事件，缓存 TTL（release_svc.DefaultCacheTTL）
 	// 比这个周期更长，端点不会在两轮之间的空档掉回「不知道」。锁的 TTL 照例略短于
 	// 周期，这正是「多副本下不重复拉取」的落点：同一周期内两个副本各跑一次时，只有
@@ -77,7 +77,7 @@ func Task(ctx context.Context, _ *configs.Config) error {
 	// 审阅附件每日清理：刷新存活审阅活动与评论（含草稿）引用的附件时间戳，并删除超过 30 天
 	// 未被引用的元数据与磁盘文件；锁 TTL 略短于 24 小时，确保多副本每日仅跑一次。
 	add("29 4 * * *", "reclaim_review_attachments", 23*time.Hour, crontab.ReclaimReviewAttachments)
-	// 收件箱事件过期（规格 2026-12-10「触发收件箱」）：保留 24 小时，过期的那批被删掉并为
+	// 收件箱事件过期：保留 24 小时，过期的那批被删掉并为
 	// 仍然存活的自动化各留一条「已过期」记录。过期之后再多等十分钟没人会察觉；锁的 TTL
 	// 照例略短于周期，多副本下同一轮只有一个副本真的清。
 	add("*/10 * * * *", "expire_automation_inbox", 9*time.Minute, crontab.ExpireAutomationInbox)

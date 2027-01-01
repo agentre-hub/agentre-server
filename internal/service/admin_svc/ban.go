@@ -24,7 +24,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/user_svc"
 )
 
-// maxBanReasonRunes 是封禁原因的字符上限（规格 2026-12-03「账号」）。
+// maxBanReasonRunes 是封禁原因的字符上限。
 const maxBanReasonRunes = 500
 
 // Actor 是一次管理操作的操作者。审计里记的是当时的名字与邮箱，不是之后回查的值。
@@ -32,7 +32,7 @@ const maxBanReasonRunes = 500
 // 控制器只做一次从请求上下文到它的转换。
 type Actor = setting_svc.Actor
 
-// Ban 封禁账号（规格 2026-12-03 决策 15）。状态变更与审计在同一个事务里，提交之后才
+// Ban 封禁账号。状态变更与审计在同一个事务里，提交之后才
 // 做三件立即生效的收尾：清闸门缓存、结束全部网页登录、作废全部设备令牌；最后叫每个
 // 副本立即复查这个账号已经建好的中继与端口转发连接。
 //
@@ -89,7 +89,7 @@ func (s *adminSvc) Unban(ctx context.Context, actor Actor, accountID int64) erro
 }
 
 // actionTarget 校验这次操作的对象：账号要存在，不能是自己，也不能是另一个管理员
-// （决策 5：要操作管理员先取消他的管理员身份）。
+// （要操作管理员先取消他的管理员身份）。
 func (s *adminSvc) actionTarget(ctx context.Context, actor Actor, accountID int64) (*user_entity.User, error) {
 	u, err := user_repo.User().FindIgnoreStatus(ctx, accountID)
 	if err != nil {

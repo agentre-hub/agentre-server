@@ -9,7 +9,7 @@ import (
 	"github.com/agentre-hub/agentre/pkg/usagekit"
 )
 
-// 自定义单价（kind=model_price，规格 2026-12-22-token-usage「单价」）的取值规则只在这里
+// 自定义单价（kind=model_price）的取值规则只在这里
 // 落一次：设备上行与控制台保存都经它校验。规则本身归 usagekit，与桌面端同一份。
 
 // NewModelPrice 校验一条单价，交回整理好的那一份（首尾空白已去掉）。不合法时返回

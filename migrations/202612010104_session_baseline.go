@@ -1,10 +1,7 @@
 package migrations
 
-// sessionBaseline 是首发基线之一：会话领域（保存的对话名单、会话摘要、持久帧、待重放的
-// 删除）。通用约定见 202612010101_account_baseline.go。
-//
-// agent_sessions 的两列 CLI 模型选择与 agent_session_delete_todos 的三列身份键曾各由补丁
-// 迁移加列、换键，这里直接写进建表语句。
+// sessionBaseline 建会话领域的表：保存的对话名单、会话摘要、持久帧、待重放的删除。
+// 通用约定见 202612010101_account_baseline.go。
 
 var sessionBaseline = baseline{
 	id: "202612010104",
@@ -15,26 +12,24 @@ var sessionBaseline = baseline{
 		"agent_session_delete_todos",
 	},
 	sql: []string{
-		// ── agent_session_saves（账号级「保存的对话」名单，R12 后端 / R14）──
+		// ── agent_session_saves（账号级「保存的对话」名单）──
 		//
-		// 这是 agentre-server 唯一的会话相关新增名单表，也是硬不变量（server 不持有任何
-		// 会话内容）的唯一例外，且它存的是「指向」——目标设备指纹 + 会话身份 + 关注时间，
-		// 不含标题、消息或转录。表名与列名退出实现比喻，并到 agent_session_* 这个域上
-		// （2026-08-27-schema-overhaul.md 决策 19/12）：「保存」是这份名单的动作，不是域名。
+		// 它存的是「指向」——目标设备指纹 + 会话身份 + 关注时间，
+		// 不含标题、消息或转录。表名并在 agent_session_* 这个域上：「保存」是这
+		// 份名单的动作，不是域名。
 		//
-		// 身份是 (user_id, conversation_id)
-		// （2026-08-31-conversation-centric-addressing.md「会话身份」）：conversation_id 是
-		// 一条对话在桌面端、agentred 与 server 三套库以及线格式上的**同一个**身份（决策 1），
+		// 身份是 (user_id, conversation_id)：conversation_id 是
+		// 一条对话在桌面端、agentred 与 server 三套库以及线格式上的**同一个**身份，
 		// 由发起端铸 UUIDv7。保存/删除因此幂等：重复保存命中唯一索引时那条 INSERT 什么都不改
 		// （gorm 的 DoNothing 在 MySQL 下发出 ON DUPLICATE KEY UPDATE 的自赋值形式），
 		// 不新增行、不重置首次保存时间；删除就是一条 DELETE，删不到也是成功。
 		//
 		// conversation_id 用 char(36) 而不是 varchar(36)：规范形式的 uuid 恒为 36 字符，
-		// 定长省掉每行一个长度前缀。peer_fingerprint 留着，但已经**退出身份**，只是来源
+		// 定长省掉每行一个长度前缀。peer_fingerprint **不是身份**，只是来源
 		// 标注与授权用的普通列；device_fingerprint 是目标设备的不透明标识，要能和
 		// devices.fingerprint 比较。
 		`
-		CREATE TABLE agent_session_saves (
+		CREATE TABLE IF NOT EXISTS agent_session_saves (
 		  id                 bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
 		  user_id            bigint NOT NULL,
 		  conversation_id    char(36) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT '',
@@ -48,9 +43,9 @@ var sessionBaseline = baseline{
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
 		// ── agent_sessions / agent_session_durable_frames / agent_session_delete_todos ──
 		//
-		// 三张账号级的会话表（2026-08-18-server-session-mirror.md「存什么」/ 决策 17）：
+		// 三张账号级的会话表：
 		// 一条对话一行摘要、它的原始持久帧，以及待跨端重放的删除。表名取自行的内容而不是
-		// 填充它们的机制（决策 19）：mirror / followed 是同一个域的两种实现比喻，
+		// 填充它们的机制：mirror / followed 是同一个域的两种实现比喻，
 		// 「保存过」与「来自某个 peer」是一份名单和一列的属性，不是域名。镜像作为动词留在
 		// mirror_svc 上。
 		//
@@ -67,17 +62,14 @@ var sessionBaseline = baseline{
 		// （agentred_ / daemon_ / machine_ / sync_origin_）的角色命名是对的，保留；
 		// 见 agentre/docs/architecture.md「Device fingerprints」。
 		//
-		// agent_session_durable_frames 原本把身份键当**主键**、而不是另加一根自增列，
-		// 理由是这个表是唯一一张无界增长的表，聚簇因此是存储决定而不是记账：一根自增 id
-		// 会把一条对话的帧打散在整个聚簇索引上，而详情页读的是一条对话的**尾部**
-		// （seq DESC LIMIT n，ListFramesBefore）。后来库级约定统一成「每一张表的行身份都是
-		// 一个与业务取值无关的数字」（见 internal/model/entity 的
-		// TestEveryEntityHasAutoIncrementIDPrimaryKey），这张表也带了 id 主键，那笔开销因此
-		// 是真的付了：尾部读取现在是二级唯一索引扫一段、再逐行回表取 payload。记在这里，
-		// 免得下次有人重新推导一遍这个代价。
+		// agent_session_durable_frames 是唯一一张无界增长的表，行身份仍按库级约定用
+		// 自增 id（见 internal/model/entity 的
+		// TestEveryEntityHasAutoIncrementIDPrimaryKey）。代价是一条对话的帧打散在整个
+		// 聚簇索引上，而详情页读的是一条对话的**尾部**（seq DESC LIMIT n，
+		// ListFramesBefore）：尾部读取是二级唯一索引扫一段、再逐行回表取 payload。
 		//
-		// payload 是 json（早期是 longblob，存的是 protobuf 字节）：text 的 64KB 上限会把
-		// 大帧截断（与 sync_objects.payload 同一个理由），而 json 没有 64KB 上限。
+		// payload 是 json：text 的 64KB 上限会把大帧截断（与 sync_objects.payload
+		// 同一个理由），json 没有这个上限。
 		//
 		// title 是 text 而不是 varchar：它是 peer 报上来的任意展示串，两侧都没有长度约束
 		// ——桌面端的重命名路径封到 200 runes，但导入会话的标题是它第一条消息的第一行。
@@ -86,11 +78,11 @@ var sessionBaseline = baseline{
 		//
 		// idx_agent_session_delete_todos_machine 服务每 60 秒一轮的 ListPendingMachines：
 		// 真库上按 device_fingerprint 分组要建临时表，有了 (user_id, device_fingerprint)
-		// 是一次覆盖扫描（决策 12）。它刻意是**非唯一**的：AddDeleteTodo 的
+		// 是一次覆盖扫描。它刻意是**非唯一**的：AddDeleteTodo 的
 		// ON DUPLICATE KEY UPDATE 语义依赖这张表只有一个唯一键，多一个唯一键会让「撞的是
 		// 哪一行」变得含混。
 		`
-		CREATE TABLE agent_sessions (
+		CREATE TABLE IF NOT EXISTS agent_sessions (
 		  id                   bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
 		  user_id              bigint NOT NULL,
 		  conversation_id      char(36) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT '',
@@ -111,10 +103,16 @@ var sessionBaseline = baseline{
 		  latest_seq           bigint NOT NULL DEFAULT 0,
 		  -- 发起端自己记的最后活动时刻。**不叫 updated_at**：那是行更新时刻的
 		  -- 名字，GORM 会按它自动改写这一列，而这一列是排序键、分页游标的一半
-		  -- 与「未读」判据的一边（2026-08-27-schema-overhaul.md 决策 10）。
+		  -- 与「未读」判据的一边。
 		  last_message_at      bigint NOT NULL DEFAULT 0,
 		  createtime           bigint NOT NULL DEFAULT 0,
 		  updatetime           bigint NOT NULL DEFAULT 0,
+		  -- 外部发起来源：种类、名称、人名；种类是枚举标识，逐字节判等。
+		  origin_kind          varchar(16) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT '',
+		  origin_name          varchar(255) NOT NULL DEFAULT '',
+		  origin_person        varchar(255) NOT NULL DEFAULT '',
+		  -- 主对话之外还在干活的 AI 数：「运行中」筛选与未读计数要在 SQL 里判它。
+		  background_agents    int NOT NULL DEFAULT 0,
 		  UNIQUE KEY uk_agent_sessions_identity (user_id, conversation_id),
 		  KEY idx_agent_sessions_recent (user_id, last_message_at, id),
 		  KEY idx_agent_sessions_agent_recent
@@ -124,7 +122,7 @@ var sessionBaseline = baseline{
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
 
 		`
-		CREATE TABLE agent_session_durable_frames (
+		CREATE TABLE IF NOT EXISTS agent_session_durable_frames (
 		  id                   bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
 		  user_id              bigint NOT NULL,
 		  conversation_id      char(36) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT '',
@@ -136,7 +134,7 @@ var sessionBaseline = baseline{
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
 
 		`
-		CREATE TABLE agent_session_delete_todos (
+		CREATE TABLE IF NOT EXISTS agent_session_delete_todos (
 		  id                   bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
 		  user_id              bigint NOT NULL,
 		  conversation_id      char(36) COLLATE utf8mb4_0900_bin NOT NULL DEFAULT '',

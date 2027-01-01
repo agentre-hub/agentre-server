@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 规格 2026-12-03「加密密钥 › 用途隔离与轮换」：server.encryption_key 是主密钥，
+// server.encryption_key 是主密钥，
 // 每种用途用 HKDF 派生自己的子密钥；不同用途的密文不能互换，同一把主密钥的编号不变。
 
 const (
@@ -92,7 +92,7 @@ func TestParseKeys_GivenTheSameMasterKey_ThenTheKeyIDIsUnchangedAcrossPurposes(t
 	assert.Equal(t, id, keyIDOf(t, keys.Cipher(PurposeProviderAPIKey)))
 }
 
-// rawMasterSeal 按旧行为用主密钥本身当 AES 密钥加密，证明读的一方用的不是它。
+// rawMasterSeal 用主密钥本身当 AES 密钥加密，证明读的一方用的不是它。
 func rawMasterSeal(t *testing.T, encoded string, r Ref, plaintext string) string {
 	t.Helper()
 	master, err := base64.StdEncoding.DecodeString(encoded)
@@ -111,7 +111,7 @@ func rawMasterSeal(t *testing.T, encoded string, r Ref, plaintext string) string
 	return sealedPrefix + id + ":" + base64.StdEncoding.EncodeToString(sealed)
 }
 
-// 规格 2026-12-03「加密密钥 › 校验」：校验值由主密钥经 HKDF 派生出的「key-check」
+// 校验值由主密钥经 HKDF 派生出的「key-check」
 // 子密钥算出，单向、不可反推；库里只存它，不存密钥。
 func TestCheckValue_GivenAKey_ThenItIsAStableOneWayDigest(t *testing.T) {
 	raw, err := base64.StdEncoding.DecodeString(testKey('a'))

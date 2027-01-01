@@ -87,7 +87,7 @@ func TestIssueRelayTicket_RejectsMissingSession(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// S4：登出之后，这次会话换出的票据立即失效；同账号另一个浏览器的票不受牵连。
+// 登出之后，这次会话换出的票据立即失效；同账号另一个浏览器的票不受牵连。
 func TestEndSession_InvalidatesTicketsIssuedByThatSession(t *testing.T) {
 	testutils.Redis(t)
 	ctx := context.Background()

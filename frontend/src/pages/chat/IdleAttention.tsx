@@ -17,8 +17,8 @@ import { chatIndexAddress, sessionAddress } from "@/lib/sessionAddress";
 const MAX_RESULTS = 3;
 
 /**
- * 对话页没选中对话时，输入框下方的那一块：等你处理的事；确知没有时改为最多三条新结果
- * （规格 2026-12-23「新建对话」）。读取只在 `active` 时进行。
+ * 对话页没选中对话时，输入框下方的那一块：等你处理的事；确知没有时改为最多三条新结果。读取只在
+ * `active` 时进行。
  */
 export function IdleAttention({
   active,

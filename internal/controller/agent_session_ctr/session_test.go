@@ -154,7 +154,7 @@ func get(t *testing.T, url, cookie string) *http.Response {
 
 // 摘要必须带 conversation_id（身份）与两个指纹（来源 / 承载机器），少了它详情页
 // 既定位不到这条对话，也发不出消息。
-// 不带 scope 时给的是组骨架：每组带自己的真数，顶栏那个数是账号级的（决策 10）。
+// 不带 scope 时给的是组骨架：每组带自己的真数，顶栏那个数是账号级的。
 func TestSavedSessions_GroupSkeletonCarriesTotalsAndIdentity(t *testing.T) {
 	stub := &stubWorkspaceSvc{index: agent_session_svc.SessionIndexPage{
 		Total: 137,
@@ -416,7 +416,7 @@ func TestTranscript_RequiresACanonicalConversationID(t *testing.T) {
 	assert.Zero(t, stub.transcript.UserID, "校验没过就不该走到 service")
 }
 
-// ── 标记已读（2026-08-20 对话页 UI/UX 改版）─────────────────────────────────
+// ── 标记已读 ───────────────────────────────────────────────────────────────
 
 // 身份键原样转给 service，账号取自会话而不是请求体；响应回落定的那个时刻，
 // 供客户端就地覆盖那一行（刚打开的那条当场就该不再是未读）。

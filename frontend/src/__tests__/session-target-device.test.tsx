@@ -109,7 +109,7 @@ describe("useSessionTargetDevice", () => {
     expect(result.current.deviceError).toBeNull();
   });
 
-  // 规格 2026-11-25 K3：名单读失败之后网络回来了，不该一直挂着横幅等用户点「重试」。
+  // 名单读失败之后网络回来了，不该一直挂着横幅等用户点「重试」。
   it("名单读失败后网络恢复：自动重读一次，成功即清掉错误", async () => {
     mocked.mockRejectedValueOnce(new Error("offline"));
     mocked.mockResolvedValue([machine()]);
@@ -139,7 +139,7 @@ describe("useSessionTargetDevice", () => {
     expect(mocked.mock.calls.length).toBe(1);
   });
 
-  // 断线原因只探一次（R11）：reconnecting 期间会反复渲染，每次都探一遍等于把一条
+  // 断线原因只探一次：reconnecting 期间会反复渲染，每次都探一遍等于把一条
   // 已经连不上的链路再压上一串请求。
   it("reconnecting 期间只探一次原因", async () => {
     mocked.mockResolvedValue([machine({ online: false })]);
@@ -156,7 +156,7 @@ describe("useSessionTargetDevice", () => {
     expect(result.current.machineOnline).toBe(false);
   });
 
-  // 规格 2026-11-20 决策 8：同一屏上外壳与对话页也在要设备名单，目标设备不再单独
+  // 同一屏上外壳与对话页也在要设备名单，目标设备不单独
   // 打一遍；但断线探因要的是**这一刻**的在线态，不吃复用。
   it("初次取数与同屏的其他调用方共用一个请求，断线探因另取新的", async () => {
     mocked.mockResolvedValue([machine()]);
@@ -221,7 +221,7 @@ describe("useSessionTargetDevice", () => {
 });
 
 /**
- * 已移除的设备（spec 2026-11-30「会话所在设备已移除」）：GET /v1/devices 只有在用设备，
+ * 已移除的设备：GET /v1/devices 只有在用设备，
  * 所以「名单里没有这一台」既可能是刚配对、也可能是刚移除。判据顺序是
  * 1) 作废旧名单再读一次（新配对不能被 10 秒的缓存藏住）；
  * 2) 仍没有时读这一条对话的镜像行，按 removed_device / 是否曾经显示过来区分；

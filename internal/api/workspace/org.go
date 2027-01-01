@@ -6,7 +6,7 @@ import (
 	"github.com/cago-frame/cago/server/mux"
 )
 
-// ---------- 组织面的写通道（规格 2026-08-18「server 端的组织管理面」）----------
+// ---------- 组织面的写通道----------
 //
 // 浏览器 → 这些端点 → server 直写 sync_objects。账号一律取自鉴权上下文，**请求体里
 // 没有任何身份字段**，跨账号因此写不进去。
@@ -67,7 +67,7 @@ type DeleteDepartmentRequest struct {
 // ---------- Agent ----------
 
 // AgentFields 是浏览器能写的 Agent 键：名称、简介、头像与配色、归属、系统提示词、
-// 工具授权（规格列明的那一份）。**LLM 供应商凭据不在其中**（决策 24：它只住在那台
+// 工具授权。**LLM 供应商凭据不在其中**（它只住在那台
 // 机器上），头像正文也不在——头像按内容哈希单独传，不进同步载荷。
 type AgentFields struct {
 	Name        *string `json:"name" binding:"omitempty,max=255"`
@@ -96,7 +96,7 @@ type AgentEngineFields struct {
 	// 这一侧只搬运。
 	SkillGrantsRuntime *string `json:"skill_grants_runtime" binding:"omitempty,max=64"`
 	SkillGrantsJSON    *string `json:"skill_grants_json" binding:"omitempty,max=65535"`
-	// ModelOverride 是成员的模型覆盖（规格 2026-12-10）：只能在生效引擎配置的同一个模型
+	// ModelOverride 是成员的模型覆盖：只能在生效引擎配置的同一个模型
 	// 来源里选。**显式 null = 清除覆盖**（回到跟随引擎配置），不发 = 不动。
 	ModelOverride Optional[ModelOverrideFields] `json:"model_override"`
 	// ReasoningEffortOverride 是成员的思考力度覆盖；空串（或 null）= 清除。
@@ -166,7 +166,7 @@ type DeleteAgentRequest struct {
 	SyncID   string `json:"sync_id" binding:"required,max=255"`
 }
 
-// ---------- 项目（规格 2026-08-20「项目在 web 上成为一件可管理的事」）----------
+// ---------- 项目----------
 //
 // 项目一族与上面两族走的是同一条写通道、同一套指针语义、同一个回执。加进来的理由与
 // 排除 engine_profile 的理由是同一条判据的两面：这几个键**全是「指向」**——名字、
@@ -189,11 +189,11 @@ type ProjectFields struct {
 	ParentSyncID *string `json:"parent_sync_id" binding:"omitempty,max=255"`
 	SortOrder    *int    `json:"sort_order" binding:"omitempty,min=0,max=100000"`
 	// DefaultDeviceFingerprint 是项目的默认设备：必须是在这个项目上有路径的桌面端或
-	// agentred；空串 = 取消默认（规格 2026-11-25「项目」）。
+	// agentred；空串 = 取消默认。
 	DefaultDeviceFingerprint *string `json:"default_device_fingerprint" binding:"omitempty,max=255"`
 }
 
-// CreateProjectRequest 建一个项目。**路径不是必填**（决策 7）：在 web 上建项目的人
+// CreateProjectRequest 建一个项目。**路径不是必填**：在 web 上建项目的人
 // 可能一台 agentred 都还没在线，挡住他等于把「只有 agentred 也能管理」堵在第一步。
 // 代价是这样建出来的项目在配好路径之前开不出对话，界面据此挂「未配置」角标。
 type CreateProjectRequest struct {
@@ -208,7 +208,7 @@ type UpdateProjectRequest struct {
 }
 
 // DeleteProjectRequest 删一个项目。子项目、以及这整棵子树名下的成员关系与路径记录
-// 一并落墓碑（决策 13）；**对话一条都不删**——项目归属是判出来的，项目行没了那些
+// 一并落墓碑；**对话一条都不删**——项目归属是判出来的，项目行没了那些
 // 对话自然回到「未归项目」。
 type DeleteProjectRequest struct {
 	mux.Meta `path:"/v1/workspace/org/projects/delete" method:"POST"`
@@ -237,7 +237,7 @@ type DeleteProjectMemberRequest struct {
 
 // ---------- 项目在某台 agentred 上的路径 ----------
 //
-// **只有 agentred 的路径写得进去**（决策 4）。桌面端的本机路径不是同一份数据：它
+// **只有 agentred 的路径写得进去**。桌面端的本机路径不是同一份数据：它
 // 住在上报组 device_local_paths、按上报设备分命名空间、整份快照替换——从 web 写一行
 // 进去，下一次那台桌面端上报就把它冲掉了。给它一个按钮 = 给一个按了不生效的按钮。
 // 因此这里带的是**目标机器的指纹**而不是 device_id，服务端再据指纹核对它确实是一台

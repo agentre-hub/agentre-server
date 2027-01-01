@@ -1,5 +1,5 @@
 /**
- * 会话视图状态（R11）：七类失败与失效各自可区分，不折叠成同一个错误。
+ * 会话视图状态：七类失败与失效各自可区分，不折叠成同一个错误。
  *
  * 由纯函数 deriveSessionViewStatus 从底层信号导出，便于 vitest 直接构造各状态断言
  * 文案互不相同（测试接缝 6）。七类失败/失效状态：
@@ -29,11 +29,10 @@ import { RelayError, type RelayState } from "@/lib/relayClient";
 
 // ── 对端返回的错误码 ───────────────────────────────────────────────────────
 //
-// 「执行目标不可用」那个码曾经在这里手抄过一份 —— 它当时是 internal/peer/inbound.go
-// 的私有常量，改了那边这里不会有任何地方变红，只会静默降级成普通拒绝（横幅再也
-// 不出现）。现在它已经移进 wire 包并纳入生成，从 constants.gen.ts import。
+// 「执行目标不可用」那个码从 constants.gen.ts import，不在这里手抄：抄本与对端
+// 分了岔不会有任何地方变红，只会静默降级成普通拒绝（横幅再也不出现）。
 //
-// 下面这个留在本地是**对的**，不是漏搬：它不是对端发出的码，而是本站自己的分类
+// 下面这个留在本地是**对的**：它不是对端发出的码，而是本站自己的分类
 // 阈值 —— 「对端收到并拒绝了」与「请求根本没走到对端」的分界，属于中继客户端的
 // 语义，wire 协议里没有对应物。
 
@@ -136,8 +135,8 @@ export function deriveSessionViewStatus(
           - **还没开始连**：`use-relay` 手上还没有目标，状态停在初值 "disconnected"。
           - **连过又放弃了**：这才是 "lost"，横幅据此说「已经不再自动重试」。
 
-        分不开的时候两种都算 lost，于是每打开或每切一条对话都先闪一条红色横幅。
-        瞬态与终态因此糊成一档，最刺眼的那一档警报变成了必经画面。
+        分不开的时候两种都算 lost 的话，每打开或每切一条对话都会先闪一条红色横幅，
+        最刺眼的那一档警报成了必经画面。
 
         「还没开始连」有两副面孔，两条判据各接一段：
 
@@ -203,19 +202,16 @@ export { formatIntlRelativeTime as formatRelativeTime } from "@agentre-hub/agent
  * 那一轮结束后还有 AI 在后台干活；
  * unread = 最后一次活动晚于这个账号最后一次读它，且没有更强的注意力理由。
  *
- * `unread` 曾经是个假名字：那一档叫过「未读」，判据却是 `waitingForInput`，规格
- * 2026-08-17 决策 3 因此把名字改成了「等你处理」——当时 web 侧没有已读状态。现在
- * 它有了自己的列（migration 202608200001 的 last_read_at），判据是共享包
+ * `unread` 的判据是共享包
  * `computeAttention` 的 `unread` 那一档，两端对「未读」的说法因此是同一个。
  *
  * 「未读」与「等你处理」是**两件事**：一条你已经看过、只是停在那儿等输入的对话
  * 不是未读；一条跑出了新结果但不等输入的是。索引摆的是「未读」；「等你处理」与它
  * 一起进侧栏那颗角标（AppShell 的 badge / badgeLabel），在那里分开说。
  *
- * 光有「两件事」还不够——2026-09-04 之前这三处各写各的判据：侧栏数
- * `waiting_for_input`，chip 数 `last_message_at > last_read_at`，行上的记号走
- * `computeAttention`。三个数互不相等，而且没有任何地方会报错。现在只有一条判据
- * （服务端 `attentionExpr`，前端一律经由 `attentionReasonOf`）。
+ * 侧栏的数、chip 的数与行上的记号只有一条判据
+ * （服务端 `attentionExpr`，前端一律经由 `attentionReasonOf`）：各写各的，三个数就会
+ * 互不相等，而且没有任何地方会报错。
  */
 export type SessionFilter = "all" | "running" | "unread";
 
@@ -232,8 +228,8 @@ export function matchesSessionFilter(
   if (filter === "all") return true;
   // 「未读」不在这里判：它是共享包 computeAttention 最弱的那一档，判据带着比它强的
   // 那几档的否定（在跑的、等你按的、跑挂的都不算）。本地另写一遍 `updatedAt >
-  // lastReadAt` 是此前的做法，代价是同一批行在机器轴与其余三个轴上筛出来的结果不同，
-  // 而 chip 上那个数又是第三处判据数出来的。
+  // lastReadAt` 会让同一批行在机器轴与其余三个轴上筛出来的结果不同，
+  // 也与 chip 上那个数对不上。
   if (filter === "unread") return attentionReasonOf(s) === "unread";
   return s.lifecycleState === "running" || !!s.bgRunning;
 }
@@ -264,7 +260,7 @@ function lifecycleLabel(state: string, t: Translate): string {
  *
  * 移动端行尾靠它兜底：共享包 `StatusDot` 的可访问名是 `waiting status` 这类固定
  * 英文状态码（包的既定约定），所以行上必须另有一处本地化的、看得见的状态文字——
- * 状态不能只剩一个颜色（规格 2026-08-17「已知的可见变化」3）。
+ * 状态不能只剩一个颜色。
  * 「正在等输入」盖过生命周期，与 toAgentStatus 同一条判定。
  */
 export function sessionStatusLabel(
@@ -280,7 +276,7 @@ export function sessionStatusLabel(
 
 /**
  * 会话行与对话页头的标题。标题由首条消息派生，所以还没发出第一句的会话没有标题：
- * 叫「未命名对话」（规格 2026-11-25 H6）。工作目录永不下行到本端，此前拿它拼出来的
+ * 叫「未命名对话」。工作目录永不下行到本端，拿它拼出来的
  * 标题只剩噪音；其余入参保留，让调用方不必为这一档改形状。
  */
 export function sessionTitle(
@@ -294,11 +290,11 @@ export function sessionTitle(
 /**
  * 会话状态 → 共享包 `SessionRow` / `StatusDot` 的 AgentStatus。
  *
- * 判定本身住在共享包（`lifecycleToAgentStatus`），与桌面端逐字同源 —— 此前两端各
- * 有一份 switch，2026-09-04 它们真的分了叉：本站把 `interrupted` 也折进出错那一档，
- * 而那是 agentred 每次重启后所有非终态会话的**常态**（daemon.New 的 R10 整批标记），
- * `Mirror.Revive` 对仍是 interrupted 的又刻意不试接入。联调机上重启一次，账号里
- * 29 条对话在同一个 305 毫秒窗口里全变红且永不复原。红只留给 `failed`。
+ * 判定本身住在共享包（`lifecycleToAgentStatus`），与桌面端逐字同源。
+ * `interrupted` 不能折进出错那一档：它是 agentred 每次重启后所有非终态会话的
+ * **常态**（daemon.New 整批标记），
+ * `Mirror.Revive` 对仍是 interrupted 的又刻意不试接入，折进去就是重启一次
+ * 全部变红且永不复原。红只留给 `failed`。
  *
  * 留在本站的只有**入参形状**：账号镜像那一行把「有东西等你按」记成 `waitingForInput`，
  * 包那一侧叫 `waiting`。名字的转译是宿主的事，判定不是。
@@ -309,8 +305,8 @@ export function sessionTitle(
 export { toAgentStatus };
 
 /**
- * Composer 底栏那条「上下文用量」。判据在共享包里（本站与桌面端 `chat-panel-
- * context-usage.ts` 此前是逐条对照写出来的两份），本站只是把它按原名转出来：
+ * Composer 底栏那条「上下文用量」。判据在共享包里，与桌面端 `chat-panel-
+ * context-usage.ts` 共用，本站只是把它按原名转出来：
  *
  *   - 窗口 <= 0 → 整块不显示。0 是「runtime 还没探到」（Go 侧 ContextWindowUpdated
  *     的原话），不是「窗口为 0」；拿它当分母就是画一条编出来的进度条。
@@ -320,6 +316,6 @@ export { toAgentStatus };
  *     比整块消失更接近事实。
  *
  * 包里那份多一个可选的 `liveUsage`（桌面端流式 usage 那条通道），本站不传 ——
- * 中转事件流里没有它，不传时行为与本站原先那份逐条相同。
+ * 中转事件流里没有它。
  */
 export { computeContextUsage } from "@agentre-hub/agentre-ui";

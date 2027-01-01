@@ -15,7 +15,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo/mock_sync_repo"
 )
 
-// 控制台读到的成员执行信息（规格 2026-11-25「成员与部门」）：成员生效的
+// 控制台读到的成员执行信息：成员生效的
 // 引擎配置（成员 › 部门链 › 账号默认）、是否跟随，以及派发规则（不带项目）判下来有没有一台设备能跑它。
 
 func TestListAccountAgents_GivenMembers_ThenCarriesEffectiveEngineFollowsAndRunnable(t *testing.T) {
@@ -178,7 +178,7 @@ func TestOrgWrite_GivenEngineReferences_ThenOnlyLiveEngineProfilesAccepted(t *te
 	})
 }
 
-// 项目的默认设备只能是在这个项目上有路径的桌面端或 agentred（规格 2026-11-25「项目」）；
+// 项目的默认设备只能是在这个项目上有路径的桌面端或 agentred；
 // 空串是取消默认。
 func TestUpdateOrgObject_GivenProjectDefaultDevice_ThenItMustHoldAPathForTheProject(t *testing.T) {
 	setup := func(t *testing.T) (context.Context, *mock_sync_repo.MockSyncObjectRepo, *workspaceSvc) {
@@ -267,8 +267,7 @@ func TestUpdateOrgObject_GivenExecConstraint_ThenNormalizedAndEmptyListRejected(
 	assert.Equal(t, map[string]any{"mode": "labels", "labels": []any{"gpu", "a100"}}, engine["exec_constraint"])
 }
 
-// 组织面读到的来源与服务端算好的「跟随」结果：控制台不再自己沿部门链计算（规格 2026-11-25
-// 「派发 › 控制台和桌面端显示的生效引擎及其来源都由后端返回」）。
+// 组织面读到的来源与服务端算好的「跟随」结果：控制台不自己沿部门链计算。
 func TestOrgChart_GivenEngineChains_ThenCarriesSourceAndWhatFollowingWouldLandOn(t *testing.T) {
 	f := newDispatchFixture(t)
 	f.profile("p-default", "claudecode", "", true)
@@ -357,7 +356,7 @@ func TestOrgChart_GivenDepartmentCycle_ThenFollowingNeverLandsOnTheDepartmentsOw
 	assert.Equal(t, "p-a", got.Agents[0].EffectiveEngine.SyncID, "算部门的继承不影响成员的结果")
 }
 
-// 控制台已有会话的「跟随」要和新会话、agentred 的这一轮同一口径（规格 2026-12-10 决策 3）：
+// 控制台已有会话的「跟随」要和新会话、agentred 的这一轮同一口径：
 // 总览的成员清单带成员这一层之后实际跑的模型与力度，覆盖的固定模型失效时回落到引擎配置。
 func TestListAccountAgents_GivenMemberOverride_ThenCarriesEffectiveModelAndEffort(t *testing.T) {
 	f := newDispatchFixture(t)

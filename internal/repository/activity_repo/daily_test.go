@@ -166,11 +166,11 @@ func TestDeleteByUser_ScopedToTheAccountAndReportsRowsAffected(t *testing.T) {
 // day 一路都是字符串:发起端按服务端时区切好 "2006-01-02" 报上来,库里是 char(10),
 // 读出来原样交给热力图当格子的键,下一次增量拉取又原样送回去当 since_day。
 //
-// 这条测试守的是「SQL 里不再有任何日期格式化」。它曾经有过 —— 早先 day 是 date 列,
-// 而本仓所有 DSN 都带 parseTime=True,驱动把它解成 time.Time,GORM 再塞进 string 字段
+// 这条测试守的是「SQL 里没有任何日期格式化」。day 若是 date 列，
+// 而本仓所有 DSN 都带 parseTime=True，驱动会把它解成 time.Time,GORM 再塞进 string 字段
 // 时用 RFC3339Nano,于是一条朴素的 SELECT 拿回 "2026-08-28T00:00:00+08:00",而那个值会
-// 原样变成下一次的 since_day。改成 char(10) 之后没有时区语义可供重新解释,格式化也就
-// 无处可加;这里钉住它别回来。
+// 原样变成下一次的 since_day。char(10) 没有时区语义可供重新解释,格式化也就
+// 无处可加。
 //
 // 排序压在 day 上,走 idx_agent_activity_daily_machine (user_id, peer_fingerprint, day)
 // 的反向扫描取一行。

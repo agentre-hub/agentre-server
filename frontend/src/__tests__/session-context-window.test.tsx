@@ -1,5 +1,5 @@
 /**
- * 会话用量条的上限（agentre spec「上下文长度」）：后端实测 → 供应商模型里填的 →
+ * 会话用量条的上限：后端实测 → 供应商模型里填的 →
  * 模型资料（由 server 按模型名查）→ 不显示。
  */
 import { rpcMethods, type AnyRpcMethod } from "@agentre-hub/agentre-wire";

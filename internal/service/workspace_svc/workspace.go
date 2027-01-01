@@ -1,7 +1,7 @@
 // Package workspace_svc 编排 web 控制台两屏（总览页的账号级 Agent 清单、设备页
 // 展开）需要的只读视图。
 //
-// R19 是这里唯一的红线：项目在各设备上的绝对路径、镜像会话的 cwd、引擎配置的
+// 这里唯一的红线：项目在各设备上的绝对路径、镜像会话的 cwd、引擎配置的
 // env_json 与（运行时, 设备）上的 cli_path 不出现在这一屏的任何响应里（唯一的例外是
 // 派发选中那台机器上的 cwd）。落实方式不是「渲染时挑着不显示」，而是响应结构体本来就
 // 没有能装下它们的字段，由 internal/api/workspace 的字段白名单守卫钉住。载荷按 syncwire
@@ -73,7 +73,7 @@ type ProjectView struct {
 }
 
 // ProjectNodeView 是账号项目树上的一个节点，供 web 会话索引的项目轴建组头。
-// 只回「指向」：同步标识、名字、图标、颜色、父标识与排序，路径一概不带（R19）。
+// 只回「指向」：同步标识、名字、图标、颜色、父标识与排序，路径一概不带。
 type ProjectNodeView struct {
 	SyncID string
 	Name   string
@@ -87,24 +87,24 @@ type ProjectNodeView struct {
 	ParentSyncID string
 	SortOrder    int
 	// Members 是这个项目的**直接成员**，各自带着自己那条成员关系的同步标识（删成员
-	// 按它定位）。组头的 ＋ 只列这一份（决策 10）；父项目的成员在桌面端是只读继承，
+	// 按它定位）。组头的 ＋ 只列这一份；父项目的成员在桌面端是只读继承，
 	// 这一侧同样不把继承来的成员混进来——删不掉的东西不该长成能删的样子。
 	Members []ProjectMemberView
 	// Configured 为假即「账号里一台机器都没配这个项目的路径」，索引组头据此挂那枚
-	// 可点的「未配置」角标（决策 9）。**判据必须在服务端**：浏览器手里只有项目树，
+	// 可点的「未配置」角标。**判据必须在服务端**：浏览器手里只有项目树，
 	// 它答不出「哪台机器上有这个项目的路径」。判据本体见 projectsWithARunnablePath
 	// （agentred 看同步组 project_location，桌面端看上报组 device_local_paths，
 	// 两类设备都算数）。
 	// **路径正文一步都不往外带**：这里回的只是一个布尔。
 	Configured bool
-	// DefaultDeviceFingerprint 是项目的默认设备（规格 2026-11-25「项目」）；空 = 没设。
+	// DefaultDeviceFingerprint 是项目的默认设备；空 = 没设。
 	DefaultDeviceFingerprint string
 }
 
-// ---------- 组织面的读侧（规格 2026-08-18「server 端的组织管理面」）----------
+// ---------- 组织面的读侧----------
 //
 // 这四个视图是浏览器画组织索引与详情的全部材料。**它们一个都没有能装下 cli_path
-// 或 env_json 的字段**——沿用 AgentView 那种结构性守法（规格：不是在序列化时过滤，
+// 或 env_json 的字段**——沿用 AgentView 那种结构性守法（不是在序列化时过滤，
 // 而是类型上就没有那个字段），守卫见 workspace_test.go 的
 // TestOrgViews_HaveNoFieldThatCouldHoldAMachineLocalSecret。
 
@@ -127,8 +127,7 @@ type OrgDepartmentView struct {
 	InheritedEngine DispatchEngineView
 }
 
-// OrgAgentView 是索引的一行，同时是详情要编辑的那一份字段集合（规格「详情」：
-// 与桌面端一致，没有新增也没有删除）。
+// OrgAgentView 是索引的一行，同时是详情要编辑的那一份字段集合（与桌面端一致，没有新增也没有删除）。
 type OrgAgentView struct {
 	SyncID      string
 	Name        string
@@ -182,7 +181,7 @@ type OrgChartView struct {
 }
 
 // DeviceDetailView 是设备页展开一行时取到的详情。RunnableAgents 只在
-// Kind==agentred 时有值——Agent 不按桌面端归属（决策 13）。
+// Kind==agentred 时有值——Agent 不按桌面端归属。
 type DeviceDetailView struct {
 	DeviceID       int64
 	Kind           string
@@ -197,7 +196,7 @@ type DispatchEngineView struct {
 	Runtime string
 }
 
-// EffectiveModelView 是成员这一层之后实际跑的模型（规格 2026-12-10）：绑定供应商时看
+// EffectiveModelView 是成员这一层之后实际跑的模型：绑定供应商时看
 // ProviderKey + ModelKey（ModelKey 空 = 该供应商的默认模型），走 CLI 自身登录时看 CLIModel
 // （空 = CLI 默认）。ModelName 是供应商模型的人读名（供组织索引行尾直接显示）；走 CLI 登录
 // 或目录里查不到时为空。
@@ -227,17 +226,17 @@ type DispatchDeviceView struct {
 }
 
 // WebDispatchChoice 是派发最终落到的那台设备。Cwd 是所选项目在那台设备上的绝对路径：
-// 屏幕 25 要呈现「将运行在 <机器> · <路径>」，派发 runtime.run 也要拿它当 cwd。
+// 界面要呈现「将运行在 <机器> · <路径>」，派发 runtime.run 也要拿它当 cwd。
 //
-// R19（块 1 红线）说路径不出现在发往浏览器的任何响应里，那是针对总览 / 设备两屏
+// 路径不出现在发往浏览器的任何响应里，那是针对总览 / 设备两屏
 // 的**被动读视图**；这里是一次**用户主动发起的派活**，路径是该动作本身的执行参数，
-// 没有它浏览器无法在远端把这条项目会话跑起来——按设计稿屏 25 的呈现，这条是 R19
-// 的唯一例外，且只在 project_sync_id 非空（确认派发阶段）时才带出。
+// 没有它浏览器无法在远端把这条项目会话跑起来——所以这条是例外，
+// 且只在 project_sync_id 非空（确认派发阶段）时才带出。
 type WebDispatchChoice struct {
 	DeviceFingerprint string
 	DeviceID          int64
 	DeviceName        string
-	// Kind 是选中设备种类（device_entity.KindDesktop / KindAgentred），R17 发起前据此
+	// Kind 是选中设备种类（device_entity.KindDesktop / KindAgentred），发起前据此
 	// 说明三个内置工具是否可用。
 	Kind string
 	Cwd  string
@@ -262,8 +261,8 @@ type WebDispatchPlan struct {
 	Chosen   *WebDispatchChoice
 	// Projects 是选中设备上已配置路径的项目（picker 阶段挑项目用）。
 	Projects []ProjectView
-	// EffectiveModel / EffectiveReasoningEffort 是新会话「跟随 Agent」实际跑的值
-	// （规格 2026-12-10）：用成员生效配置时叠上适用的成员覆盖，换用别的配置时是那份配置本身的值。
+	// EffectiveModel / EffectiveReasoningEffort 是新会话「跟随 Agent」实际跑的值：用成员生效配置时
+	// 叠上适用的成员覆盖，换用别的配置时是那份配置本身的值。
 	EffectiveModel           EffectiveModelView
 	EffectiveReasoningEffort string
 }
@@ -305,7 +304,7 @@ type WorkspaceSvc interface {
 	OrgChart(ctx context.Context, userID int64) (*OrgChartView, error)
 
 	// CreateOrgObject / UpdateOrgObject / DeleteOrgObject 是浏览器发起的组织面
-	// 写入（规格 2026-08-18「server 端的组织管理面」）：server 直写 sync_objects，
+	// 写入：server 直写 sync_objects，
 	// 沿用与设备上行完全一样的账号级语义，不需要桌面端在线。三者的写入范围都只由
 	// in.UserID 圈定，它取自鉴权上下文而不是请求体。
 	CreateOrgObject(ctx context.Context, in OrgWriteInput) (*OrgWriteResult, error)
@@ -313,14 +312,14 @@ type WorkspaceSvc interface {
 	UpdateOrgObject(ctx context.Context, in OrgWriteInput) (*OrgWriteResult, error)
 	// DeleteOrgObject 落墓碑而不是物理删除。
 	DeleteOrgObject(ctx context.Context, in OrgWriteInput) (*OrgWriteResult, error)
-	// ProjectMachines 是项目设置「机器与路径」那一节的全部材料（规格 2026-08-20）：
-	// 账号里每台机器一行。**agentred 逐条带出路径正文**——这是 R19 本轮唯一收窄的
-	// 一处，理由是用户要改的就是它，而改不了一个看不见的值；**桌面端只回「已配置」
-	// 这个布尔**，它的本机路径住在上报组，从 web 写不进去（决策 4）。
+	// ProjectMachines 是项目设置「机器与路径」那一节的全部材料：
+	// 账号里每台机器一行。**agentred 逐条带出路径正文**——
+	// 理由是用户要改的就是它，而改不了一个看不见的值；**桌面端只回「已配置」
+	// 这个布尔**，它的本机路径住在上报组，从 web 写不进去。
 	ProjectMachines(ctx context.Context, userID int64, projectSyncID string) ([]ProjectMachineView, error)
 	// SetProjectLocation 给某台 agentred 上的某个项目配路径：按账号内自然键
 	// （项目同步标识, 指纹）先找存活的那一行，有就改、没有就建，因此同一台机器上
-	// 同一个项目永远只有一行。桌面端的指纹一律拒（决策 4）。
+	// 同一个项目永远只有一行。桌面端的指纹一律拒。
 	SetProjectLocation(ctx context.Context, in SetProjectLocationInput) (*OrgWriteResult, error)
 
 	// 插件与自定义市场来源（kind=plugin / plugin_source）的账号级读写。
@@ -378,7 +377,7 @@ func SetDefault(s WorkspaceSvc) { defaultSvc = s }
 // ---------- 载荷解析：只列 web 端要展示的安全字段 ----------
 
 // agentPayload 是 Agent 载荷里 web 端要展示的键：组织面详情编辑的那一份字段集合
-// （规格「详情」：与桌面端一致，没有新增也没有删除）。同步载荷里另有两个键刻意不在
+// （与桌面端一致，没有新增也没有删除）。同步载荷里另有两个键刻意不在
 // 其中：avatar_hash（头像正文只有设备 JWT 那条路径取得到，解出一个浏览器无从兑现的
 // 哈希没有意义）与 pinned（写通道里也没有这个键，web 组织面不管它）。
 type agentPayload struct {
@@ -577,16 +576,16 @@ func (s *workspaceSvc) ListAccountAgents(ctx context.Context, userID int64) ([]A
 // 项目默认设备校验与派发计划共用的唯一一份判据。两类设备的路径存在不同的地方，因为它们的
 // 流动性不同：
 //
-//   - agentred 的路径在**同步组**里（决策 7：它跟着账号在桌面端之间流动），是
+//   - agentred 的路径在**同步组**里（它跟着账号在桌面端之间流动），是
 //     kind=project_location、agentred_fingerprint 等于这台机器指纹的那些行。
-//   - 桌面端的本机路径**不流动**（决策 6），只存在于上报组 device_local_paths，
+//   - 桌面端的本机路径**不流动**，只存在于上报组 device_local_paths，
 //     按上报设备分命名空间。
 //
 // 两者不能混用：上报组只有桌面端会写（sync_svc.ReportLocalPaths 以上报设备为键），
-// agentred 从不上报，照它取到的清单不是「少几行」而是恒为空——决策 13 要求的
+// agentred 从不上报，照它取到的清单不是「少几行」而是恒为空——
 // agentred 展开会永远空着。路径为空的行不算配了路径（与 projectsWithARunnablePath 同一口径）。
 //
-// 路径正文只给派发计划算 cwd；对外的视图只带「配过路径」这个布尔（R19）。
+// 路径正文只给派发计划算 cwd；对外的视图只带「配过路径」这个布尔。
 func deviceProjectPaths(
 	ctx context.Context, userID int64, dev *device_entity.Device, rows []*sync_entity.SyncObject,
 ) (map[string]string, error) {
@@ -655,8 +654,8 @@ func (s *workspaceSvc) DeviceDetail(ctx context.Context, userID, deviceID int64)
 			continue
 		}
 		_, isConfigured := configured[row.SyncID]
-		// agentred 展开只列「配了路径的项目」（决策 13 的呈现约定）；桌面端展开
-		// 两种状态都要出现，用户才看得出「未配置」是一个需要处理的显式状态（R10）。
+		// agentred 展开只列「配了路径的项目」；桌面端展开
+		// 两种状态都要出现，用户才看得出「未配置」是一个需要处理的显式状态。
 		if isAgentred && !isConfigured {
 			continue
 		}
@@ -725,8 +724,8 @@ func (s *workspaceSvc) AccountProjects(ctx context.Context, userID int64) ([]Pro
 }
 
 // ProjectSyncIDByLocation 把 KindProjectLocation 那批行整理成
-// (指纹, 路径) → 项目同步标识 的索引，供 SavedSessionSummaries 就地判定项目归属
-// （决策 12）。（指纹, 路径）→ 项目同步标识：同一台机器上两个项目配同一条路径属于
+// (指纹, 路径) → 项目同步标识 的索引，供 SavedSessionSummaries 就地判定项目归属。（指纹, 路径）→ 项
+// 目同步标识：同一台机器上两个项目配同一条路径属于
 // 上游的配置错误（自然键是「项目同步标识 + 指纹」，挡不住这种撞车）：撞车时取
 // 字典序最小的那个标识。判据只看数据本身，不看行序——ListByKinds 没有
 // ORDER BY，「以先到的一行为准」等于把答案交给这一次的返回顺序，同一批数据能判出
@@ -821,7 +820,7 @@ func (s *workspaceSvc) OrgChart(ctx context.Context, userID int64) (*OrgChartVie
 }
 
 // sortByOrderThenName 按 sort_order 排，同序时按名字定序——组织面的次序由拖拽写进
-// sort_order（决策 14 同源），而同序的两行不定序就会在每次读取里换位置。
+// sort_order，而同序的两行不定序就会在每次读取里换位置。
 func sortByOrderThenName[T any](items []T, key func(T) (int, string)) {
 	sort.SliceStable(items, func(i, j int) bool {
 		orderI, nameI := key(items[i])
@@ -833,7 +832,7 @@ func sortByOrderThenName[T any](items []T, key func(T) (int, string)) {
 	})
 }
 
-// ── 浏览器直写组织面（规格 2026-08-18「server 端的组织管理面」）─────────────────
+// ── 浏览器直写组织面─────────────────
 //
 // 这是 sync_objects 上的第四条写路径，也是第一条**不由设备推上来**的：浏览器 →
 // REST 端点 → server 直写。语义与设备上行完全一样（账号级单调序列分配版本号、
@@ -845,7 +844,7 @@ func sortByOrderThenName[T any](items []T, key func(T) (int, string)) {
 // 跑」约束、技能授权）是 Agent 载荷里的 engine 对象，随 Agent 一起写；引擎配置本身走
 // /v1/engine/profiles（engine_svc），不在这条通道里。
 //
-// **project 与 project_agent 在这条通道里**（规格 2026-08-20 决策 2）：它们的载荷
+// **project 与 project_agent 在这条通道里**：它们的载荷
 // 全是「指向」——名字、图标、颜色、简介、父项目、两端的同步标识，没有任何一件是
 // 机器上的东西。把「载荷里带本机路径」这条理由套到它们身上只对 project_location
 // 成立，那一类另有自己的入口（见 project.go）。项目自己的那几条判据在
@@ -883,7 +882,7 @@ type OrgWriteInput struct {
 	SyncID string
 	Fields map[string]any
 	// ProjectSyncID 与 AgentredFingerprint 是路径记录的账号内自然键，**在列上而不是
-	// 载荷里**：R4b 的合并与那个部分唯一索引认的都是列。只有 kind=project_location
+	// 载荷里**：自然键合并与那个部分唯一索引认的都是列。只有 kind=project_location
 	// 用得上它们，别的类型留空（桌面端推上来的成员关系同样不占这两列）。
 	ProjectSyncID       string
 	AgentredFingerprint string
@@ -987,7 +986,7 @@ func (s *workspaceSvc) UpdateOrgObject(ctx context.Context, in OrgWriteInput) (*
 }
 
 // DeleteOrgObject 删一行：落墓碑而不是物理删除——删除本身要能被下行游标带到每一台
-// 机器上，物理删除只会让还没拉取的设备把它当成「从未存在」而重新推上来（R6）。
+// 机器上，物理删除只会让还没拉取的设备把它当成「从未存在」而重新推上来。
 // 正文原样留着（加锁读到的最新正文），与设备离开账号那条路径（sync_repo.Tombstone）一致。
 func (s *workspaceSvc) DeleteOrgObject(ctx context.Context, in OrgWriteInput) (*OrgWriteResult, error) {
 	// 子树与主行同在一个事务里：逐行各自提交时，中途失败会留下一棵删了一半的树
@@ -1253,7 +1252,7 @@ func referencedAgentSyncID(row *sync_entity.SyncObject) string {
 //
 // 设备上行与这次写入因此串行，mutate 拿到的是库里此刻的最新行。读在事务外时，设备在
 // 读与写之间推上来的那一版会被旧副本整行覆盖——orgwrite.WriteRow 取到的版本号更大，Save 的
-// 版本条件照样成立（规格 backend-config-sync 问题 7）。mutate 返回错误即整体回滚、
+// 版本条件照样成立。mutate 返回错误即整体回滚、
 // 不烧版本号、不广播。
 func writeLockedOrgRow(
 	ctx context.Context, in OrgWriteInput,
@@ -1296,7 +1295,7 @@ func checkOrgWriteTarget(ctx context.Context, in OrgWriteInput) error {
 //
 //   - 行在**当前账号**下不存在，或类型与端点不符——跨账号的那一行正落在这里，
 //     按（账号, 同步标识）取，别的账号的行根本取不到，因此不需要额外的归属校验；
-//   - 行已是墓碑：删除不复活（R6），界面据此提供「按这份内容新建」。
+//   - 行已是墓碑：删除不复活，界面据此提供「按这份内容新建」。
 //
 // **只能在 orgwrite.WithTx 里调用**：锁持到提交，这次写入与设备上行才串行。
 func lockOrgRowForWrite(
@@ -1316,8 +1315,8 @@ func lockOrgRowForWrite(
 	return row, nil
 }
 
-// checkExecutionReferences 落实执行设置里那几个引用都指到账号里存活的对象（规格 2026-11-25
-// 「成员与部门」「项目」）：成员的引擎配置、部门的成员默认引擎必须是存活的引擎配置；项目的
+// checkExecutionReferences 落实执行设置里那几个引用都指到账号里存活的对象：成员的引擎配置、部门的成
+// 员默认引擎必须是存活的引擎配置；项目的
 // 默认设备必须是在这个项目上有路径的桌面端或 agentred（新建的项目还没有路径，只能不设）。
 // 空串是「跟随上一级 / 取消默认」，不核对；请求没提到的键同样不核对。
 func checkExecutionReferences(ctx context.Context, in OrgWriteInput, selfSyncID string) error {
@@ -1349,7 +1348,7 @@ func checkExecutionReferences(ctx context.Context, in OrgWriteInput, selfSyncID 
 	return nil
 }
 
-// ── 成员的模型 / 力度覆盖（规格 2026-12-10）────────────────────────────────
+// ── 成员的模型 / 力度覆盖────────────────────────────────
 //
 // 覆盖只能在生效引擎配置的**同一个模型来源**里选（绑供应商的就选那家供应商的模型，走
 // CLI 自身登录的就选那个 CLI 的模型）。判定一律走共享的 dispatch.ApplyMemberOverride：
@@ -1424,7 +1423,7 @@ func checkMemberOverride(ctx context.Context, in OrgWriteInput, payload string) 
 }
 
 // dropInapplicableModelOverride 在这次请求换了成员的引擎配置、又没一起写模型覆盖时，清掉来源
-// 已对不上新生效配置的模型覆盖（与桌面端 agent_svc.SetMemberEngine 同一条，规格决策 7）：对得上
+// 已对不上新生效配置的模型覆盖（与桌面端 agent_svc.SetMemberEngine 同一条）：对得上
 // 就留下；力度覆盖与来源无关，一律留下。适不适用只问共享的 dispatch.ApplyMemberOverride；没有
 // 生效配置时无从比较，不在这里静默删数据。payload 是写完之后的整份载荷。
 func dropInapplicableModelOverride(ctx context.Context, in OrgWriteInput, payload string) (string, error) {

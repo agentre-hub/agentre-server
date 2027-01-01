@@ -46,7 +46,7 @@ export interface ResolvedMachine extends MachineSessionPage {
 export const MACHINE_LIST_PAGE_SIZE = 20;
 
 /**
- * 机器「不可达」要持续这么久才对外说（规格 E5）。重连抖动时 relay 在 reconnecting 与
+ * 机器「不可达」要持续这么久才对外说。重连抖动时 relay 在 reconnecting 与
  * connected 之间来回，每一下都翻一次组头、读屏每次都播报；说得晚一点，抖动就只是
  * 一次「还在连」。恢复是立刻的——只对「出问题」这一头去抖。
  */
@@ -71,15 +71,15 @@ export type MachinePageLoader = (cursor: string) => Promise<MachineSessionPage>;
 /**
  * 一台在线目标机器的会话解析器：在那条共用的账号级中继连接上开一条到这台机器的
  * 通道，连上后 session.list，把那台机器上的会话回传。只有机器轴选中一台机器时才挂——
- * 「那台机器上有什么」只有机器自己知道（决策 11）。
+ * 「那台机器上有什么」只有机器自己知道。
  *
  * 每台机器一个解析器，但**不是**每台机器一条 socket：它们共用同一条连接，各占一条
- * 虚拟通道（决策 10）。
+ * 虚拟通道。
  *
  * `keyword` 随请求下推给机器，由机器自己筛：机器上有几千条对话时，整份拉回来再在
  * 浏览器里按标题过滤，等于把几千份摘要送过线，其中绝大多数与搜索无关。命中口径的
  * 保底是标题子串；桌面端另外匹配 agent 名与项目名（它手上有这些名字，agentred 存的
- * 是 sync id）——所以这一档不再在客户端重筛一遍，重筛会把机器按名字命中的那些丢掉。
+ * 是 sync id）——所以这一档不在客户端重筛一遍，重筛会把机器按名字命中的那些丢掉。
  */
 function MachineSessionResolver({
   fingerprint,
@@ -97,9 +97,9 @@ function MachineSessionResolver({
   /** 交出「向这台机器再要一页」的入口；断开时交 null。 */
   onLoader: (fp: string, loader: MachinePageLoader | null) => void;
 }) {
-  // 机器轴按**机器**寻址（决策 11）：这一档列的是这台机器实时报的整份 session.list，
+  // 机器轴按**机器**寻址：这一档列的是这台机器实时报的整份 session.list，
   // 其中未保存的对话是大多数，服务端解析不出它们的承载机器；而机器是用户刚选的，
-  // 本来就在上下文里。N 台机器 = 同一条 socket 上的 N 条通道（决策 10）。
+  // 本来就在上下文里。N 台机器 = 同一条 socket 上的 N 条通道。
   const { client, relayState, relayTicket } = useRelayChannel(
     machineTarget(fingerprint),
   );
@@ -317,8 +317,7 @@ export function useMachineReachability({
 }: MachineReachabilityInput): MachineReachability {
   /**
    * 「重新问一次这台机器」的计数器，按指纹。加一下让那一台的 resolver 整个重挂
-   * ——它的连接与 `session.list` 都在 hook 里，重挂是重来一次的唯一入口
-   * （规格 2026-08-21-connection-failure-ux 决策 9）。
+   * ——它的连接与 `session.list` 都在 hook 里，重挂是重来一次的唯一入口。
    *
    * 一台一台地重挂，不牵动别的机器：它们本来就是并行去问的，一台连不上没有理由
    * 让已经答上来的那几台也重来。
@@ -329,7 +328,7 @@ export function useMachineReachability({
     Record<string, MachineState>
   >({});
   /**
-   * 哪几台的「不可达」已经持续满 UNREACHABLE_DEBOUNCE_MS（规格 E5），按指纹。去抖是
+   * 哪几台的「不可达」已经持续满 UNREACHABLE_DEBOUNCE_MS，按指纹。去抖是
    * **一台一台**算的：一台已经确认连不上，不该让另一台刚抖的那一下跟着立刻报出来。
    */
   const [unreachableConfirmed, setUnreachableConfirmed] = useState<
@@ -378,7 +377,7 @@ export function useMachineReachability({
   );
 
   /**
-   * 机器轴上要**同时**去问的那些机器（规格 2026-08-21 决策 1）：能跑会话且此刻
+   * 机器轴上要**同时**去问的那些机器：能跑会话且此刻
    * 在线的都在其中。离线的不问——它答不出「上面有什么」，组头上说清楚就够了。
    * 收了范围（`machineScope`）时这里只剩那一台。
    */

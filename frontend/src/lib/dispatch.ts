@@ -1,17 +1,17 @@
 import { rpcMethods } from "@agentre-hub/agentre-wire";
 /**
- * R15 / R16 的派发逻辑（从 web 发起新对话）。
+ * 从 web 发起新对话的派发逻辑。
  *
  *   - 计划由服务端的共享派发函数按设备判定（见 DispatchTargetResponse），chosen 为
  *     null = 没有设备通过，界面逐台渲染原因，不静默失败；
- *   - R16：runtime.run 成功后立刻把这条对话保存进账号（POST /v1/saved-sessions），
- *     于是它不经手动保存就出现在「对话」页——发起即保存（2026-08-18-server-session-
- *     mirror 决策 2），镜像随即对它开始，account 持有的是完整的标题与转录。
- *   - R17：不注入 mcpServers（org / subagent / hook 的真身在桌面端），发起前由
- *     界面说明（见 newconv/DraftSession 里那条 R17 说明）。
+ *   - runtime.run 成功后立刻把这条对话保存进账号（POST /v1/saved-sessions），
+ *     于是它不经手动保存就出现在「对话」页——发起即保存，镜像随即对它开始，account
+ *     持有的是完整的标题与转录。
+ *   - 不注入 mcpServers（org / subagent / hook 的真身在桌面端），发起前由
+ *     界面说明（见 newconv/DraftSession）。
  *
- * 路径（Cwd）随确认派发阶段的计划到达浏览器，供屏幕 25 呈现与派发 runtime.run——
- * 这是 R19 红线在主动派活场景下的唯一例外（见 workspace_svc.WebDispatchChoice）。
+ * 路径（Cwd）随确认派发阶段的计划到达浏览器，供界面呈现与派发 runtime.run——
+ * 这是「机器本地路径不下发」在主动派活场景下的唯一例外（见 workspace_svc.WebDispatchChoice）。
  */
 import { runAckFromProtobuf, type RunParams } from "@agentre-hub/agentre-wire";
 import type {
@@ -75,7 +75,7 @@ export interface DispatchTargetResponse {
     runtime: string;
   } | null;
   projects: { sync_id: string; name: string; configured: boolean }[];
-  /** 新会话「跟随 Agent」实际跑的模型与力度（规格 2026-12-10）：用成员生效配置时叠上成员覆盖。 */
+  /** 新会话「跟随 Agent」实际跑的模型与力度：用成员生效配置时叠上成员覆盖。 */
   effective_model?: {
     provider_key?: string;
     model_key?: string;
@@ -99,7 +99,7 @@ export interface DispatchPlanQuery {
    * 「只影响这一次」手动指定的设备指纹，作为 ?device= 送给服务端。空 = 由服务端按派发
    * 顺序挑。手动那台跑不了时服务端按共享派发函数的规则退回下一级（chosen_by 如实说明）。
    *
-   * 挑设备只能由服务端重算：cwd 只在 chosen 上（R19 的例外只开给选中的那台）。
+   * 挑设备只能由服务端重算：cwd 只在 chosen 上（路径只为选中的那台下发）。
    */
   device?: string;
   /** 本会话换用的引擎配置（模型胶囊的「引擎配置」一节）；空 = 成员生效的那份。 */
@@ -124,7 +124,7 @@ export async function fetchDispatchPlan(
 
 /**
  * 派发计划 → 共享包「将在 [设备] 上运行」的视图。设备顺序与原因原样过去（文案由共享包按
- * 原因码写）；项目路径只有选中的那台有——服务端也只给它（R19）。
+ * 原因码写）；项目路径只有选中的那台有——服务端也只给它。
  * `providerName` 是这份引擎配置绑定的供应商名（空 = 原生登录），应答里没有，由调用方从
  * 账号引擎目录翻出来。
  */
@@ -158,7 +158,7 @@ export function deriveTitle(text: string): string {
 }
 
 export interface DispatchedSession {
-  /** 这条对话的身份（决策 1）。发起端——也就是这个浏览器——在这里铸出来。 */
+  /** 这条对话的身份。发起端——也就是这个浏览器——在这里铸出来。 */
   conversationId: string;
   deviceId: number;
   deviceFingerprint: string;
@@ -189,7 +189,7 @@ export interface DispatchedSession {
    * 与承载它的 `deviceFingerprint` 不是一回事。
    *
    * 落地那一屏（右栏 / 移动端下钻）拿它去问镜像的历史、去记「已读」，而账号里这条
-   * 对话的身份键正是 (发起端指纹, 会话号)（决策 17，与上面那次保存报的完全一致）。
+   * 对话的身份键正是 (发起端指纹, 会话号)（与上面那次保存报的完全一致）。
    * 交出机器指纹的话两处问的都是一个账号里不存在的身份：转录一帧都读不回来，
    * 「已读」也记在一条不存在的对话上。
    */
@@ -211,7 +211,7 @@ export interface DispatchedSession {
    */
   reasoningEffortPinned: boolean;
   /**
-   * 这条对话存进账号了没有（R16 的发起即保存）。
+   * 这条对话存进账号了没有（发起即保存）。
    *
    * 真 = 账号里有它了，左栏下一轮取数就列得出。假只有一种含义：会话**已经在那台
    * 机器上跑起来了**，但账号里没有它 —— 于是左栏列不出它，右栏却开着，看上去和
@@ -246,7 +246,7 @@ export interface DispatchInput {
    */
   modelTarget?: { providerKey: string; modelKey: string };
   /**
-   * 这条对话选定的 CLI 自带模型（规格 2026-10-26），与 `cli_model_mode` / `cli_model`
+   * 这条对话选定的 CLI 自带模型，与 `cli_model_mode` / `cli_model`
    * 两列逐字同义。`mode` 空 = 跟随 Agent 绑定：既不带过线也不去钉（硬不变量 2）。
    *
    * 与供应商目标互斥：执行端拒收两者并存的 run，所以给了供应商目标就只带供应商
@@ -256,7 +256,7 @@ export interface DispatchInput {
   /**
    * 这条对话选定的思考力度（六档，空 = 跟随引擎配置）。空时既不带过线也不去钉:
    * 带一个空值等于浏览器在主张「这条会话显式选了默认档」，执行端据此会把引擎配置
-   * 整个丢掉（规格 2026-09-01 硬不变量 6）。
+   * 整个丢掉。
    */
   reasoningEffort?: string;
   /**
@@ -407,7 +407,7 @@ export async function runAgentredPiHandshake<
 }
 
 /**
- * 发起：连到选中的那台 agentred → runtime.run（新会话）→ 立刻保存进账号（R16）。
+ * 发起：连到选中的那台 agentred → runtime.run（新会话）→ 立刻保存进账号。
  * 连接失败 / 派发失败都会抛错，由界面就地说明，不静默。
  */
 export async function dispatchNewConversation(
@@ -435,8 +435,8 @@ export async function dispatchNewConversation(
     conversationId: newConversationId(),
     title,
     // agentId 是**桌面端本地**自增主键，浏览器没有也不该编一个：账号级归属由
-    // agentSyncId（决策 3 的 ULID）表达。Go 侧 RunParams.AgentID 没有 omitempty，
-    // 生成的类型因此是必填 —— 显式 0 与此前省略这个键在 daemon 上解出的值相同。
+    // agentSyncId（ULID）表达。Go 侧 RunParams.AgentID 没有 omitempty，
+    // 生成的类型因此是必填，显式给 0。
     agentId: 0,
     agentSyncId: input.plan.agent_sync_id,
     cwd: choice.cwd ?? "",
@@ -468,7 +468,7 @@ export async function dispatchNewConversation(
     // 力度是**单列**过线的（RunParams.reasoningEffort），不是塞在引擎配置负载里:
     // 浏览器发的是只有身份的空壳引擎配置，塞进去那条路上恒为空。
     ...(pinEffort ? { reasoningEffort: pinEffort } : {}),
-    // R17：不注入 mcpServers —— org / subagent / hook 是真身在桌面端的内置工具，
+    // 不注入 mcpServers —— org / subagent / hook 是真身在桌面端的内置工具，
     // web 发起的对话用不了它们（发起前已由界面说明）。
   };
   // 调用方给了连接就用它；没给就向池子借一条——详情页 / 新建弹窗开着的时候，
@@ -476,7 +476,7 @@ export async function dispatchNewConversation(
   let borrowed: RelayLease | null = null;
   if (!input.client) {
     try {
-      // 新建对话按**机器**寻址（决策 11）：这条对话还不存在，服务端解析不出承载
+      // 新建对话按**机器**寻址：这条对话还不存在，服务端解析不出承载
       // 它的机器，而机器正是用户刚在派发计划里选定的那一台。
       borrowed = await acquireRelayClient(
         machineTarget(choice.device_fingerprint),
@@ -517,24 +517,23 @@ export async function dispatchNewConversation(
       });
       ack = runAckFromProtobuf(raw);
     }
-    // R16 的发起即保存是派发**成功之后**的收尾:ack 一到手,那台机器上就已经真真切切
+    // 发起即保存是派发**成功之后**的收尾:ack 一到手,那台机器上就已经真真切切
     // 多了一条会话。保存写失败只是这条不会自动出现在「对话」页(用户仍能在会话详情
     // 里手动保存),把它报成派发失败会让界面说「联系不上这台机器,请重试」——用户一
     // 重试就凭空再开一条真会话,第一条还留在机器上跑。因此这一步不参与成败判定。
     //
-    // 身份的两半分开报，因为对 web 派发它们不是同一个值：
+    // 两端分开报，因为对 web 派发它们不是同一个值：
     //   device_fingerprint 是**承载**它的那台机器（镜像据它决定去连谁）；
-    //   peer_fingerprint 是**发起**它的那一端 —— 就是这个浏览器。它不再是身份的
-    //   一半（身份就是 conversation_id），但仍是来源标注与授权的依据。
+    //   peer_fingerprint 是**发起**它的那一端 —— 就是这个浏览器。它不是身份
+    //   （身份就是 conversation_id），只是来源标注与授权的依据。
     //
-    // 这里曾经只报机器、并说「这台机器刚刚建出这条会话，它自己就是 peer」——
-    // 那句话对桌面端成立（会话在本机 daemon 上建，不带 origin），对 web 派发不
-    // 成立。混作一谈的后果是这条对话在镜像里永远匹配不上，账号里明明保存了，
+    // 只报机器不够：那等于说「这台机器自己就是 peer」，对 web 派发不成立，
+    // 这条对话在镜像里会永远匹配不上，账号里明明保存了，
     // 左栏却一行都没有。
     //
     // 「不参与成败判定」不等于「不必说」：这一格与下面那两格钉住走同一条规矩 ——
-    // 不算派发失败，**但要如实回报**。此前这里是个空 catch，写失败之后界面一声不吭，
-    // 用户看到的是右栏开着这条对话、左栏一行都没有 —— 与「这条对话根本没开起来」
+    // 不算派发失败，**但要如实回报**。空 catch 会让写失败之后界面一声不吭，
+    // 右栏开着这条对话、左栏一行都没有 —— 与「这条对话根本没开起来」
     // 长得一模一样，而它其实开起来了，正在那台机器上跑。
     let savedToAccount = true;
     try {
@@ -581,10 +580,10 @@ export async function dispatchNewConversation(
  * 把这条对话钉的模型目标写到它自己身上。
  *
  * 为什么 run 带过一次还要再写一次：daemon 的 `runtime.run` 按轮 `resolveTarget`,
- * **不**写 `daemon_sessions` 的 provider_key / model_key（那两列由
- * `202608230001` 迁移引入,只有 `runtime.setModelTarget` 写）。只过线不钉住,用户选的
+ * **不**写 `daemon_sessions` 的 provider_key / model_key（那两列
+ * 只有 `runtime.setModelTarget` 写）。只过线不钉住,用户选的
  * 模型第一轮生效、随后打开详情页却读回空 = 「跟随 Agent 绑定」——一句用户无法证伪
- * 的假话,正是 2026-08-23 那轮规格在治的东西。
+ * 的假话。
  *
  * 派发时选中的那一台既是发起端也是承载者（这条对话就是这一刻由这条连接在它上面
  * 建出来的）,所以只写它一台,不做详情页那套「两台都写」。

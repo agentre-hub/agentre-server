@@ -1,20 +1,17 @@
 // Package portforward_ctr 把一条端口转发映射借出来的连接池入口，与「借不到时该说
-// 什么」这两件事收在一起（规格 2026-09-09-console-port-forward-host、
-// 2026-09-21-port-forward-subdomain）。
+// 什么」这两件事收在一起。
 //
 // # 分工
 //
 // host.go 是转发子域的两端：按 Host 分发（Dispatch，<前缀>.<base_domain> 上的请求
 // 整条归它）与控制台上签发授权码的 Authorize。本文件是它们共用的两件更小的事——
 // 「按（账号, 设备指纹, 映射 id）借一次转发入口」（deviceOwnerAndOnline / acquire）与
-// 「借不到 / 映射本身不可用时怎么答」（answer）。/fw/<device_id>/<port>/… 那条旧路由
-// 已按规格 2026-09-21-port-forward-subdomain 决策 13 删除。
+// 「借不到 / 映射本身不可用时怎么答」（answer）。
 //
-// ResponseWriter 的处理原则不变：调用方拿到 Acquire 借出的 http.Handler 之后要
+// 调用方拿到 Acquire 借出的 http.Handler 之后要
 // **原样**交出去，不包任何一层——失败的措辞由本包的渲染钩子（failpage.go 的
 // NewFailureRenderer）负责，它装在代理的构造处（internal/bootstrap），只在代理自己的
-// 失败上被调用，被转发应用自己的响应因此一个字节都不经过我们
-// （规格 2026-09-09-console-forward-failure-pages 决策 3）。
+// 失败上被调用，被转发应用自己的响应因此一个字节都不经过我们。
 package portforward_ctr
 
 import (
@@ -33,7 +30,7 @@ import (
 
 // DeviceLookup 是「这台设备归不归这个账号、还能不能用」这一件事（ISP）。
 // 实现是 device_svc.DeviceSvc.OwnedDevice：查不到、不归他、已撤销三种情形它回同一个
-// 错误，正是这条路径要的不可区分口径——所以本层**不再**自己拼一套判定。
+// 错误，正是这条路径要的不可区分口径——所以本层**不**自己拼一套判定。
 type DeviceLookup interface {
 	OwnedDevice(ctx context.Context, userID, deviceID int64) (*device_entity.Device, error)
 }
@@ -50,7 +47,7 @@ type Presence interface {
 // Forwarder 是端口转发连接池借出入口的那一件事（ISP），实现是
 // portforward_svc.Pool。第二个返回值是归还函数，幂等，必须在请求收尾时调到。
 //
-// **按映射 id 定位，不再按端口**（规格 2026-09-21-port-forward-subdomain 决策 10）。
+// **按映射 id 定位，不按端口**。
 type Forwarder interface {
 	Acquire(
 		ctx context.Context, userID int64, fingerprint string, mappingID int64,
@@ -64,7 +61,7 @@ type failureKind int
 const (
 	// failureNotFound 是「没有指向一台你能用的设备的一条映射」：设备查不到、不是你
 	// 的、已经撤销——**三种答得一模一样**，且必须不可区分：只要能分开，调用方拼出来
-	// 的地址就是一台跨账号的设备存在性探测器（规格「访问与鉴权」）。
+	// 的地址就是一台跨账号的设备存在性探测器。
 	failureNotFound failureKind = iota
 	// failureOffline 是「设备离线」。两条来路：open 之前的在线判定不过，以及拨号面
 	// 原样上交的 ErrMachineOffline。
@@ -85,8 +82,7 @@ type failureAnswer struct {
 	// page 非空表示这一类答一张完整的 HTML 失败页；空的答 body 那句纯文本。
 	//
 	// 这三类是**本层自己**产生的失败：它们不经过共享代理，渲染钩子够不着，所以答复
-	// 在这里定。规格 2026-09-09-console-forward-failure-pages 决策 7 明写它们维持
-	// 原样，因此只有「设备离线」这一类有页，其余两类刻意留纯文本：
+	// 在这里定。只有「设备离线」这一类有页，其余两类刻意留纯文本：
 	//
 	//   - failureNotFound：这一张两个出口都说不通——「刷新」对一条查不到的映射永远是
 	//     同一个 404，剩下的只有「回到设备」，那正是用户已经知道的那一页。
@@ -120,7 +116,7 @@ func New(devices DeviceLookup, presence Presence, forwarder Forwarder) *PortForw
 
 // deviceOwnerAndOnline 查一遍「这台设备归不归这个账号」与「它此刻在不在线」，答复
 // 「查不到 / 不是你的 / 已撤销」不可区分（failureNotFound）与「设备离线」
-// （failureOffline）两类维持 Forward() 原来的口径。
+// （failureOffline）两类。
 //
 // 调用方是 host.go 的 forward：它从前缀表解出 (userID, deviceID) 之后先走这一步，
 // 接着才是 acquire。

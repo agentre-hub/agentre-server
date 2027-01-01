@@ -3,8 +3,7 @@
  *
  * **不能直接调 `crypto.randomUUID`。** 它在规范里带 `[SecureContext]`，只在安全上下文
  * （https 或 localhost）里存在；本站是用 http 部署的（如 `http://<内网主机>:8443`），
- * 那里 `crypto.randomUUID` 是 undefined，调用直接抛 TypeError。2026-08-30 它就抛在
- * 派发逻辑里，被草稿页当成兜底错误、对着一台连得上的机器说「连不上 coding，请重试」。
+ * 那里 `crypto.randomUUID` 是 undefined，调用直接抛 TypeError。
  *
  * `crypto.getRandomValues` 没有这层门槛，http 上照常可用，所以退到它：拿的是同样
  * 128 位的密码学随机，只是不排成 UUID 的形状 —— 这几处要的本来就只是「不重样」。

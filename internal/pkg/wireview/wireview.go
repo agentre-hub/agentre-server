@@ -3,7 +3,7 @@
 // 路径要的是同一份投影，而两份手抄的 27 分支事件表一定会漂开：
 //
 //   - 账号镜像（mirror_svc 写、workspace_svc 读）：对端发来的帧按这份形状落库，
-//     详情页读出来直接透传给浏览器（2026-09-07-journal-payload-json.md）；
+//     详情页读出来直接透传给浏览器；
 //   - 导入本地会话的预览（sessionimport_svc）：从那台机器上取回的转录轮次里的
 //     事件，按同一条形状投影，于是预览与真实转录走的是同一个渲染链。
 //
@@ -217,8 +217,8 @@ func putRawJSON(out map[string]any, key string, data []byte) {
 	// 合法 JSON 且是合法 UTF-8:**逐字节**原样嵌进视图,不解成 any 再重编。
 	//
 	// 重编那条路经 float64 中转:19 位的整数(纳秒时刻、雪花 ID、大文件偏移)会被改成
-	// 另一个值并写成科学计数法,`1.0` 会变成 `1`。这份视图就是镜像帧表里的那一行
-	// (2026-09-07-journal-payload-json.md),原件不再另存一份 —— 改掉的位再也找不
+	// 另一个值并写成科学计数法,`1.0` 会变成 `1`。这份视图就是镜像帧表里的那一行,原件不再另存一份 ——
+	// 改掉的位再也找不
 	// 回来。transcript_projection.go 的 decodeEventKind 早就为同一件事开了 UseNumber。
 	//
 	// utf8.Valid 这一半守的是落库那一列:json 列只收 utf8mb4。encoding/json 的扫描器
@@ -297,13 +297,12 @@ func singularValue(field protoreflect.FieldDescriptor, value protoreflect.Value)
 // ── 镜像帧的落库形态 ────────────────────────────────────────────────────
 //
 // 一行存一个 JSON 对象，形如 {"method": ..., "params": {...}}：库里那一行因此能被
-// 一条 SQL 直接读懂，检索走 JSON_EXTRACT 定位到具体路径
-// （规格 docs/specs/2026-09-07-journal-payload-json.md）。
+// 一条 SQL 直接读懂，检索走 JSON_EXTRACT 定位到具体路径。
 
 // storedFrameProtoKey 是整帧逃生路的键：这一侧投影不出来的帧，把原始 protobuf 字节
 // 原样存在这里。
 //
-// 它存在是因为「存的是原始帧」那条承诺（transcript_projection.go 包头记的决策 4）：
+// 它存在是因为「存的是原始帧」那条承诺（见 transcript_projection.go 包头）：
 // 缺口只许开在读侧，写入时削掉的就真的没了。投影不出来时拒绝这一帧会让该对话的镜像
 // 卡在原地反复重试，丢弃它则直接违反那条承诺 —— 逃生路两头都不占。
 const storedFrameProtoKey = "$proto"

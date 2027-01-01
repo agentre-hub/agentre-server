@@ -6,10 +6,9 @@ import { describe, expect, it } from "vitest";
 /**
  * 依赖目录与构建产物不该被版本控制跟踪。
  *
- * 起因是一次真事故（2026-08-21）：有人在**仓库根**跑了一次 vitest，它在 cwd 下
- * 建了 `node_modules/.vite/vitest/**\/results.json` 缓存；而当时 .gitignore 只按
- * 目录锚定忽略了 `/frontend/node_modules/` 与 `/e2e/node_modules/`，根级那个盖不到，
- * 于是它被 `git add` 一并扫了进去，直到看提交统计才发现。
+ * 在**仓库根**跑一次 vitest，它就会在 cwd 下建
+ * `node_modules/.vite/vitest/**\/results.json` 缓存；.gitignore 只按目录锚定的话
+ * 根级那个盖不到，会被 `git add` 一并扫进去。
  *
  * 光加一条 .gitignore 挡不住已经**被跟踪**的文件（gitignore 对已跟踪文件无效），
  * 所以这里查的是 `git ls-files` 而不是 `git status`：前者回答「仓库里现在有什么」，

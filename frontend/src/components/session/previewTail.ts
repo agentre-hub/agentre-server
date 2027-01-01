@@ -12,7 +12,7 @@ import type { SessionEventFrame } from "@/components/session/transcriptFrame";
  * 见下面「进得来的只有逐 token 增量」）；**持久帧**是块级的，带 seq，参与补齐
  * 与镜像。同一段正文因此到达两次 —— 而持久文本块投影出来的判别值同样是 `text_delta`、
  * 载荷是**整段**文本，共享包的归约器对它一律追加。两级都喂进去就是把同一段话渲染
- * 两遍（桌面端实测出的 `"onetwoonetwothreefourfive"`）。
+ * 两遍（`"onetwoonetwothreefourfive"` 这样）。
  *
  * 桌面端的解法是「轮内只呈现预览、只落库持久」，前端拿到的是整条消息快照的**替换**
  * （`chat_svc.applyPreview` 用一个用完即弃的累加器，持久那一路配 `discardEmitter`
@@ -39,7 +39,7 @@ import type { SessionEventFrame } from "@/components/session/transcriptFrame";
  * 而共享包的归约器对 `tool_permission_request` 是无条件 push 新块：屏幕上两张
  * 一模一样的审批卡，刷新一下才剩一张。
  *
- * 所以尾巴改成**白名单**：只收真正的逐 token 增量，别的预览帧一律原样放过。
+ * 所以尾巴是**白名单**：只收真正的逐 token 增量，别的预览帧一律原样放过。
  */
 
 /**

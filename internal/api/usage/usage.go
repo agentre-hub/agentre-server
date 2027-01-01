@@ -1,4 +1,4 @@
-// Package usage 是账号用量与账单的 HTTP 契约（规格 2026-12-22-token-usage「读取」）。形状归
+// Package usage 是账号用量与账单的 HTTP 契约。形状归
 // 共享 module syncwire 所有，桌面端、控制台与本仓同一份。
 package usage
 

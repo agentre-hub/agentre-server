@@ -46,7 +46,7 @@ func newLinksForTest(t *testing.T, cfg LinkConfig) (*Links, *mock_portforward_li
 	return l, repo
 }
 
-// 对同一个 (设备, 映射 id) 重复调用，拿到的永远是已经分配过的那个前缀（决策 2），
+// 对同一个 (设备, 映射 id) 重复调用，拿到的永远是已经分配过的那个前缀，
 // 不生成新的随机值——这是幂等分配的第一步。
 func TestLink_GivenAnExistingRow_ReturnsItsPrefixWithoutCreating(t *testing.T) {
 	setPortForwardDomain(t, "fw.agentre.docker.local")
@@ -85,13 +85,12 @@ func TestLink_GivenNoExistingRow_GeneratesA12CharLowercaseBase32Prefix(t *testin
 	assert.Equal(t, int64(7), created.UserID)
 	assert.Equal(t, int64(12), created.DeviceID)
 	assert.Equal(t, int64(3), created.MappingID)
-	// 生产用 PublicURL 的 scheme，默认端口（443）不出现在地址里（spec「配置」）。
+	// 生产用 PublicURL 的 scheme，默认端口（443）不出现在地址里。
 	assert.Equal(t, "https://"+got.Prefix+".fw.agentrehub.com/", got.URL)
 }
 
-// dev 上 PublicURL 带着显式端口，转发地址的 scheme 与端口都跟它一致（spec「配置」：
-// 「转发地址的 scheme 与端口跟 PublicURL 一致，所以 dev 上是
-// http://<前缀>.fw.agentre.docker.local:8443/」）。
+// dev 上 PublicURL 带着显式端口，转发地址的 scheme 与端口都跟它一致（所以 dev 上是
+// http://<前缀>.fw.agentre.docker.local:8443/）。
 func TestLink_ForwardURL_FollowsPublicURLSchemeAndPort(t *testing.T) {
 	setPortForwardDomain(t, "fw.agentre.docker.local")
 	l, repo := newLinksForTest(t, LinkConfig{PublicURL: "http://docker.local:8443"})
@@ -139,7 +138,7 @@ func TestLink_GivenPrefixCollision_RetriesWithANewPrefix(t *testing.T) {
 	assert.Len(t, got.Prefix, 12)
 }
 
-// 转发域为空（运行设置里没配）的部署不提供转发（spec「配置」），答复是「这个部署此刻提供不了
+// 转发域为空（运行设置里没配）的部署不提供转发，答复是「这个部署此刻提供不了
 // 端口转发」——不查库、不生成前缀，与某一台设备或映射无关。
 func TestLink_GivenNoDomain_ReturnsUnavailableWithoutTouchingTheRepo(t *testing.T) {
 	setPortForwardDomain(t, "")
@@ -155,7 +154,7 @@ func TestLink_GivenNoDomain_ReturnsUnavailableWithoutTouchingTheRepo(t *testing.
 	assert.Equal(t, http.StatusServiceUnavailable, he.Status)
 }
 
-// Host 分发按前缀反查那一行（S4）：查到交回，查不到交回 nil，不当成错误。
+// Host 分发按前缀反查那一行：查到交回，查不到交回 nil，不当成错误。
 func TestFindByPrefix_ReturnsTheRowOrNil(t *testing.T) {
 	setPortForwardDomain(t, "fw.agentrehub.com")
 	l, repo := newLinksForTest(t, LinkConfig{PublicURL: "https://app.agentrehub.com"})

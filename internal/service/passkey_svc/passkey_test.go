@@ -39,7 +39,7 @@ func testConfig() Config {
 		RPID:          testRPID,
 		RPDisplayName: "Agentre",
 		// 允许列表刻意有两项：开发态前端在 5174、后端在 8443，只按 PublicURL 推一个
-		// origin 的话本地与 e2e 全部验不过（决策 15）。
+		// origin 的话本地与 e2e 全部验不过。
 		Origins: []string{testOrigin, "http://127.0.0.1:5174"},
 	}
 }
@@ -127,7 +127,7 @@ func fixedHandle() []byte { return []byte("0123456789abcdef0123456789abcdef") }
 
 // 注册选项必须是可发现凭证（residentKey required）——登录时不要求任何标识，全靠它；
 // 并且要把该账号已有的凭证列进 excludeCredentials，免得同一把认证器被注册两次。
-// challenge 落 Redis、与当前会话绑定、带短 TTL（决策 14）。
+// challenge 落 Redis、与当前会话绑定、带短 TTL。
 func TestBeginRegistration_DiscoverableAndExcludesExistingCredentials(t *testing.T) {
 	users, creds, mini, newSvc := setup(t)
 	expectAccount(users, fixedHandle())
@@ -150,7 +150,7 @@ func TestBeginRegistration_DiscoverableAndExcludesExistingCredentials(t *testing
 	assert.Equal(t, b64("cred-a"), opts.ExcludeCredentials[0].ID)
 	assert.Equal(t, "public-key", opts.ExcludeCredentials[0].Type)
 
-	// 隐私（决策 12）：user handle 既不是邮箱也不是自增 id。
+	// 隐私：user handle 既不是邮箱也不是自增 id。
 	assert.Equal(t, b64(string(fixedHandle())), opts.User.ID)
 	assert.NotEqual(t, b64("a@b.com"), opts.User.ID)
 	assert.NotEqual(t, b64("7"), opts.User.ID)
@@ -357,8 +357,8 @@ func TestFinishRegistration_NameRequiredAndCapped(t *testing.T) {
 	creds.EXPECT().ListByUser(gomock.Any(), testUserID).Return(nil, nil).AnyTimes()
 
 	svc := newSvc()
-	// 超长用例的字符要真的是字符：原来的 `string(make([]rune, MaxNameLen+1))` 是
-	// 65 个 NUL，它被拒只是因为 TrimSpace 不剥 NUL——一次巧合，不是判据。
+	// 超长用例的字符要真的是字符：`string(make([]rune, MaxNameLen+1))` 是
+	// 65 个 NUL，它被拒只会因为 TrimSpace 不剥 NUL——一次巧合，不是判据。
 	for _, name := range []string{"", "   ", strings.Repeat("x", MaxNameLen+1),
 		strings.Repeat("名", MaxNameLen+1)} {
 		_, err := svc.FinishRegistration(context.Background(), FinishRegistration{
@@ -439,7 +439,7 @@ func TestList_ReturnsNameCreatedAndLastUsed(t *testing.T) {
 }
 
 // 删到零把也照常允许：GitHub 登录始终是回退路径，所以不需要恢复码，也不需要
-// 「至少留一把」这种半吊子保护（决策 9）。
+// 「至少留一把」这种半吊子保护。
 func TestDelete_AllowsRemovingTheLastOne(t *testing.T) {
 	_, creds, _, newSvc := setup(t)
 	creds.EXPECT().DeleteByUser(gomock.Any(), testUserID, int64(11)).Return(true, nil)
@@ -500,7 +500,7 @@ func storedCredential(t *testing.T, auth *virtualAuthenticator,
 	}
 }
 
-// 登录选项不要求任何标识：allowCredentials 留空，由浏览器自己弹选择器（决策 10）。
+// 登录选项不要求任何标识：allowCredentials 留空，由浏览器自己弹选择器。
 // 这一步一次都不许碰账号库或凭证表——碰了就说明它在按某个标识找账号，而「先填邮箱」
 // 正是这条路径刻意不做的事（那会长出一个账号枚举面）。repo mock 没有任何期望，
 // 任何一次调用都会让这个用例红。
@@ -581,7 +581,7 @@ func TestFinishLogin_BannedAccountRefusedBeforeAnySession(t *testing.T) {
 }
 
 // 同步型认证器（iCloud 钥匙串、各家密码管理器）恒返回计数器 0：把 0 当回退，这类
-// 密钥第二次登录就会被自己挡在门外（决策 13）。连登两次必须都成立。
+// 密钥第二次登录就会被自己挡在门外。连登两次必须都成立。
 func TestFinishLogin_SynchronisingAuthenticatorAlwaysReportsZero(t *testing.T) {
 	users, creds, mini, newSvc := setup(t)
 	installGate(t, mini, users, consts.ACTIVE)
@@ -715,7 +715,7 @@ func TestFinishLogin_ForgedSignatureFailsVerification(t *testing.T) {
 }
 
 // 库里存着一个非零基准、这次却带 0 上来：0 的含义是「这台认证器不报计数器」，
-// 不是回退（决策 13 的「双方都非零」正是为它写的）。放行，而且**不许**把库里那个
+// 不是回退（「双方都非零」才判正是为它写的）。放行，而且**不许**把库里那个
 // 基准降成 0——降了，此后任何真回退都判不出来了。
 func TestFinishLogin_ZeroCounterAgainstAStoredBaselineIsNotARollback(t *testing.T) {
 	users, creds, mini, newSvc := setup(t)
@@ -747,7 +747,7 @@ func setPasskeyCap(t *testing.T, n int) {
 	t.Cleanup(func() { runtimesettings.Set(runtimesettings.Defaults()) })
 }
 
-// 规格 2026-12-03「设置 › 登录与令牌」：每账号上限在**每次判定那一刻**从运行设置读，
+// 每账号上限在**每次判定那一刻**从运行设置读，
 // 不是在构造 WebAuthn 服务时定死——改完立刻生效，已经存在的密钥不会被追溯删除，上限
 // 只挡新的注册。
 func TestBeginRegistration_GivenTheCapChangedAfterConstruction_ThenTheNewCapApplies(t *testing.T) {

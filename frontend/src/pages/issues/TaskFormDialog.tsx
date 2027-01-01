@@ -58,7 +58,7 @@ export interface TaskFormDialogProps {
   engineProfilesLoaded: boolean;
   catalog: PickerProvider[];
   ids: SyncIdRegistry;
-  /** 手机：任务是整屏页而不是居中弹窗（规格「看板 · 任务详情」）。 */
+  /** 手机：任务是整屏页而不是居中弹窗。 */
   page?: boolean;
   onClose: () => void;
   onSave: (value: TaskFormValue) => Promise<void>;
@@ -89,7 +89,7 @@ export function TaskFormDialog({
   const page = rest.page ?? false;
   const mobilePage = page && value !== null;
   /*
-    整屏页进历史、有改动先问（规格 2026-11-25 D2、F4）。这些放在这一层——它一直挂着，
+    整屏页进历史、有改动先问。这些放在这一层——它一直挂着，
     任务页关掉（保存成功、放弃）时记号才有人退。
 
     - 系统返回退掉任务页的记号：没改动就关页；有改动则弹「放弃未保存的修改？」，页留着。
@@ -172,10 +172,10 @@ function TaskForm({
   dirtyRef,
 }: TaskFormDialogProps & {
   value: TaskFormValue;
-  /** 外层问「有没有未保存的改动」的口子：整屏页关闭 / 返回前先问（F4）。 */
+  /** 外层问「有没有未保存的改动」的口子：整屏页关闭 / 返回前先问。 */
   dirtyRef: React.MutableRefObject<() => boolean>;
 }) {
-  // 任务页的 ⋯ 菜单在手机上是浮层：系统返回先关它、任务页留着（D1）。
+  // 任务页的 ⋯ 菜单在手机上是浮层：系统返回先关它、任务页留着。
   const [moreOpen, setMoreOpen] = React.useState(false);
   useBackDismiss(moreOpen, () => setMoreOpen(false));
   const [exec, setExec] = React.useState<ExecSelection>(() => ({
@@ -186,7 +186,7 @@ function TaskForm({
   }));
 
   /*
-    有没有未保存的改动（F4）。表单状态在共享包的壳里、没有「脏了」的出口，这里读 DOM：
+    有没有未保存的改动。表单状态在共享包的壳里、没有「脏了」的出口，这里读 DOM：
     标题与描述直接比初值；共享壳自己的那几颗 pill（阶段 / 项目 / 标签 / Agent）靠它们的
     可见文字——用户第一次碰到 pill 行（pointer / 键盘事件在捕获阶段先于它们的处理）时记
     一份基线，之后文字变了才算改过。只认 pill 行里的那一下：碰 ⋯ 或页面空白处不是改属性。
@@ -253,7 +253,7 @@ function TaskForm({
     就此作罢；认不出才照常提交。
 
     上一次新建超时、还没核实过（`unverifiedRef`）时，用户不点「刷新看看」直接再按提交
-    也一样：先刷新，只有确定没有（notFound）才发 POST（规格 F5「找不到才允许再提交」）。
+    也一样：先刷新，只有确定没有（notFound）才发 POST。
     刷新本身失败仍是「不知道」：不发 POST，把那次超时原样再抛回去，表单留着那一行。
   */
   const refreshRef = React.useRef<Promise<RefreshCreatedResult> | null>(null);
@@ -285,7 +285,7 @@ function TaskForm({
       await onSave(next);
     } catch (err) {
       // 新建超时原样抛：共享壳据它画「可能已经建好了 + 刷新看看」。其余传输层失败
-      // （编辑超时、非 JSON、断网）的原文是英文诊断，换成当前语言的一句话（F5、G2）。
+      // （编辑超时、非 JSON、断网）的原文是英文诊断，换成当前语言的一句话。
       if (!next.id && err instanceof ApiTimeoutError) {
         unverifiedRef.current = err;
         throw err;
@@ -432,7 +432,7 @@ function TaskForm({
         onPointerDownCapture={notePillsTouch}
         onClickCapture={notePillsTouch}
         onKeyDownCapture={notePillsTouch}
-        // 保存是页头右侧的文字键（D4），不是实心按钮：壳里那颗提交键在这里只改观感。
+        // 保存是页头右侧的文字键，不是实心按钮：壳里那颗提交键在这里只改观感。
         className="fixed inset-x-0 top-0 z-50 h-dvh bg-sheet pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)] [&_[data-testid=task-form-submit]]:bg-transparent [&_[data-testid=task-form-submit]]:px-3 [&_[data-testid=task-form-submit]]:text-primary-text [&_[data-testid=task-form-submit]]:hover:bg-rail-accent"
       >
         {shell}

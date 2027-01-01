@@ -36,7 +36,7 @@ import type { SessionViewStatus } from "@/lib/sessionView";
 
   **不用 React.lazy + Suspense**，理由是硬的：Suspense 揭示内容走的是 Offscreen 的
   `reappearLayoutEffects` / `reconnectPassiveEffects` 路径，会把子树的 effect 重跑
-  一遍，而共享包的 `AIChatInput` 在那条路径上拿到的是已经销毁的 editor —— 实测崩在
+  一遍，而共享包的 `AIChatInput` 在那条路径上拿到的是已经销毁的 editor —— 崩在
   「The editor view is not available」与「Cannot read properties of null (reading
   'commands')」，整棵 React 树被卸掉、页面白屏。StrictMode 下这条路径必走，所以
   `make dev` 一点开对话就是白屏。直接 import() 到 state 里再渲染就没有「揭示」这一步。
@@ -45,7 +45,7 @@ import type { SessionViewStatus } from "@/lib/sessionView";
   占位条：不占位的话那一带会先塌下去再弹回来。
 */
 /**
- * 输入框那一带换成**只读条**的三档（规格 2026-08-21 决策 4 / 5）。
+ * 输入框那一带换成**只读条**的三档。
  *
  * 判据是「等下去也不会变」：机器不在、App 没开、设备已移除。摆一个永远灰着的
  * 输入框是在暗示「也许待会儿能用」，而这三档里前两档要等的是那台机器、第三档
@@ -54,9 +54,8 @@ import type { SessionViewStatus } from "@/lib/sessionView";
  * `lost` 与 `pinnedAgentredUnavailable` **不**在其中：前者按一下「重新连接」就
  * 可能恢复，后者是这条会话暂时写不进去，输入框停用着就够了。
  *
- * 原因只在横幅里说一遍——此前这里还有一段 `composeUnavailable` 长文案，与横幅
- * 讲同一件事却换了套措辞，读者会当成两个问题（决策 5）。手机上离线那一档不挂横幅
- * （规格 2026-11-05 决策 8），说的地方就只剩这条只读带和页头的状态字。
+ * 原因只在横幅里说一遍。手机上离线那一档不挂横幅，说的地方就只剩这条只读带和
+ * 页头的状态字。
  *
  * 详情视图也读它：只读条占着这一位时审批不停靠（见 pickDockedPermission）。
  */
@@ -75,12 +74,11 @@ export interface DockedPermission {
 }
 
 /**
- * 手机上要停靠的那条审批（规格 2026-11-05「底部停靠区 · 等你审批」）：转录里最早
+ * 手机上要停靠的那条审批：转录里最早
  * 一条还没决定的工具权限请求。提问与计划审批不算（`isPendingToolPermission`），
  * 它们留在转录里作答。没有就是 null，停靠区回到输入框。
  *
- * `skip` 里的那几条不停靠：本地先画出来、问过之后那台机器已经不在等的审批（规格
- * 2026-11-25 d9「不再等则收起」）。
+ * `skip` 里的那几条不停靠：本地先画出来、问过之后那台机器已经不在等的审批。
  */
 export function pickDockedPermission(
   messages: readonly TranscriptMessage[],
@@ -118,7 +116,7 @@ export interface SessionComposerBandProps {
   did: number;
   sid: string;
   status: SessionViewStatus;
-  /** 贴底与否决定这一带的上边界（规格 2026-08-23 决策 6）。 */
+  /** 贴底与否决定这一带的上边界。 */
   atBottom: boolean;
   machineName: string | undefined;
   /** 那台机器最后在线的时刻（Unix 毫秒）；只读带上写「最后在线 …」。取不到就不写。 */
@@ -179,12 +177,12 @@ export interface SessionComposerBandProps {
   /** 停靠审批提交时走的端口，与转录里那张卡同一组。 */
   decisionPorts?: TranscriptPorts;
   /**
-   * 停靠的那条审批是本地先画出来的，还没问到那台机器是不是还在等（规格 2026-11-25
-   * d9）：三键置灰、键上方写「正在确认是否还在等你」。不给 = 原样。
+   * 停靠的那条审批是本地先画出来的，还没问到那台机器是不是还在等：
+   * 三键置灰、键上方写「正在确认是否还在等你」。不给 = 原样。
    */
   dockConfirming?: boolean;
   /**
-   * 这条对话连上过、此刻在换连接（取票期间「连接中」，规格 E3）：输入框照常可用，
+   * 这条对话连上过、此刻在换连接（取票期间「连接中」）：输入框照常可用，
    * 发送走排队。不给 = 原样（只有已连接 / 重连中可用）。
    */
   connectionReplacing?: boolean;
@@ -249,7 +247,7 @@ export default function SessionComposerBand({
 }: SessionComposerBandProps) {
   const { t, i18n } = useTranslation();
   const composerModule = useSessionComposerModule();
-  // 手机：输入框走触屏档，只读条带「查看设备」的出口（规格 2026-11-05 决策 8 / 9）。
+  // 手机：输入框走触屏档，只读条带「查看设备」的出口。
   const isMobile = useIsMobile();
 
   const composeReadonly = isComposeReadonly(status);
@@ -299,21 +297,21 @@ export default function SessionComposerBand({
    * 桌面上钉住的一带只有 Composer。审批**不**在这里再来一条：对话流里已经有审批卡了
    * （interactiveRequestIds 已经把两处去重），底下再摆一条是同一件事说两遍。
    *
-   * 手机上反过来（规格 2026-11-05 决策 7）：审批停靠在输入框的位置、转录里不再画，
+   * 手机上反过来：审批停靠在输入框的位置、转录里不再画，
    * 仍然只说一遍——换的是说在哪儿。
    */
   /*
-    这一带**始终在**（账号登出那一屏除外——它只剩重新登录）。此前它在
-    `showTranscript` 为假时整个是 `null`：连接中根本没有输入框，连上的那一刻
-    它凭空长出一块 ~86px 把版面顶开（决策 2）。
+    这一带**始终在**（账号登出那一屏除外——它只剩重新登录）：
+    `showTranscript` 为假时整个是 `null` 的话，连接中根本没有输入框，连上的那一刻
+    它会凭空长出一块 ~86px 把版面顶开。
   */
   if (status === "loggedOut") return null;
 
   return (
-    /* 边界跟随贴底（规格 2026-08-23 决策 6）：贴底时读作一整片，未贴底时一段
+    /* 边界跟随贴底：贴底时读作一整片，未贴底时一段
          向上渐隐把末行压掉一半，说「下面还有」。
 
-         不画分隔线、不自涂底色（规格 2026-10-15「无边框改版」）：输入带与转录同在
+         不画分隔线、不自涂底色：输入带与转录同在
          一张内容页上，「内容被截断了」由渐隐独自说；渐隐因此从内容页的底色淡出。 */
     <div
       data-testid="session-composer-band"
@@ -342,8 +340,8 @@ export default function SessionComposerBand({
             ) : (
               <CircleAlert aria-hidden="true" className="size-3.5 shrink-0" />
             )}
-            {/* 最后在线只在这一处说（规格 H5）：页头只写「离线」，手机上顶部横幅撤了。
-                桌面宽度横幅还在、由它说「最后在线」，这一带保持原样（桌面布局不变）。 */}
+            {/* 最后在线只在这一处说：页头只写「离线」，手机上没有顶部横幅。
+                 桌面宽度有横幅、由它说「最后在线」。 */}
             {isMobile ? (
               <span className="flex min-w-0 flex-col">
                 <span>{readonlyNote}</span>
@@ -435,7 +433,7 @@ export default function SessionComposerBand({
             composerHandleRef={composerHandleRef}
             agents={mentionAgents}
             /*
-                重连期间**不禁用**（决策 6）：重连通常几秒就回来，禁用换来的只是
+                重连期间**不禁用**：重连通常几秒就回来，禁用换来的只是
                 让人干等着。这时按发送会排一条看得见的队，连上自动发出。
               */
             disabled={
@@ -466,8 +464,8 @@ export default function SessionComposerBand({
             onAppendEdited={putBack.onAppendEdited}
             /*
               排进这一轮的那几条摆在输入框**上方**、卡片里（与桌面端同位同样式）。
-              此前这里是一句解释文案「已排进当前这一轮……」：连发三条也还是那一句，
-              排了几条、排了什么、能不能撤回一概看不见（规格 2026-09-08）。
+              一句解释文案（「已排进当前这一轮……」）不够：连发三条也还是那一句，
+              排了几条、排了什么、能不能撤回一概看不见。
             */
             queueSlot={
               <QueuedMessagesBar

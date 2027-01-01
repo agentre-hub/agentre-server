@@ -21,14 +21,14 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/user_svc"
 )
 
-// DeleteAccount 永久删除一个账号及其全部数据（规格 2026-12-03「账号」删除账号）。
+// DeleteAccount 永久删除一个账号及其全部数据。
 //
 // 删除不可撤销，所以请求必须带上这个账号的邮箱（不区分大小写、两侧空白裁掉）：管理
 // 员抄错一个字母就不删。自己与别的管理员仍然拒绝——先撤销管理员身份。
 //
-// 审计与全部数据行在同一个事务里删（决策 17：记不下就不执行）。审计日志本身活过
+// 审计与全部数据行在同一个事务里删（记不下就不执行）。审计日志本身活过
 // 账号，保留当时的邮箱作为对象名。提交之后才结束它的网页登录、清掉闸门缓存，最后叫
-// 每个副本立即复查这个账号已经建好的中继与端口转发连接（规格「断开其全部连接」）：
+// 每个副本立即复查这个账号已经建好的中继与端口转发连接：
 // 它们读的是同一道闸门，闸门一清、信号一到就断，心跳复查只是兜底。
 func (s *adminSvc) DeleteAccount(ctx context.Context, actor Actor, accountID int64, confirmEmail string) error {
 	target, err := s.actionTarget(ctx, actor, accountID)

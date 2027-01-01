@@ -8,7 +8,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/admin_svc"
 )
 
-// Tokens 交出后台个人令牌清单的一页（规格 2026-12-03「连接 · 个人令牌」）。
+// Tokens 交出后台个人令牌清单的一页。
 func (a *Admin) Tokens(c *gin.Context, req *api.TokensRequest) (*api.TokensResponse, error) {
 	page, err := a.svc.Tokens(c.Request.Context(), admin_svc.TokenQuery{
 		Page: req.Page,
@@ -36,7 +36,7 @@ func (a *Admin) Tokens(c *gin.Context, req *api.TokensRequest) (*api.TokensRespo
 	return resp, nil
 }
 
-// RevokeToken 吊销一枚个人令牌（规格 2026-12-03「连接」）：效果与所有者在控制台吊销
+// RevokeToken 吊销一枚个人令牌：效果与所有者在控制台吊销
 // 相同，token 立即不再解析成调用方身份。审计由服务层在同一个事务里写入。
 func (a *Admin) RevokeToken(c *gin.Context, req *api.RevokeTokenRequest) (
 	*api.RevokeTokenResponse, error) {

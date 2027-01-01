@@ -16,9 +16,9 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/relay_svc"
 )
 
-// 控制台批量清理（规格 2026-11-12-session-history-cleanup「批量清理」）：在账号**已保存**
+// 控制台批量清理：在账号**已保存**
 // 的对话里按条件筛出一批，预览数量与逐机器的分布，确认后逐条走 Delete——语义与控制台
-// 单条删除一致（server 副本、执行端、发起端桌面一并处理，决策 4）。
+// 单条删除一致（server 副本、执行端、发起端桌面一并处理）。
 
 // 失败原因码：给前端据此用中文重说，不含任何机器原话（日志里才有错误细节）。
 const (
@@ -77,7 +77,7 @@ type CleanupResult struct {
 var presenceProbe = relay_svc.DaemonsOnline
 
 // projectMembers 解出某个项目名下的对话标识集合。项目归属的判法只有索引读侧那一份
-// （agentred 按位置、桌面按自报标识，已删项目落回未归，决策 12 / 13），这里原样复用它
+// （agentred 按位置、桌面按自报标识，已删项目落回未归），这里原样复用它
 // 的项目分组读取，不另写一套。
 var projectMembers = indexProjectMembers
 
@@ -154,7 +154,7 @@ func (s *savedSessionSvc) PreviewCleanup(
 		}
 	}
 
-	// 已不在账号里的机器不单列（决策 13），它名下的对话仍计在 Count 里。
+	// 已不在账号里的机器不单列，它名下的对话仍计在 Count 里。
 	var fps []string
 	for fp := range perMachine {
 		if _, ok := devices[fp]; ok {
@@ -249,7 +249,7 @@ func (s *savedSessionSvc) Cleanup(
 		for fp, n := range pending {
 			d, inAccount := devices[fp]
 			if !inAccount && known {
-				continue // 已不在账号里的机器不单列（决策 13）
+				continue // 已不在账号里的机器不单列
 			}
 			name := ""
 			if d != nil {

@@ -16,7 +16,7 @@ describe("读 daemon 的协议版本拒绝", () => {
    * 这条守卫盯的是本解析器唯一的失手方式：认不出就返回 null，而 null 是一条合法路径
    * （横幅退回原话），所以文案一漂，全部用例照样绿。`EXPECTED_REJECTION` 把「本 build
    * 预期收到的那句话」和读它的正则放进同一个文件，这里断言那一句解析得出结果——句式与
-   * 正则从此只能一起改，不能一边悄悄错开。
+   * 正则只能一起改，不能一边悄悄错开。
    */
   it("本 build 预期的那种句子必须解析得出结果,不能静默退回 null", () => {
     expect(readProtocolRejection(EXPECTED_REJECTION.detail)).toEqual({

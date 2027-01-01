@@ -1,18 +1,15 @@
 /**
- * `remotefs.*` —— 远端机器上的目录浏览，经中继裸传（规格 2026-08-20 决策 5、6）。
+ * `remotefs.*` —— 远端机器上的目录浏览，经中继裸传。
  *
- * **服务端一行代码都不需要改。** agentred 早就把 `remotefs.listDir` /
+ * **服务端一行代码都不需要改。** agentred 把 `remotefs.listDir` /
  * `remotefs.mkdir` 注册在静态 registry 上、用 `requireAuth` 守着，与浏览器控制台
  * 已经在用的 `session.pull` / `session.delete` 同一道守卫；中继是字节级透传。
- * **桌面端从 2026-08-21 起挂的是同一份 handler**（换成它自己那道账号守卫），
+ * **桌面端挂的是同一份 handler**（换成它自己那道账号守卫），
  * 因此这一份客户端对两类机器一视同仁——错误分类也是同一份。
  * 浏览器 → `/v1/relay/client` → 那台机器 → 原路回来，服务端不解析、不落库、
- * 不记正文——这条能力因此**不改变 R19 的守卫面**：那道守卫走的是响应结构体的反射面，
- * 中继帧不在那个面上。
+ * 不记正文。
  *
- * 方法名与六个错误码都由 `@agentre-hub/agentre-wire` 供给，这个文件不再自己抄一份。
- * 那六个码曾经在这里手写过，与 `agentre/internal/pkg/remotefs/wire/wire.go` 分了岔
- * 两边都不会有任何东西变红 —— 现在它们已纳入生成，从 `constants.gen.ts` import。
+ * 方法名与六个错误码都由 `@agentre-hub/agentre-wire` 供给，这个文件不自己抄一份。
  *
  * 仍然留在本地的只有 `RemoteFsEntry` / `ListDirResult`：那是**本站的适配形状**，
  * 不是线上形状 —— 它把 protobuf 解出来的 `modTime` 改名成 `mtime`、把 bigint 收成

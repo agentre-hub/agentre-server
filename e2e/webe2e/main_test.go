@@ -24,7 +24,7 @@ const settingsInsertSQL = "INSERT INTO `server_settings` (`section`,`value`,`upd
 // (user_svc): the users row and its sync_account_seqs row, committed together. An
 // account without that row takes NextVersion's fallback on its first allocation, and
 // two concurrent runs' fresh accounts allocating in overlapping transactions can die
-// with ERROR 1213 — a state production no longer produces.
+// with ERROR 1213 — a state production never produces.
 func TestSeedAccountCreatesUserAndItsVersionSeqInOneTransaction(t *testing.T) {
 	ctx, gdb, mock := testutils.Database(t)
 	mock.ExpectBegin()
@@ -177,10 +177,10 @@ func TestResiduePlanCoversPersistedStateAndRunScopedRedisKeys(t *testing.T) {
 		"sync_objects", "sync_account_seqs", "sync_device_states", "sync_avatars", "device_local_paths",
 		"automation_runs", "automation_inbox_events", "automation_webhooks",
 		// 通行密钥的行没有指向 users 的外键：账号删掉它也留着，清理里不列一条就
-		// 永久留在专库里（本轮已实证留下两行属于已删账号的凭证）。
+		// 永久留在专库里。
 		"webauthn_credentials",
 		// port_forward_links 同样没有指向 users 的外键（设备基线 202612010102 只用裸
-		// bigint），账号删掉它也留着——2026-09-22 已实证一轮 run 留下 5 行残留。
+		// bigint），账号删掉它也留着。
 		"port_forward_links",
 		// 审阅附件与 git 托管仓库表也没有指向 users 的外键，E2E 结束后必须按账号清理并复点。
 		"git_repos",

@@ -383,7 +383,7 @@ export default function Apps() {
   );
 
   // 只有在「导航之后发起的列表」已经返回，且目标应用所在在线设备已应答（或该设备离线/未知）时，
-  // 才允许宣告找不到；此前一律保持加载态。
+  // 才允许宣告找不到；在那之前一律保持加载态。
   const isFreshForNav =
     appsSnapshot !== null && appsSnapshot.routeKey === routeKey;
   const targetDevicePending = React.useMemo(() => {

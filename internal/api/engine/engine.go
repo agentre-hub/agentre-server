@@ -74,8 +74,8 @@ type modelFields struct {
 	TextOnly      *bool   `json:"text_only"`
 }
 
-// CreateProviderModelRequest 往一个供应商的 models 数组末尾加一个模型（规格「模型
-// 开关」：单模型写入只影响这一个模型，其它模型——含页面打开后其它设备新增/改动
+// CreateProviderModelRequest 往一个供应商的 models 数组末尾加一个模型（单模型写入只影响这一个模型，
+// 其它模型——含页面打开后其它设备新增/改动
 // 的——保持服务端当前值）。响应复用 Provider：控制台据此整体刷新缓存的那一份。
 type CreateProviderModelRequest struct {
 	mux.Meta    `path:"/v1/engine/providers/:provider_key/models" method:"POST"`
@@ -100,7 +100,7 @@ type DeleteProviderModelRequest struct {
 	ModelKey    string `uri:"model_key" binding:"required,max=255"`
 }
 
-// ── 引擎配置（规格 2026-11-25「组织成员与执行位置解耦」决策 2，设置 › 引擎配置）──────────
+// ── 引擎配置（设置 › 引擎配置）──────────
 //
 // 引擎配置按 sync_id 寻址，类型只在新建时给、之后不可改（修改请求里就没有 type），
 // 永远至多一份带 account_default。

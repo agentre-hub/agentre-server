@@ -1,6 +1,5 @@
 // Package setting_svc 把运行设置（runtimesettings）与数据库里的 server_settings 接起来：
-// 启动时装载已保存的分节，保存时分节与审计记录同生共死，提交后通知其它副本重载
-// （规格 2026-12-03「设置」、决策 8/9/17）。
+// 启动时装载已保存的分节，保存时分节与审计记录同生共死，提交后通知其它副本重载。
 package setting_svc
 
 import (
@@ -25,7 +24,7 @@ import (
 )
 
 // defaultPollInterval 是轮询版本号的周期：Redis 通知丢了或连接断过，下一次轮询仍能
-// 把改动带进来，保证「保存后 10 秒内所有副本生效」（决策 9）。
+// 把改动带进来，保证「保存后 10 秒内所有副本生效」。
 const defaultPollInterval = 5 * time.Second
 
 // Actor 是这次保存的操作者，原样抄进审计记录。
@@ -141,7 +140,7 @@ func (s *settingSvc) Save(
 		if err := setting_repo.Setting().Upsert(txCtx, section, value, actor.ID); err != nil {
 			return err
 		}
-		// 审计写不进去就整笔回滚：记不下的管理操作不执行（决策 17）。
+		// 审计写不进去就整笔回滚：记不下的管理操作不执行。
 		return s.audit.Record(txCtx, audit_svc.Entry{
 			ActorID:    actor.ID,
 			ActorName:  actor.Name,

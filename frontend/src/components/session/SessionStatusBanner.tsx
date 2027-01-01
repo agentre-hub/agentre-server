@@ -25,20 +25,20 @@ import { reloadPage } from "@/hooks/use-update-available";
 import { formatRelativeTime, type SessionViewStatus } from "@/lib/sessionView";
 
 /**
- * 状态横幅（规格 2026-08-21「连接态与失败态」）。
+ * 状态横幅。
  *
- * 九个视图状态按**用户还能做什么**分三档（决策 1），不按信号来自哪一层分：
+ * 九个视图状态按**用户还能做什么**分三档，不按信号来自哪一层分：
  *
  *  - `transient` 瞬态自愈（connecting / reconnecting）——**这里一个字都不渲染**。
- *    它搬去了详情头部的进度条与芯片（决策 2）：每打开一条对话都要经过、几百毫秒
+ *    它归详情头部的进度条与芯片：每打开一条对话都要经过、几百毫秒
  *    后自己就好的状态，不该把转录顶下去，更不该是红的。
  *  - `blocking` 阻断可恢复——吸顶横幅，「一行结论 + 一行后果 + 至多一个出口」。
  *    `protocolMismatch` 例外：判断不了该换哪一端，所以两端的出口各给一个。
  *  - `final` 终态只读——中性色。既成事实不是警报，红色会让人以为再试试也许能好。
  *
- * 外壳本身（三档 tone、容器查询下的动作换行、吸顶）已经抬进共享包的 `StatusBanner`
+ * 外壳本身（三档 tone、容器查询下的动作换行、吸顶）在共享包的 `StatusBanner`
  * ——桌面端画同一件事时用的是同一份。本文件因此只剩一张**映射表**：视图状态 →
- * tone / 图标 / 文案 / 出口。六档全部经包渲染，本站不再留第二个外壳。
+ * tone / 图标 / 文案 / 出口。六档全部经包渲染，本站不另留外壳。
  */
 export type StatusTier = "transient" | "blocking" | "final";
 
@@ -133,14 +133,14 @@ export default function SessionStatusBanner({
 }) {
   const { t, i18n } = useTranslation();
   const isMobile = useIsMobile();
-  // 触屏上出口按钮不小于 44px（规格：触屏可点区域）；桌面保持 sm 档不变。
+  // 触屏上出口按钮不小于 44px（触屏可点区域）；桌面保持 sm 档不变。
   const touchTarget = isMobile ? "min-h-11" : undefined;
   const tier = tierOf(status);
-  // 正常态与瞬态都不占内容区（决策 1 / 2）。
+  // 正常态与瞬态都不占内容区。
   if (tier === null || tier === "transient") return null;
-  // 手机上离线不挂横幅（规格 2026-11-05 决策 8）：页头写「离线 · 时间」，输入框
+  // 手机上离线不挂横幅：页头写「离线 · 时间」，输入框
   // 那一位换成只读带——默认停在底部时顶上的横幅本来就看不到。
-  // 规格 H5：离线 / App 没开时只留底部只读带（它写「最后在线 …」），页头只写「离线」。
+  // 离线 / App 没开时只留底部只读带（它写「最后在线 …」），页头只写「离线」。
   if (
     isMobile &&
     (status === "machineOffline" || status === "desktopAppNotRunning")
@@ -149,7 +149,7 @@ export default function SessionStatusBanner({
 
   /**
    * 「最后在线」走全站的相对时间口径（`formatRelativeTime`，与索引行、详情头部
-   * 同一处）。此前这里是 `toLocaleString()` 的完整机器格式，同一屏里两套时间口径
+   * 同一处）。不用 `toLocaleString()` 的完整机器格式：同一屏里两套时间口径
    * 并存，读者要自己换算。精确时刻挂在 `title` 上，需要时仍查得到。
    */
   const lastSeenMs =
@@ -246,7 +246,7 @@ export default function SessionStatusBanner({
         ) : null;
       // 不能给「重新连接」：重拨一次只会被同样拒一次（客户端那一侧已经据此停掉重试
       // 了），要换的是其中一端的构建。判断不了是哪一端，所以两个出口都给：「重新加载」
-      // 换上这个控制台的新构建，与新版本提示条同一个动作（规格 2026-11-25 决策 B1）；
+      // 换上这个控制台的新构建，与新版本提示条同一个动作；
       // 设备页看得到那台机器的版本。
       case "protocolMismatch":
         return (
@@ -273,7 +273,6 @@ export default function SessionStatusBanner({
             size="sm"
             className={cn("w-full @md:w-auto", touchTarget)}
           >
-            {/* 早就写好、却从没被任何一处引用过的那个键，终于有了归宿。 */}
             <Link to="/login">{t("session.relogin")}</Link>
           </Button>
         );

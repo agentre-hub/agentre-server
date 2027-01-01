@@ -1,6 +1,6 @@
 // Package workspace 定义 web 控制台两屏（总览页、设备展开）用到的只读端点。
 //
-// R19：这里的每一个响应结构体都不带项目路径、CLIPath 或 EnvJSON 字段——不是靠
+// 这里的每一个响应结构体都不带项目路径、CLIPath 或 EnvJSON 字段——不是靠
 // 调用方注意不填，而是这些字段在 workspace_svc 的视图对象里根本不存在。
 package workspace
 
@@ -42,7 +42,7 @@ type ListAgentsResponse struct {
 
 // ---------- 派发计划：控制台与 agrctl 账号模式给「某成员 + 某项目」派活 ----------
 
-// DispatchTargetRequest 取派发计划（规格 2026-11-25「派发规则」）。判定是共享派发函数
+// DispatchTargetRequest 取派发计划。判定是共享派发函数
 // （agentre pkg/syncwire/dispatch）对每台设备的结果；agrctl 的账号模式（agentre
 // internal/pkg/ctlaccount）与控制台读的是同一个应答。
 //
@@ -89,7 +89,7 @@ type DispatchDeviceItem struct {
 }
 
 // DispatchChoiceItem 是派发最终落到的那台设备。Cwd 只在 project_sync_id 非空（确认派发
-// 阶段）时带出，供屏幕 25 呈现与派发 runtime.run；这是 R19 红线在主动派活场景下的唯一
+// 阶段）时带出，供界面呈现与派发 runtime.run；这是「路径不下发」在主动派活场景下的唯一
 // 例外（见 workspace_svc.WebDispatchChoice 注释）。
 //
 // EngineSyncID 是这一轮跑的引擎配置的**非敏感身份**：执行端按它从账号引擎快照补全整份
@@ -99,7 +99,7 @@ type DispatchChoiceItem struct {
 	DeviceFingerprint string `json:"device_fingerprint"`
 	DeviceID          int64  `json:"device_id"`
 	DeviceName        string `json:"device_name"`
-	// Kind 是选中设备种类（desktop / agentred），R17 发起前据此说明工具可用性。
+	// Kind 是选中设备种类（desktop / agentred），发起前据此说明工具可用性。
 	Kind         string `json:"kind"`
 	Cwd          string `json:"cwd,omitempty"`
 	EngineSyncID string `json:"engine_sync_id"`
@@ -118,14 +118,14 @@ type DispatchTargetResponse struct {
 	Chosen *DispatchChoiceItem `json:"chosen"`
 	// Projects 是选中设备上已配置路径的项目（picker 阶段挑项目用）。
 	Projects []ProjectItem `json:"projects"`
-	// EffectiveModel / EffectiveReasoningEffort 是新会话「跟随 Agent」实际跑的值
-	// （规格 2026-12-10）：用成员生效配置时叠上适用的成员覆盖，换用别的配置时是那份配置本身的值。
+	// EffectiveModel / EffectiveReasoningEffort 是新会话「跟随 Agent」实际跑的值：用成员生效配置时
+	// 叠上适用的成员覆盖，换用别的配置时是那份配置本身的值。
 	EffectiveModel           OrgAgentEffectiveModelItem `json:"effective_model"`
 	EffectiveReasoningEffort string                     `json:"effective_reasoning_effort,omitempty"`
 }
 
 // EngineProfileAvailabilityRequest 是引擎配置编辑框「各设备上」：这份配置在每台参与派发的设备上
-// 能不能跑（不带成员约束与项目，规格 2026-11-25「引擎配置」）。
+// 能不能跑（不带成员约束与项目）。
 type EngineProfileAvailabilityRequest struct {
 	mux.Meta     `path:"/v1/workspace/engine-profile-availability" method:"GET"`
 	EngineSyncID string `form:"engine_sync_id" binding:"required,max=255"`
@@ -175,7 +175,7 @@ type DeviceDetailResponse struct {
 
 // AccountProjectsRequest 取账号的项目树。与会话无关，因此取一次就能用很久；
 // 会话摘要与它们的项目归属从镜像来（见 internal/api/agentsession），归属判定整个
-// 在服务端就地完成，浏览器不上送 (机器指纹, cwd) 探针（决策 12）。
+// 在服务端就地完成，浏览器不上送 (机器指纹, cwd) 探针。
 type AccountProjectsRequest struct {
 	mux.Meta `path:"/v1/workspace/projects" method:"GET"`
 }
@@ -195,13 +195,13 @@ type ProjectNodeItem struct {
 	ParentSyncID string `json:"parent_sync_id,omitempty"`
 	SortOrder    int    `json:"sort_order"`
 	// Configured 为假即「一台 agentred 都没配这个项目的路径」，组头据此挂那枚可点的
-	// 「未配置」角标（决策 9）。**它只是一个布尔**——路径正文在别的端点、别的地方。
+	// 「未配置」角标。**它只是一个布尔**——路径正文在别的端点、别的地方。
 	Configured bool `json:"configured"`
-	// Members 是这个项目的直接成员。组头的 ＋ 只列这一份（规格 2026-08-20 决策 10）：
+	// Members 是这个项目的直接成员。组头的 ＋ 只列这一份：
 	// 它问的是「在这个项目里开对话」，不是「挑一个 Agent」。继承来的成员不在其中
 	// ——那一档在桌面端就是只读的，删不掉的东西不该长成能删的样子。
 	Members []ProjectMemberItem `json:"members,omitempty"`
-	// DefaultDeviceFingerprint 是项目的默认设备指纹（规格 2026-11-25「项目」），没设时省略。
+	// DefaultDeviceFingerprint 是项目的默认设备指纹，没设时省略。
 	// 指纹与 GET /v1/devices、派发计划下行的是同一个值，不是新开的口子。
 	DefaultDeviceFingerprint string `json:"default_device_fingerprint,omitempty"`
 }
@@ -217,7 +217,7 @@ type AccountProjectsResponse struct {
 	Projects []ProjectNodeItem `json:"projects"`
 }
 
-// ---------- 项目设置：机器与路径（规格 2026-08-20「路径与 R19」）----------
+// ---------- 项目设置：机器与路径----------
 
 // ProjectMachinesRequest 取「这个项目在每台机器上落在哪」。
 type ProjectMachinesRequest struct {
@@ -227,11 +227,11 @@ type ProjectMachinesRequest struct {
 
 // ProjectMachineItem 是「机器与路径」那一节的一行。
 //
-// **这是 R19 唯一收窄的一处。** 它按对象收窄而不是按字段名：镜像会话的 cwd 与
+// **这是「路径不下发」唯一收窄的一处。** 它按对象收窄而不是按字段名：镜像会话的 cwd 与
 // 引擎配置的 env_json 仍然不在这一屏下发（引擎设置另有 /v1/engine 下的端点），
 // 只有这里的 Path 例外，理由只有一条——用户要改的就是它，而**改不了一个看不见的
 // 值**。设备展开那一屏问的是「这台机器准备好了吗」，一个布尔就够，因此 ProjectItem
-// 至今没有这个字段。
+// 没有这个字段。
 type ProjectMachineItem struct {
 	DeviceID   int64  `json:"device_id"`
 	DeviceName string `json:"device_name"`
@@ -244,15 +244,15 @@ type ProjectMachineItem struct {
 	// Online 为假的机器**留在列表里并禁用**：隐藏会让人以为那台机器没配对。
 	Online     bool `json:"online"`
 	Configured bool `json:"configured"`
-	// Path 是这个项目在这台机器上的路径正文，两类机器都有（规格 2026-08-21 决策 5），
+	// Path 是这个项目在这台机器上的路径正文，两类机器都有，
 	// 只是来源不同：agentred 取自同步组 project_location，桌面端取自上报组
 	// device_local_paths。
 	Path string `json:"path,omitempty"`
 	// LocationSyncID 是这一行路径记录自己的同步标识，移除一条 agentred 路径按它定位。
 	// **桌面端恒为空**：它在同步组里没有这样一行，移除得经中继喊那台机器自己去做
-	// （决策 6）——服务端删不掉的东西不该长成能在这里删的样子。
+	// ——服务端删不掉的东西不该长成能在这里删的样子。
 	LocationSyncID string `json:"location_sync_id,omitempty"`
-	// IsDefault 为真即这台是项目默认设备（规格 2026-11-25「项目」）。
+	// IsDefault 为真即这台是项目默认设备。
 	IsDefault bool `json:"is_default"`
 }
 

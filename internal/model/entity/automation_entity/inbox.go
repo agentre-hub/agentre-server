@@ -18,8 +18,8 @@ const (
 )
 
 const (
-	// MaxPendingInboxEventsPerAutomation 是一条自动化在收件箱里最多排多少条事件（规格
-	// 2026-12-10-automation「触发收件箱」）。执行设备离线 24 小时、一次 Webhook 每个事件
+	// MaxPendingInboxEventsPerAutomation 是一条自动化在收件箱里最多排多少条事件。执行设备离线 24 小
+	// 时、一次 Webhook 每个事件
 	// 一条，500 条已经远超正常量；再往上堆只会让这一条自动化的取件、过期与删除都变慢。
 	// 超了拒新事件（429），不丢已排队的。
 	MaxPendingInboxEventsPerAutomation = 500
@@ -76,7 +76,7 @@ func NewInboxEventID(nowMs int64) string {
 
 // NewInboxEvent 校验一条触发事件并落成一行。userID 是调用方账号（取自凭据），eventID 由
 // server 生成，nowMs 是收到它的时刻。body 是请求体原文：合法 JSON 原样存，非 JSON 存成
-// JSON 字符串（契约 AutomationTriggerEvent.Body 的定义），空正文存 JSON 的 null。
+// JSON 字符串（见 AutomationTriggerEvent.Body），空正文存 JSON 的 null。
 func NewInboxEvent(
 	userID int64, eventID, automationSyncID, source string,
 	headers map[string]string, body []byte, nowMs int64,

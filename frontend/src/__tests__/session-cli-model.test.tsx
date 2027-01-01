@@ -1,6 +1,5 @@
 /**
- * 会话详情页的模型 pill · CLI 自带模型段（规格 2026-10-26「agentre-server web 控制台」
- * 的「会话模型 pill」）。
+ * 会话详情页的模型 pill · CLI 自带模型段。
  *
  * 共享 pill / 弹层与桌面端同一份；宿主这里接的是：
  *   - 列表经中继向**承载这条会话的机器**查询（listCLIModelsOn 在这里被桩掉，
@@ -158,7 +157,7 @@ function wire(s: Scenario = {}) {
           },
         ],
       };
-    // CLI 路径是「设备 × 运行时」的覆盖（设置 › 设备），不再挂在后端上。
+    // CLI 路径是「设备 × 运行时」的覆盖（设置 › 设备），不挂在后端上。
     if (path === "/v1/engine/device-cli-paths") {
       if (s.overlaysFail) throw new Error("overlays unavailable");
       return {
@@ -377,7 +376,7 @@ describe("会话模型 pill · CLI 自带模型的脸", () => {
     expect(screen.getByTestId("provider-pill-dynamic-icon")).toBeTruthy();
   });
 
-  // 规格「模型选择的三态与解析」：跟随 Agent 绑定时本轮模型 = 后端设置的默认模型。
+  // 跟随 Agent 绑定时本轮模型 = 后端设置的默认模型。
   // 后端绑了值，下一轮就以它启动 / 热切过去；上一轮报的是那时的选择跑出来的历史。
   it("Given 跟随 Agent 绑定（后端绑 sonnet）、上一轮报的还是 opus When 打开 Then 脸写「跟随 Agent 绑定 · CLI Sonnet」", async () => {
     wire({ defaultModel: "sonnet" });
@@ -615,7 +614,7 @@ describe("会话模型 pill · 切换写到哪", () => {
     expect(calls(rpcMethods.runtimeSetCLIModel)).toHaveLength(0);
   });
 
-  // 规格硬不变量 3：脸写的是 CLI 实际在用 / 下一轮实际会用的那个。web 手里那份「上一轮
+  // 脸写的是 CLI 实际在用 / 下一轮实际会用的那个。web 手里那份「上一轮
   // 报的模型」是历史，不是 CLI 此刻的模型：固定了别的模型之后刷新页面，它不得顶掉选择。
   it("Given 空闲时换成固定 sonnet、上一轮报的还是 opus When 刷新页面 Then 脸写 sonnet", async () => {
     wire({ carrierKind: "desktop", cliModelMode: "fixed", cliModel: "sonnet" });

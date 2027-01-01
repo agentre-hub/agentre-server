@@ -142,7 +142,7 @@ describe("设备码输入：提交", () => {
     });
     submit();
 
-    // 查到 pending 后进确认屏——那是同一路由下的整页区域（决策 8），
+    // 查到 pending 后进确认屏——那是同一路由下的整页区域，
     // 这里只保证入口屏把它交出去了，确认屏本身由 device-approval-risk 覆盖
     await screen.findByRole("heading", {
       level: 1,
@@ -246,7 +246,7 @@ describe("设备码输入：代码不存在或已使用（30205）", () => {
   });
 });
 
-describe("设备码输入：失败经分类说事实（规格 W5）", () => {
+describe("设备码输入：失败经分类说事实", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("en");
   });
@@ -270,7 +270,7 @@ describe("设备码输入：中文错误映射", () => {
     await i18n.changeLanguage("zh-CN");
   });
 
-  it("30205 的中文错误文案照画板 18", async () => {
+  it("30205 的中文错误文案", async () => {
     mockedApi.mockRejectedValue(new ApiError(30205, "user_code invalid", 400));
     renderEntry();
     fireEvent.paste(boxes()[0], {

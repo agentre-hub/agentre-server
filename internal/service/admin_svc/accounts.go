@@ -23,7 +23,7 @@ type AccountQuery struct {
 	Size   int
 }
 
-// AccountLastOnline 是账号的「设备最后在线」（规格 2026-12-03 决策 16）：有设备在中继
+// AccountLastOnline 是账号的「设备最后在线」：有设备在中继
 // 上就是在线（此时 At 为 nil，因为在线期间 last_seen_at 不刷新）；否则是各设备
 // last_seen_at 的最大值；没有设备时两者都是零值。
 type AccountLastOnline struct {
@@ -52,7 +52,7 @@ type AccountPage struct {
 	Total int64
 }
 
-// Accounts 交出后台账号清单的一页（规格 2026-12-03「账号」）。计数、字节与在线态都是
+// Accounts 交出后台账号清单的一页。计数、字节与在线态都是
 // 按页批量读的：每页至多一次用户查询、一次管理员名单、两条设备聚合、两条存储聚合，
 // 外加一次在线态读取（整页的机器一批问完）。
 func (s *adminSvc) Accounts(ctx context.Context, actorID int64, q AccountQuery) (AccountPage, error) {

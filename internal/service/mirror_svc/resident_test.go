@@ -70,7 +70,7 @@ type fakeDaemonNet struct {
 	daemonVersion string
 	// daemonCommit 是握手应答里带出的自报短 commit
 	// （AuthAccountResponse.daemon_commit，wire 0.3.0）。空串等同于真 daemon 未注入
-	// 构建变量的情形 —— 消费端据此把它显示为开发构建、永不劝升（决策 5）。
+	// 构建变量的情形 —— 消费端据此把它显示为开发构建、永不劝升。
 	daemonCommit string
 	// rejectHandshake 为真时,握手一律以 -32006(协议版本不匹配)拒绝,不看实际协议
 	// 版本是否匹配 —— 用来在测试里复现「对端判定版本不合」而不必真的造两个不同构建。
@@ -165,7 +165,7 @@ func (f *fakeDaemonNet) ForwardClient(ctx context.Context, _ relay_svc.Route, ch
 	switch {
 	case method == agentrewire.RpcMethod_RPC_METHOD_AUTH_ACCOUNT:
 		p := &agentrewire.AuthAccountRequest{}
-		// AuthAccountRequest 已经没有可以自报身份的字段(决策 8):对端身份只从已验签
+		// AuthAccountRequest 已经没有可以自报身份的字段:对端身份只从已验签
 		// 凭据的 pfp claim 取,所以这里能校验的只剩「有没有凭据」。
 		if proto.Unmarshal(request.GetEncodedPayload(), p) != nil || p.GetCredential() == "" {
 			response.Body = &agentrewire.RpcFrame_Error{Error: &agentrewire.RpcError{
@@ -438,8 +438,8 @@ type fakeStore struct {
 
 	// 下面三个记的是「最近一次这个方法被调用时,ctx 有没有截止时间」——常驻循环
 	// (resident.go 的 follower.run)每轮从 select 分支调 Mirror.Apply / Sync /
-	// Revive,这条 ctx 一路直传到这里,补上 Config.CallTimeout 之后这里就该看得见
-	// 一个未来的截止时间;今天没有,也就在这里看不出来。
+	// Revive,这条 ctx 一路直传到这里,所以这里看得见
+	// Config.CallTimeout 给的那个截止时间。
 	lastWriteFramesHadDeadline   bool
 	lastUpsertSummaryHadDeadline bool
 	lastListSummariesHadDeadline bool
@@ -500,8 +500,7 @@ func (s *fakeStore) ListSummariesByUser(ctx context.Context, userID int64) ([]*a
 // ON CONFLICT **DO NOTHING** —— 已经在库里的那一行原样保留,新写入的内容不覆盖它。
 // 这一条不能写成「后写覆盖」:会话标识在执行端被复用时,新旧两条对话的帧撞的正是
 // 同一个键,覆盖语义会让缺陷在测试里自己消失。
-// 下面五个是 SummaryRepo 为「索引按组分页」新加的读路径
-// （2026-08-19-session-index-pagination.md 决策 1 / 6 / 10）。镜像器一个都不调——
+// 下面五个是 SummaryRepo 为「索引按组分页」提供的读路径。镜像器一个都不调——
 // 它只写摘要、按账号读回自己的游标（mirror.go 的 summaryStore 就是这么窄的）。
 // 这里只是把 RegisterSummary 要的完整接口补齐；真被调到时返回零值会让断言当场对不上，
 // 而不是悄悄给出一份看起来合理的假数据。
@@ -902,7 +901,7 @@ func TestFollow_AuthenticatesTheChannelBeforeAnySessionCall(t *testing.T) {
 	require.Len(t, issued, 1, "一条连接发一张凭据,不缓存")
 	assert.Equal(t, issued[0].token, ch.credential)
 	assert.Equal(t, testUserID, issued[0].accountID)
-	// pfp 是这枚凭据说了算的对端身份(决策 8)。agentred 在 HandleAccount 里缺它就以
+	// pfp 是这枚凭据说了算的对端身份。agentred 在 HandleAccount 里缺它就以
 	// ErrUnauthorized 拒掉整条连接 —— 不记它,服务端的常驻镜像一台机器都连不上,而这件事
 	// 在假对端上看不出来:凭据对它是不透明的。所以断言记下的是什么。
 	assert.Equal(t, a.sup.clientFingerprint(), issued[0].peerFingerprint,
@@ -947,10 +946,10 @@ func TestFollow_HandshakeAdvertisesTheWireProtocolVersion(t *testing.T) {
 	assert.NotEmpty(t, ch.protocolVersion, "空版本会被对端判成「对端太旧」")
 }
 
-// ── 握手成功后把自报版本刷回 devices.version(spec「控制台呈现与 latest 来源」,决策 14) ──
+// ── 握手成功后把自报版本刷回 devices.version ──
 
 // Given 库里这台机器的 devices.version 是旧值;When 握手自报的版本与它不同;
-// Then 按新值写回 —— 设备卡上的版本因此是实时的,不再是装机那天的化石(问题 4)。
+// Then 按新值写回 —— 设备卡上的版本因此是实时的,不停在装机那天。
 func TestFollow_HandshakeReportsADifferentVersion_UpdatesStoredDeviceVersion(t *testing.T) {
 	rig := newResidentRig(t)
 	rig.peer.sessions = []*agentrewire.SessionSummary{machineSession(conv42, "写个爬虫")}
@@ -994,11 +993,10 @@ func TestFollow_HandshakeReportsTheSameVersion_WritesNothing(t *testing.T) {
 	require.True(t, claimed)
 }
 
-// Given 握手应答里带着这台机器自报的短 commit(spec「协议：版本窗口与自报版本」);
+// Given 握手应答里带着这台机器自报的短 commit;
 // When 跟住它;Then 这份构建被记成按 (账号, 机器) 的共享状态 —— 换一个副本读到的是
 // 同一个答案,因为设备读端点未必落在跟着这台机器的那个副本上。commit 为空的本地构建
-// 与「从没握过手」必须分得开:前者是 daemon 给的确定答案(开发构建,永不劝升 ——
-// 决策 5),后者是没有答案。
+// 与「从没握过手」必须分得开:前者是 daemon 给的确定答案(开发构建,永不劝升 ),后者是没有答案。
 func TestFollow_HandshakeReportsAShortCommit_RecordsItAsSharedBuildState(t *testing.T) {
 	rig := newResidentRig(t)
 	rig.peer.sessions = []*agentrewire.SessionSummary{machineSession(conv42, "写个爬虫")}
@@ -1025,8 +1023,7 @@ func TestFollow_HandshakeReportsAShortCommit_RecordsItAsSharedBuildState(t *test
 }
 
 // Given 这台机器是未注入构建变量的本地构建,握手自报的短 commit 是空串;
-// When 跟住它;Then 记下的是「知道,而且是空」—— 消费端据此显示为开发构建、永不劝升
-// (决策 5),而不是退回「不知道」。
+// When 跟住它;Then 记下的是「知道,而且是空」—— 消费端据此显示为开发构建、永不劝升,而不是退回「不知道」。
 func TestFollow_HandshakeReportsAnEmptyCommit_StillRecordsThatItIsKnown(t *testing.T) {
 	rig := newResidentRig(t)
 	rig.peer.sessions = []*agentrewire.SessionSummary{machineSession(conv42, "写个爬虫")}
@@ -1048,7 +1045,7 @@ func TestFollow_HandshakeReportsAnEmptyCommit_StillRecordsThatItIsKnown(t *testi
 
 // Given daemon 判定这次握手协议版本不合并拒绝;When 跟这台机器;
 // Then Follow 报错、一条连接都建不起来,而「协议不匹配」被记成一份跨副本共享的状态——
-// 换一个副本读,看到的是同一个答案(spec「控制台呈现与 latest 来源」一节最后一段)。
+// 换一个副本读,看到的是同一个答案。
 func TestFollow_HandshakeRejectedForProtocolVersion_RecordsSharedMismatchState(t *testing.T) {
 	rig := newResidentRig(t)
 	a := rig.replica(t, replicaA)
@@ -1249,11 +1246,10 @@ func TestFollower_MachineWentOffline_ReleasesTheClaim(t *testing.T) {
 // 一起没了,而在线态键比这次重连活得久,所以这台机器全程都是「在线」;
 // When 续期轮到;Then 收工并放掉租约 —— 让下一轮巡检重新认领、重新握手。
 //
-// 不放手就是 2026-09-03 在 dev 上实测到的那个形态:keepalive 那两问(租约还在我手里
+// 不放手的话:keepalive 那两问(租约还在我手里
 // 吗、机器在线吗)全答「是」,常驻循环对 RPC 错误只记一条日志、没有别的出口,而
-// Follow 是幂等的 —— 巡检每轮都报 followed:1 offline:0 failed:0,镜像却一直坏着。
-// 实测连续 9 小时每分钟一条 "session list: Unauthorized",期间保存的三条对话一条都
-// 没镜像下来,已经镜像的那条停在 9 小时前的 seq 上,只有重启 server 才恢复。
+// Follow 是幂等的 —— 巡检每轮都报 followed:1 offline:0 failed:0,镜像却一直坏着,
+// 只有重启 server 才恢复。
 func TestFollower_DaemonRelinked_ReleasesTheClaimSoTheNextPassCanHandshakeAgain(t *testing.T) {
 	rig := newResidentRig(t)
 	rig.peer.sessions = []*agentrewire.SessionSummary{machineSession(conv42, "写个爬虫")}
@@ -1443,13 +1439,13 @@ func TestFollower_InterruptedSessionCameBack_IsPickedUpByTheResidentLoop(t *test
 	assert.NotEmpty(t, rig.peer.callsOf(agentrewire.RpcMethod_RPC_METHOD_SESSION_ATTACH))
 }
 
-// ── 常驻循环里对库的每一次调用都带 Config.CallTimeout 截止（要求 14）────────────
+// ── 常驻循环里对库的每一次调用都带 Config.CallTimeout 截止 ─────────────────────
 //
-// follower.run 的 select 分支直接把循环的 ctx（go f.run(context.WithoutCancel(ctx))
-// 派生自 Follow 调用方,这里就是 context.Background()）转手交给 Mirror.Apply / Sync /
-// Revive,一路不带任何截止时间。网络黑洞式的慢库调用因此会一直悬着占住这条循环
+// follower.run 的循环 ctx（go f.run(context.WithoutCancel(ctx))
+// 派生自 Follow 调用方,这里就是 context.Background()）没有截止时间,而它要交给 Mirror.Apply /
+// Sync / Revive。网络黑洞式的慢库调用会一直悬着占住这条循环
 // 的 goroutine,直到 OS 的 TCP 重传超时(Linux 上约 15 分钟)——maxOpenConns 只有
-// 40,吃住一条就少一条。下面几个用例锚住 resident.go 补上的行为:每次从循环发起的
+// 40,吃住一条就少一条。下面几个用例锚住:每次从循环发起的
 // 库调用都必须带着 Config.CallTimeout 的截止时间,而不是无限期悬着;截止只扣在库调用
 // 上,对端的 attach / pull 仍按各自的 CallTimeout 走,不与整轮共用一个。
 
@@ -1574,7 +1570,7 @@ func TestFollower_LoopCallBlocksPastCallTimeout_LoopStillProceedsAfterward(t *te
 // 答 —— 每一次 RPC 都在 CallTimeout 之内,整次补齐加起来却超过它;When 循环跑这次
 // 重同步;Then 每一页都落库。
 //
-// 截止扣在库调用上(决策 14「常驻镜像循环每次迭代的库调用带 Config.CallTimeout 截止」),
+// 截止扣在库调用上,
 // 不扣在整轮迭代上:一轮补齐夹着对端的 attach 与翻页 pull,每一次 RPC 本来就各有
 // CallTimeout,而页数不封顶。拿一个 CallTimeout 框住整轮,一条长对话的补齐会在中途被
 // 截断,而重同步失败不会自动再排一次,剩下的帧就一直补不回来。

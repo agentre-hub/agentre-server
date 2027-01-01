@@ -50,7 +50,7 @@ export function useShellNavCounts(): NavCounts {
 }
 
 /**
- * 一份共享名单此刻的数。冷启动先铺本机存的上一份（规格 2026-11-25 决策 A1）；这一次
+ * 一份共享名单此刻的数。冷启动先铺本机存的上一份；这一次
  * 取不到就收回 null，不停在旧数字上。只认最后发出的那一次。
  */
 function useRosterCount<T>(

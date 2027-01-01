@@ -149,10 +149,10 @@ func (s *engineSvc) CreateProvider(ctx context.Context, in ProviderWriteInput) (
 	return &out, nil
 }
 
-// UpdateProvider 只改请求涉及的载荷键：与 UpdateEngineProfile 同一套道理（问题 6）——存着的
+// UpdateProvider 只改请求涉及的载荷键：与 UpdateEngineProfile 同一套道理——存着的
 // 其它键（含服务端不认识的键）原样保留，models 数组同理，不带 Models 就不重编那个
 // 键，数组元素里服务端不认识的键跟着活下来。读、合并、写在同一个事务里并锁住该行
-// （writeLockedProvider，问题 7）。
+// （writeLockedProvider）。
 //
 // 改了 key 或端点时，已经发给 agentred 的租约随之作废（ProviderLeaseRevocation），吊销在
 // 写入提交之后发出。
@@ -216,7 +216,7 @@ func revokeProviderLeasesAfterCommit(ctx context.Context, userID int64, provider
 }
 
 // writeLockedProvider 是供应商改写共用的那一段，规矩见 writeLockedRow：
-// 读、改、写同在一个事务里，读带行锁（问题 7），单模型端点（provider_model.go）也
+// 读、改、写同在一个事务里，读带行锁，单模型端点（provider_model.go）也
 // 走这一条骨架，只是 mutate 改的是 models 数组里的一个元素。
 //
 // mutate 看到的 row.Payload 是解开的明文形态，写回之前再用当前密钥整体加密（换一个
@@ -248,7 +248,7 @@ func writeLockedProvider(
 // 行锁（FindForUpdate），提交之后广播。
 //
 // 读在事务外时，设备在读与写之间推上来的那一版会被旧副本整行覆盖——orgwrite.WriteRow 取到
-// 的版本号更大，落库照样成立（规格 backend-config-sync 问题 7）。mutate 返回错误即
+// 的版本号更大，落库照样成立。mutate 返回错误即
 // 整体回滚、不烧版本号、不广播。
 func writeLockedRow(
 	ctx context.Context, userID int64, id, kind string, notFoundCode int,
@@ -277,10 +277,10 @@ func writeLockedRow(
 
 // Snapshot 交出 agentred 拉的账号引擎子集（共享契约 syncwire.EngineSnapshot）：供应商元数据
 // 与「谁能连到」、全部引擎配置、**这台设备**按运行时的 CLI 路径，以及**成员一节**——每名
-// 成员生效的引擎配置与它存着的模型 / 力度覆盖（规格 2026-12-10）：只点名引擎配置的一轮
+// 成员生效的引擎配置与它存着的模型 / 力度覆盖：只点名引擎配置的一轮
 // 据此按「会话 > 成员 > 引擎配置」补齐设置。
 //
-// 里面**没有 key**（规格 2026-11-25「凭据 › agentred：按需租用」）：key 只经租约按需发放、
+// 里面**没有 key**：key 只经租约按需发放、
 // 只放 agentred 的内存。所以这里读供应商载荷时不解开密文——只解出元数据，存着的 api_key
 // 从不进内存里的视图。连带的好处是快照不依赖加密密钥：没配、或配的密钥打不开存着的密文，
 // 设备照样拿得到引擎配置。

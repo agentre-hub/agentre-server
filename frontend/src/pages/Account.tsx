@@ -59,7 +59,7 @@ type Translate = (key: string, options?: Record<string, unknown>) => string;
 
 function formatDate(ms: number): string {
   if (!ms) return "—";
-  // 到分钟为止：秒对「哪天登录的」没有信息量，还把一行撑长（任务 30 / F21）。
+  // 到分钟为止：秒对「哪天登录的」没有信息量，还把一行撑长。
   return new Date(ms).toLocaleString(undefined, {
     dateStyle: "medium",
     timeStyle: "short",
@@ -97,8 +97,8 @@ function sessionTimesLine(t: Translate, s: SessionRow): string {
 }
 
 /**
- * 登录记录的主文案：能认出「设备 · 浏览器」就用它，认不出给兜底名称（规格 2026-11-25
- * K6）。原始 UA 不上折叠行——它在展开的详情里；为空时回退原文还会让行首只剩「·」。
+ * 登录记录的主文案：能认出「设备 · 浏览器」就用它，认不出给兜底名称。原始 UA 不上折叠行——它在展开的
+ * 详情里；为空时回退原文还会让行首只剩「·」。
  */
 function sessionLabel(t: Translate, s: SessionRow): string {
   const parsed = parseUserAgent(s.user_agent);
@@ -125,11 +125,10 @@ const NO_TIME = "—";
 /**
  * 用不了通行密钥时那句话。**说的必须是真正的原因**：源不是安全上下文（本站有时
  * 用 http 提供）与浏览器太老，补救办法相反 —— 前者换几个浏览器都一样。
- * 此前这里一律说「这个浏览器不支持」，对着一个完全支持的浏览器。
  *
- * 只有「浏览器太老」那一支还带补救说明。源那一支曾经跟一句「换成 https（或用
- * localhost）访问即可添加」—— 看账号页的人改不了本站架在什么地址上，那句话读完
- * 无事可做；真正省事的是「换个浏览器也一样」，它已经收进 insecureOrigin 那句里了。
+ * 只有「浏览器太老」那一支带补救说明。源那一支不劝「换成 https（或用
+ * localhost）」—— 看账号页的人改不了本站架在什么地址上；真正省事的是
+ * 「换个浏览器也一样」，它在 insecureOrigin 那句里。
  */
 function unavailableBannerText(t: Translate, why: PasskeySupport): string {
   return why === "insecure-origin"
@@ -209,8 +208,8 @@ function SectionCard({
 /**
  * 卡片正文位置的行骨架。
  *
- * 它取代的是一行居中的 `common.loading`：那行字**不占位置**，两张卡在数据落地时
- * 各抽一下。骨架按真实行的构成摆（图标 + 名条 + meta 副行），高度贴着落地后的样子。
+ * 不用一行居中的 `common.loading`：那行字**不占位置**，两张卡在数据落地时
+ * 会各抽一下。骨架按真实行的构成摆（图标 + 名条 + meta 副行），高度贴着落地后的样子。
  *
  * 骨架自己 `aria-hidden`——「正在取」由外面那层的 `aria-busy` 说。
  */
@@ -240,7 +239,7 @@ function CardListSkeleton({ rows }: { rows: number }) {
 }
 
 /**
- * `/account`：受 `RequireAuth` 保护、不进主导航（规格「用户菜单与 /account」）。
+ * `/account`：受 `RequireAuth` 保护、不进主导航。
  * 三张卡纵向堆叠，桌面与移动同一条流，390 宽下不产生横向溢出。
  */
 export default function Account() {
@@ -266,7 +265,7 @@ export default function Account() {
 
   const [confirmingSignOutOthers, setConfirmingSignOutOthers] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
-  /** 手机页底「退出登录」先过一道底部确认 sheet（F3）。 */
+  /** 手机页底「退出登录」先过一道底部确认 sheet。 */
   const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
@@ -274,7 +273,7 @@ export default function Account() {
   const [addName, setAddName] = useState("");
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
-  // 起名框在手机上是浮层：系统返回先关它、停在原页（D1）。
+  // 起名框在手机上是浮层：系统返回先关它、停在原页。
   useBackDismiss(addOpen, () => setAddOpen(false));
 
   const passkeySupportState = passkeySupport();
@@ -345,7 +344,7 @@ export default function Account() {
     } finally {
       setSigningOut(false);
     }
-    // 尽力删除、单条失败不影响其余（决策 8）：用真实清单刷新，而不是本地推算
+    // 尽力删除、单条失败不影响其余：用真实清单刷新，而不是本地推算
     // 「应该只剩当前一条」，如实反映还剩几个。
     //
     // 这一步在弹窗关掉之后才发生，所以它的失败不能再写进弹窗脚部——那句话会落进
@@ -493,7 +492,7 @@ export default function Account() {
             }
           >
             {!supported && (
-              // 不支持就说清楚为什么，不让用户去撞一次可预知的失败（决策 17）。
+              // 不支持就说清楚为什么，不让用户去撞一次可预知的失败。
               <p className="bg-status-waiting-bg px-4 py-2.5 text-xs text-status-waiting-text">
                 {unavailableBannerText(t, passkeySupportState)}
               </p>
@@ -517,7 +516,7 @@ export default function Account() {
                 icon={KeyRound}
                 title={t("account.passkeys.emptyTitle")}
                 body={
-                  // 决策 18：不支持时不号召一个此刻做不到的动作。
+                  // 不支持时不号召一个此刻做不到的动作。
                   supported
                     ? t("account.passkeys.emptyBody")
                     : t("account.passkeys.emptyBodyUnsupported")
@@ -609,8 +608,7 @@ export default function Account() {
                       <li key={i}>
                         {/* 整行可点展开，展开态只属于这一行自己。
                             折叠态说「设备 · 浏览器」，原始 UA 收进展开的详情里；手机上
-                            折叠态只给相对的最后活跃时间，完整时间也在详情里（规格
-                            2026-11-05 决策 13）。 */}
+                            折叠态只给相对的最后活跃时间，完整时间也在详情里。 */}
                         <button
                           type="button"
                           aria-expanded={isExpanded}
@@ -795,7 +793,7 @@ export default function Account() {
         </form>
       </DialogShell>
 
-      {/* 删除通行密钥：二次确认。手机上是底部确认 sheet（F3），返回即取消。 */}
+      {/* 删除通行密钥：二次确认。手机上是底部确认 sheet，返回即取消。 */}
       {isMobile ? (
         <ConfirmSheet
           open={!!deleteTarget}
@@ -869,7 +867,7 @@ export default function Account() {
         </DialogShell>
       )}
 
-      {/* 登出其它全部：二次确认。手机上是底部确认 sheet（F3），返回即取消。 */}
+      {/* 登出其它全部：二次确认。手机上是底部确认 sheet，返回即取消。 */}
       {isMobile ? (
         <ConfirmSheet
           open={confirmingSignOutOthers}

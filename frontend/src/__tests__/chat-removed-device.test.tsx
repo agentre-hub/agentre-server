@@ -1,5 +1,5 @@
 /**
- * 对话页遇到「承载设备已移除」（spec 2026-11-30）：正开着的那一条要在原地变成已移除态，
+ * 对话页遇到「承载设备已移除」：正开着的那一条要在原地变成已移除态，
  * 不能卸掉重挂、也不能退回空白；从索引点开的那一条要经过 ResolvedSessionDetail 认出
  * 镜像行的 removed_device；重新配对之后两条都要能继续。
  *
@@ -119,7 +119,7 @@ function stubApi() {
     }
     if (path === "/v1/agent-sessions/read") return { last_read_at: 1 };
     if (path.startsWith("/v1/agent-sessions/attention-count"))
-      return { needs_attention: 0, unread: 0 };
+      return { needs_attention: 0, needs_attention_online: 0, unread: 0 };
     if (path === "/v1/devices") return { devices };
     if (path === "/v1/workspace/agents") return { agents: [] };
     if (path === "/v1/workspace/projects") return { projects: [] };

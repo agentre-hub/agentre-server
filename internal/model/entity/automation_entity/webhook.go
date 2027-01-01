@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// 本文件是自动化 Webhook 在 server 一侧的落点（规格 2026-12-10-automation「Webhook」）：
+// 本文件是自动化 Webhook 在 server 一侧的落点：
 // 地址里的 token、它的摘要、可选的签名密钥，以及请求头裁剪与签名校验的纯函数。
 //
 // token 是地址即凭证：32 个随机字节的 base64url，明文**不落库**——库里存的是它的

@@ -17,7 +17,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/device_svc"
 )
 
-// SignOutAll 让一个账号退出所有登录（规格 2026-12-03「账号」）：结束它全部网页登录
+// SignOutAll 让一个账号退出所有登录：结束它全部网页登录
 // 并作废它全部设备令牌，设备本身留在列表里，个人令牌不受影响。
 //
 // 对自己是「退出其它登录」：只结束自己别的网页登录，当前这次保留，设备令牌一枚都

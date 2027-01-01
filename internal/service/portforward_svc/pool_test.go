@@ -418,8 +418,8 @@ func TestPool_Stop_GivenAnUnsettledDial_ThenGivesUpWhenTheBudgetRunsOut(t *testi
 
 // ── 渲染钩子交到每一个 Proxy 手里 ────────────────────────────────────────
 
-// 代理自有的失败要用宿主自己的话说（规格 2026-09-09-console-forward-failure-pages
-// 决策 3）。本包不认识 HTML，钩子由装配处交进来，本包只负责让每一个 Proxy 都拿到它。
+// 代理自有的失败要用宿主自己的话说。本包不认识 HTML，钩子由装配处交进来，本包只负责让每一个 Proxy
+// 都拿到它。
 //
 // 这里让 open 真的失败（设备侧不应答，调用预算到点）——给一个贴好类别的假失败就等于
 // 把「共享包判类别」这一段绕过去了。
@@ -557,7 +557,7 @@ func (g *blockableGate) awaitChecks(t *testing.T, n int) {
 // Given 一个账号经由本副本打开着一条转发（请求还在飞）；When 它被封禁、各副本收到
 // 「复查连接」信号；Then 本副本用账号闸门判一次，判不过就把这条设备连接整条收掉——
 // 在飞的请求随之结束（升级过的 WebSocket 同理：它们都搬在这条连接上），不等任何一次
-// 新请求来过闸门（规格 2026-12-03 决策 15）。
+// 新请求来过闸门。
 func TestPool_GivenTheAccountIsBannedAndARecheckArrives_ThenItsOpenConnectionCloses(t *testing.T) {
 	signals := newRecheckChan()
 	gate := &blockableGate{}

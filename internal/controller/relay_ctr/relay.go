@@ -31,7 +31,7 @@ import (
 type AccountSignals interface {
 	// SubscribeSignals 订阅一个账号的信号，交回帧流、复查请求流与它的收尾。
 	//
-	// 复查请求来自封禁之类的撤销（规格 2026-12-03 决策 15）：收到就让这条连接当场重跑
+	// 复查请求来自封禁之类的撤销：收到就让这条连接当场重跑
 	// 连接守卫（relayws.Connection.Recheck），判据仍是 connguard 那一份，心跳复查照旧兜底。
 	//
 	// 它由 Client 在 upgrade **之前**调用：upgrade 成功之后发生的每一次广播都必然
@@ -81,7 +81,7 @@ func (r *Relay) Daemon(c *gin.Context) {
 		relayError(c, err)
 		return
 	}
-	// 账号信号并入这条 daemon 连接（决策 13），与 Client 对称：订阅排在 upgrade
+	// 账号信号并入这条 daemon 连接，与 Client 对称：订阅排在 upgrade
 	// **之前**（Hard invariant 5），upgrade 成功之后发生的每一次广播都必然落在
 	// 这份订阅上。订阅失败**不**挡住 upgrade——这条连接上还要跑 agentred 的 RPC
 	// 转发，为一个「尽力而为、可合并、可丢弃」的订阅拒绝整条连接不成立；agentred
@@ -254,7 +254,7 @@ func (t *renewThrottle) due(now time.Time) bool {
 
 // Client 接收同账号客户端的**账号级**中继连接。
 //
-// 连接本身不再有目标（决策 10）：URL 上没有 daemon_fingerprint，鉴权之外没有别的
+// 连接本身不再有目标：URL 上没有 daemon_fingerprint，鉴权之外没有别的
 // 准入判据，因此这里除了鉴权不会再有 upgrade 前的失败。目标由每条虚拟通道开通时
 // 自己声明（conversation:<uuid> 或 machine:<fingerprint>），于是同一条连接上的两条
 // 通道可以落在两台不同的机器上。
@@ -264,8 +264,8 @@ func (t *renewThrottle) due(now time.Time) bool {
 func (r *Relay) Client(c *gin.Context) {
 	ctx := c.Request.Context()
 	accountID, deviceID, _, handle := deviceClaims(c)
-	// 账号信号的订阅排在 upgrade **之前**（决策 13 + Hard invariant 5）：合并之后
-	// 它跑在这条 socket 的保留通道上，但「先订阅再握手」这条不变量原样成立。
+	// 账号信号的订阅排在 upgrade **之前**：
+	// 它跑在这条 socket 的保留通道上，但必须先订阅再握手。
 	//
 	// 订阅失败**不**挡住 upgrade：这条连接上还要跑别人的 RPC，为一个「尽力而为、
 	// 可合并、可丢弃」的订阅回一个 HTTP 错误等于杀掉全部 RPC。失败改由保留通道

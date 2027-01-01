@@ -7,8 +7,8 @@ import (
 	"github.com/agentre-hub/agentre/pkg/syncwire"
 )
 
-// providerDoc 是 llm_provider 载荷的顶层 JSON 键表，规矩与 engineProfileDoc 相同（规格
-// backend-config-sync 问题 6）：控制台写供应商时不整体解进 syncwire.LLMProviderPayload
+// providerDoc 是 llm_provider 载荷的顶层 JSON 键表，规矩与 engineProfileDoc 相同：
+// 控制台写供应商时不整体解进 syncwire.LLMProviderPayload
 // 再整体编码，只改请求涉及的那几个键，其余（含服务端不认识的键）原样保留。models
 // 数组同理：不带 Models 就不碰那个键，数组里每个模型元素服务端不认识的键因此也
 // 原样活下来。单模型端点（provider_model.go）在这基础上再细到数组里的某一个元素。
@@ -108,7 +108,7 @@ func enabledByDefaultModel(models *[]Model, defaultKey string) bool {
 	return false
 }
 
-// applyAPIKey 保持既有语义（规格「供应商 API Key」）：空值或掩码回填值都不改存着的
+// applyAPIKey 保持既有语义：空值或掩码回填值都不改存着的
 // 凭据。浏览器编辑器从不显示明文，回填的要么是空框、要么是控制台自己拼的
 // 「掩码符号+尾四位」占位符，两种都不是用户真正要改成的新密钥。
 func (d providerDoc) applyAPIKey(v *string) {

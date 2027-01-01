@@ -1,6 +1,5 @@
 /**
- * 控制台的看板（规格 2026-08-27「看板：项目维度、筛选与呈现重构」的「`agentre-server`
- * 端」）：第 3 个导航项，与桌面端**渲染同一族共享呈现件**——板、范围选择器、六条筛选、
+ * 控制台的看板：第 3 个导航项，与桌面端**渲染同一族共享呈现件**——板、范围选择器、六条筛选、
  * 卡片菜单、任务表单与标签管理全部来自 `@agentre-hub/agentre-ui`，本站只留取数、
  * 拖拽手势与执行归属那两颗 pill 的宿主实现。
  *
@@ -68,8 +67,7 @@ import { useBoard } from "./issues/useBoard";
 import { useBoardDrag } from "./issues/useBoardDrag";
 
 /**
- * 看板读失败的提示：分类给的一句话 + 出口 + 「复制诊断信息」。原文只走剪贴板，不上屏
- * （规格 2026-11-05-ux-polish W5）。
+ * 看板读失败的提示：分类给的一句话 + 出口 + 「复制诊断信息」。原文只走剪贴板，不上屏。
  */
 function BoardFailure({
   cause,
@@ -121,9 +119,9 @@ export default function Issues() {
   );
   const [editing, setEditing] = React.useState<TaskFormValue | null>(null);
   const [labelsOpen, setLabelsOpen] = React.useState(false);
-  // 标签管理框在手机上是浮层：系统返回先关它、停在看板（D1）。
+  // 标签管理框在手机上是浮层：系统返回先关它、停在看板。
   useBackDismiss(labelsOpen, () => setLabelsOpen(false));
-  // 筛选 / 范围弹层、卡片 ⋯ 菜单同理：包经受控开合告知开关，宿主登记返回记号（D1）。
+  // 筛选 / 范围弹层、卡片 ⋯ 菜单同理：包经受控开合告知开关，宿主登记返回记号。
   const [filterOpen, setFilterOpen] = React.useState(false);
   /** 手机：搜索与筛选那一行点搜索才出来。 */
   const [filterRowOpen, setFilterRowOpen] = React.useState(false);
@@ -330,7 +328,7 @@ export default function Issues() {
       title={t("issues.title")}
       flush
       ownHeader={isMobile}
-      // 手机页头自己画，「网络不稳定」细条由它摆在页头正下方（任务 10 遗留）。
+      // 手机页头自己画，「网络不稳定」细条由它摆在页头正下方。
       ownStrip={isMobile}
     >
       <div
@@ -405,7 +403,7 @@ export default function Issues() {
           </>
         ) : (
           <>
-            {/* 860px 是规格里那个最小宽度：窄到那里时项目选择器整条换到第二行占满
+            {/* 860px 是最小宽度：窄到那里时项目选择器整条换到第二行占满
             宽度，三件东西挤一行会先把它压没。 */}
             <header className="flex min-h-[60px] shrink-0 flex-wrap items-center gap-3 px-5 py-3 min-[861px]:h-[60px] min-[861px]:flex-nowrap min-[861px]:py-0">
               <p className="truncate text-2xs text-muted-foreground">
@@ -465,8 +463,8 @@ export default function Issues() {
         ) : null}
 
         {/*
-          读失败且手上一张卡都没有：不画看板——它会摆出「还没有任务」，而任务一个没少
-          （规格 G1）。已经读到过的内容照旧留着，上面那行失败提示说明它可能是旧的。
+          读失败且手上一张卡都没有：不画看板——它会摆出「还没有任务」，而任务一个没少。
+          已经读到过的内容照旧留着，上面那行失败提示说明它可能是旧的。
         */}
         {board.error && totalTasks === 0 ? null : (
           <IssueBoard

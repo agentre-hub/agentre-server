@@ -6,7 +6,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// 账号同步数据占用的两条聚合语句（规格 2026-12-03「账号」「用量」）：
+// 账号同步数据占用的两条聚合语句：
 // 对象载荷字节 + 头像正文字节。LENGTH 返回字节数，正是「存储」要的那个单位。
 const objectBytesByUsersSQL = "SELECT user_id, COALESCE(SUM(LENGTH(payload)),0) AS bytes " +
 	"FROM sync_objects WHERE user_id IN ? GROUP BY user_id"

@@ -13,7 +13,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
-// 看板写通道的 controller 层守卫（规格 2026-08-27-issues-board-project-scope）。
+// 看板写通道的 controller 层守卫。
 //
 // 这一层只做两件事：把「这次请求提到了哪些键」翻成 service 要的 map，以及从鉴权
 // 上下文里取账号。判定一概不在这里，因此这些测试钉的也只有这两件事。

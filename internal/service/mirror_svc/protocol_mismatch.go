@@ -16,8 +16,8 @@ import (
 // ErrProtocolVersionMismatch 是「daemon 判定这次握手的协议版本不合,拒绝了它」。
 //
 // 与 ErrMachineOffline 刻意分开：离线是暂时的、下一轮巡检就该再试；版本不合不是瞬时
-// 故障——同一个 agentred 二进制不会自己变新，按秒重试没有意义（spec「控制台呈现与
-// latest 来源」一节的最后一段）。调用方看见它不该像看见网络抖动那样立刻再拨一次。
+// 故障——同一个 agentred 二进制不会自己变新，按秒重试没有意义。
+// 调用方看见它不该像看见网络抖动那样立刻再拨一次。
 var ErrProtocolVersionMismatch = errors.New("mirror machine rejected handshake for protocol version")
 
 // protocolMismatchBackoff 是记下一次协议不匹配之后,在这台机器上跳过重新握手的时长。
@@ -40,8 +40,8 @@ func isProtocolVersionMismatch(err error) bool {
 // 避免含冒号的值撞进别人的命名空间。
 //
 // 存在 Redis 而不是常驻连接的进程内存里,是因为这件事必须**跨副本共享**：巡检在任何
-// 一个副本上跑,都不该对着同一台已知版本不合的机器重新握手一次（spec 决策 14 呼应的
-// 那段「记成按 (账号, 机器) 的共享状态」）。TTL 本身就是退避——不需要另外记时间戳、
+// 一个副本上跑,都不该对着同一台已知版本不合的机器重新握手一次。
+// TTL 本身就是退避——不需要另外记时间戳、
 // 另外判断过期。
 func protocolMismatchKey(m machineKey) string {
 	return fmt.Sprintf("mirror:protocol-mismatch:%d:%s", m.userID,

@@ -46,7 +46,7 @@ vi.mock("@/lib/relayClient", () => ({
 /**
  * 中继开到了哪台机器：通道声明的目标就是被检测的那一台。
  *
- * URL 上已经没有目标了（决策 10）——一个账号一条连接，目标由每条虚拟通道自己声明。
+ * URL 上已经没有目标了——一个账号一条连接，目标由每条虚拟通道自己声明。
  */
 function relayTargets(): string[] {
   return relay.targets.map((target) => target.replace(/^machine:/, ""));
@@ -851,9 +851,9 @@ describe("browser engine settings ports · providers", () => {
   });
 
   /**
-   * 单模型写入端点（S3）：启停一个模型只经 PATCH .../models/:model_key，请求体
-   * 只带 {enabled}，绝不把整份 models 数组经供应商 PATCH 带回去——那条路正是
-   * Problem 9「陈旧页面整表覆盖」的根：浏览器缓存的模型列表一旦过期，回发整表
+   * 单模型写入端点：启停一个模型只经 PATCH .../models/:model_key，请求体
+   * 只带 {enabled}，绝不把整份 models 数组经供应商 PATCH 带回去——那条路会
+   * 陈旧页面整表覆盖：浏览器缓存的模型列表一旦过期，回发整表
    * 会把其它设备并发加的/改的模型悄悄撤回。
    */
   it("toggles one model through the single-model PATCH endpoint, never the whole models list", async () => {
@@ -1066,7 +1066,7 @@ describe("browser engine settings ports · providers", () => {
 });
 
 describe("凭据租约拿不到", () => {
-  it("Given agentred answers the lease-unavailable RPC code, When testing or discovering, Then the console reports the spec's reason instead of the English wire text", async () => {
+  it("Given agentred answers the lease-unavailable RPC code, When testing or discovering, Then the console reports its own reason instead of the English wire text", async () => {
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/v1/devices") return devicesResponse();
       if (path === "/v1/engine/providers") return { providers: [] };
@@ -1453,7 +1453,7 @@ describe("模型图片输入能力（text_only ↔ textOnly）", () => {
 });
 
 /**
- * 规格 2026-12-18「扫描 CLI」控制台一侧：控制台没有本机，经中继问账号下能跑会话的在线
+ * 「扫描 CLI」控制台一侧：控制台没有本机，经中继问账号下能跑会话的在线
  * 设备。判断建哪些、写什么默认值都在共享包，这里只把各台的答复映射过去。
  */
 describe("scanCLIs", () => {

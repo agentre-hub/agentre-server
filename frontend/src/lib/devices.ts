@@ -7,8 +7,7 @@ import { createRoster } from "@/lib/rosterFetch";
 /**
  * GET /v1/devices 的响应契约。
  *
- * 这是 internal/api/device.ListDevicesItem 在前端这一侧的唯一一份声明。它曾在
- * Overview / Chat / Devices / SessionDetailView 里各写一份，四份互不相同——
+ * 这是 internal/api/device.ListDevicesItem 在前端这一侧的唯一一份声明。各页各写一份的话，
  * 少写的字段不会报错，只会在那个页面上安静地缺一段。device-item-contract.test.ts
  * 逐字段盯着它与 Go 那份对齐，也盯着不许有第二份。
  *
@@ -62,9 +61,7 @@ export function runsSessions(d: { kind: string }): boolean {
 /**
  * 取账号下的设备清单。
  *
- * 这是前端唯一直接打 `/v1/devices` 的地方。此前有 11 处各自 `api<{devices: X}>`，
- * 其中三处还自带一份更窄的别名（AppShell 的 DeviceRow、Settings 与 enginePorts
- * 各一个 DeviceDTO）——同一份契约漂移换了个名字接着漂。
+ * 这是前端唯一直接打 `/v1/devices` 的地方。
  *
  * 它本身每次都打一个新请求：写完之后要读回实情的地方（设备页改名、撤销之后）、
  * 断线探因（useReconnectProbe）要的就是这一刻的名单。同一屏上好几处只是「要一份
@@ -101,7 +98,7 @@ export function deviceDisplayName(d: {
 }
 
 /**
- * 整份设备名单算出的标签（规格 2026-11-30「同名设备」）。
+ * 整份设备名单算出的标签。
  *
  * 名称一律是账号名（备注名优先），后缀由**整份**名单决定。所以调用方要在收窄
  * （范围、搜索、只看在线的）之前算好：收窄之后重算，同名设备的后缀就没了。

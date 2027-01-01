@@ -12,7 +12,7 @@ export interface CLIModelsProfile {
   env_json: string;
   reasoning_effort: string;
   config: { defaultPermissionMode?: string } | null;
-  /** 供应商绑定：只参与缓存失效（规格「绑定」变化使缓存失效），不随查询过线。 */
+  /** 供应商绑定：只参与缓存失效，不随查询过线。 */
   provider_key?: string;
   model_key?: string;
 }

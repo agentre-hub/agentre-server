@@ -115,7 +115,7 @@ func TestReconcile_OneMachineFails_TheRestStillGetFollowed(t *testing.T) {
 // 少了这一步,删除在多副本部署里只兑现一半:删除那一侧摘不到别的副本手里的连接
 // （forgetSession 只管本副本),而那条连接的重同步是靠保存名单收敛的 —— 机器上最后
 // 一条对话被删掉之后,它连名单都不在了,重同步因此永远不会发生,刚删掉的对话会被
-// 下一条实时帧原样写回账号里(决策 2 的隐私边界正是破在这里)。
+// 下一条实时帧原样写回账号里(隐私边界正是破在这里)。
 func TestReconcile_MachineNoLongerCarriesAnySavedConversation_IsLetGo(t *testing.T) {
 	rig := newResidentRig(t)
 	follows := newFakeSaves(saved(testUserID, testMachine, conv42))
@@ -153,7 +153,7 @@ func TestReconcile_MachineNoLongerCarriesAnySavedConversation_IsLetGo(t *testing
 // Then 三台机器都被放开,而 releaseEmptyMachines 逐台核实「是否还承载着什么」时
 // 走的是按机器取范围（ListConversationIDsByMachine），一次都不读整个账号的保存
 // 名单——巡检对一个账号里已跟住的每一台空机器都要问一遍这件事，读整份名单只为了
-// 挑出其中一台机器那一份是一次没人要求的全账号扫描（要求 9）。
+// 挑出其中一台机器那一份是一次没人要求的全账号扫描。
 func TestReconcile_ThreeEmptyMachinesOfOneAccount_DoesNotListTheWholeAccount(t *testing.T) {
 	rig := newResidentRig(t)
 	const (

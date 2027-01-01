@@ -5,10 +5,8 @@
  * `crypto.randomUUID` 在规范里带 `[SecureContext]`，在那里根本不存在：调用不是返回
  * 空值，而是直接 `TypeError: crypto.randomUUID is not a function`。
  *
- * 2026-08-30 它抛在派发逻辑里（Pi 的这一代身份），既不是 DispatchRunError 也不是
- * DispatchConnectionError，草稿页于是落到兜底那一支，对着一台明明连得上的机器说
- * 「连不上 coding，请重试」，而一帧中继都没发出去。同样的调用当时还在插话的
- * queuedId 与失败气泡的行标识上。
+ * 抛在派发逻辑里的话，它既不是 DispatchRunError 也不是 DispatchConnectionError，
+ * 草稿页会落到兜底那一支，对着一台明明连得上的机器说「连不上」，而一帧中继都没发出去。
  *
  * 与设计 token、原生控件那两组共用同一条 `no-restricted-syntax`：规则数据单独成模块，
  * 守卫测试与 eslint.config.js 消费同一份来源（见 src/__tests__/eslint-guardrails.test.ts

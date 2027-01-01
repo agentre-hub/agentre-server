@@ -1,5 +1,4 @@
-// Package personaltoken 是个人 token 管理端点的传输契约（规格 2026-11-25-agrctl-account-peer
-// 「个人 token 与范围」）。
+// Package personaltoken 是个人 token 管理端点的传输契约。
 //
 // 四个管理端点都只认人（另有只认个人 token 的 self）：浏览器会话或 `cli` 设备的 access token。个人 token 自己调用一律 403。
 // 时间都是 unix 毫秒。

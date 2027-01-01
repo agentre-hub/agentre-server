@@ -10,7 +10,7 @@ import type { MirrorIndexRow } from "@/pages/chat/chatRows";
 
 /**
  * 正在停止的那几行（对话 id）。长按「停止这一轮」一按下去就进来，行上立即写
- * 「正在停止…」（规格 2026-11-25 F2）；失败当场放下，成功则留到这一轮的状态自己落下
+ * 「正在停止…」；失败当场放下，成功则留到这一轮的状态自己落下
  * （行不再是运行中就不再显示），最迟 `STOP_SETTLE_MS` 后放下，免得标记永远挂着。
  */
 let stoppingRows: ReadonlySet<string> = new Set();

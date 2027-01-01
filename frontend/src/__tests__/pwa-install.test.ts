@@ -153,7 +153,7 @@ describe("PWA 安装契约", () => {
     expect(themeColor("dark")).toBe(packageDark["--background"]);
   });
 
-  it("manifest 的启动底色与主题色就是页面底色（浅色），不再是品牌深蓝", () => {
+  it("manifest 的启动底色与主题色就是页面底色（浅色），不是品牌深蓝", () => {
     const light = packageRoot["--background"];
     expect(manifest.theme_color?.toLowerCase()).toBe(light);
     expect(manifest.background_color?.toLowerCase()).toBe(light);
@@ -169,8 +169,8 @@ describe("PWA 安装契约", () => {
 
   // iOS 26 起，主屏幕 App 顶部有一层系统的边缘模糊，原生 App 的导航栏会被它让开，网页
   // 只有在 WebKit 认出顶边有一条 fixed/sticky 的全宽容器时才会被换成实色——而这套判定
-  // 只在状态栏是 default 时才开，black-translucent 会把它整个关掉（真机对照见
-  // docs/design.md 的 PWA 小节）。所以这一行不能再是 black-translucent。
+  // 只在状态栏是 default 时才开，black-translucent 会把它整个关掉（对照见
+  // docs/design.md 的 PWA 小节）。所以这一行不能是 black-translucent。
   it("状态栏样式是 default，好让 iOS 用实色替换顶部的系统模糊", () => {
     const style = indexHtml.match(
       /<meta[^>]*name="apple-mobile-web-app-status-bar-style"[^>]*content="([^"]*)"/,
@@ -275,7 +275,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("离线页（规格 B3）", () => {
+describe("离线页", () => {
   function openOffline(
     opts: {
       reason?: "offline" | "server";
@@ -314,7 +314,7 @@ describe("离线页（规格 B3）", () => {
     expect(text(doc)).not.toMatch(/network/i);
   });
 
-  it("英文环境给英文，不再中英并排", () => {
+  it("英文环境给英文，不中英并排", () => {
     vi.useFakeTimers();
     const { doc } = openOffline({ language: "en-US" });
 
@@ -378,7 +378,7 @@ describe("离线页（规格 B3）", () => {
   });
 });
 
-describe("index.html 的启动壳（规格 B2、W31）", () => {
+describe("index.html 的启动壳", () => {
   function boot(
     opts: {
       language?: string;
@@ -481,7 +481,7 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
   const visibleText = (el: Element | null) =>
     (el?.textContent ?? "").replace(/\s+/g, " ").trim();
 
-  it("对话列表的壳写真字：标题「全部」，筛选条「全部（选中）/ 需要你 / 进行中 / 未读」（L1）", () => {
+  it("对话列表的壳写真字：标题「全部」，筛选条「全部（选中）/ 需要你 / 进行中 / 未读」", () => {
     vi.useFakeTimers();
     const { doc } = boot();
     const list = doc.querySelector("[data-shape='list']")!;
@@ -502,7 +502,7 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
     ]);
   });
 
-  it("对话列表的壳与应用的行骨架同形：四行、每行带右侧时间占位，进度条在页头里（L1）", () => {
+  it("对话列表的壳与应用的行骨架同形：四行、每行带右侧时间占位，进度条在页头里", () => {
     vi.useFakeTimers();
     const { doc } = boot();
     const list = doc.querySelector("[data-shape='list']")!;
@@ -531,7 +531,7 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
     ).toEqual(["68%", "59%", "50%", "41%"]);
   });
 
-  it("英文环境下对话列表的壳也是英文（L1）", () => {
+  it("英文环境下对话列表的壳也是英文", () => {
     vi.useFakeTimers();
     const { doc } = boot({ storage: { "agentre.lang": "en" } });
     const list = doc.querySelector("[data-shape='list']")!;
@@ -569,9 +569,6 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
     ["/devices", "page"],
     ["/devices/3", "page"],
     ["/home/stats", "page"],
-    // 旧首页的地址转去首页（App.tsx 的 LegacyOverviewRedirect）。
-    ["/overview", "home"],
-    ["/overview/", "home"],
     ["/issues", "page"],
     ["/org/team/01JX", "page"],
     ["/account", "page"],
@@ -585,23 +582,9 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
     // 认不出的地址落到 NotFound（AuthLayout，没有控制台外壳）。
     ["/foo", "plain"],
     ["/chat/a/b", "plain"],
-  ])("壳按地址选形状：%s → %s（L2、L3）", (path, shape) => {
+  ])("壳按地址选形状：%s → %s", (path, shape) => {
     vi.useFakeTimers();
     expect(shapeOf(boot({ path }).doc)).toBe(shape);
-  });
-
-  it.each([
-    ["?view=bill", "page"],
-    ["?x=1&view=tokens", "page"],
-    ["?view=prices", "page"],
-    ["?view=sessions", "home"],
-    ["?view=billing", "home"],
-  ])("旧的统计地址带视图时去完整统计：/overview%s → %s", (search, shape) => {
-    vi.useFakeTimers();
-    const html = boot({ path: "/overview", search }).doc.documentElement;
-    expect(html.getAttribute("data-boot")).toBe(shape);
-    expect(html.hasAttribute("data-boot-sub")).toBe(shape === "page");
-    expect(html.hasAttribute("data-boot-menu")).toBe(true);
   });
 
   it("首页的壳：手机是一行输入、标题、一张卡与几行；桌面在内容页里画同样几块", () => {
@@ -612,7 +595,7 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
         .map((m) => m[1])
         .join("\n"),
     );
-    // 根地址只露出首页那一块，不再借对话列表的。
+    // 根地址只露出首页那一块，不借对话列表的。
     expect(css).toContain('html[data-boot="home"] [data-shape="home"]');
     expect(css).not.toContain('html[data-boot="home"] [data-shape="list"]');
 
@@ -653,9 +636,8 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
     ["/devices", '["settings"]', true],
     ["/devices", "[]", true],
     ["/home/stats", null, true],
-    ["/overview", null, false],
     ["/devices", "{oops", false],
-  ])("手机页头有没有返回（%s，菜单 %s）：%s（L2）", (path, menu, sub) => {
+  ])("手机页头有没有返回（%s，菜单 %s）：%s", (path, menu, sub) => {
     vi.useFakeTimers();
     expect(
       boot({
@@ -674,7 +656,6 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
     ["/account", 5],
     ["/reviews", 5],
     ["/home/stats", 5],
-    ["/overview", 5],
     // 更深的页、对话与公开页没有底部菜单。
     ["/chat/01JABCDEF", 0],
     ["/devices/3", 0],
@@ -715,13 +696,13 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
     );
   });
 
-  it("手机页头不再画 ☰", () => {
+  it("手机页头不画 ☰", () => {
     vi.useFakeTimers();
     expect(boot().doc.querySelector(".boot-menu")).toBeNull();
     expect(indexHtml).not.toContain('<line x1="4" x2="20" y1="12" y2="12" />');
   });
 
-  it("地址里的 ?lang= 优先于存着的语言，与应用的语言探测同序（L1）", () => {
+  it("地址里的 ?lang= 优先于存着的语言，与应用的语言探测同序", () => {
     vi.useFakeTimers();
     const { doc } = boot({
       search: "?lang=en",
@@ -771,7 +752,7 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
     ["100", "220px"],
     ["abc", ""],
   ])(
-    "桌面对话索引列的宽度跟着拖过的宽度（agentre.sidebarWidth.chat = %s → %s）（L4）",
+    "桌面对话索引列的宽度跟着拖过的宽度（agentre.sidebarWidth.chat = %s → %s）",
     (stored, width) => {
       vi.useFakeTimers();
       const doc = boot({
@@ -786,7 +767,7 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
     },
   );
 
-  it("字色、底色与应用的同一处同一个 token：chip 与输入框占位是 fill-muted，公开页是外框色（L1、L3、L5）", () => {
+  it("字色、底色与应用的同一处同一个 token：chip 与输入框占位是 fill-muted，公开页是外框色", () => {
     const css = stripComments(
       [...indexHtml.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)]
         .map((m) => m[1])
@@ -827,7 +808,7 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
     expect(hiding).toEqual([]);
   });
 
-  it("对话页的壳：返回、转录骨架、输入框占位（L2）", () => {
+  it("对话页的壳：返回、转录骨架、输入框占位", () => {
     vi.useFakeTimers();
     const conv = boot({ path: "/chat/01JABCDEF" }).doc.querySelector(
       "[data-shape='conv']",
@@ -840,7 +821,7 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
     );
   });
 
-  it("公开页的壳没有控制台的形状，8 秒后照样提示网络慢（L3）", async () => {
+  it("公开页的壳没有控制台的形状，8 秒后照样提示网络慢", async () => {
     vi.useFakeTimers();
     const { doc } = boot({ path: "/login" });
     const shell = doc.getElementById("boot-shell")!;
@@ -850,7 +831,7 @@ describe("index.html 的启动壳（规格 B2、W31）", () => {
     expect(shell.hasAttribute("data-slow")).toBe(true);
   });
 
-  it("桌面宽度的壳有侧栏与内容页；记着收起时侧栏是收起的（L4）", () => {
+  it("桌面宽度的壳有侧栏与内容页；记着收起时侧栏是收起的", () => {
     vi.useFakeTimers();
     const open = boot().doc;
     const desk = open.querySelector("[data-boot='desk']")!;

@@ -12,7 +12,7 @@ import type {
 /**
  * 「这条会话此刻算作用哪个模型、它的上下文窗口多大」。
  *
- * 取值顺序（agentre spec「上下文长度」）：后端实测（> 0）→ 供应商模型里填的 →
+ * 取值顺序：后端实测（> 0）→ 供应商模型里填的 →
  * 模型资料 → 不知道。wire 上 `context_window_updated` 的 `tokens: 0` 带模型 =
  * 后端没有自己的数字、此刻在跑的是这个模型，之前报过的作废。
  *
@@ -88,7 +88,7 @@ export interface SessionContextReport {
  * 帧 `done`。
  *
  * `silentDoneVoids`（Claude Code）：它的实测值只来自用户自己的 CLI 设置，每轮终态
- * 帧都会带上；一轮收尾没带，说明没有 —— 以前版本按查表结果落下的数字随之作废。
+ * 帧都会带上；一轮收尾没带，说明没有 —— 先前落下的数字随之作废。
  */
 export function sessionContextReport(
   frames: readonly { event?: unknown }[],

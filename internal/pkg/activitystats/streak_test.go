@@ -17,7 +17,7 @@ func TestStreaks_CountsBackFromToday(t *testing.T) {
 	assert.Equal(t, 3, longest)
 }
 
-// TestStreaks_TodayIdleStillCountsThroughYesterday 覆盖设计稿明写的一条:今天还没干活
+// TestStreaks_TodayIdleStillCountsThroughYesterday:今天还没干活
 // 时,连续天数算到昨天为止,**不归 0**。
 //
 // 归 0 会让每天早上打开控制台的人看到自己的连续记录被清空 —— 而它其实还在,只是今天

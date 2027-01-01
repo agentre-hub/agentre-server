@@ -1,11 +1,9 @@
 // Package agentsession 定义 web 统一会话索引与详情页要读的两个端点：账号里已保存的
-// 每条对话的摘要，以及一条对话按游标翻页的转录
-// （2026-08-18-server-session-mirror.md 「索引与详情读到什么」）。
+// 每条对话的摘要，以及一条对话按游标翻页的转录。
 //
-// 路径与包名照实说这些是**账号里的 agent 会话**，而不是填充它们的那套机制
-// （2026-08-27-schema-overhaul.md 决策 19）：镜像是动作，留在 mirror_svc 上。
+// 路径与包名照实说这些是**账号里的 agent 会话**，而不是填充它们的那套机制：镜像是动作，留在 mirror_svc 上。
 //
-// R19：两个响应都不带 cwd——项目归属在服务端就地判定（决策 12），只有判定结果
+// 两个响应都不带 cwd——项目归属在服务端就地判定，只有判定结果
 // （项目同步标识）过线，路径本身连字段都没有。internal/api/workspace/guard_test.go
 // 的反射白名单把这两个响应根也走了一遍。
 package agentsession
@@ -18,8 +16,7 @@ import (
 
 // ---------- 摘要：账号里已保存的对话 ----------
 
-// SavedSessionsRequest 读一次会话索引（2026-08-19-session-index-pagination.md
-// 「索引读到什么」）。账号取自鉴权上下文。
+// SavedSessionsRequest 读一次会话索引。账号取自鉴权上下文。
 //
 // 四组正交的入参：**要哪一套组**（Axis）、**要不要只看其中一组**（Scope）、
 // **位置与大小**（Cursor / Limit / PerGroup）、**范围**（Q / Filter）。范围一变位置
@@ -38,18 +35,18 @@ type SavedSessionsRequest struct {
 	// 都不填走服务端默认档，超上限服务端就地夹住。
 	Limit    int `form:"limit" binding:"omitempty,min=1"`
 	PerGroup int `form:"per_group" binding:"omitempty,min=1"`
-	// Q 只按标题匹配（决策 8）：机器名 / Agent 名 / 项目名不参与，按它们找对话走
+	// Q 只按标题匹配：机器名 / Agent 名 / 项目名不参与，按它们找对话走
 	// 轴和组头那条正路。
 	Q      string `form:"q" binding:"omitempty,max=200"`
 	Filter string `form:"filter" binding:"omitempty,oneof=all running unread"`
 	// ConversationID 非空时走精确认领：不分组、不分页。conversation_id 全局唯一，
-	// 这条路至多命中一行（详情页按对话直取，决策 13）。
+	// 这条路至多命中一行（详情页按对话直取）。
 	ConversationID string `form:"conversation_id" binding:"omitempty,uuid"`
 }
 
 // SavedSessionItem 是索引一行的材料。
 type SavedSessionItem struct {
-	// ConversationID 是这条对话的身份，三套库与线格式上同一个值（决策 1）：
+	// ConversationID 是这条对话的身份，三套库与线格式上同一个值：
 	// 详情页、转录、标记已读、删除都拿它寻址。
 	ConversationID string `json:"conversation_id"`
 	// PeerFingerprint 是发起这条对话那一端的设备指纹。它**不再是身份的一半**，
@@ -63,8 +60,8 @@ type SavedSessionItem struct {
 	// 不填占位。
 	Title       string `json:"title,omitempty"`
 	AgentSyncID string `json:"agent_sync_id,omitempty"`
-	// ProjectSyncID 是服务端就地判定出的项目归属（决策 12）：镜像的 cwd 与账号项目
-	// 树上的路径比对，配不上时留空（未归项目）。cwd 本身永不下行（R19）。
+	// ProjectSyncID 是服务端就地判定出的项目归属：镜像的 cwd 与账号项目
+	// 树上的路径比对，配不上时留空（未归项目）。cwd 本身永不下行。
 	ProjectSyncID   string `json:"project_sync_id,omitempty"`
 	BackendType     string `json:"backend_type,omitempty"`
 	LifecycleState  string `json:"lifecycle_state,omitempty"`
@@ -74,7 +71,7 @@ type SavedSessionItem struct {
 	BgRunning bool `json:"bg_running,omitempty"`
 	// LastMessageAt 是发起端自己记的最后活动时刻（Unix 毫秒），没记过时为 0。
 	// 与桌面端 chat_sessions.last_message_at、线格式 SessionSummary.last_message_at
-	// 同一个词（决策 10）。
+	// 同一个词。
 	LastMessageAt int64 `json:"last_message_at,omitempty"`
 	// LastReadAt 是这个账号最后一次打开这条对话的时刻（Unix 毫秒），从没打开过时为 0。
 	// 「未读」就是 LastMessageAt > LastReadAt —— 与桌面端 attention-store 同一条判据。
@@ -123,7 +120,7 @@ type SavedSessionGroup struct {
 // SavedSessionsResponse 是一次索引读取的结果。Groups 与 Items 互斥：不带 Scope 时
 // 给组骨架，带 Scope（或按会话号精确查）时给行。
 //
-// Total 是当前搜索与筛选下**账号里**的条数，与已加载多少无关（决策 10）——顶栏那个
+// Total 是当前搜索与筛选下**账号里**的条数，与已加载多少无关——顶栏那个
 // 计数用它，因此它不随滚动往上跳。
 type SavedSessionsResponse struct {
 	Groups  []SavedSessionGroup `json:"groups,omitempty"`
@@ -134,7 +131,7 @@ type SavedSessionsResponse struct {
 }
 
 // MarkSessionReadRequest 记下「这个账号此刻读到这条对话为止」。身份就是
-// conversation_id 一个值（决策 1），账号取自鉴权上下文。
+// conversation_id 一个值，账号取自鉴权上下文。
 //
 // 请求里**不带时刻**：客户端的钟不可信，而这个时刻要和服务端自己记的
 // last_message_at 相比。服务端就地取当下。
@@ -171,8 +168,7 @@ type LookupSessionsResponse struct {
 // 按 seq 拼接的那一半，语义一字未动。
 //
 // Direction=backward 是**反向**：从最新往回取一页，Cursor 改作**排他上界**
-// （0 = 从最新往回），Limit 不参与——这个方向一页有多大由服务端的预算说了算
-// （规格 2026-08-21-transcript-tail-loading 决策 7）。详情页打开一条对话走的是
+// （0 = 从最新往回），Limit 不参与——这个方向一页有多大由服务端的预算说了算。详情页打开一条对话走的是
 // 这个方向：要的是它最后那一段，不是从头翻。
 type TranscriptRequest struct {
 	mux.Meta `path:"/v1/agent-sessions/transcript" method:"GET"`

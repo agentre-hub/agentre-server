@@ -20,7 +20,7 @@ function renderLogin(search = "") {
   );
 }
 
-/** 复选框保留边（规格硬约束），所以从扫描里摘掉它。 */
+/** 复选框保留边，所以从扫描里摘掉它。 */
 function edgesExceptCheckbox(root: Element): string[] {
   const clone = root.cloneNode(true) as Element;
   clone.querySelectorAll('[role="checkbox"]').forEach((el) => el.remove());

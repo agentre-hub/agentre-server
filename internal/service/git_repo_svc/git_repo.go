@@ -464,7 +464,7 @@ func (s *gitRepoSvc) enableExisting(
 	return &v, nil
 }
 
-// resolveUpstreamTokenEnc 按契约 C5 解析更新后的密文令牌：
+// resolveUpstreamTokenEnc 解析更新后的密文令牌：
 // - 未传（nil）：同主机保留原密文，换主机或清空上游则丢弃原令牌；
 // - 显式空串（""）：清除令牌；
 // - 非空明文：使用 PurposeGitUpstreamToken 子密钥加密。

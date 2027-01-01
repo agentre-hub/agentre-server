@@ -1,5 +1,5 @@
 /**
- * 成员详情「执行」栏的控制台宿主（规格 2026-11-25「成员详情『执行』栏」）：自上而下 引擎 /
+ * 成员详情「执行」栏的控制台宿主：自上而下 引擎 /
  * 技能 / 插件 / 在哪跑 / 现在能跑在，五块呈现件都在共享包。这里只管取数与写：
  *
  *   · 引擎卡的选项来自 /v1/engine/profiles；「跟随」会落到哪份取服务端算好的
@@ -237,7 +237,7 @@ export function OrgMemberExecution({
       <h3 className="font-mono text-2xs font-semibold uppercase tracking-wide text-muted-foreground">
         {t("org.detail.columns.execution")}
       </h3>
-      {/* 布局 B：两行贴着引擎卡的下沿（1px 缝），读作卡的一部分（规格 2026-12-10）。 */}
+      {/* 布局 B：两行贴着引擎卡的下沿（1px 缝），读作卡的一部分。 */}
       <div className="flex min-w-0 flex-col gap-px">
         <OrgEngineField
           scope="member"
@@ -305,8 +305,8 @@ export function OrgMemberExecution({
 }
 
 /**
- * 生效引擎配置走 CLI 自身登录时，从派发顺序里第一台能跑它的设备拉 CLI 模型目录（规格
- * 2026-12-10「控制台」）：与会话模型胶囊用同一条 `deviceCLIPath` + `listCLIModelsOn` 通路。
+ * 生效引擎配置走 CLI 自身登录时，从派发顺序里第一台能跑它的设备拉 CLI 模型目录：与会话模型胶囊用同
+ * 一条 `deviceCLIPath` + `listCLIModelsOn` 通路。
  */
 function useMemberCLIModels(
   profile: OrgEngineProfileItem | null,

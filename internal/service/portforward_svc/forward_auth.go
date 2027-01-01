@@ -13,7 +13,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/runtimesettings"
 )
 
-// 转发登录（规格 2026-09-21-port-forward-subdomain「转发登录」、决策 6）：控制台签发
+// 转发登录：控制台签发
 // 一枚一次性授权码，转发域拿它换出一张只对**这一个前缀**有效的转发会话，而转发会话
 // **依附**签发它的那条控制台会话。
 //
@@ -22,7 +22,7 @@ import (
 //	pf_code:<code>     -> JSON{userId, prefix, consoleSid}   60 秒，GETDEL 取出即作废
 //	pf_session:<token> -> JSON{userId, prefix, consoleSid}   固定 TTL，不滑动
 
-// codeTTL 是授权码的寿命（规格：60 秒，只能用一次）。
+// codeTTL 是授权码的寿命（60 秒，只能用一次）。
 const codeTTL = 60 * time.Second
 
 // ErrCodeInvalid 是「这枚授权码换不出转发会话」：没有、过期、用过、或者签给的是另一个

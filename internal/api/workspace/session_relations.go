@@ -2,7 +2,7 @@ package workspace
 
 import "github.com/cago-frame/cago/server/mux"
 
-// ---------- 会话之间的关系（规格 2026-12-22-app-panels「关联」）----------
+// ---------- 会话之间的关系----------
 //
 // 只读：派发记录只由桌面端写。对方会话没有保存在当前账号里时，那一项不带 conversation_id 与
 // title。会话目录只在服务端参与比较，不进响应。

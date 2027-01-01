@@ -1,5 +1,5 @@
 /**
- * 打开 App 与身份（规格 2026-11-25 决策 A2、A3、A4、A6）：
+ * 打开 App 与身份：
  *   - 只有 401 才去登录页，并且先清空本地；网络错误、超时、5xx、门户页都不算；
  *   - 有本地身份时不等 /auth/me 就进入，核对失败留在 App，页头下「网络不稳定」细条，
  *     退避重试，联网 / 回前台立即重试；
@@ -176,9 +176,9 @@ describe("有本地身份", () => {
     expect(sessionStorage.getItem("csrf")).toBe(ME.csrf_token);
   });
 
-  // 存着的只在网络还没答时先铺一层；答了「取不到」就收起，不停在旧数字上（2026-12-23）。
+  // 存着的只在网络还没答时先铺一层；答了「取不到」就收起，不停在旧数字上。
   it.each([
-    ["还没答：先用本机存的那一份（A1）", never, "3"],
+    ["还没答：先用本机存的那一份", never, "3"],
     [
       "取不到：不显示旧数字",
       () => Promise.reject(new ApiError(30001, "bad gateway", 502)),
@@ -189,6 +189,7 @@ describe("有本地身份", () => {
     bindAccount(ME.user_id);
     await accountStore.put("roster-attention", "latest", {
       needsAttention: 2,
+      needsAttentionOnline: 2,
       unread: 1,
     });
     await accountStore.put("roster-reviews-needing-me", "latest", [
@@ -527,7 +528,7 @@ describe("身份全局只取一次", () => {
     return <span>{`admin:${String(me?.is_admin)}`}</span>;
   }
 
-  // 规格 2026-12-03「管理员与入口」：非管理员看不到「管理后台」。撤掉自己的管理员之后
+  // 非管理员看不到「管理后台」。撤掉自己的管理员之后
   // 身份已经变了，不能等到下次打开页面才知道。
   it("身份在服务端变了（撤掉了自己的管理员）：refreshMe 立即再核对一次并换上新身份", async () => {
     answerMe(resolves({ ...ME, is_admin: true }), resolves(ME));

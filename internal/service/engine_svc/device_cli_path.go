@@ -14,8 +14,8 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 )
 
-// device_cli_path 是（运行时类型, 设备）上的一个可执行文件路径（规格 2026-11-25「设置 › 设备」：
-// 仅此设备的覆盖，空 = 自动探测）。身份在列上——ScopeSyncID 装运行时类型、AgentredFingerprint
+// device_cli_path 是（运行时类型, 设备）上的一个可执行文件路径（仅此设备的覆盖，空 = 自动探测）。身
+// 份在列上——ScopeSyncID 装运行时类型、AgentredFingerprint
 // 装设备，服务端按这对自然键合并（sync_svc.hasNaturalKey）——正文只有 cli_path。
 //
 // 与桌面端 device_pref_svc.SetCLIPath 同一套：「空 = 自动探测」就是没有这一行，清空即落墓碑，

@@ -67,8 +67,7 @@ function resolve(
 }
 
 /**
- * 按地址打开一条会话：先认出它在哪台机器上，再交给 SessionDetailView
- * （规格 2026-09-17-chat-session-url「Resolving the target machine」）。
+ * 按地址打开一条会话：先认出它在哪台机器上，再交给 SessionDetailView。
  *
  * 顺序是**承载者优先**：账号镜像那一行记着这条对话此刻在哪台机器上，`?device=` 只是
  * 未保存会话的兜底——反过来的话，保存之后又换了承载机器的对话会连到旧机器上。

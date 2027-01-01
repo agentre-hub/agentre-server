@@ -10,12 +10,10 @@ import { AGENTRE_UI_NAMESPACE } from "@agentre-hub/agentre-ui/i18n";
 /**
  * 守卫：代码里写死的每一个 `t("…")` 键，都必须真的解得出来。
  *
- * 起因是一个界面上肉眼可见、却没有任何东西会红的缺陷：`DeviceUpgrade.tsx` 引了
- * `device.add.copy` 与 `device.add.copied`，而这两个键在 **en 与 zh-CN 里都不存在**，
- * 按钮上于是直接印出 `device.add.copy` 这一串。
+ * 缺键的样子是界面上直接印出 `device.add.copy` 这一串，而没有任何别的东西会红。
  *
  * 隔壁的 `locale-parity.test.ts` 抓不到它：那一条比的是**两种语言之间**的对齐，
- * 而这两个键两边都缺，对齐得好好的。缺的是「代码 → 语言包」这个方向的检查。
+ * 一个两边都缺的键对齐得好好的。缺的是「代码 → 语言包」这个方向的检查。
  *
  * # 射程与盲区
  *

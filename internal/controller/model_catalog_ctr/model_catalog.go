@@ -1,5 +1,5 @@
 // Package model_catalog_ctr 把模型资料服务接到 HTTP：下发给桌面端与 agentred 的那一份，
-// 以及管理后台「模型」页的列表与操作（规格 2026-12-22-token-usage）。
+// 以及管理后台「模型」页的列表与操作。
 package model_catalog_ctr
 
 import (

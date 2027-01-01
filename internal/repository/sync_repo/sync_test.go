@@ -102,7 +102,7 @@ func TestNextVersion_GivenUpdateFails_ThenRollsBackWithoutInsert(t *testing.T) {
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
-// 建号时预建账号的 seq 行（决策 20）：version_seq 从 0 起，一条语句、不自开事务——它跟着
+// 建号时预建账号的 seq 行：version_seq 从 0 起，一条语句、不自开事务——它跟着
 // 调用方 ctx 里的建号事务走，建号回滚它也回滚。重复键分支是一句空赋值：那一行若已存在，
 // version_seq 与 updatetime 一个字都不动，已分配出去的版本号不会被拨回 0。
 func TestEnsureSeq_GivenNewAccount_ThenInsertsZeroSeqRow(t *testing.T) {
@@ -175,7 +175,7 @@ func TestCurrentVersion_GivenNoSeqRow_ThenZero(t *testing.T) {
 }
 
 // 没有 last_sync_at 记录 = 首次登录，仓储层返回 (nil, nil) 而不是错误，
-// R6a 的「不算超窗口」才判得出来。
+// 「首次登录不算超窗口」才判得出来。
 func TestFindDeviceState_GivenNoRow_ThenNilNil(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	r := NewSyncState()
@@ -255,8 +255,8 @@ func TestSaveObject_GivenNoRow_ThenPlainInsertWithoutOnDuplicateKey(t *testing.T
 // UPDATE 没命中、INSERT 又撞上身份键 = 库里那一行的版本不比本次小。这**不是**一条
 // 正常路径，不能吞。
 //
-// 曾经的读法是「本次上行是 R4 的竞败方，并发的另一次上行抢先落了更新的一版」，据此
-// 返回 nil。取号收回写入事务之后（sync_svc.Push）这个局面在同一个账号里出现不了：
+// 不能读成「并发的另一次上行抢先落了更新的一版」而返回 nil：
+// 取号在写入事务里（sync_svc.Push），这个局面在同一个账号里出现不了：
 // sync_account_seqs 那一行的排他锁持到提交，先取到号的一定先提交，落后的那次拿到的
 // 版本号更大、UPDATE 必然命中。因此走到这里只说明有个不变量真的坏了。
 //
@@ -286,7 +286,7 @@ func TestSaveObject_GivenIdentityConflict_ThenErrorIsLoud(t *testing.T) {
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
-// 撞上自然键是另一回事，必须响：自然键上另一个 sync_id 还活着，这是 R4b 的兜底。
+// 撞上自然键是另一回事，必须响：自然键上另一个 sync_id 还活着，这是合并的兜底。
 // 吞掉它意味着本次上行的对象从来没落库、调用方却拿到成功——客户端会永远重推同一个
 // sync_id，而库里那一行始终是别人的身份。这条断言就是为了挡住那种「静默成功」。
 func TestSaveObject_GivenLocationConflict_ThenErrorIsLoud(t *testing.T) {
@@ -499,7 +499,7 @@ func TestReplaceSnapshot_GivenTheInsertFails_ThenTheErrorReachesTheCallerAndRoll
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
-// R18：设备记录被删除时，它上报的本机路径清单一并消失。device_id 全局唯一，
+// 设备记录被删除时，它上报的本机路径清单一并消失。device_id 全局唯一，
 // 不需要再传 user_id 校验归属，也不是一个事务（单条 DELETE，没有后续要写的东西）。
 func TestDeleteByDevice_GivenDeviceID_ThenDeletesAllRowsForThatDevice(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
@@ -516,7 +516,7 @@ func TestDeleteByDevice_GivenDeviceID_ThenDeletesAllRowsForThatDevice(t *testing
 }
 
 // 设备展开页要知道「这台设备上配了路径的项目有哪些」——只看这台设备名下的
-// 上报行，不看它的正文（web 端不展示路径，R19），这里只验证按设备取全部行。
+// 上报行，不看它的正文（web 端不展示路径），这里只验证按设备取全部行。
 func TestListByDevice_GivenDeviceID_ThenReturnsItsReportedRows(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	r := NewSyncLocalPath()
@@ -549,9 +549,9 @@ func TestSaveAvatar_GivenSameContentTwice_ThenOnConflictDoNothing(t *testing.T) 
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
-// 决策 9：墓碑保留 30 天，超期由服务端回收。回收语句必须同时带上下界——
+// 墓碑保留 30 天，超期由服务端回收。回收语句必须同时带上下界——
 // 没有 deleted_at>0 就把存活的行一起删了；没有 deleted_at<cutoff 就把窗口内的
-// 墓碑也删了，而那正是还没拉取过的设备赖以知道「这行被删了」的唯一凭据（R6）。
+// 墓碑也删了，而那正是还没拉取过的设备赖以知道「这行被删了」的唯一凭据。
 func TestDeleteTombstonesBefore_GivenCutoff_ThenOnlyExpiredTombstonesAreDeleted(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	r := NewSyncObject()
@@ -591,7 +591,7 @@ func TestDeleteTombstonesBefore_GivenMoreThanOneBatch_ThenDeletesInBoundedChunks
 	assert.NoError(t, mock.ExpectationsWereMet(), "删满一批之后没有继续删下一批")
 }
 
-// R16a：头像按哈希存一份，被任何 Agent 引用即保留，无人引用即可回收。
+// 头像按哈希存一份，被任何 Agent 引用即保留，无人引用即可回收。
 //
 // 三个条件缺一不可：引用检查必须按账号相关联（sync_avatars 的主键是「账号 + 哈希」，
 // 同一张图完全可能同时存在于两个账号下，拿别人账号的引用决定这一行的生死既会误留

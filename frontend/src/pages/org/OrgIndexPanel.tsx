@@ -1,8 +1,8 @@
 /**
- * 组织索引的工具条 + 列表体：与桌面端同形（规格「索引」），组件本身来自共享包
+ * 组织索引的工具条 + 列表体：与桌面端同形，组件本身来自共享包
  * （`OrgGroupHeader` / `OrgAgentRow`），只有工具条的那一个筛选入口 + chips 行 +
  * 无结果块 + 空部门块 + 组头右侧那两个动作是宿主自己搭的——包的 `ui/` 里没有
- * DropdownMenu，动作语义包也刻意不硬编码，这一段规格本就说「外壳保持分叉」。
+ * DropdownMenu，动作语义包也刻意不硬编码，外壳各端自己搭。
  *
  * 组的折叠态也归这里：包的组头只画三角、把点击原样发回来，谁被收起来、收起来之后
  * 哪些行还渲染，都是宿主的事。
@@ -68,7 +68,7 @@ export interface OrgIndexPanelProps {
   selection: OrgSelection;
   onSelect: (selection: OrgSelection) => void;
   /** 移动端工具条「+」改成两项菜单（新建 Agent / 新建顶层部门）：桌面空详情区
-   * 那两个按钮在移动端没有落点，菜单不增加工具栏宽度（决策 5）。桌面端不变，
+   * 那两个按钮在移动端没有落点，菜单不增加工具栏宽度。桌面端不变，
    * 仍是点一下直接新建 Agent。 */
   isMobile: boolean;
   /** 不带 id = 顶层部门；带 id = 挂在那个部门下的子部门。 */
@@ -80,7 +80,7 @@ export interface OrgIndexPanelProps {
 export function OrgIndexPanel(props: OrgIndexPanelProps) {
   const { t } = useTranslation();
   const { departments, agents, engineProfiles, agentBySync, maps } = props;
-  // 手机上切到别的页再回来，筛选还在（规格 2026-12-23「切换」）。
+  // 手机上切到别的页再回来，筛选还在。
   const keep = (name: string) => (props.isMobile ? `org.${name}` : null);
   const [search, setSearch] = useKeptState(keep("search"), () => "");
   const [engineSyncId, setEngineSyncId] = useKeptState(
@@ -112,7 +112,7 @@ export function OrgIndexPanel(props: OrgIndexPanelProps) {
     });
   }, []);
 
-  // 空态里的动作键：手机点按区 44px（J1），桌面保持原来的紧凑尺寸。
+  // 空态里的动作键：手机点按区 44px，桌面保持紧凑尺寸。
   const emptyActionClass = props.isMobile
     ? "h-11 px-4 text-sm"
     : "h-7 px-2.5 text-2xs";
@@ -267,8 +267,7 @@ export function OrgIndexPanel(props: OrgIndexPanelProps) {
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col" data-slot="org-index">
-      {/* 工具条只有一行：搜索框 + **一个**筛选入口 + ＋（决策 12「筛选不常驻占位」，
-          mockup `.idx-search` 也是这三样）。命中之后才多出下面那排可清除的 chip。 */}
+      {/* 工具条只有一行：搜索框 + **一个**筛选入口 + ＋。命中之后才多出下面那排可清除的 chip。 */}
       <div
         className={cn(
           "flex shrink-0 flex-col gap-2",
@@ -368,7 +367,7 @@ export function OrgIndexPanel(props: OrgIndexPanelProps) {
       </div>
 
       {/* 行与组头是**内缩的圆角块**而不是通栏条，所以左右内缩由这一层给
-          （mockup `.rows { padding: 2px 6px 8px }`）——包里的行只管自己那点内边距，
+          ——包里的行只管自己那点内边距，
           少了这一层圆角就贴着边框，内缩形态白做。 */}
       <div
         className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2 pt-0.5"
@@ -451,7 +450,7 @@ export function OrgIndexPanel(props: OrgIndexPanelProps) {
               </React.Fragment>
             ))}
             {departments.length === 0 && (
-              /* 这张卡片本来就是本栏空态的形，现在由 InlineEmpty 统一出——
+              /* 本栏的空态由 InlineEmpty 统一出——
                  上面「没有匹配的 Agent」与它同处一个面板，不能是两种形。 */
               <InlineEmpty
                 slot="org-index-empty-departments"
@@ -489,19 +488,18 @@ export function OrgIndexPanel(props: OrgIndexPanelProps) {
 }
 
 /**
- * 组头右侧的动作（mockup 的 `＋` 与 `⋮`）。共享包刻意不硬编码任何动作语义——两端
+ * 组头右侧的动作（`＋` 与 `⋮`）。共享包刻意不硬编码任何动作语义——两端
  * 能做的事不同，它只留了 `actions` 这个口子（见 org-group-header.tsx 的注释）。
  *
  * 这里只画**本仓真的有写端点**的动作（`writes.ts`）：`＋` 建一个直接落在这个部门里
  * 的 Agent，`⋮` 建一个挂在它下面的子部门。删除不画：那条路径连着一个确认弹层，它
- * 现在住在部门详情里（`OrgDepartmentDetail`），在索引再搭一份就是同一件事的第二份
+ * 住在部门详情里（`OrgDepartmentDetail`），在索引再搭一份就是同一件事的第二份
  * 实现——组头点一下就到详情，删除在那儿。
  *
  * 渲染在组头「选中」那个按钮**之外**：`<button>` 不能嵌 `<button>`。
  */
 /**
- * 手机顶层页页头的 ＋（规格 2026-11-05「外壳与导航」：「☰ · 标题 · 页面动作（＋ / ⋯，
- * ≥44px）」）。桌面那两个空详情区按钮（新建部门 / 新建 Agent）移动端没有落点——
+ * 手机顶层页页头的 ＋（≥44px）。桌面那两个空详情区按钮（新建部门 / 新建 Agent）移动端没有落点——
  * 详情区此刻要么不存在（没选中，索引升整页）要么被选中行占满。这颗 ＋ 因此在移动端
  * 多担一层：不直接建 Agent，而是先弹两项菜单。
  */
@@ -510,7 +508,7 @@ export function OrgAddMenu(props: {
   onCreateDepartment: () => void;
 }) {
   const { t } = useTranslation();
-  // 手机上的菜单都是浮层：系统返回先关菜单、停在原页（D1）。
+  // 手机上的菜单都是浮层：系统返回先关菜单、停在原页。
   const menu = useBackDismissOpen();
   return (
     <DropdownMenu {...menu}>
@@ -625,7 +623,7 @@ interface FilterSection {
   options: FilterMenuOption[];
 }
 
-// 筛选是**一个**入口，两维都收在里面：决策 12「筛选不常驻占位」点名否决了
+// 筛选是**一个**入口，两维都收在里面，不能是
 // 「常驻两个下拉」——未筛选时它们既不说明用途也占掉一整行。命中之后说话的是
 // 下面那排可清除的 chip。与桌面端同一条判据（两端同形）。
 function FilterEntry(props: {
@@ -647,7 +645,7 @@ function FilterEntry(props: {
           data-testid="org-filter-entry"
           aria-label={props.ariaLabel}
           className={cn(
-            // h-8 与搜索框、＋ 同高：三样现在同排（mockup 的 .field / .sq 也都是 30px），
+            // h-8 与搜索框、＋ 同高：三样同排，
             // 差一档就看得出来这一行没对齐。
             "inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md outline-none transition-colors focus-visible:focus-outline",
             props.touch

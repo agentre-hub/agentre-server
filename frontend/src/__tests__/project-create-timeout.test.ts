@@ -52,7 +52,7 @@ const flush = async () => {
   for (let i = 0; i < 5; i++) await Promise.resolve();
 };
 
-describe("新建项目超时（F5、W13）", () => {
+describe("新建项目超时", () => {
   it("POST 等「提交前」基线答完才发：基线读不与 POST 并发（并发的读可能晚于落库）", async () => {
     const order: string[] = [];
     let answer: (v: unknown) => void = () => {};

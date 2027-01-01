@@ -48,7 +48,7 @@ func (r *recordingPrices) Clear(_ context.Context, userID int64, providerKey, na
 }
 
 // 自定义单价的端点只给浏览器会话，写操作受 CSRF 校验：桌面端走同步，agentred、cli 设备与
-// 个人令牌都进不来（规格 2026-12-22-token-usage「单价」「读取」）。
+// 个人令牌都进不来。
 func TestRouter_ModelPricesAreForTheBrowserSessionOnly(t *testing.T) {
 	h := newVersionHarness(t, 100)
 	prices := &recordingPrices{}

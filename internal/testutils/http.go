@@ -16,8 +16,7 @@ import (
 const sessionCookieName = "server_session"
 
 // DecodeEnvelope 解开 `{code, data}` 信封，把 data 反序列化进 into；code 非 0 直接失败并把
-// 原始 body 打进错误信息。agent_session / workspace / sessionimport 三个 controller 包
-// 原本各抄了一份一模一样的实现。
+// 原始 body 打进错误信息，供各 controller 包的用例共用。
 func DecodeEnvelope(t *testing.T, resp *http.Response, into any) {
 	t.Helper()
 	body, err := io.ReadAll(resp.Body)

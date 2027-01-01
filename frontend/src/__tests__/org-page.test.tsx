@@ -41,9 +41,9 @@ const mockedSkillCatalog = vi.mocked(fetchSkillCatalog);
 const mockedStartChannel = vi.mocked(accountChannel.startAccountChannel);
 
 /**
- * server 组织面（任务 9，规格 2026-08-18「server 端的组织管理面」）：与桌面端
- * 同形的索引 + 详情，只是外壳换成 server 自己的 SideNav；浏览器仅凭自身就能建改删
- * 部门 / Agent，成员的「执行」栏与部门「成员默认引擎」（规格 2026-11-25）用共享组件。
+ * server 组织面：与桌面端同形的索引 + 详情，只是外壳换成 server 自己的 SideNav；浏览器仅凭自身就
+ * 能建改删
+ * 部门 / Agent，成员的「执行」栏与部门「成员默认引擎」用共享组件。
  */
 const chart: OrgChartResponse = {
   departments: [
@@ -363,7 +363,7 @@ describe("组织页的非稳态", () => {
 });
 
 describe("组织索引：与桌面端同形（共享组件搭成）", () => {
-  it("空部门照常摆组头，即使一个 Agent 都没有（决策 13）", async () => {
+  it("空部门照常摆组头，即使一个 Agent 都没有", async () => {
     renderOrg();
     await screen.findByText("Empty Dept");
     const header = screen
@@ -372,8 +372,8 @@ describe("组织索引：与桌面端同形（共享组件搭成）", () => {
     expect(header).toBeTruthy();
   });
 
-  // 决策 12「筛选不常驻占位」：顶栏只有搜索框与**一个**筛选入口，两维筛选都收在
-  // 它里面。规格明确否决了「常驻两个下拉」，两端同形，这里与桌面端同一条判据。
+  // 顶栏只有搜索框与**一个**筛选入口，两维筛选都收在
+  // 它里面，不常驻两个下拉；两端同形，这里与桌面端同一条判据。
   it("顶栏只有搜索框与一个筛选入口：两维不各占一个常驻下拉", async () => {
     renderOrg();
     await screen.findByText("Alice");
@@ -389,7 +389,7 @@ describe("组织索引：与桌面端同形（共享组件搭成）", () => {
     expect(screen.getByText("Filter by reports-to")).toBeTruthy();
   });
 
-  // A5：不能对话的 Agent 行带待配置点，可读名带原因；筛选里的「待配置」只留这些。
+  // 不能对话的 Agent 行带待配置点，可读名带原因；筛选里的「待配置」只留这些。
   it("此刻没有设备能跑的 Agent 行有待配置点且可读名带原因，能跑的没有", async () => {
     renderOrg();
     const ceoRow = (await screen.findByText("CEO Agent")).closest(
@@ -463,7 +463,7 @@ describe("组织索引：与桌面端同形（共享组件搭成）", () => {
 });
 
 /**
- * 预设头像（共享包 bf46e288，规格 2026-11-02「预置头像」）：`avatar_icon` / 部门
+ * 预设头像（共享包 bf46e288）：`avatar_icon` / 部门
  * `icon` 里存的是 `preset:<组>-<名字>`。宿主只负责把持久化的 key 原样递下去 ——
  * 认 key、找素材、整格画图都在共享包里，所以这里钉的是「同一份数据两端画成同一张
  * 图」：索引行的 Agent 与归属那一格的部门记号都要换成预设图，而不是首字母。
@@ -542,12 +542,8 @@ describe("预设头像：存 preset key 就画预设图", () => {
 /**
  * 筛空了的那一块（会话索引同一条：`session-index.test.tsx`「空态与失败的出路」）。
  *
- * 此前它是整栏垂直居中的两行：「未找到 Agent」+ 一行 mono 小字「命中条件：foo ·
- * 后端：Claude Code」。三处不对——「命中」说的是**没有命中**；那排条件在正上方的
- * 搜索框与 chip 里逐字重复了一遍；而同一个面板里「还没有任何部门」用的却是顶端的
- * 虚线卡片，同一个信息层级两种形。
- *
- * 改成与会话索引同一句式：标题说什么空了，正文说**外面还有多少**（读者据此知道东西
+ * 不列「命中条件」：那排条件在正上方的搜索框与 chip 里已经逐字写着。
+ * 与会话索引同一句式：标题说什么空了，正文说**外面还有多少**（读者据此知道东西
  * 还在），一条回程按钮。
  */
 describe("组织索引：筛到一个都不剩时的那一块", () => {
@@ -583,7 +579,7 @@ describe("组织索引：筛到一个都不剩时的那一块", () => {
 });
 
 /**
- * 索引收敛（规格 2026-08-18「组织索引收敛」+ 共享包 commit 9e015b13）：行尾那枚
+ * 索引收敛：行尾那枚
  * 机器名徽标、「无目标」、组头的收放与右侧动作，全部由宿主喂进共享包的呈现件。
  */
 describe("索引收敛：行尾徽标、收放、一行工具条、组头动作", () => {
@@ -593,7 +589,7 @@ describe("索引收敛：行尾徽标、收放、一行工具条、组头动作"
     return label.closest('[data-slot="org-group-header"]') as HTMLElement;
   }
 
-  it("行尾写成员生效的引擎配置名（规格 2026-11-25「组织索引」）", async () => {
+  it("行尾写成员生效的引擎配置名", async () => {
     renderOrg();
     const aliceRow = (await screen.findByText("Alice")).closest(
       '[data-slot="org-index-row"]',
@@ -640,7 +636,7 @@ describe("索引收敛：行尾徽标、收放、一行工具条、组头动作"
     expect(screen.getByText("Alice")).toBeTruthy();
   });
 
-  it("工具条收成一行：搜索框与筛选入口同排，且不再有常驻的「新建部门」", async () => {
+  it("工具条收成一行：搜索框与筛选入口同排，且没有常驻的「新建部门」", async () => {
     renderOrg();
     await screen.findByText("Alice");
 
@@ -1440,7 +1436,7 @@ describe("浏览器仅凭自身建改删部门 / Agent", () => {
     renderOrg();
     await screen.findByText("Empty Dept");
 
-    // 入口不再在索引工具条上（决策 12：顶栏只有搜索框与筛选入口）。没选中任何一行
+    // 入口不在索引工具条上（顶栏只有搜索框与筛选入口）。没选中任何一行
     // 时详情区的空态里就有这一个，它建的是**顶层**部门（不带 parent_sync_id）。
     fireEvent.click(
       within(screen.getByTestId("org-detail-col")).getByRole("button", {
@@ -1918,7 +1914,7 @@ describe("部门「成员默认引擎」", () => {
   );
 });
 
-describe("引擎配置在这一页只能被选用、不能就地新建或编辑（R19）", () => {
+describe("引擎配置在这一页只能被选用、不能就地新建或编辑", () => {
   it("整页没有编辑引擎配置的表单，也没有 cli_path / env_json", async () => {
     renderOrg();
     await selectAlice();
@@ -1930,7 +1926,7 @@ describe("引擎配置在这一页只能被选用、不能就地新建或编辑�
   });
 });
 
-describe("通道整个关掉时组织面仍然正确（规格「账号级实时通道」头条验收）", () => {
+describe("通道整个关掉时组织面仍然正确", () => {
   it("startAccountChannel 抛出也不妨碍索引照常渲染与可操作", async () => {
     mockedStartChannel.mockImplementation(() => {
       throw new Error("channel unavailable");
@@ -1953,13 +1949,12 @@ describe("第 5 个导航项打开这个页面", () => {
 });
 
 /**
- * 详情主区与 mockup（`.dev-kit/artifacts/2026-08-18-org-index-convergence/mockups/`
- * 的 `01-index-detail` / `06-detail-states` / `09-empty`）的四处偏差，逐条钉住。
+ * 详情主区的几处细节，逐条钉住。
  *
  * 头部那条「已保存」不是装饰：这一份表单是 onBlur 静默提交的，改完一个字段
  * 若没有任何反馈，用户无从知道到底落库没有——失败时尤其。
  */
-describe("详情头部：谁在编辑、改动落没落库（mockup 的 mhead）", () => {
+describe("详情头部：谁在编辑、改动落没落库", () => {
   /** dept-eng 的负责人改成 Alice：徽标只画真实算得出来的那一维。 */
   function mockLeadChart() {
     const led: OrgChartResponse = {
@@ -1998,9 +1993,9 @@ describe("详情头部：谁在编辑、改动落没落库（mockup 的 mhead）
 
   /**
    * 同一个 Agent 在同一屏里只能是一个颜色。左边那一列的行走共享包的 AgentAvatar，
-   * 缺色退回 agent-1（调色板首色）；详情头部此前是就地手搓的一枚方块，缺色退的是
-   * 中性灰 —— 于是「没设过颜色」的 Agent（同步载荷里根本没有 avatar_color，是常态）
-   * 在列表里是蓝的、点开是灰的。
+   * 缺色退回 agent-1（调色板首色）；详情头部若缺色退中性灰，
+   * 「没设过颜色」的 Agent（同步载荷里根本没有 avatar_color，是常态）
+   * 就会在列表里是蓝的、点开是灰的。
    */
   it("没设颜色的 Agent：详情头像与索引行同色，不是一枚中性灰方块", async () => {
     renderOrg();
@@ -2096,7 +2091,7 @@ describe("详情头部：谁在编辑、改动落没落库（mockup 的 mhead）
     );
   });
 
-  it("删除收进 ⋮ 溢出菜单：不再常驻版面，但仍然找得到", async () => {
+  it("删除在 ⋮ 溢出菜单里：不常驻版面，但找得到", async () => {
     renderOrg();
     await selectAlice();
     await screen.findByLabelText("Name", { selector: "input" });
@@ -2138,8 +2133,7 @@ describe("详情头部：谁在编辑、改动落没落库（mockup 的 mhead）
   });
 });
 
-// mockup README 点名的第 3 处：「系统提示词挤在 150px 的框里 —— 它是这一屏最常改
-// 的字段。加高到 232px，并给一个『展开编辑』入口」。
+// 系统提示词是这一屏最常改的字段，不能挤在矮框里：高 232px，并给一个「展开编辑」入口。
 describe("系统提示词：字数 + 展开编辑", () => {
   it("区头写出字数，编辑框加高到 232px", async () => {
     renderOrg();
@@ -2187,8 +2181,8 @@ describe("系统提示词：字数 + 展开编辑", () => {
 // 服务端的浏览器通道**没有**承载头像图片的字段：读端点 OrgAgentItem 只有
 // avatar_color / avatar_icon，写端点 AgentFields 亦然（org.go 注释写明「头像正文也
 // 不在」）。/v1/sync/avatars 有，但挂在 device JWT 组上、且组织读端点不带内容哈希，
-// 浏览器既传不上去也显示不出来。所以这里不画「上传图片」，改成从图标里挑。
-describe("头像：不伪造上传，改成图标选择器", () => {
+// 浏览器既传不上去也显示不出来。所以这里不画「上传图片」，只从图标里挑。
+describe("头像：不伪造上传，用图标选择器", () => {
   it("没有让用户手打字符串的图标 key 输入框", async () => {
     renderOrg();
     await selectAlice();

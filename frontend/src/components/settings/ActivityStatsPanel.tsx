@@ -49,7 +49,7 @@ import {
 /**
  * 取数期间摆在正文位置的两张卡壳。
  *
- * 此前这一档整个返回 `null`——页签行和标题之下一个像素都没有，两张卡在数据落地时
+ * 不能整个返回 `null`：页签行和标题之下会一个像素都没有，两张卡在数据落地时
  * 一次性撑开；而且「还没取到」和「这个账号没有隐私设置」长得一模一样。
  *
  * 骨架自己 `aria-hidden`，「正在取」由外面那层的 `aria-busy` 说。
@@ -93,7 +93,7 @@ export function ActivityStatsPanel({
   const [reloadKey, setReloadKey] = useState(0);
   const [loadError, setLoadError] = useState<unknown>(null);
   const [confirm, setConfirm] = useState<"enable" | "disable" | null>(null);
-  // 开启说明框在手机上是浮层：系统返回先关它、停在原页（D1）。关闭确认在手机上是
+  // 开启说明框在手机上是浮层：系统返回先关它、停在原页。关闭确认在手机上是
   // ConfirmSheet，它自己接返回。
   useBackDismiss(confirm === "enable", () => setConfirm(null));
   const [backfill, setBackfill] = useState(true);
@@ -168,7 +168,7 @@ export function ActivityStatsPanel({
 
   if (loadError !== null) {
     // 读不到就说读不到，并给回程：分类、401 的「重新登录」与手机 44px 的「重试」都由
-    // CardLoadError 给（规格 G1），不在这里再画一只红框。
+    // CardLoadError 给，不在这里再画一只红框。
     return (
       <CardLoadError
         error={loadError}
@@ -228,7 +228,7 @@ export function ActivityStatsPanel({
               : t("settings.privacy.activity.statusOn")
             : t("settings.privacy.activity.statusOff")}
         </p>
-        {/* 没有设备时首页不摆统计，已有的统计与账单从这里看（规格 2026-12-29）。 */}
+        {/* 没有设备时首页不摆统计，已有的统计与账单从这里看。 */}
         <Link
           to={STATS_PATH}
           className="self-start rounded text-xs font-medium text-primary-text outline-none hover:underline focus-visible:focus-outline max-md:flex max-md:min-h-11 max-md:items-center"
@@ -519,7 +519,7 @@ function DisableDialog({
   const { t } = useTranslation();
   const isMobile = useIsMobile();
   if (isMobile) {
-    // 手机：底部确认 sheet，危险键在上、44px 满宽堆叠（F3）；系统返回即取消（D1）。
+    // 手机：底部确认 sheet，危险键在上、44px 满宽堆叠；系统返回即取消。
     return (
       <ConfirmSheet
         open={open}

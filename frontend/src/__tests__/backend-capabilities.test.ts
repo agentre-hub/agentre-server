@@ -11,10 +11,9 @@ import {
  * 一串 `CapabilityEntry`，权限档位单独一格 `permission_mode`，字段名按 protobuf-es
  * 的小驼峰。这几条用例照真实形状写。
  *
- * 它此前解的是**上一代**的形状（Go `capability.Capabilities` 原样透传的 JSON，
- * `capabilities.PermissionModeMeta.AllowedModes` 这种 Go 导出名）。中继改走 Protobuf
- * 之后那个形状一次都不会再出现，于是每一台机器上的每一条对话都解成 null，界面常驻
- * 一句「这台机器此刻列不出权限档位」，权限档位控件整颗消失。
+ * 按别的形状（比如 `capabilities.PermissionModeMeta.AllowedModes` 这种 Go 导出名）去解，
+ * 每一台机器上的每一条对话都会解成 null，界面常驻一句「这台机器此刻列不出权限档位」，
+ * 权限档位控件整颗消失。
  */
 const claudecode = {
   capabilities: [{ name: "set_permission_mode", enabled: true }],
@@ -37,7 +36,7 @@ describe("decodePermissionModeMeta", () => {
     });
   });
 
-  // codex 只有两档，而本站此前对它给空数组、控件整颗消失。
+  // codex 只有两档，对它给空数组的话控件会整颗消失。
   it("只报两档的 runtime 就是两档", () => {
     const meta = decodePermissionModeMeta({
       permissionMode: {
@@ -84,7 +83,7 @@ describe("decodePermissionModeMeta", () => {
 /**
  * 同一份应答的**另一格**：`capabilities` 那一串。Go 侧把整张 `Capabilities.Set`
  * 映射逐条铺开，所以 `enabled: false` 的条目也在里面 —— 只认名字会把 openclaw
- * 判成支持（规格 2026-09-01 决策 6：它必须整颗不渲染）。
+ * 判成支持（它必须整颗不渲染）。
  */
 describe("decodeReasoningEffortSupport", () => {
   it("报了 reasoning_effort 且为真才算支持", () => {
@@ -118,8 +117,8 @@ describe("decodeReasoningEffortSupport", () => {
 });
 
 /**
- * 停止键要不要摆（规格 2026-11-06 A2 决策）：同一串 `capabilities`，但处置是**三态**
- * —— 与力度那一格不同，力度解不动按「不支持」，停止键解不动要维持今天的样子（显示）。
+ * 停止键要不要摆：同一串 `capabilities`，但处置是**三态**
+ * —— 与力度那一格不同，力度解不动按「不支持」，停止键解不动要照常显示。
  * 只有执行端**明确**报出一份能力集、里面却没有可用的 abort 时才收起停止键：
  * 把「问不到」也当成「不支持」，一台答不上来的机器上正在跑的一轮就没有地方停了。
  */

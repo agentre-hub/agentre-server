@@ -18,14 +18,13 @@ import (
 	"gorm.io/gorm/schema"
 )
 
-// 迁移里的建表语句**就是**这套 schema 的全部（0.1.0 首发是账号、设备、同步、会话四份
-// 按领域划分的基线，其后在末尾追加新迁移）。于是
-// 「实体上加了一个字段、迁移里没有对应列」不再是"下一次迁移会补上"，而是直接在第一次
+// 迁移里的建表语句**就是**这套 schema 的全部。于是
+// 「实体上加了一个字段、迁移里没有对应列」会直接在第一次
 // INSERT 上炸。这条守卫把两边对上：实体的每个列都要在 schema 里存在，建表语句的每张表
 // 也都要有实体认领（有实体才谈得上漂移）。
 //
 // 守卫读的是**建表语句**。将来某条补丁迁移改动了列（加列、改名、删列），这里要跟着学会
-// 重放那一类语句，否则守卫会对着建表时的旧形态比对——那时它给出的绿色是假的。
+// 重放那一类语句，否则守卫会对着建表时的形态比对——那时它给出的绿色是假的。
 
 // createTableBlock 匹配一条建表语句。基线里统一是 `CREATE TABLE <name> (` 开头，追加的
 // 多表迁移可带 `IF NOT EXISTS`（MySQL 非事务 DDL 中断后重跑安全），统一以 `) ENGINE=`
@@ -113,9 +112,6 @@ func parseBaselineDDL(t *testing.T) map[string]map[string]bool {
 
 // migrateSQL 交出一条迁移 Migrate 闭包里的 SQL 字面量（只取 Migrate，不取 Rollback：
 // 回滚里的 DDL 描述的是撤销动作，拿它更新 schema 视图会把守卫带偏）。
-//
-// 压缩成初始 schema 时它随 RENAME COLUMN 的重放一起被删掉；ADD COLUMN 的重放同样需要它，
-// 所以在这里恢复。
 func migrateSQL(t *testing.T, path string, source []byte) []string {
 	t.Helper()
 	file, err := parser.ParseFile(token.NewFileSet(), path, source, 0)

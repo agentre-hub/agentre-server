@@ -9,7 +9,7 @@ import {
 import { createRoster } from "@/lib/rosterFetch";
 import type { IndexResponse, MirroredSession } from "@/pages/chat/chatRows";
 
-/** 新结果从最近活动的这么多条里挑（规格「首页 › 新结果」）。 */
+/** 新结果从最近活动的这么多条里挑。 */
 const RECENT_LIMIT = 50;
 
 /** 账号里最近活动的对话，不受对话页此刻的筛选与搜索影响。 */

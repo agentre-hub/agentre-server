@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// R4：同步版本号较大者胜。
+// 同步版本号较大者胜。
 func TestWins_GivenDifferentVersions_ThenHigherVersionWins(t *testing.T) {
 	newer := &SyncObject{Version: 9, OriginFingerprint: "fp-1"}
 	older := &SyncObject{Version: 8, OriginFingerprint: "fp-99"}
@@ -14,7 +14,7 @@ func TestWins_GivenDifferentVersions_ThenHigherVersionWins(t *testing.T) {
 	assert.False(t, older.Wins(newer))
 }
 
-// R4 的兜底：版本号相同时按来源设备标识打破平局。版本号取自账号级单调序列，
+// 兜底：版本号相同时按来源设备标识打破平局。版本号取自账号级单调序列，
 // 这一条实际上永不触发，但它保证任意两个版本都可比、任意到达顺序下结果相同。
 func TestWins_GivenEqualVersions_ThenSourceDeviceBreaksTie(t *testing.T) {
 	a := &SyncObject{Version: 9, OriginFingerprint: "fp-5"}

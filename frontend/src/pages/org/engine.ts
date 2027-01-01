@@ -1,6 +1,6 @@
 /**
- * 组织页「执行」栏与部门「成员默认引擎」在控制台这一侧的纯映射（规格 2026-11-25「成员与
- * 部门」）：呈现件在共享包（OrgEngineField / OrgExecConstraintField / OrgSkillGrants /
+ * 组织页「执行」栏与部门「成员默认引擎」在控制台这一侧的纯映射：呈现件在共享包（OrgEngineField /
+ * OrgExecConstraintField / OrgSkillGrants /
  * OrgMemberAvailability），这里只把 REST 载荷翻成它们要的视图。
  *
  * 继承链（成员 › 部门链 › 账号默认）的生效结果与「跟随」会落到哪份都由服务端算好随组织读
@@ -190,7 +190,7 @@ export function memberSkillGrantsOf(
 }
 
 /**
- * 强制开的授权包在哪些「能跑这名成员、且上报过技能包」的设备上没装（规格「执行」栏 2：
+ * 强制开的授权包在哪些「能跑这名成员、且上报过技能包」的设备上没装（「执行」栏的
  * 「<设备名> 未装」）。设备装了什么取 server 持久化的最后一份上报；没上报过的设备不下结论，
  * 跑不了的设备不派过去、也不提示——与桌面端 skill_svc.missingPacks 同一判据。
  */

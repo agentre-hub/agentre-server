@@ -71,7 +71,7 @@ func TestRemoveDeleteTodo_DeleteIsIdempotent(t *testing.T) {
 }
 
 // RemoveDeleteTodosByDevice 清掉挂在一台机器上的全部待办：设备被撤销之后那些删除
-// 指令永远执行不了（决策 7），留着没有意义。按账号 + 这台机器圈定，别的机器上
+// 指令永远执行不了，留着没有意义。按账号 + 这台机器圈定，别的机器上
 // 的待办一条都不能碰。
 func TestRemoveDeleteTodosByDevice_ClearsOnlyThatMachine(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)

@@ -1,14 +1,12 @@
-// Package release_svc 是「控制台的 latest 从哪来」这件事在服务端的落点（规格
-// 2026-09-03-client-upgrade-guidance「控制台呈现与 latest 来源」+ 决策 12、19）：
+// Package release_svc 是「控制台的 latest 从哪来」这件事在服务端的落点：
 // 定时向上游拉一次最新发布版本、写进跨副本共享的 Redis 缓存，浏览器再经一个只读端点
 // 读到同一份答案。
 //
-// 这一层刻意只做「最新版是多少」这一件事：不认设备、不写 devices.version、不改协议
-// ——那些各自属于别的任务（见规格 T8 的握手写回、T10 的设备卡呈现）。
+// 这一层刻意只做「最新版是多少」这一件事：不认设备、不写 devices.version、不改协议。
 //
 // 「不知道」是一等结果，不是错误的近似。拉取失败、配置被关闭、还没有过一次成功拉取，
 // 这三种情形在 Latest 这里折成同一个 found=false，调用方不需要也不能分辨是哪一种
-// ——决策 19 要求的是「拿不到就是拿不到」，不能借「没有值」冒充「已是最新」。
+// ——拿不到就是拿不到，不能借「没有值」冒充「已是最新」。
 package release_svc
 
 import (
@@ -24,7 +22,7 @@ import (
 )
 
 // cacheKey 是缓存在 Redis 里的唯一键。所有副本共享同一份：Pull 成功一次，所有副本的
-// Latest 立刻看到同一个答案（多副本下不重复拉取、缓存共享 —— 决策 12）。
+// Latest 立刻看到同一个答案（多副本下不重复拉取、缓存共享 ）。
 const cacheKey = "release:latest"
 
 // DefaultCacheTTL 是缺省的缓存存活时间。持续拉取失败会让它自然过期,端点因此在
@@ -43,14 +41,14 @@ type Latest struct {
 	FetchedAt time.Time `json:"fetched_at"`
 }
 
-// Upstream 是「去哪问最新发布版本号」这件事的窄接口。下载源可配置（决策 12：
-// 「内网部署可以指向自己的镜像」），因此实现被抽在这背后而不是写死在 Pull 里。
+// Upstream 是「去哪问最新发布版本号」这件事的窄接口。下载源可配置（「内网部署可以指向自己的镜
+// 像」），因此实现被抽在这背后而不是写死在 Pull 里。
 type Upstream interface {
 	LatestVersion(ctx context.Context) (string, error)
 }
 
-// releaseSettings 是 Pull 这一次要用的两个值：开不开、缓存多久。它们住在运行设置里
-// （规格 2026-12-03「设置」的版本检查三行），后台改完 10 秒内生效，因此每次拉取都
+// releaseSettings 是 Pull 这一次要用的两个值：开不开、缓存多久。它们住在运行设置里，
+// 后台改完 10 秒内生效，因此每次拉取都
 // 重新取一份，不在构造时定死。来源地址不在这里——那是上游实现每次现读的事。
 type releaseSettings struct {
 	enabled  bool

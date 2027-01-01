@@ -62,8 +62,6 @@ func TestPerKeyLimit_OverQuotaRejectsWithRetryAfter(t *testing.T) {
 	assert.NotContains(t, w.Body.String(), "reached")
 }
 
-// 这一条是这次换实现最容易翻掉的地方，也是原来完全没有测试守着的地方。
-//
 // 限流是防滥用不是鉴权：Redis 抖一下不该把正常用户挡在门外。cago 的 PeriodLimit
 // 把「被限流」和「Redis 故障」都从 Take 的 error 返回，两者只差一个 *httputils.Error
 // 的 Status——判错一次，Redis 一断线整条限流路径就从 fail-open 变成全站 429。
@@ -97,8 +95,8 @@ func TestPerKeyLimit_OutOfScopeRequestNeverConsultsTheLimiter(t *testing.T) {
 }
 
 // 配额是**每请求**从运行设置读的，不是建中间件时定死的：一条已经挂到路由上的限流
-// 中间件，在同一个计数窗口中途换了配额就按新值算，不需要重建路由（规格 2026-12-03
-// 决策 9）。这条用例走的是生产那条链路——真的 cago PeriodLimit + 真的 Redis 计数。
+// 中间件，在同一个计数窗口中途换了配额就按新值算，不需要重建路由。这条用例走的是生产那条链路——真的
+// cago PeriodLimit + 真的 Redis 计数。
 func TestPerKeyLimit_QuotaFollowsRuntimeSettingsWithoutRebuilding(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	testutils.Redis(t)

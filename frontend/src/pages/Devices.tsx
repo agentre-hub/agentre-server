@@ -163,9 +163,8 @@ const KIND_CLI = "cli";
 /**
  * 「最后在线」的相对形态。
  *
- * 此前这里是裸的 `toLocaleString()` —— 一串机器格式的年月日时分秒挤进一行 mono
- * 小字。全站其余各处（会话索引、状态横幅、总览、组织面详情头）早就是
- * `formatRelativeTime` + `title` 挂绝对时刻这一套，只有这一页没跟上。
+ * 与全站其余各处（会话索引、状态横幅、总览、组织面详情头）同一套：
+ * `formatRelativeTime` + `title` 挂绝对时刻。
  * 绝对时刻不丢，退到 title 上，见 lastActiveTitle。
  */
 function formatLastActive(ms: number, locale: string): string {
@@ -223,7 +222,7 @@ function useSessionCounts(
   fingerprint: string | null,
   active: boolean,
 ): SessionCounts | null {
-  // 设备页问的是「这台机器上有什么」：机器作用域的操作走 machine:（决策 11）。
+  // 设备页问的是「这台机器上有什么」：机器作用域的操作走 machine:。
   const { client, relayState } = useRelayChannel(
     fingerprint ? machineTarget(fingerprint) : null,
   );
@@ -233,7 +232,7 @@ function useSessionCounts(
     (alive) => {
       if (!active || !client || relayState !== "connected") return;
       // 问三个数,而不是把整份清单拉过来自己数:那台机器上可能有几千条对话,为了
-      // 卡片上这三个数字把它们全搬过线,正是设备页展开一下就卡住的原因。
+      // 卡片上这三个数字把它们全搬过线,设备页展开一下就会卡住。
       client
         .request(rpcMethods.sessionCounts, {})
         .then((raw) => {
@@ -250,19 +249,18 @@ function useSessionCounts(
 
 /**
  * 设备行展开的详情：agentred 列「能跑的 Agent」（带档位）、「已配置的项目」与
- * 「对话」一节（R4 下钻入口，mockup 帧 47）；桌面端列项目。
+ * 「对话」一节（下钻入口）；桌面端列项目。
  * 对话一节：两类目标复用同形入口 —— 在线给「查看这台机器 / 这个桌面端的对话」；
  * 不可达时 agentred 保留既有离线措辞，桌面端明确说明 Agentre App 没有运行并提示打开它。
- * 会话计数由外层 useSessionCounts 提供，这里不再各自连一次中继。
+ * 会话计数由外层 useSessionCounts 提供，这里不各自连一次中继。
  *
- * 只渲染真实数据；N1/N2 旁白（「只显示是否配置」「Agent 属于账号」）不进入产品。
+ * 只渲染真实数据；「只显示是否配置」「Agent 属于账号」这类旁白不进入产品。
  */
 /**
- * 设备行的「更多操作」（规格 2026-08-22 E 段）。
+ * 设备行的「更多操作」。
  *
  * 宽屏与窄屏两处行布局各要一个，形状完全一样——立在这里而不是把同一段 Radix
- * 组合贴两遍。菜单本身归共享包：视口封顶、内部可滚、贴边翻转、键盘语义都由它给，
- * 此前本站那份手写实现这四样一样都没有。
+ * 组合贴两遍。菜单本身归共享包：视口封顶、内部可滚、贴边翻转、键盘语义都由它给。
  */
 function DeviceRowMenu({
   id,
@@ -279,7 +277,7 @@ function DeviceRowMenu({
   touch?: boolean;
 }) {
   const { t } = useTranslation();
-  // 手机上它是浮层：系统返回先关菜单、停在原页（D1）。
+  // 手机上它是浮层：系统返回先关菜单、停在原页。
   const menu = useBackDismissOpen();
   return (
     <DropdownMenu {...menu}>
@@ -321,7 +319,7 @@ function DeviceRowMenu({
 /**
  * 设备列表首屏的骨架。
  *
- * 它取代的是一行 `common.loading`。那行字有两个问题：**不占位置**——加载期间动作行、
+ * 不用一行 `common.loading`。那行字有两个问题：**不占位置**——加载期间动作行、
  * 引导、顶栏计数全都不渲染，数据落地时一次性把内容顶下去；以及它和「这个账号一台
  * 设备都没有」看起来差不多。骨架按真实卡片的构成摆，占的正是最终布局的位置。
  *
@@ -524,7 +522,7 @@ function DeviceExpandDetail({
         </div>
       )}
       {/*
-        端口转发（规格 2026-09-09 决策 11）：外框归本仓，与「对话」那一节同形
+        端口转发：外框归本仓，与「对话」那一节同形
         （同一段留白间距）；标题与行的渲染归共享包。两类设备都答得出
         portForward.*（wire 的 host contract 同时列进 desktop 与 agentred），
         所以入口与「对话」同一条判定。
@@ -559,10 +557,10 @@ function DeviceIcon({
 }
 
 /**
- * 桌面宽度下一台设备的行（Q6qgs4/Ukz7i）：状态点 + 设备图标 + 名 + 类型 chip +
+ * 桌面宽度下一台设备的行：状态点 + 设备图标 + 名 + 类型 chip +
  * 状态标记 + 副行（Meta · 项目/对话总结）+ 可展开详情 + 行级菜单。手机另是一棵树：
  * 列表行见 MobileDeviceRow，详情见 MobileDeviceDetail。接单开关、并发负载条等无真实
- * 能力的控件不渲染（也不以禁用开关冒充）。撤销进入行级更多菜单，常驻危险说明卡已删除。
+ * 能力的控件不渲染（也不以禁用开关冒充）。撤销在行级更多菜单里。
  */
 function DeviceRow({
   d,
@@ -588,7 +586,7 @@ function DeviceRow({
   onRevoke: () => void;
   detailState: { loading: boolean; error: unknown; data: DeviceDetail | null };
   onRetryDetail: () => void;
-  /** 服务端缓存的最新发布版本；空串 = 不知道，此时卡上不下任何判断（决策 12/19）。 */
+  /** 服务端缓存的最新发布版本；空串 = 不知道，此时卡上不下任何判断。 */
   latest: string;
   /** 升级轮询取到的新清单：回填给页面，卡上的版本因此跟着变。 */
   onDevices: (devices: DeviceItem[]) => void;
@@ -623,13 +621,13 @@ function DeviceRow({
   const versionState = deviceVersionState(d, latest);
 
   // 版本位上画的是判定之后的说法：开发构建如实说是开发构建，而不是它自称的那个
-  // 不可比的版本号（决策 5）。非 agentred 的行没有这项判定，原样显示自报版本。
+  // 不可比的版本号。非 agentred 的行没有这项判定，原样显示自报版本。
   const versionText = isAgentred
     ? deviceVersionText(versionState, t)
     : d.version;
   // 在线的行不说时间。在线徽标来自中继的 Redis 在线登记（30 秒 TTL），而
   // `last_seen_at` 是中继保持连接期间根本不刷新的库字段——两个事实无条件并排拼在
-  // 一起，实测就成了「在线 · linux · 0.1.0 · 1小时前」这种自相矛盾的副行。在线这件事
+  // 一起，就成了「在线 · linux · 0.1.0 · 1小时前」这种自相矛盾的副行。在线这件事
   // 状态点和徽标已经说完了；「上次活跃」只在它不在线、那个时刻真的是最后一次见到它
   // 的时候才有意义。
   //
@@ -652,7 +650,7 @@ function DeviceRow({
       className="gap-0 rounded-lg bg-field-fill py-4"
       data-testid={`device-row-${d.id}`}
     >
-      {/* 标题行（Q6qgs4 R1）：状态点 + 设备图标 + 名 + 类型 chip + 状态标记 */}
+      {/* 标题行：状态点 + 设备图标 + 名 + 类型 chip + 状态标记 */}
       <div className="flex items-center gap-3 px-5">
         <span
           aria-hidden="true"
@@ -701,7 +699,7 @@ function DeviceRow({
           />
         )}
       </div>
-      {/* 副行（Q6qgs4 R2）：Meta · 项目/对话在跑（有数据才显示） */}
+      {/* 副行：Meta · 项目/对话在跑（有数据才显示） */}
       <div className="flex flex-wrap items-center gap-x-2 px-5 pt-1.5">
         <span
           data-testid="device-meta"
@@ -795,7 +793,7 @@ function DispatchDeviceRow({
   );
   const isAgentred = d.kind === KIND_AGENTRED;
   const versionState = deviceVersionState(d, latest);
-  // 版本位上画的是判定之后的说法（开发构建如实说是开发构建，决策 5）；桌面端原样显示自报版本。
+  // 版本位上画的是判定之后的说法（开发构建如实说是开发构建）；桌面端原样显示自报版本。
   const version = isAgentred ? deviceVersionText(versionState, t) : d.version;
   const detail = detailState.data;
   // 项目数与对话在跑数缺一就不渲染这一段 —— 不编数字。
@@ -868,9 +866,9 @@ function isOnline(d: DeviceItem): boolean {
 }
 
 /**
- * 手机列表的一行（规格 2026-11-05「设备 · 列表」）：图标方框 + 名字，下一行把状态
+ * 手机列表的一行：图标方框 + 名字，下一行把状态
  * 写成字——「在线 · 版本 · 可以升级」/「Agentre 没有运行 · 几小时前」。整行是进入
- * 详情页的链接，不再原地展开；改名、解除授权在详情页头的菜单里。
+ * 详情页的链接，不原地展开；改名、解除授权在详情页头的菜单里。
  */
 function MobileDeviceRow({
   d,
@@ -990,8 +988,8 @@ const DETAIL_ROW =
   "flex min-h-11 items-center gap-3 bg-field-fill px-4 py-3 text-sm";
 
 /**
- * 手机设备详情页（规格 2026-11-05「设备 · 详情」，决策 15）：点列表一行逐层进入，
- * 取代原地展开。页头返回 + 名字 + 状态行 + 行菜单；可以升级（或版本不合）时顶部一行
+ * 手机设备详情页：点列表一行逐层进入。页头返回 + 名字 + 状态行 + 行菜单；可以升级（或版本不合）
+ * 时顶部一行
  * 升级动作；下面分组列出这台机器上的对话、能跑的 Agent、项目；端口转发取不到时是
  * 失败行（`DevicePortForward` 里那条 describeFailure + 复制诊断信息）。
  *
@@ -1265,9 +1263,9 @@ export default function Devices() {
   const { t: uiT } = useUiTranslation();
   const locale = i18n.language;
   const isMobile = useIsMobile();
-  // 手机上点一行进入的那台（规格 2026-11-05 决策 15）；桌面宽度下不用它。
+  // 手机上点一行进入的那台；桌面宽度下不用它。
   const { deviceId } = useParams<{ deviceId?: string }>();
-  // 最新发布版本来自服务端自己的只读端点（决策 12）：一页问一次，各行共用同一个
+  // 最新发布版本来自服务端自己的只读端点：一页问一次，各行共用同一个
   // 答案 —— 每行各问一次等于把「不知道」这件事问上 N 遍。
   const latest = useLatestRelease();
   const unstableStrip = useUnstableStrip();
@@ -1284,13 +1282,13 @@ export default function Devices() {
   const [renameError, setRenameError] = useState<string | null>(null);
   const [renameSubmitting, setRenameSubmitting] = useState(false);
   const renameInputRef = useRef<HTMLInputElement>(null);
-  // 两个确认框在手机上都是浮层：系统返回先关它、停在原页（D1）。
+  // 两个确认框在手机上都是浮层：系统返回先关它、停在原页。
   useBackDismiss(renaming !== null, () => {
     setRenameError(null);
     setRenaming(null);
   });
   // Radix 打开时把焦点给第一个可聚焦元素（页头的 ✕），autoFocus 抢不过它；
-  // 等它落定后再把焦点拿回输入框（I23）。
+  // 等它落定后再把焦点拿回输入框。
   useEffect(() => {
     if (!renaming) return;
     const id = requestAnimationFrame(() => renameInputRef.current?.focus());
@@ -1331,8 +1329,8 @@ export default function Devices() {
     >
   >({});
 
-  // 参与派发的设备（桌面端与 agentred）按账号设备顺序列，带标签与最后一份上报（规格
-  // 2026-11-25「设备页」）。顺序读不到（null）时退回设备清单的次序、不给排序——行照样能
+  // 参与派发的设备（桌面端与 agentred）按账号设备顺序列，带标签与最后一份上报。顺序读不到（null）时
+  // 退回设备清单的次序、不给排序——行照样能
   // 看能管，只是这一次排不了。
   const [prefs, setPrefs] = useState<DevicePref[] | null>(null);
   const [facts, setFacts] = useState<DeviceFactsItem[]>([]);
@@ -1408,7 +1406,7 @@ export default function Devices() {
       .finally(() => setRetrying(false));
   }
 
-  // 列表此前只在挂载时取一次：一台机器上线要整页刷新或者切走再切回来才看得到。
+  // 列表不能只在挂载时取一次：那样一台机器上线要整页刷新或者切走再切回来才看得到。
   // 只订在线态那一类信号——组织架构改了、别人发了条消息，都与这一页无关。
   //
   // 行展开的详情不跟着重取：那是按行缓存的、展开时才拉的东西（见 toggleExpand），
@@ -1653,12 +1651,11 @@ export default function Devices() {
   // 上面那条错误提示是此刻唯一诚实的内容。
   const listKnown = !loading && !(loadError !== null && devices.length === 0);
   const noDevices = listKnown && devices.length === 0;
-  // 一台都没有时，引导不是「展开态」而是这一页此刻的全部内容：默认展开且不给收起，
-  // 它取代的正是原来那句孤立的「还没有任何设备。」。
+  // 一台都没有时，引导不是「展开态」而是这一页此刻的全部内容：默认展开且不给收起。
   const guideOpen = listKnown && (noDevices || guideRequested);
 
   /**
-   * 列表取数失败：原位一句 + 44px「重试」（规格 G1）。说什么经分类、原文不上屏（W5）；
+   * 列表取数失败：原位一句 + 44px「重试」。说什么经分类、原文不上屏；
    * 重试在途时键停住，第二次也失败时用户才分得清自己没点空。
    */
   const listError =
@@ -1728,7 +1725,7 @@ export default function Devices() {
 
       {/* 撤销确认：由行级菜单进入；失败保留上下文显示真实错误，成功刷新真实状态 */}
       {isMobile ? (
-        // 手机：底部确认 sheet，危险键在上、44px 满宽堆叠（F3）；返回即取消。
+        // 手机：底部确认 sheet，危险键在上、44px 满宽堆叠；返回即取消。
         <ConfirmSheet
           open={!!revoking}
           title={t("device.manage.revokeConfirmTitleNamed", {
@@ -1838,7 +1835,7 @@ export default function Devices() {
   return (
     <AppShell title={t("nav.devices")}>
       <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-5">
-        {/* 设备行列表（桌面宽度；不再有右列常驻撤销说明卡） */}
+        {/* 设备行列表（桌面宽度） */}
         <div className="flex min-w-0 flex-1 flex-col gap-2.5">
           {listError}
 
@@ -1959,7 +1956,7 @@ export default function Devices() {
   );
 
   /**
-   * 手机形态（规格 2026-11-05「设备」）：在线 / 离线分组的列表 → 独立详情页；
+   * 手机形态：在线 / 离线分组的列表 → 独立详情页；
    * 「添加设备」是盖住列表的整屏三步。三者都是这一个 Devices 实例（/devices/:deviceId?），
    * 来回切换不重拉列表。
    */
@@ -1998,7 +1995,7 @@ export default function Devices() {
     if (guideOpen && !noDevices) {
       return (
         // 整屏：页头由指引自己画（✕ · 添加设备），钉在滚动区外；flush 让它不落进主区
-        // 内边距（此前 immersive 的上内边距是 0，页头的 -mt-2 把 ✕ 顶出了屏幕）。
+        // 内边距（immersive 的上内边距是 0，页头的 -mt-2 会把 ✕ 顶出屏幕）。
         <AppShell
           ownHeader
           flush

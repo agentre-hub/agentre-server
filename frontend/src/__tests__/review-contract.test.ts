@@ -158,7 +158,7 @@ function installApi(override?: (path: string, init?: RequestInit) => unknown) {
   });
 }
 
-describe("reviewPorts 真实契约回归测试（items 1-15）", () => {
+describe("reviewPorts 真实契约回归测试", () => {
   beforeEach(() => {
     resetMessageQueues();
     vi.clearAllMocks();

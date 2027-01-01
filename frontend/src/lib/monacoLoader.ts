@@ -1,7 +1,7 @@
 import type { MonacoNS } from "@agentre-hub/agentre-ui";
 
 /**
- * 控制台这一侧唯一触碰真实 Monaco 的模块（规格 2026-09-08 决策 6）。
+ * 控制台这一侧唯一触碰真实 Monaco 的模块。
  *
  * 真实 monaco 走**动态 import**：懒加载成独立 chunk，不进首屏包 —— 控制台首屏
  * 不该为一个用户可能根本不点的预览付出这个体积。worker 环境同样动态引入（它靠

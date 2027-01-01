@@ -29,7 +29,7 @@ import (
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
-// 规格 2026-11-30「加密密钥」：启动时先检查全部密文（墓碑也算），有一处密钥配错就失败、
+// 启动时先检查全部密文（墓碑也算），有一处密钥配错就失败、
 // 一个字节都不改；检查通过后把旧密钥的内容换成当前密钥，再确认还有没有用着旧密钥的。
 
 // 测试里轮换的三把密钥：oldKey → newKey，strangerKey 从没配置过。

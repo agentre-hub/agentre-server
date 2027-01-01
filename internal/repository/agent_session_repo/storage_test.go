@@ -12,8 +12,8 @@ import (
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
-// 保存的对话占用 = 属于「已保存名单」的那些对话的帧载荷字节（规格 2026-12-03「账号」
-// 「用量」）。帧表里可能有没进名单的对话，JOIN agent_session_saves 把它们排除在外。
+// 保存的对话占用 = 属于「已保存名单」的那些对话的帧载荷字节。帧表里可能有没进名单的对话，JOIN
+// agent_session_saves 把它们排除在外。
 const savedBytesSQL = "SELECT f.user_id AS user_id, COALESCE(SUM(LENGTH(f.payload)),0) AS bytes " +
 	"FROM agent_session_durable_frames AS f " +
 	"JOIN agent_session_saves AS s ON s.user_id = f.user_id AND s.conversation_id = f.conversation_id " +
@@ -54,7 +54,7 @@ func TestSavedSessionBytesByUsers_QueryError(t *testing.T) {
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
-// 用量页的全站口径：保存名单 JOIN 帧之后按账号分组，不再传账号名单；
+// 用量页的全站口径：保存名单 JOIN 帧之后按账号分组，不传账号名单；
 // 条数是一条 COUNT，不把名单读回来。
 const savedBytesAllUsersSQL = "SELECT f.user_id AS user_id, COALESCE(SUM(LENGTH(f.payload)),0) AS bytes " +
 	"FROM agent_session_durable_frames AS f " +
@@ -115,7 +115,7 @@ func TestSavedSessionCountAll_QueryError(t *testing.T) {
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
-// 「占用最多的账号」每一行的保存的对话条数（规格 2026-12-03「用量」：保存的对话是
+// 「占用最多的账号」每一行的保存的对话条数（保存的对话是
 // 条数与大小）：只数排行里那几个账号的保存名单，按账号分组。
 const savedCountsByUsersSQL = "SELECT user_id, COUNT(*) AS n FROM agent_session_saves " +
 	"WHERE user_id IN (?,?) GROUP BY user_id"

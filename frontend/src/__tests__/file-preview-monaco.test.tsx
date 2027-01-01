@@ -9,7 +9,7 @@ import SessionFilePreviewColumn from "@/components/session/SessionFilePreviewCol
 import "@/i18n";
 
 /**
- * Monaco 在控制台里是**懒加载**的（规格 2026-09-08 决策 6）：那几 MB 只在用户
+ * Monaco 在控制台里是**懒加载**的：那几 MB 只在用户
  * 真的点开一个要它渲染的文件时才拉。
  *
  * 打桩打在装载器上，测的是**闸门**——什么时候拉、什么时候一次都不拉。语言表与

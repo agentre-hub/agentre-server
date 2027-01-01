@@ -134,8 +134,7 @@ export function passkeyOrigin(): string {
  * `WebAuthn.addVirtualAuthenticator` 注入），只有 Chromium 支持这条 CDP 域。
  * 可发现凭证 + 用户验证都置真，让 navigator.credentials.create()/get() 不经过
  * 任何系统弹窗自动完成——真实认证器（Touch ID、安全钥匙、跨设备扫码）没有这条路，
- * 无法自动化，留给收尾时的一次真机手动核对（docs/specs/2026-08-18-account-security.md
- * 「Testing decisions」）。
+ * 无法自动化，只能真机手动核对。
  */
 export async function addVirtualAuthenticator(
   context: BrowserContext,

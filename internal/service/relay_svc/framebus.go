@@ -60,7 +60,6 @@ type FrameWriter interface {
 }
 
 // AttachmentForwarder 是可将本地 websocket 附到帧总线的 Forwarder 扩展。
-// Forwarder 本身保持任务 10 定义的构造边界不变。
 type AttachmentForwarder interface {
 	Attach(ctx context.Context, target Route, peer Peer, channelID string, writer FrameWriter) (func(), error)
 	// AnnounceDaemonGone 宣告 target.ConnID 那条 daemon 连接没了，见 framebus_gone.go。
@@ -607,7 +606,7 @@ const consumerOutageEscalation = 5
 // consumerRetryDelay 是消费循环的重连退避阶梯:抖动通常是秒级的,上限压在
 // deliveryWaitTimeout 以内,恢复后最多耽误一个投递窗口。
 //
-// 封顶判据取 max/2 —— 与本轮另外两处退避(HubLink.backoff、daemon 的
+// 封顶判据取 max/2 —— 与另外两处退避(HubLink.backoff、daemon 的
 // defaultRefreshBackoff)同一形状。写成 `delay >= max` 会在翻倍**之前**判断,
 // 于是 failures=5 交出 1600ms(越过自己声明的 1s 上限),failures=6 又回落到
 // 1000ms:阶梯既超限又不单调。
@@ -958,8 +957,7 @@ func decodeFrame(values map[string]any) (Peer, string, int, []byte, string, stri
 // 连接也没断,它只是再也办不成事,只能靠刷新整页换一条新的。
 //
 // 带上 ConnID 之后,换链路即判死:投不出去 → ErrForwardFailed → clientChannels.fail
-// 关掉那一条通道,客户端据此重开。常驻镜像一直是自己比 DaemonConnID 才躲开这件事
-// (mirror_svc.follower.keepalive),现在这条纪律落在总线里,每条通道都受它保护。
+// 关掉那一条通道,客户端据此重开。这条纪律落在总线里,每条通道都受它保护。
 func streamKey(route Route) string {
 	return fmt.Sprintf("relay:frames:%d:%s:%s:%s", route.AccountID,
 		base64.RawURLEncoding.EncodeToString([]byte(route.Fingerprint)),

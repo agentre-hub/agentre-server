@@ -22,7 +22,7 @@ import (
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
-// 控制台的会话 ↔ 任务关联（规格 2026-12-22-app-panels「关联」）：列出、关联已有任务、新建并
+// 控制台的会话 ↔ 任务关联：列出、关联已有任务、新建并
 // 关联、取消。只有保存在当前账号里的会话能关联。
 
 func sessionLinkRow(syncID, conversationID, issueSyncID string) *sync_entity.SyncObject {

@@ -114,7 +114,7 @@ func TestTranscript_GivenLimitAboveMax_ThenClamped(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// ─── 反向读：一页的量按预算定（规格 2026-08-21-transcript-tail-loading 决策 7）──
+// ─── 反向读：一页的量按预算定──
 
 // frame 造一条镜像行。
 func frame(seq int64, kind, text string) *agent_session_entity.DurableFrame {
@@ -223,7 +223,7 @@ func TestTranscriptTail_WholeConversationFitsInOnePage(t *testing.T) {
 	assert.EqualValues(t, 1, page.OldestSeq)
 }
 
-// **四个数按原始行算，不按投影后剩几条**（规格的 Hard invariant）：窗口最新那条
+// **四个数按原始行算，不按投影后剩几条**：窗口最新那条
 // 被投影丢掉时，Cursor 仍然是它的 seq。取投影后的最大 seq 会让调用方预置的中继
 // 游标停在它前面，此后每条实时帧都被判成跳号丢光。
 func TestTranscriptTail_CursorCountsRawRowsNotProjectedOnes(t *testing.T) {
@@ -327,8 +327,7 @@ func TestTranscript_CarriesEachFramesCreatetime(t *testing.T) {
 // Given 一页里夹着一条解不开的帧；When 翻这一页；Then 请求照常成功，解不开的那条
 // 以 durable.undecodable 出场，它前后的帧一条不少。
 //
-// 从前这里是 `return TranscriptPage{}, err`：一条坏帧把**整条对话的详情页**变成一次
-// 请求错误。坏的是一帧，不该由整页来赔。
+// 坏的是一帧，不该由整页来赔。
 func TestTranscript_GivenAnUndecodableFrame_KeepsTheRestOfThePage(t *testing.T) {
 	ctx, _, mFrame, _, svc := setupMirrorReadTest(t)
 	broken := &agent_session_entity.DurableFrame{Seq: 7, Payload: "\xff\xfe\xfd"}

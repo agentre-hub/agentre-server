@@ -15,7 +15,7 @@ import (
 
 // Follow 必须是一条语句：一条 INSERT，命中 uk_agent_session_saves_identity
 // (user_id, conversation_id) 时什么都不改。重复关注（同账号、同一目标会话）是
-// no-op，由数据库原子裁决：不新增行、也不重置首次关注时间——R12「关注幂等」在
+// no-op，由数据库原子裁决：不新增行、也不重置首次关注时间——「关注幂等」在
 // 数据层的落点。这里用 0 行受影响的结果模拟「已关注」的那次重复请求。
 func TestFollow_SingleStatementOnConflictDoNothing(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
@@ -39,7 +39,7 @@ func TestFollow_SingleStatementOnConflictDoNothing(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-// Unfollow 是一条 DELETE：从未关注 / 已取消时删不到行，仍是成功——R12「取消幂等」。
+// Unfollow 是一条 DELETE：从未关注 / 已取消时删不到行，仍是成功。
 func TestUnfollow_DeleteIsIdempotent(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	r := NewSave()
@@ -54,12 +54,12 @@ func TestUnfollow_DeleteIsIdempotent(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-// ListByUser 只按账号过滤：名单属于账号，不属于某一台设备或某一个浏览器（R14）。
-// 不按在线态过滤——机器离线时该条仍在名单里（R13）。
+// ListByUser 只按账号过滤：名单属于账号，不属于某一台设备或某一个浏览器。
+// 不按在线态过滤——机器离线时该条仍在名单里。
 //
-// 不再钉排序：调用方要么按机器分组（savedByMachine）、要么当集合比较
-// （sameSavedSet），没有谁依赖返回顺序（决策 8）。SQL 里也不该再有 ORDER BY——
-// 那是一次全账号扫描后的 filesort，真库上 4750 行要 5.51ms，而没人读它排出来的序。
+// 不钉排序：调用方要么按机器分组（savedByMachine）、要么当集合比较
+// （sameSavedSet），没有谁依赖返回顺序。SQL 里也不该有 ORDER BY——
+// 那是一次全账号扫描后的 filesort，而没人读它排出来的序。
 func TestListByUser_AccountScoped(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	r := NewSave()
@@ -82,7 +82,7 @@ func TestListByUser_AccountScoped(t *testing.T) {
 }
 
 // CountByUser 数出账号保存名单的条数，供设置页「已保存对话数」那一个数字用——
-// 不该为了数数把整张名单读回来（要求 9）。
+// 不该为了数数把整张名单读回来。
 func TestCountByUser_CountsOnly(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	r := NewSave()
@@ -113,7 +113,7 @@ func TestCountByUser_PropagatesError(t *testing.T) {
 
 // ListConversationIDsByMachine 只取一台机器上的对话 id，走
 // idx_agent_session_saves_machine(user_id, device_fingerprint)——镜像巡检按机器
-// 取范围时不该读整个账号的保存名单（要求 9）。
+// 取范围时不该读整个账号的保存名单。
 func TestListConversationIDsByMachine_ScopedToOneMachine(t *testing.T) {
 	ctx, _, mock := hubtest.Database(t)
 	r := NewSave()

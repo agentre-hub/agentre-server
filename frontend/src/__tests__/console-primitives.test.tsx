@@ -1,14 +1,13 @@
 /**
- * 共享控制台基础组件（task 1，正式 Pencil 组件 ZC7pI/A6Z3k/zF5jv/
- * IhldU 统计卡提炼）。
+ * 共享控制台基础组件。
  *
- * 这些组件是全轮共享视觉基础：后续页面只消费其 API，不允许复制其尺寸、
+ * 这些组件是共享视觉基础：后续页面只消费其 API，不允许复制其尺寸、
  * 状态颜色、字阶或交互语义。本测试固定：
  *   - 尺寸：NavItem h-[34px]、TabBar 内容 52px + 安全区、StatusMark 圆角胶囊、
  *     Metric value text-[23px]、EmptyState 62px 图标圈；
  *   - 状态：active/inactive、tone（StatusMark）；
  *   - 真实动作边界：行级菜单已归共享包，
- *     它的语义钉在 `row-actions-menu.test.tsx`（规格 2026-08-22 E 段）；
+ *     它的语义钉在 `row-actions-menu.test.tsx`；
  *   - 旁白不得成为组件：渲染任意共享组件都不应带出设计旁白文案。
  */
 import { statusConfig } from "@agentre-hub/agentre-ui";
@@ -32,7 +31,7 @@ import {
 } from "@/components/console";
 
 /**
- * 设计旁白清单（spec「视觉真源与旁白判定」明确排除的文案）。组件与 locale
+ * 设计旁白清单：只属于设计稿、不该上屏的文案。组件与 locale
  * 都不得出现；测试里渲染共享组件后扫一遍 textContent，守住「旁白不得成为组件」。
  */
 const BANNED_NARRATION = [
@@ -78,14 +77,13 @@ describe("StatusMark（zF5jv）", () => {
   /**
    * 类名必须**取自**共享包的 `statusConfig`，不是照着它抄一份。
    *
-   * 这条用例此前钉的是本站手抄的那份映射，四档全部与包不一致 —— 而且错在
-   * 同一处：把**点**的颜色当**文字**颜色用了。浅色下 running 是 #10b981 压
+   * 手抄最容易错在把**点**的颜色当**文字**颜色用：浅色下 running 是 #10b981 压
    * #ecfdf5，对比度 2.41:1；waiting 是 #f59e0b 压 #fffbeb，2.07:1，都远低于
    * WCAG AA 正文要求的 4.5:1。`--status-*-text` 这一档 token 存在的全部理由
-   * 就是「在 `-bg` 上当文字用」（包里是 5.21 / 4.84），本站没用它。
+   * 就是「在 `-bg` 上当文字用」（包里是 5.21 / 4.84）。
    *
-   * 深色下 `-text` 与基色同值，所以这个缺陷只在浅色里显形 —— 这也是它能一直
-   * 躺着的原因。断言直接读包的值而不是写字面量：包再改一次，本站跟着走。
+   * 深色下 `-text` 与基色同值，这种错只在浅色里显形。断言直接读包的值而不是写
+   * 字面量：包再改一次，本站跟着走。
    */
   it.each(["running", "waiting", "idle", "error"] as const)(
     "tone=%s → 胶囊与点的类名都来自包的 statusConfig",
@@ -101,7 +99,7 @@ describe("StatusMark（zF5jv）", () => {
       }
 
       // 点用 dotClassName（亮色信号），文字用 pillClassName 里的深色 —— 两者
-      // 刻意不同色。此前点是 bg-current，于是跟着文字一起错。
+      // 刻意不同色，点不能用 bg-current 跟着文字走。
       const dot = container.querySelector(
         'span[aria-hidden="true"]',
       ) as HTMLElement;
@@ -149,7 +147,7 @@ describe("Metric（IhldU 统计卡）", () => {
   });
 });
 
-describe("EmptyState（正式空态画板）", () => {
+describe("EmptyState", () => {
   it("渲染 62px 图标圈 + 标题 + 正文 + 可选动作；图标装饰", () => {
     const { container } = render(
       <EmptyState
@@ -213,9 +211,9 @@ describe("ConsoleNavItem（ZC7pI）", () => {
   }
 
   it("渲染为指向 to 的链接，尺寸 h-[34px]、图标 size-[17px]", () => {
-    const { container } = renderNav({ route: "/overview" });
+    const { container } = renderNav({ route: "/home" });
     const link = screen.getByRole("link", { name: "Overview" }) as HTMLElement;
-    expect(link.getAttribute("href")).toBe("/overview");
+    expect(link.getAttribute("href")).toBe("/home");
     expect(link.className).toContain("h-[34px]");
     // jsdom 里 SVG 的 className 是 SVGAnimatedString，用 class 属性断言。
     expect(
@@ -225,7 +223,7 @@ describe("ConsoleNavItem（ZC7pI）", () => {
   });
 
   it("当前路由命中 active：外框上的抬起面 + aria-current=page", () => {
-    renderNav({ route: "/overview" });
+    renderNav({ route: "/home" });
     const link = screen.getByRole("link", { name: "Overview" });
     expect(link.getAttribute("aria-current")).toBe("page");
     expect(link.className).toContain("bg-raised");
@@ -234,7 +232,7 @@ describe("ConsoleNavItem（ZC7pI）", () => {
   });
 
   it("未命中路由用 muted 文字，悬停用外框那一档提亮", () => {
-    renderNav({ route: "/chat", to: "/overview" });
+    renderNav({ route: "/chat", to: "/home" });
     const link = screen.getByRole("link", { name: "Overview" });
     expect(link.getAttribute("aria-current")).toBeNull();
     expect(link.className).toContain("text-muted-foreground");
@@ -283,7 +281,7 @@ describe("ConsoleNavItem（ZC7pI）", () => {
     expect(link.className).toContain("justify-center");
     expect(link.className).not.toContain("px-2.5");
     expect(within(link).getByText("Overview").className).toContain("sr-only");
-    // meta 不再占一行，改由悬浮说明承接。
+    // meta 不占一行，由悬浮说明承接。
     expect(screen.queryByText("2/3")).toBeNull();
     fireEvent.focus(link);
     expect(screen.getByRole("tooltip").textContent).toBe("Overview 2/3");
@@ -291,7 +289,7 @@ describe("ConsoleNavItem（ZC7pI）", () => {
 
   /*
     图标栏上的 11 个图标光看认不全，名字得一停就出来。浏览器自带的 title 要等
-    近一秒，而且样式不由我们定；换成共享包的 Tooltip，不等待。
+    近一秒，而且样式不由我们定；用共享包的 Tooltip，不等待。
   */
   describe("collapsed 的悬浮说明", () => {
     afterEach(() => vi.useRealTimers());
@@ -303,7 +301,7 @@ describe("ConsoleNavItem（ZC7pI）", () => {
 
     it("鼠标一停就显示名称，不等浏览器自带提示的那一下", () => {
       vi.useFakeTimers();
-      renderNav({ route: "/chat", to: "/overview", collapsed: true });
+      renderNav({ route: "/chat", to: "/home", collapsed: true });
       const link = screen.getByRole("link", { name: "Overview" });
       expect(screen.queryByRole("tooltip")).toBeNull();
 
@@ -331,7 +329,7 @@ describe("ConsoleNavItem（ZC7pI）", () => {
     });
 
     it("选中态照旧：包了一层说明不影响 active 的样式与 aria-current", () => {
-      renderNav({ route: "/overview", collapsed: true });
+      renderNav({ route: "/home", collapsed: true });
       const link = screen.getByRole("link", { name: "Overview" });
       expect(link.getAttribute("aria-current")).toBe("page");
       expect(link.className).toContain("bg-raised");
@@ -339,7 +337,7 @@ describe("ConsoleNavItem（ZC7pI）", () => {
 
     it("展开时不弹：文案就在旁边", () => {
       vi.useFakeTimers();
-      renderNav({ route: "/chat", to: "/overview" });
+      renderNav({ route: "/chat", to: "/home" });
       hover(screen.getByRole("link", { name: "Overview" }));
       expect(screen.queryByRole("tooltip")).toBeNull();
     });
@@ -366,12 +364,9 @@ describe("ConsoleNavItem（ZC7pI）", () => {
 
 /**
  * 索引栏里的空态与页面级 EmptyState 是两件事：后者是一整块面板没内容（62px 图标圈、
- * 18px 粗标题），前者是一条**窄栏**里当前这一屏筛空了。此前三处索引空态各画各的
- * ——组织面的「未找到 Agent」是整栏垂直居中的一句 mono 小字，同一个面板下面的
- * 「还没有任何部门」却是顶端的虚线卡片，会话索引又是第三种（裸图标 + 一行灰字 +
- * 一个手搓的 border 按钮）。同一个信息层级三种形，这是「一个概念一个实现」的反例。
+ * 18px 粗标题），前者是一条**窄栏**里当前这一屏筛空了。
  *
- * InlineEmpty 把它们收成一种：虚线卡片、顶端对齐、图标 + 标题 + 正文 + 一条回程。
+ * 各处索引空态都用 InlineEmpty 这一种：虚线卡片、顶端对齐、图标 + 标题 + 正文 + 一条回程。
  */
 describe("InlineEmpty（索引栏内空态）", () => {
   it("填充块 + 顶端对齐：不画虚线框，也不把一句话吊在整栏正中", () => {
@@ -409,7 +404,7 @@ describe("InlineEmpty（索引栏内空态）", () => {
 });
 
 /**
- * 卡片读失败（规格 W5「各 loadError 调用方」）：一句分类后的事实句 + 分类给的出口 +
+ * 卡片读失败：一句分类后的事实句 + 分类给的出口 +
  * 「复制诊断信息」；原文与服务端恒为中文的 msg 都不上屏。
  */
 describe("CardLoadError", () => {

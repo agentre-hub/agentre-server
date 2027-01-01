@@ -210,7 +210,7 @@ func (a *Auth) Me(c *gin.Context, _ *api.MeRequest) (*api.MeResponse, error) {
 
 // githubAccountErrRedirect 把 user_svc.FindOrCreateFromGithub 在「账号这条路自己的
 // 裁决」上返回的错误映射成 /login?err= 重定向目标：账号被封禁，以及这条登录本来要建
-// 一个新账号、却被注册规则挡住（规格 2026-12-03「设置 · 注册规则只管新建账号」）。
+// 一个新账号、却被注册规则挡住。
 // 其它错误（包括理论上的 UserNotFound——账号行本身缺失，当前没有账号删除功能所以
 // 不可达——以及真正的基础设施故障）都不在这里处理，ok 返回 false 交给调用方按 500
 // 处理。

@@ -62,7 +62,7 @@ export function useProjectManagement({
   onNewChat,
 }: ProjectManagementInput): ProjectManagement {
   /**
-   * 项目管理的四处弹窗状态（规格 2026-08-20）。都住在这一页而不是索引里：写请求、
+   * 项目管理的四处弹窗状态。都住在这一页而不是索引里：写请求、
    * 重取与「点了之后去哪」要知道账号与路由的状态，那些在这一层。
    */
   const [createParent, setCreateParent] = useState<ApiProject | null | false>(
@@ -83,7 +83,7 @@ export function useProjectManagement({
   const [deleteMachines, setDeleteMachines] = useState<ProjectMachine[]>([]);
 
   /**
-   * 三个弹窗的 ports（规格 2026-08-22 决策 7）。
+   * 三个弹窗的 ports。
    *
    * 弹窗本身住在共享包里，两端同一份；本站与桌面端形状最不同的一处是「写往哪去」，
    * 那件事整个收在 `lib/projectPorts` 里。目录选择器那条中继按机器缓存连接，因此
@@ -101,7 +101,7 @@ export function useProjectManagement({
 
   /**
    * 打开新建弹窗的**唯一**入口（顶层「新建项目」与组头「新建子项目」都从这里过）：
-   * 打开的同时去取「提交前」基线，POST 等它答完再发（F5）。
+   * 打开的同时去取「提交前」基线，POST 等它答完再发。
    */
   const onCreatedRef = useRef<((projectSyncId: string) => void) | null>(null);
   const openCreateFor = useCallback(

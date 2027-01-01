@@ -54,10 +54,7 @@ implementation artifact and then use `Contains`, regular expressions or snapshot
 repeat facts already written there. In particular, do not duplicate migration table names,
 columns, types, defaults, indexes, collations or migration IDs in a test. Those assertions
 do not exercise MySQL or user-visible behaviour; they only create a second copy of the
-implementation that must be edited in lockstep with the first. (The first-release baseline
-IDs and its "`users` first, no `IF NOT EXISTS`" shape are asserted once in
-`migrations/migrations_test.go`: that is the one-off merge invariant, and nothing else can
-observe it without a database.)
+implementation that must be edited in lockstep with the first.
 
 Two guards read source on purpose. `internal/model/entity/schema_test.go` parses the
 baseline DDL out of `migrations/*.go` and compares it with the entity structs. It restates
@@ -126,9 +123,8 @@ upgrade-compatibility coverage.
 Per [Assert behaviour, not implementation text](#assert-behaviour-not-implementation-text),
 no unit test duplicates schema details as string assertions; the one test that parses
 migration DDL, `internal/model/entity/schema_test.go`, only checks that entities and the
-baseline agree. `migrations/migrations_test.go` covers the named-lock runner and the
-first-release baseline's shape (four new IDs, no `IF NOT EXISTS`, `users` created by the
-first statement) — the latter is the one-off merge invariant, not a copy of the schema.
+baseline agree. `migrations/migrations_test.go` covers the named-lock runner, that
+every statement can run again after an interruption, and that a rollback drops every table.
 Neither makes MySQL parse the DDL or exercise upgrades from representative historical
 rows. A green baseline E2E database therefore does not prove upgrade safety.
 
@@ -144,7 +140,7 @@ for migrations the evidence is the table list, not a screenshot, and nothing nee
 
 `migrations/migrations_test.go` covers the named-lock wrapper `withMigrationLock`: the
 `GET_LOCK` retry, execution only after acquisition, `RELEASE_LOCK`, and `NULL` handling,
-plus the baseline shape above. Those hermetic assertions still say nothing about whether
+plus the two baseline checks above. Those hermetic assertions still say nothing about whether
 MySQL accepts a migration or whether it preserves existing production-shaped data.
 
 ## The jsdom environment
@@ -275,6 +271,5 @@ it is a focused diagnostic rather than a default CI gate.
 
 停掉 miniredis 来验「连不上时怎么降级」的用例，客户端要带 `DialerRetryTimeout: time.Millisecond`
 （`testutils.Redis` 已经这样建）。go-redis 默认每次拨号之间等 100ms，一个命令按 `MaxRetries`
-重试四轮就是 400ms～1.7s；这批 fail-closed 用例曾占掉后端测试近一半的串行时间
-（middleware 15.3s、credstore 6.8s、credentials_ctr 5.2s、auth_svc 5.1s），把间隔压到 1ms
-之后合计不到 3 秒。要验的是降级结果，不是拨号间隔；重试次数保持默认，命令级重试路径照常出现。
+重试四轮就是 400ms～1.7s，这批 fail-closed 用例加起来会占掉后端测试近一半的串行时间；
+1ms 时合计不到 3 秒。要验的是降级结果，不是拨号间隔；重试次数保持默认，命令级重试路径照常出现。

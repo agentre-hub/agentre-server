@@ -12,7 +12,7 @@ import { newConversationId } from "@/lib/conversationId";
 import type { NewConvAgent } from "@/components/session/newconv/types";
 
 /**
- * 「导入本地会话」在本站这一侧的适配器（规格 2026-08-26 的远端一半）。
+ * 「导入本地会话」在本站这一侧的适配器。
  *
  * 共享包只认 `SessionImportPorts` 那几件事，不认识本站的 REST；这里把它接到
  * `/v1/session-import/*` 上 —— 与 `enginePorts.ts` / `transcriptPorts.ts` 同一条
@@ -192,7 +192,7 @@ export function createBrowserSessionImportPorts(
           backend: i.backend ?? "",
           // 这一档只有 unavailable：server 的 ScanIssueItem 只出这一个值，
           // 「那台机器不认识导入方法族」是协议违约、走错误而不是出一档。包的
-          // ImportScanStatus 现在也收成了这一个值（agentre e96dcd33）。
+          // ImportScanStatus 也只有这一个值。
           status: "unavailable" as const,
           reason: i.reason ?? "",
         })),

@@ -16,11 +16,11 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/pkg/providerkey"
 )
 
-// 规格 2026-11-25「组织成员与执行位置解耦」带来的三种新 kind 与新可选字段。
+// 引擎配置、device_pref 与 device_cli_path 三种 kind。
 //
 // device_pref 的账号内自然键是设备指纹（agentred_fingerprint 列），device_cli_path 的是
 // （运行时类型, 设备指纹）——ScopeSyncID 装运行时类型。两者与 project_location
-// 走同一套 R4b：缺键单条拒，撞键合并。
+// 走同一套自然键规则：缺键单条拒，撞键合并。
 
 func TestPush_GivenDeviceScopedKindWithoutNaturalKey_ThenRejected(t *testing.T) {
 	cases := []struct {

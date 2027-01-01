@@ -1,4 +1,4 @@
-// Package review 定义控制台审阅模块端点（/v1/reviews…，契约 C5）的 HTTP 传输契约。
+// Package review 定义控制台审阅模块端点（/v1/reviews…）的 HTTP 传输契约。
 //
 // 所有对象全部住在既有的 sync_objects 里，标识一律使用同步标识（sync_id / short_id），
 // 不含桌面端本地自增编号。账号始终取自鉴权上下文，请求体不含身份字段。
@@ -111,7 +111,7 @@ type ReviewerItem struct {
 	VerdictRound      int    `json:"verdict_round,omitempty"`
 }
 
-// DeliveryItem 是服务端交回给浏览器的待投递消息（契约 C4 / C5）。
+// DeliveryItem 是服务端交回给浏览器的待投递消息。
 type DeliveryItem struct {
 	Role              string `json:"role,omitempty"`
 	Conversation      string `json:"conversation,omitempty"`

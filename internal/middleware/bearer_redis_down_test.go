@@ -35,7 +35,7 @@ func digestOf(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// S2：Redis 不可用时，设备 access token 的判定照常。三处入口接的是生产那个解析方
+// Redis 不可用时，设备 access token 的判定照常。三处入口接的是生产那个解析方
 // （device_svc 按摘要查库）与生产那道账号闸门（缓存读不到回落查库），Redis 整个停掉之后
 // 有效令牌照常放行、所属设备已撤销的令牌照常 401。
 func TestBearerBranches_DecideDeviceTokensWithoutRedis(t *testing.T) {

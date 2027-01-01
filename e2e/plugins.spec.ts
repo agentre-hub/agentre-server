@@ -255,11 +255,12 @@ test("再装一个只接管流程图的插件，只有流程图改由它显示�
 
     await test.step("再启用一次改由它显示，卸载后还回去", async () => {
       await openPlugin(/演示步骤图/);
-      await page
-        .getByRole("button", {
-          name: /^(改由本插件显示|Display with this plugin)$/,
-        })
-        .click();
+      const takeOver = page.getByRole("button", {
+        name: /^(改由本插件显示|Display with this plugin)$/,
+      });
+      await takeOver.click();
+      // 按钮消失才说明已经保存；直接换页会中断还在途中的请求。
+      await expect(takeOver).toHaveCount(0);
       await expectDrawnBy("演示步骤图");
       await openPlugin(/演示步骤图/);
       await page

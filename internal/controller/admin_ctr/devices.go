@@ -7,7 +7,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/admin_svc"
 )
 
-// Devices 交出后台设备清单的一页（规格 2026-12-03「设备」）：搜索、类型/状态/版本
+// Devices 交出后台设备清单的一页：搜索、类型/状态/版本
 // 筛选、分页，外加版本分布与最新发布（页面据此标旧版本）。
 func (a *Admin) Devices(c *gin.Context, req *api.DevicesRequest) (*api.DevicesResponse, error) {
 	page, err := a.svc.Devices(c.Request.Context(), admin_svc.DeviceQuery{

@@ -15,7 +15,7 @@ const TITLE_KEY = {
 export default function ComingSoon({ page }: { page: keyof typeof TITLE_KEY }) {
   const { t } = useTranslation();
   const mobile = useIsMobile();
-  // ‹ = 回到上一处（D3）：从登录页点进来就退一步，登录页的 next / user_code 原样留着；
+  // ‹ = 回到上一处：从登录页点进来就退一步，登录页的 next / user_code 原样留着；
   // 直接打开的以替换回登录页。
   const back = useMobileBack();
   return (

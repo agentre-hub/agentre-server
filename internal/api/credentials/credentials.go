@@ -1,5 +1,4 @@
-// Package credentials 是「核验一枚别人出示给我的凭据」这个端点的传输契约（规格
-// 2026-09-11-opaque-credentials-auto-direct，S5）。
+// Package credentials 是「核验一枚别人出示给我的凭据」这个端点的传输契约。
 //
 // 调用方自己先要出示**它自己**的设备 access token 才能进这条路（DeviceJWT 那一组）；
 // 请求体里再带一枚**另外**要问「它是谁」的令牌——设备 access token、中继票据、server
@@ -29,7 +28,7 @@ type IntrospectResponse struct {
 	DeviceID int64 `json:"device_id"`
 	// Kind 是设备 kind，或 relay_client / server_mirror / personal_token。
 	Kind string `json:"kind"`
-	// PeerFingerprint 是这枚令牌说了算的对端身份（决策 8）。个人 token 是它自己的对端指纹
+	// PeerFingerprint 是这枚令牌说了算的对端身份。个人 token 是它自己的对端指纹
 	// （创建时生成、轮换不变），不是创建它的那台设备的。
 	PeerFingerprint string `json:"peer_fingerprint"`
 	// ExpiresIn 是这枚令牌的剩余有效期，整数秒。永不过期的个人 token 答 0（「没说剩多久」），

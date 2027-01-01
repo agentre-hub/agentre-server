@@ -52,7 +52,7 @@ import {
   type SettingsValues,
 } from "./schema";
 
-/** 设置（规格「设置」）：分节导航 + 每节的当前值；有改动才出现底部保存条。 */
+/** 设置：分节导航 + 每节的当前值；有改动才出现底部保存条。 */
 export default function Settings() {
   const { t } = useTranslation();
   const isMobile = useIsMobile();

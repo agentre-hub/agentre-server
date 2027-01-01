@@ -62,23 +62,20 @@ import {
 import { attentionPillText, attentionReasonOf } from "@/lib/attentionAdapter";
 
 /**
- * 统一会话索引（规格 2026-08-17，数据源改镜像 2026-08-18）：一个列表、四个轴
+ * 统一会话索引：一个列表、四个轴
  * （项目 / Agent / 时间 / 机器）。
  *
  * 分组本身是共享包 `@agentre-hub/agentre-ui` 的 `buildAxisGroups`（纯函数，单独测，
- * 规格 2026-08-18「共享包承载什么」两端共用同一份）；这里只管渲染与轴的切换。
- * `lib/sessionAxes` 只剩宿主自己的可选轴清单 `INDEX_AXES`（决策 17）。
+ * 两端共用同一份）；这里只管渲染与轴的切换。
+ * `lib/sessionAxes` 只剩宿主自己的可选轴清单 `INDEX_AXES`。
  *
  * **行长什么样也全在包里**：行是 `SessionRow`，行首那一槽是 `RowLeadingSlot`、
- * 第二行是 `RowSecondaryLine`、轴选择器是 `AxisPicker`
- * （包 60e7d4d4「收下会话索引的契约、轴投影与六个呈现件」）。此前这几件本站各画
- * 了一份，于是同一条设计在两端长出两种样子——轴选择器丢了图标、第二行丢了
- * 「随手对话」那一维、字形的无障碍名整个没有。同一个记号只能有一份实现。
+ * 第二行是 `RowSecondaryLine`、轴选择器是 `AxisPicker`。同一个记号只能有一份实现，
+ * 各画一份就会在两端长出两种样子。
  *
- * **组头也一样**（包 3a49c1ee「四种组头收进同一个外壳」）：项目 / Agent / 机器 /
+ * **组头也一样**：项目 / Agent / 机器 /
  * 随手对话四档分别是 `ProjectGroupHeader` / `AgentGroupHeader` /
- * `MachineGroupHeader` / `FreeGroupHeader`。此前本站手画了一份，于是同一格字形在
- * 桌面端是 24px、在这里是 16px，Agent 那一档干脆退化成一枚 8px 色点。
+ * `MachineGroupHeader` / `FreeGroupHeader`。
  *
  * 宿主这边只保留「包不认识的东西」：组头上那些角标与动作（机器的连接档位 /
  * 离线 / 条数、项目动作）、保存与删除，以及数据、路由和副作用适配。
@@ -93,7 +90,7 @@ import { attentionPillText, attentionReasonOf } from "@/lib/attentionAdapter";
 /**
  * 行尾的最后活动时间。只在 daemon 报了 updatedAt 时渲染——老会话缺这一列时什么都
  * 不显示，不猜一个时刻（与退化标题同一条原则）。共享行把它摆在 `trailing` 槽里，
- * 因此是右对齐的（规格「已知的可见变化」第 2 条）。
+ * 因此是右对齐的。
  */
 function LastActive({ ms, locale }: { ms: number; locale: string }) {
   // 三个格式化各自都不便宜(toLocaleString 内部还要现建一个 DateTimeFormat),而
@@ -121,11 +118,11 @@ function LastActive({ ms, locale }: { ms: number; locale: string }) {
 }
 
 /**
- * 行尾的「保存」（规格 2026-08-18 决策 5 / 11）。只出现在**还没进账号**的那些行上
+ * 行尾的「保存」。只出现在**还没进账号**的那些行上
  * ——机器轴选中一台在线机器时列出的那批。已经在账号里的行不摆任何动作：一列不会
  * 变的图标是纯噪声。
  *
- * 是**文字**不是图标：这个动作现在的意思是「把整条对话的内容存进我的账号」，
+ * 是**文字**不是图标：这个动作的意思是「把整条对话的内容存进我的账号」，
  * 藏在一枚书签里说不清楚。放在共享行的 `rowActions` 槽里——`<button>` 不能嵌在
  * `<a>` 里，它必须是链接的兄弟节点。
  */
@@ -158,7 +155,7 @@ export function SaveButton({
 }
 
 /**
- * 一个组头进入导入对话框时预填哪一维（规格 2026-08-26 板 E）。
+ * 一个组头进入导入对话框时预填哪一维。
  *
  * 机器组头**进入即锁定那台机器**：导的是那台机器磁盘上的会话，导完也在那台机器上
  * 接着跑。Agent 组头预选那个 Agent —— 它带出引擎配置与模型，底部那一步只剩确认。
@@ -206,13 +203,13 @@ function GroupHeader({
   /** 重新问一次这台机器。只有 `unreachable` 那一档给。 */
   onRetry?: () => void;
   /**
-   * 机器轴上这台机器此刻的连接档位（规格 2026-08-21 决策 6）。N 台机器各有各的
+   * 机器轴上这台机器此刻的连接档位。N 台机器各有各的
    * 状态，一条页面级横幅说不了 N 件事，因此状态说在各自的组头上。`connected`
    * 时什么也不摆——正常不用说；离线由 `group.offline` 那枚徽标说。
    */
   state?: MachineConnectionState;
   /**
-   * 项目组头上那三样动作要用的材料与去处（规格 2026-08-20）。宿主给才有——索引
+   * 项目组头上那三样动作要用的材料与去处。宿主给才有——索引
    * 自己既不知道账号里有哪些 Agent，也不该替调用方决定「点了之后去哪」。
    */
   projectHandlers?: (projectSyncId: string) => ProjectHeaderActionsProps | null;
@@ -231,7 +228,7 @@ function GroupHeader({
    */
   onExpandedChange?: (key: string, expanded: boolean) => void;
   /**
-   * 打开「导入本地会话」，带上这一组自己那一维的预填（规格 2026-08-26 决策 13）。
+   * 打开「导入本地会话」，带上这一组自己那一维的预填。
    * **不给就整条不出现**——这是能力开关，不是可选回调：置灰在说「你以后可以」，
    * 而没有这条通路的宿主永远不会有这个入口。
    */
@@ -251,10 +248,10 @@ function GroupHeader({
     group.kind === "project" ? (projectHandlers?.(group.key) ?? null) : null;
   /**
    * 项目组头本来就有一份 ⋮ 菜单，「导入本地会话…」插进那份全集里；其余轴的组头
-   * 此前没有 ⋮，由下面那颗独立的菜单摆出来。两处的文案与图标只定义一次（都在包里）。
+   * 没有 ⋮，由下面那颗独立的菜单摆出来。两处的文案与图标只定义一次（都在包里）。
    *
-   * 项目这一维**不预填**：本站按会话的工作目录就地判定项目归属（决策 12），而
-   * 项目路径从不下行到浏览器（R19）——填不出 cwdPrefix，也不该拿一个猜的值去筛。
+   * 项目这一维**不预填**：本站按会话的工作目录就地判定项目归属，而
+   * 项目路径从不下行到浏览器——填不出 cwdPrefix，也不该拿一个猜的值去筛。
    */
   const handlers =
     base && onImport
@@ -267,14 +264,13 @@ function GroupHeader({
   /**
    * 机器那一维的角标。**跟着名字走**，因为它们说的是这一组本身的事。
    *
-   * 这几样是本站独有的产品决定（规格 2026-08-21 决策 6/11），包里的组头只留了插槽：
+   * 这几样是本站独有的产品决定，包里的组头只留了插槽：
    * 一台机器在线但答不上来、认得出但不在、认得出但版本不一致，桌面端都没有对应的处境。
    */
   const badges = (
     <>
       {/*
-        在线、但这一刻还答不出。两种处境分别说，而且**长得不一样**（规格
-        2026-08-21-connection-failure-ux 决策 9）：
+        在线、但这一刻还答不出。两种处境分别说，而且**长得不一样**：
 
         - 连接中 = 在动。一枚转着的图标，不是一枚静止的灰标签——后者读起来像
           终态，而它几百毫秒后自己就变了。可见文字仍在（sr-only），状态不能
@@ -341,7 +337,7 @@ function GroupHeader({
         </button>
       )}
       {/* 已经答上来的机器摆这一组有几条（含 0）。「这台机器上还没有对话」与
-          「还没答上来」此前在屏幕上都是「一个组头，下面空的」（决策 10）。 */}
+          「还没答上来」不能在屏幕上都是「一个组头，下面空的」。 */}
       {count !== undefined && (
         <span
           data-testid={`group-count-${group.key}`}
@@ -394,7 +390,7 @@ function GroupHeader({
       />
     ) : group.kind === "unassignedProject" ? (
       // 「随手对话」是一个正当的去处，不是分类失败的残留——所以它的字形是「对话」
-      // 而不是拿组名首字顶上的项目方块。发起收在页面自己的发起区里，组头上不再挂
+      // 而不是拿组名首字顶上的项目方块。发起收在页面自己的发起区里，组头上不挂
       // 第二枚 ＋（见包里 onNewSession 的说明）；「导入本地会话…」那一条照摆——
       // 这一维本来就不预填，随手对话正是它最自然的落点。
       <FreeGroupHeader {...common} actions={actions} />
@@ -429,8 +425,8 @@ function GroupHeader({
 /**
  * 行上的 attention 记号：一段短文字，说的是「这一行为什么需要你」。
  *
- * 判定与文案全在共享包里（见 `lib/attentionAdapter`），与桌面端逐字同源。此前这里是
- * 本站手画的一枚圆点，只认「未读」一件事 —— 而「上一轮跑挂了」在列表里没有任何说法。
+ * 判定与文案全在共享包里（见 `lib/attentionAdapter`），与桌面端逐字同源：不只认
+ * 「未读」一件事，「上一轮跑挂了」也有说法。
  *
  * 摆在行尾、`<time>` 之后：本站的行尾有一个带 `dateTime` 的语义时间标签（桌面端那一
  * 端是纯文本），排布因此留在宿主，不跟着包的 `trailingLabel` 走。
@@ -458,7 +454,7 @@ function attentionModel(row: MirrorIndexGroupRow, href?: string) {
     id: row.key,
     status: reasonToDisplayStatus(reason, toAgentStatus(row)),
     title: row.title,
-    // rank 是**真的判定**，不再硬写一个 "waiting"：气泡里冒出来的那几条因此说得出
+    // rank 是**真的判定**，不能硬写一个 "waiting"：气泡里冒出来的那几条因此说得出
     // 各自的理由（等你批 / 出错 / 未读），与桌面端同一套词汇。
     ...(reason !== null ? { attentionRank: reason } : {}),
     href,
@@ -493,8 +489,8 @@ export function sessionPathTargetOf(
 
 /**
  * 账号里的 Agent（`/v1/workspace/agents` 的投影）。共享包的 `AgentInfo` 只有身份
- * 三列，而会话行首 / 第二行 / Agent 组头要画完整身份（预设 ▸ 图标 ▸ 首字母，
- * 规格 2026-11-02 决策 4）——`avatar_icon` 因此由宿主在这一层补上。
+ * 三列，而会话行首 / 第二行 / Agent 组头要画完整身份（预设 ▸ 图标 ▸ 首字母）——`avatar_icon` 因此由
+ * 宿主在这一层补上。
  */
 export type SessionIndexAgent = AgentInfo & { avatarIcon?: string };
 
@@ -530,17 +526,17 @@ export interface SessionIndexProps {
    */
   sessionPath: (target: SessionPathTarget) => string;
   /**
-   * 保存一条还没进账号的对话（决策 11）。不传即不摆保存动作；已经在账号里的行
+   * 保存一条还没进账号的对话。不传即不摆保存动作；已经在账号里的行
    * 无论传不传都不摆——那一列不会变的图标是纯噪声。
    */
   onSave?: (row: MirrorIndexRow) => void;
   /**
-   * 删除一条已保存的对话（决策 6）。不传即行上没有右键菜单。**确认由宿主给**：
+   * 删除一条已保存的对话。不传即行上没有右键菜单。**确认由宿主给**：
    * 文案要按执行机在线与否、是不是桌面端分不同的说法，那些只有宿主知道。
    */
   onDelete?: (row: MirrorIndexRow) => void;
   /**
-   * 行尾是否摆本地化的状态文字徽标。移动端开（规格「已知的可见变化」3：共享
+   * 行尾是否摆本地化的状态文字徽标。移动端开（共享
    * `StatusDot` 的可访问名只剩英文状态码，行上得有一处看得见的本地化状态）；
    * 桌面端不开——那一端由状态点承担，多一枚徽标只是把 320px 的行挤窄。
    */
@@ -551,12 +547,12 @@ export interface SessionIndexProps {
    */
   narrowed?: boolean;
   /**
-   * 换了范围、新的还没回来，`rows` 是上一范围的旧行（弱网规格 2026-11-20 决策 5）。
+   * 换了范围、新的还没回来，`rows` 是上一范围的旧行。
    * 它们留在原位、变淡（仍点得开），列表 aria-busy，筛选条下出一条细进度条。
    */
   refreshing?: boolean;
   /**
-   * 筛选 chip 由**宿主**持有（规格 2026-08-19 决策 9）：筛选现在在服务端的完整
+   * 筛选 chip 由**宿主**持有：筛选在服务端的完整
    * 集合上做，留在这一层就只筛得到已加载的那些，「等你处理」会漏掉真在等的对话。
    */
   filter: SessionFilter;
@@ -570,7 +566,7 @@ export interface SessionIndexProps {
    */
   unreadCount?: number;
   /**
-   * 组键 → 这一组在当前范围下的真数（规格 2026-08-19 决策 6）。「查看全部 N」那个
+   * 组键 → 这一组在当前范围下的真数。「查看全部 N」那个
    * N 就是它——服务端才数得出，这一层手里只有已加载的那几条。
    */
   groupTotals?: Record<string, number>;
@@ -591,14 +587,14 @@ export interface SessionIndexProps {
   /** 还有下一页时摆「加载更多」。分页的位置与取数都在宿主手里。 */
   hasMore?: boolean;
   loadingMore?: boolean;
-  /** 上一次取下一页失败：就地给可重试的提示，不静默停住（决策 16）。 */
+  /** 上一次取下一页失败：就地给可重试的提示，不静默停住。 */
   loadMoreFailed?: boolean;
   /**
    * 账号里一共有多少条（不受当前筛选 / 搜索影响）。空态用它说出「东西还在，
    * 只是这一档不收」——一个数比一句「没有符合这个筛选的对话」有用得多。
    */
   accountTotal?: number;
-  /** 清掉搜索词。搜索框在宿主那边，索引自己清不了（决策 12）。 */
+  /** 清掉搜索词。搜索框在宿主那边，索引自己清不了。 */
   onClearSearch?: () => void;
   onLoadMore?: () => void;
   /** 桌面右栏选中的那条会话（点行不导航，右栏就地嵌详情）。 */
@@ -609,19 +605,19 @@ export interface SessionIndexProps {
    */
   onSelect?: (row: MirrorIndexRow) => void;
   /**
-   * 项目组头上那三样动作（规格 2026-08-20）。宿主给才有——索引自己既不知道账号里有
+   * 项目组头上那三样动作。宿主给才有——索引自己既不知道账号里有
    * 哪些 Agent，也不该替调用方决定「点了之后去哪」；不给就是今天这个样子：组头上
    * 只有字形与名字。
    */
   projectHandlers?: (projectSyncId: string) => ProjectHeaderActionsProps | null;
   /**
-   * 建一个**顶层**项目的去处（规格 2026-08-21-root-project-entry 决策 1）。
+   * 建一个**顶层**项目的去处。
    * 与 `projectHandlers` 同一条口径：宿主给才有，索引不替它决定点了之后去哪。
    * 只在项目轴上渲染——别的轴没有项目这一维，摆了就是问一个它答不出的问题。
    */
   onNewProject?: () => void;
   /**
-   * 与某个 Agent 开一条新对话（Agent 轴的组头上那颗 ＋，共享包 6568f81d）。与
+   * 与某个 Agent 开一条新对话（Agent 轴的组头上那颗 ＋）。与
    * `projectHandlers` / `onNewProject` 同一条口径：宿主给才有，索引不替它决定
    * 点了之后去哪。**只在认得出 Agent 的那些组上渲染**——没有 Agent 标识的老会话
    * 那一组答不出「哪个 Agent」，摆一颗点了没反应的 ＋ 是骗人。
@@ -682,7 +678,7 @@ export default function SessionIndex({
   );
 
   /**
-   * 「导入本地会话」（规格 2026-08-26 的远端一半）。
+   * 「导入本地会话」。
    *
    * 这件事整条都是包的：对话框、候选列表、转录预览、组头上那条菜单项。本站只提供
    * ports —— 而 ports 里的机器名单就是索引手里这一份（组头问的是同一批机器）。
@@ -753,7 +749,7 @@ export default function SessionIndex({
 
   const groups = useMemo(() => {
     const built = buildAxisGroups(axis, {
-      // 筛选已经在服务端做过了（决策 9），这里不再筛一遍：筛两次的话服务端给的
+      // 筛选已经在服务端做过了，这里不能再筛一遍：筛两次的话服务端给的
       // 那一页会被本地判据再削一刀，用户看到的条数与组头上的数对不上。
       rows,
       totals: groupTotals,
@@ -792,7 +788,7 @@ export default function SessionIndex({
    *
    *  - 认不出机器的行——打开一条会话要知道连哪台机器（未保存的地址还要带上它），
    *    没有机器就打不开，光标停在那里会卡住；
-   *  - **收起的组里的行**（规格 2026-08-19「组怎么收怎么放」可达性）——共享包收起
+   *  - **收起的组里的行**——共享包收起
    *    时把内容留在 DOM 里、只标 `aria-hidden`，因此不排掉的话 ↓ 会把真焦点送进一
    *    片看不见的区域：屏幕上光标凭空消失，读屏也念不出当前这条。
    */
@@ -809,8 +805,8 @@ export default function SessionIndex({
    * 往上走）。
    *
    * **只管键盘**：行上那一层高亮说的是「右栏此刻开着哪一条」，那件事只有宿主
-   * 知道（`selectedKey`）。两者曾是同一个值，于是点过一行之后光标就把高亮钉死
-   * 在那一行上——宿主后来把右栏换成别的（刚开出来的新对话、删掉当前这条之后
+   * 知道（`selectedKey`）。两者不能是同一个值：点过一行之后光标就把高亮钉死
+   * 在那一行上——宿主随后把右栏换成别的（刚开出来的新对话、删掉当前这条之后
    * 收起右栏），左栏还标着上一条。
    */
   const activeKey = cursorKey ?? selectedKey;
@@ -1065,7 +1061,7 @@ export default function SessionIndex({
         data-testid="index-controls"
         className="relative flex flex-wrap items-center gap-1.5"
       >
-        {/* 可选轴清单由宿主给（共享包决策 17）：本站四档全给，桌面端只 offer 三档。 */}
+        {/* 可选轴清单由宿主给：本站四档全给，桌面端只 offer 三档。 */}
         <AxisPicker value={axis} axes={INDEX_AXES} onChange={onAxisChange} />
         {/* 筛完一条不剩时 chips 仍在：否则回不到「全部」，索引看着就像坏了。 */}
         <SessionFilterChips
@@ -1075,12 +1071,12 @@ export default function SessionIndex({
           className="shrink-0"
         />
         {/*
-          建顶层项目的入口（规格 2026-08-21-root-project-entry 决策 1）。摆在控件行
+          建顶层项目的入口。摆在控件行
           而不是组头上，正因为它要在「一个组头都没有」时也在——账号里一个项目都
           没有的人，恰恰是最需要它的那个。
 
           字形不是 Plus：左栏 52px 头里那颗「新对话」已经是 Plus（Chat.tsx），两颗
-          上下相邻，同一枚字形指两件不同的事就是把「点错」写进设计（决策 2）。
+          上下相邻，同一枚字形指两件不同的事就是把「点错」写进设计。
 
           ml-auto 顶到行尾；chips 是 shrink-0，因此挤不动它们，装不下时整行照旧
           按 flex-wrap 折行。
@@ -1100,7 +1096,7 @@ export default function SessionIndex({
         {/* 落在控件行与列表之间那 12px 的空隙里（absolute），出现与消失都不推动列表。 */}
         {refreshing ? <IndexRefreshBar className="top-full mt-[5px]" /> : null}
       </div>
-      {/* 列表本体。换范围在途时整块变淡但不禁用：旧行照样点得开（决策 5）。 */}
+      {/* 列表本体。换范围在途时整块变淡但不禁用：旧行照样点得开。 */}
       <div
         data-testid="session-index-rows"
         aria-busy={refreshing || undefined}
@@ -1127,8 +1123,7 @@ export default function SessionIndex({
           因此一行都没有时组照样列。项目轴与 Agent 轴也由宿主权威名单建空组；
           项目组头还是「机器与路径…」「成员…」「未配置」角标唯一的挂点，
           组头不在，刚建出来的项目就再也配不了路径——而没配路径的项目开不出
-          对话，于是它永远长不出行、永远回不来（规格 2026-08-21-root-project-entry
-          决策 6）。这两轴的「有哪些组」都不是从会话推出来的，是宿主直接给的名单。 */}
+          对话，于是它永远长不出行、永远回不来。这两轴的「有哪些组」都不是从会话推出来的，是宿主直接给的名单。 */}
         {showGroups ? (
           <SessionGroupList>
             {/* 项目轴按树渲染（与桌面端同一份 nestProjectGroups）：收起父项目要真的把
@@ -1166,8 +1161,8 @@ export default function SessionIndex({
                 group.kind === "machine" &&
                 group.rows.length === 0 &&
                 machineState === "connecting";
-              // 重新列出中、手上还有上一份的组：旧行留着变淡、仍点得开（弱网规格
-              // 2026-11-20 决策 5），同一套呈现，只是范围缩到这一组。
+              // 重新列出中、手上还有上一份的组：旧行留着变淡、仍点得开，
+              // 同一套呈现，只是范围缩到这一组。
               const relisting =
                 group.kind === "machine" &&
                 group.rows.length > 0 &&
@@ -1349,7 +1344,7 @@ export default function SessionIndex({
 }
 
 /**
- * 换范围在途的那一条细进度条（弱网规格 2026-11-20 决策 5），桌面索引与手机首页共用。
+ * 换范围在途的那一条细进度条，桌面索引与手机首页共用。
  *
  * 宿主给它一个 `relative` 的容器和落位（className），它自己贴满宽。对读屏隐藏：
  * 列表上的 aria-busy 已经说了「在取」，一条量不出进度的装饰条再念一遍只是噪音。
@@ -1372,7 +1367,7 @@ export function IndexRefreshBar({ className }: { className?: string }) {
 }
 
 /**
- * 列表末尾的「加载更多」（规格 2026-08-19 决策 16）。
+ * 列表末尾的「加载更多」。
  *
  * 它是一个**真按钮**而不是只有一个滚动哨兵：滚到底自动取下一页由 IntersectionObserver
  * 触发，但键盘与读屏用户也得够得着同一个动作，而且取失败之后必须有一个能重按的东西。
@@ -1389,7 +1384,7 @@ export function LoadMore({
 }) {
   const { t } = useTranslation();
   const ref = useRef<HTMLButtonElement>(null);
-  // 触屏档（手机首页）点按区补到 44px（规格 2026-11-25「所有「重试」…按钮 44px」）。
+  // 触屏档（手机首页）点按区补到 44px。
   const touch = useTouch();
 
   useEffect(() => {
@@ -1427,12 +1422,10 @@ export function LoadMore({
   );
 
   /*
-    失败时改成一条内联的失败条：图标 + 一句 + 重试在同一行（决策 12）。此前是
-    居中的一行 11px 小红字加一个居中按钮，读起来像列表自己的一部分。
+    失败时是一条内联的失败条：图标 + 一句 + 重试在同一行。
 
-    红色换成 destructive 家族（决策 13）：此前这里用 `status-error`，而横幅那边
-    用 `destructive`——同一个「出错了」两个 token。`status-error` 此后只表达
-    **会话自身**的状态（interrupted 的那颗点），不再兼职表达「这次操作失败了」。
+    红色用 destructive 家族，与横幅那边一致。`status-error` 只表达
+    **会话自身**的状态（interrupted 的那颗点），不兼职表达「这次操作失败了」。
   */
   if (failed) {
     return (

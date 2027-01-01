@@ -1,7 +1,7 @@
 import { rpcMethods } from "@agentre-hub/agentre-wire";
 /**
  * 技能目录取数（`@/lib/skillCatalog`）：浏览器经中继问**那一档所在的那台机器**
- * 「你上面装了哪些技能包」，替掉此前的「手打 skill id」。
+ * 「你上面装了哪些技能包」。
  *
  * 三件事在这一层钉死：
  *   1. 中继按通道寻址 —— 通道必须声明这一档的 `machine:<fingerprint>`，否则拨到的
@@ -57,7 +57,7 @@ function stubRelay(result: unknown): FakeClient {
 }
 
 beforeEach(() => {
-  // 中继连接现在是池化的（relayClientPool）：不收掉的话，上一条用例建的那条会被
+  // 中继连接是池化的（relayClientPool）：不收掉的话，上一条用例建的那条会被
   // 下一条借走，于是每一条都读到上一条打的桩。
   relayClientPool.closeAll();
   MockRelayClient.mockReset();
@@ -94,14 +94,14 @@ describe("fetchSkillCatalog", () => {
     });
 
     const opts = MockRelayClient.mock.calls[0][0];
-    // 目标在**通道**上声明（决策 10/11）：技能目录是机器作用域的操作，走 machine:。
+    // 目标在**通道**上声明：技能目录是机器作用域的操作，走 machine:。
     expect(opts.target).toBe("machine:fp-online");
     await expect(opts.credential()).resolves.toBe("ticket-token");
     expect(fake.request).toHaveBeenCalledWith(rpcMethods.skillCatalog, {
       backendType: "claudecode",
       authorized: [{ id: "agentre/web", enabled: true }],
     });
-    // 不再由调用方 close：连接归池子，用完只是还回去（withRelayClient 的 release）。
+    // 不由调用方 close：连接归池子，用完只是还回去（withRelayClient 的 release）。
     expect(fake.close).not.toHaveBeenCalled();
 
     expect(got.discovery).toBe("ok");

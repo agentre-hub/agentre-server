@@ -19,7 +19,7 @@ import { usePhonePlace } from "./phoneNav";
 
 /**
  * 手机页头左侧的返回 / ☰，以及管理后台自己的左抽屉。控制台没有抽屉：换页用底部菜单
- * （PhoneMenu，规格 2026-12-23）。
+ * （PhoneMenu）。
  *
  * 抽屉的开合状态由 AdminShell 持有，经这里的 context 递给页头上的 ☰。
  */
@@ -30,7 +30,7 @@ export const MobileDrawerProvider = MobileDrawerContext.Provider;
 /**
  * `/chat?axis=machine&machine=<设备>` 是从设备详情「查看这台机器的对话」下钻进来的
  * （App.tsx 的 DeviceSessionsRedirect 落成这个地址）：它虽在 /chat 下，却是设备的子页，
- * 页头给 ‹ 回设备（D3、I20）。不带 `machine` 的机器轴是整页范围，按 /chat 自己算。
+ * 页头给 ‹ 回设备。不带 `machine` 的机器轴是整页范围，按 /chat 自己算。
  */
 function deviceDrillDownOf(pathname: string, search: string): string | null {
   if (pathname.replace(/\/+$/, "") !== "/chat") return null;
@@ -163,14 +163,14 @@ export function MobileDrawer({
 }) {
   const location = useLocation();
   const navigate = useNavigate();
-  // 系统返回先关抽屉（D1）：抽屉开着时历史里有它的一条记号。
+  // 系统返回先关抽屉：抽屉开着时历史里有它的一条记号。
   useBackDismiss(open, () => onOpenChange(false));
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton={false}
         aria-describedby={undefined}
-        // 打开时焦点落在当前页那一项（D5），而不是 DOM 里最后一个可聚焦的（语言）。
+        // 打开时焦点落在当前页那一项，而不是 DOM 里最后一个可聚焦的（语言）。
         onOpenAutoFocus={(e) => {
           const current =
             e.currentTarget instanceof HTMLElement

@@ -137,20 +137,18 @@ import {
 } from "@/lib/sessionAddress";
 
 /**
- * 「对话」页 = 这一端**唯一**的会话索引（规格 2026-08-17 决策 1），行来自账号镜像
- * （规格 2026-08-18 决策 9）。
+ * 「对话」页 = 这一端**唯一**的会话索引，行来自账号镜像。
  *
  * 范围就是**账号里保存过的对话**：从 web 发起的（发起即保存）与用户显式保存的。
  * 它们的摘要（标题 / 状态 / Agent 与项目归属 / 最后活动时间）住在 server 上，
- * 因此这一页一个请求就列得出来——不再逐台机器经中继实时解析、不再有「关注名单
- * 只有指向」那条链路，首屏也不等中继。项目归属由服务端就地判定（决策 12），
- * 浏览器不再上送 (机器指纹, cwd) 探针，响应里一条路径都没有（R19）。
+ * 因此这一页一个请求就列得出来，首屏不等中继。项目归属由服务端就地判定，
+ * 响应里一条路径都没有。
  *
- * 机器离线只是行上的一个状态（第二行末尾的「离线」，决策 10）：本体在 server 上，
- * 读它跟机器在不在没关系，所以不再有「暂时看不到」那一类灰行。
+ * 机器离线只是行上的一个状态（第二行末尾的「离线」）：本体在 server 上，
+ * 读它跟机器在不在没关系，所以没有「暂时看不到」那一类灰行。
  *
- * 机器轴**选中一台在线机器**时，索引额外列出那台机器上有、账号里还没保存的对话
- * （决策 11）：那要问机器本身，因此只有这一档才连中继。行尾是「保存」——这是
+ * 机器轴**选中一台在线机器**时，索引额外列出那台机器上有、账号里还没保存的对话：那要问机器本身，因
+ * 此只有这一档才连中继。行尾是「保存」——这是
  * 「发现一条对话并把它收进账号」唯一的去处，也是 `/devices/:id/sessions` 重定向
  * 过来之后要落在的形态。
  */
@@ -178,7 +176,7 @@ function composeOriginOf(state: unknown): ComposeOrigin | null {
 const PLAIN_ENTRY: DraftEntry = {};
 
 /**
- * 这个账号**第一次**保存时的说明（规格「隐私与承诺的变更」）。
+ * 这个账号**第一次**保存时的说明。
  *
  * 「保存」这个动作同时是同意的表达：它把整条对话的内容存到 server 上。这件事得
  * 让用户看得懂，而不是藏在一个图标里，所以第一次按下它时先把发生了什么说完整。
@@ -195,7 +193,7 @@ export function FirstSaveDialog({
   onConfirm: () => void;
 }) {
   const { t } = useTranslation();
-  // 手机上是浮层：系统返回先关它、停在原页（D1）。
+  // 手机上是浮层：系统返回先关它、停在原页。
   useBackDismiss(open, () => onOpenChange(false));
   return (
     <DialogShell open={open} onOpenChange={onOpenChange} size="md">
@@ -237,8 +235,8 @@ export default function Chat() {
   const isMobile = useIsMobile();
   const [searchParams, setSearchParams] = useSearchParams();
   /**
-   * 右栏（移动端是整屏）开着哪一条，真源是**地址**（规格 2026-09-17-chat-session-url
-   * 决策 5）：`/chat/:conversationId`，未保存的会话再带 `?device=`。刷新、新标签、
+   * 右栏（移动端是整屏）开着哪一条，真源是**地址**：`/chat/:conversationId`，未保存的会话再带
+   * `?device=`。刷新、新标签、
    * 后退前进因此都回到同一条，而不必另记一份组件状态再去和地址对齐。
    */
   const { conversationId: routeConversationId } = useParams<{
@@ -269,7 +267,7 @@ export default function Chat() {
 
   /**
    * 手机上没有轴选择器：地址上那几格读作整页范围（全部 / 一个 Agent / 机器），取数
-   * 的轴由范围定（规格 2026-11-05「首页」）。桌面照旧按地址上的轴。
+   * 的轴由范围定。桌面照旧按地址上的轴。
    */
   const phoneScope = useMemo(
     () => readPhoneScope(searchParams),
@@ -313,7 +311,7 @@ export default function Chat() {
    * 一个 Agent 都没有」。问过了没有得自己记一格，清单本身答不了。
    */
   const [agentsSettled, setAgentsSettled] = useState(false);
-  /** Agent / 项目名单最近一次读失败的原值（成功即清）。空清单配上它不说「还没有…」（G1）。 */
+  /** Agent / 项目名单最近一次读失败的原值（成功即清）。空清单配上它不说「还没有…」。 */
   const [agentsLoadError, setAgentsLoadError] = useState<unknown>(null);
   const [projectsLoadError, setProjectsLoadError] = useState<unknown>(null);
   const [projects, setProjects] = useState<ApiProject[]>([]);
@@ -321,15 +319,15 @@ export default function Chat() {
   const [projectsSettled, setProjectsSettled] = useState(false);
   /**
    * 设备名单有没有一份可信的答案（网络取回过，或从本机存储读回过）。没有时机器数
-   * 写「—」而不是 0 / 0（W25）：空数组说不出是「没有机器」还是「还不知道」。
+   * 写「—」而不是 0 / 0：空数组说不出是「没有机器」还是「还不知道」。
    */
   const [devicesKnown, setDevicesKnown] = useState(false);
-  /** 手上的设备名单是本机存储里上次的那一份，网络的还没到（决策 A5：在线点置灰）。 */
+  /** 手上的设备名单是本机存储里上次的那一份，网络的还没到（在线点置灰）。 */
   const [devicesFromStore, setDevicesFromStore] = useState(false);
   /** 这一次的名单取数失败了：本地的旧样子不再「同步中」。 */
   const [rostersFailed, setRostersFailed] = useState(false);
   /**
-   * 新建对话页（规格 2026-12-23「新建对话」）。桌面宽度没有选中对话时右栏就是它；
+   * 新建对话页。桌面宽度没有选中对话时右栏就是它；
    * 手机上它是整屏的一页、历史里的一格，系统返回与页头 ‹ 都回到打开它的地方。
    *
    * 它**不落进会话列表**：还不是一条会话，派发成功之后重取索引才出现那一行。
@@ -343,7 +341,7 @@ export default function Chat() {
     (composeParam || (openConversationId === null && composeOrigin !== null));
   /**
    * 派发种子留在这一页的内存里、不进历史记录：浏览器刷新会保留 history.state，放在那里
-   * 的话刷新之后还拿着派发那一刻的机器去连，绕过按地址认领（规格决策 4）。
+   * 的话刷新之后还拿着派发那一刻的机器去连，绕过按地址认领。
    */
   const [draftSeed, setDraftSeed] = useState<DraftSeed | null>(
     () => peekStarted(openConversationId)?.seed ?? null,
@@ -387,7 +385,7 @@ export default function Chat() {
    * 离开当前开着的会话，回到不开任何会话的 `/chat`（范围参数留着）。
    *
    * 用 replace：这是系统替用户离开，不是用户想退回去的一格——后退回一条已删除的
-   * 会话、或刚被「新对话」接管的那一条都没有意义（规格决策 7）。
+   * 会话、或刚被「新对话」接管的那一条都没有意义。
    */
   const leaveSession = useCallback(() => {
     const current = locationRef.current;
@@ -423,7 +421,7 @@ export default function Chat() {
       // 已经删掉的转录继续读。身份就是 conversation_id，与行的键同一个值。
       if (locationRef.current.conversationId === row.conversationId) {
         // 手机上这条是从同一份列表点进来的（push 的一格）：退回那一格，历史里不留
-        // 「列表、列表」两份重复项（D3、I14）。深链打开、或上一格不是这份列表时
+        // 「列表、列表」两份重复项。深链打开、或上一格不是这份列表时
         // 仍用 replace。浮层记号压在上面时 -1 只会退掉记号，同样走 replace。
         const trail = trailRef.current;
         const current = locationRef.current;
@@ -528,16 +526,16 @@ export default function Chat() {
   /**
    * 右栏「打开即已读」回来了：把左栏那一行就地改掉。
    *
-   * 此前这里是 refetch()——为了一个服务端刚刚告诉过我们的时刻，重取一遍当前范围的
-   * 索引外加一次完整集合上的未读数探测。这条路每点开一条对话就走一遍。
+   * 不能 refetch()：为了一个服务端刚刚告诉过我们的时刻，重取一遍当前范围的
+   * 索引外加一次完整集合上的未读数探测，而这条路每点开一条对话就走一遍。
    * 直接把 markRead 挂上去：它本就是 useCallback 的稳定引用。
    */
 
   /**
-   * 本地优先（规格 2026-11-25 决策 A1、A5）：冷启动时先把本机存储里上次的名单铺上，
+   * 本地优先：冷启动时先把本机存储里上次的名单铺上，
    * 不等网络。只给这一页铺：`roster.get()` 仍只交网络上的实情，外壳与详情不受影响。
    * 网络那一份先到了就不要存储里的（landed 记着谁已经到了）；存储不可用、换了账号
-   * 时读到 undefined，照旧等网络（A6）。
+   * 时读到 undefined，照旧等网络。
    */
   const rostersLandedRef = useRef({
     devices: false,
@@ -654,8 +652,8 @@ export default function Chat() {
     loadProjects();
   }, [loadProjects]);
   /*
-    网络恢复 / 回前台 / 通道重连时，读失败的名单自己再读一次（规格 2026-11-25 K3）：
-    此前设备与 Agent 名单失败之后只有设备上下线的信号能把它救回来，行上的 Agent 名
+    网络恢复 / 回前台 / 通道重连时，读失败的名单自己再读一次：
+    否则设备与 Agent 名单失败之后只有设备上下线的信号能把它救回来，行上的 Agent 名
     一直缺着。失败不进共享名单的缓存，重跑即新请求；读成了的那份 10 秒内照旧复用。
     原值在 agentsLoadError 上（与 rostersFailed 同一处写），401 据它不重试。
   */
@@ -736,7 +734,7 @@ export default function Chat() {
         syncId: a.sync_id,
         name: a.name,
         color: a.avatar_color,
-        // 索引的行首 / 第二行 / Agent 组头都画完整身份（规格 2026-11-02 决策 4）：
+        // 索引的行首 / 第二行 / Agent 组头都画完整身份：
         // `avatar_icon` 原样递进共享包，预设与图标都在那里解。
         avatarIcon: a.avatar_icon,
       })),
@@ -843,8 +841,7 @@ export default function Chat() {
   );
 
   /**
-   * 机器轴上每台在线机器**各自的整份**（规格 2026-08-21 决策 1，口径沿用
-   * 2026-08-19 决策 11 / 12，只是从「选中的那一台」扩到「每一台」）。
+   * 机器轴上每台在线机器**各自的整份**。
    *
    * null = 不在机器轴上（这一档不成立）。在线的机器以它自己上报的那份为准：镜像里
    * 发起自这台机器、但机器本地已经没有了的那些不在其中——它们不在这个问题的答案
@@ -893,7 +890,7 @@ export default function Chat() {
   }, [dataFilter, reach.onlineMachines, reach.resolved]);
 
   /**
-   * 组键 → 这一组在当前范围下的真数（决策 6）。服务端按**它自己的**组身份说话
+   * 组键 → 这一组在当前范围下的真数。服务端按**它自己的**组身份说话
    * （`agent:<id>` / `machine:<指纹>`…），索引按客户端的组键分组，这里是两套词汇
    * 唯一的翻译处。认不出机器的那些行在客户端并成一组，因此它们的数要相加。
    */
@@ -1112,7 +1109,7 @@ export default function Chat() {
       : undefined);
   const detailTitle = openSeed?.title ?? selectedRow?.title;
 
-  /** 删除确认要说清楚清的是哪台机器上那一份，以及它是不是一台电脑（决策 16）。 */
+  /** 删除确认要说清楚清的是哪台机器上那一份，以及它是不是一台电脑。 */
   const deleteTargetMachine = useMemo(() => {
     if (!sessionIndex.pendingDelete) return null;
     return (
@@ -1168,7 +1165,7 @@ export default function Chat() {
 
   // 只有索引及项目、Agent、设备名单都完成后，分组结果才可靠。
   //
-  // 换范围在途不再回到骨架（弱网规格 2026-11-20 决策 5）：手上的旧行留着变淡，
+  // 换范围在途不回到骨架：手上的旧行留着变淡，
   // 由索引自己画（sessionIndex.refreshing）。骨架只留给手上什么都没有的时候——第一次
   // 加载，或者上一范围本来就一行都没有（那时摆旧的空态会把「还在取」说成「没有」）。
   const listSettled =
@@ -1177,7 +1174,7 @@ export default function Chat() {
     listSettled && !(sessionIndex.refreshing && view.rows.length === 0);
 
   /*
-    手机首页（规格 2026-11-05「首页（对话列表）」）：不按轴分组，按 需要你 / 进行中 /
+    手机首页：不按轴分组，按 需要你 / 进行中 /
     今天 / 更早 分段，所以要的是这一范围下**平铺的整份**行——机器那一档取每台机器
     交出的整份（不是桌面每台先列几条的那一截）。
   */
@@ -1206,8 +1203,8 @@ export default function Chat() {
     );
 
   /*
-    机器那一档：有哪台机器正在重新列出、而手上已有行时，同样留着旧行变淡
-    （弱网规格 2026-11-20 决策 5）。手上一行都没有的才走上面的骨架。
+    机器那一档：有哪台机器正在重新列出、而手上已有行时，同样留着旧行变淡。
+    手上一行都没有的才走上面的骨架。
   */
   const phoneRefreshing =
     sessionIndex.refreshing ||
@@ -1262,7 +1259,7 @@ export default function Chat() {
    */
   const offlineSince = useOfflineSince(sessionIndex.freshAt);
   /**
-   * 摆着的是本地的旧样子（列表或设备名单，规格 2026-11-25 决策 A5）：实时标记置灰。
+   * 摆着的是本地的旧样子（列表或设备名单）：实时标记置灰。
    * 正在核对时才说「同步中」「更新中」——取数失败或没有网络时没有在同步。
    */
   const phoneStale = sessionIndex.stale || devicesFromStore;
@@ -1271,7 +1268,7 @@ export default function Chat() {
     !sessionIndex.loadError &&
     !rostersFailed &&
     offlineSince === null;
-  /** 取数失败的横幅：没有网络时不挂，副标题已经说了（决策同上）。 */
+  /** 取数失败的横幅：没有网络时不挂，副标题已经说了。 */
   const phoneShowsLoadError =
     !!sessionIndex.loadError && phoneRows.length > 0 && offlineSince === null;
   const { status: identityStatus } = useMe();
@@ -1313,7 +1310,7 @@ export default function Chat() {
     [phoneScope, setPhoneScope],
   );
   /*
-    范围弹层（规格 2026-11-05「首页」）：点标题「范围名 ⌄」升起，落在当前范围所在的那
+    范围弹层：点标题「范围名 ⌄」升起，落在当前范围所在的那
     一档（全部时从「项目」起）；空态「按机器看」落在「机器」。选中即换整页范围并关掉。
   */
   const [scopeSheet, setScopeSheet] = useState<{
@@ -1413,7 +1410,7 @@ export default function Chat() {
     />
   );
 
-  /* 真实搜索：判据在服务端（决策 8，只按标题）。两处形态共用一份，只差尺寸。 */
+  /* 真实搜索：判据在服务端（只按标题）。两处形态共用一份，只差尺寸。 */
   const renderSearchField = (size: "sm" | "md") => (
     <ChatSearchField
       size={size}
@@ -1427,8 +1424,7 @@ export default function Chat() {
   const searchFieldSm = renderSearchField("sm");
 
   /*
-    桌面的会话列表列。它是索引列：交给壳的 `index` 槽，摆在外框上、内容页左侧
-    （规格 2026-10-15「页面布局由外壳声明」）。列自己不涂底色——ResizableSidebar
+    桌面的会话列表列。它是索引列：交给壳的 `index` 槽，摆在外框上、内容页左侧。列自己不涂底色——ResizableSidebar
     默认就落在外框色上；顶行与列表之间也不画线，靠留白分开。窄屏没有并排的空间，
     壳不摆它，这一屏的索引由下面移动那一支自己排。
 
@@ -1472,7 +1468,7 @@ export default function Chat() {
   // 移动端单列：地址上开着一条会话时整屏就是它的详情，索引留在后退的那一格里。
   if (isMobile && openConversationId && !phoneCompose) {
     /*
-      页头 ⋯ 里的「删除」（规格 2026-11-05：长按菜单的每一项在别处都有看得见的入口，
+      页头 ⋯ 里的「删除」（长按菜单的每一项在别处都有看得见的入口，
       删除的那一处是对话页 ⋯）。与列表行同一个确认层、同一个删除；只给账号里存着的
       那一行（未保存的会话没有可删的账号副本，列表行上同样不摆）。删掉之后
       onSessionDeleted 收起详情、回到列表。
@@ -1524,7 +1520,7 @@ export default function Chat() {
   }
 
   /*
-    手机页头：范围名 + 一句状态（规格「首页」页头）。全部范围写在线机器数；选了 Agent
+    手机页头：范围名 + 一句状态。全部范围写在线机器数；选了 Agent
     或机器时写它的在线状态；本次打开后列表载入过、随后断网时换成「没有网络 · HH:MM
     的内容」。
   */
@@ -1575,7 +1571,7 @@ export default function Chat() {
         }
       : relayUnreachable
         ? {
-            // 执行端连不上（E1）：保留机器在线数，只把「连不上」说在前面。
+            // 执行端连不上：保留机器在线数，只把「连不上」说在前面。
             text: t("chat.phone.relayUnreachable", {
               online: devicesKnown ? onlineMachineCount : "—",
               total: devicesKnown ? sessionMachines.length : "—",
@@ -1587,7 +1583,7 @@ export default function Chat() {
           : scopedDevice
             ? presence(scopedDevice.online)
             : {
-                // 名单还没到 / 取不到时数量未知，写「—」而不是 0（W25）。
+                // 名单还没到 / 取不到时数量未知，写「—」而不是 0。
                 text: t(
                   "chat.phone.machinesOnline",
                   devicesKnown
@@ -1692,9 +1688,9 @@ export default function Chat() {
           />
         </>
       ) : (
-        /* 桌面（屏 49b）：右侧详情区。左边那列会话列表是索引列，由壳摆在外框上
+        /* 桌面：右侧详情区。左边那列会话列表是索引列，由壳摆在外框上
            （见上面的 desktopIndex）；这里只剩内容页里的详情。壳已经把整块主区交出来
-           （flush），因此不再需要负 margin 去抵消它的 padding。 */
+           （flush），因此不需要负 margin 去抵消它的 padding。 */
         <div data-testid="chat-layout" className="flex h-full min-h-0 flex-row">
           <div
             data-testid="chat-detail"

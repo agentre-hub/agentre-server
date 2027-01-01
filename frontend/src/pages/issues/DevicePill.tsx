@@ -1,11 +1,11 @@
 /**
- * 任务表单执行段的**设备**那一颗（规格 2026-11-25「看板任务」）：可选，不选 = 按派发规则
+ * 任务表单执行段的**设备**那一颗：可选，不选 = 按派发规则
  * 选；从任务开会话时它就是手动指定的那台，之后跑不了时回落到自动结果（同新会话）。候选与
  * 能不能跑取自服务端的共享派发函数（`/v1/workspace/dispatch-target`，带任务的成员、项目与
  * 引擎配置）。
  *
  * 胶囊本身是共享包的 BoardDevicePill（跑不了的设备留在列表里并写原因）；这里只拉派发计划、
- * 换成它的候选，并把弹层挂到系统返回上（D1）。
+ * 换成它的候选，并把弹层挂到系统返回上。
  */
 import * as React from "react";
 
@@ -43,7 +43,7 @@ export function BoardDevicePill({
   disabled,
 }: BoardDevicePillProps) {
   const [open, setOpen] = React.useState(false);
-  // 手机任务页上的弹层：系统返回先关它，任务页留着（D1）。
+  // 手机任务页上的弹层：系统返回先关它，任务页留着。
   useBackDismiss(open, () => setOpen(false));
   const [devices, setDevices] = React.useState<DispatchDevice[]>([]);
 

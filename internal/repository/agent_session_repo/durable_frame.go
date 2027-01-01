@@ -38,14 +38,14 @@ type DurableFrameRepo interface {
 	//
 	// Descending is not a formatting choice. The detail page wants a
 	// conversation's *last* stretch, and the caller accumulates it newest-first
-	// against a budget (2026-08-21-transcript-tail-loading 决策 7); ordering
+	// against a budget; ordering
 	// ascending and applying limit would return the oldest n rows of the whole
 	// conversation instead — the exact opposite of what was asked for.
 	ListFramesBefore(
 		ctx context.Context, userID int64, conversationID string, beforeSeq int64, limit int,
 	) ([]*agent_session_entity.DurableFrame, error)
 	// DeleteFrames 清掉一条对话在这个身份键下的全部帧。两条路都用它：账号里删掉
-	// 这条对话时清 server 那一份（决策 6），以及对端的帧编号倒退回去时把旧的
+	// 这条对话时清 server 那一份，以及对端的帧编号倒退回去时把旧的
 	// 整段先清干净——WriteFrames 是 DO NOTHING，不清就是旧帧原地胜出。
 	// 一条都没有时是 no-op 而不是错误：删除与复位都要幂等。
 	DeleteFrames(ctx context.Context, userID int64, conversationID string) error

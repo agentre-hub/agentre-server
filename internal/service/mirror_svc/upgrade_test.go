@@ -12,7 +12,7 @@ import (
 )
 
 // selfUpdateReply 是这台假 daemon 对下一次 agentred.self_update 的答复。用例设它，
-// dispatch 原样交回——受理判定本身归 daemon（规格「远程一键升级」），server 这一侧
+// dispatch 原样交回——受理判定本身归 daemon，server 这一侧
 // 只负责把调用送到、把应答翻成业务判据。
 func (f *fakeRelay) setSelfUpdateReply(reply *agentrewire.AgentredSelfUpdateResponse) {
 	f.mu.Lock()
@@ -55,14 +55,14 @@ func TestSupervisor_UpgradeMachine_AcceptedWithoutForce(t *testing.T) {
 	calls := rig.peer.callsOf(agentrewire.RpcMethod_RPC_METHOD_AGENTRED_SELF_UPDATE)
 	require.Len(t, calls, 1)
 	assert.False(t, calls[0].(*agentrewire.AgentredSelfUpdateRequest).GetForce(),
-		"没有二次确认过的调用绝不能带 force —— 越过活跃轮次那道闸必须是显式的（决策 8）")
+		"没有二次确认过的调用绝不能带 force —— 越过活跃轮次那道闸必须是显式的")
 	_, attaches, detaches := a.net.counts()
 	assert.Equal(t, attachesBefore+1, attaches)
 	assert.Equal(t, detachesBefore+1, detaches, "用完当场收掉，不留在请求路径上")
 }
 
 // Given 那台机器上还有对话在跑；When 不带 force 地升级；Then 拒绝原因可断言，
-// 而那句人话**逐字**来自 daemon —— 界面与命令行对同一件事只说一句话（决策 22）。
+// 而那句人话**逐字**来自 daemon —— 界面与命令行对同一件事只说一句话。
 func TestSupervisor_UpgradeMachine_ActiveTurnsKeepsTheDaemonWording(t *testing.T) {
 	rig := newResidentRig(t)
 	const daemonWording = "this machine has 2 running conversation(s); upgrading would interrupt them"

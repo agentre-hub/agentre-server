@@ -14,7 +14,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/accountchan_svc"
 )
 
-// 规格 2026-11-25「凭据 › agentred：按需租用」：桌面端经账号同步推上来的供应商改写，与控制台
+// 桌面端经账号同步推上来的供应商改写，与控制台
 // 同一条判据（engine_svc.ProviderLeaseRevocation）决定哪些已发给 agentred 的租约作废，吊销在
 // 这一批**提交之后**发出：删除、换 key、换端点作废这个供应商在每一台上的租约；「谁能连到」
 // 去掉的设备只作废那几台的；改名、改模型这类元数据编辑什么都不发。比较的是解开的明文——

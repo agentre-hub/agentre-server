@@ -37,7 +37,7 @@ function pending(over: Partial<Pending> = {}): Pending {
     platform: "macOS 15.2",
     version: "v0.4.1",
     name: "nuc-01",
-    // 8 分 12 秒，与画板 10 上的过期条一致
+    // 8 分 12 秒
     expires_in: 492,
     ...over,
   };
@@ -107,7 +107,7 @@ describe("授权确认：整页区域而不是对话框", () => {
 
     await waitForApproval();
     expect(screen.getByText("macOS 15.2 · v0.4.1")).toBeTruthy();
-    // 大号确认码照画板 10，带连字符
+    // 大号确认码带连字符
     expect(screen.getByText("A4F-7Q2")).toBeTruthy();
   });
 });

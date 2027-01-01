@@ -52,7 +52,7 @@ export interface SessionDetailHeaderProps {
    */
   isPage: boolean;
   /**
-   * 移动端整屏（沉浸形态，规格 2026-09-21-server-mobile-gaps 决策 3）：壳的顶栏与底部
+   * 移动端整屏（沉浸形态）：壳的顶栏与底部
    * tab 都不画，头部合成**一层**——返回 · 一行标题 · 副行「Agent · 项目 · 机器与在线
    * · 时间」· 右端控件。只在 `isPage` 时有意义；桌面的整屏形态仍是返回行 + 身份行。
    */
@@ -122,12 +122,12 @@ export interface SessionDetailHeaderProps {
   /** 手机「对话信息」弹层里的删除（见 SessionDetailView 的同名 prop）。桌面不读。 */
   onDelete?: () => void;
   /**
-   * 画的是本地存着的那一页，新的还没到（规格 2026-11-25 决策 A5）：手机页头的状态点
+   * 画的是本地存着的那一页，新的还没到：手机页头的状态点
    * 置灰、状态字写「同步中」，新的一到就复原。不给 = 原样。桌面不读。
    */
   syncing?: boolean;
   /**
-   * 连了约 20 秒仍没连上（规格 E1）：状态改写「连不上」并给「立即重试」（接 `onRetry`）。
+   * 连了约 20 秒仍没连上：状态改写「连不上」并给「立即重试」（接 `onRetry`）。
    * 不给 = 原样（连接中 / 重连中）。
    */
   unreachable?: boolean;
@@ -159,7 +159,7 @@ export function SessionBackLink({
 }: {
   to?: string;
   className?: string;
-  /** 手机页头：与其它手机页同一枚 ‹（2026-11-20 第 14 项）；桌面整屏形态仍是 ←。 */
+  /** 手机页头：与其它手机页同一枚 ‹；桌面整屏形态是 ←。 */
   phone?: boolean;
 }) {
   const { t } = useTranslation();
@@ -250,7 +250,7 @@ export function SessionMachineMeta({
 /**
  * 整屏形态里还没有头部可画的那几态（认机器中 / 找不到 / 读不到 / 机器名单取不到）的壳。
  *
- * 移动端这几态同样走沉浸形态（决策 3）：顶栏与底部 tab 都不在，于是返回得自己摆，
+ * 移动端这几态同样走沉浸形态：顶栏与底部 tab 都不在，于是返回得自己摆，
  * 否则装成 PWA 的用户会困在一屏「找不到」上。返回那一格与落地后头部里的同高同位，
  * 认出来之后换成真头部时它不跳。桌面照旧是带顶栏的壳。
  */
@@ -274,7 +274,7 @@ export function SessionPageStateShell({
             phone
           />
         </div>
-        {/* 与非 flush 壳的主区同一副内边距与滚动：这几态原本就排在那里面。 */}
+        {/* 与非 flush 壳的主区同一副内边距与滚动。 */}
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-5">
           {children}
         </div>
@@ -331,7 +331,7 @@ function phoneStatusWord(
     return t("session.phoneHeader.status.connecting");
   // 设备已从账号移除：只写「已移除」，不提离线（那是等它上线，这一档不是）。
   if (status === "deviceRevoked") return t("session.breadcrumb.removed");
-  // 机器离线 / App 没开：页头只写「离线」（规格 H5，对比稿 v10 B）。「N 分钟前」是这条
+  // 机器离线 / App 没开：页头只写「离线」。「N 分钟前」是这条
   // 对话最后一次活动，与机器最后在线的时间不是一回事，并排写出来就是互相打架；
   // 最后在线交给底部只读带说。
   if (status === "machineOffline" || status === "desktopAppNotRunning") {
@@ -358,7 +358,7 @@ function phoneStatusWord(
 }
 
 /**
- * 手机页头（规格 2026-11-05 对话页）：一行「返回 · 标题 · ⋯」，标题下副标题
+ * 手机页头：一行「返回 · 标题 · ⋯」，标题下副标题
  * 「● 状态 · Agent · 机器」。不放停止（停止留在输入框，两处共用 `useTurnStop`）；
  * 项目、模型、最后活动与复制对话号收进 ⋯ 打开的底部弹层「对话信息」。
  */
@@ -385,7 +385,7 @@ function PhoneSessionHeader({
   const { t: uiT } = useUiTranslation();
   const bgRunning = agentsWorking(identity);
   const [infoOpen, setInfoOpen] = useState(false);
-  // 系统返回先关对话信息（D1）。
+  // 系统返回先关对话信息。
   useBackDismiss(infoOpen, () => setInfoOpen(false));
 
   const statusKnown = Boolean(
@@ -467,7 +467,7 @@ function PhoneSessionHeader({
       node: <span className="min-w-0 truncate">{agent.name}</span>,
     });
   }
-  // 机器名不进副行（2026-11-20）：各段按自身宽度比例一起收缩，最长的机器名留得最多，
+  // 机器名不进副行：各段按自身宽度比例一起收缩，最长的机器名留得最多，
   // 状态字与 Agent 名反被截成「空..」「Claude ...」。它在 ••• 的信息面板里。
 
   // 与列表行长按菜单里的「删除」同一句（共享包的行菜单词）。
@@ -502,9 +502,9 @@ function PhoneSessionHeader({
     <div
       data-testid="session-detail-header"
       // relative：连接指示器的进度条按头部定位，铺满它的底边。
-      // 手机页头统一 52px（2026-11-20 第 14 项）。底色是 --sheet 白：iOS 主屏幕 App 的
+      // 手机页头统一 52px。底色是 --sheet 白：iOS 主屏幕 App 的
       // default 状态栏由系统画成纯白、页面改不了，灰的 sheet-header 夹在白状态栏与白转录
-      // 之间就成了一条断开的色带。不画分隔线（无边框规则）：正文滚到页头底下时，
+      // 之间就成了一条断开的色带。不画分隔线：正文滚到页头底下时，
       // 由转录滚动带上沿那段渐隐（transcript-fade-top）把它淡掉。
       className="relative flex h-[52px] shrink-0 flex-col bg-sheet px-5"
     >
@@ -688,15 +688,15 @@ function DesktopSessionHeader({
    * 的一轮都发生在两次取数之间。
    *
    * 「有没有东西等你按」认 `decisionPending`（实时待决清单），**不**认快照上那面旗，
-   * 也不再在跑的时候把这一档让掉。让掉的理由从前是「那面旗在跑的时候必然过期」，
-   * 而现在这一维有了自己的实时来路；而且让掉本身是错的：待决挡住的那一轮在 daemon
+   * 在跑的时候也不让掉这一档：
+   * 这一维有自己的实时来路；而且让掉本身是错的：待决挡住的那一轮在 daemon
    * 眼里仍是 running，于是一条卡在审批上的对话，左栏是黄的（共享包
    * `computeAttention` 把「等你按」排在「在跑」之前）、头部却是绿的。
    *
    * 生命周期的其余各维（interrupted / failed / idle）没有实时来路，照旧读快照 ——
-   * 但那份快照现在每一轮落定都会重取（见 SessionDetailView 那只轮次边界的 effect），
-   * 不再是打开时那一瞬。所以这里把它**原样**交给 `toAgentStatus`，不再自己折一遍：
-   * 从前那道「只留 interrupted、其余作 idle」的折叠会把 failed 也读成闲置，而左栏
+   * 那份快照每一轮落定都会重取（见 SessionDetailView 那只轮次边界的 effect）。
+   * 所以这里把它**原样**交给 `toAgentStatus`，不自己折一遍：
+   * 「只留 interrupted、其余作 idle」的折叠会把 failed 也读成闲置，而左栏
    * 同一条对话是红的。
    */
   const statusNow = {
@@ -706,7 +706,7 @@ function DesktopSessionHeader({
   };
 
   /** mono meta 行的各段。只有拿得出来的才进来（分隔符由顶带夹在两段之间）。 */
-  /** `hideAt` = 窄档先收哪一段（决策 4）。收起的那一段在别处还说得出。 */
+  /** `hideAt` = 窄档先收哪一段。收起的那一段在别处还说得出。 */
   const metaParts: SessionHeaderMetaPart[] = [];
   const machinePart: SessionHeaderMetaPart | null = machineName
     ? {
@@ -761,7 +761,7 @@ function DesktopSessionHeader({
   if (project) {
     metaParts.push({
       key: "project",
-      // 机器之后收（决策 4）：项目在左栏索引的行上还说得出（RowSecondaryLine 的
+      // 机器之后收：项目在左栏索引的行上还说得出（RowSecondaryLine 的
       // project 那一段），断点与桌面端 chat-panel-header 的 topline 取同一个。
       hideAt: "@max-[420px]/header:hidden",
       // 项目名是这一行里唯一截断的长名，只有它可缩（共享包的段默认 shrink-0）。
@@ -800,7 +800,7 @@ function DesktopSessionHeader({
   return (
     <div
       data-testid="session-detail-header"
-      // relative：连接指示器的那条进度条按头部定位，铺满它的底边（决策 2）。
+      // relative：连接指示器的那条进度条按头部定位，铺满它的底边。
       //
       // 两种形态的外层不同高：整屏形态要在身份行之上再摆一行返回行，所以是
       // 「返回行 + 身份行」两段加一圈内边距；嵌入形态没有返回行，外层就**是**那条
@@ -808,7 +808,7 @@ function DesktopSessionHeader({
       //
       // 沉浸形态只有那一条 56px 的带（返回收进它的 leading 槽），与嵌入形态同高。
       //
-      // 不画底线（规格 2026-10-15「无边框改版」），但顶带自成一层（2026-10-20）：
+      // 不画底线，但顶带自成一层：
       // 整个头部区域铺 `bg-sheet-header`，含左右内边距与整屏形态的返回行，靠色阶
       // 与转录分开，不是一条内缩的色带。
       className={cn(
@@ -817,7 +817,7 @@ function DesktopSessionHeader({
       )}
     >
       {isPage && (
-        /* 整屏形态的返回行（屏 22）：返回列表 + 机器名与在线状态。 */
+        /* 整屏形态的返回行：返回列表 + 机器名与在线状态。 */
         <nav
           aria-label={t("session.breadcrumb.back")}
           className="flex flex-wrap items-center gap-2 text-sm"
@@ -845,9 +845,8 @@ function DesktopSessionHeader({
                 : t("session.breadcrumb.online")}
           </span>
           <span className="flex-1" />
-          {/* 这里曾经是「关注 / 取消关注」那个书签开关。它随决策 5 一起作废：
-              收进账号现在叫**保存**，入口在索引的机器轴那一档（决策 11），
-              而且第一次保存要先说清楚内容会被存到服务器上（决策 2）——一个
+          {/* 顶栏不放「保存」：入口在索引的机器轴那一档，
+              而且第一次保存要先说清楚内容会被存到服务器上——一个
               顶栏图标表达不了这件事。 */}
         </nav>
       )}
@@ -856,18 +855,13 @@ function DesktopSessionHeader({
         详情头部，与桌面端 chat-panel 的 toolbar 同形：两行（标题 / mono meta 行，
         Agent 那一段打头一枚小头像）+ 停止。
 
-        此前只有三样：标题、一枚状态胶囊、「机器 · 在线」——打开一条对话看不出是哪个
-        Agent 在跑、上一次动是什么时候，也没有办法把跑飞的一轮停下来。
-
-        **项目**那一维在这里（顺序与索引一致：Agent → 项目 → 机器）。它一度不摆，
-        理由是「SessionSummary 上没有它」—— 线格式后来补上了 projectSyncId，账号
-        镜像那一行也带着服务端就地判定的 project_sync_id，于是不再需要猜：解得出
+        **项目**那一维在这里（顺序与索引一致：Agent → 项目 → 机器）：解得出
         名字才摆，解不出就整段省略。
       */}
       {/* 身份行整块是共享包的 `SessionHeaderBand` —— 与桌面端 chat-panel-header
-          同一副外壳（规格 2026-08-23 决策 2/3）：56px 写死、标题一行、整块垂直居中，
-          标题长短不再改变它；`@container/header` 让 meta 行按**这一带的实际宽度**
-          分档降级，而不是靠 flex-wrap 折行把头部撑高（决策 4）。 */}
+          同一副外壳：56px 写死、标题一行、整块垂直居中，
+          标题长短不改变它；`@container/header` 让 meta 行按**这一带的实际宽度**
+          分档降级，而不是靠 flex-wrap 折行把头部撑高。 */}
       <SessionHeaderBand
         testId="session-detail-identity"
         metaTestId="session-detail-meta"
@@ -876,7 +870,7 @@ function DesktopSessionHeader({
         meta={metaParts}
         actions={
           <>
-            {/* 正在连 / 正在重连（决策 2）：横幅不再承担这两个状态，它们在这里。
+            {/* 正在连 / 正在重连：横幅不承担这两个状态，它们在这里。
                 `connected` 与 B / C 档下这一枚不渲染，头部因此不会常驻一块噪音。 */}
             <SessionConnectionIndicator
               status={status}
@@ -903,10 +897,8 @@ function DesktopSessionHeader({
                 右键那份在左栏的行上（SessionIndex 的 RowContextMenu），而右栏正读着
                 这条对话时没有「哪一行」可点。
 
-                这颗按钮此前不摆，理由写在 SessionDetailView 的抬头：画板里那几样在
-                协议上没有对应物，点开全是灰项不如不摆。复制会话号把这条理由破了 ——
-                号就在这一屏手里，不需要任何协议支持，而它恰恰是排查时第一件要的
-                东西（对 daemon 日志、查 agent_sessions、跟人报问题）。 */}
+                复制会话号在这里：号就在这一屏手里，不需要任何协议支持，而它恰恰是排查时
+                第一件要的东西（对 daemon 日志、查 agent_sessions、跟人报问题）。 */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button

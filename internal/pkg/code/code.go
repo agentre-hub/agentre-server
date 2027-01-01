@@ -61,7 +61,7 @@ const (
 // 工作区多端同步 30500~30599
 const (
 	// SyncResyncRequired 设备距上次成功同步已超过墓碑保留窗口，上行一律被拒，
-	// 必须先拉一份全量快照（R6a）。
+	// 必须先拉一份全量快照。
 	SyncResyncRequired = 30500
 	// SyncAvatarHashMismatch 头像正文的哈希与声明的不符。
 	SyncAvatarHashMismatch = 30503
@@ -72,7 +72,7 @@ const (
 	//
 	// 与 SyncResyncRequired 分成两个码，是因为客户端的处置**相反**：那一条是
 	// 「你离线太久，server 的历史是全的、你的不全」，客户端只能以快照为准，
-	// 队列里基版本对不上的一律拦下（R6a，防止把已回收的删除推回来）；这一条是
+	// 队列里基版本对不上的一律拦下（防止把已回收的删除推回来）；这一条是
 	// 「server 的历史没了、你的才是全的」，客户端必须把 server 不认识的本地行
 	// 重新上行，否则整个工作区静默留在本机、界面上还显示一切正常。
 	SyncCursorUnknown = 30505
@@ -104,7 +104,7 @@ const (
 	// ID（密钥已被删、或者换了一套服务端）。
 	PasskeyCredentialUnknown = 30606
 	// PasskeyCounterRollback 签名计数器回退：库里存的与这次带上来的都非零，而这次
-	// 没有前进——认证器可能被克隆了（决策 13）。
+	// 没有前进——认证器可能被克隆了。
 	PasskeyCounterRollback = 30607
 )
 
@@ -117,7 +117,7 @@ const (
 
 // 组织面写通道 30800~30899
 //
-// 浏览器直写 sync_objects 的那条路径（规格 2026-08-18「server 端的组织管理面」）。
+// 浏览器直写 sync_objects 的那条路径。
 const (
 	// OrgKindNotWritable 这类对象不接受从 web 组织面建 / 改 / 删。这条通道只放
 	// 部门、成员、项目与项目成员、项目路径（orgWritableKinds）；引擎配置与供应商
@@ -126,7 +126,7 @@ const (
 	// OrgObjectNotFound 这个同步标识在**当前账号**下不存在，或它的类型与端点不符。
 	// 两种情况共用一个码：区分开就等于给出一个跨账号的存在性探测器。
 	OrgObjectNotFound = 30801
-	// OrgObjectDeleted 目标已是墓碑。删除不复活（R6），界面据此提供「按这份内容
+	// OrgObjectDeleted 目标已是墓碑。删除不复活，界面据此提供「按这份内容
 	// 新建」而不是让用户反复重试。
 	OrgObjectDeleted = 30802
 	// OrgSystemAgentImmutable 系统 Agent（载荷里 system_badge 非空的那一个）不能删，
@@ -141,9 +141,9 @@ const (
 	// OrgProjectMemberExists 这个 Agent 已经是这个项目的成员了。再落一行成员关系
 	// 会让成员清单里出现两个同一个人，删掉其中一个之后它还在——用户看到的是「删不掉」。
 	OrgProjectMemberExists = 30806
-	// OrgProjectPathDesktopReadOnly 桌面端的项目路径不走这条通道（规格 2026-08-21）。
+	// OrgProjectPathDesktopReadOnly 桌面端的项目路径不走这条通道。
 	//
-	// 它**不是**「web 配不了桌面端的路径」——那件事从 2026-08-21 起可以做，只是走
+	// 它**不是**「web 配不了桌面端的路径」——那件事可以做，只是走
 	// 中继：浏览器直接喊那台桌面端，由它自己写、自己重报。这条通道写的是账号级同步
 	// 对象，而桌面端的本机路径只住在上报组、按上报设备分命名空间、整份快照替换，
 	// 往那里写一行，下一次那台桌面端上报就把它冲掉了。判在服务端，因为禁用按钮拦不住
@@ -185,8 +185,8 @@ const (
 	// EngineProfileAccountDefaultUndeletable 账号默认那一份引擎配置不能删：账号默认永远
 	// 有一份（与桌面端同一条规则），要先把别的配置设为默认。
 	EngineProfileAccountDefaultUndeletable = 30918
-	// EngineLease* 是供应商租约（POST /v1/engine/leases，规格 2026-11-25「凭据 › agentred：
-	// 按需租用」）的拒绝原因。设备查不到 / 不归你 / 已移除沿用 DeviceNotFound，供应商不在
+	// EngineLease* 是供应商租约（POST /v1/engine/leases）的拒绝原因。设备查不到 / 不归你 / 已移除沿
+	// 用 DeviceNotFound，供应商不在
 	// 沿用 EngineProviderNotFound；下面四条各自一个码，agentred 一律按「拿不到租约」处理，
 	// 码只用于日志与排查。
 	//
@@ -214,7 +214,7 @@ const (
 	SessionImportFailed = 31001
 )
 
-// 凭据核验 31100~31199（规格 2026-09-11-opaque-credentials-auto-direct，S5）
+// 凭据核验 31100~31199
 const (
 	// CredentialInvalid 待核验令牌未知、已过期、已撤销，或核验出的账号与调用方不同。
 	// 四种情形刻意不区分：分开就等于告诉持有者这串东西曾经有效过，或告诉调用方它
@@ -222,44 +222,43 @@ const (
 	CredentialInvalid = 31100
 )
 
-// 端口转发子域链接 31200~31299（规格 2026-09-21-port-forward-subdomain
-// 「地址与路由」）
+// 端口转发子域链接 31200~31299
 const (
 	// PortForwardLinksUnavailable 这个部署没有配置 port_forward.base_domain：
 	// 没有转发域就无法分配前缀，与某一台设备或映射无关。
 	PortForwardLinksUnavailable = 31200
 )
 
-// 派发 31300~31399（规格 2026-11-25「派发规则」）
+// 派发 31300~31399
 const (
 	// DispatchEngineProfileRequired 成员没有引用引擎配置、所在部门链上也没有成员默认引擎、
 	// 账号也没有默认引擎配置：没有可跑的引擎，派发无从判定。
 	DispatchEngineProfileRequired = 31300
 )
 
-// 管理后台 31400~31499（规格 2026-12-03「管理员与入口」「设置」）
+// 管理后台 31400~31499
 const (
 	// AdminSettingsInvalid 保存的运行设置没通过校验：哪些字段不合法、为什么，在响应的
 	// data.errors 里逐条给出（一次保存只涉及一个分节）。
 	AdminSettingsInvalid = 31400
-	// RegistrationClosed 注册关掉时，本来要新建账号的登录被拒（规格「设置 · 注册规则只
-	// 管新建账号」）。已有账号照常登录，所以它不是登录失败，只是这条新账号路不通。
+	// RegistrationClosed 注册关掉时，本来要新建账号的登录被拒。已有账号照常登录，所以它不是登录失
+	// 败，只是这条新账号路不通。
 	RegistrationClosed = 31401
 	// EmailDomainNotAllowed 设了邮箱域名名单，新账号的邮箱域名不在名单里。
 	EmailDomainNotAllowed = 31402
 	// AdminSelf 管理员不能对自己执行封禁/解封这类会锁死自己的操作。
 	AdminSelf = 31403
 	// AdminTarget 不能直接封禁/解封另一个管理员：先取消他的管理员身份，避免误伤与
-	// 管理员之间互相锁死（规格决策 5）。
+	// 管理员之间互相锁死。
 	AdminTarget = 31404
-	// AdminLastAdmin 要撤销的是最后一位管理员：至少保留一位，否则没人能再进后台
-	// （规格决策 5）。拒绝时整笔事务回滚，管理员身份不变。
+	// AdminLastAdmin 要撤销的是最后一位管理员：至少保留一位，否则没人能再进后台。
+	// 拒绝时整笔事务回滚，管理员身份不变。
 	AdminLastAdmin = 31405
 	// AdminBannedTarget 已封禁的账号不能设为管理员：封禁与管理员身份互相矛盾，
 	// 先解封再授予。
 	AdminBannedTarget = 31406
 	// AdminConfirmMismatch 删除账号时请求带的确认邮箱与该账号的邮箱不一致。删除不可
-	// 撤销，所以要管理员亲手抄一遍被删账号的邮箱（规格 2026-12-03「账号」）。
+	// 撤销，所以要管理员亲手抄一遍被删账号的邮箱。
 	AdminConfirmMismatch = 31407
 	// AdminCurrentSession 管理员不能结束自己正在用的那一条网页登录：那等于当场把
 	// 自己登出后台，页面上也从不提供这一项。
@@ -326,7 +325,7 @@ const (
 	PluginStorageFull = syncwire.CodePluginStorageFull
 )
 
-// 自动化 31700~31799（规格 2026-12-10-automation「触发收件箱」「Webhook」）
+// 自动化 31700~31799
 const (
 	// AutomationInboxFull 这条自动化的收件箱已经排满（执行设备长时间离线或取走得太慢），
 	// 不再接受新事件。已排队的一条都不丢；界面据此提示稍后再试。
@@ -382,8 +381,7 @@ const (
 
 // 审阅 31800~31899（与 pkg/syncwire/review 的结构化错误码一一对应）。
 //
-// 31500 段位归应用分享：它随 #56 先合入 main、编号已经发出，桌面端 server_svc/appshare.go 也按
-// 数值认它；审阅码此前没有任何客户端按数值分支，合并时由审阅让位、整体后移到空着的 31800 段。
+// 31500 段位归应用分享，桌面端 server_svc/appshare.go 按数值认它，审阅码不能占用。
 const (
 	// ReviewNothingToReview 没有可审阅的交付物，或源分支与基线分支之间没有新提交。
 	ReviewNothingToReview = 31800
@@ -433,7 +431,7 @@ const (
 	ReviewCommentCannotWithdraw = 31822
 )
 
-// 自定义单价 31900~31999（规格 2026-12-22-token-usage「单价」）。
+// 自定义单价 31900~31999。
 const (
 	// ModelPriceInvalid 单价或系列写法不合法，data.errors 指出字段与原因。
 	ModelPriceInvalid = 31900

@@ -12,7 +12,7 @@ import (
 	hubtest "github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
-// 账号同步数据占用 = 对象载荷字节 + 头像正文字节（规格 2026-12-03「账号」「用量」）。
+// 账号同步数据占用 = 对象载荷字节 + 头像正文字节。
 // 两个 SUM 各一条按账号分组的查询；口径在这里定一次，用量页复用同一个方法。
 const objectBytesSQL = "SELECT user_id, COALESCE(SUM(LENGTH(payload)),0) AS bytes " +
 	"FROM sync_objects WHERE user_id IN (?,?) GROUP BY user_id"

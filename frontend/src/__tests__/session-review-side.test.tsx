@@ -294,7 +294,7 @@ function installEnv() {
       } satisfies Me;
     }
     if (path === "/v1/agent-sessions/attention-count")
-      return { needs_attention: 0, unread: 0 };
+      return { needs_attention: 0, needs_attention_online: 0, unread: 0 };
     if (path === "/v1/devices") return { devices: [makeDevice()] };
     if (path === "/v1/workspace/agents") {
       return {

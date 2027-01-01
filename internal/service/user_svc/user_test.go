@@ -82,7 +82,7 @@ func setupUserTxTest(t *testing.T) (
 	return ctx, txLog, mU, mA, mI, mS
 }
 
-// setRegistration 换掉注册规则（规格 2026-12-03「设置」），用例结束装回原值：
+// setRegistration 换掉注册规则，用例结束装回原值：
 // 设置是进程内持有人，串用例会互相污染。
 func setRegistration(t *testing.T, open bool, domains ...string) {
 	t.Helper()
@@ -119,10 +119,10 @@ func TestFindOrCreateFromGithub(t *testing.T) {
 		})
 
 		convey.Convey("provider_uid 命中但账号已被封禁 → 必须返回错误，不能是 (nil, nil)", func() {
-			// 回归测试：user_repo.Find 的 WHERE 带 status=ACTIVE，封禁行查不出来、
-			// 返回 (nil, nil)。FindOrCreateFromGithub 在 identity 已存在的路径上原本把它
-			// 原样透传，auth_ctr.GithubCallback 随后对 (nil, nil) 里的 nil 解引用
-			// u.ID，必然空指针。这里钉住「不能是 (nil, nil)」这个可观察结果：账号行本身
+			// user_repo.Find 的 WHERE 带 status=ACTIVE，封禁行查不出来、
+			// 返回 (nil, nil)。FindOrCreateFromGithub 在 identity 已存在的路径上不能把它
+			// 原样透传：auth_ctr.GithubCallback 随后会对里面的 nil 解引用
+			// u.ID，必然空指针。账号行本身
 			// 存在但被封禁，闸门（user_entity.Check）判定后必须带一个可辨认的错误。
 			ctx, mU, _, mI, _ := setupUserTest(t)
 			mI.EXPECT().FindByProviderUID(gomock.Any(), "github", "12345").
@@ -167,7 +167,7 @@ func TestFindOrCreateFromGithub(t *testing.T) {
 			assert.NoError(t, mock.ExpectationsWereMet())
 		})
 
-		// 决策 4：第一个建成的账号就是管理员。认领席位与授予都在建号事务里，
+		// 第一个建成的账号就是管理员。认领席位与授予都在建号事务里，
 		// 建号失败时一起回滚。
 		convey.Convey("第一个账号 → 认领席位并在同一事务里授予管理员", func() {
 			ctx, txLog, mU, mA, mI, mS := setupUserTxTest(t)
@@ -235,7 +235,7 @@ func TestFindOrCreateFromGithub(t *testing.T) {
 			assert.Equal(t, []string{hubtest.TxBegin, hubtest.TxRollback}, txLog.Events())
 		})
 
-		// 要求 18：新账号建好时它的 sync_account_seqs 行已经在了。两个都还没有 seq 行的
+		// 新账号建好时它的 sync_account_seqs 行已经在了。两个都还没有 seq 行的
 		// 新账号在重叠事务里首次取号，NextVersion 的空 UPDATE 各持一把间隙锁、随后的
 		// INSERT 互等，其中一个 ERROR 1213（真库复现）。行由建号预建，首次取号就走命中
 		// 本行的普通 UPDATE。它必须落在建号的**同一个**事务里：否则建号回滚会留下孤儿
@@ -282,7 +282,7 @@ func TestFindOrCreateFromGithub(t *testing.T) {
 			assert.Equal(t, []string{hubtest.TxBegin, hubtest.TxRollback}, txLog.Events())
 		})
 
-		// 要求 6：两个并发的同邮箱首次登录都成功，库中只有一个账号。两边都走到路径 3
+		// 两个并发的同邮箱首次登录都成功，库中只有一个账号。两边都走到路径 3
 		// 建号，后落库的那个撞 uk_users_email_active——这里钉住「撞这个键就回查找路径
 		// 重查一次」：第二轮 FindByEmail 命中对方已提交的账号，直接绑定 identity，
 		// 而不是把 1062 原样上抛给 auth_ctr 变成一次 500。
@@ -352,7 +352,7 @@ func TestFindOrCreateFromGithub(t *testing.T) {
 			assert.NoError(t, mock.ExpectationsWereMet())
 		})
 
-		// 规格「设置」：注册关掉时，只有「本来要新建账号」这条登录被拒。
+		// 注册关掉时，只有「本来要新建账号」这条登录被拒。
 		convey.Convey("注册关闭 + 全新账号 → 拒绝建号，事务根本不打开", func() {
 			setRegistration(t, false)
 			ctx, txLog, mU, _, mI, _ := setupUserTxTest(t)
@@ -396,7 +396,7 @@ func TestFindOrCreateFromGithub(t *testing.T) {
 			assert.Equal(t, int64(9), u.ID)
 		})
 
-		// 域名名单不区分大小写、精确匹配（规格「设置」的注册那一节）。
+		// 域名名单不区分大小写、精确匹配。
 		convey.Convey("域名名单命中（大小写不同）→ 建号照常", func() {
 			setRegistration(t, true, "example.com")
 			ctx, txLog, mU, mA, mI, mS := setupUserTxTest(t)

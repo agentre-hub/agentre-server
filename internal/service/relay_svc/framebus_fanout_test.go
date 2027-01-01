@@ -84,7 +84,7 @@ func daemonRouteForTest() Route {
 	return Route{AccountID: 7, Fingerprint: "fp-daemon", InstanceID: "server-a"}
 }
 
-// 一条卡住的通道不再拖住同一条 daemon 链路上的其它通道。
+// 一条卡住的通道不拖住同一条 daemon 链路上的其它通道。
 func TestForwardDaemon_GivenOneStalledChannel_ThenOtherChannelsKeepFlowing(t *testing.T) {
 	forwarder := newBlockingForwarder("stalled")
 	svc, _, _ := newRelayForTest(t, forwarder)

@@ -13,7 +13,7 @@ import (
 )
 
 // DefaultBaseURL 是未配置下载源时问的上游：桌面端仓库的 GitHub releases/latest API。
-// 内网部署在后台把来源地址指到自己的镜像即可（决策 12）；这个包不关心镜像的形状，
+// 内网部署在后台把来源地址指到自己的镜像即可；这个包不关心镜像的形状，
 // 只要求它应答同一个 {"tag_name": "..."} 形状。
 const DefaultBaseURL = "https://api.github.com/repos/agentre-hub/agentre/releases/latest"
 

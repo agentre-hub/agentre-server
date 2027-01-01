@@ -13,7 +13,7 @@ import (
 // engineProfileDoc 是引擎配置载荷（syncwire.EngineProfilePayload）的顶层 JSON 键表。
 //
 // 控制台写引擎配置时不把载荷解进契约结构体再整体编码：那样结构体没声明的键（桌面端比本仓
-// pin 先加的键）每编辑一次就被抹掉一次（规格 backend-config-sync 问题 6）。这里只按键改
+// pin 先加的键）每编辑一次就被抹掉一次。这里只按键改
 // 请求涉及的那几个，其余原文保留。
 type engineProfileDoc map[string]json.RawMessage
 

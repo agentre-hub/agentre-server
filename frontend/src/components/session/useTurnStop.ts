@@ -48,8 +48,8 @@ export interface TurnStop {
 }
 
 /**
- * 这一条会话的「停止」：头部那颗与输入框提交位那颗共用的宿主状态（规格 2026-11-06
- * A2，桌面端 use-chat-actions 的 doStop / stopping 同一套口径）。
+ * 这一条会话的「停止」：头部那颗与输入框提交位那颗共用的宿主状态（桌面端 use-chat-actions 的 doStop
+ * / stopping 同一套口径）。
  *
  * 停止请求返回**不等于**这一轮已经停了 —— 终态帧稍后才到。所以停止中从按下去一直
  * 挂到 `running` 落回 false；只有请求本身失败时才当场放开（这一轮的实时流照常继续，

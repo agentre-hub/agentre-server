@@ -5,8 +5,7 @@
 // # 为什么它不住在 mirror_svc 里
 //
 // 拨号那件事在 mirror_svc（它才知道怎么签凭据、怎么走中继），但**这条池刻意不要
-// Redis 租约**：端口转发没有「同一台机器同一时刻只该被一个副本跟」这条排他性
-// （规格 2026-09-09-console-port-forward-host 决策 3），浏览器打到哪个副本、哪个
+// Redis 租约**：端口转发没有「同一台机器同一时刻只该被一个副本跟」这条排他性，浏览器打到哪个副本、哪个
 // 副本自己拨即可。而 mirror_svc 里那份常驻的全部形状都围着租约转
 // （resident.go 的 machineLease）。两者混住会让下一个读者以为这条池也受租约管辖。
 //
@@ -56,7 +55,7 @@ const (
 	defaultIdleTimeout = 60 * time.Second
 
 	// defaultCallTimeout 是这条连接上一次调用等应答的预算，与会话 RPC 的
-	// Config.CallTimeout（缺省 15 秒）分开（规格决策 9），照一键升级另给预算的做法
+	// Config.CallTimeout（缺省 15 秒）分开，照一键升级另给预算的做法
 	// （mirror_svc 的 upgradeCallTimeout）。
 	//
 	// 预算落在**连接**上而不是某一次调用的 ctx 上，因为它同时是中继那一跳的期限
@@ -148,7 +147,7 @@ type machineKey struct {
 	fingerprint string
 }
 
-// Pool 是本副本手里那些端口转发连接。多副本各持各的，不互相协调（决策 3）。
+// Pool 是本副本手里那些端口转发连接。多副本各持各的，不互相协调。
 type Pool struct {
 	cfg    Config
 	dialer MachineDialer
@@ -195,9 +194,8 @@ func New(cfg Config, dialer MachineDialer) *Pool {
 
 // Acquire 借一条通往（账号, 设备）的连接上、这条映射的转发入口。
 //
-// **按映射 id 定位，不再按端口**（规格 2026-09-21-port-forward-subdomain 决策
-// 10）：目标变成了 (协议, 主机, 端口)，端口不再是一条映射的唯一身份，id 本来就是
-// 启停和删除用的主键。
+// **按映射 id 定位，不按端口**：目标是 (协议, 主机, 端口)，端口不是一条映射的
+// 唯一身份，id 是启停和删除用的主键。
 //
 // 同一台设备上的并发请求共用一条已握手的连接（满 maxStreamsPerConn 条流另拨一条），同一条
 // 连接、同一条映射上的并发请求共用同一个 Proxy（它本就按 streamId 多路复用）。归还函数幂等，**必须**在请求收尾时调到，
@@ -308,9 +306,9 @@ const accountSignalSubscribeTimeout = 5 * time.Second
 
 // watch 守着一条已经拨通的连接，直到它被收掉。两件事会让它整条收掉：
 //
-//   - 底下的连接自己断了：从池里摘掉，下一次请求重新拨（规格「连接与生命周期」）。在飞
+//   - 底下的连接自己断了：从池里摘掉，下一次请求重新拨。在飞
 //     的请求由 Proxy 自己收场——它盯着同一个 Done。
-//   - 它的账号不能再用了（规格 2026-12-03 决策 15：封禁立即断开端口转发）。封禁提交后
+//   - 它的账号不能再用了（封禁立即断开端口转发）。封禁提交后
 //     发一条「复查连接」信号，收到就用账号闸门判一次；判不过（闸门本身判不出来也算，
 //     它是 fail-closed）就收掉。连接上在飞的流——包括已经升级的 WebSocket——随
 //     Proxy.Close 与连接关闭一起结束；新请求在转发域上本来就逐次过闸门。
@@ -460,8 +458,8 @@ func (p *Pool) reapIfIdle(entry *pooledConn) {
 }
 
 // revokeMapping 是「设备说这条映射不再允许转发」的出口：**只**关掉这条映射的 Proxy
-// 并从映射表里摘掉，连接本身与同一条连接上别的映射一点都不动（规格「连接与生命
-// 周期」）。在飞的流由 Proxy.Close 以 host_gone 收场，下一次请求重新开一个。
+// 并从映射表里摘掉，连接本身与同一条连接上别的映射一点都不动。在飞的流由 Proxy.Close 以 host_gone
+// 收场，下一次请求重新开一个。
 //
 // 桌面端那一侧的等价物是关掉本机监听；控制台没有监听可关，摘掉这个 Proxy 就是全部。
 func (p *Pool) revokeMapping(entry *pooledConn, mappingID int64, slot *proxySlot, reason string) {

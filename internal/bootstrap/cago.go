@@ -56,7 +56,7 @@ import (
 )
 
 type ServerConfig struct {
-	// 配置文件里只剩部署前就要知道的几项（规格 2026-12-03「配置文件」）：公开地址、
+	// 配置文件里只剩部署前就要知道的几项：公开地址、
 	// GitHub OAuth、加密密钥，加上可选的通行密钥 RP 覆盖。限流、有效期、可信代理、
 	// 端口转发域这些运行设置都在管理后台改，这里没有对应字段。
 	PublicURL string `yaml:"public_url"`
@@ -66,7 +66,7 @@ type ServerConfig struct {
 	OAuth           OAuthConfig    `yaml:"oauth"`
 	WebAuthn        WebAuthnConfig `yaml:"webauthn"`
 	Market          MarketConfig   `yaml:"market"`
-	// EncryptionKey 是 server 的主加密密钥（规格 2026-12-03「加密密钥」）：标准 base64
+	// EncryptionKey 是 server 的主加密密钥：标准 base64
 	// 编码的 32 字节（`openssl rand -base64 32`），env 覆盖
 	// AGENTRE_SERVER_ENCRYPTION_KEY。
 	//
@@ -74,7 +74,7 @@ type ServerConfig struct {
 	// 校验值只有迁移之后才定得下来，交给 engine_svc.InstallMasterKey 在启动时完成。
 	// 它只在配置里，不进数据库；**配上之后不能丢**，换密钥按 EncryptionOldKeys 轮换。
 	EncryptionKey string `yaml:"encryption_key"`
-	// EncryptionOldKeys 是换主密钥时留下的旧密钥（规格 2026-12-03「加密密钥」）：一把或
+	// EncryptionOldKeys 是换主密钥时留下的旧密钥：一把或
 	// 几把，逗号分隔，格式同上，env 覆盖 AGENTRE_SERVER_ENCRYPTION_OLD_KEYS。只用来
 	// 解密；启动时旧密钥加密的内容会换成当前密钥，日志提示可以移除之后才能从这里去掉。
 	//
@@ -98,7 +98,7 @@ type MarketConfig struct {
 
 // WebAuthnConfig 是通行密钥的 Relying Party 配置。
 //
-// RPID 与 Origins 缺省由 PublicURL 推导，但**必须能被配置覆盖**（决策 15）：开发态
+// RPID 与 Origins 缺省由 PublicURL 推导，但**必须能被配置覆盖**：开发态
 // 前端在 5174、后端在 8443，浏览器给出的 origin 与 PublicURL 不是一个东西；e2e 又是
 // 另一组端口。只按 PublicURL 推一个 origin，本地与 e2e 的 origin 校验必然过不去。
 type WebAuthnConfig struct {
@@ -117,55 +117,6 @@ type OAuthConfig struct {
 type GithubOAuthConfig struct {
 	ClientID     string `yaml:"client_id"`
 	ClientSecret string `yaml:"client_secret"`
-}
-
-// movedServerKeys 是已经搬进管理后台的运行设置键（规格 2026-12-03「配置文件」）：
-// 它们只看库里存着的设置，配置文件里的值已经没人读了。字段删掉之后 mapstructure
-// 会静默忽略这些键，所以只能自己看原始配置才能告诉部署者它们没有生效。
-var movedServerKeys = []string{
-	"rate_limit",
-	"session",
-	"token",
-	"device_flow",
-	"webauthn.max_per_account",
-	"release",
-	"account_gate",
-	"trusted_proxies",
-	"port_forward",
-}
-
-// warnMovedServerKeys 打一条警告列出配置里仍写着的、已经搬进管理后台的键。
-// 启动照常：它们只是没人读的死配置，不是错误。
-func warnMovedServerKeys(ctx context.Context, cfg *configs.Config) {
-	// 没有 server 段时不能 Scan：文件源会把缺的键连零值写回配置文件。
-	ok, err := cfg.Has(ctx, "server")
-	if err != nil || !ok {
-		return
-	}
-	raw := map[string]any{}
-	if err := cfg.Scan(ctx, "server", &raw); err != nil {
-		return
-	}
-	var found []string
-	for _, key := range movedServerKeys {
-		name, field, nested := strings.Cut(key, ".")
-		value, present := raw[name]
-		if !present {
-			continue
-		}
-		if nested {
-			child, _ := value.(map[string]any)
-			if _, present := child[field]; !present {
-				continue
-			}
-		}
-		found = append(found, key)
-	}
-	if len(found) == 0 {
-		return
-	}
-	log.Printf("warn: server config keys moved to the admin console settings are ignored: %s",
-		strings.Join(found, ", "))
 }
 
 // LoadServerConfig 从 cfg 取 server.* + env 覆盖，返回最终配置。
@@ -189,9 +140,6 @@ func LoadServerConfig(ctx context.Context, cfg *configs.Config) *ServerConfig {
 		out.Git.DataDir = "data/git"
 	}
 	setIfPresent("AGENTRE_SERVER_MARKET_OFFICIAL_INDEX_URL", &out.Market.OfficialIndexURL)
-	// 运行设置（限流、有效期、可信代理、端口转发域……）只看库里的值；配置里残留的
-	// 旧键照常启动，但要告诉部署者它们没有生效。
-	warnMovedServerKeys(ctx, cfg)
 	out.InsecureCookies = insecureCookies(out.PublicURL)
 	applyWebAuthnDefaults(out)
 	return out
@@ -213,8 +161,7 @@ func insecureCookies(publicURL string) bool {
 
 // ConsoleOrigins 是写请求来源校验（middleware.CSRF 缺 Sec-Fetch-Site 时退回的 Origin
 // 判据）认的那份名单：控制台自己的 origin（PublicURL 的 scheme://host）加上已配置的
-// origins（webauthn.origins，开发态与 e2e 的前端端口），去重、自己的在前（规格
-// 2026-09-21-port-forward-subdomain「控制台加固」）。是并集而不是二选一：配了
+// origins（webauthn.origins，开发态与 e2e 的前端端口），去重、自己的在前。是并集而不是二选一：配了
 // origins 不能把控制台自己挤出名单。
 func (c *ServerConfig) ConsoleOrigins() []string {
 	var origins []string
@@ -260,10 +207,10 @@ func RegisterDefaults(cfg *ServerConfig) {
 	// 自动化运行记录的仓储。它没有启动期配置，装在这里与其余默认单例同批：服务层只经
 	// automation_repo.Run() 取它，注册漏了就是一次 nil 解引用，宁可在这里装好。
 	automation_repo.RegisterRun(automation_repo.NewRun())
-	// 触发收件箱事件的仓储（规格 2026-12-10「触发收件箱」）：与运行记录同一个域、同一个
+	// 触发收件箱事件的仓储：与运行记录同一个域、同一个
 	// 安装点，服务层只经 automation_repo.Inbox() 取它。
 	automation_repo.RegisterInbox(automation_repo.NewInbox())
-	// Webhook 地址的仓储（规格 2026-12-10「Webhook」）：同域同安装点。
+	// Webhook 地址的仓储：同域同安装点。
 	automation_repo.RegisterWebhook(automation_repo.NewWebhook())
 
 	oauth_svc.SetDefaultGithub(oauth_svc.NewGithub(oauth_svc.GithubConfig{
@@ -284,7 +231,7 @@ func RegisterDefaults(cfg *ServerConfig) {
 	// 是固定常量；封禁/解封会主动清掉那一条结论，不再有 account_gate.cache_ttl 配置。
 	user_svc.SetGate(user_svc.NewGate(redis.Default(), user_svc.DefaultGateCacheTTL))
 
-	// 通行密钥：challenge 存 Redis（决策 14），begin 与 finish 因此可以落在不同副本上。
+	// 通行密钥：challenge 存 Redis，begin 与 finish 因此可以落在不同副本上。
 	passkey_svc.SetDefault(passkey_svc.New(redis.Default(), passkey_svc.Config{
 		RPID:          cfg.WebAuthn.RPID,
 		RPDisplayName: cfg.WebAuthn.RPName,
@@ -295,7 +242,7 @@ func RegisterDefaults(cfg *ServerConfig) {
 		VerificationURI: fmt.Sprintf("%s/device", strings.TrimRight(cfg.PublicURL, "/")),
 	}))
 
-	// 端口转发子域链接（spec 2026-09-21-port-forward-subdomain「地址与路由」）：
+	// 端口转发子域链接：
 	// **总是**装配，转发域每次使用时从运行设置读——空串即「此刻提供不了端口转发」，
 	// 后台改了不用重启。这样 router.go 就不必再对它做一次 PortForward 那种「未装配
 	// 即 nil」的额外判空。
@@ -303,7 +250,7 @@ func RegisterDefaults(cfg *ServerConfig) {
 		portforward_svc.LinkConfig{PublicURL: cfg.PublicURL},
 		portforward_link_repo.Link(),
 	))
-	// 转发登录（spec「转发登录」）：授权码与转发会话都在 Redis；转发会话依附控制台
+	// 转发登录：授权码与转发会话都在 Redis；转发会话依附控制台
 	// 会话，存活判据就是上面那份会话存储。寿命上限取换出那一刻生效的网页登录有效期
 	// ——每次使用都还要过「控制台会话还在」这一关，这个值只是兜底。
 	portforward_svc.SetDefaultForwardAuth(portforward_svc.NewForwardAuth(redis.Default(), store))
@@ -315,8 +262,8 @@ func RegisterDefaults(cfg *ServerConfig) {
 		redis.Default(),
 	))
 
-	// 控制台的 latest 来源（决策 12）：开关、来源地址、缓存时长都是运行设置（规格
-	// 2026-12-03「设置」的版本检查三行），Pull 与 Latest 每次都现读，后台改完不用
+	// 控制台的 latest 来源：开关、来源地址、缓存时长都是运行设置，
+	// Pull 与 Latest 每次都现读，后台改完不用
 	// 重启。这里只装配「共享缓存 + 默认上游」这两样不随设置变的东西。
 	release_svc.SetDefault(release_svc.New(release_svc.NewGithubUpstream(), redis.Default()))
 	git_repo_svc.SetDefault(git_repo_svc.New(git_repo_svc.Config{
@@ -356,10 +303,10 @@ func RegisterDefaults(cfg *ServerConfig) {
 	// 总览页「当前生效」那一档要问 daemon 是否在线；workspace_svc 只依赖窄接口
 	// DaemonOnlineChecker（ISP），relay_svc.Default() 结构性满足它。
 	workspace_svc.SetOnlineChecker(relay_svc.Default())
-	// 远程运行的应答要报执行设备在不在线（规格 2026-12-10「触发收件箱」）：automation_svc
+	// 远程运行的应答要报执行设备在不在线：automation_svc
 	// 只依赖窄接口 OnlineChecker，relay_svc 结构性满足它。
 	automation_svc.SetOnlineChecker(relay_svc.Default())
-	// Webhook 地址由公网地址拼出来（规格 2026-12-10「Webhook」）：地址前缀跟着
+	// Webhook 地址由公网地址拼出来：地址前缀跟着
 	// server.public_url 走，加密密钥每次使用时从已经校验过的那套主密钥上派生（装配这一
 	// 步跑在 InstallMasterKey 之前，那时还没有密钥）。
 	automation_svc.SetWebhookConfig(automation_svc.WebhookConfig{PublicURL: cfg.PublicURL})
@@ -380,8 +327,7 @@ func RegisterDefaults(cfg *ServerConfig) {
 	registerSessionMirror(relayConfig.InstanceID, cfg.PublicURL)
 }
 
-// registerSessionMirror 把账号会话镜像的三根线接上（规格
-// 2026-08-18-server-session-mirror）：本进程那份常驻、保存 / 删除这一侧的两个消费侧
+// registerSessionMirror 把账号会话镜像的三根线接上：本进程那份常驻、保存 / 删除这一侧的两个消费侧
 // 接口，以及撤销设备时的连带清理。
 //
 // 常驻的三个依赖都从这里注入（DIP）：中继取 relay_svc.Default()、凭据取短效凭据存储
@@ -395,25 +341,24 @@ func registerSessionMirror(instanceID, publicURL string) {
 	sessions := mirror_svc.NewSessions(supervisor)
 	saved_session_svc.SetSessionMirror(sessionMirror{sessions: sessions})
 	saved_session_svc.SetMachineSessionDeleter(machineSessionDeleter{sessions: sessions})
-	// 导入本地会话（规格 2026-08-26）：两根线同样接在这里。「够到那台机器」的实现
+	// 导入本地会话：两根线同样接在这里。「够到那台机器」的实现
 	// 在 mirror_svc（它才知道怎么拨中继），「把导出来的会话收进账号」的实现在
 	// saved_session_svc（它才是保存名单的主人）；sessionimport_svc 两边都不 import。
 	sessionimport_svc.SetDefault(sessionimport_svc.New(
 		machineImports{imports: mirror_svc.NewImports(supervisor)},
 		saved_session_svc.Default(),
 	))
-	// 工作区多端同步 R14 / R18 + 会话镜像决策 7：撤销一台设备时的三件连带清理分属
+	// 撤销一台设备时的三件连带清理分属
 	// 两个域，device_svc 只认那个窄接口，由这里拼齐。
 	device_svc.SetDeviceDataPurger(revokePurger{sync: sync_svc.Default(), mirror: sessions})
-	// 控制台的端口转发（规格 2026-09-09-console-port-forward-host）：连接池自成一个
-	// 域，只从这份常驻上借「拨一条专用连接」这一件事。它刻意不要 Redis 租约（决策 3），
+	// 控制台的端口转发：连接池自成一个
+	// 域，只从这份常驻上借「拨一条专用连接」这一件事。它刻意不要 Redis 租约，
 	// 与上面那份常驻的排他性不变量正相反，所以不住在 mirror_svc 里。
 	//
 	// 结构上满足窄接口即可，两个 service 谁都不 import 谁；这里是唯一同时认识两边的
 	// 地方，也就是组合根该干的活。
 	//
-	// 失败页的措辞由控制器交给池（规格 2026-09-09-console-forward-failure-pages
-	// 决策 3）：共享代理判出「是哪一件事」，控制台用自己的话把它说出来。这里是唯一
+	// 失败页的措辞由控制器交给池：共享代理判出「是哪一件事」，控制台用自己的话把它说出来。这里是唯一
 	// 同时认识「池」与「控制台文案」的地方——池不得反向 import 控制器。
 	portforward_svc.SetDefault(portforward_svc.New(portforward_svc.Config{
 		RenderFailure: portforward_ctr.NewFailureRenderer(publicURL),

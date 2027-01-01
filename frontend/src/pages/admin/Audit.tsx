@@ -45,7 +45,7 @@ import {
 import { auditObjectLabel } from "./auditObject";
 
 /**
- * 审计日志（规格「审计日志」）：服务端筛选 + 分页，按时间倒序；带详情的行可以展开
+ * 审计日志：服务端筛选 + 分页，按时间倒序；带详情的行可以展开
  * 看「改前 → 改后」或封禁原因。
  *
  * 筛选条件放在地址栏（`?actor=&action=&range=&q=&page=`），刷新与后退都能回到同一份
@@ -65,7 +65,7 @@ const REASON_FIELD = "reason";
 
 const RANGES = ["7", "30", "90", "all"] as const;
 type RangeKey = (typeof RANGES)[number];
-// 与评审原型一致：默认只看近 30 天，更早的记录靠切范围。
+// 默认只看近 30 天，更早的记录靠切范围。
 const DEFAULT_RANGE: RangeKey = "30";
 const RANGE_LABELS: Record<RangeKey, string> = {
   "7": "adminAudit.filter.rangeValues.7",

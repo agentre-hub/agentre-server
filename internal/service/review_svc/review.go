@@ -52,7 +52,7 @@ const (
 	DeliveryRoleReviewer = "reviewer"
 )
 
-// Delivery 是服务端在控制台审阅写入后交回给浏览器的待投递消息（契约 C4 / C5）。
+// Delivery 是服务端在控制台审阅写入后交回给浏览器的待投递消息。
 // 服务端从不自己发消息，由浏览器通过中继投递到对应会话或新开会话。
 type Delivery struct {
 	Role              string // origin | reviewer
@@ -469,8 +469,7 @@ func New() ReviewSvc { return &reviewSvc{} }
 
 var defaultReview ReviewSvc = New()
 
-func Default() ReviewSvc     { return defaultReview }
-func SetDefault(s ReviewSvc) { defaultReview = s }
+func Default() ReviewSvc { return defaultReview }
 
 // ── 读路径 ──────────────────────────────────────────────────────────────────
 

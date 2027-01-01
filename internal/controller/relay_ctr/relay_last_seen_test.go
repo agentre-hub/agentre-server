@@ -23,7 +23,7 @@ func receiveDevice(t *testing.T, ch <-chan int64, msg string) int64 {
 	}
 }
 
-// K2：连上刷新一次、断开再刷新一次（正常关闭），各一次，不随帧 / 心跳增加。
+// 连上刷新一次、断开再刷新一次（正常关闭），各一次，不随帧 / 心跳增加。
 func TestRelayDaemonTouchesLastSeenOnConnectAndOnOrderlyDisconnect(t *testing.T) {
 	stub := daemonStub(t)
 	stub.touched = make(chan int64, 8)

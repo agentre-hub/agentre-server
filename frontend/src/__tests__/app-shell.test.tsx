@@ -1,9 +1,8 @@
 /**
- * 控制台外壳（任务 2，正式节点 R969Y/ZC7pI；任务 9 把组织面加进主导航）：
+ * 控制台外壳：
  *   - 桌面 SideNav：Brand（logo + Agentre + 「控制台」副标）+
- *     10 个导航项（经由共享 ConsoleNavItem 渲染：首页 + 九个去处，规格 2026-12-23
- *     「桌面宽度的导航」）+ 底部账号区。不包含审计：无后端。手机的底部菜单在
- *     phone-menu.test.tsx。
+ *     10 个导航项（经由共享 ConsoleNavItem 渲染：首页 + 九个去处）+ 底部账号区。不包含审计：无后
+ *     端。手机的底部菜单在 phone-menu.test.tsx。
  *   - 没有搜索框。
  *   - TopBar：title 槽（可选）+ right 槽（可选）+ AppControls；不传 title 时左侧空。
  *   - 锦上添花数据：/v1/devices、/v1/auth/me 取不到就隐藏对应元素，
@@ -121,7 +120,7 @@ beforeEach(async () => {
   mockedApi.mockRejectedValue(new Error("network down"));
 });
 
-describe("桌面 SideNav（任务 2 外壳，R969Y）", () => {
+describe("桌面 SideNav", () => {
   it("Brand：logo + Agentre + 控制台副标", async () => {
     renderShell();
     expect(screen.getByText("Agentre")).toBeTruthy();
@@ -130,10 +129,8 @@ describe("桌面 SideNav（任务 2 外壳，R969Y）", () => {
 
   it("侧栏没有搜索框——外壳层没有搜索能力，就不摆一个搜索的样子", async () => {
     renderShell();
-    // 这里曾经有一个「保留外观」的假搜索框：aria-hidden、不可聚焦、无 button
-    // 语义、打字没有任何反应。它把可用性问题伪装成了样式问题——用户看见输入框
-    // 就会去点，点了什么也不发生。真正的搜索在 Chat 页里（同一个 i18n key），
-    // 那个是能用的。
+    // 不能摆一个只有外观的假搜索框：用户看见输入框就会去点，点了什么也不发生。
+    // 真正的搜索在 Chat 页里（同一个 i18n key）。
     expect(
       screen.queryByText("Search agents, devices, and records"),
     ).toBeNull();
@@ -151,7 +148,7 @@ describe("桌面 SideNav（任务 2 外壳，R969Y）", () => {
     }
   });
 
-  it("导航不含审计项（无后端，空壳页已下线）", async () => {
+  it("导航不含审计项（无后端）", async () => {
     renderShell();
     expect(screen.queryByRole("link", { name: "Audit" })).toBeNull();
     expect(screen.queryByRole("link", { name: /audit/i })).toBeNull();
@@ -208,7 +205,7 @@ describe("桌面 SideNav（任务 2 外壳，R969Y）", () => {
       ),
     ).toBe(false);
     expect(screen.getByText("Dev User")).toBeTruthy(); // 账号名
-    expect(screen.getByText("dev@agentre.dev")).toBeTruthy(); // 账号邮箱（任务 7：取代旧的「个人 · 免费」）
+    expect(screen.getByText("dev@agentre.dev")).toBeTruthy(); // 账号邮箱
     expect(screen.getByText("D")).toBeTruthy(); // 首字母头像
   });
 
@@ -229,7 +226,7 @@ describe("桌面 SideNav（任务 2 外壳，R969Y）", () => {
       throw new Error("unexpected: " + path);
     });
     renderShell();
-    // /v1/devices 已不返回 web。侧栏曾经只数 agentred，同一份列表会显示 0/1。
+    // /v1/devices 不返回 web。侧栏只数 agentred 的话，同一份列表会显示 0/1。
     expect(await screen.findByText("1/2")).toBeTruthy();
     expect(screen.queryByText("0/1")).toBeNull();
   });
@@ -266,7 +263,7 @@ describe("桌面 SideNav（任务 2 外壳，R969Y）", () => {
   });
 });
 
-describe("TopBar（任务 2）", () => {
+describe("TopBar", () => {
   it("title 传入时渲染在标题槽", async () => {
     renderShell(<AppShell title="Page Title">body</AppShell>);
     expect(screen.getByText("Page Title")).toBeTruthy();
@@ -288,12 +285,12 @@ describe("TopBar（任务 2）", () => {
 });
 
 /**
- * 账号菜单（任务 7，规格「用户菜单与 /account」菜单段）：桌面侧栏与移动
- * TopBar 的账号块变成同一个 UserMenu 组件的触发器，可键盘打开/关闭，
+ * 账号菜单：桌面侧栏与移动
+ * TopBar 的账号块是同一个 UserMenu 组件的触发器，可键盘打开/关闭，
  * 选「登出」真的调用端点并落地登录页。逐项键盘行为在
  * __tests__/user-menu.test.tsx 单测；这里只确认 AppShell 把它接对了地方。
  */
-describe("账号菜单（任务 7）", () => {
+describe("账号菜单", () => {
   it("桌面：账号区是可键盘打开的菜单，含账号与安全（去 /account）、登出", async () => {
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/v1/auth/me") return me;
@@ -321,7 +318,7 @@ describe("控制台外壳：设备 Meta 跟着通道走", () => {
     mockedStartChannel.mockClear();
   });
 
-  // 侧栏那个「在线/全部」此前只在挂载时取一次，一台机器上线之后要整页刷新或者
+  // 侧栏那个「在线/全部」不能只在挂载时取一次：一台机器上线之后要整页刷新或者
   // 切一次路由才看得到。它只关心在线态这一类信号：别人发条消息不该让它重取。
   it("设备上线的信号一到就重取，不用刷新整页", async () => {
     mockedApi.mockImplementation(async (path: string) => {
@@ -353,7 +350,7 @@ describe("控制台外壳：设备 Meta 跟着通道走", () => {
       if (path === "/v1/auth/me") return me;
       if (path === "/v1/devices") return { devices };
       if (path === "/v1/agent-sessions/attention-count")
-        return { needs_attention: 0, unread: 0 };
+        return { needs_attention: 0, needs_attention_online: 0, unread: 0 };
       throw new Error("unexpected: " + path);
     });
     renderShell();
@@ -369,7 +366,7 @@ describe("控制台外壳：设备 Meta 跟着通道走", () => {
   });
 });
 
-// 规格 2026-11-20 决策 8：每个页面各挂一份外壳，换页就是一次重新挂载。设备数与角标
+// 每个页面各挂一份外壳，换页就是一次重新挂载。设备数与角标
 // 问的是同一件事，10 秒内不该为一次换页再打一遍；但信号一到必须拿到新的。
 describe("控制台外壳：设备数与角标共用名单取数", () => {
   beforeEach(() => {
@@ -378,7 +375,7 @@ describe("控制台外壳：设备数与角标共用名单取数", () => {
       if (path === "/v1/auth/me") return me;
       if (path === "/v1/devices") return { devices };
       if (path === "/v1/agent-sessions/attention-count")
-        return { needs_attention: 2, unread: 0 };
+        return { needs_attention: 2, needs_attention_online: 2, unread: 0 };
       if (path === "/v1/reviews") return noReviews;
       throw new Error("unexpected: " + path);
     });
@@ -511,8 +508,7 @@ describe("侧栏「首页」角标（N 件事等你）", () => {
   });
 });
 
-// 规格「等我回答（提问或等待批准）：…这份审阅算进「待我处理」」与「「首页」的数里包含
-// 等我处理的审阅：审阅者会话转入等我回答时，那个数不能停在旧值上等下一次同步写入。
+// 「首页」的数里包含等我处理的审阅：审阅者会话转入等我回答时，那个数不能停在旧值上等下一次同步写入。
 describe("「首页」的数跟住审阅会话的等我回答", () => {
   let waiting = false;
   beforeEach(() => {
@@ -525,7 +521,7 @@ describe("「首页」的数跟住审阅会话的等我回答", () => {
       if (path === "/v1/auth/me") return me;
       if (path === "/v1/devices") return { devices: [makeDevice()] };
       if (path === "/v1/agent-sessions/attention-count")
-        return { needs_attention: 0, unread: 0 };
+        return { needs_attention: 0, needs_attention_online: 0, unread: 0 };
       if (path === "/v1/reviews") {
         return {
           items: [
@@ -598,7 +594,7 @@ describe("「首页」的数跟住审阅会话的等我回答", () => {
 });
 
 /**
- * 侧栏收起（本轮 UI/UX）。
+ * 侧栏收起。
  *
  * 224px 的带文字侧栏在 13" 笔电上要从对话页的转录里割走一整列——而那一列的信息
  * 在一次专注的会话里基本不变。收起之后它是一条 56px 的图标栏：**导航仍在**，
@@ -625,7 +621,7 @@ describe("桌面 SideNav 收起", () => {
       if (path === "/v1/auth/me") return me;
       if (path === "/v1/devices") return { devices };
       if (path === "/v1/agent-sessions/attention-count")
-        return { needs_attention: 2, unread: 1 };
+        return { needs_attention: 2, needs_attention_online: 2, unread: 1 };
       if (path === "/v1/reviews") return noReviews;
       throw new Error("unexpected: " + path);
     });
@@ -695,9 +691,8 @@ describe("桌面 SideNav 收起", () => {
 /**
  * Brand 带里的那枚标。
  *
- * 此前是 lucide 的 SquareTerminal 摆在 bg-primary 方块上——一个通用终端图标在替品牌
- * 干活，而且那块浅蓝底是整条栏里最亮的元素，比选中的导航行还抢眼。换成共享包持有的
- * Agentre 裸 mark，跟桌面端顶栏同一份（chrome.tsx 也是 agentreLogoUrl 裸图无底板）。
+ * 用共享包持有的 Agentre 裸 mark，跟桌面端顶栏同一份（chrome.tsx 也是 agentreLogoUrl
+ * 裸图无底板），不拿通用终端图标替品牌干活。
  *
  * 不给它套底板：mark 自带品牌蓝，再垫一层只会在深色侧栏里变成「盒中盒」，而且会把
  * 亮度重新抢回来。同目录的 logo-tile.svg 是给标签页、Dock 这些**没有**背景的位置用的。
@@ -718,13 +713,12 @@ describe("桌面 SideNav Brand 标", () => {
 });
 
 /**
- * 收放按钮自己的落点（本轮 UI/UX）。
+ * 收放按钮自己的落点。
  *
- * 此前它长在 brand 带里：展开时贴右端，收起时整块改成上下排，于是 brand 区从
- * 40px 变成 72px，整列导航跟着下移——收放两次，眼睛要重新找两次开关。收放是这条
- * 栏上**唯一**一个会改变自身位置的控件，而它恰恰是那个「要能马上找回来」的。
+ * 它不能长在 brand 带里：收起时那一带改成上下排，从 40px 变成 72px，整列导航跟着
+ * 下移——收放两次，眼睛要重新找两次开关，而它恰恰是那个「要能马上找回来」的。
  *
- * 改成钉在右边框上的把手：它是 nav 自己的子元素，不进 brand 带，两态同一个落点。
+ * 所以是钉在右边框上的把手：它是 nav 自己的子元素，不进 brand 带，两态同一个落点。
  * 不配快捷键：⌘B 在浏览器里另有主人，在输入框里是加粗，为一条一天按不了两次的
  * 收放去抢它不值。
  */
@@ -811,7 +805,7 @@ describe("侧栏上的断线出路", () => {
 });
 
 /**
- * 沉浸形态（规格 2026-09-21-server-mobile-gaps 决策 3）：移动端会话详情与新对话草稿
+ * 沉浸形态：移动端会话详情与新对话草稿
  * 只保留会话自己的一层头部，壳的顶栏与底部 tab 都不画；返回列表后两者恢复。
  */
 describe("沉浸形态（immersive）", () => {
@@ -847,8 +841,8 @@ describe("沉浸形态（immersive）", () => {
     expect(main.className).toContain("pb-[env(safe-area-inset-bottom,0px)]");
   });
 
-  // 总览 / 设备 / 设置这些普通页（非 flush）只有 py-5：最后一行压在 home indicator
-  // 那条横条下面（2026-11-19 手机形态排查）。底边留白至少让开安全区。
+  // 总览 / 设备 / 设置这些普通页（非 flush）只有 py-5：最后一行会压在 home indicator
+  // 那条横条下面。底边留白至少让开安全区。
   it("移动端没有底部菜单的普通页：主区底边至少让开 home indicator 那条安全区", () => {
     mockMobileViewport();
     renderShell(<AppShell phoneMenu={false}>page content</AppShell>);
@@ -873,7 +867,7 @@ describe("沉浸形态（immersive）", () => {
 });
 
 /**
- * iOS 软键盘（2026-11-20 用户截图）：iOS 弹键盘时不缩布局视口，只把可视区往上推，
+ * iOS 软键盘：iOS 弹键盘时不缩布局视口，只把可视区往上推，
  * 钉在顶边、高 100dvh 的外壳根整个跟着被推上去，页头出了屏幕，输入框与键盘之间还
  * 空着底部横条那 34px。`interactive-widget=resizes-content` 只有 Android Chrome 认。
  * 外壳因此跟着 visualViewport 走：键盘弹着时根的高度与位置对齐到键盘以上那一块，
@@ -961,9 +955,9 @@ describe("软键盘：外壳跟着 visualViewport 走", () => {
 });
 
 /**
- * 外框 + 内容页（规格 2026-10-15「无边框改版」外壳一节）。
+ * 外框 + 内容页。
  *
- * 侧边导航、顶栏、都落在外框色（chrome）上，彼此之间、与工作区
+ * 侧边导航、顶栏都落在外框色（chrome）上，彼此之间、与工作区
  * 之间不画线；工作区是一张内容页（sheet），桌面宽度下圆角、与外框留缝，手机上铺满。
  * 区块之间只靠色阶分开，所以每一块都断言「没画线」，而不只是「换了底色」。
  */
@@ -988,7 +982,7 @@ describe("外框 + 内容页", () => {
       if (path === "/v1/auth/me") return me;
       if (path === "/v1/devices") return { devices };
       if (path === "/v1/agent-sessions/attention-count")
-        return { needs_attention: 2, unread: 1 };
+        return { needs_attention: 2, needs_attention_online: 2, unread: 1 };
       if (path === "/v1/reviews") return noReviews;
       throw new Error("unexpected: " + path);
     });
@@ -1160,7 +1154,7 @@ describe("外框 + 内容页", () => {
       );
       expect(screen.queryByTestId("app-topbar")).toBeNull();
       // 缝给在索引列与内容页共用的那一行上：对话页左列顶行与右栏顶带（同为 56px）
-      // 因此仍在同一条水平线上，而不是错开 8px（规格「对话页头 68px 等几何不变」）。
+      // 因此仍在同一条水平线上，而不是错开 8px。
       const row = sheet().parentElement!;
       expect(row.className).toMatch(/(^|\s)pt-2(\s|$)/);
       const index = screen.getByTestId("app-index");

@@ -10,7 +10,7 @@ import {
 } from "@agentre-hub/agentre-ui";
 
 /**
- * 预览标签的状态（规格 2026-09-08 决策 7）。
+ * 预览标签的状态。
  *
  * 共享面板只收 `tabs` / `activePath` / `segment` —— 「开几个、哪个是当前、临时
  * 还是常驻、markdown 看哪一档」是各宿主的布局问题，两端各答各的。这里是控制台
@@ -197,8 +197,7 @@ export function useFilePreviewTabs(): FilePreviewTabsState {
 }
 
 /**
- * 移动端整屏预览层在 history 里的那枚标记（规格 2026-09-21-server-mobile-gaps
- * 决策 2、4）：层开着时，当前这条 history 与会话同一地址、state 里多这一格。
+ * 移动端整屏预览层在 history 里的那枚标记：层开着时，当前这条 history 与会话同一地址、state 里多这一格。
  */
 export const FILE_PREVIEW_LAYER_STATE_KEY = "agentreFilePreviewLayer";
 

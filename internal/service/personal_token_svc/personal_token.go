@@ -1,5 +1,5 @@
 // Package personal_token_svc 管理个人 token 的创建、轮换、列表、吊销，以及把一枚个人 token
-// 解析成调用方身份（规格 2026-11-25-agrctl-account-peer「个人 token 与范围」）。
+// 解析成调用方身份。
 //
 // 管理只认人：浏览器会话或 `cli` 设备（agrctl 登录态）。个人 token 自己不能管理 token——
 // 否则一枚泄露的 token 就能给自己续命、给自己加范围。

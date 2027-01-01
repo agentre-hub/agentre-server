@@ -29,7 +29,7 @@ import {
 export const HOME_PATH = "/home";
 export const MORE_PATH = "/more";
 export const MENU_EDIT_PATH = "/more/menu";
-/** 完整的活跃统计：首页下面的一页，不是单独的去处（规格 2026-12-29）。 */
+/** 完整的活跃统计：首页下面的一页，不是单独的去处。 */
 export const STATS_PATH = "/home/stats";
 /** 「更多」顶上那一块去的页。 */
 export const ACCOUNT_PATH = "/account";

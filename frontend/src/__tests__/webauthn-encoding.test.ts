@@ -163,7 +163,7 @@ describe("注册选项 / 回应的编解码", () => {
 
 describe("登录选项 / 回应的编解码", () => {
   it("decodeRequestOptions 把 challenge 换成 ArrayBuffer 并原样带过其余字段", () => {
-    // 这一条正是服务端 BeginLogin 真实发出来的形状：可发现凭证登录（决策 10）
+    // 这一条正是服务端 BeginLogin 真实发出来的形状：可发现凭证登录
     // 下 allowCredentials 整个字段都不存在。
     const options = decodeRequestOptions({
       challenge: "31Ibesh_SMisD_nM7sSvnYsFpOP9K3hXVXmNKiXMU2g",

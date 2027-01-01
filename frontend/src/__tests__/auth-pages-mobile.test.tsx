@@ -72,7 +72,7 @@ afterEach(() => {
   });
 });
 
-describe("条款 / 隐私 / 状态页（J4）", () => {
+describe("条款 / 隐私 / 状态页", () => {
   it.each([
     ["terms", "Terms of Service"],
     ["privacy", "Privacy Policy"],
@@ -97,10 +97,10 @@ describe("条款 / 隐私 / 状态页（J4）", () => {
 });
 
 /**
- * ‹ 走 D3「回到上一处」：从登录页点进来的就退一步（登录页的 next / user_code 原样还在，
+ * ‹ 是「回到上一处」：从登录页点进来的就退一步（登录页的 next / user_code 原样还在，
  * 历史不多一格）；直接打开的以替换回登录页。
  */
-describe("条款页 ‹ 回到上一处（J4、D3）", () => {
+describe("条款页 ‹ 回到上一处", () => {
   function Probe() {
     const { pathname, search } = useLocation();
     const navigate = useNavigate();
@@ -152,7 +152,7 @@ describe("条款页 ‹ 回到上一处（J4、D3）", () => {
   });
 });
 
-describe("登录 · 同意行与等待态（J4、F6）", () => {
+describe("登录 · 同意行与等待态", () => {
   it("手机上同意行整行 44px；点行内文字（非链接）即勾选，点链接不勾选", () => {
     setMobile(true);
     renderLogin();
@@ -213,7 +213,7 @@ describe("登录 · 同意行与等待态（J4、F6）", () => {
   });
 });
 
-describe("设备授权 · 同一手机版式（J6）", () => {
+describe("设备授权 · 同一手机版式", () => {
   it("输码页：‹授权设备› 页头、没有「Device authorization」眉题与页脚，继续钉底", () => {
     setMobile(true);
     renderAt(<Device />);
@@ -253,7 +253,7 @@ describe("设备授权 · 同一手机版式（J6）", () => {
   it("过期页：与输码 / 批准页同一版式——✕ 授权设备页头、内容靠上，重新输入钉底、无页脚", () => {
     setMobile(true);
     renderAt(<DeviceExpired />);
-    // 规格 J6「输码页、过期页与批准 / 拒绝页同一手机版式（内容靠上、主按钮钉底）」。
+    // 输码页、过期页与批准 / 拒绝页同一手机版式（内容靠上、主按钮钉底）。
     const header = screen.getByTestId("auth-mobile-header");
     expect(within(header).getByText("Authorize device")).toBeTruthy();
     const title = screen.getByRole("heading", { name: /expired/i });
@@ -281,7 +281,7 @@ describe("设备授权 · 同一手机版式（J6）", () => {
   });
 });
 
-describe("设备重命名对话框（I23）", () => {
+describe("设备重命名对话框", () => {
   it("打开后焦点在输入框，不在 ✕", async () => {
     setMobile(false);
     vi.mocked(api).mockImplementation(async (path) => {

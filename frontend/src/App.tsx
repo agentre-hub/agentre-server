@@ -10,7 +10,6 @@ import {
   Routes,
   Route,
   Navigate,
-  useLocation,
   useParams,
 } from "react-router-dom";
 import { Toaster } from "sonner";
@@ -39,20 +38,19 @@ import { HOME_PATH, STATS_PATH } from "./components/console/navDestinations";
 import { useIsMobile } from "./components/use-is-mobile";
 import RequireAuth from "./components/RequireAuth";
 import { lazyPage, warmPages } from "./lib/lazyPage";
-import { statsViewOf } from "./lib/statsViews";
 
 // 对话页背后是整套转录渲染，切出入口 chunk（见 lazyPage）。导出是给
 // app-routes 的接线用例认预热这条线用的，路由本身只用它当 element。
 export const ChatPage = lazyPage(() => import("./pages/Chat"));
 
-/** 管理后台整棵子树切成分包：普通用户从不下它（规格「管理员与入口」）。 */
+/** 管理后台整棵子树切成分包：普通用户从不下它。 */
 export const AdminPage = lazyPage(() => import("./pages/admin/AdminApp"));
 
 /** 审阅页含 diff 渲染器，同样切成分包避免拖大首屏。 */
 export const ReviewsPage = lazyPage(() => import("./pages/Reviews"));
 
 /**
- * 设备下钻的会话列表页并入统一索引（规格 2026-08-17 决策 1）：它与索引渲染的是
+ * 设备下钻的会话列表页并入统一索引：它与索引渲染的是
  * 同一批会话，差别只是范围，而范围正是「轴」能表达的东西。因此这条旧地址重定向到
  * 机器轴——那台机器就是索引里的一组，落地的形态仍是它上报的全量会话加行尾「保存」。
  *
@@ -66,22 +64,6 @@ function DeviceSessionsRedirect() {
   const params = new URLSearchParams({ axis: "machine" });
   if (deviceId) params.set("machine", deviceId);
   return <Navigate to={`/chat?${params.toString()}`} replace />;
-}
-
-/**
- * `/overview` 是旧首页的地址，后来成了统计页：旧标签页、收藏与重新登录都会带着它进来，
- * 一律去首页（规格 2026-12-29）。只有指名某个视图的旧链接去完整统计。index.html 的启动壳
- * 按同一条规则选形状。
- */
-function LegacyOverviewRedirect() {
-  const { search } = useLocation();
-  const view = statsViewOf(new URLSearchParams(search).get("view"));
-  return (
-    <Navigate
-      to={view === "sessions" ? HOME_PATH : `${STATS_PATH}?view=${view}`}
-      replace
-    />
-  );
 }
 
 export default function App() {
@@ -119,8 +101,8 @@ export default function App() {
               }
             />
             <Route
-              // 设备号是**可选段**（与 /org 同一条做法）：手机上点一行逐层进入独立详情页
-              // （规格 2026-11-05 决策 15），列表与详情是同一个 Devices 实例，返回列表时
+              // 设备号是**可选段**（与 /org 同一条做法）：手机上点一行逐层进入独立详情页，列表与详
+              // 情是同一个 Devices 实例，返回列表时
               // 不重拉、不闪 loading。桌面宽度仍是原地展开，带设备号的地址回落到列表。
               path="/devices/:deviceId?"
               element={
@@ -145,7 +127,6 @@ export default function App() {
                 </RequireAuth>
               }
             />
-            <Route path="/overview" element={<LegacyOverviewRedirect />} />
             {/* 手机底部菜单的「更多」与「编辑菜单」；桌面宽度没有这两页，回首页。 */}
             <Route
               path="/more"
@@ -172,7 +153,7 @@ export default function App() {
               }
             />
             <Route
-              // 会话只经这一个地址寻址（规格 2026-09-17-chat-session-url）：可选的
+              // 会话只经这一个地址寻址：可选的
               // 会话号决定右栏（移动端是整屏）开着哪一条，同一个 Chat 实例接着用。
               path="/chat/:conversationId?"
               element={
@@ -198,7 +179,7 @@ export default function App() {
               }
             />
             <Route
-              // 自动化（规格 2026-12-10-automation）：与桌面端同一个共享页，网页端只接
+              // 自动化：与桌面端同一个共享页，网页端只接
               // 数据与平台操作。窄屏的列表 → 详情在这一页内部，地址只有这一条。
               path="/automations"
               element={
@@ -247,7 +228,7 @@ export default function App() {
                 </RequireAuth>
               }
             />
-            {/* /account 只从左下角用户菜单进（规格「用户菜单与 /account」）：受
+            {/* /account 只从左下角用户菜单进：受
             RequireAuth 保护，但刻意不进 AppShell 的四项主导航。 */}
             <Route
               path="/account"
@@ -300,8 +281,8 @@ export default function App() {
           mobileOffset={{
             top: "calc(8px + env(safe-area-inset-top, 0px))",
           }}
-          // sonner 自带的动作键只有 24px 高；手机上「重试」这类出口补到 44px 点按区
-          // （规格 F 节）。sonner 的选择器更具体，所以带 !。桌面不变。
+          // sonner 自带的动作键只有 24px 高；手机上「重试」这类出口补到 44px 点按区。
+          // sonner 的选择器更具体，所以带 !。桌面不变。
           toastOptions={
             isMobile
               ? { classNames: { actionButton: "min-h-11! px-4! text-sm!" } }

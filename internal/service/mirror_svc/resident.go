@@ -187,8 +187,7 @@ func (s *Supervisor) Follow(ctx context.Context, userID int64, fingerprint strin
 //
 // 握手被协议拒绝时交出 ErrProtocolVersionMismatch，并且这一次**不重试**：一台此刻
 // 正处在退避窗口里的机器直接短路，连 ConnectClient 都不发——版本不合不是瞬时故障，
-// 让对账周期按分钟级节奏反复拨同一个必然被拒的握手没有意义（spec「控制台呈现与
-// latest 来源」一节）。
+// 让对账周期按分钟级节奏反复拨同一个必然被拒的握手没有意义。
 func (s *Supervisor) dial(
 	ctx context.Context, key machineKey, onNotify func(*agentrewire.RpcNotification),
 ) (*machineConn, error) {
@@ -213,7 +212,7 @@ func (s *Supervisor) dialWithOptions(
 	if s.protocolMismatchActive(ctx, key) {
 		return nil, ErrProtocolVersionMismatch
 	}
-	// 凭据记下的 pfp 是它说了算的**对端身份**（决策 8）：对端核验凭据时取它，
+	// 凭据记下的 pfp 是它说了算的**对端身份**：对端核验凭据时取它，
 	// AuthAccountRequest 已经没有可以自报身份的字段了。缺了它，agentred 会以
 	// ErrUnauthorized 拒掉这条常驻镜像连接——整条镜像链路当场断掉。
 	credential, err := s.credentials.IssueServerMirror(ctx, key.userID, s.clientFingerprint())
@@ -421,10 +420,10 @@ func (f *follower) start(ctx context.Context) (bool, error) {
 	// Mirror 的第三个身份参数是「这条连接通到哪台机器」，只在对端省略 origin 时用得上。
 	// 真 daemon 在账号鉴权的连接上会给每一行都标上发起端指纹（它只对调用方自己那台
 	// 省略，而这条连接的合成指纹撞不上任何真设备），所以那条回落实际上不会触发——
-	// 镜像的身份因此总是对端明说的发起端，正是决策 17 要的。
+	// 镜像的身份因此总是对端明说的发起端。
 	mirror := New(f.key.userID, f.key.fingerprint, conn)
-	// 常驻循环的 ctx 永不到期，镜像的每一次库调用各自带 Config.CallTimeout 截止
-	// （db-perf-fixes 决策 14）；对端 RPC 仍按连接上各自的 CallTimeout 走。
+	// 常驻循环的 ctx 永不到期，镜像的每一次库调用各自带 Config.CallTimeout 截止；
+	// 对端 RPC 仍按连接上各自的 CallTimeout 走。
 	mirror.boundStoreCalls(f.sup.cfg.CallTimeout)
 	// 挂在锁下：删除路径要在这条连接上摘掉一条对话（drop），它跑在别的 goroutine 上。
 	f.mu.Lock()
@@ -524,15 +523,13 @@ func (f *follower) run(ctx context.Context) {
 // 上，进程重启或链路重连之后旧通道在它那侧已经不存在，而中继按指纹寻址，帧照样投给
 // 新链路，daemon 把它当成一条没握过手的新通道 —— 从此这条连接上每个 session.* 都是
 // Unauthorized。前两问对此全答「是」（容器重启比 OnlineTTL 快得多，在线键根本没到
-// 期），所以少了第三问，这条连接会一直烂到进程重启：2026-09-03 在 dev 上实测连续
-// 9 小时，期间保存的对话一条都没镜像下来。
+// 期），所以少了第三问，这条连接会一直烂到进程重启，期间保存的对话一条都镜像不下来。
 //
 // 这一问必须是**主动**的，不能改成「等某次调用被 Unauthorized 拒了再说」：换链路
 // 之后那条通道一帧都收不到，而稳态下镜像自己也不发请求——会话都 attach 着时 Revive
 // 开头 unattached() 为空就直接返回（attached 是本端记账，换链路不会把它清掉），保存集
 // 不变就不 Sync。于是根本没有哪一次 RPC 会失败，等错误的判据永远等不到，镜像静静地
-// 死着、日志里一行都没有。dev 上那次能被发现，只是因为当时恰好有几条会话没 attach 上，
-// Revive 才每分钟叫一次。
+// 死着、日志里一行都没有。
 func (f *follower) keepalive(ctx context.Context) error {
 	if err := f.lease.renew(ctx); err != nil {
 		return err

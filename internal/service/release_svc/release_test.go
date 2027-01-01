@@ -34,7 +34,7 @@ func (f *fakeUpstream) LatestVersion(context.Context) (string, error) {
 }
 
 // Given 后台关掉了版本检查；When 端点被问「最新版是多少」；Then 如实回「不知道」，
-// 且从不触碰上游——spec 决策 12 的「可配置关闭」不是「关闭了也偷偷问一次」。
+// 且从不触碰上游——「可配置关闭」不是「关闭了也偷偷问一次」。
 func TestLatest_GivenRuntimeSettingsDisabled_ThenAnswersUnknownWithoutTouchingUpstream(t *testing.T) {
 	mini := testutils.Redis(t)
 	client := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
@@ -52,7 +52,7 @@ func TestLatest_GivenRuntimeSettingsDisabled_ThenAnswersUnknownWithoutTouchingUp
 }
 
 // Given 配置开启但还没有一次成功拉取过；When 端点被问；Then 如实回不知道，而不是
-// 编一个「已是最新」出来（spec 决策 19）。
+// 编一个「已是最新」出来。
 func TestLatest_NoSuccessfulPullYet_AnswersUnknown(t *testing.T) {
 	mini := testutils.Redis(t)
 	client := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
@@ -120,7 +120,7 @@ func setReleaseSettings(t *testing.T, enabled bool, baseURL string, cacheTTL tim
 }
 
 // Given 后台关掉了版本检查；When 定时任务触发 Pull；Then 一个上游请求都不发——
-// 规格「设置」的版本检查开关由运行设置决定，不重启就生效，因此这一条判据每次拉取
+// 版本检查开关由运行设置决定，不重启就生效，因此这一条判据每次拉取
 // 都要重新读，不能停在构造时的那一份值上。
 func TestPull_GivenRuntimeSettingsDisabled_ThenNoUpstreamRequest(t *testing.T) {
 	mini := testutils.Redis(t)
@@ -176,7 +176,7 @@ func TestLatest_GivenRuntimeSettingsDisabledAfterAPull_ThenUnknown(t *testing.T)
 }
 
 // Given 上游地址由运行设置给出；When 后台把它换到另一个镜像；Then 下一次 Pull 请求的
-// 就是新地址（决策 12：「内网部署可以指向自己的镜像」），不用重启。
+// 就是新地址（「内网部署可以指向自己的镜像」），不用重启。
 func TestPull_GivenBaseURLChanged_ThenNextRequestGoesToNewTarget(t *testing.T) {
 	mini := testutils.Redis(t)
 	client := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})

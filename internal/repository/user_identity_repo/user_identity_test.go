@@ -84,8 +84,8 @@ func TestCreate(t *testing.T) {
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
-// raw_profile 的「没有 profile 就存 {}」由 schema 的 DEFAULT ('{}') 表达，仓储层不再
-// 兜一遍：调用方（user_svc.createIdentity）本来就已经规范化过一次，两处兜底意味着
+// raw_profile 的「没有 profile 就存 {}」由 schema 的 DEFAULT ('{}') 表达，仓储层不
+// 兜一遍：调用方（user_svc.createIdentity）已经规范化过一次，两处兜底意味着
 // 同一个概念有两份实现，而删掉任一处都看不出坏在哪。这里断言仓储层**不写**
 // raw_profile 这一列——列缺席时 MySQL 用列默认值填。
 func TestCreate_GivenNoRawProfile_ThenLeavesTheColumnToItsSchemaDefault(t *testing.T) {

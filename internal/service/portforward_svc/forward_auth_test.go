@@ -140,8 +140,8 @@ func setForwardSessionTTL(t *testing.T, ttl time.Duration) {
 	t.Cleanup(func() { runtimesettings.Set(runtimesettings.Defaults()) })
 }
 
-// 转发会话的寿命上限取**兑换那一刻**的网页登录有效期（规格 2026-12-03「设置 ›
-// 登录与令牌」）：改设置只影响之后新换出来的转发会话，已换出的按当时的到期时刻结束。
+// 转发会话的寿命上限取**兑换那一刻**的网页登录有效期：改设置只影响之后新换出来的转发会话，已换出的
+// 按当时的到期时刻结束。
 func TestForwardAuth_GivenANewSessionTTL_ThenTheRedeemedSessionUsesIt(t *testing.T) {
 	a, store, _ := newForwardAuthForTest(t)
 	ctx := context.Background()

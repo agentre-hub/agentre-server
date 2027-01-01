@@ -11,7 +11,7 @@ import type { EventFrame } from "@agentre-hub/agentre-wire";
  *
  * 共享包 `@agentre-hub/agentre-ui` 的 `TranscriptFrame` / `reduceFrames` /
  * `createTranscriptProjector` 仍按旧身份收一个 `sessionId: number`——那是会话号还是
- * 各端本地自增时留下的一列。本站的对话身份已经是 `conversation_id`（决策 1），
+ * 各端本地自增时留下的一列。本站的对话身份已经是 `conversation_id`，
  * 而共享包只把这个数**原样盖在**它产出的消息上、自己从不比较它，所以这里一律填
  * 同一个常量。包那一侧的重键在另一轮里做（它归 agentre 仓）。
  *

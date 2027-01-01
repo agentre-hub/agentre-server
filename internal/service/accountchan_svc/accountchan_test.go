@@ -63,7 +63,7 @@ func TestBroadcastReachesEverySubscriberAcrossReplicas(t *testing.T) {
 	}
 }
 
-// 帧是自描述的：一个类型标记加一个版本号，别的什么都不带（决策 18 / 20）。
+// 帧是自描述的：一个类型标记加一个版本号，别的什么都不带。
 // 类型标记是日后新增通知种类的扩展点，客户端按它分派。
 func TestFrameCarriesTypeMarkerAndVersionAsJSON(t *testing.T) {
 	payload, err := Frame{Type: FrameTypeSyncVersion, Version: 9}.Encode()
@@ -177,7 +177,7 @@ func TestSignalWithoutVersionKeepsItsOwnTypeAndIsNotGatedOnVersion(t *testing.T)
 	}, svc.recorded())
 }
 
-// 同步对象那一条的两条规矩没有因为改走同一个底座而丢：发的是 sync_version，
+// 同步对象那一条有两条规矩：发的是 sync_version，
 // 且 version<=0 什么都不发。
 func TestSyncVersionSignalStillCarriesItsTypeAndDropsEmptyVersions(t *testing.T) {
 	svc := recordBroadcasts(t)
@@ -189,7 +189,7 @@ func TestSyncVersionSignalStillCarriesItsTypeAndDropsEmptyVersions(t *testing.T)
 	require.Equal(t, []Frame{{Type: FrameTypeSyncVersion, Version: 42}}, svc.recorded())
 }
 
-// 「立即丢弃已缓存租约」（规格 2026-11-25「凭据 › agentred：按需租用」）是一种带作用域的
+// 「立即丢弃已缓存租约」是一种带作用域的
 // 信号：哪几台设备（指纹，空 = 账号下每一台）、哪几个供应商（空 = 那台设备的全部租约）。
 // 种类名归共享契约（syncwire.AccountSignalLeaseRevoked），agentred 按它认。
 func TestLeaseRevokedFrameCarriesDeviceAndProviderScope(t *testing.T) {

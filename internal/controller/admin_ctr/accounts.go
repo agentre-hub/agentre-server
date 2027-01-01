@@ -17,7 +17,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/auth_svc"
 )
 
-// Accounts 交出后台账号清单的一页（规格 2026-12-03「账号」）。self 由服务层按
+// Accounts 交出后台账号清单的一页。self 由服务层按
 // 当前管理员判定，这里只把操作者 id 传下去。
 func (a *Admin) Accounts(c *gin.Context, req *api.AccountsRequest) (*api.AccountsResponse, error) {
 	actor, _ := middleware.AdminActor(c.Request.Context())
@@ -56,7 +56,7 @@ func (a *Admin) Accounts(c *gin.Context, req *api.AccountsRequest) (*api.Account
 	return resp, nil
 }
 
-// BanAccount 封禁一个账号（规格 2026-12-03「账号」、决策 15）。操作者只从
+// BanAccount 封禁一个账号。操作者只从
 // middleware.AdminActor 取；原因原样交给服务层裁剪、限长并写进审计。
 func (a *Admin) BanAccount(c *gin.Context, req *api.BanAccountRequest) (*api.AccountStatusResponse, error) {
 	actor, _ := middleware.AdminActor(c.Request.Context())
@@ -66,7 +66,7 @@ func (a *Admin) BanAccount(c *gin.Context, req *api.BanAccountRequest) (*api.Acc
 	return &api.AccountStatusResponse{Status: "banned"}, nil
 }
 
-// UnbanAccount 解封一个账号：恢复登录能力，设备需要重新登录（决策 15）。
+// UnbanAccount 解封一个账号：恢复登录能力，设备需要重新登录。
 func (a *Admin) UnbanAccount(c *gin.Context, req *api.UnbanAccountRequest) (*api.AccountStatusResponse, error) {
 	actor, _ := middleware.AdminActor(c.Request.Context())
 	if err := a.svc.Unban(c.Request.Context(), adminActor(actor), req.ID); err != nil {
@@ -75,7 +75,7 @@ func (a *Admin) UnbanAccount(c *gin.Context, req *api.UnbanAccountRequest) (*api
 	return &api.AccountStatusResponse{Status: "active"}, nil
 }
 
-// GrantAdmin 授予管理员身份（规格 2026-12-03「账号」、决策 5）。
+// GrantAdmin 授予管理员身份。
 func (a *Admin) GrantAdmin(c *gin.Context, req *api.GrantAdminAccountRequest) (*api.AccountRoleResponse, error) {
 	actor, _ := middleware.AdminActor(c.Request.Context())
 	if err := a.svc.GrantAdmin(c.Request.Context(), adminActor(actor), req.ID); err != nil {
@@ -84,7 +84,7 @@ func (a *Admin) GrantAdmin(c *gin.Context, req *api.GrantAdminAccountRequest) (*
 	return &api.AccountRoleResponse{IsAdmin: true}, nil
 }
 
-// RevokeAdmin 撤销管理员身份：至少保留一位，最后一位会被服务层拒绝（决策 5）。
+// RevokeAdmin 撤销管理员身份：至少保留一位，最后一位会被服务层拒绝。
 func (a *Admin) RevokeAdmin(c *gin.Context, req *api.RevokeAdminAccountRequest) (*api.AccountRoleResponse, error) {
 	actor, _ := middleware.AdminActor(c.Request.Context())
 	if err := a.svc.RevokeAdmin(c.Request.Context(), adminActor(actor), req.ID); err != nil {
@@ -97,7 +97,7 @@ func adminActor(actor middleware.Actor) admin_svc.Actor {
 	return admin_svc.Actor{ID: actor.ID, Name: actor.Name, Email: actor.Email, IP: actor.IP}
 }
 
-// SignOutAll 让一个账号退出所有登录（规格 2026-12-03「账号」）。对自己的账号是
+// SignOutAll 让一个账号退出所有登录。对自己的账号是
 // 「退出其它登录」：这次请求自己的 sid 从 cookie 取，服务层只保留它，不会结束它。
 func (a *Admin) SignOutAll(c *gin.Context, req *api.SignOutAllAccountRequest) (
 	*api.SignOutAllAccountResponse, error) {
@@ -113,7 +113,7 @@ func (a *Admin) SignOutAll(c *gin.Context, req *api.SignOutAllAccountRequest) (
 // maxDeleteAccountBody 是一次删除请求的正文上限：正文里只有一个确认邮箱。
 const maxDeleteAccountBody = 4 << 10
 
-// DeleteAccount 永久删除一个账号及其全部数据（规格 2026-12-03「账号」删除账号）。
+// DeleteAccount 永久删除一个账号及其全部数据。
 //
 // 它是一条自己写信封的裸 gin 处理器：mux 的绑定对 DELETE 只读查询串、不读正文
 // （cago server/mux/binding.go），而确认邮箱按契约在 JSON 正文里。成功与拒绝的信封
@@ -146,7 +146,7 @@ func (a *Admin) DeleteAccount(c *gin.Context) {
 	httputils.HandleResp(c, &api.DeleteAccountResponse{Deleted: true})
 }
 
-// AccountDetail 交出一个账号的详情（规格 2026-12-03「账号」详情）。
+// AccountDetail 交出一个账号的详情。
 //
 // 这次请求自己的会话 sid 从 cookie 取：它只用来在清单里标出「当前这一条」，服务层
 // 立刻换成句柄，答复里没有 sid。读 cookie 只认这次部署的 CookieName()（https 下带

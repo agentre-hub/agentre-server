@@ -22,8 +22,8 @@ import (
 // serveAdminList 装配一条真实的管理后台只读列表路由：把管理员放进请求上下文、过
 // RequireAdmin，再打到指定处理器，返回 recorder。
 //
-// devices / accounts / tokens / port forwards 四个列表接口原本各抄了一份一模一样的
-// 25 行装配，只有处理器与路径常量不同；装配本身属于「管理后台怎么挂路由」这件事，
+// devices / accounts / tokens / port forwards 四个列表接口共用它：
+// 只有处理器与路径常量不同，装配本身属于「管理后台怎么挂路由」这件事，
 // 只该有一份。
 func serveAdminList[R any, Req any](
 	t *testing.T, pathAndQuery string,

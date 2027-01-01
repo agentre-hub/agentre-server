@@ -25,7 +25,7 @@ const (
 	KindProjectAgent    = syncwire.KindProjectAgent
 	KindProjectLocation = syncwire.KindProjectLocation
 	KindLLMProvider     = syncwire.KindLLMProvider
-	// 看板三件（规格 2026-08-27-issues-board-project-scope「同步（跨仓）」）：
+	// 看板三件：
 	// 标签目录、任务本身，以及两者的关联。引用方向是 label ← issue_label → issue，
 	// 契约里 Kinds 的次序按「被引用者在前」排。
 	KindLabel      = syncwire.KindLabel
@@ -41,7 +41,7 @@ const (
 	// 自动化定义（定时 / Webhook / 手动 / 远程触发后调用 Agent）。执行归属与任务同一套
 	// 写法：项目 / Agent / 引擎配置用同步标识，执行设备与会话设备用承载者指纹。
 	KindAutomation = syncwire.KindAutomation
-	// 审阅五件（契约 C2）：审阅主体、仅追加动态、对话串、评论、完成清单标记。
+	// 审阅五件：审阅主体、仅追加动态、对话串、评论、完成清单标记。
 	KindReview         = syncwire.KindReview
 	KindReviewActivity = syncwire.KindReviewActivity
 	KindReviewThread   = syncwire.KindReviewThread
@@ -53,7 +53,7 @@ const (
 //
 // AgentredFingerprint 单独成列（而不是埋在 payload 里）有两个用处：设备级对象（路径、
 // 设备偏好、CLI 路径）据此 join 到 devices，web 控制台不需要额外映射表；路径记录的账号内自然键
-// （项目同步标识, 指纹）也建在它上面，R4b 的重复由数据库唯一约束一次性挡住。
+// （项目同步标识, 指纹）也建在它上面，重复由数据库唯一约束一次性挡住。
 type SyncObject struct {
 	ID     int64  `gorm:"column:id;primaryKey;autoIncrement"`
 	UserID int64  `gorm:"column:user_id"`
@@ -65,17 +65,16 @@ type SyncObject struct {
 	ScopeSyncID         string `gorm:"column:scope_sync_id;default:''"`
 	AgentredFingerprint string `gorm:"column:agentred_fingerprint;default:''"`
 	Payload             string `gorm:"column:payload"`
-	// Version 由账号级单调序列分配，是 R4 唯一的胜负依据。
+	// Version 由账号级单调序列分配，是唯一的胜负依据。
 	Version int64 `gorm:"column:version"`
 	// SyncUpdatedAt 是客户端提交的最后修改时间，只用于展示与 30 天窗口计算，
 	// 不参与任何胜负比较。
 	//
-	// 列叫 updated_at（sync_objects 是同步元数据的专表，前缀冗余，
-	// 2026-08-27-schema-overhaul.md 决策 13），字段却**刻意**不叫 UpdatedAt：
+	// 列叫 updated_at（sync_objects 是同步元数据的专表，前缀冗余），字段却**刻意**不叫 UpdatedAt：
 	// GORM 按字段名认自己的自动时间戳列，取名 UpdatedAt 会让任何一条普通 Updates
-	// 都把客户端报的时刻改写成服务端的当下——正是决策 10 在会话表上刚拆掉的那个陷阱。
+	// 都把客户端报的时刻改写成服务端的当下。
 	SyncUpdatedAt int64 `gorm:"column:updated_at;default:0"`
-	// OriginFingerprint 是最后一次修改来自哪台机器（决策 14：跨机引用一律用指纹）。
+	// OriginFingerprint 是最后一次修改来自哪台机器（跨机引用一律用指纹）。
 	// 空串 = 不是任何一台设备推上来的（server 自己落的墓碑）。
 	OriginFingerprint string `gorm:"column:origin_fingerprint;default:''"`
 	DeletedAt         int64  `gorm:"column:deleted_at;default:0"`
@@ -92,10 +91,10 @@ func (o *SyncObject) IsDeleted() bool { return o != nil && o.DeletedAt > 0 }
 // entity：分配版本必须由数据库一次做完（`INSERT … ON DUPLICATE KEY UPDATE` 配
 // `LAST_INSERT_ID`）
 // （见 sync_repo.NextVersion），一个 gorm 结构体只会引来先读后写那种用法，而先读
-// 后写在多副本并发上行时会把同一个版本号发给两次上行，R4 的「较大者胜」立刻失去
+// 后写在多副本并发上行时会把同一个版本号发给两次上行，「版本号较大者胜」立刻失去
 // 可比性。表结构以迁移里的 DDL 为准。
 
-// DeviceSyncState 记录每台设备最近一次**把增量消费干净**的时刻，供 R6a 判超窗口
+// DeviceSyncState 记录每台设备最近一次**把增量消费干净**的时刻，供判超窗口
 // （见 sync_svc.Pull：只有拉回空页才刷新它）。没有这一行 = 首次登录，不算超窗口。
 type DeviceSyncState struct {
 	ID int64 `gorm:"column:id;primaryKey;autoIncrement"`

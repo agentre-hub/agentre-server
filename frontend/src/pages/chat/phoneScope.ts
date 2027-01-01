@@ -3,7 +3,7 @@ import { UNASSIGNED_PROJECT_KEY } from "@agentre-hub/agentre-ui";
 import type { IndexAxis } from "@/lib/sessionAxes";
 
 /**
- * 手机首页的**整页范围**（规格 2026-11-05「首页（对话列表）」：范围收进标题弹层）。
+ * 手机首页的**整页范围**（收在标题弹层里）。
  *
  * 手机上没有轴选择器：列表永远按「需要你 / 进行中 / 今天 / 更早」分段，换的只是
  * 「看谁的对话」。范围仍住在地址上（与桌面同一组参数，链接因此可分享、设备页的

@@ -18,18 +18,18 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/repository/sync_repo"
 )
 
-// ── 浏览器直写项目一族（规格 2026-08-20「项目在 web 上成为一件可管理的事」）──────
+// ── 浏览器直写项目一族──────
 //
-// 项目与成员关系走的是与部门 / Agent **完全同一条**写通道（决策 2）：
+// 项目与成员关系走的是与部门 / Agent **完全同一条**写通道：
 // 同一套「校验 → 载荷 → NextVersion → Save → 广播」，只是多了三条项目自己的判据，
 // 都在这个文件里：
 //
 //   - 父项目不能指向自己或自己的后代（环会让两端的项目树递归缩进永不终止）；
 //   - 成员关系的两端必须都是账号里存活的对象，且同一个 Agent 不重复入同一个项目；
-//   - 删项目时子树连同各自的成员关系与路径记录一并落墓碑（决策 13）。
+//   - 删项目时子树连同各自的成员关系与路径记录一并落墓碑。
 //
-// 路径记录（project_location）不在这里：它是任务 2 的对象，写通道那张闸门表里
-// 也还没有它。级联删除是个例外——它落的是**墓碑**而不是新内容，而一个指向已删项目
+// 路径记录（project_location）不在这里，写通道那张闸门表里
+// 也没有它。级联删除是个例外——它落的是**墓碑**而不是新内容，而一个指向已删项目
 // 的路径记录留着只会让那台机器上的目录一直挂在一个不存在的项目名下。
 
 // 成员关系的载荷形状归共享契约 syncwire.ProjectAgentPayload：两端都用同步标识
@@ -109,7 +109,7 @@ func checkProjectParent(ctx context.Context, in OrgWriteInput, selfSyncID string
 // checkProjectMemberEnds 落实成员关系的两条判据：两端都得是账号里**存活**的对象，
 // 且同一个 Agent 不重复入同一个项目。
 //
-// 前者：指不到的一端在每一端都解析不出引用，只会按 R2a 一直暂缓，30 天后以「引用
+// 前者：指不到的一端在每一端都解析不出引用，只会一直暂缓，30 天后以「引用
 // 丢失」记进用户的追回列表。后者：第二行成员关系会让清单里出现两个同一个人，删掉
 // 其中一个之后它还在——用户看到的是「删不掉」。
 func checkProjectMemberEnds(ctx context.Context, in OrgWriteInput, selfSyncID string) error {
@@ -167,7 +167,7 @@ func withProjectMemberJoinedAt(kind string, fields map[string]any, nowMs int64) 
 	return next
 }
 
-// cascadeProjectDelete 落实决策 13 的那一半：删一个项目时，它的**全部子项目**、
+// cascadeProjectDelete 是删项目的级联：删一个项目时，它的**全部子项目**、
 // 以及这整棵子树名下的成员关系与路径记录都跟着落墓碑。
 //
 // **对话一条都不删。** 项目归属是判出来的而不是存出来的（ProjectSyncIDByLocation），

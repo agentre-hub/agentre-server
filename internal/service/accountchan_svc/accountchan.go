@@ -4,7 +4,7 @@
 // 与中继（relay_svc）的区别是扇出拓扑，不是传输：中继是点对点——客户端指定一台
 // daemon，Redis 按 (account, fingerprint) 路由到持有它的那个实例，per-target 的
 // Stream 只能有一个收件人；这里是一对多广播，收件人是该账号此刻所有在线连接，
-// 因此用 per-account 的 Redis Pub/Sub（决策 19）。
+// 因此用 per-account 的 Redis Pub/Sub。
 //
 // 这条通道的设计前提是**它可以不可靠**：广播失败只记录、不回滚已经落库的写入，
 // 漏帧 / 乱序 / 重复也都无害——权威永远在数据库，信号只是「该拉了」的提示。
@@ -64,7 +64,7 @@ func Broadcast(ctx context.Context, accountID int64, frame Frame) error {
 }
 
 // BroadcastBestEffort 是**同步对象**写入方该调的那一个：`sync_objects` 每一条写入
-// 路径落库之后调它一次（规格「账号级实时通道」的「谁发信号」），另一端因此不必等
+// 路径落库之后调它一次，另一端因此不必等
 // 30 秒轮询。
 //
 // version<=0 什么都不发：没有新版本号就没有变化可广播，发一条空信号只会让在线的
@@ -113,7 +113,7 @@ func RecheckConnectionsBestEffort(ctx context.Context, accountID int64) {
 }
 
 // broadcastBestEffort 落实两类信号共同的那一条规矩：**广播失败只记录、不回滚**
-// ——写入的权威性在数据库，不在通道（规格「失败处理」）。
+// ——写入的权威性在数据库，不在通道。
 func broadcastBestEffort(ctx context.Context, accountID int64, frame Frame) {
 	if err := Broadcast(ctx, accountID, frame); err != nil {
 		logger.Ctx(ctx).Warn("account channel: broadcast signal failed",
@@ -218,7 +218,7 @@ func (s *redisSubscription) pump(ctx context.Context) {
 const signalBoxSlots = 8
 
 // signalBox 是一条连接的信箱，**每种信号各占一格**。同一种里还没被读走的那条可以
-// 和新来的合并（规格「合并」）：慢客户端因此既不需要背压，也堵不住扇出。
+// 和新来的合并：慢客户端因此既不需要背压，也堵不住扇出。
 //
 // 合并只在**同种**之间发生，且取版本较大者而不是「后来的覆盖先来的」——Pub/Sub
 // 不保证顺序，取最大值才不会把游标往回带。跨种类不合并：种类之间彼此无关，而
@@ -256,7 +256,7 @@ func (b *signalBox) offer(frame Frame) {
 		case b.out <- f:
 		default:
 			// 排到这里意味着待发种类比格子还多（只可能来自更新的副本）。丢掉一条
-			// 信号是这条通道允许的失败（规格「漏帧无害」），退化成兜底轮询而已；
+			// 信号是这条通道允许的失败，退化成兜底轮询而已；
 			// 阻塞在这里则会卡住整个扇出，那才是真正要避免的。
 		}
 	}

@@ -204,7 +204,7 @@ test("Chromium 虚拟认证器注册通行密钥，再用它重新登录", async
   page,
 }) => {
   // 只覆盖 Chromium：真实认证器（Touch ID、安全钥匙、跨设备扫码）没有 CDP 这条
-  // 注入路径，无法自动化，留给收尾时的一次真机手动核对。
+  // 注入路径，无法自动化，只能真机手动核对。
   const handoff = readHandoff();
   const origin = passkeyOrigin();
   await addVirtualAuthenticator(context, page);
@@ -229,8 +229,7 @@ test("Chromium 虚拟认证器注册通行密钥，再用它重新登录", async
   // 清掉浏览器 cookie 是纯客户端动作、不触达服务端：种子会话在服务端仍然活着，
   // 后面「登录 → /account → 登出」那条用例还要用它。
   await context.clearCookies();
-  // 掉线时停在旧首页的地址上：登录后到首页，不是统计页（规格 2026-12-29）。
-  await page.goto(`${origin}/login?next=%2Foverview`);
+  await page.goto(`${origin}/login`);
   // 通行密钥登录按钮在同意框勾选之前一直是 disabled（Login.tsx 的 consented
   // 门槛），先勾同意框、再点通行密钥登录。
   await page.getByRole("checkbox").click();
@@ -277,7 +276,7 @@ async function assertCorePagesDoNotOverflow(
   await expect(page.getByRole("group")).toBeVisible();
   expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
 
-  // /account 是 T8 唯一没能核实横向溢出的页面：jsdom 不算布局，390 宽下真正的
+  // /account 的横向溢出：jsdom 不算布局，390 宽下真正的
   // 像素级检查只有这里（真实浏览器 + 移动 project）能做。
   await page.goto("/account");
   await expect(page.getByTestId("account-page")).toBeVisible();

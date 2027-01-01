@@ -255,7 +255,7 @@ func (st *state) agentDoc(r *sync_entity.SyncObject) *agentrewire.CtlAgent {
 }
 
 // applyMemberOverride 把存着的模型 / 力度覆盖、它们对**生效**引擎配置适不适用、以及成员
-// 这一层之后实际跑的值投影到文档上（规格 2026-12-10「agrctl」）。判定只有共享的
+// 这一层之后实际跑的值投影到文档上。判定只有共享的
 // dispatch.ApplyMemberOverride 一份；引用换回 ctl 的数字 id——供应商默认与 CLI 默认都是
 // 0 / 空串。
 func (st *state) applyMemberOverride(

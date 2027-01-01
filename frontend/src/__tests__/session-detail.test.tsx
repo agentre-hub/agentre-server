@@ -1,9 +1,9 @@
 /**
- * 会话详情页（R6 / R8 / R9 / R10 的页面接线）：
+ * 会话详情页的页面接线：
  *   - attach + 按 seq 游标补齐 → 转录渲染。
- *   - 发新消息 → runtime.run（R9，带 sourceDevice / sourceDeviceName）。
- *   - 批准工具调用 → runtime.submitToolPermission（R10）。
- *   - 待决策已被别的端回答 → 就地说明「已被处理」并刷新状态（R10）。
+ *   - 发新消息 → runtime.run（带 sourceDevice / sourceDeviceName）。
+ *   - 批准工具调用 → runtime.submitToolPermission。
+ *   - 待决策已被别的端回答 → 就地说明「已被处理」并刷新状态。
  */
 import {
   act,
@@ -106,9 +106,9 @@ const fakeClient = {
 };
 
 /**
- * 输入框现在是共享包的 `AIChatInput`（TipTap），不再是 `<textarea>`：`fireEvent.change`
+ * 输入框是共享包的 `AIChatInput`（TipTap），不是 `<textarea>`：`fireEvent.change`
  * 与 `.value` 都对它不成立 —— ProseMirror 的输入处理要真浏览器，jsdom 下 DOM 事件
- * 驱动不动它（实测：input / paste 都不改变文档）。
+ * 驱动不动它（input / paste 都不改变文档）。
  *
  * 但 TipTap 把 Editor 实例挂在它自己的 contenteditable 元素上
  * （`editor.view.dom.editor`），测试从那里拿就够了 —— 不必为了测试在生产代码上
@@ -213,8 +213,8 @@ function renderPage() {
 }
 
 describe("会话详情页", () => {
-  // 摘要此前是把整台机器的 session.list 拉过来再 .find() 出这一条 —— 开页一次、
-  // 每跑完一轮再一次。机器上有几千条对话时，那是这条路上最重也最频繁的一次搬运。
+  // 不能把整台机器的 session.list 拉过来再 .find() 出这一条 —— 开页一次、每跑完
+  // 一轮再一次，机器上有几千条对话时，那是这条路上最重也最频繁的一次搬运。
   it("只问这一条对话的摘要，不翻整台机器的清单", async () => {
     mockedApi.mockImplementation(async (path) => {
       if (path === "/v1/devices") return { devices: [deviceRow] };
@@ -267,7 +267,7 @@ describe("会话详情页", () => {
   });
 
   /**
-   * 详情列的分栏（规格 2026-09-08「预览开在哪」：详情列横向分成两栏，左侧转录
+   * 详情列的分栏（详情列横向分成两栏，左侧转录
    * 476，右侧预览 420，两栏同时可见；关掉最后一个标签时预览栏整个收起，转录回到
    * 全宽）。
    *
@@ -284,7 +284,7 @@ describe("会话详情页", () => {
       if (method === rpcMethods.sessionList) return { sessions: [summary] };
       if (method === rpcMethods.sessionPendingWaiters)
         return { toolPermissions: [], askUserQuestions: [] };
-      // 正文经中继从那台机器直传，服务端一行不改（规格 Hard invariant）。
+      // 正文经中继从那台机器直传，服务端只透传。
       if (method === rpcMethods.workspaceFsReadFile)
         return {
           content: new TextEncoder().encode("# 标题\n\n文件正文\n"),
@@ -329,12 +329,12 @@ describe("会话详情页", () => {
     expect(screen.getByText("说明")).toBeTruthy();
   });
 
-  // Given 协议 0.2.0 把同一段正文发两次：逐 token 的预览帧（不带 seq），随后是块定稿
+  // Given 协议把同一段正文发两次：逐 token 的预览帧（不带 seq），随后是块定稿
   // 后带 seq 的持久帧，而持久文本块投影出来的判别值同样是 text_delta、载荷是**整段**；
   // When 两级帧都到达这一屏；
   // Then 用户先逐 token 看着它长出来，块定稿之后屏幕上仍然只有一份，不是两份。
   //
-  // 两级都进转录就是 "你好你好"（桌面端实测过的 "onetwoonetwothreefourfive" 同源）。
+  // 两级都进转录就是 "你好你好"（与 "onetwoonetwothreefourfive" 同源）。
   // 断言落在**屏幕上的字**，不落在中间状态：中间状态对不对不重要，用户看见的对才重要。
   it("streams preview tokens and hands them over to the durable frame without doubling", async () => {
     mockedApi.mockImplementation(async (path) => {
@@ -389,13 +389,13 @@ describe("会话详情页", () => {
     expect(screen.queryByText("你好你好")).toBeNull();
   });
 
-  // Given agentred 对**块级**事件也发两份：带 seq 的持久帧，以及紧随其后（dev 环境
-  // 抓包实测相隔 1ms）的一份预览副本；
+  // Given agentred 对**块级**事件也发两份：带 seq 的持久帧，以及紧随其后（相隔约
+  // 1ms）的一份预览副本；
   // When 这一轮就停在那条审批上 —— 再没有持久帧来清预览尾巴；
   // Then 转录里仍然只有一张审批卡，不是两张。
   //
-  // 预览尾巴原本靠「任何持久帧到达就清空」收口，而那条规则的前提（下一块的第一个
-  // token 不会早于上一块的持久帧）对块级预览帧不成立：它落在自己的持久帧**之后**。
+  // 预览尾巴不能只靠「任何持久帧到达就清空」收口：那条规则的前提（下一块的第一个
+  // token 不会早于上一块的持久帧）对块级预览帧不成立，它落在自己的持久帧**之后**。
   it("同一条审批的预览副本落在持久帧之后：转录里仍然只有一张卡", async () => {
     mockedApi.mockImplementation(async (path) => {
       if (path === "/v1/devices") return { devices: [deviceRow] };
@@ -509,11 +509,11 @@ describe("会话详情页", () => {
    * Given 一轮正跑着，转录末尾是一个活动块（思考 + 工具各一步）；
    * When 控制台没有「已落库 / 未落库」这条分界，liveBlocks 恒为 undefined、
    *   正文此刻也不在流（liveTail 是空）；
-   * Then 活动块仍然自动展开 —— 运行态由宿主如实告知，不再从 live* 入参反推。
+   * Then 活动块仍然自动展开 —— 运行态由宿主如实告知，不从 live* 入参反推。
    *
-   * 共享包原本用 `liveBlocks !== undefined || liveTail.length > 0` 代表「这一轮在跑」。
-   * 桌面端恰好恒真（store 的 LiveStream 永远带 liveBlocks 数组），控制台两个条件同时
-   * 为假，于是「运行中自动展开 + 超 8 步只留 6 行」在这一端一次都没生效过。
+   * 不能用 `liveBlocks !== undefined || liveTail.length > 0` 代表「这一轮在跑」：
+   * 桌面端恒真（store 的 LiveStream 永远带 liveBlocks 数组），控制台两个条件同时
+   * 为假，「运行中自动展开 + 超 8 步只留 6 行」在这一端就不会生效。
    */
   it("一轮跑着时活动块自动展开（运行态由宿主给，不从 liveBlocks 反推）", async () => {
     mockedApi.mockImplementation(async (path) => {
@@ -567,12 +567,11 @@ describe("会话详情页", () => {
   // Attach 对 interrupted 一律回 ErrNoActiveTurn ——「那一轮的子进程随上一个 daemon
   // 进程消亡了」，接回实时流没有意义。但它同一处注释也写明：**历史仍可 Pull**。
   //
-  // 此前本页把 attach 与补齐放在同一个 try 里、attach 在前，于是这条「接不回实时流」
-  // 被整体当成「这条对话读不到」：补齐一次都不发，页面停在
-  // 「没能从这台机器读到这条对话的内容」——而机器在线、历史也确实在那里。存量一旦
-  // 全沉淀成 interrupted（开发机重启若干次之后就是），每一条对话都打不开。
+  // attach 与补齐不能放在同一个 try 里、attach 在前：这条「接不回实时流」会被整体
+  // 当成「这条对话读不到」，补齐一次都不发，页面停在
+  // 「没能从这台机器读到这条对话的内容」——而机器在线、历史也确实在那里。
   //
-  // 正确形状在同仓库里已有一份：mirror_svc.catchUp —— interrupted 直接跳过 attach，
+  // 与 mirror_svc.catchUp 同形：interrupted 直接跳过 attach，
   // 高水位退回清单快照那一份，补齐照常。
   it("interrupted 会话:跳过 attach,历史照样补齐渲染,不报读不到", async () => {
     const interrupted = { ...summary, lifecycleState: "interrupted" };
@@ -642,8 +641,7 @@ describe("会话详情页", () => {
     expect(screen.queryByTestId("session-catchup-failed")).toBeNull();
   });
 
-  // 补齐本身失败才是「读不到」：那一句必须留着，它守的是 R6 的另一半
-  // （此前是空 catch，页面停在一条空转录上不出声）。
+  // 补齐本身失败才是「读不到」：那一句必须留着，不然页面停在一条空转录上不出声。
   it("补齐失败:如实报读不到", async () => {
     mockedApi.mockImplementation(async (path) => {
       if (path === "/v1/devices") return { devices: [deviceRow] };
@@ -718,12 +716,11 @@ describe("会话详情页", () => {
     expect(fakeClient.catchUp).toHaveBeenCalledTimes(1);
   });
 
-  // R4「列出这台机器上的**全部**会话，无论由哪个对端发起」→ R6「接入一条会话后收到
-  // 实时流」→ R9「浏览器可以给一条会话发新消息」。别的对端发起的会话，daemon 上的
+  // 清单列出这台机器上的**全部**会话，无论由哪个对端发起。别的对端发起的会话，daemon 上的
   // 会话键是 (发起端指纹, 会话 id)：清单在 summary.peerFingerprint 上交出 origin，
   // 而 ResolveSessionPeer 的入口约定是「省略 = 调用方自己的对端」。不把它原样带回
   // 每一次 attach / pull / 控制请求 / runtime.run，浏览器接的就是它自己名下那条
-  // 同号空会话——转录空白、发消息另起一轮，桌面端也收不到（R18 的前提落空）。
+  // 同号空会话——转录空白、发消息另起一轮，桌面端也收不到。
   it("别的对端发起的会话:attach / 补齐 / 发消息都带回 origin 指纹", async () => {
     const remote = { ...summary, peerFingerprint: "fp-desktop" };
     mockedApi.mockImplementation(async (path) => {
@@ -768,12 +765,12 @@ describe("会话详情页", () => {
   });
 
   /**
-   * 左栏此前只有一条来路 —— server 的账号镜像，于是「我刚发了一条消息」要等一个
-   * 来回（联调机实测 2s）才在行上看得出来；镜像因为那条会话还是 `interrupted`
+   * 左栏只靠 server 的账号镜像的话，「我刚发了一条消息」要等一个
+   * 来回（约 2s）才在行上看得出来；镜像因为那条会话还是 `interrupted`
    * 而没接上时（agentred 重启后的常态），整轮一次都不亮。
    *
-   * 而正在看着这一屏的人手里有更强的事实：这一轮就是他发的。桌面端一直是这么做的
-   * （`session-status-store` 在发送成功那一刻乐观置 running），这里补上本站的那一半：
+   * 而正在看着这一屏的人手里有更强的事实：这一轮就是他发的。与桌面端相同
+   * （`session-status-store` 在发送成功那一刻乐观置 running），
    * 轮次状态每变一次就往 `@/lib/liveSessions` 记一笔，左栏据它在镜像之上叠一层。
    */
   it("发送成功当场记成「在跑」：左栏据此立刻点亮，不等镜像的来回", async () => {
@@ -915,8 +912,7 @@ describe("会话详情页", () => {
     await screen.findByText(/重构登录页/);
     await sendInComposer("把按钮改成蓝色");
 
-    // 这段窗口里 daemon 的 user_message 回声还没回来。此前 sending 被折进 disabled：
-    // 输入框被清空并整块禁用，屏幕上一个字都没有他刚说的话。现在（弱网决策 12）
+    // 这段窗口里 daemon 的 user_message 回声还没回来，
     // 那句话立刻以「发送中」站在转录里；run 还没应答、没有一轮可停，提交位仍是
     // spinner；输入框照旧不整块禁用。
     const bubble = await screen.findByTestId("send-sending");
@@ -1036,7 +1032,7 @@ describe("会话详情页", () => {
         };
       if (method === rpcMethods.sessionPendingWaiters)
         return { toolPermissions: [], askUserQuestions: [] };
-      // 档位集合来自执行端自己报的能力矩阵，不再由本站按 backendType 猜。
+      // 档位集合来自执行端自己报的能力矩阵，不由本站按 backendType 猜。
       // 形状是 Protobuf 的 RuntimeCapabilitiesResponse：档位在 permission_mode 那一格。
       if (method === rpcMethods.runtimeCapabilities)
         return {
@@ -1083,8 +1079,8 @@ describe("会话详情页", () => {
 
   // ── 权限档位来自执行端，不由本站按后端类型猜 ─────────────────────────────
   //
-  // 此前四档连同文案写死在详情页的调用点上，且只对 claudecode 给：codex 实际有
-  // 两档，本站既列不出它支持的，也会对别的后端列出它不支持的。
+  // 写死四档的话，对 codex（实际两档）既列不出它支持的，也会对别的后端列出它
+  // 不支持的。
 
   function mockCapabilities(answer: unknown) {
     mockedApi.mockImplementation(async (path) => {
@@ -1305,10 +1301,10 @@ describe("会话详情页", () => {
     });
   }
 
-  // 会话没钉目标 = 跟随 Agent 绑定，而且这句话要**写在脸上**。此前这里静默回落到
-  // 引擎配置绑定值，界面上与「用户显式选了那个模型」一模一样。
+  // 会话没钉目标 = 跟随 Agent 绑定，而且这句话要**写在脸上**。静默回落到
+  // 引擎配置绑定值的话，界面上与「用户显式选了那个模型」一模一样。
   //
-  // 脸上跟的是模型**展示名**（没填展示名才回落模型 ID）：推导归共享包之后两端同一份，
+  // 脸上跟的是模型**展示名**（没填展示名才回落模型 ID）：推导在共享包里、两端同一份，
   // 包里触发器写的就是展示名。
   it("没钉目标时脸上写「跟随 Agent 绑定」，并跟上解析到的模型", async () => {
     mockModelTarget({});
@@ -1483,15 +1479,12 @@ describe("会话详情页", () => {
       });
     });
 
-    // 判据换过一次,值得说明为什么。
+    // 判据取转录里那张审批卡,不取 DecisionPanel 的 approve-tool-allow 按钮:
+    // 归约器产出包的 DTO（带 canonical）,转录里那张是**可交互**的,而且就在这条审批
+    // 发生的位置上；同一条待决不重复显示 —— panelWaiters 把转录已经画出来的那些
+    // 从面板里滤掉了。
     //
-    // 此前这里钉的是 DecisionPanel 的 approve-tool-allow 按钮,注释写着「转录里的
-    // decision 信息卡是只读的,不能当证据」。归约器改成产出包的 DTO（带 canonical）
-    // 之后那个前提反了:转录里那张审批卡现在是**可交互**的,而且就在这条审批发生
-    // 的位置上,比页面底部另开一个面板更近。同一条待决因此不再重复显示 ——
-    // panelWaiters 把转录已经画出来的那些从面板里滤掉了。
-    //
-    // 仍然钉住的是这条用例真正要证的事:实时事件到达后页面**主动重拉了一次**
+    // 这条用例要证的是:实时事件到达后页面**主动重拉了一次**
     // pendingWaiters（fake runtime 阻塞在审批上,run 不会结束,onRunResultDone
     // 那条刷新路径到不了）。
     expect(await screen.findByText("Allow")).toBeTruthy();
@@ -1674,7 +1667,7 @@ describe("会话详情页", () => {
 describe("会话详情页:提交决策的失败路径", () => {
   // 提交前的预检拉不到待决策(网络抖动 / 一次 RPC 失败)是「没问出来」,不是
   // 「已经被处理」。当成已处理收场会把这次批准静默丢掉——那边的工具还阻塞着,
-  // 用户却被告知处理完了。拉不到就照常提交:重复提交由 daemon 幂等收敛(R8)。
+  // 用户却被告知处理完了。拉不到就照常提交:重复提交由 daemon 幂等收敛。
   it("预检 RPC 失败时照常提交,不谎报「已被处理」", async () => {
     mockedApi.mockImplementation(async (path) => {
       if (path === "/v1/devices") return { devices: [deviceRow] };
@@ -1734,7 +1727,7 @@ describe("会话详情页:提交决策的失败路径", () => {
       throw new Error("unexpected: " + method);
     });
 
-    // 决策提交失败是**对刚才那一次点击的回执**，属于时间不属于版面（决策 8）：
+    // 决策提交失败是**对刚才那一次点击的回执**，属于时间不属于版面：
     // 走 toast，而不是在面板下面长出一行 11px 红字。
     const errored = vi.spyOn(toast, "error");
     renderPage();
@@ -1752,7 +1745,7 @@ describe("会话详情页:提交决策的失败路径", () => {
       action?: { label?: string };
     };
     expect(opts?.action?.label).toBe(i18n.t("session.decision.retry"));
-    // 版面上不再留那行红字。
+    // 版面上没有红字。
     expect(screen.queryByText(/could not be submitted/i)).toBeNull();
     errored.mockRestore();
   });
@@ -1831,8 +1824,8 @@ describe("会话详情页:发送失败", () => {
       if (method === rpcMethods.sessionPendingWaiters) {
         return { toolPermissions: [], askUserQuestions: [] };
       }
-      // daemon 对这一类的真实应答：inbound.go:205 的 -32015 + PeerSessionRunResult。
-      // 「任何失败都算 agentred 不可用」是缺口二，判据换成了这个真码。
+      // daemon 对这一类的真实应答：-32015 + PeerSessionRunResult。不能把任何失败都算成
+      // agentred 不可用，判据是这个真码。
       if (method === rpcMethods.runtimeRun) throw executionUnavailableError();
       throw new Error("unexpected: " + method);
     });
@@ -1872,10 +1865,10 @@ describe("会话详情页:发送失败", () => {
   });
 });
 
-// 任务 5 重构边界：SessionDetailView 是路由页（form="page"）与桌面 Chat 右栏
+// SessionDetailView 是路由页（form="page"）与桌面 Chat 右栏
 // （form="embedded"）共同消费的同一份真实会话详情视图。embedded 形态不包 AppShell、
 // 无面包屑、无关注入口，但 relay attach/catchup/origin、转录、审批、Composer 全部保留。
-describe("SessionDetailView 可复用视图(任务 5 重构边界)", () => {
+describe("SessionDetailView 可复用视图", () => {
   function renderEmbedded() {
     mockUseRelay.mockImplementation((_fp, opts) => {
       capturedOpts = opts ?? {};
@@ -1927,7 +1920,7 @@ describe("SessionDetailView 可复用视图(任务 5 重构边界)", () => {
     expect(await screen.findByText("嵌入式转录")).toBeTruthy();
     // 无 AppShell(无 SideNav / 无面包屑导航)。
     expect(screen.queryByRole("navigation")).toBeNull();
-    // 桌面嵌入:无关注按钮(关注入口在列表行 R12 / 页面顶栏决策 16)。
+    // 桌面嵌入:无关注按钮(关注入口在列表行 / 页面顶栏)。
     expect(screen.queryByRole("button", { name: /Follow/i })).toBeNull();
     // relay attach/catchup 照常走。
     expect(fakeClient.attach).toHaveBeenCalledWith("42", undefined);
@@ -2209,7 +2202,7 @@ describe("SessionDetailView 可复用视图(任务 5 重构边界)", () => {
     expect(screen.queryByTestId("session-file-preview")).toBeNull();
   });
 
-  // R11：reconnecting 时探测一次连接失败原因。旧设备那一次探测还在路上就切到新
+  // reconnecting 时探测一次连接失败原因。旧设备那一次探测还在路上就切到新
   // 目标时,它的结论不得在切换之后落地——否则右栏会挂起旧机器的「离线」横幅（甚至
   // 把浏览器误判成已解除授权）直到整页刷新。与文件里其它异步 effect 一样,探测也
   // 必须带 alive 守卫,切换目标 / 卸载后丢弃在途应答。
@@ -2314,12 +2307,11 @@ describe("SessionDetailView 可复用视图(任务 5 重构边界)", () => {
 
 // ── 插话（runtime.steer）与发送失败的三类诊断 ────────────────────────────────
 //
-// 桌面端的对端侧早就注册了 runtime.steer（agentre 仓 internal/peer/inbound.go:96,
-// agentred 侧 daemon.go:1511 同样注册）。会话正在跑一轮时再发消息，桌面端走的是
-// steer（把消息排进当前这一轮）；浏览器此前只会 runtime.run，一头撞上 chat_svc 的
-// acquireTurnGate（chat.go:3419 → code.ChatSendInFlight）。
+// 桌面端的对端侧与 agentred 都注册了 runtime.steer。会话正在跑一轮时再发消息，桌面端走的是
+// steer（把消息排进当前这一轮）；浏览器同样，只发 runtime.run 会撞上 chat_svc 的
+// acquireTurnGate（→ code.ChatSendInFlight）。
 //
-// 「会话正忙」在协议上**没有专属错误码**：它经 internal/daemon/rpc/conn.go:173
+// 「会话正忙」在协议上**没有专属错误码**：它经 internal/daemon/rpc
 // 落成 -32603 + 本地化 message。所以正忙不靠解析错误判定，而是靠选路 + 一次回落
 // 由 daemon 自己裁决；「没有在跑的一轮」与「执行目标不可用」有真码。
 const busyError = () =>
@@ -2404,13 +2396,13 @@ describe("会话详情页:正在跑一轮时发消息走 steer(插话)", () => {
   // Given 直连 agentred 的会话 / When 插话 / Then 带上 queuedId，否则这条消息拿不到
   // 「来自 <设备>」的归属标注。
   //
-  // agentred 的 steer 处理器按 queuedId 记提交方（handlers/runtime.go:1100，门槛
+  // agentred 的 steer 处理器按 queuedId 记提交方（handlers/runtime.go，门槛
   // 就是 `p.QueuedID != ""`），等 backend 消费掉这条 steer 时把 SourcePeer 盖回去。
   // 不传 = 那张表里没有条目 = 归属丢失。
   //
   // 注意这条**只对直连 agentred 的目标**成立：桌面端 peer 的 EnqueuePeerSession
   // 压根不看 params.QueuedID，它自己 newQueuedID() 再按 peerSource 记归属，所以
-  // 桌面端目标不传也没事。这里仍然无条件带上——同一条发送路径不该按目标类型分叉。
+  // 桌面端目标不传也没事。这里无条件带上——同一条发送路径不该按目标类型分叉。
   it("Given 会话在跑 When 插话 Then 带上 queuedId 供 agentred 归属来源", async () => {
     mountWith({ ...runningSummary, peerFingerprint: "fp-desktop" }, (m) => {
       if (m === rpcMethods.runtimeSteer)
@@ -2866,13 +2858,12 @@ describe("SessionDetailView:设备取数失败后的恢复", () => {
 });
 
 /**
- * 本轮（server 持有会话）：详情页的历史改从 server 镜像取，机器离线照样读得到整条
- * 转录——这正是这一轮的目的（规格「机器离线时只读」）。实时流按 seq 接在镜像历史
+ * 详情页的历史从 server 镜像取，机器离线照样读得到整条转录。实时流按 seq 接在镜像历史
  * 后面：应用完历史先预置游标，中继才 attach + 补齐，浏览器因此不会把 server 已经
  * 有的那一段再从 daemon 拉一遍；跳号仍由中继客户端回执行端补洞。
  */
 /**
- * 决策 11 的**入口分流**在详情页这一侧。
+ * **入口分流**在详情页这一侧。
  *
  * 账号里有这条对话 → 按对话寻址：服务端查名单解析出承载它的机器，这一页全程不需要
  * 知道那是哪一台（跨机器的统一列表与深链接靠的就是它）。账号里没有（机器轴上那些
@@ -2958,12 +2949,11 @@ describe("会话详情：这条通道声明的目标", () => {
 
   /*
     但「认领」说的是**这条对话在不在账号里**，不是「转录读回来了没有」。宿主
-    （左栏点一行进右栏）把那一行直接递下来时这一问渲染期就答得出，而此前分流
-    卡的是 `history.settled` —— 那一格要等 `/v1/agent-sessions/transcript` 整个
-    往返回来才翻真。于是每切一条对话，都有一整趟 HTTP 的工夫手上明明有答案却
+    （左栏点一行进右栏）把那一行直接递下来时这一问渲染期就答得出，分流
+    不能卡在 `history.settled` —— 那一格要等 `/v1/agent-sessions/transcript` 整个
+    往返回来才翻真。那样每切一条对话，都有一整趟 HTTP 的工夫手上明明有答案却
     一条通道都不开，头部还照着「目标还没定下来」摆一枚转圈的「连接中」芯片外加
-    一条扫过整条底边的进度条（联调机上实测 120ms），而那段时间根本没有任何连接
-    在进行。
+    一条扫过整条底边的进度条，而那段时间根本没有任何连接在进行。
   */
   it("宿主递下了账号那一行：首帧就把目标定下来，不等转录那一趟", () => {
     stubDevices();
@@ -3085,15 +3075,13 @@ describe("会话详情：切对话的那一瞬不闪「连接已断」", () => {
 });
 
 /**
- * 切过去那 300 毫秒里画面还剩下的两跳（2026-09-07，联调机上按帧录下来的）。
+ * 切过去那几百毫秒里画面不该跳。
  *
- * 通道目标那一跳归上面那个 describe；这里是另外两处，它们各有各的来路，合起来
- * 就是用户说的「切对话时画面在闪」：
+ * 通道目标那一跳归上面那个 describe；这里是另外两处，各有各的来路：
  *
  *   - **meta 行少一段又长回来**：头部的最后活动时间读 `identity.lastMessageAt`，
- *     而账号那一行派生出来的摘要把它写在了一个 `SessionSummary` 上根本不存在的
- *     键上，于是这一段要等中继的 `session.list` 回来才出现（实测 230ms），
- *     整条 meta 行跟着重排一次。
+ *     账号那一行派生出来的摘要要把它写在同一个键上；否则这一段要等中继的
+ *     `session.list` 回来才出现，整条 meta 行跟着重排一次。
  *   - **转录骨架闪一下**：镜像那一趟在局域网上 100ms 就回来了，骨架却在这 100ms
  *     里铺满整条转录带再消失 —— 比眼睛分辨得出的还快，读起来就是抖了一下。
  */
@@ -3145,8 +3133,8 @@ describe("会话详情：切过去那一瞬不抖", () => {
 
   /*
     机器离线时中继一份摘要都给不出，头部认这条对话全靠账号那一行 —— 那一行上
-    明明记着最后活动时刻，界面却一个字都不说。切对话时它退化成「先没有、
-    230ms 后冒出来」，离线时则是**永远不出现**。
+    明明记着最后活动时刻。只等中继的话，切对话时它「先没有、随后冒出来」，
+    离线时则是**永远不出现**。
   */
   it("最后活动时间出自账号那一行，不必等中继的摘要", async () => {
     const lastMessageAt = Date.now() - 5 * 60_000;
@@ -3185,7 +3173,7 @@ describe("会话详情：切过去那一瞬不抖", () => {
  * 是可用的，敲进去的话发不出去。
  *
  * 与「切对话」那一处是同一类错：**还没问出来**被当成了一句肯定的答复。设备轴的
- * 正确初值是 null（「不知道」），`deriveSessionViewStatus` 早就为它留好了
+ * 正确初值是 null（「不知道」），`deriveSessionViewStatus` 为它留了
  * 「连接中」那一档。
  */
 describe("会话详情：切到另一台机器那一瞬不摆旧机器的状态", () => {
@@ -3345,12 +3333,12 @@ describe("会话详情：历史来自 server 镜像", () => {
     expect(await screen.findByText(/离线也读得到的最后一句/)).toBeTruthy();
     expect(asked).toHaveLength(1);
     expect(asked[0]).toContain("conversation_id=42");
-    // 发起端指纹不再参与寻址：端点的身份键就是 conversation_id（决策 1）。
+    // 发起端指纹不再参与寻址：端点的身份键就是 conversation_id。
     expect(asked[0]).not.toContain("peer_fingerprint");
     expect(asked[0]).toContain("direction=backward");
     expect(asked[0]).toContain("cursor=0");
 
-    // 离线态如实说明（横幅按 R11 分类，不在这里重新推导）。
+    // 离线态如实说明（横幅的分类不在这里重新推导）。
     expect(screen.getByRole("alert").getAttribute("data-session-status")).toBe(
       "machineOffline",
     );
@@ -3360,12 +3348,12 @@ describe("会话详情：历史来自 server 镜像", () => {
    * 左栏点一行进右栏时，那一整行本来就在宿主手里——它就是索引取回来的那一行，
    * 标题、Agent 身份、发起端指纹都在上面。
    *
-   * 此前详情页仍会回头向服务端再要一遍（resolveMirrorRow 的
-   * `/v1/agent-sessions?conversation_id=`）：一条纯属重复的请求，而且头部要等它往返
-   * 回来才认得出这是哪条对话。宿主给得出整行时就不该再问。
+   * 宿主给得出整行时不该再向服务端要一遍（resolveMirrorRow 的
+   * `/v1/agent-sessions?conversation_id=`）：那是一条纯属重复的请求，而且头部要等它
+   * 往返回来才认得出这是哪条对话。
    *
-   * 从 URL 直接进来（移动端下钻、分享链接）没有这一行，那条认领路径照旧——本条
-   * 守的是「给得出的时候不问」，不是把认领删掉。
+   * 从 URL 直接进来（移动端下钻、分享链接）没有这一行，走认领路径——本条
+   * 只守「给得出的时候不问」。
    */
   it("宿主把索引行整行传下来时不再回头认领，头部与转录照常", async () => {
     const asked: string[] = [];
@@ -3426,7 +3414,7 @@ describe("会话详情：历史来自 server 镜像", () => {
     );
   });
 
-  it("机器离线：发送入口不可用，说明在等哪台机器且不排队（决策 13）", async () => {
+  it("机器离线：发送入口不可用，说明在等哪台机器且不排队", async () => {
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/v1/devices") return { devices: [offlineDevice] };
       if (path.startsWith("/v1/agent-sessions?"))
@@ -3443,14 +3431,14 @@ describe("会话详情：历史来自 server 镜像", () => {
     await screen.findByText(/离线转录/);
 
     // 发不出去这件事现在由**只读条**表达，而不是一个永远灰着的输入框：
-    // 后者是在暗示「也许待会儿能用」（决策 5）。
+    // 后者是在暗示「也许待会儿能用」。
     expect(screen.queryByTestId("session-detail-send")).toBeNull();
     const readonly = screen.getByTestId("session-compose-readonly");
     expect(readonly.textContent).toContain("书房小主机");
-    // 只读条是一块填充，不再是虚线框（无边框改版）。
+    // 只读条是一块填充，不是虚线框。
     expect(edgeClasses(readonly)).toEqual([]);
 
-    // 「消息不排队」（决策 13）没有丢，它搬进了横幅——一件事只说一遍。
+    // 「消息不排队」在横幅里说——一件事只说一遍。
     const banner = screen.getByRole("alert");
     expect(banner.getAttribute("data-session-status")).toBe("machineOffline");
     expect(banner.textContent).toMatch(/not queued/i);
@@ -3823,16 +3811,15 @@ describe("会话详情：历史来自 server 镜像", () => {
   });
 
   // 发起端与承载这条连接的机器常常不是同一台（同一条对话桌面端与 agentred 各有
-  // 一份）。从前这一点会逼出一段猜测：镜像的身份键是 (发起端指纹, 会话号)，而 URL
-  // 上只有会话号。现在两处都以 conversation_id 为键，发起端是谁与读不读得到无关。
+  // 一份）。镜像与 URL 都以 conversation_id 为键，发起端是谁与读不读得到无关。
   it("发起端不是这台机器：照样读得到，寻址不经过发起端", async () => {
     const asked: string[] = [];
     const askedSessions: string[] = [];
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/v1/devices") return { devices: [offlineDevice] };
       if (path.startsWith("/v1/agent-sessions?")) {
-        // 认领改成按会话号精确查（规格 2026-08-19 决策 13）：拉全份再本地筛的那条
-        // 路在分页之后会漏掉本来存在的对话。替身照着端点来——只回该号的那些。
+        // 认领按会话号精确查：拉全份再本地筛
+        // 在分页之后会漏掉本来存在的对话。替身照着端点来——只回该号的那些。
         askedSessions.push(path);
         const id = new URL(path, "http://x").searchParams.get(
           "conversation_id",
@@ -3861,12 +3848,8 @@ describe("会话详情：历史来自 server 镜像", () => {
     );
   });
 
-  // 从前这里守的是一段**猜测**：镜像身份是 (发起端指纹, 会话号)，URL 上只有会话号，
-  // 于是同号对话有多条时「不猜、如实说读不到」。`conversation_id` 全局唯一之后那种
-  // 歧义**由构造消失**——账号里至多一行，读不到只可能是真没有。
-  //
-  // 换下来的这一条守它的后继：账号里没有这条对话时（机器轴上没保存过的那些）不
-  // 谎报成空转录，离线时如实说读不到。
+  // `conversation_id` 全局唯一，账号里至多一行，读不到只可能是真没有。
+  // 账号里没有这条对话时（机器轴上没保存过的那些）不谎报成空转录，离线时如实说读不到。
   it("账号里没有这条对话且机器离线：如实说读不到，不摆一份空转录", async () => {
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/v1/devices") return { devices: [offlineDevice] };
@@ -3994,12 +3977,12 @@ describe("会话详情：历史来自 server 镜像", () => {
 
     中继客户端是池子里**共用**的那一个（空闲宽限 30s，切走再切回借到的正是它），
     离开期间没有任何监听者，可它照样在消费这条会话的帧、游标一路往前走。切回来时
-    渲染期重置把 `events` 清空，历史只从镜像重读，而镜像落库有延迟——预置游标从前
-    只肯**往上**写（游标比镜像低才补），于是「镜像末尾 → 游标」这一段谁都不再交付：
+    渲染期重置把 `events` 清空，历史只从镜像重读，而镜像落库有延迟——预置游标若
+    只肯**往上**写（游标比镜像低才补），「镜像末尾 → 游标」这一段谁都不会交付：
     catchUp 只拉游标之后的。屏幕上就是几条消息凭空少了，刷新页面才回来（新客户端
     的游标从 0 起）。
 
-    所以预置改成**对齐**而不是抬高：这一趟画出来的转录起点就是镜像那一段，游标高
+    所以预置是**对齐**而不是抬高：这一趟画出来的转录起点就是镜像那一段，游标高
     了就是洞。压回去带来的重复投递由 `appendFrames` 按 seq 挡掉。
   */
   it("切走再切回：离开期间到达的那几帧仍要在转录里", async () => {
@@ -4093,7 +4076,7 @@ describe("会话详情：历史来自 server 镜像", () => {
     Given 刚新建的对话：账号镜像那一趟还没落库（0 帧），而共享的中继客户端在这之前
     已经替这一页把 seq 1..4 消费完了（草稿页那 0.6 秒里没有任何监听者）。
     When 首次进入详情页；Then 它必须把游标对回自己画出来的起点 0，补齐才从 1 开始，
-    首屏就能看见快回复 —— 从前预置只在镜像末尾大于 0 时才对齐，0 被读成「没有历史、
+    首屏就能看见快回复 —— 只在镜像末尾大于 0 时才对齐的话，0 被读成「没有历史、
     别动游标」，而补齐只拉游标之后：屏幕上一条回复都没有，刷新（新客户端游标从 0 起）
     才回来。
 
@@ -4108,7 +4091,7 @@ describe("会话详情：历史来自 server 镜像", () => {
           items: [{ peer_fingerprint: "fp-1", conversation_id: "42" }],
         };
       if (path.startsWith("/v1/agent-sessions/transcript")) {
-        // 落库慢一拍：新建即进入时这里就是 0 帧，正是实测里那 0.63 秒的形态。
+        // 落库慢一拍：新建即进入时这里就是 0 帧。
         return framePage([]);
       }
       return {};
@@ -4185,7 +4168,7 @@ describe("会话详情：历史来自 server 镜像", () => {
   /*
     Given 共享客户端在本页订阅之前已经把 seq 1..3 消费完（草稿页那 0.6 秒里没有
     监听者），本页订阅之后只实时赶上这一轮的终态帧 seq 4；
-    When 账号镜像落库慢一拍回了 0 帧，修复把游标从 4 压回 0，补齐从头发起重放同一批
+    When 账号镜像落库慢一拍回了 0 帧，游标从 4 被压回 0，补齐从头发起重放同一批
     持久通知（含同一条 seq 4 的终态通知）；
     Then 用户可见的转录里那份终态只贡献**一次**收场：正文、错误卡、本轮 meta 都只有
     一份，不因重放多出一条空助手消息、多出一张错误卡。
@@ -4426,9 +4409,9 @@ describe("会话详情：历史来自 server 镜像", () => {
     （终态之后还有一条用户提问）；
     Then 用户可见的转录里那份终态只收场一次 —— 一张错误卡。
 
-    这是「镜像与实时重叠」的缺口：镜像投影出来的 error / done 是宿主合成的，从前
-    不带 seq，页面按 `seq > lastSeq` 让位给镜像时认不出它们与实时那一批是同一份
-    终态，两份都留在 `events` 里。归约器对**相邻**的两批是幂等的（error 与 done 都
+    镜像投影出来的 error / done 是宿主合成的，不带 seq 的话，
+    页面按 `seq > lastSeq` 让位给镜像时认不出它们与实时那一批是同一份
+    终态，两份都会留在 `events` 里。归约器对**相邻**的两批是幂等的（error 与 done 都
     落 `st.turn`，中间没有用户消息就不新起消息），所以要让用户真的看见，必须让两批
     之间隔一条用户消息 —— 镜像正因为多走了半轮才把实时那批留到了页尾，第二遍 error
     于是长在新一轮上，多出一张错误卡/孤儿助手消息。
@@ -4699,14 +4682,12 @@ describe("会话详情：历史来自 server 镜像", () => {
 });
 
 /**
- * 三带布局（2026-08-20 对话页 UI/UX 改版）。
+ * 三带布局。
  *
- * 此前详情是**一整块滚动区**：头部、转录、审批、Composer 依次排下来，整块
- * `overflow-y-auto`。后果是转录一长，Composer 就跟着被卷出屏幕——量下来页面
- * 高 2145px、视口 900px，输入框在折线以下 1245px。要回复得先滚到底，而转录还在
- * 往下长，等于永远追不上。
+ * 详情不能是**一整块滚动区**：转录一长，Composer 就跟着被卷出屏幕，要回复得先滚
+ * 到底，而转录还在往下长，等于永远追不上。
  *
- * 改成三带：头部与 Composer 各自 `shrink-0` 钉住，只有中间那一带滚。这里守的是
+ * 所以是三带：头部与 Composer 各自 `shrink-0` 钉住，只有中间那一带滚。这里守的是
  * **DOM 归属**（jsdom 不算布局）：Composer 与头部都不在滚动容器里。
  */
 describe("会话详情：头部 / 转录 / Composer 三带", () => {
@@ -4781,16 +4762,14 @@ describe("会话详情：头部 / 转录 / Composer 三带", () => {
 });
 
 /**
- * 输入框底栏在窄屏不溢出（2026-09-21 移动端第一轮 决策 7 / 问题 2）。
+ * 输入框底栏在窄屏不溢出。
  *
- * jsdom 量不出真实布局，这里只锚成因：宿主的 `leadingControls` 外层此前整块
- * `shrink-0`——模型 chip 文案一长（如「跟随 Agent 绑定 · CLI 自身登录态」，实测
- * 231px），整排在 390 宽下把发送键顶出输入框（实测发送键 x=378–410，输入框右沿
- * 370）。断言换成类名：外层允许收缩（带 `min-w-0`，不再 `shrink-0`）、发送键与
- * 权限控件各自钉住 `shrink-0` 不参与收缩、模型 chip 触发器带 `min-w-0` 才能真正
- * 启用它已有的 `truncate`（`picker-trigger.tsx` / `provider-pill-trigger.tsx`
- * 早就写了 truncate，没有 `min-w-0` 时 flex item 默认的 `min-width:auto` 顶住了
- * 省略号，它从没生效过）。
+ * jsdom 量不出真实布局，这里只锚成因：宿主的 `leadingControls` 外层若整块
+ * `shrink-0`，模型 chip 文案一长（如「跟随 Agent 绑定 · CLI 自身登录态」），整排在
+ * 390 宽下会把发送键顶出输入框。断言因此落在类名上：外层允许收缩（带 `min-w-0`，
+ * 不带 `shrink-0`）、发送键与权限控件各自钉住 `shrink-0` 不参与收缩、模型 chip
+ * 触发器带 `min-w-0`——没有它时 flex item 默认的 `min-width:auto` 会顶住触发器里的
+ * `truncate`，省略号不生效。
  */
 describe("会话详情：输入框底栏窄屏不溢出（类名断言）", () => {
   function stubOverflowScenario() {
@@ -4856,12 +4835,12 @@ describe("会话详情：输入框底栏窄屏不溢出（类名断言）", () =
     await waitFor(() =>
       expect(modelChip.textContent).toContain("Follow agent binding"),
     );
-    // 成因一：触发器此前只有 `w-auto`，没有 `min-w-0`——flex item 的默认
-    // `min-width:auto` 顶住了内部已经写好的 truncate，省略号从没生效过。
+    // 成因一：触发器只有 `w-auto`、没有 `min-w-0` 时，flex item 的默认
+    // `min-width:auto` 会顶住内部的 truncate，省略号不生效。
     expect(modelChip.className).toMatch(/(^|\s)min-w-0(\s|$)/);
 
-    // 成因二：leadingControls 外层此前整块 `shrink-0`，导致它的天然宽度（权限控件
-    // 满宽 + 模型 chip 满宽文案）从不给composer-bar 的挤压算法让路。
+    // 成因二：leadingControls 外层整块 `shrink-0` 的话，它的天然宽度（权限控件
+    // 满宽 + 模型 chip 满宽文案）从不给 composer-bar 的挤压算法让路。
     const leading = screen.getByTestId("composer-leading-controls");
     expect(leading.className).toMatch(/(^|\s)min-w-0(\s|$)/);
     expect(leading.className).not.toMatch(/(^|\s)shrink-0(\s|$)/);
@@ -4871,12 +4850,12 @@ describe("会话详情：输入框底栏窄屏不溢出（类名断言）", () =
     const permissionSlot = screen.getByTestId("composer-permission-slot");
     expect(permissionSlot.className).toMatch(/(^|\s)shrink-0(\s|$)/);
 
-    // 收缩顺序（决策 7）：模型 chip **先**收缩，上下文用量是放不下之后才让位的那一格。
+    // 收缩顺序：模型 chip **先**收缩，上下文用量是放不下之后才让位的那一格。
     // flex 按「shrink × 基准宽」分摊缺口，两边都是 shrink 1 时计量器会跟着 chip 按比例
     // 一起被裁；外层要带远大于 1 的收缩系数，缺口才几乎全落在 chip 上。
     expect(leading.className).toMatch(/(^|\s)shrink-\[999\](\s|$)/);
 
-    // 发送键的 shrink-0 来自共享包 SubmitControl，这里锁一下没被本轮改动松开。
+    // 发送键的 shrink-0 来自共享包 SubmitControl，这里锁一下。
     const send = screen.getByTestId("session-detail-send");
     expect(send.className).toMatch(/(^|\s)shrink-0(\s|$)/);
 
@@ -4888,11 +4867,8 @@ describe("会话详情：输入框底栏窄屏不溢出（类名断言）", () =
 });
 
 /**
- * 详情头部（2026-08-20 对话页 UI/UX 改版）。
- *
- * 此前头部只有三样：标题、一枚状态胶囊、「机器 · 在线」。打开一条对话看不出它
- * 是哪个 Agent 在跑、上一次动是什么时候，也没有任何办法把跑飞的一轮停下来 ——
- * 而 wire 上 `runtime.abort` 一直都在。
+ * 详情头部：看得出是哪个 Agent 在跑、上一次动是什么时候，并能把跑飞的一轮停下来
+ * （wire 上的 `runtime.abort`）。
  *
  * 与桌面端 chat-panel 的 toolbar 同形：头像 + 两行（标题 / mono meta 行）+ 停止。
  * **项目**那一维不摆：SessionSummary 上没有它（只有账号镜像那一行有），
@@ -4970,7 +4946,7 @@ describe("会话详情：头部", () => {
     嵌入形态（桌面 Chat 右栏）里这个头部**就是**那一页的顶带：外面没有壳的顶栏
     托着它了。那圈 `py-2.5` 外层内边距是给面包屑那一行留的，而面包屑只在路由页
     形态渲染 —— 嵌进 Chat 里时它把顶带撑高，什么都没多装。与桌面端 chat-panel-header
-    同为平的 56px（共享包 SessionHeaderBand，2026-10-20）。
+    同为平的 56px（共享包 SessionHeaderBand）。
   */
   it("嵌入形态的头部是平的 56px：没有面包屑就没有那圈外层内边距", async () => {
     stubHeader();
@@ -4986,7 +4962,7 @@ describe("会话详情：头部", () => {
   });
 
   /*
-    无边框改版（规格 2026-10-15）：头部与转录之间不画线。顶带自成一层（2026-10-20）：
+    头部与转录之间不画线。顶带自成一层：
     整个头部区域铺 `bg-sheet-header`（含左右内边距，不是一条内缩的色带），靠色阶而
     不是线和转录分开；整副详情仍不自涂底色——底色是壳给的那张内容页。
   */
@@ -5003,9 +4979,9 @@ describe("会话详情：头部", () => {
   });
 
   /*
-    顶带不再有 32px 身份方块（2026-10-20）：那副「方块 + 粗体一行 + 灰字一行」和转录
-    里每条消息一模一样，读起来就是第一条消息。认不出 Agent 时也就没有占位方块要摆，
-    meta 那一格照旧退回状态文字。
+    顶带没有 32px 身份方块：那副「方块 + 粗体一行 + 灰字一行」和转录
+    里每条消息一模一样，读起来就是第一条消息。认不出 Agent 时也没有占位方块，
+    meta 那一格退回状态文字。
   */
   it("认不出 Agent 时顶带里没有占位方块，meta 退回状态文字", async () => {
     // 账号里一个 Agent 都答不出来 → 头部解不出身份。
@@ -5037,7 +5013,7 @@ describe("会话详情：头部", () => {
     const head = screen.getByTestId("session-detail-header");
     expect(head.textContent).toContain("后端 Agent");
     const band = screen.getByTestId("session-detail-identity");
-    // 顶带的直接孩子里不再有身份方块。
+    // 顶带的直接孩子里没有身份方块。
     for (const child of band.children) {
       expect(child.getAttribute("role")).not.toBe("img");
     }
@@ -5092,7 +5068,7 @@ describe("会话详情：头部", () => {
 
   /**
    * Agent 自己选的图标（`avatar_icon`）与项目那一维同一条：词表与解 key 都在共享包
-   * 里，本站只要把 key 递下去。此前这一格根本没读，于是组织面详情画得出图标、
+   * 里，本站只要把 key 递下去。不读这一格的话，组织面详情画得出图标、
    * 对话里同一个 Agent 还是一个字。
    */
   it("Agent 选过图标时头部与转录画的都是那一枚，不是首字", async () => {
@@ -5113,9 +5089,9 @@ describe("会话详情：头部", () => {
   });
 
   /**
-   * 预设头像（共享包 bf46e288，规格 2026-11-02「预置头像」）：`avatar_icon` 里存的是
-   * `preset:<组>-<名字>`，四档身份的优先级在共享包的 `AgentAvatar` 里。本站此前把 key
-   * 先过一遍 `iconNode` 再当节点递下去，而节点会盖过 `iconKey` —— 预设因此永远画不出来。
+   * 预设头像：`avatar_icon` 里存的是
+   * `preset:<组>-<名字>`，四档身份的优先级在共享包的 `AgentAvatar` 里。不能把 key
+   * 先过一遍 `iconNode` 再当节点递下去：节点会盖过 `iconKey`，预设就永远画不出来。
    */
   it("Agent 选过预设时头部与转录画的都是那张预设图", async () => {
     stubHeader([
@@ -5166,8 +5142,8 @@ describe("会话详情：头部", () => {
 
   /**
    * 没设过颜色的 Agent（同步载荷里根本没有 avatar_color）是常态，不是异常：
-   * 桌面端不逼用户选色。此前这一档退化成「不给 backgroundColor」，方块透明，
-   * 白色首字母落在深色底上 —— 看起来就是一枚黑方块，而同一个 Agent 在左栏
+   * 桌面端不逼用户选色。这一档不能「不给 backgroundColor」：方块透明，
+   * 白色首字母落在深色底上，看起来就是一枚黑方块，而同一个 Agent 在左栏
    * 索引里是蓝的（那边走共享包的 AgentAvatar，缺色退回 agent-1）。
    */
   it("Agent 没设颜色：头像退回调色板首色，不是一枚透明方块", async () => {
@@ -5242,10 +5218,9 @@ describe("会话详情：头部", () => {
   });
 
   /**
-   * 机器离线时头部同样要认得出这条对话。摘要此前只有中继 session.list 一条来路，
-   * 机器不在线就永远是 null —— 标题于是退成 `#42`，Agent 名与头像一并消失，而
-   * 账号镜像那一行（/v1/agent-sessions）本来就带着 title / agent_sync_id。
-   * 转录读得到、标题却读不到，是同一份数据被丢在了半路上。
+   * 机器离线时头部同样要认得出这条对话。中继 session.list 那一份在
+   * 机器不在线时永远是 null，只靠它的话标题会退成 `#42`，Agent 名与头像一并消失；
+   * 账号镜像那一行（/v1/agent-sessions）带着 title / agent_sync_id。
    */
   it("机器离线：标题与 Agent 身份改从账号镜像那一行认，不退成 #<会话号>", async () => {
     mockedApi.mockImplementation(async (path: string) => {
@@ -5310,9 +5285,8 @@ describe("会话详情：头部", () => {
   /**
    * 转录里每条消息头上的时间。
    *
-   * 这一侧的转录是从帧现折的：时刻只能由帧带来，而帧上这一格从前根本不存在，于是
-   * 共享包的 `formatHHmm(0)` 返回空串 —— 控制台上每条消息都没有时间，同一条对话在
-   * 桌面端却有（那边读的是自己库里的 chat_messages.createtime）。
+   * 这一侧的转录是从帧现折的：时刻只能由帧带来。帧上缺这一格时
+   * 共享包的 `formatHHmm(0)` 返回空串，消息就没有时间。
    *
    * 走的是**镜像**这条路：一页 DurableNotification 上的 createtime 要一路穿过
    * applyDurableFrames → toTranscriptFrame → 共享归约器，落到消息上。
@@ -5453,8 +5427,8 @@ describe("会话详情：头部", () => {
   });
 
   /**
-   * 规格 2026-11-25 K3：Agent 清单读失败（断网）时抬头退回中性的「Assistant」；网络回来
-   * 之后它要自己再取一次，真名随之恢复——此前一直是「Assistant」，直到整页刷新。
+   * Agent 清单读失败（断网）时抬头退回中性的「Assistant」；网络回来
+   * 之后它要自己再取一次，真名随之恢复。
    */
   it("Agent 清单读失败后网络恢复：自动再取一次，转录抬头换回真名", async () => {
     let agentsFail = true;
@@ -5570,11 +5544,11 @@ describe("会话详情：头部", () => {
   }
 
   /**
-   * 同一个「闪一下」的另一半空窗，而原先那条守不住它。
+   * 同一个「闪一下」的另一半空窗，上面那条守不住它。
    *
    * 抬头要两条异步各自到齐才解得开：账号的 Agent 清单 + 这条对话的 agentSyncId。
-   * `agentPending` 只顾了前者 —— 判据是「**已知**有 Agent 而清单还没回来」，于是
-   * 身份本身还没解开（`identity` 为 null）那一段里它是**假**的，抬头照旧退回中性名。
+   * 只判「**已知**有 Agent 而清单还没回来」顾不到后者：身份本身还没解开
+   * （`identity` 为 null）那一段里它是**假**的，抬头会退回中性名。
    */
   it("交接那一拍身份还没解开：转录抬头不先摆「Assistant」再换成真名", async () => {
     const { releaseList } = renderHandoverWithPendingIdentity();
@@ -5654,7 +5628,7 @@ describe("会话详情：头部", () => {
         .querySelector("svg")
         ?.getAttribute("class"),
     ).toContain("lucide-bot");
-    // 头部同样：不再先摆状态文字。
+    // 头部同样：不先摆状态文字。
     expect(screen.getByTestId("session-detail-status").textContent).toContain(
       "后端 Agent",
     );
@@ -5662,7 +5636,7 @@ describe("会话详情：头部", () => {
 
   /**
    * 整屏那一半（移动端 `/chat/:conversationId`）：种子由 Chat 在派发那一刻记在页面里
-   * 再递下来。递不过去的话，窄屏上那段空窗照旧。
+   * 再递下来。递不过去的话，窄屏上第一帧就没有真名。
    */
   it("整屏形态：宿主递来的 Agent 种子让落地那一屏第一帧就是真名", async () => {
     stubHeader();
@@ -5723,7 +5697,7 @@ describe("会话详情：头部", () => {
     await waitFor(() =>
       expect(screen.getByTestId("composer-model-target")).toBeTruthy(),
     );
-    // 模型 pill 是一枚字段：落在字段填充上，不再拿 card 底 + 边色冒充（无边框改版）。
+    // 模型 pill 是一枚字段：落在字段填充上，不拿 card 底 + 边色冒充。
     const pill = screen.getByTestId("composer-model-target");
     expect(pill.className).toContain("bg-field-fill");
     expect(pill.className).not.toMatch(/bg-card|border-border/);
@@ -5787,7 +5761,7 @@ describe("会话详情：头部", () => {
 
     await screen.findByText(/老会话转录/);
     const head = screen.getByTestId("session-detail-header");
-    // 与索引同一套：没有标题就叫「未命名对话」（H6），不拼 cwd 永不下行（R19）的「—」。
+    // 与索引同一套：没有标题就叫「未命名对话」，不拼 cwd 永不下行的「—」。
     expect(head.textContent).toContain("Untitled conversation");
     expect(head.textContent).not.toContain("—");
     expect(head.textContent).not.toContain("#42");
@@ -5812,12 +5786,11 @@ describe("会话详情：头部", () => {
   /*
     项目那一维（桌面端 chat-panel-header 的 topline 说的就是它）。
 
-    此前这一行只有「Agent · 时间 · 机器」：同一条对话在左栏索引的行上带着项目
-    （RowSecondaryLine 的 project 那一段），点进来项目就没了 —— 而项目恰恰是
-    「这条对话在动谁的代码」这句话里最要紧的一维。
+    同一条对话在左栏索引的行上带着项目（RowSecondaryLine 的 project 那一段），
+    点进来也要有 —— 项目是「这条对话在动谁的代码」这句话里最要紧的一维。
 
-    协议上它一直在：wire 的 SessionSummary 有 projectSyncId（发起端自己报的），
-    账号镜像那一行有 project_sync_id（服务端按 cwd 与项目树就地判定，决策 12）。
+    来路：wire 的 SessionSummary 有 projectSyncId（发起端自己报的），
+    账号镜像那一行有 project_sync_id（服务端按 cwd 与项目树就地判定）。
     名字与颜色则要拿它去问账号的项目树 —— 与 Agent 名同一种取法。
   */
   const projectRows = [
@@ -5991,7 +5964,7 @@ describe("会话详情：头部", () => {
   });
 
   /*
-    窄档降级（决策 4）：机器先收（560px），项目其次（420px，与桌面端 topline 同一
+    窄档降级：机器先收（560px），项目其次（420px，与桌面端 topline 同一
     个断点）—— 两维在左栏索引的行上都还说得出，Agent 与状态不能收。
   */
   it("面板变窄：项目那一段在机器之后被收起，不折行", async () => {
@@ -6030,10 +6003,8 @@ describe("会话详情：头部", () => {
 });
 
 /**
- * 输入框（2026-08-20 对话页 UI/UX 改版）。
- *
- * 此前是一个裸 `<textarea>`：没有 @ 提及、没有 / 命令，也没有任何关于「按什么键
- * 发出去」的提示。桌面端用的是共享包的 `AIChatInput`，两端因此不是同一种输入框。
+ * 输入框：与桌面端同用共享包的 `AIChatInput`（@ 提及、/ 命令、「按什么键发出去」
+ * 的提示）。
  *
  * 占位文案由 `AIChatInput` 自己按**本次真正接上的能力**拼（省略 `placeholder` 时
  * 生效）。这一端接不上 `!` 执行终端命令（wire 上没有任何 PTY / 本地执行方法），
@@ -6145,16 +6116,15 @@ describe("会话详情：输入框", () => {
     const meter = await screen.findByTestId("composer-context-meter");
     // 41200 / 200000 = 20.6% → 21%
     expect(meter.textContent).toContain("21%");
-    // 环画的是比例，读数挂在 aria 上：底栏里不再摆 token 绝对值（与桌面端同形）。
+    // 环画的是比例，读数挂在 aria 上：底栏里不摆 token 绝对值（与桌面端同形）。
     expect(meter.getAttribute("aria-label")).toBe(
       "Context usage 41.2k / 200k, 21% used",
     );
   });
 
   /**
-   * 与桌面端 `chat.tsx` 的 ContextMeter 同形（2026-08-21 改环）：底栏只留一枚环 +
-   * 百分比，token 绝对值搬进 hover 浮窗。此前本站是 40px 线性条 + 原生 title：
-   * title 只有鼠标拿得到，键盘用户读不到那两个数字。
+   * 与桌面端 `chat.tsx` 的 ContextMeter 同形：底栏只有一枚环 + 百分比，token 绝对值
+   * 在 hover 浮窗里。不用原生 title：它只有鼠标拿得到，键盘用户读不到那两个数字。
    */
   it("上下文计量器是一枚环 + 百分比，不是线性条，也不靠原生 title 藏数字", async () => {
     stubComposer();
@@ -6262,8 +6232,8 @@ describe("会话详情：输入框", () => {
    * Then 计量器照样摆出来 —— 窗口按那个模型从引擎目录里查。
    *
    * 桌面端不受影响是因为它的窗口有四级兜底（chat_svc 的
-   * resolveContextWindowWithRuntime），根本不看事件流；控制台此前只有事件流一条
-   * 来路，于是这枚计量器**一次都没渲染过**。
+   * resolveContextWindowWithRuntime），根本不看事件流；控制台只看事件流的话，
+   * 这枚计量器就渲染不出来。
    *
    * 钉的模型（sonnet，100 万）与用过的模型（glm-5.2，20 万）刻意不同：断言落在
    * 20 万上，才证得出「用过的那个」排在「钉着的那个」前面。
@@ -6369,7 +6339,7 @@ describe("会话详情：输入框", () => {
     expect(screen.queryByTestId("composer-context-meter")).toBeNull();
   });
 
-  it("输入框由共享包出，且不再叠默认的「↵ Send」提示行", async () => {
+  it("输入框由共享包出，且不叠默认的「↵ Send」提示行", async () => {
     stubComposer();
     renderComposer();
 
@@ -6392,7 +6362,7 @@ describe("会话详情：输入框", () => {
     const note = await screen.findByTestId(
       "composer-local-command-unsupported",
     );
-    // 说明与输入框之间靠留白分开，不画线（无边框改版）。
+    // 说明与输入框之间靠留白分开，不画线。
     expect(edgeClasses(note)).toEqual([]);
     await waitFor(() => expect(composerText()).toBe("!!! 这条很重要"));
     expect(
@@ -6402,11 +6372,10 @@ describe("会话详情：输入框", () => {
 });
 
 /**
- * 打开即已读（2026-08-20 对话页 UI/UX 改版）。
+ * 打开即已读。
  *
  * 「未读」这一档要成立，得有人在你真的看到这条对话时把这件事记下来。身份键是
- * **发起端**指纹 + 那一端的会话标识（决策 17），与账号镜像其余端点同一组 —— 用
- * 承载连接的那台机器的指纹会记到另一条对话上。
+ * conversation_id，与账号镜像其余端点同一组。
  */
 describe("会话详情：打开即标记已读", () => {
   /** 嵌入形态挂一次（宿主能递 onMarkedRead 的那一档就是它）。 */
@@ -6443,9 +6412,7 @@ describe("会话详情：打开即标记已读", () => {
     );
   }
 
-  // 从前这条守的是「四格次序里索引行那一格最优先」：已读的身份是发起端指纹，凑错
-  // 就记在别的对话上。身份换成 conversation_id 之后没有可凑的东西了——这一条改守
-  // 「不管实时连接那一端报的是谁，记的都是这条对话本身」。
+  // 不管实时连接那一端报的是谁，记的都是这条对话本身。
   it("实时会话报的对端指纹不参与已读的身份", async () => {
     const posted: unknown[] = [];
     const onMarkedRead = vi.fn();
@@ -6551,8 +6518,7 @@ describe("会话详情：打开即标记已读", () => {
     );
 
     await waitFor(() =>
-      // 身份就是 conversation_id 一个值（决策 1）：从前这里还要按四格次序凑一个
-      // 发起端指纹，凑错就把已读记在一条账号里不存在的对话上。
+      // 身份就是 conversation_id 一个值。
       expect(posted).toEqual([{ conversation_id: "42" }]),
     );
   });
@@ -6561,9 +6527,9 @@ describe("会话详情：打开即标记已读", () => {
    * 机器离线时照样记得上。
    *
    * 这条对话的转录来自 server 镜像，已读也只是 server 上的一次写 —— 两件事都不需要
-   * 那台机器在线。而首次已读此前埋在中继那只 effect 里（`relayState === "connected"`
-   * 之后、还排在一次 `session.list` 往返**后面**），于是离线机器上的对话读完了也一直
-   * 亮着未读：刷新还在，侧栏那颗角标里也一直垫着它，谁都点不掉。
+   * 那台机器在线。首次已读不能放在中继那只 effect 里（`relayState === "connected"`
+   * 之后、还排在一次 `session.list` 往返**后面**）：离线机器上的对话读完了也会一直
+   * 亮着未读，刷新还在，侧栏那颗角标里也一直垫着它，谁都点不掉。
    */
   it("Given 机器离线 When 打开账号里的这条对话 Then 照样记一次已读", async () => {
     const posted: unknown[] = [];
@@ -6627,7 +6593,7 @@ describe("会话详情：打开即标记已读", () => {
     // 这一屏确实被读到了（转录出得来），已读也就该记上。
     expect(await screen.findByText(/离线也读得到的最后一句/)).toBeTruthy();
     await waitFor(() => expect(posted).toEqual([{ conversation_id: "42" }]));
-    // 宿主那一行跟着搬：未读徽标在它手上。
+    // 宿主那一行也要跟着更新：未读徽标在它手上。
     expect(onMarkedRead).toHaveBeenCalledWith("42", 1_700_000_000_000);
   });
 
@@ -6768,7 +6734,7 @@ describe("会话详情：打开即标记已读", () => {
 });
 
 /**
- * `/compact`（2026-08-20 对话页 UI/UX 改版）。
+ * `/compact`。
  *
  * 桌面端 registry 对这条命令是分两路的：claudecode 的 CLI 自己认 `/compact`，走
  * literal_text；codex / piagent 的 CLI **不认**，桌面端在 chat-panel 的 onSubmit 里
@@ -6987,7 +6953,7 @@ describe("会话详情：/compact", () => {
 });
 
 /**
- * 尾部加载（规格 2026-08-21-transcript-tail-loading）。
+ * 尾部加载。
  *
  * 打开一条对话取的是它**最后那一段**，钉在底部；往上滚才续读更早的。服务端的预算
  * （轮次 / 字节 / 行）与客户端的「够不够一屏」是两条**不同**的收尾条件：内容不满
@@ -7078,7 +7044,7 @@ describe("会话详情：转录只取尾巴，往上滚才续读", () => {
     return asked;
   }
 
-  it("首屏走反向读，只发一次请求——不再从头翻到尾", async () => {
+  it("首屏走反向读，只发一次请求——不从头翻到尾", async () => {
     const asked = serveMirror([
       tailPage(
         [
@@ -7160,7 +7126,7 @@ describe("会话详情：转录只取尾巴，往上滚才续读", () => {
     el.scrollTop = 900;
     fireEvent.scroll(el);
 
-    // 此前这一档只把 loading 关掉、不记失败：那行「正在读取更早的…」消失后什么都
+    // 只把 loading 关掉、不记失败的话，那行「正在读取更早的…」消失后什么都
     // 不出现，而更早的内容明明还在。用户会把这一片空白读成对话的开头。
     const failed = await screen.findByTestId("session-earlier-failed");
     fireEvent.click(within(failed).getByRole("button", { name: "Retry" }));
@@ -7168,7 +7134,7 @@ describe("会话详情：转录只取尾巴，往上滚才续读", () => {
     expect(screen.queryByTestId("session-earlier-failed")).toBeNull();
   });
 
-  // 规格 2026-11-25 K3：网络回来之后「没能读到更早的内容」自己再读一次，不等用户点。
+  // 网络回来之后「没能读到更早的内容」自己再读一次，不等用户点。
   it("往回读失败后网络恢复：自动再读一次，失败条随之撤掉", async () => {
     let n = 0;
     mockedApi.mockImplementation(async (path: string) => {
@@ -7290,15 +7256,14 @@ describe("会话详情：转录只取尾巴，往上滚才续读", () => {
   });
 
   /**
-   * 迟到的 scroll 事件（2026-09-03）。
+   * 迟到的 scroll 事件。
    *
-   * 联调机上实测：点进一条长对话，转录停在离底 717px 的地方，药丸当场浮出来写着
-   * 「下面还有 2 轮」。时间线是——钉底把 scrollTop 推到当时的底（h=1281），46ms 后
+   * 时间线是——钉底把 scrollTop 推到当时的底，几十毫秒后
    * 那一次**程序化滚动自己的 scroll 事件**才送到，而此刻行虚拟化已经把估算高度换成
-   * 实测高度（h=1391）。位置式的判据据此认定「用户离开了底部」，从此再也不跟随。
+   * 实测高度。位置式的判据据此会认定「用户离开了底部」，从此再也不跟随。
    *
    * 跟随是**意图**不是位置：只有用户主动上滚才该解除它，内容长高把底部推远不算。
-   * 桌面端把这条记在共享包的 nextAutoFollow 上（同一个回归 bug），这一端接同一份。
+   * 判据是共享包的 nextAutoFollow，与桌面端同一份。
    */
   it("钉底之后内容才长高：迟到的 scroll 事件不解除跟随", async () => {
     serveMirror([tailPage([{ seq: 99, text: "最后一句" }], false)]);
@@ -7329,13 +7294,12 @@ describe("会话详情：转录只取尾巴，往上滚才续读", () => {
   });
 
   /**
-   * 复测长高之后没人再钉底（2026-09-03）。
+   * 复测长高之后没人再钉底。
    *
-   * 上面那条只修好了「跟随意图别被误解除」，落地位置还差一半：钉底写完 scrollTop
+   * 上面那条只管「跟随意图别被误解除」，落地位置还差一半：钉底写完 scrollTop
    * 之后，行虚拟化才把估算行高换成实测行高，内容又长高几百像素——而这次重渲染发生在
    * **转录**里，本视图根本不提交，那条「每次提交都钉一遍」的 layout effect 一次都不
-   * 跑。联调机上实测同一条对话有时停在离底 911px（同一份代码，另一次却是 0：谁先谁后
-   * 全看这一帧的时序）。
+   * 跑，会不会停在离底几百像素的地方全看这一帧的时序。
    *
    * 所以跟随期间还要盯着内容的高度本身：它一长高就跟上去。
    */
@@ -7384,12 +7348,11 @@ describe("会话详情：转录只取尾巴，往上滚才续读", () => {
   });
 
   /**
-   * 虚拟器自己把位置往回挪（2026-09-03）。
+   * 虚拟器自己把位置往回挪。
    *
-   * 联调机上抓到的第二个动手的人：行虚拟化复测出「视口上方那些行」的真实高度后，
-   * 会调自己的 scrollToFn 把 scrollTop 往回补（实测 1065 → 879，同一帧内容从 1777
-   * 长到 2175），好让用户正在看的那一行不跟着漂。这一下与「用户上滚」在位置上完全
-   * 同形，按方向判就又把跟随关掉了 —— 于是首屏停在离底 911px。
+   * 行虚拟化复测出「视口上方那些行」的真实高度后，
+   * 会调自己的 scrollToFn 把 scrollTop 往回补，好让用户正在看的那一行不跟着漂。
+   * 这一下与「用户上滚」在位置上完全同形，按方向判就又把跟随关掉了。
    *
    * 所以解除跟随的前提不止「位置往回走」，还得**这一下确实是用户的手**。
    */
@@ -7489,7 +7452,7 @@ describe("会话详情：转录只取尾巴，往上滚才续读", () => {
     expect(screen.queryByText("No messages yet.")).toBeNull();
   });
 
-  /** 补齐失败此前是 catch {} 静默吞掉的：页面停在空转录上，不出声。 */
+  /** 补齐失败不能静默吞掉：页面会停在空转录上，不出声。 */
   it("从机器补齐失败：如实说出来", async () => {
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/v1/devices") return { devices: [deviceRow] };
@@ -7513,8 +7476,8 @@ describe("会话详情：转录只取尾巴，往上滚才续读", () => {
     /*
       文案必须落在 description 槽里。Alert 是两列 grid，第一列专留给图标、没有
       图标时宽度为 0（`grid-cols-[0_1fr]`），只有 AlertTitle / AlertDescription
-      带 `col-start-2`。裸文本进的是第一列 —— 2026-08-30 在真实控制台上量到
-      这句话被压成 28px 宽、457px 高的一竖行字。jsdom 算不出布局，所以这里断言
+      带 `col-start-2`。裸文本进的是第一列，
+      会被压成一竖行字。jsdom 算不出布局，所以这里断言
       的是「文案在哪个槽里」这个前提。
     */
     const description = alert.querySelector('[data-slot="alert-description"]');
@@ -7523,7 +7486,7 @@ describe("会话详情：转录只取尾巴，往上滚才续读", () => {
 
   /**
    * 未保存的对话内容只有中继给得出。按 attach 交回的高水位反推游标，只补最后
-   * 那一段——不再从游标 0 把整份转录拉回来。
+   * 那一段——不从游标 0 把整份转录拉回来。
    */
   it("镜像里没有：按 attach 的高水位反推游标，只拉尾巴", async () => {
     mockedApi.mockImplementation(async (path: string) => {
@@ -7559,11 +7522,10 @@ describe("会话详情：转录只取尾巴，往上滚才续读", () => {
 });
 
 /**
- * 输入框那一带始终就位，档位只决定它是什么形态（规格 2026-08-21 决策 2 / 5）。
+ * 输入框那一带始终就位，档位只决定它是什么形态。
  *
- * 此前 `composerBand` 在 `showTranscript` 为假时整个是 `null`：连接中根本没有
- * 输入框，连上的那一刻它凭空长出一块 ~86px 把版面顶开。而机器离线时它是一个
- * 灰着的输入框 + 一段与横幅说同一件事的长文案。
+ * `showTranscript` 为假时也不能整个不画：连上的那一刻它会凭空长出一块把版面顶开。
+ * 机器离线时也不摆灰着的输入框 + 一段与横幅说同一件事的长文案。
  */
 describe("会话详情：输入框那一带的三种形态", () => {
   /** 中继还在连：没有 client，relayState = connecting。 */
@@ -7609,7 +7571,7 @@ describe("会话详情：输入框那一带的三种形态", () => {
     expect(screen.queryByTestId("session-compose-readonly")).toBeNull();
   });
 
-  it("连接中：转录位置摆骨架,不再是一行「正在加载转录…」", async () => {
+  it("连接中：转录位置摆骨架,不是一行「正在加载转录…」", async () => {
     renderConnecting();
     const skeleton = await screen.findByTestId("transcript-skeleton");
     // 骨架是纯装饰：芯片上的文字已经说了在连，它再念一遍只是噪音。
@@ -7648,12 +7610,10 @@ describe("会话详情：输入框那一带的三种形态", () => {
 });
 
 /**
- * 发送失败改成转录流里的失败气泡（规格 2026-08-21 决策 7）。
+ * 发送失败是转录流里的失败气泡。
  *
- * 此前三类失败折叠成同一句 `session.sendFailed`「…请重试」，挂在输入框下沿的
- * 11px 小红字里。而 `sessionView.ts` 自己的注释写明：transport 那一类**不能**
- * 重试，请求可能已经送达，重发会多出一条消息——文案在教用户做一件代码明说不
- * 安全的事。
+ * 三类失败不能折叠成同一句「…请重试」：transport 那一类**不能**直接重试，
+ * 请求可能已经送达，重发会多出一条消息。
  */
 describe("会话详情：发送失败的气泡", () => {
   function mountFail(onRun: () => never) {
@@ -7781,13 +7741,9 @@ describe("会话详情：发送失败的气泡", () => {
 /**
  * 「这一轮还在跑」必须看得见。
  *
- * 数据早就到了浏览器手上（`runtime.autonomousTurn.started` / `runtime.run.done`
- * 两条通知），但它被存在一个 `useRef` 里 —— ref 刻意不参与渲染，所以哪怕把三点的
- * 开关接上也没有任何东西触发重渲染。用户这一侧的症状是：发完一条消息，对着一段
- * 不动的转录，分不清是在跑还是发丢了。
- *
- * 头部那颗状态点帮不上忙：它读的是 attach 那一刻取的 `session.list` 快照，此后
- * 永不刷新（组件自己的注释点名说了这件事）。
+ * 数据来自 `runtime.autonomousTurn.started` / `runtime.run.done` 两条通知；它不能只存
+ * 在一个 `useRef` 里 —— ref 不参与渲染，没有任何东西触发重渲染，用户发完一条消息
+ * 对着一段不动的转录，分不清是在跑还是发丢了。
  */
 describe("会话详情页:一轮在跑时的三点", () => {
   function wireRelay(extra?: (method: unknown) => unknown) {
@@ -7885,8 +7841,8 @@ describe("会话详情页:一轮在跑时的三点", () => {
     );
   });
 
-  // 从「新对话」进来的那一条：整条转录里一条助手消息都还没有。回声一到，此前
-  // 连挂三点的地方都没有了 —— 用户看到的就是自己发的那句话孤零零躺着。
+  // 从「新对话」进来的那一条：整条转录里一条助手消息都还没有。回声一到，
+  // 三点也要有地方挂，不然用户看到的就是自己发的那句话孤零零躺着。
   it("会话里第一句:回声回来之后三点还在", async () => {
     wireRelay((m) => (m === rpcMethods.runtimeRun ? {} : undefined));
     fakeClient.catchUp.mockImplementation(async () => {});
@@ -7918,11 +7874,9 @@ describe("会话详情页:一轮在跑时的三点", () => {
     草稿页自己把 `runtime.run` 派发出去了（DraftSession.start），右栏随后换成真
     详情——挂载那一刻这一轮**已经在跑**，而转录里只有用户那句话，助手一个字都还
     没回。attach 那条路径只把 `turnActive` 接回来（按 session.list 的
-    lifecycleState），占位没人接：`indicatorHostMessageId` 在末条是用户消息时返回
-    null，于是整段等待里一个三点都没有。
-
-    症状与「三点从来没接上」那一版一模一样：用户对着自己刚发的那句话干等，分不清
-    是在跑还是发丢了——联调机上实测干等 88 秒。
+    lifecycleState）不够，占位也要接：`indicatorHostMessageId` 在末条是用户消息时返回
+    null，整段等待里会一个三点都没有——用户对着自己刚发的那句话干等，分不清
+    是在跑还是发丢了。
   */
   it("接手一条已经在跑、助手还没开口的会话:三点在", async () => {
     wireRelay();
@@ -7958,8 +7912,7 @@ describe("会话详情页:一轮在跑时的三点", () => {
     `running = turn.turnActive || seeded`,而 `seeded` 的判据是「投影出来的转录还是
     空的」—— 它在**第一帧落地**那一刻就到期。可 `turnActive` 要等 attach 那条路走完
     补齐才接上（markTurnActive 刻意排在 catchUp 之后,见 SessionDetailView）。两者
-    之间是一段谁都不认账的空窗:三点亮着 → 回声一到熄掉 → 补齐回来再亮。
-
+    之间不能有空窗:三点亮着 → 回声一到熄掉 → 补齐回来再亮,
     用户看到的就是「AI 生成中」闪了一下。上面那条守不住它:它只 waitFor 末态,
     中间熄没熄过它看不见。
   */
@@ -8047,7 +8000,7 @@ describe("会话详情页:一轮在跑时的三点", () => {
     同一处「在不在跑」的另一段错寿命:桌面右栏从**在跑的 A** 切到**空闲的 B**。
 
     切换走的是同实例换 props(没有 key 强制重挂),会话级状态由详情视图的渲染期重置
-    清掉 —— 可 `turn.reset()` 只清了 `sendFeedback`,`turnActive` 留着 A 那一份。于是
+    清掉 —— `turn.reset()` 必须连 `turnActive` 一起清,留着 A 那一份的话
     B 一打开就转着三点,而它根本没在跑,要等 attach 按 B 的清单快照把它改回来。
 
     同一份还被 `turnActiveRef` 拿去做**发送选路**(在跑走 steer 插话,空闲走 run 开
@@ -8161,7 +8114,7 @@ describe("会话详情页:一轮在跑时的三点", () => {
   });
 
   /*
-    助手开口的**第一帧是预览帧**——协议 0.2.0 下这是常态而不是边角:逐 token 的
+    助手开口的**第一帧是预览帧**——这是常态而不是边角:逐 token 的
     text_delta / thinking_delta 先到,块定稿之后才有那一份带 seq 的持久帧。一段
     两千多字的思考因此有十几秒钟只有预览帧。
 
@@ -8203,15 +8156,12 @@ describe("会话详情页:一轮在跑时的三点", () => {
     这一轮的事件扇给它们两个（connRegistry 的订阅者集合），所以这一屏收得到回声、
     也收得到助手的正文——它只是**没发过**这一轮。
 
-    而「有一轮跑起来了」这件事,这一屏此前没有任何来路:`turnActive` 转真的三条路
+    而「有一轮跑起来了」这件事,别处说不出来:`turnActive` 转真的另外三条路
     （自己发送 / `autonomousTurn.started` / attach 那一刻的清单快照）一条也不成立
     —— 起始通知只在**自主续轮**时发（handlers/runtime.go 的 forwardAutonomousTurn），
     别人一次普通的 `runtime.run` 什么都不发,而快照是打开这一屏那一刻取的。
 
-    于是旁观的那个窗口从按下发送到回复到齐全程一动不动:自己那句话躺在那里,没有
-    三点、没有任何「在跑」的表示,回复也就那么突然冒出来。
-
-    说得出这件事的东西一直都在:一轮的第一帧永远是 daemon 把那条用户消息回声回来
+    说得出这件事的是回声:一轮的第一帧永远是 daemon 把那条用户消息回声回来
     （上面「自己那条消息回声回来」那条守的是同一件事的另一半）。
   */
   it("别的窗口开的一轮:回声一到,这一屏也出三点", async () => {
@@ -8274,10 +8224,9 @@ describe("会话详情页:一轮在跑时的三点", () => {
 /**
  * 「lost」这一档的唯一出路。
  *
- * 横幅自己说的是「连接已断开，已经不再自动重试」——一句终局的话。而 `onReconnect`
- * 此前全仓只有测试传过：横幅那颗「重新连接」按钮在真实页面上从来没渲染出来过。
- * 于是用户读到「不再重试」，却一个重试的手段都没有，唯一出路是刷新整页，而界面
- * 没告诉他这一点。
+ * 横幅自己说的是「连接已断开，已经不再自动重试」——一句终局的话。真实页面
+ * 必须传 `onReconnect`，横幅那颗「重新连接」按钮才渲染得出来；没有它用户读到
+ * 「不再重试」，唯一出路是刷新整页，而界面没告诉他这一点。
  */
 describe("会话详情页:连接彻底断掉之后的出路", () => {
   function renderLost() {
@@ -8324,9 +8273,9 @@ describe("会话详情页:连接彻底断掉之后的出路", () => {
 });
 
 /**
- * 重连期间照常打字，发送即排队，连上自动发出（规格 2026-08-21 决策 6）。
+ * 重连期间照常打字，发送即排队，连上自动发出。
  *
- * 此前 `reconnecting` 下输入框是禁用的。可重连通常几秒就回来——禁用换来的只是
+ * `reconnecting` 下输入框不禁用：重连通常几秒就回来，禁用换来的只是
  * 让人干等着，而这段时间里想说的那句话得自己记住。
  *
  * 排队的那一条**看得见**：一条静默的队列，连上时突然发出、或者永远没发出去，
@@ -8457,7 +8406,7 @@ describe("会话详情：重连期间的发送", () => {
     expect(bubble.textContent).not.toMatch(/may already have arrived/i);
   });
 
-  // 规格 E3「换连接取票期间状态即为「连接中」，此时发送走排队」：连上过之后又落回
+  // 换连接取票期间状态即为「连接中」，此时发送走排队：连上过之后又落回
   // connecting（换连接 / 立即重试）时同样可以打字、发送即排队，连上只发一次。
   it("连上过之后换连接（连接中）：输入框可用，发送排队，连上只发一次", async () => {
     mountReconnecting();
@@ -8504,12 +8453,8 @@ describe("会话详情：重连期间的发送", () => {
 });
 
 /**
- * 2026-08-23 对话页外壳收口的跨端对齐（规格
- * `agentre/docs/specs/2026-08-23-chat-surface-alignment.md`）。
- *
- * 桌面端先落，共同的呈现件沉进 `@agentre-hub/agentre-ui`，这一端钉住那一版再切。
- * 这一端本来就已经满足的（停止按需渲染、`<h2>` 标题、骨架、`Alert` 失败态）不回退，
- * 这里补的是另外三样：身份行恒高、meta 行窄档分档降级、输入带边界跟随贴底。
+ * 对话页外壳的跨端对齐：身份行恒高、meta 行窄档分档降级、输入带边界跟随贴底。
+ * 共同的呈现件在 `@agentre-hub/agentre-ui`。
  */
 describe("会话详情：与桌面端对齐的外壳", () => {
   function stubAligned() {
@@ -8559,7 +8504,7 @@ describe("会话详情：与桌面端对齐的外壳", () => {
     );
   }
 
-  it("Given 标题长短不定, When 渲染, Then 身份行的高度写死为 56px、标题只占一行，不再随标题伸缩", async () => {
+  it("Given 标题长短不定, When 渲染, Then 身份行的高度写死为 56px、标题只占一行，不随标题伸缩", async () => {
     stubAligned();
     renderAligned();
 
@@ -8595,7 +8540,7 @@ describe("会话详情：与桌面端对齐的外壳", () => {
     expect(band.className).not.toMatch(/(^|\s)bg-/);
   });
 
-  it("Given 转录贴底, When 渲染, Then 末条消息与输入框之间的留白不再由三段各付一遍", async () => {
+  it("Given 转录贴底, When 渲染, Then 末条消息与输入框之间的留白不由三段各付一遍", async () => {
     stubAligned();
     renderAligned();
 
@@ -8612,8 +8557,8 @@ describe("会话详情：与桌面端对齐的外壳", () => {
 
   /*
     手机沉浸页的壳已经在主区底部让出了 home indicator 那条安全区（AppShell 的
-    immersive）。输入带再叠自己的 pb-3，输入框就浮在离底 46px 处，下面空出一条
-    （2026-11-19 用户截图）。有安全区时这 12px 并进安全区里，没有时照旧 12px。
+    immersive）。输入带再叠自己的 pb-3，输入框就浮在离底 46px 处，下面空出一条。
+    有安全区时这 12px 并进安全区里，没有时照旧 12px。
   */
   it("Given 输入带落在已经让过底部安全区的壳里, When 渲染, Then 自己那份底部留白并进安全区，不再叠一份", async () => {
     stubAligned();
@@ -8630,8 +8575,7 @@ describe("会话详情：与桌面端对齐的外壳", () => {
   });
 
   /*
-    无边框改版（规格 2026-10-15）：离开底部时「下面还有」只由那段渐隐说，不再加
-    一条分隔线；渐隐从内容页的底色淡出，输入带落在同一张页上。
+    离开底部时「下面还有」只由那段渐隐说，不加分隔线；渐隐从内容页的底色淡出，输入带落在同一张页上。
   */
   it("Given 用户上滚离开底部, When 渲染, Then 输入带不出分隔线，只有一段从内容页色淡出、不接收指针事件的渐隐", async () => {
     stubAligned();
@@ -8664,10 +8608,9 @@ describe("会话详情：与桌面端对齐的外壳", () => {
 });
 
 /**
- * 「回到底部」（2026-08-24）。
+ * 「回到底部」。
  *
- * 这一端此前**根本没有**这枚控件：长对话往回翻之后只能自己拖回去。桌面端那枚
- * 已经收进共享包并统一成药丸一种形状，这里接的是同一个实现。
+ * 长对话往回翻之后靠它回去，不用自己拖。实现在共享包里（药丸），与桌面端同一个。
  */
 describe("会话详情：回到底部", () => {
   function stubJump() {
@@ -8764,8 +8707,8 @@ describe("会话详情：回到底部", () => {
   });
 
   /**
-   * 「下面还有 N 轮」（2026-08-26）。药丸此前只写「回到底部」，说不出用户落后了
-   * 多少。判轮与视口下沿定位都在共享包里（桌面端同一份），这一端要做的只有两件：
+   * 「下面还有 N 轮」：药丸要说得出用户落后了多少。判轮与视口下沿定位都在共享包里（桌面端同一
+   * 份），这一端要做的只有两件：
    * 给消息行挂 data-message-id、把算出来的轮数交给药丸。
    */
   function stubTurns() {
@@ -8850,7 +8793,7 @@ describe("会话详情：回到底部", () => {
   });
 
   /**
-   * 「N 项待处理」（spec 2026-11-06 A4）。视口下沿之后压着没回答的审批时，药丸要
+   * 「N 项待处理」。视口下沿之后压着没回答的审批时，药丸要
    * 说出来 —— 否则用户往回翻着看，那台机器上的工具一直阻塞着却没人知道。
    *
    * 计数归共享包（`countPendingBelow`，桌面端同一份）。答掉之后的「已决」不是本地
@@ -8933,12 +8876,12 @@ describe("会话详情：回到底部", () => {
   });
 });
 /**
- * 发出去之后回到底部（2026-09-02）。
+ * 发出去之后回到底部。
  *
- * 钉底此前只挂在 `events` 上 —— 那是**对端说过的话**。而「按下发送」这一下改变的
+ * 钉底不能只挂在 `events` 上 —— 那是**对端说过的话**。「按下发送」这一下改变的
  * 是别的东西：往回翻着看的人此刻明确表示要继续这条对话（他自己的话就在下面），
  * 排队 / 失败那两种气泡也挂在转录之外、一条事件都不产生。两处都会把刚发生的事
- * 留在折叠线以下，界面看起来像是「没反应」。
+ * 留在折叠线以下，看起来像是「没反应」。
  */
 describe("会话详情：发出去之后回到底部", () => {
   /** 连上的那一档：转录读得到，run 由用例自己决定成不成。 */
@@ -9050,11 +8993,9 @@ describe("会话详情：发出去之后回到底部", () => {
 });
 
 /**
- * 头部的「更多」菜单，以及它现在唯一一条真项目：复制会话号。
+ * 头部的「更多」菜单，以及它唯一一条真项目：复制会话号。
  *
- * 这颗按钮此前是**刻意不摆**的 —— 组件抬头那段注释点名说过，画板里的「分享链接 /
- * more」在协议上没有对应物，摆一个点开全是灰项的菜单不如不摆。复制会话号把这条
- * 理由破了：号就在这一屏手里，不需要任何协议支持，而排查时（对 daemon 日志、查
+ * 号就在这一屏手里，不需要任何协议支持，而排查时（对 daemon 日志、查
  * `agent_sessions`、给人报问题）第一件要的东西就是它。
  *
  * 形态跟桌面端 `chat-panel-header.tsx` 同一套：**点击**打开的下拉，不是右键菜单
@@ -9160,9 +9101,9 @@ describe("会话详情：头部的更多菜单", () => {
 });
 
 /**
- * 会话级思考力度控件（规格 2026-09-01「跨宿主：agentre-server 宿主」）。
+ * 会话级思考力度控件。
  *
- * 网页端渲染的是共享包**同一颗** `ReasoningEffortPicker`（决策 8），宿主只接三样：
+ * 网页端渲染的是共享包**同一颗** `ReasoningEffortPicker`，宿主只接三样：
  * 后端支不支持（执行端自报的能力位，不按 backendType 猜）、选定后往两台机器写、
  * 以及只写成一台时如实说明。
  */
@@ -9396,7 +9337,7 @@ describe("会话详情页 · 会话级思考力度", () => {
 // ── 头部状态：这一轮在不在跑，认的是实时轮次不是装载快照 ─────────────────────
 //
 // `summary` 只在 attach 那一刻由 session.list 取一次，此后永不刷新（同一条事实在
-// 上面选路那一段也写着）。头部此前把状态点、状态文字与「停止」按钮全挂在它上面：
+// 上面选路那一段也写着）。状态点、状态文字与「停止」按钮不能只挂在它上面：
 // 打开会话时是 idle，之后自己发多少条消息，点都是灰的、「停止」也不出现 —— 而这
 // 一屏明明知道这一轮在跑（`turnActive` 正是 run/steer 选路和转录三点用的那一个）。
 describe("会话详情页:头部状态跟着实时轮次走", () => {
@@ -9466,9 +9407,8 @@ describe("会话详情页:头部状态跟着实时轮次走", () => {
     expect(screen.getByTestId("session-detail-stop")).toBeTruthy();
   });
 
-  // 别的端（另一台桌面端 / 手机）在这条会话上开了一轮：daemon 现在会发
-  // `runtime.turnStarted`（wire 2026-09-02 新增），这一屏据此也该显示成在跑。
-  // 此前这一路一个信号都没有 —— 只有轮次**结束**看得见，整轮里头部都是灰的。
+  // 别的端（另一台桌面端 / 手机）在这条会话上开了一轮：daemon 会发
+  // `runtime.turnStarted`，这一屏据此也该显示成在跑。
   it("Given 别的端在这条会话上发了消息 When 收到 turnStarted Then 头部变 Running", async () => {
     wireIdleSession();
     renderPage();
@@ -9505,7 +9445,7 @@ describe("会话详情页:头部状态跟着实时轮次走", () => {
   });
 
   // 装载那一刻对端就在跑：`markTurnActive` 在 attach 之后按 lifecycleState 接回来，
-  // 头部照样要显示 Running —— 这一档此前是唯一显示对的，不能改回归时丢掉。
+  // 头部照样要显示 Running。
   it("Given 装载时对端正在跑 Then 头部一开始就是 Running", async () => {
     mockedApi.mockImplementation(async (path) => {
       if (path === "/v1/devices") return { devices: [deviceRow] };
@@ -9526,10 +9466,10 @@ describe("会话详情页:头部状态跟着实时轮次走", () => {
 
   // ── 轮次落定之后:快照要重取,不能停在打开那一刻 ──────────────────────────
   //
-  // 「在不在跑」这一维接了实时,其余各维仍退回 attach 那一刻的快照,而 agentred
-  // 每次重启都会把非终态会话整批标成 interrupted。于是一条打开时是中断态的对话,
-  // 你在它上面跑完一轮之后头部又退回**中断**(红点),而账号镜像那一行早就是 idle
-  // 了 —— 同一条对话在左栏与头部同时摆出两种颜色。
+  // 「在不在跑」这一维是实时的,其余各维读 attach 那一刻的快照,而 agentred
+  // 每次重启都会把非终态会话整批标成 interrupted。不重取的话,一条打开时是中断态的
+  // 对话,你在它上面跑完一轮之后头部又退回**中断**(红点),而账号镜像那一行已是 idle
+  // —— 同一条对话在左栏与头部同时摆出两种颜色。
   it("Given 打开时报中断 When 一轮跑完 Then 头部按重取到的状态显示", async () => {
     mockedApi.mockImplementation(async (path) => {
       if (path === "/v1/devices") return { devices: [deviceRow] };
@@ -9570,9 +9510,9 @@ describe("会话详情页:头部状态跟着实时轮次走", () => {
   // ── 待决挡在那里:头部与列表行说同一件事 ────────────────────────────────
   //
   // 列表行的判定(共享包 computeAttention)把「有东西等你按」排在「在跑」之前,头部
-  // 却在 running 时把等待那一档直接落下 —— 一条卡在审批上的对话,左栏是黄的、头部
-  // 是绿的。等待这一维现在有实时来路(pendingWaiters 与快照上那个标志是**同一个**
-  // 事实:daemon 的 waitingForInput 就是 len(pendingWaiters) > 0),不必再让给快照。
+  // 也一样 —— 否则一条卡在审批上的对话,左栏是黄的、头部
+  // 是绿的。等待这一维的实时来路是 pendingWaiters,与快照上那个标志是**同一个**
+  // 事实:daemon 的 waitingForInput 就是 len(pendingWaiters) > 0。
   it("Given 一轮在跑但有审批挡着 Then 头部说等待输入,而停止照旧摆得出", async () => {
     mockedApi.mockImplementation(async (path) => {
       if (path === "/v1/devices") return { devices: [deviceRow] };
@@ -9652,7 +9592,7 @@ describe("会话详情页:头部状态跟着实时轮次走", () => {
   });
 });
 
-// ── 停止进入输入框提交位（规格 2026-11-06 A2）──────────────────────────────
+// ── 停止进入输入框提交位──────────────────────────────
 //
 // 一轮在跑时，输入框的提交位就是停止键（草稿为空只有它；有草稿时与发送并排），
 // 焦点在空输入框里按 Esc 也停。头部那颗「停止」与它共用一份停止中状态：点下去之后
@@ -9886,7 +9826,7 @@ describe("会话详情页:停止进入输入框提交位", () => {
   });
 
   // 两颗停止键按同一条规矩判「按不按得动」：中继没连上时停止请求根本发不出去
-  // （真实客户端当场以「连接未就绪」拒掉）。头部那颗一直是禁用；输入框那颗此前照样
+  // （真实客户端当场以「连接未就绪」拒掉）。头部那颗禁用；输入框那颗若照样
   // 可按、Esc 照样触发，按下去闪一下「停止中」就回来，这一轮照跑 —— 一次静默的空按。
   // 共享输入框没有「停止键禁用」这一档，所以连不上时它不摆停止键（提交位还给发送，
   // 重连期间发送本来就会排队）。
@@ -10019,7 +9959,7 @@ describe("会话详情页:上游正在重试", () => {
 });
 
 /*
- * 失败卡的登录命令（2026-11-06 console-shared-ui-adoption A3）。
+ * 失败卡的登录命令。
  * 共享失败卡认出「登录过期」后，只有拿到会话的 backendType 才给得出对应 CLI 的
  * 登录命令卡；控制台没有重新生成 RPC，所以不传 onRetryTurn / onRerun。
  */
@@ -10105,12 +10045,11 @@ describe("会话详情：登录过期失败卡", () => {
 });
 
 /**
- * 弱网规格决策 10 / 11（`docs/specs/2026-11-20-pwa-weak-network.md`「打开对话与
- * 发送」）：打开对话时执行端清单与镜像转录并行去问；游标对齐、attach、补齐仍要等
+ * 打开对话时执行端清单与镜像转录并行去问；游标对齐、attach、补齐仍要等
  * 两边都答过；清单还没回来时发送进入排队，清单到了自动发出，清单失败或里面没有
  * 这一条时排着的那条变成「还没发出去」。
  */
-describe("会话详情：清单与转录并行（弱网决策 10 / 11）", () => {
+describe("会话详情：清单与转录并行", () => {
   /** 手动放行的一次往返。 */
   function deferred<T>() {
     let resolve!: (v: T) => void;
@@ -10181,7 +10120,7 @@ describe("会话详情：清单与转录并行（弱网决策 10 / 11）", () =>
     const transcript = deferred<unknown>();
     mountWith({ transcript: transcript.promise });
 
-    // 清单不再排在转录后面：转录一帧都没回来，清单这一问已经出去了。
+    // 清单不排在转录后面：转录一帧都没回来，清单这一问已经出去了。
     await waitFor(() => expect(listCalls().length).toBe(1));
     // 镜像那一边还没答：游标起点未知，不能接。
     await act(async () => {});
@@ -10429,12 +10368,12 @@ describe("会话详情：清单与转录并行（弱网决策 10 / 11）", () =>
 });
 
 /*
-  弱网规格 2026-11-20 决策 12「发出即见」：按下发送，这条立刻以「发送中」站在转录
+  发出即见：按下发送，这条立刻以「发送中」站在转录
   末尾，三点挂在它之后、头部翻成 Running —— 不等 runtime.run 应答，也不等回声。
   回声一到它就是正式那条：同一格、只有一条。run 被拒时它变成「拒绝」失败气泡，
   三点与 Running 一起撤回；一个字节都没发出去时同样撤回，归「还没发出去」。
 */
-describe("会话详情：发出即见（弱网决策 12）", () => {
+describe("会话详情：发出即见", () => {
   function deferred<T = unknown>() {
     let resolve!: (v: T) => void;
     let reject!: (e: unknown) => void;

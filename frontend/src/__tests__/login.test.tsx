@@ -94,8 +94,7 @@ describe("Login", () => {
       ).toBeTruthy();
     });
 
-    // spec「认证外壳」的卡片表：「宽度按屏内容定：登录 424…」，
-    // 以及「间距」：「卡片内间距桌面 36–40，移动 24–28」。
+    // 宽度按屏内容定：登录 424；卡片内间距桌面 36–40，移动 24–28。
     // max-w-sm 是 384，而一个常量 p-9 会把 36 的桌面留白照搬到手机上。
     it("is 424 wide and pads 24 on mobile, 36 from sm: up", () => {
       renderLogin();
@@ -107,8 +106,8 @@ describe("Login", () => {
       expect(card?.className).toContain("sm:p-9");
     });
 
-    // 条款与隐私不再由一句「继续即表示你同意」的旁白代劳——那句话把同意藏进
-    // 一次点击的副作用里，用户从没表示过什么。改成一个必须亲手勾的复选框，
+    // 条款与隐私不能由一句「继续即表示你同意」的旁白代劳——那句话把同意藏进
+    // 一次点击的副作用里，用户从没表示过什么。要一个必须亲手勾的复选框，
     // 两份文书各自列成点得开的链接。
     //
     // 只在同意块里找链接：AuthLayout 的页脚也有同名的两条，全局找会撞上它们。
@@ -197,14 +196,14 @@ describe("Login", () => {
 
     it("uses mono font for the device code in context strip", () => {
       renderLogin("?user_code=A4F-7Q2");
-      // spec「登录」：「下面是等宽的设备码」——0/O、1/l 要一眼分得开
+      // 「下面是等宽的设备码」——0/O、1/l 要一眼分得开
       const strip = document.querySelector(".font-mono");
       expect(strip?.textContent).toContain("A4F-7Q2");
     });
 
     it("context strip has primary-soft background", () => {
       renderLogin("?user_code=A4F-7Q2");
-      // spec「登录」：「插入一块 primary-soft 的上下文条」
+      // 「插入一块 primary-soft 的上下文条」
       const strip = document.querySelector(".bg-primary-soft");
       expect(strip).toBeTruthy();
     });
@@ -269,7 +268,7 @@ describe("Login", () => {
       expect(screen.queryByRole("alert")).toBeNull();
     });
 
-    // spec「失败路径 · 登录失败」：Alert「含标题「登录未完成」与具体原因」
+    // Alert「含标题「登录未完成」与具体原因」
     it("shows a titled failure alert when err param is present", () => {
       renderLogin("?err=access_denied");
       expect(screen.getByRole("alert").textContent).toContain(
@@ -277,7 +276,7 @@ describe("Login", () => {
       );
     });
 
-    // spec W4：失败只多一个错误框，两条登录路径原样保留
+    // 失败只多一个错误框，两条登录路径都在
     it("keeps both login paths when error is shown", () => {
       markWebauthnSupported();
       renderLogin("?err=passkey_challenge_invalid");
@@ -441,9 +440,9 @@ describe("Login", () => {
     // Given 本站用 http 提供（源不是安全上下文，PublicKeyCredential 与
     // navigator.credentials 在那里整个不存在）/ When 打开登录页 / Then 什么也不说。
     //
-    // 这里曾经印一句「通行密钥只在 https 下可用，这个站点用的是 http」。它讲的是
+    // 不印「通行密钥只在 https 下可用，这个站点用的是 http」：它讲的是
     // 部署方式，而站在登录页前的人改不了部署方式——一句读完无事可做的话只是噪音，
-    // 何况它还把本站怎么架的说给了每一个没登录的人听。
+    // 何况它还会把本站怎么架的说给了每一个没登录的人听。
     it("says nothing about the origin when passkeys are unavailable there", () => {
       Reflect.deleteProperty(window, "PublicKeyCredential");
       vi.spyOn(window, "isSecureContext", "get").mockReturnValue(false);
@@ -464,7 +463,7 @@ describe("Login", () => {
     });
 
     it("keeps the passkey button when error is shown", () => {
-      // spec W4：失败不拿走任何一条登录路径
+      // 失败不拿走任何一条登录路径
       Object.defineProperty(window, "PublicKeyCredential", {
         value: vi.fn(),
         writable: true,
@@ -476,7 +475,7 @@ describe("Login", () => {
     });
 
     it("calls begin and finish endpoints in order without sending identifier", async () => {
-      // 决策 10：登录不要求任何标识。验证点击按钮后的完整流程：
+      // 登录不要求任何标识。验证点击按钮后的完整流程：
       // begin 请求 → navigator.credentials.get() → finish 请求 → 重定向到目标地址
       // 且所有请求都不含邮箱/用户名等标识（那是通行密钥的要点）
       //
@@ -623,7 +622,7 @@ describe("Login", () => {
     });
 
     it("shows calm retry message when user cancels credential prompt", async () => {
-      // 「用户取消」不是报错，只是平和的重试提示（决策 17）。
+      // 「用户取消」不是报错，只是平和的重试提示。
       // NotAllowedError 从浏览器来，显示成 secondary-soft（非 destructive）。
       Object.defineProperty(window, "PublicKeyCredential", {
         value: vi.fn(),
@@ -687,8 +686,7 @@ describe("Login", () => {
       // 断言只落在**渲染出来的东西**上，不落在 class 属性上：
       // `document.querySelector(".bg-secondary-soft")` 匹配的是 DOM 里那串
       // 字符，不管 Tailwind 有没有为它生成过任何规则——用一个没声明的 token
-      // 也照样是绿的（本轮的 bg-secondary-soft 就是这么漏过去的，token 用法
-      // 本身由 design-token-contract 那条守卫钉住）。
+      // 也照样是绿的（token 用法本身由 design-token-contract 那条守卫钉住）。
       expect(screen.getByText(/Check cancelled/i)).toBeTruthy();
 
       // 失败卡的三件套一个都不该出现：标题、重试按钮、以及「只剩重试」这个形态
@@ -765,7 +763,7 @@ describe("Login", () => {
       },
     );
 
-    // 规格「通行密钥 · 失败」：「每一种给各自的错误码与文案，不压成一句
+    // 「每一种给各自的错误码与文案，不压成一句
     // 「登录失败」」。后端的裁决是信封里那个**数字**业务码；前端要分支就必须
     // 读 ApiError.code，把它翻成自己这条路上的 err 码。
     it.each([
@@ -844,7 +842,7 @@ describe("Login", () => {
       },
     );
 
-    // 规格「通行密钥 · 失败」的另一半：文案。err 码没有 locale 条目时
+    // 失败的另一半：文案。err 码没有 locale 条目时
     // Login 的兜底分支会把码**原样**印进失败卡，用户读到的是
     // `passkey_failed` 这样一串标识符。
     it.each([

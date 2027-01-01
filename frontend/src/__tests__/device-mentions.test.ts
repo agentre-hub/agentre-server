@@ -115,7 +115,7 @@ describe("useDeviceMentions", () => {
 });
 
 /**
- * 同名设备（规格 2026-11-30）：`@` 菜单里的名字是账号名，后缀由共享包按
+ * 同名设备：`@` 菜单里的名字是账号名，后缀由共享包按
  * `displayParts` 画；插进正文的仍是名字本身（label），不加后缀。
  */
 describe("toDeviceMentionItems 的同名设备", () => {

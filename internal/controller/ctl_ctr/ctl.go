@@ -1,5 +1,4 @@
-// Package ctl_ctr 是 agrctl 资源接口的传输层（规格 2026-09-22 agrctl-resource-management
-// 「server 执行者」）。
+// Package ctl_ctr 是 agrctl 资源接口的传输层。
 //
 // 契约与桌面端的 `POST /ctl/v1/resources` 相同：请求是 protojson 的 CtlRequest，成功
 // 响应是 protojson 的 CtlResponse，失败是 `{"error": "…"}`——agentred 的 ctl 代理因此

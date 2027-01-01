@@ -1,11 +1,11 @@
 /**
- * 详情主区，选中一行 Agent 时出现，三栏：身份 / 行为 / 执行（规格「详情」）。
+ * 详情主区，选中一行 Agent 时出现，三栏：身份 / 行为 / 执行。
  * 身份区、归属下拉、工具清单与「执行」栏的四块（OrgMemberExecution）来自共享包；宿主
  * 负责三栏骨架、保存语义与系统提示词编辑器。
  *
  * 每一次字段编辑只提交这一个字段（AgentFields 全是指针语义：不传 = 不改，
  * 服务端只覆盖明确涉及的键）——不把整份表单状态囫囵提交回去，避免把用户没碰过的
- * 键写成当前表单快照（本来就该是这样，但快照式提交是最容易踩的默认写法）。
+ * 键写成当前表单快照（快照式提交是最容易踩的默认写法）。
  * 提交是静默的，反馈落在头部那条保存态上（见 OrgDetailHeader）。
  */
 import * as React from "react";
@@ -94,7 +94,7 @@ export function OrgAgentDetail(props: OrgAgentDetailProps) {
     parsePromptJSON(agent.prompt_json),
   );
   const [promptOpen, setPromptOpen] = React.useState(false);
-  // 展开编辑框在手机上是浮层：系统返回先关它、停在原页（D1）。
+  // 展开编辑框在手机上是浮层：系统返回先关它、停在原页。
   useBackDismiss(promptOpen, () => setPromptOpen(false));
   const [promptDraft, setPromptDraft] = React.useState("");
   const [deleteOpen, setDeleteOpen] = React.useState(false);
@@ -147,7 +147,7 @@ export function OrgAgentDetail(props: OrgAgentDetailProps) {
 
   const toggleTool = (key: string) => {
     // 只改被点的那一项，其它条目原样保留（含桌面端设过、这一版 web 不认识的
-    // key，以及它们的额外字段与次序）——不能像旧版那样按 ORG_TOOL_KEYS 重建整份
+    // key，以及它们的额外字段与次序）——不能按 ORG_TOOL_KEYS 重建整份
     // 列表，那会把「web 不认识」的条目在下一次保存时悄悄丢掉。命中就翻转，没有
     // 就在末尾追加一条新的（不补全其余已知 key，只把被点的这个变成已知）。
     const found = tools.some((tl) => tl.key === key);
@@ -172,7 +172,7 @@ export function OrgAgentDetail(props: OrgAgentDetailProps) {
     savedPromptRef.current = text;
     saveIfChanged({ prompt_json: stringifyPromptJSON(text) });
   };
-  // 系统提示词离开页面时自动保存（F4、I12）：‹、系统返回、进后台都先存一次。
+  // 系统提示词离开页面时自动保存：‹、系统返回、进后台都先存一次。
   useFlushOnLeave(() => savePrompt(promptRef.current));
 
   // 头部身份区的附属信息只画真实算得出来的角色与归属。
@@ -240,7 +240,7 @@ export function OrgAgentDetail(props: OrgAgentDetailProps) {
   const promptField = (
     <div className="min-w-0 space-y-2">
       {/* 这是这一屏最常改的字段：区头写出字数，右侧给一个展开入口，
-            框本身加高到 232px（mockup README 点名的第 3 处）。 */}
+            框本身高 232px。 */}
       <div className="flex min-w-0 items-center gap-2">
         <label
           className="font-mono text-2xs text-muted-foreground"
@@ -278,7 +278,7 @@ export function OrgAgentDetail(props: OrgAgentDetailProps) {
         aria-label={t("org.detail.systemPrompt")}
         className={cn(
           "min-h-[232px] bg-transparent font-mono [overflow-wrap:anywhere]",
-          // 手机 16px：iOS 聚焦字号 < 16px 的输入会放大整页（I3）。
+          // 手机 16px：iOS 聚焦字号 < 16px 的输入会放大整页。
           isMobile ? "text-base" : "text-xs",
         )}
       />
@@ -320,7 +320,7 @@ export function OrgAgentDetail(props: OrgAgentDetailProps) {
         是 position:absolute，没有定位祖先时会以初始包含块（html 根）算 static position，把它摆到滚动内容深处
         对应的文档坐标上，从而把 document 撑高、滚到底后手势会继续滚文档。这里
         补一层定位祖先，让它（以及任何将来出现在这个滚动区里的绝对定位后代）的
-        包含块落回这个容器内部，不再外溢到 document。
+        包含块落回这个容器内部，不外溢到 document。
       */}
       <div
         data-testid="org-detail-scroll"
@@ -362,7 +362,7 @@ export function OrgAgentDetail(props: OrgAgentDetailProps) {
           </section>
 
           {execSection}
-          {/* 手机上是单列流，顺序按规格：身份 → 系统提示词 → 在哪儿跑 → 工具；
+          {/* 手机上是单列流，顺序是身份 → 系统提示词 → 在哪儿跑 → 工具；
               桌面三栏里工具跟在提示词下面，形态不变。 */}
           {isMobile && toolList}
         </div>

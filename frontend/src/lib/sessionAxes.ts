@@ -2,12 +2,11 @@
  * 会话索引轴清单（宿主持有的那一半）。
  *
  * 轴投影纯函数 `buildAxisGroups` 与组的形状契约（`IndexGroup` / `IndexGroupRow` /
- * `GroupKind` / `AxisInput` / `IndexRow` 等）已迁入共享包 `@agentre-hub/agentre-ui`
- * （规格 2026-08-18「共享包承载什么」）：组怎么分、怎么排、兜底组摆在哪，两端只该
- * 有一份答案，调用方改从包里直接 import。
+ * `GroupKind` / `AxisInput` / `IndexRow` 等）在共享包 `@agentre-hub/agentre-ui`：组怎么分、怎么
+ * 排、兜底组摆在哪，两端只该有一份答案，调用方从包里直接 import。
  *
- * **可选轴清单没有跟着搬**（决策 17）：桌面端今天只 offer 项目 / Agent / 时间三档，
- * server 控制台四档全给——这一条各端自己说了算，因此仍是宿主自己的一份，留在这里。
+ * **可选轴清单不在包里**：桌面端只 offer 项目 / Agent / 时间三档，
+ * server 控制台四档全给——这一条各端自己说了算，因此是宿主自己的一份。
  */
 import type { IndexAxis } from "@agentre-hub/agentre-ui";
 import type { DeviceLabelParts, MachineInfo } from "@agentre-hub/agentre-ui";

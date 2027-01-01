@@ -149,7 +149,7 @@ func TestClientIP(t *testing.T) {
 	}
 }
 
-// 名单是后台可改的运行设置（规格 2026-12-03「设置」），因此不能像 gin 的
+// 名单是后台可改的运行设置，因此不能像 gin 的
 // SetTrustedProxies 那样在装配时定死：改完的下一次请求就要按新名单判定。
 func TestClientIP_GivenTheSettingsChanged_ThenTheNextCallUsesTheNewList(t *testing.T) {
 	c := newRequestCtx("198.51.100.1:41234", "203.0.113.9")

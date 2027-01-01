@@ -376,7 +376,7 @@ func (g *Git) PushUpstream(c *gin.Context) {
 	})
 }
 
-// writeGitOpError 将 gitkit.Error 写成带 {code, detail, files} 的结构化错误信封（契约 C5）；
+// writeGitOpError 将 gitkit.Error 写成带 {code, detail, files} 的结构化错误信封；
 // 其余业务错误走标准 httputils.HandleError。
 func writeGitOpError(c *gin.Context, err error) {
 	var ge *gitkit.Error

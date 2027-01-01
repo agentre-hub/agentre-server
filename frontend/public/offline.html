@@ -1,6 +1,6 @@
 <!doctype html>
 <!--
-  sw.js 在拿不到页面时交出的离线页（规格 2026-11-25 决策 B3）。
+  sw.js 在拿不到页面时交出的离线页。
 
   - 自足：不依赖打包产物，样式与脚本都内联。地址栏里仍是用户要去的原地址，所以
     「回来」就是 location.reload()。
@@ -8,7 +8,7 @@
   - 颜色是共享包 tokens.css 里同名 token 的抄本，pwa-install.test.ts 逐个对回包里的值；
     除 :root / .dark 两块之外不许出现色值字面量。
   - 文案按应用的语言偏好（localStorage agentre.lang，退回 navigator.language）只出一种，
-    不再中英并排。
+    不中英并排。
 -->
 <html lang="zh-CN" data-reason="offline">
   <head>

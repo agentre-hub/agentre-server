@@ -1,5 +1,5 @@
 /**
- * 首次使用与空态的文案（规格 2026-11-25 J1、H6、F18）：
+ * 首次使用与空态的文案：
  *   - 没有 Agent 的说明与 /org 能新建的事实一致；手机上的出口按钮 44px，桌面不变。
  *   - 无标题对话在行与页头都叫「未命名对话」。
  */
@@ -52,8 +52,8 @@ afterEach(() => {
   window.matchMedia = originalMatchMedia;
 });
 
-describe("没有 Agent 的空态（F18）", () => {
-  it("说明里提到能在组织页新建，不再说「都在桌面端创建」", () => {
+describe("没有 Agent 的空态", () => {
+  it("说明里提到能在组织页新建，不说「都在桌面端创建」", () => {
     mockViewport(true);
     const empty = renderEmptyList();
     expect(empty.textContent).not.toContain(
@@ -77,7 +77,7 @@ describe("没有 Agent 的空态（F18）", () => {
   });
 });
 
-describe("无标题对话（H6）", () => {
+describe("无标题对话", () => {
   const t = i18n.t.bind(i18n);
   it.each(["idle", "running", "weird"])(
     "生命周期 %s 的无标题会话都叫「未命名对话」，不拼 cwd / 后端 / 状态",

@@ -59,8 +59,8 @@
 //     时的形状」，消费方必须容忍多出这一个键——这一条无法由样本本身表达，只能写在这里。
 //
 // 逐字节可复现靠三件事：(1) 值全是字面量；(2) 时钟不进任何响应体——sync_svc 的 now()
-// 只用于落库字段（Createtime/Updatetime/DeletedAt）与 R6a 的窗口判定，一个都不出现在
-// 应答里，因此不必把它钉死；R6a 那条判定则用「设备状态为 nil」（永远不超窗口）和
+// 只用于落库字段（Createtime/Updatetime/DeletedAt）与超窗口判定，一个都不出现在
+// 应答里，因此不必把它钉死；超窗口判定则用「设备状态为 nil」（永远不超窗口）和
 // 「LastSyncAt = 1」（1970 年，永远超窗口）这两个与当前时刻无关的极端值来选分支；
 // (3) Authorization 头不录——JWT 里带 iat/exp，录进去就是一个每次都变的值。
 package api_test
@@ -151,10 +151,10 @@ const (
 	avatarContent = "data:image/png;base64,iVBORw0KGgo="
 	avatarHash    = "e1e10747c2374f621aa59fefede6ef99dc6acdb41b267ab4af408d5529f89ea8"
 	// goldenFingerprint 是录制这一批往返的那台桌面端自己的指纹：上行落库时
-	// origin_fingerprint 记的就是它（决策 14）。
+	// origin_fingerprint 记的就是它。
 	goldenFingerprint = "fp-desktop-01"
 	// otherFingerprint 是账号里另一台机器：冲突与合并的应答要指出被覆盖/被合并的
-	// 那一版来自谁，R5 的「追回」记录靠它。
+	// 那一版来自谁，桌面端的「追回」记录靠它。
 	otherFingerprint = "fp-desktop-02"
 )
 
@@ -271,7 +271,7 @@ func goldenExchanges() []exchange {
 			wantCode:   0,
 		},
 		{
-			// R4a/R5：基版本落后 → 判冲突。本次上行照常生效，应答带回被覆盖的版本、
+			// 基版本落后 → 判冲突。本次上行照常生效，应答带回被覆盖的版本、
 			// 来源设备**和正文**——被覆盖的那一版只有 server 手上有，桌面端拿它落
 			// 「被覆盖」记录。overwritten_payload 是整份样本里最要紧的一个字段。
 			name:   "sync-push-conflict",
@@ -318,8 +318,8 @@ func goldenExchanges() []exchange {
 			wantCode:   0,
 		},
 		{
-			// R4b：两端各为同一个（项目, agentred 指纹）建了一行，server 按 R4 合并成
-			// 一行。落败那份的同步标识/版本/来源设备随应答回去，桌面端据此落 R5 记录。
+			// 两端各为同一个（项目, agentred 指纹）建了一行，server 合并成
+			// 一行。落败那份的同步标识/版本/来源设备随应答回去，桌面端据此落追回记录。
 			// merged_* 只有这条路径会出现。
 			name:   "sync-push-location-merged",
 			method: http.MethodPost,
@@ -354,7 +354,7 @@ func goldenExchanges() []exchange {
 
 		// ---------- 上行：整批被拒的那一个码 ----------
 		{
-			// R6a：这台设备距上次「把增量消费干净」已超过墓碑保留窗口，上行一律被拒，
+			// 这台设备距上次「把增量消费干净」已超过墓碑保留窗口，上行一律被拒，
 			// 它必须先拉一份全量快照。桌面端把这个码翻成 syncwire.ErrResyncRequired；
 			// 不翻的话它跟网络抖动无从区分。
 			//
@@ -393,7 +393,7 @@ func goldenExchanges() []exchange {
 							SyncUpdatedAt: 1700000001000, OriginFingerprint: otherFingerprint,
 						},
 						// 墓碑：deleted=true，正文是空对象（落库时由 payloadOrEmptyObject 保证）。
-						// R6 的删除就是靠这一行到达各端。
+						// 删除就是靠这一行到达各端。
 						{
 							Kind: sync_entity.KindAgent, SyncID: losingSyncID,
 							Payload: `{}`, Version: 13,
@@ -407,7 +407,7 @@ func goldenExchanges() []exchange {
 		},
 		{
 			// 消费干净的一页：items 是 `[]` 而不是 `null`（controller 用 make 建的切片），
-			// next_cursor 原样退回请求里的游标。R6a 的 30 天窗口只在这一刻刷新。
+			// next_cursor 原样退回请求里的游标。30 天窗口只在这一刻刷新。
 			name:   "sync-pull-empty",
 			method: http.MethodGet,
 			path:   "/v1/sync/pull?cursor=40&limit=200",
@@ -518,7 +518,7 @@ func goldenExchanges() []exchange {
 			//
 			// 信封是第三种形状：cago 直接 gin.H 出 {"code":-1,"msg":…}，没有 data 键，
 			// 而 msg 里用的是 **Go 字段名**（Items），不是 json 名（items）——想按字段名
-			// 定位问题的消费方会扑空。这两点都不是本次改动引入的，样本只是把它们记下来。
+			// 定位问题的消费方会扑空。
 			name:       "sync-push-invalid-request",
 			method:     http.MethodPost,
 			path:       "/v1/sync/push",
@@ -565,7 +565,7 @@ func goldenExchanges() []exchange {
 		// 引擎快照是共享契约 syncwire.EngineSnapshot（agentred 的 enginesnapshot 按它解）：
 		// 供应商只有元数据与「谁能连到」——存着的 api_key 绝不出现在响应里——引擎配置整份
 		// 带 config（含 ACP 启动身份），CLI 路径只有这台设备的（另一台的不随本次响应泄漏），
-		// 成员一节带每人**生效**的引擎配置与存着的覆盖（规格 2026-12-10）。
+		// 成员一节带每人**生效**的引擎配置与存着的覆盖。
 		{
 			name:   "engine-snapshot-device",
 			method: http.MethodGet,
@@ -1359,7 +1359,7 @@ const (
 // goldenLeaseNow 是录租约那一刻的时钟（字面量）：租约的到期时刻是它 + 30 分钟。
 var goldenLeaseNow = time.UnixMilli(1700000000000)
 
-// firstSyncDevice 让 R6a 的窗口判定走「这台设备还没有同步状态」那条分支：首次登录的
+// firstSyncDevice 让超窗口判定走「这台设备还没有同步状态」那条分支：首次登录的
 // 设备不算超窗口。与当前时刻无关，因此录制逐次可复现。
 func firstSyncDevice(m *syncMocks) {
 	m.state.EXPECT().FindDeviceState(gomock.Any(), goldenUserID, goldenDeviceID).Return(nil, nil)
@@ -1367,7 +1367,7 @@ func firstSyncDevice(m *syncMocks) {
 }
 
 // pushingDevice 交出上行这一端自己的设备行：Push 要把它的**指纹**记进
-// origin_fingerprint（决策 14），凭据里只有设备号。
+// origin_fingerprint，凭据里只有设备号。
 func pushingDevice(m *syncMocks) {
 	m.device.EXPECT().Find(gomock.Any(), goldenDeviceID).Return(&device_entity.Device{
 		ID: goldenDeviceID, UserID: goldenUserID, Fingerprint: goldenFingerprint,
@@ -1375,7 +1375,7 @@ func pushingDevice(m *syncMocks) {
 	}, nil)
 }
 
-// staleSyncDevice 让 R6a 判定走「超窗口」那条分支。LastSyncAt = 1 是 1970 年，
+// staleSyncDevice 让判定走「超窗口」那条分支。LastSyncAt = 1 是 1970 年，
 // now - 1 恒大于 30 天，同样与当前时刻无关。
 func staleSyncDevice(m *syncMocks) {
 	m.state.EXPECT().FindDeviceState(gomock.Any(), goldenUserID, goldenDeviceID).Return(

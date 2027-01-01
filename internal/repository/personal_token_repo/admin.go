@@ -9,7 +9,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/model/entity/personal_token_entity"
 )
 
-// 后台个人令牌清单（规格 2026-12-03「连接 · 个人令牌」）：管理员要在一页里看到全站
+// 后台个人令牌清单：管理员要在一页里看到全站
 // 每枚令牌的名字、所属账号、创建、最后使用与到期，所以账号的身份事实在同一条 SQL 里
 // JOIN 出来，不按行回查。
 //

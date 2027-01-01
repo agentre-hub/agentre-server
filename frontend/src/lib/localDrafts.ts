@@ -49,11 +49,6 @@ export function saveLocalDraft(
   localDraftStore.save(key, values, options);
 }
 
-/** 清除所有键以 prefix 开头的草稿，并同步清理 LRU 索引。 */
-export function removeLocalDraftsByPrefix(prefix: string): void {
-  localDraftStore.removeByPrefix(prefix);
-}
-
 /** 登出或切换账号时清除本机全部草稿，不动界面偏好等其他 localStorage 键。 */
 export function clearAllLocalDrafts(): void {
   localDraftStore.clearAll();

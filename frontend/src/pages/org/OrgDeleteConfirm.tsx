@@ -16,11 +16,10 @@ import { useIsMobile } from "@/components/use-is-mobile";
 /**
  * 组织面的删除确认（部门 / Agent 共用）。
  *
- * 两处此前各写一份，除了标题的文案键之外逐字相同——一份改了另一份不会跟着改，
- * 而这是个破坏性动作的确认框。
+ * 这是个破坏性动作的确认框，两处不能各写一份——一份改了另一份不会跟着改。
  *
- * 形态走 DialogShell 的 danger（规范 6）：头部一道 danger 分隔线 + destructive
- * 主按钮，后果写在正文。原先是往标题里塞一个 AlertTriangle 图标，那是把「形态」
+ * 形态走 DialogShell 的 danger：头部一道 danger 分隔线 + destructive
+ * 主按钮，后果写在正文；不往标题里塞图标，那是把「形态」
  * 写成了一段文案。
  */
 export default function OrgDeleteConfirm({
@@ -40,7 +39,7 @@ export default function OrgDeleteConfirm({
   const { t } = useTranslation();
   const isMobile = useIsMobile();
   if (isMobile) {
-    // 手机：底部确认 sheet，危险键在上、44px 满宽堆叠（F3）；系统返回即取消（D1）。
+    // 手机：底部确认 sheet，危险键在上、44px 满宽堆叠；系统返回即取消。
     return (
       <ConfirmSheet
         open={open}

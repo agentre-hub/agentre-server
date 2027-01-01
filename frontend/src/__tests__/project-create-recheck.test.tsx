@@ -1,5 +1,5 @@
 /**
- * 新建项目超时（规格 2026-11-25 F5）：不自动重读，错误行是「网络超时，可能已经建好了」+
+ * 新建项目超时：不自动重读，错误行是「网络超时，可能已经建好了」+
  * 「刷新看看」；按钮重读，认出就打开它（onCreated），没认出放开再提交；不露英文原文。
  */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";

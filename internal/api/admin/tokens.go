@@ -1,4 +1,4 @@
-// 后台「连接 · 个人令牌」的契约（规格 2026-12-03「连接」）。
+// 后台「连接 · 个人令牌」的契约。
 package admin
 
 import "github.com/cago-frame/cago/server/mux"

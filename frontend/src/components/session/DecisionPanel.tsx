@@ -15,17 +15,16 @@ import { waiterBlocks } from "@/lib/waiterBlocks";
 import type { WaitingRequest } from "@/lib/waitingRequests";
 
 /**
- * R10 决策面板：会话停在等待用户输入时，把那些**转录自己画不出来**的待决摆出来。
+ * 决策面板：会话停在等待用户输入时，把那些**转录自己画不出来**的待决摆出来。
  *
- * 卡片是共享包的 —— 与转录里那张**同一个组件**。此前这里是本站手画的第二份：
- * 工具授权是 `<pre>` 铺一坨 `JSON.stringify(Input)` 加三个按钮，提问是另一套单选
- * 多选。于是同一条待决，从事件流来（转录）是一个样子，从 `pendingWaiters` 来
+ * 卡片是共享包的 —— 与转录里那张**同一个组件**。各画各的话，同一条待决从事件流来
+ * （转录）是一个样子，从 `pendingWaiters` 来
  * （这里）是另一个样子——同一个审批在同一屏上有两种长相。
  *
- * **两份清单不合并**，这一点没变（见 `SessionDetailView` 的 `panelWaiters`）：
+ * **两份清单不合并**（见 `SessionDetailView` 的 `panelWaiters`）：
  * 卡来自事件流，浏览器手上有那一帧才画得出来；waiters 来自一次 RPC，说的是那台
  * 机器此刻真正阻塞在哪些请求上。镜像被裁剪、或浏览器从中途接进来时，只有后者
- * 兜得住。消掉的是画法，不是来源。
+ * 兜得住。
  *
  * 形态转换在 `lib/waiterBlocks.ts`（纯函数，单独测）。
  *
@@ -36,9 +35,9 @@ import type { WaitingRequest } from "@/lib/waitingRequests";
  * 静默的 no-op（与 `lib/transcriptPorts.ts` 同一条理由）。
  *
  * 宿主注入的那两个负责两件包不该知道的事：
- *   - **R10 预检**：这条待决已被别的端回答过时，`handledRequestId` 亮起来。
- *   - **决策 8**：提交失败走 toast + 重试，**不**在版面里长出一行红字，因此宿主
- *     那一侧吞掉异常、不再抛给卡片。
+ *   - **预检**：这条待决已被别的端回答过时，`handledRequestId` 亮起来。
+ *   - 提交失败走 toast + 重试，**不**在版面里长出一行红字，因此宿主
+ *     那一侧吞掉异常、不抛给卡片。
  *
  * 「已被处理」为什么是**面板级**而不是卡片自己的错误态：预检要刷一次 waiters，
  * 而「已被别的端答过」的直接后果就是**这条待决从清单里消失**——那张卡随之卸载。
@@ -64,7 +63,7 @@ export interface DecisionPanelProps {
   sessionId: number;
   /** 转录画不出来的那几条，授权在前、提问在后。 */
   requests: readonly WaitingRequest[];
-  /** 刚刚发现已被别的端回答过的那一条（R10）。见文件头为什么它在这一级。 */
+  /** 刚刚发现已被别的端回答过的那一条。见文件头为什么它在这一级。 */
   handledRequestId?: string | null;
   ports: DecisionPanelPorts;
 }
@@ -96,8 +95,7 @@ export default function DecisionPanel({
 
   return (
     // 容器不带 aria-label：每张卡自己有标题，容器再冒充一个标签只会被读两遍。
-    // 早先挂在这里的是「没有待处理的请求」，辅助技术会把一屏等着人批的审批卡
-    // 念成那句话。
+    // 更不能挂「没有待处理的请求」：辅助技术会把一屏等着人批的审批卡念成那句话。
     <TranscriptPortsProvider ports={transcriptPorts}>
       <ShortcutHintsProvider hidden={isMobile || undefined}>
         <TranscriptUIStateProvider>

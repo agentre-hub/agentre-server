@@ -1,11 +1,11 @@
 /**
- * 任务表单执行段的**模型**那一颗（规格 2026-08-27「执行归属」）。
+ * 任务表单执行段的**模型**那一颗。
  *
  * 选择器与触发器都是共享包的（`ModelTargetPicker` + `ProviderPillTrigger`），四态的
  * 推导也是包里那一份（`resolveProviderPillState`）——本站只做宿主那一段：把账号侧的
  * 引擎目录喂进去，并说清「跟随 Agent 绑定」时实际会跑哪一档。
  *
- * 本轮**没有任何路径读这个值**（规格决策 9），任务只是把「打算怎么跑」记下来。
+ * **没有任何路径读这个值**，任务只是把「打算怎么跑」记下来。
  */
 import {
   ModelTargetPicker,
@@ -47,7 +47,7 @@ export function BoardModelPill({
   disabled,
 }: BoardModelPillProps) {
   const { t } = useTranslation();
-  // 选择器在手机任务页上是浮层：系统返回先关它，任务页留着（D1）。
+  // 选择器在手机任务页上是浮层：系统返回先关它，任务页留着。
   const [root, setRoot] = useState<HTMLElement | null>(null);
   useTriggerBackDismiss(root, TRIGGER_TESTID);
   const pillState = resolveProviderPillState({

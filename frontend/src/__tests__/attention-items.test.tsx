@@ -1,5 +1,5 @@
 /**
- * 待处理卡片的数据（规格 2026-12-23「首页 › 待处理 / 更新 / 各种状态」）。
+ * 待处理卡片的数据。
  *
  * 中继应答一律先过一遍真实的 Protobuf 编解码再交出去：那才是 RelayClient.request 在
  * 生产上给的形状（camelCase 消息、工具入参是 JSON 字节）。
@@ -125,6 +125,9 @@ function answer(path: string): unknown {
       return {
         needs_attention: world.sessions.filter((s) => s.waiting_for_input)
           .length,
+        needs_attention_online: world.sessions.filter(
+          (s) => s.waiting_for_input,
+        ).length,
         unread: 0,
       };
     case "/v1/agent-sessions/lookup": {

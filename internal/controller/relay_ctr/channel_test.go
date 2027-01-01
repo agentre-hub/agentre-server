@@ -106,8 +106,8 @@ func (h *channelHarness) client(t *testing.T) *clientLink {
 	return newClientLink(conn)
 }
 
-// clientLink 按通道拆开服务端发回来的帧。一条连接上现在跑着多条通道，读的顺序
-// 不再等于写的顺序，逐条 ReadMessage 会互相偷帧。
+// clientLink 按通道拆开服务端发回来的帧。一条连接上跑着多条通道，读的顺序
+// 不等于写的顺序，逐条 ReadMessage 会互相偷帧。
 type clientLink struct {
 	conn *websocket.Conn
 
@@ -147,7 +147,7 @@ func (l *clientLink) channel(channelID string) chan []byte {
 	return l.frames[channelID]
 }
 
-// open 声明一条通道的目标。目标是这条通道的第一帧（决策 10）。
+// open 声明一条通道的目标。目标是这条通道的第一帧。
 func (l *clientLink) open(t *testing.T, channelID, target string) {
 	t.Helper()
 	l.send(t, channelID, []byte(target))
@@ -197,7 +197,7 @@ func readDaemonEnvelope(t *testing.T, conn *websocket.Conn, failure string) (str
 // readDaemonEnvelopeSkippingSignal 跳过落在账号信号保留通道上的帧，交回第一条
 // 落在别的通道上的帧。
 //
-// daemon 连接现在也订阅账号信号（决策 13 对称），它自己的保留通道帧与 RPC 转发帧
+// daemon 连接也订阅账号信号，它自己的保留通道帧与 RPC 转发帧
 // 各走各的 goroutine（前者是 pumpSignals，后者是 daemonFanout 的 worker），到达
 // 顺序不保证——用这个帮手代替 readDaemonEnvelope，测 RPC 转发的用例才不会因为
 // 先收到一帧无关的信号帧而误判。
@@ -325,7 +325,7 @@ func TestRelayClient_GivenAMalformedTarget_ThenOnlyThatChannelIsRefused(t *testi
 	require.Equal(t, []byte{0x08, 0x04}, frame)
 }
 
-// 保留通道号由服务端专用（决策 13/14）：客户端自己开一个只能被拒，而且**不能**
+// 保留通道号由服务端专用：客户端自己开一个只能被拒，而且**不能**
 // 走 AttachClient —— 那条路径在通道结束时会往通道上发一帧空载荷通知 daemon，
 // 而保留通道压根没有对端 daemon。
 func TestRelayClient_GivenAReservedChannelID_ThenTheClientCannotOpenIt(t *testing.T) {

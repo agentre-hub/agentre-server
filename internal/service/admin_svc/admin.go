@@ -1,5 +1,5 @@
 // Package admin_svc 是管理后台的服务层：控制器只认识这里的窄接口，数据由各领域的
-// 服务与仓储提供（规格 2026-12-03「管理员与入口」、决策 7/17）。按功能分文件，
+// 服务与仓储提供。按功能分文件，
 // 每加一个后台端点就在对应文件里加一个方法。
 package admin_svc
 
@@ -28,15 +28,14 @@ type AdminSvc interface {
 	Accounts(ctx context.Context, actorID int64, q AccountQuery) (AccountPage, error)
 	// AccountDetail 交出一个账号的详情（设备、网页登录、令牌、数据量与计数）。
 	AccountDetail(ctx context.Context, q AccountDetailQuery) (AccountDetail, error)
-	// Devices 交出全站设备清单的一页，外加版本分布与最新发布（规格 2026-12-03
-	// 「设备」「概览 · 客户端版本」）。
+	// Devices 交出全站设备清单的一页，外加版本分布与最新发布。
 	Devices(ctx context.Context, q DeviceQuery) (DevicePage, error)
-	// PortForwards 交出全站端口转发链接的一页（规格 2026-12-03「连接」）。
+	// PortForwards 交出全站端口转发链接的一页。
 	PortForwards(ctx context.Context, q PortForwardQuery) (PortForwardPage, error)
 	// ClosePortForward 关闭一条端口转发链接：删除与审计同一事务，已打开的转发页随之
 	// 失效。
 	ClosePortForward(ctx context.Context, actor Actor, linkID int64) error
-	// Tokens 交出全站个人令牌清单的一页（规格 2026-12-03「连接」）。
+	// Tokens 交出全站个人令牌清单的一页。
 	Tokens(ctx context.Context, q TokenQuery) (TokenPage, error)
 	// RevokeToken 吊销一枚个人令牌：审计与删除同一事务，效果与所有者自己吊销相同。
 	RevokeToken(ctx context.Context, actor Actor, tokenID int64) error
@@ -58,7 +57,7 @@ type AdminSvc interface {
 	RevokeAdmin(ctx context.Context, actor Actor, accountID int64) error
 	// Usage 交出全站存储合计与占用最多的账号（按需计算，最多缓存 10 分钟）。
 	Usage(ctx context.Context) (UsageView, error)
-	// Stats 交出概览的四个统计（规格 2026-12-03「概览」）。
+	// Stats 交出概览的四个统计。
 	Stats(ctx context.Context) (OverviewStats, error)
 	// Versions 交出概览的客户端版本分布与最新发布。
 	Versions(ctx context.Context) (OverviewVersions, error)
@@ -75,9 +74,6 @@ var defaultAdmin AdminSvc = New(audit_svc.Audit(), nil)
 
 // Admin 是服务单例。
 func Admin() AdminSvc { return defaultAdmin }
-
-// SetDefault 换掉默认实现，供控制器测试注入桩。
-func SetDefault(s AdminSvc) { defaultAdmin = s }
 
 // New 构造一个后台服务；审计读写交给注入的那一份，设置读写交给 setting（nil 表示
 // 每次调用现取设置服务的单例）。

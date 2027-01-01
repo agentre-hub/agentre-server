@@ -1,5 +1,5 @@
 /**
- * 管理后台入口（规格「管理员与入口」）：管理员在左下角用户菜单里看到「管理后台」，
+ * 管理后台入口：管理员在左下角用户菜单里看到「管理后台」，
  * 非管理员看不到；`/admin/*` 是懒加载的独立分包；非管理员直接访问看到 403 与
  * 「返回控制台」。
  */
@@ -121,7 +121,7 @@ describe("admin console entry", () => {
     expect(
       within(menu).queryByRole("menuitem", { name: /Admin console/i }),
     ).toBeNull();
-    // 非管理员仍是原来的三项：账号与安全、设置、登出。
+    // 非管理员只有三项：账号与安全、设置、登出。
     expect(within(menu).getAllByRole("menuitem")).toHaveLength(3);
   });
 

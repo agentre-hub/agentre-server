@@ -1,23 +1,21 @@
 /**
- * 待决策面板改用共享包的卡片渲染。
+ * 待决策面板用共享包的卡片渲染。
  *
- * 为什么要改：同一个审批在这一屏上曾有**两种画法**。转录里那张来自事件流，由包的
+ * 同一个审批在这一屏上只能有一种画法。转录里那张来自事件流，由包的
  * `CanonicalToolRouter` 渲染（共享包的 `reduceFrames` 归约出 canonical 之后）；
- * 而 `DecisionPanel` 里那张来自 `runtime.session.pendingWaiters` 一次 RPC，是本站
- * 手画的另一份 —— `<pre>` 铺一坨 `JSON.stringify(waiter.Input)` 加三个按钮。于是
- * 同一条待决，从事件流来是一个样子，从 waiters 来是另一个样子。
+ * `DecisionPanel` 里那张来自 `runtime.session.pendingWaiters` 一次 RPC，也走同一张卡，
+ * 否则同一条待决，从事件流来是一个样子，从 waiters 来是另一个样子。
  *
- * **两份清单不合并**，那是对的（`SessionDetailView` 里已有说明）：卡来自事件流，
+ * **两份清单不合并**（`SessionDetailView` 里已有说明）：卡来自事件流，
  * 浏览器手上有那一帧才画得出来；waiters 来自 RPC，说的是那台机器此刻真正阻塞在
- * 哪些请求上。镜像被裁剪、或浏览器从中途接进来时，只有后者兜得住。要消掉的是
- * **两份画法**，不是两份清单。
+ * 哪些请求上。镜像被裁剪、或浏览器从中途接进来时，只有后者兜得住。
  *
- * R10 的「已被别的端回答过」必须活下来，而且**仍然是面板级的一行说明**，不是卡
+ * 「已被别的端回答过」**是面板级的一行说明**，不是卡
  * 自己的错误态：预检要刷一次 waiters，而「已被别的端答过」的直接后果就是这条待决
  * 从清单里消失、那张卡随之卸载。挂在卡上等于挂在一个正要消失的东西上。
  *
- * 决策 8（提交失败走 toast，不在版面里长红字）也因此留在宿主那一侧：注入的端口
- * 吞掉异常、不再抛给卡片，否则同一次失败会被说两遍，其中一遍正是要去掉的那行。
+ * 提交失败走 toast、不在版面里长红字，也因此留在宿主那一侧：注入的端口
+ * 吞掉异常、不再抛给卡片，否则同一次失败会被说两遍。
  */
 import {
   fireEvent,
@@ -142,7 +140,7 @@ describe("DecisionPanel：与转录里那张是同一张卡", () => {
 
     // 包的卡片自带这个 testid（dist/transcript/canonical-tool/tool-permission/card.js）。
     expect(screen.getByTestId("tool-permission-card")).toBeTruthy();
-    // 包的三个动作，不是本站曾经的 Allow / Always allow / Deny。
+    // 包的三个动作，不是 Allow / Always allow / Deny。
     expect(screen.getByRole("button", { name: "Allow" })).toBeTruthy();
     expect(
       screen.getByRole("button", { name: /Always Allow This Session/i }),
@@ -176,14 +174,14 @@ describe("DecisionPanel：与转录里那张是同一张卡", () => {
   });
 
   it("Given 这条待决已被别的端回答过, When 那张卡已经不在了, Then 说明仍然看得见", () => {
-    // R10。这句话**活得比卡长**是有意的：预检要刷一次 waiters，而「已被别的端
+    // 这句话**活得比卡长**是有意的：预检要刷一次 waiters，而「已被别的端
     // 答过」的直接后果就是这条待决从清单里消失、卡片随之卸载。所以它由宿主用
     // handledRequestId 递进来，而不是挂在卡自己的错误态上——挂上去就等于挂在一个
     // 正要消失的东西上，用户什么都看不到。
     renderPanel({ handledRequestId: "tp-1" });
 
     const note = screen.getByText("This request has already been handled.");
-    // 一块填充，不再是描边卡（无边框改版）。
+    // 一块填充，不是描边卡。
     expect(edgeClasses(note)).toEqual([]);
     expect(note.className).not.toMatch(/bg-card/);
     // 没有卡，但面板照样出——这正是「不能挂在卡上」的那一格。
@@ -197,7 +195,7 @@ describe("DecisionPanel：与转录里那张是同一张卡", () => {
 });
 
 /**
- * 触屏上不画键帽（规格 2026-11-05「触屏输入」）：手机上没有键盘可按，卡上的 ↵ / Esc
+ * 触屏上不画键帽：手机上没有键盘可按，卡上的 ↵ / Esc
  * 是一句做不到的提示。面板的卡不在转录的渲染上下文里，所以由面板自己关掉。
  */
 describe("DecisionPanel：手机上不画 ↵ / Esc 键帽", () => {
@@ -242,7 +240,7 @@ describe("DecisionPanel：手机上不画 ↵ / Esc 键帽", () => {
 });
 
 /**
- * 审批提交失败的回执（规格 F1、W20）：超时说「没收到确认，可能已经生效」而不是「什么都
+ * 审批提交失败的回执：超时说「没收到确认，可能已经生效」而不是「什么都
  * 没发出」（请求可能已经送达，说没发出会诱导用户重发），同一条审批的提示不叠加。
  */
 describe("面板审批提交失败：toast 文案与不叠加", () => {

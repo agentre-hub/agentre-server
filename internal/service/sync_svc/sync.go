@@ -29,7 +29,7 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/service/plugin_ui_svc/uiplugin"
 )
 
-// TombstoneWindow 是墓碑保留窗口，同时也是 R6a 的超窗口判据：距今超过它的设备
+// TombstoneWindow 是墓碑保留窗口，同时也是超窗口判据：距今超过它的设备
 // 必须先拉一份全量快照再上行。
 const TombstoneWindow = 30 * 24 * time.Hour
 
@@ -45,7 +45,7 @@ const (
 // avatarMaxBytes = 2 MiB）量的是解码后的字节数——过机的是整串，两个数字不可
 // 直接相比：base64 按 4/3 膨胀，再加上 "data:image/png;base64," 这段前缀，
 // 桌面端放行的最大一张头像到这里约 2.67 MiB。上限取 4 MiB，覆盖桌面端接受的
-// 任何一张图（R16a 的「换头像照常触发同步」因此在大图上也成立），同时仍然是
+// 任何一张图，同时仍然是
 // 一个上限——它挡的是明显不是头像的正文。
 const MaxAvatarBytes = 4 * 1024 * 1024
 
@@ -55,12 +55,12 @@ type SyncSvc interface {
 	ReportLocalPaths(ctx context.Context, in LocalPathsInput) error
 	PutAvatar(ctx context.Context, in AvatarInput) error
 	GetAvatar(ctx context.Context, userID int64, contentHash string) (*AvatarOutput, error)
-	// PurgeDeviceLocalPaths 删掉某台设备名下全部上报的本机路径记录（R18）。
+	// PurgeDeviceLocalPaths 删掉某台设备名下全部上报的本机路径记录。
 	PurgeDeviceLocalPaths(ctx context.Context, deviceID int64) error
 	// PurgeDeviceSyncObjects 把只属于某台机器的账号级同步对象（项目路径与 CLI 覆盖）
-	// 落墓碑（R14/R18）；有项目路径被落墓碑时，再清掉账号里指向这台设备的项目默认设备。
+	// 落墓碑；有项目路径被落墓碑时，再清掉账号里指向这台设备的项目默认设备。
 	PurgeDeviceSyncObjects(ctx context.Context, userID int64, fingerprint string) error
-	// ReclaimExpired 回收超期墓碑与无人引用的头像正文（决策 9、R16a），
+	// ReclaimExpired 回收超期墓碑与无人引用的头像正文，
 	// 由定时任务周期性调用。
 	ReclaimExpired(ctx context.Context) (*ReclaimOutput, error)
 }
@@ -82,8 +82,8 @@ func newSyncSvc() *syncSvc {
 
 // Push 收下一批上行。
 //
-// 三件事在这里一次性解决，且只在这里解决：R6a 的超窗口判定、R4a 的冲突判定、
-// R4b 的路径记录自然键合并。放在 server 是因为它是唯一时钟源——一次判定的结果
+// 三件事在这里一次性解决，且只在这里解决：超窗口判定、冲突判定、
+// 路径记录的自然键合并。放在 server 是因为它是唯一时钟源——一次判定的结果
 // 对所有端一致，每台桌面端各判一次则不然。
 func (s *syncSvc) Push(ctx context.Context, in PushInput) (*PushOutput, error) {
 	now := s.now()
@@ -118,7 +118,7 @@ func (s *syncSvc) Push(ctx context.Context, in PushInput) (*PushOutput, error) {
 			continue
 		}
 		needs++
-		// 供应商 key 落库前加密（规格 2026-11-25「凭据 › server」），同样在事务外：
+		// 供应商 key 落库前加密，同样在事务外：
 		// 加密失败（没配加密密钥）整批失败、一个号都不烧、一行都不写——不退回明文存储，
 		// 也不把这一条当成坏载荷拒掉（那会让桌面端把它移出队列）。配上密钥后重推即成。
 		if item.Kind == sync_entity.KindLLMProvider {
@@ -131,7 +131,7 @@ func (s *syncSvc) Push(ctx context.Context, in PushInput) (*PushOutput, error) {
 	}
 	keys := &keyDelivery{userID: in.UserID, deviceID: in.DeviceID}
 
-	// 「最后修改来自哪台机器」落库的是**指纹**（决策 14）：数值设备主键是这个 server
+	// 「最后修改来自哪台机器」落库的是**指纹**：数值设备主键是这个 server
 	// 的本地键，桌面端离线创建的行没有它，而工作区里其余跨机引用一律用指纹。凭据里
 	// 只有设备号，所以这里按号解一次指纹——整批一次，不是每条一次。
 	originFingerprint, err := s.originFingerprintOf(ctx, in.DeviceID)
@@ -156,7 +156,7 @@ func (s *syncSvc) Push(ctx context.Context, in PushInput) (*PushOutput, error) {
 		// 取到 v100 开始一个长事务,副本 B 取到 v101 先提交,设备把游标推到 101,A 随后
 		// 提交的 v100 对这台设备永远不会再被投递,而且服务端与设备都以为写成功了。
 		//
-		// 代价是同账号的上行按批串行(锁持有一次往返 + 本批的写入),这正是 R4「较大者
+		// 代价是同账号的上行按批串行(锁持有一次往返 + 本批的写入),这正是「版本号较大者
 		// 胜」赖以成立的那个串行序。
 		//
 		// 块里剩下没发完的号(某条 item 在 applyItem 里才被判出类型不符或撞墓碑)只是
@@ -234,7 +234,7 @@ type leaseRevocation struct {
 }
 
 // providerLeaseRevocation 判一条落了库的 llm_provider 上行是否作废已发出的租约，判据归
-// LeaseRevoker（engine_svc 的实现，控制台写路径用同一份）。before 是库里此前那一版（密文，
+// LeaseRevoker（engine_svc 的实现，控制台写路径用同一份）。before 是库里已有的那一版（密文，
 // 在这里解开）；item 是上行的明文。
 //
 // 库里那一版解不开（换了密钥）或上行的正文解不出时，说不清改没改 key：按改了处理、作废这个
@@ -316,7 +316,7 @@ func highestWrittenVersion(results []PushItemResult) int64 {
 	return version
 }
 
-// beyondTombstoneWindow 判 R6a：没有 last_sync_at 记录 = 首次登录的设备，不算
+// beyondTombstoneWindow 判超窗口：没有 last_sync_at 记录 = 首次登录的设备，不算
 // 超窗口——把它拦下来只会让新设备第一次同步就卡住。
 //
 // last_sync_at 记的是「这台设备最近一次把增量**消费干净**的时刻」（见 Pull），
@@ -339,7 +339,7 @@ func rejectReason(ctx context.Context, item PushItem) string {
 		return PushRejectReasonKind
 	}
 	// 带自然键的 kind（路径记录的（项目同步标识, 指纹）等，见 hasNaturalKeyColumns）
-	// 缺了键列就没有自然键，R4b 的合并也就无从谈起。
+	// 缺了键列就没有自然键，合并也就无从谈起。
 	//
 	// 墓碑不在此列：mergeLocationNaturalKey 对已删除的对象直接返回，删除本来就不参与
 	// 自然键合并；而桌面端的 buildPushItem 删除分支刻意不读本地行（行可能已经软删），
@@ -395,7 +395,7 @@ func withPayloadKey(item PushItem) PushItem {
 
 // originFingerprintOf 把凭据里的设备号解成这台机器的指纹。设备行查不到时交回空串
 // ——那与「服务端直写」同义（orgwrite.ServerOriginFingerprint），而这一列没有
-// 任何判定读它（决策 14），不值得让一整批上行失败。
+// 任何判定读它，不值得让一整批上行失败。
 func (s *syncSvc) originFingerprintOf(ctx context.Context, deviceID int64) (string, error) {
 	if deviceID == 0 {
 		return "", nil
@@ -414,9 +414,9 @@ func (s *syncSvc) originFingerprintOf(ctx context.Context, deviceID int64) (stri
 
 // pushView 是一次 Push 在持锁事务里看到的 sync_objects。
 //
-// 从前每条 item 各发一次 Find、一次 Save（新行时是 UPDATE 落空再 INSERT），带自然键
-// 的再加一次查重——一批 500 条新对象约 1500 条语句，全压在 sync_account_seqs 那一行的
-// 锁里。现在批首各一次批量读回（已有行、自然键上的存活行），之后本批的每一次写入都先
+// 每条 item 不能各发一次 Find、一次 Save、再加一次查重——一批 500 条新对象约 1500 条
+// 语句，全压在 sync_account_seqs 那一行的锁里。批首各一次批量读回（已有行、自然键上的
+// 存活行），之后本批的每一次写入都先
 // 落到这份视图上，后面的 item 读到的就是前面 item 写过之后的样子，与逐条读库时一致：
 // 同批同 sync_id 的第二条面对的是第一条落下的那一版（照旧判冲突），前一条合并出的墓碑
 // 挡得住后一条的复活。
@@ -444,7 +444,7 @@ type viewRow struct {
 	obj    *sync_entity.SyncObject
 }
 
-// hasNaturalKey 报告这个 kind 是否受 R4b 的账号内自然键约束。
+// hasNaturalKey 报告这个 kind 是否受账号内自然键约束。
 //
 // 名单与 sync_objects.live_natural_key 生成列里的 kind 完全相同
 // （以最后一次改写它的迁移为准，natural_key_schema_test.go 核对）：两边漏一个，
@@ -537,7 +537,7 @@ func loadPushView(ctx context.Context, userID int64, items []PushItem, reasons [
 	return v, nil
 }
 
-// find 取这个同步标识此刻的样子，没有返回 nil。墓碑也会被取到——R6 靠它挡住复活。
+// find 取这个同步标识此刻的样子，没有返回 nil。墓碑也会被取到——靠它挡住复活。
 func (v *pushView) find(syncID string) *sync_entity.SyncObject {
 	if row := v.bySyncID[syncID]; row != nil {
 		return row.obj
@@ -624,10 +624,10 @@ func (s *syncSvc) applyItem(
 			res.Status, res.Reason, res.Version = PushStatusRejected, PushRejectReasonKind, existing.Version
 			return res, nil
 		}
-		// R6：删除不会被复活。server 上已是墓碑时，任何非删除的上行都被拒——
-		// 一台持有旧副本的桌面端把它推上来就把删除撤销了。R5a 的「恢复一个已被
-		// 删除的对象时明确拒绝」正是这一条；界面据此提供「按这份内容新建」。
-		// 重复投递的删除照常受理：离线队列恢复后同一条可能被投两次（R7）。
+		// 删除不会被复活。server 上已是墓碑时，任何非删除的上行都被拒——
+		// 一台持有旧副本的桌面端把它推上来就把删除撤销了。
+		// 界面据此明确拒绝恢复，并提供「按这份内容新建」。
+		// 重复投递的删除照常受理：离线队列恢复后同一条可能被投两次。
 		if existing.IsDeleted() && item.DeletedAt == 0 {
 			res.Status = PushStatusRejected
 			res.Reason = PushRejectReasonDeleted
@@ -648,14 +648,14 @@ func (s *syncSvc) applyItem(
 		}
 	}
 	if existing != nil {
-		// R4a：基版本不符判为冲突；基版本为空但同步标识已存在也算——否则两端会
+		// 基版本不符判为冲突；基版本为空但同步标识已存在也算——否则两端会
 		// 各自「新建」出同一个标识，而「我的改动被覆盖了」与「他端后来又正常改了
-		// 一次」在数据上完全同形，R5 的追回承诺就无从兑现。
+		// 一次」在数据上完全同形，被覆盖的那一版就无从追回。
 		if item.BaseVersion == 0 || item.BaseVersion != existing.Version {
 			res.Status = PushStatusConflict
 			res.OverwrittenVersion = existing.Version
 			res.OverwrittenOriginFingerprint = existing.OriginFingerprint
-			// 被覆盖掉的正文只在 server 手上，随应答带回去，R5 才追得回来。供应商的
+			// 被覆盖掉的正文只在 server 手上，随应答带回去，上行端才追得回来。供应商的
 			// 那一版按下行同一条规矩交出：桌面端拿明文，别的设备拿不到 key。
 			overwritten, err := keys.payload(ctx, existing)
 			if err != nil {
@@ -676,7 +676,7 @@ func (s *syncSvc) applyItem(
 		OriginFingerprint:   originFingerprint,
 		Createtime:          now,
 		Updatetime:          now,
-		// 墓碑带的是**发起端记下的删除时刻**，不是 server 的当下（决策 20）：那一刻
+		// 墓碑带的是**发起端记下的删除时刻**，不是 server 的当下：那一刻
 		// 在桌面端库、线格式与本库三处都存在，server 没有理由再编一个。
 		// 但它要夹回本机时钟的窗口内，见 clampTombstoneInstant。
 		DeletedAt: clampTombstoneInstant(item.DeletedAt, now),
@@ -743,10 +743,10 @@ func resolvePluginPayload(
 	return merged, !uiplugin.Same(final, pushed), true
 }
 
-// mergeLocationNaturalKey 落实 R4b：两端在互不知情的情况下为同一（项目, agentred
+// mergeLocationNaturalKey 合并自然键：两端在互不知情的情况下为同一（项目, agentred
 // 指纹）各建了一行，带着不同的同步标识落在同一个自然键上，由 server 合并成一行
-// ——按 R4 判出胜者并沿用胜者的同步标识，落败的那份落墓碑（上行端据此按 R5 落一条
-// 记录）。合并在这里做而不是让每台桌面端各自做，是因为 server 已经是唯一时钟源。
+// ——版本号大者胜并沿用胜者的同步标识，落败的那份落墓碑（上行端据此落一条追回
+// 记录）。合并在这里做而不是让每台桌面端各自做，是因为 server 是唯一时钟源。
 //
 // 墓碑必须先落：uk_sync_objects_natural 这个部分唯一索引只允许自然键上有一行存活。
 func (s *syncSvc) mergeLocationNaturalKey(
@@ -764,7 +764,7 @@ func (s *syncSvc) mergeLocationNaturalKey(
 
 	if !obj.Wins(dup) {
 		// 兜底分支：本次上行的版本刚从单调序列取出，正常情况下必然更大，走不到这里。
-		// 留着它是为了让胜负只由 R4（版本号，平局看来源设备）决定，而不是靠「后到的
+		// 留着它是为了让胜负只由版本号（平局看来源设备）决定，而不是靠「后到的
 		// 那个一定赢」这个隐含假设——版本分配方式一变，这里仍然是对的。
 		obj.DeletedAt = now
 		res.MergedSyncID, res.MergedVersion, res.MergedOriginFingerprint = obj.SyncID, obj.Version, obj.OriginFingerprint
@@ -798,9 +798,9 @@ func (s *syncSvc) mergeLocationNaturalKey(
 	return nil
 }
 
-// Pull 按版本游标增量下行。墓碑也在其中——R6 的删除靠它到达各端。
+// Pull 按版本游标增量下行。墓碑也在其中——删除靠它到达各端。
 //
-// 超窗口的设备照样能下行：R6a 要求它先拉一份全量快照（游标从 0 开始），拉取本身
+// 超窗口的设备照样能下行：它必须先拉一份全量快照（游标从 0 开始），拉取本身
 // 不能被拦。
 func (s *syncSvc) Pull(ctx context.Context, in PullInput) (*PullOutput, error) {
 	limit := in.Limit
@@ -848,7 +848,7 @@ func (s *syncSvc) Pull(ctx context.Context, in PullInput) (*PullOutput, error) {
 		// 一套自建服务端，序列从头开始）。空页在这里是个假象——它不表示「消费干净」，
 		// 而表示「我不认识你说的那段历史」。照旧刷新窗口的后果是死锁：设备的游标
 		// 永远追不上一个更小的序列，每一轮都拿回空页、每一轮都把 last_sync_at 刷新，
-		// R6a 因此永不触发，设备也就永远等不到重同步的指令，而界面上一切正常。
+		// 超窗口因此永不触发，设备也就永远等不到重同步的指令，而界面上一切正常。
 		if in.Cursor > head {
 			logger.Ctx(ctx).Warn("sync pull rejected: cursor beyond account sequence",
 				zap.Int64("userId", in.UserID), zap.Int64("deviceId", in.DeviceID),
@@ -856,7 +856,7 @@ func (s *syncSvc) Pull(ctx context.Context, in PullInput) (*PullOutput, error) {
 			return nil, i18n.NewError(ctx, code.SyncCursorUnknown)
 		}
 		// ② 游标站在序列的头上：这台设备确实把增量消费干净了，此刻它不可能漏掉任何
-		// 墓碑，R6a 的 30 天窗口据此刷新。
+		// 墓碑，30 天窗口据此刷新。
 		//
 		// 反过来，只要还有没消费的行就不刷新——这正是要拦的那一类：某一行在它那边落不
 		// 了地，它每 30 秒来一次、每次拿回同一页，游标原地不动。用「最近联系过」量窗口
@@ -916,7 +916,7 @@ func (d *keyDelivery) payload(ctx context.Context, row *sync_entity.SyncObject) 
 }
 
 // deviceReceivesKeys 判这台设备拉取时能不能拿到供应商 key：账号同步只把 key 交给账号下
-// 的**桌面端**（规格 2026-11-25「凭据 › server」）。agentred 经租约按需拿 key，web / cli
+// 的**桌面端**。agentred 经租约按需拿 key，web / cli
 // 设备与查不到行的设备一律拿不到——判据缺席时按拿不到处置。
 func deviceReceivesKeys(ctx context.Context, deviceID int64) (bool, error) {
 	if deviceID == 0 {
@@ -948,8 +948,8 @@ func withoutAPIKeys(ctx context.Context, syncID string, payload []byte) []byte {
 // ReportLocalPaths 收下上报组的整份快照。它按设备分命名空间，与同步组无关：
 // 本机路径不在桌面端之间流动，删除靠「这次快照里没有它」生效。
 //
-// 这份快照同时是「这台机器上还有哪些项目的路径」的唯一判据（规格「数据与会话修正 ›
-// 项目默认设备」）：某个存活项目的默认设备正是这台机器、而这次快照里没有它，就在
+// 这份快照同时是「这台机器上还有哪些项目的路径」的唯一判据：某个存活项目的默认设备正是这台机器、而
+// 这次快照里没有它，就在
 // **同一个事务**里把默认设备清成空串，随下行同步到其它设备。默认设备本身要求项目在
 // 那台设备上有路径（workspace_svc.checkProjectDefaultDevice），不清就会留下一个
 // 谁也写不出来的状态。路径为空的行等于「没配路径」——工作区视图（ProjectMachines、
@@ -1048,7 +1048,7 @@ func (s *syncSvc) GetAvatar(ctx context.Context, userID int64, contentHash strin
 	return &AvatarOutput{ContentHash: a.ContentHash, ContentType: a.ContentType, Content: a.Content}, nil
 }
 
-// PurgeDeviceLocalPaths 删掉某台设备名下全部上报的本机路径记录（R18）：用户在
+// PurgeDeviceLocalPaths 删掉某台设备名下全部上报的本机路径记录：用户在
 // web 端删除（撤销）一台设备的记录时，该设备的这份清单跟着消失，账号级对象
 // （sync_objects）不受影响——它们不属于那台桌面端。
 func (s *syncSvc) PurgeDeviceLocalPaths(ctx context.Context, deviceID int64) error {
@@ -1073,10 +1073,10 @@ var deviceScopedKinds = []string{
 //
 // **必须是墓碑，不能是硬删。** 这些对象的删除要随同步游标传给其它设备；硬删会让
 // 旧副本永远不知道该撤掉自己的路径或 CLI 覆盖，后续一次编辑还会把它重新推回来，
-// 直接违反 R6。落墓碑并分配新版本号之后，删除随正常下行传播到每一端。
+// 删除就被撤销了。落墓碑并分配新版本号之后，删除随正常下行传播到每一端。
 //
-// 空指纹直接返回：它不指代任何一台具体机器（规格 2026-08-21 推翻了「当前这台桌面端
-// 的相对引用」那条读法——空指纹只是「没写运行设备」）。拿它当过滤条件会把账号下每
+// 空指纹直接返回：它不指代任何一台具体机器，
+// 只是「没写运行设备」。拿它当过滤条件会把账号下每
 // 一条没写设备的 CLI 覆盖一次全部落墓碑。
 func (s *syncSvc) PurgeDeviceSyncObjects(ctx context.Context, userID int64, fingerprint string) error {
 	if fingerprint == "" {
@@ -1152,23 +1152,14 @@ func (s *syncSvc) PurgeDeviceSyncObjects(ctx context.Context, userID int64, fing
 	return nil
 }
 
-// ReclaimExpired 是决策 9「超期由服务端与本地各自回收」在服务端的那一半，同时
-// 兑现 R16a 的「无人引用即可回收」。两件事共用同一个 30 天窗口，也共用同一个
-// 时钟：server 是唯一时钟源，桌面端各自的墙钟不参与。
-//
-// 顺序不能反。墓碑先删，被删掉的 Agent 才不会再被算成头像的引用方；反过来先扫
-// 头像，那些正等着超期的 Agent 墓碑还压着，回收的量会少一轮。
-//
-// 两条语句都不带 user_id：它们各自按行归属（墓碑）或按账号相关联（头像）决定去留，
-// 一个账号的回收碰不到另一个账号的行——见两个仓储方法的注释。
 // clampTombstoneInstant 把上行带来的删除时刻夹回 [now-TombstoneWindow, now]。
 //
-// 决策 20 让墓碑携带发起端记下的时刻，信息量确实比 server 现编一个大；但**同一列**
+// 墓碑携带发起端记下的时刻，信息量确实比 server 现编一个大；但**同一列**
 // 同时是 ReclaimExpired 的唯一回收判据（deleted_at < now - 30d，见 ReclaimExpired
 // 与 sync_repo.DeleteTombstonesBefore）。原样落库等于把保留期的裁量权交给桌面端的
 // 墙钟，而 ReclaimExpired 的契约写明「server 是唯一时钟源，桌面端各自的墙钟不参与」：
 //   - 时刻偏早（墙钟落后 30 天，或客户端干脆写 deleted_at: 1）：这条墓碑在下一轮
-//     回收里立刻被删。还没拉到它的离线端把活行推回来时，Push 的 R6 复活守卫
+//     回收里立刻被删。还没拉到它的离线端把活行推回来时，Push 的复活守卫
 //     （existing.IsDeleted()）已经无行可查，整个账号的删除被撤销。
 //   - 时刻偏晚（墙钟在未来）：墓碑永不过期，30 天窗口对它失效。
 //
@@ -1181,6 +1172,14 @@ func clampTombstoneInstant(deletedAt, now int64) int64 {
 	return min(max(deletedAt, now-TombstoneWindow.Milliseconds()), now)
 }
 
+// ReclaimExpired 回收超期墓碑与无人引用的头像。两件事共用同一个 30 天窗口，也共用同一个
+// 时钟：server 是唯一时钟源，桌面端各自的墙钟不参与。
+//
+// 顺序不能反。墓碑先删，被删掉的 Agent 才不会再被算成头像的引用方；反过来先扫
+// 头像，那些正等着超期的 Agent 墓碑还压着，回收的量会少一轮。
+//
+// 两条语句都不带 user_id：它们各自按行归属（墓碑）或按账号相关联（头像）决定去留，
+// 一个账号的回收碰不到另一个账号的行——见两个仓储方法的注释。
 func (s *syncSvc) ReclaimExpired(ctx context.Context) (*ReclaimOutput, error) {
 	cutoff := s.now() - TombstoneWindow.Milliseconds()
 

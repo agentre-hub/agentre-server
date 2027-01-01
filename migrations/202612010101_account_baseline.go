@@ -1,16 +1,8 @@
 package migrations
 
-// accountBaseline 是首发基线之一：账号领域（users、身份、通行密钥、个人 token、设置、
-// 活跃统计）。首发把按时间堆叠的迁移按领域合并成四份（账号、设备、同步、会话），建表语句
-// 就是合并前那份完整迁移链在空库上得到的结果，只删掉了没有代码使用、仅服务旧数据的结构与
-// 只做数据转换的迁移。合并是首发前的一次性例外：此后恢复「只追加、不改已有迁移」。
+// accountBaseline 建账号领域的表：users、身份、通行密钥、个人 token、设置、活跃统计、审计。
 //
-// 本文件在链首，不只是因为按领域排：整个迁移链的第一条语句建 users，而现存库里一定已经有
-// 这张表，于是用旧库启动会在第一步失败，表、数据与迁移记录都不变。基线的建表语句一律不带
-// IF NOT EXISTS——静默跳过会让旧库在更后面的语句上才失败，失败点与原因都对不上。代码不识别
-// 旧库，也不提供转换、清空或重建。
-//
-// 各表的行身份、排序规则与生成列约定（四份基线通用）：
+// 各表的行身份、排序规则与生成列约定（各领域通用）：
 //
 // 每张表的行身份都是一根与业务取值无关的自增 id（见 internal/model/entity 的
 // TestEveryEntityHasAutoIncrementIDPrimaryKey），业务身份走唯一键。每张表只有一个
@@ -67,7 +59,7 @@ var accountBaseline = baseline{
 		// 安全。接入第二种**不**保证邮箱已验证的身份来源时再加回来，届时它要连同真正的
 		// 读取点（拒绝未验证邮箱的那条判断）一起落地，而不是先建一列空着。
 		`
-		CREATE TABLE users (
+		CREATE TABLE IF NOT EXISTS users (
 		  id              bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
 		  email           varchar(320) COLLATE utf8mb4_0900_as_ci NOT NULL,
 		  display_name    varchar(255) NOT NULL DEFAULT '',
@@ -84,7 +76,7 @@ var accountBaseline = baseline{
 		// user_id 是唯一自然键：一个账号至多一行管理员记录。行身份仍由自增 id 承担
 		// （与 user_settings 同一条约定），授予 / 撤销就是插入 / 删除。
 		`
-		CREATE TABLE user_admins (
+		CREATE TABLE IF NOT EXISTS user_admins (
 		  id         bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
 		  user_id    bigint NOT NULL,
 		  createtime bigint NOT NULL DEFAULT 0,
@@ -95,7 +87,7 @@ var accountBaseline = baseline{
 		// 只有一行：id 恒为 1，唯一一次 INSERT IGNORE 决定「第一个建成的账号」是谁。
 		// 席位一旦落定就永远在，这个账号后来被撤销管理员也不会再让给下一个账号。
 		`
-		CREATE TABLE admin_bootstrap (
+		CREATE TABLE IF NOT EXISTS admin_bootstrap (
 		  id         tinyint NOT NULL AUTO_INCREMENT PRIMARY KEY,
 		  user_id    bigint NOT NULL,
 		  createtime bigint NOT NULL DEFAULT 0
@@ -110,7 +102,7 @@ var accountBaseline = baseline{
 		// raw_profile 带上 DEFAULT ('{}')（MySQL 8.0.13+ 的表达式默认值）：让「没有
 		// profile」这件事由 schema 表达一次，而不是在每个写入方各自兜一遍。
 		`
-		CREATE TABLE user_identities (
+		CREATE TABLE IF NOT EXISTS user_identities (
 		  id              bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
 		  user_id         bigint NOT NULL,
 		  provider        varchar(32) COLLATE utf8mb4_0900_bin NOT NULL,
@@ -146,7 +138,7 @@ var accountBaseline = baseline{
 		// (user_id, id) 的联合索引而不是单列 user_id：清单按账号取、按 id 倒序排，联合索引
 		// 让排序直接走索引，不必回表再排。
 		`
-		CREATE TABLE webauthn_credentials (
+		CREATE TABLE IF NOT EXISTS webauthn_credentials (
 		  id               bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
 		  user_id          bigint NOT NULL,
 		  credential_id    varbinary(512) NOT NULL,
@@ -181,7 +173,7 @@ var accountBaseline = baseline{
 		// 三个唯一键之外没有别的索引：解析按 token_hash、管理按 (user_id, name)、列表按 user_id
 		// 走 uk_personal_tokens_user_name 的最左前缀。
 		`
-		CREATE TABLE personal_tokens (
+		CREATE TABLE IF NOT EXISTS personal_tokens (
 		  id                    bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
 		  user_id               bigint NOT NULL,
 		  name                  varchar(64) COLLATE utf8mb4_0900_as_ci NOT NULL,
@@ -220,9 +212,9 @@ var accountBaseline = baseline{
 		//
 		// idx_user_settings_activity_enabled 让 ListEnabledUserIDs 是一次覆盖索引查找：
 		// 只有 uk_user_settings_identity(user_id) 的话，按 activity_stats_enabled 过滤要
-		// 全表扫描（决策 12）。
+		// 全表扫描。
 		`
-		CREATE TABLE user_settings (
+		CREATE TABLE IF NOT EXISTS user_settings (
 		  id                        bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
 		  user_id                   bigint NOT NULL,
 		  activity_stats_enabled    tinyint(1) NOT NULL DEFAULT 0,
@@ -240,10 +232,10 @@ var accountBaseline = baseline{
 		// （runtimesettings.Defaults）。section 是固定的分节名，用 bin 判等，
 		// 「Network」与「network」不能变成同一行。updated_by 是最近一次保存的管理员。
 		//
-		// 改动与审计记录写在同一个事务里（规格 2026-12-03 决策 17），所以这里只需要
+		// 改动与审计记录写在同一个事务里，所以这里只需要
 		// 一行一节的唯一键，没有历史版本表：历史在 admin_audit_logs 的 detail 里。
 		`
-		CREATE TABLE server_settings (
+		CREATE TABLE IF NOT EXISTS server_settings (
 		  id         bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
 		  section    varchar(32) COLLATE utf8mb4_0900_bin NOT NULL,
 		  value      json NOT NULL,
@@ -253,15 +245,15 @@ var accountBaseline = baseline{
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
 		// ── server_key_checks（加密密钥的校验值）──
 		//
-		// 一个加密用途一行，首次使用时写入由主密钥单向算出的校验值（规格 2026-12-03
-		// 「加密密钥」）。库里没有密钥本身，只有这个摘要：启动时拿当前密钥重新算一遍，
+		// 一个加密用途一行，首次使用时写入由主密钥单向算出的校验值。库里没有密钥本身，只有这个摘
+		// 要：启动时拿当前密钥重新算一遍，
 		// 对不上就拒绝启动，避免拿错密钥把已有密文永久锁死。
 		//
 		// purpose 是固定字面量（目前只有 master），用 bin 判等，「Master」不能变成另一行。
 		// check_value 是 hex(HMAC-SHA256(子密钥, "agentre-server/key-check"))，64 个十六
 		// 进制字符；它同样不参与比较以外的用途，bin 判等。
 		`
-		CREATE TABLE server_key_checks (
+		CREATE TABLE IF NOT EXISTS server_key_checks (
 		  id          bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
 		  purpose     varchar(32) COLLATE utf8mb4_0900_bin NOT NULL,
 		  check_value varchar(64) COLLATE utf8mb4_0900_bin NOT NULL,
@@ -296,7 +288,7 @@ var accountBaseline = baseline{
 		// 的标识认成同一个，两个 Agent 的计数并进一个桶——而这是一张只读作统计的表，并错了
 		// 没人会发现。
 		`
-		CREATE TABLE agent_activity_daily (
+		CREATE TABLE IF NOT EXISTS agent_activity_daily (
 		  id               bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
 		  user_id          bigint NOT NULL,
 		  day              char(10) COLLATE utf8mb4_0900_bin NOT NULL,
@@ -317,8 +309,7 @@ var accountBaseline = baseline{
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
 		// ── admin_audit_logs（管理操作审计）──
 		//
-		// 每一次管理员写操作一条，与被审计的改动同一个事务写入：写不进去整个操作失败
-		// （规格 2026-12-03 决策 17）。
+		// 每一次管理员写操作一条，与被审计的改动同一个事务写入：写不进去整个操作失败。
 		//
 		// 刻意没有外键：操作者与对象的**当时**名字、邮箱、名称都抄在这张表里，账号被删之后
 		// 记录仍然读得懂；有外键的话删账号就会卡住，或者级联把审计删掉。
@@ -329,7 +320,7 @@ var accountBaseline = baseline{
 		// 三个索引正好对应清单的三种走法：只按时间倒序翻页、按操作者筛选、按操作类型筛选；
 		// 搜索对象名称/ID 是 LIKE，用不上索引，留在最后过滤。
 		`
-		CREATE TABLE admin_audit_logs (
+		CREATE TABLE IF NOT EXISTS admin_audit_logs (
 		  id          bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
 		  actor_id    bigint NOT NULL,
 		  actor_name  varchar(255) NOT NULL DEFAULT '',
