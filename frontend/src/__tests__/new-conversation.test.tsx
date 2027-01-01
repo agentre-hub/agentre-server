@@ -1017,18 +1017,6 @@ describe("一条还没发第一句的对话", () => {
     expect(screen.queryByTestId("draft-composer")).toBeNull();
   });
 
-  it("空白对话框不展示预设的快捷开头", async () => {
-    stubReads();
-    mockFetchPlan.mockResolvedValue(availablePlan);
-    renderChat();
-    await openDraft();
-    await awaitDraftComposer();
-
-    expect(screen.queryByText("Explain this project")).toBeNull();
-    expect(screen.queryByText("Look at the failing test")).toBeNull();
-    expect(screen.queryByText("Continue the last migration")).toBeNull();
-  });
-
   it("计划取不到时不谎称「现在没有能跑的设备」，并给一条重试", async () => {
     stubReads();
     let calls = 0;

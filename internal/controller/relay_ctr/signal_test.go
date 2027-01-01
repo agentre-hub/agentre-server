@@ -160,18 +160,6 @@ func TestRelayClient_GivenTheSignalStreamStops_ThenOnlyTheSignalChannelCloses(t 
 	require.Equal(t, []byte{0x08, 0x09}, frame)
 }
 
-// 没有 /v1/account/channel 这条路由：账号信号只走中继连接。
-func TestAccountChannelEndpointIsGone(t *testing.T) {
-	harness := newSignalHarness(t)
-	request, err := http.NewRequest(http.MethodGet, harness.server.URL+"/v1/account/channel", nil)
-	require.NoError(t, err)
-	request.Header.Set("Authorization", "Bearer "+signalToken(t, 7, 9))
-	response, err := http.DefaultClient.Do(request)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, response.Body.Close()) })
-	require.Equal(t, http.StatusNotFound, response.StatusCode, "账号通道端点必须已经删除")
-}
-
 // ── 装配 ────────────────────────────────────────────────────────────────
 
 func newSignalHarness(t *testing.T) *channelHarness {

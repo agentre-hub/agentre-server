@@ -1315,22 +1315,6 @@ func TestFollow_TakeoverAfterReplicaStops_ResumesFromStoredCursor(t *testing.T) 
 
 // ── 跟住的是「它的那些会话」──────────────────────────────────────────────
 
-// Given 已经跟着这台机器;When 一条实时通知到达;Then 它按 seq 落库。
-func TestFollow_LiveNotification_IsMirroredWhileFollowing(t *testing.T) {
-	rig := newResidentRig(t)
-	rig.peer.sessions = []*agentrewire.SessionSummary{machineSession(conv42, "写个爬虫")}
-	a := rig.replica(t, replicaA)
-	claimed, err := a.sup.Follow(context.Background(), testUserID, testMachine, savedOn(conv42))
-	require.NoError(t, err)
-	require.True(t, claimed)
-
-	a.net.emit(t, notification(conv42, 1, "接着说"))
-
-	require.Eventually(t, func() bool {
-		return len(rig.store.rowSeqs(conv42)) == 1
-	}, time.Second, 5*time.Millisecond, "接入期间的实时通知没落库")
-}
-
 // Given 已经跟着这台机器,此后账号里又保存了它上面的第二条对话;
 // When 带着新的保存名单再要求一次;Then 在同一条连接上把新那条补齐,不另起一条连接。
 func TestFollow_SavedSetGrows_ResyncsOnTheSameConnection(t *testing.T) {

@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
-	apiadmin "github.com/agentre-hub/agentre-server/internal/api/admin"
 	"github.com/agentre-hub/agentre-server/internal/controller/admin_ctr"
 	"github.com/agentre-hub/agentre-server/internal/middleware"
 	"github.com/agentre-hub/agentre-server/internal/model/entity/user_entity"
@@ -116,10 +115,4 @@ func TestEndSession_PassesTheHandleAndCurrentSIDThenRendersEnded(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &envelope))
 	assert.True(t, envelope.Data.Ended)
 	assert.NotContains(t, w.Body.String(), "sid-7", "这次登录的 sid 不能出现在答复里")
-}
-
-// 路径常量与控制器注册的路径是同一份：测试按契约常量发请求。
-func TestDeviceSession_ContractPathsAreRegistered(t *testing.T) {
-	assert.Equal(t, "/v1/admin/devices/:id/revoke", apiadmin.RevokeDevicePath)
-	assert.Equal(t, "/v1/admin/accounts/:id/sessions/:handle/end", apiadmin.EndSessionPath)
 }

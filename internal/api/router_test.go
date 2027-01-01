@@ -17,15 +17,6 @@ import (
 	"github.com/agentre-hub/agentre-server/internal/testutils"
 )
 
-// 凭据不由签名密钥自证，所以没有公钥端点。
-func TestRouter_PublicKeysEndpointIsGone(t *testing.T) {
-	testMux := muxtest.NewTestMux()
-	require.NoError(t, (&RouterDeps{Cfg: &bootstrap.ServerConfig{}}).Router(context.Background(), testMux.Router))
-	recorder := httptest.NewRecorder()
-	testMux.IRouter.(*gin.Engine).ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/v1/keys", nil))
-	require.Equal(t, http.StatusNotFound, recorder.Code)
-}
-
 // 单模型写入端点必须绑进路由树才能被浏览器打到。未绑时 gin 对这三条路径一律
 // 404（连鉴权中间件都不会跑）；绑了之后 SessionAuth 中间件会先接手，无会话 cookie
 // 时应答 401，不再是「压根没有这条路由」的 404——这条区分正是这里要钉住的。

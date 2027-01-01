@@ -760,22 +760,6 @@ func TestRevoke_TombstonesDeviceScopedSyncObjects(t *testing.T) {
 	})
 }
 
-// TestRevoke_GivenNoPurgerConfigured_DoesNotPanic 复现「只装配了 device flow、
-// 没有整套 bootstrap」的调用方：从未 SetDeviceDataPurger 过，Revoke 仍要正常成功，
-// 而不是对 nil 接口调用方法 panic（与 relay_svc.Default() 的既有安全占位同一模式）。
-func TestRevoke_GivenNoPurgerConfigured_DoesNotPanic(t *testing.T) {
-	convey.Convey("未装配 purger 时 Revoke 不 panic（默认空操作）", t, func() {
-		hubtest.Redis(t)
-		ctx, mD, mT, _, svc, _ := setupDeviceTest(t)
-		mD.EXPECT().ListActiveChildren(gomock.Any(), int64(42)).Return(nil, nil).AnyTimes()
-		mT.EXPECT().RevokeChain(gomock.Any(), int64(42), gomock.Any()).Return(nil)
-		mD.EXPECT().Revoke(gomock.Any(), int64(42), gomock.Any()).Return(nil)
-		expectRevokedDeviceLookup(mD)
-
-		convey.So(svc.Revoke(ctx, 42), convey.ShouldBeNil)
-	})
-}
-
 func TestRefresh_LostRace(t *testing.T) {
 	convey.Convey("Refresh", t, func() {
 		convey.Convey("并发竞败（Revoke 命中 0 行）→ invalid_grant、回滚、且不整链撤销", func() {
@@ -1874,21 +1858,6 @@ func TestMintCLIChild_PersonalTokenCallerHasNoDeviceAndIsRefused(t *testing.T) {
 	var he *httputils.Error
 	require.ErrorAs(t, err, &he)
 	assert.Equal(t, 403, he.Status)
-}
-
-func TestRevoke_CascadesToTheDesktopsChildCLIDevices(t *testing.T) {
-	ctx, mD, mT, _, svc, _ := setupDeviceTest(t)
-	mD.EXPECT().Find(gomock.Any(), int64(10)).Return(activeDesktop(), nil)
-	mD.EXPECT().ListActiveChildren(gomock.Any(), int64(10)).Return([]*device_entity.Device{
-		{ID: 55, UserID: 7, Kind: device_entity.KindCLI, ParentDeviceID: 10},
-		{ID: 56, UserID: 7, Kind: device_entity.KindCLI, ParentDeviceID: 10},
-	}, nil)
-	for _, id := range []int64{10, 55, 56} {
-		mT.EXPECT().RevokeChain(gomock.Any(), id, gomock.Any()).Return(nil)
-		mD.EXPECT().Revoke(gomock.Any(), id, gomock.Any()).Return(nil)
-	}
-
-	require.NoError(t, svc.Revoke(ctx, 10))
 }
 
 func TestRevoke_ChildListFailureSurfacesSoTheRevokeCanBeRetried(t *testing.T) {

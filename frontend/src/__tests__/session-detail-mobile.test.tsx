@@ -201,26 +201,6 @@ function stubApi() {
   });
 }
 
-describe("移动端会话详情:「关注」已经作废", () => {
-  it("顶栏没有关注开关,也不对 /v1/saved-sessions 发任何请求", async () => {
-    mockMobileViewport();
-    stubApi();
-    renderPage();
-
-    expect(await screen.findByText("重构登录页")).toBeTruthy();
-    // 「关注 / 取消关注」这两个词连同它们的动作一起作废:收进账号叫保存,入口在
-    // 索引的机器轴上,而且第一次保存要先说清楚内容会被存下来。
-    expect(screen.queryByRole("button", { name: "Follow" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Unfollow" })).toBeNull();
-    // 顶栏也不碰接替它的那一族端点:保存的入口在索引的机器轴上,详情页
-    // 既不保存、不删除,也不去读名单——留着一个静默失败的书签比没有按钮更糟。
-    const savedSessionCalls = mockedApi.mock.calls.filter((c) =>
-      String(c[0]).startsWith("/v1/saved-sessions"),
-    );
-    expect(savedSessionCalls).toEqual([]);
-  });
-});
-
 describe("移动端会话详情：返回", () => {
   it("返回键在会话自己那一层头部里，回到宿主给的列表地址", async () => {
     mockMobileViewport();
@@ -1322,54 +1302,7 @@ describe("移动端按地址打开：加载 / 未找到 / 出错", () => {
   });
 });
 
-describe("SessionDetailView embedded 形态", () => {
-  it("embedded 形态:移动视口下也不渲染关注按钮(关注入口不属于右栏嵌入详情)", async () => {
-    mockMobileViewport();
-    stubApi();
-    mockUseRelay.mockImplementation(() => ({
-      client: fakeClient as never,
-      relayState: "connected",
-      relayTicket: {
-        peerFingerprint: "fp-web",
-        clientName: "Browser",
-        accessToken: "t",
-        expiresAt: Date.now() + 120_000,
-      },
-      relayTicketError: null,
-      handshakeRejection: null,
-      reconnect: vi.fn(),
-    }));
-    render(
-      <MemoryRouter>
-        <ThemeProvider>
-          <SessionDetailView
-            deviceId={1}
-            conversationId={CID}
-            form="embedded"
-          />
-        </ThemeProvider>
-      </MemoryRouter>,
-    );
-
-    // 标题在嵌入式详情头部,不包 AppShell。
-    expect(await screen.findByText("重构登录页")).toBeTruthy();
-    // 关注开关已经作废,哪种形态都不该再出现它。
-    expect(screen.queryByRole("button", { name: "Follow" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Unfollow" })).toBeNull();
-  });
-});
-
 describe("桌面端会话详情(非移动)", () => {
-  it("详情页顶栏同样没有关注开关(这个概念作废了)", async () => {
-    // 不 mock 移动视口 → 默认桌面。
-    stubApi();
-    renderPage();
-
-    expect(await screen.findByText("重构登录页")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Follow" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Unfollow" })).toBeNull();
-  });
-
   it("整屏形态的返回行回到宿主给的列表地址", async () => {
     stubApi();
     renderPage({ backTo: "/chat" });

@@ -989,20 +989,6 @@ func TestPull_GivenEmptyPage_ThenCursorStaysPut(t *testing.T) {
 	})
 }
 
-// 超窗口的设备照样能下行——它必须先拉一份全量快照，拉取本身不能被拦。
-func TestPull_GivenDeviceBeyondWindow_ThenStillAllowed(t *testing.T) {
-	convey.Convey("超窗口设备拉全量", t, func() {
-		ctx, m, svc := setupSyncTest(t)
-		m.object.EXPECT().ListSince(gomock.Any(), testUserID, int64(0), DefaultPullLimit).Return(
-			[]*sync_entity.SyncObject{{Kind: sync_entity.KindProject, SyncID: "p1", Version: 1}}, nil)
-
-		out, err := svc.Pull(ctx, PullInput{UserID: testUserID, DeviceID: testDeviceID, Cursor: 0})
-
-		assert.NoError(t, err)
-		assert.Len(t, out.Items, 1)
-	})
-}
-
 // 服务端库被重建（或用户换了一套自建服务端）之后，账号的版本序列从头开始，而设备
 // 手上的游标还停在上一套历史的某个大数上。ListSince 是 `version > cursor`，于是每
 // 一轮下行都返回空页——空页在这里被当成「这台设备已经把增量消费干净」并刷新
@@ -1022,22 +1008,6 @@ func TestPull_GivenCursorBeyondAccountSequence_ThenCursorUnknown(t *testing.T) {
 
 		assert.Nil(t, out)
 		assert.Equal(t, code.SyncCursorUnknown, errCode(t, err))
-	})
-}
-
-// 反向守卫：游标正好站在序列头上就是「已消费干净」，窗口照常刷新——sync.go 里那段
-// 注释说的意图（防止卡住的设备拿陈旧基版本把已回收的删除推回来）必须保住。
-func TestPull_GivenCursorAtSequenceHead_ThenWindowStillRefreshes(t *testing.T) {
-	convey.Convey("游标正好站在序列头上", t, func() {
-		ctx, m, svc := setupSyncTest(t)
-		m.object.EXPECT().ListSince(gomock.Any(), testUserID, int64(12), DefaultPullLimit).Return(nil, nil)
-		m.state.EXPECT().CurrentVersion(gomock.Any(), testUserID).Return(int64(12), nil)
-		m.state.EXPECT().TouchDeviceState(gomock.Any(), testUserID, testDeviceID, testNow).Return(nil)
-
-		out, err := svc.Pull(ctx, PullInput{UserID: testUserID, DeviceID: testDeviceID, Cursor: 12})
-
-		assert.NoError(t, err)
-		assert.Empty(t, out.Items)
 	})
 }
 

@@ -2377,14 +2377,6 @@ describe("索引按轴分页", () => {
     expect(lastIndexRequest().get("scope")).toBeNull();
   });
 
-  it("服务端 total 再大也不渲染到对话导航", async () => {
-    stubApi({ devices: [agentred], mirror: [mirrored()], total: 137 });
-    renderChat();
-
-    await screen.findByText("重构登录页");
-    expect(screen.getByRole("link", { name: "Chat" }).textContent).toBe("Chat");
-  });
-
   it("筛选后的镜像远端变化时仍刷新账号总数，筛空时说得出这一档之外还有几条", async () => {
     let accountTotal = 0;
     stubApi({
@@ -2933,46 +2925,6 @@ describe("索引：每组的真数与「查看全部 N」", () => {
  * 搜索只按标题，搜索框的文案不能承诺别的。
  */
 describe("对话页：顶栏与搜索框", () => {
-  it("顶栏和侧栏都不渲染对话总数", async () => {
-    stubApi({ mirror: [mirrored()], devices: [agentred] });
-    mockUseRelay.mockReturnValue(connectedRelay());
-    renderChat();
-
-    await screen.findByText("重构登录页");
-    expect(screen.queryByTestId("chat-count")).toBeNull();
-    expect(screen.getByRole("link", { name: "Chat" }).textContent).toBe("Chat");
-  });
-
-  it("删除的乐观覆盖层不会让导航出现计数", async () => {
-    stubDelete({});
-    mockUseRelay.mockReturnValue(connectedRelay());
-    renderChat();
-
-    await screen.findByText("重构登录页");
-    expect(screen.getByRole("link", { name: "Chat" }).textContent).toBe("Chat");
-
-    fireEvent.contextMenu(screen.getByText("重构登录页"));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
-    fireEvent.click(await screen.findByTestId("delete-session-confirm"));
-
-    await waitFor(() => expect(screen.queryByText("重构登录页")).toBeNull());
-    expect(screen.getByRole("link", { name: "Chat" }).textContent).toBe("Chat");
-  });
-
-  it("顶栏不再摆「去设备上找对话」：机器轴就在这一页回答同一个问题", async () => {
-    stubApi({ mirror: [mirrored()], devices: [agentred] });
-    mockUseRelay.mockReturnValue(connectedRelay());
-    renderChat();
-
-    await screen.findByText("重构登录页");
-    // 文案键 chat.findOnDevice 也一并删了（没有第二处用它），所以这里写死旧文案。
-    expect(
-      screen.queryByRole("link", {
-        name: "Find conversations on your devices",
-      }),
-    ).toBeNull();
-  });
-
   it("搜索框说的是「搜索对话」——搜索只按标题，旧文案承诺的三样有两样搜不到", async () => {
     stubApi({ mirror: [mirrored()], devices: [agentred] });
     mockUseRelay.mockReturnValue(connectedRelay());

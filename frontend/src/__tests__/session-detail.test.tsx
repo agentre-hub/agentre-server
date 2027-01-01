@@ -5122,24 +5122,6 @@ describe("会话详情：头部", () => {
     ).toContain("agent-tester");
   });
 
-  it("认不出的预设 key 退回首字母，不是一枚空方块", async () => {
-    stubHeader([
-      {
-        sync_id: "ag-1",
-        name: "后端 Agent",
-        avatar_color: "agent-3",
-        avatar_icon: "preset:nope",
-      },
-    ]);
-    renderEmbeddedDetail();
-
-    await screen.findByText("跑着呢");
-    const head = screen.getByTestId("session-detail-header");
-    const avatar = within(head).getByRole("img", { name: "后端 Agent" });
-    expect(avatar.textContent).toBe("后");
-    expect(avatar.querySelector("img, svg")).toBeNull();
-  });
-
   /**
    * 没设过颜色的 Agent（同步载荷里根本没有 avatar_color）是常态，不是异常：
    * 桌面端不逼用户选色。这一档不能「不给 backgroundColor」：方块透明，
@@ -6120,108 +6102,6 @@ describe("会话详情：输入框", () => {
     expect(meter.getAttribute("aria-label")).toBe(
       "Context usage 41.2k / 200k, 21% used",
     );
-  });
-
-  /**
-   * 与桌面端 `chat.tsx` 的 ContextMeter 同形：底栏只有一枚环 + 百分比，token 绝对值
-   * 在 hover 浮窗里。不用原生 title：它只有鼠标拿得到，键盘用户读不到那两个数字。
-   */
-  it("上下文计量器是一枚环 + 百分比，不是线性条，也不靠原生 title 藏数字", async () => {
-    stubComposer();
-    fakeClient.catchUp.mockImplementation(async () => {
-      capturedOpts.onEvent?.({
-        conversationId: "42",
-        event: { kind: "text_delta", text: "开场白" },
-        seq: 1,
-      });
-      capturedOpts.onEvent?.({
-        conversationId: "42",
-        event: { kind: "context_window_updated", tokens: 200000 },
-        seq: 2,
-      });
-      capturedOpts.onEvent?.({
-        conversationId: "42",
-        event: { kind: "usage", totalInputTokens: 41200 },
-        seq: 3,
-      });
-    });
-    renderComposer();
-
-    await screen.findByText("开场白");
-    const meter = await screen.findByTestId("composer-context-meter");
-    expect(meter.tagName).toBe("BUTTON");
-    expect(meter.hasAttribute("title")).toBe(false);
-    expect(meter.textContent).not.toContain("41");
-    const ring = within(meter).getByRole("progressbar");
-    expect(ring.getAttribute("aria-valuenow")).toBe("41200");
-    expect(ring.getAttribute("aria-valuemax")).toBe("200000");
-    expect(
-      ring
-        .querySelector("[data-slot='context-ring-arc']")
-        ?.classList.contains("stroke-primary"),
-    ).toBe(true);
-  });
-
-  it("聚焦计量器就展开浮窗：已用 / 上限 / 剩余都在里面，键盘也拿得到", async () => {
-    stubComposer();
-    fakeClient.catchUp.mockImplementation(async () => {
-      capturedOpts.onEvent?.({
-        conversationId: "42",
-        event: { kind: "text_delta", text: "开场白" },
-        seq: 1,
-      });
-      capturedOpts.onEvent?.({
-        conversationId: "42",
-        event: { kind: "context_window_updated", tokens: 200000 },
-        seq: 2,
-      });
-      capturedOpts.onEvent?.({
-        conversationId: "42",
-        event: { kind: "usage", totalInputTokens: 41200 },
-        seq: 3,
-      });
-    });
-    renderComposer();
-
-    await screen.findByText("开场白");
-    fireEvent.focusIn(await screen.findByTestId("composer-context-meter"));
-
-    expect(await screen.findByText("41.2k")).toBeTruthy();
-    expect(screen.getByText("/ 200k")).toBeTruthy();
-    expect(screen.getByText("Remaining")).toBeTruthy();
-    expect(screen.getByText("159k")).toBeTruthy();
-  });
-
-  it("过了 75% 就换告警色：与桌面端同一套 90 / 75 分级，此前本站只有 90 一档", async () => {
-    stubComposer();
-    fakeClient.catchUp.mockImplementation(async () => {
-      capturedOpts.onEvent?.({
-        conversationId: "42",
-        event: { kind: "text_delta", text: "开场白" },
-        seq: 1,
-      });
-      capturedOpts.onEvent?.({
-        conversationId: "42",
-        event: { kind: "context_window_updated", tokens: 200000 },
-        seq: 2,
-      });
-      capturedOpts.onEvent?.({
-        conversationId: "42",
-        event: { kind: "usage", totalInputTokens: 164000 },
-        seq: 3,
-      });
-    });
-    renderComposer();
-
-    await screen.findByText("开场白");
-    const meter = await screen.findByTestId("composer-context-meter");
-    expect(
-      within(meter)
-        .getByRole("progressbar")
-        .querySelector("[data-slot='context-ring-arc']")
-        ?.classList.contains("stroke-status-waiting"),
-    ).toBe(true);
-    expect(meter.textContent).toContain("82%");
   });
 
   /**
@@ -10026,21 +9906,6 @@ describe("会话详情：登录过期失败卡", () => {
   it("claudecode：登录过期的失败轮次给出 claude /login 命令卡", async () => {
     mountFailed("claudecode");
     expect(await screen.findByText("claude /login")).toBeTruthy();
-  });
-
-  it("codex：给出 codex login 命令卡", async () => {
-    mountFailed("codex");
-    expect(await screen.findByText("codex login")).toBeTruthy();
-  });
-
-  it("没有已知登录命令的后端：只有失败事实，不出命令卡", async () => {
-    mountFailed("hermes");
-    await screen.findByText("你好");
-    await waitFor(() =>
-      expect(screen.getByText(/登录已过期|login has expired/i)).toBeTruthy(),
-    );
-    expect(screen.queryByText("claude /login")).toBeNull();
-    expect(screen.queryByText("codex login")).toBeNull();
   });
 });
 

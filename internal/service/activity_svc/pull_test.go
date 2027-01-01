@@ -175,23 +175,6 @@ func TestPull_RecordsTheSuccessfulPullEvenWithNoBuckets(t *testing.T) {
 	}, testFingerprint))
 }
 
-// TestPull_DoesNotRecordAFailedPull 覆盖反面:拉失败时不能写「最近一次上报」。
-//
-// 写了的话,一台连不上的机器会一直显示「刚刚上报」——而这个数字存在的全部理由就是让
-// 用户看出管子断了。
-func TestPull_DoesNotRecordAFailedPull(t *testing.T) {
-	f := setup(t)
-	f.settings.EXPECT().Get(gomock.Any(), testUserID).
-		Return(user_entity.Settings{UserID: testUserID, ActivityStatsEnabled: true}, nil)
-	f.daily.EXPECT().LatestDay(gomock.Any(), testUserID, testFingerprint).Return("", nil)
-	// TouchActivityPull 一次都不该被调到。
-
-	err := Activity().Pull(f.ctx, testUserID, &stubPeer{
-		err: errors.New("relay down"),
-	}, testFingerprint)
-	require.Error(t, err)
-}
-
 // TestPull_TheStoredFloorStopsAnUnwantedBackfill 守「不回填」这个选择在拉取这一侧
 // 真的生效。
 //

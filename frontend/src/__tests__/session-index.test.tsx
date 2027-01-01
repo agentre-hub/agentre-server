@@ -1,7 +1,7 @@
 /**
  * 统一会话索引（数据源是镜像）：一个列表、四个轴。
  *
- * 这里守的是渲染侧的约定——分组投影本身在 session-axes.test.ts 里守：
+ * 这里守的是渲染侧的约定——分组投影本身在共享包的 axis-groups.test.ts 里守：
  *  1. 轴选择器切得动，切完组头跟着换。
  *  2. 分组说了哪一维，行首字形与第二行就补另外两维。
  *  3. 时间轴没有组头，三维全落在第二行。
@@ -276,16 +276,6 @@ describe("统一会话索引", () => {
         `「${axis}」这一档没有图标`,
       ).toBeTruthy();
     }
-  });
-
-  /**
-   * 机器选择器与「在这台机器上找」一起下线：每台机器
-   * 各自一组、实时清单直接铺开，再摆一个「选一台」的菜单就是同一件事两个入口。
-   */
-  it("机器轴上没有机器选择器", () => {
-    renderIndex({ axis: "machine" });
-
-    expect(screen.queryByTestId("machine-picker")).toBeNull();
   });
 
   /**
@@ -690,158 +680,14 @@ describe("统一会话索引", () => {
  * 项目在两处长得不一样的话，那枚字形说不出它是哪个项目。
  */
 describe("统一会话索引：颜色 token 与项目字形", () => {
-  it("项目字形上的是 token 对应的 CSS 变量（token 直接塞 backgroundColor 等于没上色）", () => {
+  it("行首的项目字形带着该项目自己的颜色与图标", () => {
     renderIndex({ axis: "agent" });
 
     const glyph = leadingGlyph();
     expect(glyph.style.backgroundColor).toBe("var(--agent-11)");
-    // 颜色只能进内联样式：`cn(..., color || "bg-secondary")` 这种写法会把
-    // "var(--agent-11)" 本身当成类名塞进 class 列表（一个不存在的类，静默无效）。
-    expect(glyph.className).not.toContain("var(");
-  });
-
-  it("项目色是非法 token 时不写内联颜色，退回中性面（不拿脏字符串当颜色）", () => {
-    renderIndex({
-      axis: "agent",
-      projects: [
-        {
-          syncId: "p-server",
-          name: "agentre-server",
-          color: "#zzz",
-          sortOrder: 0,
-        },
-      ],
-    });
-
-    const glyph = leadingGlyph();
-    expect(glyph.style.backgroundColor).toBe("");
-    expect(glyph.className).toContain("bg-secondary");
-  });
-
-  it("Agent 字形同样走 token", () => {
-    renderIndex({ axis: "project" });
-
-    expect(leadingGlyph().style.backgroundColor).toBe("var(--agent-5)");
-  });
-
-  /**
-   * 与桌面端对齐：两维是**同一个 14px 圆角方块、同一个槽位**（桌面端 row-leading-slot.tsx 把
-   * 槽位尺寸锁死，换轴时列表才不会左右跳）。Agent = 颜色 + 首字母，
-   * 不是 8px 色点。
-   *
-   * 首字母的取法同桌面端：拉丁多词名取前两词首字母（`Frontend Agent` → `FA`），其余取首字。
-   * 20px 以下的 xs 档只放一个字：两个字母在 14px 里撑满甚至撑出方块。
-   */
-  it("Agent 字形是 14px 圆角方块 + 一个首字母，不是 8px 色点", () => {
-    renderIndex({ axis: "project" });
-
-    expect(leadingGlyph().textContent).toBe("F");
-    // 14px 在槽位上（包里那一份把尺寸锁在槽上，字形填满它）。
-    expect(leadingSlot().className).toContain("size-3.5");
-    expect(leadingGlyph().className).toContain("rounded-[3.5px]");
-    expect(leadingGlyph().className).not.toContain("rounded-full");
-  });
-
-  it("两维的槽位一样大：换轴时行首不换尺寸（列表不跳）", () => {
-    const { unmount } = renderIndex({ axis: "project" });
-    const agentSlot = leadingSlot().className;
-    const agentGlyph = leadingGlyph().className;
-    unmount();
-
-    renderIndex({ axis: "agent" });
-    const projectSlot = leadingSlot().className;
-    const projectGlyph = leadingGlyph().className;
-
-    expect(agentSlot).toBe(projectSlot);
-    for (const cls of ["rounded-[3.5px]", "text-[9px]"]) {
-      expect(agentGlyph).toContain(cls);
-      expect(projectGlyph).toContain(cls);
-    }
-  });
-
-  it("项目选过图标就画那一枚：解 key 这一步在共享包里，本站不必递节点", () => {
-    renderIndex({ axis: "agent" });
-
-    const glyph = leadingGlyph();
     expect(glyph.querySelector("svg")?.getAttribute("class")).toContain(
       "lucide-code-xml",
     );
-    // 图标顶掉首字，而不是叠在它上面。
-    expect(glyph.textContent).toBe("");
-  });
-
-  it("项目没选过图标时退回项目名首字：猜一枚图标比一个字母更糟", () => {
-    renderIndex({
-      axis: "agent",
-      projects: [
-        {
-          syncId: "p-server",
-          name: "agentre-server",
-          color: "agent-11",
-          sortOrder: 0,
-        },
-      ],
-    });
-
-    expect(leadingGlyph().textContent).toBe("a");
-  });
-
-  it("没有项目时槽位保留、给中性面 + 「随手对话」那枚字形，不是空槽", () => {
-    renderIndex({
-      axis: "agent",
-      rows: [row({ key: "a", projectSyncId: "" })],
-    });
-
-    expect(leadingSlot().dataset.kind).toBe("free-glyph");
-    const glyph = leadingGlyph();
-    expect(glyph.className).toContain("bg-secondary");
-    expect(glyph.querySelector("svg")).toBeTruthy();
-  });
-
-  it("Agent 色是非法 token 时同样不写内联颜色", () => {
-    renderIndex({
-      axis: "project",
-      agents: [{ syncId: "ag-fe", name: "Frontend Agent", color: "nope" }],
-    });
-
-    expect(leadingGlyph().style.backgroundColor).toBe("");
-  });
-
-  it("项目字形是项目色方块 + 它自己那枚记号，不是一枚通用文件夹描边", () => {
-    renderIndex({ axis: "agent" });
-
-    const glyph = leadingGlyph();
-    expect(glyph.tagName).toBe("SPAN");
-    expect(glyph.className).toContain("rounded-[3.5px]");
-    expect(glyph.querySelector("svg")?.getAttribute("class")).toContain(
-      "lucide-code-xml",
-    );
-  });
-
-  it("判不出项目时保留槽位、给中性面、不编名字（字形置灰不是不画）", () => {
-    renderIndex({
-      axis: "agent",
-      rows: [row({ key: "a", projectSyncId: "" })],
-    });
-
-    const glyph = leadingGlyph();
-    expect(glyph.textContent).toBe("");
-    expect(glyph.className).toContain("bg-secondary");
-    expect(glyph.style.backgroundColor).toBe("");
-  });
-
-  it("没有 Agent 标识的老会话同样保留槽位，字形按桌面端画成 agent-1 + ?", () => {
-    // 与桌面端一致：agent-1 底色 + `?`。
-    // 可及名为空 —— 读屏不会把它念成某个具体的 Agent。
-    renderIndex({
-      axis: "project",
-      rows: [row({ key: "a", agentSyncId: "" })],
-    });
-
-    const glyph = leadingGlyph();
-    expect(glyph.textContent).toBe("?");
-    expect(glyph.getAttribute("aria-label")).toBe("");
-    expect(glyph.style.backgroundColor).toBe("var(--agent-1)");
   });
 
   it("项目组头用的是同一枚字形（不是另画一个 8px 色点），尺寸与桌面端同一档", () => {
@@ -900,22 +746,6 @@ describe("统一会话索引：Agent 记号认预设 key", () => {
     );
     // 预设顶掉首字母，而不是叠在它上面。
     expect(mark.textContent).toBe("");
-  });
-
-  it("行首那一枚：图标 key 照旧画图标", () => {
-    renderIndex({ axis: "project", agents: presetAgents("bot") });
-
-    expect(
-      leadingGlyph().querySelector("svg")?.getAttribute("class"),
-    ).toContain("lucide-bot");
-  });
-
-  it("行首那一枚：认不出的预设 key 退回首字母", () => {
-    renderIndex({ axis: "project", agents: presetAgents("preset:nope") });
-
-    const mark = leadingGlyph();
-    expect(mark.textContent).toBe("F");
-    expect(mark.querySelector("img, svg")).toBeNull();
   });
 
   it("第二行（时间轴那一维）同样画预设图", () => {

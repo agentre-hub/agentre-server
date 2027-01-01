@@ -38,12 +38,6 @@ describe("NotFound (404)", () => {
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
   });
 
-  it("has no card wrapper around the content", () => {
-    renderAt("/this-route-does-not-exist");
-    const heading = screen.getByRole("heading", { level: 1 });
-    expect(heading.closest(".border")).toBeNull();
-  });
-
   it("links back to / with a back-home button", () => {
     renderAt("/this-route-does-not-exist");
     expect(

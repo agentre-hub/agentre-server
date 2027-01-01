@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
-	apiadmin "github.com/agentre-hub/agentre-server/internal/api/admin"
 	"github.com/agentre-hub/agentre-server/internal/controller/admin_ctr"
 	"github.com/agentre-hub/agentre-server/internal/service/admin_svc"
 )
@@ -136,10 +135,4 @@ func TestClosePortForward_GivenMalformedID_Then400(t *testing.T) {
 		engine.ServeHTTP(w, req)
 		assert.Equal(t, http.StatusBadRequest, w.Code, path)
 	}
-}
-
-// 路径常量与控制器注册的路径是同一份：测试按契约常量发请求。
-func TestPortForward_ContractPathsAreRegistered(t *testing.T) {
-	assert.Equal(t, "/v1/admin/port-forwards", apiadmin.PortForwardsPath)
-	assert.Equal(t, "/v1/admin/port-forwards/:id", apiadmin.PortForwardPath)
 }

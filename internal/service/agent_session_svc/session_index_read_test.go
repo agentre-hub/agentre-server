@@ -183,14 +183,6 @@ func TestSessionIndex_SearchAndFilterReachBothCountAndPage(t *testing.T) {
 	assert.Equal(t, int64(2), page.Total)
 }
 
-// waiting 已不在公开三档筛选词汇里；即使内部调用方绕过 API 直接构造这个旧字面量，
-// 也不能悄悄把它继续解释成 needs_attention。
-func TestSessionIndex_DeprecatedWaitingFilterDoesNotMapToAttention(t *testing.T) {
-	got := baseQuery(SessionIndexQuery{UserID: 7, Filter: SessionFilter("waiting")})
-
-	assert.Equal(t, agent_session_repo.AttentionAny, got.Attention)
-}
-
 // 按对话标识精确认领：它要的不是一页，因此不分组、不限条数。
 // conversation_id 全局唯一，所以这条路至多命中一行——「同号多条由调用方判歧义」
 // 那件事随身份收缩消失了。

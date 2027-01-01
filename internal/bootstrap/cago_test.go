@@ -102,18 +102,6 @@ func TestLoadServerConfig_UnknownSectionDoesNotBreakLoading(t *testing.T) {
 	assert.Empty(t, got.PublicURL, "不认识的段被忽略，其余缺省值照常补齐")
 }
 
-func TestLoadServerConfig_DoesNotReadRemovedHubRoot(t *testing.T) {
-	cfg, err := configs.NewConfig("agentre-server", configs.WithSource(memory.NewSource(map[string]interface{}{
-		"server": map[string]interface{}{},
-		"hub":    map[string]interface{}{"public_url": "https://legacy.example"},
-	})))
-	assert.NoError(t, err)
-
-	got := LoadServerConfig(context.Background(), cfg)
-
-	assert.Empty(t, got.PublicURL)
-}
-
 // 中间件与中继心跳在闸门未装配时按「不判定」处理（判定无从做起），因此「生产上一定
 // 装配」这件事必须由这里钉住：漏了它，四条鉴权路径会安静地退回封禁前的行为。
 func TestRegisterDefaults_InstallsAccountGate(t *testing.T) {

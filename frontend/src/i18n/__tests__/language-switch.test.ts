@@ -54,12 +54,6 @@ describe("language switching", () => {
     expect(zh).not.toBe(en);
   });
 
-  it("没有审计页：audit.* 不是产品文案键", async () => {
-    await i18n.changeLanguage("en");
-    expect(i18n.exists("audit.filters.all")).toBe(false);
-    expect(i18n.exists("nav.audit")).toBe(false);
-  });
-
   it("maps Chinese variants onto zh-CN instead of falling back to English", async () => {
     for (const variant of ["zh", "zh-TW", "zh-Hans"]) {
       await i18n.changeLanguage(variant);

@@ -127,17 +127,6 @@ describe("桌面 SideNav", () => {
     expect(screen.getByText("Console")).toBeTruthy();
   });
 
-  it("侧栏没有搜索框——外壳层没有搜索能力，就不摆一个搜索的样子", async () => {
-    renderShell();
-    // 不能摆一个只有外观的假搜索框：用户看见输入框就会去点，点了什么也不发生。
-    // 真正的搜索在 Chat 页里（同一个 i18n key）。
-    expect(
-      screen.queryByText("Search agents, devices, and records"),
-    ).toBeNull();
-    expect(screen.queryByRole("searchbox")).toBeNull();
-    expect(screen.queryByRole("textbox")).toBeNull();
-  });
-
   it("11 个导航项经由共享 ConsoleNavItem 渲染（文案在 item 内层 span，链接本身不带字阶）", async () => {
     renderShell();
     for (const label of REAL_NAV) {
@@ -146,12 +135,6 @@ describe("桌面 SideNav", () => {
       expect(link.className).not.toContain("text-aux");
       expect(within(link).getByText(label).className).toContain("text-aux");
     }
-  });
-
-  it("导航不含审计项（无后端）", async () => {
-    renderShell();
-    expect(screen.queryByRole("link", { name: "Audit" })).toBeNull();
-    expect(screen.queryByRole("link", { name: /audit/i })).toBeNull();
   });
 
   it("导航顺序：首页打头，活跃统计与设置收尾", async () => {

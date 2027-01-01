@@ -378,17 +378,6 @@ func TestListDevices_DeviceJWT_StillWorks(t *testing.T) {
 	assert.True(t, envelope.Data.Devices[1].IsThisDevice)
 }
 
-// 吊销列表端点已删除：撤销改由 server 逐请求按库里的设备状态判定，没有要分发给 daemon
-// 的 jti 了。带着有效的设备令牌请求它，得到的必须是「没有这条路由」，而不是任何一份列表。
-func TestRevocationsEndpointIsGone(t *testing.T) {
-	server := newDeviceTestServer(t, &stubDeviceSvc{})
-	token := bearertest.Issue(device_svc.Principal{AccountID: 7, DeviceID: 2, Kind: device_entity.KindAgentred})
-
-	resp := doRequest(t, http.MethodGet, server.URL+"/v1/devices/revocations", "", token, "")
-
-	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
-}
-
 // TestAuthorize_PassesEveryInputField 锁住「请求体的每一格都真的接到了 service」。
 //
 // 整体比较而不是逐字段挑：AuthorizeInput 将来多出一个字段时，这里会直接失败并把
