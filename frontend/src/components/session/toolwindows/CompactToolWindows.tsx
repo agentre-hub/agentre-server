@@ -30,7 +30,12 @@ export function CompactToolWindows({
   const window = windows.find((w) => w.id === screen);
   const isApp = (w: ToolWindowDefinition) => w.id.startsWith(APP_WINDOW_PREFIX);
   // iOS 弹键盘时 dvh 不缩，只把可视区往上推：窗口对齐到键盘以上那一块。
-  const viewport = useKeyboardViewport();
+  // 键盘上方的系统工具条也让开，终端的按键行贴着底边。
+  const keyboard = useKeyboardViewport();
+  const viewport = keyboard && {
+    height: keyboard.height - keyboard.covered,
+    top: keyboard.top,
+  };
   return (
     <>
       {window ? (

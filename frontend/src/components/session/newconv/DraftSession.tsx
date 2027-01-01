@@ -56,6 +56,7 @@ import SessionReasoningEffortControl from "@/components/session/SessionReasoning
 import Transcript from "@/components/session/Transcript";
 import { pendingUserMessage } from "@/components/session/transcriptFrame";
 import { useSessionCLIModel } from "@/components/session/useSessionCLIModel";
+import { ComposerFallback } from "@/components/session/ComposerFallback";
 import { useSessionComposerModule } from "@/components/session/useSessionComposerModule";
 import { useAccountChannel } from "@/hooks/use-account-channel";
 import { useAliveEffect } from "@/hooks/use-alive-effect";
@@ -195,7 +196,8 @@ export function DraftSession({
     (draft: Draft) => setHasDraft(!isEmptyDraft(draft)),
     [],
   );
-  const composerModule = useSessionComposerModule();
+  const { module: composerModule, failed: composerFailed } =
+    useSessionComposerModule();
   /*
     输入框那一块是晚到的。到的时候人若已经在搜索框里打字，或打开了一个选择层，就不去
     抢焦点（选择层失焦会被关掉）。看和放在同一刻做：编辑器自己的自动聚焦晚一两帧，那
@@ -1089,7 +1091,7 @@ export function DraftSession({
               {!oneRow && chipSlot ? createPortal(chips, chipSlot) : null}
               {/* 与会话详情**同一个**输入框组件：第一句和第二句是同一件事。backendType
                   来自挑中的那一档：斜杠命令菜单按它过滤。 */}
-              {composerModule && (
+              {composerModule ? (
                 <composerModule.default
                   backendType={chosen?.runtime}
                   // Skill 补全按这次挑出来的那台机器问，换一台就重问。
@@ -1167,6 +1169,8 @@ export function DraftSession({
                     ) : undefined
                   }
                 />
+              ) : (
+                <ComposerFallback failed={composerFailed} />
               )}
               {planError ? (
                 // 取不到计划：这条 effect 只在入参变化时重跑，重试是唯一的就地出路。

@@ -14,7 +14,8 @@
  */
 const ZOOM_LOCK_KEYS = ["maximum-scale=1", "user-scalable=no"] as const;
 
-function isStandalone(win: Window): boolean {
+/** 是不是从主屏幕打开的独立窗口。 */
+export function isStandalone(win: Window): boolean {
   const legacy = (win.navigator as Navigator & { standalone?: boolean })
     .standalone;
   return (

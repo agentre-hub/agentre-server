@@ -1370,6 +1370,8 @@ so there is no 「加载中…」 flash followed by a blank. After 8 s it adds
 before first paint so the shell is in the right scheme. A code-split page whose chunk
 fails to load (`lazyPage`) renders 「页面没加载出来 · 重新加载」 in place instead of an
 empty viewport; reloading picks up the shell the worker has stored meanwhile.
+The composer is its own chunk, warmed together with the chat page; `ComposerFallback` holds
+its place while it loads and says 「输入框没加载出来 · 重新加载」 when it fails.
 A page that throws while rendering is caught where `RequireAuth` returns it: the fallback
 draws its own `AppShell` (each page's shell dies with the page), says the page ran into an
 error, keeps the raw error in a collapsed detail, and clears when the address changes. A
@@ -1425,8 +1427,13 @@ left the bottom safe-area gap between the composer and the keyboard. `useKeyboar
 zoom is not a keyboard), and `AppShell` then sets the root's inline `height`/`top` to that
 area and marks it `data-keyboard="open"`. The root stays `fixed inset-x-0`, so the top-edge
 check above still holds. Bottom insets that only exist to clear the home indicator drop out
-under `group-data-[keyboard=open]/shell:` (the immersive `main`, the composer band). jsdom
-can only pin this with a fake `visualViewport`; confirm a change here by focusing the composer
+under `group-data-[keyboard=open]/shell:` (the immersive `main`, the composer band). In an
+installed app on an iPhone, iOS 26 and later float the system form bar (∧ ∨ ✓) over the page
+just above the keyboard, the page cannot turn it off, and the visual viewport does not
+exclude it. The hook reports the covered strip as `covered` (58px, measured from a
+screenshot: no API exposes it); the content sheet pads its bottom by that much and the phone
+tool window shortens by it. A Safari tab already excludes the bar, so nothing is added there.
+jsdom can only pin this with a fake `visualViewport`; confirm a change here by focusing the composer
 in an installed app on an iPhone.
 
 `sw.js` and the inline scripts of `offline.html` and `index.html` are tested by running

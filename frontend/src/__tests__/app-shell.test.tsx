@@ -930,6 +930,60 @@ describe("软键盘：外壳跟着 visualViewport 走", () => {
     );
   });
 
+  /**
+   * iOS 26 起键盘上方那条 ∧ ∨ ✓ 浮在网页上。主屏幕 App 里 visualViewport 只扣键盘、不扣
+   * 它，贴底的输入框会被盖住；Safari 标签页与更早的系统已经扣掉了，不能再让一次。
+   */
+  describe("键盘上方的系统工具条", () => {
+    const IPHONE =
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
+    const ANDROID =
+      "Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36";
+
+    function device({ ua = IPHONE, standalone = true, ios26 = true }) {
+      vi.spyOn(navigator, "userAgent", "get").mockReturnValue(ua);
+      Object.defineProperty(navigator, "standalone", {
+        configurable: true,
+        value: standalone,
+      });
+      vi.stubGlobal("CSS", { supports: () => ios26 });
+    }
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+      Reflect.deleteProperty(navigator, "standalone");
+    });
+
+    const sheetPadding = () =>
+      screen.getByTestId("app-sheet").style.paddingBottom;
+
+    it("iPhone 主屏幕 App：键盘弹着时内容让开 58px，收起后复原", () => {
+      device({});
+      renderShell(<AppShell immersive>page content</AppShell>);
+      expect(sheetPadding()).toBe("");
+
+      move(400, 300);
+      // 外壳仍铺到键盘上沿：工具条是半透明的，底下要是同一张纸。
+      expect(screen.getByTestId("app-shell").style.height).toBe("400px");
+      expect(sheetPadding()).toBe("58px");
+
+      move(768, 0);
+      expect(sheetPadding()).toBe("");
+    });
+
+    it.each([
+      ["Safari 标签页", { standalone: false }],
+      ["iOS 26 之前", { ios26: false }],
+      ["安卓", { ua: ANDROID }],
+    ])("%s：不让", (_, where) => {
+      device(where);
+      renderShell(<AppShell immersive>page content</AppShell>);
+      move(400, 300);
+      expect(screen.getByTestId("app-shell").style.height).toBe("400px");
+      expect(sheetPadding()).toBe("");
+    });
+  });
+
   it("没有 visualViewport 的浏览器照旧渲染", () => {
     delete (window as { visualViewport?: unknown }).visualViewport;
     renderShell(<AppShell immersive>page content</AppShell>);

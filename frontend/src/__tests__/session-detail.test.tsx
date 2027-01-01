@@ -3206,7 +3206,8 @@ describe("会话详情：切到另一台机器那一瞬不摆旧机器的状态"
     const pendingDev2 = new Promise((r) => {
       resolveDev2 = r;
     });
-    let deviceCalls = 0;
+    // 按「切过去了没有」答，不按第几次：输入框自己也要取设备清单（@ 提及）。
+    let switched = false;
     mockedApi.mockImplementation(async (path: string) => {
       if (path === "/v1/workspace/agents") return { agents: [] };
       if (path.startsWith("/v1/agent-sessions?"))
@@ -3214,8 +3215,7 @@ describe("会话详情：切到另一台机器那一瞬不摆旧机器的状态"
       if (path.startsWith("/v1/agent-sessions/transcript"))
         return { frames: [], cursor: 0, has_more: false };
       if (path !== "/v1/devices") throw new Error("unexpected: " + path);
-      deviceCalls += 1;
-      return deviceCalls === 1 ? { devices: [dev1] } : pendingDev2;
+      return switched ? pendingDev2 : { devices: [dev1] };
     });
     mockUseRelay.mockImplementation((target, opts) => {
       capturedOpts = opts ?? {};
@@ -3239,6 +3239,7 @@ describe("会话详情：切到另一台机器那一瞬不摆旧机器的状态"
     await waitFor(() => expect(bannerStatus()).toBe("machineOffline"));
 
     // 切到机器 B 上的另一条对话：B 在不在线还没问回来。
+    switched = true;
     rerender(ui(2, "43"));
     expect(bannerStatus()).not.toBe("machineOffline");
     expect(screen.queryByText(/机器A/)).toBeNull();

@@ -97,7 +97,8 @@
   "compose": {
     "readonly": "只读",
     "waitingFor": "{{machine}} 回来后可以继续发消息",
-    "waitingForUnknown": "跑这条对话的那台机器回来后可以继续发消息"
+    "waitingForUnknown": "跑这条对话的那台机器回来后可以继续发消息",
+    "loadFailed": "输入框没加载出来"
   },
   "historyUnavailableOffline": "账号里没有这条对话的历史，所以它所在的机器不在线时读不到它。",
   "breadcrumb": {

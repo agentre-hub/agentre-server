@@ -37,6 +37,7 @@ import ComingSoon from "./pages/ComingSoon";
 import { HOME_PATH, STATS_PATH } from "./components/console/navDestinations";
 import { useIsMobile } from "./components/use-is-mobile";
 import RequireAuth from "./components/RequireAuth";
+import { preloadSessionComposer } from "./components/session/useSessionComposerModule";
 import { lazyPage, warmPages } from "./lib/lazyPage";
 
 // 对话页背后是整套转录渲染，切出入口 chunk（见 lazyPage）。导出是给
@@ -76,7 +77,12 @@ export default function App() {
 
   // 切出去的对话页趁空闲先取回来：不预热的话，第一次从别的页切到 /chat 要等
   // ~308 KB（gzip）下完才有第一帧，而那一帧空的是整个视口（见 warmPages）。
-  useEffect(() => warmPages([ChatPage]), []);
+  // 输入框是另一块分包，同一趟取回来：打开新对话时它就在，也不会等到换了版本才去取
+  // 那份已经不在的旧分包。
+  useEffect(
+    () => warmPages([ChatPage, { preload: preloadSessionComposer }]),
+    [],
+  );
 
   return (
     // 触屏档（菜单行 44px、按钮按下加深、对话框关闭回焦点）只在手机形态打开，

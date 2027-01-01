@@ -58,9 +58,9 @@ vi.mock("@/lib/relayTicket", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/relayTicket")>();
   return { ...actual, ensureRelayTicket: vi.fn() };
 });
-// 输入框那一 chunk 照真的加载；要演「慢网络下它晚到」时用这道闸压住。
+// 输入框那一 chunk 照真的加载；要演「慢网络下它晚到」「没取到」时用这道闸压住。
 const { composerGate } = vi.hoisted(() => ({
-  composerGate: { wait: null as Promise<void> | null },
+  composerGate: { wait: null as Promise<void> | null, failed: false },
 }));
 vi.mock(
   "@/components/session/useSessionComposerModule",
@@ -71,12 +71,13 @@ vi.mock(
       >();
     return {
       useSessionComposerModule: () => {
-        const mod = actual.useSessionComposerModule();
+        const real = actual.useSessionComposerModule();
         const [open, setOpen] = useState(composerGate.wait === null);
         useEffect(() => {
           void composerGate.wait?.then(() => setOpen(true));
         }, []);
-        return open ? mod : null;
+        if (composerGate.failed) return { module: null, failed: true };
+        return open ? real : { module: null, failed: false };
       },
     };
   },
@@ -397,6 +398,7 @@ function phone() {
 
 beforeEach(async () => {
   composerGate.wait = null;
+  composerGate.failed = false;
   await i18n.changeLanguage("en");
   localStorage.clear();
   agentsReply = () => ({ agents });
@@ -442,6 +444,25 @@ describe("打开就能写", () => {
     expect((await agentChip()).textContent).toContain("Backend Agent");
     expect((await projectChip()).textContent).toContain("No project");
     await waitFor(() => expect(document.activeElement).toBe(editable()));
+  });
+
+  it("输入框还在路上：原位摆占位条，不空着", async () => {
+    composerGate.wait = new Promise(() => {});
+    phone();
+    renderAt("/chat?compose=1");
+
+    expect(await screen.findByTestId("composer-loading")).toBeTruthy();
+  });
+
+  it("输入框没取到：原位说清楚并给「重新加载」，选择按钮照旧", async () => {
+    composerGate.failed = true;
+    phone();
+    renderAt("/chat?compose=1");
+
+    await agentChip();
+    const notice = screen.getByRole("alert");
+    expect(notice.textContent).toContain("The message box didn't load");
+    expect(within(notice).getByRole("button", { name: "Reload" })).toBeTruthy();
   });
 
   describe("输入框晚到时不抢焦点", () => {
@@ -504,13 +525,18 @@ describe("打开就能写", () => {
   it("沿用本设备上次发出时的 Agent 与项目；记着的已经不在时跳到下一条规则", async () => {
     recordRecentCombo({ agentId: "agent-2", projectId: "proj-root" });
     const first = renderAt();
-    expect((await agentChip()).textContent).toContain("Docs Agent");
+    // 选择按钮可能比名单先到：等它写上名字。
+    await waitFor(async () =>
+      expect((await agentChip()).textContent).toContain("Docs Agent"),
+    );
     expect((await projectChip()).textContent).toContain("server");
     first.unmount();
 
     recordRecentCombo({ agentId: "agent-gone", projectId: "proj-root" });
     renderAt();
-    expect((await agentChip()).textContent).toContain("Backend Agent");
+    await waitFor(async () =>
+      expect((await agentChip()).textContent).toContain("Backend Agent"),
+    );
     expect((await projectChip()).textContent).toContain("No project");
   });
 

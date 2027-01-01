@@ -771,6 +771,16 @@ describe("占满一屏的窗口", () => {
     act(() => listeners.forEach((l) => l()));
     expect(info.style.height).toBe("420px");
     expect(info.style.top).toBe("40px");
+    // iPhone 主屏幕 App：键盘上方那条系统工具条浮在窗口上，再让开它的高度。
+    vi.stubGlobal("CSS", { supports: () => true });
+    vi.stubGlobal("navigator", {
+      userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X)",
+      standalone: true,
+    });
+    act(() => listeners.forEach((l) => l()));
+    expect(info.style.height).toBe("362px");
+    vi.unstubAllGlobals();
+    vi.stubGlobal("visualViewport", vv);
     Object.assign(vv, { height: 768, offsetTop: 0 });
     act(() => listeners.forEach((l) => l()));
     expect(info.style.height).toBe("");

@@ -23,6 +23,7 @@ import { computeContextUsage, formatRelativeTime } from "@/lib/sessionView";
 import { useIsMobile } from "@/components/use-is-mobile";
 import { usePutBackUndelivered } from "@/components/session/useSteerQueue";
 import { TranscriptSessionId } from "@/components/session/transcriptFrame";
+import { ComposerFallback } from "@/components/session/ComposerFallback";
 import { useSessionComposerModule } from "@/components/session/useSessionComposerModule";
 
 import type { PermissionModeMeta } from "@/lib/backendCapabilities";
@@ -246,7 +247,8 @@ export default function SessionComposerBand({
   connectionReplacing = false,
 }: SessionComposerBandProps) {
   const { t, i18n } = useTranslation();
-  const composerModule = useSessionComposerModule();
+  const { module: composerModule, failed: composerFailed } =
+    useSessionComposerModule();
   // 手机：输入框走触屏档，只读条带「查看设备」的出口。
   const isMobile = useIsMobile();
 
@@ -485,10 +487,7 @@ export default function SessionComposerBand({
             }
           />
         ) : (
-          <div
-            aria-hidden="true"
-            className="h-[86px] rounded-lg bg-field-fill"
-          />
+          <ComposerFallback failed={composerFailed} />
         )}
       </div>
     </div>

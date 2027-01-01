@@ -231,7 +231,9 @@ export default function SessionComposer({
   // 键盘没弹（或桌面）时不传，沿用包的默认上限。
   const keyboard = useKeyboardViewport();
   const maxHeight =
-    touch && keyboard ? Math.floor(keyboard.height / 3) : undefined;
+    touch && keyboard
+      ? Math.floor((keyboard.height - keyboard.covered) / 3)
+      : undefined;
   const contextDraftKey = useDraftKey();
   const draftKey = draftKeyProp ?? contextDraftKey;
   // 草稿要够得着输入框的句柄，而宿主那只是可选的：自己持有一只，再把它同步给宿主。

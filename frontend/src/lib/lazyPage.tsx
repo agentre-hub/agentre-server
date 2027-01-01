@@ -2,6 +2,7 @@ import { useEffect, useState, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ReloadNotice } from "@/components/ReloadNotice";
+import { lazyModule } from "@/lib/lazyModule";
 
 type PageModule = { default: ComponentType };
 
@@ -29,43 +30,15 @@ export type PreloadablePage = ComponentType & { preload: () => Promise<void> };
  * 那一下靠 `preload()` 抹平——见 `warmPages`。
  */
 export function lazyPage(load: () => Promise<PageModule>): PreloadablePage {
-  let loaded: PageModule | null = null;
-  // 预热与渲染可能同时想要这份模块，谁先来谁发起，另一个搭同一趟车。
-  let inflight: Promise<PageModule | null> | null = null;
-
-  /**
-   * 取一次模块，取不到给 `null`。
-   *
-   * 失败在这里就收敛掉，不往外抛：两个调用方对「没取到」的答复是同一个「那就先不
-   * 画」——渲染那一支维持空页等下一次挂载，预热那一支本就是白赚的。留着这条拒绝，
-   * 就要在两处各写一遍同样的 catch，漏掉哪一处都会变成用户什么都没做却冒出来的
-   * 未处理拒绝。
-   *
-   * 失败也不进缓存：chunk 没拉到多半是网络抖动或刚好撞上换版本，把那次结果留着，
-   * 之后每一次进这一页都会搭上它、永远等不到模块。
-   */
-  function fetchOnce(): Promise<PageModule | null> {
-    if (loaded) return Promise.resolve(loaded);
-    inflight ??= load().then(
-      (m) => {
-        loaded = m;
-        return m;
-      },
-      () => {
-        inflight = null;
-        return null;
-      },
-    );
-    return inflight;
-  }
+  const page = lazyModule(load);
 
   function LazyPage() {
-    const [mod, setMod] = useState<PageModule | null>(loaded);
+    const [mod, setMod] = useState(page.current);
     const [failed, setFailed] = useState(false);
     useEffect(() => {
-      if (loaded) return;
+      if (page.current()) return;
       let alive = true;
-      void fetchOnce().then((m) => {
+      void page.fetch().then((m) => {
         if (!alive) return;
         if (m) setMod(m);
         else setFailed(true);
@@ -86,7 +59,7 @@ export function lazyPage(load: () => Promise<PageModule>): PreloadablePage {
   }
 
   return Object.assign(LazyPage, {
-    preload: () => fetchOnce().then(() => undefined),
+    preload: () => page.fetch().then(() => undefined),
   });
 }
 

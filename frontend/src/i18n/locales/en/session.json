@@ -97,7 +97,8 @@
   "compose": {
     "readonly": "Read-only",
     "waitingFor": "You can send again once {{machine}} is back",
-    "waitingForUnknown": "You can send again once the machine running this conversation is back"
+    "waitingForUnknown": "You can send again once the machine running this conversation is back",
+    "loadFailed": "The message box didn't load"
   },
   "historyUnavailableOffline": "This conversation's history is not in your account, so it cannot be read while its machine is offline.",
   "breadcrumb": {

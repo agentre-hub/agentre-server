@@ -89,6 +89,9 @@ export function HomeComposer({
   const insideRef = useRef(false);
   useEffect(() => {
     if (!open || expanded) return;
+    // 输入框刚摆出来就拿到焦点，那一下早于这里开始听，留下的标记不作数：不清掉的话，
+    // 头一次点别处会被当成点在里面。
+    insideRef.current = false;
     const onOutside = () => {
       const inside = insideRef.current;
       insideRef.current = false;

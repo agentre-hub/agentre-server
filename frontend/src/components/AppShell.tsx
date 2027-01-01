@@ -330,6 +330,8 @@ export default function AppShell({
     软键盘（iOS）：弹键盘时可视区被往上推、布局视口不变，这个根会整个跟着上去、页头出屏。
     键盘弹着时高度与 top 改用可视区那一块（useKeyboardViewport），fixed 与全宽都不变，
     上面那条模糊判定照样成立；data-keyboard 让底部安全区留白收掉（键盘盖住了横条）。
+    iOS 键盘上方浮着的系统工具条由内容页的底边让开（keyboard.covered）：根不缩，半透明的
+    工具条底下才是同一张纸。
   */
   return (
     <NavCountsProvider value={counts}>
@@ -454,6 +456,11 @@ export default function AppShell({
           */}
             <div
               data-testid="app-sheet"
+              style={
+                keyboard?.covered
+                  ? { paddingBottom: keyboard.covered }
+                  : undefined
+              }
               className={cn(
                 "flex min-h-0 min-w-0 flex-1 flex-col",
                 isMobile ? "bg-sheet" : cn("content-sheet", OWN_SHEET),
