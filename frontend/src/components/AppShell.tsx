@@ -1,4 +1,10 @@
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigationType } from "react-router-dom";
 import { ChevronLeft, ChevronRight, WifiOff } from "lucide-react";
@@ -151,6 +157,16 @@ export default function AppShell({
   const { pathname, search } = useLocation();
   const counts = useNavCounts();
   const mainRef = useRef<HTMLElement>(null);
+  // 手机上文档自己从来不滚（根钉在视口上），越界滚动就不该由它接：iOS 会让整页回弹，
+  // 回弹期间里面的滚动区都滑不动；Android 的 Chrome 会当成下拉重载。
+  useEffect(() => {
+    if (!isMobile) return;
+    const { style } = document.documentElement;
+    style.overscrollBehaviorY = "none";
+    return () => {
+      style.overscrollBehaviorY = "";
+    };
+  }, [isMobile]);
   const showsPhoneMenu =
     isMobile && !immersive && phoneMenu && hasPhoneMenu(pathname);
   usePhonePlaceMemory(showsPhoneMenu);

@@ -283,7 +283,9 @@ export default function SessionScrollBody({
       // （与桌面端 chat-panel 的转录区同一条）。
       // 带吸顶状态横幅（[data-session-status]）时渐隐退场：蒙版会把贴着上沿的横幅
       // 吃掉一半。横幅是 sticky 的，渐隐只在没有横幅时才有意义。
-      className="transcript-fade-top has-[[data-session-status]]:[-webkit-mask-image:none] has-[[data-session-status]]:[mask-image:none] min-h-0 flex-1 overflow-y-auto px-5 pt-4 pb-2"
+      // overscroll-y-contain：滚到头之后再往外滑，iOS 会把手势移交给外层页面；页面没有
+      // 东西可滚，只整页回弹，期间转录怎么滑都不动。
+      className="transcript-fade-top has-[[data-session-status]]:[-webkit-mask-image:none] has-[[data-session-status]]:[mask-image:none] min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-5 pt-4 pb-2"
     >
       <div
         ref={contentRef}

@@ -157,10 +157,6 @@ export function PullToRefresh({
     root.addEventListener("touchmove", onMove, { passive: false });
     root.addEventListener("touchend", onEnd);
     root.addEventListener("touchcancel", onCancel);
-    // Android 的 Chrome 自己也有一套下拉（重载整页），两套不能叠着来。
-    const html = document.documentElement;
-    const before = html.style.overscrollBehaviorY;
-    html.style.overscrollBehaviorY = "none";
     return () => {
       alive = false;
       if (moved) {
@@ -171,7 +167,6 @@ export function PullToRefresh({
       root.removeEventListener("touchmove", onMove);
       root.removeEventListener("touchend", onEnd);
       root.removeEventListener("touchcancel", onCancel);
-      html.style.overscrollBehaviorY = before;
     };
   }, [targetRef]);
 

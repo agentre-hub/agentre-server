@@ -1261,6 +1261,14 @@ before its action runs) leaves no stray history entry. Desktop never passes thes
 the menu keeps opening at the pointer. The phone index's load-failure Retry is 44px tall. Copy
 toasts do not pick their own position; the host's `Toaster` does: `top-center` on the
 phone (a bottom toast would cover the composer for 5–7 seconds), `bottom-right` on desktop.
+On the phone the `Toaster` also carries a `clip-path` that keeps toasts out of the top 8px while
+they slide in and out: an iOS home-screen app colours its status bar from the point 4px below the
+page's top edge and never re-samples it for the full-screen shell, so a toast crossing that point
+would leave the bar tinted.
+
+On the phone the document itself never scrolls, so `AppShell` sets `overscroll-behavior-y: none`
+on `<html>`, and the transcript scroller is `overscroll-y-contain`. Otherwise iOS hands a drag past
+the end to the page, which rubber-bands while the transcript ignores further drags.
 
 The same controlled-open pattern covers the board's package overlays (`Issues`,
 `TaskFormDialog`): the filter sheet (`BoardFilterBar` `open` / `onOpenChange`), the project

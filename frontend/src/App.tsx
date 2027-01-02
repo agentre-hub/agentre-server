@@ -279,6 +279,11 @@ export default function App() {
         手机上 toast 落在顶部：贴底时它正好盖住输入框与发送 / 停止键，一挂 5–7 秒。
         `mobileOffset` 让开状态栏那条安全区（sonner 在窄视口下把 top-* 拍成贴顶全宽）。
         桌面照旧右下角。
+
+        clipPath：顶上那 8px 不许它画进去。toast 从顶边外滑进滑出，而 iOS 主屏幕 App 的
+        状态栏颜色取自离页面顶边 4px 的那一点，取到之后外壳不会再把它改回来（WebKit 的
+        fixedContainerEdges 对整屏容器沿用已有颜色），于是划过一次就一直染着。取色会跳过
+        overflow 裁剪，但认 clip-path。只裁上沿，另外三边放开。
       */}
         <Toaster
           position={isMobile ? "top-center" : "bottom-right"}
@@ -287,6 +292,7 @@ export default function App() {
           mobileOffset={{
             top: "calc(8px + env(safe-area-inset-top, 0px))",
           }}
+          style={isMobile ? { clipPath: "inset(0 -100vw -100vh)" } : undefined}
           // sonner 自带的动作键只有 24px 高；手机上「重试」这类出口补到 44px 点按区。
           // sonner 的选择器更具体，所以带 !。桌面不变。
           toastOptions={

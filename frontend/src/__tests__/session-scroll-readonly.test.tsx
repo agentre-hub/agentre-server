@@ -1,4 +1,4 @@
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
@@ -60,4 +60,13 @@ describe("转录何时算只读", () => {
   ] as const)("Given %s，Then 只读是 %s", (status, readOnly) => {
     expect(transcriptReadOnly(status)).toBe(readOnly);
   });
+});
+
+// iOS：滚到头之后再往外滑，这一下会移交给外层页面；页面没有东西可滚，只整页回弹，回弹
+// 期间再滑转录都不动，像卡死了一样。
+it("Given 转录已经滚到头，Then 手势不移交给外层页面", () => {
+  transcriptReadOnly("connected");
+  expect(screen.getByTestId("session-detail-scroll").className).toContain(
+    "overscroll-y-contain",
+  );
 });

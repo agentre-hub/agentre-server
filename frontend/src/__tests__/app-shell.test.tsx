@@ -837,6 +837,24 @@ describe("沉浸形态（immersive）", () => {
     expect(main.className).not.toMatch(/(^|\s)py-5(\s|$)/);
   });
 
+  // 外壳钉在视口上，文档自己从来不滚。放着不管的话 iOS 会在滚到头时让整页回弹（期间
+  // 别处都滑不动），Android 的 Chrome 会当成下拉重载。
+  it("移动端：文档不参与越界滚动，离开外壳后还原", () => {
+    mockMobileViewport();
+    const view = renderShell(<AppShell immersive>page content</AppShell>);
+    const html = document.documentElement;
+
+    expect(html.style.overscrollBehaviorY).toBe("none");
+    view.unmount();
+    expect(html.style.overscrollBehaviorY).toBeFalsy();
+  });
+
+  it("桌面：不动文档的越界滚动", () => {
+    renderShell();
+
+    expect(document.documentElement.style.overscrollBehaviorY).toBeFalsy();
+  });
+
   it("移动端不传时顶栏与底部菜单照旧在（返回列表后恢复）", () => {
     mockMobileViewport();
     renderShell(<AppShell flush>page content</AppShell>);

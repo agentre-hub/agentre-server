@@ -68,6 +68,24 @@ it("桌面:toast 仍在右下角", async () => {
   const list = document.querySelector("[data-sonner-toaster]");
   expect(list?.getAttribute("data-y-position")).toBe("bottom");
   expect(list?.getAttribute("data-x-position")).toBe("right");
+  expect((list as HTMLElement).style.clipPath).toBe("");
+});
+
+/**
+ * iOS 主屏幕 App 的状态栏颜色取自离页面顶边 4px 的那一点，而且取到之后外壳不会再把它
+ * 改回来：toast 从顶边外滑进来、或往上划掉时只要盖过那一点，状态栏就一直是它的颜色
+ * （深色下的成功提示是一整条绿）。顶上那 8px 因此不许它画进去。
+ */
+it("移动端:toast 进出时画不到页面顶边", async () => {
+  mockMobileViewport();
+  window.history.replaceState({}, "", "/terms");
+  render(<App />, { wrapper: ThemeProvider });
+  toast.success("copied");
+  await screen.findByText("copied");
+
+  const list = document.querySelector<HTMLElement>("[data-sonner-toaster]");
+  // 上沿裁在容器自己的顶边（它离页面顶边 8px），另外三边放开。
+  expect(list?.style.clipPath).toMatch(/^inset\(0(px)? -/);
 });
 
 /**
