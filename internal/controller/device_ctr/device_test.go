@@ -276,6 +276,21 @@ func TestListDevices_WorksForBrowserSession(t *testing.T) {
 	require.Equal(t, "nuc-01", envelope.Data.Devices[0].Name)
 }
 
+// 桌面端代签的 cli 设备要带上它属于哪台桌面端，控制台据此归组。
+func TestListDevices_ReportsTheParentDesktop(t *testing.T) {
+	stub := &stubDeviceSvc{userDevices: []device_svc.DeviceView{
+		{ID: 14, Name: "laptop", Kind: device_entity.KindCLI, Status: 1, ParentDeviceID: 2},
+	}}
+	server := newDeviceTestServer(t, stub)
+	cookie, _ := newSessionCookie(t, 7)
+
+	resp := doRequest(t, http.MethodGet, server.URL+"/v1/devices", cookie.Value, "", "")
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Contains(t, string(body), `"parent_device_id":2`)
+}
+
 // 浏览器 session 可以撤销自己账号下的一台设备。
 func TestRevoke_WorksForBrowserSession_OwnedDevice(t *testing.T) {
 	stub := &stubDeviceSvc{userDevices: deviceListBody()}

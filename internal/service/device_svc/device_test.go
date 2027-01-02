@@ -894,7 +894,7 @@ func TestListUserDevices(t *testing.T) {
 
 		mD.EXPECT().ListByUser(gomock.Any(), userID).Return([]*device_entity.Device{
 			{ID: 42, UserID: 7, Name: "mac-pro-m4", Kind: "desktop", Platform: "darwin/arm64", Version: "v0.4.1", Fingerprint: "fp-a", LastSeenAt: 1000, Status: 1},
-			{ID: 43, UserID: 7, Name: "agentred-1", Kind: "agentred", Platform: "linux/amd64", Version: "v0.4.1", Fingerprint: "fp-b", LastSeenAt: 999, Status: 1},
+			{ID: 43, UserID: 7, Name: "agentred-1", Kind: "agentred", Platform: "linux/amd64", Version: "v0.4.1", Fingerprint: "fp-b", LastSeenAt: 999, Status: 1, ParentDeviceID: 42},
 		}, nil)
 
 		// 只为 agentred-1（fp-b）登记在线态；mac-pro-m4 无登记 → 离线。
@@ -908,6 +908,8 @@ func TestListUserDevices(t *testing.T) {
 		convey.So(len(items), convey.ShouldEqual, 2)
 		convey.So(items[0].ID, convey.ShouldEqual, int64(42))
 		convey.So(items[0].IsThisDevice, convey.ShouldBeTrue)
+		convey.So(items[0].ParentDeviceID, convey.ShouldEqual, int64(0))
+		convey.So(items[1].ParentDeviceID, convey.ShouldEqual, int64(42))
 		convey.So(items[1].IsThisDevice, convey.ShouldBeFalse)
 		// 在线态 = Redis 中继登记存在，与 devices.status 无关
 		convey.So(items[1].Online, convey.ShouldBeTrue)
@@ -1818,6 +1820,7 @@ func TestMintCLIChild_DesktopMintsItsOwnCLIDeviceWithTokenPair(t *testing.T) {
 	mT.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, tok *device_token_entity.DeviceToken) error { stored = tok; return nil },
 	)
+	mD.EXPECT().ListActiveChildren(gomock.Any(), int64(10)).Return(nil, nil)
 	mock.ExpectBegin()
 	mock.ExpectCommit()
 
@@ -1851,6 +1854,7 @@ func TestMintCLIChild_SameFingerprintReissuesForTheSameChild(t *testing.T) {
 		func(_ context.Context, d *device_entity.Device) error { d.ID = 55; return nil },
 	)
 	mT.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)
+	mD.EXPECT().ListActiveChildren(gomock.Any(), int64(10)).Return(nil, nil)
 	mock.ExpectBegin()
 	mock.ExpectCommit()
 
@@ -1858,6 +1862,26 @@ func TestMintCLIChild_SameFingerprintReissuesForTheSameChild(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, int64(55), out.DeviceID)
+}
+
+// 一台桌面只有一台在用的 cli 子设备：应答丢失或换过指纹留下的旧子设备，在签发新的时收回。
+func TestMintCLIChild_RetiresTheDesktopsOtherChildren(t *testing.T) {
+	ctx, mD, mT, _, svc, mock := setupDeviceTest(t)
+	mD.EXPECT().Find(gomock.Any(), int64(10)).Return(activeDesktop(), nil)
+	mD.EXPECT().FindByFingerprint(gomock.Any(), int64(7), childFP).Return(nil, nil)
+	mD.EXPECT().Upsert(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, d *device_entity.Device) error { d.ID = 55; return nil },
+	)
+	mD.EXPECT().ListActiveChildren(gomock.Any(), int64(10)).Return([]*device_entity.Device{{ID: 51}, {ID: 55}}, nil)
+	mT.EXPECT().RevokeChain(gomock.Any(), int64(51), gomock.Any()).Return(nil)
+	mD.EXPECT().Revoke(gomock.Any(), int64(51), gomock.Any()).Return(nil)
+	mT.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)
+	mock.ExpectBegin()
+	mock.ExpectCommit()
+
+	_, err := svc.MintCLIChild(ctx, MintCLIChildInput{UserID: 7, CallerDeviceID: 10, Fingerprint: childFP, Name: "n"})
+
+	require.NoError(t, err)
 }
 
 func TestMintCLIChild_RejectsTheCallersOwnFingerprint(t *testing.T) {

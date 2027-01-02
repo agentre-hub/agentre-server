@@ -33,6 +33,8 @@ export interface DeviceItem {
   status: number;
   online: boolean;
   is_this_device: boolean;
+  /** 替这台 cli 设备签发凭据的桌面端；0 或缺席 = 它是自己登录的。 */
+  parent_device_id?: number;
   /**
    * 上一次镜像握手是不是被那台机器判定协议版本不合而拒绝（server 按 (账号, 机器)
    * 记的共享状态）。设备卡据此出「版本不一致」的强提示，而不是一句泛泛的连不上。
@@ -118,6 +120,24 @@ export function deviceLabelLookup(devices: readonly DeviceItem[]) {
     return device ? partsOf(device) : undefined;
   };
   return { partsOf, byId, byFingerprint };
+}
+
+/**
+ * 把桌面端代签的 cli 设备归到那台桌面端名下：它与桌面端同名，单独成行就像是多出了一台
+ * 电脑。名单里找不到所属桌面端的照常单独列出，否则就没有地方撤销它了。
+ */
+export function groupCliChildren(devices: readonly DeviceItem[]) {
+  const desktops = new Set(
+    devices.filter((d) => d.kind === "desktop").map((d) => d.id),
+  );
+  const isChild = (d: DeviceItem) =>
+    d.kind === "cli" && desktops.has(d.parent_device_id ?? 0);
+  return {
+    roots: devices.filter((d) => !isChild(d)),
+    isChild,
+    childrenOf: (id: number) =>
+      devices.filter((d) => isChild(d) && d.parent_device_id === id),
+  };
 }
 
 /**

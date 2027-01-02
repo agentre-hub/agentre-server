@@ -88,6 +88,7 @@ import { DEVICE_KIND_ICONS, deviceKindLabel } from "@/lib/deviceKind";
 import {
   deviceDisplayName,
   deviceLabelLookup,
+  groupCliChildren,
   fetchDevices,
   renameDevice,
   revokeDevice,
@@ -1298,9 +1299,25 @@ export default function Devices() {
    * 整页所有行（含下面那些不参与派发的登录）的标签。按**整份**设备清单算一次：
    * 同名设备靠类型与指纹分开，cli / web 只有指纹那一截。
    */
-  const deviceLabels = useMemo(() => deviceLabelLookup(devices), [devices]);
-  const labelOf = (d: DeviceItem): DeviceLabelParts => deviceLabels.partsOf(d);
-  const revokingLabel = revoking ? deviceLabelText(labelOf(revoking), uiT) : "";
+  const groups = useMemo(() => groupCliChildren(devices), [devices]);
+  const deviceLabels = useMemo(() => deviceLabelLookup(groups.roots), [groups]);
+  // 归在桌面端名下的 agrctl 不再报一遍主机名：它就列在那台电脑下面。
+  const labelOf = (d: DeviceItem): DeviceLabelParts =>
+    groups.isChild(d)
+      ? {
+          name: d.display_name?.trim() || t("device.manage.cliChild"),
+          kind: "",
+          fingerprint: "",
+        }
+      : deviceLabels.partsOf(d);
+  const revokingLabel = !revoking
+    ? ""
+    : groups.isChild(revoking)
+      ? t("device.manage.cliChildOf", {
+          tool: labelOf(revoking).name,
+          name: revoking.name,
+        })
+      : deviceLabelText(labelOf(revoking), uiT);
 
   /**
    * 撤销确认里那一行事实：种类 · 平台 · 版本 · 最后在线。
@@ -1466,7 +1483,7 @@ export default function Devices() {
   }, [prefs, devices, facts]);
   const dispatchFingerprints = dispatchViews.map((v) => v.fingerprint);
   // 不参与派发的登录（agrctl、浏览器、已撤销的设备）仍列在下面，只为能看能撤销。
-  const otherDevices = devices.filter(
+  const otherDevices = groups.roots.filter(
     (d) => !dispatchFingerprints.includes(d.fingerprint),
   );
 
@@ -1832,6 +1849,40 @@ export default function Devices() {
     return <Navigate to="/devices" replace />;
   }
 
+  /** 不参与派发的一行。 */
+  const plainRow = (d: DeviceItem) => (
+    <DeviceRow
+      key={d.id}
+      d={d}
+      label={labelOf(d)}
+      isExpanded={expanded.has(d.id)}
+      onToggle={() => toggleExpand(d)}
+      onRename={() => openRename(d)}
+      onRevoke={() => openRevoke(d)}
+      detailState={
+        details[d.id] ?? {
+          loading: true,
+          error: null,
+          data: null,
+        }
+      }
+      onRetryDetail={() => loadDetail(d)}
+      latest={latest}
+      onDevices={applyList}
+      t={t}
+      uiT={uiT}
+      locale={locale}
+    />
+  );
+
+  /** 这台桌面端代签的 agrctl：缩进列在它下面。 */
+  const childRows = (id: number) =>
+    groups.childrenOf(id).map((child) => (
+      <div key={child.id} className="pl-6">
+        {plainRow(child)}
+      </div>
+    ));
+
   return (
     <AppShell title={t("nav.devices")}>
       <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-5">
@@ -1882,69 +1933,61 @@ export default function Devices() {
                   return (
                     <SortableDevice key={d.id} id={view.fingerprint}>
                       {(drag) => (
-                        <DispatchDeviceRow
-                          d={d}
-                          view={view}
-                          label={labelOf(d)}
-                          isExpanded={expanded.has(d.id)}
-                          onToggle={() => toggleExpand(d)}
-                          onRename={() => openRename(d)}
-                          onRevoke={() => openRevoke(d)}
-                          detailState={
-                            details[d.id] ?? {
-                              loading: true,
-                              error: null,
-                              data: null,
+                        <div
+                          data-testid={`device-group-${d.id}`}
+                          className="flex flex-col gap-2"
+                        >
+                          <DispatchDeviceRow
+                            d={d}
+                            view={view}
+                            label={labelOf(d)}
+                            isExpanded={expanded.has(d.id)}
+                            onToggle={() => toggleExpand(d)}
+                            onRename={() => openRename(d)}
+                            onRevoke={() => openRevoke(d)}
+                            detailState={
+                              details[d.id] ?? {
+                                loading: true,
+                                error: null,
+                                data: null,
+                              }
                             }
-                          }
-                          onRetryDetail={() => loadDetail(d)}
-                          latest={latest}
-                          onDevices={applyList}
-                          ports={detailPorts(d)}
-                          drag={reorderable ? drag : undefined}
-                          onMoveUp={
-                            reorderable && index > 0
-                              ? () => moveDevice(index, index - 1)
-                              : undefined
-                          }
-                          onMoveDown={
-                            reorderable && index < dispatchViews.length - 1
-                              ? () => moveDevice(index, index + 1)
-                              : undefined
-                          }
-                          now={now}
-                          t={t}
-                          uiT={uiT}
-                          locale={locale}
-                        />
+                            onRetryDetail={() => loadDetail(d)}
+                            latest={latest}
+                            onDevices={applyList}
+                            ports={detailPorts(d)}
+                            drag={reorderable ? drag : undefined}
+                            onMoveUp={
+                              reorderable && index > 0
+                                ? () => moveDevice(index, index - 1)
+                                : undefined
+                            }
+                            onMoveDown={
+                              reorderable && index < dispatchViews.length - 1
+                                ? () => moveDevice(index, index + 1)
+                                : undefined
+                            }
+                            now={now}
+                            t={t}
+                            uiT={uiT}
+                            locale={locale}
+                          />
+                          {childRows(d.id)}
+                        </div>
                       )}
                     </SortableDevice>
                   );
                 })}
               </DeviceSortableList>
               {otherDevices.map((d) => (
-                <DeviceRow
+                <div
                   key={d.id}
-                  d={d}
-                  label={labelOf(d)}
-                  isExpanded={expanded.has(d.id)}
-                  onToggle={() => toggleExpand(d)}
-                  onRename={() => openRename(d)}
-                  onRevoke={() => openRevoke(d)}
-                  detailState={
-                    details[d.id] ?? {
-                      loading: true,
-                      error: null,
-                      data: null,
-                    }
-                  }
-                  onRetryDetail={() => loadDetail(d)}
-                  latest={latest}
-                  onDevices={applyList}
-                  t={t}
-                  uiT={uiT}
-                  locale={locale}
-                />
+                  data-testid={`device-group-${d.id}`}
+                  className="flex flex-col gap-2"
+                >
+                  {plainRow(d)}
+                  {childRows(d.id)}
+                </div>
               ))}
             </>
           )}
@@ -2007,8 +2050,31 @@ export default function Devices() {
       );
     }
 
-    const online = devices.filter(isOnline);
-    const offline = devices.filter((d) => !isOnline(d));
+    const mobileRow = (d: DeviceItem) => (
+      <MobileDeviceRow
+        d={d}
+        label={labelOf(d)}
+        latest={latest}
+        t={t}
+        locale={locale}
+      />
+    );
+    const mobileGroup = (d: DeviceItem) => (
+      <div
+        key={d.id}
+        data-testid={`device-group-${d.id}`}
+        className="flex flex-col gap-0.5"
+      >
+        {mobileRow(d)}
+        {groups.childrenOf(d.id).map((child) => (
+          <div key={child.id} className="pl-4">
+            {mobileRow(child)}
+          </div>
+        ))}
+      </div>
+    );
+    const online = groups.roots.filter(isOnline);
+    const offline = groups.roots.filter((d) => !isOnline(d));
     return (
       <AppShell ownHeader ownStrip flush title={t("nav.devices")}>
         <PhonePage
@@ -2021,7 +2087,7 @@ export default function Devices() {
                 listKnown && devices.length > 0
                   ? t("device.manage.mobile.onlineSummary", {
                       online: online.length,
-                      total: devices.length,
+                      total: groups.roots.length,
                     })
                   : null
               }
@@ -2055,30 +2121,12 @@ export default function Devices() {
               <>
                 {online.length > 0 && (
                   <MobileSection label={t("device.manage.statusOnline")}>
-                    {online.map((d) => (
-                      <MobileDeviceRow
-                        key={d.id}
-                        d={d}
-                        label={labelOf(d)}
-                        latest={latest}
-                        t={t}
-                        locale={locale}
-                      />
-                    ))}
+                    {online.map(mobileGroup)}
                   </MobileSection>
                 )}
                 {offline.length > 0 && (
                   <MobileSection label={t("device.manage.statusOffline")}>
-                    {offline.map((d) => (
-                      <MobileDeviceRow
-                        key={d.id}
-                        d={d}
-                        label={labelOf(d)}
-                        latest={latest}
-                        t={t}
-                        locale={locale}
-                      />
-                    ))}
+                    {offline.map(mobileGroup)}
                   </MobileSection>
                 )}
               </>

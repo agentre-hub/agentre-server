@@ -769,6 +769,9 @@ func (s *deviceSvc) MintCLIChild(ctx context.Context, in MintCLIChildInput) (*To
 		if err := device_repo.Device().Upsert(txCtx, d); err != nil {
 			return err
 		}
+		if err := s.retireOtherChildren(txCtx, caller.ID, d.ID, nowMs); err != nil {
+			return err
+		}
 		pair, err := s.issueTokenPair(txCtx, ctx, d, nowMs, nowMs)
 		if err != nil {
 			return err
@@ -782,6 +785,24 @@ func (s *deviceSvc) MintCLIChild(ctx context.Context, in MintCLIChildInput) (*To
 	logger.Ctx(ctx).Info("cli child device minted", zap.Int64("userId", caller.UserID),
 		zap.Int64("parentDeviceId", caller.ID), zap.Int64("deviceId", out.DeviceID))
 	return out, nil
+}
+
+// retireOtherChildren 收回这台桌面名下除 keepID 之外的 cli 子设备。桌面只用得上最后签发的那
+// 一台；应答丢失、或桌面换过指纹留下的，没有人再拿着它们的凭据。
+func (s *deviceSvc) retireOtherChildren(ctx context.Context, parentID, keepID, nowMs int64) error {
+	children, err := device_repo.Device().ListActiveChildren(ctx, parentID)
+	if err != nil {
+		return err
+	}
+	for _, child := range children {
+		if child.ID == keepID {
+			continue
+		}
+		if err := s.revokeCredentials(ctx, child.ID, nowMs); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // purgeDeviceScopedData 让「只属于这台设备」的东西跟着它一起离开账号：它的 CLI 路径
@@ -841,16 +862,18 @@ type DeviceView struct {
 	// Name 是设备自报的名字（通常是主机名），DisplayName 是用户设的账号级备注名，
 	// 空串 = 没设过。两格都交出去：消费端按「有备注名用备注名，没有回落 Name」渲染，
 	// 而改名界面要拿 Name 当占位符、拿 DisplayName 当输入框的当前值。
-	Name             string
-	DisplayName      string
-	Kind             string
-	Platform         string
-	Version          string
-	Fingerprint      string
-	LastSeenAt       int64
-	Status           int
-	Online           bool
-	IsThisDevice     bool
+	Name         string
+	DisplayName  string
+	Kind         string
+	Platform     string
+	Version      string
+	Fingerprint  string
+	LastSeenAt   int64
+	Status       int
+	Online       bool
+	IsThisDevice bool
+	// ParentDeviceID 是替这台 cli 设备签发凭据的桌面端，0 = 没有。
+	ParentDeviceID   int64
 	ProtocolMismatch bool
 	DaemonCommit     string
 	DaemonBuildKnown bool
@@ -905,6 +928,7 @@ func (s *deviceSvc) ListUserDevices(ctx context.Context, userID, callerDeviceID 
 			// cli 设备不连中继，没有「在线」这个概念，只有最近使用时间（LastSeenAt）。
 			Online:           online[i] && d.Kind != device_entity.KindCLI,
 			IsThisDevice:     d.ID == callerDeviceID,
+			ParentDeviceID:   d.ParentDeviceID,
 			ProtocolMismatch: states[i].ProtocolMismatch,
 			DaemonCommit:     states[i].DaemonCommit,
 			DaemonBuildKnown: states[i].DaemonBuildKnown,

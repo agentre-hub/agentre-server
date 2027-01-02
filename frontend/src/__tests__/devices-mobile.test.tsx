@@ -237,6 +237,31 @@ describe("手机设备列表", () => {
     );
   });
 
+  it("桌面端代签的 agrctl 跟在那台桌面端下面，也不算进台数", async () => {
+    mockConsole([
+      workstation,
+      laptop,
+      macMini,
+      {
+        ...laptop,
+        id: 14,
+        kind: "cli",
+        fingerprint: "fp-child",
+        parent_device_id: laptop.id,
+      },
+    ]);
+    renderAt("/devices");
+
+    const group = await screen.findByTestId(`device-group-${laptop.id}`);
+    expect(within(group).getByTestId("device-row-3").textContent).toContain(
+      "laptop",
+    );
+    expect(within(group).getByTestId("device-row-14").textContent).toContain(
+      "Command-line tool",
+    );
+    expect(screen.getByText("2 / 3 online")).toBeTruthy();
+  });
+
   it("页头：标题、「N / M 台在线」、＋ 打开添加设备", async () => {
     mockConsole();
     renderAt("/devices");

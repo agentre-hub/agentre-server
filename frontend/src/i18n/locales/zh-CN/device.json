@@ -103,6 +103,8 @@
     "loadError": "无法加载你的设备列表，请重试",
     "loadFailedWhat": "无法加载你的设备列表",
     "statusOnline": "在线",
+    "cliChild": "命令行工具",
+    "cliChildOf": "{{tool}}（{{name}}）",
     "statusLastUsed": "最近使用 {{time}}",
     "statusOffline": "离线",
     "statusRevoked": "已撤销",

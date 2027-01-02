@@ -103,6 +103,8 @@
     "loadError": "Could not load your devices. Please try again",
     "loadFailedWhat": "Could not load your devices",
     "statusOnline": "Online",
+    "cliChild": "Command-line tool",
+    "cliChildOf": "{{tool}} ({{name}})",
     "statusLastUsed": "Last used {{time}}",
     "statusOffline": "Offline",
     "statusRevoked": "Revoked",

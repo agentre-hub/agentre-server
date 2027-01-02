@@ -234,6 +234,55 @@ describe("device page design alignment", () => {
     expect(within(menu).getByRole("menuitem", { name: "Revoke" })).toBeTruthy();
   });
 
+  it("桌面端代签的 agrctl 列在那台桌面端下面，不当成第二台同名电脑", async () => {
+    mockedApi.mockImplementation(async (path) => {
+      if (path === "/v1/devices")
+        return {
+          devices: [
+            // 接口按最近使用排序，子设备可能排在前面。
+            {
+              id: 14,
+              name: "laptop",
+              kind: "cli",
+              platform: "darwin",
+              version: "0.3.0",
+              fingerprint: "sha256:c11c11c11",
+              last_seen_at: Date.now() - 3 * 3600 * 1000,
+              status: 1,
+              online: false,
+              is_this_device: false,
+              parent_device_id: 2,
+            },
+            ...listResponse.devices,
+          ],
+        };
+      throw new Error("unexpected call: " + path);
+    });
+
+    renderDevices();
+    const child = await screen.findByTestId("device-row-14");
+
+    const group = screen.getByTestId("device-group-2");
+    expect(group.contains(screen.getByTestId("device-row-2"))).toBe(true);
+    expect(group.contains(child)).toBe(true);
+    expect(within(child).getByText("Command-line tool")).toBeTruthy();
+    // 主机名只出现一次，也不带「· 桌面端」这种同名才有的后缀。
+    expect(screen.getAllByText("laptop")).toHaveLength(1);
+    expect(screen.queryByText(/c11c11/)).toBeNull();
+    // 照样能撤销。
+    fireEvent.pointerDown(
+      within(child).getByRole("button", { name: /^Actions for / }),
+      { button: 0, ctrlKey: false },
+    );
+    const menu = await screen.findByRole("menu");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Revoke" }));
+    expect(
+      within(await screen.findByRole("dialog")).getByText(
+        "Revoke Command-line tool (laptop)?",
+      ),
+    ).toBeTruthy();
+  });
+
   it("已撤销设备（status≠ACTIVE）不渲染任何撤销动作", async () => {
     mockedApi.mockImplementation(async (path) => {
       if (path === "/v1/devices")

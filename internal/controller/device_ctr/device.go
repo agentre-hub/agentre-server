@@ -228,6 +228,7 @@ func toListDevicesItem(view device_svc.DeviceView) api.ListDevicesItem {
 		Status:           view.Status,
 		Online:           view.Online,
 		IsThisDevice:     view.IsThisDevice,
+		ParentDeviceID:   view.ParentDeviceID,
 		ProtocolMismatch: view.ProtocolMismatch,
 		DaemonCommit:     view.DaemonCommit,
 		DaemonBuildKnown: view.DaemonBuildKnown,

@@ -122,6 +122,9 @@ type ListDevicesItem struct {
 	Status       int    `json:"status"`
 	Online       bool   `json:"online"`
 	IsThisDevice bool   `json:"is_this_device"`
+	// ParentDeviceID 是替这台 `cli` 设备签发凭据的桌面端；0 = 它是自己登录的。控制台据此把它
+	// 列在那台桌面端下面，而不是当成另一台同名的电脑。
+	ParentDeviceID int64 `json:"parent_device_id"`
 	// ProtocolMismatch 为真表示这台机器上一次镜像握手被 daemon 判定协议版本不合而
 	// 拒绝（按 (账号, 机器) 记的共享状态，供设备卡读取）。
 	ProtocolMismatch bool `json:"protocol_mismatch"`
