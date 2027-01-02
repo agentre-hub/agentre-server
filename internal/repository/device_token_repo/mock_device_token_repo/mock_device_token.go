@@ -113,6 +113,21 @@ func (mr *MockDeviceTokenRepoMockRecorder) FindByHash(ctx, hash any) *gomock.Cal
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindByHash", reflect.TypeOf((*MockDeviceTokenRepo)(nil).FindByHash), ctx, hash)
 }
 
+// FindLiveIssuedAt mocks base method.
+func (m *MockDeviceTokenRepo) FindLiveIssuedAt(ctx context.Context, deviceID, issuedAt int64) (*device_token_entity.DeviceToken, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FindLiveIssuedAt", ctx, deviceID, issuedAt)
+	ret0, _ := ret[0].(*device_token_entity.DeviceToken)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FindLiveIssuedAt indicates an expected call of FindLiveIssuedAt.
+func (mr *MockDeviceTokenRepoMockRecorder) FindLiveIssuedAt(ctx, deviceID, issuedAt any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindLiveIssuedAt", reflect.TypeOf((*MockDeviceTokenRepo)(nil).FindLiveIssuedAt), ctx, deviceID, issuedAt)
+}
+
 // Revoke mocks base method.
 func (m *MockDeviceTokenRepo) Revoke(ctx context.Context, id, nowMs int64) (int64, error) {
 	m.ctrl.T.Helper()

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base32"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -388,7 +389,7 @@ func (s *deviceSvc) ExchangeToken(ctx context.Context, dc string) (*TokenOutput,
 			return err
 		}
 
-		pair, err := s.issueTokenPair(txCtx, ctx, d, nowMs)
+		pair, err := s.issueTokenPair(txCtx, ctx, d, nowMs, nowMs)
 		if err != nil {
 			return err
 		}
@@ -417,8 +418,11 @@ func (s *deviceSvc) ExchangeToken(ctx context.Context, dc string) (*TokenOutput,
 // 设备、对端指纹）由 ResolveBearer 按摘要从库里查出，不写进令牌。
 //
 // txCtx 用于落库，必须是事务里的那个；IP / UA 从外层 ctx 取。
+//
+// issuedAt 是记在行上的签发时刻，有效期一律从 nowMs 算；两者只在刷新重试时不同
+// （refreshRetryWindow）。
 func (s *deviceSvc) issueTokenPair(
-	txCtx, ctx context.Context, d *device_entity.Device, nowMs int64,
+	txCtx, ctx context.Context, d *device_entity.Device, nowMs, issuedAt int64,
 ) (*TokenOutput, error) {
 	access, err := randomBase32(32)
 	if err != nil {
@@ -441,7 +445,7 @@ func (s *deviceSvc) issueTokenPair(
 		AccessExpiresAt:  nowMs + accessTTL.Milliseconds(),
 		UserAgent:        ua,
 		IP:               ip,
-		Createtime:       nowMs,
+		Createtime:       issuedAt,
 	}
 	if err := device_token_repo.DeviceToken().Create(txCtx, token); err != nil {
 		return nil, err
@@ -490,35 +494,74 @@ func (s *deviceSvc) Refresh(ctx context.Context, refreshToken string) (*TokenOut
 	}
 
 	if row.IsRevoked() {
-		// 重放：整链 revoke
-		_ = device_token_repo.DeviceToken().RevokeChain(ctx, row.DeviceID, nowMs)
-		return nil, newOAuthErrBiz(ErrInvalidGrant, "refresh token reuse detected", code.RefreshTokenReplay)
+		lost, err := s.successorNeverUsed(ctx, row, nowMs)
+		if err != nil {
+			return nil, err
+		}
+		if lost == nil {
+			// 重放：整链 revoke
+			_ = device_token_repo.DeviceToken().RevokeChain(ctx, row.DeviceID, nowMs)
+			return nil, newOAuthErrBiz(ErrInvalidGrant, "refresh token reuse detected", code.RefreshTokenReplay)
+		}
+		// 重新签发的那一枚仍记成旧令牌的接替者：这一次的应答再丢，客户端还能再来一次。
+		logger.Ctx(ctx).Info("device token refresh retried: the previous reply never arrived",
+			zap.Int64("deviceId", d.ID), zap.Int64("rotatedFromId", row.ID))
+		return s.rotate(ctx, d, lost.ID, nowMs, row.RevokedAt)
 	}
 	if row.IsExpired(nowMs) {
 		return nil, newOAuthErrBiz(ErrInvalidGrant, "refresh_token expired", code.RefreshTokenExpired)
 	}
+	return s.rotate(ctx, d, row.ID, nowMs, nowMs)
+}
 
+// refreshRetryWindow 是一枚 refresh token 轮换之后，还允许拿它重试的时限。
+//
+// 轮换提交之后应答可能到不了客户端（它的请求 15 秒超时，提交却可能更晚完成），客户端手里
+// 就只剩旧的那枚。一律当重放撤链，等于一次网络抖动把用户登出。
+const refreshRetryWindow = 10 * time.Minute
+
+// successorNeverUsed 判一枚已轮换的令牌再次出现是不是「应答丢失后的重试」：还在时限内，
+// 且接替它的那一枚没有再轮换过。是就交回那一枚，否则返回 nil。
+//
+// 轮换在同一个事务里用同一个时刻撤旧签新，所以接替者就是签发时刻等于 RevokedAt 的那一枚。
+// 重试会撤掉它再签一枚：要是它其实已经送达（旧令牌被别人拿去用了），持有者下次刷新时它
+// 已撤销、又没有接替者，照样按重放撤销整条链。
+func (s *deviceSvc) successorNeverUsed(
+	ctx context.Context, row *device_token_entity.DeviceToken, nowMs int64,
+) (*device_token_entity.DeviceToken, error) {
+	if row.IsExpired(nowMs) || nowMs-row.RevokedAt > refreshRetryWindow.Milliseconds() {
+		return nil, nil
+	}
+	return device_token_repo.DeviceToken().FindLiveIssuedAt(ctx, row.DeviceID, row.RevokedAt)
+}
+
+// errRefreshRaced 表示这枚令牌刚被另一次刷新轮换掉。它不是 OAuthError：那一次可能正是同一个
+// 客户端超时放弃的请求，答 invalid_grant 会让它登出；答成服务端错误，它稍后重试就会走到
+// successorNeverUsed。
+var errRefreshRaced = errors.New("refresh token is being rotated by another request")
+
+// rotate 撤掉 revokeID 那一枚、给设备签发新的一对。issuedAt 见 issueTokenPair。
+func (s *deviceSvc) rotate(
+	ctx context.Context, d *device_entity.Device, revokeID, nowMs, issuedAt int64,
+) (*TokenOutput, error) {
 	out := &TokenOutput{}
-	err = db.Ctx(ctx).Transaction(func(tx *gorm.DB) error {
+	err := db.Ctx(ctx).Transaction(func(tx *gorm.DB) error {
 		txCtx := db.WithContextDB(ctx, tx)
 
-		// 前面的 row.IsRevoked() 只是抢跑检查，这里才是真正的判定：
-		// 带 revoked_at=0 条件的 UPDATE 只会有一个并发请求改到行。
-		// 竞败不等于重放——赢家刚轮换完，链是健康的，此处【不】调 RevokeChain，
-		// 否则客户端网络超时后的一次重试就会把用户整条链登出。
-		// 真正的重放（A 换出 B 后再用 A）仍走上面 IsRevoked 分支，行为不变。
+		// 前面的 IsRevoked() 只是抢跑检查，这里才是真正的判定：带 revoked_at=0 条件的 UPDATE
+		// 只会有一个并发请求改到行。竞败不等于重放——赢家刚轮换完，链是健康的，不撤链。
 		//
 		// 和 ExchangeToken 一样，这一步排在写 device_tokens 之前：竞败方在这里
 		// 出局，一行也不写，不必靠回滚去擦掉一条已经落到 WAL 上的新 token。
-		n, err := device_token_repo.DeviceToken().Revoke(txCtx, row.ID, nowMs)
+		n, err := device_token_repo.DeviceToken().Revoke(txCtx, revokeID, nowMs)
 		if err != nil {
 			return err
 		}
 		if n != 1 {
-			return newOAuthErrBiz(ErrInvalidGrant, "refresh_token already rotated", code.RefreshTokenInvalid)
+			return errRefreshRaced
 		}
 
-		pair, err := s.issueTokenPair(txCtx, ctx, d, nowMs)
+		pair, err := s.issueTokenPair(txCtx, ctx, d, nowMs, issuedAt)
 		if err != nil {
 			return err
 		}
@@ -532,7 +575,7 @@ func (s *deviceSvc) Refresh(ctx context.Context, refreshToken string) (*TokenOut
 	if err != nil {
 		return nil, err
 	}
-	logger.Ctx(ctx).Info("device token refreshed", zap.Int64("userId", d.UserID), zap.Int64("deviceId", out.DeviceID), zap.String("deviceKind", d.Kind), zap.Int64("rotatedFromId", row.ID))
+	logger.Ctx(ctx).Info("device token refreshed", zap.Int64("userId", d.UserID), zap.Int64("deviceId", out.DeviceID), zap.String("deviceKind", d.Kind), zap.Int64("rotatedFromId", revokeID))
 	return out, nil
 }
 
@@ -726,7 +769,7 @@ func (s *deviceSvc) MintCLIChild(ctx context.Context, in MintCLIChildInput) (*To
 		if err := device_repo.Device().Upsert(txCtx, d); err != nil {
 			return err
 		}
-		pair, err := s.issueTokenPair(txCtx, ctx, d, nowMs)
+		pair, err := s.issueTokenPair(txCtx, ctx, d, nowMs, nowMs)
 		if err != nil {
 			return err
 		}

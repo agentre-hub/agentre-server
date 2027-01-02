@@ -186,3 +186,23 @@ func TestDeleteRevokedBefore_ThenEachSideIsItsOwnBoundedRangeScan(t *testing.T) 
 	assert.NoError(t, r.DeleteRevokedBefore(ctx, 1700))
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
+
+// 按签发时刻找仍在用的那一枚：轮换时新令牌的签发时刻就是旧令牌被撤销的时刻。
+func TestFindLiveIssuedAt(t *testing.T) {
+	ctx, _, mock := hubtest.Database(t)
+	r := NewDeviceToken()
+	query := regexp.QuoteMeta("SELECT * FROM `device_tokens` WHERE device_id=? AND revoked_at=0 AND createtime=?")
+	mock.ExpectQuery(query).WithArgs(int64(42), int64(1700000000000), 1).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "device_id"}).AddRow(int64(2), int64(42)))
+	mock.ExpectQuery(query).WithArgs(int64(42), int64(1700000000001), 1).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+
+	got, err := r.FindLiveIssuedAt(ctx, 42, 1700000000000)
+	assert.NoError(t, err)
+	assert.Equal(t, int64(2), got.ID)
+
+	got, err = r.FindLiveIssuedAt(ctx, 42, 1700000000001)
+	assert.NoError(t, err)
+	assert.Nil(t, got)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}

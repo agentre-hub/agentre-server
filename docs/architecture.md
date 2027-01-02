@@ -293,6 +293,14 @@ device therefore invalidates all of its tokens at once, and `connguard` closes a
 connections on the next heartbeat by re-checking the device. Unknown, expired and revoked tokens
 all answer 401; a failure to resolve answers 500, and Redis being down changes neither verdict.
 
+Refresh tokens are single-use, and presenting a rotated one revokes the whole chain — except when
+the reply that carried its successor was lost. For `refreshRetryWindow` after the rotation, and only
+while that successor has not been rotated itself, the old token is accepted once more: the successor
+is revoked and a new pair issued. If the successor had in fact been delivered, its holder's next
+refresh presents a revoked token without a live successor and the chain is revoked as a replay.
+Losing the race against a concurrent refresh answers 500, not `invalid_grant`, so the client keeps
+its login and retries.
+
 Personal tokens are long-lived, scoped credentials for external tools. The plaintext is
 `agr_pat_` followed by 32 random bytes in unpadded base64url; it is returned once, by create or
 rotate, and the server stores only its sha256 digest (`personal_tokens.token_hash`). A token

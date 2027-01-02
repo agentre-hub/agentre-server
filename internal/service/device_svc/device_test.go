@@ -762,7 +762,7 @@ func TestRevoke_TombstonesDeviceScopedSyncObjects(t *testing.T) {
 
 func TestRefresh_LostRace(t *testing.T) {
 	convey.Convey("Refresh", t, func() {
-		convey.Convey("并发竞败（Revoke 命中 0 行）→ invalid_grant、回滚、且不整链撤销", func() {
+		convey.Convey("并发竞败（Revoke 命中 0 行）→ 可重试的错误、回滚、且不整链撤销", func() {
 			ctx, mD, mT, _, svc, mock := setupDeviceTest(t)
 			mT.EXPECT().FindByHash(gomock.Any(), gomock.Any()).Return(
 				&device_token_entity.DeviceToken{
@@ -787,9 +787,79 @@ func TestRefresh_LostRace(t *testing.T) {
 			out, err := svc.Refresh(ctx, "good")
 			assert.Nil(t, out)
 			assert.Error(t, err)
-			assert.Contains(t, err.Error(), ErrInvalidGrant)
+			// 赢家可能正是这台设备上一次超时的请求：答成 invalid_grant 会让它把自己登出。
+			var oe *OAuthError
+			assert.False(t, errors.As(err, &oe), "竞败要让客户端稍后重试，不能说凭据作废")
 			assert.NoError(t, mock.ExpectationsWereMet())
 		})
+	})
+}
+
+// 服务端已经轮换、应答却没送到客户端时，客户端手里只有旧的那枚，只能拿它再来一次。
+func TestRefresh_RetryAfterTheReplyWasLost(t *testing.T) {
+	const rotatedAt = int64(1_800_000_000_000)
+	rotated := func() *device_token_entity.DeviceToken {
+		return &device_token_entity.DeviceToken{
+			ID: 1, DeviceID: 42, RevokedAt: rotatedAt, RefreshExpiresAt: rotatedAt + time.Hour.Milliseconds(),
+		}
+	}
+	active := &device_entity.Device{ID: 42, UserID: 7, Kind: "desktop", Status: consts.ACTIVE}
+
+	t.Run("时限内、接替它的那枚还没用过 → 撤掉那枚、重新签发", func(t *testing.T) {
+		ctx, mD, mT, _, svc, mock := setupDeviceTest(t)
+		now := rotatedAt + refreshRetryWindow.Milliseconds()
+		svc.now = func() int64 { return now }
+		mT.EXPECT().FindByHash(gomock.Any(), gomock.Any()).Return(rotated(), nil)
+		mD.EXPECT().Find(gomock.Any(), int64(42)).Return(active, nil)
+		mT.EXPECT().FindLiveIssuedAt(gomock.Any(), int64(42), rotatedAt).
+			Return(&device_token_entity.DeviceToken{ID: 2, DeviceID: 42, Createtime: rotatedAt}, nil)
+		mT.EXPECT().Revoke(gomock.Any(), int64(2), now).Return(int64(1), nil)
+		mT.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, tok *device_token_entity.DeviceToken) error {
+				assert.Equal(t, rotatedAt, tok.Createtime, "仍是旧令牌的接替者：这一次的应答再丢，还能再来一次")
+				assert.Equal(t, now+svc.refreshTTL().Milliseconds(), tok.RefreshExpiresAt, "有效期从现在算")
+				return nil
+			})
+		mD.EXPECT().Touch(gomock.Any(), int64(42), now).Return(nil)
+		mock.ExpectBegin()
+		mock.ExpectCommit()
+
+		out, err := svc.Refresh(ctx, "old")
+
+		require.NoError(t, err)
+		assert.NotEmpty(t, out.RefreshToken)
+		assert.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("接替它的那枚已经用过 → 重放，整链撤销", func(t *testing.T) {
+		ctx, mD, mT, _, svc, _ := setupDeviceTest(t)
+		now := rotatedAt + 1000
+		svc.now = func() int64 { return now }
+		mT.EXPECT().FindByHash(gomock.Any(), gomock.Any()).Return(rotated(), nil)
+		mD.EXPECT().Find(gomock.Any(), int64(42)).Return(active, nil)
+		mT.EXPECT().FindLiveIssuedAt(gomock.Any(), int64(42), rotatedAt).Return(nil, nil)
+		mT.EXPECT().RevokeChain(gomock.Any(), int64(42), now).Return(nil)
+
+		_, err := svc.Refresh(ctx, "stolen")
+
+		var oe *OAuthError
+		require.ErrorAs(t, err, &oe)
+		assert.Equal(t, code.RefreshTokenReplay, oe.Biz)
+	})
+
+	t.Run("过了时限 → 重放，整链撤销", func(t *testing.T) {
+		ctx, mD, mT, _, svc, _ := setupDeviceTest(t)
+		now := rotatedAt + refreshRetryWindow.Milliseconds() + 1
+		svc.now = func() int64 { return now }
+		mT.EXPECT().FindByHash(gomock.Any(), gomock.Any()).Return(rotated(), nil)
+		mD.EXPECT().Find(gomock.Any(), int64(42)).Return(active, nil)
+		mT.EXPECT().RevokeChain(gomock.Any(), int64(42), now).Return(nil)
+
+		_, err := svc.Refresh(ctx, "stolen")
+
+		var oe *OAuthError
+		require.ErrorAs(t, err, &oe)
+		assert.Equal(t, code.RefreshTokenReplay, oe.Biz)
 	})
 }
 

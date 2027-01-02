@@ -19,6 +19,9 @@ type DeviceTokenRepo interface {
 	FindByHash(ctx context.Context, hash string) (*device_token_entity.DeviceToken, error)
 	// FindByAccessHash 按 access token 摘要取行，查不到返回 (nil, nil)。
 	FindByAccessHash(ctx context.Context, hash string) (*device_token_entity.DeviceToken, error)
+	// FindLiveIssuedAt 取这台设备在 issuedAt 那一刻签发、还没被轮换或撤销的那一枚，查不到
+	// 返回 (nil, nil)。
+	FindLiveIssuedAt(ctx context.Context, deviceID, issuedAt int64) (*device_token_entity.DeviceToken, error)
 	// Revoke 返回受影响行数，由 service 判读竞态结果。
 	Revoke(ctx context.Context, id, nowMs int64) (int64, error)
 	RevokeChain(ctx context.Context, deviceID, nowMs int64) error
@@ -52,6 +55,12 @@ func (r *repo) FindByHash(ctx context.Context, hash string) (*device_token_entit
 // FindByAccessHash 走 uk_dtokens_access_hash 的等值查找。
 func (r *repo) FindByAccessHash(ctx context.Context, hash string) (*device_token_entity.DeviceToken, error) {
 	return dbutil.FindOne[device_token_entity.DeviceToken](db.Ctx(ctx).Where("access_token_hash=?", hash))
+}
+
+// FindLiveIssuedAt 走 idx_dtokens_device_active：一台设备未撤销的令牌只有寥寥几行。
+func (r *repo) FindLiveIssuedAt(ctx context.Context, deviceID, issuedAt int64) (*device_token_entity.DeviceToken, error) {
+	return dbutil.FindOne[device_token_entity.DeviceToken](
+		db.Ctx(ctx).Where("device_id=? AND revoked_at=0 AND createtime=?", deviceID, issuedAt))
 }
 
 // Revoke 的 revoked_at=0 条件让并发轮换只有一个请求改到行。
