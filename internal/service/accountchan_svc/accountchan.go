@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/cago-frame/cago/pkg/logger"
 	goredis "github.com/redis/go-redis/v9"
@@ -112,9 +113,16 @@ func RecheckConnectionsBestEffort(ctx context.Context, accountID int64) {
 	broadcastBestEffort(ctx, accountID, Frame{Type: FrameTypeConnectionRecheck})
 }
 
+// broadcastTimeout 是一次尽力广播的时限。
+const broadcastTimeout = 5 * time.Second
+
 // broadcastBestEffort 落实两类信号共同的那一条规矩：**广播失败只记录、不回滚**
 // ——写入的权威性在数据库，不在通道。
+//
+// 不跟着请求取消：请求方超时断开时写入往往已经提交，信号再丢，别的端就不知道有新版本。
 func broadcastBestEffort(ctx context.Context, accountID int64, frame Frame) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), broadcastTimeout)
+	defer cancel()
 	if err := Broadcast(ctx, accountID, frame); err != nil {
 		logger.Ctx(ctx).Warn("account channel: broadcast signal failed",
 			zap.Int64("userId", accountID), zap.String("type", frame.Type),

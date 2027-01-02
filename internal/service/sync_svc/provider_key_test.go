@@ -3,6 +3,7 @@ package sync_svc
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/smartystreets/goconvey/convey"
@@ -80,6 +81,36 @@ func TestPush_GivenLLMProviderWithAPIKey_ThenStoresItEncrypted(t *testing.T) {
 		require.NoError(t, err)
 		assert.JSONEq(t, keyedProvider, opened)
 	})
+}
+
+// 同一份密文每次加密都不同，判「是不是同一份内容」要比解开后的；key 不同就不是同一份。
+func TestPush_GivenTheSameProviderAgain_ThenComparesTheDecryptedKey(t *testing.T) {
+	push := func(t *testing.T, payload string) (PushItemResult, int) {
+		ctx, m, svc := setupSyncTest(t)
+		keys := useProviderKeys(t, serverKey)
+		onlineDevice(m)
+		expectTx(m)
+		expectFindMany(m, &sync_entity.SyncObject{
+			ID: 11, UserID: testUserID, Kind: sync_entity.KindLLMProvider, SyncID: "prov-1",
+			Version: 7, OriginFingerprint: pushingFingerprint, Payload: sealedProvider(t, keys),
+		})
+		m.state.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).Return(int64(8), nil)
+		var saved []*sync_entity.SyncObject
+		captureSave(m, &saved).AnyTimes()
+
+		out, err := svc.Push(ctx, PushInput{UserID: testUserID, DeviceID: testDeviceID, Items: []PushItem{providerPush(payload)}})
+
+		require.NoError(t, err)
+		return out.Results[0], len(saved)
+	}
+
+	same, writes := push(t, keyedProvider)
+	assert.Equal(t, PushStatusAccepted, same.Status)
+	assert.Zero(t, writes)
+
+	changed, writes := push(t, strings.Replace(keyedProvider, "sk-secret", "sk-other", 1))
+	assert.Equal(t, PushStatusConflict, changed.Status)
+	assert.Equal(t, 1, writes)
 }
 
 // 没配加密密钥：带 key 的上行整批失败（不落库、不取号），而不是退回明文存储；

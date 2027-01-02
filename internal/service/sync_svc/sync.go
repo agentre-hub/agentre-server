@@ -4,6 +4,7 @@ package sync_svc
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -652,6 +653,10 @@ func (s *syncSvc) applyItem(
 		// 各自「新建」出同一个标识，而「我的改动被覆盖了」与「他端后来又正常改了
 		// 一次」在数据上完全同形，被覆盖的那一版就无从追回。
 		if item.BaseVersion == 0 || item.BaseVersion != existing.Version {
+			if !redeliver && sameAsStored(userID, existing, item, payload) {
+				res.Version = existing.Version
+				return res, nil
+			}
 			res.Status = PushStatusConflict
 			res.OverwrittenVersion = existing.Version
 			res.OverwrittenOriginFingerprint = existing.OriginFingerprint
@@ -707,6 +712,33 @@ func (s *syncSvc) applyItem(
 		res.Version = version
 	}
 	return res, nil
+}
+
+// sameAsStored 报告这条上行与库里那一版是不是同一份内容：多半是上一次已经落库、应答没送到的
+// 重推。没有谁的改动被盖掉，所以不算冲突，也不必再写一版。payload 是这条上行要落库的正文。
+//
+// 供应商的正文里是密文，每次加密都不同，要解开再比；解不开就当不同。
+func sameAsStored(userID int64, existing *sync_entity.SyncObject, item PushItem, payload string) bool {
+	if existing.IsDeleted() || item.DeletedAt > 0 {
+		return existing.IsDeleted() && item.DeletedAt > 0
+	}
+	if existing.ScopeSyncID != item.ScopeSyncID || existing.AgentredFingerprint != item.AgentredFingerprint {
+		return false
+	}
+	stored := existing.Payload
+	if item.Kind == sync_entity.KindLLMProvider {
+		ref := providerkey.Ref{UserID: userID, SyncID: item.SyncID}
+		var err error
+		if stored, err = providerkey.OpenPayload(providerkey.Default(), ref, stored); err != nil {
+			return false
+		}
+		if payload, err = providerkey.OpenPayload(providerkey.Default(), ref, payload); err != nil {
+			return false
+		}
+	}
+	var a, b any
+	return json.Unmarshal([]byte(stored), &a) == nil && json.Unmarshal([]byte(payload), &b) == nil &&
+		reflect.DeepEqual(a, b)
 }
 
 // resolvePluginPayload 给出一条插件上行该落库的正文。没有界面的插件原样照收；带界面的只取

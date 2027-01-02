@@ -270,3 +270,29 @@ func TestAutomationInboxFrameCarriesDeviceFingerprintsAndMergesTheirUnion(t *tes
 	case <-time.After(50 * time.Millisecond):
 	}
 }
+
+// 请求方超时断开后写入照样已经提交，信号不能跟着请求一起取消，否则别的端不知道有新版本。
+func TestBroadcastBestEffort_SurvivesTheRequestBeingCancelled(t *testing.T) {
+	svc := &ctxCheckingSvc{}
+	SetDefault(svc)
+	t.Cleanup(func() { SetDefault(nil) })
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	BroadcastBestEffort(ctx, 7, 42)
+
+	require.NoError(t, svc.ctxErr)
+	require.True(t, svc.bounded, "脱离请求之后要有自己的时限")
+}
+
+type ctxCheckingSvc struct {
+	unavailableSvc
+	ctxErr  error
+	bounded bool
+}
+
+func (s *ctxCheckingSvc) Broadcast(ctx context.Context, _ int64, _ Frame) error {
+	s.ctxErr = ctx.Err()
+	_, s.bounded = ctx.Deadline()
+	return nil
+}

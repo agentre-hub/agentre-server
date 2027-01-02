@@ -17,6 +17,7 @@ import (
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/smartystreets/goconvey/convey"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
 	"github.com/agentre-hub/agentre-server/internal/model/entity/device_entity"
@@ -369,6 +370,54 @@ func TestPush_GivenEmptyBaseVersionOnExistingSyncID_ThenTreatedAsConflict(t *tes
 	})
 }
 
+// 应答丢失之后的重推：内容与库里那一版相同，没有谁的改动被盖掉。照旧受理，不写库、不取号，
+// 交回库里那一版的版本号；信号照发，上一次的可能没发出去。
+func TestPush_GivenTheSameContentAgain_ThenAcceptedWithoutANewVersion(t *testing.T) {
+	stored := func(payload string) *sync_entity.SyncObject {
+		return &sync_entity.SyncObject{
+			ID: 11, UserID: testUserID, Kind: sync_entity.KindProject, SyncID: "sync-p1",
+			Version: 7, OriginFingerprint: pushingFingerprint, Payload: payload,
+		}
+	}
+	for name, base := range map[string]int64{"新建重推": 0, "修改重推": 5} {
+		t.Run(name, func(t *testing.T) {
+			ctx, m, svc := setupSyncTest(t)
+			signals := registerAccountChanStub(t)
+			onlineDevice(m)
+			expectTx(m)
+			// MySQL 的 JSON 列会改键序与空白。
+			expectFindMany(m, stored(`{"default_device_fingerprint": "", "name": "alpha"}`))
+			m.state.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).Return(int64(8), nil)
+
+			out, err := svc.Push(ctx, PushInput{UserID: testUserID, DeviceID: testDeviceID,
+				Items: []PushItem{projectItem("sync-p1", base)}})
+
+			require.NoError(t, err)
+			assert.Equal(t, PushStatusAccepted, out.Results[0].Status)
+			assert.Equal(t, int64(7), out.Results[0].Version)
+			assert.Zero(t, out.Results[0].OverwrittenVersion)
+			require.Len(t, signals.recordedCalls(), 1)
+		})
+	}
+
+	t.Run("同一台设备推的内容不同，仍是冲突", func(t *testing.T) {
+		ctx, m, svc := setupSyncTest(t)
+		onlineDevice(m)
+		expectTx(m)
+		expectFindMany(m, stored(`{"default_device_fingerprint": "", "name": "beta"}`))
+		m.state.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).Return(int64(8), nil)
+		var saved []*sync_entity.SyncObject
+		captureSave(m, &saved)
+
+		out, err := svc.Push(ctx, PushInput{UserID: testUserID, DeviceID: testDeviceID,
+			Items: []PushItem{projectItem("sync-p1", 0)}})
+
+		require.NoError(t, err)
+		assert.Equal(t, PushStatusConflict, out.Results[0].Status)
+		require.Len(t, saved, 1)
+	})
+}
+
 func TestPush_GivenBrandNewSyncID_ThenAcceptedWithoutConflict(t *testing.T) {
 	convey.Convey("server 从未见过的同步标识", t, func() {
 		ctx, m, svc := setupSyncTest(t)
@@ -441,6 +490,26 @@ func TestPush_GivenTombstonedRow_ThenRepeatedDeleteIsAccepted(t *testing.T) {
 		assert.Equal(t, PushStatusAccepted, out.Results[0].Status)
 		assert.Equal(t, testNow, saved[0].DeletedAt)
 	})
+}
+
+// 删除成功但应答丢失，再删一次：没有内容被盖掉，不算冲突，也不再写一版。
+func TestPush_GivenTombstonedRow_ThenRetriedDeleteIsNotAConflict(t *testing.T) {
+	ctx, m, svc := setupSyncTest(t)
+	onlineDevice(m)
+	expectTx(m)
+	expectFindMany(m, &sync_entity.SyncObject{
+		ID: 11, UserID: testUserID, Kind: sync_entity.KindProject, SyncID: "sync-p1",
+		Version: 9, OriginFingerprint: pushingFingerprint, DeletedAt: testNow - 1000, Payload: `{"name":"alpha"}`,
+	})
+	m.state.EXPECT().NextVersion(gomock.Any(), testUserID, int64(1)).Return(int64(10), nil)
+
+	item := projectItem("sync-p1", 8)
+	item.DeletedAt, item.Payload = testNow, nil
+	out, err := svc.Push(ctx, PushInput{UserID: testUserID, DeviceID: testDeviceID, Items: []PushItem{item}})
+
+	require.NoError(t, err)
+	assert.Equal(t, PushStatusAccepted, out.Results[0].Status)
+	assert.Equal(t, int64(9), out.Results[0].Version)
 }
 
 // 墓碑携带**发起端记下的**删除时刻，但同一列同时是 ReclaimExpired 的唯一
