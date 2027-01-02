@@ -115,6 +115,7 @@ function renderAt(path: string) {
 }
 
 interface FixtureOptions {
+  portForward?: { enabled: boolean; same_site: boolean };
   devices?: (typeof desktopDevice)[];
   pendingAgentAccess?: boolean;
   webHtml?: string;
@@ -153,7 +154,9 @@ function setupApi(opts: FixtureOptions = {}) {
   let currentShares = [...initialShares];
 
   mockedApi.mockImplementation(async (path: string, init?: RequestInit) => {
-    if (path === "/v1/auth/me") return signedInMe;
+    if (path === "/v1/auth/me") {
+      return { ...signedInMe, port_forward: opts.portForward };
+    }
     if (path === "/v1/devices") return { devices };
     if (path === "/v1/workspace/agents") return { agents: sampleAgents };
     if (path === "/v1/agent-sessions/attention-count") {
@@ -454,8 +457,72 @@ describe("Console Apps page (/apps, /apps/:appId, /apps/web/:appId)", () => {
     expect(tab.getAttribute("aria-selected")).toBe("true");
   });
 
+  /** 设备上的应用都在跑，`APP_OPEN` 给出 `/panel`。 */
+  function serveRunningApp() {
+    mockedWithRelayClient.mockImplementation(async (_t, fn) =>
+      fn({
+        request: vi.fn(async (method) => {
+          if (method === rpcMethods.appList) {
+            return { apps: defaultDesktopProtoApps };
+          }
+          if (method === rpcMethods.appOpen) {
+            return { mappingId: 99n, localPort: 4000, path: "/panel" };
+          }
+          return {};
+        }),
+      } as never),
+    );
+  }
+
+  it.each([
+    ["宽屏", false],
+    ["手机", true],
+  ])(
+    "转发域与控制台同站时，程序应用直接显示在「界面」页签里（%s）",
+    async (_name, mobile) => {
+      mockViewport(mobile);
+      setupApi({ portForward: { enabled: true, same_site: true } });
+      serveRunningApp();
+      const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
+
+      renderAt(
+        `/apps/${encodeURIComponent(encodeProgramAppId("fp-desktop", "status-panel"))}`,
+      );
+
+      const frame = await screen.findByTitle("Status Panel");
+      expect(frame.tagName).toBe("IFRAME");
+      expect(frame.getAttribute("src")).toBe(
+        "http://abcd234567ef.fw.localhost:8443/panel",
+      );
+      expect(openSpy).not.toHaveBeenCalled();
+      // 想单独看仍可在新标签页打开。
+      expect(
+        screen.getByRole("button", { name: /Open in new tab/i }),
+      ).toBeTruthy();
+    },
+  );
+
+  it.each([
+    ["不同站", { enabled: true, same_site: false }],
+    ["没有开启转发", { enabled: false, same_site: false }],
+  ])("%s时不内嵌，只给新标签页的入口", async (_name, portForward) => {
+    setupApi({ portForward });
+    serveRunningApp();
+
+    renderAt(
+      `/apps/${encodeURIComponent(encodeProgramAppId("fp-desktop", "status-panel"))}`,
+    );
+
+    await screen.findByRole("button", { name: /Open in new tab/i });
+    expect(screen.queryByTitle("Status Panel")).toBeNull();
+    expect(mockedApi).not.toHaveBeenCalledWith(
+      "/v1/port-forwards/links",
+      expect.anything(),
+    );
+  });
+
   it("opens a running program app in a new tab synchronously before awaiting APP_OPEN + port-forward link", async () => {
-    setupApi();
+    setupApi({ portForward: { enabled: true, same_site: false } });
     const callOrder: string[] = [];
     const fakeTab = {
       location: { href: "" },

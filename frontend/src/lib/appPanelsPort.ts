@@ -1,11 +1,13 @@
 /**
- * 对话右侧应用面板的宿主端口（实现 `@agentre-hub/agentre-ui` 的 `AppPanelsPort`）。
+ * 对话右侧应用面板的宿主端口（实现 `@agentre-hub/agentre-ui` 的 `AppPanelsPort`），以及它与
+ * 应用页共用的程序应用内嵌端口（`AppFramePort`）。
  *
  * 应用清单、控制与日志沿用应用页的端口；程序应用经端口转发打开，转发域名与控制台同站时
  * 浏览器在内嵌框里自己走完转发登录，最终页面与取到的地址同源。
  */
 import {
   createAppPanels,
+  type AppFramePort,
   type AppPanels,
   type AppPanelsPort,
   type AppView,
@@ -35,17 +37,10 @@ export function forwardingHosting(
   return status.same_site ? undefined : "cross_site";
 }
 
-/** `hosting` 与 `openForwardingSettings` 随登录的人变，由面板组件给。 */
-export function createConsoleAppPanelsPort({
-  apps,
-  market,
-}: {
-  apps: ConsoleAppsPort;
-  market: PluginsPort;
-}): AppPanelsPort {
-  /** 面板手上的清单，用来认慢设备晚到的应答有没有带来变化。 */
-  let known = "";
-
+/** 把运行中的程序应用放进界面：地址每次现取，也能在新标签页打开。 */
+export function createConsoleAppFramePort(
+  apps: Pick<ConsoleAppsPort, "resolveProgramOpenUrl">,
+): AppFramePort {
   const openUrl = async (app: AppView): Promise<string> => {
     try {
       return await apps.resolveProgramOpenUrl(app.id);
@@ -57,19 +52,6 @@ export function createConsoleAppPanelsPort({
   };
 
   return {
-    async listApps() {
-      const list = await apps.listApps();
-      known = JSON.stringify(list);
-      return list;
-    },
-    listDevices: apps.listDevices,
-    controlApp: apps.controlApp,
-    getAppLog: apps.getAppLog,
-    openExternalUrl: (url) => {
-      window.open(url, "_blank", "noopener,noreferrer");
-    },
-    market,
-
     async openApp(app) {
       return { kind: "page", url: await openUrl(app) };
     },
@@ -89,6 +71,35 @@ export function createConsoleAppPanelsPort({
       if (tab) tab.location.href = url;
       else window.open(url, "_blank", "noopener,noreferrer");
     },
+  };
+}
+
+/** `hosting` 与 `openForwardingSettings` 随登录的人变，由面板组件给。 */
+export function createConsoleAppPanelsPort({
+  apps,
+  market,
+}: {
+  apps: ConsoleAppsPort;
+  market: PluginsPort;
+}): AppPanelsPort {
+  /** 面板手上的清单，用来认慢设备晚到的应答有没有带来变化。 */
+  let known = "";
+
+  return {
+    async listApps() {
+      const list = await apps.listApps();
+      known = JSON.stringify(list);
+      return list;
+    },
+    listDevices: apps.listDevices,
+    controlApp: apps.controlApp,
+    getAppLog: apps.getAppLog,
+    openExternalUrl: (url) => {
+      window.open(url, "_blank", "noopener,noreferrer");
+    },
+    market,
+
+    ...createConsoleAppFramePort(apps),
 
     onChanged(listener) {
       // 可能落后了的那种信号两路都到，失效要排在重读前面。

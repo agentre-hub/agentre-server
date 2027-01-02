@@ -953,6 +953,8 @@ console's:
   panel opens it in a new tab, or, with forwarding off, sends an administrator to the network
   settings. Web apps come from the account and need no device. The forwarded address is as
   good as a session: never log it, store it or put it in another DOM attribute.
+  The apps page (`/apps/:appId`) follows the same rule and shares the frame port
+  (`createConsoleAppFramePort`): embedded in its View tab when it can be, else opened in a new tab.
 - **`layout.ts`** stores the layout in this browser (`agentre.console.toolWindowLayout`), one
   for all conversations; the right side is remembered separately for conversations without a
   project. Default order, slots and the windows open on the first visit match the desktop app:

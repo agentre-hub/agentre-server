@@ -1,8 +1,9 @@
 /**
  * 控制台应用页（`/apps` 与 `/apps/:appId`）：承载共享 `AppsView`、分享窗口与 agent 授权弹窗。
  *
- * - 程序应用在「界面」页签通过既有端口转发链接流程（`APP_OPEN` → `/v1/port-forwards/links`）
- *   在新标签页打开，桌面浏览器在 `await` 前同步打开空白标签页避免弹窗拦截；
+ * - 程序应用经端口转发链接流程（`APP_OPEN` → `/v1/port-forwards/links`）直接显示在「界面」
+ *   页签；转发域与控制台不同站时浏览器不收内嵌页的 cookie，没有开启转发时也打不开，这两种
+ *   改由 `ProgramAppLaunchPanel` 说明并在新标签页打开；
  * - 网页应用既在详情内经共享 `SandboxFrame` 直接预览，也支持在新标签页打开独立隔离查看器；
  * - 应用在等 agent 授权时，提示在它自己的卡片与详情里（共享视图画），点「处理授权」才弹窗；
  * - 订阅账号实时通道（`sync_version` / `device_presence`）并合并高频刷新（最多 1 在途 + 1 排队）。
@@ -13,6 +14,7 @@ import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import {
+  AppFrame,
   AppsView,
   Button,
   PluginAvatar,
@@ -30,11 +32,16 @@ import { useMobileBack } from "@/components/console";
 import { PhoneHeaderSlot, PhoneSlotHeader } from "@/components/PhoneHeaderSlot";
 import { useIsMobile } from "@/components/use-is-mobile";
 import { useAccountChannel } from "@/hooks/use-account-channel";
+import { useMe } from "@/hooks/use-me";
 import {
   AccountChannelDevicePresence,
   AccountChannelSyncVersion,
 } from "@/lib/accountChannel";
 import { ApiError } from "@/lib/api";
+import {
+  createConsoleAppFramePort,
+  forwardingHosting,
+} from "@/lib/appPanelsPort";
 import { appDetailPath, readAppTab, webAppViewerPath } from "@/lib/appRoutes";
 import {
   createConsoleAppsPort,
@@ -316,6 +323,12 @@ export default function Apps() {
       }),
     [navigate, t],
   );
+  const framePort = React.useMemo(
+    () => createConsoleAppFramePort(basePort),
+    [basePort],
+  );
+  const { me } = useMe();
+  const canEmbed = forwardingHosting(me?.port_forward) === undefined;
 
   const triggerSyncRefresh = React.useCallback(() => {
     basePort.invalidateWebApps();
@@ -529,14 +542,24 @@ export default function Apps() {
             onSelect={handleSelect}
             refreshKey={refreshKey}
             initialTab={readAppTab(location.state)}
-            renderApp={(app) => (
-              <ProgramAppLaunchPanel
-                key={app.id}
-                app={app}
-                port={basePort}
-                isMobile={isMobile}
-              />
-            )}
+            renderApp={(app) =>
+              canEmbed ? (
+                <AppFrame
+                  key={app.id}
+                  app={app}
+                  port={framePort}
+                  title={app.name}
+                  variant="page"
+                />
+              ) : (
+                <ProgramAppLaunchPanel
+                  key={app.id}
+                  app={app}
+                  port={basePort}
+                  isMobile={isMobile}
+                />
+              )
+            }
             className={waitingForTargetApp ? "hidden" : "min-h-0 flex-1"}
           />
         </PhoneHeaderSlot>

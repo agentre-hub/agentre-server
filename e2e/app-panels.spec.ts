@@ -167,3 +167,29 @@ test("@mobile 手机上从「工具」加应用：整屏打开，返回键先关
     await rig.stop();
   }
 });
+
+test("@mobile 手机上打开应用页：程序应用直接显示在页面里并自动登录，不用开新标签页", async ({
+  context,
+  page,
+}) => {
+  const rig = await setUpAppPanels(context, page, "apps-page-phone");
+  try {
+    await page.goto(`${rig.console.origin}/apps`);
+    await page.getByRole("button", { name: PROGRAM_APP }).first().click();
+    await page.getByRole("button", { name: START }).first().click();
+
+    const app = page.frameLocator(`iframe[title="${PROGRAM_APP}"]`);
+    await expect(app.getByRole("heading", { name: PROGRAM_APP })).toBeVisible();
+    await app.getByRole("textbox", { name: "便条" }).fill("能输入");
+    // 占满页头以下的整块，左右不留白。
+    const box = (await page
+      .locator(`iframe[title="${PROGRAM_APP}"]`)
+      .boundingBox())!;
+    const viewport = page.viewportSize()!;
+    expect(box.width).toBe(viewport.width);
+    expect(box.height).toBeGreaterThan(viewport.height / 2);
+    expect(context.pages()).toHaveLength(1);
+  } finally {
+    await rig.stop();
+  }
+});
